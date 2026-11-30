@@ -1,4 +1,4 @@
-import { useEffect, useState, type Dispatch, type SetStateAction } from 'react'
+import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react'
 import { Calendar, CheckCircle2, HelpCircle, Lightbulb, RefreshCw } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
@@ -24,6 +24,7 @@ import {
   type ThreadPracticeQuestion,
 } from '@/lib/clients/study-threads'
 import { captureChallengeSnapshot, isModelFeedback, matchesChallenge, type ChallengeSnapshot } from '@/lib/study-thread/challenge-snapshot'
+import type { CentralPracticeRequest } from '@/lib/study-thread/thread-workbench-bridge'
 
 type ThreadChallengeSectionProps = {
   thread: StudyThread
@@ -36,6 +37,8 @@ type ThreadChallengeSectionProps = {
   setSnapshot: Dispatch<SetStateAction<ChallengeSnapshot | null>>
   onOpenExplainer: (responseId: string) => void
   externalTriggerError?: string | null
+  practiceRequest?: CentralPracticeRequest | null
+  onPracticeRequestHandled?: (requestId: number) => void
 }
 
 function addDaysIso(days: number): string {
@@ -63,8 +66,11 @@ export function ThreadChallengeSection({
   setSnapshot,
   onOpenExplainer,
   externalTriggerError = null,
+  practiceRequest = null,
+  onPracticeRequestHandled,
 }: ThreadChallengeSectionProps) {
   const [starting, setStarting] = useState(false)
+  const handledPracticeRequests = useRef(new Set<number>())
   const [manualModeOpen, setManualModeOpen] = useState(false)
   const [manualPrompt, setManualPrompt] = useState('')
   const [startError, setStartError] = useState<string | null>(null)
@@ -196,11 +202,24 @@ export function ThreadChallengeSection({
     }
   }
 
-  async function handleStartBound(questionId: string) {
+  const handleStartBound = useCallback(async (requestedQuestionId: string | null) => {
     if (starting) return
     setStarting(true)
     setStartError(null)
     try {
+      let questionId = requestedQuestionId
+      if (questionId === null) {
+        const response = await listThreadPracticeQuestions(thread.id)
+        const candidate = response.questions.find((question) => question.judgeable)
+        if (!candidate) {
+          throw new Error(
+            response.reason === 'thread_has_no_source_unit'
+              ? '线程还没有绑定资料单元，暂时没有可作的正式题。'
+              : '本单元暂时没有可自动判定的正式题，可继续手动出题。',
+          )
+        }
+        questionId = candidate.questionId
+      }
       await onFlushDraftSave()
       // Only the question id travels. The server derives the frozen option set
       // and judges the keys; the client never sends a standard or a verdict.
@@ -224,7 +243,23 @@ export function ThreadChallengeSection({
     } finally {
       setStarting(false)
     }
-  }
+  }, [onFlushDraftSave, onRefreshBundle, setSnapshot, starting, thread.id, thread.revision])
+
+  useEffect(() => {
+    if (!practiceRequest || handledPracticeRequests.current.has(practiceRequest.id)) return
+    if (openChallenge) {
+      handledPracticeRequests.current.add(practiceRequest.id)
+      onPracticeRequestHandled?.(practiceRequest.id)
+      return
+    }
+    if (starting) return
+    handledPracticeRequests.current.add(practiceRequest.id)
+    void Promise.resolve()
+      .then(() => handleStartBound(practiceRequest.questionId))
+      .finally(() => {
+        onPracticeRequestHandled?.(practiceRequest.id)
+      })
+  }, [handleStartBound, onPracticeRequestHandled, openChallenge, practiceRequest, starting])
 
   function handleToggleOption(key: string) {
     if (!practiceChoice || !activePromptId) return

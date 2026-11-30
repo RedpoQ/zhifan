@@ -632,9 +632,8 @@ class ActionDispatcher:
                 detail={"reason": ToolPolicyReason.UNKNOWN_TOOL.value, "tool": tool_name},
             )
         context = replace(
-            self._context,
-            run_id=run_id,
-            authorized_material=resolved_policy.authorized_material,
+            self._context, run_id=run_id, authorized_material=resolved_policy.authorized_material,
+            authorized_thread_id=resolved_policy.authorized_thread_id, authorized_thread_revision=resolved_policy.authorized_thread_revision,
         )
         return spec.handler(context, arguments)
 

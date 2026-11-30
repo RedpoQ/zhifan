@@ -113,6 +113,10 @@ class ToolContext:
     #: Exact material approved in the run's tool policy. A scoped read returns
     #: this frozen projection instead of fetching a broader or newer body.
     authorized_material: MaterialContext | None = None
+    #: The current study thread confirmed by the run's frozen policy. The model
+    #: never supplies this identity; scoped thread tools may only read it.
+    authorized_thread_id: str | None = None
+    authorized_thread_revision: int | None = None
     #: The open write transaction the execution owner is running this call in
     #: (``AgentStore.write_transaction``), when there is one. A write whose row
     #: must commit together with its receipt and its announced event inserts

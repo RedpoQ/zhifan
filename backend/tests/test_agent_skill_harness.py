@@ -138,6 +138,8 @@ def test_selected_body_is_loaded_and_other_bodies_are_not():
         mode="guided", user_input="考我", teaching=teaching))
 
     assert "Ask for unaided recall" in contract
+    assert "mcp__zhifan__study_thread_suggest_practice" in contract
+    assert "status=unavailable" in contract
     assert "Minimum Evidence Sync (MES)" not in contract
     assert "Invite reflection" not in contract
 
@@ -176,6 +178,23 @@ def test_candidate_note_carries_metadata_only_never_other_bodies():
     # Candidate names are available before any body has been loaded.
     for skill in COMPATIBLE_SKILLS[TeachingMode.GUIDED]:
         assert skill.value in contract
+    assert "Ask for unaided recall" not in contract
+
+
+def test_native_candidate_note_keeps_soft_hints_from_vetoing_retrieval():
+    request_text = "我不要你直接告诉我答案，换个例子考我。"
+    plan = route_skill(
+        mode="guided", learner_request=request_text,
+        compatible=COMPATIBLE_SKILLS[TeachingMode.GUIDED], agent_selects=True,
+    )
+    contract = build_teaching_contract(request_with(
+        mode="guided", user_input=request_text,
+        teaching={"mode": "guided", "route": plan.to_trace()},
+    ))
+
+    assert set(plan.candidates) == {skill.value for skill in BUILTIN_SKILLS}
+    assert "soft_hint:learner_requested_direct_answer" in plan.basis
+    assert "retrieval-practice(v1)" in contract
     assert "Ask for unaided recall" not in contract
 
 

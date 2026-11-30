@@ -16,6 +16,7 @@ NATIVE_RUNTIME_KIND = "native"
 DSH_RUNTIME_KIND = "dsh"
 SCOPED_READ_RUNTIME_KINDS = frozenset({NATIVE_RUNTIME_KIND, DSH_RUNTIME_KIND})
 UNIT_READ_TOOL = "document.read_unit"
+THREAD_PRACTICE_TOOL = "study_thread.suggest_practice"
 GRANT_FREE_WRITE_TOOL = "artifact.create"
 DSH_NOTE_PROPOSALS = frozenset({"note.create", "note.patch"})
 
@@ -50,6 +51,8 @@ class ToolPolicySnapshot:
     source: str
     runtime_kind: str | None = None
     authorized_material: MaterialContext | None = None
+    authorized_thread_id: str | None = None
+    authorized_thread_revision: int | None = None
 
     def to_wire(self) -> dict[str, object]:
         return {
@@ -69,6 +72,8 @@ class ToolPolicySnapshot:
                 self.authorized_material.to_wire()
                 if self.authorized_material is not None else None
             ),
+            "authorizedThreadId": self.authorized_thread_id,
+            "authorizedThreadRevision": self.authorized_thread_revision,
         }
 
     @classmethod
@@ -82,12 +87,19 @@ class ToolPolicySnapshot:
         source = value.get("source")
         runtime_kind = value.get("runtimeKind")
         material_wire = value.get("authorizedMaterial")
+        thread_id = value.get("authorizedThreadId")
+        thread_revision = value.get("authorizedThreadRevision")
         if (
             not isinstance(allowed, list)
             or not all(isinstance(item, str) for item in allowed)
             or not isinstance(rows, list)
             or not isinstance(source, str)
             or (runtime_kind is not None and not isinstance(runtime_kind, str))
+            or (thread_id is not None and (not isinstance(thread_id, str) or not thread_id.strip()))
+            or (thread_revision is not None and (
+                isinstance(thread_revision, bool) or not isinstance(thread_revision, int) or thread_revision <= 0
+            ))
+            or ((thread_id is None) != (thread_revision is None))
         ):
             raise ValueError("tool policy is incomplete")
         decisions: list[ToolPolicyDecision] = []
@@ -129,7 +141,7 @@ class ToolPolicySnapshot:
                 limitations=tuple(str(item) for item in material_wire.get("limitations", [])),
             )
         snapshot = cls(
-            frozenset(allowed), tuple(decisions), source, runtime_kind, material,
+            frozenset(allowed), tuple(decisions), source, runtime_kind, material, thread_id, thread_revision,
         )
         if snapshot.allowed_tools != frozenset(
             decision.tool_name for decision in decisions if decision.allowed
@@ -144,17 +156,18 @@ class ToolPolicySnapshot:
             if decision.tool_name != tool_name:
                 continue
             material = self.authorized_material
-            if (
-                decision.allowed
-                and tool_name == UNIT_READ_TOOL
-                and material is not None
-                and arguments is not None
-                and arguments != {
-                    "documentId": material.document_id,
-                    "unitId": material.learning_unit_id,
-                }
-            ):
-                return ToolPolicyDecision(tool_name, False, ToolPolicyReason.OUTSIDE_READ_SCOPE)
+            if decision.allowed and arguments is not None:
+                if (
+                    tool_name == UNIT_READ_TOOL
+                    and material is not None
+                    and arguments != {
+                        "documentId": material.document_id,
+                        "unitId": material.learning_unit_id,
+                    }
+                ):
+                    return ToolPolicyDecision(tool_name, False, ToolPolicyReason.OUTSIDE_READ_SCOPE)
+                if tool_name == THREAD_PRACTICE_TOOL and arguments:
+                    return ToolPolicyDecision(tool_name, False, ToolPolicyReason.OUTSIDE_READ_SCOPE)
             return decision
         return ToolPolicyDecision(
             tool_name=tool_name,
@@ -170,6 +183,8 @@ def create_tool_policy_snapshot(
     source: str,
     runtime_kind: str | None = None,
     authorized_material: MaterialContext | None = None,
+    authorized_thread_id: str | None = None,
+    authorized_thread_revision: int | None = None,
 ) -> ToolPolicySnapshot:
     """Freeze tool selection and the independently confirmed runtime read scope."""
 
@@ -178,6 +193,16 @@ def create_tool_policy_snapshot(
     material = authorized_material if scoped_read else None
     if material is not None and not material.content_revision_id:
         material = None
+    thread_id = authorized_thread_id.strip() if authorized_thread_id else None
+    thread_id = thread_id or None
+    if (thread_id is None) != (authorized_thread_revision is None):
+        raise ValueError("authorized thread identity and revision must be provided together")
+    if authorized_thread_revision is not None and (
+        isinstance(authorized_thread_revision, bool)
+        or not isinstance(authorized_thread_revision, int)
+        or authorized_thread_revision <= 0
+    ):
+        raise ValueError("authorized thread revision must be a positive integer")
 
     def reason_for(spec: ToolSpec) -> ToolPolicyReason:
         if not spec.available:
@@ -186,7 +211,11 @@ def create_tool_policy_snapshot(
             return ToolPolicyReason.NOT_SELECTED
         if spec.name not in selected:
             return ToolPolicyReason.NOT_SELECTED
-        if scoped_read and spec.risk == "read" and (spec.name != UNIT_READ_TOOL or material is None):
+        if scoped_read and spec.risk == "read":
+            if spec.name == UNIT_READ_TOOL:
+                return ToolPolicyReason.ALLOWED if material is not None else ToolPolicyReason.OUTSIDE_READ_SCOPE
+            if spec.name == THREAD_PRACTICE_TOOL:
+                return ToolPolicyReason.ALLOWED if thread_id is not None else ToolPolicyReason.OUTSIDE_READ_SCOPE
             return ToolPolicyReason.OUTSIDE_READ_SCOPE
         return ToolPolicyReason.ALLOWED
 
@@ -202,12 +231,16 @@ def create_tool_policy_snapshot(
         for name in sorted(selected - known)
     )
     allowed = frozenset(decision.tool_name for decision in decisions if decision.allowed)
-    return ToolPolicySnapshot(allowed, tuple(decisions), source, runtime_kind, material)
+    return ToolPolicySnapshot(
+        allowed, tuple(decisions), source, runtime_kind, material, thread_id,
+        authorized_thread_revision,
+    )
 
 
 __all__ = [
     "ToolPolicyDecision",
     "ToolPolicyReason",
     "ToolPolicySnapshot",
+    "THREAD_PRACTICE_TOOL",
     "create_tool_policy_snapshot",
 ]

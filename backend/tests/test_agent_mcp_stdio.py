@@ -56,6 +56,8 @@ class McpHarness:
         runtime_kind: str = "fake",
         selected_tools: tuple[str, ...] | None = None,
         material: MaterialContext | None = None,
+        authorized_thread_id: str | None = None,
+        authorized_thread_revision: int | None = None,
         ready_path: Path | None = None,
     ) -> None:
         self.store = MemoryAgentStore()
@@ -75,6 +77,12 @@ class McpHarness:
             config=default_profile().snapshot(),
             selected_tools=selected_tools or catalog.names(),
             authorized_material=material,
+            authorized_thread_id=authorized_thread_id,
+            authorized_thread_revision=(
+                authorized_thread_revision
+                if authorized_thread_revision is not None
+                else (1 if authorized_thread_id else None)
+            ),
         )
         self.run_id = record.id
         self.runtime = FakeRuntime(mode="hang")
@@ -236,6 +244,28 @@ def test_dsh_policy_exposes_only_the_authorized_unit() -> None:
     assert wrong["result"]["structuredContent"]["error"]["reason"] == ToolPolicyReason.OUTSIDE_READ_SCOPE.value
     payload = json.loads(allowed["result"]["content"][0]["text"])
     assert payload["payload"]["unit"]["excerpt"] == "AUTHORIZED_EXCERPT_A"
+
+
+def test_dsh_policy_publishes_only_the_authorized_thread_practice_tool() -> None:
+    catalog = build_default_catalog()
+    selected = tuple(spec.name for spec in catalog.all() if spec.risk is ToolRisk.READ)
+    with McpHarness(
+        catalog=catalog,
+        runtime_kind="dsh",
+        selected_tools=selected,
+        authorized_thread_id="thread-a",
+    ) as mcp:
+        mcp.initialize()
+        listed = mcp.call(2, "tools/list")
+        config = McpRunConfig(Path("unused.sqlite3"), mcp.run_id, mcp.policy, Path("ready.json"))
+        restored = McpRunConfig.from_text(config.to_text())
+
+    assert mcp.policy.allowed_tools == frozenset({"study_thread.suggest_practice"})
+    assert [tool["name"] for tool in listed["result"]["tools"]] == [
+        "study_thread_suggest_practice",
+    ]
+    assert restored.policy.authorized_thread_id == "thread-a"
+    assert restored.policy.authorized_thread_revision == 1
 
 
 def test_dsh_policy_without_material_has_no_domain_tools() -> None:

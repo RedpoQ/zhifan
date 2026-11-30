@@ -68,6 +68,8 @@ const THREAD: StudyThread = {
   updatedAt: '2026-11-18T05:00:00Z',
 }
 
+const SUBNET_STEM = '两台主机的网络地址分别是？'
+
 const BOUND_CHALLENGE: StudyThreadChallenge = {
   id: 'challenge-24',
   threadId: THREAD.id,
@@ -238,6 +240,64 @@ describe('ThreadChallengeSection bound practice question', () => {
     expect(await screen.findByText('作答已保存')).toBeInTheDocument()
     expect(screen.getByText('这道题独立通过')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '保存本次作答' })).not.toBeInTheDocument()
+  })
+
+  it('consumes one explicit central request and starts the first judgeable stored question', async () => {
+    listCandidatesMock.mockResolvedValue({
+      threadId: THREAD.id,
+      learningUnitId: 'unit-subnet',
+      sourceStatus: 'ready',
+      reason: null,
+      questions: [
+        {
+          questionId: 'question-unjudgeable',
+          stem: '没有冻结标准的题',
+          questionType: 'text',
+          interactionMode: 'text',
+          options: [],
+          judgeable: false,
+          reason: 'no_frozen_rubric',
+        },
+        {
+          questionId: 'question-24',
+          stem: SUBNET_STEM,
+          questionType: 'multiple_choice',
+          interactionMode: 'multiple_choice',
+          options: [],
+          judgeable: true,
+          reason: null,
+        },
+      ],
+    })
+    startChallengeMock.mockResolvedValue({
+      status: 'applied',
+      challenge: BOUND_CHALLENGE,
+      thread: THREAD,
+    })
+    const onHandled = vi.fn()
+
+    render(
+      <ThreadChallengeSection
+        thread={THREAD}
+        activeChallenge={null}
+        schedule={null}
+        onFlushDraftSave={async () => null}
+        onRefreshBundle={async () => {}}
+        snapshot={null}
+        setSnapshot={() => {}}
+        onOpenExplainer={() => {}}
+        practiceRequest={{ id: 7, threadId: THREAD.id, questionId: null }}
+        onPracticeRequestHandled={onHandled}
+      />,
+    )
+
+    await waitFor(() => expect(startChallengeMock).toHaveBeenCalledTimes(1))
+    expect(startChallengeMock).toHaveBeenCalledWith(
+      THREAD.id,
+      expect.objectContaining({ mode: 'manual', practiceQuestionId: 'question-24' }),
+    )
+    expect(startChallengeMock.mock.calls[0][1].promptBody).toBeUndefined()
+    await waitFor(() => expect(onHandled).toHaveBeenCalledExactlyOnceWith(7))
   })
 
   it('starts a bound challenge from the unit question list by id only', async () => {
