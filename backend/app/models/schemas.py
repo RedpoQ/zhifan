@@ -62,7 +62,9 @@ class CreateObjectiveRequest(BaseModel):
 
     actionText: str = Field(min_length=1, max_length=200)
     contentText: str = Field(min_length=1, max_length=4000)
-    condition: dict[str, Any]
+    # Omitting it seals the app's one delivery contract
+    # (``retrieval_contract.APP_CONDITION``); supplying it is validated there.
+    condition: dict[str, Any] | None = None
     criterion: dict[str, Any]
     constructFamily: str = Field(default="retrieval_access", min_length=1, max_length=80)
     sources: list[ObjectiveGroundingSourceInput] = Field(default_factory=list, max_length=32)
