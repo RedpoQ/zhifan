@@ -432,9 +432,13 @@ def test_today_reviews_rank_blind_hint_and_near_release_before_ordinary_due_card
         "release:ordinary-a",
     ]
     assert all(
-        set(item) == {"card_id", "learning_unit_id", "unit_title", "due_at"}
+        set(item) == {
+            "card_id", "target_kind", "learning_unit_id", "objective_version_id",
+            "unit_title", "due_at", "coverage",
+        }
         for item in body["items"]
     )
+    assert all(item["target_kind"] == "unit" and item["coverage"] is None for item in body["items"])
     assert body["remaining_today"] == 5
     assert body["deferred_reason"] == "daily_limit"
 
@@ -466,9 +470,10 @@ def test_due_card_target_is_read_only_and_prefers_unseen_judgeable_question(db_p
     assert target.status_code == 200, target.text
     body = target.json()
     assert set(body) == {
-        "card_id", "learning_unit_id", "unit_title", "due_at",
-        "question", "selection_reason", "no_question_reason",
+        "card_id", "target_kind", "learning_unit_id", "objective_version_id", "unit_title",
+        "due_at", "question", "selection_reason", "no_question_reason",
     }
+    assert body["target_kind"] == "unit" and body["objective_version_id"] is None
     assert set(body["question"]) == {
         "id", "learning_unit_id", "type", "interaction_mode",
         "stem", "options", "difficulty",

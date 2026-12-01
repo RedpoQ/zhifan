@@ -4,12 +4,18 @@ import { BookOpen, ChevronDown, ChevronRight, GitMerge, Trash2 } from 'lucide-re
 
 import { Icon } from '@/components/ui/icon'
 import {
+  generateLearningUnits,
   getDocuments,
   getLearningUnits,
+  getTeachingOutline,
   hideLearningUnit,
   mergeLearningUnits,
 } from '@/lib/api'
-import type { DocumentListResponse, LearningUnitResponse } from '@/lib/api-types'
+import type {
+  DocumentListResponse,
+  LearningUnitResponse,
+  TeachingCoverageSection,
+} from '@/lib/api-types'
 import {
   listStudyThreads,
   subscribeStudyThreadsChanged,
@@ -27,7 +33,6 @@ import {
   type UnitReleaseReads,
 } from '@/lib/study-thread/release-badge'
 
-import { createUnitThread } from '@/lib/study-thread/open-unit-thread'
 import { openContent } from '@/lib/workspace/open-content'
 
 export type SidebarThreadsSectionProps = {
@@ -43,6 +48,11 @@ type DocumentNodeItem = DocumentListResponse['documents'][number]
 interface CourseNode {
   document: DocumentNodeItem
   units: LearningUnitResponse[]
+  /**
+   * 资料自身的结构。只在还没有任何章节时读取：它由 chunks 得到，所以「有资料但
+   * 还没有教学分组」也有东西可显示，而不是一个空章节列表。
+   */
+  sections: TeachingCoverageSection[]
 }
 
 function unitReleaseText(read: BoundUnitReleaseRead): string {
@@ -91,7 +101,8 @@ function ThreadsFanout({
   const [courses, setCourses] = useState<CourseNode[]>([])
   const [threads, setThreads] = useState<StudyThreadSummary[]>([])
   const [expandedDocs, setExpandedDocs] = useState<Record<string, boolean>>(readSidebarMapExpansion)
-  const [openingUnitId, setOpeningUnitId] = useState<string | null>(null)
+  const [organizingDocId, setOrganizingDocId] = useState<string | null>(null)
+  const [organizeError, setOrganizeError] = useState<string | null>(null)
   const [busyUnitId, setBusyUnitId] = useState<string | null>(null)
   const [confirmingHideUnitId, setConfirmingHideUnitId] = useState<string | null>(null)
   const [hideError, setHideError] = useState<{ unitId: string; message: string } | null>(null)
@@ -116,12 +127,19 @@ function ThreadsFanout({
         docs.map(async (doc) => {
           try {
             const lu = await getLearningUnits(doc.id)
+            const units = lu.units.filter(
+              (u) => u.status !== 'hidden' && u.status !== 'merged',
+            )
+            // 空章节列表没有信息量：此时列出资料自身的结构，并给出显式的组织入口。
+            const sections =
+              units.length > 0 ? [] : (await getTeachingOutline(doc.id)).sections
+            return { document: doc, units, sections }
+          } catch {
             return {
               document: doc,
-              units: lu.units.filter((u) => u.status !== 'hidden' && u.status !== 'merged'),
+              units: [] as LearningUnitResponse[],
+              sections: [] as TeachingCoverageSection[],
             }
-          } catch {
-            return { document: doc, units: [] as LearningUnitResponse[] }
           }
         }),
       )
@@ -198,23 +216,34 @@ function ThreadsFanout({
     return threads.filter((t) => !t.sourceRef?.learningUnitId || !mappedUnitIds.has(t.sourceRef.learningUnitId))
   }, [courses, threads])
 
-  const hasAnyItem = courses.some((c) => c.units.length > 0) || standaloneThreads.length > 0
+  const hasAnyItem =
+    courses.some((c) => c.units.length > 0 || c.sections.length > 0) ||
+    standaloneThreads.length > 0
 
-  async function handleOpenChapter(doc: DocumentNodeItem, unit: LearningUnitResponse) {
-    const existing = threadByUnitId.get(unit.id)
-    if (existing) {
-      navigate(studyThreadPath(existing.id))
-      onNavigate?.()
-      return
-    }
-    if (openingUnitId) return
-    setOpeningUnitId(unit.id)
+  /**
+   * 点章节只打开阅读视图（Issue #287 P3）。
+   *
+   * 阅读是确定性的只读能力：不生成教学单元、不创建学习线程。线程只由显式学习动作
+   * 创建（#288），所以这里没有任何写调用。
+   */
+  function handleOpenChapter(doc: DocumentNodeItem, unit: LearningUnitResponse) {
+    openContent({ kind: 'reading', documentId: doc.id, unitId: unit.id })
+    navigate(WORKSPACE_PATH)
+    onNavigate?.()
+  }
+
+  /** 显式组织教学：用户点按钮才写库，之后按服务端返回的单元重新读取侧栏。 */
+  async function handleOrganizeTeaching(doc: DocumentNodeItem) {
+    if (organizingDocId) return
+    setOrganizingDocId(doc.id)
+    setOrganizeError(null)
     try {
-      const threadId = await createUnitThread({ ...unit, documentId: doc.id })
-      navigate(studyThreadPath(threadId))
-      onNavigate?.()
+      await generateLearningUnits(doc.id)
+      await refresh()
+    } catch {
+      setOrganizeError('组织教学失败，请稍后重试')
     } finally {
-      setOpeningUnitId(null)
+      setOrganizingDocId(null)
     }
   }
 
@@ -283,7 +312,10 @@ function ThreadsFanout({
           : course.units
       return { ...course, units }
     })
-    .filter((course) => course.units.length > 0)
+    .filter(
+      (course) =>
+        course.units.length > 0 || (filter === 'all' && course.sections.length > 0),
+    )
 
   const visibleStandalone =
     filter === 'due' ? standaloneThreads.filter((t) => isDueThread(t)) : standaloneThreads
@@ -364,6 +396,43 @@ function ThreadsFanout({
                 </span>
               </button>
 
+              {isExpanded && course.units.length === 0 && course.sections.length > 0 && (
+                <div
+                  className="mt-1 ml-3 space-y-1 border-l border-[var(--border)] pl-2"
+                  data-testid={`document-outline-${course.document.id}`}
+                >
+                  <p className="px-2 py-1 text-xs text-[var(--secondary)]">
+                    资料结构（尚未组织教学）
+                  </p>
+                  <ul className="space-y-1">
+                    {course.sections.map((section) => (
+                      <li
+                        key={section.key}
+                        className="flex min-h-9 items-center gap-2 px-2 py-1 text-xs text-[var(--on-surface-variant)]"
+                      >
+                        <span className="min-w-0 flex-1 truncate">{section.title}</span>
+                        <span className="shrink-0 text-[10px] text-[var(--secondary)] tabular-nums">
+                          {section.charCount} 字 · {section.chunkIds.length} 段
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                  {organizeError && (
+                    <p role="alert" className="px-2 text-xs text-[var(--error-text)]">
+                      {organizeError}
+                    </p>
+                  )}
+                  <button
+                    type="button"
+                    disabled={organizingDocId === course.document.id}
+                    onClick={() => void handleOrganizeTeaching(course.document)}
+                    className="mt-1 min-h-9 w-full rounded-control border border-[var(--border)] bg-[var(--panel-bg)] px-2 py-1 text-xs font-medium text-[var(--ink)] transition-colors hover:bg-[var(--state-hover)] disabled:opacity-60"
+                  >
+                    {organizingDocId === course.document.id ? '正在组织教学…' : '组织教学'}
+                  </button>
+                </div>
+              )}
+
               {isExpanded && (
                 <ul className="mt-1 ml-3 space-y-1 border-l border-[var(--border)] pl-2">
                   {course.units.map((unit, idx) => {
@@ -379,8 +448,7 @@ function ThreadsFanout({
                         <div className="flex min-h-9 items-center gap-1">
                           <button
                             type="button"
-                            disabled={openingUnitId === unit.id}
-                            onClick={() => void handleOpenChapter(course.document, unit)}
+                            onClick={() => handleOpenChapter(course.document, unit)}
                             className={`flex min-h-9 min-w-0 flex-1 items-center gap-2 rounded-control px-2 py-1 text-left text-xs transition-colors ${
                               active
                                 ? 'bg-[var(--surface-container)] font-semibold text-[var(--primary-dark)]'

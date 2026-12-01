@@ -53,6 +53,7 @@
 | 无 Key 回忆 | 来源绑定回忆、自检与历史只读、回忆型任务 | `recall_submissions`、`attempt_self_assessments`；回忆型 `review_tasks`（`weakness_item_id IS NULL`） | `get_recall`、`submit_recall`、`save_self_check`、`start_review`、`list_history`、`get_attempt` | `app/services/recall_service.py` |
 | 学习语义层 | 证据解释/聚合、确定性策略、决策轨迹、回路投影、Goal/Objective 版本 | 冻结快照的**读**语义；不写学习者状态 | `interpret_attempt`、`aggregate_evidence`、`evaluate_policy`、`read_learning_loop_projection`、`create_*_version` | `app/services/evidence_interpretation_service.py`、`evidence_aggregation_service.py`、`deterministic_policy_service.py`、`decision_trace_service.py`、`learning_loop_projection_service.py`、`goal_objective_service.py`、`retrieval_contract.py` |
 | 阅读与来源追溯 | 学习单元正文装配、来源可定位校验 | 无自有持久状态（只读） | `read_learning_unit`、`get_chunk_sources` | `app/services/document_reading.py`、`source_traceability.py` |
+| 教学组织（TeachingGroup） | 教学分组的**锚点校验、声明覆盖与覆盖报告**：「哪些 chunk 区间属于这一章」「这份资料哪些区间还没被组织」。分组的文案（标题/摘要/要点/难点）与聚合规则仍归 `learning_unit_service`，本模块只调用它。落库经 `learning_unit_service.save_learning_units`，所以本模块**不拥有**持久化格式 | 无自有持久状态；锚点是 `source_refs_json` 里的有序 chunk id，标题路径由 `chunks.section` 唯一拥有 | `document_sections`、`section_anchors`、`project_units`、`coverage`、`organize_document`、`read_outline`；开关 `units_policy.on_demand` | `app/services/teaching_organization.py`、`units_policy.py` |
 | 桌面配置与凭据 | 配置读写、密钥存储与迁移。**Provider 配置不在本模块**：2026-11-13 的 ADR（`docs/DECISIONS.md`「Agent Provider 配置统一」）之后 `agent_providers` 是唯一事实源，归 `app/services/agent/provider_service.py`；本模块的 `llm` 段只剩迁移源与回滚备份 | 配置文件与 secret store 内容；迁移只在启动期发生 | `load_config`、`save_config`、`migrate_legacy_credentials`、`secret_store.*` | `app/services/desktop_config_service.py`、`secret_store.py`、`private_files.py`、`llm_client.py` |
 | 活动与观察 | 学习活动、外部学习记录、观察事实的追加与只读查询 | `learning_activities` / `activity_resources` / `activity_goals` / `external_learning_records` / `learning_observations` | `start_activity`、`complete_activity`、`record_observation`、`record_external_learning`、`list_observations`、`list_legacy_observation_refs` | `app/services/activity_service.py`、`app/storage/activity_repository.py` |
 | 模型可用性 | 判断当前是否可调用模型、选择实际客户端并解释不可用原因；keyless provider 按可用处理 | 无持久状态；拥有统一模型可用性判定及 `MODEL_NOT_CONFIGURED` 的 `reason` / `settingsPath` 响应形状 | `resolve`、`require_client`、`client_if_available` | `app/services/model_access.py` |
@@ -66,10 +67,10 @@
 | 备份与恢复 | 数据根打包、校验、列出与查看；**恢复在 0.1 显式拒绝**（`BACKUP_RESTORE_DISABLED`），并发写入互斥与跨根重写未验收 | `backups` + 快照归档文件 | `create_backup`、`list_backups`、`inspect_backup`；`restore_backup` 恒拒 | `app/services/backup_service.py`、`app/storage/backup_repository.py`、`app/api/backups.py` |
 | Storage：迁移框架 | 版本账本与步骤执行；历史补丁保持原样 | `schema_migrations` | `init_database`、`registered()`、`Migration` | `app/storage/migrations/`、`app/storage/database.py` |
 | 新复习会话 | 多颗粒度复习会话、提示/回答记录、下次检查建议；不改写旧 ReviewTask。产品入口：学习地图单元「为这个单元开始复习」（create + record_prompt）、`/review`（activate / close / 已结束只读回读） | `review_sessions` / `review_schedules` | `create_session`、`record_prompt`、`record_hint`、`record_response`、`record_feedback`、`activate_session`、`close_session`、`suggest_next_check`、`schedule_next_check`、`update_schedule` | `app/services/review_session_service.py`、`app/storage/review_session_repository.py` |
-| FSRS 卡片 | 独立稳定 ID 的 FSRS-7 卡片与四级训练评分历史；评分状态与历史在一个事务内更新；不拥有既有复习排期 | `fsrs_cards` / `fsrs_review_history` | `create_card`、`record_rating`、`get_card`、`list_reviews` | `app/services/fsrs_card_service.py`、`app/storage/fsrs_repository.py` |
+| FSRS 卡片 | 独立稳定 ID 的 FSRS-7 卡片与四级训练评分历史；评分状态与历史在一个事务内更新；不拥有既有复习排期。**卡片身份的唯一规则在这里**：`objective_version_id` 优先、`learning_unit_id` 回退（#289），队列与到期读取都经 `review_target` 取这个判定，不各写一份；能力覆盖结论归「学习语义层」（#286），本模块只读转发 | `fsrs_cards`（含 `objective_version_id`）/ `fsrs_review_history` | `create_card`、`record_rating`、`get_card`、`list_reviews`、`review_target`、`ReviewTarget` | `app/services/fsrs_card_service.py`、`app/storage/fsrs_repository.py` |
 | 旧复习只读投影 | weakness/recall 两形态的统一只读视图 | 无（只读） | `list_legacy_review_refs` | `app/services/legacy_review_adapter.py`、`app/storage/legacy_review_repository.py` |
 | Storage：连接与迁移 | 连接工厂、schema 初始化与升级 | 数据库文件生命周期；**唯一允许构造 `?mode=ro` 的地方**；`documents.current_content_revision_id` 的迁移回填 | `get_connection`、`get_readonly_connection`、`connection`、`readonly_connection`、`init_database` | `app/storage/database.py` |
-| Storage：SQL 原语 | 所有表的读写原语 | **`review_tasks` 的写 SQL 只在这里**（G3）；各表行级写入规则 | `insert_*`、`get_*`、`list_*`、`update_*`、`require_*` | `app/storage/repositories.py` |
+| Storage：SQL 原语 | 所有表的读写原语 | **`review_tasks` 的写 SQL 只在这里**（G3）；各表行级写入规则 | `insert_*`、`get_*`、`list_*`、`update_*`、`require_*` | `app/storage/repositories.py`、`app/storage/objective_review_repository.py`（按 Objective 版本的只读题目与作答原语，#289） |
 | Storage：历史与修订守卫 | revision 判定、冻结快照、观测上下文 | 「当前 revision 才能执行」与快照不可变规则 | `require_current_unit`、`require_current_question`、`ensure_instrument_snapshot`、`observation_context` | `app/storage/history.py` |
 | Storage：Goal/Objective | 密封版本集的事务内原语 | 版本集不可变性与 `BEGIN IMMEDIATE` 所有权 | `version_set_transaction`、`get_*_version`、`insert_*` | `app/storage/goal_objective_repository.py` |
 | 数据模型与纯契约 | Pydantic API 模型、题型归一、学习者文本契约 | 无持久状态；纯函数/常量 | `app.models.schemas`、`normalize_question_type`、`require_learner_text_contract` | `app/models/`（`schemas.py`、`question_types.py`、`question_delivery.py`、`desktop_config.py`） |
@@ -162,13 +163,13 @@
 **决策**：新代码的 API 层不得依赖 Storage、不得写 SQL、不得管理数据库事务（§3）。存量中已通过 R1 只读治理、
 且没有对应 Application 查询函数的 API 读路径，作为**精确登记的例外**保留。
 
-登记口径是「一个 import 站点」：6 个模块、14 个 `from app.storage…` 导入点。下表就是
+登记口径是「一个 import 站点」：6 个模块、13 个 `from app.storage…` 导入点。下表就是
 `architecture_baseline.json` 的 `G10` 段：
 
 | 模块 | 基线 key 的目标侧 | 行 |
 | --- | --- | --- |
 | `app/api/documents.py` | `app.storage.database`、`app.storage.repositories` | 16–17 |
-| `app/api/learning_units.py` | `app.storage.database`、`app.storage.history`、`app.storage.repositories` | 14–16 |
+| `app/api/learning_units.py` | `app.storage.database`、`app.storage.repositories` | 29–30 |
 | `app/api/questions.py` | `app.storage.database`、`app.storage.history`、`app.storage.repositories` | 22–24 |
 | `app/api/recall.py` | `app.storage.database` | 9 |
 | `app/api/review_tasks.py` | `app.storage.database`、`app.storage.repositories` | 27–28 |
@@ -193,14 +194,14 @@
 
 | 债务 | 站点（2026-11-22 核对） |
 | --- | --- |
-| API 层直接打开可写连接 | **7 处**：`documents.py` 2（ask / reprocess）、`learning_units.py` 2、`questions.py` 3 |
-| 只读连接上再手写 `BEGIN;`（不改数据，但仍是 API 层管理事务） | **8 处**：`documents.py` 2、`learning_units.py` 1、`questions.py` 2、`review_tasks.py` 1、`weakness.py` 2 |
-| 可写连接上自持 `BEGIN;` | **6 处**：`documents.py` 1、`learning_units.py` 2、`questions.py` 3 |
+| API 层直接打开可写连接 | **4 处**：`documents.py` 2（ask / reprocess）、`questions.py` 2 |
+| 只读连接上再手写 `BEGIN;`（不改数据，但仍是 API 层管理事务） | **9 处**：`documents.py` 2、`learning_units.py` 1、`questions.py` 3、`review_tasks.py` 1、`weakness.py` 2 |
+| 可写连接上自持 `BEGIN;` | **3 处**：`documents.py` 1、`questions.py` 2 |
 | API 模块自己写 SQL 文本（均为 SELECT） | **3 处**：`documents.py` 列表查询（含 LEFT JOIN 子查询）与 `COUNT(*)`、`questions.py` 的 Attempt JOIN |
 
-计数而不是行号才是债务身份（行号已多次漂移）。核对命令：
+计数而不是行号才是债务身份（行号已多次漂移；上表按 2026-12-01 的 HEAD 核对）。核对命令：
 `grep -n 'with connection(' app/api/*.py`、`grep -n 'conn.execute("BEGIN;"' app/api/*.py`。
-7 个可写连接全部位于 `@router.post` handler；67 个 GET handler 无一个打开可写连接。
+4 个可写连接全部位于 `@router.post` handler；67 个 GET handler 无一个打开可写连接。
 
 目标形态：API 层只做「协议适配 → 校验入参 → 调用 Application 层 → 映射错误码」；连接选择与事务起止属于
 Application / Storage。迁移这些站点时，**先抽出 Application 查询函数，再删 API 里的连接与 SQL**，一步完成；

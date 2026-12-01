@@ -16,6 +16,7 @@ from datetime import UTC, date, datetime
 from pathlib import Path, PureWindowsPath
 from typing import Any
 
+from app.storage import database as storage_database
 from app.storage.database import get_connection
 from app.storage import goal_objective_repository as repository
 from app.storage.history import require_revision, sidecar_directory
@@ -24,6 +25,15 @@ from app.services.question_service import _build_learning_unit_evidence_scope
 # Full selected chunks, not a document copy or a silently truncated excerpt.
 MAX_GROUNDING_TEXT_CHARS = 16_000
 MAX_GROUNDING_SOURCES = 32
+
+
+def default_db_path() -> Path:
+    """One resolution point for callers that only adapt a request to this domain.
+
+    Resolved through the module, not a by-value import, so a test that redirects
+    the default root is honoured here too.
+    """
+    return storage_database.get_default_database_path()
 
 
 @dataclass(frozen=True)
