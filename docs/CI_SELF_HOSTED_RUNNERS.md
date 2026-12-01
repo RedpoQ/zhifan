@@ -66,6 +66,58 @@ Provisioning applied to `vps-03` and not obvious from the installer alone:
   tarball and its published sha256 on a fast link, upload, re-run the installer
   with `--tarball` and `--force`.
 
+## Source transport: SSH, not HTTPS
+
+`actions/checkout` clones over HTTPS by default. From this runner pool that path
+does not work, so every job's first step was a coin flip against a five-minute
+timeout.
+
+Measured on the runner host (WSL, `dev`), 2026-12-01:
+
+| Path | Command | Result |
+| --- | --- | --- |
+| HTTPS | `git ls-remote https://github.com/RedpoQ/zhifan-learning main`, 6 attempts | **0/6 succeeded**; each was killed at the 25 s timeout |
+| SSH | `git ls-remote --heads origin main` (`origin` is `git@github.com:`), 10 attempts | **10/10 succeeded** |
+| HTTPS rewritten to SSH | `git -c url."git@github.com:".insteadOf="https://github.com/" clone --depth 1 https://github.com/RedpoQ/zhifan-learning` | **succeeded in 6.7 s** |
+
+The observed CI symptom matches. In run `46694331672` (`main@aaed7324`, the merge
+of #306) the `frontend` job's checkout retried three times, each ending in
+`GnuTLS recv error (-110): The TLS connection was non-properly terminated`, and
+failed after **5 m 06 s**. The same run's `backend` and `tauri` checkouts
+succeeded in tens of seconds, so the failures are not bandwidth contention
+between jobs. Because `plan` gates the other three jobs, one such failure skips
+the whole run.
+
+Every job therefore runs one inline step before `actions/checkout`:
+
+```yaml
+- name: Route github.com over SSH
+  run: |
+    authenticated="$(ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -T git@github.com 2>&1 || true)"
+    case "$authenticated" in
+      *"successfully authenticated"*) ;;
+      *) echo "::error::..."; exit 1 ;;
+    esac
+    git config --global url."git@github.com:".insteadOf "https://github.com/"
+```
+
+Three properties matter:
+
+- It is a step, not a local composite action. A job cannot use
+  `./.github/actions/*` before the repository exists in its workspace, so the
+  first checkout has to be configured by inline shell.
+- It verifies the SSH path first and fails with the real reason. Without it, a
+  missing runner key would resurface as a generic TLS timeout.
+- The rewrite is in the job's `git config --global`, so the later `git diff` and
+  `git fetch` steps in `plan` also take the working path.
+
+**Revert**: delete the four `Route github.com over SSH` steps. Nothing else
+depends on the rewrite, and no workflow logic changes.
+
+**When to remove it for good**: when HTTPS from the runner host succeeds
+repeatedly (`git ls-remote https://github.com/...` ten times in a row). Re-measure
+rather than assuming the link recovered.
+
 ## Routing
 
 Each role variable accepts a JSON array of runner labels. All roles default to
