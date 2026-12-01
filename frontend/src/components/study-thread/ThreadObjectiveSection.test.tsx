@@ -1,0 +1,313 @@
+import { useState } from 'react'
+
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { ThreadObjectiveSection } from '@/components/study-thread/ThreadObjectiveSection'
+import { submitAnswer } from '@/lib/api'
+import {
+  ObjectiveApiError,
+  createObjective,
+  createObjectiveInstrument,
+  getObjectiveClaimProfile,
+  getObjectiveEvidence,
+  getObjectiveVersion,
+  type ObjectiveClaimProfile,
+  type ObjectiveEvidenceLedger,
+  type ObjectiveVersion,
+} from '@/lib/clients/objectives'
+
+vi.mock('@/lib/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/api')>()
+  return { ...actual, submitAnswer: vi.fn() }
+})
+
+vi.mock('@/lib/clients/objectives', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/clients/objectives')>()
+  return {
+    ...actual,
+    createObjective: vi.fn(),
+    getObjectiveVersion: vi.fn(),
+    createObjectiveInstrument: vi.fn(),
+    getObjectiveEvidence: vi.fn(),
+    getObjectiveClaimProfile: vi.fn(),
+  }
+})
+
+const createObjectiveMock = vi.mocked(createObjective)
+const getVersionMock = vi.mocked(getObjectiveVersion)
+const createInstrumentMock = vi.mocked(createObjectiveInstrument)
+const getEvidenceMock = vi.mocked(getObjectiveEvidence)
+const getClaimProfileMock = vi.mocked(getObjectiveClaimProfile)
+const submitAnswerMock = vi.mocked(submitAnswer)
+
+const FROZEN_TEXT = '三个必要条件：定义域、对应法则、值域。'
+
+function sealedVersion(overrides: Partial<ObjectiveVersion> = {}): ObjectiveVersion {
+  return {
+    id: 'ov-1',
+    objectiveId: 'obj-1',
+    versionNo: 1,
+    actionText: '回忆并写出',
+    contentText: '函数定义的三个必要条件',
+    condition: { appDeliverySourceExposure: 'none_before_submission', appDeliveryAssistance: 'none' },
+    criterion: {
+      type: 'retrieval_text_set_v1',
+      responseMode: 'text',
+      completion: 'all_required',
+      requiredElements: [{ id: 'r1', acceptedTexts: [FROZEN_TEXT] }],
+    },
+    constructFamily: 'retrieval_access',
+    grounding: {
+      formatVersion: 1,
+      capturedAt: '2026-12-01T00:00:00Z',
+      sourceMode: 'no_material',
+      limitations: ['bounded_definition_grounding_only'],
+      sources: [],
+    },
+    freshness: { overall: 'not_applicable', sources: [] },
+    sealedAt: '2026-12-01T00:00:00Z',
+    createdAt: '2026-12-01T00:00:00Z',
+    ...overrides,
+  }
+}
+
+function ledger(contributions: string[]): ObjectiveEvidenceLedger {
+  return {
+    objectiveVersionId: 'ov-1',
+    records: contributions.map((contribution, index) => ({
+      attemptId: `attempt-${index + 1}`,
+      objectiveVersionId: 'ov-1',
+      contribution,
+      mappingStatus: 'exact_bound_v3',
+      observationStatus: 'performance',
+      adapterStatus: 'retrieval_text_set_v1',
+      conditionStatus: 'matched',
+      criterionResult: contribution === 'supporting' ? 'satisfied' : 'not_met',
+      reasonCodes: ['retrieval_response_not_met'],
+      limitations: ['per_attempt_only'],
+    })),
+  }
+}
+
+function profile(overrides: Partial<ObjectiveClaimProfile> = {}): ObjectiveClaimProfile {
+  return {
+    objectiveVersionId: 'ov-1',
+    profileVersion: 'zhifan_warranted_claim_profile_v1',
+    interpretationVersion: 'zhifan_evidence_interpretation_v1',
+    supported: true,
+    contested: true,
+    coverageStatus: 'observed',
+    coverageReasonCodes: [],
+    requiredDimensions: ['criterion_text_contract'],
+    unobservedDimensions: [],
+    relevantUnobserved: false,
+    supportingAttemptIds: ['attempt-1'],
+    counterAttemptIds: ['attempt-2'],
+    unjudgeableRecords: [],
+    excludedRecords: [],
+    limitations: [],
+    ...overrides,
+  }
+}
+
+/** 页面把版本 ID 写进 URL 后再传回来：prop 会从 null 变成密封出的 ID。 */
+function Harness() {
+  const [objectiveVersionId, setObjectiveVersionId] = useState<string | null>(null)
+  return (
+    <ThreadObjectiveSection
+      threadId="thread-1"
+      objectiveVersionId={objectiveVersionId}
+      onObjectiveVersionChange={setObjectiveVersionId}
+    />
+  )
+}
+
+function renderSection(overrides: { objectiveVersionId?: string | null } = {}) {
+  const onObjectiveVersionChange = vi.fn()
+  render(
+    <ThreadObjectiveSection
+      threadId="thread-1"
+      objectiveVersionId={overrides.objectiveVersionId ?? null}
+      onObjectiveVersionChange={onObjectiveVersionChange}
+    />,
+  )
+  return { onObjectiveVersionChange }
+}
+
+function fillSealForm() {
+  fireEvent.change(screen.getByLabelText('动作'), { target: { value: '回忆并写出' } })
+  fireEvent.change(screen.getByLabelText('目标内容'), {
+    target: { value: '函数定义的三个必要条件' },
+  })
+  fireEvent.change(screen.getByLabelText('判据文本 1'), { target: { value: FROZEN_TEXT } })
+}
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  getEvidenceMock.mockResolvedValue(ledger([]))
+  getClaimProfileMock.mockResolvedValue(
+    profile({
+      supported: false,
+      contested: false,
+      coverageStatus: 'unobserved',
+      relevantUnobserved: true,
+      unobservedDimensions: ['criterion_text_contract'],
+      supportingAttemptIds: [],
+      counterAttemptIds: [],
+    }),
+  )
+})
+
+describe('ThreadObjectiveSection', () => {
+  it('密封能力目标后显示目标版本，并把版本 ID 交给页面', async () => {
+    createObjectiveMock.mockResolvedValue(sealedVersion())
+    const { onObjectiveVersionChange } = renderSection()
+
+    fillSealForm()
+    fireEvent.click(screen.getByTestId('objective-seal'))
+
+    await waitFor(() => expect(createObjectiveMock).toHaveBeenCalledTimes(1))
+    const sent = createObjectiveMock.mock.calls[0][0]
+    expect(sent.actionText).toBe('回忆并写出')
+    expect(sent.contentText).toBe('函数定义的三个必要条件')
+    expect(sent.criterion.requiredElements).toEqual([{ id: 'r1', acceptedTexts: [FROZEN_TEXT] }])
+    // 交付条件来自常量，不是界面可编辑字段。
+    expect(sent.condition).toBeUndefined()
+
+    await waitFor(() => expect(onObjectiveVersionChange).toHaveBeenCalledWith('ov-1'))
+    expect(await screen.findByTestId('objective-version-id')).toHaveTextContent('ov-1')
+    expect(screen.getByTestId('thread-objective-section')).toHaveAttribute(
+      'data-objective-version-id',
+      'ov-1',
+    )
+  })
+
+  it('判据没填完整时不发请求，只报表单原因', async () => {
+    renderSection()
+
+    fireEvent.change(screen.getByLabelText('动作'), { target: { value: '回忆并写出' } })
+    fireEvent.change(screen.getByLabelText('目标内容'), { target: { value: '函数定义' } })
+    fireEvent.click(screen.getByTestId('objective-seal'))
+
+    expect(await screen.findByTestId('objective-seal-error')).toHaveTextContent(
+      '动作、目标内容与至少一条判据文本都要填写。',
+    )
+    expect(createObjectiveMock).not.toHaveBeenCalled()
+  })
+
+  it('密封被后端拒绝时显示错误码与后端原因，不留版本', async () => {
+    createObjectiveMock.mockRejectedValue(
+      new ObjectiveApiError('目标定义不合法：criterion 不合法', 'INVALID_OBJECTIVE', 422),
+    )
+    const { onObjectiveVersionChange } = renderSection()
+
+    fillSealForm()
+    fireEvent.click(screen.getByTestId('objective-seal'))
+
+    const error = await screen.findByTestId('objective-seal-error')
+    expect(error).toHaveAttribute('data-objective-error-code', 'INVALID_OBJECTIVE')
+    expect(error).toHaveTextContent('目标定义不合法：criterion 不合法')
+    expect(onObjectiveVersionChange).not.toHaveBeenCalled()
+  })
+
+  it('从 URL 读回已密封版本，并呈现账本的支持与反对各一条', async () => {
+    getVersionMock.mockResolvedValue(sealedVersion())
+    getEvidenceMock.mockResolvedValue(ledger(['supporting', 'counter']))
+    getClaimProfileMock.mockResolvedValue(profile())
+
+    renderSection({ objectiveVersionId: 'ov-1' })
+
+    await waitFor(() => expect(getEvidenceMock).toHaveBeenCalledWith('ov-1'))
+    const records = await screen.findAllByTestId('objective-evidence-record')
+    expect(records.map((record) => record.getAttribute('data-contribution'))).toEqual([
+      'supporting',
+      'counter',
+    ])
+    expect(records[0]).toHaveTextContent('支持')
+    expect(records[1]).toHaveTextContent('反对')
+    expect(screen.getByTestId('objective-claim-conclusion')).toHaveAttribute(
+      'data-objective-claim-conclusion',
+      'both',
+    )
+  })
+
+  it('作答提交到既有 questions 端点，成功后重读账本', async () => {
+    getVersionMock.mockResolvedValue(sealedVersion())
+    createInstrumentMock.mockResolvedValue({
+      objectiveVersionId: 'ov-1',
+      generated: 1,
+      questions: [
+        {
+          id: 'q-1',
+          objectiveVersionId: 'ov-1',
+          learningUnitId: null,
+          type: 'concept_recall',
+          interactionMode: 'text',
+          stem: '请回忆并写出「函数定义的三个必要条件」的冻结判据文本。',
+          options: [],
+          difficulty: 'L1',
+        },
+      ],
+    })
+    submitAnswerMock.mockResolvedValue({
+      attemptId: 'attempt-9',
+      result: 'correct',
+      missingPoints: [],
+      errorReason: '',
+      weaknessItemId: null,
+      evaluation: {},
+      explanation: '目标文本来自此 exact ObjectiveVersion 的冻结判据。',
+      sourceRefs: [],
+    })
+
+    renderSection({ objectiveVersionId: 'ov-1' })
+    await screen.findByTestId('objective-version-id')
+    fireEvent.click(screen.getByTestId('objective-instrument-generate'))
+
+    const input = await screen.findByTestId('objective-answer-input')
+    fireEvent.change(input, { target: { value: FROZEN_TEXT } })
+    fireEvent.click(screen.getByTestId('objective-answer-submit'))
+
+    await waitFor(() => expect(submitAnswerMock).toHaveBeenCalledTimes(1))
+    expect(submitAnswerMock.mock.calls[0][0]).toBe('q-1')
+    expect(submitAnswerMock.mock.calls[0][1]).toBe(FROZEN_TEXT)
+    expect(await screen.findByTestId('objective-answer-receipt')).toHaveAttribute(
+      'data-answer-result',
+      'correct',
+    )
+    // 首次读账本 + 作答成功后重读。
+    await waitFor(() => expect(getEvidenceMock).toHaveBeenCalledTimes(2))
+  })
+
+  it('页面把新版本 ID 写回 prop 时，不会重置刚生成的仪器', async () => {
+    createObjectiveMock.mockResolvedValue(sealedVersion())
+    createInstrumentMock.mockResolvedValue({
+      objectiveVersionId: 'ov-1',
+      generated: 1,
+      questions: [
+        {
+          id: 'q-1',
+          objectiveVersionId: 'ov-1',
+          learningUnitId: null,
+          type: 'concept_recall',
+          interactionMode: 'text',
+          stem: '请回忆并写出「函数定义的三个必要条件」的冻结判据文本。',
+          options: [],
+          difficulty: 'L1',
+        },
+      ],
+    })
+
+    render(<Harness />)
+    fillSealForm()
+    fireEvent.click(screen.getByTestId('objective-seal'))
+
+    // 密封成功 → prop 变化（URL 回写）→ 生成仪器 → 输入框必须在。
+    await screen.findByTestId('objective-version-id')
+    fireEvent.click(screen.getByTestId('objective-instrument-generate'))
+    expect(await screen.findByTestId('objective-answer-input')).toBeInTheDocument()
+    // 刚密封的版本已经在本组件里读过，不该因为 URL 回写再读一次。
+    expect(getVersionMock).not.toHaveBeenCalled()
+  })
+})
