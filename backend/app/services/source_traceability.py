@@ -15,8 +15,6 @@ import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
 
-from docx.oxml.ns import qn
-
 from app.storage.database import get_readonly_connection
 
 from .document_parsers import _docx_paragraph_text
@@ -55,6 +53,9 @@ def _quote(data: bytes, locator: dict) -> str:
         if locator["part"] != "word/document.xml":
             raise ValueError("unsupported OOXML part")
         import io
+
+        from docx.oxml.ns import qn
+
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
             body = ET.fromstring(archive.read(locator["part"])).find(qn("w:body"))
         node = _ordinal(list(body), locator["bodyChildOrdinal"])

@@ -1,3 +1,5 @@
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -12,6 +14,25 @@ from app.services.document_parsers import (
     parse_pptx,
 )
 from app.services.pdf_parser import parse_pdf
+
+
+def test_app_import_defers_document_parser_dependencies() -> None:
+    script = """
+import sys
+import app.main
+
+loaded = {'docx', 'markdown_it'} & {name.split('.')[0] for name in sys.modules}
+if loaded:
+    raise SystemExit(f"Parser dependencies loaded at startup: {', '.join(sorted(loaded))}")
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        cwd=Path(__file__).resolve().parents[1],
+        capture_output=True,
+        text=True,
+    )
+
+    assert result.returncode == 0, result.stderr
 
 
 def _xml_escape(text: str) -> str:
