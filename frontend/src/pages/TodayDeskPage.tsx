@@ -45,6 +45,19 @@ function describeError(reason: unknown, fallback: string): string {
   return reason instanceof Error && reason.message ? reason.message : fallback
 }
 
+/**
+ * #286 的覆盖结论在队列里的中性文案。
+ *
+ * 三个标签都不说“通过”或“掌握”：`observed` 只表示该能力维度有一次有效观察，
+ * `unknown` 表示当前没有结论（例如多来源资料的 revision 变了）。判定不在这里，
+ * 前端只呈现后端给的 status。
+ */
+const COVERAGE_LABELS = {
+  observed: '已有当前观察',
+  unobserved: '尚无当前观察',
+  unknown: '来源已变化',
+} as const
+
 function importPhaseLabel(phase: ImportPhase, fileName: string): string {
   if (phase === 'uploading') return `正在上传 ${fileName}…`
   if (phase === 'processing') return `正在解析 ${fileName}…`
@@ -438,6 +451,15 @@ export function TodayDeskPage() {
                       <span className="min-w-0 flex-1 truncate text-sm font-medium text-[var(--ink)]">
                         {item.unitTitle}
                       </span>
+                      {item.coverage !== null && (
+                        <span
+                          data-testid="today-due-coverage"
+                          data-coverage={item.coverage.status}
+                          className="shrink-0 text-xs text-[var(--secondary)]"
+                        >
+                          {COVERAGE_LABELS[item.coverage.status]}
+                        </span>
+                      )}
                       <Icon icon={ArrowRight} className="shrink-0 text-[var(--primary)]" />
                     </Link>
                   </li>
