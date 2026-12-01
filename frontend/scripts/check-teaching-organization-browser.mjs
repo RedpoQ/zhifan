@@ -63,7 +63,9 @@ try {
     'bash',
     ['scripts/backend-python.sh', 'tests/teaching_org_server.py', String(apiPort)],
     repo,
-    { ...process.env, ZHIFAN_UNITS_ON_DEMAND: '1' },
+    // 显式给出开关时用它；传空值则回落到后端默认（P4 之后即「打开」），
+    // 这样同一条脚本既能验证 on-demand 路径，也能验证默认值真的生效。
+    { ...process.env, ZHIFAN_UNITS_ON_DEMAND: process.env.ZHIFAN_UNITS_ON_DEMAND ?? '1' },
   )
   await until(() => healthy(`${api}/health`), 'isolated backend')
   const manifestLine = await until(
