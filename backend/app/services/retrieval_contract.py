@@ -24,6 +24,34 @@ APP_CONDITION = {
     "appDeliverySourceExposure": "none_before_submission",
     "appDeliveryAssistance": "none",
 }
+
+
+def condition_mismatches(condition: object) -> list[str]:
+    """Keys on which ``condition`` departs from the one contract the app delivers.
+
+    This is the only implementation of "is this delivery condition supported".
+    A condition is supported exactly when it names every delivered key and no
+    other, each with the delivered value: a subset silently weakens the evidence
+    a claim rests on, and an unknown key names a delivery fact nothing observes.
+
+    Returns the offending keys in sorted order so the caller can name them; an
+    empty list means supported. A non-object is reported as every delivered key,
+    because no key is present.
+    """
+    if not isinstance(condition, dict):
+        return sorted(APP_CONDITION)
+    return sorted(
+        key
+        for key in set(condition) | set(APP_CONDITION)
+        if key not in condition
+        or key not in APP_CONDITION
+        or condition[key] != APP_CONDITION[key]
+    )
+
+
+def is_app_condition(condition: object) -> bool:
+    return not condition_mismatches(condition)
+
 DELIVERY_FACTS = {
     "version": "zhifan_text_delivery_v1",
     "scope": "current_instrument_delivery",

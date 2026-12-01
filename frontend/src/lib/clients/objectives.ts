@@ -36,18 +36,6 @@ export type RetrievalCriterion = {
 
 export type ObjectiveCondition = Record<string, string>
 
-/**
- * The app delivery condition every Instrument is answered under.
- *
- * Mirror of `backend/app/services/retrieval_contract.py::APP_CONDITION`. It is a
- * constant of the delivery surface, not a per-learner choice: the UI shows it
- * read-only and forwards it, so `conditionStatus` can be interpreted at all.
- */
-export const APP_DELIVERY_CONDITION: ObjectiveCondition = {
-  appDeliverySourceExposure: 'none_before_submission',
-  appDeliveryAssistance: 'none',
-}
-
 export type ObjectiveGroundingSource = {
   documentId: string
   contentRevisionId: string
@@ -90,7 +78,12 @@ export type ObjectiveVersion = {
 export type CreateObjectiveInput = {
   actionText: string
   contentText: string
-  /** Absent means "the app delivery condition"; a caller only overrides to reuse a frozen one. */
+  /**
+   * Absent seals the app delivery condition, which
+   * `retrieval_contract.APP_CONDITION` owns. Pass a value only to reuse a frozen
+   * one; the backend refuses anything else by name. Do not mirror the constant
+   * here: a local copy drifts silently when the owner changes.
+   */
   condition?: ObjectiveCondition
   criterion: RetrievalCriterion
   /** Zero material is a definition, not a degraded scope (#285). */
@@ -349,7 +342,9 @@ export async function createObjective(
     json: {
       actionText: input.actionText,
       contentText: input.contentText,
-      condition: input.condition ?? APP_DELIVERY_CONDITION,
+      // Omitted unless the caller reuses a frozen condition: the owner lives in
+      // the backend, so there is no local constant to drift from it.
+      ...(input.condition ? { condition: input.condition } : {}),
       criterion: input.criterion,
       sources: input.sources ?? [],
     },

@@ -6,7 +6,6 @@ import { Icon } from '@/components/ui/icon'
 import { CARD_TITLE, SUBSECTION_TITLE } from '@/components/ui/typography'
 import { submitAnswer } from '@/lib/api'
 import {
-  APP_DELIVERY_CONDITION,
   NO_EXECUTABLE_INSTRUMENT,
   ObjectiveApiError,
   createObjective,
@@ -442,7 +441,6 @@ export function ThreadObjectiveSection({
 
           <p className="rounded-control bg-[var(--surface-soft)] px-3 py-2 text-xs leading-relaxed text-[var(--secondary)]">
             作答条件（应用交付条件，不可编辑）：提交前不暴露来源，也不提供辅助。
-            条件键：{Object.keys(APP_DELIVERY_CONDITION).join('、')}
           </p>
 
           {sealError && (

@@ -21,6 +21,7 @@ from app.storage.database import get_connection
 from app.storage import goal_objective_repository as repository
 from app.storage.history import require_revision, sidecar_directory
 from app.services.question_service import _build_learning_unit_evidence_scope
+from app.services.retrieval_contract import APP_CONDITION
 
 # Full selected chunks, not a document copy or a silently truncated excerpt.
 MAX_GROUNDING_TEXT_CHARS = 16_000
@@ -82,11 +83,19 @@ def _json_object(value: object, label: str) -> str:
 
 
 def prepare_objective(
-    *, action_text: str, content_text: str, condition: dict[str, Any],
+    *, action_text: str, content_text: str, condition: dict[str, Any] | None = None,
     criterion: dict[str, Any], sources: tuple[GroundingSelection, ...],
     construct_family: str = "retrieval_access",
 ) -> ObjectiveCandidate:
-    """Lock-free preparation; all material is re-resolved inside the write lock."""
+    """Lock-free preparation; all material is re-resolved inside the write lock.
+
+    ``condition`` describes the delivery surface an Instrument is answered under.
+    Omitting it seals the one contract the app itself delivers
+    (``retrieval_contract.APP_CONDITION``), which is what the desktop UI always
+    means. Any other value is stored as given: aggregation deliberately keeps a
+    subset scope, and only instrument generation insists on the exact contract
+    the app can actually execute.
+    """
     if construct_family != "retrieval_access":
         raise ValueError("Slice 1A runtime supports retrieval_access only")
     selections = tuple(sources)
@@ -110,7 +119,8 @@ def prepare_objective(
         raise ValueError("grounding too large; narrow the Objective or material selection")
     return ObjectiveCandidate(
         _text(action_text, "action_text"), _text(content_text, "content_text"),
-        _json_object(condition, "condition"), _json_object(criterion, "criterion"),
+        _json_object(APP_CONDITION if condition is None else condition, "condition"),
+        _json_object(criterion, "criterion"),
         construct_family, tuple(copied),
     )
 

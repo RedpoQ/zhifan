@@ -18,7 +18,9 @@ from app.storage.history import current_unit_if_bound, require_current_unit, req
 from app.services import question_service as questions
 from app.services.llm_client import LLMClient
 from app.services.question_llm_service import generate_question_candidates_with_llm
-from app.services.retrieval_contract import APP_CONDITION, material_free_grounding, retrieval_task
+from app.services.retrieval_contract import (
+    is_app_condition, material_free_grounding, retrieval_task,
+)
 
 
 def load_objective_scope(
@@ -146,7 +148,7 @@ def _admit_material_free_question(admission: dict, question: Any) -> dict:
     except (TypeError, json.JSONDecodeError) as exc:
         raise ValueError("malformed Question source-bearing payload") from exc
     if (question["learning_unit_id"] is not None
-            or json.loads(objective["condition_json"]) != APP_CONDITION
+            or not is_app_condition(json.loads(objective["condition_json"]))
             or task["taskScope"] != "frozen_criterion_text"
             or refs != [] or any(_declares_material(value) for value in [refs, evaluation, *payloads])
             or evaluation.get("retrievalTask") != task
@@ -200,7 +202,7 @@ def admit_objective_question(conn: sqlite3.Connection, question: Any) -> dict[st
     criterion = json.loads(admission["objective"]["criterion_json"])
     if criterion.get("type") == "retrieval_text_set_v1":
         task = retrieval_task(admission["objective"])
-        if (json.loads(admission["objective"]["condition_json"]) != APP_CONDITION
+        if (not is_app_condition(json.loads(admission["objective"]["condition_json"]))
                 or json.loads(question["evaluation_json"]).get("retrievalTask") != task
                 or question["stem"] != task["prompt"]
                 or question["interaction_mode"] != "text"
@@ -260,7 +262,7 @@ def _generate_objective_questions(
     contract = {"action": objective["action_text"], "content": objective["content_text"],
                 "condition": condition, "criterion": criterion}
     if admission.get("materialFree"):
-        if llm_client is not None or condition != APP_CONDITION:
+        if llm_client is not None or not is_app_condition(condition):
             raise ValueError("unsupported material-free instrument generation contract")
         task = retrieval_task(objective)
         generated = [questions._text_question(
@@ -271,7 +273,7 @@ def _generate_objective_questions(
         )]
         generated[0].evaluation["retrievalTask"] = task
     elif criterion.get("type") == "retrieval_text_set_v1":
-        if condition != APP_CONDITION or llm_client is not None:
+        if not is_app_condition(condition) or llm_client is not None:
             raise ValueError("unsupported executable retrieval generation contract")
         task = retrieval_task(objective)
         if task["taskScope"] != "whole_grounded_text_single_lu":
