@@ -16,6 +16,7 @@ from app.api.workspaces import router as workspaces_router
 from app.api.backups import router as backups_router
 from app.api.artifacts import router as artifacts_router
 from app.api.study_threads import router as study_threads_router
+from app.api.objectives import router as objectives_router
 from app.api.release import router as release_router
 
 api_router = APIRouter(prefix="/api")
@@ -35,4 +36,5 @@ api_router.include_router(workspaces_router)
 api_router.include_router(backups_router)
 api_router.include_router(artifacts_router)
 api_router.include_router(study_threads_router)
+api_router.include_router(objectives_router)
 api_router.include_router(release_router)
