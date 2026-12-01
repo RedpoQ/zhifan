@@ -36,12 +36,31 @@ export type ReleaseSummary = {
   total: number
 }
 
+/** 复习目标的两形态：Objective 版本优先，没有时才回退到学习单元（#289）。 */
+export type ReviewTargetKind = 'objective' | 'unit'
+
+/**
+ * #286 的能力覆盖结论，原样转发、不在前端重算。
+ *
+ * 前端只读 `coverageStatus` 与原因码，且**不**把它显示成“通过”：`observed` 只表示
+ * 该维度已被有效观察，`unknown` 表示当前没有结论（例如多来源资料的 revision 变了）。
+ */
+export type ReviewCoverage = {
+  status: 'observed' | 'unobserved' | 'unknown'
+  reasonCodes: string[]
+}
+
 export type TodayReviews = {
   items: {
     cardId: string
-    learningUnitId: string
+    targetKind: ReviewTargetKind
+    /** 无资料目标（#286）没有学习单元，此时为 null。 */
+    learningUnitId: string | null
+    objectiveVersionId: string | null
     unitTitle: string
     dueAt: string
+    /** 只有 Objective 目标有覆盖结论；学习单元目标为 null。 */
+    coverage: ReviewCoverage | null
   }[]
   remainingToday: number
   deferredReason: 'daily_limit' | null
@@ -51,12 +70,14 @@ export type DueReviewSelectionReason = 'unseen' | 'retry' | 'redo' | 'transfer'
 
 export type DueReviewTarget = {
   cardId: string
-  learningUnitId: string
+  targetKind: ReviewTargetKind
+  learningUnitId: string | null
+  objectiveVersionId: string | null
   unitTitle: string
   dueAt: string
   question: {
     id: string
-    learningUnitId: string
+    learningUnitId: string | null
     type: string
     interactionMode: string
     stem: string
@@ -193,6 +214,30 @@ function readNullableLiteral<const T extends string>(
   return match
 }
 
+function readTargetKind(source: Record<string, unknown>, path: string): ReviewTargetKind {
+  const kind = readNullableLiteral(source, 'target_kind', ['objective', 'unit'], path)
+  if (kind === null) throw parseFailure(`${path}.target_kind`)
+  return kind
+}
+
+function decodeCoverage(input: unknown, path: string): ReviewCoverage | null {
+  if (input === null) return null
+  const root = readObject(input, path)
+  const status = readNullableLiteral(
+    root, 'coverageStatus', ['observed', 'unobserved', 'unknown'], path,
+  )
+  if (status === null) throw parseFailure(`${path}.coverageStatus`)
+  const reasonCodes = root.coverageReasonCodes
+  if (!Array.isArray(reasonCodes)) throw parseFailure(`${path}.coverageReasonCodes`)
+  return {
+    status,
+    reasonCodes: reasonCodes.map((code: unknown, index: number) => {
+      if (typeof code !== 'string') throw parseFailure(`${path}.coverageReasonCodes[${index}]`)
+      return code
+    }),
+  }
+}
+
 function decodeTodayReviews(input: unknown): TodayReviews {
   const path = '今日复查'
   const root = readObject(input, path)
@@ -211,9 +256,12 @@ function decodeTodayReviews(input: unknown): TodayReviews {
       const row = readObject(item, itemPath)
       return {
         cardId: readString(row, 'card_id', itemPath),
-        learningUnitId: readString(row, 'learning_unit_id', itemPath),
+        targetKind: readTargetKind(row, itemPath),
+        learningUnitId: readNullableString(row, 'learning_unit_id', itemPath),
+        objectiveVersionId: readNullableString(row, 'objective_version_id', itemPath),
         unitTitle: readString(row, 'unit_title', itemPath),
         dueAt: readString(row, 'due_at', itemPath),
+        coverage: decodeCoverage(row.coverage ?? null, `${itemPath}.coverage`),
       }
     }),
     remainingToday,
@@ -233,7 +281,7 @@ function decodeDueReviewTarget(input: unknown): DueReviewTarget {
     if (!Array.isArray(options)) throw parseFailure(`${questionPath}.options`)
     question = {
       id: readString(row, 'id', questionPath),
-      learningUnitId: readString(row, 'learning_unit_id', questionPath),
+      learningUnitId: readNullableString(row, 'learning_unit_id', questionPath),
       type: readString(row, 'type', questionPath),
       interactionMode: readString(row, 'interaction_mode', questionPath),
       stem: readString(row, 'stem', questionPath),
@@ -250,7 +298,9 @@ function decodeDueReviewTarget(input: unknown): DueReviewTarget {
   }
   return {
     cardId: readString(root, 'card_id', path),
-    learningUnitId: readString(root, 'learning_unit_id', path),
+    targetKind: readTargetKind(root, path),
+    learningUnitId: readNullableString(root, 'learning_unit_id', path),
+    objectiveVersionId: readNullableString(root, 'objective_version_id', path),
     unitTitle: readString(root, 'unit_title', path),
     dueAt: readString(root, 'due_at', path),
     question,
