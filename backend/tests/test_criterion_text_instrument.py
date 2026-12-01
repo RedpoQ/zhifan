@@ -16,7 +16,7 @@ import pytest
 
 from app.services import goal_objective_service as objectives
 from app.services import instrument_objective_service as instruments, question_service
-from app.services.answer_service import submit_answer_in_connection
+from app.services.answer_service import submit_answer, submit_answer_in_connection
 from app.services.evidence_aggregation_service import read_claim_profile
 from app.services.evidence_interpretation_service import read_evidence_ledger
 from app.services.retrieval_contract import (
@@ -92,14 +92,65 @@ def test_material_free_chain_reaches_supporting_evidence(db):
     assert "criterion_text_contract_observation_only" in profile["limitations"]
 
 
+def counts(path):
+    with closing(database.get_connection(path)) as conn:
+        return {
+            table: conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+            for table in ("answer_attempts", "weakness_items", "questions",
+                          "fsrs_cards", "release_review_attempts")
+        }
+
+
 def test_wrong_answer_is_counter_evidence_and_never_claims_material(db):
-    _, generated = material_free_question(db)
-    # A material-free Instrument has no WeaknessItem owner, so this path is asked
-    # for Evidence only; the Attempt itself is written by the ordinary service.
-    assert answer(db, generated.id, "完全不同的答案", sync_weakness=False).result == "wrong"
-    record = read_evidence_ledger(db_path=db)[0]
+    """The ordinary learner path: default parameters, no internal switch."""
+    ov, generated = material_free_question(db)
+    before = counts(db)
+    result = submit_answer(generated.id, "完全不同的答案", db_path=db)
+    assert result is not None and result.result == "wrong"
+    # A material-free Instrument owns no unit-scoped WeaknessItem and no release
+    # card scope: the Attempt and its Evidence are the whole record, and nothing
+    # is written with an owner the Objective never named.
+    assert result.weakness_item_id is None and result.weakness_evidence is None
+    after = counts(db)
+    assert after["answer_attempts"] == before["answer_attempts"] + 1
+    for table in ("weakness_items", "fsrs_cards", "release_review_attempts"):
+        assert after[table] == before[table] == 0
+    record = read_evidence_ledger(db_path=db, objective_version_id=ov["id"])[0]
     assert record["criterionResult"] == "not_met"
     assert record["contribution"] == "counter"
+
+
+def test_wrong_answer_with_weakness_sync_disabled_is_the_same_evidence(db):
+    """The Evidence path never depends on whether a weakness row was written."""
+    ov, generated = material_free_question(db)
+    assert answer(db, generated.id, "完全不同的答案", sync_weakness=False).result == "wrong"
+    assert counts(db)["weakness_items"] == 0
+    assert read_evidence_ledger(db_path=db, objective_version_id=ov["id"])[0][
+        "contribution"] == "counter"
+
+
+def test_hint_on_a_material_free_instrument_writes_no_unit_scoped_weakness(db):
+    ov, generated = material_free_question(db)
+    with closing(database.get_connection(db)) as conn, conn:
+        result = submit_answer_in_connection(conn, generated.id, FROZEN_TEXT, hint_used=True)
+    assert result.result == "correct"
+    assert result.weakness_item_id is None and result.weakness_evidence is None
+    assert counts(db)["weakness_items"] == 0
+    record = read_evidence_ledger(db_path=db, objective_version_id=ov["id"])[0]
+    assert record["conditionStatus"] == "mismatched"
+    assert record["contribution"] == "unjudgeable"
+
+
+def test_a_unit_scoped_question_still_writes_its_failed_criterion_weakness(db):
+    """Control: the guard above must not disable the ordinary weakness write."""
+    ov = typed_objective(db)
+    generated = instruments.generate_questions_for_objective(ov["id"], "d1-u1", db_path=db)[0]
+    question_service.save_questions([generated], db_path=db)
+    result = answer(db, generated.id, "完全不同的答案")
+    assert result.result == "wrong"
+    assert result.weakness_item_id is not None
+    assert result.weakness_evidence == "failed_criterion"
+    assert counts(db)["weakness_items"] == 1
 
 
 def test_v3_snapshot_names_no_material_identity(db):

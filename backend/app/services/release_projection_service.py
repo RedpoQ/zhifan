@@ -277,6 +277,13 @@ def record_answer_for_release_in_connection(
         return
     occurred_at = _attempt_time(attempt["created_at"])
     unit_id = get_question(conn, attempt["question_id"])["learning_unit_id"]
+    if unit_id is None:
+        # A material-free Instrument (#286) names no LearningUnit, so there is no
+        # release/FSRS scope to schedule. The Attempt and its Evidence are the
+        # whole record; a card naming this Question is the inconsistent pairing.
+        if review_card_id is not None:
+            raise ReleaseReviewCardError("复查卡片与当前题目不匹配。")
+        return
     unit = get_learning_unit(conn, unit_id)
     visible = unit["status"] not in HIDDEN_UNIT_STATUSES and is_current_unit(conn, unit_id)
     if review_card_id is not None:

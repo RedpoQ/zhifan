@@ -11,7 +11,9 @@ from fastapi.testclient import TestClient
 
 from tests.legacy_review_fixtures import snapshot, seed_task, seed_validation
 from app.main import app
-from app.services import answer_service, review_task_service, review_validation_service
+from app.services import (
+    answer_service, review_task_service, review_validation_service, weakness_write_service,
+)
 from app.services.review_task_service import (
     complete_review_task_action,
     get_or_create_review_task,
@@ -1124,11 +1126,13 @@ def test_review_evidence_write_failure_rolls_back_the_whole_answer(
     db_path = database.get_default_database_path()
     seed_validation(db_path, task_id)
     before = snapshot(db_path)
-    original = answer_service.update_weakness_item
+    # The failure-criterion row is written by the weakness write owner, so the
+    # injection point is that module's binding, not answer_service's import.
+    original = weakness_write_service.update_weakness_item
     def fail_after_write(*args, **kwargs):
         original(*args, **kwargs)
         raise RuntimeError("injected after weakness evidence write")
-    monkeypatch.setattr(answer_service, "update_weakness_item", fail_after_write)
+    monkeypatch.setattr(weakness_write_service, "update_weakness_item", fail_after_write)
     with pytest.raises(RuntimeError, match="injected after weakness evidence write"):
         answer_service.submit_answer(question_id, "新的普通错误答案", db_path=db_path)
     assert snapshot(db_path) == before
