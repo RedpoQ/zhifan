@@ -465,7 +465,8 @@ def test_missing_credential_maps_to_model_not_configured(tmp_path: Path) -> None
 
     assert outcome.finish_reason is FinishReason.ERROR
     assert outcome.error_code == "MODEL_NOT_CONFIGURED"
-    assert outcome.error_message == "no API key"
+    assert (outcome.error_message or "").startswith("no API key [")
+    assert "endpoint=api.deepseek.com" in (outcome.error_message or "")
     assert outcome.final_response == "二分查找"
     runtime.close(handle, timeout_seconds=2.0)
 
@@ -1125,6 +1126,12 @@ def test_classify_provider_error_table() -> None:
             "MODEL_NOT_CONFIGURED",
             None,
         ),
+        (
+            {"http_status": 403, "message": "insufficient quota for account"},
+            ProviderErrorKind.PROVIDER_UNAVAILABLE,
+            "PROVIDER_UNAVAILABLE",
+            403,
+        ),
     ]
     for kwargs, kind, domain, status in cases:
         failure = classify_provider_error(**kwargs)
@@ -1192,4 +1199,33 @@ def test_missing_credential_has_no_http_status(tmp_path: Path) -> None:
 
     assert outcome.error_code == "MODEL_NOT_CONFIGURED"
     assert outcome.http_status is None
+    runtime.close(handle, timeout_seconds=2.0)
+
+
+def test_failed_dsh_run_includes_provider_model_and_sanitized_endpoint(
+    tmp_path: Path,
+) -> None:
+    runtime, _homes = make_runtime(tmp_path, mode="auth401")
+    recorder = Recorder()
+    handle = runtime.start(
+        RuntimeStartRequest(
+            run_id="run-ctx",
+            config=snapshot(
+                base_url="https://user:topsecret@api.example.com:8443/v1?api_key=leak#frag"
+            ),
+            user_input="ping",
+        ),
+        recorder,
+    )
+
+    outcome = recorder.wait()
+
+    assert outcome.finish_reason is FinishReason.ERROR
+    msg = outcome.error_message or ""
+    assert "provider=deepseek-official/profile-1" in msg
+    assert "model=deepseek-v4-flash" in msg
+    assert "endpoint=api.example.com:8443/v1" in msg
+    assert "topsecret" not in msg
+    assert "api_key=leak" not in msg
+    assert "frag" not in msg
     runtime.close(handle, timeout_seconds=2.0)

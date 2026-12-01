@@ -497,6 +497,62 @@ def test_a_provider_with_no_usable_credential_skips_the_chat_probe(
     assert [entry["path"] for entry in seen] == ["/v1/models"]
 
 
+def test_test_connection_verify_chat_false_probes_only_models(
+    db_path: Path, tmp_path: Path
+) -> None:
+    _wire(db_path, tmp_path)
+    client = _client()
+
+    with _models_server() as (base_url, seen):
+        client.post(
+            "/api/agent/providers",
+            json=_provider_body(baseUrl=base_url, apiKey=SECRET_VALUE),
+        )
+        response = client.post(
+            "/api/agent/providers/magpie/test", json={"verifyChat": False}
+        )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["reachable"] is True
+    assert body["chatVerified"] is False
+    assert body["chatHttpStatus"] is None
+    assert body["providerId"] == "magpie"
+    assert body["modelId"] == MODEL
+    assert body["endpoint"].endswith("/v1")
+    assert [entry["path"] for entry in seen] == ["/v1/models"]
+    assert "对话可用" not in body["message"]
+
+
+def test_test_connection_models_failure_includes_sanitized_context(
+    db_path: Path, tmp_path: Path
+) -> None:
+    _wire(db_path, tmp_path)
+    client = _client()
+
+    with _models_server(
+        status=403, body={"error": {"message": f"IP not allowed for {SECRET_VALUE}"}}
+    ) as (base_url, _seen):
+        client.post(
+            "/api/agent/providers",
+            json=_provider_body(baseUrl=f"{base_url}?token=secret-query", apiKey=SECRET_VALUE),
+        )
+        response = client.post(
+            "/api/agent/providers/magpie/test", json={"verifyChat": False}
+        )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["reachable"] is False
+    assert body["httpStatus"] == 403
+    assert "token=secret-query" not in response.text
+    assert SECRET_VALUE not in response.text
+    assert body["providerId"] == "magpie"
+    assert body["modelId"] == MODEL
+    assert body["endpoint"].endswith("/v1")
+    assert "IP not allowed" in body["message"]
+
+
 # ---------------------------------------------------------------------------
 # Prices and usage aggregation
 # ---------------------------------------------------------------------------
