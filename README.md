@@ -1,6 +1,6 @@
 # 知返 / Zhifan Learning
 
-知返是本地优先、以统一学习 Agent 为核心的个人学习工作台。目标是让用户在软件内理解、练习、修正和复习，并把产品外的必要学习记录接回来，帮助下一次继续。
+知返是 AI 原生、本地优先、以统一学习 Agent 为核心的个人学习工作台。目标是让用户在软件内理解、练习、修正和复习，并把产品外的必要学习记录接回来，帮助下一次继续。
 
 目标产品支持从问题、目标、资料或笔记开始，先学习，再逐步规划。Agent 与直接操作界面共享目标、内容和活动。完整范围见 [PRD](docs/PRD.md)，其中的目标能力不表示当前代码已交付。
 
@@ -13,7 +13,7 @@
 | Desktop 通信 | Tauri → Rust → stdio NDJSON → Python worker → FastAPI；正式业务不依赖本地 HTTP 监听 |
 | 技术栈 | React + TypeScript + Vite（前端）/ FastAPI + SQLite（后端）/ Tauri 2 + Rust（桌面壳）；Python 版本固定见 `backend/.python-version` |
 | 浏览器开发 | React 通过同一业务 client 的 HTTP Transport 使用 FastAPI |
-| 本地与模型 | 数据默认本地保存；使用远程模型时会发送该功能所需内容。无 Key 保留已有本地基础路径 |
+| 本地与模型 | 数据默认本地保存；使用远程模型时会发送该功能所需内容。资料、阅读、笔记、历史与复习调度不调用模型；需要模型的能力在无可用模型时明确失败，keyless Provider 属于合法模型配置（[PRODUCT_DEFINITION](docs/PRODUCT_DEFINITION.md) `DEF-07`） |
 
 当前实现、未验收项与限制见 [CURRENT_PRODUCT_SCOPE](docs/CURRENT_PRODUCT_SCOPE.md)。实时任务状态见 GitHub Issue/PR 与 Herdr task board；代码事实见 Git。
 代码版本号不等于公开发布。
