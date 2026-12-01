@@ -503,9 +503,12 @@ def read_thread_release_summary(
         if thread is None:
             return None
         source = json.loads(thread["source_json"] or "null")
-        if source is None:
+        # A thread may start from a conversation context or from nothing at all;
+        # neither names a document, so there are no units to count.
+        document_id = None if source is None else source.get("documentId")
+        if document_id is None:
             return ReleaseSummary(released=0, total=0)
-        units = list_current_learning_units(conn, source["documentId"])
+        units = list_current_learning_units(conn, document_id)
         projections = _project_units(
             conn,
             (unit["id"] for unit in units if unit["status"] not in HIDDEN_UNIT_STATUSES),
