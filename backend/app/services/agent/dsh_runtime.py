@@ -76,6 +76,7 @@ from app.services.agent.provider_failures import (
     ProviderFailure,
     classify_provider_error,
     extract_http_status,
+    with_provider_context,
 )
 from app.services.agent.run_service import RunInterrupted
 from app.services.agent.runtime_adapter import (
@@ -310,9 +311,13 @@ class _Session:
                         RuntimeOutcome(
                             finish_reason=FinishReason.ERROR,
                             error_code="PROVIDER_UNAVAILABLE",
-                            error_message=(
+                            error_message=with_provider_context(
                                 "the DSH runtime exited before the run finished "
-                                f"({self.process.diagnostics()})"
+                                f"({self.process.diagnostics()})",
+                                provider=self.config.provider,
+                                provider_id=self.config.provider_profile_id,
+                                model_id=self.config.model_id,
+                                base_url=self.config.base_url,
                             ),
                         )
                     )
@@ -375,7 +380,13 @@ class _Session:
                 RuntimeOutcome(
                     finish_reason=FinishReason.ERROR,
                     error_code="PROVIDER_UNAVAILABLE",
-                    error_message=redact_exception(exc, self._redactions),
+                    error_message=with_provider_context(
+                        redact_exception(exc, self._redactions),
+                        provider=self.config.provider,
+                        provider_id=self.config.provider_profile_id,
+                        model_id=self.config.model_id,
+                        base_url=self.config.base_url,
+                    ),
                 )
             )
             return
@@ -411,10 +422,15 @@ class _Session:
             # The adapter reported a failure: classify it once, here, so the
             # run's error code, provider code and HTTP status stay consistent.
             failure_kwargs = turn.failure(model_id=self.config.model_id).outcome_kwargs()
-            if isinstance(failure_kwargs.get("error_message"), str):
-                failure_kwargs["error_message"] = redact_text(
-                    failure_kwargs["error_message"], self._redactions
-                )
+            raw_msg = failure_kwargs.get("error_message")
+            redacted = redact_text(raw_msg, self._redactions) if isinstance(raw_msg, str) else ""
+            failure_kwargs["error_message"] = with_provider_context(
+                redacted,
+                provider=self.config.provider,
+                provider_id=self.config.provider_profile_id,
+                model_id=self.config.model_id,
+                base_url=self.config.base_url,
+            )
         self._finish(
             RuntimeOutcome(
                 finish_reason=mapped,

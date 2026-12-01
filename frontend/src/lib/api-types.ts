@@ -495,6 +495,10 @@ export type AgentProviderConnectionTest = {
   chatMessage?: string
   /** Frozen domain code when the chat probe was refused (`AUTH_INVALID`, ...). */
   chatErrorCode?: string | null
+  providerId?: string
+  providerName?: string
+  modelId?: string
+  endpoint?: string
   authMode?: AgentProviderAuthMode | null
   authStatus?: AgentProviderAuthStatus | null
   credentialConfigured?: boolean

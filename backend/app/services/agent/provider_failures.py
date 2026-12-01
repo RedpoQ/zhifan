@@ -17,6 +17,8 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from typing import Any, Mapping
+from urllib.parse import SplitResult, urlsplit
 
 from app.services.agent.runtime_adapter import PROVIDER_ERROR_TO_DOMAIN, ProviderErrorKind
 
@@ -48,6 +50,17 @@ _MODEL_HINTS = (
     "no adapter registered",
     "model not found",
     "model is not configured",
+)
+_UNAVAILABLE_403_HINTS = (
+    "quota",
+    "insufficient_quota",
+    "rate limit",
+    "rate_limit",
+    "too many requests",
+    "balance",
+    "billing",
+    "credit",
+    "capacity",
 )
 
 
@@ -128,6 +141,8 @@ def classify_provider_error(
         kind = ProviderErrorKind.MISSING_CREDENTIAL
     elif status in (403, 404) and names_model:
         kind = ProviderErrorKind.MODEL_NOT_ENTITLED
+    elif status == 403 and any(hint in lowered for hint in _UNAVAILABLE_403_HINTS):
+        kind = ProviderErrorKind.PROVIDER_UNAVAILABLE
     elif status in (401, 403) or code_upper in {"AUTH", "AUTH_INVALID", "UNAUTHORIZED"}:
         kind = ProviderErrorKind.AUTH_INVALID
         # An auth failure without a status is still an auth failure: 401 is the
@@ -155,8 +170,155 @@ def classify_provider_error(
     )
 
 
+def parse_endpoint_parts(base_url: str) -> SplitResult | None:
+    """Parse a configured base URL for local checks and sanitized display."""
+
+    candidate = (base_url or "").strip()
+    if not candidate:
+        return None
+    if "://" not in candidate:
+        candidate = "http://" + candidate
+    try:
+        parts = urlsplit(candidate)
+        _ = parts.port
+    except ValueError:
+        return None
+    return parts
+
+
+def endpoint_label(base_url: str) -> str:
+    """``host[:port]/path`` of a configured endpoint without userinfo/query/fragment."""
+
+    parts = parse_endpoint_parts(base_url)
+    if parts is None or not parts.hostname:
+        return "<invalid base_url>"
+    port = f":{parts.port}" if parts.port else ""
+    host = parts.hostname
+    display = f"[{host}]" if ":" in host else host
+    return f"{display}{port}{parts.path.rstrip('/')}"
+
+
+def format_provider_context(
+    *,
+    provider: str | None,
+    provider_id: str,
+    model_id: str | None,
+    base_url: str,
+) -> str:
+    """Sanitized provider, model, and endpoint summary appended after classification."""
+
+    name = (provider or "").strip()
+    who = f"{name}/{provider_id}" if name and name != provider_id else provider_id
+    model = (model_id or "").strip() or "(unset)"
+    return f"provider={who}, model={model}, endpoint={endpoint_label(base_url)}"
+
+
+def with_provider_context(
+    message: str | None,
+    *,
+    provider: str | None,
+    provider_id: str,
+    model_id: str | None,
+    base_url: str,
+) -> str:
+    """Attach provider/model/endpoint context without altering failure classification."""
+
+    context = format_provider_context(
+        provider=provider,
+        provider_id=provider_id,
+        model_id=model_id,
+        base_url=base_url,
+    )
+    body = (message or "").strip()
+    if not body:
+        return context
+    if context in body:
+        return body
+    return f"{body} [{context}]"
+
+
+def models_probe_failure_message(
+    *,
+    status: int | None,
+    upstream: str,
+    provider_name: str,
+    provider_id: str,
+    model_id: str,
+    base_url: str,
+    exc_name: str | None = None,
+) -> str:
+    """Build a sanitized diagnostic sentence for a failed ``GET /models`` probe."""
+
+    if status is None:
+        base = f"the provider could not be reached: {exc_name or 'NetworkError'}"
+    elif upstream:
+        base = f"the provider answered HTTP {status}: {upstream}"
+    else:
+        base = f"the provider answered HTTP {status}"
+    return with_provider_context(
+        base,
+        provider=provider_name,
+        provider_id=provider_id,
+        model_id=model_id,
+        base_url=base_url,
+    )
+
+
+def upstream_error_text(response: Any) -> str:
+    """Bounded error message extracted from an OpenAI-compatible error body."""
+
+    try:
+        body = response.json()
+    except ValueError:
+        return ""
+    error = body.get("error") if isinstance(body, Mapping) else None
+    message = error.get("message") if isinstance(error, Mapping) else None
+    return message[:500] if isinstance(message, str) else ""
+
+
+def chat_failure_message(kind: ProviderErrorKind, status: int | None) -> str:
+    """User-facing summary for a chat probe failure classified by cause."""
+
+    if kind is ProviderErrorKind.AUTH_INVALID:
+        return f"模型列表可读，但对话被拒（HTTP {status or 401}）"
+    if kind in (
+        ProviderErrorKind.MODEL_NOT_ENTITLED,
+        ProviderErrorKind.MODEL_NOT_CONFIGURED,
+    ):
+        return "模型列表可读，但当前模型不可用"
+    if status is None:
+        return "模型列表可读，但对话失败"
+    return f"模型列表可读，但对话失败（HTTP {status}）"
+
+
+def extract_model_ids(response: Any) -> tuple[str, ...]:
+    """Model ids from an OpenAI-compatible ``/models`` response body."""
+
+    try:
+        body = response.json()
+    except ValueError:
+        return ()
+    data = body.get("data") if isinstance(body, Mapping) else None
+    if not isinstance(data, list):
+        return ()
+    ids: list[str] = []
+    for entry in data:
+        identifier = entry.get("id") if isinstance(entry, Mapping) else None
+        if isinstance(identifier, str) and identifier:
+            ids.append(identifier)
+    return tuple(ids)
+
+
 __all__ = [
     "ProviderFailure",
+    "chat_failure_message",
     "classify_provider_error",
+    "endpoint_label",
     "extract_http_status",
+    "extract_model_ids",
+    "format_provider_context",
+    "models_probe_failure_message",
+    "parse_endpoint_parts",
+    "upstream_error_text",
+    "with_provider_context",
 ]

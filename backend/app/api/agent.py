@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Literal, Mapping
 
-from fastapi import APIRouter, HTTPException, Query, Response
+from fastapi import APIRouter, Body, HTTPException, Query, Response
 from pydantic import BaseModel, Field, model_validator
 
 from app.services.agent.action_dispatcher import (
@@ -480,22 +480,24 @@ class PriceRequest(BaseModel):
     priceVersion: str = Field(min_length=1, max_length=64)
 
 
+class ConnectionTestRequest(BaseModel):
+    verifyChat: bool = True
+
+
 class ConnectionTestResponse(BaseModel):
     reachable: bool
     httpStatus: int | None = None
     latencyMs: int | None = None
     modelIds: list[str] = Field(default_factory=list)
     message: str
-    # "The model list answered" and "a run would actually talk" are two facts
-    # (#173). ``chatVerified`` is the second one; ``chatErrorCode`` is the frozen
-    # domain code (``AUTH_INVALID`` / ``MODEL_NOT_ENTITLED`` / ...) when the chat
-    # probe was refused, and ``None`` when it succeeded or was skipped.
     chatVerified: bool = False
     chatHttpStatus: int | None = None
     chatMessage: str = ""
     chatErrorCode: str | None = None
-    # The same readiness the provider list/capability report, so "HTTP 401" can
-    # be explained as a missing key rather than only as a server answer.
+    providerId: str = ""
+    providerName: str = ""
+    modelId: str = ""
+    endpoint: str = ""
     authMode: str | None = None
     authStatus: str | None = None
     credentialConfigured: bool = False
@@ -505,14 +507,10 @@ class ConnectionTestResponse(BaseModel):
 
 class ProviderListResponse(BaseModel):
     providers: list[dict[str, object]]
-    #: The provider a run without ``profileId`` would use, so the settings screen
-    #: can mark it without inferring a selection from the list order.
     activeProviderId: str | None = None
 
 
 class ActiveProviderRequest(BaseModel):
-    """``PUT /agent/active-provider`` body: the one selection write entry."""
-
     providerId: str = Field(min_length=1)
 
 
@@ -527,7 +525,6 @@ class UsageReportResponse(BaseModel):
     to: str
     buckets: list[dict[str, object]]
     totals: dict[str, object]
-
     model_config = {"populate_by_name": True}
 
 
@@ -1108,11 +1105,15 @@ def delete_provider(provider_id: str) -> Response:
 @router.post(
     "/agent/providers/{provider_id}/test", response_model=ConnectionTestResponse
 )
-def test_provider_connection(provider_id: str) -> ConnectionTestResponse:
-    """Probe the provider: a real ``/models`` read, then one real 1-token chat."""
+def test_provider_connection(
+    provider_id: str, request: ConnectionTestRequest | None = Body(default=None)
+) -> ConnectionTestResponse:
+    """Probe ``/models`` and optionally run one 1-token chat check."""
 
     try:
-        probe = _providers().test_connection(provider_id)
+        probe = _providers().test_connection(
+            provider_id, verify_chat=True if request is None else request.verifyChat
+        )
     except AgentError as exc:
         raise _http_error(exc) from exc
     return ConnectionTestResponse(**probe.to_wire())  # type: ignore[arg-type]

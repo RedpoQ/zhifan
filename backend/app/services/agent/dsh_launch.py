@@ -41,7 +41,11 @@ from app.services.agent.learning_profile import (
 )
 from app.services.agent.policy_snapshot import GRANT_FREE_WRITE_TOOL
 from app.services.agent.prompt import build_prompt, build_system_prompt, render_dsh_persona_patch
-from app.services.agent.provider_failures import classify_provider_error, extract_http_status
+from app.services.agent.provider_failures import (
+    classify_provider_error,
+    extract_http_status,
+    with_provider_context,
+)
 from app.services.agent.run_credential_delivery import write_private_text
 from app.services.agent.runtime_adapter import (
     RunPreparation,
@@ -535,7 +539,13 @@ def handshake(
             model_id=request.config.model_id,
         )
         raise RuntimeStartError(
-            message,
+            with_provider_context(
+                message,
+                provider=request.config.provider,
+                provider_id=request.config.provider_profile_id,
+                model_id=request.config.model_id,
+                base_url=request.config.base_url,
+            ),
             code=failure.domain_code,
             http_status=failure.http_status,
             provider_code=failure.provider_code,

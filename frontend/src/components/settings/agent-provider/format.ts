@@ -68,19 +68,24 @@ export function formatPricePerMtok(value: number, currency: string): string {
 }
 
 /**
- * 「测试连接」的一句话结论。四件事必须分得开：
+ * 「测试连接」的一句话结论：
  *
- * - 没探测到（`httpStatus` 为 null 且不可达）= 网络或地址不通；
- * - 探测到但被拒绝（401/403）= 密钥验证未通过；
- * - 列表可达、对话也通（`chatVerified`）= 已就绪；
- * - 列表可达、对话没验或被拒（`chatVerified` 为 false）= 别写成「已就绪」。
- *
- * `chatVerified` 缺失（旧后端）时按「未验证对话」显示：不把没测过的事说成好，
- * 也不制造一个它答不了的错误。
- *
- * 结果只用于这一次显示，不写库（后端 `.../test` 本身也不写）。
+ * - 不可达时优先呈现服务端返回的诊断上下文（不含密钥），仅在无详情时按状态码给谨慎提示，
+ *   不将 403/404 武断归因为密钥无效；
+ * - 列表可达且 `chatVerified === true` 时显示「已就绪」；
+ * - 列表可达但对话未验证或被拒时，明确区分为「模型列表可访问 / 对话失败」并附带诊断信息。
  */
+function probeDiagnosticContext(test: AgentProviderConnectionTest): string {
+  const parts: string[] = []
+  const provider = test.providerName?.trim() || test.providerId?.trim()
+  if (provider) parts.push(`Provider: ${provider}`)
+  if (test.modelId?.trim()) parts.push(`Model: ${test.modelId.trim()}`)
+  if (test.endpoint?.trim()) parts.push(`Endpoint: ${test.endpoint.trim()}`)
+  return parts.length > 0 ? `（${parts.join(' · ')}）` : ''
+}
+
 export function describeConnectionTest(test: AgentProviderConnectionTest): string {
+  const ctx = probeDiagnosticContext(test)
   if (test.reachable) {
     const parts: string[] = []
     if (test.chatVerified === true) {
@@ -94,15 +99,28 @@ export function describeConnectionTest(test: AgentProviderConnectionTest): strin
     }
     if (test.latencyMs !== null) parts.push(`耗时 ${test.latencyMs}ms`)
     parts.push(`获取到 ${test.modelIds.length} 个模型`)
-    return parts.join(' · ')
+    const summary = parts.join(' · ')
+    return test.chatVerified === false && test.chatErrorCode && ctx ? `${summary}${ctx}` : summary
   }
-  if (test.httpStatus === 401 || test.httpStatus === 403) {
-    return `密钥验证未通过（状态码 ${test.httpStatus}）`
+  const backendMessage = test.message?.trim()
+  if (backendMessage) {
+    return backendMessage.includes('endpoint=') || !ctx
+      ? backendMessage
+      : `${backendMessage}${ctx}`
+  }
+  if (test.httpStatus === 401) {
+    return `密钥验证未通过（状态码 401）${ctx}`
+  }
+  if (test.httpStatus === 403) {
+    return `请求被服务拒绝（状态码 403，可能是权限、配额或模型限制）${ctx}`
+  }
+  if (test.httpStatus === 404) {
+    return `未找到对应接口（状态码 404，请核对服务地址）${ctx}`
   }
   if (test.httpStatus === null) {
-    return '无法连接到该地址，请检查网络或服务地址'
+    return `无法连接到该地址，请检查网络或服务地址${ctx}`
   }
-  return `服务返回异常（状态码 ${test.httpStatus}）`
+  return `服务返回异常（状态码 ${test.httpStatus}）${ctx}`
 }
 
 /**
