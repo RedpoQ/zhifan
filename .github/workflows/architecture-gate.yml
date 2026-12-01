@@ -60,6 +60,29 @@ jobs:
       fallback: ${{ steps.select.outputs.fallback }}
       reason: ${{ steps.select.outputs.reason }}
     steps:
+      # HTTPS to github.com is unusable from this runner pool: six consecutive
+      # `git ls-remote https://github.com/...` calls timed out at 25 s each while SSH
+      # succeeded 10/10 on the same host. `actions/checkout` clones over HTTPS, so it
+      # waited out that timeout instead of fetching the code. Measured evidence and the
+      # revert path are in docs/CI_SELF_HOSTED_RUNNERS.md.
+      #
+      # This has to be an inline step, not a local composite action: a job cannot use
+      # ./.github/actions/* before the repository exists in its workspace.
+      - name: Route github.com over SSH
+        shell: bash
+        run: |
+          authenticated="$(ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -T git@github.com 2>&1 || true)"
+          case "$authenticated" in
+            *"successfully authenticated"*) ;;
+            *)
+              echo "::error::This runner cannot reach github.com over SSH, and HTTPS is"
+              echo "::error::measured unusable here. Provision ~/.ssh for the runner user"
+              echo "::error::or revert the transport step. Output was: $authenticated"
+              exit 1
+              ;;
+          esac
+          git config --global url."git@github.com:".insteadOf "https://github.com/"
+
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
@@ -124,6 +147,29 @@ jobs:
       # Keep each job within its share of the local WSL host.
       BACKEND_JOBS: '4'
     steps:
+      # HTTPS to github.com is unusable from this runner pool: six consecutive
+      # `git ls-remote https://github.com/...` calls timed out at 25 s each while SSH
+      # succeeded 10/10 on the same host. `actions/checkout` clones over HTTPS, so it
+      # waited out that timeout instead of fetching the code. Measured evidence and the
+      # revert path are in docs/CI_SELF_HOSTED_RUNNERS.md.
+      #
+      # This has to be an inline step, not a local composite action: a job cannot use
+      # ./.github/actions/* before the repository exists in its workspace.
+      - name: Route github.com over SSH
+        shell: bash
+        run: |
+          authenticated="$(ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -T git@github.com 2>&1 || true)"
+          case "$authenticated" in
+            *"successfully authenticated"*) ;;
+            *)
+              echo "::error::This runner cannot reach github.com over SSH, and HTTPS is"
+              echo "::error::measured unusable here. Provision ~/.ssh for the runner user"
+              echo "::error::or revert the transport step. Output was: $authenticated"
+              exit 1
+              ;;
+          esac
+          git config --global url."git@github.com:".insteadOf "https://github.com/"
+
       - uses: actions/checkout@v4
 
       - uses: ./.github/actions/setup-backend-runtime
@@ -158,6 +204,29 @@ jobs:
       run:
         working-directory: frontend
     steps:
+      # HTTPS to github.com is unusable from this runner pool: six consecutive
+      # `git ls-remote https://github.com/...` calls timed out at 25 s each while SSH
+      # succeeded 10/10 on the same host. `actions/checkout` clones over HTTPS, so it
+      # waited out that timeout instead of fetching the code. Measured evidence and the
+      # revert path are in docs/CI_SELF_HOSTED_RUNNERS.md.
+      #
+      # This has to be an inline step, not a local composite action: a job cannot use
+      # ./.github/actions/* before the repository exists in its workspace.
+      - name: Route github.com over SSH
+        shell: bash
+        run: |
+          authenticated="$(ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -T git@github.com 2>&1 || true)"
+          case "$authenticated" in
+            *"successfully authenticated"*) ;;
+            *)
+              echo "::error::This runner cannot reach github.com over SSH, and HTTPS is"
+              echo "::error::measured unusable here. Provision ~/.ssh for the runner user"
+              echo "::error::or revert the transport step. Output was: $authenticated"
+              exit 1
+              ;;
+          esac
+          git config --global url."git@github.com:".insteadOf "https://github.com/"
+
       - uses: actions/checkout@v4
 
       - uses: ./.github/actions/setup-backend-runtime
@@ -208,6 +277,29 @@ jobs:
       run:
         working-directory: frontend
     steps:
+      # HTTPS to github.com is unusable from this runner pool: six consecutive
+      # `git ls-remote https://github.com/...` calls timed out at 25 s each while SSH
+      # succeeded 10/10 on the same host. `actions/checkout` clones over HTTPS, so it
+      # waited out that timeout instead of fetching the code. Measured evidence and the
+      # revert path are in docs/CI_SELF_HOSTED_RUNNERS.md.
+      #
+      # This has to be an inline step, not a local composite action: a job cannot use
+      # ./.github/actions/* before the repository exists in its workspace.
+      - name: Route github.com over SSH
+        shell: bash
+        run: |
+          authenticated="$(ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -T git@github.com 2>&1 || true)"
+          case "$authenticated" in
+            *"successfully authenticated"*) ;;
+            *)
+              echo "::error::This runner cannot reach github.com over SSH, and HTTPS is"
+              echo "::error::measured unusable here. Provision ~/.ssh for the runner user"
+              echo "::error::or revert the transport step. Output was: $authenticated"
+              exit 1
+              ;;
+          esac
+          git config --global url."git@github.com:".insteadOf "https://github.com/"
+
       - uses: actions/checkout@v4
 
       - uses: ./.github/actions/setup-backend-runtime
