@@ -8,8 +8,10 @@ Validation has two tiers:
 
 - **Tier 1** selects checks from the actual change surface for daily work and
   pull requests.
-- **Tier 2** runs the complete application and desktop gate before a merge to
-  `main`, a release tag, or an explicit release check.
+- **Tier 2** runs the complete application and desktop gate. It runs on the
+  nightly schedule, on a release tag, for an explicit release check, and for a
+  change whose surface the planner cannot bound. A pull request and a merge to
+  `main` run Tier 1 against their own change surface.
 
 Never report an unexecuted check as `PASS`.
 
@@ -31,15 +33,36 @@ The dry run prints the selected scopes and test paths without executing them.
 Use it before a long run and include it in delivery evidence when selection is in
 question.
 
+`--integrate` adds a full Tier 2 run for changes to CI execution. CI uses this
+option on the proposed merge for pull requests and on the actual push to `main`.
+For a push, use the previous `main` revision as the base:
+
+```bash
+bash scripts/verify.sh changed --integrate --base <previous-main-sha> --dry-run
+```
+
+CI execution includes `TEST_GATE.md`, GitHub workflows, the backend setup
+composite action, `scripts/ci/`, `scripts/verify.sh`, the planner, the
+backend and frontend wrappers, and `scripts/check_verify_skill.py`. The list is
+the whole rule. The two scripts the planning job also runs
+(`scripts/pr-preflight.sh`, `scripts/check_migration_numbers.py`) stay targeted
+to their own regression test: a change to them can only fail the plan job
+visibly, not alter what the other jobs run.
+A missing or unusable comparison, including an empty diff in integration mode,
+also selects Tier 2.
+
 ### Selection rules
 
 | Changed surface | Required validation |
 | --- | --- |
 | Documentation, governance, or non-verification skills only | Documentation checks. No product suite. |
-| Validation tooling: verifier (`scripts/verify*.sh`), planner, backend/frontend wrapper, worktree scripts (`scripts/worktree-*.sh`), verification-map checker (`scripts/check_verify_skill.py`, which adds `tests/test_verify_skill_check.py`), validation workflow, CI runner infrastructure (`scripts/ci/`), `TEST_GATE.md`, or verification skill (`.claude/skills/verify/`, `.agents/skills/verify/`) | Documentation checks plus `tests/test_verification_plan.py`, `tests/test_verify_script.py`, and `tests/test_worktree_audit.py`, with architecture gates once. |
+| CI workflow, backend setup composite action, verifier (`scripts/verify*.sh`), planner, backend and frontend wrappers, `scripts/verification-evidence.py`, runner infrastructure (`scripts/ci/`), `TEST_GATE.md`, or verification skill | Documentation checks, `tests/test_verification_plan.py`, and `tests/test_verify_script.py`, with architecture gates once. See `--integrate` above for changes to CI execution. |
+| Verification-map checker (`scripts/check_verify_skill.py`) | Documentation checks and `tests/test_verify_skill_check.py`, with architecture gates once. |
+| Worktree scripts (`scripts/worktree-*.sh`) | Documentation checks, `tests/test_worktree_audit.py`, and the planner and verifier regression tests, with architecture gates once. |
+| Dev-loop helpers (`scripts/task-brief.sh`, `scripts/pr-body.sh`, or `scripts/agent-handoff.sh`) | Documentation checks and `tests/test_dev_loop_scripts.py`, with architecture gates once. |
 | Startup benchmark scripts (`scripts/perf/`) | Validation-tooling checks plus an isolated run of the changed script. Use Windows for the native startup benchmark and a production frontend bundle for the Chromium HTTP proxy. See [benchmark instructions](../scripts/perf/README.md). |
-| Localized backend code | Matching pytest files plus the four architecture gate files, collected once. |
-| Backend test only | That pytest file plus the four architecture gate files, collected once. |
+| Localized backend code | Matching pytest files plus the architecture gate files, collected once. |
+| Backend test only | That pytest file plus the architecture gate files, collected once. |
 | Architecture gate file or baseline | Full backend suite once. The full collection already contains the gates. |
 | Shared backend boundary | Full backend suite once. |
 | Localized frontend code or test | Matching Vitest files plus lint and build. |
@@ -66,6 +89,13 @@ Full backend validation is mandatory for these shared boundaries:
 - shared test fixtures, `conftest.py`, architecture gates, and their baseline;
 - `backend/pyproject.toml` or `backend/.python-version`.
 
+Markdown under `backend/app/` or `backend/tests/fixtures/` is application content,
+not documentation: the shipped agent prompts and the frozen source fixtures are
+classified as backend code, so editing one runs the backend gate. A `README.md`
+under those two trees stays documentation. A path the validation-tooling table
+names is classified by that table first, so `scripts/perf/README.md` runs the
+tooling regression tests.
+
 A change to more than eight backend modules, or a selection broader than 40 test
 files, also uses the full backend suite.
 
@@ -91,7 +121,7 @@ bash scripts/verify.sh cross \
   --frontend-test src/lib/api-errors.test.ts
 ```
 
-Explicit backend targets still include the four architecture gates. Passing a
+Explicit backend targets still include the architecture gates. Passing a
 gate file as a target does not execute it twice. Explicit frontend targets still
 run lint and build.
 
@@ -139,18 +169,20 @@ Windows desktop acceptance.
 
 ## CI contract
 
-`.github/workflows/architecture-gate.yml` has a planning job and conditional
-backend, docs, frontend, and Tauri jobs.
+`.github/workflows/architecture-gate.yml` runs documentation checks in `plan`
+and starts backend, frontend, and Tauri jobs as selected.
 
-- Pull requests check the head commit for [migration number collisions](ARCHITECTURE_CONTRACT.md#61-迁移编号)
-  with `origin/main`, then use `verify.sh changed --base <base-sha> --dry-run`
-  to select jobs.
-- Pushes to `main` and `v*` tags use the complete Tier 2 plan.
-- CI creates `backend/.venv` and runs `npm ci` for the selected jobs. The Tauri
-  job checks the Linux build dependencies provisioned on the local runner before
-  calling `verify.sh`.
-- CI does not run the four architecture gate files separately from a full backend
-  run. They are collected once by pytest.
+- Pull requests check base ancestry and [migration number collisions](ARCHITECTURE_CONTRACT.md#61-迁移编号),
+  then run `verify.sh changed --integrate` against the PR base SHA on GitHub's
+  proposed merge commit.
+- Each push to `main` runs the same selection against the push's `before` SHA.
+  Each push keeps its own run so a later push cannot skip earlier changes.
+- Nightly CI runs the complete Tier 2 gate on `main` at 19:17 UTC. Pushes of
+  `v*` tags also run Tier 2. Run `verify.sh full` for pre-release validation.
+- CI creates `backend/.venv` and runs `npm ci` for the selected jobs. Self-hosted
+  runners use their local package caches. The Tauri job checks the Linux build
+  dependencies before calling `verify.sh`.
+- Full backend runs collect the architecture gates once as part of pytest.
 
 The workflow defines jobs, not branch-protection requirements. Required checks
 remain a GitHub repository setting.

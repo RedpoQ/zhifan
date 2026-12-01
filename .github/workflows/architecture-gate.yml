@@ -5,7 +5,7 @@ name: architecture-gate
 # The repository variables select runner labels for each job. When a variable is
 # unset, the job targets the local WSL pool:
 #
-#   ZHIFAN_CI_RUNNER_LIGHT     - plan, docs
+#   ZHIFAN_CI_RUNNER_LIGHT     - plan
 #   ZHIFAN_CI_RUNNER_BACKEND   - backend
 #   ZHIFAN_CI_RUNNER_FRONTEND  - frontend
 #   ZHIFAN_CI_RUNNER_TAURI     - tauri
@@ -16,19 +16,32 @@ name: architecture-gate
 #
 # `timeout-minutes` bounds a job so a dead runner or a hung test fails the check
 # instead of blocking a pull request indefinitely.
+#
+# Trigger semantics:
+#
+#   pull_request       select from the change surface against the PR base.
+#   push to main       trunk integration: select from the merged change surface
+#                      and escalate to full Tier 2 when the gate itself changes.
+#   push of a v* tag   release point: complete Tier 2 regression.
+#   schedule           nightly complete Tier 2 regression against main.
 
 on:
   pull_request:
   push:
     branches: [main]
     tags: ['v*']
+  schedule:
+    - cron: '17 19 * * *'
 
 permissions:
   contents: read
 
+# Each push, branch or tag, validates its own before/after range, so a later
+# push must never cancel or replace it in the pending queue. A pull request
+# collapses superseded runs.
 concurrency:
-  group: architecture-gate-${{ github.ref }}
-  cancel-in-progress: true
+  group: architecture-gate-${{ github.event_name }}-${{ github.event_name == 'push' && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   plan:
@@ -37,7 +50,6 @@ jobs:
     outputs:
       changed_count: ${{ steps.select.outputs.changed_count }}
       changed_paths: ${{ steps.select.outputs.changed_paths }}
-      run_docs: ${{ steps.select.outputs.run_docs }}
       run_backend: ${{ steps.select.outputs.run_backend }}
       backend_scope: ${{ steps.select.outputs.backend_scope }}
       backend_tests: ${{ steps.select.outputs.backend_tests }}
@@ -69,16 +81,28 @@ jobs:
         id: select
         env:
           EVENT_NAME: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          REF_TYPE: ${{ github.ref_type }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
         shell: bash
         run: |
           set -euo pipefail
           plan_file="$RUNNER_TEMP/verify-plan.txt"
-          if [[ "$EVENT_NAME" == "pull_request" ]]; then
-            bash scripts/verify.sh changed --base "$BASE_SHA" --dry-run | tee "$plan_file"
-          else
-            bash scripts/verify.sh full --dry-run | tee "$plan_file"
-          fi
+          case "$EVENT_NAME" in
+            pull_request)
+              bash scripts/verify.sh changed --integrate --base "$PR_BASE_SHA" --dry-run | tee "$plan_file"
+              ;;
+            push)
+              if [[ "$REF_TYPE" == "branch" && -n "$PUSH_BEFORE_SHA" ]]; then
+                bash scripts/verify.sh changed --integrate --base "$PUSH_BEFORE_SHA" --dry-run | tee "$plan_file"
+              else
+                bash scripts/verify.sh full --dry-run | tee "$plan_file"
+              fi
+              ;;
+            *)
+              bash scripts/verify.sh full --dry-run | tee "$plan_file"
+              ;;
+          esac
           while IFS='=' read -r key value; do
             case "$key" in
               changed_count|changed_paths|run_docs|run_backend|backend_scope|backend_tests|run_frontend|frontend_scope|frontend_tests|run_tauri|fallback|reason)
@@ -86,6 +110,10 @@ jobs:
                 ;;
             esac
           done < "$plan_file"
+
+      - name: Check documentation whitespace, links, and references
+        if: steps.select.outputs.run_docs == 'true'
+        run: bash scripts/verify.sh docs
 
   backend:
     needs: plan
@@ -119,21 +147,6 @@ jobs:
           done
           bash scripts/verify.sh backend "${args[@]}"
 
-  docs:
-    needs: plan
-    if: needs.plan.outputs.run_docs == 'true'
-    runs-on: ${{ fromJSON(vars.ZHIFAN_CI_RUNNER_LIGHT || '["self-hosted","zhifan-ci-fast"]') }}
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version-file: backend/.python-version
-
-      - name: Check documentation whitespace, links, and references
-        run: bash scripts/verify.sh docs
-
   frontend:
     needs: plan
     if: needs.plan.outputs.run_frontend == 'true'
@@ -153,8 +166,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version-file: .node-version
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
 
       - name: Install frontend dependencies
         run: npm ci
@@ -204,8 +215,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version-file: .node-version
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
 
       - name: Check Linux Tauri build dependencies
         shell: bash

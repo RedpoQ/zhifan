@@ -104,7 +104,7 @@
 
 - `python3 scripts/check_docs_links.py`：只读检查两个方向——Markdown 相对链接是否指向存在的文件；
   `ACTIVE` 文档里反引号包裹的仓内路径是否存在。它是 `TEST_GATE` 的文档门禁，
-  由 `scripts/verify.sh docs` 和 CI 文档 job 执行。
+  由 `scripts/verify.sh docs` 执行，CI 入口见 [TEST_GATE.md](TEST_GATE.md#ci-contract)。
   历史文档（`docs/reports/`、`docs/ux/`、`archive/`、`product/`、`AI_WORKLOG`、`CHANGELOG_DEV`）里的
   失效源码路径是历史，不要求修。
 - `python3 scripts/check_verify_skill.py`：只读检查验证地图（`.claude/skills/verify/`）——反引号包裹的仓内路径是否存在，

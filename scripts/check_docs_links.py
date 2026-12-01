@@ -33,7 +33,7 @@ Four checks, all purely static (no imports of app code, no network, no writes):
    left to check 3 so this check never guesses an owner.
 
 This is the documentation gate in ``docs/TEST_GATE.md``. ``scripts/verify.sh docs``
-runs it locally, and the CI docs job runs the same verifier mode.
+runs it locally, and the CI `plan` job runs the same verifier mode.
 
 Usage:
     python3 scripts/check_docs_links.py [--repo-root PATH] [-v]

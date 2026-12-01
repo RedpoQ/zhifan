@@ -41,17 +41,14 @@ BASELINE_VALIDATION_TESTS = (
     "tests/test_verify_script.py",
 )
 
-# Validation tooling. Editing one of these is validation work, not product work,
-# so it must not pay for the backend suite or the desktop build (#232). Order
-# does not matter; every entry is matched by ``fnmatchcase`` and nothing else.
-#
-# A script that changes the build or the runtime stays out of this table and
-# keeps its heavy path: ``scripts/package_windows_portable.ps1``,
-# ``scripts/portable_python_runtime.py``, ``scripts/dev.ps1``,
-# ``scripts/stop_zhifan_dev.ps1``, and ``scripts/cargo-windows-msvc.ps1`` (the
-# Tauri build, which selects the desktop gate).
+# Validation tools use their own regression tests. Every pattern uses fnmatchcase.
+# Build and runtime scripts use the full or desktop gate.
 VALIDATION_TOOLS = (
     ValidationTool("scripts/verify*.sh", BASELINE_VALIDATION_TESTS),
+    ValidationTool("scripts/agent-handoff.sh", ("tests/test_dev_loop_scripts.py",)),
+    ValidationTool("scripts/pr-body.sh", ("tests/test_dev_loop_scripts.py",)),
+    ValidationTool("scripts/task-brief.sh", ("tests/test_dev_loop_scripts.py",)),
+    ValidationTool("scripts/verification-evidence.py", BASELINE_VALIDATION_TESTS),
     ValidationTool("scripts/plan-verification.py", BASELINE_VALIDATION_TESTS),
     ValidationTool("scripts/backend-python.sh", BASELINE_VALIDATION_TESTS),
     ValidationTool("scripts/frontend-node.sh", BASELINE_VALIDATION_TESTS),
@@ -68,9 +65,21 @@ VALIDATION_TOOLS = (
         ("tests/test_verify_skill_check.py",),
     ),
 )
+# Changes to CI execution require a full run of the gate they affect.
+CI_GATE_FILES = {
+    ".github/actions/setup-backend-runtime/action.yml",
+    "docs/TEST_GATE.md",
+    "scripts/backend-python.sh",
+    "scripts/check_verify_skill.py",
+    "scripts/frontend-node.sh",
+    "scripts/plan-verification.py",
+    "scripts/verify.sh",
+}
+CI_GATE_PREFIXES = (".github/workflows/", "scripts/ci/")
+
 VALIDATION_EXACT = {
     ".gitignore",
-    ".github/workflows/architecture-gate.yml",
+    ".github/actions/setup-backend-runtime/action.yml",
     "backend/tests/test_verification_plan.py",
     "backend/tests/test_verify_script.py",
     "backend/tests/test_verify_skill_check.py",
@@ -87,7 +96,7 @@ VALIDATION_PREFIXES = (
 )
 DOCS_EXACT = {
     # The documentation checker is documentation work, not validation tooling:
-    # its own gate is the docs job it belongs to.
+    # its own gate is the documentation check it runs in.
     "scripts/check_docs_links.py",
 }
 DOCS_PREFIXES = (
@@ -161,6 +170,13 @@ FRONTEND_FULL_EXACT = {
     "frontend/src/lib/transport.ts",
     "frontend/src/test/setup.ts",
 }
+# Markdown the application ships or a test freezes belongs to the backend surface,
+# not to documentation. A README describes its directory, so it stays
+# documentation wherever it sits.
+BACKEND_ASSET_PREFIXES = (
+    "backend/app/",
+    "backend/tests/fixtures/",
+)
 GENERIC_STEMS = {
     "__init__",
     "api",
@@ -272,7 +288,13 @@ def _changed_paths(root: Path, base: str) -> tuple[tuple[str, ...], str | None]:
 
 
 def _is_docs(path: str) -> bool:
-    return path.endswith(".md") or path in DOCS_EXACT or path.startswith(DOCS_PREFIXES)
+    if path in DOCS_EXACT or path.startswith(DOCS_PREFIXES):
+        return True
+    if not path.endswith(".md"):
+        return False
+    if Path(path).name == "README.md":
+        return True
+    return not path.startswith(BACKEND_ASSET_PREFIXES)
 
 
 def _validation_tests(path: str) -> tuple[str, ...] | None:
@@ -365,14 +387,14 @@ def _select_backend(
             if stem in GENERIC_STEMS or domain in GENERIC_STEMS:
                 return "full", (), f"generic backend module changed: {changed}"
             mention = re.compile(rf"(?<![A-Za-z0-9_]){re.escape(stem)}(?![A-Za-z0-9_])")
-            for test_path in test_files:
-                relative = _relative(test_path, root, "backend")
-                if domain and domain in Path(relative).stem:
-                    candidates.add(relative)
-                elif mention.search(contents[test_path]):
-                    candidates.add(relative)
-        if not candidates:
-            return "full", (), "no backend regression test could be selected safely"
+            matches = {
+                _relative(test_path, root, "backend")
+                for test_path in test_files
+                if (domain and domain in test_path.stem) or mention.search(contents[test_path])
+            }
+            if not matches:
+                return "full", (), f"no backend regression test matched: {changed}"
+            candidates.update(matches)
         if len(candidates) > 40:
             return "full", (), "backend impact is too broad for targeted validation"
     elif validation_tests and not candidates:
@@ -407,23 +429,29 @@ def _select_frontend(
             if stem in GENERIC_STEMS:
                 return "full", (), f"generic frontend module changed: {changed}"
             mention = re.compile(rf"(?<![A-Za-z0-9_]){re.escape(stem)}(?![A-Za-z0-9_])")
-            for test_path in test_files:
-                relative = _relative(test_path, root, "frontend")
-                if stem in Path(relative).stem or mention.search(contents[test_path]):
-                    candidates.add(relative)
-        if not candidates:
-            return "full", (), "no frontend regression test could be selected safely"
+            matches = {
+                _relative(test_path, root, "frontend")
+                for test_path in test_files
+                if stem in test_path.stem or mention.search(contents[test_path])
+            }
+            if not matches:
+                return "full", (), f"no frontend regression test matched: {changed}"
+            candidates.update(matches)
         if len(candidates) > 30:
             return "full", (), "frontend impact is too broad for targeted validation"
     return "targeted", tuple(sorted(candidates)), None
 
 
-def plan(root: Path, base: str) -> VerificationPlan:
+def plan(root: Path, base: str, integrate: bool = False) -> VerificationPlan:
     changed, error = _changed_paths(root, base)
-    if error == "no changes to validate against the requested base":
+    if error == "no changes to validate against the requested base" and not integrate:
         raise ValueError(error)
     if error:
         return _full_plan(changed, error)
+    if integrate:
+        for path in changed:
+            if path in CI_GATE_FILES or path.startswith(CI_GATE_PREFIXES):
+                return _full_plan(changed, f"CI gate definition changed: {path}")
 
     backend_production: list[str] = []
     backend_explicit: set[str] = set()
@@ -549,11 +577,16 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--base", required=True, help="Git revision to compare with the working tree")
+    parser.add_argument(
+        "--integrate",
+        action="store_true",
+        help="integration plan: run full Tier 2 for changes to the CI gate",
+    )
     args = parser.parse_args()
 
     root = args.root.resolve()
     try:
-        selected = plan(root, args.base)
+        selected = plan(root, args.base, integrate=args.integrate)
     except ValueError as exc:
         print(str(exc), file=sys.stderr)
         return 2
