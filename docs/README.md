@@ -1,6 +1,6 @@
 # 文档地图
 
-更新：2026-11-27（治理去重）；2026-11-28 补 §7.2 一行（`/` 入口形态差异，issue #161）。本文件只回答「想知道 X 该读哪里」，
+更新：2026-11-27（治理去重）；2026-11-28 补 §7.2 一行（`/` 入口形态差异，issue #161）；2026-11-30 补 §5 ADR 与 §7.1 裁决行（#277）。本文件只回答「想知道 X 该读哪里」，
 每类信息只有一个权威来源；其它文件只许链接，不再复述同一事实。实现事实以源码与
 [CURRENT_PRODUCT_SCOPE](CURRENT_PRODUCT_SCOPE.md) 为准；任务状态以 Git、GitHub 与 Herdr 为准。
 
@@ -90,7 +90,7 @@
 
 **`docs/decisions/`**（ADR 详版）
 
-`ADR-model-is-required`、`ADR-provider-config-source-of-truth`、`ADR-agent-runtime-assembly`、
+`ADR-ai-native-single-track`、`ADR-model-is-required`、`ADR-provider-config-source-of-truth`、`ADR-agent-runtime-assembly`、
 `ADR-agent-learning-loop-continuity`、`ADR-agent-tool-policy-snapshot`、`ADR-openui-catalog-v2-and-agent-skills`、
 `R1-005-review-task-shape`（`DRAFT`）、`R1-005-implementation-plan`（阶段 1 已在 main 执行）。
 索引与背景见 [DECISIONS.md](DECISIONS.md)。
@@ -115,10 +115,11 @@
 
 ### 7.1 已裁决
 
-| 主题 | 裁决结论（2026-11-24） | 依据 |
+| 主题 | 裁决结论（按日期） | 依据 |
 | --- | --- | --- |
 | 独立审查触发条件 | 采纳 [REVIEW_POLICY.md](REVIEW_POLICY.md) §2（默认不派，按需触发），同步更新 [AGENTS.md](../AGENTS.md) §Review | [DECISIONS.md](DECISIONS.md) |
 | 一级导航形态 | 采纳单一学习线程入口（「开始新学习」→ `/`），取消四项一级导航硬约束，同步更新 [PRD.md](PRD.md) §5 与 [UX_BASELINE.md](UX_BASELINE.md)；`/` 打开后的内容形态另见 §7.2 | [DECISIONS.md](DECISIONS.md) |
+| 无模型学习的产品地位 | 采纳 `DEF-07` 与 [`ADR-ai-native-single-track`](decisions/ADR-ai-native-single-track.md)：只维护一条 AI 原生学习主线，取消无模型独立学习闭环承诺；确定性能力保留，入口与测试契约收敛在 `#278`（2026-11-30） | [DECISIONS.md](DECISIONS.md) |
 
 ### 7.2 未裁决（2026-11-25、2026-11-28 核对新增，裁决前不要选边）
 

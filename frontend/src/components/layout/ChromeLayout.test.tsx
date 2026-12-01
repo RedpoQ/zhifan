@@ -184,6 +184,18 @@ beforeEach(() => {
 })
 
 describe('Sidebar two-state toggle: fixed expanded width vs 48px icon rail', () => {
+  it('mounts desktop navigation only at desktop widths', async () => {
+    window.innerWidth = 767
+    renderShell('/overview')
+
+    expect(document.getElementById('desktop-navigation')).toBeNull()
+    expect(screen.getByRole('button', { name: '打开导航' })).toBeInTheDocument()
+
+    window.innerWidth = 768
+    fireEvent(window, new Event('resize'))
+    expect(await screen.findByRole('navigation', { name: '主导航' })).toBeInTheDocument()
+  })
+
   it('renders no resize separator on the left sidebar and toggles cleanly between 220px and 48px', () => {
     const { container } = renderShell('/overview')
     // Agent 关闭时整壳不再渲染任何拖动分隔线（左栏已收成固定两档）。

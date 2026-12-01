@@ -2,7 +2,7 @@
 
 ## Product
 
-知返 is a local-first learning Agent workspace: 组织 → 理解 → 训练 → 复习. Agent 与直接操作工作台共享内容；无 Key 保留本地基础能力。产品目标不等于当前实现，先读 `docs/README.md`。
+知返 is an AI-native, local-first learning Agent workspace: 组织 → 理解 → 训练 → 复习. Agent 与直接操作工作台共享内容；资料、阅读、笔记、历史与复习调度不调用模型，需要模型的能力在无可用模型时明确失败（`docs/PRODUCT_DEFINITION.md` `DEF-07`）。产品目标不等于当前实现，先读 `docs/README.md`。
 Do not expand into generic RAG chat, cloud collaboration, or an agent platform without an explicit product decision.
 
 本文件只做入口与索引。规则细节只在 `docs/README.md` 指向的权威文件里。
