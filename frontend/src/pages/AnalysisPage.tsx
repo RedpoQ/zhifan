@@ -32,13 +32,15 @@ import {
   sessionCreateIdempotencyKey,
   unitReviewPromptBody,
 } from '@/lib/review/review-facts'
+import { findOrCreateUnitThread } from '@/lib/study-thread/open-unit-thread'
 import { useCurrentDocumentId } from '@/lib/use-current-document-id'
 import { useDocument } from '@/lib/use-document'
+import { readUnitsPolicy } from '@/lib/units-policy'
 import {
   formatSourceRefs,
   isTextCorrupted,
 } from '@/lib/utils'
-import { WORKSPACE_PATH } from '@/lib/routes'
+import { WORKSPACE_PATH, studyThreadPath } from '@/lib/routes'
 import { openContent } from '@/lib/workspace/open-content'
 import type {
   LearningUnitResponse,
@@ -297,6 +299,8 @@ export function AnalysisPage() {
   const [weaknessReadState, setWeaknessReadState] = useState<WeaknessReadState>('loading')
   const [loading, setLoading] = useState(true)
   const [generating, setGenerating] = useState(false)
+  // 教学组织是否为按需的显式动作。默认按「关闭」渲染，读不到开关时保持旧行为。
+  const [onDemand, setOnDemand] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [retryCount, setRetryCount] = useState(0)
   const [selectedUnitId, setSelectedUnitId] = useState<string | null>(null)
@@ -334,12 +338,17 @@ export function AnalysisPage() {
       setGenerating(false)
       setError(null)
       try {
+        // 开关先读：打开时「打开学习地图」不是教学组织动作，绝不隐式写库。
+        const policy = await readUnitsPolicy()
+        if (cancelled) return
+        setOnDemand(policy.onDemand)
+
         const data = await getLearningUnits(documentId)
         if (cancelled) return
         if (data.units.length > 0) {
           setUnits(data.units)
           setSelectedUnitId((prev) => prev ?? data.units[0].id)
-        } else {
+        } else if (!policy.onDemand) {
           setGenerating(true)
           const generated = await generateLearningUnits(documentId)
           if (cancelled) return
@@ -347,6 +356,8 @@ export function AnalysisPage() {
           if (generated.units.length > 0) {
             setSelectedUnitId((prev) => prev ?? generated.units[0].id)
           }
+        } else {
+          setUnits([])
         }
       } catch (err) {
         if (!cancelled) setError(err instanceof Error ? err.message : '加载学习单元失败')
@@ -360,6 +371,26 @@ export function AnalysisPage() {
       cancelled = true
     }
   }, [document, documentId])
+
+  /**
+   * 显式组织教学（P2 的入口）。用户点按钮才写库；完成后按返回的覆盖报告刷新列表。
+   */
+  async function handleOrganizeTeaching() {
+    if (generating) return
+    setGenerating(true)
+    setError(null)
+    try {
+      const organized = await generateLearningUnits(documentId)
+      setUnits(organized.units)
+      if (organized.units.length > 0) {
+        setSelectedUnitId((prev) => prev ?? organized.units[0].id)
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '组织教学失败')
+    } finally {
+      setGenerating(false)
+    }
+  }
 
   useEffect(() => {
     if (!documentId) return
@@ -591,7 +622,19 @@ export function AnalysisPage() {
               </Alert>
             )}
 
-            {!loading && !error && !isReprocessing && displayUnits.length === 0 && (
+            {!loading && !error && !isReprocessing && displayUnits.length === 0 && onDemand && (
+              <Card><CardContent className="p-8 text-center" data-unit-list-status="unorganized">
+                <h3 className="font-semibold">资料已可阅读，尚未组织教学</h3>
+                <p className="mt-2 text-sm text-muted-foreground">
+                  导入只产生可读资料。按什么顺序、按哪些章节学习由你决定，组织教学只在你说开始时发生。
+                </p>
+                <Button variant="primary" className="mt-4" disabled={generating} onClick={() => void handleOrganizeTeaching()}>
+                  {generating ? '正在组织教学…' : '组织教学'}
+                </Button>
+              </CardContent></Card>
+            )}
+
+            {!loading && !error && !isReprocessing && displayUnits.length === 0 && !onDemand && (
               <Card><CardContent className="p-8 text-center" data-unit-list-status="empty">
                 <h3 className="font-semibold">暂无学习单元</h3>
                 <p className="mt-2 text-sm text-muted-foreground">本次创建未返回学习单元，不表示资料已经学完。可检查原文件或重新解析。</p>
@@ -756,6 +799,7 @@ function UnitActions({ unit, onOpen }: { unit: LearningUnitResponse; onOpen: () 
       <Button variant="primary" asChild>
         <Link to={`/read/${unit.documentId}/${unit.id}`}>阅读完整正文</Link>
       </Button>
+      <StartUnitStudy unit={unit} />
       <Button asChild variant="secondary">
         <Link to={`/recall/${unit.documentId}/${unit.id}`}>直接主动回忆</Link>
       </Button>
@@ -774,6 +818,71 @@ function UnitActions({ unit, onOpen }: { unit: LearningUnitResponse; onOpen: () 
         旧版训练
       </button>
     </nav>
+  )
+}
+
+/**
+ * 「开始学习」：一个单元进入学习线程的唯一显式动作（Issue #288 P3）。
+ *
+ * 资料陪学与自由探索共用同一个线程工作台，所以这里只负责把单元变成线程并跳转
+ * `/threads/:id`，不新开页面、也不复制线程状态。同单元已有线程时重开那一个
+ * （`findOrCreateUnitThread` 的「先找后建」是唯一实现；知识导图也走它）。
+ *
+ * 阅读、切章节、打开学习地图都不经过这里，所以它们都不会创建线程。
+ */
+function StartUnitStudy({ unit }: { unit: LearningUnitResponse }) {
+  const navigate = useNavigate()
+  const [state, setState] = useState<
+    | { status: 'idle' }
+    | { status: 'opening' }
+    | { status: 'error'; message: string }
+  >({ status: 'idle' })
+  const inFlight = useRef(false)
+  const opening = useRef<AbortController | null>(null)
+
+  useEffect(() => () => opening.current?.abort(), [])
+
+  async function startStudy() {
+    if (inFlight.current) return
+    inFlight.current = true
+    const controller = new AbortController()
+    opening.current = controller
+    setState({ status: 'opening' })
+    try {
+      const threadId = await findOrCreateUnitThread(unit, controller.signal)
+      if (controller.signal.aborted) return
+      navigate(studyThreadPath(threadId))
+    } catch (reason) {
+      if (controller.signal.aborted) return
+      setState({
+        status: 'error',
+        message: reason instanceof Error ? reason.message : '打开学习线程失败',
+      })
+    } finally {
+      if (!controller.signal.aborted) {
+        inFlight.current = false
+        opening.current = null
+      }
+    }
+  }
+
+  return (
+    <span className="inline-flex flex-col items-start gap-1">
+      <Button
+        type="button"
+        variant="secondary"
+        onClick={() => void startStudy()}
+        disabled={state.status === 'opening'}
+        title="为这个单元创建或重开学习线程，进入学习工作台"
+      >
+        {state.status === 'opening' ? '正在打开学习线程…' : '开始学习'}
+      </Button>
+      {state.status === 'error' ? (
+        <span role="alert" className="max-w-xs text-xs text-[var(--error-text)]">
+          {state.message}
+        </span>
+      ) : null}
+    </span>
   )
 }
 

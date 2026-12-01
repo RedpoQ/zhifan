@@ -9,7 +9,8 @@ def create_card(
     conn: sqlite3.Connection,
     *,
     card_id: str,
-    learning_unit_id: str,
+    learning_unit_id: str | None,
+    objective_version_id: str | None,
     model_version: str,
     params_hash: str,
     rating_map_version: str,
@@ -18,12 +19,12 @@ def create_card(
     conn.execute(
         """
         INSERT INTO fsrs_cards (
-          id, learning_unit_id, model_version, params_hash, rating_map_version,
-          state, review_count, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, 'new', 0, ?, ?)
+          id, learning_unit_id, objective_version_id, model_version, params_hash,
+          rating_map_version, state, review_count, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, 'new', 0, ?, ?)
         """,
-        (card_id, learning_unit_id, model_version, params_hash, rating_map_version,
-         created_at, created_at),
+        (card_id, learning_unit_id, objective_version_id, model_version, params_hash,
+         rating_map_version, created_at, created_at),
     )
 
 
@@ -72,13 +73,24 @@ def insert_review(
 
 
 def list_due_cards(conn: sqlite3.Connection, now: str) -> list[sqlite3.Row]:
+    """Every card due now, with its own target identity, read-only.
+
+    Left joins: a card that names an Objective version and no LearningUnit
+    (#286's material-free Instrument) has no unit row to join. A card that names
+    a unit keeps the current-revision test the unit-scoped queue always applied;
+    whether an Objective version's material is still current is #286's answer,
+    not this query's.
+    """
     return list(conn.execute(
-        """SELECT c.id, c.learning_unit_id, c.due_at, u.title AS unit_title,
-                  u.status AS unit_status
+        """SELECT c.id, c.learning_unit_id, c.objective_version_id, c.due_at,
+                  u.title AS unit_title, u.status AS unit_status,
+                  CASE WHEN u.id IS NULL THEN 0
+                       WHEN u.content_revision_id = d.current_content_revision_id THEN 1
+                       ELSE 0 END AS unit_current
            FROM fsrs_cards c
-           JOIN learning_units u ON u.id = c.learning_unit_id
-           JOIN documents d ON d.id = u.document_id
-           WHERE c.due_at <= ? AND u.content_revision_id = d.current_content_revision_id
+           LEFT JOIN learning_units u ON u.id = c.learning_unit_id
+           LEFT JOIN documents d ON d.id = u.document_id
+           WHERE c.due_at <= ?
            ORDER BY c.due_at, c.id""",
         (now,),
     ))
@@ -105,11 +117,22 @@ def insert_release_review_attempt(
     )
 
 
-def reviewed_release_units_since(conn: sqlite3.Connection, day_start: str, now: str) -> set[str]:
+def reviewed_release_targets_since(
+    conn: sqlite3.Connection, day_start: str, now: str
+) -> set[str]:
+    """One counted review per review target per day, keyed by target identity.
+
+    The key mirrors ``fsrs_card_service.review_target``: an Objective version when
+    the card names one, the LearningUnit otherwise. Unit keying is unchanged, so
+    several cards of one unit still count once a day.
+    """
     return {
-        row["learning_unit_id"]
+        row["target_key"]
         for row in conn.execute(
-            """SELECT DISTINCT c.learning_unit_id
+            """SELECT DISTINCT CASE
+                     WHEN c.objective_version_id IS NOT NULL
+                       THEN 'objective:' || c.objective_version_id
+                     ELSE 'unit:' || c.learning_unit_id END AS target_key
                FROM release_review_attempts r
                JOIN fsrs_cards c ON c.id = r.card_id
                JOIN answer_attempts a ON a.id = r.attempt_id

@@ -9,7 +9,12 @@ import { createStudyThread, listStudyThreads, type CreateStudyThreadResult } fro
 import { UploadPage } from './UploadPage'
 
 const upload = { documentId: 'new', title: '本次资料', fileName: 'new.md', pageCount: 1, chunkCount: 1, status: 'ready' } as UploadDocumentResponse
-vi.mock('@/lib/api', () => ({ getDocuments: vi.fn(), getDocumentById: vi.fn(), generateLearningUnits: vi.fn() }))
+vi.mock('@/lib/api', () => ({
+  getDocuments: vi.fn(),
+  getDocumentById: vi.fn(),
+  generateLearningUnits: vi.fn(),
+  getUnitsPolicy: vi.fn(async () => ({ onDemand: false })),
+}))
 vi.mock('@/lib/clients/study-threads', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/clients/study-threads')>()
   return {
@@ -271,7 +276,8 @@ it('prepares learning units before 1-step navigation into unit 1 workbench and s
   renderEntryRoute()
 
   fireEvent.click(await screen.findByRole('button', { name: '用这份资料开始学习' }))
-  expect(api.generateLearningUnits).toHaveBeenCalledExactlyOnceWith('doc-a')
+  // 开关读取先于生成：生成仍会发生（关闭态保留旧行为），只是晚一个微任务。
+  await waitFor(() => expect(api.generateLearningUnits).toHaveBeenCalledExactlyOnceWith('doc-a'))
   expect(screen.getByRole('button', { name: '正在准备学习单元…' })).toBeDisabled()
   expect(screen.getByTestId('entry-route')).toHaveTextContent('/upload')
   expect(localStorage.getItem('zhifan.current-document')).toBeNull()

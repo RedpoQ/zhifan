@@ -1,4 +1,21 @@
-"""Resolve and freeze the source pointers owned by a study thread."""
+"""Resolve and freeze the source pointers owned by a study thread.
+
+``sourceRef`` is a discriminated union over the three ways a thread may start,
+and this module is its only owner. The discriminator is **field presence**, not
+a new tag field, so rows written before the union keep their exact bytes:
+
+* document range — ``{documentId, learningUnitId, chunkId?, contentRevisionId?}``;
+* conversation context — ``{conversationId}``, a pointer at that id in the Agent
+owner's ``conversations`` table (the id is frozen here, the messages stay with
+their owner);
+* no source — ``null``: a bare goal with neither material nor context.
+
+``sourceState`` in the bundle describes the **material** binding only, so a
+conversation context projects to ``status: "none"`` with
+``detail: "conversation_context"``: there is no original text to read from it.
+Whether that conversation still exists is the Agent owner's read, not a
+material state.
+"""
 from __future__ import annotations
 
 import json
@@ -11,19 +28,44 @@ from app.services.study_thread_common import (
     load_json,
     require_text,
 )
+from app.storage.agent_repository import get_conversation
 from app.storage.repositories import get_learning_unit
 
 
-SOURCE_FIELDS: tuple[str, ...] = (
+DOCUMENT_SOURCE_FIELDS: tuple[str, ...] = (
     "documentId",
     "learningUnitId",
     "chunkId",
     "contentRevisionId",
 )
+CONVERSATION_SOURCE_FIELDS: tuple[str, ...] = ("conversationId",)
+#: Every field a stored pointer may carry: presence of a field picks the branch.
+SOURCE_FIELDS: tuple[str, ...] = DOCUMENT_SOURCE_FIELDS + CONVERSATION_SOURCE_FIELDS
+
+SOURCE_KIND_DOCUMENT = "document"
+SOURCE_KIND_CONVERSATION = "conversation"
+SOURCE_KIND_NONE = "none"
+
+CONVERSATION_CONTEXT_DETAIL = "conversation_context"
+
+
+def source_kind(source: object) -> str:
+    """Which branch of the union a stored or incoming pointer is on.
+
+    Reading never raises on an old or unexpected value: anything that is not a
+    mapping, and any object naming neither branch, is "no source".
+    """
+    if not isinstance(source, Mapping):
+        return SOURCE_KIND_NONE
+    if "conversationId" in source:
+        return SOURCE_KIND_CONVERSATION
+    if "documentId" in source or "learningUnitId" in source:
+        return SOURCE_KIND_DOCUMENT
+    return SOURCE_KIND_NONE
 
 
 def require_source(value: object) -> dict[str, Any] | None:
-    """Validate a source identity; ``None`` is the explicit "no source"."""
+    """Validate a source identity at the boundary; ``None`` is "no source"."""
     if value is None:
         return None
     if not isinstance(value, Mapping):
@@ -33,6 +75,26 @@ def require_source(value: object) -> dict[str, Any] | None:
         raise StudyThreadError(
             "INVALID_SOURCE_REF", f"资料定位包含未知字段：{', '.join(unknown)}。"
         )
+    if "conversationId" in value:
+        material = sorted(
+            key
+            for key in DOCUMENT_SOURCE_FIELDS
+            if key in value and value[key] is not None
+        )
+        if material:
+            raise StudyThreadError(
+                "INVALID_SOURCE_REF",
+                "学习线程只能有一种起点，会话上下文不能再带资料字段："
+                f"{', '.join(material)}。",
+            )
+        return {
+            "conversationId": require_text(
+                value.get("conversationId"),
+                code="INVALID_SOURCE_REF",
+                message="会话定位字段 conversationId 不能为空。",
+                max_length=MAX_ID_LENGTH,
+            )
+        }
     normalized: dict[str, Any] = {}
     for key in ("documentId", "learningUnitId"):
         normalized[key] = require_text(
@@ -112,9 +174,18 @@ def _revision_detail(
 def source_status(
     conn: sqlite3.Connection, source: Mapping[str, Any] | None
 ) -> tuple[str, str | None]:
-    """Resolve a stored pointer for display, including legacy unversioned pointers."""
-    if source is None:
+    """Resolve a stored pointer for display, including legacy unversioned pointers.
+
+    Only the document branch has a material state. A conversation context has no
+    original text, so it reads as ``none`` with its own detail rather than a fake
+    ``ready`` (which would send a reader after a document it does not have) or a
+    failure state (nothing about it is broken).
+    """
+    kind = source_kind(source)
+    if kind == SOURCE_KIND_NONE:
         return "none", None
+    if kind == SOURCE_KIND_CONVERSATION:
+        return "none", CONVERSATION_CONTEXT_DETAIL
     document_id = str(source.get("documentId") or "")
     document, unit = _source_rows(
         conn, document_id, str(source.get("learningUnitId") or "")
@@ -142,9 +213,24 @@ def freeze_source(
     silently point the thread at the wrong place. When the caller omits the
     revision, the server records the one it actually resolved instead of leaving
     an unversioned pointer that a later reprocess could reinterpret.
+
+    A conversation context has no revision to freeze and no current-version
+    rule; it is current exactly while the Agent owner still holds the row, so a
+    vanished conversation is a 404 here instead of a thread carrying a dead
+    pointer.
     """
-    if source is None:
+    kind = source_kind(source)
+    if kind == SOURCE_KIND_NONE:
         return None
+    if kind == SOURCE_KIND_CONVERSATION:
+        conversation_id = str(dict(source)["conversationId"])
+        if get_conversation(conn, conversation_id) is None:
+            raise StudyThreadError(
+                "RESOURCE_NOT_FOUND",
+                "教练对话不存在或已删除，请换一段对话再开始。",
+                404,
+            )
+        return {"conversationId": conversation_id}
     normalized = dict(source)
     document_id = str(normalized["documentId"])
     document, unit = _source_rows(conn, document_id, str(normalized["learningUnitId"]))

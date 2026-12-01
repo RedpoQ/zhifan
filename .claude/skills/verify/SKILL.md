@@ -59,13 +59,16 @@ bash scripts/verify-backend-flow.sh --doctor .logs/verify-backend-flow/<run-id>
 稳定入口与操作顺序：
 
 1. `/upload`，确认空状态，使用 `aria-label="上传资料文件"` 选择本次 `sample.md`。
-2. 等待页面自动进入 `/threads/:threadId`。选择资料就是一步直达，不再有选单元与填写课题的中间屏；若仍停在 `/upload`，读 `browser.log` 与 `99-failure.png`，不要改回旧的两步流程。
-3. 用 `GET /api/study-threads/:id` 读取真实 `sourceState.source`，取 `documentId` 与 `learningUnitId`，并核对页面标题等于线程标题。
-4. 填写「作品笔记正文」，等待「已自动保存」；刷新并核对正文恢复。
-5. 打开「打开教练」，确认无运行时/Provider 时显示「Agent 暂不可用」。
-6. 回 `/threads`，从列表重开同一线程，再次核对草稿。
+2. 选择文件后页面进入 `/analysis/:documentId`：导入只产生可读资料，不建学习线程。断言「资料已可阅读，尚未组织教学」与「资料结构（尚未组织教学）」，并核对 `study_threads` 仍为 0；若停在 `/upload` 或直接进了 `/threads/:threadId`，读 `browser.log` 与 `99-failure.png`，不要改回旧的直达流程。
+3. 在学习地图点「组织教学」，等单元列表 `data-unit-list-status="ready"`；再从 `GET /api/documents/:id/learning-units` 读真实单元 id。
+4. 打开一两个单元的「阅读完整正文」再回到学习地图，断言 `study_threads` 没有新增：阅读不是学习动作。
+5. 点单元上的「开始学习」进入 `/threads/:threadId`。用 `GET /api/study-threads/:id` 读取真实 `sourceState.source`，取 `documentId` 与 `learningUnitId`，并核对页面标题等于线程标题。
+6. 回学习地图再点同一个单元的「开始学习」，断言回到同一 `threadId` 且 `study_threads` 仍为 1：显式动作幂等。
+7. 填写「作品笔记正文」，等待「已自动保存」；刷新并核对正文恢复。
+8. 打开「打开教练」，确认无运行时/Provider 时显示「Agent 暂不可用」。
+9. 回 `/threads`，从列表重开同一线程，再次核对草稿。
 
-首页 `/` 是「今日学习台」（`TodayDeskPage`），`/threads` 保留旧的问题表单入口；两者都能进入学习，驱动默认走 `/upload` 一步直达。
+首页 `/` 是「今日学习台」（`TodayDeskPage`），`/threads` 保留旧的问题表单入口；两者都能进入学习，驱动默认走 `/upload` 导入资料、显式组织教学后再显式开始学习。
 
 其他功能按 Feature Map 的步骤扩展驱动或使用同一已启动实例操作。禁止用内部 setter、直接写库或测试专用端点替代用户动作。编写新断言时优先 ARIA 名称、路由和现有 `data-*` 状态，不使用坐标或 DOM 顺序。
 
@@ -77,7 +80,7 @@ bash scripts/verify-backend-flow.sh --doctor .logs/verify-backend-flow/<run-id>
 | --- | --- |
 | `run.txt`、`health.json`、`doctor.txt` | 候选版本、进程/端口与启动身份 |
 | `browser-actions.jsonl` | 每次用户动作、URL 和产生的资源 ID |
-| `01-*.png` 到 `06-*.png`、对应 `.aria.txt` | 动作后的可见状态与可访问结构 |
+| `01-*.png` 到 `10-*.png`、对应 `.aria.txt` | 动作后的可见状态与可访问结构 |
 | `browser-result.json`、`browser-console.json` | 驱动结论、页面错误与 API 5xx |
 | `agent-capability.json` | 无 Key 边界的真实能力状态 |
 | `counts.json`、`repo/data/index/zhifan.sqlite3` | 资料、单元、线程、笔记与 revision 副作用 |

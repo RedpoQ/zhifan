@@ -47,6 +47,26 @@ async function threadBundle(page, threadId) {
   return response.json()
 }
 
+/** Row count of `study_threads` as the public list API reports it. */
+async function threadCount(page) {
+  let cursor = null
+  let total = 0
+  do {
+    const query = new URLSearchParams({ limit: '100' })
+    if (cursor) query.set('cursor', cursor)
+    const response = await page.request.get(`${apiUrl}/api/study-threads?${query.toString()}`)
+    if (!response.ok()) throw new Error(`thread list read failed: ${response.status()}`)
+    const body = await response.json()
+    total += (body.threads ?? []).length
+    cursor = body.nextCursor ?? null
+  } while (cursor)
+  return total
+}
+
+function unitRow(page, unitId) {
+  return page.locator(`article[data-unit-id="${unitId}"]`)
+}
+
 const browser = await chromium.launch({ headless: true })
 const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } })
 const page = await context.newPage()
@@ -72,37 +92,91 @@ try {
   await action(page, 'open-upload', { emptyState: true })
   await proof(page, '01-upload-empty')
 
-  // One step: choosing a file must reach the first unit's workbench by itself.
-  // There is no middle screen with a source picker or a problem form any more.
+  // One step: choosing a file imports it. It does NOT create a learning thread
+  // any more (#287): the material becomes readable and lands on its learning
+  // map, where teaching is organized and studying is started explicitly (#288 P3).
   await page.getByLabel('上传资料文件').setInputFiles(samplePath)
+  await page.waitForURL(/\/analysis\/[^/]+$/, { timeout: 45_000 })
+  const documentId = decodeURIComponent(new URL(page.url()).pathname.split('/').pop() ?? '')
+  if (!documentId) throw new Error('import landed on a URL without a document id')
+  await expect(page.getByRole('heading', { name: '资料已可阅读，尚未组织教学', exact: true })).toBeVisible()
+  await expect(page.getByText('资料结构（尚未组织教学）').first()).toBeVisible()
+  if ((await threadCount(page)) !== 0) throw new Error('importing a document created a study thread')
+  await action(page, 'import-lands-on-material-map', { documentId, threads: 0 })
+  await proof(page, '02-material-unorganized')
+
+  // Teaching organization is an explicit action too: nothing is written before it.
+  await page.locator('[data-unit-list-status="unorganized"]').getByRole('button', { name: '组织教学' }).click()
+  await expect(page.locator('[data-unit-list-status="ready"]')).toBeVisible({ timeout: 45_000 })
+  const unitsResponse = await page.request.get(`${apiUrl}/api/documents/${encodeURIComponent(documentId)}/learning-units`)
+  if (!unitsResponse.ok()) throw new Error(`learning units read failed: ${unitsResponse.status()}`)
+  const units = (await unitsResponse.json()).units ?? []
+  if (units.length === 0) throw new Error('organizing teaching returned no learning units')
+  const unitId = units[0].id
+  await action(page, 'teaching-organized', { documentId, unitCount: units.length, unitId })
+  await proof(page, '03-teaching-organized')
+
+  // Reading is not a study action: opening the material and walking its chapters
+  // must leave `study_threads` untouched.
+  for (const unit of units.slice(0, 2)) {
+    await unitRow(page, unit.id).getByRole('link', { name: '阅读完整正文' }).click()
+    await page.waitForURL(new RegExp(`/read/${documentId}/${unit.id}$`), { timeout: 15_000 })
+    // Wait for the reading page itself before asserting its heading: the analysis
+    // rows keep their h3 headings until React swaps the route.
+    await expect(page.getByRole('navigation', { name: '阅读上下文导航' })).toBeVisible({ timeout: 15_000 })
+    await expect(page.getByRole('heading', { level: 2, name: unit.title, exact: true })).toBeVisible()
+    await action(page, 'reading-opened', { documentId, unitId: unit.id })
+    await page.goto(`${uiUrl}/analysis/${encodeURIComponent(documentId)}`, { waitUntil: 'networkidle' })
+    await expect(page.locator('[data-unit-list-status="ready"]')).toBeVisible({ timeout: 15_000 })
+  }
+  const threadsAfterReading = await threadCount(page)
+  if (threadsAfterReading !== 0) throw new Error(`reading created a study thread (${threadsAfterReading})`)
+  await action(page, 'reading-creates-no-thread', { documentId, chaptersRead: Math.min(units.length, 2), threads: threadsAfterReading })
+  await proof(page, '04-reading-no-thread')
+
+  // The explicit study action: an organized unit enters the shared workbench.
+  await unitRow(page, unitId).getByRole('button', { name: '开始学习' }).click()
   await page.waitForURL(/\/threads\/[^/]+$/, { timeout: 45_000 })
   const threadId = new URL(page.url()).pathname.split('/').pop()
-  if (!threadId) throw new Error('1-step import landed on a URL without a thread id')
-  await action(page, 'one-step-import-landed', { threadId })
-  await proof(page, '02-workbench-after-import')
+  if (!threadId) throw new Error('开始学习 landed on a URL without a thread id')
+  await action(page, 'explicit-start-landed', { documentId, unitId, threadId })
+  // The URL changes before React swaps the route; wait for the workbench itself.
+  await expect(page.getByRole('tab', { name: /坑点笔记/ })).toBeVisible({ timeout: 45_000 })
 
   const bundle = await threadBundle(page, threadId)
   const source = bundle?.sourceState?.source ?? null
-  const documentId = source?.documentId ?? null
-  const unitId = source?.learningUnitId ?? null
-  if (!documentId || !unitId) throw new Error('imported thread has no bound document/unit')
+  const boundDocumentId = source?.documentId ?? null
+  const boundUnitId = source?.learningUnitId ?? null
+  if (boundDocumentId !== documentId || boundUnitId !== unitId) {
+    throw new Error(`thread source is not the started unit: ${JSON.stringify(source)}`)
+  }
   const title = (bundle?.thread?.title ?? '').trim()
   await expect(page.getByRole('heading', { name: title, exact: true })).toBeVisible()
-  await action(page, 'thread-bound-source', { documentId, unitId, title })
+  await action(page, 'thread-bound-source', { documentId: boundDocumentId, unitId: boundUnitId, title })
+  await proof(page, '05-workbench-from-explicit-start')
+
+  // Repeating the same explicit action reopens that thread; it never creates a second one.
+  await page.goto(`${uiUrl}/analysis/${encodeURIComponent(documentId)}`, { waitUntil: 'networkidle' })
+  await unitRow(page, unitId).getByRole('button', { name: '开始学习' }).click()
+  await page.waitForURL(new RegExp(`/threads/${threadId}$`), { timeout: 45_000 })
+  const threadsAfterRepeat = await threadCount(page)
+  if (threadsAfterRepeat !== 1) throw new Error(`repeating 开始学习 created ${threadsAfterRepeat} threads`)
+  await action(page, 'explicit-start-is-idempotent', { documentId, unitId, threadId, threads: threadsAfterRepeat })
+  await proof(page, '06-same-thread-no-duplicate')
 
   const draftBody = '主动回忆是先自己检索答案，再核对反馈。间隔练习把多次检索分散开，避免只在一次学习中制造熟悉感。'
   await openPitfallView(page)
   await page.getByLabel('坑点笔记正文').fill(draftBody)
   await expect(page.getByTestId('draft-save-status')).toHaveText('已自动保存', { timeout: 15_000 })
   await action(page, 'draft-autosaved', { threadId })
-  await proof(page, '03-draft-saved')
+  await proof(page, '07-draft-saved')
 
   await page.reload({ waitUntil: 'networkidle' })
   await expect(page.getByRole('heading', { name: title, exact: true })).toBeVisible()
   await openPitfallView(page)
   await expect(page.getByLabel('坑点笔记正文')).toHaveValue(draftBody)
   await action(page, 'persistence-after-reload', { threadId, draftRestored: true })
-  await proof(page, '04-draft-restored')
+  await proof(page, '08-draft-restored')
 
   await page.getByRole('button', { name: '打开教练', exact: true }).click()
   await expect(page.getByRole('complementary', { name: 'Agent', exact: true })).toBeVisible()
@@ -114,7 +188,7 @@ try {
     throw new Error(`isolated coach unexpectedly reports a usable provider: ${JSON.stringify(capability)}`)
   }
   await action(page, 'coach-no-provider-boundary', { selectionReady: capability.selectionReady, credentialConfigured: capability.credential_configured, reason: capability.reason })
-  await proof(page, '05-coach-no-provider')
+  await proof(page, '09-coach-no-provider')
 
   await page.goto(`${uiUrl}/threads`, { waitUntil: 'networkidle' })
   await page.getByRole('link', { name: new RegExp(title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')) }).first().click()
@@ -122,14 +196,14 @@ try {
   await openPitfallView(page)
   await expect(page.getByLabel('坑点笔记正文')).toHaveValue(draftBody)
   await action(page, 'thread-reopened-from-list', { threadId, draftRestored: true })
-  await proof(page, '06-thread-reopened')
+  await proof(page, '10-thread-reopened')
 
   if (pageErrors.length || apiFailures.length) {
     throw new Error(`browser/API errors: ${JSON.stringify({ pageErrors, apiFailures })}`)
   }
-  await writeFile(path.join(evidence, 'browser-result.json'), `${JSON.stringify({ result: 'PASS', documentId, unitId, threadId, title, draftRestored: true, oneStepImport: true, coachBoundary: capability.reason, pageErrors, apiFailures }, null, 2)}\n`)
+  await writeFile(path.join(evidence, 'browser-result.json'), `${JSON.stringify({ result: 'PASS', documentId, unitId, threadId, title, draftRestored: true, explicitStart: true, readingCreatesNoThread: true, startIdempotent: true, coachBoundary: capability.reason, pageErrors, apiFailures }, null, 2)}\n`)
   await writeFile(path.join(evidence, 'browser-console.json'), `${JSON.stringify({ pageErrors, consoleErrors, apiFailures }, null, 2)}\n`)
-  console.log(JSON.stringify({ result: 'PASS', documentId, unitId, threadId, oneStepImport: true, evidence }))
+  console.log(JSON.stringify({ result: 'PASS', documentId, unitId, threadId, explicitStart: true, evidence }))
 } catch (error) {
   await proof(page, '99-failure').catch(() => {})
   await writeFile(path.join(evidence, 'browser-console.json'), `${JSON.stringify({ pageErrors, consoleErrors, apiFailures }, null, 2)}\n`)

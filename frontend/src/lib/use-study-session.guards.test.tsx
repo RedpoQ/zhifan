@@ -23,11 +23,13 @@ import type {
   WeaknessItemResponse,
 } from '@/lib/api-types'
 import { useReviewValidationSession, useStudySession } from '@/lib/use-study-session'
+import { resetUnitsPolicyCache } from '@/lib/units-policy'
 
 vi.mock('@/lib/api', () => ({
   generateLearningUnits: vi.fn(),
   generateQuestions: vi.fn(),
   getLearningUnits: vi.fn(),
+  getUnitsPolicy: vi.fn(async () => ({ onDemand: false })),
   getNextPracticeQuestion: vi.fn(),
   getQuestions: vi.fn(),
   getReviewTask: vi.fn(),
@@ -120,6 +122,9 @@ beforeEach(() => {
   vi.mocked(api.submitReviewValidation).mockReset()
   vi.mocked(api.getReviewTask).mockReset()
   vi.mocked(api.getReviewValidationQuestion).mockReset()
+  vi.mocked(api.getUnitsPolicy).mockReset()
+  vi.mocked(api.getUnitsPolicy).mockResolvedValue({ onDemand: false })
+  resetUnitsPolicyCache()
   window.localStorage.clear()
 
   vi.mocked(api.getLearningUnits).mockResolvedValue({
@@ -672,5 +677,46 @@ describe('C: answer submission sends one idempotency key per intent', () => {
     expect(keys).toHaveLength(2)
     expect(keys[1]).not.toBe(keys[0])
     expect(result.current.submissionResult?.attemptId).toBe('attempt-2')
+  })
+})
+
+/**
+ * Issue #287 P1: opening the practice page is not a teaching-organization action.
+ * With the switch on demand, a document with no chapter stays chapterless until the
+ * learner asks for organization; the rollback path keeps the old auto-generation.
+ */
+describe('opening the practice page never organizes teaching on demand', () => {
+  it('does not generate units when the switch is on demand', async () => {
+    vi.mocked(api.getUnitsPolicy).mockResolvedValue({ onDemand: true })
+    resetUnitsPolicyCache()
+    vi.mocked(api.getLearningUnits).mockResolvedValue({
+      documentId: 'doc-1',
+      units: [],
+      total: 0,
+    })
+
+    const { result } = mountStudy()
+
+    await waitFor(() => expect(result.current.unitsLoading).toBe(false))
+    expect(api.generateLearningUnits).not.toHaveBeenCalled()
+    expect(result.current.currentUnits).toEqual([])
+  })
+
+  it('keeps generating units on the rollback path', async () => {
+    vi.mocked(api.getLearningUnits).mockResolvedValue({
+      documentId: 'doc-1',
+      units: [],
+      total: 0,
+    })
+    vi.mocked(api.generateLearningUnits).mockResolvedValue({
+      documentId: 'doc-1',
+      generated: 1,
+      units: [unitA],
+    })
+
+    const { result } = mountStudy()
+
+    await waitFor(() => expect(api.generateLearningUnits).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(result.current.currentUnits).toEqual([unitA]))
   })
 })

@@ -356,3 +356,36 @@ ReviewTask V1 只支持 `review_learning_unit`。状态只允许
 ```
 
 实现见 [backups API](../backend/app/api/backups.py) 与 [backup_service](../backend/app/services/backup_service.py)。
+
+---
+
+### 自由探索旅程：`/api/objectives*`（#288 P2）
+
+用途：让「提问 → 教练讲解 → 形成能力目标 → 练习 → Evidence」这条旅程通过 HTTP 走通，
+**全程不创建 Document、不创建 LearningUnit**。目标与仪器的语义归 #285 / #286，这里只暴露入口；
+请求/响应模型见 [`app/models/schemas.py`](../backend/app/models/schemas.py)，规则留在服务层。
+
+| 接口 | 行为 |
+| --- | --- |
+| `POST /api/objectives` | 从候选创建并密封一个 Objective 版本。请求体对齐 `prepare_objective`：`actionText`、`contentText`、`condition`、`criterion`、可选 `constructFamily`（默认 `retrieval_access`）、`sources`。**`sources: []` 合法**：零素材目标是定义，不是降级的资料范围（`grounding.sourceMode = "no_material"`）。响应与 `GET` 同一表示。 |
+| `GET /api/objectives/{objectiveVersionId}` | 复用 `read_objective_version`，含冻结 `grounding` 与派生 `freshness`（零素材时 `freshness.overall = "not_applicable"`）与 `learningUnitBindings`。 |
+| `POST /api/objectives/{objectiveVersionId}/instruments` | 为该版本生成并保存一件仪器。请求体 `learningUnitId`（零素材目标必须为 `null`）与 `maxQuestions`（默认 1）。响应只含提交前可交付字段：`id`、`objectiveVersionId`、`learningUnitId`、`type`、`interactionMode`、`stem`、`options`、`difficulty`；**不返回 `answer`、`explanation`、`sourceRefs`**。 |
+| `GET /api/objectives/{objectiveVersionId}/evidence` | 复用 `read_evidence_ledger`，返回 `{objectiveVersionId, records}`，每个 Attempt 一条，绝不 latest-wins。 |
+| `GET /api/objectives/{objectiveVersionId}/claim-profile` | 复用 `read_claim_profile`，返回 `zhifan_warranted_claim_profile_v1`（#286 的完整形状，本层不改写任何字段）。 |
+
+失败响应（`detail` 形如 `{code, message}`）：
+
+- `404 OBJECTIVE_VERSION_NOT_FOUND`：版本不存在或未密封（五个接口一致，含 instruments）。没有 latest 版本回落。
+- `422 INVALID_OBJECTIVE`：候选不合法或资料区间在密封时无法解析。**失败不落库**，`objectives` / `objective_versions` 行数不变。
+- `422 no_executable_instrument`：该版本没有可执行的仪器。`reason` 直接取 #286 的理由（例如 `unsupported retrieval task scope`、`coverage_unproven`、`criterion text exceeds the bounded instrument scope`），不返回空成功，也不保存题目。
+- `422 instrument_admission_failed`：生成的仪器未通过 #286 准入校验；写事务回滚，未保存任何题目。
+
+没有可执行仪器的版本读 `claim-profile` 仍返回 `200`：`coverageStatus = "unknown"`、
+`coverageReasonCodes = ["no_executable_instrument"]`、`requiredDimensions` 为 `null`，
+绝不把「没有仪器」写成失败或已掌握。
+
+读端点一律只读：不产生 `provider_calls`、不创建 Attempt、不写任何行。整条零素材旅程的
+`documents` / `learning_units` / `provider_calls` 增量为 0，由
+[`tests/test_objectives_journey_api.py`](../backend/tests/test_objectives_journey_api.py) 断言。
+
+实现见 [objectives API](../backend/app/api/objectives.py)。前端接线不属于本片。

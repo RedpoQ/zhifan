@@ -163,6 +163,11 @@ export type LearningUnitResponse = {
   difficulties: string[]
   sourceRefs: LearningUnitSourceRef[]
   status: string
+  /**
+   * 该章节第一个锚点所在的标题路径，由当前 chunk 行解析而来（标题路径只有一个所有者：
+   * `chunks.section`）。章节的锚点已不存在时（例如已被取代的旧 revision）为 null。
+   */
+  sectionKey?: string | null
   dueCount?: number
   nextDueAt?: string | null
 }
@@ -176,11 +181,52 @@ export type LearningUnitListResponse = {
   includeHidden?: boolean
 }
 
+export type TeachingCoverageRange = {
+  section: string
+  title: string
+  chunkIds: string[]
+  unitIds: string[]
+}
+
+export type TeachingCoverageSection = {
+  key: string
+  title: string
+  section: string
+  chunkIds: string[]
+  charCount: number
+  pageStart: number
+  pageEnd: number
+  unitIds: string[]
+}
+
+/**
+ * 「已组织区间 / 未组织区间」报告。覆盖率是报告项，不是准入门槛：只组织文档的一部分
+ * 是合法结果，未覆盖的剩余部分会出现在 `unorganizedRanges`，不会被拒绝或自动补生成。
+ */
+export type TeachingCoverage = {
+  documentId: string
+  organizedRanges: TeachingCoverageRange[]
+  unorganizedRanges: TeachingCoverageRange[]
+  organizedChunkCount: number
+  totalChunkCount: number
+  sections: TeachingCoverageSection[]
+}
+
+export type TeachingOutlineResponse = TeachingCoverage
+
+export type UnitsPolicyResponse = {
+  /** 教学组织是否为按需的显式动作。关闭时保留旧的「导入即生成」行为。 */
+  onDemand: boolean
+}
+
 export type GenerateLearningUnitsResponse = {
   documentId: string
   generated: number
   units: LearningUnitResponse[]
   hiddenCount?: number
+  /** 本次请求真正新建的章节数；重复请求为 0（幂等）。 */
+  created?: number
+  coverage?: TeachingCoverage | null
 }
 
 export type HideLearningUnitResponse = {
