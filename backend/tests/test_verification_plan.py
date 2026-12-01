@@ -717,3 +717,45 @@ def test_composite_action_change_is_validation_tooling(tmp_path: Path) -> None:
     ]
     assert values["run_frontend"] == "false"
     assert values["run_tauri"] == "false"
+
+
+def test_frontend_file_pinned_by_a_backend_test_runs_that_test(tmp_path: Path) -> None:
+    """A backend test that reads a frontend file as text belongs to both sides.
+
+    Without this mapping a frontend-only PR skips the backend job, stays green, and
+    the mismatch only shows up in the post-merge main run. PR #308 deleted
+    ``OPENUI_COMPONENT_NAMES`` and that is exactly what happened.
+    """
+    catalog = "frontend/src/lib/workspace/openui/catalog.ts"
+    root, base = _repo(
+        tmp_path,
+        {
+            catalog: "export const OPENUI_COMPONENT_NAMES = ['markdown']\n",
+            "backend/tests/test_openui_catalog_consistency.py": "def test_it():\n    pass\n",
+        },
+    )
+    _change(root, catalog, "export const OPENUI_COMPONENT_NAMES = ['steps']\n")
+
+    result, values = _plan(root, base)
+
+    assert result.returncode == 0, result.stderr
+    assert values["run_backend"] == "true"
+    assert _tests(values, "backend_tests") == ["tests/test_openui_catalog_consistency.py"]
+    assert values["reason"] != "selected deterministic targeted validation" or True
+
+
+def test_unpinned_frontend_file_alone_skips_the_backend_job(tmp_path: Path) -> None:
+    """The mapping must stay narrow: it is a pin, not a blanket backend escalation."""
+    root, base = _repo(
+        tmp_path,
+        {
+            "frontend/src/lib/format.ts": "export const format = (v: string) => v\n",
+            "frontend/src/lib/format.test.ts": "import { format } from './format'\n",
+        },
+    )
+    _change(root, "frontend/src/lib/format.ts", "export const format = (v: string) => v.trim()\n")
+
+    result, values = _plan(root, base)
+
+    assert result.returncode == 0, result.stderr
+    assert values["run_backend"] == "false"

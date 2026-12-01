@@ -170,6 +170,16 @@ FRONTEND_FULL_EXACT = {
     "frontend/src/lib/transport.ts",
     "frontend/src/test/setup.ts",
 }
+# Backend tests that read a frontend file as *text* pin a cross-boundary contract
+# the import graph cannot see (#227). Editing the frontend side must run them:
+# otherwise a frontend-only PR skips the backend job, stays green, and only the
+# post-merge main run finds the mismatch. PR #308 deleted
+# ``OPENUI_COMPONENT_NAMES`` and exactly this happened.
+BACKEND_TESTS_PINNED_TO_FRONTEND = {
+    "frontend/src/lib/workspace/openui/catalog.ts": (
+        "tests/test_openui_catalog_consistency.py",
+    ),
+}
 # Markdown the application ships or a test freezes belongs to the backend surface,
 # not to documentation. A README describes its directory, so it stays
 # documentation wherever it sits.
@@ -524,6 +534,11 @@ def plan(root: Path, base: str, integrate: bool = False) -> VerificationPlan:
 
     if fallback_reason:
         return _full_plan(changed, fallback_reason)
+
+    # A pinned backend test belongs to the backend surface even when only the
+    # frontend file it reads changed.
+    for path in changed:
+        backend_explicit.update(BACKEND_TESTS_PINNED_TO_FRONTEND.get(path, ()))
 
     backend_scope = "none"
     selected_backend: tuple[str, ...] = ()
