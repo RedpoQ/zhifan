@@ -14,11 +14,22 @@ The service reads an existing database in read-only mode, with a consistent
 transaction. There are no new tables, columns, historical rewrites, repair helpers,
 backfills, or persisted claims.
 
-Inputs are the exact sealed bound ObjectiveVersion, v2 Instrument Snapshot,
+Inputs are the exact sealed bound ObjectiveVersion, v2 or v3 Instrument Snapshot,
 Attempt raw facts, ObservationContext, and historical scorer/provenance. Generic
 or unbound, v1, missing/malformed/inconsistent identities, skip, self-report,
 unknown observation, or inconsistent raw facts are excluded with reason codes.
 Unsupported adapters/criteria are unjudgeable, not invalid historical facts.
+
+A v3 snapshot is the material-free Instrument family (`criterion_text_v1`): it
+must declare `instrumentFamily`, and its `documentId`, `learningUnitId` and
+`contentRevisionId` must all be null. Interpretation then skips the material
+identity and material coverage checks but keeps every other check — frozen
+criterion schema, declared condition, actual delivery, `observationKind`,
+standard text answer and response equality. A missing material identity is never
+by itself a reason to downgrade the contribution to `excluded`; only a criterion
+that cannot be judged makes it `unjudgeable`. Such a result reports
+`mappingStatus=exact_bound_v3`. A v2 snapshot over a material-free Objective stays
+unjudgeable, exactly as before.
 
 If rawSubmission.answerPayload.text is a string, use it, including empty text;
 otherwise use rawSubmission.answer. Reproduce persisted `.strip()` normalization
