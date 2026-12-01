@@ -2,18 +2,17 @@ name: architecture-gate
 
 # Runner routing.
 #
-# Each `runs-on` below reads a JSON label array from a repository variable and
-# falls back to GitHub-hosted when the variable is unset:
+# The repository variables select runner labels for each job. When a variable is
+# unset, the job targets the local WSL pool:
 #
 #   ZHIFAN_CI_RUNNER_LIGHT     - plan, docs
 #   ZHIFAN_CI_RUNNER_BACKEND   - backend
 #   ZHIFAN_CI_RUNNER_FRONTEND  - frontend
+#   ZHIFAN_CI_RUNNER_TAURI     - tauri
 #
-# To move a job onto a self-hosted host, set the variable to a JSON array such as
-# ["self-hosted","zhifan-ci-light"]. To take a host out of rotation, delete the
-# variable and re-run the failed jobs: GitHub does not move a queued self-hosted
-# job to an official runner on its own. `tauri` never reads a variable because it
-# needs root and a Rust build; see docs/CI_SELF_HOSTED_RUNNERS.md.
+# Use a JSON label array such as ["self-hosted","zhifan-ci-fast"]. Restore an
+# online runner with the selected labels before rerunning a queued or failed job.
+# Provision system dependencies on the host. See docs/CI_SELF_HOSTED_RUNNERS.md.
 #
 # `timeout-minutes` bounds a job so a dead runner or a hung test fails the check
 # instead of blocking a pull request indefinitely.
@@ -33,7 +32,7 @@ concurrency:
 
 jobs:
   plan:
-    runs-on: ${{ fromJSON(vars.ZHIFAN_CI_RUNNER_LIGHT || '["ubuntu-latest"]') }}
+    runs-on: ${{ fromJSON(vars.ZHIFAN_CI_RUNNER_LIGHT || '["self-hosted","zhifan-ci-fast"]') }}
     timeout-minutes: 10
     outputs:
       changed_count: ${{ steps.select.outputs.changed_count }}
@@ -91,10 +90,10 @@ jobs:
   backend:
     needs: plan
     if: needs.plan.outputs.run_backend == 'true'
-    runs-on: ${{ fromJSON(vars.ZHIFAN_CI_RUNNER_BACKEND || '["ubuntu-latest"]') }}
+    runs-on: ${{ fromJSON(vars.ZHIFAN_CI_RUNNER_BACKEND || '["self-hosted","zhifan-ci-fast"]') }}
     timeout-minutes: 45
     env:
-      # Three local runners share 16 cores; keep one job from owning all of them.
+      # Keep each job within its share of the local WSL host.
       BACKEND_JOBS: '4'
     steps:
       - uses: actions/checkout@v4
@@ -123,7 +122,7 @@ jobs:
   docs:
     needs: plan
     if: needs.plan.outputs.run_docs == 'true'
-    runs-on: ${{ fromJSON(vars.ZHIFAN_CI_RUNNER_LIGHT || '["ubuntu-latest"]') }}
+    runs-on: ${{ fromJSON(vars.ZHIFAN_CI_RUNNER_LIGHT || '["self-hosted","zhifan-ci-fast"]') }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -138,7 +137,7 @@ jobs:
   frontend:
     needs: plan
     if: needs.plan.outputs.run_frontend == 'true'
-    runs-on: ${{ fromJSON(vars.ZHIFAN_CI_RUNNER_FRONTEND || '["ubuntu-latest"]') }}
+    runs-on: ${{ fromJSON(vars.ZHIFAN_CI_RUNNER_FRONTEND || '["self-hosted","zhifan-ci-fast"]') }}
     timeout-minutes: 45
     env:
       VITEST_MAX_WORKERS: '4'
@@ -192,7 +191,7 @@ jobs:
   tauri:
     needs: plan
     if: needs.plan.outputs.run_tauri == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(vars.ZHIFAN_CI_RUNNER_TAURI || '["self-hosted","zhifan-ci-fast"]') }}
     timeout-minutes: 60
     defaults:
       run:
@@ -208,10 +207,16 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
 
-      - name: Install Linux Tauri build dependencies
+      - name: Check Linux Tauri build dependencies
+        shell: bash
         run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+          set -euo pipefail
+          for tool in cargo rustc pkg-config patchelf; do
+            command -v "$tool" >/dev/null || { echo "Tauri runner is missing $tool" >&2; exit 1; }
+          done
+          for library in webkit2gtk-4.1 ayatana-appindicator3-0.1 librsvg-2.0; do
+            pkg-config --print-errors --exists "$library"
+          done
 
       - name: Install frontend dependencies
         run: npm ci

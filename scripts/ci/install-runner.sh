@@ -13,8 +13,8 @@
 # is replaced instead of duplicated. `--force` is the only way to reconfigure an
 # already registered runner.
 #
-# The runner user never gets sudo. Anything that needs root (apt-get in the tauri
-# job) therefore cannot run here; see docs/CI_SELF_HOSTED_RUNNERS.md.
+# The runner user never gets sudo. Provision system build dependencies on the
+# host before routing jobs to this runner. See docs/CI_SELF_HOSTED_RUNNERS.md.
 set -euo pipefail
 
 RUNNER_VERSION="2.338.2"
