@@ -165,10 +165,17 @@ describe('FE-EXT-UI-01 external learning sources flow', () => {
     // Detach missing source
     fireEvent.click(screen.getByTestId('detach-external-source-rec_miss_1'))
     await waitFor(() => expect(mockDetachExternalSource).toHaveBeenCalledWith('note_ext_1', 'rec_miss_1', 3))
-    await waitFor(() => expect(screen.getByTestId('note-editor')).toBeInTheDocument())
+    // 草稿监听在 `useEffect` 里挂上，`findByTestId` 只证明 DOM 已提交。若在
+    // `data-editor-ready` 之前就 `fireEvent.input`，事件打进还没有监听的 textarea，
+    // 共享草稿里什么都没有——CI 负载高时就是这样失败的（本地能过）。这里等到组件
+    // 为这个时序暴露的就绪标记，与本文件另外两处保持一致。
+    const editor = await waitFor(() => {
+      const el = screen.getByTestId('note-editor') as HTMLTextAreaElement
+      expect(el).toHaveAttribute('data-editor-ready', 'true')
+      return el
+    })
 
     // Edit note draft, then hit 409 on attach: unsaved draft must remain intact
-    const editor = screen.getByTestId('note-editor') as HTMLTextAreaElement
     fireEvent.input(editor, { target: { value: '未保存的新草稿' } })
     expect(noteDraftStore.get({ kind: 'note', id: 'note_ext_1' })?.text).toBe('未保存的新草稿')
 
