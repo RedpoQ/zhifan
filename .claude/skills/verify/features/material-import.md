@@ -5,7 +5,9 @@
 ## Sub-features
 
 - `F-01-upload-center`：`/upload` 选择单份不超过 10MB 的文件并显示真实解析状态。
-- `F-01-continue-thread`：已解析资料生成/复用学习单元，预选资料进入新线程创建流程。
+- `F-01-read-only-import`：导入只产生可读资料，进入 `/analysis/:documentId`；不预生成教学单元，也不创建学习线程。
+- `F-01-organize-teaching`：资料已可阅读时显示「资料结构（尚未组织教学）」与显式「组织教学」；点按钮才写单元。
+- `F-01-start-study`：已组织教学的单元上有显式「开始学习」，创建或复用该单元的学习线程并进入 `/threads/:threadId`（与自由探索共用同一工作台）；同单元重复点不产生第二个线程。
 - `F-01-open-units`：打开 `/analysis/:documentId` 查看学习单元。
 - `F-01-open-history`：打开 `/history/:documentId` 查看已有学习历史。
 - `F-01-global-import`：侧栏「导入或新建」弹窗导入资料、创建问题线程或粘贴片段。
@@ -15,7 +17,8 @@
 
 - 主导航「资料库」或直接访问 `/upload`。
 - 点击「选择文件」，或把一份文件拖入导入区。
-- 资料卡片上点击「打开学习单元」或「学习历史」；上传完成会自动进入工作台，不需要再点「用这份资料开始学习」。
+- 上传完成进入资料的学习地图：先点「组织教学」把章节变成学习单元，再点单元上的「开始学习」进入工作台；阅读或切章节都不建线程。
+- 资料卡片上点击「学习历史」查看已有记录。
 - 侧栏点击 `aria-label="导入或新建"`，在「导入资料 / 输入问题 / 粘贴片段」间切换。
 - 直接访问 `/` 或 `/threads` 可不用弹窗创建学习线程。
 
@@ -28,16 +31,19 @@ Preconditions:
 - 无 Provider；导入与单元生成不需要模型。
 
 - **打开资料中心。** 访问 `/upload`。等待标题「资料中心」和 `data-materials-status="empty"`。保存 `01-upload-empty.png` 与 ARIA 快照。
-- **选择文件。** 对 `getByLabel('上传资料文件')` 调用 `setInputFiles(samplePath)`。选择即导入，页面应自动进入 `/threads/:threadId`；若停在 `/upload` 则本次验证失败。
-- **确认保存。** 用 `GET /api/study-threads/:id` 读 `sourceState.source`，取 `documentId` 与 `learningUnitId`，并核对页面标题与线程标题一致。保存 `02-workbench-after-import.png`。
+- **选择文件。** 对 `getByLabel('上传资料文件')` 调用 `setInputFiles(samplePath)`。选择即导入，页面应进入 `/analysis/:documentId`（不是 `/threads/:threadId`）；断言「资料已可阅读，尚未组织教学」、「资料结构（尚未组织教学）」和 `GET /api/study-threads` 仍为 0。保存 `02-material-unorganized.png`。
+- **组织教学。** 点学习地图空态里的「组织教学」，等 `data-unit-list-status="ready"`，并从 `GET /api/documents/:id/learning-units` 读真实单元 id。保存 `03-teaching-organized.png`。
+- **阅读不建线程。** 点单元「阅读完整正文」进入 `/read/:documentId/:unitId`，核对标题后返回学习地图；有第二个单元就以同样方式走一遍。断言 `study_threads` 仍为 0。保存 `04-reading-no-thread.png`。
+- **显式开始学习。** 点单元上的「开始学习」，等待 `/threads/:threadId`；用 `GET /api/study-threads/:id` 读 `sourceState.source`，核对 `documentId`/`learningUnitId` 就是刚点的单元，页面标题等于线程标题。保存 `05-workbench-from-explicit-start.png`。
+- **幂等。** 回 `/analysis/:documentId` 再点同一单元的「开始学习」，应回到同一 `threadId`，`study_threads` 仍为 1。保存 `06-same-thread-no-duplicate.png`。
 - **直达后继续。** 直接在工作台写草稿；不再选单元、不再填「我现在卡在哪件事」。需要改来源时用工作台内的「绑定资料」。
-- **第二入口。** 首页 `/` 是「今日学习台」：拖入同一份文件应同样一步直达工作台；`/threads` 仍保留旧的问题表单入口，两者都要可达。
-- **副作用。** 核对 `counts.json` 的 `documents/pages/chunks/learning_units` 大于零，`repo/data/documents/<document-id>/` 存在，真实 `data/` 前后哈希一致。
+- **第二入口。** 首页 `/` 是「今日学习台」，`/threads` 保留旧的问题表单入口；导入路径都先落到学习地图，不因入口不同直接建线程。
+- **副作用。** 核对 `counts.json` 的 `documents/pages/chunks/learning_units` 大于零、`study_threads == 1`，`repo/data/documents/<document-id>/` 存在，真实 `data/` 前后哈希一致。
 
 ## Gotchas
 
 - 全局弹窗与资料中心现在共用 `frontend/src/components/workspace/import-material.ts` 的格式校验：`.pdf/.md/.markdown/.pptx/.docx`，不含 `.txt`。若某入口又出现 `.txt`，是回退缺陷。
-- 同一份文件从首页或弹窗导入两次会建出两个学习线程；资料卡片的「打开学习单元」才复用已有线程。验收时说明用的哪个入口。
+- 同一份文件从首页或弹窗导入两次会得到两份资料；同一单元重复点「开始学习」只重开同一线程（先找后建），但换一份资料就是另一个线程。验收时说明用的哪个入口。
 - 左栏释放计数（`已释放 X/N`）要等 `#221` 的只读投影，当前不显示真实计数，不要把缺失当 bug。
 - Markdown 的标题来自文件名，不是 Markdown 一级标题；默认样本显示 `sample`。
 - 首次导入与 reprocess 的失败清理语义不同，本地图不把 reprocess 当作已验证。
