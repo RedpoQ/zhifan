@@ -142,8 +142,12 @@ def interpret_attempt(*, objective: dict | None, question: dict, attempt: dict) 
             or identity not in [(s.get("learningUnitId"), s.get("documentId"), s.get("contentRevisionId")) for s in sources]):
         return stop("snapshot_material_identity_inconsistent")
     captured = snapshot.get("context")
+    # v2 keeps its exact requirement; only the material-free family may describe
+    # its declared no-material limitation instead of a full capture.
+    completeness = ({"bounded_capture", "recoverable_subset"} if material_free
+                    else {"bounded_capture"})
     if (snapshot.get("legacyReconstruction") is not False
-            or snapshot.get("completeness") not in {"bounded_capture", "recoverable_subset"}
+            or snapshot.get("completeness") not in completeness
             or not isinstance(captured, list) or (not captured and not material_free)
             or any(not isinstance(s, dict) for s in captured)
             or snapshot.get("contextFingerprint") != hashlib.sha256(

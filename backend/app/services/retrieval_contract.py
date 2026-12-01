@@ -8,9 +8,9 @@ from typing import Any
 INTERPRETATION_VERSION = "zhifan_evidence_interpretation_v1"
 # Same bounded-instrument limit as Objective grounding
 # (``goal_objective_service.MAX_GROUNDING_TEXT_CHARS``); the two must stay equal,
-# which ``test_retrieval_instrument_judging`` pins. It is restated here because
-# this adapter is the lower layer and importing the Objective service would close
-# an import cycle.
+# which ``test_criterion_text_instrument`` pins. It is restated here because this
+# adapter is the lower layer and importing the Objective service would close an
+# import cycle.
 MAX_CRITERION_TEXT_CHARS = 16_000
 # Coverage dimension per task scope. One profile declares exactly the dimension
 # its instrument really executes; no scope borrows another's dimension.
