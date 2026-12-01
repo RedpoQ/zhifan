@@ -80,8 +80,8 @@ def prepare_objective(
     if construct_family != "retrieval_access":
         raise ValueError("Slice 1A runtime supports retrieval_access only")
     selections = tuple(sources)
-    if not selections or any(not isinstance(source, GroundingSelection) for source in selections):
-        raise ValueError("grounding selections are required")
+    if any(not isinstance(source, GroundingSelection) for source in selections):
+        raise ValueError("grounding selections must be GroundingSelection")
     if len({source.learning_unit_id for source in selections}) != len(selections):
         raise ValueError("select each LearningUnit once")
     copied = []
@@ -120,6 +120,14 @@ def _source_fingerprint(document: sqlite3.Row) -> str | None:
 def _capture_grounding(
     conn: sqlite3.Connection, candidate: ObjectiveCandidate, timestamp: str,
 ) -> tuple[dict[str, Any], list[tuple[str, str, str]]]:
+    if not candidate.sources:
+        # No material is a definition, not a degraded material scope: the snapshot
+        # says so explicitly so no reader has to infer it from an empty list.
+        return {
+            "formatVersion": 1, "capturedAt": timestamp, "sourceMode": "no_material",
+            "limitations": ["bounded_definition_grounding_only", "no_material_scope"],
+            "sources": [],
+        }, []
     sources: list[dict[str, Any]] = []
     bindings = []
     limitations = {"bounded_definition_grounding_only", "parser_provenance_unknown"}
@@ -272,6 +280,9 @@ def grounding_freshness(conn: sqlite3.Connection, snapshot: dict[str, Any]) -> d
                 status = "current" if document[0] == revision else "stale"
         results.append({"documentId": document_id, "contentRevisionId": revision, "freshness": status})
     states = {result["freshness"] for result in results}
+    if snapshot.get("sourceMode") == "no_material" and not results:
+        # "unknown" stays reserved for a material scope we cannot judge.
+        return {"sources": results, "overall": "not_applicable"}
     overall = next((state for state in ("unavailable", "stale", "unknown") if state in states), None)
     return {"sources": results, "overall": overall or ("current" if results else "unknown")}
 

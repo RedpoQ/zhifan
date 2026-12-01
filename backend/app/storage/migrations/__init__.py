@@ -189,6 +189,7 @@ def _load_registry() -> tuple[Migration, ...]:
     from .m0023_agent_provider_auth_mode import MIGRATION as agent_provider_auth_mode
     from .m0024_note_external_sources import MIGRATION as note_external_sources
     from .m0025_release_review_attempts import MIGRATION as release_review_attempts
+    from .m0285_objective_unbound_questions import MIGRATION as objective_unbound_questions
 
     return (
         activity_observation,
@@ -215,6 +216,7 @@ def _load_registry() -> tuple[Migration, ...]:
         agent_provider_auth_mode,
         note_external_sources,
         release_review_attempts,
+        objective_unbound_questions,
     )
 
 
