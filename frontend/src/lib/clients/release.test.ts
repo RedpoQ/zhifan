@@ -6,6 +6,7 @@ import {
   decodeReleaseSummary,
   decodeUnitRelease,
   getLearningUnitRelease,
+  getLearningUnitsRelease,
   getThreadReleaseSummary,
   isReleaseUnavailable,
 } from './release'
@@ -77,6 +78,30 @@ describe('release client（B0 只读投影）', () => {
       path: '/api/learning-units/u%201/release',
     })
     expect(release.state).toBe('consolidating')
+  })
+
+  it('批量读取只发一次请求，传递 signal 并保留缺席 ID', async () => {
+    const { signal } = new AbortController()
+    transport.send.mockResolvedValueOnce(respond(200, { u1: RELEASE_WIRE }))
+
+    await expect(getLearningUnitsRelease(['u1', 'missing'], signal)).resolves.toEqual(
+      new Map([['u1', decodeUnitRelease(RELEASE_WIRE)]]),
+    )
+    expect(transport.send).toHaveBeenCalledExactlyOnceWith({
+      method: 'GET',
+      path: '/api/learning-units/release',
+      query: { ids: 'u1,missing' },
+      signal,
+    })
+  })
+
+  it('批量读取透传后端错误，并拒绝无法对应到单元的投影', async () => {
+    transport.send.mockResolvedValueOnce(respond(422, {
+      detail: { code: 'RELEASE_IDS_REQUIRED', message: '请提供单元。' },
+    }))
+    await expect(getLearningUnitsRelease([])).rejects.toThrow('请提供单元。')
+    transport.send.mockResolvedValueOnce(respond(200, { u2: RELEASE_WIRE }))
+    await expect(getLearningUnitsRelease(['u2'])).rejects.toThrow(/learning_unit_id/)
   })
 
   it('GET 线程释放汇总走传输层', async () => {

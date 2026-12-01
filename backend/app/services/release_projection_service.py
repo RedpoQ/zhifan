@@ -466,6 +466,26 @@ def read_unit_release(
         return _project_units(conn, [learning_unit_id])[0].release
 
 
+def read_units_release(
+    unit_ids: Sequence[str], *, db_path: Path | str | None = None
+) -> dict[str, UnitRelease]:
+    """Project existing unit IDs within one read snapshot, including historical units."""
+    if not unit_ids:
+        return {}
+    placeholders = ", ".join("?" for _ in unit_ids)
+    with readonly_connection(db_path) as conn:
+        conn.execute("BEGIN")
+        existing_ids = [
+            row["id"] for row in conn.execute(
+                f"SELECT id FROM learning_units WHERE id IN ({placeholders})", unit_ids
+            )
+        ]
+        return {
+            projection.release.learning_unit_id: projection.release
+            for projection in _project_units(conn, existing_ids)
+        }
+
+
 def read_thread_release_summary(
     thread_id: str, *, db_path: Path | str | None = None
 ) -> ReleaseSummary | None:

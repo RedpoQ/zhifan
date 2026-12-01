@@ -4,7 +4,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { SidebarThreadsSection } from '@/components/layout/SidebarThreadsSection'
-import { getLearningUnitRelease, type ReleaseState, type UnitRelease } from '@/lib/clients/release'
+import type { ReleaseState, UnitRelease } from '@/lib/clients/release'
 import { SIDEBAR_MAP_EXPANSION_STORAGE_KEY } from '@/lib/sidebar-map-preferences'
 
 const {
@@ -14,7 +14,7 @@ const {
   mergeLearningUnitsMock,
   listStudyThreadsMock,
   createStudyThreadMock,
-  getLearningUnitReleaseMock,
+  getLearningUnitsReleaseMock,
 } = vi.hoisted(() => ({
   getDocumentsMock: vi.fn(),
   getLearningUnitsMock: vi.fn(),
@@ -22,7 +22,7 @@ const {
   mergeLearningUnitsMock: vi.fn(),
   listStudyThreadsMock: vi.fn(),
   createStudyThreadMock: vi.fn(),
-  getLearningUnitReleaseMock: vi.fn(),
+  getLearningUnitsReleaseMock: vi.fn(),
 }))
 
 vi.mock('@/lib/api', () => ({
@@ -34,7 +34,7 @@ vi.mock('@/lib/api', () => ({
 
 vi.mock('@/lib/clients/release', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/clients/release')>()
-  return { ...actual, getLearningUnitRelease: getLearningUnitReleaseMock }
+  return { ...actual, getLearningUnitsRelease: getLearningUnitsReleaseMock }
 })
 
 vi.mock('@/lib/clients/study-threads', () => ({
@@ -111,9 +111,9 @@ beforeEach(() => {
   getDocumentsMock.mockResolvedValue({ documents: [DOC], total: 1 })
   getLearningUnitsMock.mockResolvedValue({ documentId: 'doc-1', units: [UNIT_1, UNIT_2], total: 2 })
   hideLearningUnitMock.mockResolvedValue({ status: 'hidden' })
-  getLearningUnitReleaseMock.mockReset()
-  getLearningUnitReleaseMock.mockImplementation(async (unitId: string) =>
-    releaseFixture(unitId, 'not_started'),
+  getLearningUnitsReleaseMock.mockReset()
+  getLearningUnitsReleaseMock.mockImplementation(async (unitIds: string[]) =>
+    new Map(unitIds.map((id) => [id, releaseFixture(id, 'not_started')])),
   )
   listStudyThreadsMock.mockResolvedValue({
     threads: [
@@ -142,7 +142,7 @@ it('reads documents, threads, units and releases only while expanded', async () 
     <MemoryRouter><SidebarThreadsSection collapsed={collapsed} refreshNonce={refreshNonce} /></MemoryRouter>
   )
   const reads = () => [
-    getDocumentsMock, listStudyThreadsMock, getLearningUnitsMock, getLearningUnitReleaseMock,
+    getDocumentsMock, listStudyThreadsMock, getLearningUnitsMock, getLearningUnitsReleaseMock,
   ].map((client) => client.mock.calls.length)
 
   vi.useFakeTimers()
@@ -153,12 +153,13 @@ it('reads documents, threads, units and releases only while expanded', async () 
 
     rerender(tree(false))
     await act(async () => { await vi.advanceTimersByTimeAsync(0) })
-    expect(reads()).toEqual([1, 1, 12, 36])
+    expect(reads()).toEqual([1, 1, 12, 1])
+    expect(getLearningUnitsReleaseMock.mock.calls[0]?.[0]).toHaveLength(36)
     expect(screen.getByRole('region', { name: '课程与章节' })).toBeInTheDocument()
 
     rerender(tree(true, 1))
     await act(async () => { await vi.advanceTimersByTimeAsync(0) })
-    expect(reads()).toEqual([1, 1, 12, 36])
+    expect(reads()).toEqual([1, 1, 12, 1])
     expect(screen.queryByRole('region', { name: '课程与章节' })).toBeNull()
   } finally {
     vi.useRealTimers()
@@ -251,15 +252,17 @@ describe('SidebarThreadsSection ergonomics and hide confirmation', () => {
     { label: '部分', states: ['released', 'learning'] as const, expected: '已释放 1/2' },
     { label: '全部', states: ['released', 'released'] as const, expected: '已释放 2/2' },
   ])('显示 $label 释放的真实投影计数', async ({ states, expected }) => {
-    getLearningUnitReleaseMock.mockImplementation(async (unitId: string) =>
-      releaseFixture(unitId, states[unitId === 'unit-1' ? 0 : 1]),
+    getLearningUnitsReleaseMock.mockImplementation(async (unitIds: string[]) =>
+      new Map(unitIds.map((id) => [id, releaseFixture(id, states[id === 'unit-1' ? 0 : 1])])),
     )
     renderSection()
 
     const project = await screen.findByRole('button', { name: new RegExp(expected) })
     expect(project).toHaveTextContent(expected)
     expect(project).not.toHaveTextContent('%')
-    expect(getLearningUnitRelease).toHaveBeenCalledTimes(2)
+    expect(getLearningUnitsReleaseMock).toHaveBeenCalledExactlyOnceWith(
+      ['unit-1', 'unit-2'], expect.any(AbortSignal),
+    )
   })
 
   it('四种单元状态使用共享映射的符号与文案', async () => {
@@ -270,10 +273,12 @@ describe('SidebarThreadsSection ergonomics and hide confirmation', () => {
       title: `状态单元 ${index + 1}`,
     }))
     getLearningUnitsMock.mockResolvedValue({ documentId: 'doc-1', units, total: units.length })
-    getLearningUnitReleaseMock.mockImplementation(async (unitId: string) => {
-      const index = Number(unitId.slice('unit-'.length)) - 1
-      return releaseFixture(unitId, states[index]!)
-    })
+    getLearningUnitsReleaseMock.mockImplementation(async (unitIds: string[]) =>
+      new Map(unitIds.map((id) => {
+        const index = Number(id.slice('unit-'.length)) - 1
+        return [id, releaseFixture(id, states[index]!)]
+      })),
+    )
     renderSection()
 
     await waitFor(() => expect(screen.getByTestId('unit-release-unit-4')).toHaveTextContent('● 已释放'))
@@ -282,11 +287,10 @@ describe('SidebarThreadsSection ergonomics and hide confirmation', () => {
     expect(screen.getByTestId('unit-release-unit-3')).toHaveTextContent('◐ 巩固中')
   })
 
-  it('任一投影读取失败时不猜项目计数，失败单元显示不可用', async () => {
-    getLearningUnitReleaseMock.mockImplementation(async (unitId: string) => {
-      if (unitId === 'unit-2') throw new Error('network error')
-      return releaseFixture(unitId, 'released')
-    })
+  it('缺少任一投影时不猜项目计数，缺席单元显示不可用', async () => {
+    getLearningUnitsReleaseMock.mockResolvedValue(new Map([
+      ['unit-1', releaseFixture('unit-1', 'released')],
+    ]))
     renderSection()
 
     await waitFor(() => expect(screen.getByTestId('unit-release-unit-2')).toHaveTextContent('释放状态不可用'))

@@ -211,6 +211,45 @@ def test_missing_thread_or_unit_and_thread_without_source(db_path):
     assert api.get("/api/learning-units/missing/release").status_code == 404
 
 
+@pytest.mark.parametrize(
+    ("ids", "code"),
+    [(None, "RELEASE_IDS_REQUIRED"), ("", "RELEASE_IDS_REQUIRED"),
+     (" , \t, ,", "RELEASE_IDS_REQUIRED"), (",".join(["u1"] * 51), "RELEASE_BATCH_TOO_LARGE")],
+    ids=["omitted", "empty", "blank", "51_nonblank_before_deduplication"],
+)
+def test_batch_release_rejects_invalid_ids(db_path, ids, code):
+    response = TestClient(app).get(
+        "/api/learning-units/release", params={} if ids is None else {"ids": ids}
+    )
+    assert response.status_code == 422
+    assert response.json()["detail"]["code"] == code
+
+
+@pytest.mark.parametrize(
+    ("ids", "expected_ids"),
+    [
+        ("u1", ["u1"]),
+        (" u1, u1, , u2 ", ["u1", "u2"]),
+        (",".join(["u1", *(f"unknown-{i}" for i in range(49))]), ["u1"]),
+        ("u1,missing,hidden,merged,old", ["u1", "hidden", "merged", "old"]),
+        ("unknown-1,unknown-2", []),
+    ],
+    ids=["one", "trim_and_dedupe", "50", "missing_hidden_and_history", "all_missing"],
+)
+def test_batch_release_matches_single_reads(db_path, ids, expected_ids):
+    _submit(db_path, DAY_1, "batch-initial")
+    _submit(db_path, DAY_2, "batch-variant", question="variant", card="release:u1")
+    api = TestClient(app)
+    before = _dump(db_path)
+    response = api.get("/api/learning-units/release", params={"ids": ids})
+    assert response.status_code == 200
+    assert response.json() == {
+        unit_id: api.get(f"/api/learning-units/{unit_id}/release").json()
+        for unit_id in expected_ids
+    }
+    assert _dump(db_path) == before
+
+
 def test_three_minute_window_across_midnight_does_not_count_twice(db_path):
     api = TestClient(app)
     unit_url = "/api/learning-units/u1/release"

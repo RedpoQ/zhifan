@@ -13,7 +13,9 @@ import { useEffect, useState } from 'react'
 
 import {
   getLearningUnitRelease,
+  getLearningUnitsRelease,
   isReleaseUnavailable,
+  MAX_RELEASE_BATCH,
   type ReleaseState,
   type UnitRelease,
 } from '@/lib/clients/release'
@@ -87,9 +89,14 @@ export function notifyUnitReleaseChanged(unitId: string): void {
   for (const listener of releaseListeners) listener(unitId)
 }
 
+const MISSING_RELEASE = {
+  status: 'error',
+  message: '这个学习单元已不在资料里，释放状态读不到了。',
+} satisfies BoundUnitReleaseRead
+
 function releaseErrorMessage(reason: unknown): string {
   return isReleaseUnavailable(reason)
-    ? '这个学习单元已不在资料里，释放状态读不到了。'
+    ? MISSING_RELEASE.message
     : reason instanceof Error && reason.message
       ? reason.message
       : '释放状态读取失败。'
@@ -102,45 +109,89 @@ function unitIdsFromKey(key: string): string[] {
     : []
 }
 
-/** 一次读取多个单元的 B0 投影，结果按单元 ID 索引，切换列表时丢弃旧请求。 */
-export function useUnitReleases(learningUnitIds: readonly string[]): UnitReleaseReads {
-  const key = JSON.stringify(learningUnitIds)
-  const [loaded, setLoaded] = useState<{ key: string; reads: UnitReleaseReads } | null>(null)
+const RELEASE_BATCH_CONCURRENCY = 2
+
+type ReadReleaseBatch = (
+  ids: readonly string[], signal: AbortSignal,
+) => Promise<Map<string, UnitRelease>>
+
+async function readSingleRelease(ids: readonly string[], signal: AbortSignal) {
+  const id = ids[0]!
+  return new Map([[id, await getLearningUnitRelease(id, signal)]])
+}
+
+function useReleaseReads(learningUnitIds: readonly string[], readBatch: ReadReleaseBatch): UnitReleaseReads {
+  const key = JSON.stringify([...new Set(learningUnitIds)])
+  const [loaded, setLoaded] = useState<{ key: string; reads: UnitReleaseReads }>({ key, reads: {} })
+  if (loaded.key !== key) setLoaded({ key, reads: {} })
 
   useEffect(() => {
-    const unitIds = new Set(unitIdsFromKey(key))
-    if (unitIds.size === 0) return
-    const pending = new Map<string, AbortController>()
+    const unitIds = unitIdsFromKey(key)
+    const batchByUnit = new Map<string, string[]>()
+    const queued = new Set<string[]>()
+    const active = new Map<string[], AbortController>()
+    for (let offset = 0; offset < unitIds.length; offset += MAX_RELEASE_BATCH) {
+      const batch = unitIds.slice(offset, offset + MAX_RELEASE_BATCH)
+      queued.add(batch)
+      for (const id of batch) batchByUnit.set(id, batch)
+    }
+    if (queued.size === 0) return
 
-    async function read(unitId: string) {
-      if (!unitIds.has(unitId)) return
-      pending.get(unitId)?.abort()
-      const controller = new AbortController()
-      pending.set(unitId, controller)
-      let result: BoundUnitReleaseRead
+    function startQueued() {
+      for (const batch of queued) {
+        if (active.size >= RELEASE_BATCH_CONCURRENCY) break
+        queued.delete(batch)
+        const controller = new AbortController()
+        active.set(batch, controller)
+        void read(batch, controller)
+      }
+    }
+
+    async function read(batch: string[], controller: AbortController) {
+      let updates: UnitReleaseReads
       try {
-        const release = await getLearningUnitRelease(unitId, controller.signal)
-        result = { status: 'ready', release }
+        const releases = await readBatch(batch, controller.signal)
+        updates = Object.fromEntries(batch.map((id): [string, BoundUnitReleaseRead] => {
+          const release = releases.get(id)
+          return [id, release ? { status: 'ready', release } : MISSING_RELEASE]
+        }))
       } catch (reason: unknown) {
-        result = { status: 'error', message: releaseErrorMessage(reason) }
+        const error = { status: 'error' as const, message: releaseErrorMessage(reason) }
+        updates = Object.fromEntries(batch.map((id) => [id, error]))
       }
       if (controller.signal.aborted) return
-      pending.delete(unitId)
-      setLoaded((previous) => ({
-        key,
-        reads: { ...(previous?.key === key ? previous.reads : {}), [unitId]: result },
-      }))
+      active.delete(batch)
+      setLoaded((previous) => previous.key === key
+        ? { key, reads: { ...previous.reads, ...updates } }
+        : previous)
+      startQueued()
     }
 
-    releaseListeners.add(read)
-    for (const unitId of unitIds) void read(unitId)
+    function refresh(unitId: string) {
+      const batch = batchByUnit.get(unitId)
+      if (!batch) return
+      // Restart the whole batch so its siblings still receive a result after cancellation.
+      active.get(batch)?.abort()
+      active.delete(batch)
+      queued.add(batch)
+      startQueued()
+    }
+
+    releaseListeners.add(refresh)
+    startQueued()
     return () => {
-      releaseListeners.delete(read)
-      for (const controller of pending.values()) controller.abort()
+      releaseListeners.delete(refresh)
+      queued.clear()
+      for (const controller of active.values()) controller.abort()
     }
-  }, [key])
+  }, [key, readBatch])
 
-  return loaded?.key === key ? loaded.reads : {}
+  return loaded.key === key ? loaded.reads : {}
+}
+
+/** 分批读取释放投影，结果按单元 ID 索引。 */
+export function useUnitReleases(learningUnitIds: readonly string[]): UnitReleaseReads {
+  return useReleaseReads(learningUnitIds, getLearningUnitsRelease)
 }
 
 /**
@@ -148,7 +199,7 @@ export function useUnitReleases(learningUnitIds: readonly string[]): UnitRelease
  * 没有单元就没有释放条件，不显示「未开始」。
  */
 export function useUnitRelease(learningUnitId: string | null): UnitReleaseRead {
-  const reads = useUnitReleases(learningUnitId ? [learningUnitId] : [])
+  const reads = useReleaseReads(learningUnitId ? [learningUnitId] : [], readSingleRelease)
   if (!learningUnitId) return { status: 'unbound' }
   return reads[learningUnitId] ?? { status: 'loading' }
 }

@@ -1,9 +1,24 @@
 """Release projections over existing learning facts."""
+from dataclasses import dataclass
+from typing import Literal
+
 from fastapi import APIRouter, HTTPException, Query
 
 from app.services import release_projection_service as service
 
 router = APIRouter(tags=["release"])
+MAX_RELEASE_BATCH = 50
+
+
+@dataclass(frozen=True)
+class ReleaseBatchErrorDetail:
+    code: Literal["RELEASE_IDS_REQUIRED", "RELEASE_BATCH_TOO_LARGE"]
+    message: str
+
+
+@dataclass(frozen=True)
+class ReleaseBatchError:
+    detail: ReleaseBatchErrorDetail
 
 
 @router.get("/review/today", response_model=service.TodayReviews)
@@ -11,6 +26,35 @@ def get_today_reviews(
     limit: int = Query(default=service.DAILY_REVIEW_LIMIT, ge=1, le=service.DAILY_REVIEW_LIMIT),
 ) -> service.TodayReviews:
     return service.read_today_reviews(limit=limit)
+
+
+@router.get(
+    "/learning-units/release",
+    response_model=dict[str, service.UnitRelease],
+    response_description="Release projections keyed by unit ID. Unknown IDs are omitted.",
+    responses={422: {"model": ReleaseBatchError, "description": "Missing or oversized ID batch."}},
+)
+def get_units_release(
+    ids: str = Query(
+        default="",
+        description=f"Comma-separated unit IDs. Supply 1–{MAX_RELEASE_BATCH} nonblank entries before deduplication.",
+    ),
+) -> dict[str, service.UnitRelease]:
+    unit_ids = [unit_id for part in ids.split(",") if (unit_id := part.strip())]
+    if not unit_ids:
+        raise HTTPException(
+            status_code=422,
+            detail={"code": "RELEASE_IDS_REQUIRED", "message": "请提供至少一个学习单元 ID。"},
+        )
+    if len(unit_ids) > MAX_RELEASE_BATCH:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "RELEASE_BATCH_TOO_LARGE",
+                "message": f"一次最多读取 {MAX_RELEASE_BATCH} 个学习单元的释放状态。",
+            },
+        )
+    return service.read_units_release(list(dict.fromkeys(unit_ids)))
 
 
 @router.get("/learning-units/{learning_unit_id}/release", response_model=service.UnitRelease)
