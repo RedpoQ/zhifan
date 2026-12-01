@@ -28,9 +28,9 @@ Preconditions:
 - 使用隔离 scratch 数据库，不复制或读取用户学习数据。
 - 合成正文包含可唯一识别的「主动回忆」「间隔练习」。
 
-- **编辑草稿。** 在 `getByLabel('作品笔记正文')` 输入合成正文，记录输入值。等待 `draft-save-status` 为「已自动保存」，保存动作日志和 `04-draft-saved.png`。
-- **刷新重读。** 刷新同一 `/threads/:threadId`，断言正文完全相同。保存 `05-draft-restored.png`。
-- **第二入口重读。** 访问 `/threads`，点击同名线程链接，再次断言正文。保存 `07-thread-reopened.png`。
+- **编辑草稿。** 在 `getByLabel('作品笔记正文')` 输入合成正文，记录输入值。等待 `draft-save-status` 为「已自动保存」，保存动作日志和 `07-draft-saved.png`。
+- **刷新重读。** 刷新同一 `/threads/:threadId`，断言正文完全相同。保存 `08-draft-restored.png`。
+- **第二入口重读。** 访问 `/threads`，点击同名线程链接，再次断言正文。保存 `10-thread-reopened.png`。
 - **服务端证据。** 从 scratch DB 只读查询该线程 `note_id` 对应最新 `note_revisions.body_markdown`，确认与输入一致；`note_revisions` 数量应随保存增长。
 - **线程目标。** 点击「调整任务/下一步」，修改下一步约定，点击「保存线程目标」；刷新并读取线程 bundle，核对新值。
 - **布局持久化。** 在 `/learning` 打开两个内容、向右分屏、切换焦点；等待同步后刷新，核对 pane/tab 结构和服务端 workspace snapshot revision。

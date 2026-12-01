@@ -25,6 +25,7 @@ import type {
   WeaknessItemResponse,
 } from '@/lib/api-types'
 import { saveCurrentLearningUnit } from '@/lib/document-session'
+import { readUnitsPolicy } from '@/lib/units-policy'
 
 /**
  * The answering session of the study workbench.
@@ -201,9 +202,14 @@ export function useStudySession({
         if (cancelled) return
 
         if (data.units.length === 0) {
-          const generated = await generateLearningUnits(documentId)
+          // 打开练习页不是教学组织动作：开关打开时不隐式生成单元（Issue #287 P1）。
+          const policy = await readUnitsPolicy()
           if (cancelled) return
-          data = { ...data, units: generated.units }
+          if (!policy.onDemand) {
+            const generated = await generateLearningUnits(documentId)
+            if (cancelled) return
+            data = { ...data, units: generated.units }
+          }
         }
 
         if (!cancelled) {

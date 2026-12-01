@@ -17,9 +17,10 @@ from app.models.answer_submission import (
     submission_fingerprint,
 )
 from app.models.learning_unit_status import HIDDEN_UNIT_STATUSES
-from app.services import fsrs_card_service
+from app.services import evidence_aggregation_service, fsrs_card_service
 from app.storage import fsrs_repository
 from app.storage.database import readonly_connection
+from app.storage.goal_objective_repository import get_objective_version
 from app.storage.history import is_current_unit
 from app.storage.repositories import (
     get_answer_attempt,
@@ -77,10 +78,21 @@ class ReleaseSummary:
 
 @dataclass(frozen=True)
 class DueReview:
+    """One queued card and the review target it schedules.
+
+    ``unit_title`` is the display title of the target: the LearningUnit title, or
+    the exact Objective version's ``action_text``. ``coverage`` is #286's Warranted
+    Claim Profile for an Objective target, passed through verbatim, and ``None`` for
+    a Unit target (that family makes no coverage claim to present).
+    """
+
     card_id: str
-    learning_unit_id: str
+    target_kind: fsrs_card_service.ReviewTargetKind
+    learning_unit_id: str | None
+    objective_version_id: str | None
     unit_title: str
     due_at: str
+    coverage: dict[str, Any] | None
 
 
 @dataclass(frozen=True)
@@ -195,12 +207,25 @@ def _used_hint(row: sqlite3.Row, context: dict[str, Any]) -> bool:
     )
 
 
-def _attempt_facts(conn: sqlite3.Connection, ids: tuple[str, ...]) -> dict[str, list[AttemptFact]]:
+def _attempt_facts(
+    conn: sqlite3.Connection,
+    ids: tuple[str, ...],
+    *,
+    scope: str = "unit",
+) -> dict[str, list[AttemptFact]]:
+    """Attempts grouped by review scope: a LearningUnit or an Objective version.
+
+    The two scopes differ in one identifier only. The hint-dependency probe keeps
+    its unit comparison in both: a material-free Question names no LearningUnit, so
+    a unit-scoped WeaknessItem can neither exist for it nor be attributed to it.
+    """
+    scope_column = {"unit": "q.learning_unit_id", "objective": "q.objective_version_id"}[scope]
     placeholders = ", ".join("?" for _ in ids)
     attempts: dict[str, list[AttemptFact]] = defaultdict(list)
     for row in conn.execute(
-        f"""SELECT q.learning_unit_id, q.id AS question_id, q.stem, a.id, a.result, a.created_at,
-                   a.observation_context_json, i.request_fingerprint, r.attempt_id AS review_attempt_id,
+        f"""SELECT {scope_column} AS scope_id, q.id AS question_id, q.stem, a.id,
+                   a.result, a.created_at, a.observation_context_json,
+                   i.request_fingerprint, r.attempt_id AS review_attempt_id,
                    EXISTS (
                        SELECT 1 FROM weakness_items w
                        WHERE w.learning_unit_id = q.learning_unit_id AND w.attempt_id = a.id
@@ -210,13 +235,13 @@ def _attempt_facts(conn: sqlite3.Connection, ids: tuple[str, ...]) -> dict[str, 
             JOIN answer_attempts a ON a.question_id = q.id
             LEFT JOIN answer_attempt_idempotency i ON i.attempt_id = a.id
             LEFT JOIN release_review_attempts r ON r.attempt_id = a.id
-            WHERE q.learning_unit_id IN ({placeholders})
+            WHERE {scope_column} IN ({placeholders})
             ORDER BY a.rowid""",
         (EVIDENCE_HINT_DEPENDENCY, HINT_DEPENDENCY_MISSING_POINT, *ids),
     ):
         context = json.loads(row["observation_context_json"] or "null") or {}
         stem = (context.get("deliveredInstrument") or {}).get("stem") or row["stem"]
-        attempts[row["learning_unit_id"]].append(
+        attempts[row["scope_id"]].append(
             AttemptFact(
                 _attempt_time(row["created_at"]),
                 row["result"],
@@ -276,13 +301,13 @@ def record_answer_for_release_in_connection(
     if review_card_id is None and result == "unknown":
         return
     occurred_at = _attempt_time(attempt["created_at"])
-    unit_id = get_question(conn, attempt["question_id"])["learning_unit_id"]
+    question = get_question(conn, attempt["question_id"])
+    unit_id = question["learning_unit_id"]
     if unit_id is None:
-        # A material-free Instrument (#286) names no LearningUnit, so there is no
-        # release/FSRS scope to schedule. The Attempt and its Evidence are the
-        # whole record; a card naming this Question is the inconsistent pairing.
-        if review_card_id is not None:
-            raise ReleaseReviewCardError("复查卡片与当前题目不匹配。")
+        _schedule_material_free_answer(
+            conn, attempt_id, question["objective_version_id"], result, hint_used,
+            occurred_at, review_card_id=review_card_id,
+        )
         return
     unit = get_learning_unit(conn, unit_id)
     visible = unit["status"] not in HIDDEN_UNIT_STATUSES and is_current_unit(conn, unit_id)
@@ -296,6 +321,41 @@ def record_answer_for_release_in_connection(
         ))
     elif visible:
         _schedule_practice(conn, unit_id, attempt_id, result, hint_used, occurred_at)
+
+
+def _schedule_material_free_answer(
+    conn: sqlite3.Connection,
+    attempt_id: str,
+    objective_version_id: str | None,
+    result: str,
+    hint_used: bool,
+    occurred_at: datetime,
+    *,
+    review_card_id: str | None,
+) -> None:
+    """Schedule the Objective-version card of a Question that names no Unit.
+
+    Release stays unit-derived, so this card only decides *when* to review. An
+    Attempt or Instrument with no Objective target at all still schedules nothing
+    (#288's guard), and a card naming another target is still an inconsistent pair.
+    """
+    if objective_version_id is None:
+        if review_card_id is not None:
+            raise ReleaseReviewCardError("复查卡片与当前题目不匹配。")
+        return
+    if review_card_id is not None:
+        card = fsrs_repository.get_card(conn, review_card_id)
+        if card is None or card["objective_version_id"] != objective_version_id:
+            raise ReleaseReviewCardError("复查卡片与当前题目不匹配。")
+        rated = _starts_scope_window(conn, "objective", objective_version_id, attempt_id)
+        _record_card_review(conn, attempt_id, review_card_id, occurred_at, rating=(
+            _practice_rating(result, hint_used) if rated else None
+        ))
+        return
+    _schedule_practice(
+        conn, objective_version_id, attempt_id, result, hint_used, occurred_at,
+        scope="objective",
+    )
 
 
 def record_due_recall_in_connection(
@@ -320,7 +380,13 @@ def _record_card_review(
 
 
 def _starts_review_window(conn: sqlite3.Connection, unit_id: str, attempt_id: str) -> bool:
-    facts = _attempt_facts(conn, (unit_id,))[unit_id]
+    return _starts_scope_window(conn, "unit", unit_id, attempt_id)
+
+
+def _starts_scope_window(
+    conn: sqlite3.Connection, scope: str, scope_id: str, attempt_id: str
+) -> bool:
+    facts = _attempt_facts(conn, (scope_id,), scope=scope)[scope_id]
     return next(assessment.starts_window for assessment in _assessments(facts)
                 if assessment.attempt.attempt_id == attempt_id)
 
@@ -335,17 +401,36 @@ def _practice_rating(result: str, hint_used: bool) -> int:
 
 def _schedule_practice(
     conn: sqlite3.Connection,
-    unit_id: str,
+    scope_id: str,
     attempt_id: str,
     result: str,
     hint_used: bool,
     occurred_at: datetime,
+    *,
+    scope: str = "unit",
 ) -> None:
-    card_id = f"release:{unit_id}"
+    """Lazily create or rate the stable card of one review scope.
+
+    The stable id keeps its historical ``release:{unit}`` form for a Unit target and
+    names the Objective version for an Objective target, so the two never collide
+    and an old card keeps its id.
+    """
+    objective = scope == "objective"
+    card_id = (
+        f"release:objective:{scope_id}" if objective else f"release:{scope_id}"
+    )
     card = fsrs_repository.get_card(conn, card_id)
     if card is None:
-        fsrs_card_service.create_card_in_connection(conn, unit_id, card_id=card_id, now=occurred_at)
-    elif not (result == "wrong" or hint_used) or not _starts_review_window(conn, unit_id, attempt_id):
+        fsrs_card_service.create_card_in_connection(
+            conn,
+            None if objective else scope_id,
+            objective_version_id=scope_id if objective else None,
+            card_id=card_id,
+            now=occurred_at,
+        )
+    elif not (result == "wrong" or hint_used) or not _starts_scope_window(
+        conn, scope, scope_id, attempt_id
+    ):
         return
     fsrs_card_service.record_rating_in_connection(
         conn, card_id, _practice_rating(result, hint_used), now=occurred_at
@@ -365,6 +450,52 @@ def _review_priority(projection: _UnitProjection) -> int:
     return 2
 
 
+def _target_coverage(
+    conn: sqlite3.Connection, target: fsrs_card_service.ReviewTarget
+) -> dict[str, Any] | None:
+    """#286's conclusion for an Objective target, read-only and verbatim.
+
+    This module never derives coverageStatus, staleness or a pass claim: it asks
+    ``evidence_aggregation_service`` and hands the result on unchanged, so a
+    ``stale``/``unknown`` conclusion cannot be upgraded to a satisfied one here.
+    A Unit target makes no coverage claim in that model, so it gets ``None``.
+    """
+    if target.kind != fsrs_card_service.TARGET_OBJECTIVE:
+        return None
+    return evidence_aggregation_service.claim_profile_in_connection(
+        conn, objective_version_id=str(target.objective_version_id)
+    )
+
+
+def _target_title(conn: sqlite3.Connection, target: fsrs_card_service.ReviewTarget) -> str:
+    """Display title only: a unit title, or the exact Objective version's action."""
+    if target.kind == fsrs_card_service.TARGET_OBJECTIVE:
+        version = get_objective_version(conn, str(target.objective_version_id))
+        return " ".join(str(version["action_text"]).split()) if version is not None else ""
+    unit = get_learning_unit(conn, str(target.learning_unit_id))
+    return "" if unit is None else str(unit["title"] or "")
+
+
+def _target_priority(
+    target: fsrs_card_service.ReviewTarget,
+    coverage: dict[str, Any] | None,
+    projection: _UnitProjection | None,
+) -> int | None:
+    """Rank one queued target; ``None`` means it leaves the queue.
+
+    Unit targets keep the release-derived ranking. Objective targets have no
+    release state of their own (release stays unit-derived), so they rank on
+    #286's conclusion only: anything not currently ``observed`` is presented
+    before targets that already have a current observation. ``unknown`` — which is
+    how a stale material set reports itself — is never treated as satisfied.
+    """
+    if target.kind == fsrs_card_service.TARGET_OBJECTIVE:
+        return 0 if (coverage or {}).get("coverageStatus") != "observed" else 2
+    if projection is None or projection.release.state == "released":
+        return None
+    return _review_priority(projection)
+
+
 def _select_today_reviews(
     conn: sqlite3.Connection,
     *,
@@ -374,32 +505,51 @@ def _select_today_reviews(
     """The single read-only ranked queue shared by the API and the write guard."""
     current = now.astimezone(UTC)
     midnight = current.replace(hour=0, minute=0, second=0, microsecond=0)
-    reviewed = fsrs_repository.reviewed_release_units_since(conn, midnight.isoformat(), current.isoformat())
-    cards_by_unit: dict[str, sqlite3.Row] = {}
+    reviewed = fsrs_repository.reviewed_release_targets_since(
+        conn, midnight.isoformat(), current.isoformat()
+    )
+    cards_by_target: dict[str, tuple[sqlite3.Row, fsrs_card_service.ReviewTarget]] = {}
     for card in fsrs_repository.list_due_cards(conn, current.isoformat()):
-        unit_id = card["learning_unit_id"]
-        if unit_id not in reviewed and card["unit_status"] not in HIDDEN_UNIT_STATUSES:
-            cards_by_unit.setdefault(unit_id, card)
+        target = fsrs_card_service.review_target(card)
+        if target.key in reviewed:
+            continue
+        if target.kind == fsrs_card_service.TARGET_UNIT and (
+            not card["unit_current"] or card["unit_status"] in HIDDEN_UNIT_STATUSES
+        ):
+            continue
+        cards_by_target.setdefault(target.key, (card, target))
+    unit_ids = [
+        str(target.learning_unit_id)
+        for _card, target in cards_by_target.values()
+        if target.kind == fsrs_card_service.TARGET_UNIT
+    ]
     projections = {
         projection.release.learning_unit_id: projection
-        for projection in _project_units(conn, cards_by_unit)
+        for projection in _project_units(conn, unit_ids)
     }
-    available = [
-        card
-        for unit_id, card in cards_by_unit.items()
-        if projections[unit_id].release.state != "released"
-    ]
-    available.sort(key=lambda card: (
-        _review_priority(projections[card["learning_unit_id"]]),
-        card["due_at"],
-        card["id"],
-    ))
+    ranked: list[tuple[int, str, str, DueReview]] = []
+    for card, target in cards_by_target.values():
+        coverage = _target_coverage(conn, target)
+        priority = _target_priority(
+            target, coverage,
+            projections.get(str(target.learning_unit_id))
+            if target.kind == fsrs_card_service.TARGET_UNIT else None,
+        )
+        if priority is None:
+            continue
+        ranked.append((priority, card["due_at"], card["id"], DueReview(
+            card_id=card["id"],
+            target_kind=target.kind,
+            learning_unit_id=target.learning_unit_id,
+            objective_version_id=target.objective_version_id,
+            unit_title=str(card["unit_title"] or "") or _target_title(conn, target),
+            due_at=card["due_at"],
+            coverage=coverage,
+        )))
+    ranked.sort(key=lambda item: (item[0], item[1], item[2]))
     capacity = max(0, min(limit, DAILY_REVIEW_LIMIT) - len(reviewed))
-    items = [
-        DueReview(card["id"], card["learning_unit_id"], card["unit_title"], card["due_at"])
-        for card in available[:capacity]
-    ]
-    return TodayReviews(items, len(items), "daily_limit" if len(available) > capacity else None)
+    items = [item[3] for item in ranked[:capacity]]
+    return TodayReviews(items, len(items), "daily_limit" if len(ranked) > capacity else None)
 
 
 def read_today_reviews(
@@ -432,30 +582,35 @@ def read_due_review_card(
 def review_card_eligible_in_connection(
     conn: sqlite3.Connection,
     card_id: str,
-    question_unit_id: str,
+    question_learning_unit_id: str | None,
     *,
     expected_due_at: str,
+    question_objective_version_id: str | None = None,
     now: datetime | None = None,
 ) -> bool:
     """Check a new-entry submission against the same limited queue as the read.
 
     Both the target read and this write guard call :func:`_select_today_reviews`,
-    so due time, visibility, release state and the daily quota have one owner.
-    The client's expected due_at must still match the card: a card that moved
-    after the GET is stale and cannot be answered with the old context.
+    so due time, visibility, release state, coverage ranking and the daily quota
+    have one owner. The client's expected due_at must still match the card: a card
+    that moved after the GET is stale and cannot be answered with the old context.
+    The Question must belong to the card's review target, whatever target kind it is.
     """
     card = fsrs_repository.get_card(conn, card_id)
-    if (
-        card is None
-        or card["learning_unit_id"] != question_unit_id
-        or str(card["due_at"]) != expected_due_at
+    if card is None or str(card["due_at"]) != expected_due_at:
+        return False
+    target = fsrs_card_service.review_target(card)
+    if not target.matches(
+        learning_unit_id=question_learning_unit_id,
+        objective_version_id=question_objective_version_id,
     ):
         return False
-    unit = get_learning_unit(conn, question_unit_id)
-    if unit is None or unit["status"] in HIDDEN_UNIT_STATUSES:
-        return False
-    if not is_current_unit(conn, question_unit_id):
-        return False
+    if target.kind == fsrs_card_service.TARGET_UNIT:
+        unit = get_learning_unit(conn, str(target.learning_unit_id))
+        if unit is None or unit["status"] in HIDDEN_UNIT_STATUSES:
+            return False
+        if not is_current_unit(conn, str(target.learning_unit_id)):
+            return False
     current = datetime.now(UTC) if now is None else now
     return any(
         item.card_id == card_id
@@ -503,9 +658,12 @@ def read_thread_release_summary(
         if thread is None:
             return None
         source = json.loads(thread["source_json"] or "null")
-        if source is None:
+        # A thread may start from a conversation context or from nothing at all;
+        # neither names a document, so there are no units to count.
+        document_id = None if source is None else source.get("documentId")
+        if document_id is None:
             return ReleaseSummary(released=0, total=0)
-        units = list_current_learning_units(conn, source["documentId"])
+        units = list_current_learning_units(conn, document_id)
         projections = _project_units(
             conn,
             (unit["id"] for unit in units if unit["status"] not in HIDDEN_UNIT_STATUSES),

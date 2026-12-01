@@ -16,12 +16,126 @@ cleaned up; that ordering is ``app/services/backup_service.py``.
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import sqlite3
 from contextlib import closing
 from pathlib import Path
 from typing import Any
 
 from .database import get_readonly_connection
+
+
+_FTS_SHADOW_SUFFIXES = ("_data", "_idx", "_content", "_docsize", "_config")
+
+
+def file_sha256(path: Path | str) -> str:
+    """Return the hex SHA-256 digest of ``path``."""
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def probe_write_lock(db_path: Path | str) -> bool:
+    """Return True only when an immediate SQLite write lock can be acquired cleanly."""
+    target = Path(db_path)
+    if not target.is_file():
+        return True
+    uri = f"{target.resolve().as_uri()}?mode=rw"
+    conn: sqlite3.Connection | None = None
+    try:
+        conn = sqlite3.connect(uri, uri=True, timeout=0.0, isolation_level=None)
+        conn.execute("PRAGMA busy_timeout = 0;")
+        conn.execute("BEGIN IMMEDIATE;")
+        conn.execute("ROLLBACK;")
+        return True
+    except sqlite3.OperationalError as exc:
+        lowered = str(exc).lower()
+        if "locked" in lowered or "busy" in lowered:
+            return False
+        raise
+    finally:
+        if conn is not None:
+            conn.close()
+
+
+def has_table(conn: sqlite3.Connection, table_name: str) -> bool:
+    row = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name = ?;",
+        (table_name,),
+    ).fetchone()
+    return row is not None
+
+
+def list_user_tables(conn: sqlite3.Connection) -> list[str]:
+    """Discover non-system, non-FTS-shadow tables dynamically from sqlite_master."""
+    virtual_roots = [
+        str(row[0])
+        for row in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' AND sql LIKE 'CREATE VIRTUAL TABLE%';"
+        ).fetchall()
+    ]
+    shadow_tables = {
+        f"{root}{suffix}" for root in virtual_roots for suffix in _FTS_SHADOW_SUFFIXES
+    }
+    excluded = shadow_tables | set(virtual_roots)
+    rows = conn.execute(
+        "SELECT name FROM sqlite_master WHERE type='table' "
+        "AND name NOT LIKE 'sqlite_%' ORDER BY name;"
+    ).fetchall()
+    return [str(row[0]) for row in rows if str(row[0]) not in excluded]
+
+
+def table_row_counts(conn: sqlite3.Connection) -> dict[str, int]:
+    return {
+        name: int(conn.execute(f'SELECT COUNT(*) FROM "{name.replace(chr(34), chr(34) * 2)}";').fetchone()[0])
+        for name in list_user_tables(conn)
+    }
+
+
+def table_row_digests(conn: sqlite3.Connection) -> dict[str, str]:
+    """Order-stable per-table content digest without any fixed business table list."""
+    digests: dict[str, str] = {}
+    for name in list_user_tables(conn):
+        safe_name = name.replace('"', '""')
+        rows = [
+            json.dumps(tuple(row), ensure_ascii=False, default=str, sort_keys=True)
+            for row in conn.execute(f'SELECT * FROM "{safe_name}";').fetchall()
+        ]
+        rows.sort()
+        payload = json.dumps(rows, ensure_ascii=False).encode("utf-8")
+        digests[name] = hashlib.sha256(payload).hexdigest()
+    return digests
+
+
+def inspect_sqlite_snapshot(db_path: Path | str) -> dict[str, Any]:
+    """Inspect a SQLite database read-only for integrity, FKs, versions, and tables."""
+    with closing(get_readonly_connection(Path(db_path))) as conn:
+        integrity = integrity_check(conn)
+        fk_violations = foreign_key_violations(conn)
+        versions = applied_schema_versions(conn) if has_table(conn, "schema_migrations") else []
+        counts = table_row_counts(conn)
+        tables = list(counts)
+        doc_ids = document_ids(conn) if "documents" in counts else []
+        doc_paths = (
+            [
+                str(row[0])
+                for row in conn.execute("SELECT file_path FROM documents ORDER BY id;").fetchall()
+            ]
+            if "documents" in counts
+            else []
+        )
+    return {
+        "integrity": integrity,
+        "foreignKeyViolations": len(fk_violations),
+        "schemaVersions": versions,
+        "tables": tables,
+        "tableCounts": counts,
+        "documentIds": doc_ids,
+        "documentFilePaths": doc_paths,
+    }
 
 
 def copy_database(source_db_path: Path | str, target_db_path: Path | str) -> None:

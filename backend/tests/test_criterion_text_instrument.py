@@ -107,14 +107,19 @@ def test_wrong_answer_is_counter_evidence_and_never_claims_material(db):
     before = counts(db)
     result = submit_answer(generated.id, "完全不同的答案", db_path=db)
     assert result is not None and result.result == "wrong"
-    # A material-free Instrument owns no unit-scoped WeaknessItem and no release
-    # card scope: the Attempt and its Evidence are the whole record, and nothing
-    # is written with an owner the Objective never named.
+    # A material-free Instrument owns no unit-scoped WeaknessItem: the Attempt and
+    # its Evidence are the whole evidence record. Since #289 it does own a review
+    # card, and that card names the exact Objective version rather than inventing
+    # a LearningUnit the Objective never named.
     assert result.weakness_item_id is None and result.weakness_evidence is None
     after = counts(db)
     assert after["answer_attempts"] == before["answer_attempts"] + 1
-    for table in ("weakness_items", "fsrs_cards", "release_review_attempts"):
-        assert after[table] == before[table] == 0
+    assert after["weakness_items"] == before["weakness_items"] == 0
+    assert after["fsrs_cards"] == before["fsrs_cards"] + 1
+    assert after["release_review_attempts"] == before["release_review_attempts"] == 0
+    with closing(database.get_connection(db)) as conn:
+        card = conn.execute("SELECT * FROM fsrs_cards").fetchone()
+        assert (card["objective_version_id"], card["learning_unit_id"]) == (ov["id"], None)
     record = read_evidence_ledger(db_path=db, objective_version_id=ov["id"])[0]
     assert record["criterionResult"] == "not_met"
     assert record["contribution"] == "counter"

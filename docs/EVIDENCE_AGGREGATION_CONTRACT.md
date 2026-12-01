@@ -131,8 +131,10 @@ queue/validated state are not aggregation inputs. A new review Attempt is
 ordinary historical evidence; workflow status is not evidence. The legacy scorer,
 score/matchRatio and correctness heuristic remain history only.
 
-Scope: derived backend service, no public API or frontend; zero tables, columns,
-migrations, persisted Claim caches or backfills. Non-goals: Policy, scheduling,
+Scope: derived backend service, no frontend; zero tables, columns, migrations,
+persisted Claim caches or backfills. #288 P2 exposes read-only
+`GET /api/objectives/{objectiveVersionId}/claim-profile`; reading still creates
+nothing and the profile shape here is unchanged. Non-goals: Policy, scheduling,
 recommended action, MES, Verification, Verified/Stable/Transfer Verified,
 mastery/confidence scalars and Slice 3 decisions. Slice 2B remains CURRENT on its
 feature branch; implementation and local validation do not mean shipped.

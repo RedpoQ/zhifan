@@ -260,8 +260,9 @@ describe('TodayDeskPage (S1 + S2)', () => {
     getTodayReviewsMock.mockResolvedValue({
       items: [
         {
-          cardId: 'card-1', learningUnitId: 'u1', unitTitle: '水的沸点',
-          dueAt: '2026-01-02T00:00:00Z',
+          cardId: 'card-1', targetKind: 'unit', learningUnitId: 'u1',
+          objectiveVersionId: null, unitTitle: '水的沸点',
+          dueAt: '2026-01-02T00:00:00Z', coverage: null,
         },
       ],
       remainingToday: 1,
@@ -278,6 +279,39 @@ describe('TodayDeskPage (S1 + S2)', () => {
     expect(screen.getByText('今日待复查 1 项')).toBeInTheDocument()
     expect(screen.getByText('受每日复查上限限制，部分项目已延后。')).toBeInTheDocument()
     expect(screen.getByTestId('today-review-card').textContent).not.toMatch(/逾期|积压/)
+  })
+
+  it('shows #286 coverage for an objective target without turning it into a verdict', async () => {
+    getTodayReviewsMock.mockResolvedValue({
+      items: [
+        {
+          cardId: 'release:objective:ov-1', targetKind: 'objective', learningUnitId: null,
+          objectiveVersionId: 'ov-1', unitTitle: '回忆三个必要条件',
+          dueAt: '2026-01-02T00:00:00Z',
+          coverage: { status: 'unknown', reasonCodes: ['material_set_source_revision_stale'] },
+        },
+        {
+          cardId: 'release:objective:ov-2', targetKind: 'objective', learningUnitId: null,
+          objectiveVersionId: 'ov-2', unitTitle: '写出定义域',
+          dueAt: '2026-01-02T00:00:00Z',
+          coverage: { status: 'observed', reasonCodes: [] },
+        },
+      ],
+      remainingToday: 2,
+      deferredReason: null,
+    })
+
+    renderTodayDesk()
+
+    const dueList = await screen.findByTestId('today-due-list')
+    expect(within(dueList).getByText('回忆三个必要条件')).toBeInTheDocument()
+    const badges = within(dueList).getAllByTestId('today-due-coverage')
+    expect(badges.map((badge) => badge.getAttribute('data-coverage'))).toEqual([
+      'unknown',
+      'observed',
+    ])
+    // 覆盖状态不是判定：不出现“通过”“掌握”一类结论词。
+    expect(dueList.textContent).not.toMatch(/通过|掌握|已掌握/)
   })
 
   it('opens a today review session in the central workspace instead of a retired /review page', async () => {

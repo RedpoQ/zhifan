@@ -173,7 +173,11 @@ export function ProviderModelEditor({
           })}
         </ul>
       )}
-      {error ? <p className="text-xs text-[var(--error-text)]">{error}</p> : null}
+      {error ? (
+        <p id={`${fieldId}-models-error`} role="alert" className="text-xs text-[var(--error-text)]">
+          {error}
+        </p>
+      ) : null}
 
       {visibleCandidates.length > 0 ? (
         <div className="space-y-2">

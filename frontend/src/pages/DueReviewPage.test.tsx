@@ -3,10 +3,12 @@ import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-rou
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { createDueRecall, submitAnswer } from '@/lib/api'
+import { notifyUnitReleaseChanged } from '@/lib/study-thread/release-badge'
 import { generateDueReviewVariant, getDueReviewTarget, getTodayReviews, type DueReviewTarget } from '@/lib/clients/release'
 import { DueReviewPage } from './DueReviewPage'
 
 vi.mock('@/lib/api', () => ({ createDueRecall: vi.fn(), submitAnswer: vi.fn() }))
+vi.mock('@/lib/study-thread/release-badge', () => ({ notifyUnitReleaseChanged: vi.fn() }))
 vi.mock('@/lib/clients/release', () => ({
   generateDueReviewVariant: vi.fn(),
   getDueReviewTarget: vi.fn(),
@@ -16,11 +18,14 @@ vi.mock('@/lib/clients/release', () => ({
 const getTargetMock = vi.mocked(getDueReviewTarget)
 const getQueueMock = vi.mocked(getTodayReviews)
 const submitMock = vi.mocked(submitAnswer)
+const notifyUnitReleaseChangedMock = vi.mocked(notifyUnitReleaseChanged)
 
 function target(overrides: Partial<DueReviewTarget> = {}): DueReviewTarget {
   return {
     cardId: 'card-1',
+    targetKind: 'unit',
     learningUnitId: 'u1',
+    objectiveVersionId: null,
     unitTitle: '水的沸点',
     dueAt: '2026-01-02T00:00:00Z',
     question: {
@@ -166,6 +171,46 @@ describe('DueReviewPage', () => {
     fireEvent.click(screen.getByRole('button', { name: '提交答案' }))
     await waitFor(() => expect(submitMock).toHaveBeenCalledTimes(2))
     expect(submitMock.mock.calls[1][4]).not.toBe(submitMock.mock.calls[0][4])
+  })
+
+  it('answers a material-free objective target and offers no unit-only preparation', async () => {
+    getTargetMock.mockResolvedValue(target({
+      cardId: 'card-1',
+      targetKind: 'objective',
+      learningUnitId: null,
+      objectiveVersionId: 'ov-1',
+      unitTitle: '回忆三个必要条件',
+      question: {
+        id: 'q-free',
+        learningUnitId: null,
+        type: 'retrieval',
+        interactionMode: 'text',
+        stem: '写出函数定义的三个必要条件。',
+        options: [],
+        difficulty: null,
+      },
+      selectionReason: 'unseen',
+    }))
+    submitMock.mockResolvedValue(answerResult())
+    getQueueMock.mockResolvedValue({ items: [], remainingToday: 0, deferredReason: null })
+    renderPage()
+
+    await waitFor(() => expect(screen.getByTestId('due-review-phase')).toHaveAttribute('data-phase', 'answering'))
+    // 无资料目标没有单元，换境题与闭卷自查都需要单元原文，所以都不出现。
+    expect(screen.queryByRole('button', { name: '生成换境题' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '闭卷自查（无需模型）' })).not.toBeInTheDocument()
+    expect(screen.getByText('回忆三个必要条件')).toBeInTheDocument()
+
+    fireEvent.change(screen.getByLabelText('你的答案'), { target: { value: '定义域、对应法则、值域' } })
+    fireEvent.click(screen.getByRole('button', { name: '提交答案' }))
+    await waitFor(() => expect(submitMock).toHaveBeenCalledTimes(1))
+    expect(submitMock).toHaveBeenCalledWith(
+      'q-free', '定义域、对应法则、值域', undefined, undefined, expect.any(String),
+      { cardId: 'card-1', dueAt: '2026-01-02T00:00:00Z' },
+    )
+    await waitFor(() => expect(screen.getByTestId('due-review-phase')).toHaveAttribute('data-phase', 'feedback'))
+    // 没有单元就不发单元徽标刷新事件。
+    expect(notifyUnitReleaseChangedMock).not.toHaveBeenCalled()
   })
 
   it('does not write or consume a card when the target has no question', async () => {

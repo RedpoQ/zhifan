@@ -116,12 +116,19 @@ describe('release client（B0 只读投影）', () => {
 
   it('今日队列解码保留服务端单元名与限量读数，目标 GET 带 cardId', async () => {
     transport.send.mockResolvedValueOnce(respond(200, {
-      items: [{ card_id: 'card-1', learning_unit_id: 'u1', unit_title: '水的沸点', due_at: '2026-01-02T00:00:00Z' }],
+      items: [{
+        card_id: 'card-1', target_kind: 'unit', learning_unit_id: 'u1',
+        objective_version_id: null, unit_title: '水的沸点',
+        due_at: '2026-01-02T00:00:00Z', coverage: null,
+      }],
       remaining_today: 1,
       deferred_reason: 'daily_limit',
     }))
     const reviews = await getTodayReviews({ limit: 5 })
     expect(reviews.items[0].unitTitle).toBe('水的沸点')
+    expect(reviews.items[0]).toMatchObject({
+      targetKind: 'unit', learningUnitId: 'u1', objectiveVersionId: null, coverage: null,
+    })
     expect(reviews.remainingToday).toBe(1)
     expect(reviews.deferredReason).toBe('daily_limit')
     expect(transport.send).toHaveBeenCalledWith({
@@ -129,19 +136,63 @@ describe('release client（B0 只读投影）', () => {
     })
 
     transport.send.mockResolvedValueOnce(respond(200, {
-      card_id: 'card-1', learning_unit_id: 'u1', unit_title: '水的沸点',
+      card_id: 'card-1', target_kind: 'unit', learning_unit_id: 'u1',
+      objective_version_id: null, unit_title: '水的沸点',
       due_at: '2026-01-02T00:00:00Z', question: null,
       selection_reason: null, no_question_reason: 'no_question',
     }))
     const target = await getDueReviewTarget('card/1')
     expect(target).toEqual({
-      cardId: 'card-1', learningUnitId: 'u1', unitTitle: '水的沸点',
+      cardId: 'card-1', targetKind: 'unit', learningUnitId: 'u1',
+      objectiveVersionId: null, unitTitle: '水的沸点',
       dueAt: '2026-01-02T00:00:00Z', question: null,
       selectionReason: null, noQuestionReason: 'no_question',
     })
     expect(transport.send).toHaveBeenLastCalledWith({
       method: 'GET', path: '/api/review/today/card%2F1',
     })
+  })
+
+  it('无资料目标：单元为空、带上 #286 的覆盖结论，且不改写状态', async () => {
+    transport.send.mockResolvedValueOnce(respond(200, {
+      items: [{
+        card_id: 'release:objective:ov-1', target_kind: 'objective',
+        learning_unit_id: null, objective_version_id: 'ov-1',
+        unit_title: '回忆三个必要条件', due_at: '2026-01-02T00:00:00Z',
+        coverage: {
+          objectiveVersionId: 'ov-1',
+          coverageStatus: 'unknown',
+          coverageReasonCodes: ['material_set_source_revision_stale'],
+          requiredDimensions: null,
+        },
+      }],
+      remaining_today: 1,
+      deferred_reason: null,
+    }))
+    const reviews = await getTodayReviews({ limit: 5 })
+    expect(reviews.items[0]).toMatchObject({
+      targetKind: 'objective',
+      learningUnitId: null,
+      objectiveVersionId: 'ov-1',
+      coverage: {
+        status: 'unknown',
+        reasonCodes: ['material_set_source_revision_stale'],
+      },
+    })
+  })
+
+  it('未知的覆盖状态视为协议漂移，不当成没有结论', async () => {
+    transport.send.mockResolvedValueOnce(respond(200, {
+      items: [{
+        card_id: 'card-1', target_kind: 'unit', learning_unit_id: 'u1',
+        objective_version_id: null, unit_title: '水的沸点',
+        due_at: '2026-01-02T00:00:00Z',
+        coverage: { coverageStatus: 'passed', coverageReasonCodes: [] },
+      }],
+      remaining_today: 1,
+      deferred_reason: null,
+    }))
+    await expect(getTodayReviews({ limit: 5 })).rejects.toThrow(/coverageStatus/)
   })
 
   it('404 是可识别的「单元/线程不在了」，其它状态码保留后端文案', async () => {

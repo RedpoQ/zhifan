@@ -8,8 +8,8 @@ destination is created afresh there.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
+import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -19,7 +19,8 @@ from typing import Any
 # Pin imports to this worktree rather than an editable package in another checkout.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from app.services import backup_service
+from app.services import backup_offline_service, backup_service
+from app.storage import backup_repository as backup_repo
 from app.storage import database
 from app.storage.database import readonly_connection
 
@@ -60,17 +61,7 @@ def _assert_empty_destination(target_root: Path) -> None:
 
 def _schema_counts(db_path: Path) -> dict[str, int]:
     with readonly_connection(db_path) as conn:
-        table_names = [
-            str(row[0])
-            for row in conn.execute(
-                "SELECT name FROM sqlite_master WHERE type='table' "
-                "AND name NOT LIKE 'sqlite_%' ORDER BY name"
-            )
-        ]
-        return {
-            name: int(conn.execute(f'SELECT COUNT(*) FROM "{name}"').fetchone()[0])
-            for name in table_names
-        }
+        return backup_repo.table_row_counts(conn)
 
 
 def _migration_ledger(db_path: Path) -> list[tuple[str, str | None]]:
@@ -84,37 +75,13 @@ def _migration_ledger(db_path: Path) -> list[tuple[str, str | None]]:
 
 
 def _sample_facts(db_path: Path) -> dict[str, str]:
-    candidates = ("notes", "documents", "review_sessions")
-    result: dict[str, str] = {}
     with readonly_connection(db_path) as conn:
-        existing = {
-            str(row[0])
-            for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
-        }
-        for table in candidates:
-            if table not in existing:
-                continue
-            rows = conn.execute(f'SELECT * FROM "{table}" ORDER BY rowid LIMIT 5').fetchall()
-            payload = json.dumps(
-                [tuple(row) for row in rows], ensure_ascii=False, default=str, sort_keys=True
-            ).encode("utf-8")
-            result[table] = hashlib.sha256(payload).hexdigest()
-    return result
+        return backup_repo.table_row_digests(conn)
 
 
 def _file_hashes(root: Path) -> dict[str, str]:
-    files: dict[str, str] = {}
-    for resource_dir in backup_service.FILE_RESOURCE_DIRS:
-        base = root / resource_dir
-        if not base.is_dir():
-            continue
-        for path in sorted(base.rglob("*")):
-            if path.is_file():
-                with path.open("rb") as handle:
-                    files[path.relative_to(root).as_posix()] = hashlib.file_digest(
-                        handle, "sha256"
-                    ).hexdigest()
-    return files
+    inventory = backup_offline_service.inventory_data_root(root)
+    return {entry["path"]: entry["sha256"] for entry in inventory["includedFiles"]}
 
 
 def restore_artifact_in_sandbox(
@@ -208,16 +175,111 @@ def verify_round_trip(data_root: Path, *, destination: Path | None = None) -> di
         raise
     finally:
         if made_destination:
-            import shutil
             shutil.rmtree(target_root, ignore_errors=True)
+
+
+def verify_mutation_round_trip(data_root: Path) -> dict[str, Any]:
+    """Run offline backup -> mutate copy -> restore -> verify historical facts match."""
+    source_root = _assert_temporary_source(Path(data_root))
+    EVIDENCE_ROOT.mkdir(parents=True, exist_ok=True)
+    drill_root = Path(tempfile.mkdtemp(prefix="drill-copy-", dir=EVIDENCE_ROOT))
+    backup_root = Path(tempfile.mkdtemp(prefix="drill-backups-", dir=EVIDENCE_ROOT))
+    checks: list[dict[str, Any]] = []
+
+    def record(name: str, passed: bool, detail: str) -> None:
+        _record_check(checks, name, passed, detail)
+
+    try:
+        shutil.copytree(source_root, drill_root, dirs_exist_ok=True)
+        drill_db = drill_root / "index" / "zhifan.sqlite3"
+        expected_ledger = _migration_ledger(drill_db)
+        expected_counts = _schema_counts(drill_db)
+        expected_digests = _sample_facts(drill_db)
+        expected_files = _file_hashes(drill_root)
+
+        backup = backup_offline_service.create_offline_backup(
+            db_path=drill_db, backup_root=backup_root
+        )
+        snapshot_id = backup["snapshotId"]
+        record("offline backup created", bool(backup["verified"]), f"snapshot {snapshot_id}")
+
+        precheck = backup_offline_service.verify_offline_backup(
+            snapshot_id, data_dir=drill_root, backup_root=backup_root
+        )
+        record(
+            "isolated pre-restore verification",
+            bool(precheck["verified"] and precheck["compatible"]),
+            f"tables={precheck['tableCount']} files={precheck['fileCount']}",
+        )
+
+        with database.get_connection(drill_db) as conn:
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS _drill_post_backup_mutation (id TEXT PRIMARY KEY);"
+            )
+            conn.execute("INSERT INTO _drill_post_backup_mutation (id) VALUES ('mutated-1');")
+            conn.commit()
+        extra_dir = drill_root / "documents" / "mutated-doc"
+        extra_dir.mkdir(parents=True, exist_ok=True)
+        (extra_dir / "source.md").write_text("post-backup mutated file", encoding="utf-8")
+        for existing_rev_file in sorted((drill_root / "documents").glob("*/revisions/*/*")):
+            if existing_rev_file.is_file():
+                existing_rev_file.unlink()
+                break
+        (drill_root / "wrong_questions").mkdir(parents=True, exist_ok=True)
+        (drill_root / "wrong_questions" / "mutated.md").write_text("mutated", encoding="utf-8")
+        mutated_digests = _sample_facts(drill_db)
+        record(
+            "copy mutated after backup",
+            mutated_digests != expected_digests or _file_hashes(drill_root) != expected_files,
+            "working copy intentionally diverged",
+        )
+
+        restored = backup_offline_service.restore_offline_backup(
+            snapshot_id, confirm=True, db_path=drill_db, backup_root=backup_root
+        )
+        record("offline restore executed", bool(restored["verified"]), f"restored {snapshot_id}")
+        restored_counts = _schema_counts(drill_db)
+        restored_digests = _sample_facts(drill_db)
+        restored_files = _file_hashes(drill_root)
+
+        record(
+            "schema_migrations preserved",
+            _migration_ledger(drill_db) == expected_ledger,
+            f"{len(expected_ledger)} migrations match",
+        )
+        record(
+            "dynamic database table counts match",
+            restored_counts == expected_counts,
+            f"{len(expected_counts)} user tables match",
+        )
+        record(
+            "dynamic database row facts restored byte-for-byte",
+            restored_digests == expected_digests,
+            f"{len(expected_digests)} table digests match",
+        )
+        record(
+            "documents, revisions, and wrong_questions hashes match",
+            restored_files == expected_files and not extra_dir.exists(),
+            f"{len(expected_files)} files match",
+        )
+        return {
+            "status": "PASS",
+            "snapshotId": snapshot_id,
+            "source": str(source_root),
+            "checks": checks,
+        }
+    finally:
+        shutil.rmtree(drill_root, ignore_errors=True)
+        shutil.rmtree(backup_root, ignore_errors=True)
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("data_dir", type=Path, help="disposable source sandbox under the system temp root or .logs/backup-verify")
+    parser.add_argument("--drill", action="store_true", help="run backup -> mutate copy -> offline restore -> verify drill")
     args = parser.parse_args(argv)
     try:
-        report = verify_round_trip(args.data_dir)
+        report = verify_mutation_round_trip(args.data_dir) if args.drill else verify_round_trip(args.data_dir)
     except Exception as exc:
         print(json.dumps({"status": "FAIL", "error": f"{type(exc).__name__}: {exc}"},
                          ensure_ascii=False, indent=2))

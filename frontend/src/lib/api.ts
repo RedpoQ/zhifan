@@ -33,6 +33,8 @@ import type {
   ReviewTaskResponse,
   ReviewValidationQuestion,
   ReviewValidationResponse,
+  TeachingOutlineResponse,
+  UnitsPolicyResponse,
   UploadDocumentResponse,
   WeaknessItemListResponse,
 } from '@/lib/api-types'
@@ -225,12 +227,21 @@ export async function getLearningUnits(
   return parseJson<LearningUnitListResponse>(response)
 }
 
+/**
+ * 显式的教学组织动作（Issue #287 P2）。
+ *
+ * `ranges` 是调用方声明的组织计划（按文档顺序的 chunk id 区间）。省略它表示
+ * 「按资料自身的结构组织」。只声明一部分是合法结果：没覆盖的区间会出现在
+ * `coverage.unorganizedRanges` 里，不会被拒绝，也不会为了凑覆盖率自动补生成。
+ */
 export async function generateLearningUnits(
   documentId: string,
+  options?: { ranges?: string[][] },
 ): Promise<GenerateLearningUnitsResponse> {
   const response = await getTransport().send({
     method: 'POST',
     path: `/api/documents/${documentId}/generate-learning-units`,
+    json: options?.ranges ? { ranges: options.ranges } : {},
   })
 
   if (!isSuccess(response.status)) {
@@ -243,6 +254,49 @@ export async function generateLearningUnits(
   }
 
   return parseJson<GenerateLearningUnitsResponse>(response)
+}
+
+/** 当前后端进程采用哪一条教学组织路径（开关的唯读入口）。 */
+export async function getUnitsPolicy(): Promise<UnitsPolicyResponse> {
+  const response = await getTransport().send({
+    method: 'GET',
+    path: '/api/units-policy',
+  })
+
+  if (!isSuccess(response.status)) {
+    const errorInfo = readErrorCode(response)
+    throw createApiError(
+      errorInfo.code,
+      errorInfo.message ?? '读取教学组织开关失败',
+    )
+  }
+
+  return parseJson<UnitsPolicyResponse>(response)
+}
+
+/**
+ * 资料自身的结构，以及哪些区间已经被组织。只读：不需要任何章节存在。
+ *
+ * 这是「有资料但还没有教学分组」时侧栏能显示的大纲来源。
+ */
+export async function getTeachingOutline(
+  documentId: string,
+): Promise<TeachingOutlineResponse> {
+  const response = await getTransport().send({
+    method: 'GET',
+    path: `/api/documents/${documentId}/teaching-outline`,
+  })
+
+  if (!isSuccess(response.status)) {
+    const errorInfo = readErrorCode(response)
+    const message =
+      LU_ERROR_MESSAGES[errorInfo.code ?? ''] ??
+      errorInfo.message ??
+      '读取资料结构失败'
+    throw createApiError(errorInfo.code, message)
+  }
+
+  return parseJson<TeachingOutlineResponse>(response)
 }
 
 export async function hideLearningUnit(
