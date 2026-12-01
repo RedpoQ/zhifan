@@ -30,10 +30,6 @@ import { clampToRange, type DragGeometry } from '@/lib/chrome/separator-geometry
 export type { DragGeometry }
 
 /** 外壳三个栏位的 DOM 标识（`data-shell-leaf`）。 */
-export const SHELL_SIDEBAR_LEAF = 'sidebar'
-export const SHELL_CENTER_LEAF = 'center'
-export const SHELL_AGENT_LEAF = 'agent'
-
 /**
  * 三栏的绝对下限（px）：
  * - 侧栏 48px = 折叠后的产品图标轨（与 `Sidebar` 的图标栏同宽）；

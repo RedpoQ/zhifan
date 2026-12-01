@@ -181,10 +181,6 @@ export const ROUTE_TITLES = [
   { prefix: '/settings', title: '设置' },
 ] as const
 
-export function isHomePath(pathname: string): boolean {
-  return pathname === '/' || pathname === THREADS_PATH
-}
-
 /** All desktop pages keep TopNav visible (including /study) so navigation and command palette remain reachable. */
 export function hidesTopNav(pathname: string): boolean {
   void pathname
@@ -197,19 +193,6 @@ export function pageTitleForPath(pathname: string): string {
     if (pathname.startsWith(route.prefix)) return route.title
   }
   return '知返'
-}
-
-/** 旧路由 `/analysis`、`/read`、`/recall` 仍然属于学习地图分区。 */
-const LEARNING_MAP_SEGMENTS = ['analysis', 'read', 'recall'] as const
-
-const LEARNING_MAP_PATTERN = new RegExp(`^/(${LEARNING_MAP_SEGMENTS.join('|')})(/|$)`)
-
-export function isLearningMapPath(pathname: string): boolean {
-  return LEARNING_MAP_PATTERN.test(pathname)
-}
-
-export function isDocumentHistoryPath(pathname: string): boolean {
-  return pathname.startsWith('/history/')
 }
 
 export function isSettingsPath(pathname: string): boolean {

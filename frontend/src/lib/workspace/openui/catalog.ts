@@ -41,28 +41,6 @@ export type OpenUIComponentName =
   | 'stepCard'
   | 'microBlank'
 
-/** 随后端提示词发布的组件清单。仅由前端提供的组件也在下方 catalog 中注册。 */
-export const OPENUI_COMPONENT_NAMES: readonly OpenUIComponentName[] = [
-  'markdown',
-  'steps',
-  'comparison',
-  'slider',
-  'hint',
-  'shortAnswer',
-  'choice',
-  'result',
-  'diagram',
-  'codeTrace',
-  'plot',
-]
-
-/** v2 新增的组件：旧模型/旧提示词没有它们，渲染层不得假设一定存在。 */
-export const OPENUI_V2_COMPONENT_NAMES: readonly OpenUIComponentName[] = [
-  'diagram',
-  'codeTrace',
-  'plot',
-]
-
 export type OpenUIComponentCapability = 'display' | 'local' | 'submit'
 
 /** 记录数组里单个字段的规格（`records` 用）。 */

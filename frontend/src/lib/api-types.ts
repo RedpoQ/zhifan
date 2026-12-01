@@ -273,13 +273,6 @@ export type QuestionOption = {
 
 export type QuestionInteractionMode = 'text'
 
-export type QuestionEvaluation = {
-  rubric?: string
-  difficultyLevel?: string
-  expectedEvidenceChunkIds?: string[]
-  [key: string]: unknown
-}
-
 export type QuestionResponse = {
   id: string
   learningUnitId: string

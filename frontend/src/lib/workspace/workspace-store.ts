@@ -24,7 +24,6 @@ import {
   removePane as removePaneInLayout,
   setRatio as setRatioInLayout,
   splitPane as splitPaneInLayout,
-  type Pane,
   type SplitAxis,
   type WorkspaceLayout,
 } from './layout'
@@ -307,11 +306,6 @@ export const workspaceStore: WorkspaceStore = createWorkspaceStore()
 
 export function useWorkspaceState(store: WorkspaceStore = workspaceStore): WorkspaceState {
   return useSyncExternalStore(store.subscribe, store.getSnapshot, store.getServerSnapshot)
-}
-
-export function useWorkspacePane(paneId: string, store: WorkspaceStore = workspaceStore): Pane | null {
-  const state = useWorkspaceState(store)
-  return state.layout.panes[paneId] ?? null
 }
 
 function sameViewState(a: unknown, b: unknown): boolean {

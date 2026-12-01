@@ -109,10 +109,6 @@ function walk(node: LayoutNode, visit: (node: LayoutNode) => void) {
   }
 }
 
-export function canSplit(layout: WorkspaceLayout, maxPanes: number = DEFAULT_MAX_PANES): boolean {
-  return countPanes(layout) < maxPanes
-}
-
 export type SplitPaneOptions = {
   axis: SplitAxis
   /** 新 pane 的 id，由调用方（store）生成，保证纯函数可测。 */
