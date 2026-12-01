@@ -33,7 +33,7 @@ UNITS_ON_DEMAND_ENV = "ZHIFAN_UNITS_ON_DEMAND"
 DEFAULT_ON_DEMAND = True
 
 _TRUTHY = frozenset({"1", "true", "on", "yes"})
-_FALSY = frozenset({"0", "false", "off", "no", ""})
+_FALSY = frozenset({"0", "false", "off", "no"})
 
 
 def on_demand(environ: Mapping[str, str] | None = None) -> bool:
@@ -41,7 +41,8 @@ def on_demand(environ: Mapping[str, str] | None = None) -> bool:
 
     Unset, blank and unrecognized values fall back to :data:`DEFAULT_ON_DEMAND`
     rather than raising: a typo must not take the import path down, and the
-    answer it falls back to is the documented default.
+    answer it falls back to is the documented default. An empty value is not a
+    way to say "off" - ``0`` is.
     """
 
     source = os.environ if environ is None else environ

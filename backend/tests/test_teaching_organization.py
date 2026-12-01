@@ -293,7 +293,7 @@ def test_units_policy_endpoint_reports_the_switch(monkeypatch: pytest.MonkeyPatc
         ("ON", True),
         ("0", False),
         ("false", False),
-        ("", False),
+        ("", units_policy.DEFAULT_ON_DEMAND),
         ("maybe", units_policy.DEFAULT_ON_DEMAND),
     ],
 )
@@ -350,3 +350,28 @@ def test_reading_and_switching_chapters_writes_nothing() -> None:
     assert after == before
     assert after["study_threads"] == 0
     assert after["agent_runs"] == 0
+
+
+def test_legacy_unit_list_is_byte_identical_with_the_switch_on_or_off(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """旧资料（已有单元）的单元列表不受开关影响：响应逐字段一致。
+
+    列表读取根本不询问开关；这条用例把「不询问」钉成可观察事实，将来有人把开关
+    塞进读路径时会立刻变红。两边的差别只有本次调用之间没有任何写入。
+    """
+
+    document_id = _import_markdown()
+    _organize(document_id)
+    path = f"/api/documents/{document_id}/learning-units"
+
+    monkeypatch.setenv(units_policy.UNITS_ON_DEMAND_ENV, "0")
+    off = client.get(path)
+    monkeypatch.setenv(units_policy.UNITS_ON_DEMAND_ENV, "1")
+    on = client.get(path)
+
+    assert off.status_code == 200 and on.status_code == 200
+    assert off.json() == on.json()
+    # 旧行也带着解析出来的 section 锚点，说明兼容读取不需要重写行。
+    assert off.json()["units"]
+    assert all(unit["sectionKey"] for unit in off.json()["units"])
