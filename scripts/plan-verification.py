@@ -96,7 +96,7 @@ VALIDATION_PREFIXES = (
 )
 DOCS_EXACT = {
     # The documentation checker is documentation work, not validation tooling:
-    # its own gate is the docs job it belongs to.
+    # its own gate is the documentation check it runs in.
     "scripts/check_docs_links.py",
 }
 DOCS_PREFIXES = (

@@ -8,8 +8,10 @@ Validation has two tiers:
 
 - **Tier 1** selects checks from the actual change surface for daily work and
   pull requests.
-- **Tier 2** runs the complete application and desktop gate before a merge to
-  `main`, a release tag, or an explicit release check.
+- **Tier 2** runs the complete application and desktop gate. It runs on the
+  nightly schedule, on a release tag, for an explicit release check, and for a
+  change whose surface the planner cannot bound. A pull request and a merge to
+  `main` run Tier 1 against their own change surface.
 
 Never report an unexecuted check as `PASS`.
 
@@ -41,7 +43,11 @@ bash scripts/verify.sh changed --integrate --base <previous-main-sha> --dry-run
 
 CI execution includes `TEST_GATE.md`, GitHub workflows, the backend setup
 composite action, `scripts/ci/`, `scripts/verify.sh`, the planner, the
-backend and frontend wrappers, and `scripts/check_verify_skill.py`.
+backend and frontend wrappers, and `scripts/check_verify_skill.py`. The list is
+the whole rule. The two scripts the planning job also runs
+(`scripts/pr-preflight.sh`, `scripts/check_migration_numbers.py`) stay targeted
+to their own regression test: a change to them can only fail the plan job
+visibly, not alter what the other jobs run.
 A missing or unusable comparison, including an empty diff in integration mode,
 also selects Tier 2.
 
@@ -55,8 +61,8 @@ also selects Tier 2.
 | Worktree scripts (`scripts/worktree-*.sh`) | Documentation checks, `tests/test_worktree_audit.py`, and the planner and verifier regression tests, with architecture gates once. |
 | Dev-loop helpers (`scripts/task-brief.sh`, `scripts/pr-body.sh`, or `scripts/agent-handoff.sh`) | Documentation checks and `tests/test_dev_loop_scripts.py`, with architecture gates once. |
 | Startup benchmark scripts (`scripts/perf/`) | Validation-tooling checks plus an isolated run of the changed script. Use Windows for the native startup benchmark and a production frontend bundle for the Chromium HTTP proxy. See [benchmark instructions](../scripts/perf/README.md). |
-| Localized backend code | Matching pytest files plus the four architecture gate files, collected once. |
-| Backend test only | That pytest file plus the four architecture gate files, collected once. |
+| Localized backend code | Matching pytest files plus the architecture gate files, collected once. |
+| Backend test only | That pytest file plus the architecture gate files, collected once. |
 | Architecture gate file or baseline | Full backend suite once. The full collection already contains the gates. |
 | Shared backend boundary | Full backend suite once. |
 | Localized frontend code or test | Matching Vitest files plus lint and build. |
@@ -86,7 +92,9 @@ Full backend validation is mandatory for these shared boundaries:
 Markdown under `backend/app/` or `backend/tests/fixtures/` is application content,
 not documentation: the shipped agent prompts and the frozen source fixtures are
 classified as backend code, so editing one runs the backend gate. A `README.md`
-stays documentation wherever it sits.
+under those two trees stays documentation. A path the validation-tooling table
+names is classified by that table first, so `scripts/perf/README.md` runs the
+tooling regression tests.
 
 A change to more than eight backend modules, or a selection broader than 40 test
 files, also uses the full backend suite.
@@ -113,7 +121,7 @@ bash scripts/verify.sh cross \
   --frontend-test src/lib/api-errors.test.ts
 ```
 
-Explicit backend targets still include the four architecture gates. Passing a
+Explicit backend targets still include the architecture gates. Passing a
 gate file as a target does not execute it twice. Explicit frontend targets still
 run lint and build.
 
