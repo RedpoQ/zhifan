@@ -7,12 +7,10 @@ runs:
     - uses: actions/setup-python@v5
       with:
         python-version-file: backend/.python-version
-        # The composite action reinstalls the package in every job that uses it.
-        # The pip wheel cache makes the second and later jobs on a warm runner
-        # skip the download; it never changes which versions resolve, because
-        # pip still rechecks the requirement graph against pyproject.toml.
-        cache: pip
-        cache-dependency-path: backend/pyproject.toml
+        # No Actions cache on purpose. The self-hosted runner keeps ~/.cache/pip
+        # on the host and shares it across branches, so the wheel cache is already
+        # warm; routing it through the cache service only adds a transfer over the
+        # runner's slow international link. See docs/CI_SELF_HOSTED_RUNNERS.md.
 
     - name: Install backend with dev extras
       shell: bash

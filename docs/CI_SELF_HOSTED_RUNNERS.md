@@ -73,10 +73,36 @@ Each role variable accepts a JSON array of runner labels. All roles default to
 
 | Variable | Jobs |
 | --- | --- |
-| `ZHIFAN_CI_RUNNER_LIGHT` | `plan`, `docs` |
+| `ZHIFAN_CI_RUNNER_LIGHT` | `plan` |
 | `ZHIFAN_CI_RUNNER_BACKEND` | `backend` |
 | `ZHIFAN_CI_RUNNER_FRONTEND` | `frontend` |
 | `ZHIFAN_CI_RUNNER_TAURI` | `tauri` |
+
+Documentation checks run inside the `plan` job. They take under a second and the
+job already has a checkout and an interpreter, so a separate job bought a runner
+slot and a queue wait for no extra coverage.
+
+## Package caches stay on the host
+
+`~/.npm` and `~/.cache/pip` live on the runner host and are shared across
+branches. The workflow does not route them through the Actions cache service.
+Measured on 2026-12-01, so the decision rests on numbers rather than preference:
+
+- The Actions cache entry for `~/.npm` compressed to **994 MB**. Restoring it in
+  run `46659545476` never completed (`Failed to restore: The operation cannot be
+  completed in timeout`), and the same run's post step uploaded **1 187 MB**.
+- `npm ci` in that job installed 266 packages in **13 s** from the host cache, so
+  the transfer contributed nothing to the install.
+- `actions/setup-node` step time over the last 30 runs: `frontend` median **70 s**
+  (n=17, max 606 s), `tauri` median **78 s** (n=10, max 90 s). Node itself was
+  already found in `_work/_tool`, so that time was the cache transfer.
+- `actions/setup-python` with `cache: pip` restored **72 MB** on every job that
+  used the composite action.
+
+With both cache settings gone, `setup-node` and `setup-python` only locate the
+pre-seeded tool cache, and `npm ci` / `pip install` read the host caches directly.
+A cold host still downloads once from the configured mirrors; that is the same
+path the tool cache seeding already uses.
 
 Before adding a runner to `zhifan-ci-fast`, provision Cargo, Rust, `pkg-config`,
 `patchelf`, and the Linux development packages `libwebkit2gtk-4.1-dev`,

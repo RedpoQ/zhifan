@@ -243,3 +243,14 @@ def test_local_reuse_requires_real_stage_receipts_and_honors_a_newer_failure(tmp
     assert retried.returncode == 0
     assert retry_calls == calls * 3
     assert "reused PASS:" not in retried.stdout
+
+
+def test_integrate_flag_belongs_to_changed_mode_only(tmp_path: Path) -> None:
+    """The trunk integration plan is a selection mode, not a global switch."""
+    root = _fake_root(tmp_path)
+
+    result, calls = _run(root, "backend", "--test", "tests/test_health.py", "--integrate")
+
+    assert result.returncode == 2
+    assert "--integrate" in result.stderr
+    assert calls == []

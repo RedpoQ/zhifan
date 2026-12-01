@@ -6,6 +6,7 @@
 # executes the selected commands and preserves their real exit codes.
 #
 #   scripts/verify.sh changed --base <git-revision> [--dry-run]
+#   scripts/verify.sh changed --integrate --base <git-revision> [--dry-run]
 #   scripts/verify.sh docs [--dry-run]
 #   scripts/verify.sh backend --test <backend test path> [--test ...] [--dry-run]
 #   scripts/verify.sh backend --full [--dry-run]
@@ -36,6 +37,7 @@ usage() {
   echo "USAGE: $*" >&2
   cat >&2 <<'EOF'
   scripts/verify.sh changed --base <git-revision> [--dry-run]
+  scripts/verify.sh changed --integrate --base <git-revision> [--dry-run]
   scripts/verify.sh docs [--dry-run]
   scripts/verify.sh backend --test <backend test path> [--test ...] [--dry-run]
   scripts/verify.sh backend --full [--dry-run]
@@ -66,6 +68,7 @@ MODE="$1"
 shift
 
 DRY_RUN=0
+INTEGRATE=0
 BASE=""
 BACKEND_FULL=0
 FRONTEND_FULL=0
@@ -83,6 +86,7 @@ case "$MODE" in
           shift 2
           ;;
         --dry-run) DRY_RUN=1; shift ;;
+        --integrate) INTEGRATE=1; shift ;;
         *) usage "mode 'changed' does not accept '$1'" ;;
       esac
     done
@@ -268,7 +272,9 @@ set_explicit_plan() {
 load_changed_plan() {
   command -v python3 >/dev/null 2>&1 || blocked "python3 is required to plan changed-surface validation"
   local output status key value
-  output="$(python3 "$ROOT/scripts/plan-verification.py" --root "$ROOT" --base "$BASE")"
+  local -a planner_args=(--root "$ROOT" --base "$BASE")
+  [ "$INTEGRATE" -eq 1 ] && planner_args+=(--integrate)
+  output="$(python3 "$ROOT/scripts/plan-verification.py" "${planner_args[@]}")"
   status=$?
   [ "$status" -eq 0 ] || exit "$status"
   while IFS='=' read -r key value; do

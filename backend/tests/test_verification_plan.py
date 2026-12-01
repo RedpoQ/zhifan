@@ -60,12 +60,13 @@ def _change(root: Path, name: str, content: str = "# changed\n") -> str:
     return _commit(root, f"change {name}")
 
 
-def _plan(root: Path, base: str) -> tuple[subprocess.CompletedProcess[str], dict[str, str]]:
-    result = subprocess.run(
-        [sys.executable, str(PLANNER), "--root", str(root), "--base", base],
-        capture_output=True,
-        text=True,
-    )
+def _plan(
+    root: Path, base: str, integrate: bool = False
+) -> tuple[subprocess.CompletedProcess[str], dict[str, str]]:
+    command = [sys.executable, str(PLANNER), "--root", str(root), "--base", base]
+    if integrate:
+        command.append("--integrate")
+    result = subprocess.run(command, capture_output=True, text=True)
     values = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
     return result, values
 
@@ -439,6 +440,13 @@ VALIDATION_TOOL_SELECTIONS = {
         "tests/test_verification_plan.py",
         "tests/test_verify_script.py",
     ],
+    "scripts/task-brief.sh": ["tests/test_dev_loop_scripts.py"],
+    "scripts/pr-body.sh": ["tests/test_dev_loop_scripts.py"],
+    "scripts/agent-handoff.sh": ["tests/test_dev_loop_scripts.py"],
+    "scripts/verification-evidence.py": [
+        "tests/test_verification_plan.py",
+        "tests/test_verify_script.py",
+    ],
     "scripts/perf/bench-startup.ps1": [
         "tests/test_verification_plan.py",
         "tests/test_verify_script.py",
@@ -464,7 +472,12 @@ def _validation_repo(tmp_path: Path) -> tuple[Path, str]:
             "scripts/worktree-new.sh": "#!/usr/bin/env bash\n",
             "scripts/worktree-audit.sh": "#!/usr/bin/env bash\n",
             "scripts/integrate-batch.sh": "#!/usr/bin/env bash\n",
+            "scripts/task-brief.sh": "#!/usr/bin/env bash\n",
+            "scripts/pr-body.sh": "#!/usr/bin/env bash\n",
+            "scripts/agent-handoff.sh": "#!/usr/bin/env bash\n",
+            "scripts/verification-evidence.py": "print('evidence')\n",
             "scripts/ci/install-runner.sh": "#!/usr/bin/env bash\n",
+            "backend/tests/test_dev_loop_scripts.py": "def test_scripts():\n    pass\n",
             "backend/tests/test_integrate_batch.py": "def test_batch():\n    pass\n",
             "backend/tests/test_verification_plan.py": "def test_plan():\n    pass\n",
             "backend/tests/test_verify_script.py": "def test_script():\n    pass\n",
@@ -546,3 +559,80 @@ def test_documentation_checker_alone_stays_docs_only(tmp_path: Path) -> None:
     assert values["run_backend"] == "false"
     assert values["frontend_scope"] == "none"
     assert values["fallback"] == "false"
+
+
+def test_integration_escalates_a_gate_definition_change(tmp_path: Path) -> None:
+    root, base = _validation_repo(tmp_path)
+    _change(root, "scripts/verify.sh", "#!/usr/bin/env bash\nexit 0\n")
+
+    result, values = _plan(root, base, integrate=True)
+
+    assert result.returncode == 0, result.stderr
+    assert values["backend_scope"] == "full"
+    assert values["frontend_scope"] == "full"
+    assert values["run_tauri"] == "true"
+    assert values["fallback"] == "true"
+    assert "CI gate definition changed" in values["reason"]
+
+
+def test_integration_keeps_a_process_script_targeted(tmp_path: Path) -> None:
+    root, base = _repo(
+        tmp_path,
+        {
+            "scripts/pr-health.sh": "#!/usr/bin/env bash\n",
+            "backend/tests/test_pr_health.py": "def test_health():\n    pass\n",
+            "backend/tests/test_verification_plan.py": "def test_plan():\n    pass\n",
+            "backend/tests/test_verify_script.py": "def test_script():\n    pass\n",
+        },
+    )
+    _change(root, "scripts/pr-health.sh", "#!/usr/bin/env bash\nexit 1\n")
+
+    result, values = _plan(root, base, integrate=True)
+
+    assert result.returncode == 0, result.stderr
+    assert values["backend_scope"] == "targeted"
+    assert values["run_frontend"] == "false"
+    assert values["run_tauri"] == "false"
+    assert values["fallback"] == "false"
+
+
+def test_integration_keeps_a_localized_product_change_targeted(
+    tmp_path: Path,
+) -> None:
+    root, base = _repo(
+        tmp_path,
+        {
+            "backend/app/services/note_writer.py": "def write():\n    return None\n",
+            "backend/tests/test_note_writer.py": "from app.services import note_writer\n",
+        },
+    )
+    _change(root, "backend/app/services/note_writer.py", "def write():\n    return 1\n")
+
+    result, values = _plan(root, base, integrate=True)
+
+    assert result.returncode == 0, result.stderr
+    assert values["backend_scope"] == "targeted"
+    assert _tests(values, "backend_tests") == ["tests/test_note_writer.py"]
+    assert values["run_tauri"] == "false"
+    assert values["fallback"] == "false"
+
+
+def test_composite_action_change_is_validation_tooling(tmp_path: Path) -> None:
+    root, base = _validation_repo(tmp_path)
+    _change(
+        root,
+        ".github/actions/setup-backend-runtime/action.yml",
+        "name: setup\nruns:\n  using: composite\n  steps: []\n",
+    )
+
+    result, values = _plan(root, base)
+
+    assert result.returncode == 0, result.stderr
+    assert values["fallback"] == "false"
+    assert values["backend_scope"] == "targeted"
+    assert _tests(values, "backend_tests") == [
+        "tests/test_verification_plan.py",
+        "tests/test_verify_script.py",
+    ]
+    assert values["run_frontend"] == "false"
+    assert values["run_tauri"] == "false"

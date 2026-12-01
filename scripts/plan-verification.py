@@ -41,17 +41,14 @@ BASELINE_VALIDATION_TESTS = (
     "tests/test_verify_script.py",
 )
 
-# Validation tooling. Editing one of these is validation work, not product work,
-# so it must not pay for the backend suite or the desktop build (#232). Order
-# does not matter; every entry is matched by ``fnmatchcase`` and nothing else.
-#
-# A script that changes the build or the runtime stays out of this table and
-# keeps its heavy path: ``scripts/package_windows_portable.ps1``,
-# ``scripts/portable_python_runtime.py``, ``scripts/dev.ps1``,
-# ``scripts/stop_zhifan_dev.ps1``, and ``scripts/cargo-windows-msvc.ps1`` (the
-# Tauri build, which selects the desktop gate).
+# Validation tools use their own regression tests. Every pattern uses fnmatchcase.
+# Build and runtime scripts use the full or desktop gate.
 VALIDATION_TOOLS = (
     ValidationTool("scripts/verify*.sh", BASELINE_VALIDATION_TESTS),
+    ValidationTool("scripts/agent-handoff.sh", ("tests/test_dev_loop_scripts.py",)),
+    ValidationTool("scripts/pr-body.sh", ("tests/test_dev_loop_scripts.py",)),
+    ValidationTool("scripts/task-brief.sh", ("tests/test_dev_loop_scripts.py",)),
+    ValidationTool("scripts/verification-evidence.py", BASELINE_VALIDATION_TESTS),
     ValidationTool("scripts/plan-verification.py", BASELINE_VALIDATION_TESTS),
     ValidationTool("scripts/backend-python.sh", BASELINE_VALIDATION_TESTS),
     ValidationTool("scripts/frontend-node.sh", BASELINE_VALIDATION_TESTS),
@@ -68,9 +65,21 @@ VALIDATION_TOOLS = (
         ("tests/test_verify_skill_check.py",),
     ),
 )
+# Changes to CI execution require a full run of the gate they affect.
+CI_GATE_FILES = {
+    ".github/actions/setup-backend-runtime/action.yml",
+    "docs/TEST_GATE.md",
+    "scripts/backend-python.sh",
+    "scripts/check_verify_skill.py",
+    "scripts/frontend-node.sh",
+    "scripts/plan-verification.py",
+    "scripts/verify.sh",
+}
+CI_GATE_PREFIXES = (".github/workflows/", "scripts/ci/")
+
 VALIDATION_EXACT = {
     ".gitignore",
-    ".github/workflows/architecture-gate.yml",
+    ".github/actions/setup-backend-runtime/action.yml",
     "backend/tests/test_verification_plan.py",
     "backend/tests/test_verify_script.py",
     "backend/tests/test_verify_skill_check.py",
@@ -418,12 +427,16 @@ def _select_frontend(
     return "targeted", tuple(sorted(candidates)), None
 
 
-def plan(root: Path, base: str) -> VerificationPlan:
+def plan(root: Path, base: str, integrate: bool = False) -> VerificationPlan:
     changed, error = _changed_paths(root, base)
-    if error == "no changes to validate against the requested base":
+    if error == "no changes to validate against the requested base" and not integrate:
         raise ValueError(error)
     if error:
         return _full_plan(changed, error)
+    if integrate:
+        for path in changed:
+            if path in CI_GATE_FILES or path.startswith(CI_GATE_PREFIXES):
+                return _full_plan(changed, f"CI gate definition changed: {path}")
 
     backend_production: list[str] = []
     backend_explicit: set[str] = set()
@@ -549,11 +562,16 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--base", required=True, help="Git revision to compare with the working tree")
+    parser.add_argument(
+        "--integrate",
+        action="store_true",
+        help="integration plan: run full Tier 2 for changes to the CI gate",
+    )
     args = parser.parse_args()
 
     root = args.root.resolve()
     try:
-        selected = plan(root, args.base)
+        selected = plan(root, args.base, integrate=args.integrate)
     except ValueError as exc:
         print(str(exc), file=sys.stderr)
         return 2
