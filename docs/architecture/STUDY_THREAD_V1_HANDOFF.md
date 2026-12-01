@@ -33,6 +33,21 @@ flowchart LR
 
 创建返回稳定的线程、作品和对话 ID，三者的初始绑定须在同一 SQLite 事务提交。可以通过 Note 和 Conversation 所有者提供可组合的事务内入口，沿用既有校验。提交需要同时落作答、更新线程和追加经过时，由线程命令持有事务并通过现有所有者执行。提示读取与作答也在同一事务，以确定提交之前的提示状态。模型请求在事务外运行。用户明确确认追加「两行笔记」时，若一条命令同时写 checkpoint 和笔记修订，两者一并提交。
 
+### 线程起点的三种来源（`sourceRef` 联合）
+
+`study_thread_scope` 是 `sourceRef` 形状的唯一所有者。判别靠**字段是否存在**，不加新的 kind 字段，因此本次改动之前写入的行读回来逐字节不变：
+
+| 起点 | 形状 | 冻结与校验 | `sourceState` |
+| --- | --- | --- | --- |
+| 资料区间 | `{documentId, learningUnitId}`，可选 `chunkId`、`contentRevisionId` | 校验文档与单元归属、chunk 属于该单元，缺失 revision 时补记实际解析到的版本 | `ready` / `missing` / `unlocatable` |
+| 会话上下文 | `{conversationId}` | 只校验 `conversations` 行存在；没有版本可冻，行消失返回 `404 RESOURCE_NOT_FOUND`（「教练对话不存在或已删除」） | `none` + `detail: conversation_context` |
+| 无来源 | `null` | 纯目标，没有资料也没有上下文 | `none` |
+
+- 同一次创建只能有一种起点：`conversationId` 与任何资料字段同时出现、传空值、带未知字段，都返回 `422 INVALID_SOURCE_REF`。
+- `sourceState` 只描述**资料**绑定。会话上下文没有原文可读，因此不伪装成 `ready`（会让阅读面板去找不存在的文档），也不是失败状态。会话是否仍存在由 Agent 所有者回答。
+- 以会话上下文创建时，线程绑定**那段既有对话**（`study_threads.conversation_id` 不新建），消息仍只存在 Agent 存储里。`PATCH` 重新指定 `sourceRef` 只改冻结的指针，不移动线程的对话绑定。
+- 线程只由显式学习动作创建：`list`、`get`、`practice-questions`、`practice-pack` 与资料读取全部走只读连接，不产生 `study_threads` 行。同一 `idempotencyKey` 重放返回原回执；同键换起点返回 `409 IDEMPOTENCY_CONFLICT`。
+
 命令使用 `idempotencyKey`，要求版本的命令另带 `expectedThreadRevision` 或 `expectedNoteRevision`。按规范化的负载做幂等指纹。超时重试先查原命令回执，再检查修订与会话状态，以便重放已提交的回执。同键换负载返回 `IDEMPOTENCY_CONFLICT`。每个线程同一时刻保留一道待作答题。并发请求只接受同一挑战的首份正式提交，再练一次使用新题面。基础实现可按 `reviewSessionId + promptId` 唯一定位挑战，直接读取 Review 题面。
 
 ## HTTP 与桌面 IPC 共用的前端契约
@@ -88,6 +103,7 @@ flowchart LR
 
 - SQLite 注册版本 `0020_study_threads`，模块 `backend/app/storage/migrations/m0020_study_threads.py`。
 - 路由 `backend/app/api/study_threads.py`。新建首次返回 201，已落盘请求的重放返回 200。`GET /api/study-threads/{threadId}` 直接返回 `StudyThreadBundle`。[IPC 实际响应样例](study-thread-bundle.example.json)包含修订 2 的讲稿、经过记录和待提交题面。
+- `POST /api/study-threads` 的 `sourceRef` 接受资料区间、`{conversationId}` 或 `null`（见上节「线程起点的三种来源」）。会话上下文创建成功时 `bundle.thread.conversationId` 就是传入的那段对话。
 - `POST /api/study-threads/{threadId}/checkpoints` 使用 `sourceRef`。确认追加讲稿时传入 `note: {confirmed, expectedRevision, appendMarkdown}`。
 - `POST /api/study-threads/{threadId}/challenges` 接受 `mode: manual` 或 `mode: model`。提交路径用返回的 `challenge.promptId`。通过返回的 `reviewSessionId` 记录提示和排期。可选 `practiceQuestionId` 绑定本线程来源单元内已有题目（`mode` 必须为 `manual`，不得同时传 `promptBody`）；响应里的 `challenge.practiceChoice` 只含 `interactionMode` 与 `options`，不含正确 key。
 - `GET /api/study-threads/{threadId}/practice-questions` 只读列出本线程来源单元的可绑定题目（`questionId`、`stem`、`interactionMode`、`options`、`judgeable`）；无来源或不当前时返回空列表与 `reason`，不写库。

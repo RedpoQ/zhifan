@@ -75,7 +75,13 @@ from app.services.study_thread_receipts import (
     require_key,
     store_receipt,
 )
-from app.services.study_thread_scope import freeze_source, require_source, source_json
+from app.services.study_thread_scope import (
+    SOURCE_KIND_CONVERSATION,
+    freeze_source,
+    require_source,
+    source_json,
+    source_kind,
+)
 from app.storage import database as storage_database
 from app.storage.study_thread_repository import (
     UNSET,
@@ -231,8 +237,16 @@ def create_thread(
             "noteId": requested_note,
         }
     )
+    # A conversation context *is* the thread's coach conversation, not a copy of
+    # it: the frozen sourceRef points at the Agent owner's row and the messages
+    # stay there. Every other start creates the thread's conversation below.
+    start_conversation = (
+        str(normalized_source["conversationId"])
+        if source_kind(normalized_source) == SOURCE_KIND_CONVERSATION
+        else None
+    )
     identifier = requested_thread or f"thread-{uuid.uuid4().hex}"
-    conversation_id = f"conversation-{uuid.uuid4().hex}"
+    conversation_id = start_conversation or f"conversation-{uuid.uuid4().hex}"
     timestamp = _now()
 
     with writable_thread_connection(db_path) as conn:
@@ -261,13 +275,14 @@ def create_thread(
                 timestamp=timestamp,
             )
             artifact_note_id = created_note["note"]["id"]
-        create_conversation_in_tx(
-            conn,
-            conversation_id=conversation_id,
-            title=_note_title(clean_title, statement),
-            created_at=timestamp,
-            updated_at=timestamp,
-        )
+        if start_conversation is None:
+            create_conversation_in_tx(
+                conn,
+                conversation_id=conversation_id,
+                title=_note_title(clean_title, statement),
+                created_at=timestamp,
+                updated_at=timestamp,
+            )
         insert_thread(
             conn,
             id=identifier,

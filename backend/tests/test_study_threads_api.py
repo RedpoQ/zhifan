@@ -210,3 +210,105 @@ def test_checkpoint_and_challenge_wire_shape(api: TestClient) -> None:
     )
     assert second.status_code == 409
     assert second.json()["detail"]["code"] == "CHALLENGE_ALREADY_SUBMITTED"
+
+
+def _seed_conversation(db_path: Path, conversation_id: str = "conversation-1") -> str:
+    with database.get_connection(db_path) as conn:
+        conn.execute(
+            """
+            INSERT INTO conversations (id, title, created_at, updated_at)
+            VALUES (?, '为什么会有潮汐锁定', '2026-01-01T00:00:00+00:00',
+                    '2026-01-01T00:00:00+00:00')
+            """,
+            (conversation_id,),
+        )
+        conn.commit()
+    return conversation_id
+
+
+def _thread_rows(db_path: Path) -> int:
+    with database.get_connection(db_path) as conn:
+        return int(conn.execute("SELECT COUNT(*) FROM study_threads").fetchone()[0])
+
+
+def test_conversation_context_is_the_third_source_shape(
+    api: TestClient, db_path: Path
+) -> None:
+    conversation_id = _seed_conversation(db_path)
+
+    created = _create(api, sourceRef={"conversationId": conversation_id})
+    thread = created["bundle"]["thread"]
+
+    assert thread["sourceRef"] == {"conversationId": conversation_id}
+    assert thread["conversationId"] == conversation_id
+    assert created["bundle"]["sourceState"] == {
+        "status": "none",
+        "source": {"conversationId": conversation_id},
+        "detail": "conversation_context",
+    }
+
+    replay = api.post(
+        "/api/study-threads",
+        json={
+            "idempotencyKey": "create-1",
+            "problemStatement": "准备实验报告汇报",
+            "sourceRef": {"conversationId": conversation_id},
+        },
+    )
+    assert replay.status_code == 200, replay.text
+    assert replay.json()["status"] == "already_applied"
+    assert _thread_rows(db_path) == 1
+
+
+def test_unknown_conversation_context_is_a_404(api: TestClient) -> None:
+    response = api.post(
+        "/api/study-threads",
+        json={
+            "idempotencyKey": "create-no-conversation",
+            "problemStatement": "从一段对话开始",
+            "sourceRef": {"conversationId": "conversation-missing"},
+        },
+    )
+
+    assert response.status_code == 404
+    assert response.json()["detail"]["code"] == "RESOURCE_NOT_FOUND"
+    assert "教练对话" in response.json()["detail"]["message"]
+
+
+def test_mixed_source_ref_is_a_422(api: TestClient) -> None:
+    response = api.post(
+        "/api/study-threads",
+        json={
+            "idempotencyKey": "create-mixed-source",
+            "problemStatement": "课题",
+            "sourceRef": {
+                "conversationId": "conversation-1",
+                "documentId": "doc-1",
+                "learningUnitId": "unit-1",
+            },
+        },
+    )
+
+    assert response.status_code == 422
+    assert response.json()["detail"]["code"] == "INVALID_SOURCE_REF"
+
+
+def test_read_endpoints_never_create_a_thread(api: TestClient, db_path: Path) -> None:
+    assert api.get("/api/study-threads").status_code == 200
+    assert api.get("/api/study-threads/thread-missing").status_code == 404
+    assert _thread_rows(db_path) == 0
+
+    created = _create(api)["bundle"]["thread"]
+    for _ in range(3):
+        assert api.get(f"/api/study-threads/{created['id']}").status_code == 200
+        assert api.get("/api/study-threads").status_code == 200
+        assert (
+            api.get(f"/api/study-threads/{created['id']}/practice-questions").status_code
+            == 200
+        )
+        assert (
+            api.get(f"/api/study-threads/{created['id']}/practice-pack").status_code
+            == 200
+        )
+
+    assert _thread_rows(db_path) == 1

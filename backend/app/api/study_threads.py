@@ -5,6 +5,13 @@ are pure; every write carries an ``idempotencyKey``. Nested state shapes follow
 the handoff contract: ``artifactNoteState`` and ``sourceState`` are objects with
 ``status`` plus the current object, and a free-text challenge reports
 ``formalJudgement`` instead of inventing a score.
+
+``sourceRef`` is one of three starting points, and the service owner validates
+which: a document range (``documentId`` + ``learningUnitId``, optional
+``chunkId`` / ``contentRevisionId``), a conversation context
+(``conversationId``), or ``null``. This layer only passes the object through, so
+an unknown, empty or mixed shape is refused by ``study_thread_scope`` with
+``INVALID_SOURCE_REF`` rather than guessed here.
 """
 from __future__ import annotations
 
@@ -35,6 +42,7 @@ class CreateThreadRequest(BaseModel):
     idempotencyKey: str = Field(min_length=1, max_length=MAX_ID)
     problemStatement: str = Field(min_length=1, max_length=MAX_PROBLEM)
     title: str | None = Field(default=None, max_length=MAX_TITLE)
+    # Document range, conversation context or ``null``; the service decides.
     sourceRef: dict[str, Any] | None = None
     noteId: str | None = Field(default=None, max_length=MAX_ID)
 
@@ -44,6 +52,7 @@ class UpdateThreadRequest(BaseModel):
     expectedThreadRevision: int = Field(ge=1)
     title: str | None = Field(default=None, max_length=MAX_TITLE)
     problemStatement: str | None = Field(default=None, max_length=MAX_PROBLEM)
+    # Rebinding the starting point never moves the thread's own conversation.
     sourceRef: dict[str, Any] | None = None
     noteId: str | None = Field(default=None, max_length=MAX_ID)
     checkpointSummary: str | None = Field(default=None, max_length=MAX_SUMMARY)
