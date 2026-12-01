@@ -188,6 +188,45 @@ def test_docs_only_change_does_not_run_product_suites(tmp_path: Path) -> None:
     assert values["run_tauri"] == "false"
 
 
+@pytest.mark.parametrize(
+    "changed_path",
+    [
+        "backend/app/services/agent/skills/guided-explanation.md",
+        "backend/tests/fixtures/source-fidelity/SR-ZF-B02-MD-001/input.md",
+    ],
+)
+def test_backend_markdown_asset_uses_the_backend_gate(
+    tmp_path: Path, changed_path: str
+) -> None:
+    """A shipped prompt or a frozen fixture is backend code, not documentation.
+
+    Matching every ``.md`` sent a coach prompt edit to documentation checks only,
+    so the test that validates the prompt never ran.
+    """
+    root, base = _repo(tmp_path, {changed_path: "original\n"})
+    _change(root, changed_path, "edited\n")
+
+    result, values = _plan(root, base, integrate=True)
+
+    assert result.returncode == 0, result.stderr
+    assert values["backend_scope"] == "full"
+    assert values["fallback"] == "false"
+    assert values["run_docs"] == "true"
+
+
+def test_backend_readme_stays_documentation(tmp_path: Path) -> None:
+    """The backend asset rule must not swallow a README."""
+    root, base = _repo(tmp_path, {"backend/README.md": "# Backend\n"})
+    _change(root, "backend/README.md", "# Backend\n\nUpdated.\n")
+
+    result, values = _plan(root, base)
+
+    assert result.returncode == 0, result.stderr
+    assert values["run_docs"] == "true"
+    assert values["run_backend"] == "false"
+    assert values["fallback"] == "false"
+
+
 def test_unknown_path_falls_back_to_full_tier_two(tmp_path: Path) -> None:
     root, base = _repo(tmp_path, {"mystery.bin": "base\n"})
     _change(root, "mystery.bin", "changed\n")

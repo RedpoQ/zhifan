@@ -83,6 +83,11 @@ Full backend validation is mandatory for these shared boundaries:
 - shared test fixtures, `conftest.py`, architecture gates, and their baseline;
 - `backend/pyproject.toml` or `backend/.python-version`.
 
+Markdown under `backend/app/` or `backend/tests/fixtures/` is application content,
+not documentation: the shipped agent prompts and the frozen source fixtures are
+classified as backend code, so editing one runs the backend gate. A `README.md`
+stays documentation wherever it sits.
+
 A change to more than eight backend modules, or a selection broader than 40 test
 files, also uses the full backend suite.
 

@@ -170,6 +170,13 @@ FRONTEND_FULL_EXACT = {
     "frontend/src/lib/transport.ts",
     "frontend/src/test/setup.ts",
 }
+# Markdown the application ships or a test freezes belongs to the backend surface,
+# not to documentation. A README describes its directory, so it stays
+# documentation wherever it sits.
+BACKEND_ASSET_PREFIXES = (
+    "backend/app/",
+    "backend/tests/fixtures/",
+)
 GENERIC_STEMS = {
     "__init__",
     "api",
@@ -281,7 +288,13 @@ def _changed_paths(root: Path, base: str) -> tuple[tuple[str, ...], str | None]:
 
 
 def _is_docs(path: str) -> bool:
-    return path.endswith(".md") or path in DOCS_EXACT or path.startswith(DOCS_PREFIXES)
+    if path in DOCS_EXACT or path.startswith(DOCS_PREFIXES):
+        return True
+    if not path.endswith(".md"):
+        return False
+    if Path(path).name == "README.md":
+        return True
+    return not path.startswith(BACKEND_ASSET_PREFIXES)
 
 
 def _validation_tests(path: str) -> tuple[str, ...] | None:
