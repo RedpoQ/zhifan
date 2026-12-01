@@ -127,19 +127,22 @@ export type DefaultModelAdjustment = { readonly from: string; readonly to: strin
  * 不再各自复制「取第一个」的兜底规则。清单为空时不改选——那种情况由
  * `errors.models` 拦下，没有可选的第一个。
  */
-export function settleDefaultModel(values: ProviderFormValues): {
+export function settleDefaultModel(
+  values: ProviderFormValues,
+  savedDefault?: string,
+): {
   values: ProviderFormValues
   adjustment: DefaultModelAdjustment | null
 } {
   const ids = parseModelIds(values.modelsText)
   const current = values.currentModelId.trim()
-  if (current === '' || ids.includes(current)) {
-    return { values, adjustment: null }
-  }
-  const to = ids[0] ?? ''
+  const next = ids.includes(current) ? current : (ids[0] ?? '')
+  const baseline = (savedDefault ?? current).trim()
+  const adjustedFromBaseline =
+    baseline !== '' && !ids.includes(baseline) && next !== '' && next !== baseline
   return {
-    values: { ...values, currentModelId: to },
-    adjustment: to === '' ? null : { from: current, to },
+    values: next === values.currentModelId ? values : { ...values, currentModelId: next },
+    adjustment: adjustedFromBaseline ? { from: baseline, to: next } : null,
   }
 }
 

@@ -70,6 +70,7 @@ export function ProviderDetailForm({
   onCancelNew,
 }: ProviderDetailFormProps) {
   const [values, setValues] = useState<ProviderFormValues>(() => initialValues(provider, preset))
+  const [persistedDefault, setPersistedDefault] = useState(() => provider?.currentModelId ?? '')
   const [errors, setErrors] = useState<ProviderFormErrors>({})
   const [submitError, setSubmitError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
@@ -93,10 +94,8 @@ export function ProviderDetailForm({
   async function save(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (saving) return
-    // 默认模型被文本框删掉时先改选清单里的第一个再校验：保存真的要发出去，
-    // 而不是拦在本地什么也不做（#212）。
-    const settled = settleDefaultModel(values)
-    if (settled.adjustment) setValues(settled.values)
+    const settled = settleDefaultModel(values, persistedDefault)
+    if (settled.values !== values) setValues(settled.values)
     const found = validateProviderForm(settled.values)
     setErrors(found)
     if (Object.keys(found).length > 0) return
@@ -108,6 +107,9 @@ export function ProviderDetailForm({
       const saved = provider
         ? await updateAgentProvider(provider.providerId, request)
         : await createAgentProvider(request)
+      const nextDefault = saved.currentModelId ?? ''
+      setPersistedDefault(nextDefault)
+      setValues({ ...settled.values, currentModelId: nextDefault })
       setSavedNotice({ adjusted: settled.adjustment })
       onSaved(saved)
     } catch (reason) {
@@ -154,20 +156,30 @@ export function ProviderDetailForm({
 
   /** 「启用」只加模型；从零模型启用第一个时才顺手把它设成默认。 */
   function enableModel(id: string) {
-    if (modelIds.includes(id)) return
-    update('modelsText', [...modelIds, id].join('\n'))
-    if (modelIds.length === 0 && !values.currentModelId) {
-      update('currentModelId', id)
-    }
+    setValues((current) => {
+      const settled = settleDefaultModel(current).values
+      const ids = parseModelIds(settled.modelsText)
+      if (ids.includes(id)) return settled
+      return {
+        ...settled,
+        modelsText: [...ids, id].join('\n'),
+        currentModelId: ids.length === 0 ? id : settled.currentModelId,
+      }
+    })
+    setSavedNotice(null)
+    if (errors.models) setErrors((current) => ({ ...current, models: undefined }))
   }
 
-  /** 「移除」只减模型；删掉的正好是默认模型时，默认顺延给剩下的第一个。 */
   function removeModel(id: string) {
-    const next = modelIds.filter((item) => item !== id)
-    update('modelsText', next.join('\n'))
-    if (values.currentModelId === id) {
-      update('currentModelId', next[0] ?? '')
-    }
+    setValues((current) => {
+      const next = parseModelIds(current.modelsText).filter((item) => item !== id)
+      return settleDefaultModel({
+        ...current,
+        modelsText: next.join('\n'),
+      }).values
+    })
+    setSavedNotice(null)
+    if (errors.models) setErrors((current) => ({ ...current, models: undefined }))
   }
 
   const authSummary = provider
@@ -436,8 +448,10 @@ export function ProviderDetailForm({
                 rows={3}
                 value={values.modelsText}
                 onChange={(event) => update('modelsText', event.target.value)}
+                onBlur={() => setValues((current) => settleDefaultModel(current).values)}
                 className={CONTROL}
                 aria-invalid={errors.models ? true : undefined}
+                aria-describedby={errors.models ? `${fieldId}-models-error` : undefined}
               />
             </div>
           </div>
