@@ -42,7 +42,15 @@ from urllib.parse import urljoin, urlparse
 import httpx
 
 from app.services import secret_store
-from app.services.agent.provider_failures import classify_provider_error
+from app.services.agent.dsh_redaction import redact_text
+from app.services.agent.provider_failures import (
+    chat_failure_message,
+    classify_provider_error,
+    endpoint_label,
+    extract_model_ids,
+    models_probe_failure_message,
+    upstream_error_text,
+)
 from app.services.agent.run_service import AgentError
 from app.services.agent.runtime_adapter import ProviderErrorKind
 from app.services.agent.usage_service import (
@@ -530,38 +538,22 @@ class CredentialResolution:
 
 @dataclass(frozen=True, slots=True)
 class ConnectionProbe:
-    """What "test connection" actually observed; no credential ever included.
-
-    ``reachable`` is only "the model list answered". ``chat_verified`` is the
-    separate fact "a run would actually talk to this model" (#173): a gateway can
-    accept the key on ``/models`` and refuse it on ``/chat/completions``, and the
-    settings screen used to call that "ready". Three states, never two:
-
-    * ``reachable=False`` - the list could not be read; nothing else was sent.
-    * ``reachable=True, chat_verified=False`` - the list is readable, but the chat
-      probe was skipped (``chat_message`` says why) or it failed.
-    * ``reachable=True, chat_verified=True`` - one real ``max_tokens=1``
-      completion came back, which is the only evidence that a run can talk.
-    """
+    """What "test connection" observed; no credential is ever included."""
 
     reachable: bool
     http_status: int | None
     latency_ms: int | None
     model_ids: tuple[str, ...]
     message: str
-    #: The same readiness the provider list and capability report, so a failed
-    #: probe can be explained by "missing key" instead of a bare HTTP status.
     auth: ProviderAuthReadiness | None = None
-    #: Did the one-token chat completion succeed?
     chat_verified: bool = False
-    #: HTTP status of that chat attempt; ``None`` when it was not made.
     chat_http_status: int | None = None
-    #: The chat dimension in one user-facing sentence (empty until attempted).
     chat_message: str = ""
-    #: The classified failure code - a frozen domain code such as ``AUTH_INVALID``
-    #: or ``MODEL_NOT_ENTITLED`` - so "wrong key" and "no access to this model"
-    #: are told apart. ``None`` when the chat succeeded or was skipped.
     chat_error_code: str | None = None
+    provider_id: str = ""
+    provider_name: str = ""
+    model_id: str = ""
+    endpoint: str = ""
 
     def to_wire(self) -> dict[str, object]:
         wire: dict[str, object] = {
@@ -574,6 +566,10 @@ class ConnectionProbe:
             "chatHttpStatus": self.chat_http_status,
             "chatMessage": self.chat_message,
             "chatErrorCode": self.chat_error_code,
+            "providerId": self.provider_id,
+            "providerName": self.provider_name,
+            "modelId": self.model_id,
+            "endpoint": self.endpoint,
         }
         if self.auth is not None:
             wire.update(self.auth.to_wire())
@@ -1090,25 +1086,12 @@ class ProviderConfigService:
         return CredentialResolution(CREDENTIAL_OK, record.secret)
 
     # -- connection test -------------------------------------------------
-    def test_connection(self, provider_id: str) -> ConnectionProbe:
-        """Ask the provider two things: is the model list readable, can we talk.
-
-        This is an explicit user action, so real requests are made: the model
-        list, and then - only if the list answered - one ``max_tokens=1``
-        completion. The second request is what makes "ready" honest (#173): a
-        gateway can accept the key on ``/models`` and refuse it for chat, and the
-        settings screen used to report that as reachable.
-
-        The credential is read from the secret store for this call only, through
-        the same :meth:`resolve_credential` entry point a run uses, and is never
-        part of the result or a log line; a provider with no credential is probed
-        without an ``Authorization`` header (a local gateway needs none).
-        """
+    def test_connection(
+        self, provider_id: str, *, verify_chat: bool = True
+    ) -> ConnectionProbe:
+        """Probe ``/models`` and optionally run one ``max_tokens=1`` chat check."""
 
         config = self.get(provider_id)
-        # One credential read per probe: the same value decides both readiness and
-        # the Authorization header. An unconfigured or target-mismatched secret is
-        # ``None`` here, so it is never sent.
         resolution = (
             self.resolve_credential(provider_id, base_url=config.base_url)
             if config.credential_ref
@@ -1116,6 +1099,7 @@ class ProviderConfigService:
         )
         secret = resolution.secret if resolution.ok else None
         readiness = _readiness(config, readable=secret is not None)
+        endpoint = endpoint_label(config.base_url)
         headers = {"Accept": "application/json"}
         if secret:
             headers["Authorization"] = f"Bearer {secret}"
@@ -1127,15 +1111,44 @@ class ProviderConfigService:
                 latency = int((self._clock() - started).total_seconds() * 1000)
                 status = response.status_code
                 if status >= 400:
-                    # A refused list read is not a chat problem, so the chat probe
-                    # is skipped: the request would fail for the same reason.
+                    upstream = redact_text(
+                        upstream_error_text(response), (secret,) if secret else ()
+                    )
                     return ConnectionProbe(
                         reachable=False,
                         http_status=status,
                         latency_ms=latency,
                         model_ids=(),
-                        message=f"the provider answered HTTP {status}",
+                        message=models_probe_failure_message(
+                            status=status,
+                            upstream=upstream,
+                            provider_name=config.name,
+                            provider_id=config.id,
+                            model_id=config.current_model_id,
+                            base_url=config.base_url,
+                        ),
                         auth=readiness,
+                        provider_id=config.id,
+                        provider_name=config.name,
+                        model_id=config.current_model_id,
+                        endpoint=endpoint,
+                    )
+                if not verify_chat:
+                    return ConnectionProbe(
+                        reachable=True,
+                        http_status=status,
+                        latency_ms=latency,
+                        model_ids=extract_model_ids(response),
+                        message=f"HTTP {status}，模型列表可访问（未验证对话）",
+                        auth=readiness,
+                        chat_verified=False,
+                        chat_http_status=None,
+                        chat_message="模型列表可访问，未验证对话（不会产生模型用量）",
+                        chat_error_code=None,
+                        provider_id=config.id,
+                        provider_name=config.name,
+                        model_id=config.current_model_id,
+                        endpoint=endpoint,
                     )
                 chat = self._chat_probe(
                     client, config, headers, readiness=readiness
@@ -1144,7 +1157,7 @@ class ProviderConfigService:
                     reachable=True,
                     http_status=status,
                     latency_ms=latency,
-                    model_ids=_model_ids(response),
+                    model_ids=extract_model_ids(response),
                     message=(
                         f"HTTP {status}，对话可用" if chat.verified else chat.message
                     ),
@@ -1153,16 +1166,31 @@ class ProviderConfigService:
                     chat_http_status=chat.http_status,
                     chat_message=chat.message,
                     chat_error_code=chat.error_code,
+                    provider_id=config.id,
+                    provider_name=config.name,
+                    model_id=config.current_model_id,
+                    endpoint=endpoint,
                 )
         except httpx.HTTPError as exc:
-            # The exception text can embed the URL, never the header value.
             return ConnectionProbe(
                 reachable=False,
                 http_status=None,
                 latency_ms=None,
                 model_ids=(),
-                message=f"the provider could not be reached: {type(exc).__name__}",
+                message=models_probe_failure_message(
+                    status=None,
+                    upstream="",
+                    provider_name=config.name,
+                    provider_id=config.id,
+                    model_id=config.current_model_id,
+                    base_url=config.base_url,
+                    exc_name=type(exc).__name__,
+                ),
                 auth=readiness,
+                provider_id=config.id,
+                provider_name=config.name,
+                model_id=config.current_model_id,
+                endpoint=endpoint,
             )
 
     def _chat_probe(
@@ -1213,8 +1241,7 @@ class ProviderConfigService:
                 timeout=CHAT_PROBE_TIMEOUT_SECONDS,
             )
         except httpx.HTTPError as exc:
-            # The same classifier a run uses, so both report one code per cause.
-            error_code, _kind = _classify_chat_failure(
+            failure = classify_provider_error(
                 message=None, http_status=None, model_id=config.current_model_id
             )
             return _ChatVerification(
@@ -1224,7 +1251,7 @@ class ProviderConfigService:
                     "模型列表可读，但对话请求没有拿到响应"
                     f"（{type(exc).__name__}）"
                 ),
-                error_code=error_code,
+                error_code=failure.domain_code,
             )
         status = response.status_code
         if status < 400:
@@ -1234,16 +1261,16 @@ class ProviderConfigService:
                 message=f"HTTP {status}，对话可用",
                 error_code=None,
             )
-        error_code, kind = _classify_chat_failure(
-            message=_upstream_error_text(response),
+        failure = classify_provider_error(
+            message=upstream_error_text(response),
             http_status=status,
             model_id=config.current_model_id,
         )
         return _ChatVerification(
             verified=False,
             http_status=status,
-            message=_chat_failure_message(kind, status),
-            error_code=error_code,
+            message=chat_failure_message(failure.kind, status),
+            error_code=failure.domain_code,
         )
 
     # -- validation ------------------------------------------------------
@@ -1437,79 +1464,6 @@ class ProviderConfigService:
             secret_store.delete_secret(path)
         except secret_store.SecretStoreError as exc:
             logger.warning("agent provider credential could not be removed: %s", exc)
-
-
-def _upstream_error_text(response: Any) -> str:
-    """The provider's own error text, for classification only - never re-shown.
-
-    Bounded because an error body can be huge, and read from the documented
-    OpenAI error shape first: the probe's own messages are fixed sentences, so
-    nothing the provider echoes ends up in a result a user or a test sees.
-    """
-
-    try:
-        body = response.json()
-    except ValueError:
-        return ""
-    error = body.get("error") if isinstance(body, Mapping) else None
-    message = error.get("message") if isinstance(error, Mapping) else None
-    return message[:500] if isinstance(message, str) else ""
-
-
-def _classify_chat_failure(
-    *, message: str | None, http_status: int | None, model_id: str
-) -> tuple[str, ProviderErrorKind]:
-    """Reuse the shared classifier so a probe and a run agree on 401/404.
-
-    A second copy of the "status beats message" rules here would let the probe
-    call a failure ``AUTH_INVALID`` while the run calls the same answer
-    ``MODEL_NOT_ENTITLED`` (ARCHITECTURE_CONTRACT §5). ``provider_failures`` is
-    the single owner of those rules, so both sides import it directly and
-    neither has to reach into the other.
-    """
-
-    failure = classify_provider_error(
-        message=message, http_status=http_status, model_id=model_id
-    )
-    return failure.domain_code, failure.kind
-
-
-def _chat_failure_message(kind: ProviderErrorKind, status: int | None) -> str:
-    """The one sentence a user sees for a chat that was attempted and refused.
-
-    "The key was refused" and "this key has no access to this model" are
-    different actions (re-enter the key vs. pick another model), so they never
-    share a sentence.
-    """
-
-    if kind is ProviderErrorKind.AUTH_INVALID:
-        return f"模型列表可读，但对话被拒（HTTP {status or 401}）"
-    if kind in (
-        ProviderErrorKind.MODEL_NOT_ENTITLED,
-        ProviderErrorKind.MODEL_NOT_CONFIGURED,
-    ):
-        return "模型列表可读，但当前模型不可用"
-    if status is None:
-        return "模型列表可读，但对话失败"
-    return f"模型列表可读，但对话失败（HTTP {status}）"
-
-
-def _model_ids(response: Any) -> tuple[str, ...]:
-    """Model ids from an OpenAI-compatible ``/models`` body, if it has any."""
-
-    try:
-        body = response.json()
-    except ValueError:
-        return ()
-    data = body.get("data") if isinstance(body, Mapping) else None
-    if not isinstance(data, list):
-        return ()
-    ids: list[str] = []
-    for entry in data:
-        identifier = entry.get("id") if isinstance(entry, Mapping) else None
-        if isinstance(identifier, str) and identifier:
-            ids.append(identifier)
-    return tuple(ids)
 
 
 __all__ = [

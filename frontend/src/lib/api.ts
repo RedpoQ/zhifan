@@ -760,12 +760,14 @@ export function deleteAgentProvider(providerId: string): Promise<void> {
   return agentProviderRequest<void>('DELETE', providerPath(providerId))
 }
 
-export function testAgentProvider(providerId: string): Promise<AgentProviderConnectionTest> {
-  // A real probe against the provider; it writes nothing. The timeout is longer
-  // than the default because the backend dials an external endpoint.
+export function testAgentProvider(
+  providerId: string,
+  options?: { verifyChat?: boolean },
+): Promise<AgentProviderConnectionTest> {
   return agentProviderRequest<AgentProviderConnectionTest>(
     'POST',
     `${providerPath(providerId)}/test`,
+    { json: { verifyChat: options?.verifyChat ?? true } },
   )
 }
 

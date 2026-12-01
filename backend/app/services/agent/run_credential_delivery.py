@@ -44,6 +44,7 @@ from pathlib import Path
 from typing import Mapping, Protocol
 from urllib.parse import urlsplit
 
+from app.services.agent.provider_failures import endpoint_label, parse_endpoint_parts
 from app.services.agent.provider_service import (
     CREDENTIAL_OK,
     CREDENTIAL_REF_PREFIX,
@@ -141,27 +142,6 @@ def _remote_endpoint_without_credential(
     )
 
 
-def _url_parts(base_url: str):
-    """Parse a configured base URL the same way the provider rules do.
-
-    A scheme-less value is read as ``http://`` (a provider may store
-    ``localhost:11434/v1``); anything unparsable returns ``None`` so the caller
-    can fail closed instead of guessing that an endpoint is local.
-    """
-
-    candidate = (base_url or "").strip()
-    if not candidate:
-        return None
-    if "://" not in candidate:
-        candidate = "http://" + candidate
-    try:
-        parts = urlsplit(candidate)
-        _ = parts.port  # a malformed port raises here, not at the call site
-    except ValueError:
-        return None
-    return parts
-
-
 def is_local_endpoint(base_url: str) -> bool:
     """Whether this endpoint may legally run without a credential.
 
@@ -174,7 +154,7 @@ def is_local_endpoint(base_url: str) -> bool:
     unauthenticated request. Hostnames are never trusted by name alone.
     """
 
-    parts = _url_parts(base_url)
+    parts = parse_endpoint_parts(base_url)
     host = (parts.hostname or "").strip().lower() if parts is not None else ""
     if not host:
         return False
@@ -184,27 +164,6 @@ def is_local_endpoint(base_url: str) -> bool:
         return ipaddress.ip_address(host).is_loopback
     except ValueError:
         return False
-
-
-def endpoint_label(base_url: str) -> str:
-    """``host[:port]/path`` of a configured endpoint - safe to show a user.
-
-    Never userinfo, never the query string, never the fragment: a base URL may
-    carry a token in any of them, and this label ends up in a run's
-    ``error_message`` and in logs.
-    """
-
-    parts = _url_parts(base_url)
-    if parts is None or not parts.hostname:
-        return "<invalid base_url>"
-    try:
-        port = f":{parts.port}" if parts.port else ""
-    except ValueError:  # pragma: no cover - _url_parts already rejected this
-        port = ""
-    host = parts.hostname
-    # An IPv6 literal keeps its brackets, or the port would be ambiguous.
-    display = f"[{host}]" if ":" in host else host
-    return f"{display}{port}{parts.path.rstrip('/')}"
 
 
 def _foreign_credential_ref(config: RuntimeConfigSnapshot) -> CredentialUnavailable:

@@ -29,7 +29,7 @@ const CONTROL =
 const FIELD_ERROR = 'mt-1 text-xs text-[var(--error-text)]'
 
 type ProbeState =
-  | { status: 'testing' }
+  | { status: 'testing'; mode: 'models' | 'chat' }
   | { status: 'done'; result: AgentProviderConnectionTest }
   | { status: 'error'; message: string }
 
@@ -39,6 +39,7 @@ interface ProviderDetailFormProps {
   preset?: VendorPreset | null
   isActiveProvider?: boolean
   onSetActive?: (providerId: string) => void
+  onProbeResult?: (providerId: string, result: AgentProviderConnectionTest) => void
   onSaved: (provider: AgentProvider) => void
   onDeleted: (providerId: string) => void
   onCancelNew?: () => void
@@ -65,6 +66,7 @@ export function ProviderDetailForm({
   preset = null,
   isActiveProvider = false,
   onSetActive,
+  onProbeResult,
   onSaved,
   onDeleted,
   onCancelNew,
@@ -119,12 +121,13 @@ export function ProviderDetailForm({
     }
   }
 
-  async function runProbe() {
+  async function runProbe(verifyChat: boolean) {
     if (!provider || probe?.status === 'testing') return
-    setProbe({ status: 'testing' })
+    setProbe({ status: 'testing', mode: verifyChat ? 'chat' : 'models' })
     try {
-      const result = await testAgentProvider(provider.providerId)
+      const result = await testAgentProvider(provider.providerId, { verifyChat })
       setProbe({ status: 'done', result })
+      onProbeResult?.(provider.providerId, result)
     } catch (reason) {
       setProbe({
         status: 'error',
@@ -185,7 +188,7 @@ export function ProviderDetailForm({
   const authSummary = provider
     ? resolveProviderAuthStatus(provider)
     : isLocal
-      ? { ready: true, label: '本地就绪（保存后生效）', tone: 'ok' as const }
+      ? { ready: true, label: '本地已配置（保存后生效）', tone: 'ok' as const }
       : { ready: false, label: '未配置', tone: 'muted' as const }
 
   const badgeStyle =
@@ -257,15 +260,29 @@ export function ProviderDetailForm({
               type="button"
               variant="secondary"
               className="h-8 min-h-0 px-3 text-xs"
-              onClick={() => void runProbe()}
+              onClick={() => void runProbe(false)}
               disabled={probe?.status === 'testing' || saving || deleting}
             >
               <Icon icon={RefreshCw} />
-              {probe?.status === 'testing' ? '测试中…' : '测试连接并获取模型'}
+              {probe?.status === 'testing' && probe.mode === 'models' ? '测试中…' : '测试连接并获取模型'}
+            </Button>
+            <Button
+              type="button"
+              variant="secondary"
+              className="h-8 min-h-0 px-3 text-xs"
+              onClick={() => void runProbe(true)}
+              disabled={probe?.status === 'testing' || saving || deleting}
+            >
+              {probe?.status === 'testing' && probe.mode === 'chat' ? '验证中…' : '验证对话'}
             </Button>
           </div>
         ) : null}
       </div>
+      {provider ? (
+        <p className="text-xs leading-relaxed text-[var(--secondary)]">
+          「验证对话」会发送 1 次轻量请求（max_tokens=1），可能产生少量模型用量；「测试连接并获取模型」只读取模型列表。
+        </p>
+      ) : null}
 
       {/* 名称（仅新建自定义或需要修改时重点编辑） */}
       {!preset ? (
@@ -500,7 +517,9 @@ export function ProviderDetailForm({
           }`}
         >
           {probe.status === 'testing'
-            ? '正在测试连接并获取模型…'
+            ? probe.mode === 'chat'
+              ? '正在发送轻量对话验证…'
+              : '正在测试连接并获取模型…'
             : probe.status === 'done'
               ? describeConnectionTest(probe.result)
               : `连接测试失败：${probe.message}`}
