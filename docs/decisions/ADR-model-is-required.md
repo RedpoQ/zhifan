@@ -2,6 +2,10 @@
 
 - **状态：已接受（ACCEPTED）**，产品负责人 2026-11 决定
 - 基线：`f4dd117c`；实施：`feat/model-required`
+- **产品定位补充（2026-11-30）**：本文的**技术决定不变**（出题只来自模型、无模型时明确失败）。
+  「基础主动回忆」作为产品能力的保留/合并/退役，改由
+  [`ADR-ai-native-single-track.md`](ADR-ai-native-single-track.md) 与 `#278` 判定；本文 §4 描述的是
+  当时的代码行为事实，不构成持续维护无模型学习模式的承诺。
 - 取代：`docs/DECISIONS.md`「2026-06-06：规则法先落地，LLM 后接入」中**关于 Question 的那一半**
   （LearningUnit 结构生成与 AnswerAttempt 判定的规则法保留，见「不做什么」）
 - 相关：[`ADR-provider-config-source-of-truth.md`](ADR-provider-config-source-of-truth.md)（Provider 单一事实源，本 ADR 顺带完成其第二阶段的一小步，见 §3）

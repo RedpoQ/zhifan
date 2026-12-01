@@ -1,5 +1,10 @@
 # Phase 3 / Slice 3C — source-bound recall candidate
 
+> **产品表述变更（2026-11-30，`DEF-07` / ADR-ai-native-single-track）：** 本文件现在只记录**确定性事实**——来源绑定复述、
+> 冻结参考、自评、历史只读与手动复习的接口与不变量。它不再是「无模型学习模式」的产品合同：产品只维护一条
+> AI 原生主线，不承诺无可用模型时完成完整学习闭环。入口、页面文案与模式分支的保留/合并/退役按
+> [PRODUCT_DEFINITION](PRODUCT_DEFINITION.md) `DEF-07` 与 `#278` 处理，不在本文件裁定。
+
 Candidate contract; not a release, independent review or Phase 4 acceptance claim.
 Product semantics remain [PRD P0-04/05/07/08/09](PRD.md),
 [Learning Model](LEARNING_MODEL_V1.md), and [reading contract](READING_API_CONTRACT.md).
