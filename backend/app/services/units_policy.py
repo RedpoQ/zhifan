@@ -25,9 +25,12 @@ from typing import Mapping
 #: cannot accidentally rely on a shorter alias.
 UNITS_ON_DEMAND_ENV = "ZHIFAN_UNITS_ON_DEMAND"
 
-#: Default when the variable is absent. ``False`` in P1–P3 keeps the previous
-#: behaviour until the full regression gate passes; P4 flips this one constant.
-DEFAULT_ON_DEMAND = False
+#: Default when the variable is absent. Flipped to ``True`` in P4 (Issue #287),
+#: after docs + full backend + full frontend (unit and integration) + the Tauri
+#: gate passed at the merged head. Import produces readable material; teaching
+#: organization is an explicit action. ``ZHIFAN_UNITS_ON_DEMAND=0`` restores the
+#: previous behaviour without a code change.
+DEFAULT_ON_DEMAND = True
 
 _TRUTHY = frozenset({"1", "true", "on", "yes"})
 _FALSY = frozenset({"0", "false", "off", "no", ""})
