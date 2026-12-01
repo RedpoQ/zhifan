@@ -11,8 +11,6 @@
  * 工具权限，工具白名单与授权仍由宿主（W2）裁决。
  */
 
-export type OpenUIAnswerKind = 'short-answer' | 'choice'
-
 export type OpenUIAnswer =
   | { kind: 'short-answer'; text: string }
   | {

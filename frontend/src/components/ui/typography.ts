@@ -25,4 +25,3 @@ export const SUBSECTION_TITLE = 'text-sm font-semibold text-[var(--ink)]'
  * 同时不会撑破紧凑顶栏行高。
  */
 export const WORKBENCH_HEADER_TITLE = 'text-base font-semibold leading-snug tracking-tight text-[var(--ink)]'
-export const WORKBENCH_HEADER_TITLE_DESKTOP = 'text-lg font-semibold leading-tight tracking-tight text-[var(--ink)]'

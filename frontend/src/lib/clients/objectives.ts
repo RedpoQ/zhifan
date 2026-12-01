@@ -184,13 +184,6 @@ export class ObjectiveApiError extends Error {
   }
 }
 
-export function isObjectiveCode(error: unknown, code: string): boolean {
-  return (
-    error instanceof ObjectiveApiError &&
-    (error.code === code || error.reason === code)
-  )
-}
-
 function parseError(response: TransportResponse): ObjectiveApiError {
   let code: string | null = null
   let message = '能力目标请求失败，请稍后重试'

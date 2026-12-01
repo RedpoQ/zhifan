@@ -186,10 +186,6 @@ export function setSidebarWidth(width: number) {
   update({ sidebarWidth: clampSidebarWidth(width) })
 }
 
-export function resetSidebarWidth() {
-  update({ sidebarWidth: SIDEBAR_DEFAULT_WIDTH, sidebarCollapsed: false })
-}
-
 export function setSidebarCollapsed(collapsed: boolean) {
   update({ sidebarCollapsed: collapsed })
 }
