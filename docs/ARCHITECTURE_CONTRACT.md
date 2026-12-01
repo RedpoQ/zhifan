@@ -306,6 +306,10 @@ Application / Storage。迁移这些站点时，**先抽出 Application 查询�
 - PR 门禁运行 `python3 scripts/check_migration_numbers.py --head <PR-head-SHA>`，对照 `origin/main`
   检查分支新增的迁移，也检查同一分支内的重复编号。提交前可省略 `--head` 检查当前工作目录。
   撞号时为尚未发布的迁移改号，同步修改文件名、账本版本和 registry import。已发布迁移保留原编号和内容。
+- **重建父表的 step**：SQLite 只能靠重建表来删除 `NOT NULL` 约束。step 跑在 runner 的 `BEGIN IMMEDIATE` 里，
+  事务内 `PRAGMA foreign_keys` 与 `PRAGMA writable_schema` 都不可用；用 `PRAGMA defer_foreign_keys` 延后约束检查，
+  `DROP TABLE` 后把新表 `ALTER TABLE ... RENAME` 回原名，并在返回前把它设回 `OFF`，让检查仍发生在事务内
+  （形态见 `m0285_objective_unbound_questions`）。**不要把旧表改名让位**：那会改写引用它的表的 `REFERENCES` 文本。
 
 ## 7. 变更影响范围
 
