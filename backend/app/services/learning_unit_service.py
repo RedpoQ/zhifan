@@ -105,7 +105,7 @@ def _require_id(value: object, what: str = "learning unit") -> str:
 
 
 @contextmanager
-def _writable(db_path: Path | str) -> Iterator[sqlite3.Connection]:
+def writable_connection(db_path: Path | str) -> Iterator[sqlite3.Connection]:
     try:
         with storage_connection(Path(db_path)) as conn:
             yield conn
@@ -760,7 +760,7 @@ def hide_learning_unit(unit_id: str, *, db_path: Path | str) -> dict[str, Any]:
 
     identifier = _require_id(unit_id, "unitId")
     timestamp = _now()
-    with _writable(db_path) as conn:
+    with writable_connection(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
         try:
             unit = require_current_unit(conn, identifier)
@@ -837,7 +837,7 @@ def merge_learning_units(
             details={"unitId": target_id},
         )
     timestamp = _now()
-    with _writable(db_path) as conn:
+    with writable_connection(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
         try:
             target = require_current_unit(conn, target_id)

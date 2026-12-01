@@ -11,6 +11,7 @@ import {
 } from '@/lib/clients/study-threads'
 import { saveCurrentDocumentId } from '@/lib/document-session'
 import { studyThreadPath } from '@/lib/routes'
+import { readUnitsPolicy } from '@/lib/units-policy'
 
 export const IMPORT_MAX_FILE_SIZE = 10 * 1024 * 1024
 
@@ -98,12 +99,27 @@ export type WorkbenchEntryTarget = {
 }
 
 /**
- * 资料解析就绪后 1 步直达第 1 个学习单元的工作台；若没有可用学习单元则回落到学习地图。
+ * 资料解析就绪后进入下一步：教学组织打开时只落到学习地图（资料已可读，教学组织是
+ * 显式动作）；关闭时保留旧行为——直达第 1 个学习单元的工作台。
+ *
+ * 「导入只产生可读资料」在这里落地：不预生成教学单元，也不创建学习线程（Issue #287
+ * P1）。开关的关闭态只作为回退保留，不是第二条产品路径。
  */
 export async function enterFirstUnitWorkbench(
   documentId: string,
   options?: { reuseExistingThread?: boolean },
 ): Promise<WorkbenchEntryTarget> {
+  const policy = await readUnitsPolicy()
+  if (policy.onDemand) {
+    saveCurrentDocumentId(documentId)
+    notifyStudyThreadsChanged()
+    return {
+      path: `/analysis/${encodeURIComponent(documentId)}`,
+      threadId: null,
+      learningUnitId: null,
+    }
+  }
+
   const generated = await generateLearningUnits(documentId)
   const firstUnit =
     generated.units.find((unit) => unit.status !== 'hidden' && unit.status !== 'merged') ??
@@ -158,7 +174,10 @@ export async function enterFirstUnitWorkbench(
 export type ImportPhase = 'uploading' | 'processing' | 'preparing'
 
 /**
- * 校验文件 → 上传 →（若仍在解析则轮询至 ready）→ 准备第 1 个学习单元并进入工作台。
+ * 校验文件 → 上传 →（若仍在解析则轮询至 ready）→ 进入下一步。
+ *
+ * 「下一步」由教学组织开关决定：按需组织时进入学习地图（资料已可读、没有单元也
+ * 没有线程），关闭时保留旧行为准备第 1 个学习单元并进入工作台。
  */
 export async function importMaterialToWorkbench(
   file: File,

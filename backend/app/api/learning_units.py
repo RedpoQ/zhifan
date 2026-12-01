@@ -24,13 +24,9 @@ from typing import Any, Mapping, NoReturn
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
-from app.services import learning_unit_service
-from app.services.learning_unit_service import (
-    generate_learning_units_for_document,
-    save_learning_units,
-)
-from app.storage import connection, database, readonly_connection
-from app.storage.history import require_revision
+from app.services import learning_unit_service, teaching_organization, units_policy
+from app.services.teaching_organization import TeachingOrganizationError
+from app.storage import database, readonly_connection
 from app.storage.repositories import get_document, list_current_learning_units
 
 router = APIRouter()
@@ -64,6 +60,10 @@ class LearningUnitItem(BaseModel):
     #: Additive traceability fields: which revision this chapter came from and
     #: when it last changed (a hidden/merged chapter keeps both).
     contentRevisionId: str | None = None
+    #: The heading path this chapter's first anchor sits under, resolved from the
+    #: current ``chunks`` row (the single owner of a heading path). ``null`` when
+    #: the anchors no longer exist, e.g. a chapter of a superseded revision.
+    sectionKey: str | None = None
     createdAt: str | None = None
     updatedAt: str | None = None
     #: Due-review facts for this chapter. ``0`` / ``[]`` / ``None`` is the honest
@@ -89,11 +89,71 @@ class LearningUnitListResponse(BaseModel):
     includeHidden: bool = False
 
 
+class TeachingCoverageRange(BaseModel):
+    """One contiguous chunk interval, organized or not."""
+
+    section: str
+    title: str
+    chunkIds: list[str]
+    unitIds: list[str]
+
+
+class TeachingCoverageSection(BaseModel):
+    """One heading of the document's own structure."""
+
+    key: str
+    title: str
+    section: str
+    chunkIds: list[str]
+    charCount: int
+    pageStart: int
+    pageEnd: int
+    unitIds: list[str]
+
+
+class TeachingCoverage(BaseModel):
+    """``organizedRanges`` / ``unorganizedRanges`` are a report, not a gate.
+
+    Organizing only part of a document is a legal result; the rest stays listed as
+    unorganized rather than being rejected or filled in automatically.
+    """
+
+    documentId: str
+    organizedRanges: list[TeachingCoverageRange]
+    unorganizedRanges: list[TeachingCoverageRange]
+    organizedChunkCount: int
+    totalChunkCount: int
+    sections: list[TeachingCoverageSection]
+
+
+class TeachingOutlineResponse(TeachingCoverage):
+    """Read-only structure of one document; identical to the coverage report."""
+
+
+class TeachingScopeRequest(BaseModel):
+    """The declared organization plan: ordered runs of chunk ids.
+
+    Omitted means "organize what the document's structure supports".
+    """
+
+    ranges: list[list[str]] | None = None
+
+
+class UnitsPolicyResponse(BaseModel):
+    """Which teaching-organization path this backend process uses."""
+
+    onDemand: bool
+
+
 class GenerateLearningUnitsResponse(BaseModel):
     documentId: str
     generated: int
     units: list[LearningUnitItem]
     hiddenCount: int = 0
+    #: How many chapters this request actually created (0 when nothing was left
+    #: to organize, which is what makes a repeated request idempotent).
+    created: int = 0
+    coverage: TeachingCoverage | None = None
 
 
 class HideLearningUnitResponse(BaseModel):
@@ -129,7 +189,14 @@ def _raise_learning_unit_error(exc: learning_unit_service.LearningUnitError) -> 
     raise HTTPException(status_code=exc.status, detail=detail) from exc
 
 
-def _unit_item(unit: Mapping[str, Any]) -> LearningUnitItem:
+def _raise_teaching_error(exc: TeachingOrganizationError) -> NoReturn:
+    detail: dict[str, Any] = {"code": exc.code, "message": exc.message}
+    if exc.details:
+        detail["details"] = exc.details
+    raise HTTPException(status_code=exc.status, detail=detail) from exc
+
+
+def _unit_item(unit: Mapping[str, Any], section_key: str | None = None) -> LearningUnitItem:
     # ``dueCount`` is the same fact as ``dueReviewCount`` under the name the
     # sidebar already reads. One read, two serialized keys: they cannot diverge.
     due_count = int(unit.get("dueReviewCount") or 0)
@@ -143,6 +210,7 @@ def _unit_item(unit: Mapping[str, Any]) -> LearningUnitItem:
         sourceRefs=[SourceRefItem(**ref) for ref in unit["sourceRefs"]],
         status=unit["status"],
         contentRevisionId=unit.get("contentRevisionId"),
+        sectionKey=section_key,
         createdAt=unit.get("createdAt"),
         updatedAt=unit.get("updatedAt"),
         dueReviewCount=due_count,
@@ -182,6 +250,8 @@ def get_learning_units(
         due_reviews = learning_unit_service.due_reviews_for_units(
             conn, (str(row["id"]) for row in rows)
         )
+        # Heading paths are resolved from the chunk rows, not stored twice on the unit.
+        anchors = teaching_organization.section_anchors(conn, document_id)
 
     try:
         listing = learning_unit_service.project_learning_units(
@@ -194,7 +264,10 @@ def get_learning_units(
         _raise_learning_unit_error(exc)
     return LearningUnitListResponse(
         documentId=listing["documentId"],
-        units=[_unit_item(unit) for unit in listing["units"]],
+        units=[
+            _unit_item(unit, teaching_organization.anchor_section(unit, anchors))
+            for unit in listing["units"]
+        ],
         total=listing["total"],
         hiddenCount=listing["hiddenCount"],
         visibleTotal=listing["visibleTotal"],
@@ -202,72 +275,70 @@ def get_learning_units(
     )
 
 
+@router.get("/units-policy", response_model=UnitsPolicyResponse)
+def get_units_policy() -> UnitsPolicyResponse:
+    """Which organization path this backend process uses.
+
+    The frontend must not read the environment itself: both sides answer from
+    ``app.services.units_policy`` so the switch cannot diverge.
+    """
+
+    return UnitsPolicyResponse(onDemand=units_policy.on_demand())
+
+
+@router.get(
+    "/documents/{document_id}/teaching-outline",
+    response_model=TeachingOutlineResponse,
+)
+def get_teaching_outline(document_id: str) -> TeachingOutlineResponse:
+    """The document's own structure plus which parts are already organized.
+
+    Read-only by contract: no generation, no write, and no chapter is needed for
+    the answer to exist. This is what a document with no TeachingGroup shows.
+    """
+
+    db_path = database.get_default_database_path()
+    try:
+        outline = teaching_organization.read_outline(document_id, db_path=db_path)
+    except TeachingOrganizationError as exc:
+        _raise_teaching_error(exc)
+    return TeachingOutlineResponse(**outline)
+
+
 @router.post(
     "/documents/{document_id}/generate-learning-units",
     response_model=GenerateLearningUnitsResponse,
 )
-def generate_learning_units(document_id: str) -> GenerateLearningUnitsResponse:
+def generate_learning_units(
+    document_id: str,
+    request: TeachingScopeRequest | None = None,
+) -> GenerateLearningUnitsResponse:
+    """The explicit teaching-organization action.
+
+    The chapter owner decides the wording and the grouping; the coverage report
+    says which ranges this request organized and which remain unorganized. An
+    undeclared ``ranges`` means "organize what this document's structure
+    supports". Nothing is generated to fill an uncovered range.
+    """
+
     db_path = database.get_default_database_path()
-
-    with connection(db_path) as conn:
-        conn.execute("BEGIN;")
-        doc = get_document(conn, document_id)
-        if doc is None:
-            raise HTTPException(
-                status_code=404,
-                detail={"code": "DOCUMENT_NOT_FOUND", "message": "文档不存在。"},
-            )
-        if doc["status"] != "ready":
-            raise HTTPException(
-                status_code=409,
-                detail={"code": "DOCUMENT_NOT_READY", "message": "文档尚未就绪。"},
-            )
-
-        # 检查是否已存在 learning units，如果存在则直接返回
-        existing_rows = list_current_learning_units(conn, document_id)
-        if existing_rows:
-            listing = learning_unit_service.project_learning_units(
-                existing_rows, document_id=document_id
-            )
-            units = [_unit_item(unit) for unit in listing["units"]]
-            return GenerateLearningUnitsResponse(
-                documentId=document_id,
-                generated=len(units),
-                units=units,
-                hiddenCount=listing["hiddenCount"],
-            )
-
-    # 生成 learning units
-    generated = generate_learning_units_for_document(
-        document_id,
-        db_path=db_path,
-    )
-
-    if not generated:
-        raise HTTPException(
-            status_code=422,
-            detail={
-                "code": "NO_CHUNKS",
-                "message": "文档没有可学习的 chunk，无法生成学习单元。",
-            },
+    ranges = None if request is None else request.ranges
+    try:
+        result = teaching_organization.organize_document(
+            document_id, ranges=ranges, db_path=db_path
         )
-
-    save_learning_units(document_id, generated, db_path=db_path)
-
-    # 重新读取
-    with connection(db_path) as conn:
-        conn.execute("BEGIN;")
-        require_revision(conn, document_id, generated[0].content_revision_id)
-        rows = list_current_learning_units(conn, document_id)
-
-    listing = learning_unit_service.project_learning_units(rows, document_id=document_id)
-    units = [_unit_item(unit) for unit in listing["units"]]
+    except TeachingOrganizationError as exc:
+        _raise_teaching_error(exc)
+    except learning_unit_service.LearningUnitError as exc:
+        _raise_learning_unit_error(exc)
 
     return GenerateLearningUnitsResponse(
         documentId=document_id,
-        generated=len(units),
-        units=units,
-        hiddenCount=listing["hiddenCount"],
+        generated=len(result["units"]),
+        units=[_unit_item(unit, unit["sectionKey"]) for unit in result["units"]],
+        hiddenCount=result["hiddenCount"],
+        created=result["created"],
+        coverage=TeachingCoverage(**result["coverage"]),
     )
 
 

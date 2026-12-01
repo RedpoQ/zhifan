@@ -17,6 +17,7 @@ vi.mock('@/lib/api', () => ({
   generateLearningUnits: vi.fn(),
   getDocumentById: vi.fn(),
   getLearningUnits: vi.fn(),
+  getUnitsPolicy: vi.fn(async () => ({ onDemand: false })),
   getWeaknessItems: vi.fn(),
   reprocessDocument: vi.fn(),
 }))

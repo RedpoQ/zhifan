@@ -34,6 +34,7 @@ import {
 } from '@/lib/review/review-facts'
 import { useCurrentDocumentId } from '@/lib/use-current-document-id'
 import { useDocument } from '@/lib/use-document'
+import { readUnitsPolicy } from '@/lib/units-policy'
 import {
   formatSourceRefs,
   isTextCorrupted,
@@ -297,6 +298,8 @@ export function AnalysisPage() {
   const [weaknessReadState, setWeaknessReadState] = useState<WeaknessReadState>('loading')
   const [loading, setLoading] = useState(true)
   const [generating, setGenerating] = useState(false)
+  // 教学组织是否为按需的显式动作。默认按「关闭」渲染，读不到开关时保持旧行为。
+  const [onDemand, setOnDemand] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [retryCount, setRetryCount] = useState(0)
   const [selectedUnitId, setSelectedUnitId] = useState<string | null>(null)
@@ -334,12 +337,17 @@ export function AnalysisPage() {
       setGenerating(false)
       setError(null)
       try {
+        // 开关先读：打开时「打开学习地图」不是教学组织动作，绝不隐式写库。
+        const policy = await readUnitsPolicy()
+        if (cancelled) return
+        setOnDemand(policy.onDemand)
+
         const data = await getLearningUnits(documentId)
         if (cancelled) return
         if (data.units.length > 0) {
           setUnits(data.units)
           setSelectedUnitId((prev) => prev ?? data.units[0].id)
-        } else {
+        } else if (!policy.onDemand) {
           setGenerating(true)
           const generated = await generateLearningUnits(documentId)
           if (cancelled) return
@@ -347,6 +355,8 @@ export function AnalysisPage() {
           if (generated.units.length > 0) {
             setSelectedUnitId((prev) => prev ?? generated.units[0].id)
           }
+        } else {
+          setUnits([])
         }
       } catch (err) {
         if (!cancelled) setError(err instanceof Error ? err.message : '加载学习单元失败')
@@ -360,6 +370,26 @@ export function AnalysisPage() {
       cancelled = true
     }
   }, [document, documentId])
+
+  /**
+   * 显式组织教学（P2 的入口）。用户点按钮才写库；完成后按返回的覆盖报告刷新列表。
+   */
+  async function handleOrganizeTeaching() {
+    if (generating) return
+    setGenerating(true)
+    setError(null)
+    try {
+      const organized = await generateLearningUnits(documentId)
+      setUnits(organized.units)
+      if (organized.units.length > 0) {
+        setSelectedUnitId((prev) => prev ?? organized.units[0].id)
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '组织教学失败')
+    } finally {
+      setGenerating(false)
+    }
+  }
 
   useEffect(() => {
     if (!documentId) return
@@ -591,7 +621,19 @@ export function AnalysisPage() {
               </Alert>
             )}
 
-            {!loading && !error && !isReprocessing && displayUnits.length === 0 && (
+            {!loading && !error && !isReprocessing && displayUnits.length === 0 && onDemand && (
+              <Card><CardContent className="p-8 text-center" data-unit-list-status="unorganized">
+                <h3 className="font-semibold">资料已可阅读，尚未组织教学</h3>
+                <p className="mt-2 text-sm text-muted-foreground">
+                  导入只产生可读资料。按什么顺序、按哪些章节学习由你决定，组织教学只在你说开始时发生。
+                </p>
+                <Button variant="primary" className="mt-4" disabled={generating} onClick={() => void handleOrganizeTeaching()}>
+                  {generating ? '正在组织教学…' : '组织教学'}
+                </Button>
+              </CardContent></Card>
+            )}
+
+            {!loading && !error && !isReprocessing && displayUnits.length === 0 && !onDemand && (
               <Card><CardContent className="p-8 text-center" data-unit-list-status="empty">
                 <h3 className="font-semibold">暂无学习单元</h3>
                 <p className="mt-2 text-sm text-muted-foreground">本次创建未返回学习单元，不表示资料已经学完。可检查原文件或重新解析。</p>
