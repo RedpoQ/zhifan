@@ -13,7 +13,9 @@ import pytest
 from app.services import action_session_service as sessions
 from app.services import decision_trace_service as traces
 from tests.legacy_review_fixtures import snapshot, seed_task, seed_validation
-from app.services import answer_service, review_task_service, review_validation_service
+from app.services import (
+    answer_service, review_task_service, review_validation_service, weakness_write_service,
+)
 from app.services.answer_service import InvalidObservationSubmission, submit_answer
 from app.services.deterministic_policy_service import evaluate_policy
 from app.services.evidence_aggregation_service import read_claim_profile
@@ -603,7 +605,7 @@ def test_scored_failure_creates_then_reopens_the_same_review_task(db):
 def test_scored_write_rollback_keeps_attempt_weakness_and_task_consistent(db, monkeypatch):
     question_id = _seed_judgment_question(db)
     # 原来的 Review 同步已退出写路径，在保留的 Weakness 写入后注入失败验证回滚。
-    original = answer_service.insert_weakness_item
+    original = weakness_write_service.insert_weakness_item
     written = []
 
     def insert_then_fail(conn, **kwargs):
@@ -611,7 +613,7 @@ def test_scored_write_rollback_keeps_attempt_weakness_and_task_consistent(db, mo
         written.append(dict(conn.execute("SELECT * FROM weakness_items WHERE id=?", (kwargs["id"],)).fetchone()))
         raise RuntimeError("injected after weakness write")
 
-    monkeypatch.setattr(answer_service, "insert_weakness_item", insert_then_fail)
+    monkeypatch.setattr(weakness_write_service, "insert_weakness_item", insert_then_fail)
 
     with pytest.raises(RuntimeError, match="injected after weakness write"):
         submit_answer(question_id, "错误", db_path=db)

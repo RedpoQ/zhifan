@@ -52,6 +52,11 @@ from app.services.release_projection_service import (
 )
 from app.services.retrieval_contract import DELIVERY_FACTS, evaluate_text, validate_criterion
 from app.services.due_review_submission import ReviewCardPreflight, review_card_allows_question_in_connection
+from app.services.weakness_write_service import (
+    UNIT_SCOPED,
+    weakness_scope,
+    write_failed_criterion_weakness,
+)
 
 #: Identity of the whole-text criterion an objective-bound retrieval instrument is
 #: judged against. It is the frozen ObjectiveVersion criterion, not a similarity
@@ -746,61 +751,22 @@ def submit_answer_in_connection(
         )
 
     weakness_item_id = None
-    if sync_weakness and context["observationKind"] == "performance" and judgment.result in {"wrong", "partial"}:
-        lu_id = question_row["learning_unit_id"]
-        doc_id = learning_unit_row["document_id"] if learning_unit_row else ""
-        missing_point = judgment.missing_points[0] if judgment.missing_points else ""
-        source_refs_json = json.dumps(source_refs, ensure_ascii=False)
-        existing_weakness = find_weakness_item_for_question(
-            conn,
-            document_id=doc_id,
-            learning_unit_id=lu_id,
-            question_id=question_id,
+    if (sync_weakness and weakness_scope(question_row) == UNIT_SCOPED
+            and context["observationKind"] == "performance"
+            and judgment.result in {"wrong", "partial"}):
+        weakness_item_id = write_failed_criterion_weakness(
+            conn, question_row=question_row, learning_unit_row=learning_unit_row,
+            attempt_id=resolved_attempt_id, judgment=judgment, source_refs=source_refs,
+            timestamp=resolved_timestamp,
         )
-
-        if existing_weakness is None and judgment.result in ("wrong", "partial"):
-            weakness_item_id = f"weakness-{uuid.uuid4().hex[:12]}"
-            insert_weakness_item(
-                conn,
-                id=weakness_item_id,
-                document_id=doc_id,
-                learning_unit_id=lu_id,
-                question_id=question_id,
-                attempt_id=resolved_attempt_id,
-                concept=question_row["stem"][:100],
-                missing_point=missing_point,
-                error_reason=judgment.error_reason,
-                source_refs_json=source_refs_json,
-                review_status="pending",
-                created_at=resolved_timestamp,
-                updated_at=resolved_timestamp,
-                evidence_type=EVIDENCE_FAILED_CRITERION,
-            )
-        elif existing_weakness is not None:
-            weakness_item_id = existing_weakness["id"]
-            update_weakness_item(
-                conn,
-                id=weakness_item_id,
-                attempt_id=resolved_attempt_id,
-                missing_point=missing_point,
-                error_reason=judgment.error_reason,
-                source_refs_json=source_refs_json,
-                updated_at=resolved_timestamp,
-                evidence_type=EVIDENCE_FAILED_CRITERION,
-            )
-            update_weakness_review_status(
-                conn,
-                weakness_item_id=weakness_item_id,
-                review_status="pending",
-                updated_at=resolved_timestamp,
-            )
 
     # Hint dependency is its own weakness evidence class, recorded only when this
     # submission did not already produce a failure weakness (a real "wrong" is
     # the stronger, already-recorded statement). It never rewrites the Attempt's
     # performance result: using a hint is not an answer failure.
     weakness_evidence = EVIDENCE_FAILED_CRITERION if weakness_item_id is not None else None
-    if sync_weakness and hint_used and weakness_item_id is None:
+    if (sync_weakness and weakness_scope(question_row) == UNIT_SCOPED
+            and hint_used and weakness_item_id is None):
         hint_write = record_hint_dependency_weakness_in_connection(
             conn,
             question_id=question_id,
@@ -880,7 +846,12 @@ def record_hint_dependency_weakness_in_connection(
     question_row = get_question(conn, question_id)
     if question_row is None:
         return None
-    learning_unit_id = str(question_row["learning_unit_id"])
+    if weakness_scope(question_row) != UNIT_SCOPED:
+        # NO_UNIT_SCOPE: this material-free Instrument owns no unit-scoped
+        # WeaknessItem. The Attempt above is the whole record of the hint
+        # dependency; no row is inserted with an invented LearningUnit.
+        return None
+    learning_unit_id = question_row["learning_unit_id"]
     learning_unit_row = get_learning_unit(conn, learning_unit_id)
     document_id = learning_unit_row["document_id"] if learning_unit_row else ""
     source_refs_json = str(question_row["source_refs_json"] or "[]")

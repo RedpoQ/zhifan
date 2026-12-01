@@ -50,6 +50,13 @@ def is_self_checked_task(question: Any) -> bool:
     return snapshot.get('generation', {}).get('path') in {'source_bound_recall_v1', 'grounded_ai_learning_v1'}
 
 
+def current_unit_if_bound(
+    conn: sqlite3.Connection, unit_id: str | None,
+) -> sqlite3.Row | None:
+    """A material-free Question has no LearningUnit to resolve; never fabricate one."""
+    return None if unit_id is None else require_current_unit(conn, unit_id)
+
+
 def require_answerable_question(conn: sqlite3.Connection, question_id: str) -> sqlite3.Row | None:
     question = conn.execute('SELECT * FROM questions WHERE id = ?', (question_id,)).fetchone()
     if question is not None and is_self_checked_task(question):
@@ -190,10 +197,20 @@ def _validate_instrument_snapshot(
     conn: sqlite3.Connection, question: Any, snapshot: dict[str, Any],
 ) -> dict[str, Any]:
     version = snapshot.get("formatVersion")
-    if (type(version) is not int or version not in (1, 2)
+    if (type(version) is not int or version not in (1, 2, 3)
             or snapshot.get("id") != f"instrument:{question['id']}:v{version}"):
         raise ValueError("invalid instrument snapshot identity or format version")
-    if version == 2:
+    if version == 3:
+        # A material-free Instrument names no Document, LearningUnit or chunk.
+        if (snapshot.get("questionId") != question["id"]
+                or question["learning_unit_id"] is not None):
+            raise ValueError("v3 instrument snapshot question identity is inconsistent")
+        if (snapshot.get("learningUnitId"), snapshot.get("documentId"),
+                snapshot.get("contentRevisionId")) != (None, None, None):
+            raise ValueError("material-free v3 instrument snapshot declares material identity")
+        if snapshot.get("instrumentFamily") != "criterion_text_v1":
+            raise ValueError("v3 instrument snapshot family is inconsistent")
+    elif version == 2:
         if (snapshot.get("questionId") != question["id"]
                 or snapshot.get("learningUnitId") != question["learning_unit_id"]):
             raise ValueError("v2 instrument snapshot question identity is inconsistent")
@@ -212,11 +229,11 @@ def _validate_instrument_snapshot(
     objective_version_id = question["objective_version_id"] if "objective_version_id" in keys else None
     target = snapshot.get("objectiveTarget")
     if objective_version_id is None:
-        if version == 2 and ("objectiveTarget" not in snapshot or target is not None):
+        if version in (2, 3) and ("objectiveTarget" not in snapshot or target is not None):
             raise ValueError("unbound question snapshot has an objective target")
         return snapshot
-    if version != 2 or not isinstance(target, dict):
-        raise ValueError("objective-bound question requires a v2 objective target")
+    if version not in (2, 3) or not isinstance(target, dict):
+        raise ValueError("objective-bound question requires a v2 or v3 objective target")
     expected_keys = {"objectiveId", "objectiveVersionId", "constructFamily", "bindingSemantics"}
     if (set(target) != expected_keys
             or target.get("objectiveVersionId") != objective_version_id
@@ -269,9 +286,14 @@ def instrument_snapshot_v2(
             "path": generation_path,
             "version": "question_generation_v1" if generation_path != "unknown" else None,
         }
-    snapshot["formatVersion"] = 2
-    snapshot["id"] = f"instrument:{question['id']}:v2"
+    snapshot["formatVersion"] = version = (
+        3 if objective_target is not None and question["learning_unit_id"] is None else 2)
+    snapshot["id"] = f"instrument:{question['id']}:v{version}"
     snapshot["objectiveTarget"] = objective_target
+    if version == 3:
+        # Only the material-free family can reach v3: a material Instrument always
+        # names exactly one LearningUnit, and its v2 bytes stay untouched.
+        snapshot["instrumentFamily"] = "criterion_text_v1"
     if generation_path == 'source_bound_recall_v1':
         snapshot['generation']['version'] = 'source_bound_recall_v1'
     if generation_path == 'grounded_ai_learning_v1':

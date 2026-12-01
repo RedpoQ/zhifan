@@ -3,9 +3,16 @@ from __future__ import annotations
 
 from app.services.decision_trace_service import DECISION_BASIS_VERSION, canonical_json
 from app.services.evidence_aggregation_service import PROFILE_VERSION
-from app.services.retrieval_contract import INTERPRETATION_VERSION
+from app.services.retrieval_contract import DIMENSION_BY_TASK_SCOPE, INTERPRETATION_VERSION
 
 POLICY_VERSION = "zhifan_deterministic_policy_v1"
+# Policy v1's only executable vertical is the whole-contract probe/review. A
+# recognized dimension it cannot execute abstains by name instead of borrowing
+# another dimension's action.
+NOT_ACTIONABLE = {
+    "criterion_text_contract": "criterion_text_contract_not_actionable_under_policy_v1",
+    "material_set_contract": "material_set_contract_not_actionable_under_policy_v1",
+}
 
 
 def _text(value: object) -> bool:
@@ -90,15 +97,18 @@ def _classify(profile: dict) -> tuple[str | None, str]:
         return None, "coverage_unknown_under_policy_v1"
     scope = profile["claimScope"]
     observed = profile["supported"] or profile["contested"]
-    if (scope is None or scope.get("taskScope") != "whole_grounded_text_single_lu"
+    dimension = None if scope is None else DIMENSION_BY_TASK_SCOPE.get(scope.get("taskScope"))
+    if (dimension is None
             or scope.get("criterionType") != "retrieval_text_set_v1"
             or scope.get("observationScope") != "current_instrument_delivery"
             or type(scope.get("condition")) is not dict or not scope["condition"]
-            or profile["requiredDimensions"] != ["whole_contract"]
+            or profile["requiredDimensions"] != [dimension]
             or profile["coverageStatus"] != ("observed" if observed else "unobserved")
             or profile["relevantUnobserved"] is not (not observed)
-            or profile["unobservedDimensions"] != ([] if observed else ["whole_contract"])):
+            or profile["unobservedDimensions"] != ([] if observed else [dimension])):
         return None, "claim_not_classifiable_under_policy_v1"
+    if dimension != "whole_contract":
+        return None, NOT_ACTIONABLE[dimension]
     if profile["supported"] and profile["contested"]:
         return None, "contested_state_not_resolvable_by_policy_v1"
     if profile["supported"]:

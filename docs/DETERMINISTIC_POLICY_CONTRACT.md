@@ -33,13 +33,27 @@ choose a winner, reruns Interpretation, or changes `supported`/`contested`.
 ## Claim → candidate rules
 
 There is exactly one Objective candidate per exact binding, plus one STOP
-candidate. Classification uses the current Profile's whole-contract coverage
-projection. Known coverage must retain `whole_grounded_text_single_lu`,
-`retrieval_text_set_v1`, `current_instrument_delivery`, a nonempty declared
-condition, and `requiredDimensions=[whole_contract]`. Its observed/unobserved
-projection must be consistent with the supplied Claim flags. Inconsistent or
-otherwise unsupported bounded projections abstain without repairing the Claim.
-Audit records remain opaque; this validation is not a second Evidence evaluator.
+candidate. Classification uses the current Profile's bounded coverage projection
+and its one declared dimension. Known coverage must retain the task scope and
+criterion type of that dimension, `current_instrument_delivery`, a nonempty
+declared condition, and `requiredDimensions` naming exactly that one dimension.
+Its observed/unobserved projection must be consistent with the supplied Claim
+flags. Inconsistent or otherwise unsupported bounded projections abstain without
+repairing the Claim. Audit records remain opaque; this validation is not a second
+Evidence evaluator.
+
+Policy v1's only executable vertical is `whole_contract`, so a recognized
+dimension it cannot execute abstains by name rather than borrowing that
+dimension's action:
+
+| Declared dimension | Objective candidate | Reason code |
+| --- | --- | --- |
+| `criterion_text_contract` | DEFER / abstention | `criterion_text_contract_not_actionable_under_policy_v1` |
+| `material_set_contract` | DEFER / abstention | `material_set_contract_not_actionable_under_policy_v1` |
+| Unknown or mismatched dimension | DEFER / abstention | `claim_not_classifiable_under_policy_v1` |
+
+The dimension is read from `claimScope.taskScope`; a profile that names a
+different dimension in `requiredDimensions` is unclassifiable, never upgraded.
 
 | Supplied Claim facts | Objective candidate | Action kind | Candidate reason code |
 | --- | --- | --- | --- |
@@ -162,6 +176,8 @@ unknown/inconsistent abstention, cumulative counter preservation, inactive mode 
 deadline / constraints / timestamps, exact identities, malformed input rejection,
 empty/all-deferred STOP, direct 3A recording, stale alternative evidence, immutable
 historical selection, unchanged learner facts and activity-history neutrality.
+`tests/test_instrument_verification_contract.py` covers the non-`whole_contract`
+dimensions and the no-Instrument abstention.
 Claim Profile and DecisionTrace regressions plus the full canonical backend suite
 are required by [TEST_GATE](TEST_GATE.md).
 
