@@ -77,11 +77,14 @@ function isDueUnit(unit: LearningUnitResponse, linkedThread: StudyThreadSummary 
   return isDueThread(linkedThread)
 }
 
-export function SidebarThreadsSection({
-  collapsed,
+export function SidebarThreadsSection({ collapsed, ...props }: SidebarThreadsSectionProps) {
+  return collapsed ? null : <ThreadsFanout {...props} />
+}
+
+function ThreadsFanout({
   onNavigate,
   refreshNonce = 0,
-}: SidebarThreadsSectionProps) {
+}: Omit<SidebarThreadsSectionProps, 'collapsed'>) {
   const navigate = useNavigate()
   const location = useLocation()
   const [filter, setFilter] = useState<ChapterFilter>('all')
@@ -194,8 +197,6 @@ export function SidebarThreadsSection({
     }
     return threads.filter((t) => !t.sourceRef?.learningUnitId || !mappedUnitIds.has(t.sourceRef.learningUnitId))
   }, [courses, threads])
-
-  if (collapsed) return null
 
   const hasAnyItem = courses.some((c) => c.units.length > 0) || standaloneThreads.length > 0
 

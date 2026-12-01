@@ -1,9 +1,12 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { createMemoryRouter, redirect, RouterProvider } from 'react-router-dom'
+import { createMemoryRouter, MemoryRouter, redirect, RouterProvider } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { AppShell } from '@/components/layout/AppShell'
+import { MobileNavigation } from '@/components/layout/MobileNavigation'
+import * as api from '@/lib/api'
+import * as studyThreads from '@/lib/clients/study-threads'
 
 vi.mock('@/lib/version', () => ({ APP_DISPLAY_VERSION: 'v-test' }))
 
@@ -70,7 +73,9 @@ function navTrigger(): HTMLButtonElement {
 function openNavigation() {
   const trigger = navTrigger()
   fireEvent.click(trigger)
-  return { trigger, dialog: screen.getByRole('dialog') }
+  const dialog = screen.getByRole('dialog')
+  if (!(dialog instanceof HTMLDialogElement)) throw new Error('navigation did not open a native dialog')
+  return { trigger, dialog }
 }
 
 /**
@@ -78,6 +83,37 @@ function openNavigation() {
  *  抽屉只剩一级入口「开始新学习」（`/`）、底部「设置」与章节链接。这些用例考的是
  *  抽屉链接的焦点与取消语义，与跳到哪条路由无关。
  */
+it('mounts and loads the mobile sidebar on each open and removes it on close', async () => {
+  const documents = vi.spyOn(api, 'getDocuments').mockResolvedValue({ documents: [], total: 0 })
+  const threads = vi.spyOn(studyThreads, 'listStudyThreads').mockResolvedValue({ threads: [], nextCursor: null })
+  render(<MemoryRouter><MobileNavigation /></MemoryRouter>)
+  const drawer = document.getElementById('navigation-dialog')
+  expect(drawer).toBeInTheDocument()
+  expect(drawer?.querySelector('[data-shell-leaf="sidebar"]')).toBeNull()
+  expect(documents).not.toHaveBeenCalled()
+  expect(threads).not.toHaveBeenCalled()
+
+  const { trigger, dialog } = openNavigation()
+  expect(within(dialog).getByRole('button', { name: '关闭导航' })).toHaveFocus()
+  await within(dialog).findByText(/暂无章节/)
+  expect(documents).toHaveBeenCalledTimes(1)
+  expect(threads).toHaveBeenCalledTimes(1)
+  fireEvent.click(within(dialog).getByRole('button', { name: '关闭导航' }))
+  expect(dialog.querySelector('[data-shell-leaf="sidebar"]')).toBeNull()
+  expect(trigger).toHaveFocus()
+
+  openNavigation()
+  fireEvent(dialog, new Event('close')) // A close event queued by the earlier dismissal.
+  expect(within(dialog).getByRole('button', { name: '关闭导航' })).toHaveFocus()
+  await within(dialog).findByText(/暂无章节/)
+  expect(documents).toHaveBeenCalledTimes(2)
+  expect(threads).toHaveBeenCalledTimes(2)
+
+  dialog.close()
+  fireEvent(dialog, new Event('close'))
+  expect(dialog.querySelector('[data-shell-leaf="sidebar"]')).toBeNull()
+})
+
 describe('mobile navigation focus across route commits', () => {
   it.each([
     ['/study/legacy-doc', '开始新学习', '/', false, false],
@@ -148,7 +184,14 @@ describe('mobile navigation focus across route commits', () => {
     desktop = true
     act(() => resize?.())
     expect(dialog).not.toHaveAttribute('open')
+    expect(dialog.querySelector('[data-shell-leaf="sidebar"]')).toBeNull()
     expect(screen.getByRole('main')).toHaveFocus()
+
+    desktop = false
+    act(() => resize?.())
+    openNavigation()
+    expect(within(dialog).getByRole('button', { name: '关闭导航' })).toHaveFocus()
+    expect(within(dialog).getByRole('navigation', { name: '窄屏主导航' })).toBeInTheDocument()
   })
 
   describe.each(['开始新学习', '资料库', '历史笔记', '设置'])('%s native link behavior', (label) => {

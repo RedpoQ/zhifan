@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -126,6 +126,43 @@ beforeEach(() => {
     ],
     nextCursor: null,
   })
+})
+
+it('reads documents, threads, units and releases only while expanded', async () => {
+  const docs = Array.from({ length: 12 }, (_, index) => ({ ...DOC, id: `doc-${index + 1}` }))
+  getDocumentsMock.mockResolvedValue({ documents: docs, total: docs.length })
+  getLearningUnitsMock.mockImplementation(async (documentId: string) => ({
+    documentId,
+    units: [UNIT_1, UNIT_2, UNIT_2].map((unit, index) => ({
+      ...unit, id: `${documentId}-unit-${index + 1}`, documentId,
+    })),
+    total: 3,
+  }))
+  const tree = (collapsed: boolean, refreshNonce = 0) => (
+    <MemoryRouter><SidebarThreadsSection collapsed={collapsed} refreshNonce={refreshNonce} /></MemoryRouter>
+  )
+  const reads = () => [
+    getDocumentsMock, listStudyThreadsMock, getLearningUnitsMock, getLearningUnitReleaseMock,
+  ].map((client) => client.mock.calls.length)
+
+  vi.useFakeTimers()
+  try {
+    const { rerender } = render(tree(true))
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    expect(reads()).toEqual([0, 0, 0, 0])
+
+    rerender(tree(false))
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    expect(reads()).toEqual([1, 1, 12, 36])
+    expect(screen.getByRole('region', { name: '课程与章节' })).toBeInTheDocument()
+
+    rerender(tree(true, 1))
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    expect(reads()).toEqual([1, 1, 12, 36])
+    expect(screen.queryByRole('region', { name: '课程与章节' })).toBeNull()
+  } finally {
+    vi.useRealTimers()
+  }
 })
 
 describe('SidebarThreadsSection ergonomics and hide confirmation', () => {
