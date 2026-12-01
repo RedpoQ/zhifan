@@ -32,6 +32,7 @@ import {
   sessionCreateIdempotencyKey,
   unitReviewPromptBody,
 } from '@/lib/review/review-facts'
+import { findOrCreateUnitThread } from '@/lib/study-thread/open-unit-thread'
 import { useCurrentDocumentId } from '@/lib/use-current-document-id'
 import { useDocument } from '@/lib/use-document'
 import { readUnitsPolicy } from '@/lib/units-policy'
@@ -39,7 +40,7 @@ import {
   formatSourceRefs,
   isTextCorrupted,
 } from '@/lib/utils'
-import { WORKSPACE_PATH } from '@/lib/routes'
+import { WORKSPACE_PATH, studyThreadPath } from '@/lib/routes'
 import { openContent } from '@/lib/workspace/open-content'
 import type {
   LearningUnitResponse,
@@ -798,6 +799,7 @@ function UnitActions({ unit, onOpen }: { unit: LearningUnitResponse; onOpen: () 
       <Button variant="primary" asChild>
         <Link to={`/read/${unit.documentId}/${unit.id}`}>阅读完整正文</Link>
       </Button>
+      <StartUnitStudy unit={unit} />
       <Button asChild variant="secondary">
         <Link to={`/recall/${unit.documentId}/${unit.id}`}>直接主动回忆</Link>
       </Button>
@@ -816,6 +818,71 @@ function UnitActions({ unit, onOpen }: { unit: LearningUnitResponse; onOpen: () 
         旧版训练
       </button>
     </nav>
+  )
+}
+
+/**
+ * 「开始学习」：一个单元进入学习线程的唯一显式动作（Issue #288 P3）。
+ *
+ * 资料陪学与自由探索共用同一个线程工作台，所以这里只负责把单元变成线程并跳转
+ * `/threads/:id`，不新开页面、也不复制线程状态。同单元已有线程时重开那一个
+ * （`findOrCreateUnitThread` 的「先找后建」是唯一实现；知识导图也走它）。
+ *
+ * 阅读、切章节、打开学习地图都不经过这里，所以它们都不会创建线程。
+ */
+function StartUnitStudy({ unit }: { unit: LearningUnitResponse }) {
+  const navigate = useNavigate()
+  const [state, setState] = useState<
+    | { status: 'idle' }
+    | { status: 'opening' }
+    | { status: 'error'; message: string }
+  >({ status: 'idle' })
+  const inFlight = useRef(false)
+  const opening = useRef<AbortController | null>(null)
+
+  useEffect(() => () => opening.current?.abort(), [])
+
+  async function startStudy() {
+    if (inFlight.current) return
+    inFlight.current = true
+    const controller = new AbortController()
+    opening.current = controller
+    setState({ status: 'opening' })
+    try {
+      const threadId = await findOrCreateUnitThread(unit, controller.signal)
+      if (controller.signal.aborted) return
+      navigate(studyThreadPath(threadId))
+    } catch (reason) {
+      if (controller.signal.aborted) return
+      setState({
+        status: 'error',
+        message: reason instanceof Error ? reason.message : '打开学习线程失败',
+      })
+    } finally {
+      if (!controller.signal.aborted) {
+        inFlight.current = false
+        opening.current = null
+      }
+    }
+  }
+
+  return (
+    <span className="inline-flex flex-col items-start gap-1">
+      <Button
+        type="button"
+        variant="secondary"
+        onClick={() => void startStudy()}
+        disabled={state.status === 'opening'}
+        title="为这个单元创建或重开学习线程，进入学习工作台"
+      >
+        {state.status === 'opening' ? '正在打开学习线程…' : '开始学习'}
+      </Button>
+      {state.status === 'error' ? (
+        <span role="alert" className="max-w-xs text-xs text-[var(--error-text)]">
+          {state.message}
+        </span>
+      ) : null}
+    </span>
   )
 }
 
