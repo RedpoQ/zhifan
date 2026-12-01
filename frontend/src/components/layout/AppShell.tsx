@@ -340,7 +340,7 @@ export function AppShell() {
         <SettingsLayout mainRef={mainRef} />
       ) : (
         <>
-          <Sidebar collapsed={collapsed} onToggle={toggleSidebarCollapsed} />
+          {!isNarrow && <Sidebar collapsed={collapsed} onToggle={toggleSidebarCollapsed} />}
           <div
             className="flex min-w-0 flex-col"
             data-shell-leaf="center"
