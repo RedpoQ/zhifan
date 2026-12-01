@@ -6,7 +6,14 @@ import { Icon } from '@/components/ui/icon'
 import { SURFACE_SECTION } from '@/components/ui/surface'
 import { SUBSECTION_TITLE } from '@/components/ui/typography'
 import { getAgentCapability, listAgentProviders, setAgentActiveProvider } from '@/lib/api'
-import type { AgentCapability, AgentProvider, AgentProviderListResponse } from '@/lib/api-types'
+import { useAgentSession } from '@/lib/agent/use-agent-session'
+import type {
+  AgentCapability,
+  AgentProvider,
+  AgentProviderConnectionTest,
+  AgentProviderListResponse,
+} from '@/lib/api-types'
+import { describeConnectionTest } from './format'
 import { ProviderDetailForm } from './ProviderDetailForm'
 import { ProviderImportDialog } from './ProviderImportDialog'
 import { ProviderPriceEditor } from './ProviderPriceEditor'
@@ -52,10 +59,14 @@ function describeError(reason: unknown): string {
   return reason instanceof Error ? reason.message : '读取模型服务商失败，请稍后重试'
 }
 
-function capabilitySummary(capability: AgentCapability): {
+function capabilitySummary(
+  capability: AgentCapability,
+  activeProbe: AgentProviderConnectionTest | null,
+  latestRun: { state: string; errorMessage: string | null } | null,
+): {
   label: string
   detail: string
-  tone: 'ok' | 'pending'
+  tone: 'ok' | 'pending' | 'error'
 } {
   if (!capability.runtime_ready) {
     return {
@@ -78,7 +89,10 @@ function capabilitySummary(capability: AgentCapability): {
       tone: 'pending',
     }
   }
-  if (capability.authStatus === 'credential_unreadable' || capability.credentialReadable === false) {
+  if (
+    capability.authStatus === 'credential_unreadable' ||
+    (capability.credentialConfigured && capability.credentialReadable === false)
+  ) {
     return {
       label: '密钥不可读',
       detail: '当前默认服务商的本机密钥无法读取，请在下方重新填写并保存。',
@@ -95,17 +109,49 @@ function capabilitySummary(capability: AgentCapability): {
       tone: 'pending',
     }
   }
-  if (capability.authStatus === 'ready_keyless_local') {
+  if (activeProbe?.reachable && activeProbe.chatVerified === true) {
     return {
-      label: '本地模型已就绪',
-      detail: '当前默认使用本机免密模型，AI 教练已就绪。',
+      label: '对话已验证',
+      detail: '已通过轻量对话验证，当前默认模型可正常对话。',
       tone: 'ok',
     }
   }
+  if (latestRun?.state === 'failed') {
+    return {
+      label: '最近运行失败',
+      detail:
+        latestRun.errorMessage?.trim() ||
+        '最近一次对话运行失败，请检查模型、凭据或服务地址并重新验证对话。',
+      tone: 'error',
+    }
+  }
+  if (activeProbe && (!activeProbe.reachable || activeProbe.chatErrorCode)) {
+    return {
+      label: activeProbe.reachable ? '对话验证失败' : '连接测试失败',
+      detail: describeConnectionTest(activeProbe),
+      tone: 'error',
+    }
+  }
+  if (activeProbe?.reachable) {
+    return {
+      label: '模型列表可访问（未验证对话）',
+      detail:
+        activeProbe.chatMessage?.trim() ||
+        '模型列表可访问，尚未验证对话可用性；可使用下方「验证对话」确认（可能产生少量模型用量）。',
+      tone: 'pending',
+    }
+  }
+  if (capability.authStatus === 'ready_keyless_local') {
+    return {
+      label: '已配置本地模型（未验证对话）',
+      detail: '已配置本机免密模型；可使用下方「验证对话」确认可正常对话（可能产生少量模型用量）。',
+      tone: 'pending',
+    }
+  }
   return {
-    label: 'AI 教练已就绪',
-    detail: '模型服务与密钥已配置完成，可随时使用 AI 教练。',
-    tone: 'ok',
+    label: '已配置（未验证对话）',
+    detail: '模型服务与凭据已配置；可使用下方「验证对话」确认是否可正常对话（可能产生少量模型用量）。',
+    tone: 'pending',
   }
 }
 
@@ -117,6 +163,10 @@ export function AgentProviderSettings({ className, onChanged }: AgentProviderSet
   const [creatingCustom, setCreatingCustom] = useState(false)
   const [vendorQuery, setVendorQuery] = useState('')
   const [dialog, setDialog] = useState<DialogState>(null)
+  const [probeByProvider, setProbeByProvider] = useState<
+    Record<string, AgentProviderConnectionTest>
+  >({})
+  const session = useAgentSession()
   const requestToken = useRef(0)
   const capabilityToken = useRef(0)
   const mounted = useRef(true)
@@ -202,6 +252,15 @@ export function AgentProviderSettings({ className, onChanged }: AgentProviderSet
     void loadCapability()
   }, [loadCapability])
 
+  function clearProbe(providerId: string) {
+    setProbeByProvider((current) => {
+      if (!(providerId in current)) return current
+      const next = { ...current }
+      delete next[providerId]
+      return next
+    })
+  }
+
   function applySaved(provider: AgentProvider) {
     setProviders((current) => {
       if (current.status !== 'ready') return current
@@ -213,6 +272,7 @@ export function AgentProviderSettings({ className, onChanged }: AgentProviderSet
           : [...current.providers, provider],
       }
     })
+    clearProbe(provider.providerId)
     setCreatingCustom(false)
     const preset = matchVendorPreset(provider)
     setSelectedKey(preset ? `preset:${preset.id}` : `provider:${provider.providerId}`)
@@ -228,6 +288,7 @@ export function AgentProviderSettings({ className, onChanged }: AgentProviderSet
         providers: current.providers.filter((item) => item.providerId !== providerId),
       }
     })
+    clearProbe(providerId)
     setCreatingCustom(false)
     onChanged?.()
     void loadCapability()
@@ -316,7 +377,17 @@ export function AgentProviderSettings({ className, onChanged }: AgentProviderSet
     catalogEntries.find((item) => item.key === selectedKey) ?? catalogEntries[0] ?? null
   const activeInList = list.some((provider) => provider.providerId === activeProviderId)
   const resolvedActiveProviderId = activeInList ? activeProviderId : null
-  const capSummary = capability.status === 'ready' ? capabilitySummary(capability.capability) : null
+  const activeProbe = resolvedActiveProviderId ? (probeByProvider[resolvedActiveProviderId] ?? null) : null
+  const latestRun = session.run
+    ? {
+        state: session.run.state,
+        errorMessage: session.run.run?.errorMessage ?? session.run.error,
+      }
+    : null
+  const capSummary =
+    capability.status === 'ready'
+      ? capabilitySummary(capability.capability, activeProbe, latestRun)
+      : null
   // 默认服务商缺凭据、但另一个已经能用时，把「切换」直接放在这里。
   // 用户刚给新服务商填完密钥、却没有改默认，就是这条提示要拦的情况。
   const switchSuggestion =
@@ -364,8 +435,18 @@ export function AgentProviderSettings({ className, onChanged }: AgentProviderSet
               <span
                 className="rounded-control px-2 py-1 text-xs font-medium"
                 style={{
-                  background: capSummary.tone === 'ok' ? 'var(--success-bg)' : 'var(--warning-bg)',
-                  color: capSummary.tone === 'ok' ? 'var(--success-text)' : 'var(--warning-text)',
+                  background:
+                    capSummary.tone === 'ok'
+                      ? 'var(--success-bg)'
+                      : capSummary.tone === 'error'
+                        ? 'var(--error-bg)'
+                        : 'var(--warning-bg)',
+                  color:
+                    capSummary.tone === 'ok'
+                      ? 'var(--success-text)'
+                      : capSummary.tone === 'error'
+                        ? 'var(--error-text)'
+                        : 'var(--warning-text)',
                 }}
               >
                 {capSummary.label}
@@ -531,6 +612,9 @@ export function AgentProviderSettings({ className, onChanged }: AgentProviderSet
                   selectedEntry.provider.providerId === resolvedActiveProviderId
                 }
                 onSetActive={(id) => void handleSetActive(id)}
+                onProbeResult={(id, result) =>
+                  setProbeByProvider((current) => ({ ...current, [id]: result }))
+                }
                 onSaved={applySaved}
                 onDeleted={applyDeleted}
               />

@@ -143,4 +143,93 @@ describe('ProviderDetailForm 默认模型', () => {
     expect(readoutText()).toBe('默认：deepseek-reasoner')
     expect(screen.queryByText(/deepseek-chat/)).toBeNull()
   })
+
+  it('announces the new default when removing the default via the remove button, matching textarea removal', async () => {
+    const calls = stubBackend((call) => {
+      if (call.method === 'PUT' && call.path === '/api/agent/providers/deepseek') {
+        const body = call.body as AgentProviderRequest
+        return { body: provider({ models: body.models, currentModelId: body.currentModelId }) }
+      }
+      return { status: 404 }
+    })
+
+    render(<ProviderDetailForm provider={provider()} onSaved={vi.fn()} onDeleted={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: '移除 deepseek-chat' }))
+
+    expect(readoutText()).toBe('默认：deepseek-reasoner')
+
+    fireEvent.click(screen.getByRole('button', { name: '保存配置' }))
+
+    await waitFor(() => {
+      expect(saveAttempts(calls)).toHaveLength(1)
+    })
+    const body = saveAttempts(calls)[0].body as AgentProviderRequest
+    expect(body.models.map((m) => m.id)).toEqual(['deepseek-reasoner'])
+    expect(body.currentModelId).toBe('deepseek-reasoner')
+
+    const notice = await screen.findByTestId('saved-notice')
+    expect(notice).toHaveTextContent('默认模型已从 deepseek-chat 改为 deepseek-reasoner')
+  })
+
+  it('keeps the auto-selected default if the deleted default is added back before saving', async () => {
+    const calls = stubBackend((call) => {
+      if (call.method === 'PUT' && call.path === '/api/agent/providers/deepseek') {
+        const body = call.body as AgentProviderRequest
+        return { body: provider({ models: body.models, currentModelId: body.currentModelId }) }
+      }
+      return { status: 404 }
+    })
+
+    render(<ProviderDetailForm provider={provider()} onSaved={vi.fn()} onDeleted={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: '高级连接参数' }))
+    fireEvent.change(screen.getByLabelText('模型清单（每行一个）'), {
+      target: { value: 'deepseek-reasoner' },
+    })
+    expect(readoutText()).toBe('默认：deepseek-reasoner')
+
+    fireEvent.change(screen.getByLabelText('补充模型名称'), {
+      target: { value: 'deepseek-chat' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: '添加' }))
+
+    expect(readoutText()).toBe('默认：deepseek-reasoner')
+
+    fireEvent.click(screen.getByRole('button', { name: '保存配置' }))
+    await waitFor(() => {
+      expect(saveAttempts(calls)).toHaveLength(1)
+    })
+    const body = saveAttempts(calls)[0].body as AgentProviderRequest
+    expect(body.currentModelId).toBe('deepseek-reasoner')
+  })
+
+  it('shows the first enabled model as default when currentModelId is null so UI matches the request', () => {
+    stubBackend(() => ({ status: 404 }))
+
+    render(
+      <ProviderDetailForm
+        provider={provider({ models: [{ id: 'm1' }, { id: 'm2' }], currentModelId: null })}
+        onSaved={vi.fn()}
+        onDeleted={vi.fn()}
+      />,
+    )
+
+    expect(readoutText()).toBe('默认：m1')
+  })
+
+  it('blocks saving with a visible role=alert validation error when no models remain', () => {
+    const calls = stubBackend(() => ({ status: 404 }))
+
+    render(<ProviderDetailForm provider={provider()} onSaved={vi.fn()} onDeleted={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: '高级连接参数' }))
+    const textarea = screen.getByLabelText('模型清单（每行一个）')
+    fireEvent.change(textarea, { target: { value: '' } })
+
+    expect(readoutText()).toBe('默认：未设置')
+    fireEvent.click(screen.getByRole('button', { name: '保存配置' }))
+
+    expect(saveAttempts(calls)).toHaveLength(0)
+    expect(textarea).toHaveAttribute('aria-invalid', 'true')
+    const alert = screen.getByRole('alert')
+    expect(alert).toHaveTextContent('请至少添加一个模型')
+  })
 })

@@ -6,6 +6,7 @@ import type {
   AgentProvider,
   AgentUsageDailyReport,
 } from '@/lib/api-types'
+import { agentSession } from '@/lib/agent/session-store'
 import { AgentProviderSettings } from './AgentProviderSettings'
 
 type Call = { method: string; path: string; query: URLSearchParams; body: unknown }
@@ -121,6 +122,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  agentSession.reset()
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
 })
@@ -286,10 +288,10 @@ describe('AgentProviderSettings (P1 grouped master-detail + honest auth state)',
     expect(screen.getByTestId('detail-active-badge')).toHaveTextContent('当前默认')
     expect(screen.queryByRole('button', { name: '当前默认' })).toBeNull()
 
-    // 切换到本地 Ollama：隐藏 API 密钥字段并显示本地就绪
+    // 切换到本地 Ollama：隐藏 API 密钥字段并显示本地已配置
     fireEvent.click(screen.getByRole('button', { name: /Ollama \(本地\)/ }))
     await screen.findByRole('heading', { name: 'Ollama (本地)' })
-    expect(screen.getByTestId('detail-credential-state')).toHaveTextContent('本地就绪')
+    expect(screen.getByTestId('detail-credential-state')).toHaveTextContent('本地已配置')
     expect(screen.queryByLabelText('API 密钥')).not.toBeInTheDocument()
   })
 
@@ -498,5 +500,173 @@ describe('AgentProviderSettings (P1 grouped master-detail + honest auth state)',
     fireEvent.change(search, { target: { value: 'zzz-nothing' } })
     expect(screen.getByText(/没有匹配的模型 ID/)).toBeInTheDocument()
     expect(screen.queryByTestId('enabled-model-list')).toBeNull()
+  })
+
+  it('distinguishes configured, models-reachable, chat-verified (with usage warning), and run-failed states', async () => {
+    const deepseek = provider()
+    const calls = stubBackend((call) => {
+      if (call.path === '/api/agent/providers' && call.method === 'GET') {
+        return { body: { providers: [deepseek], activeProviderId: 'deepseek' } }
+      }
+      if (call.path === '/api/agent/capability') {
+        return { body: { ...readyCapability, activeProviderId: 'deepseek' } }
+      }
+      if (call.path === '/api/agent/providers/deepseek/test' && call.method === 'POST') {
+        const body = (call.body ?? {}) as { verifyChat?: boolean }
+        if (body.verifyChat === false) {
+          return {
+            body: {
+              reachable: true,
+              httpStatus: 200,
+              latencyMs: 30,
+              modelIds: ['deepseek-chat'],
+              message: 'HTTP 200，模型列表可访问（未验证对话）',
+              chatVerified: false,
+              chatHttpStatus: null,
+              chatMessage: '模型列表可访问，未验证对话',
+              providerId: 'deepseek',
+              providerName: 'DeepSeek',
+              modelId: 'deepseek-chat',
+              endpoint: 'api.deepseek.com/v1',
+            },
+          }
+        }
+        return {
+          body: {
+            reachable: true,
+            httpStatus: 200,
+            latencyMs: 55,
+            modelIds: ['deepseek-chat'],
+            message: 'HTTP 200，对话可用',
+            chatVerified: true,
+            chatHttpStatus: 200,
+            chatMessage: 'HTTP 200，对话可用',
+            providerId: 'deepseek',
+            providerName: 'DeepSeek',
+            modelId: 'deepseek-chat',
+            endpoint: 'api.deepseek.com/v1',
+          },
+        }
+      }
+      if (call.path.startsWith('/api/agent/usage/')) {
+        return { body: { ...emptyUsage, groupBy: call.path.endsWith('by-model') ? 'model' : 'day' } }
+      }
+      return { status: 404 }
+    })
+
+    render(<AgentProviderSettings />)
+    await screen.findByRole('heading', { name: 'DeepSeek' })
+
+    // 1) Configured only: must NOT claim ready before verification.
+    const runtimeRow = screen.getByTestId('agent-runtime-row')
+    expect(runtimeRow).toHaveTextContent('已配置（未验证对话）')
+    expect(runtimeRow.textContent).not.toContain('AI 教练已就绪')
+    expect(screen.getByText(/max_tokens=1.*可能产生少量模型用量/)).toBeInTheDocument()
+
+    // 2) Models probe only: verifyChat=false, status becomes models-reachable.
+    fireEvent.click(screen.getByRole('button', { name: /测试连接并获取模型/ }))
+    await waitFor(() => {
+      expect(runtimeRow).toHaveTextContent('模型列表可访问')
+    })
+    expect(calls.filter((c) => c.path === '/api/agent/providers/deepseek/test')[0].body).toEqual({
+      verifyChat: false,
+    })
+
+    // 3) Explicit chat verification: verifyChat=true, status becomes chat-verified.
+    fireEvent.click(screen.getByRole('button', { name: '验证对话' }))
+    await waitFor(() => {
+      expect(runtimeRow).toHaveTextContent('对话已验证')
+    })
+    expect(calls.filter((c) => c.path === '/api/agent/providers/deepseek/test')[1].body).toEqual({
+      verifyChat: true,
+    })
+  })
+
+  it('shows recent run failure on the status card instead of claiming ready', async () => {
+    const deepseek = provider()
+    stubBackend((call) => {
+      if (call.path === '/api/agent/providers' && call.method === 'GET') {
+        return { body: { providers: [deepseek], activeProviderId: 'deepseek' } }
+      }
+      if (call.path === '/api/agent/capability') {
+        return { body: { ...readyCapability, activeProviderId: 'deepseek' } }
+      }
+      if (call.path === '/api/agent/runs' && call.method === 'POST') {
+        return {
+          status: 202,
+          body: {
+            runId: 'run_fail_1',
+            conversationId: 'conv_1',
+            state: 'failed',
+            runtimeKind: 'dsh',
+            finishReason: 'error',
+            errorCode: 'AUTH_INVALID',
+            errorMessage: 'HTTP 401: Invalid API Key [provider=DeepSeek/deepseek, model=deepseek-chat, endpoint=api.deepseek.com/v1]',
+            httpStatus: 401,
+            providerCode: 'AUTH',
+            lastSeq: 1,
+            createdAt: '2026-12-01T00:00:00+00:00',
+            updatedAt: '2026-12-01T00:00:00+00:00',
+          },
+        }
+      }
+      if (call.path === '/api/conversations/conv_1/messages') {
+        return { body: { messages: [] } }
+      }
+      if (call.path.startsWith('/api/agent/usage/')) {
+        return { body: { ...emptyUsage, groupBy: call.path.endsWith('by-model') ? 'model' : 'day' } }
+      }
+      return { status: 404 }
+    })
+
+    await agentSession.send('你好')
+    render(<AgentProviderSettings />)
+    await screen.findByRole('heading', { name: 'DeepSeek' })
+
+    const runtimeRow = screen.getByTestId('agent-runtime-row')
+    expect(runtimeRow).toHaveTextContent('最近运行失败')
+    expect(runtimeRow).toHaveTextContent('endpoint=api.deepseek.com/v1')
+  })
+
+  it('does not misreport local keyless providers as credential_unreadable when credentialReadable is false', async () => {
+    const ollama = provider({
+      providerId: 'ollama',
+      name: 'Ollama (本地)',
+      baseUrl: 'http://127.0.0.1:11434/v1',
+      credentialConfigured: false,
+      credentialMasked: null,
+      authMode: 'local_no_key',
+      authStatus: 'ready_keyless_local',
+      authentication_ready: true,
+    })
+    stubBackend((call) => {
+      if (call.path === '/api/agent/providers') {
+        return { body: { providers: [ollama], activeProviderId: 'ollama' } }
+      }
+      if (call.path === '/api/agent/capability') {
+        return {
+          body: {
+            runtime_ready: true,
+            profile_ready: true,
+            credential_configured: true,
+            reason: null,
+            activeProviderId: 'ollama',
+            authMode: 'local_no_key',
+            authStatus: 'ready_keyless_local',
+            credentialConfigured: false,
+            credentialReadable: false,
+            authentication_ready: true,
+          },
+        }
+      }
+      if (call.path.startsWith('/api/agent/usage/')) {
+        return { body: { ...emptyUsage, groupBy: call.path.endsWith('by-model') ? 'model' : 'day' } }
+      }
+      return { status: 404 }
+    })
+
+    render(<AgentProviderSettings />)
+    await screen.findByRole('heading', { name: 'Ollama (本地)' })
+    expect(screen.getByTestId('agent-runtime-row')).toHaveTextContent('已配置本地模型（未验证对话）')
   })
 })

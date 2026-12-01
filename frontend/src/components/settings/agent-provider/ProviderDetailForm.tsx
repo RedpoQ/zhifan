@@ -29,7 +29,7 @@ const CONTROL =
 const FIELD_ERROR = 'mt-1 text-xs text-[var(--error-text)]'
 
 type ProbeState =
-  | { status: 'testing' }
+  | { status: 'testing'; mode: 'models' | 'chat' }
   | { status: 'done'; result: AgentProviderConnectionTest }
   | { status: 'error'; message: string }
 
@@ -39,6 +39,7 @@ interface ProviderDetailFormProps {
   preset?: VendorPreset | null
   isActiveProvider?: boolean
   onSetActive?: (providerId: string) => void
+  onProbeResult?: (providerId: string, result: AgentProviderConnectionTest) => void
   onSaved: (provider: AgentProvider) => void
   onDeleted: (providerId: string) => void
   onCancelNew?: () => void
@@ -65,11 +66,13 @@ export function ProviderDetailForm({
   preset = null,
   isActiveProvider = false,
   onSetActive,
+  onProbeResult,
   onSaved,
   onDeleted,
   onCancelNew,
 }: ProviderDetailFormProps) {
   const [values, setValues] = useState<ProviderFormValues>(() => initialValues(provider, preset))
+  const [persistedDefault, setPersistedDefault] = useState(() => provider?.currentModelId ?? '')
   const [errors, setErrors] = useState<ProviderFormErrors>({})
   const [submitError, setSubmitError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
@@ -93,10 +96,8 @@ export function ProviderDetailForm({
   async function save(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (saving) return
-    // 默认模型被文本框删掉时先改选清单里的第一个再校验：保存真的要发出去，
-    // 而不是拦在本地什么也不做（#212）。
-    const settled = settleDefaultModel(values)
-    if (settled.adjustment) setValues(settled.values)
+    const settled = settleDefaultModel(values, persistedDefault)
+    if (settled.values !== values) setValues(settled.values)
     const found = validateProviderForm(settled.values)
     setErrors(found)
     if (Object.keys(found).length > 0) return
@@ -108,6 +109,9 @@ export function ProviderDetailForm({
       const saved = provider
         ? await updateAgentProvider(provider.providerId, request)
         : await createAgentProvider(request)
+      const nextDefault = saved.currentModelId ?? ''
+      setPersistedDefault(nextDefault)
+      setValues({ ...settled.values, currentModelId: nextDefault })
       setSavedNotice({ adjusted: settled.adjustment })
       onSaved(saved)
     } catch (reason) {
@@ -117,12 +121,13 @@ export function ProviderDetailForm({
     }
   }
 
-  async function runProbe() {
+  async function runProbe(verifyChat: boolean) {
     if (!provider || probe?.status === 'testing') return
-    setProbe({ status: 'testing' })
+    setProbe({ status: 'testing', mode: verifyChat ? 'chat' : 'models' })
     try {
-      const result = await testAgentProvider(provider.providerId)
+      const result = await testAgentProvider(provider.providerId, { verifyChat })
       setProbe({ status: 'done', result })
+      onProbeResult?.(provider.providerId, result)
     } catch (reason) {
       setProbe({
         status: 'error',
@@ -154,26 +159,36 @@ export function ProviderDetailForm({
 
   /** 「启用」只加模型；从零模型启用第一个时才顺手把它设成默认。 */
   function enableModel(id: string) {
-    if (modelIds.includes(id)) return
-    update('modelsText', [...modelIds, id].join('\n'))
-    if (modelIds.length === 0 && !values.currentModelId) {
-      update('currentModelId', id)
-    }
+    setValues((current) => {
+      const settled = settleDefaultModel(current).values
+      const ids = parseModelIds(settled.modelsText)
+      if (ids.includes(id)) return settled
+      return {
+        ...settled,
+        modelsText: [...ids, id].join('\n'),
+        currentModelId: ids.length === 0 ? id : settled.currentModelId,
+      }
+    })
+    setSavedNotice(null)
+    if (errors.models) setErrors((current) => ({ ...current, models: undefined }))
   }
 
-  /** 「移除」只减模型；删掉的正好是默认模型时，默认顺延给剩下的第一个。 */
   function removeModel(id: string) {
-    const next = modelIds.filter((item) => item !== id)
-    update('modelsText', next.join('\n'))
-    if (values.currentModelId === id) {
-      update('currentModelId', next[0] ?? '')
-    }
+    setValues((current) => {
+      const next = parseModelIds(current.modelsText).filter((item) => item !== id)
+      return settleDefaultModel({
+        ...current,
+        modelsText: next.join('\n'),
+      }).values
+    })
+    setSavedNotice(null)
+    if (errors.models) setErrors((current) => ({ ...current, models: undefined }))
   }
 
   const authSummary = provider
     ? resolveProviderAuthStatus(provider)
     : isLocal
-      ? { ready: true, label: '本地就绪（保存后生效）', tone: 'ok' as const }
+      ? { ready: true, label: '本地已配置（保存后生效）', tone: 'ok' as const }
       : { ready: false, label: '未配置', tone: 'muted' as const }
 
   const badgeStyle =
@@ -245,15 +260,29 @@ export function ProviderDetailForm({
               type="button"
               variant="secondary"
               className="h-8 min-h-0 px-3 text-xs"
-              onClick={() => void runProbe()}
+              onClick={() => void runProbe(false)}
               disabled={probe?.status === 'testing' || saving || deleting}
             >
               <Icon icon={RefreshCw} />
-              {probe?.status === 'testing' ? '测试中…' : '测试连接并获取模型'}
+              {probe?.status === 'testing' && probe.mode === 'models' ? '测试中…' : '测试连接并获取模型'}
+            </Button>
+            <Button
+              type="button"
+              variant="secondary"
+              className="h-8 min-h-0 px-3 text-xs"
+              onClick={() => void runProbe(true)}
+              disabled={probe?.status === 'testing' || saving || deleting}
+            >
+              {probe?.status === 'testing' && probe.mode === 'chat' ? '验证中…' : '验证对话'}
             </Button>
           </div>
         ) : null}
       </div>
+      {provider ? (
+        <p className="text-xs leading-relaxed text-[var(--secondary)]">
+          「验证对话」会发送 1 次轻量请求（max_tokens=1），可能产生少量模型用量；「测试连接并获取模型」只读取模型列表。
+        </p>
+      ) : null}
 
       {/* 名称（仅新建自定义或需要修改时重点编辑） */}
       {!preset ? (
@@ -436,8 +465,10 @@ export function ProviderDetailForm({
                 rows={3}
                 value={values.modelsText}
                 onChange={(event) => update('modelsText', event.target.value)}
+                onBlur={() => setValues((current) => settleDefaultModel(current).values)}
                 className={CONTROL}
                 aria-invalid={errors.models ? true : undefined}
+                aria-describedby={errors.models ? `${fieldId}-models-error` : undefined}
               />
             </div>
           </div>
@@ -486,7 +517,9 @@ export function ProviderDetailForm({
           }`}
         >
           {probe.status === 'testing'
-            ? '正在测试连接并获取模型…'
+            ? probe.mode === 'chat'
+              ? '正在发送轻量对话验证…'
+              : '正在测试连接并获取模型…'
             : probe.status === 'done'
               ? describeConnectionTest(probe.result)
               : `连接测试失败：${probe.message}`}

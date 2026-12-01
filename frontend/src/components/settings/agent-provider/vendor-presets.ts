@@ -179,9 +179,9 @@ export function resolveProviderAuthStatus(provider: AgentProvider): {
   if (provider.authStatus) {
     switch (provider.authStatus) {
       case 'ready':
-        return { ready: true, status: 'ready', label: '已就绪', tone: 'ok' }
+        return { ready: true, status: 'ready', label: '已配置', tone: 'ok' }
       case 'ready_keyless_local':
-        return { ready: true, status: 'ready_keyless_local', label: '本地就绪', tone: 'ok' }
+        return { ready: true, status: 'ready_keyless_local', label: '本地已配置', tone: 'ok' }
       case 'credential_unreadable':
         return {
           ready: false,
@@ -209,11 +209,11 @@ export function resolveProviderAuthStatus(provider: AgentProvider): {
         tone: 'warn',
       }
     }
-    return { ready: true, status: 'ready', label: '已就绪', tone: 'ok' }
+    return { ready: true, status: 'ready', label: '已配置', tone: 'ok' }
   }
 
   if (isLocal) {
-    return { ready: true, status: 'ready_keyless_local', label: '本地就绪', tone: 'ok' }
+    return { ready: true, status: 'ready_keyless_local', label: '本地已配置', tone: 'ok' }
   }
 
   return { ready: false, status: 'missing_credential', label: '未填写密钥', tone: 'warn' }

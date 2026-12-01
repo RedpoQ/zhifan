@@ -129,6 +129,37 @@ describe('describeConnectionTest', () => {
       describeConnectionTest({ reachable: false, httpStatus: 500, latencyMs: null, modelIds: [], message: '' }),
     ).toBe('服务返回异常（状态码 500）')
   })
+
+  it('does not blame the API key on HTTP 403 and includes sanitized provider/model/endpoint context', () => {
+    const empty403 = describeConnectionTest({
+      reachable: false,
+      httpStatus: 403,
+      latencyMs: null,
+      modelIds: [],
+      message: '',
+      providerName: 'MiMo',
+      modelId: 'mimo-v2.5-pro',
+      endpoint: 'api.xiaomimimo.com/v1',
+    })
+    expect(empty403).not.toContain('密钥验证未通过')
+    expect(empty403).toContain('403')
+    expect(empty403).toContain('MiMo')
+    expect(empty403).toContain('mimo-v2.5-pro')
+    expect(empty403).toContain('api.xiaomimimo.com/v1')
+
+    const detailed403 = describeConnectionTest({
+      reachable: false,
+      httpStatus: 403,
+      latencyMs: null,
+      modelIds: [],
+      message: 'HTTP 403: IP not allowed',
+      providerName: 'MiMo',
+      modelId: 'mimo-v2.5-pro',
+      endpoint: 'api.xiaomimimo.com/v1',
+    })
+    expect(detailed403).toContain('IP not allowed')
+    expect(detailed403).not.toContain('密钥验证未通过')
+  })
 })
 
 describe('connectionTone', () => {
