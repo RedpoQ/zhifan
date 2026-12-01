@@ -2,8 +2,8 @@
 
 本目录是用户可见行为的维护索引。状态来自当前源码与真实运行证据，不以历史文档中的目标能力作为实现事实。
 
-源码基线：`feat/288-shared-workbench`（含 #287 导入只产生可读资料与 #288 P3 资料侧显式开始学习）。
-最近真实浏览器验证：以本分支 PR 的证据目录为准；该证据覆盖 Markdown 导入到学习地图、显式组织教学、显式开始学习、草稿持久化、刷新恢复与无 Provider 边界，不代表所有条目已运行。
+源码基线：`feat/288-shared-workbench`（含 #287 导入只产生可读资料与 #288 P3 资料侧显式开始学习；#288 P2 自由探索旅程的前端接线见 [F-06](./free-journey.md)）。
+最近真实浏览器验证：以本分支 PR 的证据目录为准；该证据覆盖 Markdown 导入到学习地图、显式组织教学、显式开始学习、草稿持久化、刷新恢复与无 Provider 边界，不代表所有条目已运行。F-06 另有自己的驱动脚本，见其功能文件。
 
 ## 状态含义
 
@@ -31,6 +31,8 @@
 - 每个持久化结论都要刷新或从第二入口重读，并核对数据库 revision。
 - 保留动作日志、截图、ARIA 快照、响应/能力状态和副作用证据。
 - 前置数据不足时报告失败原因，不弱化步骤迁就测试。
+- 两条旅程各有一个可独立运行的驱动：资料旅程走 `VERIFY_BROWSER=1 bash scripts/verify-backend-flow.sh`；
+  自由探索旅程走 `node frontend/scripts/check-free-journey-browser.mjs`（见 [F-06](./free-journey.md)）。
 
 ## 功能索引
 
@@ -41,6 +43,7 @@
 | F-03 | [学习状态持久化](./learning-state-persistence.md) | 线程草稿 `IMPLEMENTED`；其他草稿 `PARTIAL` | 线程草稿刷新与列表重开 `VERIFIED`；布局/Coach 历史 `NOT RUN` |
 | F-04 | [练习、主动回忆与校验](./practice-recall.md) | 手动/已存题目 `IMPLEMENTED`；生成与旧推进 `PARTIAL`/`NOT IMPLEMENTED` | 已存 pack 提示/错题候选/建模回跳 `VERIFIED`；其余 `NOT RUN` |
 | F-05 | [学习历史与学习证据](./learning-evidence.md) | 历史/证据投影 `IMPLEMENTED`；部分工作台只读 | `NOT RUN` |
+| F-06 | [自由探索旅程](./free-journey.md) | 无来源线程的能力目标 → 仪器 → 证据 `IMPLEMENTED`；不创建资料与单元、不调用模型 | 专用驱动 `VERIFIED`（增量 documents/learning_units/provider_calls = 0） |
 
 ## 证据命名
 

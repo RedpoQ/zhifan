@@ -10,6 +10,7 @@ import { SelectionToolbar } from '@/components/study-thread/SelectionToolbar'
 import { ThreadPitfallNotesPane } from '@/components/study-thread/ThreadPitfallNotesPane'
 import { ThreadChallengeSection } from '@/components/study-thread/ThreadChallengeSection'
 import { ThreadExplainPane } from '@/components/study-thread/ThreadExplainPane'
+import { ThreadObjectiveSection } from '@/components/study-thread/ThreadObjectiveSection'
 import type { SourceJump } from '@/components/study-thread/ThreadSourcePane'
 import { ThreadPracticePackPane } from '@/components/study-thread/ThreadPracticePackPane'
 import { WorkbenchViewBar } from '@/components/study-thread/WorkbenchViewBar'
@@ -110,11 +111,28 @@ export function StudyThreadPage() {
 
 function StudyThreadWorkspace({ threadId }: { threadId: string }) {
   const navigate = useNavigate()
-  const [searchParams] = useSearchParams()
+  const [searchParams, setSearchParams] = useSearchParams()
   const [mapOpen, setMapOpen] = useState(false)
   const closeMap = useCallback(() => setMapOpen(false), [])
   const openThreadFromMap = useCallback((id: string) => navigate(studyThreadPath(id)), [navigate])
   const explicitTab = searchParams.get('tab')
+  // 无来源线程的能力目标版本 ID 只放在 URL 里：刷新、刷新后回读与分享用同一个身份，
+  // 不再多一份 localStorage 副本。
+  const objectiveVersionId = searchParams.get('objective')
+  const setObjectiveVersionId = useCallback(
+    (next: string | null) => {
+      setSearchParams(
+        (current) => {
+          const params = new URLSearchParams(current)
+          if (next) params.set('objective', next)
+          else params.delete('objective')
+          return params
+        },
+        { replace: true },
+      )
+    },
+    [setSearchParams],
+  )
 
   const [bundle, setBundle] = useState<StudyThreadBundle | null>(null)
   const [loading, setLoading] = useState(true)
@@ -872,7 +890,18 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
 
           {view === 'quiz' && (
             <>
-              {/* 视图 2：巩固测验（低摩擦结构化题包 + 深度挑战） */}
+              {/*
+                视图 2：巩固测验（低摩擦结构化题包 + 深度挑战）。
+                无来源线程（`sourceRef: null`，自由探索入口）先走能力目标：#288 P2 的
+                目标 → 仪器 → 证据全在这一个工作台里，不开第二个页面。
+              */}
+              {sourceState.status === 'none' && (
+                <ThreadObjectiveSection
+                  threadId={thread.id}
+                  objectiveVersionId={objectiveVersionId}
+                  onObjectiveVersionChange={setObjectiveVersionId}
+                />
+              )}
               <ThreadPracticePackPane
                 threadId={thread.id}
                 checkpoints={bundle.checkpoints}

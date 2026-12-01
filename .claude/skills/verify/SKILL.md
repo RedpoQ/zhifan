@@ -72,6 +72,8 @@ bash scripts/verify-backend-flow.sh --doctor .logs/verify-backend-flow/<run-id>
 
 其他功能按 Feature Map 的步骤扩展驱动或使用同一已启动实例操作。禁止用内部 setter、直接写库或测试专用端点替代用户动作。编写新断言时优先 ARIA 名称、路由和现有 `data-*` 状态，不使用坐标或 DOM 顺序。
 
+自由探索旅程（无来源线程的能力目标 → 仪器 → 证据）另有一个独立入口，自带隔离后端与 Vite，不依赖上面这一次 Launch：`node frontend/scripts/check-free-journey-browser.mjs`。步骤、断言与已知边界见 [`features/free-journey.md`](features/free-journey.md)；它与资料旅程共用同一个线程页，不需要 Provider。
+
 ## 5. Evidence
 
 脚本打印本次证据目录。至少保留并核对：

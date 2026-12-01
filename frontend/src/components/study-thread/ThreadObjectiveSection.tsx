@@ -1,0 +1,684 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { CheckCircle2, CircleHelp, RefreshCw, Target, XCircle } from 'lucide-react'
+
+import { Button } from '@/components/ui/button'
+import { Icon } from '@/components/ui/icon'
+import { CARD_TITLE, SUBSECTION_TITLE } from '@/components/ui/typography'
+import { submitAnswer } from '@/lib/api'
+import {
+  APP_DELIVERY_CONDITION,
+  NO_EXECUTABLE_INSTRUMENT,
+  ObjectiveApiError,
+  createObjective,
+  createObjectiveInstrument,
+  getObjectiveClaimProfile,
+  getObjectiveEvidence,
+  getObjectiveVersion,
+  type ObjectiveClaimProfile,
+  type ObjectiveEvidenceRecord,
+  type ObjectiveInstrumentQuestion,
+  type ObjectiveVersion,
+} from '@/lib/clients/objectives'
+import { nextIdempotencyKey } from '@/lib/clients/study-threads'
+
+/**
+ * 「能力目标」区（#288 P2 自由探索旅程的前端接线）。
+ *
+ * 一条无来源线程（`sourceRef: null`）里的完整回合：写下能力目标 → 密封成不可变版本
+ * → 用一件真实仪器作答 → 读回证据账本与 claim profile。它不新建页面、不复制线程
+ * 状态，也不判断「支持 / 反对」：判据能否执行归 #286 的 `retrieval_task`，贡献与
+ * 覆盖结论归 #286 的 ledger / profile，这里只呈现后端给出的结论与拒绝理由。
+ *
+ * 直接操作工作台以外的模型能力一律不碰：密封、出仪器、作答、读账本都不调用模型
+ * （无 Provider 时这条路径照常可用）。
+ */
+type ThreadObjectiveSectionProps = {
+  threadId: string
+  /** 已密封的目标版本 ID；由页面从 URL 读，刷新后仍指向同一个版本。 */
+  objectiveVersionId: string | null
+  onObjectiveVersionChange: (objectiveVersionId: string | null) => void
+}
+
+type SealError = { code: string | null; message: string }
+
+type InstrumentState =
+  | { status: 'idle' }
+  | { status: 'creating' }
+  | { status: 'ready'; question: ObjectiveInstrumentQuestion }
+  | { status: 'refused'; code: string; reason: string | null; message: string }
+  | { status: 'failed'; message: string }
+
+type EvidenceState =
+  | { status: 'idle' | 'loading' }
+  | { status: 'ready'; records: ObjectiveEvidenceRecord[]; profile: ObjectiveClaimProfile }
+  | { status: 'failed'; message: string }
+
+type AnswerReceipt = { attemptId: string; result: string; explanation: string }
+
+/** 作答结果的可见词表（后端 `AnswerResponse.result` 的四档）。 */
+const ANSWER_RESULT_LABELS: Record<string, string> = {
+  correct: '答对',
+  partial: '部分正确',
+  wrong: '答错',
+  unknown: '未判定',
+}
+
+/** 每条 ledger 记录的贡献词：后端枚举 → 界面词，不做第二次判定。 */
+const CONTRIBUTION_LABELS: Record<string, string> = {
+  supporting: '支持',
+  counter: '反对',
+  unjudgeable: '不可判',
+  excluded: '已排除',
+}
+
+function contributionLabel(contribution: string): string {
+  return CONTRIBUTION_LABELS[contribution] ?? contribution
+}
+
+function describeError(reason: unknown, fallback: string): string {
+  if (reason instanceof ObjectiveApiError) return reason.message
+  if (reason instanceof Error && reason.message) return reason.message
+  return fallback
+}
+
+/**
+ * 覆盖结论的一行摘要。`no_executable_instrument` 来自后端 `coverageReasonCodes`，
+ * 不是「界面认为没有仪器」；同一份 profile 里的字段决定结论，界面不重算。
+ */
+function claimConclusion(profile: ObjectiveClaimProfile): {
+  key: 'no_instrument' | 'both' | 'supported' | 'contested' | 'unjudgeable'
+  label: string
+  detail: string
+} {
+  if (profile.coverageReasonCodes.includes(NO_EXECUTABLE_INSTRUMENT)) {
+    return {
+      key: 'no_instrument',
+      label: '无仪器',
+      detail: `${NO_EXECUTABLE_INSTRUMENT}：这个目标版本没有可执行的仪器，所以没有任何可判定的观测。`,
+    }
+  }
+  if (profile.supported && profile.contested) {
+    return {
+      key: 'both',
+      label: '支持与反对并存',
+      detail: '至少一次作答支持该判据，另一次反对它；两条都是各自的 Attempt，互不覆盖。',
+    }
+  }
+  if (profile.supported) {
+    return { key: 'supported', label: '支持', detail: '至少一次作答在冻结判据下满足条件。' }
+  }
+  if (profile.contested) {
+    return { key: 'contested', label: '反对', detail: '至少一次作答在冻结判据下不满足条件。' }
+  }
+  return {
+    key: 'unjudgeable',
+    label: '不可判',
+    detail:
+      profile.coverageStatus === 'unobserved'
+        ? '已声明维度尚未被观测：还没有可判定的贡献。'
+        : '这份目标版本没有产出可判定的贡献。',
+  }
+}
+
+export function ThreadObjectiveSection({
+  threadId,
+  objectiveVersionId,
+  onObjectiveVersionChange,
+}: ThreadObjectiveSectionProps) {
+  const [actionText, setActionText] = useState('')
+  const [contentText, setContentText] = useState('')
+  const [criterionTexts, setCriterionTexts] = useState<string[]>([''])
+  const [sealing, setSealing] = useState(false)
+  const [sealError, setSealError] = useState<SealError | null>(null)
+
+  const [version, setVersion] = useState<ObjectiveVersion | null>(null)
+  const [versionError, setVersionError] = useState<string | null>(null)
+  const [instrument, setInstrument] = useState<InstrumentState>({ status: 'idle' })
+  const [evidence, setEvidence] = useState<EvidenceState>({ status: 'idle' })
+
+  const [answerText, setAnswerText] = useState('')
+  const [answering, setAnswering] = useState(false)
+  const [answerError, setAnswerError] = useState<string | null>(null)
+  const [answerReceipt, setAnswerReceipt] = useState<AnswerReceipt | null>(null)
+  /** 一次作答意图的幂等键：失败重试沿用同一个键，成功后清空，下一次作答是新 Attempt。 */
+  const answerKeyRef = useRef<string | null>(null)
+  const readSeqRef = useRef(0)
+  /**
+   * 已经读过的版本 ID。仅靠 `version.id` 判断会有一个竞态：用户点「换一个能力目标」
+   * 时本地先清空 version，而 URL 参数还在下一轮渲染才消失，effect 会以为「新版本」
+   * 又把刚关掉的版本读回来。记下已请求过的 ID 就与 URL 更新时序无关。
+   */
+  const requestedVersionRef = useRef<string | null>(null)
+
+  const readEvidence = useCallback(
+    async (objectiveVersionIdToRead: string) => {
+      const seq = ++readSeqRef.current
+      setEvidence({ status: 'loading' })
+      try {
+        const [ledger, profile] = await Promise.all([
+          getObjectiveEvidence(objectiveVersionIdToRead),
+          getObjectiveClaimProfile(objectiveVersionIdToRead),
+        ])
+        if (seq !== readSeqRef.current) return
+        setEvidence({ status: 'ready', records: ledger.records ?? [], profile })
+      } catch (reason: unknown) {
+        if (seq !== readSeqRef.current) return
+        setEvidence({ status: 'failed', message: describeError(reason, '读取证据账本失败') })
+      }
+    },
+    [],
+  )
+
+  const readVersion = useCallback(
+    async (objectiveVersionIdToRead: string) => {
+      try {
+        // 先等读回来再改状态：effect 里同步 setState 会多渲染一轮。
+        const loaded = await getObjectiveVersion(objectiveVersionIdToRead)
+        setVersion(loaded)
+        setVersionError(null)
+        setInstrument({ status: 'idle' })
+        setAnswerReceipt(null)
+        setAnswerText('')
+        setAnswerError(null)
+        await readEvidence(loaded.id)
+      } catch (reason: unknown) {
+        setVersion(null)
+        setEvidence({ status: 'idle' })
+        setVersionError(describeError(reason, '读取能力目标失败'))
+      }
+    },
+    [readEvidence],
+  )
+
+  useEffect(() => {
+    // 没有版本 ID 时不做任何事：清空由「换一个能力目标」与线程重挂载各自负责。
+    // 已经读到的同一个版本也不重读。读取放在下一个宏任务里，理由与
+    // `ThreadPracticePackPane` 读已存题包相同：effect 里同步 setState 会级联渲染。
+    if (!objectiveVersionId || requestedVersionRef.current === objectiveVersionId) return
+    const timer = window.setTimeout(() => {
+      // 真正发起读取时才记下这个 ID：effect 被反复触发（含开发期双调用）时，
+      // 提前记下会让第二次调用直接跳过，永远读不到。
+      requestedVersionRef.current = objectiveVersionId
+      void readVersion(objectiveVersionId)
+    }, 0)
+    return () => window.clearTimeout(timer)
+  }, [objectiveVersionId, readVersion])
+
+  function updateCriterionText(index: number, value: string) {
+    setCriterionTexts((current) => current.map((text, at) => (at === index ? value : text)))
+  }
+
+  function addCriterionText() {
+    setCriterionTexts((current) => [...current, ''])
+  }
+
+  function removeCriterionText(index: number) {
+    setCriterionTexts((current) => {
+      const next = current.filter((_, at) => at !== index)
+      return next.length > 0 ? next : ['']
+    })
+  }
+
+  async function handleSeal(event: React.FormEvent) {
+    event.preventDefault()
+    if (sealing) return
+    const trimmedAction = actionText.trim()
+    const trimmedContent = contentText.trim()
+    const elements = criterionTexts
+      .map((text, index) => ({ id: `r${index + 1}`, acceptedTexts: [text.trim()] }))
+      .filter((element) => element.acceptedTexts[0])
+    if (!trimmedAction || !trimmedContent || elements.length === 0) {
+      setSealError({ code: null, message: '动作、目标内容与至少一条判据文本都要填写。' })
+      return
+    }
+    setSealing(true)
+    setSealError(null)
+    try {
+      // 判据形状、可执行性与条件都由后端判定；界面只把用户写的原样送上去。
+      const created = await createObjective({
+        actionText: trimmedAction,
+        contentText: trimmedContent,
+        criterion: {
+          type: 'retrieval_text_set_v1',
+          responseMode: 'text',
+          completion: 'all_required',
+          requiredElements: elements,
+        },
+      })
+      setVersion(created)
+      setInstrument({ status: 'idle' })
+      setAnswerReceipt(null)
+      setAnswerText('')
+      setAnswerError(null)
+      await readEvidence(created.id)
+      // 这个版本已经在本组件里读过（就是刚创建的那份）：记下它，页面把 ID 写进
+      // URL 后的重渲染不会再发一次读取，把刚生成的仪器状态清掉。
+      requestedVersionRef.current = created.id
+      onObjectiveVersionChange(created.id)
+    } catch (reason: unknown) {
+      setSealError({
+        code: reason instanceof ObjectiveApiError ? reason.code : null,
+        message: describeError(reason, '密封能力目标失败'),
+      })
+    } finally {
+      setSealing(false)
+    }
+  }
+
+  async function handleGenerateInstrument() {
+    if (!version || instrument.status === 'creating') return
+    setInstrument({ status: 'creating' })
+    try {
+      const created = await createObjectiveInstrument(version.id, { maxQuestions: 1 })
+      const question = created.questions[0]
+      setInstrument(
+        question ? { status: 'ready', question } : { status: 'failed', message: '后端没有返回可作答的仪器。' },
+      )
+    } catch (reason: unknown) {
+      if (reason instanceof ObjectiveApiError && reason.code === NO_EXECUTABLE_INSTRUMENT) {
+        // #286 owns the reason; show it verbatim instead of a generic failure.
+        setInstrument({
+          status: 'refused',
+          code: NO_EXECUTABLE_INSTRUMENT,
+          reason: reason.reason,
+          message: reason.message,
+        })
+        // 同一个版本在没有仪器时读取账本，覆盖理由也应来自后端。
+        await readEvidence(version.id)
+        return
+      }
+      setInstrument({
+        status: 'failed',
+        message: describeError(reason, '生成仪器失败'),
+      })
+    }
+  }
+
+  async function handleSubmitAnswer(event: React.FormEvent) {
+    event.preventDefault()
+    if (instrument.status !== 'ready' || answering) return
+    const questionId = instrument.question.id
+    const text = answerText.trim()
+    if (!text) {
+      setAnswerError('请先写下你的回答。')
+      return
+    }
+    setAnswering(true)
+    setAnswerError(null)
+    const key = answerKeyRef.current ?? nextIdempotencyKey('objective-answer')
+    answerKeyRef.current = key
+    try {
+      const result = await submitAnswer(questionId, text, undefined, undefined, key)
+      answerKeyRef.current = null
+      setAnswerReceipt({
+        attemptId: result.attemptId,
+        result: result.result,
+        explanation: result.explanation,
+      })
+      setAnswerText('')
+      if (version) await readEvidence(version.id)
+    } catch (reason: unknown) {
+      setAnswerError(describeError(reason, '提交作答失败'))
+    } finally {
+      setAnswering(false)
+    }
+  }
+
+  function handleReplaceObjective() {
+    // 仍然记下当前版本 ID：URL 参数晚一步才消失，不这样记的话 effect 会把它读回来。
+    requestedVersionRef.current = version?.id ?? null
+    onObjectiveVersionChange(null)
+    setVersion(null)
+    setInstrument({ status: 'idle' })
+    setAnswerReceipt(null)
+    setSealError(null)
+    setAnswerError(null)
+  }
+
+  const criterionCount = version?.criterion?.requiredElements.length ?? criterionTexts.length
+  const conclusion = evidence.status === 'ready' ? claimConclusion(evidence.profile) : null
+
+  return (
+    <section
+      aria-label="能力目标"
+      data-testid="thread-objective-section"
+      data-thread-id={threadId}
+      data-objective-version-id={version?.id ?? ''}
+      className="mx-auto w-full max-w-[68ch] space-y-4 rounded-card border border-[var(--border-soft)] bg-[var(--paper)] p-4"
+    >
+      <header className="space-y-1">
+        <h2 className={`flex items-center gap-2 ${CARD_TITLE}`}>
+          <Icon icon={Target} className="h-5 w-5 text-[var(--secondary)]" />
+          能力目标
+        </h2>
+        <p className="text-xs leading-relaxed text-[var(--secondary)]">
+          这条路不需要资料：先写下这次要练成的能力，密封成不可变的目标版本，再用一件只会考
+          该判据的仪器作答。证据只来自真实作答，不来自讲解或模型判断。
+        </p>
+      </header>
+
+      {versionError && (
+        <p role="alert" data-testid="objective-load-error" className="text-xs text-[var(--error-text)]">
+          {versionError}
+        </p>
+      )}
+
+      {!version && !versionError && (
+        <form onSubmit={handleSeal} className="space-y-3">
+          <div className="space-y-1">
+            <label htmlFor="objective-action" className="block text-xs font-medium text-[var(--secondary)]">
+              动作
+            </label>
+            <input
+              id="objective-action"
+              type="text"
+              value={actionText}
+              maxLength={200}
+              onChange={(event) => setActionText(event.target.value)}
+              placeholder="例如：回忆并写出"
+              className="w-full rounded-control border border-[var(--field-border)] bg-[var(--paper)] px-3 py-2 text-sm text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+            />
+            <p className="text-xs text-[var(--muted)]">
+              动作与判据能否被执行由后端判定：不支持的写法会带着具体理由被拒绝，不会带病落库。
+            </p>
+          </div>
+
+          <div className="space-y-1">
+            <label htmlFor="objective-content" className="block text-xs font-medium text-[var(--secondary)]">
+              目标内容
+            </label>
+            <input
+              id="objective-content"
+              type="text"
+              value={contentText}
+              maxLength={4000}
+              onChange={(event) => setContentText(event.target.value)}
+              placeholder="例如：函数定义的三个必要条件"
+              className="w-full rounded-control border border-[var(--field-border)] bg-[var(--paper)] px-3 py-2 text-sm text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+            />
+          </div>
+
+          <fieldset className="space-y-2">
+            <legend className={`${SUBSECTION_TITLE} pb-1`}>判据文本（每条一个完整答案）</legend>
+            {criterionTexts.map((text, index) => (
+              <div key={index} className="flex items-start gap-2">
+                <div className="min-w-0 flex-1">
+                  <label
+                    htmlFor={`objective-criterion-${index + 1}`}
+                    className="block text-xs font-medium text-[var(--secondary)]"
+                  >
+                    判据文本 {index + 1}
+                  </label>
+                  <input
+                    id={`objective-criterion-${index + 1}`}
+                    type="text"
+                    value={text}
+                    onChange={(event) => updateCriterionText(index, event.target.value)}
+                    placeholder="例如：三个必要条件：定义域、对应法则、值域。"
+                    className="w-full rounded-control border border-[var(--field-border)] bg-[var(--paper)] px-3 py-2 text-sm text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+                  />
+                </div>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  className="mt-5 h-9 min-h-0 shrink-0 px-2 text-xs"
+                  aria-label={`删除判据文本 ${index + 1}`}
+                  onClick={() => removeCriterionText(index)}
+                >
+                  删除
+                </Button>
+              </div>
+            ))}
+            <Button
+              type="button"
+              variant="secondary"
+              data-testid="objective-add-criterion"
+              className="h-8 min-h-0 shrink-0 px-3 text-xs"
+              onClick={addCriterionText}
+            >
+              再加一条判据
+            </Button>
+          </fieldset>
+
+          <p className="rounded-control bg-[var(--surface-soft)] px-3 py-2 text-xs leading-relaxed text-[var(--secondary)]">
+            作答条件（应用交付条件，不可编辑）：提交前不暴露来源，也不提供辅助。
+            条件键：{Object.keys(APP_DELIVERY_CONDITION).join('、')}
+          </p>
+
+          {sealError && (
+            <p
+              role="alert"
+              data-testid="objective-seal-error"
+              data-objective-error-code={sealError.code ?? ''}
+              className="text-xs text-[var(--error-text)]"
+            >
+              密封失败{sealError.code ? `（${sealError.code}）` : ''}：{sealError.message}
+            </p>
+          )}
+
+          <div className="flex justify-end">
+            <Button
+              type="submit"
+              variant="primary"
+              data-testid="objective-seal"
+              className="h-9 min-h-0 shrink-0 whitespace-nowrap px-4 text-xs"
+              disabled={sealing}
+            >
+              {sealing ? '密封中…' : '密封能力目标'}
+            </Button>
+          </div>
+        </form>
+      )}
+
+      {version && (
+        <div className="space-y-4">
+          <div className="space-y-2 rounded-control bg-[var(--surface-soft)] p-3 text-xs leading-relaxed text-[var(--secondary)]">
+            <p className="font-mono text-[11px] break-all text-[var(--ink)]" data-testid="objective-version-id">
+              目标版本 {version.id}
+            </p>
+            <p>
+              动作「{version.actionText}」· 内容「{version.contentText}」· 判据 {criterionCount} 条
+            </p>
+            <p>
+              来源：{version.grounding?.sourceMode === 'no_material' ? '无资料（no_material）' : version.grounding?.sourceMode ?? '未知'}
+              {' · '}新鲜度：{version.freshness?.overall ?? '未知'}
+            </p>
+            <Button
+              type="button"
+              variant="ghost"
+              data-testid="objective-replace"
+              className="h-7 min-h-0 px-2 text-xs"
+              onClick={handleReplaceObjective}
+            >
+              换一个能力目标
+            </Button>
+          </div>
+
+          <div className="space-y-2" data-objective-instrument-status={instrument.status}>
+            <div className="flex items-center justify-between gap-2">
+              <h3 className={SUBSECTION_TITLE}>仪器</h3>
+              <Button
+                type="button"
+                variant="secondary"
+                data-testid="objective-instrument-generate"
+                className="h-8 min-h-0 shrink-0 whitespace-nowrap px-3 text-xs"
+                disabled={instrument.status === 'creating'}
+                onClick={() => void handleGenerateInstrument()}
+              >
+                {instrument.status === 'creating' ? '正在生成…' : '生成仪器'}
+              </Button>
+            </div>
+
+            {instrument.status === 'refused' && (
+              <div
+                role="alert"
+                data-testid="objective-instrument-refusal"
+                data-objective-instrument-code={instrument.code}
+                className="space-y-1 border-l-2 border-[var(--error-text)] bg-[var(--surface)] px-3 py-2 text-xs leading-relaxed"
+              >
+                <p className="font-mono text-[11px] text-[var(--error-text)]">{instrument.code}</p>
+                <p className="text-[var(--ink)]">原因：{instrument.reason ?? '后端未给出原因'}</p>
+                <p className="text-[var(--secondary)]">
+                  这个目标版本没有生成任何仪器，也没有写入任何题目：判据不可执行时后端拒绝而不是降级。
+                </p>
+              </div>
+            )}
+
+            {instrument.status === 'failed' && (
+              <p role="alert" className="text-xs text-[var(--error-text)]">
+                生成仪器失败：{instrument.message}
+              </p>
+            )}
+
+            {instrument.status === 'ready' && (
+              <form onSubmit={handleSubmitAnswer} className="space-y-2">
+                <p
+                  data-testid="objective-instrument-stem"
+                  className="rounded-control bg-[var(--surface)] px-3 py-2 text-sm leading-relaxed text-[var(--ink)]"
+                >
+                  {instrument.question.stem}
+                </p>
+                <label
+                  htmlFor="objective-answer"
+                  className="block text-xs font-medium text-[var(--secondary)]"
+                >
+                  你的回答（提交一次就是一条 Attempt）
+                </label>
+                <textarea
+                  id="objective-answer"
+                  data-testid="objective-answer-input"
+                  rows={2}
+                  value={answerText}
+                  onChange={(event) => setAnswerText(event.target.value)}
+                  placeholder="按判据要求的完整答案作答，不要释义。"
+                  className="w-full rounded-control border border-[var(--field-border)] bg-[var(--paper)] p-2 text-sm text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+                />
+                {answerError && (
+                  <p role="alert" data-testid="objective-answer-error" className="text-xs text-[var(--error-text)]">
+                    {answerError}
+                  </p>
+                )}
+                <div className="flex justify-end">
+                  <Button
+                    type="submit"
+                    variant="primary"
+                    data-testid="objective-answer-submit"
+                    className="h-8 min-h-0 shrink-0 whitespace-nowrap px-3 text-xs"
+                    disabled={answering}
+                  >
+                    {answering ? '提交中…' : '提交作答'}
+                  </Button>
+                </div>
+              </form>
+            )}
+
+            {answerReceipt && (
+              <p
+                role="status"
+                data-testid="objective-answer-receipt"
+                data-answer-result={answerReceipt.result}
+                className="text-xs leading-relaxed text-[var(--secondary)]"
+              >
+                本次作答已记入 Attempt {answerReceipt.attemptId}：
+                {ANSWER_RESULT_LABELS[answerReceipt.result] ?? answerReceipt.result}
+                {answerReceipt.explanation ? `（${answerReceipt.explanation}）` : ''}
+              </p>
+            )}
+          </div>
+
+          <div className="space-y-2 border-t border-[var(--border-soft)] pt-3" data-testid="objective-evidence">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className={SUBSECTION_TITLE}>证据账本</h3>
+              <Button
+                type="button"
+                variant="ghost"
+                className="h-7 min-h-0 shrink-0 px-2 text-xs"
+                onClick={() => {
+                  if (version) void readEvidence(version.id)
+                }}
+              >
+                <Icon icon={RefreshCw} className="h-5 w-5" />
+                重新读取
+              </Button>
+            </div>
+
+            {evidence.status === 'loading' && (
+              <p role="status" className="text-xs text-[var(--secondary)]">
+                正在读取证据…
+              </p>
+            )}
+
+            {evidence.status === 'failed' && (
+              <p role="alert" className="text-xs text-[var(--error-text)]">
+                读取证据失败：{evidence.message}
+              </p>
+            )}
+
+            {evidence.status === 'ready' && (
+              <>
+                {conclusion && (
+                  <p
+                    data-testid="objective-claim-conclusion"
+                    data-objective-claim-conclusion={conclusion.key}
+                    className="flex items-start gap-2 rounded-control bg-[var(--surface)] px-3 py-2 text-xs leading-relaxed text-[var(--ink)]"
+                  >
+                    <Icon
+                      icon={
+                        conclusion.key === 'supported'
+                          ? CheckCircle2
+                          : conclusion.key === 'contested' || conclusion.key === 'no_instrument'
+                            ? XCircle
+                            : CircleHelp
+                      }
+                      className="mt-0.5 h-4 w-4 shrink-0 text-[var(--secondary)]"
+                    />
+                    <span>
+                      <strong className="font-semibold">{conclusion.label}</strong>：{conclusion.detail}
+                      {evidence.profile.coverageReasonCodes.length > 0 && (
+                        <span className="block font-mono text-[11px] text-[var(--secondary)]">
+                          coverageReasonCodes: {evidence.profile.coverageReasonCodes.join(', ')}
+                        </span>
+                      )}
+                    </span>
+                  </p>
+                )}
+
+                {evidence.records.length === 0 ? (
+                  <p className="text-xs text-[var(--secondary)]">
+                    这个版本还没有任何作答记录：账本为空是因为没有 Attempt，不是判定失败。
+                  </p>
+                ) : (
+                  <ul className="space-y-1">
+                    {evidence.records.map((record) => (
+                      <li
+                        key={record.attemptId}
+                        data-testid="objective-evidence-record"
+                        data-contribution={record.contribution}
+                        data-attempt-id={record.attemptId}
+                        className="rounded-control border border-[var(--border-soft)] px-3 py-2 text-xs leading-relaxed text-[var(--secondary)]"
+                      >
+                        <span className="font-medium text-[var(--ink)]">
+                          {contributionLabel(record.contribution)}
+                        </span>
+                        <span className="ml-2 font-mono text-[11px]">{record.attemptId}</span>
+                        <span className="block">
+                          判据：{record.criterionResult} · 条件：{record.conditionStatus} · 映射：
+                          {record.mappingStatus}
+                        </span>
+                        {record.reasonCodes.length > 0 && (
+                          <span className="block font-mono text-[11px]">
+                            reasonCodes: {record.reasonCodes.join(', ')}
+                          </span>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </>
+            )}
+          </div>
+        </div>
+      )}
+    </section>
+  )
+}
