@@ -302,10 +302,8 @@ def test_read_endpoints_never_create_a_thread(api: TestClient, db_path: Path) ->
     for _ in range(3):
         assert api.get(f"/api/study-threads/{created['id']}").status_code == 200
         assert api.get("/api/study-threads").status_code == 200
-        assert (
-            api.get(f"/api/study-threads/{created['id']}/practice-questions").status_code
-            == 200
-        )
+        questions = f"/api/study-threads/{created['id']}/practice-questions"
+        assert api.get(questions).status_code == 200
         assert (
             api.get(f"/api/study-threads/{created['id']}/practice-pack").status_code
             == 200
