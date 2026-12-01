@@ -11,12 +11,8 @@ import re
 import xml.etree.ElementTree as ET
 import zipfile
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
-
-from docx import Document
-from docx.oxml.ns import qn
-from docx.text.paragraph import Paragraph
-from markdown_it import MarkdownIt
 
 
 class ParseError(Exception):
@@ -173,6 +169,9 @@ def parse_markdown(file_path: Path) -> ParsedDocument:
         raw = data.decode("utf-8")
     except UnicodeDecodeError as exc:
         raise ParseError(f"Markdown 文件编码错误: {path.name}") from exc
+
+    from markdown_it import MarkdownIt
+
     # Unlike read_text(), this retains CRLF/CR in the evidence and code payload.
     lines = re.findall(r"[^\r\n]*(?:\r\n|\r|\n|$)", raw)
     if lines and lines[-1] == "":
@@ -235,17 +234,25 @@ def parse_markdown(file_path: Path) -> ParsedDocument:
 _UNSUPPORTED_DOCX_MSG = "暂不支持 .doc，请转换为 .docx 后上传。"
 _DOCX_HEADING_STYLE_RE = re.compile(r"heading\s*([1-9])$", re.IGNORECASE)
 _DOCX_TOC_STYLE_RE = re.compile(r"^toc\s*\d*$", re.IGNORECASE)
-_UNSUPPORTED_BODY_TAGS = {qn("w:" + name) for name in (
-    "ins", "del", "sdt", "drawing", "pict", "object", "fldChar", "instrText",
-    "footnoteReference", "endnoteReference", "sym", "altChunk", "fldSimple", "ptab", "subDoc",
-)} | {
-    "{http://schemas.openxmlformats.org/officeDocument/2006/math}oMath",
-    "{http://schemas.openxmlformats.org/officeDocument/2006/math}oMathPara",
-}
+
+
+@lru_cache(maxsize=1)
+def _unsupported_body_tags() -> frozenset[str]:
+    from docx.oxml.ns import qn
+
+    return frozenset(qn("w:" + name) for name in (
+        "ins", "del", "sdt", "drawing", "pict", "object", "fldChar", "instrText",
+        "footnoteReference", "endnoteReference", "sym", "altChunk", "fldSimple", "ptab", "subDoc",
+    )) | {
+        "{http://schemas.openxmlformats.org/officeDocument/2006/math}oMath",
+        "{http://schemas.openxmlformats.org/officeDocument/2006/math}oMathPara",
+    }
 
 
 def _docx_paragraph_text(node) -> str:
     """Literal supported OOXML text stream, including tabs and hard breaks."""
+    from docx.oxml.ns import qn
+
     parts = []
     for child in node.iter():
         if child.tag == qn("w:t"):
@@ -262,6 +269,8 @@ def _docx_paragraph_text(node) -> str:
 
 
 def _outline_level(node) -> int | None:
+    from docx.oxml.ns import qn
+
     outline = node.find(qn("w:pPr"))
     outline = outline.find(qn("w:outlineLvl")) if outline is not None else None
     if outline is not None:
@@ -299,6 +308,11 @@ def parse_docx(file_path: Path) -> ParsedDocument:
         raise ParseError(_UNSUPPORTED_DOCX_MSG)
     if path.suffix.lower() != ".docx":
         raise ParseError(f"文件不是 DOCX: {path.name}")
+
+    from docx import Document
+    from docx.oxml.ns import qn
+    from docx.text.paragraph import Paragraph
+
     try:
         data = path.read_bytes()
         doc = Document(io.BytesIO(data))
@@ -314,10 +328,11 @@ def parse_docx(file_path: Path) -> ParsedDocument:
                     style_names[style.get(qn("w:styleId"))] = name.get(qn("w:val"), "")
         sections = _Sections()
         blocks = []
+        unsupported_tags = _unsupported_body_tags()
         for ordinal, node in enumerate(doc.element.body, 1):
             if node.tag == qn("w:sectPr"):
                 continue
-            if node.tag not in (qn("w:p"), qn("w:tbl")) or any(n.tag in _UNSUPPORTED_BODY_TAGS for n in node.iter()):
+            if node.tag not in (qn("w:p"), qn("w:tbl")) or any(n.tag in unsupported_tags for n in node.iter()):
                 raise ParseError("DOCX 包含暂不支持的正文结构（如修订、字段或绘图），无法可靠保真。")
             locator = {"format": "docx", "part": "word/document.xml", "bodyChildOrdinal": ordinal}
             position = f"docx:{ordinal}"
