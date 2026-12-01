@@ -33,14 +33,21 @@ beforeAll(async () => {
   let output = ''
   server.stdout?.on('data', (data: Buffer) => { output += data.toString() })
   server.stderr?.on('data', (data: Buffer) => { output += data.toString() })
+  // A real backend imports FastAPI, the document parsers and the PDF worker. On
+  // a runner that also holds three other jobs that takes longer than ten
+  // seconds, so the budget is a deadline rather than a fixed poll count. A
+  // backend that dies still fails at once, with its own output.
+  const readyDeadline = Date.now() + 30_000
   let ready = false
-  for (let i = 0; i < 100; i++) {
+  while (!ready) {
     if (server.exitCode !== null) throw new Error(`isolated backend failed: ${output}`)
     try { ready = (await fetch(`${base}/health`)).ok } catch { /* startup */ }
     if (ready) break
+    if (Date.now() > readyDeadline) {
+      throw new Error(`isolated backend did not start within 30s: ${output}`)
+    }
     await new Promise((resolve) => setTimeout(resolve, 100))
   }
-  if (!ready) throw new Error(`isolated backend did not start: ${output}`)
   const manifest = output.split('\n').find((line) => line.startsWith('READING_FIXTURES='))
   if (!manifest) throw new Error(`four-format fixture manifest missing: ${output}`)
   fixtures = JSON.parse(manifest.slice('READING_FIXTURES='.length)) as typeof fixtures
@@ -77,7 +84,7 @@ beforeAll(async () => {
   ;({ ReadingPage: Reader } = await import('./ReadingPage'))
   ;({ createAppRoutes } = await import('@/routes'))
   ;({ DesktopPage: Desktop } = await import('./DesktopPage'))
-}, 20000)
+}, 45000)
 
 afterAll(async () => {
   if (server && server.exitCode === null) {
