@@ -36,10 +36,11 @@ on:
 permissions:
   contents: read
 
-# Each main push validates its own before/after range, so later pushes must
-# never cancel it or replace it in the pending queue.
+# Each push, branch or tag, validates its own before/after range, so a later
+# push must never cancel or replace it in the pending queue. A pull request
+# collapses superseded runs.
 concurrency:
-  group: architecture-gate-${{ github.event_name }}-${{ github.event_name == 'push' && github.ref_type == 'branch' && github.run_id || github.ref }}
+  group: architecture-gate-${{ github.event_name }}-${{ github.event_name == 'push' && github.run_id || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
