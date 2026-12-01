@@ -232,6 +232,50 @@ describe('ThreadObjectiveSection', () => {
     )
   })
 
+  it('仪器的判据不可执行时显示 no_executable_instrument 与后端原因，并读回同一覆盖理由', async () => {
+    getVersionMock.mockResolvedValue(sealedVersion())
+    createInstrumentMock.mockRejectedValue(
+      new ObjectiveApiError(
+        '该目标版本没有可执行的仪器：unsupported retrieval task scope',
+        'no_executable_instrument',
+        422,
+        'unsupported retrieval task scope',
+      ),
+    )
+    getClaimProfileMock.mockResolvedValue(
+      profile({
+        supported: false,
+        contested: false,
+        coverageStatus: 'unknown',
+        coverageReasonCodes: ['no_executable_instrument'],
+        requiredDimensions: null,
+        unobservedDimensions: null,
+        relevantUnobserved: null,
+        supportingAttemptIds: [],
+        counterAttemptIds: [],
+      }),
+    )
+
+    renderSection({ objectiveVersionId: 'ov-1' })
+    await screen.findByTestId('objective-version-id')
+    fireEvent.click(screen.getByTestId('objective-instrument-generate'))
+
+    const refusal = await screen.findByTestId('objective-instrument-refusal')
+    expect(refusal).toHaveAttribute('data-objective-instrument-code', 'no_executable_instrument')
+    expect(refusal).toHaveTextContent('no_executable_instrument')
+    expect(refusal).toHaveTextContent('unsupported retrieval task scope')
+
+    await waitFor(() =>
+      expect(screen.getByTestId('objective-claim-conclusion')).toHaveAttribute(
+        'data-objective-claim-conclusion',
+        'no_instrument',
+      ),
+    )
+    expect(screen.getByTestId('objective-claim-conclusion')).toHaveTextContent(
+      'no_executable_instrument',
+    )
+  })
+
   it('作答提交到既有 questions 端点，成功后重读账本', async () => {
     getVersionMock.mockResolvedValue(sealedVersion())
     createInstrumentMock.mockResolvedValue({

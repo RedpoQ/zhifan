@@ -7,6 +7,7 @@ import { CARD_TITLE, SUBSECTION_TITLE } from '@/components/ui/typography'
 import { submitAnswer } from '@/lib/api'
 import {
   APP_DELIVERY_CONDITION,
+  NO_EXECUTABLE_INSTRUMENT,
   ObjectiveApiError,
   createObjective,
   createObjectiveInstrument,
@@ -44,6 +45,7 @@ type InstrumentState =
   | { status: 'idle' }
   | { status: 'creating' }
   | { status: 'ready'; question: ObjectiveInstrumentQuestion }
+  | { status: 'refused'; code: string; reason: string | null; message: string }
   | { status: 'failed'; message: string }
 
 type EvidenceState =
@@ -80,13 +82,21 @@ function describeError(reason: unknown, fallback: string): string {
 }
 
 /**
- * 覆盖结论的一行摘要：结论由同一份 profile 的字段决定，界面不重算。
+ * 覆盖结论的一行摘要。`no_executable_instrument` 来自后端 `coverageReasonCodes`，
+ * 不是「界面认为没有仪器」；同一份 profile 里的字段决定结论，界面不重算。
  */
 function claimConclusion(profile: ObjectiveClaimProfile): {
-  key: 'both' | 'supported' | 'contested' | 'unjudgeable'
+  key: 'no_instrument' | 'both' | 'supported' | 'contested' | 'unjudgeable'
   label: string
   detail: string
 } {
+  if (profile.coverageReasonCodes.includes(NO_EXECUTABLE_INSTRUMENT)) {
+    return {
+      key: 'no_instrument',
+      label: '无仪器',
+      detail: `${NO_EXECUTABLE_INSTRUMENT}：这个目标版本没有可执行的仪器，所以没有任何可判定的观测。`,
+    }
+  }
   if (profile.supported && profile.contested) {
     return {
       key: 'both',
@@ -265,6 +275,18 @@ export function ThreadObjectiveSection({
         question ? { status: 'ready', question } : { status: 'failed', message: '后端没有返回可作答的仪器。' },
       )
     } catch (reason: unknown) {
+      if (reason instanceof ObjectiveApiError && reason.code === NO_EXECUTABLE_INSTRUMENT) {
+        // #286 owns the reason; show it verbatim instead of a generic failure.
+        setInstrument({
+          status: 'refused',
+          code: NO_EXECUTABLE_INSTRUMENT,
+          reason: reason.reason,
+          message: reason.message,
+        })
+        // 同一个版本在没有仪器时读取账本，覆盖理由也应来自后端。
+        await readEvidence(version.id)
+        return
+      }
       setInstrument({
         status: 'failed',
         message: describeError(reason, '生成仪器失败'),
@@ -487,6 +509,21 @@ export function ThreadObjectiveSection({
               </Button>
             </div>
 
+            {instrument.status === 'refused' && (
+              <div
+                role="alert"
+                data-testid="objective-instrument-refusal"
+                data-objective-instrument-code={instrument.code}
+                className="space-y-1 border-l-2 border-[var(--error-text)] bg-[var(--surface)] px-3 py-2 text-xs leading-relaxed"
+              >
+                <p className="font-mono text-[11px] text-[var(--error-text)]">{instrument.code}</p>
+                <p className="text-[var(--ink)]">原因：{instrument.reason ?? '后端未给出原因'}</p>
+                <p className="text-[var(--secondary)]">
+                  这个目标版本没有生成任何仪器，也没有写入任何题目：判据不可执行时后端拒绝而不是降级。
+                </p>
+              </div>
+            )}
+
             {instrument.status === 'failed' && (
               <p role="alert" className="text-xs text-[var(--error-text)]">
                 生成仪器失败：{instrument.message}
@@ -589,7 +626,7 @@ export function ThreadObjectiveSection({
                       icon={
                         conclusion.key === 'supported'
                           ? CheckCircle2
-                          : conclusion.key === 'contested'
+                          : conclusion.key === 'contested' || conclusion.key === 'no_instrument'
                             ? XCircle
                             : CircleHelp
                       }
