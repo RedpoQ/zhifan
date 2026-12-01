@@ -41,6 +41,31 @@ export type OpenUIComponentName =
   | 'stepCard'
   | 'microBlank'
 
+/** 随后端提示词发布的组件清单。仅由前端提供的组件也在下方 catalog 中注册。 */
+// 这两个清单没有 TypeScript 导入方，仍不是死代码：
+// `backend/tests/test_openui_catalog_consistency.py` 以正则读取本文件，把它们与
+// 后端提示词里的 v2 组件表逐项比对。删除它们会让一致性契约消失（PR #308 的教训）。
+export const OPENUI_COMPONENT_NAMES: readonly OpenUIComponentName[] = [
+  'markdown',
+  'steps',
+  'comparison',
+  'slider',
+  'hint',
+  'shortAnswer',
+  'choice',
+  'result',
+  'diagram',
+  'codeTrace',
+  'plot',
+]
+
+/** v2 新增的组件：旧模型/旧提示词没有它们，渲染层不得假设一定存在。 */
+export const OPENUI_V2_COMPONENT_NAMES: readonly OpenUIComponentName[] = [
+  'diagram',
+  'codeTrace',
+  'plot',
+]
+
 export type OpenUIComponentCapability = 'display' | 'local' | 'submit'
 
 /** 记录数组里单个字段的规格（`records` 用）。 */
