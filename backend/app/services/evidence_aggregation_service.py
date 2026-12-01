@@ -8,33 +8,40 @@ from pathlib import Path
 from typing import Iterable
 
 from app.services.evidence_interpretation_service import evidence_ledger_in_connection
-from app.services.retrieval_contract import APP_CONDITION, INTERPRETATION_VERSION, retrieval_task
+from app.services.retrieval_contract import (
+    APP_CONDITION, DIMENSION_BY_TASK_SCOPE, INTERPRETATION_VERSION, claim_scope,
+    material_free_grounding, retrieval_task,
+)
 from app.storage.database import get_readonly_connection
 from app.storage.goal_objective_repository import get_objective_version
 
 PROFILE_VERSION = "zhifan_warranted_claim_profile_v1"
+NO_EXECUTABLE_INSTRUMENT = "no_executable_instrument"
 
 
 def _bounded_scope(objective: dict) -> tuple[dict | None, list[str]]:
-    """Enumerate only the whole-contract dimension executable by Slice 2A.
+    """Enumerate only the one dimension this exact contract can execute.
 
     Compile from frozen facts even with no Attempts. This is not a second
-    evaluator: retrieval_task owns criterion/grounding representability.
+    evaluator: retrieval_task owns criterion/grounding representability, and a
+    material-free Objective that cannot compile one has no instrument at all.
     """
     try:
         task = retrieval_task(objective)
         condition = json.loads(objective["condition_json"])
     except (ValueError, TypeError, KeyError):
+        try:
+            grounding = json.loads(objective["grounding_snapshot_json"])
+        except (KeyError, TypeError, ValueError):
+            grounding = None
+        if material_free_grounding(grounding):
+            return None, [NO_EXECUTABLE_INSTRUMENT]
         return None, ["frozen_retrieval_contract_unrepresentable"]
     if (not isinstance(condition, dict) or not condition
             or any(key not in APP_CONDITION or value != APP_CONDITION[key]
                    for key, value in condition.items())):
         return None, ["condition_contract_unsupported"]
-    return {
-        "objectiveVersionId": objective["id"], "taskScope": task["taskScope"],
-        "condition": dict(sorted(condition.items())), "observationScope": "current_instrument_delivery",
-        "criterionType": "retrieval_text_set_v1",
-    }, []
+    return claim_scope(objective, task), []
 
 
 def aggregate_evidence(*, objective: dict, interpretations: Iterable[dict]) -> dict:
@@ -47,6 +54,7 @@ def aggregate_evidence(*, objective: dict, interpretations: Iterable[dict]) -> d
     if not isinstance(target, str) or not target.strip() or not objective.get("sealed_at"):
         raise ValueError("profile requires an exact sealed ObjectiveVersion")
     scope, coverage_reasons = _bounded_scope(objective)
+    dimension = None if scope is None else DIMENSION_BY_TASK_SCOPE[scope["taskScope"]]
     records = {}
     for interpretation in interpretations:
         if interpretation.get("objectiveVersionId") != target:
@@ -78,9 +86,10 @@ def aggregate_evidence(*, objective: dict, interpretations: Iterable[dict]) -> d
     counter = [r["attemptId"] for r in ordered if r["contribution"] == "counter"]
     observed = bool(supporting or counter)
     limitations = {"external_resources_unknown", "other_app_surfaces_and_prior_exposure_unknown"}
-    limitations.add("whole_contract_observation_only" if scope is not None else "required_dimensions_unknown")
+    limitations.add(f"{dimension}_observation_only" if dimension is not None else "required_dimensions_unknown")
     for record in ordered:
         limitations.update(record["limitations"])
+    bounded = scope is not None
     return {
         "objectiveVersionId": target, "interpretationVersion": INTERPRETATION_VERSION,
         "profileVersion": PROFILE_VERSION, "claimScope": scope,
@@ -88,11 +97,12 @@ def aggregate_evidence(*, objective: dict, interpretations: Iterable[dict]) -> d
         "unjudgeableRecords": [r for r in ordered if r["contribution"] == "unjudgeable"],
         "excludedRecords": [r for r in ordered if r["contribution"] == "excluded"],
         "supported": bool(supporting), "contested": bool(counter),
-        "relevantUnobserved": not observed if scope is not None else None,
-        "requiredDimensions": ["whole_contract"] if scope is not None else None,
-        "unobservedDimensions": ([] if observed else ["whole_contract"]) if scope is not None else None,
-        "coverageStatus": ("observed" if observed else "unobserved") if scope is not None else "unknown",
-        "coverageReasonCodes": coverage_reasons, "limitations": sorted(limitations),
+        "relevantUnobserved": (not observed) if bounded else None,
+        "requiredDimensions": [dimension] if bounded else None,
+        "unobservedDimensions": ([] if observed else [dimension]) if bounded else None,
+        "coverageStatus": ("observed" if observed else "unobserved") if bounded else "unknown",
+        "coverageReasonCodes": coverage_reasons,
+        "limitations": sorted(limitations),
     }
 
 

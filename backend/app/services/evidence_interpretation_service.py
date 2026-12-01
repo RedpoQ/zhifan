@@ -9,8 +9,8 @@ from pathlib import Path
 from typing import Any
 
 from app.services.retrieval_contract import (
-    APP_CONDITION, DELIVERY_FACTS, INTERPRETATION_VERSION,
-    evaluate_text, retrieval_task, validate_criterion,
+    APP_CONDITION, DELIVERY_FACTS, DIMENSION_BY_TASK_SCOPE, INTERPRETATION_VERSION,
+    claim_scope, evaluate_text, retrieval_task, validate_criterion,
 )
 from app.storage.database import get_readonly_connection
 
@@ -91,13 +91,21 @@ def interpret_attempt(*, objective: dict | None, question: dict, attempt: dict) 
         return stop("snapshot_missing" if not question.get("instrument_snapshot_json") else "snapshot_malformed")
     if snapshot.get("formatVersion") == 1:
         return stop("legacy_instrument_unsupported")
-    if type(snapshot.get("formatVersion")) is not int or snapshot["formatVersion"] != 2:
+    version = snapshot.get("formatVersion")
+    if type(version) is not int or version not in (2, 3):
         return stop("snapshot_format_unsupported")
     if (attempt.get("question_id") != question["id"]
-            or snapshot.get("id") != f"instrument:{question['id']}:v2"
+            or snapshot.get("id") != f"instrument:{question['id']}:v{version}"
             or snapshot.get("questionId") != question["id"]
             or snapshot.get("learningUnitId") != question.get("learning_unit_id")):
         return stop("snapshot_identity_inconsistent")
+    if version == 3 and (
+        snapshot.get("instrumentFamily") != "criterion_text_v1"
+        or question.get("learning_unit_id") is not None
+        or snapshot.get("documentId") is not None
+        or snapshot.get("contentRevisionId") is not None
+    ):
+        return stop("snapshot_material_identity_inconsistent")
     if objective is None or objective.get("id") != target_id or not objective.get("sealed_at"):
         return stop("exact_sealed_objective_missing")
     expected_target = {"objectiveId": objective["objective_id"], "objectiveVersionId": target_id,
@@ -116,24 +124,32 @@ def interpret_attempt(*, objective: dict | None, question: dict, attempt: dict) 
         return stop("snapshot_delivery_malformed")
     grounding = _json(objective.get("grounding_snapshot_json"), dict)
     sources = grounding.get("sources") if grounding else None
-    if not isinstance(sources, list) or not sources or any(not isinstance(s, dict) for s in sources):
+    material_free = version == 3
+    if material_free:
+        # The Objective itself must still say it has no material. A v3 snapshot
+        # over material grounding is inconsistent, not a lenient match.
+        if grounding is None or grounding.get("sourceMode") != "no_material" or sources != []:
+            return stop("objective_grounding_malformed")
+    elif not isinstance(sources, list) or not sources or any(not isinstance(s, dict) for s in sources):
         return stop("objective_grounding_malformed")
-    if any(any(not isinstance(s.get(k), str) or not s[k] for k in (
+    if not material_free and any(any(not isinstance(s.get(k), str) or not s[k] for k in (
         "documentId", "contentRevisionId", "learningUnitId", "chunkId", "text",
     )) for s in sources):
         return stop("objective_grounding_malformed")
     identity = (snapshot.get("learningUnitId"), snapshot.get("documentId"), snapshot.get("contentRevisionId"))
-    if (any(not isinstance(v, str) or not v for v in identity)
+    if not material_free and (
+            any(not isinstance(v, str) or not v for v in identity)
             or identity not in [(s.get("learningUnitId"), s.get("documentId"), s.get("contentRevisionId")) for s in sources]):
         return stop("snapshot_material_identity_inconsistent")
     captured = snapshot.get("context")
     if (snapshot.get("legacyReconstruction") is not False
-            or snapshot.get("completeness") != "bounded_capture"
-            or not isinstance(captured, list) or not captured or any(not isinstance(s, dict) for s in captured)
+            or snapshot.get("completeness") not in {"bounded_capture", "recoverable_subset"}
+            or not isinstance(captured, list) or (not captured and not material_free)
+            or any(not isinstance(s, dict) for s in captured)
             or snapshot.get("contextFingerprint") != hashlib.sha256(
                 json.dumps(captured, ensure_ascii=False, sort_keys=True).encode()).hexdigest()):
         return stop("snapshot_integrity_inconsistent")
-    output["mappingStatus"] = "exact_bound_v2"
+    output["mappingStatus"] = "exact_bound_v3" if material_free else "exact_bound_v2"
     if (context is None or type(context.get("formatVersion")) is not int or context["formatVersion"] != 2
             or context.get("legacyReconstruction") is not False):
         return stop("observation_unknown")
@@ -169,9 +185,10 @@ def interpret_attempt(*, objective: dict | None, question: dict, attempt: dict) 
     if len(criterion["requiredElements"]) != 1:
         return stop("response_representation_unsupported", excluded=False)
     # Compare all frozen grounding, not current Chunks or current LU freshness.
-    if len({s.get("learningUnitId") for s in sources}) != 1:
+    if not material_free and len({s.get("learningUnitId") for s in sources}) != 1:
         return stop("coverage_unproven", excluded=False)
-    expected_context = [{k: s.get(k) for k in ("chunkId", "pageStart", "pageEnd", "section", "text")} for s in sources]
+    expected_context = [] if material_free else [
+        {k: s.get(k) for k in ("chunkId", "pageStart", "pageEnd", "section", "text")} for s in sources]
     refs = snapshot.get("sourceRefs")
     if (captured != expected_context or not isinstance(refs, list)
             or any(not isinstance(r, dict) or not isinstance(r.get("chunkId"), str) for r in refs)
@@ -190,9 +207,10 @@ def interpret_attempt(*, objective: dict | None, question: dict, attempt: dict) 
             or snapshot.get("answer") != criterion["requiredElements"][0]["acceptedTexts"][0]
             or snapshot.get("standardTextAnswer") != snapshot["answer"].strip()):
         return stop("instrument_alignment_unproven", excluded=False)
-    output["claimScope"] = {"objectiveVersionId": target_id, "taskScope": task["taskScope"],
-                            "condition": condition, "observationScope": "current_instrument_delivery",
-                            "criterionType": "retrieval_text_set_v1"}
+    output["claimScope"] = claim_scope(objective, task)
+    if DIMENSION_BY_TASK_SCOPE[task["taskScope"]] != (
+            "criterion_text_contract" if material_free else "whole_contract"):
+        return stop("instrument_alignment_unproven", excluded=False)
     if not response.strip():
         return stop("retrieval_response_empty", excluded=False)
     output["criterionResult"] = evaluate_text(response, criterion)

@@ -14,15 +14,15 @@ from typing import Any
 
 from app.storage.database import get_connection
 from app.storage.goal_objective_repository import get_objective_version, get_objective_bindings
-from app.storage.history import require_current_unit, require_revision
+from app.storage.history import current_unit_if_bound, require_current_unit, require_revision
 from app.services import question_service as questions
 from app.services.llm_client import LLMClient
 from app.services.question_llm_service import generate_question_candidates_with_llm
-from app.services.retrieval_contract import APP_CONDITION, retrieval_task
+from app.services.retrieval_contract import APP_CONDITION, material_free_grounding, retrieval_task
 
 
 def load_objective_scope(
-    conn: sqlite3.Connection, objective_version_id: str, learning_unit_id: str,
+    conn: sqlite3.Connection, objective_version_id: str, learning_unit_id: str | None = None,
 ) -> dict[str, Any]:
     """Require exact sealed membership and every source current/ready/available.
 
@@ -45,6 +45,16 @@ def load_objective_scope(
     except (TypeError, json.JSONDecodeError) as exc:
         raise ValueError("malformed Objective contract") from exc
     bindings = get_objective_bindings(conn, objective_version_id)
+    if not bindings and _is_material_free(objective):
+        # A material-free Objective has no material identity to admit: the frozen
+        # criterion text is the whole target, so there is no LearningUnit scope.
+        if learning_unit_id is not None:
+            raise ValueError("a material-free Objective has no LearningUnit scope")
+        try:
+            retrieval_task(objective)
+        except (ValueError, TypeError, KeyError) as exc:
+            raise ValueError("material-free Objective has no executable criterion") from exc
+        return {"objective": dict(objective), "scope": None, "materialFree": True}
     tuples = {(b["learning_unit_id"], b["document_id"], b["content_revision_id"]) for b in bindings}
     unit = require_current_unit(conn, learning_unit_id)
     if unit is None or (unit["id"], unit["document_id"], unit["content_revision_id"]) not in tuples:
@@ -99,8 +109,60 @@ def load_objective_scope(
     return {"objective": dict(objective), "scope": bounded}
 
 
+def _is_material_free(objective: Any) -> bool:
+    """The frozen grounding says, in so many words, that no material is involved."""
+    try:
+        return material_free_grounding(json.loads(objective["grounding_snapshot_json"]))
+    except (KeyError, TypeError, ValueError):
+        return False
+
+
+MATERIAL_KEYS = frozenset({
+    "documentId", "contentRevisionId", "learningUnitId", "chunkId", "page", "excerpt", "text",
+})
+
+
+def _declares_material(value: object) -> bool:
+    if isinstance(value, list):
+        return any(_declares_material(child) for child in value)
+    if isinstance(value, dict):
+        if MATERIAL_KEYS & set(value) or value.get("expectedEvidenceChunkIds"):
+            return True
+        return any(_declares_material(child) for child in value.values())
+    return False
+
+
+def _admit_material_free_question(admission: dict, question: Any) -> dict:
+    """A material-free Instrument names no Document, LearningUnit or chunk."""
+    objective = admission["objective"]
+    criterion = json.loads(objective["criterion_json"])
+    task = retrieval_task(objective)
+    learner_contract = questions.require_learner_text_contract(question)
+    try:
+        refs = json.loads(question["source_refs_json"])
+        evaluation = json.loads(question["evaluation_json"])
+        payloads = [json.loads(question[key]) for key in (
+            "options_json", "correct_answers_json", "distractors_json")]
+    except (TypeError, json.JSONDecodeError) as exc:
+        raise ValueError("malformed Question source-bearing payload") from exc
+    if (question["learning_unit_id"] is not None
+            or json.loads(objective["condition_json"]) != APP_CONDITION
+            or task["taskScope"] != "frozen_criterion_text"
+            or refs != [] or any(_declares_material(value) for value in [refs, evaluation, *payloads])
+            or evaluation.get("retrievalTask") != task
+            or question["stem"] != task["prompt"]
+            or question["interaction_mode"] != "text"
+            or question["type"] != "concept_recall"
+            or question["answer"] != criterion["requiredElements"][0]["acceptedTexts"][0]
+            or learner_contract.standard_answer != question["answer"].strip()):
+        raise ValueError("material-free instrument alignment is unproven")
+    return admission
+
+
 def admit_objective_question(conn: sqlite3.Connection, question: Any) -> dict[str, Any]:
     admission = load_objective_scope(conn, question["objective_version_id"], question["learning_unit_id"])
+    if admission.get("materialFree"):
+        return _admit_material_free_question(admission, question)
     scope = admission["scope"]
     unit = require_current_unit(conn, question["learning_unit_id"])
     try:
@@ -151,49 +213,70 @@ def admit_objective_question(conn: sqlite3.Connection, question: Any) -> dict[st
 
 
 def generate_questions_for_objective(
-    objective_version_id: str, learning_unit_id: str, *, db_path: Path | str,
+    objective_version_id: str, learning_unit_id: str | None = None, *, db_path: Path | str,
     max_questions: int = 1, llm_client: LLMClient | None = None,
 ) -> list[questions.GeneratedQuestion]:
     """Generate detached candidates; save_questions performs atomic admission.
 
     With no client, use the small retrieval template. With a client, failure is
-    explicit and never falls back to generic or rule generation.
+    explicit and never falls back to generic or rule generation. A material-free
+    Objective takes no LearningUnit and uses only its frozen criterion text.
     """
     if type(max_questions) is not int or max_questions < 1:
         raise ValueError("max_questions must be positive")
     with closing(get_connection(Path(db_path))) as conn:
         conn.execute("BEGIN")
         admission = load_objective_scope(conn, objective_version_id, learning_unit_id)
-        unit = dict(require_current_unit(conn, learning_unit_id))
+        unit = _current_unit(conn, learning_unit_id)
     return _generate_objective_questions(admission, unit, max_questions, llm_client)
 
 
 def generate_questions_for_objective_in_connection(
-    conn: sqlite3.Connection, objective_version_id: str, learning_unit_id: str, *,
+    conn: sqlite3.Connection, objective_version_id: str, learning_unit_id: str | None = None, *,
     max_questions: int = 1, llm_client: LLMClient | None = None,
 ) -> list[questions.GeneratedQuestion]:
     """Generate against one caller-owned snapshot; saving repeats admission."""
     if not conn.in_transaction:
         raise ValueError("objective generation requires a transaction")
     admission = load_objective_scope(conn, objective_version_id, learning_unit_id)
-    unit = dict(require_current_unit(conn, learning_unit_id))
+    unit = _current_unit(conn, learning_unit_id)
     return _generate_objective_questions(admission, unit, max_questions, llm_client)
 
 
+def _current_unit(conn: sqlite3.Connection, learning_unit_id: str | None) -> dict | None:
+    unit = current_unit_if_bound(conn, learning_unit_id)
+    return None if unit is None else dict(unit)
+
+
 def _generate_objective_questions(
-    admission: dict, unit: dict, max_questions: int, llm_client: LLMClient | None,
+    admission: dict, unit: dict | None, max_questions: int, llm_client: LLMClient | None,
 ) -> list[questions.GeneratedQuestion]:
     if type(max_questions) is not int or max_questions < 1:
         raise ValueError("max_questions must be positive")
-    objective_version_id, learning_unit_id = admission["objective"]["id"], unit["id"]
+    objective_version_id = admission["objective"]["id"]
+    learning_unit_id = unit["id"] if unit is not None else None
     objective, scope = admission["objective"], admission["scope"]
     condition, criterion = json.loads(objective["condition_json"]), json.loads(objective["criterion_json"])
     contract = {"action": objective["action_text"], "content": objective["content_text"],
                 "condition": condition, "criterion": criterion}
-    if criterion.get("type") == "retrieval_text_set_v1":
+    if admission.get("materialFree"):
+        if llm_client is not None or condition != APP_CONDITION:
+            raise ValueError("unsupported material-free instrument generation contract")
+        task = retrieval_task(objective)
+        generated = [questions._text_question(
+            id="pending", learning_unit_id=None, question_type="concept_recall",
+            stem=task["prompt"], answer=criterion["requiredElements"][0]["acceptedTexts"][0],
+            explanation="目标文本来自此 exact ObjectiveVersion 的冻结判据。",
+            source_refs=[], rubric="完整文本精确匹配", difficulty_level="L1",
+        )]
+        generated[0].evaluation["retrievalTask"] = task
+    elif criterion.get("type") == "retrieval_text_set_v1":
         if condition != APP_CONDITION or llm_client is not None:
             raise ValueError("unsupported executable retrieval generation contract")
         task = retrieval_task(objective)
+        if task["taskScope"] != "whole_grounded_text_single_lu":
+            # A multi-source material set has no single-LU delivery to generate.
+            raise ValueError("material set instrument generation is not executable")
         generated = [questions._text_question(
             id="pending", learning_unit_id=learning_unit_id, question_type="concept_recall",
             stem=task["prompt"], answer=criterion["requiredElements"][0]["acceptedTexts"][0],
@@ -246,7 +329,9 @@ def _generate_objective_questions(
     for question in generated:
         question.id = f"question_{uuid.uuid4().hex}"
         question.objective_version_id = objective_version_id
-        question.content_revision_id = unit["content_revision_id"]
-        question.generation_path = "objective_llm" if llm_client is not None else "objective_retrieval_rule"
+        question.content_revision_id = None if unit is None else unit["content_revision_id"]
+        question.generation_path = (
+            "objective_criterion_text_rule" if admission.get("materialFree")
+            else "objective_llm" if llm_client is not None else "objective_retrieval_rule")
         questions.require_learner_text_contract(questions._serialized_question_values(question))
     return generated

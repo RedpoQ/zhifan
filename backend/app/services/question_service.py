@@ -33,7 +33,7 @@ from app.models.question_delivery import (
     require_learner_text_contract,
 )
 from app.models.question_types import normalize_question_type
-from app.storage.history import require_current_unit, require_revision
+from app.storage.history import current_unit_if_bound, require_current_unit, require_revision
 
 from app.storage import (
     connection,
@@ -313,7 +313,7 @@ def _default_evaluation(*, rubric: str, difficulty_level: str, source_refs: list
 def _text_question(
     *,
     id: str,
-    learning_unit_id: str,
+    learning_unit_id: str | None,
     question_type: str,
     stem: str,
     answer: str,
@@ -817,8 +817,8 @@ def save_questions_in_connection(conn: sqlite3.Connection, questions: list[Gener
 
     # Validate the complete batch before the first insert.
     for question_values, (revision, _) in zip(serialized_questions, execution_metadata):
-        unit = require_current_unit(conn, question_values["learning_unit_id"])
-        if unit is None:
+        unit = current_unit_if_bound(conn, question_values["learning_unit_id"])
+        if unit is None and question_values["learning_unit_id"] is not None:
             raise ValueError("LearningUnit does not exist")
         if revision is not None:
             require_revision(conn, unit["document_id"], revision)
