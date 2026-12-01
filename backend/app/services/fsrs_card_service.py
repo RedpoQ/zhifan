@@ -1,8 +1,11 @@
 """Persistence entry points for FSRS-7 cards; no schedule ownership."""
 from __future__ import annotations
 
+from collections.abc import Mapping
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Literal
 import uuid
 
 from app.services.fsrs_inference import (
@@ -13,13 +16,61 @@ from app.services.fsrs_inference import (
 )
 from app.storage.database import connection, readonly_connection
 from app.storage import fsrs_repository
+from app.storage.goal_objective_repository import get_objective_version
 
 RATING_MAP_VERSION = "again-hard-good-easy-v1"
 _RATING_NAMES = {1: "again", 2: "hard", 3: "good", 4: "easy"}
 
+TARGET_OBJECTIVE = "objective"
+TARGET_UNIT = "unit"
+ReviewTargetKind = Literal["objective", "unit"]
+
 
 class FsrsCardError(ValueError):
     """A card or review request violates its persisted model contract."""
+
+
+@dataclass(frozen=True, slots=True)
+class ReviewTarget:
+    """What one card schedules: an Objective version first, a LearningUnit second.
+
+    This is the single identity rule of Issue #289. Callers compare targets with
+    :meth:`matches` instead of re-deriving ``learning_unit_id`` precedence, so the
+    queue, the due read and the write guard cannot disagree about a card.
+    """
+
+    kind: ReviewTargetKind
+    objective_version_id: str | None
+    learning_unit_id: str | None
+
+    @property
+    def key(self) -> str:
+        """Stable per-target key, used for the one-a-day review limit."""
+        if self.kind == TARGET_OBJECTIVE:
+            return f"{TARGET_OBJECTIVE}:{self.objective_version_id}"
+        return f"{TARGET_UNIT}:{self.learning_unit_id}"
+
+    def matches(
+        self, *, learning_unit_id: str | None, objective_version_id: str | None
+    ) -> bool:
+        """Whether a Question belongs to this card's target."""
+        if self.kind == TARGET_OBJECTIVE:
+            return objective_version_id is not None and (
+                objective_version_id == self.objective_version_id
+            )
+        return learning_unit_id is not None and learning_unit_id == self.learning_unit_id
+
+
+def review_target(card: Mapping[str, object]) -> ReviewTarget:
+    """Resolve one card row to its review target; never guesses a third kind."""
+    objective_version_id = card["objective_version_id"]
+    if objective_version_id is not None:
+        return ReviewTarget(TARGET_OBJECTIVE, str(objective_version_id), None)
+    learning_unit_id = card["learning_unit_id"]
+    if learning_unit_id is None:
+        raise FsrsCardError("FSRS card names neither an Objective version nor a LearningUnit")
+    return ReviewTarget(TARGET_UNIT, None, str(learning_unit_id))
+
 
 
 def _utc(value: datetime | None = None) -> datetime:
@@ -34,8 +85,9 @@ def _text(value: datetime) -> str:
 
 
 def create_card(
-    learning_unit_id: str,
+    learning_unit_id: str | None = None,
     *,
+    objective_version_id: str | None = None,
     db_path: Path | str,
     card_id: str | None = None,
     model_version: str = MODEL_VERSION,
@@ -43,13 +95,14 @@ def create_card(
     rating_map_version: str = RATING_MAP_VERSION,
     now: datetime | None = None,
 ) -> dict[str, object]:
-    """Create an independent stable-ID card attached to a learning unit."""
+    """Create an independent stable-ID card for one review target."""
     with connection(Path(db_path)) as conn:
         try:
             conn.execute("BEGIN IMMEDIATE")
             result = create_card_in_connection(
                 conn,
                 learning_unit_id,
+                objective_version_id=objective_version_id,
                 card_id=card_id,
                 model_version=model_version,
                 params_hash=params_hash,
@@ -65,22 +118,46 @@ def create_card(
 
 def create_card_in_connection(
     conn: sqlite3.Connection,
-    learning_unit_id: str,
+    learning_unit_id: str | None = None,
     *,
+    objective_version_id: str | None = None,
     card_id: str | None = None,
     model_version: str = MODEL_VERSION,
     params_hash: str = FSRS7_PARAMETERS.sha256,
     rating_map_version: str = RATING_MAP_VERSION,
     now: datetime | None = None,
 ) -> dict[str, object]:
-    """Validate and insert one card on the caller's transaction."""
+    """Validate and insert one card on the caller's transaction.
+
+    A card names at least one target. An Objective version must already be sealed,
+    because the target is what review identity means for the rest of its life and
+    an unsealed version has no frozen contract to read.
+    """
     identifier = str(card_id or uuid.uuid4())
-    if not learning_unit_id.strip() or not identifier.strip():
-        raise FsrsCardError("card and learning unit identifiers are required")
+    unit = None if learning_unit_id is None else str(learning_unit_id).strip()
+    objective = (
+        None if objective_version_id is None else str(objective_version_id).strip()
+    )
+    if not unit:
+        unit = None
+    if not objective:
+        objective = None
+    if not identifier.strip():
+        raise FsrsCardError("card identifier is required")
+    if unit is None and objective is None:
+        raise FsrsCardError("a card needs a LearningUnit or an Objective version target")
+    if objective is not None:
+        # ``get_objective_version`` selects sealed versions only: a card may not
+        # target a version whose contract can still move.
+        if get_objective_version(conn, objective) is None:
+            raise FsrsCardError(
+                "Objective version for this card does not exist or is not sealed"
+            )
     _require_supported_versions(model_version, params_hash, rating_map_version)
     timestamp = _text(_utc(now))
     fsrs_repository.create_card(
-        conn, card_id=identifier, learning_unit_id=learning_unit_id,
+        conn, card_id=identifier, learning_unit_id=unit,
+        objective_version_id=objective,
         model_version=model_version, params_hash=params_hash,
         rating_map_version=rating_map_version, created_at=timestamp,
     )
