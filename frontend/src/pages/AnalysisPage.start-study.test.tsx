@@ -1,0 +1,153 @@
+/**
+ * Issue #288 P3：资料侧的显式学习动作。
+ *
+ * 「已组织教学的单元」上有一个真实按钮「开始学习」，它创建或复用该单元的学习
+ * 线程并落到 `/threads/:id`（两条旅程共用同一个工作台）。阅读、切章节、打开
+ * 学习地图都不经过这个动作，所以都不会建线程。
+ */
+
+import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import * as api from '@/lib/api'
+import type { DocumentDetailResponse, LearningUnitResponse } from '@/lib/api-types'
+import { resetUnitsPolicyCache } from '@/lib/units-policy'
+import { findOrCreateUnitThread } from '@/lib/study-thread/open-unit-thread'
+import { AnalysisPage } from '@/pages/AnalysisPage'
+
+vi.mock('@/lib/api', () => ({
+  generateLearningUnits: vi.fn(),
+  getDocumentById: vi.fn(),
+  getLearningUnits: vi.fn(),
+  getUnitsPolicy: vi.fn(async () => ({ onDemand: true })),
+  getWeaknessItems: vi.fn(),
+  reprocessDocument: vi.fn(),
+}))
+
+vi.mock('@/lib/study-thread/open-unit-thread', () => ({
+  findOrCreateUnitThread: vi.fn(),
+}))
+
+const DOCUMENT: DocumentDetailResponse = {
+  id: 'doc-1',
+  title: '计算机网络基础',
+  fileName: 'network.md',
+  pageCount: 1,
+  chunkCount: 6,
+  status: 'ready',
+  createdAt: '2026-11-10T00:00:00Z',
+}
+
+const UNIT: LearningUnitResponse = {
+  id: 'lu-1',
+  documentId: 'doc-1',
+  title: '一、分层模型',
+  summary: '摘要',
+  keyPoints: [],
+  difficulties: [],
+  sourceRefs: [{ page: 1, excerpt: '原文', chunkId: 'chunk-1' }],
+  status: 'active',
+}
+
+function LocationProbe() {
+  const location = useLocation()
+  return <p data-testid="path">{location.pathname}</p>
+}
+
+function renderMap() {
+  return render(
+    <MemoryRouter initialEntries={['/analysis/doc-1']}>
+      <Routes>
+        <Route path="/analysis/:documentId" element={<AnalysisPage />} />
+        <Route path="/threads/:threadId" element={<LocationProbe />} />
+        <Route path="/read/:documentId/:unitId" element={<LocationProbe />} />
+      </Routes>
+    </MemoryRouter>,
+  )
+}
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  resetUnitsPolicyCache()
+  vi.mocked(api.getUnitsPolicy).mockResolvedValue({ onDemand: true })
+  vi.mocked(api.getDocumentById).mockResolvedValue(DOCUMENT)
+  vi.mocked(api.getLearningUnits).mockResolvedValue({
+    documentId: 'doc-1',
+    units: [UNIT],
+    total: 1,
+  })
+  vi.mocked(api.getWeaknessItems).mockResolvedValue({
+    documentId: 'doc-1',
+    items: [],
+    total: 0,
+  })
+  vi.mocked(findOrCreateUnitThread).mockResolvedValue('thread-9')
+})
+
+describe('starting a study thread from an organized unit', () => {
+  it('offers the explicit action on both the row and the detail panel', async () => {
+    renderMap()
+
+    const buttons = await screen.findAllByRole('button', { name: '开始学习' })
+    expect(buttons).toHaveLength(2)
+    // 只出现在「单元学习方式」这一组动作里，不是页头或全局导航。
+    for (const button of buttons) {
+      expect(button.closest('nav')?.getAttribute('aria-label')).toBe('单元学习方式')
+    }
+  })
+
+  it('creates or reopens the unit thread and lands on the shared workbench', async () => {
+    const user = userEvent.setup()
+    renderMap()
+
+    await user.click((await screen.findAllByRole('button', { name: '开始学习' }))[0])
+
+    expect(await screen.findByTestId('path')).toHaveTextContent('/threads/thread-9')
+    expect(findOrCreateUnitThread).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(findOrCreateUnitThread).mock.calls[0][0]).toMatchObject({
+      id: 'lu-1',
+      documentId: 'doc-1',
+      title: '一、分层模型',
+    })
+  })
+
+  it('ignores a second click while the first one is still opening', async () => {
+    const user = userEvent.setup()
+    let release: (threadId: string) => void = () => {}
+    vi.mocked(findOrCreateUnitThread).mockImplementation(
+      () => new Promise<string>((resolve) => { release = resolve }),
+    )
+    renderMap()
+
+    const button = (await screen.findAllByRole('button', { name: '开始学习' }))[0]
+    await user.click(button)
+    await user.click(button)
+
+    expect(findOrCreateUnitThread).toHaveBeenCalledTimes(1)
+    release('thread-9')
+    await waitFor(() => expect(screen.getByTestId('path')).toHaveTextContent('/threads/thread-9'))
+  })
+
+  it('shows the failure instead of navigating when the thread cannot be opened', async () => {
+    const user = userEvent.setup()
+    vi.mocked(findOrCreateUnitThread).mockRejectedValue(new Error('读取学习线程失败'))
+    renderMap()
+
+    await user.click((await screen.findAllByRole('button', { name: '开始学习' }))[0])
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('读取学习线程失败')
+    expect(screen.queryByTestId('path')).toBeNull()
+  })
+
+  it('does not touch study threads when the unit is only read', async () => {
+    const user = userEvent.setup()
+    renderMap()
+
+    await user.click((await screen.findAllByRole('link', { name: '阅读完整正文' }))[0])
+
+    expect(await screen.findByTestId('path')).toHaveTextContent('/read/doc-1/lu-1')
+    expect(findOrCreateUnitThread).not.toHaveBeenCalled()
+  })
+})

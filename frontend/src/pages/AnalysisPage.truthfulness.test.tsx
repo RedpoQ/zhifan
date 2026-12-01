@@ -159,6 +159,8 @@ describe('Learning Map content truthfulness', () => {
       const legacy = within(actions).getByRole('button', { name: '旧版训练' })
       // 真实复习入口：创建 review_session 并写入第一道回忆题（不是路由假链接）。
       const startReview = within(actions).getByRole('button', { name: '为这个单元开始复习' })
+      // 显式学习动作：创建或复用该单元的学习线程（Issue #288 P3）。
+      const startStudy = within(actions).getByRole('button', { name: '开始学习' })
       expect(reading).toHaveAttribute('href', '/read/doc-1/lu-1')
       expect(reading).toHaveClass(buttonVariants({ variant: 'default' }))
       expect(reading).toHaveClass('bg-[var(--primary)]')
@@ -170,6 +172,8 @@ describe('Learning Map content truthfulness', () => {
       expect(legacy).toBeEnabled()
       expect(startReview).toBeEnabled()
       expect(startReview).not.toHaveClass('bg-[var(--primary)]')
+      expect(startStudy).toBeEnabled()
+      expect(startStudy).not.toHaveClass('bg-[var(--primary)]')
       for (const secondary of [recall, ai, legacy]) {
         expect(secondary).not.toHaveClass('bg-[var(--primary)]')
       }
@@ -178,6 +182,7 @@ describe('Learning Map content truthfulness', () => {
       }
       expect(Array.from(actions.children)).toEqual([
         reading,
+        startStudy.parentElement,
         recall,
         startReview.parentElement,
         ai,

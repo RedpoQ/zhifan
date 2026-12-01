@@ -2,8 +2,8 @@
 
 本目录是用户可见行为的维护索引。状态来自当前源码与真实运行证据，不以历史文档中的目标能力作为实现事实。
 
-源码基线：`main@455c79fd`（含 #215 S1+S2 一步直达）。
-最近真实浏览器验证：`PASS`，候选 `455c79fd`，证据为 `wt-verify-driver-1step` 的 `.logs/verify-backend-flow/20261128-221112-546424/`。该证据覆盖 Markdown 一步直达工作台、草稿持久化、刷新恢复与无 Provider 边界，不代表所有条目已运行。
+源码基线：`feat/288-shared-workbench`（含 #287 导入只产生可读资料与 #288 P3 资料侧显式开始学习）。
+最近真实浏览器验证：以本分支 PR 的证据目录为准；该证据覆盖 Markdown 导入到学习地图、显式组织教学、显式开始学习、草稿持久化、刷新恢复与无 Provider 边界，不代表所有条目已运行。
 
 ## 状态含义
 
@@ -36,8 +36,8 @@
 
 | ID | 功能 | 源码状态 | 默认验证状态 |
 | --- | --- | --- | --- |
-| F-01 | [资料中心导入与继续学习](./material-import.md) | `IMPLEMENTED`：导入一步直达工作台 | Markdown 一步直达 `VERIFIED`；PDF/DOCX/PPTX `NOT RUN` |
-| F-02 | [教练对话与教学工作台](./coach-workbench.md) | 本地工作台 `IMPLEMENTED`；对话/生成 `UNVERIFIABLE WITHOUT PROVIDER` | 本地线程/草稿 `VERIFIED`；无 Provider 提示 `VERIFIED`；模型回复 `NOT RUN` |
+| F-01 | [资料中心导入与继续学习](./material-import.md) | `IMPLEMENTED`：导入只产生可读资料，教学组织与开始学习都是显式动作 | Markdown 导入→组织教学→开始学习→工作台 `VERIFIED`；PDF/DOCX/PPTX `NOT RUN` |
+| F-02 | [教练对话与教学工作台](./coach-workbench.md) | 本地工作台 `IMPLEMENTED`（两条旅程共用同一线程页）；对话/生成 `UNVERIFIABLE WITHOUT PROVIDER` | 本地线程/草稿 `VERIFIED`；无 Provider 提示 `VERIFIED`；模型回复 `NOT RUN` |
 | F-03 | [学习状态持久化](./learning-state-persistence.md) | 线程草稿 `IMPLEMENTED`；其他草稿 `PARTIAL` | 线程草稿刷新与列表重开 `VERIFIED`；布局/Coach 历史 `NOT RUN` |
 | F-04 | [练习、主动回忆与校验](./practice-recall.md) | 手动/已存题目 `IMPLEMENTED`；生成与旧推进 `PARTIAL`/`NOT IMPLEMENTED` | 已存 pack 提示/错题候选/建模回跳 `VERIFIED`；其余 `NOT RUN` |
 | F-05 | [学习历史与学习证据](./learning-evidence.md) | 历史/证据投影 `IMPLEMENTED`；部分工作台只读 | `NOT RUN` |
