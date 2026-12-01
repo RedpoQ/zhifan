@@ -49,6 +49,7 @@ dimension's action:
 | Declared dimension | Objective candidate | Reason code |
 | --- | --- | --- |
 | `criterion_text_contract` | DEFER / abstention | `criterion_text_contract_not_actionable_under_policy_v1` |
+| `material_set_contract` | DEFER / abstention | `material_set_contract_not_actionable_under_policy_v1` |
 | Unknown or mismatched dimension | DEFER / abstention | `claim_not_classifiable_under_policy_v1` |
 
 The dimension is read from `claimScope.taskScope`; a profile that names a

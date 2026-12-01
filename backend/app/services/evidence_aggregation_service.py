@@ -16,6 +16,10 @@ from app.storage.database import get_readonly_connection
 from app.storage.goal_objective_repository import get_objective_version
 
 PROFILE_VERSION = "zhifan_warranted_claim_profile_v1"
+# A material-set Instrument names a revision per source, so it is the one family
+# whose coverage can be stale now. Historical evidence stays readable; it simply
+# supplies no current conclusion.
+STALE_MATERIAL_SET = "material_set_source_revision_stale"
 NO_EXECUTABLE_INSTRUMENT = "no_executable_instrument"
 
 
@@ -44,7 +48,27 @@ def _bounded_scope(objective: dict) -> tuple[dict | None, list[str]]:
     return claim_scope(objective, task), []
 
 
-def aggregate_evidence(*, objective: dict, interpretations: Iterable[dict]) -> dict:
+def _stale_dimensions(conn: sqlite3.Connection, objective: dict, scope: dict | None) -> set[str]:
+    """Only the material-set family promises a still-current per-source revision."""
+    if scope is None or DIMENSION_BY_TASK_SCOPE.get(scope["taskScope"]) != "material_set_contract":
+        return set()
+    try:
+        sources = json.loads(objective["grounding_snapshot_json"])["sources"]
+    except (KeyError, TypeError, ValueError):
+        return {"material_set_contract"}
+    for source in sources:
+        row = conn.execute(
+            "SELECT current_content_revision_id FROM documents WHERE id = ?",
+            (source["documentId"],),
+        ).fetchone()
+        if row is None or row[0] != source["contentRevisionId"]:
+            return {"material_set_contract"}
+    return set()
+
+
+def aggregate_evidence(
+    *, objective: dict, interpretations: Iterable[dict], stale_dimensions: Iterable[str] = (),
+) -> dict:
     """Aggregate trusted Slice 2A results; ignore other exact-version targets.
 
     Stable Attempt PKs deduplicate semantic projections, excluding scorer audit.
@@ -55,6 +79,7 @@ def aggregate_evidence(*, objective: dict, interpretations: Iterable[dict]) -> d
         raise ValueError("profile requires an exact sealed ObjectiveVersion")
     scope, coverage_reasons = _bounded_scope(objective)
     dimension = None if scope is None else DIMENSION_BY_TASK_SCOPE[scope["taskScope"]]
+    stale = dimension is not None and dimension in set(stale_dimensions)
     records = {}
     for interpretation in interpretations:
         if interpretation.get("objectiveVersionId") != target:
@@ -89,7 +114,7 @@ def aggregate_evidence(*, objective: dict, interpretations: Iterable[dict]) -> d
     limitations.add(f"{dimension}_observation_only" if dimension is not None else "required_dimensions_unknown")
     for record in ordered:
         limitations.update(record["limitations"])
-    bounded = scope is not None
+    bounded = scope is not None and not stale
     return {
         "objectiveVersionId": target, "interpretationVersion": INTERPRETATION_VERSION,
         "profileVersion": PROFILE_VERSION, "claimScope": scope,
@@ -101,7 +126,7 @@ def aggregate_evidence(*, objective: dict, interpretations: Iterable[dict]) -> d
         "requiredDimensions": [dimension] if bounded else None,
         "unobservedDimensions": ([] if observed else [dimension]) if bounded else None,
         "coverageStatus": ("observed" if observed else "unobserved") if bounded else "unknown",
-        "coverageReasonCodes": coverage_reasons,
+        "coverageReasonCodes": [STALE_MATERIAL_SET] if stale else coverage_reasons,
         "limitations": sorted(limitations),
     }
 
@@ -113,9 +138,11 @@ def claim_profile_in_connection(conn: sqlite3.Connection, *, objective_version_i
     objective = get_objective_version(conn, objective_version_id)
     if objective is None:
         raise ValueError("exact sealed ObjectiveVersion not found")
+    scope, _ = _bounded_scope(dict(objective))
     return aggregate_evidence(
         objective=dict(objective),
         interpretations=evidence_ledger_in_connection(conn, objective_version_id=objective_version_id),
+        stale_dimensions=_stale_dimensions(conn, dict(objective), scope),
     )
 
 

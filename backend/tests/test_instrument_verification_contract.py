@@ -31,6 +31,7 @@ def test_dimension_mapping_is_owned_in_one_place():
     assert DIMENSION_BY_TASK_SCOPE == {
         "whole_grounded_text_single_lu": "whole_contract",
         "frozen_criterion_text": "criterion_text_contract",
+        "whole_grounded_text_material_set": "material_set_contract",
     }
 
 

@@ -11,6 +11,7 @@ POLICY_VERSION = "zhifan_deterministic_policy_v1"
 # another dimension's action.
 NOT_ACTIONABLE = {
     "criterion_text_contract": "criterion_text_contract_not_actionable_under_policy_v1",
+    "material_set_contract": "material_set_contract_not_actionable_under_policy_v1",
 }
 
 

@@ -17,6 +17,7 @@ MAX_CRITERION_TEXT_CHARS = 16_000
 DIMENSION_BY_TASK_SCOPE = {
     "whole_grounded_text_single_lu": "whole_contract",
     "frozen_criterion_text": "criterion_text_contract",
+    "whole_grounded_text_material_set": "material_set_contract",
 }
 RETRIEVAL_ACTIONS = {"回忆", "写出", "回忆并写出", "复述"}
 APP_CONDITION = {
@@ -108,8 +109,7 @@ def _material_task(objective: dict, sources: list, criterion: dict) -> dict:
         raise ValueError("material set exceeds the bounded instrument scope")
     if normalize_text(criterion["requiredElements"][0]["acceptedTexts"][0]) != normalize_text(material):
         raise ValueError("coverage_unproven")
-    if len({s["learningUnitId"] for s in sources}) != 1:
-        raise ValueError("coverage_unproven")
+    single = len({s["learningUnitId"] for s in sources}) == 1
     prompt = _prompt(objective, target="完整目标文本")
     # Never deliver a prompt containing its own expected response/source text.
     if any(normalize_text(t) in normalize_text(prompt)
@@ -118,7 +118,8 @@ def _material_task(objective: dict, sources: list, criterion: dict) -> dict:
     return {
         "interpretationVersion": INTERPRETATION_VERSION,
         "objectiveVersionId": objective["id"],
-        "taskScope": "whole_grounded_text_single_lu",
+        "taskScope": ("whole_grounded_text_single_lu" if single
+                      else "whole_grounded_text_material_set"),
         "prompt": prompt, "responseMode": "text", "criterion": criterion,
         "materialScope": [{"documentId": s["documentId"], "contentRevisionId": s["contentRevisionId"],
                            "learningUnitId": s["learningUnitId"], "chunkId": s["chunkId"],

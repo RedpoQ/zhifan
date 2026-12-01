@@ -52,6 +52,7 @@ profile declares exactly the one dimension its Instrument really executes:
 | --- | --- | --- |
 | `whole_contract` (v2 snapshot) | `whole_grounded_text_single_lu` | `whole_contract` |
 | `criterion_text_v1` (v3 snapshot) | `frozen_criterion_text` | `criterion_text_contract` |
+| `material_set_v1` (compiled, no snapshot yet) | `whole_grounded_text_material_set` | `material_set_contract` |
 
 `claimScope.taskScope` is the single source of that mapping; `requiredDimensions`
 and `unobservedDimensions` must name the exact matching dimension. A profile never
@@ -63,11 +64,15 @@ single-element `retrieval_text_set_v1` criterion and executable retrieval action
 `criterion_text_contract` means the frozen `retrieval_text_set_v1` text of a
 material-free Objective: the Instrument claims no Document, LearningUnit, chunk
 or revision identity, so no material freshness is part of that claim.
-Representability is checked by the existing `retrieval_task` compiler solely from
-frozen Objective facts. The condition must be a nonempty set of the existing
-supported app delivery predicates with their supported values. The generator
-requires both predicates; the interpreter also supports subsets, so the profile
-retains the exact declared condition rather than strengthening it.
+`material_set_contract` means one bounded material set over several LearningUnits,
+with every source keeping its own Document, revision and chunk identity in
+`materialScope`. The set is bounded by `MAX_GROUNDING_TEXT_CHARS`; an oversized
+contract is rejected, never truncated. Representability is checked by the
+existing `retrieval_task` compiler solely from frozen Objective facts. The
+condition must be a nonempty set of the existing supported app delivery
+predicates with their supported values. The generator requires both predicates;
+the interpreter also supports subsets, so the profile retains the exact declared
+condition rather than strengthening it.
 
 `claimScope` retains the exact ObjectiveVersion ID, task scope, condition,
 criterion type and `current_instrument_delivery` observation scope. It never
@@ -88,6 +93,15 @@ An excluded/skip, empty response, unknown/mismatched condition, or unproven
 Instrument coverage does not observe the dimension. A counter response does.
 Observed means validly observed, not satisfied, mastered or verified.
 
+A `material_set_contract` profile is the one dimension that can become stale: it
+names a content revision per source, so if any source's Document revision has
+moved, `coverageStatus=unknown` with `material_set_source_revision_stale`,
+`requiredDimensions`, `unobservedDimensions` and `relevantUnobserved` null, and
+the frozen `claimScope` and historical Attempt IDs retained. Old evidence is never
+reused for a new conclusion, and nothing is rewritten or deleted. The other two
+dimensions never consult current Chunks, current Document revision or current LU
+freshness.
+
 Unsupported criteria/actions/families, independently attributable multi-element
 contracts, partial-text contracts and material-free Objectives without a frozen
 `retrieval_text_set_v1` criterion cannot be enumerated by this bounded model.
@@ -107,8 +121,9 @@ contestation. One supporting record supplies support; one counter supplies
 contestation and valid coverage. Supporting + counter retains both. Supporting +
 later skip retains support. Counter + later supporting retains contestation.
 Duplicate replay and arbitrary input ordering leave the same profile. Reprocess
-cannot move or rewrite historical exact-version evidence: this read path never
-consults current Chunks, current document revision or current LU freshness.
+cannot move or rewrite historical exact-version evidence: apart from the
+`material_set_contract` staleness check above, this read path never consults
+current Chunks, current document revision or current LU freshness.
 O1v1 never supports or contests O1v2 automatically.
 
 Goal, mode, deadline, priority, study session, WeaknessItem and ReviewTask
