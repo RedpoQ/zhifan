@@ -12,6 +12,8 @@
 import { createApiError } from '@/lib/api-errors'
 import { getTransport, type TransportResponse } from '@/lib/transport'
 
+export const MAX_RELEASE_BATCH = 50
+
 export type ReleaseState = 'not_started' | 'learning' | 'consolidating' | 'released'
 
 export type ReleaseConditions = {
@@ -350,6 +352,24 @@ export async function getLearningUnitRelease(
     ...(signal ? { signal } : {}),
   })
   return decodeUnitRelease(await readJson(response))
+}
+
+export async function getLearningUnitsRelease(
+  learningUnitIds: readonly string[],
+  signal?: AbortSignal,
+): Promise<Map<string, UnitRelease>> {
+  const response = await getTransport().send({
+    method: 'GET',
+    path: '/api/learning-units/release',
+    query: { ids: learningUnitIds.join(',') },
+    ...(signal ? { signal } : {}),
+  })
+  const releases = readObject(await readJson(response), 'releases')
+  return new Map(Object.entries(releases).map(([unitId, value]) => {
+    const release = decodeUnitRelease(value)
+    if (release.learningUnitId !== unitId) throw parseFailure('releases.learning_unit_id')
+    return [unitId, release]
+  }))
 }
 
 export async function getThreadReleaseSummary(
