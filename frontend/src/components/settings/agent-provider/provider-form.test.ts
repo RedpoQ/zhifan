@@ -92,8 +92,8 @@ describe('settleDefaultModel', () => {
     expect(enabled.values.currentModelId).toBe('b')
     expect(enabled.adjustment).toBeNull()
 
-    const unset = settleDefaultModel({ ...emptyProviderForm(), modelsText: 'a', currentModelId: '' })
-    expect(unset.values.currentModelId).toBe('')
+    const unset = settleDefaultModel({ ...emptyProviderForm(), modelsText: 'a\nb', currentModelId: '' })
+    expect(unset.values.currentModelId).toBe('a')
     expect(unset.adjustment).toBeNull()
   })
 
@@ -106,6 +106,15 @@ describe('settleDefaultModel', () => {
     expect(settled.values.currentModelId).toBe('')
     // 零模型由 `errors.models` 拦下，这里没有可提示的「改为」。
     expect(settled.adjustment).toBeNull()
+  })
+
+  it('reports adjustment against savedDefault even after eager settlement', () => {
+    const settled = settleDefaultModel(
+      { ...emptyProviderForm(), modelsText: 'b', currentModelId: 'b' },
+      'a',
+    )
+    expect(settled.values.currentModelId).toBe('b')
+    expect(settled.adjustment).toEqual({ from: 'a', to: 'b' })
   })
 })
 
