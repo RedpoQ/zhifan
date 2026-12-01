@@ -187,7 +187,9 @@ export function DueReviewPage() {
         idempotencyKey,
         { cardId: target.cardId, dueAt: target.dueAt },
       )
-      notifyUnitReleaseChanged(target.learningUnitId)
+      // A material-free Objective target owns no unit, so there is no unit badge
+      // to refresh (#289).
+      if (target.learningUnitId !== null) notifyUnitReleaseChanged(target.learningUnitId)
       if (!mountedRef.current || currentCardIdRef.current !== cardId) return
       idempotencyRef.current = null
       // The POST is committed. A queue read failure is shown beside this
@@ -240,7 +242,8 @@ export function DueReviewPage() {
         返回今日学习台
       </Link>
 
-      {(phase.status === 'answering' || phase.status === 'no_question') && (
+      {(phase.status === 'answering' || phase.status === 'no_question') &&
+        phase.target.learningUnitId !== null && (
         <div className="space-y-2">
           <div className="flex flex-wrap gap-2">
             {phase.target.selectionReason !== 'transfer' && (
@@ -272,7 +275,9 @@ export function DueReviewPage() {
         <section data-testid="due-review-phase" data-phase="no_question" className={`${SURFACE_SECTION} space-y-3`}>
           <h2 className={CARD_TITLE}>{phase.target.unitTitle}</h2>
           <p className="text-sm text-[var(--secondary)]">
-            这张卡暂无可直接作答的题。可以生成换境题，或用原文做闭卷自查。
+            {phase.target.learningUnitId === null
+              ? '这个目标的题暂时无法作答。'
+              : '这张卡暂无可直接作答的题。可以生成换境题，或用原文做闭卷自查。'}
           </p>
         </section>
       ) : phase.status === 'feedback' ? (

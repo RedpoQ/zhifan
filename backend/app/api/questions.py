@@ -17,7 +17,10 @@ from app.services.answer_service import (
     submit_answer,
 )
 from app.services import release_projection_service
-from app.services.due_review_submission import select_locally_judgeable_question
+from app.services.due_review_submission import (
+    select_locally_judgeable_question,
+    select_locally_judgeable_question_for_objective,
+)
 from app.services.due_review_variant import (
     DueReviewVariantError,
     create_due_review_variant,
@@ -56,10 +59,14 @@ class QuestionOptionItem(BaseModel):
 
 
 class LearnerQuestionItem(BaseModel):
-    """Question data that is safe to read before the learner submits an answer."""
+    """Question data that is safe to read before the learner submits an answer.
+
+    ``learningUnitId`` is null only for an Objective-target Question that names no
+    material (#286); every unit-scoped endpoint still returns a Unit ID.
+    """
 
     id: str
-    learningUnitId: str
+    learningUnitId: str | None
     type: str
     interactionMode: str
     stem: str
@@ -242,10 +249,14 @@ def _latest_attempts_by_question(rows: list[object]) -> dict[str, object]:
 
 
 class DueReviewQuestionItem(BaseModel):
-    """Snake_case wire shape shared with the release client's decoder."""
+    """Snake_case wire shape shared with the release client's decoder.
+
+    ``learning_unit_id`` is null for an Objective-target Question: #286's
+    material-free Instrument names no Document, LearningUnit or chunk.
+    """
 
     id: str
-    learning_unit_id: str
+    learning_unit_id: str | None
     type: str
     interaction_mode: str
     stem: str
@@ -254,10 +265,16 @@ class DueReviewQuestionItem(BaseModel):
 
 
 class DueReviewTargetResponse(BaseModel):
-    """A queued card with one locally judgeable question, or an explicit none."""
+    """A queued card with one locally judgeable question, or an explicit none.
+
+    ``learning_unit_id`` is null when the card schedules an Objective version that
+    owns no LearningUnit; ``objective_version_id`` then names the exact version.
+    """
 
     card_id: str
-    learning_unit_id: str
+    target_kind: Literal["objective", "unit"]
+    learning_unit_id: str | None
+    objective_version_id: str | None
     unit_title: str
     due_at: str
     question: DueReviewQuestionItem | None
@@ -303,17 +320,25 @@ def get_due_review_target(card_id: str) -> DueReviewTargetResponse:
     db_path = database.get_default_database_path()
     with readonly_connection(db_path) as conn:
         conn.execute("BEGIN;")
-        question_row = read_saved_due_review_variant(conn, card)
-        selection_reason = "transfer" if question_row is not None else None
-        if question_row is None:
-            question_row, selection_reason = select_locally_judgeable_question(
-                conn, card.learning_unit_id, is_locally_judgeable_question
+        selection_reason: Literal["unseen", "retry", "redo", "transfer"] | None = None
+        if card.learning_unit_id is None:
+            question_row, selection_reason = select_locally_judgeable_question_for_objective(
+                conn, str(card.objective_version_id), is_locally_judgeable_question
             )
+        else:
+            question_row = read_saved_due_review_variant(conn, card)
+            selection_reason = "transfer" if question_row is not None else None
+            if question_row is None:
+                question_row, selection_reason = select_locally_judgeable_question(
+                    conn, card.learning_unit_id, is_locally_judgeable_question
+                )
     question = _due_review_question_item(question_row) if question_row is not None else None
     return DueReviewTargetResponse(
         card_id=card.card_id,
+        target_kind=card.target_kind,
         learning_unit_id=card.learning_unit_id,
-        unit_title=card.unit_title or card.learning_unit_id,
+        objective_version_id=card.objective_version_id,
+        unit_title=card.unit_title or card.learning_unit_id or card.objective_version_id or "",
         due_at=card.due_at,
         question=question,
         selection_reason=selection_reason,
@@ -350,8 +375,10 @@ def create_due_review_transfer_question(
     card = result.card
     return DueReviewTargetResponse(
         card_id=card.card_id,
+        target_kind=card.target_kind,
         learning_unit_id=card.learning_unit_id,
-        unit_title=card.unit_title or card.learning_unit_id,
+        objective_version_id=card.objective_version_id,
+        unit_title=card.unit_title or card.learning_unit_id or "",
         due_at=card.due_at,
         question=_due_review_question_item(result.question),
         selection_reason="transfer",

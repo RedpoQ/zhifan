@@ -14,6 +14,10 @@ from app.models.answer_submission import (
 )
 from app.services.release_projection_service import review_card_eligible_in_connection
 from app.storage.attempt_outcome_repository import list_attempt_outcomes_for_learning_unit
+from app.storage.objective_review_repository import (
+    list_attempt_outcomes_for_objective_version,
+    list_questions_for_objective_version,
+)
 from app.storage.repositories import get_question, list_questions
 
 Judgeable = Callable[[Any], bool]
@@ -69,18 +73,22 @@ class ReviewCardPreflight:
     now: datetime
 
 
-def select_locally_judgeable_question(
-    conn: Any, learning_unit_id: str, judgeable: Judgeable
+def _rank_locally_judgeable_question(
+    candidates: list[Any], outcomes: list[Any], judgeable: Judgeable
 ) -> tuple[Any | None, Literal["unseen", "retry", "redo"] | None]:
-    """Unseen, then failed, then redo; a redo is not a fresh scenario claim."""
+    """Unseen, then failed, then redo; a redo is not a fresh scenario claim.
+
+    The one ranking shape for every review target: the callers differ only in how
+    they scope the candidate Questions and the Attempt outcomes.
+    """
     candidates = [
-        row for row in list_questions(conn, learning_unit_id)
+        row for row in candidates
         if judgeable(row) and not is_due_review_variant_question(row)
     ]
     if not candidates:
         return None, None
     latest: dict[str, str] = {}
-    for outcome in list_attempt_outcomes_for_learning_unit(conn, learning_unit_id):
+    for outcome in outcomes:
         latest.setdefault(str(outcome["question_id"]), str(outcome["result"]))
     for row in candidates:
         if str(row["id"]) not in latest:
@@ -89,6 +97,28 @@ def select_locally_judgeable_question(
         if latest[str(row["id"])] in {"wrong", "partial", "unknown"}:
             return row, "retry"
     return candidates[0], "redo"
+
+
+def select_locally_judgeable_question(
+    conn: Any, learning_unit_id: str, judgeable: Judgeable
+) -> tuple[Any | None, Literal["unseen", "retry", "redo"] | None]:
+    """A Unit target's next question, ranked by the one shared rule."""
+    return _rank_locally_judgeable_question(
+        list_questions(conn, learning_unit_id),
+        list_attempt_outcomes_for_learning_unit(conn, learning_unit_id),
+        judgeable,
+    )
+
+
+def select_locally_judgeable_question_for_objective(
+    conn: Any, objective_version_id: str, judgeable: Judgeable
+) -> tuple[Any | None, Literal["unseen", "retry", "redo"] | None]:
+    """An Objective target's next question; it names no LearningUnit."""
+    return _rank_locally_judgeable_question(
+        list_questions_for_objective_version(conn, objective_version_id),
+        list_attempt_outcomes_for_objective_version(conn, objective_version_id),
+        judgeable,
+    )
 
 
 def select_transfer_anchor(conn: Any, learning_unit_id: str) -> Any | None:
@@ -126,7 +156,8 @@ def review_card_allows_question_in_connection(
     if not due_review_variant_matches_card(question, card_id, expected_due_at):
         return False
     return review_card_eligible_in_connection(
-        conn, card_id, str(question["learning_unit_id"]),
+        conn, card_id, question["learning_unit_id"],
         expected_due_at=expected_due_at,
+        question_objective_version_id=question["objective_version_id"],
         now=datetime.now(UTC) if now is None else now,
     )
