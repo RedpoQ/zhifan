@@ -236,6 +236,17 @@ def test_no_changes_is_usage_error_not_green_run(tmp_path: Path) -> None:
     assert "no changes" in result.stderr.lower()
 
 
+def test_empty_integration_range_runs_full_gate(tmp_path: Path) -> None:
+    root, head = _repo(tmp_path, {"README.md": "# Readme\n"})
+
+    result, values = _plan(root, head, integrate=True)
+
+    assert result.returncode == 0, result.stderr
+    assert values["backend_scope"] == "full"
+    assert values["frontend_scope"] == "full"
+    assert values["run_tauri"] == "true"
+
+
 def test_tauri_change_runs_desktop_gate_only(tmp_path: Path) -> None:
     root, base = _repo(tmp_path, {"frontend/src-tauri/src/lib.rs": "fn main() {}\n"})
     _change(root, "frontend/src-tauri/src/lib.rs", "fn main() { println!(\"x\"); }\n")
@@ -615,6 +626,37 @@ def test_integration_keeps_a_localized_product_change_targeted(
     assert _tests(values, "backend_tests") == ["tests/test_note_writer.py"]
     assert values["run_tauri"] == "false"
     assert values["fallback"] == "false"
+
+
+@pytest.mark.parametrize(
+    ("side", "matched", "unmatched", "test_file"),
+    [
+        (
+            "backend",
+            "backend/app/services/note_writer.py",
+            "backend/app/services/card_renderer.py",
+            "backend/tests/test_note_writer.py",
+        ),
+        (
+            "frontend",
+            "frontend/src/lib/noteWriter.ts",
+            "frontend/src/lib/cardRenderer.ts",
+            "frontend/src/lib/noteWriter.test.ts",
+        ),
+    ],
+)
+def test_unmatched_module_escalates_even_when_other_module_matches(
+    tmp_path: Path, side: str, matched: str, unmatched: str, test_file: str
+) -> None:
+    root, base = _repo(tmp_path, {matched: "", unmatched: "", test_file: ""})
+    _change(root, matched, "# update matched module\n")
+    _change(root, unmatched, "# update unmatched module\n")
+
+    result, values = _plan(root, base)
+
+    assert result.returncode == 0, result.stderr
+    assert values[f"{side}_scope"] == "full"
+    assert unmatched in values["reason"]
 
 
 def test_composite_action_change_is_validation_tooling(tmp_path: Path) -> None:

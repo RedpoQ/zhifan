@@ -374,14 +374,14 @@ def _select_backend(
             if stem in GENERIC_STEMS or domain in GENERIC_STEMS:
                 return "full", (), f"generic backend module changed: {changed}"
             mention = re.compile(rf"(?<![A-Za-z0-9_]){re.escape(stem)}(?![A-Za-z0-9_])")
-            for test_path in test_files:
-                relative = _relative(test_path, root, "backend")
-                if domain and domain in Path(relative).stem:
-                    candidates.add(relative)
-                elif mention.search(contents[test_path]):
-                    candidates.add(relative)
-        if not candidates:
-            return "full", (), "no backend regression test could be selected safely"
+            matches = {
+                _relative(test_path, root, "backend")
+                for test_path in test_files
+                if (domain and domain in test_path.stem) or mention.search(contents[test_path])
+            }
+            if not matches:
+                return "full", (), f"no backend regression test matched: {changed}"
+            candidates.update(matches)
         if len(candidates) > 40:
             return "full", (), "backend impact is too broad for targeted validation"
     elif validation_tests and not candidates:
@@ -416,12 +416,14 @@ def _select_frontend(
             if stem in GENERIC_STEMS:
                 return "full", (), f"generic frontend module changed: {changed}"
             mention = re.compile(rf"(?<![A-Za-z0-9_]){re.escape(stem)}(?![A-Za-z0-9_])")
-            for test_path in test_files:
-                relative = _relative(test_path, root, "frontend")
-                if stem in Path(relative).stem or mention.search(contents[test_path]):
-                    candidates.add(relative)
-        if not candidates:
-            return "full", (), "no frontend regression test could be selected safely"
+            matches = {
+                _relative(test_path, root, "frontend")
+                for test_path in test_files
+                if stem in test_path.stem or mention.search(contents[test_path])
+            }
+            if not matches:
+                return "full", (), f"no frontend regression test matched: {changed}"
+            candidates.update(matches)
         if len(candidates) > 30:
             return "full", (), "frontend impact is too broad for targeted validation"
     return "targeted", tuple(sorted(candidates)), None
