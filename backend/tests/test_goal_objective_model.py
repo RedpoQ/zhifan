@@ -393,9 +393,13 @@ def test_contract_json_and_runtime_family_validation_and_detached_candidate(db):
     assert json.loads(prepared.criterion_json) == {"required": ["定义"]}
     for key, value in (("action_text", ""), ("condition", []), ("criterion", {}),
                        ("criterion", {"bad": float("nan")}), ("condition", {"bad": object()}),
-                       ("construct_family", "future_construct"), ("sources", ())):
+                       ("construct_family", "future_construct"),
+                       ("sources", ("not-a-selection",))):
         with pytest.raises(ValueError):
             service.prepare_objective(**{**args, key: value})
+    # An empty selection tuple is the one representation of "no material"; it is
+    # valid on its own and needs no second type.
+    assert service.prepare_objective(**{**args, "sources": ()}).sources == ()
     with pytest.raises(ValueError):
         service.create_objective_version(replace(prepared, construct_family="unsupported"), db_path=db)
     with pytest.raises(ValueError):

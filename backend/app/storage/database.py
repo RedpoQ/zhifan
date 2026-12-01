@@ -555,10 +555,15 @@ def _migrate_existing_database(connection: sqlite3.Connection) -> None:
         SELECT current_content_revision_id FROM documents WHERE documents.id = learning_units.document_id
     ) WHERE content_revision_id IS NULL""")
     from .history import ensure_instrument_snapshot, observation_context
-    for question in connection.execute("SELECT * FROM questions WHERE instrument_snapshot_json IS NULL").fetchall():
+    # A material-free instrument has no LearningUnit to reconstruct a snapshot from;
+    # inventing one would fabricate material identity, so these rows stay NULL.
+    for question in connection.execute(
+            "SELECT * FROM questions WHERE instrument_snapshot_json IS NULL AND learning_unit_id IS NOT NULL").fetchall():
         ensure_instrument_snapshot(connection, question)
     for attempt in connection.execute("SELECT * FROM answer_attempts WHERE observation_context_json IS NULL").fetchall():
         question = connection.execute("SELECT * FROM questions WHERE id = ?", (attempt["question_id"],)).fetchone()
+        if question["learning_unit_id"] is None:
+            continue
         snapshot = ensure_instrument_snapshot(connection, question)
         connection.execute("UPDATE answer_attempts SET observation_context_json = ? WHERE id = ?",
                            (json.dumps(observation_context(snapshot, legacy=True)), attempt["id"]))

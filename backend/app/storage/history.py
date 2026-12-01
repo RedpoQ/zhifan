@@ -97,22 +97,31 @@ def instrument_snapshot(
     unit = conn.execute(
         "SELECT * FROM learning_units WHERE id = ?", (question["learning_unit_id"],)
     ).fetchone()
-    doc = conn.execute("SELECT * FROM documents WHERE id = ?", (unit["document_id"],)).fetchone()
+    doc = None
+    if unit is not None:
+        doc = conn.execute("SELECT * FROM documents WHERE id = ?", (unit["document_id"],)).fetchone()
     limitations = ["bounded_instrument_context_only"]
+    if unit is None:
+        # A material-free Objective has no source context to recover. Name the
+        # absence instead of reconstructing identities it never had.
+        limitations.append("no_material_scope")
     if legacy:
         limitations += ["legacy_reconstruction_not_original_capture", "historical_delivery_unknown",
                          "historical_generation_and_scorer_versions_unknown"]
     refs = _json(question["source_refs_json"], [])
     contexts = []
     # The generator receives only this LU's material, never the full document.
-    scope_refs = (
-        getattr(admitted_scope, "material_refs", [])
-        if objective_bound else _json(unit["source_refs_json"], [])
-    )
+    if unit is None:
+        candidates = []
+    else:
+        scope_refs = (
+            getattr(admitted_scope, "material_refs", [])
+            if objective_bound else _json(unit["source_refs_json"], [])
+        )
+        candidates = (scope_refs if isinstance(scope_refs, list) else [])
+        if not objective_bound:
+            candidates += refs if isinstance(refs, list) else []
     seen = set()
-    candidates = (scope_refs if isinstance(scope_refs, list) else [])
-    if not objective_bound:
-        candidates += refs if isinstance(refs, list) else []
     for ref in candidates:
         if not isinstance(ref, dict):
             limitations.append("invalid_source_ref")
@@ -140,7 +149,7 @@ def instrument_snapshot(
                              "pageEnd": chunk["page_end"], "section": chunk["section"],
                              "text": chunk["content"]})
     fingerprint = None
-    if not legacy:
+    if not legacy and doc is not None:
         metadata = sidecar_directory(Path(doc["file_path"]).parent, doc["current_content_revision_id"]) / "metadata.json"
         if metadata.exists():
             fingerprint = _json(metadata.read_text(encoding="utf-8"), {}).get("sourceFingerprint")
@@ -155,15 +164,16 @@ def instrument_snapshot(
     return {
         "formatVersion": 1, "id": f"instrument:{question['id']}:v1",
         "capturedAt": datetime.now(UTC).isoformat(), "legacyReconstruction": legacy,
-        "questionId": question["id"], "documentId": doc["id"],
-        "learningUnitId": unit["id"], "contentRevisionId": unit["content_revision_id"],
+        "questionId": question["id"], "documentId": doc["id"] if doc is not None else None,
+        "learningUnitId": unit["id"] if unit is not None else None,
+        "contentRevisionId": unit["content_revision_id"] if unit is not None else None,
         "delivery": delivery, "declaredInteractionMode": question["interaction_mode"],
         "type": question["type"], "answer": question["answer"], "standardTextAnswer": standard_text,
         "correctAnswers": _json(question["correct_answers_json"], []),
         "declaredOptions": _json(question["options_json"], []),
         "explanation": question["explanation"], "evaluationCriterion": _json(question["evaluation_json"], {}),
         "sourceRefs": refs, "context": contexts,
-        **({} if objective_bound else {
+        **({} if objective_bound or unit is None else {
             "learningUnitContext": {"title": unit["title"], "summary": unit["summary"],
                                     "keyPoints": _json(unit["key_points_json"], []),
                                     "difficulties": _json(unit["difficulties_json"], [])},
@@ -187,11 +197,14 @@ def _validate_instrument_snapshot(
         if (snapshot.get("questionId") != question["id"]
                 or snapshot.get("learningUnitId") != question["learning_unit_id"]):
             raise ValueError("v2 instrument snapshot question identity is inconsistent")
-        unit = conn.execute(
+        unit = None if question["learning_unit_id"] is None else conn.execute(
             "SELECT document_id, content_revision_id FROM learning_units WHERE id = ?",
             (question["learning_unit_id"],),
         ).fetchone()
-        if unit is None or (snapshot.get("documentId"), snapshot.get("contentRevisionId")) != (
+        if question["learning_unit_id"] is None:
+            if snapshot.get("documentId") is not None or snapshot.get("contentRevisionId") is not None:
+                raise ValueError("material-free v2 instrument snapshot declares material identity")
+        elif unit is None or (snapshot.get("documentId"), snapshot.get("contentRevisionId")) != (
             unit["document_id"], unit["content_revision_id"],
         ):
             raise ValueError("v2 instrument snapshot material identity is inconsistent")
