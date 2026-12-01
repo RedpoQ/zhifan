@@ -75,7 +75,7 @@
 | Storage：Goal/Objective | 密封版本集的事务内原语 | 版本集不可变性与 `BEGIN IMMEDIATE` 所有权 | `version_set_transaction`、`get_*_version`、`insert_*` | `app/storage/goal_objective_repository.py` |
 | 数据模型与纯契约 | Pydantic API 模型、题型归一、学习者文本契约 | 无持久状态；纯函数/常量 | `app.models.schemas`、`normalize_question_type`、`require_learner_text_contract` | `app/models/`（`schemas.py`、`question_types.py`、`question_delivery.py`、`desktop_config.py`） |
 
-`app/services/` 共 50 个业务模块 + `__init__.py`（另 `agent/` 子包 23 个模块 + `__init__.py`）；桶文件只重导出，不承载逻辑。模块类型见 §2.0。计数命令：`ls app/services/*.py | grep -v __init__ | wc -l`。
+`app/services/` 共 69 个业务模块 + `__init__.py`（另 `agent/` 子包 30 个模块 + `__init__.py`；计数 2026-12-01，同日 #287/#288/#289 新增 `teaching_organization`、`units_policy`、`weakness_write_service` 等模块）；桶文件只重导出，不承载逻辑。模块类型见 §2.0。计数命令：`ls app/services/*.py | grep -v __init__ | wc -l`。
 
 ### 2.2 前端
 
