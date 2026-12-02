@@ -202,30 +202,46 @@ def _capture_grounding(
     }, bindings
 
 
-def create_objective_version(
-    candidate: ObjectiveCandidate, *, db_path: Path, objective_id: str | None = None,
+def insert_objective_version(
+    conn: sqlite3.Connection, candidate: ObjectiveCandidate, *, objective_id: str | None = None,
 ) -> dict[str, Any]:
-    # Revalidate even directly constructed candidates before acquiring a lock.
+    """Seal one version inside the caller's transaction.
+
+    This is the entry point for a caller that already owns a transaction and a
+    commit point (an orchestrator combining this write with its own row, see
+    ``study_thread_objective``). ``create_objective_version`` is the standalone
+    spelling for callers that own nothing yet. Both revalidate the candidate
+    under the write lock, so a stale or directly constructed one cannot skip the
+    checks in ``prepare_objective``.
+    """
     candidate = prepare_objective(
         action_text=candidate.action_text, content_text=candidate.content_text,
         condition=json.loads(candidate.condition_json), criterion=json.loads(candidate.criterion_json),
         construct_family=candidate.construct_family, sources=candidate.sources,
     )
+    if not conn.in_transaction:
+        raise ValueError("sealing an Objective version requires a transaction")
     identity = _text(objective_id, "objective_id") if objective_id is not None else f"objective_{uuid.uuid4().hex}"
     version_id = f"objective_version_{uuid.uuid4().hex}"
+    timestamp = datetime.now(UTC).isoformat()
+    snapshot, bindings = _capture_grounding(conn, candidate, timestamp)
+    repository.insert_objective_version_set(
+        conn, objective_id=identity, version_id=version_id, new_identity=objective_id is None,
+        action_text=candidate.action_text, content_text=candidate.content_text,
+        condition_json=candidate.condition_json, criterion_json=candidate.criterion_json,
+        construct_family=candidate.construct_family,
+        grounding_snapshot_json=json.dumps(snapshot, ensure_ascii=False, allow_nan=False),
+        bindings=bindings, timestamp=timestamp,
+    )
+    return dict(repository.get_objective_version(conn, version_id))
+
+
+def create_objective_version(
+    candidate: ObjectiveCandidate, *, db_path: Path, objective_id: str | None = None,
+) -> dict[str, Any]:
     with closing(get_connection(db_path)) as conn:
         with repository.version_set_transaction(conn):
-            timestamp = datetime.now(UTC).isoformat()
-            snapshot, bindings = _capture_grounding(conn, candidate, timestamp)
-            repository.insert_objective_version_set(
-                conn, objective_id=identity, version_id=version_id, new_identity=objective_id is None,
-                action_text=candidate.action_text, content_text=candidate.content_text,
-                condition_json=candidate.condition_json, criterion_json=candidate.criterion_json,
-                construct_family=candidate.construct_family,
-                grounding_snapshot_json=json.dumps(snapshot, ensure_ascii=False, allow_nan=False),
-                bindings=bindings, timestamp=timestamp,
-            )
-        return dict(repository.get_objective_version(conn, version_id))
+            return insert_objective_version(conn, candidate, objective_id=objective_id)
 
 
 def create_goal_version(
@@ -307,6 +323,18 @@ def grounding_freshness(conn: sqlite3.Connection, snapshot: dict[str, Any]) -> d
     return {"sources": results, "overall": overall or ("current" if results else "unknown")}
 
 
+def _version_view(conn: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any]:
+    """The wire representation of one sealed version: row + derived freshness."""
+    snapshot = json.loads(row["grounding_snapshot_json"])
+    return {
+        **dict(row), "grounding": snapshot,
+        "learningUnitBindings": [
+            dict(binding) for binding in repository.get_objective_bindings(conn, str(row["id"]))
+        ],
+        "freshness": grounding_freshness(conn, snapshot),
+    }
+
+
 def read_objective_version(*, db_path: Path, version_id: str) -> dict[str, Any] | None:
     with closing(get_connection(db_path)) as conn:
         # Snapshot and derived freshness share one read transaction.
@@ -314,12 +342,19 @@ def read_objective_version(*, db_path: Path, version_id: str) -> dict[str, Any] 
         row = repository.get_objective_version(conn, version_id)
         if row is None:
             return None
-        snapshot = json.loads(row["grounding_snapshot_json"])
-        return {
-            **dict(row), "grounding": snapshot,
-            "learningUnitBindings": [dict(binding) for binding in repository.get_objective_bindings(conn, version_id)],
-            "freshness": grounding_freshness(conn, snapshot),
-        }
+        return _version_view(conn, row)
+
+
+def read_objective_version_in_tx(
+    conn: sqlite3.Connection, version_id: str
+) -> dict[str, Any] | None:
+    """Read one version inside the caller's transaction, never a latest lookup."""
+    if not conn.in_transaction:
+        raise ValueError("reading an Objective version in a transaction requires one")
+    row = repository.get_objective_version(conn, version_id)
+    if row is None:
+        return None
+    return _version_view(conn, row)
 
 
 def read_goal_version(*, db_path: Path, version_id: str) -> dict[str, Any] | None:

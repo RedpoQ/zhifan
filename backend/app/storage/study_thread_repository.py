@@ -15,9 +15,13 @@ Deliberate boundaries:
 * **no row is ever deleted here.** Threads are soft-deleted through
   ``deleted_at``; checkpoints are append-only at the schema level, so this
   module deliberately exposes no ``update_checkpoint`` / ``delete_checkpoint``;
-* every thread mutation carries ``revision`` in its ``WHERE`` clause, so a stale
-  writer cannot slip a change in between its read and its write. The caller sees
-  ``rowcount == 0`` and reports ``REVISION_CONFLICT``;
+* every thread mutation of editable content carries ``revision`` in its
+  ``WHERE`` clause, so a stale writer cannot slip a change in between its read
+  and its write. The caller sees ``rowcount == 0`` and reports
+  ``REVISION_CONFLICT``. The one exception is the Objective binding
+  (``bind_objective_version``): it is a pointer to the version the learner just
+  sealed, not editable content, and it is written in the same transaction that
+  seals that version;
 * the challenge binding (thread, session, prompt) is immutable; only ``state``
   and ``updated_at`` move, and only along the transitions the caller allows.
 """
@@ -134,6 +138,33 @@ def update_thread(
         f"UPDATE study_threads SET {', '.join(assignments)}"
         " WHERE id = ? AND revision = ? AND deleted_at IS NULL;",
         params,
+    )
+    return cursor.rowcount
+
+
+def bind_objective_version(
+    conn: sqlite3.Connection,
+    *,
+    thread_id: str,
+    objective_version_id: str,
+    updated_at: str,
+) -> int:
+    """Point this thread at one sealed Objective version.
+
+    The binding is the last version the learner sealed *in this thread*, so it is
+    written without ``expected_revision`` and without bumping ``revision``: it is
+    not part of the revision-guarded editable content (title, source, note, next
+    action), and a stale editor must not be told it conflicts when the learner
+    sealed a goal in another tab. ``updated_at`` moves because it is a real
+    touch of the thread.
+
+    Returns the number of updated rows; ``0`` means the thread does not exist or
+    was soft-deleted, and the caller reports ``RESOURCE_NOT_FOUND``.
+    """
+    cursor = conn.execute(
+        "UPDATE study_threads SET objective_version_id = ?, updated_at = ?"
+        " WHERE id = ? AND deleted_at IS NULL;",
+        (objective_version_id, updated_at, thread_id),
     )
     return cursor.rowcount
 
