@@ -37,7 +37,8 @@ Preconditions:
 - **无 Provider 边界。** 点击 `aria-label="打开教练"`，等待 `aside[aria-label="Agent"]`。当前隔离构建应显示「Agent 暂不可用」；读取 `/api/agent/capability`，保存 `agent-capability.json` 与 `09-coach-no-provider.png`。
 - **有 Provider 的对话。** 仅在授权环境打开面板，填写合成问题并发送。等待终态，记录 run/conversation ID、用户消息、assistant 回复、工具确认与错误；刷新后从 `/api/conversations/:id/messages` 重读。默认驱动不执行此步。
 - **模型生成。** 分别点击「生成本节讲解」「生成本节练习」「AI 出题检验」「生成 AI 点评」。每个动作需保存前后状态、artifact/pack ID 和失败信息；无 Provider 时结果是 `NOT RUN`，不可用提示不等于生成通过。
-- **图解锚点。** 有已存工件时，逐行点击 `[data-testid^="agent-artifact-anchor-"]`，核对中央 `data-view="model"` 且显示的是该行 `data-artifact-id` 对应的内容（交互卡走 OpenUI 渲染器，讲解工件走讲解正文）；再点另一行确认两张图可以分别打开。刷新线程后入口仍在且可再次定位；切换到另一条线程再回来，定位不串。Tab 聚焦 + Enter 与鼠标点击等效。
+- **中央工作台。** 从真实内容入口打开 `/learning`，新建分屏/标签、刷新并核对服务端快照；复习 tab 明确为只读预览，不能在那里提交答案。
+- **图解锚点。** 有已存工件时，逐行点击 `[data-testid^="agent-artifact-anchor-"]`，核对中央 `data-view="model"` 且显示的是该行 `data-artifact-id` 对应的内容（交互卡走 OpenUI 渲染器，讲解工件走讲解正文）；再点另一行确认两张图可以分别打开。刷新线程后入口仍在且可再次定位；切换到另一条线程再回来，定位不串。Tab 聚焦 + Enter 与鼠标点击等效。入口多时（28 份）列表自己有界可滚（`[data-testid="agent-artifact-anchor-list"]`）：滚轮与 Tab 都要能到**最后一行**，面板标题与下方教练正文始终可见。
 
 ## Gotchas
 

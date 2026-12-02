@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -166,6 +166,25 @@ describe('右栏图解入口（#217）', () => {
     renderAnchors()
 
     expect(screen.queryByTestId('agent-artifact-anchors')).not.toBeInTheDocument()
+
+    snapSpy.mockRestore()
+  })
+
+  it('工件很多时入口在独立滚动区里，不挤占教练正文', () => {
+    const many = Array.from({ length: 28 }, (_, index) => `art_${index + 1}`)
+    const snapSpy = vi.spyOn(agentSession, 'getSnapshot').mockReturnValue(
+      threadSnapshot({ artifactIds: many }) as ReturnType<typeof agentSession.getSnapshot>,
+    )
+
+    renderAnchors()
+
+    // 28 条全在列表里（滚动可达，不删减），但列表自己有界，不把下面的面板撑走。
+    expect(screen.getByTestId('agent-artifact-anchor-count')).toHaveTextContent('共 28 份')
+    const list = screen.getByTestId('agent-artifact-anchor-list')
+    expect(list.className).toContain('overflow-y-auto')
+    expect(list.className).toMatch(/max-h-\[/)
+    expect(within(list).getAllByRole('button')).toHaveLength(28)
+    expect(screen.getByTestId('agent-artifact-anchors')).toContainElement(list)
 
     snapSpy.mockRestore()
   })

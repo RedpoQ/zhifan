@@ -253,34 +253,47 @@ export function AgentArtifactAnchors() {
 
   return (
     <div
-      className="space-y-1 border-b border-[var(--border-soft)] px-3 py-2"
+      className="shrink-0 border-b border-[var(--border-soft)] px-3 py-2"
       aria-label="图解入口"
       data-testid="agent-artifact-anchors"
     >
-      <p className="text-xs text-[var(--secondary)]">图解（点一下在中央定位）</p>
-      {artifactIds.map((artifactId, index) => {
-        const title = titles[artifactId]
-        const label = title ? `图解 ${index + 1}：${title}` : `图解 ${index + 1}`
-        return (
-          <Button
-            key={artifactId}
-            type="button"
-            variant="ghost"
-            className="h-auto min-h-8 w-full justify-between gap-2 px-2 py-1 text-left text-xs"
-            data-testid={`agent-artifact-anchor-${index + 1}`}
-            data-artifact-id={artifactId}
-            aria-label={`在中央查看${label}`}
-            title={title ? `${title} → 定位到中央` : '定位到中央'}
-            onClick={() => {
-              agentSession.markArtifactsViewed()
-              threadWorkbenchBridge.openArtifact(threadId, artifactId)
-            }}
-          >
-            <span className="min-w-0 truncate">{label}</span>
-            <span className="shrink-0 text-[var(--muted)]">定位到中央 →</span>
-          </Button>
-        )
-      })}
+      <p className="mb-1 flex items-center justify-between gap-2 text-xs text-[var(--secondary)]">
+        <span>图解（点一下在中央定位）</span>
+        <span data-testid="agent-artifact-anchor-count">共 {artifactIds.length} 份</span>
+      </p>
+      {/*
+        入口会随会话增长（28 份时曾把教练正文整个挤出面板）：列表自己有界可滚，
+        面板标题与下方教练正文各自留空间。键盘 Tab 进入列表时浏览器自动把该行
+        滚到可见区，所以最后一行的鼠标与键盘访问都不依赖滚动条。
+      */}
+      <div
+        className="max-h-[min(38vh,11rem)] space-y-1 overflow-y-auto"
+        data-testid="agent-artifact-anchor-list"
+      >
+        {artifactIds.map((artifactId, index) => {
+          const title = titles[artifactId]
+          const label = title ? `图解 ${index + 1}：${title}` : `图解 ${index + 1}`
+          return (
+            <Button
+              key={artifactId}
+              type="button"
+              variant="ghost"
+              className="h-auto min-h-8 w-full justify-between gap-2 px-2 py-1 text-left text-xs"
+              data-testid={`agent-artifact-anchor-${index + 1}`}
+              data-artifact-id={artifactId}
+              aria-label={`在中央查看${label}`}
+              title={title ? `${title} → 定位到中央` : '定位到中央'}
+              onClick={() => {
+                agentSession.markArtifactsViewed()
+                threadWorkbenchBridge.openArtifact(threadId, artifactId)
+              }}
+            >
+              <span className="min-w-0 truncate">{label}</span>
+              <span className="shrink-0 text-[var(--muted)]">定位到中央 →</span>
+            </Button>
+          )
+        })}
+      </div>
     </div>
   )
 }
