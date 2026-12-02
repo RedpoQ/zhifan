@@ -538,6 +538,40 @@ if ($LASTEXITCODE -ne 0) {
     throw "portable python runtime build failed"
 }
 
+Write-Step "Precompiling backend bytecode"
+$stagedApp = Join-Path $stagingBackend "app"
+$stagedPython = Join-Path $stagingPortablePython "python.exe"
+Assert-PathExists -Path $stagedApp -Message "portable backend app is missing before precompilation"
+Assert-PathExists -Path $stagedPython -Message "portable python runtime is missing before precompilation"
+# ``__pycache__`` copied out of the build tree was written by another interpreter
+# (a developer venv, often another OS), so the packaged interpreter rejects it and
+# recompiles on the first import either way. Drop it and compile with the
+# interpreter that ships: the package then starts without writing bytecode.
+Get-ChildItem -LiteralPath $stagedApp -Recurse -Directory -Filter "__pycache__" -ErrorAction SilentlyContinue |
+    Remove-Item -Recurse -Force
+$pycBefore = @(Get-ChildItem -LiteralPath $stagedApp -Recurse -File -Filter "*.pyc" -ErrorAction SilentlyContinue).Count
+$compileStarted = Get-Date
+Push-Location $stagingBackend
+try {
+    & $stagedPython -m compileall -q (Join-Path $stagingBackend "app")
+    if ($LASTEXITCODE -ne 0) {
+        throw "portable bytecode precompilation failed (python -m compileall -q app)"
+    }
+}
+finally {
+    Pop-Location
+}
+$compileMilliseconds = ((Get-Date) - $compileStarted).TotalMilliseconds
+$pycAfter = @(Get-ChildItem -LiteralPath $stagedApp -Recurse -File -Filter "*.pyc" -ErrorAction SilentlyContinue).Count
+$stagedPyFiles = @(Get-ChildItem -LiteralPath $stagedApp -Recurse -File -Filter "*.py").Count
+if ($pycAfter -le $pycBefore) {
+    throw "portable bytecode precompilation produced no new bytecode (before=$pycBefore after=$pycAfter)"
+}
+if ($pycAfter -lt $stagedPyFiles) {
+    throw "portable bytecode precompilation is incomplete (py=$stagedPyFiles pyc=$pycAfter)"
+}
+Write-Host ("precompiled {0} .pyc for {1} .py in {2:N0} ms" -f $pycAfter, $stagedPyFiles, $compileMilliseconds)
+
 Write-Step "Creating clean data directories"
 Ensure-Directory -Path $stagingData
 Ensure-Directory -Path (Join-Path $stagingData "documents")
