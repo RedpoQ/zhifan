@@ -1,9 +1,14 @@
-// Issue #288 P2: the free-exploration journey driven through the real page.
+// Issue #288 P2 + #153: the free-exploration journey driven through the real page.
 //
 // 一条无来源线程（今日学习台的快速开始）在同一个工作台里跑完：
-//   写下能力目标 → 密封成不可变版本 → 生成一件真实仪器 → 对、错各作答一次
+//   密封一个判据不可执行的目标 → 仪器被拒 → 界面显示 no_executable_instrument
+//   → 换一个可执行的目标 → 生成一件真实仪器 → 对、错各作答一次
 //   → 读回证据账本（supporting + counter）与 claim profile
-//   另密封一个判据不可执行的目标 → 仪器被拒 → 界面显示 no_executable_instrument
+//
+// 线程记住的是它最后密封的那个版本（#153），所以上面这个顺序让「有作答的版本」
+// 就是线程的绑定：重启后从 /threads 点回同一线程、只切「2. 巩固测验」，就能回到
+// 那个版本并读回同一批 Attempt，URL 里没有预先拼进去的 objective 参数。同一线程
+// 更早密封的那个版本只剩显式链接可读，本脚本也会验它。
 //
 // 全程断言 `documents`、`learning_units`、`provider_calls` 增量为 0：没有造假资料，
 // 也没有调用模型。计数一律经公开 HTTP 读，不打开数据库。
@@ -405,27 +410,35 @@ try {
   )
   console.log('PASS 无来源线程只有一个练习入口：能力目标区 + 「题包需要资料」说明，没有题包')
 
-  // --- 密封能力目标 -------------------------------------------------------
+  // --- 判据不可执行：显式的 no_executable_instrument ------------------------
+  // 先走拒绝，再换一个可执行的目标作答。线程记住的是它**最后密封**的版本，所以
+  // 这里让那次拒绝先发生：重启后回到的正是有作答的那个版本，续学入口才有意义。
   await evaluate(setValue('#objective-action', '回忆并写出'))
-  await evaluate(setValue('#objective-content', '函数定义的三个必要条件'))
+  await evaluate(setValue('#objective-content', '函数定义的另外两个必要条件'))
   await evaluate(setValue('#objective-criterion-1', FROZEN_TEXT))
+  const addedCriterion = await evaluate(clickTestId('objective-add-criterion'))
+  if (!addedCriterion) await fail('找不到「再加一条判据」按钮')
+  await until(
+    () => evaluate('Boolean(document.querySelector("#objective-criterion-2"))'),
+    'second criterion input',
+  ).catch(() => fail('加判据后没有第二个判据输入框'))
+  await evaluate(setValue('#objective-criterion-2', '另一个与第一条并列的判据。'))
   await evaluate(clickTestId('objective-seal'))
-  const firstVersionId = await until(
+  const refusedVersionId = await until(
     () => evaluate(
       `document.querySelector('[data-testid="thread-objective-section"]')?.getAttribute('data-objective-version-id') || ''`,
     ),
     'sealed objective version',
   ).catch(() => fail('密封能力目标后没有读到目标版本'))
-  const firstVersion = await objectiveApi(`/api/objectives/${firstVersionId}`)
-  assert.equal(firstVersion.grounding.sourceMode, 'no_material', '零素材目标应声明 no_material')
-  assert.equal(firstVersion.freshness.overall, 'not_applicable', '无素材目标没有资料新鲜度')
+  const refusedVersion = await objectiveApi(`/api/objectives/${refusedVersionId}`)
+  assert.equal(refusedVersion.grounding.sourceMode, 'no_material', '零素材目标应声明 no_material')
+  assert.equal(refusedVersion.freshness.overall, 'not_applicable', '无素材目标没有资料新鲜度')
   await until(
-    () => evaluate(`location.search.includes(${JSON.stringify(firstVersionId)})`),
+    () => evaluate(`location.search.includes(${JSON.stringify(refusedVersionId)})`),
     'objective id in url',
   ).catch(() => fail('密封后的版本 ID 没有写进 URL'))
-  console.log(`PASS 密封能力目标 → 版本 ${firstVersionId}（no_material，刷新可回读）`)
+  console.log(`PASS 密封能力目标 → 版本 ${refusedVersionId}（no_material，刷新可回读）`)
 
-  // --- 一件真实仪器：对、错各一次 -----------------------------------------
   await until(
     () => evaluate('!document.body.innerText.includes("正在读取证据…")'),
     'evidence read settled',
@@ -442,135 +455,6 @@ try {
     true,
     '找不到「生成仪器」按钮',
   )
-  await until(
-    () => evaluate('Boolean(document.querySelector(\'[data-testid="objective-answer-input"]\'))'),
-    'instrument answer input',
-  ).catch(async () => {
-    const state = await evaluate(
-      `document.querySelector('[data-objective-instrument-status]')?.getAttribute('data-objective-instrument-status') ?? 'MISSING'`,
-    )
-    throw new Error(`生成仪器后没有出现作答输入（instrument=${state}）\n--- body ---\n${await bodyText()}`)
-  })
-
-  async function answer(text) {
-    // 上一题提交期间按钮是 disabled、输入框会被清空；等界面回到「可再提交」
-    // 状态再动手，否则点击落在 disabled 按钮上什么也不会发生。
-    await until(
-      () => evaluate(`(() => {
-        const submit = document.querySelector('[data-testid="objective-answer-submit"]')
-        const input = document.querySelector('[data-testid="objective-answer-input"]')
-        return Boolean(submit) && Boolean(input) && !submit.disabled && input.value === ''
-      })()`),
-      'answer form ready',
-    )
-    const beforeCount = (await objectiveApi(`/api/objectives/${firstVersionId}/evidence`)).records.length
-    await evaluate(setValue('[data-testid="objective-answer-input"]', text))
-    await evaluate(clickTestId('objective-answer-submit'))
-    let lastSeen = 'still zero records'
-    await until(async () => {
-      try {
-        const current = (await objectiveApi(`/api/objectives/${firstVersionId}/evidence`)).records.length
-        lastSeen = `records=${current} (before=${beforeCount})`
-        return current > beforeCount
-      } catch (error) {
-        lastSeen = `read failed: ${error.message ?? error}`
-        return false
-      }
-    }, `attempt recorded for ${JSON.stringify(text)}`).catch(async () => {
-      throw new Error(`提交作答后证据账本没有新增 Attempt（${lastSeen}）\n--- body ---\n${await bodyText()}`)
-    })
-  }
-
-  await answer(FROZEN_TEXT)
-  await answer(WRONG_TEXT)
-
-  const ledger = await objectiveApi(`/api/objectives/${firstVersionId}/evidence`)
-  assert.deepEqual(
-    ledger.records.map((record) => record.contribution),
-    ['supporting', 'counter'],
-    '同一仪器的一次满足与一次不满足应各留一条贡献',
-  )
-  const claim = await objectiveApi(`/api/objectives/${firstVersionId}/claim-profile`)
-  assert.equal(claim.supported, true, 'claim profile 应为支持')
-  assert.equal(claim.contested, true, 'claim profile 应为反对')
-  assert.deepEqual(claim.coverageReasonCodes, [], '可执行仪器不应带覆盖理由')
-  assert.equal(claim.coverageStatus, 'observed', '有可判定贡献即已观测')
-  console.log('PASS 仪器作答：一次正确一次错误 → 账本 supporting + counter，profile 支持且反对')
-
-  // --- 界面呈现的是后端结论 -----------------------------------------------
-  await until(
-    () => evaluate('document.querySelectorAll(\'[data-testid="objective-evidence-record"]\').length === 2'),
-    'two ledger rows',
-  ).catch(() => fail('证据账本界面没有列出两条记录'))
-  const contributions = await evaluate(
-    `Array.from(document.querySelectorAll('[data-testid="objective-evidence-record"]')).map(r => r.getAttribute('data-contribution'))`,
-  )
-  assert.deepEqual(contributions, ['supporting', 'counter'], '界面记录的顺序与贡献应来自后端账本')
-  assert.equal(
-    await evaluate(hasText('支持')),
-    true,
-    '界面应显示支持',
-  )
-  assert.equal(
-    await evaluate(hasText('反对')),
-    true,
-    '界面应显示反对',
-  )
-  assert.equal(
-    await evaluate(
-      `document.querySelector('[data-testid="objective-claim-conclusion"]')?.getAttribute('data-objective-claim-conclusion')`,
-    ),
-    'both',
-    '界面结论应是与后端一致的「支持与反对并存」',
-  )
-  console.log('PASS 界面只呈现后端结论：两条记录 支持 / 反对，结论 both')
-
-  // --- 刷新后回读同一个版本 ------------------------------------------------
-  await navigate(`${web}${threadPath}?tab=challenge&objective=${firstVersionId}`)
-  await until(
-    () => evaluate(
-      `document.querySelector('[data-testid="thread-objective-section"]')?.getAttribute('data-objective-version-id') || ''`,
-    ),
-    'objective restored from url',
-  ).catch(async () => {
-    throw new Error(
-      `刷新后没有回读到同一个目标版本（search=${await evaluate('location.search')}）\n--- body ---\n${await bodyText()}`,
-    )
-  })
-  await until(
-    () => evaluate('document.querySelectorAll(\'[data-testid="objective-evidence-record"]\').length === 2'),
-    'ledger restored after reload',
-  ).catch(() => fail('刷新后证据账本没有读回两条记录'))
-  const afterReload = await objectiveApi(`/api/objectives/${firstVersionId}/evidence`)
-  assert.equal(afterReload.records.length, 2, '刷新只读，不产生新 Attempt')
-  console.log('PASS 刷新回读：同一版本、两条记录，Attempt 没有新增')
-
-  // --- 判据不可执行：显式的 no_executable_instrument ------------------------
-  await evaluate(clickTestId('objective-replace'))
-  await until(() => evaluate('Boolean(document.querySelector("#objective-action"))'), 'seal form again')
-  assert.equal(
-    await evaluate('location.search.includes("objective=")'),
-    false,
-    '换目标后 URL 里的旧版本 ID 应被移除',
-  )
-  await evaluate(setValue('#objective-action', '回忆并写出'))
-  await evaluate(setValue('#objective-content', '函数定义的另外两个必要条件'))
-  await evaluate(setValue('#objective-criterion-1', FROZEN_TEXT))
-  const addedCriterion = await evaluate(clickTestId('objective-add-criterion'))
-  if (!addedCriterion) await fail('找不到「再加一条判据」按钮')
-  await until(
-    () => evaluate('Boolean(document.querySelector("#objective-criterion-2"))'),
-    'second criterion input',
-  ).catch(() => fail('加判据后没有第二个判据输入框'))
-  await evaluate(setValue('#objective-criterion-2', '另一个与第一条并列的判据。'))
-  await evaluate(clickTestId('objective-seal'))
-  const secondVersionId = await until(
-    () => evaluate(
-      `(() => { const id = document.querySelector('[data-testid="thread-objective-section"]')?.getAttribute('data-objective-version-id') || ''; return id && id !== ${JSON.stringify(firstVersionId)} ? id : '' })()`,
-    ),
-    'second sealed objective version',
-  ).catch(() => fail('第二条判据的目标没有密封出新的版本'))
-  await evaluate(clickTestId('objective-instrument-generate'))
   await until(
     () => evaluate('Boolean(document.querySelector(\'[data-testid="objective-instrument-refusal"]\'))'),
     'instrument refusal',
@@ -606,9 +490,9 @@ try {
     false,
     '界面不应把不可执行说成「未支持」',
   )
-  const secondProfile = await objectiveApi(`/api/objectives/${secondVersionId}/claim-profile`)
+  const refusedProfile = await objectiveApi(`/api/objectives/${refusedVersionId}/claim-profile`)
   assert.deepEqual(
-    secondProfile.coverageReasonCodes,
+    refusedProfile.coverageReasonCodes,
     ['no_executable_instrument'],
     '读取同一版本时后端也报 no_executable_instrument',
   )
@@ -625,7 +509,167 @@ try {
     true,
     '结论行应逐字显示 no_executable_instrument',
   )
+  const refusedLedger = await objectiveApi(`/api/objectives/${refusedVersionId}/evidence`)
+  assert.equal(refusedLedger.records.length, 0, '被拒的目标版本不应有任何 Attempt')
   console.log('PASS 判据不可执行 → 仪器被拒（no_executable_instrument + 原因），读取同一版本同样如实显示')
+
+  // --- 换一个可执行的目标：真实仪器，对、错各一次 --------------------------
+  // 这一版本是线程最后密封的那个，重启后应当由正常入口回到它。
+  await evaluate(clickTestId('objective-replace'))
+  await until(() => evaluate('Boolean(document.querySelector("#objective-action"))'), 'seal form again')
+  assert.equal(
+    await evaluate('location.search.includes("objective=")'),
+    false,
+    '换目标后 URL 里的旧版本 ID 应被移除',
+  )
+  // 「换一个能力目标」保留上一版填过的判据行（表单不清空），所以这里像用户一样
+  // 先删掉多出来的那条，只留一条可执行判据。
+  assert.equal(
+    await evaluate(`(() => {
+      const el = document.querySelector('[aria-label="删除判据文本 2"]')
+      if (!el) return false
+      el.click()
+      return true
+    })()`),
+    true,
+    '找不到「删除判据文本 2」按钮',
+  )
+  await until(
+    () => evaluate('!document.querySelector("#objective-criterion-2")'),
+    'second criterion removed',
+  ).catch(() => fail('删除判据后第二个判据输入框仍在'))
+  await evaluate(setValue('#objective-action', '回忆并写出'))
+  await evaluate(setValue('#objective-content', '函数定义的三个必要条件'))
+  await evaluate(setValue('#objective-criterion-1', FROZEN_TEXT))
+  await evaluate(clickTestId('objective-seal'))
+  const answeredVersionId = await until(
+    () => evaluate(
+      `(() => { const id = document.querySelector('[data-testid="thread-objective-section"]')?.getAttribute('data-objective-version-id') || ''; return id && id !== ${JSON.stringify(refusedVersionId)} ? id : '' })()`,
+    ),
+    'second sealed objective version',
+  ).catch(() => fail('换目标后没有密封出新的版本'))
+  await until(
+    () => evaluate(`location.search.includes(${JSON.stringify(answeredVersionId)})`),
+    'answered version id in url',
+  ).catch(() => fail('新版本的 ID 没有写进 URL'))
+  console.log(`PASS 换一个能力目标 → 版本 ${answeredVersionId}（可执行，等待作答）`)
+
+  await until(
+    () => evaluate('!document.body.innerText.includes("正在读取证据…")'),
+    'evidence read settled again',
+  )
+  await waitUntilStable(
+    evaluate,
+    `document.querySelector('[data-objective-instrument-status]')?.getAttribute('data-objective-instrument-status') ?? ''`,
+    'instrument panel stable again',
+  )
+  assert.equal(
+    await evaluate(clickTestId('objective-instrument-generate')),
+    true,
+    '找不到「生成仪器」按钮',
+  )
+  await until(
+    () => evaluate('Boolean(document.querySelector(\'[data-testid="objective-answer-input"]\'))'),
+    'instrument answer input',
+  ).catch(async () => {
+    const state = await evaluate(
+      `document.querySelector('[data-objective-instrument-status]')?.getAttribute('data-objective-instrument-status') ?? 'MISSING'`,
+    )
+    throw new Error(`生成仪器后没有出现作答输入（instrument=${state}）\n--- body ---\n${await bodyText()}`)
+  })
+
+  async function answer(text) {
+    // 上一题提交期间按钮是 disabled、输入框会被清空；等界面回到「可再提交」
+    // 状态再动手，否则点击落在 disabled 按钮上什么也不会发生。
+    await until(
+      () => evaluate(`(() => {
+        const submit = document.querySelector('[data-testid="objective-answer-submit"]')
+        const input = document.querySelector('[data-testid="objective-answer-input"]')
+        return Boolean(submit) && Boolean(input) && !submit.disabled && input.value === ''
+      })()`),
+      'answer form ready',
+    )
+    const beforeCount = (await objectiveApi(`/api/objectives/${answeredVersionId}/evidence`)).records.length
+    await evaluate(setValue('[data-testid="objective-answer-input"]', text))
+    await evaluate(clickTestId('objective-answer-submit'))
+    let lastSeen = 'still zero records'
+    await until(async () => {
+      try {
+        const current = (await objectiveApi(`/api/objectives/${answeredVersionId}/evidence`)).records.length
+        lastSeen = `records=${current} (before=${beforeCount})`
+        return current > beforeCount
+      } catch (error) {
+        lastSeen = `read failed: ${error.message ?? error}`
+        return false
+      }
+    }, `attempt recorded for ${JSON.stringify(text)}`).catch(async () => {
+      throw new Error(`提交作答后证据账本没有新增 Attempt（${lastSeen}）\n--- body ---\n${await bodyText()}`)
+    })
+  }
+
+  await answer(FROZEN_TEXT)
+  await answer(WRONG_TEXT)
+
+  const ledger = await objectiveApi(`/api/objectives/${answeredVersionId}/evidence`)
+  assert.deepEqual(
+    ledger.records.map((record) => record.contribution),
+    ['supporting', 'counter'],
+    '同一仪器的一次满足与一次不满足应各留一条贡献',
+  )
+  const claim = await objectiveApi(`/api/objectives/${answeredVersionId}/claim-profile`)
+  assert.equal(claim.supported, true, 'claim profile 应为支持')
+  assert.equal(claim.contested, true, 'claim profile 应为反对')
+  assert.deepEqual(claim.coverageReasonCodes, [], '可执行仪器不应带覆盖理由')
+  assert.equal(claim.coverageStatus, 'observed', '有可判定贡献即已观测')
+  console.log('PASS 仪器作答：一次正确一次错误 → 账本 supporting + counter，profile 支持且反对')
+
+  // --- 界面呈现的是后端结论 -----------------------------------------------
+  await until(
+    () => evaluate('document.querySelectorAll(\'[data-testid="objective-evidence-record"]\').length === 2'),
+    'two ledger rows',
+  ).catch(() => fail('证据账本界面没有列出两条记录'))
+  const contributions = await evaluate(
+    `Array.from(document.querySelectorAll('[data-testid="objective-evidence-record"]')).map(r => r.getAttribute('data-contribution'))`,
+  )
+  assert.deepEqual(contributions, ['supporting', 'counter'], '界面记录的顺序与贡献应来自后端账本')
+  assert.equal(
+    await evaluate(hasText('支持')),
+    true,
+    '界面应显示支持',
+  )
+  assert.equal(
+    await evaluate(hasText('反对')),
+    true,
+    '界面应显示反对',
+  )
+  assert.equal(
+    await evaluate(
+      `document.querySelector('[data-testid="objective-claim-conclusion"]')?.getAttribute('data-objective-claim-conclusion')`,
+    ),
+    'both',
+    '界面结论应是与后端一致的「支持与反对并存」',
+  )
+  console.log('PASS 界面只呈现后端结论：两条记录 支持 / 反对，结论 both')
+
+  // --- 显式旧版本深链接仍然可读 --------------------------------------------
+  await navigate(`${web}${threadPath}?tab=challenge&objective=${answeredVersionId}`)
+  await until(
+    () => evaluate(
+      `document.querySelector('[data-testid="thread-objective-section"]')?.getAttribute('data-objective-version-id') || ''`,
+    ),
+    'objective restored from url',
+  ).catch(async () => {
+    throw new Error(
+      `刷新后没有回读到同一个目标版本（search=${await evaluate('location.search')}）\n--- body ---\n${await bodyText()}`,
+    )
+  })
+  await until(
+    () => evaluate('document.querySelectorAll(\'[data-testid="objective-evidence-record"]\').length === 2'),
+    'ledger restored after reload',
+  ).catch(() => fail('刷新后证据账本没有读回两条记录'))
+  const afterReload = await objectiveApi(`/api/objectives/${answeredVersionId}/evidence`)
+  assert.equal(afterReload.records.length, 2, '刷新只读，不产生新 Attempt')
+  console.log('PASS 显式链接回读：同一版本、两条记录，Attempt 没有新增')
 
   // --- 增量：没有资料、没有单元、没有模型调用 ------------------------------
   const after = await readCounts()
@@ -643,7 +687,9 @@ try {
     threadId,
     threadPath,
     threadTitle: bundle.thread.title,
-    objectiveVersionId: firstVersionId,
+    // 线程记住的是它最后密封的版本：这里就是唯一有作答的那个。
+    objectiveVersionId: answeredVersionId,
+    refusedObjectiveVersionId: refusedVersionId,
     attemptIds: ledger.records.map((record) => record.attemptId),
     contributions: ledger.records.map((record) => record.contribution),
     claim: {
@@ -685,7 +731,13 @@ try {
     () => evaluate(hasText(restartBefore.threadTitle)),
     'thread title after restart',
   ).catch(() => fail('重启后线程页没有渲染原线程标题'))
-  console.log(`PASS 新会话从线程列表重开同一线程 ${threadId}（标题仍是「${restartBefore.threadTitle}」）`)
+  // 正常入口不带版本参数：只有线程列表点进来这一条动作。
+  assert.equal(
+    await evaluate('location.search.includes("objective=")'),
+    false,
+    `从线程列表进来的 URL 不应带 objective 参数（实际 ${await evaluate('location.search')}）`,
+  )
+  console.log(`PASS 新会话从线程列表重开同一线程 ${threadId}（标题仍是「${restartBefore.threadTitle}」，URL 没有版本参数）`)
 
   const afterRestart = await readCounts()
   assert.equal(afterRestart.threads, restartBefore.threads, '重启后线程数必须与重启前一致')
@@ -693,7 +745,7 @@ try {
   assert.equal(afterRestart.learningUnits - before.learningUnits, 0, '重启后 learning_units 增量为 0')
   assert.equal(afterRestart.providerCalls - before.providerCalls, 0, '重启后 provider_calls 增量为 0')
 
-  const ledgerAfterRestart = await objectiveApi(`/api/objectives/${firstVersionId}/evidence`)
+  const ledgerAfterRestart = await objectiveApi(`/api/objectives/${answeredVersionId}/evidence`)
   assert.deepEqual(
     ledgerAfterRestart.records.map((record) => record.attemptId),
     restartBefore.attemptIds,
@@ -704,7 +756,7 @@ try {
     restartBefore.contributions,
     '重启后每条记录的贡献与重启前一致',
   )
-  const claimAfterRestart = await objectiveApi(`/api/objectives/${firstVersionId}/claim-profile`)
+  const claimAfterRestart = await objectiveApi(`/api/objectives/${answeredVersionId}/claim-profile`)
   assert.deepEqual(
     {
       supported: claimAfterRestart.supported,
@@ -718,9 +770,13 @@ try {
     `PASS 重启后没有新增线程或重复记录：study_threads ${afterRestart.threads}，证据账本仍是 ${restartBefore.attemptIds.length} 条同一批 Attempt`,
   )
 
-  // 从列表进来的线程页不会自己挑一个目标版本（版本身份只在 URL 的 objective 参数里，
-  // StudyThreadPage 有意不存 localStorage 副本）。这里记录实际行为，再走那个 URL
-  // 证明已保存的作答仍然可读。
+  // --- 正常入口续学：只是点了线程列表和「2. 巩固测验」，没有拼 objective 参数 ---
+  const bundleAfterRestart = await objectiveApi(`/api/study-threads/${threadId}`)
+  assert.equal(
+    bundleAfterRestart.thread.objectiveVersionId,
+    restartBefore.objectiveVersionId,
+    '重启后线程在服务端仍指向同一个目标版本',
+  )
   await until(
     () => evaluate('Boolean(document.querySelector(\'[data-testid="workbench-view-quiz"]\'))'),
     'workbench view bar after restart',
@@ -730,18 +786,39 @@ try {
     () => evaluate('Boolean(document.querySelector(\'[data-testid="thread-objective-section"]\'))'),
     'objective section after restart',
   ).catch(() => fail('重启后无来源线程没有渲染能力目标区'))
+  await until(
+    () => evaluate(
+      `document.querySelector('[data-testid="thread-objective-section"]')?.getAttribute('data-objective-version-id') || ''`,
+    ),
+    'objective restored from thread binding',
+  ).catch(() => fail('正常入口没有回到线程保存的目标版本'))
   const versionFromList = await evaluate(
     `document.querySelector('[data-testid="thread-objective-section"]')?.getAttribute('data-objective-version-id') || ''`,
   )
-  if (versionFromList && versionFromList !== firstVersionId) {
-    throw new Error(`从线程列表重开时界面挑了一个不同的目标版本：${versionFromList}`)
-  }
-
-  await navigate(`${web}${threadPath}?tab=challenge&objective=${firstVersionId}`)
+  assert.equal(
+    versionFromList,
+    restartBefore.objectiveVersionId,
+    `正常入口应回到线程上次密封且有作答的版本（实际 ${versionFromList}）`,
+  )
+  // 版本身份来自线程的绑定，不是 URL 里预先拼进去的参数，也不是 localStorage。
+  const searchAtResume = await evaluate('location.search')
+  assert.equal(
+    searchAtResume.includes('objective='),
+    false,
+    `续学入口不应依赖 URL 的 objective 参数（实际 ${searchAtResume}）`,
+  )
   await until(
     () => evaluate(`document.querySelectorAll('[data-testid="objective-evidence-record"]').length === ${restartBefore.attemptIds.length}`),
     'ledger rows after restart',
-  ).catch(() => fail('重启后证据账本界面没有读回重启前的记录'))
+  ).catch(() => fail('重启后正常入口没有读回重启前的证据账本'))
+  const resumedAttemptIds = await evaluate(
+    `Array.from(document.querySelectorAll('[data-testid="objective-evidence-record"]')).map(r => r.getAttribute('data-attempt-id'))`,
+  )
+  assert.deepEqual(
+    resumedAttemptIds,
+    restartBefore.attemptIds,
+    '正常入口读回的必须是重启前那批 Attempt',
+  )
   assert.deepEqual(
     await evaluate(
       `Array.from(document.querySelectorAll('[data-testid="objective-evidence-record"]')).map(r => r.getAttribute('data-contribution'))`,
@@ -756,7 +833,35 @@ try {
     'both',
     '重启后结论仍来自同一份 claim profile',
   )
-  console.log('PASS 已保存的作答在重启后仍可读：同一批记录与同一结论')
+  console.log(
+    `PASS 正常入口续学：从线程列表点回、切到「2. 巩固测验」即回到版本 ${versionFromList}，两条同一批 Attempt 与结论 both，URL 无 objective 参数`,
+  )
+
+  // --- 显式旧版本深链接在新会话里仍然可读 ----------------------------------
+  await navigate(`${web}${threadPath}?tab=challenge&objective=${refusedVersionId}`)
+  await until(
+    () => evaluate(
+      `document.querySelector('[data-testid="thread-objective-section"]')?.getAttribute('data-objective-version-id') === ${JSON.stringify(refusedVersionId)}`,
+    ),
+    'explicit older version readback',
+  ).catch(() => fail('显式旧版本深链接没有读回那个版本'))
+  await until(
+    () => evaluate('!document.body.innerText.includes("正在读取证据…")'),
+    'older version evidence settled',
+  )
+  const refusedLedgerAfterRestart = await objectiveApi(`/api/objectives/${refusedVersionId}/evidence`)
+  assert.equal(
+    refusedLedgerAfterRestart.records.length,
+    0,
+    '那个被拒的旧版本仍然没有 Attempt',
+  )
+  await until(
+    () => evaluate(
+      `document.querySelector('[data-testid="objective-claim-conclusion"]')?.getAttribute('data-objective-claim-conclusion') === 'no_instrument'`,
+    ),
+    'older version conclusion',
+  ).catch(() => fail('旧版本的覆盖结论没有按后端显示'))
+  console.log(`PASS 显式旧版本 ${refusedVersionId} 仍可按 URL 打开，结论仍是 no_instrument 且没有伪造 Attempt`)
 
   await writeFile(
     resolve(evidence, 'result.json'),
@@ -764,12 +869,19 @@ try {
       result: 'PASS',
       scope: 'backend process restart on the same isolated data root',
       threadId,
-      objectiveVersionId: firstVersionId,
+      // 线程最后密封、也是唯一有作答的版本：正常入口回到的就是它。
+      objectiveVersionId: answeredVersionId,
+      // 同一线程里更早密封、被覆盖、只剩显式链接可读的版本。
+      supersededObjectiveVersionId: refusedVersionId,
       attemptIds: restartBefore.attemptIds,
       contributions: restartBefore.contributions,
       threadsBeforeRestart: restartBefore.threads,
       threadsAfterRestart: afterRestart.threads,
       objectiveVersionFromThreadList: versionFromList || null,
+      resumedWithoutObjectiveParam: !searchAtResume.includes('objective='),
+      resumedAttemptIds,
+      resumeSearch: searchAtResume,
+      supersededVersionRecordsAfterRestart: refusedLedgerAfterRestart.records.length,
       counts: {
         documents: afterRestart.documents - before.documents,
         learningUnits: afterRestart.learningUnits - before.learningUnits,
