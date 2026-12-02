@@ -543,12 +543,8 @@ $stagedApp = Join-Path $stagingBackend "app"
 $stagedPython = Join-Path $stagingPortablePython "python.exe"
 Assert-PathExists -Path $stagedApp -Message "portable backend app is missing before precompilation"
 Assert-PathExists -Path $stagedPython -Message "portable python runtime is missing before precompilation"
-# ``__pycache__`` copied out of the build tree was written by another interpreter
-# (a developer venv, often another OS), so the packaged interpreter rejects it and
-# recompiles on the first import either way. Drop it and compile with the
-# interpreter that ships: the package then starts without writing bytecode.
-Get-ChildItem -LiteralPath $stagedApp -Recurse -Directory -Filter "__pycache__" -ErrorAction SilentlyContinue |
-    Remove-Item -Recurse -Force
+# The staging copy excludes existing bytecode. Compile with the interpreter
+# shipped in the archive so the first launch can reuse these files.
 $pycBefore = @(Get-ChildItem -LiteralPath $stagedApp -Recurse -File -Filter "*.pyc" -ErrorAction SilentlyContinue).Count
 $compileStarted = Get-Date
 Push-Location $stagingBackend
