@@ -184,8 +184,11 @@ ReviewTask V1 只支持 `review_learning_unit`。状态只允许
   引用非空但文件缺失/不可读仍为 `false`；没有可解析 provider 时恒为 `false`。
   这与 `GET /agent/providers` 每行的 `credentialConfigured`（「存了凭据吗」）是两个问题：
   keyless 行后者为 `false`，但该 provider 可用（ADR §4.4）。
+- `runtime_state`：`assembling`、`ready` 或 `unavailable`。
+  装配在后台进行。客户端读到 `assembling` 时应重读，直到状态变化。
 - `reason`：当前主导的阻塞事实，顺序固定为
-  `no_runtime` → `no_profile` → `no_active_provider` → `no_credential`，全部就绪时为 `null`。
+  `no_runtime` → `no_profile` → `no_active_provider` → `no_credential`，
+  全部就绪时为 `null`。
   `no_active_provider` 表示“有多个 provider 但没有选中”，与 `no_credential` 是两件事：
   前者要用户选 provider，后者才要用户填 Key。
 - `activeProviderId`：`agent_settings.active_provider_id` 的存储值（用户没选过时为 `null`）。

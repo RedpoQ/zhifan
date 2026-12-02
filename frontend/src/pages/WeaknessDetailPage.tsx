@@ -83,7 +83,7 @@ export function WeaknessDetailPage() {
   if (loading) {
     return (
       <div className="flex h-64 items-center justify-center" data-weakness-detail-status="loading">
-        <Loader2 className="h-6 w-6 animate-spin text-[var(--primary)]" />
+        <Loader2 className="h-6 w-6 motion-safe:animate-spin text-[var(--primary)]" />
         <span className="ml-3 text-sm text-[var(--secondary)]">
           正在加载复习详情...
         </span>

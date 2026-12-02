@@ -286,6 +286,119 @@
     animation: none;
     transform: translateX(64%);
   }
+
+  .motion-backdrop-enter,
+  .motion-dialog-enter,
+  .motion-popover-enter,
+  .motion-panel-enter-right,
+  .motion-step-forward,
+  .motion-step-back,
+  .motion-content-settle {
+    animation: none !important;
+    transform: none !important;
+  }
+}
+
+/* 桌面连续性过渡关键帧（仅合成属性 transform/opacity，140–180ms cubic-bezier(0.22, 1, 0.36, 1)） */
+@keyframes motion-backdrop-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes motion-dialog-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes motion-popover-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 4px, 0) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes motion-panel-in-right {
+  from {
+    opacity: 0;
+    transform: translate3d(12px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes motion-step-forward {
+  from {
+    opacity: 0;
+    transform: translate3d(10px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes motion-step-back {
+  from {
+    opacity: 0;
+    transform: translate3d(-10px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes motion-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.motion-backdrop-enter {
+  animation: motion-backdrop-in var(--duration-micro) var(--ease-desktop) both;
+}
+
+.motion-dialog-enter {
+  animation: motion-dialog-in var(--duration-panel) var(--ease-desktop) both;
+}
+
+.motion-popover-enter {
+  animation: motion-popover-in var(--duration-micro) var(--ease-desktop) both;
+}
+
+.motion-panel-enter-right {
+  animation: motion-panel-in-right var(--duration-panel) var(--ease-desktop) both;
+}
+
+.motion-step-forward {
+  animation: motion-step-forward var(--duration-micro) var(--ease-desktop) both;
+}
+
+.motion-step-back {
+  animation: motion-step-back var(--duration-micro) var(--ease-desktop) both;
+}
+
+.motion-content-settle {
+  animation: motion-fade-in var(--duration-micro) var(--ease-desktop) both;
 }
 
 /* Slim overlay-style desktop scrollbars (4px grid: 8px track) */

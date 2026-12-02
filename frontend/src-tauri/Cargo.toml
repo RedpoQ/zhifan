@@ -25,3 +25,7 @@ sha2 = "0.10"
 
 [target.'cfg(windows)'.dependencies]
 winapi = { version = "0.3", features = ["jobapi2", "handleapi", "processthreadsapi", "winnt"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# Already in the dependency graph through `tauri`/`tao`/`wry`, so this adds no new crate.
+gtk = "0.18"

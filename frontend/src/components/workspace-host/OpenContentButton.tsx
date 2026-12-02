@@ -123,6 +123,7 @@ function OpenContentDialog({ paneId, store, onClose }: OpenContentDialogProps) {
     document: DocumentListItem
     units: Loaded<LearningUnitResponse[]>
   } | null>(null)
+  const [stepDir, setStepDir] = useState<'forward' | 'back' | null>(null)
   const [documentAttempt, setDocumentAttempt] = useState(0)
   const [noteAttempt, setNoteAttempt] = useState(0)
   const [unitAttempt, setUnitAttempt] = useState(0)
@@ -325,13 +326,16 @@ function OpenContentDialog({ paneId, store, onClose }: OpenContentDialogProps) {
       onClick={(event) => {
         if (event.target === event.currentTarget) requestClose()
       }}
-      className="m-auto flex max-h-dvh w-full max-w-md flex-col overflow-hidden rounded-panel border border-[var(--border)] bg-[var(--panel-bg)] p-0 text-[var(--foreground)] shadow-panel backdrop:bg-[var(--ink)]/40"
+      className="motion-dialog-enter m-auto flex max-h-dvh w-full max-w-md flex-col overflow-hidden rounded-panel border border-[var(--border)] bg-[var(--panel-bg)] p-0 text-[var(--foreground)] shadow-panel backdrop:bg-[var(--ink)]/40"
     >
         <div className="flex shrink-0 items-center gap-2 border-b border-[var(--border)] px-4 py-2">
           {unitStep ? (
             <button
               type="button"
-              onClick={() => setUnitStep(null)}
+              onClick={() => {
+                setStepDir('back')
+                setUnitStep(null)
+              }}
               className="flex h-6 items-center gap-1 rounded-control px-1 text-xs text-[var(--secondary)] hover:bg-[var(--state-hover)]"
             >
               <ArrowLeft aria-hidden="true" className="h-4 w-4" />
@@ -352,6 +356,16 @@ function OpenContentDialog({ paneId, store, onClose }: OpenContentDialogProps) {
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
+          <div
+            key={unitStep ? `unit-${unitStep.document.id}` : 'root'}
+            className={
+              stepDir === 'forward'
+                ? 'motion-step-forward'
+                : stepDir === 'back'
+                  ? 'motion-step-back'
+                  : undefined
+            }
+          >
           {unitStep ? (
             <ResourceList
               testId="open-content-units"
@@ -386,6 +400,7 @@ function OpenContentDialog({ paneId, store, onClose }: OpenContentDialogProps) {
                     hint="选择单元"
                     onClick={() => {
                       returnFocusTestId.current = `open-content-document-${document.id}`
+                      setStepDir('forward')
                       setUnitStep({ document, units: { status: 'loading' } })
                     }}
                   />
@@ -442,6 +457,7 @@ function OpenContentDialog({ paneId, store, onClose }: OpenContentDialogProps) {
               />
             </div>
           )}
+          </div>
         </div>
     </dialog>
   )

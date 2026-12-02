@@ -32,6 +32,7 @@ import {
   type BoundUnitReleaseRead,
   type UnitReleaseReads,
 } from '@/lib/study-thread/release-badge'
+import { useSlidingIndicator } from '@/lib/use-sliding-indicator'
 
 import { openContent } from '@/lib/workspace/open-content'
 
@@ -107,6 +108,12 @@ function ThreadsFanout({
   const [confirmingHideUnitId, setConfirmingHideUnitId] = useState<string | null>(null)
   const [hideError, setHideError] = useState<{ unitId: string; message: string } | null>(null)
   const [loaded, setLoaded] = useState(false)
+  const {
+    containerRef: filterTablistRef,
+    indicatorRef: filterIndicatorRef,
+    ready: filterIndicatorReady,
+    indicatorStyle: filterIndicatorStyle,
+  } = useSlidingIndicator({ activeKey: filter })
   const unitIds = useMemo(() => courses.flatMap((course) => course.units.map((unit) => unit.id)), [courses])
   const releaseReads = useUnitReleases(unitIds)
 
@@ -325,15 +332,32 @@ function ThreadsFanout({
       aria-label="我的学习"
       className="mt-2 border-t border-[var(--border-soft)] pt-2"
     >
-      <div className="mb-2 flex items-center gap-1 rounded-control bg-[var(--surface-soft)] p-1" role="tablist" aria-label="我的学习筛选">
+      <div
+        ref={(node) => {
+          filterTablistRef.current = node
+        }}
+        className="relative mb-2 flex items-center gap-1 rounded-control bg-[var(--surface-soft)] p-1"
+        role="tablist"
+        aria-label="我的学习筛选"
+      >
+        {filterIndicatorReady ? (
+          <span
+            ref={filterIndicatorRef}
+            aria-hidden="true"
+            data-motion-indicator="sidebar-filter"
+            className="pointer-events-none absolute rounded-control bg-[var(--panel-bg)] shadow-card"
+            style={filterIndicatorStyle}
+          />
+        ) : null}
         <button
           type="button"
           role="tab"
           aria-selected={filter === 'all'}
+          data-motion-active={filter === 'all' ? 'true' : undefined}
           onClick={() => changeFilter('all')}
-          className={`flex min-h-9 flex-1 items-center justify-center rounded-control px-2 py-1 text-xs font-medium whitespace-nowrap transition-colors ${
+          className={`relative z-10 flex min-h-9 flex-1 items-center justify-center rounded-control px-2 py-1 text-xs font-medium whitespace-nowrap transition-colors ${
             filter === 'all'
-              ? 'bg-[var(--panel-bg)] text-[var(--ink)] shadow-card'
+              ? `${filterIndicatorReady ? 'bg-transparent' : 'bg-[var(--panel-bg)] shadow-card'} text-[var(--ink)]`
               : 'text-[var(--secondary)] hover:text-[var(--ink)]'
           }`}
         >
@@ -343,10 +367,11 @@ function ThreadsFanout({
           type="button"
           role="tab"
           aria-selected={filter === 'due'}
+          data-motion-active={filter === 'due' ? 'true' : undefined}
           onClick={() => changeFilter('due')}
-          className={`flex min-h-9 flex-1 items-center justify-center gap-1 rounded-control px-2 py-1 text-xs font-medium whitespace-nowrap transition-colors ${
+          className={`relative z-10 flex min-h-9 flex-1 items-center justify-center gap-1 rounded-control px-2 py-1 text-xs font-medium whitespace-nowrap transition-colors ${
             filter === 'due'
-              ? 'bg-[var(--panel-bg)] text-[var(--ink)] shadow-card'
+              ? `${filterIndicatorReady ? 'bg-transparent' : 'bg-[var(--panel-bg)] shadow-card'} text-[var(--ink)]`
               : 'text-[var(--secondary)] hover:text-[var(--ink)]'
           }`}
         >

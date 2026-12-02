@@ -41,7 +41,7 @@ export function Sidebar({ collapsed = false, onToggle, onNavigate, mobile = fals
 
   const primaryLinkClass = (active: boolean) =>
     cn(
-      'shell-nav-link flex min-h-10 items-center gap-2 rounded-control py-2 text-sm transition-[color,background-color,border-color,transform] duration-150 ease-[var(--ease-desktop)] active:scale-[0.985]',
+      'shell-nav-link flex min-h-10 items-center gap-2 rounded-control py-2 text-sm transition-[color,background-color,border-color,transform] duration-[var(--duration-micro)] ease-[var(--ease-desktop)] active:scale-[0.985]',
       mobile
         ? 'justify-start px-3'
         : collapsed
@@ -54,7 +54,7 @@ export function Sidebar({ collapsed = false, onToggle, onNavigate, mobile = fals
 
   const linkClass = (active: boolean) =>
     cn(
-      'shell-nav-link flex min-h-10 items-center gap-3 rounded-control py-2 text-sm transition-[color,background-color,border-color,transform] duration-150 ease-[var(--ease-desktop)] active:scale-[0.985]',
+      'shell-nav-link flex min-h-10 items-center gap-3 rounded-control py-2 text-sm transition-[color,background-color,border-color,transform] duration-[var(--duration-micro)] ease-[var(--ease-desktop)] active:scale-[0.985]',
       mobile
         ? 'justify-start px-3'
         : collapsed
@@ -68,7 +68,7 @@ export function Sidebar({ collapsed = false, onToggle, onNavigate, mobile = fals
   return (
     <aside
       className={cn(
-        'shell-sidebar @container flex flex-col overflow-x-hidden border-r border-[var(--border)] bg-[var(--surface)] transition-[width] duration-150 ease-[var(--ease-desktop)]',
+        'shell-sidebar @container flex flex-col overflow-x-hidden border-r border-[var(--border)] bg-[var(--surface)]',
         mobile ? 'min-h-0 w-full flex-1' : 'hidden md:flex',
       )}
       style={

@@ -75,7 +75,7 @@
 | Storage：Goal/Objective | 密封版本集的事务内原语 | 版本集不可变性与 `BEGIN IMMEDIATE` 所有权 | `version_set_transaction`、`get_*_version`、`insert_*` | `app/storage/goal_objective_repository.py` |
 | 数据模型与纯契约 | Pydantic API 模型、题型归一、学习者文本契约 | 无持久状态；纯函数/常量 | `app.models.schemas`、`normalize_question_type`、`require_learner_text_contract` | `app/models/`（`schemas.py`、`question_types.py`、`question_delivery.py`、`desktop_config.py`） |
 
-`app/services/` 共 70 个业务模块 + `__init__.py`（另 `agent/` 子包 30 个模块 + `__init__.py`；计数 2026-12-01，同日 #287/#288/#289 新增 `teaching_organization`、`units_policy`、`weakness_write_service` 等模块，#153 新增 `study_thread_objective`）；桶文件只重导出，不承载逻辑。模块类型见 §2.0。计数命令：`ls app/services/*.py | grep -v __init__ | wc -l`。
+`app/services/` 共 70 个业务模块 + `__init__.py`（另 `agent/` 子包 31 个模块 + `__init__.py`；计数 2026-12-01，同日 #287/#288/#289 新增 `teaching_organization`、`units_policy`、`weakness_write_service` 等模块，#153 新增 `study_thread_objective`，#274 拆出 `runtime_registry`）；桶文件只重导出，不承载逻辑。模块类型见 §2.0。计数命令：`ls app/services/*.py | grep -v __init__ | wc -l`。
 
 ### 2.2 前端
 
@@ -294,7 +294,8 @@ revision，并提交 SQLite 中的新指针。候选发布后，打开事务、�
   资料目录。重处理通过只读归属检查补偿本次发布的候选，详见 §4.3。
   新增跨资源写入须先写 staging、原子发布，再提交 SQLite。失败时只清理能确认未被引用的本次产物。
 - **启动期写入是显式的**：`app/main.py::init_app_state` 依次 `init_database`、`recover_parsed_documents`（仅推进磁盘证据齐备的 `parsed` 行）、
-  Agent 服务装配与 `reconcile_after_restart`、运行时装配，桌面模式下再执行凭据迁移、旧 desktop llm 迁移与 `apply_saved_config_to_env`。
+  Agent 服务装配与 `reconcile_after_restart`，桌面模式下再执行凭据迁移、旧 desktop llm 迁移与 `apply_saved_config_to_env`。
+  运行时装配（`runtime_assembly.start_persisted_runtime_assembly`）也在启动期发起，但它在后台单线程完成，**不在业务就绪的关键路径上**；装配结果只经运行时注册表（`services.runtimes`）这一处入口可见。
   **ReviewTask 启动补齐已撤销**（R1-005 阶段 1）；读取路径不承担迁移、回填或修复。
 
 ### 6.1 迁移编号

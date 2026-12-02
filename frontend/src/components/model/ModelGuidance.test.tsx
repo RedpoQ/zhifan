@@ -25,6 +25,7 @@ describe('ModelGuidance：一处引导，多处复用', () => {
     'no_active_provider',
     'no_credential',
     'ai_disabled',
+    'runtime_loading',
     'no_runtime',
     'unknown',
   ])('%s 的文案来自唯一所有者，且不说“模型出错了”', (reason) => {
@@ -54,6 +55,15 @@ describe('ModelGuidance：一处引导，多处复用', () => {
 
     expect(within(screen.getByTestId('model-guidance')).queryByRole('link')).toBeNull()
     expect(MODEL_GUIDANCE.no_runtime.action).toBeNull()
+  })
+
+  it('runtime_loading 不是失败，也不给动作：用户什么也不用做', () => {
+    renderGuidance('runtime_loading')
+
+    const block = screen.getByTestId('model-guidance')
+    expect(within(block).queryByRole('link')).toBeNull()
+    expect(MODEL_GUIDANCE.runtime_loading.action).toBeNull()
+    expect(block.textContent).not.toMatch(/不可用|出错|失败|装配|运行时/)
   })
 
   it('未知或缺失的 reason 归到同一句通用引导，不透传服务端原话', () => {
