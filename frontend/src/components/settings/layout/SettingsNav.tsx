@@ -64,7 +64,7 @@ export function SettingsNav({ activeSection }: SettingsNavProps) {
               aria-current={active ? 'page' : false}
               data-settings-section={section.id}
               className={cn(
-                'flex min-h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-control px-2 py-2 text-xs transition-[color,background-color,border-color] duration-150 md:gap-2 md:px-3 md:text-sm',
+                'flex min-h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-control px-2 py-2 text-xs transition-[color,background-color,border-color] duration-[var(--duration-micro)] ease-[var(--ease-desktop)] md:gap-2 md:px-3 md:text-sm',
                 'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]',
                 active
                   ? 'border border-[var(--brand-border)] bg-[var(--panel-bg)] font-semibold text-[var(--primary)] shadow-card'

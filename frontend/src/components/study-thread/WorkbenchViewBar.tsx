@@ -16,6 +16,7 @@ import {
   viewTitle,
   type WorkbenchViewId,
 } from '@/lib/study-thread/workbench-view'
+import { useSlidingIndicator } from '@/lib/use-sliding-indicator'
 
 export function WorkbenchViewBar({
   active,
@@ -33,12 +34,28 @@ export function WorkbenchViewBar({
    */
   statuses?: Partial<Record<WorkbenchViewId, { text: string; phase: string }>>
 }) {
+  const { containerRef, indicatorRef, ready, indicatorStyle } = useSlidingIndicator({
+    activeKey: active,
+  })
+
   return (
     <div
-      className="flex min-w-0 items-center gap-1 overflow-x-auto rounded-control bg-[var(--surface-soft)] p-1"
+      ref={(node) => {
+        containerRef.current = node
+      }}
+      className="relative flex min-w-0 items-center gap-1 overflow-x-auto rounded-control bg-[var(--surface-soft)] p-1"
       role="tablist"
       aria-label="学习视图切换"
     >
+      {ready ? (
+        <span
+          ref={indicatorRef}
+          aria-hidden="true"
+          data-motion-indicator="workbench-view"
+          className="pointer-events-none absolute rounded-control bg-[var(--panel-bg)]"
+          style={indicatorStyle}
+        />
+      ) : null}
       {WORKBENCH_VIEWS.map((spec) => {
         const selected = spec.id === active
         const shortcut = formatPlatformShortcut(viewShortcutKey(spec))
@@ -49,14 +66,15 @@ export function WorkbenchViewBar({
             type="button"
             role="tab"
             aria-selected={selected}
+            data-motion-active={selected ? 'true' : undefined}
             aria-keyshortcuts={`Control+${viewShortcutKey(spec)} Meta+${viewShortcutKey(spec)}`}
             aria-describedby={status ? `workbench-view-status-${spec.id}` : undefined}
             title={`${viewTitle(spec)}（${shortcut}）`}
             data-testid={`workbench-view-${spec.id}`}
             onClick={() => onSelect(spec.id)}
-            className={`min-h-8 shrink-0 whitespace-nowrap rounded-control px-3 text-xs transition-colors focus-visible:outline-2 focus-visible:outline-[var(--ring)] ${
+            className={`relative z-10 min-h-8 shrink-0 whitespace-nowrap rounded-control px-3 text-xs transition-colors focus-visible:outline-2 focus-visible:outline-[var(--ring)] ${
               selected
-                ? 'bg-[var(--panel-bg)] font-medium text-[var(--ink)]'
+                ? `${ready ? 'bg-transparent' : 'bg-[var(--panel-bg)]'} font-medium text-[var(--ink)]`
                 : 'text-[var(--secondary)] hover:bg-[var(--state-hover)]'
             }`}
           >

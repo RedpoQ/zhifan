@@ -551,6 +551,25 @@ describe('AgentDock 三态就绪', () => {
     expect(createRun).not.toHaveBeenCalled()
   })
 
+  it('装配进行中先说准备中，装好后不需要用户操作就出现输入框', async () => {
+    configureModel()
+    getAgentCapability.mockResolvedValueOnce(
+      capability({ runtime_ready: false, runtime_state: 'assembling', reason: 'no_runtime' }),
+    )
+    renderDock()
+    fireEvent.click(agentTrigger())
+
+    const loading = await screen.findByTestId('agent-runtime-loading')
+    expect(loading).toHaveAttribute('data-state', 'runtime-loading')
+    expect(screen.queryByTestId('agent-runtime-unavailable')).not.toBeInTheDocument()
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
+
+    // 面板自己重读，不靠刷新页面或重开面板，也不再停留在“暂不可用”。
+    expect(await screen.findByRole('textbox', undefined, { timeout: 3000 })).toBeInTheDocument()
+    expect(screen.queryByTestId('agent-runtime-loading')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('agent-runtime-unavailable')).not.toBeInTheDocument()
+  })
+
   // F8：未装配时不给四行技术文案、不给做不到的按钮、内容区自己滚。
   it('只说一句状态和一句原因，不出现实现词，也不摆出做不到的动作', async () => {
     configureKeyOnly()

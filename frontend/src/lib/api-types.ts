@@ -641,6 +641,8 @@ export type AgentCapabilityReason =
 /** Three independent readiness facts; `reason` names the dominant blocker. */
 export type AgentCapability = {
   runtime_ready: boolean
+  /** Startup progress, when reported by the backend. */
+  runtime_state?: 'assembling' | 'ready' | 'unavailable'
   profile_ready: boolean
   credential_configured: boolean
   reason: AgentCapabilityReason | null

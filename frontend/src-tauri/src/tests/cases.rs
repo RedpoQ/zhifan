@@ -1100,3 +1100,23 @@ fn window_state_close_while_maximized_keeps_pre_maximize_geometry_and_flag() {
     );
     let _ = std::fs::remove_file(&path);
 }
+
+#[test]
+fn choose_logical_inner_size_prefers_gtk_content_size_and_falls_back_cleanly() {
+    assert_eq!(
+        choose_logical_inner_size(Some((1024, 700)), Some((1076, 799)), 1.0),
+        Some((1024, 700))
+    );
+    assert_eq!(
+        choose_logical_inner_size(Some((1024, 700)), Some((2152, 1598)), 2.0),
+        Some((1024, 700))
+    );
+    for bad in [None, Some((0, 0)), Some((1024, 0)), Some((-1, 700))] {
+        assert_eq!(
+            choose_logical_inner_size(bad, Some((2048, 1400)), 2.0),
+            Some((1024, 700))
+        );
+    }
+    assert_eq!(choose_logical_inner_size(None, None, 1.0), None);
+    assert_eq!(choose_logical_inner_size(Some((-1, 700)), None, 1.0), None);
+}

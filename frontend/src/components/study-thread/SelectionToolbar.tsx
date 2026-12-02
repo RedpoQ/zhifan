@@ -10,10 +10,14 @@
  *   只在出现时算一次；滚动时收起（会话里选区已经跑掉了）。
  */
 
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { MessageSquare, StickyNote } from 'lucide-react'
 
 import { Icon } from '@/components/ui/icon'
+import {
+  computeFloatingToolbarPosition,
+  type SelectionAnchorRect,
+} from '@/lib/motion'
 import {
   anchorLabel,
   readQuoteWithin,
@@ -21,6 +25,8 @@ import {
 } from '@/lib/study-thread/selection'
 
 type ToolbarPosition = { top: number; left: number }
+
+const DEFAULT_TOOLBAR_SIZE = { width: 240, height: 40 }
 
 export type SelectionToolbarProps = {
   /** 引文所属资料/单元名，写进教练 prompt 的出处。 */
@@ -30,19 +36,30 @@ export type SelectionToolbarProps = {
   children: ReactNode
 }
 
-function positionOfSelection(): ToolbarPosition {
+function selectionAnchorRect(): SelectionAnchorRect | null {
   const selection = window.getSelection()
-  if (!selection || selection.rangeCount === 0) return { top: 0, left: 0 }
+  if (!selection || selection.rangeCount === 0) return null
   const range = selection.getRangeAt(0)
   // 有的环境（旧引擎、部分内嵌 WebView）不给 Range 矩形；那时退回左上角，
   // 而不是抛错让浮条整个不出现。
   const rect = typeof range.getBoundingClientRect === 'function' ? range.getBoundingClientRect() : null
-  if (!rect) return { top: 8, left: 8 }
-  // 贴近选区上沿；`Math.max` 保证不跑到视口外。
+  if (!rect) return null
   return {
-    top: Math.max(8, rect.top - 44),
-    left: Math.max(8, rect.left + rect.width / 2 - 96),
+    top: rect.top,
+    bottom: rect.bottom,
+    left: rect.left,
+    width: rect.width,
   }
+}
+
+function initialToolbarPosition(anchor: SelectionAnchorRect | null): ToolbarPosition {
+  if (!anchor) return { top: 8, left: 8 }
+  const { top, left } = computeFloatingToolbarPosition(
+    anchor,
+    { width: window.innerWidth, height: window.innerHeight },
+    DEFAULT_TOOLBAR_SIZE,
+  )
+  return { top, left }
 }
 
 export function SelectionToolbar({
@@ -52,9 +69,12 @@ export function SelectionToolbar({
   children,
 }: SelectionToolbarProps) {
   const rootRef = useRef<HTMLDivElement | null>(null)
-  const [selection, setSelection] = useState<{ read: QuoteSelection; at: ToolbarPosition } | null>(
-    null,
-  )
+  const toolbarRef = useRef<HTMLDivElement | null>(null)
+  const [selection, setSelection] = useState<{
+    read: QuoteSelection
+    anchor: SelectionAnchorRect | null
+    at: ToolbarPosition
+  } | null>(null)
 
   const hide = useCallback(() => setSelection(null), [])
 
@@ -65,7 +85,8 @@ export function SelectionToolbar({
         hide()
         return
       }
-      setSelection({ read, at: positionOfSelection() })
+      const anchor = selectionAnchorRect()
+      setSelection({ read, anchor, at: initialToolbarPosition(anchor) })
     }
 
     function onPointerUp(event: MouseEvent) {
@@ -95,6 +116,25 @@ export function SelectionToolbar({
     }
   }, [hide])
 
+  useLayoutEffect(() => {
+    const anchor = selection?.anchor
+    const toolbar = toolbarRef.current
+    if (!anchor || !toolbar) return
+    const rect = toolbar.getBoundingClientRect()
+    if (rect.width <= 0 || rect.height <= 0) return
+    const next = computeFloatingToolbarPosition(
+      anchor,
+      { width: window.innerWidth, height: window.innerHeight },
+      { width: rect.width, height: rect.height },
+    )
+    setSelection((current) => {
+      if (!current || (current.at.top === next.top && current.at.left === next.left)) {
+        return current
+      }
+      return { ...current, at: { top: next.top, left: next.left } }
+    })
+  }, [selection?.read.quote, selection?.anchor])
+
   function act(callback: (selection: QuoteSelection) => void) {
     if (!selection) return
     callback(selection.read)
@@ -108,12 +148,13 @@ export function SelectionToolbar({
       {children}
       {selection && (
         <div
+          ref={toolbarRef}
           data-selection-toolbar=""
           data-testid="selection-toolbar"
           role="toolbar"
           aria-label="划词操作"
           style={{ position: 'fixed', top: selection.at.top, left: selection.at.left }}
-          className="z-30 flex items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--panel-bg)] p-1 shadow-lg"
+          className="motion-popover-enter z-30 flex items-center gap-1 rounded-full border border-[var(--border)] bg-[var(--panel-bg)] p-1 shadow-lg"
         >
           <button
             type="button"

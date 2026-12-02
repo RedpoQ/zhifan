@@ -1,0 +1,293 @@
+/**
+ * F-D05 复习会话与到期复查（桌面）：
+ * 今日学习台空队列 → 自由探索能力目标答错经真实路径生成 FSRS 到期卡（Again ~3.3s） →
+ * 线程内显式设置复查排期（明天复查 → 3 天后复查）并核对服务端 schedule →
+ * 今日学习台点击到期卡进入 `/review/due/:cardId` → 读题作答 → 反馈 → 返回首页空队列 →
+ * 重启后重读 `review/today` 与 `schedule` 一致（provider_calls=0、review_tasks=0）。
+ */
+
+import {
+  clickByText,
+  fillField,
+  makeChecker,
+  restartApp,
+  textOf,
+  waitForSelector,
+  waitForText,
+  waitForUrl,
+} from '../lib/act.mjs'
+import { createAppSession, copyDiagnostics, repoDataFingerprint } from '../lib/run.mjs'
+import { apiGet, waitFor } from '../lib/w3c.mjs'
+
+export const meta = {
+  id: 'review-journey',
+  title: '复习会话：真实路径造到期卡 → 今日学习台到期复查作答反馈 → 排期设置与重启一致',
+  needs: ['unbundled desktop build', 'backend/.venv', 'WebKitWebDriver'],
+  providerCalls: 'none (isolated data root, no provider row, no key in env)',
+}
+
+const PRECISE_ANSWER = '三个必要条件：定义域、对应法则、值域。'
+const WRONG_ANSWER = '这是与冻结判据无关的错误回答。'
+
+export default async function run(context) {
+  const { state, runDir, evidence } = context
+  let { session } = context
+  const { check, results } = makeChecker(evidence)
+
+  const repoDataBefore = await repoDataFingerprint()
+  await evidence.writeJson('repo-data-before.json', repoDataBefore)
+  const countsBefore = await evidence.counts('before')
+
+  // ---------------------------------------------------------------- 1. 今日学习台初始空复查队列
+  const homeUrl = await session.getUrl()
+  check('app-url-is-tauri', homeUrl.startsWith('tauri://localhost'), `url=${homeUrl}`)
+  await waitForText(session, '今日学习台')
+  const emptyReviewCard = await waitForSelector(session, '[data-testid="today-review-card"]')
+  await waitFor(async () => {
+    const text = await textOf(session, emptyReviewCard)
+    return text.includes('今天暂时没有到期卡') ? text : null
+  }, { label: 'initial empty due list' })
+  check('starts-with-no-review-tasks', countsBefore.review_tasks === 0, `review_tasks=${countsBefore.review_tasks}`)
+
+  // ---------------------------------------------------------------- 2. 真实路径造到期卡：能力目标答错
+  await fillField(session, '#today-topic-input', '函数定义的三个必要条件')
+  await clickByText(session, '开始学习', { selector: '[data-testid="today-quick-start"] button' })
+  await waitForUrl(session, '/threads/')
+  const threadId = (await session.getUrl()).split('/threads/')[1].split(/[?#]/)[0]
+
+  await session.click(await waitForSelector(session, '[data-testid="workbench-view-quiz"]'))
+  await waitForSelector(session, '[data-testid="thread-objective-section"]')
+
+  await fillField(session, '#objective-action', '回忆并写出')
+  await fillField(session, '#objective-content', '函数定义的三个必要条件')
+  await fillField(session, '#objective-criterion-1', PRECISE_ANSWER)
+  await session.click(await waitForSelector(session, '[data-testid="objective-seal"]'))
+
+  const sealedVersionId = await waitFor(async () => {
+    const section = await session.findElement('[data-testid="thread-objective-section"]')
+    return session.getAttribute(section, 'data-objective-version-id')
+  }, { label: 'sealed objective version id' })
+  check('objective-sealed', Boolean(sealedVersionId), `version=${sealedVersionId}`)
+
+  await session.click(await waitForSelector(session, '[data-testid="objective-instrument-generate"]'))
+  await waitForSelector(session, '[data-testid="objective-instrument-stem"]', { timeoutMs: 30000 })
+
+  await fillField(session, '[data-testid="objective-answer-input"]', WRONG_ANSWER)
+  await session.click(await waitForSelector(session, '[data-testid="objective-answer-submit"]'))
+  await waitForSelector(session, '[data-testid="objective-answer-receipt"]', { timeoutMs: 30000 })
+  await waitForSelector(session, '[data-testid="objective-evidence-record"][data-contribution="counter"]')
+  await evidence.proof(session, 'wrong-answer-creates-fsrs-card', { threadId, sealedVersionId })
+
+  const expectedCardId = `release:objective:${sealedVersionId}`
+  const cardsAfterWrong = await evidence.db(
+    'fsrs-after-wrong',
+    'SELECT id, objective_version_id, state, due_at, review_count FROM fsrs_cards',
+  )
+  const cardBefore = cardsAfterWrong.find((row) => row.id === expectedCardId)
+  check(
+    'fsrs-card-created-via-wrong-answer',
+    Boolean(cardBefore) && cardBefore.review_count === 1,
+    `card=${JSON.stringify(cardBefore)}`,
+  )
+
+  // ---------------------------------------------------------------- 3. 启动独立检验会话并设置复查排期（明天 → 3 天后）
+  await clickByText(session, '手动出题继续', { selector: '[aria-label="独立检验与复查"] button' })
+  await fillField(session, '#manual-challenge-prompt', '复查自测：写出函数定义的三个必要条件')
+  await clickByText(session, '启动手动演练题', { selector: '[aria-label="独立检验与复查"] button' })
+  await waitForText(session, '查看提示（会记入记录）')
+
+  await clickByText(session, '3 天后复查', { selector: '[aria-label="独立检验与复查"] button:not([disabled])' })
+  const threeDayDueAt = await waitFor(async () => {
+    const sectionText = await textOf(session, await session.findElement('[aria-label="独立检验与复查"]'))
+    if (sectionText.includes('复查排期：未排期')) return null
+    const enabled = await session.findElements('[aria-label="独立检验与复查"] button:not([disabled])')
+    if (enabled.length < 2) return null
+    const res = await apiGet(session, `/api/study-threads/${threadId}`)
+    return res.json.schedule?.dueAt ?? null
+  }, { label: '3-day schedule persisted' })
+
+  await clickByText(session, '明天复查', { selector: '[aria-label="独立检验与复查"] button:not([disabled])' })
+  const bundleScheduled = await waitFor(async () => {
+    const res = await apiGet(session, `/api/study-threads/${threadId}`)
+    const dueAt = res.json.schedule?.dueAt ?? null
+    if (!dueAt || dueAt === threeDayDueAt) return null
+    return res.json
+  }, { label: 'tomorrow schedule projection updated' })
+  await evidence.writeJson('api-thread-scheduled.json', bundleScheduled)
+
+  const scheduledDueAt = bundleScheduled.schedule.dueAt
+  const reviewSessionId = bundleScheduled.thread.reviewSessionId
+  check(
+    'thread-schedule-persisted',
+    Boolean(scheduledDueAt && reviewSessionId && scheduledDueAt < threeDayDueAt),
+    `threeDayDueAt=${threeDayDueAt} tomorrowDueAt=${scheduledDueAt}`,
+  )
+
+  const schedulesBefore = await evidence.db(
+    'review-schedules-before',
+    'SELECT id, session_id, due_at, state FROM review_schedules ORDER BY created_at',
+  )
+  check(
+    'db-schedule-matches-thread',
+    schedulesBefore.length >= 2 &&
+      schedulesBefore.some((row) => row.session_id === reviewSessionId && row.due_at === scheduledDueAt),
+    `schedules=${schedulesBefore.length} dueAt=${scheduledDueAt}`,
+  )
+  await evidence.proof(session, 'thread-schedule-set', { threadId, scheduledDueAt })
+
+  // ---------------------------------------------------------------- 4. 等待 FSRS-7 Again（约 3.3 秒）自然到期，从今日学习台进入复查页作答
+  const todayBefore = await waitFor(async () => {
+    const res = await apiGet(session, '/api/review/today')
+    if (res.status !== 200) return null
+    return res.json.items?.some((item) => item.card_id === expectedCardId) ? res.json : null
+  }, { timeoutMs: 25000, intervalMs: 300, label: `due card ${expectedCardId} on /api/review/today` })
+  await evidence.writeJson('api-review-today-before.json', todayBefore)
+
+  // 从侧栏真实入口回今日学习台
+  await session.click(await waitForSelector(session, 'a[href="/"]'))
+  await waitForUrl(session, 'tauri://localhost/')
+  const dueLink = await waitForSelector(
+    session,
+    `[data-testid="today-due-list"] a[href*="${encodeURIComponent(expectedCardId)}"]`,
+    { timeoutMs: 20000, label: 'today due card link' },
+  )
+  await evidence.proof(session, 'today-desk-due-card', { cardId: expectedCardId })
+
+  await session.click(dueLink)
+  await waitForUrl(session, '/review/due/')
+  await waitForSelector(session, '[data-testid="due-review-phase"][data-phase="answering"]', { timeoutMs: 20000 })
+  await waitForText(session, '函数定义的三个必要条件')
+  await evidence.proof(session, 'due-review-question', { cardId: expectedCardId })
+
+  await fillField(session, '[data-testid="due-review-answer"]', PRECISE_ANSWER)
+
+  // 后端 REVIEW_WINDOW 为 3 分钟（180s）：需越过首次错答后的 3 分钟窗口，到期作答才会
+  // 计入当日复查配额并推进 FSRS card 的 review_count 与 due_at。
+  const windowClearAt = Date.parse(cardBefore.due_at) + 180_000
+  const waitMs = Math.max(0, windowClearAt - Date.now())
+  await evidence.action('wait-review-window', { waitMs, untilIso: new Date(windowClearAt).toISOString() })
+  while (Date.now() < windowClearAt) {
+    const chunkMs = Math.min(25_000, Math.max(200, windowClearAt - Date.now()))
+    await new Promise((resolve) => setTimeout(resolve, chunkMs))
+    await session.getUrl()
+  }
+
+  await clickByText(session, '提交答案', { selector: '[data-testid="due-review-phase"] button' })
+  await waitForSelector(session, '[data-testid="due-review-phase"][data-phase="feedback"]', { timeoutMs: 25000 })
+
+  const verdictEl = await waitForSelector(session, '[data-testid="due-review-verdict"]')
+  const verdictText = await textOf(session, verdictEl)
+  check('due-review-verdict-correct', verdictText.includes('正确'), `verdict=${JSON.stringify(verdictText)}`)
+
+  const remainingEl = await waitForSelector(session, '[data-testid="due-review-remaining"]', { timeoutMs: 15000 })
+  const remainingText = await textOf(session, remainingEl)
+  check('due-review-remaining-zero', remainingText.includes('0'), `remaining=${JSON.stringify(remainingText)}`)
+  await evidence.proof(session, 'due-review-feedback', { cardId: expectedCardId })
+
+  // ---------------------------------------------------------------- 5. 返回今日学习台，确认队列已清空
+  await session.click(await waitForSelector(session, '[data-testid="due-review-exit"]'))
+  await waitForUrl(session, 'tauri://localhost/')
+  const reviewCardAfter = await waitForSelector(session, '[data-testid="today-review-card"]')
+  await waitFor(async () => {
+    const text = await textOf(session, reviewCardAfter)
+    return text.includes('今天暂时没有到期卡') ? text : null
+  }, { timeoutMs: 15000, label: 'empty due list after review' })
+  await evidence.proof(session, 'today-desk-after-due-review', { cardId: expectedCardId })
+
+  const cardsAfterReview = await evidence.db(
+    'fsrs-after-review',
+    'SELECT id, objective_version_id, state, due_at, review_count FROM fsrs_cards',
+  )
+  const cardAfter = cardsAfterReview.find((row) => row.id === expectedCardId)
+  check(
+    'fsrs-card-advanced-after-review',
+    Boolean(cardAfter) && cardAfter.review_count === 2 && cardAfter.due_at > cardBefore.due_at,
+    `before=${cardBefore.due_at} after=${cardAfter?.due_at} count=${cardAfter?.review_count}`,
+  )
+
+  const reviewAttempts = await evidence.db(
+    'release-review-attempts',
+    'SELECT attempt_id, card_id, counts_toward_daily_limit FROM release_review_attempts',
+  )
+  check(
+    'release-review-attempt-recorded',
+    reviewAttempts.some((row) => row.card_id === expectedCardId && row.counts_toward_daily_limit === 1),
+    `attempts=${JSON.stringify(reviewAttempts)}`,
+  )
+
+  // ---------------------------------------------------------------- 6. 重启后重读队列、会话与 schedule 一致性
+  const restarted = await restartApp({
+    session,
+    port: state.port,
+    runDir,
+    createAppSession,
+  })
+  session = restarted.session
+  context.session = session
+
+  const todayAfterRestart = await apiGet(session, '/api/review/today')
+  await evidence.writeJson('api-review-today-after-restart.json', todayAfterRestart.json)
+  check(
+    'today-queue-stays-empty-after-restart',
+    Array.isArray(todayAfterRestart.json.items) && todayAfterRestart.json.items.length === 0,
+    `items=${todayAfterRestart.json.items?.length}`,
+  )
+
+  const bundleAfterRestart = await apiGet(session, `/api/study-threads/${threadId}`)
+  await evidence.writeJson('api-thread-after-restart.json', bundleAfterRestart.json)
+  check(
+    'thread-schedule-consistent-after-restart',
+    bundleAfterRestart.json.schedule?.dueAt === scheduledDueAt,
+    `before=${scheduledDueAt} after=${bundleAfterRestart.json.schedule?.dueAt}`,
+  )
+
+  const sessionAfterRestart = await apiGet(session, `/api/review-sessions/${reviewSessionId}`)
+  await evidence.writeJson('api-review-session-after-restart.json', sessionAfterRestart.json)
+  check(
+    'review-session-reloaded',
+    sessionAfterRestart.status === 200 && sessionAfterRestart.json?.id === reviewSessionId,
+    `status=${sessionAfterRestart.status} id=${sessionAfterRestart.json?.id}`,
+  )
+
+  const resumeLink = await waitForSelector(
+    session,
+    `[data-testid="today-continue-list"] a[href="/threads/${threadId}"]`,
+  )
+  await session.click(resumeLink)
+  await waitForUrl(session, `/threads/${threadId}`)
+  await session.click(await waitForSelector(session, '[data-testid="workbench-view-quiz"]'))
+  await waitForSelector(session, '[aria-label="独立检验与复查"]')
+  const resumedChallengeText = await textOf(session, await session.findElement('[aria-label="独立检验与复查"]'))
+  check(
+    'resumed-ui-shows-scheduled-date',
+    resumedChallengeText.includes('复查排期：') && !resumedChallengeText.includes('复查排期：未排期'),
+    `text=${JSON.stringify(resumedChallengeText.slice(0, 80))}`,
+  )
+  await evidence.proof(session, 'after-restart-review-consistent', { threadId, scheduledDueAt })
+
+  // ---------------------------------------------------------------- 7. 隔离收尾
+  const repoDataAfter = await repoDataFingerprint()
+  await evidence.writeJson('repo-data-after.json', repoDataAfter)
+  check(
+    'repo-data-untouched',
+    repoDataAfter.digest === repoDataBefore.digest,
+    `before=${repoDataBefore.digest.slice(0, 12)} after=${repoDataAfter.digest.slice(0, 12)}`,
+  )
+
+  const countsAfter = await evidence.counts('after')
+  check('no-provider-calls-in-run', countsAfter.provider_calls === 0, `provider_calls=${countsAfter.provider_calls}`)
+  check('legacy-review-tasks-untouched', countsAfter.review_tasks === 0, `review_tasks=${countsAfter.review_tasks}`)
+  await copyDiagnostics(runDir, evidence.dir)
+  await evidence.writeJson('checks.json', results)
+
+  return {
+    notes: [
+      `threadId=${threadId}`,
+      `cardId=${expectedCardId}`,
+      `scheduledDueAt=${scheduledDueAt}`,
+      `proofs=${evidence.proofs.length}`,
+      'model: none (provider_calls=0); cross-day released transition requires UTC day rollover (NOT RUN)',
+    ],
+    facts: { threadId, cardId: expectedCardId, scheduledDueAt, reviewSessionId },
+  }
+}

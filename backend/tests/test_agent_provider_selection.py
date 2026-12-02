@@ -68,7 +68,7 @@ def runtime() -> FakeRuntime:
 def _wire(db_path: Path, tmp_path: Path, runtime: FakeRuntime | None = None, profiles=None):
     """Compose the way production does, against a real migrated database."""
 
-    from app.services.agent.fake_runtime import ConfigurableRuntimeProvider
+    from app.services.agent.runtime_registry import ConfigurableRuntimeProvider
 
     runtimes = ConfigurableRuntimeProvider()
     if runtime is not None:

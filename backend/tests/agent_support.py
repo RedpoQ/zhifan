@@ -8,7 +8,8 @@ from pathlib import Path
 from typing import Callable, Iterable, Mapping
 
 from app.services.agent.agent_store import AgentStore
-from app.services.agent.fake_runtime import ConfigurableRuntimeProvider, FakeRuntime
+from app.services.agent.fake_runtime import FakeRuntime
+from app.services.agent.runtime_registry import ConfigurableRuntimeProvider
 from app.services.agent.memory_store import MemoryAgentStore
 from app.services.agent.run_service import RunLimits
 from app.services.agent.tools import ToolCatalog

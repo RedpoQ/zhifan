@@ -41,6 +41,7 @@ import subprocess
 import tempfile
 import time
 from pathlib import Path
+from threading import Thread
 
 from app.services.agent.child_env import child_environment
 from app.services.agent.dsh_runtime import (
@@ -473,6 +474,53 @@ def register_persisted_runtime(
     return True
 
 
+def start_persisted_runtime_assembly(
+    services,
+    *,
+    data_dir: Path | str,
+    dsh_bin: Path | None = None,
+) -> Thread | None:
+    """Assemble the real runtime on a background thread, at most once.
+
+    Business readiness must not wait for the probes below: they spawn the pinned
+    harness (505-532 ms for three probes on Windows), and their answer decides
+    whether the *Agent* can run, not whether documents, notes and reviews work.
+    The registry owner (``services.runtimes``) holds the one assembly slot, so a
+    repeated call - a second startup hook, or an IPC worker that shares the same
+    composition - returns without starting a second thread or registering a
+    second adapter.
+
+    Returns the thread this call started, or ``None`` when the slot was already
+    taken. ``services.runtimes.assembly_state`` is the one fact the request path
+    reads: ``loading`` while this thread runs, then ``ready`` or ``failed``.
+    """
+
+    if not services.runtimes.claim_assembly():
+        logger.info("agent runtime assembly already started in this process; skipping")
+        return None
+
+    def _assemble() -> None:
+        assembled = False
+        try:
+            assembled = register_persisted_runtime(
+                services, data_dir=data_dir, dsh_bin=dsh_bin
+            )
+        except Exception as exc:  # noqa: BLE001 - a background thread must not die loudly
+            logger.warning("Agent runtime assembly failed in background: %s", exc)
+        finally:
+            services.runtimes.finish_assembly(assembled=assembled)
+
+    logger.info("agent runtime assembly started in background (business ready does not wait)")
+    # daemon: a process that exits mid-probe must not wait for the harness.
+    thread = Thread(target=_assemble, name="agent-runtime-assembly", daemon=True)
+    try:
+        thread.start()
+    except RuntimeError:
+        services.runtimes.finish_assembly(assembled=False)
+        raise
+    return thread
+
+
 def _chmod_private(path: Path) -> None:
     try:
         os.chmod(path, 0o700)
@@ -494,4 +542,5 @@ __all__ = [
     "persona_patch_text",
     "register_persisted_runtime",
     "resolve_dsh_launch",
+    "start_persisted_runtime_assembly",
 ]

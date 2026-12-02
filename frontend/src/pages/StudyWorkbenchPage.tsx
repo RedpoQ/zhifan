@@ -241,7 +241,7 @@ function StudyWorkbenchContent() {
   if (docLoading || (documentId && document !== null && document.id !== documentId)) {
     return (
       <div className="flex h-64 items-center justify-center" data-review-task-status="loading_document">
-        <Loader2 className="h-6 w-6 animate-spin text-[var(--primary)]" />
+        <Loader2 className="h-6 w-6 motion-safe:animate-spin text-[var(--primary)]" />
         <span className="ml-3 text-sm text-[var(--secondary)]">正在加载文档信息...</span>
       </div>
     )
@@ -250,7 +250,7 @@ function StudyWorkbenchContent() {
   if (reviewTaskLoading) {
     return (
       <div className="flex h-64 items-center justify-center" data-review-task-status="loading">
-        <Loader2 className="h-6 w-6 animate-spin text-[var(--primary)]" />
+        <Loader2 className="h-6 w-6 motion-safe:animate-spin text-[var(--primary)]" />
         <span className="ml-3 text-sm text-[var(--secondary)]">正在恢复复习任务...</span>
       </div>
     )
@@ -322,7 +322,7 @@ function StudyWorkbenchContent() {
   if (unitsLoading) {
     return (
       <div className="flex h-64 items-center justify-center">
-        <Loader2 className="h-6 w-6 animate-spin text-[var(--primary)]" />
+        <Loader2 className="h-6 w-6 motion-safe:animate-spin text-[var(--primary)]" />
         <span className="ml-3 text-sm text-[var(--secondary)]">正在加载学习单元...</span>
       </div>
     )
@@ -389,7 +389,7 @@ function StudyWorkbenchContent() {
   if (workbenchState === 'completed') {
     return (
       <div className="flex h-64 items-center justify-center">
-        <Loader2 className="h-6 w-6 animate-spin text-[var(--primary)]" />
+        <Loader2 className="h-6 w-6 motion-safe:animate-spin text-[var(--primary)]" />
         <span className="ml-3 text-sm text-[var(--secondary)]">正在返回学习地图...</span>
       </div>
     )
@@ -604,7 +604,7 @@ function StudyWorkbenchContent() {
 
               {questionLoading ? (
                 <div className="flex min-h-[320px] items-center justify-center">
-                  <Loader2 className="h-5 w-5 animate-spin text-[var(--primary)]" />
+                  <Loader2 className="h-5 w-5 motion-safe:animate-spin text-[var(--primary)]" />
                   <span className="ml-2 text-sm text-[var(--on-surface-variant)]">正在加载检查题...</span>
                 </div>
               ) : null}
@@ -700,7 +700,7 @@ function StudyWorkbenchContent() {
 
                         <textarea
                           id="study-answer"
-                          className="min-h-[200px] w-full rounded-lg border border-[var(--border-strong)] bg-[var(--panel-bg)] p-5 text-sm text-[var(--ink)] outline-none transition-all focus:border-[var(--primary)] focus:ring-2 focus:ring-[var(--primary)]/20"
+                          className="min-h-[200px] w-full rounded-lg border border-[var(--border-strong)] bg-[var(--panel-bg)] p-5 text-sm text-[var(--ink)] outline-none transition-[border-color,box-shadow] duration-[var(--duration-micro)] focus:border-[var(--primary)] focus:ring-2 focus:ring-[var(--primary)]/20"
                           value={answerDraft}
                           disabled={nextQuestionLoading}
                           onChange={(event) => {

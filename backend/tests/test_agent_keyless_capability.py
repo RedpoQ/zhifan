@@ -22,7 +22,8 @@ from fastapi.testclient import TestClient
 
 from app.api import agent as agent_api
 from app.services.agent import wiring
-from app.services.agent.fake_runtime import ConfigurableRuntimeProvider, FakeRuntime
+from app.services.agent.fake_runtime import FakeRuntime
+from app.services.agent.runtime_registry import ConfigurableRuntimeProvider
 from app.services.agent.memory_store import MemoryAgentStore
 from app.services.agent.wiring import build_services
 from app.storage import database

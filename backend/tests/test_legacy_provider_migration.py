@@ -28,7 +28,7 @@ import pytest
 
 from app.services import desktop_config_service
 from app.services.agent import wiring
-from app.services.agent.fake_runtime import ConfigurableRuntimeProvider
+from app.services.agent.runtime_registry import ConfigurableRuntimeProvider
 from app.services.agent.legacy_provider_migration import (
     MIGRATION_SKIPPED_ALREADY_MIGRATED,
     MIGRATION_SKIPPED_DISABLED,
