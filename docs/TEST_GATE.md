@@ -129,6 +129,10 @@ Explicit backend targets still include the architecture gates. Passing a
 gate file as a target does not execute it twice. Explicit frontend targets still
 run lint and build.
 
+The desktop transport has its own nine-step journey drive (real worker process,
+NDJSON frames, isolated data root, worker restart); its steps, exit codes and
+negative control live in [`.claude/skills/verify/features/ipc-journey.md`](../.claude/skills/verify/features/ipc-journey.md).
+
 ## Tier 2: full validation
 
 Run the complete gate with:
