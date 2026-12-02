@@ -126,8 +126,24 @@ jobs:
         working-directory: frontend
         run: npm ci
 
+      # The runner service and the logged-in user share one uid, and WSLg's
+      # Xwayland socket is world-writable, so the display is reachable — the
+      # service process just never inherited DISPLAY. Supply one unless the job
+      # already has it. Override per host with the ZHIFAN_CI_DISPLAY variable.
+      - name: Resolve the display
+        shell: bash
+        run: |
+          if [[ -n "${DISPLAY:-}" ]]; then
+            echo "inherited DISPLAY=$DISPLAY"
+            exit 0
+          fi
+          echo "DISPLAY=${{ vars.ZHIFAN_CI_DISPLAY || ':0' }}" >> "$GITHUB_ENV"
+          echo "DISPLAY=${{ vars.ZHIFAN_CI_DISPLAY || ':0' }} (from ZHIFAN_CI_DISPLAY)"
+
       - name: Require a display and the Tauri build tools
         shell: bash
+        env:
+          XDG_RUNTIME_DIR: ${{ env.XDG_RUNTIME_DIR || '/run/user/1000' }}
         run: |
           set -euo pipefail
           mkdir -p .logs/verify-desktop

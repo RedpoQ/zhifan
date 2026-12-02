@@ -192,9 +192,14 @@ bash scripts/backend-python.sh -m pytest tests/test_ipc_journey.py \
 - Windows 原生验收：本 runner 没有 Windows 侧驱动会话（`msedgedriver`）。
 - 探索性 REPL `.claude/skills/verify-zhifan-desktop/scripts/explore.mjs`：它没有可判定的断言，nightly 跑它只烧时间。
 
-桌面 job 先检查 X11 是否可连接或 Wayland socket 是否存在，再用 harness 的查找规则检查
-`WebKitWebDriver`。缺少显示服务时以 `BLOCKED: 无可显示环境` 失败，诊断记录在
-`preflight.log`。自托管 runner 需要可供服务账号访问的专用显示环境与匹配的驱动。
+桌面 job 先解析显示（继承的 `DISPLAY`，否则用 repo variable `ZHIFAN_CI_DISPLAY`，默认 `:0`），
+再检查 X11 是否可连接或 Wayland socket 是否存在，最后用 harness 的查找规则检查
+`WebKitWebDriver`。缺一环就以 `BLOCKED: 无可显示环境` 失败，诊断记录在 `preflight.log`。
+
+自托管 runner 与登录用户是**同一个 uid**，WSLg 的 Xwayland socket 权限为 `srwxrwxrwx`，
+所以补 `DISPLAY=:0` 就能连，不需要 `XAUTHORITY`、不需要 Xvfb、不需要 root。服务进程唯一缺的就是
+这个环境变量。代价是场景窗口会真的出现在操作者桌面上；需要彻底隔离时改用 Xvfb，但本机没有安装。
+**操作者注销或 WSLg 不可用时这条会失败**，那是真实限制，不要用跳过掩盖。
 
 **失败怎么读**：
 
