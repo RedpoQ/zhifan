@@ -23,6 +23,42 @@ Record the source and revision of each fixture alongside results. For release pr
 
 The `startup.tsv` file lives inside the printed session path. `window_visible_ms` measures `process.start` to the successful `setup.window.shown` event. `backend_ready_ms` measures the interval between `backend.autostart.begin` and successful `backend.autostart.finished`. `process_to_ready_ms` starts at `process.start`. All three use the application's diagnostics timestamps. Keep `Mode=warm` for continuous runs. Use `-Mode cold -Runs 1` only when documenting an actual cold-start procedure, and record the procedure and whether staging or hashing warmed the file cache. The script does not control the OS cache. Compare medians and ranges across repeated runs. A missing, incomplete, or ambiguous trace fails the run.
 
+## Recall history list
+
+`bench-recall-history.py` measures `GET /api/documents/{document_id}/history` on a
+synthetic dataset. It builds the dataset through the real HTTP API (upload,
+recall creation, answer submission, self-check, review start) on a private data
+root under `--workdir`, then reports per size: SQL statements per list read
+(total and `SELECT` only), response bytes of the service result and the HTTP
+body, and repeated warm timings for both. Run it from the backend root through
+the repository wrapper:
+
+```text
+bash scripts/backend-python.sh ../scripts/perf/bench-recall-history.py \
+  --workdir ../.logs/perf/recall-history --sizes 10,100,500 --repeats 15 \
+  --output ../.logs/perf/recall-history/result.json
+```
+
+The seed is fixed: one markdown document per size, seven learning units, one
+self-check on every second Attempt, and a review task with a follow-up Attempt
+for every tenth. Record the git head and tree printed in `environment` with the
+result; timings are comparable only on the same device and dataset.
+
+To compare two implementations, seed once and measure both against that same
+database. `--measure-only` reuses the dataset recorded in
+`<workdir>/dataset.json`, and `--dump-lists` writes each size's full list
+response so the two runs can be diffed byte for byte:
+
+```text
+bash scripts/backend-python.sh ../scripts/perf/bench-recall-history.py \
+  --workdir ../.logs/perf/recall-history --measure-only --output ../.logs/perf/a.json \
+  --dump-lists ../.logs/perf/lists-a
+diff -r ../.logs/perf/lists-a ../.logs/perf/lists-b
+```
+
+These numbers describe the backend read path in-process. They exclude network
+transport and do not measure browser rendering.
+
 ## Chromium HTTP proxy
 
 Serve the production build and an isolated HTTP backend on loopback. Use Node.js 24 and a dedicated Chromium or Edge instance with `--remote-debugging-port` and a fresh `--user-data-dir`. The script opens and closes its own tab. Use a served URL that returns the provided `dist/index.html` and keep the browser profile policy identical when comparing builds.
