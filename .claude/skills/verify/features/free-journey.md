@@ -77,8 +77,9 @@ Chromium profile 驱动真实页面；Vite 只用后端 CORS 允许的 4173 / 41
   拒绝说成含糊失败。
 - 作答条件是不可编辑的应用交付条件（`appDeliverySourceExposure` /
   `appDeliveryAssistance`），界面只显示键名；可执行性由后端判定，界面不预先筛选。
-- 无来源线程的「巩固练习」题包会如实显示 `thread_has_no_source_unit` 的未生成状态；
-  这是同一工作台的既有空缺，不是本旅程的失败。
+- 无来源线程只有一个练习入口：能力目标区。按单元的巩固题包（`ThreadPracticePackPane`）
+  不再渲染，改为一行「题包需要资料」的说明，因为题包在该线程永远生成不出来（#303）。
+  驱动脚本断言这条说明在场、题包区域与「巩固练习」标题都不在场。
 - 无 Provider 时这条旅程照常可用（全程不调用模型）；教练讲解的可用性另见
   [`coach-workbench.md`](./coach-workbench.md)。
 - 本地库是单写库（不是 WAL）：驱动在读请求与写请求重叠的瞬间会短暂失败，

@@ -335,6 +335,25 @@ try {
   )
   console.log('PASS 能力目标区渲染在既有线程页的「2. 巩固测验」视图内')
 
+  // #303: 无来源线程只有这一个练习入口。按单元的巩固题包永远生成不出来，
+  // 它若仍在场就会多出一个只会显示 thread_has_no_source_unit 的入口。
+  assert.equal(
+    await evaluate("!!document.querySelector('[data-testid=\"practice-pack-needs-source\"]')"),
+    true,
+    '无来源线程缺少「题包需要资料」的说明',
+  )
+  assert.equal(
+    await evaluate("document.body.innerText.includes('巩固练习')"),
+    false,
+    '无来源线程不应再渲染按单元的巩固题包',
+  )
+  assert.equal(
+    await evaluate("!!document.querySelector('[data-testid=\"thread-practice-pack\"]')"),
+    false,
+    '无来源线程不应再挂载题包 pane',
+  )
+  console.log('PASS 无来源线程只有一个练习入口：能力目标区 + 「题包需要资料」说明，没有题包')
+
   // --- 密封能力目标 -------------------------------------------------------
   await evaluate(setValue('#objective-action', '回忆并写出'))
   await evaluate(setValue('#objective-content', '函数定义的三个必要条件'))
