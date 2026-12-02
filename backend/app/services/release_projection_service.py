@@ -32,6 +32,7 @@ from app.storage.study_thread_repository import get_thread
 
 ReleaseState = Literal["not_started", "learning", "consolidating", "released"]
 REQUIRED_CROSS_DAY_PASSES = 1
+MIN_RELEASE_DELAY = timedelta(days=1)
 DAILY_REVIEW_LIMIT = 5
 # Issue #218 defines a three-minute context-switch review window per unit.
 REVIEW_WINDOW = timedelta(minutes=3)
@@ -136,9 +137,9 @@ def derive_release(
     *,
     has_fsrs_reviews: bool,
 ) -> UnitRelease:
-    """Derive release from formal, judged attempts using UTC calendar days."""
+    """Count changed-context review passes at least one day after the first pass."""
     streak = 0
-    initial_pass_day: date | None = None
+    initial_pass_at: datetime | None = None
     review_pass_days: set[date] = set()
     passed_in_window = False
     is_blind_spot = False
@@ -148,7 +149,7 @@ def derive_release(
             passed_in_window = False
         if attempt.result == "wrong":
             streak = 0
-            initial_pass_day = None
+            initial_pass_at = None
             review_pass_days.clear()
             passed_in_window = False
             is_blind_spot = True
@@ -156,11 +157,15 @@ def derive_release(
             streak += 1
             passed_in_window = True
             is_blind_spot = False
-            day = attempt.occurred_at.astimezone(UTC).date()
-            if initial_pass_day is None:
-                initial_pass_day = day
-            elif attempt.review and assessment.changed_context and day > initial_pass_day:
-                review_pass_days.add(day)
+            occurred_at = attempt.occurred_at.astimezone(UTC)
+            if initial_pass_at is None:
+                initial_pass_at = occurred_at
+            elif (
+                attempt.review
+                and assessment.changed_context
+                and occurred_at - initial_pass_at >= MIN_RELEASE_DELAY
+            ):
+                review_pass_days.add(occurred_at.date())
 
     cross_day_passes = len(review_pass_days)
     state: ReleaseState = "not_started"

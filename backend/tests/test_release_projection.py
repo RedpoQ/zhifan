@@ -250,7 +250,7 @@ def test_batch_release_matches_single_reads(db_path, ids, expected_ids):
     assert _dump(db_path) == before
 
 
-def test_three_minute_window_across_midnight_does_not_count_twice(db_path):
+def test_release_requires_a_full_day_even_when_the_review_crosses_midnight(db_path):
     api = TestClient(app)
     unit_url = "/api/learning-units/u1/release"
     start = DAY_2.replace(hour=0) - timedelta(minutes=1)
@@ -262,14 +262,19 @@ def test_three_minute_window_across_midnight_does_not_count_twice(db_path):
     assert projection["consecutive_independent_passes"] == 1
     assert len(fsrs_card_service.list_reviews("release:u1", db_path=db_path)) == 1
 
-    _submit(db_path, start + timedelta(minutes=3), "on-boundary", question="variant", card="release:u1")
-    _submit(db_path, start + timedelta(minutes=7), "same-day", question="another", card="release:u1")
+    _submit(db_path, start + timedelta(minutes=3), "early-review", question="variant", card="release:u1")
+    projection = api.get(unit_url).json()
+    assert projection["state"] == "consolidating"
+    assert projection["conditions"]["cross_day_independent_passes"] == 0
+    assert len(fsrs_card_service.list_reviews("release:u1", db_path=db_path)) == 2
+
+    _submit(db_path, start + timedelta(days=1), "after-a-day", question="another", card="release:u1")
     projection = api.get(unit_url).json()
     assert projection["state"] == "released"
     assert projection["conditions"]["cross_day_independent_passes"] == 1
     assert len(fsrs_card_service.list_reviews("release:u1", db_path=db_path)) == 3
 
-    _submit(db_path, start + timedelta(minutes=8), "wrong-repeat", question="another", card="release:u1", wrong=True)
+    _submit(db_path, start + timedelta(days=1, minutes=4), "wrong-repeat", question="another", card="release:u1", wrong=True)
     projection = api.get(unit_url).json()
     assert projection["state"] == "learning"
     assert projection["conditions"]["cross_day_independent_passes"] == 0
