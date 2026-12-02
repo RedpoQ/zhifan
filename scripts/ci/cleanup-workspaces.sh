@@ -22,6 +22,7 @@
 #      from a finished job has been reparented to init, so it is not in the tree.
 #   4. Never touch _work/_tool (tool cache) or _work/_actions unless
 #      --purge-actions-cache is passed.
+#   5. Optionally prune old files from the runner's default pip cache.
 set -euo pipefail
 
 WORK_DIR=""
@@ -31,6 +32,8 @@ PURGE_ACTIONS=0
 DRY_RUN=0
 KILL_GRACE=10
 UNIT_NAME=""
+PRUNE_PIP=0
+CACHE_MAX_AGE_DAYS=30
 
 usage() {
   cat >&2 <<'EOF'
@@ -41,6 +44,8 @@ USAGE: cleanup-workspaces.sh --work-dir <path> [options]
   --user <name>             runner service user, default: ghrunner
   --max-age <minutes>       delete workspace entries older than this, default: 120
   --purge-actions-cache     also delete _work/_actions
+  --prune-pip-cache         prune old artifacts from the runner's default pip cache
+  --cache-max-age <days>    age limit for --prune-pip-cache, default: 30
   --dry-run                 print what would be removed
   -h, --help                this text
 EOF
@@ -55,6 +60,8 @@ while [ $# -gt 0 ]; do
     --user) [ $# -ge 2 ] || { usage; exit 2; }; RUNNER_USER="$2"; shift 2 ;;
     --max-age) [ $# -ge 2 ] || { usage; exit 2; }; MAX_AGE_MIN="$2"; shift 2 ;;
     --purge-actions-cache) PURGE_ACTIONS=1; shift ;;
+    --prune-pip-cache) PRUNE_PIP=1; shift ;;
+    --cache-max-age) [ $# -ge 2 ] || { usage; exit 2; }; CACHE_MAX_AGE_DAYS="$2"; shift 2 ;;
     --dry-run) DRY_RUN=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) usage; exit 2 ;;
@@ -62,48 +69,25 @@ while [ $# -gt 0 ]; do
 done
 
 [ -n "$WORK_DIR" ] || { usage; exit 2; }
+runner_uid=$(id -u -- "$RUNNER_USER" 2>/dev/null) || { log "unknown runner user: $RUNNER_USER"; exit 2; }
+if [ "$EUID" -eq 0 ] || [ "$EUID" -ne "$runner_uid" ]; then
+  log "run cleanup as the unprivileged runner user ($RUNNER_USER)"
+  exit 2
+fi
 [ -d "$WORK_DIR" ] || { log "no work directory at $WORK_DIR; nothing to do"; exit 0; }
 [[ "$MAX_AGE_MIN" =~ ^[0-9]+$ ]] || { log "max age must be an integer"; exit 2; }
+[[ "$CACHE_MAX_AGE_DAYS" =~ ^[0-9]+$ ]] || { log "cache max age must be an integer"; exit 2; }
 
 # --- 1. never run while a job is active --------------------------------------
 
 worker_pattern='[R]unner\.Worker'
-active_workers=$({ pgrep -u "$RUNNER_USER" -f "$worker_pattern" 2>/dev/null || true; } | wc -l)
-if [ "$active_workers" -gt 0 ]; then
-  log "a job is running ($active_workers Runner.Worker); leaving everything alone"
-  exit 0
-fi
-
-# --- service process tree ---------------------------------------------------
-
-# Every process the unit started, walked from MainPID. Membership here means
-# "the service still owns it", so it is never a cleanup candidate.
-service_tree() {
-  local root="$1"
-  [ "${root:-0}" -gt 0 ] 2>/dev/null || return 0
-  ps -eo pid=,ppid= | awk -v root="$root" '
-    { ppid[$1] = $2 }
-    END {
-      in_tree[root] = 1
-      changed = 1
-      while (changed) {
-        changed = 0
-        for (p in ppid) {
-          if (!(p in in_tree) && (ppid[p] in in_tree)) { in_tree[p] = 1; changed = 1 }
-        }
-      }
-      for (p in in_tree) print p
-    }'
-}
-
-declare -A SERVICE_PIDS=()
-main_pid=""
-if [ -n "$UNIT_NAME" ] && command -v systemctl >/dev/null 2>&1; then
-  main_pid=$(systemctl show -p MainPID --value "$UNIT_NAME" 2>/dev/null || true)
-fi
-while read -r pid; do
-  [ -n "$pid" ] && SERVICE_PIDS[$pid]=1
-done < <(service_tree "${main_pid:-0}")
+worker_status=0
+pgrep -u "$RUNNER_USER" -f "$worker_pattern" >/dev/null || worker_status=$?
+case "$worker_status" in
+  0) log "a job is running (Runner.Worker); leaving everything alone"; exit 0 ;;
+  1) ;;
+  *) log "cannot check for active runner jobs; leaving everything alone"; exit 2 ;;
+esac
 
 remove() {
   local path="$1"
@@ -136,16 +120,40 @@ fi
 
 # --- 3. orphan processes ----------------------------------------------------
 
-orphans=$({ pgrep -u "$RUNNER_USER" -f '.' 2>/dev/null || true; } \
-  | while read -r pid; do
-      [ "$pid" = "$$" ] && continue
-      [ -n "${SERVICE_PIDS[$pid]:-}" ] && continue
-      cmd=$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null || true)
-      case "$cmd" in
-        *RunnerService.js*|*Runner.Listener*|*Runner.PluginHost*|*runsvc.sh*) continue ;;
-      esac
-      printf '%s %s\n' "$pid" "${cmd:0:60}"
-    done)
+# Use a single process snapshot for ownership and both protected trees.
+orphan_pids() {
+  local main_pid
+  [ -n "$UNIT_NAME" ] || return 0
+  main_pid=$(systemctl show -p MainPID --value -- "$UNIT_NAME") || return 0
+  [[ "$main_pid" =~ ^[1-9][0-9]*$ ]] || return 0
+  ps -eo pid=,ppid=,uid= | awk -v runner="$runner_uid" -v service="$main_pid" -v cleanup="$$" '
+    { parent[$1] = $2; owner[$1] = $3 }
+    END {
+      if (!(service in owner) || owner[service] != runner) exit
+      protected[service] = protected[cleanup] = 1
+      changed = 1
+      while (changed) {
+        changed = 0
+        for (pid in parent) {
+          if (!(pid in protected) && (parent[pid] in protected)) {
+            protected[pid] = 1
+            changed = 1
+          }
+        }
+      }
+      for (pid in owner) {
+        if (owner[pid] == runner && !(pid in protected)) print pid
+      }
+    }'
+}
+
+orphans=$(orphan_pids | while read -r pid; do
+  cmd=$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null) || continue
+  case "$cmd" in
+    *RunnerService.js*|*Runner.Listener*|*Runner.PluginHost*|*runsvc.sh*|'') continue ;;
+  esac
+  printf '%s %s\n' "$pid" "${cmd:0:60}"
+done)
 
 if [ -n "$orphans" ]; then
   while read -r pid label; do
@@ -167,6 +175,22 @@ if [ -n "$orphans" ]; then
         kill -KILL "$pid" 2>/dev/null || true
       fi
     done <<< "$orphans"
+  fi
+fi
+
+# --- 4. package cache hygiene ----------------------------------------------
+
+if [ "$PRUNE_PIP" -eq 1 ]; then
+  pip_cache="${XDG_CACHE_HOME:-$HOME/.cache}/pip"
+  if [ ! -d "$pip_cache" ]; then
+    log "no pip cache at $pip_cache; nothing to prune"
+  else
+    pruned=0
+    while IFS= read -r -d '' stale; do
+      remove "$stale"
+      pruned=$((pruned + 1))
+    done < <(find "$pip_cache" -type f -mtime "+$CACHE_MAX_AGE_DAYS" -print0 2>/dev/null)
+    log "pruned $pruned pip cache file(s) older than $CACHE_MAX_AGE_DAYS day(s)"
   fi
 fi
 

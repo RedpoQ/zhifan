@@ -35,6 +35,7 @@ LOCAL_TARBALL=""
 DISABLE_UPDATE=0
 CLEANUP_SERVICE="/etc/systemd/system/gh-runner-workspace-cleanup.service"
 CLEANUP_TIMER_UNIT="/etc/systemd/system/gh-runner-workspace-cleanup.timer"
+CLEANUP_PROGRAM="/usr/local/libexec/zhifan-cleanup-workspaces"
 
 usage() {
   cat >&2 <<'EOF'
@@ -113,6 +114,7 @@ else
   useradd --create-home --shell /bin/bash --comment "GitHub Actions runner" "$RUNNER_USER"
   log "created user $RUNNER_USER"
 fi
+[ "$(id -u "$RUNNER_USER")" -ne 0 ] || die "the runner user must not be root"
 if id -nG "$RUNNER_USER" | tr ' ' '\n' | grep -qxE 'sudo|wheel|docker|adm'; then
   die "$RUNNER_USER belongs to a privileged group (sudo/wheel/docker/adm); remove it first"
 fi
@@ -206,12 +208,12 @@ if [ "$CLEANUP_TIMER" -eq 1 ]; then
   [ "$PURGE_ACTIONS_CACHE" -eq 1 ] && purge_flag="--purge-actions-cache"
   source_script="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/cleanup-workspaces.sh"
   [ -f "$source_script" ] || die "cleanup-workspaces.sh is missing next to this script"
-  install -m 0755 "$source_script" "$INSTALL_DIR/zhifan-cleanup-workspaces.sh"
+  install -D -o root -g root -m 0755 -- "$source_script" "$CLEANUP_PROGRAM"
   {
     printf '[Unit]\nDescription=Remove stale GitHub Actions runner workspaces\n\n'
-    printf '[Service]\nType=oneshot\n'
-    printf 'ExecStart=%s/zhifan-cleanup-workspaces.sh --work-dir %s/_work --user %s --unit %s %s\n' \
-      "$INSTALL_DIR" "$INSTALL_DIR" "$RUNNER_USER" "$unit_name" "$purge_flag"
+    printf '[Service]\nType=oneshot\nUser=%s\nNoNewPrivileges=yes\n' "$RUNNER_USER"
+    printf 'ExecStart=%s --work-dir "%s/_work" --user %s --unit %s --prune-pip-cache %s\n' \
+      "$CLEANUP_PROGRAM" "$INSTALL_DIR" "$RUNNER_USER" "$unit_name" "$purge_flag"
   } > "$CLEANUP_SERVICE"
   cat > "$CLEANUP_TIMER_UNIT" <<'EOF'
 [Unit]

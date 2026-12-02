@@ -58,7 +58,7 @@ VALIDATION_TOOLS = (
     ValidationTool("scripts/integrate-batch.sh", (*BASELINE_VALIDATION_TESTS, "tests/test_integrate_batch.py")),
     ValidationTool("scripts/agent-resume.py", ("tests/test_agent_resume.py",)),
     ValidationTool("scripts/check_migration_numbers.py", ("tests/test_migration_number_check.py",)),
-    ValidationTool("scripts/ci/*", BASELINE_VALIDATION_TESTS),
+    ValidationTool("scripts/ci/*", (*BASELINE_VALIDATION_TESTS, "tests/test_ci_cleanup_workspaces.py")),
     ValidationTool("scripts/perf/*", BASELINE_VALIDATION_TESTS),
     ValidationTool(
         "scripts/check_verify_skill.py",

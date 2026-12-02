@@ -272,6 +272,17 @@ the cleanup timer is the backstop. `~/.cache/pip` and `~/.npm` are per host and
 shared across branches, so they speed installs but must never be trusted for
 correctness.
 
+## Package cache retention
+
+The installer puts the cleanup script in `/usr/local/libexec` and configures
+the timer service to run as the unprivileged runner account. Rerun the installer
+for an existing VPS runner to update its timer.
+
+When the runner has no active job, the timer prunes files in the default pip
+cache older than 30 days. If a corrupt download blocks installs, wait for any
+active job to finish and run `python -m pip cache purge` as the runner account
+with the job's cache configuration. The next install fetches fresh artifacts.
+
 ## Security boundaries
 
 - Repository-scoped registration only. Never organisation or enterprise scope.
