@@ -39,7 +39,8 @@ from app.api import agent as agent_api
 from app.services import secret_store
 from app.services.agent import wiring
 from app.services.agent import provider_service as provider_service_module
-from app.services.agent.fake_runtime import ConfigurableRuntimeProvider, FakeRuntime
+from app.services.agent.fake_runtime import FakeRuntime
+from app.services.agent.runtime_registry import ConfigurableRuntimeProvider
 from app.services.agent.memory_store import MemoryAgentStore
 from app.services.agent.provider_service import (
     AUTH_MODE_API_KEY,
