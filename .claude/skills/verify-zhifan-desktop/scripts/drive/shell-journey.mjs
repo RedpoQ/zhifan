@@ -85,8 +85,8 @@ export default async function run(context) {
   check(
     'window-state-updated-on-resize',
     savedBefore.version >= 2 &&
-      savedBefore.width >= 760 &&
-      savedBefore.height >= 560 &&
+      savedBefore.width === TARGET_RECT.width &&
+      savedBefore.height === TARGET_RECT.height &&
       (!initialSaved || (savedBefore.width < initialSaved.width && savedBefore.height < initialSaved.height)),
     `initialSaved=${JSON.stringify(initialSaved)} savedBefore=${JSON.stringify(savedBefore)}`,
   )
@@ -113,15 +113,19 @@ export default async function run(context) {
 
   check(
     'window-restored-from-persisted-state',
-    Math.abs(rectAfterRestart.width - savedBefore.width) <= 4 &&
-      Math.abs(rectAfterRestart.height - savedBefore.height) <= 4 &&
+    rectAfterRestart.width === savedBefore.width &&
+      rectAfterRestart.height === savedBefore.height &&
       rectAfterRestart.width < initialRect.width &&
       rectAfterRestart.height < initialRect.height,
     `savedBefore=${JSON.stringify(savedBefore)} rectAfter=${JSON.stringify(rectAfterRestart)} initialRect=${JSON.stringify(initialRect)}`,
   )
   check(
     'window-state-after-restart-valid',
-    savedAfter.version >= 2 && savedAfter.width >= 760 && savedAfter.height >= 560,
+    savedAfter.version >= 2 &&
+      savedAfter.width === TARGET_RECT.width &&
+      savedAfter.height === TARGET_RECT.height &&
+      csdDrift.dw === 0 &&
+      csdDrift.dh === 0,
     `savedAfter=${JSON.stringify(savedAfter)} csdDrift=${JSON.stringify(csdDrift)}`,
   )
   await evidence.proof(session, 'window-restored-after-restart', { rectAfterRestart, savedAfter, csdDrift })
