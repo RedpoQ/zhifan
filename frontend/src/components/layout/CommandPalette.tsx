@@ -34,7 +34,9 @@ import {
   GOALS_PATH,
   UPLOAD_PATH,
   WORKSPACE_PATH,
+  studyThreadPath,
 } from '@/lib/routes'
+import { useRecentThreadsForPalette } from '@/lib/chrome/palette-recent-cache'
 import { contentKindLabel, isUnresolvedContent } from '@/lib/workspace/content-ref'
 import { useWorkspaceState, workspaceStore } from '@/lib/workspace/workspace-store'
 import { useSlidingIndicator } from '@/lib/use-sliding-indicator'
@@ -42,7 +44,7 @@ import { cn } from '@/lib/utils'
 
 type CommandItem = {
   id: string
-  group: '导航' | '工作区标签' | '快捷操作'
+  group: '导航' | '工作区标签' | '最近线程' | '快捷操作'
   title: string
   subtitle?: string
   shortcut?: string
@@ -100,6 +102,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
   const { agentOpen, sidebarCollapsed } = useChromeLayout()
   const activeTheme = useThemePreference()
   const workspace = useWorkspaceState(workspaceStore)
+  const recentThreads = useRecentThreadsForPalette()
   const [query, setQuery] = useState('')
   const [activeIndex, setActiveIndex] = useState(0)
   const dialogRef = useRef<HTMLDivElement>(null)
@@ -276,8 +279,19 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
       })),
     ]
 
-    return [...openTabItems, ...navItems, ...actionItems]
-  }, [activeTheme, agentOpen, navigate, onClose, sidebarCollapsed, workspace.layout.panes])
+    const recentThreadItems: CommandItem[] = recentThreads.map((thread) => ({
+      id: `thread-${thread.id}`,
+      group: '最近线程',
+      title: thread.title,
+      subtitle: thread.subtitle ?? '继续该学习线程',
+      keywords: `thread xuexi 线程 ${thread.title} ${thread.subtitle ?? ''}`,
+      icon: BookOpen,
+      navigates: true,
+      run: go(studyThreadPath(thread.id)),
+    }))
+
+    return [...openTabItems, ...recentThreadItems, ...navItems, ...actionItems]
+  }, [activeTheme, agentOpen, navigate, onClose, recentThreads, sidebarCollapsed, workspace.layout.panes])
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()

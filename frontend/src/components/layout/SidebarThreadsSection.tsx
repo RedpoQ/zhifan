@@ -22,6 +22,7 @@ import {
   type StudyThreadSummary,
 } from '@/lib/clients/study-threads'
 import { WORKSPACE_PATH, studyThreadPath } from '@/lib/routes'
+import { setRecentThreadsForPalette } from '@/lib/chrome/palette-recent-cache'
 import {
   readSidebarMapExpansion,
   writeSidebarMapExpansion,
@@ -154,6 +155,13 @@ function ThreadsFanout({
 
       setCourses(unitResults)
       setThreads(threadsRes.threads)
+      setRecentThreadsForPalette(
+        threadsRes.threads.map((thread) => ({
+          id: thread.id,
+          title: (thread.title && thread.title.trim()) || thread.problemStatement,
+          subtitle: thread.checkpointSummary ?? undefined,
+        })),
+      )
       setExpandedDocs((prev) => {
         const next = { ...prev }
         for (const c of unitResults) {

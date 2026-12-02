@@ -395,4 +395,19 @@ describe('中央顶栏里的内容标签', () => {
     const wheel = new WheelEvent('wheel', { deltaY: 120, cancelable: true, bubbles: true })
     expect(list.dispatchEvent(wheel)).toBe(true)
   })
+
+  it('半屏宽度（760px–1000px）收紧顶栏密度并省略「跳转」冗余文字', () => {
+    const prevWidth = window.innerWidth
+    try {
+      window.innerWidth = 900
+      renderShell('/learning')
+      const bar = topbar()
+      expect(bar).toHaveAttribute('data-compact', 'true')
+      expect(within(bar).getByRole('button', { name: '快速跳转' })).toBeInTheDocument()
+      expect(within(bar).queryByText('跳转')).not.toBeInTheDocument()
+      expect(within(bar).getByTestId('command-palette-shortcut')).toBeInTheDocument()
+    } finally {
+      window.innerWidth = prevWidth
+    }
+  })
 })
