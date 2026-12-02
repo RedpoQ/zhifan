@@ -43,7 +43,7 @@ beforeEach(() => {
 
 it('reader enters honest no-key recall; hides reference until saved answer; saves and reopens four-level check', async () => {
   const view = renderFlow('/read/doc/unit')
-  fireEvent.click(await screen.findByRole('link', { name: '开始无 Key 主动回忆' }))
+  fireEvent.click(await screen.findByRole('link', { name: '先自己复述一遍' }))
   expect(screen.queryByText(referenceText)).not.toBeInTheDocument()
   fireEvent.click(globalThis.document.querySelector('[data-recall-start-status="idle"]') as HTMLElement)
   await waitFor(() => expect(statusTexts()).toContainEqual(expect.stringContaining('正在回忆')))
@@ -164,7 +164,7 @@ it('explicit skip is unknown, not an error; historical review reuses original ta
   vi.mocked(api.submitRecall).mockResolvedValue({ ...record, rawAnswer: '', activity: 'skip' })
   vi.mocked(api.startRecallReview).mockResolvedValue({ question, reviewTaskId: 'review' })
   renderFlow()
-  fireEvent.click(screen.getByRole('button', { name: '开始主动回忆' }))
+  fireEvent.click(screen.getByRole('button', { name: '开始回忆' }))
   fireEvent.click(await screen.findByRole('button', { name: '明确跳过' }))
   await waitFor(() => expect(statusTexts()).toContainEqual(expect.stringContaining('已跳过（不表示错误）')))
   expect(api.submitRecall).toHaveBeenCalledWith('q', '', 'skip', expect.any(String), undefined)
@@ -179,7 +179,7 @@ it('explicit skip is unknown, not an error; historical review reuses original ta
 it('failed answer does not reveal reference and retry preserves exact answer and submission identity', async () => {
   vi.mocked(api.submitRecall).mockRejectedValueOnce(new Error('提交连接失败')).mockResolvedValueOnce(record)
   renderFlow()
-  fireEvent.click(screen.getByRole('button', { name: '开始主动回忆' }))
+  fireEvent.click(screen.getByRole('button', { name: '开始回忆' }))
   fireEvent.change(await screen.findByRole('textbox'), { target: { value: record.rawAnswer } })
   fireEvent.click(screen.getByRole('button', { name: '提交回答' }))
   await screen.findByRole('alert')
@@ -195,7 +195,7 @@ it('failed answer does not reveal reference and retry preserves exact answer and
 it('no reliable task and history read failures show limits, not success', async () => {
   vi.mocked(api.createRecall).mockRejectedValue(new Error('无法建立可靠来源的回忆任务'))
   renderFlow()
-  fireEvent.click(screen.getByRole('button', { name: '开始主动回忆' }))
+  fireEvent.click(screen.getByRole('button', { name: '开始回忆' }))
   expect(await screen.findByRole('alert')).toHaveTextContent('无法建立可靠来源')
   expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
   expect(api.submitRecall).not.toHaveBeenCalled()
@@ -263,7 +263,7 @@ it('AI entry shows generation state, preserves hidden reference, and reuses self
   expect(document.body.textContent ?? '').not.toContain('Provider / Model')
   expect(document.body.textContent ?? '').not.toContain('（Revision）')
   expect(document.body.textContent ?? '').not.toContain('（Snapshot）')
-  expect(document.body.textContent ?? '').not.toContain('无 Key 主动回忆')
+  expect(document.body.textContent ?? '').not.toContain('无 Key')
   expect(globalThis.document.querySelector('[data-evaluation-status]')).toHaveAttribute('data-evaluation-status', 'unknown')
   expect(screen.getAllByRole('radio')).toHaveLength(4)
   fireEvent.click(globalThis.document.querySelector('[data-record-review-again-status="idle"]') as HTMLElement)
@@ -278,8 +278,8 @@ it.each(['缺少 API Key，请在设置中配置。', '用户已关闭 AI。', '
   expect(await screen.findByRole('alert')).toHaveTextContent(message)
   expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
   expect(screen.queryByText(/已生成并保存/)).not.toBeInTheDocument()
-  fireEvent.click(screen.getByRole('link', { name: '基础主动回忆（无需 AI）' }))
-  fireEvent.click(screen.getByRole('button', { name: '开始主动回忆' }))
+  fireEvent.click(screen.getByRole('link', { name: '直接从资料开始回忆' }))
+  fireEvent.click(screen.getByRole('button', { name: '开始回忆' }))
   await waitFor(() => expect(statusTexts()).toContainEqual(expect.stringContaining('正在回忆')))
   expect(api.createRecall).toHaveBeenCalledTimes(1)
 })
@@ -388,7 +388,7 @@ it('a native answer form blocks whitespace-only input and hides reference until 
   let resolve!: (value: LearningRecord) => void
   vi.mocked(api.submitRecall).mockReturnValue(new Promise(done => { resolve = done }))
   const view = renderFlow()
-  fireEvent.click(screen.getByRole('button', { name: '开始主动回忆' }))
+  fireEvent.click(screen.getByRole('button', { name: '开始回忆' }))
   const textbox = await screen.findByRole('textbox', { name: '你的回答' })
   fireEvent.change(textbox, { target: { value: ' \n\t ' } })
   expect(globalThis.document.querySelector('[data-recall-submit-status="idle"]')).toBeDisabled()
@@ -411,7 +411,7 @@ it('a native answer form blocks whitespace-only input and hides reference until 
 it('a failed skip retries the exact empty skip request without revealing reference or accepting changed text', async () => {
   vi.mocked(api.submitRecall).mockRejectedValueOnce(new Error('响应未确认')).mockResolvedValueOnce({ ...record, rawAnswer: '', activity: 'skip' })
   renderFlow()
-  fireEvent.click(screen.getByRole('button', { name: '开始主动回忆' }))
+  fireEvent.click(screen.getByRole('button', { name: '开始回忆' }))
   fireEvent.change(await screen.findByRole('textbox'), { target: { value: '不应作为回答提交的草稿' } })
   fireEvent.click(screen.getByRole('button', { name: '明确跳过' }))
   expect(await screen.findByRole('alert')).toHaveTextContent('提交未确认')
@@ -465,5 +465,5 @@ it('AI 任务没有模型时显示同一份配置引导，而不是“任务请�
   expect(screen.queryByText('服务端原话')).not.toBeInTheDocument()
   // 无模型不是错误警报，且基础回忆入口仍然在。
   expect(screen.queryByRole('alert')).not.toBeInTheDocument()
-  expect(screen.getByRole('link', { name: '基础主动回忆（无需 AI）' })).toBeInTheDocument()
+  expect(screen.getByRole('link', { name: '直接从资料开始回忆' })).toBeInTheDocument()
 })

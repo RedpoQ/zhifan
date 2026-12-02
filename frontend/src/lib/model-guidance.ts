@@ -69,7 +69,7 @@ export const MODEL_GUIDANCE: Record<ModelUnavailableReason, ModelGuidance> = {
     reason: 'ai_disabled',
     title: '远程模型已被关闭',
     stateLabel: '远程模型已关闭',
-    detail: '在设置里开启远程模型后即可使用；无需模型的本地功能不受影响。',
+    detail: '在设置里开启远程模型后即可使用；不依赖模型的功能不受影响。',
     action: '去设置开启',
   },
   unknown: {

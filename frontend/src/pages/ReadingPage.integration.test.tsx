@@ -210,7 +210,7 @@ it('enters basic recall directly from a unit without a reading prerequisite', as
   const { documentId } = fixtures.md
   render(<MemoryRouter initialEntries={[`/analysis/${documentId}`]}><BrowserRoutes /></MemoryRouter>)
   fireEvent.click((await screen.findAllByRole('link', { name: '直接主动回忆' }))[0])
-  const recallStart = await screen.findByRole('button', { name: '开始主动回忆' })
+  const recallStart = await screen.findByRole('button', { name: '开始回忆' })
   expect(recallStart).toBeEnabled()
   expect(globalThis.document.querySelector('[data-reading-body-status]')).toBeNull()
   fireEvent.click(recallStart)
@@ -240,8 +240,8 @@ it.each(['browser', 'desktop'])('real %s no-key reader → recall → self-check
   const view = render(<MemoryRouter initialEntries={[`/read/${documentId}/${unitId}`]}>
     {environment === 'desktop' ? <Desktop /> : <BrowserRoutes />}
   </MemoryRouter>)
-  fireEvent.click(await screen.findByRole('link', { name: '开始无 Key 主动回忆' }))
-  fireEvent.click(await screen.findByRole('button', { name: '开始主动回忆' }))
+  fireEvent.click(await screen.findByRole('link', { name: '先自己复述一遍' }))
+  fireEvent.click(await screen.findByRole('button', { name: '开始回忆' }))
   await waitFor(() => expect(statusTexts()).toContainEqual(expect.stringContaining('正在回忆')))
   expect(globalThis.document.querySelector('[data-reference-status]')).toBeNull()
   expect(screen.queryByText(/Name \| Value/)).not.toBeInTheDocument()

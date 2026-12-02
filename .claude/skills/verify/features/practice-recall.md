@@ -4,7 +4,8 @@
 
 ## Sub-features
 
-- `F-04-recall-basic`：`/recall/:documentId/:unitId` 的基础主动回忆与主观自检。
+- `F-04-recall-basic`：`/recall/:documentId/:unitId` 的主动回忆与主观自检。页面只有一条主线；
+  任务来自 AI 或来自资料本身只影响生成方式，不是两种学习模式（#278）。
 - `F-04-recall-ai`：`?mode=ai` 的 AI 学习任务生成/缓存。
 - `F-04-thread-manual`：线程「独立检验与复查」的手动出题、提示和保存作答。
 - `F-04-thread-standard`：绑定单元的已存标准题校验。
@@ -34,7 +35,7 @@ Preconditions:
 - 不得为绕过前置条件直接 insert 题目/pack；若缺数据，报告前置条件不满足。
 - 需要模型生成时，必须另有授权环境与预算。
 
-- **基础回忆。** 从单元进入 `/recall/:documentId/:unitId`，点击「开始主动回忆」，在 `#recall-answer` 输入合成答案，点击「提交回答」。断言进入冻结参考与自主核对，保存答案、reference、question ID。
+- **基础回忆。** 从单元进入 `/recall/:documentId/:unitId`，点击「开始回忆」，在 `#recall-answer` 输入合成答案，点击「提交回答」。断言进入冻结参考与自主核对，保存答案、reference、question ID。
 - **持久化。** 刷新或访问 `/history/:documentId`，重读原答案与冻结参考；保存「保存自主核对」后的 revision/历史证据。明确标注自评是主观记录。
 - **手动演练。** 在线程「独立检验与复查」点击「手动出题继续」，填写提示与答案；可选「查看提示（会记入记录）」，点击「保存本次作答」。断言 prompt、原答案、hint 和 snapshot 保存。
 - **标准校验。** 绑定有已存题目的单元，点击「用本单元标准题检验」。提交后核对保存快照；只有存在冻结 standard 时才应有 app judgement。

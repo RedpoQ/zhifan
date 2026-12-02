@@ -198,7 +198,7 @@ describe('DueReviewPage', () => {
     await waitFor(() => expect(screen.getByTestId('due-review-phase')).toHaveAttribute('data-phase', 'answering'))
     // 无资料目标没有单元，换境题与闭卷自查都需要单元原文，所以都不出现。
     expect(screen.queryByRole('button', { name: '生成换境题' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: '闭卷自查（无需模型）' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '闭卷自查' })).not.toBeInTheDocument()
     expect(screen.getByText('回忆三个必要条件')).toBeInTheDocument()
 
     fireEvent.change(screen.getByLabelText('你的答案'), { target: { value: '定义域、对应法则、值域' } })
@@ -236,7 +236,7 @@ describe('DueReviewPage', () => {
     fireEvent.click(await screen.findByRole('button', { name: '生成换境题' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('还没有可用的模型')
     expect(screen.getByText(target().question?.stem ?? '')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: '闭卷自查（无需模型）' }))
+    fireEvent.click(screen.getByRole('button', { name: '闭卷自查' }))
     expect(await screen.findByText('?questionId=recall-q&cardId=card-1&dueAt=2026-01-02T00:00:00Z')).toBeInTheDocument()
     expect(createDueRecall).toHaveBeenCalledWith({ cardId: 'card-1', expectedReviewDueAt: target().dueAt })
     expect(submitMock).not.toHaveBeenCalled()

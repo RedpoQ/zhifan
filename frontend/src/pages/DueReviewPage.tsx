@@ -252,7 +252,7 @@ export function DueReviewPage() {
               </Button>
             )}
             <Button type="button" variant="ghost" disabled={preparation !== null} onClick={() => void prepare('recall')}>
-              {preparation === 'recall' ? '正在准备自查…' : '闭卷自查（无需模型）'}
+              {preparation === 'recall' ? '正在准备自查…' : '闭卷自查'}
             </Button>
           </div>
           {preparationError && <p role="alert" className="text-sm text-[var(--error-text)]">{preparationError}</p>}
