@@ -294,7 +294,10 @@ describe('ThreadObjectiveSection', () => {
         },
       ],
     })
-    submitAnswerMock.mockResolvedValue({
+    submitAnswerMock
+      .mockRejectedValueOnce(new Error('连接中断'))
+      .mockRejectedValueOnce(new Error('连接中断'))
+      .mockResolvedValue({
       attemptId: 'attempt-9',
       result: 'correct',
       missingPoints: [],
@@ -313,9 +316,21 @@ describe('ThreadObjectiveSection', () => {
     fireEvent.change(input, { target: { value: FROZEN_TEXT } })
     fireEvent.click(screen.getByTestId('objective-answer-submit'))
 
-    await waitFor(() => expect(submitAnswerMock).toHaveBeenCalledTimes(1))
-    expect(submitAnswerMock.mock.calls[0][0]).toBe('q-1')
-    expect(submitAnswerMock.mock.calls[0][1]).toBe(FROZEN_TEXT)
+    await screen.findByTestId('objective-answer-error')
+    fireEvent.click(screen.getByTestId('objective-answer-submit'))
+    await waitFor(() => expect(submitAnswerMock).toHaveBeenCalledTimes(2))
+    await screen.findByTestId('objective-answer-error')
+    const firstRequest = submitAnswerMock.mock.calls[0]
+    expect(submitAnswerMock.mock.calls[1]).toEqual(firstRequest)
+
+    const revised = `${FROZEN_TEXT}补充说明。`
+    fireEvent.change(input, { target: { value: revised } })
+    fireEvent.click(screen.getByTestId('objective-answer-submit'))
+    await waitFor(() => expect(submitAnswerMock).toHaveBeenCalledTimes(3))
+    expect(firstRequest[0]).toBe('q-1')
+    expect(firstRequest[1]).toBe(FROZEN_TEXT)
+    expect(submitAnswerMock.mock.calls[2][1]).toBe(revised)
+    expect(submitAnswerMock.mock.calls[2][4]).not.toBe(firstRequest[4])
     expect(await screen.findByTestId('objective-answer-receipt')).toHaveAttribute(
       'data-answer-result',
       'correct',
