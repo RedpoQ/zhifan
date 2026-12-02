@@ -10,6 +10,7 @@ import subprocess
 import sys
 import threading
 import time
+from itertools import count
 from pathlib import Path
 
 import pytest
@@ -180,13 +181,17 @@ def test_study_thread_creation_and_resume_across_ipc_restart(tmp_path: Path) -> 
     home.mkdir()
     data.mkdir()
 
+    request_ids = count()
+
     def call(worker: WorkerProcess, method: str, path: str, *, status=200, body=None) -> dict:
-        request = {"op": "call", "id": path, "method": method, "path": path}
+        request_id = str(next(request_ids))
+        request = {"op": "call", "id": request_id, "method": method, "path": path}
         if body is not None:
             request["json"] = body
         worker.send(request)
         frame = worker.read()
-        assert frame["status"] == status, frame
+        assert frame.get("id") == request_id, frame
+        assert frame.get("status") == status, frame
         return json.loads(frame["body"])
 
     first = WorkerProcess(home, data)
