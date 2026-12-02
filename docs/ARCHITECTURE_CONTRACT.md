@@ -207,12 +207,16 @@
 Application / Storage。迁移这些站点时，**先抽出 Application 查询函数，再删 API 里的连接与 SQL**，一步完成；
 不要出现「API 里保留连接、service 里也开一次」的中间态。
 
-### 4.3 reprocess 的跨资源顺序会留下孤儿 revision 目录
+### 4.3 reprocess 候选 revision 的失败补偿（已修复）
 
-`_prepare_revision_sidecars`（`app/services/document_ingestion.py:189-213`）先把 staging `os.replace` 成正式
-`revisions/<rev>`；`replace_document_content` 之后才 `BEGIN IMMEDIATE`（`:365`）。DB 失败只 `connection.rollback()`
-（`:508-510`），**不删除已发布的 revision 目录** → 磁盘留下没有任何行引用的孤儿目录。首次入库路径相反：
-`ingest_parsed_document` 在异常时 `shutil.rmtree(document_dir)`（`:313-316`）。两者顺序不一致，见 §6。
+`app/services/document_ingestion.py` 的 `_prepare_revision_sidecars` 先在 staging 写齐文件，再以
+`os.replace` 发布候选 revision。`replace_document_content` 随后在 `BEGIN IMMEDIATE` 内核对预期
+revision，并提交 SQLite 中的新指针。候选发布后，打开事务、校验或提交失败时，
+`_discard_unreferenced_candidate` 只检查本次操作的候选。仅当只读查询确认当前资料和保留的学习单元均
+未引用该候选时才删除。查询失败或提交结果无法确认时保留文件，以免删除已提交的证据。
+
+`backend/tests/test_governance_document_reprocess.py` 覆盖过期 revision、发布后数据库失败、提交已生效但
+调用方收到错误，以及其他操作的候选和历史证据保留。进程在发布与补偿之间被强制终止时，补偿无法运行。
 
 ### 4.4 跨模块私有符号引用（G7 未实现）
 
@@ -286,13 +290,9 @@ Application / Storage。迁移这些站点时，**先抽出 Application 查询�
 - **失败即回滚**：服务 `except` 后 `rollback()` 再原样抛出（`app/services/review_task_service.py:347,429,499`）。
   读接口不写库：`app/api/**` 的 67 个 GET handler 无一个打开可写连接；全仓只有 `app/storage/database.py` 构造
   `?mode=ro`，任何只读读取都经同一实现。
-- **跨资源副作用**（SQLite + 文件系统）没有分布式事务。现有两条路径顺序不同：
-  - 首次入库：先写 `documents/<id>/` 下 sidecar，失败 `shutil.rmtree` 整个目录
-    （`app/services/document_ingestion.py:313-316`）→ 文件与库不会各留一半；
-  - reprocess：先 `os.replace` 发布 `revisions/<rev>`（`:189-213`），再 `BEGIN IMMEDIATE`（`:365`）；DB 失败只回滚库
-    （`:508-510`），已发布目录成为孤儿（§4.3）。
-  新增跨资源写入**必须采用「先 staging → 原子命名 → 再提交数据库，且失败时清理已命名产物」的顺序**，
-  不得复制 reprocess 的现状顺序。
+- **跨资源副作用**（SQLite + 文件系统）没有分布式事务。首次入库在 SQLite 首次提交前失败会清理本次新建的
+  资料目录。重处理通过只读归属检查补偿本次发布的候选，详见 §4.3。
+  新增跨资源写入须先写 staging、原子发布，再提交 SQLite。失败时只清理能确认未被引用的本次产物。
 - **启动期写入是显式的**：`app/main.py::init_app_state` 依次 `init_database`、`recover_parsed_documents`（仅推进磁盘证据齐备的 `parsed` 行）、
   Agent 服务装配与 `reconcile_after_restart`、运行时装配，桌面模式下再执行凭据迁移、旧 desktop llm 迁移与 `apply_saved_config_to_env`。
   **ReviewTask 启动补齐已撤销**（R1-005 阶段 1）；读取路径不承担迁移、回填或修复。
@@ -338,7 +338,7 @@ Application / Storage。迁移这些站点时，**先抽出 Application 查询�
 6. **事务所有权**没有静态检查：谁 `BEGIN`、谁 `commit`、异常是否回滚，只能靠评审读代码；G1–G3、G6、G8–G10 都看不见。
 7. **状态机前置条件**（§4.6.1）：多写入口本身合规，但「写入前是否校验当前状态」只能靠评审；G3 只保证写 SQL 在
    storage 内。
-8. **跨资源一致性**（§4.3）：SQLite 与 sidecar 文件不共享事务，孤儿目录/孤儿文件的窗口只能靠顺序约定 + 评审。
+8. **跨资源一致性**（§4.3）：SQLite 与 sidecar 文件不共享事务。重处理已补偿可捕获的失败，强制退出及归属查询失败仍可能留下候选目录。
 9. **前端分层单向性**没有门禁：`lib → pages` 反向导入只能靠评审发现。
 10. **函数体延迟导入**绕过 G6（`ARCHITECTURE_GATE.md` 已声明该边界），可用来隐藏常态依赖。
 
