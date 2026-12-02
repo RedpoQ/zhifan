@@ -169,33 +169,7 @@ class FakeRuntime:
         )
 
 
-class ConfigurableRuntimeProvider:
-    """Registers the runtime used by the composition root.
-
-    DSH is not authorized yet, so the default registry is empty and
-    ``POST /api/agent/runs`` reports ``MODEL_NOT_CONFIGURED`` instead of
-    pretending a run started.
-    """
-
-    def __init__(self) -> None:
-        self._adapters: dict[str, object] = {}
-
-    def register(self, adapter: object) -> None:
-        self._adapters[str(getattr(adapter, "kind"))] = adapter
-
-    def get(self, kind: str | None = None):
-        if kind is not None:
-            return self._adapters.get(kind)
-        if len(self._adapters) == 1:
-            return next(iter(self._adapters.values()))
-        return None
-
-    def kinds(self) -> tuple[str, ...]:
-        return tuple(sorted(self._adapters))
-
-
 __all__ = [
-    "ConfigurableRuntimeProvider",
     "FakeRuntime",
     "ScriptedEvent",
     "text",

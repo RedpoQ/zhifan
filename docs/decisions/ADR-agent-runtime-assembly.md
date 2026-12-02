@@ -25,6 +25,11 @@ provider **不需要重启**。
 runtime 注册表为空；`GET /api/agent/capability` 如实返回 `runtime_ready=false` /
 `reason=no_runtime`，`POST /api/agent/runs` 返回 503 `no_runtime`，启动本身不受影响。
 
+装配在**后台线程**执行（#274）：探针要 spawn 锁定版 DSH 最多三次（Windows 实测
+505–532 ms），而它只决定 Agent 能不能跑，不决定资料、笔记与复习是否就绪。装配期间
+`capability` 返回 `runtime_state=assembling`，装配结束后重读可得到 `ready` 或
+`unavailable`。业务就绪无需等待装配，既有 `reason` 词表继续用于阻塞原因。
+
 **开关**：`ZHIFAN_DSH_BIN` 指向可执行的 `dsh`；未设置时尝试
 `deepseek_harness_runtime.resolve_bundled_launch_args()`（即 `deepseek-harness-runtime-bin`
 包）。两者都没有 = 产品默认 `no_runtime`。

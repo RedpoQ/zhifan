@@ -1,35 +1,47 @@
 #!/usr/bin/env python3
-"""Integrity check for the verification map in ``.claude/skills/verify/``.
+"""Integrity check for the verification maps under ``.claude/skills/``.
 
-Three static checks. No app imports, no network, no writes:
+Two maps exist and both are checked: the browser map (``verify``) and the
+desktop map (``verify-zhifan-desktop``). Each is one *skill root* with its own
+document, feature files, drivers and Agent-Skills pointer. Three static checks
+run per root, plus one more for the desktop map. No app imports, no network, no
+writes:
 
 1. **Cited repository paths.** A backticked token in ``SKILL.md`` or
    ``features/*.md`` that names a file in this repository must exist. The token
    is resolved against the repository root, then the skill directory, then the
-   citing file's directory, because the map writes ``features/README.md``
-   relative to the skill from every document it holds. A path in the map that no
-   longer exists turns a verification step into an instruction that cannot be
-   followed.
+   citing file's directory, because a map writes ``features/README.md`` relative
+   to the skill from every document it holds. A path in the map that no longer
+   exists turns a verification step into an instruction that cannot be followed.
 
-2. **Driver coverage.** Every ``.claude/skills/verify/scripts/*.mjs`` driver must
-   be named by ``SKILL.md``. A driver that no step launches cannot prove anything,
-   and the reverse (a named driver that is gone) is caught by check 1.
+2. **Driver coverage.** Every driver in the root's driver globs must be named by
+   that root's ``SKILL.md``. A driver that no step launches cannot prove
+   anything, and the reverse (a named driver that is gone) is caught by check 1.
 
-3. **Agent-Skills pointers.** ``.agents/skills/verify/SKILL.md`` is what Pi and
+3. **Agent-Skills pointers.** ``.agents/skills/<name>/SKILL.md`` is what Pi and
    other Agent-Skills hosts discover. It carries no rules of its own: it must
    exist, name the authoritative ``.claude`` document, and that document must
    exist. A pointer to a moved or renamed file sends an agent to instructions
    that are not there, which is silent because nothing else reads it.
+
+4. **Status vocabulary** (desktop map only). Every backticked status word in
+   ``features/*.md`` must come from :data:`DESKTOP_STATUS_WORDS`. A self-made
+   status (``DONE``, ``OK``, ``PASS``) makes the map unreadable for anything that
+   keys on it, and the nightly batch reads those statuses to decide what is
+   already covered.
 
 Evidence artifacts, routes, UI labels and shell commands are not repository
 paths; see :func:`_is_candidate`, which requires a path separator plus a known
 source extension so ``counts.json``, ``01-upload-empty.png``, ``/upload``,
 ``repo/data/...`` and ``.logs/...`` are skipped on purpose.
 
-Every problem names the citing file, the line and the offending path.
+Every problem names the citing file, the line and the offending path or word.
 
 Usage:
-    python3 scripts/check_verify_skill.py [--repo-root PATH] [-v]
+    python3 scripts/check_verify_skill.py [--repo-root PATH] [--root NAME] [-v]
+
+``--root`` accepts a skill name (``verify``) or a skill directory
+(``.claude/skills/verify``) and may be repeated; the default checks every root.
 
 Exit codes: 0 = clean, 1 = problems found, 2 = usage/environment error.
 """
@@ -39,19 +51,10 @@ from __future__ import annotations
 import argparse
 import re
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
-SKILL_DIR = ".claude/skills/verify"
-SKILL_DOC = f"{SKILL_DIR}/SKILL.md"
 FEATURE_GLOB = "features/*.md"
-DRIVER_GLOB = "scripts/*.mjs"
-
-# Agent-Skills discovery pointers: (pointer document, authoritative document).
-# Pi and other Agent-Skills hosts read the pointer, so it must exist and must
-# defer to the ``.claude`` document that owns the rules.
-POINTERS = (
-    (".agents/skills/verify/SKILL.md", SKILL_DOC),
-)
 
 # Source extensions that make a backticked token a repository path. Evidence
 # artifacts (.png, .txt, .log, bare .json names without a directory) are not.
@@ -88,6 +91,60 @@ NON_PATH_CHARS = frozenset(" \t*<>$=\"'`,:;()[]{}|\\")
 BACKTICK_TOKEN = re.compile(r"`([^`\n]+)`")
 LINE_SUFFIX = re.compile(r":\d[\d,\-]*$")
 
+# A status word is upper case, single spaced: ``IMPLEMENTED``, ``NOT RUN``.
+# Environment variables (``ZHIFAN_PYTHON_PATH``, ``$DISPLAY``) and shell
+# fragments carry an underscore or a ``$`` and therefore never match.
+STATUS_WORD = re.compile(r"[A-Z][A-Z ]*")
+
+# The desktop map's statuses are read by the nightly batch and by reviewers, so
+# they come from one list. Adding a status means adding it here and to
+# ``features/README.md``'s status table, which is the only place it is defined.
+DESKTOP_STATUS_WORDS = frozenset(
+    {"IMPLEMENTED", "VERIFIED", "PARTIAL", "NOT RUN", "BLOCKED"}
+)
+
+
+@dataclass(frozen=True)
+class SkillRoot:
+    """One verification map: its directory, drivers, pointers and status words."""
+
+    directory: str
+    #: ``(pointer document, authoritative document)`` pairs.
+    pointers: tuple[tuple[str, str], ...]
+    #: Globs, relative to the skill directory, that name a launchable driver.
+    #: Helper modules under ``scripts/lib/`` are not drivers.
+    driver_globs: tuple[str, ...]
+    #: Fixed status words for ``features/*.md``, or ``None`` to skip the check.
+    status_vocabulary: frozenset[str] | None = None
+
+    @property
+    def name(self) -> str:
+        return Path(self.directory).name
+
+    @property
+    def document(self) -> str:
+        return f"{self.directory}/SKILL.md"
+
+
+SKILL_ROOTS = (
+    SkillRoot(
+        directory=".claude/skills/verify",
+        pointers=((".agents/skills/verify/SKILL.md", ".claude/skills/verify/SKILL.md"),),
+        driver_globs=("scripts/*.mjs",),
+    ),
+    SkillRoot(
+        directory=".claude/skills/verify-zhifan-desktop",
+        pointers=(
+            (
+                ".agents/skills/verify-zhifan-desktop/SKILL.md",
+                ".claude/skills/verify-zhifan-desktop/SKILL.md",
+            ),
+        ),
+        driver_globs=("scripts/*.mjs", "scripts/drive/*.mjs"),
+        status_vocabulary=DESKTOP_STATUS_WORDS,
+    ),
+)
+
 
 def _is_candidate(token: str) -> bool:
     """True when a backticked token claims to be a repository path."""
@@ -102,10 +159,10 @@ def _is_candidate(token: str) -> bool:
     return Path(token).suffix in SOURCE_EXTENSIONS
 
 
-def _resolve(root: Path, source: Path, token: str) -> Path | None:
+def _resolve(root: Path, skill: SkillRoot, source: Path, token: str) -> Path | None:
     """Resolve a cited path from the repo root, the skill dir, or the citing file."""
-    for base in (root, root / SKILL_DIR, source.parent):
-        candidate = (base / token)
+    for base in (root, root / skill.directory, source.parent):
+        candidate = base / token
         try:
             resolved = candidate.resolve()
         except OSError:  # pragma: no cover - pathological path
@@ -117,10 +174,27 @@ def _resolve(root: Path, source: Path, token: str) -> Path | None:
     return None
 
 
-def check_cited_paths(root: Path, docs: list[Path], verbose: bool) -> tuple[list[str], int]:
+def verification_docs(root: Path, skill: SkillRoot) -> list[Path]:
+    """``SKILL.md``, every feature file, and every pointer, in a stable order."""
+    docs: list[Path] = []
+    skill_doc = root / skill.document
+    if skill_doc.exists():
+        docs.append(skill_doc)
+    docs.extend(sorted((root / skill.directory).glob(FEATURE_GLOB)))
+    docs.extend(
+        pointer
+        for pointer in (root / pointer_rel for pointer_rel, _ in skill.pointers)
+        if pointer.is_file()
+    )
+    return docs
+
+
+def check_cited_paths(
+    root: Path, skill: SkillRoot, verbose: bool
+) -> tuple[list[str], int]:
     problems: list[str] = []
     checked = 0
-    for path in docs:
+    for path in verification_docs(root, skill):
         rel = path.relative_to(root).as_posix()
         for lineno, line in enumerate(
             path.read_text(encoding="utf-8", errors="replace").splitlines(), start=1
@@ -130,7 +204,7 @@ def check_cited_paths(root: Path, docs: list[Path], verbose: bool) -> tuple[list
                 if not _is_candidate(token):
                     continue
                 checked += 1
-                if _resolve(root, path, token) is not None:
+                if _resolve(root, skill, path, token) is not None:
                     continue
                 problems.append(f"{rel}:{lineno}: cited path missing -> {token}")
                 if verbose:
@@ -138,32 +212,39 @@ def check_cited_paths(root: Path, docs: list[Path], verbose: bool) -> tuple[list
     return problems, checked
 
 
-def check_driver_coverage(root: Path, verbose: bool) -> tuple[list[str], int]:
-    """Every verify driver must be named by the skill that launches it."""
+def check_driver_coverage(
+    root: Path, skill: SkillRoot, verbose: bool
+) -> tuple[list[str], int]:
+    """Every driver in the root's globs must be named by its ``SKILL.md``."""
     problems: list[str] = []
-    skill_doc = root / SKILL_DOC
+    skill_doc = root / skill.document
     if not skill_doc.exists():
-        return [f"{SKILL_DOC}: verification skill is missing"], 0
+        return [f"{skill.document}: verification skill is missing"], 0
     skill_text = skill_doc.read_text(encoding="utf-8", errors="replace")
-    drivers = sorted((root / SKILL_DIR).glob(DRIVER_GLOB))
+    drivers: list[Path] = []
+    for driver_glob in skill.driver_globs:
+        drivers.extend((root / skill.directory).glob(driver_glob))
+    drivers = sorted(set(drivers))
     for driver in drivers:
         repo_rel = driver.relative_to(root).as_posix()
-        skill_rel = f"scripts/{driver.name}"
+        skill_rel = driver.relative_to(root / skill.directory).as_posix()
         if repo_rel in skill_text or skill_rel in skill_text:
             continue
         problems.append(
-            f"{SKILL_DOC}: driver {repo_rel} is not referenced by the skill "
+            f"{skill.document}: driver {repo_rel} is not referenced by the skill "
             f"(no verification step launches it)"
         )
         if verbose:
-            print(f"  ! {SKILL_DOC} does not mention {repo_rel}")
+            print(f"  ! {skill.document} does not mention {repo_rel}")
     return problems, len(drivers)
 
 
-def check_pointers(root: Path, verbose: bool) -> tuple[list[str], int]:
+def check_pointers(
+    root: Path, skill: SkillRoot, verbose: bool
+) -> tuple[list[str], int]:
     """Every Agent-Skills pointer must exist and defer to a document that exists."""
     problems: list[str] = []
-    for pointer_rel, target_rel in POINTERS:
+    for pointer_rel, target_rel in skill.pointers:
         pointer = root / pointer_rel
         if not pointer.is_file():
             problems.append(
@@ -181,60 +262,127 @@ def check_pointers(root: Path, verbose: bool) -> tuple[list[str], int]:
             continue
         text = pointer.read_text(encoding="utf-8", errors="replace")
         if target_rel not in text:
-            problems.append(
-                f"{pointer_rel}: does not name {target_rel}"
-            )
+            problems.append(f"{pointer_rel}: does not name {target_rel}")
             if verbose:
                 print(f"  ! {pointer_rel} never names {target_rel}")
-    return problems, len(POINTERS)
+    return problems, len(skill.pointers)
 
 
-def verification_docs(root: Path) -> list[Path]:
-    """``SKILL.md``, every feature file, and every pointer, in a stable order."""
-    docs: list[Path] = []
-    skill_doc = root / SKILL_DOC
-    if skill_doc.exists():
-        docs.append(skill_doc)
-    docs.extend(sorted((root / SKILL_DIR).glob(FEATURE_GLOB)))
-    docs.extend(
-        pointer
-        for pointer in (root / pointer_rel for pointer_rel, _ in POINTERS)
-        if pointer.is_file()
-    )
-    return docs
+def check_status_words(
+    root: Path, skill: SkillRoot, verbose: bool
+) -> tuple[list[str], int]:
+    """Every status word in ``features/*.md`` must come from the fixed list."""
+    vocabulary = skill.status_vocabulary
+    if not vocabulary:
+        return [], 0
+    problems: list[str] = []
+    checked = 0
+    for path in sorted((root / skill.directory).glob(FEATURE_GLOB)):
+        rel = path.relative_to(root).as_posix()
+        for lineno, line in enumerate(
+            path.read_text(encoding="utf-8", errors="replace").splitlines(), start=1
+        ):
+            for match in BACKTICK_TOKEN.finditer(line):
+                token = match.group(1).strip()
+                if not STATUS_WORD.fullmatch(token):
+                    continue
+                checked += 1
+                if token in vocabulary:
+                    continue
+                problems.append(
+                    f"{rel}:{lineno}: status word '{token}' is not one of "
+                    f"{', '.join(sorted(vocabulary))}"
+                )
+                if verbose:
+                    print(f"  ! {rel}:{lineno} -> {token}")
+    return problems, checked
+
+
+class UnknownRoot(ValueError):
+    """``--root`` named a skill root this checker does not know."""
+
+
+def select_roots(selected: list[str]) -> list[SkillRoot]:
+    """The requested skill roots, or every root when nothing was requested."""
+    if not selected:
+        return list(SKILL_ROOTS)
+    known = {root.name: root for root in SKILL_ROOTS}
+    known.update({root.directory: root for root in SKILL_ROOTS})
+    roots: list[SkillRoot] = []
+    for name in selected:
+        skill = known.get(name.rstrip("/"))
+        if skill is None:
+            choices = ", ".join(root.name for root in SKILL_ROOTS)
+            raise UnknownRoot(f"unknown skill root {name!r} (known: {choices})")
+        if skill not in roots:
+            roots.append(skill)
+    return roots
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--repo-root", default=".", help="repository root (default: cwd)")
+    parser.add_argument(
+        "--root",
+        action="append",
+        default=[],
+        metavar="NAME",
+        help=(
+            "check one skill root by name or directory (repeatable; "
+            f"default: {', '.join(root.name for root in SKILL_ROOTS)})"
+        ),
+    )
     parser.add_argument("-v", "--verbose", action="store_true")
     args = parser.parse_args()
 
     root = Path(args.repo_root).resolve()
-    skill_root = root / SKILL_DIR
-    if not skill_root.is_dir():
-        print(f"error: {skill_root} is not a directory", file=sys.stderr)
+    if not root.is_dir():
+        print(f"error: {root} is not a directory", file=sys.stderr)
         return 2
 
-    docs = verification_docs(root)
-    path_problems, tokens = check_cited_paths(root, docs, args.verbose)
-    driver_problems, drivers = check_driver_coverage(root, args.verbose)
-    pointer_problems, pointers = check_pointers(root, args.verbose)
+    try:
+        selected = select_roots(args.root)
+    except UnknownRoot as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 2
 
-    print(f"checked {len(docs)} verification-map document(s) in {root}")
-    print(f"  cited repo paths ........ {len(path_problems)} problem(s) ({tokens} path(s))")
-    print(f"  driver coverage ......... {len(driver_problems)} problem(s) ({drivers} driver(s))")
-    print(f"  agent-skills pointers ... {len(pointer_problems)} problem(s) ({pointers} pointer(s))")
+    problems: list[str] = []
+    for skill in selected:
+        skill_root = root / skill.directory
+        if not skill_root.is_dir():
+            problems.append(f"{skill.directory}: verification skill root is missing")
+            print(f"== {skill.directory}\n  (missing)")
+            continue
 
-    problems = path_problems + driver_problems + pointer_problems
+        docs = verification_docs(root, skill)
+        path_problems, tokens = check_cited_paths(root, skill, args.verbose)
+        driver_problems, drivers = check_driver_coverage(root, skill, args.verbose)
+        pointer_problems, pointers = check_pointers(root, skill, args.verbose)
+        status_problems, status_words = check_status_words(root, skill, args.verbose)
+
+        print(f"== {skill.directory}")
+        print(f"checked {len(docs)} verification-map document(s) in {root}")
+        print(f"  cited repo paths ........ {len(path_problems)} problem(s) ({tokens} path(s))")
+        print(f"  driver coverage ......... {len(driver_problems)} problem(s) ({drivers} driver(s))")
+        print(f"  agent-skills pointers ... {len(pointer_problems)} problem(s) ({pointers} pointer(s))")
+        if skill.status_vocabulary:
+            print(
+                f"  status words ............ {len(status_problems)} problem(s) "
+                f"({status_words} status word(s))"
+            )
+        problems.extend(path_problems)
+        problems.extend(driver_problems)
+        problems.extend(pointer_problems)
+        problems.extend(status_problems)
+
     for problem in problems:
         print(f"- {problem}")
 
     if problems:
         print(
-            "\nFAIL: the verification map cites a path or driver that does not "
-            "exist, or an agent-skills pointer does not defer to it; fix the map "
-            "or the moved file."
+            "\nFAIL: a verification map cites a path or driver that does not "
+            "exist, an agent-skills pointer does not defer to it, or a status word "
+            "is outside the fixed list; fix the map or the moved file."
         )
         return 1
     print("\nPASS")

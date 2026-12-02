@@ -10,9 +10,11 @@
 | --- | --- |
 | `IMPLEMENTED` | 当前源码有接通的桌面用户路径；本轮未单独跑过仍标 `NOT RUN` |
 | `PARTIAL` | 只有部分子路径接通，或入口与结果和当前能力不一致 |
-| `NOT IMPLEMENTED` | 当前源码明确拒绝、禁用或没有生产调用链 |
-| `UNVERIFIABLE WITHOUT PROVIDER` | 需要真实模型运行时/凭据，默认隔离环境不跑 |
 | `VERIFIED` | 绑定候选 SHA、运行目录与场景的真实通过 |
+| `NOT RUN` | 路径在，但本轮没跑过；不当作通过 |
+| `BLOCKED` | 当前环境不具备执行条件（无显示服务、无 Provider 凭据）；写清阻塞原因 |
+
+状态词只有上面五个，`scripts/check_verify_skill.py` 会拒绝自造状态。
 
 ## 基线前置条件
 
@@ -21,7 +23,7 @@
 - 每次运行一个隔离目录 `.logs/verify-desktop/<run-id>/`：`home/`、`data/`、`evidence/`。
 - 无 Provider 行、无 Provider 密钥；`provider_calls` 必须保持 0。
 - 同一时间只允许一个本 Skill 的运行（`libwebkit2gtk` 只允许一个自动化上下文）。
-- Linux/WSLg 下需要 `DISPLAY` 或 `WAYLAND_DISPLAY` 可用；纯 headless 无显示服务的环境属于 `BLOCKED`。
+- Linux/WSLg 下需要 `$DISPLAY` 或 `$WAYLAND_DISPLAY` 可用；纯 headless 无显示服务的环境属于 `BLOCKED`。
 
 ## 驱动约定
 
@@ -36,18 +38,18 @@
 | ID | 功能 | 源码状态 | 默认验证状态 |
 | --- | --- | --- | --- |
 | [F-D01](./material-journey.md) | 资料陪学：导入 → 阅读 → 组织教学 → 开始学习 | `IMPLEMENTED` | `material-journey` `VERIFIED`（Markdown） |
-| [F-D02](./coach-boundary.md) | 教练讲解与无 Provider 边界 | 本地壳 `IMPLEMENTED`；模型回复 `UNVERIFIABLE WITHOUT PROVIDER` | 无 Provider 提示 `VERIFIED`；模型回复 `NOT RUN` |
-| [F-D03](./practice-feedback.md) | 练习、作答回执与反馈 | `PARTIAL` | `NOT RUN` |
+| [F-D02](./coach-boundary.md) | 教练讲解与无 Provider 边界 | 本地壳 `IMPLEMENTED`；模型回复 `BLOCKED`（无 Provider 凭据） | 无 Provider 提示 `VERIFIED`；模型回复 `NOT RUN` |
+| [F-D03](./practice-feedback.md) | 练习、作答回执与反馈 | `PARTIAL` | `practice-journey` `PARTIAL`（手动出题/提示/回执/笔记出处 `VERIFIED`；自动题包 `NOT RUN`） |
 | [F-D04](./mastery-evidence.md) | 掌握评估：能力目标 → 仪器 → 证据账本 | `IMPLEMENTED` | `free-journey` `VERIFIED` |
-| [F-D05](./notes-review.md) | 坑点笔记与今日复习 | 笔记 `IMPLEMENTED`；复习 `IMPLEMENTED` | 笔记 `VERIFIED`；复习 `NOT RUN` |
+| [F-D05](./notes-review.md) | 坑点笔记与今日复习 | 笔记 `IMPLEMENTED`；复习 `IMPLEMENTED` | 笔记 `VERIFIED`；今日到期复查/排期 `review-journey` `VERIFIED`（跨日释放 `NOT RUN`） |
 | [F-D06](./resume-restart.md) | 断点恢复：重启后从两个入口续学 | `IMPLEMENTED` | `material-journey` / `free-journey` `VERIFIED` |
-| [F-D07](./desktop-shell.md) | 桌面壳自身：窗口状态、诊断日志、设置页服务状态 | `IMPLEMENTED` | `NOT RUN` |
+| [F-D07](./desktop-shell.md) | 桌面壳自身：窗口状态、诊断日志、设置页服务状态 | `IMPLEMENTED` | `shell-journey` `VERIFIED`（系统托盘不适用） |
 
-## 已知边界（不写进 PASS）
+## 已知边界（不写进通过结论）
 
 - **Windows 原生验收未接通**：本机没有 Windows 侧驱动会话（`msedgedriver` + Tauri 未打包 exe）。Windows 档仍是人工验收。
 - **正式发布包未验证**：安装器、便携 `.portable-python`、签名不在本 Skill 范围内。
-- **真实模型质量**：需要授权与凭据；不给 `PASS`，只给样本与人工评分。
+- **真实模型质量**：需要授权与凭据；不给 `VERIFIED`，只给样本与人工评分。
 - **录像**：未装 `ffmpeg` 时只保留帧序列，不汇编 mp4。
 - **PDF/DOCX/PPTX 导入**：本轮只验证 Markdown。
 

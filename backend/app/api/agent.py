@@ -34,7 +34,7 @@ from app.services.agent.run_events import (
     read_page,
 )
 from app.services.agent.run_service import AgentError, RunService
-from app.services.agent.runtime_adapter import RuntimeUnavailable
+from app.services.agent.runtime_adapter import RuntimeAssemblyState, RuntimeUnavailable
 from app.services.agent.skills.routing import route_skill
 from app.services.agent.teaching import COMPATIBLE_SKILLS, TeachingMode, effective_teaching_mode
 from app.services.agent.provider_service import (
@@ -414,6 +414,7 @@ class AgentCapabilityResponse(BaseModel):
     """
 
     runtime_ready: bool
+    runtime_state: Literal["assembling", "ready", "unavailable"] = "unavailable"
     profile_ready: bool
     credential_configured: bool
     # Dominant blocking fact (``no_runtime`` / ``no_profile`` /
@@ -1232,7 +1233,12 @@ def get_capability() -> AgentCapabilityResponse:
             selectionReady=False,
         )
 
-    runtime_ready = bool(services.runtimes.kinds())
+    runtime_ready, assembly_state = services.runtimes.capability_snapshot()
+    runtime_state: Literal["assembling", "ready", "unavailable"] = "unavailable"
+    if runtime_ready:
+        runtime_state = "ready"
+    elif assembly_state is RuntimeAssemblyState.LOADING:
+        runtime_state = "assembling"
     profiles = services.profiles.list()
     profile_ready = bool(profiles)
     selection = services.settings.selection(
@@ -1259,6 +1265,7 @@ def get_capability() -> AgentCapabilityResponse:
 
     return AgentCapabilityResponse(
         runtime_ready=runtime_ready,
+        runtime_state=runtime_state,
         profile_ready=profile_ready,
         credential_configured=credential_configured,
         reason=reason,

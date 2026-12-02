@@ -7,7 +7,7 @@
 - `F-D02-open`：`[aria-label="打开教练"]` 打开右侧面板。
 - `F-D02-unavailable`：面板里出现 `[data-testid="agent-readiness-state"]`，文本「Agent 暂不可用」，并给出原因码与下一步指引。
 - `F-D02-no-call`：整个过程 `provider_calls` 保持 0。
-- `F-D02-model-reply`：真实模型讲解与回复 —— `UNVERIFIABLE WITHOUT PROVIDER`，默认不跑。
+- `F-D02-model-reply`：真实模型讲解与回复 —— `BLOCKED`（无 Provider 凭据，默认不跑）。
 
 ## How to get to it (user POV)
 

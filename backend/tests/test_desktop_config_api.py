@@ -30,7 +30,7 @@ def _wire_agent(tmp_path: Path) -> None:
     """
 
     from app.services.agent import wiring
-    from app.services.agent.fake_runtime import ConfigurableRuntimeProvider
+    from app.services.agent.runtime_registry import ConfigurableRuntimeProvider
     from app.services.agent.memory_store import MemoryAgentStore
     from app.services.agent.wiring import build_services
     from app.storage import database

@@ -28,8 +28,11 @@ description: 知返桌面（Tauri）真实应用验证。需要证明「桌面�
 
 | 场景 | 证明什么 | 需要模型 |
 | --- | --- | --- |
-| `material-journey` | 导入资料 → 组织教学 → 开始学习 → 坑点笔记自动保存 → 重启后从两个入口续学 | 否 |
-| `free-journey` | 无资料线程的能力目标 → 仪器被拒理由码 → 可执行仪器 → 证据账本 → 重启回到同一版本 | 否 |
+| `material-journey`（`scripts/drive/material-journey.mjs`） | 导入资料 → 组织教学 → 开始学习 → 坑点笔记自动保存 → 重启后从两个入口续学 | 否 |
+| `free-journey`（`scripts/drive/free-journey.mjs`） | 无资料线程的能力目标 → 仪器被拒理由码 → 可执行仪器 → 证据账本 → 重启回到同一版本 | 否 |
+| `practice-journey`（`scripts/drive/practice-journey.mjs`） | 有来源线程测验视图 → 无模型题包边界 → 独立检验手动出题 → 提示 → 作答回执 → 笔记出处 → 重启恢复 | 否 |
+| `review-journey`（`scripts/drive/review-journey.mjs`） | 能力目标错答真实生成到期卡 → 排期设置（3 天后 / 明天）→ 今日学习台到期复查 → 跨 3 分钟窗口作答 → 重启一致 | 否 |
+| `shell-journey`（`scripts/drive/shell-journey.mjs`） | 改窗口几何与持久化恢复 → 设置页诊断日志读取与清除 → 失焦仅衰减壳层对比度（无托盘标不适用） | 否 |
 
 ## 2. 三档产物：先分清你验证的是哪一档
 
@@ -78,7 +81,7 @@ node .claude/skills/verify-zhifan-desktop/scripts/harness.mjs doctor <run-dir>
 ```
 
 只读检查，任何异常先跑它：state 文件、驱动 PID 存活、端口归这个 PID 所有（`ss -ltnp`）、会话 URL 是 `tauri://`、
-IPC 后端可答、应用诊断日志里最后一次 `process.start` 之后有 `backend.autostart.finished ok=true`、隔离数据根里有 `index/zhifan.sqlite3`、
+IPC 后端可答、应用诊断日志里最后一次 `process.start` 之后有 `backend.autostart.finished ok=true`、隔离数据根里有 `<run>/data/index/zhifan.sqlite3`、
 二进制不比源码旧、数据库可读。清理之后再跑会报 `driver-pid: FAIL` —— 那是预期的「进程已经关了」，不是故障。
 
 异常时读 `<run-dir>/evidence/` 的截图与 `.ui.txt`、`<run-dir>/driver.log`、`<run-dir>/home/.local/share/com.zhifan.desktop/logs/zhifan-desktop.log`。

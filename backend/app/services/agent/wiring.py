@@ -29,7 +29,7 @@ from app.services.agent.conversation_service import (
     ConversationRunRecorder,
     ConversationService,
 )
-from app.services.agent.fake_runtime import ConfigurableRuntimeProvider
+from app.services.agent.runtime_registry import ConfigurableRuntimeProvider
 from app.services.agent.provider_service import ProviderConfigService
 from app.services.agent.run_service import AgentError, RunLimits, RunService
 from app.services.agent.settings_service import AgentSettingsService
