@@ -321,6 +321,25 @@ class RunPreparationSource(Protocol):
     ) -> RunPreparation: ...
 
 
+class RuntimeAssemblyState(StrEnum):
+    """Where the startup assembly of a real runtime stands right now.
+
+    Business readiness does not wait for this: document, review and note paths
+    are ready while assembly is still probing. The state exists so a caller can
+    tell "assembly is still running" from "assembly finished and found nothing"
+    - the second is the honest ``no_runtime``, the first is transient and fixes
+    itself without a restart.
+
+    ``IDLE`` means no assembly was requested in this process (most tests, and any
+    composition that installs its own adapter), which reports ``no_runtime``.
+    """
+
+    IDLE = "idle"
+    LOADING = "loading"
+    READY = "ready"
+    FAILED = "failed"
+
+
 class RuntimeUnavailable(RuntimeError):
     """No runtime is configured for this run (maps to MODEL_NOT_CONFIGURED)."""
 

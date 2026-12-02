@@ -60,7 +60,7 @@ also selects Tier 2.
 | Verification-map checker (`scripts/check_verify_skill.py`) | Documentation checks and `tests/test_verify_skill_check.py`, with architecture gates once. |
 | Worktree scripts (`scripts/worktree-*.sh`) | Documentation checks, `tests/test_worktree_audit.py`, and the planner and verifier regression tests, with architecture gates once. |
 | Dev-loop helpers (`scripts/task-brief.sh`, `scripts/pr-body.sh`, or `scripts/agent-handoff.sh`) | Documentation checks and `tests/test_dev_loop_scripts.py`, with architecture gates once. |
-| Startup benchmark scripts (`scripts/perf/`) | Validation-tooling checks plus an isolated run of the changed script. Use Windows for the native startup benchmark and a production frontend bundle for the Chromium HTTP proxy. See [benchmark instructions](../scripts/perf/README.md). |
+| Startup benchmark scripts (`scripts/perf/`) | Validation-tooling checks plus an isolated run of the changed script. Use Windows for the native startup benchmark and a production frontend bundle for the Chromium HTTP proxy. See [benchmark instructions](../scripts/perf/README.md). A backend startup change is measured the same way it is delivered: `import app.main` and uvicorn `/health` ready on one isolated data root, five runs each, both medians reported. |
 | Localized backend code | Ruff on `backend/app`, matching pytest files, and the architecture gates collected once. |
 | Backend test only | That pytest file plus the architecture gate files, collected once. |
 | Architecture gate file or baseline | Full backend suite once. The full collection already contains the gates. |

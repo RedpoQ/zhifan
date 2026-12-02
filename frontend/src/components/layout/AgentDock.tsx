@@ -41,6 +41,8 @@ import { cn } from '@/lib/utils'
 
 /**
  * 就绪是三件事，不是一件：
+ * - `runtime-loading`：启动后后台线程还在装配运行时，这一次读晚了。它不是判
+ *   定，面板会在下面自己重读，所以不能把它渲染成“暂不可用”；
  * - `no-runtime`：本次构建没有装配 Agent 运行时。与 Key、与模型都无关，
  *   即使 Key 已配也发不出去，所以这里**不渲染输入框**；
  * - `no-profile`：有运行时但没有模型路由（provider profile）；
@@ -53,9 +55,13 @@ import { cn } from '@/lib/utils'
  * 旧判据只有“有没有 Key”（`ConfigStatus.configured`），它回答的是凭证问题，
  * 却曾被当成“能不能跑”的答案（P0-F）。
  */
+/** 装配进行中的重读间隔：足够快让用户看不到“暂不可用”，也不至于打满接口。 */
+const RUNTIME_LOADING_RETRY_MS = 400
+
 type Readiness =
   | { status: 'loading' }
   | { status: 'error'; message: string }
+  | { status: 'runtime-loading' }
   | { status: 'no-runtime' }
   | { status: 'no-profile' }
   | { status: 'no-active-provider' }
@@ -107,6 +113,7 @@ function AgentStateArea({
 }
 
 function readinessFrom(config: ConfigStatus, capability: AgentCapability): Readiness {
+  if (capability.runtime_state === 'assembling') return { status: 'runtime-loading' }
   // 顺序有意：运行时未装配优先。此时“配了 Key 就能用”是不成立的，
   // 先报凭证问题会让用户去改一个改不好这件事的地方。
   if (!capability.runtime_ready) return { status: 'no-runtime' }
@@ -138,6 +145,7 @@ function AgentPanel({
 }) {
   const [readiness, setReadiness] = useState<Readiness>({ status: 'loading' })
   const [capability, setCapability] = useState<AgentCapability | null>(null)
+  const [reloadToken, setReloadToken] = useState(0)
   const stateAreaRef = useRef<HTMLDivElement | null>(null)
   const lastHandledFocusTokenRef = useRef(0)
 
@@ -160,7 +168,15 @@ function AgentPanel({
     }
   }, [])
 
-  useEffect(() => load(), [load])
+  useEffect(() => load(), [load, reloadToken])
+
+  // 装配进行中：后端在启动后自己装完，不需要用户刷新或重开面板。只在这一个
+  // 可区分状态下重读；变成 ready 或一个确定的失败原因后就停。
+  useEffect(() => {
+    if (capability?.runtime_state !== 'assembling') return
+    const timer = window.setTimeout(() => setReloadToken((value) => value + 1), RUNTIME_LOADING_RETRY_MS)
+    return () => window.clearTimeout(timer)
+  }, [capability])
 
   useEffect(() => {
     onReadinessChange?.(readiness.status === 'ready')
@@ -197,6 +213,21 @@ function AgentPanel({
         <p>{readiness.message}</p>
         <p>本地笔记、资料与复习不依赖模型，仍可正常使用。</p>
         <Button asChild variant="secondary"><Link to="/settings?tab=settings-learning">打开设置</Link></Button>
+      </AgentStateArea>
+    )
+  }
+
+  if (readiness.status === 'runtime-loading') {
+    const guidance = modelGuidance('runtime_loading')
+    return (
+      <AgentStateArea
+        areaRef={stateAreaRef}
+        testId="agent-runtime-loading"
+        title={guidance.title}
+        stateLabel={guidance.stateLabel}
+        state="runtime-loading"
+      >
+        <ModelGuidance reason="runtime_loading" heading={false} />
       </AgentStateArea>
     )
   }
