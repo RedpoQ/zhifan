@@ -14,7 +14,7 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, resolve } from 'node:path'
@@ -23,13 +23,20 @@ import { fileURLToPath } from 'node:url'
 const frontend = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const repo = resolve(frontend, '..')
 const children = []
-const profile = await mkdtemp(resolve(tmpdir(), 'zhifan-free-journey-chromium-'))
+// 每个浏览器会话一个临时 profile：新会话不能继承上一个会话的 localStorage。
+const chromiumProfiles = []
 // 数据目录留在 worktree 的 .logs/test-data/ 下：失败时可以按打印的路径取证，
 // 不去碰仓库的 data/（TEST_GATE「Standalone integration servers」）。
+await mkdir(resolve(repo, '.logs/test-data'), { recursive: true })
 const scratch = await mkdtemp(resolve(repo, '.logs/test-data/free-journey-'))
 const dataDir = resolve(scratch, 'data')
 const homeDir = resolve(scratch, 'home')
+// 重启恢复的证据写在 .logs/ 下的独立目录，不随 scratch 清理，可按交付 SHA 复用。
+const evidence = resolve(repo, '.logs/free-journey', new Date().toISOString().replace(/[:.]/g, '-'))
+await mkdir(evidence, { recursive: true })
 let socket
+let counter = 0
+const pending = new Map()
 
 // 判据文本是冻结的：正确作答逐字复制它，错误作答与它无关。
 const FROZEN_TEXT = '三个必要条件：定义域、对应法则、值域。'
@@ -49,6 +56,8 @@ function start(command, args, cwd, env = process.env) {
 async function until(check, label) {
   for (let i = 0; i < 400; i++) {
     for (const child of children) {
+      // 已按计划停掉的子进程（后端重启、换浏览器会话）不再是启动失败。
+      if (child.retired) continue
       if (child.startError || child.exitCode !== null || child.signalCode !== null) {
         throw new Error(`${label}: ${child.startError ?? child.output}`)
       }
@@ -137,18 +146,36 @@ try {
   ]) {
     delete backendEnv[key]
   }
-  start(
-    'bash',
-    ['scripts/backend-python.sh', '-m', 'uvicorn', 'app.main:app', '--host', '127.0.0.1', '--port', String(apiPort), '--log-level', 'warning'],
-    repo,
-    {
-      ...backendEnv,
-      HOME: homeDir,
-      ZHIFAN_IPC_DATA_DIR: dataDir,
-      ZHIFAN_LLM_ENABLED: '0',
-    },
-  )
-  await until(() => healthy(`${api}/health`), 'isolated backend')
+  let backend = null
+  /** 启动本次旅程的后端：同一隔离数据根、同一端口，重启时只换进程。 */
+  async function startBackend(label) {
+    backend = start(
+      'bash',
+      ['scripts/backend-python.sh', '-m', 'uvicorn', 'app.main:app', '--host', '127.0.0.1', '--port', String(apiPort), '--log-level', 'warning'],
+      repo,
+      {
+        ...backendEnv,
+        HOME: homeDir,
+        ZHIFAN_IPC_DATA_DIR: dataDir,
+        ZHIFAN_LLM_ENABLED: '0',
+      },
+    )
+    await until(() => healthy(`${api}/health`), label)
+    return backend
+  }
+  /** 停掉后端进程，等端口真正空出来，再用同一个数据根起一个新进程。 */
+  async function restartBackend() {
+    const previous = backend
+    previous.retired = true
+    previous.kill('SIGTERM')
+    await until(
+      () => previous.exitCode !== null || previous.signalCode !== null,
+      'backend stopped',
+    )
+    await until(() => portIsFree(apiPort), 'backend port released')
+    return startBackend('restarted backend')
+  }
+  await startBackend('isolated backend')
 
   // --- 公开 HTTP 读计数（不读库）-----------------------------------------
   async function readCounts() {
@@ -198,33 +225,63 @@ try {
   )
   await until(() => healthy(web), 'Vite frontend')
 
-  const chrome = start(
-    await resolveChromium(),
-    [
-      '--headless', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
-      '--window-size=1440,900',
-      '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank',
-    ],
-    frontend,
-  )
-  const endpoint = await until(
-    () => chrome.output.match(/DevTools listening on (ws:\/\/[^\s]+)/)?.[1],
-    'Chromium DevTools',
-  )
-  const tabs = await (await fetch(`http://${new URL(endpoint).host}/json/list`)).json()
-  socket = new WebSocket(tabs.find((tab) => tab.type === 'page').webSocketDebuggerUrl)
-  await new Promise((done, reject) => { socket.onopen = done; socket.onerror = reject })
-  let counter = 0
-  const pending = new Map()
-  socket.onmessage = ({ data }) => {
-    const message = JSON.parse(data)
-    if (pending.has(message.id)) {
-      const { done, reject, timer } = pending.get(message.id)
-      clearTimeout(timer)
-      pending.delete(message.id)
-      if (message.error) reject(new Error(JSON.stringify(message.error)))
-      else done(message.result)
+  /**
+   * 起一个浏览器会话：新临时 profile + 新 Chromium 进程，然后把 CDP 连接交给
+   * call / evaluate。重启恢复要求这一步是真正的第二个会话，不能沿用上一个页面。
+   */
+  async function openBrowserSession(label) {
+    const profileDir = await mkdtemp(resolve(tmpdir(), 'zhifan-free-journey-chromium-'))
+    chromiumProfiles.push(profileDir)
+    const chrome = start(
+      await resolveChromium(),
+      [
+        '--headless', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
+        '--window-size=1440,900',
+        '--remote-debugging-port=0', `--user-data-dir=${profileDir}`, 'about:blank',
+      ],
+      frontend,
+    )
+    const endpoint = await until(
+      () => chrome.output.match(/DevTools listening on (ws:\/\/[^\s]+)/)?.[1],
+      `${label} DevTools`,
+    )
+    const tabs = await (await fetch(`http://${new URL(endpoint).host}/json/list`)).json()
+    socket = new WebSocket(tabs.find((tab) => tab.type === 'page').webSocketDebuggerUrl)
+    await new Promise((done, reject) => { socket.onopen = done; socket.onerror = reject })
+    socket.onmessage = ({ data }) => {
+      const message = JSON.parse(data)
+      if (pending.has(message.id)) {
+        const { done, reject, timer } = pending.get(message.id)
+        clearTimeout(timer)
+        pending.delete(message.id)
+        if (message.error) reject(new Error(JSON.stringify(message.error)))
+        else done(message.result)
+      }
     }
+    await call('Page.enable')
+    await call('Emulation.setDeviceMetricsOverride', {
+      width: 1440,
+      height: 900,
+      deviceScaleFactor: 1,
+      mobile: false,
+    })
+    return chrome
+  }
+  /** 先断 CDP，再停进程：不留没人接收的待办消息。 */
+  async function closeBrowserSession(chrome) {
+    if (socket) {
+      try { socket.close() } catch { /* ignore */ }
+      socket = null
+    }
+    for (const { timer } of pending.values()) clearTimeout(timer)
+    pending.clear()
+    if (!chrome || chrome.exitCode !== null || chrome.signalCode !== null) return
+    chrome.retired = true
+    chrome.kill('SIGTERM')
+    await until(
+      () => chrome.exitCode !== null || chrome.signalCode !== null,
+      'Chromium exit',
+    )
   }
   function call(method, params = {}) {
     return new Promise((done, reject) => {
@@ -292,13 +349,7 @@ try {
     throw lastError
   }
 
-  await call('Page.enable')
-  await call('Emulation.setDeviceMetricsOverride', {
-    width: 1440,
-    height: 900,
-    deviceScaleFactor: 1,
-    mobile: false,
-  })
+  const firstBrowser = await openBrowserSession('first browser session')
 
   // --- 提问：今日学习台快速开始（无来源线程）-------------------------------
   await navigate(`${web}/`)
@@ -585,6 +636,149 @@ try {
   console.log(
     `PASS 增量：documents +${after.documents - before.documents} / learning_units +${after.learningUnits - before.learningUnits} / provider_calls +${after.providerCalls - before.providerCalls} / study_threads +${after.threads - before.threads}`,
   )
+
+  // --- 后端进程重启：同一数据根、新后端进程、新浏览器会话 ------------------
+  // 这一段的边界：只证明进程重启后的恢复。数据根没换，也没有真实跨日。
+  const restartBefore = {
+    threadId,
+    threadPath,
+    threadTitle: bundle.thread.title,
+    objectiveVersionId: firstVersionId,
+    attemptIds: ledger.records.map((record) => record.attemptId),
+    contributions: ledger.records.map((record) => record.contribution),
+    claim: {
+      supported: claim.supported,
+      contested: claim.contested,
+      coverageStatus: claim.coverageStatus,
+    },
+    threads: after.threads,
+  }
+  await writeFile(resolve(evidence, 'restart-before.json'), `${JSON.stringify(restartBefore, null, 2)}\n`)
+
+  await closeBrowserSession(firstBrowser)
+  const previousServerPid = backend.pid
+  await restartBackend()
+  await writeFile(
+    resolve(evidence, 'restart.json'),
+    `${JSON.stringify({ previousServerPid, serverPid: backend.pid, apiPort, dataDir, homeDir, at: new Date().toISOString() }, null, 2)}\n`,
+  )
+  console.log(`PASS 后端进程重启：pid ${previousServerPid} → ${backend.pid}，数据根不变 ${dataDir}`)
+
+  // 新浏览器会话（新临时 profile，没有上一个会话的 localStorage）从正常入口重开。
+  await openBrowserSession('restart browser session')
+  await navigate(`${web}/threads`)
+  const threadLink = `a[href="${threadPath}"]`
+  await until(
+    () => evaluate(`Boolean(document.querySelector(${JSON.stringify(threadLink)}))`),
+    'thread listed after restart',
+  ).catch(() => fail('线程列表里没有重启前的那个线程'))
+  assert.equal(
+    await evaluate(`(() => { document.querySelector(${JSON.stringify(threadLink)}).click(); return true })()`),
+    true,
+    '点不到线程列表里的原线程',
+  )
+  await until(
+    () => evaluate(`location.pathname === ${JSON.stringify(threadPath)}`),
+    'thread route after list click',
+  ).catch(() => fail('从线程列表重开没有回到原线程路由'))
+  await until(
+    () => evaluate(hasText(restartBefore.threadTitle)),
+    'thread title after restart',
+  ).catch(() => fail('重启后线程页没有渲染原线程标题'))
+  console.log(`PASS 新会话从线程列表重开同一线程 ${threadId}（标题仍是「${restartBefore.threadTitle}」）`)
+
+  const afterRestart = await readCounts()
+  assert.equal(afterRestart.threads, restartBefore.threads, '重启后线程数必须与重启前一致')
+  assert.equal(afterRestart.documents - before.documents, 0, '重启后 documents 增量为 0')
+  assert.equal(afterRestart.learningUnits - before.learningUnits, 0, '重启后 learning_units 增量为 0')
+  assert.equal(afterRestart.providerCalls - before.providerCalls, 0, '重启后 provider_calls 增量为 0')
+
+  const ledgerAfterRestart = await objectiveApi(`/api/objectives/${firstVersionId}/evidence`)
+  assert.deepEqual(
+    ledgerAfterRestart.records.map((record) => record.attemptId),
+    restartBefore.attemptIds,
+    '重启后证据账本必须是重启前那批 Attempt，不能新增或重建',
+  )
+  assert.deepEqual(
+    ledgerAfterRestart.records.map((record) => record.contribution),
+    restartBefore.contributions,
+    '重启后每条记录的贡献与重启前一致',
+  )
+  const claimAfterRestart = await objectiveApi(`/api/objectives/${firstVersionId}/claim-profile`)
+  assert.deepEqual(
+    {
+      supported: claimAfterRestart.supported,
+      contested: claimAfterRestart.contested,
+      coverageStatus: claimAfterRestart.coverageStatus,
+    },
+    restartBefore.claim,
+    '重启后 claim profile 与重启前一致',
+  )
+  console.log(
+    `PASS 重启后没有新增线程或重复记录：study_threads ${afterRestart.threads}，证据账本仍是 ${restartBefore.attemptIds.length} 条同一批 Attempt`,
+  )
+
+  // 从列表进来的线程页不会自己挑一个目标版本（版本身份只在 URL 的 objective 参数里，
+  // StudyThreadPage 有意不存 localStorage 副本）。这里记录实际行为，再走那个 URL
+  // 证明已保存的作答仍然可读。
+  await until(
+    () => evaluate('Boolean(document.querySelector(\'[data-testid="workbench-view-quiz"]\'))'),
+    'workbench view bar after restart',
+  ).catch(() => fail('重启后线程页没有渲染工作台视图切换'))
+  assert.equal(await evaluate(clickTestId('workbench-view-quiz')), true, '重启后找不到「2. 巩固测验」视图标签')
+  await until(
+    () => evaluate('Boolean(document.querySelector(\'[data-testid="thread-objective-section"]\'))'),
+    'objective section after restart',
+  ).catch(() => fail('重启后无来源线程没有渲染能力目标区'))
+  const versionFromList = await evaluate(
+    `document.querySelector('[data-testid="thread-objective-section"]')?.getAttribute('data-objective-version-id') || ''`,
+  )
+  if (versionFromList && versionFromList !== firstVersionId) {
+    throw new Error(`从线程列表重开时界面挑了一个不同的目标版本：${versionFromList}`)
+  }
+
+  await navigate(`${web}${threadPath}?tab=challenge&objective=${firstVersionId}`)
+  await until(
+    () => evaluate(`document.querySelectorAll('[data-testid="objective-evidence-record"]').length === ${restartBefore.attemptIds.length}`),
+    'ledger rows after restart',
+  ).catch(() => fail('重启后证据账本界面没有读回重启前的记录'))
+  assert.deepEqual(
+    await evaluate(
+      `Array.from(document.querySelectorAll('[data-testid="objective-evidence-record"]')).map(r => r.getAttribute('data-contribution'))`,
+    ),
+    restartBefore.contributions,
+    '重启后界面上的记录与重启前同一批贡献',
+  )
+  assert.equal(
+    await evaluate(
+      `document.querySelector('[data-testid="objective-claim-conclusion"]')?.getAttribute('data-objective-claim-conclusion')`,
+    ),
+    'both',
+    '重启后结论仍来自同一份 claim profile',
+  )
+  console.log('PASS 已保存的作答在重启后仍可读：同一批记录与同一结论')
+
+  await writeFile(
+    resolve(evidence, 'result.json'),
+    `${JSON.stringify({
+      result: 'PASS',
+      scope: 'backend process restart on the same isolated data root',
+      threadId,
+      objectiveVersionId: firstVersionId,
+      attemptIds: restartBefore.attemptIds,
+      contributions: restartBefore.contributions,
+      threadsBeforeRestart: restartBefore.threads,
+      threadsAfterRestart: afterRestart.threads,
+      objectiveVersionFromThreadList: versionFromList || null,
+      counts: {
+        documents: afterRestart.documents - before.documents,
+        learningUnits: afterRestart.learningUnits - before.learningUnits,
+        providerCalls: afterRestart.providerCalls - before.providerCalls,
+        studyThreads: afterRestart.threads - before.threads,
+      },
+    }, null, 2)}\n`,
+  )
+  console.log(`evidence=${evidence}`)
 } catch (error) {
   failed = true
   console.error(error.message ?? error)
@@ -600,12 +794,17 @@ try {
     if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM')
   }
   await new Promise((done) => setTimeout(done, 300))
-  await rm(profile, { recursive: true, force: true })
-  // 成功即清理临时数据目录；失败保留下来供取证。
+  for (const profileDir of chromiumProfiles) {
+    await rm(profileDir, { recursive: true, force: true })
+  }
+  // 成功即清理临时数据目录；失败保留下来供取证。重启恢复的证据在 .logs/free-journey/ 下，
+  // 与 scratch 分开，两种结果都保留。
   if (!failed) {
     await rm(scratch, { recursive: true, force: true })
-    console.log('free-journey browser check finished')
+    console.log(`free-journey browser check finished; evidence=${evidence}`)
   } else {
+    console.error(`scratch=${scratch}`)
+    console.error(`evidence=${evidence}`)
     console.error('保留本次临时数据目录用于取证；取证后可自行删除')
   }
 }

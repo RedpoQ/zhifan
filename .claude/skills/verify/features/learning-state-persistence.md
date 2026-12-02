@@ -12,6 +12,7 @@
 - `F-03-coach-history`：Coach 对话消息存 SQLite，localStorage 只存会话标识。
 - `F-03-learning-facts`：作答、复习、提示、自评、排期与学习观察持久化。
 - `F-03-page-drafts`：Recall、`/study`、`/review` 草稿的跨刷新恢复边界。
+- `F-03-restart-recovery`：同一隔离数据根上停掉并重启后端进程后，线程、草稿正文与 revision 从服务端恢复，不新增线程或 revision。
 
 ## How to get to it (user POV)
 
@@ -31,6 +32,7 @@ Preconditions:
 - **编辑草稿。** 在 `getByLabel('作品笔记正文')` 输入合成正文，记录输入值。等待 `draft-save-status` 为「已自动保存」，保存动作日志和 `07-draft-saved.png`。
 - **刷新重读。** 刷新同一 `/threads/:threadId`，断言正文完全相同。保存 `08-draft-restored.png`。
 - **第二入口重读。** 访问 `/threads`，点击同名线程链接，再次断言正文。保存 `10-thread-reopened.png`。
+- **后端重启恢复。** `VERIFY_BROWSER=1 bash scripts/verify-backend-flow.sh` 在资料旅程通过后停掉本次后端进程，用同一隔离数据根、HOME 与端口起新进程（`restart.txt` 记录前后 PID），再跑第二个驱动进程：新浏览器会话从 `/threads` 点回原线程，核对草稿正文与 `artifactNoteState.note.revision` 与重启前相同、`study_threads` 仍为 1；再对同一单元点「开始学习」，仍回到原线程。保存 `11-thread-reopened-after-restart.png`、`12-draft-restored-after-restart.png`、`13-same-thread-after-restart.png`，并保留 `browser-result-restart.json`、`doctor-after-restart.txt`、`health-after-restart.json`。
 - **服务端证据。** 从 scratch DB 只读查询该线程 `note_id` 对应最新 `note_revisions.body_markdown`，确认与输入一致；`note_revisions` 数量应随保存增长。
 - **线程目标。** 点击「调整任务/下一步」，修改下一步约定，点击「保存线程目标」；刷新并读取线程 bundle，核对新值。
 - **布局持久化。** 在 `/learning` 打开两个内容、向右分屏、切换焦点；等待同步后刷新，核对 pane/tab 结构和服务端 workspace snapshot revision。
@@ -44,4 +46,13 @@ Preconditions:
 - Coach 消息在 SQLite，`zhifan.agent-session` 只存 conversation/run/context 标识；不能靠 localStorage 证明对话持久化。
 - 工作区中央复习 tab 是只读预览，草稿可能随快照保存，但不能提交。
 - 布局/笔记/学习事实有不同 owner 和事务边界，验证一个不等于验证全部。
-- 默认端到端只实跑线程草稿刷新与列表重开；冲突、布局、Coach 历史和学习事实需补场景，当前为 `NOT RUN`。
+- 默认端到端只实跑线程草稿刷新、列表重开与后端重启恢复；冲突、布局、Coach 历史和学习事实需补场景，当前为 `NOT RUN`。
+- 冷重启只证明进程重启恢复：数据根、`HOME` 和端口都没换，也没有真实跨日。Windows 原生桌面另需平台验收。
+- `browser-result-restart.json` 的 `noteRevision` 必须与重启前一致；变大说明恢复路径又写了一次草稿，而不是读回。
+
+## 状态
+
+- 线程草稿刷新与列表重开：`VERIFIED`。
+- 后端进程重启恢复（同一数据根、新浏览器会话）：`VERIFIED`（`11`–`13` 与 `browser-result-restart.json`）。
+- 冲突、布局、Coach 历史、学习事实：`NOT RUN`。
+- 真实跨日与 Windows 原生桌面：`NOT RUN`。

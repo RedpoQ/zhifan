@@ -32,6 +32,11 @@ VERIFY_BROWSER=1 bash scripts/verify-backend-flow.sh
 
 就绪标准不是端口开放。脚本必须完成健康与版本检查、Vite 可服务、真实资料上传、学习单元生成、线程创建、草稿自动保存、刷新恢复和列表重开。默认驱动见 [`features/material-import.md`](features/material-import.md) 与 [`features/learning-state-persistence.md`](features/learning-state-persistence.md)。
 
+同一命令随后停掉并重启本次后端（同一隔离数据根、`HOME` 与端口），再跑第二个驱动进程：
+新浏览器会话从 `/threads` 重开原线程，核对同一线程、同一 `noteRevision`，并对同一单元再点一次
+「开始学习」。步骤与证据见 [`features/learning-state-persistence.md`](features/learning-state-persistence.md) 的「后端重启恢复」。
+自由探索旅程的重启恢复在它自己的驱动里，见 [`features/free-journey.md`](features/free-journey.md)。
+
 只需验证公开 HTTP 后端时，保留既有命令：
 
 ```bash
@@ -84,6 +89,9 @@ bash scripts/verify-backend-flow.sh --doctor .logs/verify-backend-flow/<run-id>
 | `browser-actions.jsonl` | 每次用户动作、URL 和产生的资源 ID |
 | `01-*.png` 到 `10-*.png`、对应 `.aria.txt` | 动作后的可见状态与可访问结构 |
 | `browser-result.json`、`browser-console.json` | 驱动结论、页面错误与 API 5xx |
+| `restart.txt`、`health-after-restart.json`、`doctor-after-restart.txt` | 重启前后后端 PID、同一数据根、新进程的端口与版本身份 |
+| `drive-state.json`、`browser-result-restart.json` | 重启前记录的线程/笔记/revision 与重启恢复的结论 |
+| `11-thread-reopened-after-restart.png` 到 `13-same-thread-after-restart.png` | 重启后从列表重开、草稿恢复、同一单元再开始学习 |
 | `agent-capability.json` | 无 Key 边界的真实能力状态 |
 | `counts.json`、`repo/data/index/zhifan.sqlite3` | 资料、单元、线程、笔记与 revision 副作用 |
 | `repo/data/documents/<document-id>/` | 上传资料的真实落盘目录 |
