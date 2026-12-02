@@ -22,15 +22,22 @@
 #      from a finished job has been reparented to init, so it is not in the tree.
 #   4. Never touch _work/_tool (tool cache) or _work/_actions unless
 #      --purge-actions-cache is passed.
+#   5. Age out pip cache files when --pip-cache is given, and drop the whole
+#      directory on --purge-pip-cache. A cached artifact body is served without
+#      re-asking the index and its response carries a year-long max-age, so one
+#      bad body fails every job on the host until the entry is gone.
 set -euo pipefail
 
 WORK_DIR=""
 RUNNER_USER="ghrunner"
 MAX_AGE_MIN=120
 PURGE_ACTIONS=0
+PURGE_PIP=0
 DRY_RUN=0
 KILL_GRACE=10
 UNIT_NAME=""
+PIP_CACHE=""
+CACHE_MAX_AGE_DAYS=30
 
 usage() {
   cat >&2 <<'EOF'
@@ -41,6 +48,9 @@ USAGE: cleanup-workspaces.sh --work-dir <path> [options]
   --user <name>             runner service user, default: ghrunner
   --max-age <minutes>       delete workspace entries older than this, default: 120
   --purge-actions-cache     also delete _work/_actions
+  --pip-cache <dir>         prune cached pip artifacts older than --cache-max-age
+  --cache-max-age <days>    age limit for --pip-cache, default: 30
+  --purge-pip-cache         delete the whole --pip-cache directory
   --dry-run                 print what would be removed
   -h, --help                this text
 EOF
@@ -55,6 +65,9 @@ while [ $# -gt 0 ]; do
     --user) [ $# -ge 2 ] || { usage; exit 2; }; RUNNER_USER="$2"; shift 2 ;;
     --max-age) [ $# -ge 2 ] || { usage; exit 2; }; MAX_AGE_MIN="$2"; shift 2 ;;
     --purge-actions-cache) PURGE_ACTIONS=1; shift ;;
+    --pip-cache) [ $# -ge 2 ] || { usage; exit 2; }; PIP_CACHE="$2"; shift 2 ;;
+    --cache-max-age) [ $# -ge 2 ] || { usage; exit 2; }; CACHE_MAX_AGE_DAYS="$2"; shift 2 ;;
+    --purge-pip-cache) PURGE_PIP=1; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) usage; exit 2 ;;
@@ -64,6 +77,7 @@ done
 [ -n "$WORK_DIR" ] || { usage; exit 2; }
 [ -d "$WORK_DIR" ] || { log "no work directory at $WORK_DIR; nothing to do"; exit 0; }
 [[ "$MAX_AGE_MIN" =~ ^[0-9]+$ ]] || { log "max age must be an integer"; exit 2; }
+[[ "$CACHE_MAX_AGE_DAYS" =~ ^[0-9]+$ ]] || { log "cache max age must be an integer"; exit 2; }
 
 # --- 1. never run while a job is active --------------------------------------
 
@@ -167,6 +181,26 @@ if [ -n "$orphans" ]; then
         kill -KILL "$pid" 2>/dev/null || true
       fi
     done <<< "$orphans"
+  fi
+fi
+
+# --- 4. package cache hygiene ----------------------------------------------
+
+if [ -n "$PIP_CACHE" ]; then
+  if [ ! -d "$PIP_CACHE" ]; then
+    log "no pip cache at $PIP_CACHE; nothing to prune"
+  elif [ "$PURGE_PIP" -eq 1 ]; then
+    remove "$PIP_CACHE"
+  else
+    pruned=0
+    while IFS= read -r -d '' stale; do
+      remove "$stale"
+      pruned=$((pruned + 1))
+    done < <(find "$PIP_CACHE" -type f -mtime "+$CACHE_MAX_AGE_DAYS" -print0 2>/dev/null)
+    if [ "$DRY_RUN" -eq 0 ]; then
+      find "$PIP_CACHE" -mindepth 1 -depth -type d -empty -delete 2>/dev/null || true
+    fi
+    log "pruned $pruned pip cache file(s) older than $CACHE_MAX_AGE_DAYS day(s)"
   fi
 fi
 
