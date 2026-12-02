@@ -10,6 +10,14 @@ from app import main
 from app.storage import database
 from env_isolation import isolated_test_data_directory
 
+class ReadingServer(uvicorn.Server):
+    async def startup(self, sockets=None):
+        await super().startup(sockets=sockets)
+        if self.started:
+            port = self.servers[0].sockets[0].getsockname()[1]
+            print(f"READING_READY={port}", flush=True)
+
+
 if __name__ == "__main__":
     with isolated_test_data_directory("zhifan-reading-test-") as directory:
         root = Path(directory)
@@ -49,4 +57,5 @@ if __name__ == "__main__":
                 fixtures[suffix] = {"documentId": document_id, "unitId": units[0].id,
                                     "chunkId": units[0].source_refs[0].chunkId}
             print("READING_FIXTURES=" + json.dumps(fixtures), flush=True)
-        uvicorn.run(main.app, host="127.0.0.1", port=int(sys.argv[1]), log_level="warning")
+        config = uvicorn.Config(main.app, host="127.0.0.1", port=int(sys.argv[1]), log_level="warning")
+        ReadingServer(config).run()
