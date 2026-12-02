@@ -1,6 +1,18 @@
 import '@testing-library/jest-dom/vitest'
-import { cleanup } from '@testing-library/react'
+import { cleanup, configure } from '@testing-library/react'
 import { afterEach } from 'vitest'
+
+/**
+ * Testing Library's default async budget is 1000 ms of wall clock. This suite
+ * runs as four Vitest workers on a 16-core runner that also hosts the backend
+ * and Tauri jobs, so a single `findBy*` / `waitFor` can lose the CPU for longer
+ * than that and fail on timing alone (#328). The budget is a wait limit, not an
+ * assertion: every existing assertion still has to hold, it only gets more wall
+ * clock before the query gives up. See `docs/TEST_GATE.md` "Async query budget".
+ */
+const ASYNC_UTIL_TIMEOUT_MS = 3000
+
+configure({ asyncUtilTimeout: ASYNC_UTIL_TIMEOUT_MS })
 
 /**
  * Node ≥ 25 自带 Web Storage 全局（`localStorage`），但它只在传了
