@@ -87,6 +87,12 @@ jobs:
         with:
           fetch-depth: 0
 
+      # The documentation checks run in this job, so they keep the interpreter
+      # pin the deleted docs job used to install.
+      - uses: actions/setup-python@v5
+        with:
+          python-version-file: backend/.python-version
+
       - name: Reject PRs missing commits from their base branch
         if: github.event_name == 'pull_request'
         env:

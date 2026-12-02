@@ -204,14 +204,15 @@ fi
 if [ "$CLEANUP_TIMER" -eq 1 ]; then
   purge_flag=""
   [ "$PURGE_ACTIONS_CACHE" -eq 1 ] && purge_flag="--purge-actions-cache"
+  pip_cache_dir="$(getent passwd "$RUNNER_USER" | cut -d: -f6)/.cache/pip"
   source_script="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/cleanup-workspaces.sh"
   [ -f "$source_script" ] || die "cleanup-workspaces.sh is missing next to this script"
   install -m 0755 "$source_script" "$INSTALL_DIR/zhifan-cleanup-workspaces.sh"
   {
     printf '[Unit]\nDescription=Remove stale GitHub Actions runner workspaces\n\n'
     printf '[Service]\nType=oneshot\n'
-    printf 'ExecStart=%s/zhifan-cleanup-workspaces.sh --work-dir %s/_work --user %s --unit %s %s\n' \
-      "$INSTALL_DIR" "$INSTALL_DIR" "$RUNNER_USER" "$unit_name" "$purge_flag"
+    printf 'ExecStart=%s/zhifan-cleanup-workspaces.sh --work-dir %s/_work --user %s --unit %s --pip-cache %s %s\n' \
+      "$INSTALL_DIR" "$INSTALL_DIR" "$RUNNER_USER" "$unit_name" "$pip_cache_dir" "$purge_flag"
   } > "$CLEANUP_SERVICE"
   cat > "$CLEANUP_TIMER_UNIT" <<'EOF'
 [Unit]
