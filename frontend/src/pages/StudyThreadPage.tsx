@@ -652,7 +652,9 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
           },
         }
       : {}),
-    ...(phaseKnown(view === 'quiz', paneContent.practice.phase)
+    // #303: without a source unit the pack is not rendered, so a practice phase
+    // would describe a pane nobody mounted. Say nothing instead of "未生成".
+    ...(sourceState.status !== 'none' && phaseKnown(view === 'quiz', paneContent.practice.phase)
       ? {
           quiz: {
             text: panePhaseLabel('practice', paneContent.practice.phase),
@@ -902,22 +904,35 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
                   onObjectiveVersionChange={setObjectiveVersionId}
                 />
               )}
-              <ThreadPracticePackPane
-                threadId={thread.id}
-                checkpoints={bundle.checkpoints}
-                onAppendToNote={appendToNote}
-                onSubmitted={({ item, result }) => {
-                  if (learningUnitId) notifyUnitReleaseChanged(learningUnitId)
-                  void loadBundle()
-                  if (!result.wrongOrHint) return
-                  const quote = `${item.prompt}\n${result.noteTakeaway || result.correctExplanation}`.trim()
-                  pitfallCandidateStore.propose(thread.id, { origin: 'wrong_answer', quote })
-                  setPitfallNotice(
-                    '这条错题或提示依赖已加入坑点候选（待确认）：到「3. 坑点笔记」确认、微调或忽略。',
-                  )
-                }}
-                onOpenExplainer={() => selectView('model')}
-              />
+              {sourceState.status === 'none' ? (
+                // #303: a thread without a source unit has one practice entry, the
+                // capability goal above. The unit-scoped pack can never generate here,
+                // so showing it offered a second entry that always explained itself
+                // away with `thread_has_no_source_unit`.
+                <p
+                  data-testid="practice-pack-needs-source"
+                  className="rounded-control bg-[var(--surface-soft)] px-3 py-2 text-xs leading-relaxed text-[var(--secondary)]"
+                >
+                  这条线程没有绑定资料，所以没有按单元生成的巩固题包。练习走上面的能力目标。
+                </p>
+              ) : (
+                <ThreadPracticePackPane
+                  threadId={thread.id}
+                  checkpoints={bundle.checkpoints}
+                  onAppendToNote={appendToNote}
+                  onSubmitted={({ item, result }) => {
+                    if (learningUnitId) notifyUnitReleaseChanged(learningUnitId)
+                    void loadBundle()
+                    if (!result.wrongOrHint) return
+                    const quote = `${item.prompt}\n${result.noteTakeaway || result.correctExplanation}`.trim()
+                    pitfallCandidateStore.propose(thread.id, { origin: 'wrong_answer', quote })
+                    setPitfallNotice(
+                      '这条错题或提示依赖已加入坑点候选（待确认）：到「3. 坑点笔记」确认、微调或忽略。',
+                    )
+                  }}
+                  onOpenExplainer={() => selectView('model')}
+                />
+              )}
               {pitfallNotice && (
                 <p
                   role="status"

@@ -480,8 +480,9 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
     fireEvent.change(within(practicePane).getByLabelText('独立作答'), { target: { value: answerText } })
     fireEvent.click(within(practicePane).getByRole('button', { name: '保存本次作答' }))
     expect(await within(practicePane).findByText('作答已保存')).toBeInTheDocument()
-    expect(within(practicePane).getByRole('heading', { name: '学习记录' })).toBeInTheDocument()
-    expect(within(practicePane).getByRole('region', { name: '学习记录' })).toHaveTextContent(answerText)
+    // #303: a source-free thread renders one practice entry (the capability goal) and
+    // no unit-scoped pack, so the saved record is read from the challenge section.
+    expect(within(practicePane).getByTestId('practice-pack-needs-source')).toBeInTheDocument()
     first.unmount()
 
     getBundleMock.mockResolvedValueOnce(savedBundle)
@@ -490,9 +491,8 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
     await openView('巩固测验')
     const reloadedPane = await screen.findByRole('region', { name: '巩固测验' })
     expect(await within(reloadedPane).findByText('作答已保存')).toBeInTheDocument()
-    expect(within(reloadedPane).getByRole('heading', { name: '学习记录' })).toBeInTheDocument()
-    expect(within(reloadedPane).getByText('挑战结果')).toBeInTheDocument()
-    expect(within(reloadedPane).getByRole('region', { name: '学习记录' })).toHaveTextContent(answerText)
+    expect(await within(reloadedPane).findByText('作答已保存')).toBeInTheDocument()
+    expect(within(reloadedPane).getByTestId('practice-pack-needs-source')).toBeInTheDocument()
   })
 
   it('restores bundle purely via GET without model calls and saves unified note edits', async () => {
@@ -738,7 +738,12 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
   })
 
   it('submits structured practice pack item and appends takeaway to unified note', async () => {
-    getBundleMock.mockResolvedValue(fixtureBundle())
+    // The pack is source-bound (#303): exercise it on a thread that has a unit.
+    const sourceBundle = fixtureBundle()
+    const source = { documentId: 'doc-pack', learningUnitId: 'unit-pack' }
+    sourceBundle.thread.sourceRef = source
+    sourceBundle.sourceState = { status: 'ready', source, detail: null }
+    getBundleMock.mockResolvedValue(sourceBundle)
     const pack = {
       packId: 'pack-1',
       hint: '注意因果方向',
@@ -832,6 +837,9 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
 
   it('wrong answer proposes one confirmed-only pitfall and can return to the same pack after modeling', async () => {
     const bundle = fixtureBundle()
+    const packSource = { documentId: 'doc-pack-wrong', learningUnitId: 'unit-pack-wrong' }
+    bundle.thread.sourceRef = packSource
+    bundle.sourceState = { status: 'ready', source: packSource, detail: null }
     getBundleMock.mockResolvedValue(bundle)
     const practicePack = {
       packId: 'pack-wrong-1',
@@ -1851,12 +1859,12 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
       expect(viewTab(/建模理解/)).toHaveAttribute('aria-selected', 'true')
       expect(viewTab(/巩固测验/)).toHaveAttribute('aria-selected', 'false')
 
-      // 没打开过视图 2 时不给一个假的「读取中」：视图 2 的状态词只在它真正读过之后出现。
+      // 没打开过视图 2 时不给一个假的「读取中」；无来源线程没有题包，所以打开后也不给
+      // 状态词（#303），而不是显示一个永远不会发生的「未生成」。
       expect(screen.queryByTestId('workbench-view-status-quiz')).not.toBeInTheDocument()
       await openView('巩固测验')
-      await waitFor(() => {
-        expect(screen.getByTestId('workbench-view-status-quiz')).toHaveTextContent('未生成')
-      })
+      expect(screen.queryByTestId('workbench-view-status-quiz')).not.toBeInTheDocument()
+      expect(screen.getByTestId('practice-pack-needs-source')).toBeInTheDocument()
       expect(viewTab(/巩固测验/)).toHaveAttribute('aria-selected', 'true')
     })
 
