@@ -209,7 +209,7 @@ DSH Agent 已由启动期装配接入（`docs/decisions/ADR-agent-runtime-assemb
 同一 `conversationId` 的有界历史进入真实 DSH prompt，assistant 回复与 run 终态同事务写入
 `messages`，刷新/重启可继续；用户可显式选择可选目标与当前学习单元的节选，预览即发送；
 `completed` 回复可由用户确认保存为笔记并关联冻结的目标。Learning Profile 通过每 run MCP stdio 暴露策略允许的 `document.read_unit`、`artifact.create`、`note.create` 与 `note.patch`。读取只返回授权单元，工件由 `ActionDispatcher` 在同一事务中写入并记录回执，笔记写入需用户确认。
-Profile 禁用内置 shell、文件系统和网络工具。教学方法由 DSH 的 `skill` 工具加载。Windows 便携包从包内路径自动装配锁定版 DSH 和 Node。源码运行可用 `ZHIFAN_DSH_BIN` 显式指定 DSH。未装配运行时时，本地工作台仍可使用。
+Profile 禁用内置 shell、文件系统和网络工具。教学方法由 DSH 的 `skill` 工具加载。Windows 便携包从包内路径自动装配锁定版 DSH 和 Node。源码运行可用 `ZHIFAN_DSH_BIN` 显式指定 DSH。**装配不阻塞业务就绪**：真实运行时由启动后的后台线程装配，资料、笔记与复习在探针跑完之前已可用，`/api/agent/capability` 在这段时间回 `reason=runtime_loading`，装好后无需重启即变为可用。未装配运行时时，本地工作台仍可使用。
 交互式理解、断点续学、困惑标记、对比辨析、渐进提示、错例修复及日期复习仍为后续候选，
 不声明已有产品集成。完整 Goal/Policy、Formal Verification、同步、全面 OCR、高级算法
 和 4B2 继续延期。既有多个资料独立保存不等于跨资料知识融合。

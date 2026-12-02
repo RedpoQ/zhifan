@@ -5,9 +5,10 @@ from pathlib import Path
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
+from fastapi.routing import APIRoute
 from starlette.staticfiles import StaticFiles
 
-from app.api.router import api_router
+from app.api.router import api_router, install_deferred_routes
 from app.models.schemas import HealthResponse
 from app.services import desktop_config_service
 from app.services.model_access import ModelUnavailable
@@ -131,19 +132,25 @@ def init_app_state() -> None:
 
     # Append-only runtime assembly hook: the composition above is built with an
     # empty runtime registry on purpose, so nothing above this line changes if
-    # assembly fails. A successful assembly makes the DSH adapter (the only
-    # concrete runtime) reachable through the existing RuntimeAdapter contract;
-    # the capability endpoint still reports ``no_runtime`` when it fails.
+    # assembly fails. Assembly runs on its own thread and business readiness does
+    # not wait for it: the DSH probes spawn the pinned harness, and their answer
+    # decides whether the Agent can run, not whether the workspace is ready. A
+    # successful assembly makes the DSH adapter (the only concrete runtime)
+    # reachable through the existing RuntimeAdapter contract without a restart;
+    # the capability endpoint reports ``runtime_loading`` while the thread runs
+    # and ``no_runtime`` once it has honestly failed.
     if services is not None:
         try:
-            from app.services.agent.runtime_assembly import register_persisted_runtime
+            from app.services.agent.runtime_assembly import (
+                start_persisted_runtime_assembly,
+            )
 
-            register_persisted_runtime(
+            start_persisted_runtime_assembly(
                 services,
                 data_dir=infer_data_dir_from_db_path(db_path),
             )
         except Exception as exc:  # noqa: BLE001 - startup must not be blocked
-            logger.warning("Agent runtime assembly failed at startup: %s", exc)
+            logger.warning("Agent runtime assembly could not be scheduled: %s", exc)
 
     if os.environ.get("ZHIFAN_DESKTOP_MODE") == "1":
         # The legacy-credential migration used to run inside the config read
@@ -203,14 +210,19 @@ def health() -> HealthResponse:
 FRONTEND_DIST = Path(__file__).resolve().parent.parent.parent / "frontend" / "dist"
 
 
-def _setup_static_serving() -> None:
-    """Mount static files and SPA fallback if frontend/dist exists."""
+def _setup_static_serving() -> APIRoute | None:
+    """Mount static files and the SPA fallback if frontend/dist exists.
+
+    Returns the SPA catch-all route it registered (``None`` in API-only mode).
+    Deferred API routers must be inserted *before* it: it matches every GET, so a
+    router included after it would never be reached.
+    """
     if not FRONTEND_DIST.is_dir():
         logger.warning(
             "frontend/dist not found at %s — API-only mode, static file serving disabled",
             FRONTEND_DIST,
         )
-        return
+        return None
 
     try:
         assets_dir = resolve_frontend_path(FRONTEND_DIST, "assets")
@@ -240,5 +252,20 @@ def _setup_static_serving() -> None:
             raise HTTPException(status_code=404, detail="Frontend resource not found") from None
         return FileResponse(str(file_path))
 
+    return app.router.routes[-1]
 
-_setup_static_serving()
+
+_spa_fallback_route = _setup_static_serving()
+
+# Routers the first screen never touches (desktop configuration, backups) are
+# imported on the first request that addresses them instead of at startup. Their
+# marginal import cost is small (measured ~8 ms of ~580 ms), but it is cost a
+# process that never receives such a request does not need to pay, and the tier
+# is where a heavier non-first-screen router belongs. The route table stays
+# complete for anyone who asks: the middleware in ``app.api.router`` loads a group
+# before the request is routed, ``/openapi.json``, ``/docs`` and ``/redoc`` load
+# every group first (which is why the schema cache is dropped whenever a group
+# lands), and a group is inserted before the SPA fallback so the fallback cannot
+# shadow it.
+_deferred_routers = install_deferred_routes(app, before=_spa_fallback_route)
+_deferred_routers.on_loaded(lambda: setattr(app, "openapi_schema", None))

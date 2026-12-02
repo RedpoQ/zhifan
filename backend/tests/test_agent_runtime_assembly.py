@@ -75,6 +75,7 @@ from app.services.agent.run_credential_delivery import (
     is_local_endpoint,
 )
 from app.services.agent.runtime_adapter import (
+    RuntimeAssemblyState,
     RuntimeConfigSnapshot,
     RuntimeStartError,
     RuntimeStartRequest,
@@ -1142,6 +1143,27 @@ def _reset_wiring():
     wiring.reset()
 
 
+def _settle(services, timeout: float = 60.0):
+    """Wait for the background assembly to publish its outcome.
+
+    Assembly runs off the startup path on purpose, so a test that asserts on its
+    result has to wait for it. Bounded and reported: a hung probe fails here
+    instead of hanging the process.
+    """
+    deadline = time.monotonic() + timeout
+    while services.runtimes.assembly_state is RuntimeAssemblyState.LOADING:
+        if time.monotonic() > deadline:
+            raise AssertionError("agent runtime assembly never settled")
+        time.sleep(0.01)
+    return services.runtimes.assembly_state
+
+
+def _capability() -> dict:
+    app = FastAPI()
+    app.include_router(agent_api.router, prefix="/api")
+    return TestClient(app).get("/api/agent/capability").json()
+
+
 def test_startup_hook_assembles_when_a_binary_is_configured(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1157,6 +1179,7 @@ def test_startup_hook_assembles_when_a_binary_is_configured(
 
     services = wiring.peek_services()
     assert services is not None
+    assert _settle(services) is RuntimeAssemblyState.READY
     assert services.runtimes.kinds() == ("dsh",)
     runtime_root = tmp_path / "data" / "agent-runtime"
     assert (runtime_root / CONVERGENCE_PATCH_FILENAME).is_file()
@@ -1178,5 +1201,197 @@ def test_startup_hook_reports_no_runtime_when_dsh_is_missing(
 
     services = wiring.peek_services()
     assert services is not None
+    assert _settle(services) is RuntimeAssemblyState.FAILED
     assert services.runtimes.kinds() == ()
     assert not (tmp_path / "data" / "agent-runtime").exists()
+
+
+def test_startup_ready_does_not_wait_for_the_assembly_probe(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Business readiness is independent of how long the DSH probes take.
+
+    The probe here is a function that blocks until this test releases it, so a
+    synchronous startup would hang: the elapsed time and the ``loading``
+    capability answer are the observable facts, not a sleep.
+    """
+
+    from app import main
+
+    db_path = tmp_path / "data" / "index" / "zhifan.sqlite3"
+    database.init_database(db_path)
+    monkeypatch.setattr(main, "get_default_database_path", lambda: db_path)
+    monkeypatch.delenv("ZHIFAN_DESKTOP_MODE", raising=False)
+
+    probing = threading.Event()
+    release = threading.Event()
+
+    def blocked_probe(services, *, data_dir: Path | str, dsh_bin: Path | None = None) -> bool:
+        probing.set()
+        assert release.wait(30), "the test never released the probe"
+        return False
+
+    monkeypatch.setattr(
+        "app.services.agent.runtime_assembly.register_persisted_runtime", blocked_probe
+    )
+
+    started = time.monotonic()
+    main.init_app_state()
+    startup_seconds = time.monotonic() - started
+
+    assert probing.wait(10), "startup must still request the assembly"
+    assert startup_seconds < 5.0, (
+        f"startup waited for the runtime probe ({startup_seconds:.2f}s)"
+    )
+    # The probe is still blocked, so this read lands inside the assembly window.
+    assert _capability()["reason"] == "runtime_loading"
+    assert release.is_set() is False
+
+    release.set()
+    services = wiring.peek_services()
+    assert services is not None
+    assert _settle(services) is RuntimeAssemblyState.FAILED
+    body = _capability()
+    assert body["runtime_ready"] is False
+    assert body["reason"] == "no_runtime", "fail-closed, and no longer loading"
+
+
+def test_assembly_success_becomes_available_without_a_restart(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app import main
+    from app.services.agent.fake_runtime import FakeRuntime
+
+    db_path = tmp_path / "data" / "index" / "zhifan.sqlite3"
+    database.init_database(db_path)
+    monkeypatch.setattr(main, "get_default_database_path", lambda: db_path)
+    monkeypatch.delenv("ZHIFAN_DESKTOP_MODE", raising=False)
+
+    release = threading.Event()
+
+    def late_assembly(services, *, data_dir: Path | str, dsh_bin: Path | None = None) -> bool:
+        assert release.wait(30), "the test never released the probe"
+        services.runtimes.register(FakeRuntime())
+        return True
+
+    monkeypatch.setattr(
+        "app.services.agent.runtime_assembly.register_persisted_runtime", late_assembly
+    )
+
+    main.init_app_state()
+    assert _capability()["runtime_ready"] is False
+
+    release.set()
+    services = wiring.peek_services()
+    assert services is not None
+    assert _settle(services) is RuntimeAssemblyState.READY
+
+    body = _capability()
+    assert body["runtime_ready"] is True
+    # No restart, no second startup hook: the same composition serves the adapter.
+    assert body["reason"] != "runtime_loading"
+
+
+def test_assembly_failure_stays_fail_closed_and_names_the_cause(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    from app import main
+
+    db_path = tmp_path / "data" / "index" / "zhifan.sqlite3"
+    database.init_database(db_path)
+    monkeypatch.setattr(main, "get_default_database_path", lambda: db_path)
+    monkeypatch.delenv("ZHIFAN_DESKTOP_MODE", raising=False)
+
+    def broken_assembly(services, *, data_dir: Path | str, dsh_bin: Path | None = None) -> bool:
+        raise RuntimeError("probe exploded")
+
+    monkeypatch.setattr(
+        "app.services.agent.runtime_assembly.register_persisted_runtime", broken_assembly
+    )
+
+    caplog.set_level(logging.WARNING)
+    main.init_app_state()
+    services = wiring.peek_services()
+    assert services is not None
+    assert _settle(services) is RuntimeAssemblyState.FAILED
+
+    body = _capability()
+    assert body["runtime_ready"] is False
+    assert body["reason"] == "no_runtime"
+    assert "probe exploded" in caplog.text
+
+
+def test_concurrent_assembly_requests_register_one_adapter(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.services.agent.fake_runtime import FakeRuntime
+    from app.services.agent.runtime_assembly import start_persisted_runtime_assembly
+
+    services = _services(tmp_path / "unused.sqlite3")
+    release = threading.Event()
+    calls: list[Path | str] = []
+
+    def slow_assembly(services, *, data_dir: Path | str, dsh_bin: Path | None = None) -> bool:
+        calls.append(data_dir)
+        assert release.wait(30), "the test never released the probe"
+        services.runtimes.register(FakeRuntime())
+        return True
+
+    monkeypatch.setattr(
+        "app.services.agent.runtime_assembly.register_persisted_runtime", slow_assembly
+    )
+
+    barrier = threading.Barrier(2)
+    started: list[object] = []
+
+    def request_assembly() -> None:
+        barrier.wait(10)
+        started.append(start_persisted_runtime_assembly(services, data_dir=tmp_path / "data"))
+
+    racers = [threading.Thread(target=request_assembly) for _ in range(2)]
+    for racer in racers:
+        racer.start()
+    for racer in racers:
+        racer.join(10)
+
+    owners = [thread for thread in started if thread is not None]
+    assert len(owners) == 1, "exactly one caller may own the assembly slot"
+    release.set()
+    owners[0].join(30)
+
+    assert calls == [tmp_path / "data"], "the probe must run once"
+    assert services.runtimes.kinds() == ("fake",), "one adapter, not two"
+    assert services.runtimes.assembly_state is RuntimeAssemblyState.READY
+
+
+def test_capability_reads_after_startup_write_no_database_bytes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Invariant 4: the readiness read path is read-only.
+
+    The capability endpoint answers from the runtime registry and the provider
+    table; nothing about the background assembly may turn one of its reads into a
+    write.
+    """
+
+    from app import main
+
+    db_path = tmp_path / "data" / "index" / "zhifan.sqlite3"
+    database.init_database(db_path)
+    monkeypatch.setattr(main, "get_default_database_path", lambda: db_path)
+    monkeypatch.delenv("ZHIFAN_DSH_BIN", raising=False)
+    monkeypatch.setattr("app.services.agent.runtime_assembly.resolve_dsh_launch", lambda _: ())
+    monkeypatch.delenv("ZHIFAN_DESKTOP_MODE", raising=False)
+
+    main.init_app_state()
+    services = wiring.peek_services()
+    assert services is not None
+    _settle(services)
+
+    def snapshot() -> tuple[bytes, int]:
+        return db_path.read_bytes(), db_path.stat().st_mtime_ns
+
+    before = snapshot()
+    for _ in range(3):
+        assert _capability()["runtime_ready"] is False
+    assert snapshot() == before, "a capability read must not write the database"

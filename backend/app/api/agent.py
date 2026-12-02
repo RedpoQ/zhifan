@@ -34,7 +34,7 @@ from app.services.agent.run_events import (
     read_page,
 )
 from app.services.agent.run_service import AgentError, RunService
-from app.services.agent.runtime_adapter import RuntimeUnavailable
+from app.services.agent.runtime_adapter import RuntimeAssemblyState, RuntimeUnavailable
 from app.services.agent.skills.routing import route_skill
 from app.services.agent.teaching import COMPATIBLE_SKILLS, TeachingMode, effective_teaching_mode
 from app.services.agent.provider_service import (
@@ -1233,6 +1233,11 @@ def get_capability() -> AgentCapabilityResponse:
         )
 
     runtime_ready = bool(services.runtimes.kinds())
+    # The startup assembly of a real runtime runs in the background, so this read
+    # can land before it settles. `loading` is the transient fact; when the
+    # thread finishes it publishes `ready` or `failed`, and the next read is
+    # final. Nothing here waits for it: readiness of the workspace never did.
+    runtime_loading = services.runtimes.assembly_state is RuntimeAssemblyState.LOADING
     profiles = services.profiles.list()
     profile_ready = bool(profiles)
     selection = services.settings.selection(
@@ -1252,6 +1257,7 @@ def get_capability() -> AgentCapabilityResponse:
     # disagree about *why* nothing can run.
     reason = resolve_reason(
         runtime_ready=runtime_ready,
+        runtime_loading=runtime_loading,
         profile_ready=profile_ready,
         selected_provider_id=selection.selected_provider_id,
         credential_ready=credential_configured,
