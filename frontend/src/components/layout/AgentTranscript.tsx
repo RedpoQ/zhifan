@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { ArrowDown, Square } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 
-import { AgentArtifactOpen, AgentThreadNotices } from '@/components/layout/AgentThreadNotices'
+import { AgentThreadNotices } from '@/components/layout/AgentThreadNotices'
 import { useAgentThreadScope } from '@/components/layout/use-agent-thread-scope'
 import { ToolActionPanel } from '@/components/layout/AgentToolActions'
 import { Button } from '@/components/ui/button'
@@ -327,7 +327,6 @@ export function AgentTranscript({ focusToken }: { focusToken: number }) {
           在这里向教练提问、检查草稿或请求出题。简短回复会直接显示在这里，长图解与笔记会在中央工作区打开。
         </p>
       ) : null}
-      <AgentArtifactOpen />
       {note ? <NoteDraftEditor key={note.runId} note={note} /> : null}
       {error ? (
         <div role="alert" className="space-y-2 rounded-card border border-[var(--border)] bg-[var(--surface-soft)] p-2 text-[var(--secondary)]">

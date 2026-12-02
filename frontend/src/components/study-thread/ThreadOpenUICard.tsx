@@ -1,6 +1,6 @@
 import { useEffect, useMemo } from 'react'
 
-import { onSubmit, resolveArtifact } from '@/components/layout/workspace-registry'
+import { onSubmit, resolveArtifact } from '@/components/layout/openui-host'
 import { createOpenUIAdapter, OpenUIView } from '@/components/workspace-host/openui'
 import type { subnetExplainerArtifact } from '@/lib/study-thread/subnet-explainer'
 

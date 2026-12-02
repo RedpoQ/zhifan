@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type Reac
 import { Link, useMatch } from 'react-router-dom'
 
 import { AgentComposer } from '@/components/layout/AgentComposer'
+import { AgentArtifactAnchors } from '@/components/layout/AgentThreadNotices'
 import { AgentToggle } from '@/components/layout/AgentToggle'
 import { CoachPanelHeader } from '@/components/layout/CoachPanelHeader'
 import { ModelGuidance } from '@/components/model/ModelGuidance'
@@ -328,6 +329,11 @@ export function AgentDock({ rail = false, toggleRef }: AgentDockProps) {
         {agentOpen ? (
           <>
             <CoachPanelHeader threadId={threadId} promptsAvailable={composerReady} />
+            {/*
+              图解入口不放在消息流里：已保存的工件不依赖模型可用，运行时缺失时
+              也要能从右栏定位到中央（DEF-07：不需要模型的能力不应随模型不可用而消失）。
+            */}
+            <AgentArtifactAnchors />
             <AgentPanel focusToken={focusToken} onReadinessChange={handleReadinessChange} />
           </>
         ) : null}

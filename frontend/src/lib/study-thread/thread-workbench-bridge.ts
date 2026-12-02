@@ -34,6 +34,14 @@ export type ActiveThreadBridgeState = {
 type BridgeStoreState = ActiveThreadBridgeState & {
   activeTabByThread: Record<string, CentralStageTab>
   previousTabByThread: Record<string, CentralStageTab | null>
+  /**
+   * 每个线程在「建模理解」里**具体显示哪一份工件**（工件 ID，不是渲染结果）。
+   *
+   * 右栏图解入口点一下就写这里，中央 `ThreadExplainPane` 读同一份，所以
+   * 「点哪张就看哪张」只有一个所有者；按线程分键，切线程不会串到别人的工件。
+   * 空 = 回到本节讲解。它是 UI 指针，不缓存工件内容，也不推断工件类型。
+   */
+  artifactAnchorByThread: Record<string, string>
   practiceRequest: CentralPracticeRequest | null
   consumedPracticeSuggestion: PracticeSuggestionRef | null
 }
@@ -54,13 +62,18 @@ const EMPTY_ACTIVE: ActiveThreadBridgeState = {
 
 let nextPracticeRequestId = 0
 
-let state: BridgeStoreState = {
-  ...EMPTY_ACTIVE,
-  activeTabByThread: {},
-  previousTabByThread: {},
-  practiceRequest: null,
-  consumedPracticeSuggestion: null,
+function emptyState(): BridgeStoreState {
+  return {
+    ...EMPTY_ACTIVE,
+    activeTabByThread: {},
+    previousTabByThread: {},
+    artifactAnchorByThread: {},
+    practiceRequest: null,
+    consumedPracticeSuggestion: null,
+  }
 }
+
+let state: BridgeStoreState = emptyState()
 
 const listeners = new Set<() => void>()
 
@@ -115,6 +128,41 @@ export const threadWorkbenchBridge = {
       },
     }
     emit()
+  },
+
+  /**
+   * 右栏图解入口：把中央切到「建模理解」并定位到这一份工件。
+   * 不抢焦（只有用户点击才会走到这里），也不清未读提醒——那由调用方决定。
+   */
+  openArtifact(threadId: string, artifactId: string) {
+    const id = artifactId.trim()
+    if (!threadId || !id) return
+    // 先写锚点再切视图：`switchTab` 的那一次 emit 就带上两者，订阅者看不到
+    // 「已经切到讲解、却还没定位」的中间态。上一次标签的规则仍只有 `switchTab` 一份。
+    state = {
+      ...state,
+      artifactAnchorByThread: { ...state.artifactAnchorByThread, [threadId]: id },
+    }
+    threadWorkbenchBridge.switchTab(threadId, 'explainer', { recordPrevious: true })
+  },
+
+  /**
+   * 只改「建模理解显示哪一份工件」，不碰中央视图。`null` = 回到本节讲解。
+   * 中央胶囊切换与「回到本节讲解」走这里，右栏入口走 {@link openArtifact}。
+   */
+  setArtifactAnchor(threadId: string, artifactId: string | null) {
+    if (!threadId) return
+    const id = artifactId?.trim() ?? ''
+    if ((state.artifactAnchorByThread[threadId] ?? '') === id) return
+    const next = { ...state.artifactAnchorByThread }
+    if (id) next[threadId] = id
+    else delete next[threadId]
+    state = { ...state, artifactAnchorByThread: next }
+    emit()
+  },
+
+  getArtifactAnchor(threadId: string): string | null {
+    return state.artifactAnchorByThread[threadId] ?? null
   },
 
   /** A user click asks the central owner to start one existing bound question. */
@@ -187,13 +235,7 @@ export const threadWorkbenchBridge = {
   },
 
   resetForTests() {
-    state = {
-      ...EMPTY_ACTIVE,
-      activeTabByThread: {},
-      previousTabByThread: {},
-      practiceRequest: null,
-      consumedPracticeSuggestion: null,
-    }
+    state = emptyState()
     emit()
   },
 }
@@ -204,4 +246,11 @@ export function useThreadWorkbenchBridge(): BridgeStoreState {
     threadWorkbenchBridge.getSnapshot,
     threadWorkbenchBridge.getSnapshot,
   )
+}
+
+/** 当前线程在「建模理解」里定位的工件 ID；没有定位时为 `null`（= 本节讲解）。 */
+export function useArtifactAnchor(threadId: string): string | null {
+  const subscribe = (listener: () => void) => threadWorkbenchBridge.subscribe(listener)
+  const getSnapshot = () => threadWorkbenchBridge.getArtifactAnchor(threadId)
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
 }

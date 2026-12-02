@@ -5,7 +5,7 @@ import { ThreadOpenUICard } from './ThreadOpenUICard'
 
 const adapterSpy = vi.hoisted(() => ({ load: vi.fn(async () => {}), release: vi.fn() }))
 
-vi.mock('@/components/layout/workspace-registry', () => ({
+vi.mock('@/components/layout/openui-host', () => ({
   onSubmit: vi.fn(),
   resolveArtifact: vi.fn(),
 }))

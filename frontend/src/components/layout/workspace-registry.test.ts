@@ -28,7 +28,8 @@ import {
   type ArtifactView,
 } from '@/lib/clients/artifacts'
 
-import { appViewRegistry, onSubmit, resolveArtifact } from './workspace-registry'
+import { onSubmit, resolveArtifact } from './openui-host'
+import { appViewRegistry } from './workspace-registry'
 /** 保留的文案（唯一来源）：缺失资源标题；其余是 fixture 数据。 */
 const MISSING_TITLE = '交互内容不存在'
 const VIEW_TITLE = '教我二分查找'

@@ -15,6 +15,14 @@ import { listConversationArtifacts } from '@/lib/clients/agent'
 import type { StudyThread } from '@/lib/clients/study-threads'
 import { MODEL_GUIDANCE_SETTINGS_TAB } from '@/lib/model-guidance'
 import { paneContentStore } from '@/lib/study-thread/pane-content-state'
+import { threadWorkbenchBridge } from '@/lib/study-thread/thread-workbench-bridge'
+
+// 中央的渲染器分派是本组件的职责；交互卡内部渲染（OpenUI 运行时）不在本文件范围。
+vi.mock('@/components/study-thread/ThreadOpenUICard', () => ({
+  ThreadOpenUICard: ({ artifactId }: { artifactId: string }) => (
+    <div data-testid="thread-openui-card" data-artifact-id={artifactId} />
+  ),
+}))
 
 vi.mock('@/lib/clients/artifacts', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/clients/artifacts')>()
@@ -110,6 +118,7 @@ function renderPane() {
 
 beforeEach(() => {
   paneContentStore.resetForTests()
+  threadWorkbenchBridge.resetForTests()
   getExplanationMock.mockReset()
   generateExplanationMock.mockReset()
   getArtifactMock.mockReset()
@@ -349,5 +358,118 @@ describe('建模理解视图：原文对照、68ch 与多模型胶囊（#216 S2�
 
     fireEvent.click(screen.getByRole('button', { name: '收起原文对照' }))
     expect(screen.queryByRole('region', { name: '原文对照' })).not.toBeInTheDocument()
+  })
+})
+
+describe('建模理解视图：右栏图解锚点（#217）', () => {
+  function anchoredExplainer(artifactId: string, title: string, summaryMarkdown: string) {
+    return {
+      artifactId,
+      kind: 'interactive_html' as const,
+      title,
+      rendererKind: 'interactive_html',
+      schemaVersion: 1,
+      catalogVersion: 1,
+      raw: '',
+      document: {
+        kind: 'interactive_html',
+        complexity: 'static_card',
+        title,
+        summaryMarkdown,
+        html: '',
+        fallbackBlocks: [],
+        provenance: 'model',
+      },
+      sources: [],
+      ephemeral: false,
+      revision: 1,
+      runId: null,
+      createdAt: '2026-11-28T00:00:00Z',
+      updatedAt: '2026-11-28T00:00:00Z',
+    }
+  }
+
+  function openUiCard(artifactId: string, title: string) {
+    return {
+      ...anchoredExplainer(artifactId, title, ''),
+      kind: 'openui' as const,
+      rendererKind: 'openui',
+      document: { kind: 'openui', nodes: [] },
+    }
+  }
+
+  it('锚到交互卡时交给 OpenUI 渲染器，而不是报「这是一张交互卡」', async () => {
+    getExplanationMock.mockResolvedValue(explainerResponse('本节讲解'))
+    getArtifactMock.mockResolvedValue(openUiCard('art-card', '二级页表对比'))
+    threadWorkbenchBridge.openArtifact(THREAD.id, 'art-card')
+
+    renderPane()
+
+    const card = await screen.findByTestId('thread-openui-card')
+    expect(card).toHaveAttribute('data-artifact-id', 'art-card')
+    expect(screen.getByTestId('explainer-openui-anchor')).toBeInTheDocument()
+    expect(screen.queryByTestId('explainer-model-failure')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByTestId('explainer-back-to-current'))
+
+    expect(await screen.findByText('本节讲解')).toBeInTheDocument()
+    expect(threadWorkbenchBridge.getArtifactAnchor(THREAD.id)).toBeNull()
+  })
+
+  it('锚到讲解工件时直接显示那一份，不必先点胶囊', async () => {
+    getExplanationMock.mockResolvedValue(explainerResponse('本节讲解'))
+    listArtifactsMock.mockResolvedValue([
+      { artifactId: 'artifact-本节讲解', artifactKind: 'interactive_html', title: '本节精讲' },
+      { artifactId: 'art-anchored', artifactKind: 'interactive_html', title: '上一版模型' },
+    ])
+    getArtifactMock.mockResolvedValue(anchoredExplainer('art-anchored', '上一版模型', '上一版正文'))
+    threadWorkbenchBridge.openArtifact(THREAD.id, 'art-anchored')
+
+    renderPane()
+
+    expect(await screen.findByText('上一版正文')).toBeInTheDocument()
+    expect(getArtifactMock).toHaveBeenCalledWith('art-anchored', expect.anything())
+    // 胶囊跟着锚点走：同一份选中状态，不出现第二套选择。
+    expect(await screen.findByTestId('explainer-model-2')).toHaveAttribute('aria-selected', 'true')
+  })
+
+  it('锚点工件读不到时说清楚原因，并保留回到本节讲解', async () => {
+    getExplanationMock.mockResolvedValue(explainerResponse('本节讲解'))
+    getArtifactMock.mockRejectedValue(new ArtifactApiError('RESOURCE_NOT_FOUND', '这份图解不在了', 404))
+    threadWorkbenchBridge.openArtifact(THREAD.id, 'art-gone')
+
+    renderPane()
+
+    const alert = await screen.findByTestId('explainer-model-failure')
+    expect(alert).toHaveTextContent('这份图解不在了')
+
+    fireEvent.click(screen.getByRole('button', { name: '回到本节讲解' }))
+    expect(await screen.findByText('本节讲解')).toBeInTheDocument()
+  })
+
+  it('别的线程的锚点不会串到这一条线程', async () => {
+    getExplanationMock.mockResolvedValue(explainerResponse('本节讲解'))
+    threadWorkbenchBridge.openArtifact('thread-other', 'art-other')
+
+    renderPane()
+
+    expect(await screen.findByText('本节讲解')).toBeInTheDocument()
+    expect(getArtifactMock).not.toHaveBeenCalled()
+    expect(screen.queryByTestId('explainer-openui-anchor')).not.toBeInTheDocument()
+  })
+
+  it('重新生成本节讲解后回到本节讲解，不停在旧模型上', async () => {
+    getExplanationMock.mockResolvedValue(explainerResponse('旧讲解'))
+    getArtifactMock.mockResolvedValue(anchoredExplainer('art-old', '旧模型', '旧模型正文'))
+    generateExplanationMock.mockResolvedValue(explainerResponse('新讲解'))
+    threadWorkbenchBridge.openArtifact(THREAD.id, 'art-old')
+
+    renderPane()
+    expect(await screen.findByText('旧模型正文')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: '重新生成' }))
+
+    expect(await screen.findByText('新讲解')).toBeInTheDocument()
+    expect(threadWorkbenchBridge.getArtifactAnchor(THREAD.id)).toBeNull()
   })
 })

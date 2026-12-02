@@ -4,6 +4,7 @@ import { useLocation, useNavigate } from 'react-router-dom'
 
 import { ModelGuidance } from '@/components/model/ModelGuidance'
 import { ReadingMicroBlank } from '@/components/study-thread/ReadingMicroBlank'
+import { ThreadOpenUICard } from '@/components/study-thread/ThreadOpenUICard'
 import { ThreadSourcePane, type SourceJump } from '@/components/study-thread/ThreadSourcePane'
 import { StepCard } from '@/components/workspace-host/openui/local-learning'
 import { Button } from '@/components/ui/button'
@@ -30,6 +31,10 @@ import {
   usePaneContent,
   type PaneRetryAction,
 } from '@/lib/study-thread/pane-content-state'
+import {
+  threadWorkbenchBridge,
+  useArtifactAnchor,
+} from '@/lib/study-thread/thread-workbench-bridge'
 import { openContent } from '@/lib/workspace/open-content'
 import type {
   SourceState,
@@ -179,6 +184,8 @@ function ExplainerArticle({
 type SelectedModelRead =
   | { status: 'loading' }
   | { status: 'ready'; artifact: ExplainerArtifact }
+  /** `kind: 'openui'`：交互卡，交给 OpenUI 渲染器，不走讲解解码。 */
+  | { status: 'openui'; artifactId: string }
   | { status: 'failed'; message: string }
 
 export function ThreadExplainPane({
@@ -214,7 +221,16 @@ export function ThreadExplainPane({
     conversationId: string
     refs: ConversationArtifactRef[]
   } | null>(null)
-  const [selectedArtifactId, setSelectedArtifactId] = useState<string | null>(null)
+  /**
+   * 「建模理解里显示哪一份工件」不是本组件的局部状态：右栏图解入口、这里的
+   * 模型胶囊和「回到本节讲解」写的是同一份（`threadWorkbenchBridge`，按线程分键）。
+   * 空 = 本节讲解。
+   */
+  const selectedArtifactId = useArtifactAnchor(thread.id)
+  const setSelectedArtifactId = useCallback(
+    (next: string | null) => threadWorkbenchBridge.setArtifactAnchor(thread.id, next),
+    [thread.id],
+  )
   const [selectedRead, setSelectedRead] = useState<{ key: string; read: SelectedModelRead } | null>(
     null,
   )
@@ -295,7 +311,8 @@ export function ThreadExplainPane({
   const activeModelId = selectedArtifactId ?? currentModelId
   const showingSelected = Boolean(selectedArtifactId && selectedArtifactId !== currentModelId)
 
-  // 选中的历史模型：只有它是真实存在的 artifact 时才去读；读失败说清楚。
+  // 选中的工件（右栏入口或胶囊选中）：只有它是真实存在的 artifact 时才去读；
+  // 读失败说清楚。渲染器按 `kind` 分派：`openui` 交 OpenUI，其余交讲解解码器。
   useEffect(() => {
     if (!selectedArtifactId || selectedArtifactId === currentModelId) return
     const controller = new AbortController()
@@ -303,6 +320,11 @@ export function ThreadExplainPane({
     getArtifact(key, controller.signal)
       .then((raw) => {
         if (controller.signal.aborted) return
+        // `kind` 与渲染器一一对应（`RENDERER_KINDS`），所以这是分派，不是第二套解码。
+        if (raw.kind === 'openui') {
+          setSelectedRead({ key, read: { status: 'openui', artifactId: key } })
+          return
+        }
         const decoded = decodeExplainerArtifact(raw)
         setSelectedRead({
           key,
@@ -546,6 +568,26 @@ export function ThreadExplainPane({
           <p role="status" className="py-6 text-sm text-[var(--secondary)]">
             正在读取这个模型…
           </p>
+        ) : selectedState.status === 'openui' ? (
+          <div className="space-y-2" data-testid="explainer-openui-anchor">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs leading-relaxed text-[var(--secondary)]">
+                这张交互图解来自教练，已在中央打开。
+              </p>
+              <Button
+                type="button"
+                variant="secondary"
+                className="h-8 min-h-0 shrink-0 px-3 text-xs"
+                data-testid="explainer-back-to-current"
+                onClick={() => setSelectedArtifactId(null)}
+              >
+                回到本节讲解
+              </Button>
+            </div>
+            <div className="overflow-hidden rounded-card border border-[var(--brand-border)] bg-[var(--panel-bg)]">
+              <ThreadOpenUICard artifactId={selectedState.artifactId} />
+            </div>
+          </div>
         ) : selectedState.status === 'failed' ? (
           <div
             role="alert"
