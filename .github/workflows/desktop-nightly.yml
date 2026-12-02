@@ -126,21 +126,33 @@ jobs:
         working-directory: frontend
         run: npm ci
 
-      # A headless host must fail loudly. Skipping the scenarios would turn
-      # "nobody watched the desktop today" into a green check.
       - name: Require a display and the Tauri build tools
         shell: bash
         run: |
           set -euo pipefail
+          mkdir -p .logs/verify-desktop
+          exec > >(tee .logs/verify-desktop/preflight.log) 2>&1
           echo "DISPLAY=${DISPLAY:-<unset>}"
           echo "WAYLAND_DISPLAY=${WAYLAND_DISPLAY:-<unset>}"
-          ls -l /tmp/.X11-unix 2>&1 || echo "(no /tmp/.X11-unix)"
-          if [[ -z "${DISPLAY:-}" && -z "${WAYLAND_DISPLAY:-}" ]]; then
+          ls -l /tmp/.X11-unix 2>&1 || true
+          wayland_socket="${WAYLAND_DISPLAY:-}"
+          if [[ "$wayland_socket" != /* ]]; then
+            wayland_socket="${XDG_RUNTIME_DIR:-}/$wayland_socket"
+          fi
+          if ! { [[ -n "${DISPLAY:-}" ]] && timeout 5s xdpyinfo >/dev/null 2>&1; } \
+            && ! { [[ -n "${WAYLAND_DISPLAY:-}" && -S "$wayland_socket" ]]; }; then
             echo "::error::BLOCKED: 无可显示环境"
-            echo "::error::The runner service has no DISPLAY and no WAYLAND_DISPLAY."
-            echo "::error::Export DISPLAY (and XAUTHORITY) in the runner service environment."
             exit 1
           fi
+          node --input-type=module <<'JS'
+          import { resolveWebKitDriver } from './.claude/skills/verify-zhifan-desktop/scripts/lib/run.mjs'
+          const driver = await resolveWebKitDriver()
+          if (!driver) {
+            console.error('::error::BLOCKED: WebKitWebDriver is unavailable on this runner')
+            process.exit(1)
+          }
+          console.log('WebKitWebDriver available:', driver)
+          JS
           for tool in cargo rustc pkg-config patchelf node npm; do
             command -v "$tool" >/dev/null || { echo "::error::missing $tool on this runner"; exit 1; }
           done
@@ -183,10 +195,14 @@ jobs:
           fi
 
       - name: Upload desktop scenario evidence
-        if: failure()
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: verify-desktop
-          path: .logs/verify-desktop/
+          path: |
+            .logs/verify-desktop/*.log
+            .logs/verify-desktop/*/evidence/
+            .logs/verify-desktop/*/run.txt
+            .logs/verify-desktop/*/*.log
           retention-days: 14
           if-no-files-found: ignore

@@ -176,7 +176,7 @@ Agent 以**首次使用者**身份操作：只给目标和空运行目录，不�
 timeout 6m node .claude/skills/verify-zhifan-desktop/scripts/harness.mjs \
   run material-journey --label nightly-material --record
 # IPC 旅程：pytest 的 tmp_path 指到 .logs/，失败那晚的证据不会被 workspace 一起丢掉
-bash scripts/backend-python.sh -m pytest backend/tests/test_ipc_journey.py \
+bash scripts/backend-python.sh -m pytest tests/test_ipc_journey.py \
   --basetemp="$GITHUB_WORKSPACE/.logs/ipc-journey/pytest"
 ```
 
@@ -186,16 +186,17 @@ bash scripts/backend-python.sh -m pytest backend/tests/test_ipc_journey.py \
 - Windows 原生验收：本 runner 没有 Windows 侧驱动会话（`msedgedriver`）。
 - 探索性 REPL `.claude/skills/verify-zhifan-desktop/scripts/explore.mjs`：它没有可判定的断言，nightly 跑它只烧时间。
 
-**没有显示服务时**：`desktop-journeys` 先打印 `DISPLAY`、`WAYLAND_DISPLAY` 与 `/tmp/.X11-unix`，然后输出
-`BLOCKED: 无可显示环境` 并让 job 失败。不静默跳过——跳过会把「今晚没人看桌面」变成绿色。
-自托管 runner 由服务账号启动，默认没有显示服务；要跑通需在该服务环境里导出 `DISPLAY` 与 `XAUTHORITY`（WSLg 会话）。
+桌面 job 先检查 X11 是否可连接或 Wayland socket 是否存在，再用 harness 的查找规则检查
+`WebKitWebDriver`。缺少显示服务时以 `BLOCKED: 无可显示环境` 失败，诊断记录在
+`preflight.log`。自托管 runner 需要可供服务账号访问的专用显示环境与匹配的驱动。
 
 **失败怎么读**：
 
 1. 先看是哪个 job。`ipc-journey` 失败是传输或断言问题；`desktop-journeys` 失败可能是环境（显示服务、工具链）、
    构建或场景，三者看不同的日志。
 2. 下载 artifact：`ipc-journey` → `.logs/ipc-journey/`（`pytest.log` 与用例 tmp 目录下的 `evidence/result.json`）；
-   `verify-desktop` → `.logs/verify-desktop/`（`build.log` 与 `<run-id>/evidence/` 的截图、`.ui.txt`、`actions.jsonl`、`result.json`）。
+   `verify-desktop` 在成功或失败时都上传日志和 `<run-id>/evidence/` 的截图、`.ui.txt`、
+   `actions.jsonl`、`result.json`。隔离 profile 和数据目录留在 runner。
 3. 场景失败按 §5 的 Doctor 与 §6 的证据标准读，不要只看最后一张截图。
 4. 场景被 `timeout` 杀掉时，`Stop a scenario that hit its time limit` 那一步按锁文件收尾；
    看它输出的 `STOPPED` / `PARTIAL` 判断进程是否清干净。
