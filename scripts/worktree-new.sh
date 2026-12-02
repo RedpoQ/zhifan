@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Create a task worktree from main and install its own dependencies.
+# Create a new task branch from a freshly fetched origin/main and install its own dependencies.
 #
 #   scripts/worktree-new.sh <branch> <worktree-dir>
 #
@@ -53,7 +53,8 @@ case "$BRANCH" in
   -*|*' '*|*$'\t'*|*$'\n'*) usage "invalid branch name: $BRANCH" ;;
   main|master|HEAD) blocked "branch '$BRANCH' is not a task branch; run scripts/worktree-audit.sh instead" ;;
 esac
-git check-ref-format --branch "$BRANCH" >/dev/null 2>&1 \
+git check-ref-format "refs/heads/$BRANCH" >/dev/null 2>&1 \
+  && git check-ref-format --branch "$BRANCH" >/dev/null 2>&1 \
   || usage "not a valid Git branch name: $BRANCH"
 
 command -v python3 >/dev/null 2>&1 || blocked "python3 is required to check acceptance ports"
@@ -62,9 +63,6 @@ git rev-parse --is-inside-work-tree >/dev/null 2>&1 || blocked "not inside a Git
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 MAIN_CHECKOUT="$(git -C "$REPO_ROOT" worktree list --porcelain | sed -n '1s/^worktree //p')"
 [ -n "$MAIN_CHECKOUT" ] || blocked "cannot identify the main checkout from git worktree list"
-
-BASE_SHA="$(git -C "$REPO_ROOT" rev-parse --verify --quiet 'refs/heads/main^{commit}')" \
-  || blocked "refs/heads/main is missing; fetch or check out main in $MAIN_CHECKOUT first"
 
 case "$TARGET_ARG" in
   /*) TARGET="$TARGET_ARG" ;;
@@ -79,13 +77,19 @@ fi
 [[ ! -e "$TARGET" && ! -L "$TARGET" ]] \
   || blocked "$TARGET already exists; this script never overwrites a directory"
 
+GIT_TERMINAL_PROMPT=0 git -C "$REPO_ROOT" fetch --no-tags origin \
+  refs/heads/main:refs/remotes/origin/main \
+  || blocked "cannot refresh origin/main; no task branch or worktree was created"
+BASE_SHA="$(git -C "$REPO_ROOT" rev-parse --verify 'refs/remotes/origin/main^{commit}')" \
+  || blocked "fetched origin/main does not resolve to a commit"
+
 echo "creating worktree"
 echo "  branch=$BRANCH"
 echo "  base_sha=$BASE_SHA"
 echo "  path=$TARGET"
 echo "  main_checkout=$MAIN_CHECKOUT"
 
-git -C "$REPO_ROOT" worktree add --quiet -b "$BRANCH" "$TARGET" "$BASE_SHA" \
+git -C "$REPO_ROOT" worktree add --quiet --no-track -b "$BRANCH" "$TARGET" "$BASE_SHA" \
   || blocked "git worktree add failed for $TARGET"
 
 INSTALLER="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/worktree-install.sh"
@@ -113,4 +117,4 @@ fi
 echo
 echo "next:"
 echo "  cd $TARGET"
-echo "  bash scripts/verify.sh changed --base main --dry-run"
+echo "  bash scripts/verify.sh changed --base $BASE_SHA --dry-run"

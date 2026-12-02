@@ -179,6 +179,68 @@ def _advance_main(repo: Path, name: str) -> None:
     _git(repo, "commit", "-qm", f"advance main with {name}")
 
 
+@pytest.fixture
+def worktree_creation(audit_repo: Path) -> tuple[Path, Path, str]:
+    remote = audit_repo.parent / "origin"
+    _git(audit_repo.parent, "clone", "-q", str(audit_repo), str(remote))
+    _git(remote, "config", "user.name", "Worktree Creation Test")
+    _git(remote, "config", "user.email", "worktree@example.invalid")
+    _git(audit_repo, "remote", "add", "origin", str(remote))
+    _git(audit_repo, "fetch", "-q", "origin")
+    _advance_main(remote, "remote-only.txt")
+
+    # Run the real creation script with dependency setup isolated from Git.
+    scripts = audit_repo.parent / "scripts"
+    scripts.mkdir()
+    creation = scripts / "worktree-new.sh"
+    creation.write_bytes((REPO_ROOT / "scripts" / creation.name).read_bytes())
+    (scripts / "worktree-install.sh").write_text("test -d \"$1\"\n", encoding="utf-8")
+    return creation, audit_repo.parent / "new-task", _git(remote, "rev-parse", "HEAD")
+
+
+def _run_creation(repo: Path, script: Path, directory: Path) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["bash", str(script), "task/new", str(directory)],
+        cwd=repo, capture_output=True, text=True, timeout=15,
+    )
+
+
+def test_creation_fetches_remote_main_and_keeps_local_main_untouched(
+    audit_repo: Path, worktree_creation: tuple[Path, Path, str],
+) -> None:
+    script, directory, remote_head = worktree_creation
+    local_head = _git(audit_repo, "rev-parse", "main")
+    assert _git(audit_repo, "rev-parse", "origin/main") == local_head != remote_head
+    _git(audit_repo, "config", "branch.autoSetupMerge", "always")
+
+    result = _run_creation(audit_repo, script, directory)
+
+    assert result.returncode == 0, result.stderr
+    assert f"base_sha={remote_head}" in result.stdout
+    assert _git(directory, "rev-parse", "HEAD") == remote_head
+    assert _git(audit_repo, "rev-parse", "main") == local_head
+    assert _git(audit_repo, "for-each-ref", "--format=%(upstream)", "refs/heads/task/new") == ""
+    _git(audit_repo, "remote", "set-url", "origin", str(audit_repo.parent / "offline"))
+    repeated = _run_creation(audit_repo, script, directory)
+    assert repeated.returncode == 1
+    assert "branch 'task/new' already exists" in repeated.stderr
+    assert _git(directory, "rev-parse", "HEAD") == remote_head
+
+
+def test_creation_does_not_use_cached_main_when_fetch_fails(
+    audit_repo: Path, worktree_creation: tuple[Path, Path, str],
+) -> None:
+    script, directory, _ = worktree_creation
+    _git(audit_repo, "remote", "set-url", "origin", str(audit_repo.parent / "offline"))
+
+    result = _run_creation(audit_repo, script, directory)
+
+    assert result.returncode == 1, result.stdout
+    assert "origin/main" in result.stderr
+    assert not directory.exists()
+    assert _git(audit_repo, "branch", "--list", "task/new") == ""
+
+
 def _assert_remove_merged_spares(repo: Path, path: Path, branch: str) -> None:
     """--remove-merged must spare `path` whether or not this base has the flag."""
     result = _run_audit(repo, "--remove-merged")
