@@ -32,6 +32,7 @@ description: 知返桌面（Tauri）真实应用验证。需要证明「桌面�
 | `free-journey`（`scripts/drive/free-journey.mjs`） | 无资料线程的能力目标 → 仪器被拒理由码 → 可执行仪器 → 证据账本 → 重启回到同一版本 | 否 |
 | `practice-journey`（`scripts/drive/practice-journey.mjs`） | 有来源线程测验视图 → 无模型题包边界 → 独立检验手动出题 → 提示 → 作答回执 → 笔记出处 → 重启恢复 | 否 |
 | `review-journey`（`scripts/drive/review-journey.mjs`） | 能力目标错答真实生成到期卡 → 排期设置（3 天后 / 明天）→ 今日学习台到期复查 → 跨 3 分钟窗口作答 → 重启一致 | 否 |
+| `shell-journey`（`scripts/drive/shell-journey.mjs`） | 改窗口几何与持久化恢复 → 设置页诊断日志读取与清除 → 失焦仅衰减壳层对比度（无托盘标不适用） | 否 |
 
 ## 2. 三档产物：先分清你验证的是哪一档
 
