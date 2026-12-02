@@ -34,6 +34,7 @@ from app.models.answer_submission import (
     submission_fingerprint as submission_fingerprint,
 )
 from app.models.question_delivery import (
+    LearnerTextContractError,
     is_self_contained_text_judgment,
     require_learner_text_contract,
 )

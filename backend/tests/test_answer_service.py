@@ -9,7 +9,7 @@ import pytest
 
 from tests.model_support import JudgmentStubModel, use_stub_model
 
-from app.services.answer_service import _judge_answer, submit_answer
+from app.services.answer_service import _judge_answer, is_locally_judgeable_question, submit_answer
 from app.services.learning_unit_service import (
     generate_learning_units_for_document,
     save_learning_units,
@@ -489,3 +489,14 @@ def test_a_legacy_row_without_a_class_is_read_by_its_statement(db: Path) -> None
     assert row["missing_point"] == HINT_DEPENDENCY_MISSING_POINT
     assert row["error_reason"] == HINT_DEPENDENCY_ERROR_REASON
     assert row["evidence_type"] == "hint_dependency"
+
+
+def test_a_question_without_a_learner_text_contract_is_not_locally_judgeable() -> None:
+    contractless = {
+        "type": "concept_recall",
+        "stem": "回忆并写出这一定义。",
+        "answer": "   ",
+        "evaluation_json": '{"identity": "source_bound_recall_v1"}',
+    }
+
+    assert is_locally_judgeable_question(contractless) is False
