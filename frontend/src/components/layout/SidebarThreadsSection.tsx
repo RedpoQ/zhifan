@@ -322,10 +322,10 @@ function ThreadsFanout({
 
   return (
     <section
-      aria-label="课程与章节"
+      aria-label="我的学习"
       className="mt-2 border-t border-[var(--border-soft)] pt-2"
     >
-      <div className="mb-2 flex items-center gap-1 rounded-control bg-[var(--surface-soft)] p-1" role="tablist" aria-label="章节筛选">
+      <div className="mb-2 flex items-center gap-1 rounded-control bg-[var(--surface-soft)] p-1" role="tablist" aria-label="我的学习筛选">
         <button
           type="button"
           role="tab"
@@ -337,7 +337,7 @@ function ThreadsFanout({
               : 'text-[var(--secondary)] hover:text-[var(--ink)]'
           }`}
         >
-          全部章节
+          我的学习
         </button>
         <button
           type="button"
@@ -618,13 +618,13 @@ function ThreadsFanout({
 
         {loaded && !hasAnyItem && (
           <p className="px-2 py-3 text-xs leading-relaxed text-[var(--secondary)]">
-            暂无章节，点击上方「导入 / 新建」开始学习。
+            还没有任何学习内容，点击上方「导入 / 新建」开始学习。
           </p>
         )}
 
         {hasAnyItem && visibleCourses.length === 0 && visibleStandalone.length === 0 && filter === 'due' && (
           <p className="px-2 py-2 text-xs text-[var(--secondary)]">
-            暂无到期需要复查的章节
+            没有到期需要复查的学习
           </p>
         )}
       </div>

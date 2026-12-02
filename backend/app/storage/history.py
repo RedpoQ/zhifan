@@ -390,3 +390,65 @@ def learner_observation(context: dict[str, Any]) -> dict[str, Any]:
         "observationKind", "instrumentSnapshotId", "criterionApplicable",
         "scorerRan", "performanceResult", "provenance", "legacyReconstruction",
     )}
+
+
+def _snapshot_field(path: str, fallback: str) -> str:
+    """One snapshot field with ``dict.get`` fallback semantics.
+
+    ``json_valid`` first, because a stored snapshot whose text is not JSON must
+    read the same defaults the per-Attempt detail read derives, not raise. The
+    ``json_type`` test keeps a key that exists with a null value distinct from
+    an absent key, matching ``.get(key, fallback)``.
+    """
+    return (
+        f"CASE WHEN json_valid(q.instrument_snapshot_json) THEN "
+        f"CASE WHEN json_type(q.instrument_snapshot_json, '{path}') IS NOT NULL "
+        f"THEN json_extract(q.instrument_snapshot_json, '{path}') ELSE {fallback} END "
+        f"ELSE {fallback} END"
+    )
+
+
+def _activity_field() -> str:
+    """``rawSubmission.action``, else ``observationKind``, else ``unknown``."""
+    return (
+        "CASE WHEN json_valid(a.observation_context_json) THEN "
+        "CASE WHEN json_type(a.observation_context_json, '$.rawSubmission.action') IS NOT NULL "
+        "THEN json_extract(a.observation_context_json, '$.rawSubmission.action') "
+        "WHEN json_type(a.observation_context_json, '$.observationKind') IS NOT NULL "
+        "THEN json_extract(a.observation_context_json, '$.observationKind') "
+        "ELSE 'unknown' END "
+        "ELSE 'unknown' END"
+    )
+
+
+ATTEMPT_SUMMARY_SQL = f"""
+    SELECT a.id AS attemptId, a.question_id AS questionId,
+           q.learning_unit_id AS learningUnitId,
+           {_snapshot_field('$.contentRevisionId', 'lu.content_revision_id')} AS contentRevisionId,
+           a.created_at AS answerSubmittedAt,
+           {_activity_field()} AS activity,
+           (SELECT s.self_assessment FROM attempt_self_assessments s
+             WHERE s.attempt_id = a.id ORDER BY s.id DESC LIMIT 1) AS selfAssessment,
+           (SELECT r.review_task_id FROM review_validation_attempts r
+             WHERE r.answer_attempt_id = a.id LIMIT 1) AS reviewTaskId,
+           {_snapshot_field('$.generation.path', "'unknown'")} AS generationPath
+      FROM answer_attempts a
+      JOIN questions q ON q.id = a.question_id
+      JOIN learning_units lu ON lu.id = q.learning_unit_id
+     WHERE lu.document_id = ?
+     ORDER BY a.created_at DESC, a.rowid DESC
+"""
+
+
+def list_attempt_summaries(conn: sqlite3.Connection, document_id: str) -> list[dict[str, Any]]:
+    """History-list projection of a document's Attempts, newest first.
+
+    Only the list fields are read: reference text, the frozen answer and the
+    self-check history stay in the per-Attempt detail read. The snapshot and
+    observation-context fields the list shows are projected inside SQLite, so
+    one list request never materialises a full snapshot per record.
+
+    Append-only ``rowid`` breaks ``created_at`` ties by insertion order.
+    """
+    rows = conn.execute(ATTEMPT_SUMMARY_SQL, (document_id,)).fetchall()
+    return [dict(row) for row in rows]
