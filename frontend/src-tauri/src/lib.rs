@@ -847,6 +847,45 @@ fn debounce_write_window_state(tracker: SharedWindowStateTracker, mut revision: 
     }
 }
 
+fn choose_logical_inner_size(
+    gtk_logical_size: Option<(i32, i32)>,
+    fallback_physical_size: Option<(u32, u32)>,
+    scale_factor: f64,
+) -> Option<(u32, u32)> {
+    if let Some((width, height)) = gtk_logical_size {
+        if let (Ok(w), Ok(h)) = (u32::try_from(width), u32::try_from(height)) {
+            if w > 0 && h > 0 {
+                return Some((w, h));
+            }
+        }
+    }
+    fallback_physical_size.map(|(width, height)| {
+        (
+            to_logical_size(width, scale_factor),
+            to_logical_size(height, scale_factor),
+        )
+    })
+}
+
+#[cfg(target_os = "linux")]
+fn window_logical_inner_size(window: &tauri::Window, scale_factor: f64) -> Option<(u32, u32)> {
+    use gtk::prelude::GtkWindowExt;
+    // On Linux GTK3 with CSD (e.g. Wayland/WSLg), tao's `window.inner_size()`
+    // reflects `GdkEventConfigure::size()`, which includes CSD shadows and
+    // headerbar, while `window.set_size()` calls `gtk_window_resize()` in
+    // content coordinates. `gtk_window.size()` (`gtk_window_get_size`) is
+    // the exact logical-pixel inverse of `gtk_window_resize()`.
+    let gtk_size = window.gtk_window().ok().map(|gtk_window| gtk_window.size());
+    let fallback = window.inner_size().ok().map(|size| (size.width, size.height));
+    choose_logical_inner_size(gtk_size, fallback, scale_factor)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn window_logical_inner_size(window: &tauri::Window, scale_factor: f64) -> Option<(u32, u32)> {
+    let fallback = window.inner_size().ok().map(|size| (size.width, size.height));
+    choose_logical_inner_size(None, fallback, scale_factor)
+}
+
 fn window_snapshot(window: &tauri::Window) -> WindowSnapshot {
     // Position stays in device pixels (the only unambiguous way to name a
     // monitor on a mixed-DPI desktop, see `WindowState`); the client size is
@@ -858,12 +897,7 @@ fn window_snapshot(window: &tauri::Window) -> WindowSnapshot {
             .outer_position()
             .ok()
             .map(|position| (position.x, position.y)),
-        inner_size: window.inner_size().ok().map(|size| {
-            (
-                to_logical_size(size.width, scale_factor),
-                to_logical_size(size.height, scale_factor),
-            )
-        }),
+        inner_size: window_logical_inner_size(window, scale_factor),
         maximized: window.is_maximized().unwrap_or(false),
         minimized: window.is_minimized().unwrap_or(false),
     }

@@ -26,6 +26,6 @@
 
 ## Gotchas
 
-- **WSLg / GTK3 CSD 装饰帧漂移（实测事实）**：在 Linux WSLg 下，`POST /window/rect` 请求 `1024x700` 后，`window-state.json` 写入 `1076x799`（含 GTK3 CSD `+52x+99` 装饰边距）；重启后窗口按 `1076x799` 恢复，随后 `Resized` 事件再次带上 CSD 边距写回 `1128x898`。本验证脚本保留原始数值证据，不在验证 PR 内改动 `frontend/src-tauri/src/lib.rs`。
+- **WSLg / GTK3 CSD 装饰帧漂移（已由 `#346` 修复）**：此前在 Linux WSLg 下，`tao` `connect_configure_event` 把含 CSD 阴影与标题栏的矩形写入 `inner_size`，导致 `1024x700` 被保存为 `1076x799`、重启后再漂移成 `1128x898`（每次 `+52x+99`）。`#346` 在 Linux 端改为直接读取 `gtk_window.size()`（与 `gtk_window_resize()` 内容坐标系严格可逆），`shell-journey` 实测已收敛至 `savedBefore=1024x700`、`rectAfter=1024x700`、`savedAfter=1024x700`（`csdDrift: { dw: 0, dh: 0 }`），Windows/macOS 路径未受影响。
 - 诊断日志是白名单事件，不含自由文本；内存日志与磁盘固定事件日志分开呈现。
 - 改名或移动应用标识符会让日志目录变化，`com.zhifan.desktop` 是当前标识符。
