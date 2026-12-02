@@ -241,3 +241,7 @@ Report exact commands and observed status: `PASS`, `FAIL`, `BLOCKED`, or
 `NOT RUN`. For changed-surface validation, include the dry-run selection, test
 counts, elapsed time, and any full-scope escalation. Historical results are not
 current evidence.
+
+The per-control UI sweep is optional evidence beside Tier 1 and Tier 2, not part
+of either plan. Entry point, report format, and pass criteria are in
+[the sweep feature map](../.claude/skills/verify/features/ui-sweep.md).
