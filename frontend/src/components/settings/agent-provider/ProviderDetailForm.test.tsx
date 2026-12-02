@@ -233,3 +233,133 @@ describe('ProviderDetailForm 默认模型', () => {
     expect(alert).toHaveTextContent('请至少添加一个模型')
   })
 })
+
+/**
+ * #75/#153：地址变更与「当前启用」在编辑区的可见性。
+ *
+ * 三件用户可见的事被钉住：
+ * 1. 改了服务地址且没有重新填 Key 时，编辑区先说清后果（保存会被拒绝），
+ *    后端的拒绝原因原样呈现，而不是一句「配置不合法」；
+ * 2. 模型区在没有经过 `/models` 校验时不给「已可用」的外观；
+ * 3. 编辑区说明「当前启用」的是哪个服务商，避免测一个、对话打到另一个。
+ */
+describe('ProviderDetailForm 地址变更与启用归属', () => {
+  it('asks for the key again when the address moves, and shows the backend reason', async () => {
+    const calls = stubBackend((call) => {
+      if (call.method === 'PUT' && call.path === '/api/agent/providers/deepseek') {
+        return {
+          status: 400,
+          body: {
+            detail: {
+              code: 'MODEL_CAPABILITY_UNSUPPORTED',
+              reason: 'CREDENTIAL_REQUIRES_REENTRY',
+              message: '服务地址已变更（https://api.deepseek.com/v1 → https://proxy.invalid/v1）',
+            },
+          },
+        }
+      }
+      return { status: 404 }
+    })
+
+    render(<ProviderDetailForm provider={provider()} onSaved={vi.fn()} onDeleted={vi.fn()} />)
+    // 地址没动：不提示重填。
+    expect(screen.queryByTestId('key-reentry-notice')).toBeNull()
+
+    fireEvent.change(screen.getByLabelText('服务地址'), {
+      target: { value: 'https://proxy.invalid/v1' },
+    })
+
+    const notice = screen.getByTestId('key-reentry-notice')
+    expect(notice).toHaveTextContent('服务地址已变更')
+    expect(notice).toHaveTextContent('重新填写 API 密钥')
+
+    // 地址变了但没填 Key：请求仍然发出去，由后端拒绝（规则只有一个所有者）。
+    fireEvent.click(screen.getByRole('button', { name: '保存配置' }))
+    await waitFor(() => {
+      expect(calls.filter((call) => call.method === 'PUT')).toHaveLength(1)
+    })
+    expect((calls[0].body as AgentProviderRequest).apiKey).toBeUndefined()
+    expect((calls[0].body as AgentProviderRequest).baseUrl).toBe('https://proxy.invalid/v1')
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('已保存的密钥只对原地址有效')
+    expect(alert).toHaveTextContent('请重新填写 API 密钥后再保存')
+  })
+
+  it('drops the re-entry notice once a new key is typed', () => {
+    stubBackend(() => ({ status: 404 }))
+
+    render(<ProviderDetailForm provider={provider()} onSaved={vi.fn()} onDeleted={vi.fn()} />)
+    fireEvent.change(screen.getByLabelText('服务地址'), {
+      target: { value: 'https://proxy.invalid/v1' },
+    })
+    expect(screen.getByTestId('key-reentry-notice')).toBeInTheDocument()
+
+    fireEvent.change(screen.getByLabelText('API 密钥'), {
+      target: { value: 'sk-new-value' },
+    })
+    expect(screen.queryByTestId('key-reentry-notice')).toBeNull()
+  })
+
+  it('shows no "ready" look for models that the provider has not been asked about', () => {
+    stubBackend(() => ({ status: 404 }))
+
+    render(
+      <ProviderDetailForm
+        provider={null}
+        preset={{
+          id: 'opencode-go',
+          group: '国际主流',
+          name: 'OpenCode Go',
+          kind: 'subscription',
+          baseUrl: 'https://opencode.ai/inference/go/openai/v1',
+          protocol: 'openai-compatible',
+          authMode: 'api_key',
+        }}
+        onSaved={vi.fn()}
+        onDeleted={vi.fn()}
+        onCancelNew={vi.fn()}
+      />,
+    )
+
+    expect(screen.getByTestId('models-verified-state')).toHaveAttribute('data-verified', 'false')
+    expect(screen.getByTestId('models-verified-state')).toHaveTextContent('未验证')
+    expect(screen.getByTestId('models-unverified-note')).toBeInTheDocument()
+    // 预设没有核对过的模型 id，所以一个候选都不预填。
+    expect(screen.queryByTestId('recommended-model-list')).toBeNull()
+  })
+
+  it('names which provider a run would actually use', () => {
+    stubBackend(() => ({ status: 404 }))
+
+    const { unmount } = render(
+      <ProviderDetailForm
+        provider={provider()}
+        isActiveProvider={false}
+        activeProviderName="OpenCode Go"
+        onSaved={vi.fn()}
+        onDeleted={vi.fn()}
+      />,
+    )
+    expect(screen.getByTestId('detail-active-context')).toHaveTextContent(
+      '当前启用的是「OpenCode Go」',
+    )
+    expect(screen.getByTestId('detail-active-context')).toHaveTextContent(
+      '在这里保存不会改变当前启用',
+    )
+
+    unmount()
+    render(
+      <ProviderDetailForm
+        provider={provider()}
+        isActiveProvider
+        activeProviderName="DeepSeek"
+        onSaved={vi.fn()}
+        onDeleted={vi.fn()}
+      />,
+    )
+    expect(screen.getByTestId('detail-active-context')).toHaveTextContent(
+      '当前启用：教练、出题与 OpenUI 都走这个服务商',
+    )
+  })
+})

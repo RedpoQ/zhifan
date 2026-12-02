@@ -42,6 +42,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.api import agent as agent_api
+from app.services import secret_store
 from app.services.agent import dsh_runtime as dsh_runtime_module
 from app.services.agent import wiring
 from app.services.agent.dsh_runtime import DshRuntime, DshRuntimeConfig
@@ -60,6 +61,7 @@ from app.services.agent.provider_service import (
     CredentialResolution,
     ProviderConfigService,
     ProviderDraft,
+    ProviderInvalid,
     ProviderModel,
 )
 from app.services.agent.run_credential_delivery import (
@@ -401,21 +403,33 @@ def test_provider_service_resolves_only_for_the_stored_target(
     assert resolution.secret == SECRET
     assert SECRET not in repr(resolution), "the value must not appear in a repr"
 
-    # The user changes the endpoint without re-entering the key: the old key is
-    # bound to the old target and must not be sent to the new one.
-    service.update(
-        provider_id,
-        ProviderDraft(
-            id=provider_id,
-            name="Magpie",
-            kind="api_key",
-            protocol="openai-compatible",
-            base_url="http://127.0.0.1:9/v1",
-            models=(ProviderModel(id=MODEL, name=MODEL, max_tokens=4096),),
-            current_model_id=MODEL,
-        ),
+    # The user changes the endpoint without re-entering the key: the save is
+    # refused, because the old key is bound to the old target (#75/#153).
+    with pytest.raises(ProviderInvalid):
+        service.update(
+            provider_id,
+            ProviderDraft(
+                id=provider_id,
+                name="Magpie",
+                kind="api_key",
+                protocol="openai-compatible",
+                base_url="http://127.0.0.1:9/v1",
+                models=(ProviderModel(id=MODEL, name=MODEL, max_tokens=4096),),
+                current_model_id=MODEL,
+            ),
+        )
+    kept = service.resolve_credential(provider_id, base_url=GATEWAY)
+    assert kept.status == CREDENTIAL_OK
+    assert kept.secret == SECRET
+
+    # A row whose address was moved by an earlier build still binds its file to
+    # the old target, and that key is never sent to the new address.
+    secret_store.save_secret(
+        service._secret_path(provider_id),
+        SECRET,
+        service.credential_target(provider_id, "http://127.0.0.1:9/v1"),
     )
-    moved = service.resolve_credential(provider_id, base_url="http://127.0.0.1:9/v1")
+    moved = service.resolve_credential(provider_id, base_url=GATEWAY)
     assert moved.status == CREDENTIAL_TARGET_MISMATCH
     assert moved.secret is None
 
@@ -426,13 +440,13 @@ def test_provider_service_resolves_only_for_the_stored_target(
             name="Magpie",
             kind="api_key",
             protocol="openai-compatible",
-            base_url="http://127.0.0.1:9/v1",
+            base_url=GATEWAY,
             models=(ProviderModel(id=MODEL, name=MODEL, max_tokens=4096),),
             current_model_id=MODEL,
             clear_credential=True,
         ),
     )
-    cleared = service.resolve_credential(provider_id, base_url="http://127.0.0.1:9/v1")
+    cleared = service.resolve_credential(provider_id, base_url=GATEWAY)
     assert cleared.status == CREDENTIAL_MISSING
     assert cleared.secret is None
 

@@ -92,6 +92,53 @@ describe('describeConnectionTest', () => {
     expect(text).not.toContain('已就绪')
   })
 
+  it('says a 401 that carried no key is not a refused key (#75/#153)', () => {
+    // 地址变更后旧密钥不会发到新地址：服务端回 401，但错不在密钥。
+    const mismatch = describeConnectionTest({
+      reachable: true,
+      httpStatus: 200,
+      latencyMs: 12,
+      modelIds: ['a'],
+      message: '',
+      chatVerified: false,
+      chatHttpStatus: null,
+      chatMessage: '模型列表可读，未验证对话：已保存的密钥属于另一个服务地址，请重新填写 Key',
+      authDelivery: 'mismatch',
+    })
+    expect(mismatch).toContain('未发送密钥（已保存的密钥属于另一个服务地址）')
+    expect(mismatch).not.toContain('已就绪')
+
+    const sent = describeConnectionTest({
+      reachable: true,
+      httpStatus: 200,
+      latencyMs: 12,
+      modelIds: ['a'],
+      message: '',
+      chatVerified: true,
+      chatHttpStatus: 200,
+      authDelivery: 'sent',
+    })
+    expect(sent).not.toContain('未发送密钥')
+  })
+
+  it('lists the two URLs the probe actually called', () => {
+    const text = describeConnectionTest({
+      reachable: false,
+      httpStatus: 403,
+      latencyMs: null,
+      modelIds: [],
+      message: '',
+      providerName: 'DeepSeek',
+      modelId: 'deepseek-chat',
+      endpoint: 'api.deepseek.com/v1',
+      modelsEndpoint: 'api.deepseek.com/v1/models',
+      authDelivery: 'sent',
+    })
+    expect(text).toContain('Models: api.deepseek.com/v1/models')
+    expect(text).not.toContain('Chat:')
+    expect(text).not.toContain('未发送密钥')
+  })
+
   it('falls back to a plain sentence when the server gave no chat message', () => {
     expect(
       describeConnectionTest({

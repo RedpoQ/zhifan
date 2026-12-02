@@ -37,8 +37,15 @@ interface ProviderModelEditorProps {
   enabledModels: string[]
   /** 当前默认模型 id；空串表示还没设默认。 */
   defaultModelId: string
-  /** 推荐候选：预设推荐 ∪ 探测结果。已启用的由本组件过滤掉。 */
+  /** 推荐候选：预设里核对过的 id ∪ 已验证的探测结果。已启用的由本组件过滤掉。 */
   recommendedModels: string[]
+  /**
+   * 候选是否来自该服务商 `/models` 的真实返回（且地址未改）。
+   *
+   * `false` 时这一区明确标「未验证」：预设里没有核对过的模型 id 时，
+   * 用户看到的候选要么为空、要么是他自己填的，不能看起来像「已可用」（#75/#153）。
+   */
+  modelsVerified?: boolean
   /** 校验错误：仅在零模型时出现。 */
   error?: string
   onSetDefault: (id: string) => void
@@ -55,6 +62,7 @@ export function ProviderModelEditor({
   enabledModels,
   defaultModelId,
   recommendedModels,
+  modelsVerified = false,
   error,
   onSetDefault,
   onRemove,
@@ -88,8 +96,22 @@ export function ProviderModelEditor({
           已启用模型
           <span className="ml-1 font-normal text-[var(--secondary)]">（{enabledModels.length}）</span>
         </span>
-        <span data-testid="default-model-readout" className="text-[var(--secondary)]">
-          默认：{defaultModelId || '未设置'}
+        <span className="flex items-center gap-2">
+          <span
+            data-testid="models-verified-state"
+            data-verified={modelsVerified ? 'true' : 'false'}
+            className="rounded-control px-2 py-1 text-xs font-medium"
+            style={
+              modelsVerified
+                ? { background: 'var(--success-bg)', color: 'var(--success-text)' }
+                : { background: 'var(--surface-soft)', color: 'var(--secondary)' }
+            }
+          >
+            {modelsVerified ? '模型列表已验证' : '未验证'}
+          </span>
+          <span data-testid="default-model-readout" className="text-[var(--secondary)]">
+            默认：{defaultModelId || '未设置'}
+          </span>
         </span>
       </div>
 
@@ -116,6 +138,16 @@ export function ProviderModelEditor({
             </button>
           ) : null}
         </div>
+      ) : null}
+
+      {!modelsVerified ? (
+        <p
+          data-testid="models-unverified-note"
+          className="rounded-control bg-[var(--surface-soft)] px-3 py-2 text-xs leading-relaxed text-[var(--secondary)]"
+        >
+          这些模型 ID 还没有经过该服务商校验：先保存并点「测试连接并获取模型」，再从返回列表里选，
+          可以避免对话时才发现模型不存在。
+        </p>
       ) : null}
 
       {enabledModels.length === 0 ? (

@@ -679,17 +679,29 @@ const AGENT_PROVIDER_ERROR_MESSAGES: Record<string, string> = {
 }
 
 /**
+ * 同一码值下不同动作的文案。`detail.reason` 是可执行的那一半（后端
+ * `provider_service.CREDENTIAL_REQUIRES_REENTRY`）：地址变了以后旧密钥不会
+ * 被发到新地址，保存会被拒绝，用户要做的动作是重填，而不是「检查配置」。
+ */
+const AGENT_PROVIDER_REASON_MESSAGES: Record<string, string> = {
+  CREDENTIAL_REQUIRES_REENTRY:
+    '服务地址已变更：已保存的密钥只对原地址有效，请重新填写 API 密钥后再保存',
+}
+
+/**
  * Keeps the frozen domain `code` on the thrown error. Two callers need it: the
  * edit form only shows a sentence, while the models.json import must classify
  * each provider as created / already exists / invalid without matching copy.
  */
 export class AgentProviderRequestError extends Error {
   readonly code: string | undefined
+  readonly reason: string | undefined
 
-  constructor(code: string | undefined, message: string) {
+  constructor(code: string | undefined, message: string, reason?: string) {
     super(message)
     this.name = 'AgentProviderRequestError'
     this.code = code
+    this.reason = reason
   }
 }
 
@@ -709,7 +721,11 @@ async function agentProviderRequest<T>(
     const info = readErrorCode(response)
     throw new AgentProviderRequestError(
       info.code,
-      AGENT_PROVIDER_ERROR_MESSAGES[info.code ?? ''] ?? info.message ?? 'Provider 配置请求失败',
+      AGENT_PROVIDER_REASON_MESSAGES[info.reason ?? ''] ??
+        AGENT_PROVIDER_ERROR_MESSAGES[info.code ?? ''] ??
+        info.message ??
+        'Provider 配置请求失败',
+      info.reason,
     )
   }
 

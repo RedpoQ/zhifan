@@ -24,6 +24,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.api import agent as agent_api
+from app.services import secret_store
 from app.services.agent import wiring
 from app.services.agent.agent_store import ProviderCallRecord
 from app.services.agent.runtime_adapter import RuntimeConfigSnapshot
@@ -385,8 +386,11 @@ def test_a_readable_model_list_with_a_refused_chat_is_not_verified(
     assert body["chatVerified"] is False
     assert body["chatHttpStatus"] == 401
     assert body["chatErrorCode"] == "AUTH_INVALID"
-    assert body["chatMessage"] == "模型列表可读，但对话被拒（HTTP 401）"
-    assert body["message"] == "模型列表可读，但对话被拒（HTTP 401）"
+    assert body["chatMessage"] == "模型列表可读，但对话被拒（HTTP 401）：密钥被拒绝"
+    assert body["message"] == "模型列表可读，但对话被拒（HTTP 401）：密钥被拒绝"
+    # The key really was attached, so the 401 is about the key, not about a
+    # request that never carried one.
+    assert body["authDelivery"] == "sent"
 
 
 def test_a_chat_that_refuses_the_model_is_not_reported_as_a_bad_key(
@@ -411,7 +415,12 @@ def test_a_chat_that_refuses_the_model_is_not_reported_as_a_bad_key(
     assert body["chatVerified"] is False
     assert body["chatHttpStatus"] == 404
     assert body["chatErrorCode"] == "MODEL_NOT_ENTITLED"
-    assert body["chatMessage"] == "模型列表可读，但当前模型不可用"
+    # The model id is named: "the key is fine, this model is not available".
+    assert MODEL in body["chatMessage"]
+    assert "密钥" not in body["chatMessage"]
+    assert body["chatMessage"] == (
+        f"模型列表可读，但模型「{MODEL}」不在该服务商的可用范围（HTTP 404）"
+    )
 
 
 def test_a_refused_model_list_does_not_send_a_chat_request(
@@ -437,6 +446,93 @@ def test_a_refused_model_list_does_not_send_a_chat_request(
     assert body["chatHttpStatus"] is None
     assert body["chatErrorCode"] is None
     assert body["chatMessage"] == ""
+
+
+def test_a_model_missing_from_the_list_is_not_asked_for(
+    db_path: Path, tmp_path: Path
+) -> None:
+    """A preset model id the provider does not serve must not cost a 404.
+
+    ``/models`` already answered ``[{"id": "other"}]``. Sending a chat for a
+    model that is not in that list can only fail, so the probe says so locally.
+    """
+
+    _wire(db_path, tmp_path)
+    client = _client()
+
+    with _models_server(body={"data": [{"id": "other-model"}]}) as (base_url, seen):
+        client.post(
+            "/api/agent/providers",
+            json=_provider_body(baseUrl=base_url, apiKey=SECRET_VALUE),
+        )
+        response = client.post("/api/agent/providers/magpie/test")
+
+    body = response.json()
+    assert body["reachable"] is True
+    assert body["modelIds"] == ["other-model"]
+    # No chat request at all: the answer is already known.
+    assert [entry["path"] for entry in seen] == ["/v1/models"]
+    assert body["chatVerified"] is False
+    assert body["chatHttpStatus"] is None
+    assert body["chatErrorCode"] == "MODEL_NOT_ENTITLED"
+    assert f"「{MODEL}」" in body["chatMessage"]
+    assert "没有发出对话请求" in body["chatMessage"]
+    assert body["message"] == body["chatMessage"]
+
+
+def test_a_probe_reports_the_urls_it_called_and_the_key_it_sent(
+    db_path: Path, tmp_path: Path
+) -> None:
+    """Two checkable facts: which URLs, and whether a key was attached."""
+
+    _wire(db_path, tmp_path)
+    client = _client()
+
+    with _models_server() as (base_url, _seen):
+        client.post(
+            "/api/agent/providers",
+            json=_provider_body(baseUrl=base_url, apiKey=SECRET_VALUE),
+        )
+        body = client.post("/api/agent/providers/magpie/test").json()
+
+    host = base_url.removeprefix("http://")
+    assert body["modelsEndpoint"] == f"{host}/models"
+    assert body["chatEndpoint"] == f"{host}/chat/completions"
+    assert body["authDelivery"] == "sent"
+    assert SECRET_VALUE not in json.dumps(body, ensure_ascii=False)
+
+
+def test_a_key_bound_to_another_address_is_reported_as_not_sent(
+    db_path: Path, tmp_path: Path
+) -> None:
+    """The 401 root cause: no key was attached, so the key is not the problem."""
+
+    _wire(db_path, tmp_path)
+    client = _client()
+
+    with _models_server(
+        chat_status=401, chat_body={"error": {"message": "Invalid API Key"}}
+    ) as (base_url, seen):
+        client.post(
+            "/api/agent/providers",
+            json=_provider_body(baseUrl=base_url, apiKey=SECRET_VALUE),
+        )
+        # What an earlier build left behind after an address change: the file is
+        # bound to another endpoint, so it is deliberately not sent.
+        secret_store.save_secret(
+            tmp_path / "secrets" / "magpie.json",
+            SECRET_VALUE,
+            {"provider": "magpie", "base_url": "https://elsewhere.invalid/v1"},
+        )
+        body = client.post("/api/agent/providers/magpie/test").json()
+
+    # No request carried a key, and the chat probe was skipped instead of being
+    # sent anonymously (a 401 there would read as a rejected key).
+    assert [entry["authorization"] for entry in seen] == [""]
+    assert body["authDelivery"] == "mismatch"
+    assert body["credentialReadable"] is False
+    assert "已保存的密钥属于另一个服务地址" in body["chatMessage"]
+    assert "密钥被拒绝" not in body["chatMessage"]
 
 
 def test_a_probe_result_never_carries_the_credential(

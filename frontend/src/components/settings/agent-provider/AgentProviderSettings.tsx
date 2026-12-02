@@ -377,6 +377,8 @@ export function AgentProviderSettings({ className, onChanged }: AgentProviderSet
     catalogEntries.find((item) => item.key === selectedKey) ?? catalogEntries[0] ?? null
   const activeInList = list.some((provider) => provider.providerId === activeProviderId)
   const resolvedActiveProviderId = activeInList ? activeProviderId : null
+  const activeProviderName =
+    list.find((provider) => provider.providerId === resolvedActiveProviderId)?.name ?? null
   const activeProbe = resolvedActiveProviderId ? (probeByProvider[resolvedActiveProviderId] ?? null) : null
   const latestRun = session.run
     ? {
@@ -611,6 +613,7 @@ export function AgentProviderSettings({ className, onChanged }: AgentProviderSet
                   selectedEntry.provider !== null &&
                   selectedEntry.provider.providerId === resolvedActiveProviderId
                 }
+                activeProviderName={activeProviderName}
                 onSetActive={(id) => void handleSetActive(id)}
                 onProbeResult={(id, result) =>
                   setProbeByProvider((current) => ({ ...current, [id]: result }))

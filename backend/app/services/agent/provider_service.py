@@ -37,20 +37,17 @@ from ipaddress import ip_address
 from pathlib import Path
 from threading import RLock
 from typing import Any, Callable, Iterable, Mapping
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urlparse
 
 import httpx
 
 from app.services import secret_store
-from app.services.agent.dsh_redaction import redact_text
 from app.services.agent.provider_failures import (
-    chat_failure_message,
-    classify_provider_error,
-    endpoint_label,
-    extract_model_ids,
-    models_probe_failure_message,
-    upstream_error_text,
+    AUTH_DELIVERY_MISMATCH,
+    AUTH_DELIVERY_MISSING,
+    AUTH_DELIVERY_SENT,
 )
+from app.services.agent.provider_probe import ConnectionProbe, probe_connection
 from app.services.agent.run_service import AgentError
 from app.services.agent.runtime_adapter import ProviderErrorKind
 from app.services.agent.usage_service import (
@@ -81,14 +78,15 @@ CREDENTIAL_MASK = "••••••••"
 CREDENTIAL_OK = "ok"
 CREDENTIAL_MISSING = "missing"
 CREDENTIAL_TARGET_MISMATCH = "target_mismatch"
+#: Why a save was refused rather than quietly kept: the stored key is bound to
+#: the old address, so keeping it would make every request anonymous. Carried in
+#: ``detail.reason`` of the existing 400 (``MODEL_CAPABILITY_UNSUPPORTED``); the
+#: frozen code table does not grow for it.
+CREDENTIAL_REQUIRES_REENTRY = "CREDENTIAL_REQUIRES_REENTRY"
 #: The one spelling of a provider credential reference. The runtime adapter
 #: resolves this shape; a second literal elsewhere would let a format change
 #: silently turn a usable provider into ``no_credential``.
 CREDENTIAL_REF_PREFIX = "secret:agent/"
-PROBE_TIMEOUT_SECONDS = 8.0
-#: The chat probe generates a token, so it gets a longer budget than the list
-#: read. Both stay bounded: a probe is a user-facing action, not a background job.
-CHAT_PROBE_TIMEOUT_SECONDS = 15.0
 #: Storage/wire price unit is per million tokens; accounting multiplies per 1k.
 TOKENS_PER_MILLION = 1_000_000
 TOKENS_PER_UNIT = 1_000
@@ -362,6 +360,21 @@ def _disabled_readiness() -> ProviderAuthReadiness:
     )
 
 
+def _auth_delivery(resolution: "CredentialResolution") -> str:
+    """Whether this request carries an ``Authorization`` header, and why not.
+
+    The probe used to answer only "the provider said 401", which is the same
+    sentence whether the key was refused or never attached. Reporting the
+    delivery fact is what makes the two tellable apart (#75/#153).
+    """
+
+    if resolution.status == CREDENTIAL_OK:
+        return AUTH_DELIVERY_SENT
+    if resolution.status == CREDENTIAL_TARGET_MISMATCH:
+        return AUTH_DELIVERY_MISMATCH
+    return AUTH_DELIVERY_MISSING
+
+
 @dataclass(frozen=True, slots=True)
 class ProviderModel:
     """One entry of a provider's model catalog."""
@@ -534,58 +547,6 @@ class CredentialResolution:
             f"CredentialResolution(status={self.status!r}, "
             f"secret={'<redacted>' if self.secret is not None else None})"
         )
-
-
-@dataclass(frozen=True, slots=True)
-class ConnectionProbe:
-    """What "test connection" observed; no credential is ever included."""
-
-    reachable: bool
-    http_status: int | None
-    latency_ms: int | None
-    model_ids: tuple[str, ...]
-    message: str
-    auth: ProviderAuthReadiness | None = None
-    chat_verified: bool = False
-    chat_http_status: int | None = None
-    chat_message: str = ""
-    chat_error_code: str | None = None
-    provider_id: str = ""
-    provider_name: str = ""
-    model_id: str = ""
-    endpoint: str = ""
-
-    def to_wire(self) -> dict[str, object]:
-        wire: dict[str, object] = {
-            "reachable": self.reachable,
-            "httpStatus": self.http_status,
-            "latencyMs": self.latency_ms,
-            "modelIds": list(self.model_ids),
-            "message": self.message,
-            "chatVerified": self.chat_verified,
-            "chatHttpStatus": self.chat_http_status,
-            "chatMessage": self.chat_message,
-            "chatErrorCode": self.chat_error_code,
-            "providerId": self.provider_id,
-            "providerName": self.provider_name,
-            "modelId": self.model_id,
-            "endpoint": self.endpoint,
-        }
-        if self.auth is not None:
-            wire.update(self.auth.to_wire())
-        return wire
-
-
-@dataclass(frozen=True, slots=True)
-class _ChatVerification:
-    """The outcome of the one chat request a probe makes (never a credential)."""
-
-    verified: bool
-    http_status: int | None
-    #: One user-facing sentence; the probe's ``message`` when the chat did not work.
-    message: str
-    #: Classified domain code, ``None`` on success or when the probe was skipped.
-    error_code: str | None
 
 
 # ---------------------------------------------------------------------------
@@ -907,6 +868,7 @@ class ProviderConfigService:
             # Reading first means a missing provider fails before any file write.
             current = self.get(provider_id)
             profiles = self._validated(draft, provider_id)
+            self._reject_silent_endpoint_move(current, profiles, draft)
             now = self._clock()
             write = self._write_credential(provider_id, draft, profiles.base_url)
             credential_ref = write.ref or (
@@ -1089,7 +1051,13 @@ class ProviderConfigService:
     def test_connection(
         self, provider_id: str, *, verify_chat: bool = True
     ) -> ConnectionProbe:
-        """Probe ``/models`` and optionally run one ``max_tokens=1`` chat check."""
+        """Probe ``/models`` and optionally run one ``max_tokens=1`` chat check.
+
+        The two judgements a probe must not invent are made here, by the owner of
+        the configuration: which credential resolves **for this endpoint**, and
+        whether the configuration can authenticate at all. ``provider_probe``
+        only turns them into requests.
+        """
 
         config = self.get(provider_id)
         resolution = (
@@ -1097,183 +1065,47 @@ class ProviderConfigService:
             if config.credential_ref
             else CredentialResolution(CREDENTIAL_MISSING)
         )
-        secret = resolution.secret if resolution.ok else None
-        readiness = _readiness(config, readable=secret is not None)
-        endpoint = endpoint_label(config.base_url)
-        headers = {"Accept": "application/json"}
-        if secret:
-            headers["Authorization"] = f"Bearer {secret}"
-        url = urljoin(config.base_url.rstrip("/") + "/", "models")
-        started = self._clock()
-        try:
-            with self._http_client(timeout=PROBE_TIMEOUT_SECONDS) as client:
-                response = client.get(url, headers=headers)
-                latency = int((self._clock() - started).total_seconds() * 1000)
-                status = response.status_code
-                if status >= 400:
-                    upstream = redact_text(
-                        upstream_error_text(response), (secret,) if secret else ()
-                    )
-                    return ConnectionProbe(
-                        reachable=False,
-                        http_status=status,
-                        latency_ms=latency,
-                        model_ids=(),
-                        message=models_probe_failure_message(
-                            status=status,
-                            upstream=upstream,
-                            provider_name=config.name,
-                            provider_id=config.id,
-                            model_id=config.current_model_id,
-                            base_url=config.base_url,
-                        ),
-                        auth=readiness,
-                        provider_id=config.id,
-                        provider_name=config.name,
-                        model_id=config.current_model_id,
-                        endpoint=endpoint,
-                    )
-                if not verify_chat:
-                    return ConnectionProbe(
-                        reachable=True,
-                        http_status=status,
-                        latency_ms=latency,
-                        model_ids=extract_model_ids(response),
-                        message=f"HTTP {status}，模型列表可访问（未验证对话）",
-                        auth=readiness,
-                        chat_verified=False,
-                        chat_http_status=None,
-                        chat_message="模型列表可访问，未验证对话（不会产生模型用量）",
-                        chat_error_code=None,
-                        provider_id=config.id,
-                        provider_name=config.name,
-                        model_id=config.current_model_id,
-                        endpoint=endpoint,
-                    )
-                chat = self._chat_probe(
-                    client, config, headers, readiness=readiness
-                )
-                return ConnectionProbe(
-                    reachable=True,
-                    http_status=status,
-                    latency_ms=latency,
-                    model_ids=extract_model_ids(response),
-                    message=(
-                        f"HTTP {status}，对话可用" if chat.verified else chat.message
-                    ),
-                    auth=readiness,
-                    chat_verified=chat.verified,
-                    chat_http_status=chat.http_status,
-                    chat_message=chat.message,
-                    chat_error_code=chat.error_code,
-                    provider_id=config.id,
-                    provider_name=config.name,
-                    model_id=config.current_model_id,
-                    endpoint=endpoint,
-                )
-        except httpx.HTTPError as exc:
-            return ConnectionProbe(
-                reachable=False,
-                http_status=None,
-                latency_ms=None,
-                model_ids=(),
-                message=models_probe_failure_message(
-                    status=None,
-                    upstream="",
-                    provider_name=config.name,
-                    provider_id=config.id,
-                    model_id=config.current_model_id,
-                    base_url=config.base_url,
-                    exc_name=type(exc).__name__,
-                ),
-                auth=readiness,
-                provider_id=config.id,
-                provider_name=config.name,
-                model_id=config.current_model_id,
-                endpoint=endpoint,
-            )
-
-    def _chat_probe(
-        self,
-        client: Any,
-        config: ProviderConfig,
-        headers: Mapping[str, str],
-        *,
-        readiness: ProviderAuthReadiness,
-    ) -> "_ChatVerification":
-        """One ``max_tokens=1`` completion; the only proof a run can talk.
-
-        Two states are not worth a request, and both are the same judgement the
-        run path already makes before it starts a runtime:
-
-        * no current model - there is nothing to ask for;
-        * :attr:`ProviderAuthReadiness.ready` is false - ``run`` refuses this
-          configuration (``run_credential_delivery.resolve_snapshot_credential``)
-          rather than send an unauthenticated request, so a 401 here would read
-          as "the key was refused" when in fact none was sent (#173).
-        """
-
-        if not config.current_model_id:
-            return _ChatVerification(
-                verified=False,
-                http_status=None,
-                message="模型列表可读，未验证对话：没有当前模型",
-                error_code=None,
-            )
-        if not readiness.ready:
-            return _ChatVerification(
-                verified=False,
-                http_status=None,
-                message="模型列表可读，未验证对话：缺少可用凭据",
-                error_code=None,
-            )
-        url = urljoin(config.base_url.rstrip("/") + "/", "chat/completions")
-        body = {
-            "model": config.current_model_id,
-            "messages": [{"role": "user", "content": "ping"}],
-            "max_tokens": 1,
-        }
-        try:
-            response = client.post(
-                url,
-                headers=headers,
-                json=body,
-                timeout=CHAT_PROBE_TIMEOUT_SECONDS,
-            )
-        except httpx.HTTPError as exc:
-            failure = classify_provider_error(
-                message=None, http_status=None, model_id=config.current_model_id
-            )
-            return _ChatVerification(
-                verified=False,
-                http_status=None,
-                message=(
-                    "模型列表可读，但对话请求没有拿到响应"
-                    f"（{type(exc).__name__}）"
-                ),
-                error_code=failure.domain_code,
-            )
-        status = response.status_code
-        if status < 400:
-            return _ChatVerification(
-                verified=True,
-                http_status=status,
-                message=f"HTTP {status}，对话可用",
-                error_code=None,
-            )
-        failure = classify_provider_error(
-            message=upstream_error_text(response),
-            http_status=status,
-            model_id=config.current_model_id,
-        )
-        return _ChatVerification(
-            verified=False,
-            http_status=status,
-            message=chat_failure_message(failure.kind, status),
-            error_code=failure.domain_code,
+        return probe_connection(
+            config=config,
+            resolution=resolution,
+            readiness=_readiness(config, readable=resolution.ok),
+            delivery=_auth_delivery(resolution),
+            http_client=self._http_client,
+            clock=self._clock,
+            verify_chat=verify_chat,
         )
 
     # -- validation ------------------------------------------------------
+    def _reject_silent_endpoint_move(
+        self, current: ProviderConfig, profile: ProviderProfile, draft: ProviderDraft
+    ) -> None:
+        """A stored key belongs to its own endpoint; moving it needs a new key.
+
+        Without this the row keeps ``credential_ref`` while the secret file stays
+        bound to the old target: ``resolve_credential`` then reports a mismatch
+        and every request goes out **without** ``Authorization``, so the provider
+        answers 401 and the user reads "the key is wrong" (#75/#153). Refusing
+        the save is the only state the user can act on, and it leaves the stored
+        key untouched for the address it was saved for.
+        """
+
+        if draft.credential is not None or draft.clear_credential:
+            return
+        if not current.credential_ref:
+            return
+        moved_to = profile.base_url.strip().rstrip("/")
+        if moved_to == current.base_url.strip().rstrip("/"):
+            return
+        raise ProviderInvalid(
+            f"服务地址已变更（{current.base_url} → {moved_to}）：已保存的密钥只对原地址有效，"
+            "请重新填写 API 密钥后再保存",
+            detail={
+                "providerId": current.id,
+                "reason": CREDENTIAL_REQUIRES_REENTRY,
+                "field": "apiKey",
+            },
+        )
+
     def _require_id(self, provider_id: str) -> str:
         if not isinstance(provider_id, str) or not provider_id.strip():
             raise ProviderInvalid("providerId is required")

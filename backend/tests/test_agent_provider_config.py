@@ -25,6 +25,7 @@ import pytest
 
 from app.services import secret_store
 from app.services.agent.provider_service import (
+    CREDENTIAL_REQUIRES_REENTRY,
     PROVIDER_KINDS,
     ProviderConfigService,
     ProviderConflict,
@@ -294,16 +295,56 @@ def test_update_keeps_the_credential_unless_told_otherwise(
 
 
 def test_a_stored_credential_is_bound_to_its_endpoint(
-    service: ProviderConfigService,
+    service: ProviderConfigService, tmp_path: Path
 ) -> None:
     service.create(draft(credential=SECRET_VALUE))
 
-    # The credential was saved for the old base URL; after the endpoint changes it
-    # must not be read back for the new one.
-    service.update("magpie", draft(base_url="http://elsewhere:1/v1"))
+    # The state earlier builds left behind: the file is bound to another endpoint
+    # than the row's. It must not be read back for the address the row names.
+    secret_store.save_secret(
+        tmp_path / "secrets" / "magpie.json",
+        SECRET_VALUE,
+        service.credential_target("magpie", "http://elsewhere:1/v1"),
+    )
 
-    assert service._read_credential("magpie", "http://elsewhere:1/v1") is None
+    assert service._read_credential("magpie", "http://elsewhere:1/v1") == SECRET_VALUE
+    assert service._read_credential("magpie", "http://127.0.0.1:3425/v1") is None
+
+
+def test_moving_the_endpoint_requires_the_key_again(
+    service: ProviderConfigService, db_path: Path, tmp_path: Path
+) -> None:
+    """A silent endpoint move used to leave a key nothing would ever send.
+
+    The row kept its ``credential_ref`` while the secret file stayed bound to the
+    old target, so every request went out without ``Authorization`` and the
+    provider answered 401 - which reads as "the key is wrong" (#75/#153).
+    """
+
+    service.create(draft(credential=SECRET_VALUE))
+
+    with pytest.raises(ProviderInvalid) as excinfo:
+        service.update("magpie", draft(base_url="http://elsewhere:1/v1"))
+
+    assert excinfo.value.code == "MODEL_CAPABILITY_UNSUPPORTED"
+    assert excinfo.value.detail["reason"] == CREDENTIAL_REQUIRES_REENTRY
+    assert excinfo.value.detail["field"] == "apiKey"
+    assert SECRET_VALUE not in str(excinfo.value)
+    # Nothing was written and nothing was overwritten.
+    assert rows(db_path, "SELECT base_url FROM agent_providers") == [
+        {"base_url": "http://127.0.0.1:3425/v1"}
+    ]
+    assert service.get("magpie").credential_ref == "secret:agent/magpie"
+    assert secret_store.load_secret(tmp_path / "secrets" / "magpie.json") == SECRET_VALUE
     assert service._read_credential("magpie", "http://127.0.0.1:3425/v1") == SECRET_VALUE
+
+    # Re-entering the key is the way through, and it binds to the new address.
+    moved = service.update(
+        "magpie", draft(base_url="http://elsewhere:1/v1", credential="sk-second")
+    )
+    assert moved.base_url == "http://elsewhere:1/v1"
+    assert service._read_credential("magpie", "http://elsewhere:1/v1") == "sk-second"
+    assert service._read_credential("magpie", "http://127.0.0.1:3425/v1") is None
 
 
 def test_a_rejected_credential_write_does_not_leave_a_provider(
