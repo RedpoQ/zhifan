@@ -1,5 +1,15 @@
-import { useCallback, useEffect, useState } from 'react'
-import { ArrowLeft, CheckCircle2, HelpCircle, Lightbulb, RefreshCw, Sparkles, StickyNote, XCircle } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import {
+  ArrowLeft,
+  ArrowRight,
+  CheckCircle2,
+  HelpCircle,
+  Lightbulb,
+  RefreshCw,
+  Sparkles,
+  StickyNote,
+  XCircle,
+} from 'lucide-react'
 
 import { ModelGuidance } from '@/components/model/ModelGuidance'
 import { Button } from '@/components/ui/button'
@@ -29,6 +39,24 @@ interface ThreadPracticePackPaneProps {
     result: SubmitPracticePackItemResult
   }) => void
   onOpenExplainer?: () => void
+}
+
+/**
+ * 本题之后第一道还没作答的题目。
+ *
+ * 只按题包顺序往后找：后面没有可独立重做的题时退回显式「换一组练习」，
+ * 不跨组、不拿别的题冒充同一道。返回 `null` 表示本组没有。
+ */
+function findNextUnansweredItem(
+  items: PracticePackItem[],
+  results: Record<string, SubmitPracticePackItemResult>,
+  currentIndex: number,
+): PracticePackItem | null {
+  for (let index = currentIndex + 1; index < items.length; index += 1) {
+    const candidate = items[index]
+    if (!results[candidate.itemId]) return candidate
+  }
+  return null
 }
 
 const LEARNING_RECORD_LABELS: Record<string, string> = {
@@ -61,9 +89,28 @@ export function ThreadPracticePackPane({
     shown: false,
   })
   const [submittingItemId, setSubmittingItemId] = useState<string | null>(null)
+  // 聚焦只是把视点和键盘焦点移到目标题，不改动任何已保存的作答。
+  const itemElements = useRef(new Map<string, HTMLLIElement>())
   const packKey = practicePackKey(pack)
   const hintShown = hintView.packKey === packKey && hintView.shown
   const hintUsed = packKey !== null && pane.hintExposedPackKey === packKey
+
+  const registerItemElement = useCallback(
+    (itemId: string, element: HTMLLIElement | null) => {
+      if (element) itemElements.current.set(itemId, element)
+      else itemElements.current.delete(itemId)
+    },
+    [],
+  )
+
+  function handleFocusItem(itemId: string) {
+    const element = itemElements.current.get(itemId)
+    if (!element) return
+    element.focus({ preventScroll: true })
+    if (typeof element.scrollIntoView === 'function') {
+      element.scrollIntoView({ block: 'center' })
+    }
+  }
 
   function handleToggleHint() {
     const next = !hintShown
@@ -260,10 +307,13 @@ export function ThreadPracticePackPane({
             const verdict = results[item.itemId]
             const isCorrect = verdict?.result === 'correct'
             const isSubmitting = submittingItemId === item.itemId
+            const nextItem = verdict ? findNextUnansweredItem(pack.items, results, idx) : null
             return (
               <li
                 key={item.itemId}
-                className="space-y-3 py-4 first:pt-0 last:pb-0"
+                ref={(element) => registerItemElement(item.itemId, element)}
+                tabIndex={-1}
+                className="space-y-3 py-4 first:pt-0 last:pb-0 focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
               >
                 <div className="flex items-start justify-between gap-2">
                   <p className="text-sm font-medium text-[var(--ink)]">
@@ -357,6 +407,37 @@ export function ThreadPracticePackPane({
                         <Icon icon={ArrowLeft} className="h-5 w-5" />
                         回到 1. 建模理解
                       </button>
+                    )}
+                    {(verdict.wrongOrHint || hintUsed) && (
+                      <div data-testid="practice-next-step" className="space-y-2">
+                        <p className="leading-relaxed">
+                          {hintUsed
+                            ? '本题展开过提示，这次不算独立作答。换一组练习，从新题重新判断。'
+                            : nextItem
+                              ? '上面的解释可以对照着看。本组还有题目没作答，接着判断。'
+                              : '本组题目已全部作答。换一组练习继续。'}
+                        </p>
+                        {!hintUsed && nextItem ? (
+                          <button
+                            type="button"
+                            onClick={() => handleFocusItem(nextItem.itemId)}
+                            className="inline-flex items-center gap-1 whitespace-nowrap rounded-control px-2 py-1 text-xs font-medium text-[var(--ink)] hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+                          >
+                            <Icon icon={ArrowRight} className="h-5 w-5" />
+                            接着练下一题
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={generating}
+                            onClick={() => void handleGenerate()}
+                            className="inline-flex items-center gap-1 whitespace-nowrap rounded-control px-2 py-1 text-xs font-medium text-[var(--ink)] hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+                          >
+                            <Icon icon={RefreshCw} className="h-5 w-5" />
+                            换一组练习继续
+                          </button>
+                        )}
+                      </div>
                     )}
                   </div>
                 )}
