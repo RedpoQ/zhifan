@@ -393,19 +393,33 @@ export async function createAppSession({ port, runDir, timeoutMs = 60000 }) {
   const session = await WebDriverSession.create({ port, binary: APP_BINARY, args: [] })
   const deadline = Date.now() + timeoutMs
   let lastError = null
+  let url = null
+  let version = null
   while (Date.now() < deadline) {
     try {
-      const url = await session.getUrl()
+      url = await session.getUrl()
       if (url.startsWith('tauri://')) {
-        const version = await apiGet(session, '/api/version')
-        if (version.status === 200) return { session, url, version: version.json }
+        // The shell renders its own startup gate until the local space is ready;
+        // `ready` means that gate is gone, not that the process answered once.
+        const gateOpen = await session.executeSync(
+          'return Boolean(document.querySelector(\'[data-testid="desktop-startup-gate"]\'));',
+          [],
+        )
+        const health = await apiGet(session, '/api/version')
+        if (!gateOpen && health.status === 200) {
+          return { session, url, version: health.json }
+        }
+        version = health.json
       }
     } catch (error) {
       lastError = error
     }
     await new Promise((resolve) => setTimeout(resolve, 300))
   }
-  throw new Error(`desktop app never became ready: ${lastError?.message ?? 'no tauri:// URL'} (run dir ${runDir})`)
+  throw new Error(
+    `desktop app never became ready within ${timeoutMs}ms: url=${url ?? 'unknown'} ` +
+      `backend=${version ? 'answered once' : 'never answered'} gate=${lastError?.message ?? 'still open'} (run dir ${runDir})`,
+  )
 }
 
 /**

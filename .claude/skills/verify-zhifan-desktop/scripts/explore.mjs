@@ -63,26 +63,22 @@ async function proof(name) {
 
 const help = `ui | click <css> | type <css> <text> | file <css> <path> | shot <name> | note <text> | back | url | api <path> | quit`
 
-const rl = readline.createInterface({ input: process.stdin, output: process.stdout, prompt: 'explore> ' })
-console.log('探索模式：不读源码找路径，先按屏幕上的名字走。命令：', help)
-await printUi()
-rl.prompt()
-
-rl.on('line', async (line) => {
+/** Run one command line. Returns false when the session should end. */
+async function handle(line) {
   const [command, ...rest] = line.trim().split(/\s+/)
   try {
     switch (command) {
       case '':
-        break
+        return true
       case 'ui':
         await printUi()
-        break
+        return true
       case 'click': {
         const element = await session.findElement(rest.join(' '))
         await session.click(element)
         await new Promise((resolve) => setTimeout(resolve, 400))
         await printUi()
-        break
+        return true
       }
       case 'type': {
         const css = rest.shift()
@@ -91,49 +87,72 @@ rl.on('line', async (line) => {
         await session.clear(element)
         await session.sendKeys(element, text)
         console.log(`typed into ${css}`)
-        break
+        return true
       }
       case 'file': {
         const css = rest.shift()
         const element = await session.findElement(css)
         await session.sendKeys(element, rest.join(' '))
         console.log(`attached ${rest.join(' ')} to ${css}`)
-        break
+        return true
       }
       case 'shot':
         await proof(rest[0] ?? `step-${proofIndex + 1}`)
-        break
+        return true
       case 'note':
         await appendFile(journal, `- ${new Date().toISOString()} ${rest.join(' ')}\n`)
         console.log('noted')
-        break
+        return true
       case 'back':
         await session.back()
         await new Promise((resolve) => setTimeout(resolve, 400))
         await printUi()
-        break
+        return true
       case 'url':
         console.log(await session.getUrl())
-        break
+        return true
       case 'api': {
         const result = await apiGet(session, rest[0], null)
         console.log(JSON.stringify(result.json ?? result.body, null, 2).slice(0, 4000))
-        break
+        return true
       }
       case 'quit':
       case 'exit':
-        rl.close()
-        return
+        return false
       default:
         console.log(`unknown command. ${help}`)
+        return true
     }
   } catch (error) {
     console.log(`ERROR ${error.message}`)
+    return true
   }
-  rl.prompt()
-})
+}
 
-rl.on('close', () => {
-  console.log(`\njournal: ${journal}`)
-  process.exit(0)
-})
+console.log('探索模式：不读源码找路径，先按屏幕上的名字走。命令：', help)
+await printUi()
+
+if (process.stdin.isTTY) {
+  const rl = readline.createInterface({ input: process.stdin, output: process.stdout, prompt: 'explore> ' })
+  rl.prompt()
+  for await (const line of rl) {
+    if (!(await handle(line))) {
+      rl.close()
+      break
+    }
+    rl.prompt()
+  }
+} else {
+  // Piped input (scripts, agents): read every line first, then run them in order.
+  const input = await new Promise((resolve) => {
+    let buffer = ''
+    process.stdin.on('data', (chunk) => { buffer += chunk })
+    process.stdin.on('end', () => resolve(buffer))
+  })
+  for (const line of input.split('\n')) {
+    if (!(await handle(line))) break
+  }
+}
+
+console.log(`\njournal: ${journal}`)
+process.exit(0)
