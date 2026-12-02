@@ -175,6 +175,13 @@ On Windows MSVC hosts, run Rust checks through
 `.\scripts\cargo-windows-msvc.ps1 test`. A no-bundle build does not replace
 Windows desktop acceptance.
 
+Tier 2 does not drive the desktop window. Proving a real desktop user path is an
+operator action outside both tiers, because it starts the release binary in a
+window and takes minutes: see [DESKTOP_VERIFICATION](DESKTOP_VERIFICATION.md) and
+[`.claude/skills/verify-zhifan-desktop/SKILL.md`](../.claude/skills/verify-zhifan-desktop/SKILL.md).
+Pull requests and `main` keep their selected checks; do not add the desktop
+scenarios to the pull-request plan.
+
 ## CI contract
 
 `.github/workflows/architecture-gate.yml` runs documentation checks in `plan`
