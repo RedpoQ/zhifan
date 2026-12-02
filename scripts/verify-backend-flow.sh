@@ -4,7 +4,9 @@
 # Launch  -> uvicorn on an isolated port and data directory
 # Doctor  -> /health answers and reports ok
 # Drive   -> upload a document, list its learning units, read the first unit
-#            VERIFY_BROWSER=1 adds the real UI import -> thread -> draft -> reload path
+#            VERIFY_BROWSER=1 adds the real UI import -> thread -> draft -> reload path,
+#            then restarts this backend on the same isolated data root and reopens
+#            the thread in a new browser session (restart recovery)
 # Evidence-> response bodies, row counts, browser artifacts, and disk state
 # Cleanup -> stop only the processes this script started; evidence stays under .logs/
 #
@@ -126,25 +128,66 @@ UNTRACKED_SHA="$(git -C "$ROOT" ls-files --others --exclude-standard -z | sort -
 } >"$EVIDENCE/run.txt"
 
 # --- Launch ---------------------------------------------------------------
-setsid env -u ZHIFAN_DESKTOP_MODE -u ZHIFAN_DSH_BIN -u ZHIFAN_MCP_CONFIG \
-  -u DEEPSEEK_API_KEY -u DEEPSEEK_BASE_URL -u DEEPSEEK_MODEL \
-  -u ZHIFAN_LLM_API_KEY -u ZHIFAN_LLM_BASE_URL -u ZHIFAN_LLM_MODEL -u OPENAI_API_KEY \
-  HOME="$EVIDENCE/home" ZHIFAN_IPC_DATA_DIR="$SCRATCH/data" ZHIFAN_LLM_ENABLED=0 \
-  bash "$ROOT/scripts/backend-python.sh" -m uvicorn app.main:app \
-    --host 127.0.0.1 --port "$PORT" --log-level info >"$EVIDENCE/server.log" 2>&1 &
-SERVER_PID=$!
-echo "server pid=$SERVER_PID" >>"$EVIDENCE/run.txt"
+# One launch path for the first start and for the restart: the restart must reuse
+# the same interpreter, isolated data root and environment, or it would prove a
+# different backend than the one that wrote the data.
+start_backend() {
+  local log="$1"
+  setsid env -u ZHIFAN_DESKTOP_MODE -u ZHIFAN_DSH_BIN -u ZHIFAN_MCP_CONFIG \
+    -u DEEPSEEK_API_KEY -u DEEPSEEK_BASE_URL -u DEEPSEEK_MODEL \
+    -u ZHIFAN_LLM_API_KEY -u ZHIFAN_LLM_BASE_URL -u ZHIFAN_LLM_MODEL -u OPENAI_API_KEY \
+    HOME="$EVIDENCE/home" ZHIFAN_IPC_DATA_DIR="$SCRATCH/data" ZHIFAN_LLM_ENABLED=0 \
+    bash "$ROOT/scripts/backend-python.sh" -m uvicorn app.main:app \
+      --host 127.0.0.1 --port "$PORT" --log-level info >"$log" 2>&1 &
+  SERVER_PID=$!
+  echo "server pid=$SERVER_PID" >>"$EVIDENCE/run.txt"
+}
 
-ready=0
-for _ in $(seq 1 60); do
-  if curl -fsS --max-time 2 "$BASE/health" >/dev/null 2>&1; then
-    ready=1
-    break
-  fi
-  kill -0 "$SERVER_PID" 2>/dev/null || fail "server exited during launch; see $EVIDENCE/server.log"
-  sleep 0.5
-done
-[ "$ready" = "1" ] || fail "server did not become healthy within 30s; see $EVIDENCE/server.log"
+wait_for_backend() {
+  local log="$1"
+  local ready=0
+  for _ in $(seq 1 60); do
+    if curl -fsS --max-time 2 "$BASE/health" >/dev/null 2>&1; then
+      ready=1
+      break
+    fi
+    kill -0 "$SERVER_PID" 2>/dev/null || fail "server exited during launch; see $log"
+    sleep 0.5
+  done
+  [ "$ready" = "1" ] || fail "server did not become healthy within 30s; see $log"
+}
+
+stop_backend() {
+  local pid="$SERVER_PID"
+  kill -0 "$pid" 2>/dev/null || return 0
+  kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null || true
+  wait "$pid" 2>/dev/null || true
+  kill -0 "$pid" 2>/dev/null && fail "backend $pid did not stop after SIGTERM"
+  return 0
+}
+
+restart_backend() {
+  local previous="$SERVER_PID"
+  stop_backend
+  # Bind again only after the port is actually free, so a slow shutdown cannot
+  # turn into "address already in use" that looks like a product failure.
+  for _ in $(seq 1 100); do
+    (exec 3<>"/dev/tcp/127.0.0.1/$PORT") 2>/dev/null || break
+    sleep 0.1
+  done
+  start_backend "$EVIDENCE/server-after-restart.log"
+  wait_for_backend "$EVIDENCE/server-after-restart.log"
+  {
+    echo "previous_server_pid=$previous"
+    echo "server_pid=$SERVER_PID"
+    echo "port=$PORT"
+    echo "data=$SCRATCH/data"
+    echo "home=$EVIDENCE/home"
+  } >"$EVIDENCE/restart.txt"
+}
+
+start_backend "$EVIDENCE/server.log"
+wait_for_backend "$EVIDENCE/server.log"
 
 # --- Doctor ---------------------------------------------------------------
 curl -fsS "$BASE/health" -o "$EVIDENCE/health.json"
@@ -187,18 +230,45 @@ Retrieving an answer strengthens the path used to retrieve it next time.
 MD
 
 if [ "$BROWSER_MODE" = "1" ]; then
-  (
-    cd "$ROOT/frontend"
-    exec env VERIFY_EVIDENCE="$EVIDENCE" VERIFY_UI_URL="$UI_BASE" VERIFY_API_URL="$BASE" \
-      VERIFY_SAMPLE="$EVIDENCE/sample.md" VERIFY_VERSION="$EXPECTED_VERSION" \
-      bash "$ROOT/scripts/frontend-node.sh" node "$ROOT/.claude/skills/verify/scripts/drive-browser.mjs"
-  ) >"$EVIDENCE/browser.log" 2>&1 || {
-    tail -80 "$EVIDENCE/browser.log" >&2
-    fail "browser drive failed; see $EVIDENCE/browser.log and $EVIDENCE/99-failure.png"
+  # `primary` walks the material journey and records the identity the restart has
+  # to find again; `restart` runs in a new browser process after the backend was
+  # stopped and started on the same isolated data root.
+  run_drive() {
+    local phase="$1"
+    local log="$2"
+    (
+      cd "$ROOT/frontend"
+      exec env VERIFY_EVIDENCE="$EVIDENCE" VERIFY_UI_URL="$UI_BASE" VERIFY_API_URL="$BASE" \
+        VERIFY_SAMPLE="$EVIDENCE/sample.md" VERIFY_VERSION="$EXPECTED_VERSION" \
+        VERIFY_DRIVE_PHASE="$phase" \
+        bash "$ROOT/scripts/frontend-node.sh" node "$ROOT/.claude/skills/verify/scripts/drive-browser.mjs"
+    ) >"$log" 2>&1 || {
+      tail -80 "$log" >&2
+      fail "browser drive ($phase) failed; see $log"
+    }
   }
+
+  run_drive primary "$EVIDENCE/browser.log"
   DOC_ID="$(jq -r '.documentId // empty' "$EVIDENCE/browser-result.json")"
   UNIT_ID="$(jq -r '.unitId // empty' "$EVIDENCE/browser-result.json")"
   jq -e '.result == "PASS" and .draftRestored == true' "$EVIDENCE/browser-result.json" >/dev/null || fail "browser proof is incomplete"
+
+  # --- Restart: same data root, new backend process, new browser session ----
+  restart_backend
+  curl -fsS "$BASE/health" -o "$EVIDENCE/health-after-restart.json"
+  jq -e --arg version "$EXPECTED_VERSION" \
+    '.status == "ok" and .service == "zhifan-backend" and .version == $version' \
+    "$EVIDENCE/health-after-restart.json" >/dev/null ||
+    fail "the restarted backend does not report the expected service/version"
+  bash "$0" --doctor "$EVIDENCE" | tee "$EVIDENCE/doctor-after-restart.txt"
+  run_drive restart "$EVIDENCE/browser-restart.log"
+  jq -e '.result == "PASS" and .draftRestored == true and .threadListUnchanged == true and .startStillIdempotent == true' \
+    "$EVIDENCE/browser-result-restart.json" >/dev/null ||
+    fail "restart recovery proof is incomplete; see $EVIDENCE/browser-result-restart.json"
+  jq -e --arg thread "$(jq -r '.threadId' "$EVIDENCE/browser-result.json")" --arg revision "$(jq -r '.noteRevision' "$EVIDENCE/browser-result.json")" \
+    '.threadId == $thread and (.noteRevision | tostring) == $revision' \
+    "$EVIDENCE/browser-result-restart.json" >/dev/null ||
+    fail "the restart re-entered a different thread or a different draft revision"
 else
 curl -fsS -F "file=@$EVIDENCE/sample.md;type=text/markdown" \
   "$BASE/api/documents/upload" -o "$EVIDENCE/upload.json"
@@ -278,7 +348,10 @@ cmp "$EVIDENCE/user-data.before.sha256" "$EVIDENCE/user-data.after.sha256" ||
   echo "learning_unit_id=$UNIT_ID"
   if [ "$BROWSER_MODE" = "1" ]; then
     echo "thread_id=$(jq -r '.threadId' "$EVIDENCE/browser-result.json")"
+    echo "note_id=$(jq -r '.noteId' "$EVIDENCE/browser-result-restart.json")"
+    echo "note_revision=$(jq -r '.noteRevision' "$EVIDENCE/browser-result-restart.json")"
     echo "browser=PASS"
+    echo "restart_recovery=PASS"
   else
     echo "blocks=$(jq '.blocks | length' "$EVIDENCE/reading.json")"
     echo "units=$(jq '.units | length' "$EVIDENCE/units.json")"

@@ -3,7 +3,7 @@
 本目录是用户可见行为的维护索引。状态来自当前源码与真实运行证据，不以历史文档中的目标能力作为实现事实。
 
 源码基线：`feat/288-shared-workbench`（含 #287 导入只产生可读资料与 #288 P3 资料侧显式开始学习；#288 P2 自由探索旅程的前端接线见 [F-06](./free-journey.md)）。
-最近真实浏览器验证：以本分支 PR 的证据目录为准；该证据覆盖 Markdown 导入到学习地图、显式组织教学、显式开始学习、草稿持久化、刷新恢复与无 Provider 边界，不代表所有条目已运行。F-06 另有自己的驱动脚本，见其功能文件。
+最近真实浏览器验证：以本分支 PR 的证据目录为准；该证据覆盖 Markdown 导入到学习地图、显式组织教学、显式开始学习、草稿持久化、刷新恢复、后端重启恢复与无 Provider 边界，不代表所有条目已运行。F-06 另有自己的驱动脚本，见其功能文件。
 
 ## 状态含义
 
@@ -33,6 +33,8 @@
 - 前置数据不足时报告失败原因，不弱化步骤迁就测试。
 - 两条旅程各有一个可独立运行的驱动：资料旅程走 `VERIFY_BROWSER=1 bash scripts/verify-backend-flow.sh`；
   自由探索旅程走 `node frontend/scripts/check-free-journey-browser.mjs`（见 [F-06](./free-journey.md)）。
+- 两个驱动都包含一次后端进程重启恢复：同一隔离数据根与端口上停掉并重启后端，再用新浏览器会话
+  从正常入口重开原线程，核对同一资源 ID、同一 revision，且线程与记录数不增。
 
 ## 功能索引
 
@@ -40,10 +42,10 @@
 | --- | --- | --- | --- |
 | F-01 | [资料中心导入与继续学习](./material-import.md) | `IMPLEMENTED`：导入只产生可读资料，教学组织与开始学习都是显式动作 | Markdown 导入→组织教学→开始学习→工作台 `VERIFIED`；PDF/DOCX/PPTX `NOT RUN` |
 | F-02 | [教练对话与教学工作台](./coach-workbench.md) | 本地工作台 `IMPLEMENTED`（两条旅程共用同一线程页）；对话/生成 `UNVERIFIABLE WITHOUT PROVIDER` | 本地线程/草稿 `VERIFIED`；无 Provider 提示 `VERIFIED`；模型回复 `NOT RUN` |
-| F-03 | [学习状态持久化](./learning-state-persistence.md) | 线程草稿 `IMPLEMENTED`；其他草稿 `PARTIAL` | 线程草稿刷新与列表重开 `VERIFIED`；布局/Coach 历史 `NOT RUN` |
+| F-03 | [学习状态持久化](./learning-state-persistence.md) | 线程草稿 `IMPLEMENTED`；其他草稿 `PARTIAL` | 线程草稿刷新、列表重开与后端重启恢复 `VERIFIED`；布局/Coach 历史 `NOT RUN` |
 | F-04 | [练习、主动回忆与校验](./practice-recall.md) | 手动/已存题目 `IMPLEMENTED`；生成与旧推进 `PARTIAL`/`NOT IMPLEMENTED` | 已存 pack 提示/错题候选/建模回跳 `VERIFIED`；其余 `NOT RUN` |
 | F-05 | [学习历史与学习证据](./learning-evidence.md) | 历史/证据投影 `IMPLEMENTED`；部分工作台只读 | `NOT RUN` |
-| F-06 | [自由探索旅程](./free-journey.md) | 无来源线程的能力目标 → 仪器 → 证据 `IMPLEMENTED`；不创建资料与单元、不调用模型 | 专用驱动 `VERIFIED`（增量 documents/learning_units/provider_calls = 0） |
+| F-06 | [自由探索旅程](./free-journey.md) | 无来源线程的能力目标 → 仪器 → 证据 `IMPLEMENTED`；不创建资料与单元、不调用模型 | 专用驱动 `VERIFIED`（增量 documents/learning_units/provider_calls = 0；含后端重启恢复） |
 
 ## 证据命名
 
