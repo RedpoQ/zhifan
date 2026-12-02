@@ -1,8 +1,9 @@
 /// <reference types="node" />
 import { spawn, type ChildProcess } from 'node:child_process'
-import { createServer } from 'node:net'
+import { once } from 'node:events'
 import { resolve } from 'node:path'
 import process from 'node:process'
+import { createInterface } from 'node:readline'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { MemoryRouter, Route, Routes, useRoutes } from 'react-router-dom'
 import { afterAll, beforeAll, expect, it, vi } from 'vitest'
@@ -15,43 +16,48 @@ let createAppRoutes: typeof import('@/routes').createAppRoutes
 let Desktop: typeof import('./DesktopPage').DesktopPage
 let fixtures: Record<string, { documentId: string; unitId: string; chunkId: string }>
 
-beforeAll(async () => {
-  const port = await new Promise<number>((resolve) => {
-    const socket = createServer()
-    socket.listen(0, '127.0.0.1', () => {
-      const address = socket.address()
-      const chosen = typeof address === 'object' && address ? address.port : 0
-      socket.close(() => resolve(chosen))
-    })
-  })
-  base = `http://127.0.0.1:${port}`
-  // 独立进程组：后端会再 spawn 一个 PDF 解析 worker（ProcessPoolExecutor + spawn），
-  // 它不在 bash/python 的父子链上被回收，必须按进程组一起发信号。
-  server = spawn('bash', ['scripts/backend-python.sh', 'tests/reading_server.py', String(port), '--fixtures'], {
+function startReadingServer() {
+  // Python binds port 0 itself and holds the socket for its entire lifetime.
+  // Keep the PDF parser in the same process group for cleanup.
+  const child = spawn('bash', ['scripts/backend-python.sh', 'tests/reading_server.py', '0', '--fixtures'], {
     cwd: resolve(process.cwd(), '..'), stdio: ['ignore', 'pipe', 'pipe'], detached: true,
   })
-  let output = ''
-  server.stdout?.on('data', (data: Buffer) => { output += data.toString() })
-  server.stderr?.on('data', (data: Buffer) => { output += data.toString() })
-  // A real backend imports FastAPI, the document parsers and the PDF worker. On
-  // a runner that also holds three other jobs that takes longer than ten
-  // seconds, so the budget is a deadline rather than a fixed poll count. A
-  // backend that dies still fails at once, with its own output.
-  const readyDeadline = Date.now() + 30_000
-  let ready = false
-  while (!ready) {
-    if (server.exitCode !== null) throw new Error(`isolated backend failed: ${output}`)
-    try { ready = (await fetch(`${base}/health`)).ok } catch { /* startup */ }
-    if (ready) break
-    if (Date.now() > readyDeadline) {
-      throw new Error(`isolated backend did not start within 30s: ${output}`)
+  server = child
+  return new Promise<{ port: number; manifest: string }>((resolve, reject) => {
+    let output = ''
+    let manifest: string | undefined
+    const lines = createInterface({ input: child.stdout })
+    const remember = (line: string) => { output = (output + line).slice(-8192) }
+    const timeout = setTimeout(() => fail('timed out after 30s'), 30_000)
+    const fail = (reason: string) => {
+      clearTimeout(timeout)
+      reject(new Error(`isolated reading backend ${reason}\n${output}`))
     }
-    await new Promise((resolve) => setTimeout(resolve, 100))
-  }
-  const manifest = output.split('\n').find((line) => line.startsWith('READING_FIXTURES='))
-  if (!manifest) throw new Error(`four-format fixture manifest missing: ${output}`)
-  fixtures = JSON.parse(manifest.slice('READING_FIXTURES='.length)) as typeof fixtures
-  Object.assign(globalThis, { __ZHIFAN_VERSION__: 'test', __ZHIFAN_CHANNEL__: 'test', __ZHIFAN_DISPLAY_VERSION__: 'test' })
+    child.stderr.setEncoding('utf8').on('data', remember)
+    child.once('error', (error) => fail(`could not spawn (${error.message})`))
+    child.once('close', (code, signal) => fail(`closed before readiness (${signal ?? code})`))
+    lines.on('line', (line) => {
+      remember(`${line}\n`)
+      if (line.startsWith('READING_FIXTURES=')) manifest = line.slice('READING_FIXTURES='.length)
+      if (!line.startsWith('READING_READY=')) return
+      const port = Number(line.slice('READING_READY='.length))
+      if (!manifest || !Number.isInteger(port) || port < 1 || port > 65535) {
+        fail('reported an invalid ready message')
+        return
+      }
+      clearTimeout(timeout)
+      resolve({ port, manifest })
+    })
+  })
+}
+
+beforeAll(async () => {
+  const ready = await startReadingServer()
+  base = `http://127.0.0.1:${ready.port}`
+  fixtures = JSON.parse(ready.manifest) as typeof fixtures
+  vi.stubGlobal('__ZHIFAN_VERSION__', 'test')
+  vi.stubGlobal('__ZHIFAN_CHANNEL__', 'test')
+  vi.stubGlobal('__ZHIFAN_DISPLAY_VERSION__', 'test')
   vi.stubEnv('VITE_API_BASE_URL', base)
   vi.resetModules()
 
@@ -86,18 +92,29 @@ beforeAll(async () => {
   ;({ DesktopPage: Desktop } = await import('./DesktopPage'))
 }, 45000)
 
-afterAll(async () => {
-  if (server && server.exitCode === null) {
-    const stopped = new Promise<void>((resolve) => server.once('exit', () => resolve()))
-    // 整组 SIGTERM：连 PDF 解析 worker 一起收，否则它会变成 systemd 收养的孤儿。
-    if (server.pid) {
-      try { process.kill(-server.pid, 'SIGTERM') } catch { server.kill('SIGTERM') }
-    } else {
-      server.kill('SIGTERM')
-    }
-    await stopped
+function stopReadingGroup(pid: number, signal: NodeJS.Signals) {
+  try {
+    process.kill(-pid, signal)
+  } catch (error) {
+    if (!(error instanceof Error && 'code' in error && error.code === 'ESRCH')) throw error
   }
+}
+
+afterAll(async () => {
   vi.unstubAllEnvs()
+  vi.unstubAllGlobals()
+  vi.doUnmock('@/lib/desktop-api')
+  if (!server?.pid) return
+  const pid = server.pid
+  stopReadingGroup(pid, 'SIGTERM')
+  if (server.exitCode !== null || server.signalCode !== null) return
+  try {
+    await once(server, 'exit', { signal: AbortSignal.timeout(3_000) })
+  } catch (error) {
+    if (!(error instanceof Error && error.name === 'AbortError')) throw error
+    stopReadingGroup(pid, 'SIGKILL')
+    await once(server, 'exit', { signal: AbortSignal.timeout(1_000) })
+  }
 })
 
 const code = "def f():\n    value = 'lesson_chart.png'\n\treturn value\n"
