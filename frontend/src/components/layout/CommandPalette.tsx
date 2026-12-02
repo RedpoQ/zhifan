@@ -37,6 +37,7 @@ import {
 } from '@/lib/routes'
 import { contentKindLabel, isUnresolvedContent } from '@/lib/workspace/content-ref'
 import { useWorkspaceState, workspaceStore } from '@/lib/workspace/workspace-store'
+import { useSlidingIndicator } from '@/lib/use-sliding-indicator'
 import { cn } from '@/lib/utils'
 
 type CommandItem = {
@@ -290,6 +291,17 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
   }, [items, query])
 
   const safeIndex = filtered.length === 0 ? 0 : Math.min(activeIndex, filtered.length - 1)
+  const activeOptionId = filtered[safeIndex]?.id ?? ''
+  const {
+    containerRef: listboxRef,
+    indicatorRef: optionIndicatorRef,
+    ready: optionIndicatorReady,
+    indicatorStyle: optionIndicatorStyle,
+  } = useSlidingIndicator({
+    activeKey: activeOptionId,
+    resetKey: query,
+    duration: 100,
+  })
 
   function handleRun(item: CommandItem) {
     if (item.navigates) {
@@ -336,7 +348,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-[var(--on-surface)]/30 px-4 pt-20 backdrop-blur-sm"
+      className="motion-backdrop-enter fixed inset-0 z-50 flex items-start justify-center bg-[var(--on-surface)]/30 px-4 pt-20 backdrop-blur-sm"
       role="presentation"
       onClick={(event) => {
         if (event.target === event.currentTarget) onClose()
@@ -349,7 +361,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
         aria-label="快速跳转与操作"
         data-testid="command-palette"
         onKeyDown={onKeyDown}
-        className="w-full max-w-lg overflow-hidden rounded-panel border border-[var(--border)] bg-[var(--panel-bg)] shadow-panel"
+        className="motion-dialog-enter w-full max-w-lg overflow-hidden rounded-panel border border-[var(--border)] bg-[var(--panel-bg)] shadow-panel"
       >
         <div className="flex items-center gap-2 border-b border-[var(--border)] bg-[var(--surface)] px-4 py-3 focus-within:ring-2 focus-within:ring-inset focus-within:ring-[var(--ring)]">
           <Icon icon={Search} className="text-[var(--secondary)]" />
@@ -382,7 +394,23 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
               <p className="text-sm text-[var(--secondary)]">没有找到匹配的入口</p>
             </div>
           ) : (
-            <ul role="listbox" aria-label="可用操作" className="space-y-1">
+            <ul
+              ref={(node) => {
+                listboxRef.current = node
+              }}
+              role="listbox"
+              aria-label="可用操作"
+              className="relative space-y-1"
+            >
+              {optionIndicatorReady ? (
+                <span
+                  ref={optionIndicatorRef}
+                  aria-hidden="true"
+                  data-motion-indicator="command-palette-active"
+                  className="pointer-events-none absolute rounded-card bg-[var(--surface-container)]"
+                  style={optionIndicatorStyle}
+                />
+              ) : null}
               {filtered.map((item, index) => {
                 const active = index === safeIndex
                 return (
@@ -391,12 +419,13 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
                       type="button"
                       role="option"
                       aria-selected={active}
+                      data-motion-active={active ? 'true' : undefined}
                       onMouseEnter={() => setActiveIndex(index)}
                       onClick={() => handleRun(item)}
                       className={cn(
-                        'flex w-full items-center gap-3 rounded-card px-3 py-2 text-left transition-colors',
+                        'relative z-10 flex w-full items-center gap-3 rounded-card px-3 py-2 text-left transition-colors',
                         active
-                          ? 'bg-[var(--surface-container)] text-[var(--ink)]'
+                          ? `${optionIndicatorReady ? 'bg-transparent' : 'bg-[var(--surface-container)]'} text-[var(--ink)]`
                           : 'text-[var(--ink)] hover:bg-[var(--state-hover)]',
                       )}
                     >

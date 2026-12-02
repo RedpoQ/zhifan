@@ -15,6 +15,7 @@ import {
   notifyStudyThreadsChanged,
 } from '@/lib/clients/study-threads'
 import { studyThreadPath } from '@/lib/routes'
+import { useSlidingIndicator } from '@/lib/use-sliding-indicator'
 
 type ModalTab = 'upload' | 'question' | 'snippet'
 
@@ -40,6 +41,12 @@ function ImportOrCreateDialog({
   const restoreFocusOnUnmountRef = useRef(true)
 
   const [tab, setTab] = useState<ModalTab>('upload')
+  const {
+    containerRef: tablistRef,
+    indicatorRef: tabIndicatorRef,
+    ready: tabIndicatorReady,
+    indicatorStyle: tabIndicatorStyle,
+  } = useSlidingIndicator({ activeKey: tab })
   const [selectedFile, setSelectedFile] = useState<File | null>(null)
   const [questionText, setQuestionText] = useState('')
   const [questionTitle, setQuestionTitle] = useState('')
@@ -163,7 +170,7 @@ function ImportOrCreateDialog({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--ink)]/30 p-4"
+      className="motion-backdrop-enter fixed inset-0 z-50 flex items-center justify-center bg-[var(--ink)]/30 p-4"
       role="presentation"
       onClick={(event) => {
         if (event.target === event.currentTarget && !submitting) onClose()
@@ -175,7 +182,7 @@ function ImportOrCreateDialog({
         aria-modal="true"
         aria-labelledby="import-create-modal-title"
         onKeyDown={containFocus}
-        className="w-full max-w-lg rounded-panel border border-[var(--border)] bg-[var(--panel-bg)] p-5 shadow-panel"
+        className="motion-dialog-enter w-full max-w-lg rounded-panel border border-[var(--border)] bg-[var(--panel-bg)] p-5 shadow-panel"
       >
         <div className="flex items-center justify-between gap-3">
           <h2 id="import-create-modal-title" className="text-base font-semibold text-[var(--ink)]">
@@ -194,7 +201,22 @@ function ImportOrCreateDialog({
           </Button>
         </div>
 
-        <div className="mt-4 flex flex-wrap gap-1 rounded-control bg-[var(--surface-soft)] p-1" role="tablist">
+        <div
+          ref={(node) => {
+            tablistRef.current = node
+          }}
+          className="relative mt-4 flex flex-wrap gap-1 rounded-control bg-[var(--surface-soft)] p-1"
+          role="tablist"
+        >
+          {tabIndicatorReady ? (
+            <span
+              ref={tabIndicatorRef}
+              aria-hidden="true"
+              data-motion-indicator="import-create-tab"
+              className="pointer-events-none absolute rounded-control bg-[var(--panel-bg)] shadow-card"
+              style={tabIndicatorStyle}
+            />
+          ) : null}
           {(
             [
               { id: 'upload', label: '导入资料', icon: FileUp },
@@ -209,13 +231,14 @@ function ImportOrCreateDialog({
                 type="button"
                 role="tab"
                 aria-selected={active}
+                data-motion-active={active ? 'true' : undefined}
                 onClick={() => {
                   setTab(item.id)
                   setError(null)
                 }}
-                className={`inline-flex flex-1 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-control px-3 py-1 text-xs font-medium transition-colors ${
+                className={`relative z-10 inline-flex flex-1 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-control px-3 py-1 text-xs font-medium transition-colors ${
                   active
-                    ? 'bg-[var(--panel-bg)] text-[var(--ink)] shadow-card'
+                    ? `${tabIndicatorReady ? 'bg-transparent' : 'bg-[var(--panel-bg)] shadow-card'} text-[var(--ink)]`
                     : 'text-[var(--secondary)] hover:text-[var(--ink)]'
                 }`}
               >
