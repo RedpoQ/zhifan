@@ -75,7 +75,8 @@ fi
 
 systemctl disable --now gh-runner-workspace-cleanup.timer 2>/dev/null || true
 rm -f /etc/systemd/system/gh-runner-workspace-cleanup.service \
-      /etc/systemd/system/gh-runner-workspace-cleanup.timer
+      /etc/systemd/system/gh-runner-workspace-cleanup.timer \
+      /usr/local/libexec/zhifan-cleanup-workspaces
 systemctl daemon-reload
 
 if [ "$PURGE" -eq 1 ]; then

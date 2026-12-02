@@ -274,18 +274,14 @@ correctness.
 
 ## Package cache retention
 
-The workflow does not route those directories through the Actions cache service,
-so the host cache is the only artifact source. A cached body is served without
-asking the index again and carries a year-long `max-age`, so one bad entry fails
-every job that needs that dependency until the file is gone. Two paths clear it:
+The installer puts the cleanup script in `/usr/local/libexec` and configures
+the timer service to run as the unprivileged runner account. Rerun the installer
+for an existing VPS runner to update its timer.
 
-- The daily cleanup timer prunes `~/.cache/pip` files older than 30 days
-  (`--pip-cache`, `--cache-max-age`). pip repopulates them from the index.
-- For an immediate failure, run the cleanup script with `--purge-pip-cache`. It
-drops the directory; the next job re-downloads from the configured mirror.
-
-`npm ci` needs neither path: it validates the cached tarball, refreshes a corrupt
-one, and fails on a lockfile mismatch.
+When the runner has no active job, the timer prunes files in the default pip
+cache older than 30 days. If a corrupt download blocks installs, wait for any
+active job to finish and run `python -m pip cache purge` as the runner account
+with the job's cache configuration. The next install fetches fresh artifacts.
 
 ## Security boundaries
 
