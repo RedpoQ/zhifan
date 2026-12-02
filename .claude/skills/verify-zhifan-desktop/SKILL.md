@@ -30,6 +30,7 @@ description: 知返桌面（Tauri）真实应用验证。需要证明「桌面�
 | --- | --- | --- |
 | `material-journey`（`scripts/drive/material-journey.mjs`） | 导入资料 → 组织教学 → 开始学习 → 坑点笔记自动保存 → 重启后从两个入口续学 | 否 |
 | `free-journey`（`scripts/drive/free-journey.mjs`） | 无资料线程的能力目标 → 仪器被拒理由码 → 可执行仪器 → 证据账本 → 重启回到同一版本 | 否 |
+| `practice-journey`（`scripts/drive/practice-journey.mjs`） | 有来源线程测验视图 → 无模型题包边界 → 独立检验手动出题 → 提示 → 作答回执 → 笔记出处 → 重启恢复 | 否 |
 
 ## 2. 三档产物：先分清你验证的是哪一档
 

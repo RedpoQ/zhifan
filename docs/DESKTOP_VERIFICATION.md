@@ -120,6 +120,7 @@ Agent 以**首次使用者**身份操作：只给目标和空运行目录，不�
 | --- | --- | --- |
 | `material-journey` | 资料陪学、笔记、无 Provider 边界、断点恢复 | 见 §9 |
 | `free-journey` | 自由学习、掌握评估、证据账本、版本绑定恢复 | 见 §9 |
+| `practice-journey` | 练习与反馈、无模型题包边界、手动出题提示与作答回执、笔记出处 | 见 §9 |
 
 未跑通的目标（练习/反馈、复习会话、桌面壳设置页）在功能地图里是 `NOT RUN`，不是通过。
 
@@ -132,6 +133,7 @@ Agent 以**首次使用者**身份操作：只给目标和空运行目录，不�
 | --- | --- | --- |
 | `material-journey` | `.logs/verify-desktop/20261202-123651-clean-material/` | `PASS`：20 条检查全过，11 张截图 + 结构，含重启后两个入口续学 |
 | `free-journey` | `.logs/verify-desktop/20261202-123708-clean-free/` | `PASS`：14 条检查全过，仪器被拒理由码、可执行仪器、两条证据、重启回到同一版本 |
+| `practice-journey` | `.logs/verify-desktop/20261202-143855-practice/`（候选 `f377bf4c`） | `PASS`：18 项检查全过，8 张截图；手动出题/提示/作答/笔记出处落库并重启恢复；无 Provider 题包与点评显式拒绝且 `provider_calls=0`（需模型题包与 `learning_observations` 标 `NOT RUN`） |
 
 两条运行的共同硬事实：`study_threads` 只增加 1（重复「开始学习」不新增）、`note_revisions` 记录了正文、
 `provider_calls` 全程 0、仓库 `data/` 指纹前后一致（`repo-data-before.json` / `repo-data-after.json`）。
