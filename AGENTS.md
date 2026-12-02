@@ -34,6 +34,7 @@ Do not expand into generic RAG chat, cloud collaboration, or an agent platform w
 
 - 新增或修改业务功能：`.claude/skills/zhifan-feature-development/SKILL.md`。
 - 提交或交付前：`.claude/skills/zhifan-change-verification/SKILL.md`。验证命令与改动面只在 `docs/TEST_GATE.md`。
+- 需要证明桌面（Tauri）用户路径真的可用：`.claude/skills/verify-zhifan-desktop/SKILL.md`，边界与三档产物在 `docs/DESKTOP_VERIFICATION.md`。
 - 授权、派工、Issue/Git/Herdr/PR、风险边界、停止与恢复只在 `docs/GIT_WORKFLOW.md`。
 - 审查触发与阻断只在 `docs/REVIEW_POLICY.md`。独立审查默认不派。
 

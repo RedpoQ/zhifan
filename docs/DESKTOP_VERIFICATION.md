@@ -1,0 +1,154 @@
+# 桌面应用验证
+
+状态：`ACTIVE`。本文件是「桌面（Tauri）真实应用验证」的唯一权威：能力边界、产物分档、隔离与证据标准、
+三类测试的界线、CI 策略与已知限制。操作步骤在
+[`.claude/skills/verify-zhifan-desktop/SKILL.md`](../.claude/skills/verify-zhifan-desktop/SKILL.md)，
+场景清单在其 [功能地图](../.claude/skills/verify-zhifan-desktop/features/README.md)。
+门禁选择规则仍只在 [TEST_GATE](TEST_GATE.md)。
+
+## 1. 为什么需要它
+
+产品只有在桌面壳里才算交付：桌面走 `React → Tauri command → Rust → NDJSON → Python worker → FastAPI`，
+不启动 uvicorn、不绑业务端口，前端资源内嵌在二进制里（[`DESKTOP_IPC_PROTOCOL.md`](DESKTOP_IPC_PROTOCOL.md)）。
+浏览器验收（[`.claude/skills/verify/SKILL.md`](../.claude/skills/verify/SKILL.md)）证明的是 HTTP 传输下的同一套行为，
+它看不到 shell 与 IPC 这一段。
+
+本轮要解决的三个具体问题：
+
+1. 代码测试与 CI 全绿，仍不能回答「装好的桌面应用点下去对不对」。
+2. 手动打包 + 安装 + 点一遍的成本高到没人愿意每次做，问题被推到用户那里。
+3. 用户能感到卡顿与学习业务上的障碍，但没有可复现的记录。
+
+## 2. 现有能力审计
+
+2026-12-02 在 `19aa05ec` 上盘点（数量按文件计，只描述覆盖范围，不重复门禁规则）：
+
+| 层 | 位置 | 证明什么 | 不证明什么 |
+| --- | --- | --- | --- |
+| 后端单测/契约 | `backend/tests/`（205 个 `test_*.py`） | 服务、存储、迁移、错误映射 | 用户能不能在界面上做到 |
+| IPC 协议 | `backend/tests/test_ipc_worker.py` | 真子进程、真 stdin/stdout 帧、上传、重启后读回 | 窗口、渲染、Tauri 命令接线、用户动作 |
+| 前端单测 | `frontend/src/**/*.test.tsx`（191 个） | 组件契约、页面状态机（jsdom） | 真实 WebView 渲染、CSP、IPC 往返 |
+| 前端子进程集成 | `frontend/src/pages/ReadingPage.integration.test.tsx` | 真 uvicorn + PDF worker 的页面流程 | 桌面壳 |
+| Rust 单测 | `frontend/src-tauri/src/tests/`（5 个文件） | 进程生命周期、日志轮转、讲解 HTML | 界面可用性 |
+| 浏览器旅程 | `.claude/skills/verify/scripts/drive-browser.mjs`、`frontend/scripts/check-free-journey-browser.mjs` 等 | HTTP 传输下的真实用户路径 | 桌面壳、IPC、安装产物 |
+| 构建 | `npm run tauri build -- --no-bundle`（Tier 2） | 二进制能产出 | 二进制跑起来对不对 |
+| 教练评测脚手架 | `scripts/run_coach_evals.py`（`--check`/`--plan`，`--run` 需授权） | 语料与指标契约、运行计划 | 默认不产生真实调用 |
+| LLM smoke | [`LLM_SMOKE_TEST.md`](LLM_SMOKE_TEST.md) | 手动真实 Provider 路径 | 不在 CI，不给质量结论 |
+
+盘出来的缺口（本轮直接处理前两条）：
+
+| 缺口 | 影响 | 本轮处置 |
+| --- | --- | --- |
+| 没有任何脚本驱动**真实桌面窗口** | 「测试通过但用户路径不可用」无法在交付前发现 | 建 WebDriver 通道（§3、§4） |
+| 每次都靠 `scripts/package_windows_portable.ps1` + 手动安装 | 成本高 → 实际不跑 | 未打包构建档成为默认验证对象（§4） |
+| 用户障碍没有复现记录 | 反馈不可行动 | 探索性测试入口 + 证据格式（§7） |
+| Windows 原生验收无自动化 | Windows 侧仍人工 | 记为已知限制，不写成通过（§10） |
+| 真实模型教学质量无自动化评估 | 质量只能人工抽样 | 与确定性验证分开（§6） |
+
+## 3. 结论：怎么驱动桌面应用
+
+选型结论（都实际验证过，不是推断）：
+
+| 方案 | 结论 | 原因 |
+| --- | --- | --- |
+| **Tauri WebDriver + `WebKitWebDriver`** | **采用**（Linux/WSLg） | 能创建真实会话：`browserName=wry`，URL 是 `tauri://localhost`，可截图、可取 DOM、可点可打字，走真 IPC |
+| `tauri-driver` | 不必需 | 它只把 `tauri:options` 翻译成 `webkitgtk:browserOptions` 再转发；同一件事 30 行代码可达，少一个待编译依赖 |
+| WebdriverIO | 不采用 | 为了四个动词引入整套依赖与版本矩阵，收益低于自有 W3C 客户端（`scripts/lib/w3c.mjs`） |
+| Playwright | 不采用 | 只认 Chromium/Firefox/WebKit 浏览器，接不到 WebKitGTK 的 WebView |
+| `tauri dev` + 浏览器 | 只作开发档 | `devUrl` 是 HTTP，资源不内嵌，证明不了发布路径 |
+| Windows 原生 UI 自动化（UIA/pywinauto） | 未采用 | 只能在 Windows 上跑；本机（WSL）无法提供原生窗口证据。Windows 档仍人工 |
+
+关键实测事实（同一台机器，2026-12-02）：
+
+- `WebKitWebDriver` 可由 `webkitgtk-webdriver` 包提供，**无需 root**：`apt-get download` + `dpkg -x` 到
+  `.logs/verify-desktop/toolchain/`，与已装 `libwebkit2gtk-4.1` 版本对齐。
+- 会话创建后 `GET /session/{id}/url` 返回 `tauri://localhost`，`GET /api/version` 经 IPC 返回 200：
+  就绪判定因此是「内嵌资源 + IPC 后端可答」，不是端口开放。
+- WSLg 下必须关掉 DMABUF 渲染（`WEBKIT_DISABLE_DMABUF_RENDERER=1`、`LIBGL_ALWAYS_SOFTWARE=1`），否则 WebView 在首帧前退出。
+- WebKitGTK 的 `GET /element/{id}/text` 对部分嵌套标题返回空串；读文本用 DOM `innerText`（仍只读取，不改状态）。
+- 一个 `WebKitWebDriver` 进程同一时间只允许一个自动化上下文：所以本 Skill 用锁保证单实例。
+
+## 4. 三档产物
+
+| 档 | 产物 | 怎么来 | 证明了什么 | 边界 |
+| --- | --- | --- | --- | --- |
+| 开发模式 | `tauri dev` + Vite | `cd frontend && npx tauri dev` | 前端改动在真实 WebView 里的手感 | 不证明发布路径（HTTP 资源、debug 解释器解析顺序） |
+| **未打包构建（默认）** | `frontend/src-tauri/target/release/zhifan-desktop` | `node .claude/skills/verify-zhifan-desktop/scripts/harness.mjs build` | 与发布包同一个 release 二进制、同一套内嵌资源、同一条 IPC 链路 | 不含安装器与便携 Python |
+| 正式发布包 | Windows exe + `.portable-python` | `scripts/package_windows_portable.ps1`（Windows 前台） | 用户实际拿到的东西 | 本 Skill 在 Linux 上不跑这档 |
+
+未打包构建是默认验证对象：它不需要生成安装包，却跑的是发布同一条代码路径。正式包仍需 Windows 人工验收。
+
+## 5. 隔离与生命周期
+
+每次运行一个目录 `.logs/verify-desktop/<run-id>/`，其中 `home/`、`data/`、`evidence/`、`driver.log`、`state.json`。
+
+| 隔离项 | 手段 | 判据 |
+| --- | --- | --- |
+| 应用数据 | `ZHIFAN_IPC_DATA_DIR=<run>/data` | 运行结束后仓库 `data/` 指纹不变（`repo-data-before/after.json`） |
+| 应用 HOME | `HOME`、`XDG_*` 指向 `<run>/home` | 窗口状态、诊断日志、缓存都落在运行目录 |
+| 模型凭据 | 进程环境白名单，`DEEPSEEK_API_KEY` 一类不在白名单 | `provider_calls=0`；设置页显示「Agent 暂不可用」 |
+| 进程 | 记录驱动 PID；退出按进程组 TERM→8s→KILL | 不按进程名杀；`ss` 显示端口已释放 |
+| 并发 | `.logs/verify-desktop/active-run.json` 锁 | 第二次运行直接报已有实例，不抢上下文 |
+| 二进制 | 源码比二进制新时先构建 | `doctor` 报 `binary-fresh` |
+
+Python 解释器由 `ZHIFAN_PYTHON_PATH` 指向 `backend/.venv/bin/python`：release 构建不会自己去 `PATH` 里找解释器，
+这是未打包档与正式包（自带便携 Python）的差别之一，Doctor 会检查后端是否真的起来了。
+
+## 6. 三类测试，不许混报
+
+| 类别 | 入口 | 可以断言 | 不可以 |
+| --- | --- | --- | --- |
+| 确定性业务 | 本 Skill 场景、`scripts/verify.sh` | 资源 ID、计数、revision、理由码、路由、可见文案 | 用模型输出当断言 |
+| Mock / Replay | [`LLM_SMOKE_TEST.md`](LLM_SMOKE_TEST.md)、假 Provider 脚本 | 请求形状、回退、错误映射、回放内容 | 声称教学质量 |
+| 真实模型教学质量 | `scripts/run_coach_evals.py --run --allow-real-model-cost`（需授权） | 样本 + 人工评分 | 给 `PASS` |
+
+`provider_calls` 是分界线：前两类跑完必须为 0。不为 0 说明隔离失效，先修隔离再谈结论。
+
+## 7. 探索性测试
+
+Agent 以**首次使用者**身份操作：只给目标和空运行目录，不给操作路径，不读源码找入口。
+入口是 `scripts/explore.mjs`（`ui` / `click` / `type` / `file` / `shot` / `note` / `back` / `url` / `api`）。
+产出是「我想做什么 → 看到什么 → 卡在哪」的记录 + 截图，落在运行目录的 `evidence/explore/`，
+可直接变成 issue 的复现材料。探索发现的问题不修，先记录。
+
+## 8. 场景与验收
+
+场景清单、每个场景的句柄与结束状态在
+[功能地图](../.claude/skills/verify-zhifan-desktop/features/README.md)。本轮已跑通两场景：
+
+| 场景 | 覆盖的用户目标 | 结果 |
+| --- | --- | --- |
+| `material-journey` | 资料陪学、笔记、无 Provider 边界、断点恢复 | 见 §9 |
+| `free-journey` | 自由学习、掌握评估、证据账本、版本绑定恢复 | 见 §9 |
+
+未跑通的目标（练习/反馈、复习会话、桌面壳设置页）在功能地图里是 `NOT RUN`，不是通过。
+
+## 9. 本轮执行记录
+
+环境：Linux（WSL2 + WSLg）；`WebKitWebDriver` 2.52.6 与 `libwebkit2gtk-4.1` 同版本；未打包 release 构建；
+无 Provider；候选 `3c9f7d35`，worktree 干净（`candidateDirty: false`）。
+
+| 场景 | 运行目录（git-ignored） | 结论 |
+| --- | --- | --- |
+| `material-journey` | `.logs/verify-desktop/20261202-123651-clean-material/` | `PASS`：20 条检查全过，11 张截图 + 结构，含重启后两个入口续学 |
+| `free-journey` | `.logs/verify-desktop/20261202-123708-clean-free/` | `PASS`：14 条检查全过，仪器被拒理由码、可执行仪器、两条证据、重启回到同一版本 |
+
+两条运行的共同硬事实：`study_threads` 只增加 1（重复「开始学习」不新增）、`note_revisions` 记录了正文、
+`provider_calls` 全程 0、仓库 `data/` 指纹前后一致（`repo-data-before.json` / `repo-data-after.json`）。
+
+引用时必须连候选 SHA、档位、场景一起引；不要写成「桌面已验证」。
+
+## 10. 已知限制
+
+- **Windows 原生未接通**：`msedgedriver` 路径已有设计（`tauri:options` 等价物是 `ms:edgeOptions`），本机无法验证，不要写成支持。
+- **正式发布包**：安装器、便携 Python、签名不在本 Skill 范围。
+- **录像**：装了 `ffmpeg` 才汇编 `session.mp4`，否则保留 `frames/`（每步一帧 + 定时帧）。
+- **无显示服务**：没有 `DISPLAY`/`WAYLAND_DISPLAY` 的环境报 `BLOCKED`，不降级成浏览器验证冒充桌面。
+- **导入格式**：只验证 Markdown；PDF/DOCX/PPTX `NOT RUN`。
+- **模型质量**：不在本轮范围。
+
+## 11. CI 策略
+
+- PR 与 `main` 推送**不**跑本 Skill：仍是 [TEST_GATE](TEST_GATE.md) 的定向门禁（含 Rust + `--no-bundle` 构建）。
+- 桌面验证是操作者在需要时的动作（桌面/IPC/打包相关改动、发布前）。它比 Tier 2 全量更贵，因为它驱动真实窗口。
+- 若要接自动化，接在 nightly 的自托管 Linux runner 上，并且只跑确定性场景；真实模型评估永不进 CI。
