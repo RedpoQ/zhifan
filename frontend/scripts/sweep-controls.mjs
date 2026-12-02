@@ -390,6 +390,21 @@ const PAGE_HELPERS = `(() => {
     }
     return { found: false }
   }
+  window.__swClippedRect = (el) => {
+    const rect = el.getBoundingClientRect()
+    const box = { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom }
+    for (let node = el.parentElement; node && node !== document.body; node = node.parentElement) {
+      const style = getComputedStyle(node)
+      if (!/(hidden|auto|scroll|clip)/.test(style.overflow + style.overflowX + style.overflowY)) continue
+      const outer = node.getBoundingClientRect()
+      box.left = Math.max(box.left, outer.left)
+      box.top = Math.max(box.top, outer.top)
+      box.right = Math.min(box.right, outer.right)
+      box.bottom = Math.min(box.bottom, outer.bottom)
+      if (box.right <= box.left || box.bottom <= box.top) return null
+    }
+    return box
+  }
   window.__swLayout = () => {
     const issues = []
     const viewport = window.innerWidth || document.documentElement.clientWidth
@@ -430,14 +445,18 @@ const PAGE_HELPERS = `(() => {
         // A modal over the page behind it is normal. Two boxes only overlap
         // suspiciously when they share a stacking context.
         if (a.offsetParent !== b.offsetParent) continue
-        const ra = a.getBoundingClientRect()
-        const rb = b.getBoundingClientRect()
-        if (ra.width < 6 || ra.height < 6 || rb.width < 6 || rb.height < 6) continue
+        const ra = window.__swClippedRect(a)
+        const rb = window.__swClippedRect(b)
+        // A control scrolled out of its container still has a box; comparing raw
+        // client rects reported the sidebar's off-screen list items as overlapping
+        // the pinned navigation. Only the visible part of each control can overlap.
+        if (!ra || !rb) continue
+        if (ra.right - ra.left < 6 || ra.bottom - ra.top < 6 || rb.right - rb.left < 6 || rb.bottom - rb.top < 6) continue
         const width = Math.max(0, Math.min(ra.right, rb.right) - Math.max(ra.left, rb.left))
         const height = Math.max(0, Math.min(ra.bottom, rb.bottom) - Math.max(ra.top, rb.top))
         const area = width * height
         if (area <= 0) continue
-        const smaller = Math.min(ra.width * ra.height, rb.width * rb.height)
+        const smaller = Math.min((ra.right - ra.left) * (ra.bottom - ra.top), (rb.right - rb.left) * (rb.bottom - rb.top))
         if (smaller <= 0 || area / smaller < 0.6) continue
         overlaps.push({
           code: 'overlap',
