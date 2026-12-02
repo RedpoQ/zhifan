@@ -139,8 +139,12 @@ export function ThreadObjectiveSection({
   const [answering, setAnswering] = useState(false)
   const [answerError, setAnswerError] = useState<string | null>(null)
   const [answerReceipt, setAnswerReceipt] = useState<AnswerReceipt | null>(null)
-  /** 一次作答意图的幂等键：失败重试沿用同一个键，成功后清空，下一次作答是新 Attempt。 */
-  const answerKeyRef = useRef<string | null>(null)
+  /**
+   * 一次作答意图的幂等键，按 (题目, 回答) 绑定。同样的答案重试沿用同一个键，避免
+   * 网络重试变成两条 Attempt；换成另一段回答就是新的作答意图，不能复用旧键，
+   * 否则后端会把它当作同一次提交的重放（相同键、不同内容），用户的修改被丢掉。
+   */
+  const answerKeyRef = useRef<{ questionId: string; answer: string; key: string } | null>(null)
   const readSeqRef = useRef(0)
   /**
    * 已经读过的版本 ID。仅靠 `version.id` 判断会有一个竞态：用户点「换一个能力目标」
@@ -304,8 +308,11 @@ export function ThreadObjectiveSection({
     }
     setAnswering(true)
     setAnswerError(null)
-    const key = answerKeyRef.current ?? nextIdempotencyKey('objective-answer')
-    answerKeyRef.current = key
+    const pending = answerKeyRef.current
+    const key = pending?.questionId === questionId && pending.answer === text
+      ? pending.key
+      : nextIdempotencyKey('objective-answer')
+    answerKeyRef.current = { questionId, answer: text, key }
     try {
       const result = await submitAnswer(questionId, text, undefined, undefined, key)
       answerKeyRef.current = null
