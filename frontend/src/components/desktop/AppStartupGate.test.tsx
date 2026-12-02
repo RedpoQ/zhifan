@@ -454,7 +454,10 @@ describe('AppStartupGate', () => {
       await vi.advanceTimersByTimeAsync(50)
     })
     expect(screen.getByTestId('workspace')).toBeInTheDocument()
-    expect(screen.getByTestId('startup-exit-overlay')).toBeInTheDocument()
+    const exitOverlay = screen.getByTestId('startup-exit-overlay')
+    expect(exitOverlay).toBeInTheDocument()
+    expect(exitOverlay).toHaveClass('zhifan-startup-exit')
+    expect(exitOverlay).not.toHaveClass('opacity-0')
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(STARTUP_EXIT_DURATION_MS)
