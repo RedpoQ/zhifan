@@ -32,6 +32,23 @@ _LABELLED_HTTP_STATUS = re.compile(
     r"\b(?:HTTP|status(?:Code)?)\b\W{0,4}([1-5]\d{2})\b", re.IGNORECASE
 )
 
+# How a probe's request authenticated. One spelling, because it is also a wire
+# field: ``sent`` = an Authorization header was attached, ``missing`` = the user
+# never saved a key (or saved none for this endpoint), ``mismatch`` = a key is
+# stored but bound to another ``baseUrl``, so it was deliberately not sent.
+# A provider answering 401 after ``missing``/``mismatch`` never saw a key at all;
+# telling the user "the key was refused" would send them to fix the wrong thing.
+AUTH_DELIVERY_SENT = "sent"
+AUTH_DELIVERY_MISSING = "missing"
+AUTH_DELIVERY_MISMATCH = "mismatch"
+AUTH_DELIVERIES = frozenset(
+    {AUTH_DELIVERY_SENT, AUTH_DELIVERY_MISSING, AUTH_DELIVERY_MISMATCH}
+)
+
+#: Domain code for "the model id is not in the provider's own list". The key was
+#: not refused and the endpoint answered; the user's action is to pick a model.
+MODEL_NOT_LISTED_CODE = PROVIDER_ERROR_TO_DOMAIN[ProviderErrorKind.MODEL_NOT_ENTITLED]
+
 # Message shapes that identify a local configuration problem rather than an
 # outage. Kept as patterns, not equality checks, because the wording belongs to
 # the adapter and changes between releases.
@@ -276,19 +293,61 @@ def upstream_error_text(response: Any) -> str:
     return message[:500] if isinstance(message, str) else ""
 
 
-def chat_failure_message(kind: ProviderErrorKind, status: int | None) -> str:
-    """User-facing summary for a chat probe failure classified by cause."""
+def chat_failure_message(
+    kind: ProviderErrorKind,
+    status: int | None,
+    *,
+    model_id: str = "",
+    auth_delivery: str = AUTH_DELIVERY_SENT,
+) -> str:
+    """User-facing summary for a chat probe failure classified by cause.
 
+    Three failures that used to read the same must stay apart, because each one
+    needs a different action from the user:
+
+    * 401 **with** a key sent - the key was refused;
+    * 401 **without** a key sent - the address moved (or no key is saved), so the
+      provider refused an anonymous request. Re-entering the key is the fix, not
+      "checking" a key that was never sent (#75/#153);
+    * 403/404 naming the model - the model id is not available; name it, so the
+      user does not go looking for a key problem.
+    """
+
+    model = f"「{model_id}」" if model_id else "当前模型"
     if kind is ProviderErrorKind.AUTH_INVALID:
-        return f"模型列表可读，但对话被拒（HTTP {status or 401}）"
+        if auth_delivery != AUTH_DELIVERY_SENT:
+            why = (
+                "地址已变更，旧密钥没有随地址发送"
+                if auth_delivery == AUTH_DELIVERY_MISMATCH
+                else "没有保存可用的密钥"
+            )
+            return (
+                f"模型列表可读，但对话被拒（HTTP {status or 401}）："
+                f"本次请求未携带密钥（{why}），请重新填写 Key"
+            )
+        return f"模型列表可读，但对话被拒（HTTP {status or 401}）：密钥被拒绝"
     if kind in (
         ProviderErrorKind.MODEL_NOT_ENTITLED,
         ProviderErrorKind.MODEL_NOT_CONFIGURED,
     ):
-        return "模型列表可读，但当前模型不可用"
+        suffix = f"（HTTP {status}）" if status is not None else ""
+        return f"模型列表可读，但模型{model}不在该服务商的可用范围{suffix}"
     if status is None:
         return "模型列表可读，但对话失败"
     return f"模型列表可读，但对话失败（HTTP {status}）"
+
+
+def model_not_in_list_message(model_id: str, available: int) -> str:
+    """The model id is not in the list the provider just returned.
+
+    Decided locally, so the honest answer costs no request and no tokens.
+    """
+
+    listing = f"该服务商返回的 {available} 个模型" if available else "该服务商的模型列表"
+    return (
+        f"模型 ID「{model_id}」不在{listing}里：没有发出对话请求（不产生模型用量），"
+        "请从列表中选择一个模型"
+    )
 
 
 def extract_model_ids(response: Any) -> tuple[str, ...]:
@@ -310,6 +369,11 @@ def extract_model_ids(response: Any) -> tuple[str, ...]:
 
 
 __all__ = [
+    "AUTH_DELIVERIES",
+    "AUTH_DELIVERY_MISMATCH",
+    "AUTH_DELIVERY_MISSING",
+    "AUTH_DELIVERY_SENT",
+    "MODEL_NOT_LISTED_CODE",
     "ProviderFailure",
     "chat_failure_message",
     "classify_provider_error",
@@ -317,6 +381,7 @@ __all__ = [
     "extract_http_status",
     "extract_model_ids",
     "format_provider_context",
+    "model_not_in_list_message",
     "models_probe_failure_message",
     "parse_endpoint_parts",
     "upstream_error_text",

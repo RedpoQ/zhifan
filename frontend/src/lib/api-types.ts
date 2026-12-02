@@ -538,6 +538,19 @@ export type AgentProviderConnectionTest = {
   providerName?: string
   modelId?: string
   endpoint?: string
+  /**
+   * The URLs the probe actually called (`host[:port]/path`, no userinfo/query).
+   * A probe against a different address than the run uses answers a different
+   * question, so the two are shown instead of one "endpoint".
+   */
+  modelsEndpoint?: string
+  chatEndpoint?: string | null
+  /**
+   * Whether the probe attached an `Authorization` header. `mismatch` means a key
+   * is stored for another address, so a 401 is not "the key was refused".
+   * `undefined` = server predates the field.
+   */
+  authDelivery?: 'sent' | 'missing' | 'mismatch'
   authMode?: AgentProviderAuthMode | null
   authStatus?: AgentProviderAuthStatus | null
   credentialConfigured?: boolean

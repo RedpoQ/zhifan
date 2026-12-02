@@ -33,6 +33,7 @@
 - 前置数据不足时报告失败原因，不弱化步骤迁就测试。
 - 两条旅程各有一个可独立运行的驱动：资料旅程走 `VERIFY_BROWSER=1 bash scripts/verify-backend-flow.sh`；
   自由探索旅程走 `node frontend/scripts/check-free-journey-browser.mjs`（见 [F-06](./free-journey.md)）。
+  桌面 IPC 传输另有一个不依赖 GUI 的驱动，见 [F-07](./ipc-journey.md)。
 - 两个驱动都包含一次后端进程重启恢复：同一隔离数据根与端口上停掉并重启后端，再用新浏览器会话
   从正常入口重开原线程，核对同一资源 ID、同一 revision，且线程与记录数不增。
 
@@ -46,7 +47,8 @@
 | F-04 | [练习、主动回忆与校验](./practice-recall.md) | 手动/已存题目 `IMPLEMENTED`；生成与旧推进 `PARTIAL`/`NOT IMPLEMENTED` | 已存 pack 提示/错题候选/建模回跳 `VERIFIED`；其余 `NOT RUN` |
 | F-05 | [学习历史与学习证据](./learning-evidence.md) | 历史/证据投影 `IMPLEMENTED`；部分工作台只读 | `NOT RUN` |
 | F-06 | [自由探索旅程](./free-journey.md) | 无来源线程的能力目标 → 仪器 → 证据 `IMPLEMENTED`；不创建资料与单元、不调用模型 | 专用驱动 `VERIFIED`（增量 documents/learning_units/provider_calls = 0；含后端重启恢复） |
-| F-07 | [全路由控件巡检](./ui-sweep.md) | 逐控件点击并分类 `IMPLEMENTED`；不判断业务正确性、不修问题 | 首次全量巡检以 PR 引用的 `.logs/ui-sweep/<run-id>/` 为准 |
+| F-07 | [桌面 IPC 旅程](./ipc-journey.md) | 同一 FastAPI 应用经 NDJSON 帧服务桌面端 `IMPLEMENTED` | 专用驱动 `VERIFIED`（9/9 步、49/49 断言；含 worker 重启恢复与反向证据）；GUI/Tauri/Windows `NOT RUN` |
+| F-08 | [全路由控件巡检](./ui-sweep.md) | 逐控件点击并分类 `IMPLEMENTED`；不判断业务正确性、不修问题 | 首次全量巡检以 PR 引用的 `.logs/ui-sweep/<run-id>/` 为准 |
 
 ## 证据命名
 

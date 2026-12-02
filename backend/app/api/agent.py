@@ -484,27 +484,6 @@ class ConnectionTestRequest(BaseModel):
     verifyChat: bool = True
 
 
-class ConnectionTestResponse(BaseModel):
-    reachable: bool
-    httpStatus: int | None = None
-    latencyMs: int | None = None
-    modelIds: list[str] = Field(default_factory=list)
-    message: str
-    chatVerified: bool = False
-    chatHttpStatus: int | None = None
-    chatMessage: str = ""
-    chatErrorCode: str | None = None
-    providerId: str = ""
-    providerName: str = ""
-    modelId: str = ""
-    endpoint: str = ""
-    authMode: str | None = None
-    authStatus: str | None = None
-    credentialConfigured: bool = False
-    credentialReadable: bool = False
-    authentication_ready: bool = False
-
-
 class ProviderListResponse(BaseModel):
     providers: list[dict[str, object]]
     activeProviderId: str | None = None
@@ -1103,12 +1082,17 @@ def delete_provider(provider_id: str) -> Response:
 
 
 @router.post(
-    "/agent/providers/{provider_id}/test", response_model=ConnectionTestResponse
+    "/agent/providers/{provider_id}/test", response_model=dict
 )
 def test_provider_connection(
     provider_id: str, request: ConnectionTestRequest | None = Body(default=None)
-) -> ConnectionTestResponse:
-    """Probe ``/models`` and optionally run one 1-token chat check."""
+) -> dict[str, object]:
+    """Probe ``/models`` and optionally run one 1-token chat check.
+
+    The wire shape is ``ConnectionProbe.to_wire()`` (the probe's owner), the same
+    way the provider CRUD endpoints return ``public_view()``: a second copy of
+    the fields here would silently drop every fact added to the probe.
+    """
 
     try:
         probe = _providers().test_connection(
@@ -1116,7 +1100,7 @@ def test_provider_connection(
         )
     except AgentError as exc:
         raise _http_error(exc) from exc
-    return ConnectionTestResponse(**probe.to_wire())  # type: ignore[arg-type]
+    return probe.to_wire()
 
 
 @router.get("/agent/providers/{provider_id}/prices", response_model=PriceListResponse)

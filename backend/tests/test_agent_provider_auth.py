@@ -36,6 +36,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.api import agent as agent_api
+from app.services import secret_store
 from app.services.agent import wiring
 from app.services.agent import provider_service as provider_service_module
 from app.services.agent.fake_runtime import ConfigurableRuntimeProvider, FakeRuntime
@@ -385,9 +386,14 @@ def test_a_key_saved_for_another_endpoint_is_unreadable_not_missing(
             credential=SECRET_VALUE,
         )
     )
-    moved = service.update(
-        "deepseek", _draft(id="deepseek", name="DeepSeek", base_url="https://proxy.invalid/v1")
+    # A file bound to another endpoint (what earlier builds left behind after an
+    # address change) is still not the key for *this* address.
+    secret_store.save_secret(
+        service.credential_path("deepseek"),
+        SECRET_VALUE,
+        service.credential_target("deepseek", "https://proxy.invalid/v1"),
     )
+    moved = service.get("deepseek")
 
     auth = service.auth_readiness_for(moved)
 
@@ -420,9 +426,12 @@ def test_the_probe_never_sends_an_unreadable_or_misbound_secret(
             credential=SECRET_VALUE,
         )
     )
-    service.update(
-        "deepseek",
-        _draft(id="deepseek", name="DeepSeek", base_url="https://proxy.invalid/v1"),
+    # Same state as above: the stored key belongs to another address, so it is
+    # never attached to this one.
+    secret_store.save_secret(
+        service.credential_path("deepseek"),
+        SECRET_VALUE,
+        service.credential_target("deepseek", "https://proxy.invalid/v1"),
     )
     seen: list[dict[str, str]] = []
 

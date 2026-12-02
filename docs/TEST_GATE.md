@@ -129,6 +129,10 @@ Explicit backend targets still include the architecture gates. Passing a
 gate file as a target does not execute it twice. Explicit frontend targets still
 run lint and build.
 
+The desktop transport has its own nine-step journey drive (real worker process,
+NDJSON frames, isolated data root, worker restart); its steps, exit codes and
+negative control live in [`.claude/skills/verify/features/ipc-journey.md`](../.claude/skills/verify/features/ipc-journey.md).
+
 ## Tier 2: full validation
 
 Run the complete gate with:
@@ -170,6 +174,13 @@ bash scripts/verify.sh tauri
 On Windows MSVC hosts, run Rust checks through
 `.\scripts\cargo-windows-msvc.ps1 test`. A no-bundle build does not replace
 Windows desktop acceptance.
+
+Tier 2 does not drive the desktop window. Proving a real desktop user path is an
+operator action outside both tiers, because it starts the release binary in a
+window and takes minutes: see [DESKTOP_VERIFICATION](DESKTOP_VERIFICATION.md) and
+[`.claude/skills/verify-zhifan-desktop/SKILL.md`](../.claude/skills/verify-zhifan-desktop/SKILL.md).
+Pull requests and `main` keep their selected checks; do not add the desktop
+scenarios to the pull-request plan.
 
 ## CI contract
 
