@@ -27,7 +27,12 @@ from app.storage import (
     insert_recall_review_validation_attempt,
     update_recall_review_task_completed,
 )
-from app.storage.history import is_source_bound_recall, is_self_checked_task, require_revision
+from app.storage.history import (
+    is_source_bound_recall,
+    is_self_checked_task,
+    list_attempt_summaries,
+    require_revision,
+)
 from app.storage.repositories import get_learning_unit
 
 PATH = 'source_bound_recall_v1'
@@ -210,14 +215,9 @@ def list_history(document_id, *, db_path):
     with readonly(db_path) as conn:
         if not conn.execute('SELECT 1 FROM documents WHERE id = ?', (document_id,)).fetchone():
             raise RecallError('DOCUMENT_NOT_FOUND', '资料不存在。', 404)
-        rows = conn.execute('''SELECT a.id FROM answer_attempts a JOIN questions q ON q.id = a.question_id
-                 JOIN learning_units lu ON lu.id = q.learning_unit_id WHERE lu.document_id = ?
-                 ORDER BY a.created_at DESC, a.rowid DESC''', (document_id,)).fetchall()
-        # List never exposes reference text, only saved records' summaries.
-        keys = ('attemptId', 'questionId', 'learningUnitId', 'contentRevisionId', 'answerSubmittedAt',
-                'activity', 'selfAssessment', 'reviewTaskId', 'generationPath')
-        return {'documentId': document_id, 'attempts': [{k: detail[k] for k in keys}
-                for r in rows for detail in [_detail(conn, r['id'], document_id)]]}
+        # List never exposes reference text: one summary read per document, not
+        # one full detail read per record.
+        return {'documentId': document_id, 'attempts': list_attempt_summaries(conn, document_id)}
 
 
 def submit_recall(question_id, *, answer, action, idempotency_key, review_task_id=None,
