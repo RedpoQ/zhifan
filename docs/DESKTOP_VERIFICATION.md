@@ -125,12 +125,16 @@ Agent 以**首次使用者**身份操作：只给目标和空运行目录，不�
 
 ## 9. 本轮执行记录
 
-环境：Linux（WSL2 + WSLg）、`WebKitWebDriver` 与 `libwebkit2gtk-4.1` 同版本；未打包 release 构建；无 Provider。
+环境：Linux（WSL2 + WSLg）；`WebKitWebDriver` 2.52.6 与 `libwebkit2gtk-4.1` 同版本；未打包 release 构建；
+无 Provider；候选 `3c9f7d35`，worktree 干净（`candidateDirty: false`）。
 
 | 场景 | 运行目录（git-ignored） | 结论 |
 | --- | --- | --- |
-| `material-journey` | `.logs/verify-desktop/<run-id>-material/` | `PASS`：20 条检查、11 张截图 + 结构，含重启后两个入口续学 |
-| `free-journey` | `.logs/verify-desktop/<run-id>-free/` | `PASS`：仪器被拒理由码、可执行仪器、两条证据、重启回到同一版本 |
+| `material-journey` | `.logs/verify-desktop/20261202-123651-clean-material/` | `PASS`：20 条检查全过，11 张截图 + 结构，含重启后两个入口续学 |
+| `free-journey` | `.logs/verify-desktop/20261202-123708-clean-free/` | `PASS`：14 条检查全过，仪器被拒理由码、可执行仪器、两条证据、重启回到同一版本 |
+
+两条运行的共同硬事实：`study_threads` 只增加 1（重复「开始学习」不新增）、`note_revisions` 记录了正文、
+`provider_calls` 全程 0、仓库 `data/` 指纹前后一致（`repo-data-before.json` / `repo-data-after.json`）。
 
 引用时必须连候选 SHA、档位、场景一起引；不要写成「桌面已验证」。
 
