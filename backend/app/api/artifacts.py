@@ -109,8 +109,8 @@ def read_unit_explainer(
 
 
 @router.get("/artifacts/{artifact_id}")
-def get_artifact(artifact_id: str):
-    return _call(service.get_artifact, artifact_id)
+def get_artifact(artifact_id: str, revision: int | None = Query(default=None, ge=1)):
+    return _call(service.get_artifact, artifact_id, revision=revision)
 
 
 @router.post("/artifacts/{artifact_id}/submissions")
