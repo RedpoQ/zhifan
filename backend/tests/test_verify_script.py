@@ -22,6 +22,7 @@ ARCH_GATES = [
     "tests/test_architecture_gate_child_env.py",
 ]
 DSH_LOADER_SMOKE = "tests/test_agent_dsh_loader.py"
+RUFF_CHECK = ["-m", "ruff", "check", "app"]
 
 
 def _fake_root(tmp_path: Path, *, backend_exit: int = 0) -> Path:
@@ -39,6 +40,7 @@ def _fake_root(tmp_path: Path, *, backend_exit: int = 0) -> Path:
     wrapper.write_text(
         "#!/usr/bin/env bash\n"
         "printf '%s\\n' \"$@\" >> \"$VERIFY_CALL_LOG\"\n"
+        "if [[ $2 == ruff ]]; then exit \"$VERIFY_LINT_EXIT\"; fi\n"
         "exit \"${VERIFY_BACKEND_EXIT:-0}\"\n",
         encoding="utf-8",
     )
@@ -52,6 +54,7 @@ def _run(
     root: Path,
     *args: str,
     backend_exit: int = 0,
+    lint_exit: int = 0,
     backend_jobs: str | None = None,
 ) -> tuple[subprocess.CompletedProcess[str], list[str]]:
     log = root / ".logs" / "calls.txt"
@@ -61,6 +64,7 @@ def _run(
             env.pop(key)
     env["VERIFY_CALL_LOG"] = str(log)
     env["VERIFY_BACKEND_EXIT"] = str(backend_exit)
+    env["VERIFY_LINT_EXIT"] = str(lint_exit)
     # Hermetic: the caller's BACKEND_JOBS must not decide these assertions.
     env.pop("BACKEND_JOBS", None)
     if backend_jobs is not None:
@@ -92,6 +96,7 @@ def test_explicit_gate_target_is_not_executed_twice(tmp_path: Path) -> None:
 
     assert result.returncode == 0, result.stderr
     assert calls == [
+        *RUFF_CHECK,
         "-m",
         "pytest",
         *ARCH_GATES,
@@ -120,8 +125,18 @@ def test_first_failure_exit_code_is_preserved_and_pass_is_not_printed(tmp_path: 
     result, calls = _run(root, "backend", "--test", "tests/test_health.py", backend_exit=7)
 
     assert result.returncode == 7
-    assert calls[:3] == ["-m", "pytest", ARCH_GATES[0]]
+    assert calls[:len(RUFF_CHECK) + 3] == [*RUFF_CHECK, "-m", "pytest", ARCH_GATES[0]]
     assert "FAIL: backend targeted + architecture gates (exit 7)" in result.stderr
+    assert "PASS: mode=backend" not in result.stdout
+
+
+def test_lint_failure_stops_before_pytest(tmp_path: Path) -> None:
+    root = _fake_root(tmp_path)
+
+    result, calls = _run(root, "backend", "--test", "tests/test_health.py", lint_exit=1)
+
+    assert result.returncode == 1
+    assert calls == RUFF_CHECK
     assert "PASS: mode=backend" not in result.stdout
 
 
@@ -159,7 +174,7 @@ def test_backend_full_defaults_to_four_loadfile_workers(tmp_path: Path) -> None:
     result, calls = _run(root, "backend", "--full")
 
     assert result.returncode == 0, result.stderr
-    assert calls == ["-m", "pytest", "--durations=25", "-n", "4", "--dist", "loadfile"]
+    assert calls == [*RUFF_CHECK, "-m", "pytest", "--durations=25", "-n", "4", "--dist", "loadfile"]
 
 
 def test_backend_jobs_sets_the_worker_count(tmp_path: Path) -> None:
@@ -168,7 +183,7 @@ def test_backend_jobs_sets_the_worker_count(tmp_path: Path) -> None:
     result, calls = _run(root, "backend", "--full", backend_jobs="8")
 
     assert result.returncode == 0, result.stderr
-    assert calls == ["-m", "pytest", "--durations=25", "-n", "8", "--dist", "loadfile"]
+    assert calls == [*RUFF_CHECK, "-m", "pytest", "--durations=25", "-n", "8", "--dist", "loadfile"]
 
 
 def test_backend_jobs_one_restores_the_serial_command(tmp_path: Path) -> None:
@@ -177,7 +192,7 @@ def test_backend_jobs_one_restores_the_serial_command(tmp_path: Path) -> None:
     result, calls = _run(root, "backend", "--full", backend_jobs="1")
 
     assert result.returncode == 0, result.stderr
-    assert calls == ["-m", "pytest", "--durations=25"]
+    assert calls == [*RUFF_CHECK, "-m", "pytest", "--durations=25"]
 
 
 def test_a_non_numeric_backend_jobs_is_a_usage_error(tmp_path: Path) -> None:
@@ -215,7 +230,7 @@ def test_local_reuse_skips_only_the_same_clean_full_stage(tmp_path: Path) -> Non
 
     different_workers, changed_calls = _run(root, "--reuse-local", "backend", "--full", backend_jobs="1")
     assert different_workers.returncode == 0
-    assert changed_calls == [*calls, "-m", "pytest", "--durations=25"]
+    assert changed_calls == [*calls, *RUFF_CHECK, "-m", "pytest", "--durations=25"]
     assert "reused PASS:" not in different_workers.stdout
 
     dirty_path = root / "backend" / "tests" / "test_health.py"

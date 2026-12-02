@@ -401,12 +401,17 @@ docs_checks() {
   python3 "$ROOT/scripts/check_verify_skill.py" --repo-root "$ROOT"
 }
 
+backend_lint() {
+  bash "$ROOT/scripts/backend-python.sh" -m ruff check app
+}
+
 backend_targeted() {
   local -a selected=("${ARCH_GATES[@]}" "${BACKEND_SMOKES[@]}")
   local test_path
   for test_path in "${BACKEND_TESTS[@]}"; do
     append_unique selected "$test_path"
   done
+  backend_lint || return $?
   bash "$ROOT/scripts/backend-python.sh" -m pytest "${selected[@]}"
 }
 
@@ -415,6 +420,7 @@ backend_full() {
   # loadfile keeps one test file on one worker, so module-scoped state and
   # per-file ordering stay coherent. BACKEND_JOBS=1 runs the command unchanged.
   [ "$BACKEND_JOBS" -le 1 ] || parallel=(-n "$BACKEND_JOBS" --dist loadfile)
+  backend_lint || return $?
   bash "$ROOT/scripts/backend-python.sh" -m pytest --durations=25 \
     ${parallel[@]+"${parallel[@]}"}
 }

@@ -1,12 +1,13 @@
 """Persistence entry points for FSRS-7 cards; no schedule ownership."""
 from __future__ import annotations
 
+import sqlite3
+import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Literal
-import uuid
 
 from app.services.fsrs_inference import (
     FSRS7_PARAMETERS,

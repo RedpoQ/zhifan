@@ -61,7 +61,7 @@ also selects Tier 2.
 | Worktree scripts (`scripts/worktree-*.sh`) | Documentation checks, `tests/test_worktree_audit.py`, and the planner and verifier regression tests, with architecture gates once. |
 | Dev-loop helpers (`scripts/task-brief.sh`, `scripts/pr-body.sh`, or `scripts/agent-handoff.sh`) | Documentation checks and `tests/test_dev_loop_scripts.py`, with architecture gates once. |
 | Startup benchmark scripts (`scripts/perf/`) | Validation-tooling checks plus an isolated run of the changed script. Use Windows for the native startup benchmark and a production frontend bundle for the Chromium HTTP proxy. See [benchmark instructions](../scripts/perf/README.md). |
-| Localized backend code | Matching pytest files plus the architecture gate files, collected once. |
+| Localized backend code | Ruff on `backend/app`, matching pytest files, and the architecture gates collected once. |
 | Backend test only | That pytest file plus the architecture gate files, collected once. |
 | Architecture gate file or baseline | Full backend suite once. The full collection already contains the gates. |
 | Shared backend boundary | Full backend suite once. |
@@ -75,6 +75,10 @@ also selects Tier 2.
 | Unknown, release-wide, or unbounded change | Full Tier 2 gate. |
 
 ### Backend targeting
+
+Both backend scopes run `ruff check app` through `scripts/backend-python.sh`
+before pytest. Rules cover syntax errors and undefined names. The Ruff version
+comes from the backend `dev` extra used by local worktrees and CI.
 
 The planner selects a test when its filename or source mentions the changed
 module. It uses the module name without common suffixes such as `_service`,
@@ -137,7 +141,7 @@ bash scripts/verify.sh full
 
 1. Documentation whitespace, links, cited paths, section references, and the
    verification map's cited paths and driver coverage.
-2. Full backend pytest suite under pytest-xdist: `-n BACKEND_JOBS --dist
+2. Ruff on `backend/app`, then the full backend pytest suite under pytest-xdist: `-n BACKEND_JOBS --dist
    loadfile`, default `BACKEND_JOBS=4` (CI injects 4 per job), `BACKEND_JOBS=1`
    restores the serial command, with the 25 slowest tests reported.
 3. Frontend lint and build.
