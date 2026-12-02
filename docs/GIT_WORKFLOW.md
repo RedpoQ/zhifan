@@ -112,6 +112,10 @@ The dispatch message only adds the live execution details the Issue cannot hold:
 **Shared resources — one repository, many worktrees.**
 
 - Create task worktrees with `bash scripts/worktree-new.sh <branch> <worktree-dir>`.
+  It fetches `origin/main` and starts a new local task branch at the reported
+  commit SHA. It leaves the local `main` checkout alone and sets no upstream for
+  the task branch. An existing branch or target path is rejected. If the fetch
+  fails, including offline, it stops before creating either.
   It installs a local `backend/.venv` and `frontend/node_modules` using private
   copies of the shared uv and npm download caches. To retry setup in the new
   worktree, run `bash /path/to/scripts/worktree-install.sh .` using the same
