@@ -57,11 +57,6 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         default="",
         help="write each size's full list response here for a content diff between runs",
     )
-    parser.add_argument(
-        "--rebuild",
-        action="store_true",
-        help="delete an existing dataset in --workdir before seeding",
-    )
     return parser.parse_args(argv)
 
 
@@ -310,13 +305,9 @@ def main(argv: list[str]) -> int:
     workdir = Path(args.workdir).resolve()
     sizes = [int(part) for part in args.sizes.split(",") if part.strip()]
     data_root = workdir / "data"
-    if args.rebuild and data_root.exists():
-        import shutil
-
-        shutil.rmtree(data_root)
     if not args.measure_only and data_root.exists() and any(data_root.iterdir()):
         raise SystemExit(
-            f"{data_root} already holds a dataset; pass --rebuild to replace it"
+            f"{data_root} is not empty; choose a fresh --workdir to seed a dataset"
         )
     data_root.mkdir(parents=True, exist_ok=True)
     os.environ["ZHIFAN_IPC_DATA_DIR"] = str(data_root)
