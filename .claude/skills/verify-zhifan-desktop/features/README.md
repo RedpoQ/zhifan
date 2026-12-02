@@ -41,7 +41,7 @@
 | [F-D02](./coach-boundary.md) | 教练讲解与无 Provider 边界 | 本地壳 `IMPLEMENTED`；模型回复 `BLOCKED`（无 Provider 凭据） | 无 Provider 提示 `VERIFIED`；模型回复 `NOT RUN` |
 | [F-D03](./practice-feedback.md) | 练习、作答回执与反馈 | `PARTIAL` | `practice-journey` `PARTIAL`（手动出题/提示/回执/笔记出处 `VERIFIED`；自动题包 `NOT RUN`） |
 | [F-D04](./mastery-evidence.md) | 掌握评估：能力目标 → 仪器 → 证据账本 | `IMPLEMENTED` | `free-journey` `VERIFIED` |
-| [F-D05](./notes-review.md) | 坑点笔记与今日复习 | 笔记 `IMPLEMENTED`；复习 `IMPLEMENTED` | 笔记 `VERIFIED`；复习 `NOT RUN` |
+| [F-D05](./notes-review.md) | 坑点笔记与今日复习 | 笔记 `IMPLEMENTED`；复习 `IMPLEMENTED` | 笔记 `VERIFIED`；今日到期复查/排期 `review-journey` `VERIFIED`（跨日释放 `NOT RUN`） |
 | [F-D06](./resume-restart.md) | 断点恢复：重启后从两个入口续学 | `IMPLEMENTED` | `material-journey` / `free-journey` `VERIFIED` |
 | [F-D07](./desktop-shell.md) | 桌面壳自身：窗口状态、诊断日志、设置页服务状态 | `IMPLEMENTED` | `NOT RUN` |
 
