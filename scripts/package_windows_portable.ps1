@@ -543,15 +543,15 @@ $stagedApp = Join-Path $stagingBackend "app"
 $stagedPython = Join-Path $stagingPortablePython "python.exe"
 Assert-PathExists -Path $stagedApp -Message "portable backend app is missing before precompilation"
 Assert-PathExists -Path $stagedPython -Message "portable python runtime is missing before precompilation"
-# The staging copy excludes existing bytecode. Compile with the interpreter
-# shipped in the archive so the first launch can reuse these files.
+# ZIP timestamps have two-second precision and are interpreted in local time on
+# extraction. Checked hashes let the shipped interpreter validate source content.
 $pycBefore = @(Get-ChildItem -LiteralPath $stagedApp -Recurse -File -Filter "*.pyc" -ErrorAction SilentlyContinue).Count
 $compileStarted = Get-Date
 Push-Location $stagingBackend
 try {
-    & $stagedPython -m compileall -q (Join-Path $stagingBackend "app")
+    & $stagedPython -m compileall -q --invalidation-mode checked-hash $stagedApp
     if ($LASTEXITCODE -ne 0) {
-        throw "portable bytecode precompilation failed (python -m compileall -q app)"
+        throw "portable bytecode precompilation failed (python -m compileall)"
     }
 }
 finally {
