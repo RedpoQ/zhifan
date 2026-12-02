@@ -95,7 +95,7 @@ it('mounts and loads the mobile sidebar on each open and removes it on close', a
 
   const { trigger, dialog } = openNavigation()
   expect(within(dialog).getByRole('button', { name: '关闭导航' })).toHaveFocus()
-  await within(dialog).findByText(/暂无章节/)
+  await within(dialog).findByText(/还没有任何学习内容/)
   expect(documents).toHaveBeenCalledTimes(1)
   expect(threads).toHaveBeenCalledTimes(1)
   fireEvent.click(within(dialog).getByRole('button', { name: '关闭导航' }))
@@ -105,7 +105,7 @@ it('mounts and loads the mobile sidebar on each open and removes it on close', a
   openNavigation()
   fireEvent(dialog, new Event('close')) // A close event queued by the earlier dismissal.
   expect(within(dialog).getByRole('button', { name: '关闭导航' })).toHaveFocus()
-  await within(dialog).findByText(/暂无章节/)
+  await within(dialog).findByText(/还没有任何学习内容/)
   expect(documents).toHaveBeenCalledTimes(2)
   expect(threads).toHaveBeenCalledTimes(2)
 
