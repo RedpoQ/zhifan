@@ -308,7 +308,7 @@ describe('ThreadPracticePackPane 内容状态（#189）', () => {
     expect(await screen.findByText('参考答案：不能')).toBeInTheDocument()
 
     const nextStep = screen.getByTestId('practice-next-step')
-    expect(nextStep).toHaveTextContent('本题展开过提示，这次不算独立作答')
+    expect(nextStep).toHaveTextContent('这次作答用过提示')
     expect(screen.queryByRole('button', { name: '接着练下一题' })).not.toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: '换一组练习继续' }))
@@ -319,6 +319,20 @@ describe('ThreadPracticePackPane 内容状态（#189）', () => {
       '生成练习失败，已有题目已保留，可重试。',
     )
     expect(screen.getByText('相关性能否直接推出因果？')).toBeInTheDocument()
+  })
+
+  it('已保存的提示作答重新打开后，后续同组作答仍记录提示', async () => {
+    getPackMock.mockResolvedValue({
+      ...readResponse(twoItemPack('先想清楚因果方向')),
+      submissions: { 'item-1': wrongItem1(true) },
+    })
+    submitItemMock.mockResolvedValue({ ...wrongItem1(true), itemId: 'item-2', questionId: 'q-2' })
+    renderPane()
+
+    expect(await screen.findByTestId('practice-next-step')).toHaveTextContent('这次作答用过提示')
+    expect(screen.queryByRole('button', { name: '接着练下一题' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /观察到的相关不等于因果/ }))
+    expect(submitItemMock).toHaveBeenCalledWith(THREAD_ID, 'item-2', expect.objectContaining({ hintUsed: true }))
   })
 
   it('本组题目全部作答时，不再给出未作答的下一题', async () => {

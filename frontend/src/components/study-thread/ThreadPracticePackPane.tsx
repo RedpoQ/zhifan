@@ -41,22 +41,15 @@ interface ThreadPracticePackPaneProps {
   onOpenExplainer?: () => void
 }
 
-/**
- * 本题之后第一道还没作答的题目。
- *
- * 只按题包顺序往后找：后面没有可独立重做的题时退回显式「换一组练习」，
- * 不跨组、不拿别的题冒充同一道。返回 `null` 表示本组没有。
- */
 function findNextUnansweredItem(
   items: PracticePackItem[],
   results: Record<string, SubmitPracticePackItemResult>,
   currentIndex: number,
 ): PracticePackItem | null {
-  for (let index = currentIndex + 1; index < items.length; index += 1) {
-    const candidate = items[index]
-    if (!results[candidate.itemId]) return candidate
-  }
-  return null
+  const unanswered = (item: PracticePackItem) => !results[item.itemId]
+  return items.slice(currentIndex + 1).find(unanswered)
+    ?? items.slice(0, currentIndex).find(unanswered)
+    ?? null
 }
 
 const LEARNING_RECORD_LABELS: Record<string, string> = {
@@ -93,7 +86,9 @@ export function ThreadPracticePackPane({
   const itemElements = useRef(new Map<string, HTMLLIElement>())
   const packKey = practicePackKey(pack)
   const hintShown = hintView.packKey === packKey && hintView.shown
-  const hintUsed = packKey !== null && pane.hintExposedPackKey === packKey
+  const hintUsed = packKey !== null && (
+    pane.hintExposedPackKey === packKey || Object.values(results).some((result) => result.hintUsed)
+  )
 
   const registerItemElement = useCallback(
     (itemId: string, element: HTMLLIElement | null) => {
@@ -408,11 +403,12 @@ export function ThreadPracticePackPane({
                         回到 1. 建模理解
                       </button>
                     )}
-                    {(verdict.wrongOrHint || hintUsed) && (
+                    {verdict.wrongOrHint && (
                       <div data-testid="practice-next-step" className="space-y-2">
                         <p className="leading-relaxed">
+                          {verdict.hintUsed && '这次作答用过提示。'}
                           {hintUsed
-                            ? '本题展开过提示，这次不算独立作答。换一组练习，从新题重新判断。'
+                            ? '本组已展示提示，可以换一组再试。'
                             : nextItem
                               ? '上面的解释可以对照着看。本组还有题目没作答，接着判断。'
                               : '本组题目已全部作答。换一组练习继续。'}
