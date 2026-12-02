@@ -73,8 +73,12 @@
 | [AI_WORKLOG.md](AI_WORKLOG.md)、[CHANGELOG_DEV.md](CHANGELOG_DEV.md) | `ARCHIVED`（2026-11-22 冻结）：双份变更日志，**不再要求每次改动追加**；变更历史以 Git/PR 为准 |
 | [product/](product/README.md)、[archive/](archive/PRD_V0_1_ALPHA.md) | `SUPERSEDED` / `ARCHIVED`：产品定位过程材料与旧版 PRD |
 | [ux/](ux/README.md) | 设计输入与历史静态证据（2026-11-12 分支快照），不覆盖产品、语义与架构合同 |
+| [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md) | `ARCHIVED`：v0.1-alpha 的限制。当前范围见 [CURRENT_PRODUCT_SCOPE.md](CURRENT_PRODUCT_SCOPE.md)。 |
 
-## 5. 子目录索引
+## 5. 专项契约与子目录
+
+- 来源绑定复述、冻结参考与自评的接口和不变量见 [NO_KEY_RECALL_CONTRACT.md](NO_KEY_RECALL_CONTRACT.md)。产品范围见 `DEF-07`。
+- 单次作答解释与密封目标版本上的证据聚合分别见 [EVIDENCE_INTERPRETATION_CONTRACT.md](EVIDENCE_INTERPRETATION_CONTRACT.md) 和 [EVIDENCE_AGGREGATION_CONTRACT.md](EVIDENCE_AGGREGATION_CONTRACT.md)。
 
 **`docs/architecture/`**（设计/契约/历史；当前所有权仍看 ARCHITECTURE_CONTRACT）
 

@@ -27,7 +27,8 @@ Omarchy Linux is the primary development environment for:
 | Rust | `1.98.1` stable via rustup |
 
 The corresponding toolchain ranges are Python `3.12.x`, Node `24.x`, and Rust
-`stable`.
+`stable`. npm checks the supported Node major on install. The frontend wrapper
+also checks the minimum version pinned in [`.node-version`](../.node-version).
 
 Validation provenance:
 
