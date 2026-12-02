@@ -164,7 +164,7 @@ describe('a document with structure but no teaching group', () => {
     ).toBeGreaterThan(0)
     expect(screen.getByRole('button', { name: '组织教学' })).toBeInTheDocument()
     // 空章节列表的旧提示不再出现，因为资料本身有结构可显示。
-    expect(screen.queryByText(/暂无章节，点击上方/)).toBeNull()
+    expect(screen.queryByText(/还没有任何学习内容/)).toBeNull()
     // 大纲是只读的：没有任何生成或线程写入。
     expect(generateLearningUnitsMock).not.toHaveBeenCalled()
     expect(createStudyThreadMock).not.toHaveBeenCalled()

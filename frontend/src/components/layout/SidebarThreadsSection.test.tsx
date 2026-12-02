@@ -1,10 +1,11 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { SidebarThreadsSection } from '@/components/layout/SidebarThreadsSection'
 import type { ReleaseState, UnitRelease } from '@/lib/clients/release'
+import { studyThreadPath } from '@/lib/routes'
 import { SIDEBAR_MAP_EXPANSION_STORAGE_KEY } from '@/lib/sidebar-map-preferences'
 
 const {
@@ -106,6 +107,30 @@ function renderSection(props: { onNavigate?: () => void } = {}) {
   )
 }
 
+function LocationProbe() {
+  const location = useLocation()
+  return <div data-testid="location-path">{location.pathname}</div>
+}
+
+/** 与 `renderSection` 相同，额外渲染当前路径，用来验证侧栏条目真的跳到了原入口。 */
+function renderSectionWithPath() {
+  return render(
+    <MemoryRouter initialEntries={['/threads/thread-1']}>
+      <Routes>
+        <Route
+          path="*"
+          element={
+            <>
+              <SidebarThreadsSection collapsed={false} />
+              <LocationProbe />
+            </>
+          }
+        />
+      </Routes>
+    </MemoryRouter>,
+  )
+}
+
 beforeEach(() => {
   vi.clearAllMocks()
   getDocumentsMock.mockResolvedValue({ documents: [DOC], total: 1 })
@@ -155,12 +180,12 @@ it('reads documents, threads, units and releases only while expanded', async () 
     await act(async () => { await vi.advanceTimersByTimeAsync(0) })
     expect(reads()).toEqual([1, 1, 12, 1])
     expect(getLearningUnitsReleaseMock.mock.calls[0]?.[0]).toHaveLength(36)
-    expect(screen.getByRole('region', { name: '课程与章节' })).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: '我的学习' })).toBeInTheDocument()
 
     rerender(tree(true, 1))
     await act(async () => { await vi.advanceTimersByTimeAsync(0) })
     expect(reads()).toEqual([1, 1, 12, 1])
-    expect(screen.queryByRole('region', { name: '课程与章节' })).toBeNull()
+    expect(screen.queryByRole('region', { name: '我的学习' })).toBeNull()
   } finally {
     vi.useRealTimers()
   }
@@ -171,7 +196,7 @@ describe('SidebarThreadsSection ergonomics and hide confirmation', () => {
     renderSection()
     await screen.findByText('第一章 向量空间')
 
-    const allTab = screen.getByRole('tab', { name: '全部章节' })
+    const allTab = screen.getByRole('tab', { name: '我的学习' })
     const dueTab = screen.getByRole('tab', { name: /待复查/ })
     expect(allTab).toHaveClass('min-h-9')
     expect(dueTab).toHaveClass('min-h-9')
@@ -353,5 +378,122 @@ describe('SidebarThreadsSection ergonomics and hide confirmation', () => {
     expect(chapterBtn.className).toContain('bg-[var(--surface-container)]')
     fireEvent.click(chapterBtn)
     expect(onNavigate).toHaveBeenCalledTimes(1)
+  })
+})
+
+/** #155：这个列表装的是学习（线程）与资料章节，术语句与空态都按「我的学习」收敛。 */
+describe('我的学习：区域、筛选与空态术语', () => {
+  it('区域与筛选的可访问名称使用同一术语，全量筛选不再叫「章节」', async () => {
+    renderSection()
+    await screen.findByText('第一章 向量空间')
+
+    const region = screen.getByRole('region', { name: '我的学习' })
+    const tablist = within(region).getByRole('tablist', { name: '我的学习筛选' })
+    const allTab = within(tablist).getByRole('tab', { name: '我的学习' })
+    const dueTab = within(tablist).getByRole('tab', { name: /^待复查/ })
+
+    expect(allTab).toHaveAttribute('aria-selected', 'true')
+    expect(dueTab).toHaveAttribute('aria-selected', 'false')
+    expect(within(dueTab).getByTestId('sidebar-due-count')).toHaveTextContent('1')
+    expect(within(region).queryByText('全部章节')).toBeNull()
+  })
+
+  it('两种筛选按到期投影收敛，再切回全量恢复', async () => {
+    const user = userEvent.setup()
+    renderSection()
+    await screen.findByText('第二章 线性变换')
+
+    await user.click(screen.getByRole('tab', { name: /^待复查/ }))
+    await waitFor(() => expect(screen.queryByText('第二章 线性变换')).toBeNull())
+    expect(screen.getByText('第一章 向量空间')).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: /^待复查/ })).toHaveAttribute('aria-selected', 'true')
+
+    await user.click(screen.getByRole('tab', { name: '我的学习' }))
+    expect(await screen.findByText('第二章 线性变换')).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: '我的学习' })).toHaveAttribute('aria-selected', 'true')
+  })
+
+  it('筛选标签可用键盘聚焦并用 Enter / Space 切换', async () => {
+    const user = userEvent.setup()
+    renderSection()
+    await screen.findByText('第二章 线性变换')
+
+    const allTab = screen.getByRole('tab', { name: '我的学习' })
+    const dueTab = screen.getByRole('tab', { name: /^待复查/ })
+    allTab.focus()
+    expect(allTab).toHaveFocus()
+
+    await user.tab()
+    expect(dueTab).toHaveFocus()
+    await user.keyboard('{Enter}')
+    expect(dueTab).toHaveAttribute('aria-selected', 'true')
+    await waitFor(() => expect(screen.queryByText('第二章 线性变换')).toBeNull())
+
+    await user.tab({ shift: true })
+    expect(allTab).toHaveFocus()
+    await user.keyboard(' ')
+    expect(allTab).toHaveAttribute('aria-selected', 'true')
+    expect(await screen.findByText('第二章 线性变换')).toBeInTheDocument()
+  })
+
+  it('还没有任何学习时说明没有学习内容并指向导入入口', async () => {
+    getDocumentsMock.mockResolvedValue({ documents: [], total: 0 })
+    listStudyThreadsMock.mockResolvedValue({ threads: [], nextCursor: null })
+    renderSection()
+
+    expect(
+      await screen.findByText('还没有任何学习内容，点击上方「导入 / 新建」开始学习。'),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/暂无章节/)).toBeNull()
+    expect(screen.queryByText(/没有到期需要复查的学习/)).toBeNull()
+  })
+
+  it('有学习但没有到期项时，区分「没有到期」与「没有学习」', async () => {
+    getLearningUnitsMock.mockResolvedValue({ documentId: 'doc-1', units: [UNIT_2], total: 1 })
+    const user = userEvent.setup()
+    renderSection()
+    await screen.findByText('第二章 线性变换')
+
+    await user.click(screen.getByRole('tab', { name: /^待复查/ }))
+    expect(await screen.findByText('没有到期需要复查的学习')).toBeInTheDocument()
+    expect(screen.queryByText(/还没有任何学习内容/)).toBeNull()
+
+    await user.click(screen.getByRole('tab', { name: '我的学习' }))
+    expect(await screen.findByText('第二章 线性变换')).toBeInTheDocument()
+    expect(screen.queryByText('没有到期需要复查的学习')).toBeNull()
+  })
+
+  it('独立学习与资料章节各自进入原有入口', async () => {
+    listStudyThreadsMock.mockResolvedValue({
+      threads: [
+        {
+          id: 'thread-1',
+          title: '第一章 向量空间',
+          problemStatement: '向量空间基础',
+          sourceRef: { documentId: 'doc-1', learningUnitId: 'unit-1' },
+        },
+        {
+          id: 'thread-9',
+          title: '独立提问：为什么行列式',
+          problemStatement: '独立提问：为什么行列式',
+        },
+      ],
+      nextCursor: null,
+    })
+    const user = userEvent.setup()
+    renderSectionWithPath()
+    await screen.findByText('第二章 线性变换')
+
+    // 独立学习：链接指向自己的学习线程页
+    const standalone = await screen.findByRole('link', { name: /独立提问：为什么行列式/ })
+    expect(standalone).toHaveAttribute('href', studyThreadPath('thread-9'))
+    await user.click(standalone)
+    expect(screen.getByTestId('location-path')).toHaveTextContent(studyThreadPath('thread-9'))
+
+    // 资料章节：仍然是打开工作区阅读，不新建线程
+    const chapter = screen.getByRole('button', { name: /^(待复查)?第一章 向量空间/ })
+    await user.click(chapter)
+    expect(screen.getByTestId('location-path')).toHaveTextContent('/learning')
+    expect(createStudyThreadMock).not.toHaveBeenCalled()
   })
 })
