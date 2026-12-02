@@ -34,6 +34,13 @@ export type StudyThread = {
   noteId: string | null
   conversationId: string | null
   reviewSessionId: string | null
+  /**
+   * The Objective version this thread last sealed in its 能力目标 section (#153),
+   * or `null` when it never sealed one. A pointer only: the definition, its
+   * Attempts and its Evidence stay with `/api/objectives`. The URL's
+   * `objective` parameter still wins when present.
+   */
+  objectiveVersionId: string | null
   createdAt: string
   updatedAt: string
 }

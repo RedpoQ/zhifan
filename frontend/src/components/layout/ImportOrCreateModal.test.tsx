@@ -47,6 +47,7 @@ function makeThreadResult(threadId: string): CreateStudyThreadResult {
         noteId: 'note-1',
         conversationId: null,
         reviewSessionId: null,
+        objectiveVersionId: null,
         createdAt: '2026-11-28T00:00:00Z',
         updatedAt: '2026-11-28T00:00:00Z',
       },

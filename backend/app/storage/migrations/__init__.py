@@ -189,6 +189,9 @@ def _load_registry() -> tuple[Migration, ...]:
     from .m0023_agent_provider_auth_mode import MIGRATION as agent_provider_auth_mode
     from .m0024_note_external_sources import MIGRATION as note_external_sources
     from .m0025_release_review_attempts import MIGRATION as release_review_attempts
+    from .m0153_study_thread_objective_binding import (
+        MIGRATION as study_thread_objective_binding,
+    )
     from .m0285_objective_unbound_questions import MIGRATION as objective_unbound_questions
     from .m0289_fsrs_card_objective_identity import MIGRATION as fsrs_card_objective_identity
 
@@ -217,6 +220,7 @@ def _load_registry() -> tuple[Migration, ...]:
         agent_provider_auth_mode,
         note_external_sources,
         release_review_attempts,
+        study_thread_objective_binding,
         objective_unbound_questions,
         fsrs_card_objective_identity,
     )

@@ -20,8 +20,11 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 
+from app.api.objectives import INVALID_OBJECTIVE
+from app.models.schemas import CreateObjectiveRequest
 from app.services import study_thread_challenge as challenge
 from app.services import study_thread_challenge_projection as challenge_projection
+from app.services import study_thread_objective
 from app.services import study_thread_practice_pack as practice_pack
 from app.services import study_thread_service as service
 
@@ -75,6 +78,17 @@ class AppendCheckpointRequest(BaseModel):
     checkpointSummary: str | None = Field(default=None, max_length=MAX_SUMMARY)
     nextAction: str | None = Field(default=None, max_length=MAX_SUMMARY)
     note: CheckpointNoteRequest | None = None
+
+
+class SealThreadObjectiveRequest(CreateObjectiveRequest):
+    """One Objective definition sealed for one thread (#153).
+
+    It reuses the Objective request contract instead of copying its fields, so a
+    new required field there reaches this entry automatically. The only addition
+    is the command's idempotency key.
+    """
+
+    idempotencyKey: str = Field(min_length=1, max_length=MAX_ID)
 
 
 class StartChallengeRequest(BaseModel):
@@ -187,6 +201,56 @@ def update_study_thread(thread_id: str, body: UpdateThreadRequest):
         expected_thread_revision=body.expectedThreadRevision,
         **kwargs,
     )
+
+
+@router.post("/study-threads/{thread_id}/objectives", status_code=201)
+def seal_study_thread_objective(
+    thread_id: str, body: SealThreadObjectiveRequest, response: Response
+):
+    """Seal one zero-material Objective for this thread and remember it (#153).
+
+    This is the free-exploration entry: the thread list reopens the version
+    sealed here, so the learner is not sent back to an empty seal form after a
+    restart. ``POST /api/objectives`` stays the standalone seal for a material
+    scope; binding belongs to a thread and only this route records it.
+
+    A material selection is refused by name rather than dropped: silently sealing
+    a definition while ignoring the learner's selected material would look like
+    success and record nothing.
+    """
+    if body.sources:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": INVALID_OBJECTIVE,
+                "message": "这条入口只密封零素材能力目标；带资料的目标仍走 /api/objectives。",
+            },
+        )
+    try:
+        result = study_thread_objective.seal_objective_version(
+            thread_id,
+            db_path=service.default_db_path(),
+            idempotency_key=body.idempotencyKey,
+            action_text=body.actionText,
+            content_text=body.contentText,
+            criterion=body.criterion,
+            condition=body.condition,
+            construct_family=body.constructFamily,
+        )
+    except service.StudyThreadError as exc:
+        detail: dict[str, Any] = {"code": exc.code, "message": str(exc)}
+        if exc.details:
+            detail["details"] = exc.details
+        raise HTTPException(status_code=exc.status, detail=detail) from exc
+    except ValueError as exc:
+        # ``prepare_objective`` owns what a valid definition is; nothing was
+        # written, because the candidate is checked before the write lock.
+        raise HTTPException(
+            status_code=422,
+            detail={"code": INVALID_OBJECTIVE, "message": f"目标定义不合法：{exc}"},
+        ) from exc
+    response.status_code = 201 if result["status"] == service.APPLIED else 200
+    return result
 
 
 @router.post("/study-threads/{thread_id}/checkpoints")

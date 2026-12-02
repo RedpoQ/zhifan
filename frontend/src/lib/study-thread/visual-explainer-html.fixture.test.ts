@@ -51,6 +51,7 @@ const bundle: StudyThreadBundle = {
     noteId,
     conversationId,
     reviewSessionId: sessionId,
+    objectiveVersionId: null,
     createdAt: '2026-11-18T03:37:49+00:00',
     updatedAt: '2026-11-18T03:37:49+00:00',
   },

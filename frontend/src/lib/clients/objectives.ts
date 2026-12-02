@@ -152,6 +152,8 @@ export type ObjectiveClaimProfile = {
 /** `no_executable_instrument` is the coverage reason #286 owns for this case. */
 export const NO_EXECUTABLE_INSTRUMENT = 'no_executable_instrument'
 export const INVALID_OBJECTIVE = 'INVALID_OBJECTIVE'
+/** A material-bound thread does not take the free-exploration seal (#153). */
+export const THREAD_HAS_SOURCE = 'THREAD_HAS_SOURCE'
 export const OBJECTIVE_VERSION_NOT_FOUND = 'OBJECTIVE_VERSION_NOT_FOUND'
 export const INSTRUMENT_ADMISSION_FAILED = 'instrument_admission_failed'
 
@@ -160,6 +162,7 @@ const KNOWN_CODES = new Set([
   INVALID_OBJECTIVE,
   NO_EXECUTABLE_INSTRUMENT,
   INSTRUMENT_ADMISSION_FAILED,
+  THREAD_HAS_SOURCE,
 ])
 
 export class ObjectiveApiError extends Error {
@@ -332,6 +335,20 @@ function objectivePath(objectiveVersionId: string): string {
   return `/api/objectives/${encodeURIComponent(objectiveVersionId)}`
 }
 
+/** The body both seal entries send; the backend owns what each field means. */
+function sealBody(input: CreateObjectiveInput): Record<string, unknown> {
+  return {
+    actionText: input.actionText,
+    contentText: input.contentText,
+    // Omitted unless the caller reuses a frozen condition: the owner lives in
+    // the backend, so there is no local constant to drift from it.
+    ...(input.condition ? { condition: input.condition } : {}),
+    criterion: input.criterion,
+    sources: input.sources ?? [],
+  }
+}
+
+/** Standalone seal of one Objective version (`POST /api/objectives`). */
 export async function createObjective(
   input: CreateObjectiveInput,
   signal?: AbortSignal,
@@ -339,18 +356,50 @@ export async function createObjective(
   const body = await request<Record<string, unknown>>({
     method: 'POST',
     path: '/api/objectives',
-    json: {
-      actionText: input.actionText,
-      contentText: input.contentText,
-      // Omitted unless the caller reuses a frozen condition: the owner lives in
-      // the backend, so there is no local constant to drift from it.
-      ...(input.condition ? { condition: input.condition } : {}),
-      criterion: input.criterion,
-      sources: input.sources ?? [],
-    },
+    json: sealBody(input),
     signal,
   })
   return toVersion(body)
+}
+
+export type SealThreadObjectiveResult = {
+  /**
+   * `already_applied` means the server replayed the committed answer for this
+   * idempotency key: the same version, not a second one.
+   */
+  status: 'applied' | 'already_applied'
+  objectiveVersion: ObjectiveVersion
+}
+
+/**
+ * Seal one zero-material Objective *for this thread* and remember it (#153).
+ *
+ * The command belongs to the thread (`/api/study-threads/{id}/objectives`), so
+ * the version and the thread's pointer commit together: a learner who loses the
+ * connection never ends up with a sealed definition nothing points at. Reusing
+ * `idempotencyKey` for the same definition returns the committed version instead
+ * of sealing another one. A thread bound to material is refused by the backend
+ * with `THREAD_HAS_SOURCE`; this client only carries the reason.
+ */
+export async function sealThreadObjective(
+  threadId: string,
+  input: CreateObjectiveInput,
+  options: { idempotencyKey: string; signal?: AbortSignal },
+): Promise<SealThreadObjectiveResult> {
+  const body = await request<Record<string, unknown>>({
+    method: 'POST',
+    path: `/api/study-threads/${encodeURIComponent(threadId)}/objectives`,
+    json: { idempotencyKey: options.idempotencyKey, ...sealBody(input) },
+    signal: options.signal,
+  })
+  const version = asRecord(body.objectiveVersion)
+  if (!version) {
+    throw new ObjectiveApiError('密封能力目标失败：后端没有返回目标版本', null, 200)
+  }
+  return {
+    status: body.status === 'already_applied' ? 'already_applied' : 'applied',
+    objectiveVersion: toVersion(version),
+  }
 }
 
 export async function getObjectiveVersion(

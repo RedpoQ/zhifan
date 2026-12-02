@@ -17,6 +17,7 @@ function sampleBundle(): StudyThreadBundle {
       noteId: 'note-1',
       conversationId: 'conv-1',
       reviewSessionId: 'rev-1',
+      objectiveVersionId: null,
       createdAt: '2026-11-18T00:00:00Z',
       updatedAt: '2026-11-18T00:00:00Z',
     },
