@@ -1,6 +1,7 @@
 # 文档地图
 
-更新：2026-11-27（治理去重）；2026-11-28 补 §7.2 一行（`/` 入口形态差异，issue #161）；2026-11-30 补 §5 ADR 与 §7.1 裁决行（#277）。本文件只回答「想知道 X 该读哪里」，
+更新：2026-11-27（治理去重）；2026-11-28 补 §7.2 一行（`/` 入口形态差异，issue #161）；2026-11-30 补 §5 ADR 与 §7.1 裁决行（#277）；
+2026-12-02 补 §2 桌面真实应用验证一行（`DESKTOP_VERIFICATION.md`）。本文件只回答「想知道 X 该读哪里」，
 每类信息只有一个权威来源；其它文件只许链接，不再复述同一事实。实现事实以源码与
 [CURRENT_PRODUCT_SCOPE](CURRENT_PRODUCT_SCOPE.md) 为准；任务状态以 Git、GitHub 与 Herdr 为准。
 
@@ -35,7 +36,8 @@
 | 主线实际有什么、哪些没验收 | [CURRENT_PRODUCT_SCOPE.md](CURRENT_PRODUCT_SCOPE.md) | ACTIVE |
 | 模块所有权、依赖方向、事务语义 | [ARCHITECTURE_CONTRACT.md](ARCHITECTURE_CONTRACT.md) | ACTIVE |
 | 架构机检规则、基线、检测边界 | [ARCHITECTURE_GATE.md](ARCHITECTURE_GATE.md) | ACTIVE |
-| 真实应用行为验证 | [`.claude/skills/verify/SKILL.md`](../.claude/skills/verify/SKILL.md) 与 [功能地图](../.claude/skills/verify/features/README.md) | ACTIVE |
+| 真实应用行为验证（浏览器 / HTTP 传输） | [`.claude/skills/verify/SKILL.md`](../.claude/skills/verify/SKILL.md) 与 [功能地图](../.claude/skills/verify/features/README.md) | ACTIVE |
+| 桌面真实应用验证（Tauri / IPC 传输） | [DESKTOP_VERIFICATION.md](DESKTOP_VERIFICATION.md) 与 [`.claude/skills/verify-zhifan-desktop/SKILL.md`](../.claude/skills/verify-zhifan-desktop/SKILL.md) | ACTIVE |
 | 改动面 → 必需验证 | [TEST_GATE.md](TEST_GATE.md) | ACTIVE |
 | 审查触发与阻断 | [REVIEW_POLICY.md](REVIEW_POLICY.md) | ACTIVE |
 | 分支、worktree、PR、破坏性操作 | [GIT_WORKFLOW.md](GIT_WORKFLOW.md) | ACTIVE |
