@@ -36,8 +36,6 @@ const GENERIC_ALERT = [
 const BARE_CODE = /^[A-Z][A-Z0-9_]{3,}$/
 /** The click says it worked. */
 const SUCCESS_TEXT = /成功|已保存|已完成|已删除|已提交|已更新|已复制/
-/** The click says it did not work. */
-const FAILURE_TEXT = /失败|错误|出错|异常|无法|不可用|不能/
 /** Wording that can only mean "this needs a model or a provider". */
 const PROVIDER_STRONG = /暂不可用|未配置服务商|服务商未配置|请先配置|需要先配置|没有可用的(模型|服务商)|模型不可用|需要模型|需要服务商|provider_not_configured|agent_unavailable|llm_disabled|密钥无效|API\s*Key\s*无效/i
 
@@ -97,15 +95,6 @@ export function classifyOutcome(observation = {}) {
     signals.push('silent-5xx')
   }
   if (failed.length > 0 && alerts.some((text) => SUCCESS_TEXT.test(text))) {
-    signals.push('alert-contradicts-response')
-  }
-  if (
-    failed.length === 0
-    && consoleErrors.length === 0
-    && pageErrors.length === 0
-    && !providerUnavailable(visibleText)
-    && alerts.some((text) => FAILURE_TEXT.test(text))
-  ) {
     signals.push('alert-contradicts-response')
   }
 

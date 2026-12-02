@@ -154,15 +154,23 @@ describe('classification', () => {
     expect(outcome.category).toBeNull()
   })
 
-  it('flags success wording next to a failed request, and failure wording with none', () => {
+  it('flags success wording next to a failed request', () => {
     expect(classifyOutcome({
       enabled: true,
       stateChanged: true,
       alerts: ['已保存'],
       failedResponses: [{ method: 'PUT', url: '/api/config', status: 401 }],
     }).signals).toContain('alert-contradicts-response')
-    expect(classifyOutcome({ enabled: true, stateChanged: true, alerts: ['保存失败'] }).signals)
-      .toContain('alert-contradicts-response')
+  })
+
+  it('leaves a local validation message alone: it needs no request to be readable', () => {
+    const outcome = classifyOutcome({
+      enabled: true,
+      stateChanged: true,
+      alerts: ['问题不能为空。'],
+    })
+    expect(outcome.signals).not.toContain('alert-contradicts-response')
+    expect(outcome.category).toBeNull()
   })
 
   it('reports a visible layout issue as layout-suspicious', () => {
