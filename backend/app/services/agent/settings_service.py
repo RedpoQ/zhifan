@@ -62,13 +62,6 @@ AGENT_SETTINGS_ID = repo.AGENT_SETTINGS_ID
 # The order in :func:`resolve_reason` is the order the user can act in: a missing
 # runtime is not fixed by adding a key, and "two providers, none chosen" is not
 # fixed by filling a credential form.
-#
-# ``runtime_loading`` is the transient version of ``no_runtime``: the startup
-# assembly of the real runtime runs in the background, so a read that lands in
-# that window is not a verdict. It is its own value because "try again in a
-# moment" and "this build has no runtime" ask the user different things - and
-# only the first one fixes itself without a restart.
-REASON_RUNTIME_LOADING = "runtime_loading"
 REASON_NO_RUNTIME = "no_runtime"
 REASON_NO_PROFILE = "no_profile"
 REASON_NO_ACTIVE_PROVIDER = "no_active_provider"
@@ -76,7 +69,6 @@ REASON_NO_CREDENTIAL = "no_credential"
 
 #: Every reason this module can produce, most-blocking first.
 REASONS = (
-    REASON_RUNTIME_LOADING,
     REASON_NO_RUNTIME,
     REASON_NO_PROFILE,
     REASON_NO_ACTIVE_PROVIDER,
@@ -119,7 +111,6 @@ def resolve_reason(
     profile_ready: bool,
     selected_provider_id: str | None,
     credential_ready: bool,
-    runtime_loading: bool = False,
 ) -> str | None:
     """Why the selected provider cannot run, or ``None`` when nothing blocks.
 
@@ -128,16 +119,10 @@ def resolve_reason(
     :mod:`app.services.model_access` answers for a model call (a model endpoint
     needs no agent runtime, so that caller passes ``runtime_ready=True`` and
     explains why).
-
-    ``runtime_loading`` refines the outer fact only: while the background
-    assembly runs, the answer is ``runtime_loading`` instead of ``no_runtime``,
-    because the state is transient. A caller that does not track assembly (the
-    model-call path, a composition that installs its own adapter) keeps the
-    default and its existing answers.
     """
 
     if not runtime_ready:
-        return REASON_RUNTIME_LOADING if runtime_loading else REASON_NO_RUNTIME
+        return REASON_NO_RUNTIME
     if not profile_ready:
         return REASON_NO_PROFILE
     if selected_provider_id is None:
@@ -262,7 +247,6 @@ __all__ = [
     "REASON_NO_CREDENTIAL",
     "REASON_NO_PROFILE",
     "REASON_NO_RUNTIME",
-    "REASON_RUNTIME_LOADING",
     "REASONS",
     "Selection",
     "candidate_ids",

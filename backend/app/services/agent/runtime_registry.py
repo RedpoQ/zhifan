@@ -54,6 +54,10 @@ class ConfigurableRuntimeProvider:
         with self._lock:
             return tuple(sorted(self._adapters))
 
+    def capability_snapshot(self) -> tuple[bool, RuntimeAssemblyState]:
+        with self._lock:
+            return bool(self._adapters), self._assembly
+
     @property
     def assembly_state(self) -> RuntimeAssemblyState:
         with self._lock:

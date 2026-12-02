@@ -1244,7 +1244,9 @@ def test_startup_ready_does_not_wait_for_the_assembly_probe(
         f"startup waited for the runtime probe ({startup_seconds:.2f}s)"
     )
     # The probe is still blocked, so this read lands inside the assembly window.
-    assert _capability()["reason"] == "runtime_loading"
+    body = _capability()
+    assert body["runtime_state"] == "assembling"
+    assert body["reason"] == "no_runtime"
     assert release.is_set() is False
 
     release.set()
@@ -1253,7 +1255,8 @@ def test_startup_ready_does_not_wait_for_the_assembly_probe(
     assert _settle(services) is RuntimeAssemblyState.FAILED
     body = _capability()
     assert body["runtime_ready"] is False
-    assert body["reason"] == "no_runtime", "fail-closed, and no longer loading"
+    assert body["runtime_state"] == "unavailable"
+    assert body["reason"] == "no_runtime"
 
 
 def test_assembly_success_becomes_available_without_a_restart(
@@ -1289,7 +1292,7 @@ def test_assembly_success_becomes_available_without_a_restart(
     body = _capability()
     assert body["runtime_ready"] is True
     # No restart, no second startup hook: the same composition serves the adapter.
-    assert body["reason"] != "runtime_loading"
+    assert body["runtime_state"] == "ready"
 
 
 def test_assembly_failure_stays_fail_closed_and_names_the_cause(

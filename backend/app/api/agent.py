@@ -414,6 +414,7 @@ class AgentCapabilityResponse(BaseModel):
     """
 
     runtime_ready: bool
+    runtime_state: Literal["assembling", "ready", "unavailable"] = "unavailable"
     profile_ready: bool
     credential_configured: bool
     # Dominant blocking fact (``no_runtime`` / ``no_profile`` /
@@ -1232,12 +1233,12 @@ def get_capability() -> AgentCapabilityResponse:
             selectionReady=False,
         )
 
-    runtime_ready = bool(services.runtimes.kinds())
-    # The startup assembly of a real runtime runs in the background, so this read
-    # can land before it settles. `loading` is the transient fact; when the
-    # thread finishes it publishes `ready` or `failed`, and the next read is
-    # final. Nothing here waits for it: readiness of the workspace never did.
-    runtime_loading = services.runtimes.assembly_state is RuntimeAssemblyState.LOADING
+    runtime_ready, assembly_state = services.runtimes.capability_snapshot()
+    runtime_state: Literal["assembling", "ready", "unavailable"] = "unavailable"
+    if runtime_ready:
+        runtime_state = "ready"
+    elif assembly_state is RuntimeAssemblyState.LOADING:
+        runtime_state = "assembling"
     profiles = services.profiles.list()
     profile_ready = bool(profiles)
     selection = services.settings.selection(
@@ -1257,7 +1258,6 @@ def get_capability() -> AgentCapabilityResponse:
     # disagree about *why* nothing can run.
     reason = resolve_reason(
         runtime_ready=runtime_ready,
-        runtime_loading=runtime_loading,
         profile_ready=profile_ready,
         selected_provider_id=selection.selected_provider_id,
         credential_ready=credential_configured,
@@ -1265,6 +1265,7 @@ def get_capability() -> AgentCapabilityResponse:
 
     return AgentCapabilityResponse(
         runtime_ready=runtime_ready,
+        runtime_state=runtime_state,
         profile_ready=profile_ready,
         credential_configured=credential_configured,
         reason=reason,

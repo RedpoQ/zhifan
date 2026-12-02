@@ -552,10 +552,9 @@ describe('AgentDock 三态就绪', () => {
   })
 
   it('装配进行中先说准备中，装好后不需要用户操作就出现输入框', async () => {
-    // 后端启动后在后台装配运行时：第一次读会拿到 runtime_loading，它不是“不可用”。
     configureModel()
     getAgentCapability.mockResolvedValueOnce(
-      capability({ runtime_ready: false, reason: 'runtime_loading' }),
+      capability({ runtime_ready: false, runtime_state: 'assembling', reason: 'no_runtime' }),
     )
     renderDock()
     fireEvent.click(agentTrigger())

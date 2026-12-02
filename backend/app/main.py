@@ -137,8 +137,8 @@ def init_app_state() -> None:
     # decides whether the Agent can run, not whether the workspace is ready. A
     # successful assembly makes the DSH adapter (the only concrete runtime)
     # reachable through the existing RuntimeAdapter contract without a restart;
-    # the capability endpoint reports ``runtime_loading`` while the thread runs
-    # and ``no_runtime`` once it has honestly failed.
+    # capability reports ``runtime_state=assembling`` while the thread runs and
+    # ``runtime_state=unavailable`` if it fails.
     if services is not None:
         try:
             from app.services.agent.runtime_assembly import (

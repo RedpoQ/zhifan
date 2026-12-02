@@ -513,7 +513,11 @@ def start_persisted_runtime_assembly(
     logger.info("agent runtime assembly started in background (business ready does not wait)")
     # daemon: a process that exits mid-probe must not wait for the harness.
     thread = Thread(target=_assemble, name="agent-runtime-assembly", daemon=True)
-    thread.start()
+    try:
+        thread.start()
+    except RuntimeError:
+        services.runtimes.finish_assembly(assembled=False)
+        raise
     return thread
 
 

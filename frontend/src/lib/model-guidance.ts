@@ -18,6 +18,7 @@ import type { AgentCapabilityReason } from '@/lib/api-types'
 
 export type ModelUnavailableReason =
   AgentCapabilityReason
+  | 'runtime_loading'
   | 'ai_disabled'
   | 'unknown'
 

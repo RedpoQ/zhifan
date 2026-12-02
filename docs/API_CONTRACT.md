@@ -184,12 +184,11 @@ ReviewTask V1 只支持 `review_learning_unit`。状态只允许
   引用非空但文件缺失/不可读仍为 `false`；没有可解析 provider 时恒为 `false`。
   这与 `GET /agent/providers` 每行的 `credentialConfigured`（「存了凭据吗」）是两个问题：
   keyless 行后者为 `false`，但该 provider 可用（ADR §4.4）。
+- `runtime_state`：`assembling`、`ready` 或 `unavailable`。
+  装配在后台进行。客户端读到 `assembling` 时应重读，直到状态变化。
 - `reason`：当前主导的阻塞事实，顺序固定为
-  `runtime_loading` → `no_runtime` → `no_profile` → `no_active_provider` → `no_credential`，
+  `no_runtime` → `no_profile` → `no_active_provider` → `no_credential`，
   全部就绪时为 `null`。
-  `runtime_loading` 是唯一会自己变的取值：真实运行时的装配在后台线程进行，读得早就拿到它，
-  装配结束后下一次读变成 `ready`（`reason` 为 `null`）或诚实的 `no_runtime`；客户端应重读，
-  不得把它当成“本版本没有运行时”的结论。
   `no_active_provider` 表示“有多个 provider 但没有选中”，与 `no_credential` 是两件事：
   前者要用户选 provider，后者才要用户填 Key。
 - `activeProviderId`：`agent_settings.active_provider_id` 的存储值（用户没选过时为 `null`）。
@@ -222,7 +221,7 @@ ReviewTask V1 只支持 `review_learning_unit`。状态只允许
 ```
 
 - 状态码 503，`code` 是冻结码表内的 `MODEL_NOT_CONFIGURED`（不新增错误码），响应 `detail` 含 `reason`、`message`、`settingsPath`。
-- Agent capability/run 的 provider 原因词表由 `app/services/agent/settings_service.py::REASONS` 定义：`runtime_loading` / `no_runtime` / `no_profile` / `no_active_provider` / `no_credential`；模型功能调用 `model_access.py` 不需要 Agent runtime，返回其中适用的 provider 原因。`model_access.py` 另外为 `ZHIFAN_LLM_ENABLED=0` 返回 `ai_disabled`。因此全局响应可能出现六种 `reason`，具体值取决于调用入口。
+- Agent capability/run 的 provider 原因词表由 `app/services/agent/settings_service.py::REASONS` 定义：`no_runtime` / `no_profile` / `no_active_provider` / `no_credential`；模型功能调用 `model_access.py` 不需要 Agent runtime，返回其中适用的 provider 原因。`model_access.py` 另外为 `ZHIFAN_LLM_ENABLED=0` 返回 `ai_disabled`。因此全局响应可能出现五种 `reason`，具体值取决于调用入口。
 - keyless provider 可用（`credential_ref IS NULL`，本地网关）：这些功能发送与 Agent run 路径相同的
   固定非密占位符（`run_credential_delivery.KEYLESS_AUTH_PLACEHOLDER`），不会被判成 `no_credential`。
   只有「引用存在但文件缺失/不可读」才是 `no_credential`（文案指向「为这个提供商填写凭据」）。

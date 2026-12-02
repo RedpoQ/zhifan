@@ -113,9 +113,7 @@ function AgentStateArea({
 }
 
 function readinessFrom(config: ConfigStatus, capability: AgentCapability): Readiness {
-  // 装配进行中是唯一一个“会自己变”的答案：运行时由后端启动后的后台线程装配，
-  // 读早了就会拿到 `runtime_loading`。先认它，否则会被当成未装配定格。
-  if (capability.reason === 'runtime_loading') return { status: 'runtime-loading' }
+  if (capability.runtime_state === 'assembling') return { status: 'runtime-loading' }
   // 顺序有意：运行时未装配优先。此时“配了 Key 就能用”是不成立的，
   // 先报凭证问题会让用户去改一个改不好这件事的地方。
   if (!capability.runtime_ready) return { status: 'no-runtime' }
@@ -175,7 +173,7 @@ function AgentPanel({
   // 装配进行中：后端在启动后自己装完，不需要用户刷新或重开面板。只在这一个
   // 可区分状态下重读；变成 ready 或一个确定的失败原因后就停。
   useEffect(() => {
-    if (capability?.reason !== 'runtime_loading') return
+    if (capability?.runtime_state !== 'assembling') return
     const timer = window.setTimeout(() => setReloadToken((value) => value + 1), RUNTIME_LOADING_RETRY_MS)
     return () => window.clearTimeout(timer)
   }, [capability])
