@@ -7,11 +7,11 @@ import { ThreadObjectiveSection } from '@/components/study-thread/ThreadObjectiv
 import { submitAnswer } from '@/lib/api'
 import {
   ObjectiveApiError,
-  createObjective,
   createObjectiveInstrument,
   getObjectiveClaimProfile,
   getObjectiveEvidence,
   getObjectiveVersion,
+  sealThreadObjective,
   type ObjectiveClaimProfile,
   type ObjectiveEvidenceLedger,
   type ObjectiveVersion,
@@ -26,7 +26,7 @@ vi.mock('@/lib/clients/objectives', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/clients/objectives')>()
   return {
     ...actual,
-    createObjective: vi.fn(),
+    sealThreadObjective: vi.fn(),
     getObjectiveVersion: vi.fn(),
     createObjectiveInstrument: vi.fn(),
     getObjectiveEvidence: vi.fn(),
@@ -34,7 +34,7 @@ vi.mock('@/lib/clients/objectives', async (importOriginal) => {
   }
 })
 
-const createObjectiveMock = vi.mocked(createObjective)
+const sealObjectiveMock = vi.mocked(sealThreadObjective)
 const getVersionMock = vi.mocked(getObjectiveVersion)
 const createInstrumentMock = vi.mocked(createObjectiveInstrument)
 const getEvidenceMock = vi.mocked(getObjectiveEvidence)
@@ -159,21 +159,28 @@ beforeEach(() => {
   )
 })
 
+function sealed(overrides: Partial<ObjectiveVersion> = {}) {
+  return { status: 'applied' as const, objectiveVersion: sealedVersion(overrides) }
+}
+
 describe('ThreadObjectiveSection', () => {
   it('密封能力目标后显示目标版本，并把版本 ID 交给页面', async () => {
-    createObjectiveMock.mockResolvedValue(sealedVersion())
+    sealObjectiveMock.mockResolvedValue(sealed())
     const { onObjectiveVersionChange } = renderSection()
 
     fillSealForm()
     fireEvent.click(screen.getByTestId('objective-seal'))
 
-    await waitFor(() => expect(createObjectiveMock).toHaveBeenCalledTimes(1))
-    const sent = createObjectiveMock.mock.calls[0][0]
+    await waitFor(() => expect(sealObjectiveMock).toHaveBeenCalledTimes(1))
+    // 密封是线程作用域的命令：版本与「这条线程的目标」由后端一个事务写入。
+    expect(sealObjectiveMock.mock.calls[0][0]).toBe('thread-1')
+    const sent = sealObjectiveMock.mock.calls[0][1]
     expect(sent.actionText).toBe('回忆并写出')
     expect(sent.contentText).toBe('函数定义的三个必要条件')
     expect(sent.criterion.requiredElements).toEqual([{ id: 'r1', acceptedTexts: [FROZEN_TEXT] }])
     // 交付条件来自常量，不是界面可编辑字段。
     expect(sent.condition).toBeUndefined()
+    expect(sealObjectiveMock.mock.calls[0][2].idempotencyKey).toBeTruthy()
 
     await waitFor(() => expect(onObjectiveVersionChange).toHaveBeenCalledWith('ov-1'))
     expect(await screen.findByTestId('objective-version-id')).toHaveTextContent('ov-1')
@@ -181,6 +188,32 @@ describe('ThreadObjectiveSection', () => {
       'data-objective-version-id',
       'ov-1',
     )
+  })
+
+  it('密封失败后重试沿用同一个幂等键，换了内容才换键', async () => {
+    sealObjectiveMock
+      .mockRejectedValueOnce(new Error('连接中断'))
+      .mockRejectedValueOnce(new Error('连接中断'))
+      .mockResolvedValue(sealed())
+    renderSection()
+
+    fillSealForm()
+    fireEvent.click(screen.getByTestId('objective-seal'))
+    await screen.findByTestId('objective-seal-error')
+    fireEvent.click(screen.getByTestId('objective-seal'))
+    await waitFor(() => expect(sealObjectiveMock).toHaveBeenCalledTimes(2))
+    expect(sealObjectiveMock.mock.calls[1][2].idempotencyKey).toBe(
+      sealObjectiveMock.mock.calls[0][2].idempotencyKey,
+    )
+
+    // 换一段内容就是新的密封意图：不能复用旧键，否则后端会把新定义当成重放。
+    fireEvent.change(screen.getByLabelText('目标内容'), { target: { value: '函数定义的另外两点' } })
+    fireEvent.click(screen.getByTestId('objective-seal'))
+    await waitFor(() => expect(sealObjectiveMock).toHaveBeenCalledTimes(3))
+    expect(sealObjectiveMock.mock.calls[2][2].idempotencyKey).not.toBe(
+      sealObjectiveMock.mock.calls[0][2].idempotencyKey,
+    )
+    expect(sealObjectiveMock.mock.calls[2][1].contentText).toBe('函数定义的另外两点')
   })
 
   it('判据没填完整时不发请求，只报表单原因', async () => {
@@ -193,11 +226,11 @@ describe('ThreadObjectiveSection', () => {
     expect(await screen.findByTestId('objective-seal-error')).toHaveTextContent(
       '动作、目标内容与至少一条判据文本都要填写。',
     )
-    expect(createObjectiveMock).not.toHaveBeenCalled()
+    expect(sealObjectiveMock).not.toHaveBeenCalled()
   })
 
   it('密封被后端拒绝时显示错误码与后端原因，不留版本', async () => {
-    createObjectiveMock.mockRejectedValue(
+    sealObjectiveMock.mockRejectedValue(
       new ObjectiveApiError('目标定义不合法：criterion 不合法', 'INVALID_OBJECTIVE', 422),
     )
     const { onObjectiveVersionChange } = renderSection()
@@ -340,7 +373,7 @@ describe('ThreadObjectiveSection', () => {
   })
 
   it('页面把新版本 ID 写回 prop 时，不会重置刚生成的仪器', async () => {
-    createObjectiveMock.mockResolvedValue(sealedVersion())
+    sealObjectiveMock.mockResolvedValue(sealed())
     createInstrumentMock.mockResolvedValue({
       objectiveVersionId: 'ov-1',
       generated: 1,

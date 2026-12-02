@@ -64,6 +64,7 @@ const THREAD: StudyThread = {
   noteId: null,
   conversationId: null,
   reviewSessionId: 'session-subnet',
+  objectiveVersionId: null,
   createdAt: '2026-11-18T05:00:00Z',
   updatedAt: '2026-11-18T05:00:00Z',
 }

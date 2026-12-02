@@ -18,6 +18,15 @@ import {
 } from '@/lib/clients/agent'
 import { generateUnitExplanation, getUnitExplanation } from '@/lib/clients/artifacts'
 import { updateNote } from '@/lib/clients/notes'
+import {
+  getObjectiveClaimProfile,
+  getObjectiveEvidence,
+  getObjectiveVersion,
+  sealThreadObjective,
+  type ObjectiveClaimProfile,
+  type ObjectiveEvidenceLedger,
+  type ObjectiveVersion,
+} from '@/lib/clients/objectives'
 import { getReviewSession, recordReviewPrompt } from '@/lib/clients/review'
 import { getConfigStatus } from '@/lib/desktop-config-api'
 
@@ -57,6 +66,18 @@ vi.mock('@/lib/clients/study-threads', async (importOriginal) => {
     submitPracticePackItem: vi.fn(),
     startThreadChallenge: vi.fn(),
     submitThreadChallenge: vi.fn(),
+  }
+})
+
+vi.mock('@/lib/clients/objectives', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/clients/objectives')>()
+  return {
+    ...actual,
+    getObjectiveVersion: vi.fn(),
+    createObjectiveInstrument: vi.fn(),
+    getObjectiveEvidence: vi.fn(),
+    getObjectiveClaimProfile: vi.fn(),
+    sealThreadObjective: vi.fn(),
   }
 })
 
@@ -117,6 +138,7 @@ vi.mock('@/lib/api', async (importOriginal) => {
     getLearningUnits: vi.fn(),
     getLearningUnitReading: vi.fn(),
   }
+
 })
 
 const getBundleMock = vi.mocked(getStudyThreadBundle)
@@ -139,6 +161,10 @@ const generatePracticePackMock = vi.mocked(generatePracticePack)
 const submitPracticePackItemMock = vi.mocked(submitPracticePackItem)
 const startThreadChallengeMock = vi.mocked(startThreadChallenge)
 const submitThreadChallengeMock = vi.mocked(submitThreadChallenge)
+const getObjectiveVersionMock = vi.mocked(getObjectiveVersion)
+const getObjectiveEvidenceMock = vi.mocked(getObjectiveEvidence)
+const getObjectiveClaimProfileMock = vi.mocked(getObjectiveClaimProfile)
+const sealObjectiveMock = vi.mocked(sealThreadObjective)
 const getReviewSessionMock = vi.mocked(getReviewSession)
 const recordReviewPromptMock = vi.mocked(recordReviewPrompt)
 
@@ -155,6 +181,7 @@ function fixtureBundle(): StudyThreadBundle {
       noteId: 'note-5c19747c0201496082482b17937b806a',
       conversationId: 'conversation-9b445780b0374f639c082018923a681f',
       reviewSessionId: 'review-session-abaae2eca4d74097999db022804b8b9a',
+      objectiveVersionId: null,
       createdAt: '2026-11-18T03:37:49+00:00',
       updatedAt: '2026-11-18T03:37:49+00:00',
     },
@@ -183,6 +210,63 @@ function fixtureBundle(): StudyThreadBundle {
   }
 }
 
+function objectiveVersionFixture(id = 'ov-saved'): ObjectiveVersion {
+  return {
+    id,
+    objectiveId: 'obj-1',
+    versionNo: 1,
+    actionText: '回忆并写出',
+    contentText: '函数定义的三个必要条件',
+    condition: {
+      appDeliverySourceExposure: 'none_before_submission',
+      appDeliveryAssistance: 'none',
+    },
+    criterion: {
+      type: 'retrieval_text_set_v1',
+      responseMode: 'text',
+      completion: 'all_required',
+      requiredElements: [
+        { id: 'r1', acceptedTexts: ['三个必要条件：定义域、对应法则、值域。'] },
+      ],
+    },
+    constructFamily: 'retrieval_access',
+    grounding: {
+      formatVersion: 1,
+      capturedAt: '2026-12-01T00:00:00Z',
+      sourceMode: 'no_material',
+      limitations: ['bounded_definition_grounding_only'],
+      sources: [],
+    },
+    freshness: { overall: 'not_applicable', sources: [] },
+    sealedAt: '2026-12-01T00:00:00Z',
+    createdAt: '2026-12-01T00:00:00Z',
+  }
+}
+
+function objectiveLedgerFixture(versionId = 'ov-saved'): ObjectiveEvidenceLedger {
+  return { objectiveVersionId: versionId, records: [] }
+}
+
+function objectiveProfileFixture(versionId = 'ov-saved'): ObjectiveClaimProfile {
+  return {
+    objectiveVersionId: versionId,
+    profileVersion: 'zhifan_warranted_claim_profile_v1',
+    interpretationVersion: 'zhifan_evidence_interpretation_v1',
+    supported: false,
+    contested: false,
+    coverageStatus: 'unobserved',
+    coverageReasonCodes: [],
+    requiredDimensions: ['criterion_text_contract'],
+    unobservedDimensions: ['criterion_text_contract'],
+    relevantUnobserved: true,
+    supportingAttemptIds: [],
+    counterAttemptIds: [],
+    unjudgeableRecords: [],
+    excludedRecords: [],
+    limitations: [],
+  }
+}
+
 function selectText(element: Element) {
   const range = document.createRange()
   range.selectNodeContents(element)
@@ -208,9 +292,9 @@ async function openNoteEditor(): Promise<HTMLTextAreaElement> {
   return (await screen.findByLabelText('坑点笔记正文')) as HTMLTextAreaElement
 }
 
-function renderThread(id = 'thread-dc690bdda0044b4ab4e0c9cb0ada34e3') {
+function renderThread(id = 'thread-dc690bdda0044b4ab4e0c9cb0ada34e3', search = '') {
   return render(
-    <MemoryRouter initialEntries={[`/threads/${id}`]}>
+    <MemoryRouter initialEntries={[`/threads/${id}${search}`]}>
       <Routes>
         <Route path="/threads/:threadId" element={<StudyThreadPage />} />
       </Routes>
@@ -289,6 +373,13 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
       blocks: [],
     })
     getExplanationMock.mockRejectedValue(new Error('not cached'))
+    getObjectiveVersionMock.mockResolvedValue(objectiveVersionFixture())
+    getObjectiveEvidenceMock.mockResolvedValue(objectiveLedgerFixture())
+    getObjectiveClaimProfileMock.mockResolvedValue(objectiveProfileFixture())
+    sealObjectiveMock.mockResolvedValue({
+      status: 'applied',
+      objectiveVersion: objectiveVersionFixture(),
+    })
     getReviewSessionMock.mockRejectedValue(new Error('no hints in this test'))
     getPracticePackMock.mockResolvedValue({
       threadId: 'thread-dc690bdda0044b4ab4e0c9cb0ada34e3',
@@ -1926,4 +2017,71 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
       await screen.findByRole('button', { name: '生成本节讲解' })
     })
   })
+
+  it('从线程列表重开时用线程保存的目标版本，URL 不必带 objective 参数', async () => {
+    const bundle = fixtureBundle()
+    bundle.thread.objectiveVersionId = 'ov-saved'
+    getBundleMock.mockResolvedValue(bundle)
+
+    renderThread()
+    await openView('巩固测验')
+
+    await waitFor(() => expect(getObjectiveVersionMock).toHaveBeenCalledWith('ov-saved'))
+    await waitFor(() =>
+      expect(screen.getByTestId('thread-objective-section')).toHaveAttribute(
+        'data-objective-version-id',
+        'ov-saved',
+      ),
+    )
+    // 账本读的是同一个版本：续学恢复的是版本身份，不是重新密封。
+    expect(getObjectiveEvidenceMock).toHaveBeenCalledWith('ov-saved')
+    expect(sealObjectiveMock).not.toHaveBeenCalled()
+  })
+
+  it('URL 里显式写的旧版本优先于线程保存的版本', async () => {
+    const bundle = fixtureBundle()
+    bundle.thread.objectiveVersionId = 'ov-saved'
+    getBundleMock.mockResolvedValue(bundle)
+    getObjectiveVersionMock.mockImplementation(async (id: string) =>
+      objectiveVersionFixture(id),
+    )
+
+    renderThread('thread-dc690bdda0044b4ab4e0c9cb0ada34e3', '?objective=ov-explicit')
+    await openView('巩固测验')
+
+    await waitFor(() =>
+      expect(screen.getByTestId('thread-objective-section')).toHaveAttribute(
+        'data-objective-version-id',
+        'ov-explicit',
+      ),
+    )
+    expect(getObjectiveVersionMock).toHaveBeenCalledWith('ov-explicit')
+    expect(getObjectiveVersionMock).not.toHaveBeenCalledWith('ov-saved')
+  })
+
+  it('「换一个能力目标」只清掉本屏选择，线程保存的版本不被改写', async () => {
+    const bundle = fixtureBundle()
+    bundle.thread.objectiveVersionId = 'ov-saved'
+    getBundleMock.mockResolvedValue(bundle)
+
+    renderThread()
+    await openView('巩固测验')
+    await waitFor(() =>
+      expect(screen.getByTestId('thread-objective-section')).toHaveAttribute(
+        'data-objective-version-id',
+        'ov-saved',
+      ),
+    )
+
+    fireEvent.click(screen.getByTestId('objective-replace'))
+
+    // 回到空白的密封表单：线程的指针仍然指向 ov-saved，刷新后会再回到它。
+    expect(await screen.findByLabelText('动作')).toBeInTheDocument()
+    expect(screen.getByTestId('thread-objective-section')).toHaveAttribute(
+      'data-objective-version-id',
+      '',
+    )
+    expect(sealObjectiveMock).not.toHaveBeenCalled()
+  })
+
 })

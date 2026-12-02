@@ -83,6 +83,7 @@ function makeBundle(options: {
       noteId,
       conversationId: `conv-${threadId}`,
       reviewSessionId: `rev-${threadId}`,
+      objectiveVersionId: null,
       createdAt: '2026-11-19T00:00:00Z',
       updatedAt: '2026-11-19T00:00:00Z',
     },

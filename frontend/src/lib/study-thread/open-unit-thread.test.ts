@@ -42,6 +42,7 @@ function threadSummary(overrides: Partial<StudyThreadSummary> = {}): StudyThread
     noteId: null,
     conversationId: null,
     reviewSessionId: null,
+    objectiveVersionId: null,
     createdAt: '2026-12-01T00:00:00Z',
     updatedAt: '2026-12-01T00:00:00Z',
     schedule: null,

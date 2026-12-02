@@ -116,11 +116,18 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
   const closeMap = useCallback(() => setMapOpen(false), [])
   const openThreadFromMap = useCallback((id: string) => navigate(studyThreadPath(id)), [navigate])
   const explicitTab = searchParams.get('tab')
-  // 无来源线程的能力目标版本 ID 只放在 URL 里：刷新、刷新后回读与分享用同一个身份，
-  // 不再多一份 localStorage 副本。
-  const objectiveVersionId = searchParams.get('objective')
+  /**
+   * 能力目标版本的身份：URL 的 `objective` 参数优先（刷新、分享、显式旧版本回读都靠它），
+   * URL 没写时用线程服务端保存的指针（#153）。不存 localStorage 副本，也不猜
+   * 「最后一个全局版本」或按标题匹配。
+   */
+  const urlObjectiveVersionId = searchParams.get('objective')
+  /** 「换一个能力目标」只在本屏生效：线程保存的指针不动，刷新后仍回到它。 */
+  const [objectiveDismissed, setObjectiveDismissed] = useState(false)
   const setObjectiveVersionId = useCallback(
     (next: string | null) => {
+      // 清空 URL 参数 = 用户当场要换一个目标，不是删掉线程保存的那个版本。
+      setObjectiveDismissed(next === null)
       setSearchParams(
         (current) => {
           const params = new URLSearchParams(current)
@@ -138,6 +145,9 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
   const [loading, setLoading] = useState(true)
   const [notFound, setNotFound] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)
+  const savedObjectiveVersionId = bundle?.thread.objectiveVersionId ?? null
+  const objectiveVersionId =
+    urlObjectiveVersionId ?? (objectiveDismissed ? null : savedObjectiveVersionId)
 
   /**
    * 中央工作台同一时刻只有一个视图（`1. 建模理解` / `2. 巩固测验` / `3. 坑点笔记`）。

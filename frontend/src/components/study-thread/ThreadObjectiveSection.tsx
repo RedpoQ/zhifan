@@ -8,11 +8,11 @@ import { submitAnswer } from '@/lib/api'
 import {
   NO_EXECUTABLE_INSTRUMENT,
   ObjectiveApiError,
-  createObjective,
   createObjectiveInstrument,
   getObjectiveClaimProfile,
   getObjectiveEvidence,
   getObjectiveVersion,
+  sealThreadObjective,
   type ObjectiveClaimProfile,
   type ObjectiveEvidenceRecord,
   type ObjectiveInstrumentQuestion,
@@ -145,6 +145,12 @@ export function ThreadObjectiveSection({
    * 否则后端会把它当作同一次提交的重放（相同键、不同内容），用户的修改被丢掉。
    */
   const answerKeyRef = useRef<{ questionId: string; answer: string; key: string } | null>(null)
+  /**
+   * 密封意图的幂等键，按这次提交的目标内容绑定。内容相同的重试沿用同一个键，
+   * 后端会重放已提交的版本而不是再封一份；换了内容就是新的意图。成功后清空，
+   * 因为「换一个能力目标」后再用同样的文字密封是一次新的意图。
+   */
+  const sealKeyRef = useRef<{ signature: string; key: string } | null>(null)
   const readSeqRef = useRef(0)
   /**
    * 已经读过的版本 ID。仅靠 `version.id` 判断会有一个竞态：用户点「换一个能力目标」
@@ -236,28 +242,43 @@ export function ThreadObjectiveSection({
     }
     setSealing(true)
     setSealError(null)
+    const signature = JSON.stringify({
+      action: trimmedAction,
+      content: trimmedContent,
+      criteria: elements.map((element) => element.acceptedTexts[0]),
+    })
+    const pendingSeal = sealKeyRef.current
+    const sealKey =
+      pendingSeal?.signature === signature ? pendingSeal.key : nextIdempotencyKey('objective-seal')
+    sealKeyRef.current = { signature, key: sealKey }
     try {
       // 判据形状、可执行性与条件都由后端判定；界面只把用户写的原样送上去。
-      const created = await createObjective({
-        actionText: trimmedAction,
-        contentText: trimmedContent,
-        criterion: {
-          type: 'retrieval_text_set_v1',
-          responseMode: 'text',
-          completion: 'all_required',
-          requiredElements: elements,
+      // 密封与「这条线程的目标是哪个版本」由后端一个事务写入（#153）。
+      const sealed = await sealThreadObjective(
+        threadId,
+        {
+          actionText: trimmedAction,
+          contentText: trimmedContent,
+          criterion: {
+            type: 'retrieval_text_set_v1',
+            responseMode: 'text',
+            completion: 'all_required',
+            requiredElements: elements,
+          },
         },
-      })
-      setVersion(created)
+        { idempotencyKey: sealKey },
+      )
+      sealKeyRef.current = null
+      setVersion(sealed.objectiveVersion)
       setInstrument({ status: 'idle' })
       setAnswerReceipt(null)
       setAnswerText('')
       setAnswerError(null)
-      await readEvidence(created.id)
-      // 这个版本已经在本组件里读过（就是刚创建的那份）：记下它，页面把 ID 写进
+      await readEvidence(sealed.objectiveVersion.id)
+      // 这个版本已经在本组件里读过（就是刚密封的那份）：记下它，页面把 ID 写进
       // URL 后的重渲染不会再发一次读取，把刚生成的仪器状态清掉。
-      requestedVersionRef.current = created.id
-      onObjectiveVersionChange(created.id)
+      requestedVersionRef.current = sealed.objectiveVersion.id
+      onObjectiveVersionChange(sealed.objectiveVersion.id)
     } catch (reason: unknown) {
       setSealError({
         code: reason instanceof ObjectiveApiError ? reason.code : null,
