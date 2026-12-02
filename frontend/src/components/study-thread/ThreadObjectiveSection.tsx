@@ -158,6 +158,13 @@ export function ThreadObjectiveSection({
    * 又把刚关掉的版本读回来。记下已请求过的 ID 就与 URL 更新时序无关。
    */
   const requestedVersionRef = useRef<string | null>(null)
+  /**
+   * 版本代次。读取与密封都是异步的，回来时用户可能已经换了目标或又密封了一份：
+   * 只有发起时的那一代才能改画面。没有这个判定时，慢回来的旧读取会把刚密封的
+   * 版本覆盖回去（URL 与服务端指针已经是新的，画面还是旧的），晚到的密封续体也会把用户
+   * 刚清掉的版本重新写回 URL。
+   */
+  const versionSeqRef = useRef(0)
 
   const readEvidence = useCallback(
     async (objectiveVersionIdToRead: string) => {
@@ -180,9 +187,11 @@ export function ThreadObjectiveSection({
 
   const readVersion = useCallback(
     async (objectiveVersionIdToRead: string) => {
+      const seq = ++versionSeqRef.current
       try {
         // 先等读回来再改状态：effect 里同步 setState 会多渲染一轮。
         const loaded = await getObjectiveVersion(objectiveVersionIdToRead)
+        if (seq !== versionSeqRef.current) return
         setVersion(loaded)
         setVersionError(null)
         setInstrument({ status: 'idle' })
@@ -191,6 +200,7 @@ export function ThreadObjectiveSection({
         setAnswerError(null)
         await readEvidence(loaded.id)
       } catch (reason: unknown) {
+        if (seq !== versionSeqRef.current) return
         setVersion(null)
         setEvidence({ status: 'idle' })
         setVersionError(describeError(reason, '读取能力目标失败'))
@@ -242,10 +252,15 @@ export function ThreadObjectiveSection({
     }
     setSealing(true)
     setSealError(null)
+    // 密封是一次新的选择：还在路上的旧读取不再有权改画面。
+    const seq = ++versionSeqRef.current
     const signature = JSON.stringify({
       action: trimmedAction,
       content: trimmedContent,
-      criteria: elements.map((element) => element.acceptedTexts[0]),
+      // 元素 ID 来自输入行号，必须一起进签名：把同一个判据从第 2 行挪到第 1 行，
+      // 请求的元素 ID 就从 r2 变成 r1。只按文本签名会复用旧幂等键，后端按「同键不同请求」
+      // 返回 IDEMPOTENCY_CONFLICT，用户的重试永远失败。
+      criterion: elements,
     })
     const pendingSeal = sealKeyRef.current
     const sealKey =
@@ -269,12 +284,17 @@ export function ThreadObjectiveSection({
         { idempotencyKey: sealKey },
       )
       sealKeyRef.current = null
+      // 请求已经提交（服务端指针已写入）。用户若在这期间点了「换一个能力目标」，
+      // 画面与 URL 保持用户的选择，不把刚清掉的版本写回去；下次进入仍会读到它。
+      if (seq !== versionSeqRef.current) return
       setVersion(sealed.objectiveVersion)
       setInstrument({ status: 'idle' })
       setAnswerReceipt(null)
       setAnswerText('')
       setAnswerError(null)
       await readEvidence(sealed.objectiveVersion.id)
+      // 读账本也要时间：这期间用户可能已经点了「换一个能力目标」，那就不再把版本写回 URL。
+      if (seq !== versionSeqRef.current) return
       // 这个版本已经在本组件里读过（就是刚密封的那份）：记下它，页面把 ID 写进
       // URL 后的重渲染不会再发一次读取，把刚生成的仪器状态清掉。
       requestedVersionRef.current = sealed.objectiveVersion.id
@@ -352,6 +372,8 @@ export function ThreadObjectiveSection({
   }
 
   function handleReplaceObjective() {
+    // 作废在途的读取与密封续体，它们回来时不能再把画面改回旧版本。
+    versionSeqRef.current += 1
     // 仍然记下当前版本 ID：URL 参数晚一步才消失，不这样记的话 effect 会把它读回来。
     requestedVersionRef.current = version?.id ?? null
     onObjectiveVersionChange(null)
@@ -364,6 +386,11 @@ export function ThreadObjectiveSection({
 
   const criterionCount = version?.criterion?.requiredElements.length ?? criterionTexts.length
   const conclusion = evidence.status === 'ready' ? claimConclusion(evidence.profile) : null
+  /**
+   * 有版本 ID 但画面还没有版本 = 正在读。这一段不能出可提交的密封表单：否则用户可以对着
+   * 即将被恢复的旧版本再密封一份，两份异步响应谁后回来谁赢。
+   */
+  const resolvingVersion = Boolean(objectiveVersionId) && !version && !versionError
 
   return (
     <section
@@ -390,7 +417,13 @@ export function ThreadObjectiveSection({
         </p>
       )}
 
-      {!version && !versionError && (
+      {!version && !versionError && resolvingVersion && (
+        <p data-testid="objective-loading" className="text-xs text-[var(--secondary)]">
+          正在读取这条线程上次的能力目标…
+        </p>
+      )}
+
+      {!version && !versionError && !resolvingVersion && (
         <form onSubmit={handleSeal} className="space-y-3">
           <div className="space-y-1">
             <label htmlFor="objective-action" className="block text-xs font-medium text-[var(--secondary)]">

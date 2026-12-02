@@ -17,7 +17,7 @@
 // profile；端口取空闲端口，Vite 用后端 CORS 允许的 4173/5174，绝不占用
 // 8010 / 5173 / 3199。
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { spawn, execFileSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
@@ -26,6 +26,31 @@ import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const frontend = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+
+/**
+ * 这次证据属于哪个提交：只看“PASS”无法确认它跑在哪个候选上。读不到 git 时
+ * 写 unknown，不隐造一个 SHA。
+ */
+function candidateIdentity() {
+  const read = (args) => {
+    try {
+      return execFileSync('git', args, {
+        cwd: frontend,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore'],
+      }).trim()
+    } catch {
+      return null
+    }
+  }
+  const dirty = read(['status', '--porcelain'])
+  return {
+    candidateSha: read(['rev-parse', 'HEAD']) ?? 'unknown',
+    candidateTree: read(['rev-parse', 'HEAD^{tree}']) ?? 'unknown',
+    // HEAD 不等于这次跑的就是它：有未提交改动时必须能看出来，读不到 git 时也更保守。
+    candidateDirty: dirty === null || dirty.length > 0,
+  }
+}
 const repo = resolve(frontend, '..')
 const children = []
 // 每个浏览器会话一个临时 profile：新会话不能继承上一个会话的 localStorage。
@@ -868,6 +893,7 @@ try {
     `${JSON.stringify({
       result: 'PASS',
       scope: 'backend process restart on the same isolated data root',
+      ...candidateIdentity(),
       threadId,
       // 线程最后密封、也是唯一有作答的版本：正常入口回到的就是它。
       objectiveVersionId: answeredVersionId,

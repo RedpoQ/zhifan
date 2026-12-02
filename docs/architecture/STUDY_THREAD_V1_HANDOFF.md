@@ -65,7 +65,7 @@ flowchart LR
 | `POST /{threadId}/challenges` | 幂等键、线程版本、`mode`，手动模式提供 `promptBody` | 用户启动后创建或复用 Review 会话及正式题面。回传 `reviewSessionId`、`promptId`、`promptBody`、可选 `targetSource`、`state` 和线程版本。新情境可由模型生成候选，手动模式可直接开始 |
 | `POST /{threadId}/challenges/{promptId}/submit` | 幂等键、`answerText`，基于作品提交时附 `noteRevision` | 返回已保存的作答引用、提示使用事实及其来源、正式判定和更新后的 checkpoint。可选模型点评独立记录，点评失败时仍回传已保存作答 |
 
-`bundle` 包含 `thread`、`artifactNoteState`、`sourceState`、最近的 `checkpoints`、`activeChallenge` 和 `schedule`。`thread.objectiveVersionId` 是这条线程上次密封的能力目标版本（指针，定义与 Attempt 仍在 `objective_versions`），旧线程为 `null`：不猜归属，旧版本只能按 URL 打开。`artifactNoteState` 可为 `ready`、`missing` 或 `deleted`。`sourceState` 可为 `none`、`ready`、`missing` 或 `unlocatable`。绑定资源可用时带当前对象，失效时仍能读学习经过。`schedule` 为 `null` 或 `{scheduleId, dueAt, state}`。`activeChallenge` 由已存在的 Review 题面和会话状态投影。只有线程不存在时，恢复接口返回 `404 RESOURCE_NOT_FOUND`。
+`bundle` 包含 `thread`、`artifactNoteState`、`sourceState`、最近的 `checkpoints`、`activeChallenge` 和 `schedule`。`thread.objectiveVersionId` 是这条线程上次密封的能力目标版本（指针，定义仍在 `objective_versions`，题目与作答在 `questions`/`answer_attempts` 里通过题目关联该版本），旧线程为 `null`：不猜归属，旧版本只能按 URL 打开。`artifactNoteState` 可为 `ready`、`missing` 或 `deleted`。`sourceState` 可为 `none`、`ready`、`missing` 或 `unlocatable`。绑定资源可用时带当前对象，失效时仍能读学习经过。`schedule` 为 `null` 或 `{scheduleId, dueAt, state}`。`activeChallenge` 由已存在的 Review 题面和会话状态投影。只有线程不存在时，恢复接口返回 `404 RESOURCE_NOT_FOUND`。
 
 沿用 API 现有的结构化错误。旧修订返回 `409 REVISION_CONFLICT` 和当前版本。预览过期返回 `409 STALE_CONTEXT`。同一对话的运行冲突沿用 `CONVERSATION_BUSY`。模型未配置、生成失败和点评失败由发起动作处理。生成失败时，可用手动题面继续。答案保存后，点评可单独重试，重试挂到原作答记录。
 
