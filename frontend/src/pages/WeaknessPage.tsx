@@ -109,7 +109,7 @@ export function WeaknessPage() {
         className="flex h-64 items-center justify-center text-sm text-[var(--secondary)]"
         data-weakness-list-status="loading"
       >
-        <Loader2 className="mr-3 h-5 w-5 animate-spin" />
+        <Loader2 className="mr-3 h-5 w-5 motion-safe:animate-spin" />
         正在从本地数据库恢复弱点...
       </div>
     )

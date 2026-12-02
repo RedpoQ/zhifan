@@ -17,6 +17,21 @@
   background: rgb(0 0 0 / 40%);
 }
 
+.knowledge-map-dialog[open] {
+  animation: motion-dialog-in var(--duration-panel) var(--ease-desktop) both;
+}
+
+.knowledge-map-dialog[open]::backdrop {
+  animation: motion-backdrop-in var(--duration-micro) var(--ease-desktop) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .knowledge-map-dialog[open],
+  .knowledge-map-dialog[open]::backdrop {
+    animation: none;
+  }
+}
+
 .knowledge-map-canvas {
   display: block;
   flex: 1;

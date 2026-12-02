@@ -93,4 +93,39 @@ describe('SelectionToolbar（划词微浮条）', () => {
       expect(screen.queryByTestId('selection-toolbar')).not.toBeInTheDocument()
     })
   })
+
+  it('贴近顶部或右边缘选区时自动翻转并夹取在 760px 视口内', async () => {
+    const origWidth = window.innerWidth
+    const origHeight = window.innerHeight
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 760 })
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 600 })
+
+    const origRangeRect = Range.prototype.getBoundingClientRect
+    Range.prototype.getBoundingClientRect = () =>
+      ({
+        top: 16,
+        bottom: 36,
+        left: 690,
+        right: 750,
+        width: 60,
+        height: 20,
+        x: 690,
+        y: 16,
+        toJSON: () => ({}),
+      }) as DOMRect
+
+    try {
+      render(<Harness />)
+      selectText(screen.getByText(/相关性不等于因果性/))
+      fireEvent.mouseUp(document)
+
+      const toolbar = await screen.findByTestId('selection-toolbar')
+      expect(Number.parseInt(toolbar.style.top, 10)).toBe(44) // 36 + 8 flipped below
+      expect(Number.parseInt(toolbar.style.left, 10)).toBeLessThanOrEqual(760 - 240 - 8)
+    } finally {
+      Range.prototype.getBoundingClientRect = origRangeRect
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: origWidth })
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: origHeight })
+    }
+  })
 })

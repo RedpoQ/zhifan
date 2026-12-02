@@ -358,7 +358,7 @@ export function AgentDock({ rail = false, toggleRef }: AgentDockProps) {
         )}
       >
         {agentOpen ? (
-          <>
+          <div className="motion-panel-enter-right flex min-h-0 flex-1 flex-col">
             <CoachPanelHeader threadId={threadId} promptsAvailable={composerReady} />
             {/*
               图解入口不放在消息流里：已保存的工件不依赖模型可用，运行时缺失时
@@ -366,7 +366,7 @@ export function AgentDock({ rail = false, toggleRef }: AgentDockProps) {
             */}
             <AgentArtifactAnchors />
             <AgentPanel focusToken={focusToken} onReadinessChange={handleReadinessChange} />
-          </>
+          </div>
         ) : null}
       </aside>
     </>
