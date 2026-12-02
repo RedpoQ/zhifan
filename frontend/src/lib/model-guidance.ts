@@ -37,6 +37,15 @@ export type ModelGuidance = {
 }
 
 export const MODEL_GUIDANCE: Record<ModelUnavailableReason, ModelGuidance> = {
+  // 启动后后台线程在装配 Agent 运行时：这不是「不可用」，只是一次读早了。
+  // 文案不能说实现词，也不给动作，因为用户什么也不用做。
+  runtime_loading: {
+    reason: 'runtime_loading',
+    title: '正在准备 AI 对话',
+    stateLabel: '准备中',
+    detail: '首次启动要先准备好 AI 对话环境，通常几秒内完成；本地笔记、资料与复习不受影响。',
+    action: null,
+  },
   no_runtime: {
     reason: 'no_runtime',
     title: 'Agent 暂不可用',

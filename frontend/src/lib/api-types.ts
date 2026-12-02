@@ -625,7 +625,13 @@ export type AgentUsageByModelReport = AgentUsageReport<AgentUsageModelBucket>
 
 /**
  * Why a run cannot start. `reason` names the dominant blocker in backend order:
- * `no_runtime` → `no_profile` → `no_active_provider` → `no_credential`.
+ * `runtime_loading` → `no_runtime` → `no_profile` → `no_active_provider` →
+ * `no_credential`.
+ *
+ * `runtime_loading` is the transient one: the backend assembles the Agent runtime
+ * on a background thread after it is serving, so a read that lands in that window
+ * says "still assembling" instead of "not available". It is not a verdict and a
+ * client must re-read rather than settle on it.
  *
  * `no_active_provider` is not a credential problem: with two or more providers
  * and no stored choice the Agent refuses to guess, and `credential_configured`
@@ -633,6 +639,7 @@ export type AgentUsageByModelReport = AgentUsageReport<AgentUsageModelBucket>
  * must offer "choose a provider", never "configure a key".
  */
 export type AgentCapabilityReason =
+  | 'runtime_loading'
   | 'no_runtime'
   | 'no_profile'
   | 'no_active_provider'
