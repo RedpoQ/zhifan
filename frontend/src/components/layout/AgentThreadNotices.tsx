@@ -1,9 +1,10 @@
+import { useEffect, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 
 import { useAgentThreadScope } from '@/components/layout/use-agent-thread-scope'
 import { Button } from '@/components/ui/button'
 import { agentSession } from '@/lib/agent/session-store'
-import type { AgentEvent } from '@/lib/clients/agent'
+import { listConversationArtifacts, type AgentEvent } from '@/lib/clients/agent'
 import { WORKSPACE_PATH } from '@/lib/routes'
 import { challengeFacts } from '@/lib/study-thread/challenge-snapshot'
 import {
@@ -171,7 +172,11 @@ export function AgentThreadNotices() {
             className="h-7 min-h-0 shrink-0 px-2 text-xs"
             onClick={() => {
               agentSession.markArtifactsViewed()
-              threadWorkbenchBridge.switchTab(threadId, 'explainer', { recordPrevious: true })
+              // 「查看图解」得真的打开一张图解：定位到最新那一份，而不是回到本节讲解。
+              threadWorkbenchBridge.openArtifact(
+                threadId,
+                pendingArtifactIds[pendingArtifactIds.length - 1],
+              )
             }}
           >
             查看图解
@@ -202,50 +207,131 @@ export function AgentThreadNotices() {
 }
 
 /**
- * 产物入口：本对话最后一张 OpenUI 卡片。
+ * 产物入口：本对话的图解锚点。
  *
- * 线程内切中央「图解」标签并清掉未读提醒（只有用户点击才跳，绝不抢焦）；
- * 全局工作台里恢复出的历史卡片也能在这里重新打开。
+ * 线程内一行一个入口（不再把整张 OpenUI 卡塞进窄栏），点击经
+ * `threadWorkbenchBridge.openArtifact` 让中央「建模理解」定位到**这一份**工件；
+ * 不抢焦、不打断当前编辑，未读提醒也只由用户的点击清掉。全局工作台里恢复出的
+ * 历史卡片仍可在这里重新打开。
+ *
+ * 入口集合来自会话事实（`snapshot.artifactIds`：实时 `artifact_ready` + 消息 refs
+ * + 服务端窄投影），这里不另建一份清单；标题只是标签，读不到就只写序号。
  */
-export function AgentArtifactOpen() {
+export function AgentArtifactAnchors() {
   const navigate = useNavigate()
   const location = useLocation()
   const { snapshot, inThread, threadId } = useAgentThreadScope()
   const { artifactIds } = snapshot
-  const events = snapshot.run?.events ?? []
-  const liveArtifactId =
-    [...events]
-      .reverse()
-      .map((event) =>
-        event.type === 'artifact_ready' && typeof event.payload?.artifactId === 'string'
-          ? event.payload.artifactId
-          : null,
-      )
-      .find((id): id is string => Boolean(id && id.trim())) ?? null
-  // 刷新/重开面板后实时事件已不在内存；取服务端历史恢复出的本对话最后一张卡片。
-  const latestArtifactId = liveArtifactId ?? artifactIds[artifactIds.length - 1] ?? null
-  if (!latestArtifactId) return null
-  return (
-    <Button
-      type="button"
-      variant="secondary"
-      className="h-7 min-h-0 px-2 text-xs"
-      data-testid="agent-open-artifact"
-      onClick={() => {
-        // 线程内：切中央“图解”标签（不抢焦，只有用户点击才切）；并清掉未读提醒。
-        if (inThread && threadId) {
-          agentSession.markArtifactsViewed()
-          threadWorkbenchBridge.switchTab(threadId, 'explainer', { recordPrevious: true })
-          return
-        }
-        // 全局工作台：恢复出的历史卡片也能在这里重新打开。
-        openContent({ kind: 'openui', id: latestArtifactId })
-        if (location.pathname !== WORKSPACE_PATH) {
-          navigate(WORKSPACE_PATH)
-        }
-      }}
-    >
-      {inThread ? '在中央查看图解' : '在工作区打开诊断卡'}
-    </Button>
+  // 没有工件就不发请求：标签是装饰，入口本身来自 `artifactIds`。
+  const titles = useArtifactTitles(
+    artifactIds.length > 0 && snapshot.conversationId?.trim() ? snapshot.conversationId : null,
   )
+  if (artifactIds.length === 0) return null
+
+  if (!inThread || !threadId) {
+    const latestArtifactId = artifactIds[artifactIds.length - 1]
+    return (
+      <div className="px-3 py-2">
+        <Button
+          type="button"
+          variant="secondary"
+          className="h-7 min-h-0 px-2 text-xs"
+          data-testid="agent-open-artifact"
+          onClick={() => {
+            // 全局工作台：恢复出的历史卡片也能在这里重新打开。
+            openContent({ kind: 'openui', id: latestArtifactId })
+            if (location.pathname !== WORKSPACE_PATH) {
+              navigate(WORKSPACE_PATH)
+            }
+          }}
+        >
+          在工作区打开诊断卡
+        </Button>
+      </div>
+    )
+  }
+
+  return (
+    <div
+      className="shrink-0 border-b border-[var(--border-soft)] px-3 py-2"
+      aria-label="图解入口"
+      data-testid="agent-artifact-anchors"
+    >
+      <p className="mb-1 flex items-center justify-between gap-2 text-xs text-[var(--secondary)]">
+        <span>图解（点一下在中央定位）</span>
+        <span data-testid="agent-artifact-anchor-count">共 {artifactIds.length} 份</span>
+      </p>
+      {/*
+        入口会随会话增长（28 份时曾把教练正文整个挤出面板）：列表自己有界可滚，
+        面板标题与下方教练正文各自留空间。键盘 Tab 进入列表时浏览器自动把该行
+        滚到可见区，所以最后一行的鼠标与键盘访问都不依赖滚动条。
+      */}
+      <div
+        className="max-h-[min(38vh,11rem)] space-y-1 overflow-y-auto"
+        data-testid="agent-artifact-anchor-list"
+      >
+        {artifactIds.map((artifactId, index) => {
+          const title = titles[artifactId]
+          const label = title ? `图解 ${index + 1}：${title}` : `图解 ${index + 1}`
+          return (
+            <Button
+              key={artifactId}
+              type="button"
+              variant="ghost"
+              className="h-auto min-h-8 w-full justify-between gap-2 px-2 py-1 text-left text-xs"
+              data-testid={`agent-artifact-anchor-${index + 1}`}
+              data-artifact-id={artifactId}
+              aria-label={`在中央查看${label}`}
+              title={title ? `${title} → 定位到中央` : '定位到中央'}
+              onClick={() => {
+                agentSession.markArtifactsViewed()
+                threadWorkbenchBridge.openArtifact(threadId, artifactId)
+              }}
+            >
+              <span className="min-w-0 truncate">{label}</span>
+              <span className="shrink-0 text-[var(--muted)]">定位到中央 →</span>
+            </Button>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
+
+/** 没有标题时的稳定空表：不给渲染一个每次新建的对象。 */
+const NO_TITLES: Record<string, string> = {}
+
+/**
+ * 图解入口的标签来源：会话 artifact 窄投影里的标题。
+ *
+ * 只是装饰：读不到就不显示标题，入口本身（artifact ID）照常可用，不弹错。
+ * 结果连同它属于哪个会话一起存，换对话后旧标题不会冒充成这一份工件的名字。
+ */
+function useArtifactTitles(conversationId: string | null): Record<string, string> {
+  const [read, setRead] = useState<{ conversationId: string; titles: Record<string, string> } | null>(
+    null,
+  )
+
+  useEffect(() => {
+    if (!conversationId) return
+    const controller = new AbortController()
+    listConversationArtifacts(conversationId, controller.signal)
+      .then((refs) => {
+        if (controller.signal.aborted) return
+        const titles: Record<string, string> = {}
+        for (const ref of refs) {
+          const title = typeof ref.title === 'string' ? ref.title.trim() : ''
+          if (ref.artifactId && title) titles[ref.artifactId] = title
+        }
+        setRead({ conversationId, titles })
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setRead({ conversationId, titles: {} })
+      })
+    return () => {
+      controller.abort()
+    }
+  }, [conversationId])
+
+  return read && read.conversationId === conversationId ? read.titles : NO_TITLES
 }

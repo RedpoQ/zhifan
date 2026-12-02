@@ -17,6 +17,7 @@
 
 - 从资料中心导入资料后在学习地图点「组织教学」再点单元上的「开始学习」，或从 `/` 今日学习台、`/threads` 问题表单创建线程；两条旅程进入同一个 `/threads/:threadId` 与同一个教练面板。
 - 线程页点击「讲解 / 笔记 / 练习」切换分栏；窄屏使用 `role="tablist" aria-label="学习视图切换"`。
+- 右栏图解入口：`data-testid="agent-artifact-anchors"` 里每份会话工件一行（`data-artifact-id`），点击让中央「1. 建模理解」定位到**这一份**工件；入口集合来自会话事实（`artifactIds`），刷新后仍在，切线程不串。
 - 点击「打开教练」；面板内使用「给教练的消息」「发送」「停止」。
 - 点击「请教练检查这稿」请求基于已保存草稿的教练检查。
 - `/learning` 通过「打开内容」「向右分屏」「关闭分区」管理工作区。
@@ -37,6 +38,7 @@ Preconditions:
 - **有 Provider 的对话。** 仅在授权环境打开面板，填写合成问题并发送。等待终态，记录 run/conversation ID、用户消息、assistant 回复、工具确认与错误；刷新后从 `/api/conversations/:id/messages` 重读。默认驱动不执行此步。
 - **模型生成。** 分别点击「生成本节讲解」「生成本节练习」「AI 出题检验」「生成 AI 点评」。每个动作需保存前后状态、artifact/pack ID 和失败信息；无 Provider 时结果是 `NOT RUN`，不可用提示不等于生成通过。
 - **中央工作台。** 从真实内容入口打开 `/learning`，新建分屏/标签、刷新并核对服务端快照；复习 tab 明确为只读预览，不能在那里提交答案。
+- **图解锚点。** 有已存工件时，逐行点击 `[data-testid^="agent-artifact-anchor-"]`，核对中央 `data-view="model"` 且显示的是该行 `data-artifact-id` 对应的内容（交互卡走 OpenUI 渲染器，讲解工件走讲解正文）；再点另一行确认两张图可以分别打开。刷新线程后入口仍在且可再次定位；切换到另一条线程再回来，定位不串。Tab 聚焦 + Enter 与鼠标点击等效。入口多时（28 份）列表自己有界可滚（`[data-testid="agent-artifact-anchor-list"]`）：滚轮与 Tab 都要能到**最后一行**，面板标题与下方教练正文始终可见。
 
 ## Gotchas
 
@@ -44,6 +46,7 @@ Preconditions:
 - 「Agent 暂不可用」只证明无运行时边界，不证明 Coach 对话、工具授权或模型质量。
 - 未生成讲解时 `GET /api/artifacts/explainers` 返回 404，前端回到「未生成」；这是空状态，不是页面异常。
 - 讲解/练习生成和 Coach 回复需要模型。默认 Skill 不调用真实 Provider，相关条目保持 `NOT RUN`。
+- 默认隔离环境没有已存工件（`artifacts` 为空、无 `artifact_ready` 事件），右栏图解入口整体不渲染；真实工件需要 Provider 生成，默认驱动的「真实模型生成」是 `NOT RUN`。已存工件可以从隔离数据目录里的夹具重现，入口本身不依赖 Agent 就绪态（不依赖模型的入口不应随模型不可用而消失）。
 - 工作台 `practice` renderer 当前没有普通 UI producer，只有旧快照可能打开；不能把 renderer 存在写成用户入口已实现。
-- 「在中央查看校验图解」当前只切到讲解 pane，不生成校验专用图；标 `PARTIAL`。
+- 检验题横幅的「查看图解」只切到讲解视图、不带工件定位，仍标 `PARTIAL`；带定位的入口是右栏图解入口。
 - Linux 浏览器验证不替代 Windows Tauri/WebView2 原生桌面验收。
