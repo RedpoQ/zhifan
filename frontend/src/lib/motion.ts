@@ -89,14 +89,12 @@ export function computeFloatingToolbarPosition(
   const belowTop = rect.bottom + margin
   const maxTop = Math.max(margin, viewport.height - safeHeight - margin)
 
-  let placement: 'top' | 'bottom' = 'top'
-  let top = preferredTop
-  if (preferredTop < margin && belowTop + safeHeight <= viewport.height - margin) {
-    placement = 'bottom'
-    top = belowTop
-  } else {
-    top = Math.min(Math.max(margin, preferredTop), maxTop)
-  }
+  const shouldFlipBelow =
+    preferredTop < margin && belowTop + safeHeight <= viewport.height - margin
+  const placement: 'top' | 'bottom' = shouldFlipBelow ? 'bottom' : 'top'
+  const top = shouldFlipBelow
+    ? belowTop
+    : Math.min(Math.max(margin, preferredTop), maxTop)
 
   const rawLeft = rect.left + rect.width / 2 - safeWidth / 2
   const maxLeft = Math.max(margin, viewport.width - safeWidth - margin)
