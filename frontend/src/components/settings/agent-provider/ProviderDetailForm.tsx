@@ -33,11 +33,19 @@ type ProbeState =
   | { status: 'done'; result: AgentProviderConnectionTest }
   | { status: 'error'; message: string }
 
+/** 两个地址是否同一个端点：协议大小写与末尾斜杠不算改动。 */
+function sameEndpoint(left: string, right: string): boolean {
+  const normalize = (url: string) => url.trim().replace(/\/+$/, '').toLowerCase()
+  return normalize(left) === normalize(right)
+}
+
 interface ProviderDetailFormProps {
   /** `null` = 尚未保存过配置（可基于 `preset` 一键填写保存，或空白自定义）。 */
   provider: AgentProvider | null
   preset?: VendorPreset | null
   isActiveProvider?: boolean
+  /** 当前启用的服务商名称：编辑区要说清「测这个」与「用那个」不是同一件事。 */
+  activeProviderName?: string | null
   onSetActive?: (providerId: string) => void
   onProbeResult?: (providerId: string, result: AgentProviderConnectionTest) => void
   onSaved: (provider: AgentProvider) => void
@@ -65,6 +73,7 @@ export function ProviderDetailForm({
   provider,
   preset = null,
   isActiveProvider = false,
+  activeProviderName = null,
   onSetActive,
   onProbeResult,
   onSaved,
@@ -198,13 +207,29 @@ export function ProviderDetailForm({
         ? { background: 'var(--warning-bg)', color: 'var(--warning-text)' }
         : { background: 'var(--surface-soft)', color: 'var(--secondary)' }
 
-  // 推荐候选 = 预设推荐 ∪ 探测结果，永远只是候选：启用与否由用户逐个决定。
+  // 探测结果只对「探测时的那个地址」成立：表单里改过地址就不再算已验证，
+  // 否则界面会拿旧地址的模型列表给新地址作证（#75/#153）。
+  const modelsVerified =
+    probe?.status === 'done' &&
+    probe.result.reachable &&
+    provider !== null &&
+    sameEndpoint(provider.baseUrl, values.baseUrl)
+  // 推荐候选 = 预设里核对过的 id ∪ 已验证的探测结果，永远只是候选：
+  // 启用与否由用户逐个决定。未验证的探测结果不进候选。
   const recommendedModels = [
     ...new Set([
       ...(preset?.recommendedModels ?? []),
-      ...(probe?.status === 'done' ? probe.result.modelIds : []),
+      ...(modelsVerified && probe?.status === 'done' ? probe.result.modelIds : []),
     ]),
   ]
+  // 地址变更时已保存的密钥按规则不会被沿用到新地址（后端会拒绝保存），
+  // 所以这里先说明要做什么，而不是等保存失败再解释。
+  const endpointMoved = provider !== null && !sameEndpoint(provider.baseUrl, values.baseUrl)
+  const needsKeyReentry =
+    endpointMoved &&
+    Boolean(provider?.credentialConfigured) &&
+    values.apiKey.trim() === '' &&
+    !values.clearCredential
   // The sentence and the colour must agree: a readable list whose chat was
   // refused is not a success, or only the colour gets read (#173).
   const probeTone = probe?.status === 'done' ? connectionTone(probe.result) : null
@@ -242,6 +267,16 @@ export function ProviderDetailForm({
               ? '本地密钥无法读取，请重新输入 API 密钥并保存。'
               : '未填写密钥时，仍完整保留资料阅读、笔记记录与手动复习功能。'}
           </p>
+          {provider ? (
+            <p
+              data-testid="detail-active-context"
+              className="text-xs leading-relaxed text-[var(--secondary)]"
+            >
+              {isActiveProvider
+                ? '当前启用：教练、出题与 OpenUI 都走这个服务商。'
+                : `当前启用的是「${activeProviderName ?? '另一个服务商'}」：教练、出题与 OpenUI 走它，在这里保存不会改变当前启用。`}
+            </p>
+          ) : null}
         </div>
 
         {provider ? (
@@ -361,6 +396,16 @@ export function ProviderDetailForm({
           aria-invalid={errors.baseUrl ? true : undefined}
         />
         {errors.baseUrl ? <p className={FIELD_ERROR}>{errors.baseUrl}</p> : null}
+        {needsKeyReentry ? (
+          <p
+            data-testid="key-reentry-notice"
+            role="status"
+            className="mt-2 rounded-card bg-[var(--warning-bg)] px-3 py-2 text-xs leading-relaxed text-[var(--warning-text)]"
+          >
+            服务地址已变更：已保存的密钥只对原地址有效，不会被发送到新地址。请重新填写 API
+            密钥，否则保存会被拒绝。
+          </p>
+        ) : null}
       </div>
 
       {/* 模型：启用集合（设为默认 / 移除独立）、推荐候选（逐个启用）、可选搜索 */}
@@ -369,6 +414,7 @@ export function ProviderDetailForm({
         enabledModels={modelIds}
         defaultModelId={activeModel}
         recommendedModels={recommendedModels}
+        modelsVerified={modelsVerified}
         error={errors.models}
         onSetDefault={(id) => update('currentModelId', id)}
         onAdd={enableModel}

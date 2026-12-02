@@ -81,13 +81,35 @@ function probeDiagnosticContext(test: AgentProviderConnectionTest): string {
   if (provider) parts.push(`Provider: ${provider}`)
   if (test.modelId?.trim()) parts.push(`Model: ${test.modelId.trim()}`)
   if (test.endpoint?.trim()) parts.push(`Endpoint: ${test.endpoint.trim()}`)
+  // 两个实际请求地址各自列出：探测打的是哪个地址，就等于验证了哪个地址。
+  if (test.modelsEndpoint?.trim()) parts.push(`Models: ${test.modelsEndpoint.trim()}`)
+  if (test.chatEndpoint?.trim()) parts.push(`Chat: ${test.chatEndpoint.trim()}`)
   return parts.length > 0 ? `（${parts.join(' · ')}）` : ''
+}
+
+/**
+ * 密钥是否随请求发出。`missing` / `mismatch` 时服务端回 401 不代表密钥被拒：
+ * 那次请求根本没带密钥（地址变了或没填），用户要做的动作是重填（#75/#153）。
+ */
+export function describeAuthDelivery(test: AgentProviderConnectionTest): string | null {
+  switch (test.authDelivery) {
+    case 'mismatch':
+      return '未发送密钥（已保存的密钥属于另一个服务地址）'
+    case 'missing':
+      return '未发送密钥（没有可用密钥）'
+    case 'sent':
+      return null
+    default:
+      return null
+  }
 }
 
 export function describeConnectionTest(test: AgentProviderConnectionTest): string {
   const ctx = probeDiagnosticContext(test)
+  const delivery = describeAuthDelivery(test)
   if (test.reachable) {
     const parts: string[] = []
+    if (delivery) parts.push(delivery)
     if (test.chatVerified === true) {
       parts.push('已就绪')
       if (test.chatHttpStatus != null) parts.push(`对话 HTTP ${test.chatHttpStatus}`)
@@ -104,6 +126,9 @@ export function describeConnectionTest(test: AgentProviderConnectionTest): strin
   }
   const backendMessage = test.message?.trim()
   if (backendMessage) {
+    if (delivery && !backendMessage.includes(delivery)) {
+      return `${backendMessage}${ctx} · ${delivery}`
+    }
     return backendMessage.includes('endpoint=') || !ctx
       ? backendMessage
       : `${backendMessage}${ctx}`

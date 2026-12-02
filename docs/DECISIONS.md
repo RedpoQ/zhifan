@@ -1043,3 +1043,39 @@ keyless 本地网关、无可用模型与本来不需要模型调用的功能。
 失效边界：本条只改产品定位与规范表述，不改代码、不删历史数据、不改变 `ADR-model-is-required` 的技术裁决。
 基础回忆、自评、手动复习的具体去留由 `#278` 判断；历史查询性能与 Agent 初始化仍由既有 PERF 调查跟踪。
 重新引入无模型独立学习模式必须改本条与 `DEF-07`，并重新给出成功判据。
+
+## 2026-12-02：服务商配置不再由应用自己制造 401/404（地址变更、模型 id、启用归属）
+
+背景：#75/#153 报「按预设配置真实服务商后首次对话 401，改地址后变 404」。只读数据库与源码给出三个
+原因是应用自己制造的：
+
+1. `update()` 允许改 `baseUrl` 而保留旧 `credential_ref`，`resolve_credential` 于是返回
+   `CREDENTIAL_TARGET_MISMATCH`，请求**不带** `Authorization` 发出，服务端回 401，用户读到的是「密钥错了」；
+2. `vendor-presets.ts` 写了未核对过的模型 id（DeepSeek 预设给 `deepseek-flash`/`deepseek-v4-pro`，
+   官方只有 `deepseek-chat`/`deepseek-reasoner`）。`/models` 不校验选中的 id，对话才 404；
+3. 探测用的服务商与 `agent_settings.active_provider_id` 决定的服务商可以不是同一个，界面没把两者放一起说。
+
+决定：
+
+1. **地址变更必须重新提交密钥**。`baseUrl` 变化且已存凭据、本次未提交新凭据时，保存被拒绝：
+   沿用既有 400 码 `MODEL_CAPABILITY_UNSUPPORTED` + `detail.reason = CREDENTIAL_REQUIRES_REENTRY`
+   （`detail.field = apiKey`）。行与凭据文件都不变，旧密钥继续只对原地址有效。不新增冻结码值。
+2. **预设只写核对过的模型 id**。`VendorPreset.recommendedModels` 改为可选，仅 DeepSeek 保留官方两个；
+   其余厂商留空。真实候选只来自该服务商 `/models` 的返回（「测试连接并获取模型」）。
+3. **探测先说清事实**。`ConnectionProbe` 增加 `modelsEndpoint` / `chatEndpoint` / `authDelivery`
+   (`sent|missing|mismatch`)；`current_model_id` 不在 `/models` 返回列表时不发对话请求（`MODEL_NOT_ENTITLED`）；
+   对话 404 的结论点名模型 id，与 401 分开；401 且未发送密钥时结论说明「本次未携带密钥」而不是「密钥被拒」。
+4. **编辑区说清启用归属**：编辑既有服务商时显示「当前启用」是哪一个，以及保存不改变它。
+
+原因：这三件事的代价都由用户承担而动作不由用户决定——发出一个必然被拒的请求、保存一个不存在的模型 id、
+测一个与对话不同的服务商。把规则放在唯一所有者（`provider_service` 拒绝、`provider_probe` 出事实、
+`vendor-presets` 只存核对过的数据）比在界面上事后解释更便宜。
+
+依据：`backend/app/services/agent/provider_service.py::_reject_silent_endpoint_move`、
+`backend/app/services/agent/provider_probe.py`、`backend/app/services/agent/provider_failures.py`、
+`frontend/src/components/settings/agent-provider/vendor-presets.ts`、`ProviderDetailForm.tsx`、
+`backend/tests/test_agent_provider_{config,auth,api}.py`、`provider_probe` 的 API 测试、
+真实 uvicorn 反向证据（改地址不带 key → 400 `CREDENTIAL_REQUIRES_REENTRY`，行未变、密钥仍绑定原地址）。
+
+仍待裁决（不属本条）：`ProviderConfigService` 超 G11 预算后拆出的 `provider_probe.py` 是否继续承载
+DSH 侧的探测；#170 的「候选必须逐个启用」语义不变。
