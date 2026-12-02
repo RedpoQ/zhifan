@@ -97,7 +97,7 @@ describe('revision-scoped reader', () => {
     renderReader()
     await screen.findByRole('heading', { name: 'Reading document', level: 1 })
 
-    const recallLink = screen.getByRole('link', { name: '开始无 Key 主动回忆' })
+    const recallLink = screen.getByRole('link', { name: '先自己复述一遍' })
     expect(recallLink).toHaveAttribute('href', '/recall/doc/old-unit')
 
     const aiLink = screen.getByRole('link', { name: 'AI 学习任务' })

@@ -61,7 +61,7 @@ function RecallSession({ documentId, unitId, questionId, reviewTaskId, ai, dueRe
     try {
       if (ai) {
         const result = await createAiTasks(documentId, unitId)
-        if (!result.questions.length) throw new Error('没有可用的 AI 任务；可使用基础主动回忆。')
+        if (!result.questions.length) throw new Error('没有可用的 AI 任务；可直接从资料开始回忆。')
         setTasks(result.questions); setQuestion(result.questions[0])
         setGenerationStatus(result.status === 'reused' ? '复用历史 AI 任务（保留当时生成身份）' : 'AI 任务已生成并保存 · 结构与来源已校验')
       } else setQuestion(await createRecall(documentId, unitId))
@@ -124,18 +124,19 @@ function RecallSession({ documentId, unitId, questionId, reviewTaskId, ai, dueRe
       <Button asChild variant="ghost"><Link to={`/history/${documentId}`}>资料学习历史</Link></Button>
     </nav>
     <header className="space-y-3">
-      <Badge variant="secondary">{isAi ? 'AI 辅助 · 自主核对' : '基础学习 · 无需 AI'}</Badge>
-      <h1 className="text-3xl font-semibold">{dueReview ? '到期复查 · 自主核对' : isAi ? 'AI 学习任务' : '基础主动回忆'}</h1>
-      <p className="max-w-3xl text-sm leading-7 text-muted-foreground">{isAi
-        ? '优先复用该单元已保存的 AI 任务；没有历史任务时，再通过已配置的 AI 模型根据资料生成新任务。参考答案仅供自主核对，系统不会自动评判开放回答。'
-        : '无需配置 AI 模型即可进行基础学习。本路径完全在本地完成，不调用远程模型，也不自动判断回答正确性。'}</p>
-      {isAi && <div className="flex flex-wrap gap-2">
-        <Button asChild variant="secondary"><Link to={`/recall/${documentId}/${unitId}`}>基础主动回忆（无需 AI）</Link></Button>
+      {/* 一条主线：这一页就是主动回忆与自主核对。任务来自 AI 还是来自资料本身，
+          只影响它怎么被生成，不构成第二种学习模式。 */}
+      <Badge variant="secondary">{dueReview ? '到期复查' : '主动回忆 · 自主核对'}</Badge>
+      <h1 className="text-3xl font-semibold">{dueReview ? '到期复查 · 自主核对' : '主动回忆 · 自主核对'}</h1>
+      <p className="max-w-3xl text-sm leading-7 text-muted-foreground">优先复用该单元已保存的任务；没有历史任务时，再通过已配置的模型根据资料生成。参考答案仅供自主核对，系统不会自动评判开放回答。</p>
+      {/* 两个方向都是动作，不是两种模式：模型不可用时仍能直接从资料开始。 */}
+      <div className="flex flex-wrap gap-2">
+        <Button asChild variant="secondary"><Link to={`/recall/${documentId}/${unitId}${isAi ? '' : '?mode=ai'}`}>{isAi ? '直接从资料开始回忆' : '让 AI 出这道题'}</Link></Button>
         <Button asChild variant="ghost"><Link to="/settings">配置模型</Link></Button>
-      </div>}
+      </div>
     </header>
     {generationStatus && <Alert role="status"><AlertDescription>{generationStatus}</AlertDescription></Alert>}
-    {modelReason && !error && <Card><CardContent className="pt-6"><ModelGuidance reason={modelReason} /><p className="mt-3 text-sm leading-6 text-muted-foreground">本页的 AI 学习任务需要模型；基础主动回忆（无需 AI）不受影响。</p></CardContent></Card>}
+    {modelReason && !error && <Card><CardContent className="pt-6"><ModelGuidance reason={modelReason} /><p className="mt-3 text-sm leading-6 text-muted-foreground">模型生成的任务需要模型。直接从资料开始的回忆不依赖模型，仍可使用。</p></CardContent></Card>}
     {error && <Alert variant="destructive"><h2 className="mb-2 font-semibold">{submitted ? '提交未确认' : questionId ? '读取任务失败' : '任务请求失败'}</h2>
       <AlertDescription><p>{error}</p>{submitted && <p className="mt-2">回答与提交标识已保留，请重试原提交；确认保存前不会展示参考。</p>}</AlertDescription>
       {questionId && !question && <Button className="mt-3" variant="secondary" disabled={loading} onClick={() => setLoadRetry(value => value + 1)}>重试读取原任务</Button>}
@@ -171,7 +172,7 @@ function RecallSession({ documentId, unitId, questionId, reviewTaskId, ai, dueRe
             <Card><CardHeader><h2 className="font-semibold">核对方式</h2></CardHeader><CardContent className="space-y-3 text-sm leading-6 text-muted-foreground"><p>先保存原始回答，再对照冻结参考自主核对。</p><p>系统不自动评价回答；自主核对是主观记录，不表示掌握。</p><p>明确跳过仅记录未作答，不表示错误。</p></CardContent></Card>
           </aside>
         </div>
-          : !questionId && <Card><CardHeader><h2 className="text-lg font-semibold">{isAi ? '获取来源绑定任务' : '从刚读过的内容开始'}</h2><CardDescription className="leading-6">{isAi ? '点击后优先复用该单元已保存的 AI 任务；没有历史任务时才请求模型。请求失败时，仍可切换到基础主动回忆。' : '先尝试复述，再查看保留的原文。无需配置模型，也不进行关键词评分。'}</CardDescription></CardHeader><CardContent className="space-y-4"><Button variant="primary" data-recall-start-status={busy ? 'busy' : 'idle'} onClick={() => void start()} disabled={busy}>{busy ? (isAi ? '正在获取 AI 任务…' : '正在建立任务…') : isAi ? '获取 AI 学习任务' : '开始主动回忆'}</Button>{busy && <p role="status" className="text-sm text-muted-foreground">{isAi ? '正在获取任务：检查历史任务，必要时请求模型并校验来源。' : '正在建立来源绑定任务…'}</p>}</CardContent></Card>}
+          : !questionId && <Card><CardHeader><h2 className="text-lg font-semibold">{isAi ? '获取来源绑定任务' : '从刚读过的内容开始'}</h2><CardDescription className="leading-6">{isAi ? '点击后优先复用该单元已保存的任务；没有历史任务时才请求模型。请求失败时，仍可直接从资料开始回忆。' : '先尝试复述，再查看保留的原文。不进行关键词评分，也不把复述结果当作掌握。'}</CardDescription></CardHeader><CardContent className="space-y-4"><Button variant="primary" data-recall-start-status={busy ? 'busy' : 'idle'} onClick={() => void start()} disabled={busy}>{busy ? (isAi ? '正在获取 AI 任务…' : '正在建立任务…') : isAi ? '获取 AI 学习任务' : '开始回忆'}</Button>{busy && <p role="status" className="text-sm text-muted-foreground">{isAi ? '正在获取任务：检查历史任务，必要时请求模型并校验来源。' : '正在建立来源绑定任务…'}</p>}</CardContent></Card>}
     {record && remainingTasks.length > 0 && <Card><CardHeader><h2 className="font-semibold">其他已保存任务</h2><CardDescription>每个任务独立提交，切换后不会预先显示参考。</CardDescription></CardHeader><CardContent className="flex flex-wrap gap-3">{remainingTasks.map(task => <Button key={task.questionId} variant="secondary" data-recall-continue-task={tasks.indexOf(task) + 1} onClick={() => selectTask(task)}>继续任务 {tasks.indexOf(task) + 1}</Button>)}</CardContent></Card>}
   </section>
 }

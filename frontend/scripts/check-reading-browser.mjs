@@ -110,12 +110,28 @@ try {
     console.log(`PASS Chromium ${suffix}: complete body, exact chunk target, source labels`)
   }
   const { documentId, unitId } = fixtures.docx
-  await call('Page.navigate', { url: `${web}/analysis/${documentId}` })
   const click = (selector, text) => `Array.from(document.querySelectorAll(${JSON.stringify(selector)})).find(e => e.textContent.trim() === ${JSON.stringify(text)})?.click()`
+  await recallLoop('browser')
+  // #278 L2: 无可用模型时，AI 入口仍要给出同一份配置引导，并保留确定性出口。
+  await call('Page.navigate', { url: `${web}/recall/${documentId}/${unitId}?mode=ai` })
+  await until(() => evaluate("document.body.innerText.includes('主动回忆 · 自主核对')"), 'AI recall route')
+  await evaluate(click('button', '获取 AI 学习任务'))
+  await until(() => evaluate("document.body.innerText.includes('还没有可用的模型') || document.body.innerText.includes('还没有选择')"), 'model guidance on the AI entry')
+  assert.ok(
+    await evaluate("Array.from(document.querySelectorAll('a')).some(a => a.textContent.includes('直接从资料开始回忆') && !a.href.includes('mode=ai'))"),
+    'AI 入口在缺模型时必须保留确定性出口',
+  )
+  assert.equal(
+    await evaluate("document.body.innerText.includes('任务请求失败')"),
+    false,
+    '缺模型不能被渲染成任务请求失败',
+  )
+  console.log('PASS Chromium AI entry without a provider: same model guidance, deterministic exit present, no generic failure')
+  await call('Page.navigate', { url: `${web}/analysis/${documentId}` })
   await until(() => evaluate("Array.from(document.querySelectorAll('a')).some(a => a.textContent.trim() === '阅读完整正文')"), 'map reading entry')
   await evaluate(click('a', '阅读完整正文'))
   await until(() => evaluate("document.body.innerText.includes('持久化正文（非规则摘要）')"), 'map -> reader')
-  await evaluate(click('a', '返回学习工作台 · 继续主动回忆'))
+  await evaluate(click('a', '旧版训练（兼容入口）'))
   await until(() => evaluate("Array.from(document.querySelectorAll('button')).some(b => b.textContent.trim() === '跳过本题')"), 'reader -> workbench')
   assert.equal(await evaluate('location.pathname'), `/study/${documentId}`)
   await evaluate(click('button', '跳过本题'))
@@ -126,9 +142,21 @@ try {
   assert.ok(await evaluate("new URLSearchParams(location.search).has('chunkId')"))
   console.log('PASS Chromium map -> reader -> workbench -> saved question evidence -> exact reader')
   async function recallLoop(environment) {
-    await evaluate(click('a', '开始无 Key 主动回忆'))
-    await until(() => evaluate("document.body.innerText.includes('无 Key 主动回忆')"), 'recall route')
-    await evaluate(click('button', '开始主动回忆'))
+    // 一条主线（#278）：页面标题只有一个，不再有「基础学习 · 无需 AI」这种并列
+    // 模式徽标。入口直接导航到该路由；导航链接本身由 ReadingPage 的单测与集成
+    // 测试覆盖，这里要验证的是回忆页自己。
+    await call('Page.navigate', { url: `${web}/recall/${documentId}/${unitId}` })
+    await until(() => evaluate("document.body.innerText.includes('主动回忆 · 自主核对')"), 'recall route')
+    assert.equal(
+      await evaluate("document.body.innerText.includes('基础学习') || document.body.innerText.includes('无需 AI')"),
+      false,
+      '回忆页不应再把无模型路径表述为并列的学习模式',
+    )
+    assert.ok(
+      await evaluate("Array.from(document.querySelectorAll('a')).some(a => a.href.includes('mode=ai') && a.textContent.includes('让 AI 出这道题'))"),
+      '确定性页面必须给出通向 AI 出题的动作',
+    )
+    await evaluate(click('button', '开始回忆'))
     await until(() => evaluate("document.body.innerText.includes('正在回忆')"), 'grounded recall delivery')
     assert.equal(await evaluate("document.body.innerText.includes('冻结参考内容与来源')"), false)
     assert.equal(await evaluate("document.body.innerText.includes('lesson_chart.png')"), false)
@@ -167,7 +195,6 @@ try {
     assert.equal(repeat.systemEvaluation.result, 'unknown')
     console.log(`PASS Chromium ${environment}: reader -> recall -> raw answer -> reference -> self-check revision -> history -> frozen review skip`)
   }
-  await recallLoop('browser')
   // This exercises the real desktop routing branch (DesktopPage -> AppStartupGate), NOT
   // native Tauri IPC/startup: without a Tauri host the gate can only reach its error view,
   // so route content is not asserted here.

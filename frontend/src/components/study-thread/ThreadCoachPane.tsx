@@ -113,7 +113,7 @@ export function ThreadCoachPane({
         >
           <ModelGuidance reason={unavailableReason} actionVariant="primary" />
           <p className="text-xs leading-relaxed text-[var(--secondary)]">
-            无 Key 时仍可使用原文对照与作品笔记。
+            不依赖模型时仍可使用原文对照与作品笔记。
           </p>
         </div>
       ) : null}

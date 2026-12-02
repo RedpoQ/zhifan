@@ -75,19 +75,20 @@ export function ReadingNav({ documentId, unitId, reading }: ReadingNavProps) {
               </Link>
             </Button>
           )}
+          {/* 主线是 AI 学习任务；「先自己复述」是同一页上的确定性能力，不是并列模式。 */}
           {documentId && unitId && (
             <Button variant="secondary" asChild className="gap-1.5">
-              <Link to={`/recall/${documentId}/${unitId}?mode=ai`}>
-                <Sparkles className="h-4 w-4 text-[var(--primary)]" />
-                AI 学习任务
+              <Link to={`/recall/${documentId}/${unitId}`}>
+                <BrainCircuit className="h-4 w-4" />
+                先自己复述一遍
               </Link>
             </Button>
           )}
           {documentId && unitId && (
             <Button variant="primary" asChild className="gap-1.5 font-medium shadow-sm">
-              <Link to={`/recall/${documentId}/${unitId}`}>
-                <BrainCircuit className="h-4 w-4" />
-                开始无 Key 主动回忆
+              <Link to={`/recall/${documentId}/${unitId}?mode=ai`}>
+                <Sparkles className="h-4 w-4 text-[var(--primary)]" />
+                AI 学习任务
               </Link>
             </Button>
           )}
