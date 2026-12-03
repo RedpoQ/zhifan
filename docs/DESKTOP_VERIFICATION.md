@@ -148,10 +148,48 @@ Agent 以**首次使用者**身份操作：只给目标和空运行目录，不�
 
 - **Windows 原生未接通**：`msedgedriver` 路径已有设计（`tauri:options` 等价物是 `ms:edgeOptions`），本机无法验证，不要写成支持。
 - **正式发布包**：安装器、便携 Python、签名不在本 Skill 范围。
-- **录像**：装了 `ffmpeg` 才汇编 `session.mp4`，否则保留 `frames/`（每步一帧 + 定时帧）。
+- **录像**：帧序列为主路径，`ffmpeg` 只影响能否额外得到一个视频。见 §10.1。
 - **无显示服务**：没有 `DISPLAY`/`WAYLAND_DISPLAY` 的环境报 `BLOCKED`，不降级成浏览器验证冒充桌面。
 - **导入格式**：只验证 Markdown；PDF/DOCX/PPTX `NOT RUN`。
 - **模型质量**：不在本轮范围。
+
+### 10.1 帧序列与录像
+
+`--record` 会在每 1.2 秒以及每次 `proof()` 抓一帧，写到 `evidence/frames/frame-NNNNN.png`，并同时维护 `evidence/frames.json` 索引：
+
+```json
+{
+  "scenario": "material-journey",
+  "intervalMs": 1200,
+  "frameCount": 11,
+  "video": null,
+  "videoNote": "not assembled: ffmpeg unavailable (spawn ffmpeg ENOENT)",
+  "frames": [
+    { "frame": 1, "at": "…", "afterAction": 1, "path": "frames/frame-00001.png", "bytes": 77611 }
+  ]
+}
+```
+
+`afterAction` 是该帧之前 `actions.jsonl` 的最后一行序号（0 表示第一个动作之前）。靠它可以从一个帧回到产生它的那次操作，而不是翻一堆同名图。
+
+**没有 ffmpeg 是主路径，不是故障。** 索引与帧序列本身就是可回放的最小证据；要视频时任何工具都能合成，例如：
+
+```bash
+ffmpeg -framerate 1 -i evidence/frames/frame-%05d.png -c:v libvpx-vp9 session.webm
+```
+
+装了 `ffmpeg` 时 `stopRecording()` 会额外汇编 `session.webm`。选 webm 而非 mp4：VP8/VP9 编码器随 ffmpeg 自带，H.264 常要另装编码库。
+
+**保留策略**（`applyRetention`，在拿到最终状态后执行）：
+
+| 运行结果 | 帧 |
+| --- | --- |
+| `PASS` | 只留第一帧与最后一帧；`frames.json` 仍记录全部帧与各自对应的动作 |
+| `FAIL` | 全部保留 —— 出错那一刻正是要看的东西 |
+
+**上限**：默认 1.2 秒一帧、最多 600 帧（约 20 分钟）。到达上限时停止录制并往 `actions.jsonl` 写一条 `recording-stopped`，写明原因，不做静默截断。640×480 级别的一帧约 80–110 KB，因此一次失败运行的上限量级约 65 MB；`PASS` 运行固定两张。
+
+录像与帧序列只留在本地 `.logs/`，不进 PR 证据，也不进 nightly 的 artifact 白名单以外的地方。
 
 ## 11. CI 策略
 
