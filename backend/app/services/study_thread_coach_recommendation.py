@@ -47,6 +47,7 @@ from app.services.study_thread_common import (
     writable_thread_connection,
 )
 from app.services.study_thread_receipts import (
+    COACH_RECOMMENDATION_COMMAND,
     fingerprint_payload,
     replay_receipt,
     store_receipt,
@@ -59,11 +60,6 @@ from app.storage.study_thread_repository import (
 
 #: Receipt key namespace. One recommendation has one acceptance, forever.
 RECEIPT_PREFIX = "coach-recommendation:"
-ACCEPT_COMMAND = "accept_coach_recommendation"
-#: The receipt a practice recommendation's acceptance *is*: the challenge command
-#: itself, so the challenge row and the receipt commit in one transaction.
-START_CHALLENGE_COMMAND = "start_challenge"
-
 STATUS_AVAILABLE = "available"
 STATUS_ACCEPTED = "accepted"
 STATUS_EXPIRED = "expired"
@@ -117,6 +113,7 @@ def attach_recommendations(
                 item["status"] = _status_for(
                     conn,
                     recommendation_id=str(item["recommendationId"]),
+                    thread_id=thread_id,
                     accepted_revision=int(item["threadRevision"]),
                     current_revision=revisions[thread_id],
                 )
@@ -139,16 +136,26 @@ def _status_for(
     conn: sqlite3.Connection,
     *,
     recommendation_id: str,
+    thread_id: str,
     accepted_revision: int,
     current_revision: int | None,
 ) -> str:
-    if find_receipt(conn, receipt_key(recommendation_id)) is not None:
+    if _acceptance_receipt(conn, thread_id, receipt_key(recommendation_id)) is not None:
         return STATUS_ACCEPTED
     if current_revision is None or current_revision != accepted_revision:
         # A missing thread cannot accept anything, and a moved thread means the
         # task the recommendation was written about is no longer current.
         return STATUS_EXPIRED
     return STATUS_AVAILABLE
+
+
+def _acceptance_receipt(
+    conn: sqlite3.Connection, thread_id: str, key: str
+) -> sqlite3.Row | None:
+    row = find_receipt(conn, key)
+    if row is None or row["thread_id"] != thread_id or row["command"] != COACH_RECOMMENDATION_COMMAND:
+        return None
+    return row
 
 
 # ---------------------------------------------------------------------------
@@ -180,7 +187,7 @@ def accept_recommendation(
     with readable_thread_connection(db_path) as conn:
         thread = require_thread(conn, identifier)
         ref = _find_recommendation(conn, thread, recommendation)
-        replayed = find_receipt(conn, key)
+        replayed = _acceptance_receipt(conn, identifier, key)
         already = (
             None if replayed is None else _replayed(replayed, thread=thread)
         )
@@ -414,7 +421,7 @@ def _accept_explain(
     target = {"kind": coach_review.KIND_EXPLAIN_STEP, "prompt": prompt}
     fingerprint = fingerprint_payload(
         {
-            "op": ACCEPT_COMMAND,
+            "op": COACH_RECOMMENDATION_COMMAND,
             "threadId": thread_id,
             "recommendationId": recommendation,
             "kind": coach_review.KIND_EXPLAIN_STEP,
@@ -451,7 +458,7 @@ def _accept_explain(
                 conn,
                 key=key,
                 thread_id=thread_id,
-                command=ACCEPT_COMMAND,
+                command=COACH_RECOMMENDATION_COMMAND,
                 fingerprint=fingerprint,
                 result={"threadId": thread_id, "target": target},
                 timestamp=timestamp,
@@ -484,15 +491,8 @@ def _replayed(
             404,
             details={"reason": REASON_RECOMMENDATION_NOT_FOUND},
         )
-    if str(receipt["command"]) == START_CHALLENGE_COMMAND:
-        challenge = result.get("challenge")
-        if not isinstance(challenge, Mapping):
-            raise StudyThreadError(
-                "RESOURCE_NOT_FOUND",
-                "这条建议的接受回执不可读取，请刷新线程。",
-                404,
-                details={"reason": REASON_RECOMMENDATION_NOT_FOUND},
-            )
+    challenge = result.get("challenge")
+    if isinstance(challenge, Mapping):
         target: dict[str, Any] = {
             "kind": "challenge",
             "challengeId": str(challenge["id"]),
@@ -517,13 +517,11 @@ def _replayed(
 
 
 __all__ = [
-    "ACCEPT_COMMAND",
     "REASON_ACTIVE_CHALLENGE_CONFLICT",
     "REASON_RECOMMENDATION_EXPIRED",
     "REASON_RECOMMENDATION_NOT_FOUND",
     "REASON_THREAD_REVISION_STALE",
     "RECEIPT_PREFIX",
-    "START_CHALLENGE_COMMAND",
     "STATUS_ACCEPTED",
     "STATUS_AVAILABLE",
     "STATUS_EXPIRED",

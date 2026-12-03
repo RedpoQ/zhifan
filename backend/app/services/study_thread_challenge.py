@@ -56,6 +56,7 @@ from app.services.study_thread_common import (
     writable_thread_connection,
 )
 from app.services.study_thread_receipts import (
+    COACH_RECOMMENDATION_COMMAND,
     fingerprint_payload,
     replay_receipt,
     require_key,
@@ -263,9 +264,10 @@ def start_challenge(
         message="出题提示不能为空。",
         max_length=MAX_SUMMARY_LENGTH,
     )
+    command = "start_challenge" if allow_active_reuse else COACH_RECOMMENDATION_COMMAND
     fingerprint = fingerprint_payload(
         {
-            "op": "start_challenge",
+            "op": command,
             "threadId": identifier,
             "expectedThreadRevision": expected,
             "mode": stored_mode,
@@ -399,7 +401,7 @@ def start_challenge(
             conn,
             key=key,
             thread_id=identifier,
-            command="start_challenge",
+            command=command,
             fingerprint=fingerprint,
             result=result,
             timestamp=timestamp,

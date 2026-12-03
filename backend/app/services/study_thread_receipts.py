@@ -13,6 +13,8 @@ from app.services.study_thread_common import (
 )
 from app.storage.study_thread_repository import find_receipt, insert_receipt
 
+COACH_RECOMMENDATION_COMMAND = "accept_coach_recommendation"
+
 
 def fingerprint_payload(payload: Mapping[str, Any]) -> str:
     import hashlib

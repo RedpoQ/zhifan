@@ -345,6 +345,38 @@ def test_accept_opens_one_challenge_and_replays_the_receipt(
     assert row["practice_question_id"] == OTHER_QUESTION_ID
 
 
+@pytest.mark.parametrize("same_thread", [False, True])
+def test_an_ordinary_challenge_receipt_is_not_a_recommendation_acceptance(
+    db_path: Path, services, api: TestClient, monkeypatch: pytest.MonkeyPatch, same_thread: bool
+) -> None:
+    thread = _thread(db_path)
+    item_id = _saved_answer(db_path, monkeypatch, thread)
+    recommendation, _ = _recommendation(services, api, thread, item_id)
+    other = thread if same_thread else _thread(db_path, key="unrelated-thread")
+    challenge_service.start_challenge(
+        other["id"],
+        db_path=db_path,
+        idempotency_key=recommendation_service.receipt_key(recommendation["recommendationId"]),
+        expected_thread_revision=other["revision"],
+        mode="manual",
+        prompt_body="这是普通出题命令。",
+    )
+
+    refreshed, = _statuses(api, thread["conversationId"])
+    assert refreshed["status"] == ("expired" if same_thread else "available")
+    response = api.post(
+        f"/api/study-threads/{thread['id']}/coach-recommendations/{recommendation['recommendationId']}/accept",
+        json={"expectedThreadRevision": recommendation["threadRevision"]},
+    )
+    assert response.status_code == 409, response.text
+    detail = response.json()["detail"]
+    if same_thread:
+        assert detail["reason"] == "recommendation_expired"
+    else:
+        assert detail["code"] == "IDEMPOTENCY_CONFLICT"
+    assert _count(db_path, "SELECT COUNT(*) FROM study_thread_challenges;") == 1
+
+
 def test_concurrent_accept_creates_exactly_one_challenge(
     db_path: Path, services, api: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
