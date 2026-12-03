@@ -373,6 +373,26 @@
   }
 }
 
+@keyframes zhifan-startup-exit {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+.zhifan-startup-exit {
+  animation: zhifan-startup-exit var(--duration-panel, 150ms) var(--ease-desktop) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .zhifan-startup-exit {
+    animation: none;
+    opacity: 0;
+  }
+}
+
 .motion-backdrop-enter {
   animation: motion-backdrop-in var(--duration-micro) var(--ease-desktop) both;
 }

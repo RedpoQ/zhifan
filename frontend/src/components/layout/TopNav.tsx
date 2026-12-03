@@ -13,6 +13,8 @@ interface TopNavProps {
    * 没有它时中间仍然是纯伸缩空间——顶栏不自己决定画什么。
    */
   tabs?: ReactNode
+  /** 半屏（760px–1000px）收紧间距，为中央标签条留足宽度。 */
+  compact?: boolean
 }
 
 /**
@@ -32,7 +34,7 @@ interface TopNavProps {
  * 抵消文档滚动，文档不再滚动后它是多余的第二套“固定”逻辑（叠 `z-index` 去抢层叠）。
  */
 export const TopNav = forwardRef<HTMLDivElement, TopNavProps>(function TopNav(
-  { onNavigationClose, actions, tabs },
+  { onNavigationClose, actions, tabs, compact = false },
   slotRef,
 ) {
   const location = useLocation()
@@ -41,8 +43,13 @@ export const TopNav = forwardRef<HTMLDivElement, TopNavProps>(function TopNav(
   return (
     <header
       data-testid="shell-topbar"
+      data-compact={compact ? 'true' : undefined}
       data-tauri-drag-region
-      className="flex min-h-11 shrink-0 items-center gap-2 border-b border-[var(--border)] bg-[var(--panel-bg)]/90 px-3 backdrop-blur-sm md:h-9 md:min-h-9 md:px-4"
+      className={
+        compact
+          ? 'flex min-h-11 shrink-0 items-center gap-1.5 border-b border-[var(--border)] bg-[var(--panel-bg)]/90 px-2.5 backdrop-blur-sm md:h-9 md:min-h-9 md:px-3'
+          : 'flex min-h-11 shrink-0 items-center gap-2 border-b border-[var(--border)] bg-[var(--panel-bg)]/90 px-3 backdrop-blur-sm md:h-9 md:min-h-9 md:px-4'
+      }
     >
       <MobileNavigation onNavigationClose={onNavigationClose} />
       {/*
@@ -57,7 +64,11 @@ export const TopNav = forwardRef<HTMLDivElement, TopNavProps>(function TopNav(
       >
         {tabs ?? null}
       </div>
-      {actions ? <div className="flex shrink-0 items-center gap-2">{actions}</div> : null}
+      {actions ? (
+        <div className={compact ? 'flex shrink-0 items-center gap-1.5' : 'flex shrink-0 items-center gap-2'}>
+          {actions}
+        </div>
+      ) : null}
     </header>
   )
 })

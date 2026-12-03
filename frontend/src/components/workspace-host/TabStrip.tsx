@@ -19,10 +19,11 @@
  * 目标分区决定，store 负责解析源分区。
  */
 
-import { useEffect, useRef, type DragEvent, type KeyboardEvent } from 'react'
+import { useEffect, useLayoutEffect, useRef, type DragEvent, type KeyboardEvent } from 'react'
 import { Columns2, X } from 'lucide-react'
 
 import { OpenContentButton } from './OpenContentButton'
+import { MOTION_DURATION_MICRO, animateTransform } from '@/lib/motion'
 import { contentKindLabel, isUnresolvedContent } from '@/lib/workspace/content-ref'
 import type { Pane, Tab } from '@/lib/workspace/layout'
 import type { WorkspaceStore } from '@/lib/workspace/workspace-store'
@@ -46,7 +47,37 @@ export function TabStrip({ paneId, pane, store, focused, variant = 'pane' }: Tab
   useTabTitlesVersion()
   const topbar = variant === 'topbar'
   const listRef = useRef<HTMLDivElement>(null)
+  const prevTabLeftRef = useRef<Map<string, number>>(new Map())
   const hasTabs = pane.tabs.length > 0
+  const tabOrderKey = pane.tabs.map((tab) => tab.tabId).join('|')
+
+  useLayoutEffect(() => {
+    const list = listRef.current
+    if (!list) {
+      prevTabLeftRef.current.clear()
+      return
+    }
+    const nextLeft = new Map<string, number>()
+    const items = list.querySelectorAll<HTMLElement>('[data-tab-item]')
+    items.forEach((item) => {
+      const tabId = item.getAttribute('data-tab-item')
+      if (!tabId) return
+      const currentLeft = item.offsetLeft
+      nextLeft.set(tabId, currentLeft)
+      const previousLeft = prevTabLeftRef.current.get(tabId)
+      if (previousLeft !== undefined) {
+        const dx = previousLeft - currentLeft
+        if (Math.abs(dx) > 1) {
+          animateTransform(
+            item,
+            [{ transform: `translateX(${dx}px)` }, { transform: 'translateX(0)' }],
+            { duration: MOTION_DURATION_MICRO },
+          )
+        }
+      }
+    })
+    prevTabLeftRef.current = nextLeft
+  }, [paneId, tabOrderKey])
 
   /**
    * 纵向滚轮 → 横向滚动（只限顶栏变体）。
@@ -172,7 +203,7 @@ export function TabStrip({ paneId, pane, store, focused, variant = 'pane' }: Tab
               : `${kindLabel} · ${resourceId}`
 
             return (
-              <div key={tab.tabId} className="flex shrink-0 items-center gap-0.5">
+              <div key={tab.tabId} data-tab-item={tab.tabId} className="flex shrink-0 items-center gap-0.5">
                 <button
                   type="button"
                   role="tab"

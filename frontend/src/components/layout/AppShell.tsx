@@ -349,6 +349,7 @@ export function AppShell() {
             <TopNav
               ref={setTopNavSlot}
               onNavigationClose={onNavigationClose}
+              compact={isHalfScreen}
               tabs={
                 topbarPane ? (
                   <TabStrip
@@ -367,11 +368,15 @@ export function AppShell() {
                     variant="ghost"
                     aria-label="快速跳转"
                     title={`快速跳转（${commandPaletteShortcutLabel()}）`}
-                    className="h-8 min-h-8 gap-2 border border-[var(--border)] bg-[var(--surface)] px-2 text-xs text-[var(--secondary)] hover:border-[var(--border-strong)] hover:bg-[var(--state-hover)] hover:text-[var(--ink)]"
+                    className={
+                      isHalfScreen
+                        ? 'h-8 min-h-8 gap-1 border border-[var(--border)] bg-[var(--surface)] px-1.5 text-xs text-[var(--secondary)] hover:border-[var(--border-strong)] hover:bg-[var(--state-hover)] hover:text-[var(--ink)]'
+                        : 'h-8 min-h-8 gap-2 border border-[var(--border)] bg-[var(--surface)] px-2 text-xs text-[var(--secondary)] hover:border-[var(--border-strong)] hover:bg-[var(--state-hover)] hover:text-[var(--ink)]'
+                    }
                     onClick={() => setPaletteOpen(true)}
                   >
                     <Icon icon={Search} className="h-5 w-5" />
-                    <span className="hidden sm:inline">跳转</span>
+                    {isHalfScreen ? null : <span className="hidden sm:inline">跳转</span>}
                     <kbd
                       data-testid="command-palette-shortcut"
                       className="hidden rounded-control border border-[var(--border)] bg-[var(--panel-bg)] px-1 text-xs font-normal text-[var(--outline)] sm:inline"
