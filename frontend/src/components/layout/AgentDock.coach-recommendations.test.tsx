@@ -34,6 +34,7 @@ vi.mock('@/lib/clients/study-threads', async (importOriginal) => {
   return {
     ...actual,
     acceptCoachRecommendation: vi.fn(),
+    startCoachExplain: vi.fn(),
   }
 })
 
@@ -49,6 +50,7 @@ const getRunEvents = vi.mocked(agent.getRunEvents)
 const listMessages = vi.mocked(agent.listMessages)
 const getLearningContext = vi.mocked(agent.getLearningContext)
 const acceptCoachRecommendation = vi.mocked(studyThreads.acceptCoachRecommendation)
+const startCoachExplain = vi.mocked(studyThreads.startCoachExplain)
 const getConfigStatus = vi.mocked(desktopConfig.getConfigStatus)
 
 let navigateForTest: ((to: string) => void) | null = null
@@ -70,6 +72,24 @@ function renderDockAt(initialEntry: string) {
       </Routes>
     </MemoryRouter>,
   )
+}
+
+function runView(runId: string, state: agent.RunState): Awaited<ReturnType<typeof agent.getRun>> {
+  const terminal = agent.TERMINAL_RUN_STATES.has(state)
+  return {
+    runId,
+    conversationId: 'conv_1',
+    state,
+    runtimeKind: 'dsh',
+    finishReason: terminal ? state : null,
+    errorCode: null,
+    errorMessage: null,
+    httpStatus: null,
+    providerCode: null,
+    lastSeq: terminal ? 1 : 0,
+    createdAt: '2026-12-03T00:00:00Z',
+    updatedAt: terminal ? '2026-12-03T00:00:01Z' : '2026-12-03T00:00:00Z',
+  }
 }
 
 function recommendationMessage(
@@ -111,6 +131,7 @@ beforeEach(() => {
   listMessages.mockReset()
   getLearningContext.mockReset()
   acceptCoachRecommendation.mockReset()
+  startCoachExplain.mockReset()
   getConfigStatus.mockReset()
 
   getConfigStatus.mockResolvedValue({
@@ -254,7 +275,7 @@ describe('AgentDock coach recommendations (#351)', () => {
     expect(threadWorkbenchBridge.getSnapshot().acceptedChallengeFocus).toBeNull()
   })
 
-  it('explain_step 在右栏发起追问且不切走中央视图；教练忙时保留按钮可重试', async () => {
+  it('explain_step：教练忙时保留按钮可重试，既不接受也不发起', async () => {
     listMessages.mockResolvedValue({
       conversationId: 'conv_1',
       messages: [
@@ -319,69 +340,235 @@ describe('AgentDock coach recommendations (#351)', () => {
     expect(screen.getByTestId('coach-recommendation-accept-rec_explain')).toBeEnabled()
     expect(acceptCoachRecommendation).not.toHaveBeenCalled()
 
-    // 当前 run 结束后重试，成功在右栏发送 prompt 且中央留在 explainer
-    getRun.mockResolvedValueOnce({
-      runId: 'run_other',
-      conversationId: 'conv_1',
-      state: 'completed',
-      runtimeKind: 'dsh',
-      finishReason: 'completed',
-      errorCode: null,
-      errorMessage: null,
-      httpStatus: null,
-      providerCode: null,
-      lastSeq: 1,
-      createdAt: '2026-12-03T00:00:00Z',
-      updatedAt: '2026-12-03T00:00:01Z',
-    })
+    expect(startCoachExplain).not.toHaveBeenCalled()
+
+    // 收尾：让跟踪中的 run 进入终态，不留下未结束的轮询
+    getRun.mockResolvedValue(runView('run_other', 'completed'))
     await waitFor(() => expect(agentSession.getSnapshot().run?.state).toBe('completed'))
+  })
+
+  it('explain_step：先接受回执再发起这一步解释，不经 createRun，中央留在 explainer', async () => {
+    listMessages.mockResolvedValue({
+      conversationId: 'conv_1',
+      messages: [
+        recommendationMessage({
+          recommendationId: 'rec_explain',
+          kind: 'explain_step',
+          title: '继续解释这一步理由',
+          reason: '原题边界尚不明确，先走一步分解。',
+        }),
+      ],
+      nextCursor: 2,
+      hasMore: false,
+    })
+
+    await agentSession.bindStudyThread({ studyThreadId: 'thread_1', conversationId: 'conv_1' })
+    threadWorkbenchBridge.setActiveThread({
+      threadId: 'thread_1',
+      threadRevision: 4,
+      title: '线程一',
+    })
+    threadWorkbenchBridge.switchTab('thread_1', 'explainer')
+
+    renderDockAt('/threads/thread_1')
+
+    const callOrder: string[] = []
+    acceptCoachRecommendation.mockImplementation(async () => {
+      callOrder.push('accept')
+      return {
+        status: 'applied',
+        threadId: 'thread_1',
+        threadRevision: 5,
+        target: { kind: 'explain_step', prompt: '请解释上一步中为什么右边界要减 1。' },
+      }
+    })
+    startCoachExplain.mockImplementation(async () => {
+      callOrder.push('explain')
+      return {
+        status: 'applied',
+        threadId: 'thread_1',
+        recommendationId: 'rec_explain',
+        conversationId: 'conv_1',
+        runId: 'run_explain_1',
+      }
+    })
+    getRun.mockResolvedValue(runView('run_explain_1', 'completed'))
+    getRunEvents.mockResolvedValue({ runId: 'run_explain_1', events: [], nextCursor: 0, hasMore: false })
+
+    fireEvent.click(await screen.findByTestId('coach-recommendation-accept-rec_explain'))
+
+    await waitFor(() => {
+      expect(startCoachExplain).toHaveBeenCalledWith(
+        'thread_1',
+        'rec_explain',
+        expect.any(AbortSignal),
+      )
+    })
+    expect(callOrder).toEqual(['accept', 'explain'])
+    expect(createRun).not.toHaveBeenCalled()
+    expect(threadWorkbenchBridge.getTabForThread('thread_1')).toBe('explainer')
+  })
+
+  it('explain_step：发起失败可重试，状态只来自回读', async () => {
+    listMessages.mockResolvedValue({
+      conversationId: 'conv_1',
+      messages: [
+        recommendationMessage({
+          recommendationId: 'rec_explain',
+          kind: 'explain_step',
+          title: '继续解释这一步理由',
+          reason: '原题边界尚不明确，先走一步分解。',
+        }),
+      ],
+      nextCursor: 2,
+      hasMore: false,
+    })
+
+    await agentSession.bindStudyThread({ studyThreadId: 'thread_1', conversationId: 'conv_1' })
+    renderDockAt('/threads/thread_1')
 
     acceptCoachRecommendation.mockResolvedValue({
       status: 'applied',
       threadId: 'thread_1',
-      threadRevision: 4,
+      threadRevision: 5,
       target: { kind: 'explain_step', prompt: '请解释上一步中为什么右边界要减 1。' },
     })
+    startCoachExplain.mockRejectedValueOnce(
+      new StudyThreadApiError(
+        'model not configured',
+        'MODEL_NOT_CONFIGURED',
+        503,
+        undefined,
+        'no_active_provider',
+      ),
+    )
 
-    createRun.mockResolvedValueOnce({
-      runId: 'run_explain_1',
+    fireEvent.click(await screen.findByTestId('coach-recommendation-accept-rec_explain'))
+
+    const failure = await screen.findByTestId('coach-recommendation-feedback-rec_explain')
+    expect(failure).toHaveAttribute('data-feedback-reason', 'model_not_configured')
+    const retryBtn = screen.getByTestId('coach-recommendation-accept-rec_explain')
+    expect(retryBtn).toBeEnabled()
+    expect(retryBtn).toHaveTextContent('重试这一步解释')
+
+    // 服务端事实仍是「已接受、但这步解释没发出去」：刷新回读后按钮依旧可重试
+    listMessages.mockResolvedValue({
       conversationId: 'conv_1',
-      state: 'running',
-      runtimeKind: 'dsh',
-      finishReason: null,
-      errorCode: null,
-      errorMessage: null,
-      httpStatus: null,
-      providerCode: null,
-      lastSeq: 0,
-      createdAt: '2026-12-03T00:00:01Z',
-      updatedAt: '2026-12-03T00:00:01Z',
+      messages: [
+        recommendationMessage({
+          recommendationId: 'rec_explain',
+          kind: 'explain_step',
+          title: '继续解释这一步理由',
+          reason: '原题边界尚不明确，先走一步分解。',
+          status: 'accepted',
+          explainRunId: null,
+        }),
+      ],
+      nextCursor: 2,
+      hasMore: false,
     })
-    getRun.mockResolvedValue({
-      runId: 'run_explain_1',
+    await act(async () => {
+      await agentSession.refreshTranscript()
+    })
+
+    expect(screen.getByTestId('coach-recommendation-accept-rec_explain')).toBeEnabled()
+    expect(screen.getByTestId('coach-recommendation-accept-rec_explain')).toHaveTextContent(
+      '重试这一步解释',
+    )
+    expect(screen.getByTestId('coach-recommendation-rec_explain')).toHaveAttribute(
+      'data-recommendation-status',
+      'accepted',
+    )
+  })
+
+  it('explain_step：重试成功只再发一次，回读带 explainRunId 后按钮禁用为已发起', async () => {
+    listMessages.mockResolvedValue({
       conversationId: 'conv_1',
-      state: 'completed',
-      runtimeKind: 'dsh',
-      finishReason: 'completed',
-      errorCode: null,
-      errorMessage: null,
-      httpStatus: null,
-      providerCode: null,
-      lastSeq: 1,
-      createdAt: '2026-12-03T00:00:01Z',
-      updatedAt: '2026-12-03T00:00:02Z',
+      messages: [
+        recommendationMessage({
+          recommendationId: 'rec_explain',
+          kind: 'explain_step',
+          title: '继续解释这一步理由',
+          reason: '原题边界尚不明确，先走一步分解。',
+          status: 'accepted',
+          explainRunId: null,
+        }),
+      ],
+      nextCursor: 2,
+      hasMore: false,
     })
+
+    await agentSession.bindStudyThread({ studyThreadId: 'thread_1', conversationId: 'conv_1' })
+    threadWorkbenchBridge.setActiveThread({
+      threadId: 'thread_1',
+      threadRevision: 4,
+      title: '线程一',
+    })
+    threadWorkbenchBridge.switchTab('thread_1', 'explainer')
+
+    renderDockAt('/threads/thread_1')
+
+    const retryBtn = await screen.findByTestId('coach-recommendation-accept-rec_explain')
+    expect(retryBtn).toBeEnabled()
+    expect(retryBtn).toHaveTextContent('重试这一步解释')
+
+    // 已接受：重试不再重复 accept
+    startCoachExplain.mockRejectedValueOnce(
+      new StudyThreadApiError(
+        'model not configured',
+        'MODEL_NOT_CONFIGURED',
+        503,
+        undefined,
+        'no_active_provider',
+      ),
+    )
+    fireEvent.click(retryBtn)
+    await screen.findByTestId('coach-recommendation-feedback-rec_explain')
+    expect(acceptCoachRecommendation).not.toHaveBeenCalled()
+
+    // 服务端记录下了这次 run：重试前把回读切到带 explainRunId 的投影
+    listMessages.mockResolvedValue({
+      conversationId: 'conv_1',
+      messages: [
+        recommendationMessage({
+          recommendationId: 'rec_explain',
+          kind: 'explain_step',
+          title: '继续解释这一步理由',
+          reason: '原题边界尚不明确，先走一步分解。',
+          status: 'accepted',
+          explainRunId: 'run_explain_1',
+        }),
+      ],
+      nextCursor: 2,
+      hasMore: false,
+    })
+    startCoachExplain.mockResolvedValueOnce({
+      status: 'applied',
+      threadId: 'thread_1',
+      recommendationId: 'rec_explain',
+      conversationId: 'conv_1',
+      runId: 'run_explain_1',
+    })
+    getRun.mockResolvedValue(runView('run_explain_1', 'completed'))
     getRunEvents.mockResolvedValue({ runId: 'run_explain_1', events: [], nextCursor: 0, hasMore: false })
 
-    fireEvent.click(screen.getByTestId('coach-recommendation-accept-rec_explain'))
+    const secondClick = screen.getByTestId('coach-recommendation-accept-rec_explain')
+    fireEvent.click(secondClick)
+    fireEvent.click(secondClick)
 
     await waitFor(() => {
-      expect(createRun).toHaveBeenCalledWith(
-        expect.objectContaining({ input: '请解释上一步中为什么右边界要减 1。' }),
-        expect.any(AbortSignal),
-      )
+      expect(screen.getByTestId('coach-recommendation-accept-rec_explain')).toBeDisabled()
     })
-    expect(threadWorkbenchBridge.getTabForThread('thread_1')).toBe('explainer')
+    expect(startCoachExplain).toHaveBeenCalledTimes(2)
+    expect(acceptCoachRecommendation).not.toHaveBeenCalled()
+    expect(screen.getByTestId('coach-recommendation-accept-rec_explain')).toHaveTextContent(
+      '已发起这一步解释',
+    )
+    expect(screen.getByTestId('coach-recommendation-rec_explain')).toHaveAttribute(
+      'data-recommendation-status',
+      'accepted',
+    )
+    expect(screen.getByText('已发起')).toBeInTheDocument()
   })
 
   it('刷新后重绑定线程可从持久化消息恢复 recommendation 及状态', async () => {

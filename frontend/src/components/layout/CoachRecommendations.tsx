@@ -20,6 +20,16 @@ type RecommendationFeedback = {
   message: string
 }
 
+/**
+ * 这一步解释是否**真的发起过**。
+ *
+ * 唯一依据是服务端投影里的 `explainRunId`：`status === 'accepted'` 只代表接受
+ * 回执，不能拿它当「已发起」（否则发送失败后按钮永久禁用，刷新也回不来）。
+ */
+function explainAlreadyStarted(rec: CoachRecommendation): boolean {
+  return rec.kind === 'explain_step' && rec.status === 'accepted' && Boolean(rec.explainRunId)
+}
+
 function actionLabel(
   rec: CoachRecommendation,
   accepting: boolean,
@@ -30,7 +40,9 @@ function actionLabel(
     return rec.status === 'accepted' ? '打开建议练习' : '做一道针对练习'
   }
   if (accepting) return '正在发送…'
-  return rec.status === 'accepted' ? '已发起这一步解释' : '继续这一步解释'
+  if (explainAlreadyStarted(rec)) return '已发起这一步解释'
+  // 已采纳但没发起过（接受回执到了、发送失败；或刷新后仍是这个状态）：重试就是这一步。
+  return rec.status === 'accepted' ? '重试这一步解释' : '继续这一步解释'
 }
 
 function recommendationReasonMessage(reason: StudyThreadApiError): {
@@ -129,9 +141,44 @@ export function CoachRecommendations({
     }
   }
 
+  /**
+   * 发起一次「解释这一步」。
+   *
+   * 顺序固定：还没采纳 → 先取接受回执（它只代表回执）；已采纳 → 直接请求发起，
+   * 不重复 accept。失败一律留下可重试的 alert；「已发起」永远等下一次回读投影。
+   */
+  async function requestExplainStep(rec: CoachRecommendation) {
+    if (rec.status === 'available') {
+      const accepted = await acceptCoachRecommendation(rec.threadId, rec.recommendationId, {
+        expectedThreadRevision: rec.threadRevision,
+      })
+      if (accepted.target.kind !== 'explain_step') {
+        setFeedback(rec.recommendationId, {
+          kind: 'error',
+          reason: 'recommendation_not_explain',
+          message: '这条建议不是「解释这一步」，无法发起解释。',
+        })
+        return
+      }
+      // 接受回执已到：先按回执记为已采纳；是否已发起仍只看回读投影。
+      agentSession.updateRecommendationStatus(rec.recommendationId, 'accepted')
+    }
+
+    const started = await agentSession.startCoachExplain(rec.threadId, rec.recommendationId)
+    if (!started.ok) {
+      setFeedback(rec.recommendationId, {
+        kind: 'error',
+        reason: started.kind === 'busy' ? 'conversation_busy' : started.kind,
+        message: started.message,
+      })
+      return
+    }
+    // 成功不写本地成功状态：adoptRun + refreshTranscript 已在 store 里做过，投影自带事实。
+  }
+
   async function handleAccept(rec: CoachRecommendation) {
     if (rec.status === 'expired') return
-    if (rec.kind === 'explain_step' && rec.status === 'accepted') return
+    if (explainAlreadyStarted(rec)) return
     if (inFlightRef.current.has(rec.recommendationId)) return
 
     if (rec.kind === 'explain_step') {
@@ -155,55 +202,44 @@ export function CoachRecommendations({
     setFeedback(rec.recommendationId, null)
 
     try {
+      if (rec.kind === 'explain_step') {
+        await requestExplainStep(rec)
+        return
+      }
+
       const result = await acceptCoachRecommendation(rec.threadId, rec.recommendationId, {
         expectedThreadRevision: rec.threadRevision,
       })
 
-      if (result.target.kind === 'challenge') {
-        agentSession.updateRecommendationStatus(rec.recommendationId, 'accepted')
-        if (isStillOnSourceThread(rec.threadId, routeThreadIdRef.current)) {
-          threadWorkbenchBridge.openAcceptedChallenge(rec.threadId, result.target.challengeId)
-          await threadWorkbenchBridge.getSnapshot().onRefreshBundle?.()
-          setFeedback(rec.recommendationId, {
-            kind: 'info',
-            reason: result.status,
-            message:
-              result.status === 'already_applied'
-                ? '已回到这条建议对应的正式练习。'
-                : '已在中央打开针对练习。',
-          })
-        } else {
-          setFeedback(rec.recommendationId, {
-            kind: 'info',
-            reason: 'background_thread',
-            message: '已为来源线程准备好这道练习，切回原线程即可作答，未打断当前视图。',
-          })
-        }
-        return
-      }
-
-      const snap = agentSession.getSnapshot()
-      const coachBusy =
-        snap.sending || (snap.run !== null && !TERMINAL_RUN_STATES.has(snap.run.state))
-      if (coachBusy) {
+      if (result.target.kind !== 'challenge') {
         setFeedback(rec.recommendationId, {
           kind: 'error',
-          reason: 'conversation_busy',
-          message: '教练正在回复上一条，请等待完成或先停止后再继续这一步解释。',
+          reason: 'recommendation_target_mismatch',
+          message: '这条建议返回的并不是正式练习，请刷新当前线程后再试。',
         })
         return
       }
 
-      const sent = await agentSession.send(result.target.prompt)
-      if (!sent) {
-        setFeedback(rec.recommendationId, {
-          kind: 'error',
-          reason: 'send_failed',
-          message: agentSession.getSnapshot().error || '发起这一步解释失败，请稍后重试。',
-        })
-        return
-      }
       agentSession.updateRecommendationStatus(rec.recommendationId, 'accepted')
+      if (isStillOnSourceThread(rec.threadId, routeThreadIdRef.current)) {
+        threadWorkbenchBridge.openAcceptedChallenge(rec.threadId, result.target.challengeId)
+        await threadWorkbenchBridge.getSnapshot().onRefreshBundle?.()
+        setFeedback(rec.recommendationId, {
+          kind: 'info',
+          reason: result.status,
+          message:
+            result.status === 'already_applied'
+              ? '已回到这条建议对应的正式练习。'
+              : '已在中央打开针对练习。',
+        })
+      } else {
+        setFeedback(rec.recommendationId, {
+          kind: 'info',
+          reason: 'background_thread',
+          message: '已为来源线程准备好这道练习，切回原线程即可作答，未打断当前视图。',
+        })
+      }
+      return
     } catch (reason) {
       if (reason instanceof StudyThreadApiError) {
         const mapped = recommendationReasonMessage(reason)
@@ -237,7 +273,7 @@ export function CoachRecommendations({
         const disabled =
           accepting ||
           rec.status === 'expired' ||
-          (rec.kind === 'explain_step' && rec.status === 'accepted')
+          explainAlreadyStarted(rec)
         const canOpenActiveChallenge =
           feedback?.reason === 'active_challenge_conflict' &&
           isStillOnSourceThread(rec.threadId, routeThreadId)
@@ -257,7 +293,7 @@ export function CoachRecommendations({
               <p className="font-semibold text-[var(--ink)]">{rec.title}</p>
               {rec.status === 'accepted' ? (
                 <span className="rounded-control bg-[var(--panel-bg)] px-2 py-0.5 text-[11px] font-medium text-[var(--secondary)]">
-                  已采纳
+                  {explainAlreadyStarted(rec) ? '已发起' : '已采纳'}
                 </span>
               ) : rec.status === 'expired' ? (
                 <span className="rounded-control bg-[var(--panel-bg)] px-2 py-0.5 text-[11px] font-medium text-[var(--secondary)]">

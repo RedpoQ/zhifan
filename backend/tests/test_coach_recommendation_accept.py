@@ -690,3 +690,227 @@ def test_the_accept_route_reports_the_frozen_reason_codes(
     )
     assert missing.status_code == 404
     assert missing.json()["detail"]["reason"] == "recommendation_not_found"
+
+
+# ---------------------------------------------------------------------------
+# Explain delivery (#390): accepting is not sending
+# ---------------------------------------------------------------------------
+
+
+EXPLAIN_REPLY = "这一步之所以成立，是因为图 3 的箭头只画了一个方向。"
+
+
+def _explain_run(api: TestClient, thread: dict, recommendation: dict):
+    return api.post(
+        f"/api/study-threads/{thread['id']}/coach-recommendations/"
+        f"{recommendation['recommendationId']}/explain-run"
+    )
+
+
+def _fresh_composition(db_path: Path, *, tag: str):
+    """A composition whose ``FakeRuntime`` has not served a run yet.
+
+    ``FakeRuntime`` serves exactly one ``start``; the review already used the
+    fixture's runtime, so the delivery needs its own.
+    """
+
+    return _configure(db_path, tag=tag)
+
+
+def test_accepting_an_explain_recommendation_sends_nothing(
+    db_path: Path, services, api: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The receipt is an acceptance, not a delivery: no run, no message."""
+
+    thread, recommendation = _explain_recommendation(
+        db_path, services, api, monkeypatch
+    )
+    before_runs = _count(db_path, "SELECT COUNT(*) FROM agent_runs;")
+    before_messages = _count(db_path, "SELECT COUNT(*) FROM messages;")
+
+    accepted = _accept(db_path, thread, recommendation)
+    assert accepted["status"] == "applied"
+    assert accepted["target"]["kind"] == "explain_step"
+
+    (status,) = _statuses(api, thread["conversationId"])
+    assert status["status"] == "accepted"
+    assert status["explainRunId"] is None
+    assert _count(db_path, "SELECT COUNT(*) FROM agent_runs;") == before_runs
+    assert _count(db_path, "SELECT COUNT(*) FROM messages;") == before_messages
+
+
+def test_explain_run_without_a_usable_model_refuses_and_stays_retryable(
+    db_path: Path, services, api: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No model is a refusal before any write, so the same button can retry."""
+
+    thread, recommendation = _explain_recommendation(
+        db_path, services, api, monkeypatch
+    )
+    _accept(db_path, thread, recommendation)
+    before_runs = _count(db_path, "SELECT COUNT(*) FROM agent_runs;")
+    before_messages = _count(db_path, "SELECT COUNT(*) FROM messages;")
+    services.providers.delete(PROVIDER_ID)
+
+    response = _explain_run(api, thread, recommendation)
+    assert response.status_code == 503, response.text
+    detail = response.json()["detail"]
+    assert detail["code"] == "MODEL_NOT_CONFIGURED"
+    assert detail["reason"] == "no_profile"
+    assert _count(db_path, "SELECT COUNT(*) FROM agent_runs;") == before_runs
+    assert _count(db_path, "SELECT COUNT(*) FROM messages;") == before_messages
+
+    (status,) = _statuses(api, thread["conversationId"])
+    assert status["status"] == "accepted"
+    assert status["explainRunId"] is None
+
+
+def test_explain_run_while_the_coach_is_busy_is_a_conflict(
+    db_path: Path, services, api: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A busy conversation is refused with the run that holds it, then retryable."""
+
+    thread, recommendation = _explain_recommendation(
+        db_path, services, api, monkeypatch
+    )
+    _accept(db_path, thread, recommendation)
+    dispatch = _fresh_composition(db_path, tag="busy")
+    hanging = FakeRuntime(mode="hang")
+    dispatch.runtimes.register(hanging)
+    blocked = dispatch.runs.create_run(
+        conversation_id=str(thread["conversationId"]),
+        user_input="上一问还没结束",
+        runtime_kind="fake",
+        config=dispatch.profiles.snapshot(PROVIDER_ID),
+    )
+    dispatch.runs.start_run(blocked.id, adapter=hanging)
+    before_runs = _count(db_path, "SELECT COUNT(*) FROM agent_runs;")
+    before_messages = _count(db_path, "SELECT COUNT(*) FROM messages;")
+
+    response = _explain_run(api, thread, recommendation)
+    assert response.status_code == 409, response.text
+    detail = response.json()["detail"]
+    assert detail["code"] == "CONVERSATION_BUSY"
+    assert detail["runId"] == blocked.id
+    assert _count(db_path, "SELECT COUNT(*) FROM agent_runs;") == before_runs
+    assert _count(db_path, "SELECT COUNT(*) FROM messages;") == before_messages
+
+    (status,) = _statuses(api, thread["conversationId"])
+    assert status["status"] == "accepted"
+    assert status["explainRunId"] is None
+
+    dispatch.runs.cancel(blocked.id)
+    dispatch.runtimes.register(
+        FakeRuntime(
+            mode="script",
+            script=(text(EXPLAIN_REPLY),),
+            outcome=RuntimeOutcome(
+                finish_reason=FinishReason.COMPLETED, final_response=EXPLAIN_REPLY
+            ),
+        )
+    )
+    retried = _explain_run(api, thread, recommendation)
+    assert retried.status_code == 200, retried.text
+    assert retried.json()["status"] == "applied"
+
+
+def test_explain_run_sends_once_and_replays_the_same_run(
+    db_path: Path, services, api: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One delivery, one run: the second call replays it instead of sending again."""
+
+    thread, recommendation = _explain_recommendation(
+        db_path, services, api, monkeypatch
+    )
+    accepted = _accept(db_path, thread, recommendation)
+    _fresh_composition(db_path, tag="dispatch")
+    before_runs = _count(db_path, "SELECT COUNT(*) FROM agent_runs;")
+    before_messages = _count(db_path, "SELECT COUNT(*) FROM messages;")
+
+    first = _explain_run(api, thread, recommendation)
+    assert first.status_code == 200, first.text
+    body = first.json()
+    assert body["status"] == "applied"
+    assert body["threadId"] == thread["id"]
+    assert body["recommendationId"] == recommendation["recommendationId"]
+    assert body["conversationId"] == thread["conversationId"]
+    assert body["runId"]
+    assert _count(db_path, "SELECT COUNT(*) FROM agent_runs;") == before_runs + 1
+    # The prompt is sent as a real turn: one user message and its answer.
+    assert _count(db_path, "SELECT COUNT(*) FROM messages;") == before_messages + 2
+    # ... and it is the prompt the acceptance committed, not anything a client
+    # could have typed: this endpoint takes no text at all.
+    with database.get_connection(db_path) as conn:
+        sent = conn.execute(
+            "SELECT content FROM messages WHERE conversation_id = ? AND role = 'user'"
+            " ORDER BY seq DESC LIMIT 1;",
+            (thread["conversationId"],),
+        ).fetchone()["content"]
+    assert sent == accepted["target"]["prompt"]
+
+    (status,) = _statuses(api, thread["conversationId"])
+    assert status["status"] == "accepted"
+    assert status["explainRunId"] == body["runId"]
+
+    second = _explain_run(api, thread, recommendation)
+    assert second.status_code == 200, second.text
+    assert second.json()["status"] == "already_applied"
+    assert second.json()["runId"] == body["runId"]
+    assert _count(db_path, "SELECT COUNT(*) FROM agent_runs;") == before_runs + 1
+    assert _count(db_path, "SELECT COUNT(*) FROM messages;") == before_messages + 2
+
+    # The replay is decided before any model is asked for: a delivery that has
+    # already gone out stays replayable even with the provider removed.
+    services.providers.delete(PROVIDER_ID)
+    third = _explain_run(api, thread, recommendation)
+    assert third.status_code == 200, third.text
+    assert third.json()["status"] == "already_applied"
+    assert third.json()["runId"] == body["runId"]
+
+
+def test_explain_run_before_acceptance_is_refused(
+    db_path: Path, services, api: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Sending is the *second* step: an unaccepted recommendation has no prompt."""
+
+    thread, recommendation = _explain_recommendation(
+        db_path, services, api, monkeypatch
+    )
+    before_runs = _count(db_path, "SELECT COUNT(*) FROM agent_runs;")
+    before_messages = _count(db_path, "SELECT COUNT(*) FROM messages;")
+
+    response = _explain_run(api, thread, recommendation)
+    assert response.status_code == 409, response.text
+    detail = response.json()["detail"]
+    assert detail["code"] == "REVISION_CONFLICT"
+    assert detail["reason"] == "recommendation_not_accepted"
+    assert _count(db_path, "SELECT COUNT(*) FROM agent_runs;") == before_runs
+    assert _count(db_path, "SELECT COUNT(*) FROM messages;") == before_messages
+
+
+def test_explain_run_on_a_practice_recommendation_is_refused(
+    db_path: Path, services, api: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A practice recommendation is accepted into a challenge, never sent here."""
+
+    thread = _thread(db_path, key="explain-practice")
+    item_id = _saved_answer(db_path, monkeypatch, thread)
+    recommendation, _body = _recommendation(services, api, thread, item_id)
+    assert recommendation["kind"] == "practice_question"
+    accepted = _accept(db_path, thread, recommendation)
+    assert accepted["target"]["kind"] == "challenge"
+    before_runs = _count(db_path, "SELECT COUNT(*) FROM agent_runs;")
+    before_messages = _count(db_path, "SELECT COUNT(*) FROM messages;")
+
+    response = _explain_run(api, thread, recommendation)
+    assert response.status_code == 409, response.text
+    detail = response.json()["detail"]
+    assert detail["code"] == "REVISION_CONFLICT"
+    assert detail["reason"] == "recommendation_not_explain"
+    assert _count(db_path, "SELECT COUNT(*) FROM agent_runs;") == before_runs
+    assert _count(db_path, "SELECT COUNT(*) FROM messages;") == before_messages
+    # ``explainRunId`` is the explain branch's field only: a practice acceptance
+    # still reports the receipt and nothing else.
+    (status,) = _statuses(api, thread["conversationId"])
+    assert status["status"] == "accepted"
+    assert "explainRunId" not in status
