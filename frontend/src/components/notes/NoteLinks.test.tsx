@@ -337,3 +337,104 @@ it('读取失败给出错误与重试，不伪装成“没有链接”', async (
   fireEvent.click(error.querySelector('button') as HTMLElement)
   await waitFor(async () => expect(await screen.findByTestId('note-links-list')).toBeInTheDocument())
 })
+
+it('快速切换 noteId 时立刻进入加载态，不闪现前一条笔记的链接且忽略过期回包', async () => {
+  const resolvers: Record<string, (value: unknown) => void> = {}
+  const fetchMock = vi.fn(
+    (input: RequestInfo | URL) =>
+      new Promise<Response>((resolve) => {
+        const path = new URL(String(input)).pathname
+        resolvers[path] = (body) =>
+          resolve(
+            new Response(JSON.stringify(body), {
+              status: 200,
+              headers: { 'Content-Type': 'application/json' },
+            }),
+          )
+      }),
+  )
+  vi.stubGlobal('fetch', fetchMock)
+
+  const { rerender } = render(<NoteLinks noteId="note-a" />)
+  expect(screen.getByTestId('note-links-loading')).toBeInTheDocument()
+
+  // note-a 先就绪
+  resolvers['/api/notes/note-a/links']?.({
+    items: [link({ label: 'alpha-only', targetNoteId: 'note-alpha' })],
+    total: 1,
+    revision: 1,
+  })
+  resolvers['/api/notes/note-a/backlinks']?.(EMPTY_BACKLINKS)
+  expect(await screen.findByTestId('note-link-alpha-only')).toBeInTheDocument()
+
+  // 切到 note-b：必须立刻清空 note-a 的旧链接并显示 loading；随后慢到的 note-a 第二次也不得污染 note-b
+  rerender(<NoteLinks noteId="note-b" />)
+  expect(screen.getByTestId('note-links-loading')).toBeInTheDocument()
+  expect(screen.queryByTestId('note-link-alpha-only')).not.toBeInTheDocument()
+
+  // 再切到 note-c，故意让 note-b 响应晚于 note-c 到达
+  rerender(<NoteLinks noteId="note-c" />)
+  expect(screen.getByTestId('note-links-loading')).toBeInTheDocument()
+
+  resolvers['/api/notes/note-c/links']?.({
+    items: [link({ label: 'charlie-target', targetNoteId: 'note-charlie' })],
+    total: 1,
+    revision: 1,
+  })
+  resolvers['/api/notes/note-c/backlinks']?.(EMPTY_BACKLINKS)
+  expect(await screen.findByTestId('note-link-charlie-target')).toBeInTheDocument()
+
+  // 迟到的 note-b 回包不能顶掉 note-c
+  resolvers['/api/notes/note-b/links']?.({
+    items: [link({ label: 'beta-stale', targetNoteId: 'note-beta' })],
+    total: 1,
+    revision: 1,
+  })
+  resolvers['/api/notes/note-b/backlinks']?.(EMPTY_BACKLINKS)
+
+  await Promise.resolve()
+  expect(screen.getByTestId('note-links')).toHaveAttribute('data-note-id', 'note-c')
+  expect(screen.getByTestId('note-link-charlie-target')).toBeInTheDocument()
+  expect(screen.queryByTestId('note-link-beta-stale')).not.toBeInTheDocument()
+})
+
+it('refreshKey 变化时自动重新读取出链与反链', async () => {
+  let revision = 1
+  stubApi(
+    {
+      body: {
+        items: [],
+        total: 0,
+        revision: 1,
+      },
+    },
+    { body: EMPTY_BACKLINKS },
+  )
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL) => {
+      const path = new URL(String(input)).pathname
+      if (path.endsWith('/backlinks')) {
+        return new Response(JSON.stringify(EMPTY_BACKLINKS), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      const items =
+        revision >= 2
+          ? [link({ label: 'refreshed-target', targetNoteId: 'note-2', targetRevision: 5 })]
+          : []
+      return new Response(JSON.stringify({ items, total: items.length, revision }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    }),
+  )
+
+  const { rerender } = render(<NoteLinks noteId={NOTE_ID} refreshKey="1:0" />)
+  expect(await screen.findByTestId('note-links-empty')).toBeInTheDocument()
+
+  revision = 2
+  rerender(<NoteLinks noteId={NOTE_ID} refreshKey="2:0" />)
+  expect(await screen.findByTestId('note-link-refreshed-target')).toBeInTheDocument()
+})

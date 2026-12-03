@@ -39,7 +39,11 @@ function stubFetch() {
           ? { items: [] }
           : url.includes('/api/goals')
             ? { goals: [], total: 0 }
-            : NOTE
+            : url.endsWith('/links')
+              ? { items: [], total: 0, revision: NOTE.revision }
+              : url.endsWith('/backlinks')
+                ? { items: [], total: 0 }
+                : NOTE
       return new Response(JSON.stringify(body), {
         status: 200,
         headers: { 'Content-Type': 'application/json' },

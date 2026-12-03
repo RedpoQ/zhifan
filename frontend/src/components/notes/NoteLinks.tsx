@@ -23,11 +23,17 @@ import {
 
 export type NoteLinksProps = {
   noteId: string
+  /** 宿主在正文保存或手动重读时递增，促使链接面板同步刷新。 */
+  refreshKey?: string | number
   /** 打开某篇笔记（revision 可选）。宿主负责把它放进中央视图。 */
   onOpen?: (noteId: string, revision?: number) => void
 }
 
-type LoadState =
+type LoadSnapshot =
+  | { key: string; status: 'ready'; links: NoteLink[]; backlinks: NoteBacklink[] }
+  | { key: string; status: 'error'; message: string }
+
+type LoadView =
   | { status: 'loading' }
   | { status: 'ready'; links: NoteLink[]; backlinks: NoteBacklink[] }
   | { status: 'error'; message: string }
@@ -51,9 +57,10 @@ function messageOf(error: unknown): string {
   return '链接读取失败，请稍后重试。'
 }
 
-export function NoteLinks({ noteId, onOpen }: NoteLinksProps) {
-  const [load, setLoad] = useState<LoadState>({ status: 'loading' })
+export function NoteLinks({ noteId, refreshKey, onOpen }: NoteLinksProps) {
+  const [snapshot, setSnapshot] = useState<LoadSnapshot | null>(null)
   const [reloadToken, setReloadToken] = useState(0)
+  const requestKey = `${noteId}|${refreshKey ?? ''}|${reloadToken}`
 
   useEffect(() => {
     let cancelled = false
@@ -64,21 +71,32 @@ export function NoteLinks({ noteId, onOpen }: NoteLinksProps) {
           listNoteBacklinks(noteId),
         ])
         if (cancelled) return
-        setLoad({ status: 'ready', links: links.items, backlinks: backlinks.items })
+        if (!Array.isArray(links?.items) || !Array.isArray(backlinks?.items)) {
+          throw new Error('链接数据格式无效，请重试。')
+        }
+        setSnapshot({
+          key: requestKey,
+          status: 'ready',
+          links: links.items,
+          backlinks: backlinks.items,
+        })
       } catch (error) {
         if (cancelled) return
-        setLoad({ status: 'error', message: messageOf(error) })
+        setSnapshot({ key: requestKey, status: 'error', message: messageOf(error) })
       }
     })()
     return () => {
       cancelled = true
     }
-  }, [noteId, reloadToken])
+  }, [noteId, requestKey])
 
   const retry = useCallback(() => {
-    setLoad({ status: 'loading' })
     setReloadToken((token) => token + 1)
   }, [])
+
+  const load: LoadView = !snapshot || snapshot.key !== requestKey
+    ? { status: 'loading' }
+    : snapshot
 
   if (load.status === 'loading') {
     return (
@@ -113,7 +131,7 @@ export function NoteLinks({ noteId, onOpen }: NoteLinksProps) {
     <section
       data-testid="note-links"
       data-note-id={noteId}
-      className="flex flex-col gap-3 border-b border-[var(--border)] px-4 py-3 text-xs text-[var(--secondary)]"
+      className="flex max-h-48 shrink-0 flex-col gap-3 overflow-auto border-b border-[var(--border)] px-4 py-3 text-xs text-[var(--secondary)]"
     >
       <div>
         <p className="mb-1 font-semibold text-[var(--ink)]">出链</p>
