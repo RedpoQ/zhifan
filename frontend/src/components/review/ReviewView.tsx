@@ -132,7 +132,7 @@ function PromptList({
                   <ul className="space-y-2">
                     {promptResponses.map((response) => (
                       <li key={response.id}>
-                        <p>{response.body}</p>
+                        <p data-testid="review-response-body">{response.body}</p>
                         <p className="text-muted-foreground" data-testid="review-self-assessment">
                           {response.selfAssessment === null
                             ? '未自评'
