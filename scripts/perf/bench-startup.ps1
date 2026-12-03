@@ -64,7 +64,7 @@ function Read-StartupSample([string[]]$Lines, [DateTimeOffset]$LaunchedAt) {
     $shown = $events['setup.window.shown']
     $begin = $events['backend.autostart.begin']
     $ready = $events['backend.autostart.finished']
-    if ($start -gt $shown -or $shown -gt $begin -or $begin -gt $ready) { throw 'Diagnostic events are out of order.' }
+    if ($start -gt $shown -or $start -gt $begin -or $begin -gt $ready) { throw 'Diagnostic events are out of order.' }
     [pscustomobject]@{
         WindowVisibleMs = [int]($shown - $start).TotalMilliseconds
         BackendReadyMs = [int]($ready - $begin).TotalMilliseconds

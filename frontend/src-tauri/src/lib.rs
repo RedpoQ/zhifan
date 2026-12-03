@@ -2839,7 +2839,25 @@ pub fn run() {
         }
     }
 
+    // The worker and WebView can initialize independently after the Windows
+    // Job Object is installed. The startup gate still checks worker health.
+    let bg_state = backend_state.clone();
+    let autostart = std::thread::spawn(move || {
+        diag(DiagEvent::BackendAutostartBegin);
+        match start_backend_internal(&bg_state) {
+            Ok(msg) => {
+                diag(DiagEvent::BackendAutostartFinished { ok: true });
+                push_log(&bg_state, format!("[auto-start] {}", msg));
+            }
+            Err(err) => {
+                diag(DiagEvent::BackendAutostartFinished { ok: false });
+                push_log(&bg_state, format!("[auto-start] {}", err));
+            }
+        }
+    });
+
     diag(DiagEvent::AppBuild);
+    let state_for_setup = backend_state.clone();
     let state_for_events = backend_state.clone();
     let window_state_path = window_state_path();
     if let Some(path) = window_state_path.as_deref() {
@@ -2849,7 +2867,7 @@ pub fn run() {
     let tracker_for_setup = Arc::clone(&window_tracker);
     let tracker_for_events = Arc::clone(&window_tracker);
 
-    tauri::Builder::default()
+    let app_result = tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_process::init())
         .manage(backend_state.clone())
@@ -2932,13 +2950,12 @@ pub fn run() {
             // guarded: `show()` below runs for the restored, relocated, default
             // and corrupt-file outcomes alike.
             let window_handle = main_window.as_ref().window();
-            let restore_state = backend_state.clone();
             let restore = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 restore_window_geometry(&window_handle, &tracker_for_setup);
             }));
             if restore.is_err() {
                 push_log(
-                    &restore_state,
+                    &state_for_setup,
                     "[window] geometry restore panicked; falling back to config geometry",
                 );
             }
@@ -2957,25 +2974,6 @@ pub fn run() {
             let focus_result = main_window.set_focus();
             diag(DiagEvent::SetupWindowFocused {
                 ok: focus_result.is_ok(),
-            });
-
-            // --- 4. Start backend in background thread (non-blocking) ---
-            let bg_state = backend_state.clone();
-            std::thread::spawn(move || {
-                diag(DiagEvent::BackendAutostartBegin);
-                // The local backend also serves the basic learning flow and the
-                // desktop configuration endpoints.  API-key availability is an
-                // optional AI capability, not a prerequisite for starting it.
-                match start_backend_internal(&bg_state) {
-                    Ok(msg) => {
-                        diag(DiagEvent::BackendAutostartFinished { ok: true });
-                        push_log(&bg_state, format!("[auto-start] {}", msg));
-                    }
-                    Err(err) => {
-                        diag(DiagEvent::BackendAutostartFinished { ok: false });
-                        push_log(&bg_state, format!("[auto-start] {}", err));
-                    }
-                }
             });
 
             diag(DiagEvent::SetupCompleted);
@@ -3030,8 +3028,15 @@ pub fn run() {
             ipc_send,
             ipc_cancel
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .run(tauri::generate_context!());
+
+    if let Err(error) = app_result {
+        // Setup can fail before the background thread acquires the lifecycle
+        // lock. Reap that launch before exiting so it cannot leave a worker.
+        let _ = autostart.join();
+        cleanup_backend(&backend_state, "desktop setup failed");
+        panic!("error while running tauri application: {error}");
+    }
 
     diag(DiagEvent::ProcessExit);
 }
