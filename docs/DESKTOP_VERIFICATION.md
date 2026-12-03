@@ -266,10 +266,15 @@ bash scripts/backend-python.sh -m pytest tests/test_ipc_journey.py \
   那一晚只有两个场景，**不覆盖** `practice` / `review` / `shell`。
 - **`review-journey` 的 180 秒等待来自代码，不是实测**：后端 `REVIEW_WINDOW` 为 3 分钟，
   驱动要等到 `due_at + 180s` 之后才提交答案。
-- **五场景总时长：NOT RUN。** 三个新场景还没有在 nightly 里跑过，总时长没有实测数字。
+- **五场景实测**：[run 47053498644](https://github.com/RedpoQ/zhifan-learning/actions/runs/47053498644)
+  的 `desktop-journeys` job 共 **488 秒（8 分 08 秒）**，五个场景全部 `success`。拆开是：
+  构建 **159 秒**、`material-journey` **18 秒**、`free-journey` **14 秒**、`practice-journey` **21 秒**、
+  `review-journey` **199 秒**（含那 180 秒窗口等待）、`shell-journey` **9 秒**，其余为 setup 与上传。
+  五个场景本身合计 261 秒，构建占三分之一。
 
-**`timeout-minutes: 15` 暂不变，适用性待确认。** 15 是两场景时期的预算，五场景是否够用要等第一次
-真实五场景 run；在那之前它不是已验证的预算，也不要拿推算数字代替实测。
+**`timeout-minutes: 15` 经实测确认可用。** 五场景整批 488 秒，余量约 7 分钟。要留意的不是平均情况而是
+冷构建：runner 每夜全新 checkout，构建在 110–160 秒之间波动；某夜构建明显变慢时，被挤压的是余量而不是场景。
+一旦实测超过 ~14 分钟，应提高 job 上限，而不是压缩单场景的 `timeout 6m`。
 
 注意 job 级超时与单场景 `timeout 6m` 的差别：单场景超时只杀那一步，`Stop a scenario that hit its time limit`
 与 artifact 上传（都是 `if: always()`）仍会跑；**job 级超时会把 job 一起收掉，后面的收尾与上传都不跑**。

@@ -104,8 +104,9 @@ jobs:
 
   desktop-journeys:
     runs-on: ${{ fromJSON(vars.ZHIFAN_CI_RUNNER_TAURI || '["self-hosted","zhifan-ci-fast"]') }}
-    # Two-scenario budget, kept until five scenarios have actually been timed;
-    # see docs/DESKTOP_VERIFICATION.md §12.1 for what is and is not measured.
+    # Five scenarios measured at 488 s on run 47053498644 (build 159 s + scenarios
+    # 261 s), so 15 minutes holds with ~7 minutes spare. The variable is the cold
+    # build on a fresh checkout, not the scenarios; see §12.1 before changing it.
     timeout-minutes: 15
     steps:
       - name: Route github.com over SSH
