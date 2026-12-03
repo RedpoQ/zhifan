@@ -33,7 +33,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Iterable, Iterator, Mapping
+from typing import Any, Iterable, Iterator, Mapping, Sequence
 
 
 from app.models.learning_unit_status import HIDDEN_UNIT_STATUSES, UNIT_STATUS_HIDDEN, UNIT_STATUS_MERGED
@@ -471,6 +471,52 @@ def _merge_adjacent_small_groups(groups: list[list[dict]]) -> list[list[dict]]:
     return merged
 
 
+def build_learning_units(
+    document_id: str,
+    runs: Sequence[tuple[int, Sequence[Mapping[str, Any]]]],
+    *,
+    content_revision_id: str | None = None,
+    existing_titles: Sequence[str] = (),
+) -> list[GeneratedLearningUnit]:
+    """Chapters whose wording and identity come from exactly their own chunks.
+
+    The caller owns *which* chunks form one chapter (the declared range and the
+    organization boundary live in :mod:`app.services.teaching_organization`); this
+    function owns the wording derived from them. ``runs`` pairs a chunk run with
+    ``ordinal``, the document position of its first chunk, so identity follows the
+    anchor instead of place in a generation pass - otherwise a later partial request
+    re-derives an ID an earlier one already wrote. ``existing_titles`` seeds the
+    display-title count for "one document, one title per chapter".
+    """
+
+    occurrences: dict[str, int] = {}
+    for title in existing_titles:
+        base = _SECTION_OCCURRENCE_RE.sub("", str(title)).strip()
+        occurrences[base] = occurrences.get(base, 0) + 1
+    units: list[GeneratedLearningUnit] = []
+    for ordinal, run in runs:
+        group = [dict(chunk) for chunk in run]
+        content = "\n\n".join(str(chunk.get("content") or "") for chunk in group)
+        section = str(group[0].get("section") or "").strip()
+        candidate = _extract_title(str(group[0].get("content") or ""), section)
+        # Count the title the reader sees, not the candidate text.
+        base = _format_learning_unit_title(candidate)
+        occurrence = occurrences.get(base, 0) + 1
+        occurrences[base] = occurrence
+        units.append(
+            GeneratedLearningUnit(
+                id=f"{document_id}-{content_revision_id}-lu-{ordinal:04d}",
+                title=_format_learning_unit_title(candidate, occurrence=occurrence),
+                summary=_extract_summary(content),
+                key_points=_extract_key_points(content),
+                difficulties=_extract_difficulties(content),
+                source_refs=_build_source_refs(group),
+                content_revision_id=content_revision_id,
+            )
+        )
+    return units
+
+
 def _generate_learning_units_from_chunks(
     document_id: str,
     chunk_rows: list[sqlite3.Row],
@@ -481,18 +527,8 @@ def _generate_learning_units_from_chunks(
     if not chunk_rows:
         return []
 
-    # 将 chunks 转为 dict 列表
-    chunks = [
-        {
-            "id": row["id"],
-            "page_start": row["page_start"],
-            "page_end": row["page_end"],
-            "section": row["section"],
-            "content": row["content"],
-            "token_count": row["token_count"],
-        }
-        for row in chunk_rows
-    ]
+    # The rows already carry every field a chapter is derived from.
+    chunks = [dict(row) for row in chunk_rows]
 
     # 确定聚合因子
     if chunks_per_unit is None:
@@ -513,47 +549,13 @@ def _generate_learning_units_from_chunks(
     # may end, not where it must end.
     groups = _merge_adjacent_small_groups(groups)
 
-    units: list[GeneratedLearningUnit] = []
-    timestamp = datetime.now(UTC).isoformat(timespec="seconds")
-    # How many times each display title already appeared in this document. The
-    # title formatter owns the wording; this only counts, so a document never
-    # shows two chapters under the same title.
-    title_occurrences: dict[str, int] = {}
-
-    for group_index, group in enumerate(groups, start=1):
-        # 合并组内所有 chunk 内容用于提取
-        combined_content = "\n\n".join(c["content"] for c in group)
-
-        # Prefer the section from the first chunk in the group.
-        section = (group[0].get("section") or "").strip()
-
-        unit_id = f"{document_id}-{content_revision_id}-lu-{group_index:04d}"
-        title_candidate = _extract_title(group[0]["content"], section)
-        # Count against the title the reader sees, not the candidate text: two
-        # different headings can clean up to the same display title, and a long
-        # section split across chapters repeats one heading.
-        base_title = _format_learning_unit_title(title_candidate)
-        occurrence = title_occurrences.get(base_title, 0) + 1
-        title_occurrences[base_title] = occurrence
-        title = _format_learning_unit_title(title_candidate, occurrence=occurrence)
-        summary = _extract_summary(combined_content)
-        key_points = _extract_key_points(combined_content)
-        difficulties = _extract_difficulties(combined_content)
-        source_refs = _build_source_refs(group)
-
-        units.append(
-            GeneratedLearningUnit(
-                id=unit_id,
-                title=title,
-                summary=summary,
-                key_points=key_points,
-                difficulties=difficulties,
-                source_refs=source_refs,
-                content_revision_id=content_revision_id,
-            )
-        )
-
-    return units
+    # Identity is the leading chunk's document position, not this pass's ordinal,
+    # so a later partial request cannot re-derive an ID an earlier one wrote.
+    positions = {chunk["id"]: index for index, chunk in enumerate(chunks)}
+    runs = [(positions[group[0]["id"]] + 1, group) for group in groups]
+    return build_learning_units(
+        document_id, runs, content_revision_id=content_revision_id
+    )
 
 
 def generate_learning_units_for_connection(

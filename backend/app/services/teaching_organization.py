@@ -11,7 +11,8 @@ Ownership:
   rule "how chunks are grouped" stay in
   :mod:`app.services.learning_unit_service`; this module calls
   :func:`app.services.learning_unit_service.generate_learning_units_for_connection`
-  and never re-implements those rules;
+  and :func:`app.services.learning_unit_service.build_learning_units` and never
+  re-implements those rules;
 * this module owns the **anchor checks** run before anything is persisted, the
   **declared coverage** of one organization request, and the **coverage report**
   ("which ranges are organized, which are not").
@@ -31,10 +32,11 @@ generates extra chapters to fill a gap.
 from __future__ import annotations
 
 import sqlite3
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable, Sequence
 
+from app.models.learning_unit_status import HIDDEN_UNIT_STATUSES
 from app.services import learning_unit_service
 from app.services.learning_unit_service import (
     GeneratedLearningUnit,
@@ -202,25 +204,31 @@ def project_units(conn: sqlite3.Connection, document_id: str) -> dict[str, Any]:
     }
 
 
-def _units_by_chunk(conn: sqlite3.Connection, document_id: str) -> dict[str, str]:
-    """Map each anchored chunk to the current chapter that covers it.
+def _current_units(conn: sqlite3.Connection, document_id: str) -> list[dict[str, Any]]:
+    """Chapters of the current revision, hidden and merged included.
 
     Reads through the chapter owner's projection, so "which chapters the current
-    revision has" is not re-derived here. Hidden and merged chapters are included:
-    they still organize their chunks, and re-organizing them would create a second
-    chapter for text the reader already decided to hide.
+    revision has" is not re-derived here. Hidden and merged chapters still organize
+    their chunks, and re-organizing them would create a second chapter for text the
+    reader already decided to hide.
+    """
+
+    return learning_unit_service.project_learning_units(
+        list_current_learning_units(conn, document_id),
+        document_id=document_id,
+        include_hidden=True,
+    )["units"]
+
+
+def _units_by_chunk(units: Sequence[dict[str, Any]]) -> dict[str, str]:
+    """Map each anchored chunk to the current chapter that covers it.
 
     One chunk can only be anchored by one chapter; if legacy data disagrees, the
     first chapter in read order wins and the chunk still reports as organized.
     """
 
-    listing = learning_unit_service.project_learning_units(
-        list_current_learning_units(conn, document_id),
-        document_id=document_id,
-        include_hidden=True,
-    )
     mapping: dict[str, str] = {}
-    for unit in listing["units"]:
+    for unit in units:
         for ref in unit["sourceRefs"]:
             chunk_id = str(ref.get("chunkId") or "")
             if chunk_id and chunk_id not in mapping:
@@ -286,7 +294,7 @@ def coverage(conn: sqlite3.Connection, document_id: str) -> dict[str, Any]:
     """
 
     sections = document_sections(conn, document_id)
-    units_by_chunk = _units_by_chunk(conn, document_id)
+    units_by_chunk = _units_by_chunk(_current_units(conn, document_id))
     ordered = [
         (chunk_id, section.section)
         for section in sections
@@ -372,60 +380,85 @@ def _declared_chunks(
     return [chunk_id for chunk_id in ordered_chunk_ids if chunk_id in owner]
 
 
-def _contiguous(positions: dict[str, int], chunk_ids: Sequence[str]) -> bool:
-    ordered = sorted(positions[chunk_id] for chunk_id in chunk_ids)
-    return ordered == list(range(ordered[0], ordered[0] + len(ordered)))
+def _adjacent_runs(
+    positions: dict[str, int], chunk_ids: Sequence[str]
+) -> list[list[str]]:
+    """Split one candidate's in-scope anchors into runs adjacent in the document.
+
+    A candidate's own chunks are adjacent, but the declared ranges and the chapters
+    already written can remove chunks from the middle. Two pieces left around such a
+    gap are two chapters: one chapter anchored across the gap would describe text it
+    does not own. A *declared* range that skips a chunk is still rejected by
+    :func:`_declared_chunks`, where the caller's own input is checked.
+    """
+
+    runs: list[list[str]] = []
+    for chunk_id in sorted(chunk_ids, key=positions.__getitem__):
+        if runs and positions[chunk_id] == positions[runs[-1][-1]] + 1:
+            runs[-1].append(chunk_id)
+        else:
+            runs.append([chunk_id])
+    return runs
+
+
+@dataclass(frozen=True, slots=True)
+class _SelectionScope:
+    """What one organization request may write, read once in its transaction."""
+
+    document_id: str
+    content_revision_id: str | None
+    ordered_chunk_ids: tuple[str, ...]
+    target_chunks: frozenset[str]
+    already_organized: dict[str, str]
+    chunks_by_id: dict[str, dict[str, Any]]
+    existing_titles: tuple[str, ...]
 
 
 def _select_candidates(
-    candidates: Sequence[GeneratedLearningUnit],
-    *,
-    ordered_chunk_ids: Sequence[str],
-    target_chunks: set[str],
-    already_organized: dict[str, str],
+    candidates: Sequence[GeneratedLearningUnit], scope: _SelectionScope
 ) -> list[GeneratedLearningUnit]:
-    """Clamp the owner's candidates to this request and drop what is done.
+    """Clamp the owner's candidates to this request and re-word what is kept.
 
-    The owner decides where a chapter ends; this keeps the chapters whose chunks
-    the request declared, minus the chunks an existing chapter covers. A clamp
-    that would cut a chapter into two non-adjacent pieces is a boundary mistake in
-    the request, not something to persist.
+    The owner decides where a chapter ends; this keeps the chunks the request
+    declared, minus the chunks an existing chapter already covers, and hands every
+    remaining run back to the chapter owner. Wording, identity and anchors therefore
+    all describe the same run: a repeated range cannot duplicate an ID, and a
+    chapter can no longer describe a neighbouring section it does not anchor.
     """
 
-    positions = {chunk_id: index for index, chunk_id in enumerate(ordered_chunk_ids)}
-    selected: list[GeneratedLearningUnit] = []
+    positions = {
+        chunk_id: index for index, chunk_id in enumerate(scope.ordered_chunk_ids)
+    }
+    planned: list[tuple[int, list[dict[str, Any]]]] = []
     claimed: set[str] = set()
     for candidate in candidates:
         remaining = [
             ref.chunkId
             for ref in candidate.source_refs
-            if ref.chunkId in target_chunks and ref.chunkId not in already_organized
+            if ref.chunkId in scope.target_chunks
+            and ref.chunkId not in scope.already_organized
         ]
-        if not remaining:
-            continue
-        if not _contiguous(positions, remaining):
-            raise TeachingOrganizationError(
-                "TEACHING_RANGE_INVALID",
-                "声明的区间会把一个教学单元切成互不相邻的两段，请按文档顺序声明。",
-                details={"chunkIds": remaining},
+        for run in _adjacent_runs(positions, remaining):
+            overlap = sorted(claimed.intersection(run), key=positions.__getitem__)
+            if overlap:
+                raise TeachingOrganizationError(
+                    "TEACHING_RANGE_OVERLAP",
+                    "候选教学单元的区间彼此重叠。",
+                    details={"chunkIds": overlap},
+                )
+            claimed.update(run)
+            planned.append(
+                (
+                    positions[run[0]] + 1,
+                    [scope.chunks_by_id[chunk_id] for chunk_id in run],
+                )
             )
-        overlap = sorted(claimed.intersection(remaining), key=positions.__getitem__)
-        if overlap:
-            raise TeachingOrganizationError(
-                "TEACHING_RANGE_OVERLAP",
-                "候选教学单元的区间彼此重叠。",
-                details={"chunkIds": overlap},
-            )
-        claimed.update(remaining)
-        selected.append(
-            replace(
-                candidate,
-                source_refs=[
-                    ref for ref in candidate.source_refs if ref.chunkId in remaining
-                ],
-            )
-        )
-    return selected
+    return learning_unit_service.build_learning_units(
+        scope.document_id,
+        planned,
+        content_revision_id=scope.content_revision_id,
+        existing_titles=scope.existing_titles,
+    )
 
 
 def _fully_organized(ordered_chunk_ids: Sequence[str], units_by_chunk: dict[str, str]) -> bool:
@@ -466,15 +499,15 @@ def organize_document(
                         "DOCUMENT_NOT_READY", "文档尚未就绪。", 409
                     )
 
-                ordered_chunk_ids = [
-                    str(row["id"]) for row in list_chunks(conn, document_id)
-                ]
+                chunk_rows = list_chunks(conn, document_id)
+                ordered_chunk_ids = [str(row["id"]) for row in chunk_rows]
                 if not ordered_chunk_ids:
                     raise TeachingOrganizationError(
                         "NO_CHUNKS", "文档没有可学习的 chunk，无法生成学习单元。", 422
                     )
 
-                already_organized = _units_by_chunk(conn, document_id)
+                current_units = _current_units(conn, document_id)
+                already_organized = _units_by_chunk(current_units)
                 if ranges is None:
                     target_chunks: set[str] | None = set(ordered_chunk_ids)
                 else:
@@ -492,13 +525,22 @@ def organize_document(
                     candidates = generate_learning_units_for_connection(
                         document_id, conn, content_revision_id=revision
                     )
-                    selected = _select_candidates(
-                        candidates,
-                        ordered_chunk_ids=ordered_chunk_ids,
-                        target_chunks=target_chunks,
+                    scope = _SelectionScope(
+                        document_id=document_id,
+                        content_revision_id=revision,
+                        ordered_chunk_ids=tuple(ordered_chunk_ids),
+                        target_chunks=frozenset(target_chunks),
                         already_organized=already_organized,
+                        chunks_by_id={str(row["id"]): dict(row) for row in chunk_rows},
+                        # Only what the reader currently sees competes for a display
+                        # title; a hidden chapter must not push a visible one to （2）.
+                        existing_titles=tuple(
+                            str(unit["title"])
+                            for unit in current_units
+                            if str(unit["status"]) not in HIDDEN_UNIT_STATUSES
+                        ),
                     )
-
+                    selected = _select_candidates(candidates, scope)
                 if selected:
                     save_learning_units(
                         document_id,
