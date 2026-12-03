@@ -67,6 +67,28 @@ export type WorkspacePersistence = {
   dispose(): void
 }
 
+let activeWorkspacePersistence: WorkspacePersistence | null = null
+
+/** 登记当前壳层持有的持久化控制器；仅匹配自身时才清除，防止 StrictMode 误注销新实例。 */
+export function registerActiveWorkspacePersistence(controller: WorkspacePersistence): () => void {
+  activeWorkspacePersistence = controller
+  return () => {
+    if (activeWorkspacePersistence === controller) {
+      activeWorkspacePersistence = null
+    }
+  }
+}
+
+/** 触发防抖保存：供不递增 store.revision 的 viewStates 写入方（如内联 OpenUI 卡片）显式落盘。 */
+export function scheduleWorkspaceSnapshotSave(): void {
+  activeWorkspacePersistence?.scheduleSave()
+}
+
+/** 立即将当前工作区状态（含 viewStates）写入 SnapshotPort。 */
+export function flushWorkspaceSnapshot(): Promise<void> {
+  return activeWorkspacePersistence ? activeWorkspacePersistence.flush() : Promise.resolve()
+}
+
 export function createWorkspacePersistence(
   options: WorkspacePersistenceOptions,
 ): WorkspacePersistence {
@@ -143,36 +165,44 @@ export function createWorkspacePersistence(
     setStatus({ status: 'failed', message: result.message, retryable: result.retryable })
   }
 
+  function canSaveNow(): boolean {
+    return (
+      status.status !== 'loading' &&
+      status.status !== 'conflict' &&
+      status.status !== 'failed' &&
+      status.status !== 'unavailable'
+    )
+  }
+
   async function flush(): Promise<void> {
     clearTimer()
     if (disposed) return
 
-    if (running) {
+    // 显式 flush 必须总是排队最新快照（包括已有 scheduleSave 缓存的旧快照、以及静默 viewStates 写入）。
+    pendingState = store.getSnapshot()
+
+    while (running) {
       await running
+      if (disposed) return
+    }
+
+    if (!pendingState || !canSaveNow()) {
       return
     }
 
-    // 显式 flush 的语义是「把当前状态写下去」：防抖定时器只会在有 pending 时触发，
-    // 而静默的 view state 写入（滚动/选区）不会触发 store 通知，需要靠这里落盘。
-    if (!pendingState) pendingState = store.getSnapshot()
-
-    running = (async () => {
-      while (
-        pendingState &&
-        status.status !== 'conflict' &&
-        status.status !== 'failed'
-      ) {
-        const state = pendingState
-        pendingState = null
-        await performSave(state)
+    const loop = (async () => {
+      try {
+        while (pendingState && canSaveNow()) {
+          const state = pendingState
+          pendingState = null
+          await performSave(state)
+        }
+      } finally {
+        running = null
       }
     })()
-
-    try {
-      await running
-    } finally {
-      running = null
-    }
+    running = loop
+    await loop
   }
 
   const unsubscribeStore = store.subscribe(() => {

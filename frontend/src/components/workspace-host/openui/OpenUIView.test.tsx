@@ -641,11 +641,61 @@ describe('状态恢复与失效', () => {
     expect(await screen.findByTestId('openui-block-hint')).toHaveTextContent(ART.hintBody)
   })
 
+  it('同一 revision 下同时恢复提交记录与保存回执', async () => {
+    const harness = mountOpenUI()
+    const feedback = {
+      judgement: {
+        result: 'wrong',
+        source: 'app_judged',
+        attemptId: 'att_saved',
+        missingPoints: [],
+        errorReason: '错因回读',
+        reason: null,
+      },
+      blindSpot: null,
+      review: null,
+      notes: [],
+    }
+    harness.adapter.restoreState({
+      artifactRevision: 3,
+      interactive: {
+        artifactId: 'art_1',
+        revision: 3,
+        submissions: {
+          choice: { kind: 'choice', optionIndices: [0] },
+        },
+      },
+      submitFeedback: { componentId: 'choice', feedback },
+    })
+
+    await harness.adapter.load(CONTENT)
+
+    expect(await screen.findByTestId('openui-practice-feedback')).toHaveTextContent('错因回读')
+    expect(harness.adapter.serializeState()).toMatchObject({
+      artifactRevision: 3,
+      submitFeedback: { componentId: 'choice' },
+    })
+  })
+
   it('revision 变化时旧状态失效', async () => {
     const harness = mountOpenUI(artifactInput({ revision: 4 }))
     harness.adapter.restoreState({
       artifactRevision: 3,
-      interactive: { artifactId: 'art_1', revision: 3, hintsOpen: { hint: true } },
+      interactive: {
+        artifactId: 'art_1',
+        revision: 3,
+        hintsOpen: { hint: true },
+        submissions: { choice: { kind: 'choice', optionIndices: [0] } },
+      },
+      submitFeedback: {
+        componentId: 'choice',
+        feedback: {
+          judgement: { result: 'wrong', source: 'app_judged', errorReason: '旧版错因' },
+          blindSpot: null,
+          review: null,
+          notes: [],
+        },
+      },
     })
 
     await harness.adapter.load(CONTENT)
@@ -655,6 +705,7 @@ describe('状态恢复与失效', () => {
       'aria-expanded',
       'false',
     )
+    expect(screen.queryByTestId('openui-practice-feedback')).not.toBeInTheDocument()
   })
 })
 
