@@ -77,14 +77,17 @@ from app.services.study_thread_receipts import (
 )
 from app.services.study_thread_scope import (
     SOURCE_KIND_CONVERSATION,
+    SOURCE_KIND_DOCUMENT,
     freeze_source,
     require_source,
     source_json,
     source_kind,
+    source_status,
 )
 from app.storage import database as storage_database
 from app.storage.study_thread_repository import (
     UNSET,
+    find_threads_for_unit,
     get_thread as _get_thread_row,
     insert_thread,
     list_threads as _list_thread_rows,
@@ -201,6 +204,62 @@ def _note_title(title: str | None, problem_statement: str) -> str:
     return preview[:40] or "学习线程"
 
 
+def _write_thread_in_tx(
+    conn: sqlite3.Connection,
+    *,
+    identifier: str,
+    title: str | None,
+    statement: str,
+    frozen_source: Mapping[str, Any] | None,
+    conversation_id: str,
+    start_conversation: str | None,
+    requested_note: str | None,
+    timestamp: str,
+) -> sqlite3.Row:
+    """Write the thread and the note and conversation it starts with.
+
+    One unit of work: the artifact note, the coach conversation and the thread
+    row exist together when the caller commits, and a rollback removes all
+    three. Only called from inside a transaction the caller opened.
+    """
+    if requested_note is not None:
+        existing = note_service.get_note_in_tx(conn, requested_note)
+        if existing is None or existing["deletedAt"] is not None:
+            raise StudyThreadError("RESOURCE_NOT_FOUND", "笔记不存在或已删除。", 404)
+        artifact_note_id = existing["id"]
+    else:
+        created_note = note_service.create_note_in_tx(
+            conn,
+            title=_note_title(title, statement),
+            body_markdown="",
+            timestamp=timestamp,
+        )
+        artifact_note_id = created_note["note"]["id"]
+    if start_conversation is None:
+        create_conversation_in_tx(
+            conn,
+            conversation_id=conversation_id,
+            title=_note_title(title, statement),
+            created_at=timestamp,
+            updated_at=timestamp,
+        )
+    insert_thread(
+        conn,
+        id=identifier,
+        title=title,
+        problem_statement=statement,
+        revision=1,
+        source_json=source_json(frozen_source),
+        note_id=artifact_note_id,
+        conversation_id=conversation_id,
+        checkpoint_summary=None,
+        next_action=None,
+        created_at=timestamp,
+        updated_at=timestamp,
+    )
+    return require_thread(conn, identifier)
+
+
 def create_thread(
     *,
     problem_statement: str,
@@ -262,42 +321,17 @@ def create_thread(
                 details={"threadId": identifier},
             )
         frozen_source = freeze_source(conn, normalized_source)
-        if requested_note is not None:
-            existing = note_service.get_note_in_tx(conn, requested_note)
-            if existing is None or existing["deletedAt"] is not None:
-                raise StudyThreadError("RESOURCE_NOT_FOUND", "笔记不存在或已删除。", 404)
-            artifact_note_id = existing["id"]
-        else:
-            created_note = note_service.create_note_in_tx(
-                conn,
-                title=_note_title(clean_title, statement),
-                body_markdown="",
-                timestamp=timestamp,
-            )
-            artifact_note_id = created_note["note"]["id"]
-        if start_conversation is None:
-            create_conversation_in_tx(
-                conn,
-                conversation_id=conversation_id,
-                title=_note_title(clean_title, statement),
-                created_at=timestamp,
-                updated_at=timestamp,
-            )
-        insert_thread(
+        thread = _write_thread_in_tx(
             conn,
-            id=identifier,
+            identifier=identifier,
             title=clean_title,
-            problem_statement=statement,
-            revision=1,
-            source_json=source_json(frozen_source),
-            note_id=artifact_note_id,
+            statement=statement,
+            frozen_source=frozen_source,
             conversation_id=conversation_id,
-            checkpoint_summary=None,
-            next_action=None,
-            created_at=timestamp,
-            updated_at=timestamp,
+            start_conversation=start_conversation,
+            requested_note=requested_note,
+            timestamp=timestamp,
         )
-        thread = require_thread(conn, identifier)
         result = {
             "status": APPLIED,
             "bundle": build_thread_bundle(conn, thread, checkpoint_limit=DEFAULT_CHECKPOINT_LIMIT),
@@ -307,6 +341,137 @@ def create_thread(
             key=key,
             thread_id=identifier,
             command="create_thread",
+            fingerprint=fingerprint,
+            result=result,
+            timestamp=timestamp,
+        )
+        conn.commit()
+    return result
+
+
+OPEN_UNIT_COMMAND = "open_unit_thread"
+
+
+def _require_unit_source(source: Mapping[str, Any] | None) -> dict[str, Any]:
+    """The ordinary open is defined for one learning unit of one document.
+
+    A conversation context and a bare goal are their own starting points with
+    their own rules; folding them into "the unit's thread" would invent a reuse
+    rule that has no unit to reuse.
+    """
+    normalized = require_source(source)
+    if source_kind(normalized) != SOURCE_KIND_DOCUMENT:
+        raise StudyThreadError(
+            "INVALID_SOURCE_REF",
+            "按资料单元打开需要 documentId 和 learningUnitId。",
+        )
+    return normalized
+
+
+def _current_unit_thread(
+    conn: sqlite3.Connection, frozen_source: Mapping[str, Any]
+) -> sqlite3.Row | None:
+    """The thread this unit already has, if its frozen binding is still current.
+
+    Reuse is decided by the binding, not by the caller's key: a stored pointer
+    that still resolves to ``ready`` *is* this unit's thread. A reprocessed
+    document leaves the old pointer ``unlocatable``, so it is not reused and the
+    fresh open carries the new revision — an old revision is never silently
+    attached to a reprocessed document.
+    """
+    for row in find_threads_for_unit(
+        conn,
+        document_id=str(frozen_source["documentId"]),
+        learning_unit_id=str(frozen_source["learningUnitId"]),
+    ):
+        if source_status(conn, load_json(row["source_json"], None))[0] == "ready":
+            return row
+    return None
+
+
+def open_unit_thread(
+    *,
+    problem_statement: str,
+    db_path: Path | str,
+    idempotency_key: str,
+    source: Mapping[str, Any] | None = None,
+    title: str | None = None,
+) -> dict[str, Any]:
+    """Open the thread a material unit already has, otherwise start it.
+
+    The reuse decision belongs here, inside the same write transaction that
+    would create the thread: two clients opening one unit at the same moment
+    serialize on ``BEGIN IMMEDIATE``, and the second one sees the first one's
+    row instead of creating a second thread, artifact note and conversation.
+    The caller's key stays a retry key; it is never the correctness source.
+    """
+    statement = require_text(
+        problem_statement,
+        code="INVALID_STUDY_THREAD_INPUT",
+        message="课题不能为空。",
+        max_length=MAX_PROBLEM_LENGTH,
+    )
+    clean_title = optional_text(
+        title,
+        code="INVALID_STUDY_THREAD_INPUT",
+        message="标题不能为空。",
+        max_length=MAX_TITLE_LENGTH,
+    )
+    key = require_key(idempotency_key)
+    normalized_source = _require_unit_source(source)
+    # Fingerprinted before the revision is resolved: a retry of the same open
+    # must replay even after the material was reprocessed underneath it.
+    fingerprint = fingerprint_payload(
+        {
+            "op": OPEN_UNIT_COMMAND,
+            "sourceRef": {
+                key: normalized_source[key]
+                for key in ("documentId", "learningUnitId", "chunkId")
+                if key in normalized_source
+            },
+            "problemStatement": statement,
+            "title": clean_title,
+        }
+    )
+    timestamp = _now()
+
+    with writable_thread_connection(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        replayed = replay_receipt(conn, key, fingerprint)
+        if replayed is not None:
+            return replayed
+        frozen_source = freeze_source(conn, normalized_source)
+        existing = _current_unit_thread(conn, frozen_source)
+        if existing is not None:
+            result = {
+                "status": REUSED,
+                "bundle": build_thread_bundle(
+                    conn, existing, checkpoint_limit=DEFAULT_CHECKPOINT_LIMIT
+                ),
+            }
+            conn.commit()
+            return result
+        identifier = f"thread-{uuid.uuid4().hex}"
+        thread = _write_thread_in_tx(
+            conn,
+            identifier=identifier,
+            title=clean_title,
+            statement=statement,
+            frozen_source=frozen_source,
+            conversation_id=f"conversation-{uuid.uuid4().hex}",
+            start_conversation=None,
+            requested_note=None,
+            timestamp=timestamp,
+        )
+        result = {
+            "status": APPLIED,
+            "bundle": build_thread_bundle(conn, thread, checkpoint_limit=DEFAULT_CHECKPOINT_LIMIT),
+        }
+        store_receipt(
+            conn,
+            key=key,
+            thread_id=identifier,
+            command=OPEN_UNIT_COMMAND,
             fingerprint=fingerprint,
             result=result,
             timestamp=timestamp,

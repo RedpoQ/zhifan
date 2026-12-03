@@ -50,6 +50,21 @@ class CreateThreadRequest(BaseModel):
     noteId: str | None = Field(default=None, max_length=MAX_ID)
 
 
+class OpenUnitThreadRequest(BaseModel):
+    """Open the thread a learning unit already has, else start it.
+
+    Same wire shape as a create, but the server owns the reuse decision: the
+    client no longer lists threads and decides to create, which is what let two
+    clients open one unit into two threads, notes and conversations.
+    """
+
+    idempotencyKey: str = Field(min_length=1, max_length=MAX_ID)
+    problemStatement: str = Field(min_length=1, max_length=MAX_PROBLEM)
+    title: str | None = Field(default=None, max_length=MAX_TITLE)
+    # Required by the service: a document range naming one learning unit.
+    sourceRef: dict[str, Any] | None = None
+
+
 class UpdateThreadRequest(BaseModel):
     idempotencyKey: str = Field(min_length=1, max_length=MAX_ID)
     expectedThreadRevision: int = Field(ge=1)
@@ -160,6 +175,20 @@ def create_study_thread(body: CreateThreadRequest, response: Response):
         note_id=body.noteId,
     )
     # Creation is a new resource; a replayed receipt is just a read of it.
+    response.status_code = 201 if result["status"] == service.APPLIED else 200
+    return result
+
+
+@router.post("/study-threads/open-unit")
+def open_unit_thread(body: OpenUnitThreadRequest, response: Response):
+    result = _call(
+        service.open_unit_thread,
+        problem_statement=body.problemStatement,
+        idempotency_key=body.idempotencyKey,
+        title=body.title,
+        source=body.sourceRef,
+    )
+    # Only an actual creation is a new resource; a reused thread is a read of it.
     response.status_code = 201 if result["status"] == service.APPLIED else 200
     return result
 
