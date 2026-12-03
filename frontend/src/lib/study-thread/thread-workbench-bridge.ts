@@ -19,6 +19,7 @@ export type CentralPracticeRequest = {
 
 export type ActiveThreadBridgeState = {
   threadId: string | null
+  threadRevision: number | null
   title: string | null
   sourceLabel: string | null
   hasReadySource: boolean
@@ -29,6 +30,7 @@ export type ActiveThreadBridgeState = {
   newChallengeReady: boolean
   onCaptureCheckpoint: ((quote: string) => void) | null
   onJumpToSourceChunk: (() => void) | null
+  onRefreshBundle: (() => Promise<void>) | null
 }
 
 type BridgeStoreState = ActiveThreadBridgeState & {
@@ -44,10 +46,12 @@ type BridgeStoreState = ActiveThreadBridgeState & {
   artifactAnchorByThread: Record<string, string>
   practiceRequest: CentralPracticeRequest | null
   consumedPracticeSuggestion: PracticeSuggestionRef | null
+  acceptedChallengeFocus: { id: number; threadId: string; challengeId: string } | null
 }
 
 const EMPTY_ACTIVE: ActiveThreadBridgeState = {
   threadId: null,
+  threadRevision: null,
   title: null,
   sourceLabel: null,
   hasReadySource: false,
@@ -58,6 +62,7 @@ const EMPTY_ACTIVE: ActiveThreadBridgeState = {
   newChallengeReady: false,
   onCaptureCheckpoint: null,
   onJumpToSourceChunk: null,
+  onRefreshBundle: null,
 }
 
 let nextPracticeRequestId = 0
@@ -70,6 +75,7 @@ function emptyState(): BridgeStoreState {
     artifactAnchorByThread: {},
     practiceRequest: null,
     consumedPracticeSuggestion: null,
+    acceptedChallengeFocus: null,
   }
 }
 
@@ -197,6 +203,35 @@ export const threadWorkbenchBridge = {
   clearPracticeRequest(id: number) {
     if (state.practiceRequest?.id !== id) return
     state = { ...state, practiceRequest: null }
+    emit()
+  },
+
+  /** 接受教练建议后把来源线程中央切到正式作答槽并请求定位。 */
+  openAcceptedChallenge(threadId: string, challengeId: string) {
+    const current = state.activeTabByThread[threadId] ?? null
+    state = {
+      ...state,
+      acceptedChallengeFocus: {
+        id: ++nextPracticeRequestId,
+        threadId,
+        challengeId,
+      },
+      newChallengeReady: state.threadId === threadId ? false : state.newChallengeReady,
+      activeTabByThread: {
+        ...state.activeTabByThread,
+        [threadId]: 'challenge',
+      },
+      previousTabByThread: {
+        ...state.previousTabByThread,
+        [threadId]: current && current !== 'challenge' ? current : null,
+      },
+    }
+    emit()
+  },
+
+  clearAcceptedChallengeFocus(id: number) {
+    if (state.acceptedChallengeFocus?.id !== id) return
+    state = { ...state, acceptedChallengeFocus: null }
     emit()
   },
 

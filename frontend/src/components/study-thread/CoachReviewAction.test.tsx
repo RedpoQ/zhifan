@@ -1,0 +1,297 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { CoachReviewAction } from '@/components/study-thread/CoachReviewAction'
+import { ThreadOpenUICard } from '@/components/study-thread/ThreadOpenUICard'
+import { ThreadPracticePackPane } from '@/components/study-thread/ThreadPracticePackPane'
+import { onSubmit, resolveArtifact } from '@/components/layout/openui-host'
+import { agentSession } from '@/lib/agent/session-store'
+import { getChromeLayout, resetChromeLayout } from '@/lib/chrome/layout-preferences'
+import { getArtifact, submitArtifactAnswer, type ArtifactView } from '@/lib/clients/artifacts'
+import {
+  getPracticePack,
+  submitPracticePackItem,
+  type PracticePackReadResponse,
+} from '@/lib/clients/study-threads'
+import { paneContentStore } from '@/lib/study-thread/pane-content-state'
+import { workspaceStore } from '@/lib/workspace/workspace-store'
+
+vi.mock('@/lib/clients/study-threads', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/clients/study-threads')>()
+  return {
+    ...actual,
+    getPracticePack: vi.fn(),
+    submitPracticePackItem: vi.fn(),
+  }
+})
+
+vi.mock('@/lib/clients/artifacts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/clients/artifacts')>()
+  return {
+    ...actual,
+    getArtifact: vi.fn(),
+    submitArtifactAnswer: vi.fn(),
+  }
+})
+
+const getPracticePackMock = vi.mocked(getPracticePack)
+const submitPracticePackItemMock = vi.mocked(submitPracticePackItem)
+const getArtifactMock = vi.mocked(getArtifact)
+const submitArtifactAnswerMock = vi.mocked(submitArtifactAnswer)
+
+const PACK_RESPONSE: PracticePackReadResponse = {
+  threadId: 'thread_1',
+  unitId: 'unit_1',
+  status: 'ready',
+  pack: {
+    packId: 'pack_1',
+    hint: '注意右边界闭区间条件',
+    items: [
+      {
+        itemId: 'item_1',
+        questionId: 'q_1',
+        kind: 'true_false',
+        prompt: '二分查找循环结束时一定能取到右边界？',
+        options: [
+          { key: 'A', label: '对' },
+          { key: 'B', label: '错' },
+        ],
+      },
+    ],
+  },
+  submissions: {},
+}
+
+const OPENUI_ARTIFACT: ArtifactView = {
+  artifactId: 'art_obs_1',
+  kind: 'openui',
+  title: '二分查找观察卡',
+  rendererKind: 'openui',
+  schemaVersion: 1,
+  catalogVersion: 1,
+  raw: '{"components":[{"id":"q_card","component":"shortAnswer","props":{"prompt":"写出循环终止条件"}}]}',
+  document: {
+    components: [
+      {
+        id: 'q_card',
+        component: 'shortAnswer',
+        props: { prompt: '写出循环终止条件' },
+      },
+    ],
+  },
+  sources: [{ kind: 'document', id: 'doc_1' }],
+  ephemeral: false,
+  revision: 2,
+  runId: 'run_art_1',
+  createdAt: '2026-12-03T00:00:00Z',
+  updatedAt: '2026-12-03T00:00:00Z',
+}
+
+beforeEach(() => {
+  resetChromeLayout()
+  paneContentStore.resetForTests()
+  workspaceStore.reset()
+  getPracticePackMock.mockReset()
+  submitPracticePackItemMock.mockReset()
+  getArtifactMock.mockReset()
+  submitArtifactAnswerMock.mockReset()
+  vi.restoreAllMocks()
+})
+
+describe('CoachReviewAction & entry points (#351)', () => {
+  it('题包答错后出现「请教练看这次作答」，点击打开右栏并发起点评，不影响原题与判定', async () => {
+    getPracticePackMock.mockResolvedValue(PACK_RESPONSE)
+    submitPracticePackItemMock.mockResolvedValue({
+      status: 'applied',
+      itemId: 'item_1',
+      questionId: 'q_1',
+      unitId: 'unit_1',
+      cardId: 'card_1',
+      result: 'wrong',
+      selectedKey: 'A',
+      selectedLabel: '对',
+      correctKey: 'B',
+      correctLabel: '错',
+      correctExplanation: '闭区间 [l, r] 下收敛条件与开区间不同。',
+      hintUsed: false,
+      wrongOrHint: true,
+      review: null,
+    })
+    const startSpy = vi.spyOn(agentSession, 'startCoachReview').mockResolvedValue({
+      ok: true,
+      runId: 'run_coach_1',
+      conversationId: 'conv_1',
+      reviewBasis: 'judged',
+    })
+
+    render(
+      <MemoryRouter>
+        <ThreadPracticePackPane
+          threadId="thread_1"
+          threadRevision={4}
+          checkpoints={[]}
+          onAppendToNote={vi.fn()}
+        />
+      </MemoryRouter>,
+    )
+
+    fireEvent.click(await screen.findByRole('button', { name: '对' }))
+
+    const trigger = await screen.findByTestId('coach-review-trigger')
+    expect(startSpy).not.toHaveBeenCalled()
+    expect(getChromeLayout().agentOpen).toBe(false)
+
+    fireEvent.click(trigger)
+
+    await waitFor(() => {
+      expect(startSpy).toHaveBeenCalledWith({
+        threadId: 'thread_1',
+        threadRevision: 4,
+        submissionRef: { kind: 'practice_pack_item', itemId: 'item_1' },
+      })
+    })
+    expect(getChromeLayout().agentOpen).toBe(true)
+    expect(await screen.findByTestId('coach-review-started')).toBeInTheDocument()
+    expect(screen.getByText(/参考答案：错/)).toBeInTheDocument()
+  })
+
+  it('OpenUI 只有观察记录时保留「待判断」标记，不自动发送，且恢复后仍携带 observationId 发起点评', async () => {
+    getArtifactMock.mockResolvedValue(OPENUI_ARTIFACT)
+    submitArtifactAnswerMock.mockResolvedValue({
+      status: 'applied',
+      observation: { id: 'obs_only_1' },
+      activityId: 'act_1',
+      feedback: {
+        judgement: { result: 'unknown', source: 'not_judged', missingPoints: [], errorReason: '', reason: null },
+        blindSpot: { kind: 'diagnosis_pending', recorded: false, weaknessItemId: null, missingPoint: '', errorReason: '' },
+        review: null,
+        notes: ['artifact_not_bound_to_question'],
+      },
+    })
+    const startSpy = vi.spyOn(agentSession, 'startCoachReview').mockResolvedValue({
+      ok: true,
+      runId: 'run_obs_1',
+      conversationId: 'conv_1',
+      reviewBasis: 'pending_judgement',
+    })
+
+    const firstRender = render(
+      <MemoryRouter>
+        <ThreadOpenUICard
+          artifactId="art_obs_1"
+          threadId="thread_1"
+          threadRevision={5}
+          onSchedulePersist={vi.fn()}
+          onFlushPersist={vi.fn()}
+        />
+      </MemoryRouter>,
+    )
+
+    const input = await screen.findByRole('textbox', { name: '写出循环终止条件' })
+    fireEvent.change(input, { target: { value: 'left <= right' } })
+    fireEvent.click(screen.getByRole('button', { name: '提交回答' }))
+
+    await waitFor(() => {
+      expect(screen.getByTestId('openui-feedback-pending-judgement')).toHaveTextContent('待判断')
+    })
+    expect(startSpy).not.toHaveBeenCalled()
+
+    // 卸载并重新挂载（模拟切换标签或刷新恢复后的 state 还原）
+    firstRender.unmount()
+
+    render(
+      <MemoryRouter>
+        <ThreadOpenUICard
+          artifactId="art_obs_1"
+          threadId="thread_1"
+          threadRevision={5}
+          onSchedulePersist={vi.fn()}
+          onFlushPersist={vi.fn()}
+        />
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByTestId('openui-feedback-pending-judgement')).toHaveTextContent('待判断')
+    fireEvent.click(screen.getByTestId('coach-review-trigger'))
+
+    await waitFor(() => {
+      expect(startSpy).toHaveBeenCalledWith({
+        threadId: 'thread_1',
+        threadRevision: 5,
+        submissionRef: {
+          kind: 'openui_observation',
+          observationId: 'obs_only_1',
+          artifactId: 'art_obs_1',
+        },
+      })
+    })
+    expect(await screen.findByTestId('coach-review-started')).toHaveTextContent('待判断')
+    expect(typeof resolveArtifact).toBe('function')
+    expect(typeof onSubmit).toBe('function')
+  })
+
+  it('反例：教练忙 / 未配置模型 / 线程版本过期 / 错题不属于线程 时在原处报错并支持刷新与重试', async () => {
+    const refreshMock = vi.fn().mockResolvedValue(undefined)
+    const startSpy = vi
+      .spyOn(agentSession, 'startCoachReview')
+      .mockResolvedValueOnce({
+        ok: false,
+        kind: 'busy',
+        message: '教练正在回复上一条。',
+        reason: 'conversation_busy',
+        blockedRunId: 'run_busy',
+      })
+      .mockResolvedValueOnce({
+        ok: false,
+        kind: 'model_not_configured',
+        message: '尚未配置可用模型。',
+        reason: 'no_credential',
+      })
+      .mockResolvedValueOnce({
+        ok: false,
+        kind: 'thread_revision_stale',
+        message: '线程版本已过期。',
+        reason: 'thread_revision_stale',
+      })
+      .mockResolvedValueOnce({
+        ok: false,
+        kind: 'submission_not_in_thread',
+        message: '这次作答不属于当前学习线程。',
+        reason: 'submission_not_in_thread',
+      })
+
+    render(
+      <MemoryRouter>
+        <CoachReviewAction
+          threadId="thread_1"
+          threadRevision={2}
+          submissionRef={{ kind: 'practice_pack_item', itemId: 'item_1' }}
+          onRefreshThread={refreshMock}
+        />
+      </MemoryRouter>,
+    )
+
+    fireEvent.click(screen.getByTestId('coach-review-trigger'))
+    const busyAlert = await screen.findByTestId('coach-review-error')
+    expect(busyAlert).toHaveAttribute('data-error-kind', 'busy')
+    expect(screen.getByTestId('coach-review-retry')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByTestId('coach-review-retry'))
+    const modelAlert = await screen.findByTestId('coach-review-error')
+    expect(modelAlert).toHaveAttribute('data-error-kind', 'model_not_configured')
+    expect(screen.getByTestId('model-guidance')).toHaveAttribute('data-model-reason', 'no_credential')
+
+    fireEvent.click(screen.getByTestId('coach-review-retry'))
+    const staleAlert = await screen.findByTestId('coach-review-error')
+    expect(staleAlert).toHaveAttribute('data-error-kind', 'thread_revision_stale')
+    fireEvent.click(screen.getByTestId('coach-review-refresh'))
+    await waitFor(() => expect(refreshMock).toHaveBeenCalledTimes(1))
+
+    fireEvent.click(screen.getByTestId('coach-review-trigger'))
+    const mismatchAlert = await screen.findByTestId('coach-review-error')
+    expect(mismatchAlert).toHaveAttribute('data-error-kind', 'submission_not_in_thread')
+    expect(screen.queryByTestId('coach-review-retry')).not.toBeInTheDocument()
+    expect(startSpy).toHaveBeenCalledTimes(4)
+  })
+})

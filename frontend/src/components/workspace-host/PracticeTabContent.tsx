@@ -86,11 +86,13 @@ export function PracticeTabContent({ content, reportTitle }: TabRendererProps) {
     >
       <ThreadPracticePackPane
         threadId={bundle.thread.id}
+        threadRevision={bundle.thread.revision}
         checkpoints={bundle.checkpoints}
         onAppendToNote={handleAppendToNote}
         onSubmitted={() => {
           void loadBundle()
         }}
+        onRefreshThread={loadBundle}
       />
       <ThreadChallengeSection
         thread={bundle.thread}

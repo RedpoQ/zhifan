@@ -33,8 +33,16 @@ import {
   listConversationArtifacts,
   listMessages,
   rejectAction as requestRejectAction,
+  requestCoachReview,
 } from '@/lib/clients/agent'
-import type { LearningContextPreview, RunView, TeachingMode } from '@/lib/clients/agent'
+import type {
+  CoachRecommendation,
+  CoachRecommendationStatus,
+  LearningContextPreview,
+  RequestCoachReviewInput,
+  RunView,
+  TeachingMode,
+} from '@/lib/clients/agent'
 import { modelGuidance } from '@/lib/model-guidance'
 import { AgentRunTracker, type RunTrackerSnapshot } from '@/lib/clients/agent-runs'
 import {
@@ -56,7 +64,6 @@ import {
   getNote,
   setNoteGoals,
 } from '@/lib/clients/notes'
-import type { OpenUISubmission } from '@/lib/workspace/openui/actions'
 import { openContent } from '@/lib/workspace/open-content'
 
 /** 本次构建没有接入 Agent 对话时唯一的一句话（空状态与运行错误共用，文案归 model-guidance）。 */
@@ -86,7 +93,30 @@ export type AgentMessage = {
   content: string
   refs: Record<string, unknown>[]
   createdAt: string | null
+  recommendations?: CoachRecommendation[]
 }
+
+export type CoachReviewErrorKind =
+  | 'busy'
+  | 'model_not_configured'
+  | 'thread_revision_stale'
+  | 'submission_not_in_thread'
+  | 'failed'
+
+export type CoachReviewStartResult =
+  | {
+      ok: true
+      runId: string
+      conversationId: string
+      reviewBasis: 'judged' | 'pending_judgement'
+    }
+  | {
+      ok: false
+      kind: CoachReviewErrorKind
+      message: string
+      reason: string | null
+      blockedRunId?: string | null
+    }
 
 /** 用户显式选中的学习上下文（只有标识：目标、当前资料的学习单元）。 */
 export type AgentContextSelection = {
@@ -151,6 +181,8 @@ export type AgentSessionSnapshot = {
   note: AgentNoteDraft | null
   /** CONVERSATION_BUSY 时仍活动的 run：面板据此提供"停止那次运行"。 */
   blockedRunId: string | null
+  /** 当前由「请教练看这次作答」发起的 run 判定依据；普通对话或终态后为 null。 */
+  activeReviewBasis: 'judged' | 'pending_judgement' | null
   /** 教学模式：先诊后教 / 直接拆解 / 直接考我。 */
   teachingMode: TeachingMode
   preferCoachFollowUp: boolean
@@ -224,8 +256,12 @@ export type AgentSessionStore = {
    */
   confirmToolAction(actionId: string): Promise<boolean>
   rejectToolAction(actionId: string): Promise<boolean>
-  /** 提交 OpenUI 作答后触发 Agent 诊断解剖反馈。 */
-  notifyPracticeSubmission(submission: OpenUISubmission): Promise<boolean>
+  /** 基于已保存作答记录手动请求教练点评，并返回带结构化错误分类的启动回执。 */
+  startCoachReview(input: RequestCoachReviewInput): Promise<CoachReviewStartResult>
+  /** 本地同步更新已加载消息里的建议状态（接受成功或过期冲突后避免界面闪烁）。 */
+  updateRecommendationStatus(recommendationId: string, status: CoachRecommendationStatus): void
+  /** 重新读取当前对话消息（含持久化建议）。 */
+  refreshTranscript(): Promise<void>
   /** 用户改变学习上下文选择：重新预览（同一份解析函数，所见即所发）。 */
   setContext(selection: AgentContextSelection): Promise<void>
   /** 绑定到指定学习线程及其专属对话与上下文预览。 */
@@ -291,6 +327,7 @@ function emptySnapshot(preferCoachFollowUp = readCoachFollowUpPreference()): Age
     context: EMPTY_CONTEXT,
     note: null,
     blockedRunId: null,
+    activeReviewBasis: null,
     teachingMode: DEFAULT_TEACHING_MODE,
     preferCoachFollowUp,
     artifactIds: [],
@@ -621,17 +658,17 @@ export function createAgentSessionStore(): AgentSessionStore {
     actionInFlight = null
     actionOutcomes.clear()
     stopTracker()
-    patch({ sending: false, run: null, toolActions: [], actionFeedback: null })
+    patch({ sending: false, run: null, activeReviewBasis: null, toolActions: [], actionFeedback: null })
   }
 
   function runActive(): boolean {
     return state.run !== null && !TERMINAL_RUN_STATES.has(state.run.state)
   }
 
-  async function adoptRun(run: RunView, ticket: number): Promise<void> {
+  async function adoptRun(runId: string, initialRun: RunView | null, ticket: number): Promise<void> {
     stopTracker()
     const openedArtifacts = new Set<string>()
-    const next = new AgentRunTracker(AGENT_RUN_SOURCE, run.runId, run)
+    const next = new AgentRunTracker(AGENT_RUN_SOURCE, runId, initialRun)
     tracker = next
     unsubscribeTracker = next.subscribe((snapshot) => {
       if (ticket !== generation) return
@@ -652,8 +689,10 @@ export function createAgentSessionStore(): AgentSessionStore {
         }
       }
       const inThread = Boolean(state.context.selection.studyThreadId)
+      const isTerminal = TERMINAL_RUN_STATES.has(snapshot.state)
       patch({
         run: snapshot,
+        ...(isTerminal ? { activeReviewBasis: null } : {}),
         // 每次轮询重新投影：状态变化（applied/failed）来自事件本身，不靠本地记账。
         toolActions: projectToolActions(snapshot.events, actionOutcomes),
         ...(newlyReady.length > 0
@@ -665,7 +704,7 @@ export function createAgentSessionStore(): AgentSessionStore {
             }
           : {}),
       })
-      if (TERMINAL_RUN_STATES.has(snapshot.state)) {
+      if (isTerminal) {
         remember()
         void refreshTranscript()
       }
@@ -944,7 +983,7 @@ export function createAgentSessionStore(): AgentSessionStore {
     const context = contextPayload()
     const controller = new AbortController()
     inFlight = controller
-    patch({ sending: true, error: null })
+    patch({ sending: true, error: null, activeReviewBasis: null })
 
     try {
       const run = await createRun(
@@ -963,7 +1002,7 @@ export function createAgentSessionStore(): AgentSessionStore {
       // 在这之前没有可归属的作用域，写盘只会变成一个全局默认值。
       persistTeachingMode()
       remember()
-      await adoptRun(run, ticket)
+      await adoptRun(run.runId, run, ticket)
       // The user message is durable on the server; refresh so the transcript
       // shows it without a local echo that could drift from the stored rows.
       await refreshTranscript()
@@ -1041,15 +1080,147 @@ export function createAgentSessionStore(): AgentSessionStore {
       return sendRun(text)
     },
 
-    async notifyPracticeSubmission(submission) {
-      if (state.sending || runActive()) return false
-      const answerSummary =
-        submission.answer.kind === 'short-answer'
-          ? submission.answer.text
-          : `选项 ${submission.answer.optionIndices.map((index) => `#${index + 1}`).join('、')}`
-      const hintSummary = submission.hintUsed ? '（作答前查看了提示）' : '（未使用提示）'
-      const feedbackPrompt = `我已完成练习卡（组件 ${submission.componentId}）的作答${hintSummary}，我的回答是：${answerSummary}。请结合我的回答进行诊断解剖，指出盲区或确认掌握情况，并给出下一步建议。`
-      return sendRun(feedbackPrompt)
+    async startCoachReview(input) {
+      if (state.sending || runActive()) {
+        return {
+          ok: false,
+          kind: 'busy',
+          message: '教练正在处理上一条回复，请等待完成或先停止后再请教练看这次作答。',
+          reason: 'conversation_busy',
+          blockedRunId: state.run?.runId ?? null,
+        }
+      }
+      const ticket = generation
+      if (beforeSendHook) {
+        await beforeSendHook()
+        if (ticket !== generation) {
+          return {
+            ok: false,
+            kind: 'failed',
+            message: '当前学习线程已切换，这次点评已取消。',
+            reason: null,
+          }
+        }
+        if (state.sending || runActive()) {
+          return {
+            ok: false,
+            kind: 'busy',
+            message: '教练正在处理上一条回复，请等待完成或先停止后再请教练看这次作答。',
+            reason: 'conversation_busy',
+            blockedRunId: state.run?.runId ?? null,
+          }
+        }
+      }
+
+      const controller = new AbortController()
+      inFlight = controller
+      patch({ sending: true, error: null })
+
+      try {
+        const created = await requestCoachReview(input, controller.signal)
+        if (ticket !== generation) {
+          return {
+            ok: false,
+            kind: 'failed',
+            message: '当前学习线程已切换，这次点评已取消。',
+            reason: null,
+          }
+        }
+        patch({
+          conversationId: created.conversationId,
+          blockedRunId: null,
+          activeReviewBasis: created.reviewBasis,
+        })
+        persistTeachingMode()
+        remember()
+        await adoptRun(created.runId, null, ticket)
+        await refreshTranscript()
+        return {
+          ok: true,
+          runId: created.runId,
+          conversationId: created.conversationId,
+          reviewBasis: created.reviewBasis,
+        }
+      } catch (reason) {
+        if (ticket !== generation || isAbort(reason)) {
+          return {
+            ok: false,
+            kind: 'failed',
+            message: '点评请求已取消。',
+            reason: null,
+          }
+        }
+        if (reason instanceof AgentApiError) {
+          if (reason.code === 'CONVERSATION_BUSY') {
+            patch({
+              blockedRunId: reason.runId,
+              error: describeRunError(reason),
+            })
+            await refreshTranscript()
+            return {
+              ok: false,
+              kind: 'busy',
+              message: describeRunError(reason),
+              reason: reason.reason,
+              blockedRunId: reason.runId,
+            }
+          }
+          if (reason.code === 'MODEL_NOT_CONFIGURED') {
+            return {
+              ok: false,
+              kind: 'model_not_configured',
+              message: describeRunError(reason),
+              reason: reason.reason,
+            }
+          }
+          if (reason.code === 'REVISION_CONFLICT' && reason.reason === 'thread_revision_stale') {
+            return {
+              ok: false,
+              kind: 'thread_revision_stale',
+              message: '学习线程已有新变化，请先刷新当前线程后再请教练看这次作答。',
+              reason: reason.reason,
+            }
+          }
+          if (reason.code === 'RESOURCE_NOT_FOUND' && reason.reason === 'submission_not_in_thread') {
+            return {
+              ok: false,
+              kind: 'submission_not_in_thread',
+              message: '这次作答不属于当前学习线程，无法在当前线程内请教练点评。',
+              reason: reason.reason,
+            }
+          }
+        }
+        return {
+          ok: false,
+          kind: 'failed',
+          message: describeRunError(reason),
+          reason: reason instanceof AgentApiError ? reason.reason : null,
+        }
+      } finally {
+        if (inFlight === controller) inFlight = null
+        if (ticket === generation) patch({ sending: false })
+      }
+    },
+
+    updateRecommendationStatus(recommendationId, status) {
+      let changed = false
+      const nextMessages = state.messages.map((message) => {
+        if (!message.recommendations?.length) return message
+        let messageChanged = false
+        const nextRecommendations = message.recommendations.map((rec) => {
+          if (rec.recommendationId !== recommendationId || rec.status === status) return rec
+          messageChanged = true
+          return { ...rec, status }
+        })
+        if (!messageChanged) return message
+        changed = true
+        return { ...message, recommendations: nextRecommendations }
+      })
+      if (changed) patch({ messages: nextMessages })
+    },
+
+    async refreshTranscript() {
+      await refreshTranscript()
     },
 
     async stop() {
@@ -1087,7 +1258,7 @@ export function createAgentSessionStore(): AgentSessionStore {
               return
             }
             if (!TERMINAL_RUN_STATES.has(run.state)) {
-              await adoptRun(run, generation)
+              await adoptRun(run.runId, run, generation)
             }
           } catch {
             // The run is gone: the transcript above is the whole truth.
@@ -1166,7 +1337,7 @@ export function createAgentSessionStore(): AgentSessionStore {
             forgetRun(memory.conversationId, memory.selection)
             return
           }
-          await adoptRun(run, ticket)
+          await adoptRun(run.runId, run, ticket)
           // A terminal run has nothing to poll: show its real state (including an
           // interrupted one from a backend restart) and the transcript that
           // belongs to it.
@@ -1237,6 +1408,19 @@ export function createAgentSessionStore(): AgentSessionStore {
       const sameThread = state.context.selection.studyThreadId === studyThreadId
       const sameConversation = (state.conversationId ?? null) === (conversationId ?? null)
       if (sameThread && sameConversation && !forceRefresh && state.context.preview) {
+        return
+      }
+      if (
+        sameThread &&
+        (state.sending || runActive()) &&
+        (sameConversation || conversationId === null || state.conversationId !== null)
+      ) {
+        if (state.conversationId) {
+          await refreshTranscript()
+        }
+        if (!state.context.preview) {
+          await runPreview(state.context.selection)
+        }
         return
       }
       generation += 1

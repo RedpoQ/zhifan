@@ -15,7 +15,8 @@ vi.mock('@/lib/agent/session-store', async (importOriginal) => {
     ...actual,
     agentSession: {
       ...actual.agentSession,
-      notifyPracticeSubmission: vi.fn().mockResolvedValue(true),
+      send: vi.fn().mockResolvedValue(true),
+      startCoachReview: vi.fn(),
     },
   }
 })
@@ -63,8 +64,8 @@ const VIEW: ArtifactView = {
 beforeEach(() => {
   vi.mocked(getArtifact).mockReset()
   vi.mocked(submitArtifactAnswer).mockReset()
-  vi.mocked(agentSession.notifyPracticeSubmission).mockReset()
-  vi.mocked(agentSession.notifyPracticeSubmission).mockResolvedValue(true)
+  vi.mocked(agentSession.send).mockReset()
+  vi.mocked(agentSession.startCoachReview).mockReset()
 })
 
 /**
@@ -165,7 +166,7 @@ const SUBMISSION = {
 }
 
 describe('onSubmit', () => {
-  it('调用 submitArtifactAnswer 持久化作答，并触发 agentSession 诊断反馈', async () => {
+  it('调用 submitArtifactAnswer 持久化作答，不自动触发教练点评（#351）', async () => {
     vi.mocked(submitArtifactAnswer).mockResolvedValueOnce({
       status: 'applied',
       observation: { id: 'obs_1' },
@@ -175,10 +176,11 @@ describe('onSubmit', () => {
     await expect(onSubmit?.(SUBMISSION)).resolves.toBeUndefined()
 
     expect(submitArtifactAnswer).toHaveBeenCalledWith(SUBMISSION)
-    expect(agentSession.notifyPracticeSubmission).toHaveBeenCalledWith(SUBMISSION)
+    expect(agentSession.send).not.toHaveBeenCalled()
+    expect(agentSession.startCoachReview).not.toHaveBeenCalled()
   })
 
-  it('把后端反馈解码后交给视图，解码不了就不交', async () => {
+  it('把后端反馈与 observationId 解码后交给视图，解码不了就不交', async () => {
     vi.mocked(submitArtifactAnswer).mockResolvedValueOnce({
       status: 'applied',
       observation: { id: 'obs_1' },
@@ -194,6 +196,7 @@ describe('onSubmit', () => {
     const feedback = await onSubmit?.(SUBMISSION)
 
     expect(feedback).toMatchObject({
+      observationId: 'obs_1',
       judgement: { result: 'wrong', source: 'app_judged' },
       blindSpot: { kind: 'wrong_answer', recorded: true },
       review: { sessionId: 'review-session-1' },
@@ -209,12 +212,13 @@ describe('onSubmit', () => {
     await expect(onSubmit?.(SUBMISSION)).resolves.toBeUndefined()
   })
 
-  it('submitArtifactAnswer 失败时原样抛出错误，不触发诊断反馈', async () => {
+  it('submitArtifactAnswer 失败时原样抛出错误，不触发教练点评', async () => {
     const failure = new ArtifactApiError('REVISION_CONFLICT', '交互内容版本已变化。', 409)
     vi.mocked(submitArtifactAnswer).mockRejectedValueOnce(failure)
 
     await expect(onSubmit?.(SUBMISSION)).rejects.toBe(failure)
 
-    expect(agentSession.notifyPracticeSubmission).not.toHaveBeenCalled()
+    expect(agentSession.send).not.toHaveBeenCalled()
+    expect(agentSession.startCoachReview).not.toHaveBeenCalled()
   })
 })

@@ -18,6 +18,7 @@ vi.mock('@/lib/clients/agent', async (importOriginal) => {
   return {
     ...actual,
     createRun: vi.fn(),
+    requestCoachReview: vi.fn(),
     getRun: vi.fn(),
     getRunEvents: vi.fn(),
     cancelRun: vi.fn(),
@@ -38,6 +39,7 @@ vi.mock('@/lib/clients/notes', async (importOriginal) => {
 })
 
 const createRun = vi.mocked(agent.createRun)
+const requestCoachReview = vi.mocked(agent.requestCoachReview)
 const cancelRun = vi.mocked(agent.cancelRun)
 const getRun = vi.mocked(agent.getRun)
 const getRunEvents = vi.mocked(agent.getRunEvents)
@@ -743,24 +745,174 @@ describe('先诊后教闭环 (Diagnostic Tutor Loop)', () => {
     store.detach('panel-closed')
   })
 
-  it('notifyPracticeSubmission 携带作答与提示使用情况发起诊断追问', async () => {
-    listMessages.mockResolvedValue(page([]))
-    createRun.mockResolvedValue(runView({ state: 'running', finishReason: null }))
+  it('startCoachReview 发起基于已保存作答的点评并在终态回读 recommendations（#351）', async () => {
+    listMessages.mockResolvedValueOnce(page([]))
+    getLearningContext.mockResolvedValue({ goal: null, material: null, stamp: {} })
     const store = createAgentSessionStore()
+    await store.bindStudyThread({ studyThreadId: 'th_1', conversationId: 'conv_1' })
 
-    const accepted = await store.notifyPracticeSubmission({
-      artifactId: 'art_diag_1',
-      revision: 1,
-      componentId: 'q1',
-      answer: { kind: 'short-answer', text: '指针先移动右边界再收敛' },
-      submittedAt: '2026-11-16T00:01:00Z',
-      hintUsed: true,
+    requestCoachReview.mockResolvedValueOnce({
+      runId: 'run_review_1',
+      conversationId: 'conv_1',
+      reviewBasis: 'pending_judgement',
+    })
+    getRunEvents.mockResolvedValue({ runId: 'run_review_1', events: [], nextCursor: 0, hasMore: false })
+    getRun.mockResolvedValueOnce(runView({ runId: 'run_review_1', state: 'completed' }))
+    listMessages.mockResolvedValueOnce(page([])).mockResolvedValue(
+      page([
+        message({
+          id: 'msg_review_1',
+          seq: 2,
+          refs: [{ kind: 'agent_run', runId: 'run_review_1', state: 'completed' }],
+          recommendations: [
+            {
+              recommendationId: 'rec_1',
+              threadId: 'th_1',
+              threadRevision: 3,
+              kind: 'practice_question',
+              title: '做一道针对练习',
+              reason: '针对二分边界条件错因',
+              status: 'available',
+            },
+          ],
+        }),
+      ]),
+    )
+
+    const result = await store.startCoachReview({
+      threadId: 'th_1',
+      threadRevision: 3,
+      submissionRef: { kind: 'openui_observation', observationId: 'obs_1', artifactId: 'art_1' },
     })
 
-    expect(accepted).toBe(true)
-    expect(createRun).toHaveBeenCalledTimes(1)
-    expect(createRun.mock.calls[0]![0].input).toContain('查看了提示')
-    expect(createRun.mock.calls[0]![0].input).toContain('指针先移动右边界再收敛')
+    expect(result).toEqual({
+      ok: true,
+      runId: 'run_review_1',
+      conversationId: 'conv_1',
+      reviewBasis: 'pending_judgement',
+    })
+    expect(requestCoachReview).toHaveBeenCalledWith(
+      {
+        threadId: 'th_1',
+        threadRevision: 3,
+        submissionRef: { kind: 'openui_observation', observationId: 'obs_1', artifactId: 'art_1' },
+      },
+      expect.any(AbortSignal),
+    )
+
+    await vi.waitFor(() => {
+      const last = store.getSnapshot().messages.at(-1)
+      expect(last?.recommendations?.[0]?.recommendationId).toBe('rec_1')
+    })
+
+    store.updateRecommendationStatus('rec_1', 'accepted')
+    expect(store.getSnapshot().messages.at(-1)?.recommendations?.[0]?.status).toBe('accepted')
+    store.detach('panel-closed')
+  })
+
+  it('startCoachReview 区分 CONVERSATION_BUSY / MODEL_NOT_CONFIGURED / 版本过期 / 错题归属错误，且切走线程时丢弃迟到点评', async () => {
+    listMessages.mockResolvedValue(page([]))
+    getLearningContext.mockResolvedValue({ goal: null, material: null, stamp: {} })
+    const store = createAgentSessionStore()
+    await store.bindStudyThread({ studyThreadId: 'th_1', conversationId: 'conv_1' })
+
+    requestCoachReview.mockRejectedValueOnce(
+      new AgentApiError('busy', 'CONVERSATION_BUSY', 409, null, 'run_busy_1'),
+    )
+    const busyResult = await store.startCoachReview({
+      threadId: 'th_1',
+      threadRevision: 2,
+      submissionRef: { kind: 'practice_pack_item', itemId: 'item_1' },
+    })
+    expect(busyResult).toMatchObject({ ok: false, kind: 'busy', blockedRunId: 'run_busy_1' })
+
+    requestCoachReview.mockRejectedValueOnce(
+      new AgentApiError('missing model', 'MODEL_NOT_CONFIGURED', 422, 'no_credential'),
+    )
+    const modelResult = await store.startCoachReview({
+      threadId: 'th_1',
+      threadRevision: 2,
+      submissionRef: { kind: 'practice_pack_item', itemId: 'item_1' },
+    })
+    expect(modelResult).toMatchObject({
+      ok: false,
+      kind: 'model_not_configured',
+      reason: 'no_credential',
+    })
+
+    requestCoachReview.mockRejectedValueOnce(
+      new AgentApiError('stale', 'REVISION_CONFLICT', 409, 'thread_revision_stale'),
+    )
+    const staleResult = await store.startCoachReview({
+      threadId: 'th_1',
+      threadRevision: 2,
+      submissionRef: { kind: 'practice_pack_item', itemId: 'item_1' },
+    })
+    expect(staleResult).toMatchObject({
+      ok: false,
+      kind: 'thread_revision_stale',
+      reason: 'thread_revision_stale',
+    })
+
+    requestCoachReview.mockRejectedValueOnce(
+      new AgentApiError('not found', 'RESOURCE_NOT_FOUND', 404, 'submission_not_in_thread'),
+    )
+    const mismatchResult = await store.startCoachReview({
+      threadId: 'th_1',
+      threadRevision: 2,
+      submissionRef: { kind: 'practice_pack_item', itemId: 'item_1' },
+    })
+    expect(mismatchResult).toMatchObject({
+      ok: false,
+      kind: 'submission_not_in_thread',
+      reason: 'submission_not_in_thread',
+    })
+
+    const pending = deferred<agent.RequestCoachReviewResult>()
+    requestCoachReview.mockReturnValueOnce(pending.promise)
+    const inFlightReview = store.startCoachReview({
+      threadId: 'th_1',
+      threadRevision: 2,
+      submissionRef: { kind: 'practice_pack_item', itemId: 'item_1' },
+    })
+    await store.bindStudyThread({ studyThreadId: 'th_2', conversationId: 'conv_2' })
+    pending.resolve({ runId: 'run_late', conversationId: 'conv_1', reviewBasis: 'judged' })
+    const lateResult = await inFlightReview
+    expect(lateResult).toMatchObject({ ok: false, kind: 'failed' })
+    expect(store.getSnapshot().conversationId).toBe('conv_2')
+    expect(store.getSnapshot().run).toBeNull()
+    store.detach('panel-closed')
+  })
+
+  it('同线程后台刷新 bindStudyThread(forceRefresh) 不会打断正在运行的教练点评（#351）', async () => {
+    listMessages.mockResolvedValue(page([]))
+    getLearningContext.mockResolvedValue({ goal: null, material: null, stamp: {} })
+    const store = createAgentSessionStore()
+    await store.bindStudyThread({ studyThreadId: 'th_1', conversationId: null })
+
+    requestCoachReview.mockResolvedValueOnce({
+      runId: 'run_keep',
+      conversationId: 'conv_new_1',
+      reviewBasis: 'judged',
+    })
+    getRun.mockResolvedValue(runView({ runId: 'run_keep', conversationId: 'conv_new_1', state: 'running' }))
+    getRunEvents.mockResolvedValue({ runId: 'run_keep', events: [], nextCursor: 0, hasMore: false })
+
+    const res = await store.startCoachReview({
+      threadId: 'th_1',
+      threadRevision: 4,
+      submissionRef: { kind: 'practice_pack_item', itemId: 'item_2' },
+    })
+    expect(res.ok).toBe(true)
+
+    await store.bindStudyThread({
+      studyThreadId: 'th_1',
+      conversationId: null,
+      forceRefresh: true,
+    })
+
+    expect(store.getSnapshot().conversationId).toBe('conv_new_1')
+    expect(store.getSnapshot().run?.runId).toBe('run_keep')
     store.detach('panel-closed')
   })
 })

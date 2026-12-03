@@ -55,6 +55,7 @@ interface ThreadExplainPaneProps {
   sourceOpen: boolean
   sourceJump?: SourceJump
   onSourceOpenChange: (next: boolean) => void
+  onRefreshThread?: () => Promise<void> | void
 }
 
 type GenerateOptions = {
@@ -197,6 +198,7 @@ export function ThreadExplainPane({
   sourceOpen,
   sourceJump,
   onSourceOpenChange,
+  onRefreshThread,
 }: ThreadExplainPaneProps) {
   const navigate = useNavigate()
   const location = useLocation()
@@ -585,7 +587,12 @@ export function ThreadExplainPane({
               </Button>
             </div>
             <div className="overflow-hidden rounded-card border border-[var(--brand-border)] bg-[var(--panel-bg)]">
-              <ThreadOpenUICard threadId={thread.id} artifactId={selectedState.artifactId} />
+              <ThreadOpenUICard
+                threadId={thread.id}
+                threadRevision={thread.revision}
+                onRefreshThread={onRefreshThread}
+                artifactId={selectedState.artifactId}
+              />
             </div>
           </div>
         ) : selectedState.status === 'failed' ? (

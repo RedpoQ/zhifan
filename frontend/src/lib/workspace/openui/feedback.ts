@@ -44,6 +44,7 @@ export type OpenUIReviewFollowup = {
 }
 
 export type OpenUIPracticeFeedback = {
+  observationId: string | null
   judgement: OpenUIJudgement
   blindSpot: OpenUIBlindSpot | null
   review: OpenUIReviewFollowup | null
@@ -65,6 +66,7 @@ export function decodePracticeFeedback(input: unknown): OpenUIPracticeFeedback |
   if (!judgement) return null
 
   return {
+    observationId: optionalText(input.observationId),
     judgement,
     blindSpot: decodeBlindSpot(input.blindSpot),
     review: decodeReview(input.review),
