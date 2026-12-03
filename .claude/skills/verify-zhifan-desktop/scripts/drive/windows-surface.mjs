@@ -1,10 +1,15 @@
 /**
- * F-D08 Windows 真实窗口：便携产物启动 → 真实几何与渲染 → 真输入链路 → 前台归还 → 干净退出。
+ * F-D08 Windows 真实窗口：便携产物启动 → 真实几何与渲染 →（可选）真输入链路 → 干净退出。
  *
  * Windows 上没有 WebKitWebDriver，msedgedriver 又需要一个 WebView2 从不打开的
  * DevTools 端口。这条通道改走 UIA 树（`lib/cua.mjs`），只证桌面独有的那几条：
- * 真有窗口、真在渲染、打包的前端真的进了 WebView2、用户级输入真的驱动产品状态、
- * 打字借来的前台真的还回去了、进程干净退出。
+ * 真有窗口、真在渲染、打包的前端真的进了 WebView2、进程干净退出。
+ *
+ * 两个子集，按「要不要借前台」切：
+ *   - 默认：只读观测。点击走 UIA 模式可纯后台，但带定位的文本输入会被 Tauri 窗口类
+ *     拒绝后台投递，所以输入那两条（中文落进输入框、开始学习解除禁用）连同那次
+ *     前台批次整段挪到 `--with-input` 后面。默认运行从不改变系统焦点。
+ *   - `--with-input`：追加输入链路，动作后把前台还回去。
  *
  * 不在这里重复的东西，留在 Linux 通道和浏览器通道：
  *   - 学习旅程的业务链路（`material-journey` 等五个场景）
@@ -21,10 +26,14 @@ import { repoDataFingerprint } from '../lib/run.mjs'
 
 export const meta = {
   id: 'windows-surface',
-  title: 'Windows 真实窗口：便携包启动 → 几何与像素渲染 → 中文输入驱动产品状态 → 前台归还 → 干净退出',
+  title: 'Windows 真实窗口：便携包启动 → 几何与像素渲染 → 干净退出（--with-input 追加中文输入驱动产品状态与前台归还）',
   //: Only the cua lane can run this; the WebKitWebDriver lane would refuse it.
   drivers: ['cua'],
-  needs: ['cua driver binary (ZHIFAN_CUA_DRIVER)', 'portable windows package (--package)'],
+  needs: [
+    'cua driver binary (ZHIFAN_CUA_DRIVER)',
+    'portable windows package (--package)',
+    'foreground handover only under --with-input',
+  ],
   providerCalls: 'none (no provider row, no key in env; the run stops at the shell surface)',
 }
 
@@ -32,7 +41,7 @@ const TOPIC = '为什么天是蓝的'
 const MIN_WINDOW = 320
 
 export default async function run(context) {
-  const { evidence, packagePath, notes = [] } = context
+  const { evidence, packagePath, withInput = false, notes = [] } = context
   const { check, results } = makeChecker(evidence)
 
   if (!packagePath) throw new CheckFailure('no --package <portable package dir> given')
@@ -104,46 +113,54 @@ export default async function run(context) {
     await evidence.writeJson('focus-after-launch.json', focusAtStart)
     notes.push(`focus: 启动前=${baselineFocus?.name ?? '?'} 启动后=${focusAtStart?.name ?? '?'}`)
 
-    // Click focuses the field, ctrl+a replaces whatever a previous run left, and
-    // type_text delivers real keystrokes. Typing is the step the Tauri window
-    // class refuses in the background, so this batch is where the foreground is
-    // borrowed and returned.
-    // `foreground` is explicit here because the fallback path leaves the window
-    // activated, while explicit foreground delivery restores the prior foreground
-    // afterwards (measured 2026-12-03). Guarding the user's desktop is the whole
-    // reason this lane is acceptable on a machine someone is using.
-    const batch = await desktop.steps(
-      [
-        { click: { role: 'edit', name: '想学的主题或问题' } },
-        { hotkey: { keys: ['ctrl', 'a'] } },
-        { type_text: { text: TOPIC } },
-        { expect: [{ role: 'button', name: '开始学习', enabled: true }] },
-      ],
-      { deliveryMode: 'foreground' },
-    )
-    await evidence.writeJson('input-diff.json', {
-      diff: batch.diff,
-      counts: batch.diffCounts,
-      steps: batch.payload.steps,
-    })
-    notes.push(`input: steps=${batch.payload.executed} diff=${JSON.stringify(batch.diffCounts)}`)
+    // Everything below this line borrows the foreground, so it runs only when the
+    // operator asked for it. The default run stops at the read above and leaves the
+    // system focus where it found it.
+    if (withInput) {
+      // Click focuses the field, ctrl+a replaces whatever a previous run left, and
+      // type_text delivers real keystrokes. Typing is the step the Tauri window
+      // class refuses in the background, so this batch is where the foreground is
+      // borrowed and returned.
+      // `foreground` is explicit here because the fallback path leaves the window
+      // activated, while explicit foreground delivery restores the prior foreground
+      // afterwards (measured 2026-12-03). Guarding the user's desktop is the whole
+      // reason this lane is acceptable on a machine someone is using.
+      const batch = await desktop.steps(
+        [
+          { click: { role: 'edit', name: '想学的主题或问题' } },
+          { hotkey: { keys: ['ctrl', 'a'] } },
+          { type_text: { text: TOPIC } },
+          { expect: [{ role: 'button', name: '开始学习', enabled: true }] },
+        ],
+        { deliveryMode: 'foreground' },
+      )
+      await evidence.writeJson('input-diff.json', {
+        diff: batch.diff,
+        counts: batch.diffCounts,
+        steps: batch.payload.steps,
+      })
+      notes.push(`input: steps=${batch.payload.executed} diff=${JSON.stringify(batch.diffCounts)}`)
 
-    const second = await desktop.read({ query: '想学的主题|开始学习' })
-    await evidence.writeText('02-after-input.uia.txt', second.tree)
-    check('input: 中文落进输入框', second.tree.includes(`value="${TOPIC}"`), TOPIC)
-    check(
-      'input: 产品状态跟着变（开始学习解除禁用）',
-      second.tree.includes('Button "开始学习"') && !second.tree.includes('Button "开始学习" [enabled=false'),
-      'button no longer reports enabled=false',
-    )
-    await evidence.proofFrom('02-after-input', {
-      image: second.screenshot,
-      text: `query projection\n\n${second.tree}\n`,
-      details: { topic: TOPIC, steps: batch.payload.executed },
-    })
+      const second = await desktop.read({ query: '想学的主题|开始学习' })
+      await evidence.writeText('02-after-input.uia.txt', second.tree)
+      check('input: 中文落进输入框', second.tree.includes(`value="${TOPIC}"`), TOPIC)
+      check(
+        'input: 产品状态跟着变（开始学习解除禁用）',
+        second.tree.includes('Button "开始学习"') && !second.tree.includes('Button "开始学习" [enabled=false'),
+        'button no longer reports enabled=false',
+      )
+      await evidence.proofFrom('02-after-input', {
+        image: second.screenshot,
+        text: `query projection\n\n${second.tree}\n`,
+        details: { topic: TOPIC, steps: batch.payload.executed },
+      })
 
-    const focusAfter = await desktop.focus()
-    await evidence.writeJson('focus-after-input.json', focusAfter)
+      const focusAfter = await desktop.focus()
+      await evidence.writeJson('focus-after-input.json', focusAfter)
+    } else {
+      // Silent absence would read as "input passed", so say it in the record.
+      notes.push('input: 未运行（未给 --with-input）')
+    }
 
     const repoDataAfter = await repoDataFingerprint()
     await evidence.writeJson('repo-data-after.json', repoDataAfter)
@@ -175,7 +192,11 @@ export default async function run(context) {
   if (failure) throw failure
 
   notes.push('limit: launch_app 无 env 参数，数据根隔离仍由 Linux 通道负责')
-  notes.push('limit: 点击走 UIA 模式可纯后台；带定位的文本输入被 Tauri 窗口类拒绝后台投递，必须前台')
   notes.push('limit: 启动是否取走前台不确定（两种结果都测到），窗口是全屏 2560x1392')
+  if (withInput) {
+    notes.push('limit: 点击走 UIA 模式可纯后台；带定位的文本输入被 Tauri 窗口类拒绝后台投递，必须前台')
+  } else {
+    notes.push('limit: 默认子集不借前台；输入链路只在 --with-input 下运行')
+  }
   return {}
 }

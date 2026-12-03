@@ -6,7 +6,7 @@
  *   node .claude/skills/verify-desktop/scripts/harness.mjs launch --label material
  *   node .claude/skills/verify-desktop/scripts/harness.mjs doctor <run-dir>
  *   node .claude/skills/verify-desktop/scripts/harness.mjs drive <scenario> --run <run-dir>
- *   node .claude/skills/verify-desktop/scripts/harness.mjs windows [scenario] --package <dir>
+ *   node .claude/skills/verify-desktop/scripts/harness.mjs windows [scenario] --package <dir> [--with-input]
  *   node .claude/skills/verify-desktop/scripts/harness.mjs stop <run-dir>
  *   node .claude/skills/verify-desktop/scripts/harness.mjs run <scenario> [--label x] [--record]
  *   node .claude/skills/verify-desktop/scripts/harness.mjs list
@@ -387,10 +387,14 @@ async function commandWindows(positionals, flags) {
   const evidence = new Evidence({ runDir, scenario: id })
   await evidence.init()
   const notes = []
+  // `--with-input` asks for the checks that must borrow the foreground.
+  // `parseArgs` stores a following non-`--` token as this flag's value, so pass it
+  // last (or immediately before another `--flag`); either way presence wins here.
+  const withInput = Boolean(flags['with-input'])
   const facts = await gitFacts()
   let result
   try {
-    result = await scenario.default({ runDir, evidence, notes, repoRoot: REPO_ROOT, packagePath })
+    result = await scenario.default({ runDir, evidence, notes, repoRoot: REPO_ROOT, packagePath, withInput })
     result = { status: 'PASS', ...result }
   } catch (error) {
     result = { status: error.name === 'CheckFailure' && /^BLOCKED:/.test(error.message) ? 'BLOCKED' : 'FAIL', failure: error.message, stack: error.stack }
