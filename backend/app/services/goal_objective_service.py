@@ -34,7 +34,6 @@ MAX_GROUNDING_SOURCES = 32
 #: Refusal texts of the Goal membership rules. Named once so the linking entry
 #: point maps them to frozen API codes instead of restating the rule's wording.
 REFUSAL_SEALED_VERSION_MISSING = "Goal membership requires an exact sealed ObjectiveVersion"
-REFUSAL_MATERIAL_MISSING = "evidence linking requires a material Objective version"
 REFUSAL_OUTSIDE_SCOPE = "Objective material is outside the Goal scope"
 REFUSAL_OBJECTIVE_TWICE = "Goal can adopt only one version per Objective identity"
 
@@ -295,11 +294,9 @@ def create_goal_version(
                 if objective is None:
                     raise ValueError(REFUSAL_SEALED_VERSION_MISSING)
                 grounded = repository.get_objective_bindings(conn, objective_version_id)
-                # A definition without material cannot ground a goal's evidence
-                # column; say that instead of calling it a scope mismatch.
-                if not grounded:
-                    raise ValueError(REFUSAL_MATERIAL_MISSING)
-                if not {row["document_id"] for row in grounded} <= set(documents):
+                # A material-free definition is not "inside the scope" either: the
+                # Goal scope stays material-bound on purpose (#285).
+                if not grounded or not {row["document_id"] for row in grounded} <= set(documents):
                     raise ValueError(REFUSAL_OUTSIDE_SCOPE)
                 bindings.append((objective["objective_id"], objective_version_id))
             if len({identity_id for identity_id, _ in bindings}) != len(bindings):
@@ -317,7 +314,6 @@ def create_goal_version(
 #: HTTP answer the goals API returns for each of them.
 _REFUSAL_CODES: dict[str, tuple[str, int]] = {
     REFUSAL_SEALED_VERSION_MISSING: ("OBJECTIVE_VERSION_NOT_FOUND", 404),
-    REFUSAL_MATERIAL_MISSING: ("INVALID_EVIDENCE_LINK", 422),
     REFUSAL_OUTSIDE_SCOPE: ("EVIDENCE_SCOPE_MISMATCH", 422),
     REFUSAL_OBJECTIVE_TWICE: ("EVIDENCE_OBJECTIVE_CONFLICT", 409),
 }
