@@ -158,3 +158,59 @@ Agent 以**首次使用者**身份操作：只给目标和空运行目录，不�
 - PR 与 `main` 推送**不**跑本 Skill：仍是 [TEST_GATE](TEST_GATE.md) 的定向门禁（含 Rust + `--no-bundle` 构建）。
 - 桌面验证是操作者在需要时的动作（桌面/IPC/打包相关改动、发布前）。它比 Tier 2 全量更贵，因为它驱动真实窗口。
 - 若要接自动化，接在 nightly 的自托管 Linux runner 上，并且只跑确定性场景；真实模型评估永不进 CI。
+  接入后的批次、范围与失败读法见 §12。
+
+## 12. Nightly
+
+入口：`.github/workflows/desktop-nightly.yml`，每日 18:43 UTC 一次（避开 `architecture-gate.yml` 19:17 UTC 的
+全量 Tier 2），加 `workflow_dispatch` 手动触发。PR 与推送的门禁不变，仍是 [TEST_GATE](TEST_GATE.md)。
+
+只跑确定性、无模型的批次：
+
+| 任务 | 证明什么 | 需要窗口 |
+| --- | --- | --- |
+| `material-journey` 场景 | 桌面壳 + IPC 下的资料陪学、笔记、无 Provider 边界、重启续学 | 是 |
+| `free-journey` 场景 | 能力目标、仪器拒绝理由码、证据账本、版本绑定恢复 | 是 |
+| IPC 旅程（`backend/tests/test_ipc_journey.py`） | Python worker 单独走完同一条学习路径 | 否 |
+
+两个 job：`ipc-journey`（6 分钟上限，不需要显示服务）与 `desktop-journeys`（15 分钟上限，含一次构建）。
+单场景 6 分钟由 `timeout 6m` 限定；构建在场景预算之外，两个场景复用同一个未打包二进制。
+场景用 `--record` 跑，证据里有帧序列。
+
+```bash
+# 场景（workflow 里逐条执行，--label 带 nightly 前缀）
+timeout 6m node .claude/skills/verify-zhifan-desktop/scripts/harness.mjs \
+  run material-journey --label nightly-material --record
+# IPC 旅程：pytest 的 tmp_path 指到 .logs/，失败那晚的证据不会被 workspace 一起丢掉
+bash scripts/backend-python.sh -m pytest tests/test_ipc_journey.py \
+  --basetemp="$GITHUB_WORKSPACE/.logs/ipc-journey/pytest"
+```
+
+**不跑什么**：
+
+- 需要 Provider 的场景、`scripts/run_coach_evals.py --run`、任何真实模型调用。
+- Windows 原生验收：本 runner 没有 Windows 侧驱动会话（`msedgedriver`）。
+- 探索性 REPL `.claude/skills/verify-zhifan-desktop/scripts/explore.mjs`：它没有可判定的断言，nightly 跑它只烧时间。
+
+桌面 job 先解析显示（继承的 `DISPLAY`，否则用 repo variable `ZHIFAN_CI_DISPLAY`，默认 `:0`），
+再检查 X11 是否可连接或 Wayland socket 是否存在，最后用 harness 的查找规则检查
+`WebKitWebDriver`。缺一环就以 `BLOCKED: 无可显示环境` 失败，诊断记录在 `preflight.log`。
+
+自托管 runner 与登录用户是**同一个 uid**，WSLg 的 Xwayland socket 权限为 `srwxrwxrwx`，
+所以补 `DISPLAY=:0` 就能连，不需要 `XAUTHORITY`、不需要 Xvfb、不需要 root。服务进程唯一缺的就是
+这个环境变量。代价是场景窗口会真的出现在操作者桌面上；需要彻底隔离时改用 Xvfb，但本机没有安装。
+**操作者注销或 WSLg 不可用时这条会失败**，那是真实限制，不要用跳过掩盖。
+
+**失败怎么读**：
+
+1. 先看是哪个 job。`ipc-journey` 失败是传输或断言问题；`desktop-journeys` 失败可能是环境（显示服务、工具链）、
+   构建或场景，三者看不同的日志。
+2. 下载 artifact：`ipc-journey` → `.logs/ipc-journey/`（`pytest.log` 与用例 tmp 目录下的 `evidence/result.json`）；
+   `verify-desktop` 在成功或失败时都上传日志和 `<run-id>/evidence/` 的截图、`.ui.txt`、
+   `actions.jsonl`、`result.json`。隔离 profile 和数据目录留在 runner。
+3. 场景失败按 §5 的 Doctor 与 §6 的证据标准读，不要只看最后一张截图。
+4. 场景被 `timeout` 杀掉时，`Stop a scenario that hit its time limit` 那一步按锁文件收尾；
+   看它输出的 `STOPPED` / `PARTIAL` 判断进程是否清干净。
+
+**已知限制**：runner 的工作区每晚是新的，Rust release 构建是冷的。构建超出 15 分钟上限时 job 在构建步骤失败，
+那不是场景失败；修法是给 runner 一个跨运行共享的 `CARGO_TARGET_DIR`，不在本文件范围内。
