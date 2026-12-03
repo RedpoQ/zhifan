@@ -256,6 +256,29 @@ describe('TodayDeskPage (S1 + S2)', () => {
     expect(reviewCard.innerHTML).not.toContain('--error-bg')
   })
 
+  it('asks the server for open sessions so newer closed ones cannot hide an older todo', async () => {
+    // 20 条更新的已结束会话后面才是一条更旧的待办：服务端按状态筛完再分页，
+    // 这条待办才回得来；客户端筛一个已经截断的窗口永远看不到它。
+    listReviewSessionsMock.mockImplementation(async (options = {}) => {
+      if (!options.states || !options.states.includes('prepared')) return []
+      return [makeReviewSession(1, 'prepared')]
+    })
+
+    renderTodayDesk()
+
+    const list = await screen.findByTestId('today-review-list')
+    expect(within(list).getAllByRole('listitem')).toHaveLength(1)
+    expect(list).toHaveTextContent('复查项目 1')
+
+    // 请求本身就带上了状态选择：筛选不是客户端在一个被截断的窗口上补做的。
+    expect(listReviewSessionsMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        states: ['prepared', 'active'],
+        limit: 20,
+      }),
+    )
+  })
+
   it('keeps prepared/active sessions and adds clickable server queue cards with unit titles', async () => {
     listReviewSessionsMock.mockResolvedValue([makeReviewSession(1, 'active')])
     getTodayReviewsMock.mockResolvedValue({
