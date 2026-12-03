@@ -68,6 +68,7 @@ describe('讲解标签页', () => {
       'data-artifact-id',
       'art_html_1',
     )
+    expect(getArtifact).toHaveBeenCalledWith('art_html_1', expect.any(AbortSignal), 3)
     expect(screen.getByTestId('explainer-view-meta')).toHaveTextContent('版本 3')
     expect(screen.getByTestId('explainer-view-summary')).toHaveTextContent('每次把区间折半。')
 

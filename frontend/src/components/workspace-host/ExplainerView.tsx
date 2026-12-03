@@ -48,7 +48,7 @@ export function ExplainerView({ content, reportTitle }: TabRendererProps) {
     if (!artifactId) return
     const controller = new AbortController()
     let cancelled = false
-    getArtifact(artifactId, controller.signal)
+    getArtifact(artifactId, controller.signal, requestedRevision)
       .then((raw) => {
         if (cancelled || controller.signal.aborted) return
         const decoded = decodeExplainerArtifact(raw)
@@ -63,8 +63,7 @@ export function ExplainerView({ content, reportTitle }: TabRendererProps) {
           result: {
             status: 'ready',
             artifact: decoded.artifact,
-            // 后端原地刷新同一个 artifact id：标签上记的是打开时的版本，服务端可能
-            // 已经前进。说清楚，而不是假装这个标签就是最新版。
+            // Older backends may ignore the requested revision.
             servedRevisionMismatch:
               requestedRevision !== undefined && requestedRevision !== decoded.artifact.revision,
           },
