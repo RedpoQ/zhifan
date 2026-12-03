@@ -11,6 +11,7 @@ vi.mock('@/lib/transport', () => ({
 import { requestCoachReview } from './agent'
 import {
   acceptCoachRecommendation,
+  startCoachExplain,
   StudyThreadApiError,
 } from './study-threads'
 
@@ -112,5 +113,58 @@ describe('Issue #351 client contracts', () => {
     expect(apiError.code).toBe('REVISION_CONFLICT')
     expect(apiError.status).toBe(409)
     expect(apiError.reason).toBe('active_challenge_conflict')
+  })
+
+  it('startCoachExplain posts with no body and preserves detail.reason errors', async () => {
+    sendMock.mockResolvedValueOnce({
+      status: 200,
+      contentType: 'application/json',
+      text: JSON.stringify({
+        status: 'applied',
+        threadId: 'thread_1',
+        recommendationId: 'rec_1',
+        conversationId: 'conv_1',
+        runId: 'run_explain_1',
+      }),
+    })
+
+    const started = await startCoachExplain('thread_1', 'rec_1')
+
+    expect(started).toEqual({
+      status: 'applied',
+      threadId: 'thread_1',
+      recommendationId: 'rec_1',
+      conversationId: 'conv_1',
+      runId: 'run_explain_1',
+    })
+    expect(sendMock).toHaveBeenCalledWith({
+      method: 'POST',
+      path: '/api/study-threads/thread_1/coach-recommendations/rec_1/explain-run',
+    })
+
+    sendMock.mockResolvedValueOnce({
+      status: 503,
+      contentType: 'application/json',
+      text: JSON.stringify({
+        detail: {
+          code: 'MODEL_NOT_CONFIGURED',
+          reason: 'no_active_provider',
+          message: 'Agent runtime is not available.',
+        },
+      }),
+    })
+
+    let caught: unknown = null
+    try {
+      await startCoachExplain('thread_1', 'rec_1')
+    } catch (error) {
+      caught = error
+    }
+
+    expect(caught).toBeInstanceOf(StudyThreadApiError)
+    const apiError = caught as StudyThreadApiError
+    expect(apiError.code).toBe('MODEL_NOT_CONFIGURED')
+    expect(apiError.status).toBe(503)
+    expect(apiError.reason).toBe('no_active_provider')
   })
 })
