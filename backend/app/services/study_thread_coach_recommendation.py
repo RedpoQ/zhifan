@@ -22,6 +22,12 @@ past the revision the recommendation was written at and nothing was accepted), o
 The third rule is the slot rule: one active challenge per thread, owned by
 ``study_thread_service.start_challenge``. This module never writes that slot; it
 refuses with ``active_challenge_conflict`` and lets the owner keep its own state.
+
+The fourth is that **accepting is not sending** (#390). An ``explain_step``
+receipt only records that the learner took the route; the prompt it carries is
+sent by a separate command (``app.services.agent.coach_explain_dispatch``), which
+is why the transcript reports ``status`` and ``explainRunId`` separately: the
+first is the receipt, the second is the run that actually went out.
 """
 
 from __future__ import annotations
@@ -66,6 +72,8 @@ STATUS_EXPIRED = "expired"
 
 REASON_RECOMMENDATION_NOT_FOUND = "recommendation_not_found"
 REASON_RECOMMENDATION_EXPIRED = "recommendation_expired"
+REASON_RECOMMENDATION_NOT_ACCEPTED = "recommendation_not_accepted"
+REASON_RECOMMENDATION_NOT_EXPLAIN = "recommendation_not_explain"
 REASON_THREAD_REVISION_STALE = "thread_revision_stale"
 REASON_ACTIVE_CHALLENGE_CONFLICT = "active_challenge_conflict"
 
@@ -103,6 +111,7 @@ def attach_recommendations(
     with readable_thread_connection(db_path) as conn:
         revisions: dict[str, int | None] = {}
         for index, fields in pending:
+            conversation_id = str(decorated[index].get("conversationId") or "")
             for item in fields:
                 thread_id = str(item["threadId"])
                 if thread_id not in revisions:
@@ -110,13 +119,22 @@ def attach_recommendations(
                     revisions[thread_id] = (
                         None if thread is None else int(thread["revision"])
                     )
+                recommendation_id = str(item["recommendationId"])
                 item["status"] = _status_for(
                     conn,
-                    recommendation_id=str(item["recommendationId"]),
+                    recommendation_id=recommendation_id,
                     thread_id=thread_id,
                     accepted_revision=int(item["threadRevision"]),
                     current_revision=revisions[thread_id],
                 )
+                if item["kind"] == coach_review.KIND_EXPLAIN_STEP:
+                    # Accepted and sent are two facts: the receipt says the learner
+                    # took this route, the run ref says the prompt actually went out.
+                    item["explainRunId"] = dispatched_explain_run(
+                        conn,
+                        conversation_id=conversation_id,
+                        recommendation_id=recommendation_id,
+                    )
             decorated[index]["recommendations"] = fields
     return decorated
 
@@ -156,6 +174,96 @@ def _acceptance_receipt(
     if row is None or row["thread_id"] != thread_id or row["command"] != COACH_RECOMMENDATION_COMMAND:
         return None
     return row
+
+
+# ---------------------------------------------------------------------------
+# Delivery (#390): accepting is not sending
+# ---------------------------------------------------------------------------
+
+
+def dispatched_explain_run(
+    conn: sqlite3.Connection, *, conversation_id: str, recommendation_id: str
+) -> str | None:
+    """The run id of the explain delivery persisted for this recommendation.
+
+    The send fact is the user message the dispatch command wrote: it carries the
+    ``coach_recommendation_explain_run`` ref and, next to it, the run command's own
+    ``agent_run_input`` ref that names the run. Reading it is how a retry replays
+    the first send instead of starting a second one.
+    """
+
+    if not conversation_id:
+        return None
+    message = find_message_ref(
+        conn,
+        conversation_id=conversation_id,
+        ref_kind=coach_review.EXPLAIN_RUN_REF_KIND,
+        key="recommendationId",
+        value=recommendation_id,
+    )
+    if message is None:
+        return None
+    return coach_review.run_id_from_refs(load_json(message["refs_json"], []) or [])
+
+
+def explain_delivery(
+    thread_id: str, recommendation_id: str, *, db_path: Path | str
+) -> dict[str, str]:
+    """What an explain delivery must send, read from the committed acceptance.
+
+    The prompt comes from the receipt the learner's acceptance committed — never
+    from the request — so a client cannot make the run say something the accepted
+    recommendation does not. Every refusal is a frozen ``reason``: the
+    recommendation is not this thread's, it was never accepted, or it is a
+    practice recommendation that belongs to the challenge slot instead.
+    """
+
+    identifier = require_id(thread_id, what="学习线程标识")
+    recommendation = require_id(recommendation_id, what="建议标识")
+    with readable_thread_connection(db_path) as conn:
+        thread = require_thread(conn, identifier)
+        _find_recommendation(conn, thread, recommendation)
+        receipt = _acceptance_receipt(conn, identifier, receipt_key(recommendation))
+        conversation_id = thread["conversation_id"]
+        stored = None if receipt is None else load_json(receipt["result_json"], None)
+    if not isinstance(stored, Mapping):
+        raise StudyThreadError(
+            "REVISION_CONFLICT",
+            "这条建议还没有被接受，请先接受这一步，再让它发送。",
+            409,
+            details={
+                "reason": REASON_RECOMMENDATION_NOT_ACCEPTED,
+                "recommendationId": recommendation,
+            },
+        )
+    target = stored.get("target")
+    if not isinstance(target, Mapping) or target.get("kind") != coach_review.KIND_EXPLAIN_STEP:
+        raise StudyThreadError(
+            "REVISION_CONFLICT",
+            "这条建议的下一步是正式练习，请用接受打开它，而不是发送这一步解释。",
+            409,
+            details={
+                "reason": REASON_RECOMMENDATION_NOT_EXPLAIN,
+                "recommendationId": recommendation,
+            },
+        )
+    prompt = str(target.get("prompt") or "").strip()
+    if not prompt or conversation_id is None:
+        raise StudyThreadError(
+            "RESOURCE_NOT_FOUND",
+            "这条建议的接受回执已不可读取，请刷新线程。",
+            404,
+            details={
+                "reason": REASON_RECOMMENDATION_NOT_FOUND,
+                "recommendationId": recommendation,
+            },
+        )
+    return {
+        "threadId": identifier,
+        "recommendationId": recommendation,
+        "conversationId": str(conversation_id),
+        "prompt": prompt,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -519,6 +627,8 @@ def _replayed(
 __all__ = [
     "REASON_ACTIVE_CHALLENGE_CONFLICT",
     "REASON_RECOMMENDATION_EXPIRED",
+    "REASON_RECOMMENDATION_NOT_ACCEPTED",
+    "REASON_RECOMMENDATION_NOT_EXPLAIN",
     "REASON_RECOMMENDATION_NOT_FOUND",
     "REASON_THREAD_REVISION_STALE",
     "RECEIPT_PREFIX",
@@ -527,5 +637,7 @@ __all__ = [
     "STATUS_EXPIRED",
     "accept_recommendation",
     "attach_recommendations",
+    "dispatched_explain_run",
+    "explain_delivery",
     "receipt_key",
 ]
