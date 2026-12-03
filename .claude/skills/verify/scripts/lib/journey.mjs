@@ -1,0 +1,347 @@
+/**
+ * 知返资料旅程，只写一遍，通过一个小驱动接口跑在两种浏览器上。
+ *
+ * 这个模块必须保持「零 import、零 process/env」：ego 驱动由
+ * `drive-browser.mjs` 把本文件源码内联进 `ego-browser nodejs` 执行的脚本，
+ * 所以它唯一允许的模块语法是顶层的 `export`。
+ *
+ * 驱动接口（`drive-browser.mjs` 里的 Playwright 实现与 `lib/ego.mjs` 都提供）：
+ *   driverName: 'playwright' | 'ego'
+ *   phase: 'primary' | 'restart'
+ *   config: { uiUrl, apiUrl, expectedVersion, samplePath }
+ *   stats: { passed, failed, skipped }
+ *   pageErrors / consoleErrors / apiFailures: 数组，由驱动填充
+ *   beginSession(), goto(url), reload(), url(), waitForUrl(pattern, { timeout })
+ *   click(target, { label }), fill(target, text), setFiles(target, file)
+ *   assertVisible(target, { timeout })
+ *   assertCount(target, expected, { timeout })
+ *   assertText(target, expected, { timeout })
+ *   assertValue(target, expected, { timeout })
+ *   assertPageText(text, { exact, timeout })
+ *   assertEqual(actual, expected, what), assertTrue(condition, what, { expected, actual })
+ *   api(path)
+ *   action(name, details), proof(name), writeEvidence(name, content), drainEvents()
+ */
+
+/**
+ * 定位目标。这里只描述「用户看到的是什么」，两种驱动各自翻译成自己的选择器：
+ *   css(选择器)                    现有 data-* 状态与容器
+ *   role(角色, 名字, { match })    ARIA 角色 + 可访问名（match: 'exact' | 'substring'）
+ *   role('heading', 名字, { level })
+ *   label(标签)                    aria-label / <label> 关联的控件
+ *   testId(id)                     data-testid
+ *   inside(容器CSS, 角色, 名字)    在某个容器内按角色和名字找
+ *   linkContaining(文本)           第一个包含该文本的链接
+ */
+export const TARGET = {
+  css: (selector) => ({ kind: 'css', selector }),
+  role: (role, name, options = {}) => ({ kind: 'role', role, name, ...options }),
+  label: (name) => ({ kind: 'label', name }),
+  testId: (id) => ({ kind: 'testId', id }),
+  inside: (scope, role, name) => ({ kind: 'inside', scope, role, name }),
+  linkContaining: (text) => ({ kind: 'linkContaining', text }),
+}
+
+export async function runPhase(driver) {
+  if (driver.phase === 'primary') return runPrimary(driver)
+  if (driver.phase === 'restart') return runRestartRecovery(driver)
+  throw new Error(`VERIFY_DRIVE_PHASE must be primary or restart, got ${driver.phase}`)
+}
+
+/**
+ * 跑完一个阶段，写证据、写结果、关闭浏览器。两种驱动共用这一段，所以
+ * `browser-result.json` 的字段与原来一致，`verify-backend-flow.sh` 的 jq 断言不用改。
+ */
+export async function runSession(driver) {
+  const phase = driver.phase
+  const resultName = phase === 'primary' ? 'browser-result.json' : 'browser-result-restart.json'
+  const startedAt = Date.now()
+  const summary = (result, extra = {}) => ({
+    result,
+    phase,
+    driver: driver.driverName,
+    assertions: { ...driver.stats },
+    elapsedMs: Date.now() - startedAt,
+    ...extra,
+  })
+  try {
+    const result = await runPhase(driver)
+    await driver.drainEvents()
+    if (driver.pageErrors.length || driver.apiFailures.length) {
+      throw new Error(`browser/API errors: ${JSON.stringify({ pageErrors: driver.pageErrors, apiFailures: driver.apiFailures })}`)
+    }
+    const body = {
+      result: 'PASS',
+      phase,
+      driver: driver.driverName,
+      ...result,
+      pageErrors: driver.pageErrors,
+      apiFailures: driver.apiFailures,
+      assertions: { ...driver.stats },
+    }
+    await driver.writeEvidence(resultName, `${JSON.stringify(body, null, 2)}\n`)
+    await driver.writeEvidence('browser-console.json', `${JSON.stringify({ pageErrors: driver.pageErrors, consoleErrors: driver.consoleErrors, apiFailures: driver.apiFailures }, null, 2)}\n`)
+    console.log(JSON.stringify(summary('PASS', { threadId: result.threadId })))
+    return summary('PASS')
+  } catch (error) {
+    await driver.proof(phase === 'primary' ? '99-failure' : '99-restart-failure').catch(() => {})
+    await driver.writeEvidence('browser-console.json', `${JSON.stringify({ pageErrors: driver.pageErrors, consoleErrors: driver.consoleErrors, apiFailures: driver.apiFailures }, null, 2)}\n`).catch(() => {})
+    console.log(JSON.stringify(summary('FAIL', { error: String(error?.message ?? error).split('\n')[0] })))
+    throw error
+  } finally {
+    await driver.close()
+  }
+}
+
+/**
+ * #216：笔记不再是默认可见的分栏，而是中央工作台的视图 3「坑点笔记」。
+ * 驱动按用户路径点进去，并确认正文编辑区在（不只是找到一个同名节点）。
+ */
+async function openPitfallView(driver) {
+  await driver.click(TARGET.role('tab', '坑点笔记', { match: 'substring' }))
+  await driver.assertVisible(TARGET.label('坑点笔记正文'))
+}
+
+async function threadBundle(driver, threadId) {
+  return driver.api(`/api/study-threads/${encodeURIComponent(threadId)}`)
+}
+
+/** `study_threads` 行数，按公开列表 API 报告的结果。 */
+async function threadCount(driver) {
+  let cursor = null
+  let total = 0
+  do {
+    const query = new URLSearchParams({ limit: '100' })
+    if (cursor) query.set('cursor', cursor)
+    const body = await driver.api(`/api/study-threads?${query.toString()}`)
+    total += (body.threads ?? []).length
+    cursor = body.nextCursor ?? null
+  } while (cursor)
+  return total
+}
+
+/** 线程草稿所在的那条笔记，按公开 bundle 报告的结果。 */
+async function threadNote(driver, threadId) {
+  const bundle = await threadBundle(driver, threadId)
+  const note = bundle?.artifactNoteState?.note ?? null
+  await driver.assertTrue(Boolean(note), `线程 ${threadId} 绑定的笔记`, { expected: '存在', actual: '缺失' })
+  return note
+}
+
+// --- Phase 1: the material journey ---------------------------------------
+
+async function runPrimary(driver) {
+  const { uiUrl, expectedVersion, samplePath } = driver.config
+  const unitRow = (unitId) => `article[data-unit-id="${unitId}"]`
+
+  await driver.goto(`${uiUrl}/upload`)
+  await driver.assertVisible(TARGET.role('heading', '资料中心'))
+  await driver.assertPageText(`${expectedVersion} 本地版`)
+  await driver.assertCount(TARGET.css('[data-materials-status="empty"]'), 1)
+  await driver.assertPageText('还没有已保存的资料')
+  await driver.action('open-upload', { emptyState: true })
+  await driver.proof('01-upload-empty')
+
+  // One step: choosing a file imports it. It does NOT create a learning thread
+  // any more (#287): the material becomes readable and lands on its learning
+  // map, where teaching is organized and studying is started explicitly (#288 P3).
+  await driver.setFiles(TARGET.label('上传资料文件'), samplePath)
+  await driver.waitForUrl(/\/analysis\/[^/]+$/, { timeout: 45_000 })
+  const documentId = decodeURIComponent(new URL(await driver.url()).pathname.split('/').pop() ?? '')
+  await driver.assertTrue(Boolean(documentId), '导入后落在带资料 id 的地址上', { expected: '/analysis/<documentId>', actual: await driver.url() })
+  await driver.assertVisible(TARGET.role('heading', '资料已可阅读，尚未组织教学'))
+  await driver.assertPageText('资料结构（尚未组织教学）', { exact: false })
+  await driver.assertEqual(await threadCount(driver), 0, '导入资料后创建的 study_threads 行数')
+  await driver.action('import-lands-on-material-map', { documentId, threads: 0 })
+  await driver.proof('02-material-unorganized')
+
+  // Teaching organization is an explicit action too: nothing is written before it.
+  await driver.click(TARGET.inside('[data-unit-list-status="unorganized"]', 'button', '组织教学'))
+  await driver.assertVisible(TARGET.css('[data-unit-list-status="ready"]'), { timeout: 45_000 })
+  const units = (await driver.api(`/api/documents/${encodeURIComponent(documentId)}/learning-units`)).units ?? []
+  await driver.assertTrue(units.length > 0, '组织教学返回的学习单元数', { expected: '>= 1', actual: units.length })
+  const unitId = units[0].id
+  await driver.action('teaching-organized', { documentId, unitCount: units.length, unitId })
+  await driver.proof('03-teaching-organized')
+
+  // Reading is not a study action: opening the material and walking its chapters
+  // must leave `study_threads` untouched.
+  for (const unit of units.slice(0, 2)) {
+    await driver.click(TARGET.inside(unitRow(unit.id), 'link', '阅读完整正文'))
+    await driver.waitForUrl(new RegExp(`/read/${documentId}/${unit.id}$`), { timeout: 15_000 })
+    // Wait for the reading page itself before asserting its heading: the analysis
+    // rows keep their h3 headings until React swaps the route.
+    await driver.assertVisible(TARGET.role('navigation', '阅读上下文导航'), { timeout: 15_000 })
+    await driver.assertVisible(TARGET.role('heading', unit.title, { level: 2 }))
+    await driver.action('reading-opened', { documentId, unitId: unit.id })
+    await driver.goto(`${uiUrl}/analysis/${encodeURIComponent(documentId)}`)
+    await driver.assertVisible(TARGET.css('[data-unit-list-status="ready"]'), { timeout: 15_000 })
+  }
+  const threadsAfterReading = await threadCount(driver)
+  await driver.assertEqual(threadsAfterReading, 0, '阅读章节后新增的 study_threads 行数')
+  await driver.action('reading-creates-no-thread', { documentId, chaptersRead: Math.min(units.length, 2), threads: threadsAfterReading })
+  await driver.proof('04-reading-no-thread')
+
+  // The explicit study action: an organized unit enters the shared workbench.
+  await driver.click(TARGET.inside(unitRow(unitId), 'button', '开始学习'))
+  await driver.waitForUrl(/\/threads\/[^/]+$/, { timeout: 45_000 })
+  const threadId = new URL(await driver.url()).pathname.split('/').pop()
+  await driver.assertTrue(Boolean(threadId), '开始学习落在带线程 id 的地址上', { expected: '/threads/<threadId>', actual: await driver.url() })
+  await driver.action('explicit-start-landed', { documentId, unitId, threadId })
+  // The URL changes before React swaps the route; wait for the workbench itself.
+  await driver.assertVisible(TARGET.role('tab', '坑点笔记', { match: 'substring' }), { timeout: 45_000 })
+
+  const bundle = await threadBundle(driver, threadId)
+  const source = bundle?.sourceState?.source ?? null
+  const boundDocumentId = source?.documentId ?? null
+  const boundUnitId = source?.learningUnitId ?? null
+  await driver.assertEqual(
+    { documentId: boundDocumentId, learningUnitId: boundUnitId },
+    { documentId, learningUnitId: unitId },
+    '线程来源单元',
+  )
+  const title = (bundle?.thread?.title ?? '').trim()
+  await driver.assertVisible(TARGET.role('heading', title))
+  await driver.action('thread-bound-source', { documentId: boundDocumentId, unitId: boundUnitId, title })
+  await driver.proof('05-workbench-from-explicit-start')
+
+  // Repeating the same explicit action reopens that thread; it never creates a second one.
+  await driver.goto(`${uiUrl}/analysis/${encodeURIComponent(documentId)}`)
+  await driver.click(TARGET.inside(unitRow(unitId), 'button', '开始学习'))
+  await driver.waitForUrl(new RegExp(`/threads/${threadId}$`), { timeout: 45_000 })
+  const threadsAfterRepeat = await threadCount(driver)
+  await driver.assertEqual(threadsAfterRepeat, 1, '重复点开始学习后的 study_threads 行数')
+  await driver.action('explicit-start-is-idempotent', { documentId, unitId, threadId, threads: threadsAfterRepeat })
+  await driver.proof('06-same-thread-no-duplicate')
+
+  const draftBody = '主动回忆是先自己检索答案，再核对反馈。间隔练习把多次检索分散开，避免只在一次学习中制造熟悉感。'
+  await openPitfallView(driver)
+  await driver.fill(TARGET.label('坑点笔记正文'), draftBody)
+  await driver.assertText(TARGET.testId('draft-save-status'), '已自动保存', { timeout: 15_000 })
+  await driver.action('draft-autosaved', { threadId })
+  await driver.proof('07-draft-saved')
+
+  await driver.reload()
+  await driver.assertVisible(TARGET.role('heading', title))
+  await openPitfallView(driver)
+  await driver.assertValue(TARGET.label('坑点笔记正文'), draftBody)
+  await driver.action('persistence-after-reload', { threadId, draftRestored: true })
+  await driver.proof('08-draft-restored')
+
+  await driver.click(TARGET.role('button', '打开教练'))
+  await driver.assertVisible(TARGET.role('complementary', 'Agent'))
+  await driver.assertPageText('Agent 暂不可用')
+  const capability = await driver.api('/api/agent/capability')
+  await driver.writeEvidence('agent-capability.json', `${JSON.stringify(capability, null, 2)}\n`)
+  await driver.assertTrue(
+    capability.selectionReady === false || capability.credential_configured === false,
+    '隔离环境里的教练可用性',
+    { expected: 'selectionReady === false 或 credential_configured === false', actual: JSON.stringify(capability) },
+  )
+  await driver.action('coach-no-provider-boundary', { selectionReady: capability.selectionReady, credentialConfigured: capability.credential_configured, reason: capability.reason })
+  await driver.proof('09-coach-no-provider')
+
+  await driver.goto(`${uiUrl}/threads`)
+  await driver.click(TARGET.linkContaining(title))
+  await driver.waitForUrl(new RegExp(`/threads/${threadId}$`))
+  await openPitfallView(driver)
+  await driver.assertValue(TARGET.label('坑点笔记正文'), draftBody)
+  await driver.action('thread-reopened-from-list', { threadId, draftRestored: true })
+  await driver.proof('10-thread-reopened')
+
+  // What the restart has to find again: the same thread, the same note, and the
+  // same revision. A new revision after the restart would mean the recovery
+  // rewrote the draft instead of reading it.
+  const note = await threadNote(driver, threadId)
+  const state = {
+    documentId,
+    unitId,
+    threadId,
+    title,
+    draftBody,
+    noteId: note.id,
+    noteRevision: note.revision,
+    threads: await threadCount(driver),
+  }
+  await driver.writeEvidence('drive-state.json', `${JSON.stringify(state, null, 2)}\n`)
+  return {
+    ...state,
+    draftRestored: true,
+    coachBoundary: capability.reason,
+    explicitStart: true,
+    readingCreatesNoThread: true,
+    startIdempotent: true,
+  }
+}
+
+// --- Phase 2: the same isolated data root, after a backend restart --------
+
+async function runRestartRecovery(driver) {
+  const { uiUrl } = driver.config
+  const state = JSON.parse(await driver.readEvidence('drive-state.json'))
+
+  // The normal entry, not a remembered deep link: the thread list the user sees
+  // after reopening the app.
+  await driver.goto(`${uiUrl}/threads`)
+  await driver.assertVisible(TARGET.linkContaining(state.title), { timeout: 30_000 })
+  await driver.click(TARGET.linkContaining(state.title))
+  await driver.waitForUrl(new RegExp(`/threads/${state.threadId}$`), { timeout: 30_000 })
+  await driver.assertVisible(TARGET.role('heading', state.title), { timeout: 30_000 })
+  const threads = await threadCount(driver)
+  await driver.assertEqual(threads, state.threads, '后端重启后线程列表的行数')
+  await driver.action('thread-reopened-after-restart', { threadId: state.threadId, threads })
+  await driver.proof('11-thread-reopened-after-restart')
+
+  await openPitfallView(driver)
+  await driver.assertValue(TARGET.label('坑点笔记正文'), state.draftBody, { timeout: 30_000 })
+  const note = await threadNote(driver, state.threadId)
+  await driver.assertEqual(note.id, state.noteId, '重开线程读到的笔记 id')
+  await driver.assertEqual(note.bodyMarkdown, state.draftBody, '重启后读到的草稿正文')
+  await driver.assertEqual(note.revision, state.noteRevision, '重启后读到的草稿版本号')
+  await driver.action('draft-restored-after-restart', { threadId: state.threadId, noteId: note.id, revision: note.revision })
+  await driver.proof('12-draft-restored-after-restart')
+
+  // The explicit start action must still resolve to the thread created before the
+  // restart, with the same source unit and the same draft revision.
+  await driver.goto(`${uiUrl}/analysis/${encodeURIComponent(state.documentId)}`)
+  await driver.assertVisible(TARGET.css('[data-unit-list-status="ready"]'), { timeout: 45_000 })
+  await driver.click(TARGET.inside(`article[data-unit-id="${state.unitId}"]`, 'button', '开始学习'))
+  await driver.waitForUrl(new RegExp(`/threads/${state.threadId}$`), { timeout: 45_000 })
+  await driver.assertVisible(TARGET.role('tab', '坑点笔记', { match: 'substring' }), { timeout: 45_000 })
+  const threadsAfterStart = await threadCount(driver)
+  await driver.assertEqual(threadsAfterStart, state.threads, '重启后点开始学习新增的 study_threads 行数')
+  const reopened = await threadBundle(driver, state.threadId)
+  const source = reopened?.sourceState?.source ?? null
+  await driver.assertEqual(
+    { documentId: source?.documentId ?? null, learningUnitId: source?.learningUnitId ?? null },
+    { documentId: state.documentId, learningUnitId: state.unitId },
+    '重启后线程的来源单元',
+  )
+  const reopenedNote = reopened?.artifactNoteState?.note ?? null
+  await driver.assertEqual(
+    { noteId: reopenedNote?.id ?? null, revision: reopenedNote?.revision ?? null },
+    { noteId: state.noteId, revision: state.noteRevision },
+    '重启后点开始学习读到的草稿身份',
+  )
+  await openPitfallView(driver)
+  await driver.assertValue(TARGET.label('坑点笔记正文'), state.draftBody)
+  await driver.action('same-thread-after-restart', {
+    threadId: state.threadId,
+    documentId: state.documentId,
+    unitId: state.unitId,
+    threads: threadsAfterStart,
+    noteRevision: reopenedNote.revision,
+  })
+  await driver.proof('13-same-thread-after-restart')
+
+  return {
+    threadId: state.threadId,
+    documentId: state.documentId,
+    unitId: state.unitId,
+    noteId: state.noteId,
+    noteRevision: state.noteRevision,
+    draftRestored: true,
+    threadListUnchanged: true,
+    startStillIdempotent: true,
+  }
+}
