@@ -43,7 +43,7 @@ description: 知返桌面（Tauri）真实应用验证。需要证明「桌面�
 | 正式发布包 | `zhifan-desktop.exe` + `.portable-python` | `scripts/package_windows_portable.ps1`（Windows 前台） | 用户实际拿到的东西 | 本 Skill 在 Linux 上不跑这一档 |
 
 本 Skill 默认驱动 **未打包构建**：它是唯一能在 Linux/WSL 上完整跑通、又和用户拿到的东西差最少的产物。
-Windows 原生验收（`msedgedriver`）尚未接通，见 [`features/README.md`](features/README.md) 的「已知边界」。
+Windows 档走 cua 通道（§5.1，`scripts/drive/windows-surface.mjs`）：`msedgedriver` 依赖的 WebView2 调试端口实测打不开，已排除；cua 经 UIA 已实测跑通。
 
 ## 3. Launch
 
@@ -130,6 +130,32 @@ node .claude/skills/verify-zhifan-desktop/scripts/explore-to-issue.mjs <run-dir>
 
 **探索性运行不是回归证据**：它没有断言，不能作为「已验证」引用。修复要在功能地图上补一条可复跑的断言。
 
+### 5.1 Windows 通道（cua）
+
+Linux 通道在 Windows 上跑不了：WebView2 从不打开 DevTools 端口，`msedgedriver` 无从附着
+（实测与对照矩阵见 [`docs/DESKTOP_VERIFICATION.md`](../../../docs/DESKTOP_VERIFICATION.md) §3.1）。
+Windows 改用 cua-driver 读 UIA 树，只证桌面**表面**，不重跑学习旅程。
+
+```bash
+# 驱动属于机器，不进仓库；缺它就 BLOCKED，不静默跳过
+export ZHIFAN_CUA_DRIVER='<cua-driver 可执行文件>'
+node .claude/skills/verify-zhifan-desktop/scripts/harness.mjs windows \
+  --package <便携包目录>
+```
+
+它只证这些：便携包带自己的解释器；窗口有真实几何而非最小化哨兵；截图像素有真实内容；
+打包的前端真的进了 WebView2（DOM 的 `id` 出现在 UIA 行上）；中文输入真的改变产品状态；
+仓库 `data/` 未被改动；点应用自己的「关闭」后进程干净退出。
+
+开跑前桌面必须干净：已有知返窗口就 `BLOCKED`，否则量的是上一轮的几何与焦点。
+
+不在这条通道里的，不要写成通过：
+
+- 学习旅程、掌握评估、复习排期（在 Linux 通道的五个场景里）。
+- 页内 JavaScript：`page` 在 Windows 上走 UIA，跑不了脚本，也没有 `apiGet`。
+- 隔离数据根：`launch_app` 没有 env 参数，设不了 `ZHIFAN_IPC_DATA_DIR`。
+- 「不打扰」：点击走 UIA 模式可以纯后台；文本输入必须前台投递，窗口还是全屏的。
+
 ## 6. Evidence
 
 `run` 打印证据目录 `<run-dir>/evidence/`。每次运行至少保留：
@@ -172,11 +198,12 @@ ss -ltnp | rg 'WebKitWebDriver|zhifan-desktop' || true
 
 | 文件 | 用途 |
 | --- | --- |
-| `.claude/skills/verify-zhifan-desktop/scripts/harness.mjs` | `build` / `launch` / `doctor` / `drive` / `run` / `stop` / `list` |
+| `.claude/skills/verify-zhifan-desktop/scripts/harness.mjs` | `build` / `launch` / `doctor` / `drive` / `windows` / `run` / `stop` / `list` |
 | `.claude/skills/verify-zhifan-desktop/scripts/lib/run.mjs` | 运行目录、环境白名单、驱动与端口、锁、只读 SQLite、数据指纹 |
 | `.claude/skills/verify-zhifan-desktop/scripts/lib/w3c.mjs` | W3C WebDriver 客户端（无第三方依赖）与只读 IPC 调用 |
 | `.claude/skills/verify-zhifan-desktop/scripts/lib/act.mjs` | 用户动作原语、断言记录、重启 |
 | `.claude/skills/verify-zhifan-desktop/scripts/lib/evidence.mjs` | 截图/结构/动作/计数/录像 |
+| `.claude/skills/verify-zhifan-desktop/scripts/lib/cua.mjs` | Windows 通道：cua-driver 调用、会话、UIA 树、像素判真实渲染、礼貌关闭 |
 | `.claude/skills/verify-zhifan-desktop/scripts/install-webkit-driver.sh` | 无 root 取 WebKitWebDriver（`apt-get download` + `dpkg -x`），版本与已装 `libwebkit2gtk` 对齐 |
 | `.claude/skills/verify-zhifan-desktop/scripts/explore.mjs` | 探索性测试的交互入口 |
 | `.claude/skills/verify-zhifan-desktop/scripts/explore-to-issue.mjs` | 把一条探索障碍转成 issue 起草（只打印） |
