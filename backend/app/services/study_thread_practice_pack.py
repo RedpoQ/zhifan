@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import sqlite3
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
@@ -11,6 +12,7 @@ from app.services import (
     fsrs_card_service,
     note_service,
     question_service,
+    release_projection_service,
 )
 from app.services.study_thread_common import (
     ALREADY_APPLIED,
@@ -602,14 +604,30 @@ def _schedule_fsrs_review_in_tx(
     *,
     unit_id: str,
     card_id: str,
+    result: str,
+    hint_used: bool,
+    timestamp: str,
 ) -> dict[str, Any]:
-    """Ensure one FSRS card exists and record an ``again`` rating in-tx."""
+    """Ensure one FSRS card exists and record this submission's rating in-tx.
+
+    The result/hint -> rating mapping is owned by ``release_projection_service``:
+    the same answer submitted through the standard answer path scores the same
+    way, so a hinted correct answer is Hard here as well (#393). The rating is
+    stamped with the submission's own timestamp, so the card, its history and the
+    learning observation all describe one moment.
+    """
+    occurred_at = datetime.fromisoformat(timestamp)
     card = fsrs_card_service.get_card_in_connection(conn, card_id)
     if card is None:
         card = fsrs_card_service.create_card_in_connection(
-            conn, unit_id, card_id=card_id
+            conn, unit_id, card_id=card_id, now=occurred_at
         )
-    rated = fsrs_card_service.record_rating_in_connection(conn, card_id, 1)
+    rated = fsrs_card_service.record_rating_in_connection(
+        conn,
+        card_id,
+        release_projection_service.practice_rating(result, hint_used),
+        now=occurred_at,
+    )
     return {
         "cardId": str(rated["id"]),
         "dueAt": rated.get("due_at"),
@@ -630,10 +648,10 @@ def submit_practice_pack_item(
     """Submit one pack item and judge it from the persisted options.
 
     One ``BEGIN IMMEDIATE`` transaction commits the Attempt + (on wrong/hint)
-    weakness, the learning observation, the FSRS ``again`` schedule and the
-    command receipt together - a failure in any owner rolls everything back and
-    a retry replays the committed receipt exactly once. A new key for an item
-    that already has a committed receipt is rejected before any Attempt write.
+    weakness, the learning observation, the FSRS rating and the command receipt
+    together - a failure in any owner rolls everything back and a retry replays
+    the committed receipt exactly once. A new key for an item that already has a
+    committed receipt is rejected before any Attempt write.
     """
     identifier = require_id(thread_id, what="学习线程标识")
     item_identifier = require_id(item_id, what="题包题目标识")
@@ -712,7 +730,12 @@ def submit_practice_pack_item(
                 timestamp=timestamp,
             )
             review = _schedule_fsrs_review_in_tx(
-                conn, unit_id=str(pack["unitId"]), card_id=str(item["cardId"])
+                conn,
+                unit_id=str(pack["unitId"]),
+                card_id=str(item["cardId"]),
+                result=result,
+                hint_used=hint,
+                timestamp=timestamp,
             )
 
         result_payload = {
