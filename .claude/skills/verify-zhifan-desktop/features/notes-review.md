@@ -24,7 +24,7 @@
 
 
 - 复跑：`node .claude/skills/verify-zhifan-desktop/scripts/harness.mjs run review-journey --label review --record`
-- 候选 SHA（工作区复习会话）：`7a4595ace5932f3dbaba27f59c93dc862661c273`
+- 候选 SHA（工作区复习会话，已并入 #387 的合并树）：`c4384fa5219d1a198140350f5ec0fdac7ccad5b3`
 - 状态：`VERIFIED`（今日到期卡闭环 + `review_schedules` 排期一致性 + 工作区复习会话的开始/作答/回读/结束；跨 UTC 日释放仍 `NOT RUN`）
 - 那次运行：25 项检查全过、11 个 proof，产物是 `api-review-session-answered.json`、`db-review-responses.json`、`api-workspace-review-session-after-restart.json` 等本地证据，`provider_calls=0`、`review_tasks=0`；`.logs/` 被忽略，仓库里没有原件，要证据就当场重跑。
 
