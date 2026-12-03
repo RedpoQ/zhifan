@@ -547,7 +547,7 @@ export function GoalsPage() {
           await linkGoalEvidence(created.id, evidence)
         } catch (reason) {
           // 目标已经建好了：不假装一起失败，也不静默吞掉证据没绑上。
-          throw new Error(`目标已创建，但证据关联失败：${messageOf(reason)}`)
+          throw new Error(`目标已创建，但证据关联失败：${messageOf(reason)}`, { cause: reason })
         }
         reloadDetail()
       }
