@@ -1,0 +1,213 @@
+"""Start one agent run in a conversation (the one owner of that sequence).
+
+Two entry points create a run — ``POST /agent/runs`` and the coach review's
+``POST /agent/coach-reviews`` — and they must agree on what a run records, in what
+order, and what is written when a step refuses. Keeping the sequence here (rather
+than in each route) is what makes that true: the API layer validates its own
+request shape and maps errors, and this module decides the run.
+
+The order is load-bearing and mirrors the run's own contract:
+
+1. **which provider runs** is decided by ``settings_service`` (never
+   ``profiles[0]``), and a run with no usable provider fails here, before any
+   conversation, run or message exists;
+2. the conversation is read or created, and **the transcript is read before the
+   current question is written** — that is what keeps it from appearing twice;
+3. the teaching route is frozen into the run's context (requested mode, effective
+   mode, chosen skill), so a later reader sees why this run behaved as it did;
+4. ``create_run`` is the store's exclusive insert: one conversation has at most
+   one active run, and a second send is refused with ``CONVERSATION_BUSY`` before
+   the user's message is appended;
+5. the user message is appended, then the run is handed to the adapter. A run
+   cancelled between create and start never launches anything (the run owner
+   re-checks its state).
+"""
+
+from __future__ import annotations
+
+from typing import Mapping, Sequence
+
+from app.services.agent.agent_store import RunRecord
+from app.services.agent.learning_context import LearningContext, MaterialContext, ThreadContext
+from app.services.agent.run_service import AgentError, RunService
+from app.services.agent.runtime_adapter import RuntimeAdapter
+from app.services.agent.settings_service import (
+    REASON_NO_ACTIVE_PROVIDER,
+    REASON_NO_CREDENTIAL,
+    REASON_NO_PROFILE,
+)
+from app.services.agent.skills.routing import route_skill
+from app.services.agent.teaching import (
+    COMPATIBLE_SKILLS,
+    TeachingMode,
+    effective_teaching_mode,
+)
+from app.services.agent.usage_service import ProfileNotConfigured
+from app.services.agent.wiring import AgentServices
+
+
+def start_conversation_run(
+    *,
+    services: AgentServices,
+    adapter: RuntimeAdapter,
+    conversation_id: str | None,
+    user_input: str,
+    teaching_mode: str | None = None,
+    profile_id: str | None = None,
+    learning: LearningContext | None = None,
+    thread: ThreadContext | None = None,
+    extra_context: Mapping[str, object] | None = None,
+    user_refs: Sequence[Mapping[str, object]] = (),
+    require_auth_ready: bool = False,
+) -> RunRecord:
+    """Create, record and hand off one run. Raises :class:`AgentError` on refusal.
+
+    ``extra_context`` is merged into the run's context after the standard blocks
+    (history, teaching, learning context). It is never taken from a client
+    verbatim: the caller builds it from its own reads (the coach review's marker is
+    the only user of this parameter), so a run cannot be given a fact its owner did
+    not produce.
+
+    ``require_auth_ready`` closes the last window a caller cannot close itself: a
+    provider whose credential is missing or unreadable passes ``profiles.snapshot``
+    (that only validates shape) and fails much later, when the runtime delivers the
+    credential — after the run and its message already exist. A command that must
+    fail *before* writing anything (the coach review) asks for the readiness
+    judgement here, in the same place the provider is selected. The ordinary run
+    entry keeps its historical behaviour and does not pass it.
+    """
+
+    selected_profile = profile_id or _selected_provider(services)
+    if require_auth_ready:
+        _require_auth_ready(services, selected_profile)
+    snapshot = services.profiles.snapshot(selected_profile)
+    if conversation_id:
+        conversation = services.conversations.get(conversation_id)
+    else:
+        conversation = services.conversations.create(title=user_input[:60])
+    history = services.conversations.history_for_prompt(conversation.id)
+
+    requested_mode = TeachingMode(teaching_mode or TeachingMode.GUIDED)
+    effective_mode = effective_teaching_mode(requested_mode, user_input)
+    runtime_kind = str(getattr(adapter, "kind", "unknown"))
+    supports_native_skills = bool(getattr(adapter, "supports_native_skills", False))
+    skill_route = route_skill(
+        mode=effective_mode,
+        learner_request=user_input,
+        facts={},
+        compatible=COMPATIBLE_SKILLS[effective_mode],
+        agent_selects=supports_native_skills,
+    )
+    teaching_context: dict[str, object] = {
+        "mode": effective_mode.value,
+        "requestedMode": requested_mode.value,
+        "route": skill_route.to_trace(),
+    }
+    if skill_route.selected is not None:
+        teaching_context["skill"] = skill_route.selected
+    run_context: dict[str, object] = {
+        "history": history.to_wire(),
+        "teaching": teaching_context,
+    }
+    if learning is not None:
+        run_context["learningContext"] = learning.to_wire()
+    for key, value in (extra_context or {}).items():
+        run_context[key] = value
+
+    runs: RunService = services.runs
+    record = runs.create_run(
+        conversation_id=conversation.id,
+        user_input=user_input,
+        runtime_kind=runtime_kind,
+        config=snapshot,
+        context=run_context,
+        selected_tools=()
+        if runtime_kind == "dsh" and not supports_native_skills
+        else services.catalog.names(),
+        authorized_material=_authorized_material(learning),
+        authorized_thread_id=None if thread is None else thread.id,
+        authorized_thread_revision=None if thread is None else thread.revision,
+    )
+    services.conversations.append(
+        conversation.id,
+        role="user",
+        content=user_input,
+        refs=(
+            {
+                "kind": "agent_run_input",
+                "runId": record.id,
+                **(
+                    {
+                        key: value
+                        for key, value in learning.stamp().items()
+                        if value is not None
+                    }
+                    if learning is not None
+                    else {}
+                ),
+            },
+            *user_refs,
+        ),
+    )
+    return runs.start_run(
+        record.id,
+        adapter=adapter,
+        conversation=history.messages,
+    )
+
+
+def _selected_provider(services: AgentServices) -> str:
+    """The provider this run uses, or the reason there is none.
+
+    One rule decides it (``settings_service.resolve_selection``): the stored active
+    provider, else the only candidate, else a visible refusal. It is never
+    ``profiles[0]`` — that made "which provider runs" depend on the alphabetical
+    order of ids, which no user can explain or control.
+    """
+
+    rule = services.settings.selection(
+        [profile.profile_id for profile in services.profiles.list()]
+    )
+    if rule.reason == REASON_NO_PROFILE:
+        raise ProfileNotConfigured(
+            "no provider profile is configured for agent runs",
+            detail={"reason": REASON_NO_PROFILE},
+        )
+    if rule.selected_provider_id is None:
+        raise ProfileNotConfigured(
+            "no provider is selected; choose one in the Agent settings",
+            detail={"reason": REASON_NO_ACTIVE_PROVIDER},
+        )
+    return rule.selected_provider_id
+
+
+def _require_auth_ready(services: AgentServices, profile_id: str) -> None:
+    """Refuse a provider that is selected but cannot authenticate, before writing.
+
+    One judgement for everyone who asks: ``ProviderConfigService.auth_readiness``
+    (the same answer the capability endpoint, the provider list and ``model_access``
+    give). A local keyless provider is ready; a remote one without a readable
+    credential is not.
+    """
+
+    readiness = services.providers.auth_readiness(profile_id)
+    if readiness.ready:
+        return
+    raise ProfileNotConfigured(
+        "the selected provider has no usable credential; finish its setup in the "
+        "Agent settings",
+        detail={
+            "reason": REASON_NO_CREDENTIAL,
+            "providerId": profile_id,
+            "authStatus": readiness.auth_status,
+        },
+    )
+
+
+def _authorized_material(learning: LearningContext | None) -> MaterialContext | None:
+    """Only the excerpt whose revision and fingerprint the server verified."""
+
+    return None if learning is None else learning.material
+
+
+__all__ = ["AgentError", "start_conversation_run"]

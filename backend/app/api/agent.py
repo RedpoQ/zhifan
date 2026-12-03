@@ -21,6 +21,7 @@ from typing import Literal, Mapping
 from fastapi import APIRouter, Body, HTTPException, Query, Response
 from pydantic import BaseModel, Field, model_validator
 
+from app.services import study_thread_coach_recommendation as coach_recommendation
 from app.services.agent.action_dispatcher import (
     ActionDispatcher,
     WriteCommand,
@@ -33,27 +34,24 @@ from app.services.agent.run_events import (
     MAX_EVENT_PAGE_SIZE,
     read_page,
 )
-from app.services.agent.run_service import AgentError, RunService
-from app.services.agent.runtime_adapter import RuntimeAssemblyState, RuntimeUnavailable
-from app.services.agent.skills.routing import route_skill
-from app.services.agent.teaching import COMPATIBLE_SKILLS, TeachingMode, effective_teaching_mode
 from app.services.agent.provider_service import (
     ProviderConfigService,
     ProviderDraft,
     ProviderModel,
 )
+from app.services.agent.run_command import start_conversation_run
+from app.services.agent.run_service import AgentError
+from app.services.agent.runtime_adapter import RuntimeAssemblyState, RuntimeUnavailable
 from app.services.agent.settings_service import (
-    REASON_NO_ACTIVE_PROVIDER,
     REASON_NO_CREDENTIAL,
-    REASON_NO_PROFILE,
     REASON_NO_RUNTIME,
     resolve_reason,
 )
 from app.services.agent.usage_service import (
     DEFAULT_CALL_PAGE,
     MAX_CALL_PAGE,
-    ProfileNotConfigured,
 )
+from app.services.study_thread_common import StudyThreadError
 from app.services.agent.wiring import (
     AgentServices,
     AgentUnavailable,
@@ -550,122 +548,30 @@ def create_run(request: RunCreateRequest, response: Response) -> RunResponse:
     # The thread's conversation is checked before the stamp: naming another
     # conversation cannot be fixed by previewing again, so it is the outer fact.
     conversation_id = _thread_conversation_id(thread, requested=request.conversationId)
-    authorized_material = None
     if learning is not None:
         try:
+            # Authorize only the excerpt whose material revision and fingerprint
+            # the server verified. The input's selected identifiers alone grant
+            # nothing; the run command reads the authorized excerpt from here.
             learning_context.require_same_context(selection.stamp, learning)
         except AgentError as exc:
             raise _http_error(exc) from exc
-        # Authorize only the excerpt whose material revision and fingerprint the
-        # server verified. The input's selected identifiers alone grant nothing.
-        authorized_material = learning.material
-    profile_id = request.profileId
-    if profile_id is None:
-        # One rule decides this (settings_service.resolve_selection): the stored
-        # active provider, else the only candidate, else a visible refusal. It is
-        # never ``profiles[0]`` - that made "which provider runs" depend on the
-        # alphabetical order of ids, which no user can explain or control.
-        selection_rule = services.settings.selection(
-            [profile.profile_id for profile in services.profiles.list()]
-        )
-        if selection_rule.reason == REASON_NO_PROFILE:
-            raise _http_error(
-                ProfileNotConfigured(
-                    "no provider profile is configured for agent runs",
-                    detail={"reason": REASON_NO_PROFILE},
-                )
-            )
-        if selection_rule.selected_provider_id is None:
-            raise _http_error(
-                ProfileNotConfigured(
-                    "no provider is selected; choose one in the Agent settings",
-                    detail={"reason": REASON_NO_ACTIVE_PROVIDER},
-                )
-            )
-        profile_id = selection_rule.selected_provider_id
     try:
-        snapshot = services.profiles.snapshot(profile_id)
-    except AgentError as exc:
-        raise _http_error(exc) from exc
-
-    if conversation_id:
-        try:
-            conversation = services.conversations.get(conversation_id)
-        except AgentError as exc:
-            raise _http_error(exc) from exc
-    else:
-        conversation = services.conversations.create(title=request.input[:60])
-    # Read the transcript **before** the current question is written: that is
-    # what keeps it from appearing twice in the prompt. The read is bounded and
-    # turn-trimmed by the conversation owner.
-    history = services.conversations.history_for_prompt(conversation.id)
-
-    # The run records the learner's choice and the filtered route. Native can
-    # activate a candidate while teaching, with the actual choice in the events.
-    requested_mode = TeachingMode(request.teachingMode or TeachingMode.GUIDED)
-    teaching_mode = effective_teaching_mode(requested_mode, request.input)
-    runtime_kind = str(getattr(adapter, "kind", "unknown"))
-    supports_native_skills = bool(getattr(adapter, "supports_native_skills", False))
-    skill_route = route_skill(
-        mode=teaching_mode,
-        learner_request=request.input,
-        facts={},
-        compatible=COMPATIBLE_SKILLS[teaching_mode],
-        agent_selects=supports_native_skills,
-    )
-    teaching_context: dict[str, object] = {
-        "mode": teaching_mode.value,
-        "requestedMode": requested_mode.value,
-        "route": skill_route.to_trace(),
-    }
-    if skill_route.selected is not None:
-        teaching_context["skill"] = skill_route.selected
-    run_context: dict[str, object] = {
-        "history": history.to_wire(),
-        "teaching": teaching_context,
-    }
-    if learning is not None:
-        run_context["learningContext"] = learning.to_wire()
-
-    runs: RunService = services.runs
-    try:
-        record = runs.create_run(
-            conversation_id=conversation.id,
+        # Provider selection, the conversation, the frozen teaching route, the
+        # exclusive run insert and the transcript write live in one owner
+        # (``agent.run_command``), shared with the coach-review command.
+        record = start_conversation_run(
+            services=services,
+            adapter=adapter,
+            conversation_id=conversation_id,
             user_input=request.input,
-            runtime_kind=runtime_kind,
-            config=snapshot,
-            context=run_context,
-            selected_tools=() if runtime_kind == "dsh" and not supports_native_skills else services.catalog.names(),
-            authorized_material=authorized_material,
-            authorized_thread_id=None if thread is None else thread.id, authorized_thread_revision=None if thread is None else thread.revision,
+            teaching_mode=request.teachingMode,
+            profile_id=request.profileId,
+            learning=learning,
+            thread=thread,
         )
     except AgentError as exc:
         raise _http_error(exc) from exc
-    services.conversations.append(
-        conversation.id,
-        role="user",
-        content=request.input,
-        refs=(
-            {
-                "kind": "agent_run_input",
-                "runId": record.id,
-                **(
-                    {
-                        key: value
-                        for key, value in learning.stamp().items()
-                        if value is not None
-                    }
-                    if learning is not None
-                    else {}
-                ),
-            },
-        ),
-    )
-    record = runs.start_run(
-        record.id,
-        adapter=adapter,
-        conversation=history.messages,
-    )
     response.headers["Location"] = f"/api/agent/runs/{record.id}"
     return _run_response(services, record)
 
@@ -1346,9 +1252,21 @@ def list_messages(
         )
     except AgentError as exc:
         raise _http_error(exc) from exc
+    messages = page.to_wire()["messages"]
+    try:
+        # The assistant reply carries which recommendations it published; the
+        # study-thread owner decides what happened to each (accepted / expired /
+        # available) from its own committed receipt and thread revision.
+        messages = coach_recommendation.attach_recommendations(
+            messages, db_path=services.context.db_path
+        )
+    except StudyThreadError:
+        # A transcript read never fails because a thread's database cannot be
+        # read: the messages are still the fact, the status is the projection.
+        messages = page.to_wire()["messages"]
     return MessagePageResponse(
         conversationId=conversation_id,
-        messages=page.to_wire()["messages"],
+        messages=messages,
         nextCursor=page.next_cursor,
         hasMore=page.has_more,
     )
