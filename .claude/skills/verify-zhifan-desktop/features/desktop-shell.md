@@ -19,10 +19,13 @@
 
 ## Driving it with WebKitWebDriver
 
-状态：`VERIFIED`（`shell-journey`，候选 SHA `0161bcd0dff768a5f28b7dea245b0d7e8a377582`，`#335`；系统托盘不适用）。
+状态：`VERIFIED`（`shell-journey`，`#335`；系统托盘不适用）。
 
 - 场景：`shell-journey`（`scripts/drive/shell-journey.mjs`）
-- 证据目录：`.logs/verify-desktop/20261202-150142-shell/evidence/`（13 项检查全过，6 张截图 + `.ui.txt`、`window-rect-*.json`、`window-state-*.json`、`app-diagnostics-before-clear.log`、`checks.json`、`provider_calls=0`）。
+- 复跑：`node .claude/skills/verify-zhifan-desktop/scripts/harness.mjs run shell-journey --label shell --record`
+- 候选 SHA：`0161bcd0dff768a5f28b7dea245b0d7e8a377582`
+- 证据：`run` 打印的 `.logs/verify-desktop/<run-id>/evidence/`；`<run-id>` 是运行时的时间戳加 `--label`，`.logs/` 被 `.gitignore:69` 忽略，不进仓库，要证据就当场重跑。
+- 历史运行：该候选上跑过一次 13 项检查全过的运行（记录在 `9a363728`），产物是 6 张截图 + `.ui.txt`、`window-rect-*.json`、`window-state-*.json`、`app-diagnostics-before-clear.log`、`checks.json`，`provider_calls=0`。那次的证据目录同样是本地临时产物，仓库里没有原件；这组数字属于那次运行，不当作重跑结论。
 
 ## Driving it on Windows (cua)
 
