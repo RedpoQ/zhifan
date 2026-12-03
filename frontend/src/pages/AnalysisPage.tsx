@@ -628,6 +628,10 @@ export function AnalysisPage() {
                 <p className="mt-2 text-sm text-muted-foreground">
                   导入只产生可读资料。按什么顺序、按哪些章节学习由你决定，组织教学只在你说开始时发生。
                 </p>
+                {/* 这句话必须可执行：大纲节点就是正文入口，组织教学不是阅读的前提（#387）。 */}
+                <p className="mt-1 text-xs text-muted-foreground">
+                  现在就能从资料大纲点开任意一段正文；阅读不创建章节、不建线程，也不调用模型。
+                </p>
                 <Button variant="primary" className="mt-4" disabled={generating} onClick={() => void handleOrganizeTeaching()}>
                   {generating ? '正在组织教学…' : '组织教学'}
                 </Button>

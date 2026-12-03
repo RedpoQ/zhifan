@@ -1,10 +1,10 @@
 import { SourceCard } from '@/components/source/SourceCard'
 import { SourcePanel } from '@/components/source/SourcePanel'
 import { sourceLabel } from './source-utils'
-import type { ReadingResponse } from '@/lib/api-types'
+import type { ReadingBody } from '@/lib/api-types'
 
 type ReadingSourcePanelProps = {
-  reading: ReadingResponse
+  reading: ReadingBody
 }
 
 export function ReadingSourcePanel({ reading }: ReadingSourcePanelProps) {

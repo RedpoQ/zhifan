@@ -71,6 +71,17 @@ export function studyThreadPath(threadId: string): string {
   return `${THREADS_PATH}/${encodeURIComponent(threadId)}`
 }
 
+/**
+ * 资料结构区间的正文路径：`/read/<documentId>?section=<锚点>`。
+ *
+ * 锚点就是大纲里已经显示的 `section.key`（标题路径可能带 `/` 与空格，所以放查询串、
+ * 不占路径段）。资料还没有教学单元时也成立，阅读不以组织教学为前提（#387）。
+ */
+export function documentSectionReadingPath(documentId: string, sectionKey: string): string {
+  const query = new URLSearchParams({ section: sectionKey })
+  return `/read/${encodeURIComponent(documentId)}?${query.toString()}`
+}
+
 export type PrimaryNavId = 'threads' | 'goals'
 export type NavId = PrimaryNavId | 'upload' | 'notes' | 'settings'
 

@@ -13,7 +13,7 @@ from pptx.util import Inches
 
 from app.main import app
 from app.services.document_parsers import parse_pptx, parse_markdown, parse_docx
-from app.services import document_processor
+from app.services import document_processor, model_access
 from app.services.learning_unit_service import generate_learning_units_for_document, save_learning_units
 from app.storage import database
 
@@ -255,3 +255,117 @@ def test_retained_page_revision_does_not_read_replacement_source(suffix, tmp_pat
     new_body = client.get(f"/api/documents/{document_id}/learning-units/{current['id']}/reading").json()
     assert new_body["contentRevisionId"] == revised.content_revision_id
     assert "NEW REVISION ONLY" in new_body["blocks"][0]["text"]
+
+
+# --- Issue #387: the material's own structure is readable before any teaching ---
+
+SHORT_MARKDOWN = (
+    "# 计算机网络基础\n\n"
+    "网络分层把通信问题拆成若干可独立演进的层。每一层只依赖下一层提供的服务。\n\n"
+    "## 一、分层模型\n\n"
+    "分层模型让每一层只关心自己提供的服务与下一层的接口。\n\n"
+    "## 二、拥塞控制\n\n"
+    "拥塞控制关注网络整体负载，流量控制关注接收方缓冲。\n"
+)
+
+
+def upload_short_markdown(client, tmp_path) -> str:
+    path = tmp_path / "short.md"
+    path.write_text(SHORT_MARKDOWN, encoding="utf-8", newline="\n")
+    upload = client.post(
+        "/api/documents/upload",
+        files={"file": (path.name, path.read_bytes(), "text/markdown")},
+    )
+    assert upload.status_code == 200, upload.text
+    return upload.json()["documentId"]
+
+
+def table_counts(db) -> dict[str, int]:
+    with database.get_connection(db) as conn:
+        return {
+            table: conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+            for table in ("chunks", "learning_units", "study_threads", "wrong_questions")
+        }
+
+
+def current_revision(db, document_id: str) -> str | None:
+    with database.get_connection(db) as conn:
+        row = conn.execute(
+            "SELECT current_content_revision_id FROM documents WHERE id = ?", (document_id,)
+        ).fetchone()
+    return row[0]
+
+
+def test_document_section_is_readable_before_any_teaching_organization(tmp_path, monkeypatch):
+    """#387: import only produces material; its own anchors already read.
+
+    The contract under test is DEF-07 §1 / PRD A-02: reading is deterministic, so
+    a document that has chunks but no learning unit must still answer with the
+    exact persisted text of one structural section, and the read must not write.
+    """
+    client = TestClient(app)
+    document_id = upload_short_markdown(client, tmp_path)
+    db = database.get_default_database_path()
+
+    units = client.get(f"/api/documents/{document_id}/learning-units").json()
+    assert units["units"] == [] and units["total"] == 0
+    outline = client.get(f"/api/documents/{document_id}/teaching-outline").json()
+    assert outline["organizedChunkCount"] == 0
+    assert outline["totalChunkCount"] >= 2
+    assert len(outline["sections"]) >= 2
+    section = outline["sections"][0]
+    assert section["unitIds"] == []
+
+    before = table_counts(db)
+    assert before["learning_units"] == 0
+    assert before["study_threads"] == 0 and before["wrong_questions"] == 0
+    fingerprint = hashlib.sha256(db.read_bytes()).hexdigest()
+
+    def _forbid_model():
+        raise AssertionError("阅读路径不得解析或调用模型")
+
+    monkeypatch.setattr(model_access, "require_client", _forbid_model)
+    monkeypatch.setattr(model_access, "resolve", _forbid_model)
+
+    response = client.get(f"/api/documents/{document_id}/reading", params={"section": section["key"]})
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["status"] == "RESOLVED"
+    assert data["sectionKey"] == section["key"]
+    assert data["sectionTitle"] == section["title"]
+    assert data["contentRevisionId"] == current_revision(db, document_id)
+    assert data["blocks"], data
+    body = "\n".join(block["text"] for block in data["blocks"])
+    assert "网络分层把通信问题拆成若干可独立演进的层。" in body
+    # 来源与版本身份来自持久化结构，不由服务端重新推算。
+    assert all(block["sources"] for block in data["blocks"])
+    assert {cid for block in data["blocks"] for cid in block["chunkIds"]} == set(section["chunkIds"])
+
+    # 只读一个区间：别的区间正文不会混进来。
+    other = outline["sections"][1]
+    other_data = client.get(
+        f"/api/documents/{document_id}/reading", params={"section": other["key"]}
+    ).json()
+    other_body = "\n".join(block["text"] for block in other_data["blocks"])
+    assert other_data["contentRevisionId"] == current_revision(db, document_id)
+    assert {cid for block in other_data["blocks"] for cid in block["chunkIds"]} == set(other["chunkIds"])
+    assert other_body and other_body != body
+
+    after = table_counts(db)
+    assert after == before
+    assert hashlib.sha256(db.read_bytes()).hexdigest() == fingerprint
+
+
+@pytest.mark.parametrize("anchor", ["不存在的章节", "__run-9999"])
+def test_unknown_section_anchor_is_rejected_without_reading(tmp_path, anchor):
+    """An anchor that is not one of this document's current sections is not read."""
+
+    client = TestClient(app)
+    document_id = upload_short_markdown(client, tmp_path)
+    response = client.get(f"/api/documents/{document_id}/reading", params={"section": anchor})
+    assert response.status_code == 404
+    assert response.json()["detail"]["code"] == "READING_ANCHOR_NOT_FOUND"
+    missing_document = client.get("/api/documents/wrong/reading", params={"section": anchor})
+    assert missing_document.status_code == 404
+    assert missing_document.json()["detail"]["code"] == "READING_ANCHOR_NOT_FOUND"
+    assert client.get(f"/api/documents/{document_id}/reading").status_code == 422

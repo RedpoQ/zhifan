@@ -50,6 +50,112 @@ def _validate_block_ranges(content: str, sources: list[dict], start: int, end: i
         raise ValueError("unattributed block tail")
 
 
+#: The one sentence a caller shows when a retained revision cannot be read exactly.
+UNLOCATABLE_LIMITATION = "该修订的来源结构缺失或不匹配，无法可靠读取；未替换为当前版本。"
+
+
+def _read_revision_blocks(
+    document_id: str,
+    revision: str | None,
+    chunk_ids: list[str],
+    file_path: str,
+    db_path: Path | str,
+) -> tuple[str, str, list[dict], list[str]]:
+    """Resolve one chunk interval of one retained revision into readable blocks.
+
+    Returns ``(documentTitle, status, blocks, limitations)``. Every failure mode
+    raises instead of returning partial text: the caller answers ``UNLOCATABLE``
+    rather than substituting the current revision for an old one, or silently
+    dropping content it could not attribute.
+
+    The chunk interval is the caller's anchor (a learning unit's ``source_refs``
+    or one structural section), not a second structure of its own: this function
+    never decides which chunks belong together.
+    """
+
+    if not revision or not re.fullmatch(r"[A-Za-z0-9_-]+", revision):
+        raise ValueError("missing revision")
+    directory = Path(file_path).parent
+    metadata = json.loads((directory / "metadata.json").read_text(encoding="utf-8"))
+    if metadata.get("contentRevisionId") != revision:
+        directory = directory / "revisions" / revision
+        metadata = json.loads((directory / "metadata.json").read_text(encoding="utf-8"))
+    if metadata.get("documentId") != document_id or metadata.get("contentRevisionId") != revision:
+        raise ValueError("revision mismatch")
+    title = metadata["title"]
+    if not isinstance(title, str):
+        raise ValueError("invalid revision title")
+    rows = [json.loads(line) for line in (directory / "chunks.jsonl").read_text(encoding="utf-8").splitlines()]
+    ids = set(chunk_ids)
+    selected = [row for row in rows if row["id"] in ids]
+    if not ids or len(selected) != len(ids):
+        raise ValueError("missing chunks")
+    if any(row.get("documentId") != document_id or row.get("contentRevisionId") != revision for row in selected):
+        raise ValueError("chunk revision mismatch")
+    suffix = Path(metadata["fileName"]).suffix.lower()
+    blocks = []
+    if suffix in (".md", ".markdown", ".docx"):
+        seen = {}
+        for row in selected:
+            resolved = get_chunk_sources(document_id, revision, row["id"], db_path=db_path)
+            if resolved["status"] != "RESOLVED":
+                raise ValueError("unresolved sources")
+            groups = {}
+            for source in resolved["sources"]:
+                groups.setdefault(source["blockId"], []).append(source)
+            cursor = 0
+            for block_index, (block_id, sources) in enumerate(groups.items()):
+                start = min(s["chunkCharRange"][0] for s in sources)
+                end = max(s["chunkCharRange"][1] for s in sources)
+                # Only the chunker's declared inter-block newline may be
+                # omitted. Never silently discard unattributed text.
+                if row["content"][cursor:start] != ("\n" if block_index else "") or start < cursor:
+                    raise ValueError("unattributed chunk content")
+                cursor = end
+                _validate_block_ranges(row["content"], sources, start, end)
+                text = row["content"][start:end]
+                identity = [(s["locator"], s["quoteSha256"]) for s in sources]
+                if block_id in seen:
+                    previous = seen[block_id]
+                    if previous[0] != text or previous[1] != identity:
+                        raise ValueError("inconsistent overlapping block")
+                    previous[2]["chunkIds"].append(row["id"])
+                    continue
+                block = {"id": block_id, "text": text, "section": row["section"],
+                         "chunkIds": [row["id"]], "locationType": "logical",
+                         "sources": sources}
+                seen[block_id] = (text, identity, block)
+                blocks.append(block)
+            if cursor != len(row["content"]):
+                raise ValueError("unattributed chunk tail")
+        return title, "RESOLVED", blocks, ["文本型阅读；标题和表格以基础文本结构展示，不还原原始版面。"]
+    if suffix in (".pdf", ".pptx"):
+        pages = [json.loads(line) for line in (directory / "pages.jsonl").read_text(encoding="utf-8").splitlines()]
+        numbers = {n for row in selected for n in range(row["pageStart"], row["pageEnd"] + 1)}
+        for page in pages:
+            if page["pageNumber"] not in numbers:
+                continue
+            if page["documentId"] != document_id:
+                raise ValueError("page document mismatch")
+            blocks.append({"id": page["id"], "text": page["text"], "section": None,
+                           "chunkIds": [r["id"] for r in selected if r["pageStart"] <= page["pageNumber"] <= r["pageEnd"]],
+                           "locationType": "page" if suffix == ".pdf" else "slide",
+                           "number": page["pageNumber"], "sources": []})
+        located = {b["number"] for b in blocks}
+        if not blocks or len(located) != len(blocks):
+            raise ValueError("missing or duplicate pages")
+        if numbers != located:
+            # Missing is not safely distinguishable from an omitted blank
+            # slide in legacy PPTX. Fail closed rather than silently skip.
+            raise ValueError("incomplete page scope")
+        return title, "PAGE_SCOPE", blocks, [
+            "显示该单元覆盖的完整页/幻灯片，可能包含相邻单元内容；已有存储不支持精确字符定位。",
+            "PDF 使用已提取文本顺序，不保证复杂多栏版面顺序。" if suffix == ".pdf" else
+            "PPTX 仅提取文本框和基础表格；不还原位置、项目符号层级、动画、图片、图表、组合对象或备注。",
+        ]
+    raise ValueError("unsupported format")
+
+
 def read_learning_unit(document_id: str, unit_id: str, *, db_path: Path | str) -> dict:
     with closing(get_readonly_connection(db_path)) as connection:
         unit = connection.execute("SELECT * FROM learning_units WHERE id = ? AND document_id = ?", (unit_id, document_id)).fetchone()
@@ -62,91 +168,54 @@ def read_learning_unit(document_id: str, unit_id: str, *, db_path: Path | str) -
               "unitTitle": unit["title"], "status": "UNLOCATABLE", "blocks": [],
               "limitations": []}
     try:
-        if not revision or not re.fullmatch(r"[A-Za-z0-9_-]+", revision):
-            raise ValueError("missing revision")
-        directory = Path(doc["file_path"]).parent
-        metadata = json.loads((directory / "metadata.json").read_text(encoding="utf-8"))
-        if metadata.get("contentRevisionId") != revision:
-            directory = directory / "revisions" / revision
-            metadata = json.loads((directory / "metadata.json").read_text(encoding="utf-8"))
-        if metadata.get("documentId") != document_id or metadata.get("contentRevisionId") != revision:
-            raise ValueError("revision mismatch")
-        title = metadata["title"]
-        if not isinstance(title, str):
-            raise ValueError("invalid revision title")
-        result["documentTitle"] = title
-        rows = [json.loads(line) for line in (directory / "chunks.jsonl").read_text(encoding="utf-8").splitlines()]
         refs = json.loads(unit["source_refs_json"] or "[]")
-        ids = {ref["chunkId"] for ref in refs}
-        selected = [row for row in rows if row["id"] in ids]
-        if not ids or len(selected) != len(ids):
-            raise ValueError("missing chunks")
-        if any(row.get("documentId") != document_id or row.get("contentRevisionId") != revision for row in selected):
-            raise ValueError("chunk revision mismatch")
-        suffix = Path(metadata["fileName"]).suffix.lower()
-        blocks = []
-        if suffix in (".md", ".markdown", ".docx"):
-            seen = {}
-            for row in selected:
-                resolved = get_chunk_sources(document_id, revision, row["id"], db_path=db_path)
-                if resolved["status"] != "RESOLVED":
-                    raise ValueError("unresolved sources")
-                groups = {}
-                for source in resolved["sources"]:
-                    groups.setdefault(source["blockId"], []).append(source)
-                cursor = 0
-                for block_index, (block_id, sources) in enumerate(groups.items()):
-                    start = min(s["chunkCharRange"][0] for s in sources)
-                    end = max(s["chunkCharRange"][1] for s in sources)
-                    # Only the chunker's declared inter-block newline may be
-                    # omitted. Never silently discard unattributed text.
-                    if row["content"][cursor:start] != ("\n" if block_index else "") or start < cursor:
-                        raise ValueError("unattributed chunk content")
-                    cursor = end
-                    _validate_block_ranges(row["content"], sources, start, end)
-                    text = row["content"][start:end]
-                    identity = [(s["locator"], s["quoteSha256"]) for s in sources]
-                    if block_id in seen:
-                        previous = seen[block_id]
-                        if previous[0] != text or previous[1] != identity:
-                            raise ValueError("inconsistent overlapping block")
-                        previous[2]["chunkIds"].append(row["id"])
-                        continue
-                    block = {"id": block_id, "text": text, "section": row["section"],
-                             "chunkIds": [row["id"]], "locationType": "logical",
-                             "sources": sources}
-                    seen[block_id] = (text, identity, block)
-                    blocks.append(block)
-                if cursor != len(row["content"]):
-                    raise ValueError("unattributed chunk tail")
-            result["status"] = "RESOLVED"
-            result["limitations"] = ["文本型阅读；标题和表格以基础文本结构展示，不还原原始版面。"]
-        elif suffix in (".pdf", ".pptx"):
-            pages = [json.loads(line) for line in (directory / "pages.jsonl").read_text(encoding="utf-8").splitlines()]
-            numbers = {n for row in selected for n in range(row["pageStart"], row["pageEnd"] + 1)}
-            for page in pages:
-                if page["pageNumber"] not in numbers:
-                    continue
-                if page["documentId"] != document_id:
-                    raise ValueError("page document mismatch")
-                blocks.append({"id": page["id"], "text": page["text"], "section": None,
-                               "chunkIds": [r["id"] for r in selected if r["pageStart"] <= page["pageNumber"] <= r["pageEnd"]],
-                               "locationType": "page" if suffix == ".pdf" else "slide",
-                               "number": page["pageNumber"], "sources": []})
-            located = {b["number"] for b in blocks}
-            if not blocks or len(located) != len(blocks):
-                raise ValueError("missing or duplicate pages")
-            if numbers != located:
-                # Missing is not safely distinguishable from an omitted blank
-                # slide in legacy PPTX. Fail closed rather than silently skip.
-                raise ValueError("incomplete page scope")
-            result["status"] = "PAGE_SCOPE"
-            result["limitations"] = ["显示该单元覆盖的完整页/幻灯片，可能包含相邻单元内容；已有存储不支持精确字符定位。",
-                                      "PDF 使用已提取文本顺序，不保证复杂多栏版面顺序。" if suffix == ".pdf" else
-                                      "PPTX 仅提取文本框和基础表格；不还原位置、项目符号层级、动画、图片、图表、组合对象或备注。"]
-        else:
-            raise ValueError("unsupported format")
-        result["blocks"] = blocks
+        title, status, blocks, limitations = _read_revision_blocks(
+            document_id,
+            revision,
+            [ref["chunkId"] for ref in refs],
+            doc["file_path"],
+            db_path,
+        )
     except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError):
-        result.update(status="UNLOCATABLE", blocks=[], limitations=["该修订的来源结构缺失或不匹配，无法可靠读取；未替换为当前版本。"])
+        result["limitations"] = [UNLOCATABLE_LIMITATION]
+        return result
+    result.update(documentTitle=title, status=status, blocks=blocks, limitations=limitations)
+    return result
+
+
+def read_document_section(document_id: str, section_key: str, *, db_path: Path | str) -> dict:
+    """Read one of a document's own structural sections: no unit, no model, no write.
+
+    The section list and its chunk interval stay owned by
+    :mod:`app.services.teaching_organization`; this reader only turns the anchor
+    the outline already showed into the persisted text of the current revision.
+    It never creates a learning unit, thread or question, and it never asks for a
+    model: reading is a deterministic capability (DEF-07 §1).
+    """
+
+    from .teaching_organization import document_sections
+
+    with closing(get_readonly_connection(db_path)) as connection:
+        doc = connection.execute("SELECT * FROM documents WHERE id = ?", (document_id,)).fetchone()
+        sections = document_sections(connection, document_id) if doc is not None else []
+    section = next((item for item in sections if item.key == section_key), None)
+    if doc is None or section is None:
+        raise LookupError("该区间不在资料的当前结构中。")
+    revision = doc["current_content_revision_id"]
+    result = {"documentId": document_id, "sectionKey": section.key,
+              "sectionTitle": section.title, "contentRevisionId": revision,
+              "documentTitle": "资料（该修订标题不可定位）", "status": "UNLOCATABLE",
+              "blocks": [], "limitations": []}
+    try:
+        title, status, blocks, limitations = _read_revision_blocks(
+            document_id,
+            revision,
+            list(section.chunk_ids),
+            doc["file_path"],
+            db_path,
+        )
+    except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError):
+        result["limitations"] = [UNLOCATABLE_LIMITATION]
+        return result
+    result.update(documentTitle=title, status=status, blocks=blocks, limitations=limitations)
     return result

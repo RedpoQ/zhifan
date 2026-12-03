@@ -155,6 +155,60 @@ async function runPrimary(driver) {
   await driver.action('import-lands-on-material-map', { documentId, threads: 0 })
   await driver.proof('02-material-unorganized')
 
+  // Reading before teaching exists (#387): one outline node is a control that
+  // opens the persisted text of that section. It must organize nothing.
+  const outline = await driver.api(`/api/documents/${encodeURIComponent(documentId)}/teaching-outline`)
+  const outlineSection = (outline.sections ?? [])[0] ?? null
+  await driver.assertTrue(Boolean(outlineSection?.key), '导入后大纲的第一段锚点', {
+    expected: '存在',
+    actual: JSON.stringify(outline.sections ?? []),
+  })
+  // The body excerpt comes from the anchor's own read API, not from the page:
+  // the L1 contract proves the API text, this step proves the page shows it.
+  const sectionReading = await driver.api(
+    `/api/documents/${encodeURIComponent(documentId)}/reading?section=${encodeURIComponent(outlineSection.key)}`,
+  )
+  await driver.assertEqual(sectionReading.status, 'RESOLVED', '大纲区间正文的状态')
+  const bodyExcerpt = (sectionReading.blocks ?? [])
+    .map((block) => (block.text ?? '').replace(/\s+/g, ' ').trim())
+    .sort((left, right) => right.length - left.length)[0]
+    ?.slice(0, 16) ?? ''
+  await driver.assertTrue(bodyExcerpt.length >= 8, '大纲区间正文的可核对片段', {
+    expected: '至少 8 个字符',
+    actual: JSON.stringify(sectionReading.blocks ?? []),
+  })
+  await driver.click(
+    TARGET.inside(`[data-testid="document-outline-${documentId}"]`, 'button', outlineSection.title),
+  )
+  await driver.waitForUrl(/\/read\/[^/?]+\?section=/, { timeout: 15_000 })
+  await driver.assertVisible(TARGET.role('navigation', '资料结构阅读导航'), { timeout: 15_000 })
+  await driver.assertVisible(TARGET.role('heading', outlineSection.title, { level: 2 }))
+  await driver.assertVisible(TARGET.css('[data-reading-body-status="loaded"]'), { timeout: 15_000 })
+  await driver.assertPageText(bodyExcerpt, { exact: false })
+  await driver.assertEqual(await threadCount(driver), 0, '从大纲读正文后创建的 study_threads 行数')
+  const readingUrl = await driver.url()
+  await driver.action('outline-section-reading-opened', {
+    documentId,
+    sectionKey: outlineSection.key,
+    sectionTitle: outlineSection.title,
+    route: `${new URL(readingUrl).pathname}${new URL(readingUrl).search}`,
+    status: sectionReading.status,
+    blocks: (sectionReading.blocks ?? []).length,
+    excerpt: bodyExcerpt,
+    threads: 0,
+  })
+  await driver.proof('02b-outline-section-reading')
+
+  // The outline read is not a substitute for teaching organization: going back
+  // to the material map still finds nothing organized.
+  await driver.goto(`${uiUrl}/analysis/${encodeURIComponent(documentId)}`)
+  await driver.assertVisible(TARGET.css('[data-unit-list-status="unorganized"]'), { timeout: 15_000 })
+  await driver.assertEqual(
+    await threadCount(driver),
+    0,
+    '读正文后、组织教学前的 study_threads 行数',
+  )
+
   // Teaching organization is an explicit action too: nothing is written before it.
   await driver.click(TARGET.inside('[data-unit-list-status="unorganized"]', 'button', '组织教学'))
   await driver.assertVisible(TARGET.css('[data-unit-list-status="ready"]'), { timeout: 45_000 })
