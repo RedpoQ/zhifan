@@ -631,6 +631,32 @@ export function acceptCoachRecommendation(
   })
 }
 
+export type StartCoachExplainResult = {
+  status: 'applied' | 'already_applied'
+  threadId: string
+  recommendationId: string
+  conversationId: string
+  runId: string
+}
+
+/**
+ * 真正发起「解释这一步」：服务端组装提示词并开一次 run，没有请求体。
+ *
+ * 它只负责请求发送：回执里的 `status` 说明服务端是否受理，「已发起」这一事实
+ * 仍然只由回读投影里的 `explainRunId` 给出（不在这里写本地状态）。
+ */
+export function startCoachExplain(
+  threadId: string,
+  recommendationId: string,
+  signal?: AbortSignal,
+): Promise<StartCoachExplainResult> {
+  return request<StartCoachExplainResult>({
+    method: 'POST',
+    path: `/api/study-threads/${encodeURIComponent(threadId)}/coach-recommendations/${encodeURIComponent(recommendationId)}/explain-run`,
+    signal,
+  })
+}
+
 export function requestThreadChallengeFeedback(
   threadId: string,
   promptId: string,

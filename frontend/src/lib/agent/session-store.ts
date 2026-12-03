@@ -64,6 +64,10 @@ import {
   getNote,
   setNoteGoals,
 } from '@/lib/clients/notes'
+import {
+  StudyThreadApiError,
+  startCoachExplain as requestCoachExplain,
+} from '@/lib/clients/study-threads'
 import { openContent } from '@/lib/workspace/open-content'
 
 /** 本次构建没有接入 Agent 对话时唯一的一句话（空状态与运行错误共用，文案归 model-guidance）。 */
@@ -113,6 +117,32 @@ export type CoachReviewStartResult =
   | {
       ok: false
       kind: CoachReviewErrorKind
+      message: string
+      reason: string | null
+      blockedRunId?: string | null
+    }
+
+/**
+ * 发起「解释这一步」失败的分类。每一项都对应一句可行动的用户文案：
+ * `busy` 等当前回复结束、`model_not_configured` 去配置模型，其余可直重试。
+ */
+export type CoachExplainErrorKind =
+  | 'busy'
+  | 'model_not_configured'
+  | 'recommendation_not_found'
+  | 'recommendation_not_accepted'
+  | 'recommendation_not_explain'
+  | 'failed'
+
+export type CoachExplainStartResult =
+  | {
+      ok: true
+      runId: string
+      conversationId: string
+    }
+  | {
+      ok: false
+      kind: CoachExplainErrorKind
       message: string
       reason: string | null
       blockedRunId?: string | null
@@ -258,6 +288,11 @@ export type AgentSessionStore = {
   rejectToolAction(actionId: string): Promise<boolean>
   /** 基于已保存作答记录手动请求教练点评，并返回带结构化错误分类的启动回执。 */
   startCoachReview(input: RequestCoachReviewInput): Promise<CoachReviewStartResult>
+  /**
+   * 真正发起「解释这一步」（#390）：忙碌前置 → 请求 → 接管新 run → 回读。
+   * 是否「已发起」只由回读投影的 `explainRunId` 给出，这里不写本地事实。
+   */
+  startCoachExplain(threadId: string, recommendationId: string): Promise<CoachExplainStartResult>
   /** 本地同步更新已加载消息里的建议状态（接受成功或过期冲突后避免界面闪烁）。 */
   updateRecommendationStatus(recommendationId: string, status: CoachRecommendationStatus): void
   /** 重新读取当前对话消息（含持久化建议）。 */
@@ -1195,6 +1230,121 @@ export function createAgentSessionStore(): AgentSessionStore {
           kind: 'failed',
           message: describeRunError(reason),
           reason: reason instanceof AgentApiError ? reason.reason : null,
+        }
+      } finally {
+        if (inFlight === controller) inFlight = null
+        if (ticket === generation) patch({ sending: false })
+      }
+    },
+
+    /**
+     * 真正发起「解释这一步」（#390）。
+     *
+     * 与 `startCoachReview` 同构：忙碌前置 → `sending` → 客户端 → `adoptRun` → `refreshTranscript`。
+     * 不需要 `beforeSendHook`：提示词由服务端从这条建议组装，本端没有草稿要同步。
+     *
+     * 事实边界：回执只说明服务端受理了这次发起；「已发起」只由回读投影里的
+     * `explainRunId` 给出，因此这里绝不往消息里写任何本地成功状态。
+     */
+    async startCoachExplain(threadId, recommendationId) {
+      if (state.sending || runActive()) {
+        return {
+          ok: false,
+          kind: 'busy',
+          message: '教练正在回复上一条，请等待完成或先停止后再继续这一步解释。',
+          reason: 'conversation_busy',
+          blockedRunId: state.run?.runId ?? null,
+        }
+      }
+
+      const ticket = generation
+      const controller = new AbortController()
+      inFlight = controller
+      patch({ sending: true, error: null })
+
+      try {
+        const started = await requestCoachExplain(threadId, recommendationId, controller.signal)
+        if (ticket !== generation) {
+          return {
+            ok: false,
+            kind: 'failed',
+            message: '当前学习线程已切换，这一步解释已取消。',
+            reason: null,
+          }
+        }
+        patch({ conversationId: started.conversationId, blockedRunId: null })
+        persistTeachingMode()
+        remember()
+        await adoptRun(started.runId, null, ticket)
+        await refreshTranscript()
+        return { ok: true, runId: started.runId, conversationId: started.conversationId }
+      } catch (reason) {
+        if (ticket !== generation || isAbort(reason)) {
+          return {
+            ok: false,
+            kind: 'failed',
+            message: '发起这一步解释已取消。',
+            reason: null,
+          }
+        }
+        if (reason instanceof StudyThreadApiError) {
+          if (reason.code === 'CONVERSATION_BUSY') {
+            const blockedRunId =
+              typeof reason.details?.runId === 'string' ? reason.details.runId : null
+            const message = '教练正在回复上一条，请等待完成或先停止后再继续这一步解释。'
+            patch({ blockedRunId, error: message })
+            await refreshTranscript()
+            return {
+              ok: false,
+              kind: 'busy',
+              message,
+              reason: reason.reason,
+              blockedRunId,
+            }
+          }
+          if (reason.code === 'MODEL_NOT_CONFIGURED') {
+            return {
+              ok: false,
+              kind: 'model_not_configured',
+              message:
+                describeModelNotConfigured(reason.reason)
+                ?? '模型尚未配置：服务端没有可用的运行时、模型路由或凭证。',
+              reason: reason.reason,
+            }
+          }
+          if (reason.code === 'RESOURCE_NOT_FOUND' && reason.reason === 'recommendation_not_found') {
+            return {
+              ok: false,
+              kind: 'recommendation_not_found',
+              message: '找不到这条建议，请刷新当前线程后再试。',
+              reason: reason.reason,
+            }
+          }
+          if (reason.code === 'REVISION_CONFLICT' && reason.reason === 'recommendation_not_accepted') {
+            return {
+              ok: false,
+              kind: 'recommendation_not_accepted',
+              message: '这条建议还没有被采纳，先采纳它再发起这一步解释。',
+              reason: reason.reason,
+            }
+          }
+          if (reason.code === 'REVISION_CONFLICT' && reason.reason === 'recommendation_not_explain') {
+            return {
+              ok: false,
+              kind: 'recommendation_not_explain',
+              message: '这条建议不是「解释这一步」，无法发起解释。',
+              reason: reason.reason,
+            }
+          }
+        }
+        return {
+          ok: false,
+          kind: 'failed',
+          message:
+            reason instanceof Error && reason.message
+              ? reason.message
+              : '发起这一步解释失败，请稍后重试。',
+          reason: reason instanceof StudyThreadApiError ? reason.reason : null,
         }
       } finally {
         if (inFlight === controller) inFlight = null
