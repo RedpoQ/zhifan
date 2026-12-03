@@ -54,6 +54,9 @@ SECTION_THREAD = "【学习线程（用户确认的当前任务）】"
 SECTION_MATERIAL = "【数据·学习材料节选（用户显式选择，其余内容你看不到）】"
 SECTION_STATE = "【数据·学习状态快照（来源与时间见各字段）】"
 SECTION_HISTORY = "【数据·此前的对话（按时间顺序）】"
+#: The saved answer a coach review was asked about. Its own header because it is
+#: neither the material nor the transcript: it is the fact the review is about.
+SECTION_SUBMISSION = "【数据·本次已保存的作答（点评依据）】"
 SECTION_QUESTION = "【本次问题】"
 #: Text used when a run carries no selected goal/material at all. The panel shows
 #: the same sentence, so the user knows the Agent has no material rather than a
@@ -109,8 +112,10 @@ def render_prompt(
     history_truncated: bool = False,
     history_has_older: bool = False,
     learning_context: Mapping[str, object] | None = None,
+    coach_submission: str | None = None,
 ) -> str:
     """Render the single text block sent as ``session/prompt``."""
+
 
     sections: list[str] = []
     goal = _mapping(learning_context, "goal") if learning_context else None
@@ -123,6 +128,11 @@ def render_prompt(
         context_text = render_context_sections(learning_context)
         if context_text:
             sections.append(context_text)
+    # A coach review sends the saved answer it is about, right after the context it
+    # belongs to: the review is of *this* submission, not of the thread in general.
+    submission_text = (coach_submission or "").strip()
+    if submission_text:
+        sections.append(f"{SECTION_SUBMISSION}\n{submission_text}")
     if history:
         sections.append(
             _history_section(
@@ -163,7 +173,24 @@ def build_prompt(request: "RuntimeStartRequest") -> str:
         history_truncated=bool(history_meta.get("truncated")),
         history_has_older=bool(history_meta.get("hasOlder")),
         learning_context=learning if isinstance(learning, Mapping) else None,
+        coach_submission=_coach_submission(request.context),
     )
+
+
+def _coach_submission(context: Mapping[str, object] | None) -> str | None:
+    """The frozen submission a coach-review run carries (``None`` otherwise).
+
+    Read from the run's own context, never from the client: the block is built by
+    the coach-review command and by nothing else.
+    """
+
+    if not isinstance(context, Mapping):
+        return None
+    marker = context.get("coachReview")
+    if not isinstance(marker, Mapping):
+        return None
+    value = marker.get("submissionText")
+    return value if isinstance(value, str) and value.strip() else None
 
 
 DEFAULT_TEACHING_SKILL_BY_MODE: Mapping[TeachingMode, TeachingSkill] = {

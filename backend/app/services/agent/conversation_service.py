@@ -18,6 +18,7 @@ from app.services.agent.agent_store import (
     ConversationRecord,
     MessageRecord,
 )
+from app.services.agent.coach_review import recommendation_ref
 from app.services.agent.run_service import AgentError
 from app.services.agent.runtime_adapter import EventType
 
@@ -360,6 +361,9 @@ class ConversationRunRecorder:
         text = _run_text(event_list, final_response)
         if not text.strip():
             return None
+        # A coach review's next step travels with the reply that offered it, and
+        # only when the run completed: a failed review never claims one.
+        coach = recommendation_ref(context, run_state=run_state)
         return MessageRecord(
             # The store owns ``seq``; only the id is chosen here.
             id=f"msg_{uuid4().hex}",
@@ -382,6 +386,7 @@ class ConversationRunRecorder:
                     ),
                     **_context_refs(context),
                 },
+                *(() if coach is None else (coach,)),
                 # The cards this reply opened travel with the message, so a
                 # refresh (HTTP or desktop IPC) can restore this conversation's
                 # own artifact ids without replaying the run's event stream.

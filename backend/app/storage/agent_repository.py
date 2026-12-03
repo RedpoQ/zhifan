@@ -127,6 +127,38 @@ def list_recent_messages(
     return list(reversed(_dicts(rows)))
 
 
+def find_message_ref(
+    conn: sqlite3.Connection,
+    *,
+    conversation_id: str,
+    ref_kind: str,
+    key: str,
+    value: str,
+) -> dict[str, Any] | None:
+    """The newest message of one conversation whose refs carry this ref.
+
+    A ref is a small JSON object inside ``refs_json`` (an artifact id, a run id, a
+    recommendation). Callers that hold only that id — a client accepting a
+    recommendation names nothing else — need the message that published it, and
+    the conversation is the bound of the search: it is the thread's own transcript,
+    so no id from another conversation can be resolved here. ``json_each`` reads
+    the stored array, so no JSON formatting assumption is made.
+    """
+
+    row = conn.execute(
+        """
+        SELECT m.* FROM messages m, json_each(m.refs_json) AS ref
+        WHERE m.conversation_id = ?
+          AND json_extract(ref.value, '$.kind') = ?
+          AND json_extract(ref.value, ?) = ?
+        ORDER BY m.seq DESC
+        LIMIT 1;
+        """,
+        (conversation_id, ref_kind, f"$.{key}", value),
+    ).fetchone()
+    return None if row is None else dict(row)
+
+
 # ---------------------------------------------------------------------------
 # Runs
 # ---------------------------------------------------------------------------

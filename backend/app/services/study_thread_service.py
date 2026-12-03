@@ -670,6 +670,7 @@ def start_challenge(
     target_source: object = UNSET,
     focus_hint: str | None = None,
     practice_question_id: str | None = None,
+    allow_active_reuse: bool = True,
 ) -> dict[str, Any]:
     return challenge_service.start_challenge(
         thread_id,
@@ -681,6 +682,7 @@ def start_challenge(
         target_source=target_source,
         focus_hint=focus_hint,
         practice_question_id=practice_question_id,
+        allow_active_reuse=allow_active_reuse,
         clock=_now,
     )
 

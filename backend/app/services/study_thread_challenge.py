@@ -197,7 +197,20 @@ def start_challenge(
     target_source: object = UNSET,
     focus_hint: str | None = None,
     practice_question_id: str | None = None,
+    allow_active_reuse: bool = True,
 ) -> dict[str, Any]:
+    """Start one challenge in the thread's single formal slot.
+
+    ``allow_active_reuse`` says what an already-open challenge means here. The
+    default (``True``) keeps the historical answer: the caller asked for "a
+    challenge", an open one is it. A caller starting a *specific* challenge (the
+    accepted coach recommendation) passes ``False``: an open challenge without
+    this command's own receipt is a conflict, not something to adopt. The decision
+    happens inside the write transaction **after** the receipt replay, so a retried
+    command always gets its own challenge back — that is what makes a double click
+    idempotent under concurrency.
+    """
+
     identifier = require_id(thread_id, what="学习线程标识")
     key = require_key(idempotency_key)
     expected = require_revision(
@@ -276,7 +289,7 @@ def start_challenge(
         if int(thread["revision"]) != expected:
             raise revision_conflict(thread)
         active = find_active_challenge(conn, identifier)
-        if active is not None:
+        if active is not None and allow_active_reuse:
             return {
                 "status": REUSED,
                 "challenge": challenge_dict(conn, active),
@@ -301,6 +314,17 @@ def start_challenge(
             raise revision_conflict(thread)
         active = find_active_challenge(conn, identifier)
         if active is not None:
+            if not allow_active_reuse:
+                raise StudyThreadError(
+                    "REVISION_CONFLICT",
+                    "当前线程还有一道未完成的正式练习，请先处理当前题。",
+                    409,
+                    details={
+                        "reason": "active_challenge_conflict",
+                        "threadId": identifier,
+                        "promptId": active["prompt_id"],
+                    },
+                )
             result = {
                 "status": REUSED,
                 "challenge": challenge_dict(conn, active),
