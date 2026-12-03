@@ -1028,6 +1028,113 @@ def test_api_exposes_the_session_flow_and_maps_codes(api: TestClient) -> None:
     assert missing.json()["detail"]["code"] == "RESOURCE_NOT_FOUND"
 
 
+def test_ended_session_still_replays_stored_records_and_refuses_new_writes(
+    api: TestClient,
+) -> None:
+    created = api.post(
+        "/api/review-sessions",
+        json={"scopeKind": "note", "scope": {"noteId": NOTE_ID}},
+    ).json()["session"]
+    route = f"/api/review-sessions/{created['id']}"
+    active = api.post(
+        f"{route}/activate", json={"expectedRevision": created["revision"]}
+    ).json()
+
+    prompt_request = {
+        "interaction": "recall",
+        "body": "复述要点。",
+        "dedupeKey": "replay-prompt",
+    }
+    prompt = api.post(f"{route}/prompts", json=prompt_request).json()["prompt"]
+    hint_request = {
+        "body": "提示一",
+        "promptId": prompt["id"],
+        "dedupeKey": "replay-hint",
+    }
+    hint = api.post(f"{route}/hints", json=hint_request).json()["hint"]
+    response_request = {
+        "body": "我的回答",
+        "promptId": prompt["id"],
+        "dedupeKey": "replay-response",
+    }
+    response = api.post(f"{route}/responses", json=response_request).json()["response"]
+
+    closed = api.post(
+        f"{route}/close",
+        json={"expectedRevision": active["revision"], "state": "completed"},
+    )
+    assert closed.status_code == 200, closed.text
+    assert closed.json()["state"] == "completed"
+
+    replays = (
+        ("prompts", prompt_request, "prompt", prompt["id"], "fresh-prompt"),
+        ("hints", hint_request, "hint", hint["id"], "fresh-hint"),
+        ("responses", response_request, "response", response["id"], "fresh-response"),
+    )
+    for endpoint, payload, field, original_id, fresh_key in replays:
+        replayed = api.post(f"{route}/{endpoint}", json=payload)
+        assert replayed.status_code == 200, (endpoint, replayed.text)
+        assert replayed.json()["status"] == "already_applied"
+        assert replayed.json()[field]["id"] == original_id
+
+        changed = api.post(
+            f"{route}/{endpoint}",
+            json={**payload, "body": payload["body"] + "（改）"},
+        )
+        assert changed.status_code == 409, (endpoint, changed.text)
+        assert changed.json()["detail"]["code"] == "IDEMPOTENCY_CONFLICT"
+
+        fresh = api.post(
+            f"{route}/{endpoint}",
+            json={
+                **payload,
+                "body": payload["body"] + "（新增）",
+                "dedupeKey": fresh_key,
+            },
+        )
+        assert fresh.status_code == 409, (endpoint, fresh.text)
+        assert fresh.json()["detail"]["code"] == "INVALID_SESSION_TRANSITION"
+
+    other = api.post(
+        "/api/review-sessions",
+        json={"scopeKind": "note", "scope": {"noteId": NOTE_ID}},
+    ).json()["session"]
+    other_route = f"/api/review-sessions/{other['id']}"
+    other_active = api.post(
+        f"{other_route}/activate", json={"expectedRevision": other["revision"]}
+    ).json()
+    other_prompt_id = api.post(
+        f"{other_route}/prompts",
+        json={
+            "interaction": "recall",
+            "body": "另一个会话的题目。",
+            "dedupeKey": "replay-prompt-other",
+        },
+    ).json()["prompt"]["id"]
+    assert other_active["state"] == "active"
+
+    cross_session = (
+        ("prompts", prompt_request),
+        ("hints", {**hint_request, "promptId": other_prompt_id}),
+        ("responses", {**response_request, "promptId": other_prompt_id}),
+    )
+    for endpoint, payload in cross_session:
+        reused = api.post(f"{other_route}/{endpoint}", json=payload)
+        assert reused.status_code == 409, (endpoint, reused.text)
+        assert reused.json()["detail"]["code"] == "IDEMPOTENCY_CONFLICT"
+
+    records = api.get(route).json()["records"]
+    assert {key: len(records[key]) for key in ("prompts", "hints", "responses")} == {
+        "prompts": 1,
+        "hints": 1,
+        "responses": 1,
+    }
+    other_records = api.get(other_route).json()["records"]
+    assert len(other_records["prompts"]) == 1
+    assert other_records["hints"] == []
+    assert other_records["responses"] == []
+
+
 def test_audit_self_assessment_sources_is_read_only_and_reports_conflicts(db_path: Path, tmp_path: Path) -> None:
     script = Path(__file__).parents[1] / "scripts" / "audit_self_assessment_sources.py"
     clean_db = tmp_path / "audit-clean.sqlite3"
