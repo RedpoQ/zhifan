@@ -74,11 +74,12 @@ also selects Tier 2.
 | Build or runtime script that is not validation tooling (`scripts/package_windows_portable.ps1`, `scripts/portable_python_runtime.py`, `scripts/dev.ps1`, `scripts/stop_zhifan_dev.ps1`) | Full Tier 2 gate. `scripts/cargo-windows-msvc.ps1` selects the Rust/Tauri gate. |
 | Unknown, release-wide, or unbounded change | Full Tier 2 gate. |
 
-A verification skill is one of the two verification maps: `.claude/skills/verify/`,
-`.claude/skills/verify-zhifan-desktop/`, and their `.agents/skills/` pointers. The
-map checker names the same roots in `SKILL_ROOTS`, so add a third map in both
-places. Every other skill under `.claude/skills/` and `.agents/skills/` carries
-instructions only, so a change there stays documentation.
+The verification skills are the two verification maps
+(`.claude/skills/verify/`, `.claude/skills/verify-zhifan-desktop/`), each with its
+`.agents/skills/` pointer, plus `zhifan-change-verification` and its pointer,
+which state the verification procedure. Every other skill under
+`.claude/skills/` and `.agents/skills/` carries instructions only, so a change
+there stays documentation.
 
 ### Backend targeting
 
