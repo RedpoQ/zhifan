@@ -841,7 +841,9 @@ def init_database(db_path: Path | None = None) -> Path:
     schema_source = _get_schema_path().read_bytes()
     connection = get_connection(target_path)
     try:
-        connection.executescript(schema_source.decode("utf-8"))
+        # One durable commit for the baseline DDL. The connection factory
+        # enables foreign keys before the script's transaction begins.
+        connection.executescript(f"BEGIN IMMEDIATE;\n{schema_source.decode('utf-8')}\nCOMMIT;")
         # 0001_baseline: the historical idempotent patches stay exactly as they
         # are; the ledger is stamped after them and never replays them.
         _migrate_existing_database(connection)

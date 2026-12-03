@@ -63,6 +63,24 @@ def test_fresh_database_records_baseline_then_each_step(db_path: Path) -> None:
     } <= tables
 
 
+def test_failed_baseline_ddl_rolls_back_before_retry(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    broken_schema = db_path.parent.parent / "broken-schema.sql"
+    broken_schema.write_bytes(
+        database._get_schema_path().read_bytes()
+        + b"\nINSERT INTO missing_baseline_table VALUES (1);\n"
+    )
+    with monkeypatch.context() as patch:
+        patch.setattr(database, "_get_schema_path", lambda: broken_schema)
+        with pytest.raises(sqlite3.OperationalError, match="missing_baseline_table"):
+            database.init_database(db_path)
+
+    assert _table_names(db_path) == set()
+    database.init_database(db_path)
+    assert [version for version, _ in _ledger(db_path)] == list(migrations.baseline_and_steps())
+
+
 def test_repeated_init_neither_duplicates_nor_redates_the_ledger(db_path: Path) -> None:
     database.init_database(db_path)
     first = _ledger(db_path)
