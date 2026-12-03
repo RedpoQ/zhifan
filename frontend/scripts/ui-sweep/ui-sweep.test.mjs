@@ -70,6 +70,16 @@ describe('guarded controls', () => {
     expect(guardReason({ name: '最小化到托盘' })?.code).toBe('tray')
     expect(guardReason({ name: '打开文件夹' })?.code).toBe('system-dir')
     expect(guardReason({ name: '生成讲解' })?.code).toBe('model-generation')
+    expect(guardReason({ tag: 'button', name: '导入资料' })?.code).toBe('file-dialog')
+  })
+
+  it('marks text fields, which have no click outcome to observe', () => {
+    expect(guardReason({ tag: 'input', type: 'text', name: '输入想学的主题' })?.code).toBe('text-input')
+    expect(guardReason({ tag: 'input', type: '', name: '' })?.code).toBe('text-input')
+    expect(guardReason({ tag: 'textarea', name: '笔记正文' })?.code).toBe('text-input')
+    // A checkbox, radio or button input is still clicked.
+    expect(guardReason({ tag: 'input', type: 'checkbox', name: '显示已隐藏章节' })).toBeNull()
+    expect(guardReason({ tag: 'input', type: 'range', name: '间距' })).toBeNull()
   })
 
   it('does not guard ordinary local buttons, deletes included', () => {
