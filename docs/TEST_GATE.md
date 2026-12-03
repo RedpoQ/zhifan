@@ -56,7 +56,7 @@ also selects Tier 2.
 | Changed surface | Required validation |
 | --- | --- |
 | Documentation, governance, or non-verification skills only | Documentation checks. No product suite. |
-| CI workflow, backend setup composite action, verifier (`scripts/verify*.sh`), planner, backend and frontend wrappers, `scripts/verification-evidence.py`, runner infrastructure (`scripts/ci/`), `TEST_GATE.md`, or verification skill | Documentation checks, `tests/test_verification_plan.py`, and `tests/test_verify_script.py`, with architecture gates once. See `--integrate` above for changes to CI execution. |
+| CI workflow, backend setup composite action, verifier (`scripts/verify*.sh`), planner, backend and frontend wrappers, `scripts/verification-evidence.py`, runner infrastructure (`scripts/ci/`), `TEST_GATE.md`, or a verification skill | Documentation checks, `tests/test_verification_plan.py`, and `tests/test_verify_script.py`, with architecture gates once. See `--integrate` above for changes to CI execution. |
 | Verification-map checker (`scripts/check_verify_skill.py`) | Documentation checks and `tests/test_verify_skill_check.py`, with architecture gates once. |
 | Worktree scripts (`scripts/worktree-*.sh`) | Documentation checks, `tests/test_worktree_audit.py`, and the planner and verifier regression tests, with architecture gates once. |
 | Dev-loop helpers (`scripts/task-brief.sh`, `scripts/pr-body.sh`, or `scripts/agent-handoff.sh`) | Documentation checks and `tests/test_dev_loop_scripts.py`, with architecture gates once. |
@@ -73,6 +73,13 @@ also selects Tier 2.
 | Release metadata or packaging scripts | Full Tier 2 gate, plus platform acceptance where applicable. |
 | Build or runtime script that is not validation tooling (`scripts/package_windows_portable.ps1`, `scripts/portable_python_runtime.py`, `scripts/dev.ps1`, `scripts/stop_zhifan_dev.ps1`) | Full Tier 2 gate. `scripts/cargo-windows-msvc.ps1` selects the Rust/Tauri gate. |
 | Unknown, release-wide, or unbounded change | Full Tier 2 gate. |
+
+The verification skills are the two verification maps
+(`.claude/skills/verify/`, `.claude/skills/verify-zhifan-desktop/`), each with its
+`.agents/skills/` pointer, plus `zhifan-change-verification` and its pointer,
+which state the verification procedure. Every other skill under
+`.claude/skills/` and `.agents/skills/` carries instructions only, so a change
+there stays documentation.
 
 ### Backend targeting
 

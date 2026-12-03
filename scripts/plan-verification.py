@@ -87,12 +87,16 @@ VALIDATION_EXACT = {
 }
 VALIDATION_PREFIXES = (
     ".github/workflows/",
+    # Skills that state or drive how a change is verified are validation tooling
+    # even though they live under a docs prefix: `zhifan-change-verification` and
+    # the two verification maps (browser and desktop), plus their Agent-Skills
+    # pointers (#227, #374). Every other skill carries instructions only.
     ".claude/skills/zhifan-change-verification/",
     ".agents/skills/zhifan-change-verification/",
-    # The verify skill ships the browser driver and the feature map. Editing it is
-    # validation work even though it lives under a docs prefix (#227).
     ".claude/skills/verify/",
+    ".claude/skills/verify-zhifan-desktop/",
     ".agents/skills/verify/",
+    ".agents/skills/verify-zhifan-desktop/",
 )
 DOCS_EXACT = {
     # The documentation checker is documentation work, not validation tooling:
