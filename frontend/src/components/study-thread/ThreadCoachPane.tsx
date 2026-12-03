@@ -341,7 +341,7 @@ export function ThreadCoachPane({
         <div className="space-y-3 border-t border-[var(--border-soft)] pt-3" aria-label="互动图解区">
           {snapshot.artifactIds.map((artifactId) => (
             <div key={artifactId} className="overflow-hidden rounded-card border border-[var(--brand-border)] bg-[var(--panel-bg)]">
-              <ThreadOpenUICard artifactId={artifactId} />
+              <ThreadOpenUICard threadId={threadId} artifactId={artifactId} />
             </div>
           ))}
         </div>

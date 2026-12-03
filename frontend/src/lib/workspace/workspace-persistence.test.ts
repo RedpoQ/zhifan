@@ -7,7 +7,13 @@ import {
   snapshotFromState,
   type SnapshotPort,
 } from './workspace-snapshot'
-import { createWorkspacePersistence, type WorkspacePersistenceStatus } from './workspace-persistence'
+import {
+  createWorkspacePersistence,
+  flushWorkspaceSnapshot,
+  registerActiveWorkspacePersistence,
+  scheduleWorkspaceSnapshotSave,
+  type WorkspacePersistenceStatus,
+} from './workspace-persistence'
 import { createWorkspaceStore, type WorkspaceStore } from './workspace-store'
 
 const NOTE: ContentRef = { kind: 'note', id: 'note_1', revision: 2 }
@@ -327,5 +333,110 @@ describe('失败与重试', () => {
 
     expect(attempts()).toBe(2)
     expect(persistence.getStatus()).toMatchObject({ status: 'saved', revision: 1 })
+  })
+})
+
+describe('活动持久化控制器桥接', () => {
+  it('start() 加载尚在途时显式 flush 不会覆盖远端尚未加载的快照', async () => {
+    const remote = stateWithTab(DOC)
+    const loadGate: { release: (() => void) | null } = { release: null }
+    let saves = 0
+    const loadingPort: SnapshotPort = {
+      async load() {
+        await new Promise<void>((resolve) => {
+          loadGate.release = resolve
+        })
+        return { status: 'loaded', value: snapshotFromState(remote.getSnapshot()), revision: 4 }
+      },
+      async save() {
+        saves += 1
+        return { status: 'saved', revision: 5, savedAt: 'T5' }
+      },
+    }
+    const store = createWorkspaceStore()
+    const persistence = createWorkspacePersistence({ port: loadingPort, store, debounceMs: 50 })
+
+    const starting = persistence.start()
+    await persistence.flush()
+    expect(saves).toBe(0)
+
+    loadGate.release?.()
+    await starting
+    expect(store.getSnapshot().layout).toEqual(remote.getSnapshot().layout)
+  })
+
+  it('registerActiveWorkspacePersistence 路由 schedule/flush 且只允许自身注销', async () => {
+    const portA = createMemorySnapshotPort()
+    const storeA = stateWithTab()
+    const persistenceA = createWorkspacePersistence({ port: portA, store: storeA, debounceMs: 50 })
+    await persistenceA.start()
+
+    const portB = createMemorySnapshotPort()
+    const storeB = stateWithTab(DOC)
+    const persistenceB = createWorkspacePersistence({ port: portB, store: storeB, debounceMs: 50 })
+    await persistenceB.start()
+
+    const unregisterA = registerActiveWorkspacePersistence(persistenceA)
+    const unregisterB = registerActiveWorkspacePersistence(persistenceB)
+
+    // StrictMode 下旧实例延迟 cleanup 不得误注销新实例 B。
+    unregisterA()
+
+    storeB.setViewState('pane_1::tab_1', { scrollTop: 120 })
+    scheduleWorkspaceSnapshotSave()
+    await vi.advanceTimersByTimeAsync(50)
+    expect(portB.currentRevision()).toBe(1)
+
+    storeB.setViewState('pane_1::tab_1', { scrollTop: 240 })
+    await flushWorkspaceSnapshot()
+    expect(portB.currentRevision()).toBe(2)
+
+    unregisterB()
+  })
+
+  it('scheduleSave 后再静默 setViewState，以及在途 flush 期间再次 flush，都能写入最新快照', async () => {
+    const firstSaveGate: { release: (() => void) | null } = { release: null }
+    let saveCount = 0
+    const savedSnapshots: unknown[] = []
+    const slowPort: SnapshotPort = {
+      async load() {
+        return { status: 'absent' }
+      },
+      async save(snapshot) {
+        saveCount += 1
+        if (saveCount === 1) {
+          await new Promise<void>((resolve) => {
+            firstSaveGate.release = resolve
+          })
+        }
+        savedSnapshots.push(snapshot.viewStates)
+        return { status: 'saved', revision: saveCount, savedAt: 'T' + saveCount }
+      },
+    }
+
+    const store = stateWithTab()
+    const persistence = createWorkspacePersistence({ port: slowPort, store, debounceMs: 50 })
+    await persistence.start()
+
+    // 先由 scheduleSave 缓存旧状态，紧接着静默写入新 viewState 后直接 flush，不能写入旧快照。
+    store.setViewState('pane_1::tab_1', { slider: 20 })
+    persistence.scheduleSave()
+    store.setViewState('pane_1::tab_1', { slider: 60, submitted: true })
+
+    const firstFlush = persistence.flush()
+    expect(saveCount).toBe(1)
+
+    // 第一次 flush 尚在途时，异步回执写入并通过第二次 flush 排队，必须在第一次结束后接着落盘。
+    store.setViewState('pane_1::tab_1', { slider: 60, submitted: true, receipt: 'att-1' })
+    const secondFlush = persistence.flush()
+
+    firstSaveGate.release?.()
+    await Promise.all([firstFlush, secondFlush])
+
+    expect(saveCount).toBe(2)
+    expect(savedSnapshots[0]).toEqual({ 'pane_1::tab_1': { slider: 60, submitted: true } })
+    expect(savedSnapshots[1]).toEqual({
+      'pane_1::tab_1': { slider: 60, submitted: true, receipt: 'att-1' },
+    })
   })
 })

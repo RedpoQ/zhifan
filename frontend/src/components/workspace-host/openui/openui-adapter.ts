@@ -98,6 +98,7 @@ export function createOpenUIAdapter(
   function restoreFor(artifact: OpenUIArtifact): {
     interactive: OpenUIInteractiveState
     diagnostics: OpenUIDiagnostic[]
+    submitFeedback: OpenUISubmitFeedback | null
   } {
     const restored = restoreOpenUIState(pendingState, artifact)
     const diagnostics: OpenUIDiagnostic[] = []
@@ -108,7 +109,10 @@ export function createOpenUIAdapter(
         message: '内容已更新，旧的交互状态已失效。',
       })
     }
-    return { interactive: restored.state, diagnostics }
+    const submitFeedback = restored.invalidated
+      ? null
+      : decodeSavedSubmitFeedback(pendingState, restored.state.submissions)
+    return { interactive: restored.state, diagnostics, submitFeedback }
   }
 
   const openui: OpenUIRuntime = {
@@ -226,7 +230,7 @@ export function createOpenUIAdapter(
         interactive: restored.interactive,
         diagnostics: [...decoded.diagnostics, ...restored.diagnostics],
         submitError: null,
-        submitFeedback: null,
+        submitFeedback: restored.submitFeedback,
       }
       emit()
     },
@@ -245,6 +249,7 @@ export function createOpenUIAdapter(
       return {
         artifactRevision: snapshot.artifact.revision,
         interactive: snapshot.interactive,
+        ...(snapshot.submitFeedback ? { submitFeedback: snapshot.submitFeedback } : {}),
       }
     },
 
@@ -256,6 +261,8 @@ export function createOpenUIAdapter(
         ...snapshot,
         interactive: restored.interactive,
         diagnostics: [...snapshot.diagnostics, ...restored.diagnostics],
+        submitError: null,
+        submitFeedback: restored.submitFeedback,
       }
       emit()
     },
@@ -269,4 +276,24 @@ export function createOpenUIAdapter(
       requestId += 1
     },
   }
+}
+
+function decodeSavedSubmitFeedback(
+  rawState: unknown,
+  submissions: OpenUIInteractiveState['submissions'],
+): OpenUISubmitFeedback | null {
+  if (typeof rawState !== 'object' || rawState === null || Array.isArray(rawState)) {
+    return null
+  }
+  const candidate = (rawState as { submitFeedback?: unknown }).submitFeedback
+  if (typeof candidate !== 'object' || candidate === null || Array.isArray(candidate)) {
+    return null
+  }
+  const componentId = (candidate as { componentId?: unknown }).componentId
+  if (typeof componentId !== 'string' || !(componentId in submissions)) {
+    return null
+  }
+  const feedback = decodePracticeFeedback((candidate as { feedback?: unknown }).feedback)
+  if (!feedback) return null
+  return { componentId, feedback }
 }

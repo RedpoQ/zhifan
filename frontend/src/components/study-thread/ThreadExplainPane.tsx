@@ -585,7 +585,7 @@ export function ThreadExplainPane({
               </Button>
             </div>
             <div className="overflow-hidden rounded-card border border-[var(--brand-border)] bg-[var(--panel-bg)]">
-              <ThreadOpenUICard artifactId={selectedState.artifactId} />
+              <ThreadOpenUICard threadId={thread.id} artifactId={selectedState.artifactId} />
             </div>
           </div>
         ) : selectedState.status === 'failed' ? (

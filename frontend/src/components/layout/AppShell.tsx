@@ -47,6 +47,7 @@ import { isSettingsPath, isWorkspacePath } from '@/lib/routes'
 import { createServerSnapshotPort } from '@/lib/workspace/server-snapshot-port'
 import {
   createWorkspacePersistence,
+  registerActiveWorkspacePersistence,
   type WorkspacePersistence,
   type WorkspacePersistenceStatus,
 } from '@/lib/workspace/workspace-persistence'
@@ -500,14 +501,32 @@ function useWorkspaceSync(): WorkspaceSync {
       store: workspaceStore,
     })
     controllerRef.current = controller
+    const unregisterActive = registerActiveWorkspacePersistence(controller)
 
+    let started = false
     const publish = () => setStatus(controller.getStatus())
     const unsubscribe = controller.subscribe(publish)
     publish()
-    void controller.start()
+    void controller.start().then(() => {
+      started = true
+    })
+
+    const flushOnLeave = () => {
+      if (started) void controller.flush()
+    }
+    const flushOnHide = () => {
+      if (started && document.visibilityState === 'hidden') {
+        void controller.flush()
+      }
+    }
+    window.addEventListener('pagehide', flushOnLeave)
+    document.addEventListener('visibilitychange', flushOnHide)
 
     return () => {
+      window.removeEventListener('pagehide', flushOnLeave)
+      document.removeEventListener('visibilitychange', flushOnHide)
       unsubscribe()
+      unregisterActive()
       controller.dispose()
       controllerRef.current = null
     }
