@@ -5,6 +5,7 @@ import { GoalsPage } from '@/pages/GoalsPage'
 import { NotesPage } from '@/pages/NotesPage'
 import { ReadingMapAliasPage } from '@/pages/ReadingMapAliasPage'
 import { ReadingPage } from '@/pages/ReadingPage'
+import { SectionReadingPage } from '@/pages/SectionReadingPage'
 import { DueReviewPage } from '@/pages/DueReviewPage'
 import { TodayDeskPage } from '@/pages/TodayDeskPage'
 import { UploadPage } from '@/pages/UploadPage'
@@ -71,6 +72,8 @@ export function createAppRoutes(): RouteObject[] {
         { path: 'analysis', element: <LazyRoute><AnalysisPage /></LazyRoute> },
         { path: 'analysis/:documentId', element: <LazyRoute><AnalysisPage /></LazyRoute> },
         { path: 'read', element: <Navigate to='/analysis' replace /> },
+        // 资料自己那一段的正文：锚点来自大纲，不要求先组织教学（#387）。
+        { path: 'read/:documentId', element: <SectionReadingPage /> },
         { path: 'read/:documentId/:unitId', element: <ReadingPage /> },
         { path: 'reading', element: <Navigate to='/analysis' replace /> },
         { path: 'reading/:documentId', element: <ReadingMapAliasPage /> },

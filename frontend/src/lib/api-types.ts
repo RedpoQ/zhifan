@@ -125,12 +125,16 @@ export interface LearningHistory {
   attempts: Array<Pick<LearningRecord, 'attemptId' | 'questionId' | 'learningUnitId' | 'contentRevisionId' | 'answerSubmittedAt' | 'activity' | 'selfAssessment' | 'reviewTaskId' | 'generationPath'>>
 }
 
-export type ReadingResponse = {
+/**
+ * 一份正文的可读部分：`reading`（学习单元）与 `sectionReading`（资料自己的区间）共用。
+ *
+ * 两者都是**持久化原文**的读取结果，只是身份锚点不同：前者是学习单元，后者是资料
+ * 结构中的一个区间（资料还没有教学组织时的正文入口，#387）。
+ */
+export type ReadingBody = {
   documentId: string
-  learningUnitId: string
   contentRevisionId: string | null
   documentTitle: string
-  unitTitle: string
   status: 'RESOLVED' | 'PAGE_SCOPE' | 'UNLOCATABLE'
   limitations: string[]
   blocks: {
@@ -152,6 +156,21 @@ export type ReadingResponse = {
       }
     }[]
   }[]
+}
+
+export type ReadingResponse = ReadingBody & {
+  learningUnitId: string
+  unitTitle: string
+}
+
+/**
+ * 资料结构区间的正文（`GET /api/documents/{id}/reading?section=…`）。
+ *
+ * 不携带 `learningUnitId`：导入的资料还没有教学组织时也能读，读取本身不创建单元。
+ */
+export type SectionReadingResponse = ReadingBody & {
+  sectionKey: string
+  sectionTitle: string
 }
 
 export type LearningUnitResponse = {
