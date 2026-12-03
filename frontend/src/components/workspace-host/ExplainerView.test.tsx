@@ -128,4 +128,28 @@ describe('讲解标签页', () => {
       expect(screen.getByTestId('explainer-view-error')).toHaveTextContent('不是讲解'),
     )
   })
+
+  it('旧版本写入的占位讲解标出来源，正式讲解不标', async () => {
+    getArtifact.mockResolvedValue({
+      ...ARTIFACT,
+      document: {
+        ...ARTIFACT.document,
+        complexity: 'static_card',
+        html: '',
+        provenance: 'deterministic_fallback',
+      },
+    } as never)
+
+    renderView({ kind: 'explainer', id: 'art_html_1', revision: 3 })
+
+    const notice = await screen.findByTestId('explainer-view-provenance')
+    expect(notice).toHaveTextContent('没有调用 AI 模型')
+  })
+
+  it('正式生成的讲解不显示占位来源提示', async () => {
+    renderView({ kind: 'explainer', id: 'art_html_1', revision: 3 })
+
+    await screen.findByTestId('explainer-view')
+    expect(screen.queryByTestId('explainer-view-provenance')).toBeNull()
+  })
 })

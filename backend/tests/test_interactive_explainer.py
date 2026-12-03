@@ -4,8 +4,12 @@ Two layers are exercised here:
 
 * the *model seam*: first generation and explicit regenerate call the model;
   cache hits make no call; ``force_interactive`` upgrades a static cache; a model
-  failure with an existing cache keeps the old row; no model + no cache degrades
-  to a deterministic ``static_card`` marked ``deterministic_fallback``;
+  failure never writes a stand-in artifact — with no cache it is reported as
+  ``MODEL_NOT_CONFIGURED`` (or ``PROVIDER_REQUEST_FAILED``) and the artifact
+  count stays 0, with a cache the old row is kept;
+* the *provenance seam* (#391): a row written by an older build with
+  ``provenance="deterministic_fallback"`` stays readable with its real
+  provenance, and it is never served as a formal cache hit;
 * the *defence logic* of :func:`validate_interactive_html`: external resources,
   network/cookie/parent-overreach script, and unsafe CSS are refused, while the
   frozen trusted template output is accepted. Acceptance crafts only *defence*
@@ -191,6 +195,59 @@ def _refuse_model(monkeypatch: pytest.MonkeyPatch) -> None:
         raise model_access.ModelUnavailable("no_profile")
 
     monkeypatch.setattr(model_access, "require_client", _raise)
+
+
+def _explainer_row_count(path: Path) -> int:
+    """How many explainer artifacts exist in the database right now."""
+    with database.readonly_connection(path) as conn:
+        return conn.execute(
+            "SELECT COUNT(*) FROM artifacts WHERE renderer_kind = 'interactive_html'"
+        ).fetchone()[0]
+
+
+def _store_legacy_fallback_row(db_path: Path) -> dict:
+    """Write the row an older build stored when no model was available.
+
+    The bytes are produced by the current owner (``_store_explainer``) so the
+    projection under test is the shipped one; only ``provenance`` is the legacy
+    fact this ticket is about.
+    """
+    binding = explainer._resolve_binding(
+        learning_unit_id=UNIT_ID, study_thread_id=None, db_path=db_path
+    )
+    view, _status = explainer._store_explainer(
+        binding=binding,
+        complexity=explainer.COMPLEXITY_STATIC,
+        title=UNIT_TITLE,
+        summary_markdown=f"## {UNIT_TITLE}\n\n旧版占位讲解。",
+        html="",
+        fallback_blocks=[
+            {"id": "el_summary", "component": "markdown", "props": {"text": "旧版占位讲解。"}}
+        ],
+        snapshot_template=explainer.SNAPSHOT_TEMPLATE,
+        provenance=explainer.PROVENANCE_FALLBACK,
+        db_path=db_path,
+    )
+    return view
+
+
+def _api_client(db_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """The real ``app.api.router`` on this temp DB, with the app's own handlers."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from app.api.router import api_router
+    from app.main import model_unavailable_handler
+    from app.storage import database as storage_database
+
+    monkeypatch.setattr(
+        storage_database, "get_default_data_dir", lambda: db_path.parent.parent
+    )
+    monkeypatch.setattr(storage_database, "get_default_database_path", lambda: db_path)
+    app = FastAPI()
+    app.include_router(api_router)
+    app.add_exception_handler(model_access.ModelUnavailable, model_unavailable_handler)
+    return TestClient(app)
 
 
 # ---------------------------------------------------------------------------
@@ -382,34 +439,116 @@ def test_model_failure_with_existing_cache_keeps_old_row(
     assert read_back["document"]["summaryMarkdown"] == before
 
 
-def test_no_model_degrades_to_deterministic_static_fallback(
+def test_no_model_with_no_cache_reports_the_setup_step_and_writes_nothing(
     db_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """#391: the first generation without a model is an error, not an artifact."""
     _refuse_model(monkeypatch)
+    before = _explainer_row_count(db_path)
+
+    with pytest.raises(model_access.ModelUnavailable) as refused:
+        explainer.get_or_generate_unit_explanation(
+            learning_unit_id=UNIT_ID, db_path=db_path
+        )
+
+    assert refused.value.code == "MODEL_NOT_CONFIGURED"
+    assert refused.value.settings_path == model_access.SETTINGS_PATH
+    assert "提供商" in refused.value.message
+    assert _explainer_row_count(db_path) == before, "no stand-in artifact may be written"
+    with pytest.raises(explainer.ExplainerError) as read:
+        explainer.get_unit_explanation(learning_unit_id=UNIT_ID, db_path=db_path)
+    assert read.value.code == "RESOURCE_NOT_FOUND"
+
+
+def test_provider_failure_with_no_cache_writes_no_artifact(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.services.llm_client import LLMRequestError
+
+    class FailingModel:
+        def answer_with_context(self, *, question: str, context: str) -> str:
+            raise LLMRequestError("connection reset")
+
+    monkeypatch.setattr(
+        model_access, "require_client", lambda: (FailingModel(), "fake")
+    )
+    before = _explainer_row_count(db_path)
+
+    with pytest.raises(explainer.ExplainerError) as failed:
+        explainer.get_or_generate_unit_explanation(
+            learning_unit_id=UNIT_ID, db_path=db_path
+        )
+
+    assert failed.value.code == "PROVIDER_REQUEST_FAILED"
+    assert failed.value.status == 502
+    assert _explainer_row_count(db_path) == before
+
+
+def test_legacy_fallback_row_stays_readable_with_its_real_provenance(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An older ``deterministic_fallback`` row opens offline, marked as it is."""
+    legacy = _store_legacy_fallback_row(db_path)
+    _refuse_model(monkeypatch)  # the read path must never need a model
+
+    cached = explainer.get_unit_explanation(learning_unit_id=UNIT_ID, db_path=db_path)
+
+    assert cached["status"] == "cache_hit"
+    assert cached["provenance"] == explainer.PROVENANCE_FALLBACK
+    assert cached["artifact"]["document"]["provenance"] == explainer.PROVENANCE_FALLBACK
+    assert cached["artifact"]["artifactId"] == legacy["artifactId"]
+    assert cached["artifact"]["revision"] == legacy["revision"]
+    assert _explainer_row_count(db_path) == 1, "reading must not write a second row"
+
+
+def test_legacy_fallback_row_is_not_a_formal_cache_hit(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A configured model replaces the legacy stand-in on a normal request."""
+    legacy = _store_legacy_fallback_row(db_path)
+    model = _stub_model(monkeypatch, [INTERACTIVE_RESPONSE])
 
     result = explainer.get_or_generate_unit_explanation(
         learning_unit_id=UNIT_ID, db_path=db_path
     )
 
-    assert result["status"] == "generated"
-    assert result["complexity"] == "static_card"
-    assert result["provenance"] == "deterministic_fallback"
-    document = result["artifact"]["document"]
-    assert document["title"] == UNIT_TITLE
-    assert document["kind"] == "interactive_html"
-    assert document["html"] == ""
-    assert document["fallbackBlocks"], "a static fallback must carry OpenUI blocks"
-    assert all(
-        isinstance(block["kind"], str) and isinstance(block["text"], str)
-        for block in document["fallbackBlocks"]
+    assert len(model.calls) == 1, "a legacy fallback is not a 0-token hit"
+    assert result["status"] == "regenerated"
+    assert result["provenance"] == explainer.PROVENANCE_MODEL
+    assert result["artifact"]["document"]["complexity"] == "interactive"
+    # The old version is kept as its own revision, with its real provenance.
+    old = artifact_service.get_artifact(
+        legacy["artifactId"], revision=legacy["revision"], db_path=db_path
     )
-    steps_blocks = [
-        block for block in document["fallbackBlocks"] if block["kind"] == "steps"
-    ]
-    assert steps_blocks, "the static fallback must expose its steps as text"
-    assert steps_blocks[0]["steps"] == UNIT_KEY_POINTS
-    assert steps_blocks[0]["text"] == "\n".join(UNIT_KEY_POINTS)
-    assert document["summaryMarkdown"]
+    assert old["document"]["provenance"] == explainer.PROVENANCE_FALLBACK
+    assert result["artifact"]["revision"] == legacy["revision"] + 1
+
+    replay = explainer.get_or_generate_unit_explanation(
+        learning_unit_id=UNIT_ID, db_path=db_path
+    )
+    assert replay["status"] == "cache_hit"
+    assert len(model.calls) == 1, "the real generation is now a 0-token hit"
+
+
+def test_api_router_reports_model_not_configured_without_writing(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The wire answer for a first generation without a model: 503 + entry."""
+    _refuse_model(monkeypatch)
+    client = _api_client(db_path, monkeypatch)
+
+    created = client.post("/api/artifacts/explainers", json={"learningUnitId": UNIT_ID})
+
+    assert created.status_code == 503, created.text
+    detail = created.json()["detail"]
+    assert detail["code"] == "MODEL_NOT_CONFIGURED"
+    assert detail["settingsPath"] == model_access.SETTINGS_PATH
+    assert detail["reason"] == "no_profile"
+    assert _explainer_row_count(db_path) == 0
+
+    read = client.get("/api/artifacts/explainers", params={"learningUnitId": UNIT_ID})
+    assert read.status_code == 404, read.text
+    assert read.json()["detail"]["code"] == "RESOURCE_NOT_FOUND"
 
 
 def test_get_unit_explanation_is_read_only(
@@ -1120,23 +1259,25 @@ def test_no_material_drops_anchors_a_disobedient_model_invents(
     assert result["materialScope"] == "none"
 
 
-def test_no_material_without_a_model_is_an_honest_fallback(
+def test_no_material_without_a_model_is_an_honest_refusal(
     db_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """No material + no model: report the setup step, never fake an explanation."""
     _insert_thread(db_path)
     _refuse_model(monkeypatch)
+    before = _explainer_row_count(db_path)
 
-    result = explainer.get_or_generate_unit_explanation(
-        study_thread_id=THREAD_ID, db_path=db_path
-    )
+    with pytest.raises(model_access.ModelUnavailable) as refused:
+        explainer.get_or_generate_unit_explanation(
+            study_thread_id=THREAD_ID, db_path=db_path
+        )
 
-    assert result["complexity"] == "static_card"
-    assert result["provenance"] == "deterministic_fallback"
-    assert result["materialScope"] == "none"
-    document = result["artifact"]["document"]
-    assert "没有可用" in document["summaryMarkdown"]
-    assert "没有绑定资料" in document["summaryMarkdown"]
-    assert document["html"] == ""
+    assert refused.value.code == "MODEL_NOT_CONFIGURED"
+    assert refused.value.settings_path == model_access.SETTINGS_PATH
+    assert _explainer_row_count(db_path) == before
+    with pytest.raises(explainer.ExplainerError) as read:
+        explainer.get_unit_explanation(study_thread_id=THREAD_ID, db_path=db_path)
+    assert read.value.code == "RESOURCE_NOT_FOUND"
 
 
 def test_api_router_serves_a_no_material_thread_without_422(
