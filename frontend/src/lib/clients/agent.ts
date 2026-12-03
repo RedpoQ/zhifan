@@ -141,6 +141,12 @@ export type CoachRecommendation = {
   title: string
   reason: string
   status: CoachRecommendationStatus
+  /**
+   * 真正「发起这一步解释」的那次 run（只对 `kind === 'explain_step'` 有意义），
+   * 从未发起为 `null`。它是服务端投影：`status === 'accepted'` 只代表接受回执，
+   * 不代表这一步解释已经发出，所以面板不能拿 `accepted` 当「已发起」。
+   */
+  explainRunId?: string | null
 }
 
 export type MessageView = {
