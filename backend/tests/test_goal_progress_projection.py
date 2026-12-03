@@ -17,11 +17,17 @@ from contextlib import closing
 from pathlib import Path
 
 import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
+from app.api.goals import router
 from app.services import activity_service, goal_intent_service as goals
+from app.services import goal_objective_service as objectives
 from app.services import goal_progress_service as progress
 from app.services.external_learning_service import record_external_learning_report
 from app.storage import database
+from tests.test_evidence_interpretation import frozen_event, typed_objective
+from tests.test_goal_objective_model import candidate, db  # noqa: F401 - shared fixture
 
 
 @pytest.fixture()
@@ -312,3 +318,187 @@ def test_progress_reread_does_not_change_the_goal_or_the_ledger(db_path: Path) -
         assert conn.execute(
             "SELECT COUNT(*) FROM plan_revisions"
         ).fetchone()[0] == 2
+
+
+# ---------------------------------------------------------------------------
+# Explicit evidence linking (#392)
+#
+# A goal may stay evidence-free forever. Linking an already sealed, material
+# ObjectiveVersion to it is an explicit user action: the progress column then
+# reads that exact version and its Attempts back. Nothing is guessed, no version
+# is rewritten, and a refused link leaves no partial row behind.
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture()
+def goals_api(db, monkeypatch: pytest.MonkeyPatch) -> TestClient:
+    """The real goals router over the seeding fixture's database."""
+    monkeypatch.setattr(database, "get_default_database_path", lambda: db)
+    api_app = FastAPI()
+    api_app.include_router(router, prefix="/api")
+    return TestClient(api_app)
+
+
+def _create_goal(client: TestClient, **overrides) -> dict:
+    body = {"name": "提取练习", "goalKind": "exam"}
+    body.update(overrides)
+    response = client.post("/api/goals", json=body)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def _strict_counts(db_path: Path) -> dict[str, int]:
+    with closing(database.get_connection(db_path)) as conn:
+        return {
+            table: conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+            for table in ("goal_versions", "goal_objective_bindings")
+        }
+
+
+def _link(client: TestClient, goal_id: str, version_ids, document_ids):
+    return client.post(
+        f"/api/goals/{goal_id}/evidence-links",
+        json={"objectiveVersionIds": list(version_ids), "documentIds": list(document_ids)},
+    )
+
+
+def test_a_linked_sealed_version_is_read_back_with_its_attempt(db, goals_api: TestClient) -> None:
+    event = frozen_event(db)
+    objective_version_id = event["objective"]["id"]
+    attempt_id = event["attempt"]["id"]
+    goal = _create_goal(goals_api)
+
+    linked = _link(goals_api, goal["id"], [objective_version_id], ["d1"])
+
+    assert linked.status_code == 200, linked.text
+    body = linked.json()
+    assert body["status"] == "applied"
+    assert [binding["objective_version_id"] for binding in body["goalVersion"]["objectiveBindings"]] == [
+        objective_version_id
+    ]
+    assert body["goal"]["strictModel"]["goalVersionCount"] == 1
+
+    projection = goals_api.get(f"/api/goals/{goal['id']}/progress")
+    assert projection.status_code == 200, projection.text
+    evidence = projection.json()["progress"]["evidenceConclusion"]
+    assert evidence["status"] == "sealed_model_present"
+    assert evidence["goalVersionId"] == body["goalVersion"]["id"]
+    assert evidence["goalVersionNo"] == 1
+    assert evidence["objectiveProfiles"], "the linked version has a profile"
+    profile = evidence["objectiveProfiles"][0]
+    assert profile["objectiveVersionId"] == objective_version_id
+    assert profile["status"] == "bounded_profile"
+    assert profile["supported"] is True
+    assert profile["coverageStatus"] == "observed"
+    # The goal column reads the exact Attempt, not a count that could be anyone's.
+    assert profile["supportingAttemptIds"] == [attempt_id]
+    assert evidence["combinedPercentage"] is None
+
+
+def test_a_goal_without_a_bound_version_stays_evidence_insufficient(db, goals_api: TestClient) -> None:
+    frozen_event(db)  # a sealed, supported version exists — just not linked.
+    goal = _create_goal(goals_api)
+
+    evidence = goals_api.get(f"/api/goals/{goal['id']}/progress").json()["progress"][
+        "evidenceConclusion"
+    ]
+
+    assert evidence["status"] == "not_established"
+    assert evidence["limitations"] == ["no_sealed_goal_version"]
+    assert evidence["objectiveProfiles"] == []
+    assert _strict_counts(db) == {"goal_versions": 0, "goal_objective_bindings": 0}
+
+
+def test_linking_refuses_material_outside_the_declared_scope_without_partial_writes(
+    db, goals_api: TestClient
+) -> None:
+    outside = typed_objective(db, candidate("d2-u1"))
+    goal = _create_goal(goals_api)
+
+    refused = _link(goals_api, goal["id"], [outside["id"]], ["d1"])
+
+    assert refused.status_code == 422, refused.text
+    assert refused.json()["detail"]["code"] == "EVIDENCE_SCOPE_MISMATCH"
+    assert _strict_counts(db) == {"goal_versions": 0, "goal_objective_bindings": 0}
+    assert goals_api.get(f"/api/goals/{goal['id']}/progress").json()["progress"][
+        "evidenceConclusion"
+    ]["status"] == "not_established"
+
+
+def test_linking_refuses_a_stale_material_version_without_partial_writes(
+    db, goals_api: TestClient
+) -> None:
+    event = frozen_event(db)
+    goal = _create_goal(goals_api)
+    with closing(database.get_connection(db)) as conn, conn:
+        conn.execute("UPDATE documents SET current_content_revision_id = 'r9' WHERE id = 'd1'")
+
+    refused = _link(goals_api, goal["id"], [event["objective"]["id"]], ["d1"])
+
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"]["code"] == "OBJECTIVE_VERSION_STALE"
+    assert _strict_counts(db) == {"goal_versions": 0, "goal_objective_bindings": 0}
+
+
+def test_linking_refuses_an_unknown_version_without_partial_writes(db, goals_api: TestClient) -> None:
+    goal = _create_goal(goals_api)
+
+    refused = _link(goals_api, goal["id"], ["objective_version_missing"], ["d1"])
+
+    assert refused.status_code == 404, refused.text
+    assert refused.json()["detail"]["code"] == "OBJECTIVE_VERSION_NOT_FOUND"
+    assert _strict_counts(db) == {"goal_versions": 0, "goal_objective_bindings": 0}
+
+
+def test_linking_refuses_a_material_free_version(db, goals_api: TestClient) -> None:
+    """A definition without material is not the evidence this entry point means."""
+    free = objectives.create_objective_version(
+        objectives.prepare_objective(
+            action_text="回忆并写出", content_text="函数定义的三个必要条件",
+            criterion={"required": ["三个必要条件"]}, sources=(),
+        ),
+        db_path=db,
+    )
+    goal = _create_goal(goals_api)
+
+    refused = _link(goals_api, goal["id"], [free["id"]], ["d1"])
+
+    assert refused.status_code == 422, refused.text
+    assert refused.json()["detail"]["code"] == "INVALID_EVIDENCE_LINK"
+    assert _strict_counts(db) == {"goal_versions": 0, "goal_objective_bindings": 0}
+
+
+def test_linking_twice_with_the_same_versions_keeps_one_version(db, goals_api: TestClient) -> None:
+    event = frozen_event(db)
+    objective_version_id = event["objective"]["id"]
+    goal = _create_goal(goals_api)
+
+    first = _link(goals_api, goal["id"], [objective_version_id], ["d1"])
+    second = _link(goals_api, goal["id"], [objective_version_id], ["d1"])
+
+    assert first.status_code == second.status_code == 200
+    assert first.json()["status"] == "applied"
+    assert second.json()["status"] == "unchanged"
+    assert second.json()["goalVersion"]["id"] == first.json()["goalVersion"]["id"]
+    assert _strict_counts(db) == {"goal_versions": 1, "goal_objective_bindings": 1}
+
+    # Editing the intent afterwards appends an intent version; the sealed evidence
+    # version keeps its bytes.
+    edited = goals_api.post(f"/api/goals/{goal['id']}/intent", json={"deadline": "2026-05-01"})
+    assert edited.status_code == 200, edited.text
+    reread = goals_api.get(f"/api/goals/{goal['id']}/progress").json()["progress"][
+        "evidenceConclusion"
+    ]
+    assert reread["goalVersionId"] == first.json()["goalVersion"]["id"]
+    assert reread["goalVersionNo"] == 1
+
+
+def test_linking_an_empty_or_malformed_body_writes_nothing(db, goals_api: TestClient) -> None:
+    goal = _create_goal(goals_api)
+
+    empty = _link(goals_api, goal["id"], [], ["d1"])
+    no_scope = _link(goals_api, goal["id"], ["objective_version_missing"], [])
+
+    assert empty.status_code == 422, empty.text
+    assert no_scope.status_code == 422, no_scope.text
+    assert _strict_counts(db) == {"goal_versions": 0, "goal_objective_bindings": 0}

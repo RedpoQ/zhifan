@@ -118,6 +118,14 @@ def list_goal_versions(conn: sqlite3.Connection, goal_id: str) -> list[sqlite3.R
     ))
 
 
+def list_sealed_objective_versions(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+    """Every sealed ObjectiveVersion, newest first (bounded by the caller)."""
+    return list(conn.execute(
+        """SELECT * FROM objective_versions WHERE sealed_at IS NOT NULL
+           ORDER BY created_at DESC, rowid DESC""",
+    ))
+
+
 def list_objective_versions(conn: sqlite3.Connection, objective_id: str) -> list[sqlite3.Row]:
     return list(conn.execute(
         """SELECT * FROM objective_versions WHERE objective_id = ? AND sealed_at IS NOT NULL

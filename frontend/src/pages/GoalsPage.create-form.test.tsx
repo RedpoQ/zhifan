@@ -3,7 +3,13 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { GoalDetail, GoalProgress } from '@/lib/clients/goals'
+import type {
+  EvidenceCandidate,
+  EvidenceCandidateList,
+  EvidenceLinkWrite,
+  GoalDetail,
+  GoalProgress,
+} from '@/lib/clients/goals'
 import { GoalsPage } from './GoalsPage'
 
 /**
@@ -31,6 +37,8 @@ vi.mock('@/lib/clients/goals', async (importOriginal) => {
     getBudgetConflicts: vi.fn(),
     parseExternalReport: vi.fn(),
     recordExternalReport: vi.fn(),
+    listEvidenceCandidates: vi.fn(),
+    linkGoalEvidence: vi.fn(),
   }
 })
 
@@ -50,6 +58,8 @@ const listGoals = vi.mocked(client.listGoals)
 const getGoal = vi.mocked(client.getGoal)
 const createGoal = vi.mocked(client.createGoal)
 const getGoalProgress = vi.mocked(client.getGoalProgress)
+const listEvidenceCandidates = vi.mocked(client.listEvidenceCandidates)
+const linkGoalEvidence = vi.mocked(client.linkGoalEvidence)
 
 function LocationProbe() {
   return <p data-testid="location">{useLocation().pathname}</p>
@@ -212,6 +222,74 @@ beforeEach(() => {
   listGoals.mockResolvedValue({ goals: [], total: 0 })
   getGoalProgress.mockResolvedValue(projection())
 })
+
+/** 一个可关联的已密封、带资料的能力版本。 */
+function candidate(overrides: Partial<EvidenceCandidate> = {}): EvidenceCandidate {
+  return {
+    objectiveVersionId: 'objective_version_1',
+    objectiveId: 'objective_1',
+    versionNo: 1,
+    actionText: '回忆并写出',
+    contentText: '资料中的定义',
+    documentIds: ['doc-1'],
+    documentTitles: ['提取练习.md'],
+    learningUnitCount: 1,
+    freshness: 'current',
+    linkable: true,
+    claimProfile: {
+      status: 'bounded_profile',
+      supported: true,
+      contested: false,
+      coverageStatus: 'observed',
+      supportingCount: 1,
+      counterCount: 0,
+      limitations: [],
+      masteryPercent: null,
+    },
+    ...overrides,
+  }
+}
+
+function candidateList(candidates: EvidenceCandidate[]): EvidenceCandidateList {
+  return {
+    readOnly: true,
+    candidates,
+    total: candidates.length,
+    limit: 50,
+    limitations: ['candidates_are_sealed_material_versions_only'],
+    note: '只有带资料且已密封的能力版本可以关联。',
+  }
+}
+
+function linkWrite(): EvidenceLinkWrite {
+  return {
+    status: 'applied',
+    goalVersion: {
+      id: 'goal_version_1',
+      goalId: 'goal-1',
+      versionNo: 1,
+      outcomeText: '写一个小工具',
+      mode: 'mastery',
+      deadline: null,
+      scopeJson: '{"documentIds":["doc-1"]}',
+      sealedAt: '2026-11-07T04:00:00+00:00',
+      objectiveBindings: [
+        {
+          goalVersionId: 'goal_version_1',
+          objectiveId: 'objective_1',
+          objectiveVersionId: 'objective_version_1',
+        },
+      ],
+    },
+    goal: detail({
+      strictModel: {
+        goalVersionCount: 1,
+        capabilityModel: 'sealed_versions_present',
+        intentBinding: 'not_bound',
+      },
+    }),
+  }
+}
 
 describe('GoalsPage 新建目标表单的意图闭环（T1-GOALFORM-01）', () => {
   it('A1 取消回到初始状态且不创建任何对象', async () => {
@@ -416,5 +494,70 @@ describe('GoalsPage 新建目标表单的意图闭环（T1-GOALFORM-01）', () =
     const [first, second] = sentRequestIds()
     expect(createGoal.mock.calls[1][0].name).toBe('写一个小工具')
     expect(second).not.toBe(first)
+  })
+})
+
+describe('GoalsPage 新建目标时关联已有能力证据（#392）', () => {
+  it('勾选的已有能力版本在目标创建后显式关联，资料范围取所选版本的并集', async () => {
+    const user = setupUser()
+    const created = detail()
+    createGoal.mockResolvedValue(created)
+    getGoal.mockResolvedValue(created)
+    listEvidenceCandidates.mockResolvedValue(candidateList([candidate()]))
+    linkGoalEvidence.mockResolvedValue(linkWrite())
+    renderGoals()
+
+    await user.type(screen.getByLabelText('名称'), '写一个小工具')
+    await user.click(screen.getByRole('button', { name: '选择已有可核验版本' }))
+    await user.click(await screen.findByRole('checkbox', { name: /回忆并写出/ }))
+    expect(screen.getByText('已选 1 个版本')).toBeInTheDocument()
+    await user.click(saveButton())
+
+    await waitFor(() => expect(linkGoalEvidence).toHaveBeenCalledTimes(1))
+    expect(linkGoalEvidence).toHaveBeenCalledWith('goal-1', {
+      objectiveVersionIds: ['objective_version_1'],
+      documentIds: ['doc-1'],
+    })
+    // 目标先建、证据再绑：两次请求都发生在同一次提交里。
+    expect(createGoal).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/goals/goal-1'))
+  })
+
+  it('没有勾选任何版本就只创建目标，不发关联请求', async () => {
+    const user = setupUser()
+    const created = detail()
+    createGoal.mockResolvedValue(created)
+    getGoal.mockResolvedValue(created)
+    listEvidenceCandidates.mockResolvedValue(candidateList([candidate()]))
+    renderGoals()
+
+    await user.type(screen.getByLabelText('名称'), '写一个小工具')
+    await user.click(screen.getByRole('button', { name: '选择已有可核验版本' }))
+    await screen.findByRole('checkbox', { name: /回忆并写出/ })
+    await user.click(saveButton())
+
+    await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/goals/goal-1'))
+    expect(createGoal).toHaveBeenCalledTimes(1)
+    expect(linkGoalEvidence).not.toHaveBeenCalled()
+  })
+
+  it('资料已重新解析的版本不可勾选，也不进关联请求', async () => {
+    const user = setupUser()
+    const created = detail()
+    createGoal.mockResolvedValue(created)
+    getGoal.mockResolvedValue(created)
+    listEvidenceCandidates.mockResolvedValue(
+      candidateList([candidate({ freshness: 'stale', linkable: false })]),
+    )
+    renderGoals()
+
+    await user.type(screen.getByLabelText('名称'), '写一个小工具')
+    await user.click(screen.getByRole('button', { name: '选择已有可核验版本' }))
+    const checkbox = await screen.findByRole('checkbox', { name: /资料已重新解析/ })
+    expect(checkbox).toBeDisabled()
+
+    await user.click(saveButton())
+    await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/goals/goal-1'))
+    expect(linkGoalEvidence).not.toHaveBeenCalled()
   })
 })

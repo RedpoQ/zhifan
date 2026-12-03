@@ -26,6 +26,23 @@ export type ExplainerArtifact = {
   provenance: string
 }
 
+/**
+ * 旧版本在没有可用模型时写入的占位来源（后端 `PROVENANCE_FALLBACK`）。
+ *
+ * 它是服务端事实，不是一个可以推断的标签：只做一字不差的比对，认不出的来源
+ * 一律不当作占位（宁可不标，也不编造来源）。
+ */
+export const DETERMINISTIC_FALLBACK_PROVENANCE = 'deterministic_fallback'
+
+/** 这份讲解是不是旧版本在无模型时写入的占位（来源未知时为 `false`）。 */
+export function isDeterministicFallback(provenance: string): boolean {
+  return provenance.trim() === DETERMINISTIC_FALLBACK_PROVENANCE
+}
+
+/** 占位讲解的唯一提示文案：说清来源，并给出下一步。 */
+export const LEGACY_FALLBACK_NOTICE =
+  '这份讲解是旧版本在没有可用模型时写入的占位内容，没有调用 AI 模型；它仍然可以阅读，配置模型后重新生成即会替换为真实讲解。'
+
 export type ExplainerDecodeFailure = {
   ok: false
   /** 诊断用原因，不直接当用户文案。 */

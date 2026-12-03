@@ -4,8 +4,9 @@ The pack is generated from the thread's own unit text + note draft and persisted
 as a content-addressed receipt (chapter identity + document revision), so a cache
 hit is 0-token and an ordinary note edit never invalidates it. A submission is
 judged from the frozen options (zero model call); a wrong answer or a used hint
-commits the Attempt + weakness + learning observation + FSRS ``again`` schedule
-and the command receipt in one transaction.
+commits the Attempt + weakness + learning observation + FSRS rating and the
+command receipt in one transaction. The result/hint -> rating rule is the answer
+path's own rule (#393), so the same submission scores the same way on both paths.
 """
 from __future__ import annotations
 
@@ -15,10 +16,11 @@ from pathlib import Path
 
 import pytest
 
-from app.services import fsrs_card_service, study_thread_service
+from app.services import answer_service, fsrs_card_service, study_thread_service
 from app.services.fsrs_card_service import RATING_MAP_VERSION
 from app.services.fsrs_inference import FSRS7_PARAMETERS, MODEL_VERSION
 from app.storage import database
+from app.storage.repositories import insert_question
 from app.storage.study_thread_repository import insert_receipt
 
 RAW_PACK = {
@@ -146,6 +148,14 @@ def _generate(db_path: Path, thread_id: str, monkeypatch: pytest.MonkeyPatch, **
     return study_thread_service.generate_structured_practice_pack(
         thread_id, db_path=db_path
     )
+
+
+def _ratings(db_path: Path, card_id: str) -> list[int]:
+    """The card's committed FSRS ratings, in review order."""
+    return [
+        review["rating"]
+        for review in fsrs_card_service.list_reviews(card_id, db_path=db_path)
+    ]
 
 
 def _seed_fsrs_card(
@@ -357,6 +367,8 @@ def test_submit_judges_writes_weakness_and_schedules_review(
     assert card is not None
     assert card["state"] == "review"
     assert card["due_at"] is not None
+    # A wrong answer is Again in the FSRS history, not just any scheduled review.
+    assert _ratings(db_path, sc["cardId"]) == [1]
     with _conn(db_path) as conn:
         weakness = conn.execute(
             "SELECT review_status FROM weakness_items WHERE id = ?",
@@ -380,6 +392,106 @@ def test_submit_judges_writes_weakness_and_schedules_review(
     assert hinted["hintUsed"] is True
     assert hinted["weaknessItemId"] is not None
     assert hinted["review"]["scheduled"] is True
+    # #393: a hint is an answer condition, not a failure. The same fact on the
+    # standard answer path is Hard, so the pack path must store Hard too.
+    assert _ratings(db_path, hint_tf["cardId"]) == [2]
+    assert hinted["weaknessEvidence"] == "hint_dependency"
+    with _conn(db_path) as conn:
+        observation = conn.execute(
+            "SELECT hint_used FROM learning_observations WHERE id = ?",
+            (hinted["observationId"],),
+        ).fetchone()
+    assert observation is not None and observation["hint_used"] == 1
+
+    # A same-key retry replays the receipt and must not rate the card twice.
+    replay_hinted = study_thread_service.submit_practice_pack_item(
+        hint_thread["id"],
+        hint_tf["itemId"],
+        db_path=db_path,
+        idempotency_key="sub-hint",
+        selected_key="false",
+        hint_used=True,
+    )
+    assert replay_hinted["status"] == "already_applied"
+    assert _ratings(db_path, hint_tf["cardId"]) == [2]
+
+
+def test_both_practice_paths_score_one_submission_the_same_way(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#393: one rating rule, whichever practice path takes the submission.
+
+    Every leg starts from the same state: a fresh, never-reviewed card under the
+    same FSRS-7 parameters. The pack path rates a wrong answer (Again) and a
+    hinted correct answer (Hard); an independent correct answer is rated only by
+    the standard answer path, which must land on the same rule (Good).
+    """
+    source = _seed_source(db_path)
+
+    def pack_item(thread_key: str) -> tuple[dict, dict]:
+        thread = _create_thread(db_path, key=thread_key, source=source)
+        pack = _generate(db_path, thread["id"], monkeypatch)["pack"]
+        return thread, next(
+            item for item in pack["items"] if item["kind"] == "true_false"
+        )
+
+    wrong_thread, wrong_item = pack_item("thread-control-wrong")
+    wrong = study_thread_service.submit_practice_pack_item(
+        wrong_thread["id"],
+        wrong_item["itemId"],
+        db_path=db_path,
+        idempotency_key="control-wrong",
+        selected_key="true",
+    )
+    assert wrong["result"] == "wrong"
+    assert _ratings(db_path, wrong_item["cardId"]) == [1]  # Again
+    with _conn(db_path) as conn:
+        wrong_observation = conn.execute(
+            "SELECT hint_used FROM learning_observations WHERE id = ?",
+            (wrong["observationId"],),
+        ).fetchone()
+    assert wrong_observation is not None and wrong_observation["hint_used"] == 0
+
+    hint_thread, hint_item = pack_item("thread-control-hint")
+    hinted = study_thread_service.submit_practice_pack_item(
+        hint_thread["id"],
+        hint_item["itemId"],
+        db_path=db_path,
+        idempotency_key="control-hint",
+        selected_key="false",
+        hint_used=True,
+    )
+    assert hinted["result"] == "correct"
+    assert hinted["hintUsed"] is True
+    assert _ratings(db_path, hint_item["cardId"]) == [2]  # Hard, not Again
+    with _conn(db_path) as conn:
+        hint_observation = conn.execute(
+            "SELECT hint_used FROM learning_observations WHERE id = ?",
+            (hinted["observationId"],),
+        ).fetchone()
+    assert hint_observation is not None and hint_observation["hint_used"] == 1
+
+    with _conn(db_path) as conn:
+        insert_question(
+            conn,
+            id="std-q-independent",
+            learning_unit_id=source["learningUnitId"],
+            type="judgment",
+            stem="命题：两个变量是先后关系。请只输入“正确”或“错误”。",
+            answer="正确",
+            explanation="",
+            source_refs_json="[]",
+            difficulty=None,
+            created_at="2026-01-01T00:00:00+00:00",
+        )
+        conn.commit()
+    independent = answer_service.submit_answer(
+        "std-q-independent", "正确", db_path=db_path
+    )
+    assert independent is not None and independent.result == "correct"
+    standard_card = fsrs_card_service.get_card("release:unit-1", db_path=db_path)
+    assert standard_card is not None and standard_card["state"] == "review"
+    assert _ratings(db_path, "release:unit-1") == [3]  # Good
 
 
 def test_get_practice_pack_returns_committed_item_submissions(

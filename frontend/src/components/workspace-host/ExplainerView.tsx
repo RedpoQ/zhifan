@@ -24,6 +24,8 @@ import type { TabRendererProps } from '@/components/workspace-host/registry'
 import { getArtifact } from '@/lib/clients/artifacts'
 import {
   decodeExplainerArtifact,
+  isDeterministicFallback,
+  LEGACY_FALLBACK_NOTICE,
   type ExplainerArtifact,
 } from '@/lib/workspace/explainer-artifact'
 
@@ -135,6 +137,16 @@ export function ExplainerView({ content, reportTitle }: TabRendererProps) {
           讲解 · 版本 {artifact.revision}
           {artifact.complexity === 'interactive' ? ' · 可交互演示' : ' · 静态讲解'}
         </p>
+        {/* 来源是服务端事实：只标认得出的旧版占位，不推断、不标“AI 生成”。 */}
+        {isDeterministicFallback(artifact.provenance) ? (
+          <p
+            role="status"
+            data-testid="explainer-view-provenance"
+            className="text-xs leading-5 text-[var(--secondary)]"
+          >
+            {LEGACY_FALLBACK_NOTICE}
+          </p>
+        ) : null}
         {servedRevisionMismatch ? (
           <p
             role="status"

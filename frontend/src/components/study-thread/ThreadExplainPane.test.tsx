@@ -218,6 +218,56 @@ describe('ThreadExplainPane 内容状态（#189）', () => {
     expect(screen.queryByRole('button', { name: '生成本节讲解' })).not.toBeInTheDocument()
     expect(paneContentStore.read(THREAD.id).explain.phase).toBe('loading')
   })
+
+  it('首次生成没有可用模型：给出设置入口，不显示任何讲解内容', async () => {
+    // #391：后端不再写入替代工件，所以第一次生成就是一次失败 + 引导。
+    getExplanationMock.mockRejectedValue(
+      new ArtifactApiError('RESOURCE_NOT_FOUND', '没有缓存', 404),
+    )
+    generateExplanationMock.mockRejectedValue(
+      new ArtifactApiError(
+        'MODEL_NOT_CONFIGURED',
+        '还没有可用的模型：请到设置的「AI 与模型」添加并选中一个可用的提供商，再回到这里重试。',
+        503,
+      ),
+    )
+
+    renderPane()
+    fireEvent.click(await screen.findByRole('button', { name: '生成本节讲解' }))
+
+    const alert = await screen.findByTestId('explainer-failure')
+    expect(alert).toHaveAttribute('data-failure-kind', 'model')
+    const link = screen.getByRole('link', { name: /去设置/ })
+    expect(link).toHaveAttribute('href', `/settings?tab=${MODEL_GUIDANCE_SETTINGS_TAB}`)
+    // 没有任何内容被造出来冒充讲解。
+    expect(paneContentStore.read(THREAD.id).explain.explainer).toBeNull()
+    expect(screen.queryByTestId('explainer-legacy-fallback')).not.toBeInTheDocument()
+    expect(screen.getByText('未绑定资料，讲解基于一般知识，不是来自你的资料。')).toBeInTheDocument()
+  })
+
+  it('旧版本写入的占位讲解仍可读，并如实标出来源', async () => {
+    const legacy = explainerResponse('旧版占位讲解正文')
+    legacy.provenance = 'deterministic_fallback'
+    legacy.artifact.document.provenance = 'deterministic_fallback'
+    getExplanationMock.mockResolvedValue(legacy)
+
+    renderPane()
+
+    expect(await screen.findByText('旧版占位讲解正文')).toBeInTheDocument()
+    const notice = screen.getByTestId('explainer-legacy-fallback')
+    expect(notice).toHaveTextContent('没有调用 AI 模型')
+    // 下一步就在工具栏上；不需要用户去猜怎么换掉占位内容。
+    expect(screen.getByRole('button', { name: '重新生成' })).toBeInTheDocument()
+  })
+
+  it('正式生成的讲解不标占位来源', async () => {
+    getExplanationMock.mockResolvedValue(explainerResponse('正式讲解'))
+
+    renderPane()
+
+    expect(await screen.findByText('正式讲解')).toBeInTheDocument()
+    expect(screen.queryByTestId('explainer-legacy-fallback')).not.toBeInTheDocument()
+  })
 })
 
 describe('建模理解视图：步进式讲解', () => {

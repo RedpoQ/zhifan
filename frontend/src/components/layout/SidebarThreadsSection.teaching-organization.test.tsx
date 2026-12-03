@@ -9,6 +9,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { SidebarThreadsSection } from '@/components/layout/SidebarThreadsSection'
 import type { TeachingOutlineResponse } from '@/lib/api-types'
+import { documentSectionReadingPath } from '@/lib/routes'
 import { workspaceStore } from '@/lib/workspace/workspace-store'
 
 const {
@@ -132,6 +133,15 @@ function renderSection() {
             </>
           }
         />
+        <Route
+          path="/read/:documentId"
+          element={
+            <>
+              <p>区间正文</p>
+              <RouteProbe />
+            </>
+          }
+        />
       </Routes>
     </MemoryRouter>,
   )
@@ -139,7 +149,12 @@ function renderSection() {
 
 function RouteProbe() {
   const location = useLocation()
-  return <output data-testid="path">{location.pathname}</output>
+  return (
+    <output data-testid="path">
+      {location.pathname}
+      {location.search}
+    </output>
+  )
 }
 
 beforeEach(() => {
@@ -168,6 +183,28 @@ describe('a document with structure but no teaching group', () => {
     // 大纲是只读的：没有任何生成或线程写入。
     expect(generateLearningUnitsMock).not.toHaveBeenCalled()
     expect(createStudyThreadMock).not.toHaveBeenCalled()
+  })
+
+  it('opens one outline section as reading before any teaching is organized', async () => {
+    renderSection()
+
+    const section = await screen.findByRole('button', { name: '第二章 线性变换' })
+    // 大纲节点是控件，不是纯文本：键盘与读屏都能操作它。
+    expect(section.tagName).toBe('BUTTON')
+    fireEvent.click(section)
+
+    await waitFor(() =>
+      expect(screen.getByTestId('path')).toHaveTextContent(
+        documentSectionReadingPath('doc-1', '第二章 线性变换'),
+      ),
+    )
+    // 打开一段正文不是教学动作：不生成单元、不建线程、不开工作区标签。
+    expect(generateLearningUnitsMock).not.toHaveBeenCalled()
+    expect(createStudyThreadMock).not.toHaveBeenCalled()
+    const tabs = Object.values(workspaceStore.getSnapshot().layout.panes).flatMap(
+      (pane) => pane.tabs,
+    )
+    expect(tabs).toHaveLength(0)
   })
 
   it('organizes teaching only after the user clicks the entry', async () => {
