@@ -10,7 +10,7 @@
 - `F-02-coach-panel`：「打开教练」展开 `aside[aria-label="Agent"]`，显示上下文与真实可用性。
 - `F-02-coach-chat`：发送消息、跟踪 run、恢复持久对话、确认工具动作。
 - `F-02-teaching-modes`：先诊后教、直接拆解、直接考我及独立练习出口。
-- `F-02-model-content`：精讲、交互演示、AI 出题/点评、教练回复。
+- `F-02-model-content`：精讲、交互演示、AI 出题/点评、教练回复。讲解工作区标签使用 `GET /api/artifacts/{id}?revision=N` 回读保存的版本；重新生成后保留旧版。
 - `F-02-central-workspace`：`/learning` 的标签、分屏、阅读、笔记和复习只读预览。
 
 ## How to get to it (user POV)
