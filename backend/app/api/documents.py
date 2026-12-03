@@ -7,7 +7,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import APIRouter, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Form, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field
 
 from app.services import document_processor, get_parser, model_access
@@ -384,6 +384,36 @@ class LearningUnitReadingResponse(BaseModel):
     status: Literal["RESOLVED", "PAGE_SCOPE", "UNLOCATABLE"]
     blocks: list[ReadingBlock]
     limitations: list[str]
+
+
+class DocumentSectionReadingResponse(BaseModel):
+    """One structural section of the material, read without a learning unit.
+
+    Same text/source/revision semantics as ``LearningUnitReadingResponse``; the
+    identity is the document's own section anchor instead of a unit id, because
+    reading must exist before teaching organization (#387).
+    """
+
+    documentId: str
+    sectionKey: str
+    sectionTitle: str
+    contentRevisionId: str | None
+    documentTitle: str
+    status: Literal["RESOLVED", "PAGE_SCOPE", "UNLOCATABLE"]
+    blocks: list[ReadingBlock]
+    limitations: list[str]
+
+
+@router.get("/documents/{document_id}/reading", response_model=DocumentSectionReadingResponse)
+def get_document_section_reading(document_id: str, section: str = Query(min_length=1)) -> dict:
+    """Read one section anchor the outline already shows. Read-only, no model."""
+
+    from app.services.document_reading import read_document_section
+
+    try:
+        return read_document_section(document_id, section, db_path=database.get_default_database_path())
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail={"code": "READING_ANCHOR_NOT_FOUND", "message": str(exc)}) from exc
 
 
 @router.get("/documents/{document_id}/learning-units/{learning_unit_id}/reading", response_model=LearningUnitReadingResponse)

@@ -12,6 +12,7 @@ import type {
   AgentUsageByModelReport,
   AgentUsageDailyReport,
   ReadingResponse,
+  SectionReadingResponse,
   RecallQuestion,
   DueRecallSnapshot,
   LearningRecord,
@@ -96,6 +97,24 @@ async function fetchJson<T>(path: string, fallbackMessage = '请求失败，请�
 
 export function getLearningUnitReading(documentId: string, unitId: string): Promise<ReadingResponse> {
   return fetchJson<ReadingResponse>(`/api/documents/${encodeURIComponent(documentId)}/learning-units/${encodeURIComponent(unitId)}/reading`, '读取正文失败')
+}
+
+/**
+ * 资料结构区间的正文：不需要学习单元，导入后即可读（#387）。
+ *
+ * 键是按大纲已经显示的那个 `section.key`（标题路径的唯一所有者是 `chunks.section`），
+ * 不在客户端重算章节。读取只读：不创建单元、线程或题目，也不调用模型；
+ * 旧的学习单元阅读（{@link getLearningUnitReading}）不变。
+ */
+export function getDocumentSectionReading(
+  documentId: string,
+  sectionKey: string,
+): Promise<SectionReadingResponse> {
+  const query = new URLSearchParams({ section: sectionKey })
+  return fetchJson<SectionReadingResponse>(
+    `/api/documents/${encodeURIComponent(documentId)}/reading?${query.toString()}`,
+    '读取正文失败',
+  )
 }
 
 async function postRecall<T>(path: string, body: object = {}): Promise<T> {
