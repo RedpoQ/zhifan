@@ -15,7 +15,14 @@ name: desktop-nightly
 #
 #   material-journey   the desktop learning journey over real IPC.
 #   free-journey       the mastery/evidence journey over real IPC.
+#   practice-journey   practice, hints and answer receipts over real IPC.
+#   review-journey     a due card scheduled, waited out and answered over real IPC.
+#   shell-journey      window geometry, diagnostics and focus over real IPC.
 #   test_ipc_journey   the same transport driven by the Python worker alone.
+#
+# The five desktop scenarios run one after another inside a single job. The
+# harness holds a single-instance lock (one WebKitWebDriver automation context),
+# so they must never overlap.
 #
 # Deliberately excluded: anything that needs a Provider (real model replies,
 # coach evals), Windows-native acceptance (no msedgedriver session on this
@@ -97,6 +104,9 @@ jobs:
 
   desktop-journeys:
     runs-on: ${{ fromJSON(vars.ZHIFAN_CI_RUNNER_TAURI || '["self-hosted","zhifan-ci-fast"]') }}
+    # Five scenarios measured at 488 s on run 47053498644 (build 159 s + scenarios
+    # 261 s), so 15 minutes holds with ~7 minutes spare. The variable is the cold
+    # build on a fresh checkout, not the scenarios; see §12.1 before changing it.
     timeout-minutes: 15
     steps:
       - name: Route github.com over SSH
@@ -184,7 +194,7 @@ jobs:
               || { echo "::error::missing pkg-config module $library"; exit 1; }
           done
 
-      # Built once and reused by both scenarios. The build is outside the
+      # Built once and reused by all five scenarios. The build is outside the
       # per-scenario budget on purpose: a scenario limit must bound the drive,
       # not a cold Rust release build.
       - name: Build the unbundled desktop binary
@@ -202,6 +212,27 @@ jobs:
         run: |
           timeout 6m node .claude/skills/verify-zhifan-desktop/scripts/harness.mjs \
             run free-journey --label nightly-free --record
+
+      - name: Run practice-journey
+        shell: bash
+        run: |
+          timeout 6m node .claude/skills/verify-zhifan-desktop/scripts/harness.mjs \
+            run practice-journey --label nightly-practice --record
+
+      # This scenario answers a due card only after the backend's 3-minute
+      # REVIEW_WINDOW has passed, so it spends about 3 minutes idle on purpose.
+      # That is inside the 6-minute limit; do not read the long step as a hang.
+      - name: Run review-journey
+        shell: bash
+        run: |
+          timeout 6m node .claude/skills/verify-zhifan-desktop/scripts/harness.mjs \
+            run review-journey --label nightly-review --record
+
+      - name: Run shell-journey
+        shell: bash
+        run: |
+          timeout 6m node .claude/skills/verify-zhifan-desktop/scripts/harness.mjs \
+            run shell-journey --label nightly-shell --record
 
       # `timeout` kills the harness without running its own cleanup, so a timed-out
       # scenario leaves the single-instance lock and a stray app process behind.
