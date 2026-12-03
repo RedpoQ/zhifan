@@ -3,15 +3,19 @@
  * 今日学习台空队列 → 自由探索能力目标答错经真实路径生成 FSRS 到期卡（Again ~3.3s） →
  * 线程内显式设置复查排期（明天复查 → 3 天后复查）并核对服务端 schedule →
  * 今日学习台点击到期卡进入 `/review/due/:cardId` → 读题作答 → 反馈 → 返回首页空队列 →
- * 重启后重读 `review/today` 与 `schedule` 一致（provider_calls=0、review_tasks=0）。
+ * 学习地图单元「为这个单元开始复习」→ 工作区 review 标签 prepared 即 active →
+ * 保存一条回答并按 API 与库回读 → 结束这一轮，结束时回答仍可见 →
+ * 重启后重读 `review/today`、`schedule` 与这次复习会话一致（provider_calls=0、review_tasks=0）。
  */
 
 import {
   clickByText,
+  fieldValue,
   fillField,
   makeChecker,
   restartApp,
   textOf,
+  uploadFile,
   waitForSelector,
   waitForText,
   waitForUrl,
@@ -21,7 +25,7 @@ import { apiGet, waitFor } from '../lib/w3c.mjs'
 
 export const meta = {
   id: 'review-journey',
-  title: '复习会话：真实路径造到期卡 → 今日学习台到期复查作答反馈 → 排期设置与重启一致',
+  title: '复习会话：真实路径造到期卡 → 到期复查作答反馈 → 学习地图单元复习会话开始/作答/结束 → 重启一致',
   needs: ['unbundled desktop build', 'backend/.venv', 'WebKitWebDriver'],
   providerCalls: 'none (isolated data root, no provider row, no key in env)',
 }
@@ -30,7 +34,7 @@ const PRECISE_ANSWER = '三个必要条件：定义域、对应法则、值域�
 const WRONG_ANSWER = '这是与冻结判据无关的错误回答。'
 
 export default async function run(context) {
-  const { state, runDir, evidence } = context
+  const { state, runDir, evidence, samplePath } = context
   let { session } = context
   const { check, results } = makeChecker(evidence)
 
@@ -215,7 +219,96 @@ export default async function run(context) {
     `attempts=${JSON.stringify(reviewAttempts)}`,
   )
 
-  // ---------------------------------------------------------------- 6. 重启后重读队列、会话与 schedule 一致性
+  // ---------------------------------------------------------------- 6. 学习地图单元的一次复习会话：开始 → 作答 → 回读 → 结束
+  // 这一段走的是资料侧入口：导入资料 → 组织教学 → 单元「为这个单元开始复习」→
+  // 工作区 review 标签。它证明的是 #120 的用户路径，不是内部函数。
+  const workspaceAnswer = '复习会话里的正式回答：定义域、对应法则、值域三个条件。'
+  await session.click(await waitForSelector(session, 'a[href="/"]'))
+  await waitForUrl(session, 'tauri://localhost/')
+  await uploadFile(session, 'input[type="file"]', samplePath)
+  const mapUrl = await waitForUrl(session, '/analysis/')
+  const mapDocumentId = mapUrl.split('/analysis/')[1].split(/[?#]/)[0]
+  await waitForText(session, '资料已可阅读，尚未组织教学')
+  await clickByText(session, '组织教学', { selector: '[data-unit-list-status="unorganized"] button' })
+  await waitForSelector(session, '[data-unit-list-status="ready"]', { timeoutMs: 40000 })
+  await evidence.proof(session, 'review-entry-units-organized', { mapDocumentId })
+
+  await clickByText(session, '为这个单元开始复习')
+  await waitForUrl(session, '/learning')
+  await waitForSelector(session, '[data-testid="review-view"]')
+  // prepared 在打开时激活：出现作答区就说明服务端会话已经进入 active。
+  await waitForSelector(session, '[data-testid="review-view"][data-state="active"]', { timeoutMs: 20000 })
+  await waitForSelector(session, '[data-testid="review-answer-input"]', { timeoutMs: 15000 })
+  await evidence.proof(session, 'review-workspace-active')
+
+  const mapSessions = await apiGet(session, '/api/review-sessions?scopeKind=resource_section&limit=5')
+  const workspaceSession = mapSessions.json.sessions?.[0]
+  check(
+    'workspace-session-active',
+    workspaceSession?.state === 'active' && workspaceSession.scope?.documentId === mapDocumentId,
+    `session=${JSON.stringify(workspaceSession && { id: workspaceSession.id, state: workspaceSession.state })}`,
+  )
+  const workspaceSessionId = workspaceSession.id
+
+  await fillField(session, '[data-testid="review-answer-input"]', workspaceAnswer)
+  await clickByText(session, '保存这条作答', { selector: '[data-testid="review-answer-form"] button' })
+  const answeredSession = await waitFor(async () => {
+    const res = await apiGet(session, `/api/review-sessions/${workspaceSessionId}`)
+    const responses = res.json?.records?.responses ?? []
+    return responses.length === 1 && responses[0].body === workspaceAnswer ? res.json : null
+  }, { label: 'workspace answer recorded' })
+  await evidence.writeJson('api-review-session-answered.json', answeredSession)
+  check(
+    'workspace-answer-bound-to-prompt',
+    answeredSession.records.responses[0].promptId === answeredSession.records.prompts[0].id,
+    `prompt=${answeredSession.records.prompts[0].id}`,
+  )
+
+  const savedResponses = await evidence.db(
+    'review-responses',
+    'SELECT session_id, prompt_id, body FROM review_session_responses',
+  )
+  check(
+    'workspace-answer-in-db',
+    savedResponses.some((row) => row.session_id === workspaceSessionId && row.body === workspaceAnswer),
+    `rows=${savedResponses.length}`,
+  )
+
+  // 界面上的回答来自回读（不是本地草稿）：正文字段出现，输入框已清空。
+  const answerParagraph = await waitForSelector(session, '[data-testid="review-response-body"]', {
+    label: 'saved answer paragraph',
+  })
+  const answerParagraphText = await textOf(session, answerParagraph)
+  check(
+    'workspace-answer-visible-after-save',
+    answerParagraphText.includes(workspaceAnswer),
+    `text=${JSON.stringify(answerParagraphText.slice(0, 60))}`,
+  )
+  const draftAfterSave = await fieldValue(session, '[data-testid="review-answer-input"]')
+  check('workspace-draft-cleared-after-save', draftAfterSave === '', `draft=${JSON.stringify(draftAfterSave)}`)
+  await evidence.proof(session, 'review-workspace-answer-saved', { workspaceSessionId })
+
+  await clickByText(session, '结束这一轮复习', { selector: '[data-testid="review-view"] button' })
+  await waitForSelector(session, '[data-testid="review-completion-notice"]', { timeoutMs: 20000 })
+  // 结束不是删除：结束后这条回答仍然可读。
+  const answerAfterClose = await waitForSelector(session, '[data-testid="review-response-body"]')
+  check(
+    'workspace-answer-visible-after-close',
+    (await textOf(session, answerAfterClose)).includes(workspaceAnswer),
+    `closed answer paragraph missing the saved body`,
+  )
+  await evidence.proof(session, 'review-workspace-closed', { workspaceSessionId })
+  const closedSession = await waitFor(async () => {
+    const res = await apiGet(session, `/api/review-sessions/${workspaceSessionId}`)
+    return res.json?.state === 'completed' ? res.json : null
+  }, { label: 'workspace session completed' })
+  check(
+    'workspace-session-completed-keeps-answer',
+    closedSession.records.responses.length === 1,
+    `responses=${closedSession.records.responses.length}`,
+  )
+
+  // ---------------------------------------------------------------- 7. 重启后重读队列、会话与 schedule 一致性
   const restarted = await restartApp({
     session,
     port: state.port,
@@ -239,6 +332,15 @@ export default async function run(context) {
     'thread-schedule-consistent-after-restart',
     bundleAfterRestart.json.schedule?.dueAt === scheduledDueAt,
     `before=${scheduledDueAt} after=${bundleAfterRestart.json.schedule?.dueAt}`,
+  )
+
+  const workspaceSessionAfterRestart = await apiGet(session, `/api/review-sessions/${workspaceSessionId}`)
+  await evidence.writeJson('api-workspace-review-session-after-restart.json', workspaceSessionAfterRestart.json)
+  check(
+    'workspace-review-session-after-restart',
+    workspaceSessionAfterRestart.json?.state === 'completed' &&
+      workspaceSessionAfterRestart.json?.records?.responses?.length === 1,
+    `state=${workspaceSessionAfterRestart.json?.state}`,
   )
 
   const sessionAfterRestart = await apiGet(session, `/api/review-sessions/${reviewSessionId}`)
@@ -265,7 +367,7 @@ export default async function run(context) {
   )
   await evidence.proof(session, 'after-restart-review-consistent', { threadId, scheduledDueAt })
 
-  // ---------------------------------------------------------------- 7. 隔离收尾
+  // ---------------------------------------------------------------- 8. 隔离收尾
   const repoDataAfter = await repoDataFingerprint()
   await evidence.writeJson('repo-data-after.json', repoDataAfter)
   check(
@@ -285,9 +387,10 @@ export default async function run(context) {
       `threadId=${threadId}`,
       `cardId=${expectedCardId}`,
       `scheduledDueAt=${scheduledDueAt}`,
+      `workspaceReviewSessionId=${workspaceSessionId}`,
       `proofs=${evidence.proofs.length}`,
       'model: none (provider_calls=0); cross-day released transition requires UTC day rollover (NOT RUN)',
     ],
-    facts: { threadId, cardId: expectedCardId, scheduledDueAt, reviewSessionId },
+    facts: { threadId, cardId: expectedCardId, scheduledDueAt, reviewSessionId, workspaceSessionId },
   }
 }

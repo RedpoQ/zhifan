@@ -25,10 +25,12 @@ Boundary and safety rules encoded here:
   message types below;
 * writes are explicit: ``get_or_generate_unit_explanation`` is called by the
   POST route and may create/refresh the cache; ``get_unit_explanation`` is the
-  read-only GET path and never writes. A model failure never overwrites an
-  existing cache row: with a cache the error is reported and the row kept; with
-  no cache the service falls back to a deterministic ``static_card`` marked
-  ``provenance: "deterministic_fallback"`` (never a permanent AI result).
+  read-only GET path and never writes. A model failure never writes an artifact:
+  with a cache the error is reported and the row kept; with no cache the error is
+  reported as it is (``MODEL_NOT_CONFIGURED`` when nothing is configured) and no
+  row is created. A row an older build stored as ``deterministic_fallback`` is
+  still readable with that provenance, and it is never served as a formal cache
+  hit — the next request with a model replaces it (#391).
 
 The parent-window messages the frozen script may send (all to
 ``window.parent``, the only allowed receiver):
@@ -77,7 +79,6 @@ from app.services import artifact_service
 from app.services import model_access
 from app.services.document_reading import read_learning_unit
 from app.services.llm_client import LLMClientError, LLMRequestError, LLMResponseError
-from app.services.model_access import ModelUnavailable
 from app.storage import database as storage_database
 from app.storage.database import readonly_connection
 from app.storage.history import SupersededScopeError, require_current_unit
@@ -364,6 +365,15 @@ def _document_complexity(view: Mapping[str, Any]) -> str | None:
     return complexity if complexity in COMPLEXITIES else None
 
 
+def _document_provenance(view: Mapping[str, Any]) -> str | None:
+    """The stored provenance of a cache row, or ``None`` when it is unreadable."""
+    document = view.get("document") if isinstance(view, Mapping) else None
+    if not isinstance(document, Mapping):
+        return None
+    provenance = document.get("provenance")
+    return provenance if isinstance(provenance, str) and provenance else None
+
+
 # ---------------------------------------------------------------------------
 # Chapter text for the model prompt (0 extra reads beyond the stored unit)
 # ---------------------------------------------------------------------------
@@ -597,37 +607,8 @@ def _call_model(
 
 
 # ---------------------------------------------------------------------------
-# Deterministic static fallback (no model)
+# OpenUI v2 static blocks (the non-iframe read of a generated explainer)
 # ---------------------------------------------------------------------------
-
-
-def _summary_markdown(
-    *,
-    title: str,
-    summary: str,
-    key_points: list[str],
-    difficulties: list[str],
-    source_refs: list[dict[str, Any]],
-) -> str:
-    lines = [f"## {title}"]
-    if summary:
-        lines.append(summary)
-    points = key_points or difficulties or ([summary] if summary else [])
-    if points:
-        lines.append("### 要点")
-        for index, point in enumerate(points):
-            page = _page_at(source_refs, index)
-            anchor = f" [原文 p.{page}]" if page is not None else ""
-            lines.append(f"- {point}{anchor}")
-    return "\n\n".join(lines)
-
-
-def _page_at(source_refs: list[dict[str, Any]], index: int) -> int | None:
-    if not source_refs:
-        return None
-    ref = source_refs[index % len(source_refs)]
-    page = ref.get("page")
-    return page if isinstance(page, int) and page >= 0 else None
 
 
 def _fallback_blocks(summary_markdown: str, points: list[str]) -> list[dict[str, Any]]:
@@ -647,64 +628,6 @@ def _fallback_blocks(summary_markdown: str, points: list[str]) -> list[dict[str,
 
 
 SNAPSHOT_TEMPLATE = "## {title}\n\n- 步骤 {step}/{total}：{label}\n- {text}"
-
-
-def _derive_fallback(unit: Mapping[str, Any]) -> dict[str, Any]:
-    """Deterministic static explanation used only when no model is available."""
-    title = str(unit.get("title") or "").strip() or "章节讲解"
-    summary = str(unit.get("summary") or "").strip()
-    key_points = _string_list(unit.get("key_points_json"))
-    difficulties = _string_list(unit.get("difficulties_json"))
-    source_refs = _source_refs(unit.get("source_refs_json"))
-
-    summary_markdown = _summary_markdown(
-        title=title,
-        summary=summary,
-        key_points=key_points,
-        difficulties=difficulties,
-        source_refs=source_refs,
-    )
-    points = key_points or difficulties or ([summary] if summary else [title])
-    steps = [
-        {"label": f"要点 {index + 1}", "text": point, "page": _page_at(source_refs, index)}
-        for index, point in enumerate(points)
-    ]
-    return {
-        "title": title,
-        "summaryMarkdown": summary_markdown,
-        "fallbackBlocks": _fallback_blocks(summary_markdown, points),
-        "stateSnapshotTemplate": SNAPSHOT_TEMPLATE,
-        "steps": steps,
-    }
-
-
-def _derive_no_material_fallback(binding: Mapping[str, Any]) -> dict[str, Any]:
-    """Deterministic stand-in when no model is available *and* no material exists.
-
-    There is nothing to explain from, so the fallback does not pretend to explain:
-    it says plainly that no model is configured and no material is bound.
-    """
-    thread = binding.get("thread") if isinstance(binding.get("thread"), Mapping) else {}
-    title = (
-        str(thread.get("title") or "").strip()
-        or str(thread.get("problem_statement") or "").strip()
-        or "本节讲解"
-    )
-    summary_markdown = "\n\n".join(
-        [
-            f"## {title}",
-            "当前没有可用的 AI 模型，且这条线程没有绑定资料，所以暂时无法生成讲解。",
-            "配置模型后重新生成，或先绑定资料；在此之前可以直接写草稿，或与教练推演。",
-        ]
-    )
-    point = str(thread.get("problem_statement") or "").strip() or title
-    return {
-        "title": title[:_MAX_TITLE_LENGTH],
-        "summaryMarkdown": summary_markdown,
-        "fallbackBlocks": _fallback_blocks(summary_markdown, [point]),
-        "stateSnapshotTemplate": SNAPSHOT_TEMPLATE,
-        "steps": [{"label": "待生成", "text": point, "page": None}],
-    }
 
 
 # ---------------------------------------------------------------------------
@@ -1415,11 +1338,16 @@ def _needs_generation(
 
     * ``regenerate`` always re-runs the model (explicit refresh);
     * no cache always generates;
+    * a row an older build stored as ``deterministic_fallback`` is **not** a hit:
+      it is a stand-in, not an explanation the model produced, so a request with
+      a working model replaces it instead of serving it forever (#391);
     * ``force_interactive`` upgrades an existing ``static_card`` to
       ``interactive`` — but a cache that is already interactive is a hit;
     * otherwise the cache is a 0-token hit.
     """
     if regenerate or cached is None:
+        return True
+    if _document_provenance(cached) == PROVENANCE_FALLBACK:
         return True
     if force_interactive and _document_complexity(cached) != COMPLEXITY_INTERACTIVE:
         return True
@@ -1451,9 +1379,11 @@ def get_or_generate_unit_explanation(
     * ``regenerate=True`` — calls the model again and refreshes the same record
       in place (same id, revision stays 1), including a static downgrade; a
       model failure with an existing cache is reported and the old row is kept;
-    * no model + no cache — a deterministic ``static_card`` fallback is stored
-      with ``provenance="deterministic_fallback"`` (not a permanent AI result;
-      an explicit regenerate or ``force_interactive`` re-attempts the model).
+    * no model / no cache — the model's own error is reported as it is
+      (``MODEL_NOT_CONFIGURED`` with the settings entry when nothing is
+      configured, ``PROVIDER_REQUEST_FAILED`` when the call failed) and **no row
+      is written**: an explanation is a model capability, never a fabricated
+      placeholder (#391, DEF-07).
     """
     resolved_db_path = Path(db_path) if db_path is not None else default_db_path()
     binding = _resolve_binding(
@@ -1479,7 +1409,6 @@ def get_or_generate_unit_explanation(
             return _response("cache_hit", cached)
         return _generate_and_store(
             binding=binding,
-            cached=cached,
             force_interactive=force_interactive,
             db_path=resolved_db_path,
         )
@@ -1488,35 +1417,23 @@ def get_or_generate_unit_explanation(
 def _generate_and_store(
     *,
     binding: Mapping[str, Any],
-    cached: Mapping[str, Any] | None,
     force_interactive: bool,
     db_path: Path | str,
 ) -> dict[str, Any]:
-    """Call the model (or fall back) and persist the single cache record.
+    """Call the model and persist the single cache record.
 
-    Always invoked while holding the per-cache shard lock, with ``cached`` being
-    the fresh read taken under that lock.
+    Always invoked while holding the per-cache shard lock. A model failure
+    propagates unchanged (``model_access.ModelUnavailable`` /
+    :class:`ExplainerError`): the caller reports it and this function writes
+    nothing, so no stand-in artifact can appear and an existing row is left
+    untouched.
     """
-    try:
-        data = _call_model(binding, force_interactive=force_interactive, db_path=db_path)
-        complexity = data["complexity"]
-        title = data["title"]
-        summary_markdown = data["summaryMarkdown"]
-        steps = data["steps"]
-        provenance = PROVENANCE_MODEL
-    except (ModelUnavailable, ExplainerError):
-        if cached is not None:
-            raise  # keep the old cache; report the model failure
-        derived = (
-            _derive_no_material_fallback(binding)
-            if material_scope_of(binding) == MATERIAL_SCOPE_NONE
-            else _derive_fallback(binding["unit"])
-        )
-        complexity = COMPLEXITY_STATIC
-        title = derived["title"]
-        summary_markdown = derived["summaryMarkdown"]
-        steps = derived["steps"]
-        provenance = PROVENANCE_FALLBACK
+    data = _call_model(binding, force_interactive=force_interactive, db_path=db_path)
+    complexity = data["complexity"]
+    title = data["title"]
+    summary_markdown = data["summaryMarkdown"]
+    steps = data["steps"]
+    provenance = PROVENANCE_MODEL
 
     fallback_points = [step["text"] for step in steps]
     fallback_blocks = _fallback_blocks(summary_markdown, fallback_points)

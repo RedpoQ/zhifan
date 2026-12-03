@@ -19,6 +19,8 @@ import { listConversationArtifacts, type ConversationArtifactRef } from '@/lib/c
 import { WORKSPACE_PATH } from '@/lib/routes'
 import {
   decodeExplainerArtifact,
+  isDeterministicFallback,
+  LEGACY_FALLBACK_NOTICE,
   type ExplainerArtifact,
 } from '@/lib/workspace/explainer-artifact'
 import {
@@ -86,6 +88,7 @@ function ExplainerArticle({
   html,
   summaryMarkdown,
   fallbackBlocks,
+  provenance,
   noMaterial,
   onAppendToNote,
   generating = false,
@@ -95,6 +98,8 @@ function ExplainerArticle({
   html: string
   summaryMarkdown: string
   fallbackBlocks: { kind: string; text: string }[]
+  /** 服务端记录的生成来源；只有认得出的占位来源会被标出来。 */
+  provenance: string
   noMaterial: boolean
   onAppendToNote: (text: string) => void
   generating?: boolean
@@ -143,6 +148,14 @@ function ExplainerArticle({
             data-testid="explainer-no-material"
           >
             未绑定资料：本次讲解使用一般知识，不是来自你的资料。
+          </p>
+        )}
+        {isDeterministicFallback(provenance) && (
+          <p
+            className="mt-2 border-l-2 border-[var(--border-strong)] bg-[var(--surface)] px-3 py-2 text-xs leading-relaxed text-[var(--secondary)]"
+            data-testid="explainer-legacy-fallback"
+          >
+            {LEGACY_FALLBACK_NOTICE}
           </p>
         )}
         <div className="mt-3 whitespace-pre-wrap break-words text-sm leading-relaxed text-[var(--ink)]">
@@ -619,6 +632,7 @@ export function ThreadExplainPane({
             html={selectedState.artifact.html}
             summaryMarkdown={selectedState.artifact.summaryMarkdown}
             fallbackBlocks={selectedState.artifact.fallbackBlocks}
+            provenance={selectedState.artifact.provenance}
             noMaterial={false}
             onAppendToNote={onAppendToNote}
           />
@@ -670,6 +684,7 @@ export function ThreadExplainPane({
           html={doc.html}
           summaryMarkdown={doc.summaryMarkdown}
           fallbackBlocks={doc.fallbackBlocks}
+          provenance={doc.provenance}
           noMaterial={noMaterial}
           onAppendToNote={onAppendToNote}
           generating={generating}

@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type {
   BudgetConflictResult,
+  EvidenceCandidate,
   ExternalReportParse,
   ExternalReportWrite,
   GoalDetail,
@@ -35,6 +36,8 @@ vi.mock('@/lib/clients/goals', async (importOriginal) => {
     getBudgetConflicts: vi.fn(),
     parseExternalReport: vi.fn(),
     recordExternalReport: vi.fn(),
+    listEvidenceCandidates: vi.fn(),
+    linkGoalEvidence: vi.fn(),
   }
 })
 
@@ -90,6 +93,8 @@ const changeGoalLifecycle = vi.mocked(client.changeGoalLifecycle)
 const updatePlanTask = vi.mocked(client.updatePlanTask)
 const getGoalProgress = vi.mocked(client.getGoalProgress)
 const getBudgetConflicts = vi.mocked(client.getBudgetConflicts)
+const listEvidenceCandidates = vi.mocked(client.listEvidenceCandidates)
+const linkGoalEvidence = vi.mocked(client.linkGoalEvidence)
 const parseExternalReport = vi.mocked(client.parseExternalReport)
 const recordExternalReport = vi.mocked(client.recordExternalReport)
 
@@ -837,5 +842,139 @@ describe('GoalsPage lifecycle feedback ordering', () => {
     await user.click(screen.getByRole('button', { name: '暂停' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('目标写入失败')
     expect(screen.queryByTestId('goal-lifecycle-notice')).not.toBeInTheDocument()
+  })
+})
+
+// ---------------------------------------------------------------------------
+// #392：目标证据栏按显式绑定的能力版本读回支持、反例与覆盖。
+// 无绑定说“证据不足”，不把“还没关联”写成“能力为零”。
+// ---------------------------------------------------------------------------
+describe('GoalsPage evidence column', () => {
+  function linkedProjection(): GoalProgress {
+    const base = projection()
+    return {
+      ...base,
+      progress: {
+        ...base.progress,
+        evidenceConclusion: {
+          kind: 'evidence_conclusion',
+          status: 'sealed_model_present',
+          goalVersionId: 'goal_version_1',
+          goalVersionNo: 1,
+          goalVersionCount: 1,
+          objectiveProfiles: [
+            {
+              objectiveId: 'objective_1',
+              objectiveVersionId: 'objective_version_1',
+              status: 'bounded_profile',
+              supported: true,
+              contested: false,
+              coverageStatus: 'observed',
+              supportingCount: 1,
+              counterCount: 0,
+              supportingAttemptIds: ['attempt-1'],
+              counterAttemptIds: [],
+              limitations: ['criterion_text_contract_observation_only'],
+              masteryPercent: null,
+            },
+          ],
+          combinedPercentage: null,
+          limitations: ['bounded_per_objective_version', 'not_a_global_mastery_rate'],
+          note: '逐 ObjectiveVersion 的有界结论；不合并为全局掌握率。',
+          combinedWithOthers: false,
+        },
+      },
+    }
+  }
+
+  it('显示绑定的目标版本与其能力版本，并说明支持数、反例与覆盖', async () => {
+    listGoals.mockResolvedValue({ goals: [summary()], total: 1 })
+    getGoal.mockResolvedValue(detail({ strictModel: {
+      goalVersionCount: 1,
+      capabilityModel: 'sealed_versions_present',
+      intentBinding: 'not_bound',
+    } }))
+    getGoalProgress.mockResolvedValue(linkedProjection())
+
+    renderGoals('/goals/goal-1')
+
+    const panel = await screen.findByTestId('goal-evidence-panel')
+    expect(panel).toHaveAttribute('data-evidence-status', 'sealed_model_present')
+    expect(panel).toHaveAttribute('data-evidence-goal-version-id', 'goal_version_1')
+    expect(panel).toHaveAttribute('data-evidence-goal-version-no', '1')
+    expect(within(panel).getByText(/已关联第 1 版目标证据/)).toBeInTheDocument()
+    expect(within(panel).getByText(/objective_version_1/)).toBeInTheDocument()
+    expect(within(panel).getByText(/有 1 条支持证据 · 无反例 · 覆盖 observed/)).toBeInTheDocument()
+    expect(panel).not.toHaveTextContent('%')
+  })
+
+  it('无绑定时说证据不足，并能显式关联一个已有可核验版本', async () => {
+    const user = userEvent.setup()
+    listGoals.mockResolvedValue({ goals: [summary()], total: 1 })
+    getGoal.mockResolvedValue(detail())
+    listEvidenceCandidates.mockResolvedValue({
+      readOnly: true,
+      candidates: [
+        {
+          objectiveVersionId: 'objective_version_1',
+          objectiveId: 'objective_1',
+          versionNo: 1,
+          actionText: '回忆并写出',
+          contentText: '资料中的定义',
+          documentIds: ['doc-1'],
+          documentTitles: ['提取练习.md'],
+          learningUnitCount: 1,
+          freshness: 'current',
+          linkable: true,
+          claimProfile: {
+            status: 'bounded_profile',
+            supported: true,
+            contested: false,
+            coverageStatus: 'observed',
+            supportingCount: 1,
+            counterCount: 0,
+            limitations: [],
+            masteryPercent: null,
+          },
+        },
+      ] satisfies EvidenceCandidate[],
+      total: 1,
+      limit: 50,
+      limitations: [],
+      note: '',
+    })
+    linkGoalEvidence.mockResolvedValue({
+      status: 'applied',
+      goalVersion: {
+        id: 'goal_version_1',
+        goalId: 'goal-1',
+        versionNo: 1,
+        outcomeText: '写一个小工具',
+        mode: 'mastery',
+        deadline: null,
+        scopeJson: '{"documentIds":["doc-1"]}',
+        sealedAt: '2026-11-07T04:00:00+00:00',
+        objectiveBindings: [],
+      },
+      goal: detail(),
+    })
+
+    renderGoals('/goals/goal-1')
+
+    const panel = await screen.findByTestId('goal-evidence-panel')
+    expect(within(panel).getByText(/证据不足，不等于能力为零/)).toBeInTheDocument()
+
+    await user.click(within(panel).getByRole('button', { name: '选择已有可核验版本' }))
+    await user.click(await within(panel).findByRole('checkbox', { name: /回忆并写出/ }))
+    await user.click(within(panel).getByRole('button', { name: /关联所选版本/ }))
+
+    await waitFor(() =>
+      expect(linkGoalEvidence).toHaveBeenCalledWith('goal-1', {
+        objectiveVersionIds: ['objective_version_1'],
+        documentIds: ['doc-1'],
+      }),
+    )
+    // 关联成功后重新读取详情与进度：证据栏以下一次投影为准。
+    await waitFor(() => expect(getGoalProgress).toHaveBeenCalledTimes(2))
   })
 })

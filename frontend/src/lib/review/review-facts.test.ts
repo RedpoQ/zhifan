@@ -319,7 +319,7 @@ describe('creating a unit review', () => {
 describe('write failure copy', () => {
   it('explains a refused transition instead of echoing a bare 409', () => {
     const refused = new ReviewApiError('不能从 prepared 变为 completed。', 'INVALID_SESSION_TRANSITION', 409)
-    expect(reviewWriteFailure(refused)).toContain('开始这回复习')
+    expect(reviewWriteFailure(refused)).toContain('已经结束')
 
     const stale = new ReviewApiError('复习会话状态已变化，请重新读取。', 'REVISION_CONFLICT', 409)
     expect(reviewWriteFailure(stale)).toContain('版本已过期')

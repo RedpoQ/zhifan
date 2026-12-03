@@ -1,20 +1,20 @@
 /**
- * ReviewView 骨架（W6-02）。
+ * 复习会话在共享工作区里的视图（W6-02 / #120）。
  *
  * 形状来自 W3 的 `lib/workspace/view-adapter.ts`（契约 §1.6）与 W0 的内容注册表。
  * 本文件只导出渲染器；adapter 在 `review-session-adapter.ts`，注册表条目内联在
  * `components/workspace-host/registry.ts`（`renderer: ReviewTabContent` +
  * `new ReviewSessionAdapter`），不挂路由。
  *
- * 本骨架刻意只读：
- * - 它展示真实会话的 scope、生命周期、题目、提示与回答，且提示与回答分栏呈现；
- * - 它不提供“提交评分/已掌握”按钮，因为后端没有这种语义（completed ≠ mastered）；
- * - 作答输入框只是本地草稿，用于 `isDirty()/serializeState()` 与 W6-04 的作答组件
- *   接入；本轮不发写请求，避免出现“看起来能保存但其实没保存”的假交互。
+ * 边界：
+ * - 读与写都走已有 `ReviewSession` 端点（activate / responses / close），状态转换
+ *   仍只由 `review_session_service` 决定；这里不另造 Attempt、ReviewTask 或评分；
+ * - `prepared` 打开即开始（入口本身就是「开始这回复习」），`active` 才能作答；
+ * - 没有“提交评分/已掌握”按钮，因为后端没有这种语义（completed ≠ mastered）；
+ * - 写入失败只影响这一次写入，已读到的会话保留在页面上并附可读错误。
  */
 
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
-import { Link, useInRouterContext } from 'react-router-dom'
+import { useCallback, useEffect, useMemo, useSyncExternalStore } from 'react'
 
 import {
   LEGACY_REVIEW_STATUS_LABELS,
@@ -33,6 +33,7 @@ import {
 } from '@/lib/review/review-labels'
 import { sourceRef } from '@/lib/review/review-facts'
 
+import { Button } from '@/components/ui/button'
 import type { TabRendererProps } from '@/components/workspace-host/registry'
 import { NextStepBar } from '@/components/workspace-host/NextStepBar'
 import { SourceBar } from '@/components/workspace-host/SourceBar'
@@ -40,6 +41,7 @@ import { openContent } from '@/lib/workspace/open-content'
 import { teachingArtifactSteps, teachingArtifactTarget } from '@/lib/workspace/next-step'
 
 import { ReviewSessionAdapter } from './review-session-adapter'
+import { ReviewAnswerForm } from './ReviewAnswerForm'
 
 function scopeSummary(session: ReviewSession): string {
   const scope = session.scope as Record<string, unknown>
@@ -82,7 +84,7 @@ function PromptList({
   if (prompts.length === 0) {
     return (
       <p className="text-sm text-muted-foreground" data-testid="review-empty-prompts">
-        还没有题目。题目与提示由作答组件（W6-04）接入后写入。
+        这次复习还没有题目。开始复习时会把第一道回忆题写进这个会话。
       </p>
     )
   }
@@ -130,7 +132,7 @@ function PromptList({
                   <ul className="space-y-2">
                     {promptResponses.map((response) => (
                       <li key={response.id}>
-                        <p>{response.body}</p>
+                        <p data-testid="review-response-body">{response.body}</p>
                         <p className="text-muted-foreground" data-testid="review-self-assessment">
                           {response.selfAssessment === null
                             ? '未自评'
@@ -244,18 +246,26 @@ function NextSuggestionPanel({ suggestion }: { suggestion: ReviewNextSuggestion 
   )
 }
 
-/** 复习会话的只读骨架。写操作（开始/作答/转教学）在 W6-04/W6-06 接入。 */
+/** 复习会话视图：读取、开始、作答、收尾都在同一个会话上完成。 */
 export function ReviewView({ adapter }: { adapter: ReviewSessionAdapter }) {
-  const inRouter = useInRouterContext()
   const snapshot = useSyncExternalStore(adapter.subscribe, adapter.getSnapshot, adapter.getSnapshot)
-  const [draft, setDraft] = useState(() => adapter.getViewState().draft)
-  const [selectedPromptId, setSelectedPromptId] = useState<string | null>(
-    () => adapter.getViewState().selectedPromptId,
+  const write = useSyncExternalStore(adapter.subscribe, adapter.getWriteState, adapter.getWriteState)
+  const draft = useSyncExternalStore(adapter.subscribe, adapter.getDraft, adapter.getDraft)
+  const selectedPromptId = useSyncExternalStore(
+    adapter.subscribe,
+    adapter.getSelectedPromptId,
+    adapter.getSelectedPromptId,
   )
+  const sessionState = snapshot.status === 'ready' ? snapshot.session.state : null
+
+  // 入口就是「开始这回复习」：读到的 prepared 会话当场激活。重复尝试由
+  // adapter 按 `会话@revision` 去重，失败后交给用户而不是自动循环。
+  useEffect(() => {
+    void adapter.ensureActive()
+  }, [adapter, sessionState])
 
   const onDraftChange = useCallback(
     (value: string) => {
-      setDraft(value)
       adapter.setDraft(value)
     },
     [adapter],
@@ -263,7 +273,6 @@ export function ReviewView({ adapter }: { adapter: ReviewSessionAdapter }) {
 
   const onSelectPrompt = useCallback(
     (promptId: string) => {
-      setSelectedPromptId(promptId)
       adapter.selectPrompt(promptId)
     },
     [adapter],
@@ -297,6 +306,8 @@ export function ReviewView({ adapter }: { adapter: ReviewSessionAdapter }) {
     responses: [],
     teachingSegments: [],
   }
+  const selectedPrompt =
+    records.prompts.find((prompt) => prompt.id === selectedPromptId) ?? records.prompts[0] ?? null
 
   return (
     <div className="space-y-4 p-4" data-testid="review-view" data-state={session.state}>
@@ -318,22 +329,23 @@ export function ReviewView({ adapter }: { adapter: ReviewSessionAdapter }) {
           状态：{STATE_LABELS[session.state]} · revision {session.revision}
           {session.activityId ? ` · 活动 ${session.activityId}` : ''}
         </p>
-        <p
-          role="note"
-          data-testid="review-readonly-notice"
-          className="flex flex-wrap items-center justify-between gap-2 rounded border border-[var(--border)] bg-[var(--surface-soft)] px-3 py-2 text-xs text-[var(--secondary)]"
-        >
-          <span>当前为只读预览：工作区暂不支持直接作答或提交。</span>
-          {inRouter ? (
-            <Link to="/review" className="font-medium text-[var(--primary)] underline underline-offset-2">
-              前往复习页作答
-            </Link>
-          ) : (
-            <a href="/review" className="font-medium text-[var(--primary)] underline underline-offset-2">
-              前往复习页作答
-            </a>
-          )}
-        </p>
+        {session.state === 'prepared' ? (
+          <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--secondary)]">
+            <p role="status" data-testid="review-activating">
+              {write.error === null ? '正在开始这回复习…' : '这次复习还没有开始。'}
+            </p>
+            {write.error === null ? null : (
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() => void adapter.retryActivation()}
+                disabled={write.pending}
+              >
+                重新开始这回复习
+              </Button>
+            )}
+          </div>
+        ) : null}
         {session.state === 'completed' || session.state === 'abandoned' ? (
           <p className="rounded border border-border bg-muted px-2 py-1 text-xs" data-testid="review-completion-notice">
             {REVIEW_COMPLETION_NOTICE}
@@ -349,17 +361,42 @@ export function ReviewView({ adapter }: { adapter: ReviewSessionAdapter }) {
         onSelect={onSelectPrompt}
       />
 
-      <label className="block space-y-1 text-sm">
-        <span className="font-medium">作答草稿（本地）</span>
-        <textarea
-          value={draft}
-          onChange={(event) => onDraftChange(event.target.value)}
-          rows={4}
-          className="w-full rounded border border-border bg-background p-2 text-sm"
-          placeholder="先写下你的回答；提交能力在 W6-04 接入。"
-          data-testid="review-draft"
+      {write.error === null ? null : (
+        <p
+          role="alert"
+          data-testid="review-write-error"
+          className="rounded border border-[var(--border)] bg-[var(--surface-soft)] px-3 py-2 text-xs text-[var(--error-text)]"
+        >
+          {write.error}
+        </p>
+      )}
+
+      {session.state === 'active' && selectedPrompt !== null ? (
+        <ReviewAnswerForm
+          key={selectedPrompt.id}
+          prompt={selectedPrompt}
+          draft={draft}
+          pending={write.pending}
+          onDraftChange={onDraftChange}
+          onSubmit={(body) => void adapter.submitAnswer(body)}
         />
-      </label>
+      ) : null}
+
+      {session.state === 'active' ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            variant="secondary"
+            onClick={() => void adapter.endSession('completed')}
+            disabled={write.pending}
+          >
+            结束这一轮复习
+          </Button>
+          <span className="text-xs text-muted-foreground">
+            结束只表示这次活动结束；它不等于已经掌握。
+          </span>
+        </div>
+      ) : null}
 
       <TeachingSegmentList segments={records.teachingSegments} />
 

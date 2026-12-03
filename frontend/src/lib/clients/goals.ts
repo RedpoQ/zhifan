@@ -270,6 +270,11 @@ const KNOWN_CODES = new Set([
   'INVALID_EXTERNAL_RECORD',
   'INVALID_DEDUPE_KEY',
   'GOAL_ARCHIVED',
+  'INVALID_EVIDENCE_LINK',
+  'OBJECTIVE_VERSION_NOT_FOUND',
+  'OBJECTIVE_VERSION_STALE',
+  'EVIDENCE_SCOPE_MISMATCH',
+  'EVIDENCE_OBJECTIVE_CONFLICT',
 ])
 
 export class GoalApiError extends Error {
@@ -652,6 +657,9 @@ export type EvidenceObjectiveProfile = {
   coverageStatus?: string
   supportingCount?: number
   counterCount?: number
+  /** The exact Attempts behind the counts: the goal reads the same evidence. */
+  supportingAttemptIds?: string[]
+  counterAttemptIds?: string[]
   limitations?: string[]
   masteryPercent?: null
 }
@@ -777,6 +785,88 @@ export function getGoalProgress(goalId: string, signal?: AbortSignal): Promise<G
 
 export function getGoalsProgress(signal?: AbortSignal): Promise<ProgressOverview> {
   return request<ProgressOverview>('GET', '/api/goals/progress', { signal })
+}
+
+/**
+ * 可关联的已有能力版本（已密封、带资料）。
+ *
+ * 只读、与具体目标无关：新建目标前就要能选。`linkable` 为假时 `freshness`
+ * 说明原因（资料已重新解析），列表仍显示它，而不是让它凭空消失。
+ */
+export type EvidenceCandidate = {
+  objectiveVersionId: string
+  objectiveId: string
+  versionNo: number
+  actionText: string
+  contentText: string
+  documentIds: string[]
+  documentTitles: string[]
+  learningUnitCount: number
+  freshness: 'current' | 'stale' | 'unavailable' | 'unknown' | 'not_applicable'
+  linkable: boolean
+  claimProfile: {
+    status: 'bounded_profile'
+    supported: boolean
+    contested: boolean
+    coverageStatus: string
+    supportingCount: number
+    counterCount: number
+    limitations: string[]
+    masteryPercent: null
+  } | null
+}
+
+export type EvidenceCandidateList = {
+  readOnly: true
+  candidates: EvidenceCandidate[]
+  total: number
+  limit: number
+  limitations: string[]
+  note: string
+}
+
+export function listEvidenceCandidates(signal?: AbortSignal): Promise<EvidenceCandidateList> {
+  return request<EvidenceCandidateList>('GET', '/api/goals/evidence-candidates', { signal })
+}
+
+export type EvidenceLinkInput = {
+  /** Already sealed capability versions the user picked by hand. */
+  objectiveVersionIds: string[]
+  /** The material scope the goal covers; every chosen version must sit inside it. */
+  documentIds: string[]
+}
+
+export type EvidenceLinkWrite = {
+  status: 'applied' | 'unchanged'
+  goalVersion: {
+    id: string
+    goalId: string
+    versionNo: number
+    outcomeText: string
+    mode: 'exam' | 'mastery'
+    deadline: string | null
+    scopeJson: string
+    sealedAt: string | null
+    objectiveBindings: { goalVersionId: string; objectiveId: string; objectiveVersionId: string }[]
+  }
+  goal: GoalDetail
+}
+
+/**
+ * 显式把已有能力版本关联到目标（#392）。
+ *
+ * 关联本身不产生证据：它只声明“这个目标的证据栏读这几个版本”。同一组版本重发
+ * 返回 `unchanged`，不会堆出重复的历史版本。
+ */
+export function linkGoalEvidence(
+  goalId: string,
+  input: EvidenceLinkInput,
+  signal?: AbortSignal,
+): Promise<EvidenceLinkWrite> {
+  return request<EvidenceLinkWrite>('POST', `${goalPath(goalId)}/evidence-links`, {
+    json: input,
+    signal,
+  })
 }
 
 export function getBudgetConflicts(
