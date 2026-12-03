@@ -191,6 +191,33 @@ ffmpeg -framerate 1 -i evidence/frames/frame-%05d.png -c:v libvpx-vp9 session.we
 
 录像与帧序列只留在本地 `.logs/`，不进 PR 证据，也不进 nightly 的 artifact 白名单以外的地方。
 
+### 10.2 探索性运行
+
+`explore.mjs` 以「第一次使用者」身份走界面，产出固定结构，不再是自由文本流水账：
+
+- `evidence/explore/exploration.md`：环境（候选、窗口尺寸、主题、减弱动效、聚焦）、走过的路径（每步意图 / 操作 / 期望 / 实际 / 截图）、障碍清单。
+- `evidence/explore/exploration.json`：同一份事实的机读版本。
+
+障碍类别固定五类，与分流方式一一对应：
+
+| 类别 | 含义 |
+| --- | --- |
+| `cannot-complete` | 走到这一步就卡住，没有别的路径 |
+| `needs-guessing` | 界面没说，只能靠试 |
+| `copy-unclear` | 字都在，但不知道要我做什么 |
+| `visual-anomaly` | 重叠、截断、闪动、对齐错位 |
+| `needs-model` | 只有配了 Provider 才能继续 |
+
+一条障碍转成 issue 起草（**只打印到 stdout，从不提交**）：
+
+```bash
+node .claude/skills/verify-zhifan-desktop/scripts/explore-to-issue.mjs <run-dir> --obstacle <n>
+```
+
+自动建 issue 会把一次走查变成一堆低信号条目，所以这一步刻意留给人。
+
+**探索性运行不是回归证据。** 它没有断言，不能作为「已验证」引用。修完之后要在 `features/` 对应功能地图上补一条可复跑的断言，而不是重跑探索当作通过。
+
 ## 11. CI 策略
 
 - PR 与 `main` 推送**不**跑本 Skill：仍是 [TEST_GATE](TEST_GATE.md) 的定向门禁（含 Rust + `--no-bundle` 构建）。

@@ -113,8 +113,22 @@ node .claude/skills/verify-zhifan-desktop/scripts/explore.mjs <run-dir>
 ```
 
 `explore.mjs` 是一个按行输入的小命令行：`ui` 打印当前屏的可交互结构，`click <css>`、`type <css> <文本>`、
-`file <css> <路径>`、`shot <name>`、`back`、`url`、`api <GET 路径>`、`quit`。探索时不要读源码找路径，先按屏幕上的名字走；
-走不通就截图 + 复述「我想做什么 → 看到什么 → 卡在哪」，这段记录就是用户障碍的复现材料（写进 `<run-dir>/evidence/exploration.md` 或 issue）。
+`file <css> <路径>`、`shot <name>`、`step <意图>`、`expect <文本>`、`actual <文本>`、`obstacle <类别> <描述>`、
+`note <文本>`、`back`、`url`、`api <GET 路径>`、`quit`。探索时不要读源码找路径，先按屏幕上的名字走。
+
+记录有固定结构，写在 `<run-dir>/evidence/explore/`：
+
+- `exploration.md`：环境（候选、窗口尺寸、主题、减弱动效）、走过的路径（每步意图/操作/期望/实际/截图）、障碍清单。
+- `exploration.json`：同一份事实的机读版本。
+- 障碍类别固定五类：`cannot-complete`、`needs-guessing`、`copy-unclear`、`visual-anomaly`、`needs-model`。
+
+一条障碍转成 issue 起草（只打印，不提交）：
+
+```bash
+node .claude/skills/verify-zhifan-desktop/scripts/explore-to-issue.mjs <run-dir> --obstacle <n>
+```
+
+**探索性运行不是回归证据**：它没有断言，不能作为「已验证」引用。修复要在功能地图上补一条可复跑的断言。
 
 ## 6. Evidence
 
@@ -165,6 +179,7 @@ ss -ltnp | rg 'WebKitWebDriver|zhifan-desktop' || true
 | `.claude/skills/verify-zhifan-desktop/scripts/lib/evidence.mjs` | 截图/结构/动作/计数/录像 |
 | `.claude/skills/verify-zhifan-desktop/scripts/install-webkit-driver.sh` | 无 root 取 WebKitWebDriver（`apt-get download` + `dpkg -x`），版本与已装 `libwebkit2gtk` 对齐 |
 | `.claude/skills/verify-zhifan-desktop/scripts/explore.mjs` | 探索性测试的交互入口 |
+| `.claude/skills/verify-zhifan-desktop/scripts/explore-to-issue.mjs` | 把一条探索障碍转成 issue 起草（只打印） |
 
 首次在新机器上跑：
 
