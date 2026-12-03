@@ -549,9 +549,14 @@ $pycBefore = @(Get-ChildItem -LiteralPath $stagedApp -Recurse -File -Filter "*.p
 $compileStarted = Get-Date
 Push-Location $stagingBackend
 try {
-    & $stagedPython -m compileall -q --invalidation-mode checked-hash $stagedApp
+    & $stagedPython -I -B -m compileall -q --invalidation-mode checked-hash $stagedApp
     if ($LASTEXITCODE -ne 0) {
         throw "portable bytecode precompilation failed (python -m compileall)"
+    }
+    $precompileStartup = Join-Path $repoRoot "scripts\precompile_portable_startup.py"
+    & $stagedPython -I -B $precompileStartup $stagingBackend
+    if ($LASTEXITCODE -ne 0) {
+        throw "portable Python startup dependency precompilation failed"
     }
 }
 finally {
