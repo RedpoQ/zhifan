@@ -1,26 +1,26 @@
 /**
- * 「先找后建」是单元 → 学习线程的唯一创建规则（Issue #288 P3）。
+ * 「一个资料单元只有一条学习线程」是服务端裁决的（Issue #389）。
  *
  * 学习地图的「开始学习」与工作台内的知识导图都调用 `findOrCreateUnitThread`，
- * 所以这里断言的是共用的语义：同单元已有线程就重开，绝不再建第二个。
+ * 所以这里断言的是共用的语义：普通打开只发一次请求，落到服务端给出的那条线程；
+ * 重复打开不会再建第二条，也不会把「复用」当成新建去通知线程列表刷新。
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
-  createStudyThread,
-  listStudyThreads,
   notifyStudyThreadsChanged,
+  openUnitThread,
+  type OpenUnitThreadResult,
   type StudyThreadBundle,
   type StudyThreadSummary,
 } from '@/lib/clients/study-threads'
 import { findOrCreateUnitThread } from './open-unit-thread'
 
 vi.mock('@/lib/clients/study-threads', () => ({
-  createStudyThread: vi.fn(),
-  listStudyThreads: vi.fn(),
   nextIdempotencyKey: vi.fn(() => 'open-unit-1'),
   notifyStudyThreadsChanged: vi.fn(),
+  openUnitThread: vi.fn(),
 }))
 
 const UNIT = {
@@ -50,9 +50,9 @@ function threadSummary(overrides: Partial<StudyThreadSummary> = {}): StudyThread
   }
 }
 
-function createdBundle(threadId: string): StudyThreadBundle {
+function opened(threadId: string, status: OpenUnitThreadResult['status']): OpenUnitThreadResult {
   const thread = threadSummary({ id: threadId })
-  return {
+  const bundle: StudyThreadBundle = {
     thread,
     artifactNoteState: { status: 'missing', note: null },
     sourceState: { status: 'ready', source: thread.sourceRef, detail: null },
@@ -61,6 +61,7 @@ function createdBundle(threadId: string): StudyThreadBundle {
     latestSubmission: null,
     schedule: null,
   }
+  return { status, bundle }
 }
 
 const signal = new AbortController().signal
@@ -70,71 +71,80 @@ beforeEach(() => {
 })
 
 describe('findOrCreateUnitThread', () => {
-  it('creates the thread with the unit sourceRef when the unit has none', async () => {
-    vi.mocked(listStudyThreads).mockResolvedValue({ threads: [], nextCursor: null })
-    vi.mocked(createStudyThread).mockResolvedValue({
-      status: 'applied',
-      bundle: createdBundle('thread-new'),
-    })
+  it('asks the server to open the unit instead of listing threads first', async () => {
+    vi.mocked(openUnitThread).mockResolvedValue(opened('thread-new', 'applied'))
 
     await expect(findOrCreateUnitThread(UNIT, signal)).resolves.toBe('thread-new')
 
-    expect(createStudyThread).toHaveBeenCalledTimes(1)
-    expect(createStudyThread).toHaveBeenCalledWith({
-      idempotencyKey: 'open-unit-1',
-      title: '一、分层模型',
-      problemStatement: '摘要',
-      sourceRef: { documentId: 'doc-1', learningUnitId: 'lu-1' },
-    })
+    expect(openUnitThread).toHaveBeenCalledTimes(1)
+    expect(openUnitThread).toHaveBeenCalledWith(
+      {
+        idempotencyKey: 'open-unit-1',
+        title: '一、分层模型',
+        problemStatement: '摘要',
+        sourceRef: { documentId: 'doc-1', learningUnitId: 'lu-1' },
+      },
+      signal,
+    )
     expect(notifyStudyThreadsChanged).toHaveBeenCalledTimes(1)
   })
 
-  it('reopens the existing thread instead of creating a second one', async () => {
-    vi.mocked(listStudyThreads).mockResolvedValue({
-      threads: [threadSummary({ id: 'thread-existing' })],
-      nextCursor: null,
-    })
+  it('reopens the thread the server already had without announcing a new one', async () => {
+    vi.mocked(openUnitThread).mockResolvedValue(opened('thread-existing', 'reused'))
 
     await expect(findOrCreateUnitThread(UNIT, signal)).resolves.toBe('thread-existing')
 
-    expect(createStudyThread).not.toHaveBeenCalled()
+    expect(openUnitThread).toHaveBeenCalledTimes(1)
     expect(notifyStudyThreadsChanged).not.toHaveBeenCalled()
   })
 
-  it('does not reuse a thread of the same unit id from another document', async () => {
-    vi.mocked(listStudyThreads).mockResolvedValue({
-      threads: [
-        threadSummary({
-          id: 'thread-other-doc',
-          sourceRef: { documentId: 'doc-2', learningUnitId: 'lu-1' },
-        }),
-      ],
-      nextCursor: null,
-    })
-    vi.mocked(createStudyThread).mockResolvedValue({
-      status: 'applied',
-      bundle: createdBundle('thread-new'),
-    })
+  it('does not announce a new thread when the server replays the same command', async () => {
+    vi.mocked(openUnitThread).mockResolvedValue(opened('thread-replayed', 'already_applied'))
 
-    await expect(findOrCreateUnitThread(UNIT, signal)).resolves.toBe('thread-new')
-    expect(createStudyThread).toHaveBeenCalledTimes(1)
+    await expect(findOrCreateUnitThread(UNIT, signal)).resolves.toBe('thread-replayed')
+
+    expect(notifyStudyThreadsChanged).not.toHaveBeenCalled()
   })
 
-  it('finds the thread on a later list page', async () => {
-    vi.mocked(listStudyThreads)
-      .mockResolvedValueOnce({
-        threads: [
-          threadSummary({
-            id: 'thread-2',
-            sourceRef: { documentId: 'doc-2', learningUnitId: 'lu-2' },
-          }),
-        ],
-        nextCursor: 'page-2',
-      })
-      .mockResolvedValueOnce({ threads: [threadSummary({ id: 'thread-9' })], nextCursor: null })
+  it('sends the document so two documents sharing a unit label stay apart', async () => {
+    vi.mocked(openUnitThread).mockResolvedValue(opened('thread-other-doc', 'applied'))
 
-    await expect(findOrCreateUnitThread(UNIT, signal)).resolves.toBe('thread-9')
-    expect(listStudyThreads).toHaveBeenCalledTimes(2)
-    expect(createStudyThread).not.toHaveBeenCalled()
+    await findOrCreateUnitThread({ ...UNIT, documentId: 'doc-2' }, signal)
+
+    expect(vi.mocked(openUnitThread).mock.calls[0][0].sourceRef).toEqual({
+      documentId: 'doc-2',
+      learningUnitId: 'lu-1',
+    })
+  })
+
+  it('lets two concurrent opens converge on the thread the server returns', async () => {
+    const gate: { release?: () => void } = {}
+    const released = new Promise<void>((resolve) => {
+      gate.release = resolve
+    })
+    vi.mocked(openUnitThread).mockImplementation(async () => {
+      // Both calls are in flight before either answer arrives, which is what two
+      // browser tabs clicking 「开始学习」 at the same moment look like.
+      await released
+      return opened('thread-shared', 'reused')
+    })
+
+    const first = findOrCreateUnitThread(UNIT, signal)
+    const second = findOrCreateUnitThread(UNIT, signal)
+    gate.release?.()
+
+    await expect(Promise.all([first, second])).resolves.toEqual([
+      'thread-shared',
+      'thread-shared',
+    ])
+    expect(openUnitThread).toHaveBeenCalledTimes(2)
+    expect(notifyStudyThreadsChanged).not.toHaveBeenCalled()
+  })
+
+  it('surfaces a failed open instead of pretending a thread exists', async () => {
+    vi.mocked(openUnitThread).mockRejectedValue(new Error('读取学习线程失败'))
+
+    await expect(findOrCreateUnitThread(UNIT, signal)).rejects.toThrow('读取学习线程失败')
+    expect(notifyStudyThreadsChanged).not.toHaveBeenCalled()
   })
 })

@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import * as api from '@/lib/api'
 import type { DocumentDetailResponse, LearningUnitResponse } from '@/lib/api-types'
+import { workspaceStore } from '@/lib/workspace/workspace-store'
 import {
   createReviewSession,
   recordReviewPrompt,
@@ -86,9 +87,14 @@ function makePrompt(overrides: Partial<ReviewPrompt> = {}): ReviewPrompt {
   }
 }
 
-function ReviewTarget() {
+function WorkspacePathProbe() {
   const location = useLocation()
-  return <p data-testid="review-target">{location.pathname}</p>
+  return <p data-testid="workspace-path">{location.pathname}</p>
+}
+
+function workspaceContent() {
+  const state = workspaceStore.getSnapshot()
+  return Object.values(state.layout.panes).flatMap((pane) => pane.tabs.map((tab) => tab.content))
 }
 
 function renderLearningMap() {
@@ -108,7 +114,7 @@ function renderLearningMap() {
     <MemoryRouter initialEntries={['/analysis/doc-1']}>
       <Routes>
         <Route path="/analysis/:documentId" element={<AnalysisPage />} />
-        <Route path="/review" element={<ReviewTarget />} />
+        <Route path="/learning" element={<WorkspacePathProbe />} />
       </Routes>
     </MemoryRouter>,
   )
@@ -117,6 +123,7 @@ function renderLearningMap() {
 beforeEach(() => {
   vi.resetAllMocks()
   localStorage.clear()
+  workspaceStore.reset()
   createReviewSessionMock.mockResolvedValue({ status: 'applied', session: makeSession() })
   recordReviewPromptMock.mockResolvedValue({ status: 'applied', prompt: makePrompt() })
 })
@@ -149,8 +156,11 @@ describe('学习地图：为单元创建一次真实复习', () => {
     expect(promptInput.body).toContain('主题一 内存模型')
     expect(promptInput.dedupeKey).toMatch(/^review-page-prompt:/)
 
-    // 创建成功后进入复习页，而不是留在一个不写库的链接上。
-    expect(await screen.findByTestId('review-target')).toHaveTextContent('/review')
+    // 创建成功后把同一个会话开进中央工作区，而不是跳到已被重定向的旧复习页。
+    await waitFor(() =>
+      expect(workspaceContent()).toContainEqual({ kind: 'review', id: 's-new' }),
+    )
+    expect(await screen.findByTestId('workspace-path')).toHaveTextContent('/learning')
   })
 
   it('opens a new round when today’s earlier review for this unit is already finished', async () => {
@@ -181,7 +191,10 @@ describe('学习地图：为单元创建一次真实复习', () => {
 
     await waitFor(() => expect(recordReviewPromptMock).toHaveBeenCalledTimes(1))
     expect(recordReviewPromptMock.mock.calls[0][0]).toBe('s-round2')
-    expect(await screen.findByTestId('review-target')).toHaveTextContent('/review')
+    await waitFor(() =>
+      expect(workspaceContent()).toContainEqual({ kind: 'review', id: 's-round2' }),
+    )
+    expect(await screen.findByTestId('workspace-path')).toHaveTextContent('/learning')
   })
 
   it('reports a failed creation instead of pretending the session exists', async () => {
@@ -195,7 +208,8 @@ describe('学习地图：为单元创建一次真实复习', () => {
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent('资料不存在。')
     expect(recordReviewPromptMock).not.toHaveBeenCalled()
-    expect(screen.queryByTestId('review-target')).not.toBeInTheDocument()
+    expect(workspaceContent()).not.toContainEqual({ kind: 'review', id: 's-new' })
+    expect(screen.queryByTestId('workspace-path')).not.toBeInTheDocument()
   })
 
   it('keeps the session visible when only the prompt write fails', async () => {
@@ -208,9 +222,11 @@ describe('学习地图：为单元创建一次真实复习', () => {
 
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent('复习会话已创建，但题目没有写入')
-    expect(within(alert).getByRole('link', { name: '去复习页查看' })).toHaveAttribute(
-      'href',
-      '/review',
+    // 会话真的存在：入口必须能把人送到那个真实会话，而不是一个被重定向的旧页面。
+    await user.click(within(alert).getByRole('button', { name: '在工作区打开这次复习' }))
+    await waitFor(() =>
+      expect(workspaceContent()).toContainEqual({ kind: 'review', id: 's-new' }),
     )
+    expect(await screen.findByTestId('workspace-path')).toHaveTextContent('/learning')
   })
 })

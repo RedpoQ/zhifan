@@ -157,7 +157,7 @@ Agent 以**首次使用者**身份操作：只给目标和空运行目录，不�
 | `material-journey` | 资料陪学、笔记、无 Provider 边界、断点恢复 | 见 §9 |
 | `free-journey` | 自由学习、掌握评估、证据账本、版本绑定恢复 | 见 §9 |
 | `practice-journey` | 练习与反馈、无模型题包边界、手动出题提示与作答回执、笔记出处 | 见 §9 |
-| `review-journey` | 今日复习与排期、真实错答生成到期卡、到期复查作答反馈与重启一致 | 见 §9 |
+| `review-journey` | 今日复习与排期、真实错答生成到期卡、到期复查作答反馈、学习地图单元复习会话的工作区激活/作答/回读/结束与重启一致 | 见 §9 |
 | `shell-journey` | 桌面壳窗口几何持久化恢复、设置诊断日志读取与清除、失焦对比度衰减（无托盘标不适用） | 见 §9 |
 
 未跑通的目标（练习/反馈、复习会话、桌面壳设置页）在功能地图里是 `NOT RUN`，不是通过。
@@ -177,6 +177,12 @@ Agent 以**首次使用者**身份操作：只给目标和空运行目录，不�
 
 两条运行的共同硬事实：`study_threads` 只增加 1（重复「开始学习」不新增）、`note_revisions` 记录了正文、
 `provider_calls` 全程 0、仓库 `data/` 指纹前后一致（`repo-data-before.json` / `repo-data-after.json`）。
+
+§9 表的 2026-12-02 那一轮不含工作区复习会话。同日追加的一次 `review-journey` 运行（#120）覆盖了它：
+
+| 场景 | 运行目录（git-ignored） | 结论 |
+| --- | --- | --- |
+| `review-journey` | `.logs/verify-desktop/20261203-142244-review/`（候选 `7a4595a`） | `PASS`：25 项检查全过，11 个 proof；在原到期卡与排期闭环之外，新增学习地图单元「为这个单元开始复习」→ 工作区 `review` 标签 `prepared` 即 `active` → 保存回答写入 `review_session_responses` 并按 API 回读 → 草稿清空 → 结束这一轮后会话 `completed` 且回答仍可见 → 重启后重读仍为 `completed` 且保留 1 条回答；`provider_calls=0`、`review_tasks=0`、仓库 `data/` 指纹一致 |
 
 引用时必须连候选 SHA、档位、场景一起引；不要写成「桌面已验证」。
 
@@ -278,7 +284,7 @@ node .claude/skills/verify-zhifan-desktop/scripts/explore-to-issue.mjs <run-dir>
 | `material-journey` 场景 | 桌面壳 + IPC 下的资料陪学、笔记、无 Provider 边界、重启续学 | 是 |
 | `free-journey` 场景 | 能力目标、仪器拒绝理由码、证据账本、版本绑定恢复 | 是 |
 | `practice-journey` 场景 | 有来源线程的测验视图、无模型题包边界、手动出题、提示、作答回执、笔记出处、重启恢复 | 是 |
-| `review-journey` 场景 | 错答生成到期卡、排期设置、今日学习台到期复查、越过 3 分钟窗口作答、重启一致 | 是 |
+| `review-journey` 场景 | 错答生成到期卡、排期设置、今日学习台到期复查、越过 3 分钟窗口作答、学习地图单元复习会话的工作区激活/作答/结束、重启一致 | 是 |
 | `shell-journey` 场景 | 窗口几何持久化、设置页诊断日志读取与清除、失焦衰减对比度 | 是 |
 | IPC 旅程（`backend/tests/test_ipc_journey.py`） | Python worker 单独走完同一条学习路径 | 否 |
 

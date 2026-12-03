@@ -628,6 +628,10 @@ export function AnalysisPage() {
                 <p className="mt-2 text-sm text-muted-foreground">
                   导入只产生可读资料。按什么顺序、按哪些章节学习由你决定，组织教学只在你说开始时发生。
                 </p>
+                {/* 这句话必须可执行：大纲节点就是正文入口，组织教学不是阅读的前提（#387）。 */}
+                <p className="mt-1 text-xs text-muted-foreground">
+                  现在就能从资料大纲点开任意一段正文；阅读不创建章节、不建线程，也不调用模型。
+                </p>
                 <Button variant="primary" className="mt-4" disabled={generating} onClick={() => void handleOrganizeTeaching()}>
                   {generating ? '正在组织教学…' : '组织教学'}
                 </Button>
@@ -826,7 +830,8 @@ function UnitActions({ unit, onOpen }: { unit: LearningUnitResponse; onOpen: () 
  *
  * 资料陪学与自由探索共用同一个线程工作台，所以这里只负责把单元变成线程并跳转
  * `/threads/:id`，不新开页面、也不复制线程状态。同单元已有线程时重开那一个
- * （`findOrCreateUnitThread` 的「先找后建」是唯一实现；知识导图也走它）。
+ * （`findOrCreateUnitThread` 是唯一实现：它只发一次请求，复用裁决在服务端；
+ * 知识导图也走它，见 Issue #389）。
  *
  * 阅读、切章节、打开学习地图都不经过这里，所以它们都不会创建线程。
  */
@@ -917,6 +922,9 @@ function OpenUnitInWorkspace({ unit }: { unit: LearningUnitResponse }) {
  * 只补调用点：scope 用 `resource_section` 指向真实行（documentId + unitId），
  * 状态仍由 review_session_service 拥有；这里不猜状态、不碰旧 ReviewTask。
  * 幂等键由「资料 + 单元 + 本地日历日」派生，重复点击拿到同一个会话。
+ *
+ * 打开方式：把**这个会话**作为 `review` 内容引用开进中央工作区，然后离开列表页。
+ * 旧 `/review` 只剩路由重定向，导向它的链接会把人送回首页（#120）。
  */
 function StartUnitReview({ unit }: { unit: LearningUnitResponse }) {
   const navigate = useNavigate()
@@ -924,9 +932,15 @@ function StartUnitReview({ unit }: { unit: LearningUnitResponse }) {
   const [state, setState] = useState<
     | { status: 'idle' }
     | { status: 'saving' }
-    | { status: 'error'; message: string; sessionCreated: boolean }
+    | { status: 'error'; message: string; sessionId: string | null }
   >({ status: 'idle' })
   const inFlight = useRef(false)
+
+  // 会话已经在服务端：入口只负责把同一个会话放进工作区，不复制它的状态。
+  function openSessionInWorkspace(sessionId: string) {
+    openContent({ kind: 'review', id: sessionId })
+    navigate(WORKSPACE_PATH)
+  }
 
   async function startReview() {
     if (inFlight.current) return
@@ -938,7 +952,7 @@ function StartUnitReview({ unit }: { unit: LearningUnitResponse }) {
       unitId: unit.id,
       localDate: clock.todayLocalDate,
     })
-    let sessionCreated = false
+    let createdSessionId: string | null = null
     try {
       // 幂等键指向「这个单元今天这一轮」。重复点击拿到同一个会话；
       // 若今天上一轮已经结束，就顺着已结束会话的链开下一轮，不覆盖旧记录。
@@ -959,7 +973,7 @@ function StartUnitReview({ unit }: { unit: LearningUnitResponse }) {
       if (!openSession) {
         throw new Error('这个单元今天的复习轮次太多，暂时无法再开一轮新的复习。')
       }
-      sessionCreated = true
+      createdSessionId = openSession.id
       // 同一次交互里记录题目，否则工作区永远显示「这个复习会话还没有题目」。
       await recordReviewPrompt(openSession.id, {
         interaction: 'recall',
@@ -968,14 +982,14 @@ function StartUnitReview({ unit }: { unit: LearningUnitResponse }) {
         dedupeKey: promptDedupeKey(openSession.id, body),
       })
       setState({ status: 'idle' })
-      navigate('/review')
+      openSessionInWorkspace(openSession.id)
     } catch (reason) {
       setState({
         status: 'error',
-        message: sessionCreated
+        message: createdSessionId
           ? `复习会话已创建，但题目没有写入：${reviewWriteFailure(reason)}`
           : reviewWriteFailure(reason),
-        sessionCreated,
+        sessionId: createdSessionId,
       })
     } finally {
       inFlight.current = false
@@ -996,10 +1010,16 @@ function StartUnitReview({ unit }: { unit: LearningUnitResponse }) {
       {state.status === 'error' ? (
         <span role="alert" className="max-w-xs text-xs text-[var(--error-text)]">
           {state.message}
-          {state.sessionCreated ? (
+          {state.sessionId ? (
             <>
               {' '}
-              <Link className="underline" to="/review">去复习页查看</Link>
+              <button
+                type="button"
+                className="underline"
+                onClick={() => openSessionInWorkspace(state.sessionId as string)}
+              >
+                在工作区打开这次复习
+              </button>
             </>
           ) : null}
         </span>

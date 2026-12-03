@@ -47,6 +47,8 @@ flowchart LR
 - `sourceState` 只描述**资料**绑定。会话上下文没有原文可读，因此不伪装成 `ready`（会让阅读面板去找不存在的文档），也不是失败状态。会话是否仍存在由 Agent 所有者回答。
 - 以会话上下文创建时，线程绑定**那段既有对话**（`study_threads.conversation_id` 不新建），消息仍只存在 Agent 存储里。`PATCH` 重新指定 `sourceRef` 只改冻结的指针，不移动线程的对话绑定。
 - 线程只由显式学习动作创建：`list`、`get`、`practice-questions`、`practice-pack` 与资料读取全部走只读连接，不产生 `study_threads` 行。同一 `idempotencyKey` 重放返回原回执；同键换起点返回 `409 IDEMPOTENCY_CONFLICT`。
+- **一个资料单元只有一条普通打开的线程**（#389）。这个裁决在服务端：`POST /open-unit` 在它本会创建线程的同一个写事务（`BEGIN IMMEDIATE`）里先看该单元已有哪些线程，只有绑定仍读作 `ready` 的那条会被复用，所以两个客户端同时打开一个单元时，第二个在锁后看到第一个的行而不再生出第二套。`idempotencyKey` 只是重试键，**不是**正确性的来源，前端每次调用重新生成也不影响复用。
+- 复用按绑定判定，不按调用方意图：资料重处理让旧指针变成 `unlocatable` 后，旧线程不再被复用，新的普通打开带当前版本另起一条线程——旧版本不会被无声接到新版本上。同一 `sourceRef` 的**显式** `POST /` 仍是新线程（新键即新线程），自由探索（`sourceRef: null`）与会话上下文也各走自己的入口。
 
 命令使用 `idempotencyKey`，要求版本的命令另带 `expectedThreadRevision` 或 `expectedNoteRevision`。按规范化的负载做幂等指纹。超时重试先查原命令回执，再检查修订与会话状态，以便重放已提交的回执。同键换负载返回 `IDEMPOTENCY_CONFLICT`。每个线程同一时刻保留一道待作答题。并发请求只接受同一挑战的首份正式提交，再练一次使用新题面。基础实现可按 `reviewSessionId + promptId` 唯一定位挑战，直接读取 Review 题面。
 
@@ -58,6 +60,7 @@ flowchart LR
 | --- | --- | --- |
 | `GET /` | 分页游标 | 线程摘要 `id`、`title`、`problemStatement`、`checkpointSummary`、`nextAction`、`revision`、`updatedAt`、可空 `schedule` |
 | `POST /` | `idempotencyKey`、`problemStatement`、可选 `title`、`sourceRef`、`noteId` | `status` 和 `bundle`。支持只输入一句话开启 |
+| `POST /open-unit` | `idempotencyKey`、`problemStatement`、可选 `title`、`sourceRef`（必须是指名一个单元的 `documentId` + `learningUnitId`） | `status` 为 `applied` / `reused` / `already_applied` 加 `bundle`。普通「开始学习」走这条：该单元已有绑定仍为 `ready` 的线程就复用，否则在同一事务里新建线程、作品与对话。创建 201，其余 200 |
 | `GET /{threadId}` | 线程 ID | `bundle`。纯读，可在无模型环境恢复 |
 | `PATCH /{threadId}` | `idempotencyKey`、`expectedThreadRevision` 和修改字段 | 更新课题、作品关联、资料定位或断点。回传线程及版本。排期写入走 Review |
 | `POST /{threadId}/checkpoints` | 幂等键、线程版本、`entryKind`、`learnerQuote`、可选 `source`、`evidenceQuote`、`checkpointSummary`、`nextAction`。追加笔记时另带显式确认和 `expectedNoteRevision` | 追加一条学习经过，回传该条、线程修订及发生变化的 Note。接受用户确认的学习记录、待解问题、订正记录，能力判定由服务端计算 |

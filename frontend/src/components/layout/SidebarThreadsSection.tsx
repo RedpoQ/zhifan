@@ -21,7 +21,7 @@ import {
   subscribeStudyThreadsChanged,
   type StudyThreadSummary,
 } from '@/lib/clients/study-threads'
-import { WORKSPACE_PATH, studyThreadPath } from '@/lib/routes'
+import { WORKSPACE_PATH, documentSectionReadingPath, studyThreadPath } from '@/lib/routes'
 import { setRecentThreadsForPalette } from '@/lib/chrome/palette-recent-cache'
 import {
   readSidebarMapExpansion,
@@ -247,6 +247,17 @@ function ThreadsFanout({
     onNavigate?.()
   }
 
+  /**
+   * 未组织时打开大纲中的一段正文。
+   *
+   * 只是导航：不写库、不建单元或线程，也不触发模型——大纲节点本身的锚点已经是
+   * 够用的读取入口（#387）。
+   */
+  function handleOpenSection(doc: DocumentNodeItem, section: TeachingCoverageSection) {
+    navigate(documentSectionReadingPath(doc.id, section.key))
+    onNavigate?.()
+  }
+
   /** 显式组织教学：用户点按钮才写库，之后按服务端返回的单元重新读取侧栏。 */
   async function handleOrganizeTeaching(doc: DocumentNodeItem) {
     if (organizingDocId) return
@@ -439,14 +450,21 @@ function ThreadsFanout({
                   </p>
                   <ul className="space-y-1">
                     {course.sections.map((section) => (
-                      <li
-                        key={section.key}
-                        className="flex min-h-9 items-center gap-2 px-2 py-1 text-xs text-[var(--on-surface-variant)]"
-                      >
-                        <span className="min-w-0 flex-1 truncate">{section.title}</span>
-                        <span className="shrink-0 text-[10px] text-[var(--secondary)] tabular-nums">
-                          {section.charCount} 字 · {section.chunkIds.length} 段
-                        </span>
+                      <li key={section.key} className="flex">
+                        {/* 未组织时大纲已有锚点，所以它已经是可读入口：点它读这一段正文，
+                            不组织教学、不建线程、不调模型（#387）。 */}
+                        <button
+                          type="button"
+                          aria-label={section.title}
+                          data-outline-section-key={section.key}
+                          onClick={() => handleOpenSection(course.document, section)}
+                          className="flex min-h-9 w-full min-w-0 items-center gap-2 rounded-control px-2 py-1 text-left text-xs text-[var(--on-surface-variant)] transition-colors hover:bg-[var(--state-hover)] hover:text-[var(--ink)]"
+                        >
+                          <span className="min-w-0 flex-1 truncate">{section.title}</span>
+                          <span className="shrink-0 text-[10px] text-[var(--secondary)] tabular-nums">
+                            {section.charCount} 字 · {section.chunkIds.length} 段
+                          </span>
+                        </button>
                       </li>
                     ))}
                   </ul>

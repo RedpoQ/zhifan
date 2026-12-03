@@ -85,6 +85,19 @@ describe('a readable document with no teaching group', () => {
     expect(document.querySelector('[data-unit-list-status="empty"]')).toBeNull()
   })
 
+  it('points at the outline as the reading entrance instead of requiring organization', async () => {
+    renderMap()
+
+    await waitFor(() =>
+      expect(screen.getByText('资料已可阅读，尚未组织教学')).toBeInTheDocument(),
+    )
+    // 空态的那句话必须可执行：正文入口是资料大纲，不是「组织教学」。
+    expect(
+      screen.getByText(/现在就能从资料大纲点开任意一段正文/),
+    ).toBeInTheDocument()
+    expect(api.generateLearningUnits).not.toHaveBeenCalled()
+  })
+
   it('organizes teaching only when the explicit entry is used', async () => {
     vi.mocked(api.generateLearningUnits).mockResolvedValue({
       documentId: 'doc-1',
