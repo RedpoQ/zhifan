@@ -49,6 +49,34 @@ def _markdown() -> str:
     )
 
 
+# --- Issue #388 fixture: three small sibling subsections ------------------------
+#
+# Each subsection is exactly one chunk, and all three are small enough that the
+# chapter owner merges them into a single generated chapter. That is the shape the
+# audit reproduced: a declared range keeps one chunk, while the chapter's wording
+# and identity still came from the whole merged group.
+
+PARTIAL_SENTINELS = {
+    "1.1 分层": "甲",
+    "1.2 协议": "乙",
+    "1.3 拥塞": "丙",
+}
+
+
+def _partial_markdown() -> str:
+    return "\n\n".join(
+        [
+            "# 第一章 网络",
+            "## 1.1 分层",
+            "短句甲：分层把通信问题拆成可独立演进的层，每一层只依赖下一层提供的服务。",
+            "## 1.2 协议",
+            "短句乙：TCP 提供可靠的字节流，UDP 提供不可靠的数据报。",
+            "## 1.3 拥塞",
+            "短句丙：拥塞控制关注网络负载，避免发送端压垮整条链路。",
+        ]
+    )
+
+
 COUNTERS = (
     "learning_units",
     "study_threads",
@@ -86,15 +114,23 @@ def _counts() -> dict[str, int]:
         }
 
 
-def _import_markdown(name: str = "network.md") -> str:
+def _import_content(content: str, name: str) -> str:
     response = client.post(
         "/api/documents/upload",
-        files={"file": (name, _markdown().encode("utf-8"), "text/markdown")},
+        files={"file": (name, content.encode("utf-8"), "text/markdown")},
     )
     assert response.status_code == 200, response.text
     body = response.json()
     assert body["status"] == "ready"
     return body["documentId"]
+
+
+def _import_markdown(name: str = "network.md") -> str:
+    return _import_content(_markdown(), name)
+
+
+def _import_partial_markdown(name: str = "partial.md") -> str:
+    return _import_content(_partial_markdown(), name)
 
 
 def _outline(document_id: str) -> dict:
@@ -109,6 +145,38 @@ def _organize(document_id: str, ranges: list[list[str]] | None = None) -> dict:
         f"/api/documents/{document_id}/generate-learning-units", json=payload
     )
     return {"status": response.status_code, "body": response.json()}
+
+
+def _sections_by_title(document_id: str) -> dict[str, list[str]]:
+    """The document's own sections, keyed by the title a reader sees."""
+
+    return {
+        section["title"]: section["chunkIds"]
+        for section in _outline(document_id)["sections"]
+    }
+
+
+def _anchored_titles(unit: dict, sections: dict[str, list[str]]) -> set[str]:
+    owner = {
+        chunk_id: title for title, chunk_ids in sections.items() for chunk_id in chunk_ids
+    }
+    return {owner[ref["chunkId"]] for ref in unit["sourceRefs"]}
+
+
+def _assert_wording_matches_anchors(unit: dict, sections: dict[str, list[str]]) -> None:
+    """A chapter may only describe the text its own ``sourceRefs`` anchor."""
+
+    anchored = _anchored_titles(unit, sections)
+    text = " ".join(
+        [unit["title"], unit["summary"], *unit["keyPoints"], *unit["difficulties"]]
+    )
+    for title, sentinel in PARTIAL_SENTINELS.items():
+        assert (sentinel in text) is (title in anchored), (
+            f"单元 {unit['id']} 的文案与锚点不一致：锚点 {sorted(anchored)}，文案 {text!r}"
+        )
+    assert any(unit["title"].startswith(title) for title in anchored), (
+        f"单元 {unit['id']} 的标题 {unit['title']!r} 不属于它的锚点 {sorted(anchored)}"
+    )
 
 
 def test_import_writes_material_but_no_teaching_state() -> None:
@@ -327,6 +395,93 @@ def test_organize_is_the_only_writer_of_units_on_an_imported_document() -> None:
     for row in rows:
         refs = json.loads(row["source_refs_json"])
         assert refs and all(ref["chunkId"] for ref in refs)
+
+
+# --- Issue #388: a declared range owns its wording, and the rest stays organizable
+
+
+def test_declaring_the_first_section_keeps_the_chapter_inside_its_anchors() -> None:
+    """#388: keep one chunk and the chapter must not describe the other two."""
+
+    document_id = _import_partial_markdown()
+    sections = _sections_by_title(document_id)
+    first = sections["1.1 分层"]
+
+    result = _organize(document_id, [first])
+
+    assert result["status"] == 200, result["body"]
+    body = result["body"]
+    assert body["created"] == 1
+    unit = body["units"][0]
+    assert [ref["chunkId"] for ref in unit["sourceRefs"]] == first
+    _assert_wording_matches_anchors(unit, sections)
+    kept_id = unit["id"]
+
+    # The same declared range again creates nothing: the chunk is already organized.
+    before = _counts()
+    repeated = _organize(document_id, [first])
+    assert repeated["status"] == 200, repeated["body"]
+    assert repeated["body"]["created"] == 0
+    assert _counts() == before
+
+    # Organizing the rest afterwards completes coverage instead of colliding with
+    # the chapter the first request already wrote (the audit's 503).
+    rest = _organize(document_id)
+
+    assert rest["status"] == 200, rest["body"]
+    assert rest["body"]["created"] == 1
+    units = rest["body"]["units"]
+    assert {unit["id"] for unit in units} >= {kept_id}, "旧单元 ID 必须保持不变"
+    assert {ref["chunkId"] for unit in units for ref in unit["sourceRefs"]} == {
+        chunk_id for chunk_ids in sections.values() for chunk_id in chunk_ids
+    }
+    for unit in units:
+        _assert_wording_matches_anchors(unit, sections)
+    assert rest["body"]["coverage"]["unorganizedRanges"] == []
+
+
+def test_supplement_after_the_middle_section_organizes_both_sides() -> None:
+    """#388: a gap in the middle is two chapters, not one illegal range (the 422)."""
+
+    document_id = _import_partial_markdown()
+    sections = _sections_by_title(document_id)
+    middle = sections["1.2 协议"]
+
+    first = _organize(document_id, [middle])
+
+    assert first["status"] == 200, first["body"]
+    assert first["body"]["created"] == 1
+    unit = first["body"]["units"][0]
+    assert [ref["chunkId"] for ref in unit["sourceRefs"]] == middle
+    _assert_wording_matches_anchors(unit, sections)
+    kept = {
+        "id": unit["id"],
+        "summary": unit["summary"],
+        "chunkIds": [ref["chunkId"] for ref in unit["sourceRefs"]],
+    }
+
+    rest = _organize(document_id)
+
+    assert rest["status"] == 200, rest["body"]
+    assert rest["body"]["created"] == 2, "中间已组织，两侧各成一个单元"
+    units = rest["body"]["units"]
+    assert len(units) == 3
+    # The chapter the first request wrote is kept as it was, not rewritten.
+    kept_after = next(unit for unit in units if unit["id"] == kept["id"])
+    assert kept_after["summary"] == kept["summary"]
+    assert [ref["chunkId"] for ref in kept_after["sourceRefs"]] == kept["chunkIds"]
+    assert {ref["chunkId"] for unit in units for ref in unit["sourceRefs"]} == {
+        chunk_id for chunk_ids in sections.values() for chunk_id in chunk_ids
+    }
+    for unit in units:
+        _assert_wording_matches_anchors(unit, sections)
+    assert rest["body"]["coverage"]["unorganizedRanges"] == []
+
+    before = _counts()
+    again = _organize(document_id)
+    assert again["status"] == 200, again["body"]
+    assert again["body"]["created"] == 0
+    assert _counts() == before
 
 
 def test_reading_and_switching_chapters_writes_nothing() -> None:
