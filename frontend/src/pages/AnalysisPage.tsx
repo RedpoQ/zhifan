@@ -830,7 +830,8 @@ function UnitActions({ unit, onOpen }: { unit: LearningUnitResponse; onOpen: () 
  *
  * 资料陪学与自由探索共用同一个线程工作台，所以这里只负责把单元变成线程并跳转
  * `/threads/:id`，不新开页面、也不复制线程状态。同单元已有线程时重开那一个
- * （`findOrCreateUnitThread` 的「先找后建」是唯一实现；知识导图也走它）。
+ * （`findOrCreateUnitThread` 是唯一实现：它只发一次请求，复用裁决在服务端；
+ * 知识导图也走它，见 Issue #389）。
  *
  * 阅读、切章节、打开学习地图都不经过这里，所以它们都不会创建线程。
  */
