@@ -85,14 +85,20 @@ VALIDATION_EXACT = {
     "backend/tests/test_verify_skill_check.py",
     "docs/TEST_GATE.md",
 }
+# The two verification maps ship the drivers and the feature map, so editing one
+# is validation work even though it lives under a docs prefix (#227, #374). The
+# roots match ``SKILL_ROOTS`` in ``scripts/check_verify_skill.py``; a third map is
+# added there and here. Every other skill carries instructions only.
+VERIFICATION_SKILL_PREFIXES = (
+    ".claude/skills/verify/",
+    ".claude/skills/verify-zhifan-desktop/",
+    ".agents/skills/verify/",
+    ".agents/skills/verify-zhifan-desktop/",
+)
 VALIDATION_PREFIXES = (
     ".github/workflows/",
     ".claude/skills/zhifan-change-verification/",
     ".agents/skills/zhifan-change-verification/",
-    # The verify skill ships the browser driver and the feature map. Editing it is
-    # validation work even though it lives under a docs prefix (#227).
-    ".claude/skills/verify/",
-    ".agents/skills/verify/",
 )
 DOCS_EXACT = {
     # The documentation checker is documentation work, not validation tooling:
@@ -313,6 +319,8 @@ def _validation_tests(path: str) -> tuple[str, ...] | None:
     ``None`` means the path is not validation tooling and is classified by the
     rest of the planner. This is the only place the validation table is consulted.
     """
+    if path.startswith(VERIFICATION_SKILL_PREFIXES):
+        return BASELINE_VALIDATION_TESTS
     if path in VALIDATION_EXACT or path.startswith(VALIDATION_PREFIXES):
         return BASELINE_VALIDATION_TESTS
     for tool in VALIDATION_TOOLS:

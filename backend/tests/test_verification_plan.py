@@ -368,6 +368,71 @@ def test_verification_skill_change_runs_its_regression_tests(tmp_path: Path) -> 
     ]
 
 
+@pytest.mark.parametrize(
+    "changed_path",
+    [
+        ".agents/skills/verify/SKILL.md",
+        ".agents/skills/verify-zhifan-desktop/SKILL.md",
+        ".claude/skills/verify-zhifan-desktop/scripts/lib/run.mjs",
+        ".claude/skills/verify-zhifan-desktop/scripts/explore.mjs",
+    ],
+)
+def test_desktop_verification_skill_also_runs_its_regression_tests(
+    tmp_path: Path, changed_path: str
+) -> None:
+    """Both verification maps are validation tooling, not documentation (#374).
+
+    Only the browser map was in the planner's table. A change inside the desktop
+    map's own scripts planned docs-only (#364, #372), so the two regression tests
+    that ``docs/TEST_GATE.md`` requires ran only when an operator remembered to
+    add them by hand.
+    """
+    root, base = _repo(
+        tmp_path,
+        {
+            "scripts/verify.sh": "#!/usr/bin/env bash\n",
+            "backend/tests/test_verification_plan.py": "def test_plan():\n    pass\n",
+            "backend/tests/test_verify_script.py": "def test_script():\n    pass\n",
+            changed_path: "original\n",
+        },
+    )
+    _change(root, changed_path, "edited\n")
+
+    result, values = _plan(root, base)
+
+    assert result.returncode == 0, result.stderr
+    assert values["run_docs"] == "true"
+    assert values["run_backend"] == "true"
+    assert values["backend_scope"] == "targeted"
+    assert _tests(values, "backend_tests") == [
+        "tests/test_verification_plan.py",
+        "tests/test_verify_script.py",
+    ]
+
+
+@pytest.mark.parametrize(
+    "changed_path",
+    [
+        ".agents/skills/herdr-task-package/SKILL.md",
+        ".claude/skills/zhifan-desktop-ui-motion/SKILL.md",
+    ],
+)
+def test_skill_that_is_not_a_verification_map_stays_documentation(
+    tmp_path: Path, changed_path: str
+) -> None:
+    """Most skills are instructions, so they must stay on the docs path."""
+    root, base = _repo(tmp_path, {changed_path: "original\n"})
+    _change(root, changed_path, "edited\n")
+
+    result, values = _plan(root, base)
+
+    assert result.returncode == 0, result.stderr
+    assert values["run_docs"] == "true"
+    assert values["run_backend"] == "false"
+    assert values["run_frontend"] == "false"
+    assert values["fallback"] == "false"
+
+
 def test_validation_change_cannot_narrow_a_shared_backend_change(tmp_path: Path) -> None:
     root, base = _repo(
         tmp_path,
