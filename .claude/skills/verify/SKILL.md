@@ -61,6 +61,22 @@ bash scripts/verify-backend-flow.sh --doctor .logs/verify-backend-flow/<run-id>
 
 默认浏览器驱动脚本是 `.claude/skills/verify/scripts/drive-browser.mjs`，由 Launch 命令调用，不手工启动第二套服务。它使用真实页面、公开 API 和真实 SQLite，不 mock 网络、数据库或文件系统。
 
+### 驱动选择：ego（默认）与 Playwright
+
+同一个旅程、同一套断言，两种驱动：
+
+```bash
+node .claude/skills/verify/scripts/drive-browser.mjs                  # 默认 ego；ego 不可用时退回 Playwright 并打印说明
+node .claude/skills/verify/scripts/drive-browser.mjs --driver ego     # 强制 ego，缺失即 BLOCKED
+node .claude/skills/verify/scripts/drive-browser.mjs --driver playwright
+VERIFY_DRIVER=playwright bash scripts/verify-backend-flow.sh          # 固定驱动跑完整 Launch/Drive，不必改脚本
+```
+
+- **ego（默认）**：真实 ego lite 浏览器。用绝对路径调用（PATH 上的 `ego-browser` 可能是断链，`VERIFY_EGO_BIN` 可覆盖）。它跑在 Windows 上，所以证据目录与 `sample.md` 经 `wslpath -w` 转成 UNC 路径；配置内联进任务脚本（ego 不继承 shell 环境），脚本副本留在 logs 的 ego-driver-task-<phase>.mjs，完整输出在 logs 的 ego-driver.log。它复用本机真实 profile（含用户已装扩展），因此每阶段开头只清本源 localStorage/sessionStorage，与 Playwright 的新 context 对齐，不使用任何登录态。边界：`goto` 只等 `load`（Vite 的 HMR socket 让 `networkidle` 不收敛）；标题层级用 `h<level>` 等价物；容器内定位只支持 button/link/tab；快照 ref 跨进程失效，驱动只用名字或 CSS 定位。
+- **Playwright**：原来的无头 Chromium，每次新建 context。无 ego 的机器或需要与 CI 对齐时用 `--driver playwright`；不带参数时 ego 缺失会自动退到这里，输出会写明「本次 PASS 不代表 ego 路径通过」。
+
+两条路径的断言都是普通抛错，错误信息同时给出期望值与实际值；结果文件名与字段一致，`verify-backend-flow.sh` 的 jq 断言对两者都适用。
+
 稳定入口与操作顺序：
 
 1. `/upload`，确认空状态，使用 `aria-label="上传资料文件"` 选择本次 `sample.md`。
