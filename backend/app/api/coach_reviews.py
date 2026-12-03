@@ -13,6 +13,11 @@ the saved answer exactly as it was.
 is idempotent: the second call returns ``already_applied`` with the same target and
 the thread's current revision, because the receipt is checked before the version.
 
+``POST .../explain-run`` is the second half of an ``explain_step`` acceptance
+(#390): the acceptance commits the prompt, this command sends it. It replays the
+run a previous call started instead of sending again, so a failed delivery is
+retried by pressing the same button.
+
 Error bodies keep the frozen shape ``{code, message, reason?, details?}``: the
 ``reason`` is the machine-readable distinction between two refusals that share one
 code (``thread_revision_stale`` vs ``active_challenge_conflict``).
@@ -29,7 +34,7 @@ from pydantic import BaseModel, Field
 from app.services import study_thread_coach_recommendation as coach_recommendation
 from app.services import study_thread_coach_review as coach_review
 from app.services import study_thread_service
-from app.services.agent import learning_context
+from app.services.agent import coach_explain_dispatch, learning_context
 from app.services.agent.run_command import start_conversation_run
 from app.services.agent.run_service import AgentError
 from app.services.agent.runtime_adapter import RuntimeUnavailable
@@ -90,6 +95,20 @@ class CoachReviewResponse(BaseModel):
 
 class AcceptRecommendationRequest(BaseModel):
     expectedThreadRevision: int = Field(ge=1)
+
+
+class ExplainRunResponse(BaseModel):
+    """The run that carries the accepted explain prompt.
+
+    ``status`` distinguishes the send that just happened from the one a previous
+    call already made; either way ``runId`` is the same run.
+    """
+
+    status: str
+    threadId: str
+    recommendationId: str
+    conversationId: str
+    runId: str
 
 
 def _agent_services() -> AgentServices:
@@ -195,6 +214,30 @@ def accept_coach_recommendation(
         )
     except StudyThreadError as exc:
         raise _thread_error(exc) from exc
+
+
+@router.post(
+    "/study-threads/{thread_id}/coach-recommendations/{recommendation_id}/explain-run",
+    response_model=ExplainRunResponse,
+)
+def start_coach_explain_run(thread_id: str, recommendation_id: str) -> ExplainRunResponse:
+    """Send the accepted explain prompt once; later calls replay the same run.
+
+    No request body: the prompt is the one the acceptance committed. A refusal
+    happens before a run or a message exists, which is what keeps a failed
+    delivery retryable with the same recommendation id.
+    """
+
+    services = _agent_services()
+    try:
+        result = coach_explain_dispatch.dispatch_explain(
+            services, thread_id, recommendation_id
+        )
+    except StudyThreadError as exc:
+        raise _thread_error(exc) from exc
+    except (AgentError, RuntimeUnavailable) as exc:
+        raise _http_error(exc) from exc
+    return ExplainRunResponse(**result)
 
 
 __all__ = ["router"]

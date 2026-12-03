@@ -28,6 +28,16 @@ from typing import Mapping
 COACH_REVIEW_CONTEXT_KEY = "coachReview"
 #: Ref kind written into the assistant message.
 RECOMMENDATION_REF_KIND = "coach_recommendation"
+#: Ref kind written into the user message of one explain-step delivery.
+#:
+#: Accepting an ``explain_step`` recommendation commits a receipt, not a send.
+#: The send is a separate command, and this ref is the persistent fact that it
+#: happened: it names the recommendation and the thread, and the message it sits
+#: on is the run command's own ``agent_run_input`` ref, which names the run.
+#: A retry therefore finds the run instead of starting a second one.
+EXPLAIN_RUN_REF_KIND = "coach_recommendation_explain_run"
+#: Ref kind the run command appends to every user message it writes.
+RUN_INPUT_REF_KIND = "agent_run_input"
 
 #: Recommendation kinds, exactly the client contract's two.
 KIND_PRACTICE_QUESTION = "practice_question"
@@ -166,6 +176,39 @@ def recommendation_ref(
     return ref
 
 
+def explain_run_ref(
+    *, recommendation_id: str, thread_id: str
+) -> dict[str, object]:
+    """The ref that makes one explain delivery a durable fact.
+
+    Built by the dispatch command and written with the run's own user message in
+    one write, so the send and its identity cannot disagree.
+    """
+
+    return {
+        "kind": EXPLAIN_RUN_REF_KIND,
+        "recommendationId": recommendation_id,
+        "threadId": thread_id,
+    }
+
+
+def run_id_from_refs(refs: object) -> str | None:
+    """The run id named by a message's own ``agent_run_input`` ref, or ``None``.
+
+    A message is written with its run's id already known, so the id lives there
+    rather than in the caller that could not know it before the run existed.
+    """
+
+    if not isinstance(refs, (list, tuple)):
+        return None
+    for ref in refs:
+        if isinstance(ref, Mapping) and ref.get("kind") == RUN_INPUT_REF_KIND:
+            run_id = ref.get("runId")
+            if isinstance(run_id, str) and run_id:
+                return run_id
+    return None
+
+
 def recommendation_fields(
     ref: Mapping[str, object] | None,
 ) -> dict[str, object] | None:
@@ -190,6 +233,7 @@ __all__ = [
     "BASIS_JUDGED",
     "BASIS_PENDING_JUDGEMENT",
     "COACH_REVIEW_CONTEXT_KEY",
+    "EXPLAIN_RUN_REF_KIND",
     "KIND_EXPLAIN_STEP",
     "KIND_PRACTICE_QUESTION",
     "MAX_EXPLAIN_PROMPT_LENGTH",
@@ -198,10 +242,13 @@ __all__ = [
     "RECOMMENDATION_KINDS",
     "RECOMMENDATION_REF_KIND",
     "REVIEW_BASES",
+    "RUN_INPUT_REF_KIND",
     "SOURCE_KINDS",
     "SOURCE_OPENUI_OBSERVATION",
     "SOURCE_PRACTICE_ITEM",
     "coach_review_marker",
+    "explain_run_ref",
     "recommendation_fields",
     "recommendation_ref",
+    "run_id_from_refs",
 ]
