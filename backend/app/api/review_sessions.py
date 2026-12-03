@@ -137,6 +137,17 @@ def _call(fn, *args, **kwargs):
         ) from exc
 
 
+def _parse_states(raw: str | None) -> tuple[str, ...] | None:
+    """Keep the wire format a plain comma list; the service owns validation.
+
+    Omitting the parameter means "every state", so the legacy listing stays
+    identical for existing callers.
+    """
+    if raw is None:
+        return None
+    return tuple(part.strip() for part in raw.split(","))
+
+
 @router.post("/review-sessions")
 def create_session(body: CreateSessionRequest):
     return _call(
@@ -152,9 +163,20 @@ def create_session(body: CreateSessionRequest):
 @router.get("/review-sessions")
 def list_sessions(
     scopeKind: ScopeKind | None = None,
+    states: str | None = Query(
+        default=None,
+        description="逗号分隔的会话状态；省略时返回全部状态（旧行为）。",
+    ),
     limit: int = Query(default=50, ge=1, le=200),
 ):
-    return {"sessions": _call(service.list_sessions, scope_kind=scopeKind, limit=limit)}
+    return {
+        "sessions": _call(
+            service.list_sessions,
+            scope_kind=scopeKind,
+            states=_parse_states(states),
+            limit=limit,
+        )
+    }
 
 
 @router.get("/review-sessions/{session_id}")

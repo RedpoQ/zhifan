@@ -381,10 +381,17 @@ export function createReviewSession(
 }
 
 export function listReviewSessions(
-  options: { scopeKind?: ReviewScopeKind; limit?: number; signal?: AbortSignal } = {},
+  options: {
+    scopeKind?: ReviewScopeKind
+    /** 服务端状态选择：在分页之前筛，空数组视为不筛（省略该参数）。 */
+    states?: readonly ReviewSessionState[]
+    limit?: number
+    signal?: AbortSignal
+  } = {},
 ): Promise<ReviewSession[]> {
   const query: Record<string, string> = {}
   if (options.scopeKind) query.scopeKind = options.scopeKind
+  if (options.states && options.states.length > 0) query.states = options.states.join(',')
   if (options.limit !== undefined) query.limit = String(options.limit)
   return request<{ sessions: ReviewSession[] }>('GET', '/api/review-sessions', {
     ...(Object.keys(query).length ? { query } : {}),

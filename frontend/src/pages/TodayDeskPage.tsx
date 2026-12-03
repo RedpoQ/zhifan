@@ -29,6 +29,11 @@ import { openContent } from '@/lib/workspace/open-content'
 
 const MAX_TODAY_REVIEW_ITEMS = 5
 const REVIEW_FETCH_LIMIT = 20
+/**
+ * 首页只要「还没结束」的会话。这个选择必须交给服务端：`limit` 是窗口，
+ * 在客户端筛「prepared/active」会让更旧的待办被更新的已结束会话挤出窗口。
+ */
+const TODAY_REVIEW_STATES = ['prepared', 'active'] as const
 const THREAD_FETCH_LIMIT = 8
 
 type AsyncListState<T> =
@@ -109,9 +114,11 @@ export function TodayDeskPage() {
 
   useEffect(() => {
     let cancelled = false
-    listReviewSessions({ limit: REVIEW_FETCH_LIMIT })
+    listReviewSessions({ states: TODAY_REVIEW_STATES, limit: REVIEW_FETCH_LIMIT })
       .then((sessions) => {
         if (cancelled) return
+        // 状态选择已在服务端完成；这里再筛一次只是不把混合状态的窗口渲染成待办，
+        // 不承担分页或「哪些算待办」的职责。
         const pending = sessions
           .filter((session) => session.state === 'prepared' || session.state === 'active')
           .slice(0, MAX_TODAY_REVIEW_ITEMS)

@@ -41,7 +41,7 @@ import uuid
 from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Mapping, Sequence
 
 from app.storage import database as storage_database
 from app.storage.activity_repository import (
@@ -67,6 +67,8 @@ from app.storage.migrations.m0006_review_sessions import (
     SELF_ASSESSMENTS,
     TEACHING_ARTIFACT_KINDS,
 )
+from app.services.review_session_errors import ReviewSessionError
+from app.services.review_session_states import select_states
 from app.storage.review_session_repository import (
     close_teaching_segment as _close_teaching_segment,
     find_feedback_by_dedupe_key,
@@ -122,15 +124,6 @@ SCHEDULE_TRANSITIONS: dict[str, frozenset[str]] = {
     "ignored": frozenset({"scheduled"}),
     "reviewed": frozenset(),
 }
-
-
-class ReviewSessionError(ValueError):
-    """Domain error carrying a frozen contract code and an HTTP status."""
-
-    def __init__(self, code: str, message: str, status: int = 422) -> None:
-        self.code = code
-        self.status = status
-        super().__init__(message)
 
 
 def _now() -> str:
@@ -826,16 +819,22 @@ def list_sessions(
     *,
     db_path: Path | str,
     scope_kind: str | None = None,
+    states: Sequence[str] | None = None,
     limit: int = 50,
 ) -> list[dict[str, Any]]:
+    """List the newest sessions; ``states`` is applied by storage before the window (#395)."""
     if scope_kind is not None and scope_kind not in SCOPE_KINDS:
         raise ReviewSessionError("INVALID_REVIEW_SCOPE", "不支持的复习范围类型。")
+    selected = select_states(states)
     with closing(get_readonly_connection(db_path)) as conn:
         conn.execute("BEGIN;")
         return [
             _session_dict(conn, row)
             for row in _list_sessions(
-                conn, scope_kind=scope_kind, limit=max(1, min(int(limit), 200))
+                conn,
+                scope_kind=scope_kind,
+                states=selected,
+                limit=max(1, min(int(limit), 200)),
             )
         ]
 

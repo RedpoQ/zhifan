@@ -336,6 +336,109 @@ def test_invalid_scopes_are_refused_with_a_code(
 
 
 # ---------------------------------------------------------------------------
+# Listing (#395): the state selection happens before the window, not after
+# ---------------------------------------------------------------------------
+
+
+def _stamp_created_at(db_path: Path, session_id: str, created_at: str) -> None:
+    """Test arrangement for ordering: the domain writer always stamps "now".
+
+    ``created_at`` only has second precision, so creating 20 sessions in a loop
+    cannot produce a stable order. Writing the timestamp directly keeps the
+    ordering assertion about the query, not about how fast the test runs.
+    """
+    with closing(database.get_connection(db_path)) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        conn.execute(
+            "UPDATE review_sessions SET created_at = ? WHERE id = ?;",
+            (created_at, session_id),
+        )
+        conn.commit()
+
+
+def _closed_session(db_path: Path, *, state: str) -> str:
+    session = _active(db_path)
+    review_session_service.close_session(
+        session["id"], db_path=db_path, expected_revision=session["revision"], state=state
+    )
+    return session["id"]
+
+
+def test_state_selection_happens_before_the_limit(db_path: Path) -> None:
+    """Older ``prepared``/``active`` sessions survive a wall of newer closed ones."""
+    older_prepared = _create(db_path)["session"]
+    older_active = _active(db_path)
+    _stamp_created_at(db_path, older_prepared["id"], "2026-01-01T00:00:01+00:00")
+    _stamp_created_at(db_path, older_active["id"], "2026-01-01T00:00:02+00:00")
+
+    closed_ids: list[str] = []
+    for index in range(20):
+        session_id = _closed_session(
+            db_path, state="completed" if index % 2 == 0 else "abandoned"
+        )
+        _stamp_created_at(db_path, session_id, f"2026-02-01T00:00:{index:02d}+00:00")
+        closed_ids.append(session_id)
+
+    # Unfiltered history keeps the documented order and is full of the newer
+    # closed sessions - exactly the window that used to hide the older todos.
+    unfiltered = review_session_service.list_sessions(db_path=db_path, limit=20)
+    assert [row["id"] for row in unfiltered] == list(reversed(closed_ids))
+    assert {row["id"] for row in unfiltered} == set(closed_ids)
+
+    pending = review_session_service.list_sessions(
+        db_path=db_path, states=("prepared", "active"), limit=20
+    )
+    assert [row["id"] for row in pending] == [older_active["id"], older_prepared["id"]]
+    assert {row["state"] for row in pending} == {"prepared", "active"}
+
+    # The limit trims the already-filtered set, never the raw table.
+    capped = review_session_service.list_sessions(
+        db_path=db_path, states=("prepared", "active"), limit=1
+    )
+    assert [row["id"] for row in capped] == [older_active["id"]]
+
+
+def test_state_selection_keeps_the_documented_order_on_ties(db_path: Path) -> None:
+    ids = [_create(db_path)["session"]["id"] for _ in range(3)]
+    for session_id in ids:
+        _stamp_created_at(db_path, session_id, "2026-03-01T00:00:00+00:00")
+
+    listed = review_session_service.list_sessions(
+        db_path=db_path, states=("prepared",), limit=3
+    )
+    assert [row["id"] for row in listed] == sorted(ids, reverse=True)
+
+
+def test_listing_without_states_keeps_every_state_and_composes_with_scope(
+    db_path: Path,
+) -> None:
+    prepared = _create(db_path)["session"]["id"]
+    closed = _closed_session(db_path, state="completed")
+
+    everything = review_session_service.list_sessions(db_path=db_path)
+    assert {row["id"] for row in everything} == {prepared, closed}
+    assert {row["state"] for row in everything} == {"prepared", "completed"}
+
+    # ``scope_kind`` and the state selection compose; neither widens the other.
+    scoped = review_session_service.list_sessions(
+        db_path=db_path, scope_kind="note", states=("completed",)
+    )
+    assert [row["id"] for row in scoped] == [closed]
+
+
+def test_listing_refuses_unknown_or_empty_states(db_path: Path) -> None:
+    _create(db_path)
+
+    with pytest.raises(ReviewSessionError) as unknown:
+        review_session_service.list_sessions(db_path=db_path, states=("done",))
+    assert (unknown.value.code, unknown.value.status) == ("INVALID_SESSION_STATE", 422)
+
+    with pytest.raises(ReviewSessionError) as empty:
+        review_session_service.list_sessions(db_path=db_path, states=())
+    assert (empty.value.code, empty.value.status) == ("INVALID_SESSION_STATE", 422)
+
+
+# ---------------------------------------------------------------------------
 # Lifecycle
 # ---------------------------------------------------------------------------
 
@@ -1026,6 +1129,54 @@ def test_api_exposes_the_session_flow_and_maps_codes(api: TestClient) -> None:
     missing = api.get("/api/review-sessions/review-session-absent")
     assert missing.status_code == 404
     assert missing.json()["detail"]["code"] == "RESOURCE_NOT_FOUND"
+
+
+def test_api_listing_selects_states_before_the_window(api: TestClient) -> None:
+    pending = api.post(
+        "/api/review-sessions",
+        json={"scopeKind": "note", "scope": {"noteId": NOTE_ID}, "title": "待复习"},
+    ).json()["session"]
+    closed = api.post(
+        "/api/review-sessions",
+        json={"scopeKind": "note", "scope": {"noteId": NOTE_ID}, "title": "已结束"},
+    ).json()["session"]
+    active = api.post(
+        f"/api/review-sessions/{closed['id']}/activate",
+        json={"expectedRevision": closed["revision"]},
+    ).json()
+    ended = api.post(
+        f"/api/review-sessions/{closed['id']}/close",
+        json={"expectedRevision": active["revision"]},
+    ).json()
+    assert ended["state"] == "completed"
+
+    # No selection keeps the legacy listing: every state, newest first.
+    default_listing = api.get("/api/review-sessions")
+    assert default_listing.status_code == 200
+    assert {session["state"] for session in default_listing.json()["sessions"]} == {
+        "prepared",
+        "completed",
+    }
+
+    pending_listing = api.get(
+        "/api/review-sessions", params={"states": "prepared,active"}
+    )
+    assert pending_listing.status_code == 200, pending_listing.text
+    assert [session["id"] for session in pending_listing.json()["sessions"]] == [
+        pending["id"]
+    ]
+
+    unknown = api.get("/api/review-sessions", params={"states": "prepared,done"})
+    assert unknown.status_code == 422
+    assert unknown.json()["detail"]["code"] == "INVALID_SESSION_STATE"
+
+    blank = api.get("/api/review-sessions", params={"states": " , "})
+    assert blank.status_code == 422
+    assert blank.json()["detail"]["code"] == "INVALID_SESSION_STATE"
+
+    # The documented window bounds are unchanged by the new parameter.
+    assert api.get("/api/review-sessions", params={"limit": 0}).status_code == 422
+    assert api.get("/api/review-sessions", params={"limit": 201}).status_code == 422
 
 
 def test_ended_session_still_replays_stored_records_and_refuses_new_writes(

@@ -22,6 +22,7 @@ Deliberate boundaries:
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Sequence
 
 
 # ---------------------------------------------------------------------------
@@ -116,27 +117,40 @@ def list_sessions(
     conn: sqlite3.Connection,
     *,
     scope_kind: str | None = None,
+    states: Sequence[str] | None = None,
     limit: int = 50,
 ) -> list[sqlite3.Row]:
-    if scope_kind is None:
-        rows = conn.execute(
-            """
-            SELECT * FROM review_sessions
-            ORDER BY created_at DESC, id DESC
-            LIMIT ?;
-            """,
-            (limit,),
-        ).fetchall()
-    else:
-        rows = conn.execute(
-            """
-            SELECT * FROM review_sessions
-            WHERE scope_kind = ?
-            ORDER BY created_at DESC, id DESC
-            LIMIT ?;
-            """,
-            (scope_kind, limit),
-        ).fetchall()
+    """Return the newest sessions, optionally narrowed by scope and state.
+
+    ``states`` narrows the rows **before** ``LIMIT`` runs, so a caller that only
+    wants the still-open sessions never loses them to newer closed ones. When
+    ``states`` is ``None`` the query is the legacy listing: every state, same
+    order, same window.
+    """
+    if states is not None and not states:
+        # `state IN ()` is not valid SQL; an explicit empty selection selects
+        # nothing, which is what the caller asked for.
+        return []
+
+    conditions: list[str] = []
+    parameters: list[object] = []
+    if scope_kind is not None:
+        conditions.append("scope_kind = ?")
+        parameters.append(scope_kind)
+    if states is not None:
+        placeholders = ", ".join("?" for _ in states)
+        conditions.append(f"state IN ({placeholders})")
+        parameters.extend(states)
+    where = f" WHERE {' AND '.join(conditions)}" if conditions else ""
+
+    rows = conn.execute(
+        f"""
+        SELECT * FROM review_sessions{where}
+        ORDER BY created_at DESC, id DESC
+        LIMIT ?;
+        """,
+        (*parameters, limit),
+    ).fetchall()
     return list(rows)
 
 
