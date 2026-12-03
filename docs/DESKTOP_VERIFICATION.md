@@ -236,11 +236,18 @@ node .claude/skills/verify-zhifan-desktop/scripts/explore-to-issue.mjs <run-dir>
 | --- | --- | --- |
 | `material-journey` 场景 | 桌面壳 + IPC 下的资料陪学、笔记、无 Provider 边界、重启续学 | 是 |
 | `free-journey` 场景 | 能力目标、仪器拒绝理由码、证据账本、版本绑定恢复 | 是 |
+| `practice-journey` 场景 | 有来源线程的测验视图、无模型题包边界、手动出题、提示、作答回执、笔记出处、重启恢复 | 是 |
+| `review-journey` 场景 | 错答生成到期卡、排期设置、今日学习台到期复查、越过 3 分钟窗口作答、重启一致 | 是 |
+| `shell-journey` 场景 | 窗口几何持久化、设置页诊断日志读取与清除、失焦衰减对比度 | 是 |
 | IPC 旅程（`backend/tests/test_ipc_journey.py`） | Python worker 单独走完同一条学习路径 | 否 |
 
 两个 job：`ipc-journey`（6 分钟上限，不需要显示服务）与 `desktop-journeys`（15 分钟上限，含一次构建）。
-单场景 6 分钟由 `timeout 6m` 限定；构建在场景预算之外，两个场景复用同一个未打包二进制。
+单场景 6 分钟由 `timeout 6m` 限定；构建在场景预算之外，五个场景复用同一个未打包二进制。
 场景用 `--record` 跑，证据里有帧序列。
+
+**五个场景串行，不能并行**：harness 持有单实例锁（`.logs/verify-desktop/active-run.json`），
+WebKitWebDriver 一次只允许一个自动化上下文。所以 `practice` / `review` / `shell` 接在 `material` → `free`
+之后，五个场景在同一个 job 里串行，没有拆成并行 job。
 
 ```bash
 # 场景（workflow 里逐条执行，--label 带 nightly 前缀）
@@ -250,6 +257,32 @@ timeout 6m node .claude/skills/verify-zhifan-desktop/scripts/harness.mjs \
 bash scripts/backend-python.sh -m pytest tests/test_ipc_journey.py \
   --basetemp="$GITHUB_WORKSPACE/.logs/ipc-journey/pytest"
 ```
+
+### 12.1 时长与上限
+
+- **历史实测（双场景，仅作历史证据）**：[run 47028686393](https://github.com/RedpoQ/zhifan-learning/actions/runs/47028686393)
+  的 `desktop-journeys` job 共 **201 秒**，拆开是 setup 48 秒 + 构建 **110 秒** +
+  `material-journey` **14 秒** + `free-journey` **11 秒** + 收尾与 artifact 上传 18 秒。
+  那一晚只有两个场景，**不覆盖** `practice` / `review` / `shell`。
+- **`review-journey` 的 180 秒等待来自代码，不是实测**：后端 `REVIEW_WINDOW` 为 3 分钟，
+  驱动要等到 `due_at + 180s` 之后才提交答案。
+- **五场景总时长：NOT RUN。** 三个新场景还没有在 nightly 里跑过，总时长没有实测数字。
+
+**`timeout-minutes: 15` 暂不变，适用性待确认。** 15 是两场景时期的预算，五场景是否够用要等第一次
+真实五场景 run；在那之前它不是已验证的预算，也不要拿推算数字代替实测。
+
+注意 job 级超时与单场景 `timeout 6m` 的差别：单场景超时只杀那一步，`Stop a scenario that hit its time limit`
+与 artifact 上传（都是 `if: always()`）仍会跑；**job 级超时会把 job 一起收掉，后面的收尾与上传都不跑**。
+读到「没有 `verify-desktop` artifact」的 run，先看 job 结论是不是 timed out。
+
+### 12.2 为什么桌面场景仍然不进 PR 门禁
+
+- 需要真实窗口（WSLg/X11）加一次 Rust release 冷构建（历史 110 秒），比 [TEST_GATE](TEST_GATE.md)
+  的定向门禁贵。
+- harness 的单实例锁让场景只能串行，五个场景在同一个 job 里依次跑。
+- 依赖显示服务、`WebKitWebDriver`、`webkit2gtk`，失败可能来自环境而不是改动；放进 PR 门禁会把环境问题
+  算成代码问题。
+- 不占窗口的传输证据由 IPC 旅程覆盖，nightly 补的是「真实窗口那一段」，属于定时与按需验证。
 
 **不跑什么**：
 
@@ -277,5 +310,6 @@ bash scripts/backend-python.sh -m pytest tests/test_ipc_journey.py \
 4. 场景被 `timeout` 杀掉时，`Stop a scenario that hit its time limit` 那一步按锁文件收尾；
    看它输出的 `STOPPED` / `PARTIAL` 判断进程是否清干净。
 
-**已知限制**：runner 的工作区每晚是新的，Rust release 构建是冷的。构建超出 15 分钟上限时 job 在构建步骤失败，
+**已知限制**：runner 的工作区每晚是新的，Rust release 构建是冷的。构建与五个场景共用 job 的
+`timeout-minutes`（见 §12.1，该上限对五场景的适用性待确认）。构建超出上限时 job 在构建步骤失败，
 那不是场景失败；修法是给 runner 一个跨运行共享的 `CARGO_TARGET_DIR`，不在本文件范围内。
