@@ -1,5 +1,5 @@
 import { StrictMode } from 'react'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
@@ -682,7 +682,8 @@ describe('ReviewView 作答闭环', () => {
     expect(screen.getByTestId('source-bar').textContent).toContain(
       '没有可回看的阅读位置',
     )
-    expect(screen.getByTestId('source-bar').querySelector('a')).toBeNull()
+    // 没有可回看的位置时不给出任何链接，只留原因。
+    expect(within(screen.getByTestId('source-bar')).queryByRole('link')).toBeNull()
     adapter.release()
   })
 })
