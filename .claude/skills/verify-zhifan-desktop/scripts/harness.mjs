@@ -317,7 +317,11 @@ async function runScenario({ id, runDir, state, session, record }) {
   } finally {
     if (record) {
       const recording = await evidence.stopRecording()
-      context.notes.push(`recording: ${recording.frames} frames, video=${recording.video}`)
+      const retention = await evidence.applyRetention(result.status)
+      context.notes.push(
+        `recording: ${recording.frames} frames, video=${recording.video}`
+        + ` (${recording.videoNote}); retention: kept ${retention.kept}, removed ${retention.removed} (${retention.policy})`,
+      )
     }
     await evidence.finish({
       ...result,
