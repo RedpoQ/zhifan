@@ -1,19 +1,7 @@
-"""Storage primitives for teaching artifacts (contract §6.1).
+"""Storage primitives for current artifacts and saved explainer revisions.
 
-Two statements, one row each:
-
-* ``insert_artifact`` — the single write of this slice. The artifact is created
-  once with ``revision = 1`` and is never updated, so there is no CAS statement
-  and no idempotency key here; replay protection belongs to the caller that
-  produces the artifact (``artifact.create`` in the agent tool layer).
-* ``get_artifact`` — the only read. It is called with a read-only connection
-  (§6.2: the GET must not be able to write) but the statement itself does not
-  care which connection kind it gets.
-
-``document_json`` is stored and returned verbatim: the component tree is
-decoded and degraded by the frontend ``decodeOpenUIArtifact``, and a backend
-that "validated" it here would claim an authority the contract gives the
-renderer (§6.1). Columns map 1:1 to the table in ``migrations/m0012_artifacts``.
+Saved revisions use internal keys in the artifact table. Public reads map the
+key back to the stable artifact ID, keeping the full stored envelope intact.
 """
 from __future__ import annotations
 
@@ -100,3 +88,43 @@ def get_artifact(conn: sqlite3.Connection, artifact_id: str) -> dict[str, Any] |
         (artifact_id,),
     ).fetchone()
     return None if row is None else dict(row)
+
+
+def get_archived_revision(
+    conn: sqlite3.Connection, artifact_id: str, revision: int
+) -> dict[str, Any] | None:
+    row = get_artifact(conn, f"{artifact_id}@{revision}")
+    if row is not None:
+        row["id"] = artifact_id
+    return row
+
+
+def refresh_explainer(
+    conn: sqlite3.Connection,
+    *,
+    artifact_id: str,
+    revision: int,
+    title: str | None,
+    document_json: str,
+    raw: str,
+    sources_json: str | None,
+    updated_at: str,
+) -> None:
+    """Archive the current envelope and advance it in the caller's transaction."""
+    conn.execute(
+        f"""
+        INSERT INTO artifacts ({', '.join(_COLUMNS)})
+        SELECT ?, {', '.join(_COLUMNS[1:])} FROM artifacts WHERE id = ?;
+        """,
+        (f"{artifact_id}@{revision}", artifact_id),
+    )
+    conn.execute(
+        """
+        UPDATE artifacts
+           SET title = COALESCE(?, title), document_json = ?, raw = ?,
+               sources_json = COALESCE(?, sources_json), updated_at = ?,
+               revision = revision + 1
+         WHERE id = ?;
+        """,
+        (title, document_json, raw, sources_json, updated_at, artifact_id),
+    )

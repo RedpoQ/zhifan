@@ -11,10 +11,9 @@ What this module owns:
   the frontend decoder decides from those two numbers whether it can render the
   document at all (§6.2);
 * the ``revision``. It starts at 1 and the only update is
-  :func:`update_artifact`, which refreshes an ``interactive_html`` explainer
-  cache row in place (document/raw/title/updated_at) without bumping
-  ``revision``: explainers have no submission CAS. ``openui`` / ``lesson`` stay
-  write-once — one creation writes one row, and every later access is a read.
+  :func:`update_artifact`, which archives the previous interactive explainer
+  envelope and advances the current revision atomically. ``openui`` /
+  ``lesson`` stay write-once.
 
 What it does **not** own: the component tree. ``document`` is opaque here — it is
 stored verbatim and read back byte-identical; validity, whitelisting and
@@ -23,8 +22,8 @@ degradation belong to the frontend ``decodeOpenUIArtifact`` /
 to ``interactive_explainer_service``. Also not owned: the tool that produces
 artifacts (W2) and the cleanup policy for ``ephemeral`` rows.
 
-All SQL lives in ``app/storage/artifact_repository.py`` except the one
-``UPDATE`` in :func:`update_artifact`; the API layer only validates input and
+Artifact SQL lives in ``app/storage/artifact_repository.py``.
+The API layer only validates input and
 maps error codes, so it never imports ``app.storage`` (gate G10) and asks
 :func:`default_db_path` instead.
 """
@@ -48,7 +47,7 @@ from app.services import activity_service
 from app.services import artifact_followup_service
 from app.storage import database as storage_database
 from app.storage.artifact_repository import get_artifact as _get_artifact_row
-from app.storage.artifact_repository import insert_artifact
+from app.storage.artifact_repository import get_archived_revision, insert_artifact, refresh_explainer
 from app.storage.database import connection, readonly_connection
 from app.storage.repositories import get_question
 
@@ -210,56 +209,53 @@ def update_artifact(
     title: str | None,
     document: Any,
     raw: str,
+    sources: Sequence[Mapping[str, Any]] | None = None,
     db_path: Path | str,
 ) -> ArtifactView:
-    """Refresh an existing interactive-html explainer cache row in place.
-
-    This is the only update path this slice has, and it exists for
-    ``interactive_explainer_service``: a cache entry keeps its domain-stable id
-    while its declarative content is refreshed. It writes only ``title`` /
-    ``document_json`` / ``raw`` / ``updated_at``; ``revision`` stays ``1`` because
-    explainers have no submission CAS, and ``schema_version`` /
-    ``catalog_version`` are creation-time facts. Only ``interactive_html`` rows
-    may be refreshed: ``openui`` / ``lesson`` stay write-once (§6.1).
-    """
+    """Publish a new explainer revision under the existing public artifact ID."""
     identifier = _readable_identifier(artifact_id)
     document_json = _serialize_document(document)
     artifact_raw = _require_raw(raw)
     artifact_title = _require_title(title) if title is not None else None
-    timestamp = _now()
+    sources_json = _serialize_sources(sources) if sources is not None else None
 
     with connection(Path(db_path)) as conn:
-        existing = _get_artifact_row(conn, identifier or "")
+        conn.execute("BEGIN IMMEDIATE")
+        existing = _get_artifact_row(conn, identifier) if identifier else None
         if existing is None:
             raise ArtifactError("RESOURCE_NOT_FOUND", "交互内容不存在。", 404)
         if existing["renderer_kind"] != "interactive_html":
             raise ValueError("update_artifact 只能刷新 interactive_html 缓存。")
-        conn.execute(
-            """
-            UPDATE artifacts
-               SET title = COALESCE(?, title),
-                   document_json = ?,
-                   raw = ?,
-                   updated_at = ?
-             WHERE id = ?;
-            """,
-            (artifact_title, document_json, artifact_raw, timestamp, identifier),
+        refresh_explainer(
+            conn,
+            artifact_id=existing["id"],
+            revision=existing["revision"],
+            title=artifact_title,
+            document_json=document_json,
+            raw=artifact_raw,
+            sources_json=sources_json,
+            updated_at=_now(),
         )
-        row = _get_artifact_row(conn, identifier)
+        row = _get_artifact_row(conn, existing["id"])
 
     if row is None:  # pragma: no cover - the update above either worked or raised
         raise RuntimeError("artifact row was not readable after update")
     return _view(row)
 
 
-def get_artifact(artifact_id: str, *, db_path: Path | str) -> ArtifactView:
-    """Read one artifact on a read-only connection (§6.2: GET never writes)."""
+def get_artifact(
+    artifact_id: str, *, revision: int | None = None, db_path: Path | str
+) -> ArtifactView:
+    """Read the current artifact or an exact saved revision."""
     identifier = _readable_identifier(artifact_id)
     with readonly_connection(Path(db_path)) as conn:
+        conn.execute("BEGIN")
         row = None if identifier is None else _get_artifact_row(conn, identifier)
+        if row is not None and revision is not None and revision != row["revision"]:
+            row = get_archived_revision(conn, row["id"], revision)
     if row is None:
-        # Frozen domain code; no new code is introduced for "this id has no row".
-        raise ArtifactError("RESOURCE_NOT_FOUND", "交互内容不存在。", 404)
+        message = "交互内容不存在。" if revision is None else f"交互内容的版本 {revision} 不存在。"
+        raise ArtifactError("RESOURCE_NOT_FOUND", message, 404)
     return _view(row)
 
 
@@ -621,7 +617,7 @@ def _readable_identifier(value: object) -> str | None:
     if not isinstance(value, str):
         return None
     identifier = value.strip()
-    if not identifier or len(identifier) > MAX_IDENTIFIER_LENGTH:
+    if not identifier or "@" in identifier or len(identifier) > MAX_IDENTIFIER_LENGTH:
         return None
     return identifier
 

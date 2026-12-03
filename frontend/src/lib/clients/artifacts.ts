@@ -95,7 +95,7 @@ export type ArtifactView = {
   sources: ContentRef[]
   /** 临时教学产物；本切片只存标记，不实现清理。 */
   ephemeral: boolean
-  /** 从 1 开始的整数；本切片只创建、只读取，不会增长。 */
+  /** 从 1 开始。重新生成讲解会保存一个新版本。 */
   revision: number
   runId: string | null
   createdAt: string
@@ -128,10 +128,12 @@ export function artifactPath(artifactId: string): string {
 export async function getArtifact(
   artifactId: string,
   signal?: AbortSignal,
+  revision?: number,
 ): Promise<ArtifactView> {
   const response = await getTransport().send({
     method: 'GET',
     path: artifactPath(artifactId),
+    ...(revision === undefined ? {} : { query: { revision: String(revision) } }),
     ...(signal ? { signal } : {}),
   })
 

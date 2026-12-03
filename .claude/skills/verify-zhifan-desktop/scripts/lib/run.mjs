@@ -238,6 +238,13 @@ export function appEnv({ runDir }) {
     ...(process.env.XDG_RUNTIME_DIR ? { XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR } : {}),
     ...(process.env.DISPLAY ? { DISPLAY: process.env.DISPLAY } : {}),
     ...(process.env.WAYLAND_DISPLAY ? { WAYLAND_DISPLAY: process.env.WAYLAND_DISPLAY } : {}),
+    // The interpreter itself may live outside the default loader path: on the CI
+    // runners `actions/setup-python` installs 3.12 under its tool cache, so
+    // `backend/.venv/bin/python` only starts when LD_LIBRARY_PATH points at that
+    // cache. Without it the IPC worker dies immediately with
+    // "libpython3.12.so.1.0: cannot open shared object file", and the app reports
+    // "backend worker is not running" with no further detail.
+    ...(process.env.LD_LIBRARY_PATH ? { LD_LIBRARY_PATH: process.env.LD_LIBRARY_PATH } : {}),
     ZHIFAN_REPO_ROOT: REPO_ROOT,
     ZHIFAN_PYTHON_PATH: BACKEND_PYTHON,
     ZHIFAN_IPC_DATA_DIR: path.join(runDir, 'data'),

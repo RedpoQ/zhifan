@@ -268,9 +268,8 @@ def test_force_interactive_upgrades_a_static_cache(
     )
     assert forced["status"] == "regenerated"
     assert forced["complexity"] == "interactive"
-    # A force upgrade is the *same* single cache record, refreshed in place.
     assert forced["artifact"]["artifactId"] == first["artifact"]["artifactId"]
-    assert forced["artifact"]["revision"] == 1
+    assert forced["artifact"]["revision"] == 2
     assert len(model.calls) == 2
 
     replay = explainer.get_or_generate_unit_explanation(
@@ -304,12 +303,8 @@ def test_interactive_regenerate_to_static_keeps_one_record_for_get(
     assert read_back["status"] == "cache_hit"
     assert read_back["artifact"]["artifactId"] == artifact_id
     assert read_back["artifact"]["document"]["complexity"] == "static_card"
-    # Only one explainer row exists; no stale interactive sibling can be read.
-    with database.readonly_connection(db_path) as conn:
-        rows = conn.execute(
-            "SELECT COUNT(*) FROM artifacts WHERE renderer_kind = 'interactive_html'"
-        ).fetchone()
-    assert rows[0] == 1
+    historical = artifact_service.get_artifact(artifact_id, revision=1, db_path=db_path)
+    assert historical["document"]["complexity"] == "interactive"
     assert len(model.calls) == 2
 
 
@@ -335,17 +330,16 @@ def test_static_to_force_upgrade_is_the_same_record(
     assert read_back["artifact"]["document"]["complexity"] == "interactive"
 
 
-def test_regenerate_updates_in_place_preserving_identity_and_revision(
+def test_regenerate_preserves_the_previous_artifact_revision(
     db_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    model = _stub_model(monkeypatch, [STATIC_RESPONSE, STATIC_RESPONSE])
+    model = _stub_model(monkeypatch, [INTERACTIVE_RESPONSE, STATIC_RESPONSE])
 
-    first = explainer.get_or_generate_unit_explanation(
+    created = explainer.get_or_generate_unit_explanation(
         learning_unit_id=UNIT_ID, db_path=db_path
     )
-    artifact_id = first["artifact"]["artifactId"]
-    assert first["artifact"]["revision"] == 1
-    assert first["artifact"]["document"]["complexity"] == "static_card"
+    artifact_id = created["artifact"]["artifactId"]
+    first = artifact_service.get_artifact(artifact_id, db_path=db_path)
 
     regenerated = explainer.get_or_generate_unit_explanation(
         learning_unit_id=UNIT_ID, regenerate=True, db_path=db_path
@@ -353,14 +347,15 @@ def test_regenerate_updates_in_place_preserving_identity_and_revision(
 
     assert regenerated["status"] == "regenerated"
     assert regenerated["artifact"]["artifactId"] == artifact_id
-    assert regenerated["artifact"]["revision"] == 1
-    assert regenerated["artifact"]["updatedAt"] >= first["artifact"]["updatedAt"]
+    assert regenerated["artifact"]["revision"] == first["revision"] + 1
     assert len(model.calls) == 2
 
-    read_back = artifact_service.get_artifact(artifact_id, db_path=db_path)
-    assert read_back["kind"] == "interactive_html"
-    assert read_back["rendererKind"] == "interactive_html"
-    assert read_back["document"]["complexity"] == "static_card"
+    old = artifact_service.get_artifact(artifact_id, revision=first["revision"], db_path=db_path)
+    assert old == first
+    assert artifact_service.get_artifact(artifact_id, db_path=db_path)["document"]["complexity"] == "static_card"
+    with pytest.raises(artifact_service.ArtifactError) as unavailable:
+        artifact_service.get_artifact(artifact_id, revision=3, db_path=db_path)
+    assert unavailable.value.code == "RESOURCE_NOT_FOUND"
 
 
 def test_model_failure_with_existing_cache_keeps_old_row(

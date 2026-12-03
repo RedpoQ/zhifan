@@ -1164,10 +1164,8 @@ def _store_explainer(
 ) -> tuple[dict[str, Any], str]:
     """Persist one *single* cache record per (chapter, revision).
 
-    A conversion (static → forced interactive, or an explicit regenerate that
-    drops back to static) updates the same row in place: the deterministic id is
-    keyed by chapter identity only, so the GET path can never find a stale
-    sibling of the other complexity.
+    Regeneration advances the current revision under the deterministic id.
+    Readers with a pinned revision can still retrieve the previous envelope.
     """
     document = {
         "complexity": complexity,
@@ -1188,6 +1186,7 @@ def _store_explainer(
             title=title,
             document=document,
             raw=summary_markdown,
+            sources=_binding_sources(binding),
             db_path=db_path,
         )
         return view, "regenerated"

@@ -369,7 +369,7 @@ export function AppStartupGate({ children }: AppStartupGateProps) {
         <div
           aria-hidden="true"
           data-testid="startup-exit-overlay"
-          className="pointer-events-none fixed inset-0 z-50 flex flex-col items-center justify-center gap-6 bg-[var(--app-bg)] px-6 opacity-0 transition-opacity duration-150 ease-[var(--ease-desktop)]"
+          className="zhifan-startup-exit pointer-events-none fixed inset-0 z-50 flex flex-col items-center justify-center gap-6 bg-[var(--app-bg)] px-6"
         >
           <BrandLogo size="lg" />
           <div className="h-[2px] w-[120px] overflow-hidden rounded-full bg-[var(--track)]">
