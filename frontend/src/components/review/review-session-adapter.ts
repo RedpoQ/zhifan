@@ -1,5 +1,5 @@
 /**
- * `review` 内容的 ViewAdapter（W6-02）。
+ * `review` 内容的 ViewAdapter（W6-02/W6-04）。
  *
  * 单独成文件：`ReviewView.tsx` 只导出 React 组件，避免 Fast Refresh 把 adapter
  * 工厂当成组件边界。宿主注册在 `components/workspace-host/registry.ts`（W0/W3），
@@ -12,15 +12,23 @@
  *   不把服务端会话复制一份进工作区快照；
  * - `readContext()` 在有会话时带上当前 `revision`，供 W3 组装
  *   `ContextEnvelope.target.expectedRevision`。
+ *
+ * 写路径（#120）：状态转换与写入仍只由 `review_session_service` 决定，这里只把
+ * 已有端点接到工作区，并按服务端返回的会话更新视图。写入状态与读取状态分开：
+ * 一次失败的写入不该把已经读到的会话替换成整页错误。
  */
 
 import {
   ReviewApiError,
+  activateReviewSession,
+  closeReviewSession,
   getReviewNextSuggestion,
   getReviewSession,
+  recordReviewResponse,
   type ReviewNextSuggestion,
   type ReviewSession,
 } from '@/lib/clients/review'
+import { responseDedupeKey, reviewWriteFailure } from '@/lib/review/review-facts'
 import type { ContentRef } from '@/lib/workspace/content-ref'
 import type { ViewAdapter, ViewAdapterInit } from '@/lib/workspace/view-adapter'
 
@@ -33,6 +41,11 @@ export type ReviewViewState = {
   selectedPromptId: string | null
   draft: string
 }
+
+/** 写入（激活 / 作答 / 收尾）的独立状态：失败只影响这次写入，不替换已读到的会话。 */
+export type ReviewWriteState = { pending: boolean; error: string | null }
+
+const IDLE_WRITE: ReviewWriteState = { pending: false, error: null }
 
 export type ReviewViewSnapshot =
   | { status: 'idle'; session: null; suggestion: null; error: null }
@@ -78,9 +91,12 @@ export class ReviewSessionAdapter implements ViewAdapter {
   private readonly init: ViewAdapterInit
   private readonly listeners = new Set<() => void>()
   private snapshot: ReviewViewSnapshot = IDLE
+  private write: ReviewWriteState = IDLE_WRITE
   private state: ReviewViewState = initialState()
   private ref: ContentRef | null = null
   private requestId = 0
+  /** 已经尝试过自动开始的那几个 `会话@revision`，避免失败后无限重试。 */
+  private readonly activationAttempts = new Set<string>()
 
   constructor(init: ViewAdapterInit) {
     this.init = init
@@ -95,16 +111,54 @@ export class ReviewSessionAdapter implements ViewAdapter {
 
   getSnapshot = (): ReviewViewSnapshot => this.snapshot
 
+  getWriteState = (): ReviewWriteState => this.write
+
   getViewState = (): ReviewViewState => this.state
+
+  /** 视图订阅用的稳定选择器：草稿与选中题目只有这一份真源。 */
+  getDraft = (): string => this.state.draft
+
+  getSelectedPromptId = (): string | null => this.state.selectedPromptId
+
+  private notify(): void {
+    for (const listener of this.listeners) listener()
+  }
 
   private setSnapshot(next: ReviewViewSnapshot): void {
     this.snapshot = next
-    for (const listener of this.listeners) listener()
+    this.notify()
   }
 
   private setState(next: Partial<ReviewViewState>): void {
     this.state = { ...this.state, ...next }
-    for (const listener of this.listeners) listener()
+    this.notify()
+  }
+
+  private setWrite(next: Partial<ReviewWriteState>): void {
+    this.write = { ...this.write, ...next }
+    this.notify()
+  }
+
+  /** 已读到的会话；还没读到或读失败时为 `null`。 */
+  private readySession(): ReviewSession | null {
+    return this.snapshot.status === 'ready' ? this.snapshot.session : null
+  }
+
+  private currentSuggestion(): ReviewNextSuggestion | null {
+    return this.snapshot.status === 'ready' ? this.snapshot.suggestion : null
+  }
+
+  /**
+   * 写入之后统一更新视图：服务端返回的会话就是这一次的事实，不本地推测状态。
+   * `suggestion` 单独传，因为收尾响应不带下次检查建议。
+   */
+  private applySession(session: ReviewSession, suggestion: ReviewNextSuggestion | null): void {
+    const firstPromptId = session.records?.prompts[0]?.id ?? null
+    this.setState({
+      sessionId: session.id,
+      selectedPromptId: this.state.selectedPromptId ?? firstPromptId,
+    })
+    this.setSnapshot({ status: 'ready', session, suggestion, error: null })
   }
 
   async load(ref: ContentRef): Promise<void> {
@@ -121,36 +175,86 @@ export class ReviewSessionAdapter implements ViewAdapter {
     this.ref = ref
     this.setState({ sessionId: ref.id })
     this.setSnapshot({ status: 'loading', session: null, suggestion: null, error: null })
-    // The session is required; the follow-up suggestion is explanatory. A
-    // suggestion failure must not hide the session or fake an empty one.
-    const [sessionResult, suggestionResult] = await Promise.allSettled([
-      getReviewSession(ref.id),
-      getReviewNextSuggestion(ref.id),
-    ])
-    // The tab may have closed or switched while the requests were in flight:
-    // never write a stale response into the adapter.
-    if (token !== this.requestId) return
-    if (sessionResult.status === 'rejected') {
+    try {
+      const { session, suggestion } = await this.readSession(ref.id)
+      // The tab may have closed or switched while the requests were in flight:
+      // never write a stale response into the adapter.
+      if (token !== this.requestId) return
+      this.applySession(session, suggestion)
+    } catch (reason) {
+      if (token !== this.requestId) return
       this.setSnapshot({
         status: 'error',
         session: null,
         suggestion: null,
-        error: toReviewApiError(sessionResult.reason),
+        error: toReviewApiError(reason),
       })
+    }
+  }
+
+  /**
+   * 会话是必需的，下次检查建议只是解释：建议读取失败时保留会话，不伪造空建议。
+   */
+  private async readSession(
+    sessionId: string,
+  ): Promise<{ session: ReviewSession; suggestion: ReviewNextSuggestion | null }> {
+    const [sessionResult, suggestionResult] = await Promise.allSettled([
+      getReviewSession(sessionId),
+      getReviewNextSuggestion(sessionId),
+    ])
+    if (sessionResult.status === 'rejected') throw sessionResult.reason
+    return {
+      session: sessionResult.value,
+      suggestion: suggestionResult.status === 'fulfilled' ? suggestionResult.value : null,
+    }
+  }
+
+  /**
+   * 静默重读已打开的会话（写入之后用）。返回是否读回成功：调用方据此决定
+   * 「写入成功但没读回」要不要说出来，而不是让页面停在旧内容上不吭声。
+   * 读失败时不改写视图：页面上的会话仍是上一次读到的事实。
+   */
+  private async refresh(): Promise<boolean> {
+    const sessionId = this.readySession()?.id ?? this.state.sessionId
+    if (!sessionId) return false
+    try {
+      const { session, suggestion } = await this.readSession(sessionId)
+      this.applySession(session, suggestion)
+      return true
+    } catch {
+      // 保留上一次真实状态；下一次交互会再读一次。
+      return false
+    }
+  }
+
+  /** 只重读建议：收尾响应已经带回会话本身。 */
+  private async refreshSuggestion(): Promise<void> {
+    const session = this.readySession()
+    if (!session) return
+    try {
+      const suggestion = await getReviewNextSuggestion(session.id)
+      this.applySession(session, suggestion)
+    } catch {
+      // 建议读不到时保留现有面板，不影响会话。
+    }
+  }
+
+  private async runWrite(work: () => Promise<void>): Promise<void> {
+    if (this.write.pending) return
+    this.setWrite({ pending: true, error: null })
+    try {
+      await work()
+    } catch (reason) {
+      this.setWrite({ pending: false, error: reviewWriteFailure(reason) })
+      // 409 的两个码表示「本页拿的会话状态已经不对」：读回真实状态，别让用户
+      // 在过期页面上继续点。
+      const code = reason instanceof ReviewApiError ? reason.code : null
+      if (code === 'REVISION_CONFLICT' || code === 'INVALID_SESSION_TRANSITION') {
+        await this.refresh()
+      }
       return
     }
-    const session = sessionResult.value
-    const activePrompt = session.records?.prompts[0]?.id ?? null
-    this.setState({
-      sessionId: session.id,
-      selectedPromptId: this.state.selectedPromptId ?? activePrompt,
-    })
-    this.setSnapshot({
-      status: 'ready',
-      session,
-      suggestion: suggestionResult.status === 'fulfilled' ? suggestionResult.value : null,
-      error: null,
-    })
+    this.setWrite({ pending: false, error: null })
   }
 
   readContext(): { paneId: string; tabId: string; resource: ContentRef; expectedRevision?: number } | null {
@@ -189,6 +293,74 @@ export class ReviewSessionAdapter implements ViewAdapter {
 
   selectPrompt(promptId: string | null): void {
     this.setState({ selectedPromptId: promptId })
+  }
+
+  /**
+   * `prepared` 会话在打开时就开始：入口本身就是「开始这回复习」。同一个
+   * `会话@revision` 只尝试一次，失败后交给用户重试，不自动循环。
+   */
+  async ensureActive(): Promise<void> {
+    const session = this.readySession()
+    if (!session || session.state !== 'prepared') return
+    const attempt = `${session.id}@${session.revision}`
+    if (this.activationAttempts.has(attempt) || this.write.pending) return
+    this.activationAttempts.add(attempt)
+    await this.runWrite(async () => {
+      const active = await activateReviewSession(session.id, session.revision)
+      this.applySession(active, this.currentSuggestion())
+    })
+  }
+
+  /** 开始失败后的显式重试：清掉这次 `会话@revision` 的尝试记录，再走同一条写路径。 */
+  async retryActivation(): Promise<void> {
+    const session = this.readySession()
+    if (!session) return
+    this.activationAttempts.delete(`${session.id}@${session.revision}`)
+    await this.ensureActive()
+  }
+
+  /**
+   * 保存一条作答。幂等键由会话、题目与内容派生（`responseDedupeKey`）：
+   * 同一次提交重试只会拿到 `already_applied`，不会多出一条回答。
+   * 写入成功后清空草稿并回读，界面上的回答永远是服务端记录的那条。
+   */
+  async submitAnswer(body: string): Promise<void> {
+    const session = this.readySession()
+    if (!session || session.state !== 'active') return
+    const text = body.trim()
+    if (!text) return
+    const promptId = this.state.selectedPromptId
+    const dedupeKey = responseDedupeKey({
+      sessionId: session.id,
+      promptId,
+      body: text,
+      selfAssessment: null,
+    })
+    await this.runWrite(async () => {
+      await recordReviewResponse(session.id, {
+        body: text,
+        promptId: promptId ?? undefined,
+        sourceType: 'user_report',
+        dedupeKey,
+      })
+      this.setState({ draft: '' })
+      if (!(await this.refresh())) {
+        // 写入已经被后端接受，但这一页没能读回会话：如实说清楚，不假装失败，
+        // 也不在本地拼一条「看起来像服务端记录」的回答。
+        throw new Error('回答已经保存，但没能重新读回这次会话。重新打开这个标签可以确认它。')
+      }
+    })
+  }
+
+  /** 结束这一轮（`completed` 只表示活动结束，不是掌握）。 */
+  async endSession(state: 'completed' | 'abandoned' = 'completed'): Promise<void> {
+    const session = this.readySession()
+    if (!session || session.state !== 'active') return
+    await this.runWrite(async () => {
+      const ended = await closeReviewSession(session.id, session.revision, state)
+      this.applySession(ended, this.currentSuggestion())
+      await this.refreshSuggestion()
+    })
   }
 
   release(): void {

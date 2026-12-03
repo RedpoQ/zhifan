@@ -2,10 +2,10 @@ import { AlertCircle, BookOpen, Layers } from 'lucide-react'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardHeader } from '@/components/ui/card'
-import type { ReadingResponse } from '@/lib/api-types'
+import type { ReadingBody } from '@/lib/api-types'
 
 type ReadingBlocksProps = {
-  reading: ReadingResponse
+  reading: ReadingBody
   chunkId: string | null
 }
 
