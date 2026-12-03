@@ -43,7 +43,7 @@ description: 知返桌面（Tauri）真实应用验证。需要证明「桌面�
 | 正式发布包 | `zhifan-desktop.exe` + `.portable-python` | `scripts/package_windows_portable.ps1`（Windows 前台） | 用户实际拿到的东西 | 本 Skill 在 Linux 上不跑这一档 |
 
 本 Skill 默认驱动 **未打包构建**：它是唯一能在 Linux/WSL 上完整跑通、又和用户拿到的东西差最少的产物。
-Windows 档走 cua 通道（§5.1，`scripts/drive/windows-surface.mjs`）：`msedgedriver` 依赖的 WebView2 调试端口实测打不开，已排除；cua 经 UIA 已实测跑通。
+Windows 档走 cua 通道（§5.1，`scripts/drive/windows-surface.mjs`）：`msedgedriver` 依赖的 WebView2 调试端口实测打不开，已排除；cua 经 UIA 已实测跑通。默认只跑不借前台的子集，输入链路放在 `--with-input` 后面。
 
 ## 3. Launch
 
@@ -139,13 +139,32 @@ Windows 改用 cua-driver 读 UIA 树，只证桌面**表面**，不重跑学习
 ```bash
 # 驱动属于机器，不进仓库；缺它就 BLOCKED，不静默跳过
 export ZHIFAN_CUA_DRIVER='<cua-driver 可执行文件>'
+
+# 默认：只读观测，10 项，纯后台可跑，不碰系统焦点
 node .claude/skills/verify-zhifan-desktop/scripts/harness.mjs windows \
   --package <便携包目录>
+
+# 追加输入链路：12 项，借一次前台再还原
+node .claude/skills/verify-zhifan-desktop/scripts/harness.mjs windows \
+  --package <便携包目录> --with-input
 ```
 
-它只证这些：便携包带自己的解释器；窗口有真实几何而非最小化哨兵；截图像素有真实内容；
-打包的前端真的进了 WebView2（DOM 的 `id` 出现在 UIA 行上）；中文输入真的改变产品状态；
-仓库 `data/` 未被改动；点应用自己的「关闭」后进程干净退出。
+`--with-input` 写在最后（或紧跟另一个 `--flag`）：`harness.mjs` 的 `parseArgs` 会把紧跟其后的非 `--`
+开头 token 当成它的值，`--with-input x` 会吞掉 `x`。
+
+两个子集按「要不要借前台」切：
+
+| 子集 | 检查（`checks.json` 的 `name`） | 前台 |
+| --- | --- | --- |
+| 默认 | `package: 便携包带自己的解释器`、`package: 主程序在位`；`window: 有标题`、`window: 真实几何而非最小化哨兵`、`window: 结构完整读出`；`render: 截图像素有真实内容`、`render: 打包前端进了 WebView2`、`render: 导航树来自 DOM`；`isolation: 仓库 data/ 未被这条通道改动`；`shutdown: 进程干净退出`（10 项） | 不借，系统焦点前后同一 |
+| `--with-input` | 上面 10 项 + `input: 中文落进输入框`、`input: 产品状态跟着变（开始学习解除禁用）`（12 项） | 借一次，动作后还原 |
+
+默认运行的 `checks.json` 里没有输入相关检查，`result.json` 的 `notes` 里有一行
+`input: 未运行（未给 --with-input）`；读证据时不看 `notes` 就会把「没跑」当成「过了」。
+
+这条通道里能说的：便携包带自己的解释器；窗口有真实几何而非最小化哨兵；截图像素有真实内容；
+打包的前端真的进了 WebView2（DOM 的 `id` 出现在 UIA 行上）；仓库 `data/` 未被改动；
+点应用自己的「关闭」后进程干净退出；给了 `--with-input` 时，中文输入真的改变产品状态。
 
 开跑前桌面必须干净：已有知返窗口就 `BLOCKED`，否则量的是上一轮的几何与焦点。
 
@@ -154,7 +173,8 @@ node .claude/skills/verify-zhifan-desktop/scripts/harness.mjs windows \
 - 学习旅程、掌握评估、复习排期（在 Linux 通道的五个场景里）。
 - 页内 JavaScript：`page` 在 Windows 上走 UIA，跑不了脚本，也没有 `apiGet`。
 - 隔离数据根：`launch_app` 没有 env 参数，设不了 `ZHIFAN_IPC_DATA_DIR`。
-- 「不打扰」：点击走 UIA 模式可以纯后台；文本输入必须前台投递，窗口还是全屏的。
+- 「不打扰」：默认子集不做任何输入注入；`--with-input` 的文本输入必须前台投递（窗口还是全屏的），
+  只在动作后还原。启动本身是否取走前台不确定（两种结果都测到），不写成通过。
 
 ## 6. Evidence
 
