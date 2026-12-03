@@ -909,3 +909,8 @@ def test_explain_run_on_a_practice_recommendation_is_refused(
     assert detail["reason"] == "recommendation_not_explain"
     assert _count(db_path, "SELECT COUNT(*) FROM agent_runs;") == before_runs
     assert _count(db_path, "SELECT COUNT(*) FROM messages;") == before_messages
+    # ``explainRunId`` is the explain branch's field only: a practice acceptance
+    # still reports the receipt and nothing else.
+    (status,) = _statuses(api, thread["conversationId"])
+    assert status["status"] == "accepted"
+    assert "explainRunId" not in status
