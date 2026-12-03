@@ -130,6 +130,13 @@ jobs:
       # Xwayland socket is world-writable, so the display is reachable — the
       # service process just never inherited DISPLAY. Supply one unless the job
       # already has it. Override per host with the ZHIFAN_CI_DISPLAY variable.
+      # The driver lives in .logs/ (gitignored), so a fresh checkout never has it.
+      # This helper fetches the WebKitGTK WebDriver with `apt-get download` +
+      # `dpkg-deb -x`: no root, and it matches the installed libwebkit2gtk.
+      - name: Install WebKitWebDriver without root
+        shell: bash
+        run: bash .claude/skills/verify-zhifan-desktop/scripts/install-webkit-driver.sh
+
       - name: Resolve the display
         shell: bash
         run: |
