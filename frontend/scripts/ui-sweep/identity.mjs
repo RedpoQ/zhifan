@@ -88,8 +88,15 @@ export function guardReason({ tag = '', type = '', testId = '', name = '' } = {}
   if ((tagName === 'input' && inputType === 'file') || /file-input|file-upload/.test(String(testId))) {
     return { code: 'file-dialog', reason: 'opens a system file dialog' }
   }
-  if (/选择文件|选择要导入|打开文件选择|choose file|browse file/i.test(String(name))) {
+  if (/选择文件|选择要导入|打开文件选择|导入资料|上传资料|choose file|browse file/i.test(String(name))) {
     return { code: 'file-dialog', reason: 'opens a system file dialog' }
+  }
+  // A text field has no click outcome to observe: clicking it focuses, it does
+  // not change the page. Treating it as a click target reported every input as
+  // `no-response` (4 of 14 in the first full run).
+  const clickableInputTypes = new Set(['checkbox', 'radio', 'button', 'submit', 'reset', 'range', 'color'])
+  if ((tagName === 'input' && !clickableInputTypes.has(inputType)) || tagName === 'textarea') {
+    return { code: 'text-input', reason: 'a text field is typed into, it has no click outcome' }
   }
   const text = `${name} ${testId}`
   // A link that navigates is not a write. Only a link that clearly downloads,

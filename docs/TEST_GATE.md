@@ -235,6 +235,21 @@ remain a GitHub repository setting.
 in-memory `localStorage` fallback when Node 25 or newer shadows the jsdom
 implementation.
 
+### Async query budget
+
+`frontend/src/test/setup.ts` sets Testing Library's `asyncUtilTimeout` to 3000 ms
+for the whole suite. The library default is 1000 ms of wall clock. The full unit
+suite runs as four Vitest workers on a 16-core runner that also runs the backend
+and Tauri jobs, so one `findBy*` or `waitFor` can wait on a React update while its
+worker has no CPU and fail on scheduling rather than on behaviour (#328).
+
+The budget is a wait limit, not an assertion. Every query still has to reach its
+condition before the test passes, so the suite detects the same defects it
+detected before; no assertion was removed, skipped, or weakened, and no `waitFor`
+became a fixed sleep. Keep the value in that one place: do not pass a per-test
+`{ timeout }` and do not change it per file. Treat it as test infrastructure,
+and change it only with load evidence.
+
 ## Validation evidence
 
 Report exact commands and observed status: `PASS`, `FAIL`, `BLOCKED`, or

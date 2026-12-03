@@ -53,6 +53,14 @@ bash scripts/frontend-node.sh node scripts/sweep-controls.mjs
   记在本机，带着上一个控件的偏好在下一个控件上会表现为「控件不见了」。每条路由都从
   首次运行默认状态开始，报告里的 `unreachable` 才是真的找不到。
 
+## 变化签名包含工作区标签
+
+`__swState()` 的签名除正文、控件、滚动、主题与焦点外，还包含工作区标签的**数量与激活标签的 `data-testid`**。
+
+原因：`在工作区阅读` 这类按钮只调用 `openContent()` + `navigate('/learning')`，点击后新开的标签可访问名与已打开的那个同为「阅读」，正文差异也常被归一化，于是整类「打开内容」按钮被判成 `no-response`。首轮全量在 `/learning` 上因此出现 8 条误报；把标签身份纳入签名后，同一条路由降为 0。
+
+注意这不等于「开了标签就算好用」：签名只回答「点击有没有引起界面变化」，内容是否正确仍要看功能地图与真实场景。
+
 ## 布局可疑怎么判
 
 控件重叠只看**可见部分**：每个控件的矩形先与所有 `overflow: hidden|auto|scroll|clip` 的祖先求交，
@@ -95,8 +103,12 @@ bash scripts/frontend-node.sh node scripts/sweep-controls.mjs
 | `layout-suspicious` | 点击后新出现横向溢出、文字被截断到不可读（无 `title`/`aria-label`）、或同一层叠上下文里两个元素重叠。加载时就存在的问题记在路由级 `layoutIssues`，不算到每个控件头上。 |
 | `no-response` | 可点、可用的控件点了之后既没有跳转也没有可见变化、没有 alert、没有报错、没有失败请求。已选中控件与指向当前页的链接会标注 `already active` / `points at the current page`，不算失败。 |
 
-不算失败但会出现在清单里的状态：`skipped-guarded`（按下表主动跳过）、`disabled`
-（当时不可点）、`unreachable`（重载后按身份没找到，通常是页面在枚举与点击之间重渲染）。
+不算失败但会出现在清单里的状态：`skipped-guarded`（按下表主动跳过，含 `text-input` 与
+`file-dialog`）、`disabled`（当时不可点）、`unreachable`（重载后按身份没找到，通常是页面在枚举与点击之间重渲染）。
+
+文本输入控件（`input` 的文本框类型与 `textarea`）归为 `text-input` 跳过：点击它只聚焦，
+没有可观察的页面变化，按「点击无响应」记录会把每个输入框都报成缺陷。触发系统文件对话框的
+按钮（`导入资料` 一类）同样跳过，因为对话框在自动化环境里不出现。
 
 ### 与上一次运行的差集
 

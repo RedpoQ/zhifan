@@ -191,4 +191,5 @@ node .claude/skills/verify-zhifan-desktop/scripts/harness.mjs list
 ## 11. 维护
 
 功能变化后更新对应功能文件与场景断言，用 `/maintain-verification-skill` 做周期性核对。
-CI 默认**不**跑本 Skill：PR 只跑 `docs/TEST_GATE.md` 的定向门禁，桌面验证是操作者按需执行（nightly 接入与否见 `docs/DESKTOP_VERIFICATION.md`）。
+CI 的 PR 门禁**不**跑本 Skill：PR 只跑 `docs/TEST_GATE.md` 的定向门禁。确定性场景另有 nightly 批次，
+跑什么、不跑什么、失败怎么读见 `docs/DESKTOP_VERIFICATION.md` §12；操作者仍可按需手动执行。

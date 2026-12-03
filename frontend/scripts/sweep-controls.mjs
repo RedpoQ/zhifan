@@ -347,9 +347,19 @@ const PAGE_HELPERS = `(() => {
       }
     })
   }
+  // Workspace tabs: an "open in the workspace" control adds a tab whose visible
+  // title is identical to the one already open ("阅读"). Without the tab count and
+  // the active tab's identity in the signature, opening real content looked like
+  // no response at all.
+  window.__swWorkspaceTabs = () => {
+    const tabs = Array.from(document.querySelectorAll('[data-testid^="workspace-tab-tab_"]'))
+    const active = tabs.find((tab) => tab.getAttribute('aria-selected') === 'true')
+    return tabs.length + ':' + (active ? active.getAttribute('data-testid') || '' : '')
+  }
   window.__swState = () => {
     const described = window.__swDescribe()
     const controlState = described.map((c) => [c.disabled, c.testId || c.name].join('~')).join('|')
+    const workspaceTabs = window.__swWorkspaceTabs()
     const scrolled = String(Math.round(window.scrollY))
     const focus = (document.activeElement || {}).tagName
       ? document.activeElement.tagName + ':' + (window.__swName(document.activeElement) || '').slice(0, 30)
@@ -361,7 +371,7 @@ const PAGE_HELPERS = `(() => {
       getComputedStyle(document.body).backgroundColor,
       getComputedStyle(document.documentElement).getPropertyValue('--background'),
     ].join('|')
-    return window.__swFnv(document.body.innerText + '\\u0000' + described.length + '\\u0000' + controlState + '\\u0000' + scrolled + '\\u0000' + look + '\\u0000' + focus)
+    return window.__swFnv(document.body.innerText + '\\u0000' + described.length + '\\u0000' + controlState + '\\u0000' + workspaceTabs + '\\u0000' + scrolled + '\\u0000' + look + '\\u0000' + focus)
   }
   window.__swText = () => document.body.innerText
   window.__swAlerts = () => Array.from(document.querySelectorAll('[role="alert"]'))
