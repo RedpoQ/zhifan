@@ -37,6 +37,7 @@ description: 派工给子代理（Herdr worker / pstack delegate）时使用。�
 worktree：<绝对路径>　分支：<branch>　base：<sha 或 main@<sha>>
 交付：<commit only | push + PR | 只读审查不给提交>　合并：<未授权 / 等主代理>
 有推送或开 PR 授权时，先在任务 worktree 跑 `bash scripts/pr-preflight.sh`。落后时合入 `origin/main`，重新验证候选，再跑 preflight。
+门禁必须在最后一次提交之后跑：日志里 `head_tree=` 的值要等于 `git rev-parse 'HEAD^{tree}'`，不等就是没跑（细节见 `.claude/skills/zhifan-change-verification/SKILL.md` §3）。已经连着两次出现「先跑门禁、后补提交」，所以这条要写进任务包，不靠执行者记得。
 
 ## 背景事实（已测，别重做）
 - <事实一句话 + 我怎么测的 + 结论>
