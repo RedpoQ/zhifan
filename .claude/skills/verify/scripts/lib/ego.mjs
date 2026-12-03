@@ -20,10 +20,147 @@
  *     context 相同的控制台错误 / 页面错误 / 接口 5xx 信号。
  *   - ego 默认把页面控制台消息对 CDP 隐藏，需要先 `page.cdp("egoAutomated.disable")`
  *     再 `Runtime.enable`；这是 ego 文档里的调试开关，只影响本次这一个页面。
+ *
+ * profile（`config.profile`，`clean` | `real`）：
+ *   - `real` 是本机真实 profile（用户登录态 + 已装扩展），建 space 时显式传它的
+ *     `profileId`，与不传 `profileId` 的默认行为同一个 profile。
+ *   - `clean` 是专用 profile：先按名字在 `profiles()` 里找，找不到才
+ *     `ego.createProfile(name)` 建一个。两档都不使用「不传 profileId」这种隐式默认，
+ *     否则一旦专用 profile 建不出来就会静默跑在真实 profile 上。
+ *   - `profileId` 只是建 space 的参数（实测：`help("profiles")` 指向 `profiles()`，
+ *     `help("taskSpace")` 写明 `profileId` 仅建新 space 时生效），所以每个 space
+ *     都要重新传；同一个名字的 space 会被复用，名字因此带时间戳。
+ *   - 专用 profile 仍不是 hermetic 环境：它是真实 Chromium profile，机器级外部扩展
+ *     （例如迅雷的支持扩展）会被动装进来。
  */
 
 const ACTION_TIMEOUT = 30_000
 const ASSERT_TIMEOUT = 5_000
+
+/**
+ * 专用 profile 的名字。改这里等于换一个 profile，旧的自定义 profile 不会被删。
+ * `drive-browser.mjs` 只转发档位，不重复这个名字。
+ */
+export const CLEAN_PROFILE_NAME = 'zhifan-verify-clean'
+
+/** 本机 ego lite 的用户数据根。每个 profile 是它下面的一个目录：`<root>/<profileId>`。 */
+function egoUserDataDir(nodePath) {
+  const localAppData =
+    process.env.LOCALAPPDATA ?? (process.env.USERPROFILE ? nodePath.join(process.env.USERPROFILE, 'AppData', 'Local') : null)
+  if (!localAppData) return null
+  return nodePath.join(localAppData, 'Citro Labs', 'ego lite', 'User Data')
+}
+
+/** 把 `__MSG_extName__` 这类本地化名字换成可读文本；换不出来就原样返回。 */
+async function localizedName(fs, nodePath, packageDir, rawName) {
+  if (typeof rawName !== 'string' || !rawName.startsWith('__MSG_')) return rawName ?? null
+  const key = rawName.slice('__MSG_'.length, -'__'.length)
+  for (const locale of ['en', 'en_US', 'zh_CN']) {
+    try {
+      const file = nodePath.join(packageDir, '_locales', locale, 'messages.json')
+      const messages = JSON.parse(await fs.readFile(file, 'utf8'))
+      for (const [name, value] of Object.entries(messages)) {
+        if (name.toLowerCase() === key.toLowerCase() && value?.message) return value.message
+      }
+    } catch (error) {
+      // 这个语言没有就换下一个；全都没有就返回原始 token。
+    }
+  }
+  return rawName
+}
+
+/**
+ * profile 目录里的扩展清单，直接读磁盘而不是读页面：注入节点只是一部分扩展的表现。
+ * `Extensions/Temp` 是 Chromium 的临时目录，不算扩展。
+ */
+async function listExtensions(fs, nodePath, userDataDir, profileId) {
+  if (!userDataDir || !profileId) {
+    return { dir: null, extensions: [], error: '读不到 profile 目录：缺 LOCALAPPDATA/USERPROFILE 或 profileId' }
+  }
+  const dir = nodePath.join(userDataDir, profileId, 'Extensions')
+  let entries
+  try {
+    entries = await fs.readdir(dir)
+  } catch (error) {
+    if (error.code === 'ENOENT') return { dir, extensions: [], error: null }
+    return { dir, extensions: [], error: `读取 ${dir} 失败：${error.code ?? error.message}` }
+  }
+  const extensions = []
+  for (const id of entries.filter((entry) => entry !== 'Temp').sort()) {
+    const packageDir = nodePath.join(dir, id)
+    let manifest = null
+    let manifestDir = null
+    let version = null
+    let versions = []
+    try {
+      versions = (await fs.readdir(packageDir)).sort()
+    } catch (error) {
+      versions = []
+    }
+    for (const candidate of versions) {
+      try {
+        const candidateDir = nodePath.join(packageDir, candidate)
+        manifest = JSON.parse(await fs.readFile(nodePath.join(candidateDir, 'manifest.json'), 'utf8'))
+        manifestDir = candidateDir
+        version = manifest.version ?? candidate
+        break
+      } catch (error) {
+        // 版本目录里没有 manifest.json 就继续找；都没有就只报 id。
+      }
+    }
+    extensions.push({
+      id,
+      name: await localizedName(fs, nodePath, manifestDir ?? nodePath.join(packageDir, versions[0] ?? ''), manifest?.name),
+      version,
+    })
+  }
+  return { dir, extensions, error: null }
+}
+
+/**
+ * 按档决定这次用哪个 profile。
+ *
+ * `profiles()` 是 `help("profiles")` 给出的入口；`ego.createProfile(name)` 是同一次
+ * 运行里的底层创建入口（`help()` 没有列它）。缺它就直接报错，不退回默认 profile。
+ */
+async function resolveProfile(mode) {
+  const listed = await profiles()
+  const defaultId = listed.find((entry) => entry.isDefault)?.id ?? null
+  if (mode === 'real') {
+    return {
+      mode,
+      id: defaultId,
+      name: listed.find((entry) => entry.id === defaultId)?.name ?? '<ego 默认 profile>',
+      created: false,
+      source: defaultId ? 'profiles() 报告的默认 profile' : 'profiles() 没有报告默认 profile，退回 ego 隐式默认',
+    }
+  }
+  const existing = listed.find((entry) => entry.name === CLEAN_PROFILE_NAME)
+  const resolved = existing
+    ? { id: existing.id, name: existing.name, created: false, source: '复用 profiles() 里的同名专用 profile' }
+    : await createCleanProfile(CLEAN_PROFILE_NAME)
+  if (resolved.id === defaultId) {
+    throw new Error(`BLOCKED: clean 档拿到的 profileId ${resolved.id} 就是默认（真实）profile，拒绝在真实 profile 上跑 clean 档`)
+  }
+  return { mode, ...resolved }
+}
+
+async function createCleanProfile(name) {
+  // 必须当方法调：拆出来单调会抛 `Illegal invocation`。
+  const egoApi = globalThis.ego
+  if (typeof egoApi?.createProfile !== 'function') {
+    throw new Error(
+      `BLOCKED: 这个 ego lite 没有 createProfile，无法程序化创建专用 profile「${name}」。` +
+        '请在 ego lite 里手动新建一个名为该值的 profile（右上角头像 → 「添加」/ Manage profiles），然后重跑同一命令。',
+    )
+  }
+  const created = await egoApi.createProfile(name)
+  const hit = (await profiles()).find((entry) => entry.id === created?.id)
+  if (!hit) {
+    throw new Error(`BLOCKED: ego 报告创建了 profile ${JSON.stringify(created)}，但 profiles() 没有列出它，无法确认专用 profile 生效`)
+  }
+  return { id: hit.id, name: hit.name, created: true, source: '本次运行创建了专用 profile' }
+}
 
 export async function createEgoDriver(config) {
   const fs = await import('node:fs/promises')
@@ -40,7 +177,10 @@ export async function createEgoDriver(config) {
   await fs.mkdir(config.evidence, { recursive: true })
   await fs.writeFile(actionLog, '')
 
-  const task = await taskSpace(config.spaceName)
+  const profile = await resolveProfile(config.profile === 'real' ? 'real' : 'clean')
+  console.log(`[ego] profile 档=${profile.mode} id=${profile.id ?? '<隐式默认>'} name=${profile.name} 来源=${profile.source}`)
+
+  const task = await taskSpace(config.spaceName, profile.id ? { profileId: profile.id } : {})
   const existing = await task.pages()
   const page = existing[0] ?? (await task.newPage())
 
@@ -50,6 +190,40 @@ export async function createEgoDriver(config) {
   const contexts = new Map()
 
   const firstLine = (error) => String(error?.message ?? error).split('\n')[0]
+
+  /**
+   * 把这次实际生效的 profile 写成证据，并打印出来：档位、id、名字、目录、扩展清单、
+   * 落地页节点数。节点数在 `beginSession` 的同一个页面状态上取，两档可比。
+   */
+  async function recordProfile() {
+    const userDataDir = egoUserDataDir(nodePath)
+    const inventory = await listExtensions(fs, nodePath, userDataDir, profile.id)
+    let nodeCount = null
+    try {
+      nodeCount = await page.evaluate(() => document.querySelectorAll('*').length)
+    } catch (error) {
+      nodeCount = null
+    }
+    const record = {
+      mode: profile.mode,
+      id: profile.id,
+      name: profile.name,
+      created: profile.created,
+      source: profile.source,
+      dir: inventory.dir ? nodePath.dirname(inventory.dir) : null,
+      extensionsDir: inventory.dir,
+      extensionCount: inventory.extensions.length,
+      extensions: inventory.extensions,
+      extensionError: inventory.error,
+      nodeCount,
+      uiUrl: config.uiUrl,
+      measuredAt: new Date().toISOString(),
+    }
+    await fs.writeFile(nodePath.join(config.evidence, 'ego-profile.json'), `${JSON.stringify(record, null, 2)}\n`)
+    console.log(`[ego] profile 目录=${record.dir ?? '<未解析>'} 扩展=${record.extensionCount} 节点=${nodeCount ?? '<未取到>'}`)
+    console.log(`[ego] profile 扩展清单=${JSON.stringify(inventory.extensions.map((item) => `${item.name ?? item.id}@${item.version ?? '?'}`))}`)
+    if (inventory.error) console.log(`[ego] profile 扩展清单不完整：${inventory.error}`)
+  }
 
   async function safeUrl() {
     try {
@@ -84,7 +258,7 @@ export async function createEgoDriver(config) {
 
   /**
    * 排空 CDP 事件缓冲。只记录应用自身来源的控制台错误与未捕获异常：
-   * ego 用的是真实 profile，浏览器扩展的报错不属于被测应用。
+   * 两档都是真实浏览器 profile，浏览器扩展的报错不属于被测应用。
    */
   async function drainEvents() {
     let events
@@ -220,7 +394,11 @@ export async function createEgoDriver(config) {
     apiFailures,
     drainEvents,
 
-    /** ego 复用真实 profile，客户端存储会跨阶段保留；清掉本源的存储，与 Playwright 的新 context 对齐。 */
+    /**
+     * 同一个 profile 会跨阶段、跨运行保留客户端存储与 cookie；只清本源的
+     * localStorage/sessionStorage，与 Playwright 的新 context 对齐，不动 cookie。
+     * profile 证据在同一个落地页状态上取，两档的节点数才可比。
+     */
     async beginSession() {
       await page.goto(config.uiUrl, { waitUntil: 'load', timeout: ACTION_TIMEOUT })
       await page.evaluate(() => {
@@ -228,6 +406,7 @@ export async function createEgoDriver(config) {
         window.sessionStorage.clear()
       })
       await drainEvents()
+      await recordProfile()
     },
 
     async goto(url) {

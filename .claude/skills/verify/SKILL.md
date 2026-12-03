@@ -66,16 +66,34 @@ bash scripts/verify-backend-flow.sh --doctor .logs/verify-backend-flow/<run-id>
 同一个旅程、同一套断言，两种驱动：
 
 ```bash
-node .claude/skills/verify/scripts/drive-browser.mjs                  # 默认 ego；ego 不可用时退回 Playwright 并打印说明
+node .claude/skills/verify/scripts/drive-browser.mjs                  # 默认 ego + clean profile；ego 不可用时退回 Playwright 并打印说明
 node .claude/skills/verify/scripts/drive-browser.mjs --driver ego     # 强制 ego，缺失即 BLOCKED
 node .claude/skills/verify/scripts/drive-browser.mjs --driver playwright
+node .claude/skills/verify/scripts/drive-browser.mjs --profile real   # ego 跑在本机真实 profile 上
 VERIFY_DRIVER=playwright bash scripts/verify-backend-flow.sh          # 固定驱动跑完整 Launch/Drive，不必改脚本
+VERIFY_PROFILE=real bash scripts/verify-backend-flow.sh               # 固定 profile 档，同上
 ```
 
-- **ego（默认）**：真实 ego lite 浏览器。用绝对路径调用（PATH 上的 `ego-browser` 可能是断链，`VERIFY_EGO_BIN` 可覆盖）。它跑在 Windows 上，所以证据目录与 `sample.md` 经 `wslpath -w` 转成 UNC 路径；配置内联进任务脚本（ego 不继承 shell 环境），脚本副本留在 logs 的 ego-driver-task-<phase>.mjs，完整输出在 logs 的 ego-driver.log。它复用本机真实 profile（含用户已装扩展），因此每阶段开头只清本源 localStorage/sessionStorage，与 Playwright 的新 context 对齐，不使用任何登录态。边界：`goto` 只等 `load`（Vite 的 HMR socket 让 `networkidle` 不收敛）；标题层级用 `h<level>` 等价物；容器内定位只支持 button/link/tab；快照 ref 跨进程失效，驱动只用名字或 CSS 定位。
-- **Playwright**：原来的无头 Chromium，每次新建 context。无 ego 的机器或需要与 CI 对齐时用 `--driver playwright`；不带参数时 ego 缺失会自动退到这里，输出会写明「本次 PASS 不代表 ego 路径通过」。
+- **ego（默认）**：真实 ego lite 浏览器。用绝对路径调用（PATH 上的 `ego-browser` 可能是断链，`VERIFY_EGO_BIN` 可覆盖）。它跑在 Windows 上，所以证据目录与 `sample.md` 经 `wslpath -w` 转成 UNC 路径；配置内联进任务脚本（ego 不继承 shell 环境），脚本副本留在 logs 的 ego-driver-task-<phase>.mjs，完整输出在 logs 的 ego-driver.log。边界：`goto` 只等 `load`（Vite 的 HMR socket 让 `networkidle` 不收敛）；标题层级用 `h<level>` 等价物；容器内定位只支持 button/link/tab；快照 ref 跨进程失效，驱动只用名字或 CSS 定位。
+- **Playwright**：原来的无头 Chromium，每次新建 context。无 ego 的机器或需要与 CI 对齐时用 `--driver playwright`；不带参数时 ego 缺失会自动退到这里，输出会写明「本次 PASS 不代表 ego 路径通过」。没有 profile 概念，`--profile` 对它无效（会打印一行说明）。
 
 两条路径的断言都是普通抛错，错误信息同时给出期望值与实际值；结果文件名与字段一致，`verify-backend-flow.sh` 的 jq 断言对两者都适用。
+
+### profile 档：clean（默认）与 real
+
+`--profile`（或 `VERIFY_PROFILE`）只对 ego 生效，两档都不使用「不传 `profileId`」这种隐式默认，每次建 space 都显式传。
+
+| 档 | 用途 | 有什么 |
+| --- | --- | --- |
+| `clean`（默认） | 常规验收：要的就是被测应用本身 | 专用 profile `zhifan-verify-clean`，无用户扩展、无登录态 |
+| `real` | 需要真实登录态、脚本注入或扩展行为的 dogfood | 本机默认 profile（用户已装扩展、cookie 全在） |
+
+- 专用 profile 落在 ego lite 用户数据根下的 `<profileId>` 目录（Windows 上是 `%LOCALAPPDATA%\Citro Labs\ego lite\User Data\<profileId>`）。`profiles()`（`help("profiles")` 的入口）里没有这个**名字**时，驱动用 ego 的 `createProfile(name)` 现场建一个，之后按名字复用；不需要时**不要手删**，删了下次会重建。
+- `profileId` 只是**建 space 的参数**（`help("taskSpace")` 写明），不是全局设置，所以同一档每次都要重新传；space 名字因此带档位与时间戳。
+- 每次运行都把档位、`profileId`、名字、目录、扩展清单、落地页节点数打印到 stdout，并写进证据目录的 `ego-profile.json`。两次 ego 运行可以按这个文件直接比扩展与节点数。缺这个文件时驱动报错，不接受「没记录但看起来是通过」。
+- **clean 不是 hermetic**：它是这台机器上真实启动的 Chromium profile，机器级外部扩展（例如迅雷的浏览器支持扩展）会被自动装进来，系统代理、字体、GPU 都还是真实的。它只保证「没有用户自己装的、会往页面里注入节点的扩展，也没有登录态」。
+- 建不出专用 profile（ego 没有 `createProfile`）时驱动报 `BLOCKED`，不会退回默认 profile。处理办法是在 ego lite 里手动建一个名为 `zhifan-verify-clean` 的 profile（右上角头像 → 「添加」/ Manage profiles），再重跑同一命令。
+- 两档都只清 `127.0.0.1` 这个源的 localStorage/sessionStorage，不动 cookie；`real` 档因此不会把用户登出任何站点。
 
 稳定入口与操作顺序：
 

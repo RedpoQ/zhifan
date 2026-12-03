@@ -2,9 +2,18 @@
 /**
  * 浏览器驱动：跑 `lib/journey.mjs` 里的资料旅程，两种驱动选一个。
  *
- *   node .claude/skills/verify/scripts/drive-browser.mjs                # 默认 ego，ego 不可用才退回 playwright
- *   node .claude/skills/verify/scripts/drive-browser.mjs --driver ego   # 强制 ego，不可用直接失败
- *   node .claude/skills/verify/scripts/drive-browser.mjs --driver playwright
+ *   node .claude/skills/verify/scripts/drive-browser.mjs                        # 默认 ego + clean profile
+ *   node .claude/skills/verify/scripts/drive-browser.mjs --driver ego           # 强制 ego，不可用直接失败
+ *   node .claude/skills/verify/scripts/drive-browser.mjs --driver playwright    # 无头 Chromium
+ *   node .claude/skills/verify/scripts/drive-browser.mjs --profile real         # ego 跑在本机真实 profile 上
+ *
+ * `--profile` 只对 ego 有意义，两档：
+ *   clean（默认）  专用 profile，无用户扩展、无登录态；名字取 `lib/ego.mjs` 的
+ *                   `CLEAN_PROFILE_NAME`，不存在时由 ego 现场创建一个，跑完保留复用。
+ *   real          本机真实 profile，保留登录态与已装扩展，给需要真实登录态的 dogfood 用。
+ * 两档都不使用隐式默认 profile：每次建 space 都显式传 `profileId`，输出里打印
+ * 本次的档位、id、名字、目录、扩展清单与落地页节点数（同时写 `ego-profile.json`）。
+ * clean 不是 hermetic：它仍是真实 Chromium profile，机器级外部扩展会被动装进来。
  *
  * 两条路径跑的是同一份旅程代码与同一套断言，证据文件名也相同
  * （`browser-actions*.jsonl`、`browser-result*.json`、`NN-name.png`、`NN-name.aria.txt`），
@@ -88,6 +97,29 @@ function resolveRequestedDriver(argv) {
   return fromEnv
 }
 
+/** `--profile` 两档：`clean`（默认，专用 profile）与 `real`（本机真实 profile）。 */
+function parseProfile(argv) {
+  const index = argv.indexOf('--profile')
+  if (index === -1) return null
+  const value = argv[index + 1]
+  if (value !== 'clean' && value !== 'real') {
+    throw new Error(`--profile 只接受 clean 或 real，收到 ${JSON.stringify(value)}`)
+  }
+  return value
+}
+
+/** `VERIFY_PROFILE` 与 `--profile` 同义；两档都不给时是 `clean`。 */
+function resolveRequestedProfile(argv) {
+  const fromArgv = parseProfile(argv)
+  if (fromArgv) return fromArgv
+  const fromEnv = process.env.VERIFY_PROFILE
+  if (!fromEnv) return 'clean'
+  if (fromEnv !== 'clean' && fromEnv !== 'real') {
+    throw new Error(`VERIFY_PROFILE 只接受 clean 或 real，收到 ${JSON.stringify(fromEnv)}`)
+  }
+  return fromEnv
+}
+
 async function resolveEgoBin() {
   const candidate = process.env.VERIFY_EGO_BIN ?? DEFAULT_EGO_BIN
   try {
@@ -103,6 +135,15 @@ function toWindowsPath(linuxPath) {
     execFile('wslpath', ['-w', linuxPath], (error, stdout) => {
       if (error) reject(new Error(`wslpath -w ${linuxPath} 失败：${error.message}`))
       else resolve(stdout.trim())
+    })
+  })
+}
+
+/** 反方向：ego 报告的 Windows profile 路径转成这个 worktree 里能看的 WSL 路径。 */
+function toLinuxPath(windowsPath) {
+  return new Promise((resolve) => {
+    execFile('wslpath', ['-u', windowsPath], (error, stdout) => {
+      resolve(error ? null : stdout.trim())
     })
   })
 }
@@ -393,7 +434,7 @@ async function runPlaywrightDriver() {
 
 // --- ego driver ---------------------------------------------------------
 
-async function runEgoDriver(egoBin) {
+async function runEgoDriver(egoBin, profile) {
   const windowsEvidence = await toWindowsPath(evidence)
   const windowsSample = samplePath ? await toWindowsPath(samplePath) : null
   const generatedConfig = {
@@ -403,7 +444,8 @@ async function runEgoDriver(egoBin) {
     evidence: windowsEvidence,
     samplePath: windowsSample,
     expectedVersion,
-    spaceName: `zhifan-verify-${phase}-${Date.now()}`,
+    profile,
+    spaceName: `zhifan-verify-${phase}-${profile}-${Date.now()}`,
   }
   const harness = stripExports(await readFile(path.join(scriptDir, 'lib/ego.mjs'), 'utf8'))
   const journey = stripExports(await readFile(path.join(scriptDir, 'lib/journey.mjs'), 'utf8'))
@@ -422,7 +464,7 @@ async function runEgoDriver(egoBin) {
   const logPath = path.join(repoRoot, '.logs', 'ego-driver.log')
   await mkdir(path.dirname(taskPath), { recursive: true })
   await writeFile(taskPath, task)
-  console.log(`[drive-browser] driver=ego phase=${phase} bin=${egoBin} task=${taskPath} log=${logPath}`)
+  console.log(`[drive-browser] driver=ego phase=${phase} profile=${profile} bin=${egoBin} task=${taskPath} log=${logPath}`)
   console.log(`[drive-browser] ego 证据目录（Windows 路径）：${windowsEvidence}${windowsSample ? ` sample=${windowsSample}` : ''}`)
 
   const chunks = []
@@ -449,25 +491,59 @@ async function runEgoDriver(egoBin) {
   if (exitCode !== 0) {
     throw new Error(`ego 驱动以退出码 ${exitCode} 结束；完整输出见 ${logPath}`)
   }
+  await reportProfileEvidence(profile)
+}
+
+/**
+ * 读回 ego 写的 profile 证据。缺了就报错：本次到底跑在哪个 profile 上无法证明，
+ * 不能当成通过。
+ */
+async function reportProfileEvidence(requestedProfile) {
+  const file = path.join(evidence, 'ego-profile.json')
+  let record
+  try {
+    record = JSON.parse(await readFile(file, 'utf8'))
+  } catch (error) {
+    throw new Error(`ego 运行结束但没有可读的 ${file}（${error.code ?? error.message}）；本次 profile 身份无法证明`)
+  }
+  if (record.mode !== requestedProfile) {
+    throw new Error(`profile 档位不一致：要求 ${requestedProfile}，ego 报告 ${record.mode}`)
+  }
+  if (requestedProfile === 'clean' && !record.id) {
+    throw new Error('clean 档没有拿到专用 profileId，拒绝把默认 profile 的结果当成 clean')
+  }
+  const wslDir = record.dir ? await toLinuxPath(record.dir) : null
+  const names = record.extensions.map((item) => `${item.name ?? item.id}${item.version ? `@${item.version}` : ''}`)
+  console.log(
+    `[drive-browser] profile=${record.mode} id=${record.id ?? '<隐式默认>'} name=${record.name} ` +
+      `created=${record.created} dir=${record.dir ?? '<未解析>'}${wslDir ? ` (wsl ${wslDir})` : ''}`,
+  )
+  console.log(
+    `[drive-browser] profile=${record.mode} 扩展 ${record.extensionCount} 个：${names.length ? names.join(' | ') : '（无）'}；` +
+      `落地页节点数=${record.nodeCount ?? '<未取到>'}；来源=${record.source}`,
+  )
+  if (record.extensionError) console.log(`[drive-browser] profile 扩展清单不完整：${record.extensionError}`)
 }
 
 // --- main ---------------------------------------------------------------
 
 async function main() {
   const requested = resolveRequestedDriver(process.argv.slice(2))
+  const profile = resolveRequestedProfile(process.argv.slice(2))
   if (requested === 'playwright') {
+    console.log(`[drive-browser] --profile ${profile} 只对 ego 生效；Playwright 每次新建无持久化 context`)
     await runPlaywrightDriver()
     return
   }
   const ego = await resolveEgoBin()
   if (ego.path) {
-    await runEgoDriver(ego.path)
+    await runEgoDriver(ego.path, profile)
     return
   }
   if (requested === 'ego') {
     throw new Error(`BLOCKED: --driver ego 但 ego 不可用：${ego.reason}`)
   }
-  console.log(`[drive-browser] ego 不可用（${ego.reason}），已退回 playwright 驱动；本次 PASS 不代表 ego 路径通过`)
+  console.log(`[drive-browser] ego 不可用（${ego.reason}），已退回 playwright 驱动；本次 PASS 不代表 ego 路径通过，profile=${profile} 也未生效`)
   await runPlaywrightDriver()
 }
 
