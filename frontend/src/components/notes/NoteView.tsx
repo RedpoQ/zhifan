@@ -36,6 +36,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 
 import type { TabRendererProps } from '@/components/workspace-host/registry'
 import { NoteExternalSources } from '@/components/notes/NoteExternalSources'
+import { NoteLinks } from '@/components/notes/NoteLinks'
 import { NoteOrganizer } from '@/components/notes/NoteOrganizer'
 import { NextStepBar } from '@/components/workspace-host/NextStepBar'
 import { SourceBar } from '@/components/workspace-host/SourceBar'
@@ -464,6 +465,20 @@ function NoteEditorSurface({ content, active, adapter, reportTitle }: NoteEditor
               status: 'conflict',
               message: '这份笔记已在别处更新，本地草稿已保留。',
               currentRevision,
+            })
+          }
+        />
+      ) : null}
+
+      {view.status === 'ready' ? (
+        <NoteLinks
+          noteId={view.note.id}
+          refreshKey={`${view.note.revision}:${reloadToken}`}
+          onOpen={(targetNoteId, targetRevision) =>
+            openContent({
+              kind: 'note',
+              id: targetNoteId,
+              ...(targetRevision !== undefined ? { revision: targetRevision } : {}),
             })
           }
         />
