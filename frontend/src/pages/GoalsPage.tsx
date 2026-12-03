@@ -26,11 +26,15 @@ import {
   getGoal,
   getGoalProgress,
   GoalApiError,
+  linkGoalEvidence,
+  listEvidenceCandidates,
   listGoals,
   proposePlan,
   updateGoalIntent,
   updatePlanTask,
   type BudgetConflictResult,
+  type EvidenceCandidate,
+  type EvidenceLinkInput,
   type GoalDetail,
   type GoalKind,
   type GoalProgress,
@@ -98,6 +102,105 @@ function observableProgressLines(progress: GoalProgress | null): string[] {
       ? '证据结论：尚未建立（不等于能力为零）'
       : `证据结论：有 ${evidenceConclusion.objectiveProfiles.length} 个目标版本画像`,
   ]
+}
+
+/**
+ * 证据栏文案：只复述目标绑定的能力版本自己的有界结论。
+ *
+ * 无绑定时说“证据不足”，不说“能力为零”；有绑定时逐版本列出支持、反例与覆盖，
+ * 不相加、不算掌握率。
+ */
+function evidenceLines(progress: GoalProgress | null): string[] {
+  if (!progress) return ['证据还没读回来：这里不填“无证据”。']
+  const evidence = progress.progress.evidenceConclusion
+  if (evidence.status === 'not_established') {
+    return ['尚未关联可核验的能力版本：证据不足，不等于能力为零。']
+  }
+  const lines = [
+    `已关联第 ${evidence.goalVersionNo ?? '未知'} 版目标证据（${evidence.objectiveProfiles.length} 个能力版本）`,
+  ]
+  for (const profile of evidence.objectiveProfiles) {
+    lines.push(
+      profile.status === 'unavailable'
+        ? `能力版本 ${profile.objectiveVersionId}：结论不可用`
+        : `能力版本 ${profile.objectiveVersionId}：${
+            profile.supported
+              ? `有 ${profile.supportingCount ?? 0} 条支持证据`
+              : '暂无支持证据'
+          }${
+            profile.contested
+              ? ` · ${profile.counterCount ?? 0} 条反例`
+              : ' · 无反例'
+          } · 覆盖 ${profile.coverageStatus ?? 'unknown'}`,
+    )
+  }
+  lines.push('只读绑定版本自己的证据；不合并成掌握率。')
+  return lines
+}
+
+/** 候选版本一行文案：动作、资料、已有证据；不可关联时说明原因。 */
+function evidenceCandidateLabel(candidate: EvidenceCandidate): string {
+  const documents =
+    candidate.documentTitles.length > 0
+      ? candidate.documentTitles.join('、')
+      : candidate.documentIds.join('、')
+  const claim = candidate.claimProfile
+    ? `${candidate.claimProfile.supported ? '有支持证据' : '暂无支持证据'} · 覆盖 ${
+        candidate.claimProfile.coverageStatus
+      }`
+    : '结论不可用'
+  return `${candidate.actionText} · 资料 ${documents} · ${claim}${
+    candidate.linkable ? '' : '（资料已重新解析，不能关联）'
+  }`
+}
+
+/**
+ * 把勾选变成请求：只送用户真的能勾上的版本，资料范围取这些版本的并集。
+ * 不发“猜出来的”归属：勾选为空时返回 `null`，调用方必须显式处理。
+ */
+function evidenceLinkInput(
+  candidates: EvidenceCandidate[],
+  selected: string[],
+): EvidenceLinkInput | null {
+  const chosen = candidates.filter(
+    (candidate) => selected.includes(candidate.objectiveVersionId) && candidate.linkable,
+  )
+  if (chosen.length === 0) return null
+  return {
+    objectiveVersionIds: chosen.map((candidate) => candidate.objectiveVersionId),
+    documentIds: [...new Set(chosen.flatMap((candidate) => candidate.documentIds))],
+  }
+}
+
+/** 候选版本勾选列表（新建表单与目标详情共用同一形状，各自持有选择）。 */
+function EvidenceCandidateList({
+  candidates,
+  selected,
+  disabled,
+  onToggle,
+}: {
+  candidates: EvidenceCandidate[]
+  selected: string[]
+  disabled: boolean
+  onToggle: (objectiveVersionId: string) => void
+}) {
+  return (
+    <ul className="space-y-1 text-sm">
+      {candidates.map((candidate) => (
+        <li key={candidate.objectiveVersionId}>
+          <label className="flex items-start gap-2">
+            <input
+              type="checkbox"
+              checked={selected.includes(candidate.objectiveVersionId)}
+              disabled={disabled || !candidate.linkable}
+              onChange={() => onToggle(candidate.objectiveVersionId)}
+            />
+            <span>{evidenceCandidateLabel(candidate)}</span>
+          </label>
+        </li>
+      ))}
+    </ul>
+  )
 }
 
 /**
@@ -218,6 +321,15 @@ export function GoalsPage() {
   const [deadline, setDeadline] = useState('')
   const [weeklyBudget, setWeeklyBudget] = useState('')
   const [completionCriteria, setCompletionCriteria] = useState('')
+  // 可关联的已有能力版本：只在用户点「选择已有可核验版本」时读取，不在挂载时
+  // 多打一次请求。新建表单与详情各自持有勾选，共用同一份候选列表。
+  const [candidateState, setCandidateState] = useState<{
+    status: 'idle' | 'loading' | 'ready' | 'error'
+    candidates: EvidenceCandidate[]
+    error: string | null
+  }>({ status: 'idle', candidates: [], error: null })
+  const [createEvidence, setCreateEvidence] = useState<string[]>([])
+  const [detailEvidence, setDetailEvidence] = useState<string[]>([])
 
   const [capabilityName, setCapabilityName] = useState('')
   const [phaseName, setPhaseName] = useState('')
@@ -330,6 +442,7 @@ export function GoalsPage() {
     setDeadline('')
     setWeeklyBudget('')
     setCompletionCriteria('')
+    setCreateEvidence([])
     // 成功或取消之后，下一份新建表单必须是新意图（不复用刚用掉的 id）。
     renewCreateRequestId()
   }
@@ -340,13 +453,57 @@ export function GoalsPage() {
     goalKind === DEFAULT_GOAL_KIND &&
     deadline === '' &&
     weeklyBudget === '' &&
-    completionCriteria === ''
+    completionCriteria === '' &&
+    createEvidence.length === 0
 
   /** 明确取消：表单回初始状态、清掉创建错误、焦点回到名称；不发出任何写请求。 */
   function cancelCreate() {
     resetCreateForm()
     setError('')
     nameInputRef.current?.focus()
+  }
+
+  /** 读取可关联的已有能力版本；失败时就地说清，不假装“没有候选”。 */
+  async function loadCandidateVersions() {
+    setCandidateState((current) => ({ ...current, status: 'loading', error: null }))
+    try {
+      const result = await listEvidenceCandidates()
+      setCandidateState({ status: 'ready', candidates: result.candidates, error: null })
+    } catch (reason) {
+      setCandidateState({ status: 'error', candidates: [], error: messageOf(reason) })
+    }
+  }
+
+  function toggleCreateEvidence(objectiveVersionId: string) {
+    setCreateEvidence((current) =>
+      current.includes(objectiveVersionId)
+        ? current.filter((id) => id !== objectiveVersionId)
+        : [...current, objectiveVersionId],
+    )
+    // 任何字段/勾选改动都是新意图：复用旧 request id 会把新输入发成重放。
+    renewCreateRequestId()
+  }
+
+  function toggleDetailEvidence(objectiveVersionId: string) {
+    setDetailEvidence((current) =>
+      current.includes(objectiveVersionId)
+        ? current.filter((id) => id !== objectiveVersionId)
+        : [...current, objectiveVersionId],
+    )
+  }
+
+  /** 显式把勾选的已有版本关联到目标；关联本身不产生证据。 */
+  async function linkSelectedEvidence(goalId: string) {
+    const evidence = evidenceLinkInput(candidateState.candidates, detailEvidence)
+    if (evidence === null) {
+      setError('先选至少一个可关联的能力版本。')
+      return
+    }
+    await run(async () => {
+      await linkGoalEvidence(goalId, evidence)
+      setDetailEvidence([])
+      reloadDetail()
+    })
   }
 
   async function submitCreate() {
@@ -362,6 +519,8 @@ export function GoalsPage() {
 
   async function submitCreateIntent() {
     await run(async () => {
+      // 勾选的关联与目标创建分开提交：目标先存在，证据再显式绑定上去。
+      const evidence = evidenceLinkInput(candidateState.candidates, createEvidence)
       let created: GoalDetail
       try {
         created = await createGoal({
@@ -383,6 +542,15 @@ export function GoalsPage() {
       await loadGoals()
       // 成功后进入该目标的详情深链；身份来自 URL，不靠本地下标。
       navigate(goalDetailPath(created.id))
+      if (evidence !== null) {
+        try {
+          await linkGoalEvidence(created.id, evidence)
+        } catch (reason) {
+          // 目标已经建好了：不假装一起失败，也不静默吞掉证据没绑上。
+          throw new Error(`目标已创建，但证据关联失败：${messageOf(reason)}`)
+        }
+        reloadDetail()
+      }
     })
   }
 
@@ -820,6 +988,46 @@ export function GoalsPage() {
             />
           </label>
         </div>
+        <div
+          className={`${SURFACE_BLOCK} space-y-2 p-3 text-sm`}
+          data-testid="create-goal-evidence"
+          data-evidence-candidates-status={candidateState.status}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-medium">关联已有能力证据（可选）</span>
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={creating || candidateState.status === 'loading'}
+              onClick={() => void loadCandidateVersions()}
+            >
+              {candidateState.status === 'ready' ? '重新读取可关联版本' : '选择已有可核验版本'}
+            </Button>
+          </div>
+          <p className="text-[var(--secondary)]">
+            只列出已密封且带资料的已有能力版本。关联后目标证据栏读这些版本；不关联也可以保存目标。
+          </p>
+          {candidateState.status === 'loading' ? (
+            <p role="status">正在读取可关联的能力版本…</p>
+          ) : null}
+          {candidateState.status === 'error' ? (
+            <p role="alert">{candidateState.error ?? '能力版本读取失败。'}</p>
+          ) : null}
+          {candidateState.status === 'ready' && candidateState.candidates.length === 0 ? (
+            <p>还没有带资料且已密封的能力版本：先在资料里密封一个能力目标。</p>
+          ) : null}
+          {candidateState.status === 'ready' && candidateState.candidates.length > 0 ? (
+            <>
+              <EvidenceCandidateList
+                candidates={candidateState.candidates}
+                selected={createEvidence}
+                disabled={creating}
+                onToggle={toggleCreateEvidence}
+              />
+              <p className="text-[var(--secondary)]">已选 {createEvidence.length} 个版本</p>
+            </>
+          ) : null}
+        </div>
         <div className="flex flex-wrap gap-2">
           <Button
             variant="primary"
@@ -1121,6 +1329,64 @@ export function GoalsPage() {
               <p className="text-[var(--secondary)]">
                 只列真实计数：完成任务不等于达成目标，也不合成百分比。
               </p>
+            </div>
+
+            <div
+              className={`${SURFACE_BLOCK} space-y-2 p-3 text-sm`}
+              data-testid="goal-evidence-panel"
+              data-evidence-status={goalProgress?.progress.evidenceConclusion.status ?? 'unknown'}
+              data-evidence-goal-version-id={
+                goalProgress?.progress.evidenceConclusion.goalVersionId ?? 'none'
+              }
+              data-evidence-goal-version-no={
+                goalProgress?.progress.evidenceConclusion.goalVersionNo ?? 'none'
+              }
+            >
+              <h3 className={SUBSECTION_TITLE}>证据栏（按绑定的能力版本）</h3>
+              <ul className="space-y-0.5">
+                {evidenceLines(goalProgress).map((line) => (
+                  <li key={line}>{line}</li>
+                ))}
+              </ul>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  disabled={busy || candidateState.status === 'loading'}
+                  onClick={() => void loadCandidateVersions()}
+                >
+                  {candidateState.status === 'ready'
+                    ? '重新读取可关联版本'
+                    : '选择已有可核验版本'}
+                </Button>
+                {candidateState.status === 'ready' && candidateState.candidates.length > 0 ? (
+                  <Button
+                    type="button"
+                    variant="primary"
+                    disabled={busy || detailEvidence.length === 0}
+                    onClick={() => void linkSelectedEvidence(detail.id)}
+                  >
+                    关联所选版本（{detailEvidence.length}）
+                  </Button>
+                ) : null}
+              </div>
+              {candidateState.status === 'loading' ? (
+                <p role="status">正在读取可关联的能力版本…</p>
+              ) : null}
+              {candidateState.status === 'error' ? (
+                <p role="alert">{candidateState.error ?? '能力版本读取失败。'}</p>
+              ) : null}
+              {candidateState.status === 'ready' && candidateState.candidates.length === 0 ? (
+                <p>还没有带资料且已密封的能力版本：先去资料里密封一个能力目标。</p>
+              ) : null}
+              {candidateState.status === 'ready' && candidateState.candidates.length > 0 ? (
+                <EvidenceCandidateList
+                  candidates={candidateState.candidates}
+                  selected={detailEvidence}
+                  disabled={busy}
+                  onToggle={toggleDetailEvidence}
+                />
+              ) : null}
             </div>
 
             <div
