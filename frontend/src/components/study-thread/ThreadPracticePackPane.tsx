@@ -12,6 +12,7 @@ import {
 } from 'lucide-react'
 
 import { ModelGuidance } from '@/components/model/ModelGuidance'
+import { CoachReviewAction } from '@/components/study-thread/CoachReviewAction'
 import { Button } from '@/components/ui/button'
 import { Icon } from '@/components/ui/icon'
 import {
@@ -29,9 +30,11 @@ import {
   practicePackKey,
   usePaneContent,
 } from '@/lib/study-thread/pane-content-state'
+import { useThreadWorkbenchBridge } from '@/lib/study-thread/thread-workbench-bridge'
 
 interface ThreadPracticePackPaneProps {
   threadId: string
+  threadRevision?: number
   checkpoints: StudyThreadCheckpoint[]
   onAppendToNote: (text: string) => void
   onSubmitted?: (payload: {
@@ -39,6 +42,7 @@ interface ThreadPracticePackPaneProps {
     result: SubmitPracticePackItemResult
   }) => void
   onOpenExplainer?: () => void
+  onRefreshThread?: () => Promise<void> | void
 }
 
 function findNextUnansweredItem(
@@ -62,11 +66,22 @@ const LEARNING_RECORD_LABELS: Record<string, string> = {
 
 export function ThreadPracticePackPane({
   threadId,
+  threadRevision,
   checkpoints,
   onAppendToNote,
   onSubmitted,
   onOpenExplainer,
+  onRefreshThread,
 }: ThreadPracticePackPaneProps) {
+  const bridge = useThreadWorkbenchBridge()
+  const effectiveRevision =
+    typeof threadRevision === 'number'
+      ? threadRevision
+      : bridge.threadId === threadId && typeof bridge.threadRevision === 'number'
+        ? bridge.threadRevision
+        : null
+  const effectiveRefresh =
+    onRefreshThread ?? (bridge.threadId === threadId ? bridge.onRefreshBundle ?? undefined : undefined)
   // 题包内容、作答判定与内容相位只有一份，归 `paneContentStore`（#189）。
   // 本组件只剩纯 UI 状态（提示是否展开、哪道题正在提交）。
   const pane = usePaneContent(threadId).practice
@@ -301,6 +316,11 @@ export function ThreadPracticePackPane({
           {pack.items.map((item, idx) => {
             const verdict = results[item.itemId]
             const isCorrect = verdict?.result === 'correct'
+            const isPendingJudgement =
+              Boolean(verdict) && verdict?.result !== 'correct' && verdict?.result !== 'wrong'
+            const showCoachReview =
+              typeof effectiveRevision === 'number' &&
+              Boolean(verdict && (verdict.wrongOrHint || verdict.result === 'wrong' || isPendingJudgement))
             const isSubmitting = submittingItemId === item.itemId
             const nextItem = verdict ? findNextUnansweredItem(pack.items, results, idx) : null
             return (
@@ -369,7 +389,19 @@ export function ThreadPracticePackPane({
                     <div className="flex items-center justify-between gap-2">
                       <span className="inline-flex items-center gap-1 font-semibold">
                         <Icon icon={isCorrect ? CheckCircle2 : XCircle} className="h-5 w-5" />
-                        {isCorrect ? '回答正确' : `参考答案：${verdict.correctLabel}`}
+                        {isCorrect
+                          ? '回答正确'
+                          : isPendingJudgement
+                            ? '已记录作答'
+                            : `参考答案：${verdict.correctLabel}`}
+                        {isPendingJudgement ? (
+                          <span
+                            data-testid="practice-feedback-pending-judgement"
+                            className="ml-1 rounded-control border border-[var(--border)] bg-[var(--panel-bg)] px-2 py-0.5 text-xs font-medium text-[var(--ink)]"
+                          >
+                            待判断
+                          </span>
+                        ) : null}
                       </span>
                       <button
                         type="button"
@@ -402,6 +434,15 @@ export function ThreadPracticePackPane({
                         <Icon icon={ArrowLeft} className="h-5 w-5" />
                         回到 1. 建模理解
                       </button>
+                    )}
+                    {showCoachReview && typeof effectiveRevision === 'number' && (
+                      <CoachReviewAction
+                        threadId={threadId}
+                        threadRevision={effectiveRevision}
+                        submissionRef={{ kind: 'practice_pack_item', itemId: item.itemId }}
+                        pendingJudgement={isPendingJudgement}
+                        onRefreshThread={effectiveRefresh}
+                      />
                     )}
                     {verdict.wrongOrHint && (
                       <div data-testid="practice-next-step" className="space-y-2">

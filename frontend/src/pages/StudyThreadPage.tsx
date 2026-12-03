@@ -164,6 +164,15 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
 
   const [challengeSnapshot, setChallengeSnapshot] = useState<ChallengeSnapshot | null>(null)
   const [practiceRequest, setPracticeRequest] = useState<CentralPracticeRequest | null>(null)
+  const [acceptedChallengeFocus, setAcceptedChallengeFocus] = useState<{
+    id: number
+    threadId: string
+    challengeId: string
+  } | null>(() => {
+    const current = threadWorkbenchBridge.getSnapshot().acceptedChallengeFocus
+    return current?.threadId === threadId ? current : null
+  })
+  const challengeSectionRef = useRef<HTMLDivElement | null>(null)
 
   // Bound artifact draft state (owned by studyThreadDraftStore across unmounts/reloads)
   const [recoveringNote, setRecoveringNote] = useState(false)
@@ -377,13 +386,30 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
     return threadWorkbenchBridge.subscribe(() => {
       const next = viewForCentralTab(threadWorkbenchBridge.getTabForThread(threadId))
       if (next) workbenchViewStore.setView(threadId, next)
-      const request = threadWorkbenchBridge.getSnapshot().practiceRequest
+      const bridgeSnapshot = threadWorkbenchBridge.getSnapshot()
+      const request = bridgeSnapshot.practiceRequest
       if (request?.threadId === threadId) {
         setPracticeRequest(request)
         threadWorkbenchBridge.clearPracticeRequest(request.id)
       }
+      const focus = bridgeSnapshot.acceptedChallengeFocus
+      setAcceptedChallengeFocus(focus?.threadId === threadId ? focus : null)
     })
   }, [threadId])
+
+  useEffect(() => {
+    if (!acceptedChallengeFocus || acceptedChallengeFocus.threadId !== threadId) return
+    if (view !== 'quiz') return
+    if (bundle?.activeChallenge?.id !== acceptedChallengeFocus.challengeId) return
+    const container = challengeSectionRef.current
+    if (container) {
+      if (typeof container.scrollIntoView === 'function') {
+        container.scrollIntoView({ block: 'start' })
+      }
+      container.focus({ preventScroll: true })
+    }
+    threadWorkbenchBridge.clearAcceptedChallengeFocus(acceptedChallengeFocus.id)
+  }, [acceptedChallengeFocus, bundle?.activeChallenge?.id, threadId, view])
 
   const flushDraftSave = useCallback((): Promise<number | null> => {
     const noteId = activeNoteIdRef.current
@@ -436,6 +462,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
     if (!bundle) return
     threadWorkbenchBridge.setActiveThread({
       threadId: bundle.thread.id,
+      threadRevision: bundle.thread.revision,
       title: bundle.thread.title || bundle.thread.problemStatement,
       sourceLabel: sourceSummaryLabel(bundle),
       hasReadySource: bundle.sourceState.status === 'ready',
@@ -447,8 +474,9 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
       challengeSnapshot,
       onCaptureCheckpoint: openCheckpointComposer,
       onJumpToSourceChunk: jumpToSourceChunk,
+      onRefreshBundle: loadBundle,
     })
-  }, [bundle, challengeSnapshot, openCheckpointComposer, jumpToSourceChunk])
+  }, [bundle, challengeSnapshot, loadBundle, openCheckpointComposer, jumpToSourceChunk])
 
   useEffect(() => {
     return () => {
@@ -845,6 +873,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
                     setSourceCompareOpen(open)
                     if (!open) setSourceJump(undefined)
                   }}
+                  onRefreshThread={loadBundle}
                 />
               </SelectionToolbar>
 
@@ -928,6 +957,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
               ) : (
                 <ThreadPracticePackPane
                   threadId={thread.id}
+                  threadRevision={thread.revision}
                   checkpoints={bundle.checkpoints}
                   onAppendToNote={appendToNote}
                   onSubmitted={({ item, result }) => {
@@ -941,6 +971,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
                     )
                   }}
                   onOpenExplainer={() => selectView('model')}
+                  onRefreshThread={loadBundle}
                 />
               )}
               {pitfallNotice && (
@@ -952,21 +983,28 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
                   {pitfallNotice}
                 </p>
               )}
-              <ThreadChallengeSection
-                thread={thread}
-                activeChallenge={activeChallenge}
-                schedule={schedule}
-                isPrimaryFocus={false}
-                onFlushDraftSave={flushDraftSave}
-                onRefreshBundle={() => loadBundle()}
-                snapshot={challengeSnapshot}
-                setSnapshot={setChallengeSnapshot}
-                onOpenExplainer={() => selectView('model')}
-                practiceRequest={practiceRequest}
-                onPracticeRequestHandled={(requestId) => {
-                  setPracticeRequest((current) => current?.id === requestId ? null : current)
-                }}
-              />
+              <div
+                ref={challengeSectionRef}
+                tabIndex={-1}
+                data-testid="thread-challenge-container"
+                className="focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+              >
+                <ThreadChallengeSection
+                  thread={thread}
+                  activeChallenge={activeChallenge}
+                  schedule={schedule}
+                  isPrimaryFocus={false}
+                  onFlushDraftSave={flushDraftSave}
+                  onRefreshBundle={() => loadBundle()}
+                  snapshot={challengeSnapshot}
+                  setSnapshot={setChallengeSnapshot}
+                  onOpenExplainer={() => selectView('model')}
+                  practiceRequest={practiceRequest}
+                  onPracticeRequestHandled={(requestId) => {
+                    setPracticeRequest((current) => current?.id === requestId ? null : current)
+                  }}
+                />
+              </div>
             </>
           )}
 

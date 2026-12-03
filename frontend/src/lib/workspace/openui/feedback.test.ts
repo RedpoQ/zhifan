@@ -86,4 +86,18 @@ describe('decodePracticeFeedback', () => {
 
     expect(feedback?.blindSpot?.recorded).toBe(false)
   })
+
+  it('保留有效的 observationId 并忽略空白值（#351）', () => {
+    const withObs = decodePracticeFeedback({
+      observationId: ' obs_123 ',
+      judgement: { result: 'unknown', source: 'not_judged' },
+    })
+    const blankObs = decodePracticeFeedback({
+      observationId: '   ',
+      judgement: { result: 'unknown', source: 'not_judged' },
+    })
+
+    expect(withObs?.observationId).toBe('obs_123')
+    expect(blankObs?.observationId).toBeNull()
+  })
 })

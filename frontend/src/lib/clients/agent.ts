@@ -114,6 +114,35 @@ export type EventPage = {
   hasMore: boolean
 }
 
+export type CoachReviewSubmissionRef =
+  | { kind: 'practice_pack_item'; itemId: string }
+  | { kind: 'openui_observation'; observationId: string; artifactId: string }
+
+export type RequestCoachReviewInput = {
+  threadId: string
+  threadRevision: number
+  submissionRef: CoachReviewSubmissionRef
+}
+
+export type RequestCoachReviewResult = {
+  runId: string
+  conversationId: string
+  reviewBasis: 'judged' | 'pending_judgement'
+}
+
+export type CoachRecommendationKind = 'practice_question' | 'explain_step'
+export type CoachRecommendationStatus = 'available' | 'accepted' | 'expired'
+
+export type CoachRecommendation = {
+  recommendationId: string
+  threadId: string
+  threadRevision: number
+  kind: CoachRecommendationKind
+  title: string
+  reason: string
+  status: CoachRecommendationStatus
+}
+
 export type MessageView = {
   id: string
   conversationId: string
@@ -122,6 +151,7 @@ export type MessageView = {
   content: string
   refs: Record<string, unknown>[]
   createdAt: string | null
+  recommendations?: CoachRecommendation[]
 }
 
 export type MessagePage = {
@@ -456,6 +486,16 @@ export function createRun(input: CreateRunInput, signal?: AbortSignal): Promise<
     ...(input.teachingMode ? { teachingMode: input.teachingMode } : {}),
   }
   return request<RunView>('POST', '/api/agent/runs', { json: payload, signal })
+}
+
+export function requestCoachReview(
+  input: RequestCoachReviewInput,
+  signal?: AbortSignal,
+): Promise<RequestCoachReviewResult> {
+  return request<RequestCoachReviewResult>('POST', '/api/agent/coach-reviews', {
+    json: input,
+    signal,
+  })
 }
 
 export function getRun(runId: string, signal?: AbortSignal): Promise<RunView> {

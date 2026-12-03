@@ -1,7 +1,13 @@
-import { useEffect, useMemo, useRef } from 'react'
+import { useCallback, useEffect, useMemo, useRef } from 'react'
 
 import { onSubmit, resolveArtifact } from '@/components/layout/openui-host'
-import { createOpenUIAdapter, OpenUIView } from '@/components/workspace-host/openui'
+import { CoachReviewAction } from '@/components/study-thread/CoachReviewAction'
+import {
+  createOpenUIAdapter,
+  OpenUIView,
+  type OpenUIPracticeFeedbackActionContext,
+} from '@/components/workspace-host/openui'
+import { useThreadWorkbenchBridge } from '@/lib/study-thread/thread-workbench-bridge'
 import type { subnetExplainerArtifact } from '@/lib/study-thread/subnet-explainer'
 import {
   flushWorkspaceSnapshot,
@@ -16,6 +22,8 @@ import {
 export type ThreadOpenUICardProps = {
   artifactId: string
   threadId?: string
+  threadRevision?: number
+  onRefreshThread?: () => Promise<void> | void
   localArtifact?: typeof subnetExplainerArtifact
   store?: WorkspaceStore
   onSchedulePersist?: () => void
@@ -34,11 +42,23 @@ function stableJson(value: unknown): string | null {
 export function ThreadOpenUICard({
   artifactId,
   threadId,
+  threadRevision,
+  onRefreshThread,
   localArtifact,
   store = workspaceStore,
   onSchedulePersist = scheduleWorkspaceSnapshotSave,
   onFlushPersist = flushWorkspaceSnapshot,
 }: ThreadOpenUICardProps) {
+  const bridge = useThreadWorkbenchBridge()
+  const effectiveRevision =
+    typeof threadRevision === 'number'
+      ? threadRevision
+      : threadId && bridge.threadId === threadId && typeof bridge.threadRevision === 'number'
+        ? bridge.threadRevision
+        : null
+  const effectiveRefresh =
+    onRefreshThread ??
+    (threadId && bridge.threadId === threadId ? bridge.onRefreshBundle ?? undefined : undefined)
   const paneId = threadId ? `thread:${threadId}` : 'thread-center'
   const tabId = `openui-${artifactId}`
   const viewKey = viewStateKey(paneId, tabId)
@@ -165,6 +185,36 @@ export function ThreadOpenUICard({
     }
   }, [adapter])
 
+  const renderPracticeFeedbackAction = useCallback(
+    ({ artifactId: cardArtifactId, feedback, hintUsed }: OpenUIPracticeFeedbackActionContext) => {
+      if (!threadId || typeof effectiveRevision !== 'number' || !feedback.observationId) {
+        return null
+      }
+      const pendingJudgement = feedback.judgement.source !== 'app_judged'
+      const shouldOffer =
+        pendingJudgement ||
+        feedback.judgement.result !== 'correct' ||
+        feedback.blindSpot?.kind === 'wrong_answer' ||
+        feedback.blindSpot?.kind === 'hint_dependency' ||
+        hintUsed
+      if (!shouldOffer) return null
+      return (
+        <CoachReviewAction
+          threadId={threadId}
+          threadRevision={effectiveRevision}
+          submissionRef={{
+            kind: 'openui_observation',
+            observationId: feedback.observationId,
+            artifactId: cardArtifactId,
+          }}
+          pendingJudgement={pendingJudgement}
+          onRefreshThread={effectiveRefresh}
+        />
+      )
+    },
+    [effectiveRefresh, effectiveRevision, threadId],
+  )
+
   return (
     <OpenUIView
       content={{ kind: 'openui', id: artifactId }}
@@ -172,6 +222,7 @@ export function ThreadOpenUICard({
       tabId={tabId}
       active
       adapter={adapter}
+      renderPracticeFeedbackAction={renderPracticeFeedbackAction}
     />
   )
 }
