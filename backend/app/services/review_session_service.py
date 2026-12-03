@@ -65,9 +65,10 @@ from app.storage.migrations.m0006_review_sessions import (
     SCHEDULE_STATES,
     SCOPE_KINDS,
     SELF_ASSESSMENTS,
-    SESSION_STATES,
     TEACHING_ARTIFACT_KINDS,
 )
+from app.services.review_session_errors import ReviewSessionError
+from app.services.review_session_states import select_states
 from app.storage.review_session_repository import (
     close_teaching_segment as _close_teaching_segment,
     find_feedback_by_dedupe_key,
@@ -123,15 +124,6 @@ SCHEDULE_TRANSITIONS: dict[str, frozenset[str]] = {
     "ignored": frozenset({"scheduled"}),
     "reviewed": frozenset(),
 }
-
-
-class ReviewSessionError(ValueError):
-    """Domain error carrying a frozen contract code and an HTTP status."""
-
-    def __init__(self, code: str, message: str, status: int = 422) -> None:
-        self.code = code
-        self.status = status
-        super().__init__(message)
 
 
 def _now() -> str:
@@ -830,16 +822,10 @@ def list_sessions(
     states: Sequence[str] | None = None,
     limit: int = 50,
 ) -> list[dict[str, Any]]:
-    """List the newest sessions, optionally narrowed by scope and state.
-
-    ``states`` is a *selection*, not a post-filter: the storage query applies it
-    before the window, so an older ``prepared`` session is not hidden behind
-    newer ``completed`` ones. Omitting ``states`` keeps the legacy listing - all
-    states, same order, same window - so existing callers are unaffected.
-    """
+    """List the newest sessions; ``states`` is applied by storage before the window (#395)."""
     if scope_kind is not None and scope_kind not in SCOPE_KINDS:
         raise ReviewSessionError("INVALID_REVIEW_SCOPE", "不支持的复习范围类型。")
-    selected = _normalize_states(states)
+    selected = select_states(states)
     with closing(get_readonly_connection(db_path)) as conn:
         conn.execute("BEGIN;")
         return [
@@ -851,30 +837,6 @@ def list_sessions(
                 limit=max(1, min(int(limit), 200)),
             )
         ]
-
-
-def _normalize_states(states: Sequence[str] | None) -> tuple[str, ...] | None:
-    """Validate an explicit state selection; ``None`` means "every state".
-
-    An empty selection is refused instead of silently reading as "no filter":
-    a caller that asked for a subset and got the whole table would believe its
-    filter applied when it did not.
-    """
-    if states is None:
-        return None
-    requested = tuple(states)
-    if not requested:
-        raise ReviewSessionError(
-            "INVALID_SESSION_STATE", "复习会话状态筛选不能为空。", 422
-        )
-    for state in requested:
-        _require_member(
-            state,
-            SESSION_STATES,
-            code="INVALID_SESSION_STATE",
-            message="不支持的复习会话状态。",
-        )
-    return tuple(dict.fromkeys(requested))
 
 
 def activate_session(
