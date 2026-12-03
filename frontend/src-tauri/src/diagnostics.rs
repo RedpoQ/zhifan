@@ -571,12 +571,19 @@ pub(crate) fn log(event: DiagEvent) {
         return;
     }
     let line = render_line(event, &utc_now_timestamp());
-    match log_dir() {
-        Some(dir) => {
-            // Bounded and fail-closed: a rejected write is dropped, never queued
-            // for retry, so an unwritable directory cannot grow memory either.
-            let _ = append(dir, &line);
+    let dir = {
+        // Check the directory while holding the queue lock so an event cannot
+        // join the queue after setup has already drained it.
+        let mut queued = pending();
+        match log_dir() {
+            Some(dir) => dir,
+            None => {
+                queued.push(line);
+                return;
+            }
         }
-        None => pending().push(line),
-    }
+    };
+    // Bounded and fail-closed: a rejected write is dropped, never queued
+    // for retry, so an unwritable directory cannot grow memory either.
+    let _ = append(dir, &line);
 }
