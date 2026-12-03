@@ -28,4 +28,5 @@ export function createOpenUIViewEntry(options: OpenUIHostOptions): ViewRegistryE
 export { createOpenUIAdapter, isOpenUIAdapter } from './openui-adapter'
 export type { OpenUIAdapter, OpenUIHostOptions, OpenUIRuntime, OpenUISnapshot } from './openui-adapter'
 export { OpenUIView } from './OpenUIView'
+export type { OpenUIPracticeFeedbackActionContext, OpenUIViewProps } from './OpenUIView'
 export { OpenUIBlock } from './renderers'

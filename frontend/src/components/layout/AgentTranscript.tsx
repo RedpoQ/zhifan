@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { ArrowDown, Square } from 'lucide-react'
-import { useNavigate } from 'react-router-dom'
+import { useMatch, useNavigate } from 'react-router-dom'
 
 import { AgentThreadNotices } from '@/components/layout/AgentThreadNotices'
+import { CoachRecommendations } from '@/components/layout/CoachRecommendations'
 import { useAgentThreadScope } from '@/components/layout/use-agent-thread-scope'
 import { ToolActionPanel } from '@/components/layout/AgentToolActions'
 import { Button } from '@/components/ui/button'
@@ -24,10 +25,12 @@ import { openContent } from '@/lib/workspace/open-content'
 /** 当前对话的一条消息；助手消息按 run 的真实终态标注，不冒充完成。 */
 function MessageBubble({
   message,
+  routeThreadId,
   onSaveNote,
   onCaptureCheckpoint,
 }: {
   message: AgentMessage
+  routeThreadId: string | null
   onSaveNote: (message: AgentMessage) => void
   onCaptureCheckpoint?: ((quote: string) => void) | null
 }) {
@@ -46,6 +49,12 @@ function MessageBubble({
         <p data-testid="agent-message-incomplete" className="text-xs text-[var(--secondary)]">
           {label}：这条回复没有完整生成，内容仅供参考。
         </p>
+      ) : null}
+      {isAssistant && finished && message.recommendations?.length ? (
+        <CoachRecommendations
+          recommendations={message.recommendations}
+          routeThreadId={routeThreadId}
+        />
       ) : null}
       {isAssistant && finished && message.content.trim() ? (
         <div className="flex flex-wrap gap-1">
@@ -188,12 +197,14 @@ export function AgentTranscript({ focusToken }: { focusToken: number }) {
     restoring,
     conversationId,
     run: snapshot,
+    activeReviewBasis,
     toolActions,
     actionFeedback,
     note,
     error,
     blockedRunId,
   } = useAgentSession()
+  const routeThreadId = useMatch('/threads/:threadId')?.params.threadId ?? null
   // 与线程提醒共用同一条「选中的线程 / 中央所在线程」对齐规则。
   const { inThread, activeThreadMatches } = useAgentThreadScope()
   const bridge = useThreadWorkbenchBridge()
@@ -268,6 +279,7 @@ export function AgentTranscript({ focusToken }: { focusToken: number }) {
             <MessageBubble
               key={message.id}
               message={message}
+              routeThreadId={routeThreadId}
               onSaveNote={(item) => agentSession.openNoteDraft(item)}
               onCaptureCheckpoint={
                 inThread && activeThreadMatches ? bridge.onCaptureCheckpoint : null
@@ -296,6 +308,14 @@ export function AgentTranscript({ focusToken }: { focusToken: number }) {
               </Button>
             ) : null}
           </div>
+          {activeReviewBasis === 'pending_judgement' ? (
+            <p
+              data-testid="agent-review-pending-basis"
+              className="text-xs text-[var(--secondary)]"
+            >
+              基于已保存作答记录分析（待判断）
+            </p>
+          ) : null}
           {snapshot.state === 'awaiting_confirmation' || toolActions.length > 0 ? (
             <ToolActionPanel
               toolActions={toolActions}

@@ -6,7 +6,7 @@
  * 不兼容/非法内容只降级为只读说明，不整页崩溃。
  */
 
-import { useSyncExternalStore } from 'react'
+import { useSyncExternalStore, type ReactNode } from 'react'
 
 import { OpenUIBlock } from './renderers'
 import { isOpenUIAdapter, type OpenUIAdapter, type OpenUISnapshot } from './openui-adapter'
@@ -23,14 +23,36 @@ import type {
   OpenUIReviewFollowup,
 } from '@/lib/workspace/openui/feedback'
 
-export function OpenUIView(props: TabRendererProps) {
+export type OpenUIPracticeFeedbackActionContext = {
+  artifactId: string
+  componentId: string
+  feedback: OpenUIPracticeFeedback
+  hintUsed: boolean
+}
+
+export type OpenUIViewProps = TabRendererProps & {
+  renderPracticeFeedbackAction?: (context: OpenUIPracticeFeedbackActionContext) => ReactNode
+}
+
+export function OpenUIView(props: OpenUIViewProps) {
   if (!isOpenUIAdapter(props.adapter)) {
     return <MissingResourceView reason="load-failed" detail="交互视图缺少适配器" />
   }
-  return <OpenUIContent adapter={props.adapter} />
+  return (
+    <OpenUIContent
+      adapter={props.adapter}
+      renderPracticeFeedbackAction={props.renderPracticeFeedbackAction}
+    />
+  )
 }
 
-function OpenUIContent({ adapter }: { adapter: OpenUIAdapter }) {
+function OpenUIContent({
+  adapter,
+  renderPracticeFeedbackAction,
+}: {
+  adapter: OpenUIAdapter
+  renderPracticeFeedbackAction?: (context: OpenUIPracticeFeedbackActionContext) => ReactNode
+}) {
   const runtime = adapter.openui
   const snapshot = useSyncExternalStore(runtime.subscribe, runtime.getSnapshot, runtime.getSnapshot)
 
@@ -104,7 +126,15 @@ function OpenUIContent({ adapter }: { adapter: OpenUIAdapter }) {
               }}
             />
             {submitFeedback?.componentId === node.id ? (
-              <PracticeFeedbackPanel feedback={submitFeedback.feedback} />
+              <PracticeFeedbackPanel
+                feedback={submitFeedback.feedback}
+                action={renderPracticeFeedbackAction?.({
+                  artifactId: artifact.artifactId,
+                  componentId: node.id,
+                  feedback: submitFeedback.feedback,
+                  hintUsed: Object.keys(interactive.hintsOpen).length > 0,
+                })}
+              />
             ) : null}
           </div>
         ))}
@@ -150,10 +180,17 @@ function feedbackTone(feedback: OpenUIPracticeFeedback): { panel: string; headli
   }
 }
 
-function PracticeFeedbackPanel({ feedback }: { feedback: OpenUIPracticeFeedback }) {
+function PracticeFeedbackPanel({
+  feedback,
+  action,
+}: {
+  feedback: OpenUIPracticeFeedback
+  action?: ReactNode
+}) {
   const { judgement, blindSpot, review, notes } = feedback
   const headline = feedbackHeadline(feedback)
   const tone = feedbackTone(feedback)
+  const pendingJudgement = judgement.source !== 'app_judged'
   const detail =
     blindSpot?.missingPoint ||
     judgement.errorReason ||
@@ -165,9 +202,19 @@ function PracticeFeedbackPanel({ feedback }: { feedback: OpenUIPracticeFeedback 
       aria-live="polite"
       className={`space-y-1.5 rounded-card border p-3 text-sm transition-colors ${tone.panel}`}
     >
-      <p className={`font-semibold ${tone.headline}`} data-testid="openui-feedback-headline">
-        {headline}
-      </p>
+      <div className="flex flex-wrap items-center gap-2">
+        <p className={`font-semibold ${tone.headline}`} data-testid="openui-feedback-headline">
+          {headline}
+        </p>
+        {pendingJudgement ? (
+          <span
+            data-testid="openui-feedback-pending-judgement"
+            className="rounded-control border border-[var(--border)] bg-[var(--panel-bg)] px-2 py-0.5 text-xs font-medium text-[var(--ink)]"
+          >
+            待判断
+          </span>
+        ) : null}
+      </div>
       <p className="text-xs text-[var(--secondary)]" data-testid="openui-feedback-verdict">
         {verdictLabel(judgement)}
       </p>
@@ -184,6 +231,7 @@ function PracticeFeedbackPanel({ feedback }: { feedback: OpenUIPracticeFeedback 
         </ul>
       ) : null}
       {review ? <ReviewEntryButton review={review} /> : null}
+      {action}
     </section>
   )
 }

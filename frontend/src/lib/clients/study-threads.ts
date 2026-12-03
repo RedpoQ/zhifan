@@ -305,18 +305,21 @@ export class StudyThreadApiError extends Error {
   readonly code: string | null
   readonly status: number
   readonly details: Record<string, unknown> | undefined
+  readonly reason: string | null
 
   constructor(
     message: string,
     code: string | null,
     status: number,
     details?: Record<string, unknown>,
+    reason: string | null = null,
   ) {
     super(message)
     this.name = 'StudyThreadApiError'
     this.code = code
     this.status = status
     this.details = details
+    this.reason = reason
   }
 }
 
@@ -336,6 +339,7 @@ export function nextIdempotencyKey(prefix = 'study-thread'): string {
 
 function parseError(response: TransportResponse): StudyThreadApiError {
   let code: string | null = null
+  let reason: string | null = null
   let message = '学习线程请求失败，请稍后重试'
   let details: Record<string, unknown> | undefined
 
@@ -345,6 +349,7 @@ function parseError(response: TransportResponse): StudyThreadApiError {
     if (detail && typeof detail === 'object') {
       const record = detail as Record<string, unknown>
       if (typeof record.code === 'string') code = record.code
+      if (typeof record.reason === 'string' && record.reason) reason = record.reason
       if (typeof record.message === 'string' && record.message) message = record.message
       if (record.details && typeof record.details === 'object') {
         details = record.details as Record<string, unknown>
@@ -358,7 +363,7 @@ function parseError(response: TransportResponse): StudyThreadApiError {
     // Keep generic fallback message on non-JSON responses.
   }
 
-  return new StudyThreadApiError(message, code, response.status, details)
+  return new StudyThreadApiError(message, code, response.status, details, reason)
 }
 
 async function request<T>(req: TransportRequest): Promise<T> {
@@ -592,6 +597,35 @@ export function submitPracticePackItem(
   return request<SubmitPracticePackItemResult>({
     method: 'POST',
     path: `/api/study-threads/${encodeURIComponent(threadId)}/practice-pack/items/${encodeURIComponent(itemId)}/submit`,
+    json: input,
+    signal,
+  })
+}
+
+export type AcceptCoachRecommendationInput = {
+  expectedThreadRevision: number
+}
+
+export type CoachRecommendationTarget =
+  | { kind: 'challenge'; challengeId: string; promptId: string }
+  | { kind: 'explain_step'; prompt: string }
+
+export type AcceptCoachRecommendationResult = {
+  status: 'applied' | 'already_applied'
+  threadId: string
+  threadRevision: number
+  target: CoachRecommendationTarget
+}
+
+export function acceptCoachRecommendation(
+  threadId: string,
+  recommendationId: string,
+  input: AcceptCoachRecommendationInput,
+  signal?: AbortSignal,
+): Promise<AcceptCoachRecommendationResult> {
+  return request<AcceptCoachRecommendationResult>({
+    method: 'POST',
+    path: `/api/study-threads/${encodeURIComponent(threadId)}/coach-recommendations/${encodeURIComponent(recommendationId)}/accept`,
     json: input,
     signal,
   })
