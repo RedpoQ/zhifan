@@ -345,7 +345,7 @@ export function reviewWriteFailure(reason: unknown): string {
   if (reason instanceof ReviewApiError) {
     switch (reason.code) {
       case 'INVALID_SESSION_TRANSITION':
-        return '这次复习还没有开始，或者已经结束，后端拒绝了这次写入。先点「开始这回复习」；会话已经结束时，请新建一次复习。'
+        return '这次复习还没有开始，或者已经结束，后端拒绝了这次写入。会话已经结束时，请回到学习地图新建一轮复习。'
       case 'REVISION_CONFLICT':
         return '复习会话刚在别处发生了变化，页面上的版本已过期。刷新页面后重试。'
       case 'INVALID_PROMPT_REF':

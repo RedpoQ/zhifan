@@ -1,5 +1,6 @@
 import { StrictMode } from 'react'
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { ReviewSession } from '@/lib/clients/review'
@@ -134,8 +135,76 @@ function respond(status: number, body: unknown) {
   return { status, contentType: 'application/json', text: JSON.stringify(body) }
 }
 
+/** 只带题目、没有任何回答的会话：作答闭环从这种真实状态开始。 */
+function unanswered(overrides: Partial<ReviewSession> = {}): ReviewSession {
+  return session({
+    records: {
+      prompts: [PROMPT],
+      hints: [],
+      responses: [],
+      teachingSegments: [],
+    },
+    ...overrides,
+  })
+}
+
+const PROMPT = {
+  id: 'prompt-1',
+  sessionId: 'review-session-1',
+  sequence: 1,
+  interaction: 'recall' as const,
+  body: '复述要点。',
+  origin: 'user' as const,
+  originRef: null,
+  createdAt: '2026-11-05T10:02:00+00:00',
+}
+
+const ANSWER = {
+  id: 'response-2',
+  sessionId: 'review-session-1',
+  promptId: 'prompt-1',
+  body: '有序数组支持随机访问。',
+  selfAssessment: null,
+  selfAssessmentSource: null,
+  sourceType: 'user_report' as const,
+  hintUsed: false,
+  occurredAt: '2026-11-05T10:07:00+00:00',
+  observationId: null,
+  createdAt: '2026-11-05T10:07:00+00:00',
+  feedbacks: [],
+  verification: null,
+  capabilityConclusion: null,
+}
+
+function suggestionBody() {
+  return {
+    sessionId: 'review-session-1',
+    dueAt: null,
+    reasons: ['no_explicit_due_date'],
+    evidence: {
+      promptCount: 1,
+      unansweredPromptCount: 1,
+      hintCount: 0,
+      responseCount: 0,
+      teachingSegmentCount: 0,
+      selfAssessments: [],
+    },
+    orderingBasis: 'explicit_due_at_or_user_choice',
+    mastery: null,
+    capabilityConclusion: null,
+  }
+}
+
+/** 按方法 + 路径取真实发出的请求，避免依赖调用序号。 */
+function requests(method: 'POST' | 'GET', pathPart: string) {
+  return transport.send.mock.calls
+    .map(([request]) => request as { method: string; path: string; json?: unknown })
+    .filter((request) => request.method === method && request.path.includes(pathPart))
+}
+
 afterEach(() => {
-  vi.clearAllMocks()
+  // 每个用例自己排队 transport 响应；未用完的 once 队列留在 reset 里，不能漏到下一个用例。
+  vi.resetAllMocks()
 })
 
 describe('ReviewSessionAdapter', () => {
@@ -334,5 +403,286 @@ describe('ReviewView', () => {
     )
 
     expect(await screen.findByTestId('review-view')).toBeInTheDocument()
+  })
+})
+
+/**
+ * 共享工作区里的作答闭环（#120）：打开即激活、作答写进真实会话、结束可读、
+ * 重试不重复写入。每一步都断言后端收到了什么，而不只是界面变了。
+ */
+describe('ReviewView 作答闭环', () => {
+  async function mountUnanswered(overrides: Partial<ReviewSession> = {}) {
+    transport.send
+      .mockResolvedValueOnce(respond(200, unanswered(overrides)))
+      .mockResolvedValueOnce(respond(200, suggestionBody()))
+    const adapter = new ReviewSessionAdapter({ paneId: 'pane-1', tabId: 'tab-1' })
+    await adapter.load({ kind: 'review', id: 'review-session-1' })
+    render(<ReviewView adapter={adapter} />)
+    return adapter
+  }
+
+  it('prepared 会话打开即激活，并用会话的真实 revision 做前置条件', async () => {
+    transport.send
+      .mockResolvedValueOnce(
+        respond(200, unanswered({ state: 'prepared', revision: 1, startedAt: null })),
+      )
+      .mockResolvedValueOnce(respond(200, suggestionBody()))
+      .mockResolvedValueOnce(respond(200, unanswered({ state: 'active', revision: 2 })))
+    const adapter = new ReviewSessionAdapter({ paneId: 'pane-1', tabId: 'tab-1' })
+    await adapter.load({ kind: 'review', id: 'review-session-1' })
+
+    render(<ReviewView adapter={adapter} />)
+
+    await waitFor(() => expect(requests('POST', '/activate')).toHaveLength(1))
+    expect(requests('POST', '/activate')[0].path).toBe(
+      '/api/review-sessions/review-session-1/activate',
+    )
+    expect(requests('POST', '/activate')[0].json).toEqual({ expectedRevision: 1 })
+    await waitFor(() =>
+      expect(screen.getByTestId('review-state').textContent).toContain('复习中'),
+    )
+    expect(screen.getByTestId('review-answer-input')).toBeInTheDocument()
+    // 旧复习页只剩路由重定向：导向它的链接就是假入口。
+    expect(screen.queryByRole('link', { name: '前往复习页作答' })).toBeNull()
+    adapter.release()
+  })
+
+  it('开始失败后停在 prepared，并允许显式重试而不是自动循环', async () => {
+    transport.send
+      .mockResolvedValueOnce(
+        respond(200, unanswered({ state: 'prepared', revision: 1, startedAt: null })),
+      )
+      .mockResolvedValueOnce(respond(200, suggestionBody()))
+      .mockResolvedValueOnce(
+        respond(409, {
+          detail: { code: 'REVISION_CONFLICT', message: '复习会话状态已变化，请重新读取。' },
+        }),
+      )
+      .mockResolvedValueOnce(respond(200, unanswered({ state: 'prepared', revision: 1 })))
+      .mockResolvedValueOnce(respond(200, suggestionBody()))
+    const adapter = new ReviewSessionAdapter({ paneId: 'pane-1', tabId: 'tab-1' })
+    await adapter.load({ kind: 'review', id: 'review-session-1' })
+
+    render(<ReviewView adapter={adapter} />)
+
+    expect(await screen.findByTestId('review-write-error')).toHaveTextContent('版本已过期')
+    // 失败后不自动重发：只尝试过一次，页面上没有作答区。
+    expect(requests('POST', '/activate')).toHaveLength(1)
+    expect(screen.queryByTestId('review-answer-input')).toBeNull()
+
+    const user = userEvent.setup()
+    transport.send.mockResolvedValueOnce(respond(200, unanswered({ state: 'active', revision: 2 })))
+    await user.click(screen.getByRole('button', { name: '重新开始这回复习' }))
+
+    await waitFor(() => expect(requests('POST', '/activate')).toHaveLength(2))
+    expect(await screen.findByTestId('review-answer-input')).toBeInTheDocument()
+    adapter.release()
+  })
+
+  it('保存作答写入真实会话，并回读出这条正式回答', async () => {
+    const adapter = await mountUnanswered()
+    const user = userEvent.setup()
+
+    transport.send
+      .mockResolvedValueOnce(respond(200, { status: 'applied', response: ANSWER }))
+      .mockResolvedValueOnce(
+        respond(
+          200,
+          session({
+            revision: 4,
+            records: {
+              prompts: [PROMPT],
+              hints: [],
+              responses: [ANSWER],
+              teachingSegments: [],
+            },
+          }),
+        ),
+      )
+      .mockResolvedValueOnce(respond(200, suggestionBody()))
+
+    await user.type(screen.getByTestId('review-answer-input'), ANSWER.body)
+    await user.click(screen.getByRole('button', { name: '保存这条作答' }))
+
+    await waitFor(() => expect(requests('POST', '/responses')).toHaveLength(1))
+    expect(requests('POST', '/responses')[0].json).toMatchObject({
+      promptId: 'prompt-1',
+      body: ANSWER.body,
+      sourceType: 'user_report',
+    })
+    expect(
+      (requests('POST', '/responses')[0].json as { dedupeKey: string }).dedupeKey,
+    ).toMatch(/^review-page-response:/)
+
+    // 界面上的回答来自回读到的会话记录，不是本地的乐观副本。
+    expect(await screen.findByText(ANSWER.body)).toBeInTheDocument()
+    await waitFor(() =>
+      expect(screen.getByTestId('review-answer-input')).toHaveValue(''),
+    )
+    expect(screen.queryByTestId('review-write-error')).toBeNull()
+    adapter.release()
+  })
+
+  it('写入成功但读不回会话时，明确说已保存而不是假装失败', async () => {
+    const adapter = await mountUnanswered()
+    const user = userEvent.setup()
+
+    transport.send
+      .mockResolvedValueOnce(respond(200, { status: 'applied', response: ANSWER }))
+      .mockRejectedValueOnce(new Error('读取超时'))
+      .mockResolvedValueOnce(respond(200, suggestionBody()))
+
+    await user.type(screen.getByTestId('review-answer-input'), ANSWER.body)
+    await user.click(screen.getByRole('button', { name: '保存这条作答' }))
+
+    const error = await screen.findByTestId('review-write-error')
+    expect(error).toHaveTextContent('已经保存')
+    expect(requests('POST', '/responses')).toHaveLength(1)
+    adapter.release()
+  })
+
+  it('同一份作答重试沿用同一幂等键，不会写成两条回答', async () => {
+    const adapter = await mountUnanswered()
+    const user = userEvent.setup()
+
+    transport.send
+      .mockRejectedValueOnce(new Error('网络中断'))
+      .mockResolvedValueOnce(respond(200, { status: 'already_applied', response: ANSWER }))
+      .mockResolvedValueOnce(
+        respond(
+          200,
+          session({
+            revision: 4,
+            records: {
+              prompts: [PROMPT],
+              hints: [],
+              responses: [ANSWER],
+              teachingSegments: [],
+            },
+          }),
+        ),
+      )
+      .mockResolvedValueOnce(respond(200, suggestionBody()))
+
+    await user.type(screen.getByTestId('review-answer-input'), ANSWER.body)
+    await user.click(screen.getByRole('button', { name: '保存这条作答' }))
+    expect(await screen.findByTestId('review-write-error')).toHaveTextContent('网络中断')
+
+    await user.click(screen.getByRole('button', { name: '保存这条作答' }))
+
+    await waitFor(() => expect(requests('POST', '/responses')).toHaveLength(2))
+    const [first, second] = requests('POST', '/responses').map(
+      (request) => (request.json as { dedupeKey: string }).dedupeKey,
+    )
+    expect(second).toBe(first)
+    expect(await screen.findByText(ANSWER.body)).toBeInTheDocument()
+    adapter.release()
+  })
+
+  it('会话已在别处结束时报可读错误，并回读到真实的已结束状态', async () => {
+    const adapter = await mountUnanswered()
+    const user = userEvent.setup()
+
+    transport.send
+      .mockResolvedValueOnce(
+        respond(409, {
+          detail: {
+            code: 'INVALID_SESSION_TRANSITION',
+            message: '只有进行中的复习会话可以记录回答。',
+          },
+        }),
+      )
+      .mockResolvedValueOnce(
+        respond(
+          200,
+          unanswered({
+            state: 'completed',
+            revision: 5,
+            endedAt: '2026-11-05T10:09:00+00:00',
+          }),
+        ),
+      )
+      .mockResolvedValueOnce(respond(200, suggestionBody()))
+
+    await user.type(screen.getByTestId('review-answer-input'), ANSWER.body)
+    await user.click(screen.getByRole('button', { name: '保存这条作答' }))
+
+    const error = await screen.findByTestId('review-write-error')
+    expect(error).toHaveTextContent('已经结束')
+    await waitFor(() =>
+      expect(screen.getByTestId('review-state').textContent).toContain('本次复习已完成'),
+    )
+    expect(screen.getByTestId('review-completion-notice')).toBeInTheDocument()
+    expect(screen.queryByTestId('review-answer-input')).toBeNull()
+    adapter.release()
+  })
+
+  it('版本过期时提示页面版本已过期，而不是说写成了一条不存在的回答', async () => {
+    const adapter = await mountUnanswered()
+    const user = userEvent.setup()
+
+    transport.send
+      .mockResolvedValueOnce(
+        respond(409, {
+          detail: {
+            code: 'REVISION_CONFLICT',
+            message: '复习会话状态已变化，请重新读取。',
+          },
+        }),
+      )
+      .mockResolvedValueOnce(respond(200, unanswered({ revision: 4 })))
+      .mockResolvedValueOnce(respond(200, suggestionBody()))
+
+    await user.type(screen.getByTestId('review-answer-input'), ANSWER.body)
+    await user.click(screen.getByRole('button', { name: '保存这条作答' }))
+
+    expect(await screen.findByTestId('review-write-error')).toHaveTextContent('版本已过期')
+    // 回读拿到的是服务端当时的真实状态，因此界面不会留下一条假的回答。
+    expect(screen.getByTestId('review-responses')).toHaveTextContent('还没有保存的回答。')
+    adapter.release()
+  })
+
+  it('结束这一轮走真实收尾，并把结束后的会话读回来', async () => {
+    const adapter = await mountUnanswered()
+    const user = userEvent.setup()
+
+    transport.send
+      .mockResolvedValueOnce(
+        respond(
+          200,
+          unanswered({
+            state: 'completed',
+            revision: 4,
+            endedAt: '2026-11-05T10:10:00+00:00',
+          }),
+        ),
+      )
+      .mockResolvedValueOnce(respond(200, suggestionBody()))
+
+    await user.click(screen.getByRole('button', { name: '结束这一轮复习' }))
+
+    await waitFor(() => expect(requests('POST', '/close')).toHaveLength(1))
+    expect(requests('POST', '/close')[0].json).toEqual({
+      expectedRevision: 3,
+      state: 'completed',
+    })
+    await waitFor(() =>
+      expect(screen.getByTestId('review-completion-notice')).toHaveTextContent(
+        COMPLETION_CLAIM,
+      ),
+    )
+    expect(screen.queryByRole('button', { name: '结束这一轮复习' })).toBeNull()
+    adapter.release()
+  })
+
+  it('范围没有可回看的阅读位置时说明原因，不放一个空链接', async () => {
+    // 笔记范围没有阅读位置：这是服务端真实能给的范围，不是编造的缺字段。
+    const adapter = await mountUnanswered()
+
+    expect(screen.getByTestId('source-bar').textContent).toContain(
+      '没有可回看的阅读位置',
+    )
+    expect(screen.getByTestId('source-bar').querySelector('a')).toBeNull()
+    adapter.release()
   })
 })
