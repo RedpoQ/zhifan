@@ -939,16 +939,16 @@ def record_prompt(
 
     with connection(Path(db_path)) as conn:
         conn.execute("BEGIN IMMEDIATE")
-        _require_editable(_require_session(conn, session_id), "新增题目")
+        row = _require_session(conn, session_id)
         prior = find_prompt_by_dedupe_key(conn, key)
         if prior is not None:
             if prior["request_fingerprint"] != payload_fingerprint:
                 raise ReviewSessionError(
                     "IDEMPOTENCY_CONFLICT", "同一记录标识不能写入不同的题目。", 409
                 )
-            payload = _prompt_dict(prior)
             conn.rollback()
-            return {"status": ALREADY_APPLIED, "prompt": payload}
+            return {"status": ALREADY_APPLIED, "prompt": _prompt_dict(prior)}
+        _require_editable(row, "新增题目")
         payload = record_prompt_in_tx(
             conn,
             session_id,
@@ -996,17 +996,17 @@ def record_hint(
 
     with connection(Path(db_path)) as conn:
         conn.execute("BEGIN IMMEDIATE")
-        _require_editable(_require_session(conn, session_id), "新增提示")
-        _require_prompt_in_session(conn, session_id, prompt_id)
+        row = _require_session(conn, session_id)
         prior = find_hint_by_dedupe_key(conn, key)
         if prior is not None:
             if prior["request_fingerprint"] != payload_fingerprint:
                 raise ReviewSessionError(
                     "IDEMPOTENCY_CONFLICT", "同一记录标识不能写入不同的提示。", 409
                 )
-            payload = _hint_dict(prior)
             conn.rollback()
-            return {"status": ALREADY_APPLIED, "hint": payload}
+            return {"status": ALREADY_APPLIED, "hint": _hint_dict(prior)}
+        _require_editable(row, "新增提示")
+        _require_prompt_in_session(conn, session_id, prompt_id)
         payload = record_hint_in_tx(
             conn,
             session_id,
@@ -1069,6 +1069,14 @@ def record_response(
     with connection(Path(db_path)) as conn:
         conn.execute("BEGIN IMMEDIATE")
         row = _require_session(conn, session_id)
+        prior = find_response_by_dedupe_key(conn, key)
+        if prior is not None:
+            if prior["request_fingerprint"] != payload_fingerprint:
+                raise ReviewSessionError(
+                    "IDEMPOTENCY_CONFLICT", "同一记录标识不能写入不同的回答。", 409
+                )
+            conn.rollback()
+            return {"status": ALREADY_APPLIED, "response": _response_dict(prior)}
         if row["state"] != "active":
             raise ReviewSessionError(
                 "INVALID_SESSION_TRANSITION",
@@ -1076,15 +1084,6 @@ def record_response(
                 409,
             )
         _require_prompt_in_session(conn, session_id, prompt_id)
-        prior = find_response_by_dedupe_key(conn, key)
-        if prior is not None:
-            if prior["request_fingerprint"] != payload_fingerprint:
-                raise ReviewSessionError(
-                    "IDEMPOTENCY_CONFLICT", "同一记录标识不能写入不同的回答。", 409
-                )
-            payload = _response_dict(prior)
-            conn.rollback()
-            return {"status": ALREADY_APPLIED, "response": payload}
         # Old responses can be replayed without rewriting history, but new model
         # judgments belong in record_feedback rather than learner self-reports.
         if assessment is not None and source_value != "user_report":
