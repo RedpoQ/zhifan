@@ -21,11 +21,12 @@ from datetime import date
 from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from app.services import activity_service
 from app.services import external_learning_service as learning_service
 from app.services import goal_intent_service as service
+from app.services import goal_objective_service as objectives
 from app.services import goal_progress_service as progress_service
 
 router = APIRouter(tags=["goals"])
@@ -91,6 +92,25 @@ class CompletionConfirmationRequest(BaseModel):
 
     expectedIntentVersionNo: int | None = None
     expectedConfirmationNo: int | None = None
+
+
+class LinkEvidenceRequest(BaseModel):
+    """Link already sealed capability versions the user picked, by exact ID.
+
+    Both lists are required: the caller names the versions and the document scope
+    the goal covers. Nothing is inferred from activity, and a blank identifier is
+    a 422 before any write reaches the strict model.
+    """
+
+    objectiveVersionIds: list[str] = Field(min_length=1, max_length=32)
+    documentIds: list[str] = Field(min_length=1, max_length=64)
+
+    @field_validator("objectiveVersionIds", "documentIds")
+    @classmethod
+    def _no_blank_identifiers(cls, values: list[str]) -> list[str]:
+        if any(not value.strip() for value in values):
+            raise ValueError("identifiers must be nonempty")
+        return values
 
 
 class CapabilityRequest(BaseModel):
@@ -246,6 +266,12 @@ def budget_conflicts(
     )
 
 
+@router.get("/goals/evidence-candidates")
+def evidence_candidates():
+    """Sealed, material-bearing versions the user may link to a goal."""
+    return _call(objectives.read_evidence_candidates)
+
+
 @router.get("/goals/{goal_id}/progress")
 def goal_progress(goal_id: str):
     return _call(progress_service.read_goal_progress, goal_id)
@@ -333,6 +359,22 @@ def confirm_completion(goal_id: str, body: CompletionConfirmationRequest):
         goal_id,
         expected_intent_version_no=body.expectedIntentVersionNo,
         expected_confirmation_no=body.expectedConfirmationNo,
+    )
+
+
+@router.post("/goals/{goal_id}/evidence-links")
+def link_evidence(goal_id: str, body: LinkEvidenceRequest):
+    """Explicitly bind already sealed capability versions to this goal (#392).
+
+    The write, its scope check and the evidence read-back are owned by
+    ``goal_objective_service.link_goal_objective_versions``; this handler only
+    adapts the request and maps the frozen error codes.
+    """
+    return _call(
+        objectives.link_goal_objective_versions,
+        goal_id,
+        objective_version_ids=tuple(body.objectiveVersionIds),
+        document_ids=tuple(body.documentIds),
     )
 
 

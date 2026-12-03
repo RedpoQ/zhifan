@@ -257,6 +257,11 @@ def _evidence_projection(conn: sqlite3.Connection, goal_id: str) -> dict[str, An
                 "coverageStatus": profile["coverageStatus"],
                 "supportingCount": len(profile["supportingAttemptIds"]),
                 "counterCount": len(profile["counterAttemptIds"]),
+                # The exact Attempts behind the counts, so the goal column reads the
+                # same evidence the version's own claim profile does — not a total
+                # that could belong to anything.
+                "supportingAttemptIds": list(profile["supportingAttemptIds"]),
+                "counterAttemptIds": list(profile["counterAttemptIds"]),
                 "limitations": profile["limitations"],
                 "masteryPercent": None,
             }
