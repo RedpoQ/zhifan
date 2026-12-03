@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import * as desktopApi from '@/lib/desktop-api'
@@ -46,7 +46,9 @@ describe('LocalServiceDiagnostics', () => {
     render(<LocalServiceDiagnostics />)
 
     const badge = await screen.findByTestId('local-service-status-badge')
-    expect(badge).toHaveTextContent('运行中')
+    // The badge renders as 正在读取… before /health resolves, so findByTestId
+    // matches on the first frame. Wait for the settled label, not the element.
+    await waitFor(() => expect(badge).toHaveTextContent('运行中'))
     expect(screen.getByText('网页模式')).toBeInTheDocument()
     expect(screen.getByText('正常')).toBeInTheDocument()
     expect(screen.getByText('http://127.0.0.1:18020')).toBeInTheDocument()
@@ -70,7 +72,9 @@ describe('LocalServiceDiagnostics', () => {
       text: '{"status":"ok"}',
     })
     fireEvent.click(screen.getByRole('button', { name: '刷新状态' }))
-    expect(await screen.findByTestId('local-service-status-badge')).toHaveTextContent('运行中')
+    await waitFor(() =>
+      expect(screen.getByTestId('local-service-status-badge')).toHaveTextContent('运行中'),
+    )
   })
 
   it('uses getBackendStatus and diagnostic log info in desktop mode', async () => {
