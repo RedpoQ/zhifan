@@ -205,6 +205,31 @@ def list_threads(
     )
 
 
+def find_threads_for_unit(
+    conn: sqlite3.Connection,
+    *,
+    document_id: str,
+    learning_unit_id: str,
+) -> list[sqlite3.Row]:
+    """Live threads whose stored pointer names exactly this document and unit.
+
+    A targeted lookup, not a dedupe sweep: the returned rows are candidates, and
+    deciding whether a binding is still current belongs to the service. Oldest
+    first, so a reuse lands on the unit's original thread rather than on the most
+    recently touched one.
+    """
+    return list(
+        conn.execute(
+            "SELECT * FROM study_threads"
+            " WHERE deleted_at IS NULL"
+            " AND json_extract(source_json, '$.documentId') = ?"
+            " AND json_extract(source_json, '$.learningUnitId') = ?"
+            " ORDER BY created_at ASC, id ASC;",
+            (document_id, learning_unit_id),
+        )
+    )
+
+
 # ---------------------------------------------------------------------------
 # study_thread_checkpoints (append-only)
 # ---------------------------------------------------------------------------

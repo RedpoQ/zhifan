@@ -403,6 +403,42 @@ export function createStudyThread(
   })
 }
 
+export type OpenUnitThreadInput = {
+  idempotencyKey: string
+  problemStatement: string
+  title?: string | null
+  sourceRef: StudyThreadSourceRef
+}
+
+export type OpenUnitThreadResult = {
+  /**
+   * `reused` is the server saying this unit already had a thread; the bundle is
+   * that thread's current state. `applied` means the call started it.
+   */
+  status: 'applied' | 'already_applied' | 'reused'
+  bundle: StudyThreadBundle
+}
+
+/**
+ * Open the learning thread a material unit already has, else start it (#389).
+ *
+ * Whether a thread exists is decided by the server inside the write transaction
+ * that would create one. Listing threads and then creating from the client is
+ * not atomic: two clients opening one unit at once both saw an empty list and
+ * both created, leaving two threads, two artifact notes and two conversations.
+ */
+export function openUnitThread(
+  input: OpenUnitThreadInput,
+  signal?: AbortSignal,
+): Promise<OpenUnitThreadResult> {
+  return request<OpenUnitThreadResult>({
+    method: 'POST',
+    path: '/api/study-threads/open-unit',
+    json: input,
+    signal,
+  })
+}
+
 export function getStudyThreadBundle(
   threadId: string,
   options: { checkpointLimit?: number; signal?: AbortSignal } = {},

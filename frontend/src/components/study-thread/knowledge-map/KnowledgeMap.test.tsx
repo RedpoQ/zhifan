@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { getLearningUnits } from '@/lib/api'
 import type { LearningUnitResponse } from '@/lib/api-types'
 import { getLearningUnitRelease, type ReleaseState } from '@/lib/clients/release'
-import { createStudyThread, listStudyThreads, type StudyThreadSummary } from '@/lib/clients/study-threads'
+import { createStudyThread, listStudyThreads, openUnitThread } from '@/lib/clients/study-threads'
 import { KnowledgeMapCanvas } from './KnowledgeMapCanvas'
 import { KnowledgeMapDialog } from './KnowledgeMapDialog'
 import { layoutKnowledgeMap, MAP_NODE_LIMIT } from './map-layout'
@@ -15,6 +15,7 @@ vi.mock('@/lib/clients/study-threads', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/lib/clients/study-threads')>(),
   createStudyThread: vi.fn(),
   listStudyThreads: vi.fn(),
+  openUnitThread: vi.fn(),
 }))
 
 function unit(id: string, title: string, keyPoints: string[] = []): LearningUnitResponse {
@@ -79,22 +80,47 @@ describe('project knowledge map', () => {
     expect(getLearningUnitRelease).toHaveBeenCalledTimes(4)
   })
 
-  it('opens the matching workbench by Enter and uses all pages of the thread list before creating', async () => {
+  it('opens the matching workbench by Enter through the server-side unit open', async () => {
     const units = [unit('target', '目标单元', ['目标概念'])]
     vi.mocked(getLearningUnits).mockResolvedValue({ documentId: 'project', units, total: 1 })
     vi.mocked(getLearningUnitRelease).mockResolvedValue(projected('target', 'consolidating'))
-    vi.mocked(listStudyThreads)
-      .mockResolvedValueOnce({ threads: [], nextCursor: 'more' })
-      .mockResolvedValueOnce({
-        nextCursor: null,
-        threads: [{ id: 'existing', sourceRef: { documentId: 'project', learningUnitId: 'target' } } as StudyThreadSummary],
-      })
+    const sourceRef = { documentId: 'project', learningUnitId: 'target' }
+    vi.mocked(openUnitThread).mockResolvedValue({
+      status: 'reused',
+      bundle: {
+        thread: {
+          id: 'existing',
+          title: '目标单元',
+          problemStatement: '目标单元',
+          checkpointSummary: null,
+          nextAction: null,
+          revision: 1,
+          sourceRef,
+          noteId: null,
+          conversationId: null,
+          reviewSessionId: null,
+          objectiveVersionId: null,
+          createdAt: '2026-12-01T00:00:00Z',
+          updatedAt: '2026-12-01T00:00:00Z',
+        },
+        artifactNoteState: { status: 'missing', note: null },
+        sourceState: { status: 'ready', source: sourceRef, detail: null },
+        checkpoints: [],
+        activeChallenge: null,
+        latestSubmission: null,
+        schedule: null,
+      },
+    })
     const { onOpenThread, onClose } = renderDialog()
     const concept = await screen.findByRole('button', { name: '目标概念，打开目标单元工作台' })
     expect(concept).toHaveAttribute('tabindex', '0')
     fireEvent.keyDown(concept, { key: 'Enter' })
     await waitFor(() => expect(onOpenThread).toHaveBeenCalledWith('existing'))
-    expect(listStudyThreads).toHaveBeenLastCalledWith(expect.objectContaining({ cursor: 'more' }))
+    // One request decides the unit's thread, server-side: the client neither
+    // lists threads first nor creates one itself (#389).
+    expect(openUnitThread).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(openUnitThread).mock.calls[0][0].sourceRef).toEqual(sourceRef)
+    expect(listStudyThreads).not.toHaveBeenCalled()
     expect(createStudyThread).not.toHaveBeenCalled()
     expect(onClose).toHaveBeenCalledOnce()
   })
