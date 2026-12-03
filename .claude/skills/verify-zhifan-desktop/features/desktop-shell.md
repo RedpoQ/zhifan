@@ -29,18 +29,24 @@
 Windows 上没有 WebKitWebDriver，`msedgedriver` 又需要一个 WebView2 从不打开的 DevTools 端口（实测见
 [`docs/DESKTOP_VERIFICATION.md`](../../../../docs/DESKTOP_VERIFICATION.md) §3.1）。这一档改走 UIA 树，只证桌面表面（`windows-surface`）。
 
-状态：`VERIFIED`（`windows-surface`，仓库 `54b16fef`，产物 `ba28dc1` 便携包，2026-12-03）。
+状态：`VERIFIED`（`windows-surface`：默认子集 10 项与 `--with-input` 12 项都在候选 `0cfe97da` 上实测通过，产物 `ba28dc1` 便携包，2026-12-03）。
 
 - 场景：`windows-surface`（`scripts/drive/windows-surface.mjs`）
-- 运行：`harness.mjs windows --package <便携包目录>`，驱动由 `ZHIFAN_CUA_DRIVER` 指定
-- 证据目录：`.logs/verify-desktop/20261203-091202-windows/evidence/`（12 项检查全过，2 张截图 + `.ui.txt`、
-  `01-window.uia.txt`、`input-diff.json`、`focus-*.json`、`shutdown.json`、`checks.json`）
-- 它证到：便携包自带解释器；窗口真实几何 2560×1392；截图像素 256 个不同字节值；DOM 的
-  `today-topic-input` / `desktop-navigation` 出现在 UIA；中文输入把「开始学习」从禁用变为可点；
+- 默认子集（10 项，纯后台，不借前台）：`harness.mjs windows --package <便携包目录>`，驱动由 `ZHIFAN_CUA_DRIVER` 指定；
+  证据目录：`.logs/verify-desktop/20261203-094412-windows/evidence/`（1 张截图 + `.ui.txt`、`01-window.uia.txt`、
+  `focus-*.json`、`shutdown.json`、`checks.json`）
+- 输入子集（在上面 10 项后追加 2 项，借一次前台再还原）：同一条命令加 `--with-input`，写在行末；
+  证据目录：`.logs/verify-desktop/20261203-094449-windows/evidence/`（另含 `02-after-input.uia.txt`、
+  `input-diff.json`、`focus-after-input.json`，共 2 张截图）
+- 默认子集的 `checks.json` 里没有输入相关检查，`result.json` 的 notes 写 `input: 未运行（未给 --with-input）`；
+  不给 flag 就不存在「输入过了」这个结论。
+- 默认子集证到：便携包自带解释器；窗口真实几何 2560×1392；截图像素 256 个不同字节值；DOM 的
+  `today-topic-input` / `desktop-navigation` 出现在 UIA；仓库 `data/` 指纹不变；
   关闭走应用自己的「关闭」控件，`via=close-control`。
+- `--with-input` 额外证到：中文输入把「开始学习」从禁用变为可点。
 
 不写在这一档里的：学习旅程、页内 JavaScript、隔离数据根（`launch_app` 无 env 参数）、「不打扰」
-（文本输入要前台，且应用自己显示窗口时会取走前台）。
+（默认子集不做输入注入；文本输入必须前台投递，且应用自己显示窗口时可能取走前台）。
 
 ## Gotchas
 
