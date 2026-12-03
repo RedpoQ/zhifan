@@ -82,6 +82,18 @@ description: Worker 完成修改、准备提交或交付前使用。先用 verif
 - 架构门禁在定向 pytest 中只收集一次；全量 pytest 已包含门禁，不再单独重跑；
 - 改到验证规则、planner 或门禁基线时，按 `TEST_GATE.md` 升级到 full。
 
+门禁必须在**提交之后**跑，而且证据要绑在最终那棵树上：
+
+```bash
+bash scripts/verify.sh changed --base origin/main
+grep -m1 '^head_tree=' "$(ls -t .logs/verify/changed-*.log | head -1)"
+git rev-parse 'HEAD^{tree}'
+```
+
+两个值必须相同。提交后又改了文件、或用 `--amend` 改写了树，旧日志就作废，重跑。对不上的证据
+等同于没跑：它验的是另一棵树，而你要合入的是这一棵。这是最容易重复犯的一条——先跑门禁、
+后补一个提交，看起来全绿，实际没有任何一行是针对待合入代码的。
+
 门禁语义与边界见 `docs/ARCHITECTURE_GATE.md`。
 
 ## 4. 高风险改动的性质检查
