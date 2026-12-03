@@ -322,7 +322,7 @@ def record_answer_for_release_in_connection(
             raise ReleaseReviewCardError("复查卡片与当前题目不匹配。")
         rated = _starts_review_window(conn, unit_id, attempt_id)
         _record_card_review(conn, attempt_id, review_card_id, occurred_at, rating=(
-            _practice_rating(result, hint_used) if rated else None
+            practice_rating(result, hint_used) if rated else None
         ))
     elif visible:
         _schedule_practice(conn, unit_id, attempt_id, result, hint_used, occurred_at)
@@ -354,7 +354,7 @@ def _schedule_material_free_answer(
             raise ReleaseReviewCardError("复查卡片与当前题目不匹配。")
         rated = _starts_scope_window(conn, "objective", objective_version_id, attempt_id)
         _record_card_review(conn, attempt_id, review_card_id, occurred_at, rating=(
-            _practice_rating(result, hint_used) if rated else None
+            practice_rating(result, hint_used) if rated else None
         ))
         return
     _schedule_practice(
@@ -396,7 +396,14 @@ def _starts_scope_window(
                 if assessment.attempt.attempt_id == attempt_id)
 
 
-def _practice_rating(result: str, hint_used: bool) -> int:
+def practice_rating(result: str, hint_used: bool) -> int:
+    """The single practice-result -> FSRS rating rule.
+
+    A used hint raises the cost of the same result but never turns a correct
+    answer into a failure: wrong is Again, hinted or partial is Hard, an
+    independent correct answer is Good. Every practice path calls this rule
+    instead of restating the mapping (#393).
+    """
     if result == "wrong":
         return 1  # Again
     if hint_used or result == "partial":
@@ -438,7 +445,7 @@ def _schedule_practice(
     ):
         return
     fsrs_card_service.record_rating_in_connection(
-        conn, card_id, _practice_rating(result, hint_used), now=occurred_at
+        conn, card_id, practice_rating(result, hint_used), now=occurred_at
     )
 
 
