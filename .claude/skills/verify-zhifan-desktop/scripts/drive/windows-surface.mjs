@@ -8,8 +8,11 @@
  * 两个子集，按「要不要借前台」切：
  *   - 默认：只读观测。点击走 UIA 模式可纯后台，但带定位的文本输入会被 Tauri 窗口类
  *     拒绝后台投递，所以输入那两条（中文落进输入框、开始学习解除禁用）连同那次
- *     前台批次整段挪到 `--with-input` 后面。默认运行从不改变系统焦点。
+ *     前台批次整段挪到 `--with-input` 后面。默认运行不注入输入。
  *   - `--with-input`：追加输入链路，动作后把前台还回去。
+ *
+ * 注意默认子集不等于「不打扰」：应用显示自己的窗口时是否取走前台，实测两种结果都
+ * 出现过（一次焦点留在原应用，一次落到知返）。所以只承诺「不注入输入」。
  *
  * 不在这里重复的东西，留在 Linux 通道和浏览器通道：
  *   - 学习旅程的业务链路（`material-journey` 等五个场景）
@@ -21,7 +24,7 @@ import { existsSync } from 'node:fs'
 import path from 'node:path'
 
 import { CheckFailure, makeChecker } from '../lib/act.mjs'
-import { CuaUnavailable, openDesktop, pngSignal, sampleFocus, windowsOf } from '../lib/cua.mjs'
+import { CuaUnavailable, ensureDaemon, openDesktop, pngSignal, sampleFocus, windowsOf } from '../lib/cua.mjs'
 import { repoDataFingerprint } from '../lib/run.mjs'
 
 export const meta = {
@@ -55,6 +58,16 @@ export default async function run(context) {
 
   // A leftover window from an earlier run makes every later measurement a
   // comparison against the previous run instead of against the user's desktop.
+  // The driver daemon is a machine resource, not a product state. Starting it here
+  // keeps a missing daemon from surfacing as FAIL on the guard's first driver call,
+  // which reads like a regression instead of an environment that was not set up yet.
+  try {
+    await ensureDaemon()
+  } catch (error) {
+    if (error instanceof CuaUnavailable) throw new CheckFailure(`BLOCKED: ${error.message}`)
+    throw error
+  }
+
   const leftovers = await windowsOf('zhifan-desktop.exe')
   if (leftovers.length > 0) {
     throw new CheckFailure(
