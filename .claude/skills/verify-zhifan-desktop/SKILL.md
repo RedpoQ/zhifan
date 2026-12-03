@@ -149,6 +149,19 @@ node .claude/skills/verify-zhifan-desktop/scripts/harness.mjs windows \
   --package <便携包目录> --with-input
 ```
 
+拿驱动（Windows 侧，免 sudo）：
+
+```powershell
+irm https://cua.ai/driver/install.ps1 | iex     # 可先 $env:CUA_DRIVER_RS_VERSION 钉版本
+```
+
+它从 `trycua/cua` 的 Releases 装，用目录 junction 分层，升级只改指向。默认落在
+`%LOCALAPPDATA%\Programs\Cua\cua-driver\bin\cua-driver.exe`；不想动机器默认位置时，用
+`CUA_DRIVER_RS_HOME` 与 `CUA_DRIVER_RS_INSTALL_DIR` 把它装到隔离目录，再把
+`ZHIFAN_CUA_DRIVER` 指过去。本轮实测版本 `0.73.0`。
+
+驱动守护进程不用手动起：场景的 preflight 会 `ensureDaemon()`，冷机器直接 `PASS`。
+
 `--with-input` 写在最后（或紧跟另一个 `--flag`）：`harness.mjs` 的 `parseArgs` 会把紧跟其后的非 `--`
 开头 token 当成它的值，`--with-input x` 会吞掉 `x`。
 
@@ -156,7 +169,7 @@ node .claude/skills/verify-zhifan-desktop/scripts/harness.mjs windows \
 
 | 子集 | 检查（`checks.json` 的 `name`） | 前台 |
 | --- | --- | --- |
-| 默认 | `package: 便携包带自己的解释器`、`package: 主程序在位`；`window: 有标题`、`window: 真实几何而非最小化哨兵`、`window: 结构完整读出`；`render: 截图像素有真实内容`、`render: 打包前端进了 WebView2`、`render: 导航树来自 DOM`；`isolation: 仓库 data/ 未被这条通道改动`；`shutdown: 进程干净退出`（10 项） | 不借，系统焦点前后同一 |
+| 默认 | `package: 便携包带自己的解释器`、`package: 主程序在位`；`window: 有标题`、`window: 真实几何而非最小化哨兵`、`window: 结构完整读出`；`render: 截图像素有真实内容`、`render: 打包前端进了 WebView2`、`render: 导航树来自 DOM`；`isolation: 仓库 data/ 未被这条通道改动`；`shutdown: 进程干净退出`（10 项） | 不注入输入；启动本身会不会取走前台**不确定**（实测两种结果都有） |
 | `--with-input` | 上面 10 项 + `input: 中文落进输入框`、`input: 产品状态跟着变（开始学习解除禁用）`（12 项） | 借一次，动作后还原 |
 
 默认运行的 `checks.json` 里没有输入相关检查，`result.json` 的 `notes` 里有一行
