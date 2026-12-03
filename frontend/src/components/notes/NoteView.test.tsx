@@ -9,7 +9,7 @@
  * `fetch` 用真实 transport 之外的替身，因此请求路径、方法与 JSON body 都是实际形状；
  * 不 mock `lib/clients/notes.ts`。
  */
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { NoteView } from './NoteView'
@@ -18,6 +18,7 @@ import type { TabRendererProps } from '@/components/workspace-host/registry'
 import { createViewRegistry } from '@/components/workspace-host/registry'
 import { createNoteViewAdapter, noteDraftStore } from '@/lib/notes/editor-adapter'
 import type { ContentRef } from '@/lib/workspace/content-ref'
+import { workspaceStore } from '@/lib/workspace/workspace-store'
 import type { ViewAdapter } from '@/lib/workspace/view-adapter'
 
 type Call = { method: string; url: string; body: unknown }
@@ -27,10 +28,12 @@ type Reply = { status?: number; body: unknown }
 type Routes = {
   get?: () => Reply
   put?: (call: Call) => Reply
-  /** 组织面板（`NoteOrganizer`）挂载后立刻会读的三份数据；默认给空集合。 */
+  /** 组织面板（`NoteOrganizer`）与链接面板（`NoteLinks`）挂载后读取的数据；默认给空集合。 */
   folders?: () => Reply
   tags?: () => Reply
   goals?: () => Reply
+  links?: () => Reply
+  backlinks?: () => Reply
 }
 
 function stubApi(routes: Routes): Call[] {
@@ -49,6 +52,10 @@ function stubApi(routes: Routes): Call[] {
       reply = routes.tags?.() ?? { body: { items: [] } }
     } else if (path.endsWith('/api/goals')) {
       reply = routes.goals?.() ?? { body: { goals: [], total: 0 } }
+    } else if (path.endsWith('/links')) {
+      reply = routes.links?.() ?? { body: { items: [], total: 0, revision: 1 } }
+    } else if (path.endsWith('/backlinks')) {
+      reply = routes.backlinks?.() ?? { body: { items: [], total: 0 } }
     } else if (method === 'GET') {
       reply = routes.get?.()
     } else if (method === 'PUT') {
@@ -468,5 +475,152 @@ describe('注册项', () => {
     }
     render(<Renderer {...props} />)
     expect(await liveEditor()).toBeInTheDocument()
+  })
+})
+
+describe('Wiki 链接与反链集成 (#358)', () => {
+  beforeEach(() => {
+    workspaceStore.reset()
+  })
+
+  it('保存含 [[目标笔记]] 的正文后自动刷新出链，并经工作区打开目标与反链（含 revision）', async () => {
+    let savedLinks: unknown[] = []
+    let currentRevision = 1
+    stubApi({
+      get: () => ({ body: notePayload({ revision: currentRevision }) }),
+      put: ({ body }) => {
+        const payload = body as { bodyMarkdown: string }
+        currentRevision = 2
+        savedLinks = [
+          {
+            label: '目标笔记B',
+            status: 'resolved',
+            targetNoteId: 'note-b',
+            targetTitle: '目标笔记B',
+            targetRevision: 6,
+            sourceRevision: 2,
+            candidates: [],
+            hint: '',
+          },
+        ]
+        return {
+          body: {
+            status: 'applied',
+            resourceIds: [NOTE.id],
+            revisions: { [NOTE.id]: 2 },
+            note: notePayload({ bodyMarkdown: payload.bodyMarkdown, revision: 2 }),
+          },
+        }
+      },
+      links: () => ({ body: { items: savedLinks, total: savedLinks.length, revision: currentRevision } }),
+      backlinks: () => ({
+        body: {
+          items: [
+            {
+              sourceNoteId: 'note-c',
+              sourceTitle: '来源笔记C',
+              sourceRevision: 4,
+              label: '二分查找笔记',
+              updatedAt: '2026-12-03T04:00:00+00:00',
+            },
+          ],
+          total: 1,
+        },
+      }),
+    })
+
+    const adapter = await hostView()
+    renderNote(adapter)
+
+    const editor = await liveEditor()
+    expect(await screen.findByTestId('note-links-empty')).toBeInTheDocument()
+    expect(await screen.findByTestId('note-backlink-note-c')).toBeInTheDocument()
+
+    fireEvent.input(editor, { target: { value: '补充对照：[[目标笔记B]]' } })
+    await waitFor(() => expect(screen.getByTestId('note-save')).toBeEnabled())
+    fireEvent.click(screen.getByTestId('note-save'))
+
+    const openTarget = await screen.findByTestId('note-link-open-目标笔记B')
+    fireEvent.click(openTarget)
+    expect(
+      Object.values(workspaceStore.getSnapshot().layout.panes).flatMap((p) => p.tabs.map((t) => t.content)),
+    ).toContainEqual({ kind: 'note', id: 'note-b', revision: 6 })
+
+    fireEvent.click(screen.getByTestId('note-backlink-note-c'))
+    expect(
+      Object.values(workspaceStore.getSnapshot().layout.panes).flatMap((p) => p.tabs.map((t) => t.content)),
+    ).toContainEqual({ kind: 'note', id: 'note-c', revision: 4 })
+  })
+
+  it('在 NoteView 内保持重名候选、未解析、已删除与加载失败重试语义', async () => {
+    let linksAttempts = 0
+    stubApi({
+      get: () => ({ body: notePayload() }),
+      links: () => {
+        linksAttempts += 1
+        if (linksAttempts === 1) {
+          return { status: 503, body: { detail: { code: 'MIGRATION_REQUIRED', message: '索引重建中' } } }
+        }
+        return {
+          body: {
+            items: [
+              {
+                label: '同名概念',
+                status: 'ambiguous',
+                targetNoteId: null,
+                targetTitle: null,
+                targetRevision: null,
+                sourceRevision: 1,
+                candidates: [
+                  { id: 'cand-1', title: '同名概念' },
+                  { id: 'cand-2', title: '同名概念' },
+                ],
+                hint: '有多篇同名笔记。',
+              },
+              {
+                label: '尚未创建',
+                status: 'unresolved',
+                targetNoteId: null,
+                targetTitle: null,
+                targetRevision: null,
+                sourceRevision: 1,
+                candidates: [],
+                hint: '未解析。',
+              },
+              {
+                label: '已删笔记',
+                status: 'deleted',
+                targetNoteId: 'note-deleted',
+                targetTitle: '已删笔记',
+                targetRevision: null,
+                sourceRevision: 1,
+                candidates: [],
+                hint: '目标笔记已删除。',
+              },
+            ],
+            total: 3,
+            revision: 1,
+          },
+        }
+      },
+      backlinks: () => ({ body: { items: [], total: 0 } }),
+    })
+
+    const adapter = await hostView()
+    renderNote(adapter)
+
+    const errorPanel = await screen.findByTestId('note-links-error')
+    expect(errorPanel).toHaveTextContent('索引重建中')
+    fireEvent.click(within(errorPanel).getByRole('button', { name: '重试' }))
+
+    expect(await screen.findByTestId('note-link-同名概念')).toHaveAttribute('data-status', 'ambiguous')
+    expect(screen.getByTestId('note-link-尚未创建')).toHaveAttribute('data-status', 'unresolved')
+    expect(screen.getByTestId('note-link-已删笔记')).toHaveAttribute('data-status', 'deleted')
+    expect(screen.queryByTestId('note-link-open-已删笔记')).toBeNull()
+
+    fireEvent.click(screen.getByTestId('note-link-candidate-cand-2'))
+    expect(
+      Object.values(workspaceStore.getSnapshot().layout.panes).flatMap((p) => p.tabs.map((t) => t.content)),
+    ).toContainEqual({ kind: 'note', id: 'cand-2' })
   })
 })

@@ -69,6 +69,8 @@ function stubNotesBackend(): Call[] {
       }
       if (url.pathname.endsWith('/api/notes/tags')) return reply({ items: [] })
       if (url.pathname.endsWith('/api/goals')) return reply({ goals: [], total: 0 })
+      if (url.pathname.endsWith('/links')) return reply({ items: [], total: 0, revision: 1 })
+      if (url.pathname.endsWith('/backlinks')) return reply({ items: [], total: 0 })
       if (url.pathname.endsWith(`/api/notes/${NOTE.id}/folder`)) {
         NOTE.folderId = (body as { folderId: string | null }).folderId
         return reply(noteNow())
