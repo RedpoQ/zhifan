@@ -6,6 +6,7 @@
  *   node .claude/skills/verify-desktop/scripts/harness.mjs launch --label material
  *   node .claude/skills/verify-desktop/scripts/harness.mjs doctor <run-dir>
  *   node .claude/skills/verify-desktop/scripts/harness.mjs drive <scenario> --run <run-dir>
+ *   node .claude/skills/verify-desktop/scripts/harness.mjs windows [scenario] --package <dir>
  *   node .claude/skills/verify-desktop/scripts/harness.mjs stop <run-dir>
  *   node .claude/skills/verify-desktop/scripts/harness.mjs run <scenario> [--label x] [--record]
  *   node .claude/skills/verify-desktop/scripts/harness.mjs list
@@ -350,7 +351,63 @@ async function commandDrive(positionals, flags) {
     return
   }
   const { state, session } = await attachState(runDir)
+  const scenario = await loadScenario(id)
+  if (scenario.meta?.drivers && !scenario.meta.drivers.includes('webkit')) {
+    blocked(
+      `scenario "${id}" runs on: ${scenario.meta.drivers.join(', ')}. `
+        + 'Use the "windows" command for the cua lane.',
+    )
+    return
+  }
   await runScenario({ id, runDir, state, session, record: Boolean(flags.record) })
+}
+
+/**
+ * The Windows lane. It launches the portable package through cua-driver and
+ * builds its own context, because there is no WebKitWebDriver session to attach
+ * and no isolated data root to hand over (`launch_app` takes no environment).
+ */
+async function commandWindows(positionals, flags) {
+  const id = positionals[0] ?? 'windows-surface'
+  const packagePath = typeof flags.package === 'string' ? flags.package : null
+  if (!packagePath) {
+    blocked('--package <portable package dir> is required: the windows lane drives a shipped artifact')
+    return
+  }
+  if (!process.env.ZHIFAN_CUA_DRIVER) {
+    blocked('ZHIFAN_CUA_DRIVER is not set, so this machine has no cua-driver binary to drive the window')
+    return
+  }
+  const scenario = await loadScenario(id)
+  if (scenario.meta?.drivers && !scenario.meta.drivers.includes('cua')) {
+    blocked(`scenario "${id}" does not run on the cua lane (drivers: ${scenario.meta.drivers.join(', ')})`)
+    return
+  }
+  const runDir = typeof flags.run === 'string' ? flags.run : await makeRunDir({ label: 'windows' })
+  const evidence = new Evidence({ runDir, scenario: id })
+  await evidence.init()
+  const notes = []
+  const facts = await gitFacts()
+  let result
+  try {
+    result = await scenario.default({ runDir, evidence, notes, repoRoot: REPO_ROOT, packagePath })
+    result = { status: 'PASS', ...result }
+  } catch (error) {
+    result = { status: error.name === 'CheckFailure' && /^BLOCKED:/.test(error.message) ? 'BLOCKED' : 'FAIL', failure: error.message, stack: error.stack }
+  } finally {
+    await evidence.finish({
+      ...result,
+      candidate: facts?.head ?? 'unknown',
+      candidateDirty: facts?.dirty ?? null,
+      binary: packagePath,
+      appUrl: 'http://tauri.localhost/',
+      lane: 'cua',
+      notes: [...(result.notes ?? []), ...notes],
+    })
+  }
+  console.log(JSON.stringify({ status: result.status, runDir, evidence: evidence.dir, failure: result.failure ?? null }, null, 2))
+  if (result.status !== 'PASS') process.exitCode = result.status === 'BLOCKED' ? 3 : 1
+  return result
 }
 
 async function commandStop(runDirArg) {
@@ -445,6 +502,9 @@ async function main() {
     case 'drive':
       await commandDrive(positionals, flags)
       break
+    case 'windows':
+      await commandWindows(positionals, flags)
+      break
     case 'stop':
       await commandStop(positionals[0])
       break
@@ -455,7 +515,7 @@ async function main() {
       await commandList()
       break
     default:
-      console.log('usage: harness.mjs <build|launch|doctor|drive|run|stop|list> [...]')
+      console.log('usage: harness.mjs <build|launch|doctor|drive|windows|run|stop|list> [...]')
       process.exitCode = 2
   }
 }

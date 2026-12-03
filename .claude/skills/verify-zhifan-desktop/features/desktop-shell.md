@@ -24,6 +24,24 @@
 - 场景：`shell-journey`（`scripts/drive/shell-journey.mjs`）
 - 证据目录：`.logs/verify-desktop/20261202-150142-shell/evidence/`（13 项检查全过，6 张截图 + `.ui.txt`、`window-rect-*.json`、`window-state-*.json`、`app-diagnostics-before-clear.log`、`checks.json`、`provider_calls=0`）。
 
+## Driving it on Windows (cua)
+
+Windows 上没有 WebKitWebDriver，`msedgedriver` 又需要一个 WebView2 从不打开的 DevTools 端口（实测见
+[`docs/DESKTOP_VERIFICATION.md`](../../../../docs/DESKTOP_VERIFICATION.md) §3.1）。这一档改走 UIA 树，只证桌面表面（`windows-surface`）。
+
+状态：`VERIFIED`（`windows-surface`，仓库 `54b16fef`，产物 `ba28dc1` 便携包，2026-12-03）。
+
+- 场景：`windows-surface`（`scripts/drive/windows-surface.mjs`）
+- 运行：`harness.mjs windows --package <便携包目录>`，驱动由 `ZHIFAN_CUA_DRIVER` 指定
+- 证据目录：`.logs/verify-desktop/20261203-091202-windows/evidence/`（12 项检查全过，2 张截图 + `.ui.txt`、
+  `01-window.uia.txt`、`input-diff.json`、`focus-*.json`、`shutdown.json`、`checks.json`）
+- 它证到：便携包自带解释器；窗口真实几何 2560×1392；截图像素 256 个不同字节值；DOM 的
+  `today-topic-input` / `desktop-navigation` 出现在 UIA；中文输入把「开始学习」从禁用变为可点；
+  关闭走应用自己的「关闭」控件，`via=close-control`。
+
+不写在这一档里的：学习旅程、页内 JavaScript、隔离数据根（`launch_app` 无 env 参数）、「不打扰」
+（文本输入要前台，且应用自己显示窗口时会取走前台）。
+
 ## Gotchas
 
 - **WSLg / GTK3 CSD 装饰帧漂移（已由 `#346` 修复）**：此前在 Linux WSLg 下，`tao` `connect_configure_event` 把含 CSD 阴影与标题栏的矩形写入 `inner_size`，导致 `1024x700` 被保存为 `1076x799`、重启后再漂移成 `1128x898`（每次 `+52x+99`）。`#346` 在 Linux 端改为直接读取 `gtk_window.size()`（与 `gtk_window_resize()` 内容坐标系严格可逆），`shell-journey` 实测已收敛至 `savedBefore=1024x700`、`rectAfter=1024x700`、`savedAfter=1024x700`（`csdDrift: { dw: 0, dh: 0 }`），Windows/macOS 路径未受影响。

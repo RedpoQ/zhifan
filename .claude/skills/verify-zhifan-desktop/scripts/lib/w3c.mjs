@@ -1,8 +1,11 @@
 /**
  * Minimal W3C WebDriver client for the 知返 desktop WebView.
  *
- * The desktop app is driven through WebKitWebDriver (Linux) or msedgedriver
- * (Windows), which speak the W3C protocol over HTTP. Adding WebdriverIO would
+ * The desktop app is driven through WebKitWebDriver on Linux, which speaks the
+ * W3C protocol over HTTP. Windows has no usable equivalent: msedgedriver needs a
+ * WebView2 DevTools port that the runtime does not open (see
+ * docs/DESKTOP_VERIFICATION.md §3.1; the Windows lane in lib/cua.mjs reads UIA
+ * instead). Adding WebdriverIO would
  * mean a new dependency for four verbs, so this file speaks the protocol
  * directly: one fetch call per command, no retries hidden inside the client.
  *

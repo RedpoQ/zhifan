@@ -43,11 +43,12 @@
 | [F-D04](./mastery-evidence.md) | 掌握评估：能力目标 → 仪器 → 证据账本 | `IMPLEMENTED` | `free-journey` `VERIFIED` |
 | [F-D05](./notes-review.md) | 坑点笔记与今日复习 | 笔记 `IMPLEMENTED`；复习 `IMPLEMENTED` | 笔记 `VERIFIED`；今日到期复查/排期 `review-journey` `VERIFIED`（跨日释放 `NOT RUN`） |
 | [F-D06](./resume-restart.md) | 断点恢复：重启后从两个入口续学 | `IMPLEMENTED` | `material-journey` / `free-journey` `VERIFIED` |
-| [F-D07](./desktop-shell.md) | 桌面壳自身：窗口状态、诊断日志、设置页服务状态 | `IMPLEMENTED` | `shell-journey` `VERIFIED`（系统托盘不适用） |
+| [F-D07](./desktop-shell.md) | 桌面壳自身：窗口状态、诊断日志、设置页服务状态 | `IMPLEMENTED` | `shell-journey` `VERIFIED`（系统托盘不适用）；Windows 表面 `windows-surface` `VERIFIED` |
 
 ## 已知边界（不写进通过结论）
 
-- **Windows 原生验收未接通**：本机没有 Windows 侧驱动会话（`msedgedriver` + Tauri 未打包 exe）。Windows 档仍是人工验收。
+- **Windows 档走 cua 通道**：`msedgedriver` 依赖的 WebView2 调试端口实测打不开（已排除）；cua 经 UIA
+  已实测跑通 `windows-surface`，但只证桌面表面，不证学习旅程。限制见 [`desktop-shell.md`](./desktop-shell.md) 的 Windows 一节。
 - **正式发布包未验证**：安装器、便携 `.portable-python`、签名不在本 Skill 范围内。
 - **真实模型质量**：需要授权与凭据；不给 `VERIFIED`，只给样本与人工评分。
 - **录像**：未装 `ffmpeg` 时只保留帧序列，不汇编 mp4。

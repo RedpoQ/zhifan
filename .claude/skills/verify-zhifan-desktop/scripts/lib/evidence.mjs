@@ -112,6 +112,23 @@ export class Evidence {
     return base
   }
 
+  /**
+   * A proof from a driver that hands over the image and the text itself.
+   *
+   * The Windows lane reads a UIA tree, not a WebDriver session, so the same
+   * artifact contract (`NN-name.png` next to `NN-name.ui.txt`) is assembled here
+   * instead of duplicating its numbering at the call site.
+   */
+  async proofFrom(name, { image, text, details = {} }) {
+    this.counter += 1
+    const base = `${String(this.counter).padStart(2, '0')}-${name}`
+    await writeFile(path.join(this.dir, `${base}.png`), Buffer.from(image, 'base64'))
+    await writeFile(path.join(this.dir, `${base}.ui.txt`), text)
+    this.proofs.push(base)
+    await this.action('proof', { artifact: base, ...details })
+    return base
+  }
+
   /** Optional frame sequence so a reviewer can watch the run instead of reading it. */
   async startRecording(session, { intervalMs = 1200, maxFrames = 600 } = {}) {
     await mkdir(this.framesDir, { recursive: true })

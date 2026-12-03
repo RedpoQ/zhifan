@@ -42,7 +42,7 @@
 | 没有任何脚本驱动**真实桌面窗口** | 「测试通过但用户路径不可用」无法在交付前发现 | 建 WebDriver 通道（§3、§4） |
 | 每次都靠 `scripts/package_windows_portable.ps1` + 手动安装 | 成本高 → 实际不跑 | 未打包构建档成为默认验证对象（§4） |
 | 用户障碍没有复现记录 | 反馈不可行动 | 探索性测试入口 + 证据格式（§7） |
-| Windows 原生验收无自动化 | Windows 侧仍人工 | 记为已知限制，不写成通过（§10） |
+| Windows 原生验收无自动化 | Windows 侧仍人工 | 建 cua 通道（§3.1、§4） |
 | 真实模型教学质量无自动化评估 | 质量只能人工抽样 | 与确定性验证分开（§6） |
 
 ## 3. 结论：怎么驱动桌面应用
@@ -57,6 +57,8 @@
 | Playwright | 不采用 | 只认 Chromium/Firefox/WebKit 浏览器，接不到 WebKitGTK 的 WebView |
 | `tauri dev` + 浏览器 | 只作开发档 | `devUrl` 是 HTTP，资源不内嵌，证明不了发布路径 |
 | Windows 原生 UI 自动化（UIA/pywinauto） | 未采用 | 只能在 Windows 上跑；本机（WSL）无法提供原生窗口证据。Windows 档仍人工 |
+| **cua-driver（Windows UIA 树）** | **采用**（仅 Windows 档） | 实测能驱动便携包：真实窗口与像素、UIA 树上带 DOM 的 `id` 与 `enabled` 状态、中文输入真的改变产品状态。见 §3.1 |
+| `msedgedriver` + WebView2 DevTools | **已排除**（实测 2026-12-03） | WebView2 从不打开 DevTools 端口，见 §3.1 |
 
 关键实测事实（同一台机器，2026-12-02）：
 
@@ -68,15 +70,49 @@
 - WebKitGTK 的 `GET /element/{id}/text` 对部分嵌套标题返回空串；读文本用 DOM `innerText`（仍只读取，不改状态）。
 - 一个 `WebKitWebDriver` 进程同一时间只允许一个自动化上下文：所以本 Skill 用锁保证单实例。
 
+### 3.1 Windows 档：cua-driver 经 UIA
+
+Linux 通道的能力在 Windows 上拿不到，因为 WebView2 不提供可用的调试端口。实测（2026-12-03，Windows，WebView2 Runtime `158.0.4370.45`，宿主未提权、无企业策略）：
+
+- `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9333` 能让参数进到
+  `msedgewebview2.exe` 宿主进程的命令行，**但端口从不 bind**。加强制开关
+  `--enable-features=msEdgeDevToolsWdpRemoteDebugging` 结果相同。
+- 两个对照把原因隔离到 WebView2 宿主，不是本仓库或构建配置：同版本 Edge 用同一开关 bind 了
+  `127.0.0.1:9444` 且 `/json/version` 返 200；另一个厂商的 Tauri + WebView2 应用（CC Switch）
+  用同一环境变量得到同样的「参数在、端口不开」。
+
+所以 Windows 档改走 UIA 树。它能读到的东西与 DOM 对得上：
+
+- 真实窗口与几何：`window_bounds` 2560×1392；最小化时是一个哨兵值，必须等 `minimized:false`。
+- 真实渲染：截图像素可判（实测 256 个不同字节值 / 5.34 MB 原始字节），不是「文件存在」。
+- 前端真的进了 WebView2：DOM 自己的 `id`（`today-topic-input`、`desktop-navigation`）出现在 UIA 行上。
+- 用户级输入真的驱动产品：点输入框拿到焦点 → 中文打字 → `[value="为什么天是蓝的"]` → 「开始学习」从 `enabled=false` 变成可点。
+- 关闭走应用自己的「关闭」控件（实测 `via=close-control`），不是强杀。
+
+三条实测限制，写在场景注释与运行 notes 里，不写成通过：
+
+- **无页内 JavaScript**。`page` 工具在 Windows 上走 UIA，`query_dom` 只支持 `*` 与裸标签；本仓库未使用。
+- **点击可以纯后台**。实测默认投递下点一个 tab 走的是 `UIA SelectionItem.Select`（无输入注入），
+  前后系统焦点都留在 ChatGPT。
+- **文本输入不能后台**。带 `role` 定位的 `type_text` 被明确拒绝（Tauri 窗口类拒绝后台 `text_input`）；
+  不带定位的 `PostMessage` 会报「发出但无法验证焦点字段」，等于没证明什么。要真打字就得前台投递，
+  而 `foreground_fallback` 只激活不还原，显式 `delivery_mode:"foreground"` 才在动作后还原。
+- **启动是否取走前台不确定**。同一个启动流程测到两种结果：一次焦点留在 Herdr，一次从 ChatGPT
+  变成知返。所以这条通道不能承诺「完全不打扰」，跑的时候窗口是全屏的 2560×1392，很显眼。
+- **设不了隔离数据根**。`launch_app` 没有 env 参数，`ZHIFAN_IPC_DATA_DIR` 只能由 Linux 通道设置。
+
 ## 4. 三档产物
 
 | 档 | 产物 | 怎么来 | 证明了什么 | 边界 |
 | --- | --- | --- | --- | --- |
 | 开发模式 | `tauri dev` + Vite | `cd frontend && npx tauri dev` | 前端改动在真实 WebView 里的手感 | 不证明发布路径（HTTP 资源、debug 解释器解析顺序） |
 | **未打包构建（默认）** | `frontend/src-tauri/target/release/zhifan-desktop` | `node .claude/skills/verify-zhifan-desktop/scripts/harness.mjs build` | 与发布包同一个 release 二进制、同一套内嵌资源、同一条 IPC 链路 | 不含安装器与便携 Python |
-| 正式发布包 | Windows exe + `.portable-python` | `scripts/package_windows_portable.ps1`（Windows 前台） | 用户实际拿到的东西 | 本 Skill 在 Linux 上不跑这档 |
+| 正式发布包 | Windows exe + `.portable-python` | `scripts/package_windows_portable.ps1`（Windows 前台） | 用户实际拿到的东西 | 用 cua 通道跑（§3.1），不跑学习旅程 |
 
-未打包构建是默认验证对象：它不需要生成安装包，却跑的是发布同一条代码路径。正式包仍需 Windows 人工验收。
+未打包构建是 Linux 通道的默认验证对象：它不需要生成安装包，却跑的是发布同一条代码路径。
+正式包靠 Windows 的 cua 通道（§3.1）验，只证桌面表面；解压不要用 `Expand-Archive` 往 drvfs 写，
+>15 分钟会被超时打断而留下一棵看着完整的半棵树（实测：exe 在位，但 `site-packages` 只有 354/44885，
+应用报「本地服务启动超时」）。用 Windows 自带 `tar.exe -xf`，同一台机器 107 秒。
 
 ## 5. 隔离与生命周期
 
@@ -146,7 +182,9 @@ Agent 以**首次使用者**身份操作：只给目标和空运行目录，不�
 
 ## 10. 已知限制
 
-- **Windows 原生未接通**：`msedgedriver` 路径已有设计（`tauri:options` 等价物是 `ms:edgeOptions`），本机无法验证，不要写成支持。
+- **Windows 档走 cua 通道**：`msedgedriver` 需要 WebView2 从不打开的 DevTools 端口（实测见 §3.1），已排除；
+  cua 经 UIA 能读到 DOM 与可操作元素，已跑到 PASS。但它有实测限制（无页内 JS、文本输入要前台、
+  设不了隔离数据根），所以只证桌面表面，不写学习旅程的通过结论。
 - **正式发布包**：安装器、便携 Python、签名不在本 Skill 范围。
 - **录像**：帧序列为主路径，`ffmpeg` 只影响能否额外得到一个视频。见 §10.1。
 - **无显示服务**：没有 `DISPLAY`/`WAYLAND_DISPLAY` 的环境报 `BLOCKED`，不降级成浏览器验证冒充桌面。
@@ -224,6 +262,9 @@ node .claude/skills/verify-zhifan-desktop/scripts/explore-to-issue.mjs <run-dir>
 - 桌面验证是操作者在需要时的动作（桌面/IPC/打包相关改动、发布前）。它比 Tier 2 全量更贵，因为它驱动真实窗口。
 - 若要接自动化，接在 nightly 的自托管 Linux runner 上，并且只跑确定性场景；真实模型评估永不进 CI。
   接入后的批次、范围与失败读法见 §12。
+- Windows 的 cua 通道**不进任何批次**：它需要 Windows 交互桌面和用户级守护进程，跑起来有全屏窗口，
+  真打字时还要借一次前台。
+  它是操作者在本机跑的通道，结论写进 Issue，不写成 nightly 通过。
 
 ## 12. Nightly
 
@@ -292,7 +333,8 @@ bash scripts/backend-python.sh -m pytest tests/test_ipc_journey.py \
 **不跑什么**：
 
 - 需要 Provider 的场景、`scripts/run_coach_evals.py --run`、任何真实模型调用。
-- Windows 原生验收：本 runner 没有 Windows 侧驱动会话（`msedgedriver`）。
+- Windows 原生验收：本 runner 是 Linux，没有 Windows 侧驱动会话。Windows 档在 Windows 上用 cua 通道（§3.1）
+  由操作者本机跑，不进 nightly。
 - 探索性 REPL `.claude/skills/verify-zhifan-desktop/scripts/explore.mjs`：它没有可判定的断言，nightly 跑它只烧时间。
 
 桌面 job 先解析显示（继承的 `DISPLAY`，否则用 repo variable `ZHIFAN_CI_DISPLAY`，默认 `:0`），
