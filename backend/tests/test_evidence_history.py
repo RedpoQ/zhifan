@@ -97,7 +97,9 @@ def test_repeated_reprocess_retains_chain_and_committed_replay():
         assert not result.error_message
         assert revision(doc) != old_revision
         current = client.get(f"/api/documents/{doc}/learning-units").json()["units"]
-        assert current and lu not in {unit["id"] for unit in current}
+        # #414: a reprocess publishes no chapters; the reader's chapter keeps its
+        # identity and its own (now superseded) revision.
+        assert current == []
         assert client.get(f"/api/documents/{doc}/weakness-items").json()["total"] == 0
         assert client.get(f"/api/documents/{doc}/review-tasks").json()["total"] == 0
         assert facts(q) == (original_question, original_attempts)
@@ -224,7 +226,9 @@ def test_writer_order_serializes_execution_with_reprocess(monkeypatch, action, s
         before_task = dict(conn.execute("SELECT * FROM review_tasks WHERE id = ?", (task,)).fetchone()) if task else None
     acquired, release, second_started = Event(), Event(), Event()
     if reprocess_first:
-        module, symbol = document_ingestion.learning_unit_service, "save_learning_units"
+        # #414: a reprocess no longer saves chapters, so the write it holds the
+        # transaction lock on is the search index of the rebuilt text.
+        module, symbol = document_ingestion, "insert_chunks_fts"
     elif action == "answer":
         module, symbol = answer_service, "get_question"
     elif action == "validate":
@@ -450,7 +454,8 @@ from pathlib import Path
 from app.services import document_ingestion, document_processor
 def exit_before_commit(*args, **kwargs):
     os._exit(23)
-document_ingestion.learning_unit_service.save_learning_units = exit_before_commit
+# #414: the last write of the reprocess transaction is the rebuilt text's index.
+document_ingestion.insert_chunks_fts = exit_before_commit
 document_processor.reprocess_document(sys.argv[1], db_path=Path(sys.argv[2]), data_dir=Path(sys.argv[3]))
 """
     result = subprocess.run(

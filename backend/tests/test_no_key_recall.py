@@ -231,7 +231,9 @@ def test_reprocess_preserves_existing_review_and_self_checks(suffix, tmp_path, i
     assert {table: rows(table) for table in tables} == preserved
     current_units = rows('learning_units')
     assert [unit for unit in current_units if unit['content_revision_id'] == task['contentRevisionId']] == historical_units
-    assert any(unit['content_revision_id'] == revised.content_revision_id for unit in current_units)
+    # #414: a reprocess rebuilds readable text only, so it adds no chapter for the
+    # new revision; the historical ones keep the revision they were built from.
+    assert not any(unit['content_revision_id'] == revised.content_revision_id for unit in current_units)
     before = database.get_default_database_path().read_bytes()
     assert client.get(f"/api/documents/{doc}/history/{record['attemptId']}").json() == record
     assert client.get(f"/api/recall/reviews/{review['reviewTaskId']}").json()['question'] == task

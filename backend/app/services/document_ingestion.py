@@ -18,6 +18,7 @@ from app.storage import (
     insert_chunks_fts,
     insert_document,
     insert_pages,
+    list_learning_units,
     readonly_connection,
 )
 
@@ -408,6 +409,7 @@ def replace_document_content(
     # opening the connection through COMMIT must remove it again -- unless the commit
     # outcome cannot be established (see _discard_unreferenced_candidate).
     committed = False
+    unit_titles: list[str] = []
     try:
         with storage_connection(target_db_path) as connection:
             connection.execute("BEGIN IMMEDIATE;")
@@ -540,21 +542,16 @@ def replace_document_content(
                     ],
                 )
 
-                generated_units = learning_unit_service.generate_learning_units_for_connection(
-                    document_id,
-                    connection,
-                    content_revision_id=revision,
-                )
-                if not generated_units:
-                    raise NoChunksError("文档没有可学习的 chunk，无法生成学习单元。")
-                learning_unit_service.save_learning_units(
-                    document_id,
-                    generated_units,
-                    connection=connection,
-                    expected_current_revision=expected_revision,
-                )
+                # Reprocess rebuilds readable material only (#414): the chapters the
+                # reader already has are not regenerated, rewritten or re-anchored,
+                # so an unorganized material stays unorganized. Their own revision is
+                # retained, so they stay readable from the retained sidecars.
                 connection.execute("UPDATE documents SET current_content_revision_id = ? WHERE id = ?",
                                    (revision, document_id))
+                unit_titles = [
+                    str(row["title"])
+                    for row in list_learning_units(connection, document_id)
+                ]
                 connection.commit()
             except Exception:
                 connection.rollback()
@@ -580,5 +577,5 @@ def replace_document_content(
         deletedCounts={**deleted_counts, **{key: 0 for key in retained_counts}},
         retainedCounts=retained_counts,
         contentRevisionId=revision,
-        learningUnitTitles=[unit.title for unit in generated_units],
+        learningUnitTitles=unit_titles,
     )

@@ -16,36 +16,114 @@ class TextChunk:
     sourceSegments: list[dict] = field(default_factory=list)
 
 
-def _chunk_source_blocks(blocks: list[SourceBlock], budget: int, overlap: int) -> list[TextChunk]:
-    """Section-first atomic chunking, selectively adapted from frozen N1–N3.
+#: The reading size one chunk aims for (Issue #414). Adjacent sections of one
+#: chapter keep merging while a chunk is shorter than ``MIN_CHUNK_CHARS``, and the
+#: next block starts a new chunk once ``MAX_CHUNK_CHARS`` would be passed. Neither
+#: bound cuts a single atomic block: an oversized paragraph stays whole.
+MIN_CHUNK_CHARS = 800
+MAX_CHUNK_CHARS = 1200
 
-    An oversized paragraph/table/code block stays intact; budget is not a model
-    context guarantee. No strip, guessed character alignment or cross-section
-    overlap. Display separators are derived, not attributed to the source.
+
+def chapter_of(section: str | None) -> str | None:
+    """The outermost heading a block sits under.
+
+    A document is organized by its top-level heading: every subsection of one H1
+    belongs to that H1's chapter, and a note with no heading at all is one chapter
+    (``None``) named after the material. This is also the boundary a chunk may not
+    cross, because a chapter is the unit a reader studies (#396, #414).
+    """
+    if not section:
+        return None
+    return section.split(" / ", 1)[0].strip() or None
+
+
+def _chapter_groups(blocks: list[SourceBlock]) -> list[list[SourceBlock]]:
+    """Consecutive blocks of one chapter, ready to be cut into chunks.
 
     A section that is nothing but its own heading (a table-of-contents entry, a
-    placeholder) produces no chunk: it would become a chapter whose whole text is
-    its title. Dropping is chosen over merging into the next section because a
-    merge would relabel the next section's text with a heading it does not sit
-    under, and the dropped heading still appears in the parent path of whatever
-    follows it.
+    placeholder) contributes no block: it would become a chapter whose whole text
+    is its title. Dropping is chosen over merging it into a neighbour because a
+    merge would relabel the neighbour's text with a heading it does not sit under.
+
+    Sections of the same chapter are joined here so that the piece builder can
+    merge them; the chapter of every block is still exactly what it was.
     """
     groups: list[list[SourceBlock]] = []
+    section_run: list[SourceBlock] = []
+
+    def close_section() -> None:
+        if not section_run:
+            return
+        has_body = any(b.text.strip() and b.heading is None for b in section_run)
+        if has_body:
+            chapter = chapter_of(section_run[0].section)
+            if groups and chapter_of(groups[-1][0].section) == chapter:
+                groups[-1].extend(section_run)
+            else:
+                groups.append(list(section_run))
+        section_run.clear()
+
     for block in blocks:
-        if not groups or groups[-1][-1].section != block.section:
-            groups.append([])
-        groups[-1].append(block)
-    chunks = []
-    for group in groups:
-        if not any(b.text.strip() and b.heading is None for b in group):
-            continue
+        if section_run and section_run[-1].section != block.section:
+            close_section()
+        section_run.append(block)
+    close_section()
+    return groups
+
+
+def _piece_end(group: list[SourceBlock], first: int, budget: int) -> int:
+    """Index after the last block of a piece that starts at *first*.
+
+    Blocks keep joining until the piece is readable (``MIN_CHUNK_CHARS``) and never
+    past *budget*, so two short subsections become one chunk instead of two. A
+    single block longer than the budget stays whole: the budget is a reading
+    target, not a promise about one paragraph, table or code block.
+    """
+    last = first + 1
+    size = len(group[first].text)
+    while last < len(group) and size < MIN_CHUNK_CHARS:
+        grown = size + 1 + len(group[last].text)
+        if grown > budget:
+            break
+        size = grown
+        last += 1
+    return last
+
+
+def _overlap_head(
+    group: list[SourceBlock], first: int, last: int, budget: int, overlap: int
+) -> int:
+    """Start the next piece with the tail of this one, within *overlap*.
+
+    Only whole blocks carry over, and only while the carried tail plus the next
+    block still fits the budget.
+    """
+    next_first = last
+    tail_size = 0
+    while next_first > first + 1:
+        candidate = len(group[next_first - 1].text) + (1 if tail_size else 0)
+        if tail_size + candidate > overlap or tail_size + candidate + 1 + len(group[last].text) > budget:
+            break
+        tail_size += candidate
+        next_first -= 1
+    return next_first
+
+
+def _chunk_source_blocks(blocks: list[SourceBlock], budget: int, overlap: int) -> list[TextChunk]:
+    """Chapter-first atomic chunking, selectively adapted from frozen N1–N3.
+
+    One owner for two boundaries: the chapter (the outermost heading, never
+    crossed) and the reading size (``MIN_CHUNK_CHARS``..``MAX_CHUNK_CHARS``, a
+    target that a single atomic block may exceed). No strip, no guessed character
+    alignment, no cross-chapter overlap. Display separators are derived, not
+    attributed to the source.
+    """
+    chunks: list[TextChunk] = []
+    for group in _chapter_groups(blocks):
+        section = chapter_of(group[0].section)
         first = 0
         while first < len(group):
-            last = first + 1
-            size = len(group[first].text)
-            while last < len(group) and size + 1 + len(group[last].text) <= budget:
-                size += 1 + len(group[last].text)
-                last += 1
+            last = _piece_end(group, first, budget)
             chosen = group[first:last]
             content = "\n".join(b.text for b in chosen)
             segments = []
@@ -58,18 +136,10 @@ def _chunk_source_blocks(blocks: list[SourceBlock], budget: int, overlap: int) -
                 cursor += len(block.text) + 1
             if content.strip():
                 chunks.append(TextChunk(f"chunk-{len(chunks) + 1:04d}", 1, 1,
-                                        chosen[0].section, content, len(content), segments))
+                                        section, content, len(content), segments))
             if last == len(group):
                 break
-            next_first = last
-            tail_size = 0
-            while next_first > first + 1:
-                candidate = len(group[next_first - 1].text) + (1 if tail_size else 0)
-                if tail_size + candidate > overlap or tail_size + candidate + 1 + len(group[last].text) > budget:
-                    break
-                tail_size += candidate
-                next_first -= 1
-            first = next_first
+            first = _overlap_head(group, first, last, budget, overlap)
     return chunks
 
 
@@ -154,7 +224,7 @@ def _resolve_section(
 
 def chunk_pages(
     pages: list[ParsedPage],
-    chunk_size: int = 1000,
+    chunk_size: int = MAX_CHUNK_CHARS,
     chunk_overlap: int = 150,
     headings: list[tuple[int, str]] | None = None,
     *,

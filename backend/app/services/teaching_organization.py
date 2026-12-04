@@ -412,6 +412,7 @@ class _SelectionScope:
     already_organized: dict[str, str]
     chunks_by_id: dict[str, dict[str, Any]]
     existing_titles: tuple[str, ...]
+    document_title: str
 
 
 def _select_candidates(
@@ -458,6 +459,7 @@ def _select_candidates(
         planned,
         content_revision_id=scope.content_revision_id,
         existing_titles=scope.existing_titles,
+        fallback_title=scope.document_title,
     )
 
 
@@ -539,6 +541,9 @@ def organize_document(
                             for unit in current_units
                             if str(unit["status"]) not in HIDDEN_UNIT_STATUSES
                         ),
+                        # A declared range in a material without headings is still
+                        # named by the material, not by its first body line.
+                        document_title=str(doc["title"] or ""),
                     )
                     selected = _select_candidates(candidates, scope)
                 if selected:
