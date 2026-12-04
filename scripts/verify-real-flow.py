@@ -339,9 +339,23 @@ def run(
             "GET", f"/api/agent/learning-context?studyThreadId={state['threadId']}"
         )
         fail_if(status, body, "learning-context")
-        context = body.get("context") or {
-            k: v for k, v in body.items() if k.endswith("Id") or k.endswith("Version")
-        }
+        # The run carries stable ids + the preview stamp, never text. Sending an
+        # empty selection is silently valid: the prompt then says "本次没有选择
+        # 学习目标或材料" and the model answers from general knowledge, which
+        # looks like the coach ignoring the material.
+        # Flat, exactly as RunCreateRequest describes: identifiers + stamp fields
+        # at the top level. The stamp's own selectors already carry the ids.
+        stamp = dict(body.get("stamp") or {})
+        context: dict[str, object] = dict(stamp)
+        context["studyThreadId"] = stamp.get("studyThreadId") or state["threadId"]
+        context.setdefault("documentId", state["documentId"])
+        context.setdefault("learningUnitId", state["unitId"])
+        material = body.get("material") or {}
+        state["sentMaterial"] = bool(material.get("excerpt"))
+        state["materialFingerprint"] = material.get("fingerprint")
+        state["materialChars"] = len(
+            str((body.get("material") or {}).get("excerpt") or "")
+        )
         status, body = http.request(
             "POST",
             "/api/agent/runs",
@@ -397,10 +411,20 @@ def run(
                     if message.get("role") == "assistant":
                         text = message.get("content") or message.get("text") or ""
         state["coachText"] = text
-        ok = detail.get("state") == "completed" and bool(text.strip())
+        claims_no_material = any(
+            phrase in text
+            for phrase in ("没有你的材料", "本次你没选材料", "不来自你上传的资料",
+                           "不是你上传的资料", "没有选择学习目标或材料")
+        )
+        ok = (
+            detail.get("state") == "completed"
+            and bool(text.strip())
+            and (state.get("sentMaterial") or not claims_no_material)
+        )
         return ok, (
             f"run={run_id} state={detail.get('state')} chars={len(text.strip())} "
-            f"lockRetries={contention} text={text.strip()[:120]!r}"
+            f"material={state.get('materialChars')}c lockRetries={contention} "
+            f"text={text.strip()[:120]!r}"
         ), {
             "run": detail, "text": text[:4000], "events": (events if isinstance(events, dict) else {})
         }
