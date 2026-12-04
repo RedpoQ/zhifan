@@ -97,8 +97,10 @@ Linux 通道的能力在 Windows 上拿不到，因为 WebView2 不提供可用�
 - **文本输入不能后台**。带 `role` 定位的 `type_text` 被明确拒绝（Tauri 窗口类拒绝后台 `text_input`）；
   不带定位的 `PostMessage` 会报「发出但无法验证焦点字段」，等于没证明什么。要真打字就得前台投递，
   而 `foreground_fallback` 只激活不还原，显式 `delivery_mode:"foreground"` 才在动作后还原。
-- **启动是否取走前台不确定**。同一个启动流程测到两种结果：一次焦点留在 Herdr，一次从 ChatGPT
-  变成知返。所以这条通道不能承诺「完全不打扰」，跑的时候窗口是全屏的 2560×1392，很显眼。
+- **启动不取走前台（已实测）**。`launch_app` 走 `SW_SHOWNOACTIVATE`，`active=false`，跑完焦点还在
+  原来那个窗口；七步全流程里唯一必须借前台的是原生文件对话框里的路径打字（`set_value` 在系统
+  `#32770` 对话框上不生效），2026-12-04 那次完整 run 记到 `foreground_seconds=1.58`，其余动作
+  （点击、表单 `set_value`、关闭、读 UIA）都在后台完成。窗口仍然是 2560×1392 全屏，看得见但不抢焦点。
 - **设不了隔离数据根**。`launch_app` 没有 env 参数，`ZHIFAN_IPC_DATA_DIR` 只能由 Linux 通道设置。
 
 ## 4. 三档产物
