@@ -14,6 +14,18 @@ name: architecture-gate
 # online runner with the selected labels before rerunning a queued or failed job.
 # Provision system dependencies on the host. See docs/CI_SELF_HOSTED_RUNNERS.md.
 #
+# Rust build cache (tauri job only):
+#
+#   ZHIFAN_CI_CARGO_TARGET_DIR - absolute host path reused as CARGO_TARGET_DIR.
+#   ZHIFAN_CI_CARGO_CLEAN      - 'true' deletes that path before the build.
+#
+# Unset, the Tauri job compiles into the checkout and pays the full cold build
+# every run. Set, a warm directory turns the measured 208 s Tauri step into 42 s
+# on the same host. The path is per host state, not repository state, so it lives
+# in a repository variable instead of this file. Measurements, the concurrency
+# behaviour of a shared directory, and the revert path are in
+# docs/CI_SELF_HOSTED_RUNNERS.md.
+#
 # `timeout-minutes` bounds a job so a dead runner or a hung test fails the check
 # instead of blocking a pull request indefinitely.
 #
@@ -307,6 +319,47 @@ jobs:
           git config --global url."git@github.com:".insteadOf "https://github.com/"
 
       - uses: actions/checkout@v4
+
+      # The Tauri job is the slowest job in a complete Tier 2 run and its Cargo
+      # target directory is 4.8 GiB that `actions/checkout` deletes on every run.
+      # A host directory outside the workspace survives that clean, so the second
+      # and later runs reuse compiled crates. Cargo keeps its fingerprints
+      # content-based, so a shared directory still rebuilds on a source, build
+      # script, config, or capability change; two concurrent jobs serialise on the
+      # build-directory lock instead of colliding.
+      - name: Prepare the Rust build cache
+        env:
+          CACHE_DIR: ${{ vars.ZHIFAN_CI_CARGO_TARGET_DIR }}
+          FORCE_CLEAN: ${{ vars.ZHIFAN_CI_CARGO_CLEAN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "${CACHE_DIR:-}" ]]; then
+            echo "::notice::ZHIFAN_CI_CARGO_TARGET_DIR is unset; this job compiles the Rust workspace from scratch."
+            exit 0
+          fi
+          case "$CACHE_DIR" in
+            /*) ;;
+            *)
+              echo "::error::ZHIFAN_CI_CARGO_TARGET_DIR must be an absolute path, got: $CACHE_DIR"
+              exit 1
+              ;;
+          esac
+          if [[ "${FORCE_CLEAN:-}" == "true" ]]; then
+            echo "Removing $CACHE_DIR because ZHIFAN_CI_CARGO_CLEAN is true."
+            rm -rf -- "$CACHE_DIR"
+          fi
+          mkdir -p -- "$CACHE_DIR"
+          printf 'CARGO_TARGET_DIR=%s\n' "$CACHE_DIR" >> "$GITHUB_ENV"
+          # The installer refuses a host under 5 GiB, so this reuses that floor
+          # instead of inventing a second one: below it a Rust build only produces
+          # a confusing partial-artifact failure.
+          free_kb="$(df -Pk -- "$CACHE_DIR" | awk 'NR==2 {print $4}')"
+          echo "Rust target cache: $CACHE_DIR ($(du -sh -- "$CACHE_DIR" | cut -f1) used, $((free_kb / 1048576)) GiB free)"
+          if [[ "$free_kb" -lt 5242880 ]]; then
+            echo "::error::$CACHE_DIR is on a filesystem with under 5 GiB free; free space before rerunning."
+            exit 1
+          fi
 
       - uses: ./.github/actions/setup-backend-runtime
 

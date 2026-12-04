@@ -207,11 +207,166 @@ the ones that need a seeded learning unit rendered through `AnalysisPage`. No
 runner-related cause was established in that trial. The observation applies to
 `vps-03`, while the current frontend job uses the local WSL pool.
 
+## Measured behaviour on the local WSL pool (#423)
+
+Measured 2026-12-04 on the 16-core WSL host that carries
+`zhifan-local-wsl{,-2,-3,-4}`, from a git worktree on ext4 at commit `b9cb4224`.
+Baseline load average during every round was **3 to 5** from unrelated agent
+processes on the same machine; each round records its own load. Repro commands
+are inline, so a later round can re-measure instead of trusting these numbers.
+
+### Rust/Tauri build cache (`scripts/verify.sh tauri`, `frontend/src-tauri`)
+
+```bash
+cd frontend/src-tauri && /usr/bin/time -f 'REAL=%e' cargo test
+cd frontend && /usr/bin/time -f 'REAL=%e' npm run tauri build -- --no-bundle
+```
+
+| State | `cargo test` | `tauri build --no-bundle` | `verify.sh tauri` |
+| --- | --- | --- | --- |
+| Empty target directory | **84.5 s** | **130.4 s** | **208.2 s** |
+| Second run, same target directory | **4.3 s** | **34.9 s** | **42.2 s** |
+| Speed-up | 19.7x | 3.7x | 4.9x |
+
+Of the 34.9 s warm `tauri build`, about 14 s is the Vite frontend build that
+`beforeBuildCommand` always reruns; only the remaining 21 s is Cargo. So the
+increment `cargo test` plus Cargo part of the build is what a warm cache removes.
+The target directory for both profiles is **4.8 GiB**.
+
+**Two concurrent jobs on one shared target directory.** Two source trees at the
+same commit, one `CARGO_TARGET_DIR`, started together:
+
+| Scenario | Job A | Job B | Outcome |
+| --- | --- | --- | --- |
+| Both cold, empty shared directory | 82.0 s | 93.4 s | both compiled and both ran the tests |
+| Both warm, different trees | 13.6 s | 1.0 s | `Blocking waiting for file lock on build directory` x1 |
+| Both warm, same tree | 1.1 s | 1.1 s | lock waits x4 and x3 |
+| `verify.sh tauri` warm, different trees | 90.1 s | 47.2 s | both `PASS` |
+
+Cargo serialises the overlap on its build-directory lock. Nothing errored, and
+no test failure came from the sharing. The cost of the sharing is a partial
+rebuild when the source path changes: tree A alone took 3.4 s warm, then 12.3 s
+immediately after tree B had used the directory, then 53.0 s alone again after
+the concurrent `verify.sh tauri` pair (against 42.2 s fully warm). That is a
+penalty of a few seconds to about 11 s, never a return to 208 s.
+
+**Does a warm directory hide a clean-build-only error?** No, in the four cases
+tested. Each of these produced exactly one `Compiling zhifan-desktop` before the
+tests ran:
+
+| Change | Rebuild | Time |
+| --- | --- | --- |
+| `touch frontend/src-tauri/build.rs` | yes | 3.9 s |
+| `touch frontend/src-tauri/tauri.conf.json` | yes | 3.0 s |
+| `touch frontend/src-tauri/capabilities/default.json` | yes | 4.3 s |
+| edit `frontend/src-tauri/src/lib.rs` | yes | 2.5 s |
+
+### Concurrency in the runner pool
+
+One heavy job shape per round, one git clone under `$HOME/code` per concurrent
+job so no two jobs share a database, a temporary directory, or `data/`.
+`bash scripts/verify.sh backend --full` at the workflow's `BACKEND_JOBS=4`:
+
+| Concurrent jobs | Per-job wall clock (every run) | Median | Amplification | Failures |
+| --- | --- | --- | --- | --- |
+| 1 | 81.1, 90.0 | **85.6 s** | 1.00x | 0 of 2 |
+| 2 | 103.0, 113.7, 105.4, 105.5 | **105.4 s** | 1.23x | 0 of 4 |
+| 3 | 215.1, 215.6, 224.3, 158.7, 158.7, 158.5 | **187.2 s** | 2.19x | 0 of 6 |
+| 4 | 200.3, 200.5, 200.0, 209.8, 172.1, 171.9, 171.6, 172.1 | **186.2 s** | 2.18x | 0 of 8 |
+
+`bash scripts/verify.sh frontend --full`:
+
+| Concurrent jobs | `VITEST_MAX_WORKERS` | Per-job wall clock | Median | Amplification | Failures |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 4 | 109.5, 109.5, 133.2 | **109.5 s** | 1.00x | 0 of 3 |
+| 1 | 2 | 145.4, 148.3, 153.8 | **148.3 s** | 1.35x | 1 of 3 |
+| 4 | 4 | 271.4, 271.6, 271.7, 271.5 | **271.5 s** | 2.48x | 0 of 4 |
+| 4 | 2 | 323.4, 324.6, 326.1, 327.8 | **325.9 s** | 2.98x | 0 of 4 |
+
+The single failure at `VITEST_MAX_WORKERS=2` was
+`NotesPage > 确认与取消都能用键盘完成` losing focus (`toHaveFocus` received
+`<body>`); the same configuration passed twice afterwards, so it is a load-sensitive
+flake rather than a systematic break. Load average reached 18 with three concurrent
+backend jobs and 25 with four concurrent frontend jobs; memory never came under
+pressure (minimum 4.7 GiB available, swap untouched). The plateau at four jobs is
+therefore CPU and I/O contention, not RAM.
+
+**Lowering the per-job worker counts makes every cell worse.**
+
+| Shape | `*_JOBS=4` | `*_JOBS=2` | Effect of 2 |
+| --- | --- | --- | --- |
+| `backend --full`, 1 job | 85.6 s | **151.3 s** | +77% |
+| `backend --full`, 4 jobs | 186.2 s | **222.4 s** | +19% |
+| `frontend --full`, 1 job | 109.5 s | **148.3 s** | +35% |
+| `frontend --full`, 4 jobs | 271.5 s | **325.9 s** | +20% |
+
+Failures did not fall with the lower counts: 0 in every one of these rounds.
+A single one-off probe at `BACKEND_JOBS=8` with no other job running finished the
+suite in **66.7 s** against 85.6 s, but it has not been measured with concurrent
+jobs, so it is a candidate and not a setting.
+
+Three conclusions the pool configuration rests on:
+
+1. **Four heavy jobs on this host is still a throughput win.** Per-job latency
+   roughly triples, but the host finishes 4 jobs in the time it needs for 1.8, so
+   serialising the pool would trade away half the capacity. The pool keeps four
+   slots and the per-job worker counts it already has. `BACKEND_JOBS=2` and
+   `VITEST_MAX_WORKERS=2` were measured as candidates and both make every cell
+   worse, so neither is applied.
+2. **A separate Tauri label buys nothing today.** A label only adds capacity when
+   it names a different host. `vps-03` is not provisioned for it and its measured
+   2 vCPU already take 16 m 53 s for `backend --full`. The remaining Tauri cost is
+   better removed with the shared target directory than moved to another queue.
+3. **One git clone per concurrent job matters more than any other setting here.**
+   Clones under `/tmp` failed three cases of
+   `tests/test_backup_restore_sandbox.py` with `BACKUP_NOT_FOUND` where the same
+   commit under `$HOME/code` passed, so a local concurrency measurement that reuses
+   one checkout or places it on the wrong filesystem reports failures that are not
+   real.
+
+## Rust build cache
+
+The `tauri` job reuses one host directory as `CARGO_TARGET_DIR`. Two repository
+variables control it, so no host path appears in this repository:
+
+| Variable | Effect |
+| --- | --- |
+| `ZHIFAN_CI_CARGO_TARGET_DIR` | Absolute host path. Unset, the job compiles from scratch into the checkout as before. |
+| `ZHIFAN_CI_CARGO_CLEAN` | `true` deletes that path once, before the build. |
+
+The `tauri` job's `Prepare the Rust build cache` step validates the path, applies
+the clean switch, writes `CARGO_TARGET_DIR` to `$GITHUB_ENV`, prints the current
+size and free space, and fails when the filesystem has under 5 GiB free. That
+floor is the one `install-runner.sh` already refuses to run under, so it is not a
+second invented threshold.
+
+One value is enough for the whole local pool. The setting assumes the runners on
+the host share an account and therefore a `$HOME`; if a host gives each runner its
+own account, give each the same directory explicitly rather than relying on
+`$HOME` expansion.
+
+Size: **4.8 GiB** for the debug and release profiles of this workspace. It was
+still 4.8 GiB after a second source tree had built into it, so the dependency
+artifacts are shared and a second tree adds a partial rebuild rather than a second
+tree. Treat 4.8 GiB as the budget for one host, not one branch.
+
+When to revert: clear `ZHIFAN_CI_CARGO_TARGET_DIR` and delete the directory. The
+step then prints a notice and the job compiles from scratch, which is the
+pre-#423 behaviour with no other change.
+
+When to force a clean: after a Cargo, `rustc`, or system library change that leaves
+the cache in a state you do not trust. Cargo's own fingerprints already cover a
+source, `build.rs`, `tauri.conf.json`, capability, dependency and `rustc` version
+change, so a clean is a recovery action, not routine maintenance.
+
 ## One runner, one job
 
 A single runner executes one job at a time. The pool runs independent jobs
 concurrently. Keep each runner's install tree and work directory separate.
 The workflow caps parallelism per backend and frontend job to share the host.
+The one deliberate exception is the Rust build cache: shared crates are worth
+reusing across runners, and Cargo's build-directory lock makes the sharing safe
+at the cost of a short wait, as measured above.
 
 ## VPS install
 
