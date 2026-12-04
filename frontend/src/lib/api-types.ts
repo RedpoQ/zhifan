@@ -53,6 +53,48 @@ export type UploadDocumentResponse = {
   errorMessage: string | null
 }
 
+/**
+ * One material of a batch import. `status` says whether this request created it
+ * (`created`) or found the same bytes already imported (`existing`, no copy).
+ * `organization` says what the chapter step of the same request did, so a
+ * chapter failure stays visible without hiding the material that did land.
+ */
+export type BatchImportItem = {
+  fileName: string
+  relativePath: string | null
+  sourcePath: string | null
+  documentId: string
+  title: string
+  status: 'created' | 'existing'
+  chunkCount: number
+  unitCount: number
+  unitTitles: string[]
+  organization: {
+    status: 'organized' | 'skipped' | 'failed'
+    code: string | null
+    message: string | null
+  }
+}
+
+export type BatchImportFailure = {
+  fileName: string
+  relativePath: string | null
+  sourcePath: string | null
+  code: string
+  message: string
+}
+
+/** A partially failed batch is still a success response: both lists are real. */
+export type BatchImportResponse = {
+  imported: BatchImportItem[]
+  failed: BatchImportFailure[]
+  importedCount: number
+  createdCount: number
+  existingCount: number
+  failedCount: number
+  unitCount: number
+}
+
 export type LearningUnitSourceRef = {
   page: number
   excerpt: string

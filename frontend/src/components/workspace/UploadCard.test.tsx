@@ -18,7 +18,10 @@ function setup() {
  * 不读按钮文案。保留的文案只有错误提示原文与“不伪造进度”的说明句。
  */
 function uploadButton(): HTMLElement {
-  return screen.getByRole('button')
+  return screen.getByRole('button', { name: /^(选择文件|上传中)$/ })
+}
+function dropZone(): HTMLElement {
+  return screen.getByTestId('upload-dropzone')
 }
 const COPY = {
   uploadFailed: '上传未完成',
@@ -35,7 +38,10 @@ it('offers one native keyboard-operable picker without nested interactive roles'
   expect(button).toHaveFocus()
   await userEvent.keyboard('{Enter}')
   expect(picker).toHaveBeenCalledOnce()
-  expect(screen.getAllByRole('button')).toHaveLength(1)
+  // Two entries now: one file, or a whole folder (#424). The single picker is
+  // still the only primary action.
+  expect(screen.getAllByRole('button')).toHaveLength(2)
+  expect(screen.getByRole('button', { name: '导入文件夹' })).toBeEnabled()
   expect(input).toHaveAttribute('accept', expect.stringContaining('.pptx'))
 })
 it.each(['slides.ppt', 'document.doc', 'archive.zip'])('rejects unsupported %s before making a request', async (name) => {
@@ -62,8 +68,7 @@ it('rejects excessive size before upload', () => {
 })
 it('rejects multi-file drop instead of silently discarding extra files', () => {
   setup()
-  const dropZone = uploadButton().parentElement!
-  fireEvent.drop(dropZone, { dataTransfer: { files: [new File(['a'], 'a.md'), new File(['b'], 'b.md')] } })
+  fireEvent.drop(dropZone(), { dataTransfer: { files: [new File(['a'], 'a.md'), new File(['b'], 'b.md')] } })
   expect(screen.getByRole('alert')).toHaveTextContent(COPY.singleFileOnly)
   expect(uploadDocument).not.toHaveBeenCalled()
 })

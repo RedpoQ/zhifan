@@ -21,6 +21,7 @@ import type {
   SelfAssessment,
   AnswerPayload,
   AnswerSubmitResponse,
+  BatchImportResponse,
   DocumentDetailResponse,
   DocumentListResponse,
   GenerateLearningUnitsResponse,
@@ -213,6 +214,83 @@ export async function uploadDocument(
   }
 
   return parseJson<UploadDocumentResponse>(response)
+}
+
+// ---------------------------------------------------------------------------
+// Batch import: many materials in one request
+// ---------------------------------------------------------------------------
+
+const BATCH_IMPORT_ERROR_MESSAGES: Record<string, string> = {
+  IMPORT_SOURCE_INVALID: '导入请求的来源不合法，请重试',
+  DIRECTORY_NOT_FOUND: '这个目录不存在，请重新选择',
+  NO_IMPORTABLE_FILES: '这个目录里没有可导入的 PDF / Markdown / PPTX / DOCX 文件',
+  TOO_MANY_FILES: '一次能导入的文件太多，请选择更小的目录',
+  BATCH_TOO_LARGE: '一次上传的内容太多，请分批导入',
+}
+
+export type BatchImportUpload = {
+  fileName: string
+  /** Folder-relative label the client shows; it is not the material identity. */
+  relativePath?: string | null
+  file: File
+}
+
+export type BatchImportOptions = {
+  /** Whether this request also organizes chapters (owner: teaching organization). */
+  organizeUnits?: boolean
+  /** Called after each file is read, so the UI can show real, not invented, progress. */
+  onProgress?: (prepared: number, total: number) => void
+}
+
+function arrayBufferToBase64(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer)
+  const chunkSize = 0x8000
+  let binary = ''
+  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+    binary += String.fromCharCode(...Array.from(bytes.subarray(offset, offset + chunkSize)))
+  }
+  return btoa(binary)
+}
+
+/**
+ * 一个请求导入多份资料：每份资料走同一条后端入口，逐份返回结果。
+ *
+ * 文件夹与多选都经这个函数：浏览器只能给文件内容（base64），所以请求体是
+ * 内容列表，而不是本地路径。逐条结果由响应给出，客户端不自己判定成功。
+ */
+export async function importDocumentsBatch(
+  uploads: BatchImportUpload[],
+  options?: BatchImportOptions,
+): Promise<BatchImportResponse> {
+  const files: { fileName: string; relativePath: string | null; contentBase64: string }[] = []
+  for (const [index, upload] of uploads.entries()) {
+    files.push({
+      fileName: upload.fileName,
+      relativePath: upload.relativePath ?? null,
+      contentBase64: arrayBufferToBase64(await upload.file.arrayBuffer()),
+    })
+    options?.onProgress?.(index + 1, uploads.length)
+  }
+
+  const response = await getTransport().send({
+    method: 'POST',
+    path: '/api/documents/import-batch',
+    json: {
+      files,
+      ...(options?.organizeUnits === false ? { organizeUnits: false } : {}),
+    },
+  })
+
+  if (!isSuccess(response.status)) {
+    const errorInfo = readErrorCode(response)
+    const message =
+      errorInfo.message ??
+      BATCH_IMPORT_ERROR_MESSAGES[errorInfo.code ?? ''] ??
+      '批量导入失败，请稍后重试'
+    throw createApiError(errorInfo.code, message)
+  }
+
+  return parseJson<BatchImportResponse>(response)
 }
 
 // ---------------------------------------------------------------------------
