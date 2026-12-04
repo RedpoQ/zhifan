@@ -257,14 +257,45 @@ class VerificationPlan:
         return "\n".join(lines)
 
 
-def _full_plan(changed_paths: tuple[str, ...], reason: str) -> VerificationPlan:
+#: Paths whose change can break the Rust/Tauri build. A gate-definition change
+#: escalates everything else to full, but the Rust build only answers a question
+#: that a Rust-surface change can ask. `verify.sh tauri` runs `cargo test` plus
+#: `npm run tauri build -- --no-bundle` (303-498 s measured on the CI host), and
+#: a frontend break is already caught by the full frontend stage, which runs the
+#: same `npm run build`. Nightly and tag runs still set the flag themselves.
+TAURI_SURFACE_PREFIXES = ("frontend/src-tauri/",)
+TAURI_SURFACE_FILES = frozenset(
+    {
+        "frontend/package.json",
+        "frontend/package-lock.json",
+        "frontend/vite.config.ts",
+        "frontend/vitest.config.ts",
+        "scripts/cargo-windows-msvc.ps1",
+    }
+)
+
+
+def _touches_tauri_surface(changed: tuple[str, ...]) -> bool:
+    for path in changed:
+        if path in TAURI_SURFACE_FILES:
+            return True
+        if path.startswith(TAURI_SURFACE_PREFIXES):
+            return True
+        if path.startswith("frontend/tsconfig") or path.startswith("frontend/index.html"):
+            return True
+    return False
+
+
+def _full_plan(
+    changed_paths: tuple[str, ...], reason: str, *, run_tauri: bool = True
+) -> VerificationPlan:
     return VerificationPlan(
         changed_paths=changed_paths,
         run_backend=True,
         backend_scope="full",
         run_frontend=True,
         frontend_scope="full",
-        run_tauri=True,
+        run_tauri=run_tauri,
         fallback=True,
         reason=reason,
     )
@@ -473,7 +504,11 @@ def plan(root: Path, base: str, integrate: bool = False) -> VerificationPlan:
     if integrate:
         for path in changed:
             if path in CI_GATE_FILES or path.startswith(CI_GATE_PREFIXES):
-                return _full_plan(changed, f"CI gate definition changed: {path}")
+                return _full_plan(
+                    changed,
+                    f"CI gate definition changed: {path}",
+                    run_tauri=_touches_tauri_surface(changed),
+                )
 
     backend_production: list[str] = []
     backend_explicit: set[str] = set()
