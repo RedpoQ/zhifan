@@ -640,23 +640,42 @@ def step3_import(ctx: Context) -> tuple[bool, list[str]]:
             {"pid": ctx.pid, "window_id": dialog["window_id"], "session": ctx.session},
         )
         ctx.record_foreground("激活系统文件对话框", time.monotonic() - started)
-        typed = ctx.cua.call(
-            "run_steps",
-            {
-                "pid": ctx.pid,
-                "window_id": dialog["window_id"],
-                "session": ctx.session,
-                "delivery_mode": "foreground",
-                "steps": [
-                    {"click": {"role": "Edit", "name": "文件名(N):"}},
-                    {"type_text": {"text": windows_path}},
-                ],
-            },
-        )
-        detail.append(
-            "打字链路：" + "; ".join(str(step.get("message"))[:60] for step in typed.get("steps", []))
-        )
-        detail.append(f"对话框字段回显={_dialog_field(ctx, dialog['window_id'])!r}")
+        # Keystroke delivery into a Win32 dialog comes back as "sent, effect not
+        # verified", and a slow dialog can still be filling the field when it is
+        # read. So the echo is the judge: retype (after Ctrl+A) until the field
+        # really holds the path, at most three times.
+        for attempt in range(1, 4):
+            steps = [{"click": {"role": "Edit", "name": "文件名(N):"}}]
+            if attempt > 1:
+                steps.append({"press_key": {"key": "Control+a"}})
+            steps.append({"type_text": {"text": windows_path}})
+            typed = ctx.cua.call(
+                "run_steps",
+                {
+                    "pid": ctx.pid,
+                    "window_id": dialog["window_id"],
+                    "session": ctx.session,
+                    "delivery_mode": "foreground",
+                    "steps": steps,
+                },
+            )
+            echo = ctx.wait_for(
+                lambda: Path(windows_path).name
+                in (_dialog_field(ctx, dialog["window_id"]) or ""),
+                timeout=8,
+                interval=0.5,
+            )
+            detail.append(
+                f"第 {attempt} 次打字回显={_dialog_field(ctx, dialog['window_id'])!r}"
+            )
+            if echo:
+                detail.append(
+                    "打字链路："
+                    + "; ".join(
+                        str(step.get("message"))[:60] for step in typed.get("steps", [])
+                    )
+                )
+                break
         confirmed = _confirm_open(ctx, dialog["window_id"])
     left = ctx.wait_for(
         lambda: all((w.get("title") or "").strip() != "打开" for w in ctx.cua.windows(ctx.pid)),
