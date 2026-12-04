@@ -1728,3 +1728,23 @@ def test_force_interactive_replaces_a_pre_mechanism_row_once(
     assert len(model.calls) == 1
     assert again["status"] == "cache_hit"
     assert again["demoShape"] == "mechanism"
+
+
+def test_mechanism_demo_on_a_static_card_row_never_claims_an_iframe(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """模型自相矛盾（mechanism 却给 static_card）不能变成 500，也不能假装交互。"""
+    response = _mechanism_response()
+    response["complexity"] = "static_card"
+    _stub_model(monkeypatch, [response])
+
+    result = explainer.get_or_generate_unit_explanation(
+        learning_unit_id=UNIT_ID, db_path=db_path
+    )
+
+    assert result["status"] == "generated"
+    assert result["complexity"] == "static_card"
+    assert result["demoShape"] == "steps"
+    document = result["artifact"]["document"]
+    assert document["html"] == ""
+    assert document["demoShape"] == "steps"
