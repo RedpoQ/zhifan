@@ -1748,3 +1748,62 @@ def test_mechanism_demo_on_a_static_card_row_never_claims_an_iframe(
     document = result["artifact"]["document"]
     assert document["html"] == ""
     assert document["demoShape"] == "steps"
+
+
+def test_provider_failure_retries_without_the_mechanism_contract(monkeypatch) -> None:
+    """A provider that 502s on the richer prompt must still produce an explanation.
+
+    Measured 2026-12-04 (#438 soak): the gateway answered 502 for 45 of 45 rounds
+    with the mechanism contract, while the same material with the pre-#435 prompt
+    succeeded in 12 s. Failing the whole explainer there is the wrong trade: the
+    mechanism demo is the upgrade, the explanation is the product.
+    """
+    from app.services import interactive_explainer_service as svc
+
+    prompts: list[str] = []
+
+    class _Client:
+        def answer_with_context(self, *, question: str, context: str) -> str:
+            prompts.append(question)
+            if len(prompts) == 1:
+                raise svc.LLMRequestError("HTTP 502：Provider 请求失败。")
+            return json.dumps(
+                {
+                    "title": "三次握手",
+                    "summaryMarkdown": "让双方确认各自的初始序列号。[原文 p.1]",
+                    "complexity": "static_card",
+                    "steps": [{"label": "结论", "text": "确认 ISN。", "page": 1}],
+                },
+                ensure_ascii=False,
+            )
+
+    monkeypatch.setattr(svc.model_access, "require_client", lambda: (_Client(), "test"))
+
+    data = svc._call_model(
+        {"unit": {"title": "三次握手", "body": "材料"}, "materialScope": "material"},
+        force_interactive=False,
+        db_path=Path("unused.sqlite3"),
+    )
+
+    assert data["title"] == "三次握手"
+    assert len(prompts) == 2, "the retry must happen exactly once"
+    # The retry drops the mechanism contract, which is the part the provider choked on.
+    assert "mechanism" not in prompts[1]
+
+
+def test_both_attempts_failing_surfaces_the_provider_error(monkeypatch) -> None:
+    from app.services import interactive_explainer_service as svc
+
+    class _Client:
+        def answer_with_context(self, *, question: str, context: str) -> str:
+            raise svc.LLMRequestError("HTTP 502：Provider 请求失败。")
+
+    monkeypatch.setattr(svc.model_access, "require_client", lambda: (_Client(), "test"))
+
+    with pytest.raises(svc.ExplainerError) as excinfo:
+        svc._call_model(
+            {"unit": {"title": "三次握手", "body": "材料"}, "materialScope": "material"},
+            force_interactive=False,
+            db_path=Path("unused.sqlite3"),
+        )
+    assert excinfo.value.code == "PROVIDER_REQUEST_FAILED"
