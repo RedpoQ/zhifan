@@ -20,12 +20,14 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from app.services import artifact_service
 from app.services import interactive_explainer_service as explainer
 from app.services import model_access
+from app.services.explainer_demo_templates import render_mechanism_html
 from app.storage import database, init_database
 
 DOC_ID = "doc-explainer"
@@ -611,6 +613,8 @@ def test_get_envelope_fills_a_legacy_record_without_writing(
         "complexity",
         "provenance",
         "materialScope",
+        "demoShape",
+        "demoFallbackReason",
         "artifact",
     }
     # A row written before the marker existed was always material-grounded.
@@ -618,6 +622,10 @@ def test_get_envelope_fills_a_legacy_record_without_writing(
     assert envelope["status"] == "cache_hit"
     assert envelope["complexity"] == "static_card"
     assert envelope["provenance"] == "model"
+    # A row written before #435 is the paging panel, and it says so instead of
+    # claiming a mechanism diagram it does not have.
+    assert envelope["demoShape"] == "steps"
+    assert envelope["demoFallbackReason"] is None
     document = envelope["artifact"]["document"]
     assert document["title"] == "老记录讲解"
     assert document["kind"] == "interactive_html"
@@ -678,6 +686,8 @@ def test_real_api_router_serves_explainer_post_and_get(
         "complexity",
         "provenance",
         "materialScope",
+        "demoShape",
+        "demoFallbackReason",
         "artifact",
     }
     assert read_body["materialScope"] == "material"
@@ -1307,3 +1317,414 @@ def test_api_router_serves_a_no_material_thread_without_422(
     read = client.get("/api/artifacts/explainers", params={"studyThreadId": THREAD_ID})
     assert read.status_code == 200, read.text
     assert read.json()["materialScope"] == "none"
+
+
+# ---------------------------------------------------------------------------
+# Two demo shapes (#435): "steps" is the paging panel, "mechanism" is a real
+# message / state diagram
+#
+# 用户的实际判断：学「三次握手怎么发生」的人拖滑杆，预期是过程在动，实际只是
+# 换了一段话——滑杆翻页给出了错误的交互暗示。所以模型必须二选一：涉及时序 /
+# 状态迁移 / 参数影响的用 mechanism（报文 + 参与者 + 状态），纯定义辨析用
+# steps。模型仍然只给 JSON，HTML/CSS/JS 由可信模板产出（CSP 不变）。
+# ---------------------------------------------------------------------------
+
+MECHANISM_DEMO = {
+    "shape": "mechanism",
+    "participants": [
+        {"id": "client", "name": "客户端", "sub": "发起连接"},
+        {"id": "server", "name": "服务端", "sub": "被动打开"},
+    ],
+    "messages": [
+        {"from": "client", "to": "server", "label": "SYN seq=x"},
+        {"from": "server", "to": "client", "label": "SYN+ACK seq=y ack=x+1"},
+        {"from": "client", "to": "server", "label": "ACK ack=y+1"},
+    ],
+    "states": [
+        {"after": 1, "values": {"client": "SYN_SENT", "server": "SYN_RCVD"}},
+        {"after": 3, "values": {"client": "ESTABLISHED", "server": "ESTABLISHED"}},
+    ],
+    "verdicts": [
+        {"after": 0, "text": "握手要同步初始序列号并确认双向可收发", "tone": "ok"},
+        {"after": 3, "text": "三步完成，双向通道才可用", "tone": "ok"},
+    ],
+}
+
+MECHANISM_RESPONSE = {
+    "title": "三次握手",
+    "summaryMarkdown": "## 三次握手\n\n双方交换并确认初始序列号 [原文 p.3]。",
+    "complexity": "interactive",
+    "steps": [
+        {"label": "SYN", "text": "客户端发起连接。", "page": 3},
+        {"label": "SYN+ACK", "text": "服务端回应并确认。", "page": 3},
+        {"label": "ACK", "text": "客户端确认。", "page": 3},
+    ],
+    "demo": MECHANISM_DEMO,
+}
+
+#: 上一版（#435 之前）的冻结脚本摘要：它只能翻页，是这次被替换的那条。
+#: 已上线的缓存行里写的就是它，所以它仍必须是**已知**的旧脚本，否则读完变静态。
+PAGING_ONLY_SCRIPT_SHA256 = (
+    "3e224cdb40877dea36e201d4721f5d01e3099f41b78457362aae51e88b01037f"
+)
+
+
+def _copy(value: Any) -> Any:
+    return json.loads(json.dumps(value, ensure_ascii=False))
+
+
+def _model_json(response: dict) -> str:
+    return json.dumps(response, ensure_ascii=False)
+
+
+def _mechanism_response(*, demo: dict | None = None, steps: Any = "keep") -> dict:
+    response = _copy(MECHANISM_RESPONSE)
+    if demo is not None:
+        response["demo"] = demo
+    if steps != "keep":
+        response.pop("steps", None)
+        if steps is not None:
+            response["steps"] = steps
+    return response
+
+
+def _mutated_demo(mutate) -> dict:
+    demo = _copy(MECHANISM_DEMO)
+    mutate(demo)
+    return demo
+
+
+def _one_participant(demo: dict) -> None:
+    demo["participants"] = demo["participants"][:1]
+
+
+def _too_many_participants(demo: dict) -> None:
+    demo["participants"] += [
+        {"id": f"relay-{index}", "name": f"中继 {index}"} for index in range(3)
+    ]
+
+
+def _unknown_message_target(demo: dict) -> None:
+    demo["messages"][0]["to"] = "gateway"
+
+
+def _one_message(demo: dict) -> None:
+    demo["messages"] = demo["messages"][:1]
+
+
+def _too_many_messages(demo: dict) -> None:
+    demo["messages"] += [_copy(demo["messages"][0]) for _ in range(6)]
+
+
+def _state_after_out_of_range(demo: dict) -> None:
+    demo["states"][1]["after"] = len(demo["messages"]) + 1
+
+
+def _state_for_unknown_participant(demo: dict) -> None:
+    demo["states"][0]["values"]["gateway"] = "UPDATING"
+
+
+def _verdict_with_unknown_tone(demo: dict) -> None:
+    demo["verdicts"][0]["tone"] = "danger"
+
+
+def _verdict_after_out_of_range(demo: dict) -> None:
+    demo["verdicts"][1]["after"] = len(demo["messages"]) + 6
+
+
+def _too_many_verdicts(demo: dict) -> None:
+    demo["verdicts"] += [
+        {"after": 1, "text": f"补充判断 {index}", "tone": "warn"} for index in range(4)
+    ]
+
+
+INVALID_MECHANISM_MUTATIONS = [
+    pytest.param(_one_participant, id="one-participant"),
+    pytest.param(_too_many_participants, id="too-many-participants"),
+    pytest.param(_unknown_message_target, id="unknown-message-target"),
+    pytest.param(_one_message, id="one-message"),
+    pytest.param(_too_many_messages, id="too-many-messages"),
+    pytest.param(_state_after_out_of_range, id="state-after-out-of-range"),
+    pytest.param(_state_for_unknown_participant, id="state-unknown-participant"),
+    pytest.param(_verdict_with_unknown_tone, id="verdict-unknown-tone"),
+    pytest.param(_verdict_after_out_of_range, id="verdict-after-out-of-range"),
+    pytest.param(_too_many_verdicts, id="too-many-verdicts"),
+]
+
+
+def test_mechanism_demo_is_parsed_within_the_bounded_contract() -> None:
+    data = explainer._parse_model_response(_model_json(MECHANISM_RESPONSE))
+
+    assert data["demoShape"] == explainer.DEMO_SHAPE_MECHANISM
+    assert data["demoFallbackReason"] is None
+    demo = data["demo"]
+    assert [participant["id"] for participant in demo["participants"]] == [
+        "client",
+        "server",
+    ]
+    assert [message["label"] for message in demo["messages"]] == [
+        "SYN seq=x",
+        "SYN+ACK seq=y ack=x+1",
+        "ACK ack=y+1",
+    ]
+    assert demo["states"][0] == {
+        "after": 1,
+        "values": {"client": "SYN_SENT", "server": "SYN_RCVD"},
+    }
+    assert demo["verdicts"][0]["tone"] == "ok"
+
+
+def test_mechanism_demo_text_is_truncated_to_the_field_limits() -> None:
+    demo = _copy(MECHANISM_DEMO)
+    demo["participants"][0]["name"] = "客" * 40
+    demo["participants"][0]["sub"] = "起" * 60
+    demo["messages"][0]["label"] = "S" * 120
+    demo["messages"][0]["note"] = "N" * 400
+    demo["states"][0]["values"]["client"] = "A" * 60
+    demo["verdicts"][0]["text"] = "判" * 400
+
+    data = explainer._parse_model_response(_model_json(_mechanism_response(demo=demo)))
+
+    assert data["demoShape"] == explainer.DEMO_SHAPE_MECHANISM
+    parsed = data["demo"]
+    assert len(parsed["participants"][0]["name"]) == 24
+    assert len(parsed["participants"][0]["sub"]) == 32
+    assert len(parsed["messages"][0]["label"]) == 60
+    assert len(parsed["messages"][0]["note"]) == 160
+    assert len(parsed["states"][0]["values"]["client"]) == 20
+    assert len(parsed["verdicts"][0]["text"]) == 240
+
+
+@pytest.mark.parametrize("mutate", INVALID_MECHANISM_MUTATIONS)
+def test_invalid_mechanism_demo_degrades_to_steps(mutate) -> None:
+    """降级，不是 502：用户的演示请求不能因为模型少画一根线就失败。"""
+    response = _mechanism_response(demo=_mutated_demo(mutate))
+
+    data = explainer._parse_model_response(_model_json(response))
+
+    assert data["demoShape"] == explainer.DEMO_SHAPE_STEPS
+    assert data["demo"] is None
+    assert data["demoFallbackReason"].startswith("mechanism:")
+    assert len(data["steps"]) == 3
+
+
+def test_invalid_mechanism_without_steps_is_still_an_invalid_model_response() -> None:
+    """连 steps 都给不出时才走原来的 502：降级目标不存在。"""
+    response = _mechanism_response(demo=_mutated_demo(_one_participant), steps=None)
+
+    with pytest.raises(explainer.ExplainerError) as failed:
+        explainer._parse_model_response(_model_json(response))
+
+    assert failed.value.code == "INVALID_MODEL_RESPONSE"
+
+
+def test_model_prompts_carry_the_mechanism_example_and_the_judgement() -> None:
+    """判据在提示词里，不在代码里猜：涉及时序 / 状态 / 参数必须用 mechanism。"""
+    for prompt in (explainer._MODEL_PROMPT, explainer._NO_MATERIAL_MODEL_PROMPT):
+        assert '"shape": "mechanism"' in prompt
+        assert '"participants"' in prompt
+        assert '"messages"' in prompt
+        assert '"states"' in prompt
+        assert "涉及时序" in prompt
+        assert "状态迁移" in prompt
+        assert "必须用 mechanism" in prompt
+        assert "2..4" in prompt
+        assert "2..8" in prompt
+
+
+def test_demo_shape_is_part_of_the_cache_key(db_path: Path) -> None:
+    binding = explainer._resolve_binding(
+        learning_unit_id=UNIT_ID, study_thread_id=None, db_path=db_path
+    )
+
+    steps_key = explainer._demo_cache_key(binding, explainer.DEMO_SHAPE_STEPS)
+    mechanism_key = explainer._demo_cache_key(binding, explainer.DEMO_SHAPE_MECHANISM)
+
+    assert steps_key != mechanism_key
+    assert steps_key.startswith(f"{explainer._artifact_id_for(binding)}:")
+    # 同一 shape 重启后仍是同一个键：id 是确定性的，不掺时间或随机数。
+    assert (
+        explainer._demo_cache_key(binding, explainer.DEMO_SHAPE_MECHANISM)
+        == mechanism_key
+    )
+
+
+def test_pre_mechanism_cached_rows_stay_inside_the_trusted_script_set() -> None:
+    """上一版只能翻页的脚本仍是「已知旧脚本」，否则旧缓存读完就变成静态。"""
+    assert (
+        PAGING_ONLY_SCRIPT_SHA256
+        in explainer._TRUSTED_LEGACY_EXECUTABLE_SCRIPT_SHA256
+    )
+
+
+def test_generation_persists_a_mechanism_demo_with_a_matching_message_count(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _stub_model(monkeypatch, [MECHANISM_RESPONSE])
+
+    result = explainer.get_or_generate_unit_explanation(
+        learning_unit_id=UNIT_ID, db_path=db_path
+    )
+
+    assert result["status"] == "generated"
+    assert result["demoShape"] == "mechanism"
+    assert result["demoFallbackReason"] is None
+    document = result["artifact"]["document"]
+    assert document["demoShape"] == "mechanism"
+    assert document["complexity"] == "interactive"
+    html = document["html"]
+    explainer.validate_interactive_html(html)
+    assert html.count('id="msg-') == len(MECHANISM_DEMO["messages"])
+    assert html.count('data-after="') == len(MECHANISM_DEMO["messages"])
+    assert 'min="0"' in html
+    assert f'max="{len(MECHANISM_DEMO["messages"])}"' in html
+    assert "SYN+ACK seq=y ack=x+1" in html
+    assert 'id="state-client"' in html
+    assert 'id="state-server"' in html
+    # verdicts 与 states 随滑杆由冻结脚本渲染，数据在 JSON 节点里。
+    assert "三步完成，双向通道才可用" in html
+
+
+def test_generation_degrades_an_invalid_mechanism_to_the_steps_template(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _stub_model(
+        monkeypatch,
+        [_mechanism_response(demo=_mutated_demo(_unknown_message_target))],
+    )
+
+    result = explainer.get_or_generate_unit_explanation(
+        learning_unit_id=UNIT_ID, db_path=db_path
+    )
+
+    assert result["status"] == "generated"
+    assert result["demoShape"] == "steps"
+    assert result["demoFallbackReason"].startswith("mechanism:")
+    document = result["artifact"]["document"]
+    assert document["demoShape"] == "steps"
+    assert document["demoFallbackReason"] == result["demoFallbackReason"]
+    html = document["html"]
+    explainer.validate_interactive_html(html)
+    assert 'min="1"' in html
+    assert 'id="msg-' not in html
+
+    # 读回同一条行：降级结果与原因一起留在缓存里，GET 不改写。
+    read = explainer.get_unit_explanation(learning_unit_id=UNIT_ID, db_path=db_path)
+    assert read["demoShape"] == "steps"
+    assert read["demoFallbackReason"] == result["demoFallbackReason"]
+
+
+def test_mechanism_html_escapes_model_text_and_refuses_markup() -> None:
+    """模型只给数据：标签里写 <script>/<img onerror> 只能变成文字。"""
+    demo = _copy(MECHANISM_DEMO)
+    demo["participants"][0]["name"] = "<b>客户端</b>"
+    demo["messages"][0]["label"] = "<script>alert(1)</script>"
+    demo["messages"][1]["note"] = "<img onerror=alert(2)>"
+    demo["verdicts"][0]["text"] = "<script>alert(3)</script>"
+
+    data = explainer._parse_model_response(_model_json(_mechanism_response(demo=demo)))
+    assert data["demoShape"] == "mechanism"
+
+    html = render_mechanism_html(
+        title=data["title"],
+        summary=data["summaryMarkdown"],
+        demo=data["demo"],
+        snapshot_template=explainer.SNAPSHOT_TEMPLATE,
+    )
+
+    explainer.validate_interactive_html(html)
+    assert "<script>alert" not in html
+    assert "<img onerror" not in html
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in html
+    assert "&lt;img onerror=alert(2)&gt;" in html
+    # JSON 数据节点同样不允许提前闭合 script 元素。
+    assert "\\u003cscript" in html
+
+
+def test_mechanism_demo_without_steps_still_builds_a_static_fallback(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _stub_model(monkeypatch, [_mechanism_response(steps=None)])
+
+    result = explainer.get_or_generate_unit_explanation(
+        learning_unit_id=UNIT_ID, db_path=db_path
+    )
+
+    assert result["demoShape"] == "mechanism"
+    blocks = result["artifact"]["document"]["fallbackBlocks"]
+    joined = "\n".join(
+        str(block.get("props", {}).get("text") or block.get("text") or "")
+        for block in blocks
+    )
+    assert "SYN+ACK seq=y ack=x+1" in joined
+
+
+def test_steps_shape_is_recorded_and_stays_a_cache_hit(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    model = _stub_model(monkeypatch, [INTERACTIVE_RESPONSE])
+
+    first = explainer.get_or_generate_unit_explanation(
+        learning_unit_id=UNIT_ID, db_path=db_path
+    )
+    assert first["demoShape"] == "steps"
+    assert first["demoFallbackReason"] is None
+    html = first["artifact"]["document"]["html"]
+    explainer.validate_interactive_html(html)
+    assert 'min="1"' in html
+    assert 'id="msg-' not in html
+
+    again = explainer.get_or_generate_unit_explanation(
+        learning_unit_id=UNIT_ID, force_interactive=True, db_path=db_path
+    )
+    assert len(model.calls) == 1
+    assert again["status"] == "cache_hit"
+    assert again["demoShape"] == "steps"
+
+
+def _write_pre_mechanism_row(db_path: Path) -> None:
+    """写出一行「上一版」的缓存：interactive + steps，且没有 demoShape。"""
+    binding = explainer._resolve_binding(
+        learning_unit_id=UNIT_ID, study_thread_id=None, db_path=db_path
+    )
+    explainer._store_explainer(
+        binding=binding,
+        complexity=explainer.COMPLEXITY_INTERACTIVE,
+        title=UNIT_TITLE,
+        summary_markdown=f"## {UNIT_TITLE}\n\n旧版翻页演示。",
+        html=explainer._render_interactive_html(
+            title=UNIT_TITLE,
+            summary="旧版翻页演示。",
+            steps=[{"label": "步骤一", "text": "旧版只翻页。", "page": None}],
+            snapshot_template=explainer.SNAPSHOT_TEMPLATE,
+        ),
+        fallback_blocks=[
+            {"id": "el_summary", "component": "markdown", "props": {"text": "旧版翻页演示。"}}
+        ],
+        snapshot_template=explainer.SNAPSHOT_TEMPLATE,
+        provenance=explainer.PROVENANCE_MODEL,
+        db_path=db_path,
+    )
+
+
+def test_force_interactive_replaces_a_pre_mechanism_row_once(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """旧的翻页演示不能被「命中」挡住：force 一次换成机制图，之后才命中。"""
+    _write_pre_mechanism_row(db_path)
+    model = _stub_model(monkeypatch, [MECHANISM_RESPONSE])
+
+    upgraded = explainer.get_or_generate_unit_explanation(
+        learning_unit_id=UNIT_ID, force_interactive=True, db_path=db_path
+    )
+    assert len(model.calls) == 1
+    assert upgraded["status"] == "regenerated"
+    assert upgraded["demoShape"] == "mechanism"
+    assert upgraded["artifact"]["document"]["demoShape"] == "mechanism"
+
+    again = explainer.get_or_generate_unit_explanation(
+        learning_unit_id=UNIT_ID, force_interactive=True, db_path=db_path
+    )
+    assert len(model.calls) == 1
+    assert again["status"] == "cache_hit"
+    assert again["demoShape"] == "mechanism"
