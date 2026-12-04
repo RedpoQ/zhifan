@@ -21,12 +21,11 @@
 
 笔记由 `material-journey` 与 `practice-journey` 覆盖；复习与排期由 `review-journey`（`scripts/drive/review-journey.mjs`）覆盖：
 
-
-
 - 复跑：`node .claude/skills/verify-zhifan-desktop/scripts/harness.mjs run review-journey --label review --record`
 - 候选 SHA（工作区复习会话，已并入 #387 的合并树）：`c4384fa5219d1a198140350f5ec0fdac7ccad5b3`
 - 状态：`VERIFIED`（今日到期卡闭环 + `review_schedules` 排期一致性 + 工作区复习会话的开始/作答/回读/结束；跨 UTC 日释放仍 `NOT RUN`）
-- 那次运行：25 项检查全过、11 个 proof，产物是 `api-review-session-answered.json`、`db-review-responses.json`、`api-workspace-review-session-after-restart.json` 等本地证据，`provider_calls=0`、`review_tasks=0`；`.logs/` 被忽略，仓库里没有原件，要证据就当场重跑。
+- 证据：`run` 打印的 `.logs/verify-desktop/<run-id>/evidence/`；`<run-id>` 是运行时的时间戳加 `--label`，`.logs/` 被 `.gitignore:69` 忽略，不进仓库，要证据就当场重跑。
+- 历史运行：该候选上跑过一次 25 项检查全过、11 个 proof 的运行（PR #400 合入，合并提交 `dbbd9b2d`），产物是 `api-review-session-answered.json`、`db-review-responses.json`、`api-workspace-review-session-after-restart.json` 等本地证据，`provider_calls=0`、`review_tasks=0`；这组数字属于那次运行，不当作重跑结论。
 
 ## Gotchas
 
