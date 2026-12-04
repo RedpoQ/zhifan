@@ -658,7 +658,10 @@ def test_integration_escalates_a_gate_definition_change(tmp_path: Path) -> None:
     assert result.returncode == 0, result.stderr
     assert values["backend_scope"] == "full"
     assert values["frontend_scope"] == "full"
-    assert values["run_tauri"] == "true"
+    # The Rust build follows the Rust surface, not the escalation: `verify.sh` is
+    # shell, and the full frontend stage already runs the same `npm run build`.
+    # The case where the surface did change keeps `true` below.
+    assert values["run_tauri"] == "false"
     assert values["fallback"] == "true"
     assert "CI gate definition changed" in values["reason"]
 
@@ -797,3 +800,54 @@ def test_unpinned_frontend_file_alone_skips_the_backend_job(tmp_path: Path) -> N
 
     assert result.returncode == 0, result.stderr
     assert values["run_backend"] == "false"
+
+
+def test_gate_definition_change_skips_the_rust_build_when_no_rust_surface_changed(
+    tmp_path: Path,
+) -> None:
+    """A gate edit must still prove the gate, not rebuild Rust.
+
+    Measured on the CI host: the tauri job (`cargo test` + `npm run tauri build
+    -- --no-bundle`) took 303-498 s and sat on the critical path of every
+    escalated run. Escalating a planner mapping edit to `full` is honest - the
+    plan must be proven end to end - but the Rust build answers a question only
+    a Rust-surface change asks, and the full frontend stage already runs the
+    same `npm run build`.
+    """
+    root, base = _repo(
+        tmp_path,
+        {
+            "scripts/plan-verification.py": "# planner\n",
+            "backend/tests/test_verification_plan.py": "def test_plan():\n    pass\n",
+        },
+    )
+    _change(root, "scripts/plan-verification.py", "# planner\n# mapping\n")
+
+    result, values = _plan(root, base, integrate=True)
+
+    assert result.returncode == 0, result.stderr
+    assert values["fallback"] == "true"
+    assert values["reason"].startswith("CI gate definition changed")
+    assert values["backend_scope"] == "full"
+    assert values["frontend_scope"] == "full"
+    assert values["run_tauri"] == "false"
+
+
+def test_gate_definition_change_still_builds_rust_when_the_rust_surface_changed(
+    tmp_path: Path,
+) -> None:
+    root, base = _repo(
+        tmp_path,
+        {
+            "scripts/verify.sh": "#!/usr/bin/env bash\n",
+            "frontend/src-tauri/Cargo.toml": "[package]\nname = \"app\"\n",
+        },
+    )
+    _change(root, "scripts/verify.sh", "#!/usr/bin/env bash\n# changed\n")
+    _change(root, "frontend/src-tauri/Cargo.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\n")
+
+    result, values = _plan(root, base, integrate=True)
+
+    assert result.returncode == 0, result.stderr
+    assert values["fallback"] == "true"
+    assert values["run_tauri"] == "true"
