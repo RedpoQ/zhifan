@@ -310,7 +310,9 @@ Three conclusions the pool configuration rests on:
 1. **Four heavy jobs on this host is still a throughput win.** Per-job latency
    roughly triples, but the host finishes 4 jobs in the time it needs for 1.8, so
    serialising the pool would trade away half the capacity. The pool keeps four
-   slots and the per-job worker counts it already has.
+   slots and the per-job worker counts it already has. `BACKEND_JOBS=2` and
+   `VITEST_MAX_WORKERS=2` were measured as candidates and both make every cell
+   worse, so neither is applied.
 2. **A separate Tauri label buys nothing today.** A label only adds capacity when
    it names a different host. `vps-03` is not provisioned for it and its measured
    2 vCPU already take 16 m 53 s for `backend --full`. The remaining Tauri cost is
@@ -322,11 +324,49 @@ Three conclusions the pool configuration rests on:
    one checkout or places it on the wrong filesystem reports failures that are not
    real.
 
+## Rust build cache
+
+The `tauri` job reuses one host directory as `CARGO_TARGET_DIR`. Two repository
+variables control it, so no host path appears in this repository:
+
+| Variable | Effect |
+| --- | --- |
+| `ZHIFAN_CI_CARGO_TARGET_DIR` | Absolute host path. Unset, the job compiles from scratch into the checkout as before. |
+| `ZHIFAN_CI_CARGO_CLEAN` | `true` deletes that path once, before the build. |
+
+The `tauri` job's `Prepare the Rust build cache` step validates the path, applies
+the clean switch, writes `CARGO_TARGET_DIR` to `$GITHUB_ENV`, prints the current
+size and free space, and fails when the filesystem has under 5 GiB free. That
+floor is the one `install-runner.sh` already refuses to run under, so it is not a
+second invented threshold.
+
+One value is enough for the whole local pool. The setting assumes the runners on
+the host share an account and therefore a `$HOME`; if a host gives each runner its
+own account, give each the same directory explicitly rather than relying on
+`$HOME` expansion.
+
+Size: **4.8 GiB** for the debug and release profiles of this workspace. It was
+still 4.8 GiB after a second source tree had built into it, so the dependency
+artifacts are shared and a second tree adds a partial rebuild rather than a second
+tree. Treat 4.8 GiB as the budget for one host, not one branch.
+
+When to revert: clear `ZHIFAN_CI_CARGO_TARGET_DIR` and delete the directory. The
+step then prints a notice and the job compiles from scratch, which is the
+pre-#423 behaviour with no other change.
+
+When to force a clean: after a Cargo, `rustc`, or system library change that leaves
+the cache in a state you do not trust. Cargo's own fingerprints already cover a
+source, `build.rs`, `tauri.conf.json`, capability, dependency and `rustc` version
+change, so a clean is a recovery action, not routine maintenance.
+
 ## One runner, one job
 
 A single runner executes one job at a time. The pool runs independent jobs
 concurrently. Keep each runner's install tree and work directory separate.
 The workflow caps parallelism per backend and frontend job to share the host.
+The one deliberate exception is the Rust build cache: shared crates are worth
+reusing across runners, and Cargo's build-directory lock makes the sharing safe
+at the cost of a short wait, as measured above.
 
 ## VPS install
 
