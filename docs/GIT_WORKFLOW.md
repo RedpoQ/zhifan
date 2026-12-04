@@ -166,6 +166,28 @@ git merge-base --is-ancestor "$base" "$head" &&
   A nonzero result means the range leaves the agreed scope or is not based on the
   assigned base: check before merging.
 
+## Worktree and gate cost
+
+A new task normally needs a new branch, not a new checkout. `scripts/worktree-new.sh` also installs its own
+dependencies, so every extra tree costs a `node_modules` + Python venv (about 460 MB) and a slow first test run.
+
+Reuse a finished tree instead, with `scripts/worktree-switch.sh <branch> <path>`:
+
+- it refuses a tree with uncommitted work, a path git does not know as a worktree, the main checkout, and — the one
+  that matters with parallel agents — a tree where a live process is working, so two owners can never share one tree;
+- it fetches `origin/main` and puts the tree on a fresh branch at the same base `worktree-new.sh` would have used;
+- it reports whether the installed dependencies are still usable, so "reuse" never turns into a mysterious import error.
+
+Delete a finished tree (`scripts/worktree-cleanup.sh --apply` or `git worktree remove`) once its PR is merged; ten finished
+trees held about 5 GB here. Copy out any gitignored evidence you still need first — removing a tree deletes it.
+
+**Local gate vs CI.** A pull request's CI run is accepted evidence for that head tree, so running the same full scope
+locally first only duplicates the cost (about 240 s of a saturated machine plus the CI wait). Run
+`scripts/verify.sh changed --base origin/main` locally when the change touches the blast radius that a red CI would
+report slowly and vaguely — storage and database access, migrations, the gate scripts themselves, workflow files — and
+otherwise let CI prove it and put the run link in the PR body. Never claim a merge on a run whose `head_tree` does not
+match the merged tree.
+
 ## Evidence reuse
 
 Root verifies the delivered diff scope, SHA/tree and evidence provenance. Reuse an Owner's valid evidence when it covers the same tree and environment and its logs are traceable.
