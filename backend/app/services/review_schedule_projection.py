@@ -1,0 +1,154 @@
+"""Today-desk projection of manual check schedules (#119).
+
+Why this module exists: the today desk read only ReviewSession's open sessions
+and Release's FSRS cards, so a manual "check again tomorrow" wrote a
+``review_schedules`` row that no surface ever consumed. Once the source session
+closed, both lists on the desk were empty even though the check was overdue.
+This is the read-only projection that turns those rows into desk items.
+
+Boundaries:
+
+* the schedule's state, transitions and due date stay owned by
+  ``review_session_service``; this module reads them through that module's
+  public ``list_schedules`` and adds nothing but the desk's due/not-yet/unknown
+  classification and the destination that resumes the work;
+* the classification compares **instants** in UTC (``due_at <= now``), the same
+  rule Release's queue applies (``fsrs_repository.list_due_cards``). A local
+  date is a formatting decision made from the same instant where it is shown;
+  no per-user timezone is invented here, and no day boundary is re-defined.
+  ``now`` is a parameter so a test never waits for midnight;
+* a schedule with no usable date is reported as ``unknown``. It is never counted
+  as zero due items, and a failed read never renders as "nothing due";
+* nothing is copied into FSRS, no second persistent queue is created, and no
+  schedule row is written, reopened or rewritten. Returns a fresh read only
+  (ARCHITECTURE_CONTRACT §6).
+"""
+from __future__ import annotations
+
+from contextlib import closing
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from app.services import review_session_service
+from app.services.review_session_service import ReviewSessionError
+from app.storage.database import get_readonly_connection
+from app.storage.study_thread_repository import thread_id_for_review_session
+
+#: The only schedule state the desk may show. ``deferred`` / ``ignored`` /
+#: ``reviewed`` are explicit decisions recorded in the schedule itself; the desk
+#: does not overrule them (issue #119 forbids a second authority over state).
+DESK_STATES = ("scheduled",)
+
+DUE = "due"
+FUTURE = "future"
+UNKNOWN = "unknown"
+
+READY = "ready"
+MISSING = "missing"
+
+DEFAULT_LIMIT = 20
+
+_STATUS_ORDER = {DUE: 0, FUTURE: 1, UNKNOWN: 2}
+
+
+def _instant(value: str | None) -> datetime | None:
+    """Parse one stored ``due_at``; ``None`` when there is no usable instant.
+
+    ``review_schedules.due_at`` is caller-supplied ISO text, so it can carry any
+    offset. Comparing the text would order ``09:00+08:00`` before ``02:00Z``
+    even though it happens later, which is why every comparison here is made on
+    the parsed instant.
+    """
+    if value is None:
+        return None
+    text = value.strip()
+    if not text:
+        return None
+    try:
+        parsed = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
+
+
+def _due_status(due_at: datetime | None, current: datetime) -> str:
+    if due_at is None:
+        return UNKNOWN
+    # The boundary counts as due: a check scheduled exactly for this instant is
+    # not "still in the future", the same ``due_at <= now`` rule Release uses.
+    return DUE if due_at <= current else FUTURE
+
+
+def _source(conn, session_id: str | None) -> tuple[dict[str, Any] | None, str]:
+    """The session a row came from, and whether that source is still usable."""
+    if session_id is None:
+        return None, MISSING
+    try:
+        session = review_session_service.get_session_in_tx(
+            conn, session_id, include_records=False
+        )
+    except ReviewSessionError:
+        return None, MISSING
+    return session, READY
+
+
+def read_today_checks(
+    *,
+    db_path: Path | str,
+    now: datetime | None = None,
+    limit: int = DEFAULT_LIMIT,
+) -> dict[str, Any]:
+    """Manual check schedules the today desk must show, newest facts first.
+
+    Ordering: due before later, then unknown dates, and within a group by the
+    parsed instant. A future check is reported, not hidden: the desk has to say
+    "this is scheduled for Friday" without pretending it is due today.
+    """
+    current = (datetime.now(UTC) if now is None else now).astimezone(UTC)
+    rows = review_session_service.list_schedules(
+        db_path=db_path, states=DESK_STATES, limit=max(1, min(int(limit), 200))
+    )
+
+    items: list[dict[str, Any]] = []
+    with closing(get_readonly_connection(db_path)) as conn:
+        conn.execute("BEGIN;")
+        for row in rows:
+            session_id = row["sessionId"]
+            session, source_status = _source(conn, session_id)
+            due_at = _instant(row["dueAt"])
+            status = _due_status(due_at, current)
+            items.append(
+                {
+                    "scheduleId": row["id"],
+                    "sessionId": session_id,
+                    "dueAt": row["dueAt"],
+                    "dueStatus": status,
+                    "state": row["state"],
+                    "revision": row["revision"],
+                    # The schedule froze its own scope when it was created, so a
+                    # row whose session is gone can still say what it is about.
+                    "scopeKind": row["scopeKind"],
+                    "scope": row["scope"],
+                    "title": None if session is None else session["title"],
+                    "sessionState": None if session is None else session["state"],
+                    "sourceStatus": source_status,
+                    "threadId": (
+                        None
+                        if source_status != READY
+                        else thread_id_for_review_session(conn, str(session_id))
+                    ),
+                    # A check schedule never carries a mastery judgement.
+                    "mastery": None,
+                    "capabilityConclusion": None,
+                }
+            )
+
+    items.sort(
+        key=lambda item: (
+            _STATUS_ORDER[item["dueStatus"]],
+            _instant(item["dueAt"]) or current,
+            item["scheduleId"],
+        )
+    )
+    return {"items": items}

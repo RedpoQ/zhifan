@@ -30,6 +30,8 @@ vi.mock('@/lib/api', async (importOriginal) => {
 })
 vi.mock('@/lib/clients/review', () => ({
   listReviewSessions: vi.fn().mockResolvedValue({ sessions: [], truncated: false }),
+  // 首页也读手动排期投影（#119）：模块 mock 必须覆盖页面用到的出口。
+  listTodayChecks: vi.fn().mockResolvedValue([]),
 }))
 vi.mock('@/lib/clients/study-threads', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/clients/study-threads')>()

@@ -230,6 +230,34 @@ def find_threads_for_unit(
     )
 
 
+def thread_id_for_review_session(
+    conn: sqlite3.Connection, review_session_id: str
+) -> str | None:
+    """The live thread page that owns this review session, if any.
+
+    Two pointers can name one session: the thread's own ``review_session_id``
+    and a challenge inside it (``study_thread_challenges.review_session_id``),
+    which is the session a thread's manual check schedule is usually written
+    against. The thread's own pointer wins, so a desk row returns to the thread
+    that started the work rather than to the newest challenge that referenced
+    the same session.
+
+    This is a reverse read of the bindings, not a second authority over them:
+    both columns stay the fact, and nothing is written here.
+    """
+    row = conn.execute(
+        "SELECT id AS thread_id FROM study_threads"
+        " WHERE deleted_at IS NULL AND review_session_id = ?"
+        " UNION ALL "
+        "SELECT t.id AS thread_id FROM study_thread_challenges c"
+        " JOIN study_threads t ON t.id = c.thread_id"
+        " WHERE t.deleted_at IS NULL AND c.review_session_id = ?"
+        " LIMIT 1;",
+        (review_session_id, review_session_id),
+    ).fetchone()
+    return None if row is None else str(row["thread_id"])
+
+
 # ---------------------------------------------------------------------------
 # study_thread_checkpoints (append-only)
 # ---------------------------------------------------------------------------

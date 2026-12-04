@@ -9,7 +9,14 @@
  *   不会在 append-only 的 `review_hints` / `review_responses` 里多出一行。
  */
 
-import { ReviewApiError, type ReviewPrompt, type ReviewSchedule, type ReviewSession } from '@/lib/clients/review'
+import {
+  ReviewApiError,
+  type ReviewPrompt,
+  type ReviewSchedule,
+  type ReviewScope,
+  type ReviewScopeKind,
+  type ReviewSession,
+} from '@/lib/clients/review'
 import { calendarDayDelta, isLocalDate } from '@/lib/local-date'
 
 import { REVIEW_SCOPE_KIND_LABELS } from './review-labels'
@@ -19,18 +26,30 @@ function readString(record: Record<string, unknown>, key: string): string | null
   return typeof value === 'string' && value.trim().length > 0 ? value.trim() : null
 }
 
-function scopeRecord(session: ReviewSession): Record<string, unknown> {
+function scopeRecord(session: ScopeLabeled): Record<string, unknown> {
   const scope = session.scope
   return scope && typeof scope === 'object' ? (scope as Record<string, unknown>) : {}
+}
+
+/**
+ * 一个范围可读名所需的全部事实。`ReviewSession` 与今日学习台的手动排期投影
+ * 条目都带这三样，所以排期行不另写一套标签规则。
+ */
+export type ScopeLabeled = {
+  title: string | null
+  scopeKind: ReviewScopeKind | null
+  scope: ReviewScope | null
 }
 
 /**
  * 复习范围的可读名：优先用后端给的 `label` / `title`，没有就退回 id，
  * 但不把 id 说成标题。
  */
-export function scopeLabel(session: ReviewSession): string {
+export function scopeLabel(session: ScopeLabeled): string {
   const scope = scopeRecord(session)
   if (session.title && session.title.trim()) return session.title.trim()
+  const kind = session.scopeKind
+  if (kind === null) return '未命名复习'
   const byKind: Record<string, string | null> = {
     concept: readString(scope, 'label'),
     note: readString(scope, 'title'),
@@ -38,7 +57,7 @@ export function scopeLabel(session: ReviewSession): string {
     capability: readString(scope, 'label'),
     phase: readString(scope, 'label'),
   }
-  const preferred = byKind[session.scopeKind] ?? null
+  const preferred = byKind[kind] ?? null
   if (preferred) return preferred
   const idKey: Record<string, string> = {
     concept: 'conceptId',
@@ -47,8 +66,8 @@ export function scopeLabel(session: ReviewSession): string {
     capability: 'capabilityId',
     phase: 'phaseId',
   }
-  const id = readString(scope, idKey[session.scopeKind] ?? '')
-  const kindLabel = REVIEW_SCOPE_KIND_LABELS[session.scopeKind] ?? session.scopeKind
+  const id = readString(scope, idKey[kind] ?? '')
+  const kindLabel = REVIEW_SCOPE_KIND_LABELS[kind] ?? kind
   return id ? `${kindLabel} ${id}` : `未命名${kindLabel}`
 }
 
