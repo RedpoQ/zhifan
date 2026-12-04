@@ -77,6 +77,7 @@ import sqlite3
 import subprocess
 import sys
 import time
+from datetime import datetime, timezone
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -1140,38 +1141,59 @@ def step6_review_queue(ctx: Context) -> tuple[bool, list[str]]:
     detail.append(f"本次新建 fsrs_cards={sorted(fresh_ids)}")
     detail.append(f"其中答错题的卡={sorted(expected_wrong)}")
 
-    # A card becomes visible in 今日到期卡 only once its due_at has passed, and the
-    # scheduler may put it a couple of minutes out, so wait for the card itself
-    # instead of for "some queue link".
+    # 今日到期卡 renders one page (5 links, ordered by due_at). A card that is
+    # due but sorts after the fifth one is therefore absent from the page without
+    # being unscheduled, so the primary facts are read from what the app wrote and
+    # the page is reported next to them instead of standing in for them.
     appeared = ctx.wait_for(
         lambda: any(card in (ctx.text() or "") for card in expected_wrong),
-        timeout=220,
+        timeout=45,
         interval=5.0,
         what="本次答错的卡出现在今日到期卡",
     )
     tree = ctx.text()
     ctx.save("06-review-queue.uia.txt", tree)
     queued = set(re.findall(r"/review/due/([\w\-]+)", tree))
-    detail.append(f"今日到期卡链接={sorted(queued)}")
     wrong_in = bool(expected_wrong) and any(card in queued for card in expected_wrong)
     right_ids = {f"q-{a['index']}" for a in right}
     right_in = any(
         card in queued for card in fresh_ids if any(card.endswith(i) for i in right_ids)
     )
-    detail += [
-        f"答错的题在队列里={wrong_in}（等卡到期上屏={appeared}）",
-        f"答对的题不在队列里={not right_in}",
-    ]
-    card_ok = bool(fresh)
+
+    now = datetime.now(timezone.utc)
+    due_ok, due_note = False, "没有答错题的卡"
+    for row in fresh:
+        if row["id"] in expected_wrong:
+            try:
+                due_at = datetime.fromisoformat(row["due_at"].replace("Z", "+00:00"))
+                if due_at.tzinfo is None:
+                    due_at = due_at.replace(tzinfo=timezone.utc)
+                due_ok = due_at <= now
+                due_note = f"due_at={due_at.isoformat()}（现在 {now.isoformat()}）"
+            except ValueError as exc:
+                due_note = f"due_at 解析失败：{exc}"
+    pack_prefixes = {card.split("-q-")[0] for card in expected_wrong}
+    right_card_ids = {
+        card
+        for card in fresh_ids
+        if any(card.startswith(prefix + "-q-") for prefix in pack_prefixes)
+        and any(card.endswith(i) for i in right_ids)
+    }
+    right_scheduled = bool(right_card_ids)
     expected_resources = {card.split("pack-card-", 1)[1] for card in expected_wrong}
     observed = {row["resource_id"] for row in observations if row["resource_id"]}
     wrong_observed = bool(expected_resources) and expected_resources <= observed
+    page_capped = len(queued) >= 5
+
     detail += [
-        f"fsrs_cards 有排期={card_ok}",
+        f"答错题的卡已到期={due_ok}（{due_note}）",
+        f"今日到期卡链接={sorted(queued)}（一页 5 条，按 due_at 排）",
+        f"答错题在这一页上={wrong_in}；没在这一页时页是否已满={page_capped}",
+        f"答对题没有排期={not right_scheduled}（本次新建的卡里没有它：{sorted(right_card_ids)}）",
         f"答错题的 learning_observations={sorted(expected_resources)} 全部存在={wrong_observed}",
-        f"同一题目在复习队列与观测记录里都只出现一次={len(expected_wrong) == 1}",
     ]
-    return wrong_in and not right_in and card_ok and wrong_observed, detail
+    ok = due_ok and not right_scheduled and wrong_observed and (wrong_in or page_capped)
+    return ok, detail
 
 
 def step7_close(ctx: Context) -> tuple[bool, list[str]]:
