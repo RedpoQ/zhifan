@@ -696,6 +696,11 @@ def _call_model(
             ),
         )
     except (LLMRequestError, LLMResponseError, LLMClientError) as exc:
+        # The user-facing code stays frozen (``PROVIDER_REQUEST_FAILED``), but the
+        # log must carry the cause: a bare 502 with no reason is why an overnight
+        # soak could only classify this as "provider_error" 45 rounds in a row
+        # (#438) and why the timeout regression in #435 was invisible.
+        logger.warning("explainer provider call failed: %r", exc)
         raise ExplainerError("PROVIDER_REQUEST_FAILED", "AI Provider 请求失败。", 502) from exc
     data = _parse_model_response(raw)
     if no_material:
