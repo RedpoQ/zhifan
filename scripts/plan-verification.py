@@ -53,6 +53,10 @@ VALIDATION_TOOLS = (
         "scripts/verify-folder-import.py",
         (*BASELINE_VALIDATION_TESTS, "tests/test_verify_folder_import_script.py"),
     ),
+    ValidationTool(
+        "scripts/soak-real-flow.py",
+        (*BASELINE_VALIDATION_TESTS, "tests/test_soak_real_flow_script.py"),
+    ),
     ValidationTool("scripts/agent-handoff.sh", ("tests/test_dev_loop_scripts.py",)),
     ValidationTool("scripts/pr-body.sh", ("tests/test_dev_loop_scripts.py",)),
     ValidationTool("scripts/task-brief.sh", ("tests/test_dev_loop_scripts.py",)),
