@@ -242,6 +242,131 @@ def test_capability_reports_the_single_candidate_fallback(
 
 
 # ---------------------------------------------------------------------------
+# Connectivity: "configured" and "answers" are two different facts (#413)
+# ---------------------------------------------------------------------------
+
+
+def _http_client(
+    status: int,
+    *,
+    models: tuple[str, ...] = (),
+    calls: list[tuple[str, float | None]] | None = None,
+):
+    """A provider that answers ``status``; records what it was asked.
+
+    ``calls`` keeps the URL and the timeout the probe handed to the client, so a
+    test can prove both the request count and that the budget is bounded without
+    sleeping.
+    """
+
+    class _Response:
+        status_code = status
+
+        def json(self) -> dict[str, object]:
+            return {"data": [{"id": model_id} for model_id in models]}
+
+    class _Client:
+        def __init__(self, **kwargs: object) -> None:
+            self._timeout = kwargs.get("timeout")
+
+        def __enter__(self) -> "_Client":
+            return self
+
+        def __exit__(self, *_exc: object) -> bool:
+            return False
+
+        def get(self, url: str, **_kwargs: object) -> _Response:
+            if calls is not None:
+                calls.append((url, self._timeout))  # type: ignore[arg-type]
+            return _Response()
+
+        def post(self, _url: str, **_kwargs: object) -> _Response:
+            # The startup probe reads the model list only: one chat request would
+            # cost money for an answer the settings screen cannot use.
+            raise AssertionError("the connectivity probe must not send a chat request")
+
+    return lambda **_kwargs: _Client()
+
+
+def test_capability_separates_an_unreachable_provider_from_a_missing_one(
+    db_path: Path, tmp_path: Path, runtime: FakeRuntime
+) -> None:
+    """A key that is refused is not the same state as no configuration at all."""
+
+    services = _wire(db_path, tmp_path, runtime)
+    _create("alpha")
+    services.providers._http_client = _http_client(401)
+
+    connectivity = services.connectivity.probe_once()
+    assert connectivity.status == "unreachable"
+
+    body = _client().get("/api/agent/capability").json()
+
+    # Nothing is *missing* (the configuration is complete and authenticates), yet
+    # the endpoint refuses the request: the two facts stay apart.
+    assert body["reason"] is None
+    assert body["selectionReady"] is True
+    assert body["providerConnectivity"]["status"] == "unreachable"
+    assert body["providerConnectivity"]["httpStatus"] == 401
+    assert body["providerConnectivity"]["providerId"] == "alpha"
+
+
+def test_capability_reads_a_reachable_provider_as_reachable(
+    db_path: Path, tmp_path: Path, runtime: FakeRuntime
+) -> None:
+    services = _wire(db_path, tmp_path, runtime)
+    _create("alpha")
+    services.providers._http_client = _http_client(200, models=("model-a",))
+
+    services.connectivity.probe_once()
+
+    body = _client().get("/api/agent/capability").json()
+
+    assert body["providerConnectivity"]["status"] == "reachable"
+    assert body["providerConnectivity"]["httpStatus"] == 200
+
+
+def test_capability_reports_unknown_connectivity_before_any_probe(
+    db_path: Path, tmp_path: Path, runtime: FakeRuntime
+) -> None:
+    """"Not checked yet" must not read as "broken" (a probe is not free)."""
+
+    services = _wire(db_path, tmp_path, runtime)
+    _create("alpha")
+
+    body = _client().get("/api/agent/capability").json()
+
+    assert body["providerConnectivity"]["status"] == "unknown"
+    assert body["providerConnectivity"]["httpStatus"] is None
+    assert body["providerConnectivity"]["providerId"] is None
+
+
+def test_the_startup_probe_asks_the_provider_once_with_a_bounded_timeout(
+    db_path: Path, tmp_path: Path, runtime: FakeRuntime
+) -> None:
+    """One ``GET /models`` on a background thread: no retry loop, no hang."""
+
+    services = _wire(db_path, tmp_path, runtime)
+    _create("alpha")
+    calls: list[tuple[str, float | None]] = []
+    services.providers._http_client = _http_client(401, calls=calls)
+
+    thread = services.connectivity.start()
+    assert thread is not None
+    thread.join(timeout=10)
+
+    assert len(calls) == 1
+    url, timeout = calls[0]
+    assert url.endswith("/models")
+    assert timeout is not None and timeout <= 8.0
+    # A repeated startup hook (a second composition in the same process) must not
+    # probe again: the slot is taken and the answer is already published.
+    assert services.connectivity.start() is None
+    assert len(calls) == 1
+    assert services.connectivity.snapshot().status == "unreachable"
+
+
+# ---------------------------------------------------------------------------
 # A run without profileId follows the same rule
 # ---------------------------------------------------------------------------
 

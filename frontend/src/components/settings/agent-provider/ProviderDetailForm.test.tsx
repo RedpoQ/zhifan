@@ -363,3 +363,82 @@ describe('ProviderDetailForm 地址变更与启用归属', () => {
     )
   })
 })
+
+/**
+ * #413：填好 base_url + key 之后应该自动试一次 `/models`。
+ *
+ * 这三件事一起钉住：防抖（连打三次字段只发一次）、失败要说清原因、
+ * 失败之后能手动重试而不是刷新页面重来。
+ */
+describe('ProviderDetailForm 模型自动发现 (#413)', () => {
+  it('probes the typed endpoint once, explains a refusal, and retries on demand', async () => {
+    let attempt = 0
+    const calls = stubBackend((call) => {
+      if (call.method === 'POST' && call.path === '/api/agent/providers/probe') {
+        attempt += 1
+        if (attempt === 1) {
+          return {
+            body: {
+              reachable: false,
+              httpStatus: 401,
+              latencyMs: 12,
+              modelIds: [],
+              message: 'the provider answered HTTP 401: Invalid API Key',
+              providerId: 'alpha',
+              providerName: 'Alpha',
+              modelsEndpoint: 'alpha.example.invalid/v1/models',
+              authDelivery: 'sent',
+            },
+          }
+        }
+        return {
+          body: {
+            reachable: true,
+            httpStatus: 200,
+            latencyMs: 20,
+            modelIds: ['alpha-1', 'alpha-2'],
+            message: 'HTTP 200，模型列表可访问（未验证对话）',
+            providerId: 'alpha',
+            providerName: 'Alpha',
+            modelsEndpoint: 'alpha.example.invalid/v1/models',
+            chatVerified: false,
+            authDelivery: 'sent',
+          },
+        }
+      }
+      return { status: 404 }
+    })
+
+    render(
+      <ProviderDetailForm
+        provider={null}
+        onSaved={vi.fn()}
+        onDeleted={vi.fn()}
+        onCancelNew={vi.fn()}
+      />,
+    )
+
+    fireEvent.change(screen.getByLabelText('名称'), { target: { value: 'Alpha' } })
+    fireEvent.change(screen.getByLabelText('服务地址'), {
+      target: { value: 'https://alpha.example.invalid/v1' },
+    })
+    fireEvent.change(screen.getByLabelText('API 密钥'), {
+      target: { value: 'sk-test-not-a-real-key' },
+    })
+
+    const probes = () => calls.filter((call) => call.path === '/api/agent/providers/probe')
+    // 防抖：三个字段的输入折叠成一次探测，且探的就是刚填进去的那份草稿。
+    await waitFor(() => expect(probes()).toHaveLength(1), { timeout: 3000 })
+    expect(probes()[0].body).toMatchObject({
+      baseUrl: 'https://alpha.example.invalid/v1',
+      apiKey: 'sk-test-not-a-real-key',
+    })
+
+    const notice = await screen.findByTestId('detail-probe')
+    expect(notice).toHaveTextContent('401')
+
+    fireEvent.click(screen.getByRole('button', { name: '重新获取模型' }))
+    await waitFor(() => expect(probes()).toHaveLength(2), { timeout: 3000 })
+    await screen.findByTestId('recommended-model-list')
+  })
+})
