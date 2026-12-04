@@ -44,3 +44,90 @@ def test_commentary_returns_attributed_text_and_rejects_blank_reply(monkeypatch)
     client.output = "  "
     with pytest.raises(LLMResponseError):
         study_thread_coaching.comment_on_response(**params)
+
+
+# 真实模型（opencode-go/deepseek-v4.1-flash，2026-12-04）会按自己的习惯返回
+# {"title":…, "questions":[{kind, question, options}]}，而不是 items/prompt。
+# 出题因此 503 MODEL_GENERATION_FAILED。形状不同不代表内容不可用：这些别名
+# 指向同一份数据，所以解析器接受它们，而不是把整次出题判死。
+def test_parse_structured_pack_accepts_questions_and_question_aliases() -> None:
+    reply = json.dumps(
+        {
+            "title": "三次握手随堂练习",
+            "questions": [
+                {
+                    "kind": "true_false",
+                    "question": "三次握手同步的是双方初始序列号与收发能力。",
+                    "options": [
+                        {"key": "true", "label": "正确", "explanation": "资料原文。", "isCorrect": True},
+                        {"key": "false", "label": "错误", "explanation": "与资料矛盾。", "isCorrect": False},
+                    ],
+                },
+                {
+                    "kind": "single_choice",
+                    "question": "省掉第三次握手时，被动方无法确认什么？",
+                    "options": [
+                        {"key": "A", "label": "自己的 ISN 是否被确认", "explanation": "资料原文。", "isCorrect": True},
+                        {"key": "B", "label": "网络是否可达", "explanation": "不是这一步的内容。", "isCorrect": False},
+                    ],
+                },
+            ],
+        },
+        ensure_ascii=False,
+    )
+
+    parsed = study_thread_coaching.parse_structured_pack(reply)
+
+    assert parsed["hint"] == ""
+    assert [item["prompt"] for item in parsed["items"]] == [
+        "三次握手同步的是双方初始序列号与收发能力。",
+        "省掉第三次握手时，被动方无法确认什么？",
+    ]
+    assert parsed["items"][1]["options"][0]["key"] == "A"
+
+
+def test_generated_pack_asks_for_a_literal_shape_example(monkeypatch) -> None:
+    """提示词必须给出字面示例：只说 items/prompt 时模型会换成自己的形状。"""
+
+    client = RecordingClient(
+        json.dumps(
+            {
+                "hint": "先想 B 的确认清单。",
+                "items": [
+                    {
+                        "kind": "true_false",
+                        "prompt": "三次握手同步双方 ISN。",
+                        "options": [
+                            {"key": "true", "label": "正确", "explanation": "资料。", "isCorrect": True},
+                            {"key": "false", "label": "错误", "explanation": "资料。", "isCorrect": False},
+                        ],
+                    },
+                    {
+                        "kind": "single_choice",
+                        "prompt": "省掉第三次握手缺什么确认？",
+                        "options": [
+                            {"key": "A", "label": "自己的 ISN", "explanation": "资料。", "isCorrect": True},
+                            {"key": "B", "label": "对端可达", "explanation": "资料。", "isCorrect": False},
+                        ],
+                    },
+                ],
+            },
+            ensure_ascii=False,
+        )
+    )
+    captured: dict[str, str] = {}
+
+    def answer_with_context(*, question: str, context: str) -> str:
+        captured["question"] = question
+        captured["context"] = context
+        return client.output
+
+    client.answer_with_context = answer_with_context  # type: ignore[method-assign]
+    monkeypatch.setattr(study_thread_coaching, "require_client", lambda: (client, "fixture"))
+
+    study_thread_coaching.generate_structured_pack(
+        {"task": "理解三次握手", "sourceText": "资料正文", "noteDraft": ""}
+    )
+
+    assert '"items"' in captured["question"]
+    assert '"kind":"true_false"' in captured["question"].replace(" ", "")

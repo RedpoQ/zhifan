@@ -7,7 +7,6 @@ from pathlib import Path
 import pytest
 
 from app.services.learning_unit_service import (
-    _auto_chunks_per_unit,
     _extract_difficulties,
     _extract_key_points,
     _extract_summary,
@@ -165,14 +164,18 @@ def test_generate_learning_units_for_document(db: Path) -> None:
     _seed_document(db)
     units = generate_learning_units_for_document("doc-001", db_path=db, chunks_per_unit=2)
     assert len(units) == 2  # 4 chunks / 2 per unit = 2 units
-    assert units[0].title == "第一章 介绍"
+    # The seeded chunks have no heading path, so the material names its chapters.
+    assert [unit.title for unit in units] == ["测试文档", "测试文档（2）"]
     assert units[0].summary
     assert units[0].key_points
     assert units[0].source_refs
     assert units[0].source_refs[0].page >= 1
 
 
-def test_generate_learning_units_falls_back_for_invalid_title_fragments(db: Path) -> None:
+def test_generate_learning_units_names_a_heading_less_material(
+    db: Path,
+) -> None:
+    """A body line is never promoted to a chapter title (#396)."""
     from datetime import UTC, datetime
 
     document_id = "doc-fragment"
@@ -217,11 +220,10 @@ def test_generate_learning_units_falls_back_for_invalid_title_fragments(db: Path
         conn.commit()
 
     units = generate_learning_units_for_document(document_id, db_path=db, chunks_per_unit=1)
-    # No ordinal prefix: an unusable candidate is neutral text, the usable one is
-    # its own heading, and neither carries a source locator.
+    # Neither a half sentence nor a body line names a chapter: the material does.
     assert [unit.title for unit in units] == [
-        "未命名小节",
-        "正常标题内容",
+        "残片测试",
+        "残片测试（2）",
     ]
 
 
@@ -245,27 +247,13 @@ def test_save_learning_units(db: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# 动态聚合策略测试
+# 归组规则：一个顶层章节一个单元（#396、#414）
 # ---------------------------------------------------------------------------
 
 
-def test_auto_chunks_per_unit_small_doc() -> None:
-    """chunk_count <= 20 时，chunks_per_unit 应为 1。"""
-    assert _auto_chunks_per_unit(1) == 1
-    assert _auto_chunks_per_unit(3) == 1
-    assert _auto_chunks_per_unit(10) == 1
-    assert _auto_chunks_per_unit(20) == 1
-
-
-def test_auto_chunks_per_unit_large_doc() -> None:
-    """chunk_count > 20 时，chunks_per_unit 应为 ceil(chunk_count/20)。"""
-    assert _auto_chunks_per_unit(21) == 2  # ceil(21/20) = 2
-    assert _auto_chunks_per_unit(40) == 2  # ceil(40/20) = 2
-    assert _auto_chunks_per_unit(41) == 3  # ceil(41/20) = 3
-    assert _auto_chunks_per_unit(100) == 5  # ceil(100/20) = 5
-
-
-def _seed_n_chunks(db_path: Path, document_id: str, n: int) -> None:
+def _seed_n_chunks(
+    db_path: Path, document_id: str, n: int, *, sections: list[str] | None = None
+) -> None:
     """插入 n 个 chunk 到数据库。"""
     from datetime import UTC, datetime
 
@@ -288,7 +276,7 @@ def _seed_n_chunks(db_path: Path, document_id: str, n: int) -> None:
                 "document_id": document_id,
                 "page_start": 1,
                 "page_end": 1,
-                "section": "",
+                "section": sections[i - 1] if sections is not None else "",
                 "content": f"第{i}段内容。这是关于主题{i}的详细说明，包含足够的文字用于测试。",
                 "token_count": 40,
                 "created_at": timestamp,
@@ -299,41 +287,30 @@ def _seed_n_chunks(db_path: Path, document_id: str, n: int) -> None:
         conn.commit()
 
 
-def test_dynamic_aggregation_3_chunks(db: Path) -> None:
-    """3 个 chunk → 应生成 3 个学习单元（chunks_per_unit=1）。"""
-    _seed_n_chunks(db, "doc-3", 3)
+def test_default_grouping_is_one_unit_per_chapter(db: Path) -> None:
+    """No size heuristic: however many chunks, one chapter is one unit."""
+    _seed_n_chunks(db, "doc-40", 40)
+
+    units = generate_learning_units_for_document("doc-40", db_path=db)
+
+    assert len(units) == 1
+    assert len(units[0].source_refs) == 40
+
+
+def test_default_grouping_keeps_chapters_apart(db: Path) -> None:
+    """One unit per heading path, in document order, never across a boundary."""
+    sections = ["第一章 / 甲", "第一章 / 甲", "第二章 / 乙", "第二章 / 乙", "第三章", "第三章"]
+    _seed_n_chunks(db, "doc-3", 6, sections=sections)
+
     units = generate_learning_units_for_document("doc-3", db_path=db)
-    assert len(units) == 3
+
+    assert [len(unit.source_refs) for unit in units] == [2, 2, 2]
 
 
-def test_dynamic_aggregation_10_chunks(db: Path) -> None:
-    """10 个 chunk → 应生成至少 8 个学习单元。"""
-    _seed_n_chunks(db, "doc-10", 10)
-    units = generate_learning_units_for_document("doc-10", db_path=db)
-    assert len(units) >= 8
-
-
-def test_dynamic_aggregation_30_chunks(db: Path) -> None:
-    """30 个 chunk → 应生成不超过 20 个学习单元。"""
-    _seed_n_chunks(db, "doc-30", 30)
-    units = generate_learning_units_for_document("doc-30", db_path=db)
-    assert len(units) <= 20
-    # ceil(30/20) = 2, 所以 30/2 = 15 个单元
-    assert len(units) == 15
-
-
-def test_dynamic_aggregation_100_chunks(db: Path) -> None:
-    """100 个 chunk → 应生成不超过 20 个学习单元。"""
-    _seed_n_chunks(db, "doc-100", 100)
-    units = generate_learning_units_for_document("doc-100", db_path=db)
-    assert len(units) <= 20
-    # ceil(100/20) = 5, 所以 100/5 = 20 个单元
-    assert len(units) == 20
-
-
-def test_explicit_chunks_per_unit_overrides_auto(db: Path) -> None:
-    """显式传入 chunks_per_unit 应覆盖自动策略。"""
+def test_explicit_chunks_per_unit_still_splits_a_chapter(db: Path) -> None:
+    """The explicit lever is for seeds; grouping by chapter is the default."""
     _seed_n_chunks(db, "doc-override", 10)
-    # 显式传入 chunks_per_unit=2，应该生成 5 个单元而不是 10 个
+
     units = generate_learning_units_for_document("doc-override", db_path=db, chunks_per_unit=2)
+
     assert len(units) == 5

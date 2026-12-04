@@ -83,7 +83,7 @@ revision sidecar 构成存储。Windows Desktop 是主要交付形态，当前�
 
 | 能力 | 本基线可核对事实 | 入口 / 限制 |
 | --- | --- | --- |
-| 资料导入与教学组织 | PDF/DOCX/Markdown/PPTX 解析与 Chunk 已存在；**导入只产生可读资料**，教学分组由显式「组织教学」动作按需产生（#287 P4 默认）：`POST /documents/{id}/generate-learning-units` 可带声明区间，返回「已组织 / 未组织」覆盖报告；`GET /documents/{id}/teaching-outline` 只读给出资料结构。Markdown 文字目标地址保留，LU 要点分句已保护标识符内句点并保留所选句子 | 资料页 `/upload` 或今日学习台投入框 → 解析就绪后进入学习地图 `/analysis/:id`；没有章节时侧栏显示资料结构与该显式入口，点章节只打开阅读视图、不建线程。回退：`ZHIFAN_UNITS_ON_DEMAND=0` 恢复「导入即生成 + 进入第 1 个单元工作台」的旧行为；重解析仍会重建章节。不是全格式/复杂版面保真保证 |
+| 资料导入与教学组织 | PDF/DOCX/Markdown/PPTX 解析与 Chunk 已存在；**导入只产生可读资料**，教学分组由显式「组织教学」动作按需产生（#287 P4 默认）：`POST /documents/{id}/generate-learning-units` 可带声明区间，返回「已组织 / 未组织」覆盖报告；`GET /documents/{id}/teaching-outline` 只读给出资料结构。**导入的颗粒度就是学习颗粒度**（#396 裁决，落地于 #414）：一个单元 = 一个顶层章节，没有标题的资料 = 整篇一个单元、标题用资料名；相邻小节在 chunk 层合并到 800~1200 字，chunk 不跨章节。Markdown 文字目标地址保留，LU 要点分句已保护标识符内句点并保留所选句子 | 资料页 `/upload` 或今日学习台投入框 → 解析就绪后进入学习地图 `/analysis/:id`；没有章节时侧栏显示资料结构与该显式入口，点章节只打开阅读视图、不建线程。重解析只重建可读正文（chunks + revision），不新建、不改写、不重排单元：未组织的资料重解析后仍是 0 单元，已组织的资料保持数量、顺序与标题（单元保持它被组织时的 revision，因此重解析后当前版本列表为空，需再显式「组织教学」一次才回到地图；#414 不隐式重排章节）。回退：`ZHIFAN_UNITS_ON_DEMAND=0` 时前端在进入工作台前自行调用组织接口并直达第 1 个单元（组织仍是显式请求，不是导入副作用）。不是全格式/复杂版面保真保证 |
 | 完整有效正文阅读 | reading API 与 ReadingPage 已接通；DOCX/Markdown 使用逻辑来源，PDF/PPTX 保留 PAGE_SCOPE 边界 | 正文页；页级内容可能含相邻单元，不宣称精确字符定位 |
 | 主动回忆与自主核对 | 来源绑定任务、原始回答或 skip、提交后冻结参考已接入；页面只有一条主线（#278），AI 生成与资料生成只影响任务来源 | 正式 recall 页面；不调用远程模型，不自动语义评分；**出题需要模型，直接从资料开始回忆不需要** |
 | AI 学习任务 | 显式生成 API、单元资料上下文、结构/来源/revision gate、生成身份保存、已存在任务复用；需要已配置并**选中**的模型 Provider | 与基础回忆分开；新生成与历史复用明确区分；引用合法不证明答案正确；没有可用模型时返回统一的 `MODEL_NOT_CONFIGURED` 引导，不写库 |
@@ -94,7 +94,7 @@ revision sidecar 构成存储。Windows Desktop 是主要交付形态，当前�
 | 新复习会话 | `review_sessions` 的创建、出题、开始、作答、结束与历史回读已接通前端；创建在资料的学习单元上，会话在中央工作区的 `review` 标签里激活、作答、收尾与只读回读（`/review` 只剩路由重定向），作答幂等键由会话+题目+内容派生，重试不重复写入；不改写旧 `ReviewTask` | 学习地图单元「为这个单元开始复习」→ 工作区 `review` 标签；作答只在 `active`，`prepared` 打开即激活；完成不等于掌握；桌面证据：`review-journey` `.logs/verify-desktop/20261203-144941-review-merged/`（候选 `c4384fa5`，25 项检查全过） |
 | 独立笔记 | 笔记导航页列表（全部 / 最近编辑 / 搜索 / 目标筛选）与新建；正文编辑保存带 `expectedRevision`，冲突时保留本地草稿；详情页挂文件夹 / 标签 / 目标组织面板（组织操作不改正文 revision）；列表行内两步删除走软删接口，`applied` 与 `already_applied` 都算成功（可重复调用）；笔记可在工作区按内容引用打开 | 笔记与资料之间没有外键，不能回看原文；删除是软删；未做导出或协作 |
 | 旧工作台兼容 | 旧路由和记录保留；当前开放文本回答无可靠评分条件时 unknown，仅符合适用合同的完整二值判断题保留规则评价 | 不可沿用旧审查结论认定所有开放题仍按关键词评分；历史评价不重算 |
-| revision / 快照 | 重处理更新当前 Pages/Chunks 并保留历史 LU、Question、Attempt、Review 与冻结快照；自评记录独立保存 | 保留关系仍须候选迁移/重处理回归验证 |
+| revision / 快照 | 重处理更新当前 Pages/Chunks 并保留历史 LU、Question、Attempt、Review 与冻结快照；自评记录独立保存。重处理不新建单元，单元保持它被组织时的 revision，旧版本正文仍可读（#414） | 保留关系仍须候选迁移/重处理回归验证 |
 | 主导航 | 单一一级入口「开始新学习」→ `/`（打开是今日学习台），底部「资料库 / 历史笔记」，设置固定底部；`/threads` 承载问题表单与线程列表；旧路由全部保留可达（详见 §3「首页与导航」） | 「四项一级导航」硬约束已裁决取消；`/` 打开后先看到什么（今日学习台 ↔ 线程工作区）待产品裁决，见 [UX_BASELINE](UX_BASELINE.md) 入口小节；窄屏/焦点回归有前端用例，不等于完整业务验收 |
 | 启动 | 启动门 + 无 Key 自动启动；无独立启动台，诊断在设置页 | Windows 真机验收未收口（issue #76） |
 | 学习线程 | 后端 `study_thread_service` + `study_thread_repository`（线程/断点/挑战/命令收据），前端 `StudyThreadsEntryPage`/`StudyThreadPage`；复核见 [STUDY_THREAD_V1_HANDOFF](architecture/STUDY_THREAD_V1_HANDOFF.md) | 窗格固定为讲解/笔记/练习，图解附着在讲解内——这是现状，不是目标 UX |
@@ -192,7 +192,7 @@ revision sidecar 构成存储。Windows Desktop 是主要交付形态，当前�
 | 完整真实 AI 与 Windows 候选证据待收口 | 第 3 节的部分通过不能补齐 PRD 全部条件 | A08/A09 |
 | 无来源线程有两个练习入口 | `thread_has_no_source_unit` 的旧题包与新「能力目标」区并存（#288 P3 未改旧空缺） | 待定 |
 | 前端镜像后端作答条件常量 | `frontend/src/lib/clients/objectives.ts` 为建目标复制了 `retrieval_contract.APP_CONDITION`；后端改条件时需同步 | 待定 |
-| 重解析重建章节 | 默认按需组织后，重解析完需再显式「组织教学」一次（#287 未改重解析语义） | 待定 |
+| 重解析后回到未组织态 | 重解析只重建正文（#414），单元行及其 revision 不变，所以当前版本列表为空、需再显式「组织教学」一次；若要求单元跟随新 revision，得先解决冻结快照按单元 revision 校验身份的问题 | 待产品裁决 |
 | 全量前端套件顺序相关假失败 | #236；本轮修掉 `ExternalLearningSources` 漏等编辑器就绪标记的一处，`ReadingPage.integration` 的 10 秒就绪预算仍按常量写死 | #236 |
 
 PDF/PPTX 的页级定位、复杂版面、提取顺序等已知边界仍须准确展示并按固定样本验证。

@@ -24,8 +24,8 @@ client = TestClient(app)
 def _body(seed: str, paragraphs: int) -> str:
     """Deterministic prose for a section, sized so one section spans several chunks.
 
-    The chunker budget is 1000 characters, so a section needs roughly 2500
-    characters to become three chunks - which the contiguity check needs.
+    The chunker's reading target is 800..1200 characters, so a section needs
+    roughly 2500 characters to become two chunks - which the contiguity check needs.
     """
 
     return "\n\n".join(
@@ -36,9 +36,10 @@ def _body(seed: str, paragraphs: int) -> str:
 
 
 def _markdown() -> str:
+    # Every section here is top-level (#414): a chapter is the outermost heading, so
+    # the document must not wrap these three in a single H1 container.
     return "\n\n".join(
         [
-            "# 计算机网络基础",
             "## 一、分层模型",
             _body("一、", 40),
             "## 二、TCP 与 UDP",
@@ -49,12 +50,11 @@ def _markdown() -> str:
     )
 
 
-# --- Issue #388 fixture: three small sibling subsections ------------------------
+# --- Issue #388 fixture: three small top-level sections -------------------------
 #
-# Each subsection is exactly one chunk, and all three are small enough that the
-# chapter owner merges them into a single generated chapter. That is the shape the
-# audit reproduced: a declared range keeps one chunk, while the chapter's wording
-# and identity still came from the whole merged group.
+# Each section is exactly one chunk, and each is its own chapter (#414). That is
+# the shape the audit reproduced: a declared range keeps one chunk, and the
+# chapter's wording and identity must stay inside it.
 
 PARTIAL_SENTINELS = {
     "1.1 分层": "甲",
@@ -66,7 +66,6 @@ PARTIAL_SENTINELS = {
 def _partial_markdown() -> str:
     return "\n\n".join(
         [
-            "# 第一章 网络",
             "## 1.1 分层",
             "短句甲：分层把通信问题拆成可独立演进的层，每一层只依赖下一层提供的服务。",
             "## 1.2 协议",
@@ -429,7 +428,9 @@ def test_declaring_the_first_section_keeps_the_chapter_inside_its_anchors() -> N
     rest = _organize(document_id)
 
     assert rest["status"] == 200, rest["body"]
-    assert rest["body"]["created"] == 1
+    # #414: each remaining top-level section is its own chapter, not one merged
+    # group of small siblings.
+    assert rest["body"]["created"] == 2
     units = rest["body"]["units"]
     assert {unit["id"] for unit in units} >= {kept_id}, "旧单元 ID 必须保持不变"
     assert {ref["chunkId"] for unit in units for ref in unit["sourceRefs"]} == {
