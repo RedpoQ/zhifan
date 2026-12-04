@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest'
 import type { AgentCapability, AgentProvider } from '@/lib/api-types'
 import {
   activeCredentialUnusable,
+  activeProviderUnreachable,
+  failedRunProvider,
   providerUsable,
   suggestProviderSwitch,
 } from '@/lib/provider-selection'
@@ -102,5 +104,66 @@ describe('suggestProviderSwitch', () => {
       [opencodeGo],
     )
     expect(suggestion?.activeName).toBe('当前默认服务商')
+  })
+})
+
+describe('activeProviderUnreachable 与失败归属 (#413)', () => {
+  const reachableButRefused: AgentCapability = {
+    runtime_ready: true,
+    profile_ready: true,
+    credential_configured: true,
+    reason: null,
+    activeProviderId: 'mimo',
+    selectionReady: true,
+    authStatus: 'ready',
+    credentialReadable: true,
+    providerConnectivity: {
+      status: 'unreachable',
+      providerId: 'mimo',
+      providerName: 'MiMo',
+      httpStatus: 401,
+    },
+  }
+
+  it('只认属于当前默认服务商的那次探测结论', () => {
+    expect(activeProviderUnreachable(reachableButRefused)).toBe(true)
+    // 用户已经切到别的服务商：旧结论不能冒充新状态。
+    expect(
+      activeProviderUnreachable({ ...reachableButRefused, activeProviderId: 'deepseek' }),
+    ).toBe(false)
+    expect(
+      activeProviderUnreachable({
+        ...reachableButRefused,
+        providerConnectivity: { status: 'unknown' },
+      }),
+    ).toBe(false)
+    // 服务端没有这个字段（旧后端）时不编造结论。
+    expect(
+      activeProviderUnreachable({ ...reachableButRefused, providerConnectivity: undefined }),
+    ).toBe(false)
+  })
+
+  it('切换建议会说明原因：连不通还是缺密钥', () => {
+    const suggestion = suggestProviderSwitch(reachableButRefused, [deepseek, opencodeGo])
+    expect(suggestion?.reason).toBe('unreachable')
+    // 列表里没有这一行时，用探测自己报告的名称点名，而不是干巴巴一个 id。
+    expect(suggestion?.activeName).toBe('MiMo')
+    expect(suggestProviderSwitch(brokenCapability, [deepseek, opencodeGo])?.reason).toBe(
+      'no-credential',
+    )
+  })
+
+  it('从运行错误里读出失败属于哪个服务商', () => {
+    expect(
+      failedRunProvider('HTTP 401: Invalid API Key [provider=DeepSeek/deepseek, model=x, endpoint=y]'),
+    ).toEqual({ providerId: 'deepseek', providerName: 'DeepSeek' })
+    // 没有名称时就只有 id，不编一个名字。
+    expect(failedRunProvider('[provider=deepseek, model=x]')).toEqual({
+      providerId: 'deepseek',
+      providerName: null,
+    })
+    // 没写明归属的记录不得被当成当前服务商的失败。
+    expect(failedRunProvider('HTTP 401: Invalid API Key')).toBeNull()
+    expect(failedRunProvider(null)).toBeNull()
   })
 })

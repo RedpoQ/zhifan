@@ -337,6 +337,7 @@ describe('ProviderDetailForm 地址变更与启用归属', () => {
         provider={provider()}
         isActiveProvider={false}
         activeProviderName="OpenCode Go"
+        onSetActive={async () => true}
         onSaved={vi.fn()}
         onDeleted={vi.fn()}
       />,
@@ -344,9 +345,9 @@ describe('ProviderDetailForm 地址变更与启用归属', () => {
     expect(screen.getByTestId('detail-active-context')).toHaveTextContent(
       '当前启用的是「OpenCode Go」',
     )
-    expect(screen.getByTestId('detail-active-context')).toHaveTextContent(
-      '在这里保存不会改变当前启用',
-    )
+    // #413：主按钮现在把「保存」与「启用」合并成一件事，文案必须跟上。
+    expect(screen.getByRole('button', { name: '启用并保存' })).toBeInTheDocument()
+    expect(screen.getByTestId('view-only-notice')).toHaveTextContent('查看中 · 未启用')
 
     unmount()
     render(
@@ -354,6 +355,7 @@ describe('ProviderDetailForm 地址变更与启用归属', () => {
         provider={provider()}
         isActiveProvider
         activeProviderName="DeepSeek"
+        onSetActive={async () => true}
         onSaved={vi.fn()}
         onDeleted={vi.fn()}
       />,
@@ -361,6 +363,9 @@ describe('ProviderDetailForm 地址变更与启用归属', () => {
     expect(screen.getByTestId('detail-active-context')).toHaveTextContent(
       '当前启用：教练、出题与 OpenUI 都走这个服务商',
     )
+    // 已经是默认：按钮回到单纯的保存，不重复写一遍选择。
+    expect(screen.getByRole('button', { name: '保存配置' })).toBeInTheDocument()
+    expect(screen.queryByTestId('view-only-notice')).toBeNull()
   })
 })
 

@@ -30,6 +30,7 @@ from app.services.agent.conversation_service import (
     ConversationService,
 )
 from app.services.agent.runtime_registry import ConfigurableRuntimeProvider
+from app.services.agent.provider_connectivity import ProviderConnectivityProbe
 from app.services.agent.provider_service import ProviderConfigService
 from app.services.agent.run_service import AgentError, RunLimits, RunService
 from app.services.agent.settings_service import AgentSettingsService
@@ -67,6 +68,8 @@ class AgentServices:
     providers: ProviderConfigService
     #: The one global selection (active provider) + the legacy-import mark.
     settings: AgentSettingsService
+    #: The startup answer to "does the selected provider actually answer" (#413).
+    connectivity: ProviderConnectivityProbe
     runtimes: ConfigurableRuntimeProvider
 
     @property
@@ -139,6 +142,7 @@ def build_services(
         clock=resolved_clock,
         revision_reader=revision_reader,
     )
+    settings = AgentSettingsService(db_path=db_path, clock=resolved_clock)
     return AgentServices(
         store=store,
         runs=runs,
@@ -150,7 +154,12 @@ def build_services(
         usage=usage,
         profiles=resolved_registry,
         providers=providers,
-        settings=AgentSettingsService(db_path=db_path, clock=resolved_clock),
+        settings=settings,
+        # Built from the same two owners the capability endpoint reads, so the
+        # probe cannot form a second opinion about which provider is selected.
+        connectivity=ProviderConnectivityProbe(
+            providers=providers, settings=settings, clock=resolved_clock
+        ),
         runtimes=runtimes or ConfigurableRuntimeProvider(),
     )
 

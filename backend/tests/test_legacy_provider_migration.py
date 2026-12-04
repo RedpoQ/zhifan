@@ -250,10 +250,9 @@ def test_the_migrated_row_declares_its_auth_mode_and_its_origin(
 
     assert outcome.status == "migrated"
     assert provider_rows(db_path)[0]["auth_mode"] == "api_key"
+    assert provider_rows(db_path)[0]["source"] == "legacy_migration"
 
-    mark = AgentSettingsService(db_path=db_path).state().legacy_migrated_at
-    assert mark is not None
-    (listed,) = providers.public_views(legacy_migrated_at=mark)
+    (listed,) = providers.public_views()
     assert listed["source"] == "legacy_migration"
 
 
@@ -277,10 +276,8 @@ def test_a_later_user_created_provider_is_not_labelled_as_legacy(
     )
 
     mark = AgentSettingsService(db_path=db_path).state().legacy_migrated_at
-    listed = {
-        view["providerId"]: view
-        for view in providers.public_views(legacy_migrated_at=mark)
-    }
+    assert mark is not None
+    listed = {view["providerId"]: view for view in providers.public_views()}
 
     assert listed[LEGACY_PROVIDER]["source"] == "legacy_migration"
     assert listed["mine"]["source"] == "user"
@@ -581,12 +578,16 @@ def test_startup_runs_the_migration_after_the_credential_migration(
     db_path: Path, agent_home: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import app.main as main
+    from app.services.agent.provider_connectivity import ProviderConnectivityProbe
 
     write_legacy_config(agent_home)
     monkeypatch.setenv("ZHIFAN_DESKTOP_MODE", "1")
     monkeypatch.setattr(main, "get_default_database_path", lambda: db_path)
     monkeypatch.setattr(database, "get_default_database_path", lambda: db_path)
     monkeypatch.setattr(desktop_config_service, "apply_saved_config_to_env", lambda: None)
+    # Startup also schedules the connectivity probe, which is a real outbound
+    # ``GET /models``. This test owns the migration, not the network.
+    monkeypatch.setattr(ProviderConnectivityProbe, "start", lambda self: None)
     calls: list[str] = []
     real_migrate = desktop_config_service.migrate_legacy_credentials
 

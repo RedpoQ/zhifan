@@ -931,3 +931,100 @@ def test_the_wire_says_why_a_cost_is_withheld(db_path: Path, tmp_path: Path) -> 
     assert bucket["mixedCurrency"] is True
     assert body["totals"]["cost"] is None
     assert body["totals"]["mixedCurrency"] is True
+
+
+# ---------------------------------------------------------------------------
+# A draft probe: the settings screen must be able to check a typed config
+# before it is saved (#413)
+# ---------------------------------------------------------------------------
+
+
+def _static_http_client(status: int, models: tuple[str, ...] = (), seen: list[str | None] | None = None):
+    """A provider that answers ``status``; records the header it received."""
+
+    class _Response:
+        status_code = status
+
+        def json(self) -> dict[str, object]:
+            return {"data": [{"id": model_id} for model_id in models]}
+
+    class _Client:
+        def __init__(self, **_kwargs: object) -> None:
+            pass
+
+        def __enter__(self) -> "_Client":
+            return self
+
+        def __exit__(self, *_exc: object) -> bool:
+            return False
+
+        def get(self, _url: str, *, headers: dict[str, str]) -> _Response:
+            if seen is not None:
+                seen.append(headers.get("Authorization"))
+            return _Response()
+
+        def post(self, _url: str, **_kwargs: object) -> _Response:
+            raise AssertionError("a draft probe must not send a chat request")
+
+    return lambda **_kwargs: _Client()
+
+
+def test_a_draft_probe_reads_the_model_list_and_stores_nothing(
+    db_path: Path, tmp_path: Path
+) -> None:
+    services = _wire(db_path, tmp_path)
+    client = _client()
+    seen: list[str | None] = []
+    services.providers._http_client = _static_http_client(
+        200, ("alpha-1", "alpha-2"), seen
+    )
+
+    response = client.post(
+        "/api/agent/providers/probe",
+        json={
+            "name": "Alpha",
+            "baseUrl": "https://alpha.example.invalid/v1",
+            "apiKey": SECRET_VALUE,
+        },
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["reachable"] is True
+    assert body["modelIds"] == ["alpha-1", "alpha-2"]
+    assert body["authDelivery"] == "sent"
+    # The id a create would derive, so the report names the provider the same way
+    # the saved row will.
+    assert body["providerId"] == "alpha"
+    assert seen == [f"Bearer {SECRET_VALUE}"]
+    # A probe is a read: no row, no credential file, nothing in the registry.
+    assert client.get("/api/agent/providers").json()["providers"] == []
+    assert services.providers.list() == ()
+    assert not (tmp_path / "secrets").exists()
+    # The typed key is used to build one header and never echoed back.
+    assert SECRET_VALUE not in response.text
+
+
+def test_a_draft_probe_reports_a_refusal_without_storing_the_key(
+    db_path: Path, tmp_path: Path
+) -> None:
+    services = _wire(db_path, tmp_path)
+    client = _client()
+    services.providers._http_client = _static_http_client(401)
+
+    body = client.post(
+        "/api/agent/providers/probe",
+        json={
+            "name": "Alpha",
+            "baseUrl": "https://alpha.example.invalid/v1",
+            "apiKey": SECRET_VALUE,
+        },
+    ).json()
+
+    assert body["reachable"] is False
+    assert body["httpStatus"] == 401
+    # The report says an Authorization header was attached: a 401 here is the key
+    # being refused, not a key that was never sent (#75/#153).
+    assert body["authDelivery"] == "sent"
+    assert body["modelsEndpoint"] == "alpha.example.invalid/v1/models"
+    assert SECRET_VALUE not in json.dumps(body)

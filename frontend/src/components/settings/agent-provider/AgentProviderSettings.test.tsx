@@ -791,6 +791,47 @@ describe('AgentProviderSettings 启用语义与失败归因 (#413)', () => {
     expect(screen.getByRole('button', { name: '启用并保存' })).toBeInTheDocument()
   })
 
+  it('activates the browsed provider with the same click that saves it', async () => {
+    const calls = stubBackend((call) => {
+      if (call.path === '/api/agent/providers' && call.method === 'GET') {
+        return { body: { providers: [alpha, beta], activeProviderId: 'alpha-gw' } }
+      }
+      if (call.path === '/api/agent/capability') {
+        return { body: { ...readyCapability, activeProviderId: 'alpha-gw' } }
+      }
+      if (call.path === '/api/agent/providers/beta-gw' && call.method === 'PUT') {
+        return { body: beta }
+      }
+      if (call.path === '/api/agent/active-provider') {
+        return { body: { activeProviderId: 'beta-gw' } }
+      }
+      if (call.path.startsWith('/api/agent/usage/')) return usage(call)
+      return { status: 404 }
+    })
+
+    render(<AgentProviderSettings />)
+    await screen.findByRole('heading', { name: 'Alpha 网关' })
+
+    fireEvent.click(screen.getByRole('button', { name: /Beta 网关/ }))
+    await screen.findByRole('heading', { name: 'Beta 网关' })
+    fireEvent.click(screen.getByRole('button', { name: '启用并保存' }))
+
+    await waitFor(() =>
+      expect(calls).toContainEqual(
+        expect.objectContaining({
+          method: 'PUT',
+          path: '/api/agent/active-provider',
+          body: { providerId: 'beta-gw' },
+        }),
+      ),
+    )
+    // 保存先落地，再写选择：不能出现「默认已切、配置没存」的中间态。
+    const paths = calls.map((call) => `${call.method} ${call.path}`)
+    expect(paths.indexOf('PUT /api/agent/providers/beta-gw')).toBeLessThan(
+      paths.indexOf('PUT /api/agent/active-provider'),
+    )
+  })
+
   it('says a changed default model is not saved, and stops the switch once', async () => {
     stubBackend((call) => {
       if (call.path === '/api/agent/providers' && call.method === 'GET') {

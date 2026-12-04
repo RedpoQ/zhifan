@@ -285,7 +285,7 @@ def _http_client(
             # cost money for an answer the settings screen cannot use.
             raise AssertionError("the connectivity probe must not send a chat request")
 
-    return lambda **_kwargs: _Client()
+    return lambda **kwargs: _Client(**kwargs)
 
 
 def test_capability_separates_an_unreachable_provider_from_a_missing_one(
