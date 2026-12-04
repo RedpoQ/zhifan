@@ -42,6 +42,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import signal
 import socket
@@ -82,6 +83,25 @@ TCP 建连通常通过三次握手让双方交换并确认各自的初始序列�
 - 把 HTTP 持久连接和 TCP 连接状态混为一谈。
 - 认为 TIME_WAIT 是浪费，其实它保证旧报文不会污染新连接。
 """
+
+#: The declarative JSON node every generated explainer iframe reads. Parsing it
+#: back out of the stored HTML is how the explainer step compares "what the model
+#: said" with "what the template drew" using one artifact instead of two guesses.
+_DATA_NODE_RE = re.compile(
+    r'<script type="application/json" id="explainer-data">(.*?)</script>', re.S
+)
+
+
+def _explainer_data(html: str) -> dict:
+    match = _DATA_NODE_RE.search(html or "")
+    if match is None:
+        return {}
+    try:
+        data = json.loads(match.group(1))
+    except ValueError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
 
 
 @dataclass
@@ -438,17 +458,31 @@ def run(
         )
         fail_if(status, body, "explainer")
         artifact = body.get("artifact") or {}
+        document = artifact.get("document") or {}
+        html = document.get("html") or ""
+        demo_shape = document.get("demoShape") or body.get("demoShape") or ""
+        # 同一份数据，不靠猜：iframe 自己读的 JSON 节点里有几条报文，
+        # 模板就必须画出几根箭头。fixture 是「三次握手」——有过程的内容。
+        data_node = _explainer_data(html)
+        messages = ((data_node.get("demo") or {}).get("messages")) or []
+        rendered = html.count('id="msg-')
         ok = (
             body.get("status") == "generated"
             and body.get("provenance") == "model"
             and bool(artifact.get("artifactId") or artifact.get("id"))
+            and demo_shape == "mechanism"
+            and len(messages) >= 2
+            and rendered == len(messages)
         )
         artifact_id = artifact.get("artifactId") or artifact.get("id")
         body["_artifactId"] = artifact_id
         state["artifactKind"] = artifact.get("kind")
         return ok, (
             f"status={body.get('status')} provenance={body.get('provenance')} "
-            f"kind={artifact.get('kind')} id={artifact_id}"
+            f"kind={artifact.get('kind')} id={artifact_id} "
+            f"demoShape={demo_shape or '-'} messages={len(messages)} "
+            f"renderedArrows={rendered} "
+            f"fallback={body.get('demoFallbackReason') or '-'}"
         ), {"body": body}
 
     # 6 - practice pack

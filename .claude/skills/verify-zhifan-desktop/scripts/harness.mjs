@@ -307,7 +307,15 @@ async function runScenario({ id, runDir, state, session, record }) {
     result = await scenario.default(context)
     result = { status: 'PASS', ...result }
   } catch (error) {
-    result = { status: 'FAIL', failure: `${error.message}`, stack: error.stack }
+    // A red nightly that cannot say why forces a re-run to find out. The reason
+    // goes into `notes` (which the workflow prints) and into a `::error::`
+    // annotation (which the check list shows inline), not only into result.json.
+    result = {
+      status: 'FAIL',
+      failure: `${error.message}`,
+      stack: error.stack,
+      notes: [`failure: ${error.message}`],
+    }
     try {
       // A scenario that restarted the app replaced its own session; photograph
       // whatever session is current so the failure state is still readable.
@@ -334,8 +342,23 @@ async function runScenario({ id, runDir, state, session, record }) {
       notes: [...(result.notes ?? []), ...context.notes],
     })
   }
-  console.log(JSON.stringify({ status: result.status, runDir, evidence: evidence.dir, notes: result.notes ?? [] }, null, 2))
-  if (result.status !== 'PASS') process.exitCode = 1
+  console.log(
+    JSON.stringify(
+      {
+        status: result.status,
+        runDir,
+        evidence: evidence.dir,
+        failure: result.failure ?? null,
+        notes: result.notes ?? [],
+      },
+      null,
+      2,
+    ),
+  )
+  if (result.status !== 'PASS') {
+    console.log(`::error::desktop journey ${scenario.name ?? ''} ${result.status}: ${result.failure ?? 'no failure message'}`.trim())
+    process.exitCode = 1
+  }
   return result
 }
 
