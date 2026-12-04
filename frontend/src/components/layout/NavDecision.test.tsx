@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { createMemoryRouter, Link, MemoryRouter, Route, RouterProvider, Routes, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -188,6 +188,27 @@ describe('学习线程极简导航与会话记忆', () => {
     expect(screen.getByTestId('path').textContent).toBe('/threads/thread-1')
     expect(getRememberedSectionPath('threads')).toBe('/threads/thread-1')
     expect(sessionStorage.length).toBe(0)
+  })
+
+  it('says which entry produces what: a thread from a question, only material from a file (#155)', () => {
+    renderShell('/')
+    const sidebar = document.querySelector('aside.shell-sidebar') as HTMLElement
+
+    // 入口不合并（收敛方案 b）：差异写在一句可见的话里，说清各自产出什么。
+    const difference = within(sidebar).getByTestId('sidebar-entry-difference')
+    expect(difference).toBeVisible()
+    expect(difference).toHaveTextContent(/学习线程/)
+    expect(difference).toHaveTextContent(/资料/)
+
+    // 折叠轨靠 title 当工具提示：它仍是控件名，不拿长句顶替（导航契约）。
+    expect(within(sidebar).getByRole('link', { name: '开始新学习' })).toHaveAttribute(
+      'title',
+      '开始新学习',
+    )
+    expect(within(sidebar).getByRole('link', { name: '资料库' })).toHaveAttribute(
+      'title',
+      '资料库',
+    )
   })
 
   it('hides learning sidebar in settings while preserving settings navigation', () => {

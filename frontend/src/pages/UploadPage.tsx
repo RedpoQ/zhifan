@@ -54,7 +54,7 @@ function MaterialActions({ documentId }: { documentId: string }) {
       navigate(target.path)
     } catch (reason: unknown) {
       const message = reason instanceof Error ? reason.message : '请检查资料状态后重试'
-      setError(`无法准备学习单元：${message}。请重试，或打开学习单元检查资料。`)
+      setError(`无法打开这份资料的学习位置：${message}。请重试，或打开学习单元检查资料。`)
     } finally {
       setPreparing(false)
     }
@@ -75,7 +75,7 @@ function MaterialActions({ documentId }: { documentId: string }) {
             className="h-5 w-5"
             iconClassName={preparing ? 'motion-safe:animate-spin' : undefined}
           />
-          {preparing ? '正在准备学习单元…' : '用这份资料开始学习'}
+          {preparing ? '正在打开…' : '用这份资料开始学习'}
         </Button>
         <Button variant="ghost" asChild>
           <Link to={`/analysis/${documentId}`} onClick={() => saveCurrentDocumentId(documentId)}>
@@ -259,7 +259,7 @@ export function UploadPage() {
             enteringDocId === activeDocument.id ? (
               <p role="status" className="inline-flex items-center gap-2 text-sm text-muted-foreground">
                 <Icon icon={Loader2} className="h-5 w-5" iconClassName="motion-safe:animate-spin" />
-                正在准备第 1 个学习单元并进入工作台…
+                正在完成导入并打开这份资料…
               </p>
             ) : (
               <div className="space-y-2">

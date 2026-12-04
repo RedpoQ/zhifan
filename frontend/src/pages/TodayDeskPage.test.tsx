@@ -231,6 +231,35 @@ describe('TodayDeskPage (S1 + S2)', () => {
     expect(JSON.parse(localStorage.getItem('zhifan.current-document')!).id).toBe('doc-md-1')
   })
 
+  it('states what each quick-start entry produces and never promises a prepared study unit', async () => {
+    uploadDocumentMock.mockResolvedValue({
+      documentId: 'doc-ready-1',
+      title: '新资料',
+      fileName: 'fresh.md',
+      pageCount: 1,
+      chunkCount: 1,
+      status: 'ready',
+      errorMessage: null,
+    })
+    // 卡在「取单元/建线程」之前：只有这时能读到导入的最后一个相位文案。
+    generateLearningUnitsMock.mockReturnValue(new Promise(() => {}))
+    renderTodayDesk()
+
+    // 两条入口的差别必须写在一句话里：主题建线程，文件只产资料。
+    const difference = await screen.findByTestId('today-quick-start-difference')
+    expect(difference).toHaveTextContent(/学习线程/)
+    expect(difference).toHaveTextContent(/资料/)
+
+    const quickStart = screen.getByTestId('today-quick-start')
+    fireEvent.drop(quickStart, {
+      dataTransfer: { files: [new File(['# Fresh'], 'fresh.md')] },
+    })
+
+    const progress = await screen.findByText(/正在完成导入/)
+    // 按需组织时导入不会准备学习单元：进度句不能先承诺它。
+    expect(progress.textContent).not.toMatch(/学习单元|章节/)
+  })
+
   it('shows at most 5 active/prepared review sessions without overdue totals or red error text', async () => {
     listReviewSessionsMock.mockResolvedValue([
       makeReviewSession(1, 'active'),

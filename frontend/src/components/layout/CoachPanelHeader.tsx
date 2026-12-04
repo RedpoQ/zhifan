@@ -83,10 +83,11 @@ export function CoachPanelHeader({
             variant="secondary"
             className="h-8 min-h-0 shrink-0 px-2 text-xs"
             data-testid="coach-start-practice"
+            title="用这条线程所属单元已存的标准题检验；由服务端判定。模型出题不产生正式判定。"
             disabled={sending || context.loading || context.stale || Boolean(context.error) || Boolean(run && !TERMINAL_RUN_STATES.has(run.state))}
             onClick={() => threadWorkbenchBridge.requestPractice(boundThreadId)}
           >
-            出 1 题考考我
+            用标准题考我
           </Button>
         ) : null}
         <details

@@ -7,7 +7,7 @@ import { ThreadOpenUICard } from '@/components/study-thread/ThreadOpenUICard'
 import { Button } from '@/components/ui/button'
 import { Icon } from '@/components/ui/icon'
 import { agentSession } from '@/lib/agent/session-store'
-import { getAgentCapability, type AgentCapability, type TeachingMode } from '@/lib/clients/agent'
+import { getAgentCapability, type AgentCapability } from '@/lib/clients/agent'
 import { normalizeModelReason, type ModelUnavailableReason } from '@/lib/model-guidance'
 import { useStreamingAutoscroll } from '@/lib/use-streaming-autoscroll'
 
@@ -84,12 +84,17 @@ export function ThreadCoachPane({
     contentKey: `${snapshot.messages.length}:${snapshot.run?.runId ?? ''}:${running ? 1 : 0}`,
   })
 
-  async function sendText(prompt: string, modeOverride?: TeachingMode) {
+  /**
+   * 快捷问法只发送这句话本身，**不改教法**。
+   *
+   * 教法是 harness 按这句话与当前单元性质决定的内部决策（#174 裁决、DEF-04）：
+   * 用户点「给我看个例子」时，暗示的是「我想看个例子」，不是「把教练切换到
+   * 直接讲解模式」。所以这里没有 mode 参数，也不调用 `setTeachingMode`——
+   * 想让某一排 chip 再顺手改教法，必须先把这条注释删掉。
+   */
+  async function sendText(prompt: string) {
     const trimmed = prompt.trim()
     if (!trimmed || busy) return
-    if (modeOverride && snapshot.teachingMode !== modeOverride) {
-      agentSession.setTeachingMode(modeOverride)
-    }
     setPreparing(true)
     try {
       await onPrepareSend()
@@ -223,7 +228,15 @@ export function ThreadCoachPane({
 
       {!unavailableReason && (
         <>
-          <div className="flex flex-wrap gap-2" aria-label="快捷教学切换">
+          <p id="thread-quick-ask-hint" className="text-xs leading-5 text-[var(--secondary)]">
+            点一下就直接发给教练；「⋯」菜单里的预设问题只填进输入框，不会发送。
+          </p>
+          <div
+            className="flex flex-wrap gap-2"
+            role="group"
+            aria-label="快捷问法"
+            aria-describedby="thread-quick-ask-hint"
+          >
             <Button
               type="button"
               variant="secondary"
@@ -252,7 +265,7 @@ export function ThreadCoachPane({
               variant="ghost"
               disabled={busy}
               onClick={() => {
-                void sendText('给我看一个具体的反例或对比例子，帮助我看清这个边界。', 'direct_answer')
+                void sendText('给我看一个具体的反例或对比例子，帮助我看清这个边界。')
               }}
             >
               给我看个例子
@@ -262,7 +275,7 @@ export function ThreadCoachPane({
               variant="ghost"
               disabled={busy}
               onClick={() => {
-                void sendText('先别直接给答案，让我按现在的理解自己重新试讲一遍，你帮我听哪里断了。', 'independent_practice')
+                void sendText('先别直接给答案，让我按现在的理解自己重新试讲一遍，你帮我听哪里断了。')
               }}
             >
               让我自己试一试
