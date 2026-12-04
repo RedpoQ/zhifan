@@ -265,6 +265,61 @@ def _answer_wrong(question_id: str) -> None:
     assert task.id == task_id
 
 
+def test_reprocess_never_creates_learning_units() -> None:
+    """#414 / #396: reprocessing rebuilds readable text only.
+
+    Import produces material without teaching state, so a reprocess of an
+    unorganized document must not invent chapters for it either. The import and
+    the reprocess path answer the same way.
+    """
+
+    document_id = _upload_markdown("unorganized.md", "未组织的资料")
+    assert client.get(f"/api/documents/{document_id}/learning-units").json()["total"] == 0
+
+    response = client.post(f"/api/documents/{document_id}/reprocess")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["chunksCount"] >= 1
+    assert body["learningUnitsCount"] == 0
+    assert body["learningUnitTitles"] == []
+    assert client.get(f"/api/documents/{document_id}/learning-units").json()["total"] == 0
+    with database.get_connection(database.get_default_database_path()) as conn:
+        assert (
+            conn.execute(
+                "SELECT COUNT(*) FROM learning_units WHERE document_id = ?;",
+                (document_id,),
+            ).fetchone()[0]
+            == 0
+        )
+
+
+def test_reprocess_keeps_the_readers_chapters_as_they_are() -> None:
+    """#414: an organized document keeps its chapters, count, order and wording."""
+
+    document_id = _upload_docx(
+        "granularity.docx",
+        "一、总体复习策略",
+        "先梳理章节，再按重点概念完成回忆训练。" * 3,
+    )
+    organized = _generate_units(document_id)
+    assert organized
+    before = [(str(unit["id"]), str(unit["title"])) for unit in organized]
+
+    response = client.post(f"/api/documents/{document_id}/reprocess")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["learningUnitsCount"] == len(before)
+    assert body["retainedCounts"]["learningUnits"] == len(before)
+    after = client.get(f"/api/documents/{document_id}/learning-units").json()
+    assert [(str(unit["id"]), str(unit["title"])) for unit in after["units"]] == before
+    # The chapter still reads: its anchors follow the rebuilt text instead of
+    # pointing at chunks the new revision no longer has.
+    reading = client.get(f"/api/documents/{document_id}/learning-units/{before[0][0]}/reading")
+    assert reading.status_code == 200, reading.text
+
+
 def test_reprocess_preserves_markdown_identity_and_regenerates_learning_units() -> None:
     document_id = _upload_markdown("notes.md", "自定义 Markdown 标题")
     original_identity = _document_identity(document_id)
