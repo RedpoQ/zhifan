@@ -19,8 +19,10 @@
 状态：`PARTIAL`（无模型手动出题主链路 + 边界提示 `VERIFIED`；需模型题包生成 `NOT RUN`）。
 
 - 场景：`practice-journey`（`scripts/drive/practice-journey.mjs`）
+- 复跑：`node .claude/skills/verify-zhifan-desktop/scripts/harness.mjs run practice-journey --label practice --record`
 - 候选 SHA：`f377bf4c792699da077a604ac70e8f2d751d0fac`
-- 证据目录：`.logs/verify-desktop/20261202-143855-practice/evidence/`（18 项检查全过，8 张截图 + `.ui.txt`、`db-challenge-hints.json`、`db-challenge-responses.json`、`db-challenge-checkpoints.json`、`db-note-revisions.json`、`checks.json`、`provider_calls=0`）。
+- 证据：`run` 打印的 `.logs/verify-desktop/<run-id>/evidence/`；`<run-id>` 是运行时的时间戳加 `--label`，`.logs/` 被 `.gitignore:69` 忽略，不进仓库，要证据就当场重跑。
+- 历史运行：该候选上跑过一次 18 项检查全过的运行（记录在 `b9b52dd2`），产物是 8 张截图 + `.ui.txt`、`db-challenge-hints.json`、`db-challenge-responses.json`、`db-challenge-checkpoints.json`、`db-note-revisions.json`、`checks.json`，`provider_calls=0`。那次的证据目录同样是本地临时产物，仓库里没有原件；这组数字属于那次运行，不当作重跑结论。
 
 ## Gotchas
 
