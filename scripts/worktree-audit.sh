@@ -5,7 +5,12 @@
 #
 # Answers the questions a dispatcher otherwise answers from memory: which branch
 # each worktree holds, where it started, how much uncommitted work it carries,
-# whether main already contains it, and whether it can be removed safely. It also
+# whether the base branch already contains it, and whether it can be removed
+# safely. The base branch is origin/main when that ref exists, else main: a merge
+# lands on the remote first, so a stale local main makes merged branches look
+# unmerged and their files look like live overlaps. When the two refs diverge,
+# the one that contains the other wins, so a local merge nobody pushed is still
+# seen. It also
 # reports paths with competing worktree owners and whether the fixed browser-
 # acceptance port is free, because browser runs are serial even when worktrees
 # are not.
@@ -93,8 +98,22 @@ command -v python3 >/dev/null 2>&1 || blocked "python3 is required to check acce
 git rev-parse --is-inside-work-tree >/dev/null 2>&1 || blocked "not inside a Git worktree"
 
 REPO_ROOT="$(git rev-parse --show-toplevel)"
-MAIN_SHA="$(git -C "$REPO_ROOT" rev-parse --verify --quiet 'refs/heads/main^{commit}')" \
-  || blocked "refs/heads/main is missing; this audit needs main to classify worktrees"
+ref_exists() {
+  git -C "$REPO_ROOT" rev-parse --verify --quiet "$1^{commit}" >/dev/null 2>&1
+}
+
+if ref_exists origin/main; then
+  if ref_exists main && git -C "$REPO_ROOT" merge-base --is-ancestor origin/main main 2>/dev/null; then
+    BASE_REF=main
+  else
+    BASE_REF=origin/main
+  fi
+elif ref_exists main; then
+  BASE_REF=main
+else
+  blocked "neither origin/main nor main exists; this audit needs a base branch to classify worktrees"
+fi
+MAIN_SHA="$(git -C "$REPO_ROOT" rev-parse --verify "$BASE_REF^{commit}")" 
 MAIN_CHECKOUT="$(git -C "$REPO_ROOT" worktree list --porcelain | sed -n '1s/^worktree //p')"
 HOME_PREFIX="${HOME%/}/"
 
@@ -126,7 +145,7 @@ fi
 [ ${#records[@]} -gt 0 ] || blocked "git worktree list returned no worktrees"
 
 printf 'repository: %s\n' "$REPO_ROOT"
-printf 'main:       %s\n' "$(short_sha "$MAIN_SHA")"
+printf 'base:       %s %s\n' "$BASE_REF" "$(short_sha "$MAIN_SHA")"
 printf 'worktrees:  %s registered\n\n' "${#records[@]}"
 
 printf '%-44s %-30s %-9s %-9s %-7s %-7s %s\n' \
@@ -137,7 +156,7 @@ printf '%-44s %-30s %-9s %-9s %-7s %-7s %s\n' \
 declare -A main_line=()
 while IFS= read -r mainline_sha; do
   main_line["$mainline_sha"]=1
-done < <(git -C "$REPO_ROOT" rev-list --first-parent main)
+done < <(git -C "$REPO_ROOT" rev-list --first-parent "$BASE_REF")
 
 # Whether the branch head proves work of its own, see the note at the top. The
 # reflog is read through a loop rather than piped into `grep -q`, because under
@@ -207,13 +226,13 @@ for record in "${records[@]}"; do
     dirty_label="$dirty"
   fi
 
-  base="$(git -C "$REPO_ROOT" merge-base main "$head" 2>/dev/null || echo "")"
-  ahead="$(git -C "$REPO_ROOT" rev-list --count "main..$head" 2>/dev/null || echo "?")"
+  base="$(git -C "$REPO_ROOT" merge-base "$BASE_REF" "$head" 2>/dev/null || echo "")"
+  ahead="$(git -C "$REPO_ROOT" rev-list --count "$BASE_REF..$head" 2>/dev/null || echo "?")"
 
   if [ "$path" = "$MAIN_CHECKOUT" ]; then
     merged="yes"
     safe="no: main checkout"
-  elif git -C "$REPO_ROOT" merge-base --is-ancestor "$head" main 2>/dev/null; then
+  elif git -C "$REPO_ROOT" merge-base --is-ancestor "$head" "$BASE_REF" 2>/dev/null; then
     merged="yes"
     if [ "$dirty" != 0 ]; then
       safe="no: dirty"
@@ -334,18 +353,23 @@ else
         failed_count=$((failed_count + 1))
         continue
       fi
-      if ! git -C "$REPO_ROOT" merge-base --is-ancestor "$branch" main 2>/dev/null; then
-        echo "  SKIP $path (branch $branch is not merged into main)" >&2
+      if ! git -C "$REPO_ROOT" merge-base --is-ancestor "$branch" "$BASE_REF" 2>/dev/null; then
+        echo "  SKIP $path (branch $branch is not merged into $BASE_REF)" >&2
         failed_count=$((failed_count + 1))
         continue
       fi
       if git -C "$REPO_ROOT" worktree remove "$path" 2>/dev/null; then
-        if git -C "$REPO_ROOT" branch -d "$branch" >/dev/null 2>&1; then
+        # `branch -d` compares against HEAD and its upstream, so a branch merged
+        # into origin/main but not into a stale local main is refused there. The
+        # ancestry check just above is the fact that matters, so fall back to -D.
+        if ! git -C "$REPO_ROOT" branch -d "$branch" >/dev/null 2>&1 \
+          && ! { git -C "$REPO_ROOT" merge-base --is-ancestor "$branch" "$BASE_REF" 2>/dev/null \
+                 && git -C "$REPO_ROOT" branch -D "$branch" >/dev/null 2>&1; }; then
+          echo "  removed $path but kept branch $branch (not merged into $BASE_REF or checked out elsewhere)" >&2
+          failed_count=$((failed_count + 1))
+        else
           echo "  removed $path [$branch]"
           removed_count=$((removed_count + 1))
-        else
-          echo "  removed $path but kept branch $branch (not merged or checked out elsewhere)" >&2
-          failed_count=$((failed_count + 1))
         fi
       else
         echo "  FAILED to remove $path" >&2

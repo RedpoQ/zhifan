@@ -422,3 +422,75 @@ def test_unknown_argument_is_a_usage_error(audit_repo: Path) -> None:
 
     assert result.returncode == 2
     assert "USAGE" in result.stderr
+
+
+def _add_origin(repo: Path) -> None:
+    origin = repo.parent / "origin.git"
+    subprocess.run(
+        ["git", "init", "-q", "--bare", str(origin)],
+        check=True,
+        capture_output=True,
+    )
+    _git(repo, "remote", "add", "origin", str(origin))
+    _git(repo, "push", "-q", "origin", "main")
+    _git(repo, "fetch", "-q", "origin")
+
+
+def test_merge_landed_on_origin_main_counts_while_local_main_is_behind(
+    audit_repo: Path,
+) -> None:
+    """A stale local main must not make a merged branch look unmerged.
+
+    The merge lands on origin/main and nothing updates the local main checkout,
+    which is what happens whenever a PR is merged without a later fetch+ff. Read
+    against the stale ref, the branch looks unmerged, its files look like a live
+    overlap with any other owner, and PR creation is blocked for no reason.
+    """
+    _add_origin(audit_repo)
+    merged = _worktree(audit_repo, audit_repo.parent / "wt-merged", "task/merged")
+    (merged / "shared.txt").write_text("from merged\n", encoding="utf-8")
+    _git(merged, "add", "shared.txt")
+    _git(merged, "commit", "-qm", "change shared file")
+
+    _git(audit_repo, "push", "-q", "origin", "task/merged:refs/heads/main")
+    # Later work lands on the remote from another worktree, so origin/main keeps
+    # moving while the local main checkout stays exactly where it was.
+    later = _worktree(audit_repo, audit_repo.parent / "wt-later", "task/later")
+    _git(later, "pull", "-q", "--ff-only", "origin", "main")
+    (later / "later.txt").write_text("later\n", encoding="utf-8")
+    _git(later, "add", "later.txt")
+    _git(later, "commit", "-qm", "later commit")
+    _git(later, "push", "-q", "origin", "task/later:refs/heads/main")
+    _git(audit_repo, "fetch", "-q", "origin")
+    assert _git(audit_repo, "rev-parse", "main") != _git(
+        audit_repo, "rev-parse", "origin/main"
+    )
+
+    output = _audit(audit_repo)
+    assert "base:       origin/main" in output
+    assert str(merged) in _deletable_block(output)
+    assert "BASE" in output
+    assert "无重叠" in _overlap_section(output)
+
+    preflight = _run_audit(merged, "--check-overlap")
+    assert preflight.returncode == 0, preflight.stdout + preflight.stderr
+    assert "PASS" in preflight.stdout
+
+    removal = _run_audit(audit_repo, "--remove-merged")
+    assert removal.returncode == 0, removal.stdout + removal.stderr
+    assert not merged.exists()
+    assert "task/merged" not in _git(audit_repo, "branch", "--list", "task/merged")
+
+
+def test_local_merge_that_was_never_pushed_is_still_the_base(audit_repo: Path) -> None:
+    """The other direction: a merge only main has must not read as unmerged."""
+    _add_origin(audit_repo)
+    merged = _worktree(audit_repo, audit_repo.parent / "wt-local", "task/local")
+    (merged / "local.txt").write_text("local\n", encoding="utf-8")
+    _git(merged, "add", "local.txt")
+    _git(merged, "commit", "-qm", "add local")
+    _git(audit_repo, "merge", "--no-ff", "-m", "merge task/local", "task/local")
+
+    output = _audit(audit_repo)
+    assert "base:       main" in output
+    assert str(merged) in _deletable_block(output)
