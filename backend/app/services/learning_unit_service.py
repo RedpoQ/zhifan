@@ -364,119 +364,13 @@ def _build_source_refs(chunk_group: list[dict]) -> list[SourceRef]:
     return refs
 
 
-def _auto_chunks_per_unit(chunk_count: int) -> int:
-    """根据 chunk 数量自动计算聚合因子。
-
-    策略：
-    - chunk_count <= 20: 每个 chunk 生成一个学习单元（chunks_per_unit=1）
-    - chunk_count > 20: 将学习单元数量控制在 ~20 个（chunks_per_unit=ceil(chunk_count/20)）
-
-    目标：学习单元数量在 1-20 个之间，避免长文档被过度聚合。
-    """
-    if chunk_count <= 20:
-        return 1
-    # 向上取整，确保不超过 20 个学习单元
-    return -(-chunk_count // 20)  # ceil division without math import
-
-
-#: Body-length bounds for a chapter. A chapter under ``MIN`` shows two lines and
-#: cannot carry a question, so a run of adjacent small sibling sections merges into
-#: one chapter whose body stays within ``MIN``..``MAX``; a merged body never grows
-#: past ``MAX``. Both bounds measure body text only (the heading line is not body).
-MIN_UNIT_BODY_CHARS = 200
-MAX_UNIT_BODY_CHARS = 1200
-
-def _section_parent(section: str) -> str:
-    """The parent heading path, or ``""`` for a top-level section.
-
-    Merging is only defined between siblings, so a section without a parent path
-    has no merge partner.
-    """
-    parent, separator, _leaf = section.rpartition(" / ")
-    return parent.strip() if separator else ""
-
-
-def _chunk_body_chars(chunk: dict) -> int:
-    """Characters of a chunk that are its body, not its own heading line.
-
-    The chunker keeps the heading block inside the section's chunk, so a chunk's
-    ``content`` starts with the heading text. Length thresholds are about reading
-    material, so that first line is not counted.
-    """
-    content = chunk["content"]
-    section = (chunk.get("section") or "").strip()
-    if section:
-        first_line, separator, rest = content.partition("\n")
-        if separator and first_line.strip() == _section_leaf(section):
-            return len(rest)
-    return len(content)
-
-
-def _group_body_chars(group: list[dict]) -> int:
-    return sum(_chunk_body_chars(chunk) for chunk in group)
-
-
-def _merge_adjacent_small_groups(groups: list[list[dict]]) -> list[list[dict]]:
-    """Merge adjacent small sibling sections into one chapter.
-
-    The problem this solves: a note split into ``一句话定义`` / ``它解决什么问题`` /
-    ``核心概念`` produced one chapter per subsection, each two lines long and too
-    small to carry a question.
-
-    Rules (product decision on issue #171):
-
-    * only **siblings** merge - both sections must share the same parent path, so a
-      merge never relabels text under a heading it does not sit under;
-    * only **small** bodies are merged (``< MIN_UNIT_BODY_CHARS``): a chapter that
-      is already big enough never absorbs a neighbour;
-    * a run of adjacent small siblings merges into one chapter whose body stays
-      within the target range ``MIN_UNIT_BODY_CHARS``..``MAX_UNIT_BODY_CHARS``; the
-      next sibling that would push it past the upper bound starts a new chapter;
-    * a group that continues its predecessor's section (an oversized section split
-      into several chunks) is not a merge start: its title belongs to the section
-      above it, not to the text it would absorb.
-
-    A small section with no small sibling is left alone; content is never dropped.
-    """
-    merged: list[list[dict]] = []
-    index = 0
-    while index < len(groups):
-        group = groups[index]
-        starts_section = index == 0 or (
-            (groups[index - 1][0].get("section") or "")
-            != (group[0].get("section") or "")
-        )
-        body_chars = _group_body_chars(group)
-        if starts_section and body_chars < MIN_UNIT_BODY_CHARS:
-            while index + 1 < len(groups):
-                following = groups[index + 1]
-                section = (group[0].get("section") or "").strip()
-                next_section = (following[0].get("section") or "").strip()
-                parent = _section_parent(section)
-                next_body_chars = _group_body_chars(following)
-                if (
-                    not parent
-                    or _section_parent(next_section) != parent
-                    # A continuation chunk of the same section is not a sibling.
-                    or next_section == section
-                    or next_body_chars >= MIN_UNIT_BODY_CHARS
-                    or body_chars + next_body_chars > MAX_UNIT_BODY_CHARS
-                ):
-                    break
-                group = [*group, *following]
-                body_chars += next_body_chars
-                index += 1
-        merged.append(group)
-        index += 1
-    return merged
-
-
 def build_learning_units(
     document_id: str,
     runs: Sequence[tuple[int, Sequence[Mapping[str, Any]]]],
     *,
     content_revision_id: str | None = None,
     existing_titles: Sequence[str] = (),
+    fallback_title: str | None = None,
 ) -> list[GeneratedLearningUnit]:
     """Chapters whose wording and identity come from exactly their own chunks.
 
@@ -487,8 +381,11 @@ def build_learning_units(
     anchor instead of place in a generation pass - otherwise a later partial request
     re-derives an ID an earlier one already wrote. ``existing_titles`` seeds the
     display-title count for "one document, one title per chapter".
-    """
 
+    ``fallback_title`` names the chapter when the material has no heading at all:
+    the reader's own name for it (``documents.title``) is the honest title, and the
+    first line of the first paragraph is not (#396).
+    """
     occurrences: dict[str, int] = {}
     for title in existing_titles:
         base = _SECTION_OCCURRENCE_RE.sub("", str(title)).strip()
@@ -498,7 +395,11 @@ def build_learning_units(
         group = [dict(chunk) for chunk in run]
         content = "\n\n".join(str(chunk.get("content") or "") for chunk in group)
         section = str(group[0].get("section") or "").strip()
-        candidate = _extract_title(str(group[0].get("content") or ""), section)
+        first_text = str(group[0].get("content") or "")
+        candidate = _extract_title(first_text, section)
+        if not section and fallback_title:
+            # A material without headings is named by the material, not by a body line.
+            candidate = fallback_title
         # Count the title the reader sees, not the candidate text.
         base = _format_learning_unit_title(candidate)
         occurrence = occurrences.get(base, 0) + 1
@@ -523,38 +424,43 @@ def _generate_learning_units_from_chunks(
     *,
     chunks_per_unit: int | None = None,
     content_revision_id: str | None = None,
+    fallback_title: str | None = None,
 ) -> list[GeneratedLearningUnit]:
+    """One chapter per top-level heading; *chunks_per_unit* is an explicit lever.
+
+    The chunker labels every chunk with the chapter it sits under, so grouping by
+    that label **is** "one unit per chapter": no size heuristic, no folding of a
+    small sibling into its neighbour (#396, #414). ``chunks_per_unit`` stays for
+    callers that deliberately seed a finer split (tests and scripted seeds); it can
+    never override a chapter boundary.
+    """
     if not chunk_rows:
         return []
 
     # The rows already carry every field a chapter is derived from.
     chunks = [dict(row) for row in chunk_rows]
 
-    # 确定聚合因子
-    if chunks_per_unit is None:
-        chunks_per_unit = _auto_chunks_per_unit(len(chunks))
-
-    if chunks_per_unit <= 0:
+    if chunks_per_unit is not None and chunks_per_unit <= 0:
         raise ValueError("chunks_per_unit 必须大于 0")
 
     # Selectively reuse N1–N3's section gate, not its text normalization.
     groups: list[list[dict]] = []
     for chunk in chunks:
-        if (not groups or len(groups[-1]) >= chunks_per_unit
+        if (not groups
+                or (chunks_per_unit is not None and len(groups[-1]) >= chunks_per_unit)
                 or (groups[-1][-1]["section"] or "") != (chunk["section"] or "")):
             groups.append([])
         groups[-1].append(chunk)
-
-    # Then merge adjacent small siblings: a section boundary is where a chapter
-    # may end, not where it must end.
-    groups = _merge_adjacent_small_groups(groups)
 
     # Identity is the leading chunk's document position, not this pass's ordinal,
     # so a later partial request cannot re-derive an ID an earlier one wrote.
     positions = {chunk["id"]: index for index, chunk in enumerate(chunks)}
     runs = [(positions[group[0]["id"]] + 1, group) for group in groups]
     return build_learning_units(
-        document_id, runs, content_revision_id=content_revision_id
+        document_id,
+        runs,
+        content_revision_id=content_revision_id,
+        fallback_title=fallback_title,
     )
 
 
@@ -572,13 +478,18 @@ def generate_learning_units_for_connection(
     """
     if not connection.in_transaction:
         connection.execute("BEGIN;")
-    doc = connection.execute("SELECT current_content_revision_id FROM documents WHERE id = ?", (document_id,)).fetchone()
+    doc = connection.execute(
+        "SELECT current_content_revision_id, title FROM documents WHERE id = ?",
+        (document_id,),
+    ).fetchone()
     revision = content_revision_id or (doc[0] if doc else None)
     return _generate_learning_units_from_chunks(
         document_id,
         list_chunks(connection, document_id),
         chunks_per_unit=chunks_per_unit,
         content_revision_id=revision,
+        # A material without headings is one chapter named by the material.
+        fallback_title=(str(doc[1]) if doc and doc[1] else None),
     )
 
 
@@ -590,11 +501,9 @@ def generate_learning_units_for_document(
 ) -> list[GeneratedLearningUnit]:
     """为指定文档生成 learning units。
 
-    规则法：按 chunk 顺序每 chunks_per_unit 个 chunk 聚合为一个学习单元。
-
-    当 chunks_per_unit 为 None 时，使用自动策略：
-    - chunk_count <= 20 → chunks_per_unit = 1
-    - chunk_count > 20 → chunks_per_unit = ceil(chunk_count / 20)
+    规则法：按 chunk 顺序把属于同一章（顶层标题）的 chunk 归为一个学习单元；
+    没有标题的资料整篇一个单元，标题用资料名。传入 ``chunks_per_unit`` 时按该
+    数量再切分，仅作为显式指定的细分入口。
     """
     resolved_db_path = Path(db_path)
 

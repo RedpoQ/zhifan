@@ -145,8 +145,21 @@ def _assert_complete_revision(document_dir: Path, revision: str) -> None:
     assert "sourceEvidenceFile" in metadata
 
 
-def _assert_no_unreferenced_revision_dirs(document_id: str) -> None:
-    unreferenced = _revision_dirs(_document_dir(document_id)) - _referenced_revisions(document_id)
+def _assert_no_unreferenced_revision_dirs(
+    document_id: str, *, baseline: set[str] | frozenset[str] = frozenset()
+) -> None:
+    """No directory published by *this* operation survives without a row.
+
+    ``baseline`` is the revision set that already existed before the operation.
+    Since #414 a reprocess creates no chapters, so a revision it supersedes is
+    retained as evidence with nothing referencing it; keeping or collecting that
+    evidence is a retention policy, not a leftover of the operation under test.
+    """
+    unreferenced = (
+        _revision_dirs(_document_dir(document_id))
+        - _referenced_revisions(document_id)
+        - set(baseline)
+    )
     assert unreferenced == set(), (
         "reprocess left candidate revision directories that no row references: "
         f"{sorted(unreferenced)}. The operation that published a directory must "
@@ -199,6 +212,11 @@ def test_stale_revision_failure_leaves_no_unreferenced_candidate(
     """
     document_id = _upload_markdown()
     document_dir = _document_dir(document_id)
+    organized = client.post(f"/api/documents/{document_id}/generate-learning-units")
+    assert organized.status_code == 200, organized.text
+    units_before = _document_state(document_id)["units"]
+    assert units_before, "the reader organized this material before the race"
+    baseline_revisions = _revision_dirs(document_dir)
     baseline_root = _files(document_dir)
     original_replace = document_processor.replace_document_content
     winner: dict[str, str] = {}
@@ -226,16 +244,17 @@ def test_stale_revision_failure_leaves_no_unreferenced_candidate(
     assert _current_revision(document_id) == winner_revision
     _assert_complete_revision(document_dir, winner_revision)
 
-    # The rejected operation committed nothing: every row belongs to the winner.
+    # The rejected operation committed nothing: every chunk row belongs to the
+    # winner, and the chapters are exactly the ones the reader organized (#414: a
+    # reprocess publishes none of its own).
     state = _document_state(document_id)
-    assert state["units"], "the winning reprocess must publish learning units"
-    assert {str(row[1]) for row in state["units"]} == {winner_revision}
+    assert state["units"] == units_before
     assert all(winner_revision in str(row[0]) for row in state["chunks"])
     assert _files(document_dir) == baseline_root
     _assert_no_staging_leftovers(document_dir)
 
     # RED on baseline: the stale candidate survives with no reference.
-    _assert_no_unreferenced_revision_dirs(document_id)
+    _assert_no_unreferenced_revision_dirs(document_id, baseline=baseline_revisions)
 
 
 # --- RED 2: database failure after the candidate is published ------------------
@@ -281,6 +300,9 @@ def test_successful_reprocess_retains_current_and_retained_revision_evidence() -
     document_id = _upload_markdown()
     document_dir = _document_dir(document_id)
     initial_root = _files(document_dir)
+    initial_revision = _current_revision(document_id)
+    organized = client.post(f"/api/documents/{document_id}/generate-learning-units")
+    assert organized.status_code == 200, organized.text
 
     first = _reprocess(document_id)
     assert first.status_code == 200, first.text
@@ -293,23 +315,28 @@ def test_successful_reprocess_retains_current_and_retained_revision_evidence() -
     assert _current_revision(document_id) == second_revision
     _assert_complete_revision(document_dir, second_revision)
     _assert_complete_revision(document_dir, first_revision)
-    assert first_revision in _unit_revisions(document_id)
+    # #414: the chapters keep the revision they were organized on, so that revision
+    # is the retained evidence the reader's chapters still read from.
+    assert _unit_revisions(document_id) == {initial_revision}
     assert _files(document_dir) == initial_root
 
-    first_chunks = [
+    # The retained revision a chapter still reads from is the one it was organized
+    # on (#414: a reprocess publishes no chapters of its own), and its evidence still
+    # resolves byte-for-byte.
+    initial_chunks = [
         json.loads(line)
-        for line in (document_dir / "revisions" / first_revision / "chunks.jsonl")
-        .read_text(encoding="utf-8")
-        .splitlines()
+        for line in (document_dir / "chunks.jsonl").read_text(encoding="utf-8").splitlines()
         if line.strip()
     ]
-    assert first_chunks
+    assert initial_chunks
     sources = get_chunk_sources(
-        document_id, first_revision, str(first_chunks[0]["id"]), db_path=_db_path()
+        document_id, initial_revision, str(initial_chunks[0]["id"]), db_path=_db_path()
     )
     assert sources["status"] == "RESOLVED", sources
 
-    _assert_no_unreferenced_revision_dirs(document_id)
+    _assert_no_unreferenced_revision_dirs(
+        document_id, baseline={initial_revision, first_revision}
+    )
     _assert_no_staging_leftovers(document_dir)
 
 

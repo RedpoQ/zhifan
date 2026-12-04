@@ -511,6 +511,10 @@ def test_real_reprocess_preserves_grounding_membership_and_unbound_evidence(live
     # while Gv1 still names O1v1.
     with pytest.raises(SupersededScopeError):
         service.create_objective_version(prepared, db_path=path, objective_id=ov["objective_id"])
+    # #414: reprocessing publishes no chapters, so the rebuilt content must be
+    # organized explicitly before it can ground an Objective.
+    organized = client.post(f"/api/documents/{doc}/generate-learning-units")
+    assert organized.status_code == 200, organized.text
     current_unit = client.get(f"/api/documents/{doc}/learning-units").json()["units"][0]["id"]
     with closing(database.get_connection(path)) as conn:
         row = conn.execute("SELECT * FROM learning_units WHERE id = ?", (current_unit,)).fetchone()
@@ -533,7 +537,9 @@ def test_real_writer_order_serializes_capture_and_reprocess(live, monkeypatch, r
     path, root, doc, _, prepared, _ = live
     acquired, release, second_started = Event(), Event(), Event()
     if reprocess_first:
-        module, symbol = document_ingestion.learning_unit_service, "save_learning_units"
+        # #414: a reprocess no longer saves chapters, so the write it holds the
+        # transaction lock on is the search index of the rebuilt text.
+        module, symbol = document_ingestion, "insert_chunks_fts"
     else:
         module, symbol = service, "_capture_grounding"
     original = getattr(module, symbol)

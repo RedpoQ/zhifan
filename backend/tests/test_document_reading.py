@@ -251,8 +251,14 @@ def test_retained_page_revision_does_not_read_replacement_source(suffix, tmp_pat
     fingerprint = hashlib.sha256(db.read_bytes()).hexdigest()
     assert client.get(url).json() == original
     assert hashlib.sha256(db.read_bytes()).hexdigest() == fingerprint
-    current = client.get(f"/api/documents/{document_id}/learning-units").json()["units"][0]
-    new_body = client.get(f"/api/documents/{document_id}/learning-units/{current['id']}/reading").json()
+    # #414: a reprocess no longer regenerates chapters, so the rebuilt text is read
+    # through the material's own structure. The chapter above still reads the text it
+    # was built from, from the retained revision.
+    outline = client.get(f"/api/documents/{document_id}/teaching-outline").json()
+    section = outline["sections"][0]
+    new_body = client.get(
+        f"/api/documents/{document_id}/reading", params={"section": section["key"]}
+    ).json()
     assert new_body["contentRevisionId"] == revised.content_revision_id
     assert "NEW REVISION ONLY" in new_body["blocks"][0]["text"]
 
@@ -260,9 +266,8 @@ def test_retained_page_revision_does_not_read_replacement_source(suffix, tmp_pat
 # --- Issue #387: the material's own structure is readable before any teaching ---
 
 SHORT_MARKDOWN = (
-    "# 计算机网络基础\n\n"
-    "网络分层把通信问题拆成若干可独立演进的层。每一层只依赖下一层提供的服务。\n\n"
     "## 一、分层模型\n\n"
+    "网络分层把通信问题拆成若干可独立演进的层。每一层只依赖下一层提供的服务。\n\n"
     "分层模型让每一层只关心自己提供的服务与下一层的接口。\n\n"
     "## 二、拥塞控制\n\n"
     "拥塞控制关注网络整体负载，流量控制关注接收方缓冲。\n"
