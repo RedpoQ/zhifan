@@ -1104,3 +1104,42 @@ DSH 侧的探测；#170 的「候选必须逐个启用」语义不变。
 
 依据：`backend/app/storage/database.py`、`backend/tests/test_agent_store_sqlite_lock.py`、
 `docs/architecture/DESKTOP_V1_CONTRACTS.md` §3.7/§3.10、`docs/REFERENCE_STACK.md`「SQLite 连接与备份」。
+
+## 2026-12-04：一个笔记 = 一份资料；文件夹导入逐份返回（#424）
+
+背景：导入一次只能选一个文件，而真实笔记库是按目录组织的（一个「方法与工作流」目录 26 篇）。#414 已经
+把单元定成顶层章节，但一次导入只能是**一份资料**这件事让资料列表无法按笔记搜索、单独删除或单独重导入。
+
+决定：
+
+1. **一个文件 = 一份资料**。目录导入 N 篇 → 资料列表 N 条；单元仍按 #414 从这份资料自己的顶层标题取，
+   没有标题的笔记**恰好 1 个单元、标题用资料名**，绝不取片段标题。
+2. **批量入口逐份返回**。`POST /api/documents/import-batch` 一次收「目录 / 本地路径清单 / 内联文件内容」
+   （桌面与本机脚本给目录或路径，浏览器给内容），响应永远同时含 `imported[]` 与 `failed[{fileName, code, message}]`。
+   部分失败仍是 200：已导入的资料留下并在列表可见，客户端不允许把「有一份失败」显示成整批失败。
+3. **资料身份是内容指纹**，不是文件名或文件夹。身份证据是数据库已经认定的当前来源字节
+   （`documents.file_path`，与 `metadata.json` 的 `sourceFingerprint` 同值）。同样的字节再导一次返回既有资料
+   （`status=existing`）且不产生副本；同名不同内容、同内容不同名都不会被误判成同一份。
+4. **单元生成不复制规则**。批量导入只调用 `teaching_organization.organize_document`（它再调用章节所有者）。
+   本次请求是否组织由该请求的 `organizeUnits` 声明；`units.on_demand` 只决定客户端在导入时是否声明组织，
+   服务端导入路径不读它——「导入只产生可读资料」这条 #287 P4 默认不被批量入口推翻，也不被它复制成第二份判定。
+5. **桌面与浏览器同一个入口**。桌面 webview 本身就是浏览器，用目录输入（`webkitdirectory`）选文件夹即可；
+   **不新增 Rust 命令**，也不新增第二个 Http/IPC 客户端。IPC 每次仍只带一个文件 part（协议未改），所以批量请求体
+   是 JSON 里的文件内容列表，而不是 multipart 的多个文件。将来若要用**原生**目录对话框（而非 webview 的目录输入），
+   唯一落点是 `frontend/src-tauri/src/lib.rs` 的 `invoke_handler` 注册处加一个只返回路径的命令 +
+   `frontend/src/lib/desktop-api.ts` 的动态导入，页面不得自己 invoke；后端 `directory` 形状已经就位，不需要第二条导入路径。
+
+原因：一份资料一条记录是「能搜索、能单独删除、能单独重导入」的前提；而复习排期已经按单元归属，
+把一篇笔记切成多份资料会让同一篇笔记的单元散落在不同资料下。身份用内容指纹是唯一不需要迁移、
+也不需要用户理解「路径」这个概念的判据：复制、改名、换目录都不会制造副本。
+
+依据：`backend/app/services/document_processor.py::import_materials`、
+`backend/app/services/document_ingestion.py::find_document_with_same_source`、
+`backend/app/services/teaching_organization.py::organize_document`、`backend/app/api/documents.py::import_documents_batch`、
+`frontend/src/lib/api.ts::importDocumentsBatch`、`frontend/src/components/workspace/import-material.ts::importFolderMaterials`、
+`backend/tests/test_folder_import.py`、`scripts/verify-folder-import.py`（真实语料 26 篇：26 份资料、27 个单元，
+重复导入 created=0 / existing=26、资料列表不增长）。
+
+失效边界：本条只改导入形状与身份判据，不改 #414 的单元切分、不改重解析只重建正文的规则，也不改
+`units.on_demand` 的默认值。同一路径**改了内容**再导入会得到一份新资料（不是重解析）；要让改动回流到既有资料，
+仍要按资料自己的「重新解析」入口做，那属于另一个决定。

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
 import os
 import uuid
 from pathlib import Path
@@ -18,10 +20,15 @@ from app.version import get_version
 
 router = APIRouter()
 
-MAX_FILE_SIZE = 10 * 1024 * 1024  # 10MB
+MAX_FILE_SIZE = document_processor.MAX_IMPORT_FILE_BYTES
 UPLOAD_READ_SIZE = 64 * 1024
 DOCUMENT_PROCESSING_FAILED_MESSAGE = "document processing failed"
 LLM_FAILED_MESSAGE = "failed to generate answer"
+
+#: One batch import request: how many files it accepts, and how much decoded
+#: inline content it accepts. Both are request-shape bounds, not business rules.
+MAX_BATCH_FILES = 200
+MAX_BATCH_INLINE_BYTES = 32 * 1024 * 1024
 
 _UNNAMED_FALLBACK = "未命名资料"
 VERSION_INFO = get_version()
@@ -136,15 +143,15 @@ def upload_document(
 
         if result.status == "failed":
             error_msg = result.error_message or "文档处理失败。"
-            if "没有可提取文本" in error_msg or "未生成任何可入库 chunk" in error_msg:
+            if document_processor.classify_failure_code(result.error_message) == document_processor.NO_TEXT_EXTRACTED:
                 raise HTTPException(
                     status_code=422,
-                    detail={"code": "NO_TEXT_EXTRACTED", "message": error_msg},
+                    detail={"code": document_processor.NO_TEXT_EXTRACTED, "message": error_msg},
                 )
             raise HTTPException(
                 status_code=500,
                 detail={
-                    "code": "DOCUMENT_PROCESSING_FAILED",
+                    "code": document_processor.DOCUMENT_PROCESSING_FAILED,
                     "message": DOCUMENT_PROCESSING_FAILED_MESSAGE,
                 },
             )
@@ -161,6 +168,276 @@ def upload_document(
     finally:
         if tmp_path.exists():
             tmp_path.unlink()
+
+
+# ---------------------------------------------------------------------------
+# POST /api/documents/import-batch
+# ---------------------------------------------------------------------------
+
+
+class BatchImportInlineFile(BaseModel):
+    """One browser-selected file: the client always has bytes, never a path."""
+
+    fileName: str = Field(min_length=1, max_length=512)
+    relativePath: str | None = Field(default=None, max_length=2048)
+    contentBase64: str
+
+
+class BatchImportRequest(BaseModel):
+    """Exactly one source: a folder, a list of local paths, or inline files.
+
+    ``directory``/``paths`` are the local-first shape: the backend is the user's
+    own process (loopback HTTP or desktop IPC), and the notes are on the same
+    machine, so a path is the honest way to say which files to import. ``files``
+    is what a browser can send, because it has contents and no paths. All three
+    end in the same Application entry, so there is one import rule, not three.
+    """
+
+    directory: str | None = Field(default=None, max_length=4096)
+    paths: list[str] | None = Field(default=None, max_length=MAX_BATCH_FILES)
+    files: list[BatchImportInlineFile] | None = Field(default=None, max_length=MAX_BATCH_FILES)
+    organizeUnits: bool = True
+
+
+class BatchImportOrganization(BaseModel):
+    status: Literal["organized", "skipped", "failed"]
+    code: str | None
+    message: str | None
+
+
+class BatchImportItem(BaseModel):
+    fileName: str
+    relativePath: str | None
+    sourcePath: str | None
+    documentId: str
+    title: str
+    #: ``created``: this request made the material. ``existing``: the same bytes
+    #: were already imported and no copy was made.
+    status: Literal["created", "existing"]
+    chunkCount: int
+    unitCount: int
+    unitTitles: list[str]
+    organization: BatchImportOrganization
+
+
+class BatchImportFailureItem(BaseModel):
+    fileName: str
+    relativePath: str | None
+    sourcePath: str | None
+    code: str
+    message: str
+
+
+class BatchImportResponse(BaseModel):
+    """Both lists are always present: nothing is swallowed and nothing is faked.
+
+    A partially failed batch is a 200: the files in ``imported`` really landed and
+    must stay usable, so the client shows both lists instead of one verdict.
+    """
+
+    imported: list[BatchImportItem]
+    failed: list[BatchImportFailureItem]
+    importedCount: int
+    createdCount: int
+    existingCount: int
+    failedCount: int
+    unitCount: int
+
+
+def _batch_sources_from_directory(directory: str) -> list[Path]:
+    root = Path(directory).expanduser()
+    if not root.is_dir():
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "DIRECTORY_NOT_FOUND", "message": f"目录不存在: {directory}"},
+        )
+    sources: list[Path] = []
+    for candidate in sorted(root.rglob("*")):
+        if not candidate.is_file():
+            continue
+        if any(part.startswith(".") for part in candidate.relative_to(root).parts):
+            continue
+        if candidate.suffix.lower() in SUPPORTED_EXTENSIONS:
+            sources.append(candidate)
+    if not sources:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "NO_IMPORTABLE_FILES",
+                "message": "这个目录下没有可导入的 PDF / Markdown / PPTX / DOCX 文件。",
+            },
+        )
+    if len(sources) > MAX_BATCH_FILES:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "TOO_MANY_FILES",
+                "message": f"一次最多导入 {MAX_BATCH_FILES} 个文件，请选择更小的目录。",
+            },
+        )
+    return sources
+
+
+def _materialize_inline_files(
+    files: list[BatchImportInlineFile],
+) -> tuple[list[tuple[Path, str | None]], list[BatchImportFailureItem], list[Path]]:
+    """Write uploaded file contents into the upload temp dir.
+
+    The temp files are the same hand-off the single upload uses, so parsing,
+    chunking and sidecar publication are not re-implemented for this entry. Each
+    file keeps the client's label for the report; ``os.path.basename`` protects
+    the target name from a path in ``fileName``.
+    """
+
+    tmp_files: list[tuple[Path, str | None]] = []
+    failures: list[BatchImportFailureItem] = []
+    written: list[Path] = []
+    total = sum(len(item.contentBase64) for item in files) * 3 // 4
+    if total > MAX_BATCH_INLINE_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail={
+                "code": "BATCH_TOO_LARGE",
+                "message": f"一次最多上传 {MAX_BATCH_INLINE_BYTES // (1024 * 1024)}MB 内容，请分批导入。",
+            },
+        )
+    tmp_dir = _get_tmp_dir()
+    for item in files:
+        suffix = Path(item.fileName).suffix.lower()
+        if suffix not in SUPPORTED_EXTENSIONS:
+            failures.append(
+                BatchImportFailureItem(
+                    fileName=item.fileName,
+                    relativePath=item.relativePath,
+                    sourcePath=None,
+                    code=document_processor.UNSUPPORTED_FILE_TYPE,
+                    message=f"不支持的文件格式: {suffix or '(无扩展名)'}。当前支持: {', '.join(SUPPORTED_EXTENSIONS)}",
+                )
+            )
+            continue
+        try:
+            content = base64.b64decode(item.contentBase64, validate=True)
+        except (ValueError, binascii.Error):
+            failures.append(
+                BatchImportFailureItem(
+                    fileName=item.fileName,
+                    relativePath=item.relativePath,
+                    sourcePath=None,
+                    code="INVALID_FILE_CONTENT",
+                    message="文件内容无法解码，请重试。",
+                )
+            )
+            continue
+        if len(content) > MAX_FILE_SIZE:
+            failures.append(
+                BatchImportFailureItem(
+                    fileName=item.fileName,
+                    relativePath=item.relativePath,
+                    sourcePath=None,
+                    code=document_processor.FILE_TOO_LARGE,
+                    message=f"文件过大，当前最大支持 {MAX_FILE_SIZE // (1024 * 1024)}MB",
+                )
+            )
+            continue
+        tmp_path = tmp_dir / f"{uuid.uuid4().hex}{suffix}"
+        tmp_path.write_bytes(content)
+        written.append(tmp_path)
+        tmp_files.append((tmp_path, item.relativePath))
+    return tmp_files, failures, written
+
+
+@router.post("/documents/import-batch", response_model=BatchImportResponse)
+def import_documents_batch(body: BatchImportRequest) -> BatchImportResponse:
+    """Import many files in one request: one material per file, units per material.
+
+    The business rules stay where they already live: material identity and
+    publishing in ``document_ingestion``/``document_processor``, chapter grouping
+    in ``teaching_organization``. This handler only adapts the three request
+    shapes onto that one Application entry and maps its per-file results onto the
+    response, so a partially failed batch is still a 200 with both lists.
+    """
+
+    provided = [source is not None for source in (body.directory, body.paths, body.files)]
+    if sum(provided) != 1:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "IMPORT_SOURCE_INVALID",
+                "message": "请且只请提供一种来源：目录、文件路径列表或文件内容。",
+            },
+        )
+
+    db_path = database.get_default_database_path()
+    data_dir = database.get_default_data_dir()
+    is_inline = body.files is not None
+    labels: dict[Path, str | None] = {}
+    written: list[Path] = []
+    inline_failures: list[BatchImportFailureItem] = []
+    try:
+        if body.directory is not None:
+            sources = _batch_sources_from_directory(body.directory)
+        elif body.paths is not None:
+            if not body.paths:
+                raise HTTPException(
+                    status_code=422,
+                    detail={"code": "IMPORT_SOURCE_INVALID", "message": "文件列表为空。"},
+                )
+            sources = [Path(value).expanduser() for value in body.paths]
+        else:
+            sources_and_labels, inline_failures, written = _materialize_inline_files(body.files or [])
+            sources = [path for path, _label in sources_and_labels]
+            labels = {path: label for path, label in sources_and_labels}
+
+        result = document_processor.import_materials(
+            sources,
+            db_path=db_path,
+            data_dir=data_dir,
+            organize_units=body.organizeUnits,
+        )
+    finally:
+        for path in written:
+            if path.exists():
+                path.unlink()
+
+    imported = [
+        BatchImportItem(
+            fileName=item.file_name,
+            relativePath=labels.get(Path(item.source_path)) if is_inline and item.source_path else None,
+            sourcePath=None if is_inline else item.source_path,
+            documentId=item.document_id,
+            title=_sanitize_display_title(item.title, item.file_name),
+            status=item.status,
+            chunkCount=item.chunk_count,
+            unitCount=item.unit_count,
+            unitTitles=item.unit_titles,
+            organization=BatchImportOrganization(
+                status=item.organization,
+                code=item.organization_code,
+                message=item.organization_message,
+            ),
+        )
+        for item in result.imported
+    ]
+    failed = [
+        BatchImportFailureItem(
+            fileName=item.file_name,
+            relativePath=labels.get(Path(item.source_path)) if is_inline and item.source_path else None,
+            sourcePath=None if is_inline else item.source_path,
+            code=item.code,
+            message=item.message,
+        )
+        for item in result.failed
+    ] + inline_failures
+
+    return BatchImportResponse(
+        imported=imported,
+        failed=failed,
+        importedCount=len(imported),
+        createdCount=sum(1 for item in imported if item.status == "created"),
+        existingCount=sum(1 for item in imported if item.status == "existing"),
+        failedCount=len(failed),
+        unitCount=sum(item.unitCount for item in imported),
+    )
 
 
 # ---------------------------------------------------------------------------

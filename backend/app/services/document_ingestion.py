@@ -257,6 +257,85 @@ def _prepare_revision_sidecars(
     return candidate
 
 
+@dataclass(slots=True)
+class ExistingSourceDocument:
+    """The material that already owns these exact source bytes."""
+
+    documentId: str
+    title: str
+    fileName: str
+    chunkCount: int
+
+
+def source_sha256(path: Path | str) -> str:
+    """Content fingerprint of one source file.
+
+    The same value ``metadata.json`` records as ``sourceFingerprint`` and the one
+    ``source_traceability`` verifies against the retained evidence bytes, so a
+    caller that needs "are these the same material" has exactly one function.
+    """
+
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as source:
+        while block := source.read(1024 * 1024):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def find_document_with_same_source(
+    fingerprint: str,
+    source_size: int,
+    *,
+    db_path: Path | str,
+) -> ExistingSourceDocument | None:
+    """Return the document whose current stored source has these exact bytes.
+
+    Material identity is the content fingerprint, and the evidence is the bytes
+    the database already names as this document's current source
+    (``documents.file_path``) - the same value ``metadata.json``
+    ``sourceFingerprint`` records. A second import of the same file therefore
+    reports the existing material instead of creating a copy; nothing here
+    guesses identity from file names, folders or titles, and this is a read: it
+    opens the read-only connection and never repairs or writes.
+
+    Only an unreadable stored source is skipped, because it cannot be shown to
+    be different; the caller then imports the file as a new material.
+    """
+
+    if not fingerprint or source_size < 0:
+        return None
+    db_file = Path(db_path)
+    if not db_file.is_file():
+        # A fresh data root has nothing to be identical to; the database is
+        # created by the import that follows, not by a read.
+        return None
+    with readonly_connection(db_file) as connection:
+        rows = connection.execute(
+            "SELECT id, title, file_name, file_path FROM documents "
+            "ORDER BY created_at, id;"
+        ).fetchall()
+        for row in rows:
+            stored_path = Path(str(row["file_path"]))
+            try:
+                if not stored_path.is_file() or stored_path.stat().st_size != source_size:
+                    continue
+                if source_sha256(stored_path) != fingerprint:
+                    continue
+            except OSError:
+                continue
+            chunk_count = connection.execute(
+                "SELECT COUNT(*) FROM chunks WHERE document_id = ?;",
+                (row["id"],),
+            ).fetchone()[0]
+            return ExistingSourceDocument(
+                documentId=str(row["id"]),
+                title=str(row["title"]),
+                fileName=str(row["file_name"]),
+                chunkCount=int(chunk_count),
+            )
+    return None
+
+
 def ingest_parsed_document(
     parsed_doc: ParsedDocument,
     source_pdf_path: Path,
