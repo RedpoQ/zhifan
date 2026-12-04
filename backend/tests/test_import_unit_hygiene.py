@@ -197,10 +197,10 @@ def test_title_only_section_produces_no_chunk(tmp_path: Path) -> None:
     parsed = parse_markdown(_write_note(tmp_path, FRONTMATTER_NOTE))
     chunks = chunk_pages(parsed.pages, blocks=parsed.blocks)
 
-    assert [chunk.section for chunk in chunks] == [
-        "常见网络排错命令 / 一句话定义",
-        "常见网络排错命令 / 它解决什么问题",
-    ]
+    # All three subsections of the note's one chapter read as a single chunk, and
+    # the placeholder contributes nothing to it (#414 merged the two real ones).
+    assert [chunk.section for chunk in chunks] == ["常见网络排错命令"]
+    assert "网络排错是从现象出发定位到具体故障点的过程。" in chunks[0].content
     assert all("待补充" not in chunk.content for chunk in chunks)
 
 
@@ -210,10 +210,9 @@ def test_title_only_section_produces_no_learning_unit(
     _result, units = _import_units(_write_note(tmp_path, FRONTMATTER_NOTE), isolated)
 
     titles = [unit.title for unit in units]
-    # The two real subsections are small siblings, so item 4 of #171 merges them
-    # into one chapter; what matters here is that the placeholder never becomes a
-    # chapter of its own (nor part of any body).
-    assert titles == ["一句话定义"]
+    # The note has one chapter (its top-level heading); the placeholder never
+    # becomes a chapter of its own, nor part of any body.
+    assert titles == ["常见网络排错命令"]
     assert all("待补充" not in title for title in titles)
     assert all("待补充" not in _unit_text(unit) for unit in units)
 
@@ -257,10 +256,10 @@ def test_three_h2_sections_become_three_units_titled_by_heading(
 
 
 def test_repeated_section_titles_stay_distinguishable(tmp_path: Path, isolated: Path) -> None:
-    """One long section split into two chapters must not show two identical titles."""
+    """One chapter split into two chunks must not show two identical titles."""
 
     paragraph = "物理链路检查。" * 80  # one atomic block, ~560 chars
-    note = f"## 排错流程与顺序\n\n{paragraph}\n\n{paragraph}\n"
+    note = f"## 排错流程与顺序\n\n{paragraph}\n\n{paragraph}\n\n{paragraph}\n"
     _result, units = _import_units(_write_note(tmp_path, note), isolated)
 
     assert len(units) == 2
@@ -288,22 +287,22 @@ def test_repeated_heading_text_stays_separate_and_distinguishable(
 
 
 # ---------------------------------------------------------------------------
-# 4) A chapter is named by its own heading, not by its ancestor path
+# 4) A chapter is named by its own heading, never by a heading path
 # ---------------------------------------------------------------------------
 
 
 def _body(chars: int, marker: str) -> str:
-    """A body long enough that item 4's small-section merge never applies."""
+    """A body long enough to be read as a chapter of its own."""
 
     filler = "排错时先看现象再缩小范围，逐层确认链路、路由、解析与应用。"
     body = (marker + filler * (chars // len(filler) + 1))[:chars]
     return body
 
 
-def test_nested_section_title_is_its_own_heading_not_the_parent_path(
+def test_subsections_do_not_become_chapter_titles(
     tmp_path: Path, isolated: Path
 ) -> None:
-    """A sub-chapter is titled by its heading; the parent path is a locator."""
+    """The chapter is the top-level heading; a subsection heading is not a title."""
 
     note = (
         "# 常见网络排错命令\n\n"
@@ -312,26 +311,25 @@ def test_nested_section_title_is_its_own_heading_not_the_parent_path(
     )
     _result, units = _import_units(_write_note(tmp_path, note), isolated)
 
-    assert [unit.title for unit in units] == ["一句话定义", "核心概念"]
+    assert [unit.title for unit in units] == ["常见网络排错命令"]
     for unit in units:
-        assert "常见网络排错命令" not in unit.title
         assert " / " not in unit.title
 
 
-def test_oversized_nested_section_keeps_its_heading_across_split_chapters(
+def test_oversized_chapter_keeps_its_title_across_its_chunks(
     tmp_path: Path, isolated: Path
 ) -> None:
-    """A long section is split by budget; every part keeps the section's name."""
+    """A long chapter is split by reading size; every part keeps the chapter's name."""
 
     paragraph = "物理链路检查。" * 80  # one atomic block, ~560 chars
     note = f"# 常见网络排错命令\n\n## 长章节\n\n{paragraph}\n\n{paragraph}\n\n{paragraph}\n"
     _result, units = _import_units(_write_note(tmp_path, note), isolated)
 
-    assert len(units) >= 2
-    assert units[0].title == "长章节"
-    assert units[1].title == "长章节（2）"
+    assert len(units) == 2
+    assert units[0].title == "常见网络排错命令"
+    assert units[1].title == "常见网络排错命令（2）"
     for unit in units:
-        assert "常见网络排错命令" not in unit.title
+        assert " / " not in unit.title
 
 
 def test_short_headings_stay_titles_and_stay_distinct(
@@ -350,10 +348,10 @@ def test_short_headings_stay_titles_and_stay_distinct(
     assert "未命名小节" not in titles
 
 
-def test_same_leaf_under_different_parents_is_told_apart(
+def test_two_top_level_chapters_are_told_apart(
     tmp_path: Path, isolated: Path
 ) -> None:
-    """Two chapters that share one heading text still read as two chapters."""
+    """Two top-level headings are two chapters, each named by its own heading."""
 
     note = (
         "# 链路层\n\n"
@@ -363,6 +361,6 @@ def test_same_leaf_under_different_parents_is_told_apart(
     )
     _result, units = _import_units(_write_note(tmp_path, note), isolated)
 
-    assert [unit.title for unit in units] == ["概述", "概述（2）"]
+    assert [unit.title for unit in units] == ["链路层", "应用层"]
     assert "链路标记" in units[0].summary
     assert "应用标记" in units[1].summary

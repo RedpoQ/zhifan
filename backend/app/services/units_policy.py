@@ -5,12 +5,16 @@ Teaching organization (``learning_units`` rows, i.e. TeachingGroups) is produced
 by an explicit action, and reading never writes (``docs/PRODUCT_CHARTER.md``,
 Issue #287).
 
-The switch exists so the old "organize on import" behaviour stays reachable as a
-rollback lever while the default moves. It is deliberately the smallest form
-that can be reverted without a deploy of data: one process environment variable,
-read in one place. There is no settings table, no config-file migration and no
-per-document override — those would create a second source of truth for a value
-that only needs to answer "is the old path still on for this process?".
+The switch is the answer a client reads to decide whether it may organize on its
+own. ``True`` means the client shows the explicit entry and waits; ``False``
+means the client may ask for organization immediately and open the first chapter.
+Either way the write goes through the explicit organization request - no import
+or reprocess path reads this value, so ``False`` cannot bring back "organize on
+import" (Issue #414). It is deliberately the smallest form of the value: one
+process environment variable, read in one place. There is no settings table, no
+config-file migration and no per-document override - those would create a second
+source of truth for a value that only needs to answer "may the client organize
+without being asked?".
 
 Frontend readers get the same value through ``GET /api/units-policy``; they must
 not read the environment themselves, so both sides cannot diverge.
@@ -28,8 +32,9 @@ UNITS_ON_DEMAND_ENV = "ZHIFAN_UNITS_ON_DEMAND"
 #: Default when the variable is absent. Flipped to ``True`` in P4 (Issue #287),
 #: after docs + full backend + full frontend (unit and integration) + the Tauri
 #: gate passed at the merged head. Import produces readable material; teaching
-#: organization is an explicit action. ``ZHIFAN_UNITS_ON_DEMAND=0`` restores the
-#: previous behaviour without a code change.
+#: organization is an explicit action. ``ZHIFAN_UNITS_ON_DEMAND=0`` tells the
+#: client it may organize immediately instead of showing the explicit entry; it
+#: does not re-enable organization inside import (Issue #414).
 DEFAULT_ON_DEMAND = True
 
 _TRUTHY = frozenset({"1", "true", "on", "yes"})

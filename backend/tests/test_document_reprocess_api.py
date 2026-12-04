@@ -265,6 +265,70 @@ def _answer_wrong(question_id: str) -> None:
     assert task.id == task_id
 
 
+def test_reprocess_never_creates_learning_units() -> None:
+    """#414 / #396: reprocessing rebuilds readable text only.
+
+    Import produces material without teaching state, so a reprocess of an
+    unorganized document must not invent chapters for it either. The import and
+    the reprocess path answer the same way.
+    """
+
+    document_id = _upload_markdown("unorganized.md", "未组织的资料")
+    assert client.get(f"/api/documents/{document_id}/learning-units").json()["total"] == 0
+
+    response = client.post(f"/api/documents/{document_id}/reprocess")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["chunksCount"] >= 1
+    assert body["learningUnitsCount"] == 0
+    assert body["learningUnitTitles"] == []
+    assert client.get(f"/api/documents/{document_id}/learning-units").json()["total"] == 0
+    with database.get_connection(database.get_default_database_path()) as conn:
+        assert (
+            conn.execute(
+                "SELECT COUNT(*) FROM learning_units WHERE document_id = ?;",
+                (document_id,),
+            ).fetchone()[0]
+            == 0
+        )
+
+
+def test_reprocess_keeps_the_readers_chapters_as_they_are() -> None:
+    """#414: an organized document keeps its chapters, count, order and wording.
+
+    The chapter rows are not regenerated, rewritten or re-anchored; they keep the
+    revision they were built from, which is retained, so they stay readable.
+    """
+
+    document_id = _upload_docx(
+        "granularity.docx",
+        "一、总体复习策略",
+        "先梳理章节，再按重点概念完成回忆训练。" * 3,
+    )
+    organized = _generate_units(document_id)
+    assert organized
+    before = [(str(unit["id"]), str(unit["title"])) for unit in organized]
+
+    response = client.post(f"/api/documents/{document_id}/reprocess")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["learningUnitsCount"] == len(before)
+    assert body["learningUnitTitles"] == [title for _unit_id, title in before]
+    assert body["retainedCounts"]["learningUnits"] == len(before)
+    with database.get_connection(database.get_default_database_path()) as conn:
+        rows = conn.execute(
+            "SELECT id, title FROM learning_units WHERE document_id = ? ORDER BY id;",
+            (document_id,),
+        ).fetchall()
+    assert [(str(row["id"]), str(row["title"])) for row in rows] == before
+    # The chapter still reads from the revision it was built from.
+    reading = client.get(f"/api/documents/{document_id}/learning-units/{before[0][0]}/reading")
+    assert reading.status_code == 200, reading.text
+    assert reading.json()["status"] == "RESOLVED"
+
+
 def test_reprocess_preserves_markdown_identity_and_regenerates_learning_units() -> None:
     document_id = _upload_markdown("notes.md", "自定义 Markdown 标题")
     original_identity = _document_identity(document_id)
@@ -284,7 +348,14 @@ def test_reprocess_preserves_markdown_identity_and_regenerates_learning_units() 
     assert original_identity == (document_id, "自定义 Markdown 标题", "notes.md")
 
 
-def test_reprocess_rebuilds_current_content_and_retains_learning_history() -> None:
+def test_reprocess_rebuilds_current_content_and_keeps_the_readers_chapters() -> None:
+    """#414: the dirty title of an existing chapter is *kept*, not regenerated.
+
+    Before #414 a reprocess threw the chapters away and generated fresh ones, so a
+    bad title silently disappeared. Reprocessing now rebuilds readable material
+    only: the chapter, its title and its history survive, and the corrected title
+    is the reader's job, not the reprocess's.
+    """
     document_id = _upload_docx(
         "dirty-outline.docx",
         "一、总体复习策略",
@@ -324,17 +395,18 @@ def test_reprocess_rebuilds_current_content_and_retains_learning_history() -> No
     assert body["retainedCounts"]["weaknessItems"] >= 1
     assert body["deletedCounts"]["reviewTasks"] == 0
     assert body["retainedCounts"]["reviewTasks"] >= 1
-    assert "CHAIN_APPROX_SIMPLE" not in body["learningUnitTitles"]
-    assert all(title not in {"1", "2", "3", "6"} for title in body["learningUnitTitles"])
+    # The chapter keeps the title the reader's document has, never a rebuild.
+    assert body["learningUnitTitles"] == ["CHAIN_APPROX_SIMPLE"]
     assert _document_identity(document_id) == original_identity
     assert original_identity == (document_id, "保留的 DOCX 标题", "dirty-outline.docx")
 
     with database.get_connection(db_path) as conn:
         unit_titles = [
+            # #414: chapters keep the revision they were built from (reprocessing
+            # no longer regenerates them), so they are read without that filter.
             row["title"]
             for row in conn.execute(
-                """SELECT lu.title FROM learning_units lu JOIN documents d ON d.id = lu.document_id
-                WHERE lu.document_id = ? AND lu.content_revision_id = d.current_content_revision_id ORDER BY lu.id""",
+                "SELECT title FROM learning_units WHERE document_id = ? ORDER BY id;",
                 (document_id,),
             ).fetchall()
         ]
@@ -371,12 +443,15 @@ def test_reprocess_rebuilds_current_content_and_retains_learning_history() -> No
     assert attempt_count == 1
     assert weakness_count >= 1
     assert review_task_count >= 1
+    # #414 keeps the chapter rows untouched, so they still carry the revision they
+    # were built from. The current-revision views are unchanged by that: they list
+    # the chapters of the document's current revision, and reprocessing created none.
     assert client.get(f"/api/documents/{document_id}/weakness-items").json()["total"] == 0
     assert client.get(f"/api/documents/{document_id}/review-tasks").json()["total"] == 0
     assert client.post(f"/api/questions/{questions[0]['id']}/answer", json={"answer": "新答案"}).status_code == 409
     with database.get_connection(db_path) as conn:
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
-    assert all("CHAIN_APPROX_SIMPLE" not in title for title in unit_titles)
+    assert unit_titles == ["CHAIN_APPROX_SIMPLE"]
 
 
 def test_reprocess_sidecar_failure_preserves_learning_chain_and_can_retry(
@@ -422,7 +497,7 @@ def test_reprocess_sidecar_failure_preserves_learning_chain_and_can_retry(
     assert retried.json()["learningUnitsCount"] >= 1
 
 
-def test_reprocess_learning_unit_failure_rolls_back_old_learning_chain_and_can_retry(
+def test_reprocess_late_write_failure_rolls_back_old_learning_chain_and_can_retry(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     document_id = _upload_docx(
@@ -459,15 +534,15 @@ def test_reprocess_learning_unit_failure_rolls_back_old_learning_chain_and_can_r
     assert before_state["reviews"]
     assert before_state["reviewValidationAttempts"]
     original_save_learning_units = document_ingestion.learning_unit_service.save_learning_units
+    original_write_fts = document_ingestion.insert_chunks_fts
 
-    def fail_learning_unit_save(*args: object, **kwargs: object) -> None:
-        raise RuntimeError("模拟 LearningUnit 保存失败")
+    def fail_late_write(*args: object, **kwargs: object) -> None:
+        raise RuntimeError("模拟重解析事务末段写入失败")
 
-    monkeypatch.setattr(
-        document_ingestion.learning_unit_service,
-        "save_learning_units",
-        fail_learning_unit_save,
-    )
+    # #414: the reprocess no longer writes chapters, so the late write that must
+    # stay atomic with the rebuilt chunks is the search index. Same assertion: a
+    # failure there rolls the whole operation back and a retry works.
+    monkeypatch.setattr(document_ingestion, "insert_chunks_fts", fail_late_write)
     failed = client.post(f"/api/documents/{document_id}/reprocess")
 
     assert failed.status_code == 422
@@ -481,6 +556,7 @@ def test_reprocess_learning_unit_failure_rolls_back_old_learning_chain_and_can_r
         "save_learning_units",
         original_save_learning_units,
     )
+    monkeypatch.setattr(document_ingestion, "insert_chunks_fts", original_write_fts)
     retried = client.post(f"/api/documents/{document_id}/reprocess")
 
     assert retried.status_code == 200
