@@ -390,7 +390,9 @@ export function TodayDeskPage() {
             </div>
           </div>
 
-          <h3 className="text-xs font-medium text-[var(--secondary)]">复习会话</h3>
+          {reviewState.status === 'ready' && reviewState.items.length > 0 && (
+            <h3 className="text-xs font-medium text-[var(--secondary)]">复习会话</h3>
+          )}
           {reviewState.status === 'loading' ? (
             <p className="text-sm text-[var(--muted)]">正在读取复查安排…</p>
           ) : reviewState.status === 'error' ? (
@@ -426,57 +428,62 @@ export function TodayDeskPage() {
             </ul>
           )}
 
-          <div className="space-y-3 border-t border-[var(--border-soft)] pt-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-xs font-medium text-[var(--secondary)]">今日到期卡</h3>
-              {dueState.status === 'ready' && (
-                <span className="text-xs tabular-nums text-[var(--secondary)]">
-                  今日待复查 {dueState.reviews.remainingToday} 项
-                </span>
+          {(dueState.status !== 'ready' ||
+            dueState.reviews.items.length > 0 ||
+            dueState.reviews.deferredReason === 'daily_limit' ||
+            (reviewState.status === 'ready' && reviewState.items.length > 0)) && (
+            <div className="space-y-3 border-t border-[var(--border-soft)] pt-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-xs font-medium text-[var(--secondary)]">今日到期卡</h3>
+                {dueState.status === 'ready' && (
+                  <span className="text-xs tabular-nums text-[var(--secondary)]">
+                    今日待复查 {dueState.reviews.remainingToday} 项
+                  </span>
+                )}
+              </div>
+              {dueState.status === 'loading' ? (
+                <p role="status" className="text-sm text-[var(--muted)]">正在读取今日队列…</p>
+              ) : dueState.status === 'error' ? (
+                <div role="alert" className="space-y-3 text-sm">
+                  <p className="text-[var(--error-text)]">{dueState.message}</p>
+                  <Button type="button" variant="secondary" onClick={retryDue}>
+                    <Icon icon={RotateCw} className="h-5 w-5" />
+                    重试
+                  </Button>
+                </div>
+              ) : dueState.reviews.items.length === 0 ? (
+                <p className="text-sm text-[var(--secondary)]">今天暂时没有到期卡。</p>
+              ) : (
+                <ul data-testid="today-due-list" className="divide-y divide-[var(--border-soft)]">
+                  {dueState.reviews.items.map((item) => (
+                    <li key={item.cardId} className="py-1 first:pt-0 last:pb-0">
+                      <Link
+                        to={dueReviewPath(item.cardId)}
+                        className="flex w-full items-center justify-between gap-3 rounded-control px-3 py-3 text-left transition-colors hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+                      >
+                        <span className="min-w-0 flex-1 truncate text-sm font-medium text-[var(--ink)]">
+                          {item.unitTitle}
+                        </span>
+                        {item.coverage !== null && (
+                          <span
+                            data-testid="today-due-coverage"
+                            data-coverage={item.coverage.status}
+                            className="shrink-0 text-xs text-[var(--secondary)]"
+                          >
+                            {COVERAGE_LABELS[item.coverage.status]}
+                          </span>
+                        )}
+                        <Icon icon={ArrowRight} className="shrink-0 text-[var(--primary)]" />
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {dueState.status === 'ready' && dueState.reviews.deferredReason === 'daily_limit' && (
+                <p className="text-sm text-[var(--secondary)]">受每日复查上限限制，部分项目已延后。</p>
               )}
             </div>
-            {dueState.status === 'loading' ? (
-              <p role="status" className="text-sm text-[var(--muted)]">正在读取今日队列…</p>
-            ) : dueState.status === 'error' ? (
-              <div role="alert" className="space-y-3 text-sm">
-                <p className="text-[var(--error-text)]">{dueState.message}</p>
-                <Button type="button" variant="secondary" onClick={retryDue}>
-                  <Icon icon={RotateCw} className="h-5 w-5" />
-                  重试
-                </Button>
-              </div>
-            ) : dueState.reviews.items.length === 0 ? (
-              <p className="text-sm text-[var(--secondary)]">今天暂时没有到期卡。</p>
-            ) : (
-              <ul data-testid="today-due-list" className="divide-y divide-[var(--border-soft)]">
-                {dueState.reviews.items.map((item) => (
-                  <li key={item.cardId} className="py-1 first:pt-0 last:pb-0">
-                    <Link
-                      to={dueReviewPath(item.cardId)}
-                      className="flex w-full items-center justify-between gap-3 rounded-control px-3 py-3 text-left transition-colors hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
-                    >
-                      <span className="min-w-0 flex-1 truncate text-sm font-medium text-[var(--ink)]">
-                        {item.unitTitle}
-                      </span>
-                      {item.coverage !== null && (
-                        <span
-                          data-testid="today-due-coverage"
-                          data-coverage={item.coverage.status}
-                          className="shrink-0 text-xs text-[var(--secondary)]"
-                        >
-                          {COVERAGE_LABELS[item.coverage.status]}
-                        </span>
-                      )}
-                      <Icon icon={ArrowRight} className="shrink-0 text-[var(--primary)]" />
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-            )}
-            {dueState.status === 'ready' && dueState.reviews.deferredReason === 'daily_limit' && (
-              <p className="text-sm text-[var(--secondary)]">受每日复查上限限制，部分项目已延后。</p>
-            )}
-          </div>
+          )}
         </section>
 
         <section

@@ -323,6 +323,13 @@ export function AgentDock({ rail = false, toggleRef }: AgentDockProps) {
 
   return (
     <>
+      {agentOpen ? (
+        <div
+          aria-hidden="true"
+          className="fixed inset-0 z-30 bg-[var(--on-surface)]/20 md:hidden"
+          onClick={() => setAgentOpen(false)}
+        />
+      ) : null}
       {rail && !agentOpen ? (
         <div
           className="flex shrink-0 flex-col items-center gap-2 border-l border-[var(--border)] bg-[var(--panel-bg)] py-2"

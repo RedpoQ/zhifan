@@ -262,11 +262,11 @@ export function ProviderDetailForm({
               </span>
             ) : null}
           </div>
-          <p className="text-xs leading-relaxed text-[var(--secondary)]">
-            {provider?.authStatus === 'credential_unreadable'
-              ? '本地密钥无法读取，请重新输入 API 密钥并保存。'
-              : '未填写密钥时，仍完整保留资料阅读、笔记记录与手动复习功能。'}
-          </p>
+          {provider?.authStatus === 'credential_unreadable' ? (
+            <p className="text-xs leading-relaxed text-[var(--warning-text)]">
+              本地密钥无法读取，请重新输入 API 密钥并保存。
+            </p>
+          ) : null}
           {provider ? (
             <p
               data-testid="detail-active-context"
@@ -294,6 +294,7 @@ export function ProviderDetailForm({
             <Button
               type="button"
               variant="secondary"
+              title="只读取服务商返回的模型列表"
               className="h-8 min-h-0 px-3 text-xs"
               onClick={() => void runProbe(false)}
               disabled={probe?.status === 'testing' || saving || deleting}
@@ -304,6 +305,7 @@ export function ProviderDetailForm({
             <Button
               type="button"
               variant="secondary"
+              title="发送 1 次轻量请求（max_tokens=1）验证对话可用性，可能产生少量用量"
               className="h-8 min-h-0 px-3 text-xs"
               onClick={() => void runProbe(true)}
               disabled={probe?.status === 'testing' || saving || deleting}
@@ -313,11 +315,6 @@ export function ProviderDetailForm({
           </div>
         ) : null}
       </div>
-      {provider ? (
-        <p className="text-xs leading-relaxed text-[var(--secondary)]">
-          「验证对话」会发送 1 次轻量请求（max_tokens=1），可能产生少量模型用量；「测试连接并获取模型」只读取模型列表。
-        </p>
-      ) : null}
 
       {/* 名称（仅新建自定义或需要修改时重点编辑） */}
       {!preset ? (
@@ -616,6 +613,11 @@ export function ProviderDetailForm({
           )
         ) : null}
       </div>
+      {provider ? (
+        <p className="text-xs leading-relaxed text-[var(--muted)]">
+          「验证对话」会发送 1 次轻量请求（max_tokens=1），可能产生少量模型用量；「测试连接并获取模型」只读取模型列表。
+        </p>
+      ) : null}
     </form>
   )
 }

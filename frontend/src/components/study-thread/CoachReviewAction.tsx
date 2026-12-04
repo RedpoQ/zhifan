@@ -148,9 +148,9 @@ export function CoachReviewAction({
                 data-testid="coach-review-refresh"
                 disabled={refreshing}
                 onClick={() => void handleRefreshThread()}
-                className="h-7 min-h-0 px-2.5 text-xs"
+                className="h-8 min-h-0 px-3 text-xs"
               >
-                <Icon icon={RefreshCw} className="h-3.5 w-3.5" />
+                <Icon icon={RefreshCw} className="h-4 w-4" />
                 {refreshing ? '刷新中…' : '刷新线程'}
               </Button>
             ) : null}
@@ -161,7 +161,7 @@ export function CoachReviewAction({
                 data-testid="coach-review-retry"
                 disabled={submitting}
                 onClick={() => void handleRequestReview()}
-                className="h-7 min-h-0 px-2.5 text-xs"
+                className="h-8 min-h-0 px-3 text-xs"
               >
                 重试
               </Button>

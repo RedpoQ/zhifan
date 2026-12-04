@@ -512,13 +512,29 @@ function ThreadsFanout({
                                 className="h-2 w-2 shrink-0 rounded-full bg-[var(--warning-text)]"
                               />
                             )}
-                            <span className="truncate">{unit.title}</span>
+                            <span className="min-w-0 flex-1 truncate">{unit.title}</span>
                             <span
                               data-testid={`unit-release-${unit.id}`}
                               data-release-status={releaseRead.status}
-                              className="shrink-0 text-[10px] font-normal text-[var(--secondary)]"
+                              title={releaseText}
+                              className="shrink-0 text-xs font-normal text-[var(--muted)]"
                             >
-                              {releaseText}
+                              {releaseRead.status === 'ready' ? (
+                                <>
+                                  {releaseStatePresentation(releaseRead.release.state).symbol}
+                                  <span className="sr-only">
+                                    {' '}
+                                    {releaseStatePresentation(releaseRead.release.state).label}
+                                  </span>
+                                </>
+                              ) : (
+                                <>
+                                  <span aria-hidden="true">
+                                    {releaseRead.status === 'error' ? '!' : '·'}
+                                  </span>
+                                  <span className="sr-only">{releaseText}</span>
+                                </>
+                              )}
                             </span>
                           </button>
 

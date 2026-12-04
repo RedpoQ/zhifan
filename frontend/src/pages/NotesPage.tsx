@@ -282,7 +282,7 @@ export function NotesPage() {
 
       <div className="space-y-2">
         <NoteSearch onOpen={openHit} />
-        <p data-testid="notes-search-scope-note" className="text-xs text-[var(--secondary)]">
+        <p data-testid="notes-search-scope-note" className="text-xs text-[var(--muted)]">
           {hasGoalFilter
             ? '搜索覆盖全部笔记，不受页签与目标筛选限制。'
             : '搜索覆盖全部笔记，不受页签限制。'}
@@ -294,7 +294,7 @@ export function NotesPage() {
           <h2 className={CARD_TITLE}>笔记列表</h2>
           <p
             data-testid="notes-navigation-note"
-            className="text-xs text-[var(--secondary)]"
+            className="text-xs text-[var(--muted)]"
           >
             在中央工作区打开并编辑
           </p>
@@ -549,71 +549,78 @@ export function NotesPage() {
           </section>
         ) : null}
 
-        <section className="space-y-3" data-testid="create-linked-note-section">
-          <h2 className={CARD_TITLE}>从外部来源新建笔记</h2>
-          <p className="text-xs text-[var(--secondary)]">
-            仅关联外部学习记录引用，不复制原文到笔记正文。
-          </p>
-          <form
-            className="flex flex-col gap-3 sm:flex-row sm:items-center"
-            onSubmit={(event) => {
-              event.preventDefault()
-              void createLinkedNote()
-            }}
-          >
-            <Input
-              aria-label="关联笔记标题"
-              data-testid="linked-note-title-input"
-              placeholder="笔记标题（默认：外部学习笔记）"
-              value={linkedTitle}
-              onChange={(event) => {
-                setLinkedTitle(event.target.value)
-                linkedKeyRef.current = null
-              }}
-            />
-            <Input
-              aria-label="外部学习记录编号"
-              data-testid="linked-note-record-id-input"
-              placeholder="粘贴外部学习记录编号"
-              value={linkedRecordId}
-              onChange={(event) => {
-                setLinkedRecordId(event.target.value)
-                linkedKeyRef.current = null
-              }}
-            />
-            <Button
-              type="submit"
-              variant="secondary"
-              className="shrink-0"
-              data-testid="create-linked-note-submit"
-              disabled={creatingLinked || !linkedRecordId.trim()}
-            >
-              {creatingLinked ? '正在创建…' : '创建并关联来源'}
-            </Button>
-          </form>
-          {linkedError ? (
-            <p role="alert" data-testid="create-linked-note-error" className="text-xs text-[var(--error-text)]">
-              创建失败：{linkedError}
-            </p>
-          ) : null}
-        </section>
+        <details className={`${SURFACE_SECTION} px-6 py-4`}>
+          <summary className="cursor-pointer text-sm font-medium text-[var(--secondary)] hover:text-[var(--ink)]">
+            高级：外部学习记录与关联新建
+          </summary>
+          <div className="mt-4 space-y-6 border-t border-[var(--border-soft)] pt-4">
+            <section className="space-y-3" data-testid="create-linked-note-section">
+              <h2 className={CARD_TITLE}>从外部来源新建笔记</h2>
+              <p className="text-xs text-[var(--secondary)]">
+                仅关联外部学习记录引用，不复制原文到笔记正文。
+              </p>
+              <form
+                className="flex flex-col gap-3 sm:flex-row sm:items-center"
+                onSubmit={(event) => {
+                  event.preventDefault()
+                  void createLinkedNote()
+                }}
+              >
+                <Input
+                  aria-label="关联笔记标题"
+                  data-testid="linked-note-title-input"
+                  placeholder="笔记标题（默认：外部学习笔记）"
+                  value={linkedTitle}
+                  onChange={(event) => {
+                    setLinkedTitle(event.target.value)
+                    linkedKeyRef.current = null
+                  }}
+                />
+                <Input
+                  aria-label="外部学习记录编号"
+                  data-testid="linked-note-record-id-input"
+                  placeholder="粘贴外部学习记录编号"
+                  value={linkedRecordId}
+                  onChange={(event) => {
+                    setLinkedRecordId(event.target.value)
+                    linkedKeyRef.current = null
+                  }}
+                />
+                <Button
+                  type="submit"
+                  variant="secondary"
+                  className="shrink-0"
+                  data-testid="create-linked-note-submit"
+                  disabled={creatingLinked || !linkedRecordId.trim()}
+                >
+                  {creatingLinked ? '正在创建…' : '创建并关联来源'}
+                </Button>
+              </form>
+              {linkedError ? (
+                <p role="alert" data-testid="create-linked-note-error" className="text-xs text-[var(--error-text)]">
+                  创建失败：{linkedError}
+                </p>
+              ) : null}
+            </section>
 
-        <ExternalLearningForm
-          mode="record"
-          saveVariant="secondary"
-          onSaved={(write) => {
-            setLinkedRecordId(write.record.id)
-            linkedKeyRef.current = null
-          }}
-          onOpenRecord={(recordId) => {
-            openContent({ kind: 'external', id: recordId })
-            navigate(WORKSPACE_PATH)
-          }}
-          onLinkedNoteCreated={(note) => {
-            openContent({ kind: 'note', id: note.id, revision: note.revision })
-            navigate(WORKSPACE_PATH)
-          }}
-        />
+            <ExternalLearningForm
+              mode="record"
+              saveVariant="secondary"
+              onSaved={(write) => {
+                setLinkedRecordId(write.record.id)
+                linkedKeyRef.current = null
+              }}
+              onOpenRecord={(recordId) => {
+                openContent({ kind: 'external', id: recordId })
+                navigate(WORKSPACE_PATH)
+              }}
+              onLinkedNoteCreated={(note) => {
+                openContent({ kind: 'note', id: note.id, revision: note.revision })
+                navigate(WORKSPACE_PATH)
+              }}
+            />
+          </div>
+        </details>
       </div>
     </div>
   )

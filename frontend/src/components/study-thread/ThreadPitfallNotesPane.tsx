@@ -272,30 +272,39 @@ export function ThreadPitfallNotesPane({
           />
 
           {entries.length > 0 && (
-            <ul aria-label="坑点流" className="space-y-2" data-testid="pitfall-entry-flow">
-              {entries.map((entry) => {
-                const location = entry.anchor ? anchorLabel(entry.anchor) : null
-                return (
-                  <li
-                    key={entry.id}
-                    data-testid={`pitfall-entry-${entry.id}`}
-                    className="group rounded-card border border-[var(--border-soft)] px-3 py-2"
-                  >
-                    <p className="whitespace-pre-wrap text-sm leading-relaxed text-[var(--ink)]">
-                      {entry.text}
-                    </p>
-                    <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-[var(--muted)]">
-                      {entry.anchor && location && (
-                        <button
-                          type="button"
-                          data-testid={`pitfall-anchor-${entry.id}`}
-                          onClick={() => onOpenAnchor(entry.anchor!)}
-                          className="min-h-8 rounded-control px-1 text-[var(--secondary)] underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
-                        >
-                          回到原文（{location}）
-                        </button>
-                      )}
-                      <span className="ml-auto flex items-center gap-1 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100">
+            <div className="space-y-1">
+              <p className="text-xs font-medium text-[var(--secondary)]">
+                已识别条目（{entries.length}）
+              </p>
+              <ul
+                aria-label="坑点流"
+                className="divide-y divide-[var(--border-soft)] rounded-card border border-[var(--border-soft)] bg-[var(--surface)]"
+                data-testid="pitfall-entry-flow"
+              >
+                {entries.map((entry) => {
+                  const location = entry.anchor ? anchorLabel(entry.anchor) : null
+                  return (
+                    <li
+                      key={entry.id}
+                      data-testid={`pitfall-entry-${entry.id}`}
+                      className="group flex flex-wrap items-center gap-2 px-3 py-2"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <p className="line-clamp-1 text-xs text-[var(--ink)]">
+                          {entry.text}
+                        </p>
+                        {entry.anchor && location && (
+                          <button
+                            type="button"
+                            data-testid={`pitfall-anchor-${entry.id}`}
+                            onClick={() => onOpenAnchor(entry.anchor!)}
+                            className="mt-1 min-h-8 rounded-control px-1 text-xs text-[var(--secondary)] underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+                          >
+                            回到原文（{location}）
+                          </button>
+                        )}
+                      </div>
+                      <span className="ml-auto flex shrink-0 items-center gap-1 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100">
                         <Button
                           type="button"
                           variant="ghost"
@@ -317,15 +326,15 @@ export function ThreadPitfallNotesPane({
                           删除
                         </Button>
                       </span>
-                    </div>
-                  </li>
-                )
-              })}
-            </ul>
+                    </li>
+                  )
+                })}
+              </ul>
+            </div>
           )}
 
           {/* 自由输入：Markdown，静默自动保存。始终可见——它是这份笔记的正文本身。 */}
-          <div className="flex flex-col gap-1 border-t border-[var(--border-soft)] pt-2">
+          <div className="flex flex-col gap-2 pt-1">
             <label
               htmlFor="artifact-note-body"
               className="text-xs font-medium text-[var(--secondary)]"
@@ -339,7 +348,7 @@ export function ThreadPitfallNotesPane({
               value={draft.body}
               onChange={(event) => onBodyChange(event.target.value)}
               placeholder="一条一条写下坑点与你的理解（支持 Markdown）。写完自动保存。"
-              className="min-h-[88px] w-full resize-y rounded-control border-0 bg-transparent px-1 py-2 text-sm leading-relaxed text-[var(--ink)] placeholder:text-[var(--muted)] focus-visible:outline-2 focus-visible:outline-[var(--ring)] lg:min-h-[260px]"
+              className="min-h-[88px] w-full resize-y rounded-control border border-[var(--field-border)] bg-[var(--paper)] px-3 py-2 text-sm leading-relaxed text-[var(--ink)] placeholder:text-[var(--muted)] focus-visible:outline-2 focus-visible:outline-[var(--ring)] lg:min-h-[260px]"
             />
           </div>
 
