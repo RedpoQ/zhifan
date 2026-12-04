@@ -54,6 +54,21 @@ class MessageSeqConflict(AgentStoreError):
     """Two writers produced the same message seq for one conversation."""
 
 
+class DeliveryAlreadyMade(AgentStoreError):
+    """A message carrying this delivery's receipt is already in the conversation.
+
+    Raised by :meth:`AgentStore.insert_run_exclusive` from inside the same
+    transaction as the receipt check, so two deliveries that both read "not sent
+    yet" before either wrote its receipt cannot both insert a run. ``run_id`` is
+    the run the committed receipt names, which is the run the refused caller must
+    replay instead of sending again.
+    """
+
+    def __init__(self, message: str, *, run_id: str | None = None) -> None:
+        super().__init__(message)
+        self.run_id = run_id
+
+
 class ConversationBusy(AgentStoreError):
     """The conversation already has a run in an active state.
 
@@ -91,6 +106,42 @@ class MessageRecord:
     content: str
     refs: tuple[Mapping[str, object], ...] = ()
     created_at: datetime | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class MessageRefKey:
+    """The one ref that makes a message a delivery's receipt.
+
+    A command that must send once passes the ref it cannot repeat — the ref kind,
+    the field inside it, and the value — and the store refuses an insert whose
+    conversation already carries that ref. The identity stays with the command
+    that owns it; the store only reads it.
+    """
+
+    kind: str
+    key: str
+    value: str
+
+
+#: Ref kind the run command appends to the user message of every run it writes.
+RUN_INPUT_REF_KIND = "agent_run_input"
+
+
+def run_id_from_refs(refs: object) -> str | None:
+    """The run id named by a message's own ``agent_run_input`` ref, or ``None``.
+
+    A message is written with its run's id already known, so the id lives there
+    rather than in the caller that could not know it before the run existed.
+    """
+
+    if not isinstance(refs, (list, tuple)):
+        return None
+    for ref in refs:
+        if isinstance(ref, Mapping) and ref.get("kind") == RUN_INPUT_REF_KIND:
+            run_id = ref.get("runId")
+            if isinstance(run_id, str) and run_id:
+                return run_id
+    return None
 
 
 @dataclass(frozen=True, slots=True)
@@ -262,13 +313,27 @@ class AgentStore(Protocol):
     # -- runs ------------------------------------------------------------
     def insert_run(self, record: RunRecord) -> RunRecord: ...
 
-    def insert_run_exclusive(self, record: RunRecord) -> RunRecord:
-        """Insert a run unless its conversation already has an active one.
+    def insert_run_exclusive(
+        self,
+        record: RunRecord,
+        *,
+        message: MessageRecord | None = None,
+        unique_ref: MessageRefKey | None = None,
+    ) -> RunRecord:
+        """Insert a run unless the conversation refuses it, atomically.
 
         One conversation has at most one run in ``queued``/``running``/
         ``awaiting_confirmation``. This is the same operation as :meth:`insert_run`
         plus that rule, evaluated atomically with the insert; callers that are not
         a new user turn (tests, fixtures) may keep using ``insert_run``.
+
+        ``message`` is the run's own user turn, written in the same transaction so
+        a run can never exist without it. ``unique_ref`` is the receipt a command
+        that must deliver once cannot repeat: a matching message in the same
+        conversation refuses the insert with :class:`DeliveryAlreadyMade` instead
+        of writing a second run. Both checks and both inserts share one write
+        transaction, so neither can be decided from a moment another writer has
+        already moved on from.
         """
         ...
 

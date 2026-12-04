@@ -35,7 +35,7 @@ from app.api import coach_reviews as coach_reviews_api
 from app.services import study_thread_challenge as challenge_service
 from app.services import study_thread_coach_recommendation as recommendation_service
 from app.services import study_thread_service
-from app.services.agent import learning_context, wiring
+from app.services.agent import coach_explain_dispatch, learning_context, wiring
 from app.services.agent.fake_runtime import FakeRuntime, text
 from app.services.agent.runtime_adapter import FinishReason, RuntimeOutcome
 from app.services.agent.provider_service import ProviderDraft, ProviderModel
@@ -717,6 +717,18 @@ def _fresh_composition(db_path: Path, *, tag: str):
     return _configure(db_path, tag=tag)
 
 
+def _answering_runtime() -> FakeRuntime:
+    """A runtime that answers one run, for a test that may send twice."""
+
+    return FakeRuntime(
+        mode="script",
+        script=(text(EXPLAIN_REPLY),),
+        outcome=RuntimeOutcome(
+            finish_reason=FinishReason.COMPLETED, final_response=EXPLAIN_REPLY
+        ),
+    )
+
+
 def test_accepting_an_explain_recommendation_sends_nothing(
     db_path: Path, services, api: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -866,6 +878,65 @@ def test_explain_run_sends_once_and_replays_the_same_run(
     assert third.status_code == 200, third.text
     assert third.json()["status"] == "already_applied"
     assert third.json()["runId"] == body["runId"]
+
+
+def test_two_dispatches_that_both_missed_the_receipt_still_send_once(
+    db_path: Path, services, api: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The receipt is read again inside the writer's transaction (#399).
+
+    Both requests read "nothing sent yet" before either wrote its receipt, and the
+    first run has finished by the time the second inserts — so the conversation's
+    active-run rule cannot refuse it and a read that ran before the write cannot
+    see the receipt. Only a check inside the insert's own transaction can.
+    """
+
+    thread, recommendation = _explain_recommendation(
+        db_path, services, api, monkeypatch
+    )
+    _accept(db_path, thread, recommendation)
+    dispatch = _fresh_composition(db_path, tag="race")
+    before_runs = _count(db_path, "SELECT COUNT(*) FROM agent_runs;")
+    before_messages = _count(db_path, "SELECT COUNT(*) FROM messages;")
+
+    committed = recommendation_service.dispatched_explain_run
+    reads = itertools.count()
+
+    def both_replays_missed_the_receipt(conn, *, conversation_id, recommendation_id):
+        # The two reads that decide the two replays happen before either send has
+        # written its receipt; every later read is the committed one.
+        if next(reads) < 2:
+            return None
+        return committed(
+            conn,
+            conversation_id=conversation_id,
+            recommendation_id=recommendation_id,
+        )
+
+    monkeypatch.setattr(
+        recommendation_service,
+        "dispatched_explain_run",
+        both_replays_missed_the_receipt,
+    )
+
+    dispatch.runtimes.register(_answering_runtime())
+    first = coach_explain_dispatch.dispatch_explain(
+        dispatch, thread["id"], recommendation["recommendationId"]
+    )
+    # The second send gets its own runtime: what it must not get is a second run.
+    dispatch.runtimes.register(_answering_runtime())
+    second = coach_explain_dispatch.dispatch_explain(
+        dispatch, thread["id"], recommendation["recommendationId"]
+    )
+
+    assert _count(db_path, "SELECT COUNT(*) FROM agent_runs;") == before_runs + 1
+    assert _count(db_path, "SELECT COUNT(*) FROM messages;") == before_messages + 2
+    assert first["status"] == "applied"
+    assert second["status"] == "already_applied"
+    assert second["runId"] == first["runId"]
+
+    (status,) = _statuses(api, thread["conversationId"])
+    assert status["explainRunId"] == first["runId"]
 
 
 def test_explain_run_before_acceptance_is_refused(

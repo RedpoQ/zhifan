@@ -20,13 +20,16 @@ from app.services.agent.agent_store import (
     AgentStoreError,
     ConversationBusy,
     ConversationRecord,
+    DeliveryAlreadyMade,
     DuplicateTerminalEvent,
     GrantRecord,
     MessageRecord,
+    MessageRefKey,
     ProviderCallRecord,
     RunAlreadyTerminal,
     RunRecord,
     StoredEvent,
+    run_id_from_refs,
 )
 from app.services.agent.runtime_adapter import (
     ACTIVE_RUN_STATES,
@@ -121,13 +124,16 @@ class MemoryAgentStore:
 
     def append_message(self, record: MessageRecord) -> MessageRecord:
         with self._lock:
-            messages = self._messages.setdefault(record.conversation_id, [])
-            # The store assigns seq; a caller-supplied value is ignored so two
-            # writers can never pick the same number silently.
-            seq = (messages[-1].seq + 1) if messages else 1
-            stored = replace(record, seq=seq)
-            messages.append(stored)
-            return stored
+            return self._append_locked(record)
+
+    def _append_locked(self, record: MessageRecord) -> MessageRecord:
+        messages = self._messages.setdefault(record.conversation_id, [])
+        # The store assigns seq; a caller-supplied value is ignored so two
+        # writers can never pick the same number silently.
+        seq = (messages[-1].seq + 1) if messages else 1
+        stored = replace(record, seq=seq)
+        messages.append(stored)
+        return stored
 
     def list_messages(
         self, conversation_id: str, *, after_seq: int = 0, limit: int = 50
@@ -152,8 +158,33 @@ class MemoryAgentStore:
             self._events.setdefault(record.id, [])
             return record
 
-    def insert_run_exclusive(self, record: RunRecord) -> RunRecord:
+    def insert_run_exclusive(
+        self,
+        record: RunRecord,
+        *,
+        message: MessageRecord | None = None,
+        unique_ref: MessageRefKey | None = None,
+    ) -> RunRecord:
         with self._lock:
+            if unique_ref is not None:
+                delivered = next(
+                    (
+                        row
+                        for row in self._messages.get(record.conversation_id, [])
+                        if any(
+                            ref.get("kind") == unique_ref.kind
+                            and ref.get(unique_ref.key) == unique_ref.value
+                            for ref in row.refs
+                        )
+                    ),
+                    None,
+                )
+                if delivered is not None:
+                    raise DeliveryAlreadyMade(
+                        f"conversation {record.conversation_id} already carries "
+                        f"{unique_ref.kind} {unique_ref.value}",
+                        run_id=run_id_from_refs(delivered.refs),
+                    )
             blocking = next(
                 (
                     run
@@ -172,6 +203,8 @@ class MemoryAgentStore:
                 raise AgentStoreError(f"run {record.id} already exists")
             self._runs[record.id] = record
             self._events.setdefault(record.id, [])
+            if message is not None:
+                self._append_locked(message)
             return record
 
     def get_run(self, run_id: str) -> RunRecord | None:

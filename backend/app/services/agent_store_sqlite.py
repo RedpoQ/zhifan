@@ -35,7 +35,6 @@ Deliberate, documented differences from the in-memory store:
 """
 from __future__ import annotations
 
-import json
 import sqlite3
 from contextlib import contextmanager
 from dataclasses import replace
@@ -46,11 +45,11 @@ from typing import Any, Iterator, Mapping, Sequence
 from app.services.agent.agent_store import (
     ActionRecord,
     AgentStoreError,
-    ConversationBusy,
     ConversationRecord,
     DuplicateTerminalEvent,
     GrantRecord,
     MessageRecord,
+    MessageRefKey,
     MessageSeqConflict,
     ProviderCallRecord,
     RunAlreadyTerminal,
@@ -58,42 +57,23 @@ from app.services.agent.agent_store import (
     StoredEvent,
 )
 from app.services.agent.runtime_adapter import (
-    ACTIVE_RUN_STATES,
     RUN_STATE_ORDER,
     TERMINAL_RUN_STATES,
     EventType,
     RunState,
 )
+from app.services.agent_store_writes import (
+    dump as _dump,
+    insert_exclusive_row as _insert_exclusive_row,
+    insert_run_row as _insert_run_row,
+    load as _load,
+    text as _text,
+    time as _time,
+)
 from app.storage import agent_repository as repo
 from app.storage.database import connection, readonly_connection
 
 TERMINAL_EVENT = str(EventType.TERMINAL)
-
-
-# ---------------------------------------------------------------------------
-# Value conversion
-# ---------------------------------------------------------------------------
-
-
-def _text(value: datetime | None) -> str | None:
-    if value is None:
-        return None
-    aware = value if value.tzinfo is not None else value.replace(tzinfo=UTC)
-    return aware.astimezone(UTC).isoformat()
-
-
-def _time(value: str | None) -> datetime | None:
-    return None if value is None else datetime.fromisoformat(value)
-
-
-def _dump(value: object) -> str:
-    return json.dumps(value, ensure_ascii=False, sort_keys=True)
-
-
-def _load(text: str | None, fallback: Any) -> Any:
-    if not text:
-        return fallback
-    return json.loads(text)
 
 
 # ---------------------------------------------------------------------------
@@ -506,84 +486,38 @@ class SqliteAgentStore:
         with self._write() as conn:
             conn.execute("BEGIN IMMEDIATE")
             try:
-                repo.insert_run(
-                    conn,
-                    id=record.id,
-                    conversation_id=record.conversation_id,
-                    state=str(record.state),
-                    runtime_kind=record.runtime_kind,
-                    config_json=_dump(dict(record.config)),
-                    user_input=record.user_input,
-                    context_json=_dump(dict(record.context)),
-                    created_at=_text(record.created_at),  # type: ignore[arg-type]
-                    updated_at=_text(record.updated_at),  # type: ignore[arg-type]
-                    started_at=_text(record.started_at),
-                    finished_at=_text(record.finished_at),
-                    finish_reason=None
-                    if record.finish_reason is None
-                    else str(record.finish_reason),
-                    error_code=record.error_code,
-                    error_message=record.error_message,
-                    last_seq=record.last_seq,
-                )
-            except sqlite3.IntegrityError as exc:
-                message = str(exc)
-                if "FOREIGN KEY" in message:
-                    raise AgentStoreError(
-                        f"unknown conversation {record.conversation_id}"
-                    ) from exc
-                raise AgentStoreError(f"run {record.id} already exists") from exc
+                _insert_run_row(conn, record)
+            except BaseException:
+                conn.rollback()
+                raise
             conn.commit()
         return record
 
-    def insert_run_exclusive(self, record: RunRecord) -> RunRecord:
-        """Insert a run, refusing when the conversation already has an active one.
+    def insert_run_exclusive(
+        self,
+        record: RunRecord,
+        *,
+        message: MessageRecord | None = None,
+        unique_ref: MessageRefKey | None = None,
+    ) -> RunRecord:
+        """Insert a run (and its user turn), refusing a busy or repeated send.
 
-        The check and the insert share one ``BEGIN IMMEDIATE`` transaction, so two
-        concurrent sends cannot both observe "no active run" and then both insert.
+        The receipt check, the active-run check and both rows share one
+        ``BEGIN IMMEDIATE`` transaction. A delivery that read "not sent yet" before
+        another delivery wrote its receipt is therefore refused here, inside the
+        write it would otherwise commit; the active-run rule alone cannot refuse
+        it, because the run that wrote that receipt may already have finished.
         """
 
         with self._write() as conn:
             conn.execute("BEGIN IMMEDIATE")
-            active = repo.list_runs_in_states_for_conversation(
-                conn, record.conversation_id, states=tuple(sorted(ACTIVE_RUN_STATES))
-            )
-            if active:
-                conn.rollback()
-                raise ConversationBusy(
-                    f"conversation {record.conversation_id} already has an active run",
-                    run_id=str(active[0]["id"]),
-                )
             try:
-                repo.insert_run(
-                    conn,
-                    id=record.id,
-                    conversation_id=record.conversation_id,
-                    state=str(record.state),
-                    runtime_kind=record.runtime_kind,
-                    config_json=_dump(dict(record.config)),
-                    user_input=record.user_input,
-                    context_json=_dump(dict(record.context)),
-                    created_at=_text(record.created_at),  # type: ignore[arg-type]
-                    updated_at=_text(record.updated_at),  # type: ignore[arg-type]
-                    started_at=_text(record.started_at),
-                    finished_at=_text(record.finished_at),
-                    finish_reason=None
-                    if record.finish_reason is None
-                    else str(record.finish_reason),
-                    error_code=record.error_code,
-                    error_message=record.error_message,
-                    last_seq=record.last_seq,
-                )
-            except sqlite3.IntegrityError as exc:
-                message = str(exc)
-                if "FOREIGN KEY" in message:
-                    conn.rollback()
-                    raise AgentStoreError(
-                        f"unknown conversation {record.conversation_id}"
-                    ) from exc
+                _insert_exclusive_row(conn, record, unique_ref=unique_ref)
+                if message is not None:
+                    self._insert_message(conn, message)
+            except BaseException:
                 conn.rollback()
-                raise AgentStoreError(f"run {record.id} already exists") from exc
+                raise
             conn.commit()
         return record
 

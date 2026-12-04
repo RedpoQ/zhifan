@@ -21,9 +21,13 @@ The order is the whole contract:
    *before* a run or a message exists. A refused send therefore writes nothing and
    the same recommendation stays sendable.
 
-Concurrency rests on the run owner's own rule: one conversation has at most one
-active run, so two dispatches of the same recommendation cannot both be in flight
-— the second one gets ``CONVERSATION_BUSY`` (with the run id that holds it).
+Concurrency rests on two facts, both decided inside the store's write
+transaction: one conversation has at most one active run, and the send receipt is
+re-read there before a run is inserted. The active-run rule alone is not enough —
+the run that wrote the receipt can finish before the second send inserts, and then
+nothing blocks it (#399). The second send therefore gets ``already_applied`` with
+the same run id: the receipt it missed is found by the transaction that would have
+written the duplicate.
 """
 
 from __future__ import annotations
@@ -31,8 +35,10 @@ from __future__ import annotations
 from typing import Any
 
 from app.services import study_thread_coach_recommendation as coach_recommendation
+from app.services.agent.agent_store import MessageRefKey
 from app.services.agent import coach_review
 from app.services.agent.run_command import start_conversation_run
+from app.services.agent.run_service import DeliveryAlreadyMade
 from app.services.agent.runtime_adapter import RuntimeAdapter, RuntimeUnavailable
 from app.services.agent.settings_service import REASON_NO_RUNTIME
 from app.services.agent.teaching import TeachingMode
@@ -67,22 +73,34 @@ def dispatch_explain(
         )
     if replayed is not None:
         return _result(ALREADY_APPLIED, delivery, replayed)
-    record = start_conversation_run(
-        services=services,
-        adapter=_adapter(services),
-        conversation_id=delivery["conversationId"],
-        user_input=delivery["prompt"],
-        # The same teaching route a coach review takes: this is the coach
-        # explaining the learner's own step, not a free-form question.
-        teaching_mode=TeachingMode.GUIDED.value,
-        user_refs=(
-            coach_review.explain_run_ref(
-                recommendation_id=delivery["recommendationId"],
-                thread_id=delivery["threadId"],
+    try:
+        record = start_conversation_run(
+            services=services,
+            adapter=_adapter(services),
+            conversation_id=delivery["conversationId"],
+            user_input=delivery["prompt"],
+            # The same teaching route a coach review takes: this is the coach
+            # explaining the learner's own step, not a free-form question.
+            teaching_mode=TeachingMode.GUIDED.value,
+            user_refs=(
+                coach_review.explain_run_ref(
+                    recommendation_id=delivery["recommendationId"],
+                    thread_id=delivery["threadId"],
+                ),
             ),
-        ),
-        require_auth_ready=True,
-    )
+            # Judged inside the store's write, so a receipt another call committed
+            # after the read above refuses this insert instead of starting a second
+            # run.
+            unique_ref=MessageRefKey(
+                kind=coach_review.EXPLAIN_RUN_REF_KIND,
+                key="recommendationId",
+                value=delivery["recommendationId"],
+            ),
+            require_auth_ready=True,
+        )
+    except DeliveryAlreadyMade as exc:
+        # The receipt this call missed is committed: replay its run.
+        return _result(ALREADY_APPLIED, delivery, exc.run_id)
     return _result(APPLIED, delivery, record.id)
 
 
@@ -96,7 +114,7 @@ def _adapter(services: AgentServices) -> RuntimeAdapter:
 
 
 def _result(
-    status: str, delivery: dict[str, str], run_id: str
+    status: str, delivery: dict[str, str], run_id: str | None
 ) -> dict[str, Any]:
     return {
         "status": status,

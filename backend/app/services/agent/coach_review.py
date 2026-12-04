@@ -24,6 +24,8 @@ from __future__ import annotations
 
 from typing import Mapping
 
+from app.services.agent.agent_store import RUN_INPUT_REF_KIND, run_id_from_refs
+
 #: Run-context key. Reserved: a run carrying it is a coach review.
 COACH_REVIEW_CONTEXT_KEY = "coachReview"
 #: Ref kind written into the assistant message.
@@ -36,8 +38,6 @@ RECOMMENDATION_REF_KIND = "coach_recommendation"
 #: on is the run command's own ``agent_run_input`` ref, which names the run.
 #: A retry therefore finds the run instead of starting a second one.
 EXPLAIN_RUN_REF_KIND = "coach_recommendation_explain_run"
-#: Ref kind the run command appends to every user message it writes.
-RUN_INPUT_REF_KIND = "agent_run_input"
 
 #: Recommendation kinds, exactly the client contract's two.
 KIND_PRACTICE_QUESTION = "practice_question"
@@ -190,23 +190,6 @@ def explain_run_ref(
         "recommendationId": recommendation_id,
         "threadId": thread_id,
     }
-
-
-def run_id_from_refs(refs: object) -> str | None:
-    """The run id named by a message's own ``agent_run_input`` ref, or ``None``.
-
-    A message is written with its run's id already known, so the id lives there
-    rather than in the caller that could not know it before the run existed.
-    """
-
-    if not isinstance(refs, (list, tuple)):
-        return None
-    for ref in refs:
-        if isinstance(ref, Mapping) and ref.get("kind") == RUN_INPUT_REF_KIND:
-            run_id = ref.get("runId")
-            if isinstance(run_id, str) and run_id:
-                return run_id
-    return None
 
 
 def recommendation_fields(
