@@ -1,6 +1,6 @@
 # 技术与产品决策记录
 
-更新：2026-11-22（文档治理：仅补阅读规则与一处被追问的旧决定标注；未改写任何历史条目）；2026-11-28 仅补 2026-11-12 条状态追问的裁决结果指针，历史条目正文仍未改写；2026-11-30 追加一条产品主线裁决（`ADR-ai-native-single-track`）。
+更新：2026-11-22（文档治理：仅补阅读规则与一处被追问的旧决定标注；未改写任何历史条目）；2026-11-28 仅补 2026-11-12 条状态追问的裁决结果指针，历史条目正文仍未改写；2026-11-30 追加一条产品主线裁决（`ADR-ai-native-single-track`）；2026-12-04 追加一条存储锁模式裁决（#421 启用 WAL）。
 
 **怎么读**：本文件是追加式历史，**后条可以取代前条的结论**，但旧条原文不改写（要知道某条是否失效，往下找是否已有新条）。
 更长的技术取舍另见 [decisions/](decisions/)（ADR）；单次实现细节留在 Git commit / PR，不进本文件。
@@ -1079,3 +1079,28 @@ keyless 本地网关、无可用模型与本来不需要模型调用的功能。
 
 仍待裁决（不属本条）：`ProviderConfigService` 超 G11 预算后拆出的 `provider_probe.py` 是否继续承载
 DSH 侧的探测；#170 的「候选必须逐个启用」语义不变。
+
+## 2026-12-04：可写连接启用 WAL，读写不再互相等锁（#421）
+
+背景：#415 的真模型真实流程里，运行进行中轮询 `GET /api/agent/runs/<id>` 会间歇 500，
+`sqlite3.OperationalError: database is locked`（4 次跑 2 次命中）。全仓没有 `PRAGMA journal_mode`，
+即默认 `DELETE` journal：提交中的写者持 PENDING，所有新读者被挡；持 SHARED 的读者也挡住提交。
+两边共用 `BUSY_TIMEOUT_SECONDS = 5.0`，排不上就抛。运行期事件很密（每次工具/文本事件一条
+`BEGIN IMMEDIATE` 事务），所以偶发命中。
+
+决定：
+
+1. **journal mode 归 `database.get_connection` 一个所有者**，设 `PRAGMA journal_mode = WAL`。它是数据库
+   文件属性：转换既有库只发生一次，之后是 no-op。repository 不设 journal mode。
+2. **只读连接 `mode=ro` 保持零 PRAGMA**（§3.10）：它继承文件的 journal mode，不设也不该设。
+3. 不改事务边界、不改事件写入结构、不改 run 语义；`busy_timeout` 仍走 `timeout` 参数。
+4. **红测试先提交再修**：`backend/tests/test_agent_store_sqlite_lock.py` 用一个打开的读事务 + 两个按真实
+   频率写事件事务的线程 + 每 200ms 一次的 run 读取，在 `DELETE` 下复现读端 `database is locked`，
+   修复后在 WAL 下走绿。
+
+原因：这类 500 不是 run 逻辑错，而是存储层的锁模式让读者和写者互相等。WAL 让读者看一致的快照、
+写者只与写者排队，是唯一不需要把重试逻辑散到服务层的修法。代价是备份/复制必须走
+`Connection.backup`（本来就如此）而不是复制 `.sqlite3` 文件，这一条已由既有实现满足。
+
+依据：`backend/app/storage/database.py`、`backend/tests/test_agent_store_sqlite_lock.py`、
+`docs/architecture/DESKTOP_V1_CONTRACTS.md` §3.7/§3.10、`docs/REFERENCE_STACK.md`「SQLite 连接与备份」。

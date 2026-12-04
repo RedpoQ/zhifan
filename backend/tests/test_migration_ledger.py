@@ -398,7 +398,14 @@ def test_the_read_only_connection_writes_nothing(db_path: Path) -> None:
     assert db_path.read_bytes() == before_bytes
     assert db_path.stat().st_mtime_ns == before_stat.st_mtime_ns
     assert db_path.stat().st_size == before_stat.st_size
+    # WAL keeps -wal/-shm next to the file whenever a connection is open, so they
+    # are not evidence of a write; a rollback journal, or frames appended to the
+    # write-ahead log, would be (#421).
     siblings = {path.name for path in db_path.parent.iterdir()}
-    assert not {name for name in siblings if name.endswith(("-wal", "-shm", "-journal"))}, (
-        f"a read connection must not leave journal files: {sorted(siblings)}"
+    assert not [name for name in siblings if name.endswith("-journal")], (
+        f"a read connection must not start a write transaction: {sorted(siblings)}"
+    )
+    wal_path = db_path.with_name(db_path.name + "-wal")
+    assert not wal_path.exists() or wal_path.stat().st_size == 0, (
+        "a read connection must not append frames to the write-ahead log"
     )

@@ -149,7 +149,9 @@ API（W3 client，W1 落库）：
 4. 每个新步骤在**单个** `BEGIN IMMEDIATE` 内完成，提交前执行 `PRAGMA foreign_key_check`；失败回滚该步骤并上抛。
 5. 读取路径不迁移、不回填；迁移只在 `init_app_state()` / IPC worker 启动时执行。
 6. 新表 DDL 归 W1 写；领域 repository 文件归对应领域 Work（见 §4），W1 只提供活动/观察/外部记录与共享原语。
-7. 本轮不启用 WAL，不改默认数据目录。
+7. 可写连接启用 **WAL**（`get_connection` 设 `PRAGMA journal_mode = WAL`；#421：运行中轮询 run 状态
+   间歇 500 `database is locked`）。journal mode 是数据库文件属性，写连接设一次即持久；只读连接
+   `mode=ro` 不设任何 PRAGMA。不改默认数据目录。
 
 8. **迁移账本加校验和**：`schema_migrations` 增加 `checksum TEXT`（可空）。新应用的迁移写入「迁移模块源码
    字节的 sha256」。已应用但 `checksum IS NULL` 的历史行，在引入该列的这次启动中**一次性回填**当前源码的
@@ -162,7 +164,8 @@ API（W3 client，W1 落库）：
 10. **`busy_timeout`**：通过 `sqlite3.connect(..., timeout=5.0)` 的**连接参数**设置，不发送
     `PRAGMA busy_timeout`。原因：读路径有测试用 authorizer 断言「只发 SELECT/READ/FUNCTION/TRANSACTION」，
     任何 PRAGMA 都会被拒绝；而忙等是连接属性，用参数设置既生效又让读路径保持零 PRAGMA。
-    可写与只读连接都在构造处设置，不散落到各 repository。本轮**仍不启用 WAL**（第 7 条不变）。
+    可写与只读连接都在构造处设置，不散落到各 repository。journal mode 只在可写连接工厂设定，
+    只读连接保持零 PRAGMA（第 7 条）。
 
 11. 本轮改动范围：`backend/app/storage/database.py`、`backend/app/storage/schema.sql`、
 `backend/app/storage/migrations/__init__.py` 与其测试。不新增错误码；启动失败沿用既有启动错误通道。
