@@ -531,6 +531,18 @@ _NO_MATERIAL_MODEL_PROMPT = (
     "steps：1..8 条步进或可视化要点；label 简短，text 是讲解，page 必须为 null。"
 )
 
+#: Retry prompts without the mechanism contract. A provider that chokes on the
+#: richer answer (measured 2026-12-04: the gateway answered 502 for 45 of 45
+#: rounds while the pre-#435 prompt on the same material succeeded in 12 s) must
+#: degrade to a plain step-by-step explanation, never leave the user with a 502.
+#: The demo advice degrades too; the product promise is "an explanation", and a
+#: mechanism demo is the upgrade.
+_STEPS_ONLY_PROMPT = _MODEL_PROMPT.replace(DEMO_CONTRACT_PROMPT, "").replace(
+    "mechanism 演示里的 label/note 同样用中文，只写报文与状态本身，不要写解释性段落。", ""
+)
+_STEPS_ONLY_NO_MATERIAL_PROMPT = _NO_MATERIAL_MODEL_PROMPT.replace(DEMO_CONTRACT_PROMPT, "")
+
+
 #: Any ``[原文 p.N]`` anchor in a no-material explanation is fabricated by
 #: definition (there is no material and no page), so it is removed rather than
 #: shown next to a "not from your material" notice.
@@ -680,23 +692,43 @@ def _strip_material_anchors(data: dict[str, Any]) -> dict[str, Any]:
     return data
 
 
+def _retry_without_mechanism(
+    client: Any, *, no_material: bool, context: str
+) -> str:
+    """Ask again for a plain step-by-step explanation, or fail with the cause.
+
+    This is the honest degradation the contract always promised: a mechanism
+    demo is the upgrade, an explanation is the product. Losing the whole
+    explainer because one provider cannot answer the richer prompt is not.
+    """
+    prompt = _STEPS_ONLY_NO_MATERIAL_PROMPT if no_material else _STEPS_ONLY_PROMPT
+    try:
+        return client.answer_with_context(question=prompt, context=context)
+    except (LLMRequestError, LLMResponseError, LLMClientError) as exc:
+        logger.warning("explainer step-by-step retry also failed: %r", exc)
+        raise ExplainerError("PROVIDER_REQUEST_FAILED", "AI Provider 请求失败。", 502) from exc
+
+
 def _call_model(
     binding: Mapping[str, Any], *, force_interactive: bool, db_path: Path | str
 ) -> dict[str, Any]:
     """Call the model once and return validated declarative explainer data."""
     no_material = binding.get("materialScope") == MATERIAL_SCOPE_NONE
     client, _provider = model_access.require_client()
+    context = (
+        _no_material_context(binding)
+        if no_material
+        else _model_context(binding["unit"], db_path=db_path)
+    )
+    prompt = _NO_MATERIAL_MODEL_PROMPT if no_material else _MODEL_PROMPT
     try:
-        raw = client.answer_with_context(
-            question=_NO_MATERIAL_MODEL_PROMPT if no_material else _MODEL_PROMPT,
-            context=(
-                _no_material_context(binding)
-                if no_material
-                else _model_context(binding["unit"], db_path=db_path)
-            ),
-        )
+        raw = client.answer_with_context(question=prompt, context=context)
     except (LLMRequestError, LLMResponseError, LLMClientError) as exc:
-        raise ExplainerError("PROVIDER_REQUEST_FAILED", "AI Provider 请求失败。", 502) from exc
+        logger.warning(
+            "explainer mechanism prompt failed (%r); retrying without the mechanism contract",
+            exc,
+        )
+        raw = _retry_without_mechanism(client, no_material=no_material, context=context)
     data = _parse_model_response(raw)
     if no_material:
         data = _strip_material_anchors(data)
