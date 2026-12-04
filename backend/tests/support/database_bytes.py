@@ -29,7 +29,19 @@ def checkpointed_bytes(db_path: Path | str) -> bytes:
     path = Path(db_path)
     connection = database.get_connection(path)
     try:
-        connection.execute("PRAGMA wal_checkpoint(TRUNCATE);").fetchall()
+        # ``wal_checkpoint`` reports ``(busy, log, checkpointed)``. A busy
+        # checkpoint means another connection held the lock, so frames are still
+        # in the log and the main file does *not* describe the committed content:
+        # returning its bytes here would let a "the read wrote nothing" assertion
+        # pass on a snapshot that never saw the write. Fail loudly instead.
+        row = connection.execute("PRAGMA wal_checkpoint(TRUNCATE);").fetchone()
     finally:
         connection.close()
+    busy = 0 if row is None else int(row[0])
+    if busy:
+        raise RuntimeError(
+            "wal_checkpoint was busy ("
+            f"busy={busy}); the byte snapshot would describe pre-checkpoint "
+            "content. Close the competing writer/reader, or assert on rows."
+        )
     return path.read_bytes()
