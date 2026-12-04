@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from pathlib import Path
-
-import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "verify-real-flow.py"
@@ -24,17 +23,18 @@ def test_script_help_lists_every_step_it_drives() -> None:
         assert flag in result.stdout
 
 
-def test_missing_key_is_a_blocker_not_a_crash(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.delenv("ZHIFAN_REAL_API_KEY", raising=False)
+def test_missing_key_is_a_blocker_not_a_crash(tmp_path: Path) -> None:
+    # Inherit the rest of the environment on purpose: the interpreter needs it
+    # (a CI venv finds libpython through LD_LIBRARY_PATH), and a hand-built
+    # minimal env tests the wrong thing - the child would fail to start at all.
+    env = {**os.environ, "HOME": str(tmp_path)}
+    env.pop("ZHIFAN_REAL_API_KEY", None)
     result = subprocess.run(
         [sys.executable, str(SCRIPT)],
         capture_output=True,
         text=True,
         timeout=60,
-        env={**{"HOME": str(tmp_path), "PATH": "/usr/bin:/bin"}},
+        env=env,
     )
     assert result.returncode != 0
     assert "BLOCKED" in result.stderr + result.stdout
