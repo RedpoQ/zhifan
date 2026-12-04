@@ -45,6 +45,14 @@ bash scripts/verify-backend-flow.sh
 
 冲突与缺失依赖会输出 `BLOCKED`。不要安装依赖、换解释器、杀占用端口的进程或改用真实 `data/`。端口 8010、5173、3199 保留给其他验收；本脚本默认使用 3187/4173。可用 `VERIFY_PORT`、`VERIFY_UI_PORT` 指定其他空闲端口，UI 端口必须出现在后端 CORS 允许列表，当前为 4173。
 
+多个 worktree 可能同时需要这一对端口，4173 又是 CORS 允许列表里的唯一 UI 端口，所以同样要串行。把整条命令交给端口锁，让第二个跑到这里的任务排队而不是撞端口：
+
+```bash
+bash scripts/with-accept-port.sh env VERIFY_BROWSER=1 bash scripts/verify-backend-flow.sh
+```
+
+锁在仓库的 git common dir 里，同一仓库的所有 worktree 共用一把；持有者进程已死或超过 30 分钟会自动回收，等不到锁返回 `75`（记 `BLOCKED`，不要改端口绕过）。
+
 ## 3. Doctor
 
 完整驱动会自动执行 Doctor，并写入 `doctor.txt`。驱动过程中发现异常时，对脚本打印的证据目录再运行一次只读检查：
