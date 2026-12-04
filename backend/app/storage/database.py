@@ -308,16 +308,12 @@ def get_connection(db_path: Path | None = None) -> sqlite3.Connection:
     connection = sqlite3.connect(target_path, timeout=BUSY_TIMEOUT_SECONDS)
     connection.row_factory = sqlite3.Row
     connection.execute("PRAGMA foreign_keys = ON;")
-    # WAL keeps a committing writer and a polling reader off each other's locks
-    # (#421). It is a property of the file: this converts an existing database
-    # once and is a no-op afterwards. Only this factory sets it.
+    # WAL (#421): writer and reader stop blocking each other. File-level, once.
     connection.execute("PRAGMA journal_mode = WAL;")
     return connection
 
 
-def get_readonly_connection(
-    db_path: Path | str | None = None, *, immutable: bool = False
-) -> sqlite3.Connection:
+def get_readonly_connection(db_path: Path | str | None = None, *, immutable: bool = False) -> sqlite3.Connection:
     """Open read-only: reads must never create or migrate the database.
 
     A missing file is an error (``sqlite3.OperationalError``) instead of an
@@ -327,14 +323,8 @@ def get_readonly_connection(
     a writable one is allowed (it inherits the file's journal mode), and the read
     path is checked by an authorizer that denies everything except reads.
 
-    ``immutable=True`` is for **artifacts only** — a finished backup or a staged
-    copy that, by definition, has no writer. Since #421 the live database is in
-    WAL mode, and a read-only connection to a WAL file needs to create or recover
-    ``-wal``/``-shm`` beside it; on read-only media that fails outright
-    (``attempt to write a readonly database``). An immutable connection reads
-    without touching the directory, which is exactly the artifact case. Never
-    pass it for the live data root: it promises the file cannot change, and a
-    concurrent writer would make the read stale or torn.
+    ``immutable=True`` is for **artifacts only**: #421 made the live file WAL, so
+    ``mode=ro`` needs ``-wal``/``-shm``; never pass it for the live root.
     """
     target_path = Path(db_path) if db_path is not None else get_default_database_path()
     uri = target_path.resolve().as_uri() + "?mode=ro"

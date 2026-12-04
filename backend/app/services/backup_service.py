@@ -251,11 +251,9 @@ def _document_dirs(root: Path) -> list[str]:
     return sorted(path.name for path in base.iterdir() if path.is_dir())
 
 
-def _consistency_report(
-    db_file: Path, data_root: Path, *, immutable: bool = False
-) -> dict[str, Any]:
+def _consistency_report(db_file: Path, data_root: Path) -> dict[str, Any]:
     """Does every document row have a directory, and every directory a row?"""
-    with readonly_connection(db_file, immutable=immutable) as conn:
+    with readonly_connection(db_file, immutable=True) as conn:  # artifact, no writer
         ids = repo.document_ids(conn)
         foreign_paths = [
             str(row[0])
@@ -753,15 +751,13 @@ def _verify_artifact(artifact: Path) -> dict[str, Any]:
             details={"mismatches": mismatches[:20], "mismatchCount": len(mismatches)},
         )
 
-    # ``database_file`` here belongs to the artifact being verified: no writer
-    # exists, so the read may skip WAL sidecars (and must, on read-only media).
     facts = _database_facts(database_file, immutable=True)
     if facts["integrity"] != "ok":
         raise BackupError(
             "BACKUP_INVALID", "备份数据库未通过完整性检查。", 422,
             details={"integrity": facts["integrity"]},
         )
-    consistency = _consistency_report(database_file, artifact, immutable=True)
+    consistency = _consistency_report(database_file, artifact)
     if not consistency["documentRowsMatchDirs"]:
         # Restoring this would spread the mismatch into the live installation.
         raise BackupError(
