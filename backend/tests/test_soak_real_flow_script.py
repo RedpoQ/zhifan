@@ -297,6 +297,76 @@ def test_state_json_cannot_rewind_a_later_progress_line(tmp_path: Path) -> None:
     assert state.documents["tiny"] == "d", "progress wins over the cache"
 
 
+def test_the_summary_covers_rounds_written_by_an_earlier_process(
+    tmp_path: Path,
+) -> None:
+    """A resumed night must report the whole night, not just the last process."""
+    write_progress(
+        tmp_path / "progress.jsonl",
+        [
+            {
+                "round": 1,
+                "at": "2026-12-04T23:00:00",
+                "status": "failed",
+                "seconds": 90.0,
+                "dimensions": {"material": "chaptered", "demo": "default", "practice": "correct"},
+                "steps": 8,
+                "failedSteps": ["explainer"],
+                "categories": ["provider_error"],
+                "failures": [
+                    {
+                        "step": "explainer",
+                        "category": "provider_error",
+                        "evidence": "failures/0001-explainer",
+                        "message": "explainer -> HTTP 502",
+                        "httpStatus": 502,
+                        "runId": None,
+                    }
+                ],
+                "tokens": 17000,
+                "modelCalls": 1,
+                "modelRequests": 2,
+                "contention": 0,
+                "restarted": False,
+                "concurrency": False,
+            },
+            {
+                "round": 2,
+                "at": "2026-12-04T23:02:00",
+                "status": "ok",
+                "seconds": 80.0,
+                "dimensions": {"material": "tiny", "demo": "repeat", "practice": "hint"},
+                "steps": 8,
+                "failedSteps": [],
+                "categories": [],
+                "failures": [],
+                "tokens": 16000,
+                "modelCalls": 2,
+                "modelRequests": 3,
+                "contention": 1,
+                "restarted": True,
+                "concurrency": True,
+            },
+        ],
+        torn=True,
+    )
+    (tmp_path / "data").mkdir(parents=True, exist_ok=True)
+    (tmp_path / "home").mkdir(exist_ok=True)
+    options = soak.parse_args(["--dir", str(tmp_path), "--hours", "0.01"])
+    options.api_key = "not-a-real-key"
+    instance = soak.Soak(options, tmp_path)
+    summary = instance.summarize()
+    assert summary["rounds"]["total"] == 2
+    assert summary["rounds"]["failed"] == 1
+    assert summary["tokens"]["measuredTotal"] == 33000
+    assert summary["steps"]["passRate"] == 0.9375  # 15 of 16 steps
+    assert summary["restarts"] == 1
+    assert summary["concurrencyRounds"] == 1
+    assert summary["coverage"]["material"]["chaptered"] == 1
+    assert summary["categories"][0]["category"] == "provider_error"
+    assert summary["categories"][0]["example"] == "failures/0001-explainer"
+
+
 def test_a_resumed_run_starts_at_the_next_round(tmp_path: Path) -> None:
     write_progress(tmp_path / "progress.jsonl", [{"round": 5, "documents": {}}])
     options = soak.parse_args(["--resume", str(tmp_path), "--hours", "0.01"])
@@ -313,13 +383,13 @@ def test_a_resumed_run_starts_at_the_next_round(tmp_path: Path) -> None:
 
 def test_token_ceiling_stops_the_run_immediately() -> None:
     guard = soak.QuotaGuard(max_tokens=100, max_model_calls=1000)
-    assert guard.observe(tokens=60, model_calls=1, model_requests=1, unknown_calls=0, ok=True) is None
+    assert guard.observe(tokens=60, model_calls=1, model_requests=1, model_ok=1, unknown_calls=0, ok=True) is None
     reason = guard.observe(
-        tokens=61, model_calls=1, model_requests=1, unknown_calls=0, ok=True
+        tokens=61, model_calls=1, model_requests=1, model_ok=1, unknown_calls=0, ok=True
     )
     assert reason and "token ceiling" in reason
     assert guard.observe(
-        tokens=0, model_calls=0, model_requests=0, unknown_calls=0, ok=True
+        tokens=0, model_calls=0, model_requests=0, model_ok=1, unknown_calls=0, ok=True
     ) == reason, "a fired breaker stays fired"
 
 
@@ -327,22 +397,65 @@ def test_provider_request_ceiling_counts_what_the_soak_asked_for() -> None:
     guard = soak.QuotaGuard(max_tokens=10_000_000, max_model_calls=3)
     for _ in range(3):
         assert guard.observe(
-            tokens=1, model_calls=0, model_requests=1, unknown_calls=0, ok=True
+            tokens=1, model_calls=0, model_requests=1, model_ok=1, unknown_calls=0, ok=True
         ) is None
     reason = guard.observe(
-        tokens=1, model_calls=0, model_requests=1, unknown_calls=0, ok=True
+        tokens=1, model_calls=0, model_requests=1, model_ok=1, unknown_calls=0, ok=True
     )
     assert reason and "provider-request ceiling" in reason
 
 
-def test_three_consecutive_non_ok_rounds_stop_the_run() -> None:
+def test_three_consecutive_dead_rounds_stop_the_run() -> None:
     guard = soak.QuotaGuard(max_tokens=10_000_000, max_model_calls=1000)
-    assert guard.observe(tokens=1, model_calls=1, model_requests=1, unknown_calls=0, ok=False) is None
-    assert guard.observe(tokens=1, model_calls=1, model_requests=1, unknown_calls=0, ok=True) is None
-    assert guard.observe(tokens=1, model_calls=1, model_requests=1, unknown_calls=0, ok=False) is None
-    assert guard.observe(tokens=1, model_calls=1, model_requests=1, unknown_calls=0, ok=False) is None
-    reason = guard.observe(tokens=1, model_calls=1, model_requests=1, unknown_calls=0, ok=False)
-    assert reason and "consecutive" in reason
+    round_args = {
+        "tokens": 1,
+        "model_calls": 1,
+        "model_requests": 1,
+        "unknown_calls": 0,
+    }
+    assert guard.observe(model_ok=0, ok=False, **round_args) is None
+    assert guard.observe(model_ok=0, ok=False, **round_args) is None
+    reason = guard.observe(model_ok=0, ok=False, **round_args)
+    assert reason and "no successful model step" in reason
+    assert guard.consecutive_failures == 3
+
+
+def test_a_correctly_classified_failure_does_not_stop_the_soak() -> None:
+    """A deterministic product failure is the evidence; it must not end the night.
+
+    Three consecutive rounds whose explainer fails every time still prove the coach
+    and the pack work, so the breaker stays quiet and the failure rate accumulates.
+    """
+    guard = soak.QuotaGuard(max_tokens=10_000_000, max_model_calls=1000)
+    for _ in range(5):
+        reason = guard.observe(
+            tokens=1,
+            model_calls=1,
+            model_requests=3,
+            model_ok=2,
+            unknown_calls=0,
+            ok=False,
+        )
+        assert reason is None
+    assert guard.consecutive_failures == 5
+    assert guard.consecutive_dead == 0
+
+
+def test_a_dead_streak_after_a_healthy_round_resets() -> None:
+    guard = soak.QuotaGuard(max_tokens=10_000_000, max_model_calls=1000)
+    for model_ok in (0, 0, 1, 0, 0):
+        assert guard.observe(
+            tokens=1,
+            model_calls=1,
+            model_requests=1,
+            model_ok=model_ok,
+            unknown_calls=0,
+            ok=bool(model_ok),
+        ) is None
+    reason = guard.observe(
+        tokens=1, model_calls=1, model_requests=1, model_ok=0, unknown_calls=0, ok=False
+    )
+    assert reason and "no successful model step" in reason
 
 
 def test_a_failed_round_is_never_retried_by_the_guard() -> None:
@@ -350,8 +463,10 @@ def test_a_failed_round_is_never_retried_by_the_guard() -> None:
     guard = soak.QuotaGuard(
         max_tokens=10_000_000, max_model_calls=1000, max_consecutive_failures=1
     )
-    reason = guard.observe(tokens=5, model_calls=1, model_requests=1, unknown_calls=0, ok=False)
-    assert reason and "consecutive" in reason
+    reason = guard.observe(
+        tokens=5, model_calls=1, model_requests=1, model_ok=0, unknown_calls=0, ok=False
+    )
+    assert reason and "no successful model step" in reason
 
 
 # ---------------------------------------------------------------------------

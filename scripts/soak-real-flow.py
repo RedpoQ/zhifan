@@ -80,6 +80,8 @@ SOAK_ROOT = ROOT / ".logs" / "soak"
 
 #: Enough build output to catch a stack trace, few enough to read in a report.
 BACKEND_TAIL_LINES = 40
+#: Label for rounds that predate --phase: they ran before the explainer fix.
+PRE_FIX_PHASE = "A-pre-444"
 #: The read retry budget for an already-created run. Costs no tokens.
 READ_RETRIES = 5
 
@@ -241,7 +243,9 @@ def classify_failure(
     if hint:
         return hint
     text = f"{step} {message} {run_state or ''}".lower()
-    if code == "MODEL_GENERATION_FAILED":
+    if code in {"MODEL_GENERATION_FAILED", "INVALID_MODEL_RESPONSE"}:
+        # The provider answered; the answer could not be used. That is the product's
+        # generation budget/contract problem, not a transport failure.
         return "generation_rejected"
     if code == "MODEL_NOT_CONFIGURED":
         return "model_unavailable"
@@ -353,6 +357,30 @@ def resolve_api_key(explicit: str | None) -> str:
 
 def redact(key: str) -> str:
     return f"[{len(key)} chars]" if key else "[]"
+
+
+def thread_id_of(body: object) -> str | None:
+    """The thread id, from an envelope or its nested bundle — never a bare `id`.
+
+    A replayed `open-unit` answers with a view whose generic `id` is the thread's
+    note. Chasing the first `id` anywhere in the body returns the wrong object on
+    exactly the replay path this soak exercises on purpose.
+    """
+    if not isinstance(body, dict):
+        return None
+    if isinstance(body.get("threadId"), str) and body["threadId"]:
+        return body["threadId"]
+    for container in ("thread", "bundle"):
+        inner = body.get(container)
+        if isinstance(inner, dict):
+            if isinstance(inner.get("threadId"), str) and inner["threadId"]:
+                return inner["threadId"]
+            if isinstance(inner.get("id"), str) and inner["id"]:
+                return inner["id"]
+            nested = inner.get("thread")
+            if isinstance(nested, dict) and isinstance(nested.get("id"), str):
+                return nested["id"]
+    return None
 
 
 def find_id(body: object, keys: tuple[str, ...], depth: int = 3) -> str | None:
@@ -540,9 +568,15 @@ class StepSkipped(Exception):
 class QuotaGuard:
     """Stop the run before it becomes the thing that broke the budget.
 
-    The three stop rules are the task's own: a cumulative token ceiling, a
-    provider-request ceiling (works even when a provider reports no usage), and
-    three consecutive non-`ok` rounds. Only one of them has to fire.
+    Three ceilings stop the run: cumulative tokens, model requests this soak issued,
+    and consecutive rounds in which *no model step succeeded*. Only one has to fire.
+
+    The third one is deliberately about a dead pipeline rather than about a round's
+    status. A round whose explainer fails every time produces the evidence the run
+    exists for; counting it as a reason to stop would end a soak after three rounds
+    and answer nothing. What must stop the run is spending on a loop where nothing
+    model-facing works any more. Rounds that are `failed` and rounds that are dead
+    are both reported, so the difference is visible rather than argued.
 
     The request ceiling counts the model calls *this soak asked for*, not the rows
     the backend recorded them as: `/api/agent/usage` only accounts for Agent runs,
@@ -565,6 +599,7 @@ class QuotaGuard:
         self.model_requests = 0
         self.unknown_calls = 0
         self.consecutive_failures = 0
+        self.consecutive_dead = 0
         self.stopped_because: str | None = None
 
     def observe(
@@ -573,6 +608,7 @@ class QuotaGuard:
         tokens: int | None,
         model_calls: int,
         model_requests: int,
+        model_ok: int,
         unknown_calls: int,
         ok: bool,
     ) -> str | None:
@@ -582,6 +618,7 @@ class QuotaGuard:
         self.model_requests += int(model_requests or 0)
         self.unknown_calls += int(unknown_calls or 0)
         self.consecutive_failures = 0 if ok else self.consecutive_failures + 1
+        self.consecutive_dead = 0 if model_ok else self.consecutive_dead + 1
         if self.stopped_because:
             return self.stopped_because
         if self.max_tokens and self.tokens > self.max_tokens:
@@ -593,9 +630,10 @@ class QuotaGuard:
                 f"provider-request ceiling: {self.model_requests} > "
                 f"{self.max_model_calls}"
             )
-        elif self.consecutive_failures >= self.max_consecutive_failures:
+        elif self.consecutive_dead >= self.max_consecutive_failures:
             self.stopped_because = (
-                f"{self.consecutive_failures} consecutive rounds were not ok"
+                f"{self.consecutive_dead} consecutive rounds had no successful model "
+                "step"
             )
         return self.stopped_because
 
@@ -608,6 +646,7 @@ class QuotaGuard:
             "maxTokens": self.max_tokens,
             "maxModelCalls": self.max_model_calls,
             "consecutiveFailures": self.consecutive_failures,
+            "consecutiveDeadRounds": self.consecutive_dead,
             "stoppedBecause": self.stopped_because,
         }
 
@@ -888,6 +927,7 @@ class RoundResult:
     tokens: int | None = None
     model_calls: int = 0
     model_requests: int = 0
+    model_ok: int = 0
     unknown_calls: int = 0
     contention: int = 0
     restarted: bool = False
@@ -949,6 +989,10 @@ class Soak:
         self.stop_requested = False
         self.rounds: list[RoundResult] = []
         self.previous_totals: dict[str, object] | None = None
+        # A resume must not hand itself a second budget: the ceilings count the whole
+        # night, so the totals a previous process spent are seeded before the first
+        # round of this one.
+        self.seed_guard_from_progress()
         self.started_at = time.time()
         self.stop_reason: str | None = None
         self._backend_was_up = False
@@ -1273,6 +1317,14 @@ class Soak:
             return None, delta_calls, max(0, unknown)
         return max(0, int(total_tokens) - int(base_tokens)), delta_calls, max(0, unknown)
 
+    @staticmethod
+    def need(state: dict[str, object], key: str, what: str) -> str:
+        """A required id from this round, or a skip that names why it is missing."""
+        value = state.get(key)
+        if not value:
+            raise StepSkipped(f"no {what} this round because an earlier step failed")
+        return str(value)
+
     # -- material ----------------------------------------------------------
     def fixture_for(self, kind: str, number: int) -> Path:
         spec = MATERIALS[kind]
@@ -1364,7 +1416,7 @@ class Soak:
             raise StepFailure(
                 f"open-unit -> HTTP {status}", http_status=status, body=body
             )
-        thread_id = find_id(body, ("threadId", "id"))
+        thread_id = thread_id_of(body)
         if not thread_id:
             raise StepFailure(
                 "open-unit returned no thread id", body=body, hint="schema_mismatch"
@@ -1582,9 +1634,9 @@ class Soak:
             }
 
         def dcoach() -> dict[str, object]:
-            if not state.get("context"):
-                raise StepSkipped("learning context missing, so the coach cannot be asked")
             context = dict(state.get("context") or {})
+            if not context:
+                raise StepSkipped("learning context missing, so the coach cannot be asked")
             result.model_requests += 1
             run_id = self.create_run(
                 thread_id=str(state["threadId"]),
@@ -1633,6 +1685,7 @@ class Soak:
                     body={"text": text[:4000]},
                     hint="material_not_grounded",
                 )
+            result.model_ok += 1
             return {
                 "_detail": f"run={run_id} state=completed chars={len(text.strip())}",
                 "run": detail,
@@ -1641,9 +1694,7 @@ class Soak:
 
         def dexplainer() -> dict[str, object]:
             mode = dimensions["demo"]
-            unit_id = str(state.get("unitId") or "")
-            if not unit_id:
-                raise StepSkipped("no learning unit this round, so no explanation")
+            unit_id = self.need(state, "unitId", "learning unit")
             before = self.totals().get("calls")
             body = {
                 "learningUnitId": unit_id,
@@ -1722,14 +1773,14 @@ class Soak:
                     hint="schema_mismatch",
                 )
             if mode == "repeat":
-                previous = self.resume.artifacts.get(kind)
+                previous = self.resume.artifacts.get(unit_id)
                 if previous and previous != artifact_id:
                     raise StepFailure(
                         f"a re-request of {previous} returned {artifact_id}",
                         body=response,
                         hint="schema_mismatch",
                     )
-            self.resume.artifacts[kind] = str(artifact_id)
+            self.resume.artifacts[unit_id] = str(artifact_id)
             if response.get("status") == "generated":
                 result.model_requests += 1
             # `provider_calls` only accounts for Agent runs, so an explainer's own model
@@ -1738,18 +1789,17 @@ class Soak:
             recorded_delta = None
             if isinstance(after, int) and isinstance(before, int):
                 recorded_delta = after - before
+            result.model_ok += 1
             return {
                 "_detail": f"mode={mode} status={response.get('status')} "
                 f"kind={artifact.get('kind')} "
                 f"providerCallsDelta={recorded_delta}",
                 "artifact": artifact_id,
-                "calls": cost,
+                "recordedCallsDuringStep": recorded_delta,
             }
 
         def dpack() -> dict[str, object]:
-            thread_id = str(state["threadId"])
-            if not thread_id:
-                raise StepSkipped("thread failed, so there is no pack to build")
+            thread_id = self.need(state, "threadId", "study thread")
 
             def request(regenerate: bool) -> tuple[int, object]:
                 payload: dict[str, object] = {"regenerate": regenerate}
@@ -1782,12 +1832,16 @@ class Soak:
                 )
             pack, items, pack_id = items_of(body)
             regenerated = False
-            # A revisit gets the committed pack back, and an item can be answered
-            # only once per thread, so the honest second-session path is
-            # `regenerate` — the same lever the UI's "重新生成" uses.
-            if items and answered and all(
-                str(item.get("itemId") or item.get("id")) in answered for item in items
-            ):
+            fresh = [
+                item
+                for item in items
+                if str(item.get("itemId") or item.get("id")) not in answered
+            ]
+            # A revisit gets the committed pack back, but an item can be answered
+            # only once per thread. A user who wants to practise again presses
+            # 重新生成; with fewer than two unanswered items that is the only way
+            # forward, so the soak takes the same lever.
+            if items and len(fresh) < 2:
                 status, body = request(True)
                 if status >= 400:
                     raise StepFailure(
@@ -1808,6 +1862,7 @@ class Soak:
                         body={"pack": pack, "alreadyAnswered": reused[:3]},
                         hint="idempotency_not_honored",
                     )
+                fresh = list(items)
             # A new pack id means the model generated one; the same id is a replay
             # and costs nothing.
             generated = regenerated or (pack_id is not None and pack_id != previous_pack_id)
@@ -1820,24 +1875,27 @@ class Soak:
                     hint="schema_mismatch",
                 )
             state["items"] = items
+            state["fresh"] = fresh
             state["packId"] = pack_id
             if pack_id:
                 self.resume.packs[kind] = str(pack_id)
+            result.model_ok += 1
             return {
-                "_detail": f"items={len(items)} generated={generated} "
+                "_detail": f"items={len(items)} unanswered={len(fresh)} "
+                f"generated={generated} "
                 f"kinds={[item.get('kind') for item in items[:4]]}",
                 "packId": pack_id,
                 "generated": generated,
             }
 
         def dpractice() -> dict[str, object]:
-            items = state.get("items") or []
-            if not items:
+            items = state.get("fresh") or []
+            if len(items) < 2:
                 # The pack step already recorded the cause; counting this as a second
                 # failure would turn one broken pack into three.
-                raise StepSkipped("practice-pack produced no items this round")
+                raise StepSkipped("fewer than two unanswered pack items this round")
             mode = dimensions["practice"]
-            thread_id = str(state["threadId"])
+            thread_id = self.need(state, "threadId", "study thread")
 
             def submit(
                 item: dict,
@@ -1888,7 +1946,7 @@ class Soak:
                 return correct, wrong
 
             first = items[0]
-            correct_key, wrong_key = options(first)
+            correct_key, _wrong_key = options(first)
             hit = submit(
                 first,
                 selected=correct_key,
@@ -1904,7 +1962,7 @@ class Soak:
                     "a clean correct answer was queued for review", body=hit
                 )
 
-            second = items[1] if len(items) > 1 else first
+            second = items[1]
             # One key per submitted answer: reusing a key for different content is
             # the product correctly refusing an ambiguous replay, not a finding.
             key = f"soak-{self.run_stamp}-{mode}-{number}"
@@ -1975,7 +2033,7 @@ class Soak:
 
         def dconcurrency() -> dict[str, object]:
             """Two runs, polled by two readers at the same time (#421 shape)."""
-            thread_a = str(state["threadId"])
+            thread_a = self.need(state, "threadId", "study thread")
             units = state.get("units") or []
             unit_b = units[1].get("id") if len(units) > 1 else state.get("unitId")
             thread_b = thread_a
@@ -2079,6 +2137,7 @@ class Soak:
                     hint="provider_error",
                     body={"runs": {k: v for k, v in settled.items()}},
                 )
+            result.model_ok += 1
             result.ids["concurrentRuns"] = ",".join(sorted(created.values()))
             return {
                 "_detail": f"shape={shape} runs={len(created)} "
@@ -2090,11 +2149,13 @@ class Soak:
 
         def drestart() -> dict[str, object]:
             """Stop, start, then read the same rows back and compare the file."""
+            document_id = self.need(state, "documentId", "document")
+            thread_id = self.need(state, "threadId", "study thread")
             before_http = {
                 "documents": self.http_count("/api/documents", "documents"),
-                "document": self.document_facts(str(state["documentId"])),
-                "thread": self.thread_facts(str(state["threadId"])),
-                "pack": self.pack_facts(str(state["threadId"])),
+                "document": self.document_facts(document_id),
+                "thread": self.thread_facts(thread_id),
+                "pack": self.pack_facts(thread_id),
                 "capability": self.capability_facts(),
             }
             before_sqlite = sqlite_snapshot(self.db_path)
@@ -2111,9 +2172,9 @@ class Soak:
                 self.load.resume()
             after_http = {
                 "documents": self.http_count("/api/documents", "documents"),
-                "document": self.document_facts(str(state["documentId"])),
-                "thread": self.thread_facts(str(state["threadId"])),
-                "pack": self.pack_facts(str(state["threadId"])),
+                "document": self.document_facts(document_id),
+                "thread": self.thread_facts(thread_id),
+                "pack": self.pack_facts(thread_id),
                 "capability": self.capability_facts(),
             }
             after_sqlite = sqlite_snapshot(self.db_path)
@@ -2255,6 +2316,7 @@ class Soak:
     def append_progress(self, result: RoundResult) -> None:
         record = {
             "round": result.number,
+            "phase": self.options.phase,
             "at": time.strftime("%Y-%m-%dT%H:%M:%S"),
             "status": result.status,
             "seconds": round(result.seconds, 1),
@@ -2262,12 +2324,25 @@ class Soak:
             "steps": len(result.steps),
             "failedSteps": [failure["step"] for failure in result.failures],
             "categories": [failure["category"] for failure in result.failures],
+            "failures": [
+                {
+                    "step": failure["step"],
+                    "category": failure["category"],
+                    "evidence": failure["evidence"],
+                    "message": failure["message"],
+                    "httpStatus": failure["httpStatus"],
+                    "runId": failure["runId"],
+                }
+                for failure in result.failures
+            ],
             "tokens": result.tokens,
             "modelCalls": result.model_calls,
             "modelRequests": result.model_requests,
             "unknownUsageCalls": result.unknown_calls,
             "contention": result.contention,
             "restarted": result.restarted,
+            "concurrency": self.due(number_of(result), self.options.concurrency_every),
+            "restartPlanned": self.due(number_of(result), self.options.restart_every),
             "documents": dict(self.resume.documents),
             "units": dict(self.resume.units),
             "threads": dict(self.resume.threads),
@@ -2285,6 +2360,36 @@ class Soak:
             json.dumps(self.resume.as_dict(), ensure_ascii=False, indent=2),
             encoding="utf-8",
         )
+
+    def seed_guard_from_progress(self) -> None:
+        rows = self.load_progress()
+        if not rows:
+            return
+        self.guard.tokens = sum(
+            int(row.get("tokens") or 0)
+            for row in rows
+            if row.get("tokens") is not None
+        )
+        self.guard.model_requests = sum(
+            int(row.get("modelRequests") or 0) for row in rows
+        )
+        self.guard.model_calls = sum(int(row.get("modelCalls") or 0) for row in rows)
+
+    def load_progress(self) -> list[dict[str, object]]:
+        """Every complete round line, across resumes. Torn lines are skipped."""
+        rows: list[dict[str, object]] = []
+        if not self.progress_path.exists():
+            return rows
+        for line in self.progress_path.read_text(
+            encoding="utf-8", errors="replace"
+        ).splitlines():
+            if not line.strip():
+                continue
+            try:
+                rows.append(json.loads(line))
+            except ValueError:
+                continue
+        return rows
 
     # -- the loop ----------------------------------------------------------
     def execute(self) -> int:
@@ -2347,13 +2452,14 @@ class Soak:
                     tokens=tokens,
                     model_calls=calls,
                     model_requests=result.model_requests,
+                    model_ok=result.model_ok,
                     unknown_calls=unknown,
                     ok=result.ok,
                 )
                 print(
                     f"   round {number} {result.status} {result.seconds:.0f}s "
                     f"tokens={tokens} recorded={calls} "
-                    f"issued={result.model_requests} "
+                    f"issued={result.model_requests} modelOk={result.model_ok} "
                     f"cum={self.guard.tokens} requests={self.guard.model_requests}",
                     flush=True,
                 )
@@ -2399,82 +2505,172 @@ class Soak:
 
     # -- summary -----------------------------------------------------------
     def summarize(self) -> dict[str, object]:
-        rounds = self.rounds
-        failures = [failure for result in rounds for failure in result.failures]
+        """The whole run, including rounds an earlier process wrote.
+
+        `progress.jsonl` is the authority: a resumed run must report the night, not
+        just the part it watched.
+        """
+        rows = self.load_progress()
         categories: dict[str, dict[str, object]] = {}
-        for failure in failures:
-            entry = categories.setdefault(
-                str(failure["category"]),
-                {
-                    "category": failure["category"],
-                    "description": CATEGORIES.get(str(failure["category"]), ""),
-                    "count": 0,
-                    "rounds": [],
-                    "example": failure["evidence"],
-                    "messages": [],
-                },
+        coverage: dict[str, dict[str, int]] = {
+            "material": {},
+            "demo": {},
+            "practice": {},
+        }
+        tokens: list[int] = []
+        durations: list[float] = []
+        steps_total = steps_failed = 0
+        contention = restarts = concurrency_rounds = 0
+        model_calls = model_requests = unknown_calls = 0
+        for row in rows:
+            durations.append(float(row.get("seconds") or 0))
+            steps_total += int(row.get("steps") or 0)
+            steps_failed += len(row.get("failedSteps") or [])
+            contention += int(row.get("contention") or 0)
+            restarts += 1 if row.get("restarted") else 0
+            # Rounds written before this field existed fall back to the configured
+            # cadence, so an old dir is not silently reported as having run fewer
+            # concurrency rounds than it did.
+            scheduled = bool(self.options.concurrency_every) and (
+                int(row.get("round") or 0) % self.options.concurrency_every == 0
             )
-            entry["count"] = int(entry["count"]) + 1
-            entry["rounds"].append(failure["round"])  # type: ignore[union-attr]
-            if len(entry["messages"]) < 3:  # type: ignore[arg-type]
-                entry["messages"].append(str(failure["message"])[:200])  # type: ignore[union-attr]
-        total_steps = sum(len(result.steps) for result in rounds)
-        failed_steps = sum(len(result.failures) for result in rounds)
-        durations = [result.seconds for result in rounds]
-        tokens = [result.tokens for result in rounds if result.tokens is not None]
-        coverage = {"material": {}, "demo": {}, "practice": {}}  # type: dict
-        for result in rounds:
-            for dimension in ("material", "demo", "practice"):
-                value = result.dimensions[dimension]
-                bucket = coverage[dimension]
-                bucket[value] = int(bucket.get(value) or 0) + 1
+            concurrency_rounds += 1 if (row.get("concurrency") or scheduled) else 0
+            model_calls += int(row.get("modelCalls") or 0)
+            model_requests += int(row.get("modelRequests") or 0)
+            unknown_calls += int(row.get("unknownUsageCalls") or 0)
+            if row.get("tokens") is not None:
+                tokens.append(int(row["tokens"]))
+            for dimension, buckets in coverage.items():
+                value = (row.get("dimensions") or {}).get(dimension)
+                if value:
+                    buckets[str(value)] = buckets.get(str(value), 0) + 1
+            failures = list(row.get("failures") or [])
+            if not failures:
+                failures = [
+                    {
+                        "step": step,
+                        "category": category,
+                        "evidence": f"failures/{int(row.get('round') or 0):04d}-{step}",
+                        "message": "",
+                    }
+                    for step, category in zip(
+                        row.get("failedSteps") or [], row.get("categories") or []
+                    )
+                ]
+            for failure in failures:
+                name = str(failure.get("category") or "unclassified")
+                entry = categories.setdefault(
+                    name,
+                    {
+                        "category": name,
+                        "description": CATEGORIES.get(name, ""),
+                        "count": 0,
+                        "rounds": [],
+                        "example": failure.get("evidence"),
+                        "messages": [],
+                    },
+                )
+                entry["count"] = int(entry["count"]) + 1
+                entry["rounds"].append(row.get("round"))  # type: ignore[union-attr]
+                if failure.get("message") and len(entry["messages"]) < 3:  # type: ignore[arg-type]
+                    entry["messages"].append(str(failure["message"])[:200])  # type: ignore[union-attr]
+        phases: dict[str, dict[str, object]] = {}
+        for row in rows:
+            label = str(row.get("phase") or PRE_FIX_PHASE)
+            phase = phases.setdefault(
+                label,
+                {"phase": label, "rounds": 0, "ok": 0, "failed": 0,
+                 "tokens": 0, "categories": {}},
+            )
+            phase["rounds"] = int(phase["rounds"]) + 1
+            if row.get("status") == "ok":
+                phase["ok"] = int(phase["ok"]) + 1
+            else:
+                phase["failed"] = int(phase["failed"]) + 1
+            if row.get("tokens") is not None:
+                phase["tokens"] = int(phase["tokens"]) + int(row["tokens"])
+            buckets = phase["categories"]
+            for step, category in zip(
+                row.get("failedSteps") or [], row.get("categories") or []
+            ):
+                key = f"{step}:{category}"
+                buckets[key] = int(buckets.get(key) or 0) + 1  # type: ignore[index]
+
+        failed_rounds = sum(1 for row in rows if row.get("status") != "ok")
+        # The wall clock comes from the log, so a resumed night reports the night and
+        # not just the last process's share of it.
+        started = (
+            str(rows[0]["at"])
+            if rows and rows[0].get("at")
+            else time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(self.started_at))
+        )
+        ended = (
+            str(rows[-1]["at"])
+            if rows and rows[-1].get("at")
+            else time.strftime("%Y-%m-%dT%H:%M:%S")
+        )
         elapsed = time.time() - self.started_at
+        try:
+            elapsed = (
+                time.mktime(time.strptime(ended, "%Y-%m-%dT%H:%M:%S"))
+                - time.mktime(time.strptime(started, "%Y-%m-%dT%H:%M:%S"))
+                + float(rows[-1].get("seconds") or 0)
+            )
+        except (ValueError, IndexError):
+            pass
         return {
             "dir": str(self.dir),
-            "startedAt": time.strftime(
-                "%Y-%m-%dT%H:%M:%S", time.localtime(self.started_at)
-            ),
-            "endedAt": time.strftime("%Y-%m-%dT%H:%M:%S"),
+            "startedAt": started,
+            "endedAt": ended,
             "elapsedSeconds": round(elapsed, 1),
             "stopReason": self.stop_reason or "unknown",
+            "processes": {
+                "backendsStarted": self.backend.starts,
+                "resumed": self.resume.last_round - len(rows) > 0,
+            },
             "rounds": {
-                "total": len(rounds),
-                "ok": sum(1 for result in rounds if result.ok),
-                "failed": sum(1 for result in rounds if not result.ok),
-                "firstRound": rounds[0].number if rounds else None,
-                "lastRound": rounds[-1].number if rounds else None,
+                "total": len(rows),
+                "ok": len(rows) - failed_rounds,
+                "failed": failed_rounds,
+                "firstRound": rows[0]["round"] if rows else None,
+                "lastRound": rows[-1]["round"] if rows else None,
             },
             "steps": {
-                "total": total_steps,
-                "failed": failed_steps,
-                "passRate": round((total_steps - failed_steps) / total_steps, 4)
-                if total_steps
+                "total": steps_total,
+                "failed": steps_failed,
+                "passRate": round((steps_total - steps_failed) / steps_total, 4)
+                if steps_total
                 else None,
             },
             "tokens": {
                 "measuredTotal": sum(tokens) if tokens else None,
                 "measuredRounds": len(tokens),
-                "unknownUsageCalls": self.guard.unknown_calls,
-                "modelCallsRecorded": self.guard.model_calls,
-                "modelRequestsIssued": self.guard.model_requests,
+                "unknownUsageCalls": unknown_calls,
+                "modelCallsRecorded": model_calls,
+                "modelRequestsIssued": model_requests,
             },
             "roundSeconds": {
                 "mean": round(sum(durations) / len(durations), 1) if durations else None,
                 "p50": round(percentile(durations, 0.5), 1) if durations else None,
                 "max": round(max(durations), 1) if durations else None,
             },
-            "contention": sum(result.contention for result in rounds),
-            "restarts": self.backend.starts - 1,
-            "concurrencyRounds": sum(
-                1
-                for result in rounds
-                if self.due(result.number, self.options.concurrency_every)
-            ),
+            "contention": contention,
+            "restarts": restarts,
+            "concurrencyRounds": concurrency_rounds,
             "coverage": coverage,
+            "phases": [phases[key] for key in sorted(phases)],
             "categories": sorted(
                 categories.values(), key=lambda entry: -int(entry["count"])  # type: ignore[arg-type]
             ),
-            "quota": self.guard.as_dict(),
+            "quota": {
+                "tokens": sum(tokens) if tokens else 0,
+                "modelCallsRecorded": model_calls,
+                "modelRequestsIssued": model_requests,
+                "maxTokens": self.options.max_tokens,
+                "maxModelCalls": self.options.max_model_calls,
+                "maxConsecutiveDeadRounds": self.options.max_consecutive_fail,
+                "stoppedBecause": self.guard.stopped_because,
+            },
             "backend": self.backend.as_dict(),
         }
 
@@ -2553,13 +2749,29 @@ class Soak:
             for entry in summary["categories"]:  # type: ignore[union-attr]
                 for message in entry["messages"]:  # type: ignore[union-attr]
                     lines.append(f"- `{entry['category']}`：{message}")
-        lines += [
-            "",
-            "## 结论",
-            "",
-            "（数据见上；结论段由人工在通读失败证据后撰写。）",
-            "",
-        ]
+        lines += ["", "## 按阶段", ""]
+        if summary["phases"]:  # type: ignore[operator]
+            lines += [
+                "| 阶段 | 轮数 | ok | failed | token | 失败分类 |",
+                "| --- | --- | --- | --- | --- | --- |",
+            ]
+            for phase in summary["phases"]:  # type: ignore[union-attr]
+                buckets = ", ".join(
+                    f"{key}×{count}" for key, count in sorted(
+                        phase["categories"].items(), key=lambda item: -item[1]
+                    )
+                )
+                lines.append(
+                    f"| {phase['phase']} | {phase['rounds']} | {phase['ok']} | "
+                    f"{phase['failed']} | {phase['tokens']} | {buckets or '—'} |"
+                )
+        lines += ["", "## 结论", ""]
+        conclusion = self.dir / "CONCLUSION.md"
+        if conclusion.is_file():
+            lines.append(conclusion.read_text(encoding="utf-8").strip())
+        else:
+            lines.append("（数据见上；结论段由人工在通读失败证据后撰写。）")
+        lines.append("")
         (self.dir / "REPORT.md").write_text("\n".join(lines), encoding="utf-8")
 
 
@@ -2591,6 +2803,10 @@ def self_processes(pattern: str = "soak-real-flow") -> list[str]:
             continue
         rows.append(line.strip())
     return rows
+
+
+def number_of(result: "RoundResult") -> int:
+    return result.number
 
 
 def coverage_plan(options: argparse.Namespace, count: int) -> list[dict[str, object]]:
@@ -2643,6 +2859,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                         help="background reader threads (paced, never a busy loop)")
     parser.add_argument("--dry-plan", type=int, metavar="ROUNDS", default=0,
                         help="print the coverage plan for N rounds and exit")
+    parser.add_argument("--phase", default="default",
+                        help="label written to every round (e.g. A-before-fix, "
+                             "B-after-444) so a resumed run reports both phases")
+    parser.add_argument("--report-only", metavar="DIR", default=None,
+                        help="rebuild summary.json and REPORT.md from an existing "
+                             "soak dir without running any round")
     args = parser.parse_args(argv)
     if args.restart_every < 0 or args.concurrency_every < 0:
         parser.error("--restart-every/--concurrency-every must be >= 0")
@@ -2654,6 +2876,25 @@ def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     if args.dry_plan:
         print(json.dumps(coverage_plan(args, args.dry_plan), ensure_ascii=False, indent=2))
+        return 0
+
+    if args.report_only:
+        run_dir = Path(args.report_only).expanduser().resolve()
+        if not (run_dir / "progress.jsonl").is_file():
+            raise SystemExit(f"BLOCKED: no progress.jsonl under {run_dir}")
+        args.api_key = "report-only"
+        soak = Soak(args, run_dir)
+        previous = {}
+        if (run_dir / "summary.json").is_file():
+            try:
+                previous = json.loads((run_dir / "summary.json").read_text())
+            except ValueError:
+                previous = {}
+        soak.stop_reason = str(previous.get("stopReason") or "report-only")
+        summary = soak.summarize()
+        soak.write_summary(summary)
+        soak.write_report(summary)
+        print(soak.render_summary(summary))
         return 0
 
     root = SOAK_ROOT
