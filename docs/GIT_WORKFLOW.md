@@ -130,10 +130,18 @@ The dispatch message only adds the live execution details the Issue cannot hold:
   shared checkout's `data/`. Logs go to the assigned worktree's `.logs/`
   (git-ignored), never `/tmp`.
 - Close a task worktree with `scripts/worktree-audit.sh --remove-merged`: it
-  removes only worktrees whose branch is already an ancestor of `main` and whose
-  tree has no changes, then deletes the branch with `git branch -d`. The same
-  report names any path two open worktrees both change, which would otherwise be
-  overwritten at merge time.
+  removes only worktrees whose branch is already an ancestor of the base branch
+  and whose tree has no changes, then deletes the branch. The base branch is
+  `origin/main` when it exists, else `main`; when the two diverge, the one that
+  contains the other wins. A merge lands on the remote first, so reading a stale
+  local `main` would call a merged branch unmerged and its files a live overlap.
+  The same report names any path two open worktrees both change, which would
+  otherwise be overwritten at merge time.
+- Serialize an acceptance run that needs the fixed browser port pair with
+  `scripts/with-accept-port.sh`; the lock lives in the git common dir, so every
+  worktree of the repository waits on the same one: `bash
+  scripts/with-accept-port.sh env VERIFY_BROWSER=1 bash
+  scripts/verify-backend-flow.sh`.
 
 ### Stacked branches and integration order
 
