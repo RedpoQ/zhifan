@@ -46,6 +46,8 @@ from typing import Callable
 
 from app.services import desktop_config_service, secret_store
 from app.services.agent.provider_service import (
+    AUTH_MODE_API_KEY,
+    PROVIDER_SOURCE_LEGACY_MIGRATION,
     ProviderConfigService,
     ProviderModel,
 )
@@ -397,6 +399,15 @@ def _write_provider_row(
                 current_model_id=model,
                 created_at=stamp,
                 updated_at=stamp,
+                # The old section was always a key-based provider (its card asked
+                # for an API key). Writing the declaration here keeps the row out
+                # of the "pre-0023, let the inference guess" bucket, so the
+                # settings screen can say what it is (#413). A legacy config
+                # without a key still declares ``api_key``: that is the fail-closed
+                # reading (`missing_credential`), not a silent keyless opt-in.
+                auth_mode=AUTH_MODE_API_KEY,
+                # The one writer that produces an import-sourced row (0026).
+                source=PROVIDER_SOURCE_LEGACY_MIGRATION,
             )
             repo.set_active_provider_if_unset(
                 conn, provider_id=provider_id, updated_at=stamp

@@ -572,17 +572,18 @@ def insert_agent_provider(
     created_at: str,
     updated_at: str,
     auth_mode: str | None = None,
+    source: str | None = None,
 ) -> None:
     conn.execute(
         """
         INSERT INTO agent_providers (
           id, name, kind, protocol, base_url, credential_ref, models_json,
-          current_model_id, created_at, updated_at, auth_mode
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+          current_model_id, created_at, updated_at, auth_mode, source
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
         """,
         (
             id, name, kind, protocol, base_url, credential_ref, models_json,
-            current_model_id, created_at, updated_at, auth_mode,
+            current_model_id, created_at, updated_at, auth_mode, source,
         ),
     )
 

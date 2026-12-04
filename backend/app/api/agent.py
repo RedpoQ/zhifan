@@ -34,6 +34,7 @@ from app.services.agent.run_events import (
     MAX_EVENT_PAGE_SIZE,
     read_page,
 )
+from app.services.agent.provider_connectivity import ProviderConnectivity
 from app.services.agent.provider_service import (
     ProviderConfigService,
     ProviderDraft,
@@ -390,6 +391,25 @@ class ToolListResponse(BaseModel):
     tools: list[dict[str, object]]
 
 
+class ProviderConnectivityPayload(BaseModel):
+    """Whether the selected provider actually answered. ``unknown`` is not "ready".
+
+    Reported next to ``reason``, never merged into it: ``reason`` says a
+    configuration fact is missing, this says a complete configuration was asked
+    and refused (or has not been asked yet). One is fixed by filling a field, the
+    other by fixing the key or the endpoint (#413).
+    """
+
+    status: Literal["unknown", "reachable", "unreachable"] = "unknown"
+    #: The provider the probe actually asked; not always the active one anymore.
+    providerId: str | None = None
+    providerName: str = ""
+    httpStatus: int | None = None
+    #: The probe's own sanitized sentence (no credential is ever included).
+    message: str = ""
+    checkedAt: str | None = None
+
+
 class AgentCapabilityResponse(BaseModel):
     """What this build can actually do, as independent facts.
 
@@ -433,6 +453,10 @@ class AgentCapabilityResponse(BaseModel):
     #: (a run can authenticate, keyless included) and to ``authStatus in
     #: {ready, ready_keyless_local}``.
     authentication_ready: bool = False
+    #: The one startup ``GET /models`` against the selected provider (#413).
+    providerConnectivity: ProviderConnectivityPayload = Field(
+        default_factory=ProviderConnectivityPayload
+    )
 
 
 class UsageResponse(BaseModel):
@@ -481,6 +505,21 @@ class PriceRequest(BaseModel):
 
 class ConnectionTestRequest(BaseModel):
     verifyChat: bool = True
+
+
+class ProviderDraftProbeRequest(BaseModel):
+    """A configuration the user typed but has not saved (#413).
+
+    Only what a ``GET /models`` needs: no id (this is not a row), and the key as
+    a value the caller just typed. The probe never stores it.
+    """
+
+    baseUrl: str = Field(min_length=1, max_length=500)
+    name: str = Field(default="", max_length=100)
+    protocol: str = Field(default="openai-compatible", max_length=50)
+    authMode: str | None = None
+    apiKey: str | None = None
+    currentModelId: str | None = None
 
 
 class ProviderListResponse(BaseModel):
@@ -945,7 +984,23 @@ def create_provider(request: ProviderRequest, response: Response) -> dict[str, o
     except AgentError as exc:
         raise _http_error(exc) from exc
     response.headers["Location"] = f"/api/agent/providers/{created.id}"
-    return service.public_view(created.id)
+    return _provider_view(created.id)
+
+
+def _provider_view(provider_id: str) -> dict[str, object]:
+    """One provider row with the same auth and origin facts the list reports."""
+
+    return _services().providers.public_view(provider_id)
+
+
+def _slug_from_name(name: str) -> str:
+    """A provider id derived from its name, so a settings screen need not invent one."""
+
+    slug = "".join(
+        character if character.isalnum() or character in "-_" else "-"
+        for character in name.strip().lower()
+    ).strip("-")
+    return slug or "provider"
 
 
 def _new_provider_id(request: ProviderRequest) -> str:
@@ -955,17 +1010,13 @@ def _new_provider_id(request: ProviderRequest) -> str:
     caller always knows whether a create happened.
     """
 
-    slug = "".join(
-        character if character.isalnum() or character in "-_" else "-"
-        for character in request.name.strip().lower()
-    ).strip("-")
-    return slug or "provider"
+    return _slug_from_name(request.name)
 
 
 @router.get("/agent/providers/{provider_id}", response_model=dict)
 def get_provider(provider_id: str) -> dict[str, object]:
     try:
-        return _providers().public_view(provider_id)
+        return _provider_view(provider_id)
     except AgentError as exc:
         raise _http_error(exc) from exc
 
@@ -976,7 +1027,7 @@ def update_provider(provider_id: str, request: ProviderRequest) -> dict[str, obj
         updated = _providers().update(provider_id, _draft(provider_id, request))
     except AgentError as exc:
         raise _http_error(exc) from exc
-    return _providers().public_view(updated.id)
+    return _provider_view(updated.id)
 
 
 @router.delete("/agent/providers/{provider_id}", status_code=204)
@@ -1007,6 +1058,29 @@ def test_provider_connection(
         )
     except AgentError as exc:
         raise _http_error(exc) from exc
+    return probe.to_wire()
+
+
+@router.post("/agent/providers/probe", response_model=dict)
+def probe_provider_draft(request: ProviderDraftProbeRequest) -> dict[str, object]:
+    """Read the model list of a configuration that has not been saved yet.
+
+    The settings screen needs this to answer "does this endpoint and key work"
+    before the first save (#413). It is a read: no row, no secret file, no
+    registry entry, and the typed key only becomes an ``Authorization`` header
+    for this one request. ``verifyChat`` is not offered: a probe on every draft
+    edit must never send a chat request.
+    """
+
+    probe = _providers().probe_draft(
+        base_url=request.baseUrl,
+        api_key=request.apiKey,
+        auth_mode=request.authMode,
+        name=request.name,
+        provider_id=_slug_from_name(request.name),
+        protocol=request.protocol,
+        current_model_id=request.currentModelId,
+    )
     return probe.to_wire()
 
 
@@ -1168,6 +1242,7 @@ def get_capability() -> AgentCapabilityResponse:
         selected_provider_id=selection.selected_provider_id,
         credential_ready=credential_configured,
     )
+    connectivity: ProviderConnectivity = services.connectivity.snapshot()
 
     return AgentCapabilityResponse(
         runtime_ready=runtime_ready,
@@ -1186,6 +1261,7 @@ def get_capability() -> AgentCapabilityResponse:
             readiness.credential_readable if readiness is not None else False
         ),
         authentication_ready=credential_configured,
+        providerConnectivity=ProviderConnectivityPayload(**connectivity.to_wire()),
     )
 
 

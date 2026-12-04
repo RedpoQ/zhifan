@@ -735,3 +735,302 @@ describe('AgentProviderSettings (P1 grouped master-detail + honest auth state)',
     expect(screen.getByTestId('agent-runtime-row')).toHaveTextContent('已配置本地模型（未验证对话）')
   })
 })
+
+/**
+ * #413：点中 ≠ 启用、失败归因，以及启动探测的第一屏。
+ *
+ * 三件用户看得见的事被钉住：
+ * 1. 点左侧卡片只是「看」，不改默认服务商；要改默认必须按「启用并保存」；
+ * 2. 改了默认模型没保存要明说，切走前拦一次；
+ * 3. 一次失败属于某个服务商。切到别的服务商后，旧失败不得冒充新状态。
+ */
+describe('AgentProviderSettings 启用语义与失败归因 (#413)', () => {
+  const alpha = provider({
+    providerId: 'alpha-gw',
+    name: 'Alpha 网关',
+    baseUrl: 'https://alpha.example.invalid/v1',
+    models: [{ id: 'alpha-1' }, { id: 'alpha-2' }],
+    currentModelId: 'alpha-1',
+  })
+  const beta = provider({
+    providerId: 'beta-gw',
+    name: 'Beta 网关',
+    baseUrl: 'https://beta.example.invalid/v1',
+    models: [{ id: 'beta-1' }],
+    currentModelId: 'beta-1',
+  })
+
+  function usage(call: Call): Reply {
+    return { body: { ...emptyUsage, groupBy: call.path.endsWith('by-model') ? 'model' : 'day' } }
+  }
+
+  it('lets a card click only browse, and says so instead of relying on small print', async () => {
+    const calls = stubBackend((call) => {
+      if (call.path === '/api/agent/providers' && call.method === 'GET') {
+        return { body: { providers: [alpha, beta], activeProviderId: 'alpha-gw' } }
+      }
+      if (call.path === '/api/agent/capability') {
+        return { body: { ...readyCapability, activeProviderId: 'alpha-gw' } }
+      }
+      if (call.path.startsWith('/api/agent/usage/')) return usage(call)
+      return { status: 404 }
+    })
+
+    render(<AgentProviderSettings />)
+    await screen.findByRole('heading', { name: 'Alpha 网关' })
+
+    fireEvent.click(screen.getByRole('button', { name: /Beta 网关/ }))
+    await screen.findByRole('heading', { name: 'Beta 网关' })
+
+    // 「看」不是「用」：没有任何选择写入。
+    expect(calls.some((call) => call.path === '/api/agent/active-provider')).toBe(false)
+    expect(screen.queryByTestId('detail-active-badge')).toBeNull()
+
+    // 界面上直接写明这是查看态，以及启用入口在哪。
+    expect(screen.getByTestId('view-only-notice')).toHaveTextContent('未启用')
+    expect(screen.getByRole('button', { name: '启用并保存' })).toBeInTheDocument()
+  })
+
+  it('activates the browsed provider with the same click that saves it', async () => {
+    const calls = stubBackend((call) => {
+      if (call.path === '/api/agent/providers' && call.method === 'GET') {
+        return { body: { providers: [alpha, beta], activeProviderId: 'alpha-gw' } }
+      }
+      if (call.path === '/api/agent/capability') {
+        return { body: { ...readyCapability, activeProviderId: 'alpha-gw' } }
+      }
+      if (call.path === '/api/agent/providers/beta-gw' && call.method === 'PUT') {
+        return { body: beta }
+      }
+      if (call.path === '/api/agent/active-provider') {
+        return { body: { activeProviderId: 'beta-gw' } }
+      }
+      if (call.path.startsWith('/api/agent/usage/')) return usage(call)
+      return { status: 404 }
+    })
+
+    render(<AgentProviderSettings />)
+    await screen.findByRole('heading', { name: 'Alpha 网关' })
+
+    fireEvent.click(screen.getByRole('button', { name: /Beta 网关/ }))
+    await screen.findByRole('heading', { name: 'Beta 网关' })
+    fireEvent.click(screen.getByRole('button', { name: '启用并保存' }))
+
+    await waitFor(() =>
+      expect(calls).toContainEqual(
+        expect.objectContaining({
+          method: 'PUT',
+          path: '/api/agent/active-provider',
+          body: { providerId: 'beta-gw' },
+        }),
+      ),
+    )
+    // 保存先落地，再写选择：不能出现「默认已切、配置没存」的中间态。
+    const paths = calls.map((call) => `${call.method} ${call.path}`)
+    expect(paths.indexOf('PUT /api/agent/providers/beta-gw')).toBeLessThan(
+      paths.indexOf('PUT /api/agent/active-provider'),
+    )
+  })
+
+  it('marks a provider that came from the old desktop config', async () => {
+    const migrated = provider({
+      providerId: 'mimo-gw',
+      name: 'MiMo 网关',
+      baseUrl: 'https://mimo.example.invalid/v1',
+      source: 'legacy_migration',
+    })
+    stubBackend((call) => {
+      if (call.path === '/api/agent/providers' && call.method === 'GET') {
+        return { body: { providers: [migrated, alpha], activeProviderId: 'mimo-gw' } }
+      }
+      if (call.path === '/api/agent/capability') {
+        return { body: { ...readyCapability, activeProviderId: 'mimo-gw' } }
+      }
+      if (call.path.startsWith('/api/agent/usage/')) return usage(call)
+      return { status: 404 }
+    })
+
+    render(<AgentProviderSettings />)
+    await screen.findByRole('heading', { name: 'MiMo 网关' })
+    expect(screen.getByTestId('legacy-source-badge')).toHaveTextContent('来自旧版配置')
+
+    // 用户自己建的服务商不带这个来源标注。
+    fireEvent.click(screen.getByRole('button', { name: /Alpha 网关/ }))
+    await screen.findByRole('heading', { name: 'Alpha 网关' })
+    expect(screen.queryByTestId('legacy-source-badge')).toBeNull()
+  })
+
+  it('says a changed default model is not saved, and stops the switch once', async () => {
+    stubBackend((call) => {
+      if (call.path === '/api/agent/providers' && call.method === 'GET') {
+        return { body: { providers: [alpha, beta], activeProviderId: 'alpha-gw' } }
+      }
+      if (call.path === '/api/agent/capability') {
+        return { body: { ...readyCapability, activeProviderId: 'alpha-gw' } }
+      }
+      if (call.path.startsWith('/api/agent/usage/')) return usage(call)
+      return { status: 404 }
+    })
+
+    render(<AgentProviderSettings />)
+    await screen.findByRole('heading', { name: 'Alpha 网关' })
+    expect(screen.queryByTestId('dirty-notice')).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: '设为默认 alpha-2' }))
+    expect(screen.getByTestId('dirty-notice')).toHaveTextContent('未保存')
+
+    fireEvent.click(screen.getByRole('button', { name: /Beta 网关/ }))
+
+    // 拦一次：人还留在 Alpha，丢弃是显式选择。
+    expect(screen.getByRole('heading', { name: 'Alpha 网关' })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Beta 网关' })).toBeNull()
+    const guard = screen.getByTestId('unsaved-switch-guard')
+    expect(guard).toHaveTextContent('未保存')
+
+    fireEvent.click(within(guard).getByRole('button', { name: '丢弃改动并切换' }))
+    await screen.findByRole('heading', { name: 'Beta 网关' })
+  })
+
+  it('names the failed provider and never lets its failure stand in for another one', async () => {
+    stubBackend((call) => {
+      if (call.path === '/api/agent/providers' && call.method === 'GET') {
+        return { body: { providers: [alpha, beta], activeProviderId: 'beta-gw' } }
+      }
+      if (call.path === '/api/agent/capability') {
+        return { body: { ...readyCapability, activeProviderId: 'beta-gw' } }
+      }
+      if (call.path === '/api/agent/runs' && call.method === 'POST') {
+        return {
+          status: 202,
+          body: {
+            runId: 'run_fail_alpha',
+            conversationId: 'conv_alpha',
+            state: 'failed',
+            runtimeKind: 'dsh',
+            finishReason: 'error',
+            errorCode: 'AUTH_INVALID',
+            errorMessage:
+              'HTTP 401: Invalid API Key [provider=Alpha 网关/alpha-gw, model=alpha-1, endpoint=alpha.example.invalid/v1]',
+            httpStatus: 401,
+            providerCode: 'AUTH',
+            lastSeq: 1,
+            createdAt: '2026-12-01T00:00:00+00:00',
+            updatedAt: '2026-12-01T00:00:00+00:00',
+          },
+        }
+      }
+      if (call.path === '/api/conversations/conv_alpha/messages') {
+        return { body: { messages: [] } }
+      }
+      if (call.path.startsWith('/api/agent/usage/')) return usage(call)
+      return { status: 404 }
+    })
+
+    // 会话里最近一次失败属于 alpha-gw，而默认服务商已经是 beta-gw。
+    await agentSession.send('你好')
+
+    render(<AgentProviderSettings />)
+    await screen.findByRole('heading', { name: 'Beta 网关' })
+
+    const runtimeRow = screen.getByTestId('agent-runtime-row')
+    expect(runtimeRow).not.toHaveTextContent('最近运行失败')
+    expect(runtimeRow.textContent).not.toContain('alpha.example.invalid/v1')
+  })
+
+  it('points at the provider a failed run actually belongs to', async () => {
+    stubBackend((call) => {
+      if (call.path === '/api/agent/providers' && call.method === 'GET') {
+        return { body: { providers: [alpha], activeProviderId: 'alpha-gw' } }
+      }
+      if (call.path === '/api/agent/capability') {
+        return { body: { ...readyCapability, activeProviderId: 'alpha-gw' } }
+      }
+      if (call.path === '/api/agent/runs' && call.method === 'POST') {
+        return {
+          status: 202,
+          body: {
+            runId: 'run_fail_alpha',
+            conversationId: 'conv_alpha',
+            state: 'failed',
+            runtimeKind: 'dsh',
+            finishReason: 'error',
+            errorCode: 'AUTH_INVALID',
+            errorMessage:
+              'HTTP 401: Invalid API Key [provider=Alpha 网关/alpha-gw, model=alpha-1, endpoint=alpha.example.invalid/v1]',
+            httpStatus: 401,
+            providerCode: 'AUTH',
+            lastSeq: 1,
+            createdAt: '2026-12-01T00:00:00+00:00',
+            updatedAt: '2026-12-01T00:00:00+00:00',
+          },
+        }
+      }
+      if (call.path === '/api/conversations/conv_alpha/messages') {
+        return { body: { messages: [] } }
+      }
+      if (call.path.startsWith('/api/agent/usage/')) return usage(call)
+      return { status: 404 }
+    })
+
+    await agentSession.send('你好')
+
+    render(<AgentProviderSettings />)
+    await screen.findByRole('heading', { name: 'Alpha 网关' })
+
+    const runtimeRow = screen.getByTestId('agent-runtime-row')
+    expect(runtimeRow).toHaveTextContent('最近运行失败')
+    // 点名失败归属：不是在长句话里碰巧出现服务商名字。
+    expect(screen.getByTestId('run-failure-provider')).toHaveTextContent('Alpha 网关')
+  })
+
+  it('shows a refused startup probe on the first screen and offers the switch', async () => {
+    const calls = stubBackend((call) => {
+      if (call.path === '/api/agent/providers' && call.method === 'GET') {
+        return { body: { providers: [alpha, beta], activeProviderId: 'alpha-gw' } }
+      }
+      if (call.path === '/api/agent/capability') {
+        return {
+          body: {
+            ...readyCapability,
+            activeProviderId: 'alpha-gw',
+            providerConnectivity: {
+              status: 'unreachable',
+              providerId: 'alpha-gw',
+              providerName: 'Alpha 网关',
+              httpStatus: 401,
+              message: 'the provider answered HTTP 401: Invalid API Key',
+              checkedAt: '2026-12-01T00:00:00+00:00',
+            },
+          },
+        }
+      }
+      if (call.path === '/api/agent/active-provider') {
+        return { body: { activeProviderId: 'beta-gw' } }
+      }
+      if (call.path.startsWith('/api/agent/usage/')) return usage(call)
+      return { status: 404 }
+    })
+
+    render(<AgentProviderSettings />)
+    await screen.findByRole('heading', { name: 'Alpha 网关' })
+
+    // 第一屏就点名：配置齐全，但这家连不通。
+    const runtimeRow = screen.getByTestId('agent-runtime-row')
+    expect(runtimeRow).toHaveTextContent('Alpha 网关')
+    expect(runtimeRow).toHaveTextContent('401')
+
+    const banner = screen.getByTestId('agent-switch-suggestion')
+    expect(banner).toHaveTextContent('Alpha 网关')
+    expect(banner).toHaveTextContent('Beta 网关')
+    fireEvent.click(within(banner).getByRole('button', { name: '设为默认并启用' }))
+
+    await waitFor(() =>
+      expect(calls).toContainEqual({
+        method: 'PUT',
+        path: '/api/agent/active-provider',
+        query: expect.anything(),
+        body: { providerId: 'beta-gw' },
+      }),
+    )
+  })
+})
