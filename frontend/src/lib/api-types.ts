@@ -481,6 +481,13 @@ export type AgentProviderModel = {
   maxTokens?: number | null
 }
 
+/**
+ * Where a provider row came from. `legacy_migration` means the one-time import of
+ * the old desktop `llm` section created it (migration 0026); the row behaves
+ * like any other, but the source is worth saying out loud next to the key field.
+ */
+export type AgentProviderSource = 'user' | 'legacy_migration'
+
 export type AgentProvider = {
   providerId: string
   name: string
@@ -496,6 +503,8 @@ export type AgentProvider = {
   authStatus?: AgentProviderAuthStatus
   credentialReadable?: boolean
   authentication_ready?: boolean
+  /** `undefined` = server predates the field; treat as `user`. */
+  source?: AgentProviderSource
   createdAt: string
   updatedAt: string
 }
@@ -531,6 +540,19 @@ export type AgentProviderRequest = {
   authMode?: AgentProviderAuthMode
   apiKey?: string
   clearCredential?: boolean
+}
+
+/**
+ * `POST /agent/providers/probe`: a configuration the user typed but has not
+ * saved. Nothing is stored, and the answer never contains the key (#413).
+ */
+export type AgentProviderDraftProbeRequest = {
+  baseUrl: string
+  name?: string
+  protocol?: AgentProviderProtocol
+  authMode?: AgentProviderAuthMode
+  apiKey?: string
+  currentModelId?: string | null
 }
 
 export type AgentProviderConnectionTest = {
@@ -674,4 +696,21 @@ export type AgentCapability = {
   credentialConfigured?: boolean
   credentialReadable?: boolean
   authentication_ready?: boolean
+  /**
+   * The one startup `GET /models` against the selected provider (#413).
+   * `unknown` = not asked yet, `unreachable` = asked and refused. They are never
+   * collapsed: the first is not a failure and the second is not a missing field.
+   * `undefined` = server predates the field, so nothing is claimed.
+   */
+  providerConnectivity?: AgentProviderConnectivity
+}
+
+/** One startup probe result; `providerId` is who was asked, not who is selected. */
+export type AgentProviderConnectivity = {
+  status: 'unknown' | 'reachable' | 'unreachable'
+  providerId?: string | null
+  providerName?: string
+  httpStatus?: number | null
+  message?: string
+  checkedAt?: string | null
 }

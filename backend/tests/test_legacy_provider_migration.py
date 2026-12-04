@@ -37,7 +37,11 @@ from app.services.agent.legacy_provider_migration import (
     migrate_legacy_desktop_llm,
 )
 from app.services.agent.memory_store import MemoryAgentStore
-from app.services.agent.provider_service import ProviderConfigService
+from app.services.agent.provider_service import (
+    ProviderConfigService,
+    ProviderDraft,
+    ProviderModel,
+)
 from app.services.agent.settings_service import AgentSettingsService
 from app.services.agent.usage_service import ProviderProfileRegistry
 from app.services.agent.wiring import build_services
@@ -226,6 +230,57 @@ def test_a_legacy_config_without_a_key_still_migrates(
     # "No credential" is a legal state (local gateway), not a broken migration.
     assert rows[0]["credential_ref"] is None
     assert not (agent_home / "agent-providers" / f"{LEGACY_PROVIDER}.json").exists()
+
+
+def test_the_migrated_row_declares_its_auth_mode_and_its_origin(
+    db_path: Path, providers: ProviderConfigService, agent_home: Path
+) -> None:
+    """The imported row must not arrive with ``auth_mode`` NULL (#413).
+
+    A NULL means "let the inference decide", so the settings screen could not
+    tell a declared key provider from a row written before migration 0023. The
+    row and the ``legacy_desktop_llm_migrated_at`` mark are written by the same
+    transaction with the same stamp, and that stamp is what the provider list
+    reports as the row's ``source``.
+    """
+
+    write_legacy_config(agent_home)
+
+    outcome = run_migration(db_path, providers, agent_home)
+
+    assert outcome.status == "migrated"
+    assert provider_rows(db_path)[0]["auth_mode"] == "api_key"
+    assert provider_rows(db_path)[0]["source"] == "legacy_migration"
+
+    (listed,) = providers.public_views()
+    assert listed["source"] == "legacy_migration"
+
+
+def test_a_later_user_created_provider_is_not_labelled_as_legacy(
+    db_path: Path, providers: ProviderConfigService, agent_home: Path
+) -> None:
+    """Only the row the import wrote carries the import's origin."""
+
+    write_legacy_config(agent_home)
+    run_migration(db_path, providers, agent_home)
+    providers.create(
+        ProviderDraft(
+            id="mine",
+            name="Mine",
+            kind="api_key",
+            protocol="openai-compatible",
+            base_url="https://api.example.invalid/v1",
+            models=(ProviderModel("m1", "m1"),),
+            current_model_id="m1",
+        )
+    )
+
+    mark = AgentSettingsService(db_path=db_path).state().legacy_migrated_at
+    assert mark is not None
+    listed = {view["providerId"]: view for view in providers.public_views()}
+
+    assert listed[LEGACY_PROVIDER]["source"] == "legacy_migration"
+    assert listed["mine"]["source"] == "user"
 
 
 def test_a_disabled_legacy_provider_is_not_migrated(
@@ -523,12 +578,16 @@ def test_startup_runs_the_migration_after_the_credential_migration(
     db_path: Path, agent_home: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import app.main as main
+    from app.services.agent.provider_connectivity import ProviderConnectivityProbe
 
     write_legacy_config(agent_home)
     monkeypatch.setenv("ZHIFAN_DESKTOP_MODE", "1")
     monkeypatch.setattr(main, "get_default_database_path", lambda: db_path)
     monkeypatch.setattr(database, "get_default_database_path", lambda: db_path)
     monkeypatch.setattr(desktop_config_service, "apply_saved_config_to_env", lambda: None)
+    # Startup also schedules the connectivity probe, which is a real outbound
+    # ``GET /models``. This test owns the migration, not the network.
+    monkeypatch.setattr(ProviderConnectivityProbe, "start", lambda self: None)
     calls: list[str] = []
     real_migrate = desktop_config_service.migrate_legacy_credentials
 

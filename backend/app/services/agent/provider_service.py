@@ -72,6 +72,13 @@ _WRITE_LOCK = RLock()
 PROVIDER_KINDS = frozenset({"api_key", "subscription"})
 CREDENTIAL_MASK = "••••••••"
 
+#: Where a provider row came from. The legacy desktop import is a *source*, not a
+#: different kind of provider: the row behaves exactly like a hand-made one, but
+#: the settings screen has to be able to say where it came from (#413).
+PROVIDER_SOURCE_USER = "user"
+PROVIDER_SOURCE_LEGACY_MIGRATION = "legacy_migration"
+PROVIDER_SOURCES = frozenset({PROVIDER_SOURCE_USER, PROVIDER_SOURCE_LEGACY_MIGRATION})
+
 # Outcomes of reading a stored credential for a target. Three values, not a
 # ``str | None``: "the user never saved a key" and "the key was saved for
 # another endpoint" need different messages and different run diagnostics.
@@ -423,6 +430,10 @@ class ProviderConfig:
     updated_at: datetime
     #: The stored declaration; ``None`` on rows written before migration 0023.
     auth_mode: str | None = None
+    #: Where the row came from - ``user`` or ``legacy_migration`` (migration 0026).
+    #: An unknown/NULL value reads as ``user``: labelling a hand-made provider as
+    #: imported is the direction that misleads.
+    source: str = PROVIDER_SOURCE_USER
 
     @property
     def has_credential(self) -> bool:
@@ -456,6 +467,7 @@ class ProviderConfig:
         *,
         credential_configured: bool | None = None,
         auth: ProviderAuthReadiness | None = None,
+        source: str = PROVIDER_SOURCE_USER,
     ) -> dict[str, object]:
         configured = self.has_credential if credential_configured is None else credential_configured
         if auth is not None:
@@ -480,6 +492,9 @@ class ProviderConfig:
             "authMode": auth.auth_mode if auth is not None else None,
             "authStatus": auth.auth_status if auth is not None else None,
             "authentication_ready": auth.ready if auth is not None else False,
+            # ``user`` or ``legacy_migration``: the row's provenance, resolved by
+            # :func:`provider_source` in this module (one owner, one rule).
+            "source": source,
             "createdAt": self.created_at.isoformat(),
             "updatedAt": self.updated_at.isoformat(),
         }
@@ -613,6 +628,11 @@ def _config(row: Mapping[str, Any]) -> ProviderConfig:
         auth_mode=(
             row.get("auth_mode") if row.get("auth_mode") in AUTH_MODES else None
         ),
+        source=(
+            row.get("source")
+            if row.get("source") in PROVIDER_SOURCES
+            else PROVIDER_SOURCE_USER
+        ),
         models=models,
         current_model_id=current,
         created_at=_time(row["created_at"]),  # type: ignore[arg-type]
@@ -665,6 +685,13 @@ def _number(value: object, field: str) -> float:
 # ---------------------------------------------------------------------------
 
 
+#: The id a draft probe reports as the provider it asked (nothing is persisted).
+PROBE_DRAFT_PROVIDER_ID = "draft"
+#: A draft has no stored credential; this marker only makes ``_readiness`` count
+#: the typed key as "configured", which is what that function keys on.
+PROBE_DRAFT_CREDENTIAL_REF = "secret:agent/draft"
+
+
 class ProviderConfigService:
     """Provider configuration, prices and the registry projection."""
 
@@ -705,15 +732,19 @@ class ProviderConfigService:
 
     def public_views(self) -> list[dict[str, object]]:
         return [
-            config.public_view(auth=self.auth_readiness_for(config))
+            config.public_view(
+                auth=self.auth_readiness_for(config), source=config.source
+            )
             for config in self.list()
         ]
 
     def public_view(self, provider_id: str) -> dict[str, object]:
-        """One provider with the same auth facts the list and capability report."""
+        """One provider with the same auth and provenance facts the list reports."""
 
         config = self.get(provider_id)
-        return config.public_view(auth=self.auth_readiness_for(config))
+        return config.public_view(
+            auth=self.auth_readiness_for(config), source=config.source
+        )
 
     # -- authentication readiness ----------------------------------------
     def auth_readiness_for(self, config: ProviderConfig) -> ProviderAuthReadiness:
@@ -843,6 +874,9 @@ class ProviderConfigService:
                             created_at=_text(now),  # type: ignore[arg-type]
                             updated_at=_text(now),  # type: ignore[arg-type]
                             auth_mode=draft.auth_mode,
+                            # Only the one-time legacy import writes the other
+                            # value (0026); a request cannot choose its origin.
+                            source=PROVIDER_SOURCE_USER,
                         )
                     except sqlite3.IntegrityError as exc:
                         raise ProviderInvalid(
@@ -1073,6 +1107,65 @@ class ProviderConfigService:
             http_client=self._http_client,
             clock=self._clock,
             verify_chat=verify_chat,
+        )
+
+    def probe_draft(
+        self,
+        *,
+        base_url: str,
+        api_key: str | None = None,
+        auth_mode: str | None = None,
+        name: str = "",
+        provider_id: str = PROBE_DRAFT_PROVIDER_ID,
+        protocol: str = "openai-compatible",
+        current_model_id: str | None = None,
+    ) -> ConnectionProbe:
+        """Read the model list of a configuration the user typed but did not save.
+
+        A probe is a read, so it must not need a row first: the settings screen
+        asks "does this endpoint and key work" before the user commits, and a
+        save the probe would have refused never has to happen (#413).
+
+        Nothing is written: no provider row, no secret file, no registry entry.
+        The typed key is the credential for this one request and is never stored,
+        logged or returned - ``probe_connection`` only uses it to build a header.
+        """
+
+        endpoint = (base_url or "").strip().rstrip("/")
+        typed = (api_key or "").strip()
+        now = self._clock()
+        config = ProviderConfig(
+            id=provider_id or PROBE_DRAFT_PROVIDER_ID,
+            name=(name or "").strip() or PROBE_DRAFT_PROVIDER_ID,
+            kind="api_key",
+            protocol=protocol or "openai-compatible",
+            base_url=endpoint,
+            credential_ref=PROBE_DRAFT_CREDENTIAL_REF if typed else None,
+            models=(
+                (ProviderModel(current_model_id, current_model_id),)
+                if current_model_id
+                else ()
+            ),
+            current_model_id=current_model_id or "",
+            created_at=now,
+            updated_at=now,
+            auth_mode=auth_mode if auth_mode in AUTH_MODES else None,
+        )
+        resolution = (
+            CredentialResolution(CREDENTIAL_OK, typed)
+            if typed
+            else CredentialResolution(CREDENTIAL_MISSING)
+        )
+        return probe_connection(
+            config=config,
+            resolution=resolution,
+            readiness=_readiness(config, readable=bool(typed)),
+            delivery=_auth_delivery(resolution),
+            http_client=self._http_client,
+            clock=self._clock,
+            # A draft check never sends a chat request: reading the model list
+            # costs no tokens, so an automatic probe is affordable.
+            verify_chat=False,
         )
 
     # -- validation ------------------------------------------------------
@@ -1318,6 +1411,10 @@ __all__ = [
     "CredentialResolution",
     "CredentialWrite",
     "PROVIDER_KINDS",
+    "PROVIDER_SOURCES",
+    "PROVIDER_SOURCE_LEGACY_MIGRATION",
+    "PROVIDER_SOURCE_USER",
+    "PROBE_DRAFT_PROVIDER_ID",
     "PriceView",
     "ProviderConfig",
     "ProviderConfigService",

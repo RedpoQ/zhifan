@@ -4,6 +4,7 @@ import type {
   AgentCapability,
   AgentProvider,
   AgentProviderConnectionTest,
+  AgentProviderDraftProbeRequest,
   AgentProviderListResponse,
   AgentProviderPrice,
   AgentProviderPriceListResponse,
@@ -803,6 +804,23 @@ export function testAgentProvider(
     'POST',
     `${providerPath(providerId)}/test`,
     { json: { verifyChat: options?.verifyChat ?? true } },
+  )
+}
+
+/**
+ * Read the model list of a configuration that has not been saved (#413).
+ *
+ * The settings screen uses this to answer "does this endpoint and key work"
+ * before the first save, so a refused key never has to be stored first. It is a
+ * read: no provider row, no credential file, and the typed key never comes back.
+ */
+export function probeAgentProviderDraft(
+  request: AgentProviderDraftProbeRequest,
+): Promise<AgentProviderConnectionTest> {
+  return agentProviderRequest<AgentProviderConnectionTest>(
+    'POST',
+    '/api/agent/providers/probe',
+    { json: request },
   )
 }
 

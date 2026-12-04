@@ -188,6 +188,18 @@ def init_app_state() -> None:
             logger.warning("Legacy provider migration failed at startup: %s", exc)
         desktop_config_service.apply_saved_config_to_env()
 
+    # One lightweight ``GET /models`` against the provider a run would use (#413).
+    # It runs after the import above so a provider that was just migrated is asked
+    # too, and on its own daemon thread: a refused or slow endpoint must not delay
+    # startup, and the probe takes one shot (no retry loop). ``unknown`` stays the
+    # answer when nothing is configured, so "not configured" and "configured but
+    # refused" never collapse into one state.
+    if services is not None:
+        try:
+            services.connectivity.start()
+        except Exception as exc:  # noqa: BLE001 - startup must not be blocked
+            logger.warning("Provider connectivity probe could not be scheduled: %s", exc)
+
 
 @app.on_event("startup")
 def _startup_init_database() -> None:

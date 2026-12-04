@@ -1,10 +1,16 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { CheckCircle2, ChevronDown, ChevronRight, Eye, EyeOff, RefreshCw } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import { Icon } from '@/components/ui/icon'
 import { SUBSECTION_TITLE } from '@/components/ui/typography'
-import { createAgentProvider, deleteAgentProvider, testAgentProvider, updateAgentProvider } from '@/lib/api'
+import {
+  createAgentProvider,
+  deleteAgentProvider,
+  probeAgentProviderDraft,
+  testAgentProvider,
+  updateAgentProvider,
+} from '@/lib/api'
 import type { AgentProvider, AgentProviderAuthMode, AgentProviderConnectionTest } from '@/lib/api-types'
 import { connectionTone, describeConnectionTest } from './format'
 import { ProviderModelEditor } from './ProviderModelEditor'
@@ -29,9 +35,15 @@ const CONTROL =
 const FIELD_ERROR = 'mt-1 text-xs text-[var(--error-text)]'
 
 type ProbeState =
-  | { status: 'testing'; mode: 'models' | 'chat' }
-  | { status: 'done'; result: AgentProviderConnectionTest }
-  | { status: 'error'; message: string }
+  | { status: 'testing'; mode: 'models' | 'chat'; endpoint: string }
+  | { status: 'done'; result: AgentProviderConnectionTest; endpoint: string }
+  | { status: 'error'; message: string; endpoint: string }
+
+/**
+ * 填完地址与密钥后自动读一次模型列表的防抖窗口。够短到不用等，够长到连续
+ * 输入不会每个字符都发一次请求（#413）。
+ */
+export const AUTO_PROBE_DELAY_MS = 450
 
 /** 两个地址是否同一个端点：协议大小写与末尾斜杠不算改动。 */
 function sameEndpoint(left: string, right: string): boolean {
@@ -46,8 +58,14 @@ interface ProviderDetailFormProps {
   isActiveProvider?: boolean
   /** 当前启用的服务商名称：编辑区要说清「测这个」与「用那个」不是同一件事。 */
   activeProviderName?: string | null
-  onSetActive?: (providerId: string) => void
+  /**
+   * 把默认服务商改成这一个。返回是否成功：主按钮把「保存」和「启用」合成
+   * 一件事，所以失败不能默默吞掉（#413）。
+   */
+  onSetActive?: (providerId: string) => Promise<boolean>
   onProbeResult?: (providerId: string, result: AgentProviderConnectionTest) => void
+  /** 表单里有没保存的改动；父层靠它拦一次切走。 */
+  onDirtyChange?: (dirty: boolean, providerName: string) => void
   onSaved: (provider: AgentProvider) => void
   onDeleted: (providerId: string) => void
   onCancelNew?: () => void
@@ -69,6 +87,44 @@ function initialValues(provider: AgentProvider | null, preset?: VendorPreset | n
   return emptyProviderForm()
 }
 
+/**
+ * 「有没有没保存的改动」的唯一判定。
+ *
+ * 密钥只比「填没填新的」，不把它的值复制到第二处：这里的目的只是知道表单
+ * 与已保存状态是否一致，不是记住密钥。
+ */
+function formSignature(values: ProviderFormValues): string {
+  return JSON.stringify({
+    name: values.name.trim(),
+    kind: values.kind,
+    protocol: values.protocol,
+    authMode: values.authMode,
+    baseUrl: values.baseUrl.trim(),
+    models: parseModelIds(values.modelsText),
+    currentModelId: values.currentModelId,
+    typedKey: values.apiKey.trim() !== '',
+    clearCredential: values.clearCredential,
+  })
+}
+
+/**
+ * 自动探测的输入指纹；`null` = 现在没有值得探查的草稿。
+ *
+ * 只在「问的就是用户刚填的东西」时返回：已保存且未改动的服务商用下面那个
+ * 「测试连接并获取模型」按钮，不在这里重复请求（#413）。
+ */
+function draftProbeSignature(
+  values: ProviderFormValues,
+  provider: AgentProvider | null,
+): string | null {
+  const baseUrl = values.baseUrl.trim()
+  if (!baseUrl) return null
+  const keyless = values.authMode === 'local_no_key'
+  if (!keyless && values.apiKey.trim() === '') return null
+  if (provider && sameEndpoint(provider.baseUrl, baseUrl) && keyless) return null
+  return `${baseUrl}|${values.authMode}|${values.apiKey.trim()}`
+}
+
 export function ProviderDetailForm({
   provider,
   preset = null,
@@ -76,6 +132,7 @@ export function ProviderDetailForm({
   activeProviderName = null,
   onSetActive,
   onProbeResult,
+  onDirtyChange,
   onSaved,
   onDeleted,
   onCancelNew,
@@ -93,6 +150,13 @@ export function ProviderDetailForm({
   const [confirmingDelete, setConfirmingDelete] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const [advancedOpen, setAdvancedOpen] = useState(false)
+  // 已保存（或刚打开）时的基线：有未保存改动就是「与它不同」。保存成功后重设，
+  // 否则保存完还会报「有未保存的改动」。用 state 而不是 ref：它影响渲染。
+  const [savedSignature, setSavedSignature] = useState(() =>
+    formSignature(initialValues(provider, preset)),
+  )
+  // 已自动探测过的输入指纹：同一份草稿只问一次，改动后才再问。
+  const lastAutoProbe = useRef<string | null>(null)
   const fieldId = `provider-${provider?.providerId ?? preset?.id ?? 'new'}`
 
   function update<K extends keyof ProviderFormValues>(key: K, value: ProviderFormValues[K]) {
@@ -101,6 +165,18 @@ export function ProviderDetailForm({
     const field = key as keyof ProviderFormErrors
     if (errors[field]) setErrors((current) => ({ ...current, [field]: undefined }))
   }
+
+  const dirty = formSignature(values) !== savedSignature
+  const draftName = provider?.name ?? preset?.name ?? '新建服务商'
+  // 「启用并保存」只对「已保存但还不是默认」的服务商出现。新建的第一个服务商
+  // 由后端在同一次事务里成为默认（set_active_provider_if_unset）；已经启用的
+  // 不需要再写一次选择。
+  const shouldActivate = provider !== null && !isActiveProvider && onSetActive !== undefined
+  const primaryLabel = shouldActivate ? '启用并保存' : '保存配置'
+
+  useEffect(() => {
+    onDirtyChange?.(dirty, draftName)
+  }, [dirty, draftName, onDirtyChange])
 
   async function save(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -120,9 +196,18 @@ export function ProviderDetailForm({
         : await createAgentProvider(request)
       const nextDefault = saved.currentModelId ?? ''
       setPersistedDefault(nextDefault)
-      setValues({ ...settled.values, currentModelId: nextDefault })
+      const nextValues = { ...settled.values, currentModelId: nextDefault }
+      setValues(nextValues)
+      setSavedSignature(formSignature(nextValues))
+      lastAutoProbe.current = null
       setSavedNotice({ adjusted: settled.adjustment })
       onSaved(saved)
+      if (shouldActivate) {
+        const activated = await onSetActive?.(saved.providerId)
+        if (activated === false) {
+          setSubmitError('配置已保存，但切换默认服务商失败，请重试「启用并保存」。')
+        }
+      }
     } catch (reason) {
       setSubmitError(reason instanceof Error ? reason.message : '保存失败，请稍后重试')
     } finally {
@@ -132,18 +217,75 @@ export function ProviderDetailForm({
 
   async function runProbe(verifyChat: boolean) {
     if (!provider || probe?.status === 'testing') return
-    setProbe({ status: 'testing', mode: verifyChat ? 'chat' : 'models' })
+    setProbe({ status: 'testing', mode: verifyChat ? 'chat' : 'models', endpoint: provider.baseUrl })
     try {
       const result = await testAgentProvider(provider.providerId, { verifyChat })
-      setProbe({ status: 'done', result })
+      setProbe({ status: 'done', result, endpoint: provider.baseUrl })
       onProbeResult?.(provider.providerId, result)
     } catch (reason) {
       setProbe({
         status: 'error',
         message: reason instanceof Error ? reason.message : '测试失败，请稍后重试',
+        endpoint: provider.baseUrl,
       })
     }
   }
+
+  /**
+   * 探一份「还没保存的配置」：地址 + 刚填的密钥（或免密声明）。
+   *
+   * 读模型列表不花词元，所以自动探测是付得起的；但它探的不是已保存的那一份，
+   * 所以结论**不**回写给顶部状态卡（#413）。
+   */
+  async function runDraftProbe(current: ProviderFormValues) {
+    const endpoint = current.baseUrl.trim()
+    setProbe({ status: 'testing', mode: 'models', endpoint })
+    try {
+      const result = await probeAgentProviderDraft({
+        baseUrl: endpoint,
+        name: current.name.trim(),
+        protocol: current.protocol,
+        authMode: current.authMode,
+        apiKey: current.apiKey.trim() || undefined,
+        currentModelId: current.currentModelId || undefined,
+      })
+      setProbe({ status: 'done', result, endpoint })
+    } catch (reason) {
+      setProbe({
+        status: 'error',
+        message: reason instanceof Error ? reason.message : '获取模型列表失败，请稍后重试',
+        endpoint,
+      })
+    }
+  }
+
+  /**
+   * 要探的到底是哪一份配置。
+   *
+   * 已保存且没动过地址与密钥 → 探「已保存的那份」（用它自己的凭据）；否则
+   * 探用户刚写下的草稿，否则结论会答非所问。
+   */
+  function probeTarget(): 'draft' | 'stored' {
+    if (!provider) return 'draft'
+    if (values.apiKey.trim() !== '') return 'draft'
+    if (!sameEndpoint(provider.baseUrl, values.baseUrl)) return 'draft'
+    return 'stored'
+  }
+
+  // 填好地址与密钥后自动试一次 `/models`（#413）。防抖 + 同一份输入只探一次：
+  // 连续输入不会变成请求轰炸，被拒之后也不会自己重试（重试是用户的事）。
+  useEffect(() => {
+    const signature = draftProbeSignature(values, provider)
+    if (signature === null) return
+    if (probeTarget() === 'stored') return
+    if (signature === lastAutoProbe.current) return
+    const timer = setTimeout(() => {
+      lastAutoProbe.current = signature
+      void runDraftProbe(values)
+    }, AUTO_PROBE_DELAY_MS)
+    return () => clearTimeout(timer)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [values, provider])
 
   async function remove() {
     if (!provider || deleting) return
@@ -208,12 +350,12 @@ export function ProviderDetailForm({
         : { background: 'var(--surface-soft)', color: 'var(--secondary)' }
 
   // 探测结果只对「探测时的那个地址」成立：表单里改过地址就不再算已验证，
-  // 否则界面会拿旧地址的模型列表给新地址作证（#75/#153）。
+  // 否则界面会拿旧地址的模型列表给新地址作证（#75/#153）。草稿探测同样适用：
+  // 探的是那一刻的地址，不是「当前服务商已保存的地址」。
   const modelsVerified =
     probe?.status === 'done' &&
     probe.result.reachable &&
-    provider !== null &&
-    sameEndpoint(provider.baseUrl, values.baseUrl)
+    sameEndpoint(probe.endpoint, values.baseUrl)
   // 推荐候选 = 预设里核对过的 id ∪ 已验证的探测结果，永远只是候选：
   // 启用与否由用户逐个决定。未验证的探测结果不进候选。
   const recommendedModels = [
@@ -261,6 +403,15 @@ export function ProviderDetailForm({
                 当前默认
               </span>
             ) : null}
+            {provider?.source === 'legacy_migration' ? (
+              <span
+                data-testid="legacy-source-badge"
+                title="这条配置由旧版桌面设置一次性导入（旧 llm 段）。改密钥不会改变用途。"
+                className="rounded-control bg-[var(--surface-soft)] px-2 py-1 text-xs font-medium text-[var(--secondary)]"
+              >
+                来自旧版配置
+              </span>
+            ) : null}
           </div>
           {provider?.authStatus === 'credential_unreadable' ? (
             <p className="text-xs leading-relaxed text-[var(--warning-text)]">
@@ -274,23 +425,31 @@ export function ProviderDetailForm({
             >
               {isActiveProvider
                 ? '当前启用：教练、出题与 OpenUI 都走这个服务商。'
-                : `当前启用的是「${activeProviderName ?? '另一个服务商'}」：教练、出题与 OpenUI 走它，在这里保存不会改变当前启用。`}
+                : `当前启用的是「${activeProviderName ?? '另一个服务商'}」：教练、出题与 OpenUI 走它。点左下方「启用并保存」会把默认服务商改成这个。`}
+            </p>
+          ) : null}
+          {provider && !isActiveProvider ? (
+            <p
+              data-testid="view-only-notice"
+              role="status"
+              className="rounded-card border border-[var(--border-soft)] bg-[var(--surface-soft)] px-3 py-2 text-xs leading-relaxed text-[var(--secondary)]"
+            >
+              查看中 · 未启用。左侧卡片只是切换查看哪一家服务商，不会改变正在用的那一个。
+            </p>
+          ) : null}
+          {dirty ? (
+            <p
+              data-testid="dirty-notice"
+              role="status"
+              className="rounded-card bg-[var(--warning-bg)] px-3 py-2 text-xs leading-relaxed text-[var(--warning-text)]"
+            >
+              有未保存的改动：现在改的只是表单，点「{primaryLabel}」之后才会生效。
             </p>
           ) : null}
         </div>
 
         {provider ? (
           <div className="flex flex-wrap items-center gap-2">
-            {onSetActive && !isActiveProvider ? (
-              <Button
-                type="button"
-                variant="ghost"
-                className="h-8 min-h-0 px-3 text-xs"
-                onClick={() => onSetActive(provider.providerId)}
-              >
-                设为默认
-              </Button>
-            ) : null}
             <Button
               type="button"
               variant="secondary"
@@ -542,37 +701,54 @@ export function ProviderDetailForm({
       ) : null}
 
       {probe ? (
-        <p
-          role="status"
-          data-testid="detail-probe"
-          data-reachable={probe.status === 'done' ? String(probe.result.reachable) : undefined}
-          data-chat-verified={
-            probe.status === 'done' ? String(probe.result.chatVerified ?? 'unknown') : undefined
-          }
-          className={`rounded-card px-4 py-3 text-sm ${
-            probe.status === 'testing'
-              ? 'bg-[var(--surface-soft)] text-[var(--secondary)]'
-              : probeTone === 'ok'
-                ? 'bg-[var(--success-bg)] text-[var(--success-text)]'
-                : probeTone === 'warn'
-                  ? 'bg-[var(--warning-bg)] text-[var(--warning-text)]'
-                  : 'bg-[var(--error-bg)] text-[var(--error-text)]'
-          }`}
-        >
-          {probe.status === 'testing'
-            ? probe.mode === 'chat'
-              ? '正在发送轻量对话验证…'
-              : '正在测试连接并获取模型…'
-            : probe.status === 'done'
-              ? describeConnectionTest(probe.result)
-              : `连接测试失败：${probe.message}`}
-        </p>
+        <div className="space-y-2">
+          <p
+            role="status"
+            data-testid="detail-probe"
+            data-reachable={probe.status === 'done' ? String(probe.result.reachable) : undefined}
+            data-chat-verified={
+              probe.status === 'done' ? String(probe.result.chatVerified ?? 'unknown') : undefined
+            }
+            className={`rounded-card px-4 py-3 text-sm ${
+              probe.status === 'testing'
+                ? 'bg-[var(--surface-soft)] text-[var(--secondary)]'
+                : probeTone === 'ok'
+                  ? 'bg-[var(--success-bg)] text-[var(--success-text)]'
+                  : probeTone === 'warn'
+                    ? 'bg-[var(--warning-bg)] text-[var(--warning-text)]'
+                    : 'bg-[var(--error-bg)] text-[var(--error-text)]'
+            }`}
+          >
+            {probe.status === 'testing'
+              ? probe.mode === 'chat'
+                ? '正在发送轻量对话验证…'
+                : '正在读取这个地址的模型列表…'
+              : probe.status === 'done'
+                ? describeConnectionTest(probe.result)
+                : `连接测试失败：${probe.message}`}
+          </p>
+          {/* 失败不是终点：地址或密钥改完想再试一次，不用刷新页面（#413）。 */}
+          {probe.status !== 'testing' &&
+          (probe.status === 'error' || !probe.result.reachable) ? (
+            <Button
+              type="button"
+              variant="secondary"
+              className="h-8 min-h-0 px-3 text-xs"
+              disabled={saving || deleting}
+              onClick={() =>
+                probeTarget() === 'stored' ? void runProbe(false) : void runDraftProbe(values)
+              }
+            >
+              重新获取模型
+            </Button>
+          ) : null}
+        </div>
       ) : null}
 
       <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
         <div className="flex flex-wrap items-center gap-2">
           <Button type="submit" variant="primary" disabled={saving || deleting}>
-            {saving ? '保存中…' : '保存配置'}
+            {saving ? (shouldActivate ? '启用中…' : '保存中…') : primaryLabel}
           </Button>
           {!provider && onCancelNew ? (
             <Button type="button" variant="ghost" onClick={onCancelNew} disabled={saving}>

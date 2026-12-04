@@ -26,7 +26,7 @@ import {
   type VendorGroup,
   type VendorPreset,
 } from './vendor-presets'
-import { suggestProviderSwitch } from '@/lib/provider-selection'
+import { failedRunProvider, suggestProviderSwitch } from '@/lib/provider-selection'
 
 type ProvidersState =
   | { status: 'loading' }
@@ -62,97 +62,131 @@ function describeError(reason: unknown): string {
 function capabilitySummary(
   capability: AgentCapability,
   activeProbe: AgentProviderConnectionTest | null,
-  latestRun: { state: string; errorMessage: string | null } | null,
+  latestRun: {
+    state: string
+    errorMessage: string | null
+    /** 那次失败属于的服务商（从错误信息的上下文里读），没写明就是 `null`。 */
+    providerName: string | null
+    providerId: string | null
+  } | null,
+  activeProviderId: string | null,
 ): {
   label: string
   detail: string
   tone: 'ok' | 'pending' | 'error'
+  /** 失败归属：渲染成一个可被点名的元素，不埋在长句话里。 */
+  failedProviderName: string | null
 } {
+  const summary = (
+    label: string,
+    detail: string,
+    tone: 'ok' | 'pending' | 'error',
+    failedProviderName: string | null = null,
+  ) => ({ label, detail, tone, failedProviderName })
+
   if (!capability.runtime_ready) {
-    return {
-      label: 'AI 对话暂不可用',
-      detail: '当前版本尚未启用 AI 对话引擎，模型配置仍可先保存；资料阅读、笔记与手动复习不受影响。',
-      tone: 'pending',
-    }
+    return summary(
+      'AI 对话暂不可用',
+      '当前版本尚未启用 AI 对话引擎，模型配置仍可先保存；资料阅读、笔记与手动复习不受影响。',
+      'pending',
+    )
   }
   if (capability.reason === 'no_profile') {
-    return {
-      label: '未配置模型',
-      detail: '在下方选择一家模型服务商并填写密钥（或选用本地免密模型），即可开启 AI 教练。未配置时本地功能不受影响。',
-      tone: 'pending',
-    }
+    return summary(
+      '未配置模型',
+      '在下方选择一家模型服务商并填写密钥（或选用本地免密模型），即可开启 AI 教练。未配置时本地功能不受影响。',
+      'pending',
+    )
   }
   if (capability.reason === 'no_active_provider') {
-    return {
-      label: '未指定默认服务商',
-      detail: '已有可用配置，请在右侧点击「设为默认」。',
-      tone: 'pending',
-    }
+    return summary('未指定默认服务商', '已有可用配置，请在右侧点击「启用并保存」。', 'pending')
   }
   if (
     capability.authStatus === 'credential_unreadable' ||
     (capability.credentialConfigured && capability.credentialReadable === false)
   ) {
-    return {
-      label: '密钥不可读',
-      detail: '当前默认服务商的本机密钥无法读取，请在下方重新填写并保存。',
-      tone: 'pending',
-    }
+    return summary('密钥不可读', '当前默认服务商的本机密钥无法读取，请在下方重新填写并保存。', 'pending')
   }
   const ready =
     capability.authentication_ready ??
     (capability.profile_ready && capability.credential_configured && capability.reason === null)
   if (!ready || capability.reason === 'no_credential') {
-    return {
-      label: '未填写密钥',
-      detail: '未配置密钥时，资料阅读、笔记记录与手动复习不受影响；填写密钥后即可开启 AI 教练。',
-      tone: 'pending',
-    }
+    return summary(
+      '未填写密钥',
+      '未配置密钥时，资料阅读、笔记记录与手动复习不受影响；填写密钥后即可开启 AI 教练。',
+      'pending',
+    )
   }
+
   if (activeProbe?.reachable && activeProbe.chatVerified === true) {
-    return {
-      label: '对话已验证',
-      detail: '已通过轻量对话验证，当前默认模型可正常对话。',
-      tone: 'ok',
-    }
+    return summary('对话已验证', '已通过轻量对话验证，当前默认模型可正常对话。', 'ok')
   }
-  if (latestRun?.state === 'failed') {
-    return {
-      label: '最近运行失败',
-      detail:
-        latestRun.errorMessage?.trim() ||
+  // 启动探测说的是「配置齐了，但这家答不答」——与「缺配置」是两件事（#413）。
+  // 只认当前默认服务商的那一份结论：用户切换后，上一个服务商的探测不得冒充新状态。
+  const connectivity = capability.providerConnectivity
+  const connectivityAboutActive =
+    connectivity !== undefined &&
+    (connectivity.providerId == null || connectivity.providerId === activeProviderId)
+  if (connectivityAboutActive && connectivity.status === 'unreachable') {
+    const who = connectivity.providerName?.trim() || '当前默认服务商'
+    const status = connectivity.httpStatus != null ? `（${connectivity.httpStatus}）` : ''
+    return summary(
+      `「${who}」连接失败${status}`,
+      connectivity.message?.trim() ||
+        `${who} 的配置齐全，但启动时读取模型列表失败；请核对密钥与服务地址，或切换到另一个可用的服务商。`,
+      'error',
+    )
+  }
+
+  // 失败归因：这次失败属于哪个服务商就说哪个。属于别人时不要把它挂在当前
+  // 默认服务商名下，否则用户会去修一个本来没问题的配置（#413）。
+  const runBelongsToActive =
+    latestRun !== null &&
+    (latestRun.providerId === null || latestRun.providerId === activeProviderId)
+  if (latestRun?.state === 'failed' && runBelongsToActive) {
+    const who = latestRun.providerName?.trim() || activeProviderId
+    return summary(
+      '最近运行失败',
+      latestRun.errorMessage?.trim() ||
         '最近一次对话运行失败，请检查模型、凭据或服务地址并重新验证对话。',
-      tone: 'error',
-    }
+      'error',
+      who,
+    )
   }
   if (activeProbe && (!activeProbe.reachable || activeProbe.chatErrorCode)) {
-    return {
-      label: activeProbe.reachable ? '对话验证失败' : '连接测试失败',
-      detail: describeConnectionTest(activeProbe),
-      tone: 'error',
-    }
+    return summary(
+      activeProbe.reachable ? '对话验证失败' : '连接测试失败',
+      describeConnectionTest(activeProbe),
+      'error',
+    )
   }
   if (activeProbe?.reachable) {
-    return {
-      label: '模型列表可访问（未验证对话）',
-      detail:
-        activeProbe.chatMessage?.trim() ||
+    return summary(
+      '模型列表可访问（未验证对话）',
+      activeProbe.chatMessage?.trim() ||
         '模型列表可访问，尚未验证对话可用性；可使用下方「验证对话」确认（可能产生少量模型用量）。',
-      tone: 'pending',
-    }
+      'pending',
+    )
   }
   if (capability.authStatus === 'ready_keyless_local') {
-    return {
-      label: '已配置本地模型（未验证对话）',
-      detail: '已配置本机免密模型；可使用下方「验证对话」确认可正常对话（可能产生少量模型用量）。',
-      tone: 'pending',
-    }
+    return summary(
+      '已配置本地模型（未验证对话）',
+      '已配置本机免密模型；可使用下方「验证对话」确认可正常对话（可能产生少量模型用量）。',
+      'pending',
+    )
   }
-  return {
-    label: '已配置（未验证对话）',
-    detail: '模型服务与凭据已配置；可使用下方「验证对话」确认是否可正常对话（可能产生少量模型用量）。',
-    tone: 'pending',
+  if (connectivityAboutActive && connectivity.status === 'reachable') {
+    return summary(
+      '已配置 · 模型列表可访问（未验证对话）',
+      '启动时成功读取了模型列表；可使用下方「验证对话」确认是否可正常对话（可能产生少量模型用量）。',
+      'pending',
+    )
   }
+  return summary(
+    '已配置（未验证对话）',
+    '模型服务与凭据已配置；可使用下方「验证对话」确认是否可正常对话（可能产生少量模型用量）。',
+    'pending',
+  )
 }
 
 export function AgentProviderSettings({ className, onChanged }: AgentProviderSettingsProps) {
@@ -163,6 +197,10 @@ export function AgentProviderSettings({ className, onChanged }: AgentProviderSet
   const [creatingCustom, setCreatingCustom] = useState(false)
   const [vendorQuery, setVendorQuery] = useState('')
   const [dialog, setDialog] = useState<DialogState>(null)
+  // 表单里的未保存改动（由详情页上报）。只存名字，不存表单内容。
+  const [dirtyForm, setDirtyForm] = useState<{ name: string } | null>(null)
+  // 被打断的那次切换：留着目标键，等用户选「丢弃」或「留下」。
+  const [pendingSelection, setPendingSelection] = useState<string | null>(null)
   const [probeByProvider, setProbeByProvider] = useState<
     Record<string, AgentProviderConnectionTest>
   >({})
@@ -311,15 +349,44 @@ export function AgentProviderSettings({ className, onChanged }: AgentProviderSet
     void loadCapability()
   }
 
-  async function handleSetActive(providerId: string) {
+  async function handleSetActive(providerId: string): Promise<boolean> {
     try {
       const res = await setAgentActiveProvider(providerId)
       setActiveProviderId(res.activeProviderId)
       onChanged?.()
       void loadCapability()
+      return true
     } catch {
       // 保留当前选中态，由后续刷新的 capability 体现真实状态
+      return false
     }
+  }
+
+  /**
+   * 表单上报「有没保存的改动」。回调身份必须稳定，否则子层的上报动画会在
+   * 每次渲染重新触发一次，变成无限重渲染；值相同时也不写新对象。
+   */
+  const reportDirty = useCallback((dirty: boolean, name: string) => {
+    setDirtyForm((current) => {
+      if (!dirty) return current === null ? current : null
+      return current?.name === name ? current : { name }
+    })
+  }, [])
+
+  /**
+   * 切到另一家服务商「看」，但不丢下没保存的改动。
+   *
+   * 先拦一次：表单已上报有未保存改动时只记下想去的目标，等用户明选
+   * 「丢弃」或「留下」；否则直接切（#413）。
+   */
+  function requestSelection(key: string) {
+    if (dirtyForm !== null && key !== selectedKey) {
+      setPendingSelection(key)
+      return
+    }
+    setCreatingCustom(false)
+    setSelectedKey(key)
+    setPendingSelection(null)
   }
 
   const list = useMemo(
@@ -380,15 +447,25 @@ export function AgentProviderSettings({ className, onChanged }: AgentProviderSet
   const activeProviderName =
     list.find((provider) => provider.providerId === resolvedActiveProviderId)?.name ?? null
   const activeProbe = resolvedActiveProviderId ? (probeByProvider[resolvedActiveProviderId] ?? null) : null
+  const runError = session.run ? (session.run.run?.errorMessage ?? session.run.error) : null
+  // 一次失败属于哪个服务商：错误信息里的 `[provider=名称/id, …]` 是唯一在场证据。
+  const runProvider = failedRunProvider(runError)
   const latestRun = session.run
     ? {
         state: session.run.state,
-        errorMessage: session.run.run?.errorMessage ?? session.run.error,
+        errorMessage: runError,
+        providerId: runProvider?.providerId ?? null,
+        providerName: runProvider?.providerName ?? null,
       }
     : null
   const capSummary =
     capability.status === 'ready'
-      ? capabilitySummary(capability.capability, activeProbe, latestRun)
+      ? capabilitySummary(
+          capability.capability,
+          activeProbe,
+          latestRun,
+          resolvedActiveProviderId,
+        )
       : null
   // 默认服务商缺凭据、但另一个已经能用时，把「切换」直接放在这里。
   // 用户刚给新服务商填完密钥、却没有改默认，就是这条提示要拦的情况。
@@ -407,11 +484,13 @@ export function AgentProviderSettings({ className, onChanged }: AgentProviderSet
         <div
           role="status"
           data-testid="agent-switch-suggestion"
+          data-reason={switchSuggestion.reason}
           className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-card border border-[var(--warning-border)] bg-[var(--warning-bg)] px-4 py-3 text-sm text-[var(--warning-text)]"
         >
           <span>
-            当前默认服务商是「{switchSuggestion.activeName}」，它没有可用密钥；
-            「{switchSuggestion.candidate.name}」已经配置好了。
+            {switchSuggestion.reason === 'unreachable'
+              ? `当前默认服务商是「${switchSuggestion.activeName}」，启动时它没能回应（不是缺配置）；「${switchSuggestion.candidate.name}」已经配置好了。`
+              : `当前默认服务商是「${switchSuggestion.activeName}」，它没有可用密钥；「${switchSuggestion.candidate.name}」已经配置好了。`}
           </span>
           <Button
             type="button"
@@ -460,7 +539,16 @@ export function AgentProviderSettings({ className, onChanged }: AgentProviderSet
               ? '正在检查 AI 服务状态…'
               : capability.status === 'error'
                 ? `无法读取 AI 服务状态：${capability.message}`
-                : capSummary!.detail}
+                : (
+                    <>
+                      {capSummary!.failedProviderName ? (
+                        <strong data-testid="run-failure-provider">
+                          「{capSummary!.failedProviderName}」
+                        </strong>
+                      ) : null}
+                      {capSummary!.detail}
+                    </>
+                  )}
           </p>
         </div>
       </div>
@@ -491,8 +579,7 @@ export function AgentProviderSettings({ className, onChanged }: AgentProviderSet
                   if (val === '__custom__') {
                     setCreatingCustom(true)
                   } else {
-                    setCreatingCustom(false)
-                    setSelectedKey(val)
+                    requestSelection(val)
                   }
                 }}
                 className="min-h-9 min-w-0 flex-1 rounded-control border border-[var(--field-border)] bg-[var(--panel-bg)] px-3 text-xs text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
@@ -564,10 +651,7 @@ export function AgentProviderSettings({ className, onChanged }: AgentProviderSet
                         <button
                           key={item.key}
                           type="button"
-                          onClick={() => {
-                            setCreatingCustom(false)
-                            setSelectedKey(item.key)
-                          }}
+                          onClick={() => requestSelection(item.key)}
                           className="flex w-full items-center justify-between gap-2 rounded-control px-3 py-2 text-left text-xs transition-colors hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
                           style={{
                             background: active ? 'var(--secondary-container)' : 'transparent',
@@ -595,14 +679,47 @@ export function AgentProviderSettings({ className, onChanged }: AgentProviderSet
 
           {/* 右侧单张服务商配置区 */}
           <div className="min-w-0 flex-1 p-6">
+            {pendingSelection !== null ? (
+              <div
+                role="alert"
+                data-testid="unsaved-switch-guard"
+                className="mb-3 space-y-3 rounded-card bg-[var(--warning-bg)] px-4 py-3 text-sm text-[var(--warning-text)]"
+              >
+                <p>「{dirtyForm?.name ?? '当前服务商'}」有未保存的改动，切走会丢掉它们。</p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    onClick={() => {
+                      setPendingSelection(null)
+                      setCreatingCustom(false)
+                      setSelectedKey(pendingSelection)
+                    }}
+                  >
+                    丢弃改动并切换
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    onClick={() => setPendingSelection(null)}
+                  >
+                    留下继续编辑
+                  </Button>
+                </div>
+              </div>
+            ) : null}
             {creatingCustom ? (
               <ProviderDetailForm
                 key="new-custom"
                 provider={null}
                 preset={null}
+                onDirtyChange={reportDirty}
                 onSaved={applySaved}
                 onDeleted={applyDeleted}
-                onCancelNew={() => setCreatingCustom(false)}
+                onCancelNew={() => {
+                  setCreatingCustom(false)
+                  setDirtyForm(null)
+                }}
               />
             ) : selectedEntry ? (
               <ProviderDetailForm
@@ -614,10 +731,11 @@ export function AgentProviderSettings({ className, onChanged }: AgentProviderSet
                   selectedEntry.provider.providerId === resolvedActiveProviderId
                 }
                 activeProviderName={activeProviderName}
-                onSetActive={(id) => void handleSetActive(id)}
+                onSetActive={(id) => handleSetActive(id)}
                 onProbeResult={(id, result) =>
                   setProbeByProvider((current) => ({ ...current, [id]: result }))
                 }
+                onDirtyChange={reportDirty}
                 onSaved={applySaved}
                 onDeleted={applyDeleted}
               />
