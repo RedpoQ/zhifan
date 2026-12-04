@@ -182,7 +182,7 @@ Agent 以**首次使用者**身份操作：只给目标和空运行目录，不�
 
 | 场景 | 运行目录（git-ignored） | 结论 |
 | --- | --- | --- |
-| `review-journey` | `.logs/verify-desktop/20261203-142244-review/`（候选 `7a4595a`） | `PASS`：25 项检查全过，11 个 proof；在原到期卡与排期闭环之外，新增学习地图单元「为这个单元开始复习」→ 工作区 `review` 标签 `prepared` 即 `active` → 保存回答写入 `review_session_responses` 并按 API 回读 → 草稿清空 → 结束这一轮后会话 `completed` 且回答仍可见 → 重启后重读仍为 `completed` 且保留 1 条回答；`provider_calls=0`、`review_tasks=0`、仓库 `data/` 指纹一致 |
+| `review-journey` | `.logs/verify-desktop/20261203-144941-review-merged/`（候选 `c4384fa5`，已并入 #387 的合并树） | `PASS`：25 项检查全过，11 个 proof；在原到期卡与排期闭环之外，新增学习地图单元「为这个单元开始复习」→ 工作区 `review` 标签 `prepared` 即 `active` → 保存回答写入 `review_session_responses` 并按 API 回读 → 草稿清空 → 结束这一轮后会话 `completed` 且回答仍可见 → 重启后重读仍为 `completed` 且保留 1 条回答；`provider_calls=0`、`review_tasks=0`、仓库 `data/` 指纹一致 |
 
 引用时必须连候选 SHA、档位、场景一起引；不要写成「桌面已验证」。
 
