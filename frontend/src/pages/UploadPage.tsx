@@ -226,6 +226,11 @@ export function UploadPage() {
         onUploadStart={({ fileName }) => { setPollMessage(''); setEnterError(null); setUploadState({ phase: 'uploading', fileName }) }}
         onUploadSuccess={handleUploadSuccess}
         onUploadError={({ fileName, message }) => setUploadState({ phase: 'issue', fileName, message, label: '上传未完成' })}
+        onBatchImportSettled={() => {
+          // Any settled batch re-reads the list, so the materials that did land
+          // stay visible even when other files in the same request failed.
+          setListRevision((count) => count + 1)
+        }}
       />
 
       {uploadState.phase === 'uploading' && (

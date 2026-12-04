@@ -1,8 +1,10 @@
 import {
   generateLearningUnits,
   getDocumentById,
+  importDocumentsBatch,
   uploadDocument,
 } from '@/lib/api'
+import type { BatchImportResponse } from '@/lib/api-types'
 import {
   createStudyThread,
   listStudyThreads,
@@ -206,4 +208,44 @@ export async function importMaterialToWorkbench(
 
   options?.onPhase?.('preparing')
   return enterFirstUnitWorkbench(uploaded.documentId)
+}
+
+
+export type FolderImportOutcome = {
+  response: BatchImportResponse
+  /**
+   * The switch this request was decided under. `true` means this import only
+   * produced readable material and organizing chapters is still the reader's
+   * explicit action (#287 P4), so a zero unit count is the honest answer.
+   */
+  onDemand: boolean
+}
+
+function folderRelativePath(file: File): string | null {
+  if (!('webkitRelativePath' in file)) return null
+  const value: unknown = file.webkitRelativePath
+  return typeof value === 'string' && value.length > 0 ? value : null
+}
+
+/**
+ * 把一个目录（或多选）里的文件一次性交给批量入口。
+ *
+ * 一份文件 = 一份资料由后端决定，单元由教学组织的所有者决定；这里只把
+ * 目录选择的结果转成请求，并按开关说明「本次有没有组织章节」。部分失败
+ * 不抛异常：响应里 `imported` 与 `failed` 都是要展示的事实。
+ */
+export async function importFolderMaterials(
+  files: File[],
+  options?: { onProgress?: (prepared: number, total: number) => void },
+): Promise<FolderImportOutcome> {
+  const policy = await readUnitsPolicy()
+  const response = await importDocumentsBatch(
+    files.map((file) => ({
+      fileName: file.name,
+      relativePath: folderRelativePath(file),
+      file,
+    })),
+    { organizeUnits: !policy.onDemand, onProgress: options?.onProgress },
+  )
+  return { response, onDemand: policy.onDemand }
 }
