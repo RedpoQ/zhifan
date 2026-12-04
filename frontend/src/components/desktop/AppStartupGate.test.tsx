@@ -146,8 +146,16 @@ describe('AppStartupGate', () => {
 
     const recovery = await screen.findByTestId('desktop-startup-gate')
     // 阶段与失败分类由 `deriveStartupView` 派生，测试读结构而不是读文案。
-    expect(recovery).toHaveAttribute('data-state', 'error')
-    expect(recovery).toHaveAttribute('data-reason', 'backend-unavailable')
+    //
+    // `findBy*` 只保证门存在，而门在「启动中」就已经渲染了：失败分类要等
+    // `getBackendStatus` 的 rejection 被消费之后才派生。CI 上三个 job 抢一台机器时，
+    // 这条断言曾经读到还没翻转的初始状态而变红（同代码重跑即绿）。等的必须是
+    // 状态的**到达**，不是元素的出现。
+    await waitFor(() => {
+      const gate = screen.getByTestId('desktop-startup-gate')
+      expect(gate).toHaveAttribute('data-state', 'error')
+      expect(gate).toHaveAttribute('data-reason', 'backend-unavailable')
+    })
     // The recovery screen keeps the existing desktop card, retry and diagnostics.
     expect(recovery.querySelector('details')).not.toBeNull()
     expect(screen.queryByTestId('workspace')).not.toBeInTheDocument()
