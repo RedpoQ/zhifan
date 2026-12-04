@@ -394,9 +394,9 @@ export function TodayDeskPage() {
             <h3 className="text-xs font-medium text-[var(--secondary)]">复习会话</h3>
           )}
           {reviewState.status === 'loading' ? (
-            <p className="text-sm text-[var(--muted)]">正在读取复查安排…</p>
+            <p className="text-sm text-[var(--muted)]" data-testid="today-review-loading">正在读取复查安排…</p>
           ) : reviewState.status === 'error' ? (
-            <div role="alert" className="space-y-3 text-sm">
+            <div role="alert" data-testid="today-review-error" className="space-y-3 text-sm">
               <p className="text-[var(--error-text)]">{reviewState.message}</p>
               <Button type="button" variant="secondary" onClick={retryReviews}>
                 <Icon icon={RotateCw} className="h-5 w-5" />
@@ -404,7 +404,7 @@ export function TodayDeskPage() {
               </Button>
             </div>
           ) : reviewState.items.length === 0 ? (
-            <p className="text-sm text-[var(--secondary)]">今天暂时没有待复查项目。</p>
+            <p className="text-sm text-[var(--secondary)]" data-testid="today-review-empty">今天暂时没有待复查项目。</p>
           ) : (
             <ul data-testid="today-review-list" className="divide-y divide-[var(--border-soft)]">
               {reviewState.items.map((session) => (
@@ -442,9 +442,9 @@ export function TodayDeskPage() {
                 )}
               </div>
               {dueState.status === 'loading' ? (
-                <p role="status" className="text-sm text-[var(--muted)]">正在读取今日队列…</p>
+                <p role="status" className="text-sm text-[var(--muted)]" data-testid="today-due-loading">正在读取今日队列…</p>
               ) : dueState.status === 'error' ? (
-                <div role="alert" className="space-y-3 text-sm">
+                <div role="alert" data-testid="today-due-error" className="space-y-3 text-sm">
                   <p className="text-[var(--error-text)]">{dueState.message}</p>
                   <Button type="button" variant="secondary" onClick={retryDue}>
                     <Icon icon={RotateCw} className="h-5 w-5" />
@@ -452,7 +452,7 @@ export function TodayDeskPage() {
                   </Button>
                 </div>
               ) : dueState.reviews.items.length === 0 ? (
-                <p className="text-sm text-[var(--secondary)]">今天暂时没有到期卡。</p>
+                <p className="text-sm text-[var(--secondary)]" data-testid="today-due-empty">今天暂时没有到期卡。</p>
               ) : (
                 <ul data-testid="today-due-list" className="divide-y divide-[var(--border-soft)]">
                   {dueState.reviews.items.map((item) => (

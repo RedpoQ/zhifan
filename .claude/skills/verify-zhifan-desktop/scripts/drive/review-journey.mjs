@@ -23,6 +23,38 @@ import {
 import { createAppSession, copyDiagnostics, repoDataFingerprint } from '../lib/run.mjs'
 import { apiGet, waitFor } from '../lib/w3c.mjs'
 
+/**
+ * Wait for a terminal *state*, telling empty, still-loading and error apart.
+ *
+ * A copy-based wait breaks whenever the wording changes, and it cannot say which
+ * of the three states the app was actually in when the wait expired. The page
+ * marks each state with its own testid for exactly this reason.
+ */
+async function waitEmptyState(session, testId, label) {
+  const deadline = Date.now() + 15000
+  let last = 'nothing observed'
+  while (Date.now() < deadline) {
+    const state = await session
+      .evaluate(
+        (emptyId) => {
+          if (document.querySelector(`[data-testid="${emptyId}"]`)) return 'empty'
+          if (document.querySelector('[data-testid$="-loading"]')) return 'loading'
+          if (document.querySelector('[data-testid$="-error"]')) return 'error'
+          return 'pending'
+        },
+        testId,
+      )
+      .catch(() => 'unreachable')
+    last = state
+    if (state === 'empty') return
+    if (state !== 'pending') {
+      throw new Error(`${label}: expected the empty state, app is in "${state}"`)
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100))
+  }
+  throw new Error(`${label}: no empty state after 15s (last observed: ${last})`)
+}
+
 export const meta = {
   id: 'review-journey',
   title: '复习会话：真实路径造到期卡 → 到期复查作答反馈 → 学习地图单元复习会话开始/作答/结束 → 重启一致',
@@ -46,11 +78,12 @@ export default async function run(context) {
   const homeUrl = await session.getUrl()
   check('app-url-is-tauri', homeUrl.startsWith('tauri://localhost'), `url=${homeUrl}`)
   await waitForText(session, '今日学习台')
-  const emptyReviewCard = await waitForSelector(session, '[data-testid="today-review-card"]')
-  await waitFor(async () => {
-    const text = await textOf(session, emptyReviewCard)
-    return text.includes('今天暂时没有到期卡') ? text : null
-  }, { label: 'initial empty due list' })
+  // Wait on the state marker, never on copy. The previous version waited for
+  // 「今天暂时没有到期卡」, which is the *due-card* empty text, so this step timed
+  // out for 15 s and the journey died on its first assertion
+  // (nightly review 20261204-095518). The review card has its own empty state.
+  await waitForSelector(session, '[data-testid="today-review-card"]')
+  await waitEmptyState(session, 'today-review-empty', 'initial empty review card')
   check('starts-with-no-review-tasks', countsBefore.review_tasks === 0, `review_tasks=${countsBefore.review_tasks}`)
 
   // ---------------------------------------------------------------- 2. 真实路径造到期卡：能力目标答错
@@ -191,11 +224,8 @@ export default async function run(context) {
   // ---------------------------------------------------------------- 5. 返回今日学习台，确认队列已清空
   await session.click(await waitForSelector(session, '[data-testid="due-review-exit"]'))
   await waitForUrl(session, 'tauri://localhost/')
-  const reviewCardAfter = await waitForSelector(session, '[data-testid="today-review-card"]')
-  await waitFor(async () => {
-    const text = await textOf(session, reviewCardAfter)
-    return text.includes('今天暂时没有到期卡') ? text : null
-  }, { timeoutMs: 15000, label: 'empty due list after review' })
+  await waitForSelector(session, '[data-testid="today-review-card"]')
+  await waitEmptyState(session, 'today-review-empty', 'empty review card after review')
   await evidence.proof(session, 'today-desk-after-due-review', { cardId: expectedCardId })
 
   const cardsAfterReview = await evidence.db(
