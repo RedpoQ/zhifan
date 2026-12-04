@@ -832,6 +832,34 @@ describe('AgentProviderSettings 启用语义与失败归因 (#413)', () => {
     )
   })
 
+  it('marks a provider that came from the old desktop config', async () => {
+    const migrated = provider({
+      providerId: 'mimo-gw',
+      name: 'MiMo 网关',
+      baseUrl: 'https://mimo.example.invalid/v1',
+      source: 'legacy_migration',
+    })
+    stubBackend((call) => {
+      if (call.path === '/api/agent/providers' && call.method === 'GET') {
+        return { body: { providers: [migrated, alpha], activeProviderId: 'mimo-gw' } }
+      }
+      if (call.path === '/api/agent/capability') {
+        return { body: { ...readyCapability, activeProviderId: 'mimo-gw' } }
+      }
+      if (call.path.startsWith('/api/agent/usage/')) return usage(call)
+      return { status: 404 }
+    })
+
+    render(<AgentProviderSettings />)
+    await screen.findByRole('heading', { name: 'MiMo 网关' })
+    expect(screen.getByTestId('legacy-source-badge')).toHaveTextContent('来自旧版配置')
+
+    // 用户自己建的服务商不带这个来源标注。
+    fireEvent.click(screen.getByRole('button', { name: /Alpha 网关/ }))
+    await screen.findByRole('heading', { name: 'Alpha 网关' })
+    expect(screen.queryByTestId('legacy-source-badge')).toBeNull()
+  })
+
   it('says a changed default model is not saved, and stops the switch once', async () => {
     stubBackend((call) => {
       if (call.path === '/api/agent/providers' && call.method === 'GET') {
