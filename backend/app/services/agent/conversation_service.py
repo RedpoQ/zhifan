@@ -152,20 +152,37 @@ class ConversationService:
         content: str,
         refs: Sequence[Mapping[str, object]] = (),
     ) -> MessageRecord:
-        if role not in _ROLES:
-            raise ValueError(f"unsupported message role: {role}")
         conversation = self.get(conversation_id)
         return self._store.append_message(
-            MessageRecord(
-                # The id is unique per message; the store owns ``seq``.
-                id=f"msg_{uuid4().hex}",
-                conversation_id=conversation.id,
-                seq=0,
-                role=role,
-                content=content,
-                refs=tuple(dict(ref) for ref in refs),
-                created_at=self._clock(),
-            )
+            self.message(conversation.id, role=role, content=content, refs=refs)
+        )
+
+    def message(
+        self,
+        conversation_id: str,
+        *,
+        role: str,
+        content: str,
+        refs: Sequence[Mapping[str, object]] = (),
+    ) -> MessageRecord:
+        """Build the record :meth:`append` writes, without writing it.
+
+        A run's own turn has to name the run before either row exists, so it is
+        built here and handed to the store's exclusive insert rather than appended
+        after the fact. ``seq`` stays with the store.
+        """
+
+        if role not in _ROLES:
+            raise ValueError(f"unsupported message role: {role}")
+        return MessageRecord(
+            # The id is unique per message; the store owns ``seq``.
+            id=f"msg_{uuid4().hex}",
+            conversation_id=conversation_id,
+            seq=0,
+            role=role,
+            content=content,
+            refs=tuple(dict(ref) for ref in refs),
+            created_at=self._clock(),
         )
 
     def list_messages(

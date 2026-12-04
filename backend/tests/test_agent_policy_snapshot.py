@@ -238,10 +238,10 @@ def test_policy_is_in_config_before_the_single_exclusive_insert() -> None:
         inserted_config: dict[str, object] | None = None
         exclusive_insert_calls = 0
 
-        def insert_run_exclusive(self, record):
+        def insert_run_exclusive(self, record, **kwargs):
             self.exclusive_insert_calls += 1
             self.inserted_config = dict(record.config)
-            return super().insert_run_exclusive(record)
+            return super().insert_run_exclusive(record, **kwargs)
 
     catalog = ToolCatalog([_spec("test.write", lambda *_: ToolResult())])
     store = CapturingStore()

@@ -29,13 +29,25 @@ from uuid import uuid4
 from app.services.agent.agent_store import (
     AgentStore,
     ConversationBusy as StoreConversationBusy,
+    DeliveryAlreadyMade as StoreDeliveryAlreadyMade,
     MessageRecord,
+    MessageRefKey,
     RunRecord,
 )
 from app.services.agent.policy_snapshot import (
     ToolPolicyReason,
     ToolPolicySnapshot,
     create_tool_policy_snapshot,
+)
+from app.services.agent.run_errors import (
+    AgentError,
+    ConversationBusy,
+    DeliveryAlreadyMade,
+    InvalidTransition,
+    RunBudgetExceeded,
+    RunInterrupted,
+    RunNotActive,
+    RunNotFound,
 )
 from app.services.agent.run_events import RunEventWriter
 from app.services.agent.runtime_adapter import (
@@ -64,50 +76,10 @@ if TYPE_CHECKING:
 
 
 # ---------------------------------------------------------------------------
-# Errors (each carries a frozen error code from contracts §1.5)
+# Errors (definitions in ``run_errors``; each carries a frozen code from
+# contracts §1.5. Every name is re-exported here because that is where the
+# existing import sites expect it.)
 # ---------------------------------------------------------------------------
-
-
-class AgentError(RuntimeError):
-    code = "SOURCE_UNAVAILABLE"
-
-    def __init__(self, message: str, *, detail: Mapping[str, object] | None = None) -> None:
-        super().__init__(message)
-        self.detail = dict(detail or {})
-
-
-class RunNotFound(AgentError):
-    code = "RESOURCE_NOT_FOUND"
-
-
-class ConversationBusy(AgentError):
-    """This conversation already has an active run.
-
-    Two answers in flight for one conversation would interleave their message
-    ``seq`` (``user A, user B, assistant B, assistant A``), and the next prompt
-    attaches each answer to the wrong question. The refusal is a store-level
-    compare-and-set: it is the run owner's rule, not a UI guard.
-    """
-
-    code = "CONVERSATION_BUSY"
-
-
-class RunNotActive(AgentError):
-    """The run finished, so no further work is allowed."""
-
-    code = "RUN_CANCELLED"
-
-
-class RunInterrupted(RunNotActive):
-    """The run ended because the application restarted, not because anyone cancelled it.
-
-    Reporting ``RUN_CANCELLED`` here would tell the user (and any log reader) that
-    they stopped the run themselves. The run state is ``interrupted``; the code has
-    to say the same thing. It subclasses :class:`RunNotActive` so every existing
-    ``except RunNotActive`` site keeps catching it.
-    """
-
-    code = "RUN_INTERRUPTED"
 
 
 def _inactive_run_error(record: RunRecord) -> AgentError:
@@ -127,15 +99,6 @@ TRANSCRIPT_PERSIST_FAILED = "TRANSCRIPT_PERSIST_FAILED"
 #: A provider turn that produced no text at all. ``completed`` would claim an
 #: answer that does not exist, so the run ends ``failed`` and the user can resend.
 EMPTY_RESPONSE = "EMPTY_RESPONSE"
-
-
-class RunBudgetExceeded(AgentError):
-    # Same wire code as any other interrupted run: one literal owner.
-    code = RunInterrupted.code
-
-
-class InvalidTransition(AgentError):
-    code = "STALE_CONTEXT"
 
 
 class UsageRecorder(Protocol):
@@ -257,6 +220,16 @@ class RunService:
         return record
 
     # -- lifecycle --------------------------------------------------------
+    def new_run_id(self) -> str:
+        """Allocate a run id before anything that must name it is written.
+
+        A caller that builds a record mentioning the run (its own user turn does,
+        through the ref that links them) needs the id first, so the productive
+        create has to accept it. Nothing observes the id until the insert commits.
+        """
+
+        return self._new_id()
+
     def create_run(
         self,
         *,
@@ -271,11 +244,19 @@ class RunService:
         authorized_material: MaterialContext | None = None,
         authorized_thread_id: str | None = None,
         authorized_thread_revision: int | None = None,
+        user_message: MessageRecord | None = None,
+        unique_ref: MessageRefKey | None = None,
     ) -> RunRecord:
         """Freeze tool selection and any server-confirmed material before insert.
 
         ``selected_tools=None`` considers all catalog tools; an empty sequence
         considers none. Material in the prompt context does not grant tool access.
+
+        ``user_message`` is the run's own turn, committed by the store in the same
+        transaction as the run, and ``unique_ref`` is the receipt the command that
+        sends it cannot repeat. Both go to the exclusive insert, so a run never
+        exists without its turn and a receipt that landed first refuses a second
+        send instead of writing one.
         """
 
         now = self._clock()
@@ -317,7 +298,9 @@ class RunService:
             context=dict(context or {}),
         )
         try:
-            return self._store.insert_run_exclusive(record)
+            return self._store.insert_run_exclusive(
+                record, message=user_message, unique_ref=unique_ref
+            )
         except StoreConversationBusy as exc:
             self._snapshots.pop(identifier, None)
             self._tool_policies.pop(identifier, None)
@@ -330,6 +313,10 @@ class RunService:
                     "runId": getattr(exc, "run_id", None),
                 },
             ) from exc
+        except StoreDeliveryAlreadyMade as exc:
+            self._snapshots.pop(identifier, None)
+            self._tool_policies.pop(identifier, None)
+            raise DeliveryAlreadyMade(str(exc), run_id=exc.run_id) from exc
 
     def tool_policy_for(self, run_id: str) -> ToolPolicySnapshot | None:
         """Return this process's immutable policy snapshot for the run, if any."""

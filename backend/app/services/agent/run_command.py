@@ -16,18 +16,25 @@ The order is load-bearing and mirrors the run's own contract:
 3. the teaching route is frozen into the run's context (requested mode, effective
    mode, chosen skill), so a later reader sees why this run behaved as it did;
 4. ``create_run`` is the store's exclusive insert: one conversation has at most
-   one active run, and a second send is refused with ``CONVERSATION_BUSY`` before
+   one active run, and the second send is refused with ``CONVERSATION_BUSY`` before
    the user's message is appended;
-5. the user message is appended, then the run is handed to the adapter. A run
-   cancelled between create and start never launches anything (the run owner
-   re-checks its state).
+5. the user's message is part of that same insert, not a follow-up write: a run
+   exists with the turn that names it or not at all. A command that must send
+   once passes the receipt it cannot repeat (``unique_ref``), and the store
+   refuses the insert when that receipt already landed — the only place where
+   "has this already gone out" is decided from a state no other writer can move;
+6. the run is handed to the adapter only after that write committed.
 """
 
 from __future__ import annotations
 
 from typing import Mapping, Sequence
 
-from app.services.agent.agent_store import RunRecord
+from app.services.agent.agent_store import (
+    RUN_INPUT_REF_KIND,
+    MessageRefKey,
+    RunRecord,
+)
 from app.services.agent.learning_context import LearningContext, MaterialContext, ThreadContext
 from app.services.agent.run_service import AgentError, RunService
 from app.services.agent.runtime_adapter import RuntimeAdapter
@@ -58,6 +65,7 @@ def start_conversation_run(
     thread: ThreadContext | None = None,
     extra_context: Mapping[str, object] | None = None,
     user_refs: Sequence[Mapping[str, object]] = (),
+    unique_ref: MessageRefKey | None = None,
     require_auth_ready: bool = False,
 ) -> RunRecord:
     """Create, record and hand off one run. Raises :class:`AgentError` on refusal.
@@ -75,6 +83,13 @@ def start_conversation_run(
     fail *before* writing anything (the coach review) asks for the readiness
     judgement here, in the same place the provider is selected. The ordinary run
     entry keeps its historical behaviour and does not pass it.
+
+    ``unique_ref`` is the receipt of a command that must deliver once (the explain
+    dispatch). It is judged inside the store's write transaction, together with
+    the run and its message, so a caller that read "not sent yet" before another
+    caller wrote that receipt is refused with ``DeliveryAlreadyMade`` — and that
+    one finished run also stops being an active-run conflict, which is exactly the
+    window a check taken outside the write leaves open.
     """
 
     selected_profile = profile_id or _selected_provider(services)
@@ -115,27 +130,17 @@ def start_conversation_run(
         run_context[key] = value
 
     runs: RunService = services.runs
-    record = runs.create_run(
-        conversation_id=conversation.id,
-        user_input=user_input,
-        runtime_kind=runtime_kind,
-        config=snapshot,
-        context=run_context,
-        selected_tools=()
-        if runtime_kind == "dsh" and not supports_native_skills
-        else services.catalog.names(),
-        authorized_material=_authorized_material(learning),
-        authorized_thread_id=None if thread is None else thread.id,
-        authorized_thread_revision=None if thread is None else thread.revision,
-    )
-    services.conversations.append(
+    # The turn names its run, so the id exists before either row is written. Both
+    # then commit together inside ``create_run``'s exclusive insert.
+    identifier = runs.new_run_id()
+    user_message = services.conversations.message(
         conversation.id,
         role="user",
         content=user_input,
         refs=(
             {
-                "kind": "agent_run_input",
-                "runId": record.id,
+                "kind": RUN_INPUT_REF_KIND,
+                "runId": identifier,
                 **(
                     {
                         key: value
@@ -148,6 +153,22 @@ def start_conversation_run(
             },
             *user_refs,
         ),
+    )
+    record = runs.create_run(
+        run_id=identifier,
+        conversation_id=conversation.id,
+        user_input=user_input,
+        runtime_kind=runtime_kind,
+        config=snapshot,
+        context=run_context,
+        selected_tools=()
+        if runtime_kind == "dsh" and not supports_native_skills
+        else services.catalog.names(),
+        authorized_material=_authorized_material(learning),
+        authorized_thread_id=None if thread is None else thread.id,
+        authorized_thread_revision=None if thread is None else thread.revision,
+        user_message=user_message,
+        unique_ref=unique_ref,
     )
     return runs.start_run(
         record.id,
