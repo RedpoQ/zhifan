@@ -85,7 +85,15 @@ export function NotesPage() {
   const listRef = useRef<HTMLUListElement | null>(null)
   const confirmButtonRef = useRef<HTMLButtonElement | null>(null)
   const rowDeleteRefs = useRef(new Map<string, HTMLButtonElement>())
-  const focusRequestRef = useRef<FocusRequest | null>(null)
+  // 焦点恢复请求必须是 state，不能是 ref（#430）。
+  //
+  // 用 ref 时它由一个「每次渲染都跑」的 effect 读取并清空：在「处理器写入请求」和
+  // 「挂载焦点目标的这次提交」之间只要有任意一次无关提交，那次提交的 effect 就会读到
+  // 请求、发现目标 ref 还是 null、然后把请求清掉 —— 请求被静默丢弃，焦点停在 body。
+  //
+  // 放在 state 里，请求与触发它的状态变更（deleteState / notes）进同一次提交；
+  // 上一次提交的 effect 闭包只看到旧的 `null`，因此既不会误消费，也不会误抢焦点。
+  const [focusRequest, setFocusRequest] = useState<FocusRequest | null>(null)
 
   useEffect(() => {
     let cancelled = false
@@ -126,22 +134,22 @@ export function NotesPage() {
   }
 
   useEffect(() => {
-    const request = focusRequestRef.current
-    if (!request) return
-    focusRequestRef.current = null
-    if (request.target === 'list') listRef.current?.focus()
-    else if (request.target === 'confirm') confirmButtonRef.current?.focus()
-    else rowDeleteRefs.current.get(request.noteId)?.focus()
-  })
+    if (!focusRequest) return
+    if (focusRequest.target === 'list') listRef.current?.focus()
+    else if (focusRequest.target === 'confirm') confirmButtonRef.current?.focus()
+    else rowDeleteRefs.current.get(focusRequest.noteId)?.focus()
+    // 不需要清空状态：每次请求都是一个新对象，deps 按身份比较，所以同一次请求
+    // 只会被应用一次。
+  }, [focusRequest])
 
   function startDelete(noteId: string) {
-    focusRequestRef.current = { target: 'confirm' }
     setDeleteState({ status: 'confirming', noteId })
+    setFocusRequest({ target: 'confirm' })
   }
 
   function cancelDelete(noteId: string) {
-    focusRequestRef.current = { target: 'row', noteId }
     setDeleteState(null)
+    setFocusRequest({ target: 'row', noteId })
   }
 
   async function removeNote(note: NoteRecord) {
@@ -162,7 +170,7 @@ export function NotesPage() {
           : current,
       )
       setReloadToken((token) => token + 1)
-      focusRequestRef.current = { target: 'list' }
+      setFocusRequest({ target: 'list' })
     } catch (reason) {
       const code = reason instanceof NotesApiError && reason.code ? `（${reason.code}）` : ''
       setDeleteState({ status: 'failed', noteId: note.id, message: `${describeError(reason)}${code}` })
