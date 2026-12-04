@@ -45,6 +45,10 @@ BASELINE_VALIDATION_TESTS = (
 # Build and runtime scripts use the full or desktop gate.
 VALIDATION_TOOLS = (
     ValidationTool("scripts/verify*.sh", BASELINE_VALIDATION_TESTS),
+    ValidationTool(
+        "scripts/verify-real-flow.py",
+        (*BASELINE_VALIDATION_TESTS, "tests/test_verify_real_flow_script.py"),
+    ),
     ValidationTool("scripts/agent-handoff.sh", ("tests/test_dev_loop_scripts.py",)),
     ValidationTool("scripts/pr-body.sh", ("tests/test_dev_loop_scripts.py",)),
     ValidationTool("scripts/task-brief.sh", ("tests/test_dev_loop_scripts.py",)),
