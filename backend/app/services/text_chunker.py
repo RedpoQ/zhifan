@@ -90,23 +90,44 @@ def _piece_end(group: list[SourceBlock], first: int, budget: int) -> int:
     return last
 
 
-def _overlap_head(
-    group: list[SourceBlock], first: int, last: int, budget: int, overlap: int
-) -> int:
-    """Start the next piece with the tail of this one, within *overlap*.
+def _blocks_chars(group: list[SourceBlock], first: int, last: int) -> int:
+    """Characters of ``group[first:last]`` joined by the chunk's own separator."""
+    return sum(len(block.text) for block in group[first:last]) + max(0, last - first - 1)
 
-    Only whole blocks carry over, and only while the carried tail plus the next
-    block still fits the budget.
+
+def _chapter_pieces(group: list[SourceBlock], budget: int) -> list[list[int]]:
+    """``[first, last)`` block ranges for one chapter, each a readable chunk.
+
+    Greedy pieces are cut at ``MIN_CHUNK_CHARS`` first. A short *tail* is not a
+    fragment of its own, so it then joins the piece before it when the joined size
+    stays within *budget* (a 1134-character chapter is one chunk, not 908 + 226),
+    and otherwise borrows blocks from it until the tail itself is readable.
+
+    Pieces are disjoint. Overlap is a page-stream idea (a window that slides over
+    continuous text); here a cut always falls on a section boundary inside one
+    chapter, and every chunk carries its own source segments.
     """
-    next_first = last
-    tail_size = 0
-    while next_first > first + 1:
-        candidate = len(group[next_first - 1].text) + (1 if tail_size else 0)
-        if tail_size + candidate > overlap or tail_size + candidate + 1 + len(group[last].text) > budget:
+    pieces: list[list[int]] = []
+    first = 0
+    while first < len(group):
+        last = _piece_end(group, first, budget)
+        pieces.append([first, last])
+        first = last
+    while len(pieces) >= 2:
+        previous, tail = pieces[-2], pieces[-1]
+        if _blocks_chars(group, *tail) >= MIN_CHUNK_CHARS:
             break
-        tail_size += candidate
-        next_first -= 1
-    return next_first
+        if _blocks_chars(group, previous[0], tail[1]) <= budget:
+            pieces[-2:] = [[previous[0], tail[1]]]
+            continue
+        # No room to join: borrow the previous piece's last block, but never make
+        # the piece it leaves behind unreadable.
+        moved = previous[1] - 1
+        if previous[1] - previous[0] < 2 or _blocks_chars(group, previous[0], moved) < MIN_CHUNK_CHARS:
+            break
+        previous[1] = moved
+        tail[0] = moved
+    return pieces
 
 
 def _chunk_source_blocks(blocks: list[SourceBlock], budget: int, overlap: int) -> list[TextChunk]:
@@ -115,15 +136,13 @@ def _chunk_source_blocks(blocks: list[SourceBlock], budget: int, overlap: int) -
     One owner for two boundaries: the chapter (the outermost heading, never
     crossed) and the reading size (``MIN_CHUNK_CHARS``..``MAX_CHUNK_CHARS``, a
     target that a single atomic block may exceed). No strip, no guessed character
-    alignment, no cross-chapter overlap. Display separators are derived, not
-    attributed to the source.
+    alignment, no overlap: pieces are disjoint. Display separators are derived,
+    not attributed to the source.
     """
     chunks: list[TextChunk] = []
     for group in _chapter_groups(blocks):
         section = chapter_of(group[0].section)
-        first = 0
-        while first < len(group):
-            last = _piece_end(group, first, budget)
+        for first, last in _chapter_pieces(group, budget):
             chosen = group[first:last]
             content = "\n".join(b.text for b in chosen)
             segments = []
@@ -137,9 +156,6 @@ def _chunk_source_blocks(blocks: list[SourceBlock], budget: int, overlap: int) -
             if content.strip():
                 chunks.append(TextChunk(f"chunk-{len(chunks) + 1:04d}", 1, 1,
                                         section, content, len(content), segments))
-            if last == len(group):
-                break
-            first = _overlap_head(group, first, last, budget, overlap)
     return chunks
 
 
@@ -240,6 +256,8 @@ def chunk_pages(
         raise ValueError("chunk_overlap 必须小于 chunk_size")
 
     if blocks is not None:
+        # ``chunk_overlap`` is a page-stream idea and does not apply here: a
+        # block-level cut is a section boundary and pieces stay disjoint (#414).
         return _chunk_source_blocks(blocks, chunk_size, chunk_overlap)
 
     # Legacy page-only callers (including PDF/PPTX) retain their behavior.
