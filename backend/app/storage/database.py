@@ -315,7 +315,9 @@ def get_connection(db_path: Path | None = None) -> sqlite3.Connection:
     return connection
 
 
-def get_readonly_connection(db_path: Path | str | None = None) -> sqlite3.Connection:
+def get_readonly_connection(
+    db_path: Path | str | None = None, *, immutable: bool = False
+) -> sqlite3.Connection:
     """Open read-only: reads must never create or migrate the database.
 
     A missing file is an error (``sqlite3.OperationalError``) instead of an
@@ -324,13 +326,21 @@ def get_readonly_connection(db_path: Path | str | None = None) -> sqlite3.Connec
     issues no statement at all: a ``mode=ro`` connection must not try the PRAGMAs
     a writable one is allowed (it inherits the file's journal mode), and the read
     path is checked by an authorizer that denies everything except reads.
+
+    ``immutable=True`` is for **artifacts only** — a finished backup or a staged
+    copy that, by definition, has no writer. Since #421 the live database is in
+    WAL mode, and a read-only connection to a WAL file needs to create or recover
+    ``-wal``/``-shm`` beside it; on read-only media that fails outright
+    (``attempt to write a readonly database``). An immutable connection reads
+    without touching the directory, which is exactly the artifact case. Never
+    pass it for the live data root: it promises the file cannot change, and a
+    concurrent writer would make the read stale or torn.
     """
     target_path = Path(db_path) if db_path is not None else get_default_database_path()
-    connection = sqlite3.connect(
-        target_path.resolve().as_uri() + "?mode=ro",
-        uri=True,
-        timeout=BUSY_TIMEOUT_SECONDS,
-    )
+    uri = target_path.resolve().as_uri() + "?mode=ro"
+    if immutable:
+        uri += "&immutable=1"
+    connection = sqlite3.connect(uri, uri=True, timeout=BUSY_TIMEOUT_SECONDS)
     connection.row_factory = sqlite3.Row
     return connection
 
@@ -355,10 +365,10 @@ def connection(db_path: Path | str | None = None) -> Iterator[sqlite3.Connection
 
 @contextmanager
 def readonly_connection(
-    db_path: Path | str | None = None,
+    db_path: Path | str | None = None, *, immutable: bool = False
 ) -> Iterator[sqlite3.Connection]:
     """Yield a read-only connection and always close it on the way out."""
-    conn = get_readonly_connection(db_path)
+    conn = get_readonly_connection(db_path, immutable=immutable)
     try:
         yield conn
     finally:

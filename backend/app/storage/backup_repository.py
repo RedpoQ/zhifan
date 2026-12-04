@@ -110,9 +110,18 @@ def table_row_digests(conn: sqlite3.Connection) -> dict[str, str]:
     return digests
 
 
-def inspect_sqlite_snapshot(db_path: Path | str) -> dict[str, Any]:
-    """Inspect a SQLite database read-only for integrity, FKs, versions, and tables."""
-    with closing(get_readonly_connection(Path(db_path))) as conn:
+def inspect_sqlite_snapshot(
+    db_path: Path | str, *, immutable: bool = False
+) -> dict[str, Any]:
+    """Inspect a SQLite database read-only for integrity, FKs, versions, and tables.
+
+    ``immutable=True`` is for artifacts (a finished backup or a staged copy),
+    which have no writer by definition: since #421 the live file is in WAL mode
+    and a plain ``mode=ro`` read needs to create or recover ``-wal``/``-shm``
+    beside it, so inspecting an artifact that sits on read-only media fails. See
+    ``database.get_readonly_connection``.
+    """
+    with closing(get_readonly_connection(Path(db_path), immutable=immutable)) as conn:
         integrity = integrity_check(conn)
         fk_violations = foreign_key_violations(conn)
         versions = applied_schema_versions(conn) if has_table(conn, "schema_migrations") else []
