@@ -253,8 +253,8 @@ def _empty_database_override_help(current_data_root: Path) -> str:
 def guard_missing_database_startup(db_path: Path | None = None) -> None:
     """Refuse a desktop first-create if known locations contain prior user data.
 
-    This is a guard only: it never copies data, changes the root, or alters the
-    existing schema migration path. Call it before ``init_database``.
+    A guard only: it never copies data, changes the root, or alters the schema
+    migration path. Call it before ``init_database``.
     """
     target_path = Path(db_path) if db_path is not None else get_default_database_path()
     if target_path.exists() or os.environ.get(EMPTY_DATABASE_OVERRIDE_ENV) == "1":
@@ -296,10 +296,9 @@ def _get_schema_path() -> Path:
 
 
 #: How long a connection waits for a competing writer before failing. Passed as
-#: ``sqlite3.connect``'s ``timeout`` argument, in the two factories below and
-#: nowhere else: repositories must not re-issue it (§3.10 of
-#: `docs/architecture/DESKTOP_V1_CONTRACTS.md`). It is deliberately not a PRAGMA:
-#: the read path is guarded by a test that authorises only
+#: ``sqlite3.connect``'s ``timeout`` argument in the two factories below and
+#: nowhere else (§3.10 of `docs/architecture/DESKTOP_V1_CONTRACTS.md`). Not a
+#: PRAGMA: the read path is guarded by a test that authorises only
 #: SELECT/READ/FUNCTION/TRANSACTION, so a statement there is refused outright.
 BUSY_TIMEOUT_SECONDS = 5.0
 
@@ -309,25 +308,29 @@ def get_connection(db_path: Path | None = None) -> sqlite3.Connection:
     connection = sqlite3.connect(target_path, timeout=BUSY_TIMEOUT_SECONDS)
     connection.row_factory = sqlite3.Row
     connection.execute("PRAGMA foreign_keys = ON;")
+    # WAL (#421): writer and reader stop blocking each other. File-level, once.
+    connection.execute("PRAGMA journal_mode = WAL;")
     return connection
 
 
-def get_readonly_connection(db_path: Path | str | None = None) -> sqlite3.Connection:
+def get_readonly_connection(db_path: Path | str | None = None, *, immutable: bool = False) -> sqlite3.Connection:
     """Open read-only: reads must never create or migrate the database.
 
     A missing file is an error (``sqlite3.OperationalError``) instead of an
     implicitly created empty database. The busy timeout is a property of the
     connection, so it arrives through the ``timeout`` argument and this function
-    issues no statement at all: a ``mode=ro`` connection must not even try the
-    PRAGMAs a writable connection is allowed, and the read path is checked by an
-    authorizer that denies everything except reads.
+    issues no statement at all: a ``mode=ro`` connection must not try the PRAGMAs
+    a writable one is allowed (it inherits the file's journal mode), and the read
+    path is checked by an authorizer that denies everything except reads.
+
+    ``immutable=True`` is for **artifacts only**: #421 made the live file WAL, so
+    ``mode=ro`` needs ``-wal``/``-shm``; never pass it for the live root.
     """
     target_path = Path(db_path) if db_path is not None else get_default_database_path()
-    connection = sqlite3.connect(
-        target_path.resolve().as_uri() + "?mode=ro",
-        uri=True,
-        timeout=BUSY_TIMEOUT_SECONDS,
-    )
+    uri = target_path.resolve().as_uri() + "?mode=ro"
+    if immutable:
+        uri += "&immutable=1"
+    connection = sqlite3.connect(uri, uri=True, timeout=BUSY_TIMEOUT_SECONDS)
     connection.row_factory = sqlite3.Row
     return connection
 
@@ -337,13 +340,10 @@ def connection(db_path: Path | str | None = None) -> Iterator[sqlite3.Connection
     """Yield a writable connection that commits, rolls back, and always closes.
 
     ``with conn:`` keeps sqlite3's own commit-on-success / rollback-on-error
-    behaviour that callers already rely on; this wrapper only adds the
-    ``close()`` that ``with get_connection(...)`` never performed. Wrapping
-    ``get_connection`` in ``contextlib.closing`` instead would silently drop
-    those commit/rollback semantics.
-
-    ``get_connection`` is looked up on the module at call time so tests that
-    monkeypatch ``app.storage.database.get_connection`` keep working.
+    behaviour callers rely on; wrapping ``get_connection`` in
+    ``contextlib.closing`` would silently drop it, and this wrapper only adds the
+    ``close()`` that ``with get_connection(...)`` never performed.
+    ``get_connection`` is looked up at call time so monkeypatch-based tests work.
     """
     conn = get_connection(Path(db_path) if db_path is not None else None)
     try:
@@ -355,10 +355,10 @@ def connection(db_path: Path | str | None = None) -> Iterator[sqlite3.Connection
 
 @contextmanager
 def readonly_connection(
-    db_path: Path | str | None = None,
+    db_path: Path | str | None = None, *, immutable: bool = False
 ) -> Iterator[sqlite3.Connection]:
     """Yield a read-only connection and always close it on the way out."""
-    conn = get_readonly_connection(db_path)
+    conn = get_readonly_connection(db_path, immutable=immutable)
     try:
         yield conn
     finally:

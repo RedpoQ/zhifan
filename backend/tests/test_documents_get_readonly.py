@@ -32,6 +32,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.main import app
+from tests.support.database_bytes import checkpointed_bytes
 from app.storage import (
     database,
     init_database,
@@ -280,7 +281,7 @@ def test_get_leaves_every_table_unchanged(
     db_path = _isolated_storage
     _seed_chain(db_path)
     tables_before = _dump_tables(db_path)
-    bytes_before = db_path.read_bytes()
+    bytes_before = checkpointed_bytes(db_path)
 
     response = client.get(path)
 
@@ -290,8 +291,10 @@ def test_get_leaves_every_table_unchanged(
         _assert_body(field, value, body)
 
     assert _dump_tables(db_path) == tables_before
-    # Stronger than row comparison: the request did not write the file at all.
-    assert db_path.read_bytes() == bytes_before
+    # Stronger than row comparison: the request did not write the file at all
+    # (#421: the snapshot folds the write-ahead log in, so it does not depend on
+    # when another connection happens to checkpoint).
+    assert checkpointed_bytes(db_path) == bytes_before
 
 
 # ---------------------------------------------------------------------------
@@ -405,7 +408,7 @@ def test_reading_get_leaves_every_table_unchanged(_isolated_storage: Path) -> No
     db_path = _isolated_storage
     _seed_chain(db_path)
     tables_before = _dump_tables(db_path)
-    bytes_before = db_path.read_bytes()
+    bytes_before = checkpointed_bytes(db_path)
 
     response = client.get(READING_PATH)
 
@@ -418,7 +421,7 @@ def test_reading_get_leaves_every_table_unchanged(_isolated_storage: Path) -> No
     assert body["status"] == "UNLOCATABLE"
 
     assert _dump_tables(db_path) == tables_before
-    assert db_path.read_bytes() == bytes_before
+    assert checkpointed_bytes(db_path) == bytes_before
 
 
 # ---------------------------------------------------------------------------

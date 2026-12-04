@@ -159,8 +159,10 @@
 
 **3. SQLite 连接与备份（借鉴 SQLite 官方文档）【已核实】**
 
-- `busy_timeout` 本仓库**实测未设置**（`grep busy_timeout backend/app` 无结果），也未启用 WAL。
-  可写连接应设置它，让瞬时锁竞争自动重试，而不是立刻 `SQLITE_BUSY`。
+- `busy_timeout` 通过 `sqlite3.connect(..., timeout=5.0)` 的连接参数设置，不发 `PRAGMA busy_timeout`（读路径有
+  authorizer 断言只发 SELECT/READ/FUNCTION/TRANSACTION）。journal mode 自 #421 起由可写连接工厂设为 WAL：
+  `DELETE` journal 下提交中的写者会持 PENDING 锁住所有新读者，运行中轮询 run 状态因此间歇 500。
+  WAL 下读者看快照，读写不再互相等待。
 - 备份用标准库 `Connection.backup`（一次性全量会长时间持读锁；分页复制只在读页时短暂加锁），
   写到临时文件 → `fsync` → 原子 rename → 对副本跑 `PRAGMA integrity_check`。这与既有的
   「先 staging → 原子命名 → 再提交数据库」一致。

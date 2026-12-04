@@ -20,6 +20,7 @@ from app.services.retrieval_contract import (
     APP_CONDITION, INTERPRETATION_VERSION, evaluate_text, normalize_text, validate_criterion,
 )
 from app.storage import database
+from tests.support.database_bytes import checkpointed_bytes
 from tests.test_goal_objective_model import db, live, candidate, goal
 
 
@@ -364,7 +365,7 @@ def test_ledger_all_attempts_exact_versions_and_policy_neutrality(db, event):
 
 
 def test_read_layer_uses_only_selects_and_changes_no_bytes_or_tables(db, event):
-    original = db.read_bytes()
+    original = checkpointed_bytes(db)
     with closing(database.get_connection(db)) as conn:
         before = list(conn.iterdump())
         schema = conn.execute("SELECT name,sql FROM sqlite_master ORDER BY name").fetchall()
@@ -379,7 +380,7 @@ def test_read_layer_uses_only_selects_and_changes_no_bytes_or_tables(db, event):
         assert list(conn.iterdump()) == before
         assert conn.execute("SELECT name,sql FROM sqlite_master ORDER BY name").fetchall() == schema
     read_evidence_ledger(db_path=db)
-    assert db.read_bytes() == original
+    assert checkpointed_bytes(db) == original
 
 
 def test_real_review_replay_and_reprocess_keep_exact_historical_interpretation(live):

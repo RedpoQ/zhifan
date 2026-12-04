@@ -188,7 +188,7 @@ def create_offline_backup(
         try:
             staged_db = staging / backup_service.DB_RELPATH
             backup_repo.copy_database(resolved_db, staged_db)
-            db_snap = backup_repo.inspect_sqlite_snapshot(staged_db)
+            db_snap = backup_repo.inspect_sqlite_snapshot(staged_db, immutable=True)
             if db_snap["integrity"] != "ok":
                 raise BackupError(
                     "BACKUP_INVALID",
@@ -320,7 +320,7 @@ def _isolated_validate_and_upgrade(
             dst_dir.mkdir(parents=True, exist_ok=True)
 
     try:
-        before_snap = backup_repo.inspect_sqlite_snapshot(iso_db)
+        before_snap = backup_repo.inspect_sqlite_snapshot(iso_db, immutable=True)
     except sqlite3.DatabaseError as exc:
         raise BackupError(
             "BACKUP_INVALID",
@@ -363,7 +363,7 @@ def _isolated_validate_and_upgrade(
     requires_migration = set(versions_before) != known_versions
     try:
         storage_database.init_database(iso_db)
-        after_snap = backup_repo.inspect_sqlite_snapshot(iso_db)
+        after_snap = backup_repo.inspect_sqlite_snapshot(iso_db, immutable=True)
     except migrations.LedgerDrift as exc:
         raise BackupError(
             "BACKUP_VERSION_INCOMPATIBLE",
@@ -528,7 +528,7 @@ def _commit_target_swap(
     target_db.parent.mkdir(parents=True, exist_ok=True)
     backup_repo.copy_database(staged_db, target_db)
 
-    snap = backup_repo.inspect_sqlite_snapshot(target_db)
+    snap = backup_repo.inspect_sqlite_snapshot(target_db, immutable=True)
     if snap["integrity"] != "ok" or snap["foreignKeyViolations"] > 0:
         raise BackupError("BACKUP_INVALID", "恢复写入后数据库验证未通过。", 500)
 

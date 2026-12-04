@@ -19,6 +19,7 @@ from app.services.review_validation_service import (
     submit_review_validation,
 )
 from app.storage import database
+from tests.support.database_bytes import checkpointed_bytes
 from tests.test_document_reading import fixed_input, upload_and_units
 from tests.test_review_validation import _seed_awaiting_task
 
@@ -234,10 +235,10 @@ def test_reprocess_preserves_existing_review_and_self_checks(suffix, tmp_path, i
     # #414: a reprocess rebuilds readable text only, so it adds no chapter for the
     # new revision; the historical ones keep the revision they were built from.
     assert not any(unit['content_revision_id'] == revised.content_revision_id for unit in current_units)
-    before = database.get_default_database_path().read_bytes()
+    before = checkpointed_bytes(database.get_default_database_path())
     assert client.get(f"/api/documents/{doc}/history/{record['attemptId']}").json() == record
     assert client.get(f"/api/recall/reviews/{review['reviewTaskId']}").json()['question'] == task
-    assert database.get_default_database_path().read_bytes() == before
+    assert checkpointed_bytes(database.get_default_database_path()) == before
 
 
 def test_history_get_readonly_all_revisions_and_review(tmp_path, isolated):

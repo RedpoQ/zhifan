@@ -80,8 +80,8 @@ def count_statements(monkeypatch, read):
     statements: list[str] = []
     original = database.get_readonly_connection
 
-    def traced(db_path=None):
-        connection = original(db_path)
+    def traced(db_path=None, **kwargs):
+        connection = original(db_path, **kwargs)
         connection.set_trace_callback(statements.append)
         return connection
 

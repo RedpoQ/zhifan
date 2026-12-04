@@ -21,6 +21,7 @@ from fastapi.testclient import TestClient
 from app.main import app
 from app.storage import database
 from app.storage.repositories import insert_document
+from tests.support.database_bytes import checkpointed_bytes
 
 
 @pytest.fixture()
@@ -107,12 +108,12 @@ def test_unknown_and_invalid_snapshot_ids_are_mapped(
 def test_reads_do_not_write_the_database(client: tuple[TestClient, Path, Path]) -> None:
     api, db_path, _data_root = client
     snapshot_id = api.post("/api/backups").json()["snapshotId"]
-    before = db_path.read_bytes()
+    before = checkpointed_bytes(db_path)
 
     api.get("/api/backups")
     api.get(f"/api/backups/{snapshot_id}")
 
-    assert db_path.read_bytes() == before
+    assert checkpointed_bytes(db_path) == before
 
 
 def test_backup_of_a_missing_database_is_a_domain_error(
