@@ -136,7 +136,7 @@ export function Sidebar({ collapsed = false, onToggle, onNavigate, mobile = fals
               aria-current={active ? 'page' : false}
               aria-label={item.label}
               title={item.label}
-              className={primaryLinkClass(active)}
+              className={item.id === 'threads' ? primaryLinkClass(active) : linkClass(active)}
               data-nav-id={item.id}
             >
               <Icon icon={item.icon} />
@@ -253,7 +253,7 @@ export function Sidebar({ collapsed = false, onToggle, onNavigate, mobile = fals
           </kbd>
         </Link>
         <div
-          className="pt-1 text-center text-xs leading-tight text-[var(--secondary)]"
+          className="px-3 pt-1 text-left text-xs leading-tight text-[var(--muted)]"
           title={`${APP_DISPLAY_VERSION} 本地版`}
         >
           <span className="sr-only">{`${APP_DISPLAY_VERSION} 本地版`}</span>

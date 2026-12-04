@@ -74,10 +74,10 @@ export function CoachPanelHeader({
   }
 
   return (
-    <header data-testid="agent-panel-header" className="relative z-10 shrink-0 border-b border-[var(--border)] px-2 pb-2 md:px-3">
-      <div className="flex h-9 items-center gap-1">
+    <header data-testid="agent-panel-header" className="relative z-10 shrink-0">
+      <div className="flex h-9 items-center gap-1 border-b border-[var(--border)] px-2 md:px-3">
         <p className="min-w-0 flex-1 truncate text-sm font-semibold text-[var(--ink)]">教练</p>
-        {currentContext && boundThreadId && thread?.sourceState === 'ready' ? (
+        {promptsAvailable && currentContext && boundThreadId && thread?.sourceState === 'ready' ? (
           <Button
             type="button"
             variant="secondary"
@@ -193,7 +193,10 @@ export function CoachPanelHeader({
           <Icon icon={X} />
         </Button>
       </div>
-      <p data-testid="agent-context-badge" className="flex min-w-0 gap-1 whitespace-nowrap text-xs text-[var(--secondary)]">
+      <p
+        data-testid="agent-context-badge"
+        className="flex min-w-0 gap-1 whitespace-nowrap border-b border-[var(--border-soft)] bg-[var(--surface)] px-2 py-1 text-xs text-[var(--secondary)] md:px-3"
+      >
         <span className="min-w-0 truncate" title={unit}>{unit ?? '未关联学习单元'}</span>
         <span aria-hidden="true">{' · '}</span>
         <span className="shrink-0">{source}</span>

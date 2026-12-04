@@ -47,7 +47,7 @@ export const TopNav = forwardRef<HTMLDivElement, TopNavProps>(function TopNav(
       data-tauri-drag-region
       className={
         compact
-          ? 'flex min-h-11 shrink-0 items-center gap-1.5 border-b border-[var(--border)] bg-[var(--panel-bg)]/90 px-2.5 backdrop-blur-sm md:h-9 md:min-h-9 md:px-3'
+          ? 'flex min-h-11 shrink-0 items-center gap-1 border-b border-[var(--border)] bg-[var(--panel-bg)]/90 px-2 backdrop-blur-sm md:h-9 md:min-h-9 md:px-3'
           : 'flex min-h-11 shrink-0 items-center gap-2 border-b border-[var(--border)] bg-[var(--panel-bg)]/90 px-3 backdrop-blur-sm md:h-9 md:min-h-9 md:px-4'
       }
     >
@@ -65,7 +65,7 @@ export const TopNav = forwardRef<HTMLDivElement, TopNavProps>(function TopNav(
         {tabs ?? null}
       </div>
       {actions ? (
-        <div className={compact ? 'flex shrink-0 items-center gap-1.5' : 'flex shrink-0 items-center gap-2'}>
+        <div className={compact ? 'flex shrink-0 items-center gap-1' : 'flex shrink-0 items-center gap-2'}>
           {actions}
         </div>
       ) : null}

@@ -43,7 +43,7 @@ export function WorkbenchViewBar({
       ref={(node) => {
         containerRef.current = node
       }}
-      className="relative flex min-w-0 items-center gap-1 overflow-x-auto rounded-control bg-[var(--surface-soft)] p-1"
+      className="relative flex min-w-0 max-w-full items-center gap-1 overflow-x-auto rounded-control bg-[var(--surface-soft)] p-1"
       role="tablist"
       aria-label="学习视图切换"
     >
@@ -69,10 +69,10 @@ export function WorkbenchViewBar({
             data-motion-active={selected ? 'true' : undefined}
             aria-keyshortcuts={`Control+${viewShortcutKey(spec)} Meta+${viewShortcutKey(spec)}`}
             aria-describedby={status ? `workbench-view-status-${spec.id}` : undefined}
-            title={`${viewTitle(spec)}（${shortcut}）`}
+            title={`${viewTitle(spec)}（${shortcut}）${status ? ` · ${status.text}` : ''}`}
             data-testid={`workbench-view-${spec.id}`}
             onClick={() => onSelect(spec.id)}
-            className={`relative z-10 min-h-8 shrink-0 whitespace-nowrap rounded-control px-3 text-xs transition-colors focus-visible:outline-2 focus-visible:outline-[var(--ring)] ${
+            className={`relative z-10 min-h-8 shrink-0 whitespace-nowrap rounded-control px-2 text-xs transition-colors focus-visible:outline-2 focus-visible:outline-[var(--ring)] @[720px]:px-3 ${
               selected
                 ? `${ready ? 'bg-transparent' : 'bg-[var(--panel-bg)]'} font-medium text-[var(--ink)]`
                 : 'text-[var(--secondary)] hover:bg-[var(--state-hover)]'
@@ -86,7 +86,7 @@ export function WorkbenchViewBar({
                 id={`workbench-view-status-${spec.id}`}
                 data-testid={`workbench-view-status-${spec.id}`}
                 data-state={status.phase}
-                className="ml-1 whitespace-nowrap text-[var(--muted)]"
+                className="ml-1 hidden whitespace-nowrap text-[var(--muted)] @[720px]:inline"
               >
                 {status.text}
               </span>
@@ -100,7 +100,7 @@ export function WorkbenchViewBar({
         aria-haspopup="dialog"
         onClick={onOpenMap}
         data-testid="workbench-view-map"
-        className="h-8 min-h-8 shrink-0 gap-1 whitespace-nowrap px-3 text-xs"
+        className="h-8 min-h-8 shrink-0 gap-1 whitespace-nowrap px-2 text-xs @[720px]:px-3"
       >
         <Icon icon={GitBranch} className="h-4 w-4" />
         导图

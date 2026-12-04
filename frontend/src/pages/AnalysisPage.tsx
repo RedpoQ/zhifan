@@ -776,15 +776,10 @@ function PathUnitRow({
         </div>
       </button>
 
-      <div className="col-span-2 space-y-3">
-        {/* 内容优先的主入口：直接把单元作为 reading 标签打开，不需要回列表。 */}
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="text-xs text-[var(--secondary)]">
-            在中央工作区以标签打开这个单元；切换单元不需要回到学习地图。
-          </p>
-          <OpenUnitInWorkspace unit={item.unit} />
-        </div>
-        <Separator />
+      <div className="col-span-2 flex flex-wrap items-center justify-between gap-2 pt-1">
+        <OpenUnitInWorkspace unit={item.unit} />
+      </div>
+      <div className="col-span-2 border-t border-[var(--border-soft)] pt-3">
         <UnitActions unit={item.unit} onOpen={onOpen} />
       </div>
       </Card>
@@ -904,7 +899,7 @@ function OpenUnitInWorkspace({ unit }: { unit: LearningUnitResponse }) {
   return (
     <Button
       type="button"
-      variant="primary"
+      variant="secondary"
       title="在中央工作区以标签打开这个单元，不需要回列表"
       onClick={() => {
         openContent({ kind: 'reading', documentId: unit.documentId, unitId: unit.id })

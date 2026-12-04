@@ -406,7 +406,7 @@ export function ThreadExplainPane({
     selectedRead && selectedRead.key === selectedArtifactId ? selectedRead.read : null
 
   return (
-    <div className="space-y-4">
+    <div className="mx-auto w-full max-w-[68ch] space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-soft)] pb-2">
         <div className="flex flex-wrap items-center gap-2">
           <Button

@@ -255,6 +255,12 @@
     border-color var(--duration-micro) var(--ease-desktop);
 }
 
+@media (max-width: 767px) {
+  .app-shell[data-window-focused="false"] [data-shell-leaf="agent"] {
+    opacity: 1;
+  }
+}
+
 .app-shell[data-window-focused="false"] .shell-resizer {
   opacity: 0.65;
   transition: opacity var(--duration-micro) var(--ease-desktop);

@@ -704,35 +704,39 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
   }
 
   const topbarToolbar = (
-    <div className="flex min-w-0 flex-1 items-center justify-between gap-2">
-      <div className="flex min-w-0 flex-1 items-center gap-2">
+    <div className="@container flex min-w-0 flex-1 items-center justify-between gap-2">
+      <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
         <h1
-          className={`min-w-0 truncate ${WORKBENCH_HEADER_TITLE}`}
+          className={`min-w-[4rem] flex-1 truncate ${WORKBENCH_HEADER_TITLE}`}
           title={`${thread.title || '学习线程'} · rev.${thread.revision}`}
           data-thread-revision={thread.revision}
         >
           {thread.title || '学习线程'}
         </h1>
         {dueDateLabel && (
-          <span className="hidden shrink-0 items-center gap-1 rounded-full bg-[var(--surface-soft)] px-2 py-1 text-xs tabular-nums text-[var(--secondary)] sm:inline-flex">
-            <Icon icon={Calendar} className="h-5 w-5" />
+          <span className="hidden shrink-0 items-center gap-1 rounded-full bg-[var(--surface-soft)] px-2 py-1 text-xs tabular-nums text-[var(--secondary)] @[760px]:inline-flex">
+            <Icon icon={Calendar} className="h-4 w-4" />
             {dueDateLabel}
           </span>
         )}
-        <ReleaseBadge learningUnitId={learningUnitId} />
+        <span className="hidden shrink-0 @[640px]:inline-flex">
+          <ReleaseBadge learningUnitId={learningUnitId} />
+        </span>
         <Button
           type="button"
           variant="secondary"
           aria-expanded={editingMeta}
-          className="h-8 min-h-8 shrink-0 gap-1 whitespace-nowrap px-3 text-xs"
+          aria-label={editingMeta ? '收起任务调整' : '调整任务'}
+          title={editingMeta ? '收起' : '调整任务'}
+          className="h-8 min-h-8 shrink-0 gap-1 whitespace-nowrap px-2 text-xs @[540px]:px-3"
           onClick={() => setEditingMeta((prev) => !prev)}
         >
-          <Icon icon={SlidersHorizontal} className="h-5 w-5 text-[var(--secondary)]" />
-          <span>{editingMeta ? '收起' : '调整任务'}</span>
+          <Icon icon={SlidersHorizontal} className="h-4 w-4 text-[var(--secondary)]" />
+          <span className="hidden @[540px]:inline">{editingMeta ? '收起' : '调整任务'}</span>
         </Button>
       </div>
 
-      <div className="flex shrink-0 items-center gap-2">
+      <div className="flex min-w-0 shrink-0 items-center gap-2">
         <WorkbenchViewBar active={view} onSelect={selectView} onOpenMap={() => setMapOpen(true)} statuses={viewStatuses} />
         {!topNavSlot && (
           <Button
@@ -741,7 +745,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
             className="h-8 min-h-8 shrink-0 whitespace-nowrap px-3 text-xs"
             onClick={() => openAgentAndFocus()}
           >
-            <Icon icon={Sparkles} className="h-5 w-5" />
+            <Icon icon={Sparkles} className="h-4 w-4" />
             教练
           </Button>
         )}
@@ -889,7 +893,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
 
               <div
                 data-testid="thread-task-overview"
-                className="max-w-[68ch] space-y-3 border-t border-[var(--border-soft)] pt-4 text-sm"
+                className="mx-auto w-full max-w-[68ch] space-y-3 border-t border-[var(--border-soft)] pt-4 text-sm"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h2 className="text-xs font-semibold tracking-wide text-[var(--secondary)]">

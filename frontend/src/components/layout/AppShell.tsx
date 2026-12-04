@@ -371,7 +371,7 @@ export function AppShell() {
                     title={`快速跳转（${commandPaletteShortcutLabel()}）`}
                     className={
                       isHalfScreen
-                        ? 'h-8 min-h-8 gap-1 border border-[var(--border)] bg-[var(--surface)] px-1.5 text-xs text-[var(--secondary)] hover:border-[var(--border-strong)] hover:bg-[var(--state-hover)] hover:text-[var(--ink)]'
+                        ? 'h-8 min-h-8 gap-1 border border-[var(--border)] bg-[var(--surface)] px-2 text-xs text-[var(--secondary)] hover:border-[var(--border-strong)] hover:bg-[var(--state-hover)] hover:text-[var(--ink)]'
                         : 'h-8 min-h-8 gap-2 border border-[var(--border)] bg-[var(--surface)] px-2 text-xs text-[var(--secondary)] hover:border-[var(--border-strong)] hover:bg-[var(--state-hover)] hover:text-[var(--ink)]'
                     }
                     onClick={() => setPaletteOpen(true)}

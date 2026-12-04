@@ -292,11 +292,11 @@ export function CoachRecommendations({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="font-semibold text-[var(--ink)]">{rec.title}</p>
               {rec.status === 'accepted' ? (
-                <span className="rounded-control bg-[var(--panel-bg)] px-2 py-0.5 text-[11px] font-medium text-[var(--secondary)]">
+                <span className="rounded-control bg-[var(--panel-bg)] px-2 py-1 text-xs font-medium text-[var(--secondary)]">
                   {explainAlreadyStarted(rec) ? '已发起' : '已采纳'}
                 </span>
               ) : rec.status === 'expired' ? (
-                <span className="rounded-control bg-[var(--panel-bg)] px-2 py-0.5 text-[11px] font-medium text-[var(--secondary)]">
+                <span className="rounded-control bg-[var(--panel-bg)] px-2 py-1 text-xs font-medium text-[var(--secondary)]">
                   已过期
                 </span>
               ) : null}
@@ -327,7 +327,7 @@ export function CoachRecommendations({
                 data-feedback-reason={feedback.reason ?? undefined}
                 className={
                   feedback.kind === 'error'
-                    ? 'space-y-1.5 rounded-control border border-[var(--error-border)] bg-[var(--error-bg)] p-2 text-[var(--error-text)]'
+                    ? 'space-y-2 rounded-control border border-[var(--error-border)] bg-[var(--error-bg)] p-2 text-[var(--error-text)]'
                     : 'text-[var(--secondary)]'
                 }
               >
