@@ -178,8 +178,15 @@ def generate_structured_pack(
         "requestedFocus": (focus_hint or "")[:400],
     }
     client, _ = require_client()
+    # A pack is one structured answer for 3 questions with an explanation on
+    # every option, so it needs room of its own: the client default is a 30 s
+    # timeout with a small completion budget, and a real gateway call was
+    # measured to exceed that (#449 CLI run: 503 MODEL_GENERATION_FAILED,
+    # details.reason=LLMRequestError). Same treatment the explainer got in #447.
     reply = _nonempty_output(
         client.answer_with_context(
+            max_tokens=4000,
+            timeout_seconds=120.0,
             question=(
                 "请根据这份学习记录生成一套结构化随堂练习，并只返回一个 JSON 对象（不要 "
                 "Markdown 代码围栏）。要求：\n"

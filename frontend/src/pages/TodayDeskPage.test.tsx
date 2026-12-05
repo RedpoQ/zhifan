@@ -2,7 +2,8 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { generateLearningUnits, uploadDocument } from '@/lib/api'
+import { generateLearningUnits, getUnitsPolicy, uploadDocument } from '@/lib/api'
+import { resetUnitsPolicyCache } from '@/lib/units-policy'
 import { getTodayReviews } from '@/lib/clients/release'
 import { listReviewSessions, listTodayChecks, type ReviewSession, type TodayCheckItem } from '@/lib/clients/review'
 import {
@@ -21,6 +22,7 @@ vi.mock('@/lib/api', async (importOriginal) => {
     uploadDocument: vi.fn(),
     getDocumentById: vi.fn(),
     generateLearningUnits: vi.fn(),
+    getUnitsPolicy: vi.fn(),
   }
 })
 
@@ -146,6 +148,10 @@ describe('TodayDeskPage (S1 + S2)', () => {
       items: [], remainingToday: 0, deferredReason: null,
     })
     listStudyThreadsMock.mockResolvedValue({ threads: [], nextCursor: null })
+    // 允许"立即拆章"的一侧：这些用例描述的是前端一步进入第 1 章的能力。
+    // 开关在模块内缓存，先清缓存再给答案，否则同一文件里后面的用例会读到上一轮的值。
+    resetUnitsPolicyCache()
+    vi.mocked(getUnitsPolicy).mockResolvedValue({ onDemand: false })
   })
 
   it('renders quick-start bar, two body cards, empty states, and removes the long problem form', async () => {
@@ -252,6 +258,33 @@ describe('TodayDeskPage (S1 + S2)', () => {
     )
     await waitFor(() => expect(screen.getByTestId('route-probe')).toHaveTextContent('/threads/thread-unit-1'))
     expect(JSON.parse(localStorage.getItem('zhifan.current-document')!).id).toBe('doc-md-1')
+  })
+
+  it('落地产品默认：按需组织时导入只进资料，不自动拆章也不建线程', async () => {
+    resetUnitsPolicyCache()
+    vi.mocked(getUnitsPolicy).mockResolvedValue({ onDemand: true })
+    uploadDocumentMock.mockResolvedValue({
+      documentId: 'doc-md-2',
+      title: '主动回忆',
+      fileName: 'active.md',
+      pageCount: 1,
+      chunkCount: 2,
+      status: 'ready',
+      errorMessage: null,
+    })
+
+    renderTodayDesk()
+    const quickStart = await screen.findByTestId('today-quick-start')
+    fireEvent.drop(quickStart, {
+      dataTransfer: { files: [new File(['# Active recall'], 'active.md')] },
+    })
+
+    await waitFor(() =>
+      expect(screen.getByTestId('route-probe')).toHaveTextContent('/analysis/doc-md-2'),
+    )
+    // 产品默认是「组织是显式动作」：这两个调用不发生才是对的。
+    expect(generateLearningUnitsMock).not.toHaveBeenCalled()
+    expect(createStudyThreadMock).not.toHaveBeenCalled()
   })
 
   it('states what each quick-start entry produces and never promises a prepared study unit', async () => {

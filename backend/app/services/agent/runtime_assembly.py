@@ -70,7 +70,14 @@ DSH_BIN_ENV = "ZHIFAN_DSH_BIN"
 EXPECTED_DSH_VERSION = "0.2.1-rc.5"
 #: Pinned from the DSH 0.2.1-rc.5 runtime used for the product security
 #: acceptance (2026-11-15); any binary change requires re-running that review.
-DSH_PROBE_TIMEOUT_SECONDS = 3.0
+#:
+#: Raised from 3.0 s on 2026-12-05: the packaged Windows build reported
+#: ``no_runtime`` on every start with ``DSH probe failed (TimeoutExpired)``, so the
+#: sidebar could never hold a conversation. A cold ``--dump-config`` on that machine
+#: (Node v24.14.1 over the bundled runtime) exceeds 3 s, while a warm ``--version``
+#: takes 0.21 s - the bound was measuring disk temperature, not the harness. 20 s
+#: still bounds a wedged probe; it does not weaken the version/module checks.
+DSH_PROBE_TIMEOUT_SECONDS = 20.0
 # IDs captured from the pinned rc.5 sdk profile. Reject additions, removals and
 # unexpected composition changes until the new profile has been reviewed.
 EXPECTED_SDK_MODULE_IDS = frozenset((
@@ -388,6 +395,19 @@ def resolve_dsh_launch(explicit: Path | None = None) -> tuple[str, ...]:
     return ()
 
 
+def _publish_rejection(services, detail: str) -> None:
+    """Record why this attempt failed, so ``GET /api/agent/capability`` can say it.
+
+    Kept separate from logging: the log is for us, the detail is for the user who
+    sees "Agent 暂不可用" and needs to know whether to configure a key, install a
+    runtime, or wait for a probe.
+    """
+
+    note = getattr(services.runtimes, "note_assembly_detail", None)
+    if callable(note):
+        note(detail)
+
+
 def register_persisted_runtime(
     services,
     *,
@@ -404,9 +424,9 @@ def register_persisted_runtime(
 
     launch = resolve_dsh_launch(dsh_bin)
     if not launch:
-        logger.warning(
-            "agent runtime assembly rejected: no usable DSH executable (no_runtime)"
-        )
+        reason = "找不到可执行的 DSH 运行时（既没有显式 dsh_bin，也没有安装 runtime 包）"
+        logger.warning("agent runtime assembly rejected: no usable DSH executable (no_runtime)")
+        _publish_rejection(services, reason)
         return False
 
     try:
@@ -420,6 +440,7 @@ def register_persisted_runtime(
             "agent runtime assembly rejected (no_runtime): %s",
             str(exc),
         )
+        _publish_rejection(services, f"运行时探测失败：{exc}")
         return False
     logger.info("agent runtime security probes passed in %.3fs", probe_seconds)
 
@@ -442,6 +463,7 @@ def register_persisted_runtime(
             "convergence patch could not be written: %s",
             exc,
         )
+        _publish_rejection(services, f"运行时目录或收敛补丁写入失败：{exc}")
         return False
 
     # A crash can leave a prepared run directory or a per-run DSH home behind.
@@ -507,8 +529,12 @@ def start_persisted_runtime_assembly(
             )
         except Exception as exc:  # noqa: BLE001 - a background thread must not die loudly
             logger.warning("Agent runtime assembly failed in background: %s", exc)
+            _publish_rejection(services, f"运行时装配异常：{exc}")
         finally:
-            services.runtimes.finish_assembly(assembled=assembled)
+            services.runtimes.finish_assembly(
+                assembled=assembled,
+                detail=getattr(services.runtimes, "assembly_detail", None),
+            )
 
     logger.info("agent runtime assembly started in background (business ready does not wait)")
     # daemon: a process that exits mid-probe must not wait for the harness.

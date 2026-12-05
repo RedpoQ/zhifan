@@ -6,6 +6,7 @@ import {
   type IpcRequestPayload,
   type IpcResult,
 } from './desktop-api'
+import { DEV_BACKEND_ORIGIN, usesDevBackend } from './dev-backend'
 
 export type TransportRequest = {
   method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
@@ -30,7 +31,10 @@ export type Transport = {
 
 const DEFAULT_API_BASE_URL = 'http://127.0.0.1:8010'
 
-export const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || DEFAULT_API_BASE_URL).replace(/\/+$/, '')
+// 开发后端优先：设置了 `VITE_DEV_BACKEND_URL` 时窗口直连它，否则用 VITE_API_BASE_URL。
+export const API_BASE_URL = (
+  DEV_BACKEND_ORIGIN || import.meta.env.VITE_API_BASE_URL || DEFAULT_API_BASE_URL
+).replace(/\/+$/, '')
 
 function backendUnreachableMessage() {
   try {
@@ -242,7 +246,8 @@ let cachedTransport: Transport | undefined
 export function getTransport(): Transport {
   if (!cachedTransport) {
     // `isTauri` is resolved at module import time, matching desktop-api's guard.
-    cachedTransport = isTauri ? ipcTransport : httpTransport
+    // 开发后端模式下窗口也走 HTTP：后端由 uvicorn --reload 托管，不归 shell 管。
+    cachedTransport = usesDevBackend ? httpTransport : isTauri ? ipcTransport : httpTransport
   }
   return cachedTransport
 }
