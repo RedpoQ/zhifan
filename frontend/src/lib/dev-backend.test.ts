@@ -2,7 +2,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 /**
  * 开发后端开关的契约：设了 `VITE_DEV_BACKEND_URL` 就走 HTTP，没设就保持原样。
- * 断言的是"窗口连哪里"，不是实现细节。
+ *
+ * 这里不伪造 `window.__TAURI__`：架构门禁 G9 规定只有 `lib/desktop-api.ts` 能碰
+ * Tauri（测试文件也算）。因此"窗口里不再向 Rust 要后端状态"这条由真实运行验证
+ * （docs/DEVELOPMENT_ENVIRONMENT.md 的实测表），单测只钉住可观察的接缝：地址解析、
+ * 传输选择、健康探测的端口。
  */
 
 async function loadModules(devUrl: string | undefined) {
@@ -44,37 +48,29 @@ describe('开发后端模式', () => {
     expect(dev.devBackendPort()).toBe(8123)
   })
 
-  it('API_BASE_URL 跟随开发后端，否则接口会打到 IPC 端口', async () => {
+  it('API_BASE_URL 跟随开发后端，否则接口会打到别处', async () => {
     const { transport } = await loadModules('http://127.0.0.1:8123')
     expect(transport.API_BASE_URL).toBe('http://127.0.0.1:8123')
   })
-})
 
-describe('窗口里的后端状态', () => {
-  it('开发后端模式下不向 Rust 要状态，而是探 HTTP', async () => {
+  it('后端状态从开发后端的 /health 读，而不是假装成桌面托管', async () => {
     const { api } = await loadModules('http://127.0.0.1:8123')
-    const invoked: string[] = []
-    // @ts-expect-error 测试里没有 Tauri 注入
-    globalThis.__TAURI__ = {
-      core: { invoke: async (cmd: string) => (invoked.push(cmd), null) },
-    }
     const fetchSpy = vi
       .spyOn(globalThis, 'fetch')
       .mockResolvedValue(new Response('{"status":"ok"}', { status: 200 }))
     try {
       const status = await api.getBackendStatus()
-      expect(invoked).toEqual([])
       expect(fetchSpy).toHaveBeenCalledWith(
         'http://127.0.0.1:8123/health',
         expect.objectContaining({ signal: expect.anything() }),
       )
       expect(status.healthy).toBe(true)
       expect(status.port).toBe(8123)
+      // 开发后端不归窗口管：没有子进程，也没有"桌面控制"的事实。
       expect(status.controlled_by_desktop).toBe(false)
+      expect(status.has_child).toBe(false)
     } finally {
       fetchSpy.mockRestore()
-      // @ts-expect-error 清理测试注入
-      delete globalThis.__TAURI__
     }
   })
 })
