@@ -45,6 +45,7 @@
 | 历史决策与取舍 | [DECISIONS.md](DECISIONS.md) 与 [decisions/](decisions/)（ADR 详版） | ACTIVE（追加式） |
 | HTTP / Desktop IPC 形状 | [API_CONTRACT.md](API_CONTRACT.md)（部分历史）/ [DESKTOP_IPC_PROTOCOL.md](DESKTOP_IPC_PROTOCOL.md)（FROZEN）；接口清单核对源码 | 混合 |
 | 学习单元 release 批量读取与错误码 | [RELEASE_API_CONTRACT.md](RELEASE_API_CONTRACT.md) | ACTIVE |
+| 跨线程记忆的选择策略、作用域规则与 DSH 压缩边界（#148 设计交付物） | [architecture/LONGTERM_MEMORY_CONTRACT.md](architecture/LONGTERM_MEMORY_CONTRACT.md) | `DRAFT`（未裁决，不得当验收依据） |
 | 桌面诊断日志 | [DIAGNOSTIC_LOGS.md](DIAGNOSTIC_LOGS.md) | ACTIVE |
 | 生成式 HTML 预览边界 | [EXPLAINER_HTML_EXPORT.md](EXPLAINER_HTML_EXPORT.md) | ACTIVE |
 | 开发环境与解释器 | [DEVELOPMENT_ENVIRONMENT.md](DEVELOPMENT_ENVIRONMENT.md) + [TEST_GATE](TEST_GATE.md) | ACTIVE |
@@ -90,6 +91,7 @@
 | [DESKTOP_V1_BASELINE.md](architecture/DESKTOP_V1_BASELINE.md) | `ARCHIVED` | W0 实施基线快照 |
 | [STUDY_THREAD_V1_HANDOFF.md](architecture/STUDY_THREAD_V1_HANDOFF.md) / [STUDY_THREAD_AGENT_READ_CONTRACT.md](architecture/STUDY_THREAD_AGENT_READ_CONTRACT.md) | `ACTIVE`（联调约定） | 学习线程的数据所有权与 Agent 只读接口 |
 | [LEARNING_AGENT_CONTRACT.md](architecture/LEARNING_AGENT_CONTRACT.md) | `DRAFT` | 实体/owner/事务的提案（导航与阶段次序属历史） |
+| [LONGTERM_MEMORY_CONTRACT.md](architecture/LONGTERM_MEMORY_CONTRACT.md) | `DRAFT` | 三层记忆归属、召回键与拒绝规则、作用域复用点、与 DSH compaction 的优先级与非目标（#148） |
 | [LEARNING_METRICS.md](architecture/LEARNING_METRICS.md) | `DRAFT` | 学习效果指标与开放测试方案（研究提案） |
 | [TEACHING_MODULE_CONTRACT.md](architecture/TEACHING_MODULE_CONTRACT.md) / [LEARNING_VISUAL_EXPLAINER_HANDOFF.md](architecture/LEARNING_VISUAL_EXPLAINER_HANDOFF.md) | `DRAFT` / `ARCHIVED` | 教学模块切片契约 / 图解交接快照 |
 | [GOAL_COMPLETION_CONFIRMATION_PROOF.md](architecture/GOAL_COMPLETION_CONFIRMATION_PROOF.md) | 证据文档 | 目标完成确认迁移的理由与反例 |
