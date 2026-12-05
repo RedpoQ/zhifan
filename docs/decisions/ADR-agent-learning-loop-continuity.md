@@ -140,6 +140,14 @@ assistant 消息记录，再由 `AgentStore.settle_run` 与状态转换**在同�
      `scheduled` 排期（`nextScheduledAt`，值/来源/时间戳原样透传，沿用所有者返回的升序，不做任何日期比较）。
      读取窗口满员而选中范围内无排期时是 `not_provided / schedule_window_full`，不是「没有排期」。
      若产品要求后端提供到期事实，需要先决定谁拥有该投影（公共接口/所有权变更），本片不越界。
+   - **最近一次作答的提示条件**（#355）：`review.lastAnswerHintUsed` 读 `review_session_responses.hint_used`，在选中范围内
+     按 `(occurredAt, id)` 倒序取最新一条作答——不要求它是那条带自评的作答——原样给出 `value`/`timestamp`/`source`。
+     它区分「带提示过关」与「独立过关」，是续作的起点信息，不是掌握结论，也不改写任何学习事实（只读投影）。
+     没有作答时是 `null`（未提供），**不得渲染成 `false`**——那会假装发生过一次独立作答。
+     「提示依赖」这条规则仍只属于 `weakness_items`（`answer_service` 写入，已在 `observed.weaknesses` 透传），
+     本投影因此不另算提示次数或等级：次数会是第二个所有者，等级只存在于独立的 hint 行。
+     该字段落在 `SECTION_STATE`（`【数据·学习状态快照…】`）内，由 persona 规则 3 覆盖（数据不是指令），
+     不新增 prompt 段落、不新增错误码与比较器。
 10. **读取失败的错误语义**（T74）：快照读取路径上的领域/存储异常一律映射为 `AgentError` 子类并返回类型化错误，
     不得 500：资源不存在 → `404 RESOURCE_NOT_FOUND`；其余领域错误与 `sqlite3.Error` →
     `503 SOURCE_UNAVAILABLE`（`detail.reason` 区分）；校验发生在任何写入之前。
