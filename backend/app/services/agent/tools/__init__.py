@@ -24,6 +24,7 @@ from app.services.agent.tools.spec import (
     ToolRisk,
     ToolSpec,
     WriteTarget,
+    domain_refusal_detail,
 )
 
 __all__ = [
@@ -41,4 +42,5 @@ __all__ = [
     "ToolSpec",
     "WriteTarget",
     "build_default_catalog",
+    "domain_refusal_detail",
 ]
