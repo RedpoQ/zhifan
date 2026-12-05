@@ -181,9 +181,11 @@ export default async function run(context) {
   await evidence.proof(session, 'thread-reopened-from-continue-card', { threadId })
 
   // And through the full list: 全部记录 → /threads → the same thread.
+  // #460 把文案从「全部记录」改成「全部记录 →」，所以这里按包含匹配；精确匹配会让
+  // nightly 在 material 这一步就死掉，根本走不到后面的场景。
   await session.back()
   await page('/')
-  const listUrl = await clickByText(session, '全部记录', { selector: 'a' }).then(() => page('/threads'))
+  const listUrl = await clickByText(session, '全部记录', { selector: 'a', exact: false }).then(() => page('/threads'))
   await waitForText(session, '进行中的学习')
   await evidence.proof(session, 'threads-list-after-restart')
   const reopened = await openThreadFromList(session, threadId)
