@@ -3,7 +3,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ThreadExplainPane } from '@/components/study-thread/ThreadExplainPane'
-import { getArtifact, getUnitExplanation } from '@/lib/clients/artifacts'
+import { ArtifactApiError, getArtifact, getUnitExplanation } from '@/lib/clients/artifacts'
 import { listConversationArtifacts } from '@/lib/clients/agent'
 import type { StudyThread } from '@/lib/clients/study-threads'
 import { paneContentStore } from '@/lib/study-thread/pane-content-state'
@@ -81,7 +81,10 @@ beforeEach(() => {
 
 describe('中央锚点幂等（#217）', () => {
   it('同一份工件重复定位时不新建第二个视图，也不重读工件', async () => {
-    getExplanationMock.mockResolvedValue(null)
+    // 本节还没有缓存讲解：这条只关心锚点，不关心讲解内容。
+    getExplanationMock.mockRejectedValue(
+      new ArtifactApiError('RESOURCE_NOT_FOUND', '没有缓存', 404),
+    )
     getArtifactMock.mockResolvedValue({
       artifactId: 'art-card',
       kind: 'openui',
