@@ -130,6 +130,53 @@ fn window_close_behavior(event: WindowLifecycleEvent) -> WindowCloseBehavior {
     }
 }
 
+/// The two run-loop facts that end the process.
+///
+/// `tauri::App::run` never returns: it hands control to the platform event loop
+/// and exits the process with `std::process::exit` (tauri 2.11.3 `app.rs`). A
+/// `diag(..)` call written after `.run()` is therefore unreachable, which is why
+/// both facts below are recorded from **inside** the run callback, where the
+/// event loop still delivers them before the process goes away.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ExitChainEvent {
+    /// The event loop accepted an exit request. Both `AppHandle::exit` and the
+    /// platform destroying the last remaining window report it.
+    ExitRequested,
+    /// The event loop is being destroyed; `std::process::exit` follows.
+    Exit,
+}
+
+fn exit_chain_diag(event: ExitChainEvent) -> DiagEvent {
+    match event {
+        ExitChainEvent::ExitRequested => DiagEvent::AppExitRequested,
+        ExitChainEvent::Exit => DiagEvent::ProcessExit,
+    }
+}
+
+/// Which exit-chain fact, if any, one run-loop event reports.
+fn exit_chain_event(event: &tauri::RunEvent) -> Option<ExitChainEvent> {
+    match event {
+        tauri::RunEvent::ExitRequested { .. } => Some(ExitChainEvent::ExitRequested),
+        tauri::RunEvent::Exit => Some(ExitChainEvent::Exit),
+        _ => None,
+    }
+}
+
+/// Map one exit-chain fact to the diagnostic to persist, or `None` when it is a
+/// repeat of a request already recorded.
+///
+/// Tauri reports an exit request from two places — the programmatic
+/// `AppHandle::exit` and "the last window was destroyed" — and one close can
+/// reach both. One close is one exit request, so it is recorded once: the log
+/// keeps one line per event instead of a count that depends on which internal
+/// path happened to run.
+fn exit_chain_record(event: ExitChainEvent, requested: &AtomicBool) -> Option<DiagEvent> {
+    if event == ExitChainEvent::ExitRequested && requested.swap(true, Ordering::SeqCst) {
+        return None;
+    }
+    Some(exit_chain_diag(event))
+}
+
 // ---------------------------------------------------------------------------
 // Window geometry persistence
 // ---------------------------------------------------------------------------
@@ -3027,7 +3074,9 @@ pub fn run() {
                         &state_for_events,
                         "main window close requested; exiting app",
                     );
-                    diag(DiagEvent::AppExitRequested);
+                    // `app.exit_requested` is not recorded here: the run-loop
+                    // callback records it once the event loop actually accepts
+                    // the request (see `exit_chain_event`).
                     window.app_handle().exit(0);
                 }
                 WindowCloseBehavior::CleanupBackendOnly => {
@@ -3052,17 +3101,31 @@ pub fn run() {
             ipc_send,
             ipc_cancel
         ])
-        .run(tauri::generate_context!());
+        .build(tauri::generate_context!());
 
-    if let Err(error) = app_result {
-        // Setup can fail before the background thread acquires the lifecycle
-        // lock. Reap that launch before exiting so it cannot leave a worker.
-        let _ = autostart.join();
-        cleanup_backend(&backend_state, "desktop setup failed");
-        panic!("error while running tauri application: {error}");
-    }
+    let app = match app_result {
+        Ok(app) => app,
+        Err(error) => {
+            // Setup can fail before the background thread acquires the lifecycle
+            // lock. Reap that launch before exiting so it cannot leave a worker.
+            let _ = autostart.join();
+            cleanup_backend(&backend_state, "desktop setup failed");
+            panic!("error while running tauri application: {error}");
+        }
+    };
 
-    diag(DiagEvent::ProcessExit);
+    // Nothing after `run` is reachable (it never returns), so the exit chain is
+    // recorded here, inside the callback: `app.exit_requested` when the event
+    // loop accepts the request, `process.exit` when the loop is being destroyed
+    // (the process exits immediately afterwards).
+    let exit_requested = AtomicBool::new(false);
+    app.run(move |_app_handle, event| {
+        if let Some(chain_event) = exit_chain_event(&event) {
+            if let Some(diag_event) = exit_chain_record(chain_event, &exit_requested) {
+                diag(diag_event);
+            }
+        }
+    });
 }
 
 // ---------------------------------------------------------------------------

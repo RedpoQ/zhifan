@@ -102,6 +102,31 @@ Linux 通道的能力在 Windows 上拿不到，因为 WebView2 不提供可用�
   `#32770` 对话框上不生效），2026-12-04 那次完整 run 记到 `foreground_seconds=1.58`，其余动作
   （点击、表单 `set_value`、关闭、读 UIA）都在后台完成。窗口仍然是 2560×1392 全屏，看得见但不抢焦点。
 - **设不了隔离数据根**。`launch_app` 没有 env 参数，`ZHIFAN_IPC_DATA_DIR` 只能由 Linux 通道设置。
+- **`LOCALAPPDATA` / `APPDATA` 覆盖不搬日志，也不搬 WebView2 profile**。把这两个变量指到运行目录，
+  诊断日志仍在 `C:\Users\<用户>\AppData\Local\com.zhifan.desktop\logs\zhifan-desktop.log`，
+  WebView2 的 profile 也仍在 `…\com.zhifan.desktop\EBWebView`：两者走 Windows 的 known-folder API，
+  不读这两个环境变量。所以 Windows 档的日志归属只能按时间戳 / 字节偏移切片，不能靠「换 HOME」。
+- **数据根隔离成立，但包自带 `data/` 仍会建出三个空目录**。`ZHIFAN_IPC_DATA_DIR` 生效：
+  唯一落库点是 `<run>/data/index/zhifan.sqlite3`（含 `-wal`/`-shm`）；包自带 `data/` 关闭后仍是
+  **0 个文件**，只多了 `documents/`、`index/`、`wrong_questions/` 三个空目录。判「数据根隔离成立」
+  看文件数，不看目录数（#483 实测）。
+
+关闭链路（#485 起四条齐全）：点窗口标题栏的关闭控件后，诊断日志按序出现
+`window.close_requested` → `app.exit_requested` → `window.destroyed` → `process.exit`，随后
+`Get-Process -Name zhifan-desktop` 与 IPC worker 均无残留。
+
+`process.exit` 在 #485 之前**永远不会出现**，不是样本不足：#483 在同一份日志里数到
+`window.close_requested` 67 条、`process.exit` 0 条。原因是它写在 `app.run(...)` 之后，而
+tauri 2.11.3 的 `App::run` 不返回，结束时直接 `std::process::exit`（`tauri-2.11.3/src/app.rs`），
+那段代码不可达。#485 把 `app.exit_requested` / `process.exit` 两条挪进
+`app.run(|_app, event| …)` 回调（`RunEvent::ExitRequested` / `RunEvent::Exit`），口径与事件名不变。
+所以「原生关闭成立」的判据从「两行日志 + 无残留」恢复为「四条日志 + 无残留」。
+
+实测（2026-12-06，Windows 便携包只换入本分支的未打包 release exe，其余不动；
+关闭动作是 UIA 对标题栏「关闭」按钮的 `Invoke`，不是 `CloseMainWindow`、不是强杀）：
+三次关闭 3/3 都是四条齐全且各一条，相邻间隔
+`close_requested → app.exit_requested` 52–53 ms、`→ window.destroyed` 11–18 ms、
+`→ process.exit` 32–37 ms；每次关闭后 `zhifan-desktop`、IPC worker、WebView2 宿主进程数都是 0。
 
 ## 4. 三档产物
 
