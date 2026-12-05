@@ -18,7 +18,16 @@ interface SidebarProps {
   onToggle?: () => void
   onNavigate?: (event?: MouseEvent<HTMLAnchorElement>) => void
   mobile?: boolean
+  /**
+   * 后端未就绪（#428）：外壳照常显示，但依赖数据的区块不在这里出现——学习列表
+   * 不加载（未读取不能显示成「还没有」），导入 / 新建不可用并写明原因。
+   * 默认 `false`，常规桌面外壳的行为一行都不变。
+   */
+  pending?: boolean
 }
+
+/** 未就绪时写入口不可用的原因：用户看到的是它，不是点了没反应。 */
+const PENDING_WRITE_REASON = '本地服务启动中，导入与新建暂不可用'
 
 /**
  * 折叠成图标轨时的命中区几何：导航、导入/新建、底部入口共用这一份。
@@ -29,7 +38,7 @@ interface SidebarProps {
 const COLLAPSED_ICON_BUTTON =
   'mx-auto h-9 min-h-0 w-9 shrink-0 justify-center px-0'
 
-export function Sidebar({ collapsed = false, onToggle, onNavigate, mobile = false }: SidebarProps) {
+export function Sidebar({ collapsed = false, onToggle, onNavigate, mobile = false, pending = false }: SidebarProps) {
   const { pathname } = useLocation()
   const activeNavId = useActiveNavId(pathname)
   const activeUtilityItem = UTILITY_NAV.find((item) => isNavItemActive(item, pathname)) ?? null
@@ -151,31 +160,68 @@ export function Sidebar({ collapsed = false, onToggle, onNavigate, mobile = fals
             </Link>
           )
         })}
-        <button
-          type="button"
-          aria-label="导入或新建"
-          title="导入资料、提问或粘贴片段"
-          data-testid="sidebar-import-trigger"
-          onClick={() => setImportOpen(true)}
-          className={cn(
-            'flex min-h-9 items-center gap-2 rounded-control border border-transparent bg-transparent py-2 text-xs font-medium text-[var(--secondary)] transition-colors hover:border-[var(--border)] hover:bg-[var(--state-hover)] hover:text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]',
-            mobile
-              ? 'w-full justify-start px-3'
-              : collapsed
-                ? COLLAPSED_ICON_BUTTON
-                : 'w-full justify-center px-0 @[130px]:justify-start @[130px]:px-3',
-          )}
-        >
-          <Icon icon={FileUp} />
+        {pending ? (
           <span
+            data-testid="sidebar-import-trigger"
+            aria-disabled="true"
+            title={PENDING_WRITE_REASON}
             className={cn(
-              'truncate whitespace-nowrap',
-              mobile ? 'inline' : collapsed ? 'hidden' : 'hidden @[130px]:inline',
+              'flex min-h-9 cursor-default items-center gap-2 rounded-control border border-transparent bg-transparent py-2 text-xs font-medium text-[var(--muted)]',
+              mobile
+                ? 'w-full justify-start px-3'
+                : collapsed
+                  ? COLLAPSED_ICON_BUTTON
+                  : 'w-full justify-center px-0 @[130px]:justify-start @[130px]:px-3',
             )}
           >
-            导入 / 新建
+            <Icon icon={FileUp} />
+            <span
+              className={cn(
+                'truncate whitespace-nowrap',
+                mobile ? 'inline' : collapsed ? 'hidden' : 'hidden @[130px]:inline',
+              )}
+            >
+              导入 / 新建
+            </span>
           </span>
-        </button>
+        ) : (
+          <button
+            type="button"
+            aria-label="导入或新建"
+            title="导入资料、提问或粘贴片段"
+            data-testid="sidebar-import-trigger"
+            onClick={() => setImportOpen(true)}
+            className={cn(
+              'flex min-h-9 items-center gap-2 rounded-control border border-transparent bg-transparent py-2 text-xs font-medium text-[var(--secondary)] transition-colors hover:border-[var(--border)] hover:bg-[var(--state-hover)] hover:text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]',
+              mobile
+                ? 'w-full justify-start px-3'
+                : collapsed
+                  ? COLLAPSED_ICON_BUTTON
+                  : 'w-full justify-center px-0 @[130px]:justify-start @[130px]:px-3',
+            )}
+          >
+            <Icon icon={FileUp} />
+            <span
+              className={cn(
+                'truncate whitespace-nowrap',
+                mobile ? 'inline' : collapsed ? 'hidden' : 'hidden @[130px]:inline',
+              )}
+            >
+              导入 / 新建
+            </span>
+          </button>
+        )}
+        {pending ? (
+          <p
+            data-testid="sidebar-pending-hint"
+            className={cn(
+              'px-2 pt-1 text-xs leading-4 text-[var(--muted)]',
+              mobile ? 'block' : collapsed ? 'hidden' : 'hidden @[130px]:block',
+            )}
+          >
+            {`${PENDING_WRITE_REASON}。`}
+          </p>
+        ) : null}
         {/*
           #155 的收敛方案 (b)：入口不合并，但差异必须在一句话里说清——
           谁产出什么。折叠或窄栏时隐藏（与导航标签同一套断点）。
@@ -192,11 +238,14 @@ export function Sidebar({ collapsed = false, onToggle, onNavigate, mobile = fals
       </nav>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
-        <SidebarThreadsSection
-          collapsed={Boolean(collapsed && !mobile)}
-          onNavigate={onNavigate ? () => onNavigate() : undefined}
-          refreshNonce={refreshNonce}
-        />
+        {/* 未就绪时不挂载学习列表：它一挂载就会读后端，而「未读取」不能显示成空。 */}
+        {pending ? null : (
+          <SidebarThreadsSection
+            collapsed={Boolean(collapsed && !mobile)}
+            onNavigate={onNavigate ? () => onNavigate() : undefined}
+            refreshNonce={refreshNonce}
+          />
+        )}
       </div>
 
       <ImportOrCreateModal

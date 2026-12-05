@@ -1,3 +1,4 @@
+import { awaitBackendReady, getBackendReadiness } from './backend-readiness'
 import {
   cancelIpc,
   invokeIpc,
@@ -241,13 +242,30 @@ async function sendIpc(req: TransportRequest): Promise<TransportResponse> {
 const httpTransport: Transport = { kind: 'http', send: sendHttp }
 const ipcTransport: Transport = { kind: 'ipc', send: sendIpc }
 
+/**
+ * 业务请求先等启动门的结论，再决定发不发：未就绪时排队（不是失败），启动失败时
+ * 用一条可执行错误结束。见 `backend-readiness.ts`。
+ */
+function gateOnBackendReadiness(base: Transport): Transport {
+  return {
+    kind: base.kind,
+    send(req) {
+      // 就绪时直接发：不额外插入一次 await，既有调用时序一字不变。只有未就绪的
+      // 路径才排队，等一个结论再决定发不发。
+      if (getBackendReadiness() === 'ready') return base.send(req)
+      return awaitBackendReady(req.signal).then(() => base.send(req))
+    },
+  }
+}
+
 let cachedTransport: Transport | undefined
 
 export function getTransport(): Transport {
   if (!cachedTransport) {
     // `isTauri` is resolved at module import time, matching desktop-api's guard.
     // 开发后端模式下窗口也走 HTTP：后端由 uvicorn --reload 托管，不归 shell 管。
-    cachedTransport = usesDevBackend ? httpTransport : isTauri ? ipcTransport : httpTransport
+    const base = usesDevBackend ? httpTransport : isTauri ? ipcTransport : httpTransport
+    cachedTransport = gateOnBackendReadiness(base)
   }
   return cachedTransport
 }

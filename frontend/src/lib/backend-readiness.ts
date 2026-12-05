@@ -1,0 +1,80 @@
+/**
+ * 数据请求闸门：窗口可以先打开，后端不一定已经就绪。
+ *
+ * 桌面启动门（`AppStartupGate`）是**唯一写入者**，它把「本地服务还没就绪 / 已就绪 /
+ * 启动失败」这一件事写成唯一的状态；`transport` 的每一次业务请求都先在这里等一个
+ * 结论，而不是直接打出去拿到一个注定失败的网络错误。
+ *
+ * 为什么放在 transport 而不是各页面：未就绪时窗口里已经有外壳，任何组件（含将来的
+ * 后台恢复逻辑）都可能提前发请求，闸门只有在**统一 client** 这一层才拦得住全部。
+ *
+ * 默认值是 `ready`：浏览器构建（没有启动门）与所有既有调用都保持不变，只有桌面
+ * 启动门挂载后才会把它推成 `pending`。
+ */
+
+export type BackendReadiness = 'pending' | 'ready' | 'failed'
+
+/** 启动失败时排队请求的结束方式：一句可执行的话，不是网络错误原文。 */
+export const BACKEND_NOT_READY_MESSAGE = '本地服务未能就绪，请重试启动后再操作。'
+/** 等待期间调用方自己取消（组件卸载、切换页面）。 */
+export const REQUEST_CANCELLED_MESSAGE = '请求已取消'
+
+let readiness: BackendReadiness = 'ready'
+
+interface Waiter {
+  resolve: () => void
+  reject: (error: Error) => void
+  detach: () => void
+}
+
+const waiters = new Set<Waiter>()
+
+export function getBackendReadiness(): BackendReadiness {
+  return readiness
+}
+
+/**
+ * 写入就绪结论。`pending` 之后的第一次结论（`ready` / `failed`）会一次性释放
+ * 全部排队请求：就绪则按原顺序发出，失败则用同一条可执行错误结束，不会有人
+ * 永远挂在等待里。
+ */
+export function setBackendReadiness(next: BackendReadiness): void {
+  if (readiness === next) return
+  readiness = next
+  if (next === 'pending') return
+
+  // 先清空再释放：释放过程中（例如 flush 里同步发起的下一个请求）不会再排队等待。
+  const settled = [...waiters]
+  waiters.clear()
+  for (const waiter of settled) {
+    waiter.detach()
+    if (next === 'ready') {
+      waiter.resolve()
+    } else {
+      waiter.reject(new Error(BACKEND_NOT_READY_MESSAGE))
+    }
+  }
+}
+
+/**
+ * 等到后端就绪；就绪后立即返回。调用方的 `signal` 被取消时结束等待，不发出请求。
+ */
+export function awaitBackendReady(signal?: AbortSignal): Promise<void> {
+  if (readiness === 'ready') return Promise.resolve()
+  if (readiness === 'failed') return Promise.reject(new Error(BACKEND_NOT_READY_MESSAGE))
+  if (signal?.aborted) return Promise.reject(new Error(REQUEST_CANCELLED_MESSAGE))
+
+  return new Promise<void>((resolve, reject) => {
+    function detach() {
+      signal?.removeEventListener('abort', onAbort)
+    }
+    function onAbort() {
+      waiters.delete(waiter)
+      detach()
+      reject(new Error(REQUEST_CANCELLED_MESSAGE))
+    }
+    const waiter: Waiter = { resolve, reject, detach }
+    waiters.add(waiter)
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
+}

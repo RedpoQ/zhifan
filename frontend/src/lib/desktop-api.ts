@@ -186,6 +186,19 @@ export async function clearDiagnosticLogs(): Promise<number> {
 }
 
 /**
+ * Record the static `frontend.workspace_visible` diagnostic event once the
+ * desktop workspace frame is on screen (#428).
+ *
+ * Read-only and fail-open: it carries no payload (no timing, no path, no user
+ * data), and a missing shell in a browser build is not an error. It marks
+ * "the shell rendered", not "the data is settled" — see the startup docs.
+ */
+export async function recordWorkspaceVisible(): Promise<void> {
+  if (!isTauri) return
+  await invoke<void>('record_frontend_workspace_visible').catch(() => undefined)
+}
+
+/**
  * One generated HTML preview that the desktop shell wrote and handed to the OS.
  *
  * `fileName` is the shell's own content-addressed name inside the application
