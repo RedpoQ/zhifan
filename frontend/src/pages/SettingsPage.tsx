@@ -206,7 +206,7 @@ export function SettingsPage() {
             <span className="inline-flex rounded-full bg-[var(--brand-blue-soft)] px-3 py-1 text-xs font-semibold text-[var(--primary)]">
               当前版本
             </span>
-            <h3 id="settings-about-heading" className="text-xl font-semibold text-[var(--ink)]">
+            <h3 id="settings-about-heading" className={CARD_TITLE}>
               {APP_DISPLAY_VERSION} 桌面版
             </h3>
             <p className={`max-w-[68ch] ${DESCRIPTION}`}>

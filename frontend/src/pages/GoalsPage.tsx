@@ -906,7 +906,7 @@ export function GoalsPage() {
      * 1024），又叠出了第二层左右内边距，白丢 48px 内容宽。
      */
     <section
-      className="min-w-0 space-y-6 text-[var(--ink)] [overflow-wrap:anywhere]"
+      className="w-full max-w-4xl min-w-0 space-y-6 text-[var(--ink)] [overflow-wrap:anywhere]"
       data-goals-page-status="ready"
       data-goal-detail-status={detail ? 'ready' : detailError ? 'error' : detailLoading ? 'loading' : 'none'}
       data-goal-lifecycle-status={goalStatus ?? 'unspecified'}
@@ -1067,7 +1067,9 @@ export function GoalsPage() {
           </p>
         ) : null}
         {listStatus === 'ready' && goals.length === 0 ? (
-          <p data-goals-status="empty">还没有目标。</p>
+          <div className={`${SURFACE_SECTION} p-5 text-sm text-[var(--secondary)]`} data-goals-status="empty">
+            还没有目标。可在上方新建第一个学习目标。
+          </div>
         ) : null}
         <ul className="space-y-3" data-goals-status={listStatus === 'ready' ? (goals.length ? 'ready' : 'empty') : listStatus}>
           {goals.map((goal) => (

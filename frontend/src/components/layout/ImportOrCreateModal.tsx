@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { createPortal } from 'react-dom'
 import { useNavigate } from 'react-router-dom'
 import { FileUp, HelpCircle, StickyNote, X } from 'lucide-react'
 
@@ -168,7 +169,7 @@ function ImportOrCreateDialog({
     }
   }
 
-  return (
+  const modalContent = (
     <div
       className="motion-backdrop-enter fixed inset-0 z-50 flex items-center justify-center bg-[var(--ink)]/30 p-4"
       role="presentation"
@@ -390,4 +391,6 @@ function ImportOrCreateDialog({
       </div>
     </div>
   )
+
+  return typeof document !== 'undefined' ? createPortal(modalContent, document.body) : modalContent
 }

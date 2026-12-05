@@ -91,7 +91,7 @@ export function ReadingBlocks({ reading, chunkId }: ReadingBlocksProps) {
                 {/* Literal untruncated content */}
                 <div className="relative mt-2 min-w-0 max-w-full rounded-lg bg-[var(--surface-soft)]/50 p-4">
                   <pre
-                    className="min-w-0 max-w-full whitespace-pre-wrap break-words break-all font-mono text-sm leading-7 text-foreground"
+                    className="min-w-0 max-w-full whitespace-pre-wrap break-words break-all font-sans text-[15px] leading-[1.7] text-[var(--ink)]"
                     style={{ tabSize: 4 }}
                   >
                     {block.text}

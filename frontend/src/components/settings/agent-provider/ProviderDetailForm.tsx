@@ -434,7 +434,7 @@ export function ProviderDetailForm({
               role="status"
               className="rounded-card border border-[var(--border-soft)] bg-[var(--surface-soft)] px-3 py-2 text-xs leading-relaxed text-[var(--secondary)]"
             >
-              查看中 · 未启用。左侧卡片只是切换查看哪一家服务商，不会改变正在用的那一个。
+              查看中 · 未启用。顶部服务商列表只是切换查看哪一家，不会改变当前正在使用的服务商。
             </p>
           ) : null}
           {dirty ? (

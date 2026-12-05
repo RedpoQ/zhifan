@@ -153,13 +153,12 @@ export function AppShell() {
   const topbarPane = hoistTabs
     ? (workspaceState.layout.panes[workspaceState.focusedPaneId] ?? null)
     : null
-  const isThreadHome = pathname === '/' || pathname === '/threads'
   const isThreadDetail = pathname.startsWith('/threads/')
   const isFullWidthPage =
     isStudy || showsWorkspace || isThreadDetail || pathname.startsWith('/analysis') || pathname.startsWith('/weakness')
   const collapsed = layout.sidebarCollapsed || (isHalfScreen && !halfScreenManualExpand)
 
-  const effectiveAgentOpen = isThreadHome ? false : layout.agentOpen
+  const agentOpen = !settingsMode && layout.agentOpen
 
   /**
    * 折叠/展开的唯一入口：侧栏按钮、命令面板与 ⌘B/Ctrl+B 共用。
@@ -188,7 +187,7 @@ export function AppShell() {
 
       if (event.key === 'Escape') {
         if (event.defaultPrevented || hasModalOpen) return
-        if (isNarrow && effectiveAgentOpen) {
+        if (isNarrow && agentOpen) {
           event.preventDefault()
           setAgentOpen(false)
         }
@@ -217,7 +216,7 @@ export function AppShell() {
       }
 
       if (event.key === '\\' || event.code === 'Backslash') {
-        if (settingsMode || isThreadHome) return
+        if (settingsMode) return
         event.preventDefault()
         setAgentOpen(!layout.agentOpen)
         return
@@ -235,10 +234,9 @@ export function AppShell() {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [
     collapsed,
-    effectiveAgentOpen,
+    agentOpen,
     isHalfScreen,
     isNarrow,
-    isThreadHome,
     layout.agentOpen,
     layout.sidebarCollapsed,
     navigate,
@@ -249,7 +247,7 @@ export function AppShell() {
   const agentRail = isStudy
   const visibility = {
     sidebarCollapsed: collapsed,
-    agentOpen: effectiveAgentOpen,
+    agentOpen,
     sidebarResizable: false,
     agentRail,
   }
@@ -320,7 +318,7 @@ export function AppShell() {
 
   const shellStyle = {
     '--shell-sidebar-width': `${Math.round(fit.widths.sidebar * 100) / 100}px`,
-    '--shell-agent-width': `${Math.round((isNarrow && effectiveAgentOpen ? narrowAgentWidth : fit.widths.agent) * 100) / 100}px`,
+    '--shell-agent-width': `${Math.round((isNarrow && agentOpen ? narrowAgentWidth : fit.widths.agent) * 100) / 100}px`,
   } as CSSProperties
 
   return (
@@ -328,7 +326,7 @@ export function AppShell() {
       ref={shellRef}
       className="app-shell flex h-dvh overflow-hidden bg-[var(--app-bg)] text-[var(--on-surface)] antialiased"
       data-sidebar={collapsed ? 'collapsed' : 'expanded'}
-      data-agent={effectiveAgentOpen ? 'open' : 'closed'}
+      data-agent={agentOpen ? 'open' : 'closed'}
       data-study={isStudy}
       data-settings={settingsMode || undefined}
       data-half-screen={isHalfScreen ? 'true' : undefined}
@@ -385,7 +383,7 @@ export function AppShell() {
                       {commandPaletteShortcutLabel()}
                     </kbd>
                   </Button>
-                  {isStudy || isThreadHome || effectiveAgentOpen ? null : (
+                  {isStudy || agentOpen ? null : (
                     <AgentToggle buttonRef={agentToggleRef} />
                   )}
                 </>
@@ -415,7 +413,7 @@ export function AppShell() {
               </main>
             </TopNavSlotContext.Provider>
           </div>
-          {effectiveAgentOpen ? (
+          {agentOpen ? (
             <PaneResizer
               label="调整 Agent 宽度"
               ratio={agentRatio}
@@ -433,7 +431,7 @@ export function AppShell() {
               className="hidden md:block"
             />
           ) : null}
-          {isNarrow && effectiveAgentOpen && !isThreadHome ? (
+          {isNarrow && agentOpen ? (
             <div
               data-testid="agent-dock-backdrop"
               aria-hidden="true"
@@ -441,42 +439,40 @@ export function AppShell() {
               className="fixed inset-0 z-30 bg-[rgb(20_27_43_/_45%)] backdrop-blur-[1px] md:hidden"
             />
           ) : null}
-          {isThreadHome ? null : (
-            <ErrorBoundary fallback={(_error, reset) => (
-              <aside
-                id="agent-dock"
-                data-shell-leaf="agent"
-                aria-label="Agent"
-                hidden={!layout.agentOpen}
-                style={{ flex: '0 0 auto', width: 'var(--shell-agent-width)', minWidth: 0, contain: 'layout style' }}
-                className={cn(
-                  layout.agentOpen
-                    ? 'flex flex-col overflow-hidden border-l border-[var(--border)] bg-[var(--panel-bg)] shadow-panel'
-                    : 'hidden',
-                  'max-md:fixed max-md:inset-y-0 max-md:right-0 max-md:z-40 md:sticky md:top-0 md:h-dvh',
-                )}
-              >
-                <div className="flex h-9 shrink-0 items-center gap-2 border-b border-[var(--border)] bg-[var(--surface)] px-3">
-                  <p className="min-w-0 flex-1 truncate text-sm font-semibold text-[var(--ink)]">知返 Agent</p>
-                  <Button
-                    variant="ghost"
-                    aria-label="关闭 Agent"
-                    title="关闭 Agent"
-                    className="h-8 min-h-0 w-8 shrink-0 p-0"
-                    onClick={() => setAgentOpen(false)}
-                  >
-                    <Icon icon={X} />
-                  </Button>
-                </div>
-                <div role="status" className="flex min-h-0 flex-1 flex-col items-start gap-3 px-4 py-4 text-sm text-[var(--foreground)]">
-                  <p>这块内容暂时无法显示。如果刚才有运行，它仍会继续；重新加载面板后可以恢复跟踪。</p>
-                  <Button variant="secondary" onClick={reset}>重新加载这块</Button>
-                </div>
-              </aside>
-            )}>
-              <AgentDock rail={isStudy} toggleRef={agentToggleRef} />
-            </ErrorBoundary>
-          )}
+          <ErrorBoundary fallback={(_error, reset) => (
+            <aside
+              id="agent-dock"
+              data-shell-leaf="agent"
+              aria-label="Agent"
+              hidden={!agentOpen}
+              style={{ flex: '0 0 auto', width: 'var(--shell-agent-width)', minWidth: 0, contain: 'layout style' }}
+              className={cn(
+                agentOpen
+                  ? 'flex flex-col overflow-hidden border-l border-[var(--border)] bg-[var(--panel-bg)] shadow-panel'
+                  : 'hidden',
+                'max-md:fixed max-md:inset-y-0 max-md:right-0 max-md:z-40 md:sticky md:top-0 md:h-dvh',
+              )}
+            >
+              <div className="flex h-9 shrink-0 items-center gap-2 border-b border-[var(--border)] bg-[var(--surface)] px-3">
+                <p className="min-w-0 flex-1 truncate text-sm font-semibold text-[var(--ink)]">知返 Agent</p>
+                <Button
+                  variant="ghost"
+                  aria-label="关闭 Agent"
+                  title="关闭 Agent"
+                  className="h-8 min-h-0 w-8 shrink-0 p-0"
+                  onClick={() => setAgentOpen(false)}
+                >
+                  <Icon icon={X} />
+                </Button>
+              </div>
+              <div role="status" className="flex min-h-0 flex-1 flex-col items-start gap-3 px-4 py-4 text-sm text-[var(--foreground)]">
+                <p>这块内容暂时无法显示。如果刚才有运行，它仍会继续；重新加载面板后可以恢复跟踪。</p>
+                <Button variant="secondary" onClick={reset}>重新加载这块</Button>
+              </div>
+            </aside>
+          )}>
+            <AgentDock rail={isStudy} toggleRef={agentToggleRef} />
+          </ErrorBoundary>
         </>
       )}
       <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />

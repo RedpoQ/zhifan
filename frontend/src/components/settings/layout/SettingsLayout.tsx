@@ -49,15 +49,9 @@ export function SettingsLayout({ mainRef }: SettingsLayoutProps) {
           id="main-content"
           ref={mainRef}
           tabIndex={-1}
-          className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto"
+          className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto [scrollbar-gutter:stable]"
         >
-          <div
-            className={
-              activeSection === 'settings-learning'
-                ? 'w-full max-w-[1040px] px-4 pb-12 pt-6 md:px-8 md:pt-8'
-                : 'w-full max-w-[880px] px-4 pb-12 pt-6 md:px-8 md:pt-8'
-            }
-          >
+          <div className="w-full max-w-[880px] px-4 pb-12 pt-6 md:px-8 md:pt-8">
             <Outlet />
           </div>
         </main>

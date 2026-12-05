@@ -80,6 +80,8 @@ export function OpenContentButton({ paneId, store }: OpenContentButtonProps) {
       <button
         ref={triggerRef}
         type="button"
+        aria-label="打开内容"
+        title="打开内容"
         aria-haspopup="dialog"
         aria-expanded={open}
         data-testid={`open-content-trigger-${paneId}`}
@@ -87,7 +89,7 @@ export function OpenContentButton({ paneId, store }: OpenContentButtonProps) {
         className="flex h-7 shrink-0 items-center gap-1 rounded-control px-2 text-xs text-[var(--secondary)] hover:bg-[var(--state-hover)] hover:text-[var(--primary)]"
       >
         <Plus aria-hidden="true" className="h-4 w-4" />
-        <span>打开内容</span>
+        <span className="hidden sm:inline">打开内容</span>
       </button>
       {open ? <OpenContentDialog paneId={paneId} store={store} onClose={close} /> : null}
     </>

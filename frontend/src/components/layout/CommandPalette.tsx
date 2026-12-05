@@ -16,7 +16,7 @@ import {
   X,
   type LucideIcon,
 } from 'lucide-react'
-import { useNavigate } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
 
 import { Icon } from '@/components/ui/icon'
 import {
@@ -34,6 +34,7 @@ import {
   GOALS_PATH,
   UPLOAD_PATH,
   WORKSPACE_PATH,
+  isSettingsPath,
   studyThreadPath,
 } from '@/lib/routes'
 import { useRecentThreadsForPalette } from '@/lib/chrome/palette-recent-cache'
@@ -99,6 +100,7 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
 
 function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
   const navigate = useNavigate()
+  const settingsMode = isSettingsPath(useLocation().pathname)
   const { agentOpen, sidebarCollapsed } = useChromeLayout()
   const activeTheme = useThemePreference()
   const workspace = useWorkspaceState(workspaceStore)
@@ -223,20 +225,21 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
       }),
     )
 
-    const actionItems: CommandItem[] = [
-      {
-        id: 'action-agent',
-        group: '快捷操作',
-        title: agentOpen ? '收起 AI 学习助手' : '打开 AI 学习助手',
-        subtitle: '在右侧面板提问或获取学习协助',
-        shortcut: formatPlatformShortcut('\\'),
-        keywords: 'agent ai assistant 助手 教练',
-        icon: Bot,
-        run: () => {
-          setAgentOpen(!agentOpen)
-          onClose()
-        },
+    const coachAction: CommandItem = {
+      id: 'action-agent',
+      group: '快捷操作',
+      title: agentOpen ? '收起 AI 学习助手' : '打开 AI 学习助手',
+      subtitle: '在右侧面板提问或获取学习协助',
+      shortcut: formatPlatformShortcut('\\'),
+      keywords: 'agent ai assistant 助手 教练',
+      icon: Bot,
+      run: () => {
+        setAgentOpen(!agentOpen)
+        onClose()
       },
+    }
+    const actionItems: CommandItem[] = [
+      ...(settingsMode ? [] : [coachAction]),
       {
         id: 'action-split-horizontal',
         group: '快捷操作',
@@ -291,7 +294,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
     }))
 
     return [...openTabItems, ...recentThreadItems, ...navItems, ...actionItems]
-  }, [activeTheme, agentOpen, navigate, onClose, recentThreads, sidebarCollapsed, workspace.layout.panes])
+  }, [activeTheme, agentOpen, navigate, onClose, recentThreads, settingsMode, sidebarCollapsed, workspace.layout.panes])
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()

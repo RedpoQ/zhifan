@@ -31,6 +31,8 @@ import {
   usePaneContent,
 } from '@/lib/study-thread/pane-content-state'
 import { useThreadWorkbenchBridge } from '@/lib/study-thread/thread-workbench-bridge'
+import { agentSession } from '@/lib/agent/session-store'
+import { openAgentAndFocus } from '@/lib/chrome/layout-preferences'
 
 interface ThreadPracticePackPaneProps {
   threadId: string
@@ -424,16 +426,38 @@ export function ThreadPracticePackPane({
                           : '本次没有复查排期回执。'}
                       </p>
                     )}
-                    {verdict.wrongOrHint && onOpenExplainer && (
-                      <button
-                        type="button"
-                        data-testid="practice-back-to-model"
-                        onClick={onOpenExplainer}
-                        className="inline-flex items-center gap-1 whitespace-nowrap rounded-control px-2 py-1 text-xs font-medium text-[var(--ink)] hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
-                      >
-                        <Icon icon={ArrowLeft} className="h-5 w-5" />
-                        回到 1. 建模理解
-                      </button>
+                    {verdict.wrongOrHint && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        {onOpenExplainer && (
+                          <button
+                            type="button"
+                            data-testid="practice-back-to-model"
+                            onClick={onOpenExplainer}
+                            className="inline-flex items-center gap-1 whitespace-nowrap rounded-control px-2 py-1 text-xs font-medium text-[var(--ink)] hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+                          >
+                            <Icon icon={ArrowLeft} className="h-5 w-5" />
+                            回到 1. 建模理解
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          data-testid="practice-ask-coach"
+                          onClick={() => {
+                            agentSession.setDraft(
+                              `这道题我卡住了：「${item.prompt}」。${
+                                isPendingJudgement
+                                  ? '请帮我看看我的作答思路哪里需要补充。'
+                                  : `参考答案是「${verdict.correctLabel}」，请帮我点破可能的直觉盲区。`
+                              }`,
+                            )
+                            openAgentAndFocus()
+                          }}
+                          className="inline-flex items-center gap-1 whitespace-nowrap rounded-control px-2 py-1 text-xs font-medium text-[var(--primary)] hover:bg-[var(--brand-blue-soft)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+                        >
+                          <Icon icon={Sparkles} className="h-4 w-4" />
+                          让教练点破盲区
+                        </button>
+                      </div>
                     )}
                     {showCoachReview && typeof effectiveRevision === 'number' && (
                       <CoachReviewAction

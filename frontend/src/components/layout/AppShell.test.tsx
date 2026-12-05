@@ -234,18 +234,34 @@ describe('AppShell four-item navigation', () => {
   })
 })
 
-describe('AppShell exposes AgentDock on thread workbench while keeping entry home clean', () => {
-  it('omits global AgentDock on / while mounting it on /threads/:threadId and legacy routes', () => {
-    const home = renderShell('/')
-    expect(home.container.querySelector('#agent-dock')).toBeNull()
-    home.unmount()
+describe('AppShell coach access', () => {
+  it.each(['/', '/threads', '/threads/thread-1', '/analysis'])('opens and closes the coach on %s', (path) => {
+    renderShell(path)
+    expect(agentTrigger()).toHaveAttribute('aria-expanded', 'false')
 
-    const thread = renderShell('/threads/thread-1')
-    expect(thread.container.querySelector('#agent-dock')).not.toBeNull()
-    thread.unmount()
+    fireEvent.click(agentTrigger())
+    expect(screen.getByRole('complementary', { name: 'Agent' })).toBeVisible()
 
-    const legacy = renderShell('/analysis')
-    expect(legacy.container.querySelector('#agent-dock')).not.toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '关闭教练' }))
+    expect(screen.queryByRole('button', { name: '关闭教练' })).toBeNull()
+    expect(agentTrigger()).toHaveFocus()
+  })
+
+  it('opens the coach from quick jump and closes it by shortcut on the home page', () => {
+    renderShell('/')
+    fireEvent.click(screen.getByRole('button', { name: '快速跳转' }))
+    fireEvent.click(screen.getByRole('option', { name: /打开 AI 学习助手/ }))
+    expect(screen.getByRole('complementary', { name: 'Agent' })).toBeVisible()
+
+    fireEvent.keyDown(window, { key: '\\', code: 'Backslash', ctrlKey: true })
+    expect(screen.queryByRole('button', { name: '关闭教练' })).toBeNull()
+  })
+
+  it('omits the coach command in settings', () => {
+    renderShell('/settings')
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
+    const palette = screen.getByRole('dialog')
+    expect(within(palette).queryByRole('option', { name: /AI 学习助手/ })).toBeNull()
   })
 
   it('falls back to the primary study-thread entry on a cold start in the workspace', () => {

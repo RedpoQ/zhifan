@@ -48,7 +48,9 @@ export function WorkspaceArea({
 }: WorkspaceAreaProps = {}) {
   const currentDocumentId = useCurrentDocumentId()
   const state = useWorkspaceState(workspaceStore)
+  const paneCount = Object.keys(state.layout.panes).length
   const openTabs = Object.values(state.layout.panes).reduce((total, pane) => total + pane.tabs.length, 0)
+  const isSingleEmptyPane = openTabs === 0 && paneCount === 1
   const showsWorkspace = isWorkspacePath(useLocation().pathname)
 
   return (
@@ -62,7 +64,7 @@ export function WorkspaceArea({
         />
       ) : null}
       {showsWorkspace ? <h1 className="sr-only">{pageTitleForPath(WORKSPACE_PATH)}</h1> : null}
-      {openTabs === 0 ? (
+      {isSingleEmptyPane ? (
         <EmptyState
           label="学习入口"
           title="工作区还空着"
@@ -83,7 +85,7 @@ export function WorkspaceArea({
           }
         />
       ) : null}
-      <WorkspaceHost registry={appViewRegistry} hoistTabs={hoistTabs} />
+      <WorkspaceHost registry={appViewRegistry} hoistTabs={hoistTabs} hideEmptyPane={isSingleEmptyPane} />
     </div>
   )
 }
