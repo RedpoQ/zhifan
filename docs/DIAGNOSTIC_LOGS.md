@@ -128,5 +128,7 @@ process.start → setup.window.shown → frontend.workspace_visible → backend.
 - `frontend.workspace_visible` 只能作为第三段的下界参考，不能单独当作 settled；
 - 失败启动同样有 `frontend.settled`（`ok=false`），所以第三段不会因为启动失败而缺失。
 
-采样脚本 `scripts/perf/bench-startup.ps1` 当前只采前两段；把 `frontend.settled` 接进
-采样在下一轮（#272 只补事件本身）。
+采样脚本 `scripts/perf/bench-startup.ps1` 已采三段（#272 第二轮）：`frontend.settled`
+按 `ok=` / `requests=` 原样进 `startup.tsv`，`startup-summary.tsv` 给每段的中位数与范围。
+脚本不采 `frontend.workspace_visible`，也不拿它顶替 settled；只有先到后端就绪、
+始终没有 `frontend.settled` 的那个样本按 FAIL 处理，而不是记成 0。
