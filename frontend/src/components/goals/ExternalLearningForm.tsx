@@ -19,6 +19,12 @@ function normalizeLineEndings(text: string): string {
   return text.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
 }
 
+/** 可选来源字段：留空即「未填写」，不向上送空字符串。 */
+function optionalField(value: string): string | null {
+  const trimmed = value.trim()
+  return trimmed ? trimmed : null
+}
+
 /** 将 textarea（LF 归一化）上的光标偏移映射回保留 CRLF 的精确原文偏移。 */
 function mapDisplayOffsetToExact(exact: string, displayOffset: number): number {
   let exactIdx = 0
@@ -81,6 +87,8 @@ export function ExternalLearningForm({
   const [hasCrlf, setHasCrlf] = useState(false)
   const [activityId, setActivityId] = useState('')
   const [durationMinutes, setDurationMinutes] = useState('')
+  const [platform, setPlatform] = useState('')
+  const [sourceUrl, setSourceUrl] = useState('')
   const [parse, setParse] = useState<ExternalReportParse | null>(null)
   const [saved, setSaved] = useState<ExternalLearningRecordWrite | ExternalReportWrite | null>(null)
   const [error, setError] = useState('')
@@ -141,6 +149,9 @@ export function ExternalLearningForm({
     const payloadText = exactRawTextRef.current || rawText
     if (!payloadText.trim()) return
     const submittedText = payloadText
+    const submittedKey = dedupeKey.current
+    const submittedPlatform = optionalField(platform)
+    const submittedSourceUrl = optionalField(sourceUrl)
     setBusy(true)
     setError('')
     setNoteCreateError('')
@@ -149,23 +160,30 @@ export function ExternalLearningForm({
         mode === 'record'
           ? await createExternalLearningRecord({
               rawText: submittedText,
-              dedupeKey: dedupeKey.current,
+              dedupeKey: submittedKey,
+              platform: submittedPlatform,
+              sourceUrl: submittedSourceUrl,
             })
           : await recordExternalReport({
               rawText: submittedText,
-              dedupeKey: dedupeKey.current,
+              dedupeKey: submittedKey,
               activityId: activityId.trim() ? activityId.trim() : null,
               durationMinutes: durationMinutes.trim() ? Number(durationMinutes) : null,
+              platform: submittedPlatform,
+              sourceUrl: submittedSourceUrl,
             })
       setSaved(write)
-      // 仅当在途请求期间用户未修改输入框内容时才清空；若已输入新内容则保留新内容与新键。
+      // 仅当在途请求期间用户未修改任何输入时才清空；若已输入新内容则保留新内容与新键。
+      // 任一字段的改动都会刷新 dedupeKey，所以它还等于提交时的键，就说明没有任何编辑。
       const currentExact = exactRawTextRef.current || rawText
-      if (currentExact === submittedText) {
+      if (currentExact === submittedText && dedupeKey.current === submittedKey) {
         dedupeKey.current = crypto.randomUUID()
         exactRawTextRef.current = ''
         setHasCrlf(false)
         setRawText('')
         setDurationMinutes('')
+        setPlatform('')
+        setSourceUrl('')
       }
       onSaved?.(write)
     } catch (reason) {
@@ -240,6 +258,28 @@ export function ExternalLearningForm({
           已读取剪贴板原文，保存时将原样保留格式与换行。
         </p>
       ) : null}
+
+      <div className="grid gap-2 sm:grid-cols-2">
+        <label className="space-y-1 text-sm">
+          <span>平台（可选）</span>
+          <Input
+            aria-label="平台"
+            placeholder="例：B站 / Coursera"
+            value={platform}
+            onChange={(event) => handleFieldChange(setPlatform, event.target.value)}
+          />
+        </label>
+        <label className="space-y-1 text-sm">
+          <span>原始链接（可选）</span>
+          <Input
+            aria-label="原始链接"
+            inputMode="url"
+            placeholder="https://…"
+            value={sourceUrl}
+            onChange={(event) => handleFieldChange(setSourceUrl, event.target.value)}
+          />
+        </label>
+      </div>
 
       {mode === 'report' ? (
         <div className="grid gap-2 sm:grid-cols-2">

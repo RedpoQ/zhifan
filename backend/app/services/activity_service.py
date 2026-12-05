@@ -66,6 +66,13 @@ ALREADY_APPLIED = "already_applied"
 #: Resource kinds whose current revision the server can verify today.
 REVISION_VERIFIABLE_KINDS = frozenset({"document", "reading"})
 
+#: Provenance fields of one external record (#118). These bounds are the same
+#: numbers the column CHECKs in ``m0118_external_record_source_fields`` enforce:
+#: the Service owns the rule, the column refuses a writer that bypasses it.
+PLATFORM_MAX_LENGTH = 80
+SOURCE_URL_MAX_LENGTH = 2048
+SOURCE_URL_PREFIXES = ("http://", "https://")
+
 
 class ActivityError(ValueError):
     """Domain error carrying a frozen contract code and an HTTP status."""
@@ -172,6 +179,54 @@ def _require_expected_revision(
         )
 
 
+def _optional_platform(value: object) -> str | None:
+    """The learner's own platform label, or ``None`` when they did not say.
+
+    Blank is not a value: whitespace would render as an empty label and is
+    normalised to ``None`` instead. Free text, no closed vocabulary, bounded so
+    the field stays a label rather than a second copy of the record.
+    """
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ActivityError("INVALID_EXTERNAL_RECORD", "平台必须是文本。")
+    text = value.strip()
+    if not text:
+        return None
+    if len(text) > PLATFORM_MAX_LENGTH:
+        raise ActivityError(
+            "INVALID_EXTERNAL_RECORD", f"平台不能超过 {PLATFORM_MAX_LENGTH} 个字符。"
+        )
+    return text
+
+
+def _optional_source_url(value: object) -> str | None:
+    """The original page, or ``None`` when they did not say.
+
+    Coarse scheme check only (#118): the value must start with ``http://`` or
+    ``https://`` so a reader can open it. It is deliberately *not* validated as a
+    URL — no ``pattern``/``format`` claim (#479). The check is here, not in the
+    API layer, because every entry point (HTTP routes and the agent tool) writes
+    through this function.
+    """
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ActivityError("INVALID_EXTERNAL_RECORD", "原始链接必须是文本。")
+    text = value.strip()
+    if not text:
+        return None
+    if len(text) > SOURCE_URL_MAX_LENGTH:
+        raise ActivityError(
+            "INVALID_EXTERNAL_RECORD", f"原始链接不能超过 {SOURCE_URL_MAX_LENGTH} 个字符。"
+        )
+    if not text.lower().startswith(SOURCE_URL_PREFIXES):
+        raise ActivityError(
+            "INVALID_EXTERNAL_RECORD", "原始链接必须以 http:// 或 https:// 开头。"
+        )
+    return text
+
+
 def _activity_dict(conn: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any]:
     return {
         "id": row["id"],
@@ -230,6 +285,9 @@ def _external_record_dict(row: sqlite3.Row) -> dict[str, Any]:
         "occurredOn": row["occurred_on"],
         "timezone": row["timezone"],
         "reportedAt": row["reported_at"],
+        # Provenance (#118): NULL means "not recorded", never "unknown platform".
+        "platform": row["platform"],
+        "sourceUrl": row["source_url"],
         "sourceType": "user_report",
         "dedupeKey": row["dedupe_key"],
         "createdAt": row["created_at"],
@@ -555,11 +613,17 @@ def record_external_learning(
     reported_at: str | None = None,
     resource: Mapping[str, Any] | None = None,
     activity_id: str | None = None,
+    platform: str | None = None,
+    source_url: str | None = None,
 ) -> ExternalRecordWrite:
     """Store a user-reported external learning record exactly once.
 
     The report keeps the learner's own words (``rawText``) next to the parsed
     numbers, is labelled ``user_report`` and is never presented as verified.
+    ``platform`` and ``source_url`` (#118) are optional provenance for the same
+    record: omitted or blank is stored as ``NULL``, and a stated value counts as
+    content, so the same dedupe key with a different platform or link is refused
+    as a conflict instead of silently replaying the old row.
     """
     trimmed_text = _require_text(
         raw_text, code="INVALID_EXTERNAL_RECORD", message="外部学习记录不能为空。"
@@ -567,6 +631,8 @@ def record_external_learning(
     key = _require_text(dedupe_key, code="INVALID_DEDUPE_KEY", message="去重键不能为空。")
     if occurred_on is not None:
         _validate_calendar_date(occurred_on)
+    platform_label = _optional_platform(platform)
+    source = _optional_source_url(source_url)
     normalized = _normalize_resource(resource)
     detail_payload = dict(parsed or {})
     fingerprint_payload = {
@@ -578,6 +644,15 @@ def record_external_learning(
         "activityId": activity_id,
         "reportedAt": reported_at,
     }
+    # Only *stated* provenance enters the fingerprint. A request that never sent
+    # these fields therefore hashes exactly like the payloads written before
+    # 0118 existed, which keeps those records replayable under their old key
+    # (``tests/test_activities_api.py::test_legacy_external_record_can_be_read_and_replayed``
+    # pins one such fingerprint).
+    if platform_label is not None:
+        fingerprint_payload["platform"] = platform_label
+    if source is not None:
+        fingerprint_payload["sourceUrl"] = source
     fingerprint = _fingerprint({**fingerprint_payload, "rawTextPreserved": True})
     timestamp = _now()
 
@@ -640,6 +715,8 @@ def record_external_learning(
                 dedupe_key=key,
                 request_fingerprint=fingerprint,
                 created_at=timestamp,
+                platform=platform_label,
+                source_url=source,
             )
         except sqlite3.IntegrityError as exc:
             raise _translate_integrity_error(exc) from exc

@@ -509,6 +509,8 @@ describe('GoalsPage progress and reporting (W5-06/W5-07)', () => {
         occurredOn: '2026-11-04',
         timezone: null,
         reportedAt: '2026-11-05T20:00:00+00:00',
+        platform: null,
+        sourceUrl: null,
         sourceType: 'user_report',
         dedupeKey: 'key-1',
         createdAt: '2026-11-05T20:00:00+00:00',

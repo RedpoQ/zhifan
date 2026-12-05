@@ -194,6 +194,10 @@ class RecordExternalReportRequest(BaseModel):
     durationMinutes: int | None = Field(default=None, ge=1)
     topics: list[str] | None = None
     referenceDate: str | None = Field(default=None, max_length=10)
+    # Provenance (#118), optional for the same reason as on
+    # ``ExternalLearningRequest``: the rule lives in ``activity_service``.
+    platform: str | None = None
+    sourceUrl: str | None = None
 
 
 def _reference_date(value: str | None) -> date | None:
@@ -306,6 +310,8 @@ def record_external_report(body: RecordExternalReportRequest):
         duration_minutes=body.durationMinutes,
         topics=body.topics,
         reference_date=_reference_date(body.referenceDate),
+        platform=body.platform,
+        source_url=body.sourceUrl,
     )
     return {
         "status": write.status,

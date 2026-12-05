@@ -14,6 +14,7 @@ from app.main import app
 from app.storage import database, migrations
 
 VERSION = "0024_note_external_sources"
+PROVENANCE_VERSION = "0118_external_record_source_fields"
 RECORDS = "/api/external-learning-records"
 
 
@@ -416,8 +417,17 @@ def test_fresh_schema_enforces_both_foreign_keys_and_restricts_source_deletion(a
 
 
 def test_upgrade_preserves_old_notes_and_does_not_infer_activity_links(db_path, monkeypatch):
-    upgrade_steps = tuple(step for step in migrations.registered() if step.version <= VERSION)
-    prior_steps = tuple(step for step in upgrade_steps if step.version < VERSION)
+    # The external-record write and read use the #118 provenance columns, which
+    # only exist from ``0118_external_record_source_fields`` on. This test is
+    # about the *note source* step, so the #118 step is registered on both sides
+    # of the upgrade: the only difference the test creates stays "note_external_
+    # sources is missing".
+    upgrade_steps = tuple(
+        step
+        for step in migrations.registered()
+        if step.version <= VERSION or step.version == PROVENANCE_VERSION
+    )
+    prior_steps = tuple(step for step in upgrade_steps if step.version != VERSION)
     monkeypatch.setattr(migrations, "registered", lambda: upgrade_steps)
     with closing(TestClient(app)) as client:
         with monkeypatch.context() as old_build:
@@ -440,7 +450,10 @@ def test_upgrade_preserves_old_notes_and_does_not_infer_activity_links(db_path, 
         assert client.get(f"{_detail_url(note)}/links").json() == old_links
         assert client.get(f"{RECORDS}/{record['id']}").json() == record
         with database.readonly_connection(db_path) as conn:
-            assert conn.execute("SELECT version FROM schema_migrations ORDER BY version DESC LIMIT 1").fetchone()[0] == VERSION
+            head = conn.execute(
+                "SELECT version FROM schema_migrations ORDER BY version DESC LIMIT 1"
+            ).fetchone()[0]
+            assert head == max(step.version for step in upgrade_steps)
             assert conn.execute("SELECT COUNT(*) FROM note_external_sources").fetchone()[0] == 0
             assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
         assert _attach(client, note, record).status_code == 200

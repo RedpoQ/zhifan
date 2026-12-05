@@ -155,17 +155,27 @@ def insert_external_learning_record(
     dedupe_key: str,
     request_fingerprint: str,
     created_at: str,
+    platform: str | None = None,
+    source_url: str | None = None,
 ) -> None:
+    """Insert one record; ``platform``/``source_url`` are ``NULL`` when unstated.
+
+    ``NULL`` is the only spelling of "not recorded": the Service layer normalises
+    a blank string away before it gets here, and the column ``CHECK`` refuses a
+    stored blank as a second line.
+    """
     conn.execute(
         """
         INSERT INTO external_learning_records (
           id, activity_id, raw_text, parsed_json, occurred_on, timezone,
-          reported_at, dedupe_key, request_fingerprint, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+          reported_at, dedupe_key, request_fingerprint, created_at,
+          platform, source_url
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
         """,
         (
             id, activity_id, raw_text, parsed_json, occurred_on, timezone,
             reported_at, dedupe_key, request_fingerprint, created_at,
+            platform, source_url,
         ),
     )
 
