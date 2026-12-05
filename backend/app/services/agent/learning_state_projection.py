@@ -1,0 +1,384 @@
+"""The bounded, read-only learning-state snapshot one Agent run may carry.
+
+Extracted from ``learning_context`` when that module outgrew its file-size budget
+(`docs/ARCHITECTURE_GATE.md` G11). The behaviour is unchanged: this module
+**projects** facts that existing owners decide and never decides any of them.
+
+* every group carries its ``source`` and ``timestamp``;
+* a fact that is not provided is explicitly ``not_provided``, never 0 or empty;
+* each group is bounded by a stated character count and reports the exact
+  ``omitted`` number it could not send.
+
+The ``GoalContext`` / ``MaterialContext`` inputs are read by attribute only, so
+this module takes no runtime dependency on ``learning_context`` and the two
+cannot form an import cycle (G6).
+"""
+
+from __future__ import annotations
+
+import json
+from contextlib import closing
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING, Mapping
+
+from app.services import (
+    goal_intent_service,
+    goal_progress_service,
+    note_service,
+    review_session_service,
+)
+from app.storage import get_readonly_connection
+from app.storage import repositories as storage_repositories
+
+if TYPE_CHECKING:  # pragma: no cover - typing only
+    from app.services.agent.learning_context import GoalContext, MaterialContext
+
+#: The snapshot window's item count. It lives with the helpers that default to it
+#: so they carry no dependency on the caller's module; ``MAX_SNAPSHOT_ITEMS`` is
+#: this value, so there is exactly one definition.
+DEFAULT_MAX_ITEMS = 5
+
+
+MAX_SNAPSHOT_GOAL_CHARS = 1_000
+MAX_SNAPSHOT_JUDGMENT_CHARS = 1_000
+MAX_SNAPSHOT_NOTES_CHARS = 2_000
+MAX_SNAPSHOT_REVIEW_CHARS = 1_200
+MAX_SNAPSHOT_WEAKNESS_CHARS = 1_200
+MAX_SNAPSHOT_ITEMS = DEFAULT_MAX_ITEMS
+#: Rows read from an owner whose query has no scope parameter. A read that fills
+#: the window is a lower bound, never "complete" (that is what ``countComplete``
+#: and ``windowFull`` report).
+SNAPSHOT_READ_WINDOW = 200
+#: Explicit "this fact is not provided" state. It is never rendered as 0 or empty.
+NOT_PROVIDED = "not_provided"
+DUE_NOT_PROVIDED_REASON = "owned_by_overview_local_calendar"
+
+
+def bounded_mapping(
+    facts: dict[str, object], limit: int, label: str
+) -> dict[str, object]:
+    """Bound one fact group, preserving provenance and an honest omission count."""
+    metadata = {key: facts[key] for key in ("source", "timestamp") if key in facts}
+    visible = dict(facts)
+    omitted = 0
+    remaining = [key for key in facts if key not in metadata]
+    while True:
+        candidate: dict[str, object] = {
+            **visible,
+            "limitChars": limit,
+            "chars": len(json.dumps(visible, ensure_ascii=False, sort_keys=True)),
+            "omitted": omitted,
+        }
+        if omitted:
+            candidate["truncation"] = f"{label}已截断，还有 {omitted} 条未显示"
+        encoded_size = len(json.dumps(candidate, ensure_ascii=False, sort_keys=True))
+        if encoded_size <= limit or not remaining:
+            candidate["chars"] = encoded_size
+            return candidate
+        visible.pop(remaining.pop(), None)
+        omitted += 1
+
+
+def bounded_records(
+    items: list[dict[str, object]],
+    limit: int,
+    label: str,
+    *,
+    max_items: int = DEFAULT_MAX_ITEMS,
+) -> dict[str, object]:
+    """Keep whole records in order until the item or character bound is reached."""
+    visible: list[dict[str, object]] = []
+    used = 0
+    for item in items:
+        size = len(json.dumps(item, ensure_ascii=False, sort_keys=True))
+        if len(visible) >= max_items or used + size > limit:
+            break
+        visible.append(item)
+        used += size
+    omitted = len(items) - len(visible)
+    result: dict[str, object] = {
+        "items": visible,
+        "limitChars": limit,
+        "chars": used,
+        # ``omitted`` is always a number: 0 is a real "nothing was cut", and a
+        # missing value is never read as 0. ``truncation`` exists only when cut.
+        "omitted": omitted,
+    }
+    if omitted:
+        result["truncation"] = f"{label}已截断，还有 {omitted} 条未显示"
+    return result
+
+def resolve_learning_state(
+    *,
+    db_path: Path | str,
+    goal: GoalContext | None,
+    material: MaterialContext | None,
+    as_of: str,
+) -> dict[str, object]:
+    """Build a bounded, read-only projection from the existing domain readers.
+
+    Ownership notes (docs/ARCHITECTURE_CONTRACT.md §5): this function **projects**
+    facts and never decides them. Weaknesses come from the live owner
+    (``weakness_items`` via ``list_current_weakness_items``); whether a review is
+    *due* is decided by the Overview's local-calendar rule, which has no backend
+    owner, so it is explicitly ``not_provided`` here and no date is compared.
+    """
+    now = as_of
+    goal_detail = goal_intent_service.get_goal(goal.id, db_path=db_path) if goal else None
+    progress = goal_progress_service.read_goal_progress(goal.id, db_path=db_path) if goal else None
+    intent = goal_detail.get("intent") if isinstance(goal_detail, Mapping) else None
+    criteria = intent.get("completionCriteria") if isinstance(intent, Mapping) else None
+    if not isinstance(criteria, str) or not criteria.strip():
+        criteria = None
+    progress_facts = progress.get("progress", {}) if isinstance(progress, Mapping) else {}
+    plan_facts = progress_facts.get("taskCompletion", {}) if isinstance(progress_facts, Mapping) else {}
+    report_facts = progress_facts.get("selfReport", {}) if isinstance(progress_facts, Mapping) else {}
+    judgment_facts = progress_facts.get("evidenceConclusion", {}) if isinstance(progress_facts, Mapping) else {}
+    if isinstance(report_facts, Mapping):
+        report_facts = {
+            **report_facts,
+            "source": "goal_progress_service.read_goal_progress (sourceType=user_report)",
+            "timestamp": now,
+        }
+    goal_timestamp = str(intent.get("updatedAt") or now) if isinstance(intent, Mapping) else now
+    user_reported_facts: dict[str, object] = {
+        "source": "goal_intent_service.get_goal",
+        "timestamp": goal_timestamp,
+        "completionCriteria": criteria,
+        "planTaskProgress": plan_facts,
+        "selfReport": report_facts,
+    } if goal is not None else {}
+    system_judged_facts: dict[str, object] = {
+        "source": "goal_progress_service.read_goal_progress",
+        "timestamp": now,
+        "evidenceConclusion": judgment_facts,
+    } if goal is not None else {}
+    observed: dict[str, object] = {
+        "source": "goal_progress_service.read_goal_progress; review_session_service; note_service; storage.repositories.list_current_weakness_items",
+        "timestamp": now,
+    }
+    if goal is not None:
+        observed["activityCompletion"] = (
+            progress_facts.get("activityCompletion")
+            if isinstance(progress_facts, Mapping)
+            else None
+        )
+
+    sessions = review_session_service.list_sessions(
+        db_path=db_path, limit=SNAPSHOT_READ_WINDOW
+    )
+    relevant_sessions = []
+    for row in sessions:
+        scope = row.get("scope") or {}
+        matches_goal = goal is not None and scope.get("goalId") == goal.id
+        matches_unit = material is not None and scope.get("documentId") == material.document_id and scope.get("unitId") == material.learning_unit_id
+        if matches_goal or matches_unit:
+            relevant_sessions.append(row)
+    session_ids = {str(row["id"]) for row in relevant_sessions}
+    responses = []
+    for row in relevant_sessions:
+        detail = review_session_service.get_session(str(row["id"]), db_path=db_path)
+        responses.extend(detail.get("records", {}).get("responses", []))
+    responses.sort(key=lambda row: (str(row.get("occurredAt") or ""), str(row.get("id") or "")), reverse=True)
+    latest_assessment = next((row for row in responses if row.get("selfAssessment") in {"understood", "partial", "unsure"}), None)
+    raw_schedules = review_session_service.list_schedules(
+        db_path=db_path, limit=SNAPSHOT_READ_WINDOW
+    )
+    schedules = [row for row in raw_schedules if str(row.get("sessionId")) in session_ids]
+    # The owner returns schedules ascending by due time, unknown dates last. The
+    # earliest scheduled one is therefore the first ``scheduled`` row: selected
+    # by state and passed through verbatim, with no date comparison here.
+    next_schedule = next(
+        (
+            row
+            for row in schedules
+            if row.get("state") == "scheduled" and isinstance(row.get("dueAt"), str)
+        ),
+        None,
+    )
+    window_full = (
+        len(raw_schedules) >= SNAPSHOT_READ_WINDOW
+        or len(sessions) >= SNAPSHOT_READ_WINDOW
+    )
+    next_scheduled: object
+    if next_schedule is not None:
+        next_scheduled = {
+            "value": next_schedule["dueAt"],
+            "timestamp": next_schedule.get("updatedAt") or next_schedule.get("createdAt"),
+            "source": "review_session_service.list_schedules",
+        }
+    elif window_full:
+        # The read window is full: a later page may hold the earliest schedule.
+        next_scheduled = {"state": NOT_PROVIDED, "reason": "schedule_window_full"}
+    else:
+        next_scheduled = None
+    review = {
+        "source": "review_session_service.list_schedules/get_session",
+        "timestamp": now,
+        # Due-ness is owned by the Overview (local calendar day, ``scheduled``
+        # only). The backend has no such projection, so it is not guessed here.
+        "due": {"state": NOT_PROVIDED, "reason": DUE_NOT_PROVIDED_REASON},
+        "windowFull": window_full,
+        "lastSelfAssessment": None if latest_assessment is None else {
+            "value": latest_assessment["selfAssessment"],
+            "timestamp": latest_assessment.get("occurredAt"),
+            "source": "review_session_service.get_session",
+        },
+        "nextScheduledAt": next_scheduled,
+        "schedules": _bounded_records([
+            {**row, "source": "review_session_service.list_schedules", "timestamp": row.get("updatedAt") or row.get("createdAt")}
+            for row in schedules
+        ], MAX_SNAPSHOT_REVIEW_CHARS - 400, "复习排期"),
+    }
+    observed["review"] = review
+
+    notes_result = note_service.list_notes(db_path=db_path, limit=SNAPSHOT_READ_WINDOW)
+    notes: list[dict[str, object]] = []
+    linked_note_ids = {
+        str((row.get("scope") or {}).get("noteId"))
+        for row in relevant_sessions if row.get("scopeKind") == "note"
+    }
+    for row in notes_result["items"]:
+        by_goal = goal is not None and goal.id in row.get("goalIds", [])
+        by_review = str(row["id"]) in linked_note_ids
+        if not (by_goal or by_review):
+            continue
+        body = str(row.get("bodyMarkdown") or "")
+        summary = next((line.strip(" #\\t") for line in body.splitlines() if line.strip()), "")[:180]
+        notes.append({"title": row["title"], "summary": summary, "association": "goal" if by_goal else "review_scope", "source": "note_service.list_notes", "timestamp": row.get("updatedAt")})
+    notes.sort(key=lambda row: (str(row.get("timestamp") or ""), str(row["title"])), reverse=True)
+    observed["relatedNotes"] = {
+        "source": "note_service.list_notes",
+        "timestamp": now,
+        "sourceLimitReached": notes_result["total"] > len(notes_result["items"]),
+        **_bounded_records(notes, MAX_SNAPSHOT_NOTES_CHARS - 250, "笔记"),
+    }
+
+    scorer_results: list[dict[str, object]] = []
+    if material is None:
+        # Weaknesses are scoped to one learning unit. Without a selected unit the
+        # fact is not provided, which is different from "0 weaknesses".
+        observed["weaknesses"] = {
+            "source": WEAKNESS_SOURCE,
+            "timestamp": now,
+            "state": NOT_PROVIDED,
+            "reason": "requires_selected_learning_unit",
+        }
+    else:
+        weakness = unit_weaknesses(db_path=db_path, material=material)
+        scorer_results = weakness.scorer_results
+        observed["weaknesses"] = {
+            "source": WEAKNESS_SOURCE,
+            "timestamp": now,
+            "scope": "selected learning unit",
+            "count": weakness.count,
+            "countComplete": weakness.complete,
+            **_bounded_records(
+                weakness.items,
+                MAX_SNAPSHOT_WEAKNESS_CHARS - 350,
+                "弱点摘要",
+                max_items=3,
+            ),
+        }
+    if scorer_results:
+        system_judged_facts["scorerResults"] = _bounded_records(
+            scorer_results,
+            MAX_SNAPSHOT_JUDGMENT_CHARS - 300,
+            "判分结果",
+        )
+    user_reported = _bounded_mapping(
+        user_reported_facts, MAX_SNAPSHOT_GOAL_CHARS, "目标事实"
+    )
+    system_judged = _bounded_mapping(
+        system_judged_facts, MAX_SNAPSHOT_JUDGMENT_CHARS, "判分事实"
+    )
+    return {"user_reported": user_reported, "system_judged": system_judged, "observed": observed}
+
+
+WEAKNESS_SOURCE = "storage.repositories.list_current_weakness_items"
+
+
+@dataclass(frozen=True, slots=True)
+class UnitWeaknesses:
+    count: int
+    complete: bool
+    items: list[dict[str, object]]
+    scorer_results: list[dict[str, object]]
+
+
+def unit_weaknesses(
+    *, db_path: Path | str, material: MaterialContext
+) -> UnitWeaknesses:
+    """Weaknesses of one unit from the live owner (read-only, current revision).
+
+    ``list_current_weakness_items`` is document-scoped, newest first, without a
+    limit. The window is applied here: when it is full, ``count`` is a lower
+    bound and ``complete`` is false. ``unknown`` never becomes a weakness - the
+    writer (``answer_service``) only records ``wrong``/``partial``.
+    """
+
+    with closing(get_readonly_connection(db_path)) as conn:
+        rows = storage_repositories.list_current_weakness_items(
+            conn, material.document_id
+        )
+        window = rows[:SNAPSHOT_READ_WINDOW]
+        matching = [
+            row for row in window if row["learning_unit_id"] == material.learning_unit_id
+        ]
+        items: list[dict[str, object]] = []
+        scorer_results: list[dict[str, object]] = []
+        for row in matching:
+            summary = row["missing_point"] or row["concept"] or row["error_reason"] or ""
+            items.append(
+                {
+                    "summary": str(summary).strip()[:180],
+                    "timestamp": row["created_at"],
+                    "source": WEAKNESS_SOURCE,
+                }
+            )
+        for row in matching[:3]:
+            for attempt in storage_repositories.list_answer_attempts(
+                conn, row["question_id"]
+            ):
+                if attempt["id"] == row["attempt_id"]:
+                    scorer_results.append(
+                        {
+                            "result": attempt["result"],
+                            "timestamp": attempt["created_at"],
+                            "source": "storage.repositories.list_answer_attempts",
+                        }
+                    )
+                    break
+    return UnitWeaknesses(
+        count=len(matching),
+        complete=len(rows) < SNAPSHOT_READ_WINDOW,
+        items=items,
+        scorer_results=scorer_results,
+    )
+
+
+# The two character-budget helpers moved to ``bounded_projection`` so this module
+# keeps its G11 file-size budget; the names stay here because the snapshot code
+# (and its tests) read them from this module.
+_bounded_mapping = bounded_mapping
+_bounded_records = bounded_records
+
+__all__ = [
+    "DEFAULT_MAX_ITEMS",
+    "DUE_NOT_PROVIDED_REASON",
+    "MAX_SNAPSHOT_GOAL_CHARS",
+    "MAX_SNAPSHOT_ITEMS",
+    "MAX_SNAPSHOT_JUDGMENT_CHARS",
+    "MAX_SNAPSHOT_NOTES_CHARS",
+    "MAX_SNAPSHOT_REVIEW_CHARS",
+    "MAX_SNAPSHOT_WEAKNESS_CHARS",
+    "NOT_PROVIDED",
+    "SNAPSHOT_READ_WINDOW",
+    "WEAKNESS_SOURCE",
+    "UnitWeaknesses",
+    "bounded_mapping",
+    "bounded_records",
+    "resolve_learning_state",
+    "unit_weaknesses",
+]

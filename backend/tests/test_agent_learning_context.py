@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from app.services import goal_intent_service
-from app.services.agent import learning_context, prompt
+from app.services.agent import learning_context, learning_state_projection, prompt
 from app.storage.database import init_database
 
 
@@ -160,9 +160,17 @@ def test_context_wire_state_is_json_serializable_and_additive() -> None:
     )
     wire = context.to_wire()
 
-    # ``thread`` is additive (Study Thread V1): a context without a selected
-    # thread carries ``None`` there, so an old client keeps working.
-    assert set(wire) == {"goal", "material", "thread", "learningState", "stamp"}
+    # ``thread`` is additive (Study Thread V1) and ``recall`` is additive
+    # (long-term memory, #487): a context with neither carries ``None`` there, so
+    # an old client keeps working.
+    assert set(wire) == {
+        "goal",
+        "material",
+        "thread",
+        "learningState",
+        "recall",
+        "stamp",
+    }
     assert wire["thread"] is None
     assert set(wire["learningState"]) == {"user_reported", "system_judged", "observed"}
     assert wire["stamp"]["snapshotAt"] == context.snapshot_at
@@ -217,7 +225,10 @@ def test_stale_snapshot_time_is_rejected() -> None:
 
 
 def test_snapshot_uses_existing_service_readers_and_no_sql() -> None:
-    source = Path(learning_context.__file__).read_text(encoding="utf-8")
+    # The snapshot projection moved to its own module when #487 made
+    # ``learning_context`` outgrow its file-size budget (G11); the rule it is
+    # checked against is unchanged.
+    source = Path(learning_state_projection.__file__).read_text(encoding="utf-8")
 
     assert "goal_progress_service.read_goal_progress" in source
     assert "review_session_service.list_schedules" in source
@@ -409,12 +420,14 @@ def test_weakness_window_full_is_a_lower_bound_not_complete(
     db_path = tmp_path / "t74.sqlite3"
     init_database(db_path)
     monkeypatch.setattr(
-        learning_context.storage_repositories,
+        learning_state_projection.storage_repositories,
         "list_current_weakness_items",
         lambda conn, document_id: rows,
     )
     monkeypatch.setattr(
-        learning_context.storage_repositories, "list_answer_attempts", lambda conn, qid: []
+        learning_state_projection.storage_repositories,
+        "list_answer_attempts",
+        lambda conn, qid: [],
     )
 
     weaknesses = _state_for(db_path, _material("doc", "unit-x"))["observed"]["weaknesses"]

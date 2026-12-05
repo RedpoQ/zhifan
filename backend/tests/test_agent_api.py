@@ -91,7 +91,14 @@ def test_learning_context_preview_payload_is_echoed_by_run(tmp_path: Path) -> No
     assert run_context["learningState"] == preview["learningState"]
     assert run_context["stamp"] == preview["stamp"]
     assert agent_prompt.render_context_sections(run_context) == agent_prompt.render_context_sections(
-        {"goal": preview["goal"], "material": preview["material"], "learningState": preview["learningState"]}
+        {
+            "goal": preview["goal"],
+            "material": preview["material"],
+            "learningState": preview["learningState"],
+            # The recall projection is part of what the preview showed, so it is
+            # part of the bytes the run sends (#487).
+            "recall": preview["recall"],
+        }
     )
 
 
