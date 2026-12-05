@@ -182,6 +182,13 @@ def resolve_learning_state(
         responses.extend(detail.get("records", {}).get("responses", []))
     responses.sort(key=lambda row: (str(row.get("occurredAt") or ""), str(row.get("id") or "")), reverse=True)
     latest_assessment = next((row for row in responses if row.get("selfAssessment") in {"understood", "partial", "unsure"}), None)
+    # The newest answer in scope, whatever its self-assessment (the learner may
+    # not have reported one). It is what a continuing run starts from, so whether
+    # it was written after looking at a hint - "passed with help" vs "passed
+    # alone" - is the fact to carry. Projected only: the hint *dependency* rule
+    # (hint + wrong/partial) is owned by ``weakness_items`` and already travels in
+    # ``observed.weaknesses``; counting hints again here would be a second owner.
+    latest_answer = responses[0] if responses else None
     raw_schedules = review_session_service.list_schedules(
         db_path=db_path, limit=SNAPSHOT_READ_WINDOW
     )
@@ -223,6 +230,16 @@ def resolve_learning_state(
         "lastSelfAssessment": None if latest_assessment is None else {
             "value": latest_assessment["selfAssessment"],
             "timestamp": latest_assessment.get("occurredAt"),
+            "source": "review_session_service.get_session",
+        },
+        # ``None`` is "no answer yet", never ``false`` (that would claim an
+        # independent answer happened). The response row is the owner's own
+        # recorded fact, so no hint level is looked up for it: levels live on the
+        # separate hint rows and re-reading them here would give this projection a
+        # second source for one number.
+        "lastAnswerHintUsed": None if latest_answer is None else {
+            "value": bool(latest_answer["hintUsed"]),
+            "timestamp": latest_answer.get("occurredAt"),
             "source": "review_session_service.get_session",
         },
         "nextScheduledAt": next_scheduled,
