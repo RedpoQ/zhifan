@@ -132,3 +132,29 @@ process.start → setup.window.shown → frontend.workspace_visible → backend.
 按 `ok=` / `requests=` 原样进 `startup.tsv`，`startup-summary.tsv` 给每段的中位数与范围。
 脚本不采 `frontend.workspace_visible`，也不拿它顶替 settled；只有先到后端就绪、
 始终没有 `frontend.settled` 的那个样本按 FAIL 处理，而不是记成 0。
+
+## 8. 关闭链路：四条事件
+
+关闭应用时，磁盘日志按事件发生顺序记录四条，一次关闭各一条：
+
+| 事件代码 | 记录点 | 含义 |
+| --- | --- | --- |
+| `window.close_requested` | `WindowEvent::CloseRequested` | 用户或系统要求关闭主窗口；后端清理从这一步开始 |
+| `app.exit_requested` | `RunEvent::ExitRequested`（`app.run` 回调） | 事件循环接受了这次退出请求 |
+| `window.destroyed` | `WindowEvent::Destroyed` | 主窗口已销毁 |
+| `process.exit` | `RunEvent::Exit`（`app.run` 回调） | 事件循环正在销毁；`std::process::exit` 紧随其后 |
+
+实测（#485，Windows 真机三次关闭）：`close_requested → app.exit_requested` 52–53 ms、
+`→ window.destroyed` 11–18 ms、`→ process.exit` 32–37 ms，3/3 都是四条各一条。
+
+四条都只带时间戳与事件名，口径与第 4 节的白名单一致。
+
+**为什么不写在 `.run()` 之后**：tauri 2.11.3 的 `App::run` 不返回，事件循环结束时直接
+`std::process::exit`（`tauri-2.11.3/src/app.rs`）。写在 `.run(...)` 之后的 `diag(..)` 永远执行不到——
+#483 实测，同一份日志里 `window.close_requested` 有 67 条而 `process.exit` 有 0 条，不是样本不足。
+#485 起这两条记录挪进 `app.run(|_app, event| …)` 的回调（`frontend/src-tauri/src/lib.rs`），
+所以 `process.exit` 现在真的可达。
+
+`app.exit_requested` 每次关闭只记一条：Tauri 会从两条内部路径报告同一件事
+（`AppHandle::exit` 与「最后一个窗口被销毁」），而一次关闭只对应一次退出请求，所以重复报告
+不再追加（`exit_chain_record`）。判「应用自己关的」看这四条齐全，判「被强杀」看它们缺失。

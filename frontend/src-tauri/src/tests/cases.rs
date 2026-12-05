@@ -486,6 +486,44 @@ fn other_event_is_ignored() {
 }
 
 #[test]
+fn exit_requested_and_exit_map_to_the_exit_chain_events() {
+    assert_eq!(
+        exit_chain_diag(ExitChainEvent::ExitRequested),
+        DiagEvent::AppExitRequested
+    );
+    assert_eq!(exit_chain_diag(ExitChainEvent::Exit), DiagEvent::ProcessExit);
+}
+
+#[test]
+fn exit_request_is_recorded_once_per_process() {
+    let requested = AtomicBool::new(false);
+    assert_eq!(
+        exit_chain_record(ExitChainEvent::ExitRequested, &requested),
+        Some(DiagEvent::AppExitRequested)
+    );
+    // Both Tauri paths (programmatic `exit` and "last window destroyed") can
+    // report the same request; the second report must not add a second line.
+    assert_eq!(
+        exit_chain_record(ExitChainEvent::ExitRequested, &requested),
+        None
+    );
+    // The process exit itself is always recorded.
+    assert_eq!(
+        exit_chain_record(ExitChainEvent::Exit, &requested),
+        Some(DiagEvent::ProcessExit)
+    );
+}
+
+#[test]
+fn exit_event_is_recognised_on_the_run_loop_and_other_events_are_not() {
+    assert_eq!(
+        exit_chain_event(&tauri::RunEvent::Exit),
+        Some(ExitChainEvent::Exit)
+    );
+    assert_eq!(exit_chain_event(&tauri::RunEvent::Ready), None);
+}
+
+#[test]
 fn cleanup_backend_is_idempotent() {
     let state = test_state();
     cleanup_backend(&state, "first call");
