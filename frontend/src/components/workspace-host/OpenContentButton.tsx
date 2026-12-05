@@ -391,7 +391,7 @@ function OpenContentDialog({ paneId, store, onClose }: OpenContentDialogProps) {
                 testId="open-content-documents"
                 label={contentKindLabel('document')}
                 state={documents}
-                emptyText="还没有资料。先在资料中心导入一份。"
+                emptyText="还没有资料。先在资料库导入一份。"
                 errorLabel="资料读取失败"
                 onRetry={retryDocuments}
                 renderItem={(document) => (

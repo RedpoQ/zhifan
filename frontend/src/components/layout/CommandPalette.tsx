@@ -230,7 +230,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
     const coachAction: CommandItem = {
       id: 'action-agent',
       group: '快捷操作',
-      title: agentOpen ? '收起 AI 学习助手' : '打开 AI 学习助手',
+      title: agentOpen ? '收起教练' : '打开教练',
       subtitle: '在右侧面板提问或获取学习协助',
       shortcut: formatPlatformShortcut('\\'),
       keywords: 'agent ai assistant 助手 教练',
@@ -392,7 +392,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
               setQuery(event.target.value)
               setActiveIndex(0)
             }}
-            placeholder="跳转页面、导入资料、开关 AI 助手…"
+            placeholder="跳转页面、导入资料、打开或收起教练…"
             aria-label="搜索命令或页面"
             className="min-w-0 flex-1 bg-transparent text-sm text-[var(--ink)] placeholder:text-[var(--secondary)] focus:outline-none"
           />

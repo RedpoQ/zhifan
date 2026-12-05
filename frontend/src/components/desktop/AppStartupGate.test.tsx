@@ -45,7 +45,7 @@ function backendStatus(overrides: Partial<desktopApi.BackendStatus> = {}): deskt
 function renderGate() {
   return render(
     <AppStartupGate>
-      <div data-testid="workspace">资料中心</div>
+      <div data-testid="workspace">资料库</div>
     </AppStartupGate>,
   )
 }

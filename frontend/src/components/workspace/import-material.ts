@@ -88,10 +88,10 @@ async function waitForDocumentReady(documentId: string, signal?: AbortSignal): P
       throw new Error('后端报告解析失败，请检查文件后重新上传。')
     }
     if (detail.status !== 'processing') {
-      throw new Error('后端未返回可识别的解析状态，请前往资料中心确认。')
+      throw new Error('后端未返回可识别的解析状态，请前往资料库确认。')
     }
   }
-  throw new Error('资料仍在解析中，已停止自动等待，请稍后前往资料中心继续。')
+  throw new Error('资料仍在解析中，已停止自动等待，请稍后前往资料库继续。')
 }
 
 export type WorkbenchEntryTarget = {
@@ -203,7 +203,7 @@ export async function importMaterialToWorkbench(
     options?.onPhase?.('processing')
     await waitForDocumentReady(uploaded.documentId, options?.signal)
   } else if (uploaded.status !== 'ready') {
-    throw new Error(uploaded.errorMessage || '资料解析未就绪，请前往资料中心确认。')
+    throw new Error(uploaded.errorMessage || '资料解析未就绪，请前往资料库确认。')
   }
 
   options?.onPhase?.('preparing')

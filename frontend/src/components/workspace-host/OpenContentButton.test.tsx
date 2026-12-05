@@ -267,7 +267,11 @@ describe('打开内容（＋）', () => {
     renderPicker(twoPaneStore())
     fireEvent.click(screen.getByRole('button', { name: '打开内容' }))
 
-    expect(await screen.findByTestId('open-content-documents-empty')).toHaveTextContent('还没有资料')
+    const documentsEmpty = await screen.findByTestId('open-content-documents-empty')
+    expect(documentsEmpty).toHaveTextContent('还没有资料')
+    // 空态把用户指向「资料库」（`docs/UX_BASELINE.md` §用户可见术语）。
+    expect(documentsEmpty).toHaveTextContent('先在资料库导入一份')
+    expect(documentsEmpty).not.toHaveTextContent('资料中心')
     expect(screen.getByTestId('open-content-notes-empty')).toHaveTextContent('还没有笔记')
     expect(screen.queryByTestId('open-content-documents-error')).toBeNull()
   })
