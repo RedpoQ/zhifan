@@ -153,7 +153,10 @@ def parse_structured_pack(text: str) -> dict[str, object]:
 
 
 def generate_structured_pack(
-    snapshot: Mapping[str, object], *, focus_hint: str | None = None
+    snapshot: Mapping[str, object],
+    *,
+    focus_hint: str | None = None,
+    retry_feedback: str | None = None,
 ) -> dict[str, object]:
     """Generate one structured practice pack from a bounded snapshot.
 
@@ -161,7 +164,13 @@ def generate_structured_pack(
     note draft; this module only owns the model interaction and the pack shape
     validation. A malformed or blank reply is a hard failure - the service maps
     it to ``MODEL_GENERATION_FAILED`` and never persists a partial pack.
+
+    ``retry_feedback`` is the violated-rule sentence of a rejected reply (#449).
+    It is appended to the requirements rather than to the context, because the
+    context is declared to the model as study material, not as an instruction.
     """
+    retry_note = "" if not retry_feedback else f"{str(retry_feedback)[:600]}\n"
+
     context = {
         "task": str(snapshot.get("task") or "")[:1000],
         "sourceText": str(snapshot.get("sourceText") or "")[:6000],
@@ -169,8 +178,15 @@ def generate_structured_pack(
         "requestedFocus": (focus_hint or "")[:400],
     }
     client, _ = require_client()
+    # A pack is one structured answer for 3 questions with an explanation on
+    # every option, so it needs room of its own: the client default is a 30 s
+    # timeout with a small completion budget, and a real gateway call was
+    # measured to exceed that (#449 CLI run: 503 MODEL_GENERATION_FAILED,
+    # details.reason=LLMRequestError). Same treatment the explainer got in #447.
     reply = _nonempty_output(
         client.answer_with_context(
+            max_tokens=4000,
+            timeout_seconds=120.0,
             question=(
                 "请根据这份学习记录生成一套结构化随堂练习，并只返回一个 JSON 对象（不要 "
                 "Markdown 代码围栏）。要求：\n"
@@ -178,6 +194,7 @@ def generate_structured_pack(
                 "label 固定为 正确/错误）加 1~2 道单选题（kind=\"single_choice\"，"
                 "选项 key 用 A/B/C/D）。\n"
                 "- 题面自包含，不要出现“请选择/下列/选项/哪一项”等选择框措辞。\n"
+                f"{retry_note}"
                 "- 每题每个选项都给 explanation：错误选项写错因，正确选项写解析依据。\n"
                 "- 每题恰好一个 isCorrect=true。\n"
                 "- 可选 noteTakeaway 写一句可一键记入笔记的小结。\n"

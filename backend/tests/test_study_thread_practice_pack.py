@@ -135,7 +135,7 @@ def _create_thread(db_path: Path, *, key: str = "thread-1", **overrides) -> dict
 
 
 def _fake_pack_generator(monkeypatch: pytest.MonkeyPatch, *, counter: list | None = None):
-    def fake(snapshot, *, focus_hint=None):
+    def fake(snapshot, *, focus_hint=None, retry_feedback=None):
         if counter is not None:
             counter.append(snapshot)
         return json.loads(json.dumps(RAW_PACK))
@@ -294,7 +294,7 @@ def test_generate_requires_a_source_unit_and_rejects_bad_composition(
         },
     )
 
-    def bad_pack(snapshot, *, focus_hint=None):
+    def bad_pack(snapshot, *, focus_hint=None, retry_feedback=None):
         return {"hint": "", "items": [RAW_PACK["items"][0]]}  # only one item
 
     monkeypatch.setattr(study_thread_service, "_pack_model_generation", bad_pack)
@@ -895,7 +895,7 @@ def test_regenerate_failure_keeps_previous_pack_and_retry_lands_once(
     thread, old_pack = _seed_thread_with_pack(db_path, monkeypatch)
     old_items = {item["kind"]: item for item in old_pack["items"]}
 
-    def boom(snapshot, *, focus_hint=None):
+    def boom(snapshot, *, focus_hint=None, retry_feedback=None):
         raise study_thread_service.StudyThreadError(
             "MODEL_GENERATION_FAILED", "模型出题失败，请稍后再试。", 503
         )
@@ -1514,3 +1514,115 @@ def test_legacy_pack_receipt_resolves_only_at_its_own_content_key(
     )
     got = study_thread_service.get_practice_pack(thread["id"], db_path=db_path)
     assert got["pack"]["packId"] == "current-scope-new-pack"
+
+
+# ---------------------------------------------------------------------------
+# #449: one reclaimable rejection. The #438 soak measured 20 of 116 real
+# generations (17%) rejected by the pack's own prompt rule -- the reply parsed,
+# but a stem carried choice wording ("请选择/下列/选项/哪一项"). The service
+# called the model once and handed the user a 503 to pay a second call for.
+# ---------------------------------------------------------------------------
+
+#: A pack whose stems break the self-contained-prompt rule, everything else valid.
+VIOLATING_PACK = json.loads(json.dumps(RAW_PACK))
+VIOLATING_PACK["items"][1]["prompt"] = "请选择图 3 展示的因果方向？"
+
+
+def _rule_violation_attempts(counter: list):
+    """A generator that answers with ``VIOLATING_PACK`` then ``RAW_PACK``."""
+
+    def generate(snapshot, *, focus_hint=None, retry_feedback=None):
+        counter.append({"snapshot": snapshot, "retryFeedback": retry_feedback})
+        reply = VIOLATING_PACK if len(counter) == 1 else RAW_PACK
+        return json.loads(json.dumps(reply))
+
+    return generate
+
+
+def test_rule_violation_regenerates_once_with_the_rule_as_feedback(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#449: the first rejected reply costs a retry, not the user's request."""
+    source = _seed_source(db_path)
+    thread = _create_thread(db_path, source=source)
+    calls: list = []
+    monkeypatch.setattr(
+        study_thread_service, "_pack_model_generation", _rule_violation_attempts(calls)
+    )
+
+    result = study_thread_service.generate_structured_practice_pack(
+        thread["id"], db_path=db_path
+    )
+
+    assert result["status"] == "applied"
+    # Two model calls: the rejected one and the regenerated one.
+    assert len(calls) == 2
+    assert calls[0]["retryFeedback"] is None
+    feedback = calls[1]["retryFeedback"]
+    assert isinstance(feedback, str) and feedback.strip()
+    # The violated rule text travels back to the model verbatim, together with
+    # the offending formulation the first reply used.
+    assert "题面必须自包含" in feedback
+    assert "请选择" in feedback
+    # The committed pack is the compliant second reply, with the second call's
+    # snapshot unchanged (the feedback rides beside the context, not inside it).
+    assert calls[1]["snapshot"] == calls[0]["snapshot"]
+    assert result["pack"]["items"][1]["prompt"] == RAW_PACK["items"][1]["prompt"]
+    with _conn(db_path) as conn:
+        assert (
+            conn.execute("SELECT COUNT(*) FROM questions").fetchone()[0] == 2
+        )
+        assert (
+            conn.execute(
+                "SELECT COUNT(*) FROM study_thread_receipts"
+                " WHERE command = 'generate_structured_practice_pack'"
+            ).fetchone()[0]
+            == 1
+        )
+
+
+def test_two_rule_violations_fail_with_their_own_reason(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#449: "twice non-compliant" is its own answer, not a provider failure."""
+    source = _seed_source(db_path)
+    thread = _create_thread(db_path, source=source)
+    attempts: list = []
+
+    def always_violating(snapshot, *, focus_hint=None, retry_feedback=None):
+        attempts.append(retry_feedback)
+        return json.loads(json.dumps(VIOLATING_PACK))
+
+    monkeypatch.setattr(
+        study_thread_service, "_pack_model_generation", always_violating
+    )
+    with pytest.raises(study_thread_service.StudyThreadError) as excinfo:
+        study_thread_service.generate_structured_practice_pack(
+            thread["id"], db_path=db_path
+        )
+
+    error = excinfo.value
+    assert error.code == "MODEL_GENERATION_FAILED"
+    assert error.status == 503
+    # The retry cap is one: two calls, the second one carrying feedback.
+    assert len(attempts) == 2
+    assert attempts[0] is None
+    assert "题面必须自包含" in attempts[1]
+    # The reason distinguishes "generated twice and still non-compliant" from
+    # the provider-failure sentence the user would otherwise see.
+    assert error.details["reason"] == "pack_rule_violation"
+    assert error.details["attempts"] == 2
+    message = str(error)
+    assert "两次" in message
+    assert message != "模型出题失败，请稍后再试。"
+    with _conn(db_path) as conn:
+        assert (
+            conn.execute("SELECT COUNT(*) FROM questions").fetchone()[0] == 0
+        )
+        assert (
+            conn.execute(
+                "SELECT COUNT(*) FROM study_thread_receipts"
+                " WHERE command = 'generate_structured_practice_pack'"
+            ).fetchone()[0]
+            == 0
+        )

@@ -3,7 +3,8 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ImportOrCreateModal } from '@/components/layout/ImportOrCreateModal'
-import { generateLearningUnits, uploadDocument } from '@/lib/api'
+import { generateLearningUnits, getUnitsPolicy, uploadDocument } from '@/lib/api'
+import { resetUnitsPolicyCache } from '@/lib/units-policy'
 import { createStudyThread, type CreateStudyThreadResult } from '@/lib/clients/study-threads'
 
 vi.mock('@/lib/api', async (importOriginal) => {
@@ -13,6 +14,7 @@ vi.mock('@/lib/api', async (importOriginal) => {
     uploadDocument: vi.fn(),
     getDocumentById: vi.fn(),
     generateLearningUnits: vi.fn(),
+    getUnitsPolicy: vi.fn(),
   }
 })
 
@@ -65,6 +67,8 @@ describe('ImportOrCreateModal format validation & 1-step entry (S2)', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     localStorage.clear()
+    resetUnitsPolicyCache()
+    vi.mocked(getUnitsPolicy).mockResolvedValue({ onDemand: false })
   })
 
   it('aligns accepted formats with backend (.pptx included, .txt removed) and rejects .txt before upload', () => {

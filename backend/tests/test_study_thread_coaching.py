@@ -15,7 +15,7 @@ class RecordingClient:
         self.output = output
         self.sent: dict = {}
 
-    def answer_with_context(self, *, question: str, context: str) -> str:
+    def answer_with_context(self, *, question: str, context: str, **kwargs) -> str:
         self.sent = json.loads(context)
         return self.output
 
@@ -117,7 +117,7 @@ def test_generated_pack_asks_for_a_literal_shape_example(monkeypatch) -> None:
     )
     captured: dict[str, str] = {}
 
-    def answer_with_context(*, question: str, context: str) -> str:
+    def answer_with_context(*, question: str, context: str, **kwargs) -> str:
         captured["question"] = question
         captured["context"] = context
         return client.output
@@ -131,3 +131,87 @@ def test_generated_pack_asks_for_a_literal_shape_example(monkeypatch) -> None:
 
     assert '"items"' in captured["question"]
     assert '"kind":"true_false"' in captured["question"].replace(" ", "")
+
+
+def test_pack_retry_feedback_extends_the_requirements_not_the_context(monkeypatch) -> None:
+    """#449: a rejected reply's rule travels back as an instruction.
+
+    The context is declared to the model as study material rather than as an
+    instruction, so feedback placed there would itself be ignored.
+    """
+    client = RecordingClient(
+        json.dumps(
+            {
+                "hint": "先想确认清单。",
+                "items": [
+                    {
+                        "kind": "true_false",
+                        "prompt": "三次握手同步双方 ISN。",
+                        "options": [
+                            {"key": "true", "label": "正确", "explanation": "资料。", "isCorrect": True},
+                            {"key": "false", "label": "错误", "explanation": "资料。", "isCorrect": False},
+                        ],
+                    }
+                ],
+            },
+            ensure_ascii=False,
+        )
+    )
+    prompts: list[str] = []
+
+    def answer_with_context(*, question: str, context: str, **kwargs) -> str:
+        prompts.append(question)
+        client.sent = json.loads(context)
+        return client.output
+
+    client.answer_with_context = answer_with_context  # type: ignore[method-assign]
+    monkeypatch.setattr(study_thread_coaching, "require_client", lambda: (client, "fixture"))
+    snapshot = {"task": "理解三次握手", "sourceText": "资料正文", "noteDraft": ""}
+    feedback = "上一次返回的题包违反了这条规则：题面必须自包含。"
+
+    study_thread_coaching.generate_structured_pack(snapshot)
+    study_thread_coaching.generate_structured_pack(snapshot, retry_feedback=feedback)
+
+    first, retried = prompts
+    assert feedback not in first
+    assert feedback in retried
+    # The retry only inserts the rule sentence; every other requirement stands.
+    assert retried.replace(f"{feedback}\n", "") == first
+    assert feedback not in str(client.sent.values())
+
+
+def test_pack_generation_asks_for_its_own_budget(monkeypatch) -> None:
+    """#449 CLI run: a real pack call hit the client default and 503'd.
+
+    The pack is one structured answer for three questions with an explanation on
+    every option. With the generic 30 s timeout / small completion budget the
+    gateway answered nothing in time and the user saw
+    ``MODEL_GENERATION_FAILED (details.reason=LLMRequestError)``. The call has to
+    ask for room of its own, the same way the explainer does since #447.
+    """
+    from app.services import study_thread_coaching as coaching
+
+    seen: dict = {}
+
+    class _Client:
+        def answer_with_context(self, *, question: str, context: str, **kwargs) -> str:
+            seen.update(kwargs)
+            return '{"hint": "", "items": []}'
+
+    monkeypatch.setattr(coaching, "require_client", lambda: (_Client(), "test"))
+
+    try:
+        coaching.generate_structured_pack(
+            {
+                "task": "三次握手",
+                "sourceText": "材料",
+                "noteDraft": "",
+                "requestedFocus": None,
+            },
+            focus_hint=None,
+        )
+    except Exception:  # noqa: BLE001 - the budget is captured before parsing
+        pass
+
+    assert seen.get("max_tokens", 0) >= 4000
+    assert seen.get("timeout_seconds", 0) >= 120
