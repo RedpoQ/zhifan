@@ -37,6 +37,9 @@ class ConfigurableRuntimeProvider:
         self._adapters: dict[str, object] = {}
         self._lock = RLock()
         self._assembly = RuntimeAssemblyState.IDLE
+        # 最近一次装配失败的可读原因（成功时清空）。只在 ``no_runtime`` 时给 UI 用：
+        # 一句"Agent 不可用"没有可操作性，用户看不出该修什么。
+        self._assembly_detail: str | None = None
 
     def register(self, adapter: object) -> None:
         with self._lock:
@@ -59,6 +62,19 @@ class ConfigurableRuntimeProvider:
             return bool(self._adapters), self._assembly
 
     @property
+    def assembly_detail(self) -> str | None:
+        """Why the last assembly ended ``failed``; ``None`` when it never failed."""
+
+        with self._lock:
+            return self._assembly_detail
+
+    def note_assembly_detail(self, detail: str | None) -> None:
+        """Record (or clear) the reason the current assembly is failing."""
+
+        with self._lock:
+            self._assembly_detail = detail
+
+    @property
     def assembly_state(self) -> RuntimeAssemblyState:
         with self._lock:
             return self._assembly
@@ -72,13 +88,21 @@ class ConfigurableRuntimeProvider:
             self._assembly = RuntimeAssemblyState.LOADING
             return True
 
-    def finish_assembly(self, *, assembled: bool) -> None:
-        """Publish the outcome of an assembly claimed by this process."""
+    def finish_assembly(self, *, assembled: bool, detail: str | None = None) -> None:
+        """Publish the outcome of an assembly claimed by this process.
+
+        ``detail`` is kept only for a failure: a successful assembly must not carry
+        a stale reason from an earlier attempt.
+        """
 
         with self._lock:
             self._assembly = (
                 RuntimeAssemblyState.READY if assembled else RuntimeAssemblyState.FAILED
             )
+            if assembled:
+                self._assembly_detail = None
+            elif detail is not None:
+                self._assembly_detail = detail
 
 
 __all__ = ["ConfigurableRuntimeProvider"]
