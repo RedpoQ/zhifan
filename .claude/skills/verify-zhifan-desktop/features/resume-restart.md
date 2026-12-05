@@ -32,18 +32,19 @@
 ## #442 的真实运行（两个验收项）
 
 场景 `restart-continue-journey`，运行目录
-`.logs/verify-desktop/20261205-171637-442-restart/`，候选 `c69d0d85`，未打包 release 二进制由本 worktree
-构建（`.logs/verify-desktop/build.log`，1m31s），`provider_calls=0`。断言 38/40 通过，两个未通过项都指向
-同一件事：关闭动作不是应用自己的控件。
+`.logs/verify-desktop/20261205-172845-442-restart/`，候选 `3c903929`（`origin/main` 已并入本分支、工作区干净），
+未打包 release 二进制由本 worktree 构建（`build ok in 26s`），`provider_calls=0`。断言 38/40 通过，
+两个未通过项都指向同一件事：关闭动作不是应用自己的控件。同一场景在并入 `origin/main` 之前的
+`20261205-171637-442-restart` 上是同样结果（38/40）。
 
 | 验收项 | 结论 | 证据（`evidence/` 下） |
 | --- | --- | --- |
 | A1 答错一题拿到 `cardId`/`due_at` | 通过 | 场景 A 的 `01-wrong-answer-receipt.*`、`db-answer-attempts-before-close.json` |
 | A2 用应用自己的关闭控件退出 | `BLOCKED`（通道能力，不是应用缺陷） | 场景 A 目录的 `close-paths.json`、`diagnostics-on-close.log` |
 | A3 重开后队列里仍有这张卡 | 通过 | 场景 A 的 `03-today-desk-after-restart.*`、`api-review-today-after-restart.json` |
-| A4 `due_at` 与关闭前一致、没有被重建成新卡 | 通过 | `db-fsrs-cards-after-restart.json`（`due_at=2026-12-05T17:16:43.307016+00:00`，`review_count=1`，`created_at` 未变） |
+| A4 `due_at` 与关闭前一致、没有被重建成新卡 | 通过 | `db-fsrs-cards-after-restart.json`（`due_at=2026-12-05T17:28:50.307016+00:00`，`review_count=1`，`created_at` 未变） |
 | B1 点卡回到原 objective 版本、原作答可读 | 通过 | 场景 B 的 `01-due-card-opened.*`、`02-original-answer-in-original-thread.*`、`api-due-target.json` |
-| B2 再答一次 `review_count` +1、`due_at` 前移 | 通过 | `db-fsrs-cards-after-answer.json`（`review_count=2`，`due_at=2026-12-05T18:06:02.557311+00:00`）、`db-fsrs-review-history.json`（rating 1 → 3） |
+| B2 再答一次 `review_count` +1、`due_at` 前移 | 通过 | `db-fsrs-cards-after-answer.json`（`review_count=2`，`due_at=2026-12-05T18:18:09.557311+00:00`）、`db-fsrs-review-history.json`（rating 1 → 3，间隔 `2026-12-05T17:28:47` → `17:31:52`） |
 | B3 重开后只有一份记录 | 通过 | 场景 B 的 `db-study-threads-after-second-restart.json`（1 条）、`db-answer-attempts-after-second-restart.json`（2 条） |
 | B4 线程 id 不变、作答条数不增、`due_at` 已推进 | 通过 | `06-original-thread-after-second-restart.*`、`due-at-advance.json` |
 
