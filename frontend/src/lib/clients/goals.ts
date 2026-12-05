@@ -507,10 +507,17 @@ export type ExternalReportRecord = {
   occurredOn: string | null
   timezone: string | null
   reportedAt: string
-  /** Where the learner said they learned it (#118). `null` = not recorded. */
-  platform: string | null
-  /** The original page, when there is one (#118). `null` = not recorded. */
-  sourceUrl: string | null
+  /**
+   * Where the learner said they learned it (#118). The server always sends it;
+   * `null` means "not recorded". Optional only so a response fixture written
+   * before the field existed still type-checks.
+   */
+  platform?: string | null
+  /**
+   * The original page, when there is one (#118). Same rule: the server always
+   * sends it, `null` means "not recorded".
+   */
+  sourceUrl?: string | null
   sourceType: 'user_report'
   dedupeKey: string
   createdAt: string
