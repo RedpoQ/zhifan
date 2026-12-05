@@ -46,30 +46,124 @@ function Get-NewLogLines([string]$Path, [byte[]]$Prefix) {
     $lines | Select-Object -SkipLast 1 | ForEach-Object { $_.TrimEnd("`r") }
 }
 
+# The first two segments come from four native events. The third segment adds
+# `frontend.settled` (#272), which the startup gate emits once per process after
+# the first batch of read requests has been rendered. It is read when present,
+# never substituted: `frontend.workspace_visible` is a lower bound on the same
+# moment, so it cannot stand in for it.
 function Read-StartupSample([string[]]$Lines, [DateTimeOffset]$LaunchedAt) {
     $events = @{}
+    $settledOk = $null
+    $settledRequests = $null
     foreach ($line in $Lines) {
-        if ($line -notmatch '^(\S+) [A-Z]+ (process\.start|setup\.window\.shown|backend\.autostart\.(?:begin|finished))(.*)$') { continue }
+        if ($line -notmatch '^(\S+) [A-Z]+ (process\.start|setup\.window\.shown|backend\.autostart\.(?:begin|finished)|frontend\.settled)(.*)$') { continue }
         $time = [DateTimeOffset]::Parse($Matches[1], [Globalization.CultureInfo]::InvariantCulture)
         $event = $Matches[2]
         $details = $Matches[3]
         if ($time -lt $LaunchedAt.AddMilliseconds(-1)) { throw 'Diagnostic event predates the launch.' }
         if ($event -eq 'setup.window.shown' -and $details -ne ' ok=true') { continue }
         if ($event -eq 'backend.autostart.finished' -and $details -ne ' ok=true') { throw 'Backend autostart reported a failure.' }
+        if ($event -eq 'frontend.settled') {
+            if ($details -notmatch '^ ok=(true|false) requests=(\d+)$') { throw "Malformed frontend.settled details: '$details'" }
+            $settledOk = $Matches[1] -ceq 'true'
+            $settledRequests = [int]$Matches[2]
+            if (!$settledOk) { throw "Frontend settled reported a failed first batch: ok=false requests=$settledRequests" }
+        }
         if ($events.ContainsKey($event)) { throw "Ambiguous diagnostic event: $event" }
         $events[$event] = $time
     }
-    if ($events.Count -ne 4) { return }
+    $hasCore = $true
+    foreach ($name in 'process.start', 'setup.window.shown', 'backend.autostart.begin', 'backend.autostart.finished') {
+        if (!$events.ContainsKey($name)) { $hasCore = $false }
+    }
+    $hasSettled = $events.ContainsKey('frontend.settled')
+    if (!$hasCore) {
+        # Partial trace: keep waiting. The caller reports which segment is missing.
+        return [pscustomobject]@{ HasCore = $false; HasSettled = $hasSettled }
+    }
     $start = $events['process.start']
     $shown = $events['setup.window.shown']
     $begin = $events['backend.autostart.begin']
     $ready = $events['backend.autostart.finished']
     if ($start -gt $shown -or $start -gt $begin -or $begin -gt $ready) { throw 'Diagnostic events are out of order.' }
+    $settledMs = $null
+    $backendToSettledMs = $null
+    $windowToSettledMs = $null
+    if ($hasSettled) {
+        $settled = $events['frontend.settled']
+        if ($settled -lt $ready) { throw 'frontend.settled predates backend readiness.' }
+        $settledMs = [int]($settled - $start).TotalMilliseconds
+        $backendToSettledMs = [int]($settled - $ready).TotalMilliseconds
+        $windowToSettledMs = [int]($settled - $shown).TotalMilliseconds
+    }
     [pscustomobject]@{
+        HasCore = $true
+        HasSettled = $hasSettled
+        SettledOk = $settledOk
+        SettledRequests = $settledRequests
         WindowVisibleMs = [int]($shown - $start).TotalMilliseconds
         BackendReadyMs = [int]($ready - $begin).TotalMilliseconds
         ProcessToReadyMs = [int]($ready - $start).TotalMilliseconds
+        SettledMs = $settledMs
+        BackendToSettledMs = $backendToSettledMs
+        WindowToSettledMs = $windowToSettledMs
     }
+}
+
+function Get-Median([object[]]$Values) {
+    $sorted = @($Values | Sort-Object)
+    if ($sorted.Count -eq 0) { return $null }
+    $middle = [int][math]::Floor($sorted.Count / 2)
+    if ($sorted.Count % 2 -eq 1) { return [double]$sorted[$middle] }
+    return ([double]$sorted[$middle - 1] + [double]$sorted[$middle]) / 2
+}
+
+function Format-Milliseconds([object]$Value) {
+    if ($null -eq $Value) { return 'NA' }
+    if ([double]$Value -eq [math]::Floor([double]$Value)) { return [string][int]$Value }
+    return [string][math]::Round([double]$Value, 1)
+}
+
+# Medians and ranges for every segment, plus the end-to-end span the user feels:
+# window on screen -> first-batch data rendered (`window_to_settled_ms`).
+function Show-SegmentSummary([object[]]$Rows, [string]$Path) {
+    $segments = [ordered]@{
+        window_visible_ms = 'process.start -> setup.window.shown'
+        backend_ready_ms = 'backend.autostart.begin -> backend.autostart.finished'
+        process_to_ready_ms = 'process.start -> backend.autostart.finished'
+        settled_ms = 'process.start -> frontend.settled'
+        backend_to_settled_ms = 'backend.autostart.finished -> frontend.settled'
+        window_to_settled_ms = 'setup.window.shown -> frontend.settled (end-to-end)'
+    }
+    $lines = @("n=$($Rows.Count)", 'segment`tmedian_ms`tmin_ms`tmax_ms`tsamples`twindow')
+    foreach ($name in $segments.Keys) {
+        $values = @($Rows | ForEach-Object { $_.$name } | Where-Object { $null -ne $_ } | ForEach-Object { [double]$_ })
+        if ($values.Count -eq 0) {
+            $lines += "$name`tNA`tNA`tNA`t0`t$($segments[$name])"
+            continue
+        }
+        $stats = $values | Measure-Object -Minimum -Maximum
+        $lines += (
+            '{0}`t{1}`t{2}`t{3}`t{4}`t{5}' -f
+            $name,
+            (Format-Milliseconds (Get-Median $values)),
+            (Format-Milliseconds $stats.Minimum),
+            (Format-Milliseconds $stats.Maximum),
+            $values.Count,
+            $segments[$name]
+        )
+    }
+    $okValues = @($Rows | ForEach-Object { $_.settled_ok } | Where-Object { $null -ne $_ })
+    $requestValues = @($Rows | ForEach-Object { $_.settled_requests } | Where-Object { $null -ne $_ } | ForEach-Object { [int]$_ })
+    $lines += "settled_ok=`ttrue=$(@($okValues | Where-Object { $_ }).Count) false=$(@($okValues | Where-Object { !$_ }).Count)"
+    if ($requestValues.Count) {
+        $lines += "settled_requests=`tmedian=$(Format-Milliseconds (Get-Median $requestValues)) range=$(($requestValues | Measure-Object -Minimum).Minimum)-$(($requestValues | Measure-Object -Maximum).Maximum)"
+    } else {
+        $lines += 'settled_requests=NA'
+    }
+    $text = $lines -join "`n"
+    Set-Content -LiteralPath $Path -Value $text -Encoding utf8NoBOM
+    $text
 }
 
 $root = [IO.Path]::GetFullPath($WorkDirectory)
@@ -91,6 +185,7 @@ if ($executables.Count -ne 1) { throw 'Expected exactly one packaged zhifan-desk
 $exe = $executables[0]
 $log = Join-Path $local 'com.zhifan.desktop/logs/zhifan-desktop.log'
 $report = Join-Path $session 'startup.tsv'
+$rows = @()
 
 for ($iteration = 1; $iteration -le $Runs; $iteration++) {
     if (Get-Process zhifan-desktop -ErrorAction SilentlyContinue) { throw 'Another Zhifan instance is running.' }
@@ -122,10 +217,13 @@ for ($iteration = 1; $iteration -le $Runs; $iteration++) {
             if ($child.HasExited) { throw "Desktop exited before readiness with code $($child.ExitCode)." }
             $lines = @(Get-NewLogLines $log $prefix)
             $sample = Read-StartupSample $lines $launchedAt
-            if ($sample) { break }
+            if ($sample.HasCore -and $sample.HasSettled) { break }
             Start-Sleep -Milliseconds 100
         } while ($clock.Elapsed.TotalSeconds -lt $TimeoutSeconds)
-        if (!$sample) { throw "No complete startup trace within $TimeoutSeconds seconds at $log." }
+        if (!$sample -or !$sample.HasCore) { throw "No complete startup trace within $TimeoutSeconds seconds at $log." }
+        # A trace with the first two segments but no third one is a failure, not a
+        # zero: `frontend.workspace_visible` must never stand in for it.
+        if (!$sample.HasSettled) { throw "Startup trace reached backend readiness but no frontend.settled event within $TimeoutSeconds seconds at $log." }
     } finally {
         if (!$child.HasExited -and (!$child.CloseMainWindow() -or !$child.WaitForExit(8000))) {
             $child.Kill($true)
@@ -143,8 +241,15 @@ for ($iteration = 1; $iteration -le $Runs; $iteration++) {
         window_visible_ms = $sample.WindowVisibleMs
         backend_ready_ms = $sample.BackendReadyMs
         process_to_ready_ms = $sample.ProcessToReadyMs
+        settled_ms = $sample.SettledMs
+        backend_to_settled_ms = $sample.BackendToSettledMs
+        window_to_settled_ms = $sample.WindowToSettledMs
+        settled_ok = $sample.SettledOk
+        settled_requests = $sample.SettledRequests
     }
     $row | Export-Csv -LiteralPath $report -Delimiter "`t" -NoTypeInformation -UseQuotes AsNeeded -Append
+    $rows += $row
     $row
 }
+Show-SegmentSummary -Rows $rows -Path (Join-Path $session 'startup-summary.tsv')
 "report=$report"
