@@ -36,6 +36,8 @@
 
 const ACTION_TIMEOUT = 30_000
 const ASSERT_TIMEOUT = 5_000
+/** 候选选择器的探测预算：只在已经等过页面状态的步骤上使用，不替代动作超时。 */
+const SELECTOR_PROBE_TIMEOUT = 2_000
 
 /**
  * 专用 profile 的名字。改这里等于换一个 profile，旧的自定义 profile 不会被删。
@@ -306,27 +308,56 @@ export async function createEgoDriver(config) {
     throw new Error(`ego 驱动不支持在容器内按角色 ${role} 定位；请用 button/link/tab 或 css 目标`)
   }
 
-  function egoSelector(target) {
+  /**
+   * 一个目标的选择器候选，按优先级排列。
+   *
+   * 旅程描述的是「名字」，也就是可访问名；ego 的 `:text-is` 匹配的却是元素文本。
+   * 像大纲按钮那样 `aria-label="Active recall"`、正文里还挂着「12 字 · 1 段」计数
+   * 的控件，文本匹配一个都命中不了（#410 实测：11 条断言通过后卡在这里）。
+   * ego 又不接受选择器列表（逗号会被判成非法 locator），所以按顺序试：先按可访问名，
+   * 再退回文本。document 作用域的 `loc=role:...[name=]` 本来就是可访问名，保持原样。
+   */
+  function egoSelectors(target) {
     switch (target.kind) {
       case 'css':
-        return target.selector
+        return [target.selector]
       case 'testId':
-        return `loc=css:[data-testid="${escapeAttr(target.id)}"]`
+        return [`loc=css:[data-testid="${escapeAttr(target.id)}"]`]
       case 'label':
-        return `loc=css:[aria-label="${escapeAttr(target.name)}"]`
+        return [`loc=css:[aria-label="${escapeAttr(target.name)}"]`]
       case 'role': {
         // ego 的 loc=role 只接受 name / name*，没有 level；标题层级用标签等价物。
-        if (target.role === 'heading' && target.level) return `css=h${target.level}:text-is("${escapeAttr(target.name)}")`
+        if (target.role === 'heading' && target.level) return [`css=h${target.level}:text-is("${escapeAttr(target.name)}")`]
         const name = target.match === 'substring' ? `name*="${escapeAttr(target.name)}"` : `name="${escapeAttr(target.name)}"`
-        return `loc=role:${target.role}[${name}]`
+        return [`loc=role:${target.role}[${name}]`]
       }
-      case 'inside':
-        return `css=${target.scope} ${roleTag(target.role)}:text-is("${escapeAttr(target.name)}")`
+      case 'inside': {
+        const tag = roleTag(target.role)
+        const name = escapeAttr(target.name)
+        return [`css=${target.scope} ${tag}[aria-label="${name}"]`, `css=${target.scope} ${tag}:text-is("${name}")`]
+      }
       case 'linkContaining':
-        return `css=a:has-text("${escapeAttr(target.text)}") >> nth=0`
+        return [`css=a:has-text("${escapeAttr(target.text)}") >> nth=0`]
       default:
         throw new Error(`未知的定位目标：${JSON.stringify(target)}`)
     }
+  }
+
+  /**
+   * 候选里第一个已经出现在页面上的选择器；都不在就返回第一个候选，让动作自己等、
+   * 并在失败时报出全部候选。探测很便宜（2s 上限），命中的那个才带完整超时。
+   */
+  async function firstSelector(target, state) {
+    const candidates = egoSelectors(target)
+    for (const selector of candidates) {
+      try {
+        await page.waitForSelector(selector, { state, timeout: SELECTOR_PROBE_TIMEOUT })
+        return selector
+      } catch (error) {
+        // 这个候选没命中就换下一个；全都没命中由调用方按第一个候选动作。
+      }
+    }
+    return candidates[0]
   }
 
   /** 需要读值（textContent / value / 计数）时用的 CSS 等价物。 */
@@ -442,45 +473,49 @@ export async function createEgoDriver(config) {
     },
 
     async click(target, options = {}) {
-      const selector = egoSelector(target)
+      const candidates = egoSelectors(target)
+      const selector = await firstSelector(target, 'attached')
       const clickOptions = { timeout: options.timeout ?? ACTION_TIMEOUT }
       if (options.label) clickOptions.label = options.label
       try {
         await page.click(selector, clickOptions)
       } catch (error) {
-        throw new Error(`期望点击 ${describeTarget(target)}（${selector}），实际失败：${firstLine(error)}（URL ${await safeUrl()}）`)
+        throw new Error(`期望点击 ${describeTarget(target)}（${candidates.join(' | ')}），实际失败：${firstLine(error)}（URL ${await safeUrl()}）`)
       }
       await drainEvents()
     },
 
     async fill(target, text) {
-      const selector = egoSelector(target)
+      const candidates = egoSelectors(target)
+      const selector = await firstSelector(target, 'attached')
       try {
         await page.fill(selector, text, { timeout: ACTION_TIMEOUT })
       } catch (error) {
-        throw new Error(`期望向 ${describeTarget(target)}（${selector}）输入 ${JSON.stringify(text)}，实际失败：${firstLine(error)}（URL ${await safeUrl()}）`)
+        throw new Error(`期望向 ${describeTarget(target)}（${candidates.join(' | ')}）输入 ${JSON.stringify(text)}，实际失败：${firstLine(error)}（URL ${await safeUrl()}）`)
       }
       await drainEvents()
     },
 
     async setFiles(target, file) {
-      const selector = egoSelector(target)
+      const candidates = egoSelectors(target)
+      const selector = await firstSelector(target, 'attached')
       try {
         await page.setInputFiles(selector, file)
       } catch (error) {
-        throw new Error(`期望向 ${describeTarget(target)}（${selector}）选择文件 ${file}，实际失败：${firstLine(error)}（URL ${await safeUrl()}）`)
+        throw new Error(`期望向 ${describeTarget(target)}（${candidates.join(' | ')}）选择文件 ${file}，实际失败：${firstLine(error)}（URL ${await safeUrl()}）`)
       }
       await drainEvents()
     },
 
     async assertVisible(target, options = {}) {
       const timeout = options.timeout ?? ASSERT_TIMEOUT
-      const selector = egoSelector(target)
+      const candidates = egoSelectors(target)
+      const selector = await firstSelector(target, 'visible')
       try {
         await page.waitForSelector(selector, { state: 'visible', timeout })
       } catch (error) {
         stats.failed += 1
-        throw new Error(`期望可见：${describeTarget(target)}（${selector}）；实际：${firstLine(error)}（URL ${await safeUrl()}）；快照片段 ${await snapshotExcerpt()}`)
+        throw new Error(`期望可见：${describeTarget(target)}（${candidates.join(' | ')}）；实际：${firstLine(error)}（URL ${await safeUrl()}）；快照片段 ${await snapshotExcerpt()}`)
       }
       stats.passed += 1
       await drainEvents()
@@ -568,9 +603,28 @@ export async function createEgoDriver(config) {
       await drainEvents()
     },
 
+    /**
+     * 证据截图与断言分开。截图超时（#410 在 ego 0.6.4.28 上见过
+     * `Page.captureScreenshot` 15s 超时）不能被读成「刚过的几条断言失败」：
+     * 这里给错误打上 `evidenceFailure` 标记，由 `runSession` 记成
+     * `failureKind: "evidence-capture"` 并写下失败证据。
+     */
     async proof(name) {
-      await page.screenshot({ path: nodePath.join(config.evidence, `${name}.png`) })
-      await fs.writeFile(nodePath.join(config.evidence, `${name}.aria.txt`), await page.snapshot({ scope: 'full_page' }))
+      const capture = async (stage, act) => {
+        try {
+          await act()
+        } catch (error) {
+          const failure = { artifact: name, stage, message: firstLine(error), url: await safeUrl() }
+          await driver.writeEvidence(`${name}.capture-failure.json`, `${JSON.stringify(failure, null, 2)}\n`).catch(() => {})
+          throw Object.assign(new Error(`证据捕获失败 ${name}（${stage}）：${failure.message}（URL ${failure.url}）`), {
+            evidenceFailure: failure,
+          })
+        }
+      }
+      await capture('screenshot', () => page.screenshot({ path: nodePath.join(config.evidence, `${name}.png`) }))
+      await capture('aria-snapshot', async () => {
+        await fs.writeFile(nodePath.join(config.evidence, `${name}.aria.txt`), await page.snapshot({ scope: 'full_page' }))
+      })
       await driver.action('proof-captured', { artifact: name })
     },
 

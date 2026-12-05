@@ -84,9 +84,30 @@ export async function runSession(driver) {
     console.log(JSON.stringify(summary('PASS', { threadId: result.threadId })))
     return summary('PASS')
   } catch (error) {
+    const message = String(error?.message ?? error).split('\n')[0]
+    // 截图/快照失败不是断言失败：分开记，否则一次截图超时会拖死刚通过的那几条断言（#410）。
+    const failureKind = error?.evidenceFailure ? 'evidence-capture' : 'assertion'
     await driver.proof(phase === 'primary' ? '99-failure' : '99-restart-failure').catch(() => {})
+    await driver
+      .writeEvidence(
+        'browser-failure.json',
+        `${JSON.stringify(
+          {
+            result: 'FAIL',
+            phase,
+            driver: driver.driverName,
+            failureKind,
+            error: message,
+            evidenceFailure: error?.evidenceFailure ?? null,
+            assertions: { ...driver.stats },
+          },
+          null,
+          2,
+        )}\n`,
+      )
+      .catch(() => {})
     await driver.writeEvidence('browser-console.json', `${JSON.stringify({ pageErrors: driver.pageErrors, consoleErrors: driver.consoleErrors, apiFailures: driver.apiFailures }, null, 2)}\n`).catch(() => {})
-    console.log(JSON.stringify(summary('FAIL', { error: String(error?.message ?? error).split('\n')[0] })))
+    console.log(JSON.stringify(summary('FAIL', { failureKind, error: message })))
     throw error
   } finally {
     await driver.close()
