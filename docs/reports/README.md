@@ -12,6 +12,11 @@
 | 文件 | 用途 | 状态 |
 | --- | --- | --- |
 | [MAINLINE_ALIGNMENT_2026-11-06.md](MAINLINE_ALIGNMENT_2026-11-06.md) | 2026-11-06 主线产品/文档整理记录（分支与历史材料处理） | `SUPERSEDED`：早于 PR #125/#134，分支清单与「当前」结论已过期，只作历史 |
+| [ISSUE122_LEARNING_MODEL_V2_CONTRACT.md](ISSUE122_LEARNING_MODEL_V2_CONTRACT.md) | 学习事实的对象映射、迁移边界与「合同不得包含的字段」；#122 交付物，`docs/DECISIONS.md` R1-005 条目引用 | 核对基线 `12b77622`，随权威合同漂移即过期 |
+| [REVIEW_OWNERSHIP_2026-11-09.md](REVIEW_OWNERSHIP_2026-11-09.md) | 复习域三对象所有权、冲突清单与上下文预算现状；#123 交付物，`docs/DECISIONS.md` R1-005/R1-014 条目引用 | 核对基线 `12b77622`，随权威合同漂移即过期 |
+
+这两份是**合同证据**而不是规范：规则本身在 `docs/ARCHITECTURE_CONTRACT.md`、
+`docs/architecture/LEARNING_AGENT_CONTRACT.md`、`docs/ux/STATE_MATRIX.md`。两者不一致时以那三份为准。
 
 ## 阶段性实现与审查报告（全部 `ARCHIVED`）
 

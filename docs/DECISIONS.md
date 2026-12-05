@@ -548,7 +548,7 @@ Design Freeze 的含义：
 
 - **工作区快照存 SQLite**，由 W1 增表；单窗口单 workspace，`workspaceId` 由后端生成。`localStorage` 仍只由 `document-session.ts` 独占，工作区不新增第二个 localStorage 所有者。前端以 `SnapshotPort` 接口隔离实现。
 - **ContentRef 增加 `reading` 成员**（`{kind:reading, documentId, unitId, contentRevisionId?}`）。旧路由 `/read/:documentId/:unitId` 需要一个稳定内容身份，`document` 无法定位单元；`document` 成员保持不含 unit。
-- **R1-014 采纳实施计划 §6.2 的推荐**：failed 资料可在新 tab 打开并显示错误；原有效活动 A 的阅读位置与活动身份不变；“继续学习”仍指向最近可恢复的有效活动。实现落地前 backlog 状态不变，不提前标 DONE。
+- **R1-014 采纳实施计划 §6.2 的推荐**：failed 资料可在新 tab 打开并显示错误；原有效活动 A 的阅读位置与活动身份不变；“继续学习”仍指向最近可恢复的有效活动。实现落地前 backlog 状态不变，不提前标 DONE。本条的上下文接线与预算现状见 [REVIEW_OWNERSHIP_2026-11-09](reports/REVIEW_OWNERSHIP_2026-11-09.md) §4（预算已落在后端 `learning_context`）。
 - **迁移采用增量版本表，不重写既有补丁**：保留 `schema.sql` 与 `_migrate_existing_database` 的幂等结构探测；新增 `schema_migrations`，现有结构在首次运行标记为 `0001_baseline`；新步骤放 `app/storage/migrations/`，每步单事务、提交前 `foreign_key_check`。这样新步骤有顺序与已执行事实，又不要求一次性重构历史补丁。
 - **新表 DDL 归 W1，领域 repository 归各领域**：W1 只写 `schema.sql`、迁移步骤、活动/观察/外部记录 repository 与共享原语，避免两个 owner 改同一文件。
 - **OpenUI 先自研 catalog 与 artifact 契约**；官方 `@openuidev/react-lang` renderer 待依赖 ADR 与 Windows 实测，不在本轮安装。
@@ -587,6 +587,8 @@ Design Freeze 的含义：
 替代方案：把所有旧任务迁移成新会话状态枚举——被否决，等于用展示层目标改写历史事实与既有验证合同。
 
 `R1_BACKLOG.yaml` 的 R1-005 状态在集成验收完成前保持 BLOCKED，不在本条目中提前标 DONE。
+
+本条目的所有权矩阵、冲突清单与逐条现状核对见 [REVIEW_OWNERSHIP_2026-11-09](reports/REVIEW_OWNERSHIP_2026-11-09.md)（核对基线 `12b77622`）。
 
 ## 2026-11-08：`reconfirm_required` 由显式确认端点消解（新增 `POST /api/goals/{goal_id}/completion-confirmation`）
 
@@ -676,6 +678,8 @@ Design Freeze 的含义：
 失效边界：本决定只停止**弱点侧**的队列。`review_sessions`、`review_schedules`、`recall_service` 与 `legacy_review_adapter` 的只读投影都不变。历史 `validated` / `validation_result` / `validated_at` 原样保留，不迁移、不回填。
 
 `R1_BACKLOG.yaml` 的 R1-005 状态在观察期结束前保持 IN_PROGRESS；`validated` 的长期展示方式属于阶段 3，需要另一次产品决定。
+
+阶段 1 之后复习域的写入边界见 [REVIEW_OWNERSHIP_2026-11-09](reports/REVIEW_OWNERSHIP_2026-11-09.md) §1.1、§2；学习事实的字段与迁移边界见 [ISSUE122_LEARNING_MODEL_V2_CONTRACT](reports/ISSUE122_LEARNING_MODEL_V2_CONTRACT.md)。
 
 ## 2026-11-13：Agent Provider 配置统一（ADR 方案 A / A2 两阶段，已接受）
 
