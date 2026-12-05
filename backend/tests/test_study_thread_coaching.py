@@ -131,3 +131,50 @@ def test_generated_pack_asks_for_a_literal_shape_example(monkeypatch) -> None:
 
     assert '"items"' in captured["question"]
     assert '"kind":"true_false"' in captured["question"].replace(" ", "")
+
+
+def test_pack_retry_feedback_extends_the_requirements_not_the_context(monkeypatch) -> None:
+    """#449: a rejected reply's rule travels back as an instruction.
+
+    The context is declared to the model as study material rather than as an
+    instruction, so feedback placed there would itself be ignored.
+    """
+    client = RecordingClient(
+        json.dumps(
+            {
+                "hint": "先想确认清单。",
+                "items": [
+                    {
+                        "kind": "true_false",
+                        "prompt": "三次握手同步双方 ISN。",
+                        "options": [
+                            {"key": "true", "label": "正确", "explanation": "资料。", "isCorrect": True},
+                            {"key": "false", "label": "错误", "explanation": "资料。", "isCorrect": False},
+                        ],
+                    }
+                ],
+            },
+            ensure_ascii=False,
+        )
+    )
+    prompts: list[str] = []
+
+    def answer_with_context(*, question: str, context: str) -> str:
+        prompts.append(question)
+        client.sent = json.loads(context)
+        return client.output
+
+    client.answer_with_context = answer_with_context  # type: ignore[method-assign]
+    monkeypatch.setattr(study_thread_coaching, "require_client", lambda: (client, "fixture"))
+    snapshot = {"task": "理解三次握手", "sourceText": "资料正文", "noteDraft": ""}
+    feedback = "上一次返回的题包违反了这条规则：题面必须自包含。"
+
+    study_thread_coaching.generate_structured_pack(snapshot)
+    study_thread_coaching.generate_structured_pack(snapshot, retry_feedback=feedback)
+
+    first, retried = prompts
+    assert feedback not in first
+    assert feedback in retried
+    # The retry only inserts the rule sentence; every other requirement stands.
+    assert retried.replace(f"{feedback}\n", "") == first
+    assert feedback not in str(client.sent.values())
