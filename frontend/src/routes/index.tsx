@@ -39,10 +39,12 @@ const isTauri = typeof window !== 'undefined' && '__TAURI__' in window
  *   （`AppShell` 按 `isWorkspacePath` 显示常驻的工作区）。它不渲染页面元素，
  *   空壳页文件已删；重定向到 `/` 会让工作区与「在工作区打开」类入口全部失效。
  *
- * 其余旧链接继续保留可达（不 404）：
- * - `/upload` 仍是资料中心；
- * - `/read`、`/reading`、`/recall`、`/history`、`/study`、`/weakness` 原样注册；
- * - 未知路径回落到首页，与旧行为一致。
+ * 其余旧链接的逐条处置写在 `docs/DECISIONS.md` 2026-12-04「旧路由处置表（#159 收口）」：
+ * - 不带主体的旧入口在**路由层**重定向：`/read`、`/reading` → `/analysis`（去学习地图选资料）、
+ *   `/history` → `/upload`、`/recall` → `/`；
+ * - 带资料/单元上下文的深链仍注册自己的页面：`/read/:documentId*`、`/reading/:documentId*`、
+ *   `/recall/:documentId/:unitId`、`/history/:documentId*`、`/study*`、`/weakness*`；
+ * - 未知路径回落到首页，与旧行为一致；没有任何旧链接会 404。
  */
 export function createAppRoutes(): RouteObject[] {
   return [

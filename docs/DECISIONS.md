@@ -1,6 +1,6 @@
 # 技术与产品决策记录
 
-更新：2026-11-22（文档治理：仅补阅读规则与一处被追问的旧决定标注；未改写任何历史条目）；2026-11-28 仅补 2026-11-12 条状态追问的裁决结果指针，历史条目正文仍未改写；2026-11-30 追加一条产品主线裁决（`ADR-ai-native-single-track`）；2026-12-04 追加一条存储锁模式裁决（#421 启用 WAL）。
+更新：2026-11-22（文档治理：仅补阅读规则与一处被追问的旧决定标注；未改写任何历史条目）；2026-11-28 仅补 2026-11-12 条状态追问的裁决结果指针，历史条目正文仍未改写；2026-11-30 追加一条产品主线裁决（`ADR-ai-native-single-track`）；2026-12-04 追加一条存储锁模式裁决（#421 启用 WAL）；同日追加旧路由处置表（#159 收口）。
 
 **怎么读**：本文件是追加式历史，**后条可以取代前条的结论**，但旧条原文不改写（要知道某条是否失效，往下找是否已有新条）。
 更长的技术取舍另见 [decisions/](decisions/)（ADR）；单次实现细节留在 Git commit / PR，不进本文件。
@@ -1143,3 +1143,59 @@ DSH 侧的探测；#170 的「候选必须逐个启用」语义不变。
 失效边界：本条只改导入形状与身份判据，不改 #414 的单元切分、不改重解析只重建正文的规则，也不改
 `units.on_demand` 的默认值。同一路径**改了内容**再导入会得到一份新资料（不是重解析）；要让改动回流到既有资料，
 仍要按资料自己的「重新解析」入口做，那属于另一个决定。
+
+## 2026-12-04：旧路由处置表（#159 收口）
+
+背景：2026-11-29「13 个待裁决 issue 的范围裁决」第 7 条只写了 `/overview`、`/learning`、`/review`、
+`/analysis`、`/goals` 五条处置；`/read`、`/reading`、`/recall`、`/history`、`/study`、`/weakness*`
+与兜底 `*` 的处置只存在于代码注释里。没有逐条表，「每个旧路由的行为与处置一致」就没有可核对的基准：
+把 `/read` 的重定向改回渲染页面，或者把 `/history` 改到别的目标，既有测试仍然全绿。
+
+决定：把 2026-11-29 第 7 条**枚举成一张表**，逐条给出当前实现事实。本表不新增、不改变任何产品处置；
+它只是把已有裁决摊开成可逐条比对的行，并为每行指定唯一的覆盖用例。
+
+列含义：**保留**＝仍注册并渲染自己的页面；**重定向**＝路由层 `<Navigate replace>`（不靠组件内
+`useEffect` 跳转）；**只声明路径**＝该路径属于应用壳，不渲染页面元素。
+
+| 路径 | 处置 | 理由 | 覆盖测试（`frontend/src/routes/legacy-routes-159.test.tsx`） |
+| --- | --- | --- | --- |
+| `/overview` | 重定向 → `/` | 旧概览页已删除，内容由今日学习台覆盖 | `/overview 用路由表里的 Navigate replace 实现，不靠组件内 useEffect`；`/overview 真的落到首页并渲染今日学习台` |
+| `/review` | 重定向 → `/` | 旧复习页下线：今日复查在首页，会话在工作区标签里打开 | `/review 用路由表里的 Navigate replace 实现，不靠组件内 useEffect`；`/review 真的落到首页并渲染今日学习台` |
+| `/recall` | 重定向 → `/` | 主动回忆的落脚点也是首页（复习页已下线，不再多一跳） | `/recall 用路由表里的 Navigate replace 实现，不靠组件内 useEffect` |
+| `/review/due/:cardId` | 保留（到期复习页） | 今日学习台到期卡的深链，cardId 来自服务端只读队列 | `/review/due/card-1 保留并渲染到期复习页，不是重定向也不是兜底` |
+| `/learning` | 只声明路径（应用壳常驻工作区） | 中央工作区由 `AppShell` 按路径挂载；重定向到 `/` 会让工作区与「在工作区打开」类入口全部失效 | `路由只声明工作区路径，不再渲染页面元素（工作区由应用壳常驻挂载）`；`访问 /learning 仍显示中央工作区（它不属于被重定向的旧页面）` |
+| `/analysis` | 保留（学习地图） | 学习地图入口，2026-11-29 第 7 条明确保留 | `/analysis 仍是学习地图入口，不是重定向`；`/analysis 保留并渲染学习地图，不是重定向也不是兜底` |
+| `/analysis/:documentId` | 保留（学习地图，带资料上下文） | 同上；资料身份只来自 URL 的 documentId | `/analysis/doc-1 保留并渲染学习地图，不是重定向也不是兜底` |
+| `/read` | 重定向 → `/analysis` | 不带资料 id 的 `/read` 没有可读的对象，退回学习地图选资料 | `/read → /analysis：Navigate replace 指向目标页`；`/read 真渲染落到学习地图 /analysis，并显示它的空态` |
+| `/read/:documentId` | 保留（资料正文阅读页） | 资料自己那一段的正文，锚点来自大纲，不要求先组织教学（#387） | `/read/doc-1 保留并渲染资料正文阅读页，不是重定向也不是兜底` |
+| `/read/:documentId/:unitId` | 保留（学习单元阅读页） | 按学习单元阅读正文，与 `/reading/:documentId/:unitId` 同一页面 | `/read/doc-1/unit-1 保留并渲染学习单元阅读页，不是重定向也不是兜底` |
+| `/reading` | 重定向 → `/analysis` | 同 `/read`：没有资料上下文时退回学习地图 | `/reading → /analysis：Navigate replace 指向目标页` |
+| `/reading/:documentId` | 保留（学习地图别名页） | 旧链接的兼容别名，落到该资料的学习地图 | `/reading/doc-1 保留并渲染学习地图别名页，不是重定向也不是兜底` |
+| `/reading/:documentId/:unitId` | 保留（学习单元阅读页） | 与 `/read/:documentId/:unitId` 同一页面 | `/reading/doc-1/unit-1 保留并渲染学习单元阅读页，不是重定向也不是兜底` |
+| `/recall/:documentId/:unitId` | 保留（主动回忆页） | 带资料与单元的深链才是回忆的落脚点 | `/recall/doc-1/unit-1 保留并渲染主动回忆页，不是重定向也不是兜底` |
+| `/history` | 重定向 → `/upload` | 不带资料的「学习历史」没有主体，退回资料库选资料 | `/history → /upload：Navigate replace 指向目标页`；`/history 真渲染落到资料库 /upload，并显示「资料库」标题` |
+| `/history/:documentId` | 保留（资料学习历史页） | 历史属于某一份资料，身份来自 URL | `/history/doc-1 保留并渲染资料学习历史页，不是重定向也不是兜底` |
+| `/history/:documentId/:attemptId` | 保留（资料学习历史页，定位到作答） | 与列表同一页面，attemptId 只是定位 | `/history/doc-1/attempt-1 保留并渲染资料学习历史页，不是重定向也不是兜底` |
+| `/study` | 保留（学习工作台） | 没有资料时工作台自己给出「缺少资料上下文」，不重定向（用户能看到失败原因） | `/study 保留并渲染学习工作台，不是重定向也不是兜底`；`/study 真渲染停在原路径，显示学习工作台的「缺少资料上下文」` |
+| `/study/:documentId` | 保留（学习工作台，带资料上下文） | 学习单元来自 `/analysis` 的选择，URL 只带资料 id | `/study/doc-1 保留并渲染学习工作台，不是重定向也不是兜底` |
+| `/weakness` | 保留（弱点页） | 弱点不占用一级导航，但旧链接仍可达；缺资料时页面自己说明 | `/weakness 保留并渲染弱点页，不是重定向也不是兜底`；`/weakness 真渲染停在原路径，显示弱点页的「尚未选择学习资料」` |
+| `/weakness/document/:documentId` | 保留（弱点页，按资料筛选） | 同一弱点页，资料身份来自 URL | `/weakness/document/doc-1 保留并渲染弱点页，不是重定向也不是兜底` |
+| `/weakness/detail/:id` | 保留（弱点详情页） | 历史复习任务只读回看入口 | `/weakness/detail/weakness-1 保留并渲染弱点详情页，不是重定向也不是兜底`；`/weakness/detail/:id 真渲染停在原路径，渲染弱点详情页` |
+| `*`（未知路径） | 重定向 → `/` | 与 #159 之前的行为一致：未知路径回落到首页，不做 404 | `未知路径 * → /：兜底仍重定向到今日学习台` |
+
+不属本表的现行入口：`/`、`/threads`、`/threads/:threadId`、`/goals`、`/goals/:goalId`、`/notes`、
+`/upload`、`/settings` 是当前 IA 的一部分，不是「旧路由」；`/goals` 与 `/goals/:goalId` 的保留另见
+2026-11-29 第 7 条与 `Issue #159 保留：/analysis 与 /goals` 用例组。
+
+**已知的断言边界**：`/read` 的渲染层断言单独不具区分力——`SectionReadingPage` 自己在缺 documentId 时
+也渲染 `<Navigate to='/analysis' replace>`，两种实现渲染结果相同。区分「路由层重定向」与「页面自己回跳」
+的是同一行的路由表断言（已验证：把该行改成渲染 `SectionReadingPage`，该断言变红）。
+
+依据：`frontend/src/routes/index.tsx:57,66,68,74-95,98`、`frontend/src/lib/routes.ts`
+（`WORKSPACE_PATH`、`ROUTE_TITLES`、`PRIMARY_NAV`、`isWorkspacePath`）、
+`frontend/src/routes/legacy-routes-159.test.tsx`（37 个用例，2026-12-04 定向 vitest 实跑通过）、
+`docs/CURRENT_PRODUCT_SCOPE.md` §3「首页与导航」。
+
+失效边界：改动表中任何一行的处置，必须先改 2026-11-29 第 7 条或本条，再改代码并同步该行的覆盖用例；
+新增任何旧路径必须同时补一行与一条断言。本表不裁决导航文案、页面标题与视觉，也不覆盖桌面（Tauri）
+侧的路由（`isTauri` 分支只注册 `*`→`DesktopPage`）。
