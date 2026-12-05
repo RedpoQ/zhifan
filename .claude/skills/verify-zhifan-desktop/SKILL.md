@@ -32,6 +32,7 @@ description: 知返桌面（Tauri）真实应用验证。需要证明「桌面�
 | `free-journey`（`scripts/drive/free-journey.mjs`） | 无资料线程的能力目标 → 仪器被拒理由码 → 可执行仪器 → 证据账本 → 重启回到同一版本 | 否 |
 | `practice-journey`（`scripts/drive/practice-journey.mjs`） | 有来源线程测验视图 → 题包未生成态与缺模型文案 → 独立检验手动出题 → 提示 → 作答回执 → 笔记出处 → 重启恢复 | 否 |
 | `review-journey`（`scripts/drive/review-journey.mjs`） | 能力目标错答真实生成到期卡 → 排期设置（3 天后 / 明天）→ 今日学习台到期复查 → 跨 3 分钟窗口作答 → 学习地图单元复习会话（工作区激活 / 作答 / 回读 / 结束）→ 重启一致 | 否 |
+| `restart-continue-journey`（`scripts/drive/restart-continue-journey.mjs`） | #442 跨重启继续学：错答入队后跨关闭保持同一 `cardId`/`due_at` → 今日学习台点卡回到原 objective 版本与原作答 → 再答推进 `due_at` → 重开无重复线程/作答。关闭动作只能走驱动（应用内关闭控件在本通道 `NOT REACHABLE`，见 `features/resume-restart.md`） | 否 |
 | `shell-journey`（`scripts/drive/shell-journey.mjs`） | 改窗口几何与持久化恢复 → 设置页诊断日志读取与清除 → 失焦仅衰减壳层对比度（无托盘标不适用） | 否 |
 
 ## 2. 三档产物：先分清你验证的是哪一档
@@ -104,6 +105,12 @@ IPC 后端可答、应用诊断日志里最后一次 `process.start` 之后有 `
 
 重启恢复是桌面特有的一步：`restartApp()` 删会话（驱动会关掉应用）再用同一运行目录开会话，得到新进程、同一数据根。
 续学必须走正常入口（继续卡片或学习线程列表），不能用 URL 拼回原线程假装恢复。
+
+**这条路径不是应用自己的关闭控件**：`restart-continue-journey` 的 A2 项要求「用应用自己的关闭控件退出」，
+本通道做不到，证据与原因写在 [`features/resume-restart.md`](features/resume-restart.md)：产品没有应用内退出控件，
+窗口标题栏由 WSLg 的 Weston 合成（WebDriver 只能操作页面内容），Tauri 的 `window.close()` 被 ACL 拒绝，
+删会话后应用诊断日志里 `window.close_requested` / `app.exit_requested` / `process.exit` 一个都没有。
+要证 A2 只有两条路：产品露出应用内退出控件，或改用 Windows cua 通道点窗口自己的关闭按钮（§5.1）。
 
 **探索性测试（首次使用者身份）**：不给操作路径，只给目标和一个空运行目录。
 

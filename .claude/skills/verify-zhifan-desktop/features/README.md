@@ -42,7 +42,7 @@
 | [F-D03](./practice-feedback.md) | 练习、作答回执与反馈 | `PARTIAL` | `practice-journey` `PARTIAL`（题包未生成态与失败文案、手动出题/提示/回执/笔记出处 `VERIFIED`；题包内容需模型 `NOT RUN`） |
 | [F-D04](./mastery-evidence.md) | 掌握评估：能力目标 → 仪器 → 证据账本 | `IMPLEMENTED` | `free-journey` `VERIFIED` |
 | [F-D05](./notes-review.md) | 坑点笔记与今日复习 | 笔记 `IMPLEMENTED`；复习 `IMPLEMENTED` | 笔记 `VERIFIED`；今日到期复查/排期与工作区复习会话（开始/作答/回读/结束）`review-journey` `VERIFIED`（跨日释放 `NOT RUN`） |
-| [F-D06](./resume-restart.md) | 断点恢复：重启后从两个入口续学 | `IMPLEMENTED` | `material-journey` / `free-journey` `VERIFIED` |
+| [F-D06](./resume-restart.md) | 断点恢复：重启后从两个入口续学；到期队列与到期卡跨重启继续 | `IMPLEMENTED` | `material-journey` / `free-journey` `VERIFIED`；`restart-continue-journey` `PARTIAL`（A1/A3/A4 与 B 全部 `VERIFIED`，A2「应用自己的关闭控件」`BLOCKED`：产品无应用内退出控件、标题栏点不到、ACL 拒 `window.close()`） |
 | [F-D07](./desktop-shell.md) | 桌面壳自身：窗口状态、诊断日志、设置页服务状态 | `IMPLEMENTED` | `shell-journey` `VERIFIED`（系统托盘不适用）；Windows 表面 `windows-surface` `VERIFIED` |
 
 ## 已知边界（不写进通过结论）
