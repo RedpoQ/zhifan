@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { generateLearningUnits, uploadDocument } from '@/lib/api'
 import { getTodayReviews } from '@/lib/clients/release'
-import { listReviewSessions, type ReviewSession } from '@/lib/clients/review'
+import { listReviewSessions, listTodayChecks, type ReviewSession, type TodayCheckItem } from '@/lib/clients/review'
 import {
   createStudyThread,
   listStudyThreads,
@@ -30,6 +30,7 @@ vi.mock('@/lib/clients/release', () => ({
 
 vi.mock('@/lib/clients/review', () => ({
   listReviewSessions: vi.fn(),
+  listTodayChecks: vi.fn(),
 }))
 
 vi.mock('@/lib/clients/study-threads', async (importOriginal) => {
@@ -45,6 +46,7 @@ const uploadDocumentMock = vi.mocked(uploadDocument)
 const generateLearningUnitsMock = vi.mocked(generateLearningUnits)
 const getTodayReviewsMock = vi.mocked(getTodayReviews)
 const listReviewSessionsMock = vi.mocked(listReviewSessions)
+const listTodayChecksMock = vi.mocked(listTodayChecks)
 const listStudyThreadsMock = vi.mocked(listStudyThreads)
 const createStudyThreadMock = vi.mocked(createStudyThread)
 
@@ -114,11 +116,32 @@ function makeThreadResult(threadId: string, title: string): CreateStudyThreadRes
   }
 }
 
+function makeCheck(index: number, overrides: Partial<TodayCheckItem> = {}): TodayCheckItem {
+  return {
+    scheduleId: `sch-${index}`,
+    sessionId: `rs-${index}`,
+    dueAt: '2026-01-02T09:00:00Z',
+    dueStatus: 'due',
+    state: 'scheduled',
+    revision: 1,
+    scopeKind: 'note',
+    scope: { noteId: 'note-1', title: `排期 ${index}` },
+    title: `排期 ${index}`,
+    sessionState: 'completed',
+    sourceStatus: 'ready',
+    threadId: null,
+    mastery: null,
+    capabilityConclusion: null,
+    ...overrides,
+  }
+}
+
 describe('TodayDeskPage (S1 + S2)', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     localStorage.clear()
     listReviewSessionsMock.mockResolvedValue([])
+    listTodayChecksMock.mockResolvedValue([])
     getTodayReviewsMock.mockResolvedValue({
       items: [], remainingToday: 0, deferredReason: null,
     })
@@ -464,5 +487,102 @@ describe('TodayDeskPage (S1 + S2)', () => {
 
     expect(await within(reviewCard).findByText('今天暂时没有待复查项目。')).toBeInTheDocument()
     expect(await within(continueCard).findByText(/还没有进行中的学习记录/)).toBeInTheDocument()
+  })
+
+  it('shows an overdue manual check the session list cannot show, and returns to its thread', async () => {
+    // #119：源会话已结束，所以「复习会话」不会列出它；到期信息只在排期里。
+    listReviewSessionsMock.mockResolvedValue([])
+    listTodayChecksMock.mockResolvedValue([
+      makeCheck(1, { threadId: 't-9', title: '子网掩码边界' }),
+    ])
+
+    renderTodayDesk()
+
+    const list = await screen.findByTestId('today-check-list')
+    expect(list).toHaveTextContent('子网掩码边界')
+    expect(within(list).getByTestId('today-check-status')).toHaveAttribute('data-due-status', 'due')
+    expect(within(list).getByTestId('today-check-status')).toHaveTextContent('已到期')
+    expect(within(list).getByRole('button')).toHaveAttribute('title', '回到来源学习线程')
+
+    fireEvent.click(within(list).getByRole('button'))
+    await waitFor(() => expect(screen.getByTestId('route-probe')).toHaveTextContent('/threads/t-9'))
+  })
+
+  it('keeps due, later and undated manual checks apart instead of counting them as zero', async () => {
+    listTodayChecksMock.mockResolvedValue([
+      makeCheck(1),
+      makeCheck(2, { dueAt: '2026-01-03T09:00:00Z', dueStatus: 'future' }),
+      makeCheck(3, { dueAt: null, dueStatus: 'unknown' }),
+    ])
+
+    renderTodayDesk()
+
+    const list = await screen.findByTestId('today-check-list')
+    const rows = within(list).getAllByRole('listitem')
+    const statuses = rows.map((row) => within(row).getByTestId('today-check-status'))
+    expect(statuses.map((badge) => badge.getAttribute('data-due-status'))).toEqual([
+      'due',
+      'future',
+      'unknown',
+    ])
+    expect(statuses[0]).toHaveTextContent('已到期')
+    expect(statuses[1]).toHaveTextContent(/2026-01-03 复查/)
+    // 没日期不是「今天 0 条」：它带着自己的词出现。
+    expect(statuses[2]).toHaveTextContent('日期未知')
+    expect(screen.getByText('1 项已到期')).toBeInTheDocument()
+
+    // FSRS 队列与手动排期是两张分得开的列表：手动排期行是按钮，FSRS 行才是卡片链接。
+    expect(within(list).queryByRole('link')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('today-due-list')).not.toBeInTheDocument()
+  })
+
+  it('opens a manual check without a thread as the review session in the workspace', async () => {
+    workspaceStore.reset()
+    listTodayChecksMock.mockResolvedValue([makeCheck(4, { threadId: null })])
+
+    renderTodayDesk()
+
+    const list = await screen.findByTestId('today-check-list')
+    const row = within(list).getByRole('button')
+    expect(row).toHaveAttribute('title', '在中央工作区打开这次复查')
+    fireEvent.click(row)
+
+    await waitFor(() => expect(screen.getByTestId('route-probe')).toHaveTextContent('/learning'))
+    const contents = Object.values(workspaceStore.getSnapshot().layout.panes).flatMap((pane) =>
+      pane.tabs.map((tab) => tab.content),
+    )
+    expect(contents).toEqual([{ kind: 'review', id: 'rs-4' }])
+  })
+
+  it('does not turn a manual check without a usable source into a link', async () => {
+    listTodayChecksMock.mockResolvedValue([
+      makeCheck(5, { sessionId: null, sourceStatus: 'missing', threadId: null }),
+    ])
+
+    renderTodayDesk()
+
+    const unavailable = await screen.findByTestId('today-check-unavailable')
+    expect(unavailable).toHaveTextContent('排期 5')
+    expect(unavailable).toHaveTextContent('来源已不可用')
+    expect(within(unavailable).queryByRole('button')).not.toBeInTheDocument()
+    expect(within(unavailable).queryByRole('link')).not.toBeInTheDocument()
+  })
+
+  it('reports a manual schedule read failure instead of an empty list and retries it', async () => {
+    listTodayChecksMock
+      .mockRejectedValueOnce(new Error('排期接口不可达'))
+      .mockResolvedValueOnce([])
+
+    renderTodayDesk()
+
+    const reviewCard = screen.getByTestId('today-review-card')
+    expect(await within(reviewCard).findByTestId('today-check-error')).toHaveTextContent(
+      '排期接口不可达',
+    )
+    expect(within(reviewCard).queryByTestId('today-check-empty')).not.toBeInTheDocument()
+
+    fireEvent.click(within(within(reviewCard).getByTestId('today-check-error')).getByRole('button'))
+
+    expect(await within(reviewCard).findByText('没有手动排期的检查。')).toBeInTheDocument()
   })
 })

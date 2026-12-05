@@ -26,6 +26,7 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from app.services import legacy_review_adapter as legacy
+from app.services import review_schedule_projection as schedule_projection
 from app.services import review_session_service as service
 
 router = APIRouter(tags=["review"])
@@ -307,6 +308,19 @@ def list_schedules(
             service.list_schedules, session_id=sessionId, limit=limit
         )
     }
+
+
+@router.get("/review/today-checks")
+def today_checks(
+    limit: int = Query(default=schedule_projection.DEFAULT_LIMIT, ge=1, le=200)
+):
+    """The manual check schedules the today desk shows (#119).
+
+    A projection, not a second queue: the rows, their state and their dates stay
+    ``review_schedules``. The desk asks here instead of deciding due / not-yet /
+    unknown on the client.
+    """
+    return _call(schedule_projection.read_today_checks, limit=limit)
 
 
 @router.post("/review-schedules/{schedule_id}")

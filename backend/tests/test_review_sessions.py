@@ -27,11 +27,12 @@ from fastapi.testclient import TestClient
 
 from app.api.review_sessions import router
 from app.services import activity_service, goal_intent_service, note_service
-from app.services import review_session_service
+from app.services import review_schedule_projection, review_session_service
 from app.services.review_session_service import ReviewSessionError
 from app.storage import database, init_database, insert_document, insert_learning_unit
 from app.storage import migrations
-from app.storage.review_session_repository import insert_response
+from app.storage.review_session_repository import insert_response, insert_schedule
+from app.storage.study_thread_repository import insert_challenge, insert_thread
 from app.storage.migrations import m0006_review_sessions, m0009_review_feedback
 from app.storage.migrations.m0006_review_sessions import TABLES
 from app.storage.migrations.m0009_review_feedback import TABLES as FEEDBACK_TABLES
@@ -1023,6 +1024,36 @@ def test_schedule_order_puts_unknown_due_dates_last(db_path: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
+def test_api_exposes_the_today_check_projection(api: TestClient) -> None:
+    """The desk reads one projection; the schedule itself stays the fact (#119)."""
+    created = api.post(
+        "/api/review-sessions",
+        json={"scopeKind": "note", "scope": {"noteId": NOTE_ID}, "title": "复习"},
+    ).json()["session"]
+    api.post(
+        f"/api/review-sessions/{created['id']}/activate",
+        json={"expectedRevision": created["revision"]},
+    )
+    scheduled = api.post(
+        f"/api/review-sessions/{created['id']}/schedules",
+        json={"dueAt": "2020-01-01T00:00:00+00:00"},
+    )
+    assert scheduled.status_code == 200
+
+    response = api.get("/api/review/today-checks")
+
+    assert response.status_code == 200, response.text
+    items = response.json()["items"]
+    assert [
+        (item["dueStatus"], item["state"], item["sourceStatus"], item["sessionState"])
+        for item in items
+    ] == [("due", "scheduled", "ready", "active")]
+    assert items[0]["scheduleId"] == scheduled.json()["schedule"]["id"]
+    # It is a read: the schedule is untouched, and nothing claims mastery.
+    assert api.get("/api/review-schedules").json()["schedules"][0]["state"] == "scheduled"
+    assert items[0]["mastery"] is None
+
+
 def test_api_exposes_the_session_flow_and_maps_codes(api: TestClient) -> None:
     created = api.post(
         "/api/review-sessions",
@@ -1564,3 +1595,224 @@ def test_suggestion_with_an_explicit_date_is_still_manual(db_path: Path) -> None
     assert "no_explicit_due_date" not in suggestion["reasons"]
     assert suggestion["mastery"] is None
     assert "rate" not in json.dumps(suggestion).lower()
+
+
+def test_list_schedules_selects_scheduled_state_before_the_window(db_path: Path) -> None:
+    """A manually-scheduled, overdue check must not be pushed out of a small
+    window by newer schedules already marked reviewed (#119 - same bug class
+    as #395 already fixed for session listing)."""
+    session = _active(db_path)
+    due = review_session_service.schedule_next_check(
+        session["id"], db_path=db_path, due_at="2026-01-01T09:00:00+00:00"
+    )["schedule"]
+
+    for _ in range(3):
+        other_session = _active(db_path)
+        other = review_session_service.schedule_next_check(
+            other_session["id"], db_path=db_path
+        )["schedule"]
+        review_session_service.update_schedule(
+            other["id"],
+            db_path=db_path,
+            state="reviewed",
+            expected_revision=other["revision"],
+        )
+
+    selected = review_session_service.list_schedules(
+        db_path=db_path, states=("scheduled",), limit=1
+    )
+    assert [item["id"] for item in selected] == [due["id"]]
+
+
+# ---------------------------------------------------------------------------
+# #119 today-desk projection of manual checks
+# ---------------------------------------------------------------------------
+
+
+def _scheduled(db_path: Path, **kwargs) -> dict:
+    """One active session plus its manual check; returns the schedule."""
+    session = _active(db_path)
+    return review_session_service.schedule_next_check(
+        session["id"], db_path=db_path, **kwargs
+    )["schedule"]
+
+
+def test_today_checks_reports_due_future_and_unknown_without_counting_zero(
+    db_path: Path,
+) -> None:
+    at_nine = datetime(2026, 1, 2, 9, 0, tzinfo=UTC)
+    # The boundary counts as due: scheduled exactly for this instant is not
+    # "still in the future".
+    boundary = _scheduled(db_path, due_at=at_nine.isoformat())
+    later = _scheduled(db_path, due_at="2026-01-03T09:00:00+00:00")
+    undated = _scheduled(db_path)
+
+    payload = review_schedule_projection.read_today_checks(db_path=db_path, now=at_nine)
+
+    assert [item["scheduleId"] for item in payload["items"]] == [
+        boundary["id"],
+        later["id"],
+        undated["id"],
+    ]
+    assert [item["dueStatus"] for item in payload["items"]] == ["due", "future", "unknown"]
+    # An undated check is reported as unknown, never dropped as "0 due".
+    assert payload["items"][2]["dueAt"] is None
+    assert all(item["state"] == "scheduled" for item in payload["items"])
+    assert all(item["mastery"] is None for item in payload["items"])
+
+
+def test_today_checks_compares_instants_not_due_date_text(db_path: Path) -> None:
+    # 09:00+08:00 is 01:00Z: earlier than the reader's 02:00Z even though its
+    # text sorts after it. A one-second difference still decides the boundary.
+    earlier_offset = _scheduled(db_path, due_at="2026-01-02T09:00:00+08:00")
+    one_second_later = _scheduled(db_path, due_at="2026-01-02T02:00:01+00:00")
+
+    at_two = datetime(2026, 1, 2, 2, 0, tzinfo=UTC)
+    payload = review_schedule_projection.read_today_checks(db_path=db_path, now=at_two)
+
+    assert [(item["scheduleId"], item["dueStatus"]) for item in payload["items"]] == [
+        (earlier_offset["id"], "due"),
+        (one_second_later["id"], "future"),
+    ]
+
+
+def test_today_checks_leaves_deferred_ignored_and_reviewed_checks_out(
+    db_path: Path,
+) -> None:
+    keep = _scheduled(db_path, due_at="2026-01-02T09:00:00+00:00")
+    deferred = _scheduled(db_path, due_at="2026-01-02T09:00:00+00:00")
+    ignored = _scheduled(db_path, due_at="2026-01-02T09:00:00+00:00")
+    reviewed = _scheduled(db_path, due_at="2026-01-02T09:00:00+00:00")
+
+    review_session_service.defer_check(
+        deferred["id"], db_path=db_path, expected_revision=deferred["revision"]
+    )
+    review_session_service.ignore_check(
+        ignored["id"], db_path=db_path, expected_revision=ignored["revision"]
+    )
+    review_session_service.update_schedule(
+        reviewed["id"],
+        db_path=db_path,
+        state="reviewed",
+        expected_revision=reviewed["revision"],
+    )
+
+    payload = review_schedule_projection.read_today_checks(
+        db_path=db_path, now=datetime(2026, 1, 2, 9, 0, tzinfo=UTC)
+    )
+
+    # Three explicit decisions are the learner's, not the desk's to overrule.
+    assert [item["scheduleId"] for item in payload["items"]] == [keep["id"]]
+
+
+def test_today_checks_marks_a_check_without_a_session_as_an_unavailable_source(
+    db_path: Path,
+) -> None:
+    scope = {"noteId": NOTE_ID}
+    with closing(database.get_connection(db_path)) as conn:
+        insert_schedule(
+            conn,
+            id="review-schedule-orphan",
+            session_id=None,
+            scope_kind="note",
+            scope_json=json.dumps(scope),
+            due_at="2026-01-02T09:00:00+00:00",
+            state="scheduled",
+            reason="explicit_due_at",
+            evidence_json="{}",
+            revision=1,
+            dedupe_key="orphan-schedule",
+            request_fingerprint="0" * 64,
+            created_at=_now(),
+            updated_at=_now(),
+        )
+        conn.commit()
+
+    payload = review_schedule_projection.read_today_checks(
+        db_path=db_path, now=datetime(2026, 1, 2, 9, 0, tzinfo=UTC)
+    )
+
+    assert len(payload["items"]) == 1
+    item = payload["items"][0]
+    # Listed (the check exists) but not offered as a resumable source.
+    assert (item["dueStatus"], item["sourceStatus"]) == ("due", "missing")
+    assert item["sessionId"] is None and item["threadId"] is None
+    assert item["scope"] == scope
+
+
+def test_today_checks_points_back_at_the_thread_that_owns_the_session(
+    db_path: Path,
+) -> None:
+    own_session = _active(db_path)
+    own_schedule = review_session_service.schedule_next_check(
+        own_session["id"], db_path=db_path, due_at="2026-01-02T09:00:00+00:00"
+    )["schedule"]
+
+    # A check written from a thread challenge names the challenge's session, not
+    # the thread's own; the desk still has to return to that thread.
+    challenge_session = _active(db_path)
+    prompt = review_session_service.record_prompt(
+        challenge_session["id"],
+        db_path=db_path,
+        interaction="recall",
+        origin="user",
+        body="先说说你的思路",
+    )["prompt"]
+    challenge_schedule = review_session_service.schedule_next_check(
+        challenge_session["id"], db_path=db_path, due_at="2026-01-02T09:00:00+00:00"
+    )["schedule"]
+
+    timestamp = _now()
+    with closing(database.get_connection(db_path)) as conn:
+        insert_thread(
+            conn,
+            id="thread-own",
+            title="自有会话",
+            problem_statement="自有会话",
+            revision=1,
+            source_json=None,
+            note_id=None,
+            conversation_id=None,
+            checkpoint_summary=None,
+            next_action=None,
+            review_session_id=own_session["id"],
+            created_at=timestamp,
+            updated_at=timestamp,
+        )
+        insert_thread(
+            conn,
+            id="thread-challenge",
+            title="挑战会话",
+            problem_statement="挑战会话",
+            revision=1,
+            source_json=None,
+            note_id=None,
+            conversation_id=None,
+            checkpoint_summary=None,
+            next_action=None,
+            created_at=timestamp,
+            updated_at=timestamp,
+        )
+        insert_challenge(
+            conn,
+            id="challenge-1",
+            thread_id="thread-challenge",
+            review_session_id=challenge_session["id"],
+            prompt_id=prompt["id"],
+            sequence=1,
+            mode="manual",
+            target_source_json=None,
+            state="prepared",
+            created_at=timestamp,
+            updated_at=timestamp,
+        )
+        conn.commit()
+
+    payload = review_schedule_projection.read_today_checks(
+        db_path=db_path, now=datetime(2026, 1, 2, 9, 0, tzinfo=UTC)
+    )
+    by_id = {item["scheduleId"]: item for item in payload["items"]}
+
+    assert by_id[own_schedule["id"]]["threadId"] == "thread-own"
+    assert by_id[challenge_schedule["id"]]["threadId"] == "thread-challenge"
+    assert all(item["sourceStatus"] == "ready" for item in payload["items"])

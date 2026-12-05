@@ -179,6 +179,36 @@ export type ReviewSchedule = {
   capabilityConclusion: null
 }
 
+/**
+ * How the today desk must present one manual check (#119).
+ *
+ * The value comes from the backend projection, never from a client-side date
+ * comparison: `unknown` means the schedule has no usable date, which is not
+ * "nothing due, count 0".
+ */
+export type ReviewScheduleDueStatus = 'due' | 'future' | 'unknown'
+
+/** `missing`: the check exists but the session it came from cannot be resumed. */
+export type ReviewScheduleSourceStatus = 'ready' | 'missing'
+
+export type TodayCheckItem = {
+  scheduleId: string
+  sessionId: string | null
+  dueAt: string | null
+  dueStatus: ReviewScheduleDueStatus
+  state: ReviewScheduleState
+  revision: number
+  scopeKind: ReviewScopeKind | null
+  scope: ReviewScope | null
+  title: string | null
+  sessionState: ReviewSessionState | null
+  sourceStatus: ReviewScheduleSourceStatus
+  /** The study thread that owns the session, when one does. */
+  threadId: string | null
+  mastery: null
+  capabilityConclusion: null
+}
+
 export type ReviewSessionTransition = 'already_open' | 'already_closed' | 'applied' | 'already_applied'
 
 export type ReviewTeachingSegmentResult = {
@@ -550,6 +580,17 @@ export function listReviewSchedules(
     ...(Object.keys(query).length ? { query } : {}),
     signal: options.signal,
   }).then((body) => body.schedules)
+}
+
+export function listTodayChecks(
+  options: { limit?: number; signal?: AbortSignal } = {},
+): Promise<TodayCheckItem[]> {
+  const query: Record<string, string> = {}
+  if (options.limit !== undefined) query.limit = String(options.limit)
+  return request<{ items: TodayCheckItem[] }>('GET', '/api/review/today-checks', {
+    ...(Object.keys(query).length ? { query } : {}),
+    signal: options.signal,
+  }).then((body) => body.items)
 }
 
 export function updateReviewSchedule(
