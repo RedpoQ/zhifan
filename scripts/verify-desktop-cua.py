@@ -378,8 +378,14 @@ def _windows_path(value: Path) -> str:
 def _pwsh(script: str, *, timeout: float = 120.0) -> str:
     """PowerShell 7 only: the 5.1 shim turns stderr into terminating errors here."""
     shell = shutil.which("pwsh.exe") or "/mnt/c/Program Files/PowerShell/7/pwsh.exe"
+    # A Chinese Windows console answers in GBK, so a strict UTF-8 decode raises on
+    # a byte like 0xce instead of reporting what the helper did.
     done = subprocess.run(
-        [shell, "-NoProfile", "-Command", script], capture_output=True, text=True, timeout=timeout
+        [shell, "-NoProfile", "-Command", script],
+        capture_output=True,
+        text=True,
+        errors="replace",
+        timeout=timeout,
     )
     if done.returncode != 0:
         raise CuaError(f"pwsh failed: {(done.stderr or done.stdout).strip()[:300]}")
@@ -651,53 +657,34 @@ def step3_import(ctx: Context) -> tuple[bool, list[str]]:
         detail.append("路径用 ValuePattern 写入（后台）")
         confirmed = _confirm_open(ctx, dialog["window_id"])
     else:
-        # The combo's edit does not accept ValuePattern. Typing is the only
-        # remaining user path, and typing into a Win32 dialog needs the
-        # foreground: the dialog is activated, the driver restores the previous
-        # foreground after the call, and the seconds are reported.
-        detail.append("ValuePattern 未写入 → 这一步借前台打字（原生对话框），调用结束后前台还原")
-        started = time.monotonic()
-        ctx.cua.call(
-            "bring_to_front",
-            {"pid": ctx.pid, "window_id": dialog["window_id"], "session": ctx.session},
-        )
-        ctx.record_foreground("激活系统文件对话框", time.monotonic() - started)
-        # Keystroke delivery into a Win32 dialog comes back as "sent, effect not
-        # verified", and a slow dialog can still be filling the field when it is
-        # read. So the echo is the judge: retype (after Ctrl+A) until the field
-        # really holds the path, at most three times.
-        for attempt in range(1, 4):
-            steps = [{"click": {"role": "Edit", "name": "文件名(N):"}}]
-            if attempt > 1:
-                steps.append({"press_key": {"key": "Control+a"}})
-            steps.append({"type_text": {"text": windows_path}})
-            typed = ctx.cua.call(
-                "run_steps",
-                {
-                    "pid": ctx.pid,
-                    "window_id": dialog["window_id"],
-                    "session": ctx.session,
-                    "delivery_mode": "foreground",
-                    "steps": steps,
-                },
+        # The combo's edit does not accept ValuePattern, and typing with
+        # SendInput needs the dialog in front — which steals the user's window.
+        # The dialog is plain Win32 though: WM_SETTEXT into its Edit plus
+        # WM_COMMAND(IDOK), both posted, fill and submit it without activating
+        # anything. Measured: filename landed, dialog closed, foreground 0 s.
+        detail.append("ValuePattern 未写入 → 用 Win32 后台消息填路径（WM_SETTEXT + IDOK）")
+        submitted = _fill_dialog_background(ctx, windows_path)
+        detail.append(f"后台填表结果={submitted!r}")
+        # The helper both fills and submits, so the dialog being gone IS the
+        # success signal; reading the field afterwards would read a closed window.
+        if "SUBMITTED" in submitted:
+            filled = ctx.wait_for(
+                lambda: all(
+                    (window.get("title") or "") != "打开"
+                    for window in ctx.cua.windows(ctx.pid)
+                ),
+                timeout=20,
+                interval=1.0,
+                what="文件对话框关闭",
             )
-            echo = ctx.wait_for(
-                lambda: Path(windows_path).name
-                in (_dialog_field(ctx, dialog["window_id"]) or ""),
-                timeout=8,
-                interval=0.5,
-            )
-            detail.append(
-                f"第 {attempt} 次打字回显={_dialog_field(ctx, dialog['window_id'])!r}"
-            )
-            if echo:
-                detail.append(
-                    "打字链路："
-                    + "; ".join(
-                        str(step.get("message"))[:60] for step in typed.get("steps", [])
-                    )
-                )
-                break
+            if filled:
+                ctx.background_steps.append("3 系统文件对话框填路径（Win32 后台消息）")
+                detail.append("路径用 Win32 后台消息写入并提交（全程后台）")
+        else:
+            filled = Path(windows_path).name in (_dialog_field(ctx, dialog["window_id"]) or "")
+        if not filled:
+            detail.append("后台填表没写进去，退回前台打字（会借 1–3 秒前台）")
+            filled = _fill_dialog_foreground(ctx, dialog, windows_path, detail)
         confirmed = _confirm_open(ctx, dialog["window_id"])
     left = ctx.wait_for(
         lambda: all((w.get("title") or "").strip() != "打开" for w in ctx.cua.windows(ctx.pid)),
@@ -844,6 +831,57 @@ def _confirm_open(ctx: Context, window_id: int) -> str:
     ctx.record_foreground("对话框里按 Return", time.monotonic() - started)
     ctx.wait_for(lambda: not still_open(), timeout=8, interval=1.0)
     return "Return（前台）" if not still_open() else "无法确认"
+
+
+def _fill_dialog_background(ctx: Context, windows_path: str) -> str:
+    """Fill and submit the native file dialog with posted Win32 messages."""
+    # PowerShell refuses to run a .ps1 from a UNC path (\\wsl.localhost\...), so the
+    # helper is copied to a Windows temp dir first — the same reason material
+    # files are staged there.
+    source = Path(__file__).resolve().parent / "win-dialog-open.ps1"
+    staged = windows_temp_dir() / "win-dialog-open.ps1"
+    shutil.copyfile(source, staged)
+    windows_script = _windows_path(staged)
+    try:
+        return _pwsh(f"& '{windows_script}' -Path '{windows_path}'")
+    except Exception as exc:  # noqa: BLE001 - fall back to keystrokes
+        return f"failed: {exc}"
+
+
+def _fill_dialog_foreground(
+    ctx: Context, dialog: dict, windows_path: str, detail: list[str]
+) -> bool:
+    """Keystroke fallback: activates the dialog, so the seconds are recorded."""
+    started = time.monotonic()
+    ctx.cua.call(
+        "bring_to_front",
+        {"pid": ctx.pid, "window_id": dialog["window_id"], "session": ctx.session},
+    )
+    ctx.record_foreground("激活系统文件对话框", time.monotonic() - started)
+    for attempt in range(1, 4):
+        steps = [{"click": {"role": "Edit", "name": "文件名(N):"}}]
+        if attempt > 1:
+            steps.append({"press_key": {"key": "Control+a"}})
+        steps.append({"type_text": {"text": windows_path}})
+        ctx.cua.call(
+            "run_steps",
+            {
+                "pid": ctx.pid,
+                "window_id": dialog["window_id"],
+                "session": ctx.session,
+                "delivery_mode": "foreground",
+                "steps": steps,
+            },
+        )
+        echo = ctx.wait_for(
+            lambda: Path(windows_path).name in (_dialog_field(ctx, dialog["window_id"]) or ""),
+            timeout=8,
+            interval=0.5,
+        )
+        detail.append(f"第 {attempt} 次打字回显={_dialog_field(ctx, dialog['window_id'])!r}")
+        if echo:
+            return True
+    return False
 
 
 def _dialog_field(ctx: Context, window_id: int) -> str | None:
@@ -1604,11 +1642,22 @@ def preflight(args: argparse.Namespace) -> Context:
             ctx.window_id = adopter["window_id"]
             print(f"== 复用正在运行的窗口 pid={ctx.pid}（--only {only}）", flush=True)
         else:
-            raise SystemExit(
-                "BLOCKED: 已有知返窗口在运行（pid "
-                + ", ".join(str(w.get("pid")) for w in leftovers)
-                + "）；先关掉，否则量的是上一轮的状态"
-            )
+            if not getattr(args, "close_existing", False):
+                raise SystemExit(
+                    "BLOCKED: 已有知返窗口在运行（pid "
+                    + ", ".join(str(w.get("pid")) for w in leftovers)
+                    + "）；加 --close-existing 自动关掉，或手动关，否则量的是上一轮的状态"
+                )
+            # A run that failed mid-way leaves the app open, and re-running by hand
+            # then means killing it every time. `--close-existing` does it here.
+            for window in leftovers:
+                pid = window.get("pid")
+                print(f"== --close-existing：结束上一轮的 pid={pid}", flush=True)
+                _pwsh(
+                    "Get-Process | Where-Object { $_.ProcessName -like '*zhifan*' } "
+                    "| Stop-Process -Force; 'closed'"
+                )
+                break
     ctx.evidence.mkdir(parents=True, exist_ok=True)
     print(f"== 证据目录 {ctx.evidence}", flush=True)
     print(f"== 密钥 {mask(args.api_key)}（只在 UIA 赋值那一刻出现，不写进任何文件）", flush=True)
@@ -1651,6 +1700,11 @@ def main(argv: list[str]) -> int:
     )
     parser.add_argument("--only", default=None, help="--steps 的单步简写")
     parser.add_argument("--keep-open", action="store_true", help="跑完不关窗口（调试用）")
+    parser.add_argument(
+        "--close-existing",
+        action="store_true",
+        help="开跑前关掉上一轮残留的知返窗口（失败重现时不用手动 kill）",
+    )
     parser.add_argument(
         "--evidence-dir",
         default=None,
