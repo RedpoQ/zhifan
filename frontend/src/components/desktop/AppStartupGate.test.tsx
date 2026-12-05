@@ -3,6 +3,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import * as desktopApi from '@/lib/desktop-api'
+import { resetForTests as resetWorkspaceVisibleForTests } from '@/lib/workspace-visible'
 import {
   POLL_BACKOFF_SCHEDULE_MS,
   POLL_INTERVAL_MS,
@@ -114,6 +115,9 @@ beforeEach(() => {
   startBackend.mockResolvedValue('started')
   recordWorkspaceVisible.mockResolvedValue(undefined)
   recordWorkspaceVisible.mockClear()
+  // `frontend.workspace_visible` 是「一个进程一次启动」的状态（#493）：
+  // 同一个测试文件里有多个用例会渲染框架，必须逐用例清掉。
+  resetWorkspaceVisibleForTests()
 })
 
 afterEach(() => {
@@ -604,6 +608,40 @@ describe('AppStartupGate workspace frame', () => {
     await act(async () => {
       await vi.advanceTimersByTimeAsync(START_TIMEOUT_MS)
     })
+    expect(recordWorkspaceVisible).toHaveBeenCalledTimes(1)
+  })
+
+  it('records the frame-visible event before the readiness read lands, and does not re-record once the backend is ready', async () => {
+    // 热启动形状：后端在首帧之前就已经就绪（Rust 在 setup 里记 `backend.ready`，
+    // 渲染进程稍后才提交首帧）。事件的含义是「框架首帧」，所以它既不能等就绪结论，
+    // 也不能因为首个结论是 ready 就缺席。
+    const order: string[] = []
+    let resolveStatus: (value: desktopApi.BackendStatus) => void = () => undefined
+    getBackendStatus.mockImplementation(() => {
+      order.push('status_read')
+      return new Promise<desktopApi.BackendStatus>((resolve) => {
+        resolveStatus = resolve
+      })
+    })
+    recordWorkspaceVisible.mockImplementation(() => {
+      order.push('workspace_visible')
+      return Promise.resolve()
+    })
+
+    renderGate()
+
+    // 首帧提交即记录：此时后端状态的第一次读取还没有结论。
+    expect(recordWorkspaceVisible).toHaveBeenCalledTimes(1)
+    expect(order).toEqual(['workspace_visible', 'status_read'])
+    expect(gate()).toHaveAttribute('data-state', 'initializing')
+
+    // 读请求已经确认后端就绪：框架让位给真实工作台，事件不因此重记一次。
+    await act(async () => {
+      resolveStatus(backendStatus())
+      await Promise.resolve()
+    })
+    expect(await screen.findByTestId('workspace')).toBeInTheDocument()
+    expect(screen.queryByTestId('desktop-workspace-frame')).not.toBeInTheDocument()
     expect(recordWorkspaceVisible).toHaveBeenCalledTimes(1)
   })
 

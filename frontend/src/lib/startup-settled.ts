@@ -5,8 +5,9 @@
  *
  * #427 的启动基线只有两段：`process.start → 窗口可见`、`process.start →
  * backend.ready`。第三段「前端把首屏数据画出来」一直没有事件。#472 的
- * `frontend.workspace_visible` 只说明**外壳**已经挂到 DOM（那时还没有任何业务
- * 读请求），拿它当 settled 会把这段缩短到接近 0。
+ * `frontend.workspace_visible` 只说明**外壳框架**已经提交首帧（那时还没有任何业务
+ * 读请求；#493 把它钉在框架自己的首次 commit 上），拿它当 settled 会把这段缩短到
+ * 接近 0。
  *
  * 所以这里用一个独立模块数**首批读请求**：启动门把后端就绪的结论写下来时开始
  * 计数（`beginStartupSettling`），统一 transport 派发每一条读请求时进出计数

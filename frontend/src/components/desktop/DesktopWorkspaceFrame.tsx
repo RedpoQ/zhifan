@@ -1,7 +1,8 @@
-import type { CSSProperties, ReactNode } from 'react'
+import { useEffect, type CSSProperties, type ReactNode } from 'react'
 
 import { Sidebar } from '@/components/layout/Sidebar'
 import { useChromeLayout } from '@/lib/chrome/layout-preferences'
+import { recordWorkspaceVisibleOnce } from '@/lib/workspace-visible'
 
 /**
  * 后端就绪前的桌面工作区框架（#428）。
@@ -20,6 +21,11 @@ import { useChromeLayout } from '@/lib/chrome/layout-preferences'
  * 顶栏不渲染 `TopNav`：它带 `MobileNavigation` 等需要数据的交互控件，而未就绪时
  * 框架里不应有任何可点却无反应的入口。这里只保留同高、同底色、同拖拽区的空栏，
  * 就绪后由真正的 `AppShell` 接管。
+ *
+ * 它同时是 `frontend.workspace_visible` 的记录点（#493）：事件含义就是「这个框架的
+ * 首帧已经提交」，因此挂在框架自己的首次 commit 上，而不是启动门的 `initializing`
+ * 阶段——热启动时后端可能在首帧之前就已就绪，那条事件仍然必须存在。
+ * 判据（无载荷、一次启动只记一次）在 `lib/workspace-visible`。
  */
 export interface DesktopWorkspaceFrameProps {
   children: ReactNode
@@ -30,6 +36,11 @@ export function DesktopWorkspaceFrame({ children }: DesktopWorkspaceFrameProps) 
   const shellStyle: CSSProperties & Record<'--shell-sidebar-width', string> = {
     '--shell-sidebar-width': `${layout.sidebarWidth}px`,
   }
+
+  // 首次 commit 即记录：这时框架已经在 DOM 上，后端是否就绪与本事件无关。
+  useEffect(() => {
+    recordWorkspaceVisibleOnce()
+  }, [])
 
   return (
     <div

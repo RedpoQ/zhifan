@@ -186,12 +186,16 @@ export async function clearDiagnosticLogs(): Promise<number> {
 }
 
 /**
- * Record the static `frontend.workspace_visible` diagnostic event once the
- * desktop workspace frame is on screen (#428).
+ * Record the static `frontend.workspace_visible` diagnostic event.
+ *
+ * Callers use `lib/workspace-visible` (`recordWorkspaceVisibleOnce`), which fires it
+ * from the desktop workspace frame's first commit (#493): the event means "the shell
+ * frame rendered its first frame", not "the data is settled" and not "the backend is
+ * ready" — a warm start can have the backend ready before that first frame.
  *
  * Read-only and fail-open: it carries no payload (no timing, no path, no user
- * data), and a missing shell in a browser build is not an error. It marks
- * "the shell rendered", not "the data is settled" — see the startup docs.
+ * data), and a missing shell in a browser build is not an error. See
+ * `docs/DIAGNOSTIC_LOGS.md` §7.
  */
 export async function recordWorkspaceVisible(): Promise<void> {
   if (!isTauri) return
