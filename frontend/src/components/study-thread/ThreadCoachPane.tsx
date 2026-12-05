@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { ArrowDown, BookmarkPlus, LayoutGrid, Send, Square } from 'lucide-react'
 
+import { ArtifactAnchorRow } from '@/components/layout/AgentArtifactAnchorRow'
 import { CoachPanelHeader } from '@/components/layout/CoachPanelHeader'
+import { useArtifactTitles } from '@/components/layout/use-artifact-titles'
 import { ModelGuidance } from '@/components/model/ModelGuidance'
-import { ThreadOpenUICard } from '@/components/study-thread/ThreadOpenUICard'
 import { Button } from '@/components/ui/button'
 import { Icon } from '@/components/ui/icon'
 import { agentSession } from '@/lib/agent/session-store'
@@ -77,6 +78,12 @@ export function ThreadCoachPane({
 
   const busy = snapshot.sending || running || preparing
   const unavailableReason = deriveUnavailableReason(capability)
+  // 标签只是装饰：读不到标题，锚点仍然可用（入口身份是 artifact ID）。
+  const artifactTitles = useArtifactTitles(
+    snapshot.artifactIds.length > 0 && snapshot.conversationId?.trim()
+      ? snapshot.conversationId
+      : null,
+  )
 
   const { autoScrollPaused, handleScroll, scrollToBottom } = useStreamingAutoscroll({
     containerRef: scrollContainerRef,
@@ -351,11 +358,21 @@ export function ThreadCoachPane({
       )}
 
       {snapshot.artifactIds.length > 0 && (
-        <div className="space-y-3 border-t border-[var(--border-soft)] pt-3" aria-label="互动图解区">
-          {snapshot.artifactIds.map((artifactId) => (
-            <div key={artifactId} className="overflow-hidden rounded-card border border-[var(--brand-border)] bg-[var(--panel-bg)]">
-              <ThreadOpenUICard threadId={threadId} artifactId={artifactId} />
-            </div>
+        <div
+          className="space-y-1 border-t border-[var(--border-soft)] pt-3"
+          aria-label="互动图解区"
+          data-testid="thread-coach-artifact-anchors"
+        >
+          {snapshot.artifactIds.map((artifactId, index) => (
+            <ArtifactAnchorRow
+              key={artifactId}
+              threadId={threadId}
+              artifactId={artifactId}
+              index={index + 1}
+              title={artifactTitles[artifactId]}
+              testId={`thread-coach-artifact-anchor-${index + 1}`}
+              className="rounded-card border border-[var(--brand-border)] bg-[var(--panel-bg)] py-2"
+            />
           ))}
         </div>
       )}
