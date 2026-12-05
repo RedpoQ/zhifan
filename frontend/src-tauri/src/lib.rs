@@ -2730,6 +2730,18 @@ fn record_frontend_workspace_visible() {
     diag(DiagEvent::FrontendWorkspaceVisible);
 }
 
+/// Record that the first screen's data batch has settled (#272).
+///
+/// `ok` says whether every first-screen read succeeded; `requests` says how many
+/// reads were in the batch, which is the only thing that tells a failed read
+/// (`ok=false requests=7`) apart from a shell that never got ready
+/// (`ok=false requests=0`). Both are scalars, so nothing else can reach the file,
+/// and the command never fails: the marker is diagnostic only.
+#[tauri::command]
+fn record_frontend_settled(ok: bool, requests: usize) {
+    diag(DiagEvent::FrontendSettled { ok, requests });
+}
+
 // ---------------------------------------------------------------------------
 // Generated HTML preview command (open the default browser)
 // ---------------------------------------------------------------------------
@@ -3035,6 +3047,7 @@ pub fn run() {
             get_diagnostic_log_info,
             clear_diagnostic_logs,
             record_frontend_workspace_visible,
+            record_frontend_settled,
             open_generated_html_preview,
             ipc_send,
             ipc_cancel

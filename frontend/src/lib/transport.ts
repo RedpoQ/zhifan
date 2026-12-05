@@ -8,6 +8,7 @@ import {
   type IpcResult,
 } from './desktop-api'
 import { DEV_BACKEND_ORIGIN, usesDevBackend } from './dev-backend'
+import { trackStartupRead } from './startup-settled'
 
 export type TransportRequest = {
   method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
@@ -258,6 +259,23 @@ function gateOnBackendReadiness(base: Transport): Transport {
   }
 }
 
+/**
+ * 数首批读请求，供 `frontend.settled` 判定「首屏数据读完」(#272)。
+ *
+ * 放在统一 transport 里是唯一能一处数全的位置：首屏读请求由各页面分别在 effect
+ * 里发出。只数 GET——写请求由用户操作发起，不属于首屏数据，不该推迟 settled。
+ * 计数只在启动门的批次窗口内生效，settled 之后零开销直通。
+ */
+function trackFirstScreenReads(base: Transport): Transport {
+  return {
+    kind: base.kind,
+    send(req) {
+      if (req.method !== 'GET') return base.send(req)
+      return trackStartupRead(() => base.send(req))
+    },
+  }
+}
+
 let cachedTransport: Transport | undefined
 
 export function getTransport(): Transport {
@@ -265,7 +283,9 @@ export function getTransport(): Transport {
     // `isTauri` is resolved at module import time, matching desktop-api's guard.
     // 开发后端模式下窗口也走 HTTP：后端由 uvicorn --reload 托管，不归 shell 管。
     const base = usesDevBackend ? httpTransport : isTauri ? ipcTransport : httpTransport
-    cachedTransport = gateOnBackendReadiness(base)
+    // 计数放在就绪闸门内侧：只有真正派发出去的读请求才算首批（未就绪时排队的
+    // 请求在放行的那一刻才进入计数，不会出现「计入 1 条、结束 1 条」的错配）。
+    cachedTransport = gateOnBackendReadiness(trackFirstScreenReads(base))
   }
   return cachedTransport
 }

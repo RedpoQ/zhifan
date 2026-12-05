@@ -199,6 +199,29 @@ export async function recordWorkspaceVisible(): Promise<void> {
 }
 
 /**
+ * Record the static `frontend.settled` diagnostic event once the first screen's
+ * data batch has settled (#272).
+ *
+ * `frontend.workspace_visible` marks the shell; this marks the first screen's
+ * data actually being on screen. Read-only and fail-open: the payload is a
+ * result flag plus a request count — no timing, no path, no user data.
+ *
+ * `ok=false` is still a settled state (`requests=0` means the desktop shell
+ * never reported ready), so a failed start lands in the metric instead of
+ * silently missing from it. See `docs/DIAGNOSTIC_LOGS.md` §7.
+ */
+export async function recordFrontendSettled(outcome: {
+  ok: boolean
+  requests: number
+}): Promise<void> {
+  if (!isTauri) return
+  await invoke<void>('record_frontend_settled', {
+    ok: outcome.ok,
+    requests: outcome.requests,
+  }).catch(() => undefined)
+}
+
+/**
  * One generated HTML preview that the desktop shell wrote and handed to the OS.
  *
  * `fileName` is the shell's own content-addressed name inside the application
