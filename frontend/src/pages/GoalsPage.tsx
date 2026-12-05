@@ -99,56 +99,81 @@ function observableProgressLines(progress: GoalProgress | null): string[] {
     }`,
     `自报记录：${selfReport.records} 条（未验证，不等于掌握）`,
     evidenceConclusion.status === 'not_established'
-      ? '证据结论：尚未建立（不等于能力为零）'
-      : `证据结论：有 ${evidenceConclusion.objectiveProfiles.length} 个目标版本画像`,
+      ? '练习证据：暂无记录（不等于能力为零）'
+      : `练习证据：已关联 ${evidenceConclusion.objectiveProfiles.length} 项可核验练习`,
   ]
+}
+
+const COVERAGE_STATUS_LABELS: Record<string, string> = {
+  observed: '已观察',
+  unobserved: '未观察',
+  unknown: '来源已变化',
+}
+
+function coverageStatusLabel(status: string | null | undefined): string {
+  return COVERAGE_STATUS_LABELS[status ?? 'unknown'] ?? '来源已变化'
 }
 
 /**
- * 证据栏文案：只复述目标绑定的能力版本自己的有界结论。
+ * 证据栏文案：只复述目标关联的练习记录自己的有界记录。
  *
- * 无绑定时说“证据不足”，不说“能力为零”；有绑定时逐版本列出支持、反例与覆盖，
+ * 无关联时说“证据不足”，不说“能力为零”；有关联时逐项列出支持、反例与覆盖，
  * 不相加、不算掌握率。
  */
-function evidenceLines(progress: GoalProgress | null): string[] {
-  if (!progress) return ['证据还没读回来：这里不填“无证据”。']
+function evidenceLines(
+  progress: GoalProgress | null,
+): Array<{ key: string; text: string; objectiveVersionId?: string }> {
+  if (!progress) {
+    return [{ key: 'loading', text: '练习证据还没读回来：这里不填“无证据”。' }]
+  }
   const evidence = progress.progress.evidenceConclusion
   if (evidence.status === 'not_established') {
-    return ['尚未关联可核验的能力版本：证据不足，不等于能力为零。']
+    return [
+      {
+        key: 'not_established',
+        text: '还没有关联可核验的练习记录：证据不足，不等于能力为零。',
+      },
+    ]
   }
-  const lines = [
-    `已关联第 ${evidence.goalVersionNo ?? '未知'} 版目标证据（${evidence.objectiveProfiles.length} 个能力版本）`,
+  const lines: Array<{ key: string; text: string; objectiveVersionId?: string }> = [
+    {
+      key: 'header',
+      text: `已关联第 ${evidence.goalVersionNo ?? '未知'} 版目标的练习记录（共 ${evidence.objectiveProfiles.length} 项）`,
+    },
   ]
-  for (const profile of evidence.objectiveProfiles) {
-    lines.push(
-      profile.status === 'unavailable'
-        ? `能力版本 ${profile.objectiveVersionId}：结论不可用`
-        : `能力版本 ${profile.objectiveVersionId}：${
-            profile.supported
-              ? `有 ${profile.supportingCount ?? 0} 条支持证据`
-              : '暂无支持证据'
-          }${
-            profile.contested
-              ? ` · ${profile.counterCount ?? 0} 条反例`
-              : ' · 无反例'
-          } · 覆盖 ${profile.coverageStatus ?? 'unknown'}`,
-    )
-  }
-  lines.push('只读绑定版本自己的证据；不合并成掌握率。')
+  evidence.objectiveProfiles.forEach((profile, idx) => {
+    lines.push({
+      key: profile.objectiveVersionId,
+      objectiveVersionId: profile.objectiveVersionId,
+      text:
+        profile.status === 'unavailable'
+          ? `第 ${idx + 1} 项练习：暂不可用`
+          : `第 ${idx + 1} 项练习：${
+              profile.supported
+                ? `有 ${profile.supportingCount ?? 0} 条支持证据`
+                : '暂无支持证据'
+            }${
+              profile.contested
+                ? ` · ${profile.counterCount ?? 0} 条反例`
+                : ' · 无反例'
+            } · 覆盖 ${coverageStatusLabel(profile.coverageStatus)}`,
+    })
+  })
+  lines.push({ key: 'note', text: '每项练习单独记录，不合成掌握率。' })
   return lines
 }
 
-/** 候选版本一行文案：动作、资料、已有证据；不可关联时说明原因。 */
+/** 候选练习一行文案：动作、资料、已有证据；不可关联时说明原因。 */
 function evidenceCandidateLabel(candidate: EvidenceCandidate): string {
   const documents =
     candidate.documentTitles.length > 0
       ? candidate.documentTitles.join('、')
       : candidate.documentIds.join('、')
   const claim = candidate.claimProfile
-    ? `${candidate.claimProfile.supported ? '有支持证据' : '暂无支持证据'} · 覆盖 ${
-        candidate.claimProfile.coverageStatus
-      }`
-    : '结论不可用'
+    ? `${candidate.claimProfile.supported ? '有支持证据' : '暂无支持证据'} · 覆盖 ${coverageStatusLabel(
+        candidate.claimProfile.coverageStatus,
+      )}`
+    : '暂不可用'
   return `${candidate.actionText} · 资料 ${documents} · ${claim}${
     candidate.linkable ? '' : '（资料已重新解析，不能关联）'
   }`
@@ -216,7 +241,7 @@ function nextActionLines(detail: GoalDetail): string[] {
   const lines: string[] = []
   if (status === 'paused') lines.push('目标已暂停：需要继续时点列表里的「继续」。')
   if (!detail.intent) {
-    lines.push('还没有意图版本：目标内容与完成条件都还没有建立。')
+    lines.push('还没有填写目标内容与完成条件。')
   } else if (!detail.intent.completionCriteria?.trim()) {
     lines.push('完成标准尚未填写：目标仍可推进，只是完成时没有可核对的条件。')
   }
@@ -244,7 +269,7 @@ function nextActionLines(detail: GoalDetail): string[] {
  *
  * 空条件不发送：只有追加版本的接口，没有清空/回滚，也不让重新确认失去对象。
  */
-const CRITERIA_EMPTY_ERROR = '完成条件不能留空：这里只能追加新版本，不能把条件清空。'
+const CRITERIA_EMPTY_ERROR = '完成条件不能为空。'
 const CRITERIA_CONFLICT_ERROR =
   '完成条件已在别处更新：你的草稿保留在输入框里。可以读取最新版本，或保留你的修改重试（重试前会重新读取版本）。'
 
@@ -496,7 +521,7 @@ export function GoalsPage() {
   async function linkSelectedEvidence(goalId: string) {
     const evidence = evidenceLinkInput(candidateState.candidates, detailEvidence)
     if (evidence === null) {
-      setError('先选至少一个可关联的能力版本。')
+      setError('请先选择至少一条可关联的练习记录。')
       return
     }
     await run(async () => {
@@ -609,7 +634,7 @@ export function GoalsPage() {
         setReconfirmState({
           goalId,
           pending: false,
-          error: '该目标没有完成条件版本，无法确认完成条件。',
+          error: '该目标还没有完成条件，无法确认完成条件。',
         })
         return
       }
@@ -688,8 +713,8 @@ export function GoalsPage() {
         goalId,
         text:
           written.status === 'unchanged'
-            ? '完成条件没有变化，没有追加新的意图版本。'
-            : `完成条件已保存为意图 v${savedVersion} 版；之前那次确认因此失效，需要重新确认。`,
+            ? '完成条件没有变化，未保存新版本。'
+            : `完成条件已保存为第 ${savedVersion} 版；之前那次确认因此失效，需要重新确认。`,
       })
     } catch (reason) {
       if (
@@ -718,7 +743,7 @@ export function GoalsPage() {
       setCriteriaState({
         goalId: goal.id,
         pending: false,
-        error: '这个目标还没有意图版本，无法保存完成条件。',
+        error: '这个目标还没有目标设定，无法保存完成条件。',
         conflict: false,
       })
       return
@@ -746,7 +771,7 @@ export function GoalsPage() {
       setCriteriaState(null)
       setCriteriaNotice({
         goalId,
-        text: `已读取最新版本：意图 v${fresh.intent?.versionNo ?? '未知'}；输入框已换成最新完成条件。`,
+        text: `已读取最新版本：第 ${fresh.intent?.versionNo ?? '未知'} 版；输入框已换成最新完成条件。`,
       })
     } catch (reason) {
       setCriteriaState({
@@ -792,7 +817,7 @@ export function GoalsPage() {
       setCriteriaState({
         goalId,
         pending: false,
-        error: '这个目标还没有意图版本，无法保存完成条件。',
+        error: '这个目标还没有目标设定，无法保存完成条件。',
         conflict: true,
       })
       return
@@ -913,7 +938,7 @@ export function GoalsPage() {
     >
       <PageHeader
         title="目标与计划"
-        description="目标可以没有资料、没有 Objective、没有任务。计划先作为建议保存，采纳后才成为当前版本。"
+        description="可以先定方向，不强制先上传资料或拆解任务；计划采纳后才会生效。"
       />
 
       {error ? <p role="alert" className="text-[var(--error-text)]">{error}</p> : null}
@@ -994,27 +1019,27 @@ export function GoalsPage() {
           data-evidence-candidates-status={candidateState.status}
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="font-medium">关联已有能力证据（可选）</span>
+            <span className="font-medium">关联已有练习记录（可选）</span>
             <Button
               type="button"
               variant="secondary"
               disabled={creating || candidateState.status === 'loading'}
               onClick={() => void loadCandidateVersions()}
             >
-              {candidateState.status === 'ready' ? '重新读取可关联版本' : '选择已有可核验版本'}
+              {candidateState.status === 'ready' ? '重新读取练习记录' : '选择已有练习记录'}
             </Button>
           </div>
           <p className="text-[var(--secondary)]">
-            只列出已密封且带资料的已有能力版本。关联后目标证据栏读这些版本；不关联也可以保存目标。
+            只列出已关联资料且可核验的练习记录。关联后会在目标证据中显示；不关联也可以保存目标。
           </p>
           {candidateState.status === 'loading' ? (
-            <p role="status">正在读取可关联的能力版本…</p>
+            <p role="status">正在读取可关联的练习记录…</p>
           ) : null}
           {candidateState.status === 'error' ? (
-            <p role="alert">{candidateState.error ?? '能力版本读取失败。'}</p>
+            <p role="alert">{candidateState.error ?? '练习记录读取失败。'}</p>
           ) : null}
           {candidateState.status === 'ready' && candidateState.candidates.length === 0 ? (
-            <p>还没有带资料且已密封的能力版本：先在资料里密封一个能力目标。</p>
+            <p>还没有可关联的练习记录：先完成一次关联资料的练习或核验。</p>
           ) : null}
           {candidateState.status === 'ready' && candidateState.candidates.length > 0 ? (
             <>
@@ -1024,7 +1049,7 @@ export function GoalsPage() {
                 disabled={creating}
                 onToggle={toggleCreateEvidence}
               />
-              <p className="text-[var(--secondary)]">已选 {createEvidence.length} 个版本</p>
+              <p className="text-[var(--secondary)]">已选 {createEvidence.length} 项</p>
             </>
           ) : null}
         </div>
@@ -1127,7 +1152,7 @@ export function GoalsPage() {
         <section aria-labelledby="goal-detail-heading" className={`${SURFACE_SECTION} space-y-4 p-4`}>
           <div className="flex flex-wrap items-center gap-2">
             <h2 id="goal-detail-heading" className={CARD_TITLE}>
-              {detail.intent?.name ?? '尚未建立意图版本的目标'}
+              {detail.intent?.name ?? '尚未命名的目标'}
             </h2>
             {detail.intent?.shortName ? (
               <Badge variant="secondary">{detail.intent.shortName}</Badge>
@@ -1228,7 +1253,7 @@ export function GoalsPage() {
                     反例「掌握某某」不可核对，写进去只会得到一条永远无法确认的条件。
                   </p>
                   <p className="text-xs leading-5 text-[var(--secondary)]">
-                    保存会追加一个新的意图版本（当前 v{detail.intent?.versionNo ?? '未知'}）；
+                    保存会记录为新的目标设定（当前第 {detail.intent?.versionNo ?? '未知'} 版）；
                     之前的确认会因此失效，需要重新确认。
                   </p>
                   <div className="flex flex-wrap gap-2">
@@ -1239,7 +1264,7 @@ export function GoalsPage() {
                         type="submit"
                         disabled={criteriaWriteState?.pending ?? false}
                       >
-                        保存（追加新版本）
+                        保存完成条件
                       </Button>
                     )}
                     <Button
@@ -1344,10 +1369,12 @@ export function GoalsPage() {
                 goalProgress?.progress.evidenceConclusion.goalVersionNo ?? 'none'
               }
             >
-              <h3 className={SUBSECTION_TITLE}>证据栏（按绑定的能力版本）</h3>
+              <h3 className={SUBSECTION_TITLE}>练习证据</h3>
               <ul className="space-y-0.5">
                 {evidenceLines(goalProgress).map((line) => (
-                  <li key={line}>{line}</li>
+                  <li key={line.key} data-objective-version-id={line.objectiveVersionId}>
+                    {line.text}
+                  </li>
                 ))}
               </ul>
               <div className="flex flex-wrap gap-2">
@@ -1358,8 +1385,8 @@ export function GoalsPage() {
                   onClick={() => void loadCandidateVersions()}
                 >
                   {candidateState.status === 'ready'
-                    ? '重新读取可关联版本'
-                    : '选择已有可核验版本'}
+                    ? '重新读取练习记录'
+                    : '选择已有练习记录'}
                 </Button>
                 {candidateState.status === 'ready' && candidateState.candidates.length > 0 ? (
                   <Button
@@ -1368,18 +1395,18 @@ export function GoalsPage() {
                     disabled={busy || detailEvidence.length === 0}
                     onClick={() => void linkSelectedEvidence(detail.id)}
                   >
-                    关联所选版本（{detailEvidence.length}）
+                    关联所选记录（{detailEvidence.length}）
                   </Button>
                 ) : null}
               </div>
               {candidateState.status === 'loading' ? (
-                <p role="status">正在读取可关联的能力版本…</p>
+                <p role="status">正在读取可关联的练习记录…</p>
               ) : null}
               {candidateState.status === 'error' ? (
-                <p role="alert">{candidateState.error ?? '能力版本读取失败。'}</p>
+                <p role="alert">{candidateState.error ?? '练习记录读取失败。'}</p>
               ) : null}
               {candidateState.status === 'ready' && candidateState.candidates.length === 0 ? (
-                <p>还没有带资料且已密封的能力版本：先去资料里密封一个能力目标。</p>
+                <p>还没有可关联的练习记录：先完成一次关联资料的练习或核验。</p>
               ) : null}
               {candidateState.status === 'ready' && candidateState.candidates.length > 0 ? (
                 <EvidenceCandidateList
@@ -1406,16 +1433,16 @@ export function GoalsPage() {
 
           {detail.strictModel.capabilityModel === 'not_established' ? (
             <p className="text-sm text-[var(--secondary)]">
-              尚未建立严格能力模型：当前没有密封的 Objective 版本，学习和计划仍可进行。
+              尚未关联可核验的练习记录，学习和计划仍可正常进行。
             </p>
           ) : null}
 
           <div className="space-y-1">
-            <h3 className={SUBSECTION_TITLE}>意图版本（不可变）</h3>
+            <h3 className={SUBSECTION_TITLE}>目标设定记录</h3>
             <ol className="space-y-1 text-sm">
               {detail.intentVersions.map((intent) => (
                 <li key={intent.id}>
-                  v{intent.versionNo} · 截止{' '}
+                  第 {intent.versionNo} 版 · 截止{' '}
                   {intent.deadline
                     ? `${intent.deadline}（${describeLocalDeadline(intent.deadline, clock.todayLocalDate).label}）`
                     : '未设'}{' '}

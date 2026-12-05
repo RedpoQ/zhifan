@@ -237,7 +237,7 @@ describe('GoalsPage 完成条件就地编辑', () => {
 
     await user.clear(textarea)
     await user.type(textarea, next)
-    await user.click(within(criteriaCard()).getByRole('button', { name: '保存（追加新版本）' }))
+    await user.click(within(criteriaCard()).getByRole('button', { name: '保存完成条件' }))
 
     await waitFor(() => expect(updateGoalIntent).toHaveBeenCalledTimes(1))
     expect(updateGoalIntent.mock.calls[0][0]).toBe('goal-1')
@@ -250,7 +250,7 @@ describe('GoalsPage 完成条件就地编辑', () => {
     // 以响应里的 goal 为准：新文本 + 新版本号 + 「需重新确认」同屏可见。
     await waitFor(() => expect(criteriaCard()).toHaveTextContent(next))
     expect(screen.queryByTestId('goal-completion-criteria-input')).not.toBeInTheDocument()
-    expect(screen.getByTestId('goal-completion-criteria-notice')).toHaveTextContent('v4')
+    expect(screen.getByTestId('goal-completion-criteria-notice')).toHaveTextContent('第 4 版')
     expect(screen.getByTestId('goal-completion-criteria-notice')).toHaveTextContent(
       '需要重新确认',
     )
@@ -265,11 +265,11 @@ describe('GoalsPage 完成条件就地编辑', () => {
 
     const textarea = await openEditor()
     await user.clear(textarea)
-    await user.click(within(criteriaCard()).getByRole('button', { name: '保存（追加新版本）' }))
+    await user.click(within(criteriaCard()).getByRole('button', { name: '保存完成条件' }))
 
     const error = await screen.findByTestId('goal-completion-criteria-error')
     expect(error).toHaveAttribute('role', 'alert')
-    expect(error).toHaveTextContent('不能留空')
+    expect(error).toHaveTextContent('不能为空')
     expect(updateGoalIntent).not.toHaveBeenCalled()
     expect(screen.getByTestId('goal-completion-criteria-input')).toHaveValue('')
   })
@@ -302,7 +302,7 @@ describe('GoalsPage 完成条件就地编辑', () => {
     const textarea = await openEditor()
     await user.clear(textarea)
     await user.type(textarea, draft)
-    await user.click(within(criteriaCard()).getByRole('button', { name: '保存（追加新版本）' }))
+    await user.click(within(criteriaCard()).getByRole('button', { name: '保存完成条件' }))
 
     const error = await screen.findByTestId('goal-completion-criteria-error')
     expect(error).toHaveAttribute('role', 'alert')
@@ -315,7 +315,7 @@ describe('GoalsPage 完成条件就地编辑', () => {
     expect(retry).toBeEnabled()
     // 旧版本号重发只会再 409 一次：保存按钮在冲突态不出现，只剩两个显式选择。
     expect(
-      within(criteriaCard()).queryByRole('button', { name: '保存（追加新版本）' }),
+      within(criteriaCard()).queryByRole('button', { name: '保存完成条件' }),
     ).not.toBeInTheDocument()
     expect(updateGoalIntent).toHaveBeenCalledTimes(1)
 
@@ -328,7 +328,7 @@ describe('GoalsPage 完成条件就地编辑', () => {
       expectedVersionNo: 5,
     })
     await waitFor(() =>
-      expect(screen.getByTestId('goal-completion-criteria-notice')).toHaveTextContent('v6'),
+      expect(screen.getByTestId('goal-completion-criteria-notice')).toHaveTextContent('第 6 版'),
     )
     expect(screen.queryByTestId('goal-completion-criteria-input')).not.toBeInTheDocument()
   })
@@ -350,7 +350,7 @@ describe('GoalsPage 完成条件就地编辑', () => {
     const textarea = await openEditor()
     await user.clear(textarea)
     await user.type(textarea, draft)
-    await user.click(within(criteriaCard()).getByRole('button', { name: '保存（追加新版本）' }))
+    await user.click(within(criteriaCard()).getByRole('button', { name: '保存完成条件' }))
     await screen.findByTestId('goal-completion-criteria-error')
 
     await user.click(within(criteriaCard()).getByRole('button', { name: '读取最新版本' }))
@@ -359,7 +359,7 @@ describe('GoalsPage 完成条件就地编辑', () => {
       expect(screen.getByTestId('goal-completion-criteria-input')).toHaveValue('别处写的条件'),
     )
     expect(within(criteriaCard()).queryByRole('button', { name: '保留我的修改重试' })).not.toBeInTheDocument()
-    expect(screen.getByTestId('goal-completion-criteria-notice')).toHaveTextContent('v5')
+    expect(screen.getByTestId('goal-completion-criteria-notice')).toHaveTextContent('第 5 版')
     // 读取不会写入：只有那一次失败的保存。
     expect(updateGoalIntent).toHaveBeenCalledTimes(1)
   })

@@ -84,15 +84,15 @@ export function SectionReadingPage() {
       <header className="min-w-0 space-y-4">
         <nav
           aria-label="资料结构阅读导航"
-          className="flex flex-wrap items-center gap-2 border-b border-border pb-4"
+          className="flex flex-wrap items-center gap-2 border-b border-[var(--border)] pb-4"
         >
-          <Button variant="ghost" asChild className="gap-1.5 text-muted-foreground hover:text-foreground">
+          <Button variant="ghost" asChild className="gap-1.5 text-[var(--secondary)] hover:text-[var(--ink)]">
             <Link to={`/analysis/${documentId}`}>
               <ArrowLeft className="h-4 w-4" />
               返回学习地图
             </Link>
           </Button>
-          <Button variant="ghost" asChild className="gap-1.5 text-muted-foreground hover:text-foreground">
+          <Button variant="ghost" asChild className="gap-1.5 text-[var(--secondary)] hover:text-[var(--ink)]">
             <Link to={`/history/${documentId}`}>
               <BookOpen className="h-4 w-4" />
               资料学习历史
@@ -101,12 +101,12 @@ export function SectionReadingPage() {
         </nav>
 
         <div className="min-w-0 space-y-1">
-          <h1 className="break-words break-all [overflow-wrap:anywhere] text-2xl font-semibold tracking-tight text-foreground">
+          <h1 className="break-words break-all [overflow-wrap:anywhere] text-3xl font-semibold tracking-tight text-[var(--ink)]">
             {reading?.documentTitle ?? '资料阅读'}
           </h1>
           {reading && (
             <div className="flex flex-wrap items-center gap-3 pt-1">
-              <h2 className="break-words break-all [overflow-wrap:anywhere] text-xl font-semibold text-foreground">
+              <h2 className="break-words break-all [overflow-wrap:anywhere] text-xl font-semibold text-[var(--ink)]">
                 {reading.sectionTitle}
               </h2>
               <Badge variant="outline" data-state={reading.status} className="text-xs">

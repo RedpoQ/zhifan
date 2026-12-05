@@ -59,7 +59,7 @@ function detailPanel(): Element | null {
   return globalThis.document.querySelector('[data-unit-detail-status="ready"]')
 }
 
-const detailPreviewNote = '规则整理'
+const detailPreviewNote = '仅供预览，不是完整正文或你的能力状态'
 const titleOnly = '只用于标题的内容'
 const summaryOnly = '只用于摘要的内容'
 const heuristicSentence = '仅来自 difficulties 的启发式句子'
@@ -119,7 +119,6 @@ beforeEach(() => {
 describe('Learning Map content truthfulness', () => {
   it('explains that reprocess rebuilds current content while retaining learning history', async () => {
     const user = userEvent.setup()
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
     vi.mocked(api.reprocessDocument).mockResolvedValue({
       documentId: documentFixture.id,
       chunksCount: 2,
@@ -138,55 +137,54 @@ describe('Learning Map content truthfulness', () => {
 
     await user.click(await screen.findByRole('button', { name: '重新解析资料' }))
 
-    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('保留为历史记录'))
-    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('旧版训练入口不能继续执行'))
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog).toHaveAttribute('aria-modal', 'true')
+    expect(dialog).toHaveTextContent(
+      '重新解析会按当前规则重建正文并刷新章节定位，已有的学习记录与笔记会保留。',
+    )
+    expect(within(dialog).getByRole('button', { name: '取消' })).toHaveFocus()
+    expect(api.reprocessDocument).not.toHaveBeenCalled()
+
+    await user.click(within(dialog).getByRole('button', { name: '继续重新解析' }))
+
     expect(api.reprocessDocument).toHaveBeenCalledWith(documentFixture.id)
     const receipt = await screen.findByRole('status')
     expect(receipt).toHaveTextContent(/当前内容已重新解析并重建/)
     expect(receipt).toHaveTextContent(/历史作答和复习记录已保留/)
     expect(window.localStorage.getItem('zhifan.current-learning-unit')).toBeNull()
-    confirm.mockRestore()
   })
 
-  it('uses the same reading-first hierarchy in rows and responsive detail, with wrapping actions', async () => {
+  it('uses a single primary study action hierarchy in rows and responsive detail, with wrapping actions', async () => {
     renderLearningMap(learningUnit())
     const groups = await screen.findAllByRole('navigation', { name: '单元学习方式' })
     expect(groups).toHaveLength(2)
     for (const actions of groups) {
+      const startStudy = within(actions).getByRole('button', { name: '开始学习' })
       const reading = within(actions).getByRole('link', { name: '阅读完整正文' })
+      const startReview = within(actions).getByRole('button', { name: '为这个单元开始复习' })
       const recall = within(actions).getByRole('link', { name: '直接主动回忆' })
       const ai = within(actions).getByRole('link', { name: 'AI 学习任务（可选）' })
-      const legacy = within(actions).getByRole('button', { name: '旧版训练' })
-      // 真实复习入口：创建 review_session 并写入第一道回忆题（不是路由假链接）。
-      const startReview = within(actions).getByRole('button', { name: '为这个单元开始复习' })
-      // 显式学习动作：创建或复用该单元的学习线程（Issue #288 P3）。
-      const startStudy = within(actions).getByRole('button', { name: '开始学习' })
+      expect(within(actions).queryByRole('button', { name: '旧版训练' })).toBeNull()
+      expect(startStudy).toBeEnabled()
+      expect(startStudy).toHaveClass(buttonVariants({ variant: 'default' }))
+      expect(startStudy).toHaveClass('bg-[var(--primary)]')
       expect(reading).toHaveAttribute('href', '/read/doc-1/lu-1')
-      expect(reading).toHaveClass(buttonVariants({ variant: 'default' }))
-      expect(reading).toHaveClass('bg-[var(--primary)]')
+      expect(reading).toHaveClass(buttonVariants({ variant: 'secondary' }))
+      expect(startReview).toBeEnabled()
+      expect(startReview).toHaveClass(buttonVariants({ variant: 'secondary' }))
       expect(recall).toHaveAttribute('href', '/recall/doc-1/lu-1')
-      expect(recall).toHaveClass(buttonVariants({ variant: 'secondary' }))
       expect(ai).toHaveAttribute('href', '/recall/doc-1/lu-1?mode=ai')
       expect(ai).toHaveClass('hover:underline')
-      expect(legacy).toHaveClass('text-xs', 'text-[var(--secondary)]', 'hover:underline')
-      expect(legacy).toBeEnabled()
-      expect(startReview).toBeEnabled()
-      expect(startReview).not.toHaveClass('bg-[var(--primary)]')
-      expect(startStudy).toBeEnabled()
-      expect(startStudy).not.toHaveClass('bg-[var(--primary)]')
-      for (const secondary of [recall, ai, legacy]) {
+      for (const secondary of [reading, startReview, recall, ai]) {
         expect(secondary).not.toHaveClass('bg-[var(--primary)]')
       }
-      for (const textAction of [ai, legacy]) {
-        expect(textAction.className).not.toMatch(/(^|\s)(\S+:)?bg-\S+/)
-      }
+      expect(ai.className).not.toMatch(/(^|\s)(\S+:)?bg-\S+/)
       expect(Array.from(actions.children)).toEqual([
-        reading,
         startStudy.parentElement,
-        recall,
+        reading,
         startReview.parentElement,
+        recall,
         ai,
-        legacy,
       ])
       expect(actions).toHaveClass('flex-wrap')
     }
@@ -213,21 +211,15 @@ describe('Learning Map content truthfulness', () => {
       ['阅读完整正文', '/read/doc-1/lu-1', ''],
       ['直接主动回忆', '/recall/doc-1/lu-1', ''],
       ['AI 学习任务（可选）', '/recall/doc-1/lu-1', '?mode=ai'],
-      ['旧版训练', '/study/doc-1', ''],
     ])('navigates %s directly with the correct unit identity', async (name, pathname, search) => {
       const user = userEvent.setup()
       renderLearningMap(learningUnit())
       const groups = await screen.findAllByRole('navigation', { name: '单元学习方式' })
       const actions = groups.find((nav) => nav.closest(surface === 'row' ? 'article' : 'aside'))!
-      await user.click(within(actions).getByRole(name === '旧版训练' ? 'button' : 'link', { name }))
+      await user.click(within(actions).getByRole('link', { name }))
       const location = JSON.parse((await screen.findByTestId('navigation-target')).textContent!)
       expect(location.pathname).toBe(pathname)
       expect(location.search).toBe(search)
-      if (name === '旧版训练') {
-        expect(location.state).toEqual({ unitId: 'lu-1' })
-        expect(JSON.parse(window.localStorage.getItem('zhifan.current-learning-unit')!))
-          .toEqual({ documentId: 'doc-1', unitId: 'lu-1' })
-      }
       expect(api.generateLearningUnits).not.toHaveBeenCalled()
     })
   })
@@ -435,26 +427,53 @@ describe('Learning Map content truthfulness', () => {
   })
 
   it('retains unit identity when a reprocess request fails and does not report history saved anew', async () => {
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const user = userEvent.setup()
     vi.mocked(api.reprocessDocument).mockRejectedValue(new Error('重建失败'))
     localStorage.setItem('zhifan.current-learning-unit', JSON.stringify({ documentId: 'doc-1', unitId: 'lu-1' }))
     renderLearningMap(learningUnit())
     await screen.findAllByRole('navigation', { name: '单元学习方式' })
-    await userEvent.click(screen.getByRole('button', { name: '重新解析资料' }))
+    const trigger = screen.getByRole('button', { name: '重新解析资料' })
+    await user.click(trigger)
+    const dialog = await screen.findByRole('dialog')
+    await user.click(within(dialog).getByRole('button', { name: '继续重新解析' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('重建失败')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(trigger).toHaveFocus()
     expect(screen.queryByText(/当前内容已重新解析并重建/)).not.toBeInTheDocument()
     expect(JSON.parse(localStorage.getItem('zhifan.current-learning-unit')!).unitId).toBe('lu-1')
     expect(screen.getAllByRole('link', { name: '阅读完整正文' })[0]).toHaveAttribute('href', '/read/doc-1/lu-1')
-    confirm.mockRestore()
   })
 
-  it('requires confirmation before rebuilding a revision', async () => {
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+  it('requires confirmation before rebuilding a revision and returns focus on cancel, Esc, or backdrop click', async () => {
+    const user = userEvent.setup()
     renderLearningMap(learningUnit())
     await screen.findAllByRole('navigation', { name: '单元学习方式' })
-    await userEvent.click(screen.getByRole('button', { name: '重新解析资料' }))
+    const trigger = screen.getByRole('button', { name: '重新解析资料' })
+
+    // Cancel button closes dialog and returns focus to trigger
+    await user.click(trigger)
+    const dialog1 = await screen.findByRole('dialog')
+    await user.click(within(dialog1).getByRole('button', { name: '取消' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(trigger).toHaveFocus()
     expect(api.reprocessDocument).not.toHaveBeenCalled()
-    confirm.mockRestore()
+
+    // Esc closes dialog and returns focus to trigger
+    await user.click(trigger)
+    await screen.findByRole('dialog')
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(trigger).toHaveFocus()
+    expect(api.reprocessDocument).not.toHaveBeenCalled()
+
+    // Backdrop click closes dialog and returns focus to trigger
+    await user.click(trigger)
+    const dialog3 = await screen.findByRole('dialog')
+    const backdrop = dialog3.parentElement!
+    await user.click(backdrop)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(trigger).toHaveFocus()
+    expect(api.reprocessDocument).not.toHaveBeenCalled()
   })
 
   it('offers document fetch retry without loading or creating units on failure', async () => {
