@@ -287,7 +287,20 @@ SPECS: tuple[ToolSpec, ...] = (
             "properties": {
                 "noteId": {"type": "string"},
                 "expectedRevision": {"type": "integer", "minimum": 1},
-                "patch": {"type": "object"},
+                # The patch is a whitelist, not a free-form object (contracts
+                # §7.3): the same two fields ``_note_patch_plan`` accepts, with
+                # the bounds the note service enforces. Declared here so the
+                # model sees the whitelist instead of discovering it from a
+                # refusal (#479).
+                "patch": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "minProperties": 1,
+                    "properties": {
+                        "title": {"type": "string", "maxLength": 200},
+                        "body": {"type": "string"},
+                    },
+                },
             },
         },
         handler=_note_patch,

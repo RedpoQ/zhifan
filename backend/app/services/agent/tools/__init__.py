@@ -12,6 +12,7 @@ and trust model for third-party modules are out of scope here.
 
 from app.services.agent.tools.catalog import ToolCatalog, build_default_catalog
 from app.services.agent.tools.spec import (
+    ArgumentRefusal,
     CommittedEvent,
     CommittedEventBuilder,
     ProposalPlan,
@@ -25,9 +26,11 @@ from app.services.agent.tools.spec import (
     ToolSpec,
     WriteTarget,
     domain_refusal_detail,
+    validate_tool_arguments,
 )
 
 __all__ = [
+    "ArgumentRefusal",
     "CommittedEvent",
     "CommittedEventBuilder",
     "ProposalPlan",
@@ -43,4 +46,5 @@ __all__ = [
     "WriteTarget",
     "build_default_catalog",
     "domain_refusal_detail",
+    "validate_tool_arguments",
 ]

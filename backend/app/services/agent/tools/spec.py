@@ -18,7 +18,10 @@ Rules encoded here:
   remains the only writer of events;
 * a domain refusal keeps its own meaning at the execution boundary (contracts
   §7.1 rule 5): one table of domain error types maps to a named reason, so no
-  transport can turn "your argument is wrong" into "this tool is broken".
+  transport can turn "your argument is wrong" into "this tool is broken";
+* the declared ``input_schema`` is a gate, not a comment (#479): the execution
+  boundary refuses an argument the schema does not allow, naming the field and
+  the rule, before the handler runs and before a one-shot grant is spent.
 """
 
 from __future__ import annotations
@@ -313,6 +316,263 @@ def unwired(name: str, depends_on: str) -> Mapping[str, object]:
         "depends_on": depends_on,
         "unavailable_reason": f"{UNWIRED_REASON} (slice {depends_on})",
     }
+
+
+# ---------------------------------------------------------------------------
+# The declared schema, enforced at execution time (#479)
+# ---------------------------------------------------------------------------
+
+#: The JSON Schema keywords this gate understands. A schema that declares
+#: anything else would be a promise nothing keeps, so the set is exhaustive and
+#: a test walks every spec's ``input_schema`` against it: adding a constraint to
+#: a tool means teaching the gate the keyword first.
+SCHEMA_KEYWORDS = frozenset({
+    "additionalProperties",
+    "enum",
+    "items",
+    "maxLength",
+    "maximum",
+    "minItems",
+    "minLength",
+    "minProperties",
+    "minimum",
+    "properties",
+    "required",
+    "type",
+})
+
+#: Documentation-only keywords: they describe a field to the model and gate
+#: nothing, so the coverage test must not count them as unenforced constraints.
+SCHEMA_ANNOTATIONS = frozenset({"default", "description", "title"})
+
+#: The JSON types ``type`` may name. ``integer`` and ``number`` exclude ``bool``
+#: because JSON's ``true`` is not a number, while Python's ``isinstance`` would
+#: happily accept it.
+SCHEMA_TYPES = frozenset({"array", "boolean", "integer", "null", "number", "object", "string"})
+
+
+def _json_type(value: object) -> str:
+    """The JSON type name of a Python value, for a message the model can act on."""
+
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return "boolean"
+    if isinstance(value, int):
+        return "integer"
+    if isinstance(value, float):
+        return "number"
+    if isinstance(value, str):
+        return "string"
+    if isinstance(value, Mapping):
+        return "object"
+    if isinstance(value, (list, tuple)):
+        return "array"
+    return type(value).__name__
+
+
+def _matches_type(value: object, declared: str) -> bool:
+    if declared not in SCHEMA_TYPES:
+        # A typo in a declaration is not a model error and must not be reported as
+        # one: it fails loudly here, and the schema-coverage test keeps it from
+        # reaching a run at all.
+        raise ValueError(f"unsupported JSON Schema type {declared!r}")
+    if declared == "null":
+        return value is None
+    return _json_type(value) == declared
+
+
+@dataclass(frozen=True, slots=True)
+class ArgumentRefusal:
+    """One violated constraint: the field at fault, the rule, and the fix.
+
+    The three parts exist because the model has to be able to *correct* the call:
+    ``argument`` is the path it must change (``patch.title``), ``rule`` is the
+    constraint it broke (``maxLength``) and ``next_step`` is the edit. A refusal
+    that only says "invalid arguments" makes the model guess, and guessing is how
+    a stray key turns into a wrong diagnosis of the whole capability.
+    """
+
+    argument: str
+    rule: str
+    message: str
+    next_step: str
+
+    def detail(self) -> dict[str, object]:
+        return {
+            "reason": "invalid_arguments",
+            "argument": self.argument,
+            "rule": self.rule,
+            "message": self.message,
+            "nextStep": self.next_step,
+        }
+
+
+def _join(path: str, key: str) -> str:
+    return f"{path}.{key}" if path else key
+
+
+def _known_keys(schema: Mapping[str, object]) -> str:
+    properties = schema.get("properties")
+    keys = sorted(str(key) for key in properties) if isinstance(properties, Mapping) else []
+    return ", ".join(keys) if keys else "no arguments"
+
+
+def _check_value(
+    schema: Mapping[str, object], value: object, path: str
+) -> ArgumentRefusal | None:
+    """The first constraint ``value`` breaks, or ``None`` when it satisfies them.
+
+    One violation is reported rather than all of them: the model fixes one field
+    per retry either way, and a list of complaints reads as a different error.
+    """
+
+    field = path or "arguments"
+    declared = schema.get("type")
+    if isinstance(declared, str):
+        if not _matches_type(value, declared):
+            actual = _json_type(value)
+            return ArgumentRefusal(
+                field,
+                "type",
+                f"argument '{field}' must be a JSON {declared} (got {actual})",
+                f"Send '{field}' as a JSON {declared} and retry.",
+            )
+
+    options = schema.get("enum")
+    if isinstance(options, (list, tuple)) and options:
+        allowed = [option for option in options]
+        if not any(
+            value == option and _json_type(value) == _json_type(option)
+            for option in allowed
+        ):
+            rendered = ", ".join(str(option) for option in allowed)
+            return ArgumentRefusal(
+                field,
+                "enum",
+                f"argument '{field}' must be one of: {rendered} (got {value!r})",
+                f"Set '{field}' to one of: {rendered}, then retry.",
+            )
+
+    if isinstance(value, str):
+        min_length = schema.get("minLength")
+        max_length = schema.get("maxLength")
+        if isinstance(min_length, int) and len(value) < min_length:
+            return ArgumentRefusal(
+                field,
+                "minLength",
+                f"argument '{field}' is {len(value)} character(s); at least {min_length} required",
+                f"Lengthen '{field}' to at least {min_length} character(s) and retry.",
+            )
+        if isinstance(max_length, int) and len(value) > max_length:
+            return ArgumentRefusal(
+                field,
+                "maxLength",
+                f"argument '{field}' is {len(value)} character(s); at most {max_length} allowed",
+                f"Shorten '{field}' to at most {max_length} character(s) and retry.",
+            )
+
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        minimum = schema.get("minimum")
+        maximum = schema.get("maximum")
+        if isinstance(minimum, (int, float)) and value < minimum:
+            return ArgumentRefusal(
+                field,
+                "minimum",
+                f"argument '{field}' must be at least {minimum} (got {value})",
+                f"Raise '{field}' to at least {minimum} and retry.",
+            )
+        if isinstance(maximum, (int, float)) and value > maximum:
+            return ArgumentRefusal(
+                field,
+                "maximum",
+                f"argument '{field}' must be at most {maximum} (got {value})",
+                f"Lower '{field}' to at most {maximum} and retry.",
+            )
+
+    if isinstance(value, (list, tuple)):
+        min_items = schema.get("minItems")
+        if isinstance(min_items, int) and len(value) < min_items:
+            return ArgumentRefusal(
+                field,
+                "minItems",
+                f"argument '{field}' needs at least {min_items} item(s) (got {len(value)})",
+                f"Pass at least {min_items} item(s) in '{field}' and retry.",
+            )
+        items = schema.get("items")
+        if isinstance(items, Mapping):
+            for index, item in enumerate(value):
+                nested = _check_value(items, item, f"{path}[{index}]" if path else f"[{index}]")
+                if nested is not None:
+                    return nested
+
+    if isinstance(value, Mapping):
+        required = schema.get("required")
+        if isinstance(required, (list, tuple)):
+            for key in required:
+                if key not in value:
+                    name = _join(path, str(key))
+                    return ArgumentRefusal(
+                        name,
+                        "required",
+                        f"argument '{name}' is required",
+                        f"Pass '{name}' and retry.",
+                    )
+        min_properties = schema.get("minProperties")
+        if isinstance(min_properties, int) and len(value) < min_properties:
+            return ArgumentRefusal(
+                field,
+                "minProperties",
+                f"argument '{field}' needs at least {min_properties} key(s); "
+                f"accepted keys are {_known_keys(schema)}",
+                f"Set at least one of {_known_keys(schema)} in '{field}' and retry.",
+            )
+        properties = schema.get("properties")
+        declared_properties = properties if isinstance(properties, Mapping) else {}
+        for key in value:
+            name = _join(path, str(key))
+            nested_schema = declared_properties.get(key) if isinstance(key, str) else None
+            if isinstance(nested_schema, Mapping):
+                nested = _check_value(nested_schema, value[key], name)
+                if nested is not None:
+                    return nested
+                continue
+            if schema.get("additionalProperties") is False:
+                return ArgumentRefusal(
+                    name,
+                    "additionalProperties",
+                    f"argument '{name}' is not part of this tool's schema; "
+                    f"accepted keys are {_known_keys(schema)}",
+                    f"Remove '{name}' and retry: this tool accepts {_known_keys(schema)}.",
+                )
+
+    return None
+
+
+def validate_tool_arguments(spec: ToolSpec, arguments: Mapping[str, object]) -> None:
+    """Refuse ``arguments`` unless they match the tool's declared ``input_schema``.
+
+    The declared schema is the tool list the model was shown, so it is also the
+    gate: a value outside it used to travel to the domain (a 201-character title
+    became a proposal), past the retriever's clamp (``topK=1000`` answered with
+    fewer hits and no hint of truncation) or into an unrelated refusal branch (an
+    extra key on a scoped read read as "outside your material").
+
+    Called at the execution boundary, before the handler and before a one-shot
+    grant is spent, and it raises the same ``ToolNotAllowed`` every other
+    argument refusal raises — ``reason=invalid_arguments`` plus the field, the
+    rule and the next step the model needs to correct the call. No new error code
+    and no ``domainCode`` are invented: the frozen domain code set has no code for
+    "the argument does not match the schema", and reusing ``NoteError``'s code
+    here would claim a domain rule fired when none did.
+    """
+
+    violation = _check_value(spec.input_schema, arguments, "")
+    if violation is None:
+        return
+    raise ToolNotAllowed(
+        f"{spec.name}: {violation.message}", detail=violation.detail()
+    )
 
 
 # ---------------------------------------------------------------------------

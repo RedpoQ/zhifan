@@ -9,6 +9,12 @@ from pathlib import Path
 # manager under that name would shadow it and raise UnboundLocalError.
 from app.storage import connection as storage_connection
 
+#: The largest number of chunks one query may ask for. The tool schema
+#: (``document.search``) declares this as its ``maximum`` and the agent gate
+#: refuses a larger ``topK`` instead of answering with a quietly clamped set
+#: (#479); the clamp below stays for callers that do not come through the gate.
+MAX_TOP_K = 20
+
 
 @dataclass(frozen=True, slots=True)
 class ChunkSearchResult:
@@ -43,8 +49,8 @@ def search_chunks(
     if top_k <= 0:
         return []
 
-    if top_k > 20:
-        top_k = 20
+    if top_k > MAX_TOP_K:
+        top_k = MAX_TOP_K
 
     resolved_db_path = Path(db_path)
     if not resolved_db_path.exists():

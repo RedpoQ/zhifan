@@ -41,7 +41,28 @@ SPECS: tuple[ToolSpec, ...] = (
             "required": ["goalId", "tasks"],
             "properties": {
                 "goalId": {"type": "string"},
-                "tasks": {"type": "array", "items": {"type": "object"}},
+                # The task fields are the ones the plan owner reads when this
+                # slice is wired (``goal_intent_service._normalize_task_input``),
+                # stated here so the model is shown the shape instead of a bare
+                # ``object`` that accepts anything (#479).
+                "tasks": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": False,
+                        "required": ["title"],
+                        "properties": {
+                            "title": {"type": "string", "minLength": 1},
+                            "description": {"type": "string"},
+                            "phaseId": {"type": "string"},
+                            "capabilityId": {"type": "string"},
+                            "dueOn": {"type": "string"},
+                            "estimatedMinutes": {"type": "integer", "minimum": 1},
+                            "sortOrder": {"type": "integer"},
+                        },
+                    },
+                },
             },
         },
         requires_grant=False,

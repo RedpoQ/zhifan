@@ -19,6 +19,10 @@ Rules from the Desktop V1 contracts and the DSH trial:
   stray ``print`` would corrupt the stream, so nothing here writes to stdout
   except complete JSON-RPC frames.
 * The frozen run policy controls tool discovery and every invocation.
+* **The declared ``input_schema`` is enforced** (#479) before a call reaches the
+  dispatcher: a value outside the schema is refused as ``invalid_arguments`` with
+  the field at fault, so it can neither reach a domain rule, nor be absorbed by
+  the policy's material-scope comparison, nor be clamped silently downstream.
 * ActionDispatcher owns scoped reads, artifact commits and live note proposals.
   Note proposals use the same confirmation path as Native.
 * **A cancelled call has no result.** The response for a cancelled request is not
@@ -66,6 +70,7 @@ from app.services.agent.tools import (
     ToolSpec,
     build_default_catalog,
     domain_refusal_detail,
+    validate_tool_arguments,
 )
 from app.services.agent_store_sqlite import build_store
 
@@ -420,6 +425,11 @@ class McpStdioServer:
                 self._workers = [worker for worker in self._workers if worker is not current]
 
     def _execute(self, call: _Call, spec: ToolSpec, arguments: Mapping[str, object]) -> ToolResult | None:
+        # The declared schema is the gate (#479): this is the one entry every
+        # model call comes through, and a refusal here reaches the model as
+        # ``invalid_arguments`` with the field at fault, before any policy scope
+        # comparison, before a handler runs and before a grant is spent.
+        validate_tool_arguments(spec, arguments)
         if not is_dsh_write_tool(spec):
             return self._dispatcher.execute_read(
                 run_id=self._run_id, tool_name=spec.name, arguments=arguments, policy=self._policy,
