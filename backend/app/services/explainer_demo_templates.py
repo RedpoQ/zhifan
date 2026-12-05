@@ -260,7 +260,6 @@ PARAM_SHELL = """<!DOCTYPE html>
 <body>
 <div class="explainer">
 <h1 id="title"></h1>
-<p class="summary" id="summary"></p>
 <svg class="flow" viewBox="0 0 __WIDTH__ __HEIGHT__" width="100%" height="__HEIGHT__" role="img" aria-label="参数与函数图像">
 __SVG__
 </svg>
@@ -273,6 +272,7 @@ __READOUTS__
 <p id="param-notice">__NOTICE__</p>
 </div>
 <button type="button" id="snapshot">记录当前参数到笔记</button>
+<p class="summary" id="summary"></p>
 </div>
 <script type="application/json" id="explainer-data">__DATA__</script>
 <script>__EXECUTABLE_SCRIPT__</script>
