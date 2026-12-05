@@ -24,6 +24,8 @@ export interface WorkspaceHostProps {
    * 自己那一条；这个值由挂载方用 `lib/chrome/topbar-tabs.ts` 判定后传入。
    */
   hoistTabs?: boolean
+  /** 挂载方已在外层渲染工作区空态时，隐藏单分区空占位框避免双重空态堆叠。 */
+  hideEmptyPane?: boolean
 }
 
 export function WorkspaceHost({
@@ -31,6 +33,7 @@ export function WorkspaceHost({
   registry = defaultViewRegistry,
   adapterIndex = workspaceAdapterIndex,
   hoistTabs = false,
+  hideEmptyPane = false,
 }: WorkspaceHostProps) {
   const state = useWorkspaceState(store)
 
@@ -39,7 +42,11 @@ export function WorkspaceHost({
       aria-label="学习工作区"
       data-testid="workspace-host"
       data-workspace-id={state.workspaceId}
-      className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--app-bg)]"
+      className={
+        hideEmptyPane
+          ? 'hidden'
+          : 'flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--app-bg)]'
+      }
     >
       <SplitContainer
         node={state.layout.root}

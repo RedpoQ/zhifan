@@ -539,23 +539,7 @@ function ThreadsFanout({
                           </button>
 
                           <div className="flex shrink-0 items-center gap-1">
-                            {/* 核心学习动作（在工作区阅读）：轻量 ghost 默认可见，兼顾键盘与触控 */}
-                            <button
-                              type="button"
-                              title="在工作区阅读"
-                              aria-label={`在工作区阅读 ${unit.title}`}
-                              onClick={(e) => {
-                                e.stopPropagation()
-                                openContent({ kind: 'reading', documentId: course.document.id, unitId: unit.id })
-                                navigate(WORKSPACE_PATH)
-                                onNavigate?.()
-                              }}
-                              className="flex h-8 w-8 items-center justify-center rounded-control text-[var(--muted)] transition-colors hover:bg-[var(--state-hover)] hover:text-[var(--ink)]"
-                            >
-                              <Icon icon={BookOpen} className="h-5 w-5" />
-                            </button>
-
-                            {/* 管理类动作（合并 / 移除）：按意图显隐（hover / focus-within / 确认态） */}
+                            {/* 管理类动作（合并 / 移除）放在左侧，避免 hover 展开时把右侧固定位置的阅读按钮推偏 */}
                             <div
                               data-testid="chapter-manage-actions"
                               className={`flex items-center gap-1 transition-opacity duration-150 ease-[var(--ease-desktop)] ${
@@ -588,6 +572,22 @@ function ThreadsFanout({
                                 <Icon icon={Trash2} className="h-5 w-5" />
                               </button>
                             </div>
+
+                            {/* 核心学习动作（在工作区阅读）：固定在最右侧不随 hover 位移 */}
+                            <button
+                              type="button"
+                              title="在工作区阅读"
+                              aria-label={`在工作区阅读 ${unit.title}`}
+                              onClick={(e) => {
+                                e.stopPropagation()
+                                openContent({ kind: 'reading', documentId: course.document.id, unitId: unit.id })
+                                navigate(WORKSPACE_PATH)
+                                onNavigate?.()
+                              }}
+                              className="flex h-8 w-8 items-center justify-center rounded-control text-[var(--muted)] transition-colors hover:bg-[var(--state-hover)] hover:text-[var(--ink)]"
+                            >
+                              <Icon icon={BookOpen} className="h-5 w-5" />
+                            </button>
                           </div>
                         </div>
                         {isConfirming && (

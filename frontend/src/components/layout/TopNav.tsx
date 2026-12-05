@@ -47,8 +47,8 @@ export const TopNav = forwardRef<HTMLDivElement, TopNavProps>(function TopNav(
       data-tauri-drag-region
       className={
         compact
-          ? 'flex min-h-11 shrink-0 items-center gap-1 border-b border-[var(--border)] bg-[var(--panel-bg)]/90 px-2 backdrop-blur-sm md:h-9 md:min-h-9 md:px-3'
-          : 'flex min-h-11 shrink-0 items-center gap-2 border-b border-[var(--border)] bg-[var(--panel-bg)]/90 px-3 backdrop-blur-sm md:h-9 md:min-h-9 md:px-4'
+          ? 'flex min-h-11 shrink-0 items-center gap-1 border-b border-[var(--border-soft)] bg-[var(--app-bg)]/85 px-2 backdrop-blur-sm md:h-9 md:min-h-9 md:px-3'
+          : 'flex min-h-11 shrink-0 items-center gap-2 border-b border-[var(--border-soft)] bg-[var(--app-bg)]/85 px-3 backdrop-blur-sm md:h-9 md:min-h-9 md:px-4'
       }
     >
       <MobileNavigation onNavigationClose={onNavigationClose} />

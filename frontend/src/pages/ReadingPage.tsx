@@ -68,7 +68,7 @@ export function ReadingPage() {
   }, [reading, chunkId])
 
   return (
-    <section className="mx-auto max-w-6xl space-y-6 p-4 sm:p-6 text-[var(--ink)]">
+    <section className="@container mx-auto max-w-6xl space-y-6 p-4 sm:p-6 text-[var(--ink)]">
       <ReadingNav
         documentId={documentId}
         unitId={unitId}
@@ -86,7 +86,7 @@ export function ReadingPage() {
       ) : reading.status === 'UNLOCATABLE' ? (
         <ReadingUnlocatableAlert documentId={documentId} />
       ) : (
-        <div className="grid min-w-0 grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,1fr)_22rem]">
+        <div className="grid min-w-0 grid-cols-1 items-start gap-6 @[920px]:grid-cols-[minmax(0,1fr)_20rem]">
           <ReadingBlocks reading={reading} chunkId={chunkId} />
           <ReadingSourcePanel reading={reading} />
         </div>

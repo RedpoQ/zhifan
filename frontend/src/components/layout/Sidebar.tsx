@@ -61,14 +61,14 @@ export function Sidebar({ collapsed = false, onToggle, onNavigate, mobile = fals
           ? COLLAPSED_ICON_BUTTON
           : 'justify-center px-0 @[130px]:justify-start @[130px]:px-3',
       active
-        ? 'border border-[var(--brand-border)] bg-[var(--panel-bg)] font-semibold text-[var(--primary)]'
+        ? 'border border-[var(--border-soft)] bg-[var(--panel-bg)] font-semibold text-[var(--primary)] shadow-card'
         : 'border border-transparent text-[var(--secondary)] hover:bg-[var(--state-hover)] hover:text-[var(--ink)]',
     )
 
   return (
     <aside
       className={cn(
-        'shell-sidebar @container flex flex-col overflow-x-hidden border-r border-[var(--border)] bg-[var(--surface)]',
+        'shell-sidebar @container flex flex-col overflow-x-hidden border-r border-[var(--border-soft)] bg-[var(--surface)]/80',
         mobile ? 'min-h-0 w-full flex-1' : 'hidden md:flex',
       )}
       style={
@@ -187,7 +187,7 @@ export function Sidebar({ collapsed = false, onToggle, onNavigate, mobile = fals
             mobile ? 'block' : collapsed ? 'hidden' : 'hidden @[130px]:block',
           )}
         >
-          输入问题就新建学习线程；导入文件只把资料读进来（在「资料库」里）。
+          输入问题新建学习线程；导入文件进入资料库。
         </p>
       </nav>
 

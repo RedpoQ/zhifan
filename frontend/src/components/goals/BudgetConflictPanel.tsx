@@ -52,11 +52,13 @@ export function BudgetConflictPanel({ result }: { result: BudgetConflictResult }
         </p>
       ))}
 
-      {result.suggestions.length > 0 ? (
+      {result.suggestions.some((suggestion) => suggestion.message.trim() !== '') ? (
         <>
           <h3 className="font-medium">可调整建议（不会自动修改）</h3>
           <ul className="list-disc space-y-1 pl-5 text-sm">
-            {result.suggestions.map((suggestion, index) => (
+            {result.suggestions
+              .filter((suggestion) => suggestion.message.trim() !== '')
+              .map((suggestion, index) => (
               <li
                 key={`${suggestion.code}-${suggestion.goalId ?? index}`}
                 data-budget-suggestion-code={suggestion.code}

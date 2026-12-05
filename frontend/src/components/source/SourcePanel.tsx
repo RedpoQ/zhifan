@@ -38,7 +38,7 @@ export function SourcePanel({
   const relatedSource = sources[0]
 
   return (
-    <aside className={`${SURFACE_SECTION} p-6 xl:sticky xl:top-24 xl:w-[22rem]`}>
+    <aside className={`${SURFACE_SECTION} min-w-0 w-full p-5 @[920px]:sticky @[920px]:top-24`}>
       <div className="flex items-center justify-between border-b border-[var(--border)] pb-4">
         <p className="text-base font-semibold text-[var(--ink)]">{title}</p>
       </div>

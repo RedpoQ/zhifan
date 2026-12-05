@@ -39,7 +39,7 @@
   --color-question-bg: #F3F3F1;
   --color-wash: rgba(250, 250, 250, 0.92);
 
-  /* Minimalist Desktop Neutral Palette (90% neutral / 10% calm accent) */
+  /* Warm Paper-Ink Desktop Palette (90% neutral / 10% calm indigo) */
   --color-app-bg: #F8F8F7;
   --color-panel-bg: #FFFFFF;
   --color-surface: #FAFAFA;
@@ -47,15 +47,15 @@
   --color-surface-container-low: #F4F6F9;
   --color-surface-container-high: #E5EBF3;
   --color-surface-container-highest: #DCE4F0;
-  --color-primary: #1F4B8F;
+  --color-primary: #2B4C7E;
   --color-on-primary: #FFFFFF;
-  --color-primary-fixed: #E3ECF8;
-  --color-on-primary-fixed: #0F274D;
-  --color-on-primary-fixed-variant: #183B72;
+  --color-primary-fixed: #EAF0F8;
+  --color-on-primary-fixed: #13284A;
+  --color-on-primary-fixed-variant: #213B63;
   --color-secondary: #454545;
   --color-on-surface: #181818;
   --color-on-surface-variant: #454545;
-  --color-secondary-container: #EDF0F5;
+  --color-secondary-container: #EAE4D8;
   --color-outline: #666666;
   --color-outline-variant: #C8C8C4;
   --color-border-default: #E5E5E2;
@@ -81,10 +81,10 @@
   --color-inverse-on-surface: #F8F8F7;
 
   /* Review Queue tokens */
-  --color-brand-blue: #1F4B8F;
-  --color-brand-blue-hover: #183B72;
-  --color-brand-blue-soft: #EEF3FA;
-  --color-brand-border: #CBD9EE;
+  --color-brand-blue: #2B4C7E;
+  --color-brand-blue-hover: #213B63;
+  --color-brand-blue-soft: #EAF0F8;
+  --color-brand-border: #C5D4EB;
 }
 
 @layer base {
@@ -96,14 +96,14 @@
     --muted-foreground: var(--secondary);
     --accent: var(--secondary-container);
     --ring: var(--primary);
-    --primary-hover: #183B72;
-    --state-hover: #EFEFED;
-    --state-pressed: #E5E5E2;
+    --primary-hover: #213B63;
+    --state-hover: #EAE4D8;
+    --state-pressed: #E0D9CA;
 
-    /* Legacy vars (neutralized to match UI_DESIGN_SPEC.md §2) */
+    /* Legacy vars (warm paper-ink) */
     --paper: #FAFAFA;
     --surface-soft: #F2F2F0;
-    --primary-dark: #16396E;
+    --primary-dark: #213B63;
     --ink: #181818;
     --secondary: #454545;
     --muted: #6A6A6A;
@@ -112,12 +112,12 @@
     --success-border: #B7DFC7;
     --success-chip-bg: #E9F5EE;
     --error-chip-bg: #FBECEB;
-    --citation-bg: #F1F5FA;
-    --citation-text: #1A4380;
-    --question-bg: #F3F3F1;
-    --wash: rgba(250, 250, 250, 0.92);
+    --citation-bg: #EAF0F8;
+    --citation-text: #213B63;
+    --question-bg: #F6F4EF;
+    --wash: rgba(248, 248, 247, 0.92);
 
-    /* Minimalist Desktop Neutral Palette */
+    /* Warm Paper-Ink Desktop Palette */
     --app-bg: #F8F8F7;
     --panel-bg: #FFFFFF;
     --surface: #FAFAFA;
@@ -125,14 +125,14 @@
     --surface-container-low: #F4F6F9;
     --surface-container-high: #E5EBF3;
     --surface-container-highest: #DCE4F0;
-    --primary: #1F4B8F;
+    --primary: #2B4C7E;
     --on-primary: #FFFFFF;
-    --primary-fixed: #E3ECF8;
-    --on-primary-fixed: #0F274D;
-    --on-primary-fixed-variant: #183B72;
+    --primary-fixed: #EAF0F8;
+    --on-primary-fixed: #13284A;
+    --on-primary-fixed-variant: #213B63;
     --on-surface: #181818;
     --on-surface-variant: #454545;
-    --secondary-container: #EDF0F5;
+    --secondary-container: #EAE4D8;
     --outline: #666666;
     --outline-variant: #C8C8C4;
     --border: #E5E5E2;

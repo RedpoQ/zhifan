@@ -213,7 +213,7 @@ export function UploadPage() {
 
   return (
     <div
-      className="mx-auto w-full max-w-[72ch] space-y-8 text-foreground"
+      className="mx-auto w-full max-w-4xl space-y-8 text-foreground"
       data-upload-status={uploadState.phase}
       data-upload-issue-status={uploadState.phase === 'issue' ? (uploadState.label === '上传结果未知' ? 'unknown' : 'error') : 'none'}
       data-materials-status={isLoadingDocuments ? 'loading' : documentsError ? 'error' : documents.length === 0 ? 'empty' : 'ready'}

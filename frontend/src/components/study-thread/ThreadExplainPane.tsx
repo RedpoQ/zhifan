@@ -38,6 +38,8 @@ import {
   useArtifactAnchor,
 } from '@/lib/study-thread/thread-workbench-bridge'
 import { openContent } from '@/lib/workspace/open-content'
+import { agentSession } from '@/lib/agent/session-store'
+import { openAgentAndFocus } from '@/lib/chrome/layout-preferences'
 import type {
   SourceState,
   StudyThread,
@@ -491,6 +493,29 @@ export function ThreadExplainPane({
           </Button>
         )}
       </div>
+
+      {!sourceOpen && (
+        <div className="flex flex-wrap items-center gap-1.5" data-testid="explain-coach-quick-actions">
+          <span className="mr-1 text-xs text-[var(--muted)]">问教练：</span>
+          {[
+            { label: '换种直觉讲', prompt: `关于「${thread.title || thread.problemStatement}」，能换一个更直观的例子或类比再讲一遍吗？` },
+            { label: '举个边界反例', prompt: `关于「${thread.title || thread.problemStatement}」，最容易混淆的边界情况或反例是什么？` },
+            { label: '带我推一遍', prompt: `能一步步带我从头推导一遍「${thread.title || thread.problemStatement}」吗？每步只问我一个问题。` },
+          ].map((item) => (
+            <button
+              key={item.label}
+              type="button"
+              onClick={() => {
+                agentSession.setDraft(item.prompt)
+                openAgentAndFocus()
+              }}
+              className="rounded-full border border-[var(--border)] bg-[var(--surface-soft)] px-2.5 py-1 text-xs text-[var(--secondary)] transition-colors hover:border-[var(--primary)]/40 hover:bg-[var(--brand-blue-soft)] hover:text-[var(--primary)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+      )}
 
       {failure && (
         <div

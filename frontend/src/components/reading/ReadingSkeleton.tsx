@@ -18,7 +18,7 @@ export function ReadingSkeleton() {
         <p className="text-sm text-muted-foreground">正在读取正文…</p>
       </div>
 
-      <div className="grid items-start gap-6 xl:grid-cols-[1fr_22rem]">
+      <div className="grid items-start gap-6 @[920px]:grid-cols-[minmax(0,1fr)_20rem]">
         <Card>
           <CardHeader>
             <Skeleton className="h-5 w-40" />

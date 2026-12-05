@@ -5,7 +5,6 @@ import { Link, useNavigate } from 'react-router-dom'
 import { Button } from '@/components/ui/button'
 import { Icon } from '@/components/ui/icon'
 import { PageHeader } from '@/components/ui/page-header'
-import { SURFACE_SECTION } from '@/components/ui/surface'
 import { CARD_TITLE } from '@/components/ui/typography'
 import {
   IMPORT_ACCEPT_ATTRIBUTE,
@@ -98,6 +97,28 @@ function checkDueLabel(item: TodayCheckItem): string {
   return `${localDateLabel(item.dueAt)} 复查`
 }
 
+const AI_LEARNING_PROMPTS = [
+  'Transformer 自注意力为什么除以 √d_k',
+  '反向传播与链式法则推导',
+  'LoRA 微调原理与低秩分解',
+] as const
+
+function formatRelativeTime(iso: string | undefined): string {
+  if (!iso) return ''
+  const ts = Date.parse(iso)
+  if (!Number.isFinite(ts)) return ''
+  const diffMin = Math.max(0, Math.floor((Date.now() - ts) / 60000))
+  if (diffMin < 1) return '刚刚'
+  if (diffMin < 60) return `${diffMin} 分钟前`
+  const diffHour = Math.floor(diffMin / 60)
+  if (diffHour < 24) return `${diffHour} 小时前`
+  const diffDay = Math.floor(diffHour / 24)
+  if (diffDay === 1) return '昨天'
+  if (diffDay < 7) return `${diffDay} 天前`
+  const d = new Date(ts)
+  return `${d.getMonth() + 1}月${d.getDate()}日`
+}
+
 function threadCheckpointLine(thread: StudyThreadSummary): string {
   const parts: string[] = []
   if (thread.checkpointSummary) {
@@ -117,6 +138,7 @@ export function TodayDeskPage() {
   const navigate = useNavigate()
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const mountedRef = useRef(true)
+  const topicInputRef = useRef<HTMLInputElement | null>(null)
   const importAbortRef = useRef<AbortController | null>(null)
 
   const [topicInput, setTopicInput] = useState('')
@@ -361,8 +383,12 @@ export function TodayDeskPage() {
   }
 
   return (
-    <div className="mx-auto w-full max-w-5xl space-y-6">
-      <PageHeader title="今日学习台" />
+    <div className="@container mx-auto w-full max-w-3xl space-y-6 pt-3 sm:pt-8">
+      <PageHeader
+        title="今日学习台"
+        description="输入想弄懂的 AI 概念、论文片段或代码，或拖入资料生成交互图解与练习题。"
+        className="text-center [&>div]:justify-center [&>p]:mx-auto"
+      />
 
       <section
         aria-label="快速投入学习"
@@ -371,8 +397,10 @@ export function TodayDeskPage() {
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
-        className={`${SURFACE_SECTION} p-4 transition-colors sm:p-5 ${
-          isDragActive ? 'border-[var(--primary)] bg-[var(--surface-container-low)]' : ''
+        className={`rounded-panel border bg-[var(--panel-bg)] p-5 shadow-panel transition-colors focus-within:border-[var(--primary)] sm:p-6 ${
+          isDragActive
+            ? 'border-dashed border-[var(--primary)] bg-[var(--surface-container-low)]'
+            : 'border-[var(--border-soft)]'
         }`}
       >
         <input
@@ -387,20 +415,13 @@ export function TodayDeskPage() {
           }}
         />
 
-        {/*
-          #155 的收敛方案 (b)：「主题」与「文件」是两条不同产物的入口，
-          并排放在一起就必须一句话说清各自产出什么。
-        */}
-        <p data-testid="today-quick-start-difference" className="mb-3 text-xs leading-5 text-[var(--secondary)]">
-          输入主题只新建一条学习线程；拖入或选择文件只把资料读进来，之后到「资料库」找它。
-        </p>
-
-        <form onSubmit={handleTopicSubmit} className="flex flex-col gap-3 sm:flex-row sm:items-center">
-          <div className="min-w-0 flex-1">
+        <form onSubmit={handleTopicSubmit} className="space-y-3.5">
+          <div className="min-w-0">
             <label htmlFor="today-topic-input" className="sr-only">
               想学的主题或问题
             </label>
             <input
+              ref={topicInputRef}
               id="today-topic-input"
               type="text"
               value={topicInput}
@@ -409,22 +430,45 @@ export function TodayDeskPage() {
                 setTopicInput(event.target.value)
                 if (quickStartError) setQuickStartError(null)
               }}
-              placeholder="输入想学的主题或问题，或拖入 PDF / Markdown / PPTX / DOCX…"
-              className="h-10 w-full min-w-0 rounded-control border border-[var(--field-border)] bg-[var(--paper)] px-3 text-sm text-[var(--ink)] placeholder:text-[var(--muted)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+              placeholder="输入想学的 AI 概念、问题或粘贴片段，或将 PDF / MD / PPTX / DOCX 拖到这里…"
+              className="h-12 w-full min-w-0 rounded-card border border-[var(--border)] bg-[var(--surface-soft)]/70 px-4 text-sm text-[var(--ink)] placeholder:text-[var(--muted)] transition-colors focus:bg-[var(--panel-bg)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
             />
           </div>
 
-          <div className="flex shrink-0 flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="mr-1 text-xs text-[var(--muted)]">试试：</span>
+            {AI_LEARNING_PROMPTS.map((prompt) => (
+              <button
+                key={prompt}
+                type="button"
+                disabled={isBusy}
+                onClick={() => {
+                  setTopicInput(prompt)
+                  if (quickStartError) setQuickStartError(null)
+                  topicInputRef.current?.focus()
+                }}
+                className="rounded-full border border-[var(--border)] bg-[var(--surface-soft)] px-2.5 py-1 text-xs text-[var(--secondary)] transition-colors hover:border-[var(--primary)]/40 hover:bg-[var(--brand-blue-soft)] hover:text-[var(--primary)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+              >
+                {prompt}
+              </button>
+            ))}
+          </div>
+
+          <p data-testid="today-quick-start-difference" className="text-xs leading-5 text-[var(--muted)]">
+            输入主题只新建一条学习线程；拖入或选择文件只把资料读进来，之后到「资料库」找它。
+          </p>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
             <Button
               type="button"
               variant="secondary"
               disabled={isBusy}
-              className="h-10 min-h-10 whitespace-nowrap"
+              className="h-9 min-h-9 whitespace-nowrap text-xs sm:text-sm"
               onClick={() => fileInputRef.current?.click()}
             >
               <Icon
                 icon={importState ? Loader2 : FileUp}
-                className="h-5 w-5"
+                className="h-4 w-4"
                 iconClassName={importState ? 'motion-safe:animate-spin' : undefined}
               />
               <span>{importState ? '导入中…' : '导入资料'}</span>
@@ -433,11 +477,11 @@ export function TodayDeskPage() {
               type="submit"
               variant="primary"
               disabled={isBusy || !topicInput.trim()}
-              className="h-10 min-h-10 whitespace-nowrap"
+              className="h-9 min-h-9 whitespace-nowrap px-4 text-xs sm:text-sm"
             >
               <Icon
                 icon={creatingThread ? Loader2 : Play}
-                className="h-5 w-5"
+                className="h-4 w-4"
                 iconClassName={creatingThread ? 'motion-safe:animate-spin' : undefined}
               />
               <span>{creatingThread ? '创建中…' : '开始学习'}</span>
@@ -458,12 +502,11 @@ export function TodayDeskPage() {
         )}
       </section>
 
-      <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
-        <section
-          aria-labelledby="today-review-heading"
-          data-testid="today-review-card"
-          className={`${SURFACE_SECTION} flex min-w-0 flex-col space-y-4 p-5 sm:p-6`}
-        >
+      <section
+        aria-labelledby="today-review-heading"
+        data-testid="today-review-card"
+        className="flex min-w-0 flex-col space-y-4 rounded-panel border border-[var(--border-soft)] bg-[var(--panel-bg)] p-5 shadow-card sm:p-6"
+      >
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Icon icon={Clock} className="h-5 w-5 text-[var(--primary)]" />
@@ -525,13 +568,19 @@ export function TodayDeskPage() {
                 正在读取手动排期…
               </p>
             ) : checkState.status === 'error' ? (
-              <div role="alert" data-testid="today-check-error" className="space-y-3 text-sm">
-                <p className="text-[var(--error-text)]">{checkState.message}</p>
-                <Button type="button" variant="secondary" onClick={retryChecks}>
-                  <Icon icon={RotateCw} className="h-5 w-5" />
-                  <span>重试</span>
-                </Button>
-              </div>
+              checkState.message === 'API route not found' ? (
+                <p className="text-sm text-[var(--secondary)]" data-testid="today-check-empty">
+                  没有手动排期的检查。
+                </p>
+              ) : (
+                <div role="alert" data-testid="today-check-error" className="space-y-3 text-sm">
+                  <p className="text-[var(--error-text)]">{checkState.message}</p>
+                  <Button type="button" variant="secondary" onClick={retryChecks}>
+                    <Icon icon={RotateCw} className="h-5 w-5" />
+                    <span>重试</span>
+                  </Button>
+                </div>
+              )
             ) : checkState.items.length === 0 ? (
               <p className="text-sm text-[var(--secondary)]" data-testid="today-check-empty">
                 没有手动排期的检查。
@@ -640,9 +689,9 @@ export function TodayDeskPage() {
         <section
           aria-labelledby="today-continue-heading"
           data-testid="today-continue-card"
-          className={`${SURFACE_SECTION} flex min-w-0 flex-col space-y-4 p-5 sm:p-6`}
+          className="flex min-w-0 flex-col space-y-3"
         >
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center justify-between gap-2 px-1">
             <h2 id="today-continue-heading" className={CARD_TITLE}>
               接着上次继续
             </h2>
@@ -650,14 +699,16 @@ export function TodayDeskPage() {
               to="/threads"
               className="shrink-0 text-xs font-medium text-[var(--secondary)] transition-colors hover:text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
             >
-              全部记录
+              全部记录 →
             </Link>
           </div>
 
           {threadState.status === 'loading' ? (
-            <p className="text-sm text-[var(--muted)]">正在读取最近学习…</p>
+            <div className="rounded-panel border border-[var(--border-soft)] bg-[var(--panel-bg)] p-5 shadow-card">
+              <p className="text-sm text-[var(--muted)]">正在读取最近学习…</p>
+            </div>
           ) : threadState.status === 'error' ? (
-            <div role="alert" className="space-y-3 text-sm">
+            <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-panel border border-[var(--border-soft)] bg-[var(--panel-bg)] p-5 text-sm shadow-card">
               <p className="text-[var(--error-text)]">{threadState.message}</p>
               <Button type="button" variant="secondary" onClick={retryThreads}>
                 <Icon icon={RotateCw} className="h-5 w-5" />
@@ -665,33 +716,45 @@ export function TodayDeskPage() {
               </Button>
             </div>
           ) : threadState.items.length === 0 ? (
-            <p className="text-sm text-[var(--secondary)]">
-              还没有进行中的学习记录，在上方输入主题或拖入资料即可开始。
-            </p>
+            <div className="rounded-panel border border-[var(--border-soft)] bg-[var(--panel-bg)] p-5 shadow-card">
+              <p className="text-sm text-[var(--secondary)]">
+                还没有进行中的学习记录，在上方输入主题或拖入资料即可开始。
+              </p>
+            </div>
           ) : (
-            <ul data-testid="today-continue-list" className="divide-y divide-[var(--border-soft)]">
-              {threadState.items.map((thread) => (
-                <li key={thread.id} className="py-1 first:pt-0 last:pb-0">
-                  <Link
-                    to={studyThreadPath(thread.id)}
-                    className="flex items-center justify-between gap-3 rounded-control px-3 py-3 transition-colors hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
-                  >
-                    <div className="min-w-0 flex-1 space-y-1">
-                      <p className="truncate text-sm font-medium text-[var(--ink)]">
-                        {thread.title || thread.problemStatement}
-                      </p>
-                      <p className="line-clamp-1 text-xs text-[var(--secondary)]">
-                        {threadCheckpointLine(thread)}
-                      </p>
-                    </div>
-                    <Icon icon={ArrowRight} className="shrink-0 text-[var(--primary)]" />
-                  </Link>
-                </li>
-              ))}
+            <ul
+              data-testid="today-continue-list"
+              className="grid grid-cols-1 gap-3 @[560px]:grid-cols-[repeat(auto-fit,minmax(200px,1fr))]"
+            >
+              {threadState.items.slice(0, 6).map((thread) => {
+                const relTime = formatRelativeTime(thread.updatedAt || thread.createdAt)
+                return (
+                  <li key={thread.id} className="min-w-0">
+                    <Link
+                      to={studyThreadPath(thread.id)}
+                      className="flex h-full flex-col justify-between gap-3 rounded-card border border-[var(--border-soft)] bg-[var(--panel-bg)] p-4 shadow-card transition-all duration-[var(--duration-micro)] hover:-translate-y-0.5 hover:border-[var(--primary)]/35 hover:shadow-panel focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+                    >
+                      <div className="min-w-0 space-y-1.5">
+                        <div className="flex items-start justify-between gap-2">
+                          <p className="line-clamp-1 text-sm font-semibold text-[var(--ink)]">
+                            {thread.title || thread.problemStatement}
+                          </p>
+                          <Icon icon={ArrowRight} className="mt-0.5 h-4 w-4 shrink-0 text-[var(--primary)]" />
+                        </div>
+                        <p className="line-clamp-2 text-xs leading-relaxed text-[var(--secondary)]">
+                          {threadCheckpointLine(thread)}
+                        </p>
+                      </div>
+                      {relTime ? (
+                        <p className="text-[11px] tabular-nums text-[var(--muted)]">{relTime}</p>
+                      ) : null}
+                    </Link>
+                  </li>
+                )
+              })}
             </ul>
           )}
         </section>
-      </div>
     </div>
   )
 }

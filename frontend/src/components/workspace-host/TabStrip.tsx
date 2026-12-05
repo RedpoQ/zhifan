@@ -159,9 +159,7 @@ export function TabStrip({ paneId, pane, store, focused, variant = 'pane' }: Tab
       data-variant={variant}
       className={
         topbar
-          ? // 高度钉死 28px（`h-7`）：顶栏本身只有 36px，标签条不能因为原生横滚条
-            // 多出 15px 而把 9 个标签顶出可视区（ego 实测 y=-4 / h=43）。
-            'flex h-7 min-w-0 max-w-full items-center gap-1 px-1'
+          ? 'flex h-7 w-full min-w-0 items-center gap-1 px-1'
           : 'flex min-h-10 items-center gap-1 border-b border-[var(--border)] bg-[var(--panel-bg)] px-2 py-1'
       }
       onDragOver={(event) => event.preventDefault()}

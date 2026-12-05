@@ -271,7 +271,7 @@ export function NotesPage() {
   const hasGoalFilter = goals.status === 'ready' && goals.data.length > 0
 
   return (
-    <div className="mx-auto w-full max-w-[72ch] space-y-8" data-testid="notes-page">
+    <div className="mx-auto w-full max-w-4xl space-y-8" data-testid="notes-page">
       <PageHeader
         title="笔记"
         actions={
@@ -496,7 +496,7 @@ export function NotesPage() {
                         <Button
                           type="button"
                           variant="ghost"
-                          className="min-h-8 px-3 py-1 text-xs text-[var(--error-text)] opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 hover:bg-[var(--error-bg)] hover:text-[var(--error-text)]"
+                          className="min-h-8 px-3 py-1 text-xs text-[var(--error-text)] opacity-75 md:opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 hover:bg-[var(--error-bg)] hover:text-[var(--error-text)]"
                           data-testid={`notes-delete-${note.id}`}
                           ref={(element) => {
                             if (element) rowDeleteRefs.current.set(note.id, element)
@@ -526,7 +526,7 @@ export function NotesPage() {
         </div>
       </section>
 
-      <div className="space-y-6 border-t border-[var(--border-soft)] pt-6">
+      <div className={openNoteEntries.length > 0 ? 'space-y-6 border-t border-[var(--border-soft)] pt-6' : 'space-y-6'}>
         {openNoteEntries.length > 0 ? (
           <section
             className="space-y-3"

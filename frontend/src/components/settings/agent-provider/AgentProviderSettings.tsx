@@ -502,19 +502,19 @@ export function AgentProviderSettings({ className, onChanged }: AgentProviderSet
         </div>
       ) : null}
 
-      {/* 顶部诚实状态卡 */}
+      {/* 顶部诚实状态条（紧凑单行） */}
       <div
         data-testid="agent-runtime-row"
-        className={`${SURFACE_SECTION} flex flex-wrap items-center justify-between gap-3 px-6 py-4 text-sm`}
+        className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-[var(--border)] bg-[var(--surface-soft)]/70 px-4 py-3 text-sm"
       >
-        <div className="space-y-1">
+        <div className="min-w-0 space-y-0.5">
           <div className="flex flex-wrap items-center gap-2">
             <h3 id="agent-provider-heading" className={SUBSECTION_TITLE}>
               AI 服务状态
             </h3>
             {capSummary ? (
               <span
-                className="rounded-control px-2 py-1 text-xs font-medium"
+                className="rounded-control px-2 py-0.5 text-xs font-medium"
                 style={{
                   background:
                     capSummary.tone === 'ok'
@@ -556,17 +556,15 @@ export function AgentProviderSettings({ className, onChanged }: AgentProviderSet
       {providers.status === 'loading' ? (
         <p className="mt-4 text-sm text-[var(--secondary)]">正在读取模型服务商列表…</p>
       ) : providers.status === 'error' ? (
-        <div className="mt-4 space-y-2">
-          <p role="alert" className="rounded-card bg-[var(--error-bg)] px-4 py-3 text-sm text-[var(--error-text)]">
-            {providers.message}
-          </p>
-          <Button type="button" variant="secondary" onClick={() => void loadProviders()}>
+        <div role="alert" className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-card bg-[var(--error-bg)] px-4 py-3 text-sm text-[var(--error-text)]">
+          <span>{providers.message}</span>
+          <Button type="button" variant="secondary" className="h-8 min-h-8 text-xs" onClick={() => void loadProviders()}>
             重试
           </Button>
         </div>
       ) : (
-        /* 统一主从分栏卡片：大屏左目录随页面主滚动流展开，消除内外双滚动条；+ 自定义服务商固定在搜索框下 */
-        <div className={`${SURFACE_SECTION} mt-4 flex flex-col overflow-hidden lg:flex-row`}>
+        /* C + A：顶部轻服务商选择条 + 下方全宽单栏配置卡（释放完整 880px 宽度） */
+        <div className={`${SURFACE_SECTION} mt-4 flex flex-col overflow-hidden`}>
           {/* 窄屏折叠下拉选择器 */}
           <div className="flex flex-wrap items-center gap-2 border-b border-[var(--border-soft)] bg-[var(--surface)] p-3 lg:hidden">
             <label className="flex min-w-0 flex-1 items-center gap-2 text-xs font-medium">
@@ -603,18 +601,18 @@ export function AgentProviderSettings({ className, onChanged }: AgentProviderSet
             </label>
           </div>
 
-          {/* 桌面宽屏分组厂商目录：自然高度展开，不设独立滚动条 */}
-          <aside
+          {/* 桌面宽屏顶部服务商胶囊条（替代占宽度的左侧 220px 目录） */}
+          <div
             data-testid="provider-catalog-sidebar"
-            className="hidden w-48 shrink-0 flex-col border-r border-[var(--border-soft)] bg-[var(--surface)] lg:flex xl:w-56"
+            className="hidden flex-col gap-3 border-b border-[var(--border-soft)] bg-[var(--surface)] p-4 lg:flex"
           >
-            <div className="space-y-2 border-b border-[var(--border-soft)] p-3">
-              <div className="flex items-center gap-2 rounded-control border border-[var(--field-border)] bg-[var(--panel-bg)] px-2 py-2 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-[var(--ring)]">
-                <Icon icon={Search} className="shrink-0 text-[var(--outline)]" />
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex min-w-0 flex-1 items-center gap-2 rounded-control border border-[var(--field-border)] bg-[var(--panel-bg)] px-2.5 py-1.5 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-[var(--ring)] sm:max-w-xs">
+                <Icon icon={Search} className="h-4 w-4 shrink-0 text-[var(--outline)]" />
                 <input
                   value={vendorQuery}
                   onChange={(event) => setVendorQuery(event.target.value)}
-                  placeholder="搜索服务商"
+                  placeholder="搜索服务商…"
                   aria-label="搜索服务商"
                   className="w-full bg-transparent text-xs text-[var(--ink)] outline-none"
                 />
@@ -623,20 +621,20 @@ export function AgentProviderSettings({ className, onChanged }: AgentProviderSet
                 type="button"
                 data-testid="add-custom-provider"
                 onClick={() => setCreatingCustom(true)}
-                className="flex w-full items-center gap-2 rounded-control border border-[var(--border)] bg-[var(--panel-bg)] px-3 py-2 text-xs font-medium text-[var(--primary)] transition-colors hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
+                className="inline-flex h-8 items-center gap-1.5 rounded-control border border-[var(--border)] bg-[var(--panel-bg)] px-3 text-xs font-medium text-[var(--primary)] transition-colors hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
               >
-                <Icon icon={Plus} />
+                <Icon icon={Plus} className="h-4 w-4" />
                 自定义服务商
               </button>
             </div>
 
-            <div className="space-y-2 p-2">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
               {VENDOR_GROUP_ORDER.map((grp) => {
                 const items = filteredCatalog.filter((item) => item.group === grp)
                 if (items.length === 0) return null
                 return (
-                  <div key={grp} className="space-y-1">
-                    <p className="px-2 py-1 text-xs font-medium text-[var(--outline)]">{grp}</p>
+                  <div key={grp} className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] font-medium text-[var(--outline)]">{grp}</span>
                     {items.map((item) => {
                       const active = !creatingCustom && selectedEntry?.key === item.key
                       const isDefault =
@@ -652,22 +650,23 @@ export function AgentProviderSettings({ className, onChanged }: AgentProviderSet
                           key={item.key}
                           type="button"
                           onClick={() => requestSelection(item.key)}
-                          className="flex w-full items-center justify-between gap-2 rounded-control px-3 py-2 text-left text-xs transition-colors hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
+                          className="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition-colors hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
                           style={{
-                            background: active ? 'var(--secondary-container)' : 'transparent',
+                            borderColor: active ? 'var(--primary)' : 'var(--border)',
+                            background: active ? 'var(--brand-blue-soft)' : 'var(--panel-bg)',
                             color: active ? 'var(--primary)' : 'var(--ink)',
                             fontWeight: active ? 600 : 400,
                           }}
                         >
-                          <span className="min-w-0 truncate">
-                            {item.name}
-                            {isDefault ? ' · 默认' : ''}
-                          </span>
                           <span
-                            className="h-2 w-2 shrink-0 rounded-full"
+                            className="h-1.5 w-1.5 shrink-0 rounded-full"
                             style={{ background: dotColor }}
                             aria-hidden="true"
                           />
+                          <span>
+                            {item.name}
+                            {isDefault ? ' · 默认' : ''}
+                          </span>
                         </button>
                       )
                     })}
@@ -675,10 +674,10 @@ export function AgentProviderSettings({ className, onChanged }: AgentProviderSet
                 )
               })}
             </div>
-          </aside>
+          </div>
 
-          {/* 右侧单张服务商配置区 */}
-          <div className="min-w-0 flex-1 p-6">
+          {/* 下方全宽单张服务商配置区 */}
+          <div className="min-w-0 flex-1 p-5 sm:p-6">
             {pendingSelection !== null ? (
               <div
                 role="alert"

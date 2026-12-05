@@ -78,7 +78,7 @@ export function SectionReadingPage() {
 
   return (
     <section
-      className="mx-auto max-w-6xl space-y-6 p-4 text-[var(--ink)] sm:p-6"
+      className="@container mx-auto max-w-6xl space-y-6 p-4 text-[var(--ink)] sm:p-6"
       data-testid="section-reading"
     >
       <header className="min-w-0 space-y-4">
@@ -141,7 +141,7 @@ export function SectionReadingPage() {
       ) : reading.status === 'UNLOCATABLE' ? (
         <ReadingUnlocatableAlert documentId={documentId} />
       ) : (
-        <div className="grid min-w-0 grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,1fr)_22rem]">
+        <div className="grid min-w-0 grid-cols-1 items-start gap-6 @[920px]:grid-cols-[minmax(0,1fr)_20rem]">
           <ReadingBlocks reading={reading} chunkId={null} />
           <ReadingSourcePanel reading={reading} />
         </div>
