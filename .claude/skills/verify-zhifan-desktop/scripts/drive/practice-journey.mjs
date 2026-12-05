@@ -2,9 +2,15 @@
  * F-D03 练习与反馈（桌面）：有来源线程 → 巩固测验视图 → 无 Provider 题包/标准题边界 →
  * 独立检验手动出题 → 查看提示（服务端落库）→ 作答提交 → 回执核对 → 记入笔记（含出处）→ 重启恢复。
  *
- * Provider-free on purpose: does not seed `questions` or `practice_packs`, and asserts
- * `provider_calls` stays 0 throughout. Paths that genuinely require a Provider (structured
- * practice-pack generation & `learning_observations.hint_used`) are reported explicitly.
+ * Provider-free on purpose: does not seed question rows, pack artifacts or any practice
+ * state, and asserts `provider_calls` and `answer_attempts` stay 0 throughout.
+ *
+ * #333 product ruling for the no-Provider boundary: verify only the ungenerated state plus
+ * the explicit failure copy. Never write a practice pack behind the user's back to make the
+ * journey reachable, and never skip a state to assert success downstream. Concealed steps
+ * (pack hint expand/collapse, option selection, judgement + explanation, receipt, and the
+ * pack item's 「记入笔记」) need a generated pack, i.e. a Provider (#75); they are listed in
+ * `notes`/`skipped` instead of being counted as passing.
  */
 
 import {
@@ -22,13 +28,24 @@ import { apiGet, waitFor } from '../lib/w3c.mjs'
 
 export const meta = {
   id: 'practice-journey',
-  title: '练习与反馈：测验视图 → 无模型题包边界 → 手动出题 → 提示 → 作答回执 → 笔记出处 → 重启恢复',
+  title: '练习与反馈：测验视图 → 题包未生成态与缺模型文案 → 手动出题 → 提示 → 作答回执 → 笔记出处 → 重启恢复',
   needs: ['unbundled desktop build', 'backend/.venv', 'WebKitWebDriver'],
   providerCalls: 'none (isolated data root, no provider row, no key in env)',
 }
 
+const QUIZ_BODY = '[data-testid="workbench-view-body"]'
+const UNGENERATED_COPY = '尚未生成本节练习题。'
+
 const CHALLENGE_PROMPT = '间隔复习的最小可行做法里，为什么先定判据再做卡片？'
 const CHALLENGE_ANSWER = '只有能被判对错的知识点才值得做成卡片，判据不清的内容先放回资料读完再拆。'
+
+// 无 Provider 环境下走不到的步骤：写清谁缺什么，不计入通过。
+const SKIPPED = [
+  '题包「查看提示 → 收起提示」：pack.hint 只有生成题包后才有（Provider，#75）',
+  '题包选项选择 → 提交 → 判定与解释 → 回执：pack.items 为空，无选项可点',
+  '题包单题的「记入笔记」：只有该题有判定结果后才渲染',
+  'learning_observations.hint_used：只在题包作答路径写入，本运行 0 行（已用只读 SQL 记为事实）',
+]
 
 export default async function run(context) {
   const { state, runDir, evidence, samplePath } = context
@@ -72,17 +89,59 @@ export default async function run(context) {
   await evidence.proof(session, 'quiz-view-opened', { threadId })
 
   // ---------------------------------------------------------------- 3. 无 Provider 题包 & 标准题边界
+  // 题包区没有 data-testid 容器，未生成态的说明段落也不是可交互节点，所以读整个测验视图的
+  // innerText：屏幕上的事实，不经任何状态注入。
+  const quizText = async () => textOf(session, await session.findElement(QUIZ_BODY))
+
+  const ungeneratedText = await quizText()
+  check(
+    'pack-ungenerated-state-copy',
+    ungeneratedText.includes(UNGENERATED_COPY),
+    `quiz=${JSON.stringify(ungeneratedText.slice(0, 120))}`,
+  )
+  await evidence.proof(session, 'practice-pack-ungenerated', { threadId })
+
   await clickByText(session, '生成本节练习', { selector: 'button' })
   const packFailure = await waitForSelector(session, '[data-testid="practice-failure"][data-failure-kind="model"]', {
     timeoutMs: 25000,
     label: 'practice pack model failure guidance',
   })
   const failureText = await textOf(session, packFailure)
-  check('practice-pack-requires-provider', Boolean(failureText), `failure=${JSON.stringify(failureText.slice(0, 80))}`)
+  check(
+    'practice-pack-requires-provider',
+    failureText.includes('还没有可用的模型') && failureText.includes('模型提供商'),
+    `failure=${JSON.stringify(failureText.slice(0, 120))}`,
+  )
   await evidence.proof(session, 'practice-pack-model-unavailable', { threadId })
+
+  // 出题失败后仍是未生成态：屏幕上没有可作答选项，也没有能点「记入笔记」的判定区。
+  const afterFailureText = await quizText()
+  check(
+    'pack-stays-ungenerated-after-failure',
+    afterFailureText.includes(UNGENERATED_COPY) &&
+      !afterFailureText.includes('参考答案') &&
+      !afterFailureText.includes('记入笔记'),
+    `quiz=${JSON.stringify(afterFailureText.slice(0, 160))}`,
+  )
+  await evidence.proof(session, 'practice-pack-still-ungenerated', { threadId })
 
   const countsAfterPackAttempt = await evidence.counts('after-pack-attempt')
   check('pack-attempt-no-provider-call', countsAfterPackAttempt.provider_calls === 0, `provider_calls=${countsAfterPackAttempt.provider_calls}`)
+  check(
+    'pack-attempt-writes-no-attempt',
+    countsAfterPackAttempt.answer_attempts === 0,
+    `answer_attempts=${countsAfterPackAttempt.answer_attempts}`,
+  )
+  // 题包与题目不落库，所以「没静默造数据」的可核对事实是：没有任何作答投影被写入。
+  const observations = await evidence.db(
+    'learning-observations',
+    'SELECT id, resource_kind, resource_id, method, hint_used, body FROM learning_observations',
+  )
+  check(
+    'pack-attempt-writes-no-learning-observation',
+    observations.length === 0,
+    `learning_observations=${observations.length}`,
+  )
 
   await clickByText(session, '用本单元标准题检验', { selector: 'button' })
   await waitForText(session, '本单元暂时没有可绑定的标准题')
@@ -243,8 +302,10 @@ export default async function run(context) {
       `unit=${firstUnit.title}`,
       `responseId=${latestSubmission.response.id}`,
       `proofs=${evidence.proofs.length}`,
-      'model: none (provider_calls=0); auto practice-pack & learning_observations.hint_used require Provider (NOT RUN)',
+      'model: none (provider_calls=0); 题包未生成态与明确失败文案已验，题包内容 NOT RUN',
+      ...SKIPPED.map((item) => `NOT RUN: ${item}`),
     ],
+    skipped: SKIPPED,
     facts: { documentId, threadId, unitId: firstUnit.id, responseId: latestSubmission.response.id },
   }
 }
