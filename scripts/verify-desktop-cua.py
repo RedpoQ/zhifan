@@ -232,6 +232,10 @@ class Context:
         self.answers: list[dict] = []
         self.pack_seq = 0
         self.cards_before: set[str] = set()
+        #: Cards created by a wrong answer in this run; #442 needs them across restarts.
+        self.wrong_cards: list[str] = []
+        #: What step 9 leaves behind for step 10 to compare against.
+        self.continuation: dict | None = None
         self.latency_seconds: float | None = None
         # What later steps actually need from an earlier one. Step 4 can fail on
         # the openui demo while the thread and the explainer it produced are
@@ -374,8 +378,14 @@ def _windows_path(value: Path) -> str:
 def _pwsh(script: str, *, timeout: float = 120.0) -> str:
     """PowerShell 7 only: the 5.1 shim turns stderr into terminating errors here."""
     shell = shutil.which("pwsh.exe") or "/mnt/c/Program Files/PowerShell/7/pwsh.exe"
+    # A Chinese Windows console answers in GBK, so a strict UTF-8 decode raises on
+    # a byte like 0xce instead of reporting what the helper did.
     done = subprocess.run(
-        [shell, "-NoProfile", "-Command", script], capture_output=True, text=True, timeout=timeout
+        [shell, "-NoProfile", "-Command", script],
+        capture_output=True,
+        text=True,
+        errors="replace",
+        timeout=timeout,
     )
     if done.returncode != 0:
         raise CuaError(f"pwsh failed: {(done.stderr or done.stdout).strip()[:300]}")
@@ -429,7 +439,13 @@ def mask(secret: str | None) -> str:
 TITLE_NEEDLE = "知返"
 
 
-def step1_launch(ctx: Context) -> tuple[bool, list[str]]:
+def _launch(ctx: Context) -> tuple[bool, list[str]]:
+    """Launch the portable package and wait for a laid-out window.
+
+    Split out of step 1 because #442 needs to launch the *same* data root a
+    second and third time: "close it and come back" is the product promise, and
+    only a real second launch can show it.
+    """
     detail: list[str] = []
     launch = ctx.cua.call("launch_app", {"path": ctx.exe_windows_path, "session": ctx.session}, timeout=150)
     pid = launch.get("pid")
@@ -443,6 +459,14 @@ def step1_launch(ctx: Context) -> tuple[bool, list[str]]:
     if live is None:
         return False, [f"pid {pid} 的窗口在读取瞬间不可用（可能被最小化）"]
     ctx.window_id = live["window_id"]
+    # The window exists before the app shell renders: a first launch shows
+    # 「正在准备本地学习空间…」 for a while (cold start also runs migrations), and
+    # reading the tree then makes step 1 fail on a working app. Wait for the shell.
+    if not ctx.wait_for(
+        lambda: "desktop-navigation" in (ctx.text() or ""), timeout=90, interval=2.0,
+        what="应用外壳渲染",
+    ):
+        return False, detail + ["90s 内没有渲染出应用外壳（一直停在准备中）"]
     tree = ctx.text()
     ctx.save("01-window.uia.txt", tree)
     title_ok = TITLE_NEEDLE in (live.get("title") or "")
@@ -456,6 +480,10 @@ def step1_launch(ctx: Context) -> tuple[bool, list[str]]:
         f"首页控件可见={page_ok}",
     ]
     return title_ok and dom_ok and page_ok, detail
+
+
+def step1_launch(ctx: Context) -> tuple[bool, list[str]]:
+    return _launch(ctx)
 
 
 def step2_provider(ctx: Context) -> tuple[bool, list[str]]:
@@ -629,53 +657,34 @@ def step3_import(ctx: Context) -> tuple[bool, list[str]]:
         detail.append("路径用 ValuePattern 写入（后台）")
         confirmed = _confirm_open(ctx, dialog["window_id"])
     else:
-        # The combo's edit does not accept ValuePattern. Typing is the only
-        # remaining user path, and typing into a Win32 dialog needs the
-        # foreground: the dialog is activated, the driver restores the previous
-        # foreground after the call, and the seconds are reported.
-        detail.append("ValuePattern 未写入 → 这一步借前台打字（原生对话框），调用结束后前台还原")
-        started = time.monotonic()
-        ctx.cua.call(
-            "bring_to_front",
-            {"pid": ctx.pid, "window_id": dialog["window_id"], "session": ctx.session},
-        )
-        ctx.record_foreground("激活系统文件对话框", time.monotonic() - started)
-        # Keystroke delivery into a Win32 dialog comes back as "sent, effect not
-        # verified", and a slow dialog can still be filling the field when it is
-        # read. So the echo is the judge: retype (after Ctrl+A) until the field
-        # really holds the path, at most three times.
-        for attempt in range(1, 4):
-            steps = [{"click": {"role": "Edit", "name": "文件名(N):"}}]
-            if attempt > 1:
-                steps.append({"press_key": {"key": "Control+a"}})
-            steps.append({"type_text": {"text": windows_path}})
-            typed = ctx.cua.call(
-                "run_steps",
-                {
-                    "pid": ctx.pid,
-                    "window_id": dialog["window_id"],
-                    "session": ctx.session,
-                    "delivery_mode": "foreground",
-                    "steps": steps,
-                },
+        # The combo's edit does not accept ValuePattern, and typing with
+        # SendInput needs the dialog in front — which steals the user's window.
+        # The dialog is plain Win32 though: WM_SETTEXT into its Edit plus
+        # WM_COMMAND(IDOK), both posted, fill and submit it without activating
+        # anything. Measured: filename landed, dialog closed, foreground 0 s.
+        detail.append("ValuePattern 未写入 → 用 Win32 后台消息填路径（WM_SETTEXT + IDOK）")
+        submitted = _fill_dialog_background(ctx, windows_path)
+        detail.append(f"后台填表结果={submitted!r}")
+        # The helper both fills and submits, so the dialog being gone IS the
+        # success signal; reading the field afterwards would read a closed window.
+        if "SUBMITTED" in submitted:
+            filled = ctx.wait_for(
+                lambda: all(
+                    (window.get("title") or "") != "打开"
+                    for window in ctx.cua.windows(ctx.pid)
+                ),
+                timeout=20,
+                interval=1.0,
+                what="文件对话框关闭",
             )
-            echo = ctx.wait_for(
-                lambda: Path(windows_path).name
-                in (_dialog_field(ctx, dialog["window_id"]) or ""),
-                timeout=8,
-                interval=0.5,
-            )
-            detail.append(
-                f"第 {attempt} 次打字回显={_dialog_field(ctx, dialog['window_id'])!r}"
-            )
-            if echo:
-                detail.append(
-                    "打字链路："
-                    + "; ".join(
-                        str(step.get("message"))[:60] for step in typed.get("steps", [])
-                    )
-                )
-                break
+            if filled:
+                ctx.background_steps.append("3 系统文件对话框填路径（Win32 后台消息）")
+                detail.append("路径用 Win32 后台消息写入并提交（全程后台）")
+        else:
+            filled = Path(windows_path).name in (_dialog_field(ctx, dialog["window_id"]) or "")
+        if not filled:
+            detail.append("后台填表没写进去，退回前台打字（会借 1–3 秒前台）")
+            filled = _fill_dialog_foreground(ctx, dialog, windows_path, detail)
         confirmed = _confirm_open(ctx, dialog["window_id"])
     left = ctx.wait_for(
         lambda: all((w.get("title") or "").strip() != "打开" for w in ctx.cua.windows(ctx.pid)),
@@ -688,10 +697,20 @@ def step3_import(ctx: Context) -> tuple[bool, list[str]]:
     detail.append(f"确认方式：{confirmed}")
     picked = ctx.wait_for(lambda: stem in ctx.text(stem), timeout=30, what="文件名回填")
     detail.append(f"弹窗里显示已选文件={picked}")
-    try:
-        ctx.click("导入并开始", role="Button")
-    except CuaError as exc:
-        return False, detail + [f"「导入并开始」不可点：{exc}"]
+    # #445 renamed this button: 「导入并开始」promised a chapter split that the
+    # button does not do, so it is now 「导入资料」. Accept both, newest first, so
+    # this script still runs against a package built before or after that fix.
+    submitted = False
+    for label in ("导入资料", "导入并开始"):
+        try:
+            ctx.click(label, role="Button")
+            submitted = True
+            detail.append(f"提交导入：「{label}」")
+            break
+        except CuaError:
+            continue
+    if not submitted:
+        return False, detail + ["导入按钮不在（新文案「导入资料」与旧文案「导入并开始」都找不到）"]
     landed = ctx.wait_for(lambda: "学习地图" in (_live_title(ctx) or ""), timeout=180, what="导入完成")
     tree = ctx.text()
     ctx.save("03-after-import.uia.txt", tree)
@@ -814,6 +833,57 @@ def _confirm_open(ctx: Context, window_id: int) -> str:
     return "Return（前台）" if not still_open() else "无法确认"
 
 
+def _fill_dialog_background(ctx: Context, windows_path: str) -> str:
+    """Fill and submit the native file dialog with posted Win32 messages."""
+    # PowerShell refuses to run a .ps1 from a UNC path (\\wsl.localhost\...), so the
+    # helper is copied to a Windows temp dir first — the same reason material
+    # files are staged there.
+    source = Path(__file__).resolve().parent / "win-dialog-open.ps1"
+    staged = windows_temp_dir() / "win-dialog-open.ps1"
+    shutil.copyfile(source, staged)
+    windows_script = _windows_path(staged)
+    try:
+        return _pwsh(f"& '{windows_script}' -Path '{windows_path}'")
+    except Exception as exc:  # noqa: BLE001 - fall back to keystrokes
+        return f"failed: {exc}"
+
+
+def _fill_dialog_foreground(
+    ctx: Context, dialog: dict, windows_path: str, detail: list[str]
+) -> bool:
+    """Keystroke fallback: activates the dialog, so the seconds are recorded."""
+    started = time.monotonic()
+    ctx.cua.call(
+        "bring_to_front",
+        {"pid": ctx.pid, "window_id": dialog["window_id"], "session": ctx.session},
+    )
+    ctx.record_foreground("激活系统文件对话框", time.monotonic() - started)
+    for attempt in range(1, 4):
+        steps = [{"click": {"role": "Edit", "name": "文件名(N):"}}]
+        if attempt > 1:
+            steps.append({"press_key": {"key": "Control+a"}})
+        steps.append({"type_text": {"text": windows_path}})
+        ctx.cua.call(
+            "run_steps",
+            {
+                "pid": ctx.pid,
+                "window_id": dialog["window_id"],
+                "session": ctx.session,
+                "delivery_mode": "foreground",
+                "steps": steps,
+            },
+        )
+        echo = ctx.wait_for(
+            lambda: Path(windows_path).name in (_dialog_field(ctx, dialog["window_id"]) or ""),
+            timeout=8,
+            interval=0.5,
+        )
+        detail.append(f"第 {attempt} 次打字回显={_dialog_field(ctx, dialog['window_id'])!r}")
+        if echo:
+            return True
+    return False
+
+
 def _dialog_field(ctx: Context, window_id: int) -> str | None:
     body = ctx.cua.call(
         "get_window_state",
@@ -868,6 +938,52 @@ def _live_title(ctx: Context) -> str:
     return (live or {}).get("title") or ""
 
 
+def _demo_facts(html: str) -> tuple[str | None, int, int, int]:
+    """Read the demo the artifact actually ships: shape, participants, messages, states.
+
+    The template embeds the model's declarative demo as ``"demo": {...}`` inside a
+    JS object literal, so it is read by brace-matching with string awareness
+    instead of a regex that would stop at the first nested object.
+    """
+    marker = html.find('"demo":')
+    if marker < 0:
+        return (None, 0, 0, 0)
+    start = html.find("{", marker)
+    if start < 0:
+        return (None, 0, 0, 0)
+    depth, in_string, escaped = 0, False, False
+    for index in range(start, len(html)):
+        char = html[index]
+        if in_string:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                in_string = False
+            continue
+        if char == '"':
+            in_string = True
+        elif char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+            if depth == 0:
+                try:
+                    demo = json.loads(html[start : index + 1])
+                except ValueError:
+                    return (None, 0, 0, 0)
+                if not isinstance(demo, dict):
+                    return (None, 0, 0, 0)
+                return (
+                    demo.get("shape"),
+                    len(demo.get("participants") or []),
+                    len(demo.get("messages") or []),
+                    len(demo.get("states") or []),
+                )
+    return (None, 0, 0, 0)
+
+
 def step4_model(ctx: Context) -> tuple[bool, list[str]]:
     detail: list[str] = []
     tree = ctx.text("学习单元")
@@ -891,7 +1007,9 @@ def step4_model(ctx: Context) -> tuple[bool, list[str]]:
         current = ctx.text("上一步|下一步|原文 p|正在生成讲解")
         return ("上一步" in current and "下一步" in current) or "原文 p." in current
 
-    got = ctx.wait_for(arrived, timeout=180, interval=1.5, what="讲解出现在屏幕上")
+    # A mechanism demo is a long structured answer: measured 3-4 minutes on the
+    # real provider, so 180s timed out on a call that then succeeded.
+    got = ctx.wait_for(arrived, timeout=300, interval=2.0, what="讲解出现在屏幕上")
     ctx.latency_seconds = time.monotonic() - started
     tree = ctx.text()
     ctx.save("04a-explainer.uia.txt", tree)
@@ -907,48 +1025,79 @@ def step4_model(ctx: Context) -> tuple[bool, list[str]]:
     explainer_ok = got and interactive and cited and material_bound
 
     # 4b: the interactive demo the user actually gets.
-    # 讲解 first arrives as text + a local step list; 「转为可交互演示」 asks the
-    # same model path for the interactive version. That version renders inside a
-    # sandboxed iframe whose shell owns a real range input, so the UIA tree must
-    # show a Slider plus the snapshot button — and it must move when driven.
+    # 4b: the interactive demo the user actually gets. After #435/#447 an
+    # explanation about a mechanism arrives *already* interactive — the manual
+    # 「转为可交互演示」 button only shows when this unit's explanation was a static
+    # card, so its absence is the expected case now, not a failure.
+    manual = "转为可交互演示" in ctx.text("转为可交互演示")
     demo_click = time.monotonic()
-    ctx.click("转为可交互演示", role="Button")
+    if "在工作区单独打开" in ctx.text("在工作区单独打开"):
+        # #435 之后讲解本身就是可交互产物，入口是「在工作区单独打开」，不是再点一次转换。
+        detail.append("演示入口：在工作区单独打开")
+        ctx.click("在工作区单独打开", role="Button")
+    elif manual:
+        ctx.click("转为可交互演示", role="Button")
 
     def demo_on_screen() -> bool:
         current = ctx.text("步骤|记录当前步骤到笔记")
         return "记录当前步骤到笔记" in current and "Slider" in current
 
-    demo_rendered = ctx.wait_for(demo_on_screen, timeout=240, interval=2.0, what="可交互演示")
+    demo_rendered = ctx.wait_for(
+        demo_on_screen,
+        timeout=300,
+        interval=2.0,
+        what="可交互演示",
+    )
     demo_seconds = time.monotonic() - demo_click
-    tree = ctx.text()
-    ctx.save("04b-demo.uia.txt", tree)
+    ctx.save("04b-demo.uia.txt", ctx.text())
     slider_before = _slider_label(ctx)
-    operated = None
-    if demo_rendered:
-        operated = _drive_slider(ctx, slider_before)
+    operated = _drive_slider(ctx, slider_before) if demo_rendered else None
     ctx.save("04b-demo-driven.uia.txt", ctx.text())
 
-    # The diagram surface: the unit's knowledge map, which is a real canvas with
-    # clickable nodes rather than a text stand-in.
+    # What shape did the app actually store? A mechanism demo is the product
+    # promise (#435): participants, timed messages, per-step state. Read it from
+    # the artifact row instead of guessing from pixels.
+    shape, messages, participants, html_len, state_count = None, 0, 0, 0, 0
+    rows = db_query(
+        ctx.db_path,
+        "select document_json from artifacts where renderer_kind = 'interactive_html' "
+        "order by created_at desc limit 1",
+    )
+    if rows:
+        try:
+            stored = json.loads(rows[0]["document_json"] or "{}")
+        except ValueError:
+            stored = {}
+        if isinstance(stored, dict):
+            # The stored document keeps the shape as a flat field and the demo as
+            # rendered HTML; the participants/messages live inside that HTML, so
+            # they are counted from the markup the app actually ships.
+            html_text = stored.get("html") or ""
+            html_len = len(html_text)
+            parsed_shape, participants, messages, state_count = _demo_facts(html_text)
+            shape = parsed_shape or stored.get("demoShape")
+
     diagram_ok, map_detail = _open_knowledge_map(ctx)
     detail += [
-        f"「转为可交互演示」后演示上屏耗时 {demo_seconds:.1f}s（{demo_seconds / 60:.1f} 分钟）",
-        f"演示里 Slider 与「记录当前步骤到笔记」都在 UIA 上={demo_rendered}",
+        f"演示形态 stored demoShape={shape!r}"
+        f"（html {html_len} B, participants={participants}, messages={messages}, states={state_count}）",
+        f"需要手动点「转为可交互演示」={manual}（讲解直接可交互时为 False，是 #435 之后的正常情况）",
+        f"演示上屏耗时 {demo_seconds:.1f}s，Slider 与「记录当前步骤到笔记」都在 UIA 上={demo_rendered}",
         f"拖动滑杆前步骤标签={slider_before!r}，驱动结果={operated}",
-        "这张演示是 iframe 内联 HTML（自有 Slider/步骤面板），不是 openui blocks；"
-        "openui 白名单里的 diagram/slider 组件只由 Agent 工具产出",
         f"知识导图={map_detail}",
     ]
-    diagnosis = (
-        "演示是固定模板的滑杆翻页：滑杆只切换面板文本，报文与学习状态不随滑杆变化，"
-        "所以这一层判红；这是 #435 要修的东西。"
-    )
-    ctx.save("04-diagnosis.txt", diagnosis + "\n")
-    detail.append(f"诊断：#435 —— {diagnosis}")
+    # A mechanism demo must carry ≥2 messages and at least one state snapshot
+    # per participant; steps-only is the degraded path and is reported as such.
+    mechanism_ok = shape == "mechanism" and messages >= 2 and participants >= 2 and state_count >= 1
+    if not mechanism_ok:
+        detail.append(
+            f"演示是分步形态（shape={shape!r}）：模型答不出机制契约时会这样降级，"
+            "讲解本身仍然可用（#444/#447 的退路）"
+        )
     agent_ready = "Agent 暂不可用" not in ctx.text()
     detail.append(f"Agent 运行时就绪={agent_ready}（未就绪时 openui 卡片路径不在本轮覆盖范围）")
     demo_rendered = bool(demo_rendered and operated and diagram_ok)
-    ok = explainer_ok and demo_rendered
+    ok = explainer_ok and demo_rendered and mechanism_ok
     return ok, detail
 
 
@@ -1157,6 +1306,7 @@ def step6_review_queue(ctx: Context) -> tuple[bool, list[str]]:
     expected_wrong = {
         row["id"] for row in fresh if any(row["id"].endswith(f"q-{a['index']}") for a in wrong)
     }
+    ctx.wrong_cards = sorted(expected_wrong)
     detail.append(f"本次新建 fsrs_cards={sorted(fresh_ids)}")
     detail.append(f"其中答错题的卡={sorted(expected_wrong)}")
 
@@ -1237,6 +1387,218 @@ def step7_close(ctx: Context) -> tuple[bool, list[str]]:
     return ok, detail
 
 
+# --------------------------------------------------------------------------
+# #442 — 跨重启继续学：错题真的入队，回来还能接着做
+# --------------------------------------------------------------------------
+
+
+def _card_rows(ctx: Context, card_ids: list[str]) -> list[dict]:
+    if not card_ids:
+        return []
+    marks = ",".join("?" for _ in card_ids)
+    rows = db_query(
+        ctx.db_path,
+        f"select id, due_at, review_count, state from fsrs_cards where id in ({marks}) order by id",
+        tuple(sorted(card_ids)),
+    )
+    return [dict(row) for row in rows]
+
+
+def _count(ctx: Context, sql: str) -> int:
+    return int(db_query(ctx.db_path, sql)[0]["c"])
+
+
+def step8_restart_keeps_the_card(ctx: Context) -> tuple[bool, list[str]]:
+    """A: 答错的题真的进了队列 —— 用应用自己的控件退出再打开，卡还在、时间没变。"""
+    detail: list[str] = []
+    if not ctx.wrong_cards:
+        return False, ["第 6 步没有记下答错题的卡，无法验证跨重启"]
+    before = _card_rows(ctx, ctx.wrong_cards)
+    ctx.save("08-before-restart.cards.json", json.dumps(before, ensure_ascii=False, indent=2))
+    detail.append(f"关闭前的卡={before}")
+
+    if ctx.pid is not None and process_alive(ctx.pid):
+        closed, closed_detail = step7_close(ctx)
+        detail += [f"关闭：{line}" for line in closed_detail]
+        if not closed:
+            return False, detail + ["没能用应用自己的控件关闭，后面的重开不算数"]
+    else:
+        detail.append("第 7 步已经用应用自己的控件关掉，直接重开")
+        ctx.pid = None
+
+    ok, launch_detail = _launch(ctx)
+    detail += [f"重开：{line}" for line in launch_detail]
+    if not ok:
+        return False, detail
+    ctx.save("08-after-restart.window.uia.txt", ctx.text())
+
+    ctx.click("开始新学习", role="Hyperlink")
+    seen = ctx.wait_for(
+        lambda: any(card in (ctx.text() or "") for card in ctx.wrong_cards),
+        timeout=45,
+        interval=3.0,
+        what="重开后今日到期卡上的错题卡",
+    )
+    ctx.save("08-after-restart.today.uia.txt", ctx.text())
+    after = _card_rows(ctx, ctx.wrong_cards)
+    ctx.save("08-after-restart.cards.json", json.dumps(after, ensure_ascii=False, indent=2))
+    detail += [
+        f"重开后 pid={ctx.pid} window={ctx.window_id}",
+        f"今日到期卡上仍能看到这张卡={seen}",
+        f"重开后的卡={after}",
+        f"due_at / review_count 一字未变={before == after}",
+    ]
+    return seen and before == after, detail
+
+
+def _click_review_link(ctx: Context, card_id: str) -> tuple[bool, str]:
+    """Click the one review link whose href is this card.
+
+    The links carry the unit title as their name, so several rows share a name
+    from earlier runs; the href is the only unique part, and ``nth`` is how a
+    name target is disambiguated.
+    """
+    lines = (ctx.text() or "").splitlines()
+    name: str | None = None
+    for line in lines:
+        if "Hyperlink " in line and card_id in line:
+            match = re.search(r'Hyperlink "([^"]*)"', line)
+            name = match.group(1) if match else None
+            break
+    if name is None:
+        return False, "今日到期卡里没有这张卡的复查链接"
+    nth = 0
+    for line in lines:
+        if f'Hyperlink "{name}"' not in line:
+            continue
+        if card_id in line:
+            break
+        nth += 1
+    ctx.click(name, role="Hyperlink", nth=nth)
+    return True, f"点了复查链接「{name}」第 {nth} 个"
+
+
+def _review_page_ready(ctx: Context) -> bool:
+    tree = ctx.text() or ""
+    return "/review/due/" in tree or "回到这个线程" in tree or "下次复查" in tree
+
+
+def step9_come_back_and_continue(ctx: Context) -> tuple[bool, list[str]]:
+    """B: 回来还能接着做 —— 同一张卡、原来的作答记录、再答一次会推进到期时间。"""
+    detail: list[str] = []
+    if not ctx.wrong_cards:
+        return False, ["没有答错题的卡"]
+    card = ctx.wrong_cards[0]
+    before = _card_rows(ctx, [card])
+    threads_before = _count(ctx, "select count(*) c from study_threads")
+    attempts_before = _count(ctx, "select count(*) c from answer_attempts")
+    detail.append(f"进入前：卡={before} threads={threads_before} answer_attempts={attempts_before}")
+
+    clicked, note = _click_review_link(ctx, card)
+    detail.append(note)
+    if not clicked:
+        return False, detail
+
+    entered = ctx.wait_for(lambda: _review_page_ready(ctx), timeout=45, interval=2.0, what="复查页")
+    ctx.save("09-review-page.uia.txt", ctx.text())
+    detail.append(f"进入复查页={entered}")
+    if not entered:
+        return False, detail
+
+    # 原来的作答记录：复查页要能看到上次答的是什么、对不对。
+    tree = ctx.text() or ""
+    shows_previous = any(
+        marker in tree for marker in ("上次作答", "你的作答", "上次回答", "回答错误", "参考答案")
+    )
+    detail.append(f"页面上能看到原来的作答记录={shows_previous}")
+
+    items = _pack_items(ctx.text())
+    if not items:
+        # A practice-generated card has no directly answerable question: the app
+        # offers 「生成换境题」 instead, which is the product's real path for
+        # "come back and continue". Follow it rather than declaring failure.
+        ctx.save("09-before-variant.uia.txt", ctx.text())
+        if "生成换境题" in ctx.text("生成换境题"):
+            detail.append("复查页没有原题，按产品给的路径点「生成换境题」")
+            ctx.click("生成换境题", role="Button")
+            ctx.wait_for(
+                lambda: bool(_pack_items(ctx.text())),
+                timeout=240,
+                interval=3.0,
+                what="换境题",
+            )
+            items = _pack_items(ctx.text())
+            ctx.save("09-variant.uia.txt", ctx.text())
+    if not items:
+        ctx.save("09-no-question.uia.txt", ctx.text())
+        return False, detail + ["复查页上没有可作答的题，也没有「生成换境题」"]
+    _answer(ctx, 99, 1, items[0][0], detail)
+
+    after = _card_rows(ctx, [card])
+    threads_after = _count(ctx, "select count(*) c from study_threads")
+    attempts_after = _count(ctx, "select count(*) c from answer_attempts")
+    advanced = False
+    if before and after:
+        try:
+            was = datetime.fromisoformat(before[0]["due_at"].replace("Z", "+00:00"))
+            now_due = datetime.fromisoformat(after[0]["due_at"].replace("Z", "+00:00"))
+            advanced = now_due > was
+        except (KeyError, ValueError):
+            advanced = False
+    reviewed = bool(before and after and after[0]["review_count"] > before[0]["review_count"])
+    detail += [
+        f"作答后：卡={after} threads={threads_after} answer_attempts={attempts_after}",
+        f"review_count 增加={reviewed}；due_at 前移={advanced}",
+        f"没有新建线程={threads_after == threads_before}；只多了一条作答={attempts_after == attempts_before + 1}",
+    ]
+    ctx.continuation = {
+        "card": card,
+        "threads": threads_after,
+        "attempts": attempts_after,
+    }
+    ok = (
+        shows_previous
+        and reviewed
+        and advanced
+        and threads_after == threads_before
+        and attempts_after == attempts_before + 1
+    )
+    return ok, detail
+
+
+def step10_restart_does_not_duplicate(ctx: Context) -> tuple[bool, list[str]]:
+    """B 的第二半：再退出重开，仍然只有一份记录 —— 不产生重复线程/重复作答。"""
+    detail: list[str] = []
+    if not ctx.continuation:
+        return False, ["第 9 步没有留下续接后的状态"]
+    card = ctx.continuation["card"]
+    before = _card_rows(ctx, [card])
+    threads_before = _count(ctx, "select count(*) c from study_threads")
+    attempts_before = _count(ctx, "select count(*) c from answer_attempts")
+
+    closed, closed_detail = step7_close(ctx)
+    detail += [f"关闭：{line}" for line in closed_detail]
+    if not closed:
+        return False, detail + ["没能用应用自己的控件关闭"]
+    ok, launch_detail = _launch(ctx)
+    detail += [f"重开：{line}" for line in launch_detail]
+    if not ok:
+        return False, detail
+
+    ctx.click("开始新学习", role="Hyperlink")
+    time.sleep(3)
+    ctx.save("10-after-second-restart.today.uia.txt", ctx.text())
+    after = _card_rows(ctx, [card])
+    threads_after = _count(ctx, "select count(*) c from study_threads")
+    attempts_after = _count(ctx, "select count(*) c from answer_attempts")
+    detail += [
+        f"重开后：卡={after} threads={threads_after} answer_attempts={attempts_after}",
+        f"卡没有变={before == after}；线程数没有增加={threads_after == threads_before}；"
+        f"作答数没有增加={attempts_after == attempts_before}",
+    ]
+    return before == after and threads_after == threads_before and attempts_after == attempts_before, detail
+
+
 STEPS = [
     ("1", "启动便携包并核对窗口", step1_launch, ()),
     ("2", "配置并启用服务商", step2_provider, ("1",)),
@@ -1245,6 +1607,9 @@ STEPS = [
     ("5", "练习题包：一正一误", step5_practice, ("4",)),
     ("6", "复习队列：答错的排队", step6_review_queue, ("5",)),
     ("7", "用应用自己的关闭控件退出", step7_close, ()),
+    ("8", "跨重启：错题真的入队（关闭再打开，卡还在、时间没变）", step8_restart_keeps_the_card, ("6", "7")),
+    ("9", "回来还能接着做：同一张卡、原作答记录、到期时间前移", step9_come_back_and_continue, ("8",)),
+    ("10", "再退出重开：不多出重复线程与重复作答", step10_restart_does_not_duplicate, ("9",)),
 ]
 
 
@@ -1277,11 +1642,22 @@ def preflight(args: argparse.Namespace) -> Context:
             ctx.window_id = adopter["window_id"]
             print(f"== 复用正在运行的窗口 pid={ctx.pid}（--only {only}）", flush=True)
         else:
-            raise SystemExit(
-                "BLOCKED: 已有知返窗口在运行（pid "
-                + ", ".join(str(w.get("pid")) for w in leftovers)
-                + "）；先关掉，否则量的是上一轮的状态"
-            )
+            if not getattr(args, "close_existing", False):
+                raise SystemExit(
+                    "BLOCKED: 已有知返窗口在运行（pid "
+                    + ", ".join(str(w.get("pid")) for w in leftovers)
+                    + "）；加 --close-existing 自动关掉，或手动关，否则量的是上一轮的状态"
+                )
+            # A run that failed mid-way leaves the app open, and re-running by hand
+            # then means killing it every time. `--close-existing` does it here.
+            for window in leftovers:
+                pid = window.get("pid")
+                print(f"== --close-existing：结束上一轮的 pid={pid}", flush=True)
+                _pwsh(
+                    "Get-Process | Where-Object { $_.ProcessName -like '*zhifan*' } "
+                    "| Stop-Process -Force; 'closed'"
+                )
+                break
     ctx.evidence.mkdir(parents=True, exist_ok=True)
     print(f"== 证据目录 {ctx.evidence}", flush=True)
     print(f"== 密钥 {mask(args.api_key)}（只在 UIA 赋值那一刻出现，不写进任何文件）", flush=True)
@@ -1306,7 +1682,7 @@ def _left_usable_state(ctx: Context, number: str) -> bool:
 
 
 def main(argv: list[str]) -> int:
-    parser = argparse.ArgumentParser(description="知返 Windows 便携包：7 步真实桌面验收（UIA，不看像素）")
+    parser = argparse.ArgumentParser(description="知返 Windows 便携包：10 步真实桌面验收（UIA，不看像素；8-10 步验跨重启继续学）")
     parser.add_argument("--package", required=True, help="便携包目录（含 zhifan-desktop.exe）")
     parser.add_argument("--api-key", required=True, help="真实服务商密钥（不打印、不落盘）")
     parser.add_argument("--base-url", default=DEFAULT_BASE_URL)
@@ -1324,6 +1700,11 @@ def main(argv: list[str]) -> int:
     )
     parser.add_argument("--only", default=None, help="--steps 的单步简写")
     parser.add_argument("--keep-open", action="store_true", help="跑完不关窗口（调试用）")
+    parser.add_argument(
+        "--close-existing",
+        action="store_true",
+        help="开跑前关掉上一轮残留的知返窗口（失败重现时不用手动 kill）",
+    )
     parser.add_argument(
         "--evidence-dir",
         default=None,
