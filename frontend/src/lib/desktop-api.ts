@@ -9,6 +9,8 @@
 
 export * from './desktop-config-api'
 
+import { DEV_BACKEND_ORIGIN, devBackendPort, usesDevBackend } from './dev-backend'
+
 export const isTauri = typeof window !== 'undefined' && '__TAURI__' in window
 
 export interface BackendStatus {
@@ -100,6 +102,10 @@ export async function setWindowTitle(title: string): Promise<void> {
 }
 
 export async function startBackend(): Promise<string> {
+  if (usesDevBackend) {
+    // 后端由开发进程托管（uvicorn --reload）；窗口无权也不该拉起第二个。
+    return `由开发后端托管：${DEV_BACKEND_ORIGIN}`
+  }
   if (isTauri) {
     return invoke<string>('start_backend')
   }
@@ -107,23 +113,24 @@ export async function startBackend(): Promise<string> {
 }
 
 export async function getBackendStatus(): Promise<BackendStatus> {
-  if (isTauri) {
+  if (isTauri && !usesDevBackend) {
     return invoke<BackendStatus>('get_backend_status')
   }
 
-  const healthy = await checkBackendHealth(8010)
+  const port = devBackendPort()
+  const healthy = await checkBackendHealth(port)
   return {
     running: healthy,
     healthy,
     has_child: false,
     controlled_by_desktop: false,
-    port: 8010,
+    port,
     port_in_use: healthy,
     status: healthy ? 'running' : 'stopped',
     message: healthy ? '后端服务运行中' : '后端未运行',
     recent_logs: [],
     last_error: null,
-    last_health_error: healthy ? null : '无法连接到 http://127.0.0.1:8010/health',
+    last_health_error: healthy ? null : `无法连接到 http://127.0.0.1:${port}/health`,
     last_exit_code: null,
     command: null,
     cwd: null,
@@ -293,7 +300,7 @@ export async function openGeneratedHtmlPreview(html: string): Promise<GeneratedH
  * fetch. In desktop mode the Tauri command handles it.
  */
 export async function checkBackendHealth(port: number = 8010): Promise<boolean> {
-  if (isTauri) {
+  if (isTauri && !usesDevBackend) {
     return invoke<boolean>('check_backend_health', { port })
   }
   const controller = new AbortController()
