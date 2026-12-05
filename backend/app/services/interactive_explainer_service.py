@@ -91,6 +91,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from app.services import artifact_service
+from app.services import explainer_model_call
 from app.services import model_access
 from app.services.document_reading import read_learning_unit
 from app.services.explainer_demo_contract import (
@@ -692,21 +693,29 @@ def _strip_material_anchors(data: dict[str, Any]) -> dict[str, Any]:
     return data
 
 
+def _generate(client: Any, prompt: str, context: str) -> dict[str, Any]:
+    """One explainer attempt: ask with the explainer budget, then parse."""
+    return explainer_model_call.generate(client, prompt, context, _parse_model_response)
+
+
 def _retry_without_mechanism(
     client: Any, *, no_material: bool, context: str
-) -> str:
-    """Ask again for a plain step-by-step explanation, or fail with the cause.
+) -> dict[str, Any]:
+    """Ask again for a plain step-by-step explanation.
 
     This is the honest degradation the contract always promised: a mechanism
     demo is the upgrade, an explanation is the product. Losing the whole
     explainer because one provider cannot answer the richer prompt is not.
+    A failed parse counts as a failed attempt too — #438 measured 6 of 11
+    explainer calls truncated mid-JSON, and a retry only on client exceptions
+    left those users with a 502 anyway.
     """
     prompt = _STEPS_ONLY_NO_MATERIAL_PROMPT if no_material else _STEPS_ONLY_PROMPT
     try:
-        return client.answer_with_context(question=prompt, context=context)
-    except (LLMRequestError, LLMResponseError, LLMClientError) as exc:
-        logger.warning("explainer step-by-step retry also failed: %r", exc)
-        raise ExplainerError("PROVIDER_REQUEST_FAILED", "AI Provider 请求失败。", 502) from exc
+        return _generate(client, prompt, context)
+    except explainer_model_call.ProviderFailure as exc:
+        logger.warning("explainer step-by-step retry also failed: %r", exc.cause)
+        raise ExplainerError("PROVIDER_REQUEST_FAILED", "AI Provider 请求失败。", 502) from exc.cause
 
 
 def _call_model(
@@ -722,14 +731,13 @@ def _call_model(
     )
     prompt = _NO_MATERIAL_MODEL_PROMPT if no_material else _MODEL_PROMPT
     try:
-        raw = client.answer_with_context(question=prompt, context=context)
-    except (LLMRequestError, LLMResponseError, LLMClientError) as exc:
+        data = _generate(client, prompt, context)
+    except (explainer_model_call.ProviderFailure, ExplainerError) as exc:
         logger.warning(
             "explainer mechanism prompt failed (%r); retrying without the mechanism contract",
-            exc,
+            getattr(exc, "cause", exc),
         )
-        raw = _retry_without_mechanism(client, no_material=no_material, context=context)
-    data = _parse_model_response(raw)
+        data = _retry_without_mechanism(client, no_material=no_material, context=context)
     if no_material:
         data = _strip_material_anchors(data)
     if force_interactive:
