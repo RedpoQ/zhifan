@@ -60,7 +60,12 @@ Windows 手动定位：`Win+R` → 粘贴 `%LOCALAPPDATA%\com.zhifan.desktop\log
 - 确定性检查：`frontend/src-tauri/src/tests/log_lifecycle.rs`（事件行只含静态代码与安全字段、时间戳、轮转上限、失败旋转不追加、单行上限、保留清理、清除只删受管文件）。
 - 用户界面：`frontend/src/components/settings/LocalServiceDiagnostics.tsx`。
 
-## 7. `frontend.workspace_visible`（#428）
+## 7. 启动三段：`frontend.workspace_visible` 与 `frontend.settled`
+
+启动基线（#427）要的是三段：`process.start → 窗口可见`、`process.start → backend.ready`、
+`process.start → 前端 settled`。第三段由两个不同的事件界定，**它们的口径不同，不能互相顶替**。
+
+### 7.1 `frontend.workspace_visible`（#428）：下界
 
 `frontend.workspace_visible` 是启动门（`frontend/src/components/desktop/AppStartupGate.tsx`）在
 **桌面工作区框架已渲染到 DOM** 时记录一次的事件，无字段、无载荷。命令为
@@ -71,8 +76,57 @@ React 已经挂上左侧导航 / 顶栏 / 内容外框。**它不是「前端 se
 
 - 它不等待任何业务数据（资料库、今日台、学习列表都还没发请求）；
 - 它不表示页面可交互（依赖后端的写操作在就绪前不可用）；
-- 一个进程一次启动只记录一次，重试不会重复记录。
+- 它发生在后端就绪**之前**（#428 起的启动门先给外壳，再等内容），所以它比
+  `backend.ready` 更早，而 settled 永远比 `backend.ready` 更晚。
 
-所以它可以作为 #427 缺失的「前端 settled」指标的下界（`process.start → 框架可见`），
-不能直接当作「数据已就绪」使用。要得到真正的 settled 时间，需要另加一个在首个
-数据页报告 ready 之后记录的事件。
+**为什么不能拿它当 settled 用**：两个事件处在后端就绪的两侧。把 `workspace_visible`
+当成第三段，会把「首屏数据出来」缩写为「外壳出现」，测得的耗时几乎等于第二段，
+指标失去意义；而且它无法反映首屏读请求慢或失败。
+
+### 7.2 `frontend.settled`（#272）：上界
+
+`frontend.settled` 是启动门在**首屏数据就绪**时记录一次的事件。命令为
+`record_frontend_settled`，前端入口 `lib/desktop-api.ts::recordFrontendSettled`，判据在
+`frontend/src/lib/startup-settled.ts`，计数点在统一 transport
+（`frontend/src/lib/transport.ts`，只数 GET）。
+
+判定口径：
+
+1. 启动门把后端就绪的结论写下来时开始计数（这时排队中的业务请求才被放行）；
+2. 此后派发的每一条读请求（GET）都算进首批。写请求不算：它们由用户操作发起，
+   不是首屏数据；
+3. 最后一条读请求结束后的一个宏任务里没有新的读请求，批次结束（这样「读到 A 再读 B」
+   的链式首屏仍落在同一批）；
+4. 批次结束且启动门完成了随之而来的渲染提交之后，记录一次。记录时刻晚于
+   「响应到达」，因为读请求结束不等于已经画出来；
+5. 一个进程一次启动只记录一次，重复渲染、重复读请求、重试都不会产生第二条。
+
+字段只有两个安全标量：
+
+| 行 | 含义 |
+| --- | --- |
+| `INFO frontend.settled ok=true requests=3` | 首批 3 条读请求全部成功 |
+| `WARN frontend.settled ok=false requests=3` | 首批 3 条读请求里有失败的那一条也算 settled，只是标记为失败 |
+| `WARN frontend.settled ok=false requests=0` | 启动门超时 / 拉起失败，没有首屏数据可等 |
+| `INFO frontend.settled ok=true requests=0` | 就绪后 5 秒内一条读请求都没有（首屏不依赖数据，或漏了读请求） |
+
+**失败也算 settled**：任一首屏读请求失败、或启动门给出终态失败（超时、`start_backend`
+抛错），都记录一次带 `ok=false` 的事件，而不是不记。指标缺席会被误读成「无限慢」，
+而 `ok=false` + `requests=` 能把「读失败」和「根本没就绪」分开。轮询中一次性的
+就绪读取失败（`readFailed`）不算终态失败：下一轮可能就绪，此时记 settled 会把指标
+截短。
+
+### 7.3 三者与时序关系
+
+```
+process.start → setup.window.shown → frontend.workspace_visible → backend.ready → frontend.settled
+                 （原生窗口）        （外壳挂上 DOM，下界）     （服务可用）     （首屏数据画出来，上界）
+```
+
+- 第二段（`process.start → backend.ready`）与第三段（`process.start → frontend.settled`）
+  都用 `process.start` 做起点，差值就是「后端可用之后前端还要多久」；
+- `frontend.workspace_visible` 只能作为第三段的下界参考，不能单独当作 settled；
+- 失败启动同样有 `frontend.settled`（`ok=false`），所以第三段不会因为启动失败而缺失。
+
+采样脚本 `scripts/perf/bench-startup.ps1` 当前只采前两段；把 `frontend.settled` 接进
+采样在下一轮（#272 只补事件本身）。

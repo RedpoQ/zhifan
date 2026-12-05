@@ -19,6 +19,9 @@ vi.mock('@/lib/desktop-api', () => ({
   getBackendStatus: vi.fn(),
   startBackend: vi.fn(),
   recordWorkspaceVisible: vi.fn(),
+  // #272：`frontend.settled` 的接线在 `AppStartupGate.settled.test.tsx` 里单独钉；
+  // 这里只需要一个可调用桩，既有启动用例的行为不受影响。
+  recordFrontendSettled: vi.fn(),
 }))
 
 // 就绪前渲染的是工作区框架（含侧栏版本号），测试环境没有 Vite `define` 注入。

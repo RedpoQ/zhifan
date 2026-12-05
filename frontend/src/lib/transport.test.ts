@@ -169,3 +169,30 @@ describe('ipc transport errors', () => {
     })
   })
 })
+
+/**
+ * #272：首屏读请求的计数点必须是统一 transport，而不是每个页面各记一次。
+ * 这里只钉两件事：读（GET）计入首批，写（POST）不计入。判定与收尾在
+ * `startup-settled.test.ts`，接线的用户路径在 `AppStartupGate.settled.test.tsx`。
+ */
+describe('first-screen read counting', () => {
+  it('counts GET requests of the startup batch and leaves writes out of it', async () => {
+    const fetchMock = vi.fn().mockImplementation(
+      async () => new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+    // 计数与 transport 必须来自同一代模块实例（`loadTransport` 会 resetModules）。
+    const { getTransport } = await loadTransport('http://127.0.0.1:18112')
+    const settled = await import('./startup-settled')
+    const outcomes: unknown[] = []
+    settled.subscribeStartupSettled((outcome) => outcomes.push(outcome))
+    settled.beginStartupSettling()
+
+    const transport = getTransport()
+    await transport.send({ method: 'POST', path: '/api/documents', json: {} })
+    await transport.send({ method: 'GET', path: '/api/documents' })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+
+    expect(outcomes).toEqual([{ ok: true, requests: 1 }])
+  })
+})

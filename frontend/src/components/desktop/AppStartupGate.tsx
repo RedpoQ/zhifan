@@ -14,10 +14,17 @@ import { DesktopWorkspaceFrame } from '@/components/desktop/DesktopWorkspaceFram
 import { setBackendReadiness } from '@/lib/backend-readiness'
 import {
   getBackendStatus,
+  recordFrontendSettled,
   recordWorkspaceVisible,
   startBackend,
   type BackendStatus,
 } from '@/lib/desktop-api'
+import {
+  beginStartupSettling,
+  failStartupSettling,
+  subscribeStartupSettled,
+  type StartupSettledOutcome,
+} from '@/lib/startup-settled'
 import {
   SLOW_THRESHOLD_MS,
   STARTUP_EXIT_DURATION_MS,
@@ -160,6 +167,8 @@ export function AppStartupGate({ children }: AppStartupGateProps) {
   const [diagnosticsRequested, setDiagnosticsRequested] = useState(false)
   // 每次重试自增：重置慢启动/超时计时，并重启快退避轮询。
   const [attempt, setAttempt] = useState(0)
+  // 首屏数据批次结束后由 tracker 写入；记录事件发生在随之而来的渲染提交之后。
+  const [settled, setSettled] = useState<StartupSettledOutcome | null>(null)
 
   const mountedRef = useRef(true)
   const readingRef = useRef(false)
@@ -168,8 +177,23 @@ export function AppStartupGate({ children }: AppStartupGateProps) {
   const splashVisibleRef = useRef(false)
   // 「工作区框架已可见」诊断事件只记一次（一个进程一次启动）。
   const workspaceVisibleRecordedRef = useRef(false)
+  // 「首屏数据已就绪」诊断事件同样只记一次，重复渲染不重复记。
+  const settledRecordedRef = useRef(false)
   const exitTimerRef = useRef<number | undefined>(undefined)
   const diagnosticsRef = useRef<HTMLDetailsElement>(null)
+
+  useEffect(() => {
+    return subscribeStartupSettled(setSettled)
+  }, [])
+
+  // #272 的只读诊断事件：首屏数据批次已经有结论，且这一次渲染提交已经发生。
+  // 结论只可能是 ok=true/false 之一（失败也算 settled），不在这里重试或补发。
+  useEffect(() => {
+    if (!settled) return
+    if (settledRecordedRef.current) return
+    settledRecordedRef.current = true
+    void recordFrontendSettled(settled)
+  }, [settled])
 
   useEffect(() => {
     splashVisibleRef.current = splashVisible
@@ -298,10 +322,20 @@ export function AppStartupGate({ children }: AppStartupGateProps) {
   // 数据请求闸门的唯一写入点：未就绪时业务请求排队，就绪后按序发出，启动失败时
   // 以一条可执行错误结束（不把注定失败的网络错误留在界面上）。
   useEffect(() => {
-    if (view.phase === 'initializing') setBackendReadiness('pending')
-    else if (view.phase === 'ready') setBackendReadiness('ready')
-    else setBackendReadiness('failed')
-  }, [view.phase])
+    if (view.phase === 'initializing') {
+      setBackendReadiness('pending')
+    } else if (view.phase === 'ready') {
+      // 先开计数窗口再过闸门：放行的那一刻发出的读请求必须算进首批。
+      beginStartupSettling()
+      setBackendReadiness('ready')
+    } else {
+      setBackendReadiness('failed')
+      // 只有**终态**失败才算「没有首屏数据」：轮询里的一次读失败（`readFailed`）
+      // 下一轮就可能就绪，提前记一个失败的 settled 会把指标截短。超时或拉起失败
+      // 则不会再有数据，此时要记一次失败而不是沉默。
+      if (timedOut || startFailed) failStartupSettling()
+    }
+  }, [view.phase, timedOut, startFailed])
 
   // #428 的只读诊断事件：框架已渲染到 DOM 时记一次 `frontend.workspace_visible`。
   // 它标记的是「外壳出现」，不是「数据已就绪」，判定口径写在 PR / 文档里。
