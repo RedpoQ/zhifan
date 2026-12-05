@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import threading
+from datetime import UTC, datetime, timedelta
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -835,24 +836,41 @@ def test_re_adding_a_provider_does_not_break_the_working_credential(
     assert services.providers.get("magpie").credential_ref == "secret:agent/magpie"
 
 
+def _stamp_days_ago(days: int, *, offset: str = "", date_only: bool = False) -> str:
+    """A timestamp relative to now, so this test cannot expire.
+
+    These cases used to carry literal November 2026 stamps. One of them only
+    sends ``to``, so ``from`` defaults to ``now - DEFAULT_USAGE_WINDOW_DAYS``
+    (30): the fixed ``to`` was still inside the default window on 2026-12-04 and
+    already outside it at 00:42Z the next day, which turned a mixed-awareness
+    regression test into a calendar time bomb that broke every pull request.
+    """
+    stamp = datetime.now(UTC) - timedelta(days=days)
+    if date_only:
+        return stamp.strftime("%Y-%m-%d")
+    return stamp.strftime("%Y-%m-%dT%H:%M") + offset
+
+
 @pytest.mark.parametrize(
     "params",
     [
         # ``datetime-local`` shape: no offset. Parsed as UTC, so this is a usable
         # window instead of a naive/aware comparison.
-        {"from": "2026-11-01T00:00", "to": "2026-11-05T00:00"},
-        # Ordered on the wall clock *and* in UTC (+08:00 is 8h earlier in UTC).
-        {"from": "2026-11-02T00:30+08:00", "to": "2026-11-02T00:00+00:00"},
+        {"from": _stamp_days_ago(10), "to": _stamp_days_ago(6)},
+        # The same wall-clock time in two zones: +08:00 is 8 hours earlier in
+        # UTC, so the pair is a valid window only once the offset is honoured.
+        {"from": _stamp_days_ago(5, offset="+08:00"), "to": _stamp_days_ago(5, offset="+00:00")},
         # Mixed forms: date-only lower bound, offset upper bound.
-        {"from": "2026-11-01", "to": "2026-11-03T10:00-05:00"},
+        {"from": _stamp_days_ago(20, date_only=True), "to": _stamp_days_ago(6, offset="-05:00")},
         # Mixed awareness is the case that used to raise TypeError (500): the
         # omitted bound defaults to an aware "now", so a naive value met an aware
-        # one in the ``to <= from`` comparison. Each of these four pairs one naive
-        # timestamp with an aware one.
-        {"from": "2026-11-01T00:00"},
-        {"to": "2026-11-05T00:00"},
-        {"from": "2026-11-01T00:00", "to": "2026-11-05T00:00+00:00"},
-        {"from": "2026-11-01T00:00+00:00", "to": "2026-11-05T00:00"},
+        # one in the ``to <= from`` comparison.
+        {"from": _stamp_days_ago(20)},
+        # Only ``to``: ``from`` defaults to ``now - 30 days``, so this stays
+        # inside the default window on every calendar day.
+        {"to": _stamp_days_ago(1)},
+        {"from": _stamp_days_ago(20), "to": _stamp_days_ago(6, offset="+00:00")},
+        {"from": _stamp_days_ago(20, offset="+00:00"), "to": _stamp_days_ago(6)},
     ],
 )
 def test_usage_windows_accept_naive_and_offset_timestamps(
