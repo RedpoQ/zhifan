@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { Calendar, SlidersHorizontal, Sparkles } from 'lucide-react'
+import { ArrowRight, Calendar, SlidersHorizontal, Sparkles } from 'lucide-react'
 
 import { useTopNavSlot } from '@/components/layout/TopNavSlotContext'
 
@@ -200,6 +200,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
   /** 视图 1 的原文对照开合：页面持有，锚点回跳要能把它打开。 */
   const [sourceCompareOpen, setSourceCompareOpen] = useState(false)
   const [sourceJump, setSourceJump] = useState<(SourceJump & { threadId: string }) | undefined>()
+  const [summaryExpanded, setSummaryExpanded] = useState(false)
   const pitfallCandidates = usePitfallCandidates(threadId)
 
   const selectView = useCallback(
@@ -303,7 +304,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
         if (isStudyThreadCode(reason, 'RESOURCE_NOT_FOUND')) {
           setNotFound(true)
         } else {
-          setLoadError(reason instanceof Error ? reason.message : '读取学习线程失败')
+          setLoadError(reason instanceof Error ? reason.message : '读取学习记录失败')
         }
       } finally {
         if (mountedRef.current && seq === loadSeqRef.current) {
@@ -371,7 +372,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
           if (isStudyThreadCode(reason, 'RESOURCE_NOT_FOUND')) {
             setNotFound(true)
           } else {
-            setLoadError(reason instanceof Error ? reason.message : '读取学习线程失败')
+            setLoadError(reason instanceof Error ? reason.message : '读取学习记录失败')
           }
           setLoading(false)
         })
@@ -507,7 +508,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
       setEditingMeta(false)
       await loadBundle()
     } catch (reason: unknown) {
-      setMetaError(reason instanceof Error ? reason.message : '更新线程信息失败')
+      setMetaError(reason instanceof Error ? reason.message : '更新学习信息失败')
     } finally {
       setSavingMeta(false)
     }
@@ -574,7 +575,9 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
     if (!bundle) return
     const sessionId = bundle.thread.reviewSessionId
     if (!sessionId) {
-      setReviewNotice('这个线程还没有复查会话：先在复习里开始一次复查，再回来把坑点加进去。')
+      setReviewNotice(
+        '当前学习还没有关联复习会话：请先在对应资料章节点击「为这个单元开始复习」，再回来把坑点加进去。',
+      )
       return
     }
     try {
@@ -623,7 +626,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
           role="status"
           className="rounded-card bg-[var(--panel-bg)] p-6 text-sm text-[var(--muted)]"
         >
-          正在读取学习线程…
+          正在读取学习记录…
         </div>
       </div>
     )
@@ -633,13 +636,13 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
     return (
       <div className="mx-auto max-w-2xl space-y-4 p-6">
         <section className={`${SURFACE_SECTION} space-y-3 p-6`}>
-          <h1 className="text-lg font-semibold text-[var(--ink)]">找不到这个学习线程</h1>
+          <h1 className="text-lg font-semibold text-[var(--ink)]">找不到这个学习记录</h1>
           <p className="text-sm text-[var(--secondary)]">
-            该线程可能尚未创建或已被移除。你可以返回学习线程列表重新开始，或回到概览。
+            该学习记录可能尚未创建或已被移除。你可以返回学习记录列表重新开始，或回到首页。
           </p>
           <div className="flex flex-wrap gap-2 pt-1">
             <Button variant="primary" asChild>
-              <Link to={THREADS_PATH}>查看学习线程</Link>
+              <Link to={THREADS_PATH}>查看学习记录</Link>
             </Button>
             <Button variant="secondary" asChild>
               <Link to="/">返回首页</Link>
@@ -654,7 +657,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
     return (
       <div className="mx-auto max-w-2xl space-y-4 p-6">
         <section className={`${SURFACE_SECTION} space-y-3 p-6`} role="alert">
-          <h1 className="text-lg font-semibold text-[var(--error-text)]">读取学习线程失败</h1>
+          <h1 className="text-lg font-semibold text-[var(--error-text)]">读取学习记录失败</h1>
           <p className="text-sm text-[var(--secondary)]">{loadError ?? '未知错误'}</p>
           <Button type="button" variant="primary" onClick={() => void loadBundle()}>
             重新读取
@@ -707,11 +710,11 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
     <div className="@container flex min-w-0 flex-1 items-center justify-between gap-2">
       <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
         <h1
-          className={`min-w-[4rem] flex-1 truncate ${WORKBENCH_HEADER_TITLE}`}
-          title={`${thread.title || '学习线程'} · rev.${thread.revision}`}
+          className={`min-w-[8rem] flex-1 truncate ${WORKBENCH_HEADER_TITLE}`}
+          title={thread.title || '学习记录'}
           data-thread-revision={thread.revision}
         >
-          {thread.title || '学习线程'}
+          {thread.title || '学习记录'}
         </h1>
         {dueDateLabel && (
           <span className="hidden shrink-0 items-center gap-1 rounded-full bg-[var(--surface-soft)] px-2 py-1 text-xs tabular-nums text-[var(--secondary)] @[760px]:inline-flex">
@@ -777,7 +780,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div className="space-y-1">
                   <label htmlFor="meta-title" className="block text-xs font-medium text-[var(--secondary)]">
-                    线程标题
+                    学习标题
                   </label>
                   <input
                     id="meta-title"
@@ -822,7 +825,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
                   取消
                 </Button>
                 <Button type="submit" variant="secondary" disabled={savingMeta || !metaProblem.trim()}>
-                  {savingMeta ? '保存中…' : '保存线程目标'}
+                  {savingMeta ? '保存中…' : '保存目标'}
                 </Button>
               </div>
             </form>
@@ -897,7 +900,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h2 className="text-xs font-semibold tracking-wide text-[var(--secondary)]">
-                    当前课题目标
+                    {sourceState.status !== 'none' ? '本节摘要' : '当前课题目标'}
                   </h2>
                   <Button
                     type="button"
@@ -908,9 +911,25 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
                     修改目标
                   </Button>
                 </div>
-                <p className="text-sm leading-relaxed text-[var(--ink)]">
+                <p
+                  className={
+                    sourceState.status !== 'none' && !summaryExpanded
+                      ? 'line-clamp-4 text-sm leading-relaxed text-[var(--ink)]'
+                      : 'text-sm leading-relaxed text-[var(--ink)]'
+                  }
+                >
                   {thread.problemStatement}
                 </p>
+                {sourceState.status !== 'none' &&
+                  (thread.problemStatement.length > 80 || thread.problemStatement.includes('\n')) && (
+                    <button
+                      type="button"
+                      onClick={() => setSummaryExpanded((prev) => !prev)}
+                      className="text-xs font-medium text-[var(--secondary)] transition-colors hover:text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+                    >
+                      {summaryExpanded ? '收起摘要' : '展开全文'}
+                    </button>
+                  )}
                 {thread.nextAction && (
                   <p className="text-xs leading-relaxed text-[var(--secondary)]">
                     下一步约定：{thread.nextAction}
@@ -927,7 +946,10 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
                   className="h-9 min-h-0 shrink-0 whitespace-nowrap px-4 text-xs"
                   onClick={() => selectView('quiz')}
                 >
-                  看懂了，测一下这一节 →
+                  <span>
+                    {paneContent.explain.explainer ? '看懂了，测一下这一节' : '进入巩固测验'}
+                  </span>
+                  <Icon icon={ArrowRight} className="h-4 w-4" />
                 </Button>
               </div>
             </>
@@ -956,7 +978,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
                   data-testid="practice-pack-needs-source"
                   className="rounded-control bg-[var(--surface-soft)] px-3 py-2 text-xs leading-relaxed text-[var(--secondary)]"
                 >
-                  这条线程没有绑定资料，所以没有按单元生成的巩固题包。练习走上面的能力目标。
+                  当前学习尚未绑定资料，练习请使用上方的能力目标。
                 </p>
               ) : (
                 <ThreadPracticePackPane

@@ -125,7 +125,7 @@ VERIFY_PROFILE=real bash scripts/verify-backend-flow.sh               # 固定 p
 5. 点单元上的「开始学习」进入 `/threads/:threadId`。用 `GET /api/study-threads/:id` 读取真实 `sourceState.source`，取 `documentId` 与 `learningUnitId`，并核对页面标题等于线程标题。
 6. 回学习地图再点同一个单元的「开始学习」，断言回到同一 `threadId` 且 `study_threads` 仍为 1：显式动作幂等。
 7. 填写「作品笔记正文」，等待「已自动保存」；刷新并核对正文恢复。
-8. 打开「打开教练」，确认无运行时/Provider 时显示「Agent 暂不可用」。
+8. 打开「打开教练」，确认无运行时/Provider 时显示「教练暂不可用」。
 9. 回 `/threads`，从列表重开同一线程，再次核对草稿。
 
 首页 `/` 是「今日学习台」（`TodayDeskPage`），`/threads` 保留旧的问题表单入口；两者都能进入学习，驱动默认走 `/upload` 导入资料、显式组织教学后再显式开始学习。

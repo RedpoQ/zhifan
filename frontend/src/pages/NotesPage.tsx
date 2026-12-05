@@ -496,7 +496,7 @@ export function NotesPage() {
                         <Button
                           type="button"
                           variant="ghost"
-                          className="min-h-8 px-3 py-1 text-xs text-[var(--error-text)] opacity-75 md:opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 hover:bg-[var(--error-bg)] hover:text-[var(--error-text)]"
+                          className="min-h-8 px-3 py-1 text-xs text-[var(--error-text)] opacity-75 md:opacity-0 transition-opacity duration-[var(--duration-micro)] group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 hover:bg-[var(--error-bg)] hover:text-[var(--error-text)]"
                           data-testid={`notes-delete-${note.id}`}
                           ref={(element) => {
                             if (element) rowDeleteRefs.current.set(note.id, element)

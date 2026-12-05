@@ -191,7 +191,7 @@ export function ThreadChallengeSection({
       if (response.questions.length === 0) {
         setPracticeError(
           response.reason === 'thread_has_no_source_unit'
-            ? '线程还没有绑定资料单元，暂时没有可绑定的标准题。'
+            ? '当前学习还没有绑定资料章节，暂时没有可绑定的标准题。'
             : '本单元暂时没有可绑定的标准题，可继续手动或让 AI 出题。',
         )
       }
@@ -214,7 +214,7 @@ export function ThreadChallengeSection({
         if (!candidate) {
           throw new Error(
             response.reason === 'thread_has_no_source_unit'
-              ? '线程还没有绑定资料单元，暂时没有可作的正式题。'
+              ? '当前学习还没有绑定资料章节，暂时没有可作的正式题。'
               : '本单元暂时没有可自动判定的正式题，可继续手动出题。',
           )
         }

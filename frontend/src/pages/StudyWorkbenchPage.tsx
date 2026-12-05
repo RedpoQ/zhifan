@@ -21,6 +21,7 @@ import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { ModelGuidance } from '@/components/model/ModelGuidance'
 import { Button } from '@/components/ui/button'
 import { SURFACE_SECTION } from '@/components/ui/surface'
+import { WORKBENCH_HEADER_TITLE } from '@/components/ui/typography'
 import { getReviewTask } from '@/lib/api'
 import {
   getCurrentLearningUnit,
@@ -299,10 +300,10 @@ function StudyWorkbenchContent() {
       <div className={`${SURFACE_SECTION} p-6 text-center`}>
         <p className="text-base font-semibold text-[var(--ink)]">缺少资料上下文</p>
         <p className="mt-2 text-sm leading-7 text-[var(--secondary)]">
-          请先从资料中心上传资料，或从学习地图选择资料后再进入学习工作台。
+          请先从资料库上传资料，或从学习地图选择资料后再进入学习工作台。
         </p>
         <Button variant="primary" asChild className="mt-5 rounded-lg bg-[var(--primary)] hover:bg-[var(--primary-hover)]">
-          <Link to="/upload">返回资料中心</Link>
+          <Link to="/upload">返回资料库</Link>
         </Button>
       </div>
     )
@@ -313,7 +314,7 @@ function StudyWorkbenchContent() {
       <div className="rounded-panel border border-[var(--error-border)] bg-[var(--error-bg)] p-6 text-center">
         <p className="text-sm text-[var(--error-text)]">{docError ?? '文档不存在'}</p>
         <Button asChild variant="secondary" className="mt-4 rounded-lg">
-          <Link to="/upload">返回资料中心</Link>
+          <Link to="/upload">返回资料库</Link>
         </Button>
       </div>
     )
@@ -411,8 +412,8 @@ function StudyWorkbenchContent() {
       >
         <div className="flex flex-wrap items-center justify-between gap-6">
           <div className="flex min-w-0 items-center gap-3">
-            <FileText className="h-6 w-6 shrink-0 text-[var(--outline)]" />
-            <h1 className="truncate text-xl font-semibold text-[var(--ink)]">
+            <FileText className="h-6 w-6 shrink-0 text-[var(--muted)]" />
+            <h1 className={`truncate ${WORKBENCH_HEADER_TITLE}`}>
               {currentDocument.title}
             </h1>
             {getFileTypeLabel(currentDocument.fileName) ? (
@@ -428,7 +429,7 @@ function StudyWorkbenchContent() {
             data-question-position={`${currentQuestionNumber}/${Math.max(questionTotal, 0)}`}
           >
             <div className="flex items-center gap-4">
-              <span className="text-xs font-semibold text-[var(--on-surface-variant)]">本轮题目进度</span>
+              <span className="text-xs font-semibold text-[var(--secondary)]">本轮题目进度</span>
               <div className="h-1.5 w-32 overflow-hidden rounded-full bg-[var(--track)]">
                 {questionProgressPercent === null ? null : (
                   <div
@@ -469,7 +470,7 @@ function StudyWorkbenchContent() {
           <Link to={`/history/${documentId}`}>资料学习历史</Link>
         </nav>
         <div className="relative flex flex-wrap items-center gap-2 py-1 text-xs font-semibold">
-          <span className="text-[var(--on-surface-variant)]">当前阶段：</span>
+          <span className="text-[var(--secondary)]">当前阶段：</span>
           <span className="font-bold text-[var(--primary)]">
             {workbenchState === 'answering' ? '主动回忆' : '查看反馈'}
           </span>
@@ -477,7 +478,7 @@ function StudyWorkbenchContent() {
           <div className="ml-4">
             <button
               type="button"
-              className="flex items-center gap-1 text-[var(--on-surface-variant)] transition-colors hover:text-[var(--primary)]"
+              className="flex items-center gap-1 text-[var(--secondary)] transition-colors hover:text-[var(--primary)]"
               aria-expanded={showUnitList}
               aria-controls="study-unit-list"
               onClick={toggleUnitList}
@@ -597,7 +598,7 @@ function StudyWorkbenchContent() {
                 >
                   作答方式：文本输入
                 </span>
-                <span className="text-xs font-semibold text-[var(--on-surface-variant)]">
+                <span className="text-xs font-semibold text-[var(--secondary)]">
                   第 {currentQuestionNumber} / {Math.max(questionTotal, 0)} 题
                 </span>
               </div>
@@ -605,7 +606,7 @@ function StudyWorkbenchContent() {
               {questionLoading ? (
                 <div className="flex min-h-[320px] items-center justify-center">
                   <Loader2 className="h-5 w-5 motion-safe:animate-spin text-[var(--primary)]" />
-                  <span className="ml-2 text-sm text-[var(--on-surface-variant)]">正在加载检查题...</span>
+                  <span className="ml-2 text-sm text-[var(--secondary)]">正在加载检查题...</span>
                 </div>
               ) : null}
 
@@ -613,7 +614,7 @@ function StudyWorkbenchContent() {
                 // 没有模型不是加载失败：中性面板 + 配置入口，不用错误配色。
                 <div className="rounded-lg border border-[var(--border-strong)] bg-[var(--question-bg)] px-5 py-5">
                   <ModelGuidance reason={questionModelReason} />
-                  <p className="mt-3 text-sm text-[var(--on-surface-variant)]">
+                  <p className="mt-3 text-sm text-[var(--secondary)]">
                     这一单元还没有题目；配置模型后重新加载即可生成。
                   </p>
                   <Button
@@ -642,7 +643,7 @@ function StudyWorkbenchContent() {
               ) : null}
 
               {!questionLoading && !questionError && !currentQuestion ? (
-                <div className="rounded-lg border border-[var(--border-strong)] bg-[var(--question-bg)] px-5 py-6 text-center text-sm text-[var(--on-surface-variant)]">
+                <div className="rounded-lg border border-[var(--border-strong)] bg-[var(--question-bg)] px-5 py-6 text-center text-sm text-[var(--secondary)]">
                   当前学习单元没有可用题目。
                 </div>
               ) : null}
@@ -652,7 +653,7 @@ function StudyWorkbenchContent() {
                   {submissionResult ? (
                     <>
                       <h2 className="mb-3 text-2xl font-semibold text-[var(--ink)]">你的回答</h2>
-                      <p className="mb-8 text-sm text-[var(--on-surface-variant)]">
+                      <p className="mb-8 text-sm text-[var(--secondary)]">
                         解析：{explanationText || '本题未提供额外解析'}
                       </p>
                       <div className="mb-8 rounded-lg border border-[var(--border-strong)] bg-[var(--surface-soft)] p-5 text-sm text-[var(--ink)]">
@@ -663,7 +664,7 @@ function StudyWorkbenchContent() {
                           <Button
                             type="button"
                             variant="secondary"
-                            className="rounded-lg border-[var(--border)] px-4 py-2 text-[var(--on-surface-variant)] hover:bg-[var(--state-hover)]"
+                            className="rounded-lg border-[var(--border)] px-4 py-2 text-[var(--secondary)] hover:bg-[var(--state-hover)]"
                             data-retry-answer-status={nextQuestionLoading ? 'loading' : 'idle'}
                             disabled={nextQuestionLoading}
                             onClick={handleRetryAnswer}
@@ -674,7 +675,7 @@ function StudyWorkbenchContent() {
                           <Button
                             type="button"
                             variant="secondary"
-                            className="rounded-lg border-[var(--border)] px-4 py-2 text-[var(--on-surface-variant)] hover:bg-[var(--state-hover)]"
+                            className="rounded-lg border-[var(--border)] px-4 py-2 text-[var(--secondary)] hover:bg-[var(--state-hover)]"
                             onClick={scrollToEvidence}
                           >
                             <BookOpen className="mr-2 h-4 w-4" />
@@ -688,7 +689,7 @@ function StudyWorkbenchContent() {
                       <h2 className="mb-6 text-2xl font-semibold text-[var(--ink)]">
                         {currentQuestion.stem}
                       </h2>
-                      <p className="mb-8 text-sm text-[var(--on-surface-variant)]">
+                      <p className="mb-8 text-sm text-[var(--secondary)]">
                         作答建议：先用自己的话回答，提交后再查看解析。
                       </p>
 
@@ -716,7 +717,7 @@ function StudyWorkbenchContent() {
                           data-hint-panel-status="shown"
                         >
                           <p className="text-xs font-semibold text-[var(--ink)]">作答建议</p>
-                          <p className="mt-2 text-sm text-[var(--on-surface-variant)]">
+                          <p className="mt-2 text-sm text-[var(--secondary)]">
                             请先尝试独立回忆本题关键点，提交后再查看完整解析。
                           </p>
                         </div>
@@ -731,7 +732,7 @@ function StudyWorkbenchContent() {
                           <Button
                             type="button"
                             variant="secondary"
-                            className="rounded-lg border-[var(--border)] px-4 py-2 text-[var(--on-surface-variant)] hover:bg-[var(--state-hover)]"
+                            className="rounded-lg border-[var(--border)] px-4 py-2 text-[var(--secondary)] hover:bg-[var(--state-hover)]"
                             data-hint-toggle-status={showHint ? 'shown' : 'hidden'}
                             disabled={nextQuestionLoading}
                             onClick={handleToggleHint}
@@ -743,7 +744,7 @@ function StudyWorkbenchContent() {
                           <Button
                             type="button"
                             variant="secondary"
-                            className="rounded-lg border-[var(--border)] px-4 py-2 text-[var(--on-surface-variant)] hover:bg-[var(--state-hover)]"
+                            className="rounded-lg border-[var(--border)] px-4 py-2 text-[var(--secondary)] hover:bg-[var(--state-hover)]"
                             disabled={submitLoading || nextQuestionLoading}
                             onClick={() => void handleSubmitAnswer('skip')}
                           >
@@ -814,14 +815,14 @@ function StudyWorkbenchContent() {
                     {submissionResult.missingPoints.length > 0 ? (
                       <ul className="flex flex-col gap-2">
                         {submissionResult.missingPoints.map((point) => (
-                          <li key={point} className="flex items-start gap-2 text-sm text-[var(--on-surface-variant)]">
+                          <li key={point} className="flex items-start gap-2 text-sm text-[var(--secondary)]">
                             <span className="mt-0.5 text-[var(--error-text)]">×</span>
                             <span>{point}</span>
                           </li>
                         ))}
                       </ul>
                     ) : (
-                      <p className="text-sm text-[var(--on-surface-variant)]">判分器在本题参考答案里没有发现未匹配的要点。</p>
+                      <p className="text-sm text-[var(--secondary)]">判分器在本题参考答案里没有发现未匹配的要点。</p>
                     )}
                   </div>
                 )}
@@ -835,7 +836,7 @@ function StudyWorkbenchContent() {
                           <div className="flex justify-between gap-3 text-xs font-bold text-[var(--primary)]">
                             <Link to={`/read/${documentId}/${currentQuestion?.learningUnitId ?? resolvedActiveUnitId}?chunkId=${encodeURIComponent(source.chunkId)}`}>{formatSourceRef(source, currentDocument?.fileName)} · 打开原文</Link>
                           </div>
-                          <p className="mt-2 text-sm italic text-[var(--on-surface-variant)]">
+                          <p className="mt-2 text-sm italic text-[var(--secondary)]">
                             {isTextCorrupted(source.excerpt)
                               ? getCorruptedTextMessage()
                               : `"${source.excerpt?.trim()}"`}
@@ -844,7 +845,7 @@ function StudyWorkbenchContent() {
                       ))}
                     </div>
                   ) : (
-                    <div className="rounded-lg border border-dashed border-[var(--border)] px-4 py-4 text-sm text-[var(--on-surface-variant)]">
+                    <div className="rounded-lg border border-dashed border-[var(--border)] px-4 py-4 text-sm text-[var(--secondary)]">
                       本题暂无原文依据。
                     </div>
                   )}
@@ -860,7 +861,7 @@ function StudyWorkbenchContent() {
                           {submittedWeakness.concept || '未掌握内容'}
                         </span>
                       </div>
-                      <p className="mb-2 text-xs text-[var(--on-surface-variant)]">
+                      <p className="mb-2 text-xs text-[var(--secondary)]">
                         {submittedWeakness.missingPoint || '暂无缺失描述'}
                       </p>
                       <div className="mb-3 text-xs text-[var(--muted)]">
@@ -884,7 +885,7 @@ function StudyWorkbenchContent() {
                       {weaknessError ?? '未掌握点已生成，但详情暂时加载失败。'}
                     </div>
                   ) : (
-                    <div className="rounded-lg border border-dashed border-[var(--border)] px-4 py-4 text-sm text-[var(--on-surface-variant)]">
+                    <div className="rounded-lg border border-dashed border-[var(--border)] px-4 py-4 text-sm text-[var(--secondary)]">
                       本题未新增未掌握点。
                     </div>
                   )}
@@ -896,7 +897,7 @@ function StudyWorkbenchContent() {
                   <Info className="h-5 w-5" />
                   <h4 className="text-xs font-bold">学习指南</h4>
                 </div>
-                <p className="text-sm text-[var(--on-surface-variant)]">
+                <p className="text-sm text-[var(--secondary)]">
                   提交后查看系统反馈、原文依据、新增未掌握点
                 </p>
               </div>
@@ -917,7 +918,7 @@ function StudyWorkbenchContent() {
           </Button>
 
           <div className="flex min-w-0 max-w-sm flex-1 basis-48 items-center gap-4">
-            <span className="shrink-0 whitespace-nowrap text-xs font-semibold text-[var(--on-surface-variant)]">
+            <span className="shrink-0 whitespace-nowrap text-xs font-semibold text-[var(--secondary)]">
               本轮 {currentQuestionNumber} / {Math.max(questionTotal, 0)}
             </span>
             <div
@@ -950,7 +951,7 @@ function StudyWorkbenchContent() {
               type="button"
               disabled
               data-next-action-status="disabled"
-              className="cursor-not-allowed rounded-lg bg-[var(--track)] px-4 py-2 text-xs font-semibold text-[var(--outline)]"
+              className="cursor-not-allowed rounded-lg bg-[var(--track)] px-4 py-2 text-xs font-semibold text-[var(--muted)]"
             >
               下一题
               <ArrowRight className="ml-2 inline h-4 w-4" />
@@ -973,10 +974,10 @@ function StudyWorkbenchContent() {
 
           {workbenchState === 'submitted_final' ? (
             <div className="flex flex-wrap items-center gap-4">
-              <Link className="text-xs text-[var(--on-surface-variant)] transition-colors hover:text-[var(--primary)]" to={`/weakness/document/${documentId}`}>
+              <Link className="text-xs text-[var(--secondary)] transition-colors hover:text-[var(--primary)]" to={`/weakness/document/${documentId}`}>
                 查看弱点
               </Link>
-              <Link className="text-xs text-[var(--on-surface-variant)] transition-colors hover:text-[var(--primary)]" to={`/analysis/${documentId}`}>
+              <Link className="text-xs text-[var(--secondary)] transition-colors hover:text-[var(--primary)]" to={`/analysis/${documentId}`}>
                 返回学习地图
               </Link>
               <Button
@@ -1016,10 +1017,10 @@ function ReviewLearningUnitView({
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
             <p className="text-sm font-semibold text-[var(--info-text)]">历史复习任务 · 回看学习单元</p>
-            <h1 className="mt-2 text-2xl font-semibold text-[var(--ink)]">
+            <h1 className="mt-2 text-3xl font-semibold tracking-tight text-[var(--ink)]">
               {formatLearningUnitTitle(unit.title)}
             </h1>
-            <p className="mt-3 text-sm leading-7 text-[var(--on-surface-variant)]">
+            <p className="mt-3 text-sm leading-7 text-[var(--secondary)]">
               当时记录的原因：{task.missingPoint || task.errorReason || task.concept}
             </p>
             <p className="mt-2 text-sm leading-6 text-[var(--secondary)]">
@@ -1039,13 +1040,13 @@ function ReviewLearningUnitView({
         <section className="space-y-6">
           <section className="rounded-2xl border border-[var(--border-soft)] bg-[var(--panel-bg)] p-6">
             <h2 className="text-lg font-semibold text-[var(--ink)]">单元摘要</h2>
-            <p className="mt-3 text-sm leading-7 text-[var(--on-surface-variant)]">{unit.summary || '当前单元暂无摘要。'}</p>
+            <p className="mt-3 text-sm leading-7 text-[var(--secondary)]">{unit.summary || '当前单元暂无摘要。'}</p>
           </section>
 
           <section className="rounded-2xl border border-[var(--border-soft)] bg-[var(--panel-bg)] p-6">
             <h2 className="text-lg font-semibold text-[var(--ink)]">本次需要回看的关键点</h2>
             {unit.keyPoints.length > 0 ? (
-              <ul className="mt-4 space-y-3 text-sm leading-7 text-[var(--on-surface-variant)]">
+              <ul className="mt-4 space-y-3 text-sm leading-7 text-[var(--secondary)]">
                 {unit.keyPoints.map((point) => <li key={point}>· {point}</li>)}
               </ul>
             ) : (
@@ -1056,7 +1057,7 @@ function ReviewLearningUnitView({
           {unit.difficulties.length > 0 ? (
             <section className="rounded-2xl border border-[var(--warning-border)] bg-[var(--warning-bg)] p-6">
               <h2 className="text-lg font-semibold text-[var(--ink)]">注意这些易错或困难内容</h2>
-              <ul className="mt-4 space-y-3 text-sm leading-7 text-[var(--on-surface-variant)]">
+              <ul className="mt-4 space-y-3 text-sm leading-7 text-[var(--secondary)]">
                 {unit.difficulties.map((item) => <li key={item}>· {item}</li>)}
               </ul>
             </section>
@@ -1070,7 +1071,7 @@ function ReviewLearningUnitView({
               {unit.sourceRefs.map((source) => (
                 <div key={source.chunkId} className="rounded-xl bg-[var(--surface)] p-4">
                   <Link className="text-xs font-semibold text-[var(--primary)]" to={`/read/${unit.documentId}/${unit.id}?chunkId=${encodeURIComponent(source.chunkId)}`}>查看原文依据（来源位置以阅读器为准）</Link>
-                  <p className="mt-2 text-sm leading-6 text-[var(--on-surface-variant)]">{source.excerpt}</p>
+                  <p className="mt-2 text-sm leading-6 text-[var(--secondary)]">{source.excerpt}</p>
                 </div>
               ))}
               {unit.sourceRefs.length === 0 ? <p className="text-sm text-[var(--muted)]">暂无原文依据。</p> : null}
@@ -1079,7 +1080,7 @@ function ReviewLearningUnitView({
 
           <section className="rounded-2xl border border-[var(--border-soft)] bg-[var(--panel-bg)] p-5">
             <h2 className="font-semibold text-[var(--ink)]">历史任务状态</h2>
-            <p className="mt-3 text-sm leading-6 text-[var(--on-surface-variant)]">
+            <p className="mt-3 text-sm leading-6 text-[var(--secondary)]">
               保存时的状态为“{task.status}”。该状态已冻结，不再推进，也不代表掌握。
             </p>
             <Button asChild variant="secondary" className="mt-5 w-full">

@@ -902,9 +902,11 @@ describe('GoalsPage evidence column', () => {
     expect(panel).toHaveAttribute('data-evidence-status', 'sealed_model_present')
     expect(panel).toHaveAttribute('data-evidence-goal-version-id', 'goal_version_1')
     expect(panel).toHaveAttribute('data-evidence-goal-version-no', '1')
-    expect(within(panel).getByText(/已关联第 1 版目标证据/)).toBeInTheDocument()
-    expect(within(panel).getByText(/objective_version_1/)).toBeInTheDocument()
-    expect(within(panel).getByText(/有 1 条支持证据 · 无反例 · 覆盖 observed/)).toBeInTheDocument()
+    expect(within(panel).getByText(/已关联第 1 版目标的练习记录（共 1 项）/)).toBeInTheDocument()
+    expect(panel.querySelector('[data-objective-version-id="objective_version_1"]')).not.toBeNull()
+    expect(within(panel).getByText(/第 1 项练习：有 1 条支持证据 · 无反例 · 覆盖 已观察/)).toBeInTheDocument()
+    expect(panel).not.toHaveTextContent('objective_version_1')
+    expect(panel).not.toHaveTextContent('observed')
     expect(panel).not.toHaveTextContent('%')
   })
 
@@ -964,9 +966,9 @@ describe('GoalsPage evidence column', () => {
     const panel = await screen.findByTestId('goal-evidence-panel')
     expect(within(panel).getByText(/证据不足，不等于能力为零/)).toBeInTheDocument()
 
-    await user.click(within(panel).getByRole('button', { name: '选择已有可核验版本' }))
+    await user.click(within(panel).getByRole('button', { name: '选择已有练习记录' }))
     await user.click(await within(panel).findByRole('checkbox', { name: /回忆并写出/ }))
-    await user.click(within(panel).getByRole('button', { name: /关联所选版本/ }))
+    await user.click(within(panel).getByRole('button', { name: /关联所选记录/ }))
 
     await waitFor(() =>
       expect(linkGoalEvidence).toHaveBeenCalledWith('goal-1', {

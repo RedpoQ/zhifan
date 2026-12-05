@@ -97,7 +97,7 @@ export function WeaknessPage() {
     return (
       <WeaknessMessage
         title="尚未选择学习资料"
-        description="目前未指定要查看的资料；请先前往资料中心上传或选择一份资料，再查看对应的未掌握点。"
+        description="目前未指定要查看的资料；请先前往资料库上传或选择一份资料，再查看对应的未掌握点。"
         status="missing_context"
       />
     )
@@ -131,7 +131,7 @@ export function WeaknessPage() {
       <header className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <p className="text-sm font-medium text-[var(--primary)]">弱点</p>
-          <h1 className="mt-1 text-2xl font-semibold text-[var(--on-surface)]">
+          <h1 className="mt-1 text-3xl font-semibold tracking-tight text-[var(--ink)]">
             {document?.title ?? '当前资料'} · 未掌握点
           </h1>
           <p className="mt-2 text-sm text-[var(--secondary)]">
@@ -164,15 +164,15 @@ export function WeaknessPage() {
                 <div className="flex flex-wrap items-start justify-between gap-4">
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="rounded-full border border-[var(--border)] bg-[var(--surface-container-low)] px-2.5 py-1 text-xs font-semibold text-[var(--secondary)]">
+                      <span className="rounded-full border border-[var(--border)] bg-[var(--surface-soft)] px-2.5 py-1 text-xs font-semibold text-[var(--secondary)]">
                         {reviewStatusLabel(item.reviewStatus)}
                       </span>
                     </div>
-                    <h2 className="mt-3 text-lg font-semibold text-[var(--on-surface)]">
+                    <h2 className="mt-3 text-lg font-semibold text-[var(--ink)]">
                       {item.concept || '需要回看的内容'}
                     </h2>
                     <p
-                      className="mt-2 text-sm text-[var(--on-surface-variant)]"
+                      className="mt-2 text-sm text-[var(--secondary)]"
                       data-weakness-reason-source={item.missingPoint ? 'missing_point' : item.errorReason ? 'error_reason' : 'fallback'}
                     >
                       为什么记录：{item.missingPoint || item.errorReason || '本题存在未掌握记录'}
@@ -203,7 +203,7 @@ export function WeaknessPage() {
               className="h-fit rounded-2xl border border-[var(--border)] bg-[var(--panel-bg)] p-5 shadow-sm"
               data-weakness-review-status={selectedItem.reviewStatus}
             >
-              <h2 className="font-semibold text-[var(--on-surface)]">弱点详情</h2>
+              <h2 className="font-semibold text-[var(--ink)]">弱点详情</h2>
               <dl className="mt-4 space-y-4 text-sm">
                 <Detail label="未掌握内容" value={selectedItem.concept} />
                 <Detail label="为什么记录" value={selectedItem.errorReason || selectedItem.missingPoint} />
@@ -227,8 +227,8 @@ export function WeaknessPage() {
 function Detail({ label, value }: { label: string; value: string }) {
   return (
     <div>
-      <dt className="text-xs font-medium text-[var(--outline)]">{label}</dt>
-      <dd className="mt-1 leading-6 text-[var(--on-surface-variant)]">{value || '暂无记录'}</dd>
+      <dt className="text-xs font-medium text-[var(--muted)]">{label}</dt>
+      <dd className="mt-1 leading-6 text-[var(--secondary)]">{value || '暂无记录'}</dd>
     </div>
   )
 }
@@ -246,14 +246,14 @@ function WeaknessMessage({
 }) {
   return (
     <section className={`${SURFACE_SECTION} p-6 text-center`} data-weakness-list-status={status}>
-      <FileQuestion className="mx-auto h-10 w-10 text-[var(--outline)]" />
-      <h1 className="mt-4 text-lg font-semibold text-[var(--on-surface)]">{title}</h1>
+      <FileQuestion className="mx-auto h-10 w-10 text-[var(--muted)]" />
+      <h1 className="mt-4 text-3xl font-semibold tracking-tight text-[var(--ink)]">{title}</h1>
       <p className="mt-2 text-sm text-[var(--secondary)]">{description}</p>
       {children ? <div className="mt-5">{children}</div> : null}
       {!children ? (
         <div className="mt-5 flex justify-center">
           <Button asChild variant="secondary">
-            <Link to="/upload">返回资料中心</Link>
+            <Link to="/upload">返回资料库</Link>
           </Button>
         </div>
       ) : null}

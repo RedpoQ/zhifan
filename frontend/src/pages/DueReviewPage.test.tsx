@@ -97,6 +97,7 @@ beforeEach(() => {
 describe('DueReviewPage', () => {
   it('moves through loading, answering and feedback as exclusive phases', async () => {
     renderPage()
+    expect(screen.getByRole('heading', { name: '到期复习' })).toBeInTheDocument()
     expect(screen.getByTestId('due-review-phase')).toHaveAttribute('data-phase', 'loading')
 
     await waitFor(() => expect(screen.getByTestId('due-review-phase')).toHaveAttribute('data-phase', 'answering'))
@@ -116,7 +117,7 @@ describe('DueReviewPage', () => {
     )
     await waitFor(() => expect(screen.getByTestId('due-review-phase')).toHaveAttribute('data-phase', 'feedback'))
     expect(screen.getByTestId('due-review-verdict')).toHaveTextContent('正确')
-    expect(screen.getByTestId('due-review-remaining')).toHaveTextContent('今日待复查 0 项')
+    expect(screen.getByTestId('due-review-remaining')).toHaveTextContent('今日待复习 0 项')
     expect(getQueueMock).toHaveBeenCalledTimes(1)
   })
 

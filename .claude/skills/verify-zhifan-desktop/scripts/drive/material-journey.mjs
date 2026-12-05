@@ -149,7 +149,7 @@ export default async function run(context) {
 
   // ---------------------------------------------------------------- 8. 无 Provider 边界
   await clickByLabel(session, '打开教练')
-  await waitForText(session, 'Agent 暂不可用', { timeoutMs: 20000 })
+  await waitForText(session, '教练暂不可用', { timeoutMs: 20000 })
   await evidence.proof(session, 'coach-unavailable')
   const countsWithCoach = await evidence.counts('coach-open')
   check(
@@ -186,7 +186,7 @@ export default async function run(context) {
   await session.back()
   await page('/')
   const listUrl = await clickByText(session, '全部记录', { selector: 'a', exact: false }).then(() => page('/threads'))
-  await waitForText(session, '进行中的学习线程')
+  await waitForText(session, '进行中的学习')
   await evidence.proof(session, 'threads-list-after-restart')
   const reopened = await openThreadFromList(session, threadId)
   check('threads-list-reopens-thread', reopened.includes(threadId), `url=${reopened} (list ${listUrl})`)

@@ -86,7 +86,7 @@ export function WorkbenchViewBar({
                 id={`workbench-view-status-${spec.id}`}
                 data-testid={`workbench-view-status-${spec.id}`}
                 data-state={status.phase}
-                className="ml-1 hidden whitespace-nowrap text-[var(--muted)] @[720px]:inline"
+                className="ml-1 hidden whitespace-nowrap text-[var(--muted)] @[920px]:inline"
               >
                 {status.text}
               </span>

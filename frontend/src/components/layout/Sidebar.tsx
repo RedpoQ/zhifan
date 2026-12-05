@@ -187,7 +187,7 @@ export function Sidebar({ collapsed = false, onToggle, onNavigate, mobile = fals
             mobile ? 'block' : collapsed ? 'hidden' : 'hidden @[130px]:block',
           )}
         >
-          输入问题新建学习线程；导入文件进入资料库。
+          输入问题开始学习；导入文件存入资料库。
         </p>
       </nav>
 

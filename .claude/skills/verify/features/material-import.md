@@ -30,7 +30,7 @@ Preconditions:
 - 样本为 `sample.md`，内容包含主动回忆与间隔练习；默认浏览器驱动已生成。
 - 无 Provider；导入与单元生成不需要模型。
 
-- **打开资料中心。** 访问 `/upload`。等待标题「资料中心」和 `data-materials-status="empty"`。保存 `01-upload-empty.png` 与 ARIA 快照。
+- **打开资料库。** 访问 `/upload`。等待标题「资料库」和 `data-materials-status="empty"`。保存 `01-upload-empty.png` 与 ARIA 快照。
 - **选择文件。** 对 `getByLabel('上传资料文件')` 调用 `setInputFiles(samplePath)`。选择即导入，页面应进入 `/analysis/:documentId`（不是 `/threads/:threadId`）；断言「资料已可阅读，尚未组织教学」、「资料结构（尚未组织教学）」和 `GET /api/study-threads` 仍为 0。保存 `02-material-unorganized.png`。
 - **组织教学。** 点学习地图空态里的「组织教学」，等 `data-unit-list-status="ready"`，并从 `GET /api/documents/:id/learning-units` 读真实单元 id。保存 `03-teaching-organized.png`。
 - **阅读不建线程。** 点单元「阅读完整正文」进入 `/read/:documentId/:unitId`，核对标题后返回学习地图；有第二个单元就以同样方式走一遍。断言 `study_threads` 仍为 0。保存 `04-reading-no-thread.png`。

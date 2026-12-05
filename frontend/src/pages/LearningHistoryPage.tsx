@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { LearningRecordView } from '@/components/study/LearningRecordView'
+import { PageHeader } from '@/components/ui/page-header'
 import { SELF_ASSESSMENT_LABELS } from '@/lib/self-assessment'
 import { getLearningHistory, getLearningRecord } from '@/lib/api'
 import type { LearningHistory, LearningRecord } from '@/lib/api-types'
+import { pageTitleForPath } from '@/lib/routes'
 
 function History({ documentId, attemptId }: { documentId: string; attemptId?: string }) {
   const [history, setHistory] = useState<LearningHistory | null>(null)
@@ -26,22 +28,24 @@ function History({ documentId, attemptId }: { documentId: string; attemptId?: st
     return () => { cancelled = true }
   }, [documentId, attemptId])
   return <section className="mx-auto min-w-0 max-w-5xl space-y-5 p-6 text-[var(--ink)] [overflow-wrap:anywhere]">
-    <nav className="flex flex-wrap gap-4 text-[var(--primary)]"><Link to={`/analysis/${documentId}`}>返回学习单元</Link><Link to={`/study/${documentId}`}>旧版训练（兼容入口）</Link>{attemptId && <Link to={`/history/${documentId}`}>全部资料记录</Link>}</nav>
-    <h1 className="text-3xl font-semibold">资料学习历史</h1>
-    <p>包含保留的旧 Revision；查看记录不创建作答或复习任务。</p>
-    {error ? <p role="alert">{error}</p> : record ? <LearningRecordView key={record.attemptId} initial={record} /> : history ? <>
-      {history.attempts.length === 0 && <p>尚无已保存的学习记录。</p>}
-      <ol className="space-y-4">{history.attempts.map((item) => <li key={item.attemptId} className="rounded-xl border p-4">
+    <nav className="flex flex-wrap gap-4 text-sm text-[var(--primary)]"><Link to={`/analysis/${documentId}`}>返回学习地图</Link>{attemptId && <Link to={`/history/${documentId}`}>全部资料记录</Link>}</nav>
+    <PageHeader
+      title={pageTitleForPath('/history/')}
+      description="包含保留的旧 Revision；查看记录不创建作答或复习任务。"
+    />
+    {error ? <p role="alert" className="text-sm text-[var(--error-text)]">{error}</p> : record ? <LearningRecordView key={record.attemptId} initial={record} /> : history ? <>
+      {history.attempts.length === 0 && <p className="text-sm text-[var(--secondary)]">尚无已保存的学习记录。</p>}
+      <ol className="space-y-4">{history.attempts.map((item) => <li key={item.attemptId} className="rounded-xl border border-[var(--border)] bg-[var(--panel-bg)] p-4">
         <Link to={`/history/${documentId}/${item.attemptId}`} className="text-[var(--primary)]">{item.reviewTaskId ? '复习再次回答' : '初次/普通回答'} · {item.answerSubmittedAt}</Link>
-        <p>{item.generationPath === 'grounded_ai_learning_v1' ? 'AI 生成' : item.generationPath === 'source_bound_recall_v1' ? '基础回忆' : `历史任务 · ${item.generationPath}`}</p>
-        <p className="break-all">Revision：{item.contentRevisionId ?? '未知'} · {item.activity === 'skip' ? '已跳过' : '已保存回答'}</p>
-        <p>{item.selfAssessment ? SELF_ASSESSMENT_LABELS[item.selfAssessment] : '尚未自主核对'}</p>
+        <p className="text-sm text-[var(--secondary)]">{item.generationPath === 'grounded_ai_learning_v1' ? 'AI 生成' : item.generationPath === 'source_bound_recall_v1' ? '基础回忆' : `历史任务 · ${item.generationPath}`}</p>
+        <p className="break-all text-sm text-[var(--secondary)]">Revision：{item.contentRevisionId ?? '未知'} · {item.activity === 'skip' ? '已跳过' : '已保存回答'}</p>
+        <p className="text-sm text-[var(--secondary)]">{item.selfAssessment ? SELF_ASSESSMENT_LABELS[item.selfAssessment] : '尚未自主核对'}</p>
       </li>)}</ol>
-    </> : <p>正在读取历史…</p>}
+    </> : <p className="text-sm text-[var(--secondary)]">正在读取历史…</p>}
   </section>
 }
 
 export function LearningHistoryPage() {
   const { documentId, attemptId } = useParams()
-  return documentId ? <History key={`${documentId}:${attemptId ?? ''}`} documentId={documentId} attemptId={attemptId} /> : <p>请选择资料。</p>
+  return documentId ? <History key={`${documentId}:${attemptId ?? ''}`} documentId={documentId} attemptId={attemptId} /> : <p className="text-sm text-[var(--secondary)]">请选择资料。</p>
 }

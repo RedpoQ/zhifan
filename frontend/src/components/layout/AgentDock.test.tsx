@@ -173,7 +173,7 @@ describe('教练顶部', () => {
     const { unmount } = renderDock('/notes')
     fireEvent.click(agentTrigger())
     const badge = screen.getByTestId('agent-context-badge')
-    expect(badge).toHaveTextContent('未关联学习单元 · 未定位原文 · 暂无错因')
+    expect(badge).toHaveTextContent('当前未关联学习内容')
     expect(within(badge).queryByRole('button')).not.toBeInTheDocument()
     expect(within(badge).queryByRole('link')).not.toBeInTheDocument()
     await screen.findByTestId('agent-unconfigured')
@@ -182,7 +182,7 @@ describe('教练顶部', () => {
 
     renderDock('/read/doc_1/unit_2')
     fireEvent.click(agentTrigger())
-    expect(screen.getByTestId('agent-context-badge')).toHaveTextContent('未关联学习单元 · 未定位原文 · 暂无错因')
+    expect(screen.getByTestId('agent-context-badge')).toHaveTextContent('当前未关联学习内容')
     await screen.findByTestId('agent-unconfigured')
   })
 

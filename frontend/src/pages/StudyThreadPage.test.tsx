@@ -1025,7 +1025,7 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
 
     getBundleMock.mockRejectedValueOnce(new StudyThreadApiError('STUDY_THREAD_NOT_FOUND', '没有找到', 404))
     renderThread('missing-thread')
-    expect(await screen.findByText(/读取学习线程失败/)).toBeInTheDocument()
+    expect(await screen.findByText(/读取学习记录失败/)).toBeInTheDocument()
   })
 
   it('keeps 生成本节讲解 primary and demotes 去绑定资料 to secondary when unbound (#172)', async () => {
@@ -1302,19 +1302,87 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
     expect((await openNoteEditor()).value).toBe('切换视图前写下的未保存草稿')
   })
 
-  it('offers 看懂了，测一下这一节 → at the end of 建模理解 and lands on 巩固测验 (#216 S2)', async () => {
+  it('offers 进入巩固测验 when no explanation exists and 看懂了，测一下这一节 once generated (#216 S2)', async () => {
     getBundleMock.mockResolvedValue(fixtureBundle())
     renderThread()
 
     await screen.findByRole('heading', { name: '周五实验报告汇报' })
     const cta = await screen.findByTestId('workbench-go-quiz')
-    expect(cta).toHaveTextContent('看懂了，测一下这一节')
+    await waitFor(() => expect(cta).toHaveTextContent(/^进入巩固测验$/))
 
     fireEvent.click(cta)
 
     expect(viewTab(/巩固测验/)).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByRole('region', { name: '巩固测验' })).toBeInTheDocument()
     expect(screen.queryByRole('region', { name: '建模理解' })).not.toBeInTheDocument()
+  })
+
+  it('shows 看懂了，测一下这一节 without raw arrow when an explanation is loaded', async () => {
+    getBundleMock.mockResolvedValue(fixtureBundle())
+    getExplanationMock.mockResolvedValue({
+      status: 'cached',
+      complexity: 'static_card',
+      provenance: 'model',
+      artifact: {
+        artifactId: 'art-cta-1',
+        kind: 'interactive_html',
+        title: '核心边界精讲',
+        rendererKind: 'interactive_html',
+        schemaVersion: 1,
+        revision: 1,
+        runId: null,
+        sources: [],
+        raw: '',
+        catalogVersion: 1,
+        ephemeral: false,
+        createdAt: '2026-11-19T00:00:00Z',
+        updatedAt: '2026-11-19T00:00:00Z',
+        document: {
+          kind: 'interactive_html',
+          complexity: 'static_card',
+          title: '核心边界精讲',
+          summaryMarkdown: '总结内容',
+          html: '',
+          fallbackBlocks: [],
+          provenance: 'model',
+        },
+      },
+    })
+    renderThread()
+
+    await screen.findByText('总结内容')
+    const cta = screen.getByTestId('workbench-go-quiz')
+    expect(cta).toHaveTextContent(/^看懂了，测一下这一节$/)
+    expect(cta.textContent).not.toContain('→')
+  })
+
+  it('clamps long material unit summary under 本节摘要 with expand toggle', async () => {
+    const boundBundle = fixtureBundle()
+    boundBundle.sourceState = {
+      status: 'ready',
+      source: {
+        documentId: 'doc-1',
+        learningUnitId: 'lu-1',
+        chunkId: null,
+        contentRevisionId: 'rev-1',
+      },
+      detail: null,
+    }
+    boundBundle.thread.problemStatement = '本节讲解自注意力机制的缩放因子设计原因、点积方差随维度增长的推导过程以及多头投影如何并行捕获不同子空间特征。'.repeat(2)
+    getBundleMock.mockResolvedValue(boundBundle)
+
+    renderThread()
+
+    const overview = await screen.findByTestId('thread-task-overview')
+    expect(within(overview).getByRole('heading', { name: '本节摘要' })).toBeInTheDocument()
+    expect(within(overview).getByRole('button', { name: '修改目标' })).toBeInTheDocument()
+    const summaryParagraph = within(overview).getByText(/本节讲解自注意力机制/)
+    expect(summaryParagraph.className).toContain('line-clamp-4')
+
+    fireEvent.click(within(overview).getByRole('button', { name: '展开全文' }))
+    expect(summaryParagraph.className).not.toContain('line-clamp-4')
+    fireEvent.click(within(overview).getByRole('button', { name: '收起摘要' }))
+    expect(summaryParagraph.className).toContain('line-clamp-4')
   })
 
   it('restores the last view after a reload and opens 导图 from that view', async () => {
@@ -1821,7 +1889,7 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
     fireEvent.click(screen.getAllByTestId('pitfall-add-review-0').at(-1)!)
     await waitFor(() => {
       expect(screen.getAllByTestId('pitfall-review-notice').at(-1)).toHaveTextContent(
-        '还没有复查会话',
+        '还没有关联复习会话',
       )
     })
     expect(recordReviewPromptMock).not.toHaveBeenCalled()

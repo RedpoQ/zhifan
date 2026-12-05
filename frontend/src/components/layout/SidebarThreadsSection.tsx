@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { NavLink, useLocation, useNavigate } from 'react-router-dom'
-import { BookOpen, ChevronDown, ChevronRight, GitMerge, Trash2 } from 'lucide-react'
+import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom'
+import { BookOpen, ChevronDown, ChevronRight, GitMerge, Map as MapIcon, Trash2 } from 'lucide-react'
 
 import { Icon } from '@/components/ui/icon'
 import {
@@ -65,6 +65,7 @@ function unitReleaseText(read: BoundUnitReleaseRead): string {
 }
 
 function projectReleaseText(units: LearningUnitResponse[], reads: UnitReleaseReads): string {
+  if (units.length === 0) return ''
   const unitReads = units.map((unit) => reads[unit.id] ?? { status: 'loading' as const })
   if (unitReads.some((read) => read.status === 'error')) return '释放状态不可用'
   if (unitReads.some((read) => read.status !== 'ready')) return '释放状态读取中…'
@@ -409,36 +410,51 @@ function ThreadsFanout({
       <div className="space-y-2">
         {visibleCourses.map((course) => {
           const isExpanded = expandedDocs[course.document.id] ?? true
+          const docLabel = course.document.title || course.document.fileName
+          const releaseSummary = projectReleaseText(course.units, releaseReads)
           return (
             <div key={course.document.id}>
-              <button
-                type="button"
-                aria-expanded={isExpanded}
-                onClick={() => {
-                  if (
-                    isExpanded &&
-                    confirmingHideUnitId &&
-                    course.units.some((u) => u.id === confirmingHideUnitId)
-                  ) {
-                    setConfirmingHideUnitId(null)
-                    setHideError(null)
-                  }
-                  setExpandedDocs((prev) => ({
-                    ...prev,
-                    [course.document.id]: !isExpanded,
-                  }))
-                }}
-                className="flex min-h-9 w-full items-center gap-1 rounded-control px-2 py-1 text-left text-xs font-semibold text-[var(--ink)] hover:bg-[var(--state-hover)]"
-              >
-                <Icon
-                  icon={isExpanded ? ChevronDown : ChevronRight}
-                  className="h-5 w-5 text-[var(--secondary)]"
-                />
-                <span className="min-w-0 flex-1 truncate">{course.document.title || course.document.fileName}</span>
-                <span className="shrink-0 text-xs font-normal tabular-nums text-[var(--muted)]">
-                  {projectReleaseText(course.units, releaseReads)}
-                </span>
-              </button>
+              <div className="group flex items-center gap-1">
+                <button
+                  type="button"
+                  aria-expanded={isExpanded}
+                  onClick={() => {
+                    if (
+                      isExpanded &&
+                      confirmingHideUnitId &&
+                      course.units.some((u) => u.id === confirmingHideUnitId)
+                    ) {
+                      setConfirmingHideUnitId(null)
+                      setHideError(null)
+                    }
+                    setExpandedDocs((prev) => ({
+                      ...prev,
+                      [course.document.id]: !isExpanded,
+                    }))
+                  }}
+                  className="flex min-h-9 min-w-0 flex-1 items-center gap-1 rounded-control px-2 py-1 text-left text-xs font-semibold text-[var(--ink)] hover:bg-[var(--state-hover)]"
+                >
+                  <Icon
+                    icon={isExpanded ? ChevronDown : ChevronRight}
+                    className="h-5 w-5 text-[var(--secondary)]"
+                  />
+                  <span className="min-w-0 flex-1 truncate">{docLabel}</span>
+                  {releaseSummary ? (
+                    <span className="shrink-0 text-xs font-normal tabular-nums text-[var(--muted)]">
+                      {releaseSummary}
+                    </span>
+                  ) : null}
+                </button>
+                <Link
+                  to={`/analysis/${course.document.id}`}
+                  onClick={onNavigate}
+                  aria-label={`打开 ${docLabel} 学习地图`}
+                  title="学习地图"
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-control text-[var(--secondary)] opacity-0 transition-opacity duration-[var(--duration-micro)] ease-[var(--ease-desktop)] group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 hover:bg-[var(--state-hover)] hover:text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+                >
+                  <Icon icon={MapIcon} className="h-5 w-5" />
+                </Link>
+              </div>
 
               {isExpanded && course.units.length === 0 && course.sections.length > 0 && (
                 <div
@@ -458,7 +474,7 @@ function ThreadsFanout({
                           aria-label={section.title}
                           data-outline-section-key={section.key}
                           onClick={() => handleOpenSection(course.document, section)}
-                          className="flex min-h-9 w-full min-w-0 items-center gap-2 rounded-control px-2 py-1 text-left text-xs text-[var(--on-surface-variant)] transition-colors hover:bg-[var(--state-hover)] hover:text-[var(--ink)]"
+                          className="flex min-h-9 w-full min-w-0 items-center gap-2 rounded-control px-2 py-1 text-left text-xs text-[var(--secondary)] transition-colors hover:bg-[var(--state-hover)] hover:text-[var(--ink)]"
                         >
                           <span className="min-w-0 flex-1 truncate">{section.title}</span>
                           <span className="shrink-0 text-[10px] text-[var(--secondary)] tabular-nums">
@@ -503,7 +519,7 @@ function ThreadsFanout({
                             className={`flex min-h-9 min-w-0 flex-1 items-center gap-2 rounded-control px-2 py-1 text-left text-xs transition-colors ${
                               active
                                 ? 'bg-[var(--surface-container)] font-semibold text-[var(--primary-dark)]'
-                                : 'text-[var(--on-surface-variant)] hover:bg-[var(--state-hover)] hover:text-[var(--ink)]'
+                                : 'text-[var(--secondary)] hover:bg-[var(--state-hover)] hover:text-[var(--ink)]'
                             }`}
                           >
                             {due && (
@@ -542,7 +558,7 @@ function ThreadsFanout({
                             {/* 管理类动作（合并 / 移除）放在左侧，避免 hover 展开时把右侧固定位置的阅读按钮推偏 */}
                             <div
                               data-testid="chapter-manage-actions"
-                              className={`flex items-center gap-1 transition-opacity duration-150 ease-[var(--ease-desktop)] ${
+                              className={`flex items-center gap-1 transition-opacity duration-[var(--duration-micro)] ease-[var(--ease-desktop)] ${
                                 isConfirming
                                   ? 'w-auto overflow-visible opacity-100'
                                   : 'pointer-events-none w-0 overflow-hidden opacity-0 group-hover:pointer-events-auto group-hover:w-auto group-hover:overflow-visible group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:w-auto group-focus-within:overflow-visible group-focus-within:opacity-100'
@@ -664,7 +680,7 @@ function ThreadsFanout({
                         `flex min-h-9 items-center gap-2 rounded-control px-2 py-1 text-xs transition-colors ${
                           isActive
                             ? 'bg-[var(--surface-container)] font-semibold text-[var(--primary-dark)]'
-                            : 'text-[var(--on-surface-variant)] hover:bg-[var(--state-hover)] hover:text-[var(--ink)]'
+                            : 'text-[var(--secondary)] hover:bg-[var(--state-hover)] hover:text-[var(--ink)]'
                         }`
                       }
                     >

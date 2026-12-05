@@ -17,7 +17,7 @@ import {
   type StudyThreadSourceRef,
   type StudyThreadSummary,
 } from '@/lib/clients/study-threads'
-import { studyThreadPath } from '@/lib/routes'
+import { pageTitleForPath, studyThreadPath } from '@/lib/routes'
 
 function formatDue(iso: string | null): string | null {
   if (!iso) return null
@@ -73,7 +73,7 @@ function StudyThreadsEntryView({ urlDocumentId }: { urlDocumentId: string }) {
       })
       .catch((reason: unknown) => {
         if (cancelled) return
-        setLoadError(reason instanceof Error ? reason.message : '读取学习线程失败')
+        setLoadError(reason instanceof Error ? reason.message : '读取学习记录失败')
         setLoading(false)
       })
     return () => {
@@ -96,7 +96,7 @@ function StudyThreadsEntryView({ urlDocumentId }: { urlDocumentId: string }) {
       notifyStudyThreadsChanged()
       navigate(studyThreadPath(res.bundle.thread.id))
     } catch (reason: unknown) {
-      setCreateError(reason instanceof Error ? reason.message : '创建学习线程失败，请重试')
+      setCreateError(reason instanceof Error ? reason.message : '创建学习失败，请重试')
     } finally {
       setCreating(false)
     }
@@ -104,9 +104,9 @@ function StudyThreadsEntryView({ urlDocumentId }: { urlDocumentId: string }) {
 
   return (
     <div className="mx-auto w-full max-w-[72ch] space-y-8">
-      <PageHeader title="正在做的事 · 学习线程" />
+      <PageHeader title={pageTitleForPath('/threads')} />
 
-      <section className={`${SURFACE_SECTION} p-6 sm:p-8`} aria-label="开始新学习线程">
+      <section className={`${SURFACE_SECTION} p-6 sm:p-8`} aria-label="开始新学习">
         <form onSubmit={handleCreate} className="space-y-4">
           <div className="space-y-2">
             <label htmlFor="new-thread-problem" className="block text-sm font-medium text-[var(--ink)]">
@@ -203,7 +203,7 @@ function StudyThreadsEntryView({ urlDocumentId }: { urlDocumentId: string }) {
                   className="w-full shrink-0 whitespace-nowrap sm:w-auto"
                 >
                   <Icon icon={Plus} className="h-5 w-5" />
-                  <span>{creating ? '创建中…' : '开始这个学习线程'}</span>
+                  <span>{creating ? '创建中…' : '开始学习'}</span>
                 </Button>
               </div>
             )
@@ -211,13 +211,13 @@ function StudyThreadsEntryView({ urlDocumentId }: { urlDocumentId: string }) {
         </form>
       </section>
 
-      <section className={`${SURFACE_SECTION} space-y-4 p-6 sm:p-8`} aria-label="最近的学习线程">
+      <section className={`${SURFACE_SECTION} space-y-4 p-6 sm:p-8`} aria-label="最近的学习记录">
         <div className="flex items-center justify-between gap-2">
-          <h2 className={CARD_TITLE}>进行中的学习线程</h2>
+          <h2 className={CARD_TITLE}>进行中的学习</h2>
         </div>
 
         {loading ? (
-          <p className="text-sm text-[var(--muted)]">正在读取学习线程…</p>
+          <p role="status" className="text-sm text-[var(--muted)]">正在读取学习记录…</p>
         ) : loadError ? (
           <div className="space-y-3 border-l-2 border-[var(--error-border)] bg-[var(--error-bg)] px-4 py-3 text-sm">
             <p role="alert" className="text-[var(--error-text)]">
@@ -233,7 +233,7 @@ function StudyThreadsEntryView({ urlDocumentId }: { urlDocumentId: string }) {
             </div>
           </div>
         ) : threads.length === 0 ? (
-          <p className="text-sm text-[var(--secondary)]">暂无进行中的学习线程。</p>
+          <p className="text-sm text-[var(--secondary)]">暂无进行中的学习记录。</p>
         ) : (
           <ul className="divide-y divide-[var(--border-soft)]">
             {threads.map((item) => {

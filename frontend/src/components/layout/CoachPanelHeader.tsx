@@ -198,11 +198,17 @@ export function CoachPanelHeader({
         data-testid="agent-context-badge"
         className="flex min-w-0 gap-1 whitespace-nowrap border-b border-[var(--border-soft)] bg-[var(--surface)] px-2 py-1 text-xs text-[var(--secondary)] md:px-3"
       >
-        <span className="min-w-0 truncate" title={unit}>{unit ?? '未关联学习单元'}</span>
-        <span aria-hidden="true">{' · '}</span>
-        <span className="shrink-0">{source}</span>
-        <span aria-hidden="true">{' · '}</span>
-        <span className="min-w-0 truncate" title={weakness ?? undefined}>{weakness ? `最近错因 ${weakness}` : '暂无错因'}</span>
+        {!inThread && !preview?.material ? (
+          <span className="min-w-0 truncate">当前未关联学习内容</span>
+        ) : (
+          <>
+            <span className="min-w-0 truncate" title={unit}>{unit ?? '未关联学习单元'}</span>
+            <span aria-hidden="true">{' · '}</span>
+            <span className="shrink-0">{source}</span>
+            <span aria-hidden="true">{' · '}</span>
+            <span className="min-w-0 truncate" title={weakness ?? undefined}>{weakness ? `最近错因 ${weakness}` : '暂无错因'}</span>
+          </>
+        )}
       </p>
     </header>
   )

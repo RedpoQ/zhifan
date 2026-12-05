@@ -49,9 +49,9 @@ export const MODEL_GUIDANCE: Record<ModelUnavailableReason, ModelGuidance> = {
   },
   no_runtime: {
     reason: 'no_runtime',
-    title: 'Agent 暂不可用',
+    title: '教练暂不可用',
     stateLabel: '暂不可用',
-    detail: '这个版本还没有接入 Agent 对话；本地笔记、资料与复习不受影响。',
+    detail: '当前环境未启用教练对话；本地阅读、笔记与复习仍可正常使用。',
     action: null,
   },
   no_profile: {

@@ -508,9 +508,12 @@ describe('GoalsPage 新建目标时关联已有能力证据（#392）', () => {
     renderGoals()
 
     await user.type(screen.getByLabelText('名称'), '写一个小工具')
-    await user.click(screen.getByRole('button', { name: '选择已有可核验版本' }))
-    await user.click(await screen.findByRole('checkbox', { name: /回忆并写出/ }))
-    expect(screen.getByText('已选 1 个版本')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '选择已有练习记录' }))
+    const candidateCheckbox = await screen.findByRole('checkbox', { name: /回忆并写出/ })
+    expect(candidateCheckbox.parentElement).toHaveTextContent(/已观察/)
+    expect(candidateCheckbox.parentElement).not.toHaveTextContent(/observed/)
+    await user.click(candidateCheckbox)
+    expect(screen.getByText('已选 1 项')).toBeInTheDocument()
     await user.click(saveButton())
 
     await waitFor(() => expect(linkGoalEvidence).toHaveBeenCalledTimes(1))
@@ -532,7 +535,7 @@ describe('GoalsPage 新建目标时关联已有能力证据（#392）', () => {
     renderGoals()
 
     await user.type(screen.getByLabelText('名称'), '写一个小工具')
-    await user.click(screen.getByRole('button', { name: '选择已有可核验版本' }))
+    await user.click(screen.getByRole('button', { name: '选择已有练习记录' }))
     await screen.findByRole('checkbox', { name: /回忆并写出/ })
     await user.click(saveButton())
 
@@ -552,7 +555,7 @@ describe('GoalsPage 新建目标时关联已有能力证据（#392）', () => {
     renderGoals()
 
     await user.type(screen.getByLabelText('名称'), '写一个小工具')
-    await user.click(screen.getByRole('button', { name: '选择已有可核验版本' }))
+    await user.click(screen.getByRole('button', { name: '选择已有练习记录' }))
     const checkbox = await screen.findByRole('checkbox', { name: /资料已重新解析/ })
     expect(checkbox).toBeDisabled()
 

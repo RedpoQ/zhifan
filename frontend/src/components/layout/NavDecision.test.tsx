@@ -197,7 +197,7 @@ describe('学习线程极简导航与会话记忆', () => {
     // 入口不合并（收敛方案 b）：差异写在一句可见的话里，说清各自产出什么。
     const difference = within(sidebar).getByTestId('sidebar-entry-difference')
     expect(difference).toBeVisible()
-    expect(difference).toHaveTextContent(/学习线程/)
+    expect(difference).toHaveTextContent(/学习/)
     expect(difference).toHaveTextContent(/资料/)
 
     // 折叠轨靠 title 当工具提示：它仍是控件名，不拿长句顶替（导航契约）。
