@@ -34,7 +34,7 @@ Preconditions:
 - **编辑并保存。** 在「作品笔记正文」输入合成内容。等待 `data-testid="draft-save-status"` 显示「已自动保存」，保存 `07-draft-saved.png`。
 - **刷新恢复。** 刷新线程页，再次读取同一正文。保存 `08-draft-restored.png`；数据库最新 `note_revisions.body_markdown` 必须一致。
 - **读取来源。** 点击「看原文」，观察绑定单元的真实正文或来源面板；记录跳转路由和单元 ID，不只检查按钮存在。
-- **无 Provider 边界。** 点击 `aria-label="打开教练"`，等待 `aside[aria-label="Agent"]`。当前隔离构建应显示「Agent 暂不可用」；读取 `/api/agent/capability`，保存 `agent-capability.json` 与 `09-coach-no-provider.png`。
+- **无 Provider 边界。** 点击 `aria-label="打开教练"`，等待 `aside[aria-label="Agent"]`。当前隔离构建应显示「教练暂不可用」；读取 `/api/agent/capability`，保存 `agent-capability.json` 与 `09-coach-no-provider.png`。
 - **有 Provider 的对话。** 仅在授权环境打开面板，填写合成问题并发送。等待终态，记录 run/conversation ID、用户消息、assistant 回复、工具确认与错误；刷新后从 `/api/conversations/:id/messages` 重读。默认驱动不执行此步。
 - **模型生成。** 分别点击「生成本节讲解」「生成本节练习」「AI 出题检验」「生成 AI 点评」。每个动作需保存前后状态、artifact/pack ID 和失败信息；无 Provider 时结果是 `NOT RUN`，不可用提示不等于生成通过。
 - **中央工作台。** 从真实内容入口打开 `/learning`，新建分屏/标签、刷新并核对服务端快照；复习 tab 明确为只读预览，不能在那里提交答案。
@@ -43,7 +43,7 @@ Preconditions:
 ## Gotchas
 
 - 默认环境 capability 为 `reason: no_runtime`，面板不渲染消息输入框。验证“面板可用”必须包含真实不可用文案，不能伪造 textarea。
-- 「Agent 暂不可用」只证明无运行时边界，不证明 Coach 对话、工具授权或模型质量。
+- 「教练暂不可用」只证明无运行时边界，不证明 Coach 对话、工具授权或模型质量。
 - 未生成讲解时 `GET /api/artifacts/explainers` 返回 404，前端回到「未生成」；这是空状态，不是页面异常。
 - 讲解/练习生成和 Coach 回复需要模型。默认 Skill 不调用真实 Provider，相关条目保持 `NOT RUN`。
 - 默认隔离环境没有已存工件（`artifacts` 为空、无 `artifact_ready` 事件），右栏图解入口整体不渲染；真实工件需要 Provider 生成，默认驱动的「真实模型生成」是 `NOT RUN`。已存工件可以从隔离数据目录里的夹具重现，入口本身不依赖 Agent 就绪态（不依赖模型的入口不应随模型不可用而消失）。

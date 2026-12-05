@@ -156,7 +156,7 @@ async function runPrimary(driver) {
   const unitRow = (unitId) => `article[data-unit-id="${unitId}"]`
 
   await driver.goto(`${uiUrl}/upload`)
-  await driver.assertVisible(TARGET.role('heading', '资料中心'))
+  await driver.assertVisible(TARGET.role('heading', '资料库'))
   await driver.assertPageText(`${expectedVersion} 本地版`)
   await driver.assertCount(TARGET.css('[data-materials-status="empty"]'), 1)
   await driver.assertPageText('还没有已保存的资料')
@@ -305,7 +305,7 @@ async function runPrimary(driver) {
 
   await driver.click(TARGET.role('button', '打开教练'))
   await driver.assertVisible(TARGET.role('complementary', 'Agent'))
-  await driver.assertPageText('Agent 暂不可用')
+  await driver.assertPageText('教练暂不可用')
   const capability = await driver.api('/api/agent/capability')
   await driver.writeEvidence('agent-capability.json', `${JSON.stringify(capability, null, 2)}\n`)
   await driver.assertTrue(

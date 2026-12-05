@@ -174,7 +174,7 @@ describe('Issue #159 ⌘K 全局检索与路由处置一致', () => {
     expect(screen.getByTestId('current-path')).toHaveTextContent('/analysis')
 
     dialog = openPalette()
-    fireEvent.click(within(dialog).getByRole('option', { name: /^学习工作区/ }))
+    fireEvent.click(within(dialog).getByRole('option', { name: /^工作区/ }))
     expect(screen.getByTestId('current-path')).toHaveTextContent('/learning')
   })
 })

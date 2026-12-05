@@ -5,18 +5,18 @@
 ## Sub-features
 
 - `F-D02-open`：`[aria-label="打开教练"]` 打开右侧面板。
-- `F-D02-unavailable`：面板里出现 `[data-testid="agent-readiness-state"]`，文本「Agent 暂不可用」，并给出原因码与下一步指引。
+- `F-D02-unavailable`：面板里出现 `[data-testid="agent-readiness-state"]`，文本「教练暂不可用」，并给出原因码与下一步指引。
 - `F-D02-no-call`：整个过程 `provider_calls` 保持 0。
 - `F-D02-model-reply`：真实模型讲解与回复 —— `BLOCKED`（无 Provider 凭据，默认不跑）。
 
 ## How to get to it (user POV)
 
 - 进入任一学习线程 → 右上角「教练」按钮 → 面板从右侧展开。
-- 没有配置 Provider 时面板直接说「Agent 暂不可用」，并指向设置页。
+- 没有配置 Provider 时面板直接说「教练暂不可用」，并指向设置页。
 
 ## Driving it with WebKitWebDriver
 
-`material-journey` 的第 8 步已经覆盖：`[aria-label="打开教练"]` → 等待文本「Agent 暂不可用」→ 断言
+`material-journey` 的第 8 步已经覆盖：`[aria-label="打开教练"]` → 等待文本「教练暂不可用」→ 断言
 `counts-coach-open.json` 的 `provider_calls` 为 0。
 
 ## Gotchas
