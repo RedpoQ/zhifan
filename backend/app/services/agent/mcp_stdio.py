@@ -37,6 +37,7 @@ import json
 import os
 import sys
 import threading
+import traceback
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -64,6 +65,7 @@ from app.services.agent.tools import (
     ToolRisk,
     ToolSpec,
     build_default_catalog,
+    domain_refusal_detail,
 )
 from app.services.agent_store_sqlite import build_store
 
@@ -368,7 +370,26 @@ class McpStdioServer:
                 )
                 return
             except Exception as exc:  # noqa: BLE001 - a tool bug is a failed tool call
-                self._note(f"tool {spec.name} raised {type(exc).__name__}: {exc}")
+                # A domain refusal is not a broken tool (§7.1 rule 5): it keeps a
+                # named reason, the domain's own message and a next step, so the
+                # model corrects the call instead of giving up on the capability.
+                refusal = domain_refusal_detail(exc)
+                if refusal is not None:
+                    self._note(f"tool {spec.name} refused: {type(exc).__name__}: {exc}")
+                    self._respond(
+                        call,
+                        _result_frame(
+                            call.request_id,
+                            _error_result(str(exc), data=refusal),
+                        ),
+                    )
+                    return
+                # Unknown: reported as a failed tool, and the stack is kept in the
+                # log — this one is a bug, not an argument the model can fix.
+                self._note(
+                    f"tool {spec.name} raised {type(exc).__name__}: {exc}\n"
+                    + traceback.format_exc()
+                )
                 self._respond(
                     call,
                     _result_frame(

@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 
+from app.services import activity_service, goal_intent_service, note_service
 from app.services.agent.action_dispatcher import ActionDispatcher
 from app.services.agent.authorization import AuthorizationService
 from app.services.agent.fake_runtime import FakeRuntime
@@ -31,6 +32,7 @@ from app.services.agent.tools import (
     ToolSpec,
     build_default_catalog,
 )
+from app.storage import database
 from tests.agent_support import default_profile
 
 
@@ -59,6 +61,7 @@ class McpHarness:
         authorized_thread_id: str | None = None,
         authorized_thread_revision: int | None = None,
         ready_path: Path | None = None,
+        db_path: Path | str = "unused.sqlite3",
     ) -> None:
         self.store = MemoryAgentStore()
         self.catalog = catalog
@@ -68,7 +71,7 @@ class McpHarness:
             runs=self.runs,
             authorizations=AuthorizationService(self.store),
             catalog=catalog,
-            context=ToolContext(db_path="unused.sqlite3"),
+            context=ToolContext(db_path=db_path),
         )
         record = self.runs.create_run(
             conversation_id="conv-mcp",
@@ -317,6 +320,129 @@ def test_cancelled_call_drops_its_result() -> None:
             time.sleep(0.01)
         assert "dropping result" in mcp.log.getvalue()
     assert not any(frame.get("id") == 7 for frame in mcp.frames())
+
+
+# ---------------------------------------------------------------------------
+# A domain refusal reaches the model as itself (contracts §7.1 rule 5)
+# ---------------------------------------------------------------------------
+
+#: The domain error classes a tool handler may raise, and the reason each one
+#: must keep on the wire. ``LookupError`` is the read services' "this id does not
+#: exist" (``document_reading.read_learning_unit``).
+DOMAIN_REFUSALS = (
+    pytest.param(
+        note_service.NoteError("INVALID_NOTE_INPUT", "标题不能超过 200 个字符。"),
+        "note_error",
+        "INVALID_NOTE_INPUT",
+        id="note_error",
+    ),
+    pytest.param(
+        activity_service.ActivityError("INVALID_EXTERNAL_RECORD", "日期不合法。"),
+        "activity_error",
+        "INVALID_EXTERNAL_RECORD",
+        id="activity_error",
+    ),
+    pytest.param(
+        goal_intent_service.GoalError("INVALID_GOAL_INPUT", "目标标题不能为空。"),
+        "goal_error",
+        "INVALID_GOAL_INPUT",
+        id="goal_error",
+    ),
+    pytest.param(LookupError("学习单元或文档不存在。"), "lookup_error", None, id="lookup_error"),
+)
+
+
+def _raising_handler(raised: BaseException):
+    def handler(_context: ToolContext, _arguments: dict[str, object]) -> ToolResult:
+        raise raised
+
+    return handler
+
+
+@pytest.mark.parametrize(("raised", "reason", "domain_code"), DOMAIN_REFUSALS)
+def test_a_domain_refusal_keeps_its_own_reason(
+    raised: BaseException, reason: str, domain_code: str | None,
+) -> None:
+    """A domain rejection is reported as a rejection, not as a broken tool.
+
+    ``internal_error`` tells the model the tool crashed, so it stops retrying and
+    tells the learner the feature is broken; a named reason plus the domain's own
+    message and a next step let it correct the call instead.
+    """
+
+    with McpHarness(catalog=ToolCatalog([read_spec("test.read", _raising_handler(raised))])) as mcp:
+        mcp.initialize()
+        frame = mcp.call(2, "tools/call", {"name": "test_read", "arguments": {}})
+
+    result = frame["result"]
+    error = result["structuredContent"]["error"]
+    assert result["isError"] is True
+    assert error["reason"] == reason
+    assert error["reason"] != "internal_error"
+    assert error["message"] == str(raised)
+    assert error["nextStep"].strip()
+    if domain_code is None:
+        assert "domainCode" not in error
+    else:
+        assert error["domainCode"] == domain_code
+    assert "failed internally" not in result["content"][0]["text"]
+    assert str(raised) in result["content"][0]["text"]
+
+
+@pytest.mark.parametrize(
+    "raised",
+    [
+        pytest.param(RuntimeError("boom"), id="runtime-error"),
+        pytest.param(ValueError("boom"), id="plain-value-error"),
+        # KeyError / IndexError subclass LookupError; they are handler bugs, not
+        # "the document does not exist" refusals.
+        pytest.param(KeyError("boom"), id="key-error"),
+        pytest.param(IndexError("boom"), id="index-error"),
+    ],
+)
+def test_an_unexpected_failure_is_still_an_internal_error(raised: BaseException) -> None:
+    with McpHarness(catalog=ToolCatalog([read_spec("test.read", _raising_handler(raised))])) as mcp:
+        mcp.initialize()
+        frame = mcp.call(2, "tools/call", {"name": "test_read", "arguments": {}})
+        log = mcp.log.getvalue()
+
+    result = frame["result"]
+    error = result["structuredContent"]["error"]
+    assert error["reason"] == "internal_error"
+    assert "domainCode" not in error
+    assert result["content"][0]["text"] == (
+        f"test.read failed internally ({type(raised).__name__})"
+    )
+    # The diagnostic keeps the stack: an unexpected failure is a bug to fix.
+    assert "Traceback (most recent call last)" in log
+
+
+def _empty_db(tmp_path: Path) -> Path:
+    path = tmp_path / "data" / "index" / "zhifan.sqlite3"
+    database.init_database(path)
+    return path
+
+
+def test_a_missing_unit_is_reported_as_a_lookup_refusal(tmp_path: Path) -> None:
+    """The real ``document.read_unit`` path: an unknown unit is not a crash."""
+
+    with McpHarness(
+        catalog=build_default_catalog(),
+        selected_tools=("document.read_unit",),
+        db_path=_empty_db(tmp_path),
+    ) as mcp:
+        mcp.initialize()
+        frame = mcp.call(2, "tools/call", {
+            "name": "document_read_unit",
+            "arguments": {"documentId": "doc-1", "unitId": "nope"},
+        })
+
+    result = frame["result"]
+    error = result["structuredContent"]["error"]
+    assert result["isError"] is True
+    assert error["reason"] == "lookup_error"
+    assert "学习单元或文档不存在" in error["message"]
+    assert "学习单元或文档不存在" in result["content"][0]["text"]
 
 
 def test_run_config_round_trip_preserves_policy_and_material(tmp_path: Path) -> None:

@@ -183,7 +183,31 @@ def test_create_returns_the_stored_id_and_revision(db_path: Path) -> None:
     assert [row["id"] for row in _notes(db_path)] == [note_id]
 
 
-def test_create_refuses_goal_ids_instead_of_dropping_them(db_path: Path) -> None:
+def test_create_schema_does_not_advertise_goal_ids() -> None:
+    """The schema must not offer a knob the handler refuses (audit #143 §2.4-1).
+
+    A property the model can see and cannot use is worse than a missing one: the
+    model fills it, gets refused, and reads the refusal as "creating notes does
+    not work". §7.2 says ``create_note`` has no goal-link parameter, so the
+    declaration now says the same thing and names the step that does work.
+    """
+
+    spec = build_default_catalog().require(NOTE_CREATE)
+
+    properties = spec.input_schema["properties"]
+    assert isinstance(properties, dict)
+    assert "goalIds" not in properties
+    assert "goal" in spec.description.lower()
+
+
+def test_create_still_refuses_goal_ids_from_an_old_prompt(db_path: Path) -> None:
+    """The schema lost the property; the guard stays for an older caller.
+
+    A refusal is still the only honest answer (creating the note without the
+    link would let the caller believe it exists), but the message has to name the
+    step that works instead of reading like "note creation is unsupported".
+    """
+
     harness = Harness(db_path)
     command = harness.command(
         payload={"title": TITLE, "body": BODY, "goalIds": ["goal-1"]}
@@ -197,6 +221,8 @@ def test_create_refuses_goal_ids_instead_of_dropping_them(db_path: Path) -> None
         "reason": "invalid_arguments",
         "argument": "goalIds",
     }
+    assert "create the note" in str(excinfo.value).lower()
+    assert "then link" in str(excinfo.value).lower()
     # Refused, not "created without the link": nothing was written.
     assert _notes(db_path) == []
 

@@ -15,7 +15,8 @@ tool layer's own judgement calls:
 
 * a non-empty ``goalIds`` is refused rather than dropped (§7.2): ``create_note``
   has no goal-link parameter, so creating the note anyway would let the caller
-  believe the link exists;
+  believe the link exists. The schema does not offer ``goalIds`` at all — a knob
+  only empty values survive is a trap the model walks into;
 * ``patch`` is a whitelist, not a free-form object (§7.3): anything other than
   ``title`` / ``body`` addresses fields owned by another write path.
 
@@ -72,7 +73,9 @@ def _reject_goal_ids(arguments: Mapping[str, object]) -> None:
 
     ``create_note`` has no goal-link parameter, and goal links are a separate
     relation. Creating the note anyway would let the caller believe the link
-    exists.
+    exists. The schema no longer offers ``goalIds`` (the model must not be shown
+    a knob that only empty values survive), so this stays for an older caller
+    and answers with the step that does work rather than a bare "cannot".
     """
     goal_ids = arguments.get("goalIds")
     if goal_ids is None:
@@ -84,7 +87,7 @@ def _reject_goal_ids(arguments: Mapping[str, object]) -> None:
         )
     if goal_ids:
         raise ToolNotAllowed(
-            "note.create cannot link goals: create the note, then link it explicitly",
+            "note.create takes no goal links: create the note, then link it to goals",
             detail={"reason": "invalid_arguments", "argument": "goalIds"},
         )
 
@@ -251,7 +254,10 @@ SPECS: tuple[ToolSpec, ...] = (
         name="note.create",
         group=ToolGroup.NOTE,
         risk=ToolRisk.WRITE,
-        description="Create a note from an explicitly requested title and body.",
+        description=(
+            "Create a note from an explicitly requested title and body. A note is "
+            "not linked to goals here: create it, then link it to goals."
+        ),
         input_schema={
             "type": "object",
             "additionalProperties": False,
@@ -259,7 +265,6 @@ SPECS: tuple[ToolSpec, ...] = (
             "properties": {
                 "title": {"type": "string", "maxLength": 200},
                 "body": {"type": "string"},
-                "goalIds": {"type": "array", "items": {"type": "string"}},
             },
         },
         handler=_note_create,

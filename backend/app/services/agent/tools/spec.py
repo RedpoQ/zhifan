@@ -15,7 +15,10 @@ Rules encoded here:
   UI say "笔记功能尚未就绪" rather than "已完成";
 * a write that commits declares the event it announces (contracts §6.5), next to
   its handler: one owner for the event name and its payload, and the dispatcher
-  remains the only writer of events.
+  remains the only writer of events;
+* a domain refusal keeps its own meaning at the execution boundary (contracts
+  §7.1 rule 5): one table of domain error types maps to a named reason, so no
+  transport can turn "your argument is wrong" into "this tool is broken".
 """
 
 from __future__ import annotations
@@ -28,6 +31,9 @@ from typing import TYPE_CHECKING, Callable, Mapping
 
 from app.services.agent.run_service import AgentError
 from app.services.agent.policy_snapshot import ToolPolicyReason
+from app.services.activity_service import ActivityError
+from app.services.goal_intent_service import GoalError
+from app.services.note_service import NoteError
 
 if TYPE_CHECKING:
     from app.services.agent.learning_context import MaterialContext
@@ -307,4 +313,87 @@ def unwired(name: str, depends_on: str) -> Mapping[str, object]:
         "depends_on": depends_on,
         "unavailable_reason": f"{UNWIRED_REASON} (slice {depends_on})",
     }
+
+
+# ---------------------------------------------------------------------------
+# Domain refusals at the execution boundary (contracts §7.1 rule 5)
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class DomainRefusal:
+    """One domain error class, the reason it keeps on the wire, and the next step.
+
+    Stated once here because every transport reports the same refusal: the frozen
+    domain ``code`` and message travel untouched (§7.1 rule 5 — no new error code),
+    and only the *outer* reason changes from ``internal_error`` to the domain's
+    own name. ``next_step`` is what makes the refusal actionable for the model:
+    a rejection it can correct, rather than a tool it believes is broken.
+    """
+
+    error_type: type[BaseException]
+    reason: str
+    next_step: str
+
+
+#: The domain errors a tool handler may raise. ``NoteError`` / ``ActivityError`` /
+#: ``GoalError`` are ``ValueError`` subclasses carrying a frozen code; a plain
+#: ``ValueError`` is not in this table on purpose, because it is a handler bug.
+DOMAIN_REFUSALS: tuple[DomainRefusal, ...] = (
+    DomainRefusal(
+        NoteError,
+        "note_error",
+        "Fix the note arguments (a title of at most 200 characters, for example) "
+        "and retry: nothing was written. note.create takes no goal links — create "
+        "the note, then link it to goals.",
+    ),
+    DomainRefusal(
+        ActivityError,
+        "activity_error",
+        "Fix the activity arguments (a real calendar day for occurredAt, for "
+        "example) and retry: nothing was recorded.",
+    ),
+    DomainRefusal(
+        GoalError,
+        "goal_error",
+        "Fix the goal arguments and retry: nothing was written.",
+    ),
+)
+
+#: ``document_reading.read_learning_unit`` raises the *builtin* ``LookupError`` for
+#: an id that is not there. Matched by exact type: ``KeyError`` and ``IndexError``
+#: subclass it and are handler bugs, not "this id does not exist" refusals.
+LOOKUP_REFUSAL = DomainRefusal(
+    LookupError,
+    "lookup_error",
+    "Check the ids against the material this run was approved for, then retry.",
+)
+
+
+def domain_refusal_detail(exc: BaseException) -> dict[str, object] | None:
+    """The ``structuredContent.error`` body for a domain refusal, else ``None``.
+
+    ``None`` means "not a refusal we recognise": the caller must report it as an
+    internal error and keep the stack, because that failure is a bug rather than
+    an argument the model can correct.
+    """
+
+    if type(exc) is LookupError:
+        refusal: DomainRefusal | None = LOOKUP_REFUSAL
+    else:
+        refusal = next(
+            (rule for rule in DOMAIN_REFUSALS if isinstance(exc, rule.error_type)),
+            None,
+        )
+    if refusal is None:
+        return None
+    detail: dict[str, object] = {
+        "reason": refusal.reason,
+        "message": str(exc),
+        "nextStep": refusal.next_step,
+    }
+    code = getattr(exc, "code", None)
+    if isinstance(code, str) and code:
+        detail["domainCode"] = code
+    return detail
 
