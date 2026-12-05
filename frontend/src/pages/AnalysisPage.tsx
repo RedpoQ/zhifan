@@ -714,16 +714,21 @@ function ReprocessConfirmDialog({
     }
   }, [triggerRef])
 
+  const onCancelRef = useRef(onCancel)
+  useEffect(() => {
+    onCancelRef.current = onCancel
+  }, [onCancel])
+
   useEffect(() => {
     function onWindowKeyDown(event: globalThis.KeyboardEvent) {
       if (event.key !== 'Escape' || pending) return
       event.preventDefault()
       event.stopPropagation()
-      onCancel()
+      onCancelRef.current()
     }
-    window.addEventListener('keydown', onWindowKeyDown)
-    return () => window.removeEventListener('keydown', onWindowKeyDown)
-  }, [onCancel, pending])
+    window.addEventListener('keydown', onWindowKeyDown, true)
+    return () => window.removeEventListener('keydown', onWindowKeyDown, true)
+  }, [pending])
 
   function containFocus(event: ReactKeyboardEvent<HTMLDivElement>) {
     if (event.key !== 'Tab') return

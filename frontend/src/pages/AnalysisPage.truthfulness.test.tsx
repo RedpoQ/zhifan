@@ -450,7 +450,6 @@ describe('Learning Map content truthfulness', () => {
     await screen.findAllByRole('navigation', { name: '单元学习方式' })
     const trigger = screen.getByRole('button', { name: '重新解析资料' })
 
-    // Cancel button closes dialog and returns focus to trigger
     await user.click(trigger)
     const dialog1 = await screen.findByRole('dialog')
     await user.click(within(dialog1).getByRole('button', { name: '取消' }))
@@ -458,7 +457,6 @@ describe('Learning Map content truthfulness', () => {
     expect(trigger).toHaveFocus()
     expect(api.reprocessDocument).not.toHaveBeenCalled()
 
-    // Esc closes dialog and returns focus to trigger
     await user.click(trigger)
     await screen.findByRole('dialog')
     await user.keyboard('{Escape}')
@@ -466,7 +464,6 @@ describe('Learning Map content truthfulness', () => {
     expect(trigger).toHaveFocus()
     expect(api.reprocessDocument).not.toHaveBeenCalled()
 
-    // Backdrop click closes dialog and returns focus to trigger
     await user.click(trigger)
     const dialog3 = await screen.findByRole('dialog')
     const backdrop = dialog3.parentElement!

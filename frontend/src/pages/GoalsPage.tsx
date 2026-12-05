@@ -114,12 +114,6 @@ function coverageStatusLabel(status: string | null | undefined): string {
   return COVERAGE_STATUS_LABELS[status ?? 'unknown'] ?? '来源已变化'
 }
 
-/**
- * 证据栏文案：只复述目标关联的练习记录自己的有界记录。
- *
- * 无关联时说“证据不足”，不说“能力为零”；有关联时逐项列出支持、反例与覆盖，
- * 不相加、不算掌握率。
- */
 function evidenceLines(
   progress: GoalProgress | null,
 ): Array<{ key: string; text: string; objectiveVersionId?: string }> {
@@ -163,7 +157,6 @@ function evidenceLines(
   return lines
 }
 
-/** 候选练习一行文案：动作、资料、已有证据；不可关联时说明原因。 */
 function evidenceCandidateLabel(candidate: EvidenceCandidate): string {
   const documents =
     candidate.documentTitles.length > 0
