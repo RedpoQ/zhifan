@@ -59,3 +59,20 @@ Windows 手动定位：`Win+R` → 粘贴 `%LOCALAPPDATA%\com.zhifan.desktop\log
 - 接线：`frontend/src-tauri/src/lib.rs`（`setup` 用 `app_log_dir()` 初始化、`get_diagnostic_log_info` / `clear_diagnostic_logs` 命令）。
 - 确定性检查：`frontend/src-tauri/src/tests/log_lifecycle.rs`（事件行只含静态代码与安全字段、时间戳、轮转上限、失败旋转不追加、单行上限、保留清理、清除只删受管文件）。
 - 用户界面：`frontend/src/components/settings/LocalServiceDiagnostics.tsx`。
+
+## 7. `frontend.workspace_visible`（#428）
+
+`frontend.workspace_visible` 是启动门（`frontend/src/components/desktop/AppStartupGate.tsx`）在
+**桌面工作区框架已渲染到 DOM** 时记录一次的事件，无字段、无载荷。命令为
+`record_frontend_workspace_visible`，前端入口 `lib/desktop-api.ts::recordWorkspaceVisible`。
+
+它标记的是「外壳出现」，口径与 `setup.window.shown` 不同：后者是原生窗口显示，前者是
+React 已经挂上左侧导航 / 顶栏 / 内容外框。**它不是「前端 settled」**：
+
+- 它不等待任何业务数据（资料库、今日台、学习列表都还没发请求）；
+- 它不表示页面可交互（依赖后端的写操作在就绪前不可用）；
+- 一个进程一次启动只记录一次，重试不会重复记录。
+
+所以它可以作为 #427 缺失的「前端 settled」指标的下界（`process.start → 框架可见`），
+不能直接当作「数据已就绪」使用。要得到真正的 settled 时间，需要另加一个在首个
+数据页报告 ready 之后记录的事件。

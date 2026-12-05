@@ -2720,6 +2720,16 @@ fn clear_diagnostic_logs(app: tauri::AppHandle) -> Result<u32, String> {
         .map_err(|_| "清除诊断日志失败".to_string())
 }
 
+/// Record that the renderer has the desktop workspace frame on screen (#428).
+///
+/// The event carries no payload — no timing, no path, no user data — and this
+/// command never fails: the marker is diagnostic only, so the UI must not be
+/// able to observe anything from it.
+#[tauri::command]
+fn record_frontend_workspace_visible() {
+    diag(DiagEvent::FrontendWorkspaceVisible);
+}
+
 // ---------------------------------------------------------------------------
 // Generated HTML preview command (open the default browser)
 // ---------------------------------------------------------------------------
@@ -3024,6 +3034,7 @@ pub fn run() {
             get_backend_status,
             get_diagnostic_log_info,
             clear_diagnostic_logs,
+            record_frontend_workspace_visible,
             open_generated_html_preview,
             ipc_send,
             ipc_cancel

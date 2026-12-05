@@ -10,7 +10,14 @@ import { Check, Copy } from 'lucide-react'
 
 import { BrandLogo } from '@/components/ui/BrandLogo'
 import { Icon } from '@/components/ui/icon'
-import { getBackendStatus, startBackend, type BackendStatus } from '@/lib/desktop-api'
+import { DesktopWorkspaceFrame } from '@/components/desktop/DesktopWorkspaceFrame'
+import { setBackendReadiness } from '@/lib/backend-readiness'
+import {
+  getBackendStatus,
+  recordWorkspaceVisible,
+  startBackend,
+  type BackendStatus,
+} from '@/lib/desktop-api'
 import {
   SLOW_THRESHOLD_MS,
   STARTUP_EXIT_DURATION_MS,
@@ -24,14 +31,16 @@ import {
 } from '@/lib/desktop-startup'
 
 /**
- * 桌面端启动门：窗口出现后以与原生窗口一致的 --app-bg 底色等待本地服务，
- * 150ms 内就绪则无动画直接进入工作台，超过 150ms 再淡入极简启动画布，
- * 就绪后 150ms 轻淡出切入工作台。
+ * 桌面端启动门：窗口出现后立即渲染 **桌面工作区框架**（左侧导航、顶栏、内容区外框，
+ * 见 `DesktopWorkspaceFrame`），让用户看到「知返已经打开」；内容区在后端就绪前是加载态，
+ * 不是空态。150ms 内就绪则框架里的加载面不淡入（无闪屏），就绪后 150ms 轻淡出切入真实工作台。
  *
- * 单一事实来源是 Rust 的 `get_backend_status`；本组件只做三件事：
+ * 单一事实来源是 Rust 的 `get_backend_status`；本组件只做四件事：
  * 1. 首次读到 stopped 时发起一次 `start_backend`（Rust setup 已尝试启动，这里只兜底）；
  * 2. 前段快退避轮询（200ms → 400ms → 800ms → 1600ms → 2000ms），由 `deriveStartupView` 派生状态；
- * 3. 失败时提供居中单栏极简恢复画布（Enter 重试、Esc 收起诊断、复制诊断信息）。
+ * 3. 把「未就绪 / 就绪 / 启动失败」写成数据请求闸门的唯一状态（`lib/backend-readiness`），
+ *    让统一 client 在未就绪时排队而不是发出必败请求；
+ * 4. 失败时提供居中单栏极简恢复画布（Enter 重试、Esc 收起诊断、复制诊断信息）。
  *
  * 不读取 AI 配置：没有 API Key 不影响进入基础学习。
  */
@@ -157,6 +166,8 @@ export function AppStartupGate({ children }: AppStartupGateProps) {
   const startInFlightRef = useRef(false)
   const startAttemptedRef = useRef(false)
   const splashVisibleRef = useRef(false)
+  // 「工作区框架已可见」诊断事件只记一次（一个进程一次启动）。
+  const workspaceVisibleRecordedRef = useRef(false)
   const exitTimerRef = useRef<number | undefined>(undefined)
   const diagnosticsRef = useRef<HTMLDetailsElement>(null)
 
@@ -284,6 +295,23 @@ export function AppStartupGate({ children }: AppStartupGateProps) {
   const failure: StartupGateFailure | null = readFailed ? 'read' : startFailed ? 'start' : null
   const view = deriveStartupView({ status, slow, timedOut, failure })
 
+  // 数据请求闸门的唯一写入点：未就绪时业务请求排队，就绪后按序发出，启动失败时
+  // 以一条可执行错误结束（不把注定失败的网络错误留在界面上）。
+  useEffect(() => {
+    if (view.phase === 'initializing') setBackendReadiness('pending')
+    else if (view.phase === 'ready') setBackendReadiness('ready')
+    else setBackendReadiness('failed')
+  }, [view.phase])
+
+  // #428 的只读诊断事件：框架已渲染到 DOM 时记一次 `frontend.workspace_visible`。
+  // 它标记的是「外壳出现」，不是「数据已就绪」，判定口径写在 PR / 文档里。
+  useEffect(() => {
+    if (workspaceVisibleRecordedRef.current) return
+    if (view.phase !== 'initializing') return
+    workspaceVisibleRecordedRef.current = true
+    void recordWorkspaceVisible()
+  }, [view.phase])
+
   const handleRetry = useCallback(() => {
     if (startInFlightRef.current) return
 
@@ -382,61 +410,64 @@ export function AppStartupGate({ children }: AppStartupGateProps) {
 
   const logs = status?.recent_logs ?? []
 
-  // 初始 / 慢启动：同色画布居中单栏，无卡片、无多行叠字；超过 150ms 后淡入。
+  // 初始 / 慢启动：工作区框架已在，内容区是本组件负责的加载面；超过 150ms 后淡入，
+  // 150ms 内就绪则不闪现。数据区不能在这里显示任何「还没有…」的空态。
   if (view.phase === 'initializing') {
     return (
-      <div
-        data-testid="desktop-startup-gate"
-        data-state={view.phase}
-        data-splash-visible={splashVisible ? 'true' : 'false'}
-        className={`flex min-h-dvh flex-col items-center justify-center bg-[var(--app-bg)] px-6 py-8 text-center transition-opacity duration-[var(--duration-micro)] ease-[var(--ease-desktop)] ${
-          splashVisible ? 'opacity-100' : 'pointer-events-none opacity-0'
-        }`}
-      >
-        <div className="flex w-full max-w-sm flex-col items-center gap-6">
-          <BrandLogo size="lg" />
+      <DesktopWorkspaceFrame>
+        <div
+          data-testid="desktop-startup-gate"
+          data-state={view.phase}
+          data-splash-visible={splashVisible ? 'true' : 'false'}
+          className={`flex min-h-0 flex-1 flex-col items-center justify-center px-6 py-8 text-center transition-opacity duration-[var(--duration-micro)] ease-[var(--ease-desktop)] ${
+            splashVisible ? 'opacity-100' : 'pointer-events-none opacity-0'
+          }`}
+        >
+          <div className="flex w-full max-w-sm flex-col items-center gap-6">
+            <BrandLogo size="lg" />
 
-          <div
-            aria-hidden="true"
-            data-testid="startup-indicator"
-            className="h-[2px] w-[120px] overflow-hidden rounded-full bg-[var(--track)]"
-          >
-            <div className="startup-progress-bar" />
-          </div>
-
-          <div
-            role="status"
-            aria-live="polite"
-            aria-busy="true"
-            data-testid="startup-status"
-            className="w-full"
-          >
-            <p className="text-sm text-[var(--secondary)]">{view.message}</p>
-          </div>
-
-          {view.slow && (
-            <div className="flex w-full flex-col items-center gap-4">
-              <button
-                type="button"
-                onClick={requestDiagnostics}
-                className="rounded-control border border-[var(--border)] bg-transparent px-4 py-2 text-sm font-medium text-[var(--ink)] transition-colors hover:bg-[var(--state-hover)]"
-              >
-                {diagnosticsRequested ? '收起诊断' : '查看诊断'}
-              </button>
-              {diagnosticsRequested && (
-                <DiagnosticsPanel
-                  status={status}
-                  view={view}
-                  logs={logs}
-                  detailsRef={diagnosticsRef}
-                  open
-                  onToggle={setDiagnosticsRequested}
-                />
-              )}
+            <div
+              aria-hidden="true"
+              data-testid="startup-indicator"
+              className="h-[2px] w-[120px] overflow-hidden rounded-full bg-[var(--track)]"
+            >
+              <div className="startup-progress-bar" />
             </div>
-          )}
+
+            <div
+              role="status"
+              aria-live="polite"
+              aria-busy="true"
+              data-testid="startup-status"
+              className="w-full"
+            >
+              <p className="text-sm text-[var(--secondary)]">{view.message}</p>
+            </div>
+
+            {view.slow && (
+              <div className="flex w-full flex-col items-center gap-4">
+                <button
+                  type="button"
+                  onClick={requestDiagnostics}
+                  className="rounded-control border border-[var(--border)] bg-transparent px-4 py-2 text-sm font-medium text-[var(--ink)] transition-colors hover:bg-[var(--state-hover)]"
+                >
+                  {diagnosticsRequested ? '收起诊断' : '查看诊断'}
+                </button>
+                {diagnosticsRequested && (
+                  <DiagnosticsPanel
+                    status={status}
+                    view={view}
+                    logs={logs}
+                    detailsRef={diagnosticsRef}
+                    open
+                    onToggle={setDiagnosticsRequested}
+                  />
+                )}
+              </div>
+            )}
+          </div>
         </div>
-      </div>
+      </DesktopWorkspaceFrame>
     )
   }
 

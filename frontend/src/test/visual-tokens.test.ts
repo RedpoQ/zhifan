@@ -131,6 +131,8 @@ const OWNED_UI_FILES = [
   'components/settings/layout/SettingsLayout.tsx',
   'components/settings/layout/SettingsNav.tsx',
   'components/desktop/AppStartupGate.tsx',
+  // #428 新增的就绪前工作区框架：进来就是 0 违规，属于收紧而不是放宽。
+  'components/desktop/DesktopWorkspaceFrame.tsx',
   'pages/GoalsPage.tsx',
   'pages/NotesPage.tsx',
   'pages/SettingsPage.tsx',

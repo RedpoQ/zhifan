@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { MemoryRouter } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import * as desktopApi from '@/lib/desktop-api'
@@ -17,10 +18,15 @@ import { AppStartupGate } from './AppStartupGate'
 vi.mock('@/lib/desktop-api', () => ({
   getBackendStatus: vi.fn(),
   startBackend: vi.fn(),
+  recordWorkspaceVisible: vi.fn(),
 }))
+
+// 就绪前渲染的是工作区框架（含侧栏版本号），测试环境没有 Vite `define` 注入。
+vi.mock('@/lib/version', () => ({ APP_DISPLAY_VERSION: 'v-test' }))
 
 const getBackendStatus = vi.mocked(desktopApi.getBackendStatus)
 const startBackend = vi.mocked(desktopApi.startBackend)
+const recordWorkspaceVisible = vi.mocked(desktopApi.recordWorkspaceVisible)
 
 function backendStatus(overrides: Partial<desktopApi.BackendStatus> = {}): desktopApi.BackendStatus {
   return {
@@ -43,10 +49,14 @@ function backendStatus(overrides: Partial<desktopApi.BackendStatus> = {}): deskt
 }
 
 function renderGate() {
+  // 真实桌面里启动门始终在 Router 内（`DesktopPage` 由路由渲染）：就绪前的外壳
+  // 需要路由上下文来渲染导航，所以这里也必须包一层，而不是给门开一个测试专用口子。
   return render(
-    <AppStartupGate>
-      <div data-testid="workspace">资料库</div>
-    </AppStartupGate>,
+    <MemoryRouter initialEntries={['/']}>
+      <AppStartupGate>
+        <div data-testid="workspace">资料库</div>
+      </AppStartupGate>
+    </MemoryRouter>,
   )
 }
 
@@ -99,6 +109,8 @@ function diagnosticsButton(): HTMLElement {
 beforeEach(() => {
   getBackendStatus.mockResolvedValue(backendStatus())
   startBackend.mockResolvedValue('started')
+  recordWorkspaceVisible.mockResolvedValue(undefined)
+  recordWorkspaceVisible.mockClear()
 })
 
 afterEach(() => {
@@ -144,7 +156,7 @@ describe('AppStartupGate', () => {
 
     renderGate()
 
-    const recovery = await screen.findByTestId('desktop-startup-gate')
+    await screen.findByTestId('desktop-startup-gate')
     // 阶段与失败分类由 `deriveStartupView` 派生，测试读结构而不是读文案。
     //
     // `findBy*` 只保证门存在，而门在「启动中」就已经渲染了：失败分类要等
@@ -157,6 +169,9 @@ describe('AppStartupGate', () => {
       expect(gate).toHaveAttribute('data-reason', 'backend-unavailable')
     })
     // The recovery screen keeps the existing desktop card, retry and diagnostics.
+    // 失败页是与启动中不同的子树（启动中多一层工作区框架），所以这里取**当前**
+    // 节点，不能沿用启动阶段抓到的那个已经脱离文档的元素。
+    const recovery = screen.getByTestId('desktop-startup-gate')
     expect(recovery.querySelector('details')).not.toBeNull()
     expect(screen.queryByTestId('workspace')).not.toBeInTheDocument()
     expect(retryButton()).toBeInTheDocument()
@@ -299,9 +314,9 @@ describe('AppStartupGate', () => {
 
     renderGate()
     // 同 diagnostics 那处：等按钮真的渲染出来再点，不要只等容器出现。
-    const retryEntry = (await within(await screen.findByTestId('desktop-startup-gate')).findAllByRole(
-      'button',
-    ))[0]
+    // 而且必须先等到失败页取代启动中的框架，再在**当前**门里取按钮。
+    await waitFor(() => expect(gate()).toHaveAttribute('data-state', 'error'))
+    const retryEntry = within(gate()).getAllByRole('button')[0]
     if (!retryEntry) throw new Error('retry button not rendered')
     fireEvent.click(retryEntry)
 
@@ -348,9 +363,8 @@ describe('AppStartupGate', () => {
     // 必须先等到「按钮真的渲染出来」再点击。原来的写法只 `findByTestId` 等容器出现，
     // 随即同步取按钮；全量并行跑时 React 慢一拍就取不到按钮而抛错
     // （单跑 5/5 绿、全量稳定红，就是这种竞态）。
-    const buttons = await within(await screen.findByTestId('desktop-startup-gate')).findAllByRole(
-      'button',
-    )
+    await waitFor(() => expect(gate()).toHaveAttribute('data-state', 'error'))
+    const buttons = within(gate()).getAllByRole('button')
     const diagnosticsEntry = buttons.at(-1)
     if (!diagnosticsEntry) throw new Error('diagnostics button not rendered')
     fireEvent.click(diagnosticsEntry)
@@ -447,8 +461,9 @@ describe('AppStartupGate', () => {
 
     // <150ms: splash stays invisible to avoid flash
     expect(gate()).toHaveAttribute('data-splash-visible', 'false')
-    expect(screen.getByTestId('brand-logo').tagName.toLowerCase()).toBe('svg')
-    expect(screen.getByTestId('startup-indicator')).toHaveClass('h-[2px]')
+    // 启动中现在同时有侧栏（另一个品牌标记），所以这两条按「启动面」取，而不是全局。
+    expect(within(gate()).getByTestId('brand-logo').tagName.toLowerCase()).toBe('svg')
+    expect(within(gate()).getByTestId('startup-indicator')).toHaveClass('h-[2px]')
     expect(screen.queryByText('知')).not.toBeInTheDocument()
 
     await act(async () => {
@@ -519,5 +534,107 @@ describe('AppStartupGate', () => {
     // Enter triggers retry and enters workspace
     fireEvent.keyDown(window, { key: 'Enter' })
     expect(await screen.findByTestId('workspace')).toBeInTheDocument()
+  })
+})
+
+/**
+ * #428：后端就绪前显示的是**已经打开的桌面工作区框架**，不是整屏启动画布。
+ * 这里钉住四件事：框架已在、数据未读取时不能渲染成空、依赖后端的写入口不可用
+ * 且有原因、交付的启动失败仍然给重试入口（不永远停在「加载中」）。
+ */
+describe('AppStartupGate workspace frame', () => {
+  function startingBackend() {
+    getBackendStatus.mockResolvedValue(
+      backendStatus({ running: false, healthy: false, status: 'starting' }),
+    )
+  }
+
+  it('shows the shell frame while the backend is still starting, with a loading surface instead of empty data', async () => {
+    vi.useFakeTimers()
+    startingBackend()
+
+    renderGate()
+    await flush()
+
+    // 外壳已在：导航、顶栏、内容外框都按正常形态出现。
+    expect(screen.getByTestId('desktop-workspace-frame')).toBeInTheDocument()
+    expect(screen.getByTestId('workspace-frame-topbar')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '开始新学习' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '目标' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '资料库' })).toBeInTheDocument()
+
+    // 内容区是加载态，不是空态；真正的路由内容还没挂载。
+    expect(splashStatus()).toHaveAttribute('aria-busy', 'true')
+    expect(screen.queryByTestId('workspace')).not.toBeInTheDocument()
+    expect(screen.queryByText(/还没有任何学习内容/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/还没有资料/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/还没有笔记/)).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('我的学习')).not.toBeInTheDocument()
+  })
+
+  it('keeps backend-dependent write entries unavailable with a reason while the backend is starting', async () => {
+    vi.useFakeTimers()
+    startingBackend()
+
+    renderGate()
+    await flush()
+
+    // 未就绪时不提供可点击的写入口：不是点了没反应，而是明确不可用 + 说明原因。
+    expect(screen.queryByRole('button', { name: '导入或新建' })).not.toBeInTheDocument()
+    const importEntry = screen.getByTestId('sidebar-import-trigger')
+    expect(importEntry).toHaveAttribute('aria-disabled', 'true')
+    expect(screen.getByTestId('sidebar-pending-hint')).toHaveTextContent(
+      '本地服务启动中，导入与新建暂不可用。',
+    )
+  })
+
+  it('records one workspace-visible diagnostic event when the frame renders', async () => {
+    vi.useFakeTimers()
+    startingBackend()
+
+    renderGate()
+    await flush()
+
+    expect(recordWorkspaceVisible).toHaveBeenCalledTimes(1)
+
+    // 慢启动、超时都不该重复记录：一个进程一次启动只有一个「框架已可见」。
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(START_TIMEOUT_MS)
+    })
+    expect(recordWorkspaceVisible).toHaveBeenCalledTimes(1)
+  })
+
+  it('replaces the frame with the routed workspace once the backend is ready', async () => {
+    startingBackend()
+
+    renderGate()
+
+    // 先看到外壳，再看到真实工作台：同一个窗口里换内容，不是先白屏再整个出现。
+    expect(await screen.findByTestId('desktop-workspace-frame')).toBeInTheDocument()
+
+    getBackendStatus.mockResolvedValue(backendStatus())
+
+    expect(await screen.findByTestId('workspace')).toBeInTheDocument()
+    expect(screen.queryByTestId('desktop-workspace-frame')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('desktop-startup-gate')).not.toBeInTheDocument()
+  })
+
+  it('still fails visibly with a retry action after the startup timeout instead of loading forever', async () => {
+    vi.useFakeTimers()
+    startingBackend()
+
+    renderGate()
+    await flush()
+    expect(screen.getByTestId('desktop-workspace-frame')).toBeInTheDocument()
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(START_TIMEOUT_MS)
+    })
+
+    expect(gate()).toHaveAttribute('data-state', 'error')
+    expect(retryButton()).toBeInTheDocument()
+    // 失败页面不再保留「加载中」的外壳，也不留一份读失败的错误态在数据区。
+    expect(screen.queryByTestId('desktop-workspace-frame')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('startup-status')).not.toBeInTheDocument()
   })
 })
