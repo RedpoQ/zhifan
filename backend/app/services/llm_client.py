@@ -48,7 +48,14 @@ class LLMResponseError(LLMClientError):
 class LLMClient(Protocol):
     """最小 LLM 客户端协议。"""
 
-    def answer_with_context(self, *, question: str, context: str) -> str:
+    def answer_with_context(
+        self,
+        *,
+        question: str,
+        context: str,
+        max_tokens: int | None = None,
+        timeout_seconds: float | None = None,
+    ) -> str:
         """基于上下文回答问题，返回回答文本。
 
         Raises:
@@ -65,7 +72,14 @@ class LLMClient(Protocol):
 class NotConfiguredLLMClient:
     """未配置的 LLM 客户端，调用时抛出 LLMClientError。"""
 
-    def answer_with_context(self, *, question: str, context: str) -> str:
+    def answer_with_context(
+        self,
+        *,
+        question: str,
+        context: str,
+        max_tokens: int | None = None,
+        timeout_seconds: float | None = None,
+    ) -> str:
         raise LLMClientError(
             "LLM 未配置。请在设置中填写 DeepSeek API Key 后重试。"
         )
@@ -376,7 +390,14 @@ class DeepSeekClient:
     # answer_with_context
     # ------------------------------------------------------------------
 
-    def answer_with_context(self, *, question: str, context: str) -> str:
+    def answer_with_context(
+        self,
+        *,
+        question: str,
+        context: str,
+        max_tokens: int | None = None,
+        timeout_seconds: float | None = None,
+    ) -> str:
         """基于上下文调用 DeepSeek API 回答问题。
 
         Raises:
@@ -410,11 +431,19 @@ class DeepSeekClient:
         else:
             payload["stream"] = False
 
+        # Per-call budget: a caller whose answer is long *and* structured (the
+        # explainer spends 1518 of 2400 completion tokens on reasoning before it
+        # emits any JSON) must be able to ask for more room (#438 soak, 6 of 11
+        # explainer calls truncated at ``finish_reason=length``).
+        effective_max_tokens = (
+            max_tokens if max_tokens is not None else self._max_tokens
+        )
+
         # max_completion_tokens 优先：设置时不发送 max_tokens，避免 MiMo 冲突
         if self._max_completion_tokens is not None:
             payload["max_completion_tokens"] = self._max_completion_tokens
         else:
-            payload["max_tokens"] = self._max_tokens
+            payload["max_tokens"] = effective_max_tokens
 
         # thinking: 仅在显式配置时发送（MiMo / OpenAI-compatible）
         if self._thinking is not None:
@@ -435,7 +464,11 @@ class DeepSeekClient:
 
         try:
             response = httpx.Client(
-                timeout=httpx.Timeout(self._timeout_seconds)
+                timeout=httpx.Timeout(
+                    timeout_seconds
+                    if timeout_seconds is not None
+                    else self._timeout_seconds
+                )
             ).post(url, headers=headers, json=payload)
         except httpx.TimeoutException as exc:
             raise LLMTimeoutError("请求超时。") from exc

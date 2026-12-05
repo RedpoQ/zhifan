@@ -537,6 +537,15 @@ _NO_MATERIAL_MODEL_PROMPT = (
 #: degrade to a plain step-by-step explanation, never leave the user with a 502.
 #: The demo advice degrades too; the product promise is "an explanation", and a
 #: mechanism demo is the upgrade.
+#: The explainer answer is long *and* structured, so it needs its own budget.
+#: #438 soak measured why: of 11 real explainer generations after #444, 6 came
+#: back with ``finish_reason=length`` — 1518 of 2400 completion tokens were
+#: reasoning, and the JSON stopped mid-string. 17 more died at exactly 30.1s,
+#: the client default, while a direct replay of the same prompt took 31.4s.
+#: Both are budget bugs, not content bugs: give the call room and it answers.
+_EXPLAINER_MAX_TOKENS = 6000
+_EXPLAINER_TIMEOUT_SECONDS = 120.0
+
 _STEPS_ONLY_PROMPT = _MODEL_PROMPT.replace(DEMO_CONTRACT_PROMPT, "").replace(
     "mechanism 演示里的 label/note 同样用中文，只写报文与状态本身，不要写解释性段落。", ""
 )
@@ -692,21 +701,46 @@ def _strip_material_anchors(data: dict[str, Any]) -> dict[str, Any]:
     return data
 
 
+class _ProviderFailure(Exception):
+    """A client-side provider failure, carried so the cause reaches the log."""
+
+    def __init__(self, cause: BaseException) -> None:
+        super().__init__(str(cause))
+        self.cause = cause
+
+
+def _generate(client: Any, prompt: str, context: str) -> dict[str, Any]:
+    """One explainer attempt: ask with the explainer budget, then parse."""
+    try:
+        raw = client.answer_with_context(
+            question=prompt,
+            context=context,
+            max_tokens=_EXPLAINER_MAX_TOKENS,
+            timeout_seconds=_EXPLAINER_TIMEOUT_SECONDS,
+        )
+    except (LLMRequestError, LLMResponseError, LLMClientError) as exc:
+        raise _ProviderFailure(exc) from exc
+    return _parse_model_response(raw)
+
+
 def _retry_without_mechanism(
     client: Any, *, no_material: bool, context: str
-) -> str:
-    """Ask again for a plain step-by-step explanation, or fail with the cause.
+) -> dict[str, Any]:
+    """Ask again for a plain step-by-step explanation.
 
     This is the honest degradation the contract always promised: a mechanism
     demo is the upgrade, an explanation is the product. Losing the whole
     explainer because one provider cannot answer the richer prompt is not.
+    A failed parse counts as a failed attempt too — #438 measured 6 of 11
+    explainer calls truncated mid-JSON, and a retry only on client exceptions
+    left those users with a 502 anyway.
     """
     prompt = _STEPS_ONLY_NO_MATERIAL_PROMPT if no_material else _STEPS_ONLY_PROMPT
     try:
-        return client.answer_with_context(question=prompt, context=context)
-    except (LLMRequestError, LLMResponseError, LLMClientError) as exc:
-        logger.warning("explainer step-by-step retry also failed: %r", exc)
-        raise ExplainerError("PROVIDER_REQUEST_FAILED", "AI Provider 请求失败。", 502) from exc
+        return _generate(client, prompt, context)
+    except _ProviderFailure as exc:
+        logger.warning("explainer step-by-step retry also failed: %r", exc.cause)
+        raise ExplainerError("PROVIDER_REQUEST_FAILED", "AI Provider 请求失败。", 502) from exc.cause
 
 
 def _call_model(
@@ -722,14 +756,13 @@ def _call_model(
     )
     prompt = _NO_MATERIAL_MODEL_PROMPT if no_material else _MODEL_PROMPT
     try:
-        raw = client.answer_with_context(question=prompt, context=context)
-    except (LLMRequestError, LLMResponseError, LLMClientError) as exc:
+        data = _generate(client, prompt, context)
+    except (_ProviderFailure, ExplainerError) as exc:
         logger.warning(
             "explainer mechanism prompt failed (%r); retrying without the mechanism contract",
-            exc,
+            getattr(exc, "cause", exc),
         )
-        raw = _retry_without_mechanism(client, no_material=no_material, context=context)
-    data = _parse_model_response(raw)
+        data = _retry_without_mechanism(client, no_material=no_material, context=context)
     if no_material:
         data = _strip_material_anchors(data)
     if force_interactive:

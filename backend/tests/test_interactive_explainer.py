@@ -175,7 +175,7 @@ class FakeModel:
         self.responses = list(responses)
         self.calls: list[tuple[str, str]] = []
 
-    def answer_with_context(self, *, question: str, context: str) -> str:
+    def answer_with_context(self, *, question: str, context: str, **kwargs) -> str:
         self.calls.append((question, context))
         response = self.responses.pop(0) if self.responses else self.responses[-1]
         return json.dumps(response, ensure_ascii=False)
@@ -468,7 +468,7 @@ def test_provider_failure_with_no_cache_writes_no_artifact(
     from app.services.llm_client import LLMRequestError
 
     class FailingModel:
-        def answer_with_context(self, *, question: str, context: str) -> str:
+        def answer_with_context(self, *, question: str, context: str, **kwargs) -> str:
             raise LLMRequestError("connection reset")
 
     monkeypatch.setattr(
@@ -1763,7 +1763,7 @@ def test_provider_failure_retries_without_the_mechanism_contract(monkeypatch) ->
     prompts: list[str] = []
 
     class _Client:
-        def answer_with_context(self, *, question: str, context: str) -> str:
+        def answer_with_context(self, *, question: str, context: str, **kwargs) -> str:
             prompts.append(question)
             if len(prompts) == 1:
                 raise svc.LLMRequestError("HTTP 502：Provider 请求失败。")
@@ -1795,7 +1795,7 @@ def test_both_attempts_failing_surfaces_the_provider_error(monkeypatch) -> None:
     from app.services import interactive_explainer_service as svc
 
     class _Client:
-        def answer_with_context(self, *, question: str, context: str) -> str:
+        def answer_with_context(self, *, question: str, context: str, **kwargs) -> str:
             raise svc.LLMRequestError("HTTP 502：Provider 请求失败。")
 
     monkeypatch.setattr(svc.model_access, "require_client", lambda: (_Client(), "test"))
@@ -1807,3 +1807,78 @@ def test_both_attempts_failing_surfaces_the_provider_error(monkeypatch) -> None:
             db_path=Path("unused.sqlite3"),
         )
     assert excinfo.value.code == "PROVIDER_REQUEST_FAILED"
+
+
+def test_explainer_asks_for_a_budget_big_enough_for_a_structured_answer(monkeypatch) -> None:
+    """#438 soak: 6 of 11 real explainer calls came back truncated mid-JSON.
+
+    1518 of the 2400 completion tokens went to reasoning before any JSON was
+    emitted, and 17 more calls died at exactly the 30.1s client default while a
+    direct replay of the same prompt took 31.4s. Both are budget bugs: the call
+    must ask for more room than the generic default.
+    """
+    from app.services import interactive_explainer_service as svc
+
+    seen: dict[str, object] = {}
+
+    class _Client:
+        def answer_with_context(self, *, question: str, context: str, **kwargs) -> str:
+            seen.update(kwargs)
+            return json.dumps(
+                {
+                    "title": "三次握手",
+                    "summaryMarkdown": "正文 [原文 p.1]",
+                    "complexity": "static_card",
+                    "steps": [{"label": "结论", "text": "确认 ISN。", "page": 1}],
+                },
+                ensure_ascii=False,
+            )
+
+    monkeypatch.setattr(svc.model_access, "require_client", lambda: (_Client(), "test"))
+
+    svc._call_model(
+        {"unit": {"title": "三次握手", "body": "材料"}, "materialScope": "material"},
+        force_interactive=False,
+        db_path=Path("unused.sqlite3"),
+    )
+
+    assert seen["max_tokens"] >= 6000
+    assert seen["timeout_seconds"] >= 120
+
+
+def test_a_truncated_first_answer_still_degrades_to_steps(monkeypatch) -> None:
+    """A parse failure must join the same fallback as a client exception.
+
+    #444 only retried on client exceptions, so the 6 truncated answers it met in
+    the soak still ended as a 502 for the user.
+    """
+    from app.services import interactive_explainer_service as svc
+
+    calls: list[str] = []
+
+    class _Client:
+        def answer_with_context(self, *, question: str, context: str, **kwargs) -> str:
+            calls.append(question)
+            if len(calls) == 1:
+                return '{"title": "三次握手", "summaryMarkdown": "正文停在字符串中'
+            return json.dumps(
+                {
+                    "title": "三次握手",
+                    "summaryMarkdown": "正文 [原文 p.1]",
+                    "complexity": "static_card",
+                    "steps": [{"label": "结论", "text": "确认 ISN。", "page": 1}],
+                },
+                ensure_ascii=False,
+            )
+
+    monkeypatch.setattr(svc.model_access, "require_client", lambda: (_Client(), "test"))
+
+    data = svc._call_model(
+        {"unit": {"title": "三次握手", "body": "材料"}, "materialScope": "material"},
+        force_interactive=False,
+        db_path=Path("unused.sqlite3"),
+    )
+
+    assert len(calls) == 2
+    assert "mechanism" not in calls[1]
+    assert data["title"] == "三次握手"
