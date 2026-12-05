@@ -507,29 +507,45 @@ def update_schedule_state(
 
 
 def list_schedules(
-    conn: sqlite3.Connection, *, session_id: str | None = None, limit: int = 50
+    conn: sqlite3.Connection,
+    *,
+    session_id: str | None = None,
+    states: Sequence[str] | None = None,
+    limit: int = 50,
 ) -> list[sqlite3.Row]:
-    if session_id is None:
-        rows = conn.execute(
-            """
-            SELECT * FROM review_schedules
-            ORDER BY CASE WHEN due_at IS NULL THEN 1 ELSE 0 END, due_at,
-                     created_at DESC, id
-            LIMIT ?;
-            """,
-            (limit,),
-        ).fetchall()
-    else:
-        rows = conn.execute(
-            """
-            SELECT * FROM review_schedules
-            WHERE session_id = ?
-            ORDER BY CASE WHEN due_at IS NULL THEN 1 ELSE 0 END, due_at,
-                     created_at DESC, id
-            LIMIT ?;
-            """,
-            (session_id, limit),
-        ).fetchall()
+    """Explicit due dates first and ascending; unknown dates last, not worst.
+
+    ``states`` narrows the rows **before** ``LIMIT`` runs, the same rule
+    ``list_sessions`` already follows (#395): a caller that only wants the still
+    ``scheduled`` checks never loses them to newer ``reviewed`` ones. When
+    ``states`` is ``None`` the query is the legacy listing: every state, same
+    order, same window.
+    """
+    if states is not None and not states:
+        # `state IN ()` is not valid SQL; an explicit empty selection selects
+        # nothing, which is what the caller asked for.
+        return []
+
+    conditions: list[str] = []
+    parameters: list[object] = []
+    if session_id is not None:
+        conditions.append("session_id = ?")
+        parameters.append(session_id)
+    if states is not None:
+        placeholders = ", ".join("?" for _ in states)
+        conditions.append(f"state IN ({placeholders})")
+        parameters.extend(states)
+    where = f" WHERE {' AND '.join(conditions)}" if conditions else ""
+
+    rows = conn.execute(
+        f"""
+        SELECT * FROM review_schedules{where}
+        ORDER BY CASE WHEN due_at IS NULL THEN 1 ELSE 0 END, due_at,
+                 created_at DESC, id
+        LIMIT ?;
+        """,
+        (*parameters, limit),
+    ).fetchall()
     return list(rows)
 
 

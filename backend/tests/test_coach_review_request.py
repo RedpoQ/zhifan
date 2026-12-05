@@ -273,7 +273,9 @@ def _pack_and_submit(
     monkeypatch.setattr(
         study_thread_service,
         "_pack_model_generation",
-        lambda snapshot, *, focus_hint=None: json.loads(json.dumps(RAW_PACK)),
+        lambda snapshot, *, focus_hint=None, retry_feedback=None: json.loads(
+            json.dumps(RAW_PACK)
+        ),
     )
     pack = study_thread_service.generate_structured_practice_pack(
         thread["id"], db_path=db_path

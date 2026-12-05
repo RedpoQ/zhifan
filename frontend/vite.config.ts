@@ -72,6 +72,12 @@ export default defineConfig({
   server: {
     port: 5173,
     strictPort: true,
+    // 桌面热开发时窗口跟 Vite 同源说话（localhost:5173），由这里转发到开发后端。
+    // 走代理而不用直连，是为了让 devCsp 保持 ``connect-src 'self'``：开发期不放开网络出口。
+    proxy: {
+      '/api': 'http://127.0.0.1:8010',
+      '/health': 'http://127.0.0.1:8010',
+    },
   },
   // Tauri expects a fixed port, fail if port is not available
   clearScreen: false,

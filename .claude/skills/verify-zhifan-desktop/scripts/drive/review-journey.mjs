@@ -29,20 +29,23 @@ import { apiGet, waitFor } from '../lib/w3c.mjs'
  * A copy-based wait breaks whenever the wording changes, and it cannot say which
  * of the three states the app was actually in when the wait expired. The page
  * marks each state with its own testid for exactly this reason.
+ *
+ * The session speaks the W3C verb `executeSync` (POST /execute/sync); it has no
+ * `evaluate`. Passing a function here left the poll throwing `session.evaluate
+ * is not a function` on the first tick, which is what failed the nightly run.
  */
 async function waitEmptyState(session, testId, label) {
   const deadline = Date.now() + 15000
   let last = 'nothing observed'
   while (Date.now() < deadline) {
     const state = await session
-      .evaluate(
-        (emptyId) => {
-          if (document.querySelector(`[data-testid="${emptyId}"]`)) return 'empty'
-          if (document.querySelector('[data-testid$="-loading"]')) return 'loading'
-          if (document.querySelector('[data-testid$="-error"]')) return 'error'
-          return 'pending'
-        },
-        testId,
+      .executeSync(
+        `const emptyId = String(arguments[0])
+         if (document.querySelector('[data-testid="' + emptyId + '"]')) return 'empty'
+         if (document.querySelector('[data-testid$="-loading"]')) return 'loading'
+         if (document.querySelector('[data-testid$="-error"]')) return 'error'
+         return 'pending'`,
+        [testId],
       )
       .catch(() => 'unreachable')
     last = state

@@ -279,7 +279,9 @@ it('prepares learning units before 1-step navigation into unit 1 workbench and s
   fireEvent.click(await screen.findByRole('button', { name: '用这份资料开始学习' }))
   // 开关读取先于生成：生成仍会发生（关闭态保留旧行为），只是晚一个微任务。
   await waitFor(() => expect(api.generateLearningUnits).toHaveBeenCalledExactlyOnceWith('doc-a'))
-  expect(screen.getByRole('button', { name: '正在准备学习单元…' })).toBeDisabled()
+  expect(screen.getByRole('button', { name: '正在打开…' })).toBeDisabled()
+  // 这个动作按开关可能直接进学习地图：忙碌态不能先承诺「准备学习单元」。
+  expect(screen.queryByRole('button', { name: /学习单元/ })).toBeNull()
   expect(screen.getByTestId('entry-route')).toHaveTextContent('/upload')
   expect(localStorage.getItem('zhifan.current-document')).toBeNull()
 

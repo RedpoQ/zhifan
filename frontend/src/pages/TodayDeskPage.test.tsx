@@ -2,9 +2,10 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { generateLearningUnits, uploadDocument } from '@/lib/api'
+import { generateLearningUnits, getUnitsPolicy, uploadDocument } from '@/lib/api'
+import { resetUnitsPolicyCache } from '@/lib/units-policy'
 import { getTodayReviews } from '@/lib/clients/release'
-import { listReviewSessions, type ReviewSession } from '@/lib/clients/review'
+import { listReviewSessions, listTodayChecks, type ReviewSession, type TodayCheckItem } from '@/lib/clients/review'
 import {
   createStudyThread,
   listStudyThreads,
@@ -21,6 +22,7 @@ vi.mock('@/lib/api', async (importOriginal) => {
     uploadDocument: vi.fn(),
     getDocumentById: vi.fn(),
     generateLearningUnits: vi.fn(),
+    getUnitsPolicy: vi.fn(),
   }
 })
 
@@ -30,6 +32,7 @@ vi.mock('@/lib/clients/release', () => ({
 
 vi.mock('@/lib/clients/review', () => ({
   listReviewSessions: vi.fn(),
+  listTodayChecks: vi.fn(),
 }))
 
 vi.mock('@/lib/clients/study-threads', async (importOriginal) => {
@@ -45,6 +48,7 @@ const uploadDocumentMock = vi.mocked(uploadDocument)
 const generateLearningUnitsMock = vi.mocked(generateLearningUnits)
 const getTodayReviewsMock = vi.mocked(getTodayReviews)
 const listReviewSessionsMock = vi.mocked(listReviewSessions)
+const listTodayChecksMock = vi.mocked(listTodayChecks)
 const listStudyThreadsMock = vi.mocked(listStudyThreads)
 const createStudyThreadMock = vi.mocked(createStudyThread)
 
@@ -114,15 +118,40 @@ function makeThreadResult(threadId: string, title: string): CreateStudyThreadRes
   }
 }
 
+function makeCheck(index: number, overrides: Partial<TodayCheckItem> = {}): TodayCheckItem {
+  return {
+    scheduleId: `sch-${index}`,
+    sessionId: `rs-${index}`,
+    dueAt: '2026-01-02T09:00:00Z',
+    dueStatus: 'due',
+    state: 'scheduled',
+    revision: 1,
+    scopeKind: 'note',
+    scope: { noteId: 'note-1', title: `排期 ${index}` },
+    title: `排期 ${index}`,
+    sessionState: 'completed',
+    sourceStatus: 'ready',
+    threadId: null,
+    mastery: null,
+    capabilityConclusion: null,
+    ...overrides,
+  }
+}
+
 describe('TodayDeskPage (S1 + S2)', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     localStorage.clear()
     listReviewSessionsMock.mockResolvedValue([])
+    listTodayChecksMock.mockResolvedValue([])
     getTodayReviewsMock.mockResolvedValue({
       items: [], remainingToday: 0, deferredReason: null,
     })
     listStudyThreadsMock.mockResolvedValue({ threads: [], nextCursor: null })
+    // 允许"立即拆章"的一侧：这些用例描述的是前端一步进入第 1 章的能力。
+    // 开关在模块内缓存，先清缓存再给答案，否则同一文件里后面的用例会读到上一轮的值。
+    resetUnitsPolicyCache()
+    vi.mocked(getUnitsPolicy).mockResolvedValue({ onDemand: false })
   })
 
   it('renders quick-start bar, two body cards, empty states, and removes the long problem form', async () => {
@@ -229,6 +258,62 @@ describe('TodayDeskPage (S1 + S2)', () => {
     )
     await waitFor(() => expect(screen.getByTestId('route-probe')).toHaveTextContent('/threads/thread-unit-1'))
     expect(JSON.parse(localStorage.getItem('zhifan.current-document')!).id).toBe('doc-md-1')
+  })
+
+  it('落地产品默认：按需组织时导入只进资料，不自动拆章也不建线程', async () => {
+    resetUnitsPolicyCache()
+    vi.mocked(getUnitsPolicy).mockResolvedValue({ onDemand: true })
+    uploadDocumentMock.mockResolvedValue({
+      documentId: 'doc-md-2',
+      title: '主动回忆',
+      fileName: 'active.md',
+      pageCount: 1,
+      chunkCount: 2,
+      status: 'ready',
+      errorMessage: null,
+    })
+
+    renderTodayDesk()
+    const quickStart = await screen.findByTestId('today-quick-start')
+    fireEvent.drop(quickStart, {
+      dataTransfer: { files: [new File(['# Active recall'], 'active.md')] },
+    })
+
+    await waitFor(() =>
+      expect(screen.getByTestId('route-probe')).toHaveTextContent('/analysis/doc-md-2'),
+    )
+    // 产品默认是「组织是显式动作」：这两个调用不发生才是对的。
+    expect(generateLearningUnitsMock).not.toHaveBeenCalled()
+    expect(createStudyThreadMock).not.toHaveBeenCalled()
+  })
+
+  it('states what each quick-start entry produces and never promises a prepared study unit', async () => {
+    uploadDocumentMock.mockResolvedValue({
+      documentId: 'doc-ready-1',
+      title: '新资料',
+      fileName: 'fresh.md',
+      pageCount: 1,
+      chunkCount: 1,
+      status: 'ready',
+      errorMessage: null,
+    })
+    // 卡在「取单元/建线程」之前：只有这时能读到导入的最后一个相位文案。
+    generateLearningUnitsMock.mockReturnValue(new Promise(() => {}))
+    renderTodayDesk()
+
+    // 两条入口的差别必须写在一句话里：主题建线程，文件只产资料。
+    const difference = await screen.findByTestId('today-quick-start-difference')
+    expect(difference).toHaveTextContent(/学习线程/)
+    expect(difference).toHaveTextContent(/资料/)
+
+    const quickStart = screen.getByTestId('today-quick-start')
+    fireEvent.drop(quickStart, {
+      dataTransfer: { files: [new File(['# Fresh'], 'fresh.md')] },
+    })
+
+    const progress = await screen.findByText(/正在完成导入/)
+    // 按需组织时导入不会准备学习单元：进度句不能先承诺它。
+    expect(progress.textContent).not.toMatch(/学习单元|章节/)
   })
 
   it('shows at most 5 active/prepared review sessions without overdue totals or red error text', async () => {
@@ -435,5 +520,102 @@ describe('TodayDeskPage (S1 + S2)', () => {
 
     expect(await within(reviewCard).findByText('今天暂时没有待复查项目。')).toBeInTheDocument()
     expect(await within(continueCard).findByText(/还没有进行中的学习记录/)).toBeInTheDocument()
+  })
+
+  it('shows an overdue manual check the session list cannot show, and returns to its thread', async () => {
+    // #119：源会话已结束，所以「复习会话」不会列出它；到期信息只在排期里。
+    listReviewSessionsMock.mockResolvedValue([])
+    listTodayChecksMock.mockResolvedValue([
+      makeCheck(1, { threadId: 't-9', title: '子网掩码边界' }),
+    ])
+
+    renderTodayDesk()
+
+    const list = await screen.findByTestId('today-check-list')
+    expect(list).toHaveTextContent('子网掩码边界')
+    expect(within(list).getByTestId('today-check-status')).toHaveAttribute('data-due-status', 'due')
+    expect(within(list).getByTestId('today-check-status')).toHaveTextContent('已到期')
+    expect(within(list).getByRole('button')).toHaveAttribute('title', '回到来源学习线程')
+
+    fireEvent.click(within(list).getByRole('button'))
+    await waitFor(() => expect(screen.getByTestId('route-probe')).toHaveTextContent('/threads/t-9'))
+  })
+
+  it('keeps due, later and undated manual checks apart instead of counting them as zero', async () => {
+    listTodayChecksMock.mockResolvedValue([
+      makeCheck(1),
+      makeCheck(2, { dueAt: '2026-01-03T09:00:00Z', dueStatus: 'future' }),
+      makeCheck(3, { dueAt: null, dueStatus: 'unknown' }),
+    ])
+
+    renderTodayDesk()
+
+    const list = await screen.findByTestId('today-check-list')
+    const rows = within(list).getAllByRole('listitem')
+    const statuses = rows.map((row) => within(row).getByTestId('today-check-status'))
+    expect(statuses.map((badge) => badge.getAttribute('data-due-status'))).toEqual([
+      'due',
+      'future',
+      'unknown',
+    ])
+    expect(statuses[0]).toHaveTextContent('已到期')
+    expect(statuses[1]).toHaveTextContent(/2026-01-03 复查/)
+    // 没日期不是「今天 0 条」：它带着自己的词出现。
+    expect(statuses[2]).toHaveTextContent('日期未知')
+    expect(screen.getByText('1 项已到期')).toBeInTheDocument()
+
+    // FSRS 队列与手动排期是两张分得开的列表：手动排期行是按钮，FSRS 行才是卡片链接。
+    expect(within(list).queryByRole('link')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('today-due-list')).not.toBeInTheDocument()
+  })
+
+  it('opens a manual check without a thread as the review session in the workspace', async () => {
+    workspaceStore.reset()
+    listTodayChecksMock.mockResolvedValue([makeCheck(4, { threadId: null })])
+
+    renderTodayDesk()
+
+    const list = await screen.findByTestId('today-check-list')
+    const row = within(list).getByRole('button')
+    expect(row).toHaveAttribute('title', '在中央工作区打开这次复查')
+    fireEvent.click(row)
+
+    await waitFor(() => expect(screen.getByTestId('route-probe')).toHaveTextContent('/learning'))
+    const contents = Object.values(workspaceStore.getSnapshot().layout.panes).flatMap((pane) =>
+      pane.tabs.map((tab) => tab.content),
+    )
+    expect(contents).toEqual([{ kind: 'review', id: 'rs-4' }])
+  })
+
+  it('does not turn a manual check without a usable source into a link', async () => {
+    listTodayChecksMock.mockResolvedValue([
+      makeCheck(5, { sessionId: null, sourceStatus: 'missing', threadId: null }),
+    ])
+
+    renderTodayDesk()
+
+    const unavailable = await screen.findByTestId('today-check-unavailable')
+    expect(unavailable).toHaveTextContent('排期 5')
+    expect(unavailable).toHaveTextContent('来源已不可用')
+    expect(within(unavailable).queryByRole('button')).not.toBeInTheDocument()
+    expect(within(unavailable).queryByRole('link')).not.toBeInTheDocument()
+  })
+
+  it('reports a manual schedule read failure instead of an empty list and retries it', async () => {
+    listTodayChecksMock
+      .mockRejectedValueOnce(new Error('排期接口不可达'))
+      .mockResolvedValueOnce([])
+
+    renderTodayDesk()
+
+    const reviewCard = screen.getByTestId('today-review-card')
+    expect(await within(reviewCard).findByTestId('today-check-error')).toHaveTextContent(
+      '排期接口不可达',
+    )
+    expect(within(reviewCard).queryByTestId('today-check-empty')).not.toBeInTheDocument()
+
+    fireEvent.click(within(within(reviewCard).getByTestId('today-check-error')).getByRole('button'))
+
+    expect(await within(reviewCard).findByText('没有手动排期的检查。')).toBeInTheDocument()
   })
 })

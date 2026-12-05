@@ -68,7 +68,7 @@ from app.storage.migrations.m0006_review_sessions import (
     TEACHING_ARTIFACT_KINDS,
 )
 from app.services.review_session_errors import ReviewSessionError
-from app.services.review_session_states import select_states
+from app.services.review_session_states import select_schedule_states, select_states
 from app.storage.review_session_repository import (
     close_teaching_segment as _close_teaching_segment,
     find_feedback_by_dedupe_key,
@@ -1496,17 +1496,16 @@ def list_schedules(
     *,
     db_path: Path | str,
     session_id: str | None = None,
+    states: Sequence[str] | None = None,
     limit: int = 50,
 ) -> list[dict[str, Any]]:
     """Explicit due dates first and ascending; unknown dates last, not worst."""
     with closing(get_readonly_connection(db_path)) as conn:
         conn.execute("BEGIN;")
-        return [
-            _schedule_dict(row)
-            for row in _list_schedules(
-                conn, session_id=session_id, limit=max(1, min(int(limit), 200))
-            )
-        ]
+        rows = _list_schedules(conn, session_id=session_id,
+                               states=select_schedule_states(states),
+                               limit=max(1, min(int(limit), 200)))
+        return [_schedule_dict(row) for row in rows]
 
 
 def defer_check(

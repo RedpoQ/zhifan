@@ -76,7 +76,7 @@ describe('ThreadCoachPane readiness gating (#157)', () => {
     expect(banner).toHaveTextContent(modelGuidance(reason).title)
 
     expect(screen.getByTestId('agent-context-badge')).toBeVisible()
-    expect(screen.queryByLabelText('快捷教学切换')).not.toBeInTheDocument()
+    expect(screen.queryByRole('group', { name: '快捷问法' })).not.toBeInTheDocument()
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
 
     const action = modelGuidance(reason).action
@@ -100,10 +100,38 @@ describe('ThreadCoachPane readiness gating (#157)', () => {
     renderCoachPane()
 
     expect(await screen.findByLabelText('向 AI 教练提问或试讲你的想法')).toBeInTheDocument()
-    expect(screen.getByLabelText('快捷教学切换')).toBeInTheDocument()
+    expect(screen.getByRole('group', { name: '快捷问法' })).toBeInTheDocument()
     expect(screen.queryByRole('group', { name: '教学节奏' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /^(先诊后教|直接拆解|独立试讲)$/ })).not.toBeInTheDocument()
     expect(screen.queryByTestId('thread-coach-unavailable')).not.toBeInTheDocument()
+  })
+
+  it('quick asks send that sentence and never switch the teaching mode (#174)', async () => {
+    getCapabilityMock.mockResolvedValue({
+      runtime_ready: true,
+      profile_ready: true,
+      credential_configured: true,
+      reason: null,
+      selectionReady: true,
+    })
+    const sendSpy = vi.spyOn(agentSession, 'send').mockResolvedValue(true)
+    renderCoachPane()
+
+    const quickAsk = await screen.findByRole('group', { name: '快捷问法' })
+    // 两排 chip 的差别必须在界面上说得出来：这一排直接发送，另一排只填空。
+    const hint = screen.getByText(/直接发给教练/)
+    expect(hint).toHaveTextContent('预设问题只填进输入框')
+    expect(hint.id).toBe('thread-quick-ask-hint')
+    expect(quickAsk).toHaveAttribute('aria-describedby', 'thread-quick-ask-hint')
+
+    const modeBefore = agentSession.getSnapshot().teachingMode
+    fireEvent.click(within(quickAsk).getByRole('button', { name: '给我看个例子' }))
+    await waitFor(() => expect(sendSpy).toHaveBeenCalledTimes(1))
+    // 用户要的是「看个例子」，不是「把教练切到直接讲解」：内部决策不进用户控件。
+    expect(sendSpy.mock.calls[0]?.[0]).toMatch(/反例|对比例子/)
+    expect(agentSession.getSnapshot().teachingMode).toBe(modeBefore)
+
+    sendSpy.mockRestore()
   })
 
   it('submits on Ctrl+Enter / Meta+Enter while ignoring IME composition (#162)', async () => {

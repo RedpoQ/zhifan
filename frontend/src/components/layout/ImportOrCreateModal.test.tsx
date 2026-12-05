@@ -3,7 +3,8 @@ import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ImportOrCreateModal } from '@/components/layout/ImportOrCreateModal'
-import { generateLearningUnits, uploadDocument } from '@/lib/api'
+import { generateLearningUnits, getUnitsPolicy, uploadDocument } from '@/lib/api'
+import { resetUnitsPolicyCache } from '@/lib/units-policy'
 import { createStudyThread, type CreateStudyThreadResult } from '@/lib/clients/study-threads'
 
 vi.mock('@/lib/api', async (importOriginal) => {
@@ -13,6 +14,7 @@ vi.mock('@/lib/api', async (importOriginal) => {
     uploadDocument: vi.fn(),
     getDocumentById: vi.fn(),
     generateLearningUnits: vi.fn(),
+    getUnitsPolicy: vi.fn(),
   }
 })
 
@@ -65,6 +67,8 @@ describe('ImportOrCreateModal format validation & 1-step entry (S2)', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     localStorage.clear()
+    resetUnitsPolicyCache()
+    vi.mocked(getUnitsPolicy).mockResolvedValue({ onDemand: false })
   })
 
   it('aligns accepted formats with backend (.pptx included, .txt removed) and rejects .txt before upload', () => {
@@ -81,8 +85,28 @@ describe('ImportOrCreateModal format validation & 1-step entry (S2)', () => {
 
     fireEvent.change(fileInput, { target: { files: [new File(['hello'], 'notes.txt')] } })
     expect(screen.getByRole('alert')).toHaveTextContent('支持的格式：PDF / Markdown / PPTX / DOCX')
-    expect(screen.getByRole('button', { name: '导入并开始' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '导入资料' })).toBeDisabled()
+    // 导入的产物是可读资料；「自动拆章」不是它做的事（DEF-07、#287）。
+    expect(screen.queryByText(/自动拆分/)).toBeNull()
+    expect(screen.getByText(/可读资料/)).toHaveTextContent('单独一步')
     expect(uploadDocumentMock).not.toHaveBeenCalled()
+  })
+
+  it('粘贴片段新建的是学习线程，文案不冒充「创建章节」', () => {
+    render(
+      <MemoryRouter>
+        <ImportOrCreateModal open onClose={vi.fn()} />
+      </MemoryRouter>,
+    )
+
+    fireEvent.click(screen.getByRole('tab', { name: '粘贴片段' }))
+    // 实际发生的是 createStudyThread(problemStatement = 这段文字)：没有资料、没有章节。
+    expect(screen.getByRole('button', { name: '新建学习线程' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /章节/ })).toBeNull()
+    expect(screen.getByLabelText('粘贴文本片段')).toHaveAttribute(
+      'placeholder',
+      expect.stringContaining('学习线程'),
+    )
   })
 
   it('accepts .pptx and enters unit 1 workbench directly', async () => {
@@ -127,7 +151,7 @@ describe('ImportOrCreateModal format validation & 1-step entry (S2)', () => {
 
     const fileInput = screen.getByLabelText('选择要导入的资料文件')
     fireEvent.change(fileInput, { target: { files: [new File(['pptx-bytes'], 'slides.pptx')] } })
-    fireEvent.click(screen.getByRole('button', { name: '导入并开始' }))
+    fireEvent.click(screen.getByRole('button', { name: '导入资料' }))
 
     await waitFor(() => expect(uploadDocumentMock).toHaveBeenCalledTimes(1))
     await waitFor(() => expect(generateLearningUnitsMock).toHaveBeenCalledWith('doc-pptx'))

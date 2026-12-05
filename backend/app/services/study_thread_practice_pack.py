@@ -28,6 +28,13 @@ from app.services.study_thread_common import (
     require_thread,
     writable_thread_connection,
 )
+# The model call itself (attempt + feedback retry) lives in its own module; the
+# names are re-exported here because this service owns the pack command that
+# ``study_thread_service`` imports them for.
+from app.services.study_thread_pack_generation import (
+    generate_compliant_pack,
+    generate_pack_from_model,
+)
 from app.services.study_thread_pack_items import (
     normalize_pack,
     pack_to_questions,
@@ -255,45 +262,6 @@ def _load_current_pack(
     return pack
 
 
-def generate_pack_from_model(
-    snapshot: Mapping[str, Any], *, focus_hint: str | None
-) -> dict[str, Any]:
-    try:
-        from app.services import study_thread_coaching as coaching
-
-        raw = coaching.generate_structured_pack(snapshot, focus_hint=focus_hint)
-    except ImportError as exc:  # pragma: no cover - module is owned by this slice
-        raise StudyThreadError(
-            "MODEL_GENERATION_FAILED", "模型出题暂不可用，请稍后再试。", 503
-        ) from exc
-    except Exception as exc:  # noqa: BLE001 - map the owner's failure vocabulary
-        from app.services.llm_client import LLMClientError
-        from app.services.model_access import ModelUnavailable
-
-        if isinstance(exc, ModelUnavailable):
-            raise StudyThreadError(
-                "MODEL_NOT_CONFIGURED",
-                getattr(exc, "message", "还没有可用的模型。"),
-                503,
-                details={"reason": exc.reason, "settingsPath": exc.settings_path},
-            ) from exc
-        if isinstance(exc, LLMClientError):
-            raise StudyThreadError(
-                "MODEL_GENERATION_FAILED",
-                "模型出题失败，请稍后再试。",
-                503,
-                details={"reason": type(exc).__name__},
-            ) from exc
-        raise StudyThreadError(
-            "MODEL_GENERATION_FAILED", "模型出题失败，请稍后再试。", 503
-        ) from exc
-    if not isinstance(raw, dict):
-        raise StudyThreadError(
-            "MODEL_GENERATION_FAILED", "模型没有返回可用题包。", 503
-        )
-    return raw
-
-
 def generate_structured_practice_pack(
     thread_id: str,
     *,
@@ -387,9 +355,16 @@ def generate_structured_practice_pack(
             "noteDraft": note_markdown[:MAX_PACK_NOTE_CHARS],
         }
 
-    raw = generate(snapshot, focus_hint=focus)
-    normalized = normalize_pack(
-        pack_id=pack_id, thread_id=identifier, unit_id=unit_id, raw=raw
+    # One model call, plus one feedback retry when the reply breaks a pack rule
+    # (#449); both attempts go through ``generate``, so both are accounted the
+    # same way. A reply that breaks a rule twice raises its own reason here.
+    normalized = generate_compliant_pack(
+        snapshot,
+        focus_hint=focus,
+        generate=generate,
+        validate=lambda raw: normalize_pack(
+            pack_id=pack_id, thread_id=identifier, unit_id=unit_id, raw=raw
+        ),
     )
     questions = pack_to_questions(
         normalized, unit_id=unit_id, content_revision_id=revision

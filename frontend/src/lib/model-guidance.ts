@@ -58,22 +58,24 @@ export const MODEL_GUIDANCE: Record<ModelUnavailableReason, ModelGuidance> = {
     reason: 'no_profile',
     title: '还没有可用的模型',
     stateLabel: '模型未配置',
-    detail: '出题、AI 任务与资料问答都需要先配置一个模型提供商；配置后即可使用。',
+    detail: '出题、AI 任务与资料问答都需要先配置一个模型提供商；配置后即可使用，在此之前本地阅读、笔记与复习不受影响。',
     action: '去设置配置模型',
   },
   no_active_provider: {
     reason: 'no_active_provider',
     title: '还没有选择 Agent 使用的提供商',
     stateLabel: '未选择提供商',
-    detail: '已保存多个提供商时不会自动替你选一个；请先在设置里指定要使用哪一个。',
+    detail: '已保存多个提供商时不会自动替你选一个；请先在设置里指定要使用哪一个。选定前本地阅读、笔记与复习仍可正常使用。',
     action: '去设置选择',
   },
   no_credential: {
     reason: 'no_credential',
     title: '选中的提供商缺少可用的 API Key',
-    stateLabel: '凭证未配置',
-    detail: '这个提供商需要 API Key，但本地还没有可用的凭据；为它填写后即可使用，在此之前不会发起任何模型请求。',
-    action: '去设置填写凭据',
+    // 状态标签只说用户缺的那一样东西（API Key），不用「凭证」这类内部词：
+    // 用户要判断的是「我是不是少填了 Key」，而这个判断得能做得出来。
+    stateLabel: '缺少 API Key',
+    detail: '这个提供商需要 API Key，但本地还没有可用的 Key；为它填写后即可使用，在此之前不会发起任何模型请求。本地阅读、笔记与复习不受影响。',
+    action: '去设置填 API Key',
   },
   ai_disabled: {
     reason: 'ai_disabled',

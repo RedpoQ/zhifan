@@ -13,7 +13,12 @@ import {
   type ImportPhase,
 } from '@/components/workspace/import-material'
 import { getTodayReviews, type TodayReviews } from '@/lib/clients/release'
-import { listReviewSessions, type ReviewSession } from '@/lib/clients/review'
+import {
+  listReviewSessions,
+  listTodayChecks,
+  type ReviewSession,
+  type TodayCheckItem,
+} from '@/lib/clients/review'
 import {
   createStudyThread,
   listStudyThreads,
@@ -29,6 +34,8 @@ import { openContent } from '@/lib/workspace/open-content'
 
 const MAX_TODAY_REVIEW_ITEMS = 5
 const REVIEW_FETCH_LIMIT = 20
+/** 手动排期投影的窗口；服务端先按 scheduled 筛再截断，不看已处理的行。 */
+const TODAY_CHECK_LIMIT = 10
 /**
  * 首页只要「还没结束」的会话。这个选择必须交给服务端：`limit` 是窗口，
  * 在客户端筛「prepared/active」会让更旧的待办被更新的已结束会话挤出窗口。
@@ -66,7 +73,29 @@ const COVERAGE_LABELS = {
 function importPhaseLabel(phase: ImportPhase, fileName: string): string {
   if (phase === 'uploading') return `正在上传 ${fileName}…`
   if (phase === 'processing') return `正在解析 ${fileName}…`
-  return `正在准备第 1 个学习单元并进入工作台…`
+  // 导入的产物是「可读资料」，不是「第 1 个学习单元」：按需组织时这里落到学习
+  // 地图，不建单元也不建线程（DEF-07、#287）。所以进度句只说导入本身。
+  return '正在完成导入并打开这份资料…'
+}
+
+/** 本地日历日，不是把 ISO 串截前 10 位（时区会错开一天）。 */
+function localDateLabel(iso: string | null): string {
+  if (!iso) return '之后'
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return '之后'
+  const month = String(date.getMonth() + 1).padStart(2, '0')
+  const day = String(date.getDate()).padStart(2, '0')
+  return `${date.getFullYear()}-${month}-${day}`
+}
+
+/**
+ * 手动排期行的文案。`dueStatus` 是后端算好的，前端只负责选词：没有日期的
+ * 排期显示为「日期未知」，不会被说成今天到期，也不会被算成 0 条。
+ */
+function checkDueLabel(item: TodayCheckItem): string {
+  if (item.dueStatus === 'due') return '已到期'
+  if (item.dueStatus === 'unknown') return '日期未知'
+  return `${localDateLabel(item.dueAt)} 复查`
 }
 
 function threadCheckpointLine(thread: StudyThreadSummary): string {
@@ -98,6 +127,8 @@ export function TodayDeskPage() {
 
   const [reviewState, setReviewState] = useState<AsyncListState<ReviewSession>>({ status: 'loading' })
   const [reviewReloadNonce, setReviewReloadNonce] = useState(0)
+  const [checkState, setCheckState] = useState<AsyncListState<TodayCheckItem>>({ status: 'loading' })
+  const [checkReloadNonce, setCheckReloadNonce] = useState(0)
   const [dueState, setDueState] = useState<TodayReviewState>({ status: 'loading' })
   const [dueReloadNonce, setDueReloadNonce] = useState(0)
 
@@ -154,6 +185,26 @@ export function TodayDeskPage() {
   }, [dueReloadNonce])
 
   useEffect(() => {
+    let cancelled = false
+    listTodayChecks({ limit: TODAY_CHECK_LIMIT })
+      .then((items) => {
+        if (cancelled) return
+        setCheckState({ status: 'ready', items })
+      })
+      .catch((reason: unknown) => {
+        if (cancelled) return
+        // A failed read is an error, not "nothing is scheduled".
+        setCheckState({
+          status: 'error',
+          message: describeError(reason, '读取手动排期失败'),
+        })
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [checkReloadNonce])
+
+  useEffect(() => {
     return subscribeStudyThreadsChanged(() => {
       setThreadReloadNonce((n) => n + 1)
     })
@@ -188,12 +239,23 @@ export function TodayDeskPage() {
     setDueReloadNonce((n) => n + 1)
   }, [])
 
+  const retryChecks = useCallback(() => {
+    setCheckState({ status: 'loading' })
+    setCheckReloadNonce((n) => n + 1)
+  }, [])
+
   const retryThreads = useCallback(() => {
     setThreadState({ status: 'loading' })
     setThreadReloadNonce((n) => n + 1)
   }, [])
 
   const isBusy = creatingThread || importState !== null
+
+  // 只数后端判为 due 的行。未知日期的排期不算到期的 0，也不因此进这个数。
+  const dueCheckCount =
+    checkState.status === 'ready'
+      ? checkState.items.filter((item) => item.dueStatus === 'due').length
+      : 0
 
   /**
    * 首页是复查的唯一入口（Issue #159：`/review` 已下线）：点一条复查就把这次会话
@@ -203,6 +265,19 @@ export function TodayDeskPage() {
   function openReviewSession(sessionId: string) {
     openContent({ kind: 'review', id: sessionId })
     navigate(WORKSPACE_PATH)
+  }
+
+  /**
+   * 手动排期的续接目的地由后端投影给出（#119）：线程上的排期回线程页继续下一次
+   * 作答，独立会话的排期把那次会话开进工作区。前端不猜目的地，也不自行改写排期
+   * 状态；没有可用来源的行不会被渲染成可点的入口。
+   */
+  function openTodayCheck(item: TodayCheckItem) {
+    if (item.threadId) {
+      navigate(studyThreadPath(item.threadId))
+      return
+    }
+    if (item.sessionId) openReviewSession(item.sessionId)
   }
 
   async function handleFileImport(file: File | null) {
@@ -311,6 +386,14 @@ export function TodayDeskPage() {
             void handleFileImport(event.target.files?.[0] ?? null)
           }}
         />
+
+        {/*
+          #155 的收敛方案 (b)：「主题」与「文件」是两条不同产物的入口，
+          并排放在一起就必须一句话说清各自产出什么。
+        */}
+        <p data-testid="today-quick-start-difference" className="mb-3 text-xs leading-5 text-[var(--secondary)]">
+          输入主题只新建一条学习线程；拖入或选择文件只把资料读进来，之后到「资料库」找它。
+        </p>
 
         <form onSubmit={handleTopicSubmit} className="flex flex-col gap-3 sm:flex-row sm:items-center">
           <div className="min-w-0 flex-1">
@@ -427,6 +510,74 @@ export function TodayDeskPage() {
               ))}
             </ul>
           )}
+
+          <div className="space-y-3 border-t border-[var(--border-soft)] pt-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-xs font-medium text-[var(--secondary)]">手动排期的检查</h3>
+              {dueCheckCount > 0 && (
+                <span className="text-xs tabular-nums text-[var(--secondary)]">
+                  {dueCheckCount} 项已到期
+                </span>
+              )}
+            </div>
+            {checkState.status === 'loading' ? (
+              <p role="status" className="text-sm text-[var(--muted)]" data-testid="today-check-loading">
+                正在读取手动排期…
+              </p>
+            ) : checkState.status === 'error' ? (
+              <div role="alert" data-testid="today-check-error" className="space-y-3 text-sm">
+                <p className="text-[var(--error-text)]">{checkState.message}</p>
+                <Button type="button" variant="secondary" onClick={retryChecks}>
+                  <Icon icon={RotateCw} className="h-5 w-5" />
+                  <span>重试</span>
+                </Button>
+              </div>
+            ) : checkState.items.length === 0 ? (
+              <p className="text-sm text-[var(--secondary)]" data-testid="today-check-empty">
+                没有手动排期的检查。
+              </p>
+            ) : (
+              <ul data-testid="today-check-list" className="divide-y divide-[var(--border-soft)]">
+                {checkState.items.map((item) => (
+                  <li key={item.scheduleId} className="py-1 first:pt-0 last:pb-0">
+                    {item.sourceStatus === 'ready' ? (
+                      <button
+                        type="button"
+                        onClick={() => openTodayCheck(item)}
+                        title={item.threadId ? '回到来源学习线程' : '在中央工作区打开这次复查'}
+                        className="flex w-full items-center justify-between gap-3 rounded-control px-3 py-3 text-left transition-colors hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+                      >
+                        <span className="min-w-0 flex-1 truncate text-sm font-medium text-[var(--ink)]">
+                          {scopeLabel(item)}
+                        </span>
+                        <span
+                          data-testid="today-check-status"
+                          data-due-status={item.dueStatus}
+                          className="shrink-0 text-xs tabular-nums text-[var(--secondary)]"
+                        >
+                          {checkDueLabel(item)}
+                        </span>
+                        <Icon icon={ArrowRight} className="shrink-0 text-[var(--secondary)]" />
+                      </button>
+                    ) : (
+                      <div
+                        data-testid="today-check-unavailable"
+                        data-due-status={item.dueStatus}
+                        className="flex w-full items-center justify-between gap-3 px-3 py-3 text-sm"
+                      >
+                        <span className="min-w-0 flex-1 truncate text-[var(--secondary)]">
+                          {scopeLabel(item)}
+                        </span>
+                        <span className="shrink-0 text-xs text-[var(--secondary)]">
+                          来源已不可用
+                        </span>
+                      </div>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
 
           {(dueState.status !== 'ready' ||
             dueState.reviews.items.length > 0 ||

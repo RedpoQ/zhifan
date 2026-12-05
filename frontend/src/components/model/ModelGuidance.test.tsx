@@ -66,6 +66,14 @@ describe('ModelGuidance：一处引导，多处复用', () => {
     expect(block.textContent).not.toMatch(/不可用|出错|失败|装配|运行时/)
   })
 
+  it('状态词只说用户缺什么或能做什么，不用实现词', () => {
+    // no_credential 缺的就是 API Key：用户据此能判断“我是不是少填了 Key”。
+    expect(MODEL_GUIDANCE.no_credential.stateLabel).toContain('API Key')
+    for (const guidance of Object.values(MODEL_GUIDANCE)) {
+      expect(guidance.stateLabel).not.toMatch(/凭证|运行时|routing|profile/i)
+    }
+  })
+
   it('未知或缺失的 reason 归到同一句通用引导，不透传服务端原话', () => {
     renderGuidance(undefined)
     expect(screen.getByTestId('model-guidance')).toHaveAttribute('data-model-reason', 'unknown')
