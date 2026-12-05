@@ -712,7 +712,14 @@ def test_thread_wire_is_json_serializable(tmp_path: Path, owner: _ThreadOwner) -
 
     wire = _resolve(_db(tmp_path), study_thread_id="thr-1").to_wire()
 
-    assert set(wire) == {"goal", "material", "thread", "learningState", "stamp"}
+    assert set(wire) == {
+        "goal",
+        "material",
+        "thread",
+        "learningState",
+        "recall",
+        "stamp",
+    }
     json.dumps(wire, ensure_ascii=False)
 
 

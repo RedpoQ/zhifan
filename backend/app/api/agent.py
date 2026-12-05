@@ -232,6 +232,7 @@ class LearningContextPayload(BaseModel):
     material: dict[str, object] | None = None
     thread: dict[str, object] | None = None
     learningState: dict[str, object] | None = None
+    recall: dict[str, object] | None = None
     stamp: dict[str, object] = Field(default_factory=dict)
 
 
@@ -676,6 +677,8 @@ _STAMP_KEYS = (
     "contentRevisionId",
     "materialFingerprint",
     "contextFingerprint",
+    "recalledIds",
+    "recallFingerprint",
     "threadRevision",
     "noteRevision",
     "noteFingerprint",

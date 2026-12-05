@@ -824,11 +824,16 @@ def test_context_requires_a_preview_stamp_in_the_api(tmp_path: Path) -> None:
         "/api/agent/runs",
         json={
             "input": "hi",
+            # The preview's *complete* stamp: since #487 the recall set is part of
+            # what the user agreed to send, like the note revision or the material
+            # fingerprint (the panel spreads the whole stamp).
             "context": {
                 "goalId": goal["id"],
                 "goalIntentVersionNo": stamp["goalIntentVersionNo"],
                 "contextFingerprint": stamp["contextFingerprint"],
                 "snapshotAt": stamp["snapshotAt"],
+                "recalledIds": stamp["recalledIds"],
+                "recallFingerprint": stamp["recallFingerprint"],
             },
         },
     )

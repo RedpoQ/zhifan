@@ -46,38 +46,51 @@ or material).
 from __future__ import annotations
 
 import hashlib
-import json
 import sqlite3
 from contextlib import closing, contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Iterator, Mapping
+from typing import TYPE_CHECKING, Iterator, Mapping
 
 from app.services import (
     document_reading,
     goal_intent_service,
-    goal_progress_service,
     note_service,
     review_session_service,
 )
 from app.services.agent import prompt as prompt_builder
 from app.services.agent import study_thread_source
+
+#: The learning-state snapshot moved to ``learning_state_projection`` so this
+#: module keeps its G11 file-size budget. Every name stays importable here because
+#: the prompt contract and its tests read them from this module.
+from app.services.agent.learning_state_projection import (  # noqa: E402,I001
+    DUE_NOT_PROVIDED_REASON,
+    MAX_SNAPSHOT_GOAL_CHARS,
+    MAX_SNAPSHOT_ITEMS,
+    MAX_SNAPSHOT_JUDGMENT_CHARS,
+    MAX_SNAPSHOT_NOTES_CHARS,
+    MAX_SNAPSHOT_REVIEW_CHARS,
+    MAX_SNAPSHOT_WEAKNESS_CHARS,
+    NOT_PROVIDED,
+    SNAPSHOT_READ_WINDOW,
+    WEAKNESS_SOURCE,
+    bounded_mapping as _bounded_mapping,
+    bounded_records as _bounded_records,
+    resolve_learning_state as _resolve_learning_state,
+    unit_weaknesses as _read_unit_weaknesses,
+)
 from app.services.agent.run_service import AgentError
-from app.storage import get_readonly_connection
-from app.storage import repositories as storage_repositories
+
+if TYPE_CHECKING:  # pragma: no cover - typing only; the import is local at runtime
+    from app.services.agent.recall_projection import RecallProjection
 
 #: Honest character budget for the material excerpt. Not derived from any
 #: provider's context window: the routed model's limit is not known to this
 #: adapter, so the product states its own bound and tells the user it truncated.
 MAX_MATERIAL_CHARS = 1_200
 MAX_GOAL_DESCRIPTION_CHARS = 800
-MAX_SNAPSHOT_GOAL_CHARS = 1_000
-MAX_SNAPSHOT_JUDGMENT_CHARS = 1_000
-MAX_SNAPSHOT_NOTES_CHARS = 2_000
-MAX_SNAPSHOT_REVIEW_CHARS = 1_200
-MAX_SNAPSHOT_WEAKNESS_CHARS = 1_200
-MAX_SNAPSHOT_ITEMS = 5
 #: Study thread budgets. The artifact body is one Markdown note: 2 400 characters is
 #: enough to critique a spoken-report draft and small enough to keep the prompt
 #: honest; the checkpoint window is a count, not a time window, because the
@@ -91,17 +104,17 @@ THREAD_NOTE_HEAD_CHARS = 800
 THREAD_NOTE_TAIL_CHARS = 1_600
 MAX_THREAD_QUOTE_CHARS = 240
 MAX_THREAD_CHECKPOINTS = 4
+#: Long-term-memory recall budgets (``docs/architecture/LONGTERM_MEMORY_CONTRACT.md``
+#: §4.2). Deliberately their own constants: recall spans several owners where the
+#: checkpoint window is one thread, so reusing `MAX_THREAD_CHECKPOINTS` would give
+#: one number two meanings. The per-candidate summary reuses the quote bound for
+#: the same reason it exists: it is text quoted into the prompt.
+MAX_RECALL_ITEMS = 3
+MAX_RECALL_CHARS = 600
 #: The thread's binding may be absent or unusable; the states are the owner's
 #: vocabulary (bundle ``artifactNoteState`` / ``sourceState``) plus ``none``.
 THREAD_NOTE_STATES = frozenset({"ready", "missing", "deleted"})
 THREAD_SOURCE_STATES = frozenset({"none", "ready", "missing", "unlocatable"})
-#: Rows read from an owner whose query has no scope parameter. A read that fills
-#: the window is a lower bound, never "complete" (that is what ``countComplete``
-#: and ``windowFull`` report).
-SNAPSHOT_READ_WINDOW = 200
-#: Explicit "this fact is not provided" state. It is never rendered as 0 or empty.
-NOT_PROVIDED = "not_provided"
-DUE_NOT_PROVIDED_REASON = "owned_by_overview_local_calendar"
 #: Reading statuses whose text may be sent. ``PAGE_SCOPE`` is page/slide level.
 MATERIAL_STATUSES = frozenset({"RESOLVED", "PAGE_SCOPE"})
 MATERIAL_TRUNCATION_MARK = "…（节选到此为止）"
@@ -333,6 +346,13 @@ class LearningContext:
     thread: ThreadContext | None = None
     learning_state: dict[str, object] | None = None
     snapshot_at: str | None = None
+    #: The long-term-memory recall projection (LONGTERM_MEMORY_CONTRACT §4).
+    #: ``None`` only for a context that was never resolved (a hand-built literal
+    #: in a test); every resolved context carries a projection, including the
+    #: ``none``/``unavailable`` states - "no candidates" must not be confused
+    #: with "recall never ran". It is part of the model view, so the preview
+    #: fingerprint covers the exact recall text.
+    recall: "RecallProjection | None" = None
 
     def __bool__(self) -> bool:
         return self.goal is not None or self.material is not None or self.thread is not None
@@ -343,6 +363,7 @@ class LearningContext:
             "material": None if self.material is None else self.material.to_wire(),
             "thread": None if self.thread is None else self.thread.to_wire(),
             "learningState": self.learning_state,
+            "recall": None if self.recall is None else self.recall.to_wire(),
             "stamp": {**self.stamp(), "snapshotAt": self.snapshot_at},
         }
 
@@ -389,6 +410,19 @@ class LearningContext:
                 else self.thread.note.fingerprint
             ),
             "contextFingerprint": prompt_builder.context_fingerprint(self._model_view()),
+            # The recall set is part of what the user previewed: the ids in the
+            # order they were sent, plus a digest of the rendered recall text. A
+            # database change that would recall something else therefore cannot
+            # ride in behind an unchanged ``contextFingerprint`` alone - the error
+            # names the field that moved.
+            "recalledIds": (
+                [] if self.recall is None else list(self.recall.recalled_ids())
+            ),
+            "recallFingerprint": (
+                None
+                if self.recall is None
+                else prompt_builder.recall_fingerprint(self.recall.to_wire())
+            ),
             "snapshotAt": self.snapshot_at,
         }
 
@@ -400,6 +434,7 @@ class LearningContext:
             "material": None if self.material is None else self.material.to_wire(),
             "thread": None if self.thread is None else self.thread.to_wire(),
             "learningState": self.learning_state,
+            "recall": None if self.recall is None else self.recall.to_wire(),
         }
 
 
@@ -486,14 +521,26 @@ def resolve_learning_context(
             if goal is not None or material is not None or thread is not None
             else None
         )
-    return LearningContext(
+    resolved = LearningContext(
         goal=goal,
         material=material,
         thread=thread,
         learning_state=learning_state,
         snapshot_at=as_of if learning_state is not None else None,
     )
+    # The recall projection is the read-side selector of
+    # `docs/architecture/LONGTERM_MEMORY_CONTRACT.md` §4: it runs **after** the
+    # context is resolved and **before** anything is rendered, so a preview and a
+    # run render the same bytes. The import is local because that module is built
+    # on this one's public vocabulary: keeping it at module level would close an
+    # import cycle (G6), and duplicating the budget constants or the scope check
+    # there is exactly the second source of truth #148 forbids.
+    from app.services.agent import recall_projection
 
+    return replace(
+        resolved,
+        recall=recall_projection.recall_prior_records(resolved, db_path=db_path),
+    )
 
 def _resolve_thread(thread_id: str, *, db_path: Path | str) -> ThreadContext:
     """Project the thread owner's read-only bundle into what a run may send.
@@ -607,6 +654,30 @@ def _thread_scope(
     if document_id is None and bound.get("documentId") and bound.get("learningUnitId"):
         return str(bound["documentId"]), str(bound["learningUnitId"])
     return document_id, learning_unit_id
+
+
+def require_thread_scope(
+    thread: ThreadContext | None,
+    *,
+    document_id: str | None,
+    learning_unit_id: str | None,
+    note_id: str | None,
+) -> tuple[str | None, str | None]:
+    """Public name for the one scope check, for readers outside this module.
+
+    Not a second comparator: it calls :func:`_thread_scope` and nothing else. It
+    exists because the recall projection (``recall_projection``) must refuse a
+    context whose material is not the thread's binding *before* it reads
+    anything, and importing the private name across modules is forbidden (G7).
+    The rule, its error and its code stay in one place.
+    """
+
+    return _thread_scope(
+        thread,
+        document_id=document_id,
+        learning_unit_id=learning_unit_id,
+        note_id=note_id,
+    )
 
 
 def _resolve_thread_note(
@@ -816,303 +887,6 @@ def _typed_read_errors() -> Iterator[None]:
         ) from exc
 
 
-def _resolve_learning_state(
-    *,
-    db_path: Path | str,
-    goal: GoalContext | None,
-    material: MaterialContext | None,
-    as_of: str,
-) -> dict[str, object]:
-    """Build a bounded, read-only projection from the existing domain readers.
-
-    Ownership notes (docs/ARCHITECTURE_CONTRACT.md §5): this function **projects**
-    facts and never decides them. Weaknesses come from the live owner
-    (``weakness_items`` via ``list_current_weakness_items``); whether a review is
-    *due* is decided by the Overview's local-calendar rule, which has no backend
-    owner, so it is explicitly ``not_provided`` here and no date is compared.
-    """
-    now = as_of
-    goal_detail = goal_intent_service.get_goal(goal.id, db_path=db_path) if goal else None
-    progress = goal_progress_service.read_goal_progress(goal.id, db_path=db_path) if goal else None
-    intent = goal_detail.get("intent") if isinstance(goal_detail, Mapping) else None
-    criteria = intent.get("completionCriteria") if isinstance(intent, Mapping) else None
-    if not isinstance(criteria, str) or not criteria.strip():
-        criteria = None
-    progress_facts = progress.get("progress", {}) if isinstance(progress, Mapping) else {}
-    plan_facts = progress_facts.get("taskCompletion", {}) if isinstance(progress_facts, Mapping) else {}
-    report_facts = progress_facts.get("selfReport", {}) if isinstance(progress_facts, Mapping) else {}
-    judgment_facts = progress_facts.get("evidenceConclusion", {}) if isinstance(progress_facts, Mapping) else {}
-    if isinstance(report_facts, Mapping):
-        report_facts = {
-            **report_facts,
-            "source": "goal_progress_service.read_goal_progress (sourceType=user_report)",
-            "timestamp": now,
-        }
-    goal_timestamp = str(intent.get("updatedAt") or now) if isinstance(intent, Mapping) else now
-    user_reported_facts: dict[str, object] = {
-        "source": "goal_intent_service.get_goal",
-        "timestamp": goal_timestamp,
-        "completionCriteria": criteria,
-        "planTaskProgress": plan_facts,
-        "selfReport": report_facts,
-    } if goal is not None else {}
-    system_judged_facts: dict[str, object] = {
-        "source": "goal_progress_service.read_goal_progress",
-        "timestamp": now,
-        "evidenceConclusion": judgment_facts,
-    } if goal is not None else {}
-    observed: dict[str, object] = {
-        "source": "goal_progress_service.read_goal_progress; review_session_service; note_service; storage.repositories.list_current_weakness_items",
-        "timestamp": now,
-    }
-    if goal is not None:
-        observed["activityCompletion"] = (
-            progress_facts.get("activityCompletion")
-            if isinstance(progress_facts, Mapping)
-            else None
-        )
-
-    sessions = review_session_service.list_sessions(
-        db_path=db_path, limit=SNAPSHOT_READ_WINDOW
-    )
-    relevant_sessions = []
-    for row in sessions:
-        scope = row.get("scope") or {}
-        matches_goal = goal is not None and scope.get("goalId") == goal.id
-        matches_unit = material is not None and scope.get("documentId") == material.document_id and scope.get("unitId") == material.learning_unit_id
-        if matches_goal or matches_unit:
-            relevant_sessions.append(row)
-    session_ids = {str(row["id"]) for row in relevant_sessions}
-    responses = []
-    for row in relevant_sessions:
-        detail = review_session_service.get_session(str(row["id"]), db_path=db_path)
-        responses.extend(detail.get("records", {}).get("responses", []))
-    responses.sort(key=lambda row: (str(row.get("occurredAt") or ""), str(row.get("id") or "")), reverse=True)
-    latest_assessment = next((row for row in responses if row.get("selfAssessment") in {"understood", "partial", "unsure"}), None)
-    raw_schedules = review_session_service.list_schedules(
-        db_path=db_path, limit=SNAPSHOT_READ_WINDOW
-    )
-    schedules = [row for row in raw_schedules if str(row.get("sessionId")) in session_ids]
-    # The owner returns schedules ascending by due time, unknown dates last. The
-    # earliest scheduled one is therefore the first ``scheduled`` row: selected
-    # by state and passed through verbatim, with no date comparison here.
-    next_schedule = next(
-        (
-            row
-            for row in schedules
-            if row.get("state") == "scheduled" and isinstance(row.get("dueAt"), str)
-        ),
-        None,
-    )
-    window_full = (
-        len(raw_schedules) >= SNAPSHOT_READ_WINDOW
-        or len(sessions) >= SNAPSHOT_READ_WINDOW
-    )
-    next_scheduled: object
-    if next_schedule is not None:
-        next_scheduled = {
-            "value": next_schedule["dueAt"],
-            "timestamp": next_schedule.get("updatedAt") or next_schedule.get("createdAt"),
-            "source": "review_session_service.list_schedules",
-        }
-    elif window_full:
-        # The read window is full: a later page may hold the earliest schedule.
-        next_scheduled = {"state": NOT_PROVIDED, "reason": "schedule_window_full"}
-    else:
-        next_scheduled = None
-    review = {
-        "source": "review_session_service.list_schedules/get_session",
-        "timestamp": now,
-        # Due-ness is owned by the Overview (local calendar day, ``scheduled``
-        # only). The backend has no such projection, so it is not guessed here.
-        "due": {"state": NOT_PROVIDED, "reason": DUE_NOT_PROVIDED_REASON},
-        "windowFull": window_full,
-        "lastSelfAssessment": None if latest_assessment is None else {
-            "value": latest_assessment["selfAssessment"],
-            "timestamp": latest_assessment.get("occurredAt"),
-            "source": "review_session_service.get_session",
-        },
-        "nextScheduledAt": next_scheduled,
-        "schedules": _bounded_records([
-            {**row, "source": "review_session_service.list_schedules", "timestamp": row.get("updatedAt") or row.get("createdAt")}
-            for row in schedules
-        ], MAX_SNAPSHOT_REVIEW_CHARS - 400, "复习排期"),
-    }
-    observed["review"] = review
-
-    notes_result = note_service.list_notes(db_path=db_path, limit=SNAPSHOT_READ_WINDOW)
-    notes: list[dict[str, object]] = []
-    linked_note_ids = {
-        str((row.get("scope") or {}).get("noteId"))
-        for row in relevant_sessions if row.get("scopeKind") == "note"
-    }
-    for row in notes_result["items"]:
-        by_goal = goal is not None and goal.id in row.get("goalIds", [])
-        by_review = str(row["id"]) in linked_note_ids
-        if not (by_goal or by_review):
-            continue
-        body = str(row.get("bodyMarkdown") or "")
-        summary = next((line.strip(" #\\t") for line in body.splitlines() if line.strip()), "")[:180]
-        notes.append({"title": row["title"], "summary": summary, "association": "goal" if by_goal else "review_scope", "source": "note_service.list_notes", "timestamp": row.get("updatedAt")})
-    notes.sort(key=lambda row: (str(row.get("timestamp") or ""), str(row["title"])), reverse=True)
-    observed["relatedNotes"] = {
-        "source": "note_service.list_notes",
-        "timestamp": now,
-        "sourceLimitReached": notes_result["total"] > len(notes_result["items"]),
-        **_bounded_records(notes, MAX_SNAPSHOT_NOTES_CHARS - 250, "笔记"),
-    }
-
-    scorer_results: list[dict[str, object]] = []
-    if material is None:
-        # Weaknesses are scoped to one learning unit. Without a selected unit the
-        # fact is not provided, which is different from "0 weaknesses".
-        observed["weaknesses"] = {
-            "source": WEAKNESS_SOURCE,
-            "timestamp": now,
-            "state": NOT_PROVIDED,
-            "reason": "requires_selected_learning_unit",
-        }
-    else:
-        weakness = _read_unit_weaknesses(db_path=db_path, material=material)
-        scorer_results = weakness.scorer_results
-        observed["weaknesses"] = {
-            "source": WEAKNESS_SOURCE,
-            "timestamp": now,
-            "scope": "selected learning unit",
-            "count": weakness.count,
-            "countComplete": weakness.complete,
-            **_bounded_records(
-                weakness.items,
-                MAX_SNAPSHOT_WEAKNESS_CHARS - 350,
-                "弱点摘要",
-                max_items=3,
-            ),
-        }
-    if scorer_results:
-        system_judged_facts["scorerResults"] = _bounded_records(
-            scorer_results,
-            MAX_SNAPSHOT_JUDGMENT_CHARS - 300,
-            "判分结果",
-        )
-    user_reported = _bounded_mapping(
-        user_reported_facts, MAX_SNAPSHOT_GOAL_CHARS, "目标事实"
-    )
-    system_judged = _bounded_mapping(
-        system_judged_facts, MAX_SNAPSHOT_JUDGMENT_CHARS, "判分事实"
-    )
-    return {"user_reported": user_reported, "system_judged": system_judged, "observed": observed}
-
-
-WEAKNESS_SOURCE = "storage.repositories.list_current_weakness_items"
-
-
-@dataclass(frozen=True, slots=True)
-class _UnitWeaknesses:
-    count: int
-    complete: bool
-    items: list[dict[str, object]]
-    scorer_results: list[dict[str, object]]
-
-
-def _read_unit_weaknesses(
-    *, db_path: Path | str, material: MaterialContext
-) -> _UnitWeaknesses:
-    """Weaknesses of one unit from the live owner (read-only, current revision).
-
-    ``list_current_weakness_items`` is document-scoped, newest first, without a
-    limit. The window is applied here: when it is full, ``count`` is a lower
-    bound and ``complete`` is false. ``unknown`` never becomes a weakness - the
-    writer (``answer_service``) only records ``wrong``/``partial``.
-    """
-
-    with closing(get_readonly_connection(db_path)) as conn:
-        rows = storage_repositories.list_current_weakness_items(
-            conn, material.document_id
-        )
-        window = rows[:SNAPSHOT_READ_WINDOW]
-        matching = [
-            row for row in window if row["learning_unit_id"] == material.learning_unit_id
-        ]
-        items: list[dict[str, object]] = []
-        scorer_results: list[dict[str, object]] = []
-        for row in matching:
-            summary = row["missing_point"] or row["concept"] or row["error_reason"] or ""
-            items.append(
-                {
-                    "summary": str(summary).strip()[:180],
-                    "timestamp": row["created_at"],
-                    "source": WEAKNESS_SOURCE,
-                }
-            )
-        for row in matching[:3]:
-            for attempt in storage_repositories.list_answer_attempts(
-                conn, row["question_id"]
-            ):
-                if attempt["id"] == row["attempt_id"]:
-                    scorer_results.append(
-                        {
-                            "result": attempt["result"],
-                            "timestamp": attempt["created_at"],
-                            "source": "storage.repositories.list_answer_attempts",
-                        }
-                    )
-                    break
-    return _UnitWeaknesses(
-        count=len(matching),
-        complete=len(rows) < SNAPSHOT_READ_WINDOW,
-        items=items,
-        scorer_results=scorer_results,
-    )
-
-
-def _bounded_mapping(
-    facts: dict[str, object], limit: int, label: str
-) -> dict[str, object]:
-    """Bound one fact group, preserving provenance and an honest omission count."""
-    metadata = {key: facts[key] for key in ("source", "timestamp") if key in facts}
-    visible = dict(facts)
-    omitted = 0
-    remaining = [key for key in facts if key not in metadata]
-    while True:
-        candidate: dict[str, object] = {
-            **visible,
-            "limitChars": limit,
-            "chars": len(json.dumps(visible, ensure_ascii=False, sort_keys=True)),
-            "omitted": omitted,
-        }
-        if omitted:
-            candidate["truncation"] = f"{label}已截断，还有 {omitted} 条未显示"
-        encoded_size = len(json.dumps(candidate, ensure_ascii=False, sort_keys=True))
-        if encoded_size <= limit or not remaining:
-            candidate["chars"] = encoded_size
-            return candidate
-        visible.pop(remaining.pop(), None)
-        omitted += 1
-
-
-def _bounded_records(
-    items: list[dict[str, object]], limit: int, label: str, *, max_items: int = MAX_SNAPSHOT_ITEMS
-) -> dict[str, object]:
-    visible: list[dict[str, object]] = []
-    used = 0
-    for item in items:
-        size = len(json.dumps(item, ensure_ascii=False, sort_keys=True))
-        if len(visible) >= max_items or used + size > limit:
-            break
-        visible.append(item)
-        used += size
-    omitted = len(items) - len(visible)
-    result: dict[str, object] = {
-        "items": visible,
-        "limitChars": limit,
-        "chars": used,
-        # ``omitted`` is always a number: 0 is a real "nothing was cut", and a
-        # missing value is never read as 0. ``truncation`` exists only when cut.
-        "omitted": omitted,
-    }
-    if omitted:
-        result["truncation"] = f"{label}已截断，还有 {omitted} 条未显示"
-    return result
 
 
 #: Stamp fields that must match exactly: they name *which* goal, material, note
@@ -1127,6 +901,11 @@ _STRICT_STAMP_FIELDS = (
     "learningUnitId",
     "contentRevisionId",
     "materialFingerprint",
+    # The recall set a preview showed (LONGTERM_MEMORY_CONTRACT §5.1). Same table,
+    # no second comparison function: what was recalled is part of what the user
+    # agreed to send.
+    "recalledIds",
+    "recallFingerprint",
 )
 #: The thread's own mutable content: the thread owner auto-saves the artifact
 #: note and bumps the thread revision on every checkpoint. Forward-only advances
@@ -1333,6 +1112,8 @@ __all__ = [
     "MATERIAL_TRUNCATION_MARK",
     "MAX_GOAL_DESCRIPTION_CHARS",
     "MAX_MATERIAL_CHARS",
+    "MAX_RECALL_CHARS",
+    "MAX_RECALL_ITEMS",
     "MAX_THREAD_CHECKPOINTS",
     "MAX_THREAD_NOTE_CHARS",
     "MAX_THREAD_PROBLEM_CHARS",
@@ -1354,5 +1135,6 @@ __all__ = [
     "fingerprint",
     "note_binding_from_context",
     "require_same_context",
+    "require_thread_scope",
     "resolve_learning_context",
 ]
