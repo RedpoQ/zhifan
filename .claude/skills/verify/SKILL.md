@@ -82,10 +82,23 @@ VERIFY_DRIVER=playwright bash scripts/verify-backend-flow.sh          # 固定�
 VERIFY_PROFILE=real bash scripts/verify-backend-flow.sh               # 固定 profile 档，同上
 ```
 
-- **ego（默认）**：真实 ego lite 浏览器。用绝对路径调用（PATH 上的 `ego-browser` 可能是断链，`VERIFY_EGO_BIN` 可覆盖）。它跑在 Windows 上，所以证据目录与 `sample.md` 经 `wslpath -w` 转成 UNC 路径；配置内联进任务脚本（ego 不继承 shell 环境），脚本副本留在 logs 的 ego-driver-task-<phase>.mjs，完整输出在 logs 的 ego-driver.log。边界：`goto` 只等 `load`（Vite 的 HMR socket 让 `networkidle` 不收敛）；标题层级用 `h<level>` 等价物；容器内定位只支持 button/link/tab；快照 ref 跨进程失效，驱动只用名字或 CSS 定位。
-- **Playwright**：原来的无头 Chromium，每次新建 context。无 ego 的机器或需要与 CI 对齐时用 `--driver playwright`；不带参数时 ego 缺失会自动退到这里，输出会写明「本次 PASS 不代表 ego 路径通过」。没有 profile 概念，`--profile` 对它无效（会打印一行说明）。
+- **ego（默认）**：真实 ego lite 浏览器。它跑在 Windows 上，所以证据目录与 `sample.md` 经 `wslpath -w` 转成 UNC 路径；配置内联进任务脚本（ego 不继承 shell 环境），脚本副本留在 logs 的 ego-driver-task-<phase>.mjs，完整输出在 logs 的 ego-driver.log。边界：`goto` 只等 `load`（Vite 的 HMR socket 让 `networkidle` 不收敛）；标题层级用 `h<level>` 等价物；容器内定位只支持 button/link/tab。
+- **ego 版本必须与正在运行的应用一致**：`ego-browser` 通过 `mojo.CitroLabs.egolite.<版本>` 命名管道连到 ego lite 应用，`Application/Current` 只是跟随自动更新的指针。版本不一致时 CLI 只会回一句 `Failed to connect to ego_cli bootstrap`（实测要 30s 才吐），看起来像旅程失败。驱动先读管道名确认正在运行的版本，再用 `Application/<版本>/ego-browser.exe`；对不上时直接 `BLOCKED` 并说明是版本问题（常见原因：刚自动升级但应用没重启）。`VERIFY_EGO_BIN` 仍可覆盖，覆盖值也会先探测连通性。
+- **ego 定位按可访问名**：旅程描述的是「名字」= 可访问名。ego 的 `:text-is` 匹配的是元素文本，像大纲按钮那种 `aria-label="Active recall"` 但正文里还挂着「12 字 · 1 段」的控件会 0 命中（#410）。ego 又不接受选择器列表（逗号判非法），所以容器内定位按 `[aria-label="…"]` → `:text-is("…")` 的顺序探测。新控件请确保有可访问名（`aria-label` 或纯文本子节点）；两者都没有的元素不在可定位范围内。
+- **Playwright**：原来的无头 Chromium，每次新建 context。无 ego 的机器或需要与 CI 对齐时用 `--driver playwright`；不带参数时 ego 不可用会自动退到这里，输出会写明「本次 PASS 不代表 ego 路径通过」。没有 profile 概念，`--profile` 对它无效（会打印一行说明）。
 
 两条路径的断言都是普通抛错，错误信息同时给出期望值与实际值；结果文件名与字段一致，`verify-backend-flow.sh` 的 jq 断言对两者都适用。
+
+### 失败要能区分「驱动环境」与「被测应用」
+
+每次失败都会写 `browser-failure.json`，其中 `failureKind` 是两件事之一：
+
+| `failureKind` | 含义 | 看哪里 |
+| --- | --- | --- |
+| `assertion` | 被测应用的行为不符（或驱动定位/等待失败） | `error` 字段、`99-failure.png`、`browser.log` |
+| `evidence-capture` | 应用的断言已经过了，是截图/ARIA 快照没拿到（例如 `Page.captureScreenshot` 超时） | `evidenceFailure` 字段 + `<步骤>.capture-failure.json` |
+
+`assertions.passed` 是失败前的真实通过数；`evidence-capture` 不再被读成「刚过的几条断言失败」。注意这不是放宽标准：截图没拿到仍然是失败，证据缺口的步骤不能算通过。
 
 ### profile 档：clean（默认）与 real
 

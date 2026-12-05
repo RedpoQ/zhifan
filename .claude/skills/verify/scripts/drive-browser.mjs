@@ -28,7 +28,7 @@
  */
 import { execFile, spawn } from 'node:child_process'
 import { constants as fsConstants } from 'node:fs'
-import { access, appendFile, mkdir, readFile, writeFile } from 'node:fs/promises'
+import { access, appendFile, mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -37,8 +37,10 @@ import { runSession } from './lib/journey.mjs'
 const scriptDir = path.dirname(fileURLToPath(import.meta.url))
 const repoRoot = path.resolve(scriptDir, '../../../..')
 const frontendPackage = path.resolve(repoRoot, 'frontend/package.json')
-const DEFAULT_EGO_BIN = '/mnt/c/Program Files/Citro Labs/ego lite/Application/Current/ego-browser.exe'
+const EGO_APP_DIR = '/mnt/c/Program Files/Citro Labs/ego lite/Application'
+const DEFAULT_EGO_BIN = path.join(EGO_APP_DIR, 'Current/ego-browser.exe')
 const EGO_TIMEOUT_MS = 15 * 60 * 1000
+const EGO_PROBE_TIMEOUT_MS = 45_000
 
 const evidence = process.env.VERIFY_EVIDENCE
 const uiUrl = process.env.VERIFY_UI_URL
@@ -121,13 +123,150 @@ function resolveRequestedProfile(argv) {
 }
 
 async function resolveEgoBin() {
-  const candidate = process.env.VERIFY_EGO_BIN ?? DEFAULT_EGO_BIN
-  try {
-    await access(candidate, fsConstants.X_OK)
-    return { path: candidate }
-  } catch (error) {
-    return { path: null, reason: `${candidate} 不可执行（${error.code ?? error.message}）` }
+  const override = process.env.VERIFY_EGO_BIN
+  if (override) {
+    try {
+      await access(override, fsConstants.X_OK)
+    } catch (error) {
+      return { path: null, reason: `${override} 不可执行（${error.code ?? error.message}）` }
+    }
+    const probe = await probeEgoBin(override)
+    if (probe.ok) return { path: override, version: 'VERIFY_EGO_BIN' }
+    return {
+      path: null,
+      reason: `${override}（VERIFY_EGO_BIN）连不上正在运行的 ego lite：${probe.detail ?? `退出码 ${probe.code}`}`,
+    }
   }
+  const running = await runningEgoVersions()
+  if (running === null) return probeEveryEgoBin()
+  if (!running.length) {
+    return {
+      path: null,
+      reason: '没有检测到正在运行的 ego lite（不存在 mojo.CitroLabs.egolite.* 管道）。先把 ego lite 应用启动起来，再重跑同一命令。',
+    }
+  }
+  const tried = []
+  for (const version of running) {
+    const bin = path.join(EGO_APP_DIR, version, 'ego-browser.exe')
+    try {
+      await access(bin, fsConstants.X_OK)
+    } catch (error) {
+      tried.push(`${version}: ${bin} 不可执行`)
+      continue
+    }
+    const probe = await probeEgoBin(bin)
+    if (probe.ok) return { path: bin, version: `${version}（与正在运行的应用一致）` }
+    tried.push(`${version}: ${probe.detail ?? `退出码 ${probe.code}`}`)
+  }
+  return {
+    path: null,
+    reason:
+      `正在运行的 ego lite 是 ${running.join('、')}，但没有可用的同版本 ego-browser（${tried.join('；')}）。` +
+      '常见原因：ego lite 刚自动升级但应用没重启。重启 ego lite，或用 VERIFY_EGO_BIN 指到与正在运行版本匹配的 ego-browser.exe。',
+  }
+}
+
+/**
+ * `Application/Current` 是跟随 ego lite 自动更新的指针：CLI 升到 0.6.4.31 而应用还在
+ * 0.6.4.28 时，ego-browser 只会回一句 "Failed to connect to ego_cli bootstrap"（#410 实测：
+ * 那句要说 30s 才吐），把驱动环境问题说成旅程失败。ego-browser 通过
+ * `mojo.CitroLabs.egolite.<版本>` 命名管道连到**正在运行**的那个应用，所以先读管道名，
+ * 直接把版本对齐；读不到管道时才逐个探测。
+ */
+async function runningEgoVersions() {
+  const pwsh = process.env.VERIFY_PWSH ?? '/mnt/c/Program Files/PowerShell/7/pwsh.exe'
+  const query = "Get-ChildItem \\\\.\\pipe\\ | Where-Object Name -match 'egolite' | Select-Object -ExpandProperty Name"
+  const output = await new Promise((resolve) => {
+    execFile(pwsh, ['-NoProfile', '-Command', query], { timeout: 20_000 }, (error, stdout) => resolve(error ? null : stdout))
+  })
+  if (output === null) return null
+  return output
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((name) => name.match(/egolite\.(.+)$/)?.[1] ?? null)
+    .filter(Boolean)
+}
+
+/** 读不到管道时（无 pwsh）的退路：按已安装版本逐个探测。 */
+async function probeEveryEgoBin() {
+  const tried = []
+  for (const candidate of [{ version: 'Current', bin: DEFAULT_EGO_BIN }, ...(await installedEgoBins())]) {
+    try {
+      await access(candidate.bin, fsConstants.X_OK)
+    } catch (error) {
+      tried.push(`${candidate.version}: 不可执行`)
+      continue
+    }
+    const probe = await probeEgoBin(candidate.bin)
+    if (probe.ok) return { path: candidate.bin, version: candidate.version }
+    tried.push(`${candidate.version}: ${probe.detail ?? `退出码 ${probe.code}`}`)
+  }
+  if (!tried.length) return { path: null, reason: `${DEFAULT_EGO_BIN} 不存在` }
+  return {
+    path: null,
+    reason:
+      `没有能与正在运行的 ego lite 连上的 ego-browser（逐个探测：${tried.join('；')}）。` +
+      'ego lite 应用没启动就先把应用打开；启动了但版本不同，就用 VERIFY_EGO_BIN 指到匹配的 ego-browser.exe。',
+  }
+}
+
+/**
+ * `Application/Current` 是跟随 ego lite 自动更新的指针：CLI 升到 0.6.4.31 而应用还在
+ * 0.6.4.28 时，ego-browser 只会回一句 "Failed to connect to ego_cli bootstrap"，把驱动
+ * 环境问题说成旅程失败（#410）。ego-browser 通过 `mojo.CitroLabs.egolite.<版本>` 管道
+ * 连到**正在运行**的那个应用，所以按已安装版本逐个探测，选出真的能连上的那个。
+ */
+async function installedEgoBins() {
+  const entries = await readdir(EGO_APP_DIR, { withFileTypes: true }).catch(() => [])
+  return entries
+    .filter((entry) => entry.isDirectory() && /^\d+(\.\d+)*$/.test(entry.name))
+    .map((entry) => entry.name)
+    .sort((left, right) => compareEgoVersions(right, left))
+    .map((version) => ({ version, bin: path.join(EGO_APP_DIR, version, 'ego-browser.exe') }))
+}
+
+/** 版本号降序比较；`0.6.4.31` 排在 `0.6.4.28` 前。 */
+function compareEgoVersions(left, right) {
+  const leftParts = left.split('.').map(Number)
+  const rightParts = right.split('.').map(Number)
+  for (let index = 0; index < Math.max(leftParts.length, rightParts.length); index += 1) {
+    const difference = (rightParts[index] ?? 0) - (leftParts[index] ?? 0)
+    if (difference) return difference
+  }
+  return 0
+}
+
+/** 真的连一次 ego 运行时；只认退出码 0 且跑出了探测输出。
+ *  连不上时 CLI 要 ~30s 才吐那句 bootstrap 错误，所以超时定得很宽（45s），
+ *  超时时也把已收到的输出带出来，供诊断用。 */
+function probeEgoBin(bin) {
+  return new Promise((resolve) => {
+    let output = ''
+    let finished = false
+    const tail = () => output.split('\n').map((line) => line.trim()).filter(Boolean).slice(-1)[0] ?? null
+    const finish = (result) => {
+      if (finished) return
+      finished = true
+      clearTimeout(timer)
+      resolve(result)
+    }
+    const child = spawn(bin, ['nodejs', '-e', 'console.log("ego-probe-ok")'], { stdio: ['ignore', 'pipe', 'pipe'] })
+    const timer = setTimeout(() => {
+      child.kill('SIGTERM')
+      finish({ ok: false, detail: `探测超时 ${EGO_PROBE_TIMEOUT_MS}ms${tail() ? `，最后输出：${tail()}` : ''}` })
+    }, EGO_PROBE_TIMEOUT_MS)
+    child.stdout.on('data', (chunk) => {
+      output += chunk.toString('utf8')
+    })
+    child.stderr.on('data', (chunk) => {
+      output += chunk.toString('utf8')
+    })
+    child.on('error', (error) => finish({ ok: false, detail: `${bin} 不可执行：${error.message}` }))
+    child.on('close', (code) => {
+      finish({ ok: code === 0 && output.includes('ego-probe-ok'), code, detail: tail() })
+    })
+  })
 }
 
 function toWindowsPath(linuxPath) {
@@ -380,9 +519,21 @@ function createPlaywrightDriver({ page, context, browser, actionLog, pageErrors,
       await appendFile(actionLog, `${JSON.stringify(row)}\n`)
     },
 
+    /** 与 ego 驱动一致：截图失败打 `evidenceFailure` 标记，不冒充断言失败（#410）。 */
     async proof(name) {
-      await page.screenshot({ path: path.join(evidence, `${name}.png`), fullPage: true })
-      await writeFile(path.join(evidence, `${name}.aria.txt`), await page.locator('body').ariaSnapshot())
+      const capture = async (stage, act) => {
+        try {
+          await act()
+        } catch (error) {
+          const failure = { artifact: name, stage, message: String(error?.message ?? error).split('\n')[0], url: page.url() }
+          await writeFile(path.join(evidence, `${name}.capture-failure.json`), `${JSON.stringify(failure, null, 2)}\n`).catch(() => {})
+          throw Object.assign(new Error(`证据捕获失败 ${name}（${stage}）：${failure.message}（URL ${failure.url}）`), {
+            evidenceFailure: failure,
+          })
+        }
+      }
+      await capture('screenshot', () => page.screenshot({ path: path.join(evidence, `${name}.png`), fullPage: true }))
+      await capture('aria-snapshot', async () => writeFile(path.join(evidence, `${name}.aria.txt`), await page.locator('body').ariaSnapshot()))
       await driver.action('proof-captured', { artifact: name })
     },
 
@@ -537,6 +688,7 @@ async function main() {
   }
   const ego = await resolveEgoBin()
   if (ego.path) {
+    console.log(`[drive-browser] ego 选用 version=${ego.version} bin=${ego.path}`)
     await runEgoDriver(ego.path, profile)
     return
   }
