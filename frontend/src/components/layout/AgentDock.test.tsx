@@ -150,9 +150,24 @@ function sendButton(): HTMLElement {
 const DRAFT = '未发送的草稿'
 const QUESTION = '解释一下二分查找'
 
+/**
+ * 展开面板并等输入框**真正可交互**再返回。
+ *
+ * 面板的聚焦契约分两次提交落地：`AgentDock` 在开合效果里推进 `focusToken`，
+ * `AgentComposer` 下一次提交才把焦点交给输入框。`findByRole` 在输入框刚进 DOM 时
+ * 就返回了，于是调用方在“焦点还没落地”的窗口里自己 `focus()` 别的控件、再把按键
+ * 交给 `userEvent`（它至少让出一个宏任务），待落地的聚焦会从别的控件上抢走焦点，
+ * 按键打进 textarea 而不是目标元素——#492 的 details 键盘用例就这样偶发失败
+ * （实测 3/300：`focusin summary` → `focusin textarea` → `keydown Enter on textarea`）。
+ *
+ * 等的是面板本来就有的那份聚焦结果（同文件「就绪态展开面板时自动把焦点移入
+ * #agent-input」断言的那一条），不是放宽任何断言。
+ */
 async function openComposer() {
   fireEvent.click(agentTrigger())
-  return screen.findByRole('textbox')
+  const textbox = await screen.findByRole('textbox')
+  await waitFor(() => expect(document.activeElement).toBe(textbox))
+  return textbox
 }
 
 /** 打开标题行的「⋯」菜单，返回它所在的 `<details>`（菜单内容的定位根）。 */
