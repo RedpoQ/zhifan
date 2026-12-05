@@ -287,6 +287,31 @@ class Desktop:
 # ---------------------------------------------------------------------------
 
 
+def cmd_capability(args: argparse.Namespace, desktop: Desktop) -> int:
+    """Poll the Agent readiness until it settles, or the budget runs out.
+
+    Assembly is asynchronous (the app's business endpoints do not wait for it),
+    so a single read can catch "assembling" and look like a failure.
+    """
+    deadline = time.monotonic() + args.wait
+    body: dict = {}
+    while time.monotonic() < deadline:
+        status, payload = desktop.call("GET", "/api/agent/capability")
+        body = payload if isinstance(payload, dict) else {}
+        state = body.get("runtime_state")
+        print(
+            f"HTTP {status} runtime_state={state} runtime_ready={body.get('runtime_ready')} "
+            f"reason={body.get('reason')!r} provider={body.get('activeProviderId')!r} "
+            f"auth={body.get('authStatus')!r}",
+            flush=True,
+        )
+        if body.get("runtime_ready") or state in {"unavailable", "failed", "rejected"}:
+            break
+        time.sleep(3.0)
+    _dump("capability", body)
+    return 0 if body.get("runtime_ready") else 1
+
+
 def _dump(label: str, value: object, *, limit: int = 6000) -> None:
     text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, indent=2)
     print(f"{label}: {text[:limit]}")
@@ -443,6 +468,10 @@ def main(argv: list[str]) -> int:
     call.add_argument("--form-type", default="text/markdown")
     call.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT)
     call.set_defaults(func=cmd_call)
+
+    capability = sub.add_parser("capability", help="Agent 运行时就绪吗（异步装配，会等）")
+    capability.add_argument("--wait", type=float, default=120.0)
+    capability.set_defaults(func=cmd_capability)
 
     flow = sub.add_parser("flow", help="import → organize → thread → explain → practice → today")
     flow.add_argument("markdown")
