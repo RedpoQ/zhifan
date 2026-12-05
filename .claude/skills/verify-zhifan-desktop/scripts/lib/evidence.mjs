@@ -80,6 +80,25 @@ export class Evidence {
     return row
   }
 
+  /**
+   * One scenario inside a journey that proves more than one promise.
+   *
+   * #442 is two acceptance items (a wrong answer is queued across a restart, and
+   * the learner can resume that card the next time), so one flat directory of
+   * numbered proofs would force a reader to guess which proof answers which item.
+   * A scope is a full Evidence in its own subdirectory: its own numbering, its
+   * own `actions.jsonl`, its own `db-*.json`. Nothing about the parent changes,
+   * so a single-promise journey reads exactly as before.
+   */
+  async scope(name, { title } = {}) {
+    const child = new Evidence({ runDir: this.runDir, scenario: `${this.scenario}/${name}` })
+    child.dir = path.join(this.dir, name)
+    await child.init()
+    if (title) await child.writeText('scenario.txt', `${title}\n`)
+    this.scopes = [...(this.scopes ?? []), child]
+    return child
+  }
+
   async writeJson(name, value) {
     const file = path.join(this.dir, name)
     await writeFile(file, `${JSON.stringify(value, null, 2)}\n`)

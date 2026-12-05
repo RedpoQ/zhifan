@@ -341,6 +341,10 @@ bash scripts/backend-python.sh -m pytest tests/test_ipc_journey.py \
 **不跑什么**：
 
 - 需要 Provider 的场景、`scripts/run_coach_evals.py --run`、任何真实模型调用。
+- `restart-continue-journey`（#442 跨重启继续学）：它的 A2 项要求「用应用自己的关闭控件退出」，Linux 通道上做不到
+  （产品无应用内退出控件、WSLg 的 Weston 标题栏 WebDriver 点不到、Tauri `window.close()` 被 ACL 拒绝），
+  当前跑出来是 `FAIL`，进 nightly 只会把每晚变红。断言与缺口见
+  [断点恢复功能文件](../.claude/skills/verify-zhifan-desktop/features/resume-restart.md)，操作者按需手动执行。
 - Windows 原生验收：本 runner 是 Linux，没有 Windows 侧驱动会话。Windows 档在 Windows 上用 cua 通道（§3.1）
   由操作者本机跑，不进 nightly。
 - 探索性 REPL `.claude/skills/verify-zhifan-desktop/scripts/explore.mjs`：它没有可判定的断言，nightly 跑它只烧时间。
