@@ -43,7 +43,7 @@ describe('StudyThreadsEntryPage (#157 & #154)', () => {
       </MemoryRouter>,
     )
 
-    const submitBtn = await screen.findByRole('button', { name: '开始这个学习线程' })
+    const submitBtn = await screen.findByRole('button', { name: '开始学习' })
     expect(submitBtn).toBeDisabled()
     expect(submitBtn.className).toContain('whitespace-nowrap')
     expect(submitBtn).toHaveAttribute('aria-describedby', 'new-thread-submit-hint')
@@ -68,7 +68,7 @@ describe('StudyThreadsEntryPage (#157 & #154)', () => {
       </MemoryRouter>,
     )
 
-    await screen.findByRole('heading', { name: '进行中的学习线程' })
+    await screen.findByRole('heading', { name: '进行中的学习' })
     expect(screen.queryByRole('button', { name: '刷新列表' })).not.toBeInTheDocument()
     expect(listThreadsMock).toHaveBeenCalledTimes(1)
 
@@ -123,8 +123,8 @@ describe('StudyThreadsEntryPage (#157 & #154)', () => {
       </MemoryRouter>,
     )
 
-    const createSection = await screen.findByRole('region', { name: '开始新学习线程' })
-    const listSection = screen.getByRole('region', { name: '最近的学习线程' })
+    const createSection = await screen.findByRole('region', { name: '开始新学习' })
+    const listSection = screen.getByRole('region', { name: '最近的学习记录' })
 
     expect(container.textContent).not.toContain('挂在同一个长期容器里')
     expect(createSection.className).toContain('rounded-panel')

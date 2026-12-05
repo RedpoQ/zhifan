@@ -94,7 +94,7 @@ function explainerResponse(summary: string): UnitExplainerResponse {
   } as UnitExplainerResponse
 }
 
-function PaneHarness() {
+function PaneHarness({ hasMaterial = false }: { hasMaterial?: boolean }) {
   // 原文对照的开合由宿主持有（线程页 / 工作区标签各一份），这里模拟宿主。
   const [sourceOpen, setSourceOpen] = useState(false)
   return (
@@ -102,17 +102,25 @@ function PaneHarness() {
       sourceOpen={sourceOpen}
       onSourceOpenChange={setSourceOpen}
       thread={THREAD}
-      sourceState={{ status: 'none', source: null, detail: null }}
+      sourceState={
+        hasMaterial
+          ? {
+              status: 'ready',
+              source: { documentId: 'doc-1', learningUnitId: 'lu-1', chunkId: null },
+              detail: null,
+            }
+          : { status: 'none', source: null, detail: null }
+      }
       onBindSource={vi.fn().mockResolvedValue(undefined)}
       onAppendToNote={vi.fn()}
     />
   )
 }
 
-function renderPane() {
+function renderPane(hasMaterial = false) {
   return render(
     <MemoryRouter>
-      <PaneHarness />
+      <PaneHarness hasMaterial={hasMaterial} />
     </MemoryRouter>,
   )
 }
@@ -141,6 +149,24 @@ describe('ThreadExplainPane 内容状态（#189）', () => {
 
     expect(await screen.findByText('新生成的讲解')).toBeInTheDocument()
     expect(paneContentStore.read(THREAD.id).explain.phase).toBe('ready')
+  })
+
+  it('有绑定资料且未生成 AI 讲解时提供「查看原文对照」次按钮，点后展开并收起次按钮', async () => {
+    getExplanationMock.mockRejectedValue(new ArtifactApiError('RESOURCE_NOT_FOUND', '没有缓存', 404))
+
+    renderPane(true)
+
+    expect(
+      await screen.findByText('尚未生成 AI 讲解；你可以先展开「原文对照」直接阅读，或在配置模型后生成讲解。'),
+    ).toBeInTheDocument()
+    const generateBtn = screen.getByRole('button', { name: '生成本节讲解' })
+    expect(generateBtn).toBeEnabled()
+    const viewSourceBtn = screen.getByRole('button', { name: '查看原文对照' })
+    expect(viewSourceBtn.className).not.toContain('bg-[var(--primary)]')
+
+    fireEvent.click(viewSourceBtn)
+    expect(screen.getByRole('region', { name: '原文对照' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '查看原文对照' })).not.toBeInTheDocument()
   })
 
   it('生成中保留旧内容，并在窗格内说明正在生成新版本', async () => {

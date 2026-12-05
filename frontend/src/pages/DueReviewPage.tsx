@@ -18,6 +18,7 @@ import {
   type DueReviewTarget,
 } from '@/lib/clients/release'
 import { REVIEW_FEEDBACK_VERDICT_LABELS } from '@/lib/review/review-labels'
+import { pageTitleForPath } from '@/lib/routes'
 import { notifyUnitReleaseChanged } from '@/lib/study-thread/release-badge'
 
 const TODAY_REVIEW_LIMIT = 5
@@ -232,7 +233,7 @@ export function DueReviewPage() {
 
   return (
     <div className="mx-auto w-full max-w-3xl space-y-5">
-      <PageHeader title="到期复查" />
+      <PageHeader title={pageTitleForPath('/review/due/')} />
       <Link
         to="/"
         data-testid="due-review-exit"
@@ -296,11 +297,11 @@ export function DueReviewPage() {
           )}
           {phase.remainingToday !== null && (
             <p data-testid="due-review-remaining" className="text-sm tabular-nums text-[var(--ink)]">
-              今日待复查 {phase.remainingToday} 项
+              今日待复习 {phase.remainingToday} 项
             </p>
           )}
           {phase.deferredReason === 'daily_limit' && (
-            <p className="text-sm text-[var(--secondary)]">受每日复查上限限制，部分项目已延后。</p>
+            <p className="text-sm text-[var(--secondary)]">受每日复习上限限制，部分项目已延后。</p>
           )}
           {phase.queueError && (
             <p role="status" data-testid="due-review-queue-error" className="text-sm text-[var(--secondary)]">

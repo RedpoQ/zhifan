@@ -158,11 +158,12 @@ describe('TodayDeskPage (S1 + S2)', () => {
     const { container } = renderTodayDesk()
 
     expect(await screen.findByRole('heading', { name: '今日学习台' })).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: '今日 3 分钟复查' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: '今日 3 分钟复习' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: '接着上次继续' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '全部记录' })).toHaveTextContent(/^全部记录$/)
 
     expect(screen.queryByText(/我现在卡在哪件事/)).not.toBeInTheDocument()
-    expect(screen.getByText('今天暂时没有待复查项目。')).toBeInTheDocument()
+    expect(screen.getByText('今天暂时没有待复习项目。')).toBeInTheDocument()
     expect(screen.getByText(/还没有进行中的学习记录/)).toBeInTheDocument()
 
     const primaryButtons = Array.from(container.querySelectorAll('button, a')).filter((el) =>
@@ -303,8 +304,8 @@ describe('TodayDeskPage (S1 + S2)', () => {
 
     // 两条入口的差别必须写在一句话里：主题建线程，文件只产资料。
     const difference = await screen.findByTestId('today-quick-start-difference')
-    expect(difference).toHaveTextContent(/学习线程/)
-    expect(difference).toHaveTextContent(/资料/)
+    expect(difference).toHaveTextContent(/开始学习/)
+    expect(difference).toHaveTextContent(/资料库/)
 
     const quickStart = screen.getByTestId('today-quick-start')
     fireEvent.drop(quickStart, {
@@ -385,8 +386,8 @@ describe('TodayDeskPage (S1 + S2)', () => {
     const dueList = await screen.findByTestId('today-due-list')
     expect(within(dueList).getByRole('link')).toHaveAttribute('href', '/review/due/card-1')
     expect(within(dueList).getByText('水的沸点')).toBeInTheDocument()
-    expect(screen.getByText('今日待复查 1 项')).toBeInTheDocument()
-    expect(screen.getByText('受每日复查上限限制，部分项目已延后。')).toBeInTheDocument()
+    expect(screen.getByText('今日待复习 1 项')).toBeInTheDocument()
+    expect(screen.getByText('受每日复习上限限制，部分项目已延后。')).toBeInTheDocument()
     expect(screen.getByTestId('today-review-card').textContent).not.toMatch(/逾期|积压/)
   })
 
@@ -432,7 +433,7 @@ describe('TodayDeskPage (S1 + S2)', () => {
     const list = await screen.findByTestId('today-review-list')
     // `/review` 已下线（Issue #159）：首页是复查的唯一入口，点一条就把会话开进工作区。
     const rowButton = within(list).getAllByRole('button')[0]
-    expect(rowButton).toHaveAttribute('title', '在中央工作区打开这次复查')
+    expect(rowButton).toHaveAttribute('title', '在中央工作区打开这次复习')
     fireEvent.click(rowButton)
 
     await waitFor(() => expect(screen.getByTestId('route-probe')).toHaveTextContent('/learning'))
@@ -518,7 +519,7 @@ describe('TodayDeskPage (S1 + S2)', () => {
     fireEvent.click(within(reviewCard).getByRole('button', { name: '重试' }))
     fireEvent.click(within(continueCard).getByRole('button', { name: '重试' }))
 
-    expect(await within(reviewCard).findByText('今天暂时没有待复查项目。')).toBeInTheDocument()
+    expect(await within(reviewCard).findByText('今天暂时没有待复习项目。')).toBeInTheDocument()
     expect(await within(continueCard).findByText(/还没有进行中的学习记录/)).toBeInTheDocument()
   })
 
@@ -535,7 +536,7 @@ describe('TodayDeskPage (S1 + S2)', () => {
     expect(list).toHaveTextContent('子网掩码边界')
     expect(within(list).getByTestId('today-check-status')).toHaveAttribute('data-due-status', 'due')
     expect(within(list).getByTestId('today-check-status')).toHaveTextContent('已到期')
-    expect(within(list).getByRole('button')).toHaveAttribute('title', '回到来源学习线程')
+    expect(within(list).getByRole('button')).toHaveAttribute('title', '回到来源学习记录')
 
     fireEvent.click(within(list).getByRole('button'))
     await waitFor(() => expect(screen.getByTestId('route-probe')).toHaveTextContent('/threads/t-9'))
@@ -559,7 +560,7 @@ describe('TodayDeskPage (S1 + S2)', () => {
       'unknown',
     ])
     expect(statuses[0]).toHaveTextContent('已到期')
-    expect(statuses[1]).toHaveTextContent(/2026-01-03 复查/)
+    expect(statuses[1]).toHaveTextContent(/2026-01-03 复习/)
     // 没日期不是「今天 0 条」：它带着自己的词出现。
     expect(statuses[2]).toHaveTextContent('日期未知')
     expect(screen.getByText('1 项已到期')).toBeInTheDocument()
@@ -577,7 +578,7 @@ describe('TodayDeskPage (S1 + S2)', () => {
 
     const list = await screen.findByTestId('today-check-list')
     const row = within(list).getByRole('button')
-    expect(row).toHaveAttribute('title', '在中央工作区打开这次复查')
+    expect(row).toHaveAttribute('title', '在中央工作区打开这次复习')
     fireEvent.click(row)
 
     await waitFor(() => expect(screen.getByTestId('route-probe')).toHaveTextContent('/learning'))
@@ -616,6 +617,6 @@ describe('TodayDeskPage (S1 + S2)', () => {
 
     fireEvent.click(within(within(reviewCard).getByTestId('today-check-error')).getByRole('button'))
 
-    expect(await within(reviewCard).findByText('没有手动排期的检查。')).toBeInTheDocument()
+    expect(await within(reviewCard).findByText('没有排期复习。')).toBeInTheDocument()
   })
 })

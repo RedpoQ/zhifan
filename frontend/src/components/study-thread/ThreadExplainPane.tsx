@@ -174,7 +174,7 @@ function ExplainerArticle({
               return (
                 <div key={index} className="rounded-control px-2 py-2">
                   <div className="flex flex-wrap items-start justify-between gap-2 sm:flex-nowrap">
-                    <p className="min-w-0 break-words text-sm leading-relaxed text-[var(--on-surface-variant)]">
+                    <p className="min-w-0 break-words text-sm leading-relaxed text-[var(--secondary)]">
                       {block.text}
                     </p>
                     <button
@@ -672,7 +672,7 @@ export function ThreadExplainPane({
                 未绑定资料，讲解基于一般知识，不是来自你的资料。
               </span>
             ) : (
-              '尚未生成本节讲解。'
+              '尚未生成 AI 讲解；你可以先展开「原文对照」直接阅读，或在配置模型后生成讲解。'
             )}
           </p>
           <div className="flex flex-wrap items-center gap-2">
@@ -686,7 +686,7 @@ export function ThreadExplainPane({
               <Icon icon={Sparkles} className="h-5 w-5" />
               {generating ? '正在生成讲解…' : '生成本节讲解'}
             </Button>
-            {noMaterial && (
+            {noMaterial ? (
               <Button
                 type="button"
                 variant="secondary"
@@ -698,6 +698,17 @@ export function ThreadExplainPane({
               >
                 去绑定资料
               </Button>
+            ) : (
+              !sourceOpen && (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  className="h-9 min-h-0 shrink-0 whitespace-nowrap px-4 text-xs"
+                  onClick={() => onSourceOpenChange(true)}
+                >
+                  查看原文对照
+                </Button>
+              )
             )}
           </div>
         </div>

@@ -22,7 +22,7 @@ vi.mock('@/pages/TodayDeskPage', () => ({
 vi.mock('@/pages/StudyThreadsEntryPage', () => ({
   StudyThreadsEntryPage: () => (
     <div>
-      <h1>正在做的事 · 学习线程</h1>
+      <h1>学习记录</h1>
       <p data-testid="threads-entry-hint">开始新学习</p>
     </div>
   ),

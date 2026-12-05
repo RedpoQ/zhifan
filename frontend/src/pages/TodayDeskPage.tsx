@@ -94,7 +94,7 @@ function localDateLabel(iso: string | null): string {
 function checkDueLabel(item: TodayCheckItem): string {
   if (item.dueStatus === 'due') return '已到期'
   if (item.dueStatus === 'unknown') return '日期未知'
-  return `${localDateLabel(item.dueAt)} 复查`
+  return `${localDateLabel(item.dueAt)} 复习`
 }
 
 const AI_LEARNING_PROMPTS = [
@@ -181,7 +181,7 @@ export function TodayDeskPage() {
         if (cancelled) return
         setReviewState({
           status: 'error',
-          message: describeError(reason, '读取复查安排失败'),
+          message: describeError(reason, '读取复习安排失败'),
         })
       })
     return () => {
@@ -200,7 +200,7 @@ export function TodayDeskPage() {
         if (controller.signal.aborted) return
         setDueState({
           status: 'error',
-          message: describeError(reason, '读取今日复查失败'),
+          message: describeError(reason, '读取今日复习失败'),
         })
       })
     return () => controller.abort()
@@ -218,7 +218,7 @@ export function TodayDeskPage() {
         // A failed read is an error, not "nothing is scheduled".
         setCheckState({
           status: 'error',
-          message: describeError(reason, '读取手动排期失败'),
+          message: describeError(reason, '读取排期复习失败'),
         })
       })
     return () => {
@@ -243,7 +243,7 @@ export function TodayDeskPage() {
         if (cancelled) return
         setThreadState({
           status: 'error',
-          message: describeError(reason, '读取学习线程失败'),
+          message: describeError(reason, '读取学习记录失败'),
         })
       })
     return () => {
@@ -351,7 +351,7 @@ export function TodayDeskPage() {
       navigate(studyThreadPath(created.bundle.thread.id))
     } catch (reason: unknown) {
       if (!mountedRef.current) return
-      setQuickStartError(describeError(reason, '创建学习线程失败，请重试'))
+      setQuickStartError(describeError(reason, '创建学习失败，请重试'))
     } finally {
       if (mountedRef.current) {
         setCreatingThread(false)
@@ -430,7 +430,7 @@ export function TodayDeskPage() {
                 setTopicInput(event.target.value)
                 if (quickStartError) setQuickStartError(null)
               }}
-              placeholder="输入想学的 AI 概念、问题或粘贴片段，或将 PDF / MD / PPTX / DOCX 拖到这里…"
+              placeholder="输入想学的概念、问题或代码，或拖入资料文件…"
               className="h-12 w-full min-w-0 rounded-card border border-[var(--border)] bg-[var(--surface-soft)]/70 px-4 text-sm text-[var(--ink)] placeholder:text-[var(--muted)] transition-colors focus:bg-[var(--panel-bg)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
             />
           </div>
@@ -455,7 +455,7 @@ export function TodayDeskPage() {
           </div>
 
           <p data-testid="today-quick-start-difference" className="text-xs leading-5 text-[var(--muted)]">
-            输入主题只新建一条学习线程；拖入或选择文件只把资料读进来，之后到「资料库」找它。
+            输入主题直接开始学习；拖入或选择文件会存入「资料库」。
           </p>
 
           <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
@@ -511,7 +511,7 @@ export function TodayDeskPage() {
             <div className="flex items-center gap-2">
               <Icon icon={Clock} className="h-5 w-5 text-[var(--primary)]" />
               <h2 id="today-review-heading" className={CARD_TITLE}>
-                今日 3 分钟复查
+                今日 3 分钟复习
               </h2>
             </div>
           </div>
@@ -520,7 +520,7 @@ export function TodayDeskPage() {
             <h3 className="text-xs font-medium text-[var(--secondary)]">复习会话</h3>
           )}
           {reviewState.status === 'loading' ? (
-            <p className="text-sm text-[var(--muted)]" data-testid="today-review-loading">正在读取复查安排…</p>
+            <p role="status" className="text-sm text-[var(--muted)]" data-testid="today-review-loading">正在读取复习安排…</p>
           ) : reviewState.status === 'error' ? (
             <div role="alert" data-testid="today-review-error" className="space-y-3 text-sm">
               <p className="text-[var(--error-text)]">{reviewState.message}</p>
@@ -530,7 +530,7 @@ export function TodayDeskPage() {
               </Button>
             </div>
           ) : reviewState.items.length === 0 ? (
-            <p className="text-sm text-[var(--secondary)]" data-testid="today-review-empty">今天暂时没有待复查项目。</p>
+            <p className="text-sm text-[var(--secondary)]" data-testid="today-review-empty">今天暂时没有待复习项目。</p>
           ) : (
             <ul data-testid="today-review-list" className="divide-y divide-[var(--border-soft)]">
               {reviewState.items.map((session) => (
@@ -538,7 +538,7 @@ export function TodayDeskPage() {
                   <button
                     type="button"
                     onClick={() => openReviewSession(session.id)}
-                    title="在中央工作区打开这次复查"
+                    title="在中央工作区打开这次复习"
                     className="flex w-full items-center justify-between gap-3 rounded-control px-3 py-3 text-left transition-colors hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
                   >
                     <span className="min-w-0 flex-1 truncate text-sm font-medium text-[var(--ink)]">
@@ -556,7 +556,7 @@ export function TodayDeskPage() {
 
           <div className="space-y-3 border-t border-[var(--border-soft)] pt-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-xs font-medium text-[var(--secondary)]">手动排期的检查</h3>
+              <h3 className="text-xs font-medium text-[var(--secondary)]">排期复习</h3>
               {dueCheckCount > 0 && (
                 <span className="text-xs tabular-nums text-[var(--secondary)]">
                   {dueCheckCount} 项已到期
@@ -565,12 +565,12 @@ export function TodayDeskPage() {
             </div>
             {checkState.status === 'loading' ? (
               <p role="status" className="text-sm text-[var(--muted)]" data-testid="today-check-loading">
-                正在读取手动排期…
+                正在读取排期复习…
               </p>
             ) : checkState.status === 'error' ? (
               checkState.message === 'API route not found' ? (
                 <p className="text-sm text-[var(--secondary)]" data-testid="today-check-empty">
-                  没有手动排期的检查。
+                  没有排期复习。
                 </p>
               ) : (
                 <div role="alert" data-testid="today-check-error" className="space-y-3 text-sm">
@@ -583,7 +583,7 @@ export function TodayDeskPage() {
               )
             ) : checkState.items.length === 0 ? (
               <p className="text-sm text-[var(--secondary)]" data-testid="today-check-empty">
-                没有手动排期的检查。
+                没有排期复习。
               </p>
             ) : (
               <ul data-testid="today-check-list" className="divide-y divide-[var(--border-soft)]">
@@ -593,7 +593,7 @@ export function TodayDeskPage() {
                       <button
                         type="button"
                         onClick={() => openTodayCheck(item)}
-                        title={item.threadId ? '回到来源学习线程' : '在中央工作区打开这次复查'}
+                        title={item.threadId ? '回到来源学习记录' : '在中央工作区打开这次复习'}
                         className="flex w-full items-center justify-between gap-3 rounded-control px-3 py-3 text-left transition-colors hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
                       >
                         <span className="min-w-0 flex-1 truncate text-sm font-medium text-[var(--ink)]">
@@ -637,7 +637,7 @@ export function TodayDeskPage() {
                 <h3 className="text-xs font-medium text-[var(--secondary)]">今日到期卡</h3>
                 {dueState.status === 'ready' && (
                   <span className="text-xs tabular-nums text-[var(--secondary)]">
-                    今日待复查 {dueState.reviews.remainingToday} 项
+                    今日待复习 {dueState.reviews.remainingToday} 项
                   </span>
                 )}
               </div>
@@ -680,7 +680,7 @@ export function TodayDeskPage() {
                 </ul>
               )}
               {dueState.status === 'ready' && dueState.reviews.deferredReason === 'daily_limit' && (
-                <p className="text-sm text-[var(--secondary)]">受每日复查上限限制，部分项目已延后。</p>
+                <p className="text-sm text-[var(--secondary)]">受每日复习上限限制，部分项目已延后。</p>
               )}
             </div>
           )}
@@ -697,15 +697,16 @@ export function TodayDeskPage() {
             </h2>
             <Link
               to="/threads"
-              className="shrink-0 text-xs font-medium text-[var(--secondary)] transition-colors hover:text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+              className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-[var(--secondary)] transition-colors hover:text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
             >
-              全部记录 →
+              <span>全部记录</span>
+              <Icon icon={ArrowRight} className="h-3.5 w-3.5" />
             </Link>
           </div>
 
           {threadState.status === 'loading' ? (
             <div className="rounded-panel border border-[var(--border-soft)] bg-[var(--panel-bg)] p-5 shadow-card">
-              <p className="text-sm text-[var(--muted)]">正在读取最近学习…</p>
+              <p role="status" className="text-sm text-[var(--muted)]">正在读取最近学习…</p>
             </div>
           ) : threadState.status === 'error' ? (
             <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-panel border border-[var(--border-soft)] bg-[var(--panel-bg)] p-5 text-sm shadow-card">
@@ -732,7 +733,7 @@ export function TodayDeskPage() {
                   <li key={thread.id} className="min-w-0">
                     <Link
                       to={studyThreadPath(thread.id)}
-                      className="flex h-full flex-col justify-between gap-3 rounded-card border border-[var(--border-soft)] bg-[var(--panel-bg)] p-4 shadow-card transition-all duration-[var(--duration-micro)] hover:-translate-y-0.5 hover:border-[var(--primary)]/35 hover:shadow-panel focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+                      className="flex h-full flex-col justify-between gap-3 rounded-card border border-[var(--border-soft)] bg-[var(--panel-bg)] p-4 shadow-card transition-[transform,border-color,box-shadow] duration-[var(--duration-micro)] hover:-translate-y-0.5 hover:border-[var(--primary)]/35 hover:shadow-panel focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
                     >
                       <div className="min-w-0 space-y-1.5">
                         <div className="flex items-start justify-between gap-2">
