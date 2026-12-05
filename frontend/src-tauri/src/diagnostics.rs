@@ -127,6 +127,7 @@ pub(crate) enum DiagEvent {
     WindowStateMonitorsFailed,
     WindowStatePersistFailed,
     WindowStateRestoreFailed { step: WindowStateStep },
+    FrontendWorkspaceVisible,
     ProcessExit,
 }
 
@@ -167,6 +168,7 @@ pub(crate) const ALL_EVENTS: &[DiagEvent] = &[
     DiagEvent::WindowStateRestoreFailed {
         step: WindowStateStep::Maximize,
     },
+    DiagEvent::FrontendWorkspaceVisible,
     DiagEvent::ProcessExit,
 ];
 
@@ -194,6 +196,7 @@ impl DiagEvent {
             DiagEvent::WindowStateMonitorsFailed => "window_state.monitors_failed",
             DiagEvent::WindowStatePersistFailed => "window_state.persist_failed",
             DiagEvent::WindowStateRestoreFailed { .. } => "window_state.restore_failed",
+            DiagEvent::FrontendWorkspaceVisible => "frontend.workspace_visible",
             DiagEvent::ProcessExit => "process.exit",
         }
     }
