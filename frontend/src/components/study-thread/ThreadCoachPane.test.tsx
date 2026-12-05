@@ -4,18 +4,40 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ThreadCoachPane } from '@/components/study-thread/ThreadCoachPane'
 import { agentSession } from '@/lib/agent/session-store'
-import { getAgentCapability, type AgentCapability } from '@/lib/clients/agent'
+import { getAgentCapability, listConversationArtifacts, type AgentCapability } from '@/lib/clients/agent'
 import { MODEL_GUIDANCE_SETTINGS_TAB, modelGuidance } from '@/lib/model-guidance'
+import { threadWorkbenchBridge } from '@/lib/study-thread/thread-workbench-bridge'
+
+// 右栏只该有入口，不该内嵌整张 OpenUI 大图：把它换成一个可数的桩，
+// 「右栏里出现了 OpenUI 视图」就变成可断言的失败，而不是肉眼判断。
+vi.mock('@/components/workspace-host/openui', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/components/workspace-host/openui')>()
+  return {
+    ...actual,
+    OpenUIView: () => <div data-testid="openui-view" />,
+  }
+})
+
+vi.mock('@/lib/clients/artifacts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/clients/artifacts')>()
+  return {
+    ...actual,
+    // 卡片一旦真的内嵌就会去读工件；这里让它失败即可，断言只看「有没有视图」。
+    getArtifact: vi.fn().mockRejectedValue(new Error('右栏不该读工件')),
+  }
+})
 
 vi.mock('@/lib/clients/agent', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/clients/agent')>()
   return {
     ...actual,
     getAgentCapability: vi.fn(),
+    listConversationArtifacts: vi.fn(),
   }
 })
 
 const getCapabilityMock = vi.mocked(getAgentCapability)
+const listArtifactsMock = vi.mocked(listConversationArtifacts)
 
 function renderCoachPane(onPrepareSend = vi.fn().mockResolvedValue(undefined)) {
   return render(
@@ -266,6 +288,126 @@ describe('ThreadCoachPane readiness gating (#157)', () => {
     expect(sendSpy.mock.calls[0]?.[0]).not.toMatch(/artifact\.create|OpenUI/)
 
     sendSpy.mockRestore()
+    snapSpy.mockRestore()
+  })
+})
+
+describe('右栏图解入口（#217）', () => {
+  const READY_CAPABILITY: AgentCapability = {
+    runtime_ready: true,
+    profile_ready: true,
+    credential_configured: true,
+    reason: null,
+    selectionReady: true,
+  }
+
+  function withArtifacts(artifactIds: string[]) {
+    const snap = agentSession.getSnapshot()
+    return {
+      ...snap,
+      conversationId: 'conv-coach',
+      artifactIds,
+      context: {
+        ...snap.context,
+        selection: { ...snap.context.selection, studyThreadId: 'thread-coach-1' },
+      },
+    } as ReturnType<typeof agentSession.getSnapshot>
+  }
+
+  beforeEach(() => {
+    threadWorkbenchBridge.resetForTests()
+    getCapabilityMock.mockResolvedValue(READY_CAPABILITY)
+    listArtifactsMock.mockResolvedValue([
+      { artifactId: 'art_a', artifactKind: 'openui', title: '二级页表对比' },
+      { artifactId: 'art_b', artifactKind: 'openui', title: '  ' },
+    ])
+  })
+
+  it('把内嵌的 OpenUI 大图换成一行锚点卡', async () => {
+    const snapSpy = vi.spyOn(agentSession, 'getSnapshot').mockReturnValue(
+      withArtifacts(['art_a', 'art_b']),
+    )
+
+    const { container } = renderCoachPane()
+
+    // 整张 OpenUI 视图不能再出现在窄栏里。
+    expect(container.querySelector('[data-testid="openui-view"]')).toBeNull()
+
+    const first = await screen.findByTestId('thread-coach-artifact-anchor-1')
+    const second = screen.getByTestId('thread-coach-artifact-anchor-2')
+    expect(first).toHaveAttribute('data-artifact-id', 'art_a')
+    expect(second).toHaveAttribute('data-artifact-id', 'art_b')
+    // 一行标题 + 右侧动作。
+    await waitFor(() => expect(first).toHaveTextContent('二级页表对比'))
+    expect(first).toHaveTextContent('定位到中央')
+    expect(second).toHaveTextContent('图解 2')
+
+    snapSpy.mockRestore()
+  })
+
+  it('点击锚点卡调用中央打开入口，参数带上这一份工件的 ID', async () => {
+    const openSpy = vi.spyOn(threadWorkbenchBridge, 'openArtifact')
+    const snapSpy = vi.spyOn(agentSession, 'getSnapshot').mockReturnValue(
+      withArtifacts(['art_a', 'art_b']),
+    )
+
+    renderCoachPane()
+
+    fireEvent.click(await screen.findByTestId('thread-coach-artifact-anchor-2'))
+
+    expect(openSpy).toHaveBeenCalledTimes(1)
+    expect(openSpy).toHaveBeenCalledWith('thread-coach-1', 'art_b')
+    // 复用的是既有中央入口：锚点与视图都由它写，右栏不另存一份。
+    expect(threadWorkbenchBridge.getArtifactAnchor('thread-coach-1')).toBe('art_b')
+    expect(threadWorkbenchBridge.getTabForThread('thread-coach-1')).toBe('explainer')
+
+    openSpy.mockRestore()
+    snapSpy.mockRestore()
+  })
+
+  it('同一份工件重复点击不新建中央视图，锚点仍只有一颗', async () => {
+    const snapSpy = vi.spyOn(agentSession, 'getSnapshot').mockReturnValue(
+      withArtifacts(['art_a']),
+    )
+
+    renderCoachPane()
+
+    const anchor = await screen.findByTestId('thread-coach-artifact-anchor-1')
+    fireEvent.click(anchor)
+    fireEvent.click(anchor)
+
+    // 中央只有一颗锚点指针（按线程分键）；没有第二份视图、没有第二个标签。
+    expect(threadWorkbenchBridge.getSnapshot().artifactAnchorByThread).toEqual({
+      'thread-coach-1': 'art_a',
+    })
+    expect(threadWorkbenchBridge.getTabForThread('thread-coach-1')).toBe('explainer')
+
+    snapSpy.mockRestore()
+  })
+
+  it('标题读不到也不挡住入口：仍然只有一行，仍能定位', async () => {
+    listArtifactsMock.mockRejectedValue(new Error('窄投影读取失败'))
+    const snapSpy = vi.spyOn(agentSession, 'getSnapshot').mockReturnValue(
+      withArtifacts(['art_a']),
+    )
+
+    renderCoachPane()
+
+    const anchor = await screen.findByTestId('thread-coach-artifact-anchor-1')
+    expect(anchor).toHaveTextContent('图解 1')
+    fireEvent.click(anchor)
+    expect(threadWorkbenchBridge.getArtifactAnchor('thread-coach-1')).toBe('art_a')
+
+    snapSpy.mockRestore()
+  })
+
+  it('没有工件时不渲染任何入口', () => {
+    const snapSpy = vi.spyOn(agentSession, 'getSnapshot').mockReturnValue(withArtifacts([]))
+
+    renderCoachPane()
+
+    expect(screen.queryByTestId('thread-coach-artifact-anchors')).not.toBeInTheDocument()
+
     snapSpy.mockRestore()
   })
 })
