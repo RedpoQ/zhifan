@@ -389,7 +389,7 @@ export function AppStartupGate({ children }: AppStartupGateProps) {
         data-testid="desktop-startup-gate"
         data-state={view.phase}
         data-splash-visible={splashVisible ? 'true' : 'false'}
-        className={`flex min-h-dvh flex-col items-center justify-center bg-[var(--app-bg)] px-6 py-8 text-center transition-opacity duration-150 ease-[var(--ease-desktop)] ${
+        className={`flex min-h-dvh flex-col items-center justify-center bg-[var(--app-bg)] px-6 py-8 text-center transition-opacity duration-[var(--duration-micro)] ease-[var(--ease-desktop)] ${
           splashVisible ? 'opacity-100' : 'pointer-events-none opacity-0'
         }`}
       >

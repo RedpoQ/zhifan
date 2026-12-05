@@ -11,6 +11,7 @@ import { SIDEBAR_MAP_EXPANSION_STORAGE_KEY } from '@/lib/sidebar-map-preferences
 const {
   getDocumentsMock,
   getLearningUnitsMock,
+  getTeachingOutlineMock,
   hideLearningUnitMock,
   mergeLearningUnitsMock,
   listStudyThreadsMock,
@@ -19,6 +20,7 @@ const {
 } = vi.hoisted(() => ({
   getDocumentsMock: vi.fn(),
   getLearningUnitsMock: vi.fn(),
+  getTeachingOutlineMock: vi.fn(),
   hideLearningUnitMock: vi.fn(),
   mergeLearningUnitsMock: vi.fn(),
   listStudyThreadsMock: vi.fn(),
@@ -29,6 +31,7 @@ const {
 vi.mock('@/lib/api', () => ({
   getDocuments: getDocumentsMock,
   getLearningUnits: getLearningUnitsMock,
+  getTeachingOutline: getTeachingOutlineMock,
   hideLearningUnit: hideLearningUnitMock,
   mergeLearningUnits: mergeLearningUnitsMock,
 }))
@@ -135,6 +138,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   getDocumentsMock.mockResolvedValue({ documents: [DOC], total: 1 })
   getLearningUnitsMock.mockResolvedValue({ documentId: 'doc-1', units: [UNIT_1, UNIT_2], total: 2 })
+  getTeachingOutlineMock.mockResolvedValue({ documentId: 'doc-1', sections: [] })
   hideLearningUnitMock.mockResolvedValue({ status: 'hidden' })
   getLearningUnitsReleaseMock.mockReset()
   getLearningUnitsReleaseMock.mockImplementation(async (unitIds: string[]) =>
@@ -495,5 +499,21 @@ describe('我的学习：区域、筛选与空态术语', () => {
     await user.click(chapter)
     expect(screen.getByTestId('location-path')).toHaveTextContent('/learning')
     expect(createStudyThreadMock).not.toHaveBeenCalled()
+  })
+
+  it('hides 已释放 0/0 when units are empty and exposes a sibling 学习地图 link on document headers', async () => {
+    getLearningUnitsMock.mockResolvedValue({ documentId: 'doc-1', units: [], total: 0 })
+    getTeachingOutlineMock.mockResolvedValue({
+      documentId: 'doc-1',
+      sections: [{ key: 'sec-1', title: '引言', charCount: 120, chunkIds: ['c1'] }],
+    })
+    renderSectionWithPath()
+
+    const docBtn = await screen.findByRole('button', { name: /线性代数导论/ })
+    expect(docBtn).not.toHaveTextContent(/已释放/)
+
+    const mapLink = screen.getByRole('link', { name: '打开 线性代数导论 学习地图' })
+    expect(mapLink).toHaveAttribute('href', '/analysis/doc-1')
+    expect(docBtn.contains(mapLink)).toBe(false)
   })
 })

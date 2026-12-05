@@ -37,9 +37,10 @@ beforeEach(() => {
 const IA_LABELS = ['开始新学习', '目标'] as const
 const IA_SETTINGS_LABEL = '设置'
 const TITLES = {
-  home: '正在做的事',
+  home: '今日学习台',
+  studyThread: '学习工作台',
   workspace: '工作区',
-  materials: '资料中心',
+  materials: '资料库',
   map: '学习地图',
   legacyQueue: '弱点',
 } as const
@@ -68,7 +69,7 @@ describe('Simplified study-thread navigation manifest', () => {
 
   it('keeps route titles aligned with the new information architecture', () => {
     expect(pageTitleForPath('/')).toBe(TITLES.home)
-    expect(pageTitleForPath('/threads/t-1')).toBe(TITLES.home)
+    expect(pageTitleForPath('/threads/t-1')).toBe(TITLES.studyThread)
     expect(pageTitleForPath('/learning')).toBe(TITLES.workspace)
     expect(pageTitleForPath('/notes')).toBe('笔记')
     expect(pageTitleForPath('/upload')).toBe(TITLES.materials)

@@ -185,7 +185,7 @@ export function NoteExternalSources({
                   data-testid={`detach-external-source-${source.recordId}`}
                   disabled={busy}
                   onClick={() => void handleDetach(source.recordId)}
-                  className="h-8 min-h-0 gap-1 px-2 text-xs text-[var(--secondary)] opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 hover:text-[var(--error-text)]"
+                  className="h-8 min-h-0 gap-1 px-2 text-xs text-[var(--secondary)] opacity-0 transition-opacity duration-[var(--duration-micro)] group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 hover:text-[var(--error-text)]"
                 >
                   <Icon icon={Trash2} className="h-5 w-5" />
                   移除

@@ -83,7 +83,7 @@ function expectPrimaryNav(nav: HTMLElement) {
 
 const UTILITY_LINKS = [
   ['资料库', '/upload'],
-  ['历史笔记', '/notes'],
+  ['笔记', '/notes'],
 ] as const
 
 function expectSettingsInFooter(sidebar: HTMLElement) {
@@ -175,7 +175,7 @@ describe('AppShell four-item navigation', () => {
     ['/settings', '设置', 'settings'],
     ['/learning', '开始新学习', 'primary'],
     ['/upload', '资料库', 'utility'],
-    ['/notes', '历史笔记', 'utility'],
+    ['/notes', '笔记', 'utility'],
     ['/analysis/doc-1', '开始新学习', 'primary'],
     ['/read/doc-1/unit-1', '开始新学习', 'primary'],
     ['/reading/doc-1/unit-1', '开始新学习', 'primary'],

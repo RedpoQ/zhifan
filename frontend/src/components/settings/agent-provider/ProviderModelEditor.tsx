@@ -26,7 +26,7 @@ const ROW =
 const ROW_BUTTON =
   'flex min-w-0 flex-1 items-center gap-2 rounded-control px-1 text-left text-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]'
 const ICON_BUTTON =
-  'inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-control text-[var(--secondary)] opacity-75 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 hover:bg-[var(--error-bg)] hover:text-[var(--error-text)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]'
+  'inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-control text-[var(--secondary)] opacity-75 transition-opacity duration-[var(--duration-micro)] group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 hover:bg-[var(--error-bg)] hover:text-[var(--error-text)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]'
 const CANDIDATE =
   'inline-flex min-h-8 items-center gap-1 rounded-control border border-[var(--border)] bg-[var(--surface-soft)] px-3 text-xs text-[var(--ink)] transition-colors hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]'
 

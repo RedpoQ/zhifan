@@ -124,11 +124,6 @@ function tab(label: string): HTMLElement {
 // hash 深链读取 `window.location.hash`：用例之间必须回到空 hash，避免互相污染。
 const originalHash = window.location.hash
 
-/** 「当前能力」那块：`#settings-about` 里的第二张 article（跨两列的那一块）。 */
-function capabilitiesCard(): Element | null {
-  return document.querySelectorAll('#settings-about article')[1] ?? null
-}
-
 const runningStatus: desktopApi.BackendStatus = {
   running: true,
   healthy: true,
@@ -271,12 +266,10 @@ describe('SettingsPage', () => {
     renderPage(['/settings?tab=settings-about'])
     const about = document.getElementById('settings-about')!
     expect(about.className).not.toMatch(/grid-cols-3/)
-    const capabilities = capabilitiesCard()!
-    expect(capabilities.className).not.toMatch(/col-span/)
     expect(about.closest('main > div')).toHaveClass('max-w-[880px]')
   })
 
-  it('lists the implemented input formats and removes engineering jargon on appearance/about', () => {
+  it('removes engineering jargon on appearance/about and keeps local-first copy concise', () => {
     vi.spyOn(window.navigator, 'platform', 'get').mockReturnValue('Linux x86_64')
     renderPage(['/settings?tab=settings-appearance'])
 
@@ -287,9 +280,8 @@ describe('SettingsPage', () => {
 
     fireEvent.click(tab('关于'))
     const about = document.getElementById('settings-about')!
-    expect(about).toHaveTextContent('单篇资料 PDF / DOCX / Markdown / PPTX 文本提取')
-    expect(screen.queryByText('单个文本型 PDF 上传与解析')).not.toBeInTheDocument()
-    expect(screen.queryByText(/OCR/)).not.toBeInTheDocument()
+    expect(about).toHaveTextContent('知返是本地优先的主动学习工作台')
+    expect(screen.queryByText('当前核心能力')).not.toBeInTheDocument()
     expect(about).not.toHaveTextContent(/OpenUI|SQLite|长期容器|运行时装配/)
   })
 
@@ -355,7 +347,7 @@ describe('SettingsPage 信息层级', () => {
   it('把页面标题留在卡片之外，卡片只装分区内容', () => {
     renderPage()
 
-    const heading = screen.getByRole('heading', { level: 1, name: '知返设置' })
+    const heading = screen.getByRole('heading', { level: 1, name: '设置' })
     expect(heading.closest('.shadow-card')).toBeNull()
     expect(heading.closest('.bg-card')).toBeNull()
   })
@@ -374,11 +366,6 @@ describe('SettingsPage 信息层级', () => {
       expect(el.querySelectorAll('.shadow-card .shadow-card'), section).toHaveLength(0)
       unmount()
     }
-
-    renderPage(['/settings?tab=settings-about'])
-    const capabilities = capabilitiesCard()
-    expect(capabilities).not.toBeNull()
-    expect(capabilities!.querySelectorAll('.rounded-card')).toHaveLength(0)
   })
 
   it('五个锚点分区都带滚动上边距', () => {
@@ -508,7 +495,7 @@ describe('SettingsPage #169 视觉缺陷', () => {
     ]) {
       const { unmount } = renderPage([`/settings?tab=${section}`])
       expect(screen.queryByText(/管理工作台偏好、模型接入与本机数据/), section).toBeNull()
-      const header = screen.getByRole('heading', { level: 1, name: '知返设置' }).closest('header')
+      const header = screen.getByRole('heading', { level: 1, name: '设置' }).closest('header')
       expect(header?.querySelector('p'), section).toBeNull()
       unmount()
     }

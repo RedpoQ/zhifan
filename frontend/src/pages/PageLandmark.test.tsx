@@ -180,7 +180,7 @@ describe.each([
 describe.each([
   ['/study/doc', '学习工作台', () => screen.findByText('当前阶段：')],
   ['/analysis/doc', '学习地图', () => screen.findByRole('heading', { name: '学习单元' })],
-  ['/upload', '资料中心', () => screen.findByRole('heading', { name: '已保存的资料' })],
+  ['/upload', '资料库', () => screen.findByRole('heading', { name: '已保存的资料' })],
   ['/weakness', '复习队列', () => screen.findByText('尚未选择学习资料')],
 ])('%s keeps a single main landmark (批次 2 残留页面)', (path, label, waitForContent) => {
   beforeEach(() => {

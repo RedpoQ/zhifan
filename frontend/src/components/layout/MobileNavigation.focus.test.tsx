@@ -194,7 +194,7 @@ describe('mobile navigation focus across route commits', () => {
     expect(within(dialog).getByRole('navigation', { name: '窄屏主导航' })).toBeInTheDocument()
   })
 
-  describe.each(['开始新学习', '资料库', '历史笔记', '设置'])('%s native link behavior', (label) => {
+  describe.each(['开始新学习', '资料库', '笔记', '设置'])('%s native link behavior', (label) => {
     it.each([
       ['Control-click', { ctrlKey: true }, false],
       ['Meta-click', { metaKey: true }, false],
@@ -248,7 +248,7 @@ describe('mobile navigation focus across route commits', () => {
   it('renders utility links in the mobile drawer, highlights active utility route, and closes on click', async () => {
     const router = renderShell('/notes')
     const { dialog } = openNavigation()
-    const notesLink = within(dialog).getByRole('link', { name: '历史笔记' })
+    const notesLink = within(dialog).getByRole('link', { name: '笔记' })
     const uploadLink = within(dialog).getByRole('link', { name: '资料库' })
     expect(notesLink).toHaveAttribute('aria-current', 'page')
     expect(uploadLink).toHaveAttribute('aria-current', 'false')

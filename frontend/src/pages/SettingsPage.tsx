@@ -17,17 +17,9 @@ import {
   useThemePreference,
 } from '@/lib/chrome/theme-preferences'
 import { useActiveSettingsSection } from '@/lib/chrome/use-settings-section'
+import { navLabelForId } from '@/lib/routes'
 import { cn } from '@/lib/utils'
 import { APP_DISPLAY_VERSION } from '@/lib/version'
-
-const CURRENT_CAPABILITIES = [
-  '学习线程工作台：把问题、原文摘录、草稿与学习进度收拢在同一条学习线索中',
-  '先诊后教与盲区定位：清晰区分提示信息、正式作答判定与 AI 点评',
-  '交互式图解：支持步骤拆解、边界对照、结构关系图、代码步进与参数滑块联动',
-  '单页图解导出：支持安全导出为单页 HTML，并在系统浏览器中独立预览',
-  '单篇资料 PDF / DOCX / Markdown / PPTX 文本提取',
-  '本机离线存储与备份核对：未配置模型时仍完整保留读写、笔记与手动复习能力',
-]
 
 const SECTION = 'scroll-mt-24 space-y-6'
 const DESCRIPTION = 'text-sm leading-relaxed text-[var(--secondary)]'
@@ -46,7 +38,7 @@ export function SettingsPage() {
 
   return (
     <div className="space-y-8" data-testid="settings-page">
-      <PageHeader title="知返设置" />
+      <PageHeader title={navLabelForId('settings')} />
 
       {activeSection === 'settings-appearance' ? (
         <section id="settings-appearance" aria-labelledby="settings-appearance-heading" className={SECTION}>
@@ -212,17 +204,6 @@ export function SettingsPage() {
             <p className={`max-w-[68ch] ${DESCRIPTION}`}>
               知返是本地优先的主动学习工作台；未配置模型时，本地阅读、笔记与复习仍可完整使用。
             </p>
-          </article>
-          <article className={`${SURFACE_SECTION} p-6 sm:p-8`}>
-            <h3 className={SUBSECTION_TITLE}>当前核心能力</h3>
-            <ul className="mt-4 grid gap-x-6 gap-y-3 sm:grid-cols-2">
-              {CURRENT_CAPABILITIES.map((item) => (
-                <li key={item} className="flex gap-2 text-sm leading-6 text-[var(--secondary)]">
-                  <span aria-hidden="true" className="mt-2 h-2 w-2 shrink-0 rounded-full bg-[var(--primary)]" />
-                  <span>{item}</span>
-                </li>
-              ))}
-            </ul>
           </article>
         </section>
       ) : null}

@@ -35,6 +35,8 @@ import {
   UPLOAD_PATH,
   WORKSPACE_PATH,
   isSettingsPath,
+  navLabelForId,
+  pageTitleForPath,
   studyThreadPath,
 } from '@/lib/routes'
 import { useRecentThreadsForPalette } from '@/lib/chrome/palette-recent-cache'
@@ -45,7 +47,7 @@ import { cn } from '@/lib/utils'
 
 type CommandItem = {
   id: string
-  group: '导航' | '工作区标签' | '最近线程' | '快捷操作'
+  group: '导航' | '工作区标签' | '最近学习' | '快捷操作'
   title: string
   subtitle?: string
   shortcut?: string
@@ -134,9 +136,9 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
       {
         id: 'nav-threads',
         group: '导航',
-        title: '开始新学习 / 正在做的事',
-        subtitle: '进入问题驱动的学习线程工作区',
-        keywords: 'threads thread study xuexi 首页',
+        title: pageTitleForPath('/'),
+        subtitle: '进入问题驱动的学习首页',
+        keywords: 'threads thread study xuexi 首页 今日学习台 开始新学习',
         icon: LayoutDashboard,
         navigates: true,
         run: go('/'),
@@ -144,7 +146,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
       {
         id: 'nav-notes',
         group: '导航',
-        title: '笔记',
+        title: navLabelForId('notes'),
         subtitle: '查看、搜索或新建学习笔记',
         keywords: 'notes biji markdown',
         icon: NotebookPen,
@@ -154,7 +156,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
       {
         id: 'nav-goals',
         group: '导航',
-        title: '目标',
+        title: navLabelForId('goals'),
         subtitle: '管理学习方向与阶段计划',
         keywords: 'goals mubiao 计划',
         icon: Target,
@@ -164,7 +166,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
       {
         id: 'nav-analysis',
         group: '导航',
-        title: '学习地图',
+        title: pageTitleForPath('/analysis'),
         subtitle: '查看资料、学习单元与薄弱点的地图',
         keywords: 'analysis map ditu xuexi 学习地图',
         icon: Map,
@@ -174,7 +176,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
       {
         id: 'nav-workspace',
         group: '导航',
-        title: '学习工作区',
+        title: pageTitleForPath(WORKSPACE_PATH),
         subtitle: '多标签与分屏阅读/笔记工作台',
         keywords: 'learning workspace 工作区 分屏',
         icon: BookOpen,
@@ -184,9 +186,9 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
       {
         id: 'nav-upload',
         group: '导航',
-        title: '导入学习资料',
-        subtitle: '上传 PDF / DOCX / Markdown / PPTX',
-        keywords: 'upload ziliao pdf markdown docx pptx 上传',
+        title: navLabelForId('upload'),
+        subtitle: '导入与管理 PDF / DOCX / Markdown / PPTX 资料',
+        keywords: 'upload ziliao pdf markdown docx pptx 上传 资料库',
         icon: FolderUp,
         navigates: true,
         run: go(UPLOAD_PATH),
@@ -194,7 +196,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
       {
         id: 'nav-settings',
         group: '导航',
-        title: '设置与模型配置',
+        title: navLabelForId('settings'),
         subtitle: '配置 AI 服务商、API Key 与查看运行状态',
         shortcut: formatPlatformShortcut(','),
         keywords: 'settings shezhi api key deepseek mimo',
@@ -284,10 +286,10 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
 
     const recentThreadItems: CommandItem[] = recentThreads.map((thread) => ({
       id: `thread-${thread.id}`,
-      group: '最近线程',
+      group: '最近学习',
       title: thread.title,
-      subtitle: thread.subtitle ?? '继续该学习线程',
-      keywords: `thread xuexi 线程 ${thread.title} ${thread.subtitle ?? ''}`,
+      subtitle: thread.subtitle ?? '继续该学习记录',
+      keywords: `thread xuexi 最近学习 ${thread.title} ${thread.subtitle ?? ''}`,
       icon: BookOpen,
       navigates: true,
       run: go(studyThreadPath(thread.id)),

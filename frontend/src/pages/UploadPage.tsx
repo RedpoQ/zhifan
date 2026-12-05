@@ -15,6 +15,7 @@ import { enterFirstUnitWorkbench } from '@/components/workspace/import-material'
 import { getDocuments } from '@/lib/api'
 import type { CurrentDocumentResponse, DocumentListItem, UploadDocumentResponse } from '@/lib/api-types'
 import { mapUploadToCurrentDocument, saveCurrentDocument, saveCurrentDocumentId } from '@/lib/document-session'
+import { pageTitleForPath } from '@/lib/routes'
 import { toCurrentDocumentRecord, useDocument } from '@/lib/use-document'
 
 type UploadFlowState =
@@ -213,14 +214,14 @@ export function UploadPage() {
 
   return (
     <div
-      className="mx-auto w-full max-w-4xl space-y-8 text-foreground"
+      className="mx-auto w-full max-w-4xl space-y-8 text-[var(--ink)]"
       data-upload-status={uploadState.phase}
       data-upload-issue-status={uploadState.phase === 'issue' ? (uploadState.label === '上传结果未知' ? 'unknown' : 'error') : 'none'}
       data-materials-status={isLoadingDocuments ? 'loading' : documentsError ? 'error' : documents.length === 0 ? 'empty' : 'ready'}
       data-material-count={documents.length}
       data-poll-status={pollMessage ? (pollMessage.includes('已停止自动查询') ? 'exhausted' : 'unconfirmed') : 'none'}
     >
-      <PageHeader title="资料中心" />
+      <PageHeader title={pageTitleForPath('/upload')} />
 
       <UploadCard
         onUploadStart={({ fileName }) => { setPollMessage(''); setEnterError(null); setUploadState({ phase: 'uploading', fileName }) }}
@@ -234,7 +235,7 @@ export function UploadPage() {
       />
 
       {uploadState.phase === 'uploading' && (
-        <p role="status" className="break-words text-sm text-muted-foreground">
+        <p role="status" className="break-words text-sm text-[var(--secondary)]">
           正在上传 {uploadState.fileName}；尚未确认保存结果。
         </p>
       )}
@@ -250,14 +251,14 @@ export function UploadPage() {
         <section className={`${SURFACE_SECTION} space-y-3 p-6`} data-upload-result-status="confirmed">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <p className="text-xs text-muted-foreground">本次上传 · 后端已返回</p>
+              <p className="text-xs text-[var(--secondary)]">本次上传 · 后端已返回</p>
               <h2 className="break-words text-base font-semibold">{activeDocument.title}</h2>
             </div>
             <Badge variant="outline" className="w-fit">{statusLabel(activeDocument.status)}</Badge>
           </div>
           {activeDocument.status === 'ready' ? (
             enteringDocId === activeDocument.id ? (
-              <p role="status" className="inline-flex items-center gap-2 text-sm text-muted-foreground">
+              <p role="status" className="inline-flex items-center gap-2 text-sm text-[var(--secondary)]">
                 <Icon icon={Loader2} className="h-5 w-5" iconClassName="motion-safe:animate-spin" />
                 正在完成导入并打开这份资料…
               </p>
@@ -272,7 +273,7 @@ export function UploadPage() {
               </div>
             )
           ) : (
-            <p role="status" className="text-sm text-muted-foreground">正在等待解析结果，没有可验证的进度百分比。</p>
+            <p role="status" className="text-sm text-[var(--secondary)]">正在等待解析结果，没有可验证的进度百分比。</p>
           )}
         </section>
       )}
@@ -288,7 +289,7 @@ export function UploadPage() {
           <div>
             <h2 id="materials-heading" className={CARD_TITLE}>已保存的资料</h2>
             <p
-              className="mt-1 text-xs text-muted-foreground"
+              className="mt-1 text-xs text-[var(--secondary)]"
               data-material-count-status={isLoadingDocuments ? 'loading' : documentsError ? 'unavailable' : 'ready'}
             >
               {isLoadingDocuments ? '正在确认资料列表…' : documentsError ? '资料数量暂不可用' : `共 ${documents.length} 份资料`}
@@ -309,7 +310,7 @@ export function UploadPage() {
 
         {isLoadingDocuments && (
           <div role="status" className="space-y-3">
-            <span className="text-sm text-muted-foreground">正在加载已保存的资料…</span>
+            <span className="text-sm text-[var(--secondary)]">正在加载已保存的资料…</span>
             <Skeleton className="h-24 w-full" />
             <Skeleton className="h-24 w-full" />
           </div>
@@ -339,12 +340,12 @@ export function UploadPage() {
                       {statusLabel(item.status)}
                     </Badge>
                   </div>
-                  <p className="break-all text-xs text-muted-foreground">{item.fileName}</p>
-                  <p className="text-xs text-muted-foreground">
+                  <p className="break-all text-xs text-[var(--muted)]">{item.fileName}</p>
+                  <p className="text-xs text-[var(--secondary)]">
                     {locationCount(item)} · {item.chunkCount} 个文本块 · 导入于 {formatDate(item.createdAt)}
                   </p>
                   {item.status === 'processing' && (
-                    <p className="inline-flex items-center gap-2 text-xs text-muted-foreground">
+                    <p className="inline-flex items-center gap-2 text-xs text-[var(--secondary)]">
                       <Icon icon={Loader2} className="h-5 w-5" iconClassName="motion-safe:animate-spin" />
                       最后确认的状态为解析中，刷新可查看最新状态。
                     </p>
