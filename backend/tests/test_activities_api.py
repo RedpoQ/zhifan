@@ -203,6 +203,9 @@ def test_external_learning_record_round_trip(api: tuple[TestClient, Path]) -> No
             "occurredOn": body["occurredOn"],
             "timezone": body["timezone"],
             "reportedAt": body["reportedAt"],
+            # No provenance sent → stored and projected as NULL (#118).
+            "platform": None,
+            "sourceUrl": None,
             "sourceType": "user_report",
             "dedupeKey": body["dedupeKey"],
             "createdAt": record["createdAt"],

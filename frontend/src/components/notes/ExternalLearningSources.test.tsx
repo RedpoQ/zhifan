@@ -473,3 +473,130 @@ describe('FE-EXT-UI-01 external learning sources flow', () => {
     expect(payload.rawText).toBe(expectedAfterInsert)
   })
 })
+
+describe('FE-EXT-PROVENANCE-01 external record provenance (#118)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  const savedWrite = (rawText: string) => ({
+    status: 'applied' as const,
+    activity: { id: 'act_p', activityKind: 'external', goalIds: [], status: 'completed', resources: [] },
+    record: {
+      id: 'rec_p',
+      activityId: 'act_p',
+      rawText,
+      parsed: {},
+      occurredOn: null,
+      timezone: null,
+      reportedAt: '2026-12-01T00:00:00Z',
+      platform: 'B站',
+      sourceUrl: 'https://example.com/a',
+      sourceType: 'user_report' as const,
+      dedupeKey: 'k_p',
+      createdAt: '2026-12-01T00:00:00Z',
+      verification: 'not_verified' as const,
+    },
+  })
+
+  it('submits the stated platform and link in record mode', async () => {
+    mockCreateExternalLearningRecord.mockResolvedValueOnce(savedWrite('原文'))
+
+    render(<ExternalLearningForm mode="record" />)
+    fireEvent.change(screen.getByTestId('external-learning-raw-input'), { target: { value: '原文' } })
+    fireEvent.change(screen.getByLabelText('平台'), { target: { value: '  B站  ' } })
+    fireEvent.change(screen.getByLabelText('原始链接'), { target: { value: ' https://example.com/a ' } })
+    fireEvent.click(screen.getByTestId('external-learning-save'))
+
+    await waitFor(() => expect(mockCreateExternalLearningRecord).toHaveBeenCalledTimes(1))
+    const payload = mockCreateExternalLearningRecord.mock.calls[0]?.[0] as {
+      platform: string | null
+      sourceUrl: string | null
+    }
+    expect(payload.platform).toBe('B站')
+    expect(payload.sourceUrl).toBe('https://example.com/a')
+  })
+
+  it('leaves both fields empty when the inputs are blank', async () => {
+    mockCreateExternalLearningRecord.mockResolvedValueOnce(savedWrite('原文'))
+
+    render(<ExternalLearningForm mode="record" />)
+    fireEvent.change(screen.getByTestId('external-learning-raw-input'), { target: { value: '原文' } })
+    fireEvent.change(screen.getByLabelText('平台'), { target: { value: '   ' } })
+    fireEvent.click(screen.getByTestId('external-learning-save'))
+
+    await waitFor(() => expect(mockCreateExternalLearningRecord).toHaveBeenCalledTimes(1))
+    const payload = mockCreateExternalLearningRecord.mock.calls[0]?.[0] as {
+      platform: string | null
+      sourceUrl: string | null
+    }
+    expect(payload.platform).toBeNull()
+    expect(payload.sourceUrl).toBeNull()
+    expect(screen.getByLabelText('原始链接')).toHaveValue('')
+  })
+
+  it('keeps the pasted CRLF text exact while the provenance fields are filled', async () => {
+    const crlfRaw = '\r\n\r\n第一段\r\n第二段  \r\n'
+    mockCreateExternalLearningRecord.mockResolvedValueOnce(savedWrite(crlfRaw))
+
+    render(<ExternalLearningForm mode="record" />)
+    const textarea = screen.getByTestId('external-learning-raw-input')
+    fireEvent.paste(textarea, {
+      clipboardData: {
+        getData: (type: string) => (type === 'text/plain' ? crlfRaw : ''),
+      },
+    })
+    fireEvent.change(screen.getByLabelText('平台'), { target: { value: 'Coursera' } })
+    fireEvent.change(screen.getByLabelText('原始链接'), { target: { value: 'https://example.com/c' } })
+
+    expect(screen.getByTestId('external-learning-crlf-preserved')).toBeInTheDocument()
+    fireEvent.click(screen.getByTestId('external-learning-save'))
+
+    await waitFor(() => expect(mockCreateExternalLearningRecord).toHaveBeenCalledTimes(1))
+    const payload = mockCreateExternalLearningRecord.mock.calls[0]?.[0] as {
+      rawText: string
+      platform: string | null
+      sourceUrl: string | null
+    }
+    expect(payload.rawText).toBe(crlfRaw)
+    expect(payload.platform).toBe('Coursera')
+    expect(payload.sourceUrl).toBe('https://example.com/c')
+  })
+
+  it('clears the fields after a save and keeps values typed while it was in flight', async () => {
+    let resolveSave!: (value: unknown) => void
+    mockCreateExternalLearningRecord.mockImplementationOnce(
+      () => new Promise((resolve) => { resolveSave = resolve }),
+    )
+
+    render(<ExternalLearningForm mode="record" />)
+    fireEvent.change(screen.getByTestId('external-learning-raw-input'), { target: { value: '原文' } })
+    fireEvent.change(screen.getByLabelText('平台'), { target: { value: 'B站' } })
+    fireEvent.click(screen.getByTestId('external-learning-save'))
+
+    // An edit while the request is in flight is not overwritten by the response.
+    fireEvent.change(screen.getByLabelText('平台'), { target: { value: 'Coursera' } })
+    resolveSave(savedWrite('原文'))
+
+    await waitFor(() => expect(screen.getByTestId('external-learning-saved')).toBeInTheDocument())
+    expect(screen.getByLabelText('平台')).toHaveValue('Coursera')
+  })
+
+  it('carries both fields on the report route too', async () => {
+    mockRecordExternalReport.mockResolvedValueOnce({ ...savedWrite('练了两套听力'), parse: {} })
+
+    render(<ExternalLearningForm />)
+    fireEvent.change(screen.getByTestId('external-learning-raw-input'), { target: { value: '练了两套听力' } })
+    fireEvent.change(screen.getByLabelText('平台'), { target: { value: 'Cambridge 19' } })
+    fireEvent.change(screen.getByLabelText('原始链接'), { target: { value: 'http://example.com/t2' } })
+    fireEvent.click(screen.getByTestId('external-learning-save'))
+
+    await waitFor(() => expect(mockRecordExternalReport).toHaveBeenCalledTimes(1))
+    const payload = mockRecordExternalReport.mock.calls[0]?.[0] as {
+      platform: string | null
+      sourceUrl: string | null
+    }
+    expect(payload.platform).toBe('Cambridge 19')
+    expect(payload.sourceUrl).toBe('http://example.com/t2')
+  })
+})

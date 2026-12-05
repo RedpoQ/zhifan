@@ -366,12 +366,17 @@ def record_external_learning_report(
     duration_minutes: int | None = None,
     topics: Iterable[str] | None = None,
     reference_date: date | None = None,
+    platform: str | None = None,
+    source_url: str | None = None,
 ) -> ExternalReportWrite:
     """Parse the report, then hand the single write to W1's activity service.
 
     The reference date only matters for relative words ("昨天"). It is taken from
     the explicit report date, then the reported instant; without either, the
     relative word stays unresolved instead of guessing today.
+
+    ``platform`` / ``source_url`` are provenance, not parse output: they are
+    passed straight to the write so both write routes store them identically.
     """
     reference = reference_date
     if reference is None:
@@ -399,6 +404,8 @@ def record_external_learning_report(
         resource=resource,
         activity_id=activity_id,
         db_path=db_path,
+        platform=platform,
+        source_url=source_url,
     )
     return ExternalReportWrite(
         status=write.status,

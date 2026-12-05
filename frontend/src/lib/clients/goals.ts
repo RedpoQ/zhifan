@@ -507,6 +507,17 @@ export type ExternalReportRecord = {
   occurredOn: string | null
   timezone: string | null
   reportedAt: string
+  /**
+   * Where the learner said they learned it (#118). The server always sends it;
+   * `null` means "not recorded". Optional only so a response fixture written
+   * before the field existed still type-checks.
+   */
+  platform?: string | null
+  /**
+   * The original page, when there is one (#118). Same rule: the server always
+   * sends it, `null` means "not recorded".
+   */
+  sourceUrl?: string | null
   sourceType: 'user_report'
   dedupeKey: string
   createdAt: string
@@ -539,6 +550,9 @@ export type RecordExternalReportInput = {
   durationMinutes?: number | null
   topics?: string[] | null
   referenceDate?: string | null
+  /** Optional provenance (#118); blank or omitted means "not recorded". */
+  platform?: string | null
+  sourceUrl?: string | null
 }
 
 export function parseExternalReport(
@@ -572,6 +586,9 @@ export function createExternalLearningRecord(
     rawText: string
     dedupeKey: string
     parsed?: Record<string, unknown>
+    /** Optional provenance (#118); blank or omitted means "not recorded". */
+    platform?: string | null
+    sourceUrl?: string | null
   },
   signal?: AbortSignal,
 ): Promise<ExternalLearningRecordWrite> {
@@ -580,6 +597,8 @@ export function createExternalLearningRecord(
       rawText: input.rawText,
       dedupeKey: input.dedupeKey,
       ...(input.parsed !== undefined ? { parsed: input.parsed } : {}),
+      ...(input.platform !== undefined ? { platform: input.platform } : {}),
+      ...(input.sourceUrl !== undefined ? { sourceUrl: input.sourceUrl } : {}),
     },
     signal,
   })
