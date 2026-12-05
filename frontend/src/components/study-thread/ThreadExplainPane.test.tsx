@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -548,5 +548,29 @@ describe('建模理解视图：右栏图解锚点（#217）', () => {
 
     expect(await screen.findByText('新讲解')).toBeInTheDocument()
     expect(threadWorkbenchBridge.getArtifactAnchor(THREAD.id)).toBeNull()
+  })
+
+  it('同一份工件重复定位时不新建第二个视图，也不重读工件', async () => {
+    getExplanationMock.mockResolvedValue(explainerResponse('本节讲解'))
+    getArtifactMock.mockResolvedValue(openUiCard('art-card', '二级页表对比'))
+    threadWorkbenchBridge.openArtifact(THREAD.id, 'art-card')
+
+    renderPane()
+
+    const card = await screen.findByTestId('thread-openui-card')
+    expect(card).toHaveAttribute('data-artifact-id', 'art-card')
+    const readsAfterFirstOpen = getArtifactMock.mock.calls.length
+
+    // 右栏锚点再点两次同一份：中央状态不变，没有第二份视图，也不必再读一次工件。
+    act(() => {
+      threadWorkbenchBridge.openArtifact(THREAD.id, 'art-card')
+    })
+    act(() => {
+      threadWorkbenchBridge.openArtifact(THREAD.id, 'art-card')
+    })
+
+    expect(screen.getAllByTestId('thread-openui-card')).toHaveLength(1)
+    expect(screen.getByTestId('thread-openui-card')).toHaveAttribute('data-artifact-id', 'art-card')
+    expect(getArtifactMock.mock.calls.length).toBe(readsAfterFirstOpen)
   })
 })

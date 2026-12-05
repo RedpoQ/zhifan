@@ -1,10 +1,11 @@
-import { useEffect, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 
+import { ArtifactAnchorRow } from '@/components/layout/AgentArtifactAnchorRow'
 import { useAgentThreadScope } from '@/components/layout/use-agent-thread-scope'
+import { useArtifactTitles } from '@/components/layout/use-artifact-titles'
 import { Button } from '@/components/ui/button'
 import { agentSession } from '@/lib/agent/session-store'
-import { listConversationArtifacts, type AgentEvent } from '@/lib/clients/agent'
+import type { AgentEvent } from '@/lib/clients/agent'
 import { WORKSPACE_PATH } from '@/lib/routes'
 import { challengeFacts } from '@/lib/study-thread/challenge-snapshot'
 import {
@@ -271,67 +272,18 @@ export function AgentArtifactAnchors() {
         data-testid="agent-artifact-anchor-list"
       >
         {artifactIds.map((artifactId, index) => {
-          const title = titles[artifactId]
-          const label = title ? `图解 ${index + 1}：${title}` : `图解 ${index + 1}`
           return (
-            <Button
+            <ArtifactAnchorRow
               key={artifactId}
-              type="button"
-              variant="ghost"
-              className="h-auto min-h-8 w-full justify-between gap-2 px-2 py-1 text-left text-xs"
-              data-testid={`agent-artifact-anchor-${index + 1}`}
-              data-artifact-id={artifactId}
-              aria-label={`在中央查看${label}`}
-              title={title ? `${title} → 定位到中央` : '定位到中央'}
-              onClick={() => {
-                agentSession.markArtifactsViewed()
-                threadWorkbenchBridge.openArtifact(threadId, artifactId)
-              }}
-            >
-              <span className="min-w-0 truncate">{label}</span>
-              <span className="shrink-0 text-[var(--muted)]">定位到中央 →</span>
-            </Button>
+              threadId={threadId}
+              artifactId={artifactId}
+              index={index + 1}
+              title={titles[artifactId]}
+              testId={`agent-artifact-anchor-${index + 1}`}
+            />
           )
         })}
       </div>
     </div>
   )
-}
-
-/** 没有标题时的稳定空表：不给渲染一个每次新建的对象。 */
-const NO_TITLES: Record<string, string> = {}
-
-/**
- * 图解入口的标签来源：会话 artifact 窄投影里的标题。
- *
- * 只是装饰：读不到就不显示标题，入口本身（artifact ID）照常可用，不弹错。
- * 结果连同它属于哪个会话一起存，换对话后旧标题不会冒充成这一份工件的名字。
- */
-function useArtifactTitles(conversationId: string | null): Record<string, string> {
-  const [read, setRead] = useState<{ conversationId: string; titles: Record<string, string> } | null>(
-    null,
-  )
-
-  useEffect(() => {
-    if (!conversationId) return
-    const controller = new AbortController()
-    listConversationArtifacts(conversationId, controller.signal)
-      .then((refs) => {
-        if (controller.signal.aborted) return
-        const titles: Record<string, string> = {}
-        for (const ref of refs) {
-          const title = typeof ref.title === 'string' ? ref.title.trim() : ''
-          if (ref.artifactId && title) titles[ref.artifactId] = title
-        }
-        setRead({ conversationId, titles })
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setRead({ conversationId, titles: {} })
-      })
-    return () => {
-      controller.abort()
-    }
-  }, [conversationId])
-
-  return read && read.conversationId === conversationId ? read.titles : NO_TITLES
 }
