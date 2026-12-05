@@ -62,7 +62,7 @@ export function dueReviewPath(cardId: string): string {
   return `${DUE_REVIEW_PATH_PREFIX}${encodeURIComponent(cardId)}`
 }
 
-/** 资料中心／资料导入入口。 */
+/** 资料库／资料导入入口。 */
 export const UPLOAD_PATH = '/upload'
 /** 学习线程主入口 `/`（同时兼容 `/threads`）与工作台详情路径。 */
 export const THREADS_PATH = '/threads'

@@ -40,7 +40,7 @@ const isTauri = typeof window !== 'undefined' && '__TAURI__' in window
  *   空壳页文件已删；重定向到 `/` 会让工作区与「在工作区打开」类入口全部失效。
  *
  * 其余旧链接继续保留可达（不 404）：
- * - `/upload` 仍是资料中心；
+ * - `/upload` 仍是资料库；
  * - `/read`、`/reading`、`/recall`、`/history`、`/study`、`/weakness` 原样注册；
  * - 未知路径回落到首页，与旧行为一致。
  */

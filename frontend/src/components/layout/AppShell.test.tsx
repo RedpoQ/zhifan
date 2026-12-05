@@ -250,7 +250,7 @@ describe('AppShell coach access', () => {
   it('opens the coach from quick jump and closes it by shortcut on the home page', () => {
     renderShell('/')
     fireEvent.click(screen.getByRole('button', { name: '快速跳转' }))
-    fireEvent.click(screen.getByRole('option', { name: /打开 AI 学习助手/ }))
+    fireEvent.click(screen.getByRole('option', { name: /打开教练/ }))
     expect(screen.getByRole('complementary', { name: 'Agent' })).toBeVisible()
 
     fireEvent.keyDown(window, { key: '\\', code: 'Backslash', ctrlKey: true })
@@ -261,7 +261,7 @@ describe('AppShell coach access', () => {
     renderShell('/settings')
     fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
     const palette = screen.getByRole('dialog')
-    expect(within(palette).queryByRole('option', { name: /AI 学习助手/ })).toBeNull()
+    expect(within(palette).queryByRole('option', { name: /(打开|收起)教练/ })).toBeNull()
   })
 
   it('falls back to the primary study-thread entry on a cold start in the workspace', () => {
