@@ -35,6 +35,15 @@ from app.storage import database
 from tests.agent_support import START, MutableClock
 
 MODEL = "opencode-go/deepseek-v4.1-flash"
+
+#: The usage report windows default to "the last N days relative to the real clock",
+#: so a fixture that pins calls to ``START`` silently falls out of the window once
+#: enough calendar days pass (the same class of bug as #448). Every usage-report
+#: request in this file pins the window around the fixture clock instead.
+USAGE_WINDOW = {
+    "from": (START - timedelta(days=1)).isoformat(),
+    "to": (START + timedelta(days=3)).isoformat(),
+}
 SECRET_VALUE = "sk-test-only-not-a-real-key"
 
 
@@ -720,7 +729,7 @@ def test_daily_and_by_model_reports_separate_unknown_from_zero(
     call("call-priced", day=6, prompt=2000, cost=0.5)
 
     client = _client()
-    daily = client.get("/api/agent/usage/daily").json()
+    daily = client.get("/api/agent/usage/daily", params=USAGE_WINDOW).json()
     assert daily["groupBy"] == "day"
     by_day = {bucket["day"]: bucket for bucket in daily["buckets"]}
     assert set(by_day) == {"2026-11-05", "2026-11-06"}
@@ -744,7 +753,7 @@ def test_daily_and_by_model_reports_separate_unknown_from_zero(
     assert priced["costCurrency"] == "USD"
     assert priced["costSource"] == "estimated"
 
-    by_model = client.get("/api/agent/usage/by-model").json()
+    by_model = client.get("/api/agent/usage/by-model", params=USAGE_WINDOW).json()
     assert by_model["groupBy"] == "model"
     (bucket,) = by_model["buckets"]
     assert (bucket["provider"], bucket["modelId"]) == ("magpie", MODEL)
@@ -937,7 +946,7 @@ def test_the_wire_says_why_a_cost_is_withheld(db_path: Path, tmp_path: Path) -> 
             )
         )
 
-    body = _client().get("/api/agent/usage/daily").json()
+    body = _client().get("/api/agent/usage/daily", params=USAGE_WINDOW).json()
 
     (bucket,) = body["buckets"]
     assert bucket["pricedCalls"] == 2
