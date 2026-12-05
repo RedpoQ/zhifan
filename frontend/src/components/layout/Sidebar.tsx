@@ -176,6 +176,19 @@ export function Sidebar({ collapsed = false, onToggle, onNavigate, mobile = fals
             导入 / 新建
           </span>
         </button>
+        {/*
+          #155 的收敛方案 (b)：入口不合并，但差异必须在一句话里说清——
+          谁产出什么。折叠或窄栏时隐藏（与导航标签同一套断点）。
+        */}
+        <p
+          data-testid="sidebar-entry-difference"
+          className={cn(
+            'px-2 pt-1 text-xs leading-4 text-[var(--muted)]',
+            mobile ? 'block' : collapsed ? 'hidden' : 'hidden @[130px]:block',
+          )}
+        >
+          输入问题就新建学习线程；导入文件只把资料读进来（在「资料库」里）。
+        </p>
       </nav>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">

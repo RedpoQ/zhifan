@@ -66,7 +66,9 @@ const COVERAGE_LABELS = {
 function importPhaseLabel(phase: ImportPhase, fileName: string): string {
   if (phase === 'uploading') return `正在上传 ${fileName}…`
   if (phase === 'processing') return `正在解析 ${fileName}…`
-  return `正在准备第 1 个学习单元并进入工作台…`
+  // 导入的产物是「可读资料」，不是「第 1 个学习单元」：按需组织时这里落到学习
+  // 地图，不建单元也不建线程（DEF-07、#287）。所以进度句只说导入本身。
+  return '正在完成导入并打开这份资料…'
 }
 
 function threadCheckpointLine(thread: StudyThreadSummary): string {
@@ -311,6 +313,14 @@ export function TodayDeskPage() {
             void handleFileImport(event.target.files?.[0] ?? null)
           }}
         />
+
+        {/*
+          #155 的收敛方案 (b)：「主题」与「文件」是两条不同产物的入口，
+          并排放在一起就必须一句话说清各自产出什么。
+        */}
+        <p data-testid="today-quick-start-difference" className="mb-3 text-xs leading-5 text-[var(--secondary)]">
+          输入主题只新建一条学习线程；拖入或选择文件只把资料读进来，之后到「资料库」找它。
+        </p>
 
         <form onSubmit={handleTopicSubmit} className="flex flex-col gap-3 sm:flex-row sm:items-center">
           <div className="min-w-0 flex-1">

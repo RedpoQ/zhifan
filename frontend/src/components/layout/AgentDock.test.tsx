@@ -599,7 +599,7 @@ describe('AgentDock 三态就绪', () => {
     expect(panel).toHaveClass('min-h-0')
   })
 
-  it('凭证未配置与运行时未装配是两种文案，不能混用，且去设置为主按钮并收起输入控件', async () => {
+  it('缺 Key 与运行时未装配是两种文案，不能混用，且去设置为主按钮并收起输入控件', async () => {
     getAgentCapability.mockResolvedValue(
       capability({ credential_configured: false, reason: 'no_credential' }),
     )
@@ -613,7 +613,10 @@ describe('AgentDock 三态就绪', () => {
     expect(screen.queryByTestId('agent-teaching-mode')).not.toBeInTheDocument()
     expect(screen.queryByTestId('agent-suggested-prompts')).not.toBeInTheDocument()
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
-    const settingsLink = within(state).getByRole('link', { name: '去设置填写凭据' })
+    // 状态词只说用户缺的那一样东西（API Key），不用「凭证」这类内部术语。
+    expect(screen.getByTestId('agent-readiness-state')).toHaveTextContent('API Key')
+    expect(state.textContent).not.toContain('凭证')
+    const settingsLink = within(state).getByRole('link', { name: '去设置填 API Key' })
     expect(settingsLink.className).toContain('bg-[var(--primary)]')
   })
 
@@ -827,7 +830,7 @@ describe('AgentDock 展开聚焦与线程一键追加到草稿 (#141)', () => {
     fireEvent.click(agentTrigger())
 
     const state = await screen.findByTestId('agent-unconfigured')
-    const settingsLink = within(state).getByRole('link', { name: '去设置填写凭据' })
+    const settingsLink = within(state).getByRole('link', { name: '去设置填 API Key' })
     await waitFor(() => expect(document.activeElement).toBe(settingsLink))
   })
 
@@ -965,7 +968,10 @@ describe('AgentDock 展开聚焦与线程一键追加到草稿 (#141)', () => {
     renderDock('/threads/thread_focus_1')
     await openComposer()
     const button = await screen.findByTestId('coach-start-practice')
-    expect(button).toHaveTextContent('出 1 题考考我')
+    expect(button).toHaveTextContent('用标准题考我')
+    // 它取的是本单元已保存的标准题（服务端判定），不是让模型当场出一道。
+    expect(button.getAttribute('title')).toMatch(/标准题/)
+    expect(button.getAttribute('title')).not.toMatch(/生成|AI 出题/)
     fireEvent.click(button)
     expect(threadWorkbenchBridge.getSnapshot().practiceRequest).toMatchObject({
       threadId: 'thread_focus_1', questionId: null,

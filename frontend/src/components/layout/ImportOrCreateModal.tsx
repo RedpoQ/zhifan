@@ -299,7 +299,7 @@ function ImportOrCreateDialog({
                 {selectedFile ? selectedFile.name : '支持 PDF、Markdown、PPTX、DOCX 资料'}
               </p>
               <p className="mt-1 text-xs text-[var(--secondary)]">
-                导入后会自动拆分为课程章节，可在左侧树随时整理合并
+                导入后得到一份可读资料；按章节组织教学是接下来的单独一步。
               </p>
               <Button
                 type="button"
@@ -315,7 +315,7 @@ function ImportOrCreateDialog({
                 取消
               </Button>
               <Button type="submit" variant="primary" className="h-9 min-h-0 px-4 text-xs" disabled={!selectedFile || submitting}>
-                {submitting ? '正在导入并拆章…' : '导入并开始'}
+                {submitting ? '正在导入…' : '导入资料'}
               </Button>
             </div>
           </form>
@@ -373,7 +373,7 @@ function ImportOrCreateDialog({
                 required
                 value={snippetText}
                 onChange={(event) => setSnippetText(event.target.value)}
-                placeholder="粘贴一段公式推导、代码或教材原文，进入工作台直接精读与练习…"
+                placeholder="粘贴一段公式推导、代码或教材原文，以它为课题新建学习线程…"
                 className="w-full rounded-control border border-[var(--field-border)] bg-[var(--panel-bg)] px-3 py-2 text-sm text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
               />
             </div>
@@ -382,7 +382,7 @@ function ImportOrCreateDialog({
                 取消
               </Button>
               <Button type="submit" variant="primary" className="h-9 min-h-0 px-4 text-xs" disabled={!snippetText.trim() || submitting}>
-                {submitting ? '正在创建…' : '创建章节并学习'}
+                {submitting ? '正在创建…' : '新建学习线程'}
               </Button>
             </div>
           </form>

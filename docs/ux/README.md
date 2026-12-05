@@ -25,6 +25,7 @@
 | [DESIGN_B_TASK_FIRST.md](DESIGN_B_TASK_FIRST.md) | 设计 B：任务优先首屏 | 设计提案 `SUPERSEDED` | `feat/ux-product-20261113@57dc5257` |
 | [DESIGN_B_TRADEOFFS.md](DESIGN_B_TRADEOFFS.md) | 设计 B 的反方论据 | 论据文件 `SUPERSEDED` | 同上 |
 | [DECISION_UX_DIRECTION.md](DECISION_UX_DIRECTION.md) | 阶段三→四的 UX 方向裁决记录 | 决策记录，`ARCHIVED`：记录当时的裁决依据，不改写 | 2026-11-13 |
+| [AFFORDANCE_AUDIT.md](AFFORDANCE_AUDIT.md) | 界面承诺审计：控件暗示的 vs 实际发生的（逐面 + 定级 + 已修证据） | 审计记录 `ACTIVE`（#439）：描述实现事实，不是交互提案；实现变了就重审 | 本文件所在提交 |
 
 ## 使用规则
 
