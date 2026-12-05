@@ -440,6 +440,10 @@ class AgentCapabilityResponse(BaseModel):
     # place. The order is exactly that: the runtime is the outer fact, the
     # credential is the inner one.
     reason: str | None = None
+    #: 人类可读的原因细节，只在 ``reason == no_runtime`` 时给出：告诉用户该修什么
+    #: （找不到运行时 / 探测超时 / 探针版本不符），而不是重复一句"不可用"。
+    #: 不含凭据、不含文件内容。
+    reasonDetail: str | None = None
     activeProviderId: str | None = None
     selectionReady: bool = False
     #: ``api_key`` | ``local_no_key`` | ``custom``.
@@ -1243,6 +1247,11 @@ def get_capability() -> AgentCapabilityResponse:
         credential_ready=credential_configured,
     )
     connectivity: ProviderConnectivity = services.connectivity.snapshot()
+    # Only a finished, failed assembly has a detail to show; while it is still
+    # running the answer is "assembling", and a ready runtime has nothing to explain.
+    reason_detail = None
+    if reason == REASON_NO_RUNTIME and runtime_state == "unavailable":
+        reason_detail = getattr(services.runtimes, "assembly_detail", None)
 
     return AgentCapabilityResponse(
         runtime_ready=runtime_ready,
@@ -1250,6 +1259,7 @@ def get_capability() -> AgentCapabilityResponse:
         profile_ready=profile_ready,
         credential_configured=credential_configured,
         reason=reason,
+        reasonDetail=reason_detail,
         activeProviderId=selection.active_provider_id,
         selectionReady=selection.ready,
         authMode=readiness.auth_mode if readiness is not None else "custom",
