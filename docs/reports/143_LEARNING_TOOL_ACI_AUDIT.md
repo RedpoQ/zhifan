@@ -413,17 +413,25 @@ tests/test_agent_note_activity_tools.py: 22 passed   （--collect-only 实测 22
 ### A.3 测试与门禁（本次真跑的结果）
 
 ```
-pytest tests/test_agent_tool_catalog.py tests/test_agent_note_activity_tools.py -q
-  → EXIT=0，31 passed（9 + 22），日志 .logs/143-aci/pytest-tools.log
+# 任务书指定的命令。注意 backend/pyproject.toml:33 的 addopts 已经是 -q，
+# 再加一个 -q 等于 -qq，pytest 会把汇总行也省掉，所以这里只有进度行：
+.venv/bin/python -m pytest tests/test_agent_tool_catalog.py tests/test_agent_note_activity_tools.py -q
+  → ............................... [100%]  EXIT=0
 
-scripts/verify.sh docs                                → 见 §A.4
-scripts/verify.sh changed --base origin/main          → 见 §A.4
-scripts/pr-preflight.sh                               → 见 §A.4
+# 同一批用例，去掉多余的 -q 拿到用例数：
+.venv/bin/python -m pytest tests/test_agent_tool_catalog.py tests/test_agent_note_activity_tools.py
+  → 31 passed in 2.57s  EXIT=0
+  （拆分：test_agent_tool_catalog.py 9，test_agent_note_activity_tools.py 22）
 ```
 
 ### A.4 门禁结果
 
-见本票 PR 描述里的「验证」一节；本节记录的是开 PR 前的真实输出（含 `head_tree` 与 `git rev-parse 'HEAD^{tree}'` 的比对）。
+门禁输出、`head_tree` 与 `git rev-parse 'HEAD^{tree}'` 的比对记在本票 **PR 描述**里，
+不写进本文件：把树的 SHA 写进同一棵树会让它自己失效。本文件提交后不再被同一票修改，
+所以 PR 描述里的那个值就是包含本文档的候选树。
+
+开 PR 前本机跑过的三条另见 PR 描述：`scripts/verify.sh docs`、
+`scripts/verify.sh changed --base origin/main`、`scripts/pr-preflight.sh`。
 
 ---
 
