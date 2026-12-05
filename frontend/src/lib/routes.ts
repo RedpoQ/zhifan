@@ -113,7 +113,7 @@ export const PRIMARY_NAV: readonly PrimaryNavItem[] = [
 /** 底部低频工具入口（资料与历史笔记）。 */
 export const UTILITY_NAV: readonly NavItem[] = [
   { id: 'upload', label: '资料库', to: UPLOAD_PATH, icon: FolderUp },
-  { id: 'notes', label: '历史笔记', to: '/notes', icon: NotebookPen },
+  { id: 'notes', label: '笔记', to: '/notes', icon: NotebookPen },
 ]
 
 /** 设置是全局低频入口，固定在侧栏底部。 */
@@ -177,17 +177,18 @@ export function goalIdFromPath(pathname: string): string | null {
  * 页面不存在就不该继续显示旧导航口径的名字（Issue #159）。
  */
 export const ROUTE_TITLES = [
-  { prefix: '/review/due/', title: '到期复查' },
-  { prefix: '/threads', title: '正在做的事' },
+  { prefix: '/review/due/', title: '到期复习' },
+  { prefix: '/threads/', title: '学习工作台' },
+  { prefix: '/threads', title: '学习记录' },
   { prefix: '/goals', title: '目标' },
   { prefix: '/learning', title: '工作区' },
-  { prefix: '/upload', title: '资料中心' },
+  { prefix: '/upload', title: '资料库' },
   { prefix: '/notes', title: '笔记' },
   { prefix: '/analysis', title: '学习地图' },
   { prefix: '/reading', title: '阅读' },
   { prefix: '/read/', title: '阅读' },
   { prefix: '/recall/', title: '主动回忆' },
-  { prefix: '/history/', title: '本资料学习历史' },
+  { prefix: '/history/', title: '资料学习历史' },
   { prefix: '/weakness', title: '弱点' },
   { prefix: '/settings', title: '设置' },
 ] as const
@@ -199,11 +200,19 @@ export function hidesTopNav(pathname: string): boolean {
 }
 
 export function pageTitleForPath(pathname: string): string {
-  if (pathname === '/') return '正在做的事'
+  if (pathname === '/') return '今日学习台'
   for (const route of ROUTE_TITLES) {
     if (pathname.startsWith(route.prefix)) return route.title
   }
   return '知返'
+}
+
+export function navLabelForId(id: NavId): string {
+  const found =
+    PRIMARY_NAV.find((item) => item.id === id) ??
+    UTILITY_NAV.find((item) => item.id === id) ??
+    (SETTINGS_NAV.id === id ? SETTINGS_NAV : undefined)
+  return found?.label ?? ''
 }
 
 export function isSettingsPath(pathname: string): boolean {

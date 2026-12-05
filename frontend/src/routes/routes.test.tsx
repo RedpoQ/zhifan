@@ -91,7 +91,7 @@ describe('due card deep link /review/due/:cardId', () => {
     expect(dueReviewPath('card/1')).toBe('/review/due/card%2F1')
     expect(lastMatch('/review/due/card-1').route.path).toBe('review/due/:cardId')
     expect(elementTypeOf('/review')).toBe(Navigate)
-    expect(pageTitleForPath('/review/due/card-1')).toBe('到期复查')
+    expect(pageTitleForPath('/review/due/card-1')).toBe('到期复习')
   })
 })
 
@@ -129,7 +129,11 @@ describe('goal detail deep link /goals/:goalId (C2-GOALDETAIL-01)', () => {
     expect(primaryNavIdForPath('/goals')).toBe('goals')
     // 详情深链与列表同属一个分区，侧栏据此高亮。
     expect(primaryNavIdForPath('/goals/goal-1')).toBe('goals')
-    expect(pageTitleForPath('/')).toBe('正在做的事')
+    expect(pageTitleForPath('/')).toBe('今日学习台')
+    expect(pageTitleForPath('/threads')).toBe('学习记录')
+    expect(pageTitleForPath('/threads/t-1')).toBe('学习工作台')
+    expect(pageTitleForPath('/upload')).toBe('资料库')
+    expect(pageTitleForPath('/notes')).toBe('笔记')
     expect(pageTitleForPath('/goals/goal-1')).toBe('目标')
   })
 })

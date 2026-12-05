@@ -5,7 +5,7 @@ import { applyWindowTitle, useWindowTitle, windowTitleForPath } from './window-t
 
 describe('window title formatting', () => {
   it('uses the existing route title table and the app-name suffix', () => {
-    expect(windowTitleForPath('/')).toBe('正在做的事 · 知返')
+    expect(windowTitleForPath('/')).toBe('今日学习台 · 知返')
     expect(windowTitleForPath('/goals')).toBe('目标 · 知返')
     expect(windowTitleForPath('/goals/goal-1')).toBe('目标 · 知返')
     expect(windowTitleForPath('/learning')).toBe('工作区 · 知返')
