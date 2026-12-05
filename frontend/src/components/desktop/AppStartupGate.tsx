@@ -15,7 +15,6 @@ import { setBackendReadiness } from '@/lib/backend-readiness'
 import {
   getBackendStatus,
   recordFrontendSettled,
-  recordWorkspaceVisible,
   startBackend,
   type BackendStatus,
 } from '@/lib/desktop-api'
@@ -175,9 +174,8 @@ export function AppStartupGate({ children }: AppStartupGateProps) {
   const startInFlightRef = useRef(false)
   const startAttemptedRef = useRef(false)
   const splashVisibleRef = useRef(false)
-  // 「工作区框架已可见」诊断事件只记一次（一个进程一次启动）。
-  const workspaceVisibleRecordedRef = useRef(false)
-  // 「首屏数据已就绪」诊断事件同样只记一次，重复渲染不重复记。
+  // 「首屏数据已就绪」诊断事件只记一次，重复渲染不重复记。
+  // `frontend.workspace_visible` 不在这里：它由工作区框架自己的首帧提交记录（#493）。
   const settledRecordedRef = useRef(false)
   const exitTimerRef = useRef<number | undefined>(undefined)
   const diagnosticsRef = useRef<HTMLDetailsElement>(null)
@@ -336,15 +334,6 @@ export function AppStartupGate({ children }: AppStartupGateProps) {
       if (timedOut || startFailed) failStartupSettling()
     }
   }, [view.phase, timedOut, startFailed])
-
-  // #428 的只读诊断事件：框架已渲染到 DOM 时记一次 `frontend.workspace_visible`。
-  // 它标记的是「外壳出现」，不是「数据已就绪」，判定口径写在 PR / 文档里。
-  useEffect(() => {
-    if (workspaceVisibleRecordedRef.current) return
-    if (view.phase !== 'initializing') return
-    workspaceVisibleRecordedRef.current = true
-    void recordWorkspaceVisible()
-  }, [view.phase])
 
   const handleRetry = useCallback(() => {
     if (startInFlightRef.current) return

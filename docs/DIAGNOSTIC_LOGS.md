@@ -65,23 +65,40 @@ Windows 手动定位：`Win+R` → 粘贴 `%LOCALAPPDATA%\com.zhifan.desktop\log
 启动基线（#427）要的是三段：`process.start → 窗口可见`、`process.start → backend.ready`、
 `process.start → 前端 settled`。第三段由两个不同的事件界定，**它们的口径不同，不能互相顶替**。
 
-### 7.1 `frontend.workspace_visible`（#428）：下界
+### 7.1 `frontend.workspace_visible`（#428 / #493）：下界
 
-`frontend.workspace_visible` 是启动门（`frontend/src/components/desktop/AppStartupGate.tsx`）在
-**桌面工作区框架已渲染到 DOM** 时记录一次的事件，无字段、无载荷。命令为
-`record_frontend_workspace_visible`，前端入口 `lib/desktop-api.ts::recordWorkspaceVisible`。
+`frontend.workspace_visible` 记录的是**工作区框架的首帧已经提交**。命令为
+`record_frontend_workspace_visible`，前端入口 `lib/desktop-api.ts::recordWorkspaceVisible`，
+记录点与判定在 `lib/workspace-visible.ts`（`recordWorkspaceVisibleOnce`），由
+`frontend/src/components/desktop/DesktopWorkspaceFrame.tsx` 的首次 commit effect 调用。
+事件无字段、无载荷。
 
 它标记的是「外壳出现」，口径与 `setup.window.shown` 不同：后者是原生窗口显示，前者是
-React 已经挂上左侧导航 / 顶栏 / 内容外框。**它不是「前端 settled」**：
+React 已经提交了一次左侧导航 / 顶栏 / 内容外框的渲染。**它不是「前端 settled」**：
 
 - 它不等待任何业务数据（资料库、今日台、学习列表都还没发请求）；
-- 它不表示页面可交互（依赖后端的写操作在就绪前不可用）；
-- 它发生在后端就绪**之前**（#428 起的启动门先给外壳，再等内容），所以它比
-  `backend.ready` 更早，而 settled 永远比 `backend.ready` 更晚。
+- 它不表示页面可交互（依赖后端的写操作在就绪前不可用）。
 
-**为什么不能拿它当 settled 用**：两个事件处在后端就绪的两侧。把 `workspace_visible`
-当成第三段，会把「首屏数据出来」缩写为「外壳出现」，测得的耗时几乎等于第二段，
-指标失去意义；而且它无法反映首屏读请求慢或失败。
+**记录点为什么在框架上，而不在启动门的 `initializing` 阶段（#493）**：#493 之前这条事件由
+启动门在 `view.phase === 'initializing'` 时记录。那个条件记录的是「启动门当前觉得自己还在
+初始化」，不是「框架已经出现」，两者在热启动时会分叉：真机热启动实测
+`backend.ready 19:19:03.220` → `workspace_visible 19:19:03.248`，事件比后端就绪**晚** 28 ms。
+根因是 Rust 在 `setup` 里就能记下 `backend.ready`，而渲染进程要等页面加载完才提交首帧；
+启动门的阶段条件对这个间隔毫无约束。把记录点挪到框架自己的首次 commit 之后：
+
+- 事件时间戳必然 **≤ 首帧被截图的时间**（截图只可能晚于首帧提交），这正是 #428 验收需要的下界；
+- 与后端就绪解耦：后端在首帧之前就已就绪（热启动）也照样记录，不依赖 `initializing` 阶段；
+- 一个进程一次启动只记录一次：重复渲染、框架重新挂载（失败页重试后再进初始态）都不产生第二条。
+
+因此这条事件的正确用法是「首帧上界不超过截图」的下界，**不是**「早于 `backend.ready`」的证据。
+冷启动里它确实比 `backend.ready` 早（后端忙 9.36 s 的样本：
+`workspace_visible 19:17:55.120` → `backend.ready 19:18:04.476`）；热启动里两者先后可以反转，
+这不影响它作为「框架出现」时刻的口径。
+
+**为什么不能拿它当 settled 用**：它和 settled 描述的是不同的事实——一个是外壳的首帧，
+一个是首批数据已经画出来；前者不等待任何业务数据。把 `workspace_visible` 当成第三段，
+会把「首屏数据出来」缩写为「外壳出现」，测得的耗时几乎等于第二段，指标失去意义；
+而且它无法反映首屏读请求慢或失败。
 
 ### 7.2 `frontend.settled`（#272）：上界
 
@@ -119,12 +136,17 @@ React 已经挂上左侧导航 / 顶栏 / 内容外框。**它不是「前端 se
 ### 7.3 三者与时序关系
 
 ```
-process.start → setup.window.shown → frontend.workspace_visible → backend.ready → frontend.settled
-                 （原生窗口）        （外壳挂上 DOM，下界）     （服务可用）     （首屏数据画出来，上界）
+冷启动：process.start → setup.window.shown → frontend.workspace_visible → backend.ready → frontend.settled
+                     （原生窗口）      （框架首帧提交，下界）      （服务可用）      （首屏数据画出来，上界）
+
+热启动：process.start → backend.ready → frontend.workspace_visible → frontend.settled
+                              （Rust setup 内）  （页面加载后的框架首帧）
 ```
 
 - 第二段（`process.start → backend.ready`）与第三段（`process.start → frontend.settled`）
   都用 `process.start` 做起点，差值就是「后端可用之后前端还要多久」；
+- `frontend.workspace_visible` 与 `backend.ready` 的先后**不保证**：冷启动时外壳先到，
+  热启动时后端可能先就绪（真机 +28 ms）。它的口径是「框架首帧」，不是「早于就绪」；
 - `frontend.workspace_visible` 只能作为第三段的下界参考，不能单独当作 settled；
 - 失败启动同样有 `frontend.settled`（`ok=false`），所以第三段不会因为启动失败而缺失。
 
