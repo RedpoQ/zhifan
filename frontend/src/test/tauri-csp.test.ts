@@ -24,11 +24,12 @@ import { describe, expect, it } from 'vitest'
  * - React 的 `style={{…}}` 通过 CSSOM 写属性，不受 `style-src` 限制，故构建产物 CSS
  *   用 `'self'` 即可（真实 Chromium 冒烟见交付说明）。
  * - **但有一个例外必须靠哈希放行**：学习图解 iframe 的 HTML 是后端**运行时**给的
- *   （`explainer_demo_templates.py` 的 `STEPS_SHELL` / `MECHANISM_SHELL`，由
+ *   （`explainer_demo_templates.py` 的 `STEPS_SHELL` / `MECHANISM_SHELL` /
+ *   `PARAM_SHELL`，脚本本体在 `explainer_demo_script.py`，由
  *   `interactive_explainer_service.py` 校验后写入缓存），不在前端打包产物里，
  *   Tauri 打包期无从计算它的 `'sha256-…'`。所以这里只允许**恰好一对已验证的哈希**，
  *   对应 `EXECUTABLE_SCRIPT` 与 `trusted_style()` 的字节：
- *   - script：`'sha256-OgXH4xUMnJ/l7LF0OKRe0/GTPAalXtwNeWyyTOdyBwY='`
+ *   - script：`'sha256-cixsTeRYuY5gxvXBv3RgAY4/e6Iavpl6qeGu74fKUrg='`
  *   - style：`'sha256-hnKypYfd65Gr9TieXeLjNKyTg6dDqmCHzbou4FNhWB4='`
  *   两个后端常量（`EXECUTABLE_SCRIPT_SHA256` / `TRUSTED_STYLE_SHA256`）是同一份字节的
  *   hex 摘要；那个模板一改，这三处必须一起重算，并重新跑真机验证
@@ -53,7 +54,7 @@ const CAPABILITIES_DIR = path.resolve(TAURI_DIR, 'capabilities')
 const ALLOWED_CONNECT_SOURCES = ['ipc:', 'http://ipc.localhost']
 
 /** 学习图解 iframe（后端运行时内联）的已审计字节哈希；见文件头注释。 */
-const AUDITED_SCRIPT_HASH = "'sha256-OgXH4xUMnJ/l7LF0OKRe0/GTPAalXtwNeWyyTOdyBwY='"
+const AUDITED_SCRIPT_HASH = "'sha256-cixsTeRYuY5gxvXBv3RgAY4/e6Iavpl6qeGu74fKUrg='"
 const AUDITED_STYLE_HASH = "'sha256-hnKypYfd65Gr9TieXeLjNKyTg6dDqmCHzbou4FNhWB4='"
 const AUDITED_HASHES = [AUDITED_SCRIPT_HASH, AUDITED_STYLE_HASH]
 

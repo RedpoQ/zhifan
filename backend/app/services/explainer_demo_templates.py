@@ -1,15 +1,18 @@
 """Frozen trusted templates for the interactive explainer demo (#435).
 
-This module owns **every byte** of the explainer iframe: the HTML shells, the
-one style block, the one executable script and the SVG geometry of the
-``mechanism`` diagram. The model never writes markup here — it returns
-declarative JSON (``title``/``summaryMarkdown``/``steps``/``demo``) and a
-template turns that JSON into HTML/CSS/JS. ``interactive_explainer_service``
+This module owns every byte of the explainer iframe **except its JavaScript**:
+the HTML shells, the one style block and the SVG geometry of the ``mechanism``
+and ``param`` diagrams. The one executable script lives in
+:mod:`app.services.explainer_demo_script`; the demo-shape contract lives in
+:mod:`app.services.explainer_demo_contract`; the parameter arithmetic lives in
+:mod:`app.services.explainer_param_demo`. The model never writes markup here —
+it returns declarative JSON (``title``/``summaryMarkdown``/``steps``/``demo``) and
+a template turns that JSON into HTML/CSS/JS. ``interactive_explainer_service``
 keeps the contract, the parse, the cache and the second-gate validator; the
-templates live in their own module because that service is already registered
+templates live in their own modules because that service is already registered
 against the file-size gate (G11) and must not grow further.
 
-Two demo shapes, one renderer set:
+Three demo shapes, one renderer set:
 
 * ``steps`` — the paging panel: a native range plus a text panel per step. This
   is the shape for pure definitions and two-definition comparisons, and it is
@@ -19,12 +22,23 @@ Two demo shapes, one renderer set:
   ``0..N`` and reveals messages one at a time while the per-participant state
   follows ``states[].after``; ``verdicts`` render as the current judgement. The
   user who drags the slider sees the *mechanism* move, not a page turn.
+* ``param`` — one slider per coefficient (#456): the curve, the vertex, the axis
+  of symmetry, the discriminant and the roots are all recomputed from the
+  sliders in the same frame. The arithmetic lives in
+  :mod:`app.services.explainer_param_demo` on the Python side and in the frozen
+  script's ``paramReadings`` for the browser; the model never supplies a number.
+
+The mechanism and param shells share the one frozen script and the one frozen
+style block with the steps shell, which is why the CSS below must not grow a
+shape-specific rule: the param page is styled entirely by the classes the other
+two already use.
 
 Why the slider differs: a steps demo has no position 0 (there is no step), a
 mechanism demo needs one (before the first message nobody is in a protocol
-state). Both keep the two existing interactions: the keyboard-usable native
-range, and "记录当前步骤到笔记" which posts the same two whitelisted
-``window.parent`` messages built from ``snapshotTemplate``.
+state), and a param demo has no step at all — its sliders *are* coefficients.
+All three keep the two existing interactions: the keyboard-usable native range,
+and "记录当前步骤到笔记" which posts the same two whitelisted ``window.parent``
+messages built from ``snapshotTemplate``.
 
 Safety model (unchanged, and this is the point of the module):
 
@@ -37,8 +51,8 @@ Safety model (unchanged, and this is the point of the module):
 * no external resource of any kind; the CSP meta stays
   ``default-src 'none'``.
 
-Because both shapes share one script and one style block, a desktop build needs
-exactly one ``script-src`` and one ``style-src`` hash
+Because all three shapes share one script and one style block, a desktop build
+needs exactly one ``script-src`` and one ``style-src`` hash
 (``frontend/src-tauri/tauri.conf.json``). Changing either freeze means
 recomputing that pair in ``tauri.conf.json`` and in
 ``frontend/src/test/tauri-csp.test.ts``, otherwise the packaged app's own CSP
@@ -50,6 +64,19 @@ import hashlib
 import html
 import json
 from typing import Any, Mapping
+
+from app.services.explainer_demo_contract import DEMO_SHAPE_PARAM
+from app.services.explainer_demo_script import EXECUTABLE_SCRIPT
+from app.services.explainer_param_demo import (
+    PARAM_GEOMETRY,
+    READOUT_LABELS,
+    build_param_svg,
+    format_number,
+    initial_values,
+    notice_text,
+    quadratic_readings,
+    readout_rows,
+)
 
 #: The head theme variables injected into every generated explainer.
 THEME_VARIABLES = (
@@ -77,200 +104,6 @@ def _text(value: Any) -> str:
     return html.escape(str(value), quote=True)
 
 
-#: The executable script is frozen: no data is ever interpolated into it. It
-#: reads the declarative data from the ``explainer-data`` JSON node and draws
-#: whichever shape that node declares (a pre-#435 node has no ``shape`` and is
-#: therefore the steps panel, which keeps old cache rows working).
-EXECUTABLE_SCRIPT = """(function () {
-  "use strict";
-  var node = document.getElementById("explainer-data");
-  if (!node) { return; }
-  var data = JSON.parse(node.textContent);
-  var mechanism = data.shape === "mechanism";
-  var slider = document.getElementById("step");
-  var stepLabel = document.getElementById("step-label");
-
-  function fill(template, values) {
-    return template.replace(/\\{(\\w+)\\}/g, function (match, key) {
-      return Object.prototype.hasOwnProperty.call(values, key) ? String(values[key]) : "";
-    });
-  }
-
-  function reportHeight() {
-    window.parent.postMessage(
-      { type: "zhifan:explainer-height", height: document.body.scrollHeight },
-      "*"
-    );
-  }
-
-  function emitSnapshot(values) {
-    var markdown = fill(data.snapshotTemplate, values);
-    var snapshot = {
-      step: values.step,
-      total: values.total,
-      label: values.label,
-      text: values.text,
-      page: values.page,
-      markdown: markdown
-    };
-    window.parent.postMessage(
-      { type: "zhifan:explainer-snapshot", snapshot: snapshot },
-      "*"
-    );
-    window.parent.postMessage(
-      { type: "zhifan:explainer:snapshot", summary: markdown, snapshot: snapshot },
-      "*"
-    );
-  }
-
-  var currentSnapshot = function () { return null; };
-
-  document.getElementById("title").textContent = data.title;
-  document.getElementById("summary").textContent = data.summary;
-
-  if (mechanism) {
-    var demo = data.demo;
-    var participants = demo.participants;
-    var messages = demo.messages;
-    var verdicts = demo.verdicts || [];
-    var verdictNode = document.getElementById("verdict");
-    var stateNodes = {};
-    var index;
-
-    for (index = 0; index < participants.length; index += 1) {
-      stateNodes[participants[index].id] = document.getElementById(
-        "state-" + participants[index].id
-      );
-    }
-
-    function stateValuesAt(step) {
-      var values = {};
-      var entry;
-      var id;
-      for (index = 0; index < demo.states.length; index += 1) {
-        entry = demo.states[index];
-        if (entry.after > step) { continue; }
-        for (id in entry.values) {
-          if (Object.prototype.hasOwnProperty.call(entry.values, id)) {
-            values[id] = entry.values[id];
-          }
-        }
-      }
-      return values;
-    }
-
-    function verdictAt(step) {
-      var found = { text: "", tone: "" };
-      var entry;
-      for (index = 0; index < verdicts.length; index += 1) {
-        entry = verdicts[index];
-        if (entry.after <= step) {
-          found.text = entry.text;
-          found.tone = entry.tone;
-        }
-      }
-      return found;
-    }
-
-    function summarize(values) {
-      var parts = [];
-      var participant;
-      for (index = 0; index < participants.length; index += 1) {
-        participant = participants[index];
-        parts.push(participant.name + "=" + (values[participant.id] || "—"));
-      }
-      return parts.join("｜");
-    }
-
-    var renderMechanism = function () {
-      var step = Number(slider.value);
-      var values = stateValuesAt(step);
-      var verdict = verdictAt(step);
-      var group;
-      var participant;
-      var stateNode;
-      for (index = 1; index <= messages.length; index += 1) {
-        group = document.getElementById("msg-" + index);
-        if (!group) { continue; }
-        group.setAttribute("visibility", index <= step ? "visible" : "hidden");
-      }
-      for (index = 0; index < participants.length; index += 1) {
-        participant = participants[index];
-        stateNode = stateNodes[participant.id];
-        if (stateNode) { stateNode.textContent = values[participant.id] || "—"; }
-      }
-      verdictNode.textContent = verdict.text;
-      if (verdict.tone) {
-        verdictNode.setAttribute("data-tone", verdict.tone);
-      } else {
-        verdictNode.removeAttribute("data-tone");
-      }
-      stepLabel.textContent = step + " / " + messages.length;
-    };
-
-    currentSnapshot = function () {
-      var step = Number(slider.value);
-      var values = stateValuesAt(step);
-      var verdict = verdictAt(step);
-      var label = step === 0 ? "起点" : messages[step - 1].label;
-      var text = summarize(values);
-      if (step === 0 && verdict.text) { text = verdict.text + "。" + text; }
-      return {
-        title: data.title,
-        step: step,
-        total: messages.length,
-        label: label,
-        text: text,
-        page: null
-      };
-    };
-
-    slider.addEventListener("input", renderMechanism);
-    renderMechanism();
-  } else {
-    var panelTitle = document.getElementById("panel-title");
-    var panelText = document.getElementById("panel-text");
-    var panelPage = document.getElementById("panel-page");
-
-    var renderSteps = function () {
-      var index = Number(slider.value) - 1;
-      var step = data.steps[index];
-      stepLabel.textContent = (index + 1) + " / " + data.steps.length;
-      panelTitle.textContent = step.label;
-      panelText.textContent = step.text;
-      panelPage.textContent = step.page === null ? "" : "原文 p." + step.page;
-    };
-
-    currentSnapshot = function () {
-      var index = Number(slider.value) - 1;
-      var step = data.steps[index];
-      return {
-        title: data.title,
-        step: index + 1,
-        total: data.steps.length,
-        label: step.label,
-        text: step.text,
-        page: step.page
-      };
-    };
-
-    slider.addEventListener("input", renderSteps);
-    renderSteps();
-  }
-
-  document.getElementById("snapshot").addEventListener("click", function () {
-    var values = currentSnapshot();
-    if (values) { emitSnapshot(values); }
-  });
-
-  window.addEventListener("load", reportHeight);
-  window.addEventListener("resize", reportHeight);
-  reportHeight();
-})();
-"""
-
-#: The exact bytes a CSP ``script-src`` hash must allow for a generated iframe.
-EXECUTABLE_SCRIPT_SHA256 = hashlib.sha256(EXECUTABLE_SCRIPT.encode("utf-8")).hexdigest()
 
 
 #: The style block is a frozen constant too: only the theme variables are
@@ -407,6 +240,96 @@ def render_steps_html(
         .replace("__CSP__", CONTENT_SECURITY_POLICY)
         .replace("__STYLE__", trusted_style())
         .replace("__MAX__", str(count))
+        .replace("__EXECUTABLE_SCRIPT__", EXECUTABLE_SCRIPT)
+        .replace("__DATA__", _js_literal(data))
+    )
+
+
+#: The param shell (#456). One ``.controls`` row per parameter, one readout row
+#: per chosen quantity, and the same single frozen script and style block. The
+#: sliders, the readout rows and the initial curve are all built here so the page
+#: already tells the truth before the script's first ``input`` event.
+PARAM_SHELL = """<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="__CSP__">
+<style>__STYLE__</style>
+</head>
+<body>
+<div class="explainer">
+<h1 id="title"></h1>
+<p class="summary" id="summary"></p>
+<svg class="flow" viewBox="0 0 __WIDTH__ __HEIGHT__" width="100%" height="__HEIGHT__" role="img" aria-label="参数与函数图像">
+__SVG__
+</svg>
+__SLIDERS__
+<div class="panel">
+<h2>读数</h2>
+<ul class="states">
+__READOUTS__
+</ul>
+<p id="param-notice">__NOTICE__</p>
+</div>
+<button type="button" id="snapshot">记录当前参数到笔记</button>
+</div>
+<script type="application/json" id="explainer-data">__DATA__</script>
+<script>__EXECUTABLE_SCRIPT__</script>
+</body>
+</html>
+"""
+
+
+def _param_sliders(demo: Mapping[str, Any]) -> str:
+    """One native range per parameter — keyboard usable, no custom widget."""
+    rows: list[str] = []
+    for param in demo["params"]:
+        param_id = _text(param["id"])
+        rows.append(
+            '<div class="controls">'
+            f'<span class="step-label">{_text(param["label"])}</span>'
+            f'<input type="range" id="param-{param_id}" '
+            f'min="{format_number(param["min"])}" '
+            f'max="{format_number(param["max"])}" '
+            f'step="{format_number(param["step"])}" '
+            f'value="{format_number(param["value"])}" '
+            f'aria-label="参数 {_text(param["label"])}">'
+            f'<span class="step-label" id="param-value-{param_id}">'
+            f'{format_number(param["value"])}</span>'
+            "</div>"
+        )
+    return "\n".join(rows)
+
+
+def render_param_html(
+    *, title: str, summary: str, demo: Mapping[str, Any], snapshot_template: str
+) -> str:
+    """Render the trusted parameter panel from validated param JSON only.
+
+    ``demo`` must already be :func:`app.services.explainer_demo_contract.parse_param_demo`
+    output; the caller validates the rendered HTML again before persistence.
+    """
+    readings = quadratic_readings(initial_values(demo))
+    data = {
+        "shape": DEMO_SHAPE_PARAM,
+        "title": title,
+        "summary": summary,
+        "snapshotTemplate": snapshot_template,
+        "demo": demo,
+        "geom": dict(PARAM_GEOMETRY),
+        "readoutLabels": dict(READOUT_LABELS),
+    }
+    return (
+        PARAM_SHELL
+        .replace("__CSP__", CONTENT_SECURITY_POLICY)
+        .replace("__STYLE__", trusted_style())
+        .replace("__WIDTH__", str(PARAM_GEOMETRY["width"]))
+        .replace("__HEIGHT__", str(PARAM_GEOMETRY["height"]))
+        .replace("__SVG__", build_param_svg(demo, readings))
+        .replace("__SLIDERS__", _param_sliders(demo))
+        .replace("__READOUTS__", readout_rows(demo, readings))
+        .replace("__NOTICE__", _text(notice_text(readings)))
         .replace("__EXECUTABLE_SCRIPT__", EXECUTABLE_SCRIPT)
         .replace("__DATA__", _js_literal(data))
     )
