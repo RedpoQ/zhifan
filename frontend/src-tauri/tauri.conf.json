@@ -26,7 +26,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; script-src 'self' 'sha256-OgXH4xUMnJ/l7LF0OKRe0/GTPAalXtwNeWyyTOdyBwY='; style-src 'self' 'sha256-hnKypYfd65Gr9TieXeLjNKyTg6dDqmCHzbou4FNhWB4='; img-src 'self' data:; font-src 'self'; connect-src ipc: http://ipc.localhost; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
+      "csp": "default-src 'self'; script-src 'self' 'sha256-cixsTeRYuY5gxvXBv3RgAY4/e6Iavpl6qeGu74fKUrg='; style-src 'self' 'sha256-hnKypYfd65Gr9TieXeLjNKyTg6dDqmCHzbou4FNhWB4='; img-src 'self' data:; font-src 'self'; connect-src ipc: http://ipc.localhost; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
       "devCsp": "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' ipc: http://ipc.localhost ws://localhost:5173; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
     }
   },

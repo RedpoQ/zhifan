@@ -19,6 +19,8 @@ Two layers are exercised here:
 from __future__ import annotations
 
 import json
+import shutil
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -27,7 +29,8 @@ import pytest
 from app.services import artifact_service
 from app.services import interactive_explainer_service as explainer
 from app.services import model_access
-from app.services.explainer_demo_templates import render_mechanism_html
+from app.services.explainer_demo_contract import DEMO_CAPABILITY_VERSION, PARAM_READOUTS
+from app.services.explainer_demo_templates import render_mechanism_html, render_param_html
 from app.storage import database, init_database
 
 DOC_ID = "doc-explainer"
@@ -614,6 +617,7 @@ def test_get_envelope_fills_a_legacy_record_without_writing(
         "provenance",
         "materialScope",
         "demoShape",
+        "demoFamily",
         "demoFallbackReason",
         "artifact",
     }
@@ -687,6 +691,7 @@ def test_real_api_router_serves_explainer_post_and_get(
         "provenance",
         "materialScope",
         "demoShape",
+        "demoFamily",
         "demoFallbackReason",
         "artifact",
     }
@@ -1882,3 +1887,443 @@ def test_a_truncated_first_answer_still_degrades_to_steps(monkeypatch) -> None:
     assert len(calls) == 2
     assert "mechanism" not in calls[1]
     assert data["title"] == "三次握手"
+
+
+# ---------------------------------------------------------------------------
+# The param demo (#456): the slider *is* a coefficient
+#
+# 用户的判断：「这个滑杆有什么用啊？你应该产生那种二元函数……X 轴、对称轴、顶点。」
+# 两种旧形态对数学内容没有信息增量：steps 翻页，mechanism 推报文。第三种形态拖的
+# 是系数：曲线、顶点、对称轴、判别式、根在同一帧重算重画。算术归我们，模型只给
+# family 与参数范围 —— 语言模型做算术就是把错的事实教给用户。
+# ---------------------------------------------------------------------------
+
+QUADRATIC_PARAM_DEMO = {
+    "shape": "param",
+    "family": "quadratic",
+    "params": [
+        {"id": "a", "label": "a", "min": -3, "max": 3, "step": 0.1, "value": 1},
+        {"id": "h", "label": "h", "min": -5, "max": 5, "step": 0.1, "value": 0},
+        {"id": "k", "label": "k", "min": -5, "max": 5, "step": 0.1, "value": 0},
+    ],
+    "readouts": ["vertex", "axis", "roots", "discriminant", "yIntercept"],
+    "domain": {"xMin": -8, "xMax": 8, "yMin": -8, "yMax": 8},
+}
+
+PARAM_RESPONSE = {
+    "title": "二次函数的顶点式",
+    "summaryMarkdown": "## 二次函数的顶点式\n\ny = a(x−h)² + k 里，h 管左右，k 管上下，a 决定开口 [原文 p.4]。",
+    "complexity": "interactive",
+    "steps": [
+        {"label": "顶点式", "text": "y = a(x−h)² + k 的顶点是 (h, k)。", "page": 4},
+        {"label": "开口", "text": "a > 0 开口向上，a < 0 开口向下。", "page": 4},
+        {"label": "判别式", "text": "展开后 Δ = b² − 4ac 决定实根个数。", "page": 4},
+    ],
+    "demo": QUADRATIC_PARAM_DEMO,
+}
+
+
+def _param_response(*, demo: dict | None = None, steps: Any = "keep") -> dict:
+    response = _copy(PARAM_RESPONSE)
+    if demo is not None:
+        response["demo"] = demo
+    if steps != "keep":
+        response.pop("steps", None)
+        if steps is not None:
+            response["steps"] = steps
+    return response
+
+
+def _mutated_param_demo(mutate) -> dict:
+    demo = _copy(QUADRATIC_PARAM_DEMO)
+    mutate(demo)
+    return demo
+
+
+def _param_by_id(demo: dict, param_id: str) -> dict:
+    return next(param for param in demo["params"] if param["id"] == param_id)
+
+
+def _start_at_zero(demo: dict) -> None:
+    _param_by_id(demo, "a")["value"] = 0
+
+
+def _missing_family(demo: dict) -> None:
+    demo.pop("family")
+
+
+def _unknown_family(demo: dict) -> None:
+    demo["family"] = "cubic"
+
+
+def _five_params(demo: dict) -> None:
+    demo["params"] += [
+        {"id": "p", "label": "p", "min": -1, "max": 1, "step": 0.1, "value": 0},
+        {"id": "q", "label": "q", "min": -1, "max": 1, "step": 0.1, "value": 0},
+    ]
+
+
+def _missing_k(demo: dict) -> None:
+    demo["params"] = [param for param in demo["params"] if param["id"] != "k"]
+
+
+def _reversed_range(demo: dict) -> None:
+    _param_by_id(demo, "h")["min"] = 5
+
+
+def _value_outside_range(demo: dict) -> None:
+    _param_by_id(demo, "k")["value"] = 40
+
+
+def _zero_step(demo: dict) -> None:
+    _param_by_id(demo, "a")["step"] = 0
+
+
+def _unknown_readout(demo: dict) -> None:
+    demo["readouts"] = ["vertex", "slope"]
+
+
+def _inverted_domain(demo: dict) -> None:
+    demo["domain"]["xMin"] = 9
+
+
+INVALID_PARAM_MUTATIONS = [
+    pytest.param(_start_at_zero, id="initial-a-is-zero"),
+    pytest.param(_missing_family, id="missing-family"),
+    pytest.param(_unknown_family, id="unknown-family"),
+    pytest.param(_five_params, id="five-params"),
+    pytest.param(_missing_k, id="missing-k"),
+    pytest.param(_reversed_range, id="reversed-range"),
+    pytest.param(_value_outside_range, id="value-outside-range"),
+    pytest.param(_zero_step, id="zero-step"),
+    pytest.param(_unknown_readout, id="unknown-readout"),
+    pytest.param(_inverted_domain, id="inverted-domain"),
+]
+
+
+def _param_html(*, a: float, h: float, k: float) -> str:
+    """Render one param page for an explicit starting triple (no model involved)."""
+    demo = _copy(QUADRATIC_PARAM_DEMO)
+    _param_by_id(demo, "a")["value"] = a
+    _param_by_id(demo, "h")["value"] = h
+    _param_by_id(demo, "k")["value"] = k
+    parsed = explainer.parse_demo(demo)[0]
+    assert parsed is not None
+    return render_param_html(
+        title="二次函数的顶点式",
+        summary="y = a(x−h)² + k",
+        demo=parsed,
+        snapshot_template=explainer.SNAPSHOT_TEMPLATE,
+    )
+
+
+def test_param_demo_is_parsed_within_the_bounded_contract() -> None:
+    data = explainer._parse_model_response(_model_json(PARAM_RESPONSE))
+
+    assert data["demoShape"] == explainer.DEMO_SHAPE_PARAM
+    assert data["demoFallbackReason"] is None
+    demo = data["demo"]
+    assert demo["family"] == "quadratic"
+    # 参数的顺序归 family，不归模型：同一份回答必须产出同一份字节。
+    assert [param["id"] for param in demo["params"]] == ["a", "h", "k"]
+    assert demo["params"][0] == {
+        "id": "a",
+        "label": "a",
+        "min": -3.0,
+        "max": 3.0,
+        "step": 0.1,
+        "value": 1.0,
+    }
+    # 读数顺序是模型选的（这里照抄工单里的顺序），只有内容受白名单约束。
+    assert demo["readouts"] == QUADRATIC_PARAM_DEMO["readouts"]
+    assert set(demo["readouts"]) == set(PARAM_READOUTS)
+    assert demo["domain"] == {"xMin": -8.0, "xMax": 8.0, "yMin": -8.0, "yMax": 8.0}
+
+
+def test_param_demo_defaults_readouts_and_domain_when_omitted() -> None:
+    demo = _copy(QUADRATIC_PARAM_DEMO)
+    demo.pop("readouts")
+    demo.pop("domain")
+
+    parsed = explainer.parse_demo(demo)[0]
+
+    assert parsed is not None
+    assert parsed["readouts"] == list(PARAM_READOUTS)
+    assert parsed["domain"]["xMin"] == -8.0
+
+
+@pytest.mark.parametrize("mutate", INVALID_PARAM_MUTATIONS)
+def test_invalid_param_demo_degrades_to_steps(mutate) -> None:
+    """降级，不是 502：演示画不出来时用户仍要拿到讲解。"""
+    data = explainer._parse_model_response(
+        _model_json(_param_response(demo=_mutated_param_demo(mutate)))
+    )
+
+    assert data["demoShape"] == explainer.DEMO_SHAPE_STEPS
+    assert data["demo"] is None
+    assert data["demoFallbackReason"].startswith("param:")
+    assert len(data["steps"]) == 3
+
+
+def test_invalid_param_without_steps_is_still_an_invalid_model_response() -> None:
+    response = _param_response(demo=_mutated_param_demo(_missing_family), steps=None)
+
+    with pytest.raises(explainer.ExplainerError) as failed:
+        explainer._parse_model_response(_model_json(response))
+
+    assert failed.value.code == "INVALID_MODEL_RESPONSE"
+
+
+#: The acceptance case from the ticket: a = −2, h = 3, k = −1. Every number below
+#: is computed independently of the implementation (vertex form, expanded form and
+#: the quadratic formula), so a shared mistake cannot make both agree.
+def test_param_html_carries_independently_computed_readings() -> None:
+    a, h, k = -2.0, 3.0, -1.0
+    b = -2 * a * h
+    c = a * h**2 + k
+    discriminant = b**2 - 4 * a * c
+
+    html = _param_html(a=a, h=h, k=k)
+
+    assert b == 12 and c == -19 and discriminant == -8  # noqa: PLR2004 - the premise
+    assert "顶点 (3, -1)" in html
+    assert "x = 3" in html
+    assert "Δ = -8" in html
+    assert "(0, -19)" in html
+    assert "无实根" in html  # Δ < 0, so there is no real root to draw
+    assert 'id="param-vertex"' in html
+    assert 'id="param-symmetry-line"' in html
+    # 一个滑杆一个参数，键盘可用（原生 range）。
+    assert html.count('type="range"') == len(QUADRATIC_PARAM_DEMO["params"])
+    assert 'aria-label="参数 a"' in html
+
+
+def test_param_html_draws_both_roots_when_they_exist() -> None:
+    # y = (x)² − 4 → Δ = 16, roots ±2 (independently: x² = 4).
+    html = _param_html(a=1.0, h=0.0, k=-4.0)
+
+    assert "Δ = 16" in html
+    assert "x₁ = -2, x₂ = 2" in html
+    assert 'id="param-roots" visibility="visible"' in html
+    assert 'id="param-root-1-label"' in html
+
+
+def test_param_readings_state_that_a_zero_is_not_a_quadratic() -> None:
+    """拖动跨过 a = 0 是滑杆的意义；那一帧必须说清楚，而不是画一条假曲线。"""
+    from app.services import explainer_param_demo as param
+
+    readings = param.quadratic_readings({"a": 0, "h": 2, "k": 3})
+
+    assert readings["isQuadratic"] is False
+    assert readings["roots"] == []
+    assert param.readout_value("vertex", readings) == "—"
+    assert param.readout_value("discriminant", readings) == "—"
+    assert param.readout_value("yIntercept", readings) == "(0, 3)"
+    assert "不是二次函数" in param.notice_text(readings)
+    assert "y = 3" in param.notice_text(readings)
+    assert param.notice_text(param.quadratic_readings({"a": 1, "h": 0, "k": 2})) == ""
+    assert 'a = 0：这不是二次函数' in explainer.EXECUTABLE_SCRIPT
+
+def test_param_math_in_the_frozen_script_matches_the_python_owner() -> None:
+    """两份实现（Python 与冻结脚本）只有在被测试顶住时才允许同时存在。"""
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node is required to execute the frozen script's param math")
+
+    from app.services import explainer_param_demo as param
+
+    script = explainer.EXECUTABLE_SCRIPT
+    start = script.index("// --- param math")
+    end = script.index("// --- end param math ---")
+    block = script[start:end]
+    cases = [
+        {"a": 1, "h": 0, "k": 0},
+        {"a": -2, "h": 3, "k": -1},
+        {"a": 1, "h": 0, "k": -4},
+        {"a": -1, "h": 2, "k": 0},
+        {"a": 0, "h": 2, "k": 3},
+        {"a": 0.5, "h": -1.5, "k": 2.25},
+    ]
+    program = (
+        block
+        + "\nvar cases = "
+        + json.dumps(cases)
+        + ";\nconsole.log(JSON.stringify(cases.map(function (values) {"
+        + " var readings = paramReadings(values);"
+        + " return { readings: readings,"
+        + " text: readings.roots.map(fmtNumber).concat([fmtNumber(readings.discriminant),"
+        + " fmtNumber(readings.c), fmtNumber(readings.vertex[1])]) }; })));\n"
+    )
+    result = subprocess.run([node, "-e", program], capture_output=True, text=True, timeout=60)
+    assert result.returncode == 0, result.stderr
+
+    for values, page in zip(cases, json.loads(result.stdout)):
+        expected = param.quadratic_readings(values)
+        assert page["readings"] == json.loads(json.dumps(expected))
+        assert page["text"] == [
+            *(param.format_number(root) for root in expected["roots"]),
+            param.format_number(expected["discriminant"]),
+            param.format_number(expected["c"]),
+            param.format_number(expected["vertex"][1]),
+        ]
+
+
+def test_model_prompts_carry_the_param_example_and_the_judgement() -> None:
+    """判据在提示词里：数学/函数 → param，时序 → mechanism，纯定义 → steps。"""
+    for prompt in (explainer._MODEL_PROMPT, explainer._NO_MATERIAL_MODEL_PROMPT):
+        assert '"shape": "param"' in prompt
+        assert '"family": "quadratic"' in prompt
+        assert '"readouts"' in prompt
+        assert "必须用 param" in prompt
+        assert "必须用 mechanism" in prompt
+        # 模型不许自己算：字段名照抄，数值归页面。
+        assert "不要自己算顶点" in prompt
+        assert '"id": "a"' in prompt
+        assert '"id": "h"' in prompt
+        assert '"id": "k"' in prompt
+
+
+def test_generation_persists_a_param_demo_with_the_same_parameter_count(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _stub_model(monkeypatch, [PARAM_RESPONSE])
+
+    result = explainer.get_or_generate_unit_explanation(
+        learning_unit_id=UNIT_ID, db_path=db_path
+    )
+
+    assert result["status"] == "generated"
+    assert result["demoShape"] == "param"
+    assert result["demoFamily"] == "quadratic"
+    assert result["demoFallbackReason"] is None
+    document = result["artifact"]["document"]
+    assert document["demoShape"] == "param"
+    assert document["demoFamily"] == "quadratic"
+    assert document["demoShapeVersion"] == DEMO_CAPABILITY_VERSION
+    html = document["html"]
+    explainer.validate_interactive_html(html)
+    assert html.count('type="range"') == len(QUADRATIC_PARAM_DEMO["params"])
+    assert 'id="param-vertex"' in html
+    assert 'id="param-symmetry-line"' in html
+    # 读数首屏就有真数：a = 1, h = 0, k = 0 → 顶点 (0, 0)、对称轴 x = 0、Δ = 0。
+    assert "顶点 (0, 0)" in html
+    assert "x = 0" in html
+    assert "Δ = 0" in html
+    assert "x = 0（重根）" in html
+    # 几何只在一处：数据节点里的 geom 就是渲染用的那组常量。
+    from app.services import explainer_param_demo as param
+
+    data_node = json.loads(
+        html.split('<script type="application/json" id="explainer-data">')[1].split(
+            "</script>"
+        )[0]
+    )
+    assert data_node["geom"] == param.PARAM_GEOMETRY
+    assert [param_part["id"] for param_part in data_node["demo"]["params"]] == [
+        "a",
+        "h",
+        "k",
+    ]
+    assert list(data_node["demo"]["params"][0]) == [
+        "id",
+        "label",
+        "min",
+        "max",
+        "step",
+        "value",
+    ]
+
+
+def test_generation_degrades_an_invalid_param_demo_to_the_steps_template(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _stub_model(
+        monkeypatch, [_param_response(demo=_mutated_param_demo(_unknown_family))]
+    )
+
+    result = explainer.get_or_generate_unit_explanation(
+        learning_unit_id=UNIT_ID, db_path=db_path
+    )
+
+    assert result["status"] == "generated"
+    assert result["demoShape"] == "steps"
+    assert result["demoFallbackReason"] == "param:family"
+    document = result["artifact"]["document"]
+    assert document["demoShape"] == "steps"
+    assert document["demoFamily"] is None
+    assert 'id="param-curve"' not in document["html"]
+
+    read = explainer.get_unit_explanation(learning_unit_id=UNIT_ID, db_path=db_path)
+    assert read["demoShape"] == "steps"
+    assert read["demoFallbackReason"] == "param:family"
+
+
+def test_param_demo_cache_key_carries_the_family(db_path: Path) -> None:
+    binding = explainer._resolve_binding(
+        learning_unit_id=UNIT_ID, study_thread_id=None, db_path=db_path
+    )
+
+    quadratic = explainer._demo_cache_key(
+        binding, explainer.DEMO_SHAPE_PARAM, "quadratic", explainer.DEMO_CAPABILITY_VERSION
+    )
+
+    assert quadratic == (
+        f"{explainer._artifact_id_for(binding)}:{explainer.DEMO_SHAPE_PARAM}"
+        f"|quadratic|{explainer.DEMO_CAPABILITY_VERSION}"
+    )
+    # 形态、family、构建版本各占一格：任何一个不同都不是同一个命中键。
+    assert quadratic != explainer._demo_cache_key(binding, explainer.DEMO_SHAPE_PARAM)
+    assert quadratic != explainer._demo_cache_key(
+        binding, explainer.DEMO_SHAPE_MECHANISM, "quadratic"
+    )
+    assert quadratic != explainer._demo_cache_key(
+        binding, explainer.DEMO_SHAPE_PARAM, "quadratic", explainer.DEMO_CAPABILITY_VERSION - 1
+    )
+
+
+def test_force_interactive_upgrades_a_row_from_a_build_without_the_param_shape(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """旧构建渲染的行不能像以前那样被当成「已经是交互演示」永远命中。"""
+    binding = explainer._resolve_binding(
+        learning_unit_id=UNIT_ID, study_thread_id=None, db_path=db_path
+    )
+    monkeypatch.setattr(explainer, "DEMO_CAPABILITY_VERSION", 2)
+    explainer._store_explainer(
+        binding=binding,
+        complexity=explainer.COMPLEXITY_INTERACTIVE,
+        title=UNIT_TITLE,
+        summary_markdown=f"## {UNIT_TITLE}\n\n上一版的机制图。",
+        html=explainer._render_interactive_html(
+            title=UNIT_TITLE,
+            summary="上一版的机制图。",
+            steps=[{"label": "步骤一", "text": "上一版只有翻页。", "page": None}],
+            snapshot_template=explainer.SNAPSHOT_TEMPLATE,
+        ),
+        fallback_blocks=[
+            {"id": "el_summary", "component": "markdown", "props": {"text": "上一版。"}}
+        ],
+        snapshot_template=explainer.SNAPSHOT_TEMPLATE,
+        provenance=explainer.PROVENANCE_MODEL,
+        db_path=db_path,
+        demo_shape=explainer.DEMO_SHAPE_STEPS,
+    )
+    monkeypatch.setattr(
+        explainer, "DEMO_CAPABILITY_VERSION", explainer.DEMO_CAPABILITY_VERSION + 1
+    )
+    model = _stub_model(monkeypatch, [PARAM_RESPONSE])
+
+    upgraded = explainer.get_or_generate_unit_explanation(
+        learning_unit_id=UNIT_ID, force_interactive=True, db_path=db_path
+    )
+
+    assert len(model.calls) == 1
+    assert upgraded["status"] == "regenerated"
+    assert upgraded["demoShape"] == "param"
+
+    again = explainer.get_or_generate_unit_explanation(
+        learning_unit_id=UNIT_ID, force_interactive=True, db_path=db_path
+    )
+    assert len(model.calls) == 1
+    assert again["status"] == "cache_hit"
+    assert again["demoShape"] == "param"

@@ -126,7 +126,7 @@ function ExplainerArticle({
             title={title}
             sandbox="allow-scripts"
             srcDoc={html}
-            className="min-h-80 w-full rounded-card border border-[var(--border)] bg-[var(--panel-bg)]"
+            className="h-[720px] min-h-[720px] w-full rounded-card border border-[var(--border)] bg-[var(--panel-bg)]"
           />
         </div>
       )}

@@ -13,11 +13,14 @@ module owns the prompt, the cache, persistence and the second gate.
 
 Two demo shapes (#435): ``steps`` is the paging panel for pure definitions, and
 ``mechanism`` is a message/state diagram (participants, timed messages, per
-participant state, verdicts) for content that actually has a process. The
-choice is the model's (the judgement is in the prompt); a mechanism answer the
-trusted template cannot draw is *degraded* to steps with a ``demoFallbackReason``
-instead of failing the request — only a response with no usable steps at all
-stays an ``INVALID_MODEL_RESPONSE``.
+participant state, verdicts) for content that actually has a process. A third
+shape, ``param`` (#456), is a slider per coefficient with the curve and every
+derived quantity recomputed as it moves; its arithmetic and SVG live in
+:mod:`app.services.explainer_param_demo`. The choice is the model's (the
+judgement is in the prompt); a demo the trusted template cannot draw is
+*degraded* to steps with a ``demoFallbackReason`` instead of failing the request
+— only a response with no usable steps at all stays an
+``INVALID_MODEL_RESPONSE``.
 
 Boundary and safety rules encoded here:
 
@@ -95,22 +98,28 @@ from app.services import explainer_model_call
 from app.services import model_access
 from app.services.document_reading import read_learning_unit
 from app.services.explainer_demo_contract import (
+    DEMO_CAPABILITY_VERSION,
     DEMO_CONTRACT_PROMPT,
     DEMO_SHAPE_MECHANISM,
+    DEMO_SHAPE_PARAM,
     DEMO_SHAPE_STEPS,
     DEMO_SHAPES,
-    MechanismInvalid,
     parse_demo,
-    parse_mechanism_demo,
+    read_demo_fields,
+    validate_data_demo,
+    validate_demo_fields,
+)
+from app.services.explainer_demo_script import (
+    EXECUTABLE_SCRIPT,
+    EXECUTABLE_SCRIPT_SHA256,
 )
 from app.services.explainer_demo_templates import (
     CONTENT_SECURITY_POLICY,
-    EXECUTABLE_SCRIPT,
-    EXECUTABLE_SCRIPT_SHA256,
     SNAPSHOT_TEMPLATE,
     THEME_VARIABLES,
     TRUSTED_STYLE_SHA256,
     render_mechanism_html,
+    render_param_html,
     render_steps_html,
     trusted_style,
 )
@@ -397,32 +406,34 @@ def _document_complexity(view: Mapping[str, Any]) -> str | None:
     return complexity if complexity in COMPLEXITIES else None
 
 
-def _document_demo_shape(view: Mapping[str, Any]) -> str | None:
-    """The *stored* demo shape, or ``None`` when the row predates #435."""
+def _document_demo_fields(view: Mapping[str, Any]) -> dict[str, Any]:
+    """The demo facts a cached row recorded (``shape=None`` when it predates #435)."""
     document = view.get("document") if isinstance(view, Mapping) else None
-    if not isinstance(document, Mapping):
-        return None
-    shape = document.get("demoShape")
-    return shape if shape in DEMO_SHAPES else None
+    return read_demo_fields(document)
 
 
-#: The key component of a row stored before #435, which recorded no demo shape.
+#: The shape component of a row written before #435, which recorded none.
 _DEMO_SHAPE_UNRECORDED = "-"
 
 
-def _demo_cache_key(binding: Mapping[str, Any], shape: str) -> str:
-    """The cache key of one demo *shape* for this chapter.
+def _demo_cache_key(
+    binding: Mapping[str, Any],
+    shape: str,
+    family: str | None = None,
+    version: int | None = None,
+) -> str:
+    """The cache *hit* key of one demo **build** for this chapter.
 
-    The row identity stays ``_artifact_id_for`` (one row per chapter revision), so
-    a read-only GET never has to guess a shape and a restart still reads the same
-    row: the id is a pure function of (learning unit, content revision). The shape
-    is part of the *hit* key instead, which is what keeps the old paging demo from
-    being served forever — a row stored before #435 has no ``demoShape``, so a
-    force-interactive request sees a different key, regenerates once, and the row
-    then records the shape it was rendered as. Same shape afterwards = same key =
-    0-token hit, before and after a restart.
+    Shape and family both count: a param chapter and a mechanism chapter are
+    different artifacts under one row id, so "already interactive" must not be
+    answered by a row that renders a different shape. The capability version
+    counts for the same reason over time — a row rendered by a build that could
+    only turn pages is not an answer to today's explicit "转为可交互演示", which is
+    the complaint #456 starts from. Row identity itself stays
+    ``_artifact_id_for``: a pure function of (learning unit, content revision).
     """
-    return f"{_artifact_id_for(binding)}:{shape}"
+    tag = "|".join([shape, family or "-", "-" if version is None else str(version)])
+    return f"{_artifact_id_for(binding)}:{tag}"
 
 
 def _document_provenance(view: Mapping[str, Any]) -> str | None:
@@ -627,10 +638,10 @@ def _parse_model_response(raw: str) -> dict[str, Any]:
     try:
         steps = _parse_steps(data.get("steps"))
     except ExplainerError:
-        if demo_shape != DEMO_SHAPE_MECHANISM:
+        if demo_shape == DEMO_SHAPE_STEPS:
             raise
-        # A mechanism demo renders from messages, so it needs no steps; the
-        # static OpenUI fallback is built from the messages instead.
+        # A mechanism or param demo renders from its own data, so it needs no
+        # steps; the static OpenUI fallback is built from that data instead.
         steps = []
 
     return {
@@ -947,14 +958,8 @@ def _validate_data_script(raw: str) -> None:
         raise ValueError("explainer-data 必须是 JSON 对象。")
     if not isinstance(data.get("title"), str):
         raise ValueError("explainer-data 缺少 title。")
-    if data.get("shape") == DEMO_SHAPE_MECHANISM:
-        demo = data.get("demo")
-        if not isinstance(demo, Mapping):
-            raise ValueError("explainer-data 缺少 mechanism 的 demo。")
-        try:
-            parse_mechanism_demo(demo)
-        except MechanismInvalid as exc:
-            raise ValueError(f"explainer-data 的 mechanism 演示不合法：{exc.code}") from exc
+    if data.get("shape") in (DEMO_SHAPE_MECHANISM, DEMO_SHAPE_PARAM):
+        validate_data_demo(data)
         return
     if not isinstance(data.get("steps"), list):
         raise ValueError("explainer-data 缺少 title 或 steps。")
@@ -1040,18 +1045,7 @@ def validate_explainer_document(document: Any) -> None:
         raise ValueError("html 必须是字符串。")
     if complexity == COMPLEXITY_INTERACTIVE and not html.strip():
         raise ValueError("interactive 的 html 不能为空。")
-    demo_shape = document.get("demoShape")
-    if demo_shape is not None and demo_shape not in DEMO_SHAPES:
-        raise ValueError("demoShape 必须是 steps 或 mechanism。")
-    demo_fallback_reason = document.get("demoFallbackReason")
-    if demo_fallback_reason is not None and (
-        not isinstance(demo_fallback_reason, str) or not demo_fallback_reason
-    ):
-        raise ValueError("demoFallbackReason 必须是非空字符串。")
-    if demo_shape == DEMO_SHAPE_MECHANISM and (
-        complexity != COMPLEXITY_INTERACTIVE or not html.strip()
-    ):
-        raise ValueError("mechanism 演示必须是 interactive 且带 html。")
+    validate_demo_fields(document, complexity=complexity, has_html=bool(html.strip()))
     if html.strip():
         validate_interactive_html(html)
 
@@ -1097,6 +1091,7 @@ def _store_explainer(
     provenance: str,
     db_path: Path | str,
     demo_shape: str | None = None,
+    demo_family: str | None = None,
     demo_fallback_reason: str | None = None,
 ) -> tuple[dict[str, Any], str]:
     """Persist one *single* cache record per (chapter, revision).
@@ -1117,6 +1112,11 @@ def _store_explainer(
     }
     if demo_shape is not None:
         document["demoShape"] = demo_shape
+        # The capability marker is what lets a later build tell "already what the
+        # user asked for" from "rendered by a build that only knew two shapes".
+        document["demoShapeVersion"] = DEMO_CAPABILITY_VERSION
+        if demo_family is not None:
+            document["demoFamily"] = demo_family
     if demo_fallback_reason is not None:
         document["demoFallbackReason"] = demo_fallback_reason
     validate_explainer_document(document)
@@ -1287,12 +1287,9 @@ def _wire_document(view: Mapping[str, Any]) -> dict[str, Any]:
     if not isinstance(html, str):
         html = ""
     html = _project_known_script(html)
-    demo_shape = document.get("demoShape")
-    if demo_shape not in DEMO_SHAPES:
-        demo_shape = DEMO_SHAPE_STEPS
-    demo_fallback_reason = document.get("demoFallbackReason")
-    if not isinstance(demo_fallback_reason, str) or not demo_fallback_reason:
-        demo_fallback_reason = None
+    demo_fields = read_demo_fields(document)
+    demo_shape = demo_fields["shape"] or DEMO_SHAPE_STEPS
+    demo_fallback_reason = demo_fields["fallbackReason"]
 
     document.update(
         {
@@ -1305,6 +1302,7 @@ def _wire_document(view: Mapping[str, Any]) -> dict[str, Any]:
             "fallbackBlocks": _wire_fallback_blocks(document.get("fallbackBlocks")),
             "provenance": provenance,
             "demoShape": demo_shape,
+            "demoFamily": demo_fields["family"],
             "demoFallbackReason": demo_fallback_reason,
         }
     )
@@ -1327,6 +1325,7 @@ def _response(status: str, view: Mapping[str, Any]) -> dict[str, Any]:
         "provenance": document["provenance"],
         "materialScope": document["materialScope"],
         "demoShape": document["demoShape"],
+        "demoFamily": document["demoFamily"],
         "demoFallbackReason": document["demoFallbackReason"],
         "artifact": artifact,
     }
@@ -1373,10 +1372,10 @@ def _needs_generation(
       it is a stand-in, not an explanation the model produced, so a request with
       a working model replaces it instead of serving it forever (#391);
     * ``force_interactive`` upgrades an existing ``static_card`` to
-      ``interactive`` — but a cache that is already interactive is a hit, unless
-      it was rendered before #435 (no ``demoShape``): that row is the paging demo
-      this ticket replaces, so an explicit force request regenerates it once
-      instead of serving it forever (#435);
+      ``interactive`` — but a cache whose row was written by a build that could
+      not draw today's demo shapes is the paging demo this ticket replaces, so an
+      explicit force request regenerates it once instead of serving it forever
+      (#435, #456);
     * otherwise the cache is a 0-token hit.
     """
     if regenerate or cached is None:
@@ -1385,13 +1384,16 @@ def _needs_generation(
         return True
     if force_interactive and _document_complexity(cached) != COMPLEXITY_INTERACTIVE:
         return True
-    if force_interactive and _demo_cache_key(
-        binding, _document_demo_shape(cached) or _DEMO_SHAPE_UNRECORDED
-    ) == _demo_cache_key(binding, _DEMO_SHAPE_UNRECORDED):
-        # The row's demo key is the pre-#435 one (no shape recorded), so it is
-        # neither shape's key and must not be served to an explicit force
-        # request: that is the paging demo this ticket replaces.
-        return True
+    if force_interactive:
+        recorded = _document_demo_fields(cached)
+        shape = recorded["shape"] or _DEMO_SHAPE_UNRECORDED
+        if _demo_cache_key(binding, shape, recorded["family"], recorded["version"]) != (
+            _demo_cache_key(binding, shape, recorded["family"], DEMO_CAPABILITY_VERSION)
+        ):
+            # Rendered by another demo build (a row from before #435 records no
+            # version at all): it cannot know about the shapes this build draws,
+            # so an explicit force request regenerates it once and is a hit after.
+            return True
     return False
 
 
@@ -1506,6 +1508,13 @@ def _generate_and_store(
             demo=demo,
             snapshot_template=SNAPSHOT_TEMPLATE,
         )
+    elif demo_shape == DEMO_SHAPE_PARAM and demo is not None:
+        html = render_param_html(
+            title=title,
+            summary=summary_markdown,
+            demo=demo,
+            snapshot_template=SNAPSHOT_TEMPLATE,
+        )
     else:
         html = _render_interactive_html(
             title=title,
@@ -1525,6 +1534,7 @@ def _generate_and_store(
         provenance=provenance,
         db_path=db_path,
         demo_shape=demo_shape,
+        demo_family=(demo or {}).get("family"),
         demo_fallback_reason=demo_fallback_reason,
     )
     return _response(status, view)
@@ -1534,6 +1544,7 @@ __all__ = [
     "COMPLEXITY_INTERACTIVE",
     "COMPLEXITY_STATIC",
     "DEMO_SHAPE_MECHANISM",
+    "DEMO_SHAPE_PARAM",
     "DEMO_SHAPE_STEPS",
     "DEMO_SHAPES",
     "EXPLAINER_CATALOG_VERSION",

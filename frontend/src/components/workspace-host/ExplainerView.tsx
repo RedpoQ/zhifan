@@ -164,7 +164,7 @@ export function ExplainerView({ content, reportTitle }: TabRendererProps) {
           title={artifact.title}
           sandbox="allow-scripts"
           srcDoc={artifact.html}
-          className="mt-3 min-h-80 w-full rounded-card border border-[var(--border)] bg-[var(--panel-bg)]"
+          className="mt-3 h-[720px] min-h-[720px] w-full rounded-card border border-[var(--border)] bg-[var(--panel-bg)]"
           data-testid="explainer-view-frame"
         />
       ) : null}
