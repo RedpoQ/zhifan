@@ -105,6 +105,28 @@ def test_repeated_weakness_is_recalled_without_mastery_claim(db: Path) -> None:
     assert candidate.verbatim_allowed is False
 
 
+def test_a_single_occurrence_is_not_a_recurrence(db: Path) -> None:
+    """K2's negative: one row is same-material evidence, not "it keeps happening"."""
+
+    units = seed_document(db, unit_count=1)
+    seeded = Seeded(db_path=db, document_id="doc-1", unit_ids=units)
+    add_judgment_questions(db, units[0], ("q-a1",))
+    answer_wrong(seeded, ("q-a1",))
+
+    projection = _projection(_context(db, units[0]))
+
+    weakness_kinds = {
+        candidate.kind
+        for candidate in projection.candidates
+        if candidate.domain == recall.DOMAIN_WEAKNESS
+    }
+    assert weakness_kinds == {recall.KIND_SAME_MATERIAL_EVIDENCE}
+    assert all(
+        recall.KEY_SAME_WEAKNESS not in candidate.matched_keys
+        for candidate in projection.candidates
+    )
+
+
 def test_ordering_is_total_and_repeated_calls_are_identical(db: Path) -> None:
     """§4.5: same database state, byte-identical projection (and omission)."""
 
