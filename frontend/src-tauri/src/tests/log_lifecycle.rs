@@ -122,6 +122,53 @@ fn safe_fields_are_counts_flags_and_static_steps() {
     assert!(stepped.contains(" step=maximize"));
 }
 
+/// #272: the first-screen settled marker carries exactly two safe scalars — a
+/// result flag and a read count — so a failed read (`ok=false requests=7`) stays
+/// distinguishable from a shell that never got ready (`ok=false requests=0`).
+#[test]
+fn frontend_settled_carries_only_the_result_flag_and_read_count() {
+    let timestamp = "2026-01-02T03:04:05.678Z";
+
+    let succeeded = diagnostics::render_line(
+        DiagEvent::FrontendSettled {
+            ok: true,
+            requests: 3,
+        },
+        timestamp,
+    );
+    assert_eq!(
+        succeeded,
+        "2026-01-02T03:04:05.678Z INFO frontend.settled ok=true requests=3\n"
+    );
+
+    let failed_read = diagnostics::render_line(
+        DiagEvent::FrontendSettled {
+            ok: false,
+            requests: 3,
+        },
+        timestamp,
+    );
+    assert_eq!(
+        failed_read,
+        "2026-01-02T03:04:05.678Z WARN frontend.settled ok=false requests=3\n"
+    );
+
+    // `requests=0` is a shell that never reported ready, not a failed read: the
+    // two lines must not be interchangeable.
+    let never_ready = diagnostics::render_line(
+        DiagEvent::FrontendSettled {
+            ok: false,
+            requests: 0,
+        },
+        timestamp,
+    );
+    assert_eq!(
+        never_ready,
+        "2026-01-02T03:04:05.678Z WARN frontend.settled ok=false requests=0\n"
+    );
+    assert_ne!(never_ready, failed_read);
+}
+
 #[test]
 fn utc_timestamp_is_fixed_width_and_correct() {
     assert_eq!(

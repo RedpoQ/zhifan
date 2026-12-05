@@ -128,6 +128,7 @@ pub(crate) enum DiagEvent {
     WindowStatePersistFailed,
     WindowStateRestoreFailed { step: WindowStateStep },
     FrontendWorkspaceVisible,
+    FrontendSettled { ok: bool, requests: usize },
     ProcessExit,
 }
 
@@ -169,6 +170,16 @@ pub(crate) const ALL_EVENTS: &[DiagEvent] = &[
         step: WindowStateStep::Maximize,
     },
     DiagEvent::FrontendWorkspaceVisible,
+    // `frontend.settled` carries both a result flag and a count, so both
+    // outcomes (and the worst-case count) are pinned by the render checks.
+    DiagEvent::FrontendSettled {
+        ok: true,
+        requests: 0,
+    },
+    DiagEvent::FrontendSettled {
+        ok: false,
+        requests: usize::MAX,
+    },
     DiagEvent::ProcessExit,
 ];
 
@@ -197,6 +208,7 @@ impl DiagEvent {
             DiagEvent::WindowStatePersistFailed => "window_state.persist_failed",
             DiagEvent::WindowStateRestoreFailed { .. } => "window_state.restore_failed",
             DiagEvent::FrontendWorkspaceVisible => "frontend.workspace_visible",
+            DiagEvent::FrontendSettled { .. } => "frontend.settled",
             DiagEvent::ProcessExit => "process.exit",
         }
     }
@@ -210,6 +222,7 @@ impl DiagEvent {
             DiagEvent::SetupWindowShown { ok } => flagged_level(ok),
             DiagEvent::SetupWindowFocused { ok } => flagged_level(ok),
             DiagEvent::BackendAutostartFinished { ok } => flagged_level(ok),
+            DiagEvent::FrontendSettled { ok, .. } => flagged_level(ok),
             _ => DiagLevel::Info,
         }
     }
@@ -226,6 +239,11 @@ impl DiagEvent {
             }
             DiagEvent::WindowStateRestoreFailed { step } => {
                 Some(format!("step={}", step.label()))
+            }
+            // The first-screen read count is what tells a real `ok=false` (a read
+            // failed) apart from `ok=false requests=0` (the shell never got ready).
+            DiagEvent::FrontendSettled { ok, requests } => {
+                Some(format!("ok={} requests={}", ok, requests))
             }
             _ => None,
         }
