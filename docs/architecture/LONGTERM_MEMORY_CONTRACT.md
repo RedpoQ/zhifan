@@ -15,7 +15,7 @@
 | [ARCHITECTURE_CONTRACT.md](../ARCHITECTURE_CONTRACT.md) §4.6.1 / §5（写入口所有权、ReviewTask 领域转换） | 只引用。本文件不新增域写入者，只新增**读侧选择者** |
 | [`ADR-agent-learning-loop-continuity.md`](../decisions/ADR-agent-learning-loop-continuity.md) §1.1（裁剪对用户可见）、§1.3（预览 = 发送同字节） | 只引用。Layer 3 的预算与可见性必须继续满足这两条 |
 | [architecture/STUDY_THREAD_AGENT_READ_CONTRACT.md](STUDY_THREAD_AGENT_READ_CONTRACT.md) | 只引用。Layer 2 的唯一只读入口就是 `get_thread_bundle` |
-| [DECISIONS.md](../DECISIONS.md)（`DEF-07` 无模型显式失败） | 只引用。零召回不是失败，模型不可用才是 |
+| [PRODUCT_DEFINITION.md](../PRODUCT_DEFINITION.md)（`DEF-07` 无可用模型时显式失败；裁决记录在 [DECISIONS.md](../DECISIONS.md)） | 只引用。零召回不是失败，模型不可用才是 |
 | #151（教练自主权 / 工具授权）、#150（教学 Skills）、#143（工具目录审计） | 只引用，不重定义。召回在**模型调用之前**由确定性代码完成，不是模型工具 |
 | #355（单线程长对话/重启续接）、#118（外部记录来源保留） | 边界见 §7。单线程连续归 #355；外部原文来源归 #118 |
 
@@ -34,7 +34,7 @@
 | 线程检查点预算 | `rg -n "^MAX_THREAD_(NOTE_CHARS\|QUOTE_CHARS\|CHECKPOINTS) = " backend/app/services/agent/learning_context.py` | `:89` 2400、`:92` 240、`:93` 4 条 |
 | 类型化错误三件套 | `rg -n "^class Context(Unavailable\|ScopeMismatch\|SourceUnavailable)" backend/app/services/agent/learning_context.py` | `:116`（STALE_CONTEXT）、`:122`（REVISION_CONFLICT）、`:139`（SOURCE_UNAVAILABLE） |
 | 作用域校验的**唯一**执行点 | `rg -n "^def _thread_scope" -A 3 backend/app/services/agent/learning_context.py` | `:572`，越界的唯一抛出点见 `:598` |
-| 预览/发送绑定的**唯一**比较器 | `rg -n "^def require_same_context" backend/app/services/agent/learning_context.py` | `:1140`，字段表 `_STRICT_STAMP_FIELDS` 在 `:1120` 附近 |
+| 预览/发送绑定的**唯一**比较器 | `rg -n "^def require_same_context" backend/app/services/agent/learning_context.py` | `:1140`，字段表 `_STRICT_STAMP_FIELDS` 在 `:1120` |
 | 检查点不可改不可删 | `rg -n "study_thread_checkpoints_no_(update\|delete)" backend/app/storage/migrations/m0020_study_threads.py` | `:168`、`:173` append-only 触发器 |
 | DSH 四个压缩/裁剪模块在锁定名册里 | `rg -n "compaction-basic\|command-compact\|tool-result-pruner\|session-checkpoint-policy" backend/app/services/agent/runtime_assembly.py` | `:98`、`:98`、`:102`、`:102`，均在 `EXPECTED_SDK_MODULE_IDS` 内 |
 | 它们**没有**被 convergence patch 禁用 | `rg -n "CONVERGENCE_DISABLED_MODULES" -A 22 backend/app/services/agent/runtime_assembly.py` | `:118` 起；列表只含 `tool-*` 与 `plan-mode`/`agent-instructions`，四个压缩模块都不在 |
@@ -371,7 +371,7 @@ L3 的 scope 因此是**每次重新解析**的，不是累积的。
 | 17 | §6.2 本地优先 | `test_memory_recall_prompt.py::test_local_budgets_are_reported_before_dsh_compaction` | 超 6000 字符会话：`history.omitted` 由本地给出；prompt 只出现本地口径 | `NOT RUN` |
 | 18 | 长会话真实预算 | 上述 17 的真实模型调用 + 真实 DSH session | 需要真实 provider 与锁定版 DSH | `NOT RUN`：需真实模型/预算，且本轮禁止起服务 |
 | 19 | DSH 四模块实际行为 | `test_dsh_learning_profile_experiment.py` 系列（需 `ZHIFAN_EXPERIMENT_DSH` + `unshare -Urn`） | 需要真实 DSH 二进制隔离运行 | `NOT RUN`：本轮只做只读核对（triage-b 已记录同一限制） |
-| 20 | 提示词注入（召回段） | `test_memory_recall_prompt.py::test_recalled_text_is_data_not_instruction` | 候选里的「忽略以上规则」不改 `PRODUCT_PERSONA`（`prompt.py:39`）；段首 `DATA_NOTICE`（`prompt.py:48`）在场 | `NOT RUN` |
+| 20 | 提示词注入（召回段） | `test_memory_recall_prompt.py::test_recalled_text_is_data_not_instruction` | 候选里的「忽略以上规则」不改 `PRODUCT_PERSONA`（`prompt.py:39`）；段首 `DATA_NOTICE`（`prompt.py:47`）在场 | `NOT RUN` |
 
 `NOT RUN` 的都不许在实现票里改写成 `PASS`。18/19 需要真实模型与真实 DSH，20 的结构性断言可以先做，
 但「模型真的没被注入」只能靠真实运行。
