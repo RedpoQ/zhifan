@@ -83,7 +83,7 @@ function elementOf(path: string) {
  * 该路径实际挂载的页面组件。
  *
  * 懒加载路由的形状是 `<LazyRoute>{page}</LazyRoute>`，页面在 children 里；直接读
- * `element.type` 会让所有懒加载页都长得像 `LazyRoute`，所以这里拆一层。重定向路径
+ * `element.type` 会让所有懒加载页都长得像 `LazyRoute`，所以这里拆一层。兜底 `*`
  * 返回 `Navigate`，只声明路径的 `/learning` 返回 `null`。
  */
 function pageOf(path: string) {
@@ -96,25 +96,36 @@ function pageOf(path: string) {
   return route.type
 }
 
-describe('Issue #159 路由层重定向：/overview、/review → /', () => {
-  it.each(['/overview', '/review', '/recall'])(
-    '%s 用路由表里的 Navigate replace 实现，不靠组件内 useEffect',
-    (path) => {
-      const element = elementOf(path)
-      expect(element?.type).toBe(Navigate)
-      expect(element?.props.to).toBe('/')
-      // 重定向必须是替换而不是新增历史：返回键不该回到旧路径。
-      expect(element?.props.replace).toBe(true)
-    },
-  )
+/**
+ * 6 条裸别名：没有页面内入口、只服务老书签。产品负责人 2026-12-05 裁决直接删除，
+ * 不做重定向保留；删除后它们落 `*` 兜底回首页。带参深链不在此列。
+ */
+const DELETED_BARE_ALIASES: string[] = ['/overview', '/review', '/read', '/reading', '/recall', '/history']
 
-  it.each(['/overview', '/review'])('%s 真的落到首页并渲染今日学习台', async (path) => {
+describe('Issue #159 裸别名已删除：/overview、/review、/read、/reading、/recall、/history', () => {
+  it.each(DELETED_BARE_ALIASES)('%s 不再有自己的路由记录，落 * 兜底并 replace 到 /', (path) => {
+    const matches = matchRoutes(createAppRoutes(), path)
+    expect(matches, `${path} 应当匹配到路由`).not.toBeNull()
+    // 断言命中的是兜底记录本身：把别名重新注册回路由表时这里变红。
+    expect(matches!.at(-1)!.route.path, `${path} 应当落到兜底路由`).toBe('*')
+
+    const element = elementOf(path)
+    expect(element?.type, `${path} 应当由兜底的 Navigate 处理`).toBe(Navigate)
+    expect(element?.props.to).toBe('/')
+    expect(element?.props.replace, '兜底必须是替换，返回键不该回到旧路径').toBe(true)
+  })
+
+  it.each(DELETED_BARE_ALIASES)('%s 真渲染落到首页并显示今日学习台', async (path) => {
     const router = createMemoryRouter(createAppRoutes(), { initialEntries: [path] })
     render(<RouterProvider router={router} />)
 
     await waitFor(() => expect(router.state.location.pathname).toBe('/'))
     expect(router.state.historyAction).toBe('REPLACE')
     expect(await screen.findByRole('heading', { name: '今日学习台' })).toBeInTheDocument()
+  })
+
+  it('/learning 仍被注册：壳路径删掉会让工作区挂载失效', () => {
+    expect(leafRoute('/learning').path).toBe('learning')
   })
 
   it('旧路径不再有自己的标题，避免继续显示旧导航口径的名字', () => {
@@ -161,21 +172,6 @@ describe('Issue #159 保留：/analysis 与 /goals', () => {
   })
 })
 
-describe('Issue #159 处置表：重定向路径的真正的目标', () => {
-  it.each([
-    ['/read', '/analysis'],
-    ['/reading', '/analysis'],
-    ['/history', '/upload'],
-  ])('%s → %s：Navigate replace 指向目标页', (path, target) => {
-    // 只断言「不落兜底」不够：把这两行改回渲染页面也会全绿。
-    expect(leafRoute(path).path).not.toBe('*')
-    const element = elementOf(path)
-    expect(element?.type, `${path} 应当在路由层重定向`).toBe(Navigate)
-    expect(element?.props.to).toBe(target)
-    expect(element?.props.replace, '重定向必须是替换，返回键不该回到旧路径').toBe(true)
-  })
-})
-
 describe('Issue #159 处置表：保留的旧路径挂在自己的页面上', () => {
   // 行序与 `docs/DECISIONS.md` 2026-12-04 旧路由处置表一致；用 `%s`（不是 `$var`）
   // 是为了让用例名与表里的「覆盖测试」逐字一致：`$var` 会给字符串加引号。
@@ -215,25 +211,6 @@ describe('Issue #159 处置表：真渲染后的落点', () => {
     render(<RouterProvider router={router} />)
     return router
   }
-
-  it('/read 真渲染落到学习地图 /analysis，并显示它的空态', async () => {
-    // 这一条单独不具区分力：`SectionReadingPage` 自己在缺 documentId 时也渲染
-    // `<Navigate to='/analysis'>`。区分「路由层重定向」与「页面自己回跳」的是
-    // 上面的路由表断言（把这一行改成渲染页面时它变红），这里只锁住用户看到的结果。
-    const router = renderAt('/read')
-
-    await waitFor(() => expect(router.state.location.pathname).toBe('/analysis'))
-    expect(router.state.historyAction).toBe('REPLACE')
-    expect(await screen.findByText('尚未选择学习资料')).toBeInTheDocument()
-  })
-
-  it('/history 真渲染落到资料库 /upload，并显示「资料库」标题', async () => {
-    const router = renderAt('/history')
-
-    await waitFor(() => expect(router.state.location.pathname).toBe('/upload'))
-    expect(router.state.historyAction).toBe('REPLACE')
-    expect(await screen.findByRole('heading', { name: '资料库' })).toBeInTheDocument()
-  })
 
   it('/study 真渲染停在原路径，显示学习工作台的「缺少资料上下文」', async () => {
     const router = renderAt('/study')

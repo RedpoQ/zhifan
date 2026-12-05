@@ -1,6 +1,6 @@
 # 技术与产品决策记录
 
-更新：2026-11-22（文档治理：仅补阅读规则与一处被追问的旧决定标注；未改写任何历史条目）；2026-11-28 仅补 2026-11-12 条状态追问的裁决结果指针，历史条目正文仍未改写；2026-11-30 追加一条产品主线裁决（`ADR-ai-native-single-track`）；2026-12-04 追加一条存储锁模式裁决（#421 启用 WAL）；同日追加旧路由处置表（#159 收口）。
+更新：2026-11-22（文档治理：仅补阅读规则与一处被追问的旧决定标注；未改写任何历史条目）；2026-11-28 仅补 2026-11-12 条状态追问的裁决结果指针，历史条目正文仍未改写；2026-11-30 追加一条产品主线裁决（`ADR-ai-native-single-track`）；2026-12-04 追加一条存储锁模式裁决（#421 启用 WAL）；同日追加旧路由处置表（#159 收口）；2026-12-05 追加 #159 收口第二段：6 条裸别名路由直接删除（上表对应 6 行处置同步改为已删除）。
 
 **怎么读**：本文件是追加式历史，**后条可以取代前条的结论**，但旧条原文不改写（要知道某条是否失效，往下找是否已有新条）。
 更长的技术取舍另见 [decisions/](decisions/)（ADR）；单次实现细节留在 Git commit / PR，不进本文件。
@@ -1155,25 +1155,26 @@ DSH 侧的探测；#170 的「候选必须逐个启用」语义不变。
 它只是把已有裁决摊开成可逐条比对的行，并为每行指定唯一的覆盖用例。
 
 列含义：**保留**＝仍注册并渲染自己的页面；**重定向**＝路由层 `<Navigate replace>`（不靠组件内
-`useEffect` 跳转）；**只声明路径**＝该路径属于应用壳，不渲染页面元素。
+`useEffect` 跳转）；**只声明路径**＝该路径属于应用壳，不渲染页面元素；**已删除**＝不再注册，
+由表尾 `*` 兜底 replace 回 `/`（见下方 2026-12-05 条）。
 
 | 路径 | 处置 | 理由 | 覆盖测试（`frontend/src/routes/legacy-routes-159.test.tsx`） |
 | --- | --- | --- | --- |
-| `/overview` | 重定向 → `/` | 旧概览页已删除，内容由今日学习台覆盖 | `/overview 用路由表里的 Navigate replace 实现，不靠组件内 useEffect`；`/overview 真的落到首页并渲染今日学习台` |
-| `/review` | 重定向 → `/` | 旧复习页下线：今日复查在首页，会话在工作区标签里打开 | `/review 用路由表里的 Navigate replace 实现，不靠组件内 useEffect`；`/review 真的落到首页并渲染今日学习台` |
-| `/recall` | 重定向 → `/` | 主动回忆的落脚点也是首页（复习页已下线，不再多一跳） | `/recall 用路由表里的 Navigate replace 实现，不靠组件内 useEffect` |
+| `/overview` | 已删除 | 旧概览页已删除，内容由今日学习台覆盖。产品负责人 2026-12-05 裁决：旧入口直接删除，靠 `*` 兜底回首页 | `/overview 不再有自己的路由记录，落 * 兜底并 replace 到 /`；`/overview 真渲染落到首页并显示今日学习台` |
+| `/review` | 已删除 | 旧复习页下线：今日复查在首页，会话在工作区标签里打开。产品负责人 2026-12-05 裁决：旧入口直接删除，靠 `*` 兜底回首页 | `/review 不再有自己的路由记录，落 * 兜底并 replace 到 /`；`/review 真渲染落到首页并显示今日学习台` |
+| `/recall` | 已删除 | 主动回忆的落脚点也是首页（复习页已下线）。产品负责人 2026-12-05 裁决：旧入口直接删除，靠 `*` 兜底回首页 | `/recall 不再有自己的路由记录，落 * 兜底并 replace 到 /`；`/recall 真渲染落到首页并显示今日学习台` |
 | `/review/due/:cardId` | 保留（到期复习页） | 今日学习台到期卡的深链，cardId 来自服务端只读队列 | `/review/due/card-1 保留并渲染到期复习页，不是重定向也不是兜底` |
 | `/learning` | 只声明路径（应用壳常驻工作区） | 中央工作区由 `AppShell` 按路径挂载；重定向到 `/` 会让工作区与「在工作区打开」类入口全部失效 | `路由只声明工作区路径，不再渲染页面元素（工作区由应用壳常驻挂载）`；`访问 /learning 仍显示中央工作区（它不属于被重定向的旧页面）` |
 | `/analysis` | 保留（学习地图） | 学习地图入口，2026-11-29 第 7 条明确保留 | `/analysis 仍是学习地图入口，不是重定向`；`/analysis 保留并渲染学习地图，不是重定向也不是兜底` |
 | `/analysis/:documentId` | 保留（学习地图，带资料上下文） | 同上；资料身份只来自 URL 的 documentId | `/analysis/doc-1 保留并渲染学习地图，不是重定向也不是兜底` |
-| `/read` | 重定向 → `/analysis` | 不带资料 id 的 `/read` 没有可读的对象，退回学习地图选资料 | `/read → /analysis：Navigate replace 指向目标页`；`/read 真渲染落到学习地图 /analysis，并显示它的空态` |
+| `/read` | 已删除 | 不带资料 id 的 `/read` 没有可读的对象。产品负责人 2026-12-05 裁决：旧入口直接删除，靠 `*` 兜底回首页 | `/read 不再有自己的路由记录，落 * 兜底并 replace 到 /`；`/read 真渲染落到首页并显示今日学习台` |
 | `/read/:documentId` | 保留（资料正文阅读页） | 资料自己那一段的正文，锚点来自大纲，不要求先组织教学（#387） | `/read/doc-1 保留并渲染资料正文阅读页，不是重定向也不是兜底` |
 | `/read/:documentId/:unitId` | 保留（学习单元阅读页） | 按学习单元阅读正文，与 `/reading/:documentId/:unitId` 同一页面 | `/read/doc-1/unit-1 保留并渲染学习单元阅读页，不是重定向也不是兜底` |
-| `/reading` | 重定向 → `/analysis` | 同 `/read`：没有资料上下文时退回学习地图 | `/reading → /analysis：Navigate replace 指向目标页` |
+| `/reading` | 已删除 | 同 `/read`：没有资料上下文时没有主体。产品负责人 2026-12-05 裁决：旧入口直接删除，靠 `*` 兜底回首页 | `/reading 不再有自己的路由记录，落 * 兜底并 replace 到 /`；`/reading 真渲染落到首页并显示今日学习台` |
 | `/reading/:documentId` | 保留（学习地图别名页） | 旧链接的兼容别名，落到该资料的学习地图 | `/reading/doc-1 保留并渲染学习地图别名页，不是重定向也不是兜底` |
 | `/reading/:documentId/:unitId` | 保留（学习单元阅读页） | 与 `/read/:documentId/:unitId` 同一页面 | `/reading/doc-1/unit-1 保留并渲染学习单元阅读页，不是重定向也不是兜底` |
 | `/recall/:documentId/:unitId` | 保留（主动回忆页） | 带资料与单元的深链才是回忆的落脚点 | `/recall/doc-1/unit-1 保留并渲染主动回忆页，不是重定向也不是兜底` |
-| `/history` | 重定向 → `/upload` | 不带资料的「学习历史」没有主体，退回资料库选资料 | `/history → /upload：Navigate replace 指向目标页`；`/history 真渲染落到资料库 /upload，并显示「资料库」标题` |
+| `/history` | 已删除 | 不带资料的「学习历史」没有主体。产品负责人 2026-12-05 裁决：旧入口直接删除，靠 `*` 兜底回首页 | `/history 不再有自己的路由记录，落 * 兜底并 replace 到 /`；`/history 真渲染落到首页并显示今日学习台` |
 | `/history/:documentId` | 保留（资料学习历史页） | 历史属于某一份资料，身份来自 URL | `/history/doc-1 保留并渲染资料学习历史页，不是重定向也不是兜底` |
 | `/history/:documentId/:attemptId` | 保留（资料学习历史页，定位到作答） | 与列表同一页面，attemptId 只是定位 | `/history/doc-1/attempt-1 保留并渲染资料学习历史页，不是重定向也不是兜底` |
 | `/study` | 保留（学习工作台） | 没有资料时工作台自己给出「缺少资料上下文」，不重定向（用户能看到失败原因） | `/study 保留并渲染学习工作台，不是重定向也不是兜底`；`/study 真渲染停在原路径，显示学习工作台的「缺少资料上下文」` |
@@ -1187,15 +1188,37 @@ DSH 侧的探测；#170 的「候选必须逐个启用」语义不变。
 `/upload`、`/settings` 是当前 IA 的一部分，不是「旧路由」；`/goals` 与 `/goals/:goalId` 的保留另见
 2026-11-29 第 7 条与 `Issue #159 保留：/analysis 与 /goals` 用例组。
 
-**已知的断言边界**：`/read` 的渲染层断言单独不具区分力——`SectionReadingPage` 自己在缺 documentId 时
-也渲染 `<Navigate to='/analysis' replace>`，两种实现渲染结果相同。区分「路由层重定向」与「页面自己回跳」
-的是同一行的路由表断言（已验证：把该行改成渲染 `SectionReadingPage`，该断言变红）。
+**已知的断言边界**（2026-12-05 更新）：6 条裸别名删除后，它们的落点与未知路径完全相同（都是
+`*` → `/`），所以「不落兜底」已经不能区分实现；区分靠的是路由表断言
+（`matchRoutes` 最后一条记录必须是 `*`）：把别名重新注册回路由表时该断言变红。
 
 依据：`frontend/src/routes/index.tsx:57,66,68,74-95,98`、`frontend/src/lib/routes.ts`
 （`WORKSPACE_PATH`、`ROUTE_TITLES`、`PRIMARY_NAV`、`isWorkspacePath`）、
-`frontend/src/routes/legacy-routes-159.test.tsx`（37 个用例，2026-12-04 定向 vitest 实跑通过）、
+`frontend/src/routes/legacy-routes-159.test.tsx`（2026-12-04 首次实跑；2026-12-05 删除裸别名后 40 个用例实跑通过）、
 `docs/CURRENT_PRODUCT_SCOPE.md` §3「首页与导航」。
 
 失效边界：改动表中任何一行的处置，必须先改 2026-11-29 第 7 条或本条，再改代码并同步该行的覆盖用例；
 新增任何旧路径必须同时补一行与一条断言。本表不裁决导航文案、页面标题与视觉，也不覆盖桌面（Tauri）
 侧的路由（`isTauri` 分支只注册 `*`→`DesktopPage`）。
+
+## 2026-12-05：6 条裸别名路由直接删除（#159 收口第二段）
+
+背景：2026-12-04 的处置表把 `/overview`、`/review`、`/read`、`/reading`、`/recall`、`/history`
+写成「路由层重定向」。产品负责人 2026-12-05 重审后裁决：这 6 条没有页面内入口、只服务老书签的
+**裸别名**不做重定向保留，直接删除，靠表尾 `*` 兜底回首页。
+
+决定：
+
+- 从 `frontend/src/routes/index.tsx` 删除这 6 条记录；上表对应 6 行的「处置」改为**已删除**，
+  理由写入本裁决日期。
+- 上表其余 17 行不改变（保留 / 现行 IA / `/learning` 只声明路径 / `*` 兜底）。
+- 禁止删除的三类不动：`/learning`（应用壳工作区路径声明）、全部带参深链
+  （`/read/:documentId*`、`/reading/:documentId*`、`/recall/:documentId/:unitId`、
+  `/history/:documentId*`、`/review/due/:cardId`、`/study*`、`/weakness*`、`/analysis/:documentId`、
+  `/threads/:threadId`、`/goals/:goalId`）、以及 `*` 兜底本身——它就是删除后的落点。
+
+后果：这 6 条路径的用户可见结果从「跳到某个页面」变成「兜底回今日学习台」。它们是老书签入口，
+没有页面内引用（侧栏、⌘K 面板均不指向它们，已有断言锁定）。
+
+依据：`frontend/src/routes/index.tsx`、`frontend/src/routes/legacy-routes-159.test.tsx`
+（删除前 6 条「不落兜底」用例实跑失败 9 例，删除后 40 个用例全绿）、`docs/CURRENT_PRODUCT_SCOPE.md` §3。

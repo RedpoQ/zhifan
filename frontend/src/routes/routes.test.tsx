@@ -58,12 +58,9 @@ describe('legacy links stay reachable (no 404)', () => {
     '/upload',
     '/analysis',
     '/analysis/doc-1',
-    '/read',
     '/read/doc-1/unit-1',
     '/reading/doc-1/unit-1',
-    '/recall',
     '/recall/doc-1/unit-1',
-    '/history',
     '/history/doc-1',
     '/history/doc-1/attempt-1',
     '/study',
@@ -76,9 +73,16 @@ describe('legacy links stay reachable (no 404)', () => {
     expect(target.route.path).not.toBe('*')
   })
 
-  it('redirects the older /reading entry points to the learning map', () => {
-    expect(elementTypeOf('/reading')).toBe(Navigate)
+  it('keeps the /reading deep link on the alias page', () => {
     expect(elementTypeOf('/reading/doc-1')).toBe(ReadingMapAliasPage)
+  })
+
+  it('deleted bare aliases fall through to the homepage catch-all, not a 404', () => {
+    // #159 收口第二段：产品负责人 2026-12-05 裁决直接删除 6 条裸别名。
+    for (const path of ['/overview', '/review', '/read', '/reading', '/recall', '/history']) {
+      expect(lastMatch(path).route.path, `${path} 应当落兜底`).toBe('*')
+      expect(elementTypeOf(path)).toBe(Navigate)
+    }
   })
 
   it('keeps the catch-all fallback for genuinely unknown paths', () => {
@@ -87,10 +91,10 @@ describe('legacy links stay reachable (no 404)', () => {
 })
 
 describe('due card deep link /review/due/:cardId', () => {
-  it('registers its own route and keeps the old /review redirect', () => {
+  it('registers its own route; the bare /review entry was deleted', () => {
     expect(dueReviewPath('card/1')).toBe('/review/due/card%2F1')
     expect(lastMatch('/review/due/card-1').route.path).toBe('review/due/:cardId')
-    expect(elementTypeOf('/review')).toBe(Navigate)
+    expect(lastMatch('/review').route.path).toBe('*')
     expect(pageTitleForPath('/review/due/card-1')).toBe('到期复习')
   })
 })
