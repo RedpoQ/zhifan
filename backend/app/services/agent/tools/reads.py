@@ -12,6 +12,7 @@ from typing import Mapping
 
 from app.services import document_query_service
 from app.services.agent.policy_snapshot import UNIT_READ_TOOL
+from app.services.local_retrieval import MAX_TOP_K
 from app.services.agent.tools.spec import (
     ToolContext,
     ToolGroup,
@@ -156,7 +157,11 @@ SPECS: tuple[ToolSpec, ...] = (
             "properties": {
                 "query": {"type": "string", "minLength": 1},
                 "documentId": {"type": "string"},
-                "topK": {"type": "integer", "minimum": 1, "maximum": 20},
+                # The same bound the retriever clamps to: a larger ``topK`` is
+                # refused as ``invalid_arguments`` instead of coming back as a
+                # smaller hit list the caller cannot tell from "no more hits"
+                # (#479).
+                "topK": {"type": "integer", "minimum": 1, "maximum": MAX_TOP_K},
             },
         },
         handler=_document_search,

@@ -8,6 +8,7 @@ import queue
 import threading
 import time
 from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -33,6 +34,7 @@ from app.services.agent.tools import (
     build_default_catalog,
 )
 from app.storage import database
+from app.storage.repositories import insert_chunks, insert_chunks_fts, insert_document
 from tests.agent_support import default_profile
 
 
@@ -457,3 +459,256 @@ def test_run_config_round_trip_preserves_policy_and_material(tmp_path: Path) -> 
     assert restored.policy.allowed_tools == frozenset({"document.read_unit"})
     assert restored.policy.authorized_material == material()
     assert exposed_name("document.read_unit") == "document_read_unit"
+
+
+# ---------------------------------------------------------------------------
+# #479: a declared ``input_schema`` is a gate, not a comment
+# ---------------------------------------------------------------------------
+
+
+def _seed_search_index(db_path: Path) -> Path:
+    """One document with one chunk: enough for ``document.search`` to answer."""
+
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    database.init_database(db_path)
+    timestamp = datetime.now(UTC).isoformat(timespec="seconds")
+    with database.get_connection(db_path) as connection:
+        insert_document(
+            connection,
+            id="doc-1",
+            title="binary search",
+            file_name="binary-search.md",
+            file_path=str(db_path.parent / "binary-search.md"),
+            page_count=1,
+            status="ready",
+            created_at=timestamp,
+            updated_at=timestamp,
+        )
+        chunk = {
+            "id": "chunk-1",
+            "document_id": "doc-1",
+            "page_start": 1,
+            "page_end": 1,
+            "section": "binary search",
+            "content": "binary search halves the interval each step 二分查找",
+            "token_count": 12,
+            "created_at": timestamp,
+        }
+        insert_chunks(connection, [chunk])
+        insert_chunks_fts(connection, [chunk])
+    return db_path
+
+
+def _argument_refusal(frame: dict[str, Any]) -> dict[str, Any]:
+    result = frame["result"]
+    assert result["isError"] is True, result
+    error = result["structuredContent"]["error"]
+    assert error["reason"] == "invalid_arguments", error
+    return error
+
+
+def test_an_argument_outside_the_declared_schema_never_reaches_the_handler() -> None:
+    """The gate runs before the handler; a refused call has no side effect."""
+
+    calls = 0
+
+    def handler(_context: ToolContext, _arguments: dict[str, object]) -> ToolResult:
+        nonlocal calls
+        calls += 1
+        return ToolResult(payload={"ok": True})
+
+    spec = replace(
+        read_spec("test.read", handler),
+        input_schema={
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["value"],
+            "properties": {"value": {"type": "integer", "minimum": 1}},
+        },
+    )
+    with McpHarness(catalog=ToolCatalog([spec])) as mcp:
+        mcp.initialize()
+        frame = mcp.call(
+            2, "tools/call", {"name": "test_read", "arguments": {"value": 0}}
+        )
+
+    error = _argument_refusal(frame)
+    assert calls == 0
+    assert error["argument"] == "value"
+    assert error["rule"] == "minimum"
+    assert error["nextStep"].strip()
+
+
+#: One refusal per constraint class, against the real catalog. ``argument`` is the
+#: path the model has to fix: a refusal that blames the wrong field is the bug
+#: #479 reports, so the assertion is on the field name, not only on the reason.
+SCHEMA_REFUSALS = (
+    pytest.param(
+        "document.read_unit",
+        {"documentId": "doc-a", "unitId": "unit-a", "document_id": "doc-a"},
+        "document_id",
+        "additionalProperties",
+        id="read-unit-extra-key",
+    ),
+    pytest.param(
+        "document.search", {"query": 5}, "query", "type", id="search-query-not-a-string"
+    ),
+    pytest.param(
+        "document.search", {"query": "binary", "topK": 1000}, "topK", "maximum",
+        id="search-top-k-above-maximum",
+    ),
+    pytest.param(
+        "document.search", {"query": "binary", "topK": 0}, "topK", "minimum",
+        id="search-top-k-below-minimum",
+    ),
+    pytest.param(
+        "artifact.create", {"title": "t", "blocks": [], "kind": "pdf"}, "kind", "enum",
+        id="artifact-kind-outside-enum",
+    ),
+    pytest.param(
+        "note.create", {"title": "长" * 201, "body": ""}, "title", "maxLength",
+        id="note-title-above-max-length",
+    ),
+    pytest.param(
+        "note.patch",
+        {"noteId": "note-a", "expectedRevision": 1, "patch": {"revision": 2}},
+        "patch.revision",
+        "additionalProperties",
+        id="note-patch-unknown-patch-key",
+    ),
+    pytest.param(
+        "note.patch",
+        {"noteId": "note-a", "expectedRevision": 1, "patch": {"title": 7}},
+        "patch.title",
+        "type",
+        id="note-patch-title-not-a-string",
+    ),
+)
+
+
+@pytest.mark.parametrize(("tool", "arguments", "field", "rule"), SCHEMA_REFUSALS)
+def test_the_declared_schema_refuses_an_invalid_call_with_the_field_at_fault(
+    tool: str, arguments: dict[str, object], field: str, rule: str,
+) -> None:
+    """Every refusal names the field and the rule, so the model can correct it."""
+
+    with McpHarness(catalog=build_default_catalog()) as mcp:
+        mcp.initialize()
+        frame = mcp.call(
+            2, "tools/call", {"name": exposed_name(tool), "arguments": arguments}
+        )
+
+    error = _argument_refusal(frame)
+    assert error["argument"] == field
+    assert error["rule"] == rule
+    assert field.split(".")[-1] in error["message"]
+    assert error["nextStep"].strip()
+
+
+def test_a_dirty_argument_is_not_reported_as_a_scope_violation() -> None:
+    """An extra key is "your arguments are wrong", not "you asked for too much".
+
+    The scoped read compares the whole argument object, so a stray key used to be
+    refused as ``outside_read_scope`` — which tells the model its material is the
+    problem and hides the field it actually has to fix.
+    """
+
+    catalog = build_default_catalog()
+    selected = tuple(spec.name for spec in catalog.all() if spec.risk is ToolRisk.READ)
+    with McpHarness(
+        catalog=catalog,
+        runtime_kind="dsh",
+        selected_tools=selected,
+        material=material(),
+    ) as mcp:
+        mcp.initialize()
+        dirty = mcp.call(
+            2,
+            "tools/call",
+            {
+                "name": "document_read_unit",
+                "arguments": {
+                    "documentId": "doc-a",
+                    "unitId": "unit-a",
+                    "document_id": "doc-a",
+                },
+            },
+        )
+        out_of_scope = mcp.call(
+            3,
+            "tools/call",
+            {
+                "name": "document_read_unit",
+                "arguments": {"documentId": "doc-b", "unitId": "unit-b"},
+            },
+        )
+
+    error = _argument_refusal(dirty)
+    assert error["argument"] == "document_id"
+    other = out_of_scope["result"]["structuredContent"]["error"]
+    assert other["reason"] == ToolPolicyReason.OUTSIDE_READ_SCOPE.value
+
+
+def test_an_out_of_range_top_k_is_refused_instead_of_silently_clamped(
+    tmp_path: Path,
+) -> None:
+    """``topK=1000`` must not answer as a success with a quieter number of hits.
+
+    The retrieval service clamps to its own bound, so the caller used to receive
+    fewer hits than it asked for and no way to tell that from "no more hits".
+    """
+
+    db_path = _seed_search_index(tmp_path / "data" / "index" / "zhifan.sqlite3")
+    with McpHarness(
+        catalog=build_default_catalog(),
+        selected_tools=("document.search",),
+        db_path=db_path,
+    ) as mcp:
+        mcp.initialize()
+        refused = mcp.call(
+            2,
+            "tools/call",
+            {"name": "document_search", "arguments": {"query": "binary", "topK": 1000}},
+        )
+        accepted = mcp.call(
+            3,
+            "tools/call",
+            {"name": "document_search", "arguments": {"query": "binary", "topK": 20}},
+        )
+
+    error = _argument_refusal(refused)
+    assert error["argument"] == "topK"
+    assert "20" in error["nextStep"]
+    assert accepted["result"]["isError"] is False
+    payload = json.loads(accepted["result"]["content"][0]["text"])
+    assert payload["payload"]["total"] == 1
+
+
+def test_an_unwired_tool_is_validated_then_still_reports_its_missing_slice() -> None:
+    """The gate covers the tools whose write path has not landed (#479).
+
+    Their schema drifts from the implementation just as easily, and a model that
+    is told "unsupported" for a malformed call learns the wrong lesson; a sealed
+    schema first, then the honest "not wired yet".
+    """
+
+    with McpHarness(catalog=build_default_catalog()) as mcp:
+        mcp.initialize()
+        invalid = mcp.call(
+            2,
+            "tools/call",
+            {"name": "plan_propose", "arguments": {"goalId": "goal-a", "tasks": []}},
+        )
+        valid = mcp.call(
+            3,
+            "tools/call",
+            {
+                "name": "plan_propose",
+                "arguments": {"goalId": "goal-a", "tasks": [{"title": "读第一章"}]},
+            },
+        )
+
+    assert _argument_refusal(invalid)["argument"] == "tasks"
+    error = valid["result"]["structuredContent"]["error"]
+    assert error["reason"] == ToolPolicyReason.UNAVAILABLE.value
+    assert error["dependsOn"] == "W5-03"
