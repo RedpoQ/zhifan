@@ -54,7 +54,7 @@ def _plan_with_done_task(db_path: Path, goal_id: str) -> dict:
         goal_id, db_path=db_path, proposal_revision_id=proposal["proposal"]["id"]
     )
     task_id = accepted["revision"]["tasks"][0]["id"]
-    goals.update_plan_task(task_id, db_path=db_path, status="done")
+    goals.update_plan_task(goal_id, task_id, db_path=db_path, status="done")
     return accepted
 
 

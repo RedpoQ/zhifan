@@ -50,11 +50,16 @@ consistent snapshot prepared by 3A. Missing sealed labels raise an error.
 | --- | --- |
 | Selected active SELECT or SWITCH | `policy_action` |
 | STOP with any of the three abstention reason codes listed below | `abstention` |
-| STOP with only the global STOP code and optionally bounded-support code | `no_active_action` |
+| STOP with only the global STOP code and optionally bounded-support or not-actionable dimension codes | `no_active_action` |
 
 The global STOP code is `no_defensible_active_action_under_policy_v1`.
 The bounded-support code is
 `bounded_support_requires_no_active_action_under_policy_v1`.
+Policy also names the recognized dimensions it cannot execute
+(`criterion_text_contract`, `material_set_contract`). Those codes are copied from
+Policy's own not-actionable table rather than restated here; a STOP carrying one
+means the dimension exists and no v1 action can serve it, so it projects as
+`no_active_action` with the code preserved in `reasonCodes`.
 The existing abstention codes are:
 
 - `coverage_unknown_under_policy_v1`

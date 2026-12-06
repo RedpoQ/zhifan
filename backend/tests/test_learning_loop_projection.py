@@ -16,6 +16,7 @@ from tests.test_decision_trace import question
 from tests.test_deterministic_policy import make_basis, selected
 from tests.test_evidence_interpretation import typed_objective
 from tests.test_goal_objective_model import candidate, db, goal
+from tests.test_material_set_instrument import multi_source_objective
 
 
 def read(path, gv, current=None):
@@ -145,6 +146,27 @@ def test_projection_is_read_only_and_preserves_entire_database(db, make_basis, m
     assert db.read_bytes() == original_bytes
     with closing(database.get_connection(db)) as conn:
         assert list(conn.iterdump()) == before
+
+
+def test_a_material_set_contract_goal_projects_instead_of_failing(db, make_basis):
+    """A legitimate material-set Objective is valid data, not a broken contract.
+
+    Policy v1 recognizes ``material_set_contract`` and can only abstain from
+    acting on it by name, so the projection must report that bounded answer
+    instead of raising.
+    """
+    ov = multi_source_objective(db)
+    gv = goal(db, ov, document_ids=["d1", "d2"])
+    result = read(db, gv)
+    assert result["state"] == "no_active_action"
+    assert result["reasonCodes"] == [
+        "material_set_contract_not_actionable_under_policy_v1",
+        "no_defensible_active_action_under_policy_v1",
+    ]
+    assert result["action"] is None
+    assert result["objectives"][0]["reasonCodes"] == [
+        "material_set_contract_not_actionable_under_policy_v1",
+    ]
 
 
 def test_invalid_exact_identity_and_focus_are_rejected_without_creating_storage(db, make_basis, tmp_path):

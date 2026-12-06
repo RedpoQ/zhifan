@@ -5,7 +5,9 @@ from contextlib import closing
 from pathlib import Path
 
 from app.services.decision_trace_service import prepare_decision_basis
-from app.services.deterministic_policy_service import evaluate_policy
+# The dimension set Policy cannot execute is Policy's own fact; the projection
+# reads it instead of restating the reason codes.
+from app.services.deterministic_policy_service import NOT_ACTIONABLE, evaluate_policy
 from app.storage.database import get_readonly_connection
 
 PROJECTION_VERSION = "zhifan_learning_loop_projection_v1"
@@ -17,6 +19,9 @@ _ABSTENTION_REASONS = frozenset({
     "claim_not_classifiable_under_policy_v1",
     "contested_state_not_resolvable_by_policy_v1",
 })
+# A recognized dimension Policy v1 cannot execute is a bounded answer, not a
+# broken contract: it names no action and is not an abstention.
+_NOT_ACTIONABLE_REASONS = frozenset(NOT_ACTIONABLE.values())
 
 
 class ProjectionContractError(ValueError):
@@ -30,7 +35,8 @@ def _product_state(decision: dict, selected: dict) -> str:
         return "policy_action"
     reasons = set(decision["reasonCodes"])
     if (selected["allocation"] != "STOP" or _STOP_REASON not in reasons
-            or reasons - (_ABSTENTION_REASONS | {_STOP_REASON, _SUPPORT_REASON})):
+            or reasons - (_ABSTENTION_REASONS | _NOT_ACTIONABLE_REASONS
+                          | {_STOP_REASON, _SUPPORT_REASON})):
         raise ProjectionContractError("Policy output cannot distinguish abstention from no active action")
     return "abstention" if reasons & _ABSTENTION_REASONS else "no_active_action"
 

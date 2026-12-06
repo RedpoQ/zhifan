@@ -452,15 +452,12 @@ def update_plan_task(goal_id: str, task_id: str, body: UpdatePlanTaskRequest):
     changes = _provided(body, _TASK_FIELDS)
     if "status" in changes and changes["status"] is None:
         changes.pop("status")
-    task = _call(
+    # The goal in the path is part of the request identity; the application
+    # layer refuses a mismatched pair inside the write transaction.
+    return _call(
         service.update_plan_task,
+        goal_id,
         task_id,
         **changes,
         expected_status=body.expectedStatus,
     )
-    if task["task"]["goalId"] != goal_id:
-        raise HTTPException(
-            status_code=404,
-            detail={"code": "RESOURCE_NOT_FOUND", "message": "计划任务不属于该目标。"},
-        )
-    return task

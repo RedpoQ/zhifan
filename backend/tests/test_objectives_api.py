@@ -132,6 +132,27 @@ def test_unresolvable_material_is_refused_without_writing(
     assert count_rows(db_path, "objective_versions") == 0
 
 
+def test_reading_one_version_opens_only_read_only_connections(
+    api: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    created = create_objective(api)
+    opened: list[str] = []
+    connect = sqlite3.connect
+
+    def observed_connect(database_target, *args, **kwargs):
+        opened.append(str(database_target))
+        assert kwargs.get("uri") is True, "a GET must not open a writable connection"
+        assert str(database_target).endswith("?mode=ro")
+        return connect(database_target, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(sqlite3, "connect", observed_connect)
+        fetched = api.get(f"/api/objectives/{created['id']}")
+
+    assert fetched.status_code == 200, fetched.text
+    assert opened
+
+
 def test_unknown_version_answers_404_everywhere(api: TestClient) -> None:
     missing = "objective_version_missing"
 

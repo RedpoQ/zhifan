@@ -204,7 +204,7 @@ def test_unknown_goal_returns_the_contract_error_code(api: tuple[TestClient, Pat
 def test_a_task_of_another_goal_is_not_addressable_through_this_goal(
     api: tuple[TestClient, Path],
 ) -> None:
-    client, _db_path = api
+    client, db_path = api
     first = _create(client)
     second = _create(client, name="另一个目标")
     proposal = client.post(
@@ -215,6 +215,7 @@ def test_a_task_of_another_goal_is_not_addressable_through_this_goal(
         "revision"
     ]
     task_id = revision["tasks"][0]["id"]
+    before = _plan_task_row(db_path, task_id)
 
     response = client.post(
         f"/api/goals/{second['id']}/plan-tasks/{task_id}", json={"status": "done"}
@@ -222,6 +223,13 @@ def test_a_task_of_another_goal_is_not_addressable_through_this_goal(
 
     assert response.status_code == 404
     assert response.json()["detail"]["code"] == "RESOURCE_NOT_FOUND"
+    # The refusal is the whole answer: the write it described never happened.
+    assert _plan_task_row(db_path, task_id) == before
+
+
+def _plan_task_row(db_path: Path, task_id: str) -> dict:
+    with closing(database.get_connection(db_path)) as conn:
+        return dict(conn.execute("SELECT * FROM plan_tasks WHERE id = ?", (task_id,)).fetchone())
 
 
 def test_reads_do_not_write_the_database(api: tuple[TestClient, Path]) -> None:

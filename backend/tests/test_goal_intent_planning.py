@@ -349,7 +349,7 @@ def test_an_adjusted_plan_adds_a_revision_and_keeps_the_old_task_statuses(db_pat
     goal_id = created["id"]
     initial, accepted = _accept(db_path, goal_id)
     first_task = accepted["revision"]["tasks"][0]
-    goals.update_plan_task(first_task["id"], db_path=db_path, status="done")
+    goals.update_plan_task(goal_id, first_task["id"], db_path=db_path, status="done")
 
     second = _proposal(db_path, goal_id, title="调整后的计划", tasks=[{"title": "改为每天 20 分钟"}])
     adopted = goals.accept_plan(
@@ -397,7 +397,7 @@ def test_proposal_tasks_cannot_move_before_acceptance(db_path: Path) -> None:
 
     with pytest.raises(goals.GoalError) as premature:
         goals.update_plan_task(
-            proposal["proposal"]["tasks"][0]["id"], db_path=db_path, status="done"
+            created["id"], proposal["proposal"]["tasks"][0]["id"], db_path=db_path, status="done"
         )
     assert premature.value.code == "INVALID_PLAN_TRANSITION"
 
@@ -412,30 +412,31 @@ def test_task_status_machine(db_path: Path) -> None:
     _proposal, accepted = _accept(db_path, created["id"])
     task_id = accepted["revision"]["tasks"][0]["id"]
 
-    started = goals.update_plan_task(task_id, db_path=db_path, status="in_progress")
+    started = goals.update_plan_task(created["id"], task_id, db_path=db_path, status="in_progress")
     assert started["task"]["status"] == "in_progress"
     assert started["task"]["completedAt"] is None
 
-    finished = goals.update_plan_task(task_id, db_path=db_path, status="done")
+    finished = goals.update_plan_task(created["id"], task_id, db_path=db_path, status="done")
     assert finished["task"]["status"] == "done"
     assert finished["task"]["completedAt"] is not None
 
     with pytest.raises(goals.GoalError) as reopen:
-        goals.update_plan_task(task_id, db_path=db_path, status="todo")
+        goals.update_plan_task(created["id"], task_id, db_path=db_path, status="todo")
     assert reopen.value.code == "INVALID_PLAN_TRANSITION"
 
     skipped_task = accepted["revision"]["tasks"][1]["id"]
-    goals.update_plan_task(skipped_task, db_path=db_path, status="skipped")
-    reopened = goals.update_plan_task(skipped_task, db_path=db_path, status="todo")
+    goals.update_plan_task(created["id"], skipped_task, db_path=db_path, status="skipped")
+    reopened = goals.update_plan_task(created["id"], skipped_task, db_path=db_path, status="todo")
     assert reopened["task"]["status"] == "todo"
 
     with pytest.raises(goals.GoalError) as stale:
         goals.update_plan_task(
-            skipped_task, db_path=db_path, status="done", expected_status="in_progress"
+            created["id"], skipped_task, db_path=db_path, status="done",
+            expected_status="in_progress",
         )
     assert stale.value.code == "REVISION_CONFLICT"
 
-    same = goals.update_plan_task(skipped_task, db_path=db_path, status="todo")
+    same = goals.update_plan_task(created["id"], skipped_task, db_path=db_path, status="todo")
     assert same["status"] == "unchanged"
 
 
@@ -453,7 +454,7 @@ def test_task_done_does_not_complete_the_goal_or_conclude_a_capability(db_path: 
     )
     task_id = accepted["revision"]["tasks"][0]["id"]
 
-    done = goals.update_plan_task(task_id, db_path=db_path, status="done")
+    done = goals.update_plan_task(goal_id, task_id, db_path=db_path, status="done")
 
     assert done["task"]["status"] == "done"
     assert done["goal"] == {
@@ -479,6 +480,7 @@ def test_task_details_can_be_edited_without_touching_status(db_path: Path) -> No
     task_id = accepted["revision"]["tasks"][0]["id"]
 
     edited = goals.update_plan_task(
+        created["id"],
         task_id,
         db_path=db_path,
         title="听力精听",

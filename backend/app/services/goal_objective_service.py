@@ -17,7 +17,11 @@ from pathlib import Path, PureWindowsPath
 from typing import Any
 
 from app.services.evidence_aggregation_service import claim_profile_in_connection
-from app.services.goal_intent_service import GoalError, get_goal as read_goal_detail
+from app.services.goal_intent_service import (
+    GoalError,
+    get_goal as read_goal_detail,
+    require_writable,
+)
 from app.services.question_service import _build_learning_unit_evidence_scope
 from app.services.retrieval_contract import APP_CONDITION
 from app.storage import database as storage_database
@@ -259,6 +263,27 @@ def create_goal_version(
     objective_version_ids: tuple[str, ...], deadline: str | None = None,
     goal_id: str | None = None,
 ) -> dict[str, Any]:
+    with closing(get_connection(db_path)) as conn:
+        with repository.version_set_transaction(conn):
+            return insert_goal_version(
+                conn, outcome_text=outcome_text, mode=mode, scope=scope,
+                objective_version_ids=objective_version_ids, deadline=deadline,
+                goal_id=goal_id,
+            )
+
+
+def insert_goal_version(
+    conn: sqlite3.Connection, *, outcome_text: str, mode: str, scope: dict[str, Any],
+    objective_version_ids: tuple[str, ...], deadline: str | None = None,
+    goal_id: str | None = None,
+) -> dict[str, Any]:
+    """Seal one Goal version inside the caller's transaction.
+
+    The entry point for a caller whose own decision (which versions are still
+    current, whether the goal is still writable) must not be separated from this
+    write by another connection's commit. ``create_goal_version`` is the
+    standalone spelling for callers that own nothing yet.
+    """
     outcome_text = _text(outcome_text, "outcome_text")
     if mode not in ("exam", "mastery"):
         raise ValueError("mode must be exam or mastery")
@@ -286,27 +311,27 @@ def create_goal_version(
     identity = _text(goal_id, "goal_id") if goal_id is not None else f"goal_{uuid.uuid4().hex}"
     version_id = f"goal_version_{uuid.uuid4().hex}"
     timestamp = datetime.now(UTC).isoformat()
-    with closing(get_connection(db_path)) as conn:
-        with repository.version_set_transaction(conn):
-            bindings = []
-            for objective_version_id in version_ids:
-                objective = repository.get_objective_version(conn, objective_version_id)
-                if objective is None:
-                    raise ValueError(REFUSAL_SEALED_VERSION_MISSING)
-                grounded = repository.get_objective_bindings(conn, objective_version_id)
-                # A material-free definition is not "inside the scope" either: the
-                # Goal scope stays material-bound on purpose (#285).
-                if not grounded or not {row["document_id"] for row in grounded} <= set(documents):
-                    raise ValueError(REFUSAL_OUTSIDE_SCOPE)
-                bindings.append((objective["objective_id"], objective_version_id))
-            if len({identity_id for identity_id, _ in bindings}) != len(bindings):
-                raise ValueError(REFUSAL_OBJECTIVE_TWICE)
-            repository.insert_goal_version_set(
-                conn, goal_id=identity, version_id=version_id, new_identity=goal_id is None,
-                outcome_text=outcome_text, mode=mode, deadline=deadline, scope_json=scope_json,
-                bindings=bindings, timestamp=timestamp,
-            )
-        return dict(repository.get_goal_version(conn, version_id))
+    if not conn.in_transaction:
+        raise ValueError("sealing a Goal version requires a transaction")
+    bindings = []
+    for objective_version_id in version_ids:
+        objective = repository.get_objective_version(conn, objective_version_id)
+        if objective is None:
+            raise ValueError(REFUSAL_SEALED_VERSION_MISSING)
+        grounded = repository.get_objective_bindings(conn, objective_version_id)
+        # A material-free definition is not "inside the scope" either: the
+        # Goal scope stays material-bound on purpose (#285).
+        if not grounded or not {row["document_id"] for row in grounded} <= set(documents):
+            raise ValueError(REFUSAL_OUTSIDE_SCOPE)
+        bindings.append((objective["objective_id"], objective_version_id))
+    if len({identity_id for identity_id, _ in bindings}) != len(bindings):
+        raise ValueError(REFUSAL_OBJECTIVE_TWICE)
+    repository.insert_goal_version_set(
+        conn, goal_id=identity, version_id=version_id, new_identity=goal_id is None,
+        outcome_text=outcome_text, mode=mode, deadline=deadline, scope_json=scope_json,
+        bindings=bindings, timestamp=timestamp,
+    )
+    return dict(repository.get_goal_version(conn, version_id))
 
 
 #: The refusal texts above, translated to the frozen API codes. One owner per
@@ -328,59 +353,64 @@ def link_goal_objective_versions(
     The caller names the exact versions and the document scope the goal covers.
     Nothing is inferred from the learner's activity, no evidence ledger is copied,
     and a sealed version is never rewritten: the link is one more Goal version
-    through ``create_goal_version``'s own transaction.
+    through ``insert_goal_version``.
 
-    Every refusal happens before that transaction, so a rejected link leaves no
-    row behind, and repeating the same link answers ``unchanged`` with the same
-    version instead of piling up identical history.
+    Freshness, the unchanged-replay answer, the archived refusal and the write
+    share one ``BEGIN IMMEDIATE`` transaction. A freshness answer read outside the
+    write lock is not an answer: a reprocess could commit between the check and
+    the binding and the goal would enshrine a stale scope.
     """
     versions = _distinct_ids(objective_version_ids, "要关联的能力版本不能为空。")
     documents = _distinct_ids(document_ids, "关联能力版本时必须给出资料范围。")
-    intent = _current_intent(db_path, goal_id)
+    with closing(get_connection(db_path)) as conn:
+        with repository.version_set_transaction(conn):
+            # An archived goal is history: it never adopts another version.
+            require_writable(conn, goal_id)
+            intent = _current_intent(conn, goal_id)
 
-    for version_id in versions:
-        version = read_objective_version(db_path=db_path, version_id=version_id)
-        if version is None:
-            raise GoalError("OBJECTIVE_VERSION_NOT_FOUND", "能力版本不存在或尚未密封。", 404)
-        # Linking is the only place that cares how fresh the material is: sealing a
-        # goal version over re-parsed material would enshrine an outdated scope.
-        # A definition without material reports ``not_applicable`` here, which is a
-        # different answer from "the material moved on".
-        freshness = version["freshness"]["overall"]
-        if freshness == "not_applicable":
-            raise GoalError("INVALID_EVIDENCE_LINK", "只能关联带资料且已密封的能力版本。", 422)
-        if freshness != "current":
-            raise GoalError(
-                "OBJECTIVE_VERSION_STALE", "该能力版本的资料已更新，不能作为当前证据关联。", 409
-            )
+            for version_id in versions:
+                version = read_objective_version_in_tx(conn, version_id)
+                if version is None:
+                    raise GoalError("OBJECTIVE_VERSION_NOT_FOUND", "能力版本不存在或尚未密封。", 404)
+                # Linking is the only place that cares how fresh the material is:
+                # sealing a goal version over re-parsed material would enshrine an
+                # outdated scope. A definition without material reports
+                # ``not_applicable`` here, which is a different answer from "the
+                # material moved on".
+                freshness = version["freshness"]["overall"]
+                if freshness == "not_applicable":
+                    raise GoalError("INVALID_EVIDENCE_LINK", "只能关联带资料且已密封的能力版本。", 422)
+                if freshness != "current":
+                    raise GoalError(
+                        "OBJECTIVE_VERSION_STALE", "该能力版本的资料已更新，不能作为当前证据关联。", 409
+                    )
 
-    latest = read_latest_goal_version(db_path=db_path, goal_id=goal_id)
-    if latest is not None and _same_link(latest, versions, documents):
-        return {
-            "status": "unchanged", "goalVersion": latest,
-            "goal": read_goal_detail(goal_id, db_path=db_path),
-        }
-
-    try:
-        sealed = create_goal_version(
-            db_path=db_path,
-            outcome_text=intent["completion_criteria"] or intent["description"] or intent["name"],
-            mode="exam" if intent["goal_kind"] == "exam" else "mastery",
-            scope={"documentIds": list(documents)},
-            objective_version_ids=versions,
-            deadline=intent["deadline"],
-            goal_id=goal_id,
-        )
-    except ValueError as exc:
-        refusal = _REFUSAL_CODES.get(str(exc))
-        if refusal is None:
-            raise
-        raise GoalError(refusal[0], str(exc), refusal[1]) from exc
+            latest = latest_goal_version_in_tx(conn, goal_id)
+            if latest is not None and _same_link(latest, versions, documents):
+                status, version_id = "unchanged", str(latest["id"])
+            else:
+                try:
+                    sealed = insert_goal_version(
+                        conn,
+                        outcome_text=intent["completion_criteria"]
+                        or intent["description"] or intent["name"],
+                        mode="exam" if intent["goal_kind"] == "exam" else "mastery",
+                        scope={"documentIds": list(documents)},
+                        objective_version_ids=versions,
+                        deadline=intent["deadline"],
+                        goal_id=goal_id,
+                    )
+                except ValueError as exc:
+                    refusal = _REFUSAL_CODES.get(str(exc))
+                    if refusal is None:
+                        raise
+                    raise GoalError(refusal[0], str(exc), refusal[1]) from exc
+                status, version_id = "applied", str(sealed["id"])
     return {
-        "status": "applied",
+        "status": status,
         # Read back the sealed version through its own reader: the response is the
         # row that exists, not the arguments we hoped were written.
-        "goalVersion": read_goal_version(db_path=db_path, version_id=str(sealed["id"])),
+        "goalVersion": read_goal_version(db_path=db_path, version_id=version_id),
         "goal": read_goal_detail(goal_id, db_path=db_path),
     }
 
@@ -398,12 +428,13 @@ def _distinct_ids(values: tuple[str, ...], message: str) -> tuple[str, ...]:
     return cleaned
 
 
-def _current_intent(db_path: Path, goal_id: str) -> sqlite3.Row:
-    with closing(get_connection(db_path)) as conn:
-        conn.execute("BEGIN")
-        if intent_repository.get_goal(conn, goal_id) is None:
-            raise GoalError("RESOURCE_NOT_FOUND", "目标不存在。", 404)
-        intent = intent_repository.current_intent_version(conn, goal_id)
+def _current_intent(conn: sqlite3.Connection, goal_id: str) -> sqlite3.Row:
+    """The product intent of the caller's transaction, or the frozen refusal."""
+    if not conn.in_transaction:
+        raise ValueError("reading a goal intent requires a transaction")
+    if intent_repository.get_goal(conn, goal_id) is None:
+        raise GoalError("RESOURCE_NOT_FOUND", "目标不存在。", 404)
+    intent = intent_repository.current_intent_version(conn, goal_id)
     if intent is None:
         raise GoalError("MIGRATION_REQUIRED", "该目标还没有产品意图版本，需先迁移。", 409)
     return intent
@@ -459,7 +490,7 @@ def _version_view(conn: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any]:
 
 
 def read_objective_version(*, db_path: Path, version_id: str) -> dict[str, Any] | None:
-    with closing(get_connection(db_path)) as conn:
+    with closing(get_readonly_connection(db_path)) as conn:
         # Snapshot and derived freshness share one read transaction.
         conn.execute("BEGIN")
         row = repository.get_objective_version(conn, version_id)
@@ -555,28 +586,30 @@ def read_evidence_candidates(*, db_path: Path | str) -> dict[str, Any]:
         }
 
 
-def read_latest_goal_version(*, db_path: Path, goal_id: str) -> dict[str, Any] | None:
+def latest_goal_version_in_tx(
+    conn: sqlite3.Connection, goal_id: str
+) -> dict[str, Any] | None:
     """The newest sealed Goal version of one goal, with its Objective bindings.
 
     Read-only and exact: no latest-wins pointer, no write, no repair. Returns
     ``None`` for a goal that has never sealed a version, which is a normal state.
     """
-    with closing(get_connection(db_path)) as conn:
-        conn.execute("BEGIN")
-        versions = repository.list_goal_versions(conn, goal_id)
-        if not versions:
-            return None
-        latest = versions[-1]
-        return {
-            **dict(latest),
-            "objectiveBindings": [
-                dict(binding) for binding in repository.get_goal_bindings(conn, str(latest["id"]))
-            ],
-        }
+    if not conn.in_transaction:
+        raise ValueError("reading the newest Goal version requires a transaction")
+    versions = repository.list_goal_versions(conn, goal_id)
+    if not versions:
+        return None
+    latest = versions[-1]
+    return {
+        **dict(latest),
+        "objectiveBindings": [
+            dict(binding) for binding in repository.get_goal_bindings(conn, str(latest["id"]))
+        ],
+    }
 
 
 def read_goal_version(*, db_path: Path, version_id: str) -> dict[str, Any] | None:
-    with closing(get_connection(db_path)) as conn:
+    with closing(get_readonly_connection(db_path)) as conn:
         conn.execute("BEGIN")
         row = repository.get_goal_version(conn, version_id)
         if row is None:

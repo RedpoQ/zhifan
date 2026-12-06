@@ -392,9 +392,9 @@ def _lifecycle_status(conn: sqlite3.Connection, goal_id: str) -> str | None:
     return None if event is None else event["to_status"]
 
 
-def _require_writable(conn: sqlite3.Connection, goal_id: str) -> None:
+def require_writable(conn: sqlite3.Connection, goal_id: str) -> None:
     if _lifecycle_status(conn, goal_id) == "archived":
-        raise GoalError("GOAL_ARCHIVED", "目标已归档，不能再修改计划。", 409)
+        raise GoalError("GOAL_ARCHIVED", "目标已归档，不能再修改。", 409)
 
 
 def _require_plan_revision(conn: sqlite3.Connection, revision_id: str) -> sqlite3.Row:
@@ -404,10 +404,11 @@ def _require_plan_revision(conn: sqlite3.Connection, revision_id: str) -> sqlite
     return row
 
 
-def _require_plan_task(conn: sqlite3.Connection, task_id: str) -> sqlite3.Row:
+def _require_plan_task(conn: sqlite3.Connection, task_id: str, goal_id: str | None = None) -> sqlite3.Row:
+    """The task, or the frozen 404; ``goal_id`` also requires its ownership."""
     row = _get_plan_task_row(conn, task_id)
-    if row is None:
-        raise GoalError("RESOURCE_NOT_FOUND", "计划任务不存在。", 404)
+    if row is None or (goal_id is not None and row["goal_id"] != goal_id):
+        raise GoalError("RESOURCE_NOT_FOUND", "计划任务不存在或不属于该目标。", 404)
     return row
 
 
@@ -1089,7 +1090,7 @@ def create_capability(
     with connection(Path(db_path)) as conn:
         conn.execute("BEGIN IMMEDIATE")
         _require_goal(conn, goal_id)
-        _require_writable(conn, goal_id)
+        require_writable(conn, goal_id)
         try:
             insert_capability(
                 conn,
@@ -1133,7 +1134,7 @@ def create_phase(
     with connection(Path(db_path)) as conn:
         conn.execute("BEGIN IMMEDIATE")
         _require_goal(conn, goal_id)
-        _require_writable(conn, goal_id)
+        require_writable(conn, goal_id)
         try:
             insert_phase(
                 conn,
@@ -1209,7 +1210,7 @@ def propose_plan(
     with connection(Path(db_path)) as conn:
         conn.execute("BEGIN IMMEDIATE")
         _require_goal(conn, goal_id)
-        _require_writable(conn, goal_id)
+        require_writable(conn, goal_id)
         if get_plan_revision(conn, identifier) is not None:
             raise GoalError("IDEMPOTENCY_CONFLICT", "计划建议标识已存在。", 409)
         for task in normalized:
@@ -1270,7 +1271,7 @@ def accept_plan(
     with connection(Path(db_path)) as conn:
         conn.execute("BEGIN IMMEDIATE")
         _require_goal(conn, goal_id)
-        _require_writable(conn, goal_id)
+        require_writable(conn, goal_id)
         proposal = _require_plan_revision(conn, proposal_revision_id)
         if proposal["goal_id"] != goal_id:
             raise GoalError("RESOURCE_NOT_FOUND", "计划建议不属于该目标。", 404)
@@ -1326,6 +1327,7 @@ def accept_plan(
 
 
 def update_plan_task(
+    goal_id: str,
     task_id: str,
     *,
     db_path: Path | str,
@@ -1345,14 +1347,11 @@ def update_plan_task(
     timestamp = _now()
     with connection(Path(db_path)) as conn:
         conn.execute("BEGIN IMMEDIATE")
-        task = _require_plan_task(conn, task_id)
+        task = _require_plan_task(conn, task_id, goal_id)
         revision = _require_plan_revision(conn, task["plan_revision_id"])
         if revision["revision_no"] is None:
-            raise GoalError(
-                "INVALID_PLAN_TRANSITION", "计划建议中的任务需要先采纳计划。", 422
-            )
-        _require_goal(conn, task["goal_id"])
-        _require_writable(conn, task["goal_id"])
+            raise GoalError("INVALID_PLAN_TRANSITION", "计划建议中的任务需要先采纳计划。", 422)
+        require_writable(conn, goal_id)
 
         if any(
             value is not UNSET
