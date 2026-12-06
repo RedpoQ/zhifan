@@ -88,7 +88,15 @@ React  --Tauri command-->  Rust  --stdio NDJSON-->  Python worker  --ASGITranspo
 {"op":"shutdown"}
 ```
 
-worker 正常退出（退出码 0），不等待进行中的请求。
+worker 正常退出（退出码 0），不等待进行中的请求。退出前先把**本进程在跑的 Agent run** 收敛，分两段：
+1. **写终止状态**（每个 run 一条，正常是毫秒级）。这一步不受预算裁剪：退出后不该再有「看起来还在跑」的 run。
+2. **停止 runtime 子进程**（`cancel` + `close`）。这两步共用**同一个总预算 8 s**（`SHUTDOWN_BUDGET_SECONDS`），`cancel` 需要至少 3 s 剩余（它按 runtime 自己的超时停进程），不够就整条跳过；`close` 超时取「剩余预算」与单次上限的较小值。跳过的 run 记 warning 列出。
+
+桌面壳在 `shutdown` 之后等 **10 s**（`IPC_STOP_TIMEOUT`）才强杀本进程，因此预算严格小于该窗口。但**这是尽力而为，不保证零残留**：
+- 写终止状态若撞上数据库写锁（单次等待上限 5 s），可能吃掉大半预算；
+- 被跳过的 run 的 runtime 子进程（POSIX 与 Windows 都独立于本进程）要到下次启动的 `reconcile_after_restart` 才会被收敛，期间它可能仍在运行。
+
+顺序固定：停止接收新 call → 收敛 run → 退出。
 
 ## 5. 关联、超时、取消
 
@@ -105,7 +113,7 @@ worker 正常退出（退出码 0），不等待进行中的请求。
   `ZHIFAN_DESKTOP_MODE=1`。
 - `ready` 超时 30 s → 结束进程，报 `BACKEND_START_FAILED`。
 - 运行中退出 → 所有 pending 以 `BACKEND_EXITED` 失败，后端状态置 `stopped`，附带退出码。
-- 应用关闭 → `shutdown` → 最多等 5 s → 结束进程树。
+- 应用关闭 → `shutdown` → 最多等 10 s（`IPC_STOP_TIMEOUT`）→ 结束进程树。
 - 全程不绑定端口。
 
 ## 7. 上传与文件
