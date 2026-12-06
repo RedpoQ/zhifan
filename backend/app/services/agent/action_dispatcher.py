@@ -34,20 +34,34 @@ from __future__ import annotations
 
 import hashlib
 import json
-import logging
 import threading
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Callable, Mapping
 from uuid import uuid4
 
+from app.services.agent.action_ledger import (
+    APPLIED_STATUS,
+    APPLY_CONFIRMED,
+    CONFIRMED_STATUS,
+    PROPOSAL_STATUS,
+    REJECTED_STATUS,
+    REPLAY,
+    announce,
+    announce_failure,
+    applied_receipt,
+    classify_existing,
+    failed_attempt,
+    record_decision_event,
+    record_receipt,
+)
 from app.services.agent.agent_store import (
     ActionRecord,
     AgentStore,
     RunRecord,
     WriteTransaction,
 )
-from app.services.agent.authorization import AuthorizationError, AuthorizationService
+from app.services.agent.authorization import AuthorizationService
 from app.services.agent.run_service import (
     AgentError,
     InvalidTransition,
@@ -73,20 +87,8 @@ from app.services.agent.tools import (
 )
 from app.services.agent.tools.artifacts import committed_result, normalize_artifact_arguments
 
-logger = logging.getLogger(__name__)
-
 if TYPE_CHECKING:
     from app.services.agent.learning_context import MaterialContext
-
-PROPOSAL_STATUS = "proposed"
-CONFIRMED_STATUS = "confirmed"
-REJECTED_STATUS = "rejected"
-APPLIED_STATUS = "applied"
-
-#: How an existing receipt (one row per run + key) classifies the next call.
-_REPLAY = "replay"
-_APPLY_NEW = "apply_new"
-_APPLY_CONFIRMED = "apply_confirmed"
 
 #: How long a waiting live run sleeps before re-reading the action row. The
 #: persisted row is the decision source; the wake-up event only shortens the
@@ -294,7 +296,7 @@ class ActionDispatcher:
                 transaction=txn,
             )
             txn.update_action(action_id, status=CONFIRMED_STATUS)
-            self._record_decision_event(txn, record, CONFIRMED_STATUS)
+            record_decision_event(txn, record, CONFIRMED_STATUS, clock=self._clock)
         self._signal_decision(action_id)
         return {
             "actionId": action_id,
@@ -311,23 +313,10 @@ class ActionDispatcher:
         with self._store.write_transaction() as txn:
             record = self._proposal_for_decision(txn, action_id, run_id, conversation_id)
             updated = txn.update_action(action_id, status=REJECTED_STATUS)
-            self._record_decision_event(txn, record, REJECTED_STATUS)
+            record_decision_event(txn, record, REJECTED_STATUS, clock=self._clock)
         assert updated is not None
         self._signal_decision(action_id)
         return updated
-
-    def _record_decision_event(
-        self, txn: WriteTransaction, record: ActionRecord, status: str,
-    ) -> None:
-        payload: dict[str, object] = {"actionId": record.id, "tool": record.tool_name, "status": status}
-        if status == APPLIED_STATUS:
-            payload.update(resourceIds=list(record.resource_ids), revisions=dict(record.revisions))
-        txn.append_event(
-            run_id=record.run_id,
-            event_type=EventType.TOOL_RESULT,
-            timestamp=self._clock(),
-            payload=payload,
-        )
 
     def _proposal_for_decision(
         self,
@@ -506,7 +495,9 @@ class ActionDispatcher:
                 detail={"reason": "not_a_native_proposal", "tool": tool_name},
             )
         fingerprint = fingerprint_of(tool_name, command)
-        if self._failed_attempt(action_id=action_id, run_id=run_id, fingerprint=fingerprint):
+        if failed_attempt(
+            self._store, action_id=action_id, run_id=run_id, fingerprint=fingerprint
+        ):
             # This confirmation already ran and failed; the row keeps
             # ``confirmed`` because there is no ``failed`` status, so the event
             # log is the durable marker that stops a second execution.
@@ -545,14 +536,17 @@ class ActionDispatcher:
                     connection=txn.connection(),
                 )
                 result = spec.handler(context, command.payload)
-                self._record_receipt(
+                record_receipt(
                     txn,
-                    spec=spec,
+                    tool_name=spec.name,
                     run_id=run_id,
-                    command=command,
+                    command_id=command.command_id,
+                    idempotency_key=command.idempotency_key,
                     fingerprint=fingerprint,
                     confirmed_id=action_id,
                     result=result,
+                    clock=self._clock,
+                    new_id=self._new_id,
                 )
                 return result
         except Exception as exc:  # noqa: BLE001 - announce, then re-raise
@@ -560,8 +554,8 @@ class ActionDispatcher:
             # acknowledgement, an error after the row landed). That must not be
             # reported to the model as a failed write: the durable receipt is
             # the fact, and it wins over the exception.
-            committed = self._applied_receipt(
-                action_id=action_id, run_id=run_id, fingerprint=fingerprint
+            committed = applied_receipt(
+                self._store, action_id=action_id, run_id=run_id, fingerprint=fingerprint
             )
             if committed is not None:
                 return ToolResult(
@@ -570,8 +564,13 @@ class ActionDispatcher:
                     revisions=committed.revisions,
                 )
             if decided:
-                self._announce_failure(
-                    action_id=action_id, run_id=run_id, tool_name=tool_name, error=exc
+                announce_failure(
+                    self._store,
+                    action_id=action_id,
+                    run_id=run_id,
+                    tool_name=tool_name,
+                    error=exc,
+                    clock=self._clock,
                 )
             raise
 
@@ -711,12 +710,12 @@ class ActionDispatcher:
         existing = self._store.find_action(
             run_id=run_id, idempotency_key=command.idempotency_key
         )
-        verdict, recorded = self._classify_existing(
+        verdict, recorded = classify_existing(
             existing, fingerprint=fingerprint, idempotency_key=command.idempotency_key
         )
-        if verdict == _REPLAY and recorded is not None:
+        if verdict == REPLAY and recorded is not None:
             return _replayed(recorded)
-        confirmed_id = recorded.id if verdict == _APPLY_CONFIRMED else None
+        confirmed_id = recorded.id if verdict == APPLY_CONFIRMED else None
 
         # 5. authorization: consume the one-shot grant
         # ``artifact.create`` is the only grant-free WRITE tool
@@ -788,14 +787,14 @@ class ActionDispatcher:
             inside = txn.find_action(
                 run_id=run_id, idempotency_key=command.idempotency_key
             )
-            verdict, recorded = self._classify_existing(
+            verdict, recorded = classify_existing(
                 inside,
                 fingerprint=fingerprint,
                 idempotency_key=command.idempotency_key,
             )
-            if verdict == _REPLAY and recorded is not None:
+            if verdict == REPLAY and recorded is not None:
                 return _replayed(recorded)
-            if verdict == _APPLY_CONFIRMED and recorded is not None:
+            if verdict == APPLY_CONFIRMED and recorded is not None:
                 confirmed_id = recorded.id
             # The handler gets a context that knows which run it is writing for
             # (contracts §6.4: the artifact row carries its ``run_id``), which
@@ -810,16 +809,19 @@ class ActionDispatcher:
                 connection=txn.connection(),
             )
             result: ToolResult = handler(context, command.payload)
-            stored = self._record_receipt(
+            stored = record_receipt(
                 txn,
-                spec=spec,
+                tool_name=spec.name,
                 run_id=run_id,
-                command=command,
+                command_id=command.command_id,
+                idempotency_key=command.idempotency_key,
                 fingerprint=fingerprint,
                 confirmed_id=confirmed_id,
                 result=result,
+                clock=self._clock,
+                new_id=self._new_id,
             )
-            self._announce(spec, run_id, result, appender=txn)
+            announce(spec, run_id, result, appender=txn, clock=self._clock)
             return WriteResult(
                 status="applied",
                 resource_ids=stored.resource_ids,
@@ -858,103 +860,25 @@ class ActionDispatcher:
         )
         result: ToolResult = handler(context, command.payload)
         with self._store.write_transaction() as txn:
-            stored = self._record_receipt(
+            stored = record_receipt(
                 txn,
-                spec=spec,
+                tool_name=spec.name,
                 run_id=run_id,
-                command=command,
+                command_id=command.command_id,
+                idempotency_key=command.idempotency_key,
                 fingerprint=fingerprint,
                 confirmed_id=confirmed_id,
                 result=result,
+                clock=self._clock,
+                new_id=self._new_id,
             )
-        self._announce(spec, run_id, result, appender=self._store)
+        announce(spec, run_id, result, appender=self._store, clock=self._clock)
         return WriteResult(
             status="applied",
             resource_ids=stored.resource_ids,
             revisions=stored.revisions,
             action_id=stored.id,
         )
-
-    def _record_receipt(
-        self,
-        target: WriteTransaction,
-        *,
-        spec: ToolSpec,
-        run_id: str,
-        command: WriteCommand,
-        fingerprint: str,
-        confirmed_id: str | None,
-        result: ToolResult,
-    ) -> ActionRecord:
-        """Write the ``applied`` receipt on the store or on the open transaction.
-
-        One owner for the receipt shape: the confirmed-proposal update and the
-        new-row insert differ only in which row they land on.
-        """
-
-        fields = {
-            "resource_ids": tuple(result.resource_ids),
-            "revisions": dict(result.revisions),
-        }
-        if confirmed_id is not None:
-            updated = target.update_action(
-                confirmed_id, status=APPLIED_STATUS, fields=fields
-            )
-            if updated is None:  # pragma: no cover - defensive
-                raise ActionNotFound(f"action {confirmed_id} disappeared")
-            run = target.get_run(run_id)
-            if run is not None and run.state in ACTIVE_RUN_STATES:
-                self._record_decision_event(target, updated, APPLIED_STATUS)
-            return updated
-        return target.record_action(
-            ActionRecord(
-                id=self._new_id(),
-                run_id=run_id,
-                tool_name=spec.name,
-                command_id=command.command_id,
-                idempotency_key=command.idempotency_key,
-                fingerprint=fingerprint,
-                status=APPLIED_STATUS,
-                resource_ids=tuple(result.resource_ids),
-                revisions=dict(result.revisions),
-                created_at=self._clock(),
-            )
-        )
-
-    def _classify_existing(
-        self,
-        existing: ActionRecord | None,
-        *,
-        fingerprint: str,
-        idempotency_key: str,
-    ) -> tuple[str, ActionRecord | None]:
-        """Decide what one receipt for this key means for the next call.
-
-        One owner for "same key, same request / same key, different request /
-        not yet confirmed", so the pre-transaction check and the in-transaction
-        re-check cannot drift into two answers.
-        """
-
-        if existing is None:
-            return _APPLY_NEW, None
-        if existing.fingerprint != fingerprint:
-            raise IdempotencyConflict(
-                "the same idempotency key was used with different input",
-                detail={"idempotencyKey": idempotency_key},
-            )
-        if existing.status == APPLIED_STATUS:
-            return _REPLAY, existing
-        if existing.status == REJECTED_STATUS:
-            raise AuthorizationError(
-                "this proposal was rejected", detail={"reason": "rejected"}
-            )
-        if existing.status == PROPOSAL_STATUS:
-            raise AuthorizationError(
-                "this proposal has not been confirmed yet",
-                detail={"reason": "not_confirmed", "actionId": existing.id},
-            )
-        # A confirmed proposal continues on the same row.
-        return _APPLY_CONFIRMED, existing
 
     # -- internals --------------------------------------------------------
     def _require_policy(
@@ -982,113 +906,6 @@ class ActionDispatcher:
             "本次运行策略不允许使用此工具。",
             detail=detail,
         )
-
-    def _announce(
-        self,
-        spec: ToolSpec,
-        run_id: str,
-        result: ToolResult,
-        *,
-        appender: AgentStore | WriteTransaction,
-    ) -> None:
-        """Append the events a committed write announces (contracts §6.5).
-
-        Only the newly-applied path calls this: a replay returns
-        ``already_applied`` and must not announce the artifact a second time,
-        and a refusal never reaches here at all.
-
-        ``appender`` is the dispatch's open transaction for a tool that joins it
-        (so the event commits with the row and its receipt) or the store itself
-        for one that does not. Either way the store's ``seq`` source stays
-        single-writer.
-        """
-        if spec.on_commit is None:
-            return
-        for draft in spec.on_commit(result):
-            appender.append_event(
-                run_id=run_id,
-                event_type=str(draft.event_type),
-                timestamp=self._clock(),
-                payload=dict(draft.payload),
-            )
-
-    def _applied_receipt(
-        self, *, action_id: str, run_id: str, fingerprint: str
-    ) -> ActionRecord | None:
-        """The committed receipt for this exact proposal, if it landed.
-
-        Read after a failure to tell "the write did not happen" (roll back and
-        report) from "the write committed but the call still raised" (return the
-        receipt, never a fake failure).
-        """
-
-        record = self._store.get_action(action_id)
-        if (
-            record is None
-            or record.status != APPLIED_STATUS
-            or record.run_id != run_id
-            or record.fingerprint != fingerprint
-        ):
-            return None
-        return record
-
-    def _failed_attempt(self, *, action_id: str, run_id: str, fingerprint: str) -> bool:
-        """Whether this confirmation already failed once (no silent retry).
-
-        The action row stays ``confirmed`` (the frozen set has no ``failed``), so
-        the terminal ``tool_result`` announced for the failure is the durable
-        record. Re-running the same confirmation would re-enter the domain with
-        the same stale input; the honest answer is a new proposal.
-        """
-
-        events = self._store.list_events(run_id, after_seq=0, limit=10_000)
-        for event in events:
-            if str(event.type) != EventType.TOOL_RESULT:
-                continue
-            payload = event.payload
-            if payload.get("actionId") != action_id:
-                continue
-            if payload.get("status") == "failed":
-                return True
-        return False
-
-    def _announce_failure(
-        self,
-        *,
-        action_id: str,
-        run_id: str,
-        tool_name: str,
-        error: BaseException,
-    ) -> None:
-        """Make a confirmed-but-unexecutable action terminal in the event stream.
-
-        The row keeps ``confirmed`` (the frozen status set has no ``failed``), so
-        without this event the UI would wait forever. Appending it must never
-        turn a domain failure into a different one: a run that became terminal
-        concurrently refuses the event, and that is the correct outcome.
-        """
-
-        try:
-            self._store.append_event(
-                run_id=run_id,
-                event_type=EventType.TOOL_RESULT,
-                timestamp=self._clock(),
-                payload={
-                    "actionId": action_id,
-                    "tool": tool_name,
-                    "status": "failed",
-                    "error": {
-                        "code": str(getattr(error, "code", "UNKNOWN")),
-                        "message": str(error),
-                    },
-                },
-            )
-        except Exception:  # noqa: BLE001 - the domain failure is the one to raise
-            logger.debug(
-                "could not announce the failed action %s (run %s is not active)",
-                action_id,
-                run_id,
-            )
 
     def _decision_event(self, action_id: str) -> threading.Event:
         with self._decision_lock:
