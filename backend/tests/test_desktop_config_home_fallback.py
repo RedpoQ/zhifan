@@ -18,6 +18,19 @@ precedence (which keeps ``USERPROFILE=<tmp>`` usable as isolation), the named
 failure when neither source answers, and the two writes that remove a credential
 file (provider delete, explicit clear): with no root they refuse *before* the
 row changes, instead of reporting a removal that never happened.
+
+That refusal is about *this row's* credential, so the matrix below says which
+row needs the directory at all:
+
+=========================  =============  ==================  ==================
+row                        resolved root  delete / clear       outcome
+=========================  =============  ==================  ==================
+credential_ref                     no     DELETE, PUT clear   503, row + ref + file kept
+credential_ref                    yes     DELETE, PUT clear   204/200, row + file gone
+keyless                            no     DELETE, PUT clear   204/200, nothing written
+keyless                           yes     DELETE, PUT clear   204/200, leftover file removed
+unknown id                         no     DELETE              404, nothing written
+=========================  =============  ==================  ==================
 """
 
 from __future__ import annotations
@@ -34,7 +47,7 @@ from fastapi.testclient import TestClient
 
 from app.api import agent as agent_api
 from app.models.desktop_config import DesktopConfig
-from app.services import config_dir, desktop_config_service
+from app.services import config_dir, desktop_config_service, secret_store
 from app.services.agent import wiring
 from app.services.agent.wiring import build_services
 from app.services.agent_store_sqlite import build_store
@@ -311,6 +324,7 @@ def provider_api(monkeypatch, tmp_path):
             db_path=db_path,
             config_root=config_root,
             credential_file=credential_path,
+            tmp_root=tmp_path,
         )
     finally:
         wiring.reset()
@@ -375,6 +389,131 @@ def test_a_cleared_credential_never_outlives_its_reference(provider_api, monkeyp
     assert listed.status_code == 200
     view = listed.json()["providers"][0]
     assert (view["providerId"], view["credentialConfigured"]) == ("magpie", True)
+
+
+def _keyless(client) -> dict[str, object]:
+    """A provider with no credential: a local gateway needs none."""
+
+    created = client.post("/api/agent/providers", json=_provider_body())
+    assert created.status_code == 201
+    view = created.json()
+    assert view["credentialConfigured"] is False
+    return view
+
+
+def _plant_leftover(api, provider_id: str = "magpie") -> Path:
+    """A credential file an older version left behind for a now-keyless row.
+
+    The path is asserted to be inside this test's own temporary root *before*
+    anything is written through it; nothing here touches a real home directory.
+    """
+
+    path = api.config_root / "agent-providers" / f"{provider_id}.json"
+    assert path == api.credential_file
+    assert path.is_relative_to(api.tmp_root)
+    secret_store.save_secret(
+        path,
+        SECRET_VALUE,
+        {"provider": provider_id, "base_url": "http://127.0.0.1:3425/v1"},
+    )
+    assert path.exists()
+    return path
+
+
+def test_deleting_a_keyless_provider_needs_no_credential_dir(
+    provider_api, monkeypatch, tmp_path
+):
+    """Keyless row, no root: DELETE succeeds and writes nothing anywhere.
+
+    There is no file of this row's own to remove, so a missing root is not a
+    reason to refuse. Nothing is guessed either: the credential directory stays
+    absent instead of being created under a root this process cannot name.
+    """
+    _keyless(provider_api.client)
+    row_before = _row(provider_api.db_path, "magpie")
+    assert row_before is not None and row_before["credential_ref"] is None
+
+    _without_any_root(monkeypatch)
+    # The resolver answers with its sentinel, never with a path under this test.
+    assert not provider_api.services.providers._secret_path("magpie").is_relative_to(
+        tmp_path
+    )
+
+    deleted = provider_api.client.delete("/api/agent/providers/magpie")
+
+    assert deleted.status_code == 204
+    assert _row(provider_api.db_path, "magpie") is None
+    assert not provider_api.config_root.exists()
+
+
+def test_clearing_a_keyless_provider_needs_no_credential_dir(
+    provider_api, monkeypatch, tmp_path
+):
+    """Keyless row, no root: the explicit clear succeeds and writes nothing."""
+    _keyless(provider_api.client)
+
+    _without_any_root(monkeypatch)
+    assert not provider_api.services.providers._secret_path("magpie").is_relative_to(
+        tmp_path
+    )
+
+    cleared = provider_api.client.put(
+        "/api/agent/providers/magpie",
+        json=_provider_body(clearCredential=True),
+    )
+
+    assert cleared.status_code == 200
+    assert cleared.json()["credentialConfigured"] is False
+    row_after = _row(provider_api.db_path, "magpie")
+    assert row_after is not None and row_after["credential_ref"] is None
+    assert not provider_api.config_root.exists()
+
+
+def test_deleting_an_unknown_provider_answers_not_found_without_a_root(
+    provider_api, monkeypatch
+):
+    """An id that does not exist is 404 even when no root resolves.
+
+    The directory question is about a row, so it is asked after the row is found:
+    "not configured" must not turn into "storage unavailable".
+    """
+    _without_any_root(monkeypatch)
+
+    deleted = provider_api.client.delete("/api/agent/providers/absent")
+
+    assert deleted.status_code == 404
+    assert deleted.json()["detail"]["code"] == "RESOURCE_NOT_FOUND"
+    assert not provider_api.config_root.exists()
+
+
+@pytest.mark.parametrize("operation", ["delete", "clear"])
+def test_an_older_credential_file_is_still_cleaned_up_while_the_root_resolves(
+    provider_api, operation
+):
+    """The control that keeps the cleanup a keyless row used to get.
+
+    A row without a reference still has its name on disk when an older version
+    wrote a file for it. While the root resolves, both removals keep deleting
+    that leftover; only a missing root makes the file half conditional.
+    """
+    _keyless(provider_api.client)
+    row_before = _row(provider_api.db_path, "magpie")
+    assert row_before is not None and row_before["credential_ref"] is None
+    leftover = _plant_leftover(provider_api)
+
+    if operation == "delete":
+        response = provider_api.client.delete("/api/agent/providers/magpie")
+        assert response.status_code == 204
+        assert _row(provider_api.db_path, "magpie") is None
+    else:
+        response = provider_api.client.put(
+            "/api/agent/providers/magpie",
+            json=_provider_body(clearCredential=True),
+        )
+        assert response.status_code == 200
+        assert _row(provider_api.db_path, "magpie") is not None
+
+    assert not leftover.exists()
 
 
 def test_the_same_delete_removes_the_file_while_the_root_resolves(provider_api):
