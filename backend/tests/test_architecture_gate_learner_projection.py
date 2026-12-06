@@ -113,6 +113,9 @@ def test_real_repository_enumerates_learner_payloads() -> None:
 #: functions fails the test until this set is updated to match.
 DECLARED_LEARNER_PROJECTIONS = {
     "app.models.question_delivery:learner_delivery",
+    # #546: the pack read path. Declared here in the same change that added it,
+    # which is what the equality assertion is for — the rule now governs it.
+    "app.services.study_thread_pack_items:pack_learner_delivery",
 }
 
 
