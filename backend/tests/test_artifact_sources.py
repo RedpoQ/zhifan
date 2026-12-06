@@ -1,22 +1,26 @@
-"""#519: what a stored artifact may name as its source, and what it may not.
+"""#519 / #531: what a stored artifact may name as its source, and what it may not.
 
-The product question: reading a card back over HTTP, can the user see *which*
-passage of their material the explanation quoted - and is a quote the material
-does not contain ever shown to them as a citation?
+The product question: reading an artifact back over HTTP, can the user see
+*which* passage of their material it quotes - and is a quote the material does
+not contain ever shown to them as a citation?
 
 Covered here:
 
-* a passage that really locates a chunk of the chapter **and** appears in the
-  artifact's own text is recorded with its chunk id, page and quote (the "有来源"
-  side);
+* the explainer's list: identity first, then a passage that really locates a
+  chunk of the chapter at its current revision **and** appears in the
+  explanation's own document text (the "有来源" side);
 * a quote the material does not contain, a quote the material contains but the
-  artifact never shows, a quote that only matches a block's envelope metadata, a
-  chunk of another chapter, and a chapter that is no longer the current revision
-  are all dropped (the record keeps the identity entries it has, so "nothing
-  verified" is an empty list and never an invented citation);
-* the same rule decides the explainer's list: identity first, verified passages
-  after, and no passage at all when the thread has no material (the "无来源"
-  side of the same comparison).
+  explanation never says, a chunk of another chapter, and a chapter that is no
+  longer the current revision are all dropped (the record keeps the identity
+  entries it has, so "nothing verified" is an empty list and never an invented
+  citation);
+* a thread with no material keeps its thread identity and no passage at all (the
+  "无来源" side of the same comparison).
+
+The corpus a quote is looked for in is the row's own content, never an OpenUI
+prop tree: which props are drawn is owned by the frontend catalog, and the card
+path stopped recording passages rather than guessing it (#531, split from #519).
+Its own cases live in ``test_agent_artifact_tool.py``.
 """
 
 from __future__ import annotations
@@ -240,132 +244,50 @@ def test_each_chunk_is_recorded_once(db_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# What counts as the artifact's text: rendered props, never envelope metadata
+# The explainer's list: identity first, then what its own text shows
 # ---------------------------------------------------------------------------
 
 
-def test_block_text_reads_props_but_not_envelope_metadata() -> None:
-    blocks = [
-        {"id": "el_intro", "component": "markdown", "props": {"text": "正文一段"}},
+def _explainer_sources(claims: object, db_path: Path, *, rendered: str = RENDERED) -> list[dict]:
+    return artifact_sources.explainer_sources(
+        _material_binding(), claims, rendered=rendered, db_path=db_path
+    )
+
+
+def _passage_ids(claims: object, db_path: Path, *, rendered: str = RENDERED) -> list[str]:
+    return [
+        ref["chunkId"]
+        for ref in _explainer_sources(claims, db_path, rendered=rendered)
+        if ref["kind"] == "chunk"
+    ]
+
+
+def test_identity_sources_are_the_thread_then_the_chapter() -> None:
+    """One owner for the two identity shapes both artifacts write."""
+    assert artifact_sources.identity_sources(
+        thread_id="thread-1",
+        learning_unit_id=UNIT_ID,
+        document_id=DOC_ID,
+        content_revision_id=REVISION,
+    ) == [
+        {"kind": "study_thread", "id": "thread-1"},
         {
-            "id": "el_steps",
-            "component": "steps",
-            "props": {"title": "要点", "steps": ["第一条", "第二条"]},
+            "kind": "learning_unit",
+            "id": UNIT_ID,
+            "documentId": DOC_ID,
+            "contentRevisionId": REVISION,
         },
     ]
-
-    rendered = artifact_sources.blocks_rendered_text(blocks)
-
-    assert rendered == "正文一段\n要点\n第一条\n第二条"
-    assert "el_intro" not in rendered
-    assert "markdown" not in rendered
-
-
-def test_a_quote_that_only_matches_block_metadata_is_dropped(db_path: Path) -> None:
-    """A block's ``id``/``component`` are not shown, so they prove nothing."""
-    blocks = [{"id": "这条方向规则才是分层真正保护的东西", "component": "markdown", "props": {"text": "无关正文"}}]
-    claims = [{"chunkId": CHUNK_A, "excerpt": "这条方向规则才是分层真正保护的东西"}]
-
-    assert _passages(claims, db_path, rendered=artifact_sources.blocks_rendered_text(blocks)) == []
-
-
-def test_block_text_of_a_non_list_is_empty() -> None:
-    assert artifact_sources.blocks_rendered_text(None) == ""
-    assert artifact_sources.blocks_rendered_text("not-blocks") == ""
-    assert artifact_sources.blocks_rendered_text(["not-a-block"]) == ""
-
-
-def test_block_text_skips_a_prop_that_references_another_element(db_path: Path) -> None:
-    """``bindSliderId`` names the slider a block follows; it is not text (#519).
-
-    A string leaf under ``props`` is only text when it describes what the reader
-    sees. A prop named ``id`` or ending in ``Id`` identifies another element
-    instead, so a quote that happens to equal its value was never displayed - the
-    same false citation as matching a block's envelope ``id``.
-    """
-    blocks = [
-        {
-            "id": "el_trace",
-            "component": "codeTrace",
-            "props": {
-                "title": "代码轨迹",
-                "code": "for layer in layers: pass",
-                "bindSliderId": SHOWN_QUOTE,
-            },
-        }
+    # No chapter id is the no-material case: there is nothing to point at.
+    assert artifact_sources.identity_sources(thread_id="thread-1") == [
+        {"kind": "study_thread", "id": "thread-1"}
     ]
-
-    rendered = artifact_sources.blocks_rendered_text(blocks)
-
-    assert rendered == "代码轨迹\nfor layer in layers: pass"
-    assert _passages(
-        [{"chunkId": CHUNK_A, "excerpt": SHOWN_QUOTE}], db_path, rendered=rendered
-    ) == []
+    assert artifact_sources.identity_sources() == []
 
 
-@pytest.mark.parametrize(
-    "props",
-    [
-        # markdown body
-        {"text": SHOWN_QUOTE},
-        # plain display text
-        {"title": "先看这一段", "body": SHOWN_QUOTE},
-        # a step's note, nested in the steps list
-        {"title": "步骤", "steps": [{"line": 1, "note": SHOWN_QUOTE}]},
-        # code text
-        {"title": "轨迹", "language": "python", "code": f"# {SHOWN_QUOTE}"},
-    ],
-)
-def test_block_text_keeps_the_quote_when_a_displayed_prop_shows_it(
-    db_path: Path, props: dict
-) -> None:
-    """The pairing: the same sentence in a displayed prop is still a source."""
-    blocks = [{"id": "el_block", "component": "markdown", "props": props}]
-
-    assert [
-        ref["chunkId"]
-        for ref in _passages(
-            [{"chunkId": CHUNK_A, "excerpt": SHOWN_QUOTE}],
-            db_path,
-            rendered=artifact_sources.blocks_rendered_text(blocks),
-        )
-    ] == [CHUNK_A]
-
-
-def test_block_text_skips_reference_props_at_any_depth() -> None:
-    """The rule is the prop name, so nesting cannot smuggle a reference in."""
-    blocks = [
-        {
-            "id": "el_choice",
-            "component": "choice",
-            "props": {
-                "prompt": "选一个",
-                "options": ["第一条", "第二条"],
-                "steps": [{"line": 1, "note": "第三条", "bindSliderId": "滑杆一"}],
-                "fields": [{"id": "字段一", "label": "第四条"}],
-            },
-        }
-    ]
-
-    rendered = artifact_sources.blocks_rendered_text(blocks)
-
-    assert rendered == "选一个\n第一条\n第二条\n第三条\n第四条"
-    assert "滑杆一" not in rendered
-    assert "字段一" not in rendered
-
-
-# ---------------------------------------------------------------------------
-# The explainer's list is built by the same rule
-# ---------------------------------------------------------------------------
-
-
-def test_explainer_sources_keep_identity_then_add_verified_passages(db_path: Path) -> None:
-    sources = artifact_sources.explainer_sources(
-        _material_binding(),
-        [{"chunkId": CHUNK_A, "excerpt": "依赖方向只能从外层指向内层"}],
-        rendered=RENDERED,
-        db_path=db_path,
-    )
+def test_a_quote_the_explanation_shows_is_recorded(db_path: Path) -> None:
+    """(a) The sentence locates the chunk **and** the document says it."""
+    sources = _explainer_sources([{"chunkId": CHUNK_A, "excerpt": SHOWN_QUOTE}], db_path)
 
     assert sources[:2] == [
         {"kind": "study_thread", "id": "thread-sources"},
@@ -376,23 +298,72 @@ def test_explainer_sources_keep_identity_then_add_verified_passages(db_path: Pat
             "contentRevisionId": REVISION,
         },
     ]
-    assert [ref["chunkId"] for ref in sources[2:]] == [CHUNK_A]
+    assert sources[2:] == [
+        {
+            "kind": "chunk",
+            "chunkId": CHUNK_A,
+            "documentId": DOC_ID,
+            "contentRevisionId": REVISION,
+            "learningUnitId": UNIT_ID,
+            "page": 1,
+            "excerpt": SHOWN_QUOTE,
+        }
+    ]
 
 
-def test_explainer_sources_without_a_claim_are_identity_only(db_path: Path) -> None:
-    sources = artifact_sources.explainer_sources(
-        _material_binding(), None, rendered=RENDERED, db_path=db_path
-    )
+def test_a_quote_the_explanation_does_not_say_is_dropped(db_path: Path) -> None:
+    """(b) Real chunk, real sentence, absent from the document text: dropped.
 
-    assert [ref["kind"] for ref in sources] == ["study_thread", "learning_unit"]
+    ``这条方向规则才是分层真正保护的东西`` is in ``CHUNK_A``, so every
+    material-side check passes. The document the reader gets never says it, so
+    storing it would point at a sentence the explanation did not make.
+    """
+    claims = [{"chunkId": CHUNK_A, "excerpt": "这条方向规则才是分层真正保护的东西"}]
+
+    assert _passage_ids(claims, db_path) == [CHUNK_A]
+    assert [ref["kind"] for ref in _explainer_sources(claims, db_path, rendered="分层的价值不在层数。")] == [
+        "study_thread",
+        "learning_unit",
+    ]
 
 
-def test_a_no_material_explanation_records_no_source(db_path: Path) -> None:
-    """A thread with no chapter keeps its own empty answer, claims or not."""
+def test_a_falsified_or_cross_scope_quote_is_dropped(db_path: Path) -> None:
+    """(c) Not in the material, another chapter, a superseded revision: absent."""
+    other_chapter = [{"chunkId": OTHER_CHAPTER_CHUNK, "excerpt": "另一章讲的是复习曲线"}]
 
+    assert _passage_ids([{"chunkId": CHUNK_A, "excerpt": "这句话资料里根本没有出现过"}], db_path) == []
+    assert _passage_ids(other_chapter, db_path) == []
+    # Shown in the document text, so only the chapter scope can drop it.
+    assert _passage_ids(
+        other_chapter, db_path, rendered=f"{RENDERED}\n另一章讲的是复习曲线"
+    ) == []
+    # A chapter that is no longer the current revision cannot be cited either:
+    # its chunk ids point at text that is no longer what the reader sees.
+    assert _passages(
+        [{"chunkId": CHUNK_A, "excerpt": SHOWN_QUOTE}], db_path, revision="rev-previous"
+    ) == []
+
+
+def test_a_material_explanation_without_a_claim_keeps_identity_only(db_path: Path) -> None:
+    assert [ref["kind"] for ref in _explainer_sources(None, db_path)] == [
+        "study_thread",
+        "learning_unit",
+    ]
+
+
+def test_a_no_material_explanation_records_thread_identity_only(db_path: Path) -> None:
+    """(e) No chapter: the thread, and no passage even when a claim names one.
+
+    A claim a model makes in that mode is dropped instead of verified - the
+    binding carries no chapter row to check it against, and there is nothing to
+    point a chunk citation at.
+    """
+    assert artifact_sources.explainer_sources(
+        _no_material_binding(), None, rendered=RENDERED, db_path=db_path
+    ) == [{"kind": "study_thread", "id": "thread-sources"}]
     assert artifact_sources.explainer_sources(
         _no_material_binding(),
-        [{"chunkId": CHUNK_A, "excerpt": "依赖方向只能从外层指向内层"}],
+        [{"chunkId": CHUNK_A, "excerpt": SHOWN_QUOTE}],
         rendered=RENDERED,
         db_path=db_path,
     ) == [{"kind": "study_thread", "id": "thread-sources"}]

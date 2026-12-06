@@ -1,45 +1,40 @@
 """What a stored artifact may name as its source (``artifacts.sources_json``).
 
-One owner for the whole rule (#519):
+One owner for the rule, two artifacts (#519, #531):
 
-* an artifact's source list carries the *identity* of what it was made from
-  (the thread, the chapter at its content revision) **plus** the material
-  passages the answer actually quoted;
-* a passage is stored only when it verifies against the material the caller was
-  given: the chunk must belong to that chapter at that content revision, and the
-  quote must really locate that chunk (``retrieval_contract``). The chapter's own
-  text is never registered as a citation just because it was in the prompt;
-* a passage is also stored only when the artifact **shows** it: ``rendered`` is
-  the text the reader gets (the explanation body and its step panel, or the
-  strings a card's blocks render), and a quote that is not a literal substring
-  of it is dropped. Locating a chunk proves the sentence exists in the user's
-  material; it does not prove this answer used it, and a source the reader
-  cannot find in the artifact is the same false citation as an invented quote,
-  only harder to notice (#519 review). ``blocks_rendered_text`` is the card
-  side of that check;
-* what a card renders is a prop's string **only when that prop describes what
-  is on screen**. Props also carry references to other elements - a block's
-  ``id`` and ``component``, and a prop that names another node such as
-  ``bindSliderId``. Those are never displayed, so a quote that happens to equal
-  one was not shown either. The test is the prop's **name**: ``id``, or any name
-  ending in ``Id``, at any depth. A per-component list of "which props are
-  references" is deliberately absent - the component specs live in the frontend
-  catalog (``frontend/src/lib/workspace/openui/catalog.ts``), and a copy here
-  would be a second owner that silently rots when a component changes;
-* nothing verifies, and the list keeps the identity entries it already had. An
-  artifact made with no material keeps ``[]``. Empty means "no verifiable source
-  was recorded", never "collection failed" - the explainer's document already
-  separates the two with ``materialScope``, so no second marker is invented here.
-  A binding without a resolved chapter row is the no-material case, and it is
-  also the case where there is nothing to verify against.
+* an artifact's source list carries the **identity** of what it was made from:
+  the study thread, and the learning unit at its content revision. The card path
+  (``artifact.create``) records that identity and nothing else;
+* the explainer additionally records the material passages its answer quotes, and
+  a passage is stored only when it verifies twice: the chunk must belong to that
+  chapter at that content revision and the quote must really locate it
+  (``retrieval_contract``), **and** the quote must be a literal substring of the
+  explanation's own document text. Locating a chunk proves the sentence exists in
+  the user's material; it does not prove this answer used it, and a source the
+  reader cannot find in the artifact is the same false citation as an invented
+  quote, only harder to notice (#519 review). ``rendered`` is the text the reader
+  gets - the explanation body and its step panel - never an OpenUI prop tree;
+* nothing guesses which props are displayed. Props are untyped JSON, and the
+  display/reference distinction is owned by the frontend catalog
+  (``frontend/src/lib/workspace/openui/catalog.ts``). A name rule here was that
+  second owner, and three reviews of the card path each found a different prop it
+  got wrong: ``bindSliderId``, then ``diagram.edges[].from``/``to``. Cards
+  therefore stopped recording per-passage sources rather than guessing, until the
+  catalog exposes which props are display and which are references (#531, split
+  out of #519). What a card stores is the identity below;
+* the list keeps the identity entries it already had, and nothing is invented
+  when there is nothing to verify. An artifact made without material keeps no
+  chapter entry - that emptiness is part of the explainer document's own contract
+  (``materialScope``), so no second marker is invented here.
 
 Why the verification exists: the model supplies the quote, and without a check
 any string it invents is stored as a credible citation to the user's material.
 The bound keeps one write from turning into an unbounded row.
 
 What this module does **not** own: the ``materialScope`` document field, the
-prompt, or the artifact row itself - those belong to the explainer and
-``artifact_service``.
+prompt, the artifact row itself (``artifact_service``), or which of the two
+source shapes a caller is allowed to produce - the card path decides that in
+``app.services.agent.tools.artifacts``.
 """
 from __future__ import annotations
 
@@ -87,49 +82,31 @@ def _quote(claim: Any) -> tuple[str, str] | None:
     return chunk_id, excerpt
 
 
-def blocks_rendered_text(blocks: object) -> str:
-    """The text an OpenUI block list shows, joined with newlines.
+def identity_sources(
+    *,
+    thread_id: object = None,
+    learning_unit_id: object = None,
+    document_id: object = None,
+    content_revision_id: object = None,
+) -> list[dict[str, Any]]:
+    """The identity entries: the thread, then the chapter at its revision.
 
-    Only strings under a block's ``props``, minus the props that name another
-    element instead of describing what is shown (``_is_reference_prop``). Envelope
-    metadata (``id``, ``component``) and reference props are not text the reader
-    sees, so a quote that matches one was never displayed. Nested prop values (a
-    ``steps`` list with its notes, a comparison's side labels, a list of options)
-    are rendered too, so they count. Nothing is normalised - the caller compares
-    this verbatim.
+    Both artifacts name what they were made from with the same two shapes, so
+    the shapes are written once here. A missing ``learning_unit_id`` is the
+    no-material case: there is no chapter to point at, and an entry with an empty
+    id would be an identity of nothing.
     """
-    if not isinstance(blocks, Sequence) or isinstance(blocks, (str, bytes)):
-        return ""
-    parts: list[str] = []
-    for block in blocks:
-        if isinstance(block, Mapping):
-            _rendered_leaves(block.get("props"), parts)
-    return "\n".join(parts)
-
-
-def _rendered_leaves(value: object, into: list[str]) -> None:
-    """Collect the strings one prop value renders, in document order."""
-    if isinstance(value, str):
-        if value.strip():
-            into.append(value)
-    elif isinstance(value, Mapping):
-        for name, item in value.items():
-            if not _is_reference_prop(name):
-                _rendered_leaves(item, into)
-    elif isinstance(value, Sequence) and not isinstance(value, (str, bytes)):
-        for item in value:
-            _rendered_leaves(item, into)
-
-
-def _is_reference_prop(name: object) -> bool:
-    """Whether a prop name points at another element rather than at text.
-
-    ``id`` and ``<something>Id`` (``bindSliderId``) hold the identity of another
-    node - an id the frontend resolves. The reader operates that node; the value
-    itself is never drawn. The suffix is matched case-sensitively, so an ordinary
-    word ending in "id" (``valid``) stays text.
-    """
-    return isinstance(name, str) and (name == "id" or name.endswith("Id"))
+    sources: list[dict[str, Any]] = []
+    if thread_id:
+        sources.append({"kind": "study_thread", "id": thread_id})
+    if learning_unit_id:
+        sources.append({
+            "kind": "learning_unit",
+            "id": learning_unit_id,
+            "documentId": document_id,
+            "contentRevisionId": content_revision_id,
+        })
+    return sources
 
 
 def verified_passages(
@@ -142,12 +119,15 @@ def verified_passages(
     db_path: Path | str | None = None,
     conn: Any = None,
 ) -> list[dict[str, Any]]:
-    """The quoted passages this chapter contains **and** this artifact shows.
+    """The quoted passages this chapter contains **and** this document says.
+
+    The explainer's passage check (``explainer_sources`` above builds the list it
+    belongs in); no card calls this, see the module docstring for why.
 
     Empty when there is nothing to verify: no claims, no material, a chapter that
     is no longer the current revision, a quote that does not locate its chunk, or
-    a quote the artifact never renders. Never raises for a bad claim - a model
-    that cites badly loses the citation, not the write.
+    a quote the document never says. Never raises for a bad claim - a model that
+    cites badly loses the citation, not the write.
     """
     if not isinstance(claims, Sequence) or isinstance(claims, (str, bytes)) or not claims:
         return []
@@ -188,8 +168,8 @@ def verified_passages(
         if not locates_material(str(chunk["content"]), excerpt):
             continue
         if excerpt not in rendered:
-            # The material does contain the quote, but this artifact does not
-            # show it: the reader would look for it and find something else.
+            # The material does contain the quote, but this document does not say
+            # it: the reader would look for it and find something else.
             continue
         seen.add(chunk_id)
         sources.append({
@@ -230,9 +210,10 @@ def explainer_sources(
 ) -> list[dict[str, Any]]:
     """The explainer artifact's source list: identity first, then quoted passages.
 
-    ``rendered`` is the stored document's static text - the caller passes the
-    text of the ``fallbackBlocks`` it is about to write, which is the same
-    summary and step panel the reader sees.
+    ``rendered`` is the explainer document's own text - the caller passes the
+    summary and step panel it is about to store, which is what the reader sees.
+    It is deliberately not the ``fallbackBlocks`` prop tree: a prop is not a
+    reader-facing string just because it is a prop (see the module docstring).
 
     A no-material explanation has **no** learning-unit provenance: there is no
     chunk, document or revision to point at, and that emptiness is part of the
@@ -240,26 +221,22 @@ def explainer_sources(
     model makes in that mode is dropped instead of verified: the binding carries
     no chapter row to check it against.
     """
-    sources: list[dict[str, Any]] = []
-    if binding["bindingKind"] == "study_thread":
-        sources.append({"kind": "study_thread", "id": binding["bindingId"]})
     unit = binding.get("unit")
-    if not isinstance(unit, Mapping) or not unit:
-        return sources
-    sources.append(
-        {
-            "kind": "learning_unit",
-            "id": binding["learningUnitId"],
-            "documentId": binding["documentId"],
-            "contentRevisionId": unit.get("content_revision_id"),
-        }
+    chapter = unit if isinstance(unit, Mapping) and unit else None
+    sources = identity_sources(
+        thread_id=binding["bindingId"] if binding["bindingKind"] == "study_thread" else None,
+        learning_unit_id=binding["learningUnitId"] if chapter is not None else None,
+        document_id=binding["documentId"] if chapter is not None else None,
+        content_revision_id=chapter.get("content_revision_id") if chapter is not None else None,
     )
+    if chapter is None:
+        return sources
     sources.extend(
         verified_passages(
             claims,
             document_id=str(binding["documentId"]),
             learning_unit_id=str(binding["learningUnitId"]),
-            content_revision_id=unit.get("content_revision_id"),
+            content_revision_id=chapter.get("content_revision_id"),
             rendered=rendered,
             db_path=db_path,
         )
@@ -269,7 +246,7 @@ def explainer_sources(
 
 __all__ = [
     "MAX_PASSAGE_SOURCES",
-    "blocks_rendered_text",
     "explainer_sources",
+    "identity_sources",
     "verified_passages",
 ]

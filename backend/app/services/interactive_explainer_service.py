@@ -1078,6 +1078,7 @@ def _store_explainer(
     demo_family: str | None = None,
     demo_fallback_reason: str | None = None,
     citations: object = None,
+    rendered_text: str = "",
 ) -> tuple[dict[str, Any], str]:
     """Persist one *single* cache record per (chapter, revision).
 
@@ -1106,11 +1107,9 @@ def _store_explainer(
         document["demoFallbackReason"] = demo_fallback_reason
     validate_explainer_document(document)
     artifact_id = _artifact_id_for(binding)
-    # What the reader will see: the same static blocks this row stores.
-    rendered = artifact_sources.blocks_rendered_text(fallback_blocks)
-    # A quote the answer never renders is not a source of this explanation.
+    # A quote the explanation never says is not a source of this explanation.
     sources = artifact_sources.explainer_sources(
-        binding, citations, rendered=rendered, db_path=db_path
+        binding, citations, rendered=rendered_text, db_path=db_path
     )
 
     existing = _try_get_cache(binding, db_path)
@@ -1490,6 +1489,8 @@ def _generate_and_store(
         for message in (demo or {}).get("messages", [])
     ]
     fallback_blocks = _fallback_blocks(summary_markdown, fallback_points)
+    # The corpus a citation must appear in is this row's own text, not its props.
+    rendered_text = "\n".join((summary_markdown, *fallback_points))
     if complexity != COMPLEXITY_INTERACTIVE:
         html = ""
     elif demo_shape == DEMO_SHAPE_MECHANISM and demo is not None:
@@ -1528,6 +1529,7 @@ def _generate_and_store(
         demo_family=(demo or {}).get("family"),
         demo_fallback_reason=demo_fallback_reason,
         citations=data.get("citations"),
+        rendered_text=rendered_text,
     )
     return _response(status, view)
 

@@ -10,6 +10,17 @@ Rule encoded here: this layer does not decompose the component tree. Validity,
 whitelisting and degradation belong to the frontend ``decodeOpenUIArtifact``,
 and claiming otherwise would be a false "verified" label on data nothing here
 checked.
+
+The same boundary decides what a card may record as its **source** (#519, #531).
+It stores the identity this call was handed - the approved learning unit at its
+content revision, plus the run's study thread when the context carries one - and
+no per-passage citation.
+A citation also has to prove the card *shows* the quoted sentence, and which
+props are drawn is a fact about the frontend catalog; the ``props`` here are
+untyped JSON, so any "is this prop displayed?" test would be a second owner that
+was wrong three reviews running (``bindSliderId``, then
+``diagram.edges[].from``/``to``). Cards get their passages back when the catalog
+declares it (#531, split out of #519).
 """
 
 from __future__ import annotations
@@ -205,16 +216,17 @@ def _artifact_create(
     execution gate before this handler runs (#479, #484); the rules are stated
     there once, not here a second time (§5).
 
-    ``sources`` is what the model *claims* it quoted, not what is stored: the
-    claim is verified against this run's approved material by the sources owner
-    (``artifact_sources``) and must be text this card actually shows, and a claim
-    that fails either check is dropped. Storing the claim unchecked would make an
-    invented quote read as a citation to the user's own material (#519).
+    ``sources`` is stored as the identity this card was made in, never as what the
+    model says it quoted: this layer cannot tell a displayed prop from a prop that
+    references another element, so a passage it recorded could name text the
+    reader will not find - a false citation (#519, #531). The model's claims stay
+    accepted and are not read; per-passage sources return when the frontend
+    catalog exposes the display/reference distinction.
     """
     title = require_argument(arguments, "title")
     blocks = list(arguments["blocks"])
     kind = arguments.get("kind", _DEFAULT_ARTIFACT_KIND)
-    sources = _verified_sources(context, arguments.get("sources"), blocks)
+    sources = _identity_sources(context)
     practice_question_id = _artifact_practice_question(arguments)
     ephemeral = bool(arguments.get("ephemeral", False))
     try:
@@ -246,28 +258,25 @@ def _artifact_create(
     return _stored_view_result(view)
 
 
-def _verified_sources(
-    context: ToolContext, claims: object, blocks: list[object]
-) -> list[dict[str, object]]:
-    """The stored source list: claims that locate the material and the card shows.
+def _identity_sources(context: ToolContext) -> list[dict[str, object]]:
+    """The stored source list: the identity this call was handed.
 
-    Both halves are required: the claim must locate a chunk of this run's approved
-    material at its current revision, and the card's own text must contain the
-    quote. A run without approved material has nothing to verify against, so its
-    artifact records an empty list - the honest "no verifiable source" the field
-    already means, not a failure.
+    The chapter and the thread come from the run's frozen policy, never from the
+    model's arguments: the model does not supply the thread it is in, and a
+    chapter it was not given cannot be named. A run with neither has nothing to
+    point at, so its artifact records an empty list - the honest "no source" the
+    field already means, not a failure.
+
+    No passage is recorded here; the reason is in this module's docstring.
     """
     material = context.authorized_material
-    if material is None:
-        return []
-    return artifact_sources.verified_passages(
-        claims,
-        document_id=material.document_id,
-        learning_unit_id=material.learning_unit_id,
-        content_revision_id=material.content_revision_id,
-        rendered=artifact_sources.blocks_rendered_text(blocks),
-        db_path=context.db_path,
-        conn=context.connection,
+    return artifact_sources.identity_sources(
+        thread_id=context.authorized_thread_id,
+        learning_unit_id=material.learning_unit_id if material is not None else None,
+        document_id=material.document_id if material is not None else None,
+        content_revision_id=(
+            material.content_revision_id if material is not None else None
+        ),
     )
 
 
@@ -344,11 +353,11 @@ SPECS: tuple[ToolSpec, ...] = (
                     "type": "array",
                     "items": {"type": "object"},
                     "description": (
-                        "Material passages this card quotes: {chunkId, excerpt}, "
-                        "with excerpt copied verbatim from that chunk and appearing "
-                        "verbatim in the card's own text. Each claim is checked "
-                        "against the material of this run and this card; an "
-                        "unchecked claim is dropped instead of stored."
+                        "Accepted and not read: a card stores the learning unit "
+                        "it was made in and no per-passage citation. "
+                        "Which props are displayed is owned by the frontend "
+                        "catalog, so a claim the backend cannot check is a source "
+                        "the reader may not find (#531)."
                     ),
                 },
                 "questionId": {

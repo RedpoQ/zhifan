@@ -198,24 +198,35 @@ def test_optional_arguments_are_honoured(db_path: Path) -> None:
     view = artifact_service.get_artifact(result.resource_ids[0], db_path=db_path)
     assert view["kind"] == "lesson"
     assert view["rendererKind"] == "lesson"
-    # A claim that locates no chunk of an approved material is not a source: this
-    # run was approved no material at all, so nothing can verify and the list the
-    # model sent is not echoed back as provenance (#519).
+    # The model's ``sources`` argument is never echoed back as provenance: this
+    # run was approved no material, so there is no identity to record either
+    # (#519, #531).
     assert view["sources"] == []
     assert view["ephemeral"] is True
     assert view["document"] == BLOCKS
 
 
 # ---------------------------------------------------------------------------
-# Sources (#519): only what locates this run's approved material **and** what the
-# card itself shows is stored
+# Sources (#519, #531): identity only - a card records no passage
 # ---------------------------------------------------------------------------
 
 DOC_ID = "doc-artifact-sources"
 REVISION = "rev-artifact-sources"
 UNIT_ID = "doc-artifact-sources-rev-artifact-sources-lu-0001"
 CHUNK_ID = "chunk-artifact-sources"
+THREAD_ID = "thread-artifact-sources"
 CHUNK_BODY = "分层架构的价值不在分了几层，而在于依赖方向只能从外层指向内层。"
+#: A real sentence of the approved chunk. Whether a card shows it, and in which
+#: prop, is exactly what the backend may not decide (#531).
+SHOWN = "依赖方向只能从外层指向内层"
+CLAIM = {"chunkId": CHUNK_ID, "page": 1, "excerpt": SHOWN}
+
+LEARNING_UNIT_SOURCE = {
+    "kind": "learning_unit",
+    "id": UNIT_ID,
+    "documentId": DOC_ID,
+    "contentRevisionId": REVISION,
+}
 
 
 def _seed_material(db_path: Path) -> None:
@@ -243,7 +254,7 @@ def _seed_material(db_path: Path) -> None:
         )
 
 
-def _material_policy(harness: Harness):
+def _material_policy(harness: Harness, *, thread: bool = False):
     return create_tool_policy_snapshot(
         harness.services.catalog,
         selected_tools=(ARTIFACT_TOOL,),
@@ -260,134 +271,117 @@ def _material_policy(harness: Harness):
             truncated=False,
             unit_status="RESOLVED",
         ),
+        authorized_thread_id=THREAD_ID if thread else None,
+        authorized_thread_revision=3 if thread else None,
     )
 
 
-#: A card whose own text quotes the material sentence, plus the same card
-#: without it - the difference the review asked for (#519).
-QUOTING_BLOCKS = [
-    {"id": "intro", "component": "markdown", "props": {"text": "依赖方向只能从外层指向内层。"}},
-]
+#: Blocks whose props each put the same real sentence somewhere. Every one of
+#: them used to be "the card's text" under some prop-name rule: the envelope
+#: ``id``, ``bindSliderId``, ``diagram.edges[].from``, and plain displayed text.
+#: A card stores no passage for any of them (#531).
+CARD_SHAPES = {
+    "envelope_id": [
+        {"id": SHOWN, "component": "markdown", "props": {"text": "先看正文"}},
+    ],
+    "bind_slider_id": [
+        {
+            "id": "trace",
+            "component": "codeTrace",
+            "props": {"title": "代码轨迹", "code": "for layer in layers: pass", "bindSliderId": SHOWN},
+        }
+    ],
+    "diagram_edge_from": [
+        {
+            "id": "map",
+            "component": "diagram",
+            "props": {
+                "title": "分层结构",
+                "layout": "flow",
+                "nodes": [{"id": "n1", "label": "内层"}, {"id": "n2", "label": "外层"}],
+                "edges": [{"from": SHOWN, "to": "n2", "label": "依赖"}],
+            },
+        }
+    ],
+    "displayed_prop": [
+        {"id": "intro", "component": "markdown", "props": {"text": f"原文：{SHOWN}。"}},
+    ],
+}
 
 
-def test_a_quote_that_locates_the_approved_chunk_is_stored(db_path: Path) -> None:
-    _seed_material(db_path)
-    harness = Harness(db_path)
-    command = harness.command(payload={
-        "title": TITLE,
-        "blocks": QUOTING_BLOCKS,
-        "sources": [
-            {"chunkId": CHUNK_ID, "page": 1, "excerpt": "依赖方向只能从外层指向内层"},
-            {"chunkId": "chunk-made-up", "page": 9, "excerpt": "资料里没有这句话"},
-        ],
-    })
-
-    result = harness.dispatch(command, policy=_material_policy(harness))
-
-    view = artifact_service.get_artifact(result.resource_ids[0], db_path=db_path)
-    assert view["sources"] == [{
-        "kind": "chunk",
-        "chunkId": CHUNK_ID,
-        "documentId": DOC_ID,
-        "contentRevisionId": REVISION,
-        "learningUnitId": UNIT_ID,
-        "page": 1,
-        "excerpt": "依赖方向只能从外层指向内层",
-    }]
-
-
-def test_a_quote_the_card_does_not_show_is_dropped_but_the_write_applies(
-    db_path: Path,
+@pytest.mark.parametrize("shape", sorted(CARD_SHAPES))
+def test_a_card_records_no_chunk_passage_whatever_its_props_say(
+    db_path: Path, shape: str
 ) -> None:
-    """#519 review: the card never renders the quote, so it is not a source of it.
+    """(d) The material sentence is in the card, and still not a citation.
 
-    ``依赖方向只能从外层指向内层`` locates the run's approved chunk, so the
-    material-side check passes. The card's only text is ``先看正文``, so the reader
-    would look for the sentence and find nothing: the claim disappears and the
-    card is still written.
+    A chunk citation a card cannot prove it shows is a false citation the reader
+    finds by looking. Which props are drawn is owned by the frontend catalog, so
+    the card path records the identity it was made in and no passage at all
+    (#531) - including for plain displayed text, which no prop-name rule could
+    have settled either.
     """
     _seed_material(db_path)
     harness = Harness(db_path)
     command = harness.command(payload={
         "title": TITLE,
-        "blocks": BLOCKS,
-        "sources": [{"chunkId": CHUNK_ID, "page": 1, "excerpt": "依赖方向只能从外层指向内层"}],
+        "blocks": CARD_SHAPES[shape],
+        "sources": [CLAIM],
     })
 
     result = harness.dispatch(command, policy=_material_policy(harness))
 
     assert result.status == "applied"
+    view = artifact_service.get_artifact(result.resource_ids[0], db_path=db_path)
+    assert view["sources"] == [LEARNING_UNIT_SOURCE]
+    assert [ref["kind"] for ref in view["sources"]] == ["learning_unit"]
+
+
+def test_a_card_in_a_thread_still_records_the_chapter_it_was_made_in(db_path: Path) -> None:
+    """The write entry hands the handler the material, and not the thread.
+
+    ``authorized_thread_id`` is filled on the read entry only (``execute_read``);
+    a card therefore records the chapter it was made in and no thread entry. The
+    identity that is actually handed over is what gets stored - inventing the
+    other one here would be this layer knowing more than its contract.
+    """
+    _seed_material(db_path)
+    harness = Harness(db_path)
+    command = harness.command(payload={
+        "title": TITLE,
+        "blocks": CARD_SHAPES["displayed_prop"],
+        "sources": [CLAIM],
+    })
+
+    result = harness.dispatch(command, policy=_material_policy(harness, thread=True))
+
+    view = artifact_service.get_artifact(result.resource_ids[0], db_path=db_path)
+    assert view["sources"] == [LEARNING_UNIT_SOURCE]
+
+
+def test_a_card_without_material_records_no_source(db_path: Path) -> None:
+    """No approved chapter is no identity to point at, claims or not."""
+    harness = Harness(db_path)
+    command = harness.command(payload={
+        "title": TITLE,
+        "blocks": CARD_SHAPES["displayed_prop"],
+        "sources": [CLAIM],
+    })
+
+    result = harness.dispatch(command, policy=_material_policy_threadless(harness))
+
     view = artifact_service.get_artifact(result.resource_ids[0], db_path=db_path)
     assert view["sources"] == []
-    assert view["document"] == BLOCKS
 
 
-def test_a_quote_that_only_matches_block_metadata_is_dropped(db_path: Path) -> None:
-    """A block's ``id`` is not shown, so the quote is not in the card."""
-    _seed_material(db_path)
-    harness = Harness(db_path)
-    command = harness.command(payload={
-        "title": TITLE,
-        "blocks": [
-            {
-                "id": "依赖方向只能从外层指向内层",
-                "component": "markdown",
-                "props": {"text": "先看正文"},
-            }
-        ],
-        "sources": [{"chunkId": CHUNK_ID, "page": 1, "excerpt": "依赖方向只能从外层指向内层"}],
-    })
-
-    result = harness.dispatch(command, policy=_material_policy(harness))
-
-    assert result.status == "applied"
-    assert artifact_service.get_artifact(result.resource_ids[0], db_path=db_path)["sources"] == []
-
-
-def test_a_quote_that_only_matches_a_reference_prop_is_dropped(db_path: Path) -> None:
-    """``bindSliderId`` binds a slider and is never shown, so it proves nothing (#519).
-
-    The card's ``props`` also hold the strings that *identify* other elements. A
-    quote that only equals one of those was never displayed, and the reader would
-    look for it in the card and find something else.
-    """
-    _seed_material(db_path)
-    harness = Harness(db_path)
-    command = harness.command(payload={
-        "title": TITLE,
-        "blocks": [_trace_block(bind=("依赖方向只能从外层指向内层"))],
-        "sources": [{"chunkId": CHUNK_ID, "page": 1, "excerpt": "依赖方向只能从外层指向内层"}],
-    })
-
-    result = harness.dispatch(command, policy=_material_policy(harness))
-
-    assert result.status == "applied"
-    assert artifact_service.get_artifact(result.resource_ids[0], db_path=db_path)["sources"] == []
-
-
-def test_the_same_quote_in_the_blocks_own_text_is_stored(db_path: Path) -> None:
-    """The pairing of the case above: the code the trace renders is its text."""
-    _seed_material(db_path)
-    harness = Harness(db_path)
-    command = harness.command(payload={
-        "title": TITLE,
-        "blocks": [_trace_block(code="# 依赖方向只能从外层指向内层")],
-        "sources": [{"chunkId": CHUNK_ID, "page": 1, "excerpt": "依赖方向只能从外层指向内层"}],
-    })
-
-    result = harness.dispatch(command, policy=_material_policy(harness))
-
-    view = artifact_service.get_artifact(result.resource_ids[0], db_path=db_path)
-    assert [ref["excerpt"] for ref in view["sources"]] == ["依赖方向只能从外层指向内层"]
-
-
-def _trace_block(*, code: str = "for layer in layers: pass", bind: str = "slider-1") -> dict:
-    """A ``codeTrace`` block: ``bind`` is the id-only prop, ``code`` is its text."""
-    return {
-        "id": "trace",
-        "component": "codeTrace",
-        "props": {"title": "代码轨迹", "code": code, "bindSliderId": bind},
-    }
+def _material_policy_threadless(harness: Harness):
+    """A run with neither material nor a thread: nothing to record."""
+    return create_tool_policy_snapshot(
+        harness.services.catalog,
+        selected_tools=(ARTIFACT_TOOL,),
+        source="test",
+        runtime_kind=NATIVE_RUNTIME_KIND,
+    )
 
 
 # ---------------------------------------------------------------------------
