@@ -41,7 +41,7 @@ from urllib.parse import urlparse
 
 import httpx
 
-from app.services import secret_store
+from app.services import config_dir, secret_store
 from app.services.agent.provider_failures import (
     AUTH_DELIVERY_MISMATCH,
     AUTH_DELIVERY_MISSING,
@@ -216,6 +216,20 @@ class ProviderConflict(AgentError):
 
 class ProviderInvalid(AgentError):
     code = "MODEL_CAPABILITY_UNSUPPORTED"
+
+
+class ProviderCredentialUnavailable(AgentError):
+    """A provider credential has no directory to be removed from.
+
+    The row and the credential file are two resources, and a delete removes the
+    file *after* the row commits (ARCHITECTURE_CONTRACT §6). When this process
+    cannot name the credential directory at all, that removal cannot even be
+    attempted: committing the row would report a deletion while the file stays
+    on disk. So the refusal happens before the state change, under the frozen
+    ``SOURCE_UNAVAILABLE`` code -- "the place this data lives is not reachable".
+    """
+
+    code = "SOURCE_UNAVAILABLE"
 
 
 @dataclass(frozen=True, slots=True)
@@ -903,6 +917,16 @@ class ProviderConfigService:
             current = self.get(provider_id)
             profiles = self._validated(draft, provider_id)
             self._reject_silent_endpoint_move(current, profiles, draft)
+            # Clearing removes the file after the row commits, so where it lives
+            # is settled before the row changes -- but only when *this* row has a
+            # credential. A keyless provider owns no file and clears without one.
+            removal = (
+                self._credential_removal_path(
+                    provider_id, referenced=current.has_credential
+                )
+                if draft.clear_credential
+                else None
+            )
             now = self._clock()
             write = self._write_credential(provider_id, draft, profiles.base_url)
             credential_ref = write.ref or (
@@ -948,12 +972,19 @@ class ProviderConfigService:
                 self._rollback_credential(provider_id, write=write)
                 raise
             if draft.clear_credential:
-                self._delete_credential_file(provider_id)
+                self._remove_credential_file(removal)
         self.sync_registry()
         return self.get(provider_id)
 
     def delete(self, provider_id: str) -> None:
         with _WRITE_LOCK:
+            # The directory question is about *this row's* credential, so the row
+            # is read first: an unknown id stays "not configured" even with no
+            # root, and a keyless provider needs no directory at all.
+            current = self.get(provider_id)
+            removal = self._credential_removal_path(
+                provider_id, referenced=current.has_credential
+            )
             with connection(self._db_path) as conn:
                 conn.execute("BEGIN IMMEDIATE")
                 if repo.get_agent_provider(conn, provider_id) is None:
@@ -964,7 +995,7 @@ class ProviderConfigService:
                 # Prices are removed by the foreign key's ON DELETE CASCADE.
                 repo.delete_agent_provider(conn, provider_id)
                 conn.commit()
-            self._delete_credential_file(provider_id)
+            self._remove_credential_file(removal)
         self.sync_registry()
 
     # -- prices ----------------------------------------------------------
@@ -1255,7 +1286,12 @@ class ProviderConfigService:
 
     # -- credentials -----------------------------------------------------
     def _secret_path(self, provider_id: str) -> Path:
-        directory = self._secret_dir or (Path.home() / ".zhifan" / "agent-providers")
+        # Credentials live beside the desktop configuration, so the one module
+        # that decides where that is owns this directory too.
+        directory = self._secret_dir or config_dir.agent_credentials_dir()
+        return directory / self._credential_filename(provider_id)
+
+    def _credential_filename(self, provider_id: str) -> str:
         # The id names the credential file, so it must not be able to escape the
         # directory or alias another provider's file.
         unsafe = any(character in provider_id for character in ("/", "\\", "\0"))
@@ -1264,7 +1300,7 @@ class ProviderConfigService:
                 "providerId cannot be used as a credential filename",
                 detail={"providerId": provider_id},
             )
-        return directory / f"{provider_id}.json"
+        return f"{provider_id}.json"
 
     def _credential_target(self, provider_id: str, base_url: str) -> dict[str, str]:
         # ``secret_store`` binds a stored credential to its target, so a key saved
@@ -1383,8 +1419,44 @@ class ProviderConfigService:
             row = repo.get_agent_provider(conn, provider_id)
         return bool(row is not None and row["credential_ref"])
 
-    def _delete_credential_file(self, provider_id: str) -> None:
-        path = self._secret_path(provider_id)
+    def _credential_removal_path(
+        self, provider_id: str, *, referenced: bool
+    ) -> Path | None:
+        """Where this process may remove ``provider_id``'s credential file.
+
+        A row and its credential file are two resources, and both removals delete
+        the file *after* the row commits (ARCHITECTURE_CONTRACT §6). A row that
+        references a credential therefore needs a directory this process can name
+        right now: without one the write refuses by name, instead of reporting a
+        deletion whose file stays on disk.
+
+        ``_secret_dir`` is an explicit caller choice (tests, portable runs) and
+        needs no configuration root. Otherwise the directory comes from
+        ``config_dir``, the one owner of "where settings and credentials live".
+
+        A row with no reference owns no file, so a missing root is not a failure:
+        it returns ``None`` and nothing is written or guessed. A file an older
+        version left at that name is still cleaned up whenever the directory does
+        resolve, which is what both removals always did.
+        """
+
+        if self._secret_dir is not None:
+            return self._secret_path(provider_id)
+        try:
+            directory = config_dir.require_agent_credentials_dir()
+        except config_dir.ConfigDirUnavailable as exc:
+            if not referenced:
+                return None
+            raise ProviderCredentialUnavailable(
+                str(exc), detail={"providerId": provider_id}
+            ) from exc
+        return directory / self._credential_filename(provider_id)
+
+    def _remove_credential_file(self, path: Path | None) -> None:
+        """Remove the file :meth:`_credential_removal_path` planned, if any."""
+
+        if path is None:
+            return
         try:
             secret_store.delete_secret(path)
         except secret_store.SecretStoreError as exc:
@@ -1420,6 +1492,7 @@ __all__ = [
     "ProviderConfigService",
     "ProviderAuthReadiness",
     "ProviderConflict",
+    "ProviderCredentialUnavailable",
     "ProviderDraft",
     "ProviderInvalid",
     "ProviderModel",

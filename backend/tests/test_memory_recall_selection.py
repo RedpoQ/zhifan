@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pytest
 
+from app.services import study_thread_service
 from app.services.agent import learning_context, prompt
 from app.services.agent import recall_projection as recall
 from tests.support.memory_recall_fixtures import (
@@ -127,30 +128,105 @@ def test_a_single_occurrence_is_not_a_recurrence(db: Path) -> None:
     )
 
 
-def test_ordering_is_total_and_repeated_calls_are_identical(db: Path) -> None:
-    """§4.5: same database state, byte-identical projection (and omission)."""
+#: §4.5 sorts on ``occurredOn`` descending as well as on kind, domain and id.
+#: A test that rebuilds the key without the instant only passes while the seed
+#: happens to write both rows in the same second, which is how this assertion
+#: flaked in CI. The instants are owned here instead; both precede
+#: ``SNAPSHOT_AT``.
+SAME_INSTANT = "2026-01-01T10:00:00+00:00"
+LATER_INSTANT = "2026-01-01T10:00:01+00:00"
+
+
+def _seed_pending_pair(
+    db: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    review_at: str,
+    thread_at: str,
+) -> tuple[str, str]:
+    """One pending review task and one pending thread, at instants we choose.
+
+    A historical ``review_tasks`` row is a synthetic fact, so its timestamp is
+    written with the row. The thread is written by its real command owner, so
+    the owner's clock is frozen while it runs rather than the row being edited
+    afterwards.
+    """
 
     units = seed_document(db, unit_count=1)
     seeded = Seeded(db_path=db, document_id="doc-1", unit_ids=units)
     add_judgment_questions(db, units[0], ("q-a1", "q-a2"))
     answer_wrong(seeded, ("q-a1", "q-a2"))
-    seed_review_task(seeded, "q-a1")
-    seed_thread(db, thread_id="thr-a", unit_id=units[0], next_action="再讲一次")
+    task_id = seed_review_task(seeded, "q-a1", created_at=review_at)
+    with monkeypatch.context() as frozen:
+        frozen.setattr(study_thread_service, "_now", lambda: thread_at)
+        seed_thread(db, thread_id="thr-a", unit_id=units[0], next_action="再讲一次")
+    return units[0], task_id
 
-    first = _projection(_context(db, units[0]))
-    second = _projection(_context(db, units[0]))
+
+def _refs(projection: recall.RecallProjection, kind: str) -> list[str]:
+    """The recalled entities of one kind, in the order the projection kept."""
+
+    return [
+        candidate.ref() for candidate in projection.candidates if candidate.kind == kind
+    ]
+
+
+def _occurred(projection: recall.RecallProjection) -> dict[str, str | None]:
+    return {candidate.ref(): candidate.occurred_on for candidate in projection.candidates}
+
+
+def _assert_stable(
+    first: recall.RecallProjection, second: recall.RecallProjection
+) -> None:
+    """Same database state, same bytes, same omission count (§4.5)."""
 
     assert first.to_wire() == second.to_wire()
     assert first.omitted_count == second.omitted_count
-    order = [
-        (recall.KIND_PRIORITY[candidate.kind], candidate.kind, candidate.domain, candidate.id)
-        for candidate in first.candidates
-    ]
-    assert order == sorted(order)
-    # Total order: no two candidates share an ordering key, so nothing can swap.
+    # Total order: no two candidates share an identity, so nothing can swap.
     assert len({(c.kind, c.domain, c.id) for c in first.candidates}) == len(
         first.candidates
     )
+
+
+def test_pending_actions_in_the_same_second_tie_break_by_ref_domain(
+    db: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """§4.5: equal ``occurredOn`` falls through to ``ref.domain`` ascending."""
+
+    unit_id, task_id = _seed_pending_pair(
+        db, monkeypatch, review_at=SAME_INSTANT, thread_at=SAME_INSTANT
+    )
+    thread_ref = f"{recall.DOMAIN_THREAD}:thr-a"
+    task_ref = f"{recall.DOMAIN_REVIEW_TASK}:{task_id}"
+
+    first = _projection(_context(db, unit_id))
+    second = _projection(_context(db, unit_id))
+
+    _assert_stable(first, second)
+    # The tie is on a real shared instant, not on a missing date sorting last.
+    assert _occurred(first)[task_ref] == _occurred(first)[thread_ref] == SAME_INSTANT
+    assert _refs(first, recall.KIND_PENDING_ACTION) == [task_ref, thread_ref]
+
+
+def test_a_newer_pending_action_is_recalled_before_an_older_one(
+    db: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """§4.5: ``occurredOn`` descending outranks the domain tie-break."""
+
+    unit_id, task_id = _seed_pending_pair(
+        db, monkeypatch, review_at=SAME_INSTANT, thread_at=LATER_INSTANT
+    )
+    thread_ref = f"{recall.DOMAIN_THREAD}:thr-a"
+    task_ref = f"{recall.DOMAIN_REVIEW_TASK}:{task_id}"
+
+    first = _projection(_context(db, unit_id))
+    second = _projection(_context(db, unit_id))
+
+    _assert_stable(first, second)
+    assert _occurred(first)[task_ref] == SAME_INSTANT
+    assert _occurred(first)[thread_ref] == LATER_INSTANT
+    # Newest first, even though ``review_tasks`` sorts before ``study_threads``.
+    assert _refs(first, recall.KIND_PENDING_ACTION) == [thread_ref, task_ref]
 
 
 def test_budget_truncates_and_names_the_omitted_count(db: Path) -> None:
