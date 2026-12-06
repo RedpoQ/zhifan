@@ -141,6 +141,35 @@ tauri 2.11.3 的 `App::run` 不返回，结束时直接 `std::process::exit`（`
 >15 分钟会被超时打断而留下一棵看着完整的半棵树（实测：exe 在位，但 `site-packages` 只有 354/44885，
 应用报「本地服务启动超时」）。用 Windows 自带 `tar.exe -xf`，同一台机器 107 秒。
 
+### 4.1 日常开发用哪层、发布候选用哪层（实测）
+
+下表的数都是 2026-12-06 在 `chore/332-feedback-loop`（base `b11cbb04`）上单次实测，
+测量脚本与逐条日志在 `.logs/332/`（git 忽略，只在本机留存）。不是估算，不是历史日志。
+
+| 用途 | 用哪层 | 命令 | 实测耗时 | 这一层证明了什么 |
+| --- | --- | --- | --- | --- |
+| 改样式 / 文案，看效果 | Vite dev + 浏览器 | `cd frontend && npm run dev` | 文案 **0.2 s**、CSS **0.54 s**（n=5 中位，文件写入→浏览器 DOM 真的变了）；冷启动 1.0 s | 页面在真实浏览器里的样子 |
+| 前端交互，要一条完整旅程 | `verify-backend-flow.sh` + Playwright | `VERIFY_BROWSER=1 VERIFY_DRIVER=playwright bash scripts/verify-backend-flow.sh` | **17.6 s**（n=2） | 上传→组织教学→学习→笔记→刷新→后端重启恢复，40+16 条断言 |
+| 后端判定 | 定向 pytest | `cd backend && .venv/bin/python -m pytest tests/<file>::<test>` | 单函数 **1.16 s**、单文件 16 条 **2.32 s**（n=3） | 领域逻辑的断言 |
+| 后端判定，要在真实 HTTP 上看 | `dev-backend.sh` 热重载 | `ZHIFAN_DEV_PORT=<port> bash scripts/dev-backend.sh` | 改一个 `.py` → 服务可用 **1.07 s**（n=3） | 真实服务带新代码回答 |
+| 真实桌面壳里的手感 | 未打包 release 构建 | `harness.mjs build` 后 `harness.mjs launch` | 改 1 个 `.tsx` → 窗口里看到并点动 **28.5 s**（增量构建 27.46 s + 启动 0.98 s）；冷构建 119.85 s | 发布同一条 Rust + IPC + 内嵌资源链路 |
+| 桌面壳的变化，不看打包 | 同上，第二次及以后 | `harness.mjs run <scenario> --no-build` | 复用已有二进制，只付场景时间 | 同上 |
+| Windows 真机表面 | cua 通道（§3.1） | `harness.mjs windows --package <目录> --with-input` | **24.5–27.2 s**（12 项含一次真输入与干净退出） | 便携包真的在 WebView2 里跑起来、点得动、关得干净 |
+| 发布候选 | 完整便携包 | `scripts/package_windows_portable.ps1`（Windows 前台） | **10 分 33 秒**（本次一次；历史 12 分 50 秒），zip 705 MB | 用户实际拿到的东西 |
+
+结论：日常改动的最短闭环是**第一行（前端）和第三行（后端）**，都不产生构建产物。
+真实桌面壳只需要一次**增量**重建（27.5 s），不是打包（10.5 分钟）。便携包只在发布候选时建一次。
+
+这一轮的边界：
+
+- **`tauri dev` 没有实测**（§4 表格第一行的「开发模式」）。`tauri.conf.json` 的 `devUrl` 固定
+  `http://localhost:5173`、`beforeDevCommand` 固定 `npm run dev`，5173 是保留端口，仓库里也没有可换端口的
+  桌面 dev 脚本。补这个入口要先让这两个值可配。
+- 上表「首次 / 增量」的差只在前端构建（27.46 s）与冷构建（119.85 s）之间；后端与浏览器两层没有构建，
+  首次只是 OS 缓存冷，差 0.3–0.8 s。
+- 同机并发任务会显著改变后端数字：`loadavg` 6.8 时单文件 2.32 s，20 时 3.06 s。对比数字前先看机器空不空。
+
+
 ## 5. 隔离与生命周期
 
 每次运行一个目录 `.logs/verify-desktop/<run-id>/`，其中 `home/`、`data/`、`evidence/`、`driver.log`、`state.json`。
