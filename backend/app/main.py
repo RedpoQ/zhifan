@@ -206,6 +206,15 @@ def _startup_init_database() -> None:
     init_app_state()
 
 
+@app.on_event("shutdown")
+def _shutdown_agent_runs() -> None:
+    from app.services.agent.wiring import peek_services
+
+    services = peek_services()
+    if services is not None:
+        services.runs.shutdown(reason="http-shutdown")
+
+
 @app.get("/health", response_model=HealthResponse)
 def health() -> HealthResponse:
     return HealthResponse(

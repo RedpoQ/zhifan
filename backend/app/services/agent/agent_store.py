@@ -17,10 +17,9 @@ Design rules the port encodes:
   the run is still in one of them **and** the target state is reachable under
   ``runtime_adapter.RUN_STATE_ORDER``. That is what makes "one terminal commit
   per run" a property of the storage layer rather than a convention.
-* ``append_event`` refuses a second ``terminal`` event for the same run,
-  refuses non-terminal events once the run is terminal, and allows the single
-  terminal event to be written after the terminal state transition (that order
-  is what makes the state the commit point).
+* ``settle_run`` can commit the terminal event and transcript with the run state.
+  ``append_event`` rejects duplicate terminal events and non-terminal writes
+  after settlement.
 * ``consume_grant`` is a single-use compare-and-set: an authorization is spent
   exactly once, even under concurrent dispatch.
 """
@@ -28,7 +27,7 @@ Design rules the port encodes:
 from __future__ import annotations
 
 from contextlib import AbstractContextManager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Mapping, Protocol, Sequence
 
@@ -161,11 +160,33 @@ class RunRecord:
     error_message: str | None = None
     last_seq: int = 0
     context: Mapping[str, object] = field(default_factory=dict)
+    http_status: int | None = None
+    provider_code: str | None = None
 
     def is_terminal(self) -> bool:
         from app.services.agent.runtime_adapter import TERMINAL_RUN_STATES
 
         return self.state in TERMINAL_RUN_STATES
+
+    def terminal_event_payload(self, details: Mapping[str, object]) -> dict[str, object]:
+        if not self.is_terminal():
+            raise AgentStoreError(f"cannot append a terminal event for run in {self.state}")
+        payload = {**details, "state": self.state}
+        if self.error_code is not None:
+            payload["errorCode"] = self.error_code
+        if self.error_message is not None:
+            payload["errorMessage"] = self.error_message
+        return payload
+
+    def with_terminal_event(self, event: StoredEvent) -> RunRecord:
+        status = event.payload.get("httpStatus")
+        provider_code = event.payload.get("providerCode")
+        return replace(
+            self,
+            last_seq=event.seq,
+            http_status=status if isinstance(status, int) else None,
+            provider_code=provider_code if isinstance(provider_code, str) else None,
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -360,21 +381,12 @@ class AgentStore(Protocol):
         now: datetime,
         fields: Mapping[str, object] | None,
         message: "MessageRecord | None" = None,
+        terminal_event: Mapping[str, object] | None = None,
     ) -> tuple["RunRecord | None", "MessageRecord | None"]:
-        """Terminal compare-and-set that **commits the assistant message with it**.
+        """CAS with an optional transcript and terminal event in one commit.
 
-        This is one operation, not two, because a run that reached ``completed``
-        but whose answer was never written is a lie the UI cannot detect: the
-        next refresh would show the question with no reply, and no later step
-        would ever write it (the terminal CAS has already been won). The
-        transcript therefore commits in the same transaction as the state:
-
-        * the CAS loses → nothing is written, ``(None, None)``;
-        * the CAS wins → the message (when there is one) gets the next per
-          conversation ``seq`` in that same transaction;
-        * the message insert fails → the whole transaction rolls back, so the run
-          is still active and the caller can retry deliberately (never a run
-          marked finished with its answer silently missing).
+        A terminal event payload is accepted only for a terminal target. A lost
+        CAS writes nothing. Failure to persist any part rolls back the settlement.
         """
         ...
 

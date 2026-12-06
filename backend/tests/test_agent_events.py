@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from app.services.agent.agent_store import DuplicateTerminalEvent, RunAlreadyTerminal
+from app.services.agent.agent_store import RunAlreadyTerminal
 from app.services.agent.memory_store import MemoryAgentStore
 from app.services.agent.run_events import (
     MAX_EVENT_PAGE_BYTES,
@@ -162,16 +162,6 @@ def test_gap_detection_flags_a_skipped_sequence() -> None:
     assert has_gap(page.events, after=2) is True
     assert has_gap(page.events[2:], after=2) is False
     assert has_gap(page.events[1:], after=0) is True
-
-
-def test_only_one_terminal_event_per_run() -> None:
-    store, run_id = _store()
-    writer = RunEventWriter(store, clock=MutableClock())
-
-    writer.emit_terminal(run_id, state=str(RunState.COMPLETED))
-
-    with pytest.raises(DuplicateTerminalEvent):
-        writer.emit_terminal(run_id, state=str(RunState.CANCELLED))
 
 
 def test_terminal_run_refuses_further_non_terminal_events() -> None:

@@ -7,8 +7,7 @@ Constraints this module implements (implementation plan §7.3, contracts §1.4):
 * ``seq`` is contiguous per run because the store assigns it under one writer;
 * consecutive ``text_delta`` fragments are merged in a short window, so a token
   stream does not become one database row per token;
-* a run gets exactly one ``terminal`` event, and it is appended only by the
-  caller that won the terminal state transition (see ``run_service``);
+* the store appends the ``terminal`` event in the winning settlement;
 * readers see gaps only if a page was truncated, and the client refetches from
   its own last ``seq`` — the server never invents sequence numbers.
 """
@@ -152,24 +151,6 @@ class RunEventWriter:
 
         self.flush(run_id)
         return self._append(run_id, event_type, payload or {})
-
-    def emit_terminal(
-        self,
-        run_id: str,
-        *,
-        state: str,
-        payload: Mapping[str, object] | None = None,
-    ) -> AgentEvent:
-        """Append the run's single ``terminal`` event.
-
-        Only the caller that won the terminal transition may call this; the
-        store rejects a second terminal event as a second line of defence.
-        """
-
-        self.flush(run_id)
-        body = {"state": state}
-        body.update(payload or {})
-        return self._append(run_id, EventType.TERMINAL, body)
 
     def pending_text_bytes(self, run_id: str) -> int:
         return _encoded_size({"text": self._pending_text.get(run_id, "")})

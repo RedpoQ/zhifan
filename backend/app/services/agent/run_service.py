@@ -190,8 +190,7 @@ class RunService:
         self._writer = RunEventWriter(store, clock=self._clock)
         # Process-local: a restart loses handles, which is exactly why the
         # reconcile step exists.
-        self._handles: dict[str, RunHandle] = {}
-        self._adapters: dict[str, RuntimeAdapter] = {}
+        self._runtimes: dict[str, tuple[RunHandle, RuntimeAdapter]] = {}
         self._snapshots: dict[str, RuntimeConfigSnapshot] = {}
 
     # -- reads -----------------------------------------------------------
@@ -365,8 +364,7 @@ class RunService:
             # Someone cancelled or finished it first; do not launch anything.
             return self.get_run(run_id)
 
-        self._adapters[run_id] = adapter
-        callbacks = _RunCallbacks(self, run_id, adapter)
+        callbacks = _RunCallbacks(self, run_id)
         policy = self._tool_policies.get(run_id)
         request = RuntimeStartRequest(
             run_id=run_id,
@@ -396,8 +394,14 @@ class RunService:
                 },
             )
             return self.get_run(run_id)
-        self._handles[run_id] = handle
-        return self.get_run(run_id)
+        # Publish the pair before checking whether a stop won during start().
+        self._runtimes[run_id] = (handle, adapter)
+        record = self.get_run(run_id)
+        if record.state in {RunState.CANCELLED, RunState.INTERRUPTED}:
+            self._terminate(run_id, reason="started-after-terminal")
+        elif record.is_terminal():
+            self._runtimes.pop(run_id, None)
+        return record
 
     def request_confirmation(self, run_id: str) -> RunRecord:
         updated = self._store.transition_run(
@@ -474,7 +478,8 @@ class RunService:
         """
 
         deadline = None if total_deadline_seconds is None else time.monotonic() + total_deadline_seconds
-        for run_id in list(self._handles):
+        # Snapshots include runs whose runtime has yet to return a handle.
+        for run_id in list(self._snapshots):
             try:
                 self._finish(
                     run_id,
@@ -487,17 +492,17 @@ class RunService:
             except Exception:  # noqa: BLE001 - shutdown must not raise
                 logger.exception("failed to converge run %s on shutdown", run_id)
 
-        pending = [
-            (run_id, self._handles.pop(run_id, None), self._adapters.pop(run_id, None))
-            for run_id in list(self._handles)
-        ]
+        pending = []
+        for run_id in list(self._runtimes):
+            runtime = self._runtimes.pop(run_id, None)
+            if runtime is not None:
+                pending.append((run_id, *runtime))
         stop_runtimes(
-            [(run_id, handle, adapter) for run_id, handle, adapter in pending if adapter is not None],
+            pending,
             reason=reason,
             timeout_seconds=timeout_seconds,
             deadline=deadline,
         )
-        self._handles.clear()
 
     def reconcile_after_restart(self) -> list[RunRecord]:
         """Converge every still-active run to ``interrupted``.
@@ -519,7 +524,6 @@ class RunService:
                 )
                 if updated.state == RunState.INTERRUPTED:
                     converged.append(updated)
-        self._handles.clear()
         return converged
 
     # -- budgets ----------------------------------------------------------
@@ -543,15 +547,9 @@ class RunService:
 
     # -- internals --------------------------------------------------------
     def _terminate(self, run_id: str, *, reason: str) -> None:
-        handle = self._handles.pop(run_id, None)
-        adapter = self._adapters.pop(run_id, None)
-        if handle is None or adapter is None:
-            return
-        try:
-            adapter.cancel(handle, reason=reason)
-            adapter.close(handle, timeout_seconds=5.0)
-        except Exception:  # noqa: BLE001 - terminating is best effort
-            logger.exception("failed to terminate runtime for run %s", run_id)
+        runtime = self._runtimes.pop(run_id, None)
+        if runtime is not None:
+            stop_runtimes([(run_id, *runtime)], reason=reason, timeout_seconds=5.0, deadline=None)
 
     def _finish(
         self,
@@ -604,7 +602,6 @@ class RunService:
                     "模型这次没有返回任何内容，所以这次运行没有完成。可以直接重新发送这一问。"
                 ),
             }
-            payload = {**dict(payload or {}), "errorCode": EMPTY_RESPONSE}
         try:
             updated, _stored = self._store.settle_run(
                 run_id,
@@ -613,6 +610,7 @@ class RunService:
                 now=now,
                 fields=fields,
                 message=message,
+                terminal_event=payload or {},
             )
         except Exception:  # noqa: BLE001 - the run must still converge
             # The transcript could not be committed with the state. A ``completed``
@@ -622,7 +620,7 @@ class RunService:
             # the UI), for cancelled/interrupted the user-visible state is kept but
             # no answer is claimed. Neither path is silent: both log the failure.
             logger.exception(
-                "failed to commit run %s with its transcript; settling without it",
+                "failed to settle run %s; retrying without its transcript",
                 run_id,
             )
             if state == RunState.COMPLETED:
@@ -646,23 +644,11 @@ class RunService:
                 now=now,
                 fields=fallback_fields,
                 message=None,
+                terminal_event=payload or {},
             )
-            if updated is not None:
-                state = fallback_state
-                fields = fallback_fields
-                payload = {
-                    **dict(payload or {}),
-                    "errorCode": TRANSCRIPT_PERSIST_FAILED,
-                }
         if updated is None:
             # Another terminal transition won. Keep its result untouched.
             return self.get_run(run_id)
-        try:
-            self._writer.emit_terminal(
-                run_id, state=str(state), payload=dict(payload or {})
-            )
-        except Exception:  # noqa: BLE001 - the state is already the commit point
-            logger.warning("failed to append the terminal event for run %s", run_id)
         self._snapshots.pop(run_id, None)
         self._tool_policies.pop(run_id, None)
         self._record_usage(updated, snapshot, events=events)
@@ -733,10 +719,9 @@ class RunService:
 class _RunCallbacks(RuntimeCallbacks):
     """Bridge from a runtime's reports to events and the terminal transition."""
 
-    def __init__(self, service: RunService, run_id: str, adapter: RuntimeAdapter) -> None:
+    def __init__(self, service: RunService, run_id: str) -> None:
         self._service = service
         self._run_id = run_id
-        self._adapter = adapter
 
     def on_event(self, draft: RuntimeEventDraft) -> None:
         try:
@@ -771,13 +756,8 @@ class _RunCallbacks(RuntimeCallbacks):
         if outcome.final_response:
             payload["finalResponse"] = outcome.final_response
         if outcome.error_code:
-            # The UI shows "网关 401" from these two fields; they must travel with
-            # the terminal event because the run row stores only the domain code.
-            payload["errorCode"] = outcome.error_code
             payload["httpStatus"] = outcome.http_status
             payload["providerCode"] = outcome.provider_code
-            if outcome.error_message:
-                payload["errorMessage"] = outcome.error_message
         self._service._finish(
             self._run_id,
             state,
@@ -786,8 +766,7 @@ class _RunCallbacks(RuntimeCallbacks):
             error_message=outcome.error_message,
             payload=payload or None,
         )
-        self._service._handles.pop(self._run_id, None)
-        self._service._adapters.pop(self._run_id, None)
+        self._service._runtimes.pop(self._run_id, None)
 
 
 def legal_targets(state: RunState) -> frozenset[RunState]:

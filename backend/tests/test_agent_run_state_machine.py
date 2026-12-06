@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import sqlite3
 import time
 
 import pytest
 
+from app.services.agent.agent_store import AgentStoreError
 from app.services.agent.fake_runtime import FakeRuntime, text, tool_result
 from app.services.agent.memory_store import MemoryAgentStore
 from app.services.agent.run_service import (
@@ -29,6 +31,8 @@ from app.services.agent.runtime_adapter import (
     RuntimeOutcome,
     RunState,
 )
+from app.services.agent_store_sqlite import build_store
+from app.storage.database import init_database
 from tests.agent_support import MutableClock, default_profile, make_services
 
 ALL_STATES = tuple(RUN_STATE_ORDER)
@@ -43,6 +47,107 @@ def _start(services, runtime, *, input_text: str = "解释二分查找"):
         config=default_profile().snapshot(),
     )
     return services.runs.start_run(record.id, adapter=runtime)
+
+
+@pytest.fixture(params=["memory", "sqlite"])
+def run_store(request, tmp_path):
+    if request.param == "memory":
+        return MemoryAgentStore()
+    db_path = tmp_path / "index" / "zhifan.sqlite3"
+    init_database(db_path)
+    return build_store(db_path)
+
+
+def test_provider_failure_details_survive_in_run_and_terminal_event(run_store) -> None:
+    runtime = FakeRuntime(outcome=RuntimeOutcome(
+        finish_reason=FinishReason.ERROR,
+        error_code="AUTH_INVALID",
+        error_message="gateway rejected the request",
+        http_status=401,
+        provider_code="AUTH",
+    ))
+    services, store, _ = make_services(store=run_store)
+
+    started = _start(services, runtime)
+    run = store.get_run(started.id)
+    terminals = [e for e in store.list_events(run.id) if e.type == EventType.TERMINAL]
+    assert run.state == RunState.FAILED
+    assert len(terminals) == 1
+    assert run.last_seq == terminals[0].seq
+    expected = ("AUTH_INVALID", "gateway rejected the request", 401, "AUTH")
+    terminal = terminals[0].payload
+    event_details = (terminal["errorCode"], terminal["errorMessage"],
+                     terminal["httpStatus"], terminal["providerCode"])
+    run_details = (run.error_code, run.error_message, getattr(run, "http_status", None),
+                   getattr(run, "provider_code", None))
+    assert run_details == event_details == expected
+
+
+def test_active_transitions_do_not_append_terminal_events(run_store) -> None:
+    runtime = FakeRuntime(mode="hang")
+    services, store, _ = make_services(store=run_store)
+
+    run = _start(services, runtime)
+    try:
+        assert run.state == RunState.RUNNING
+        assert not [e for e in store.list_events(run.id) if e.type == EventType.TERMINAL]
+        assert services.runs.request_confirmation(run.id).state == RunState.AWAITING_CONFIRMATION
+        assert not [e for e in store.list_events(run.id) if e.type == EventType.TERMINAL]
+    finally:
+        services.runs.shutdown()
+    assert [e.type for e in store.list_events(run.id)].count(EventType.TERMINAL) == 1
+
+
+def test_settle_rejects_a_terminal_event_for_an_active_target(run_store) -> None:
+    runtime = FakeRuntime(mode="hang")
+    services, store, clock = make_services(store=run_store)
+    run = _start(services, runtime)
+    try:
+        with pytest.raises(AgentStoreError, match="cannot append a terminal event"):
+            store.settle_run(
+                run.id,
+                allowed_from=frozenset({RunState.RUNNING}),
+                to_state=RunState.AWAITING_CONFIRMATION,
+                now=clock(),
+                fields=None,
+                terminal_event={},
+            )
+        assert store.get_run(run.id).state == RunState.RUNNING
+        assert not [e for e in store.list_events(run.id) if e.type == EventType.TERMINAL]
+    finally:
+        services.runs.cancel(run.id)
+
+
+def test_failed_terminal_insert_rolls_back_the_sqlite_state(tmp_path, monkeypatch) -> None:
+    from app.services import agent_store_sqlite
+
+    db_path = tmp_path / "index" / "zhifan.sqlite3"
+    init_database(db_path)
+    services, store, _ = make_services(store=build_store(db_path))
+    runtime = FakeRuntime(mode="hang")
+    run = _start(services, runtime)
+    append = agent_store_sqlite.append_event_in_tx
+
+    def reject_terminal(conn, **kwargs):
+        if kwargs["event_type"] == EventType.TERMINAL:
+            raise sqlite3.OperationalError("terminal event insert failed")
+        return append(conn, **kwargs)
+
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(agent_store_sqlite, "append_event_in_tx", reject_terminal)
+            raised = False
+            try:
+                services.runs.cancel(run.id)
+            except sqlite3.OperationalError:
+                raised = True
+            assert store.get_run(run.id).state == RunState.RUNNING
+            assert EventType.TERMINAL not in [e.type for e in store.list_events(run.id)]
+            assert raised, "the terminal insert error must be surfaced"
+    finally:
+        services.runs.cancel(run.id)
+    assert store.get_run(run.id).state == RunState.CANCELLED
+    assert [e.type for e in store.list_events(run.id)].count(EventType.TERMINAL) == 1
 
 
 def test_transition_table_has_every_state_and_no_terminal_exits() -> None:

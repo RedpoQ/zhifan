@@ -220,16 +220,10 @@ class MemoryAgentStore:
         now: datetime,
         fields: Mapping[str, object] | None = None,
     ) -> RunRecord | None:
-        with self._lock:
-            updated, _ = self._settle_locked(
-                run_id,
-                allowed_from=allowed_from,
-                to_state=to_state,
-                now=now,
-                fields=fields,
-                message=None,
-            )
-            return updated
+        updated, _ = self.settle_run(
+            run_id, allowed_from=allowed_from, to_state=to_state, now=now, fields=fields,
+        )
+        return updated
 
     def settle_run(
         self,
@@ -240,17 +234,18 @@ class MemoryAgentStore:
         now: datetime,
         fields: Mapping[str, object] | None,
         message: MessageRecord | None = None,
+        terminal_event: Mapping[str, object] | None = None,
     ) -> tuple[RunRecord | None, MessageRecord | None]:
         with self._lock:
-            updated, stored = self._settle_locked(
+            return self._settle_locked(
                 run_id,
                 allowed_from=allowed_from,
                 to_state=to_state,
                 now=now,
                 fields=fields,
                 message=message,
+                terminal_event=terminal_event,
             )
-            return updated, stored
 
     def _settle_locked(
         self,
@@ -261,6 +256,7 @@ class MemoryAgentStore:
         now: datetime,
         fields: Mapping[str, object] | None,
         message: MessageRecord | None,
+        terminal_event: Mapping[str, object] | None,
     ) -> tuple[RunRecord | None, MessageRecord | None]:
         current = self._runs.get(run_id)
         if current is None or current.state not in allowed_from:
@@ -275,13 +271,20 @@ class MemoryAgentStore:
                 raise AgentStoreError(
                     f"unknown conversation {message.conversation_id}"
                 )
-            rows = self._messages.setdefault(message.conversation_id, [])
+            rows = self._messages.get(message.conversation_id, ())
             stored_message = replace(message, seq=len(rows) + 1)
-            rows.append(stored_message)
         changes: dict[str, object] = dict(fields or {})
         changes["state"] = to_state
         changes["updated_at"] = now
         updated = replace(current, **changes)
+        if terminal_event is not None:
+            event = self.append_event(
+                run_id=run_id, event_type=EventType.TERMINAL, timestamp=now,
+                payload=updated.terminal_event_payload(terminal_event),
+            )
+            updated = updated.with_terminal_event(event)
+        if stored_message is not None:
+            self._messages.setdefault(stored_message.conversation_id, []).append(stored_message)
         self._runs[run_id] = updated
         return updated, stored_message
 

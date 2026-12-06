@@ -122,6 +122,16 @@ def _run(row: Mapping[str, Any]) -> RunRecord:
     )
 
 
+def _read_run(conn: sqlite3.Connection, row: Mapping[str, Any]) -> RunRecord:
+    run = _run(row)
+    if run.is_terminal() and run.last_seq:
+        # The terminal event is the last event. Older runs may lack one.
+        events = repo.list_run_events(conn, run.id, after_seq=run.last_seq - 1, limit=1)
+        if events and events[0]["type"] == TERMINAL_EVENT:
+            return run.with_terminal_event(_event(events[0]))
+    return run
+
+
 def _event(row: Mapping[str, Any]) -> StoredEvent:
     return StoredEvent(
         run_id=row["run_id"],
@@ -355,7 +365,7 @@ class _SqliteWriteTransaction:
 
     def get_run(self, run_id: str) -> RunRecord | None:
         row = repo.get_run(self._conn, run_id)
-        return None if row is None else _run(row)
+        return None if row is None else _read_run(self._conn, row)
 
     def get_action(self, action_id: str) -> ActionRecord | None:
         row = repo.get_action(self._conn, action_id)
@@ -524,7 +534,7 @@ class SqliteAgentStore:
     def get_run(self, run_id: str) -> RunRecord | None:
         with self._read() as conn:
             row = repo.get_run(conn, run_id)
-        return None if row is None else _run(row)
+            return None if row is None else _read_run(conn, row)
 
     def transition_run(
         self,
@@ -554,14 +564,9 @@ class SqliteAgentStore:
         now: datetime,
         fields: Mapping[str, object] | None,
         message: MessageRecord | None = None,
+        terminal_event: Mapping[str, object] | None = None,
     ) -> tuple[RunRecord | None, MessageRecord | None]:
-        """Terminal CAS + assistant message, in one ``BEGIN IMMEDIATE``.
-
-        The transcript is part of the commit, not a best-effort follow-up: a run
-        marked ``completed`` without its answer would be unrecoverable, because no
-        later step may win the terminal CAS again. A failing message insert rolls
-        the whole transaction back, leaving the run active for a deliberate retry.
-        """
+        """Commit state, transcript and terminal event in one write transaction."""
         with self._write() as conn:
             conn.execute("BEGIN IMMEDIATE")
             row = repo.get_run(conn, run_id)
@@ -595,14 +600,20 @@ class SqliteAgentStore:
                 return None, None
             stored_message: MessageRecord | None = None
             try:
+                record = _run(updated)
                 if message is not None:
                     stored_message = self._insert_message(conn, message)
+                if terminal_event is not None:
+                    event = append_event_in_tx(
+                        conn, run_id=run_id, event_type=TERMINAL_EVENT, timestamp=now,
+                        payload=record.terminal_event_payload(terminal_event),
+                    )
+                    record = record.with_terminal_event(event)
             except BaseException:
-                # Nothing of this settlement becomes visible.
                 conn.rollback()
                 raise
             conn.commit()
-        return _run(updated), stored_message
+            return record, stored_message
 
     def _insert_message(
         self, conn: sqlite3.Connection, record: MessageRecord
@@ -634,7 +645,7 @@ class SqliteAgentStore:
     def list_runs_in_states(self, states: frozenset[str]) -> Sequence[RunRecord]:
         with self._read() as conn:
             rows = repo.list_runs_in_states(conn, states)
-        return [_run(row) for row in rows]
+            return [_read_run(conn, row) for row in rows]
 
     # -- events ------------------------------------------------------------
     def append_event(
