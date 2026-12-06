@@ -1,6 +1,6 @@
 {
   "app/api/agent.py": 1367,
-  "app/services/agent/action_dispatcher.py": 1189,
+  "app/services/agent/action_dispatcher.py": 1027,
   "app/services/agent/dsh_runtime.py": 1667,
   "app/services/agent/learning_context.py": 1358,
   "app/services/agent/provider_service.py": 1548,
