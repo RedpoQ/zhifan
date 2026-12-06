@@ -9,13 +9,11 @@ row is written.
 from __future__ import annotations
 
 import sqlite3
-import time
-from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
-from threading import Event, Lock, current_thread
+from threading import Event, current_thread
 
 import pytest
 
@@ -247,66 +245,6 @@ def test_concurrent_first_starts_produce_a_single_ledger(db_path: Path) -> None:
         for future in [pool.submit(boot) for _ in range(4)]:
             future.result()
 
-    assert [version for version, _ in _ledger(db_path)] == list(migrations.baseline_and_steps())
-
-
-class _WatchedConnection:
-    """Delegating connection that reports when the WAL conversion is entered."""
-
-    def __init__(self, connection: sqlite3.Connection, watch: Callable[[], None]) -> None:
-        object.__setattr__(self, "_connection", connection)
-        object.__setattr__(self, "_watch", watch)
-
-    def __getattr__(self, name: str) -> object:
-        return getattr(self._connection, name)
-
-    def __setattr__(self, name: str, value: object) -> None:
-        setattr(self._connection, name, value)
-
-    def execute(self, sql: str, *args: object) -> sqlite3.Cursor:
-        if "journal_mode = WAL" in sql:
-            self._watch()
-        return self._connection.execute(sql, *args)
-
-
-def test_first_start_conversions_never_run_at_the_same_time(
-    db_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """#500: ``PRAGMA journal_mode = WAL`` must not overlap across starts.
-
-    Converting the journal mode needs exclusive access to the file, and SQLite
-    answers SQLITE_BUSY at once instead of waiting, so ``timeout`` gives no
-    cover: the start that loses aborts with "database is locked". Holding the
-    statement open keeps that window wide enough to observe, so the assertion
-    fails on the unguarded factory instead of depending on scheduling luck.
-    """
-    counter = Lock()
-    in_flight = 0
-    overlap = 0
-
-    def watch() -> None:
-        nonlocal in_flight, overlap
-        with counter:
-            in_flight += 1
-            overlap = max(overlap, in_flight)
-        try:
-            time.sleep(0.05)
-        finally:
-            with counter:
-                in_flight -= 1
-
-    real_connect = sqlite3.connect
-    monkeypatch.setattr(
-        database.sqlite3,
-        "connect",
-        lambda *args, **kwargs: _WatchedConnection(real_connect(*args, **kwargs), watch),
-    )
-
-    with ThreadPoolExecutor(max_workers=4) as pool:
-        for future in [pool.submit(database.init_database, db_path) for _ in range(4)]:
-            future.result()
-
-    assert overlap == 1
     assert [version for version, _ in _ledger(db_path)] == list(migrations.baseline_and_steps())
 
 

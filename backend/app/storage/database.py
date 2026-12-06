@@ -10,9 +10,9 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from queue import Empty, Queue
-from threading import Lock, Thread
+from threading import Thread
 
-from . import migrations
+from . import migrations, wal_conversion
 
 
 def get_default_data_dir() -> Path:
@@ -297,20 +297,20 @@ def _get_schema_path() -> Path:
 
 #: Busy timeout for a competing writer: ``sqlite3.connect``'s ``timeout`` (§3.10 of
 #: `docs/architecture/DESKTOP_V1_CONTRACTS.md`), never a PRAGMA - the read path's
-#: authorizer refuses statements - and no cover for the WAL conversion below.
+#: authorizer refuses statements - and the bound on the WAL conversion's retries.
 BUSY_TIMEOUT_SECONDS = 5.0
-_WAL_CONVERSION_LOCK = Lock()
 
 
 def get_connection(db_path: Path | None = None) -> sqlite3.Connection:
     target_path = Path(db_path) if db_path is not None else get_default_database_path()
     connection = sqlite3.connect(target_path, timeout=BUSY_TIMEOUT_SECONDS)
-    connection.row_factory = sqlite3.Row
-    connection.execute("PRAGMA foreign_keys = ON;")
-    # WAL (#421): file property, but converting it cannot queue - SQLite answers
-    # SQLITE_BUSY at once - so first starts raced (#500); this process's lock settles it.
-    with _WAL_CONVERSION_LOCK:
-        connection.execute("PRAGMA journal_mode = WAL;")
+    try:
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA foreign_keys = ON;")
+        wal_conversion.enable_wal(connection, timeout=BUSY_TIMEOUT_SECONDS)
+    except BaseException:
+        connection.close()
+        raise
     return connection
 
 
