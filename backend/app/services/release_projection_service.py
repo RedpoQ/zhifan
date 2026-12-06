@@ -307,60 +307,73 @@ def record_answer_for_release_in_connection(
         return
     occurred_at = _attempt_time(attempt["created_at"])
     question = get_question(conn, attempt["question_id"])
-    unit_id = question["learning_unit_id"]
-    if unit_id is None:
-        _schedule_material_free_answer(
-            conn, attempt_id, question["objective_version_id"], result, hint_used,
-            occurred_at, review_card_id=review_card_id,
+    if review_card_id is not None:
+        _rate_answered_card(
+            conn, attempt_id, review_card_id, question, result, hint_used, occurred_at
         )
         return
-    unit = get_learning_unit(conn, unit_id)
-    visible = unit["status"] not in HIDDEN_UNIT_STATUSES and is_current_unit(conn, unit_id)
-    if review_card_id is not None:
-        card = fsrs_repository.get_card(conn, review_card_id)
-        if not visible or card is None or card["learning_unit_id"] != unit_id:
-            raise ReleaseReviewCardError("复查卡片与当前题目不匹配。")
-        rated = _starts_review_window(conn, unit_id, attempt_id)
-        _record_card_review(conn, attempt_id, review_card_id, occurred_at, rating=(
-            practice_rating(result, hint_used) if rated else None
-        ))
-    elif visible:
+    unit_id = question["learning_unit_id"]
+    if unit_id is None:
+        # Release stays unit-derived, so a Question that names no Unit schedules
+        # the Objective version's own practice card and nothing else (#288).
+        if question["objective_version_id"] is not None:
+            _schedule_practice(
+                conn, str(question["objective_version_id"]), attempt_id, result,
+                hint_used, occurred_at, scope="objective",
+            )
+        return
+    if _unit_is_visible(conn, unit_id):
         _schedule_practice(conn, unit_id, attempt_id, result, hint_used, occurred_at)
 
 
-def _schedule_material_free_answer(
+def _unit_is_visible(conn: sqlite3.Connection, learning_unit_id: str) -> bool:
+    """A Unit target is reviewable only while it is current and not hidden."""
+    unit = get_learning_unit(conn, learning_unit_id)
+    return (
+        unit is not None
+        and unit["status"] not in HIDDEN_UNIT_STATUSES
+        and is_current_unit(conn, learning_unit_id)
+    )
+
+
+def _rate_answered_card(
     conn: sqlite3.Connection,
     attempt_id: str,
-    objective_version_id: str | None,
+    card_id: str,
+    question: Any,
     result: str,
     hint_used: bool,
     occurred_at: datetime,
-    *,
-    review_card_id: str | None,
 ) -> None:
-    """Schedule the Objective-version card of a Question that names no Unit.
+    """Rate the card this Attempt answered, under #289's one identity rule.
 
-    Release stays unit-derived, so this card only decides *when* to review. An
-    Attempt or Instrument with no Objective target at all still schedules nothing
-    (#288's guard), and a card naming another target is still an inconsistent pair.
+    The card's :class:`~fsrs_card_service.ReviewTarget` decides whether the Question
+    belongs to it, so this write guard and :func:`review_card_eligible_in_connection`
+    cannot disagree about a pair. A Unit target also has to be visible; an Objective
+    target makes no visibility claim, because release stays unit-derived (#286).
     """
-    if objective_version_id is None:
-        if review_card_id is not None:
-            raise ReleaseReviewCardError("复查卡片与当前题目不匹配。")
-        return
-    if review_card_id is not None:
-        card = fsrs_repository.get_card(conn, review_card_id)
-        if card is None or card["objective_version_id"] != objective_version_id:
-            raise ReleaseReviewCardError("复查卡片与当前题目不匹配。")
-        rated = _starts_scope_window(conn, "objective", objective_version_id, attempt_id)
-        _record_card_review(conn, attempt_id, review_card_id, occurred_at, rating=(
-            practice_rating(result, hint_used) if rated else None
-        ))
-        return
-    _schedule_practice(
-        conn, objective_version_id, attempt_id, result, hint_used, occurred_at,
-        scope="objective",
+    card = fsrs_repository.get_card(conn, card_id)
+    if card is None:
+        raise ReleaseReviewCardError("复查卡片与当前题目不匹配。")
+    target = fsrs_card_service.review_target(card)
+    if not target.matches(
+        learning_unit_id=question["learning_unit_id"],
+        objective_version_id=question["objective_version_id"],
+    ):
+        raise ReleaseReviewCardError("复查卡片与当前题目不匹配。")
+    if target.kind == fsrs_card_service.TARGET_UNIT and not _unit_is_visible(
+        conn, str(target.learning_unit_id)
+    ):
+        raise ReleaseReviewCardError("复查卡片与当前题目不匹配。")
+    scope_id = str(
+        target.objective_version_id
+        if target.kind == fsrs_card_service.TARGET_OBJECTIVE
+        else target.learning_unit_id
     )
+    rated = _starts_scope_window(conn, target.kind, scope_id, attempt_id)
+    _record_card_review(conn, attempt_id, card_id, occurred_at, rating=(
+        practice_rating(result, hint_used) if rated else None
+    ))
 
 
 def record_due_recall_in_connection(
@@ -382,10 +395,6 @@ def _record_card_review(
         card_id=card_id,
         counts_toward_daily_limit=rating is not None,
     )
-
-
-def _starts_review_window(conn: sqlite3.Connection, unit_id: str, attempt_id: str) -> bool:
-    return _starts_scope_window(conn, "unit", unit_id, attempt_id)
 
 
 def _starts_scope_window(
@@ -617,12 +626,10 @@ def review_card_eligible_in_connection(
         objective_version_id=question_objective_version_id,
     ):
         return False
-    if target.kind == fsrs_card_service.TARGET_UNIT:
-        unit = get_learning_unit(conn, str(target.learning_unit_id))
-        if unit is None or unit["status"] in HIDDEN_UNIT_STATUSES:
-            return False
-        if not is_current_unit(conn, str(target.learning_unit_id)):
-            return False
+    if target.kind == fsrs_card_service.TARGET_UNIT and not _unit_is_visible(
+        conn, str(target.learning_unit_id)
+    ):
+        return False
     current = datetime.now(UTC) if now is None else now
     return any(
         item.card_id == card_id

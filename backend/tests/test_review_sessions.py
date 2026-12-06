@@ -132,6 +132,16 @@ def _active(db_path: Path) -> dict:
     )
 
 
+def _schedule_row(db_path: Path, schedule_id: str) -> tuple:
+    with closing(database.get_readonly_connection(db_path)) as conn:
+        row = conn.execute(
+            "SELECT state, due_at, reason, evidence_json, revision "
+            "FROM review_schedules WHERE id = ?",
+            (schedule_id,),
+        ).fetchone()
+    return tuple(row)
+
+
 def _legacy_row_counts(db_path: Path) -> dict[str, int]:
     with closing(database.get_connection(db_path)) as conn:
         return {
@@ -807,7 +817,7 @@ def test_teaching_segment_keeps_session_activity_and_records(db_path: Path) -> N
     assert [item["id"] for item in inside["records"]["prompts"]] == [prompt["id"]]
 
     closed = review_session_service.close_teaching_segment(
-        opened["segment"]["id"], db_path=db_path
+        session["id"], opened["segment"]["id"], db_path=db_path
     )
     assert closed["segment"]["state"] == "closed"
     assert closed["segment"]["draftRef"] == "draft:review-session-1"
@@ -885,20 +895,23 @@ def test_historical_schedule_retry_preserves_original_after_source_fix(
             other["id"], db_path=db_path, dedupe_key="historical-schedule",
         )
     assert other_conflict.value.code == "IDEMPOTENCY_CONFLICT"
+    # A new response changes the suggestion's evidence only. The client's request is
+    # unchanged, so the retry replays the frozen row instead of 409ing on it.
     review_session_service.record_response(
         active["id"], db_path=db_path, body="新用户自评", self_assessment="understood",
         source_type="user_report",
     )
-    with pytest.raises(ReviewSessionError) as evidence_conflict:
-        review_session_service.schedule_next_check(
-            active["id"], db_path=db_path, dedupe_key="historical-schedule",
-        )
-    assert evidence_conflict.value.code == "IDEMPOTENCY_CONFLICT"
+    retried = review_session_service.schedule_next_check(
+        active["id"], db_path=db_path, dedupe_key="historical-schedule",
+    )
+    assert retried["status"] == "already_applied"
+    assert retried["schedule"]["id"] == first["schedule"]["id"]
+    assert retried["schedule"]["evidence"] == first["schedule"]["evidence"]
     with closing(database.get_readonly_connection(db_path)) as conn:
         assert conn.execute("SELECT COUNT(*) FROM review_schedules").fetchone()[0] == 1
 
 
-def test_same_tier_user_report_with_same_dedupe_key_returns_409_and_keeps_one_schedule(
+def test_same_tier_user_report_with_same_dedupe_key_replays_and_keeps_one_schedule(
     db_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     active = _active(db_path)
@@ -924,17 +937,17 @@ def test_same_tier_user_report_with_same_dedupe_key_returns_409_and_keeps_one_sc
             active["id"], db_path=db_path, dedupe_key="same-tier-schedule"
         )
 
-    # Adding a real user_report at the same "partial" tier keeps the reasons list
-    # identical, so fingerprint alone collides; evidence change must still 409.
+    # A later response moves the derived suggestion, never the client's request:
+    # the same key still answers with the schedule it froze the first time.
     review_session_service.record_response(
         active["id"], db_path=db_path, body="补充真实自评",
         self_assessment="partial", source_type="user_report",
     )
-    with pytest.raises(ReviewSessionError) as conflict:
-        review_session_service.schedule_next_check(
-            active["id"], db_path=db_path, dedupe_key="same-tier-schedule"
-        )
-    assert (conflict.value.code, conflict.value.status) == ("IDEMPOTENCY_CONFLICT", 409)
+    replay = review_session_service.schedule_next_check(
+        active["id"], db_path=db_path, dedupe_key="same-tier-schedule"
+    )
+    assert replay["status"] == "already_applied"
+    assert replay["schedule"]["id"] == first["schedule"]["id"]
 
     with closing(database.get_readonly_connection(db_path)) as conn:
         rows = conn.execute("SELECT id, reason, evidence_json FROM review_schedules").fetchall()
@@ -1816,3 +1829,95 @@ def test_today_checks_points_back_at_the_thread_that_owns_the_session(
     assert by_id[own_schedule["id"]]["threadId"] == "thread-own"
     assert by_id[challenge_schedule["id"]]["threadId"] == "thread-challenge"
     assert all(item["sourceStatus"] == "ready" for item in payload["items"])
+
+
+def test_a_teaching_segment_can_only_be_closed_through_its_own_session(db_path: Path) -> None:
+    """D-14: the close route must not reach another session's segment."""
+    owner = _active(db_path)
+    other = _create(db_path, title="另一个会话")["session"]
+    segment = review_session_service.open_teaching_segment(
+        owner["id"], db_path=db_path, reason="讲一下这条笔记"
+    )["segment"]
+
+    with pytest.raises(ReviewSessionError) as refused:
+        review_session_service.close_teaching_segment(
+            other["id"], segment["id"], db_path=db_path
+        )
+    assert (refused.value.code, refused.value.status) == ("RESOURCE_NOT_FOUND", 404)
+    with closing(database.get_readonly_connection(db_path)) as conn:
+        row = conn.execute(
+            "SELECT state, ended_at, updated_at FROM review_teaching_segments WHERE id = ?",
+            (segment["id"],),
+        ).fetchone()
+    assert (row["state"], row["ended_at"]) == ("open", None)
+
+
+def test_a_reviewed_schedule_cannot_be_rewritten(db_path: Path) -> None:
+    """D-16: the terminal state is terminal, including a same-state rewrite."""
+    session = _active(db_path)
+    created = review_session_service.schedule_next_check(
+        session["id"], db_path=db_path, due_at="2026-11-20T09:00:00+00:00"
+    )["schedule"]
+    reviewed = review_session_service.update_schedule(
+        created["id"],
+        db_path=db_path,
+        state="reviewed",
+        expected_revision=created["revision"],
+    )
+    before = _schedule_row(db_path, created["id"])
+
+    with pytest.raises(ReviewSessionError) as refused:
+        review_session_service.update_schedule(
+            created["id"],
+            db_path=db_path,
+            state="reviewed",
+            expected_revision=reviewed["revision"],
+            due_at="2027-01-01T09:00:00+00:00",
+            reason="重新排期",
+        )
+    assert (refused.value.code, refused.value.status) == ("INVALID_SCHEDULE_TRANSITION", 409)
+    assert _schedule_row(db_path, created["id"]) == before
+
+
+def test_a_blank_schedule_reason_is_refused_with_a_code(db_path: Path) -> None:
+    """D-16: a blank reason is a validation error, not an uncaught sqlite one."""
+    session = _active(db_path)
+    created = review_session_service.schedule_next_check(
+        session["id"], db_path=db_path
+    )["schedule"]
+    before = _schedule_row(db_path, created["id"])
+
+    with pytest.raises(ReviewSessionError) as refused:
+        review_session_service.update_schedule(
+            created["id"],
+            db_path=db_path,
+            state="deferred",
+            expected_revision=created["revision"],
+            reason="   ",
+        )
+    assert refused.value.status == 422
+    assert _schedule_row(db_path, created["id"]) == before
+
+
+def test_a_retried_schedule_request_is_the_same_request_after_the_session_moved(
+    db_path: Path,
+) -> None:
+    """D-17: the idempotency key covers what the client sent, not what it derived."""
+    session = _active(db_path)
+    first = review_session_service.schedule_next_check(
+        session["id"], db_path=db_path, dedupe_key="retry-after-move"
+    )
+    # The session moves on between the first attempt and the retry: one more
+    # unanswered prompt changes the suggestion, never the client's request.
+    review_session_service.record_prompt(
+        session["id"], db_path=db_path, interaction="recall",
+        body="再说一次这条笔记讲了什么", origin="user",
+    )
+
+    replay = review_session_service.schedule_next_check(
+        session["id"], db_path=db_path, dedupe_key="retry-after-move"
+    )
+
+    assert replay["status"] == "already_applied"
+    assert replay["schedule"]["id"] == first["schedule"]["id"]
+    assert replay["schedule"] == first["schedule"]

@@ -278,6 +278,7 @@ def close_teaching_segment(
 ):
     return _call(
         service.close_teaching_segment,
+        session_id,
         segment_id,
         ended_at=None if body is None else body.endedAt,
     )

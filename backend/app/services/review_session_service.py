@@ -1302,20 +1302,26 @@ def open_teaching_segment(
 
 
 def close_teaching_segment(
-    segment_id: str, *, db_path: Path | str, ended_at: str | None = None
+    session_id: str,
+    segment_id: str,
+    *,
+    db_path: Path | str,
+    ended_at: str | None = None,
 ) -> dict[str, Any]:
-    """Close a teaching segment and return to the *same* session.
+    """Close one teaching segment of *this* session and return to the same session.
 
-    The response carries the session (same id, same activity, same records) and
-    the segment's ``draftRef``, so the client restores its draft instead of
-    starting a new review.
+    The session in the route decides which segments are reachable: a segment that
+    belongs to another session is answered as not found, so a close can never
+    resume someone else's session. The response carries the session (same id, same
+    activity, same records) and the segment's ``draftRef``, so the client restores
+    its draft instead of starting a new review.
     """
     with connection(Path(db_path)) as conn:
         conn.execute("BEGIN IMMEDIATE")
+        session = _require_session(conn, session_id)
         row = _get_teaching_segment_row(conn, segment_id)
-        if row is None:
+        if row is None or str(row["session_id"]) != session_id:
             raise ReviewSessionError("RESOURCE_NOT_FOUND", "教学片段不存在。", 404)
-        session = _require_session(conn, str(row["session_id"]))
         if row["state"] == "closed":
             payload = _teaching_segment_dict(row)
             resumed = _session_dict(conn, session, include_records=True)
@@ -1330,9 +1336,7 @@ def close_teaching_segment(
                 "REVISION_CONFLICT", "教学片段状态已变化，请重新读取。", 409
             )
         payload = _teaching_segment_dict(_get_teaching_segment_row(conn, segment_id))
-        resumed = _session_dict(
-            conn, _require_session(conn, str(row["session_id"])), include_records=True
-        )
+        resumed = _session_dict(conn, session, include_records=True)
         conn.commit()
     return {"status": APPLIED, "segment": payload, "session": resumed}
 
@@ -1412,58 +1416,31 @@ def schedule_next_check(
     due_at: str | None = None,
     dedupe_key: str | None = None,
 ) -> dict[str, Any]:
-    """Persist one suggestion for a session (never a mastery judgement)."""
+    """Persist one suggestion for a session (never a mastery judgement).
+
+    The idempotency fingerprint covers what the caller sent - this session and this
+    ``due_at`` - and nothing the server derives. A suggestion's reasons and evidence
+    move as the session is used, so including them would reject an honest retry of
+    an unchanged request. ``reason`` still records the suggestion that was frozen,
+    and the stored row stays the answer.
+    """
     key = dedupe_key or f"schedule-{uuid.uuid4().hex}"
     with connection(Path(db_path)) as conn:
         conn.execute("BEGIN IMMEDIATE")
         session = _require_session(conn, session_id)
         suggestion = _suggestion(session, conn, due_at)
         prior = find_schedule_by_dedupe_key(conn, key)
-        fingerprint = _fingerprint(
-            {"sessionId": session_id, "dueAt": due_at, "reasons": suggestion["reasons"]}
-        )
+        fingerprint = _fingerprint({"sessionId": session_id, "dueAt": due_at})
         if prior is not None:
-            try:
-                previous_evidence = json.loads(prior["evidence_json"])
-            except (ValueError, TypeError):
-                previous_evidence = None
-            if prior["request_fingerprint"] != fingerprint:
-                # Older suggestions could classify a model-inferred assessment
-                # as a self-report. Preserve an exact retry only when removing
-                # that erroneous reason is the sole change; keep the original
-                # schedule and its frozen evidence untouched.
-                previous_reasons = prior["reason"].split(",")
-                current_reasons = suggestion["reasons"]
-                removed = [reason for reason in previous_reasons if reason not in current_reasons]
-                legacy_reason = removed[0] if len(removed) == 1 else None
-                legacy_assessment = {
-                    "self_reported_partial": "partial",
-                    "self_reported_unsure": "unsure",
-                }.get(legacy_reason)
-                historical_responses = list_responses(conn, session_id)
-                if isinstance(previous_evidence, dict) and legacy_assessment is not None:
-                    previous_assessments = previous_evidence.get("selfAssessments")
-                    if isinstance(previous_assessments, list):
-                        previous_evidence["selfAssessments"] = [
-                            value for value in previous_assessments if value != legacy_assessment
-                        ]
-                is_legacy_retry = (
-                    legacy_assessment is not None
-                    and previous_evidence == suggestion["evidence"]
-                    and [reason for reason in previous_reasons if reason != legacy_reason] == current_reasons
-                    and any(
-                        row["self_assessment"] == legacy_assessment and row["source_type"] != "user_report"
-                        for row in historical_responses
-                    )
-                    and prior["request_fingerprint"] == _fingerprint({
-                        "sessionId": session_id, "dueAt": due_at, "reasons": previous_reasons,
-                    })
-                )
-                if not is_legacy_retry:
-                    raise ReviewSessionError(
-                        "IDEMPOTENCY_CONFLICT", "同一记录标识不能写入不同的检查建议。", 409
-                    )
-            elif previous_evidence != suggestion["evidence"]:
+            if prior["request_fingerprint"] != fingerprint and prior[
+                "request_fingerprint"
+            ] != _fingerprint({
+                # Rows written before this rule froze the derived reason list into
+                # the fingerprint; the same request still has to replay.
+                "sessionId": session_id,
+                "dueAt": due_at,
+                "reasons": str(prior["reason"]).split(","),
+            }):
                 raise ReviewSessionError(
                     "IDEMPOTENCY_CONFLICT", "同一记录标识不能写入不同的检查建议。", 409
                 )
@@ -1553,9 +1530,21 @@ def update_schedule(
     due_at: str | None = None,
     reason: str | None = None,
 ) -> dict[str, Any]:
-    """Defer, ignore or mark a check reviewed - never "mastered"."""
+    """Defer, ignore or mark a check reviewed - never "mastered".
+
+    A state with no outgoing transition is terminal, so nothing rewrites it - not
+    even in place. A provided reason must carry text: the row's own CHECK is not
+    the place to discover that.
+    """
     target = _require_member(
         state, SCHEDULE_STATES, code="INVALID_SCHEDULE_STATE", message="不支持的检查状态。"
+    )
+    reason_value = (
+        None
+        if reason is None
+        else _require_text(
+            reason, code="INVALID_SCHEDULE_REASON", message="检查原因不能为空白。"
+        )
     )
     with connection(Path(db_path)) as conn:
         conn.execute("BEGIN IMMEDIATE")
@@ -1563,7 +1552,12 @@ def update_schedule(
         if row is None:
             raise ReviewSessionError("RESOURCE_NOT_FOUND", "检查建议不存在。", 404)
         current = str(row["state"])
-        if target != current and target not in SCHEDULE_TRANSITIONS[current]:
+        transitions = SCHEDULE_TRANSITIONS[current]
+        if not transitions:
+            raise ReviewSessionError(
+                "INVALID_SCHEDULE_TRANSITION", "检查已结束，不能再变更。", 409
+            )
+        if target != current and target not in transitions:
             raise ReviewSessionError(
                 "INVALID_SCHEDULE_TRANSITION",
                 f"不能从 {current} 变为 {target}。",
@@ -1575,7 +1569,7 @@ def update_schedule(
             schedule_id=schedule_id,
             state=target,
             due_at=due_at if due_at is not None else row["due_at"],
-            reason=reason or str(row["reason"]),
+            reason=reason_value or str(row["reason"]),
             expected_revision=int(expected_revision),
             updated_at=now,
         )

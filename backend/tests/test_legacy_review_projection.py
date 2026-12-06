@@ -385,7 +385,9 @@ def test_completing_a_review_session_writes_nothing_to_the_legacy_tables(
     segment = review_session_service.open_teaching_segment(
         active["id"], reason="需要补学", draft_ref="draft:1", db_path=db_path
     )["segment"]
-    review_session_service.close_teaching_segment(segment["id"], db_path=db_path)
+    review_session_service.close_teaching_segment(
+        active["id"], segment["id"], db_path=db_path
+    )
     completed = review_session_service.close_session(
         active["id"], db_path=db_path, expected_revision=active["revision"]
     )

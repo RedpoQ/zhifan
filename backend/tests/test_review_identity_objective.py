@@ -24,6 +24,7 @@ from app.services import (
     fsrs_card_service,
     release_projection_service,
 )
+from app.services import instrument_objective_service as instruments, question_service
 from app.services.goal_objective_service import (
     GroundingSelection,
     create_objective_version,
@@ -32,7 +33,7 @@ from app.services.goal_objective_service import (
 from app.services.retrieval_contract import APP_CONDITION
 from app.storage import database, fsrs_repository
 from tests.test_criterion_text_instrument import FROZEN_TEXT, material_free_question
-from tests.test_evidence_interpretation import criterion
+from tests.test_evidence_interpretation import criterion, typed_objective
 from tests.test_goal_objective_model import db  # noqa: F401 - shared fixture
 from tests.test_goal_objective_model import candidate
 from tests.test_m0289_fsrs_card_objective_identity import build_pre_0289_database
@@ -573,3 +574,35 @@ def test_the_due_card_guard_accepts_only_the_questions_of_its_target(db):
             expected_due_at="1999-01-01T00:00:00+00:00",
             now=datetime.fromisoformat(str(card["due_at"])) + timedelta(minutes=1),
         )
+
+
+def test_a_material_bound_objective_card_answers_its_own_unit_question(db):
+    """D-12: the submit guard compares identities by the same rule the read uses.
+
+    A Question of a material-bound Objective names both that Objective version and
+    its LearningUnit. The card schedules the Objective version, so
+    ``ReviewTarget.matches`` is what decides the pair — the submit path must not
+    fall back to a second, narrower comparison of ``learning_unit_id``.
+    """
+    ov = typed_objective(db)
+    question = instruments.generate_questions_for_objective(
+        ov["id"], "d1-u1", db_path=db
+    )[0]
+    question_service.save_questions([question], db_path=db)
+    due = objective_card(db, ov["id"], DAY_1)
+    when = datetime.fromisoformat(due) + timedelta(minutes=1)
+
+    # The read guard accepts the pair: the Question names the card's target.
+    with closing(database.get_connection(db)) as conn:
+        assert release_projection_service.review_card_eligible_in_connection(
+            conn, f"release:objective:{ov['id']}", "d1-u1",
+            question_objective_version_id=ov["id"],
+            expected_due_at=due, now=when,
+        )
+
+    submitted = answer_at(
+        db, question.id, str(question.answer), when,
+        review_card_id=f"release:objective:{ov['id']}", expected_review_due_at=due,
+    )
+    assert submitted is not None and submitted.result == "correct"
+    assert card_of(db, f"release:objective:{ov['id']}")["review_count"] == 2
