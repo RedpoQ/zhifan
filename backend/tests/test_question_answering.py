@@ -56,7 +56,9 @@ class FakeLLMClient:
     def __init__(self) -> None:
         self.calls: list[tuple[str, str]] = []
 
-    def answer_with_context(self, *, question: str, context: str) -> str:
+    def answer_with_context(
+        self, *, question: str, context: str, **kwargs: object
+    ) -> str:
         self.calls.append((question, context))
         return f"这是关于「{question}」的回答。"
 
@@ -64,28 +66,36 @@ class FakeLLMClient:
 class FailingLLMClient:
     """调用时抛出 LLMClientError 的 client。"""
 
-    def answer_with_context(self, *, question: str, context: str) -> str:
+    def answer_with_context(
+        self, *, question: str, context: str, **kwargs: object
+    ) -> str:
         raise LLMClientError("模拟 LLM 调用失败。")
 
 
 class RequestErrorLLMClient:
     """调用时抛出 LLMRequestError 的 client。"""
 
-    def answer_with_context(self, *, question: str, context: str) -> str:
+    def answer_with_context(
+        self, *, question: str, context: str, **kwargs: object
+    ) -> str:
         raise LLMRequestError("模拟 LLM 请求失败。")
 
 
 class ResponseErrorLLMClient:
     """调用时抛出 LLMResponseError 的 client。"""
 
-    def answer_with_context(self, *, question: str, context: str) -> str:
+    def answer_with_context(
+        self, *, question: str, context: str, **kwargs: object
+    ) -> str:
         raise LLMResponseError("模拟 LLM 响应为空。")
 
 
 class UnexpectedCallLLMClient:
     """如果被调用就直接失败，用于 no_context 断言。"""
 
-    def answer_with_context(self, *, question: str, context: str) -> str:
+    def answer_with_context(
+        self, *, question: str, context: str, **kwargs: object
+    ) -> str:
         raise AssertionError("no_context 场景不应调用 LLM client")
 
 

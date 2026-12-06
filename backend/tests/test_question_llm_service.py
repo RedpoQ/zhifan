@@ -8,6 +8,7 @@ Service-level only: no DB writes, no API contract changes.
 from __future__ import annotations
 
 import json
+import logging
 
 import pytest
 
@@ -17,8 +18,11 @@ from app.services.llm_client import (
     LLMResponseError,
     NotConfiguredLLMClient,
 )
+from app.services import model_access
 from app.services.question_llm_service import (
     LLMContextChunk,
+    QUESTION_GENERATION_MAX_TOKENS,
+    QUESTION_GENERATION_TIMEOUT_SECONDS,
     generate_question_candidates_with_llm,
 )
 
@@ -53,28 +57,38 @@ class FakeLLMClient:
         self._content = content
         self.calls: list[tuple[str, str]] = []
 
-    def answer_with_context(self, *, question: str, context: str) -> str:
+    def answer_with_context(
+        self, *, question: str, context: str, **kwargs: object
+    ) -> str:
         self.calls.append((question, context))
         return self._content
 
 
 class EmptyLLMClient:
-    def answer_with_context(self, *, question: str, context: str) -> str:
+    def answer_with_context(
+        self, *, question: str, context: str, **kwargs: object
+    ) -> str:
         return "   "
 
 
 class RequestErrorClient:
-    def answer_with_context(self, *, question: str, context: str) -> str:
+    def answer_with_context(
+        self, *, question: str, context: str, **kwargs: object
+    ) -> str:
         raise LLMRequestError("模拟 LLM 请求失败。")
 
 
 class ResponseErrorClient:
-    def answer_with_context(self, *, question: str, context: str) -> str:
+    def answer_with_context(
+        self, *, question: str, context: str, **kwargs: object
+    ) -> str:
         raise LLMResponseError("模拟 LLM 响应失败。")
 
 
 class GenericFailingClient:
-    def answer_with_context(self, *, question: str, context: str) -> str:
+    def answer_with_context(
+        self, *, question: str, context: str, **kwargs: object
+    ) -> str:
         raise LLMClientError("模拟 LLM 调用失败。")
 
 
@@ -185,7 +199,10 @@ def test_empty_content_returns_parse_failed() -> None:
 
     assert result.status == "parse_failed"
     assert result.candidates == []
-    assert result.error_message == "LLM 返回空内容。"
+    # The message names what was observed, not just "it failed" (#522).
+    assert result.error_message is not None
+    assert result.error_message.startswith("LLM 返回空内容")
+    assert "max_tokens=" in result.error_message
 
 
 def test_malformed_json_returns_parse_failed() -> None:
@@ -480,3 +497,146 @@ def test_prompt_requests_only_json_output() -> None:
 
     prompt, _ = client.calls[0]
     assert "valid JSON" in prompt or "JSON" in prompt
+
+
+# ---------------------------------------------------------------------------
+# #522: the question path owns its per-call budget and timeout
+# ---------------------------------------------------------------------------
+#
+# Measured on the real provider (opencode-go / deepseek-v4.1-flash, 6 questions
+# plus their source_refs): completion_tokens 3811 and 4975 in two runs, of which
+# 2657 / 3936 were reasoning tokens; wall time 33.9 s and 42.6 s. The inherited
+# generic budget (``model_access._MAX_TOKENS = 2400``) stopped the reply at 1272
+# characters, mid-string, and the client default of 30 s cut the replay that
+# needed 33.9 s. Both are budget bugs, so the test asserts the call carries its
+# own numbers instead of "the function was called".
+
+
+class BudgetRecordingClient:
+    """Records the per-call arguments the generation path asks with."""
+
+    def __init__(self, content: str, finish_reason: str | None = None) -> None:
+        self._content = content
+        self.calls: list[dict[str, object]] = []
+        self.last_response_metadata: dict[str, object] = (
+            {"finishReason": finish_reason} if finish_reason is not None else {}
+        )
+
+    def answer_with_context(
+        self, *, question: str, context: str, **kwargs: object
+    ) -> str:
+        self.calls.append({"question": question, "context": context, **kwargs})
+        return self._content
+
+
+def test_generation_asks_with_its_own_budget_and_timeout() -> None:
+    """The request must carry a budget of its own, not the generic defaults."""
+
+    client = BudgetRecordingClient(json.dumps({"questions": []}))
+
+    _run_service(client)
+
+    assert len(client.calls) == 1
+    sent = client.calls[0]
+    assert sent.get("max_tokens") is not None, (
+        "出题请求没有声明完成预算，会继承 model_access._MAX_TOKENS"
+    )
+    assert sent.get("timeout_seconds") is not None, (
+        "出题请求没有声明超时，会继承 llm_client 的 30 s 默认值"
+    )
+    assert int(sent["max_tokens"]) > model_access._MAX_TOKENS  # type: ignore[arg-type]
+    assert float(sent["timeout_seconds"]) > 30  # type: ignore[arg-type]
+
+
+def test_generation_sends_the_declared_budget_constants() -> None:
+    """One owner for the numbers: the call sends exactly the module constants."""
+
+    client = BudgetRecordingClient(json.dumps({"questions": []}))
+
+    _run_service(client)
+
+    sent = client.calls[0]
+    assert sent["max_tokens"] == QUESTION_GENERATION_MAX_TOKENS
+    assert sent["timeout_seconds"] == QUESTION_GENERATION_TIMEOUT_SECONDS
+
+
+def test_budget_covers_measured_six_question_reply() -> None:
+    """Keep the number above the measured need (4975 completion tokens)."""
+
+    assert QUESTION_GENERATION_MAX_TOKENS >= 6000
+    assert QUESTION_GENERATION_TIMEOUT_SECONDS >= 60
+
+
+def test_truncated_reply_is_reported_as_truncation_with_its_position() -> None:
+    truncated = (
+        '{"questions":[{"question":"什么是监督学习？","question_type":"concept_recall",'
+        '"options":[],"correct_answers":["监督学习依赖带标签数据。"],'
+        '"source_refs":[{"page":2,"excerpt":"监督学习依赖带标'
+    )
+    client = BudgetRecordingClient(truncated, finish_reason="length")
+
+    result = _run_service(client)
+
+    assert result.status == "truncated"
+    with pytest.raises(json.JSONDecodeError) as excinfo:
+        json.loads(truncated)
+    message = result.error_message or ""
+    assert "finish_reason=length" in message
+    assert f"char {excinfo.value.pos}" in message
+    assert str(QUESTION_GENERATION_MAX_TOKENS) in message
+
+
+class ReasoningOnlyTruncatedClient:
+    """The shape the real provider gave at ``max_tokens=1200``: no content, length.
+
+    Reasoning tokens took the whole budget, so the adapter raised instead of
+    returning a string; the finish reason is the only fact that says why.
+    """
+
+    def __init__(self) -> None:
+        self.last_response_metadata: dict[str, object] = {"finishReason": "length"}
+
+    def answer_with_context(
+        self, *, question: str, context: str, **kwargs: object
+    ) -> str:
+        raise LLMResponseError("响应中 content 无效（finish_reason=length）。")
+
+
+def test_reply_that_spent_its_budget_on_reasoning_is_reported_as_truncation() -> None:
+    result = _run_service(ReasoningOnlyTruncatedClient())
+
+    assert result.status == "truncated"
+    assert "finish_reason=length" in (result.error_message or "")
+    assert str(QUESTION_GENERATION_MAX_TOKENS) in (result.error_message or "")
+    assert "content 无效" in (result.error_message or "")
+
+
+def test_upstream_error_is_not_reported_as_truncation() -> None:
+    """A failing provider and a cut-off reply must stay distinguishable."""
+
+    result = _run_service(RequestErrorClient())
+
+    assert result.status == "llm_failed"
+    assert "截断" not in (result.error_message or "")
+    assert "finish_reason" not in (result.error_message or "")
+
+
+def test_failure_logs_one_structured_record_without_the_prompt(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    client = BudgetRecordingClient('{"questions":[{"question":"什么是', finish_reason="length")
+
+    with caplog.at_level(logging.WARNING, logger="app.services.question_llm_service"):
+        _run_service(client)
+
+    records = [r for r in caplog.records if r.name == "app.services.question_llm_service"]
+    assert len(records) == 1
+    message = records[0].getMessage()
+    assert "status=truncated" in message
+    assert "finish_reason=length" in message
+    assert "response_chars=" in message
+    assert "parse_position=" in message
+    assert "max_tokens=" in message
+    # No prompt text and no material: a log line must not carry the request.
+    assert "Generate up to" not in message
+    assert "chunk_id" not in message

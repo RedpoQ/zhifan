@@ -42,6 +42,7 @@ import type {
   WeaknessItemListResponse,
 } from '@/lib/api-types'
 import { createApiError } from '@/lib/api-errors'
+import { QUESTION_GENERATION_TIMEOUT_MS } from '@/lib/request-timeouts'
 import { getTransport, type TransportResponse } from '@/lib/transport'
 
 export { API_BASE_URL } from '@/lib/transport'
@@ -493,6 +494,7 @@ export async function generateQuestions(
   const response = await getTransport().send({
     method: 'POST',
     path: `/api/learning-units/${learningUnitId}/generate-questions`,
+    timeoutMs: QUESTION_GENERATION_TIMEOUT_MS,
   })
 
   if (!isSuccess(response.status)) {

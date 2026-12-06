@@ -109,7 +109,9 @@ class _JsonLLMClient:
     def __init__(self, payloads: list[object]) -> None:
         self.payloads = payloads
 
-    def answer_with_context(self, *, question: str, context: str) -> str:
+    def answer_with_context(
+        self, *, question: str, context: str, **kwargs: object
+    ) -> str:
         return json.dumps({"questions": self.payloads}, ensure_ascii=False)
 
 
@@ -184,7 +186,9 @@ def test_generate_questions_result_uses_llm_candidates_when_generated(db: Path) 
     unit_id = _seed_with_learning_units(db)
 
     class FakeGeneratedClient:
-        def answer_with_context(self, *, question: str, context: str) -> str:
+        def answer_with_context(
+        self, *, question: str, context: str, **kwargs: object
+    ) -> str:
             return json.dumps(
                 {
                     "questions": [

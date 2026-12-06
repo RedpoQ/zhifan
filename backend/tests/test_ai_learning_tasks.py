@@ -23,7 +23,7 @@ class MockModel:
         self.mutate, self.error, self.before_return = mutate, error, before_return
         self.calls = []
 
-    def answer_with_context(self, *, question, context):
+    def answer_with_context(self, *, question, context, **kwargs: object):
         self.calls.append((question, context))
         if self.error:
             raise self.error
@@ -380,7 +380,9 @@ def test_transport_rejects_non_string_content_and_keeps_real_usage(monkeypatch):
                 'choices': [{'message': {'content': 'actual response'}}]})
     monkeypatch.setattr('app.services.llm_client.httpx.Client', Transport)
     assert client.answer_with_context(question='task', context='material') == 'actual response'
-    assert client.last_response_metadata == {'modelVersion': None, 'responseModelId': 'returned-model-id', 'tokenUsage': {'total_tokens': 9}}
+    # ``finishReason`` is the adapter's own observation of the reply (#522): a
+    # reply without the key reads as unknown, never as a guess.
+    assert client.last_response_metadata == {'modelVersion': None, 'responseModelId': 'returned-model-id', 'finishReason': None, 'tokenUsage': {'total_tokens': 9}}
     class Malformed(Transport):
         def post(self, *args, **kwargs):
             return httpx.Response(200, json={'choices': [{'message': {'content': ['wrong type']}}]})

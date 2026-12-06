@@ -350,7 +350,9 @@ def test_generate_questions_uses_llm_candidates_when_available(monkeypatch: pyte
         def __init__(self) -> None:
             self.calls = 0
 
-        def answer_with_context(self, *, question: str, context: str) -> str:
+        def answer_with_context(
+        self, *, question: str, context: str, **kwargs: object
+    ) -> str:
             self.calls += 1
             return json.dumps(
                 {
@@ -410,7 +412,9 @@ def test_generate_questions_rejects_invalid_llm_evidence_before_persistence(
     unit_id = _seed_with_units("doc-q-llm-invalid-evidence")
 
     class InvalidEvidenceClient:
-        def answer_with_context(self, *, question: str, context: str) -> str:
+        def answer_with_context(
+        self, *, question: str, context: str, **kwargs: object
+    ) -> str:
             return json.dumps(
                 {
                     "questions": [
@@ -456,7 +460,9 @@ def test_generate_questions_rejects_opaque_answer_without_persisting(
     answer_text = "A"
 
     class OpaqueAnswerClient:
-        def answer_with_context(self, *, question: str, context: str) -> str:
+        def answer_with_context(
+        self, *, question: str, context: str, **kwargs: object
+    ) -> str:
             return json.dumps(
                 {
                     "questions": [
@@ -509,6 +515,14 @@ def test_generate_questions_rejects_opaque_answer_without_persisting(
         QuestionLLMResult(candidates=[], status="no_context", error_message="没有上下文"),
         QuestionLLMResult(candidates=[], status="llm_failed", error_message="调用失败"),
         QuestionLLMResult(candidates=[], status="parse_failed", error_message="解析失败"),
+        QuestionLLMResult(
+            candidates=[],
+            status="truncated",
+            error_message=(
+                "回复在完成预算处被截断（finish_reason=length；max_tokens=8000；"
+                "回复 1272 字符；解析停在 char 1268）。"
+            ),
+        ),
         QuestionLLMResult(candidates=[], status="generated", error_message=None),
     ],
 )
@@ -527,7 +541,15 @@ def test_generate_questions_api_reports_llm_failure_without_writing(
     response = client.post(f"/api/learning-units/{unit_id}/generate-questions")
 
     assert response.status_code == 502
-    assert response.json()["detail"]["code"] == "LLM_FAILED"
+    detail = response.json()["detail"]
+    assert detail["code"] == "LLM_FAILED"
+    # #522: the cause reaches the caller. A truncated reply and a provider error
+    # used to arrive as the same sentence, which left no way to tell them apart.
+    reason = getattr(llm_result, "error_message", None)
+    if reason:
+        assert reason.strip().rstrip("。.；") in detail["message"]
+    else:
+        assert detail["message"] == "模型这次没有返回可用的题目；未保存任何题目，可以重试。"
     with database.get_connection(database.get_default_database_path()) as conn:
         assert list_questions(conn, unit_id) == []
 

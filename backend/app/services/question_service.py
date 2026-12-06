@@ -166,6 +166,10 @@ class QuestionGenerationResult:
     questions: list[GeneratedQuestion]
     strategy: str
     llm_status: str | None = None
+    #: The model path's own reason, when it produced one: it names the failure
+    #: (truncated reply, unparseable reply, provider error) without prompt text,
+    #: so the API can say more than "it failed" (#522).
+    llm_failure: str | None = None
 
 
 def _build_explanation(key_point: str, unit_title: str) -> str:
@@ -650,7 +654,12 @@ def _try_generate_questions_with_llm(
         generation_instruction=generation_instruction,
     )
     if result.status != "generated":
-        return QuestionGenerationResult([], _llm_failure_strategy(result.status), result.status)
+        return QuestionGenerationResult(
+            [],
+            _llm_failure_strategy(result.status),
+            result.status,
+            result.error_message,
+        )
     if not result.candidates:
         return QuestionGenerationResult([], "llm_empty_candidates", result.status)
 
@@ -670,11 +679,11 @@ def _try_generate_questions_with_llm(
 def _llm_failure_strategy(status: str | None) -> str:
     """Name why the model path produced nothing; never invent a substitute."""
 
-    if status == "no_context":
-        return "llm_no_context"
-    if status == "parse_failed":
-        return "llm_parse_failed"
-    return "llm_failed"
+    return {
+        "no_context": "llm_no_context",
+        "parse_failed": "llm_parse_failed",
+        "truncated": "llm_truncated",
+    }.get(status or "", "llm_failed")
 
 
 def generate_questions_for_learning_unit_result(

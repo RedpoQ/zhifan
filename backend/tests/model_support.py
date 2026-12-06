@@ -41,7 +41,9 @@ class StubModel:
         self.payloads = payloads
         self.calls: list[tuple[str, str]] = []
 
-    def answer_with_context(self, *, question: str, context: str) -> str:
+    def answer_with_context(
+        self, *, question: str, context: str, **kwargs: object
+    ) -> str:
         self.calls.append((question, context))
         if self.payloads is not None:
             return json.dumps({"questions": self.payloads}, ensure_ascii=False)
@@ -148,7 +150,9 @@ class MultiTypeStubModel(StubModel):
     actually test, without pretending the product can generate questions locally.
     """
 
-    def answer_with_context(self, *, question: str, context: str) -> str:
+    def answer_with_context(
+        self, *, question: str, context: str, **kwargs: object
+    ) -> str:
         self.calls.append((question, context))
         chunk_id, page, body = _first_chunk(context)
         first, second = _excerpts(body)
@@ -259,7 +263,9 @@ class JudgmentStubModel(StubModel):
     deleted local generator used to provide.
     """
 
-    def answer_with_context(self, *, question: str, context: str) -> str:
+    def answer_with_context(
+        self, *, question: str, context: str, **kwargs: object
+    ) -> str:
         self.calls.append((question, context))
         chunk_id, page, body = _first_chunk(context)
         excerpt = _excerpt(body)

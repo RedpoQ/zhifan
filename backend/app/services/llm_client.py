@@ -276,6 +276,9 @@ class DeepSeekClient:
         self._top_p = top_p
         self._stream = stream
         self._response_format = response_format
+        #: What the provider said about its last reply (model ids, finish reason,
+        #: usage); ``None`` before an attempt runs or after one fails to reply.
+        self.last_response_metadata: dict | None = None
 
     # ------------------------------------------------------------------
     # from_env
@@ -408,6 +411,10 @@ class DeepSeekClient:
         """
         url = f"{self._base_url}/chat/completions"
 
+        # ``last_response_metadata`` describes the attempt that is running now; a
+        # caller must not read the previous attempt's facts after a failure.
+        self.last_response_metadata = None
+
         # 哪些端点需要哪个固定请求头归 provider_headers（#512：opencode.ai 缺
         # ``x-opencode-session`` 会被上游 400 拒绝）。这里没有对话上下文，用进程
         # 内稳定的 session id，不能每次请求换新的。
@@ -500,15 +507,29 @@ class DeepSeekClient:
         message = choices[0].get("message")
         if not isinstance(message, dict):
             raise LLMResponseError("响应中 message 无效。")
-        content = message.get("content")
-        if not isinstance(content, str) or not content.strip():
-            raise LLMResponseError("响应中 content 无效。")
+        # Record what the provider said about its own reply before judging the
+        # content: a reply that spent the whole budget on reasoning arrives as
+        # empty content with ``finish_reason=length``, and the caller needs that
+        # fact to tell a cut-off reply from a broken one (#522).
         self.last_response_metadata = {
             "modelVersion": data.get("model_version") if isinstance(data.get("model_version"), str) else None,
             "responseModelId": data.get("model") if isinstance(data.get("model"), str) else None,
+            # The adapter owns what the provider actually said about its own
+            # reply. "length" is how a caller learns the reply was cut off by
+            # the completion budget instead of rejected (#522).
+            "finishReason": choices[0].get("finish_reason")
+            if isinstance(choices[0].get("finish_reason"), str) else None,
             "tokenUsage": {key: value for key, value in data.get("usage", {}).items()
                            if key in {"prompt_tokens", "completion_tokens", "total_tokens"}
                            and type(value) is int and value >= 0} if isinstance(data.get("usage"), dict) else None,
         }
+        content = message.get("content")
+        if not isinstance(content, str) or not content.strip():
+            finish_reason = self.last_response_metadata["finishReason"]
+            raise LLMResponseError(
+                f"响应中 content 无效（finish_reason={finish_reason}）。"
+                if finish_reason is not None
+                else "响应中 content 无效。"
+            )
 
         return str(content).strip()
