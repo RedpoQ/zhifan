@@ -203,6 +203,43 @@ def choice_criterion(question_row: object) -> ChoiceCriterion | None:
     return ChoiceCriterion(instrument=instrument, correct_keys=correct)
 
 
+def normalize_option_text(text: object) -> str:
+    """The only normalization a typed answer gets before option comparison."""
+
+    return " ".join(str(text).split())
+
+
+def resolve_option_text(criterion: ChoiceCriterion, typed: object) -> frozenset[str] | None:
+    """Resolve a typed answer to declared option keys, or ``None`` when it names none.
+
+    A closed option set is the whole answer space of a choice question, so the one
+    typed answer it can settle is the text of its own declared options. This is a
+    lookup, never a similarity score: an answer that is not exactly one of the
+    declared texts resolves to nothing and the caller abstains, so free text can
+    never be rounded up into a correct option. A multi-select answer names one
+    option per line, the same shape :func:`judge_choice_selection` callers use for
+    the stored answer text.
+
+    ``None`` covers both "names no option" and "names only part of a line's option"
+    - a half match is not a selection the learner made.
+    """
+
+    by_text = {
+        normalize_option_text(option.text): option.key
+        for option in criterion.instrument.options
+    }
+    resolved: set[str] = set()
+    for line in str(typed).splitlines():
+        normalized = normalize_option_text(line)
+        if not normalized:
+            continue
+        key = by_text.get(normalized)
+        if key is None:
+            return None
+        resolved.add(key)
+    return frozenset(resolved) or None
+
+
 def judge_choice_selection(
     criterion: ChoiceCriterion, selected_keys: object
 ) -> ChoiceVerdict:
@@ -250,6 +287,29 @@ def judge_choice_selection(
         error_reason=reason,
         evaluation=evaluation,
     )
+
+
+#: Said when a typed answer to a closed-choice question names no declared option.
+#: It is an abstention with a reason, never a wrong answer.
+CLOSED_CHOICE_TEXT_NOT_AN_OPTION = (
+    "本题的答案是一个选项，作答需要与某个选项的完整文字一致；"
+    "这次作答没有对上任何选项，因此不判定、不进入复习。"
+)
+
+
+def judge_typed_option_text(criterion: ChoiceCriterion, typed: object) -> ChoiceVerdict | None:
+    """The verdict for a typed answer that names declared options, or ``None`` to abstain.
+
+    A closed option set leaves a typed answer one thing to settle: which of its own
+    declared options the text names. ``None`` means the text names none, and the
+    caller must abstain with :data:`CLOSED_CHOICE_TEXT_NOT_AN_OPTION` rather than
+    score it. Nothing here is a similarity measure, so no answer is rounded up.
+    """
+
+    keys = resolve_option_text(criterion, typed)
+    if keys is None:
+        return None
+    return judge_choice_selection(criterion, keys)
 
 
 def instrument_metadata(instrument: ChoiceInstrument) -> dict[str, Any]:

@@ -202,9 +202,12 @@ def test_structured_choice_key_injection_cannot_be_correct_but_text_answer_can(m
     )
     assert response.status_code == 200
     body = response.json()
-    assert body['result'] == 'unknown'
-    assert body['evaluation'] == {}
-    assert body['observation']['scorerRan'] is False
+    # #523: a choice question is judged on its own closed option set, so the
+    # correct option's text is a correct answer. The structured payload above is
+    # still refused - only independently supplied text reaches the criterion.
+    assert body['result'] == 'correct'
+    assert body['evaluation']['interactionMode'] == 'text'
+    assert body['observation']['scorerRan'] is True
     assert body['weaknessItemId'] is None
 
     with database.get_connection(database.get_default_database_path()) as conn:
@@ -215,7 +218,7 @@ def test_structured_choice_key_injection_cannot_be_correct_but_text_answer_can(m
 
     assert row["interaction_mode"] == "single_choice"
     assert json.loads(row["answer_payload_json"]) == {}
-    assert json.loads(row['evaluation_json']) == {}
+    assert json.loads(row['evaluation_json'])['criterion'] == 'closed_option_set_v1'
     assert row['user_answer'] == single_choice.answer
 
 
@@ -267,10 +270,13 @@ def test_every_question_type_ignores_structured_injection_but_accepts_correct_te
             json={"answer": correct_text, "answerPayload": {"text": correct_text}},
         )
         assert text_answer.status_code == 200
-        expected = 'correct' if question.type == 'judgment' else 'unknown'
+        # #523: the two choice types are judged on their own closed option set;
+        # every other type still keeps the learner's own text, unjudged here.
+        judged = question.type in {'judgment', 'single_choice', 'multiple_choice'}
+        expected = 'correct' if judged else 'unknown'
         assert text_answer.json()['result'] == expected, question.type
         assert text_answer.json()['weaknessItemId'] is None
-        assert text_answer.json()['observation']['scorerRan'] is (question.type == 'judgment')
+        assert text_answer.json()['observation']['scorerRan'] is judged
 
 
 def test_next_question_endpoint_uses_attempt_records_to_prioritize_unseen_then_wrong(monkeypatch: pytest.MonkeyPatch) -> None:
