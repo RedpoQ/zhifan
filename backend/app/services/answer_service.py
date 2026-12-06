@@ -39,6 +39,7 @@ from app.models.question_delivery import (
     require_learner_text_contract,
 )
 from app.models.choice_criterion import (
+    CLOSED_CHOICE_TEXT_NOT_AN_OPTION,
     CRITERION_IDENTITY,
     CRITERION_VERSION,
     ChoiceCriterion,
@@ -46,12 +47,21 @@ from app.models.choice_criterion import (
     choice_criterion,
     choice_instrument,
     judge_choice_selection,
+    judge_typed_option_text,
 )
+from app.models.question_types import MULTIPLE_CHOICE, SINGLE_CHOICE, normalize_question_type
 from app.services.release_projection_service import (
     ReleaseReviewCardError as ReleaseReviewCardError,
     record_answer_for_release_in_connection,
 )
-from app.services.retrieval_contract import DELIVERY_FACTS, evaluate_text, validate_criterion
+from app.services.retrieval_contract import DELIVERY_FACTS, evaluate_text
+from app.services.frozen_retrieval import (
+    RETRIEVAL_CRITERION_IDENTITY,
+    RETRIEVAL_MISMATCH_MISSING_POINT,
+    RETRIEVAL_MISMATCH_REASON,
+    frozen_retrieval_criterion,
+    retrieval_evaluation,
+)
 from app.services.due_review_submission import ReviewCardPreflight, review_card_allows_question_in_connection
 from app.services.weakness_write_service import (
     UNIT_SCOPED,
@@ -59,15 +69,10 @@ from app.services.weakness_write_service import (
     write_failed_criterion_weakness,
 )
 
-#: Identity of the whole-text criterion an objective-bound retrieval instrument is
-#: judged against. It is the frozen ObjectiveVersion criterion, not a similarity
-#: heuristic, so evaluation records it separately from ``text_contract_match``.
-RETRIEVAL_CRITERION_IDENTITY = "frozen_objective_retrieval_text_set_v1"
-
-#: Said when whole-text equality failed. A mismatch of this criterion is not a
-#: claim that the learner's meaning was wrong, and the wording must not imply one.
-RETRIEVAL_MISMATCH_MISSING_POINT = "提交的文本与冻结目标文本不完全一致。"
-RETRIEVAL_MISMATCH_REASON = "逐字匹配未通过；这不等于作答在语义上错误。"
+#: Question types whose answer space *is* the stored option set. A typed answer
+#: to one of them can only settle which declared option it names, so it is judged
+#: by the closed-option owner and never by text similarity (#523).
+CLOSED_CHOICE_TEXT_TYPES = frozenset({SINGLE_CHOICE, MULTIPLE_CHOICE})
 
 @dataclass(slots=True)
 class JudgmentResult:
@@ -264,51 +269,51 @@ def _payload_to_user_answer(answer_payload: dict[str, Any], fallback_answer: str
     return fallback_answer
 
 
-def _retrieval_evaluation(outcome: str) -> dict[str, Any]:
-    """What the frozen whole-text criterion did, without restating the answer."""
+def _judge_closed_choice_text(
+    criterion: ChoiceCriterion, user_answer: str
+) -> JudgmentResult:
+    """Judge a typed answer against the question's own closed option set.
 
-    return {
-        "interactionMode": "text",
-        "criterionType": "retrieval_text_set_v1",
-        "criterionSource": RETRIEVAL_CRITERION_IDENTITY,
-        "criterionResult": outcome,
-    }
-
-
-def _frozen_retrieval_criterion(question_row: Any) -> dict[str, Any] | None:
-    """The frozen whole-text criterion this Question was admitted with, or ``None``.
-
-    Narrow on purpose. Only an objective-bound ``concept_recall`` instrument whose
-    stored retrieval task matches its own stem, whose criterion validates, and
-    whose accepted text is the stored answer qualifies. Every other shape - free
-    text, legacy recall, self-checked recall, choice, open answer - returns
-    ``None`` and keeps the existing ``unknown``/``not judged`` behaviour, so this
-    never turns into a general text scorer and never loosens an open question.
+    The closed-option owner decides; this only states its verdict as an answer
+    result, and turns "the text names no declared option" into a named abstention
+    instead of a wrong answer.
     """
 
-    if str(question_row["type"] or "").strip() != "concept_recall":
+    verdict = judge_typed_option_text(criterion, user_answer)
+    if verdict is None:
+        return JudgmentResult(
+            "unknown",
+            [],
+            CLOSED_CHOICE_TEXT_NOT_AN_OPTION,
+            {"interactionMode": "text", "criterionResult": "no_declared_option_named"},
+        )
+    evaluation = dict(verdict.evaluation)
+    # The verdict describes the closed instrument; this submission arrived as
+    # typed text, which is what the Attempt's own evaluation must say.
+    evaluation["interactionMode"] = "text"
+    return JudgmentResult(
+        verdict.result,
+        list(verdict.missing_points),
+        verdict.error_reason,
+        evaluation,
+    )
+
+
+def _closed_choice_criterion(question_row: Any) -> ChoiceCriterion | None:
+    """The closed option criterion a typed answer may name, or ``None``.
+
+    Narrow on purpose: only the two choice types whose whole answer space is
+    their option set. A judgment row keeps its visible binary criterion, and an
+    evidence-tracing or recall row keeps asking for the learner's own text - for
+    those, naming a hidden option text is not the interaction being asked for.
+    """
+
+    if is_self_checked_task(question_row):
         return None
-    if str(question_row["interaction_mode"] or "text").strip() != "text":
+    question_type = normalize_question_type(str(question_row["type"] or ""))
+    if question_type not in CLOSED_CHOICE_TEXT_TYPES:
         return None
-    if question_row["objective_version_id"] is None:
-        return None
-    evaluation = _json_loads(question_row["evaluation_json"], {})
-    if not isinstance(evaluation, dict):
-        return None
-    task = evaluation.get("retrievalTask")
-    if not isinstance(task, dict) or task.get("prompt") != question_row["stem"]:
-        return None
-    criterion = task.get("criterion")
-    if not isinstance(criterion, dict) or criterion.get("type") != "retrieval_text_set_v1":
-        return None
-    try:
-        validate_criterion(criterion)
-    except (ValueError, TypeError, KeyError):
-        return None
-    required = criterion["requiredElements"]
-    if len(required) != 1 or required[0]["acceptedTexts"][0] != str(question_row["answer"] or ""):
-        return None
-    return criterion
+    return choice_criterion(question_row)
 
 
 def _judge_persisted_text_answer(
@@ -318,7 +323,10 @@ def _judge_persisted_text_answer(
     question_row: Any,
 ) -> JudgmentResult:
     contract = require_learner_text_contract(question_row)
-    frozen = _frozen_retrieval_criterion(question_row)
+    closed_choice = _closed_choice_criterion(question_row)
+    if closed_choice is not None:
+        return _judge_closed_choice_text(closed_choice, user_answer)
+    frozen = frozen_retrieval_criterion(question_row)
     if frozen is not None:
         # The frozen criterion *is* the standard: whole-text equality against the
         # exact accepted text, evaluated by the same owner the Evidence
@@ -327,15 +335,15 @@ def _judge_persisted_text_answer(
         # not a frozen criterion and would invent a verdict the contract lacks.
         outcome = evaluate_text(user_answer, frozen)
         if outcome == "satisfied":
-            return JudgmentResult("correct", [], "", _retrieval_evaluation("satisfied"))
+            return JudgmentResult("correct", [], "", retrieval_evaluation("satisfied"))
         if outcome == "not_met":
             return JudgmentResult(
                 "wrong",
                 [RETRIEVAL_MISMATCH_MISSING_POINT],
                 RETRIEVAL_MISMATCH_REASON,
-                _retrieval_evaluation("not_met"),
+                retrieval_evaluation("not_met"),
             )
-        return JudgmentResult("unknown", [], "", _retrieval_evaluation("unjudgeable"))
+        return JudgmentResult("unknown", [], "", retrieval_evaluation("unjudgeable"))
     if (
         is_self_checked_task(question_row)
         or not is_self_contained_text_judgment(question_row)
@@ -580,10 +588,11 @@ def submit_answer_in_connection(
     interaction_mode = str(question_row["interaction_mode"] or "text")
     contract = require_learner_text_contract(question_row)
     recall = is_self_checked_task(question_row)
+    closed_choice = _closed_choice_criterion(question_row)
     resolved_choice: ResolvedChoice | None = None
     # The frozen whole-text instrument is the one open-looking shape that does have
     # a standard, so it must not inherit the open-answer contract.
-    frozen_retrieval = _frozen_retrieval_criterion(question_row)
+    frozen_retrieval = frozen_retrieval_criterion(question_row)
     if choice_selection is not None:
         if action != "answer":
             raise InvalidObservationSubmission("选择作答只支持 answer 动作。")
@@ -591,13 +600,13 @@ def submit_answer_in_connection(
         normalized_user_answer = resolved_choice.stored_answer
         open_answer = False
     else:
-        open_answer = frozen_retrieval is None and (
+        normalized_user_answer = (payload.get('text', user_answer) if recall
+                                  else _payload_to_user_answer(payload, user_answer))
+        open_answer = frozen_retrieval is None and closed_choice is None and (
             recall
             or not is_self_contained_text_judgment(question_row)
             or contract.standard_answer != str(question_row['answer']).strip()
         )
-        normalized_user_answer = (payload.get('text', user_answer) if recall
-                                  else _payload_to_user_answer(payload, user_answer))
     if not isinstance(normalized_user_answer, str):
         raise InvalidObservationSubmission('回答必须是文本。')
     if action not in {"answer", "skip"}:
@@ -692,6 +701,20 @@ def submit_answer_in_connection(
                 "criterionType": "retrieval_text_set_v1",
                 "limitations": ["exact_text_criterion_only", "no_independence_measurement"],
             }
+        elif closed_choice is not None:
+            # The delivery was text, but the criterion that consumed it is the
+            # closed option set the typed answer named - not text similarity.
+            context["evaluationCriterion"] = {
+                "identity": CRITERION_IDENTITY,
+                "version": CRITERION_VERSION,
+                "standardTextAnswerUsed": contract.standard_answer,
+                "limitations": [
+                    "closed_option_set_only",
+                    "typed_answer_names_one_declared_option",
+                    "no_independence_measurement",
+                ],
+            }
+            context["scorer"] = {"identity": CRITERION_IDENTITY, "version": CRITERION_VERSION}
         else:
             context["evaluationCriterion"] = {"identity": "text_contract_match", "rubric": evaluation.get("rubric"),
                                               "standardTextAnswerUsed": contract.standard_answer,
@@ -710,9 +733,11 @@ def submit_answer_in_connection(
         context["limitations"].append("criterion_could_not_evaluate_submission")
     if judgment.result == "unknown":
         # Compatibility sentinel only; there is no performance result/failure.
+        # A named abstention keeps the reason it states, so "answered but not
+        # judgeable" stays distinguishable from "nothing was judged" (#523).
         judgment.missing_points = []
-        judgment.error_reason = ""
-        evaluation = {}
+        if not judgment.error_reason:
+            evaluation = {}
     if open_answer and action == 'answer':
         context['scorerRan'] = False
         context['scorer'] = {'identity': None, 'version': None}
@@ -1061,12 +1086,13 @@ def record_hint_only_evidence(
 
 
 def is_locally_judgeable_question(question_row: Any) -> bool:
-    """The same two locally judged shapes :func:`_judge_persisted_text_answer` uses."""
+    """The same locally judged shapes :func:`_judge_persisted_text_answer` uses."""
     try:
         contract = require_learner_text_contract(question_row)
     except LearnerTextContractError:
         return False
-    if _frozen_retrieval_criterion(question_row) is not None: return True
+    if frozen_retrieval_criterion(question_row) is not None: return True
+    if _closed_choice_criterion(question_row) is not None: return True
     return not is_self_checked_task(question_row) and is_self_contained_text_judgment(question_row) and contract.standard_answer == str(question_row["answer"] or "").strip()
 
 
