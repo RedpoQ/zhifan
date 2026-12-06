@@ -848,7 +848,6 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
             { key: 'true', label: '正确' },
             { key: 'false', label: '错误' },
           ],
-          noteTakeaway: '相关性不等于因果性。',
         },
       ],
     }
@@ -945,7 +944,6 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
             { key: 'true', label: '正确' },
             { key: 'false', label: '错误' },
           ],
-          noteTakeaway: '相关性不等于因果性。',
         },
       ],
     }

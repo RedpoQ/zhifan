@@ -12,6 +12,7 @@ import ast
 import importlib.util
 import json
 import os
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -606,3 +607,52 @@ def test_every_loop_in_the_script_waits_on_something() -> None:
         if not called & BLOCKING_CALLS:
             spins.append(node.lineno)
     assert spins == [], f"loop(s) at line(s) {spins} spin without waiting"
+
+
+def test_pack_answer_keys_come_from_the_committed_question(tmp_path: Path) -> None:
+    """The pack read no longer sends the answer key (#524 F1).
+
+    The soak still has to answer one item correctly and one wrongly, so it reads
+    the committed Question row read-only. This pins the contract it relies on:
+    keys come from ``options_json`` / ``correct_answers_json``.
+    """
+
+    db_path = tmp_path / "zhifan.sqlite3"
+    connection = sqlite3.connect(db_path)
+    try:
+        connection.execute(
+            "CREATE TABLE questions (id TEXT PRIMARY KEY, options_json TEXT, "
+            "correct_answers_json TEXT);"
+        )
+        connection.execute(
+            "INSERT INTO questions VALUES (?, ?, ?);",
+            (
+                "pack-q-1",
+                json.dumps([{"key": "true", "text": "正确"}, {"key": "false", "text": "错误"}]),
+                json.dumps(["false"]),
+            ),
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+    correct, wrong = soak.submitted_option_keys(db_path, "pack-q-1")
+
+    assert correct == "false"
+    assert wrong == "true"
+
+
+def test_pack_answer_keys_report_a_missing_question(tmp_path: Path) -> None:
+    db_path = tmp_path / "zhifan.sqlite3"
+    connection = sqlite3.connect(db_path)
+    try:
+        connection.execute(
+            "CREATE TABLE questions (id TEXT PRIMARY KEY, options_json TEXT, "
+            "correct_answers_json TEXT);"
+        )
+        connection.commit()
+    finally:
+        connection.close()
+
+    with pytest.raises(soak.StepFailure):
+        soak.submitted_option_keys(db_path, "pack-q-missing")
