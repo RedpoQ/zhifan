@@ -38,6 +38,27 @@ export const API_BASE_URL = (
   DEV_BACKEND_ORIGIN || import.meta.env.VITE_API_BASE_URL || DEFAULT_API_BASE_URL
 ).replace(/\/+$/, '')
 
+const UPLOAD_PATH = '/api/documents/upload'
+
+/**
+ * 调用方没声明 `timeoutMs` 时的上限。
+ *
+ * 与桌面 IPC 的兜底同值同义（`frontend/src-tauri/src/lib.rs::IPC_DEFAULT_TIMEOUT`、
+ * `IPC_UPLOAD_TIMEOUT`）：浏览器构建里没有 Rust 那一层，直连 HTTP 的这批请求只有这里
+ * 能兜底。没有它，一个永远不回话的响应会把调用方吊到进程结束（#511）。
+ *
+ * 它同样**不是**任何一条慢路由的预算：预算在 `request-timeouts.ts`，由调用方声明。
+ */
+export const HTTP_DEFAULT_TIMEOUT_MS = 60_000
+export const HTTP_UPLOAD_TIMEOUT_MS = 180_000
+
+/** 这一次请求的实际上限：调用方声明的优先，否则按路径取兜底值。 */
+export function effectiveTimeoutMs(req: TransportRequest): number {
+  if (req.timeoutMs !== undefined) return Math.max(1, req.timeoutMs)
+  if (req.method === 'POST' && req.path === UPLOAD_PATH) return HTTP_UPLOAD_TIMEOUT_MS
+  return HTTP_DEFAULT_TIMEOUT_MS
+}
+
 function backendUnreachableMessage() {
   try {
     // Show only the effective origin, never credentials or private path/query/fragment values.
@@ -64,12 +85,7 @@ function buildUrl(path: string, query?: Record<string, string>) {
   return `${API_BASE_URL}${path}?${new URLSearchParams(query).toString()}`
 }
 
-function buildInit(req: TransportRequest): RequestInit | undefined {
-  const hasBody = req.json !== undefined || req.form !== undefined
-  if (req.method === 'GET' && !hasBody && !req.signal && req.timeoutMs === undefined) {
-    return undefined
-  }
-
+function buildInit(req: TransportRequest): RequestInit {
   const init: RequestInit = { method: req.method }
   if (req.json !== undefined) {
     init.headers = { 'Content-Type': 'application/json' }
@@ -88,33 +104,31 @@ function buildInit(req: TransportRequest): RequestInit | undefined {
 }
 
 async function sendHttp(req: TransportRequest): Promise<TransportResponse> {
-  let init = buildInit(req)
-  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeoutMs = effectiveTimeoutMs(req)
+  const controller = new AbortController()
   let timedOut = false
+  // 每条请求都有上限：调用方声明的、路径兜底的，或默认的 60 s。
+  const timer = setTimeout(() => {
+    timedOut = true
+    controller.abort()
+  }, timeoutMs)
   let abortHandler: (() => void) | undefined
 
-  if (req.signal || req.timeoutMs !== undefined) {
-    const controller = new AbortController()
-    if (req.signal) {
-      const signal = req.signal
-      if (signal.aborted) {
-        controller.abort(signal.reason)
-      } else {
-        abortHandler = () => controller.abort(signal.reason)
-        signal.addEventListener('abort', abortHandler, { once: true })
-      }
+  if (req.signal) {
+    const signal = req.signal
+    if (signal.aborted) {
+      controller.abort(signal.reason)
+    } else {
+      abortHandler = () => controller.abort(signal.reason)
+      signal.addEventListener('abort', abortHandler, { once: true })
     }
-    if (req.timeoutMs !== undefined) {
-      timer = setTimeout(() => {
-        timedOut = true
-        controller.abort()
-      }, req.timeoutMs)
-    }
-    init = { ...(init ?? {}), signal: controller.signal }
   }
 
   try {
-    const response = await fetch(buildUrl(req.path, req.query), init)
+    const response = await fetch(buildUrl(req.path, req.query), {
+      ...buildInit(req),
+      signal: controller.signal,
+    })
     return {
       status: response.status,
       contentType: response.headers.get('content-type') ?? '',
@@ -122,16 +136,14 @@ async function sendHttp(req: TransportRequest): Promise<TransportResponse> {
     }
   } catch (error) {
     if (timedOut && error instanceof Error && error.name === 'AbortError') {
-      throw new Error(`请求超时 (${req.timeoutMs}ms)`, { cause: error })
+      throw new Error(`请求超时 (${timeoutMs}ms)`, { cause: error })
     }
     if (isNetworkError(error)) {
       throw new Error(BACKEND_UNREACHABLE_MESSAGE, { cause: error })
     }
     throw error
   } finally {
-    if (timer !== undefined) {
-      clearTimeout(timer)
-    }
+    clearTimeout(timer)
     if (req.signal && abortHandler) {
       req.signal.removeEventListener('abort', abortHandler)
     }

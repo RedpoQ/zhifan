@@ -24,7 +24,11 @@ it.each([
   await expect(getDocuments()).rejects.toMatchObject({
     message: `无法连接本地后端服务，请确认 ${address} 已启动。`, cause,
   })
-  expect(fetch).toHaveBeenCalledWith(`${address}/api/documents`, undefined)
+  // 每条直连 HTTP 的请求都带上自己的上限（#511），所以 init 不再可以是 undefined。
+  expect(fetch).toHaveBeenCalledWith(
+    `${address}/api/documents`,
+    expect.objectContaining({ signal: expect.anything() }),
+  )
 })
 
 it('does not expose URL credentials, private paths, queries or fragments in guidance', async () => {
