@@ -12,6 +12,7 @@ from app.services import ai_learning_service as ai, document_processor, answer_s
 from app.services.llm_client import LLMRequestError, LLMTimeoutError, LLMResponseError
 from app.storage import database
 from tests.test_document_reading import fixed_input, upload_and_units
+from tests.support.database_bytes import checkpointed_bytes
 
 
 class MockModel:
@@ -127,11 +128,11 @@ def test_four_format_real_api_learning_history_review(suffix, tmp_path, monkeypa
     assert again['referenceReading'] == record['referenceReading']
     assert again['generationProvenance'] == record['generationProvenance']
     assert again['activity'] == 'skip' and again['systemEvaluation']['result'] == 'unknown'
-    before = database.get_default_database_path().read_bytes()
+    before = checkpointed_bytes(database.get_default_database_path())
     assert len(client.get(f'/api/documents/{doc}/history').json()['attempts']) == 2
     client.get(f"/api/documents/{doc}/history/{record['attemptId']}")
     client.get(f"/api/recall/reviews/{review['reviewTaskId']}")
-    assert database.get_default_database_path().read_bytes() == before
+    assert checkpointed_bytes(database.get_default_database_path()) == before
     assert rows('questions')[0]['instrument_snapshot_json'] == snapshot
 
 
@@ -263,12 +264,12 @@ def test_concurrent_ai_generation_persists_one_task_set(tmp_path, monkeypatch):
 ])
 def test_bad_candidates_never_persist_or_fallback(mutate, code, tmp_path, monkeypatch):
     client, _, _, _, url = setup(tmp_path, monkeypatch, model=MockModel(mutate))
-    before = database.get_default_database_path().read_bytes()
+    before = checkpointed_bytes(database.get_default_database_path())
     response = client.post(url)
     assert response.status_code in {422, 502}, response.text
     assert response.json()['detail']['code'] == code
     assert not rows('questions')
-    assert database.get_default_database_path().read_bytes() == before
+    assert checkpointed_bytes(database.get_default_database_path()) == before
 
 
 @pytest.mark.parametrize('error,code', [(LLMRequestError('private remote body'), 'PROVIDER_REQUEST_FAILED'),
@@ -423,10 +424,10 @@ def test_malformed_historical_snapshot_is_ignored_without_rewriting_history(snap
     assert next(row for row in rows('questions') if row['id'] == 'legacy-question') == historical_question
     assert rows('answer_attempts') == historical_attempts
     # The now-valid frozen AI task is reusable alongside malformed history.
-    before = database.get_default_database_path().read_bytes()
+    before = checkpointed_bytes(database.get_default_database_path())
     monkeypatch.setattr(ai, '_configured_client', lambda: pytest.fail('Legal AI history must reuse without requesting a model'))
     reused = client.post(url)
     assert reused.status_code == 200, reused.text
     assert reused.json()['status'] == 'reused'
     assert reused.json()['questions'] == response.json()['questions']
-    assert database.get_default_database_path().read_bytes() == before
+    assert checkpointed_bytes(database.get_default_database_path()) == before
