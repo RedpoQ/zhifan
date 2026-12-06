@@ -51,6 +51,7 @@ from app.services.agent.run_errors import (
     RunNotFound,
 )
 from app.services.agent.run_events import RunEventWriter
+from app.services.agent.run_shutdown import stop_runtimes
 from app.services.agent.runtime_adapter import (
     ACTIVE_RUN_STATES,
     FINISH_REASON_TO_STATE,
@@ -161,12 +162,6 @@ class RunLimits:
 # ---------------------------------------------------------------------------
 # Service
 # ---------------------------------------------------------------------------
-
-
-def _within_deadline(deadline: float | None) -> bool:
-    """True when the shutdown budget still allows another bounded step."""
-
-    return deadline is None or time.monotonic() < deadline
 
 
 class RunService:
@@ -450,25 +445,14 @@ class RunService:
     ) -> None:
         """Converge live runs to ``interrupted``, then stop their runtimes.
 
-        The state change comes first so a graceful quit is not reported as a
-        running run that later "disappears". The startup reconcile then finds
-        nothing to do, and a crash that skips this still converges.
-
-        ``total_deadline_seconds`` bounds the whole sequence. The desktop shell
-        kills this process a fixed number of seconds after asking it to quit, so
-        stopping runtimes has to fit inside that window; every run still gets its
-        state transition (a cheap write), and whatever is left with a live
-        runtime is reported as skipped and converges at the next startup.
+        The state change comes first so a graceful quit is never reported as a
+        running run that later "disappears"; stopping the runtimes is budgeted
+        in ``run_shutdown`` because the shell kills this process shortly after
+        the quit request.
         """
 
-        deadline = (
-            None
-            if total_deadline_seconds is None
-            else time.monotonic() + total_deadline_seconds
-        )
-
-        handles = {run_id: handle for run_id, handle in list(self._handles.items())}
-        for run_id in handles:
+        deadline = None if total_deadline_seconds is None else time.monotonic() + total_deadline_seconds
+        for run_id in list(self._handles):
             try:
                 self._finish(
                     run_id,
@@ -481,47 +465,17 @@ class RunService:
             except Exception:  # noqa: BLE001 - shutdown must not raise
                 logger.exception("failed to converge run %s on shutdown", run_id)
 
-        skipped: list[str] = []
-        for run_id, handle in handles.items():
-            adapter = self._adapters.pop(run_id, None)
-            self._handles.pop(run_id, None)
-            if adapter is None:
-                continue
-            remaining = None if deadline is None else deadline - time.monotonic()
-            if remaining is not None and remaining <= 0:
-                skipped.append(run_id)
-                continue
-            if not _within_deadline(deadline):
-                skipped.append(run_id)
-                continue
-            close_timeout = (
-                timeout_seconds if remaining is None else min(timeout_seconds, remaining)
-            )
-            try:
-                # ``cancel`` stops the runtime process and has its own timeout; it
-                # runs under the same deadline as ``close`` when one is set.
-                adapter.cancel(handle, reason=reason)
-                if not _within_deadline(deadline):
-                    skipped.append(run_id)
-                    continue
-                close_timeout = (
-                    timeout_seconds
-                    if deadline is None
-                    else min(timeout_seconds, deadline - time.monotonic())
-                )
-                if close_timeout <= 0:
-                    skipped.append(run_id)
-                    continue
-                adapter.close(handle, timeout_seconds=close_timeout)
-            except Exception:  # noqa: BLE001 - shutdown must not raise
-                logger.exception("failed to close runtime for run %s", run_id)
+        pending = [
+            (run_id, self._handles.pop(run_id, None), self._adapters.pop(run_id, None))
+            for run_id in list(self._handles)
+        ]
+        stop_runtimes(
+            [(run_id, handle, adapter) for run_id, handle, adapter in pending if adapter is not None],
+            reason=reason,
+            timeout_seconds=timeout_seconds,
+            deadline=deadline,
+        )
         self._handles.clear()
-        if skipped:
-            logger.warning(
-                "shutdown deadline reached; left %d runtime(s) running for the next startup to reconcile: %s",
-                len(skipped),
-                ", ".join(skipped),
-            )
 
     def reconcile_after_restart(self) -> list[RunRecord]:
         """Converge every still-active run to ``interrupted``.

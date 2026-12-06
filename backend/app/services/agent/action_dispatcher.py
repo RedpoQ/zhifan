@@ -739,11 +739,7 @@ class ActionDispatcher:
         if verdict == REPLAY and recorded is not None:
             return _replayed(recorded)
         confirmed_id = recorded.id if verdict == APPLY_CONFIRMED else None
-
-        # 6. expected revision must still match
-        # A pure read, so it runs before the grant is spent: a stale revision
-        # means the write did not happen, and spending the confirmation for a
-        # write that never ran would cost the user their one approval.
+        # 6. expected revision must still match (a pure read, before the grant is spent)
         if command.target is not None:
             self._assert_revision(command.target)
 

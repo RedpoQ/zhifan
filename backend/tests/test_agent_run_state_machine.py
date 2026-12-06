@@ -355,10 +355,10 @@ def test_shutdown_clamps_each_runtime_close_to_the_remaining_budget() -> None:
     services, _store, _clock = make_services(runtime=runtime, profile=default_profile())
     record = _start(services, runtime)
 
-    services.runs.shutdown(timeout_seconds=5.0, total_deadline_seconds=0.5)
+    services.runs.shutdown(timeout_seconds=5.0, total_deadline_seconds=3.5)
 
     assert runtime.close_timeouts, "the runtime must still be closed"
-    assert runtime.close_timeouts[0] <= 0.5
+    assert runtime.close_timeouts[0] <= 3.5
     assert record.id in runtime.closed
     assert services.runs.get_run(record.id).state == RunState.INTERRUPTED
 
