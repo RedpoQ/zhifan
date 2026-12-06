@@ -250,6 +250,23 @@ def agent_credentials_dir() -> Path:
     return CONFIG_DIR / AGENT_CREDENTIALS_DIRNAME
 
 
+def require_agent_credentials_dir() -> Path:
+    """The credential directory, or :class:`ConfigDirUnavailable` by name.
+
+    Reading asks :func:`agent_credentials_dir`, which may answer with the
+    sentinel: the settings list still has to load in a process with no root.
+    A caller about to **remove** a credential asks this one instead, because
+    "nowhere to remove it from" is a fact it must stop on rather than turn into
+    a success the user would read as "deleted".
+    """
+    if CONFIG_DIR == UNAVAILABLE_CONFIG_DIR:
+        raise ConfigDirUnavailable(
+            "desktop configuration directory is unavailable for this process, so "
+            "the provider credential has no directory to be removed from"
+        )
+    return CONFIG_DIR / AGENT_CREDENTIALS_DIRNAME
+
+
 #: Desktop configuration directory, resolved once at import.
 CONFIG_DIR = _import_time_config_dir()
 #: Desktop configuration file inside :data:`CONFIG_DIR`.

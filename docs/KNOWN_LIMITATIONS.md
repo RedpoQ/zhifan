@@ -39,7 +39,7 @@
 
 - 数据默认保存在本地
 - Desktop API Key 保存在用户本机 `~/.zhifan/secrets.json`：Windows 使用 DPAPI（CurrentUser）绑定当前 Windows 用户加密；其他平台为 0600 权限的独立文件，属于权限保护而非加密。普通配置 `config.json` 不保存明文 Key。
-- 配置与凭据放哪个目录只由 `backend/app/services/config_dir.py` 决定：唯一候选是 `~/.zhifan`。启动环境里缺 `HOME`/`USERPROFILE` 时，它向操作系统问当前用户的 Profile 目录（Windows `SHGetKnownFolderPath(FOLDERID_Profile)`），所以同一个用户两次启动永远落在同一根；不回退到 app data 或临时目录（那会变成第二份配置）。两者都问不到时进程照常启动、能回答 `/health`，但配置写入以 `ConfigDirUnavailable` 具名失败，不猜别处。
+- 配置与凭据放哪个目录只由 `backend/app/services/config_dir.py` 决定：唯一候选是 `~/.zhifan`。启动环境里缺 `HOME`/`USERPROFILE` 时，它向操作系统问当前用户的 Profile 目录（Windows `SHGetKnownFolderPath(FOLDERID_Profile)`），所以同一个用户两次启动永远落在同一根；不回退到 app data 或临时目录（那会变成第二份配置）。两者都问不到时进程照常启动、能回答 `/health`，但配置写入以 `ConfigDirUnavailable` 具名失败，不猜别处。同一状态下删除 Provider 与显式清除凭据在改库之前就以 `SOURCE_UNAVAILABLE` 拒绝（不会出现“删除成功、凭据文件还留在盘上”），列表等读取照常返回。
 - 旧版 `config.json` 中的明文 Key 会在启动/读取时迁移；迁移失败会保留旧文件与旧 Key，不静默丢失。
 - 仍不是生产级密钥保险箱：同一 Windows 用户下的恶意进程可能以该用户身份解密凭据；备份/导出默认不应包含 `secrets.json`。
 - 测试者不要把真实 API Key、私人资料、日志或本机配置提交到仓库或 issue

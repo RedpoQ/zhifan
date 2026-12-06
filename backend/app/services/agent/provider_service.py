@@ -218,6 +218,20 @@ class ProviderInvalid(AgentError):
     code = "MODEL_CAPABILITY_UNSUPPORTED"
 
 
+class ProviderCredentialUnavailable(AgentError):
+    """A provider credential has no directory to be removed from.
+
+    The row and the credential file are two resources, and a delete removes the
+    file *after* the row commits (ARCHITECTURE_CONTRACT §6). When this process
+    cannot name the credential directory at all, that removal cannot even be
+    attempted: committing the row would report a deletion while the file stays
+    on disk. So the refusal happens before the state change, under the frozen
+    ``SOURCE_UNAVAILABLE`` code -- "the place this data lives is not reachable".
+    """
+
+    code = "SOURCE_UNAVAILABLE"
+
+
 @dataclass(frozen=True, slots=True)
 class ProviderAuthReadiness:
     """The one answer to "can a run of this provider authenticate?"
@@ -903,6 +917,10 @@ class ProviderConfigService:
             current = self.get(provider_id)
             profiles = self._validated(draft, provider_id)
             self._reject_silent_endpoint_move(current, profiles, draft)
+            # Clearing is the other write that removes the credential file after
+            # the row commits, so it stops here too when there is no directory.
+            if draft.clear_credential:
+                self._require_credential_dir(provider_id)
             now = self._clock()
             write = self._write_credential(provider_id, draft, profiles.base_url)
             credential_ref = write.ref or (
@@ -954,6 +972,10 @@ class ProviderConfigService:
 
     def delete(self, provider_id: str) -> None:
         with _WRITE_LOCK:
+            # Both writes that remove a credential file ask where it lives first:
+            # the file is removed after the row commits, so a directory that does
+            # not exist would leave that removal silently undone.
+            self._require_credential_dir(provider_id)
             with connection(self._db_path) as conn:
                 conn.execute("BEGIN IMMEDIATE")
                 if repo.get_agent_provider(conn, provider_id) is None:
@@ -1385,6 +1407,27 @@ class ProviderConfigService:
             row = repo.get_agent_provider(conn, provider_id)
         return bool(row is not None and row["credential_ref"])
 
+    def _require_credential_dir(self, provider_id: str) -> None:
+        """Refuse by name when this process has no credential directory.
+
+        ``_secret_dir`` is an explicit caller choice (tests, portable runs) and
+        needs no configuration root. Otherwise the directory comes from
+        ``config_dir``, the one owner of "where settings and credentials live",
+        and its sentinel root turns into :class:`ConfigDirUnavailable`.
+
+        Only the removals call this. A read keeps answering -- the settings list
+        still has to load in a process that has no root.
+        """
+
+        if self._secret_dir is not None:
+            return
+        try:
+            config_dir.require_agent_credentials_dir()
+        except config_dir.ConfigDirUnavailable as exc:
+            raise ProviderCredentialUnavailable(
+                str(exc), detail={"providerId": provider_id}
+            ) from exc
+
     def _delete_credential_file(self, provider_id: str) -> None:
         path = self._secret_path(provider_id)
         try:
@@ -1422,6 +1465,7 @@ __all__ = [
     "ProviderConfigService",
     "ProviderAuthReadiness",
     "ProviderConflict",
+    "ProviderCredentialUnavailable",
     "ProviderDraft",
     "ProviderInvalid",
     "ProviderModel",

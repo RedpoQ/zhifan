@@ -14,19 +14,34 @@ directory the same as a normal launch, which matters for a user whose
 app-data or temporary fallback would read and write a second configuration.
 
 These tests pin the one-candidate rule, the OS query, the environment's
-precedence (which keeps ``USERPROFILE=<tmp>`` usable as isolation), and the named
-failure when neither source answers.
+precedence (which keeps ``USERPROFILE=<tmp>`` usable as isolation), the named
+failure when neither source answers, and the two writes that remove a credential
+file (provider delete, explicit clear): with no root they refuse *before* the
+row changes, instead of reporting a removal that never happened.
 """
 
 from __future__ import annotations
 
 import os
+import sqlite3
+from contextlib import closing
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
+from app.api import agent as agent_api
 from app.models.desktop_config import DesktopConfig
 from app.services import config_dir, desktop_config_service
+from app.services.agent import wiring
+from app.services.agent.wiring import build_services
+from app.services.agent_store_sqlite import build_store
+from app.storage import database
+
+MODEL = "opencode-go/deepseek-v4.1-flash"
+SECRET_VALUE = "sk-test-only-not-a-real-key"
 
 
 def _raise_missing_home(cls):
@@ -229,6 +244,153 @@ def test_an_unwritable_config_dir_fails_the_save_instead_of_moving(
     assert desktop_config_service.load_config() == DesktopConfig()
     with pytest.raises(OSError):
         desktop_config_service.save_config(DesktopConfig(backend_port=8011))
+
+
+def _provider_body(**overrides: object) -> dict[str, object]:
+    body: dict[str, object] = {
+        "name": "magpie",
+        "kind": "api_key",
+        "protocol": "openai-compatible",
+        "baseUrl": "http://127.0.0.1:3425/v1",
+        "models": [{"id": MODEL, "name": "DeepSeek V4.1 Flash", "maxTokens": 384000}],
+    }
+    body.update(overrides)
+    return body
+
+
+def _files(root: Path) -> list[str]:
+    return sorted(str(path.relative_to(root)) for path in root.rglob("*"))
+
+
+def _row(db_path: Path, provider_id: str) -> dict[str, object] | None:
+    with closing(sqlite3.connect(db_path)) as conn:
+        conn.row_factory = sqlite3.Row
+        found = conn.execute(
+            "SELECT * FROM agent_providers WHERE id = ?", (provider_id,)
+        ).fetchone()
+    return None if found is None else dict(found)
+
+
+def _without_any_root(monkeypatch) -> None:
+    """The state the blocker describes: neither the environment nor the OS answers."""
+    _no_env_home(monkeypatch)
+    _os_profile_is(monkeypatch, None)
+    monkeypatch.setattr(config_dir, "CONFIG_DIR", config_dir.UNAVAILABLE_CONFIG_DIR)
+    monkeypatch.setattr(
+        config_dir, "CONFIG_FILE", config_dir.UNAVAILABLE_CONFIG_DIR / "config.json"
+    )
+
+
+@pytest.fixture()
+def provider_api(monkeypatch, tmp_path):
+    """The production composition and router with their one root under ``tmp_path``.
+
+    ``_secret_dir`` stays unset on purpose: what is under test is the answer of
+    the root resolver, not an injected directory. The root is asserted to be the
+    fixture's own directory *before* anything is written through it.
+    """
+    config_root = tmp_path / ".zhifan"
+    monkeypatch.setattr(config_dir, "CONFIG_DIR", config_root)
+    monkeypatch.setattr(config_dir, "CONFIG_FILE", config_root / "config.json")
+    db_path = tmp_path / "index" / "zhifan.sqlite3"
+    database.init_database(db_path)
+
+    services = build_services(store=build_store(db_path), db_path=db_path)
+    assert services.providers._secret_dir is None
+    credential_path = services.providers._secret_path("magpie")
+    assert credential_path.is_relative_to(tmp_path)
+    assert credential_path == config_root / "agent-providers" / "magpie.json"
+
+    wiring.configure(services)
+    app = FastAPI()
+    app.include_router(agent_api.router, prefix="/api")
+    try:
+        yield SimpleNamespace(
+            client=TestClient(app),
+            services=services,
+            db_path=db_path,
+            config_root=config_root,
+            credential_file=credential_path,
+        )
+    finally:
+        wiring.reset()
+
+
+def test_a_deleted_credential_never_outlives_its_row(provider_api, monkeypatch, tmp_path):
+    """With no root at all, DELETE refuses before it drops the row.
+
+    The row committed and the file was then removed through a directory that
+    does not exist, so the removal only logged a warning: the user read "deleted"
+    while the credential file stayed in ``~/.zhifan/agent-providers``. The row and
+    its reference survive the refusal, nothing is removed, and no directory is
+    invented for the missing root.
+    """
+    created = provider_api.client.post(
+        "/api/agent/providers", json=_provider_body(apiKey=SECRET_VALUE)
+    )
+    assert created.status_code == 201
+    assert created.json()["credentialConfigured"] is True
+    assert provider_api.credential_file.exists()
+    row_before = _row(provider_api.db_path, "magpie")
+    assert row_before is not None and row_before["credential_ref"]
+    files_before = _files(tmp_path)
+
+    _without_any_root(monkeypatch)
+    with pytest.raises(config_dir.ConfigDirUnavailable):
+        config_dir.require_agent_credentials_dir()
+
+    deleted = provider_api.client.delete("/api/agent/providers/magpie")
+
+    assert deleted.status_code == 503
+    assert deleted.json()["detail"]["code"] == "SOURCE_UNAVAILABLE"
+    assert _row(provider_api.db_path, "magpie") == row_before
+    assert provider_api.credential_file.exists()
+    assert _files(tmp_path) == files_before
+
+
+def test_a_cleared_credential_never_outlives_its_reference(provider_api, monkeypatch, tmp_path):
+    """The explicit clear has the same order, so it refuses the same way."""
+    created = provider_api.client.post(
+        "/api/agent/providers", json=_provider_body(apiKey=SECRET_VALUE)
+    )
+    assert created.status_code == 201
+    row_before = _row(provider_api.db_path, "magpie")
+    files_before = _files(tmp_path)
+
+    _without_any_root(monkeypatch)
+
+    cleared = provider_api.client.put(
+        "/api/agent/providers/magpie",
+        json=_provider_body(clearCredential=True),
+    )
+
+    assert cleared.status_code == 503
+    assert cleared.json()["detail"]["code"] == "SOURCE_UNAVAILABLE"
+    assert _row(provider_api.db_path, "magpie") == row_before
+    assert provider_api.credential_file.exists()
+    assert _files(tmp_path) == files_before
+
+    # A read keeps answering: the refusal is a write rule, not a load failure.
+    listed = provider_api.client.get("/api/agent/providers")
+    assert listed.status_code == 200
+    view = listed.json()["providers"][0]
+    assert (view["providerId"], view["credentialConfigured"]) == ("magpie", True)
+
+
+def test_the_same_delete_removes_the_file_while_the_root_resolves(provider_api):
+    """The control: with a root, DELETE still removes the row and the file."""
+    created = provider_api.client.post(
+        "/api/agent/providers", json=_provider_body(apiKey=SECRET_VALUE)
+    )
+    assert created.status_code == 201
+    assert provider_api.credential_file.exists()
+
+    deleted = provider_api.client.delete("/api/agent/providers/magpie")
+
+    assert deleted.status_code == 204
+    assert _row(provider_api.db_path, "magpie") is None
+    assert not provider_api.credential_file.exists()
+    assert list((provider_api.config_root / "agent-providers").iterdir()) == []
 
 
 def test_provider_credentials_live_under_the_config_dir(monkeypatch, tmp_path):
