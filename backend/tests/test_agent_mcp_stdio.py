@@ -64,6 +64,7 @@ class McpHarness:
         authorized_thread_revision: int | None = None,
         ready_path: Path | None = None,
         db_path: Path | str = "unused.sqlite3",
+        write_wait_seconds: float | None = None,
     ) -> None:
         self.store = MemoryAgentStore()
         self.catalog = catalog
@@ -106,6 +107,7 @@ class McpHarness:
             stdin=self.stdin,  # type: ignore[arg-type]
             stdout=self.stdout,
             log=self.log,
+            write_wait_seconds=write_wait_seconds,
         )
         self.exit_code: int | None = None
         self._thread = threading.Thread(target=self._run, name="mcp-server", daemon=True)
@@ -322,6 +324,60 @@ def test_cancelled_call_drops_its_result() -> None:
             time.sleep(0.01)
         assert "dropping result" in mcp.log.getvalue()
     assert not any(frame.get("id") == 7 for frame in mcp.frames())
+
+
+# ---------------------------------------------------------------------------
+# One write at a time per run, with a bounded wait (#149 R-03)
+# ---------------------------------------------------------------------------
+
+
+def _await_state(mcp: "McpHarness", state: str, timeout: float = 5) -> None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if mcp.runs.get_run(mcp.run_id).state == state:
+            return
+        time.sleep(0.01)
+    raise AssertionError(
+        f"run never reached {state}: {mcp.runs.get_run(mcp.run_id).state} "
+        f"log={mcp.log.getvalue()}"
+    )
+
+
+def test_a_second_write_does_not_queue_behind_an_unanswered_confirmation() -> None:
+    """The write slot is held while a decision is waited for, but not forever.
+
+    Before the fix the second call blocked on a plain ``threading.Lock``: no
+    timeout, no cancel, nothing the model could react to until the first call's
+    wait ended. It now gives up with a named failure bounded by the same window
+    the first call may wait in.
+    """
+
+    catalog = build_default_catalog()
+    note_writes = tuple(
+        spec.name for spec in catalog.all() if spec.name in ("note.create", "note.patch")
+    )
+    assert note_writes
+    with McpHarness(
+        catalog=catalog, selected_tools=note_writes, write_wait_seconds=0.05,
+    ) as mcp:
+        mcp.initialize()
+        # 1. A real write proposal: the server holds the slot while it waits.
+        mcp.send({"jsonrpc": "2.0", "id": 11, "method": "tools/call",
+                  "params": {"name": "note_create",
+                             "arguments": {"title": "循环不变量", "body": "保持区间不变。"}}})
+        _await_state(mcp, "awaiting_confirmation")
+
+        # 2. A second write call: bounded, named failure instead of a queue.
+        second = mcp.call(12, "tools/call",
+                          {"name": "note_create",
+                           "arguments": {"title": "第二条", "body": "第二条正文。"}})
+
+    error = second["result"]
+    assert error["isError"] is True
+    assert error["structuredContent"]["error"]["code"] == "TOOL_BUSY"
+    assert error["structuredContent"]["error"]["reason"] == "write_busy"
+    # The first call was never answered (still waiting when the stream closed).
+    assert not any(frame.get("id") == 11 for frame in mcp.frames())
 
 
 # ---------------------------------------------------------------------------
