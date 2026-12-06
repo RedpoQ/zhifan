@@ -132,13 +132,13 @@
 | 独立审查触发条件 | 采纳 [REVIEW_POLICY.md](REVIEW_POLICY.md) §2（默认不派，按需触发），同步更新 [AGENTS.md](../AGENTS.md) §Review | [DECISIONS.md](DECISIONS.md) |
 | 一级导航形态 | 采纳单一学习线程入口（「开始新学习」→ `/`），取消四项一级导航硬约束，同步更新 [PRD.md](PRD.md) §5 与 [UX_BASELINE.md](UX_BASELINE.md)；`/` 打开后的内容形态另见 §7.2 | [DECISIONS.md](DECISIONS.md) |
 | 无模型学习的产品地位 | 采纳 `DEF-07` 与 [`ADR-ai-native-single-track`](decisions/ADR-ai-native-single-track.md)：只维护一条 AI 原生学习主线，取消无模型独立学习闭环承诺；确定性能力保留，入口与测试契约收敛在 `#278`（2026-11-30） | [DECISIONS.md](DECISIONS.md) |
+| 交互基准（原 issue `#133` 三栏定版） | 2026-11-29 裁决为 `state:归档候选`：旧三栏方案会推翻已合并的 #237，现行交互以 #216 A2 单视图三态为准 | [DECISIONS.md](DECISIONS.md) 2026-11-29 第 9 条 |
 
 ### 7.2 未裁决（2026-11-25、2026-11-28 核对新增，裁决前不要选边）
 
 | 主题 | 双方 | 临时处置 |
 | --- | --- | --- |
 | `/` 入口内容形态 | [PRD.md](PRD.md) §5「主入口直接进入共享学习线程工作区（`/`）」↔ 实现：`/` 是今日学习台，线程工作区在 `/threads/:threadId`（#223 合并后，见 [CURRENT_PRODUCT_SCOPE.md](CURRENT_PRODUCT_SCOPE.md) §3） | 按实现读代码、按 PRD 引用产品承诺；差异正文只在 [UX_BASELINE.md](UX_BASELINE.md) 入口小节，两侧都不当新规范 |
-| 交互基准 | issue `#133`「三栏定版…唯一基准」↔ [PR #135](https://github.com/RedpoQ/zhifan-learning/pull/135)（`DRAFT`，按相关内容自由开窗） | 按 `#133` 现状实施前需先裁决；不把任一侧当新规范写入文档 |
 | Exam/Mastery 是否参与 Policy 选择 | [PRODUCT_CHARTER.md](PRODUCT_CHARTER.md) §7「不同之处主要在 Policy」↔ [DETERMINISTIC_POLICY_CONTRACT.md](DETERMINISTIC_POLICY_CONTRACT.md)「Goal mode (exam/mastery) … not selection-active」 | 改 Policy 前必须先裁决；现状以合同为准（模式不参与选择） |
 
 本表是职责索引，不新增放行标准。任务授权与风险边界只按 [GIT_WORKFLOW](GIT_WORKFLOW.md)；历史任务授权不能套用到新任务。

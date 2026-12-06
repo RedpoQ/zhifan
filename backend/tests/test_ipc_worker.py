@@ -1,8 +1,15 @@
-"""Subprocess tests for the desktop IPC worker (NDJSON over stdio)."""
+"""Subprocess tests for the desktop IPC worker (NDJSON over stdio).
+
+Most of this file drives ``python -u -m app.ipc_worker`` as a real subprocess.
+The quit-path checks at the end drive ``Worker.run`` in process instead, because
+they need a service composition the subprocess cannot be handed from outside.
+"""
 
 from __future__ import annotations
 
+import asyncio
 import base64
+import io
 import json
 import os
 import queue
@@ -10,6 +17,7 @@ import subprocess
 import sys
 import threading
 import time
+import types
 from itertools import count
 from pathlib import Path
 
@@ -543,3 +551,118 @@ def test_conversation_history_returns_artifact_ids_over_desktop_ipc(tmp_path: Pa
         assert [item["artifactId"] for item in artifacts] == ["art_ipc_old"]
     finally:
         worker.close()
+
+
+# ---------------------------------------------------------------------------
+# Quit path: stop accepting calls, converge live runs, then leave
+# ---------------------------------------------------------------------------
+
+
+class _ScriptedStdin:
+    """The desktop shell's stdin pipe, already holding the frames it will send."""
+
+    def __init__(self, frames: bytes) -> None:
+        self.buffer = io.BytesIO(frames)
+
+
+def _drive_worker(monkeypatch: pytest.MonkeyPatch, frames: bytes) -> list[dict]:
+    """Run the real worker loop in process over scripted frames."""
+
+    from app import ipc_worker
+    from app.main import app
+
+    out = io.BytesIO()
+    monkeypatch.setattr(sys, "stdin", _ScriptedStdin(frames))
+    asyncio.run(ipc_worker.Worker(app, ipc_worker.FrameWriter(out)).run())
+    return [json.loads(line) for line in out.getvalue().splitlines()]
+
+
+def _fake_services(shutdown) -> types.SimpleNamespace:
+    return types.SimpleNamespace(runs=types.SimpleNamespace(shutdown=shutdown))
+
+
+@pytest.mark.parametrize("frames", [b"", b'{"op": "shutdown"}\n'])
+def test_quit_converges_live_runs_before_leaving(
+    monkeypatch: pytest.MonkeyPatch, frames: bytes
+) -> None:
+    """EOF and ``shutdown`` both settle this session's runs before the exit.
+
+    A POSIX DSH child is spawned with ``start_new_session=True``, so nothing
+    else can stop it once the worker is gone.
+    """
+
+    from app import ipc_worker
+    from app.services.agent import wiring
+
+    calls: list[dict] = []
+    monkeypatch.setattr(
+        wiring, "peek_services", lambda: _fake_services(lambda **kwargs: calls.append(kwargs))
+    )
+
+    emitted = _drive_worker(monkeypatch, frames)
+
+    assert [frame["op"] for frame in emitted] == ["ready"]
+    assert calls == [
+        {
+            "reason": ipc_worker.SHUTDOWN_REASON,
+            "timeout_seconds": ipc_worker.SHUTDOWN_TIMEOUT_SECONDS,
+            # The desktop shell force-kills this process 5 s after asking it to
+            # quit, so converging has to fit in a shorter total budget.
+            "total_deadline_seconds": ipc_worker.SHUTDOWN_BUDGET_SECONDS,
+        }
+    ]
+    # lib.rs waits IPC_STOP_TIMEOUT = 10 s before force-killing this process, and a
+    # state write that waits on a locked database can eat several seconds on its own.
+    assert ipc_worker.SHUTDOWN_BUDGET_SECONDS <= 8.0
+    assert ipc_worker.SHUTDOWN_BUDGET_SECONDS < 10.0
+
+
+def test_call_after_the_quit_frame_is_not_served(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The loop stops accepting calls before it converges anything."""
+
+    from app.services.agent import wiring
+
+    calls: list[dict] = []
+    monkeypatch.setattr(
+        wiring, "peek_services", lambda: _fake_services(lambda **kwargs: calls.append(kwargs))
+    )
+
+    emitted = _drive_worker(
+        monkeypatch,
+        b'{"op": "shutdown"}\n'
+        b'{"op": "call", "id": "after-quit", "method": "GET", "path": "/health"}\n',
+    )
+
+    assert [frame["op"] for frame in emitted] == ["ready"]
+    assert len(calls) == 1
+
+
+def test_quit_survives_runs_that_fail_to_converge(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A failing convergence is logged, never a reason to keep the process alive.
+
+    The next startup reconcile is the fallback, so the quit must not be blocked
+    by a store that is already gone.
+    """
+
+    from app.services.agent import wiring
+
+    def explode(**kwargs: object) -> None:
+        raise RuntimeError("the store is already closed")
+
+    monkeypatch.setattr(wiring, "peek_services", lambda: _fake_services(explode))
+
+    emitted = _drive_worker(monkeypatch, b'{"op": "shutdown"}\n')
+
+    assert [frame["op"] for frame in emitted] == ["ready"]
+
+
+def test_quit_without_wired_services_is_a_no_op(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Agent wiring can legitimately be absent (failed startup); the quit still quits."""
+
+    from app.services.agent import wiring
+
+    monkeypatch.setattr(wiring, "peek_services", lambda: None)
+
+    emitted = _drive_worker(monkeypatch, b'{"op": "shutdown"}\n')
+
+    assert [frame["op"] for frame in emitted] == ["ready"]

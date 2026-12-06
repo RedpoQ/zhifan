@@ -21,6 +21,7 @@ which the UI can show truthfully.
 from __future__ import annotations
 
 import logging
+import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Callable, Mapping, Protocol, Sequence
@@ -50,6 +51,7 @@ from app.services.agent.run_errors import (
     RunNotFound,
 )
 from app.services.agent.run_events import RunEventWriter
+from app.services.agent.run_shutdown import stop_runtimes
 from app.services.agent.runtime_adapter import (
     ACTIVE_RUN_STATES,
     FINISH_REASON_TO_STATE,
@@ -434,14 +436,22 @@ class RunService:
         self._terminate(run_id, reason=reason)
         return cancelled
 
-    def shutdown(self, *, reason: str = "shutdown", timeout_seconds: float = 5.0) -> None:
+    def shutdown(
+        self,
+        *,
+        reason: str = "shutdown",
+        timeout_seconds: float = 5.0,
+        total_deadline_seconds: float | None = None,
+    ) -> None:
         """Converge live runs to ``interrupted``, then stop their runtimes.
 
-        The state change comes first so a graceful quit is not reported as a
-        running run that later "disappears". The startup reconcile then finds
-        nothing to do, and a crash that skips this still converges.
+        The state change comes first so a graceful quit is never reported as a
+        running run that later "disappears"; stopping the runtimes is budgeted
+        in ``run_shutdown`` because the shell kills this process shortly after
+        the quit request.
         """
 
+        deadline = None if total_deadline_seconds is None else time.monotonic() + total_deadline_seconds
         for run_id in list(self._handles):
             try:
                 self._finish(
@@ -454,15 +464,17 @@ class RunService:
                 )
             except Exception:  # noqa: BLE001 - shutdown must not raise
                 logger.exception("failed to converge run %s on shutdown", run_id)
-            handle = self._handles.pop(run_id, None)
-            adapter = self._adapters.pop(run_id, None)
-            if handle is None or adapter is None:
-                continue
-            try:
-                adapter.cancel(handle, reason=reason)
-                adapter.close(handle, timeout_seconds=timeout_seconds)
-            except Exception:  # noqa: BLE001 - shutdown must not raise
-                logger.exception("failed to close runtime for run %s", run_id)
+
+        pending = [
+            (run_id, self._handles.pop(run_id, None), self._adapters.pop(run_id, None))
+            for run_id in list(self._handles)
+        ]
+        stop_runtimes(
+            [(run_id, handle, adapter) for run_id, handle, adapter in pending if adapter is not None],
+            reason=reason,
+            timeout_seconds=timeout_seconds,
+            deadline=deadline,
+        )
         self._handles.clear()
 
     def reconcile_after_restart(self) -> list[RunRecord]:

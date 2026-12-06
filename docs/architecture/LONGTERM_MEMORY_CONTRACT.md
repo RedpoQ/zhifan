@@ -1,8 +1,9 @@
 # 长期记忆契约（分层 / 选择 / 作用域 / 与 DSH 的边界）
 
-状态：`DRAFT` — 设计交付物，**尚未裁决、尚无实现**。按 [docs/README.md](../README.md) §1，`DRAFT` 不得作为
-验收依据；裁决通过且实现落地后，随实现 PR 把它与
-[CURRENT_PRODUCT_SCOPE.md](../CURRENT_PRODUCT_SCOPE.md) 一起改成 `ACTIVE`。
+状态：`DRAFT` — 设计交付物，**§11 仍有未裁决项**，所以本文件仍不是验收依据（[docs/README.md](../README.md) §1）。
+实现进度与状态分开记：**M1 召回投影已实现并接线**（#487 → PR #490，`recall_projection.py` 被
+`learning_context.py` 调用）；**M2（#488）未开工**，取决于 §11 第 3、4 项。§11 全部裁决后，随实现 PR
+把本文件与 [CURRENT_PRODUCT_SCOPE.md](../CURRENT_PRODUCT_SCOPE.md) 一起改成 `ACTIVE`。
 本文件是 [#148](https://github.com/RedpoQ/zhifan-learning/issues/148) 的交付物，答案是「选择策略与作用域规则」，
 不是「新记忆存储」。
 
