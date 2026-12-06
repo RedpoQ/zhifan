@@ -101,7 +101,7 @@ class RecordingLLM:
         self.response = response
         self.prompt = self.context = ""
 
-    def answer_with_context(self, *, question, context):
+    def answer_with_context(self, *, question, context, **kwargs: object):
         self.prompt, self.context = question, context
         return self.response
 

@@ -3,10 +3,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createRun } from '@/lib/clients/agent'
 import { generateUnitExplanation } from '@/lib/clients/artifacts'
 import { generatePracticePack } from '@/lib/clients/study-threads'
+import { generateQuestions } from '@/lib/api'
 import {
   AGENT_RUN_START_TIMEOUT_MS,
   EXPLAINER_GENERATION_TIMEOUT_MS,
   PRACTICE_PACK_TIMEOUT_MS,
+  QUESTION_GENERATION_TIMEOUT_MS,
   REQUEST_BUDGET_MARGIN_MS,
 } from '@/lib/request-timeouts'
 
@@ -55,9 +57,16 @@ describe('慢路由的等待上限', () => {
     expect(AGENT_RUN_START_TIMEOUT_MS).toBeGreaterThan(30_000)
   })
 
+  it('出题等满一次模型调用（120 s）再加余量', async () => {
+    await generateQuestions('unit-1')
+    expect(sentTimeout()).toBe(QUESTION_GENERATION_TIMEOUT_MS)
+    expect(QUESTION_GENERATION_TIMEOUT_MS).toBeGreaterThan(120_000)
+  })
+
   it('余量是一个固定值，不是每处各写一个数', () => {
     expect(EXPLAINER_GENERATION_TIMEOUT_MS - 120_000).toBe(REQUEST_BUDGET_MARGIN_MS)
     expect(PRACTICE_PACK_TIMEOUT_MS - 240_000).toBe(REQUEST_BUDGET_MARGIN_MS)
     expect(AGENT_RUN_START_TIMEOUT_MS - 30_000).toBe(REQUEST_BUDGET_MARGIN_MS)
+    expect(QUESTION_GENERATION_TIMEOUT_MS - 120_000).toBe(REQUEST_BUDGET_MARGIN_MS)
   })
 })

@@ -160,6 +160,23 @@ def get_questions(learning_unit_id: str) -> QuestionListResponse:
     )
 
 
+def _llm_failed_message(reason: str | None) -> str:
+    """The 502 sentence, with the cause when the model path named one.
+
+    #522: a reply cut off by the completion budget and a provider that refused
+    answer both used to arrive as the same sentence, so the only way to tell them
+    apart was a log that did not exist. ``reason`` carries finish reason, reply
+    length and parse position, and never the prompt.
+    """
+
+    if not reason:
+        return "模型这次没有返回可用的题目；未保存任何题目，可以重试。"
+    return (
+        f"模型这次没有返回可用的题目：{reason.strip().rstrip('。.；')}；"
+        "未保存任何题目，可以重试。"
+    )
+
+
 @router.post(
     "/learning-units/{learning_unit_id}/generate-questions",
     response_model=GenerateQuestionsResponse,
@@ -211,7 +228,7 @@ def generate_questions(learning_unit_id: str) -> GenerateQuestionsResponse:
             status_code=502,
             detail={
                 "code": "LLM_FAILED",
-                "message": "模型这次没有返回可用的题目；未保存任何题目，可以重试。",
+                "message": _llm_failed_message(generated.llm_failure),
             },
         )
 

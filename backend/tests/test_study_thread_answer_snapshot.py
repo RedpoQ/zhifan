@@ -46,7 +46,9 @@ class RecordingClient:
         self.output = output
         self.calls: list[str] = []
 
-    def answer_with_context(self, *, question: str, context: str) -> str:  # noqa: ARG002
+    def answer_with_context(
+        self, *, question: str, context: str, **kwargs: object
+    ) -> str:  # noqa: ARG002
         self.calls.append(context)
         return self.output
 
@@ -309,7 +311,9 @@ def test_failed_model_commentary_keeps_the_answer_readable_and_exportable(
     )["submission"]
 
     class BlankClient(RecordingClient):
-        def answer_with_context(self, *, question: str, context: str) -> str:
+        def answer_with_context(
+        self, *, question: str, context: str, **kwargs: object
+    ) -> str:
             self.calls.append(context)
             return "   "
 

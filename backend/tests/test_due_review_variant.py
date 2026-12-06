@@ -60,7 +60,9 @@ class StubProvider:
         self.on_call = on_call
         self.calls: list[tuple[str, str]] = []
 
-    def answer_with_context(self, *, question: str, context: str) -> str:
+    def answer_with_context(
+        self, *, question: str, context: str, **kwargs: object
+    ) -> str:
         self.calls.append((question, context))
         if self.on_call is not None:
             self.on_call()

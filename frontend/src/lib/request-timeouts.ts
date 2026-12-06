@@ -35,6 +35,15 @@ export const EXPLAINER_GENERATION_TIMEOUT_MS = 120_000 + REQUEST_BUDGET_MARGIN_M
 export const PRACTICE_PACK_TIMEOUT_MS = 2 * 120_000 + REQUEST_BUDGET_MARGIN_MS
 
 /**
+ * `POST /api/learning-units/{id}/generate-questions`
+ *
+ * 后端：`backend/app/services/question_llm_service.py::QUESTION_GENERATION_TIMEOUT_SECONDS = 120`
+ * （一次模型调用；实测 33.9 s / 42.6 s。旧路径吃传输默认值，后端还在跑、
+ * 前端先判超时，用户拿不到那一题 —— #522）。
+ */
+export const QUESTION_GENERATION_TIMEOUT_MS = 120_000 + REQUEST_BUDGET_MARGIN_MS
+
+/**
  * `POST /api/agent/runs`
  *
  * 后端：`backend/app/services/agent/dsh_launch.py::initialize_timeout_seconds = 30`
