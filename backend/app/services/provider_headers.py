@@ -86,6 +86,13 @@ def session_header_for(base_url: str) -> str | None:
     return None
 
 
+def _has_header(headers: Mapping[str, str], name: str) -> bool:
+    """HTTP header names are case-insensitive, so a caller's ``X-Foo`` counts."""
+
+    wanted = name.lower()
+    return any(existing.lower() == wanted for existing in headers)
+
+
 def request_headers(
     base_url: str,
     *,
@@ -102,11 +109,11 @@ def request_headers(
     """
 
     merged = dict(headers or {})
-    if api_key is not None:
-        merged.setdefault("Authorization", f"Bearer {api_key}")
+    if api_key is not None and not _has_header(merged, "Authorization"):
+        merged["Authorization"] = f"Bearer {api_key}"
     name = session_header_for(base_url)
-    if name is not None:
-        merged.setdefault(name, (session_id or "").strip() or default_session_id())
+    if name is not None and not _has_header(merged, name):
+        merged[name] = (session_id or "").strip() or default_session_id()
     return merged
 
 
