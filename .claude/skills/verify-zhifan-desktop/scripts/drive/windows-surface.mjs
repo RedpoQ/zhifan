@@ -42,6 +42,25 @@ export const meta = {
 
 const TOPIC = '为什么天是蓝的'
 const MIN_WINDOW = 320
+// A shipped package starts its own Python worker. Until that worker answers, the
+// today desk renders a starting placeholder and none of the ids below exist, so a
+// read taken right after the window appears reports a cold window as a rendering
+// failure. Wait for a settled surface, and treat the app's own give-up state as
+// settled too: then the checks report the real reason instead of a race.
+const READY_MARKERS = ['today-topic-input', '本地服务未能启动']
+const READY_TIMEOUT_MS = Number(process.env.ZHIFAN_CUA_READY_MS ?? 90000)
+
+async function waitForSettledSurface(desktop, notes) {
+  const started = Date.now()
+  let read = await desktop.read()
+  while (Date.now() - started < READY_TIMEOUT_MS) {
+    if (READY_MARKERS.some((marker) => read.tree.includes(marker))) break
+    await new Promise((resolve) => setTimeout(resolve, 1000))
+    read = await desktop.read()
+  }
+  notes.push(`settle: ${Date.now() - started}ms tree=${read.elementCount} elements`)
+  return read
+}
 
 export default async function run(context) {
   const { evidence, packagePath, withInput = false, notes = [] } = context
@@ -91,7 +110,7 @@ export default async function run(context) {
 
   let failure = null
   try {
-    const first = await desktop.read()
+    const first = await waitForSettledSurface(desktop, notes)
     check('window: 有标题', first.title.length > 0, first.title)
     check(
       'window: 真实几何而非最小化哨兵',
