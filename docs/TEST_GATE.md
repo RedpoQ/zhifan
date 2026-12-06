@@ -162,13 +162,29 @@ bash scripts/verify.sh full
 
 ### Host-wide heavy verification concurrency
 
-One 32 GB machine runs the local worktrees and all four self-hosted CI runners,
+One 16 GB machine runs the local worktrees and all four self-hosted CI runners,
 so the limit that keeps it stable is host-wide, not per process. `verify.sh`
-takes a slot before any heavy stage from `$HOME/.cache/zf/heavy-slots`, reached
-identically by a local run and by a CI checkout under `ci-runner*/_work`:
+takes a slot before any heavy stage, from a pool chosen by consumer under
+`$HOME/.cache/zf/heavy-slots/<consumer>`:
 
-- **two** verification slots, **one** Rust slot, acquired in that order so the
-  two pools cannot deadlock; a slot is released when the process exits.
+- **local** (a worktree a human is watching): **one** verification slot and
+  **one** Rust slot, acquired in that order so the two pools cannot deadlock;
+  a slot is released when the process exits.
+- **ci** (`GITHUB_ACTIONS` set): **two** verification slots and **two** Rust
+  slots. CI fails fast instead of queuing: the wait budget is 900 s against the
+  local 2400 s, so a runner is freed for a rerun rather than hanging until
+  GitHub cancels the job.
+
+The split exists because one shared 2 + 1 pool starved CI: a local full run held
+a slot while four runners queued, and #547's backend and #549's tauri job both
+died with `waited 2400s for a verify slot` without a code defect. 1 local +
+2 CI is three concurrent suites, which is what this host carries safely.
+
+A `verify.sh` started from inside a `verify.sh` stage —
+`backend/tests/test_verify_script.py` does exactly this — reuses the pools its
+enclosing run already holds instead of asking for a second reservation, which on
+the one-slot local pool would wait out the budget behind its own parent. It
+still acquires any pool the parent did not take.
 - heavy stages run in their own `systemd-run --user --scope` with
   `MemoryHigh=8G` and `MemoryMax=12G`, so an oversized test is throttled and
   killed inside the scope instead of being charged against the agents that

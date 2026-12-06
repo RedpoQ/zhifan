@@ -464,12 +464,25 @@ try_pool() {
 
 acquire_slot() {
   local pool="$1" count="$2" base="$3" label="$4"
+  # A test that runs verify.sh from inside verify.sh (backend/tests/test_verify_script.py
+  # does exactly that) would ask for a second slot and wait out SLOT_WAIT behind its own
+  # parent. The parent records which pools it already holds, so a nested run reuses a pool
+  # reservation it inherits -- the nested run already executes inside the parent's scope,
+  # where a second reservation buys nothing and deadlocks -- and still acquires any pool
+  # the parent did not take (a nested `tauri` run must still reserve `rust`, or the Rust
+  # concurrency cap disappears). test_verify_script.py asserts nothing about slot output.
+  if [ -n "${ZF_HEAVY_SLOT_HELD:-}" ] \
+     && [[ " ${ZF_HEAVY_SLOT_HELD} " == *" ${pool} "* ]]; then
+    printf '   -> %s slot: pool=%s reused from the enclosing run\n' "$label" "$pool" | tee -a "$LOG"
+    return 0
+  fi
   mkdir -p "$SLOT_DIR" || blocked "cannot create $SLOT_DIR"
   local deadline=$((SECONDS + SLOT_WAIT)) index
   while :; do
     if try_pool "$pool" "$count" "$base"; then
       index=$((SLOT_FD - base + 1))
       printf '   -> %s slot: pool=%s %s/%s\n' "$label" "$pool" "$index" "$count" | tee -a "$LOG"
+      export ZF_HEAVY_SLOT_HELD="${ZF_HEAVY_SLOT_HELD:+$ZF_HEAVY_SLOT_HELD }$pool"
       return 0
     fi
     if [ "$SECONDS" -ge "$deadline" ]; then
