@@ -221,6 +221,15 @@ class ToolSpec:
 
 
 def require_argument(arguments: Mapping[str, object], key: str) -> str:
+    """A required, non-blank string argument.
+
+    ``required`` and ``type`` are the declared schema's business and the execution
+    gate enforces them (#484); this function stays for the one part no keyword can
+    state — *non-blank*. ``minLength: 1`` accepts a string of spaces, and the gate
+    has no ``pattern``, so ``" "`` would reach the domain as a real id. Refusing it
+    here is not a second copy of the schema rule; it is the part of "required" the
+    schema cannot express.
+    """
     value = arguments.get(key)
     if not isinstance(value, str) or not value.strip():
         raise ToolNotAllowed(
@@ -241,18 +250,6 @@ def string_argument(arguments: Mapping[str, object], key: str) -> str:
     if not isinstance(value, str):
         raise ToolNotAllowed(
             f"argument '{key}' is required",
-            detail={"reason": "invalid_arguments", "argument": key},
-        )
-    return value
-
-
-def optional_positive_int(arguments: Mapping[str, object], key: str) -> int | None:
-    value = arguments.get(key)
-    if value is None:
-        return None
-    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
-        raise ToolNotAllowed(
-            f"argument '{key}' must be a positive integer",
             detail={"reason": "invalid_arguments", "argument": key},
         )
     return value

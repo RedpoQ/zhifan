@@ -5,8 +5,9 @@ What these tests protect:
 * a wired tool returns the *stored* id and revision — never a "done" without one
   (§7.1 rule 3), and the row is readable through the owning domain service;
 * the arguments the tool layer must not swallow are refused instead of dropped:
-  a non-empty ``goalIds`` (§7.2) and any ``patch`` key other than
-  ``title`` / ``body`` (§7.3);
+  a ``goalIds`` key (§7.2) and any ``patch`` key other than ``title`` / ``body``
+  (§7.3). Since #503 the refusal is the declared ``input_schema`` at the execution
+  edge and nowhere else; no handler keeps a second copy of those rules;
 * the idempotency key has exactly one source — ``command.idempotency_key`` — and
   it reaches the domain as ``idempotency_key`` / ``dedupe_key`` (§7.1 rule 2);
 * a domain refusal travels untouched: ``note.patch`` on a stale revision raises
@@ -37,7 +38,6 @@ from app.services.agent.tools import (
     ToolNotAllowed,
     build_default_catalog,
 )
-from app.services.agent.tools.notes import NOTE_PATCH_KEYS
 from app.storage import init_database
 from tests.agent_support import default_profile, make_services
 
@@ -206,11 +206,11 @@ def test_create_still_refuses_goal_ids_from_an_old_prompt(db_path: Path) -> None
     A refusal is still the only honest answer (creating the note without the
     link would let the caller believe it exists). Since #484 the refusal comes
     from the schema gate on the execution edge, so this entry answers exactly
-    what the MCP entry has answered since #479 - ``additionalProperties`` - and
-    the handler's older ``_reject_goal_ids`` guard is no longer reached from any
-    edge (deleting it needs its own argument; §7.2 keeps it for now). The step
-    that does work is still in the tool description the model is shown, which is
-    why the guidance does not depend on this message alone.
+    what the MCP entry has answered since #479 - ``additionalProperties``. #503
+    deleted the handler's ``_reject_goal_ids`` guard because that gate had made
+    it unreachable from every edge; the rule is now stated once, in the schema.
+    The step that does work is still in the tool description the model is shown,
+    which is why the guidance does not depend on this message alone.
     """
 
     harness = Harness(db_path)
@@ -325,7 +325,7 @@ def test_patch_refuses_an_unknown_key_and_leaves_the_revision(
     assert excinfo.value.detail["reason"] == "invalid_arguments"
     # The schema declares the whitelist (#479), so the gate names the key it
     # refuses. The handler's own whitelist check -- which listed every unknown
-    # key at once -- is no longer reached from an execution edge.
+    # key at once -- was deleted in #503: the gate had made it unreachable.
     assert excinfo.value.detail["argument"] == "patch.folderId"
     assert excinfo.value.detail["rule"] == "additionalProperties"
     assert "folderId" in str(excinfo.value)
@@ -362,9 +362,16 @@ def test_patch_propagates_the_domain_revision_conflict(db_path: Path) -> None:
 
 
 def test_patch_only_accepts_the_declared_keys() -> None:
-    # The whitelist is stated once next to the handler; this pins the two names
-    # the schema and the handler have to agree on.
-    assert NOTE_PATCH_KEYS == ("title", "body")
+    # The whitelist has exactly one owner: the declared ``patch`` schema. A second
+    # copy in Python would be a rule nothing enforces and everything can drift
+    # from, so #503 removed the handler's and this pins the remaining one.
+    spec = build_default_catalog().require(NOTE_PATCH)
+    properties = spec.input_schema["properties"]
+    assert isinstance(properties, dict)
+    patch = properties["patch"]
+    assert isinstance(patch, dict)
+    assert patch["additionalProperties"] is False
+    assert sorted(patch["properties"]) == ["body", "title"]
 
 
 # ---------------------------------------------------------------------------

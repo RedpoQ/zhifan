@@ -13,12 +13,17 @@ dispatcher supplies its open transaction the handler uses
 with its receipt and event. The stop conditions live here because they are the
 tool layer's own judgement calls:
 
-* a non-empty ``goalIds`` is refused rather than dropped (§7.2): ``create_note``
-  has no goal-link parameter, so creating the note anyway would let the caller
-  believe the link exists. The schema does not offer ``goalIds`` at all — a knob
-  only empty values survive is a trap the model walks into;
+* a ``goalIds`` key is refused rather than dropped (§7.2): ``create_note`` has no
+  goal-link parameter, so creating the note anyway would let the caller believe
+  the link exists. The schema does not declare the key, so the execution gate
+  refuses it; a refusal only empty values survive would be a trap the model walks
+  into;
 * ``patch`` is a whitelist, not a free-form object (§7.3): anything other than
-  ``title`` / ``body`` addresses fields owned by another write path.
+  ``title`` / ``body`` addresses fields owned by another write path. The whitelist
+  is the declared ``patch`` schema — the one statement of it, enforced at the
+  execution edge — so the handler reads the two keys and states the rule nowhere
+  a second time. What stays here is the one thing no schema can express: the
+  patch may only address the note and revision this run was previewed with.
 
 ``note.link`` stays a declaration on purpose (§7.4): ``note_links`` are derived
 from the body's ``[[wikilink]]`` by one writer, so registering a second one here
@@ -46,13 +51,6 @@ from app.services.agent.tools.spec import (
     unwired,
 )
 
-#: The only keys ``note.patch`` may carry (contracts §7.3). A free-form patch
-#: object would let the caller address fields the note service does not own
-#: (revision, dedupe key, deletion), so the accepted set is stated once here and
-#: any other key is refused by name instead of being dropped.
-NOTE_PATCH_KEYS: tuple[str, ...] = ("title", "body")
-
-
 def _note_result(write: Mapping[str, object]) -> ToolResult:
     """Report the note the service read back, not the arguments (contracts §7.1 rule 3)."""
     note = write.get("note")
@@ -68,30 +66,6 @@ def _note_result(write: Mapping[str, object]) -> ToolResult:
     )
 
 
-def _reject_goal_ids(arguments: Mapping[str, object]) -> None:
-    """Refuse a non-empty ``goalIds`` instead of silently dropping it (§7.2).
-
-    ``create_note`` has no goal-link parameter, and goal links are a separate
-    relation. Creating the note anyway would let the caller believe the link
-    exists. The schema no longer offers ``goalIds`` (the model must not be shown
-    a knob that only empty values survive), so this stays for an older caller
-    and answers with the step that does work rather than a bare "cannot".
-    """
-    goal_ids = arguments.get("goalIds")
-    if goal_ids is None:
-        return
-    if not isinstance(goal_ids, list):
-        raise ToolNotAllowed(
-            "argument 'goalIds' must be an array",
-            detail={"reason": "invalid_arguments", "argument": "goalIds"},
-        )
-    if goal_ids:
-        raise ToolNotAllowed(
-            "note.create takes no goal links: create the note, then link it to goals",
-            detail={"reason": "invalid_arguments", "argument": "goalIds"},
-        )
-
-
 def _note_create_plan(
     arguments: Mapping[str, object],
     run_context: Mapping[str, object] | None = None,
@@ -100,15 +74,15 @@ def _note_create_plan(
 
     ``body`` is the model's Markdown and maps to the domain's ``body_markdown``;
     the note id is assigned by the service. Only ``title`` / ``body`` are carried:
-    ``goalIds`` is not a create parameter, so a non-empty one is refused before
-    anything is proposed (creating without the link would be a silent lie).
-    ``run_context`` is unused: a create has no existing object to bind.
+    ``goalIds`` is not a create parameter and is not declared in the schema, so
+    the execution gate refuses it before anything is proposed (creating without
+    the link would be a silent lie). ``run_context`` is unused: a create has no
+    existing object to bind.
     """
 
     _ = run_context
     title = require_argument(arguments, "title")
     body = string_argument(arguments, "body")
-    _reject_goal_ids(arguments)
     return ProposalPlan(payload={"title": title, "body": body})
 
 
@@ -118,25 +92,25 @@ def _note_patch_plan(
 ) -> ProposalPlan:
     """The one validated shape a patch proposal shows and later executes.
 
-    A whitelist, not a free-form object (§7.3): anything other than ``title`` /
-    ``body`` addresses a field owned by another write path. The note id and the
-    revision the user reviewed are both part of the plan, and the revision is
+    A whitelist, not a free-form object (§7.3): the accepted keys and their types
+    are the declared ``patch`` schema, enforced by the execution gate, so this
+    function carries the two keys and does not restate the rule. The note id and
+    the revision the user reviewed are both part of the plan, and the revision is
     also the proposal's target so the confirmation binds that exact version.
 
-    When a run context is supplied (the Native proposal path), the pair must be
+    Two checks stay here because no ``input_schema`` can express them: the note id
+    has to be non-blank (the schema declares a string, not a non-blank string),
+    and when a run context is supplied (the Native proposal path) the pair must be
     exactly the server-verified binding that run was previewed with
     (``learningContext.stamp`` written after ``require_same_context``). A model
     that names some other note id or version is refused before anything is
     proposed; the model's own arguments never grant scope.
     """
 
+    # ``require_argument`` refuses a blank id; ``minLength`` cannot, because a
+    # blank string is whitespace the gate would accept.
     note_id = require_argument(arguments, "noteId").strip()
-    expected = arguments.get("expectedRevision")
-    if isinstance(expected, bool) or not isinstance(expected, int) or expected < 1:
-        raise ToolNotAllowed(
-            "argument 'expectedRevision' must be a positive integer",
-            detail={"reason": "invalid_arguments", "argument": "expectedRevision"},
-        )
+    expected = int(arguments["expectedRevision"])  # the gate: integer >= 1
     if run_context is not None:
         binding = note_binding_from_context(run_context)
         if binding is None:
@@ -154,30 +128,13 @@ def _note_patch_plan(
                     "boundRevision": binding[1],
                 },
             )
-    patch = arguments.get("patch")
-    if not isinstance(patch, Mapping):
-        raise ToolNotAllowed(
-            "argument 'patch' must be an object",
-            detail={"reason": "invalid_arguments", "argument": "patch"},
-        )
-    unknown = sorted(str(key) for key in patch if key not in NOTE_PATCH_KEYS)
-    if unknown:
-        raise ToolNotAllowed(
-            "argument 'patch' has unsupported key(s): " + ", ".join(unknown),
-            detail={"reason": "invalid_arguments", "argument": "patch", "keys": unknown},
-        )
+    patch: Mapping[str, object] = arguments["patch"]
+    visible: dict[str, object] = {}
     title = patch.get("title")
     body = patch.get("body")
-    for key, value in (("title", title), ("body", body)):
-        if value is not None and not isinstance(value, str):
-            raise ToolNotAllowed(
-                f"argument 'patch.{key}' must be a string",
-                detail={"reason": "invalid_arguments", "argument": f"patch.{key}"},
-            )
-    visible: dict[str, object] = {}
-    if isinstance(title, str):
+    if title is not None:
         visible["title"] = title
-    if isinstance(body, str):
+    if body is not None:
         visible["body"] = body
     return ProposalPlan(
         payload={
@@ -288,10 +245,11 @@ SPECS: tuple[ToolSpec, ...] = (
                 "noteId": {"type": "string"},
                 "expectedRevision": {"type": "integer", "minimum": 1},
                 # The patch is a whitelist, not a free-form object (contracts
-                # §7.3): the same two fields ``_note_patch_plan`` accepts, with
-                # the bounds the note service enforces. Declared here so the
-                # model sees the whitelist instead of discovering it from a
-                # refusal (#479).
+                # §7.3): anything other than ``title`` / ``body`` addresses a
+                # field owned by another write path. This declaration is the
+                # only statement of the whitelist — the handler reads the two
+                # keys and the execution gate refuses the rest (#479, #484,
+                # #503), so the model sees the same rule the gate applies.
                 "patch": {
                     "type": "object",
                     "additionalProperties": False,
@@ -328,4 +286,4 @@ SPECS: tuple[ToolSpec, ...] = (
     ),
 )
 
-__all__ = ["NOTE_PATCH_KEYS", "SPECS"]
+__all__ = ["SPECS"]
