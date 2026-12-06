@@ -29,19 +29,25 @@ DEFAULT_MAX_QUESTIONS = 3
 _BULLET = re.compile(r"^[-*•·—+–]\s*")
 
 
-def _prompt_items(values: Sequence[object]) -> list[str]:
-    """Flatten and de-list one free-text field before it enters the prompt.
+def prompt_items(values: Sequence[object]) -> list[str]:
+    """Flatten and de-list one free-text field before it enters a prompt.
 
-    ``learning_units.difficulties_json`` keeps whatever the extractor kept, and
-    that includes the source's own Markdown bullets (``- 区别在于…``) and blank
-    lines. Joined by ``; `` into one label the model reads as prose, a bullet
-    marker reads as formatting to imitate on one line, and a newline splits the
-    prompt line instead of joining the item (#524 O3).
+    ``learning_units.difficulties_json`` / ``key_points_json`` keep whatever the
+    extractor kept, and that includes the source's own Markdown bullets
+    (``- 区别在于…``) and blank lines. Joined by ``; `` into one label the model
+    reads as prose, a bullet marker reads as formatting to imitate on one line,
+    and a newline splits the prompt line instead of joining the item (#524 O3).
 
-    Why here and nowhere else: the prompt is the only consumer that needs this
-    shape, it is read-only, and it covers rows written before this change. The
-    stored value is not rewritten — an extractor or a merge that owns the
-    stored shape would need its own decision, and neither is part of this fix.
+    The same rule has two prompt consumers — the question-generation prompt
+    (:mod:`app.services.question_llm_service`) and the explainer prompt's
+    ``## 要点`` list (:mod:`app.services.interactive_explainer_service`) — and it
+    lives here once, because a second implementation is how the two prompts drift
+    apart (#524 review O3).
+
+    Why read-only: the prompt is the only consumer that needs this shape, and it
+    covers rows written before this change, so the stored value is not rewritten —
+    an extractor or a merge that owns the stored shape would need its own
+    decision, and neither is part of this fix.
     """
 
     cleaned: list[str] = []
@@ -92,8 +98,8 @@ def _build_prompt(
     max_questions: int,
     generation_instruction: str | None,
 ) -> str:
-    key_points_text = "; ".join(_prompt_items(key_points)) or "无"
-    difficulties_text = "; ".join(_prompt_items(difficulties)) or "无"
+    key_points_text = "; ".join(prompt_items(key_points)) or "无"
+    difficulties_text = "; ".join(prompt_items(difficulties)) or "无"
 
     prompt = (
         f"Generate up to {max_questions} quiz questions.\n"

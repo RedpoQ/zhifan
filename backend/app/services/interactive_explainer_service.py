@@ -93,11 +93,10 @@ from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any, Mapping
 
-from app.services import artifact_service
-from app.services import artifact_sources
-from app.services import explainer_model_call
-from app.services import model_access
+from app.services import artifact_service, artifact_sources
+from app.services import explainer_model_call, model_access
 from app.services.document_reading import read_learning_unit
+from app.services.question_llm_service import prompt_items as prompt_field_items
 from app.services.explainer_demo_contract import (
     DEMO_CAPABILITY_VERSION,
     DEMO_CONTRACT_PROMPT,
@@ -497,8 +496,9 @@ def _model_context(unit: Mapping[str, Any], *, db_path: Path | str) -> str:
     summary = str(unit.get("summary") or "").strip()
     if summary:
         lines.append(f"## 摘要\n{summary}")
-    key_points = _string_list(unit.get("key_points_json"))
-    difficulties = _string_list(unit.get("difficulties_json"))
+    # Stored bullets would render ``- - 位移…`` here (#524 O3).
+    key_points = prompt_field_items(_string_list(unit.get("key_points_json")))
+    difficulties = prompt_field_items(_string_list(unit.get("difficulties_json")))
     if key_points or difficulties:
         lines.append("## 要点")
         for point in key_points or difficulties:
