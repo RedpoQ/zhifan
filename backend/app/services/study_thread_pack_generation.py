@@ -15,8 +15,8 @@ user paid a second model call to retry by hand.
 
 Rules this module keeps:
 
-* **one retry, never a loop.** (:data:`MAX_GENERATION_ATTEMPTS`) attempts are
-  made per request, and the cap lives here instead of in the caller.
+* **one retry, never a loop.** ``model_budget.PRACTICE_PACK.attempts`` attempts
+  are made per request; the count is declared with the budget, not in the caller.
 * **the rule travels back.** The second attempt carries the violated rule text
   verbatim (:func:`generation_feedback`); a blind resample would leave the same
   17% in place, because nothing told the model what it got wrong.
@@ -32,12 +32,9 @@ from __future__ import annotations
 
 from typing import Any, Callable, Mapping
 
+from app.services import model_budget
 from app.services.study_thread_common import StudyThreadError
 
-
-#: The first reply and its one retry. Raising this is a product decision, not a
-#: knob: every extra attempt is another paid call in a user-facing 503 path.
-MAX_GENERATION_ATTEMPTS = 2
 
 #: ``details.reason`` of "generated twice, still non-compliant". Distinct from
 #: the provider failure vocabulary so logs and clients can tell them apart.
@@ -156,4 +153,8 @@ def generate_compliant_pack(
     try:
         return validate(raw)
     except StudyThreadError as second:
-        raise _rule_violation_error(second, MAX_GENERATION_ATTEMPTS) from second
+        # The attempt count is the PRACTICE_PACK row's, not a local constant: it
+        # decides the wait as much as the timeout does (#527).
+        raise _rule_violation_error(
+            second, model_budget.PRACTICE_PACK.attempts
+        ) from second

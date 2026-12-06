@@ -370,6 +370,7 @@ def test_partial_admission_and_ordinary_answer_api_never_scores_ai(tmp_path, mon
 
 def test_transport_rejects_non_string_content_and_keeps_real_usage(monkeypatch):
     import httpx
+    from app.services import model_budget
     from app.services.llm_client import DeepSeekClient
     client = DeepSeekClient(api_key='synthetic-key', base_url='https://mock.invalid', model='requested-alias')
     class Transport:
@@ -379,7 +380,9 @@ def test_transport_rejects_non_string_content_and_keeps_real_usage(monkeypatch):
             return httpx.Response(200, json={'model': 'returned-model-id', 'usage': {'total_tokens': 9, 'prompt_tokens': True, 'secret': 'untrusted'},
                 'choices': [{'message': {'content': 'actual response'}}]})
     monkeypatch.setattr('app.services.llm_client.httpx.Client', Transport)
-    assert client.answer_with_context(question='task', context='material') == 'actual response'
+    assert client.answer_with_context(
+        question='task', context='material', budget=model_budget.AI_LEARNING_TASKS
+    ) == 'actual response'
     # ``finishReason`` is the adapter's own observation of the reply (#522): a
     # reply without the key reads as unknown, never as a guess.
     assert client.last_response_metadata == {'modelVersion': None, 'responseModelId': 'returned-model-id', 'finishReason': None, 'tokenUsage': {'total_tokens': 9}}
@@ -388,7 +391,9 @@ def test_transport_rejects_non_string_content_and_keeps_real_usage(monkeypatch):
             return httpx.Response(200, json={'choices': [{'message': {'content': ['wrong type']}}]})
     monkeypatch.setattr('app.services.llm_client.httpx.Client', Malformed)
     with pytest.raises(LLMResponseError):
-        client.answer_with_context(question='task', context='material')
+        client.answer_with_context(
+            question='task', context='material', budget=model_budget.AI_LEARNING_TASKS
+        )
 
 
 @pytest.mark.parametrize('snapshot_json', [

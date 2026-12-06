@@ -29,5 +29,6 @@
     "app/api/weakness.py -> app.storage.database": "Registered read-only exception (ARCHITECTURE_CONTRACT §4.1): weakness GETs read storage directly.",
     "app/api/weakness.py -> app.storage.history": "Registered read-only exception (ARCHITECTURE_CONTRACT §4.1): require_current_unit guard in the weakness GET.",
     "app/api/weakness.py -> app.storage.repositories": "Registered read-only exception (ARCHITECTURE_CONTRACT §4.1): weakness primitives."
-  }
+  },
+  "G13": {}
 }

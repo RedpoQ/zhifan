@@ -13,6 +13,7 @@ from typing import Protocol, runtime_checkable
 
 import httpx
 
+from app.services.model_budget import Budget
 from app.services.provider_headers import request_headers
 
 
@@ -55,10 +56,15 @@ class LLMClient(Protocol):
         *,
         question: str,
         context: str,
-        max_tokens: int | None = None,
-        timeout_seconds: float | None = None,
+        budget: Budget,
     ) -> str:
         """基于上下文回答问题，返回回答文本。
+
+        ``budget`` is the action's row from :mod:`app.services.model_budget`. It is
+        required, not defaulted: a call that carries no declaration silently takes
+        whatever timeout and completion budget the client was built with, which is
+        how four actions ended up with two different budgets depending on wiring
+        (#527).
 
         Raises:
             LLMClientError: 调用失败时抛出。
@@ -79,8 +85,7 @@ class NotConfiguredLLMClient:
         *,
         question: str,
         context: str,
-        max_tokens: int | None = None,
-        timeout_seconds: float | None = None,
+        budget: Budget,
     ) -> str:
         raise LLMClientError(
             "LLM 未配置。请在设置中填写 DeepSeek API Key 后重试。"
@@ -103,8 +108,6 @@ class LLMClientAvailability:
 
 _DEFAULT_BASE_URL = "https://api.deepseek.com"
 _DEFAULT_MODEL = "deepseek-v4-flash"
-_DEFAULT_TIMEOUT_SECONDS = 30
-_DEFAULT_MAX_TOKENS = 1200
 _DEFAULT_TEMPERATURE = 0.2
 _DISABLED_LLM_VALUES = {"0", "false", "off", "no"}
 _VALID_THINKING_VALUES = {"disabled", "enabled", "auto"}
@@ -124,19 +127,6 @@ _USER_TEMPLATE = (
     "问题：{question}\n\n"
     "要求：回答简洁准确，直接引用资料中的关键内容。"
 )
-
-
-def _parse_positive_int_env(var_name: str, raw_value: str) -> int:
-    """解析必须大于 0 的整数环境变量。"""
-    try:
-        value = int(raw_value)
-    except ValueError as exc:
-        raise LLMConfigurationError(f"环境变量 {var_name} 非法。") from exc
-
-    if value <= 0:
-        raise LLMConfigurationError(f"环境变量 {var_name} 必须大于 0。")
-
-    return value
 
 
 def _parse_non_negative_float_env(var_name: str, raw_value: str) -> float:
@@ -253,10 +243,8 @@ class DeepSeekClient:
         api_key: str,
         base_url: str = _DEFAULT_BASE_URL,
         model: str = _DEFAULT_MODEL,
-        timeout_seconds: int = _DEFAULT_TIMEOUT_SECONDS,
-        max_tokens: int = _DEFAULT_MAX_TOKENS,
         temperature: float = _DEFAULT_TEMPERATURE,
-        max_completion_tokens: int | None = None,
+        max_completion_tokens_key: bool = False,
         thinking: str | None = None,
         top_p: float | None = None,
         stream: bool | None = None,
@@ -268,10 +256,12 @@ class DeepSeekClient:
         self._api_key = api_key.strip()
         self._base_url = base_url.rstrip("/")
         self._model = model
-        self._timeout_seconds = timeout_seconds
-        self._max_tokens = max_tokens
         self._temperature = temperature
-        self._max_completion_tokens = max_completion_tokens
+        #: Send the action's budget under ``max_completion_tokens`` instead of
+        #: ``max_tokens``. A shape choice, not a second budget: providers that
+        #: reject ``max_tokens`` (MiMo) need the other key, and the number is
+        #: still the one the action declared (#527).
+        self._max_completion_tokens_key = max_completion_tokens_key
         self._thinking = thinking
         self._top_p = top_p
         self._stream = stream
@@ -290,6 +280,12 @@ class DeepSeekClient:
 
         优先读取 DEEPSEEK_*，缺失时回退到 ZHIFAN_LLM_*。
 
+        Completion budget and timeout are **not** read from the environment: they
+        belong to the action that makes the call (:mod:`app.services.model_budget`),
+        and an ambient override made two actions share one number by accident
+        (#527). ``DEEPSEEK_MAX_TOKENS`` and ``DEEPSEEK_TIMEOUT_SECONDS`` were
+        removed in the same change.
+
         Raises:
             LLMConfigurationError: API Key 缺失或为空。
         """
@@ -299,28 +295,18 @@ class DeepSeekClient:
                 "环境变量 DEEPSEEK_API_KEY 或 ZHIFAN_LLM_API_KEY 缺失或为空。"
             )
 
-        timeout_raw = env_with_fallback(
-            "DEEPSEEK_TIMEOUT_SECONDS", "ZHIFAN_LLM_TIMEOUT_SECONDS",
-            default=str(_DEFAULT_TIMEOUT_SECONDS),
-        )
-        max_tokens_raw = env_with_fallback(
-            "DEEPSEEK_MAX_TOKENS", "ZHIFAN_LLM_MAX_TOKENS",
-            default=str(_DEFAULT_MAX_TOKENS),
-        )
         temperature_raw = env_with_fallback(
             "DEEPSEEK_TEMPERATURE", "ZHIFAN_LLM_TEMPERATURE",
             default=str(_DEFAULT_TEMPERATURE),
         )
 
-        # max_completion_tokens: 只在显式配置时发送
-        max_completion_tokens_raw = os.environ.get(
-            "ZHIFAN_LLM_MAX_COMPLETION_TOKENS", ""
-        ).strip()
-        max_completion_tokens: int | None = None
-        if max_completion_tokens_raw:
-            max_completion_tokens = _parse_positive_int_env(
-                "ZHIFAN_LLM_MAX_COMPLETION_TOKENS", max_completion_tokens_raw
-            )
+        # max_completion_tokens: an explicit *shape* switch, not a second budget.
+        # Setting it makes the client send the action's declared budget under
+        # ``max_completion_tokens`` (MiMo rejects ``max_tokens``); the number it
+        # holds is not read, because the action owns the number (#527).
+        max_completion_tokens_key = bool(
+            os.environ.get("ZHIFAN_LLM_MAX_COMPLETION_TOKENS", "").strip()
+        )
 
         # thinking: 只在显式配置时发送，值必须是 disabled/enabled/auto
         thinking_raw = os.environ.get("ZHIFAN_LLM_THINKING", "").strip().lower()
@@ -375,16 +361,10 @@ class DeepSeekClient:
                 "DEEPSEEK_MODEL", "ZHIFAN_LLM_MODEL",
                 default=_DEFAULT_MODEL,
             ),
-            timeout_seconds=_parse_positive_int_env(
-                "DEEPSEEK_TIMEOUT_SECONDS", timeout_raw
-            ),
-            max_tokens=_parse_positive_int_env(
-                "DEEPSEEK_MAX_TOKENS", max_tokens_raw
-            ),
             temperature=_parse_non_negative_float_env(
                 "DEEPSEEK_TEMPERATURE", temperature_raw
             ),
-            max_completion_tokens=max_completion_tokens,
+            max_completion_tokens_key=max_completion_tokens_key,
             thinking=thinking,
             top_p=top_p,
             stream=stream,
@@ -400,10 +380,12 @@ class DeepSeekClient:
         *,
         question: str,
         context: str,
-        max_tokens: int | None = None,
-        timeout_seconds: float | None = None,
+        budget: Budget,
     ) -> str:
         """基于上下文调用 DeepSeek API 回答问题。
+
+        ``budget`` is the action's row from :mod:`app.services.model_budget`: the
+        only place this call's completion budget and timeout come from (#527).
 
         Raises:
             LLMRequestError: timeout / network / HTTP 4xx/5xx。
@@ -444,19 +426,13 @@ class DeepSeekClient:
         else:
             payload["stream"] = False
 
-        # Per-call budget: a caller whose answer is long *and* structured (the
-        # explainer spends 1518 of 2400 completion tokens on reasoning before it
-        # emits any JSON) must be able to ask for more room (#438 soak, 6 of 11
-        # explainer calls truncated at ``finish_reason=length``).
-        effective_max_tokens = (
-            max_tokens if max_tokens is not None else self._max_tokens
-        )
-
-        # max_completion_tokens 优先：设置时不发送 max_tokens，避免 MiMo 冲突
-        if self._max_completion_tokens is not None:
-            payload["max_completion_tokens"] = self._max_completion_tokens
+        # The action's declared completion budget, under the key this provider
+        # accepts. ``max_completion_tokens`` wins because MiMo rejects
+        # ``max_tokens``; the number is the same either way (#527).
+        if self._max_completion_tokens_key:
+            payload["max_completion_tokens"] = budget.max_tokens
         else:
-            payload["max_tokens"] = effective_max_tokens
+            payload["max_tokens"] = budget.max_tokens
 
         # thinking: 仅在显式配置时发送（MiMo / OpenAI-compatible）
         if self._thinking is not None:
@@ -477,11 +453,7 @@ class DeepSeekClient:
 
         try:
             response = httpx.Client(
-                timeout=httpx.Timeout(
-                    timeout_seconds
-                    if timeout_seconds is not None
-                    else self._timeout_seconds
-                )
+                timeout=httpx.Timeout(budget.timeout_seconds)
             ).post(url, headers=headers, json=payload)
         except httpx.TimeoutException as exc:
             raise LLMTimeoutError("请求超时。") from exc

@@ -16,6 +16,7 @@
 | G10 | `app/api` 不得依赖 `app/storage` | 已实现，14 条登记例外（6 个模块 / 14 个导入点，见 `ARCHITECTURE_CONTRACT.md` §4.1，只许收缩） |
 | G11 | `app/**/*.py` 物理行数预算：未登记文件 ≤800 行；登记文件不得超过 `architecture_baseline_g11.json` 的当前行数上限（20 个文件，只许收缩；拆分后变小或删除无需改基线） | 已实现，20 条历史债务 |
 | G12 | Agent 子进程的显式 `env` 必须由 `app/services/agent/child_env.py` 的 `child_environment()` 生成 | 已实现，无豁免 |
+| G13 | 模型调用的完成预算与超时只能来自 `app/services/model_budget.py` 的登记表：`answer_with_context()` 必须传 `budget=` 且值是登记表行；调用点不得自带 `max_tokens` / `timeout_seconds` 数值；模块级不得声明 `*MAX_TOKENS` 常量 | 已实现，基线为空 |
 | G4 | `review_tasks` 状态推导只在 Review 服务内 | 已实现，基线为空（排除来自「Review 服务模块」的定义，不是豁免） |
 | G5 | review 域 GET 必须使用只读连接 | 已实现，基线为空（范围来自「review 域 API 模块」的定义，不是豁免） |
 | G7 | 不得跨模块导入 `app` 内私有符号；私有为单下划线开头且非 dunder，包重导出不改变私有性，跨模块星号导入一律违规 | 已实现，4 条登记债务（只许收缩） |
@@ -81,6 +82,33 @@ API 模块」的定义，而不是逐条豁免；给它们新增基线条目等�
 在 `app/services/agent/` 下（`child_env.py` 除外），直接调用标准库 `subprocess` 和 `asyncio` 的启动函数时，显式 `env=` 必须来自导入的 `child_environment(overrides)`。可以直接传入结果，也可以先赋给同一作用域内只赋值一次的局部变量。省略 `env` 或传 `None` 仍合规。门禁也检测 `.update(os.environ)`，避免复制整个父环境。报错会指向应调用的所有者。
 
 G12 识别直接导入及导入别名。它不追踪动态调用、位置参数、`**kwargs`、导入重绑定或运行时对象变更。
+
+### G13 检测语义
+
+规则的存在理由：#527 之前，一次模型调用能用多少完成 token、能跑多久，在客户端默认值、
+`model_access._MAX_TOKENS` 与三个调用点里各有一份，而且**同一个动作**在两条 provider 路径上拿到
+不同预算（2400/30 s 与 1200/30 s）。所有者改为 `app/services/model_budget.py` 的一张登记表。
+
+三条同时生效，缺一条都留得下回退：
+
+1. **声明必须存在且来自所有者。** `app/**` 里每个 `answer_with_context()` 调用都要传 `budget=`，
+   其值必须是登记表行的名字——`from app.services import model_budget` 后的
+   `model_budget.<ROW>`，或 `from app.services.model_budget import <ROW>` 直接引入的名字。
+   传 `None`、传局部变量、传别的模块的常量都算违规。
+2. **调用点不得自带数字。** 在传了 `budget=` 的调用里，`max_tokens=` / `timeout_seconds=` 出现数值
+   字面量即违规（数字只能来自那一行）。另外，任何请求 payload 字典的 `max_tokens` /
+   `max_completion_tokens` / `timeout_seconds` 键写成数值字面量也违规（`agent/provider_probe.py`
+   的探测请求就是这样一条）。
+3. **模块级不再声明完成预算。** `app/**`（登记表本身除外）模块级不得把数值字面量绑到以
+   `MAX_TOKENS` 结尾的名字：在这个仓库里这个名字只表示完成预算，不允许有第二个。
+
+不算违规（有意不抓）：`timeout_seconds=` 出现在**没有** `budget=` 的调用里（Agent runtime 关子进程
+的 `adapter.close(..., timeout_seconds=5.0)` 不是模型调用）；模块级 `*_TIMEOUT_SECONDS` 常量本身
+（它到不了模型调用——第 1 条要求调用点传登记表行）；运行时拼出来的值（`getattr`、按变量查表、
+`importlib`）；提交前生成或构建期改写的代码。前端那一半（`frontend/src/lib/model-budgets.generated.ts`
+必须与登记表一致）由 `backend/tests/test_model_budget_declaration.py` 检查，不在本规则内。
+
+key 为 `<模块相对路径> -> <所在函数>`；同一函数内多处按行号升序追加 `#2`、`#3`。
 
 ## 检测合同
 
@@ -170,6 +198,10 @@ bash scripts/verify.sh backend --full
 - 跨仓库、跨进程的耦合；
 - G7 只检测导入语句，不检测 `import app.b` 后通过 `app.b._name` 访问私有符号，也不解析赋值、`getattr` 或动态导入；星号导入采取保守失败策略；
 - G11 只检测 `app` 下已提交的 `.py` 文件物理行数，不检测复杂度、职责数量、测试/脚本体积，也不限制单行长度。
+- G13 只认「字面量」与「登记表绑定名」两种静态形态。抓不到：运行期取到的行
+  （`getattr(model_budget, name)`、按变量查表、`importlib`）、把登记表行先存进模块级别名再传
+  （别名绑定的仍是那一行，没有第二个数字，但静态上无法证明）、以及环境变量或配置文件在运行时
+  改写客户端行为。它也**不**判断数值本身是否正确——那属于一次实测与评审（`Budget.evidence`）。
 - G4 只抓「条件结构分支 / 三元分支 / 字典字面量 value 里出现状态值」且所在函数体至少出现两个不同状态值
   的写法。抓不到：条件在该函数外算好后作为参数传入（`_pick(cond)`）、状态转移表放在模块级常量而读取
   发生在另一个函数、状态值由 `getattr`/配置/运行期字符串拼出、以及把变量改名成 `state` 后只能人工看出

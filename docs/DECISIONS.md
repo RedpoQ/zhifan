@@ -1268,3 +1268,39 @@ DSH 侧的探测；#170 的「候选必须逐个启用」语义不变。
 依据：`backend/tests/test_desktop_config_home_fallback.py`（OS 查询与 `Path.home()` 落到同一根、环境 home
 优先、缺变量仍只有一根、两者都失败时具名失败、凭据同根），以及 `docs/EXPLAINER_HTML_EXPORT.md` §6.2.2
 的隔离说明。代价：**删掉 `USERPROFILE` 不再能把后端配置引到别处**，隔离必须靠「设成临时目录」而不是「删掉」。
+
+## 2026-12-11：模型动作的预算与超时只有一份声明（#527）
+
+背景：同一件事（这次模型调用能用多少完成 token、能跑多久）在五处各有一份答案，而且互相打架：
+客户端默认 1200/30 s（可被 `DEEPSEEK_MAX_TOKENS` / `DEEPSEEK_TIMEOUT_SECONDS` 覆盖）、
+`model_access._MAX_TOKENS = 2400`、三个调用点自带的 6000/120 s、8000/120 s、4000/120 s；
+另外四个调用点（AI 学习任务、资料问答、挑战题面、作答点评）什么都不写，于是**同一个动作**
+在 provider 路径上拿到 2400/30 s，在环境变量路径上拿到 1200/30 s——预算成了「接线」的事实，
+而不是「动作」的事实（#518 点名的就是这几处）。
+
+决定：
+
+- `backend/app/services/model_budget.py` 是唯一所有者：每个动作一行，声明 `max_tokens`、
+  `timeout_seconds`、`attempts` 和这条数字的来源（`evidence`）。
+- `LLMClient.answer_with_context(..., budget=...)` **必须**传这一行，没有默认值；客户端不再持有
+  `max_tokens` / `timeout_seconds`，`_DEFAULT_*` 与 `model_access._MAX_TOKENS` 删除。
+- 删掉 `DEEPSEEK_MAX_TOKENS` / `DEEPSEEK_TIMEOUT_SECONDS` / `ZHIFAN_LLM_MAX_TOKENS` /
+  `ZHIFAN_LLM_TIMEOUT_SECONDS`：动作的预算不能由进程环境变量改。`ZHIFAN_LLM_MAX_COMPLETION_TOKENS`
+  保留但**只切换请求键**（`max_completion_tokens` 代替 `max_tokens`，MiMo 需要），不再决定数值。
+- 前端窗口不另写数字：`backend/scripts/generate_model_budgets.py` 从登记表生成
+  `frontend/src/lib/model-budgets.generated.ts`，`request-timeouts.ts` 只做
+  「超时 × 尝试次数 + 固定余量」的推导。陈旧会被 `backend/tests/test_model_budget_declaration.py` 判红。
+- 机检 G13（`backend/tests/test_model_budget_gate.py`）：调用点不传 `budget=`、传了非登记表的值、
+  自带 `max_tokens`/`timeout_seconds` 数值字面量、或在模块级声明 `*MAX_TOKENS` 常量，一律失败。
+
+取舍：
+
+- 四个原本「什么都不写」的动作按**今天 provider 路径实际发出的值**（2400/30 s）登记，不改行为；
+  30 s 没有放大，因为这些路由没有声明前端窗口、吃的是 60 s 传输默认值——后端预算超过它会让前端
+  先判死而后端继续跑（#149 R-02）。放大需要同一次改动里加窗口 + 一次实测。
+- 删环境变量是一次可见的配置面收缩：以前靠设环境变量救传来的安装，现在要改登记表并重新构建。
+  这是「预算只有一个所有者」的代价，写在这里而不是留在代码里当兼容层。
+
+后果与失效边界：数值要变，改 `model_budget.py` 并附实测；前端窗口自动跟随，不需要第二次改动。
+若将来出现「同一动作需要按租户/按调用区分预算」的真实需求，那是一个新的产品决定，不是把数字
+写回调用点。

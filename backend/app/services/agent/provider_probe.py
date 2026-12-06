@@ -42,6 +42,7 @@ from app.services.agent.provider_failures import (
     models_probe_failure_message,
     upstream_error_text,
 )
+from app.services.model_budget import CHAT_PROBE
 from app.services.provider_headers import request_headers
 
 if TYPE_CHECKING:  # runtime-free: the service imports this module, not the reverse
@@ -52,9 +53,9 @@ if TYPE_CHECKING:  # runtime-free: the service imports this module, not the reve
     )
 
 PROBE_TIMEOUT_SECONDS = 8.0
-#: The chat probe generates a token, so it gets a longer budget than the list
-#: read. Both stay bounded: a probe is a user-facing action, not a background job.
-CHAT_PROBE_TIMEOUT_SECONDS = 15.0
+#: The chat probe's completion budget and timeout are the ``CHAT_PROBE`` row of
+#: :mod:`app.services.model_budget`; this module only declares the ``/models``
+#: read above, which is not a model call.
 
 
 @dataclass(frozen=True, slots=True)
@@ -323,14 +324,14 @@ def _chat_probe(
     body = {
         "model": config.current_model_id,
         "messages": [{"role": "user", "content": "ping"}],
-        "max_tokens": 1,
+        "max_tokens": CHAT_PROBE.max_tokens,
     }
     try:
         response = client.post(
             url,
             headers=headers,
             json=body,
-            timeout=CHAT_PROBE_TIMEOUT_SECONDS,
+            timeout=CHAT_PROBE.timeout_seconds,
         )
     except httpx.HTTPError as exc:
         failure = classify_provider_error(

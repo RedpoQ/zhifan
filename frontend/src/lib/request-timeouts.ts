@@ -9,46 +9,50 @@
  * 用户看到「响应超时，请重试」，而后端的写和模型调用照旧发生，重试即第二次执行。
  *
  * 所有者约定：**时长归后端**。这里不出现独立设定的数字，只做
- * 「后端预算 + {@link REQUEST_BUDGET_MARGIN_MS}」的推导，且每个常量旁边写明它的
- * Python 出处；后端预算变了，改的是那个常量，这里是重新推导一次。
+ * 「后端预算 × 尝试次数 + {@link REQUEST_BUDGET_MARGIN_MS}」的推导，每个动作的
+ * 超时与尝试次数来自 `model-budgets.generated.ts`，而它是
+ * `backend/app/services/model_budget.py` 生成出来的（#527）。动作的预算变了，改的是
+ * 那个登记表，再跑 `python3 backend/scripts/generate_model_budgets.py`；这里不重新推导。
  *
  * 不在这里的办法：把所有请求都拉到 120 s。默认值要覆盖的是「一次 30 s 模型调用」，
  * 拉长它只会让真正挂住的请求更晚报错。
  */
 
+import { MODEL_ACTION_BUDGETS, type ModelAction } from '@/lib/model-budgets.generated'
+
 /** 本地进程、序列化与 IPC 帧往返要给后端预算留的余量。 */
 export const REQUEST_BUDGET_MARGIN_MS = 10_000
 
 /**
- * `POST /api/artifacts/explainers`
- *
- * 后端：`backend/app/services/explainer_model_call.py::EXPLAINER_TIMEOUT_SECONDS = 120`
- * （一次解释器模型调用）。
+ * 一条路由的等待上限：最多 {@link ModelAction} 次尝试，每次吃满后端超时，再加余量。
  */
-export const EXPLAINER_GENERATION_TIMEOUT_MS = 120_000 + REQUEST_BUDGET_MARGIN_MS
+export function requestWindowMs(action: ModelAction): number {
+  const row = MODEL_ACTION_BUDGETS[action]
+  return row.timeoutSeconds * 1000 * row.attempts + REQUEST_BUDGET_MARGIN_MS
+}
 
 /**
- * `POST /api/study-threads/{threadId}/practice-pack`
- *
- * 后端：`backend/app/services/study_thread_pack_generation.py::MAX_GENERATION_ATTEMPTS = 2`，
- * 每次调用的 `timeout_seconds=120.0`（`study_thread_coaching.generate_structured_pack`）。
- * 一次请求最多两次模型调用，所以预算是 2 × 120 s。
+ * `POST /api/artifacts/explainers` —— 一次解释器模型调用（`explainer`）。
  */
-export const PRACTICE_PACK_TIMEOUT_MS = 2 * 120_000 + REQUEST_BUDGET_MARGIN_MS
+export const EXPLAINER_GENERATION_TIMEOUT_MS = requestWindowMs('explainer')
 
 /**
- * `POST /api/learning-units/{id}/generate-questions`
- *
- * 后端：`backend/app/services/question_llm_service.py::QUESTION_GENERATION_TIMEOUT_SECONDS = 120`
- * （一次模型调用；实测 33.9 s / 42.6 s。旧路径吃传输默认值，后端还在跑、
- * 前端先判超时，用户拿不到那一题 —— #522）。
+ * `POST /api/study-threads/{threadId}/practice-pack` —— 一次请求最多两次模型调用
+ * （`practice_pack` 的 `attempts`：第一次加一次带规则反馈的重试）。
  */
-export const QUESTION_GENERATION_TIMEOUT_MS = 120_000 + REQUEST_BUDGET_MARGIN_MS
+export const PRACTICE_PACK_TIMEOUT_MS = requestWindowMs('practice_pack')
+
+/**
+ * `POST /api/learning-units/{id}/generate-questions` —— 一次模型调用
+ * （`question_generation`；实测 33.9 s / 42.6 s，旧路径吃传输默认值时前端先判超时，#522）。
+ */
+export const QUESTION_GENERATION_TIMEOUT_MS = requestWindowMs('question_generation')
 
 /**
  * `POST /api/agent/runs`
  *
- * 后端：`backend/app/services/agent/dsh_launch.py::initialize_timeout_seconds = 30`
- * （launch 握手上限；run 本身是 202 + 轮询，不占这个窗口）。
+ * 不是模型动作：这是 `backend/app/services/agent/dsh_launch.py::initialize_timeout_seconds = 30`
+ * 的 launch 握手上限（run 本身是 202 + 轮询，不占这个窗口）。它留在前端是因为它不属于
+ * 模型预算登记表；改动时同时改这两处。
  */
 export const AGENT_RUN_START_TIMEOUT_MS = 30_000 + REQUEST_BUDGET_MARGIN_MS
