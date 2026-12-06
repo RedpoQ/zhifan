@@ -5,8 +5,11 @@ Two modes, both fully scripted — no model, no network, no subprocess:
 ``script``   events are emitted synchronously inside ``start`` and the outcome
              is reported before ``start`` returns. This makes state-machine
              tests assert on a settled run without polling.
-``hang``     ``start`` blocks on a threading.Event until ``cancel`` is called,
-             which is how the cancellation path is exercised without sleeping.
+``hang``     reports events from a worker thread that blocks on a
+             threading.Event until ``cancel`` or ``close`` is called, which is
+             how the cancellation path is exercised without sleeping. The
+             worker has no deadline of its own: a run whose owner stopped
+             listening must not invent a finish.
 
 ``FakeRuntime`` never proves that a real runtime is integrated. Tests that use
 it must not be reported as evidence for DSH acceptance (implementation plan
@@ -15,6 +18,7 @@ it must not be reported as evidence for DSH acceptance (implementation plan
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from threading import Event, RLock, Thread
@@ -30,6 +34,8 @@ from app.services.agent.runtime_adapter import (
     RuntimeOutcome,
     RuntimeStartRequest,
 )
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -87,6 +93,7 @@ class FakeRuntime:
         self._handle: RunHandle | None = None
         self._alive = False
         self._cancelled = False
+        self._closed = False
         self._release = Event()
         self._thread: Thread | None = None
         self.start_requests: list[RuntimeStartRequest] = []
@@ -121,10 +128,28 @@ class FakeRuntime:
         self._release.set()
 
     def close(self, handle: RunHandle, *, timeout_seconds: float) -> None:
+        """Stop reporting, then wait for the worker within the budget.
+
+        Marking the runtime closed before releasing the worker is what makes a
+        late worker harmless: it checks the flag before it reports, so a close
+        that cannot wait for the worker (a starved shutdown budget clamps it to
+        almost nothing) never leaves a finish pending against a store the owner
+        has already dropped.
+        """
+
+        with self._lock:
+            self._closed = True
         self._release.set()
         thread = self._thread
         if thread is not None:
             thread.join(timeout=timeout_seconds)
+            if thread.is_alive():
+                logger.warning(
+                    "the worker of run %s is still running %.1fs after close; "
+                    "it will not report a finish",
+                    handle.run_id,
+                    timeout_seconds,
+                )
         with self._lock:
             self._alive = False
             self.closed.append(handle.run_id)
@@ -138,6 +163,10 @@ class FakeRuntime:
     def cancelled(self) -> bool:
         with self._lock:
             return self._cancelled
+
+    def _stop_requested(self) -> bool:
+        with self._lock:
+            return self._cancelled or self._closed
 
     def _emit(self, callbacks: RuntimeCallbacks, event: ScriptedEvent) -> None:
         callbacks.on_event(RuntimeEventDraft(type=event.type, payload=dict(event.payload)))
@@ -155,13 +184,19 @@ class FakeRuntime:
 
     def _run_until_cancelled(self, callbacks: RuntimeCallbacks) -> None:
         for event in self._script:
-            if self._cancelled:
+            if self._stop_requested():
                 break
             self._emit(callbacks, event)
-        self._release.wait(timeout=30)
+        # Only ``cancel`` or ``close`` ends a hanging run. A deadline here would
+        # let the worker finish a run its owner has forgotten, and the report
+        # would land on a callback that reads a store which is already gone.
+        self._release.wait()
         with self._lock:
             cancelled = self._cancelled
+            closed = self._closed
             self._alive = False
+        if closed:
+            return
         callbacks.on_finished(
             RuntimeOutcome(finish_reason=FinishReason.CANCELLED)
             if cancelled
