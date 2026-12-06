@@ -88,9 +88,13 @@ React  --Tauri command-->  Rust  --stdio NDJSON-->  Python worker  --ASGITranspo
 {"op":"shutdown"}
 ```
 
-worker 正常退出（退出码 0），不等待进行中的请求。退出前先把**本进程在跑的 Agent run** 收敛：先给每个 run 写终止状态（廉价写，不受预算限制），再停止其 runtime 子进程（`RunService.shutdown`，reason `desktop quit`）。
+worker 正常退出（退出码 0），不等待进行中的请求。退出前先把**本进程在跑的 Agent run** 收敛，分两段：
+1. **写终止状态**（每个 run 一条，正常是毫秒级）。这一步不受预算裁剪：退出后不该再有「看起来还在跑」的 run。
+2. **停止 runtime 子进程**（`cancel` + `close`）。这两步共用**同一个总预算 8 s**（`SHUTDOWN_BUDGET_SECONDS`），每一步之前都检查剩余预算，`close` 超时取「剩余预算」与单次上限的较小值；预算用尽就跳过剩余 run 并记 warning 列出它们。
 
-停止 runtime 的整段等待有**总预算 3 s**（`SHUTDOWN_BUDGET_SECONDS`），每个 run 的 `close` 超时取「剩余预算」与单次上限的较小值：桌面壳在 `shutdown` 之后 **5 s**（`IPC_STOP_TIMEOUT`）就会强杀本进程，预算必须落在它之前。预算用尽时 worker 记一条 warning 列出被跳过的 run，它们的 runtime 残留由下次启动的 `reconcile_after_restart` 收敛——**这是尽力而为，不保证零残留**。
+桌面壳在 `shutdown` 之后等 **10 s**（`IPC_STOP_TIMEOUT`）才强杀本进程，因此预算严格小于该窗口。但**这是尽力而为，不保证零残留**：
+- 写终止状态若撞上数据库写锁（单次等待上限 5 s），可能吃掉大半预算；
+- 被跳过的 run 的 runtime 子进程（POSIX 与 Windows 都独立于本进程）要到下次启动的 `reconcile_after_restart` 才会被收敛，期间它可能仍在运行。
 
 顺序固定：停止接收新 call → 收敛 run → 退出。
 

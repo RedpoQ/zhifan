@@ -21,7 +21,13 @@ const IPC_UPLOAD_TIMEOUT: Duration = Duration::from_secs(180);
 const IPC_UPLOAD_PATH: &str = "/api/documents/upload";
 const IPC_MAX_UPLOAD_BYTES: usize = 24 * 1024 * 1024;
 const IPC_MAX_FRAME_BYTES: usize = 32 * 1024 * 1024;
-const IPC_STOP_TIMEOUT: Duration = Duration::from_secs(5);
+// Bounded convergence on the python side costs real time: it writes each run's
+// terminal state, then cancels and closes every runtime (each step clamped to
+// what is left of its own budget, ``SHUTDOWN_BUDGET_SECONDS`` in
+// ``backend/app/ipc_worker.py``). This window has to be strictly longer than that
+// budget, or a legitimate quit gets force-killed mid-convergence and leaves an
+// isolated runtime child behind.
+const IPC_STOP_TIMEOUT: Duration = Duration::from_secs(10);
 
 // ---------------------------------------------------------------------------
 // Bootstrap diagnostics

@@ -163,6 +163,12 @@ class RunLimits:
 # ---------------------------------------------------------------------------
 
 
+def _within_deadline(deadline: float | None) -> bool:
+    """True when the shutdown budget still allows another bounded step."""
+
+    return deadline is None or time.monotonic() < deadline
+
+
 class RunService:
     def __init__(
         self,
@@ -485,9 +491,27 @@ class RunService:
             if remaining is not None and remaining <= 0:
                 skipped.append(run_id)
                 continue
-            close_timeout = timeout_seconds if remaining is None else min(timeout_seconds, remaining)
+            if not _within_deadline(deadline):
+                skipped.append(run_id)
+                continue
+            close_timeout = (
+                timeout_seconds if remaining is None else min(timeout_seconds, remaining)
+            )
             try:
+                # ``cancel`` stops the runtime process and has its own timeout; it
+                # runs under the same deadline as ``close`` when one is set.
                 adapter.cancel(handle, reason=reason)
+                if not _within_deadline(deadline):
+                    skipped.append(run_id)
+                    continue
+                close_timeout = (
+                    timeout_seconds
+                    if deadline is None
+                    else min(timeout_seconds, deadline - time.monotonic())
+                )
+                if close_timeout <= 0:
+                    skipped.append(run_id)
+                    continue
                 adapter.close(handle, timeout_seconds=close_timeout)
             except Exception:  # noqa: BLE001 - shutdown must not raise
                 logger.exception("failed to close runtime for run %s", run_id)

@@ -611,7 +611,10 @@ def test_quit_converges_live_runs_before_leaving(
             "total_deadline_seconds": ipc_worker.SHUTDOWN_BUDGET_SECONDS,
         }
     ]
-    assert ipc_worker.SHUTDOWN_BUDGET_SECONDS < 5.0
+    # lib.rs waits IPC_STOP_TIMEOUT = 10 s before force-killing this process, and a
+    # state write that waits on a locked database can eat several seconds on its own.
+    assert ipc_worker.SHUTDOWN_BUDGET_SECONDS <= 8.0
+    assert ipc_worker.SHUTDOWN_BUDGET_SECONDS < 10.0
 
 
 def test_call_after_the_quit_frame_is_not_served(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -31,10 +31,12 @@ CANCELLED_STATUS = 499
 #: first: nothing else stops a POSIX runtime child once this process is gone.
 SHUTDOWN_REASON = "desktop quit"
 SHUTDOWN_TIMEOUT_SECONDS = 5.0
-# The desktop shell force-kills this process 5 s after ``shutdown`` (IPC_STOP_TIMEOUT
-# in lib.rs), so converging has to finish first; whatever is left converges at the
-# next startup (``reconcile_after_restart``).
-SHUTDOWN_BUDGET_SECONDS = 3.0
+# The desktop shell force-kills this process 10 s after ``shutdown`` (``IPC_STOP_TIMEOUT``
+# in lib.rs), so this budget has to stay strictly below that window. A run whose state
+# write waits on a locked database can consume several seconds on its own, so the margin
+# is deliberately larger than the per-runtime close timeout. Whatever is left converges
+# at the next startup (``reconcile_after_restart``).
+SHUTDOWN_BUDGET_SECONDS = 8.0
 #: PATCH carries the Study Thread update command (revision-guarded edits).
 ALLOWED_METHODS = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE"})
 
