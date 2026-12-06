@@ -596,12 +596,13 @@ fn backend_status_prefers_last_error_over_generic_stopped_state() {
 #[test]
 fn cancel_before_send_fails_the_next_call_with_cancelled() {
     let state = test_state();
-    state
-        .lock()
-        .unwrap()
-        .ipc
-        .exited
-        .store(false, Ordering::Release);
+    {
+        let locked = state.lock().unwrap();
+        locked.ipc.exited.store(false, Ordering::Release);
+        // A call waits for the handshake before it writes anything, so a bridge
+        // that claims to be running has to have reported ready as well.
+        *locked.ipc.ready.0.lock().unwrap() = Some(Ok(()));
+    }
     ipc_cancel_internal(&state, "early");
     let request = IpcRequest {
         method: "GET".to_string(),

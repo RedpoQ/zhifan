@@ -666,3 +666,32 @@ def test_quit_without_wired_services_is_a_no_op(monkeypatch: pytest.MonkeyPatch)
     emitted = _drive_worker(monkeypatch, b'{"op": "shutdown"}\n')
 
     assert [frame["op"] for frame in emitted] == ["ready"]
+
+
+def test_cancel_that_arrives_before_its_call_is_never_executed(
+    worker: WorkerProcess,
+) -> None:
+    """A cancel may reach the wire before the call frame it belongs to.
+
+    ``ipc_cancel`` and ``ipc_send`` are two commands from two threads, so the
+    cancel frame can land first. A worker that only looks up live tasks drops it
+    and happily runs the call that arrives next — the write the user cancelled.
+    """
+    worker.send({"op": "cancel", "id": "cancelled-goal"})
+    worker.send(
+        {
+            "op": "call",
+            "id": "cancelled-goal",
+            "method": "POST",
+            "path": "/api/goals",
+            "json": {"name": "Ghost goal", "goalKind": "exam"},
+        }
+    )
+    frame = worker.read()
+    assert frame["id"] == "cancelled-goal"
+    assert frame["op"] == "result", frame
+    assert frame["status"] == 499, frame
+
+    worker.send({"op": "call", "id": "list", "method": "GET", "path": "/api/goals"})
+    goals = json.loads(worker.read()["body"])["goals"]
+    assert goals == [], f"a cancelled request still wrote {goals}"

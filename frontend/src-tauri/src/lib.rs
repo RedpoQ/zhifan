@@ -8,7 +8,7 @@ use std::io::{BufRead, BufReader, Read, Write as IoWrite};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, TryLockError};
 use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use tauri::Manager;
@@ -1885,24 +1885,30 @@ fn handle_worker_message(state: &SharedBackendState, bridge: &IpcBridge, line: &
     }
 }
 
-fn read_worker_stdout(pipe: ChildStdout, state: SharedBackendState) {
-    std::thread::spawn(move || {
-        let bridge = ipc_bridge(&state);
-        let reader = BufReader::new(pipe);
-        for line in reader.lines() {
-            match line {
-                Ok(line) => handle_worker_message(&state, &bridge, line.trim_end_matches('\r')),
-                Err(err) => {
-                    push_log(
-                        &state,
-                        format!("[backend:ipc] failed to read frame: {}", err),
-                    );
-                    break;
-                }
+fn read_worker_stdout(pipe: ChildStdout, state: SharedBackendState, bridge: IpcBridge) {
+    std::thread::spawn(move || pump_worker_stdout(BufReader::new(pipe), &state, &bridge));
+}
+
+/// The framing loop and what EOF does.
+///
+/// `bridge` is the generation whose pipe this is, and the outcome at EOF is
+/// scoped to that generation: a replaced worker's stdout closes while its
+/// successor is already serving requests, so failing the live bridge's requests
+/// here would report the running worker as `BACKEND_EXITED` and drop its stdin.
+fn pump_worker_stdout<R: BufRead>(reader: R, state: &SharedBackendState, bridge: &IpcBridge) {
+    for line in reader.lines() {
+        match line {
+            Ok(line) => handle_worker_message(state, bridge, line.trim_end_matches('\r')),
+            Err(err) => {
+                push_log(
+                    state,
+                    format!("[backend:ipc] failed to read frame: {}", err),
+                );
+                break;
             }
         }
-        fail_all_pending(&bridge, "BACKEND_EXITED", "backend worker exited");
-    });
+    }
+    fail_all_pending(bridge, "BACKEND_EXITED", "backend worker exited");
 }
 
 fn wait_for_ready(bridge: &IpcBridge, timeout: Duration) -> Result<(), String> {
@@ -1957,6 +1963,22 @@ fn ipc_call(
     if bridge.exited.load(Ordering::Acquire) {
         return Err(ipc_error("BACKEND_EXITED", "backend worker is not running"));
     }
+    let timeout = effective_timeout(&request.method, &request.path, request.timeout_ms);
+    // One budget for the whole call: the handshake and the round trip share it.
+    let deadline = Instant::now() + timeout;
+    // A frame written before the worker reported ready is answered by nobody, so
+    // the handshake comes first.
+    let ready_budget = deadline
+        .saturating_duration_since(Instant::now())
+        .min(IPC_READY_TIMEOUT);
+    if let Err(err) = wait_for_ready(&bridge, ready_budget) {
+        let code = if bridge.exited.load(Ordering::Acquire) {
+            "BACKEND_EXITED"
+        } else {
+            "BACKEND_START_FAILED"
+        };
+        return Err(ipc_error(code, err));
+    }
     // A cancel may arrive before the command thread registers this id.
     if bridge.cancelled.lock().unwrap().remove(&id) {
         return Err(ipc_error("IPC_CANCELLED", "request cancelled"));
@@ -1979,7 +2001,6 @@ fn ipc_call(
         bridge.pending.lock().unwrap().remove(&id);
         return Err(ipc_error("IPC_CANCELLED", "request cancelled"));
     }
-    let timeout = effective_timeout(&request.method, &request.path, request.timeout_ms);
     let frame = CallFrame {
         op: "call",
         id: &id,
@@ -1988,14 +2009,16 @@ fn ipc_call(
         query: request.query.as_ref(),
         json: request.json.as_ref(),
         form: request.form.as_ref(),
-        timeout_ms: request.timeout_ms,
+        // The resolved budget goes over the wire as well: a worker that runs an
+        // un-timed request keeps writing after this side gave up on it, and that
+        // write is what a cancel cannot take back.
+        timeout_ms: Some(u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX)),
     };
     if let Err(err) = send_worker_frame(&bridge, &frame) {
         bridge.pending.lock().unwrap().remove(&id);
         return Err(err);
     }
 
-    let deadline = Instant::now() + timeout;
     let mut slot = pending.slot.lock().unwrap();
     loop {
         if let Some(completion) = slot.clone() {
@@ -2496,7 +2519,7 @@ fn start_backend_internal(state: &SharedBackendState) -> Result<String, String> 
     let _operation = lifecycle.lock().map_err(|err| err.to_string())?;
     sync_child_state(state);
 
-    let bridge = {
+    {
         let mut locked = state.lock().map_err(|err| err.to_string())?;
         if locked.child.is_some() {
             return Ok("Backend already running".to_string());
@@ -2508,14 +2531,14 @@ fn start_backend_internal(state: &SharedBackendState) -> Result<String, String> 
         locked.last_exit_code = None;
         locked.last_health_error = None;
         clear_last_error(&mut locked);
-        locked.ipc.clone()
-    };
+    }
 
-    *bridge.stdin.lock().unwrap() = None;
-    bridge.pending.lock().unwrap().clear();
-    bridge.cancelled.lock().unwrap().clear();
+    // One bridge per start: the pending map, the ready slot, the stdin handle and
+    // the cancel tombstones all belong to exactly one worker generation. Nothing
+    // a previous generation still owns can be inherited, cleared or released
+    // here, and its own stdout EOF is scoped to its own bridge.
+    let bridge = IpcBridge::default();
     bridge.exited.store(false, Ordering::Release);
-    *bridge.ready.0.lock().unwrap() = None;
 
     let result = (|| -> Result<(), String> {
         let mut child = spawn_backend(state)?;
@@ -2527,10 +2550,13 @@ fn start_backend_internal(state: &SharedBackendState) -> Result<String, String> 
         {
             let mut locked = state.lock().map_err(|err| err.to_string())?;
             locked.child = Some(child);
+            // Installed together with the child: a reader of `ipc` and a reader
+            // of `child` always see the same generation.
+            locked.ipc = bridge.clone();
             push_log_locked(&mut locked, "[backend] Worker spawned (IPC)");
         }
         if let Some(stdout) = stdout {
-            read_worker_stdout(stdout, Arc::clone(state));
+            read_worker_stdout(stdout, Arc::clone(state), bridge.clone());
         }
         if let Some(stderr) = stderr {
             read_pipe_lines(stderr, "stderr", Arc::clone(state));
@@ -2557,7 +2583,10 @@ fn start_backend_internal(state: &SharedBackendState) -> Result<String, String> 
                     format!("[backend] Failed to clean up start failure: {}", cleanup_err),
                 );
             }
-            bridge.exited.store(true, Ordering::Release);
+            // A failed start leaves no worker behind: whether this generation's
+            // bridge was installed or spawn failed and the previous one is still
+            // in place, neither may report itself as running.
+            ipc_bridge(state).exited.store(true, Ordering::Release);
             Err(set_last_error(state, message))
         }
     }
@@ -2675,7 +2704,36 @@ fn ipc_cancel(state: tauri::State<'_, SharedBackendState>, id: String) -> Result
 fn get_backend_status(
     state: tauri::State<'_, SharedBackendState>,
 ) -> Result<serde_json::Value, String> {
-    sync_child_state(state.inner());
+    backend_status_internal(state.inner())
+}
+
+fn backend_status_internal(state: &SharedBackendState) -> Result<serde_json::Value, String> {
+    // Reaping (and recording the exit code it finds) belongs to whoever owns the
+    // lifecycle: a stop that is waiting for its child reaps it and then clears
+    // the failure fields, so a poll that reaps in that window would answer
+    // `error` for the stop the user asked for.
+    //
+    // `try_lock` rather than `lock`: the guard is held for a whole start (up to
+    // `IPC_READY_TIMEOUT`) and a whole stop, and a status query must not queue
+    // behind it — it just reports the snapshot it can see and leaves the child
+    // alone while a transition owns it.
+    let lifecycle = state
+        .lock()
+        .map_err(|err| err.to_string())?
+        .lifecycle
+        .clone();
+    let reaping = match lifecycle.try_lock() {
+        Ok(guard) => Some(guard),
+        // A start or stop owns the child: reaping it is that transition's job.
+        Err(TryLockError::WouldBlock) => None,
+        // Poisoned by a transition that panicked: nobody owns it any more, and
+        // the guard is still a lock.
+        Err(TryLockError::Poisoned(err)) => Some(err.into_inner()),
+    };
+    if reaping.is_some() {
+        sync_child_state(state);
+    }
+    drop(reaping);
 
     let (port, has_child, recent_logs, last_command, last_cwd, last_exit_code, last_error) = {
         let locked = state.lock().map_err(|err| err.to_string())?;
@@ -2690,7 +2748,7 @@ fn get_backend_status(
         )
     };
 
-    let healthy = has_child && check_backend_health_internal(state.inner());
+    let healthy = has_child && check_backend_health_internal(state);
     let last_health_error = if has_child && !healthy {
         Some("backend IPC health check failed".to_string())
     } else {
@@ -3218,6 +3276,7 @@ mod tests {
     mod cases;
     mod explainer_html_guard;
     mod generated_html_preview;
+    mod ipc_generation;
     mod log_lifecycle;
     mod real_template_fixture;
 }

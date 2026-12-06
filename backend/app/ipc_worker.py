@@ -27,6 +27,11 @@ PROTOCOL_VERSION = 1
 MAX_FRAME_BYTES = 32 * 1024 * 1024
 MAX_UPLOAD_BYTES = 24 * 1024 * 1024
 CANCELLED_STATUS = 499
+#: Cancels remembered per process for ids whose call frame has not arrived yet.
+#: Bounded because a cancel for an id that never becomes a call must not grow
+#: this record for the life of the worker; 256 is far above the number of
+#: requests in flight at once, so a real pairing is never evicted.
+CANCELLED_TOMBSTONE_LIMIT = 256
 #: A desktop quit stops this worker, and the runs it was hosting have to settle
 #: first: nothing else stops a POSIX runtime child once this process is gone.
 SHUTDOWN_REASON = "desktop quit"
@@ -44,6 +49,17 @@ ALLOWED_METHODS = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE"})
 # /health is deliberately outside the /api namespace. Everything the frontend
 # can reach still has to start with /api/.
 HEALTH_PATH = "/health"
+
+
+def _cancelled_result(call_id: str) -> dict[str, Any]:
+    """The one shape a cancelled request is answered with."""
+    return {
+        "op": "result",
+        "id": call_id,
+        "status": CANCELLED_STATUS,
+        "contentType": "application/json",
+        "body": '{"detail":"Request cancelled"}',
+    }
 
 
 def _protocol_error(code: str, message: str) -> dict[str, str]:
@@ -161,6 +177,8 @@ class Worker:
         self._writer = writer
         self._client = None
         self._tasks: dict[str, asyncio.Task] = {}
+        # Ids cancelled before their call frame was read, in arrival order.
+        self._cancelled: dict[str, bool] = {}
 
     async def run(self) -> None:
         import httpx
@@ -241,6 +259,11 @@ class Worker:
                 )
             )
             return
+        if self._cancelled.pop(call_id, False):
+            # Cancelled before its own frame arrived: answer it the way a cancel
+            # of a running call is answered, and never build the request.
+            asyncio.create_task(self._writer.send(_cancelled_result(call_id)))
+            return
         # Correlate cancellations with the request itself. The awaiting task
         # stays untracked so cancelling before it starts still yields a 499.
         inner = asyncio.create_task(self._perform(call_id, message))
@@ -274,15 +297,7 @@ class Worker:
         except asyncio.CancelledError:
             if not inner.cancelled():
                 raise
-            await self._writer.send(
-                {
-                    "op": "result",
-                    "id": call_id,
-                    "status": CANCELLED_STATUS,
-                    "contentType": "application/json",
-                    "body": '{"detail":"Request cancelled"}',
-                }
-            )
+            await self._writer.send(_cancelled_result(call_id))
         except Exception as exc:  # noqa: BLE001 - protocol-level failure
             logging.exception(
                 "IPC request failed: %s %s", message.get("method"), message.get("path")
@@ -308,6 +323,15 @@ class Worker:
         task = self._tasks.get(call_id)
         if task is not None:
             task.cancel()
+            return
+        # The cancel beat the call it belongs to onto the wire. Frames are
+        # correlated by id alone, so dropping an unknown id here would let the
+        # very next frame run the request the user aborted; remembering it is
+        # what keeps that call from being built (see ``_start_call``).
+        self._cancelled.pop(call_id, None)
+        self._cancelled[call_id] = True
+        while len(self._cancelled) > CANCELLED_TOMBSTONE_LIMIT:
+            self._cancelled.pop(next(iter(self._cancelled)))
 
     def _build_request(self, message: dict[str, Any]) -> dict[str, Any]:
         query = message.get("query")
