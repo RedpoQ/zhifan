@@ -682,9 +682,10 @@ class ActionDispatcher:
     ) -> WriteResult:
         """Apply one write command, or replay the one already recorded for its key.
 
-        Steps 1-5 run before anything is spent or written (the grant is single
-        use and is consumed by the authorization owner). Step 8 has two shapes,
-        chosen by the tool's own declaration:
+        Steps 1-7 run before anything is spent or written: every check that can
+        refuse the command is a pure read, and the grant is single use, so it is
+        consumed (step 7, by the authorization owner) only after those reads
+        passed. Step 8 has two shapes, chosen by the tool's own declaration:
 
         * ``spec.joins_dispatch_transaction`` - the handler can insert through the
           dispatch's connection, so the handler's row, its ``applied`` receipt and
@@ -739,7 +740,14 @@ class ActionDispatcher:
             return _replayed(recorded)
         confirmed_id = recorded.id if verdict == APPLY_CONFIRMED else None
 
-        # 6. authorization: consume the one-shot grant
+        # 6. expected revision must still match
+        # A pure read, so it runs before the grant is spent: a stale revision
+        # means the write did not happen, and spending the confirmation for a
+        # write that never ran would cost the user their one approval.
+        if command.target is not None:
+            self._assert_revision(command.target)
+
+        # 7. authorization: consume the one-shot grant
         # ``artifact.create`` is the only grant-free WRITE tool
         # (``requires_grant=False``). The other writes require authorization.
         scope = self._scope_for_command(run_id, tool_name, command)
@@ -750,10 +758,6 @@ class ActionDispatcher:
                 action_category=tool_name,
                 scope=scope,
             )
-
-        # 7. expected revision must still match
-        if command.target is not None:
-            self._assert_revision(command.target)
 
         # 8. execute + record + announce
         if spec.handler is None:  # pragma: no cover - catalog.require already refused
