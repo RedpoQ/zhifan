@@ -12,7 +12,7 @@ from pathlib import Path
 from queue import Empty, Queue
 from threading import Thread
 
-from . import migrations
+from . import migrations, wal_conversion
 
 
 def get_default_data_dir() -> Path:
@@ -295,21 +295,22 @@ def _get_schema_path() -> Path:
     return Path(__file__).resolve().with_name("schema.sql")
 
 
-#: How long a connection waits for a competing writer before failing. Passed as
-#: ``sqlite3.connect``'s ``timeout`` argument in the two factories below and
-#: nowhere else (§3.10 of `docs/architecture/DESKTOP_V1_CONTRACTS.md`). Not a
-#: PRAGMA: the read path is guarded by a test that authorises only
-#: SELECT/READ/FUNCTION/TRANSACTION, so a statement there is refused outright.
+#: Busy timeout for a competing writer: ``sqlite3.connect``'s ``timeout`` (§3.10 of
+#: `docs/architecture/DESKTOP_V1_CONTRACTS.md`), never a PRAGMA - the read path's
+#: authorizer refuses statements - and the bound on the WAL conversion's retries.
 BUSY_TIMEOUT_SECONDS = 5.0
 
 
 def get_connection(db_path: Path | None = None) -> sqlite3.Connection:
     target_path = Path(db_path) if db_path is not None else get_default_database_path()
     connection = sqlite3.connect(target_path, timeout=BUSY_TIMEOUT_SECONDS)
-    connection.row_factory = sqlite3.Row
-    connection.execute("PRAGMA foreign_keys = ON;")
-    # WAL (#421): writer and reader stop blocking each other. File-level, once.
-    connection.execute("PRAGMA journal_mode = WAL;")
+    try:
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA foreign_keys = ON;")
+        wal_conversion.enable_wal(connection, timeout=BUSY_TIMEOUT_SECONDS)
+    except BaseException:
+        connection.close()
+        raise
     return connection
 
 
@@ -317,11 +318,10 @@ def get_readonly_connection(db_path: Path | str | None = None, *, immutable: boo
     """Open read-only: reads must never create or migrate the database.
 
     A missing file is an error (``sqlite3.OperationalError``) instead of an
-    implicitly created empty database. The busy timeout is a property of the
-    connection, so it arrives through the ``timeout`` argument and this function
-    issues no statement at all: a ``mode=ro`` connection must not try the PRAGMAs
-    a writable one is allowed (it inherits the file's journal mode), and the read
-    path is checked by an authorizer that denies everything except reads.
+    implicitly created empty database. This function issues no statement at all:
+    a ``mode=ro`` connection must not try the PRAGMAs a writable one is allowed
+    (it inherits the file's journal mode), and the read path's authorizer denies
+    everything except reads.
 
     ``immutable=True`` is for **artifacts only**: #421 made the live file WAL, so
     ``mode=ro`` needs ``-wal``/``-shm``; never pass it for the live root.
