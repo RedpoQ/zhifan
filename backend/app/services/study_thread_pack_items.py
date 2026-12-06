@@ -1,11 +1,15 @@
 """Build frozen practice-pack Questions and submit their selections to Answer.
 
 This module also owns what a client may read *before* it submits: a pack item is
-frozen with ``isCorrect`` and a per-option ``explanation`` (the correct option's
-explanation is the rationale for the answer), and neither may leave the server
-on a read (#524 F1). :func:`pack_learner_delivery` is that one projection, the
-pack-side counterpart of :func:`app.models.question_delivery.learner_delivery`;
-the verdict keeps its own path, the submission receipt.
+frozen with ``isCorrect``, a per-option ``explanation`` (the correct option's
+explanation is the rationale for the answer) and a ``noteTakeaway`` that states
+the verdict in prose, and none of the three may leave the server on a read
+(#524 F1). :func:`pack_learner_delivery` is that one projection. It shares the
+policy of :func:`app.models.question_delivery.learner_delivery` — no verdict
+before the submission — but not its shape: a closed-option item has to deliver
+the option text the learner picks from, whereas ``learner_delivery`` delivers no
+options at all, because that interaction mode asks for text the learner
+produces. The verdict keeps its own path, the submission receipt.
 """
 from __future__ import annotations
 
@@ -145,23 +149,52 @@ def normalize_pack(
     }
 
 
+#: Every frozen key, judged once against "does this field answer its item?"
+#: (#524 F1 review). Delivered keys are listed by name in
+#: :func:`pack_learner_delivery`; a field added to ``normalize_pack`` later is
+#: withheld until someone records the answer here, because the projection is an
+#: allow-list rather than ``**item`` minus a denylist.
+#:
+#: | frozen key                  | delivered | why                                          |
+#: | --------------------------- | --------- | -------------------------------------------- |
+#: | ``packId``/``threadId``/``unitId`` | yes | identity the submit call and the UI label need; answers nothing |
+#: | ``hint``                    | yes       | the pre-answer nudge the learner may spend; using it is recorded as ``hintUsed``, so it cannot state the answer |
+#: | ``itemId``/``questionId``/``cardId`` | yes | identity the submit call sends back; answers nothing |
+#: | ``kind``                    | yes       | chooses the input control (true/false vs single choice) |
+#: | ``prompt``                  | yes       | the question itself; the item is what the answer answers |
+#: | ``options[].key``           | yes       | the value the submit call sends back |
+#: | ``options[].label``         | yes       | the choice text; without ``isCorrect`` the correct one is indistinguishable |
+#: | ``options[].isCorrect``     | no        | names the correct option outright |
+#: | ``options[].explanation``   | no        | the prompt asks for the *correct* option's rationale, so this text is the answer |
+#: | ``noteTakeaway``            | no        | one-sentence restatement of the answer: 判断题「两个变量同时变化。」的 takeaway 就是「两个变量是先后关系。」 |
+
+
 def pack_learner_delivery(pack: Mapping[str, Any]) -> dict[str, Any]:
     """The only pack shape a client may receive before it submits an answer.
 
-    Option text plus identity, nothing that answers the item: no ``isCorrect``
-    and no ``explanation`` (the prompt asks the model to write the correct
-    option's rationale there). The frozen pack keeps both, because judging,
-    regeneration and the attempt history read it; only the delivered copy loses
-    them. After a submission the client reads the solution from the submission
-    receipt (``correctKey`` / ``correctLabel`` / ``correctExplanation``), which
-    is the path that already exists — this function adds no second one.
+    Built field by field from the table above: identity, ``kind``, the stem, and
+    each option's ``key``/``label``. Nothing that answers the item leaves the
+    server, including ``item``-level prose — ``noteTakeaway`` states the verdict
+    in words just as ``isCorrect`` does in a boolean. The frozen pack keeps all
+    of it, because judging, regeneration and the attempt history read it; only
+    the delivered copy loses it. After a submission the client reads the
+    solution from the submission receipt (``correctKey`` / ``correctLabel`` /
+    ``correctExplanation`` / ``noteTakeaway``), which is the path that already
+    exists — this function adds no second one.
     """
 
     return {
-        **pack,
+        "packId": str(pack["packId"]),
+        "threadId": str(pack["threadId"]),
+        "unitId": str(pack["unitId"]),
+        "hint": pack.get("hint"),
         "items": [
             {
-                **item,
+                "itemId": str(item["itemId"]),
+                "questionId": str(item["questionId"]),
+                "cardId": str(item["cardId"]),
+                "kind": str(item["kind"]),
+                "prompt": str(item["prompt"]),
                 "options": [
                     {"key": str(option["key"]), "label": str(option["label"])}
                     for option in item["options"]

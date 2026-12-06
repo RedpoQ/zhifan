@@ -234,6 +234,14 @@ def test_generate_persists_questions_and_replays_from_cache(
         assert item["itemId"] and item["questionId"] and item["cardId"]
         # The delivered pack is the pre-submit projection (#524 F1): the frozen
         # answer key stays on the server, and the option text is what is sent.
+        assert set(item) == {
+            "itemId",
+            "questionId",
+            "cardId",
+            "kind",
+            "prompt",
+            "options",
+        }, item
         assert all(set(option) == {"key", "label"} for option in item["options"])
     with _conn(db_path) as conn:
         frozen_json = conn.execute(
@@ -244,6 +252,8 @@ def test_generate_persists_questions_and_replays_from_cache(
     frozen = json.loads(frozen_json)["pack"]["items"][0]["options"]
     assert sum(1 for option in frozen if option["isCorrect"]) == 1
     assert all(option["explanation"] for option in frozen)
+    # The frozen item keeps its takeaway; only the delivered copy drops it.
+    assert json.loads(frozen_json)["pack"]["items"][0]["noteTakeaway"]
     with _conn(db_path) as conn:
         count = conn.execute(
             "SELECT COUNT(*) FROM questions WHERE learning_unit_id = 'unit-1'"

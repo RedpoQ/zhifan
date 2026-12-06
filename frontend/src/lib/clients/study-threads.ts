@@ -547,6 +547,14 @@ export interface PracticePackOption {
   label: string
 }
 
+/**
+ * 客户端能读到的题包题目：身份、题型、题干与选项文本。
+ *
+ * 这里**没有** `noteTakeaway`（#524 F1 复审）：冻结题包里它是答案的散文版
+ * （如判断题「两个变量同时变化。」的 takeaway 写的是「两个变量是先后关系。」），
+ * 提交前下发等于直接给答案。提交后小结走提交回执
+ * `SubmitPracticePackItemResult.noteTakeaway`，不要在这里加回来。
+ */
 export interface PracticePackItem {
   itemId: string
   questionId: string
@@ -554,7 +562,6 @@ export interface PracticePackItem {
   kind: PracticePackItemKind
   prompt: string
   options: PracticePackOption[]
-  noteTakeaway?: string | null
 }
 
 export interface PracticePack {
