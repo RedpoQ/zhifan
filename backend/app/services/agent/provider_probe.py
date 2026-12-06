@@ -54,9 +54,6 @@ if TYPE_CHECKING:  # runtime-free: the service imports this module, not the reve
     )
 
 PROBE_TIMEOUT_SECONDS = 8.0
-#: Printed as the model id when the configuration has no current model; the
-#: record keeps one shape either way.
-UNKNOWN_MODEL = model_call_record.UNKNOWN
 #: The chat probe's completion budget and timeout are the ``CHAT_PROBE`` row of
 #: :mod:`app.services.model_budget`; this module only declares the ``/models``
 #: read above, which is not a model call.
@@ -297,10 +294,16 @@ def _record_chat_failure(
     The probe never parses a reply body (it asks for one token and throws it
     away), so it has no ``finish_reason`` or usage to report; the shared owner
     prints ``-`` there and keeps the shape identical to every other call.
+
+    ``model_id`` prints only if it is one of the ids this provider's
+    configuration declares: a model id is a configuration value, so the set
+    that decides it comes from the configuration and not from a shape test that
+    a credential would also pass (#524 F2).
     """
     model_call_record.record_failure(
         entry=CHAT_PROBE.action,
-        model_id=config.current_model_id or UNKNOWN_MODEL,
+        model_id=config.current_model_id,
+        known_model_ids=frozenset(model.id for model in config.models),
         started_at=started_at,
         ended_at=ended_at,
         elapsed_ms=max(0, int((ended_at - started_at).total_seconds() * 1000)),
@@ -373,7 +376,7 @@ def _chat_probe(
             started_at=started_at,
             ended_at=clock(),
             reason=type(exc).__name__,
-            position="request",
+            position=model_call_record.POSITION_REQUEST,
             http_status=None,
         )
         failure = classify_provider_error(
@@ -411,7 +414,7 @@ def _chat_probe(
         started_at=started_at,
         ended_at=ended_at,
         reason=failure.domain_code,
-        position="http",
+        position=model_call_record.POSITION_HTTP,
         http_status=status,
     )
     return ChatVerification(

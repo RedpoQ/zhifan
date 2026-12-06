@@ -324,6 +324,17 @@ def test_probe_refusal_is_recorded(caplog: pytest.LogCaptureFixture) -> None:
 
 KEY_IN_REASON = "Authorization: Bearer sk-xxxx"
 
+#: A credential spelled only with characters a shape filter would keep: this is
+#: the string the previous round's shape filter printed verbatim (#524 F2).
+CREDENTIAL_SHAPED = "sk-legacy-desktop-key-not-real"
+#: The same shape as a provider key stored on this machine, but a fake value:
+#: no real credential is read or written by this suite.
+FAKE_PROVIDER_SECRET = "sk-or-v1-0f4c2b7a91de58f3"
+
+#: The model ids the test client's configuration declares. ``model_id`` prints
+#: from this set and nowhere else.
+CONFIGURED_MODEL_IDS = frozenset({"deepseek-v4-flash"})
+
 
 def _line(**overrides: object) -> str:
     """One record from ordinary inputs, with the named field replaced."""
@@ -332,6 +343,7 @@ def _line(**overrides: object) -> str:
     fields: dict[str, object] = {
         "entry": "question_generation",
         "model_id": "deepseek-v4-flash",
+        "known_model_ids": CONFIGURED_MODEL_IDS,
         "started_at": now,
         "ended_at": now,
         "elapsed_ms": 12,
@@ -395,7 +407,9 @@ def test_every_allowed_finish_reason_still_prints() -> None:
     assert _fields(_line(finish_reason=""))["finish_reason"] == model_call_record.UNKNOWN
 
 
-def test_long_model_id_is_truncated_and_holds_no_space() -> None:
+def test_model_id_outside_the_config_domain_prints_the_placeholder() -> None:
+    """A shape-valid value is not an allowed value: the domain decides."""
+
     noisy = ("pro vider/" * 60)[:500]
     assert len(noisy) == 500
 
@@ -404,10 +418,10 @@ def test_long_model_id_is_truncated_and_holds_no_space() -> None:
     # the whole value, not the regex's first token, so a space cannot hide
     value = line.split("model_id=", 1)[1].split(" started_at=", 1)[0]
     assert noisy not in line
-    assert 0 < len(value) <= model_call_record.MAX_FIELD_CHARS
-    assert " " not in value
-    assert "/" not in value
+    assert value == model_call_record.OUT_OF_DOMAIN
     assert len(line.splitlines()) == 1
+    # a declared model id still prints itself
+    assert _fields(_line())["model_id"] == "deepseek-v4-flash"
 
 
 def test_unknown_http_status_stays_one_line() -> None:
@@ -435,3 +449,96 @@ def test_no_field_can_end_the_line() -> None:
 
     uid = "3f8a1c2e-5b7d-4e6f-8a9b-0c1d2e3f4a5b"
     assert uid not in _line(finish_reason=uid)
+
+
+# ---------------------------------------------------------------------------
+# closed domains: a value we do not recognise prints "other", never itself
+# ---------------------------------------------------------------------------
+
+
+def test_credential_shaped_model_id_never_prints() -> None:
+    """The sixth-round finding: shape filtering let a whole credential through."""
+
+    line = _line(model_id=CREDENTIAL_SHAPED)
+
+    assert CREDENTIAL_SHAPED not in line
+    assert _fields(line)["model_id"] == model_call_record.OUT_OF_DOMAIN
+
+
+def test_credential_shaped_reason_never_prints() -> None:
+    """``reason`` is our error vocabulary, so a key-shaped word is not a reason."""
+
+    line = _line(reason="sk-abc123def456")
+
+    assert "sk-abc123def456" not in line
+    assert _fields(line)["reason"] == model_call_record.OUT_OF_DOMAIN
+
+
+def test_configured_model_id_domain_rejects_a_provider_secret() -> None:
+    """The shape a real provider config holds is not a model id either."""
+
+    line = _line(model_id=FAKE_PROVIDER_SECRET)
+
+    assert FAKE_PROVIDER_SECRET not in line
+    assert _fields(line)["model_id"] == model_call_record.OUT_OF_DOMAIN
+    # the same value in a closed field of a different owner
+    assert _fields(_line(finish_reason=FAKE_PROVIDER_SECRET))["finish_reason"] == (
+        model_call_record.OUT_OF_DOMAIN
+    )
+
+
+def test_allowed_entry_and_position_still_print() -> None:
+    """Closed domains must keep the real vocabulary readable."""
+
+    # entry: every value is a model_budget action; the task's "openai" spelling
+    # is not one of this repository's entries, so it prints the placeholder.
+    for action in sorted(model_budget.BY_ACTION):
+        assert _fields(_line(entry=action))["entry"] == action
+    assert _fields(_line(entry="openai"))["entry"] == model_call_record.OUT_OF_DOMAIN
+
+    # position: our own parse stop points print as themselves.
+    for position in sorted(model_call_record.POSITIONS):
+        assert _fields(_line(position=position))["position"] == position
+    assert _fields(_line(position="choices[9].message.content"))["position"] == (
+        model_call_record.OUT_OF_DOMAIN
+    )
+
+
+def test_entry_domain_is_read_from_the_budget_table() -> None:
+    """No second copy of the action list: the record reads its owner."""
+
+    assert model_call_record.ENTRIES == frozenset(
+        budget.action for budget in model_budget.ACTIONS
+    )
+
+
+def test_reason_domain_matches_its_two_owners() -> None:
+    """A new client error class must be added here, not silently degraded."""
+
+    from app.services import llm_client
+    from app.services.agent.runtime_adapter import PROVIDER_ERROR_TO_DOMAIN
+
+    seen: set[str] = set()
+    stack = [llm_client.LLMClientError]
+    while stack:
+        cls = stack.pop()
+        seen.add(cls.__name__)
+        stack.extend(cls.__subclasses__())
+
+    assert seen == set(model_call_record.CLIENT_ERROR_NAMES)
+    assert set(PROVIDER_ERROR_TO_DOMAIN.values()) <= model_call_record.REASONS
+
+
+def test_upstream_usage_text_cannot_print() -> None:
+    """The counters are type-closed: only a non-negative int prints."""
+
+    line = _line(usage={"prompt_tokens": "sk-abc123def456", "total_tokens": 7})
+
+    assert "sk-abc123def456" not in line
+    fields = _fields(line)
+    assert fields["prompt_tokens"] == model_call_record.UNKNOWN
+    assert fields["total_tokens"] == "7"
+    assert fields["usage_source"] == "provider"
+    # elapsed time is counted here too; text in its place is not a duration
+    assert _fields(_line(elapsed_ms="12"))["elapsed_ms"] == model_call_record.UNKNOWN
+    assert _fields(_line(elapsed_ms=True))["elapsed_ms"] == model_call_record.UNKNOWN

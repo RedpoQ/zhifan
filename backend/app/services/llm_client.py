@@ -42,7 +42,11 @@ class LLMRequestError(LLMClientError):
     """
 
     def __init__(
-        self, message: str, *, position: str = "request", http_status: int | None = None
+        self,
+        message: str,
+        *,
+        position: str = model_call_record.POSITION_REQUEST,
+        http_status: int | None = None,
     ) -> None:
         super().__init__(message)
         self.position = position
@@ -61,7 +65,9 @@ class LLMResponseError(LLMClientError):
     instead of only that it did (#524 F2).
     """
 
-    def __init__(self, message: str, *, position: str = "response") -> None:
+    def __init__(
+        self, message: str, *, position: str = model_call_record.POSITION_RESPONSE
+    ) -> None:
         super().__init__(message)
         self.position = position
 
@@ -429,6 +435,11 @@ class DeepSeekClient:
             model_call_record.record_failure(
                 entry=budget.action,
                 model_id=self._model,
+                # The closed domain for ``model_id`` is the configuration this
+                # client was built from: an environment-configured direct call
+                # declares exactly one model, so nothing else may be printed as
+                # its id (#524 F2).
+                known_model_ids=frozenset({self._model}),
                 started_at=started_at,
                 ended_at=datetime.now(UTC),
                 elapsed_ms=int((time.monotonic() - started) * 1000),
@@ -520,7 +531,7 @@ class DeepSeekClient:
         if response.status_code >= 400:
             raise LLMRequestError(
                 f"HTTP {response.status_code}：Provider 请求失败。",
-                position="http",
+                position=model_call_record.POSITION_HTTP,
                 http_status=response.status_code,
             )
 
@@ -529,18 +540,23 @@ class DeepSeekClient:
             data = response.json()
         except (json.JSONDecodeError, ValueError) as exc:
             raise LLMResponseError(
-                f"响应不是合法 JSON：{exc}", position="response"
+                f"响应不是合法 JSON：{exc}",
+                position=model_call_record.POSITION_RESPONSE,
             ) from exc
 
         if not isinstance(data, dict):
-            raise LLMResponseError("响应顶层必须为 object。", position="response")
+            raise LLMResponseError(
+                "响应顶层必须为 object。", position=model_call_record.POSITION_RESPONSE
+            )
         choices = data.get("choices")
         if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
-            raise LLMResponseError("响应中 choices 无效。", position="choices")
+            raise LLMResponseError(
+                "响应中 choices 无效。", position=model_call_record.POSITION_CHOICES
+            )
         message = choices[0].get("message")
         if not isinstance(message, dict):
             raise LLMResponseError(
-                "响应中 message 无效。", position="choices[0].message"
+                "响应中 message 无效。", position=model_call_record.POSITION_MESSAGE
             )
         # Record what the provider said about its own reply before judging the
         # content: a reply that spent the whole budget on reasoning arrives as
@@ -567,7 +583,7 @@ class DeepSeekClient:
                     if finish_reason is not None
                     else "响应中 content 无效。"
                 ),
-                position="choices[0].message.content",
+                position=model_call_record.POSITION_CONTENT,
             )
 
         return str(content).strip()
