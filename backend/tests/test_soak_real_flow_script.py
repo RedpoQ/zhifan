@@ -516,6 +516,63 @@ def test_load_pauses_while_the_backend_is_down() -> None:
     assert stats["aliveAfterJoin"] == []
 
 
+def test_pause_returns_only_after_the_iteration_in_flight_finishes() -> None:
+    """A caller may trust "no read is in flight" as soon as pause() returns.
+
+    Raising the flag is not enough: a reader that already passed the flag check
+    finishes the request pair it started, so a request would land after the
+    backend restart this pause exists to make safe had begun. Here the pair is
+    held open on purpose, which is the same window the flaky soak test hit.
+    """
+    gate = threading.Event()
+    first_seen = threading.Event()
+
+    class BlockingHttp:
+        """Answers instantly, except that the first request waits for the gate."""
+
+        def __init__(self) -> None:
+            self.calls = 0
+            self.lock = threading.Lock()
+
+        def request(self, method: str, path: str, body=None, *, timeout=None):
+            with self.lock:
+                self.calls += 1
+                first = self.calls == 1
+            if first:
+                first_seen.set()
+                assert gate.wait(10), "the test never opened the gate"
+            return 200, {"status": "ok"}
+
+    transport = BlockingHttp()
+    load = soak.ReadLoad(transport, count=1, interval=0.02)
+    load.start()
+    assert first_seen.wait(5), "the reader never issued its first request"
+    assert transport.calls == 1
+
+    paused = threading.Event()
+
+    def pauser() -> None:
+        load.pause()
+        paused.set()
+
+    thread = threading.Thread(target=pauser, daemon=True)
+    thread.start()
+    assert not paused.wait(0.2), "pause() returned while a request was in flight"
+
+    gate.set()
+    assert paused.wait(5), "pause() never returned after the request finished"
+    quiet_at = transport.calls
+    threading.Event().wait(0.2)
+    assert transport.calls == quiet_at, "a paused reader must issue nothing"
+
+    load.resume()
+    thread.join(timeout=5)
+    assert not thread.is_alive()
+    stats = load.stop()
+    assert stats["pausedWindows"] == 1
+    assert stats["aliveAfterJoin"] == []
+
+
 #: Calls that block or wait. A loop body with none of them is a spin.
 BLOCKING_CALLS = {
     "sleep",

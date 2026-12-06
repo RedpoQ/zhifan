@@ -488,6 +488,14 @@ class ReadLoad:
     discipline is structural instead of a cleanup promise. Between requests each
     reader sleeps `interval`, so the loop is paced — a soak must never be the
     reason a machine is pegged at 83% CPU.
+
+    `pause()` quiesces; it does not merely raise a flag and return. A reader that
+    already passed the flag check still finishes the request pair it started, so a
+    request lands after the caller believes reads have stopped — and the backend
+    restart this pause exists to make safe then races the read it was supposed to
+    keep out. A caller can only treat "no read is in flight" as true once `pause()`
+    has returned, so `pause()` waits for the in-flight iteration to finish and
+    `_begin_iteration` claims the next one under the same lock.
     """
 
     def __init__(self, http: Http, count: int, interval: float = 0.25) -> None:
@@ -500,6 +508,10 @@ class ReadLoad:
         self._stop = threading.Event()
         self._pause = threading.Event()
         self._threads: list[threading.Thread] = []
+        # One lock owns the pause handshake *and* the counters: with `--load N`
+        # several readers increment them, and an unsynchronised `+=` undercounts.
+        self._lock = threading.Condition()
+        self._in_flight = 0
 
     def start(self) -> bool:
         if self.count <= 0:
@@ -513,33 +525,64 @@ class ReadLoad:
         return True
 
     def pause(self) -> None:
-        """Stop issuing requests while the backend is deliberately down."""
-        self.paused_windows += 1
-        self._pause.set()
+        """Stop issuing requests and return only once none is in flight.
+
+        Bounded by the transport timeout of a request already running: that is the
+        only work the wait can be stuck on.
+        """
+        with self._lock:
+            self.paused_windows += 1
+            self._pause.set()
+            while self._in_flight:
+                self._lock.wait()
 
     def resume(self) -> None:
-        self._pause.clear()
+        with self._lock:
+            self._pause.clear()
+            self._lock.notify_all()
+
+    def _begin_iteration(self) -> bool:
+        """Wait out a pause, then claim the next iteration. False means stop."""
+        with self._lock:
+            while self._pause.is_set() and not self._stop.is_set():
+                self._lock.wait(0.1)
+            if self._stop.is_set():
+                return False
+            self._in_flight += 1
+            return True
+
+    def _end_iteration(self) -> None:
+        with self._lock:
+            self._in_flight -= 1
+            self._lock.notify_all()
 
     def _worker(self) -> None:
         while not self._stop.is_set():
-            while self._pause.is_set() and not self._stop.is_set():
-                self._stop.wait(0.1)
-            for path in ("/health", "/api/documents"):
-                if self._stop.is_set():
-                    return
-                try:
-                    status, _ = self.http.request("GET", path, timeout=20)
-                except Exception:
-                    self.errors += 1
-                else:
-                    self.requests += 1
-                    if status >= 400:
-                        self.errors += 1
-                # Pacing is the whole point: no request without a sleep.
-                self._stop.wait(self.interval)
+            if not self._begin_iteration():
+                return
+            try:
+                for path in ("/health", "/api/documents"):
+                    if self._stop.is_set():
+                        return
+                    try:
+                        status, _ = self.http.request("GET", path, timeout=20)
+                    except Exception:
+                        with self._lock:
+                            self.errors += 1
+                    else:
+                        with self._lock:
+                            self.requests += 1
+                            if status >= 400:
+                                self.errors += 1
+            finally:
+                self._end_iteration()
+            # Pacing is the whole point: no request without a sleep.
+            self._stop.wait(self.interval)
 
     def stop(self) -> dict[str, object]:
-        self._stop.set()
+        with self._lock:
+            self._stop.set()
+            self._lock.notify_all()
         for thread in self._threads:
             thread.join(timeout=30)
         alive = [thread.name for thread in self._threads if thread.is_alive()]
