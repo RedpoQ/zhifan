@@ -445,3 +445,25 @@ fn clear_removes_the_backend_failure_dump_too() {
     assert_eq!(removed, 1);
     assert!(!dump.exists());
 }
+
+#[test]
+fn a_successful_start_removes_the_previous_failure_dump() {
+    // Failure once: the shell writes the worker's raw output to the dump.
+    let temp = TempDir::new("dump-cleared-on-success");
+    let dir = temp.path();
+    let dump = dir.join(diagnostics::BACKEND_DUMP_FILE_NAME);
+    let text = render_backend_dump(
+        "BACKEND_START_FAILED: Backend failed to start: EOF",
+        &["[backend:stderr] RuntimeError: ...".to_string()],
+    );
+    std::fs::write(&dump, text).expect("write dump");
+    assert!(dump.exists(), "the failed start must leave a dump behind");
+
+    // Success once: no stale traceback stays next to the current log.
+    remove_backend_dump(dir);
+    assert!(!dump.exists());
+
+    // A success without a previous failure is a no-op, not an error.
+    remove_backend_dump(dir);
+    assert!(!dump.exists());
+}

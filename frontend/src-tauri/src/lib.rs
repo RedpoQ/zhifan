@@ -1530,7 +1530,8 @@ fn render_backend_dump(reason: &str, lines: &[String]) -> String {
 /// traceback lives in the in-memory ring and disappears with the process. This
 /// dump is the one place the worker's own stdout/stderr is written verbatim.
 /// It is replaced on every failed start, never appended, and stays local — it
-/// can contain absolute paths, so it is not shareable as-is.
+/// can contain absolute paths and credentials from the worker's environment, so
+/// it is not shareable as-is.
 fn dump_backend_failure(state: &SharedBackendState, reason: &str) {
     let Some(dir) = diagnostics::log_dir() else {
         return;
@@ -1541,6 +1542,22 @@ fn dump_backend_failure(state: &SharedBackendState, reason: &str) {
     };
     let text = render_backend_dump(reason, &lines);
     let _ = std::fs::write(dir.join(diagnostics::BACKEND_DUMP_FILE_NAME), text);
+}
+
+/// Delete a previous failed-start dump once a start succeeds (best effort).
+///
+/// The dump describes the last failure, so leaving it behind after a working
+/// start makes the user read a stale traceback as the current state. Only the
+/// dump is removed; the bounded event log keeps its own history.
+fn clear_backend_failure_dump() {
+    let Some(dir) = diagnostics::log_dir() else {
+        return;
+    };
+    remove_backend_dump(dir);
+}
+
+fn remove_backend_dump(dir: &Path) {
+    let _ = std::fs::remove_file(dir.join(diagnostics::BACKEND_DUMP_FILE_NAME));
 }
 
 fn read_pipe_lines<R: Read + Send + 'static>(
@@ -2591,6 +2608,9 @@ fn start_backend_internal(state: &SharedBackendState) -> Result<String, String> 
     match result {
         Ok(()) => {
             push_log(state, "[backend] Worker ready (IPC)");
+            // A working start makes the previous failure report obsolete; a
+            // dump left on disk reads as the current state.
+            clear_backend_failure_dump();
             Ok("Backend started".to_string())
         }
         Err(err) => {
