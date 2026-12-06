@@ -418,15 +418,34 @@ REUSED_SIGNATURE=""
 
 # --- Host-wide heavy verification slots -------------------------------------
 # A local worktree and the four self-hosted CI runners share this machine, so
-# the cap has to be host-wide and not per process. The slot directory lives
-# outside every worktree because CI checks out into ci-runner*/_work and has to
-# contend with a local run. Acquisition order is always verification then rust,
-# which keeps the two pools deadlock free. A slot is released when this process
-# exits, because flock releases on close and the descriptor dies with it.
-SLOT_DIR="${ZF_HEAVY_SLOT_DIR:-$HOME/.cache/zf/heavy-slots}"
-VERIFY_SLOTS="${ZF_HEAVY_VERIFY_SLOTS:-2}"
-RUST_SLOTS="${ZF_HEAVY_RUST_SLOTS:-1}"
-SLOT_WAIT="${ZF_HEAVY_SLOT_WAIT:-2400}"
+# the cap has to be host-wide and not per process. Acquisition order is always
+# verification then rust, which keeps the two pools deadlock free. A slot is
+# released when this process exits, because flock releases on close and the
+# descriptor dies with it.
+#
+# Local and CI get separate pools. Sharing one pool starved CI: a local full run
+# held a slot while four runners queued behind it, and a queued job waits out
+# SLOT_WAIT and then dies at GitHub's job timeout. #547's backend and #549's main
+# tauri job both failed that way ("waited 2400s for a verify slot"), and neither
+# was a code defect. Separate pools keep one machine's total heavy work bounded
+# without letting either consumer starve the other: 1 local + 2 CI is 3 concurrent
+# suites, which is the most this 16 GB host carries safely.
+#
+# The wait budget differs on purpose. A local run waits because a human is
+# watching and will read the reason. A CI job fails fast instead, so the runner
+# frees up and a rerun has a real chance rather than hanging until cancellation.
+if [ -n "${GITHUB_ACTIONS:-}" ]; then
+  SLOT_CONSUMER="ci"
+  VERIFY_SLOTS="${ZF_HEAVY_VERIFY_SLOTS:-2}"
+  RUST_SLOTS="${ZF_HEAVY_RUST_SLOTS:-2}"
+  SLOT_WAIT="${ZF_HEAVY_SLOT_WAIT:-900}"
+else
+  SLOT_CONSUMER="local"
+  VERIFY_SLOTS="${ZF_HEAVY_VERIFY_SLOTS:-1}"
+  RUST_SLOTS="${ZF_HEAVY_RUST_SLOTS:-1}"
+  SLOT_WAIT="${ZF_HEAVY_SLOT_WAIT:-2400}"
+fi
+SLOT_DIR="${ZF_HEAVY_SLOT_DIR:-$HOME/.cache/zf/heavy-slots/$SLOT_CONSUMER}"
 SLOT_FD=""
 
 try_pool() {
@@ -454,7 +473,7 @@ acquire_slot() {
       return 0
     fi
     if [ "$SECONDS" -ge "$deadline" ]; then
-      blocked "waited ${SLOT_WAIT}s for a $pool slot; another verification run owns this host"
+      blocked "waited ${SLOT_WAIT}s for a $pool slot in the $SLOT_CONSUMER pool ($SLOT_DIR); another verification run holds it"
     fi
     sleep 3
   done
