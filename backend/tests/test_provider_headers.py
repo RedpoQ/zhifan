@@ -321,3 +321,18 @@ class TestDshPatchKeepsTheHeader:
         )
 
         assert OPENCODE_SESSION_HEADER not in text
+
+def test_merge_treats_header_names_case_insensitively() -> None:
+    """HTTP header names are case-insensitive: a caller's own casing counts."""
+
+    headers = request_headers(
+        "https://opencode.ai/inference/go/openai/v1",
+        api_key="sk-fixture",
+        session_id="conv-1",
+        headers={"authorization": "Bearer caller", "X-OpenCode-Session": "caller-session"},
+    )
+
+    assert headers == {
+        "authorization": "Bearer caller",
+        "X-OpenCode-Session": "caller-session",
+    }
