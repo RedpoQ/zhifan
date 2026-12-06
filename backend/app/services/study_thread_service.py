@@ -18,11 +18,12 @@ from typing import Any, Mapping
 from app.services import (
     note_service,
     study_thread_challenge as challenge_service,
+    study_thread_challenge_feedback as challenge_feedback_service,
     study_thread_practice_pack as practice_pack,
 )
 from app.services.agent_store_sqlite import create_conversation_in_tx
 from app.services.study_thread_bundle import build_thread_bundle, schedule_projection
-from app.services.study_thread_challenge import model_comment as _model_comment
+from app.services.study_thread_challenge_feedback import model_comment as _model_comment
 from app.services.study_thread_challenge_projection import (
     get_challenge_submission as get_challenge_submission,
     list_practice_questions as list_practice_questions,
@@ -880,7 +881,7 @@ def record_challenge_feedback(
     *,
     db_path: Path | str,
 ) -> dict[str, Any]:
-    return challenge_service.record_challenge_feedback(
+    return challenge_feedback_service.record_challenge_feedback(
         thread_id,
         prompt_id,
         db_path=db_path,

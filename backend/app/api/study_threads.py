@@ -372,7 +372,7 @@ def request_study_thread_feedback(thread_id: str, prompt_id: str):
     The answer is saved before this call; a model failure here never removes it
     and a retry is deduped by response id.
     """
-    return _call(challenge.record_challenge_feedback, thread_id, prompt_id)
+    return _call(service.record_challenge_feedback, thread_id, prompt_id)
 
 
 @router.post("/study-threads/{thread_id}/practice-pack")

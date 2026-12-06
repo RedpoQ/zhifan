@@ -1,9 +1,9 @@
-"""Start, submit, and comment on one study-thread challenge.
+"""Start and submit one study-thread challenge.
 
 Starting and submitting each own one write transaction for the Review records,
 thread revision, checkpoint, and command receipt they change. A bound question
-uses Answer for its formal judgment. Optional model commentary is separately
-recorded against the saved response.
+uses Answer for its formal judgment. Optional model commentary on a saved answer
+is a separate command owned by ``study_thread_challenge_feedback``.
 """
 from __future__ import annotations
 
@@ -25,7 +25,6 @@ from app.services.study_thread_challenge_answer import (
 )
 from app.services.study_thread_challenge_projection import (
     challenge_dict,
-    get_challenge_submission,
     row_field,
     saved_submission,
 )
@@ -34,7 +33,6 @@ from app.services.study_thread_checkpoints import (
     checkpoint_dict,
 )
 from app.services.study_thread_common import (
-    ALREADY_APPLIED,
     APPLIED,
     DEFAULT_CHECKPOINT_LIMIT,
     MAX_ANSWER_LENGTH,
@@ -140,6 +138,53 @@ def _ensure_review_session(
         expected_revision=int(session["revision"]),
         timestamp=timestamp,
     )
+
+
+def _bound_session_state(
+    conn: sqlite3.Connection, challenge: sqlite3.Row
+) -> str | None:
+    """State of the review session this challenge is bound to, or ``None``."""
+    try:
+        session = review_session_service.get_session_in_tx(
+            conn, str(challenge["review_session_id"]), include_records=False
+        )
+    except ReviewSessionError:
+        return None
+    return str(session["state"])
+
+
+def _retire_ended_challenge(
+    conn: sqlite3.Connection, challenge: sqlite3.Row, *, timestamp: str
+) -> bool:
+    """Move one challenge whose review session already ended to ``abandoned``.
+
+    ``abandoned`` is a terminal state the challenge state machine (m0020) already
+    declares; nothing new is invented here. It is reached once, by the owner of
+    that state machine, at the moment the activity the challenge belonged to can
+    no longer accept an answer. The review session has several closing entry
+    points (the workspace "end activity" button, ``ReviewView``'s ``abandoned``)
+    that do not know about this thread, so the challenge cannot rely on being
+    told: it observes the session, exactly like it does before a submission.
+
+    Without this the thread's single formal slot stayed occupied forever:
+    ``submit_challenge`` refused the dead session, ``start_challenge`` handed the
+    dead challenge back as ``reused``, and an accepted coach recommendation was a
+    permanent ``active_challenge_conflict``.
+
+    Returns whether the challenge moved; ``False`` means its session is still
+    running (or another writer already retired it) and the caller keeps reading
+    the slot as before.
+    """
+    if _bound_session_state(conn, challenge) == "active":
+        return False
+    moved = update_challenge_state(
+        conn,
+        challenge_id=str(challenge["id"]),
+        from_state=str(challenge["state"]),
+        to_state="abandoned",
+        updated_at=timestamp,
+    )
+    return moved == 1
 
 
 def _model_prompt(
@@ -292,11 +337,15 @@ def start_challenge(
             raise revision_conflict(thread)
         active = find_active_challenge(conn, identifier)
         if active is not None and allow_active_reuse:
-            return {
-                "status": REUSED,
-                "challenge": challenge_dict(conn, active),
-                "thread": thread_dict(thread),
-            }
+            # Fast path: no model call for "the challenge I already have". A dead
+            # challenge's session ended, so this is not the caller's challenge any
+            # more; fall through and let the write transaction retire it.
+            if _bound_session_state(conn, active) == "active":
+                return {
+                    "status": REUSED,
+                    "challenge": challenge_dict(conn, active),
+                    "thread": thread_dict(thread),
+                }
         if bound_question_id is not None:
             body = str(
                 _require_bound_question(conn, thread, bound_question_id)["stem"]
@@ -315,6 +364,10 @@ def start_challenge(
         if int(thread["revision"]) != expected:
             raise revision_conflict(thread)
         active = find_active_challenge(conn, identifier)
+        if active is not None and _retire_ended_challenge(
+            conn, active, timestamp=timestamp
+        ):
+            active = None
         if active is not None:
             if not allow_active_reuse:
                 raise StudyThreadError(
@@ -516,6 +569,17 @@ def submit_challenge(
                 409,
                 details={"threadId": identifier, "promptId": prompt},
             )
+        if challenge["state"] == "abandoned":
+            # The formal attempt is over (its session ended before the answer was
+            # saved). This is the message the learner sees when they retry the
+            # card after the slot was retired, so it names the next step instead
+            # of leaking a state name.
+            raise StudyThreadError(
+                "INVALID_CHALLENGE_TRANSITION",
+                "这次正式练习已结束，请开始一次新的正式练习。",
+                409,
+                details={"threadId": identifier, "promptId": prompt},
+            )
         if challenge["state"] != "active":
             raise StudyThreadError(
                 "INVALID_CHALLENGE_TRANSITION",
@@ -526,9 +590,18 @@ def submit_challenge(
             conn, str(challenge["review_session_id"]), include_records=False
         )
         if session["state"] != "active":
+            # The activity ended while this card was open. Refusing the answer is
+            # right - nothing can judge it now - but the refusal alone is what
+            # left the thread's single formal slot occupied forever: every later
+            # load offered this same dead card and every retry failed the same
+            # way. Retire it to the terminal state the state machine declares,
+            # commit that, and only then refuse, so the next command that looks at
+            # the slot (a reload, an accepted coach recommendation) finds it free.
+            if _retire_ended_challenge(conn, challenge, timestamp=timestamp):
+                conn.commit()
             raise StudyThreadError(
                 "INVALID_SESSION_TRANSITION",
-                "复习会话不在进行中，不能提交回答。",
+                "这次正式练习所属的复习会话已结束，请开始一次新的正式练习。",
                 409,
             )
 
@@ -705,95 +778,3 @@ def submit_challenge(
         )
         conn.commit()
     return result
-
-
-def model_comment(
-    *,
-    prompt_body: str,
-    answer_text: str,
-    hint_used: bool,
-) -> tuple[str, str]:
-    try:
-        from app.services import study_thread_coaching as coaching
-
-        body, model_ref = coaching.comment_on_response(
-            prompt_body=prompt_body,
-            answer_text=answer_text,
-            hint_used=hint_used,
-        )
-    except ImportError as exc:  # pragma: no cover - owned by another slice
-        raise StudyThreadError(
-            "MODEL_COMMENTARY_FAILED", "模型点评暂不可用，已保存的作答不受影响。", 503
-        ) from exc
-    except Exception as exc:  # noqa: BLE001 - map the owner's failure vocabulary
-        from app.services.llm_client import LLMClientError
-        from app.services.model_access import ModelUnavailable
-
-        if isinstance(exc, ModelUnavailable):
-            raise StudyThreadError(
-                "MODEL_NOT_CONFIGURED",
-                getattr(exc, "message", "还没有可用的模型。"),
-                503,
-                details={"reason": exc.reason, "settingsPath": exc.settings_path},
-            ) from exc
-        if isinstance(exc, LLMClientError):
-            raise StudyThreadError(
-                "MODEL_COMMENTARY_FAILED",
-                "模型点评失败，已保存的作答不受影响。",
-                503,
-                details={"reason": type(exc).__name__},
-            ) from exc
-        raise StudyThreadError(
-            "MODEL_COMMENTARY_FAILED", "模型点评失败，已保存的作答不受影响。", 503
-        ) from exc
-    if not isinstance(body, str) or not body.strip():
-        raise StudyThreadError(
-            "MODEL_COMMENTARY_FAILED", "模型没有返回可用点评，已保存的作答不受影响。", 503
-        )
-    if not isinstance(model_ref, str) or not model_ref.strip():
-        raise StudyThreadError(
-            "MODEL_COMMENTARY_FAILED", "模型点评缺少来源标识，已保存的作答不受影响。", 503
-        )
-    return body.strip(), model_ref.strip()
-
-
-def record_challenge_feedback(
-    thread_id: str,
-    prompt_id: str,
-    *,
-    db_path: Path | str,
-    comment: Callable[..., tuple[str, dict[str, Any]]] = model_comment,
-) -> dict[str, Any]:
-    """Optional model commentary on one saved answer.
-
-    Deduped by response id *before* the model call: a retry after a failed save,
-    or a second click, returns the already recorded feedback instead of paying
-    for another generation. The answer itself is never rewritten.
-    """
-    submission = get_challenge_submission(thread_id, prompt_id, db_path=db_path)
-    response_id = submission["responseId"]
-    if response_id is None:
-        raise StudyThreadError("RESOURCE_NOT_FOUND", "这道题还没有已保存的作答。", 404)
-
-    # The snapshot already holds only *this* answer's commentary, so a stale
-    # feedback on another answer can never be returned as this one's.
-    for feedback in submission.get("feedbacks") or ():
-        if feedback.get("sourceType") == "model_inference":
-            return {"status": ALREADY_APPLIED, "feedback": feedback}
-
-    body, model_ref = comment(
-        prompt_body=submission["promptBody"],
-        answer_text=submission["answerText"],
-        hint_used=bool(submission["hintUsed"]),
-    )
-    recorded = review_session_service.record_feedback(
-        response_id,
-        db_path=db_path,
-        session_id=submission["reviewSessionId"],
-        body=body,
-        source_type="model_inference",
-        verdict=None,
-        model_ref=model_ref,
-        dedupe_key=f"study-thread-feedback-{response_id}",
-    )
-    return {"status": recorded["status"], "feedback": recorded["feedback"]}
