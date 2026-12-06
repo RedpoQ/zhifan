@@ -37,6 +37,7 @@ from typing import Any, Iterable, Iterator, Mapping, Sequence
 
 
 from app.models.learning_unit_status import HIDDEN_UNIT_STATUSES, UNIT_STATUS_HIDDEN, UNIT_STATUS_MERGED
+from app.services.retrieval_contract import canonical_chunk_excerpt
 from app.services.study_thread_due_review import due_review_batch
 from app.storage import (
     # Aliased: save_learning_units takes a parameter named `connection`, which
@@ -355,9 +356,7 @@ def _build_source_refs(chunk_group: list[dict]) -> list[SourceRef]:
         seen_chunks.add(chunk["id"])
 
         content = chunk["content"]
-        excerpt = content[:150].replace("\n", " ").strip()
-        if len(content) > 150:
-            excerpt += "..."
+        excerpt = canonical_chunk_excerpt(content)
 
         refs.append(SourceRef(page=page, excerpt=excerpt, chunkId=chunk["id"]))
 

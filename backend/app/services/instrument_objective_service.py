@@ -19,7 +19,7 @@ from app.services import question_service as questions
 from app.services.llm_client import LLMClient
 from app.services.question_llm_service import generate_question_candidates_with_llm
 from app.services.retrieval_contract import (
-    is_app_condition, material_free_grounding, retrieval_task,
+    canonical_chunk_excerpt, is_app_condition, material_free_grounding, retrieval_task,
 )
 
 
@@ -104,7 +104,7 @@ def load_objective_scope(
         if source_bindings != tuples or not selected:
             raise ValueError("empty or incomplete Objective grounding scope")
         refs = [{"chunkId": c["id"], "page": c["page_start"],
-                 "excerpt": questions._canonical_chunk_excerpt(c["content"])} for c in selected.values()]
+                 "excerpt": canonical_chunk_excerpt(c["content"])} for c in selected.values()]
         bounded = questions._LearningUnitEvidenceScope(unit["document_id"], selected, refs)
     except (KeyError, TypeError, json.JSONDecodeError) as exc:
         raise ValueError("malformed Objective grounding") from exc
