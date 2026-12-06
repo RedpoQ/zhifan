@@ -344,6 +344,52 @@ def test_a_quote_that_only_matches_block_metadata_is_dropped(db_path: Path) -> N
     assert artifact_service.get_artifact(result.resource_ids[0], db_path=db_path)["sources"] == []
 
 
+def test_a_quote_that_only_matches_a_reference_prop_is_dropped(db_path: Path) -> None:
+    """``bindSliderId`` binds a slider and is never shown, so it proves nothing (#519).
+
+    The card's ``props`` also hold the strings that *identify* other elements. A
+    quote that only equals one of those was never displayed, and the reader would
+    look for it in the card and find something else.
+    """
+    _seed_material(db_path)
+    harness = Harness(db_path)
+    command = harness.command(payload={
+        "title": TITLE,
+        "blocks": [_trace_block(bind=("依赖方向只能从外层指向内层"))],
+        "sources": [{"chunkId": CHUNK_ID, "page": 1, "excerpt": "依赖方向只能从外层指向内层"}],
+    })
+
+    result = harness.dispatch(command, policy=_material_policy(harness))
+
+    assert result.status == "applied"
+    assert artifact_service.get_artifact(result.resource_ids[0], db_path=db_path)["sources"] == []
+
+
+def test_the_same_quote_in_the_blocks_own_text_is_stored(db_path: Path) -> None:
+    """The pairing of the case above: the code the trace renders is its text."""
+    _seed_material(db_path)
+    harness = Harness(db_path)
+    command = harness.command(payload={
+        "title": TITLE,
+        "blocks": [_trace_block(code="# 依赖方向只能从外层指向内层")],
+        "sources": [{"chunkId": CHUNK_ID, "page": 1, "excerpt": "依赖方向只能从外层指向内层"}],
+    })
+
+    result = harness.dispatch(command, policy=_material_policy(harness))
+
+    view = artifact_service.get_artifact(result.resource_ids[0], db_path=db_path)
+    assert [ref["excerpt"] for ref in view["sources"]] == ["依赖方向只能从外层指向内层"]
+
+
+def _trace_block(*, code: str = "for layer in layers: pass", bind: str = "slider-1") -> dict:
+    """A ``codeTrace`` block: ``bind`` is the id-only prop, ``code`` is its text."""
+    return {
+        "id": "trace",
+        "component": "codeTrace",
+        "props": {"title": "代码轨迹", "code": code, "bindSliderId": bind},
+    }
+
+
 # ---------------------------------------------------------------------------
 # Grant-free write (BA-2) + the guarded default for every other WRITE tool
 # ---------------------------------------------------------------------------

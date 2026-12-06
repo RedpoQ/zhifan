@@ -46,6 +46,8 @@ RENDERED = (
     "分层的价值不在层数，依赖方向只能从外层指向内层。适配层只翻译，业务判断留在领域层。"
     "这条方向规则才是分层真正保护的东西。"
 )
+#: A material sentence a card can put in a rendered prop *or* in a reference prop.
+SHOWN_QUOTE = "依赖方向只能从外层指向内层"
 
 
 @pytest.fixture()
@@ -271,6 +273,85 @@ def test_block_text_of_a_non_list_is_empty() -> None:
     assert artifact_sources.blocks_rendered_text(None) == ""
     assert artifact_sources.blocks_rendered_text("not-blocks") == ""
     assert artifact_sources.blocks_rendered_text(["not-a-block"]) == ""
+
+
+def test_block_text_skips_a_prop_that_references_another_element(db_path: Path) -> None:
+    """``bindSliderId`` names the slider a block follows; it is not text (#519).
+
+    A string leaf under ``props`` is only text when it describes what the reader
+    sees. A prop named ``id`` or ending in ``Id`` identifies another element
+    instead, so a quote that happens to equal its value was never displayed - the
+    same false citation as matching a block's envelope ``id``.
+    """
+    blocks = [
+        {
+            "id": "el_trace",
+            "component": "codeTrace",
+            "props": {
+                "title": "代码轨迹",
+                "code": "for layer in layers: pass",
+                "bindSliderId": SHOWN_QUOTE,
+            },
+        }
+    ]
+
+    rendered = artifact_sources.blocks_rendered_text(blocks)
+
+    assert rendered == "代码轨迹\nfor layer in layers: pass"
+    assert _passages(
+        [{"chunkId": CHUNK_A, "excerpt": SHOWN_QUOTE}], db_path, rendered=rendered
+    ) == []
+
+
+@pytest.mark.parametrize(
+    "props",
+    [
+        # markdown body
+        {"text": SHOWN_QUOTE},
+        # plain display text
+        {"title": "先看这一段", "body": SHOWN_QUOTE},
+        # a step's note, nested in the steps list
+        {"title": "步骤", "steps": [{"line": 1, "note": SHOWN_QUOTE}]},
+        # code text
+        {"title": "轨迹", "language": "python", "code": f"# {SHOWN_QUOTE}"},
+    ],
+)
+def test_block_text_keeps_the_quote_when_a_displayed_prop_shows_it(
+    db_path: Path, props: dict
+) -> None:
+    """The pairing: the same sentence in a displayed prop is still a source."""
+    blocks = [{"id": "el_block", "component": "markdown", "props": props}]
+
+    assert [
+        ref["chunkId"]
+        for ref in _passages(
+            [{"chunkId": CHUNK_A, "excerpt": SHOWN_QUOTE}],
+            db_path,
+            rendered=artifact_sources.blocks_rendered_text(blocks),
+        )
+    ] == [CHUNK_A]
+
+
+def test_block_text_skips_reference_props_at_any_depth() -> None:
+    """The rule is the prop name, so nesting cannot smuggle a reference in."""
+    blocks = [
+        {
+            "id": "el_choice",
+            "component": "choice",
+            "props": {
+                "prompt": "选一个",
+                "options": ["第一条", "第二条"],
+                "steps": [{"line": 1, "note": "第三条", "bindSliderId": "滑杆一"}],
+                "fields": [{"id": "字段一", "label": "第四条"}],
+            },
+        }
+    ]
+
+    rendered = artifact_sources.blocks_rendered_text(blocks)
+
+    assert rendered == "选一个\n第一条\n第二条\n第三条\n第四条"
+    assert "滑杆一" not in rendered
+    assert "字段一" not in rendered
 
 
 # ---------------------------------------------------------------------------

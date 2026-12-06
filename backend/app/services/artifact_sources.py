@@ -16,8 +16,16 @@ One owner for the whole rule (#519):
   material; it does not prove this answer used it, and a source the reader
   cannot find in the artifact is the same false citation as an invented quote,
   only harder to notice (#519 review). ``blocks_rendered_text`` is the card
-  side of that check; envelope metadata (``id``, ``component``) is not text the
-  reader sees and is therefore never evidence for a citation;
+  side of that check;
+* what a card renders is a prop's string **only when that prop describes what
+  is on screen**. Props also carry references to other elements - a block's
+  ``id`` and ``component``, and a prop that names another node such as
+  ``bindSliderId``. Those are never displayed, so a quote that happens to equal
+  one was not shown either. The test is the prop's **name**: ``id``, or any name
+  ending in ``Id``, at any depth. A per-component list of "which props are
+  references" is deliberately absent - the component specs live in the frontend
+  catalog (``frontend/src/lib/workspace/openui/catalog.ts``), and a copy here
+  would be a second owner that silently rots when a component changes;
 * nothing verifies, and the list keeps the identity entries it already had. An
   artifact made with no material keeps ``[]``. Empty means "no verifiable source
   was recorded", never "collection failed" - the explainer's document already
@@ -82,31 +90,46 @@ def _quote(claim: Any) -> tuple[str, str] | None:
 def blocks_rendered_text(blocks: object) -> str:
     """The text an OpenUI block list shows, joined with newlines.
 
-    Only strings under a block's ``props``: ``id`` and ``component`` are envelope
-    metadata, and a quote that matches them was never shown to the reader. Nested
-    prop values (a ``steps`` list, a comparison's side labels) are rendered too,
-    so they count. Nothing is normalised - the caller compares this verbatim.
+    Only strings under a block's ``props``, minus the props that name another
+    element instead of describing what is shown (``_is_reference_prop``). Envelope
+    metadata (``id``, ``component``) and reference props are not text the reader
+    sees, so a quote that matches one was never displayed. Nested prop values (a
+    ``steps`` list with its notes, a comparison's side labels, a list of options)
+    are rendered too, so they count. Nothing is normalised - the caller compares
+    this verbatim.
     """
     if not isinstance(blocks, Sequence) or isinstance(blocks, (str, bytes)):
         return ""
     parts: list[str] = []
     for block in blocks:
         if isinstance(block, Mapping):
-            _string_leaves(block.get("props"), parts)
+            _rendered_leaves(block.get("props"), parts)
     return "\n".join(parts)
 
 
-def _string_leaves(value: object, into: list[str]) -> None:
-    """Collect the non-blank strings under one prop value, in document order."""
+def _rendered_leaves(value: object, into: list[str]) -> None:
+    """Collect the strings one prop value renders, in document order."""
     if isinstance(value, str):
         if value.strip():
             into.append(value)
     elif isinstance(value, Mapping):
-        for item in value.values():
-            _string_leaves(item, into)
+        for name, item in value.items():
+            if not _is_reference_prop(name):
+                _rendered_leaves(item, into)
     elif isinstance(value, Sequence) and not isinstance(value, (str, bytes)):
         for item in value:
-            _string_leaves(item, into)
+            _rendered_leaves(item, into)
+
+
+def _is_reference_prop(name: object) -> bool:
+    """Whether a prop name points at another element rather than at text.
+
+    ``id`` and ``<something>Id`` (``bindSliderId``) hold the identity of another
+    node - an id the frontend resolves. The reader operates that node; the value
+    itself is never drawn. The suffix is matched case-sensitively, so an ordinary
+    word ending in "id" (``valid``) stays text.
+    """
+    return isinstance(name, str) and (name == "id" or name.endswith("Id"))
 
 
 def verified_passages(
