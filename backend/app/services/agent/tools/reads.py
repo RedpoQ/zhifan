@@ -20,7 +20,6 @@ from app.services.agent.tools.spec import (
     ToolResult,
     ToolRisk,
     ToolSpec,
-    optional_positive_int,
     require_argument,
 )
 
@@ -62,7 +61,9 @@ def _document_chunk_sources(
 def _document_search(context: ToolContext, arguments: Mapping[str, object]) -> ToolResult:
     query = require_argument(arguments, "query")
     document_id = arguments.get("documentId")
-    top_k = optional_positive_int(arguments, "topK") or 5
+    # ``topK`` is declared as an integer in ``[1, MAX_TOP_K]`` and the execution
+    # gate enforces that bound (#484); the default is all this layer adds.
+    top_k = int(arguments.get("topK") or 5)
     hits = document_query_service.search(
         query,
         db_path=context.db_path,
