@@ -283,7 +283,7 @@ result = ask_document_question(
 - 校验 question 非空
 - 调用 `search_chunks()` 获取相关 chunks
 - 无结果 → `status="no_context"`，不调用 LLM
-- 有结果 → 拼装 context，调用 `llm_client.answer_with_context()`
+- 有结果 → 拼装 context，调用 `llm_client.answer_with_context(..., budget=model_budget.DOCUMENT_ANSWER)`
 - LLM 成功 → `status="answered"`
 - LLM 失败 → `status="llm_failed"`
 
@@ -299,7 +299,8 @@ result = ask_document_question(
 
 LLM 客户端协议：
 
-- `LLMClient`：Protocol，定义 `answer_with_context(*, question, context) -> str`
+- `LLMClient`：Protocol，定义 `answer_with_context(*, question, context, budget: Budget) -> str`；
+  `budget` 是必填关键字参数，没有默认值，取 `app/services/model_budget.py` 的一行
 - `LLMClientError`：调用失败时抛出
 - `NotConfiguredLLMClient`：未配置时抛出 `LLMClientError`，避免误以为已接入真实模型
 
@@ -314,7 +315,7 @@ LLM 客户端协议：
 当前已补充 TASK 025 的 DeepSeekClient 实现：
 
 ```python
-from app.services import DeepSeekClient
+from app.services import DeepSeekClient, model_budget
 
 # 从环境变量创建
 client = DeepSeekClient.from_env()
@@ -322,8 +323,12 @@ client = DeepSeekClient.from_env()
 # 或直接构造
 client = DeepSeekClient(api_key="sk-xxx")
 
-# 调用
-answer = client.answer_with_context(question="什么是机器学习？", context="...")
+# 调用：budget 必填，取登记表里适合这次动作的那一行
+answer = client.answer_with_context(
+    question="什么是机器学习？",
+    context="...",
+    budget=model_budget.DOCUMENT_ANSWER,
+)
 ```
 
 `DeepSeekClient` 的职责：
