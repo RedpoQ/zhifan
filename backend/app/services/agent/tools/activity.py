@@ -21,12 +21,16 @@ from app.services.agent.tools.spec import (
     ToolRisk,
     ToolSpec,
     dispatch_key,
-    optional_positive_int,
     require_argument,
 )
 
 #: ``occurredAt`` is a calendar day, not an instant (contracts §7.5). Only the
 #: shape is checked here; whether that day exists is the domain's job.
+#:
+#: This stays in the handler because the gate cannot express it: ``SCHEMA_KEYWORDS``
+#: has no ``pattern``, and an ``enum`` of every day would be a second calendar.
+#: The unit test pins that the refusal detail carries no ``rule``, which is how the
+#: split stays visible.
 _CALENDAR_DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 
 
@@ -41,7 +45,9 @@ def _activity_record_external(
             "argument 'occurredAt' must be a calendar day (YYYY-MM-DD)",
             detail={"reason": "invalid_arguments", "argument": "occurredAt"},
         )
-    duration = optional_positive_int(arguments, "durationMinutes")
+    duration = arguments.get("durationMinutes")
+    # Declared as an integer with ``minimum: 1`` and enforced by the execution
+    # gate; re-deriving that rule here was a second statement of it (§5).
     parsed: dict[str, object] = {} if duration is None else {"durationMinutes": duration}
     write = activity_service.record_external_learning(
         raw_text=verbatim,
