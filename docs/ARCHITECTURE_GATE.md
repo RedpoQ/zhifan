@@ -21,6 +21,9 @@
 | G5 | review 域 GET 必须使用只读连接 | 已实现，基线为空（范围来自「review 域 API 模块」的定义，不是豁免） |
 | G7 | 不得跨模块导入 `app` 内私有符号；私有为单下划线开头且非 dunder，包重导出不改变私有性，跨模块星号导入一律违规 | 已实现，4 条登记债务（只许收缩） |
 
+编号归属：G13 由 #527 占用（模型预算与超时，`backend/tests/test_model_budget_gate.py`）。#515
+提议的 handler 同义参数校验机检若要实现，必须另取编号（G14 起），不要复用 G13。
+
 G4/G5 的检测语义见下两节。两者基线现在为空：合规来自「哪些模块算 Review 服务 / review 域
 API 模块」的定义，而不是逐条豁免；给它们新增基线条目等同于放宽规则，需要评审说明。
 
@@ -116,7 +119,9 @@ key 为 `<模块相对路径> -> <所在函数>`；同一函数内多处按行�
 `backend/tests/architecture_gate_support.py`；各规则的 `detect_*` 与测试在`backend/tests/test_architecture_gate_*.py`：
 
 - `detect_<rule>(root: Path) -> list[Violation]` 是纯函数；`root` 是包含 `app`
-  包的目录（本仓库的 `backend/`）。
+  包的目录（本仓库的 `backend/`；G9 例外，指向 `frontend/src`）。这个形状本身就是身份：
+  `detect_` 前缀 + 首个参数标注 `Path` + 返回 `list[Violation]` 即「这是一个机检模块」，覆盖集合
+  自检（见「运行」）按它识别机检文件。
 - 每条规则必须带负向测试：把同一个函数指向 `tmp_path` 下的合成目录树，证明注入
   违规后检测器确实失败。没有负向测试的规则不算门禁。
 - `Violation.key` 是对照基线的稳定身份，`path:line` 只给人看。基线里已有的条目必须
@@ -173,13 +178,20 @@ bash scripts/verify.sh backend --full
 修改门禁规则或基线时，按 `docs/TEST_GATE.md` 使用全量后端验证。不要再先单独跑
 几个门禁文件、再跑全量套件；那会重复执行同一批测试。
 
-注意：`scripts/verify.sh` 里的 `ARCH_GATES` 数组（定向 `backend --test` 会附带的门禁文件）
-目前列出 G1-G3/G6-G11 所在的四个文件与 G12 的 `test_architecture_gate_child_env.py`，另有一个
-`BACKEND_SMOKES`（`test_agent_dsh_loader.py`）；G4/G5 的门禁文件
-（`test_architecture_gate_review_status.py`、`test_architecture_gate_review_reads.py`）按
-`scripts/plan-verification.py` 的 `test_architecture_gate_*` 规则参与全量后端验证，改基线或改这
-两条规则时 `changed`/`backend --full` 会跑到它们，定向 `--test` 不会自动带上。数组的更新属于
- scripts 所有者的改动。
+注意：定向轨道附带哪些门禁文件由 `scripts/verify.sh` 按路径约定收集，不再手工维护清单。
+`ARCH_GATE_PATTERNS` 匹配 `backend/tests/test_architecture_gate_*.py` 与
+`backend/tests/test_model_budget_gate.py`，`--list-arch-gates` 按稳定顺序（`LC_ALL=C` 排序、去重）
+打印这份集合，路径相对 `backend/`。手工清单会漂移：#540 之前它只列了 5 个文件，于是 G11 的行数
+基线和 G13 的预算门禁在多数改动走的定向轨道上其实没有执行，只有全量后端验证才跑到。另有一个
+`BACKEND_SMOKES`（`test_agent_dsh_loader.py`）。
+
+**覆盖集合自检。** `backend/tests/test_architecture_gate_collection.py` 断言「脚本收集到的文件
+集合等于实际存在的机检文件集合」。机检文件按合同形状识别，不看文件名：模块级
+`detect_<rule>(<root>: Path) -> list[Violation]` 函数。因此新增一条规则只要写成这个形状而没被收集，
+门禁就失败并点名文件；反过来，被收集却不是机检的文件、收集到不存在的文件、`verify.sh` 缺失或
+`--list-arch-gates` 失败，也都失败。自检自身也是这个形状的模块，所以它同样被这套集合覆盖，没有
+任何允许清单能让它豁免自己。待校验的集合来自 `scripts/verify.sh --list-arch-gates` 的真实输出，
+校验的就是脚本会跑的集合，不是另抄一份清单。
 
 ## 基线
 
