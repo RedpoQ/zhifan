@@ -188,6 +188,12 @@ irm https://cua.ai/driver/install.ps1 | iex     # 可先 $env:CUA_DRIVER_RS_VERS
 
 开跑前桌面必须干净：已有知返窗口就 `BLOCKED`，否则量的是上一轮的几何与焦点。
 
+通道在读完第一个窗口后会**先等界面落定再断言**：便携包要自己拉起 Python worker，worker 应答前
+今日学习台只是占位文字，`today-topic-input` 这些 id 根本不存在，一读到窗口就断言会把冷启动读成渲染失败。
+落定判据是树里出现 `today-topic-input`，或出现应用自己的放弃状态「本地服务未能启动」（这时断言报的是真原因，
+不是竞态）；上限 `ZHIFAN_CUA_READY_MS`（默认 90000），等待时长写进 `result.json` 的 `notes`（`settle: <ms>`）。
+实测：后端正常时整轮 24.5–27.2 s（含一次真输入与干净退出），后端起不来时 1.5 s 就停在该状态。
+
 不在这条通道里的，不要写成通过：
 
 - 学习旅程、掌握评估、复习排期（在 Linux 通道的五个场景里）。
