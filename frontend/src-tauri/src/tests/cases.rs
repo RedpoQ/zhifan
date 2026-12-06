@@ -151,6 +151,13 @@ fn upload_timeout_is_longer_and_callers_can_override() {
         effective_timeout("GET", "/api/documents", None),
         IPC_DEFAULT_TIMEOUT
     );
+    // The fallback must stay strictly above the largest backend budget that does
+    // not declare one: a single model call with a 30 s HTTP timeout (#149 R-02).
+    // A literal here, so lowering it back to the backend's own 30 s turns red.
+    assert_eq!(
+        effective_timeout("POST", "/api/agent/runs", None),
+        Duration::from_secs(60)
+    );
     assert_eq!(
         effective_timeout("POST", IPC_UPLOAD_PATH, None),
         IPC_UPLOAD_TIMEOUT

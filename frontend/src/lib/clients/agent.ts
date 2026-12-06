@@ -1,5 +1,6 @@
 import { AGENT_ERROR_CODES, createApiError } from '@/lib/api-errors'
 import type { AgentCapability } from '@/lib/api-types'
+import { AGENT_RUN_START_TIMEOUT_MS } from '@/lib/request-timeouts'
 import { getTransport, type TransportResponse } from '@/lib/transport'
 
 /**
@@ -491,7 +492,13 @@ export function createRun(input: CreateRunInput, signal?: AbortSignal): Promise<
     ...input,
     ...(input.teachingMode ? { teachingMode: input.teachingMode } : {}),
   }
-  return request<RunView>('POST', '/api/agent/runs', { json: payload, signal })
+  // 这条 POST 要等 launch 握手（后端 30 s），与传输层默认上限等宽就会必然超时，
+  // 而失败后 run 其实已经在跑（#149 R-02）。
+  return request<RunView>('POST', '/api/agent/runs', {
+    json: payload,
+    signal,
+    timeoutMs: AGENT_RUN_START_TIMEOUT_MS,
+  })
 }
 
 export function requestCoachReview(
