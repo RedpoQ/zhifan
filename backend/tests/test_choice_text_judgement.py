@@ -25,6 +25,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.main import app
+from app.models.choice_criterion import choice_criterion, judge_choice_selection
 from app.services import question_service
 from app.services.answer_service import is_locally_judgeable_question
 from app.services.study_thread_pack_items import pack_to_questions
@@ -190,9 +191,63 @@ def _attempt_row(attempt_id: str) -> object:
         return conn.execute("SELECT * FROM answer_attempts WHERE id = ?", (attempt_id,)).fetchone()
 
 
+def _attempt_rows(question_id: str) -> list[object]:
+    with closing(database.get_connection(_db_path())) as conn:
+        return conn.execute(
+            "SELECT * FROM answer_attempts WHERE question_id = ?", (question_id,)
+        ).fetchall()
+
+
 def _unit_cards(unit_id: str) -> list[object]:
     with closing(database.get_connection(_db_path())) as conn:
         return conn.execute("SELECT * FROM fsrs_cards WHERE learning_unit_id = ?", (unit_id,)).fetchall()
+
+
+def _card_snapshots(unit_id: str) -> list[dict[str, object]]:
+    return [dict(card) for card in _unit_cards(unit_id)]
+
+
+def _review_history(card_id: str) -> list[object]:
+    with closing(database.get_connection(_db_path())) as conn:
+        return conn.execute(
+            "SELECT * FROM fsrs_review_history WHERE card_id = ?", (card_id,)
+        ).fetchall()
+
+
+def _insert_choice_question(
+    *,
+    question_id: str,
+    unit_id: str,
+    question_type: str,
+    options: list[tuple[str, str]],
+    correct_keys: list[str],
+    stem: str,
+) -> None:
+    """Persist one choice row the answer entry judges without any model call."""
+
+    timestamp = datetime.now(UTC).isoformat(timespec="seconds")
+    by_key = dict(options)
+    with database.get_connection(_db_path()) as conn:
+        insert_question(
+            conn,
+            id=question_id,
+            learning_unit_id=unit_id,
+            type=question_type,
+            interaction_mode=question_type,
+            stem=stem,
+            answer="\n".join(by_key[key] for key in correct_keys),
+            explanation="资料给出的判据。",
+            options_json=json.dumps(
+                [{"key": key, "text": text} for key, text in options],
+                ensure_ascii=False,
+            ),
+            correct_answers_json=json.dumps(correct_keys, ensure_ascii=False),
+            evaluation_json="{}",
+            source_refs_json="[]",
+            difficulty="L2",
+            created_at=timestamp,
+        )
+        conn.commit()
 
 
 def test_practice_pack_choice_question_judges_the_exact_correct_option_text() -> None:
@@ -288,6 +343,144 @@ def test_closed_choice_row_is_locally_judgeable_so_its_own_card_can_be_answered(
         row = get_question(conn, questions["single_choice-2"])
 
     assert is_locally_judgeable_question(row) is True
+
+
+#: One correct option and one wrong option whose texts differ only in the
+#: whitespace the typed-answer comparison normalizes away. Which of the two a
+#: typed answer names is undecidable, so it must not be scored either way.
+AMBIGUOUS_OPTIONS = [("A", "答案 正确"), ("B", "答案  正确")]
+AMBIGUOUS_STEM = "删掉适配层之后，领域层仍能编译并跑测试，说明依赖方向是对的。"
+
+
+@pytest.mark.parametrize(
+    ("ordered", "suffix"),
+    [
+        (AMBIGUOUS_OPTIONS, "correct-option-first"),
+        (list(reversed(AMBIGUOUS_OPTIONS)), "correct-option-second"),
+    ],
+    ids=["correct-option-first", "correct-option-second"],
+)
+def test_ambiguous_option_text_abstains_in_either_declaration_order(
+    ordered: list[tuple[str, str]], suffix: str
+) -> None:
+    unit_id = _seed_unit(f"doc-523-ambiguous-{suffix}")
+    question_id = f"question-523-ambiguous-{suffix}"
+    _insert_choice_question(
+        question_id=question_id,
+        unit_id=unit_id,
+        question_type="single_choice",
+        options=ordered,
+        correct_keys=["A"],
+        stem=AMBIGUOUS_STEM,
+    )
+
+    response = client.post(f"/api/questions/{question_id}/answer", json={"answer": "答案 正确"})
+
+    assert response.status_code == 200
+    body = response.json()
+    # Two options reduce to the same text, so the typed answer names no single
+    # option: the named abstention, not a verdict decided by declaration order.
+    assert body["result"] == "unknown"
+    assert body["errorReason"] == ABSTENTION_REASON
+    assert body["observation"]["observationKind"] == "unknown"
+    assert _attempt_row(body["attemptId"])["error_reason"] == ABSTENTION_REASON
+    assert _unit_cards(unit_id) == []
+
+    # The same question is still a closed option set: a selection expressed in
+    # its own option keys is judged, so the abstention is about the ambiguous
+    # text and not about the question.
+    with closing(database.get_connection(_db_path())) as conn:
+        criterion = choice_criterion(get_question(conn, question_id))
+    assert criterion is not None
+    assert judge_choice_selection(criterion, ["A"]).result == "correct"
+    assert judge_choice_selection(criterion, ["B"]).result == "wrong"
+
+
+MULTI_SELECT_STEM = "删掉适配层之后会出现的结果，包含在资料给出的判据里的有。"
+MULTI_SELECT_OPTIONS = [
+    ("A", "领域层仍能编译并跑测试"),
+    ("B", "领域层编译失败，但适配层的测试仍能全部通过"),
+    ("C", "应用层能自动补上被删掉的适配层代码"),
+]
+
+
+def test_multi_select_typed_answer_is_judged_from_one_option_per_line() -> None:
+    unit_id = _seed_unit("doc-523-multi")
+    question_id = "question-523-multi"
+    _insert_choice_question(
+        question_id=question_id,
+        unit_id=unit_id,
+        question_type="multiple_choice",
+        options=MULTI_SELECT_OPTIONS,
+        correct_keys=["A", "C"],
+        stem=MULTI_SELECT_STEM,
+    )
+
+    listed = client.get(f"/api/learning-units/{unit_id}/questions")
+    delivered = {item["id"]: item for item in listed.json()["questions"]}
+    assert delivered[question_id]["interactionMode"] == "text"
+    assert delivered[question_id]["options"] == []
+
+    response = client.post(
+        f"/api/questions/{question_id}/answer",
+        json={"answer": "\n".join(["应用层能自动补上被删掉的适配层代码", "领域层仍能编译并跑测试"])},
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["result"] == "correct"
+    evaluation = json.loads(_attempt_row(body["attemptId"])["evaluation_json"])
+    assert evaluation["interactionMode"] == "text"
+    assert evaluation["selectedCount"] == 2 and evaluation["missingCount"] == 0
+    assert len(_unit_cards(unit_id)) == 1
+
+
+def test_multi_select_typed_answer_naming_one_of_two_correct_options_is_wrong() -> None:
+    unit_id = _seed_unit("doc-523-multi-partial")
+    question_id = "question-523-multi-partial"
+    _insert_choice_question(
+        question_id=question_id,
+        unit_id=unit_id,
+        question_type="multiple_choice",
+        options=MULTI_SELECT_OPTIONS,
+        correct_keys=["A", "C"],
+        stem=MULTI_SELECT_STEM,
+    )
+
+    response = client.post(
+        f"/api/questions/{question_id}/answer",
+        json={"answer": "领域层仍能编译并跑测试"},
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["result"] == "wrong"
+    assert body["missingPoints"] == ["漏选了正确选项中的一部分。"]
+    assert len(_unit_cards(unit_id)) == 1
+
+
+def test_identical_submission_with_the_same_key_writes_no_second_attempt_or_review() -> None:
+    unit_id, questions = _seed_practice_pack("doc-523-replay")
+    question_id = questions["single_choice-2"]
+    submission = {"answer": CORRECT_LABEL, "idempotencyKey": "#523-replay-key"}
+
+    first = client.post(f"/api/questions/{question_id}/answer", json=submission)
+
+    assert first.status_code == 200
+    after_first = _card_snapshots(unit_id)
+    assert len(after_first) == 1
+    assert len(_review_history(after_first[0]["id"])) == 1
+
+    second = client.post(f"/api/questions/{question_id}/answer", json=submission)
+
+    assert second.status_code == 200
+    assert second.json()["attemptId"] == first.json()["attemptId"]
+    assert second.json()["result"] == first.json()["result"]
+    # The retry replays the committed Attempt: no second row, and the review
+    # schedule the first submission produced is untouched.
+    assert len(_attempt_rows(question_id)) == 1
+    assert _card_snapshots(unit_id) == after_first
+    assert len(_review_history(after_first[0]["id"])) == 1
 
 
 def test_a_choice_option_label_never_becomes_the_binary_judgment_standard() -> None:

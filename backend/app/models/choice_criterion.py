@@ -209,6 +209,23 @@ def normalize_option_text(text: object) -> str:
     return " ".join(str(text).split())
 
 
+def _option_keys_by_text(instrument: ChoiceInstrument) -> dict[str, str | None]:
+    """Normalized option text -> its key, or ``None`` when several options claim it.
+
+    Two declared options can differ only in whitespace the comparison normalizes
+    away (``答案 正确`` vs ``答案  正确``). Such a text names no single option, so it
+    is recorded as unresolvable here instead of letting "whichever option is
+    declared last" decide - which would make the same typed answer correct or
+    wrong depending on declaration order.
+    """
+
+    by_text: dict[str, str | None] = {}
+    for option in instrument.options:
+        normalized = normalize_option_text(option.text)
+        by_text[normalized] = None if normalized in by_text else option.key
+    return by_text
+
+
 def resolve_option_text(criterion: ChoiceCriterion, typed: object) -> frozenset[str] | None:
     """Resolve a typed answer to declared option keys, or ``None`` when it names none.
 
@@ -220,14 +237,12 @@ def resolve_option_text(criterion: ChoiceCriterion, typed: object) -> frozenset[
     option per line, the same shape :func:`judge_choice_selection` callers use for
     the stored answer text.
 
-    ``None`` covers both "names no option" and "names only part of a line's option"
-    - a half match is not a selection the learner made.
+    ``None`` covers "names no option", "names only part of a line's option" - a
+    half match is not a selection the learner made - and "names a text that more
+    than one declared option reduces to", which no lookup can resolve honestly.
     """
 
-    by_text = {
-        normalize_option_text(option.text): option.key
-        for option in criterion.instrument.options
-    }
+    by_text = _option_keys_by_text(criterion.instrument)
     resolved: set[str] = set()
     for line in str(typed).splitlines():
         normalized = normalize_option_text(line)
