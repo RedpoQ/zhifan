@@ -17,6 +17,7 @@
 | G11 | `app/**/*.py` 物理行数预算：未登记文件 ≤800 行；登记文件不得超过 `architecture_baseline_g11.json` 的当前行数上限（20 个文件，只许收缩；拆分后变小或删除无需改基线） | 已实现，20 条历史债务 |
 | G12 | Agent 子进程的显式 `env` 必须由 `app/services/agent/child_env.py` 的 `child_environment()` 生成 | 已实现，无豁免 |
 | G13 | 模型调用的完成预算与超时只能来自 `app/services/model_budget.py` 的登记表：`answer_with_context()` 必须传 `budget=` 且值是登记表行；调用点不得自带 `max_tokens` / `timeout_seconds` 数值；模块级不得声明 `*MAX_TOKENS` 常量 | 已实现，基线为空 |
+| LEARNER-PROJECTION | 面向学习者的下发投影（函数名以 `learner_delivery` 结尾）必须以显式字段清单构造返回值，不得用 `{**row}` / `dict(**row)` 展开；展开会把该行的每个列都带下去 | 已实现，基线为空 |
 | G4 | `review_tasks` 状态推导只在 Review 服务内 | 已实现，基线为空（排除来自「Review 服务模块」的定义，不是豁免） |
 | G5 | review 域 GET 必须使用只读连接 | 已实现，基线为空（范围来自「review 域 API 模块」的定义，不是豁免） |
 | G7 | 不得跨模块导入 `app` 内私有符号；私有为单下划线开头且非 dunder，包重导出不改变私有性，跨模块星号导入一律违规 | 已实现，4 条登记债务（只许收缩） |
@@ -85,6 +86,24 @@ API 模块」的定义，而不是逐条豁免；给它们新增基线条目等�
 在 `app/services/agent/` 下（`child_env.py` 除外），直接调用标准库 `subprocess` 和 `asyncio` 的启动函数时，显式 `env=` 必须来自导入的 `child_environment(overrides)`。可以直接传入结果，也可以先赋给同一作用域内只赋值一次的局部变量。省略 `env` 或传 `None` 仍合规。门禁也检测 `.update(os.environ)`，避免复制整个父环境。报错会指向应调用的所有者。
 
 G12 识别直接导入及导入别名。它不追踪动态调用、位置参数、`**kwargs`、导入重绑定或运行时对象变更。
+
+### LEARNER-PROJECTION 检测语义
+
+规则的存在理由：#524 里 `pack_learner_delivery()` 用 `{**pack, "items": [{**item, ...}]}` 构造
+「学习者在提交前能收到的唯一形状」，docstring 写着「nothing that answers the item」，而 item 级的
+`noteTakeaway` 就是那句答案（判断题「两个变量同时变化。」的 takeaway 是「两个变量是先后关系。」）。
+字段不是作者加的，是展开时带下去的——所以任何只检查作者心里那几个字段的测试都不会红。
+
+规则：函数名以 `learner_delivery` 结尾的函数体内，出现 `{**mapping}` 或 `dict(**mapping)` 即违规，
+报出文件、行号与函数名，并在信息里指向本节的理由。展开在别处合法：内部结构复制、非学习者投影
+都不受这条规则约束（`test_architecture_gate_learner_projection.py` 有对应用例）。
+
+为什么是「禁止展开」而不是「字段允许清单」：允许清单要有人维护，而展开的问题恰恰是**没有清单**。
+禁止展开让「新增一列」和「学习者能看到它」变成两件必须分别决定的事。
+
+静态边界：只看函数名与本模块内的构造语句。抓不到的是——在别的模块拼好再按引用返回、构造后用
+`del` 删字段、以及不按 `learner_delivery` 命名的投影（所以门禁同时有一条反空转断言：
+仓库里必须存在至少一个 `app.models.question_delivery` 的 `learner_delivery`，否则规则视为失效）。
 
 ### G13 检测语义
 

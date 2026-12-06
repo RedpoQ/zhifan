@@ -95,3 +95,63 @@ def test_preflight_rejects_invalid_base(tmp_path: Path, args: tuple[str, ...]) -
     assert result.returncode == 1
     assert result.stderr.startswith("BLOCKED:")
     assert "--base" in result.stderr
+
+
+def test_preflight_rejects_a_branch_that_merged_an_unmerged_pr(tmp_path: Path) -> None:
+    """#535 merged three unmerged branches; its diff covered other people's work."""
+    origin = tmp_path / "origin"
+    _git(tmp_path, "init", "-qb", "main", str(origin))
+    _commit(origin, "base")
+    candidate = tmp_path / "candidate"
+    _git(tmp_path, "clone", "-q", str(origin), str(candidate))
+
+    _git(candidate, "switch", "-qc", "someone-else")
+    _commit(candidate, "their unmerged work")
+    foreign = _git(candidate, "rev-parse", "--short", "HEAD")
+
+    _git(candidate, "switch", "-qc", "feature", "origin/main")
+    _commit(candidate, "my work")
+    _git(
+        candidate,
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.invalid",
+        "merge",
+        "--no-edit",
+        "-q",
+        "someone-else",
+    )
+
+    result = _preflight(candidate)
+
+    assert result.returncode == 1
+    assert "分支含外来合并提交" in result.stderr
+    assert foreign in result.stderr
+    assert "git rebase origin/main" in result.stderr
+
+
+def test_preflight_allows_merging_the_base_itself(tmp_path: Path) -> None:
+    """Bringing main into the branch is normal and must stay allowed."""
+    origin = tmp_path / "origin"
+    _git(tmp_path, "init", "-qb", "main", str(origin))
+    _commit(origin, "base")
+    candidate = tmp_path / "candidate"
+    _git(tmp_path, "clone", "-q", str(origin), str(candidate))
+    _git(candidate, "switch", "-qc", "feature")
+    _commit(candidate, "my work")
+    _commit(origin, "main moves")
+    _git(candidate, "fetch", "-q", "origin", "main")
+    _git(
+        candidate,
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.invalid",
+        "merge",
+        "--no-edit",
+        "-q",
+        "origin/main",
+    )
+
+    assert _preflight(candidate).returncode == 0
