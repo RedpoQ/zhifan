@@ -42,6 +42,7 @@ from app.services.agent.provider_failures import (
     models_probe_failure_message,
     upstream_error_text,
 )
+from app.services import model_call_record
 from app.services.model_budget import CHAT_PROBE
 from app.services.provider_headers import request_headers
 
@@ -232,7 +233,8 @@ def probe_connection(
                     auth_delivery=delivery,
                 )
             chat = _chat_probe(
-                client, config, headers, readiness=readiness, delivery=delivery
+                client, config, headers, readiness=readiness, clock=clock,
+                delivery=delivery,
             )
             return ConnectionProbe(
                 reachable=True,
@@ -278,12 +280,46 @@ def probe_connection(
         )
 
 
+def _record_chat_failure(
+    *,
+    config: "ProviderConfig",
+    started_at: datetime,
+    ended_at: datetime,
+    reason: str,
+    position: str,
+    http_status: int | None,
+) -> None:
+    """One structured record for a refused chat probe (#524 F2).
+
+    The probe never parses a reply body (it asks for one token and throws it
+    away), so it has no ``finish_reason`` or usage to report; the shared owner
+    prints ``-`` there and keeps the shape identical to every other call.
+
+    ``model_id`` prints only if it is one of the ids this provider's
+    configuration declares: a model id is a configuration value, so the set
+    that decides it comes from the configuration and not from a shape test that
+    a credential would also pass (#524 F2).
+    """
+    model_call_record.record_failure(
+        entry=CHAT_PROBE.action,
+        model_id=config.current_model_id,
+        known_model_ids=frozenset(model.id for model in config.models),
+        started_at=started_at,
+        ended_at=ended_at,
+        elapsed_ms=max(0, int((ended_at - started_at).total_seconds() * 1000)),
+        reason=reason,
+        position=position,
+        http_status=http_status,
+    )
+
+
 def _chat_probe(
     client: Any,
     config: "ProviderConfig",
     headers: Mapping[str, str],
     *,
     readiness: "ProviderAuthReadiness",
+    clock: Callable[[], datetime],
     delivery: str = AUTH_DELIVERY_SENT,
 ) -> ChatVerification:
     """One ``max_tokens=1`` completion; the only proof a run can talk.
@@ -326,6 +362,7 @@ def _chat_probe(
         "messages": [{"role": "user", "content": "ping"}],
         "max_tokens": CHAT_PROBE.max_tokens,
     }
+    started_at = clock()
     try:
         response = client.post(
             url,
@@ -334,6 +371,14 @@ def _chat_probe(
             timeout=CHAT_PROBE.timeout_seconds,
         )
     except httpx.HTTPError as exc:
+        _record_chat_failure(
+            config=config,
+            started_at=started_at,
+            ended_at=clock(),
+            reason=type(exc).__name__,
+            position=model_call_record.POSITION_REQUEST,
+            http_status=None,
+        )
         failure = classify_provider_error(
             message=None, http_status=None, model_id=config.current_model_id
         )
@@ -346,6 +391,7 @@ def _chat_probe(
             error_code=failure.domain_code,
             endpoint=endpoint,
         )
+    ended_at = clock()
     status = response.status_code
     if status < 400:
         return ChatVerification(
@@ -359,6 +405,17 @@ def _chat_probe(
         message=upstream_error_text(response),
         http_status=status,
         model_id=config.current_model_id,
+    )
+    # A refused probe is a failed direct model call too: it leaves the same
+    # record the learner-facing paths do (#524 F2), so "test connection" and a
+    # 502 at question time can be read side by side.
+    _record_chat_failure(
+        config=config,
+        started_at=started_at,
+        ended_at=ended_at,
+        reason=failure.domain_code,
+        position=model_call_record.POSITION_HTTP,
+        http_status=status,
     )
     return ChatVerification(
         verified=False,

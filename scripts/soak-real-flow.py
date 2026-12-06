@@ -827,6 +827,42 @@ SNAPSHOT_TABLES = (
 )
 
 
+def submitted_option_keys(
+    db_path: Path, question_id: str
+) -> tuple[str | None, str | None]:
+    """``(correct key, a wrong key)`` for one committed pack question.
+
+    The pack read deliberately no longer sends the answer key (#524 F1), so this
+    driver reads its own database read-only instead of asking the product to
+    reveal it. Nothing here writes; a missing row is reported, not guessed.
+    """
+
+    uri = f"file:{db_path}?mode=ro"
+    connection = sqlite3.connect(uri, uri=True, timeout=20)
+    try:
+        row = connection.execute(
+            "SELECT options_json, correct_answers_json FROM questions WHERE id = ?;",
+            (question_id,),
+        ).fetchone()
+    finally:
+        connection.close()
+    if row is None:
+        raise StepFailure(
+            f"no committed question for item {question_id}",
+            hint="persistence_regression",
+        )
+    options = [str(option.get("key") or "") for option in json.loads(row[0] or "[]")]
+    correct = [str(key) for key in json.loads(row[1] or "[]")]
+    if not options or not correct:
+        raise StepFailure(
+            f"question {question_id} declares no option set",
+            hint="persistence_regression",
+        )
+    correct_key = correct[0]
+    wrong_key = next((key for key in options if key not in correct), None)
+    return correct_key, wrong_key
+
+
 def sqlite_snapshot(db_path: Path) -> dict[str, object]:
     """Read the data file from outside the backend, without writing to it."""
     if not db_path.exists():
@@ -1974,19 +2010,8 @@ class Soak:
                 return response
 
             def options(item: dict) -> tuple[str | None, str | None]:
-                correct = next(
-                    (o.get("key") for o in item.get("options") or [] if o.get("isCorrect")),
-                    None,
-                )
-                wrong = next(
-                    (
-                        o.get("key")
-                        for o in item.get("options") or []
-                        if not o.get("isCorrect")
-                    ),
-                    None,
-                )
-                return correct, wrong
+                question_id = str(item.get("questionId") or "")
+                return submitted_option_keys(self.db_path, question_id)
 
             first = items[0]
             correct_key, _wrong_key = options(first)

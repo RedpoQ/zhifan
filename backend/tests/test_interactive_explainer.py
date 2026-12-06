@@ -2422,3 +2422,38 @@ def test_force_interactive_upgrades_a_row_from_a_build_without_the_param_shape(
     assert len(model.calls) == 1
     assert again["status"] == "cache_hit"
     assert again["demoShape"] == "param"
+
+
+def test_chapter_points_carry_no_source_bullets(db_path: Path) -> None:
+    """The chapter's own bullets must not double up in the explainer prompt (#524 O3).
+
+    ``difficulties_json`` stores the source line verbatim (``- 位移…``), and the
+    chapter text renders each point as ``- {point}``. Without the shared cleaning
+    rule the model reads ``- - 位移…``, i.e. Markdown for a nested list. Same rule
+    as the question prompt, so it is asserted on the context the model receives.
+    """
+
+    with database.connection(db_path) as conn:
+        conn.execute(
+            "UPDATE learning_units SET key_points_json = '[]', difficulties_json = ?"
+            " WHERE id = ?",
+            (
+                json.dumps(
+                    ["- 位移与路程的区别容易混淆", "* 注意单位换算", ""],
+                    ensure_ascii=False,
+                ),
+                UNIT_ID,
+            ),
+        )
+
+    binding = explainer._resolve_binding(
+        learning_unit_id=UNIT_ID, study_thread_id=None, db_path=db_path
+    )
+    context = explainer._model_context(binding["unit"], db_path=db_path)
+
+    # Each point is its own prompt block, so the section is blank-line separated.
+    section = context.split("## 要点\n\n", 1)[1].split("\n\n## ", 1)[0]
+    assert section.split("\n\n") == ["- 位移与路程的区别容易混淆", "- 注意单位换算"]
+    # The source's own markers are gone, so no block reads as a nested list.
+    assert "- - " not in context
+    assert "- * " not in context

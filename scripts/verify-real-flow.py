@@ -45,6 +45,7 @@ import os
 import re
 import shutil
 import signal
+import sqlite3
 import socket
 import subprocess
 import sys
@@ -298,6 +299,32 @@ def run(
         if status >= 400:
             raise RuntimeError(f"{where} -> HTTP {status}: {json.dumps(body, ensure_ascii=False)[:400]}")
 
+    def submitted_keys(item: dict) -> tuple[str | None, str | None]:
+        """``(correct key, a wrong key)`` for one committed pack question.
+
+        The pack read no longer carries the answer key (#524 F1), so this driver
+        reads its own database read-only instead of asking the product to reveal
+        it. Nothing here writes; a missing row is reported, not guessed.
+        """
+
+        question_id = str(item.get("questionId") or "")
+        db_path = data / "index" / "zhifan.sqlite3"
+        connection = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=20)
+        try:
+            row = connection.execute(
+                "SELECT options_json, correct_answers_json FROM questions WHERE id = ?;",
+                (question_id,),
+            ).fetchone()
+        finally:
+            connection.close()
+        if row is None:
+            raise RuntimeError(f"no committed question for item {question_id}")
+        options = [str(option.get("key") or "") for option in json.loads(row[0] or "[]")]
+        correct = [str(key) for key in json.loads(row[1] or "[]")]
+        if not options or not correct:
+            raise RuntimeError(f"question {question_id} declares no option set")
+        return correct[0], next((key for key in options if key not in correct), None)
+
     # 1 - import
     def step_import() -> tuple[bool, str, dict]:
         status, body = http.upload("/api/documents/upload", fixture)
@@ -505,10 +532,7 @@ def run(
             raise RuntimeError("no pack items to answer")
         item = items[0]
         item_id = item.get("itemId") or item.get("id")
-        correct = next(
-            (o.get("key") for o in item.get("options") or [] if o.get("isCorrect")),
-            None,
-        )
+        correct, _miss = submitted_keys(item)
         status, body = http.request(
             "POST",
             f"/api/study-threads/{state['threadId']}/practice-pack/items/{item_id}/submit",
@@ -530,10 +554,7 @@ def run(
             raise RuntimeError("pack has fewer than two items to miss one")
         item = items[1]
         item_id = item.get("itemId") or item.get("id")
-        wrong = next(
-            (o.get("key") for o in item.get("options") or [] if not o.get("isCorrect")),
-            None,
-        )
+        _hit, wrong = submitted_keys(item)
         status, body = http.request(
             "POST",
             f"/api/study-threads/{state['threadId']}/practice-pack/items/{item_id}/submit",

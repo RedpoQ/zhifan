@@ -534,13 +534,27 @@ export function getThreadChallengeSubmission(
 
 export type PracticePackItemKind = 'true_false' | 'single_choice'
 
+/**
+ * 客户端能读到的选项：只有身份与显示文本。
+ *
+ * 答案不在读侧（#524 F1）：后端提交前只下发 `key`/`label`，`isCorrect` 与
+ * 选项级 `explanation` 一律留在服务端。提交后的解析来自提交回执
+ * （`SubmitPracticePackItemResult.correctKey` / `correctExplanation`），不要
+ * 在这里恢复答案字段。
+ */
 export interface PracticePackOption {
   key: string
   label: string
-  isCorrect?: boolean
-  explanation?: string
 }
 
+/**
+ * 客户端能读到的题包题目：身份、题型、题干与选项文本。
+ *
+ * 这里**没有** `noteTakeaway`（#524 F1 复审）：冻结题包里它是答案的散文版
+ * （如判断题「两个变量同时变化。」的 takeaway 写的是「两个变量是先后关系。」），
+ * 提交前下发等于直接给答案。提交后小结走提交回执
+ * `SubmitPracticePackItemResult.noteTakeaway`，不要在这里加回来。
+ */
 export interface PracticePackItem {
   itemId: string
   questionId: string
@@ -548,7 +562,6 @@ export interface PracticePackItem {
   kind: PracticePackItemKind
   prompt: string
   options: PracticePackOption[]
-  noteTakeaway?: string | null
 }
 
 export interface PracticePack {
