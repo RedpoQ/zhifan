@@ -14,13 +14,23 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 VERIFY = REPO_ROOT / "scripts" / "verify.sh"
 EVIDENCE_TOOL = REPO_ROOT / "scripts" / "verification-evidence.py"
-ARCH_GATES = [
-    "tests/test_architecture_gate_imports.py",
-    "tests/test_architecture_gate_sqlite.py",
-    "tests/test_architecture_gate_review_sql.py",
-    "tests/test_architecture_gate_frontend.py",
-    "tests/test_architecture_gate_child_env.py",
-]
+ARCH_GATE_PATTERNS = ("test_architecture_gate_*.py", "test_model_budget_gate.py")
+
+
+def _repo_gate_names() -> list[str]:
+    """Gate modules the repository has, in the order the script collects them.
+
+    The path convention itself lives in `scripts/verify.sh` and is checked by
+    `tests/test_architecture_gate_collection.py`. Mirroring it here keeps this
+    fixture honest from the other side: a script that stops collecting an
+    existing gate also fails these tests.
+    """
+    tests = REPO_ROOT / "backend" / "tests"
+    names = {path.name for pattern in ARCH_GATE_PATTERNS for path in tests.glob(pattern)}
+    return [f"tests/{name}" for name in sorted(names)]
+
+
+ARCH_GATES = _repo_gate_names()
 DSH_LOADER_SMOKE = "tests/test_agent_dsh_loader.py"
 RUFF_CHECK = ["-m", "ruff", "check", "app"]
 
