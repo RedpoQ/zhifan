@@ -1,3 +1,5 @@
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
@@ -21,6 +23,7 @@ async function loadTransport(base = '') {
 }
 
 afterEach(() => {
+  vi.useRealTimers()
   vi.unstubAllGlobals()
   vi.unstubAllEnvs()
   vi.resetModules()
@@ -28,6 +31,30 @@ afterEach(() => {
   mocks.invokeIpc.mockReset()
   mocks.cancelIpc.mockReset()
 })
+
+/**
+ * A real server that accepts the request and never answers it. The point of the
+ * fixture is that nothing in the test decides when the request ends.
+ */
+async function hangingServer(): Promise<{ origin: string; close: () => Promise<void> }> {
+  const sockets: import('node:net').Socket[] = []
+  const server = createServer(() => {
+    // Never respond.
+  })
+  server.on('connection', socket => {
+    sockets.push(socket)
+  })
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+  const { port } = server.address() as AddressInfo
+  return {
+    origin: `http://127.0.0.1:${port}`,
+    close: () =>
+      new Promise<void>(resolve => {
+        for (const socket of sockets) socket.destroy()
+        server.close(() => resolve())
+      }),
+  }
+}
 
 describe('http transport', () => {
   it('assembles the base URL and query string', async () => {
@@ -48,9 +75,86 @@ describe('http transport', () => {
 
     expect(fetchMock).toHaveBeenCalledWith(
       'http://127.0.0.1:18112/api/documents?limit=5&q=a+b',
-      undefined,
+      expect.objectContaining({ signal: expect.anything() }),
     )
     expect(response).toEqual({ status: 200, contentType: 'application/json', text: '{}' })
+  })
+
+  /**
+   * #511：直连 HTTP 的请求必须有上限。浏览器构建里没有 Rust 那一层（IPC 的 60 s
+   * 兜底在 `src-tauri/src/lib.rs`），所以这条兜底只能在这里。没有它，一个永远不回
+   * 话的响应会把调用方吊到进程结束。
+   */
+  it('ends a request nobody answers at the transport default', async () => {
+    const server = await hangingServer()
+    try {
+      vi.stubEnv('VITE_API_BASE_URL', server.origin)
+      vi.useFakeTimers()
+      const { getTransport, HTTP_DEFAULT_TIMEOUT_MS } = await import('./transport')
+
+      const pending = getTransport().send({ method: 'POST', path: '/api/notes', json: { title: '草稿' } })
+      const settled = expect(pending).rejects.toThrow(`请求超时 (${HTTP_DEFAULT_TIMEOUT_MS}ms)`)
+      await vi.advanceTimersByTimeAsync(HTTP_DEFAULT_TIMEOUT_MS)
+      await settled
+    } finally {
+      vi.useRealTimers()
+      await server.close()
+    }
+  })
+
+  it('keeps the budget the caller declared', async () => {
+    const server = await hangingServer()
+    try {
+      vi.stubEnv('VITE_API_BASE_URL', server.origin)
+      vi.useFakeTimers()
+      const { getTransport } = await import('./transport')
+
+      const pending = getTransport().send({ method: 'GET', path: '/api/documents', timeoutMs: 1000 })
+      const settled = expect(pending).rejects.toThrow('请求超时 (1000ms)')
+      await vi.advanceTimersByTimeAsync(1000)
+      await settled
+    } finally {
+      vi.useRealTimers()
+      await server.close()
+    }
+  })
+
+  it('gives the upload path the larger default the IPC transport already uses', async () => {
+    const { effectiveTimeoutMs, HTTP_DEFAULT_TIMEOUT_MS, HTTP_UPLOAD_TIMEOUT_MS } = await import(
+      './transport'
+    )
+
+    expect(effectiveTimeoutMs({ method: 'GET', path: '/api/documents' })).toBe(HTTP_DEFAULT_TIMEOUT_MS)
+    expect(effectiveTimeoutMs({ method: 'PUT', path: '/api/notes/note-1' })).toBe(
+      HTTP_DEFAULT_TIMEOUT_MS
+    )
+    expect(effectiveTimeoutMs({ method: 'POST', path: '/api/documents/upload' })).toBe(
+      HTTP_UPLOAD_TIMEOUT_MS
+    )
+    expect(
+      effectiveTimeoutMs({ method: 'POST', path: '/api/documents/upload', timeoutMs: 5 })
+    ).toBe(5)
+  })
+
+  it('still lets the caller cancel while the response is outstanding', async () => {
+    const server = await hangingServer()
+    try {
+      vi.stubEnv('VITE_API_BASE_URL', server.origin)
+      const { getTransport } = await import('./transport')
+      const controller = new AbortController()
+
+      const pending = getTransport().send({
+        method: 'GET',
+        path: '/api/documents',
+        signal: controller.signal,
+      })
+      // A caller abort is not the transport ceiling: it keeps its own identity.
+      const settled = expect(pending).rejects.toMatchObject({ name: 'AbortError' })
+      controller.abort()
+      await settled
+    } finally {
+      await server.close()
+    }
   })
 
   it('maps network failures to the backend guidance message', async () => {
