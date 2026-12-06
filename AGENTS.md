@@ -61,10 +61,17 @@ Skill 正文只在 `.claude/skills/` 一处维护。Pi 从 `.agents/skills/` 发
 | 面向学习者的下发投影不得用 `**` 展开（#524 `noteTakeaway` 就是展开带下去的） | `backend/tests/test_architecture_gate_learner_projection.py` |
 | 架构机检必须被 `scripts/verify.sh` 收集，漏收即失败（#540 前 G11/G13 在定向轨道不执行） | `backend/tests/test_architecture_gate_collection.py` |
 | 模型调用的预算与超时只能来自 `model_budget.py` 登记表（#527） | `backend/tests/test_model_budget_gate.py` |
-| 候选必须包含最新 `origin/main`，且不得含外来合并提交 | `scripts/pr-preflight.sh` + 交付器 `herdr-delivery.py` 的 `sync_branch` |
-| 已结束的子 Agent 不得继续占并发槽 | `zf-cli reap-slot`（`zf-dispatch` 满槽时自动回收） |
+| 候选必须包含最新 `origin/main`，且不得含外来合并提交 | `scripts/pr-preflight.sh`（CI 也跑）+ `backend/tests/test_pr_preflight.py` |
 | 门禁基线只许收缩 | `architecture_gate_support.assert_no_unexpected` |
 
+仓库外的执行者（不在本仓库树内，无法从仓库确认它跑没跑，所以不列进上表）：
+
+| 规则 | 执行者 | 位置 |
+| --- | --- | --- |
+| 派工前先同步 `origin/main`，不把脏树判死 | `herdr-delivery.py` 的 `sync_branch()` / `commit_pending()` | `~/dl/dispatch/`（协调者的交付器） |
+| 已结束的子 Agent 不得继续占并发槽 | `zf-cli reap-slot`，`zf-dispatch` 满槽时自动调用 | `~/.pi/agent/lib/` + `~/.local/bin/zf-dispatch` |
+
 ## Stop and ask
+
 
 授权、风险边界、停止条件与恢复流程只按 `docs/GIT_WORKFLOW.md`。

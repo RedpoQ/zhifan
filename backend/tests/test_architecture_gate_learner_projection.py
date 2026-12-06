@@ -104,19 +104,45 @@ def test_real_repository_enumerates_learner_payloads() -> None:
     assert violations == []
 
 
-def test_anti_vacuous_guard_finds_the_learner_read_paths() -> None:
-    """The gate must see the functions it governs, or it proves nothing."""
-    root = backend_root()
-    found: dict[str, list[str]] = {}
-    for module, path in iter_modules(root):
+#: The learner-facing projections this rule governs, by ``module:function``.
+#:
+#: The rule finds functions by name, so a rename silently removes a function from
+#: its scope and the gate would go quiet while the spread came back. Comparing
+#: the discovered set against this declaration makes a rename a deliberate edit
+#: instead of a silent escape: adding, renaming or deleting one of these
+#: functions fails the test until this set is updated to match.
+DECLARED_LEARNER_PROJECTIONS = {
+    "app.models.question_delivery:learner_delivery",
+}
+
+
+def _discovered_learner_projections() -> set[str]:
+    found: set[str] = set()
+    for module, path in iter_modules(backend_root()):
         for node in ast.walk(parse(path)):
             if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and (
                 node.name.endswith(SUFFIX)
             ):
-                found.setdefault(module, []).append(node.name)
+                found.add(f"{module}:{node.name}")
+    return found
 
-    assert found, f"no *{SUFFIX} function found; the rule would be vacuous"
-    assert "app.models.question_delivery" in found, found
+
+def test_the_governed_projections_are_exactly_the_declared_ones() -> None:
+    """A rename must update the declaration, not quietly leave the rule's scope.
+
+    Both directions fail: a projection that appears without being declared (the
+    rule would silently start governing new code) and a declaration that no
+    longer exists (the rule would silently govern nothing).
+    """
+    discovered = _discovered_learner_projections()
+
+    assert discovered == DECLARED_LEARNER_PROJECTIONS, (
+        "learner-facing projections changed. Discovered "
+        f"{sorted(discovered)}, declared {sorted(DECLARED_LEARNER_PROJECTIONS)}. "
+        "Add or remove the entry in DECLARED_LEARNER_PROJECTIONS in the same "
+        "change: this list is what keeps the rule from going vacuous after a "
+        "rename."
+    )
 
 
 @pytest.mark.parametrize(
