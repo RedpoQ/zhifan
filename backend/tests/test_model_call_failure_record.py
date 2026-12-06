@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import logging
 import re
+from datetime import UTC, datetime
 
 import httpx
 import pytest
@@ -23,7 +24,7 @@ from app.services.llm_client import (
     LLMResponseError,
     LLMTimeoutError,
 )
-from app.services import model_budget
+from app.services import model_budget, model_call_record
 
 PROMPT_MARKER = "单元测试用的题干标记-PROMPT"
 CONTEXT_MARKER = "单元测试用的资料标记-CONTEXT"
@@ -315,3 +316,122 @@ def test_probe_refusal_is_recorded(caplog: pytest.LogCaptureFixture) -> None:
     assert fields["usage_source"] == "unknown"
     assert KEY_MARKER not in caplog.text
     assert REPLY_MARKER not in caplog.text
+
+
+# ---------------------------------------------------------------------------
+# every field is an outside value: the line holds whatever arrives (#524)
+# ---------------------------------------------------------------------------
+
+KEY_IN_REASON = "Authorization: Bearer sk-xxxx"
+
+
+def _line(**overrides: object) -> str:
+    """One record from ordinary inputs, with the named field replaced."""
+
+    now = datetime.now(UTC)
+    fields: dict[str, object] = {
+        "entry": "question_generation",
+        "model_id": "deepseek-v4-flash",
+        "started_at": now,
+        "ended_at": now,
+        "elapsed_ms": 12,
+        "reason": "LLMResponseError",
+        "position": "choices[0].message.content",
+    }
+    fields.update(overrides)
+    return model_call_record.failure_record(**fields)  # type: ignore[arg-type]
+
+
+def test_finish_reason_cannot_carry_a_credential_or_a_newline() -> None:
+    """The reported leak: the provider's ``finish_reason`` verbatim in the line."""
+
+    line = _line(finish_reason=f"stop\n{KEY_IN_REASON}")
+
+    assert "sk-xxxx" not in line
+    assert "Bearer" not in line
+    assert "\n" not in line and "\r" not in line
+    assert len(line.splitlines()) == 1
+    # an unrecognised value prints the placeholder, never the raw string
+    assert _fields(line)["finish_reason"] == model_call_record.OUT_OF_DOMAIN
+
+
+def test_provider_finish_reason_is_dropped_at_the_client_too(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The same leak through the real path: adapter -> client -> record."""
+
+    reply = _response(
+        200,
+        {
+            "model": "deepseek-v4-flash",
+            "choices": [
+                {
+                    "message": {"role": "assistant", "content": ""},
+                    "finish_reason": f"stop\n{KEY_IN_REASON}",
+                }
+            ],
+        },
+    )
+    monkeypatch.setattr(
+        "app.services.llm_client.httpx.Client",
+        lambda **kwargs: _FakeTransport(reply, **kwargs),
+    )
+
+    with caplog.at_level(logging.WARNING, logger="app.services.model_call_record"):
+        _call(_client(reply))
+
+    record = _record(caplog)
+    assert "sk-xxxx" not in record
+    assert "\n" not in record
+    assert _fields(record)["finish_reason"] == model_call_record.OUT_OF_DOMAIN
+
+
+def test_every_allowed_finish_reason_still_prints() -> None:
+    """The allow-list covers what the provider actually sends."""
+
+    for value in ("stop", "length", "content_filter", "tool_calls", "function_call"):
+        assert _fields(_line(finish_reason=value))["finish_reason"] == value
+    assert _fields(_line())["finish_reason"] == model_call_record.UNKNOWN
+    assert _fields(_line(finish_reason=""))["finish_reason"] == model_call_record.UNKNOWN
+
+
+def test_long_model_id_is_truncated_and_holds_no_space() -> None:
+    noisy = ("pro vider/" * 60)[:500]
+    assert len(noisy) == 500
+
+    line = _line(model_id=noisy)
+
+    # the whole value, not the regex's first token, so a space cannot hide
+    value = line.split("model_id=", 1)[1].split(" started_at=", 1)[0]
+    assert noisy not in line
+    assert 0 < len(value) <= model_call_record.MAX_FIELD_CHARS
+    assert " " not in value
+    assert "/" not in value
+    assert len(line.splitlines()) == 1
+
+
+def test_unknown_http_status_stays_one_line() -> None:
+    """A status is a number or nothing; a hostile string is neither."""
+
+    line = _line(http_status="200\nX: y")
+
+    assert "\n" not in line
+    assert len(line.splitlines()) == 1
+    assert _fields(line)["http_status"] == model_call_record.OUT_OF_DOMAIN
+    # a real code is still printed as itself
+    assert _fields(_line(http_status=502))["http_status"] == "502"
+    assert _fields(_line())["http_status"] == model_call_record.UNKNOWN
+
+
+def test_no_field_can_end_the_line() -> None:
+    """The rule is one renderer, so every field is covered at once."""
+
+    poison = 'x\ny="quoted value"'
+    for field in ("entry", "model_id", "reason", "position"):
+        line = _line(**{field: poison})
+        assert len(line.splitlines()) == 1, field
+        value = _fields(line)[field]
+        assert "\n" not in value and " " not in value and '"' not in value, field
+
+    uid = "3f8a1c2e-5b7d-4e6f-8a9b-0c1d2e3f4a5b"
+    assert uid not in _line(finish_reason=uid)
