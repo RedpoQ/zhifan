@@ -12,12 +12,25 @@
  * 启动门挂载后才会把它推成 `pending`。
  */
 
+import { REQUEST_BUDGET_MARGIN_MS } from './request-timeouts'
+import { START_TIMEOUT_MS } from './desktop-startup'
+
 export type BackendReadiness = 'pending' | 'ready' | 'failed'
 
 /** 启动失败时排队请求的结束方式：一句可执行的话，不是网络错误原文。 */
 export const BACKEND_NOT_READY_MESSAGE = '本地服务未能就绪，请重试启动后再操作。'
 /** 等待期间调用方自己取消（组件卸载、切换页面）。 */
 export const REQUEST_CANCELLED_MESSAGE = '请求已取消'
+
+/**
+ * 排队请求等结论的上限。
+ *
+ * 结论本该在启动门自己判超时时就写下来（`desktop-startup.ts::START_TIMEOUT_MS`，
+ * 15 s）。这道上限覆盖的是「启动门没写结论」：它被卸载、没再次挂载，或有人重新把
+ * 状态推回 `pending`。没有它，排队请求会永远挂在等待里（#511）。取超时值加一个传输
+ * 余量，正常路径永远走不到它。
+ */
+export const BACKEND_READY_WAIT_MS = START_TIMEOUT_MS + REQUEST_BUDGET_MARGIN_MS
 
 let readiness: BackendReadiness = 'ready'
 
@@ -57,7 +70,9 @@ export function setBackendReadiness(next: BackendReadiness): void {
 }
 
 /**
- * 等到后端就绪；就绪后立即返回。调用方的 `signal` 被取消时结束等待，不发出请求。
+ * 等到后端就绪；就绪后立即返回。调用方的 `signal` 被取消时结束等待，不发出请求；
+ * 超过 {@link BACKEND_READY_WAIT_MS} 还没有结论时同样结束，用同一条可执行错误，
+ * 不让调用方无上限地等下去。
  */
 export function awaitBackendReady(signal?: AbortSignal): Promise<void> {
   if (readiness === 'ready') return Promise.resolve()
@@ -65,16 +80,28 @@ export function awaitBackendReady(signal?: AbortSignal): Promise<void> {
   if (signal?.aborted) return Promise.reject(new Error(REQUEST_CANCELLED_MESSAGE))
 
   return new Promise<void>((resolve, reject) => {
+    let timer: ReturnType<typeof setTimeout> | undefined
     function detach() {
       signal?.removeEventListener('abort', onAbort)
+      if (timer !== undefined) {
+        clearTimeout(timer)
+        timer = undefined
+      }
     }
     function onAbort() {
       waiters.delete(waiter)
       detach()
       reject(new Error(REQUEST_CANCELLED_MESSAGE))
     }
+    function onCeiling() {
+      timer = undefined
+      if (!waiters.delete(waiter)) return
+      detach()
+      reject(new Error(BACKEND_NOT_READY_MESSAGE))
+    }
     const waiter: Waiter = { resolve, reject, detach }
     waiters.add(waiter)
     signal?.addEventListener('abort', onAbort, { once: true })
+    timer = setTimeout(onCeiling, BACKEND_READY_WAIT_MS)
   })
 }
