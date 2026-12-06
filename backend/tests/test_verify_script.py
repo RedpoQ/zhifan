@@ -168,13 +168,15 @@ def test_backend_python_wrapper_imports_active_worktree(tmp_path: Path) -> None:
     assert imported.is_relative_to((REPO_ROOT / "backend").resolve())
 
 
-def test_backend_full_defaults_to_four_loadfile_workers(tmp_path: Path) -> None:
+def test_backend_full_defaults_to_eight_loadfile_workers(tmp_path: Path) -> None:
+    """A 16-core dev box runs the full suite faster with 8; CI pins 4 itself."""
+
     root = _fake_root(tmp_path)
 
     result, calls = _run(root, "backend", "--full")
 
     assert result.returncode == 0, result.stderr
-    assert calls == [*RUFF_CHECK, "-m", "pytest", "--durations=25", "-n", "4", "--dist", "loadfile"]
+    assert calls == [*RUFF_CHECK, "-m", "pytest", "--durations=25", "-n", "8", "--dist", "loadfile"]
 
 
 def test_backend_jobs_sets_the_worker_count(tmp_path: Path) -> None:
