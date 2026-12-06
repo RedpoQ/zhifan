@@ -31,6 +31,10 @@ CANCELLED_STATUS = 499
 #: first: nothing else stops a POSIX runtime child once this process is gone.
 SHUTDOWN_REASON = "desktop quit"
 SHUTDOWN_TIMEOUT_SECONDS = 5.0
+# The desktop shell force-kills this process 5 s after ``shutdown`` (IPC_STOP_TIMEOUT
+# in lib.rs), so converging has to finish first; whatever is left converges at the
+# next startup (``reconcile_after_restart``).
+SHUTDOWN_BUDGET_SECONDS = 3.0
 #: PATCH carries the Study Thread update command (revision-guarded edits).
 ALLOWED_METHODS = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE"})
 
@@ -105,7 +109,9 @@ def _converge_live_runs() -> None:
         if services is None:
             return
         services.runs.shutdown(
-            reason=SHUTDOWN_REASON, timeout_seconds=SHUTDOWN_TIMEOUT_SECONDS
+            reason=SHUTDOWN_REASON,
+            timeout_seconds=SHUTDOWN_TIMEOUT_SECONDS,
+            total_deadline_seconds=SHUTDOWN_BUDGET_SECONDS,
         )
     except Exception:  # noqa: BLE001 - a failed quit is still a quit
         logging.exception("failed to converge live agent runs during shutdown")

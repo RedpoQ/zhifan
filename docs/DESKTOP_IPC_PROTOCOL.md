@@ -88,7 +88,11 @@ React  --Tauri command-->  Rust  --stdio NDJSON-->  Python worker  --ASGITranspo
 {"op":"shutdown"}
 ```
 
-worker 正常退出（退出码 0），不等待进行中的请求。退出前先把**本进程在跑的 Agent run** 收敛：先写终止状态、停止其 runtime 子进程（`RunService.shutdown`，reason `desktop quit`，最长 5 s），然后才离开进程。顺序固定：停止接收新 call → 收敛 run → 退出。
+worker 正常退出（退出码 0），不等待进行中的请求。退出前先把**本进程在跑的 Agent run** 收敛：先给每个 run 写终止状态（廉价写，不受预算限制），再停止其 runtime 子进程（`RunService.shutdown`，reason `desktop quit`）。
+
+停止 runtime 的整段等待有**总预算 3 s**（`SHUTDOWN_BUDGET_SECONDS`），每个 run 的 `close` 超时取「剩余预算」与单次上限的较小值：桌面壳在 `shutdown` 之后 **5 s**（`IPC_STOP_TIMEOUT`）就会强杀本进程，预算必须落在它之前。预算用尽时 worker 记一条 warning 列出被跳过的 run，它们的 runtime 残留由下次启动的 `reconcile_after_restart` 收敛——**这是尽力而为，不保证零残留**。
+
+顺序固定：停止接收新 call → 收敛 run → 退出。
 
 ## 5. 关联、超时、取消
 

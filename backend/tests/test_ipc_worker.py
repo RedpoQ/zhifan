@@ -606,8 +606,12 @@ def test_quit_converges_live_runs_before_leaving(
         {
             "reason": ipc_worker.SHUTDOWN_REASON,
             "timeout_seconds": ipc_worker.SHUTDOWN_TIMEOUT_SECONDS,
+            # The desktop shell force-kills this process 5 s after asking it to
+            # quit, so converging has to fit in a shorter total budget.
+            "total_deadline_seconds": ipc_worker.SHUTDOWN_BUDGET_SECONDS,
         }
     ]
+    assert ipc_worker.SHUTDOWN_BUDGET_SECONDS < 5.0
 
 
 def test_call_after_the_quit_frame_is_not_served(monkeypatch: pytest.MonkeyPatch) -> None:

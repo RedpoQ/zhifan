@@ -323,6 +323,46 @@ def test_graceful_shutdown_converges_live_runs_and_closes_the_runtime() -> None:
     ) == 1
 
 
+class _RecordingCloseRuntime(FakeRuntime):
+    """Real quit has a deadline; a runtime close must be clamped to it."""
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.close_timeouts: list[float] = []
+
+    def close(self, handle, *, timeout_seconds: float) -> None:
+        self.close_timeouts.append(timeout_seconds)
+        super().close(handle, timeout_seconds=0)
+
+
+def test_shutdown_budget_skips_a_runtime_close_it_cannot_finish() -> None:
+    runtime = FakeRuntime(mode="hang")
+    services, _store, _clock = make_services(runtime=runtime, profile=default_profile())
+    record = _start(services, runtime)
+
+    services.runs.shutdown(total_deadline_seconds=0)
+
+    # The state transition is a cheap write and still happens: the run must not
+    # look "running" after the application said it is quitting.
+    assert services.runs.get_run(record.id).state == RunState.INTERRUPTED
+    # The runtime close is the expensive half; the deadline skips it and the
+    # next startup reconciles whatever is left.
+    assert runtime.closed == []
+
+
+def test_shutdown_clamps_each_runtime_close_to_the_remaining_budget() -> None:
+    runtime = _RecordingCloseRuntime(mode="hang")
+    services, _store, _clock = make_services(runtime=runtime, profile=default_profile())
+    record = _start(services, runtime)
+
+    services.runs.shutdown(timeout_seconds=5.0, total_deadline_seconds=0.5)
+
+    assert runtime.close_timeouts, "the runtime must still be closed"
+    assert runtime.close_timeouts[0] <= 0.5
+    assert record.id in runtime.closed
+    assert services.runs.get_run(record.id).state == RunState.INTERRUPTED
+
+
 def test_store_refuses_a_transition_the_state_machine_forbids() -> None:
     runtime = FakeRuntime()
     services, store, _clock = make_services(runtime=runtime, profile=default_profile())
