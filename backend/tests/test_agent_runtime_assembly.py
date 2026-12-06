@@ -214,6 +214,33 @@ def test_prepare_writes_a_private_per_run_patch_without_the_secret(
     prepared.cleanup()  # idempotent
 
 
+def test_prepare_keeps_the_opencode_session_header_in_the_patch(
+    tmp_path: Path,
+) -> None:
+    """#512: the per-run patch keeps the header the run path already sent.
+
+    The gateway refuses a request without ``x-opencode-session``; the rule that
+    says which endpoints need it is owned by ``app.services.provider_headers``,
+    and this asserts the artifact still carries it after the rule moved there.
+    The value is the conversation id, never the run id.
+    """
+
+    environment = PerRunRuntimeEnvironment(
+        root=tmp_path / "run-config", credentials=source_ok()
+    )
+    prepared = environment.prepare(
+        snapshot(base_url="https://opencode.ai/inference/go/openai/v1"),
+        run_id="run-1",
+        conversation_id="conversation-42",
+    )
+    try:
+        text = prepared.patches[0].read_text(encoding="utf-8")
+        assert 'x-opencode-session: "conversation-42"' in text
+        assert SECRET not in text
+    finally:
+        prepared.cleanup()
+
+
 def test_prepare_isolates_two_runs(tmp_path: Path) -> None:
     environment = PerRunRuntimeEnvironment(
         root=tmp_path / "run-config", credentials=source_ok()

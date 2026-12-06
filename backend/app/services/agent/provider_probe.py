@@ -42,6 +42,7 @@ from app.services.agent.provider_failures import (
     models_probe_failure_message,
     upstream_error_text,
 )
+from app.services.provider_headers import request_headers
 
 if TYPE_CHECKING:  # runtime-free: the service imports this module, not the reverse
     from app.services.agent.provider_service import (
@@ -140,9 +141,13 @@ def probe_connection(
 
     secret = resolution.secret if resolution.ok else None
     endpoint = endpoint_label(config.base_url)
-    headers = {"Accept": "application/json"}
-    if secret:
-        headers["Authorization"] = f"Bearer {secret}"
+    # The probe asks the same endpoint the run uses, so it must send the same
+    # fixed headers; which ones is owned by ``provider_headers`` (#512).
+    headers = request_headers(
+        config.base_url,
+        api_key=secret,
+        headers={"Accept": "application/json"},
+    )
     url = urljoin(config.base_url.rstrip("/") + "/", "models")
     models_endpoint = endpoint_label(url)
     started = clock()

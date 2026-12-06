@@ -13,6 +13,8 @@ from typing import Protocol, runtime_checkable
 
 import httpx
 
+from app.services.provider_headers import request_headers
+
 
 # ---------------------------------------------------------------------------
 # 错误层级
@@ -406,10 +408,14 @@ class DeepSeekClient:
         """
         url = f"{self._base_url}/chat/completions"
 
-        headers = {
-            "Authorization": f"Bearer {self._api_key}",
-            "Content-Type": "application/json",
-        }
+        # 哪些端点需要哪个固定请求头归 provider_headers（#512：opencode.ai 缺
+        # ``x-opencode-session`` 会被上游 400 拒绝）。这里没有对话上下文，用进程
+        # 内稳定的 session id，不能每次请求换新的。
+        headers = request_headers(
+            self._base_url,
+            api_key=self._api_key,
+            headers={"Content-Type": "application/json"},
+        )
 
         payload: dict = {
             "model": self._model,
