@@ -9,6 +9,15 @@ One owner for the whole rule (#519):
   given: the chunk must belong to that chapter at that content revision, and the
   quote must really locate that chunk (``retrieval_contract``). The chapter's own
   text is never registered as a citation just because it was in the prompt;
+* a passage is also stored only when the artifact **shows** it: ``rendered`` is
+  the text the reader gets (the explanation body and its step panel, or the
+  strings a card's blocks render), and a quote that is not a literal substring
+  of it is dropped. Locating a chunk proves the sentence exists in the user's
+  material; it does not prove this answer used it, and a source the reader
+  cannot find in the artifact is the same false citation as an invented quote,
+  only harder to notice (#519 review). ``blocks_rendered_text`` is the card
+  side of that check; envelope metadata (``id``, ``component``) is not text the
+  reader sees and is therefore never evidence for a citation;
 * nothing verifies, and the list keeps the identity entries it already had. An
   artifact made with no material keeps ``[]``. Empty means "no verifiable source
   was recorded", never "collection failed" - the explainer's document already
@@ -70,23 +79,57 @@ def _quote(claim: Any) -> tuple[str, str] | None:
     return chunk_id, excerpt
 
 
+def blocks_rendered_text(blocks: object) -> str:
+    """The text an OpenUI block list shows, joined with newlines.
+
+    Only strings under a block's ``props``: ``id`` and ``component`` are envelope
+    metadata, and a quote that matches them was never shown to the reader. Nested
+    prop values (a ``steps`` list, a comparison's side labels) are rendered too,
+    so they count. Nothing is normalised - the caller compares this verbatim.
+    """
+    if not isinstance(blocks, Sequence) or isinstance(blocks, (str, bytes)):
+        return ""
+    parts: list[str] = []
+    for block in blocks:
+        if isinstance(block, Mapping):
+            _string_leaves(block.get("props"), parts)
+    return "\n".join(parts)
+
+
+def _string_leaves(value: object, into: list[str]) -> None:
+    """Collect the non-blank strings under one prop value, in document order."""
+    if isinstance(value, str):
+        if value.strip():
+            into.append(value)
+    elif isinstance(value, Mapping):
+        for item in value.values():
+            _string_leaves(item, into)
+    elif isinstance(value, Sequence) and not isinstance(value, (str, bytes)):
+        for item in value:
+            _string_leaves(item, into)
+
+
 def verified_passages(
     claims: object,
     *,
     document_id: str,
     learning_unit_id: str,
     content_revision_id: str | None,
+    rendered: str,
     db_path: Path | str | None = None,
     conn: Any = None,
 ) -> list[dict[str, Any]]:
-    """The quoted passages that belong to this chapter at this revision.
+    """The quoted passages this chapter contains **and** this artifact shows.
 
     Empty when there is nothing to verify: no claims, no material, a chapter that
-    is no longer the current revision, or every quote failing to locate its
-    chunk. Never raises for a bad claim - a model that cites badly loses the
-    citation, not the write.
+    is no longer the current revision, a quote that does not locate its chunk, or
+    a quote the artifact never renders. Never raises for a bad claim - a model
+    that cites badly loses the citation, not the write.
     """
     if not isinstance(claims, Sequence) or isinstance(claims, (str, bytes)) or not claims:
+        return []
+    if not isinstance(rendered, str):
+        # No rendered text means no answer to find the quote in: nothing passes.
         return []
     if not document_id or not learning_unit_id or not content_revision_id:
         return []
@@ -120,6 +163,10 @@ def verified_passages(
         if chunk is None or chunk_id in seen:
             continue
         if not locates_material(str(chunk["content"]), excerpt):
+            continue
+        if excerpt not in rendered:
+            # The material does contain the quote, but this artifact does not
+            # show it: the reader would look for it and find something else.
             continue
         seen.add(chunk_id)
         sources.append({
@@ -155,9 +202,14 @@ def explainer_sources(
     binding: Mapping[str, Any],
     claims: object = None,
     *,
+    rendered: str,
     db_path: Path | str | None = None,
 ) -> list[dict[str, Any]]:
     """The explainer artifact's source list: identity first, then quoted passages.
+
+    ``rendered`` is the stored document's static text - the caller passes the
+    text of the ``fallbackBlocks`` it is about to write, which is the same
+    summary and step panel the reader sees.
 
     A no-material explanation has **no** learning-unit provenance: there is no
     chunk, document or revision to point at, and that emptiness is part of the
@@ -185,6 +237,7 @@ def explainer_sources(
             document_id=str(binding["documentId"]),
             learning_unit_id=str(binding["learningUnitId"]),
             content_revision_id=unit.get("content_revision_id"),
+            rendered=rendered,
             db_path=db_path,
         )
     )
@@ -193,6 +246,7 @@ def explainer_sources(
 
 __all__ = [
     "MAX_PASSAGE_SOURCES",
+    "blocks_rendered_text",
     "explainer_sources",
     "verified_passages",
 ]

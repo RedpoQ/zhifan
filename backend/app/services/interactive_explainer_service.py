@@ -526,7 +526,8 @@ _MODEL_PROMPT = (
     + DEMO_CONTRACT_PROMPT
     + "title：简短标题（<=200 字）。summaryMarkdown：讲解正文，引用处加 [原文 p.X] 锚点，X 为真实页码。"
     "citations：讲解真正引用到的原文片段，chunkId 抄自「原文引用」里对应那一条，excerpt 逐字抄该片段的原文"
-    "（不要改写、不要省略号）；没有引用就给空数组。系统会核对每一条，核不上就不记录。"
+    "（不要改写、不要省略号），并且这段文字要原样出现在讲解正文或步骤里——只在资料里出现不算引用；"
+    "没有引用就给空数组。系统会核对每一条，核不上就不记录。"
     "complexity：涉及计算/算法/参数/边界变化用 interactive，纯定义/概念辨析用 static_card。"
     "steps：1..8 条步进或可视化要点；label 简短，text 是讲解，page 是来源页码（没有则 null）。"
     "mechanism 演示里的 label/note 同样用中文，只写报文与状态本身，不要写解释性段落。"
@@ -1105,7 +1106,12 @@ def _store_explainer(
         document["demoFallbackReason"] = demo_fallback_reason
     validate_explainer_document(document)
     artifact_id = _artifact_id_for(binding)
-    sources = artifact_sources.explainer_sources(binding, citations, db_path=db_path)
+    # What the reader will see: the same static blocks this row stores.
+    rendered = artifact_sources.blocks_rendered_text(fallback_blocks)
+    # A quote the answer never renders is not a source of this explanation.
+    sources = artifact_sources.explainer_sources(
+        binding, citations, rendered=rendered, db_path=db_path
+    )
 
     existing = _try_get_cache(binding, db_path)
     if existing is not None:

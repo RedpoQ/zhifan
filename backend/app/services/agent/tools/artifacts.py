@@ -207,14 +207,14 @@ def _artifact_create(
 
     ``sources`` is what the model *claims* it quoted, not what is stored: the
     claim is verified against this run's approved material by the sources owner
-    (``artifact_sources``), and a claim that does not locate a chunk of it is
-    dropped. Storing the claim unchecked would make an invented quote read as a
-    citation to the user's own material (#519).
+    (``artifact_sources``) and must be text this card actually shows, and a claim
+    that fails either check is dropped. Storing the claim unchecked would make an
+    invented quote read as a citation to the user's own material (#519).
     """
     title = require_argument(arguments, "title")
     blocks = list(arguments["blocks"])
     kind = arguments.get("kind", _DEFAULT_ARTIFACT_KIND)
-    sources = _verified_sources(context, arguments.get("sources"))
+    sources = _verified_sources(context, arguments.get("sources"), blocks)
     practice_question_id = _artifact_practice_question(arguments)
     ephemeral = bool(arguments.get("ephemeral", False))
     try:
@@ -246,12 +246,16 @@ def _artifact_create(
     return _stored_view_result(view)
 
 
-def _verified_sources(context: ToolContext, claims: object) -> list[dict[str, object]]:
-    """The stored source list: only claims that locate this run's material.
+def _verified_sources(
+    context: ToolContext, claims: object, blocks: list[object]
+) -> list[dict[str, object]]:
+    """The stored source list: claims that locate the material and the card shows.
 
-    A run without approved material has nothing to verify against, so its
-    artifact records an empty list - the honest "no verifiable source" the
-    field already means, not a failure.
+    Both halves are required: the claim must locate a chunk of this run's approved
+    material at its current revision, and the card's own text must contain the
+    quote. A run without approved material has nothing to verify against, so its
+    artifact records an empty list - the honest "no verifiable source" the field
+    already means, not a failure.
     """
     material = context.authorized_material
     if material is None:
@@ -261,6 +265,7 @@ def _verified_sources(context: ToolContext, claims: object) -> list[dict[str, ob
         document_id=material.document_id,
         learning_unit_id=material.learning_unit_id,
         content_revision_id=material.content_revision_id,
+        rendered=artifact_sources.blocks_rendered_text(blocks),
         db_path=context.db_path,
         conn=context.connection,
     )
@@ -340,9 +345,10 @@ SPECS: tuple[ToolSpec, ...] = (
                     "items": {"type": "object"},
                     "description": (
                         "Material passages this card quotes: {chunkId, excerpt}, "
-                        "with excerpt copied verbatim from that chunk. Each claim is "
-                        "checked against the material of this run; an unchecked "
-                        "claim is dropped instead of stored."
+                        "with excerpt copied verbatim from that chunk and appearing "
+                        "verbatim in the card's own text. Each claim is checked "
+                        "against the material of this run and this card; an "
+                        "unchecked claim is dropped instead of stored."
                     ),
                 },
                 "questionId": {

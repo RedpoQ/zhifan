@@ -6,12 +6,14 @@ does not contain ever shown to them as a citation?
 
 Covered here:
 
-* a passage that really locates a chunk of the chapter is recorded with its
-  chunk id, page and quote (the "有来源" side);
-* a quote the material does not contain, a chunk of another chapter, and a
-  chapter that is no longer the current revision are all dropped (the record
-  keeps the identity entries it has, so "nothing verified" is an empty list and
-  never an invented citation);
+* a passage that really locates a chunk of the chapter **and** appears in the
+  artifact's own text is recorded with its chunk id, page and quote (the "有来源"
+  side);
+* a quote the material does not contain, a quote the material contains but the
+  artifact never shows, a quote that only matches a block's envelope metadata, a
+  chunk of another chapter, and a chapter that is no longer the current revision
+  are all dropped (the record keeps the identity entries it has, so "nothing
+  verified" is an empty list and never an invented citation);
 * the same rule decides the explainer's list: identity first, verified passages
   after, and no passage at all when the thread has no material (the "无来源"
   side of the same comparison).
@@ -39,6 +41,11 @@ BODY_A = (
     "这条方向规则才是分层真正保护的东西。"
 )
 BODY_B = "适配层只负责把请求翻译成领域调用，把结果翻译成响应。"
+#: The text the artifact shows. Only a quote from here may be recorded.
+RENDERED = (
+    "分层的价值不在层数，依赖方向只能从外层指向内层。适配层只翻译，业务判断留在领域层。"
+    "这条方向规则才是分层真正保护的东西。"
+)
 
 
 @pytest.fixture()
@@ -81,12 +88,15 @@ def db_path(tmp_path: Path) -> Path:
     return path
 
 
-def _passages(claims: object, db_path: Path, *, revision: str | None = REVISION) -> list[dict]:
+def _passages(
+    claims: object, db_path: Path, *, revision: str | None = REVISION, rendered: str = RENDERED
+) -> list[dict]:
     return artifact_sources.verified_passages(
         claims,
         document_id=DOC_ID,
         learning_unit_id=UNIT_ID,
         content_revision_id=revision,
+        rendered=rendered,
         db_path=db_path,
     )
 
@@ -137,7 +147,7 @@ def test_a_quoted_passage_of_the_chapter_is_recorded(db_path: Path) -> None:
 
 def test_the_whole_chunk_can_be_quoted(db_path: Path) -> None:
     assert [ref["chunkId"] for ref in _passages(
-        [{"chunkId": CHUNK_B, "excerpt": BODY_B}], db_path
+        [{"chunkId": CHUNK_B, "excerpt": BODY_B}], db_path, rendered=BODY_B
     )] == [CHUNK_B]
 
 
@@ -155,6 +165,38 @@ def test_a_quote_the_material_does_not_contain_is_dropped(db_path: Path) -> None
     claims = [{"chunkId": CHUNK_A, "excerpt": "这句话资料里根本没有出现过"}]
 
     assert _passages(claims, db_path) == []
+
+
+def test_a_quote_the_artifact_never_shows_is_dropped(db_path: Path) -> None:
+    """#519 review: locating a chunk proves the sentence exists, not that it was used.
+
+    ``这条方向规则才是分层真正保护的东西`` really is in ``CHUNK_A``, so every
+    material-side check passes. When the artifact's text does not show it, it may
+    not be recorded: a source the reader cannot find in the answer is a citation
+    to nothing, and a checked-but-unrendered quote walks through exactly the same
+    door as an invented one.
+    """
+    claims = [{"chunkId": CHUNK_A, "excerpt": "这条方向规则才是分层真正保护的东西"}]
+
+    # The same claim, two artifacts: the one that shows the sentence records it,
+    # the one that does not records nothing.
+    assert [ref["chunkId"] for ref in _passages(claims, db_path)] == [CHUNK_A]
+    assert _passages(claims, db_path, rendered="分层的价值不在层数。") == []
+
+
+def test_a_claim_without_rendered_text_is_dropped(db_path: Path) -> None:
+    """No rendered text is not a wildcard: nothing can be found in it."""
+    claims = [{"chunkId": CHUNK_A, "excerpt": "依赖方向只能从外层指向内层"}]
+
+    assert _passages(claims, db_path, rendered="") == []
+    assert artifact_sources.verified_passages(
+        claims,
+        document_id=DOC_ID,
+        learning_unit_id=UNIT_ID,
+        content_revision_id=REVISION,
+        rendered=None,  # type: ignore[arg-type]
+        db_path=db_path,
+    ) == []
 
 
 def test_a_chunk_of_another_chapter_is_dropped(db_path: Path) -> None:
@@ -196,6 +238,42 @@ def test_each_chunk_is_recorded_once(db_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
+# What counts as the artifact's text: rendered props, never envelope metadata
+# ---------------------------------------------------------------------------
+
+
+def test_block_text_reads_props_but_not_envelope_metadata() -> None:
+    blocks = [
+        {"id": "el_intro", "component": "markdown", "props": {"text": "正文一段"}},
+        {
+            "id": "el_steps",
+            "component": "steps",
+            "props": {"title": "要点", "steps": ["第一条", "第二条"]},
+        },
+    ]
+
+    rendered = artifact_sources.blocks_rendered_text(blocks)
+
+    assert rendered == "正文一段\n要点\n第一条\n第二条"
+    assert "el_intro" not in rendered
+    assert "markdown" not in rendered
+
+
+def test_a_quote_that_only_matches_block_metadata_is_dropped(db_path: Path) -> None:
+    """A block's ``id``/``component`` are not shown, so they prove nothing."""
+    blocks = [{"id": "这条方向规则才是分层真正保护的东西", "component": "markdown", "props": {"text": "无关正文"}}]
+    claims = [{"chunkId": CHUNK_A, "excerpt": "这条方向规则才是分层真正保护的东西"}]
+
+    assert _passages(claims, db_path, rendered=artifact_sources.blocks_rendered_text(blocks)) == []
+
+
+def test_block_text_of_a_non_list_is_empty() -> None:
+    assert artifact_sources.blocks_rendered_text(None) == ""
+    assert artifact_sources.blocks_rendered_text("not-blocks") == ""
+    assert artifact_sources.blocks_rendered_text(["not-a-block"]) == ""
+
+
+# ---------------------------------------------------------------------------
 # The explainer's list is built by the same rule
 # ---------------------------------------------------------------------------
 
@@ -204,6 +282,7 @@ def test_explainer_sources_keep_identity_then_add_verified_passages(db_path: Pat
     sources = artifact_sources.explainer_sources(
         _material_binding(),
         [{"chunkId": CHUNK_A, "excerpt": "依赖方向只能从外层指向内层"}],
+        rendered=RENDERED,
         db_path=db_path,
     )
 
@@ -220,7 +299,9 @@ def test_explainer_sources_keep_identity_then_add_verified_passages(db_path: Pat
 
 
 def test_explainer_sources_without_a_claim_are_identity_only(db_path: Path) -> None:
-    sources = artifact_sources.explainer_sources(_material_binding(), None, db_path=db_path)
+    sources = artifact_sources.explainer_sources(
+        _material_binding(), None, rendered=RENDERED, db_path=db_path
+    )
 
     assert [ref["kind"] for ref in sources] == ["study_thread", "learning_unit"]
 
@@ -229,6 +310,8 @@ def test_a_no_material_explanation_records_no_source(db_path: Path) -> None:
     """A thread with no chapter keeps its own empty answer, claims or not."""
 
     assert artifact_sources.explainer_sources(
-        _no_material_binding(), [{"chunkId": CHUNK_A, "excerpt": "依赖方向只能从外层指向内层"}],
+        _no_material_binding(),
+        [{"chunkId": CHUNK_A, "excerpt": "依赖方向只能从外层指向内层"}],
+        rendered=RENDERED,
         db_path=db_path,
     ) == [{"kind": "study_thread", "id": "thread-sources"}]

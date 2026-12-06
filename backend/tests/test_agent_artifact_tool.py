@@ -207,7 +207,8 @@ def test_optional_arguments_are_honoured(db_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Sources (#519): only what locates this run's approved material is stored
+# Sources (#519): only what locates this run's approved material **and** what the
+# card itself shows is stored
 # ---------------------------------------------------------------------------
 
 DOC_ID = "doc-artifact-sources"
@@ -262,12 +263,19 @@ def _material_policy(harness: Harness):
     )
 
 
+#: A card whose own text quotes the material sentence, plus the same card
+#: without it - the difference the review asked for (#519).
+QUOTING_BLOCKS = [
+    {"id": "intro", "component": "markdown", "props": {"text": "依赖方向只能从外层指向内层。"}},
+]
+
+
 def test_a_quote_that_locates_the_approved_chunk_is_stored(db_path: Path) -> None:
     _seed_material(db_path)
     harness = Harness(db_path)
     command = harness.command(payload={
         "title": TITLE,
-        "blocks": BLOCKS,
+        "blocks": QUOTING_BLOCKS,
         "sources": [
             {"chunkId": CHUNK_ID, "page": 1, "excerpt": "依赖方向只能从外层指向内层"},
             {"chunkId": "chunk-made-up", "page": 9, "excerpt": "资料里没有这句话"},
@@ -286,6 +294,54 @@ def test_a_quote_that_locates_the_approved_chunk_is_stored(db_path: Path) -> Non
         "page": 1,
         "excerpt": "依赖方向只能从外层指向内层",
     }]
+
+
+def test_a_quote_the_card_does_not_show_is_dropped_but_the_write_applies(
+    db_path: Path,
+) -> None:
+    """#519 review: the card never renders the quote, so it is not a source of it.
+
+    ``依赖方向只能从外层指向内层`` locates the run's approved chunk, so the
+    material-side check passes. The card's only text is ``先看正文``, so the reader
+    would look for the sentence and find nothing: the claim disappears and the
+    card is still written.
+    """
+    _seed_material(db_path)
+    harness = Harness(db_path)
+    command = harness.command(payload={
+        "title": TITLE,
+        "blocks": BLOCKS,
+        "sources": [{"chunkId": CHUNK_ID, "page": 1, "excerpt": "依赖方向只能从外层指向内层"}],
+    })
+
+    result = harness.dispatch(command, policy=_material_policy(harness))
+
+    assert result.status == "applied"
+    view = artifact_service.get_artifact(result.resource_ids[0], db_path=db_path)
+    assert view["sources"] == []
+    assert view["document"] == BLOCKS
+
+
+def test_a_quote_that_only_matches_block_metadata_is_dropped(db_path: Path) -> None:
+    """A block's ``id`` is not shown, so the quote is not in the card."""
+    _seed_material(db_path)
+    harness = Harness(db_path)
+    command = harness.command(payload={
+        "title": TITLE,
+        "blocks": [
+            {
+                "id": "依赖方向只能从外层指向内层",
+                "component": "markdown",
+                "props": {"text": "先看正文"},
+            }
+        ],
+        "sources": [{"chunkId": CHUNK_ID, "page": 1, "excerpt": "依赖方向只能从外层指向内层"}],
+    })
+
+    result = harness.dispatch(command, policy=_material_policy(harness))
+
+    assert result.status == "applied"
+    assert artifact_service.get_artifact(result.resource_ids[0], db_path=db_path)["sources"] == []
 
 
 # ---------------------------------------------------------------------------
