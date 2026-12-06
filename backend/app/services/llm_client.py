@@ -8,11 +8,14 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Protocol, runtime_checkable
 
 import httpx
 
+from app.services import model_call_record
 from app.services.model_budget import Budget
 from app.services.provider_headers import request_headers
 
@@ -31,7 +34,19 @@ class LLMConfigurationError(LLMClientError):
 
 
 class LLMRequestError(LLMClientError):
-    """请求阶段错误（timeout / network / HTTP 4xx/5xx）。"""
+    """请求阶段错误（timeout / network / HTTP 4xx/5xx）。
+
+    ``position`` names the stage that failed (``request`` or ``http``) and
+    ``http_status`` carries the status a refusal answered with, so the failure
+    record can say where the call died instead of only that it died (#524 F2).
+    """
+
+    def __init__(
+        self, message: str, *, position: str = "request", http_status: int | None = None
+    ) -> None:
+        super().__init__(message)
+        self.position = position
+        self.http_status = http_status
 
 
 class LLMTimeoutError(LLMRequestError):
@@ -39,7 +54,16 @@ class LLMTimeoutError(LLMRequestError):
 
 
 class LLMResponseError(LLMClientError):
-    """响应解析错误（非 JSON / 字段缺失）。"""
+    """响应解析错误（非 JSON / 字段缺失）。
+
+    ``position`` is the field the reply failed at, using the reply's own path
+    (``choices[0].message.content``), so a 502 says where parsing stopped
+    instead of only that it did (#524 F2).
+    """
+
+    def __init__(self, message: str, *, position: str = "response") -> None:
+        super().__init__(message)
+        self.position = position
 
 
 # ---------------------------------------------------------------------------
@@ -387,10 +411,43 @@ class DeepSeekClient:
         ``budget`` is the action's row from :mod:`app.services.model_budget`: the
         only place this call's completion budget and timeout come from (#527).
 
+        One failed attempt leaves one structured record
+        (:func:`app.services.model_call_record.record_failure`) carrying the
+        action, model, elapsed time, ``finish_reason``, usage and the position the
+        call died at; the same error is then re-raised unchanged.
+
         Raises:
             LLMRequestError: timeout / network / HTTP 4xx/5xx。
             LLMResponseError: 非 JSON / 字段缺失。
         """
+        started_at = datetime.now(UTC)
+        started = time.monotonic()
+        try:
+            return self._attempt(question=question, context=context, budget=budget)
+        except LLMClientError as exc:
+            metadata = self.last_response_metadata or {}
+            model_call_record.record_failure(
+                entry=budget.action,
+                model_id=self._model,
+                started_at=started_at,
+                ended_at=datetime.now(UTC),
+                elapsed_ms=int((time.monotonic() - started) * 1000),
+                reason=type(exc).__name__,
+                position=getattr(exc, "position", model_call_record.UNKNOWN),
+                finish_reason=metadata.get("finishReason"),
+                usage=metadata.get("tokenUsage"),
+                http_status=getattr(exc, "http_status", None),
+            )
+            raise
+
+    def _attempt(
+        self,
+        *,
+        question: str,
+        context: str,
+        budget: Budget,
+    ) -> str:
+        """One prepared request, sent and parsed; raises the client's own errors."""
         url = f"{self._base_url}/chat/completions"
 
         # ``last_response_metadata`` describes the attempt that is running now; a
@@ -462,23 +519,29 @@ class DeepSeekClient:
 
         if response.status_code >= 400:
             raise LLMRequestError(
-                f"HTTP {response.status_code}：Provider 请求失败。"
+                f"HTTP {response.status_code}：Provider 请求失败。",
+                position="http",
+                http_status=response.status_code,
             )
 
         # 解析响应
         try:
             data = response.json()
         except (json.JSONDecodeError, ValueError) as exc:
-            raise LLMResponseError(f"响应不是合法 JSON：{exc}") from exc
+            raise LLMResponseError(
+                f"响应不是合法 JSON：{exc}", position="response"
+            ) from exc
 
         if not isinstance(data, dict):
-            raise LLMResponseError("响应顶层必须为 object。")
+            raise LLMResponseError("响应顶层必须为 object。", position="response")
         choices = data.get("choices")
         if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
-            raise LLMResponseError("响应中 choices 无效。")
+            raise LLMResponseError("响应中 choices 无效。", position="choices")
         message = choices[0].get("message")
         if not isinstance(message, dict):
-            raise LLMResponseError("响应中 message 无效。")
+            raise LLMResponseError(
+                "响应中 message 无效。", position="choices[0].message"
+            )
         # Record what the provider said about its own reply before judging the
         # content: a reply that spent the whole budget on reasoning arrives as
         # empty content with ``finish_reason=length``, and the caller needs that
@@ -499,9 +562,12 @@ class DeepSeekClient:
         if not isinstance(content, str) or not content.strip():
             finish_reason = self.last_response_metadata["finishReason"]
             raise LLMResponseError(
-                f"响应中 content 无效（finish_reason={finish_reason}）。"
-                if finish_reason is not None
-                else "响应中 content 无效。"
+                (
+                    f"响应中 content 无效（finish_reason={finish_reason}）。"
+                    if finish_reason is not None
+                    else "响应中 content 无效。"
+                ),
+                position="choices[0].message.content",
             )
 
         return str(content).strip()
