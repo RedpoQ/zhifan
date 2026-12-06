@@ -175,8 +175,15 @@ def _canonical_chunk_excerpt(content: str) -> str:
     return excerpt
 
 
-def _strict_source_ref_parts(ref: object) -> tuple[str, int, str] | None:
-    """Return a source locator only when its primitive fields are strict."""
+def _strict_source_ref_parts(
+    ref: object, *, require_canonical_excerpt: bool = True,
+) -> tuple[str, int, str] | None:
+    """Return a source locator only when its primitive fields are strict.
+
+    ``require_canonical_excerpt=False`` still rejects a missing, empty or
+    non-string excerpt but leaves its canonical form to the caller, which is how
+    admission accepts material text that carries its own surrounding whitespace.
+    """
 
     if not isinstance(ref, dict):
         return None
@@ -187,7 +194,9 @@ def _strict_source_ref_parts(ref: object) -> tuple[str, int, str] | None:
         return None
     if type(page) is not int:
         return None
-    if not isinstance(excerpt, str) or not excerpt or excerpt != excerpt.strip():
+    if not isinstance(excerpt, str) or not excerpt:
+        return None
+    if require_canonical_excerpt and excerpt != excerpt.strip():
         return None
     return chunk_id, page, excerpt
 
@@ -401,7 +410,9 @@ def _validate_llm_source_refs(
     validated_refs: list[dict[str, Any]] = []
     seen: set[tuple[str, int, str]] = set()
     for raw_ref in raw_refs:
-        parts = _strict_source_ref_parts(raw_ref)
+        # The excerpt's own form is judged below: material text is admitted
+        # verbatim, whatever whitespace the uploaded file carried (#497).
+        parts = _strict_source_ref_parts(raw_ref, require_canonical_excerpt=False)
         if parts is None:
             return None
         chunk_id, page, excerpt = parts
@@ -410,9 +421,13 @@ def _validate_llm_source_refs(
         chunk_row = evidence_scope.material_by_chunk[chunk_id]
         if page != chunk_row["page_start"]:
             return None
+        content = chunk_row["content"]
         if not (
-            _has_unique_literal_excerpt(chunk_row["content"], excerpt)
-            or excerpt == _canonical_chunk_excerpt(chunk_row["content"])
+            # The whole chunk text, byte for byte. It cannot be a padded guess:
+            # any surrounding whitespace has to be part of the material itself.
+            excerpt == content
+            or _has_unique_literal_excerpt(content, excerpt)
+            or excerpt == _canonical_chunk_excerpt(content)
         ):
             return None
         locator = (chunk_id, page, excerpt)
