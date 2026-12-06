@@ -201,11 +201,16 @@ def test_create_schema_does_not_advertise_goal_ids() -> None:
 
 
 def test_create_still_refuses_goal_ids_from_an_old_prompt(db_path: Path) -> None:
-    """The schema lost the property; the guard stays for an older caller.
+    """The schema lost the property; an older caller is still refused.
 
     A refusal is still the only honest answer (creating the note without the
-    link would let the caller believe it exists), but the message has to name the
-    step that works instead of reading like "note creation is unsupported".
+    link would let the caller believe it exists). Since #484 the refusal comes
+    from the schema gate on the execution edge, so this entry answers exactly
+    what the MCP entry has answered since #479 - ``additionalProperties`` - and
+    the handler's older ``_reject_goal_ids`` guard is no longer reached from any
+    edge (deleting it needs its own argument; §7.2 keeps it for now). The step
+    that does work is still in the tool description the model is shown, which is
+    why the guidance does not depend on this message alone.
     """
 
     harness = Harness(db_path)
@@ -217,24 +222,32 @@ def test_create_still_refuses_goal_ids_from_an_old_prompt(db_path: Path) -> None
         harness.dispatch(harness.granted(command))
 
     assert excinfo.value.code == "MODEL_CAPABILITY_UNSUPPORTED"
-    assert excinfo.value.detail == {
-        "reason": "invalid_arguments",
-        "argument": "goalIds",
-    }
-    assert "create the note" in str(excinfo.value).lower()
-    assert "then link" in str(excinfo.value).lower()
+    assert excinfo.value.detail["reason"] == "invalid_arguments"
+    assert excinfo.value.detail["argument"] == "goalIds"
+    assert excinfo.value.detail["rule"] == "additionalProperties"
     # Refused, not "created without the link": nothing was written.
     assert _notes(db_path) == []
 
 
-def test_create_accepts_an_empty_goal_list(db_path: Path) -> None:
+def test_create_refuses_goal_ids_even_when_empty(db_path: Path) -> None:
+    """An empty list is refused too: the schema refuses the *key*.
+
+    The handler guard tolerated ``[]`` (only a non-empty list was a lie), so this
+    entry used to accept it while the MCP entry already refused it. One schema
+    cannot mean two things, so the gate wins: the same input now gets the same
+    answer on both entries (#484).
+    """
+
     harness = Harness(db_path)
     command = harness.command(payload={"title": TITLE, "body": BODY, "goalIds": []})
 
-    result = harness.dispatch(harness.granted(command))
+    with pytest.raises(ToolNotAllowed) as excinfo:
+        harness.dispatch(harness.granted(command))
 
-    note_id = result.resource_ids[0]
-    assert note_service.get_note(note_id, db_path=db_path)["goalIds"] == []
+    assert excinfo.value.detail["reason"] == "invalid_arguments"
+    assert excinfo.value.detail["argument"] == "goalIds"
+    assert excinfo.value.detail["rule"] == "additionalProperties"
+    assert _notes(db_path) == []
 
 
 def test_create_accepts_an_empty_body(db_path: Path) -> None:
@@ -310,9 +323,11 @@ def test_patch_refuses_an_unknown_key_and_leaves_the_revision(
         harness.dispatch(harness.granted(command, tool=NOTE_PATCH))
 
     assert excinfo.value.detail["reason"] == "invalid_arguments"
-    assert excinfo.value.detail["argument"] == "patch"
-    # The refusal names every key it will not accept, not just the first one.
-    assert excinfo.value.detail["keys"] == ["folderId", "revision"]
+    # The schema declares the whitelist (#479), so the gate names the key it
+    # refuses. The handler's own whitelist check -- which listed every unknown
+    # key at once -- is no longer reached from an execution edge.
+    assert excinfo.value.detail["argument"] == "patch.folderId"
+    assert excinfo.value.detail["rule"] == "additionalProperties"
     assert "folderId" in str(excinfo.value)
 
     stored = note_service.get_note(note_id, db_path=db_path)

@@ -4,16 +4,20 @@ The order is not an implementation detail — it is the contract, because each
 step exists to stop a specific failure mode:
 
     1. run is active            stop a cancelled/finished run from writing
-    2. tool is registered and   stop a runtime from calling something the
+    2. policy allows the tool   the run's frozen snapshot decides, not the
+                                caller's request
+    3. tool is registered and   stop a runtime from calling something the
        available                product does not offer (or has not built yet)
-    3. idempotency key replay   a retry returns the recorded result; the same
+    4. arguments match the      refuse an argument outside the schema the model
+       declared input_schema    was shown, before anything is spent
+    5. idempotency key replay   a retry returns the recorded result; the same
                                 key with different input is a hard conflict
-    4. authorization grant      consume the user's one-shot confirmation
-    5. expected revision        refuse a stale target instead of overwriting
-    6. execute + record         call the domain service, then persist the
+    6. authorization grant      consume the user's one-shot confirmation
+    7. expected revision        refuse a stale target instead of overwriting
+    8. execute + record         call the domain service, then persist the
                                 result in the same logical step
 
-Step 6 is one store transaction (``AgentStore.write_transaction``): inside it
+Step 8 is one store transaction (``AgentStore.write_transaction``): inside it
 this module re-checks the run state and the receipt, runs the handler with the
 transaction's connection, writes the ``applied`` receipt and appends the event
 the write declares. The row a handler inserts therefore commits with its receipt
@@ -22,8 +26,10 @@ run's terminal transition takes the same write lock, so "cancel lands before the
 write" and "write lands before the cancel" are ordered by the database rather
 than by timing.
 
-Steps 3-before-4 is deliberate: a replay must not require a fresh grant, and the
-conflict must be detected before anything is spent or written.
+Steps 5-before-6 is deliberate: a replay must not require a fresh grant, and the
+conflict must be detected before anything is spent or written. The schema gate
+(step 4) runs before both, so a wrong argument is refused without spending the
+grant and without leaving a replayable receipt behind.
 
 What this module does not do: it does not open a database connection, does not
 write SQL, and does not call private helpers of a domain module. Handlers declared
@@ -84,6 +90,7 @@ from app.services.agent.tools import (
     ToolRisk,
     ToolSpec,
     WriteTarget,
+    validate_tool_arguments,
 )
 from app.services.agent.tools.artifacts import committed_result, normalize_artifact_arguments
 
@@ -429,6 +436,10 @@ class ActionDispatcher:
         run = self._runs.require_active(run_id)
         self._require_policy(run_id, tool_name, policy=policy)
         spec = self._catalog.require(tool_name)
+        # Same gate as the dispatch entry (step 4 there): the MCP transport
+        # already refused a bad argument, and this edge refuses it too so a
+        # second caller cannot reach a handler unvalidated.
+        validate_tool_arguments(spec, arguments)
         if should_stop():
             return None
         plan = (
@@ -494,6 +505,9 @@ class ActionDispatcher:
                 f"{tool_name} is not a native proposal tool",
                 detail={"reason": "not_a_native_proposal", "tool": tool_name},
             )
+        # The confirmed command is validated once more at the edge that spends
+        # it, before the failure check and the write transaction.
+        validate_tool_arguments(spec, command.payload)
         fingerprint = fingerprint_of(tool_name, command)
         if failed_attempt(
             self._store, action_id=action_id, run_id=run_id, fingerprint=fingerprint
@@ -630,6 +644,10 @@ class ActionDispatcher:
                 f"tool '{tool_name}' has no handler",
                 detail={"reason": ToolPolicyReason.UNKNOWN_TOOL.value, "tool": tool_name},
             )
+        # Purely defensive on this entry (the MCP transport validates first), and
+        # after the two refusals above so a write tool sent here still reads as
+        # ``not_a_read_tool`` rather than as a schema mistake.
+        validate_tool_arguments(spec, arguments)
         context = replace(
             self._context, run_id=run_id, authorized_material=resolved_policy.authorized_material,
             authorized_thread_id=resolved_policy.authorized_thread_id, authorized_thread_revision=resolved_policy.authorized_thread_revision,
@@ -665,7 +683,7 @@ class ActionDispatcher:
         """Apply one write command, or replay the one already recorded for its key.
 
         Steps 1-5 run before anything is spent or written (the grant is single
-        use and is consumed by the authorization owner). Step 6 has two shapes,
+        use and is consumed by the authorization owner). Step 8 has two shapes,
         chosen by the tool's own declaration:
 
         * ``spec.joins_dispatch_transaction`` - the handler can insert through the
@@ -705,7 +723,11 @@ class ActionDispatcher:
                 detail={"reason": "native_proposal_only", "tool": tool_name},
             )
 
-        # 4. idempotency: replay or conflict, before anything is spent
+        # 4. the arguments must match the declared schema, before anything is
+        # spent: a refusal here costs no grant and leaves no receipt to replay
+        validate_tool_arguments(spec, command.payload)
+
+        # 5. idempotency: replay or conflict, before anything is spent
         fingerprint = fingerprint_of(tool_name, command)
         existing = self._store.find_action(
             run_id=run_id, idempotency_key=command.idempotency_key
@@ -717,7 +739,7 @@ class ActionDispatcher:
             return _replayed(recorded)
         confirmed_id = recorded.id if verdict == APPLY_CONFIRMED else None
 
-        # 5. authorization: consume the one-shot grant
+        # 6. authorization: consume the one-shot grant
         # ``artifact.create`` is the only grant-free WRITE tool
         # (``requires_grant=False``). The other writes require authorization.
         scope = self._scope_for_command(run_id, tool_name, command)
@@ -729,11 +751,11 @@ class ActionDispatcher:
                 scope=scope,
             )
 
-        # 6. expected revision must still match
+        # 7. expected revision must still match
         if command.target is not None:
             self._assert_revision(command.target)
 
-        # 7. execute + record + announce
+        # 8. execute + record + announce
         if spec.handler is None:  # pragma: no cover - catalog.require already refused
             raise ToolNotAllowed(
                 f"tool '{tool_name}' has no handler",
@@ -757,7 +779,7 @@ class ActionDispatcher:
             authorized_material=resolved_policy.authorized_material,
         )
 
-    # -- step 7: the two execution shapes ---------------------------------
+    # -- step 8: the two execution shapes ---------------------------------
     def _apply_in_one_transaction(
         self,
         *,
