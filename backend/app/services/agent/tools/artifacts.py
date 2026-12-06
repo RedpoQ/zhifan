@@ -17,7 +17,7 @@ from __future__ import annotations
 import json
 from typing import Mapping
 
-from app.services import artifact_service
+from app.services import artifact_service, artifact_sources
 from app.services.agent.runtime_adapter import EventType
 from app.services.agent.tools.spec import (
     CommittedEvent,
@@ -204,11 +204,17 @@ def _artifact_create(
     ``sources`` / ``ephemeral`` is the declared ``input_schema``, enforced by the
     execution gate before this handler runs (#479, #484); the rules are stated
     there once, not here a second time (§5).
+
+    ``sources`` is what the model *claims* it quoted, not what is stored: the
+    claim is verified against this run's approved material by the sources owner
+    (``artifact_sources``), and a claim that does not locate a chunk of it is
+    dropped. Storing the claim unchecked would make an invented quote read as a
+    citation to the user's own material (#519).
     """
     title = require_argument(arguments, "title")
     blocks = list(arguments["blocks"])
     kind = arguments.get("kind", _DEFAULT_ARTIFACT_KIND)
-    sources = list(arguments.get("sources") or [])
+    sources = _verified_sources(context, arguments.get("sources"))
     practice_question_id = _artifact_practice_question(arguments)
     ephemeral = bool(arguments.get("ephemeral", False))
     try:
@@ -238,6 +244,26 @@ def _artifact_create(
         ) from exc
 
     return _stored_view_result(view)
+
+
+def _verified_sources(context: ToolContext, claims: object) -> list[dict[str, object]]:
+    """The stored source list: only claims that locate this run's material.
+
+    A run without approved material has nothing to verify against, so its
+    artifact records an empty list - the honest "no verifiable source" the
+    field already means, not a failure.
+    """
+    material = context.authorized_material
+    if material is None:
+        return []
+    return artifact_sources.verified_passages(
+        claims,
+        document_id=material.document_id,
+        learning_unit_id=material.learning_unit_id,
+        content_revision_id=material.content_revision_id,
+        db_path=context.db_path,
+        conn=context.connection,
+    )
 
 
 def _stored_view_result(view: Mapping[str, object]) -> ToolResult:
@@ -309,7 +335,16 @@ SPECS: tuple[ToolSpec, ...] = (
                     "enum": list(_TOOL_ARTIFACT_KINDS),
                     "default": _DEFAULT_ARTIFACT_KIND,
                 },
-                "sources": {"type": "array", "items": {"type": "object"}},
+                "sources": {
+                    "type": "array",
+                    "items": {"type": "object"},
+                    "description": (
+                        "Material passages this card quotes: {chunkId, excerpt}, "
+                        "with excerpt copied verbatim from that chunk. Each claim is "
+                        "checked against the material of this run; an unchecked "
+                        "claim is dropped instead of stored."
+                    ),
+                },
                 "questionId": {
                     "type": "string",
                     "description": (

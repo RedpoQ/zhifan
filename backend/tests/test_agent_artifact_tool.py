@@ -24,6 +24,11 @@ import pytest
 
 from app.services import artifact_service
 from app.services.agent.action_dispatcher import WriteCommand, fingerprint_of
+from app.services.agent.learning_context import MaterialContext
+from app.services.agent.policy_snapshot import (
+    NATIVE_RUNTIME_KIND,
+    create_tool_policy_snapshot,
+)
 from app.services.agent.authorization import AuthorizationError
 from app.services.agent.fake_runtime import FakeRuntime
 from app.services.agent.run_events import read_page
@@ -129,9 +134,9 @@ class Harness:
             authorization_ref=self.grant(command),
         )
 
-    def dispatch(self, command: WriteCommand):
+    def dispatch(self, command: WriteCommand, policy=None):
         return self.dispatcher.dispatch(
-            run_id=self.run_id, tool_name=self.tool, command=command
+            run_id=self.run_id, tool_name=self.tool, command=command, policy=policy
         )
 
     def events(self, *, event_type: str | None = None) -> list:
@@ -193,9 +198,94 @@ def test_optional_arguments_are_honoured(db_path: Path) -> None:
     view = artifact_service.get_artifact(result.resource_ids[0], db_path=db_path)
     assert view["kind"] == "lesson"
     assert view["rendererKind"] == "lesson"
-    assert view["sources"] == sources
+    # A claim that locates no chunk of an approved material is not a source: this
+    # run was approved no material at all, so nothing can verify and the list the
+    # model sent is not echoed back as provenance (#519).
+    assert view["sources"] == []
     assert view["ephemeral"] is True
     assert view["document"] == BLOCKS
+
+
+# ---------------------------------------------------------------------------
+# Sources (#519): only what locates this run's approved material is stored
+# ---------------------------------------------------------------------------
+
+DOC_ID = "doc-artifact-sources"
+REVISION = "rev-artifact-sources"
+UNIT_ID = "doc-artifact-sources-rev-artifact-sources-lu-0001"
+CHUNK_ID = "chunk-artifact-sources"
+CHUNK_BODY = "分层架构的价值不在分了几层，而在于依赖方向只能从外层指向内层。"
+
+
+def _seed_material(db_path: Path) -> None:
+    timestamp = "2026-12-06T00:00:00+00:00"
+    with sqlite3.connect(db_path) as connection:
+        connection.execute(
+            "INSERT INTO documents (id, title, file_name, file_path, page_count,"
+            " status, created_at, updated_at, current_content_revision_id)"
+            " VALUES (?,?,?,?,1,'ready',?,?,?)",
+            (DOC_ID, "分层架构", "layers.md", "/tmp/layers.md", timestamp, timestamp, REVISION),
+        )
+        connection.execute(
+            "INSERT INTO learning_units (id, document_id, title, summary,"
+            " key_points_json, difficulties_json, source_refs_json,"
+            " content_revision_id, status, created_at, updated_at)"
+            " VALUES (?,?,?,?,'[]','[]',?,?, 'active',?,?)",
+            (UNIT_ID, DOC_ID, "分层架构与依赖方向", "摘要",
+             json.dumps([{"chunkId": CHUNK_ID}], ensure_ascii=False), REVISION,
+             timestamp, timestamp),
+        )
+        connection.execute(
+            "INSERT INTO chunks (id, document_id, page_start, page_end, section,"
+            " content, token_count, created_at) VALUES (?,?,1,1,?,?,10,?)",
+            (CHUNK_ID, DOC_ID, "分层架构与依赖方向", CHUNK_BODY, timestamp),
+        )
+
+
+def _material_policy(harness: Harness):
+    return create_tool_policy_snapshot(
+        harness.services.catalog,
+        selected_tools=(ARTIFACT_TOOL,),
+        source="test",
+        runtime_kind=NATIVE_RUNTIME_KIND,
+        authorized_material=MaterialContext(
+            document_id=DOC_ID,
+            learning_unit_id=UNIT_ID,
+            content_revision_id=REVISION,
+            document_title="分层架构",
+            unit_title="分层架构与依赖方向",
+            excerpt=CHUNK_BODY,
+            char_count=len(CHUNK_BODY),
+            truncated=False,
+            unit_status="RESOLVED",
+        ),
+    )
+
+
+def test_a_quote_that_locates_the_approved_chunk_is_stored(db_path: Path) -> None:
+    _seed_material(db_path)
+    harness = Harness(db_path)
+    command = harness.command(payload={
+        "title": TITLE,
+        "blocks": BLOCKS,
+        "sources": [
+            {"chunkId": CHUNK_ID, "page": 1, "excerpt": "依赖方向只能从外层指向内层"},
+            {"chunkId": "chunk-made-up", "page": 9, "excerpt": "资料里没有这句话"},
+        ],
+    })
+
+    result = harness.dispatch(command, policy=_material_policy(harness))
+
+    view = artifact_service.get_artifact(result.resource_ids[0], db_path=db_path)
+    assert view["sources"] == [{
+        "kind": "chunk",
+        "chunkId": CHUNK_ID,
+        "documentId": DOC_ID,
+        "contentRevisionId": REVISION,
+        "learningUnitId": UNIT_ID,
+        "page": 1,
+        "excerpt": "依赖方向只能从外层指向内层",
+    }]
 
 
 # ---------------------------------------------------------------------------
