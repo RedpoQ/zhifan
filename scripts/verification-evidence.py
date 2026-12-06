@@ -9,6 +9,7 @@ import platform
 import shutil
 import subprocess
 import sys
+import time
 
 
 ENV = ("PATH", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "VITEST_MAX_WORKERS")
@@ -74,12 +75,103 @@ def last_pass(log_dir, signature, stage):
     return None
 
 
+SHARED_ROOT = Path.home() / ".cache" / "zf" / "verify-shared"
+
+
+def tree_signature(root, stage, backend_jobs):
+    """Key a stage receipt to the tree and the toolchain, not to a worktree.
+
+    A local checkout and a CI checkout hold the same tree, so both must derive
+    the same key when their toolchains agree. That is why this deliberately
+    ignores the worktree path and the inode/mtime that fingerprint() uses, and
+    compares toolchain *contents* instead. Two different candidates differ in
+    their tree object, so they can never share a receipt.
+    """
+    if git(root, "status", "--porcelain=v1", "--untracked-files=all"):
+        return None
+    if any(key in os.environ for key in OVERRIDES):
+        return None
+    contents = []
+    for relative in ("backend/.venv/pyvenv.cfg", "frontend/node_modules/.package-lock.json"):
+        path = root / relative
+        if not path.is_file():
+            return None
+        contents.append((relative, hashlib.sha256(path.read_bytes()).hexdigest()))
+    versions = []
+    for relative, name in (("backend/.venv/bin/python", "python"),):
+        binary = root / relative
+        if not binary.is_file():
+            return None
+        try:
+            versions.append((name, subprocess.check_output([str(binary), "--version"], text=True, stderr=subprocess.DEVNULL).strip()))
+        except (OSError, subprocess.CalledProcessError):
+            return None
+    node = shutil.which("node")
+    if not node:
+        return None
+    try:
+        versions.append(("node", subprocess.check_output([node, "--version"], text=True, stderr=subprocess.DEVNULL).strip()))
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    facts = (
+        git(root, "rev-parse", "HEAD^{tree}"), stage, backend_jobs,
+        os.environ.get("VITEST_MAX_WORKERS"), platform.uname().machine,
+        contents, versions,
+    )
+    return hashlib.sha256(json.dumps(facts).encode()).hexdigest()
+
+
+def shared_record(root, stage, backend_jobs):
+    signature = tree_signature(root, stage, backend_jobs)
+    if not signature:
+        return None
+    directory = SHARED_ROOT / signature
+    directory.mkdir(parents=True, exist_ok=True)
+    receipt = directory / f"{stage}.pass"
+    receipt.write_text(
+        json.dumps({
+            "tree": git(root, "rev-parse", "HEAD^{tree}"),
+            "commit": git(root, "rev-parse", "HEAD"),
+            "stage": stage,
+            "backend_jobs": backend_jobs,
+            "origin": "ci" if os.environ.get("CI") else "local",
+            "host": platform.node(),
+            "recorded_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+        })
+        + "\n"
+    )
+    return receipt
+
+
+def shared_last_pass(root, stage, backend_jobs):
+    """Return a human-readable receipt summary only for a CI-recorded pass."""
+    signature = tree_signature(root, stage, backend_jobs)
+    if not signature:
+        return None
+    receipt = SHARED_ROOT / signature / f"{stage}.pass"
+    if not receipt.is_file():
+        return None
+    try:
+        record = json.loads(receipt.read_text())
+    except (OSError, ValueError):
+        return None
+    if record.get("tree") != git(root, "rev-parse", "HEAD^{tree}"):
+        return None
+    if record.get("origin") != "ci":
+        return None
+    return f"{record.get('commit', '')[:12]} at {record.get('recorded_at', '')} on {record.get('host', '')}"
+
+
 def main():
     action, location, *args = sys.argv[1:]
     if action == "fingerprint":
         result = fingerprint(Path(location).resolve(), *args)
     elif action == "last-pass":
         result = last_pass(Path(location), *args)
+    elif action == "shared-record":
+        result = shared_record(Path(location).resolve(), *args)
+    elif action == "shared-last-pass":
+        result = shared_last_pass(Path(location).resolve(), *args)
     else:
         raise ValueError(f"Unsupported action {action!r}")
     if result is not None:

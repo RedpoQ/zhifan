@@ -256,11 +256,28 @@ CHANGED_PATHS=""
 FALLBACK=false
 REASON=""
 
-# Backend full-suite parallelism (pytest-xdist). CI pins BACKEND_JOBS=4 because
-# it runs three jobs on one host; a 16-core dev box measured the full suite at
-# ~96 s with 4 workers and ~56 s with 8 (same tree, same command, 2 rounds), so
-# the local default is 8. BACKEND_JOBS=1 is the serial fallback.
+# Parallelism for the heavy stages. Each value is a cap, not a target. This
+# script shares one 32 GB machine with the local worktrees and the four
+# self-hosted CI runners, so a per-process default of "one per core" is what
+# oversubscribed the host: three concurrent paths reached ~70 processes on 16
+# cores. Measured 2026-12-06 on that host (WSL capped at 16 GB):
+#   one path, one worker per core (8 / 16 vitest):        209 s, 12.6 GB peak
+#   one path, quarter workers (4 / 4 vitest):             481 s, 12.6 GB peak
+#   two paths, one worker per core:                       334 s, 13.2 GB peak
+#   cargo cold build: jobs=8 182 s at 13.1 GB, jobs=4 205 s at 10.5 GB
+# Cutting workers per run bought no memory back and cost 2.3x wall time; what
+# the host was missing is a limit on how many paths run at once. That limit is
+# the host-wide slot pool below (2 verification, 1 rust), so the per-run caps
+# stay at half the core count and cargo stays at 4 because it is the single
+# heaviest stage and may run beside a full path. BACKEND_JOBS=1 is the serial
+# fallback.
 BACKEND_JOBS="${BACKEND_JOBS:-8}"
+VITEST_MAX_WORKERS="${VITEST_MAX_WORKERS:-8}"
+CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}"
+# VITEST_MAX_WORKERS is read by frontend/vitest.config.ts; CARGO_BUILD_JOBS by
+# cargo. Export so the child tool chains inherit the cap rather than recomputing
+# one from the core count.
+export VITEST_MAX_WORKERS CARGO_BUILD_JOBS
 
 set_explicit_plan() {
   RUN_DOCS=0
@@ -399,6 +416,108 @@ LOG="$(mktemp "$LOG_DIR/$MODE-$(date +%Y%m%d-%H%M%S)-XXXXXX.log")" \
 EVIDENCE_TOOL="$ROOT/scripts/verification-evidence.py"
 REUSED_SIGNATURE=""
 
+# --- Host-wide heavy verification slots -------------------------------------
+# A local worktree and the four self-hosted CI runners share this machine, so
+# the cap has to be host-wide and not per process. The slot directory lives
+# outside every worktree because CI checks out into ci-runner*/_work and has to
+# contend with a local run. Acquisition order is always verification then rust,
+# which keeps the two pools deadlock free. A slot is released when this process
+# exits, because flock releases on close and the descriptor dies with it.
+SLOT_DIR="${ZF_HEAVY_SLOT_DIR:-$HOME/.cache/zf/heavy-slots}"
+VERIFY_SLOTS="${ZF_HEAVY_VERIFY_SLOTS:-2}"
+RUST_SLOTS="${ZF_HEAVY_RUST_SLOTS:-1}"
+SLOT_WAIT="${ZF_HEAVY_SLOT_WAIT:-2400}"
+SLOT_FD=""
+
+try_pool() {
+  local pool="$1" count="$2" base="$3" i fd
+  for ((i = 0; i < count; i++)); do
+    fd=$((base + i))
+    eval "exec ${fd}>\"${SLOT_DIR}/${pool}-${i}.lock\"" 2>/dev/null || continue
+    if flock -n "$fd"; then
+      SLOT_FD="$fd"
+      return 0
+    fi
+    eval "exec ${fd}>&-"
+  done
+  return 1
+}
+
+acquire_slot() {
+  local pool="$1" count="$2" base="$3" label="$4"
+  mkdir -p "$SLOT_DIR" || blocked "cannot create $SLOT_DIR"
+  local deadline=$((SECONDS + SLOT_WAIT)) index
+  while :; do
+    if try_pool "$pool" "$count" "$base"; then
+      index=$((SLOT_FD - base + 1))
+      printf '   -> %s slot: pool=%s %s/%s\n' "$label" "$pool" "$index" "$count" | tee -a "$LOG"
+      return 0
+    fi
+    if [ "$SECONDS" -ge "$deadline" ]; then
+      blocked "waited ${SLOT_WAIT}s for a $pool slot; another verification run owns this host"
+    fi
+    sleep 3
+  done
+}
+
+# --- Contained execution ----------------------------------------------------
+# Every agent and every test used to share one cgroup with memory.high=max and
+# oom.group=0, so an oversized test could be charged against the agents and the
+# kernel was free to pick any process as the OOM victim. Running the heavy
+# stage in its own transient scope puts the limit on the test instead: the scope
+# gets throttled at MemoryHigh and can only be killed inside itself.
+HEAVY_SCOPE="${ZF_HEAVY_SCOPE:-1}"
+HEAVY_SCOPE_HIGH="${ZF_HEAVY_SCOPE_HIGH:-8G}"
+HEAVY_SCOPE_MAX="${ZF_HEAVY_SCOPE_MAX:-12G}"
+HEAVY_SEQ=0
+
+heavy() {
+  if [ "$HEAVY_SCOPE" -eq 1 ] && command -v systemd-run >/dev/null 2>&1 \
+     && [ -n "${XDG_RUNTIME_DIR:-}" ] && [ -S "${XDG_RUNTIME_DIR}/bus" ]; then
+    local status
+    if [ "$HEAVY_SEQ" -eq 0 ]; then
+      printf '   -> contained in a systemd scope: MemoryHigh=%s MemoryMax=%s\n' \
+        "$HEAVY_SCOPE_HIGH" "$HEAVY_SCOPE_MAX" >> "$LOG"
+    fi
+    systemd-run --user --scope --quiet \
+      -p MemoryHigh="$HEAVY_SCOPE_HIGH" -p MemoryMax="$HEAVY_SCOPE_MAX" \
+      --unit="zf-verify-$$-$HEAVY_SEQ" -- "$@"
+    status=$?
+    HEAVY_SEQ=$((HEAVY_SEQ + 1))
+    return "$status"
+  fi
+  HEAVY_SEQ=$((HEAVY_SEQ + 1))
+  "$@"
+}
+
+# --- Cross-boundary reuse ---------------------------------------------------
+# CI is the merge gate and always runs. A local run skips a full stage that the
+# same tree already passed under CI, which is the duplication docs/GIT_WORKFLOW.md
+# tells authors to avoid. The key is tree content plus toolchain content, never a
+# worktree path, so a different candidate never inherits a receipt.
+SHARED_STAGES=" docs_checks backend_full frontend_full tauri_checks "
+
+shared_stage() {
+  case "$SHARED_STAGES" in *" $1 "*) return 0 ;; *) return 1 ;; esac
+}
+
+shared_ci_receipt() {
+  shared_stage "$1" || return 0
+  [ "${ZF_REUSE_CI:-1}" = 1 ] || return 0
+  [ -f "$EVIDENCE_TOOL" ] || return 0
+  python3 "$EVIDENCE_TOOL" shared-last-pass "$ROOT" "$1" "$BACKEND_JOBS" 2>/dev/null || true
+}
+
+record_ci_receipt() {
+  shared_stage "$1" || return 0
+  [ -f "$EVIDENCE_TOOL" ] || return 0
+  python3 "$EVIDENCE_TOOL" shared-record "$ROOT" "$1" "$BACKEND_JOBS" 2>/dev/null || true
+}
+
+short_tree() {
+  git -C "$ROOT" rev-parse HEAD 2>/dev/null | cut -c1-12
+}
+
 verification_signature() {
   [ -z "${CI:-}" ] && [ -f "$EVIDENCE_TOOL" ] || return 0
   python3 "$EVIDENCE_TOOL" fingerprint "$ROOT" "$BACKEND_JOBS" 2>/dev/null || true
@@ -419,6 +538,17 @@ step() {
       return 0
     fi
   fi
+  # Local runs defer to a CI pass for the identical tree and toolchain. CI never
+  # takes this branch: it is the merge gate, so it always executes the stage.
+  if [ -z "${CI:-}" ]; then
+    local ci_receipt
+    ci_receipt="$(shared_ci_receipt "$stage")"
+    if [ -n "$ci_receipt" ]; then
+      printf '== %s\n   -> reused CI PASS for tree %s: %s\n' \
+        "$label" "$(short_tree)" "$ci_receipt" | tee -a "$LOG"
+      return 0
+    fi
+  fi
 
   printf '== %s\n   $ %s\n' "$label" "$*" | tee -a "$LOG"
   "$@" 2>&1 | tee -a "$LOG"
@@ -426,6 +556,9 @@ step() {
   printf '   -> exit %s\n' "$status" | tee -a "$LOG"
   if [ -n "$signature" ] && [ "$(verification_signature)" = "$signature" ]; then
     printf '%s %s\n' "$signature" "$status" > "$LOG.$stage.stamp" || true
+  fi
+  if [ "$status" -eq 0 ] && [ -n "${CI:-}" ]; then
+    record_ci_receipt "$stage"
   fi
   if [ "$status" -ne 0 ]; then
     echo "FAIL: $label (exit $status); log: $LOG" >&2
@@ -451,6 +584,9 @@ backend_targeted() {
     append_unique selected "$test_path"
   done
   backend_lint || return $?
+  # Targeted runs stay out of the memory scope: the wrapper costs ~4 s to set up
+  # and tear down, which is most of a small run. The host-wide slot still bounds
+  # how many of them exist at once.
   bash "$ROOT/scripts/backend-python.sh" -m pytest "${selected[@]}"
 }
 
@@ -460,7 +596,7 @@ backend_full() {
   # per-file ordering stay coherent. BACKEND_JOBS=1 runs the command unchanged.
   [ "$BACKEND_JOBS" -le 1 ] || parallel=(-n "$BACKEND_JOBS" --dist loadfile)
   backend_lint || return $?
-  bash "$ROOT/scripts/backend-python.sh" -m pytest --durations=25 \
+  heavy bash "$ROOT/scripts/backend-python.sh" -m pytest --durations=25 \
     ${parallel[@]+"${parallel[@]}"}
 }
 
@@ -473,17 +609,16 @@ frontend_targeted() {
 frontend_full() {
   bash "$ROOT/scripts/frontend-node.sh" npm run lint || return $?
   bash "$ROOT/scripts/frontend-node.sh" npm run build || return $?
-  bash "$ROOT/scripts/frontend-node.sh" npm test || return $?
-  bash "$ROOT/scripts/frontend-node.sh" npm run test:integration || return $?
+  heavy bash "$ROOT/scripts/frontend-node.sh" npm test || return $?
+  heavy bash "$ROOT/scripts/frontend-node.sh" npm run test:integration || return $?
 }
 
 frontend_integration() {
-  bash "$ROOT/scripts/frontend-node.sh" npm run test:integration
+  heavy bash "$ROOT/scripts/frontend-node.sh" npm run test:integration
 }
-
 tauri_checks() {
-  (cd "$ROOT/frontend/src-tauri" && cargo test) || return $?
-  bash "$ROOT/scripts/frontend-node.sh" npm run tauri build -- --no-bundle
+  (cd "$ROOT/frontend/src-tauri" && heavy cargo test) || return $?
+  heavy bash "$ROOT/scripts/frontend-node.sh" npm run tauri build -- --no-bundle
 }
 
 echo "mode=$MODE root=$ROOT log=$LOG" | tee -a "$LOG"
@@ -491,6 +626,13 @@ if git -C "$ROOT" rev-parse --verify HEAD^{tree} >/dev/null 2>&1; then
   printf 'head_tree=%s\n' "$(git -C "$ROOT" rev-parse HEAD^{tree})" | tee -a "$LOG"
 fi
 render_plan | tee -a "$LOG"
+
+# Concurrency is bounded host-wide before any heavy stage starts. Every local
+# worktree and every CI runner goes through this one acquisition point, so three
+# agents can no longer start three full paths at once.
+if [ "$RUN_BACKEND" -eq 1 ] || [ "$RUN_FRONTEND" -eq 1 ] || [ "$RUN_TAURI" -eq 1 ]; then
+  acquire_slot verify "$VERIFY_SLOTS" 8 "heavy verification"
+fi
 
 [ "$RUN_DOCS" -eq 0 ] || step "docs whitespace + links" docs_checks
 if [ "$RUN_BACKEND" -eq 1 ]; then
@@ -507,7 +649,12 @@ if [ "$RUN_FRONTEND" -eq 1 ]; then
     integration) step "frontend subprocess integration" frontend_integration ;;
   esac
 fi
-[ "$RUN_TAURI" -eq 0 ] || step "Rust/Tauri tests + no-bundle build" tauri_checks
+if [ "$RUN_TAURI" -eq 1 ]; then
+  # Rust is the single heaviest stage, so it gets its own one-slot pool on top
+  # of the verification slot already held. Acquired second, never first.
+  acquire_slot rust "$RUST_SLOTS" 20 "rust build"
+  step "Rust/Tauri tests + no-bundle build" tauri_checks
+fi
 
 if [ -n "$REUSED_SIGNATURE" ] && [ "$(verification_signature)" != "$REUSED_SIGNATURE" ]; then
   blocked "worktree or toolchain changed after reusing evidence; verify the current candidate again (log: $LOG)"

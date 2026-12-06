@@ -153,12 +153,39 @@ bash scripts/verify.sh full
 1. Documentation whitespace, links, cited paths, section references, and the
    verification map's cited paths and driver coverage.
 2. Ruff on `backend/app`, then the full backend pytest suite under pytest-xdist: `-n BACKEND_JOBS --dist
-   loadfile`, default `BACKEND_JOBS=4` (CI injects 4 per job), `BACKEND_JOBS=1`
+   loadfile`, default `BACKEND_JOBS=8` (CI injects 4 per job), `BACKEND_JOBS=1`
    restores the serial command, with the 25 slowest tests reported.
 3. Frontend lint and build.
 4. Full frontend unit suite, excluding `*.integration.test.tsx`.
 5. Frontend subprocess integration suite with real uvicorn and PDF worker.
 6. Rust tests and `npm run tauri build -- --no-bundle`.
+
+### Host-wide heavy verification concurrency
+
+One 32 GB machine runs the local worktrees and all four self-hosted CI runners,
+so the limit that keeps it stable is host-wide, not per process. `verify.sh`
+takes a slot before any heavy stage from `$HOME/.cache/zf/heavy-slots`, reached
+identically by a local run and by a CI checkout under `ci-runner*/_work`:
+
+- **two** verification slots, **one** Rust slot, acquired in that order so the
+  two pools cannot deadlock; a slot is released when the process exits.
+- heavy stages run in their own `systemd-run --user --scope` with
+  `MemoryHigh=8G` and `MemoryMax=12G`, so an oversized test is throttled and
+  killed inside the scope instead of being charged against the agents that
+  share the `hc-hold` cgroup.
+
+Per-run parallelism is a cap, not a target: `VITEST_MAX_WORKERS=8` and
+`CARGO_BUILD_JOBS=4` default locally. Measured on this host, capping the per-run
+worker count further did not lower the peak: `BACKEND_JOBS=4` with four Vitest
+workers took 481 s at 14.8 GB against 232 s at 14.8 GB for 8 / 8. The variable
+that moves the peak is how many paths run at once, which is what the slots bound.
+Cargo stays at 4 because it is the heaviest single stage and may run beside a
+full path: jobs=8 measured 182 s at 13.1 GB against 205 s at 10.5 GB.
+
+A local run also skips a full stage that CI already passed for the same tree and
+toolchain, recorded under `$HOME/.cache/zf/verify-shared` and keyed on tree
+content plus toolchain content, never on a worktree path. CI is the merge gate
+and never takes that skip.
 
 On a local rerun, `bash scripts/verify.sh --reuse-local full` keeps the full
 plan and reuses matching docs, full backend, and full frontend passes from the
