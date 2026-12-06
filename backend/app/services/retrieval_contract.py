@@ -65,6 +65,75 @@ def normalize_text(text: str) -> str:
     return unicodedata.normalize("NFC", text.replace("\r\n", "\n").replace("\r", "\n")).strip()
 
 
+#: An excerpt shorter than this cannot locate one chunk unambiguously.
+MIN_EXCERPT_CHARS = 6
+#: Characters the stored canonical excerpt keeps from the head of a chunk.
+CANONICAL_EXCERPT_CHARS = 150
+
+
+def canonical_chunk_excerpt(content: str) -> str:
+    """The one stored excerpt form for a whole chunk."""
+    excerpt = content[:CANONICAL_EXCERPT_CHARS].replace("\n", " ").strip()
+    if len(content) > CANONICAL_EXCERPT_CHARS:
+        excerpt += "..."
+    return excerpt
+
+
+def is_unique_literal_excerpt(content: object, excerpt: object) -> bool:
+    """True only when ``excerpt`` is written exactly once in ``content``."""
+    if not isinstance(content, str) or not isinstance(excerpt, str):
+        return False
+    if (
+        len(excerpt) < MIN_EXCERPT_CHARS
+        or excerpt != excerpt.strip()
+        or "..." in excerpt
+        or "…" in excerpt
+    ):
+        return False
+    return content.count(excerpt) == 1
+
+
+def source_ref_parts(
+    ref: object, *, require_canonical_excerpt: bool = True,
+) -> tuple[str, int, str] | None:
+    """Return a material locator only when its primitive fields are strict.
+
+    ``require_canonical_excerpt=False`` still rejects a missing, empty or
+    non-string excerpt but leaves its canonical form to :func:`locates_material`,
+    which is how admission accepts material text carrying its own whitespace.
+    """
+
+    if not isinstance(ref, dict):
+        return None
+    chunk_id = ref.get("chunkId")
+    page = ref.get("page")
+    excerpt = ref.get("excerpt")
+    if not isinstance(chunk_id, str) or not chunk_id or chunk_id != chunk_id.strip():
+        return None
+    if type(page) is not int:
+        return None
+    if not isinstance(excerpt, str) or not excerpt:
+        return None
+    if require_canonical_excerpt and excerpt != excerpt.strip():
+        return None
+    return chunk_id, page, excerpt
+
+
+def locates_material(content: str, excerpt: str) -> bool:
+    """The one rule for "this excerpt really is this material" (#497).
+
+    Three written forms locate a chunk: its text verbatim (whatever whitespace
+    the uploaded file carried), a snippet the source contains exactly once, or
+    the stored canonical excerpt. Everything else - padding the material does
+    not have, a paraphrase, an elided ``...`` quote - is not the material.
+    """
+    return (
+        excerpt == content
+        or is_unique_literal_excerpt(content, excerpt)
+        or excerpt == canonical_chunk_excerpt(content)
+    )
+
+
 def validate_criterion(value: Any) -> dict:
     if (not isinstance(value, dict)
             or set(value) != {"type", "responseMode", "requiredElements", "completion"}
