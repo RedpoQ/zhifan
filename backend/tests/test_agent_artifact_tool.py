@@ -24,6 +24,11 @@ import pytest
 
 from app.services import artifact_service
 from app.services.agent.action_dispatcher import WriteCommand, fingerprint_of
+from app.services.agent.learning_context import MaterialContext
+from app.services.agent.policy_snapshot import (
+    NATIVE_RUNTIME_KIND,
+    create_tool_policy_snapshot,
+)
 from app.services.agent.authorization import AuthorizationError
 from app.services.agent.fake_runtime import FakeRuntime
 from app.services.agent.run_events import read_page
@@ -129,9 +134,9 @@ class Harness:
             authorization_ref=self.grant(command),
         )
 
-    def dispatch(self, command: WriteCommand):
+    def dispatch(self, command: WriteCommand, policy=None):
         return self.dispatcher.dispatch(
-            run_id=self.run_id, tool_name=self.tool, command=command
+            run_id=self.run_id, tool_name=self.tool, command=command, policy=policy
         )
 
     def events(self, *, event_type: str | None = None) -> list:
@@ -193,9 +198,190 @@ def test_optional_arguments_are_honoured(db_path: Path) -> None:
     view = artifact_service.get_artifact(result.resource_ids[0], db_path=db_path)
     assert view["kind"] == "lesson"
     assert view["rendererKind"] == "lesson"
-    assert view["sources"] == sources
+    # The model's ``sources`` argument is never echoed back as provenance: this
+    # run was approved no material, so there is no identity to record either
+    # (#519, #531).
+    assert view["sources"] == []
     assert view["ephemeral"] is True
     assert view["document"] == BLOCKS
+
+
+# ---------------------------------------------------------------------------
+# Sources (#519, #531): identity only - a card records no passage
+# ---------------------------------------------------------------------------
+
+DOC_ID = "doc-artifact-sources"
+REVISION = "rev-artifact-sources"
+UNIT_ID = "doc-artifact-sources-rev-artifact-sources-lu-0001"
+CHUNK_ID = "chunk-artifact-sources"
+THREAD_ID = "thread-artifact-sources"
+CHUNK_BODY = "分层架构的价值不在分了几层，而在于依赖方向只能从外层指向内层。"
+#: A real sentence of the approved chunk. Whether a card shows it, and in which
+#: prop, is exactly what the backend may not decide (#531).
+SHOWN = "依赖方向只能从外层指向内层"
+CLAIM = {"chunkId": CHUNK_ID, "page": 1, "excerpt": SHOWN}
+
+LEARNING_UNIT_SOURCE = {
+    "kind": "learning_unit",
+    "id": UNIT_ID,
+    "documentId": DOC_ID,
+    "contentRevisionId": REVISION,
+}
+
+
+def _seed_material(db_path: Path) -> None:
+    timestamp = "2026-12-06T00:00:00+00:00"
+    with sqlite3.connect(db_path) as connection:
+        connection.execute(
+            "INSERT INTO documents (id, title, file_name, file_path, page_count,"
+            " status, created_at, updated_at, current_content_revision_id)"
+            " VALUES (?,?,?,?,1,'ready',?,?,?)",
+            (DOC_ID, "分层架构", "layers.md", "/tmp/layers.md", timestamp, timestamp, REVISION),
+        )
+        connection.execute(
+            "INSERT INTO learning_units (id, document_id, title, summary,"
+            " key_points_json, difficulties_json, source_refs_json,"
+            " content_revision_id, status, created_at, updated_at)"
+            " VALUES (?,?,?,?,'[]','[]',?,?, 'active',?,?)",
+            (UNIT_ID, DOC_ID, "分层架构与依赖方向", "摘要",
+             json.dumps([{"chunkId": CHUNK_ID}], ensure_ascii=False), REVISION,
+             timestamp, timestamp),
+        )
+        connection.execute(
+            "INSERT INTO chunks (id, document_id, page_start, page_end, section,"
+            " content, token_count, created_at) VALUES (?,?,1,1,?,?,10,?)",
+            (CHUNK_ID, DOC_ID, "分层架构与依赖方向", CHUNK_BODY, timestamp),
+        )
+
+
+def _material_policy(harness: Harness, *, thread: bool = False):
+    return create_tool_policy_snapshot(
+        harness.services.catalog,
+        selected_tools=(ARTIFACT_TOOL,),
+        source="test",
+        runtime_kind=NATIVE_RUNTIME_KIND,
+        authorized_material=MaterialContext(
+            document_id=DOC_ID,
+            learning_unit_id=UNIT_ID,
+            content_revision_id=REVISION,
+            document_title="分层架构",
+            unit_title="分层架构与依赖方向",
+            excerpt=CHUNK_BODY,
+            char_count=len(CHUNK_BODY),
+            truncated=False,
+            unit_status="RESOLVED",
+        ),
+        authorized_thread_id=THREAD_ID if thread else None,
+        authorized_thread_revision=3 if thread else None,
+    )
+
+
+#: Blocks whose props each put the same real sentence somewhere. Every one of
+#: them used to be "the card's text" under some prop-name rule: the envelope
+#: ``id``, ``bindSliderId``, ``diagram.edges[].from``, and plain displayed text.
+#: A card stores no passage for any of them (#531).
+CARD_SHAPES = {
+    "envelope_id": [
+        {"id": SHOWN, "component": "markdown", "props": {"text": "先看正文"}},
+    ],
+    "bind_slider_id": [
+        {
+            "id": "trace",
+            "component": "codeTrace",
+            "props": {"title": "代码轨迹", "code": "for layer in layers: pass", "bindSliderId": SHOWN},
+        }
+    ],
+    "diagram_edge_from": [
+        {
+            "id": "map",
+            "component": "diagram",
+            "props": {
+                "title": "分层结构",
+                "layout": "flow",
+                "nodes": [{"id": "n1", "label": "内层"}, {"id": "n2", "label": "外层"}],
+                "edges": [{"from": SHOWN, "to": "n2", "label": "依赖"}],
+            },
+        }
+    ],
+    "displayed_prop": [
+        {"id": "intro", "component": "markdown", "props": {"text": f"原文：{SHOWN}。"}},
+    ],
+}
+
+
+@pytest.mark.parametrize("shape", sorted(CARD_SHAPES))
+def test_a_card_records_no_chunk_passage_whatever_its_props_say(
+    db_path: Path, shape: str
+) -> None:
+    """(d) The material sentence is in the card, and still not a citation.
+
+    A chunk citation a card cannot prove it shows is a false citation the reader
+    finds by looking. Which props are drawn is owned by the frontend catalog, so
+    the card path records the identity it was made in and no passage at all
+    (#531) - including for plain displayed text, which no prop-name rule could
+    have settled either.
+    """
+    _seed_material(db_path)
+    harness = Harness(db_path)
+    command = harness.command(payload={
+        "title": TITLE,
+        "blocks": CARD_SHAPES[shape],
+        "sources": [CLAIM],
+    })
+
+    result = harness.dispatch(command, policy=_material_policy(harness))
+
+    assert result.status == "applied"
+    view = artifact_service.get_artifact(result.resource_ids[0], db_path=db_path)
+    assert view["sources"] == [LEARNING_UNIT_SOURCE]
+    assert [ref["kind"] for ref in view["sources"]] == ["learning_unit"]
+
+
+def test_a_card_in_a_thread_still_records_the_chapter_it_was_made_in(db_path: Path) -> None:
+    """The write entry hands the handler the material, and not the thread.
+
+    ``authorized_thread_id`` is filled on the read entry only (``execute_read``);
+    a card therefore records the chapter it was made in and no thread entry. The
+    identity that is actually handed over is what gets stored - inventing the
+    other one here would be this layer knowing more than its contract.
+    """
+    _seed_material(db_path)
+    harness = Harness(db_path)
+    command = harness.command(payload={
+        "title": TITLE,
+        "blocks": CARD_SHAPES["displayed_prop"],
+        "sources": [CLAIM],
+    })
+
+    result = harness.dispatch(command, policy=_material_policy(harness, thread=True))
+
+    view = artifact_service.get_artifact(result.resource_ids[0], db_path=db_path)
+    assert view["sources"] == [LEARNING_UNIT_SOURCE]
+
+
+def test_a_card_without_material_records_no_source(db_path: Path) -> None:
+    """No approved chapter is no identity to point at, claims or not."""
+    harness = Harness(db_path)
+    command = harness.command(payload={
+        "title": TITLE,
+        "blocks": CARD_SHAPES["displayed_prop"],
+        "sources": [CLAIM],
+    })
+
+    result = harness.dispatch(command, policy=_material_policy_threadless(harness))
+
+    view = artifact_service.get_artifact(result.resource_ids[0], db_path=db_path)
+    assert view["sources"] == []
+
+
+def _material_policy_threadless(harness: Harness):
+    """A run with neither material nor a thread: nothing to record."""
+    return create_tool_policy_snapshot(
+        harness.services.catalog,
+        selected_tools=(ARTIFACT_TOOL,),
+        source="test",
+        runtime_kind=NATIVE_RUNTIME_KIND,
+    )
 
 
 # ---------------------------------------------------------------------------
