@@ -1,4 +1,12 @@
-"""Build frozen practice-pack Questions and submit their selections to Answer."""
+"""Build frozen practice-pack Questions and submit their selections to Answer.
+
+This module also owns what a client may read *before* it submits: a pack item is
+frozen with ``isCorrect`` and a per-option ``explanation`` (the correct option's
+explanation is the rationale for the answer), and neither may leave the server
+on a read (#524 F1). :func:`pack_learner_delivery` is that one projection, the
+pack-side counterpart of :func:`app.models.question_delivery.learner_delivery`;
+the verdict keeps its own path, the submission receipt.
+"""
 from __future__ import annotations
 
 import sqlite3
@@ -134,6 +142,33 @@ def normalize_pack(
         "unitId": unit_id,
         "hint": hint,
         "items": items,
+    }
+
+
+def pack_learner_delivery(pack: Mapping[str, Any]) -> dict[str, Any]:
+    """The only pack shape a client may receive before it submits an answer.
+
+    Option text plus identity, nothing that answers the item: no ``isCorrect``
+    and no ``explanation`` (the prompt asks the model to write the correct
+    option's rationale there). The frozen pack keeps both, because judging,
+    regeneration and the attempt history read it; only the delivered copy loses
+    them. After a submission the client reads the solution from the submission
+    receipt (``correctKey`` / ``correctLabel`` / ``correctExplanation``), which
+    is the path that already exists — this function adds no second one.
+    """
+
+    return {
+        **pack,
+        "items": [
+            {
+                **item,
+                "options": [
+                    {"key": str(option["key"]), "label": str(option["label"])}
+                    for option in item["options"]
+                ],
+            }
+            for item in pack["items"]
+        ],
     }
 
 

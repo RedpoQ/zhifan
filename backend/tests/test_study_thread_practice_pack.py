@@ -232,8 +232,18 @@ def test_generate_persists_questions_and_replays_from_cache(
     assert [item["kind"] for item in pack["items"]] == ["true_false", "single_choice"]
     for item in pack["items"]:
         assert item["itemId"] and item["questionId"] and item["cardId"]
-        assert sum(1 for option in item["options"] if option["isCorrect"]) == 1
-        assert all(option["explanation"] for option in item["options"])
+        # The delivered pack is the pre-submit projection (#524 F1): the frozen
+        # answer key stays on the server, and the option text is what is sent.
+        assert all(set(option) == {"key", "label"} for option in item["options"])
+    with _conn(db_path) as conn:
+        frozen_json = conn.execute(
+            "SELECT result_json FROM study_thread_receipts WHERE command = ? "
+            "ORDER BY rowid DESC LIMIT 1;",
+            ("generate_structured_practice_pack",),
+        ).fetchone()[0]
+    frozen = json.loads(frozen_json)["pack"]["items"][0]["options"]
+    assert sum(1 for option in frozen if option["isCorrect"]) == 1
+    assert all(option["explanation"] for option in frozen)
     with _conn(db_path) as conn:
         count = conn.execute(
             "SELECT COUNT(*) FROM questions WHERE learning_unit_id = 'unit-1'"

@@ -534,11 +534,17 @@ export function getThreadChallengeSubmission(
 
 export type PracticePackItemKind = 'true_false' | 'single_choice'
 
+/**
+ * 客户端能读到的选项：只有身份与显示文本。
+ *
+ * 答案不在读侧（#524 F1）：后端提交前只下发 `key`/`label`，`isCorrect` 与
+ * 选项级 `explanation` 一律留在服务端。提交后的解析来自提交回执
+ * （`SubmitPracticePackItemResult.correctKey` / `correctExplanation`），不要
+ * 在这里恢复答案字段。
+ */
 export interface PracticePackOption {
   key: string
   label: string
-  isCorrect?: boolean
-  explanation?: string
 }
 
 export interface PracticePackItem {

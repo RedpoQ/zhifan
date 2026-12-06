@@ -37,6 +37,7 @@ from app.services.study_thread_pack_generation import (
 )
 from app.services.study_thread_pack_items import (
     normalize_pack,
+    pack_learner_delivery,
     pack_to_questions,
     submit_pack_answer_in_tx,
 )
@@ -133,12 +134,17 @@ def _pack_version_id(*, key: str, request_fingerprint: str) -> str:
 def _pack_response(
     status: str, *, thread_id: str, unit_id: str, pack: Mapping[str, Any]
 ) -> dict[str, Any]:
-    """POST answer shape: ``status`` + the identity the client declares."""
+    """POST answer shape: ``status`` + the identity the client declares.
+
+    The pack goes through :func:`pack_learner_delivery`, the same projection
+    ``GET`` uses, so a generate response cannot leak the answer key a read of the
+    same pack withholds (#524 F1).
+    """
     return {
         "status": status,
         "threadId": thread_id,
         "unitId": unit_id,
-        "pack": dict(pack),
+        "pack": pack_learner_delivery(pack),
     }
 
 
@@ -454,7 +460,13 @@ def generate_structured_practice_pack(
 
 
 def get_practice_pack(thread_id: str, *, db_path: Path | str) -> dict[str, Any]:
-    """Pure read of the committed pack. Never generates, writes or calls a model."""
+    """Pure read of the committed pack. Never generates, writes or calls a model.
+
+    The delivered pack is the pre-submit projection
+    (:func:`pack_learner_delivery`): a read never answers the items it lists. The
+    committed receipt keeps the frozen options, which submission reads through
+    :func:`_load_current_pack`.
+    """
     identifier = require_id(thread_id, what="学习线程标识")
     with readable_thread_connection(db_path) as conn:
         thread = require_thread(conn, identifier)
@@ -494,7 +506,7 @@ def get_practice_pack(thread_id: str, *, db_path: Path | str) -> dict[str, Any]:
             "threadId": identifier,
             "unitId": str(unit_id),
             "status": "ready",
-            "pack": pack,
+            "pack": pack_learner_delivery(pack),
             "submissions": _pack_submissions(conn, identifier, pack),
         }
 
