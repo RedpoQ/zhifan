@@ -18,15 +18,18 @@ def snapshot(db_path: Path | str) -> dict[str, list[tuple]]:
                 for table in tables}
 
 
-def seed_task(conn, weakness_id: str, *, task_id: str | None = None, status: str = "pending") -> str:
+def seed_task(conn, weakness_id: str, *, task_id: str | None = None, status: str = "pending",
+              created_at: str | None = None) -> str:
     # 队列退役后，测试所需历史任务必须显式构造，不能依赖业务写入自动创建。
+    # `created_at` 只用于需要固定时间戳的读取测试（如回忆投影的排序）；不传时保持旧行为。
     weakness = conn.execute("SELECT * FROM weakness_items WHERE id = ?", (weakness_id,)).fetchone()
     assert weakness is not None
     task_id = task_id or f"historical-task-{weakness_id}"
     insert_review_task(conn, id=task_id, weakness_item_id=weakness_id,
                        document_id=weakness["document_id"], learning_unit_id=weakness["learning_unit_id"],
                        question_id=weakness["question_id"], source_attempt_id=weakness["attempt_id"],
-                       action_type="review_learning_unit", status=status, created_at=weakness["created_at"])
+                       action_type="review_learning_unit", status=status,
+                       created_at=created_at or weakness["created_at"])
     return task_id
 
 

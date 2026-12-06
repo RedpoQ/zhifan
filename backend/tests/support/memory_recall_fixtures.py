@@ -156,12 +156,23 @@ def answer_wrong(seeded: Seeded, question_ids: tuple[str, ...]) -> Seeded:
     return seeded
 
 
-def seed_review_task(seeded: Seeded, question_id: str, *, status: str = "pending") -> str:
-    """One historical review task for a seeded weakness (retirement fixture)."""
+def seed_review_task(
+    seeded: Seeded,
+    question_id: str,
+    *,
+    status: str = "pending",
+    created_at: str | None = None,
+) -> str:
+    """One historical review task for a seeded weakness (retirement fixture).
+
+    ``created_at`` defaults to the weakness' own timestamp. A test that asserts
+    the §4.5 order has to own this instant instead of inheriting "whenever the
+    seed ran", or the same database state produces two different orders.
+    """
 
     weakness_id = seeded.weakness_ids[question_id]
     with database.get_connection(seeded.db_path) as conn:
-        return seed_task(conn, weakness_id, status=status)
+        return seed_task(conn, weakness_id, status=status, created_at=created_at)
 
 
 def seed_thread(
