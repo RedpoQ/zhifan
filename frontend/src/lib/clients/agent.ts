@@ -125,10 +125,46 @@ export type RequestCoachReviewInput = {
   submissionRef: CoachReviewSubmissionRef
 }
 
+/**
+ * 点评的判定基准。三个值互不替代：
+ *
+ * - `judged`：有已提交的正式判定，点评引用它；
+ * - `pending_judgement`：本该判定但拿不到（只有观察记录 / 题面不可判 / 判定被拒），
+ *   所以「等一下会到」是有意义的；
+ * - `not_judged_by_design`：题目类型声明不判定（开放讨论题，不计入复习），
+ *   它永远不会产出判定，等下去没有意义。
+ *
+ * 前两者描述「还欠一个判定」，第三者是「本来就不需要判定」，界面文案不能混用。
+ */
+export type CoachReviewBasis = 'judged' | 'pending_judgement' | 'not_judged_by_design'
+
+/** `Record` 的键类型让集合自证完整：漏一个基准就是编译错误。 */
+const COACH_REVIEW_BASES: Record<CoachReviewBasis, true> = {
+  judged: true,
+  pending_judgement: true,
+  not_judged_by_design: true,
+}
+
+function isCoachReviewBasis(value: unknown): value is CoachReviewBasis {
+  return typeof value === 'string' && Object.hasOwn(COACH_REVIEW_BASES, value)
+}
+
+/**
+ * 解码服务端给的 `reviewBasis`。
+ *
+ * 读到本客户端还不认识的基准（服务端又加了新值）时返回 `null`，不抛错也不猜：
+ * `null` 只表示「这个基准读不懂」，界面因此不给具体断言，而不是把未知值当成
+ * 「待判断」或「已判定」说出去。
+ */
+export function decodeCoachReviewBasis(value: unknown): CoachReviewBasis | null {
+  return isCoachReviewBasis(value) ? value : null
+}
+
 export type RequestCoachReviewResult = {
   runId: string
   conversationId: string
-  reviewBasis: 'judged' | 'pending_judgement'
+  /** 服务端声明的判定基准；客户端读不懂时为 `null`。 */
+  reviewBasis: CoachReviewBasis | null
 }
 
 export type CoachRecommendationKind = 'practice_question' | 'explain_step'
@@ -501,14 +537,20 @@ export function createRun(input: CreateRunInput, signal?: AbortSignal): Promise<
   })
 }
 
-export function requestCoachReview(
+export async function requestCoachReview(
   input: RequestCoachReviewInput,
   signal?: AbortSignal,
 ): Promise<RequestCoachReviewResult> {
-  return request<RequestCoachReviewResult>('POST', '/api/agent/coach-reviews', {
-    json: input,
-    signal,
-  })
+  const body = await request<{ runId: string; conversationId: string; reviewBasis?: unknown }>(
+    'POST',
+    '/api/agent/coach-reviews',
+    { json: input, signal },
+  )
+  return {
+    runId: body.runId,
+    conversationId: body.conversationId,
+    reviewBasis: decodeCoachReviewBasis(body.reviewBasis),
+  }
 }
 
 export function getRun(runId: string, signal?: AbortSignal): Promise<RunView> {

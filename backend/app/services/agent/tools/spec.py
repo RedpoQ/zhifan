@@ -329,6 +329,7 @@ SCHEMA_KEYWORDS = frozenset({
     "items",
     "maxLength",
     "maximum",
+    "maxItems",
     "minItems",
     "minLength",
     "minProperties",
@@ -495,6 +496,14 @@ def _check_value(
                 "minItems",
                 f"argument '{field}' needs at least {min_items} item(s) (got {len(value)})",
                 f"Pass at least {min_items} item(s) in '{field}' and retry.",
+            )
+        max_items = schema.get("maxItems")
+        if isinstance(max_items, int) and len(value) > max_items:
+            return ArgumentRefusal(
+                field,
+                "maxItems",
+                f"argument '{field}' allows at most {max_items} item(s) (got {len(value)})",
+                f"Pass at most {max_items} item(s) in '{field}' and retry.",
             )
         items = schema.get("items")
         if isinstance(items, Mapping):

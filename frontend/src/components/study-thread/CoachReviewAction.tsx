@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Icon } from '@/components/ui/icon'
 import { agentSession, type CoachReviewErrorKind } from '@/lib/agent/session-store'
 import { setAgentOpen } from '@/lib/chrome/layout-preferences'
-import type { CoachReviewSubmissionRef } from '@/lib/clients/agent'
+import type { CoachReviewBasis, CoachReviewSubmissionRef } from '@/lib/clients/agent'
 
 export type CoachReviewActionProps = {
   threadId: string
@@ -25,7 +25,43 @@ type ReviewInlineError = {
 
 type ReviewStartedNote = {
   key: string
-  basis: 'judged' | 'pending_judgement'
+  /** `null`：服务端给的基准超出本客户端已知的三值，不说具体哪一种。 */
+  basis: CoachReviewBasis | null
+}
+
+/**
+ * 非「已判定」基准的完成文案。`Record` 的键是排除后的联合类型，所以后端再加
+ * 一个基准时这里会编译失败，而不是悄悄落到默认文案。
+ */
+const STARTED_BASIS_NOTES: Record<
+  Exclude<CoachReviewBasis, 'judged'>,
+  string
+> = {
+  pending_judgement: '已交给右侧教练分析：当前只有作答观察记录，结果仍标记为待判断。',
+  not_judged_by_design:
+    '已交给右侧教练分析：这是一道开放讨论题，本来就不判定，也不计入复习。',
+}
+
+/**
+ * 「已发起点评」的说明：一个基准对应一句可核对的话。
+ *
+ * `switch` 列出三个基准与 `null`，`never` 守门：后端再加基准时这里编译失败，
+ * 不会默默拿「待判断」或「已判定」文案乱适配。
+ */
+function startedBasisNote(basis: CoachReviewBasis | null): string {
+  switch (basis) {
+    case 'pending_judgement':
+    case 'not_judged_by_design':
+      return STARTED_BASIS_NOTES[basis]
+    case 'judged':
+    case null:
+      // 已判定，或服务端给的基准本客户端还读不懂（`null`）：不说具体哪一种。
+      return '已交给右侧教练点评，回复完成后会在右栏给出下一步建议。'
+    default: {
+      const exhaustive: never = basis
+      return exhaustive
+    }
+  }
 }
 
 function submissionIdentity(threadId: string, ref: CoachReviewSubmissionRef): string {
@@ -122,9 +158,7 @@ export function CoachReviewAction({
           data-testid="coach-review-started"
           className="text-xs leading-relaxed text-[var(--secondary)]"
         >
-          {activeStarted.basis === 'pending_judgement'
-            ? '已交给右侧教练分析：当前只有作答观察记录，结果仍标记为待判断。'
-            : '已交给右侧教练点评，回复完成后会在右栏给出下一步建议。'}
+          {startedBasisNote(activeStarted.basis)}
         </p>
       ) : null}
 

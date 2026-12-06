@@ -234,6 +234,22 @@ CONSTRAINT_REFUSALS = (
         id="min-items",
     ),
     pytest.param(
+        "artifact.create",
+        {
+            "title": "二分查找",
+            "blocks": [],
+            "practiceQuestion": {
+                "type": "single_choice",
+                "stem": "哪个是 O(log n)？",
+                "options": [{"key": str(index), "text": f"选项 {index}"} for index in range(9)],
+                "correctKeys": ["0"],
+            },
+        },
+        "practiceQuestion.options",
+        "maxItems",
+        id="max-items",
+    ),
+    pytest.param(
         "plan.propose", {"goalId": "goal-a", "tasks": ["读第一章"]}, "tasks[0]", "type",
         id="items-type",
     ),

@@ -46,10 +46,24 @@ RECOMMENDATION_KINDS: frozenset[str] = frozenset(
     {KIND_PRACTICE_QUESTION, KIND_EXPLAIN_STEP}
 )
 
-#: Review basis: a saved answer with a formal judgement, or observation only.
+#: Why a review can, cannot yet, or will never quote a verdict.
+#:
+#: The three are distinct claims and none may stand in for another:
+#:
+#: ``judged`` - a committed verdict exists and the review quotes it.
+#: ``pending_judgement`` - a verdict was *expected* and is not available: the
+#:   source has only an observation record, the prompt could not be judged, or the
+#:   judgement was refused. Something is still owed, so a reader may wait for it,
+#:   or offer a step that confirms the part that was not confirmed.
+#: ``not_judged_by_design`` - the question type declares that nothing compares the
+#:   answer (``app.models.question_types.OPEN_DISCUSSION``). No verdict will ever
+#:   arrive, so waiting is meaningless and there is no unconfirmed step to offer.
 BASIS_JUDGED = "judged"
 BASIS_PENDING_JUDGEMENT = "pending_judgement"
-REVIEW_BASES: frozenset[str] = frozenset({BASIS_JUDGED, BASIS_PENDING_JUDGEMENT})
+BASIS_NOT_JUDGED_BY_DESIGN = "not_judged_by_design"
+REVIEW_BASES: frozenset[str] = frozenset(
+    {BASIS_JUDGED, BASIS_PENDING_JUDGEMENT, BASIS_NOT_JUDGED_BY_DESIGN}
+)
 
 #: Source kinds a review may point at.
 SOURCE_PRACTICE_ITEM = "practice_pack_item"
@@ -214,6 +228,7 @@ def recommendation_fields(
 
 __all__ = [
     "BASIS_JUDGED",
+    "BASIS_NOT_JUDGED_BY_DESIGN",
     "BASIS_PENDING_JUDGEMENT",
     "COACH_REVIEW_CONTEXT_KEY",
     "EXPLAIN_RUN_REF_KIND",

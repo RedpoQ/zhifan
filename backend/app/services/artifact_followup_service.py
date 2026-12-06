@@ -39,11 +39,15 @@ say honestly what did *not* happen ("未自动判定", "复习排期未建立").
 from __future__ import annotations
 
 import sqlite3
+from pathlib import Path
 from typing import Any, Mapping
 
 from app.models.choice_criterion import ChoiceInstrument, instrument_from_metadata
 from app.models.question_delivery import LearnerTextContractError
+from app.models.question_types import counts_toward_review
 from app.services import answer_service, review_session_service
+from app.storage.database import readonly_connection
+from app.storage.repositories import get_question
 
 #: Verdicts that already mean "this answer failed a criterion". Only the answer
 #: service may produce them, and only for a question with a real text contract.
@@ -79,6 +83,7 @@ def record_practice_followup(
     notes: list[str] = []
     artifact_id = str(artifact["artifactId"])
     practice_question_id = _optional_text(artifact.get("practiceQuestionId"))
+    reviewable = _counts_toward_review(db_path, practice_question_id)
 
     judgement = _judge(
         practice_question_id=practice_question_id,
@@ -92,11 +97,21 @@ def record_practice_followup(
         revision=revision,
         db_path=db_path,
         notes=notes,
+        reviewable=reviewable,
     )
+
+    if not reviewable:
+        # An open discussion prompt is not a blind spot and not a pending
+        # diagnosis: it has no criterion at all, so nothing was measured and
+        # nothing is scheduled. The observation above is the whole record.
+        notes.append("open_discussion_not_counted")
+        return _feedback(
+            judgement, blind_spot=None, review=None, notes=notes, reviewable=False
+        )
 
     blind_spot = _blind_spot(judgement=judgement, hint_used=hint_used)
     if blind_spot is None:
-        return {"judgement": judgement, "blindSpot": None, "review": None, "notes": notes}
+        return _feedback(judgement, blind_spot=None, review=None, notes=notes)
 
     review = _review_followup(
         artifact_id=artifact_id,
@@ -110,7 +125,37 @@ def record_practice_followup(
         db_path=db_path,
         notes=notes,
     )
-    return {"judgement": judgement, "blindSpot": blind_spot, "review": review, "notes": notes}
+    return _feedback(
+        judgement, blind_spot=blind_spot, review=review, notes=notes
+    )
+
+
+#: Whether an answer on this card is counted in review. A field rather than a
+#: convention: the client says "不计入复习" only when the server said so here,
+#: never because the response happens to be missing a review row (#518).
+REVIEW_POLICY_SCHEDULED = "scheduled"
+REVIEW_POLICY_NOT_COUNTED = "not_counted"
+
+
+def _feedback(
+    judgement: Mapping[str, Any],
+    *,
+    blind_spot: Mapping[str, Any] | None,
+    review: Mapping[str, Any] | None,
+    notes: list[str],
+    reviewable: bool = True,
+) -> dict[str, Any]:
+    """One response shape for every outcome, so no caller has to infer the policy."""
+
+    return {
+        "judgement": dict(judgement),
+        "blindSpot": None if blind_spot is None else dict(blind_spot),
+        "review": None if review is None else dict(review),
+        "notes": list(notes),
+        "reviewPolicy": (
+            REVIEW_POLICY_SCHEDULED if reviewable else REVIEW_POLICY_NOT_COUNTED
+        ),
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -131,10 +176,15 @@ def _judge(
     revision: int,
     db_path: Any,
     notes: list[str],
+    reviewable: bool = True,
 ) -> dict[str, Any]:
     if practice_question_id is None:
         notes.append("artifact_not_bound_to_question")
         return _not_judged("artifact_not_bound_to_question")
+    if not reviewable:
+        # No criterion exists, so no Attempt is written: an ``unknown`` Attempt
+        # would claim a judgement ran and abstained, which is a different fact.
+        return _not_judged("open_discussion")
     if answer_kind == "choice":
         return _judge_choice_selection(
             practice_question_id=practice_question_id,
@@ -556,6 +606,26 @@ def _review_reason(exc: BaseException) -> str:
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
+
+def _counts_toward_review(db_path: Any, question_id: str | None) -> bool:
+    """Whether the card's bound question can be reviewed at all.
+
+    Read, not inferred: the rule (an open discussion prompt is never scheduled)
+    belongs to :func:`app.models.question_types.counts_toward_review`, and this
+    only feeds it the stored question's type. A card bound to nothing keeps its own
+    ``artifact_not_bound_to_question`` path.
+    """
+
+    if question_id is None:
+        return True
+    with readonly_connection(Path(db_path)) as conn:
+        question = get_question(conn, question_id)
+    if question is None:
+        # A binding that no longer resolves degrades to "not judged" through the
+        # answer service; it is not an open discussion prompt.
+        return True
+    return counts_toward_review(str(question["type"] or ""))
 
 
 def _has_judgeable_text(answer_text: str) -> bool:

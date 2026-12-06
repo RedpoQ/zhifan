@@ -50,6 +50,12 @@ export type OpenUIPracticeFeedback = {
   review: OpenUIReviewFollowup | null
   /** 后端明确说明「没有发生什么」（例如未绑定题目、复习排期未建立）。 */
   notes: string[]
+  /**
+   * 这道题**算不算复习**。后端说的是题型的性质，不是这次结果：
+   * `not_counted` 表示这是一道开放讨论题（或同类），作答不会被判定，也永不排入复习；
+   * 缺字段时按 `scheduled` 处理（旧后端的回答没有这个字段，但也从未这样声明过不计入）。
+   */
+  reviewPolicy: 'scheduled' | 'not_counted'
 }
 
 const VERDICTS: readonly OpenUIVerdict[] = ['correct', 'partial', 'wrong', 'unknown']
@@ -71,6 +77,7 @@ export function decodePracticeFeedback(input: unknown): OpenUIPracticeFeedback |
     blindSpot: decodeBlindSpot(input.blindSpot),
     review: decodeReview(input.review),
     notes: stringList(input.notes),
+    reviewPolicy: input.reviewPolicy === 'not_counted' ? 'not_counted' : 'scheduled',
   }
 }
 

@@ -38,6 +38,7 @@ import {
 import type {
   CoachRecommendation,
   CoachRecommendationStatus,
+  CoachReviewBasis,
   LearningContextPreview,
   RequestCoachReviewInput,
   RunView,
@@ -112,7 +113,8 @@ export type CoachReviewStartResult =
       ok: true
       runId: string
       conversationId: string
-      reviewBasis: 'judged' | 'pending_judgement'
+      /** 服务端声明的判定基准；客户端读不懂的基准为 `null`。 */
+      reviewBasis: CoachReviewBasis | null
     }
   | {
       ok: false
@@ -212,7 +214,7 @@ export type AgentSessionSnapshot = {
   /** CONVERSATION_BUSY 时仍活动的 run：面板据此提供"停止那次运行"。 */
   blockedRunId: string | null
   /** 当前由「请教练看这次作答」发起的 run 判定依据；普通对话或终态后为 null。 */
-  activeReviewBasis: 'judged' | 'pending_judgement' | null
+  activeReviewBasis: CoachReviewBasis | null
   /** 教学模式：先诊后教 / 直接拆解 / 直接考我。 */
   teachingMode: TeachingMode
   preferCoachFollowUp: boolean

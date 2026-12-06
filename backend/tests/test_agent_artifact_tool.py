@@ -574,12 +574,22 @@ def test_the_model_facing_declaration_is_honest() -> None:
         "sources",
         "ephemeral",
         "questionId",
+        "practiceQuestion",
     }
     assert schema["properties"]["kind"]["default"] == "openui"
     assert schema["properties"]["ephemeral"]["default"] is False
     # The practice binding is optional: a diagnostic card that no stored question
     # owns stays legal, it just cannot become weakness evidence.
     assert schema["properties"]["questionId"]["type"] == "string"
+    # A card may also write the question it asks (#518). Its type set is the
+    # closed one the question owner admits, not an open string.
+    practice_question = schema["properties"]["practiceQuestion"]
+    assert practice_question["required"] == ["type", "stem"]
+    assert practice_question["properties"]["type"]["enum"] == [
+        "single_choice",
+        "multiple_choice",
+        "open_discussion",
+    ]
 
     # The write tools this slice did not wire are unchanged: still declared,
     # still refusing. ``note.create`` / ``note.patch`` /

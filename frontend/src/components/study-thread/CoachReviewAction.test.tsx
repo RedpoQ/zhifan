@@ -231,6 +231,63 @@ describe('CoachReviewAction & entry points (#351)', () => {
     expect(typeof onSubmit).toBe('function')
   })
 
+  it('开放讨论题：点评完成后说「本来就不判定」，不说「待判断」', async () => {
+    const startSpy = vi.spyOn(agentSession, 'startCoachReview').mockResolvedValue({
+      ok: true,
+      runId: 'run_open_1',
+      conversationId: 'conv_1',
+      reviewBasis: 'not_judged_by_design',
+    })
+
+    render(
+      <MemoryRouter>
+        <CoachReviewAction
+          threadId="thread_1"
+          threadRevision={3}
+          submissionRef={{
+            kind: 'openui_observation',
+            observationId: 'obs_open_1',
+            artifactId: 'art_open_1',
+          }}
+        />
+      </MemoryRouter>,
+    )
+
+    fireEvent.click(screen.getByTestId('coach-review-trigger'))
+
+    const started = await screen.findByTestId('coach-review-started')
+    expect(startSpy).toHaveBeenCalledTimes(1)
+    expect(started).toHaveTextContent('开放讨论题')
+    expect(started).toHaveTextContent('不计入复习')
+    // 「等一个永远不来的判定」和「本来就不判定」不能长成同一句话。
+    expect(started).not.toHaveTextContent('待判断')
+  })
+
+  it('服务端给了本客户端不认识的基准时用通用文案，不崩也不冒充已知基准', async () => {
+    vi.spyOn(agentSession, 'startCoachReview').mockResolvedValue({
+      ok: true,
+      runId: 'run_future_1',
+      conversationId: 'conv_1',
+      reviewBasis: null,
+    })
+
+    render(
+      <MemoryRouter>
+        <CoachReviewAction
+          threadId="thread_1"
+          threadRevision={3}
+          submissionRef={{ kind: 'practice_pack_item', itemId: 'item_1' }}
+        />
+      </MemoryRouter>,
+    )
+
+    fireEvent.click(screen.getByTestId('coach-review-trigger'))
+
+    const started = await screen.findByTestId('coach-review-started')
+    expect(started).toHaveTextContent('已交给右侧教练点评')
+    expect(started).not.toHaveTextContent('待判断')
+  })
+
   it('反例：教练忙 / 未配置模型 / 线程版本过期 / 错题不属于线程 时在原处报错并支持刷新与重试', async () => {
     const refreshMock = vi.fn().mockResolvedValue(undefined)
     const startSpy = vi

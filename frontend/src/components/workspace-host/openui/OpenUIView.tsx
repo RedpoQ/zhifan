@@ -206,7 +206,14 @@ function PracticeFeedbackPanel({
         <p className={`font-semibold ${tone.headline}`} data-testid="openui-feedback-headline">
           {headline}
         </p>
-        {pendingJudgement ? (
+        {feedback.reviewPolicy === 'not_counted' ? (
+          <span
+            data-testid="openui-feedback-not-counted"
+            className="rounded-control border border-[var(--border)] bg-[var(--panel-bg)] px-2 py-0.5 text-xs font-medium text-[var(--secondary)]"
+          >
+            开放讨论 · 不计入复习
+          </span>
+        ) : pendingJudgement ? (
           <span
             data-testid="openui-feedback-pending-judgement"
             className="rounded-control border border-[var(--border)] bg-[var(--panel-bg)] px-2 py-0.5 text-xs font-medium text-[var(--ink)]"
@@ -280,14 +287,16 @@ function feedbackHeadline(feedback: OpenUIPracticeFeedback): string {
   if (judgement.source === 'app_judged' && judgement.result === 'correct') {
     return '答对了'
   }
+  if (feedback.reviewPolicy === 'not_counted') {
+    return '已记录你的想法，这道题不计入复习'
+  }
   return '已记录本次作答'
 }
 
 function verdictLabel(judgement: OpenUIPracticeFeedback['judgement']): string {
   if (judgement.source !== 'app_judged') {
     return '判定依据：无（未自动判定对错）'
-  }
-  const mapped =
+  }  const mapped =
     judgement.result === 'correct'
       ? '正确'
       : judgement.result === 'partial'
@@ -302,6 +311,9 @@ function verdictLabel(judgement: OpenUIPracticeFeedback['judgement']): string {
 function noteLabel(note: string): string {
   if (note === 'artifact_not_bound_to_question') {
     return '这张卡没有绑定练习题，本次只记录作答，未判定对错。'
+  }
+  if (note === 'open_discussion_not_counted') {
+    return '这是一道开放讨论题：没有判定标准，只记录作答，不计入复习。'
   }
   if (note === 'choice_answer_not_judged') {
     return '选择题只按卡片绑定的选项核对；没有可验证的选项时未自动判定。'

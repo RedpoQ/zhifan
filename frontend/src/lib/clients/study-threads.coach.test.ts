@@ -8,7 +8,7 @@ vi.mock('@/lib/transport', () => ({
   getTransport: () => ({ send: sendMock }),
 }))
 
-import { requestCoachReview } from './agent'
+import { decodeCoachReviewBasis, requestCoachReview } from './agent'
 import {
   acceptCoachRecommendation,
   startCoachExplain,
@@ -59,6 +59,55 @@ describe('Issue #351 client contracts', () => {
         },
       },
     })
+  })
+
+  it('reviewBasis 解码：三个基准原样通过，未知值降为 null 而不抛错', async () => {
+    for (const basis of ['judged', 'pending_judgement', 'not_judged_by_design']) {
+      sendMock.mockResolvedValueOnce({
+        status: 202,
+        contentType: 'application/json',
+        text: JSON.stringify({
+          runId: 'run_coach_1',
+          conversationId: 'conv_1',
+          reviewBasis: basis,
+        }),
+      })
+
+      const result = await requestCoachReview({
+        threadId: 'thread_1',
+        threadRevision: 4,
+        submissionRef: { kind: 'practice_pack_item', itemId: 'item_1' },
+      })
+
+      expect(result.reviewBasis).toBe(basis)
+    }
+
+    // A server ahead of this client: the value is unknown, not broken.
+    sendMock.mockResolvedValueOnce({
+      status: 202,
+      contentType: 'application/json',
+      text: JSON.stringify({
+        runId: 'run_coach_2',
+        conversationId: 'conv_1',
+        reviewBasis: 'judged_by_a_peer',
+      }),
+    })
+
+    const unknown = await requestCoachReview({
+      threadId: 'thread_1',
+      threadRevision: 4,
+      submissionRef: { kind: 'practice_pack_item', itemId: 'item_1' },
+    })
+
+    expect(unknown.reviewBasis).toBeNull()
+    expect(unknown.runId).toBe('run_coach_2')
+  })
+
+  it('decodeCoachReviewBasis 对非字符串与缺失值返回 null，不抛错', () => {
+    expect(decodeCoachReviewBasis('not_judged_by_design')).toBe('not_judged_by_design')
+    for (const value of [undefined, null, 0, 1, true, {}, [], ['judged']]) {
+      expect(decodeCoachReviewBasis(value)).toBeNull()
+    }
   })
 
   it('acceptCoachRecommendation posts expectedThreadRevision and preserves detail.reason errors', async () => {

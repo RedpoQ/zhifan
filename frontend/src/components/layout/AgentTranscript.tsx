@@ -16,7 +16,7 @@ import {
   type AgentNoteDraft,
 } from '@/lib/agent/session-store'
 import { useAgentSession } from '@/lib/agent/use-agent-session'
-import { TERMINAL_RUN_STATES, type RunState } from '@/lib/clients/agent'
+import { TERMINAL_RUN_STATES, type CoachReviewBasis, type RunState } from '@/lib/clients/agent'
 import { WORKSPACE_PATH } from '@/lib/routes'
 import { useThreadWorkbenchBridge } from '@/lib/study-thread/thread-workbench-bridge'
 import { useStreamingAutoscroll } from '@/lib/use-streaming-autoscroll'
@@ -181,6 +181,34 @@ const RUN_STATE_LABELS: Record<RunState, string> = {
 const REPLY_PENDING_STATES: ReadonlySet<RunState> = new Set<RunState>(['queued', 'running'])
 
 /**
+ * 点评基准的短提示。
+ *
+ * `pending_judgement` 是「本该判定但还没拿到」，所以可以提醒还在等；
+ * `not_judged_by_design` 是「题目类型本来就不判定」，不能让学习者等一个不会来的判定。
+ * `switch` + `never` 守门，后端再加基准时这里编译失败。
+ */
+function reviewBasisNotice(
+  basis: CoachReviewBasis | null,
+): { testId: string; text: string } | null {
+  switch (basis) {
+    case 'pending_judgement':
+      return { testId: 'agent-review-pending-basis', text: '基于已保存作答记录分析（待判断）' }
+    case 'not_judged_by_design':
+      return {
+        testId: 'agent-review-not-judged-basis',
+        text: '基于已保存作答讨论（开放讨论题，不计入复习）',
+      }
+    case 'judged':
+    case null:
+      return null
+    default: {
+      const exhaustive: never = basis
+      return exhaustive
+    }
+  }
+}
+
+/**
  * 消息、实时回复与笔记区。
  *
  * 只呈现：消息列表、当前 run 的状态行与动作面板、实时/持久回复的切换、笔记草稿，
@@ -211,6 +239,8 @@ export function AgentTranscript({ focusToken }: { focusToken: number }) {
   const scrollContainerRef = useRef<HTMLDivElement | null>(null)
   const replyEndRef = useRef<HTMLDivElement | null>(null)
   const lastScrolledTokenRef = useRef(0)
+  // 「待判断」与「本来就不判定」是两件事，提示文案在 `reviewBasisNotice` 一处决定。
+  const basisNotice = reviewBasisNotice(activeReviewBasis)
 
   const events = snapshot?.events ?? []
   const reply = events
@@ -308,12 +338,12 @@ export function AgentTranscript({ focusToken }: { focusToken: number }) {
               </Button>
             ) : null}
           </div>
-          {activeReviewBasis === 'pending_judgement' ? (
+          {basisNotice ? (
             <p
-              data-testid="agent-review-pending-basis"
+              data-testid={basisNotice.testId}
               className="text-xs text-[var(--secondary)]"
             >
-              基于已保存作答记录分析（待判断）
+              {basisNotice.text}
             </p>
           ) : null}
           {snapshot.state === 'awaiting_confirmation' || toolActions.length > 0 ? (

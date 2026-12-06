@@ -14,9 +14,13 @@ order is the contract:
    the card it came from, and the card's run must belong to the thread's bound
    conversation. Anything else is ``submission_not_in_thread`` (404);
 3. the facts travel with the review: prompt, options, the answer given, the
-   verdict saved with it and whether a hint was used. A source with no verdict
-   (an OpenUI observation) is reported as ``pending_judgement`` — never as a
-   verdict we would have to invent;
+   verdict saved with it and whether a hint was used. A source with a committed
+   verdict is ``judged``. A source whose verdict is *owed* (an OpenUI observation
+   with no judgeable text, an unjudgeable prompt, a refused judgement) is reported
+   as ``pending_judgement`` — never as a verdict we would have to invent. A source
+   whose question type declares that nothing compares the answer (``open
+   discussion``) is ``not_judged_by_design``: no verdict will ever arrive, so it
+   must not read like one that is still coming;
 4. the recommendation is chosen here, on the server, from the thread's own
    judgeable questions in the source unit, excluding the question just answered.
    No candidate means the honest next step is ``explain_step``: explain one step
@@ -34,6 +38,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from app.models.choice_criterion import choice_instrument, instrument_metadata
+from app.models.question_types import counts_toward_review
 from app.services import study_thread_challenge_projection as challenge_projection
 from app.services.agent import coach_review
 from app.services.study_thread_challenge_answer import JUDGED_RESULTS
@@ -70,6 +75,15 @@ REASON_SUBMISSION_NOT_IN_THREAD = "submission_not_in_thread"
 #: facts travel as a data section, and no machine format is asked of the model.
 REVIEW_REQUEST = (
     "请基于我这次已保存的作答给点评：指出一个可核对的问题，并给出一条可执行的下一步。"
+)
+
+#: What the coach is told about a card whose question is an open discussion prompt.
+#: The card is *bound* (its question is stored and named), so "no verdict" here is
+#: a declared property of the question type, not a missing binding that would read
+#: as a defect to fix. Nothing is scheduled for review, and the review must not
+#: pretend a judgement was expected and lost.
+OPEN_DISCUSSION_VERDICT_NOTE = (
+    "这是一道开放讨论题：它没有判定标准，本来就不计入复习，只按作答内容讨论。"
 )
 
 _PRACTICE_ITEM = coach_review.SOURCE_PRACTICE_ITEM
@@ -263,7 +277,7 @@ def _practice_item_facts(
 
 
 # ---------------------------------------------------------------------------
-# OpenUI observation (pending judgement)
+# OpenUI observation (judged, pending, or not judged by design)
 # ---------------------------------------------------------------------------
 
 
@@ -280,9 +294,13 @@ def _observation_facts(
     ``answer_service`` through ``artifact_followup_service``, keyed
     ``openui:<artifactId>:r<revision>:<componentId>``. When that Attempt exists and
     its stored payload names this exact card, revision and component, the review
-    basis is ``judged`` and the review quotes that verdict. Only a submission with
-    no committed verdict (unbound card, unjudgeable text, or a refused judgement)
-    stays ``pending_judgement``.
+    basis is ``judged`` and the review quotes that verdict.
+
+    Without such a verdict the basis says *which* absence this is. A question
+    whose type declares that nothing compares its answer (``open_discussion``) is
+    ``not_judged_by_design``: it never had a verdict to wait for. Anything else
+    (no judgeable text, an unjudgeable prompt, a refused judgement, an unbound
+    card) is ``pending_judgement``: a verdict was expected and is not there.
     """
 
     observation_id = source_ref["observationId"]
@@ -310,6 +328,12 @@ def _observation_facts(
     )
     question_id = str(artifact.get("practice_question_id") or "")
     question = None if not question_id else get_question(conn, question_id)
+    # One rule, read in two places: the same predicate the review follow-up uses to
+    # decide whether an answer can be scheduled decides whether a missing verdict
+    # is owed (``pending_judgement``) or was never part of the design.
+    open_discussion = question is not None and not counts_toward_review(
+        str(question["type"] or "")
+    )
     verdict = _openui_verdict(
         conn,
         artifact_id=artifact_id,
@@ -320,7 +344,11 @@ def _observation_facts(
     basis = (
         coach_review.BASIS_JUDGED
         if verdict is not None
-        else coach_review.BASIS_PENDING_JUDGEMENT
+        else (
+            coach_review.BASIS_NOT_JUDGED_BY_DESIGN
+            if open_discussion
+            else coach_review.BASIS_PENDING_JUDGEMENT
+        )
     )
     body = str(observation["body"] or "")
     instrument = choice_instrument(question) if question is not None else None
@@ -348,7 +376,11 @@ def _observation_facts(
                 explanation=str(verdict.get("detail") or ""),
             )
             if verdict is not None
-            else "只有观察记录，没有随作答保存的正式判定；点评只能依据作答内容与提示记录。"
+            else (
+                OPEN_DISCUSSION_VERDICT_NOTE
+                if open_discussion
+                else "只有观察记录，没有随作答保存的正式判定；点评只能依据作答内容与提示记录。"
+            )
         ),
         hint_used=bool(observation["hint_used"]),
         review_basis=basis,
@@ -575,6 +607,13 @@ def _candidate_question(
 
 
 def _practice_reason(facts: Mapping[str, Any]) -> str:
+    if facts.get("reviewBasis") == coach_review.BASIS_NOT_JUDGED_BY_DESIGN:
+        # No step went unconfirmed here: nothing was ever compared. The offer is a
+        # judged question for the same unit, not a re-confirmation of a gap.
+        return (
+            "这次是开放讨论题，按题型本来就不判定，也不计入复习。"
+            "换一道同一单元的判定题，把讨论里用到的判断独立走一遍。"
+        )
     if facts.get("reviewBasis") == coach_review.BASIS_PENDING_JUDGEMENT:
         return (
             "这次提交只有观察记录、没有正式判定。换一道同一单元的标准题，"
@@ -638,11 +677,10 @@ def _render_facts(
     lines.append(f"作答前是否看过提示：{'是' if hint_used else '否'}")
     lines.append(
         "点评基准："
-        + (
-            "已保存的正式判定"
-            if review_basis == coach_review.BASIS_JUDGED
-            else "只有观察记录，没有正式判定"
-        )
+        + {
+            coach_review.BASIS_JUDGED: "已保存的正式判定",
+            coach_review.BASIS_NOT_JUDGED_BY_DESIGN: "按题型不判定（开放讨论题，不计入复习）",
+        }.get(review_basis, "只有观察记录，没有正式判定")
     )
     return "\n".join(lines)
 

@@ -430,7 +430,14 @@ def test_explain_step_when_no_other_question_can_be_bound(
 # ---------------------------------------------------------------------------
 
 
-def _artifact(db_path: Path, services, thread: dict, *, bound: bool) -> dict:
+def _artifact(
+    db_path: Path,
+    services,
+    thread: dict,
+    *,
+    bound: bool,
+    question_id: str | None = None,
+) -> dict:
     run_id = _thread_run(services, thread)
     return artifact_service.create_artifact(
         kind="openui",
@@ -441,9 +448,39 @@ def _artifact(db_path: Path, services, thread: dict, *, bound: bool) -> dict:
         catalog_version=1,
         schema_version=1,
         run_id=run_id,
-        practice_question_id=None if not bound else _bound_question(db_path),
+        practice_question_id=(
+            question_id
+            if question_id is not None
+            else (None if not bound else _bound_question(db_path))
+        ),
         db_path=db_path,
     )
+
+
+def _open_discussion_question(db_path: Path) -> str:
+    """One prompt whose type says nothing compares its answer (#518)."""
+
+    with database.get_connection(db_path) as conn:
+        conn.execute(
+            "INSERT INTO questions (id, learning_unit_id, type, interaction_mode,"
+            " stem, answer, explanation, options_json, correct_answers_json,"
+            " source_refs_json, difficulty, created_at)"
+            " VALUES (?,?,?,?,?,?,?,?,?,'[]','L2',?)",
+            (
+                "question-coach-open-discussion",
+                UNIT_ID,
+                "open_discussion",
+                "text",
+                "说说图 3 的因果链为什么只能是这个方向。",
+                "箭头的方向就是因果方向。",
+                "先看箭头，再看两段文字。",
+                "[]",
+                "[]",
+                TIMESTAMP,
+            ),
+        )
+        conn.commit()
+    return "question-coach-open-discussion"
 
 
 def _bound_question(db_path: Path) -> str:
@@ -493,6 +530,50 @@ def _submit_card(
         hint_used=hint_used,
         db_path=db_path,
     )
+
+
+def test_openui_observation_of_an_open_discussion_question_is_not_judged_by_design(
+    db_path: Path, services, api: TestClient
+) -> None:
+    """A declared "nothing compares this" is not a verdict that is still owed.
+
+    The review basis says so in the response and in the marker, and the review adds
+    no Attempt and no practice-scope schedule to the ones the submission made (it
+    made none).
+    """
+
+    thread = _thread(db_path)
+    artifact = _artifact(
+        db_path,
+        services,
+        thread,
+        bound=True,
+        question_id=_open_discussion_question(db_path),
+    )
+    submitted = _submit_card(
+        db_path, artifact, answer={"kind": "short-answer", "text": "因为箭头指向乙。"}
+    )
+    assert submitted["feedback"]["reviewPolicy"] == "not_counted"
+    assert _count(db_path, "SELECT COUNT(*) FROM answer_attempts") == 0
+    assert _count(db_path, "SELECT COUNT(*) FROM review_schedules") == 0
+
+    response = _review(
+        api,
+        thread,
+        kind="openui_observation",
+        observationId=submitted["observation"]["id"],
+        artifactId=artifact["artifactId"],
+    )
+    assert response.status_code == 202, response.text
+    assert response.json()["reviewBasis"] == "not_judged_by_design"
+    marker = _marker(services, response.json()["runId"])
+    assert marker["reviewBasis"] == "not_judged_by_design"
+    assert "开放讨论题" in marker["submissionText"]
+    assert "按题型不判定" in marker["submissionText"]
+    # Reading the answer and starting the review writes no verdict and schedules
+    # nothing in the practice scope.
+    assert _count(db_path, "SELECT COUNT(*) FROM answer_attempts") == 0
+    assert _count(db_path, "SELECT COUNT(*) FROM review_schedules") == 0
 
 
 def test_openui_observation_without_a_verdict_is_pending_judgement(

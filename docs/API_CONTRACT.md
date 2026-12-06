@@ -392,3 +392,39 @@ ReviewTask V1 只支持 `review_learning_unit`。状态只允许
 [`tests/test_objectives_journey_api.py`](../backend/tests/test_objectives_journey_api.py) 断言。
 
 实现见 [objectives API](../backend/app/api/objectives.py)。前端接线不属于本片。
+
+---
+
+### 教练点评的判定基准：`reviewBasis`（#351、#518）
+
+`POST /api/agent/coach-reviews` 返回的 `reviewBasis`，以及同名字段写进这次 run 的
+`coachReview` 运行上下文（由 `app/services/study_thread_coach_review.py` 生成）。它回答
+一个问题：**这次点评能不能引用一个正式判定**。三个值互不替代，任何一个都不得用来
+顶替另一个：
+
+| 值 | 含义 | 谁产出 |
+| --- | --- | --- |
+| `judged` | 已有一份随作答保存的正式判定，点评引用它 | 题包作答的回执自带判定；OpenUI 观察记录对应的 Attempt 已提交且结果为 `correct` / `partial` / `wrong` |
+| `pending_judgement` | **本该判定，但拿不到判定**：只有观察记录；题面不可判（没有冻结标准、作答没有对上任何选项）；判定被拒 | 观察记录存在、但读不到可引用的判定 |
+| `not_judged_by_design` | **按设计不判定**：题目类型声明「没有东西比较这个作答」（`open_discussion`，即开放讨论题），它不计入复习 | `app.models.question_types.counts_toward_review` 判为假，且没有可引用的判定 |
+
+两者的差别是契约，不是措辞：
+
+- `pending_judgement` 表示**还欠一个判定**。按它排待办、提示「换一道标准题确认这一步」
+  是成立的，因为这一步确实没有被确认。
+- `not_judged_by_design` 表示**判定这件事根本不会发生**。等下去没有意义，也不能说
+  「这一步没确认」——没有「确认」这件事。点评的下一步建议因此不承诺任何「补一次确认」，
+  只说这是一道开放讨论题、本来就不判定。
+
+常量与集合的唯一所有者是 [`app/services/agent/coach_review.py`](../backend/app/services/agent/coach_review.py)
+（`BASIS_JUDGED` / `BASIS_PENDING_JUDGEMENT` / `BASIS_NOT_JUDGED_BY_DESIGN`、
+`REVIEW_BASES`）；运行上下文的 marker 只接受这三个值，其它值按「读不懂」丢弃。
+
+前端按同一份三值联合类型解码（`frontend/src/lib/clients/agent.ts` 的
+`decodeCoachReviewBasis`）：读到本客户端还不认识的值时降级为 `null`，界面因此不给具体
+断言，而不是把未知值当成「待判断」或「已判定」说出去。
+
+证据：`backend/tests/test_coach_review_request.py`（三个基准各自的 HTTP 回执与 marker，
+开放讨论题不新写 Attempt、不新写 practice 范围排期）与
+`backend/tests/test_coach_practice_binding.py`（开放讨论题不产出「确认这一步」的文案，
+普通练习题无判定时仍是 `pending_judgement`）。

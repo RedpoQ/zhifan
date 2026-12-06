@@ -620,6 +620,27 @@ describe('本次作答的反馈', () => {
     expect(screen.queryByTestId('openui-feedback-detail')).not.toBeInTheDocument()
   })
 
+  it('开放讨论题：明说不计入复习，不冒充“待判断”，也不给复习入口', async () => {
+    await submitWith({
+      judgement: { result: 'unknown', source: 'not_judged', reason: 'open_discussion' },
+      blindSpot: null,
+      review: null,
+      notes: ['open_discussion_not_counted'],
+      reviewPolicy: 'not_counted',
+    })
+
+    const panel = await screen.findByTestId('openui-practice-feedback')
+    expect(panel).toHaveTextContent('这道题不计入复习')
+    expect(screen.getByTestId('openui-feedback-not-counted')).toHaveTextContent(
+      '开放讨论 · 不计入复习',
+    )
+    expect(screen.queryByTestId('openui-feedback-pending-judgement')).not.toBeInTheDocument()
+    expect(screen.getByTestId('openui-feedback-notes')).toHaveTextContent(
+      '开放讨论题：没有判定标准，只记录作答，不计入复习。',
+    )
+    expect(screen.queryByTestId('openui-open-review')).not.toBeInTheDocument()
+  })
+
   it('畸形回执不产出反馈块，也不影响已提交的内容', async () => {
     await submitWith({ judgement: 'not-an-object' })
 

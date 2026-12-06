@@ -265,7 +265,10 @@ describe('恢复的对话', () => {
 
     fireEvent.click(screen.getByLabelText('教练菜单'))
     fireEvent.click(screen.getByRole('button', { name: /^清空本轮对话/ }))
-    expect(screen.queryByTestId('agent-transcript')).not.toBeInTheDocument()
+    // The clear itself is synchronous, but a full-suite run with eight workers can
+    // deliver React's re-render after this line, so a bare assertion ties the test
+    // to CPU pressure rather than to behaviour. Wait for the transcript to leave.
+    await waitFor(() => expect(screen.queryByTestId('agent-transcript')).not.toBeInTheDocument())
     expect(agentSession.getSnapshot().conversationId).toBe(CONVERSATION)
     expect(listMessages).toHaveBeenCalledTimes(1)
 

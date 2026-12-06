@@ -305,6 +305,8 @@ STRUCTURED_TEACHING_GUIDANCE = f"""输出与交互工作区要求：
    - `blocks`: 组件数组，每个元素为 `{{"id": "el_1", "component": "<类型>", "props": {{...}}}}`；
    - 支持的 `<类型>`：{_OPENUI_COMPONENT_LIST}。
    - 在 `guided` 或 `independent_practice` 模式下，不要在卡片或回复里提前泄题答案。
+   - 要让学习者作答并**判对错、进复习**时，同时传 `practiceQuestion`：题面、选项与正确项都存在题面行里，卡片只写一个作答组件（单选题写一个 `choice`，题干与选项由服务端从题面行填入，不要在 `blocks` 里再抄一遍）。
+   - 只想请学习者展开说说、不打算判对错时，`practiceQuestion.type` 传 `open_discussion` 并给出 `referencePoints`；卡片写一个 `shortAnswer`。这类题叫「开放讨论」，**明说不计入复习**。
 3. 当用户提交卡片回答并带回“未使用提示/查看了提示”时，直接做错因解剖：指出哪步成立、漏了哪个前提或混淆了哪条边界，并给出是否需要巩固或迁移的建议。"""
 
 

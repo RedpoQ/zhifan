@@ -48,6 +48,17 @@ describe('decodePracticeFeedback', () => {
     expect(feedback?.review?.dueAt).toBeNull()
   })
 
+  it('reviewPolicy 只认后端说的 not_counted，其余一律按计入复习处理', () => {
+    // 缺字段是旧后端的回执：它从未声明这道题不计入，不能替它声明。
+    expect(decodePracticeFeedback(FULL)?.reviewPolicy).toBe('scheduled')
+    expect(
+      decodePracticeFeedback({ ...FULL, reviewPolicy: 'not_counted' })?.reviewPolicy,
+    ).toBe('not_counted')
+    expect(
+      decodePracticeFeedback({ ...FULL, reviewPolicy: 'whatever' })?.reviewPolicy,
+    ).toBe('scheduled')
+  })
+
   it('没有判定就没有反馈：不拿「已记录」冒充判定结果', () => {
     expect(decodePracticeFeedback(null)).toBeNull()
     expect(decodePracticeFeedback('nope')).toBeNull()

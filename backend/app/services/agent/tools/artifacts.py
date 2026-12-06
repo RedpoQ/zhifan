@@ -28,7 +28,15 @@ from __future__ import annotations
 import json
 from typing import Mapping
 
-from app.services import artifact_service, artifact_sources
+from app.models.choice_criterion import choice_instrument
+from app.models.question_delivery import LearnerTextContractError
+from app.models.question_types import (
+    MULTIPLE_CHOICE,
+    OPEN_DISCUSSION,
+    SINGLE_CHOICE,
+    normalize_question_type,
+)
+from app.services import artifact_service, artifact_sources, coach_question_service
 from app.services.agent.runtime_adapter import EventType
 from app.services.agent.tools.spec import (
     CommittedEvent,
@@ -205,6 +213,115 @@ def _artifact_practice_question(arguments: Mapping[str, object]) -> str | None:
     return identifier
 
 
+#: Which submit component carries a coach-authored question's text. One entry per
+#: question shape the tool may create: a closed-option question is answered by
+#: picking options, an open discussion prompt by writing text.
+_PRACTICE_SUBMIT_COMPONENT: Mapping[str, str] = {
+    SINGLE_CHOICE: "choice",
+    MULTIPLE_CHOICE: "choice",
+    OPEN_DISCUSSION: "shortAnswer",
+}
+
+
+def _write_practice_question(
+    context: ToolContext, practice_question: Mapping[str, object]
+):
+    """Store the question this card asks, through the one question write owner.
+
+    The row is written by
+    :func:`coach_question_service.create_coach_question_in_connection`
+    in the dispatch transaction, so the question and the card either both exist or
+    neither does. Nothing about admission, freezing or the learner-visible text
+    contract is repeated here (§5); this handler only maps a refusal into the tool
+    code the model can act on.
+
+    The question is bound to the run's authorized material: a question stored
+    against a unit this run was not approved for would be usable outside its scope.
+    """
+    material = context.authorized_material
+    if material is None:
+        raise ToolNotAllowed(
+            "a practice question needs the run's authorized learning material",
+            detail={"reason": "outside_read_scope", "argument": "practiceQuestion"},
+        )
+    try:
+        return coach_question_service.create_coach_question_in_connection(
+            context.connection,
+            question_type=str(practice_question.get("type") or ""),
+            stem=str(practice_question.get("stem") or ""),
+            learning_unit_id=material.learning_unit_id,
+            content_revision_id=material.content_revision_id,
+            options=list(practice_question.get("options") or []),
+            correct_keys=list(practice_question.get("correctKeys") or []),
+            reference_points=str(practice_question.get("referencePoints") or ""),
+            explanation=str(practice_question.get("explanation") or ""),
+        )
+    except (LearnerTextContractError, ValueError) as exc:
+        raise ToolNotAllowed(
+            f"artifact.create refused the practice question: {exc}",
+            detail={
+                "reason": "invalid_arguments",
+                "argument": "practiceQuestion",
+            },
+        ) from exc
+
+
+def _bind_practice_component(
+    blocks: list[object], question_row: object
+) -> list[object]:
+    """Point the card's submit component at the question's own text.
+
+    The question row is the single copy of the text (#518): the stored stem and
+    the stored option set are the ones that will be judged, so the card renders
+    them instead of a second, hand-written copy the model could let drift. A card
+    that does not contain exactly one submit component for its question shape is
+    refused - "which of these prompts was answered" has no answer.
+
+    Display blocks are left exactly as the model wrote them; this only rewrites
+    the one component the learner answers in.
+    """
+    question_type = normalize_question_type(str(question_row["type"]))
+    component = _PRACTICE_SUBMIT_COMPONENT.get(question_type)
+    if component is None:  # pragma: no cover - the write above refuses other types
+        raise ToolNotAllowed(
+            f"a card cannot present a '{question_type}' question",
+            detail={"reason": "invalid_arguments", "argument": "practiceQuestion"},
+        )
+    matches = [
+        index
+        for index, entry in enumerate(blocks)
+        if isinstance(entry, Mapping) and entry.get("component") == component
+    ]
+    if len(matches) != 1:
+        raise ToolNotAllowed(
+            f"a card for this question needs exactly one '{component}' block "
+            f"(got {len(matches)})",
+            detail={"reason": "invalid_arguments", "argument": "blocks"},
+        )
+
+    props: dict[str, object] = {"prompt": str(question_row["stem"] or "").strip()}
+    if component == "choice":
+        instrument = choice_instrument(question_row)
+        if instrument is None:  # pragma: no cover - the write above refuses these
+            raise ToolNotAllowed(
+                "this question has no closed option set to present",
+                detail={"reason": "invalid_arguments", "argument": "practiceQuestion"},
+            )
+        props["options"] = [option.text for option in instrument.options]
+
+    bound: list[object] = []
+    for index, entry in enumerate(blocks):
+        if index in matches and isinstance(entry, Mapping):
+            kept = dict(entry.get("props") or {})
+            # The question owns the prompt and the option list; anything else the
+            # model put on this component (a hint, a placeholder) is kept.
+            kept.update(props)
+            bound.append({**dict(entry), "props": kept})
+        else:
+            bound.append(entry)
+    return bound
+
+
 def _artifact_create(
     context: ToolContext, arguments: Mapping[str, object]
 ) -> ToolResult:
@@ -222,12 +339,41 @@ def _artifact_create(
     reader will not find - a false citation (#519, #531). The model's claims stay
     accepted and are not read; per-passage sources return when the frontend
     catalog exposes the display/reference distinction.
+
+    ``practiceQuestion`` is the one shape that writes a second row (#518): the
+    question the card asks. It goes through
+    :func:`app.services.coach_question_service.create_coach_question_in_connection`,
+    so
+    the question is admitted and frozen by the same owner as every other
+    question, in this same dispatch transaction - the card and its question exist
+    together or not at all. The card then renders the question's own text, which
+    is why a card that creates its question carries no copy of the stem or the
+    options: there is exactly one place they can be edited into disagreement with
+    what gets judged.
     """
     title = require_argument(arguments, "title")
     blocks = list(arguments["blocks"])
     kind = arguments.get("kind", _DEFAULT_ARTIFACT_KIND)
     sources = _identity_sources(context)
     practice_question_id = _artifact_practice_question(arguments)
+    practice_question = arguments.get("practiceQuestion")
+    if practice_question is not None:
+        if practice_question_id is not None:
+            # A card either creates the question it asks or binds one that exists.
+            # Both at once would leave "which text was judged" ambiguous, and the
+            # two arguments cannot be made mutually exclusive in the schema.
+            raise ToolNotAllowed(
+                "pass either 'practiceQuestion' or 'questionId', not both",
+                detail={"reason": "invalid_arguments", "argument": "practiceQuestion"},
+            )
+        stored_question = _write_practice_question(
+            context, practice_question if isinstance(practice_question, Mapping) else {}
+        )
+        blocks = _bind_practice_component(
+            normalize_artifact_arguments({"blocks": blocks})["blocks"],
+            stored_question,
+        )
+        practice_question_id = str(stored_question["id"])
     ephemeral = bool(arguments.get("ephemeral", False))
     try:
         view = artifact_service.create_artifact(
@@ -336,7 +482,11 @@ SPECS: tuple[ToolSpec, ...] = (
         name="artifact.create",
         group=ToolGroup.ARTIFACT,
         risk=ToolRisk.WRITE,
-        description="Create a teaching artifact opened in a new central view.",
+        description=(
+            "Create a teaching artifact opened in a new central view. Pass "
+            "practiceQuestion to also store the question it asks, so the answer "
+            "can be judged and reviewed."
+        ),
         input_schema={
             "type": "object",
             "additionalProperties": False,
@@ -366,6 +516,61 @@ SPECS: tuple[ToolSpec, ...] = (
                         "Bind this card to one stored practice question so an "
                         "answer or a used hint can be recorded as weakness evidence."
                     ),
+                },
+                "practiceQuestion": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": ["type", "stem"],
+                    "description": (
+                        "Ask a question the coach writes now: the question row and "
+                        "the card are written together, and the card shows the "
+                        "question's own text (do not repeat the stem or the options "
+                        "in blocks). A single/multiple choice question is judged from "
+                        "its option set and scheduled for review; an open_discussion "
+                        "prompt has no criterion, so it is explicitly never judged and "
+                        "never scheduled. The card must contain exactly one 'choice' "
+                        "block (choice) or exactly one 'shortAnswer' block "
+                        "(open_discussion)."
+                    ),
+                    "properties": {
+                        "type": {
+                            "type": "string",
+                            "enum": [
+                                SINGLE_CHOICE,
+                                MULTIPLE_CHOICE,
+                                OPEN_DISCUSSION,
+                            ],
+                        },
+                        "stem": {"type": "string"},
+                        "options": {
+                            "type": "array",
+                            "minItems": 2,
+                            "maxItems": 8,
+                            "items": {
+                                "type": "object",
+                                "additionalProperties": False,
+                                "required": ["key", "text"],
+                                "properties": {
+                                    "key": {"type": "string"},
+                                    "text": {"type": "string"},
+                                },
+                            },
+                        },
+                        "correctKeys": {
+                            "type": "array",
+                            "minItems": 1,
+                            "items": {"type": "string"},
+                        },
+                        "referencePoints": {
+                            "type": "string",
+                            "description": (
+                                "open_discussion only: stored as the question's "
+                                "reference answer. Nothing compares the learner's "
+                                "answer with it, and it is not a verdict."
+                            ),
+                        },
+                        "explanation": {"type": "string"},
+                    },
                 },
                 "ephemeral": {"type": "boolean", "default": False},
             },
