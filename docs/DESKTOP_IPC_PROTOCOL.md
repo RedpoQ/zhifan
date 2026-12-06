@@ -88,7 +88,7 @@ React  --Tauri command-->  Rust  --stdio NDJSON-->  Python worker  --ASGITranspo
 {"op":"shutdown"}
 ```
 
-worker 正常退出（退出码 0），不等待进行中的请求。
+worker 正常退出（退出码 0），不等待进行中的请求。退出前先把**本进程在跑的 Agent run** 收敛：先写终止状态、停止其 runtime 子进程（`RunService.shutdown`，reason `desktop quit`，最长 5 s），然后才离开进程。顺序固定：停止接收新 call → 收敛 run → 退出。
 
 ## 5. 关联、超时、取消
 
