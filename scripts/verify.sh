@@ -219,9 +219,11 @@ CHANGED_PATHS=""
 FALLBACK=false
 REASON=""
 
-# Backend full-suite parallelism (pytest-xdist). 4 by default because CI runs
-# three jobs on one host; BACKEND_JOBS=1 is the serial fallback.
-BACKEND_JOBS="${BACKEND_JOBS:-4}"
+# Backend full-suite parallelism (pytest-xdist). CI pins BACKEND_JOBS=4 because
+# it runs three jobs on one host; a 16-core dev box measured the full suite at
+# ~96 s with 4 workers and ~56 s with 8 (same tree, same command, 2 rounds), so
+# the local default is 8. BACKEND_JOBS=1 is the serial fallback.
+BACKEND_JOBS="${BACKEND_JOBS:-8}"
 
 set_explicit_plan() {
   RUN_DOCS=0
