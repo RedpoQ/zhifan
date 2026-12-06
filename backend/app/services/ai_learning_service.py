@@ -14,6 +14,7 @@ from app.services.llm_client import (LLMRequestError,
                                     LLMResponseError, LLMClientError)
 from app.services.question_llm_service import LLMQuestionCandidate, _parse_candidates
 from app.services.recall_service import RecallError, delivery, readonly, _now
+from app.services.retrieval_contract import is_unique_literal_excerpt, source_ref_parts
 from app.storage import connection
 from app.storage.history import require_current_unit, require_revision
 
@@ -174,9 +175,9 @@ def generate_ai_tasks(document_id, unit_id, *, db_path):
             continue
         refs = data.get('source_refs')
         if not isinstance(refs, list) or not refs or any(
-            questions._strict_source_ref_parts(ref) is None or ref['chunkId'] not in scope.allowed_chunk_ids
+            source_ref_parts(ref) is None or ref['chunkId'] not in scope.allowed_chunk_ids
             or len(ref['excerpt']) < 8
-            or not questions._has_unique_literal_excerpt(scope.material_by_chunk[ref['chunkId']]['content'], ref['excerpt']) for ref in refs):
+            or not is_unique_literal_excerpt(scope.material_by_chunk[ref['chunkId']]['content'], ref['excerpt']) for ref in refs):
             continue
         question = questions._build_generated_question_from_llm_candidate(learning_unit_id=unit_id,
                        unit_title=unit['title'], candidate=LLMQuestionCandidate(data), index=1, evidence_scope=scope)

@@ -26,6 +26,12 @@ from app.services.question_llm_service import (
     LLMQuestionCandidate,
     generate_question_candidates_with_llm,
 )
+from app.services.retrieval_contract import (
+    canonical_chunk_excerpt,
+    is_unique_literal_excerpt,
+    locates_material,
+    source_ref_parts,
+)
 from app.models.question_delivery import (
     LearnerTextContractError,
     is_independent_text_stem,
@@ -58,8 +64,6 @@ _LLM_SUPPORTED_QUESTION_TYPES = frozenset(
 _LLM_TEXT_QUESTION_TYPES = frozenset(
     {"concept_recall", "understanding", "application"}
 )
-_LLM_EVIDENCE_MIN_EXCERPT_LENGTH = 6
-_LLM_EXCERPT_AMBIGUITY_LIMIT = 1
 
 # 悬空代词模式 - 句首出现且无明确先行词
 _DANGLING_PRONOUN_PATTERNS = [
@@ -168,37 +172,13 @@ def _build_explanation(key_point: str, unit_title: str) -> str:
     return f"标准要点：{key_point}\n来源：{unit_title}"
 
 
-def _canonical_chunk_excerpt(content: str) -> str:
-    excerpt = content[:150].replace("\n", " ").strip()
-    if len(content) > 150:
-        excerpt += "..."
-    return excerpt
-
-
-def _strict_source_ref_parts(ref: object) -> tuple[str, int, str] | None:
-    """Return a source locator only when its primitive fields are strict."""
-
-    if not isinstance(ref, dict):
-        return None
-    chunk_id = ref.get("chunkId")
-    page = ref.get("page")
-    excerpt = ref.get("excerpt")
-    if not isinstance(chunk_id, str) or not chunk_id or chunk_id != chunk_id.strip():
-        return None
-    if type(page) is not int:
-        return None
-    if not isinstance(excerpt, str) or not excerpt or excerpt != excerpt.strip():
-        return None
-    return chunk_id, page, excerpt
-
-
 def _source_ref_matches_chunk(
     ref: object,
     chunk_row: sqlite3.Row,
     *,
     allow_canonical_excerpt: bool,
 ) -> bool:
-    parts = _strict_source_ref_parts(ref)
+    parts = source_ref_parts(ref)
     if parts is None:
         return False
     chunk_id, page, excerpt = parts
@@ -214,7 +194,7 @@ def _source_ref_matches_chunk(
         or not content
     ):
         return False
-    if allow_canonical_excerpt and excerpt == _canonical_chunk_excerpt(content):
+    if allow_canonical_excerpt and excerpt == canonical_chunk_excerpt(content):
         return True
     return excerpt == content
 
@@ -244,7 +224,7 @@ def _build_learning_unit_evidence_scope(
     material_by_chunk: dict[str, sqlite3.Row] = {}
     unresolved = 0
     for ref in source_refs:
-        parts = _strict_source_ref_parts(ref)
+        parts = source_ref_parts(ref)
         if parts is None:
             unresolved += 1
             continue
@@ -376,20 +356,6 @@ def _strict_nonempty_string(value: object) -> str | None:
     return value
 
 
-def _has_unique_literal_excerpt(content: object, excerpt: object) -> bool:
-    if not isinstance(content, str) or not isinstance(excerpt, str):
-        return False
-    if (
-        len(excerpt) < _LLM_EVIDENCE_MIN_EXCERPT_LENGTH
-        or not excerpt
-        or excerpt != excerpt.strip()
-        or "..." in excerpt
-        or "…" in excerpt
-    ):
-        return False
-    return content.count(excerpt) == _LLM_EXCERPT_AMBIGUITY_LIMIT
-
-
 def _validate_llm_source_refs(
     raw_refs: object,
     *,
@@ -401,7 +367,9 @@ def _validate_llm_source_refs(
     validated_refs: list[dict[str, Any]] = []
     seen: set[tuple[str, int, str]] = set()
     for raw_ref in raw_refs:
-        parts = _strict_source_ref_parts(raw_ref)
+        # The excerpt's own form is judged by ``locates_material``: material text
+        # is admitted verbatim, whatever whitespace the uploaded file carried.
+        parts = source_ref_parts(raw_ref, require_canonical_excerpt=False)
         if parts is None:
             return None
         chunk_id, page, excerpt = parts
@@ -410,10 +378,7 @@ def _validate_llm_source_refs(
         chunk_row = evidence_scope.material_by_chunk[chunk_id]
         if page != chunk_row["page_start"]:
             return None
-        if not (
-            _has_unique_literal_excerpt(chunk_row["content"], excerpt)
-            or excerpt == _canonical_chunk_excerpt(chunk_row["content"])
-        ):
+        if not locates_material(chunk_row["content"], excerpt):
             return None
         locator = (chunk_id, page, excerpt)
         if locator in seen:
@@ -462,7 +427,7 @@ def _validate_llm_options(
         if type(page) is not int or chunk_id not in evidence_scope.allowed_chunk_ids:
             return None
         chunk_row = evidence_scope.material_by_chunk[chunk_id]
-        if page != chunk_row["page_start"] or not _has_unique_literal_excerpt(
+        if page != chunk_row["page_start"] or not is_unique_literal_excerpt(
             chunk_row["content"], text
         ):
             return None

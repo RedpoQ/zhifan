@@ -388,7 +388,8 @@ GET /api/artifacts/{artifactId}
 
 - `title` / `body` 必填，`body` 映射到领域参数 `body_markdown`。
 - `goalIds` 非空 → **拒绝**（`invalid_arguments`，`argument=goalIds`）。`create_note` 没有目标关联参数，
-  静默丢弃会让调用方以为关联成功。
+  静默丢弃会让调用方以为关联成功。schema 早已不声明该键（#479），执行边按 `additionalProperties`
+  拒绝任何 `goalIds`（空数组同样拒绝，MCP 入口自 #479 起就是如此，#484 让 dispatch 入口一致）。
 - 成功返回 `resource_ids=[noteId]`、`revisions={noteId: revision}`。
 
 ### 7.3 `note.patch`

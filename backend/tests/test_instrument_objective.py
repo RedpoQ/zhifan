@@ -11,8 +11,9 @@ import pytest
 
 from app.services import goal_objective_service as objectives, question_service
 from app.services import instrument_objective_service as instruments
-from app.services import document_processor
+from app.services import document_processor, learning_unit_service
 from app.services.llm_client import LLMRequestError
+from app.services.retrieval_contract import APP_CONDITION
 from app.storage import database
 from app.storage.repositories import insert_question
 from app.storage.history import SupersededScopeError, ensure_instrument_snapshot
@@ -321,3 +322,74 @@ def test_real_bound_review_exact_version_replay_and_reprocess_retention(live):
     assert replay.json()["attemptId"] == validated.json()["attemptId"]
     assert client.post(f"/api/review-tasks/{task}/validate", json={**body, "idempotencyKey": "new-bound-review"}).status_code == 409
     assert client.post(f"/api/questions/{q.id}/answer", json={"answer": q.answer}).status_code == 409
+
+
+# --- #497: the uploaded material's own whitespace must not block admission ---
+
+INGESTED_BODY = (
+    "主动回忆是最有效的学习手段之一，每次检索都会强化下一次检索的通道。"
+    "间隔练习把同样的检索分散到更长的周期里，长期效果并不差于集中练习。"
+)
+
+
+def ingested_objective(db, text):
+    """Seal one Objective over a chunk that carries the uploaded file's bytes.
+
+    Ingestion canonicalises the LearningUnit refs (``_build_source_refs``) while
+    the frozen grounding keeps the chunk text verbatim, so this is the shape a
+    real Markdown upload produces.
+    """
+    refs = learning_unit_service._build_source_refs(
+        [{"id": "d1-c1", "page_start": 1, "content": text}])
+    with closing(database.get_connection(db)) as conn, conn:
+        conn.execute("UPDATE chunks SET content = ? WHERE id = 'd1-c1'", (text,))
+        conn.execute(
+            "UPDATE learning_units SET source_refs_json = ? WHERE id = 'd1-u1'",
+            (json.dumps([{"page": r.page, "excerpt": r.excerpt, "chunkId": r.chunkId} for r in refs],
+                        ensure_ascii=False),),
+        )
+    return objectives.create_objective_version(
+        objectives.prepare_objective(
+            action_text="回忆并写出", content_text="检索练习的长期效果",
+            condition=APP_CONDITION,
+            criterion={"type": "retrieval_text_set_v1", "responseMode": "text",
+                       "completion": "all_required",
+                       "requiredElements": [{"id": "e1", "acceptedTexts": [text]}]},
+            sources=(objectives.GroundingSelection("d1", "r1", "d1-u1", ("d1-c1",)),),
+        ),
+        db_path=db,
+    )
+
+
+@pytest.mark.parametrize("text", [
+    INGESTED_BODY + "\n",
+    INGESTED_BODY.replace("。", "。\r\n") + "\r\n",
+    INGESTED_BODY + "  \n",
+    INGESTED_BODY + "\u3000",
+    INGESTED_BODY + "\u00a0\n",
+    "\ufeff" + INGESTED_BODY + "\n",
+], ids=["trailing-lf", "crlf", "trailing-space", "ideographic-space", "nbsp", "bom"])
+def test_ingested_chunk_whitespace_keeps_the_instrument_admissible(db, text):
+    """A locator excerpt equal to the whole chunk is admissible in any byte form.
+
+    The frozen grounding must stay verbatim (freshness and the instrument
+    snapshot compare those bytes), so admission is what accepts the material's
+    own trailing whitespace instead of the write side rewriting it.
+    """
+    ov = ingested_objective(db, text)
+    generated = instruments.generate_questions_for_objective(ov["id"], "d1-u1", db_path=db)
+    assert [source["text"] for source in json.loads(ov["grounding_snapshot_json"])["sources"]] == [text]
+    assert [ref["excerpt"] for ref in generated[0].evaluation["retrievalTask"]["materialScope"]] == [text]
+    question_service.save_questions(generated, db_path=db)
+    assert row(db, generated[0].id)["objective_version_id"] == ov["id"]
+
+
+def test_padding_that_is_not_the_material_is_still_refused(db):
+    """Only the verbatim whole-chunk excerpt is admitted, never a padded guess."""
+    ov = ingested_objective(db, INGESTED_BODY + "\n")
+    generated = instruments.generate_questions_for_objective(ov["id"], "d1-u1", db_path=db)
+    generated[0].source_refs[0]["excerpt"] = INGESTED_BODY + "  "
+    with pytest.raises(ValueError):
+        question_service.save_questions(generated, db_path=db)
+    with closing(database.get_connection(db)) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM questions").fetchone()[0] == 0
