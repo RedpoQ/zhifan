@@ -26,6 +26,7 @@ from typing import Any, Mapping
 import httpx
 import pytest
 
+from app.services import model_budget
 from app.services.agent.provider_probe import probe_connection
 from app.services.agent.provider_service import (
     AUTH_STATUS_READY,
@@ -212,7 +213,7 @@ class TestDirectClient:
         monkeypatch.setattr("app.services.llm_client.httpx.Client", recorded_client)
         client = DeepSeekClient(api_key="sk-fixture", base_url=OPENCODE_APEX)
 
-        client.answer_with_context(question="Q", context="C")
+        client.answer_with_context(question="Q", context="C", budget=model_budget.EXPLAINER)
 
         sent = recorded_client.seen[-1]["headers"]
         assert sent[OPENCODE_SESSION_HEADER] == default_session_id()
@@ -225,8 +226,8 @@ class TestDirectClient:
         monkeypatch.setattr("app.services.llm_client.httpx.Client", recorded_client)
         client = DeepSeekClient(api_key="sk-fixture", base_url=OPENCODE_APEX)
 
-        client.answer_with_context(question="Q1", context="C1")
-        client.answer_with_context(question="Q2", context="C2")
+        client.answer_with_context(question="Q1", context="C1", budget=model_budget.EXPLAINER)
+        client.answer_with_context(question="Q2", context="C2", budget=model_budget.EXPLAINER)
 
         first, second = (call["headers"] for call in recorded_client.seen)
         assert first[OPENCODE_SESSION_HEADER] == second[OPENCODE_SESSION_HEADER]
@@ -240,7 +241,7 @@ class TestDirectClient:
             api_key="sk-fixture", base_url="https://api.deepseek.com"
         )
 
-        client.answer_with_context(question="Q", context="C")
+        client.answer_with_context(question="Q", context="C", budget=model_budget.EXPLAINER)
 
         assert OPENCODE_SESSION_HEADER not in recorded_client.seen[-1]["headers"]
 

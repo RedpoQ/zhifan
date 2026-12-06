@@ -57,6 +57,7 @@
 | 桌面配置与凭据 | 配置读写、密钥存储与迁移。**Provider 配置不在本模块**：2026-11-13 的 ADR（`docs/DECISIONS.md`「Agent Provider 配置统一」）之后 `agent_providers` 是唯一事实源，归 `app/services/agent/provider_service.py`（它的「测试连接」请求与报告在 `app/services/agent/provider_probe.py`，无自有状态、不形成第二套判定）；本模块的 `llm` 段只剩迁移源与回滚备份 | 配置文件与 secret store 内容；迁移只在启动期发生 | `load_config`、`save_config`、`migrate_legacy_credentials`、`secret_store.*` | `app/services/desktop_config_service.py`、`secret_store.py`、`private_files.py`、`llm_client.py` |
 | 活动与观察 | 学习活动、外部学习记录、观察事实的追加与只读查询 | `learning_activities` / `activity_resources` / `activity_goals` / `external_learning_records` / `learning_observations` | `start_activity`、`complete_activity`、`record_observation`、`record_external_learning`、`list_observations`、`list_legacy_observation_refs` | `app/services/activity_service.py`、`app/storage/activity_repository.py` |
 | 模型可用性 | 判断当前是否可调用模型、选择实际客户端并解释不可用原因；keyless provider 按可用处理 | 无持久状态；拥有统一模型可用性判定及 `MODEL_NOT_CONFIGURED` 的 `reason` / `settingsPath` 响应形状 | `resolve`、`require_client`、`client_if_available` | `app/services/model_access.py` |
+| 模型调用预算 | **每个模型动作**的完成预算、超时与尝试次数的唯一声明（#527）：客户端与调用点都不持有数字，前端等待窗口由这张表生成 | 无持久状态；拥有 `Budget` 行的数值，以及「哪条路由的等待覆盖几次尝试」 | `EXPLAINER`、`QUESTION_GENERATION`、`PRACTICE_PACK`、`CHAT_PROBE` 等行、`ACTIONS`、`BY_ACTION`、`Budget` | `app/services/model_budget.py`（前端产物 `frontend/src/lib/model-budgets.generated.ts`，生成脚本 `backend/scripts/generate_model_budgets.py`，机检 G13） |
 | Agent 工具策略快照 | 按 run 的显式工具选择与目录可用性生成不可变的只读允许/拒绝判定；这是判定 owner，不是授权 owner，授权与执行仍归 `ActionDispatcher` | 无持久状态；拥有 `ToolPolicySnapshot` 与每工具 `ToolPolicyDecision` 的只读判定结果，不拥有授权或写入状态 | `create_tool_policy_snapshot`、`ToolPolicySnapshot.decision_for` | `app/services/agent/policy_snapshot.py` |
 | Agent 域 | run 状态机与唯一终态提交、对话消息日志、事件流、动作确认与授权、Provider 配置与选择、用量记账、运行时装配与 DSH 适配、学习上下文解析与提示词渲染 | `agent_runs`/`run_events`/`conversations`/`messages`/`agent_actions`/`agent_authorizations`/`provider_calls`/`agent_providers`/`agent_settings`；**run 终态与 assistant 消息在同一事务提交**（`AgentStore.settle_run`，`docs/decisions/ADR-agent-learning-loop-continuity.md`） | `RunService`、`ConversationService`（含 `history_for_prompt`/`ConversationRunRecorder`）、`ActionDispatcher`、`ProviderConfigService`、`UsageService`、`register_persisted_runtime`、`resolve_learning_context`、`render_prompt` | `app/services/agent/`、`app/services/agent_store_sqlite.py`、`app/storage/agent_repository.py` |
 | 学习线程域 | 一次持续学习的指针与确认：线程、断点、下一步、对象关联、挑战、命令收据。**不保存内容副本**：正文在笔记、来源在资料、题目与作答在复习会话、对话在 Agent 存储。每个命令一个事务；跨 owner 写入复用对方 `*_in_tx` 组合入口 | `study_threads`/`study_thread_checkpoints`/`study_thread_challenges`/`study_thread_receipts`（m0020–m0022） | `create_thread`、`update_thread`、`append_checkpoint`、`start_challenge`、`submit_challenge`、`seal_objective_version`、`get_thread_bundle`、`due_review_batch` | `app/services/study_thread_service.py`、`study_thread_objective.py`、`app/storage/study_thread_repository.py`、`app/api/study_threads.py` |
@@ -278,6 +279,10 @@ revision，并提交 SQLite 中的新指针。候选发布后，打开事务、�
    `UploadPage` 的上传相位机形状相近但语义不同，仍留在页面内。抽象前提是有第二个真实调用方。
 4. **不造没有调用方的通用工具**。新增 `lib/*`、`services/*` 模块必须当场有使用点。
 5. **不新增第二套同义入口**。只读连接、HTTP 客户端、桌面命令、会话读写、路由形状各自只能有一个入口。
+6. **一个模型动作只有一份预算**。完成预算、超时与尝试次数只在
+   `app/services/model_budget.py`；客户端与调用点都不持有数字，前端窗口由该表生成
+   （`frontend/src/lib/model-budgets.generated.ts`）。换供应商属于 provider 选择，
+   不是换预算；要改数字就改那一行并附实测（G13 机检）。
 
 ## 6. 状态与事务
 

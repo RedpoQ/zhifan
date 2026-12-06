@@ -80,10 +80,6 @@ DISABLED_MESSAGE = (
     "远程模型已被关闭（ZHIFAN_LLM_ENABLED=0）：开启后重试；无需模型的功能不受影响。"
 )
 
-#: Generation wants room for a whole batch of candidates; the grounded AI task
-#: path asked for the same budget before this module existed.
-_MAX_TOKENS = 2400
-
 
 @dataclass(frozen=True, slots=True)
 class ModelAccess:
@@ -271,11 +267,14 @@ def _provider_access() -> _ProviderAccess:
 
 def _client_for(access: _ProviderAccess) -> LLMClient | None:
     try:
+        # No completion budget and no timeout here: both belong to the action that
+        # makes the call (:mod:`app.services.model_budget`). A client-level default
+        # is what gave four actions 2400/30 s on this path and 1200/30 s on the
+        # environment path before #527.
         return DeepSeekClient(
             api_key=access.api_key,
             base_url=access.base_url,
             model=access.model,
-            max_tokens=_MAX_TOKENS,
             stream=False,
         )
     except LLMConfigurationError as exc:

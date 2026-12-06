@@ -11,6 +11,7 @@ from typing import Any
 import httpx
 import pytest
 
+from app.services.model_budget import Budget
 from app.services.llm_client import (
     DeepSeekClient,
     LLMClientError,
@@ -22,6 +23,9 @@ from app.services.llm_client import (
     LLMResponseError,
     NotConfiguredLLMClient,
 )
+
+#: 本次调用用的预算行。适配器只读这一行的值，环境变量不再决定任何预算（#527）。
+BUDGET = Budget(action="test", max_tokens=1200, timeout_seconds=30.0)
 
 
 # ---------------------------------------------------------------------------
@@ -121,45 +125,33 @@ class TestFromEnv:
         monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-test")
         monkeypatch.delenv("DEEPSEEK_BASE_URL", raising=False)
         monkeypatch.delenv("DEEPSEEK_MODEL", raising=False)
-        monkeypatch.delenv("DEEPSEEK_TIMEOUT_SECONDS", raising=False)
-        monkeypatch.delenv("DEEPSEEK_MAX_TOKENS", raising=False)
         monkeypatch.delenv("DEEPSEEK_TEMPERATURE", raising=False)
         monkeypatch.delenv("ZHIFAN_LLM_API_KEY", raising=False)
         monkeypatch.delenv("ZHIFAN_LLM_BASE_URL", raising=False)
         monkeypatch.delenv("ZHIFAN_LLM_MODEL", raising=False)
-        monkeypatch.delenv("ZHIFAN_LLM_TIMEOUT_SECONDS", raising=False)
-        monkeypatch.delenv("ZHIFAN_LLM_MAX_TOKENS", raising=False)
         monkeypatch.delenv("ZHIFAN_LLM_TEMPERATURE", raising=False)
 
         client = DeepSeekClient.from_env()
         assert client._api_key == "sk-test"
         assert client._base_url == "https://api.deepseek.com"
         assert client._model == "deepseek-v4-flash"
-        assert client._timeout_seconds == 30
-        assert client._max_tokens == 1200
         assert client._temperature == pytest.approx(0.2)
 
     def test_custom_env_vars(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-custom")
         monkeypatch.setenv("DEEPSEEK_BASE_URL", "https://custom.api.com/v1")
         monkeypatch.setenv("DEEPSEEK_MODEL", "deepseek-v4-pro")
-        monkeypatch.setenv("DEEPSEEK_TIMEOUT_SECONDS", "60")
-        monkeypatch.setenv("DEEPSEEK_MAX_TOKENS", "2000")
         monkeypatch.setenv("DEEPSEEK_TEMPERATURE", "0.5")
 
         client = DeepSeekClient.from_env()
         assert client._api_key == "sk-custom"
         assert client._base_url == "https://custom.api.com/v1"
         assert client._model == "deepseek-v4-pro"
-        assert client._timeout_seconds == 60
-        assert client._max_tokens == 2000
         assert client._temperature == pytest.approx(0.5)
 
     @pytest.mark.parametrize(
         ("var_name", "raw_value"),
         [
-            ("DEEPSEEK_TIMEOUT_SECONDS", "abc"),
-            ("DEEPSEEK_MAX_TOKENS", "abc"),
             ("DEEPSEEK_TEMPERATURE", "abc"),
         ],
     )
@@ -178,8 +170,6 @@ class TestFromEnv:
     @pytest.mark.parametrize(
         ("var_name", "raw_value"),
         [
-            ("DEEPSEEK_TIMEOUT_SECONDS", "0"),
-            ("DEEPSEEK_MAX_TOKENS", "0"),
             ("DEEPSEEK_TEMPERATURE", "-1"),
         ],
     )
@@ -302,11 +292,7 @@ class TestZhifanLlmFallback:
     def _clear_all_numeric_env(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """清除所有数字型环境变量，避免跨测试污染。"""
         for name in (
-            "DEEPSEEK_TIMEOUT_SECONDS",
-            "DEEPSEEK_MAX_TOKENS",
             "DEEPSEEK_TEMPERATURE",
-            "ZHIFAN_LLM_TIMEOUT_SECONDS",
-            "ZHIFAN_LLM_MAX_TOKENS",
             "ZHIFAN_LLM_TEMPERATURE",
             "ZHIFAN_LLM_MAX_COMPLETION_TOKENS",
             "ZHIFAN_LLM_THINKING",
@@ -317,25 +303,21 @@ class TestZhifanLlmFallback:
         ):
             monkeypatch.delenv(name, raising=False)
 
-    def test_from_env_uses_zhifan_timeout(
+    def test_from_env_ignores_budget_and_timeout_env(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        """The removed knobs cannot come back as a silent second budget (#527)."""
         monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-test")
         self._clear_all_numeric_env(monkeypatch)
+        monkeypatch.setenv("DEEPSEEK_TIMEOUT_SECONDS", "45")
         monkeypatch.setenv("ZHIFAN_LLM_TIMEOUT_SECONDS", "90")
-
-        client = DeepSeekClient.from_env()
-        assert client._timeout_seconds == 90
-
-    def test_from_env_uses_zhifan_max_tokens(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-test")
-        self._clear_all_numeric_env(monkeypatch)
+        monkeypatch.setenv("DEEPSEEK_MAX_TOKENS", "2000")
         monkeypatch.setenv("ZHIFAN_LLM_MAX_TOKENS", "4000")
 
         client = DeepSeekClient.from_env()
-        assert client._max_tokens == 4000
+
+        assert not hasattr(client, "_timeout_seconds")
+        assert not hasattr(client, "_max_tokens")
 
     def test_from_env_uses_zhifan_temperature(
         self, monkeypatch: pytest.MonkeyPatch
@@ -346,28 +328,6 @@ class TestZhifanLlmFallback:
 
         client = DeepSeekClient.from_env()
         assert client._temperature == pytest.approx(0.7)
-
-    def test_from_env_deepseek_timeout_priority(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-test")
-        self._clear_all_numeric_env(monkeypatch)
-        monkeypatch.setenv("DEEPSEEK_TIMEOUT_SECONDS", "45")
-        monkeypatch.setenv("ZHIFAN_LLM_TIMEOUT_SECONDS", "90")
-
-        client = DeepSeekClient.from_env()
-        assert client._timeout_seconds == 45
-
-    def test_from_env_deepseek_max_tokens_priority(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-test")
-        self._clear_all_numeric_env(monkeypatch)
-        monkeypatch.setenv("DEEPSEEK_MAX_TOKENS", "2000")
-        monkeypatch.setenv("ZHIFAN_LLM_MAX_TOKENS", "4000")
-
-        client = DeepSeekClient.from_env()
-        assert client._max_tokens == 2000
 
     def test_from_env_deepseek_temperature_priority(
         self, monkeypatch: pytest.MonkeyPatch
@@ -387,8 +347,6 @@ class TestZhifanLlmFallback:
         self._clear_all_numeric_env(monkeypatch)
 
         client = DeepSeekClient.from_env()
-        assert client._timeout_seconds == 30
-        assert client._max_tokens == 1200
         assert client._temperature == pytest.approx(0.2)
 
 
@@ -475,7 +433,7 @@ class TestAnswerSuccess:
         )
         client = DeepSeekClient(api_key="sk-test")
         result = client.answer_with_context(
-            question="什么是机器学习？", context="some context"
+            question="什么是机器学习？", context="some context", budget=BUDGET
         )
         assert result == "测试回答"
 
@@ -496,7 +454,7 @@ class TestAnswerSuccess:
             "app.services.llm_client.httpx.Client", _CaptureClient
         )
         client = DeepSeekClient(api_key="sk-test")
-        client.answer_with_context(question="Q", context="C")
+        client.answer_with_context(question="Q", context="C", budget=BUDGET)
         assert captured["url"] == "https://api.deepseek.com/chat/completions"
 
     def test_request_headers_contain_bearer(
@@ -516,7 +474,7 @@ class TestAnswerSuccess:
             "app.services.llm_client.httpx.Client", _CaptureClient
         )
         client = DeepSeekClient(api_key="sk-secret-key")
-        client.answer_with_context(question="Q", context="C")
+        client.answer_with_context(question="Q", context="C", budget=BUDGET)
         assert captured["headers"]["Authorization"] == "Bearer sk-secret-key"
         assert captured["headers"]["Content-Type"] == "application/json"
 
@@ -540,9 +498,12 @@ class TestAnswerSuccess:
             api_key="sk-test",
             model="deepseek-v4-pro",
             temperature=0.5,
-            max_tokens=2000,
         )
-        client.answer_with_context(question="my question", context="my context")
+        client.answer_with_context(
+            question="my question",
+            context="my context",
+            budget=Budget(action="test", max_tokens=2000, timeout_seconds=30.0),
+        )
 
         payload = captured["json"]
         assert payload["model"] == "deepseek-v4-pro"
@@ -579,7 +540,7 @@ class TestRequestErrors:
         )
         client = DeepSeekClient(api_key="sk-test")
         with pytest.raises(LLMRequestError, match="超时"):
-            client.answer_with_context(question="Q", context="C")
+            client.answer_with_context(question="Q", context="C", budget=BUDGET)
 
     def test_network_error_raises_request_error(
         self, monkeypatch: pytest.MonkeyPatch
@@ -592,7 +553,7 @@ class TestRequestErrors:
         )
         client = DeepSeekClient(api_key="sk-test")
         with pytest.raises(LLMRequestError, match="请求异常"):
-            client.answer_with_context(question="Q", context="C")
+            client.answer_with_context(question="Q", context="C", budget=BUDGET)
 
     @pytest.mark.parametrize("status_code", [400, 401, 402, 422, 429, 500, 503])
     def test_http_error_raises_request_error(
@@ -606,7 +567,7 @@ class TestRequestErrors:
         )
         client = DeepSeekClient(api_key="sk-test")
         with pytest.raises(LLMRequestError, match=str(status_code)):
-            client.answer_with_context(question="Q", context="C")
+            client.answer_with_context(question="Q", context="C", budget=BUDGET)
 
 
 # ---------------------------------------------------------------------------
@@ -626,7 +587,7 @@ class TestResponseErrors:
         )
         client = DeepSeekClient(api_key="sk-test")
         with pytest.raises(LLMResponseError, match="JSON"):
-            client.answer_with_context(question="Q", context="C")
+            client.answer_with_context(question="Q", context="C", budget=BUDGET)
 
     def test_missing_choices_raises(
         self, monkeypatch: pytest.MonkeyPatch
@@ -639,7 +600,7 @@ class TestResponseErrors:
         )
         client = DeepSeekClient(api_key="sk-test")
         with pytest.raises(LLMResponseError, match="choices"):
-            client.answer_with_context(question="Q", context="C")
+            client.answer_with_context(question="Q", context="C", budget=BUDGET)
 
     def test_empty_choices_raises(
         self, monkeypatch: pytest.MonkeyPatch
@@ -652,7 +613,7 @@ class TestResponseErrors:
         )
         client = DeepSeekClient(api_key="sk-test")
         with pytest.raises(LLMResponseError, match="choices"):
-            client.answer_with_context(question="Q", context="C")
+            client.answer_with_context(question="Q", context="C", budget=BUDGET)
 
     def test_missing_message_raises(
         self, monkeypatch: pytest.MonkeyPatch
@@ -665,7 +626,7 @@ class TestResponseErrors:
         )
         client = DeepSeekClient(api_key="sk-test")
         with pytest.raises(LLMResponseError, match="message"):
-            client.answer_with_context(question="Q", context="C")
+            client.answer_with_context(question="Q", context="C", budget=BUDGET)
 
     def test_missing_content_raises(
         self, monkeypatch: pytest.MonkeyPatch
@@ -681,14 +642,14 @@ class TestResponseErrors:
         )
         client = DeepSeekClient(api_key="sk-test")
         with pytest.raises(LLMResponseError, match="content"):
-            client.answer_with_context(question="Q", context="C")
+            client.answer_with_context(question="Q", context="C", budget=BUDGET)
 
 
 def test_not_configured_client_raises_llm_client_error() -> None:
     client = NotConfiguredLLMClient()
 
     with pytest.raises(LLMClientError, match="LLM 未配置"):
-        client.answer_with_context(question="Q", context="C")
+        client.answer_with_context(question="Q", context="C", budget=BUDGET)
 
     def test_none_content_raises(
         self, monkeypatch: pytest.MonkeyPatch
@@ -709,7 +670,7 @@ def test_not_configured_client_raises_llm_client_error() -> None:
         )
         client = DeepSeekClient(api_key="sk-test")
         with pytest.raises(LLMResponseError, match="content"):
-            client.answer_with_context(question="Q", context="C")
+            client.answer_with_context(question="Q", context="C", budget=BUDGET)
 
     def test_blank_content_raises(
         self, monkeypatch: pytest.MonkeyPatch
@@ -730,7 +691,7 @@ def test_not_configured_client_raises_llm_client_error() -> None:
         )
         client = DeepSeekClient(api_key="sk-test")
         with pytest.raises(LLMResponseError, match="content"):
-            client.answer_with_context(question="Q", context="C")
+            client.answer_with_context(question="Q", context="C", budget=BUDGET)
 
 
 # ---------------------------------------------------------------------------
@@ -793,13 +754,13 @@ class TestThinkingAndMaxCompletionTokens:
             "app.services.llm_client.httpx.Client", _CaptureClient
         )
         client = DeepSeekClient(
-            api_key="sk-test", max_completion_tokens=4096
+            api_key="sk-test", max_completion_tokens_key=True
         )
-        client.answer_with_context(question="Q", context="C")
+        client.answer_with_context(question="Q", context="C", budget=BUDGET)
 
         payload = captured["json"]
-        assert payload["max_completion_tokens"] == 4096
-        # max_completion_tokens 设置时不发送 max_tokens
+        # 键换了，数字还是动作声明的那一个（#527）
+        assert payload["max_completion_tokens"] == BUDGET.max_tokens
         assert "max_tokens" not in payload
 
     def test_max_completion_tokens_not_in_payload_when_none(
@@ -819,7 +780,7 @@ class TestThinkingAndMaxCompletionTokens:
             "app.services.llm_client.httpx.Client", _CaptureClient
         )
         client = DeepSeekClient(api_key="sk-test")
-        client.answer_with_context(question="Q", context="C")
+        client.answer_with_context(question="Q", context="C", budget=BUDGET)
 
         assert "max_completion_tokens" not in captured["json"]
 
@@ -840,7 +801,7 @@ class TestThinkingAndMaxCompletionTokens:
             "app.services.llm_client.httpx.Client", _CaptureClient
         )
         client = DeepSeekClient(api_key="sk-test", thinking="disabled")
-        client.answer_with_context(question="Q", context="C")
+        client.answer_with_context(question="Q", context="C", budget=BUDGET)
 
         assert captured["json"]["thinking"] == {"type": "disabled"}
 
@@ -861,7 +822,7 @@ class TestThinkingAndMaxCompletionTokens:
             "app.services.llm_client.httpx.Client", _CaptureClient
         )
         client = DeepSeekClient(api_key="sk-test")
-        client.answer_with_context(question="Q", context="C")
+        client.answer_with_context(question="Q", context="C", budget=BUDGET)
 
         assert "thinking" not in captured["json"]
 
@@ -873,7 +834,8 @@ class TestThinkingAndMaxCompletionTokens:
         monkeypatch.setenv("ZHIFAN_LLM_MAX_COMPLETION_TOKENS", "4096")
 
         client = DeepSeekClient.from_env()
-        assert client._max_completion_tokens == 4096
+        # 只为换键：环境变量里的值不再是预算
+        assert client._max_completion_tokens_key is True
 
     def test_from_env_reads_thinking_disabled(
         self, monkeypatch: pytest.MonkeyPatch
@@ -892,7 +854,7 @@ class TestThinkingAndMaxCompletionTokens:
         self._clear_thinking_env(monkeypatch)
 
         client = DeepSeekClient.from_env()
-        assert client._max_completion_tokens is None
+        assert client._max_completion_tokens_key is False
 
     def test_from_env_thinking_none_when_not_set(
         self, monkeypatch: pytest.MonkeyPatch
@@ -913,22 +875,10 @@ class TestThinkingAndMaxCompletionTokens:
         with pytest.raises(LLMConfigurationError, match="ZHIFAN_LLM_THINKING"):
             DeepSeekClient.from_env()
 
-    def test_from_env_invalid_max_completion_tokens_raises(
+    def test_env_completion_tokens_value_is_not_a_budget(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-test")
-        self._clear_thinking_env(monkeypatch)
-        monkeypatch.setenv("ZHIFAN_LLM_MAX_COMPLETION_TOKENS", "abc")
-
-        with pytest.raises(
-            LLMConfigurationError, match="ZHIFAN_LLM_MAX_COMPLETION_TOKENS"
-        ):
-            DeepSeekClient.from_env()
-
-    def test_max_completion_tokens_excludes_max_tokens(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """max_completion_tokens 设置时，max_tokens 不进入 payload。"""
+        """The switch changes the key; the number still comes from the action."""
         captured: dict[str, Any] = {}
 
         class _CaptureClient:
@@ -939,18 +889,18 @@ class TestThinkingAndMaxCompletionTokens:
                 captured["json"] = kwargs.get("json", {})
                 return _ok_response()
 
+        monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-test")
+        self._clear_thinking_env(monkeypatch)
+        monkeypatch.setenv("ZHIFAN_LLM_MAX_COMPLETION_TOKENS", "4096")
         monkeypatch.setattr(
             "app.services.llm_client.httpx.Client", _CaptureClient
         )
-        client = DeepSeekClient(
-            api_key="sk-test",
-            max_tokens=1200,
-            max_completion_tokens=4096,
-        )
-        client.answer_with_context(question="Q", context="C")
+
+        client = DeepSeekClient.from_env()
+        client.answer_with_context(question="Q", context="C", budget=BUDGET)
 
         payload = captured["json"]
-        assert payload["max_completion_tokens"] == 4096
+        assert payload["max_completion_tokens"] == BUDGET.max_tokens
         assert "max_tokens" not in payload
 
 
@@ -979,7 +929,7 @@ class TestTopPAndStream:
             "app.services.llm_client.httpx.Client", _CaptureClient
         )
         client = DeepSeekClient(api_key="sk-test", top_p=0.95)
-        client.answer_with_context(question="Q", context="C")
+        client.answer_with_context(question="Q", context="C", budget=BUDGET)
 
         assert captured["json"]["top_p"] == pytest.approx(0.95)
 
@@ -1000,7 +950,7 @@ class TestTopPAndStream:
             "app.services.llm_client.httpx.Client", _CaptureClient
         )
         client = DeepSeekClient(api_key="sk-test")
-        client.answer_with_context(question="Q", context="C")
+        client.answer_with_context(question="Q", context="C", budget=BUDGET)
 
         assert "top_p" not in captured["json"]
 
@@ -1021,7 +971,7 @@ class TestTopPAndStream:
             "app.services.llm_client.httpx.Client", _CaptureClient
         )
         client = DeepSeekClient(api_key="sk-test", stream=False)
-        client.answer_with_context(question="Q", context="C")
+        client.answer_with_context(question="Q", context="C", budget=BUDGET)
 
         assert captured["json"]["stream"] is False
 
@@ -1042,7 +992,7 @@ class TestTopPAndStream:
             "app.services.llm_client.httpx.Client", _CaptureClient
         )
         client = DeepSeekClient(api_key="sk-test")
-        client.answer_with_context(question="Q", context="C")
+        client.answer_with_context(question="Q", context="C", budget=BUDGET)
 
         assert captured["json"]["stream"] is False
 
@@ -1117,7 +1067,7 @@ class TestDebugPayload:
             lambda **kw: _FakeClient(_ok_response(), **kw),
         )
         client = DeepSeekClient(api_key="sk-super-secret-key")
-        client.answer_with_context(question="Q", context="C")
+        client.answer_with_context(question="Q", context="C", budget=BUDGET)
 
         captured = capsys.readouterr().out
         assert "sk-super-secret-key" not in captured
@@ -1132,7 +1082,7 @@ class TestDebugPayload:
             lambda **kw: _FakeClient(_ok_response(), **kw),
         )
         client = DeepSeekClient(api_key="sk-test")
-        client.answer_with_context(question="secret question", context="secret context")
+        client.answer_with_context(question="secret question", context="secret context", budget=BUDGET)
 
         captured = capsys.readouterr().out
         assert "secret question" not in captured
@@ -1147,7 +1097,7 @@ class TestDebugPayload:
             lambda **kw: _FakeClient(_ok_response(), **kw),
         )
         client = DeepSeekClient(api_key="sk-test", model="mimo-v2.5")
-        client.answer_with_context(question="Q", context="C")
+        client.answer_with_context(question="Q", context="C", budget=BUDGET)
 
         captured = capsys.readouterr().out
         assert "mimo-v2.5" in captured
@@ -1161,12 +1111,12 @@ class TestDebugPayload:
             lambda **kw: _FakeClient(_ok_response(), **kw),
         )
         client = DeepSeekClient(
-            api_key="sk-test", max_completion_tokens=4096, thinking="disabled"
+            api_key="sk-test", max_completion_tokens_key=True, thinking="disabled"
         )
-        client.answer_with_context(question="Q", context="C")
+        client.answer_with_context(question="Q", context="C", budget=BUDGET)
 
         captured = capsys.readouterr().out
-        assert "4096" in captured
+        assert str(BUDGET.max_tokens) in captured
         assert "disabled" in captured
         # max_tokens 不应出现（被 max_completion_tokens 替代）
         assert "has_max_tokens: False" in captured
@@ -1180,7 +1130,7 @@ class TestDebugPayload:
             lambda **kw: _FakeClient(_ok_response(), **kw),
         )
         client = DeepSeekClient(api_key="sk-test")
-        client.answer_with_context(question="Q", context="C")
+        client.answer_with_context(question="Q", context="C", budget=BUDGET)
 
         captured = capsys.readouterr().out
         assert "llm_payload_debug" not in captured
@@ -1216,7 +1166,7 @@ class TestResponseFormat:
         client = DeepSeekClient(
             api_key="sk-test", response_format="json_object"
         )
-        client.answer_with_context(question="Q", context="C")
+        client.answer_with_context(question="Q", context="C", budget=BUDGET)
 
         assert captured["json"]["response_format"] == {"type": "json_object"}
 
@@ -1237,7 +1187,7 @@ class TestResponseFormat:
             "app.services.llm_client.httpx.Client", _CaptureClient
         )
         client = DeepSeekClient(api_key="sk-test")
-        client.answer_with_context(question="Q", context="C")
+        client.answer_with_context(question="Q", context="C", budget=BUDGET)
 
         assert "response_format" not in captured["json"]
 
@@ -1283,7 +1233,7 @@ class TestResponseFormat:
         client = DeepSeekClient(
             api_key="sk-test", response_format="json_object"
         )
-        client.answer_with_context(question="Q", context="C")
+        client.answer_with_context(question="Q", context="C", budget=BUDGET)
 
         captured = capsys.readouterr().out
         assert "has_response_format: True" in captured

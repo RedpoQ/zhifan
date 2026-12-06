@@ -16,6 +16,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from app.services import model_budget
 from app.services.llm_client import LLMClient, LLMClientError, NotConfiguredLLMClient
 from app.services.local_retrieval import ChunkSearchResult, search_chunks
 
@@ -122,7 +123,9 @@ def ask_document_question(
     client = llm_client if llm_client is not None else NotConfiguredLLMClient()
 
     try:
-        answer = client.answer_with_context(question=question, context=context)
+        answer = client.answer_with_context(
+            question=question, context=context, budget=model_budget.DOCUMENT_ANSWER
+        )
     except LLMClientError as exc:
         return DocumentAnswer(
             document_id=document_id,

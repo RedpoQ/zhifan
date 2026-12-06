@@ -186,9 +186,11 @@ def test_pack_generation_asks_for_its_own_budget(monkeypatch) -> None:
     The pack is one structured answer for three questions with an explanation on
     every option. With the generic 30 s timeout / small completion budget the
     gateway answered nothing in time and the user saw
-    ``MODEL_GENERATION_FAILED (details.reason=LLMRequestError)``. The call has to
-    ask for room of its own, the same way the explainer does since #447.
+    ``MODEL_GENERATION_FAILED (details.reason=LLMRequestError)``. The call
+    carries its action's row (``model_budget.PRACTICE_PACK``), which is where the
+    room is declared since #527 -- not a pair of numbers at the call site.
     """
+    from app.services import model_budget
     from app.services import study_thread_coaching as coaching
 
     seen: dict = {}
@@ -213,5 +215,6 @@ def test_pack_generation_asks_for_its_own_budget(monkeypatch) -> None:
     except Exception:  # noqa: BLE001 - the budget is captured before parsing
         pass
 
-    assert seen.get("max_tokens", 0) >= 4000
-    assert seen.get("timeout_seconds", 0) >= 120
+    assert seen.get("budget") is model_budget.PRACTICE_PACK
+    assert model_budget.PRACTICE_PACK.max_tokens >= 4000
+    assert model_budget.PRACTICE_PACK.timeout_seconds >= 120

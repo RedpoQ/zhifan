@@ -29,6 +29,7 @@ import pytest
 from app.services import artifact_service
 from app.services import interactive_explainer_service as explainer
 from app.services import model_access
+from app.services import model_budget
 from app.services.explainer_demo_contract import DEMO_CAPABILITY_VERSION, PARAM_READOUTS
 from app.services.explainer_demo_templates import render_mechanism_html, render_param_html
 from app.storage import database, init_database
@@ -1847,8 +1848,9 @@ def test_explainer_asks_for_a_budget_big_enough_for_a_structured_answer(monkeypa
         db_path=Path("unused.sqlite3"),
     )
 
-    assert seen["max_tokens"] >= 6000
-    assert seen["timeout_seconds"] >= 120
+    assert seen["budget"] is model_budget.EXPLAINER
+    assert model_budget.EXPLAINER.max_tokens >= 6000
+    assert model_budget.EXPLAINER.timeout_seconds >= 120
 
 
 def test_a_truncated_first_answer_still_degrades_to_steps(monkeypatch) -> None:

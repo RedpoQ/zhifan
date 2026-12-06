@@ -18,11 +18,9 @@ from app.services.llm_client import (
     LLMResponseError,
     NotConfiguredLLMClient,
 )
-from app.services import model_access
+from app.services import model_budget
 from app.services.question_llm_service import (
     LLMContextChunk,
-    QUESTION_GENERATION_MAX_TOKENS,
-    QUESTION_GENERATION_TIMEOUT_SECONDS,
     generate_question_candidates_with_llm,
 )
 
@@ -506,10 +504,11 @@ def test_prompt_requests_only_json_output() -> None:
 # Measured on the real provider (opencode-go / deepseek-v4.1-flash, 6 questions
 # plus their source_refs): completion_tokens 3811 and 4975 in two runs, of which
 # 2657 / 3936 were reasoning tokens; wall time 33.9 s and 42.6 s. The inherited
-# generic budget (``model_access._MAX_TOKENS = 2400``) stopped the reply at 1272
-# characters, mid-string, and the client default of 30 s cut the replay that
-# needed 33.9 s. Both are budget bugs, so the test asserts the call carries its
-# own numbers instead of "the function was called".
+# generic budget (2400, then ``model_access._MAX_TOKENS``) stopped the reply at
+# 1272 characters, mid-string, and the client default of 30 s cut the replay that
+# needed 33.9 s. Both are budget bugs, so the test asserts the call carries the
+# action's declaration (``model_budget.QUESTION_GENERATION``) instead of "the
+# function was called".
 
 
 class BudgetRecordingClient:
@@ -538,33 +537,30 @@ def test_generation_asks_with_its_own_budget_and_timeout() -> None:
 
     assert len(client.calls) == 1
     sent = client.calls[0]
-    assert sent.get("max_tokens") is not None, (
-        "出题请求没有声明完成预算，会继承 model_access._MAX_TOKENS"
+    budget = sent.get("budget")
+    assert budget is model_budget.QUESTION_GENERATION, (
+        "出题请求没有声明动作预算，客户端会拿自己的默认值"
     )
-    assert sent.get("timeout_seconds") is not None, (
-        "出题请求没有声明超时，会继承 llm_client 的 30 s 默认值"
-    )
-    assert int(sent["max_tokens"]) > model_access._MAX_TOKENS  # type: ignore[arg-type]
-    assert float(sent["timeout_seconds"]) > 30  # type: ignore[arg-type]
+    assert budget.max_tokens > 2400  # type: ignore[union-attr]
+    assert budget.timeout_seconds > 30  # type: ignore[union-attr]
 
 
-def test_generation_sends_the_declared_budget_constants() -> None:
-    """One owner for the numbers: the call sends exactly the module constants."""
+def test_generation_sends_the_declared_row() -> None:
+    """One owner for the numbers: the call sends the registry row itself."""
 
     client = BudgetRecordingClient(json.dumps({"questions": []}))
 
     _run_service(client)
 
-    sent = client.calls[0]
-    assert sent["max_tokens"] == QUESTION_GENERATION_MAX_TOKENS
-    assert sent["timeout_seconds"] == QUESTION_GENERATION_TIMEOUT_SECONDS
+    assert client.calls[0]["budget"] is model_budget.BY_ACTION["question_generation"]
 
 
 def test_budget_covers_measured_six_question_reply() -> None:
     """Keep the number above the measured need (4975 completion tokens)."""
 
-    assert QUESTION_GENERATION_MAX_TOKENS >= 6000
-    assert QUESTION_GENERATION_TIMEOUT_SECONDS >= 60
+    budget = model_budget.QUESTION_GENERATION
+    assert budget.max_tokens >= 6000
+    assert budget.timeout_seconds >= 60
 
 
 def test_truncated_reply_is_reported_as_truncation_with_its_position() -> None:
@@ -583,7 +579,7 @@ def test_truncated_reply_is_reported_as_truncation_with_its_position() -> None:
     message = result.error_message or ""
     assert "finish_reason=length" in message
     assert f"char {excinfo.value.pos}" in message
-    assert str(QUESTION_GENERATION_MAX_TOKENS) in message
+    assert str(model_budget.QUESTION_GENERATION.max_tokens) in message
 
 
 class ReasoningOnlyTruncatedClient:
@@ -607,7 +603,7 @@ def test_reply_that_spent_its_budget_on_reasoning_is_reported_as_truncation() ->
 
     assert result.status == "truncated"
     assert "finish_reason=length" in (result.error_message or "")
-    assert str(QUESTION_GENERATION_MAX_TOKENS) in (result.error_message or "")
+    assert str(model_budget.QUESTION_GENERATION.max_tokens) in (result.error_message or "")
     assert "content 无效" in (result.error_message or "")
 
 

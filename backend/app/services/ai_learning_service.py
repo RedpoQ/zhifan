@@ -8,6 +8,7 @@ import uuid
 from urllib.parse import urlsplit, urlunsplit
 
 from app.services import model_access
+from app.services import model_budget
 from app.services import question_service as questions
 from app.services.document_reading import read_learning_unit
 from app.services.llm_client import (LLMRequestError,
@@ -145,7 +146,9 @@ def generate_ai_tasks(document_id, unit_id, *, db_path):
     context = '\n\n'.join(f"[chunk_id: {cid} | page: {row['page_start']}]\n{row['content']}" for cid, row in scope.material_by_chunk.items())
     started = time.perf_counter()
     try:
-        raw = client.answer_with_context(question=prompt, context=context)
+        raw = client.answer_with_context(
+            question=prompt, context=context, budget=model_budget.AI_LEARNING_TASKS
+        )
     except LLMRequestError as exc:
         from app.services.llm_client import LLMTimeoutError
         code = 'PROVIDER_TIMEOUT' if isinstance(exc, LLMTimeoutError) else 'PROVIDER_REQUEST_FAILED'
