@@ -83,6 +83,28 @@ class RunBudgetExceeded(AgentError):
     code = RunInterrupted.code
 
 
+#: What the run row shows when nobody decided inside the confirmation window.
+#: The window itself is not repeated here: its owner is
+#: ``authorization.DEFAULT_TTL_SECONDS`` and the waiting side names it.
+CONFIRMATION_EXPIRED_MESSAGE = (
+    "这次运行在确认时限内没有等到确认，已经结束：没有执行任何改动。"
+    "需要这个动作的话，请让教练重新发起。"
+)
+
+
+class RunConfirmationExpired(RunInterrupted):
+    """The confirmation window closed before anyone decided.
+
+    The state is ``interrupted``, not ``cancelled``: nothing was cancelled by the
+    user and nothing was executed. The wire code is the same ``RUN_INTERRUPTED``
+    every system-stopped run reports (the frozen table has no entry for this),
+    and the distinct class exists so the terminal event, the run row's message
+    and the log can say *why* instead of leaving a run that waits forever.
+    """
+
+    code = RunInterrupted.code
+
+
 class InvalidTransition(AgentError):
     code = "STALE_CONTEXT"
 
@@ -92,7 +114,9 @@ __all__ = [
     "ConversationBusy",
     "DeliveryAlreadyMade",
     "InvalidTransition",
+    "CONFIRMATION_EXPIRED_MESSAGE",
     "RunBudgetExceeded",
+    "RunConfirmationExpired",
     "RunInterrupted",
     "RunNotActive",
     "RunNotFound",

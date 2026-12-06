@@ -18,11 +18,16 @@ TITLE = "二分查找的循环不变量"
 BODY = "保持 `[lo, hi)` 不变，退出时看 lo。"
 
 
-def _services(db_path: Path):
+def _services(db_path: Path, *, confirmation_window_seconds: float | None = None):
     init_database(db_path)
     store = build_store(db_path)
     catalog = build_default_catalog()
-    services, _, clock = make_services(store=store, db_path=db_path, catalog=catalog)
+    services, _, clock = make_services(
+        store=store,
+        db_path=db_path,
+        catalog=catalog,
+        confirmation_window_seconds=confirmation_window_seconds,
+    )
     return services, store, catalog, clock
 
 
@@ -175,6 +180,48 @@ def test_the_live_wait_uses_the_run_owner_and_a_cancel_is_never_revived(
     services.runs.cancel(run.id)
     after_cancel = services.dispatcher.leave_native_wait(run.id)
     assert after_cancel.state == "cancelled"
+
+
+def test_an_unanswered_confirmation_ends_the_run_instead_of_waiting_forever(
+    tmp_path: Path,
+) -> None:
+    """#149 R-04: the wait is bounded by the confirmation window, and the run ends.
+
+    Before the fix the live wait only stopped when a decision appeared or the run
+    was cancelled, so nobody answering the panel left the run ``awaiting_confirmation``
+    indefinitely (the run budget is only asserted when an event arrives).
+    """
+
+    from app.services.agent.run_errors import CONFIRMATION_EXPIRED_MESSAGE
+
+    db_path = tmp_path / "index" / "zhifan.sqlite3"
+    services, store, _catalog, _clock = _services(db_path, confirmation_window_seconds=0.1)
+    run = _run(services)
+    services.runs.start_run(run.id, adapter=_hang_runtime())
+
+    result = services.dispatcher.execute_live_proposal(
+        run_id=run.id,
+        tool_name="note.create",
+        call_id="call_1",
+        idempotency_key=f"{run.id}:call_1",
+        arguments={"title": TITLE, "body": BODY},
+        should_stop=lambda: False,
+    )
+
+    # Nothing executed, and the caller is told to stop waiting.
+    assert result is None
+    assert _notes(db_path) == []
+    action = store.find_action(run_id=run.id, idempotency_key=f"{run.id}:call_1")
+    assert action is not None and action.status == "proposed"
+
+    # The run left ``awaiting_confirmation`` with a named reason the panel shows.
+    settled = services.runs.get_run(run.id)
+    assert settled.state == "interrupted"
+    assert settled.error_code == "RUN_INTERRUPTED"
+    assert settled.error_message == CONFIRMATION_EXPIRED_MESSAGE
+    terminal = _events(store, run.id)[-1]
+    assert terminal.type == EventType.TERMINAL
+    assert terminal.payload["reason"] == "confirmation-expired"
 
 
 def test_generic_dispatch_cannot_execute_a_live_note_on_a_dsh_run(

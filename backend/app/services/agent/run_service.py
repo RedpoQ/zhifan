@@ -42,16 +42,19 @@ from app.services.agent.policy_snapshot import (
 )
 from app.services.agent.run_errors import (
     AgentError,
+    CONFIRMATION_EXPIRED_MESSAGE,
     ConversationBusy,
     DeliveryAlreadyMade,
     InvalidTransition,
     RunBudgetExceeded,
+    RunConfirmationExpired,
     RunInterrupted,
     RunNotActive,
     RunNotFound,
 )
 from app.services.agent.run_events import RunEventWriter
 from app.services.agent.run_shutdown import stop_runtimes
+from app.services.agent.run_usage import record_settled_run
 from app.services.agent.runtime_adapter import (
     ACTIVE_RUN_STATES,
     FINISH_REASON_TO_STATE,
@@ -414,6 +417,25 @@ class RunService:
         )
         return updated or self.get_run(run_id)
 
+    def expire_confirmation_wait(self, run_id: str) -> RunRecord:
+        """End a run whose confirmation window closed with nobody deciding.
+
+        The waiting side (``confirmation_wait``) owns the deadline; the transition
+        stays here because this class owns every legal one. ``interrupted`` is the
+        honest state: nobody cancelled and nothing was executed. Like :meth:`cancel`
+        the state change comes first, so a decision that lands afterwards is refused
+        instead of writing on a run the user already saw end.
+        """
+
+        updated = self._finish(
+            run_id, RunState.INTERRUPTED, finish_reason=FinishReason.INTERRUPTED,
+            error_code=RunConfirmationExpired.code,
+            error_message=CONFIRMATION_EXPIRED_MESSAGE,
+            payload={"reason": "confirmation-expired"},
+        )
+        self._terminate(run_id, reason="confirmation-expired")
+        return updated
+
     def cancel(self, run_id: str, *, reason: str = "user") -> RunRecord:
         """Cancel the business run, then terminate the runtime.
 
@@ -700,34 +722,12 @@ class RunService:
             return None
 
     def _record_usage(
-        self,
-        record: RunRecord,
-        snapshot: RuntimeConfigSnapshot | None,
-        *,
+        self, record: RunRecord, snapshot: RuntimeConfigSnapshot | None, *,
         events: Sequence[object] | None = None,
     ) -> None:
-        """Account for the run once it settled. Never raises into the caller.
-
-        ``run_state`` is passed as the run state, not as a call status: the
-        translation into ``provider_calls.status`` is owned by the usage
-        service, which owns that column.
-        """
-
-        if self._usage is None:
-            return
-        try:
-            if events is None:
-                events = self._store.list_events(record.id, after_seq=0, limit=10_000)
-            self._usage.record_from_run(
-                run_id=record.id,
-                config=snapshot,
-                events=events,
-                started_at=record.started_at or record.created_at,
-                ended_at=record.finished_at or self._clock(),
-                run_state=str(record.state),
-            )
-        except Exception:  # noqa: BLE001 - accounting must not break the state machine
-            logger.exception("usage accounting failed for run %s", record.id)
+        record_settled_run(
+            self._usage, self._store, record, snapshot, clock=self._clock, events=events
+        )
 
 
 class _RunCallbacks(RuntimeCallbacks):
