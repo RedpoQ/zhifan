@@ -52,6 +52,19 @@ Skill 正文只在 `.claude/skills/` 一处维护。Pi 从 `.agents/skills/` 发
 6. 同一业务规则不得复制。ReviewTask 的领域转换、资料身份与队列文案的所有权见 `docs/ARCHITECTURE_CONTRACT.md` §5。
 7. 门禁基线只许收缩，定义见 `docs/ARCHITECTURE_GATE.md`。
 
+## 规则 → 执行者
+
+重复犯过的错写在这里，每条都必须有机器执行者。没有执行者的条目不算规则，删掉。
+
+| 规则 | 执行者 |
+| --- | --- |
+| 面向学习者的下发投影不得用 `**` 展开（#524 `noteTakeaway` 就是展开带下去的） | `backend/tests/test_architecture_gate_learner_projection.py` |
+| 架构机检必须被 `scripts/verify.sh` 收集，漏收即失败（#540 前 G11/G13 在定向轨道不执行） | `backend/tests/test_architecture_gate_collection.py` |
+| 模型调用的预算与超时只能来自 `model_budget.py` 登记表（#527） | `backend/tests/test_model_budget_gate.py` |
+| 候选必须包含最新 `origin/main`，且不得含外来合并提交 | `scripts/pr-preflight.sh` + 交付器 `herdr-delivery.py` 的 `sync_branch` |
+| 已结束的子 Agent 不得继续占并发槽 | `zf-cli reap-slot`（`zf-dispatch` 满槽时自动回收） |
+| 门禁基线只许收缩 | `architecture_gate_support.assert_no_unexpected` |
+
 ## Stop and ask
 
 授权、风险边界、停止条件与恢复流程只按 `docs/GIT_WORKFLOW.md`。
