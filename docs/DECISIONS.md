@@ -1242,3 +1242,25 @@ DSH 侧的探测；#170 的「候选必须逐个启用」语义不变。
 
 失效边界：若将来真要回到「无 MCP stdio」的形态，必须先给出替代的唯一写路与参数门禁落点，
 并同时改本条与 #479 的门禁位置；不得只删文件。
+
+## 2026-12-06：桌面配置/凭据目录改成粘性解析，临时目录不再是候选（#525 复审）
+
+背景：缺 home 环境下 `Path.home()` 抛 `RuntimeError`，把整个本地服务在导入期带走（#525 第一轮）。
+第一轮的回退链是 `%LOCALAPPDATA%\zhifan` → `%XDG_CONFIG_HOME%\zhifan` → `%TEMP%\zhifan`，两个问题：
+`%TEMP%` 会被系统清理，而配置/凭据不该放在会被删的地方；更要紧的是回退只按「现在能不能解析」决定——
+环境恢复后 `Path.home()` 又指回 `~/.zhifan`，同一个用户两次启动读到两份配置，看上去就是「配置丢了」。
+
+决定（唯一所有者 `backend/app/services/config_dir.py`，配置与 Agent 凭据都从这里派生）：
+
+- 候选集固定、按「已存在优先」选：`<home>/.zhifan`（可解析且存在）→ `<app data>/zhifan`（存在）→
+  默认（home 可解析则 `<home>/.zhifan`，否则 `<app data>/zhifan`）；`<app data>` 是 `%LOCALAPPDATA%`，
+  非 Windows 取 `$XDG_CONFIG_HOME`。
+- **删掉 `%TEMP%` 一级**：临时目录不再是候选。两者都解析不出来时，import 仍不抛（D-1 保持），
+  但 `resolve_config_dir()` 抛 `ConfigDirUnavailable`，模块级常量落在一个写入即失败的哨兵路径上，
+  不静默写到别处。
+- `provider_service` 不再自己拼 `~/.zhifan/agent-providers`，改调 `config_dir.agent_credentials_dir()`。
+
+依据：`backend/tests/test_desktop_config_home_fallback.py`（含「先不可解析写入 → 再可解析读回同目录」
+与「临时目录不是候选」两条），`provider_service._secret_path` 走同一根。代价：真机上若已存在
+`%LOCALAPPDATA%\zhifan`，把 `USERPROFILE` 指到临时目录不再足以隔离配置，需同时设 `LOCALAPPDATA`
+（`docs/EXPLAINER_HTML_EXPORT.md` §6.2.2 已更新）。

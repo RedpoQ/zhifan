@@ -41,7 +41,7 @@ from urllib.parse import urlparse
 
 import httpx
 
-from app.services import secret_store
+from app.services import config_dir, secret_store
 from app.services.agent.provider_failures import (
     AUTH_DELIVERY_MISMATCH,
     AUTH_DELIVERY_MISSING,
@@ -1255,7 +1255,9 @@ class ProviderConfigService:
 
     # -- credentials -----------------------------------------------------
     def _secret_path(self, provider_id: str) -> Path:
-        directory = self._secret_dir or (Path.home() / ".zhifan" / "agent-providers")
+        # Credentials live beside the desktop configuration, so the one module
+        # that decides where that is owns this directory too.
+        directory = self._secret_dir or config_dir.agent_credentials_dir()
         # The id names the credential file, so it must not be able to escape the
         # directory or alias another provider's file.
         unsafe = any(character in provider_id for character in ("/", "\\", "\0"))
