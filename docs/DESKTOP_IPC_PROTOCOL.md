@@ -101,8 +101,13 @@ worker 正常退出（退出码 0），不等待进行中的请求。退出前�
 ## 5. 关联、超时、取消
 
 - Rust 维护 `id → pending`；每条请求**恰好完成一次**：result / error / 超时 / 进程退出 / 前端取消。
-- 硬超时：默认 30 s；`POST /api/documents/upload` 为 180 s；调用方可覆盖。超时 → 回
+- 硬超时：默认 60 s；`POST /api/documents/upload` 为 180 s；调用方可覆盖。超时 → 回
   `IPC_TIMEOUT`，同时向 worker 发 `cancel`。
+- 默认值只作用于**没有显式声明** `timeoutMs` 的调用，它是傅底而不是任何一条路由的预算。
+  后端预算比它长的慢路由（解释器生成 120 s、练习包生成 2 × 120 s、`POST /api/agent/runs`
+  的 launch 握手 30 s）由各自 client 传 `timeoutMs`，数字出自
+  `frontend/src/lib/request-timeouts.ts`（后端预算 + 固定余量）。传输上限与后端预算等宽
+  时必然误判死（#149 R-02）。
 - 前端 `AbortSignal` → `ipc_cancel` → Rust 立即以 `IPC_CANCELLED` 完成该请求，并尽力通知 worker。
 - **竞争**：以 Rust 侧第一次完成为准，之后的重复完成忽略。worker 侧若请求已经正常完成，取消是空操作。
 - 不可取消：进程退出、shutdown。

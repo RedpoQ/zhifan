@@ -240,14 +240,17 @@ def test_accounting_failure_does_not_break_the_run_state_machine(db_path: Path) 
 
 
 def test_usage_service_is_the_only_place_that_maps_the_state(db_path: Path) -> None:
-    """The vocabulary translation must not be duplicated in the run service."""
+    """The vocabulary translation must not be duplicated next to the state machine."""
 
     import inspect
 
-    from app.services.agent import run_service
+    from app.services.agent import run_service, run_usage
 
+    # The settled run is handed to the usage service by the accounting module
+    # (split out of ``run_service`` for gate G11); neither names a call status.
+    assert "run_state=str(record.state)" in inspect.getsource(run_usage)
     source = inspect.getsource(run_service)
-    assert "run_state=str(record.state)" in source
+    assert "run_state=str(record.state)" not in source
     # The run service passes the run state through; it never names the call
     # statuses the column accepts.
     assert '"ok"' not in source

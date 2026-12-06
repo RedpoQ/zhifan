@@ -16,7 +16,13 @@ use tauri::Manager;
 const MAX_LOG_LINES: usize = 200;
 const IPC_PROTOCOL_VERSION: u32 = 1;
 const IPC_READY_TIMEOUT: Duration = Duration::from_secs(30);
-const IPC_DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
+// The ceiling for a call that declared no `timeout_ms` of its own. It is a
+// fallback, not a backend budget: the slowest work that declares nothing is one
+// model call whose HTTP timeout is 30 s, so the fallback sits above it with room
+// for local overhead. Routes whose backend budget is larger pass `timeout_ms`
+// from their client (`frontend/src/lib/request-timeouts.ts`): a transport limit
+// equal to the backend's own budget is a limit that always fires (#149 R-02).
+const IPC_DEFAULT_TIMEOUT: Duration = Duration::from_secs(60);
 const IPC_UPLOAD_TIMEOUT: Duration = Duration::from_secs(180);
 const IPC_UPLOAD_PATH: &str = "/api/documents/upload";
 const IPC_MAX_UPLOAD_BYTES: usize = 24 * 1024 * 1024;

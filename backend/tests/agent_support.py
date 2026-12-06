@@ -73,6 +73,7 @@ def make_services(
     prices: Mapping[str, PriceEntry] | None = None,
     catalog: ToolCatalog | None = None,
     revision_reader: Callable | None = None,
+    confirmation_window_seconds: float | None = None,
 ) -> tuple[AgentServices, AgentStore, MutableClock]:
     resolved_store = store if store is not None else MemoryAgentStore()
     resolved_clock = clock if clock is not None else MutableClock()
@@ -93,6 +94,7 @@ def make_services(
         catalog=catalog,
         revision_reader=revision_reader,
         id_factory=CounterIds("id"),
+        confirmation_window_seconds=confirmation_window_seconds,
     )
     return services, resolved_store, resolved_clock
 
