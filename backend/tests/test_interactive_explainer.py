@@ -52,6 +52,28 @@ INTERACTIVE_RESPONSE = {
     ],
 }
 
+#: The same answer, now naming the passage it quotes plus one it invents (#519).
+#: The quoted sentence is also in the answer's own body, which is what makes it a
+#: citation of *this* explanation and not just of the chapter.
+CITED_RESPONSE = {
+    **INTERACTIVE_RESPONSE,
+    "summaryMarkdown": (
+        "## 二分查找的边界\n\n比较中点后缩小到左半或右半 [原文 p.3]：每次比较把范围减半。"
+    ),
+    "citations": [
+        {"chunkId": "chunk-1", "page": 3, "excerpt": "比较中点后缩小到左半或右半"},
+        {"chunkId": "chunk-made-up", "page": 9, "excerpt": "资料里没有这句话"},
+    ],
+}
+
+#: The same real chunk and the same real sentence, in an answer that never shows
+#: it. Every material-side check passes; the reader still cannot find the quote
+#: (#519 review).
+UNCITED_RESPONSE = {
+    **INTERACTIVE_RESPONSE,
+    "citations": [{"chunkId": "chunk-1", "page": 3, "excerpt": "比较中点后缩小到左半或右半"}],
+}
+
 STATIC_RESPONSE = {
     "title": "术语定义",
     "summaryMarkdown": "## 术语定义\n\n这是一个概念 [原文 p.2]。",
@@ -171,6 +193,13 @@ def _insert_unit(path: Path) -> None:
                 "t",
                 "t",
             ),
+        )
+        # The chunk the unit's own source refs point at. Added with #519: a
+        # citation can only be verified against the chunk row it names.
+        conn.execute(
+            "INSERT INTO chunks (id, document_id, page_start, page_end, section,"
+            " content, token_count, created_at) VALUES (?, ?, 3, 3, ?, ?, 20, 't')",
+            ("chunk-1", DOC_ID, UNIT_TITLE, "比较中点后缩小到左半或右半。取中点是唯一的一步。"),
         )
 
 
@@ -1174,6 +1203,70 @@ def test_unbound_thread_generates_a_no_material_explanation(
     assert "子网掩码到底在做什么" in context
     assert DRAFT_BODY in context
     assert "## 章节标题" not in context
+
+
+def test_a_cited_passage_is_recorded_and_an_invented_one_is_not(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#519: the answer's own citation claims are verified, never echoed.
+
+    ``chunk-1`` is the chunk this chapter was built from, so the quote that
+    locates it - and that the answer shows - becomes a stored source with its
+    page and chunk id. The second claim names no chunk of the material, so it
+    disappears: the same list, one verified passage longer.
+    """
+    _stub_model(monkeypatch, [CITED_RESPONSE])
+
+    result = explainer.get_or_generate_unit_explanation(
+        learning_unit_id=UNIT_ID, db_path=db_path
+    )
+
+    assert result["artifact"]["sources"] == [
+        {
+            "kind": "learning_unit",
+            "id": UNIT_ID,
+            "documentId": DOC_ID,
+            "contentRevisionId": "rev1",
+        },
+        {
+            "kind": "chunk",
+            "chunkId": "chunk-1",
+            "documentId": DOC_ID,
+            "contentRevisionId": "rev1",
+            "learningUnitId": UNIT_ID,
+            "page": 3,
+            "excerpt": "比较中点后缩小到左半或右半",
+        },
+    ]
+
+
+def test_a_quote_the_explanation_never_shows_is_not_recorded(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#519 review: a real passage the answer does not use is not its source.
+
+    ``比较中点后缩小到左半或右半`` locates ``chunk-1`` at the current revision, so
+    the material-side checks pass. The stored document shows neither the sentence
+    nor anything else from it, so recording it would tell the reader "this came
+    from here" about a claim the explanation never made.
+    """
+    _stub_model(monkeypatch, [UNCITED_RESPONSE])
+
+    result = explainer.get_or_generate_unit_explanation(
+        learning_unit_id=UNIT_ID, db_path=db_path
+    )
+
+    assert result["status"] == "generated"
+    assert result["artifact"]["sources"] == [
+        {
+            "kind": "learning_unit",
+            "id": UNIT_ID,
+            "documentId": DOC_ID,
+            "contentRevisionId": "rev1",
+        }
+    ]
+    document = result["artifact"]["document"]
+    assert "比较中点后缩小到左半或右半" not in document["summaryMarkdown"]
 
 
 def test_material_mode_is_unchanged_and_still_cites_the_chunk(

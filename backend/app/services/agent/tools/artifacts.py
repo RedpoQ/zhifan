@@ -10,6 +10,17 @@ Rule encoded here: this layer does not decompose the component tree. Validity,
 whitelisting and degradation belong to the frontend ``decodeOpenUIArtifact``,
 and claiming otherwise would be a false "verified" label on data nothing here
 checked.
+
+The same boundary decides what a card may record as its **source** (#519, #531).
+It stores the identity this call was handed - the approved learning unit at its
+content revision, plus the run's study thread when the context carries one - and
+no per-passage citation.
+A citation also has to prove the card *shows* the quoted sentence, and which
+props are drawn is a fact about the frontend catalog; the ``props`` here are
+untyped JSON, so any "is this prop displayed?" test would be a second owner that
+was wrong three reviews running (``bindSliderId``, then
+``diagram.edges[].from``/``to``). Cards get their passages back when the catalog
+declares it (#531, split out of #519).
 """
 
 from __future__ import annotations
@@ -17,7 +28,7 @@ from __future__ import annotations
 import json
 from typing import Mapping
 
-from app.services import artifact_service
+from app.services import artifact_service, artifact_sources
 from app.services.agent.runtime_adapter import EventType
 from app.services.agent.tools.spec import (
     CommittedEvent,
@@ -204,11 +215,18 @@ def _artifact_create(
     ``sources`` / ``ephemeral`` is the declared ``input_schema``, enforced by the
     execution gate before this handler runs (#479, #484); the rules are stated
     there once, not here a second time (§5).
+
+    ``sources`` is stored as the identity this card was made in, never as what the
+    model says it quoted: this layer cannot tell a displayed prop from a prop that
+    references another element, so a passage it recorded could name text the
+    reader will not find - a false citation (#519, #531). The model's claims stay
+    accepted and are not read; per-passage sources return when the frontend
+    catalog exposes the display/reference distinction.
     """
     title = require_argument(arguments, "title")
     blocks = list(arguments["blocks"])
     kind = arguments.get("kind", _DEFAULT_ARTIFACT_KIND)
-    sources = list(arguments.get("sources") or [])
+    sources = _identity_sources(context)
     practice_question_id = _artifact_practice_question(arguments)
     ephemeral = bool(arguments.get("ephemeral", False))
     try:
@@ -238,6 +256,28 @@ def _artifact_create(
         ) from exc
 
     return _stored_view_result(view)
+
+
+def _identity_sources(context: ToolContext) -> list[dict[str, object]]:
+    """The stored source list: the identity this call was handed.
+
+    The chapter and the thread come from the run's frozen policy, never from the
+    model's arguments: the model does not supply the thread it is in, and a
+    chapter it was not given cannot be named. A run with neither has nothing to
+    point at, so its artifact records an empty list - the honest "no source" the
+    field already means, not a failure.
+
+    No passage is recorded here; the reason is in this module's docstring.
+    """
+    material = context.authorized_material
+    return artifact_sources.identity_sources(
+        thread_id=context.authorized_thread_id,
+        learning_unit_id=material.learning_unit_id if material is not None else None,
+        document_id=material.document_id if material is not None else None,
+        content_revision_id=(
+            material.content_revision_id if material is not None else None
+        ),
+    )
 
 
 def _stored_view_result(view: Mapping[str, object]) -> ToolResult:
@@ -309,7 +349,17 @@ SPECS: tuple[ToolSpec, ...] = (
                     "enum": list(_TOOL_ARTIFACT_KINDS),
                     "default": _DEFAULT_ARTIFACT_KIND,
                 },
-                "sources": {"type": "array", "items": {"type": "object"}},
+                "sources": {
+                    "type": "array",
+                    "items": {"type": "object"},
+                    "description": (
+                        "Accepted and not read: a card stores the learning unit "
+                        "it was made in and no per-passage citation. "
+                        "Which props are displayed is owned by the frontend "
+                        "catalog, so a claim the backend cannot check is a source "
+                        "the reader may not find (#531)."
+                    ),
+                },
                 "questionId": {
                     "type": "string",
                     "description": (

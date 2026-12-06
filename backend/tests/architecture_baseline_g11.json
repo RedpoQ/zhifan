@@ -10,7 +10,7 @@
   "app/services/backup_service.py": 1127,
   "app/services/desktop_config_service.py": 830,
   "app/services/goal_intent_service.py": 1468,
-  "app/services/interactive_explainer_service.py": 1571,
+  "app/services/interactive_explainer_service.py": 1563,
   "app/services/learning_unit_service.py": 1156,
   "app/services/note_service.py": 1410,
   "app/services/question_service.py": 835,
