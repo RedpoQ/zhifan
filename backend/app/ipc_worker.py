@@ -2,9 +2,11 @@
 
 This module is transport only. Routing, validation, persistence and error
 mapping stay in FastAPI; the worker owns framing, request correlation,
-cancellation and size limits. stdout carries protocol frames exclusively, so
-fd 1 is redirected to stderr before any application module is imported and the
-original stdout is used for frames only.
+cancellation and size limits. A quit frame (or EOF) stops accepting calls,
+then converges the runs this process was hosting (``RunService.shutdown`` owns
+that sequence) and only then leaves. stdout carries protocol frames exclusively,
+so fd 1 is redirected to stderr before any application module is imported and
+the original stdout is used for frames only.
 
 Run as ``python -u -m app.ipc_worker`` (cwd: backend directory).
 """
@@ -25,6 +27,16 @@ PROTOCOL_VERSION = 1
 MAX_FRAME_BYTES = 32 * 1024 * 1024
 MAX_UPLOAD_BYTES = 24 * 1024 * 1024
 CANCELLED_STATUS = 499
+#: A desktop quit stops this worker, and the runs it was hosting have to settle
+#: first: nothing else stops a POSIX runtime child once this process is gone.
+SHUTDOWN_REASON = "desktop quit"
+SHUTDOWN_TIMEOUT_SECONDS = 5.0
+# The desktop shell force-kills this process 10 s after ``shutdown`` (``IPC_STOP_TIMEOUT``
+# in lib.rs), so this budget has to stay strictly below that window. A run whose state
+# write waits on a locked database can consume several seconds on its own, so the margin
+# is deliberately larger than the per-runtime close timeout. Whatever is left converges
+# at the next startup (``reconcile_after_restart``).
+SHUTDOWN_BUDGET_SECONDS = 8.0
 #: PATCH carries the Study Thread update command (revision-guarded edits).
 ALLOWED_METHODS = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE"})
 
@@ -77,6 +89,34 @@ def _install_test_data_dir() -> None:
 
     database.get_default_data_dir = lambda: data_dir
     database.get_default_database_path = lambda: data_dir / "index" / "zhifan.sqlite3"
+
+
+def _converge_live_runs() -> None:
+    """Settle this session's live runs before the worker exits.
+
+    ``RunService.shutdown`` owns the whole sequence: converge each live run to
+    a terminal state, then ``cancel``/``close`` its runtime. Nothing here
+    repeats that, and nothing else can do it for this process: a DSH child is
+    spawned with ``start_new_session=True`` (``dsh_transport.RuntimeProcess``),
+    so killing this process's group leaves it running on POSIX.
+
+    Best effort on purpose: a failing run must not block the quit. Whatever is
+    left converges at the next startup (``reconcile_after_restart``).
+    """
+
+    try:
+        from app.services.agent.wiring import peek_services
+
+        services = peek_services()
+        if services is None:
+            return
+        services.runs.shutdown(
+            reason=SHUTDOWN_REASON,
+            timeout_seconds=SHUTDOWN_TIMEOUT_SECONDS,
+            total_deadline_seconds=SHUTDOWN_BUDGET_SECONDS,
+        )
+    except Exception:  # noqa: BLE001 - a failed quit is still a quit
+        logging.exception("failed to converge live agent runs during shutdown")
 
 
 def _configure_logging() -> None:
@@ -138,11 +178,11 @@ class Worker:
         while True:
             raw = await asyncio.to_thread(stdin.readline, MAX_FRAME_BYTES + 1)
             if not raw:
-                return  # EOF from the desktop shell: normal shutdown.
+                break  # EOF from the desktop shell: normal shutdown.
             message = self._decode_frame(raw)
             op = message.get("op")
             if op == "shutdown":
-                return
+                break
             if op == "call":
                 self._start_call(message)
             elif op == "cancel":
@@ -150,6 +190,11 @@ class Worker:
             else:
                 logging.error("unsupported IPC op: %r", op)
                 _exit(4)
+
+        # Ordering: the read loop has already stopped accepting calls, and this
+        # is the last step that still writes for this session. Off the event
+        # loop because closing a runtime joins its worker thread.
+        await asyncio.to_thread(_converge_live_runs)
 
     def _decode_frame(self, raw: bytes) -> dict[str, Any]:
         if len(raw) > MAX_FRAME_BYTES + 1:

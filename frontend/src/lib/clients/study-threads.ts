@@ -8,6 +8,7 @@
  */
 import type { NoteRecord } from '@/lib/clients/notes'
 import type { ReviewFeedback, ReviewResponse } from '@/lib/clients/review'
+import { PRACTICE_PACK_TIMEOUT_MS } from '@/lib/request-timeouts'
 import { getTransport, type TransportRequest, type TransportResponse } from '@/lib/transport'
 
 export type StudyThreadSourceRef = {
@@ -620,6 +621,9 @@ export function generatePracticePack(
     method: 'POST',
     path: `/api/study-threads/${encodeURIComponent(threadId)}/practice-pack`,
     json: input,
+    // 一次请求后端最多做两次模型调用（每次 120 s），不能吃传输层默认上限：
+    // 否则前端先报超时、后端还在出题（#149 R-02）。
+    timeoutMs: PRACTICE_PACK_TIMEOUT_MS,
     signal,
   })
 }

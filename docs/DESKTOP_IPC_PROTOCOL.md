@@ -88,13 +88,26 @@ React  --Tauri command-->  Rust  --stdio NDJSON-->  Python worker  --ASGITranspo
 {"op":"shutdown"}
 ```
 
-worker 正常退出（退出码 0），不等待进行中的请求。
+worker 正常退出（退出码 0），不等待进行中的请求。退出前先把**本进程在跑的 Agent run** 收敛，分两段：
+1. **写终止状态**（每个 run 一条，正常是毫秒级）。这一步不受预算裁剪：退出后不该再有「看起来还在跑」的 run。
+2. **停止 runtime 子进程**（`cancel` + `close`）。这两步共用**同一个总预算 8 s**（`SHUTDOWN_BUDGET_SECONDS`），`cancel` 需要至少 3 s 剩余（它按 runtime 自己的超时停进程），不够就整条跳过；`close` 超时取「剩余预算」与单次上限的较小值。跳过的 run 记 warning 列出。
+
+桌面壳在 `shutdown` 之后等 **10 s**（`IPC_STOP_TIMEOUT`）才强杀本进程，因此预算严格小于该窗口。但**这是尽力而为，不保证零残留**：
+- 写终止状态若撞上数据库写锁（单次等待上限 5 s），可能吃掉大半预算；
+- 被跳过的 run 的 runtime 子进程（POSIX 与 Windows 都独立于本进程）要到下次启动的 `reconcile_after_restart` 才会被收敛，期间它可能仍在运行。
+
+顺序固定：停止接收新 call → 收敛 run → 退出。
 
 ## 5. 关联、超时、取消
 
 - Rust 维护 `id → pending`；每条请求**恰好完成一次**：result / error / 超时 / 进程退出 / 前端取消。
-- 硬超时：默认 30 s；`POST /api/documents/upload` 为 180 s；调用方可覆盖。超时 → 回
+- 硬超时：默认 60 s；`POST /api/documents/upload` 为 180 s；调用方可覆盖。超时 → 回
   `IPC_TIMEOUT`，同时向 worker 发 `cancel`。
+- 默认值只作用于**没有显式声明** `timeoutMs` 的调用，它是傅底而不是任何一条路由的预算。
+  后端预算比它长的慢路由（解释器生成 120 s、练习包生成 2 × 120 s、`POST /api/agent/runs`
+  的 launch 握手 30 s）由各自 client 传 `timeoutMs`，数字出自
+  `frontend/src/lib/request-timeouts.ts`（后端预算 + 固定余量）。传输上限与后端预算等宽
+  时必然误判死（#149 R-02）。
 - 前端 `AbortSignal` → `ipc_cancel` → Rust 立即以 `IPC_CANCELLED` 完成该请求，并尽力通知 worker。
 - **竞争**：以 Rust 侧第一次完成为准，之后的重复完成忽略。worker 侧若请求已经正常完成，取消是空操作。
 - 不可取消：进程退出、shutdown。
@@ -105,7 +118,7 @@ worker 正常退出（退出码 0），不等待进行中的请求。
   `ZHIFAN_DESKTOP_MODE=1`。
 - `ready` 超时 30 s → 结束进程，报 `BACKEND_START_FAILED`。
 - 运行中退出 → 所有 pending 以 `BACKEND_EXITED` 失败，后端状态置 `stopped`，附带退出码。
-- 应用关闭 → `shutdown` → 最多等 5 s → 结束进程树。
+- 应用关闭 → `shutdown` → 最多等 10 s（`IPC_STOP_TIMEOUT`）→ 结束进程树。
 - 全程不绑定端口。
 
 ## 7. 上传与文件

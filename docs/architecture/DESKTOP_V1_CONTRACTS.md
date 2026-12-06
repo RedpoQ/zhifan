@@ -289,6 +289,11 @@ GET /api/artifacts/{artifactId}
 - 成功返回真实 `resourceIds=[artifactId]` 与 `revisions={artifactId: 1}`，不得返回「已完成」而没有 id。
 - `raw` 由 `JSON.stringify(blocks)` 生成；本切片没有独立原文通道，不得声称保存了模型原文之外的校验结果。
 - 失败沿用既有领域码，不新增错误码。
+- **`blocks` / `kind` / `sources` / `ephemeral` 的形状只在 schema 声明一次**（#503）：执行边拒绝的
+  就是上面这段 `input_schema`，`artifacts.py` 的 handler 不再各自复查一遍。需要新增形状约束时改
+  声明并同时给 `tools/spec.py` 的 `SCHEMA_KEYWORDS` 补上对应关键字，否则约束无人执行。
+  `questionId` 是例外（非空且去除首尾空白的 id 长度上限）：gate 没有 `pattern`，`maxLength`
+  量的是未 trim 的原文，不是同一条规则，因此这个检查留在 handler。
 
 ### 6.5 事件（W2 写）
 
@@ -387,16 +392,25 @@ GET /api/artifacts/{artifactId}
 ### 7.2 `note.create`
 
 - `title` / `body` 必填，`body` 映射到领域参数 `body_markdown`。
-- `goalIds` 非空 → **拒绝**（`invalid_arguments`，`argument=goalIds`）。`create_note` 没有目标关联参数，
-  静默丢弃会让调用方以为关联成功。schema 早已不声明该键（#479），执行边按 `additionalProperties`
-  拒绝任何 `goalIds`（空数组同样拒绝，MCP 入口自 #479 起就是如此，#484 让 dispatch 入口一致）。
+- `goalIds` → **拒绝**（`invalid_arguments`，`argument=goalIds`，`rule=additionalProperties`）。
+  `create_note` 没有目标关联参数，静默丢弃会让调用方以为关联成功。schema 从 #479 起就不声明
+  该键，执行边按 `additionalProperties` 拒绝任何 `goalIds`（空数组同样拒绝）；#503 删掉了 handler
+  里的 `_reject_goal_ids`，因为那道 gate 让它在任何入口都收不到输入——规则现在只有 schema 一份。
 - 成功返回 `resource_ids=[noteId]`、`revisions={noteId: revision}`。
 
 ### 7.3 `note.patch`
 
-- `patch` 只接受 `title` / `body` 两个键；出现其他键 → 拒绝（`invalid_arguments`，并指出键名）。
+- `patch` 只接受 `title` / `body` 两个键，其他键 → 拒绝（`invalid_arguments`，
+  `argument=patch.<key>`，`rule=additionalProperties`）。白名单的唯一所有者是声明的 `patch`
+  schema（`additionalProperties: false` + `minProperties: 1`）；#503 删掉了 handler 里的键白名单与
+  `patch` / `patch.title` 的类型检查。
+- `expectedRevision` 是正整数：由 schema 的 `"type": "integer", "minimum": 1` 与执行边保证，handler
+  不再复查（bool 由 gate 按 JSON 语义当作非整数拒绝）。
 - 映射到 `note_service.update_note(expected_revision=expectedRevision, ...)`；
   版本冲突由领域抛既有码，工具层不改写、不吞掉。
+- 仍留在 handler 的两条（schema 表达不了）：`noteId` 非空白（`minLength: 1` 会放过一串空格，gate
+  没有 `pattern`），以及 Native 提案路径的 `(noteId, expectedRevision)` 必须等于该 run 服务端认证的
+  绑定（`learningContext.stamp`）。后者不是参数规则，是作用域规则。
 - 成功返回最新的 `revision`。
 
 ### 7.4 `note.link`
@@ -410,14 +424,36 @@ GET /api/artifacts/{artifactId}
 ### 7.5 `activity.record_external`
 
 - `verbatim` 原样进入 `raw_text`，保留学习者自己的话。
-- `occurredAt` 只接受 `YYYY-MM-DD`；其他格式拒绝（`invalid_arguments`）。
-- `durationMinutes` 放进领域参数 `parsed`。
+- `occurredAt` 只接受 `YYYY-MM-DD`；其他格式拒绝（`invalid_arguments`）。**这条留在 handler**：gate
+  的 `SCHEMA_KEYWORDS` 没有 `pattern`，而 `occurredAt` 的真伪（该日是否存在）本来就是领域的事。
+  该拒绝的 `detail` 只有 `reason` / `argument`，不带 `rule`——这正是它和 schema 拒绝的区别。
+- `durationMinutes` 放进领域参数 `parsed`；正整数由 schema 的 `"type": "integer", "minimum": 1`
+  与执行边保证，#503 删掉了 handler 里的 `optional_positive_int`。
 - 去重键：`command.idempotency_key` → 领域参数 `dedupe_key`。
 - `user_report` 标记与「未经验证」语义由领域负责；工具层不得声称已核验。
 
 ### 7.6 所有权
 
 本批仍只由 W2 改 `backend/app/services/agent/**` 与其测试；本节由 W0 维护。
+
+### 7.7 参数形状检查的唯一所有者（2026-12-06 增补，#503）
+
+同一条参数规则只能有一份（§5 第 2 条）：声明在 `input_schema` 里、由执行边的
+`validate_tool_arguments` 执行（`dispatch` / `execute_live_proposal` / `complete_native_proposal` /
+`execute_read` / MCP transport 五处都调它）。handler 不再各写一份同义检查。
+
+- **错误码不变**：被删掉的每一处检查都抛 `ToolNotAllowed` + `reason=invalid_arguments`，与 gate 相同，
+  因此 `code` / `reason` 都没有变化；改动只在 `detail` 的形状：
+  - `argument` 变成精确路径：`patch` → `patch.folderId`；`blocks` → `blocks[0]`；
+  - 新增 `rule` / `message` / `nextStep`（gate 独有，handler 的拒绝从不带 `rule`）；
+  - 删掉了 `keys`（handler 曾一次性列出所有非法键），改成只报第一个违规键。
+  前端不按这些值分支：`frontend/src/lib/agent/tool-actions.ts` 只按 `error.message` → `error.code`
+  → `error.reason` 的顺序取一条可显示文案，`frontend/src` 里没有 `invalid_arguments` / `note_error` /
+  `activity_error` 的字面量。消费方只有后端测试。
+- **能进 schema 的必须进 schema**（`additionalProperties` / `enum` / `maximum` / `minimum` /
+  `maxLength` / `minItems` / `minProperties` / `required` / `type` 与嵌套）。
+- **schema 表达不了的留在 handler**，并在代码里写明为什么：非空白字符串（没有 `pattern`）、
+  `occurredAt` 的日历形状、`questionId` 的去空白长度上限、以及一切作用域绑定。
 
 ## 8. agent 工具模块结构（2026-11-06 增补，W0）
 

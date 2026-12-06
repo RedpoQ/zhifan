@@ -352,6 +352,32 @@ def test_missing_revision_reader_is_refused_not_assumed() -> None:
     assert excinfo.value.detail["reason"] == "revision_reader_missing"
 
 
+def test_stale_revision_does_not_spend_the_grant() -> None:
+    """The pure-read revision check runs before the one-shot grant is spent.
+
+    A refused write did not happen, so the user's confirmation must survive it:
+    once the target catches up the same grant applies the same command.
+    """
+
+    harness = Harness(revision=7)
+    command = _with_grant(harness, harness.command())
+
+    with pytest.raises(RevisionConflict) as excinfo:
+        harness.dispatcher.dispatch(
+            run_id=harness.run_id, tool_name=TOOL, command=command
+        )
+    assert excinfo.value.detail["reason"] == "stale"
+    assert harness.calls == []
+
+    # The target caught up: the confirmation the user already gave still applies.
+    harness.runs_revision = 3
+    applied = harness.dispatcher.dispatch(
+        run_id=harness.run_id, tool_name=TOOL, command=command
+    )
+    assert applied.status == "applied"
+    assert harness.calls == [{"title": "二分查找", "body": "正文"}]
+
+
 # ---------------------------------------------------------------------------
 # Proposal lifecycle
 # ---------------------------------------------------------------------------

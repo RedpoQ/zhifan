@@ -21,6 +21,7 @@ which the UI can show truthfully.
 from __future__ import annotations
 
 import logging
+import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Callable, Mapping, Protocol, Sequence
@@ -41,15 +42,19 @@ from app.services.agent.policy_snapshot import (
 )
 from app.services.agent.run_errors import (
     AgentError,
+    CONFIRMATION_EXPIRED_MESSAGE,
     ConversationBusy,
     DeliveryAlreadyMade,
     InvalidTransition,
     RunBudgetExceeded,
+    RunConfirmationExpired,
     RunInterrupted,
     RunNotActive,
     RunNotFound,
 )
 from app.services.agent.run_events import RunEventWriter
+from app.services.agent.run_shutdown import stop_runtimes
+from app.services.agent.run_usage import record_settled_run
 from app.services.agent.runtime_adapter import (
     ACTIVE_RUN_STATES,
     FINISH_REASON_TO_STATE,
@@ -412,6 +417,25 @@ class RunService:
         )
         return updated or self.get_run(run_id)
 
+    def expire_confirmation_wait(self, run_id: str) -> RunRecord:
+        """End a run whose confirmation window closed with nobody deciding.
+
+        The waiting side (``confirmation_wait``) owns the deadline; the transition
+        stays here because this class owns every legal one. ``interrupted`` is the
+        honest state: nobody cancelled and nothing was executed. Like :meth:`cancel`
+        the state change comes first, so a decision that lands afterwards is refused
+        instead of writing on a run the user already saw end.
+        """
+
+        updated = self._finish(
+            run_id, RunState.INTERRUPTED, finish_reason=FinishReason.INTERRUPTED,
+            error_code=RunConfirmationExpired.code,
+            error_message=CONFIRMATION_EXPIRED_MESSAGE,
+            payload={"reason": "confirmation-expired"},
+        )
+        self._terminate(run_id, reason="confirmation-expired")
+        return updated
+
     def cancel(self, run_id: str, *, reason: str = "user") -> RunRecord:
         """Cancel the business run, then terminate the runtime.
 
@@ -434,14 +458,22 @@ class RunService:
         self._terminate(run_id, reason=reason)
         return cancelled
 
-    def shutdown(self, *, reason: str = "shutdown", timeout_seconds: float = 5.0) -> None:
+    def shutdown(
+        self,
+        *,
+        reason: str = "shutdown",
+        timeout_seconds: float = 5.0,
+        total_deadline_seconds: float | None = None,
+    ) -> None:
         """Converge live runs to ``interrupted``, then stop their runtimes.
 
-        The state change comes first so a graceful quit is not reported as a
-        running run that later "disappears". The startup reconcile then finds
-        nothing to do, and a crash that skips this still converges.
+        The state change comes first so a graceful quit is never reported as a
+        running run that later "disappears"; stopping the runtimes is budgeted
+        in ``run_shutdown`` because the shell kills this process shortly after
+        the quit request.
         """
 
+        deadline = None if total_deadline_seconds is None else time.monotonic() + total_deadline_seconds
         for run_id in list(self._handles):
             try:
                 self._finish(
@@ -454,15 +486,17 @@ class RunService:
                 )
             except Exception:  # noqa: BLE001 - shutdown must not raise
                 logger.exception("failed to converge run %s on shutdown", run_id)
-            handle = self._handles.pop(run_id, None)
-            adapter = self._adapters.pop(run_id, None)
-            if handle is None or adapter is None:
-                continue
-            try:
-                adapter.cancel(handle, reason=reason)
-                adapter.close(handle, timeout_seconds=timeout_seconds)
-            except Exception:  # noqa: BLE001 - shutdown must not raise
-                logger.exception("failed to close runtime for run %s", run_id)
+
+        pending = [
+            (run_id, self._handles.pop(run_id, None), self._adapters.pop(run_id, None))
+            for run_id in list(self._handles)
+        ]
+        stop_runtimes(
+            [(run_id, handle, adapter) for run_id, handle, adapter in pending if adapter is not None],
+            reason=reason,
+            timeout_seconds=timeout_seconds,
+            deadline=deadline,
+        )
         self._handles.clear()
 
     def reconcile_after_restart(self) -> list[RunRecord]:
@@ -688,34 +722,12 @@ class RunService:
             return None
 
     def _record_usage(
-        self,
-        record: RunRecord,
-        snapshot: RuntimeConfigSnapshot | None,
-        *,
+        self, record: RunRecord, snapshot: RuntimeConfigSnapshot | None, *,
         events: Sequence[object] | None = None,
     ) -> None:
-        """Account for the run once it settled. Never raises into the caller.
-
-        ``run_state`` is passed as the run state, not as a call status: the
-        translation into ``provider_calls.status`` is owned by the usage
-        service, which owns that column.
-        """
-
-        if self._usage is None:
-            return
-        try:
-            if events is None:
-                events = self._store.list_events(record.id, after_seq=0, limit=10_000)
-            self._usage.record_from_run(
-                run_id=record.id,
-                config=snapshot,
-                events=events,
-                started_at=record.started_at or record.created_at,
-                ended_at=record.finished_at or self._clock(),
-                run_state=str(record.state),
-            )
-        except Exception:  # noqa: BLE001 - accounting must not break the state machine
-            logger.exception("usage accounting failed for run %s", record.id)
+        record_settled_run(
+            self._usage, self._store, record, snapshot, clock=self._clock, events=events
+        )
 
 
 class _RunCallbacks(RuntimeCallbacks):

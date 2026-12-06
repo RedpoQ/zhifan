@@ -102,6 +102,19 @@ def _now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
 
 
+class WriteSlotBusy(AgentError):
+    """Another write call of this run still owns the write slot.
+
+    The server runs one write at a time per run so two proposals cannot interleave
+    their confirmations. That slot can be held for as long as a confirmation may
+    wait, so a second write call has to give up with a name instead of queuing
+    behind a wait it cannot observe (``#149`` R-03): the model gets a retryable
+    failure, not a tool call that never returns.
+    """
+
+    code = "TOOL_BUSY"
+
+
 def exposed_name(spec_name: str) -> str:
     """Tool name as seen by the MCP client (dots are not portable in names)."""
 
@@ -131,6 +144,7 @@ class McpStdioServer:
         server_name: str = SERVER_NAME,
         server_version: str = SERVER_VERSION,
         instructions: str | None = None,
+        write_wait_seconds: float | None = None,
     ) -> None:
         self._dispatcher = dispatcher
         self._run_id = run_id
@@ -145,6 +159,15 @@ class McpStdioServer:
         self._instructions = instructions
         self._write_lock = threading.Lock()
         self._action_lock = threading.Lock()
+        # How long a write call may queue behind the one holding the slot. It is
+        # the dispatcher's confirmation window, not a second number: the call in
+        # front is waiting for a decision that long, so this one must be willing
+        # to outlast it or it fails for no reason of its own.
+        self._write_wait_seconds = (
+            dispatcher.confirmation_window_seconds
+            if write_wait_seconds is None
+            else write_wait_seconds
+        )
         self._state_lock = threading.Lock()
         self._calls: dict[Any, _Call] = {}
         self._workers: list[threading.Thread] = []
@@ -438,7 +461,13 @@ class McpStdioServer:
         def stopped() -> bool:
             return call.cancelled.is_set() or self._closing.is_set()
 
-        with self._action_lock:
+        if not self._action_lock.acquire(timeout=self._write_wait_seconds):
+            # A named, bounded failure instead of an unbounded queue (#149 R-03).
+            raise WriteSlotBusy(
+                "另一个写操作还在等确认，这次调用没有执行。等它结束后再重试。",
+                detail={"reason": "write_busy", "waitedSeconds": self._write_wait_seconds},
+            )
+        try:
             if stopped():
                 return None
             call_id = str(call.request_id)
@@ -452,6 +481,8 @@ class McpStdioServer:
                 run_id=self._run_id, tool_name=spec.name, call_id=call_id, idempotency_key=key,
                 arguments=arguments, policy=self._policy, should_stop=stopped,
             )
+        finally:
+            self._action_lock.release()
 
     def _cancel(self, request_id: Any, reason: str) -> bool:
         with self._state_lock:

@@ -48,6 +48,8 @@ from tests.agent_support import default_profile, make_services
 ARTIFACT_TOOL = "artifact.create"
 ACTIVITY_TOOL = "activity.record_external"
 SEARCH_TOOL = "document.search"
+NOTE_CREATE = "note.create"
+NOTE_PATCH = "note.patch"
 TITLE = "教我二分查找"
 BLOCKS = [
     {"id": "intro", "component": "markdown", "props": {"text": "先看正文"}},
@@ -314,3 +316,182 @@ def test_the_artifact_normalization_edge_is_unchanged(db_path: Path) -> None:
     assert json.loads(stored[0]["raw"]) == legacy_blocks
     # The other entry (execute_artifact) would have rewritten these blocks.
     assert normalize_artifact_arguments(command.payload)["blocks"] != legacy_blocks
+
+
+# ---------------------------------------------------------------------------
+# The per-handler shape checks #503 deleted, refused by the schema instead
+# ---------------------------------------------------------------------------
+
+#: One row per check #503 removed from a handler: the tool, an input that
+#: handler used to refuse on its own, and the schema constraint that refuses it
+#: now. ``rule`` is set only by the gate (``tools/spec.py``); a handler-side
+#: refusal carries ``reason`` and ``argument`` and never a ``rule``, so asserting
+#: it here is what proves the deleted branch is not reached instead of merely
+#: unused.
+DELETED_HANDLER_CHECKS = (
+    # ``notes._reject_goal_ids`` (§7.2): the key is not declared at all.
+    pytest.param(
+        NOTE_CREATE,
+        {"title": TITLE, "body": "正文", "goalIds": ["goal-1"]},
+        "goalIds",
+        "additionalProperties",
+        id="create-non-empty-goal-ids",
+    ),
+    pytest.param(
+        NOTE_CREATE,
+        {"title": TITLE, "body": "正文", "goalIds": []},
+        "goalIds",
+        "additionalProperties",
+        id="create-empty-goal-ids",
+    ),
+    pytest.param(
+        NOTE_CREATE,
+        {"title": TITLE, "body": "正文", "goalIds": "goal-1"},
+        "goalIds",
+        "additionalProperties",
+        id="create-goal-ids-not-an-array",
+    ),
+    # ``notes._note_patch_plan``: the ``patch`` whitelist and its value types.
+    pytest.param(
+        NOTE_PATCH,
+        {"noteId": "note-a", "expectedRevision": 1, "patch": {"folderId": "f-1"}},
+        "patch.folderId",
+        "additionalProperties",
+        id="patch-unknown-key",
+    ),
+    pytest.param(
+        NOTE_PATCH,
+        {"noteId": "note-a", "expectedRevision": 1, "patch": "title"},
+        "patch",
+        "type",
+        id="patch-not-an-object",
+    ),
+    pytest.param(
+        NOTE_PATCH,
+        {"noteId": "note-a", "expectedRevision": 1, "patch": {"title": 7}},
+        "patch.title",
+        "type",
+        id="patch-title-not-a-string",
+    ),
+    # ``notes._note_patch_plan``: ``expectedRevision`` is a positive integer.
+    pytest.param(
+        NOTE_PATCH,
+        {"noteId": "note-a", "expectedRevision": 0, "patch": {"title": "t"}},
+        "expectedRevision",
+        "minimum",
+        id="patch-revision-zero",
+    ),
+    pytest.param(
+        NOTE_PATCH,
+        {"noteId": "note-a", "expectedRevision": "1", "patch": {"title": "t"}},
+        "expectedRevision",
+        "type",
+        id="patch-revision-not-an-integer",
+    ),
+    # ``activity.optional_positive_int``: ``durationMinutes`` >= 1.
+    pytest.param(
+        ACTIVITY_TOOL,
+        {**ACTIVITY_PAYLOAD, "durationMinutes": 0},
+        "durationMinutes",
+        "minimum",
+        id="activity-duration-zero",
+    ),
+    pytest.param(
+        ACTIVITY_TOOL,
+        {**ACTIVITY_PAYLOAD, "durationMinutes": True},
+        "durationMinutes",
+        "type",
+        id="activity-duration-boolean",
+    ),
+    pytest.param(
+        ACTIVITY_TOOL,
+        {**ACTIVITY_PAYLOAD, "durationMinutes": "45"},
+        "durationMinutes",
+        "type",
+        id="activity-duration-not-an-integer",
+    ),
+    # ``artifacts._artifact_blocks`` / ``kind`` / ``_artifact_sources`` /
+    # ``ephemeral``: every one of these is a declared constraint.
+    pytest.param(
+        ARTIFACT_TOOL,
+        {"title": TITLE, "blocks": "not-an-array"},
+        "blocks",
+        "type",
+        id="artifact-blocks-not-an-array",
+    ),
+    pytest.param(
+        ARTIFACT_TOOL,
+        {"title": TITLE, "blocks": ["not-an-object"]},
+        "blocks[0]",
+        "type",
+        id="artifact-blocks-item-not-an-object",
+    ),
+    pytest.param(
+        ARTIFACT_TOOL,
+        {"title": TITLE, "blocks": BLOCKS, "kind": "chat"},
+        "kind",
+        "enum",
+        id="artifact-kind-not-in-the-enum",
+    ),
+    pytest.param(
+        ARTIFACT_TOOL,
+        {"title": TITLE, "blocks": BLOCKS, "kind": 3},
+        "kind",
+        "type",
+        id="artifact-kind-not-a-string",
+    ),
+    pytest.param(
+        ARTIFACT_TOOL,
+        {"title": TITLE, "blocks": BLOCKS, "sources": "doc-1"},
+        "sources",
+        "type",
+        id="artifact-sources-not-an-array",
+    ),
+    pytest.param(
+        ARTIFACT_TOOL,
+        {"title": TITLE, "blocks": BLOCKS, "ephemeral": "yes"},
+        "ephemeral",
+        "type",
+        id="artifact-ephemeral-not-a-boolean",
+    ),
+    # ``reads.optional_positive_int``: ``topK`` is a positive integer in range.
+    pytest.param(
+        SEARCH_TOOL, {"query": "binary", "topK": 0}, "topK", "minimum",
+        id="search-top-k-zero",
+    ),
+    pytest.param(
+        SEARCH_TOOL, {"query": "binary", "topK": "5"}, "topK", "type",
+        id="search-top-k-not-an-integer",
+    ),
+)
+
+
+@pytest.mark.parametrize(
+    ("tool", "payload", "argument", "rule"), DELETED_HANDLER_CHECKS
+)
+def test_the_schema_refuses_what_the_deleted_handler_check_used_to(
+    db_path: Path, tool: str, payload: dict, argument: str, rule: str
+) -> None:
+    """The execution edge refuses each input exactly once (#503).
+
+    Before #503 every row here was refused twice: once by the schema gate at the
+    execution edge (§484) and once by a hand-written copy inside the handler. The
+    copy could not be reached from any entry, so it was deleted and the schema
+    is the only statement of the rule. The refusal is unchanged in what matters
+    to a caller — ``MODEL_CAPABILITY_UNSUPPORTED`` with
+    ``reason=invalid_arguments``, the field at fault and nothing written.
+    """
+
+    harness = Harness(db_path, tool=tool)
+
+    with pytest.raises(ToolNotAllowed) as excinfo:
+        harness.dispatch(harness.command(key="deleted-check", payload=payload))
+
+    detail = _refusal(excinfo)
+    assert (detail["argument"], detail["rule"]) == (argument, rule)
+    # Nothing was written, nothing is replayable and no grant was spent.
+    assert _rows(db_path, "artifacts") == []
+    assert _rows(db_path, "notes") == []
+    assert _rows(db_path, "learning_activities") == []
+    assert _rows(db_path, "external_learning_records") == []
+    assert harness.receipt("deleted-check") is None

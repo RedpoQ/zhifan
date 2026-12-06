@@ -89,6 +89,7 @@ def build_services(
     prices: PriceSource | None = None,
     revision_reader: Callable[[ToolContext, str], int | None] | None = None,
     catalog: ToolCatalog | None = None,
+    confirmation_window_seconds: float | None = None,
 ) -> AgentServices:
     resolved_clock = clock or (lambda: datetime.now(UTC))
     # The registry the run service hands to a runtime is a projection of the
@@ -141,6 +142,7 @@ def build_services(
         context=context,
         clock=resolved_clock,
         revision_reader=revision_reader,
+        confirmation_window_seconds=confirmation_window_seconds,
     )
     settings = AgentSettingsService(db_path=db_path, clock=resolved_clock)
     return AgentServices(

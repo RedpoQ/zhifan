@@ -40,7 +40,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import threading
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Callable, Mapping
@@ -68,6 +67,15 @@ from app.services.agent.agent_store import (
     WriteTransaction,
 )
 from app.services.agent.authorization import AuthorizationService
+from app.services.agent.confirmation_wait import (
+    DECISION_APPLIED,
+    DECISION_CANCELLED,
+    DECISION_CONFIRMED,
+    DECISION_EXPIRED,
+    DECISION_GONE,
+    DECISION_REJECTED,
+    ConfirmationWaiter,
+)
 from app.services.agent.run_service import (
     AgentError,
     InvalidTransition,
@@ -96,18 +104,6 @@ from app.services.agent.tools.artifacts import committed_result, normalize_artif
 
 if TYPE_CHECKING:
     from app.services.agent.learning_context import MaterialContext
-
-#: How long a waiting live run sleeps before re-reading the action row. The
-#: persisted row is the decision source; the wake-up event only shortens the
-#: wait, so a missed notification costs at most this much latency.
-DECISION_POLL_SECONDS = 0.25
-
-#: Statuses a decision can end in for a waiting live run.
-DECISION_CONFIRMED = CONFIRMED_STATUS
-DECISION_REJECTED = REJECTED_STATUS
-DECISION_APPLIED = APPLIED_STATUS
-DECISION_CANCELLED = "cancelled"
-DECISION_GONE = "gone"
 
 
 def _requires_authorization(spec: ToolSpec) -> bool:
@@ -198,6 +194,7 @@ class ActionDispatcher:
         clock: Callable[[], datetime] | None = None,
         id_factory: Callable[[], str] | None = None,
         revision_reader: Callable[[ToolContext, str], int | None] | None = None,
+        confirmation_window_seconds: float | None = None,
     ) -> None:
         self._store = store
         self._runs = runs
@@ -210,11 +207,23 @@ class ActionDispatcher:
         # rather than guessed. A write tool without a reader cannot claim a
         # revision match.
         self._revision_reader = revision_reader
-        # Decision wake-ups for proposals made by a live runtime. The persisted
-        # action row stays the source of truth; these events only keep a waiting
-        # worker from sleeping on a decision that already landed.
-        self._decision_lock = threading.Lock()
-        self._decision_events: dict[str, threading.Event] = {}
+        # How long a proposal may wait for its decision. It defaults to the TTL of
+        # the grant that confirmation will issue: one owner for "how long a person
+        # may take", so waiting can never outlive the confirmation it waits for.
+        self._decisions = ConfirmationWaiter(
+            store,
+            window_seconds=(
+                self._authorizations.ttl_seconds
+                if confirmation_window_seconds is None
+                else confirmation_window_seconds
+            ),
+        )
+
+    @property
+    def confirmation_window_seconds(self) -> float:
+        """The bound a caller must not exceed when queuing behind a live write."""
+
+        return self._decisions.window_seconds
 
     # -- proposals --------------------------------------------------------
     def propose(
@@ -304,7 +313,7 @@ class ActionDispatcher:
             )
             txn.update_action(action_id, status=CONFIRMED_STATUS)
             record_decision_event(txn, record, CONFIRMED_STATUS, clock=self._clock)
-        self._signal_decision(action_id)
+        self._decisions.signal(action_id)
         return {
             "actionId": action_id,
             "authorizationRef": grant.ref,
@@ -322,7 +331,7 @@ class ActionDispatcher:
             updated = txn.update_action(action_id, status=REJECTED_STATUS)
             record_decision_event(txn, record, REJECTED_STATUS, clock=self._clock)
         assert updated is not None
-        self._signal_decision(action_id)
+        self._decisions.signal(action_id)
         return updated
 
     def _proposal_for_decision(
@@ -370,42 +379,8 @@ class ActionDispatcher:
     # source the HTTP confirm/reject path writes), so a decision that landed
     # before the wait started is not lost; the in-process event only shortens the
     # wait. Execution stays with the waiting run: the request thread must never
-    # recompose and run a command on its behalf.
-
-    def await_decision(
-        self,
-        action_id: str,
-        *,
-        should_stop: Callable[[], bool] = lambda: False,
-    ) -> str:
-        """Block until the proposal is decided; return the deciding status.
-
-        Returns ``confirmed``, ``rejected``, ``applied`` (a replay already won),
-        ``gone`` (the row disappeared) or ``cancelled`` (the caller's run was
-        terminated). ``should_stop`` is checked between reads, so a cancel wakes
-        the wait even when no decision ever arrives.
-        """
-
-        event = self._decision_event(action_id)
-        try:
-            while True:
-                record = self._store.get_action(action_id)
-                if record is None:
-                    return DECISION_GONE
-                if record.status == DECISION_CONFIRMED:
-                    return DECISION_CONFIRMED
-                if record.status == DECISION_REJECTED:
-                    return DECISION_REJECTED
-                if record.status == DECISION_APPLIED:
-                    return DECISION_APPLIED
-                if should_stop():
-                    return DECISION_CANCELLED
-                event.wait(DECISION_POLL_SECONDS)
-                event.clear()
-        finally:
-            with self._decision_lock:
-                if self._decision_events.get(action_id) is event:
-                    self._decision_events.pop(action_id, None)
+    # recompose and run a command on its behalf. The wait itself - bounded by the
+    # confirmation window - lives in ``confirmation_wait``.
 
     def enter_native_wait(self, run_id: str) -> RunRecord:
         """Move the waiting live run to ``awaiting_confirmation``.
@@ -459,7 +434,13 @@ class ActionDispatcher:
         if self.enter_native_wait(run_id).state != RunState.AWAITING_CONFIRMATION:
             return None
         try:
-            decision = self.await_decision(action.id, should_stop=should_stop)
+            decision = self._decisions.await_decision(action.id, should_stop=should_stop)
+            if decision == DECISION_EXPIRED:
+                # Nobody decided inside the window. The run must end with its own
+                # name instead of staying ``awaiting_confirmation`` forever; the
+                # state transition stays with RunService (the state owner).
+                self._runs.expire_confirmation_wait(run_id)
+                return None
             if should_stop() or decision in (DECISION_CANCELLED, DECISION_GONE):
                 return None
             if decision == DECISION_REJECTED:
@@ -682,9 +663,10 @@ class ActionDispatcher:
     ) -> WriteResult:
         """Apply one write command, or replay the one already recorded for its key.
 
-        Steps 1-5 run before anything is spent or written (the grant is single
-        use and is consumed by the authorization owner). Step 8 has two shapes,
-        chosen by the tool's own declaration:
+        Steps 1-7 run before anything is spent or written: every check that can
+        refuse the command is a pure read, and the grant is single use, so it is
+        consumed (step 7, by the authorization owner) only after those reads
+        passed. Step 8 has two shapes, chosen by the tool's own declaration:
 
         * ``spec.joins_dispatch_transaction`` - the handler can insert through the
           dispatch's connection, so the handler's row, its ``applied`` receipt and
@@ -738,8 +720,11 @@ class ActionDispatcher:
         if verdict == REPLAY and recorded is not None:
             return _replayed(recorded)
         confirmed_id = recorded.id if verdict == APPLY_CONFIRMED else None
+        # 6. expected revision must still match (a pure read, before the grant is spent)
+        if command.target is not None:
+            self._assert_revision(command.target)
 
-        # 6. authorization: consume the one-shot grant
+        # 7. authorization: consume the one-shot grant
         # ``artifact.create`` is the only grant-free WRITE tool
         # (``requires_grant=False``). The other writes require authorization.
         scope = self._scope_for_command(run_id, tool_name, command)
@@ -750,10 +735,6 @@ class ActionDispatcher:
                 action_category=tool_name,
                 scope=scope,
             )
-
-        # 7. expected revision must still match
-        if command.target is not None:
-            self._assert_revision(command.target)
 
         # 8. execute + record + announce
         if spec.handler is None:  # pragma: no cover - catalog.require already refused
@@ -928,20 +909,6 @@ class ActionDispatcher:
             "本次运行策略不允许使用此工具。",
             detail=detail,
         )
-
-    def _decision_event(self, action_id: str) -> threading.Event:
-        with self._decision_lock:
-            event = self._decision_events.get(action_id)
-            if event is None:
-                event = threading.Event()
-                self._decision_events[action_id] = event
-            return event
-
-    def _signal_decision(self, action_id: str) -> None:
-        with self._decision_lock:
-            event = self._decision_events.get(action_id)
-        if event is not None:
-            event.set()
 
     def _require_action(self, action_id: str) -> ActionRecord:
         record = self._store.get_action(action_id)

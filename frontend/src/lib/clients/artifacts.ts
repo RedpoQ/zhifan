@@ -17,6 +17,7 @@
  * 不是桶文件。
  */
 import { createApiError } from '@/lib/api-errors'
+import { EXPLAINER_GENERATION_TIMEOUT_MS } from '@/lib/request-timeouts'
 import { getTransport, type TransportResponse } from '@/lib/transport'
 import type { ContentRef } from '@/lib/workspace/content-ref'
 import type { OpenUISubmission } from '@/lib/workspace/openui/actions'
@@ -199,6 +200,9 @@ export async function generateUnitExplanation(
       forceInteractive: Boolean(input.forceInteractive),
       regenerate: Boolean(input.regenerate),
     },
+    // 这一步要跑一次模型调用（后端 120 s），不能吃传输层默认上限：前端先判死会
+    // 变成「报错但后台仍在生成」（#149 R-02）。
+    timeoutMs: EXPLAINER_GENERATION_TIMEOUT_MS,
     ...(signal ? { signal } : {}),
   })
 

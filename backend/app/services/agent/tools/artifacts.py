@@ -163,28 +163,6 @@ def normalize_artifact_arguments(arguments: Mapping[str, object]) -> dict[str, o
     return normalized
 
 
-def _artifact_blocks(arguments: Mapping[str, object]) -> list[object]:
-    blocks = arguments.get("blocks")
-    if not isinstance(blocks, list) or any(
-        not isinstance(block, Mapping) for block in blocks
-    ):
-        raise ToolNotAllowed(
-            "argument 'blocks' must be an array of objects",
-            detail={"reason": "invalid_arguments", "argument": "blocks"},
-        )
-    return list(blocks)
-
-
-def _artifact_sources(arguments: Mapping[str, object]) -> list[object]:
-    sources = arguments.get("sources", [])
-    if not isinstance(sources, list):
-        raise ToolNotAllowed(
-            "argument 'sources' must be an array",
-            detail={"reason": "invalid_arguments", "argument": "sources"},
-        )
-    return list(sources)
-
-
 def _artifact_practice_question(arguments: Mapping[str, object]) -> str | None:
     """The optional practice binding (``questionId``).
 
@@ -193,6 +171,11 @@ def _artifact_practice_question(arguments: Mapping[str, object]) -> str | None:
     The id is stored, not verified here: the annotation is a reference the
     submission path resolves through the answer service, and an id that no
     longer exists degrades to "未自动判定" instead of claiming a blind spot.
+
+    This is the one check in this handler the gate cannot make: the rule is
+    "non-blank after trimming", and the schema has no ``pattern`` to express it.
+    A ``maxLength`` would bound the untrimmed string instead of the stored id, so
+    stating it there would be a different rule wearing the same name.
     """
     value = arguments.get("questionId")
     if value is None:
@@ -217,25 +200,17 @@ def _artifact_create(
     """Persist one teaching artifact and return the id the store assigned.
 
     ``document`` is the model's ``blocks`` array untouched and ``raw`` is that
-    same array as JSON text (contracts §6.4).
+    same array as JSON text (contracts §6.4). The shape of ``blocks`` / ``kind`` /
+    ``sources`` / ``ephemeral`` is the declared ``input_schema``, enforced by the
+    execution gate before this handler runs (#479, #484); the rules are stated
+    there once, not here a second time (§5).
     """
     title = require_argument(arguments, "title")
-    blocks = _artifact_blocks(arguments)
+    blocks = list(arguments["blocks"])
     kind = arguments.get("kind", _DEFAULT_ARTIFACT_KIND)
-    if not isinstance(kind, str) or kind not in _TOOL_ARTIFACT_KINDS:
-        raise ToolNotAllowed(
-            "argument 'kind' must be one of "
-            + "/".join(_TOOL_ARTIFACT_KINDS),
-            detail={"reason": "invalid_arguments", "argument": "kind"},
-        )
-    sources = _artifact_sources(arguments)
+    sources = list(arguments.get("sources") or [])
     practice_question_id = _artifact_practice_question(arguments)
-    ephemeral = arguments.get("ephemeral", False)
-    if not isinstance(ephemeral, bool):
-        raise ToolNotAllowed(
-            "argument 'ephemeral' must be a boolean",
-            detail={"reason": "invalid_arguments", "argument": "ephemeral"},
-        )
+    ephemeral = bool(arguments.get("ephemeral", False))
     try:
         view = artifact_service.create_artifact(
             kind=kind,
