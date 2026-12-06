@@ -1165,3 +1165,35 @@ fn choose_logical_inner_size_prefers_gtk_content_size_and_falls_back_cleanly() {
     assert_eq!(choose_logical_inner_size(None, None, 1.0), None);
     assert_eq!(choose_logical_inner_size(Some((-1, 700)), None, 1.0), None);
 }
+
+#[test]
+fn backend_dump_header_is_first_and_lines_stay_oldest_first() {
+    let lines = vec![
+        "[backend] Worker spawned (IPC)".to_string(),
+        "[backend:stderr] RuntimeError: Could not determine home directory.".to_string(),
+    ];
+
+    let text = render_backend_dump("BACKEND_START_FAILED: worker exited", &lines);
+
+    assert!(text.starts_with("[start-failed] BACKEND_START_FAILED: worker exited\n"));
+    let body: Vec<&str> = text.lines().skip(1).collect();
+    assert_eq!(body, lines);
+}
+
+#[test]
+fn backend_dump_keeps_the_newest_lines_when_it_overflows() {
+    let oldest = "older line that must not survive the cap".to_string();
+    let mut lines = vec![oldest];
+    let filler = "x".repeat(1024);
+    for _ in 0..(BACKEND_DUMP_MAX_BYTES / filler.len() + 8) {
+        lines.push(filler.clone());
+    }
+    let newest = "[backend:stderr] last line before exit".to_string();
+    lines.push(newest.clone());
+
+    let text = render_backend_dump("BACKEND_START_FAILED", &lines);
+
+    assert!(text.len() <= BACKEND_DUMP_MAX_BYTES);
+    assert!(!text.contains("older line that must not survive"));
+    assert!(text.ends_with(&format!("{}\n", newest)));
+}

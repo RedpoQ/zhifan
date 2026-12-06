@@ -26,13 +26,11 @@ from app.models.desktop_config import (
     ProviderInfo,
 )
 from app.services import secret_store
+from app.services.config_dir import CONFIG_DIR, CONFIG_FILE
 from app.services.private_files import write_private_bytes, write_private_text
 
 
 logger = logging.getLogger(__name__)
-
-CONFIG_DIR = Path.home() / ".zhifan"
-CONFIG_FILE = CONFIG_DIR / "config.json"
 
 # Shared by sync route writers and async test completion. Never held across
 # network I/O; nested read/merge/save calls use the same short critical section.

@@ -47,6 +47,13 @@ use serde::Serialize;
 
 /// Active file name inside the application log directory.
 pub(crate) const LOG_FILE_NAME: &str = "zhifan-desktop.log";
+/// Raw backend output dump written by `lib.rs` when a backend start fails.
+///
+/// Deliberately **not** a managed name of this module: it carries the worker's
+/// own stdout/stderr verbatim, which the allow-list here can never hold. It is
+/// still removed by [`clear`] so the settings button keeps meaning "delete what
+/// this app wrote into its log directory".
+pub(crate) const BACKEND_DUMP_FILE_NAME: &str = "zhifan-backend-failure.log";
 /// Size cap for the active file; rotation starts before exceeding it.
 pub(crate) const MAX_LOG_FILE_BYTES: u64 = 512 * 1024;
 /// Number of rotated archives kept next to the active file (`.1` ..= `.3`).
@@ -526,6 +533,9 @@ pub(crate) fn clear(dir: &Path) -> std::io::Result<usize> {
         if fs::remove_file(path).is_ok() {
             removed += 1;
         }
+    }
+    if fs::remove_file(dir.join(BACKEND_DUMP_FILE_NAME)).is_ok() {
+        removed += 1;
     }
     Ok(removed)
 }

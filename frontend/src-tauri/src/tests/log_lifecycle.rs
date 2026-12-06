@@ -430,3 +430,18 @@ fn failed_rotation_never_appends_past_the_cap() {
             <= diagnostics::MAX_LOG_FILE_BYTES
     );
 }
+
+#[test]
+fn clear_removes_the_backend_failure_dump_too() {
+    // The dump is not a managed name (it carries raw backend output), but the
+    // settings button promises to delete what this app wrote into its log dir.
+    let temp = TempDir::new("clear-dump");
+    let dir = temp.path();
+    let dump = dir.join(diagnostics::BACKEND_DUMP_FILE_NAME);
+    std::fs::write(&dump, b"traceback").expect("write dump");
+
+    let removed = diagnostics::clear(dir).expect("clear logs");
+
+    assert_eq!(removed, 1);
+    assert!(!dump.exists());
+}
