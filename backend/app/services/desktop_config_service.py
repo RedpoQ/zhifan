@@ -26,7 +26,7 @@ from app.models.desktop_config import (
     ProviderInfo,
 )
 from app.services import secret_store
-from app.services.config_dir import CONFIG_DIR, CONFIG_FILE
+from app.services.config_dir import CONFIG_DIR, CONFIG_FILE, ensure_config_dir
 from app.services.private_files import write_private_bytes, write_private_text
 
 
@@ -74,7 +74,7 @@ _ENV_VAR_NAMES = (
 
 
 def _ensure_config_dir() -> None:
-    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    ensure_config_dir(CONFIG_DIR)
 
 
 def _sanitize_message(message: str, api_key: str) -> str:

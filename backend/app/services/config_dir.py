@@ -6,43 +6,50 @@ die before it could answer ``/health``, and the shell would report only
 "backend worker exited".
 
 ``Path.home()`` raises ``RuntimeError`` when neither ``USERPROFILE`` nor
-``HOMEDRIVE``/``HOMEPATH`` is in the environment. An interactive desktop launch
-always carries them, but service-like launchers and automation drivers do not.
+``HOMEDRIVE``/``HOMEPATH`` is in the environment. That is what a launch with a
+reduced environment passes down — a service-like launcher, an automation
+driver, or a shell that filters the block.
 
-Resolution is **sticky**, not "whatever is reachable right now". The candidate
-set is fixed and the first directory that already exists wins, so a launch that
-could not resolve a home directory and a later launch that can both read the
-same settings. Choosing purely by reachability would give the second launch a
-different directory, and the user would see their settings disappear.
+A missing variable does not mean the user has no profile. Windows still knows
+the current user's profile folder, so when ``Path.home()`` cannot answer, ask
+the operating system (:func:`os_profile_dir`): ``SHGetKnownFolderPath`` with
+``FOLDERID_Profile``, then ``SHGetFolderPathW`` with ``CSIDL_PROFILE``; on POSIX
+the ``pwd`` database. Both read the profile from the OS, not from the
+environment, and return the **same** directory an ordinary launch would use.
 
-Candidates, in order:
+That is the whole rule, and there is exactly one candidate: ``<home>/.zhifan``.
+Configuration and Agent credentials are both derived from it, so a stripped
+launch and a normal launch read one configuration instead of two. Nothing here
+falls back to app data or a temporary directory: another root would be a second
+configuration that the next launch does not read.
 
-1. ``<home>/.zhifan`` when the home directory resolves **and** that directory
-   exists;
-2. ``<app data>/zhifan`` when the app data root resolves **and** that directory
-   exists;
-3. ``<home>/.zhifan`` when the home directory resolves;
-4. ``<app data>/zhifan`` when it does not.
-
-The app data root is ``%LOCALAPPDATA%`` (Windows) or ``$XDG_CONFIG_HOME``. A
-temporary directory is deliberately **not** a candidate: configuration and
-credentials must not live somewhere the OS may delete.
+When neither the environment nor the OS names a home directory, the module
+still imports (the worker must answer ``/health``) but the state is named:
+:data:`CONFIG_DIR` is a sentinel that never exists and
+:func:`ensure_config_dir` raises :class:`ConfigDirUnavailable`, so a write fails
+by name instead of landing in a guessed directory.
 """
 
 from __future__ import annotations
 
 import logging
 import os
+import uuid
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
 #: Directory name under the resolved home directory.
 CONFIG_DIRNAME = ".zhifan"
-#: Directory name under an app-data root, where ``.zhifan`` would be hidden.
-APP_DATA_DIRNAME = "zhifan"
 #: Directory name of the Agent provider credentials inside the config directory.
 AGENT_CREDENTIALS_DIRNAME = "agent-providers"
+
+#: ``FOLDERID_Profile`` — the current user's profile folder since Vista.
+FOLDERID_PROFILE = "{5e6c858f-0e22-4760-9afe-ea3317b67173}"
+#: ``CSIDL_PROFILE`` — the same folder through the pre-Vista entry point.
+CSIDL_PROFILE = 0x0028
+#: ``SHGFP_TYPE_CURRENT`` — read the current value, not the default one.
+SHGFP_TYPE_CURRENT = 0
 
 #: Marker used when no per-user root can be resolved at all. Its parent is the
 #: null device, so a write fails immediately instead of quietly landing in a
@@ -51,10 +58,116 @@ UNAVAILABLE_CONFIG_DIR = Path(os.devnull) / CONFIG_DIRNAME
 
 
 class ConfigDirUnavailable(RuntimeError):
-    """Neither a home directory nor a per-user app data root resolves."""
+    """No home directory resolves, so configuration has no stable location."""
 
 
-def _home_dir() -> Path | None:
+def _guid_bytes(folder_id: str) -> bytes:
+    """GUID in the little-endian layout ``ctypes`` structures expect."""
+    return uuid.UUID(folder_id).bytes_le
+
+
+def _windows_profile_dir() -> Path | None:
+    """Ask Windows for the current user's profile folder.
+
+    Neither entry point reads ``USERPROFILE``: the shell resolves the folder
+    from the per-user profile registration and returns the same path an
+    interactive logon uses. ``SHGetKnownFolderPath`` is the current API;
+    ``SHGetFolderPathW`` is kept as the fallback for shells that predate it.
+    """
+    try:
+        import ctypes
+        from ctypes import wintypes
+    except ImportError:  # pragma: no cover - not Windows
+        return None
+
+    class Guid(ctypes.Structure):
+        _fields_ = [
+            ("Data1", ctypes.c_uint32),
+            ("Data2", ctypes.c_uint16),
+            ("Data3", ctypes.c_uint16),
+            ("Data4", ctypes.c_ubyte * 8),
+        ]
+
+    raw_guid = _guid_bytes(FOLDERID_PROFILE)
+    folder_id = Guid(
+        int.from_bytes(raw_guid[0:4], "little"),
+        int.from_bytes(raw_guid[4:6], "little"),
+        int.from_bytes(raw_guid[6:8], "little"),
+        (ctypes.c_ubyte * 8)(*raw_guid[8:]),
+    )
+
+    try:
+        shell32 = ctypes.WinDLL("shell32", use_last_error=True)
+        ole32 = ctypes.WinDLL("ole32", use_last_error=True)
+        shell32.SHGetKnownFolderPath.argtypes = [
+            ctypes.POINTER(Guid),
+            wintypes.DWORD,
+            wintypes.HANDLE,
+            ctypes.POINTER(ctypes.c_wchar_p),
+        ]
+        shell32.SHGetKnownFolderPath.restype = ctypes.c_long
+        ole32.CoTaskMemFree.argtypes = [ctypes.c_void_p]
+        resolved = ctypes.c_wchar_p()
+        status = shell32.SHGetKnownFolderPath(
+            ctypes.byref(folder_id), 0, None, ctypes.byref(resolved)
+        )
+        try:
+            if status == 0 and resolved.value:
+                return Path(resolved.value)
+        finally:
+            if resolved:
+                ole32.CoTaskMemFree(resolved)
+    except (AttributeError, OSError, ValueError):
+        pass
+
+    try:
+        shell32 = ctypes.WinDLL("shell32", use_last_error=True)
+        shell32.SHGetFolderPathW.argtypes = [
+            wintypes.HWND,
+            ctypes.c_int,
+            wintypes.HANDLE,
+            wintypes.DWORD,
+            wintypes.LPWSTR,
+        ]
+        shell32.SHGetFolderPathW.restype = ctypes.c_long
+        buffer = ctypes.create_unicode_buffer(wintypes.MAX_PATH)
+        status = shell32.SHGetFolderPathW(
+            None, CSIDL_PROFILE, None, SHGFP_TYPE_CURRENT, buffer
+        )
+        if status == 0 and buffer.value:
+            return Path(buffer.value)
+    except (AttributeError, OSError, ValueError):
+        pass
+    return None
+
+
+def _posix_profile_dir() -> Path | None:
+    """The ``pwd`` entry for this user, the POSIX answer to "where is home"."""
+    try:
+        import pwd
+    except ImportError:  # pragma: no cover - Windows
+        return None
+    try:
+        entry = pwd.getpwuid(os.getuid())
+    except (KeyError, OSError):
+        return None
+    return Path(entry.pw_dir) if entry.pw_dir else None
+
+
+def os_profile_dir() -> Path | None:
+    """The current user's profile directory, read from the operating system.
+
+    Independent of ``HOME``/``USERPROFILE``/``HOMEDRIVE``/``HOMEPATH``, so a
+    launch with a reduced environment still finds the directory the user's
+    settings are already in. ``None`` when the OS cannot answer either.
+    """
+    directory = _windows_profile_dir() if os.name == "nt" else _posix_profile_dir()
+    if directory is None or not directory.is_absolute():
+        return None
+    return directory
+
+
+def _env_home_dir() -> Path | None:
     # ``HOME=""`` is present but empty, and Python then resolves ``~`` to the
     # filesystem root on POSIX (not to the current directory), which would put
     # the configuration in ``/.zhifan``. Treat it as missing instead.
@@ -68,45 +181,37 @@ def _home_dir() -> Path | None:
     return home if home.is_absolute() else None
 
 
-def _app_data_root() -> Path | None:
-    for name in ("LOCALAPPDATA", "XDG_CONFIG_HOME"):
-        raw = os.environ.get(name, "").strip()
-        if not raw:
-            continue
-        root = Path(raw)
-        if root.is_absolute():
-            return root
-    return None
+def home_dir() -> Path | None:
+    """The home directory configuration lives under, environment first.
 
-
-def candidate_config_dirs() -> tuple[Path, ...]:
-    """Return every config directory this machine may use, in fixed order."""
-    home = _home_dir()
-    app_data = _app_data_root()
-    candidates: list[Path] = []
+    The environment wins so that a launch can still point the configuration
+    somewhere else explicitly (tests, portable runs). The OS profile is the
+    answer when the environment does not name a home directory; on a normal
+    interactive launch both name the same directory.
+    """
+    home = _env_home_dir()
     if home is not None:
-        candidates.append(home / CONFIG_DIRNAME)
-    if app_data is not None:
-        candidates.append(app_data / APP_DATA_DIRNAME)
-    return tuple(candidates)
+        return home
+    home = os_profile_dir()
+    if home is not None:
+        logger.warning(
+            "PATH RESOLUTION: no home directory in the environment; using the "
+            "operating system's profile directory %s",
+            home,
+        )
+    return home
 
 
 def resolve_config_dir() -> Path:
-    """Return the config directory, preferring one that already exists."""
-    candidates = candidate_config_dirs()
-    if not candidates:
+    """Return ``<home>/.zhifan``, the only configuration directory."""
+    home = home_dir()
+    if home is None:
         raise ConfigDirUnavailable(
-            "no home directory and no app data root: desktop configuration has "
+            "no home directory: neither the environment nor the operating system "
+            "names the current user's profile, so the desktop configuration has "
             "no stable location"
         )
-    for candidate in candidates:
-        if candidate.is_dir():
-            if candidate != candidates[0]:
-                logger.warning(
-                    "Desktop config directory resolved to the existing %s", candidate
-                )
-            return candidate
-    return candidates[0]
+    return home / CONFIG_DIRNAME
 
 
 def _import_time_config_dir() -> Path:
@@ -120,6 +225,24 @@ def _import_time_config_dir() -> Path:
             UNAVAILABLE_CONFIG_DIR,
         )
         return UNAVAILABLE_CONFIG_DIR
+
+
+def ensure_config_dir(directory: Path | None = None) -> Path:
+    """Create the configuration directory, or fail by name when it is absent.
+
+    Passing the path the caller reads keeps the module-level constant and a
+    caller's own binding in agreement. A genuine filesystem error (permissions,
+    a file in the way) stays an ``OSError``; only "there is no root at all"
+    becomes :class:`ConfigDirUnavailable`.
+    """
+    target = CONFIG_DIR if directory is None else directory
+    if target == UNAVAILABLE_CONFIG_DIR:
+        raise ConfigDirUnavailable(
+            "desktop configuration directory is unavailable for this process; "
+            "settings will not persist"
+        )
+    target.mkdir(parents=True, exist_ok=True)
+    return target
 
 
 def agent_credentials_dir() -> Path:

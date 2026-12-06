@@ -262,8 +262,8 @@ Windows（MSVC）：
 | 环境是否会传到 worker | `frontend/src-tauri/src/lib.rs`（`start_backend_internal`）用 `Command::new(python)` + `.env("ZHIFAN_DESKTOP_MODE", "1")` + `current_dir(backend_dir)` 启动 `python -u -m app.ipc_worker`，**没有 `env_clear()`**，所以 worker 继承桌面进程的整个环境 | ✔ 在启动 exe 前设置即生效（不是 Rust 特意转发，而是不清环境） |
 | `ZHIFAN_REPO_ROOT` | `repo_root_candidates()`（`lib.rs`）先看它，再用 exe/cwd 祖先目录；`resolve_backend_dir()` 要求 `<root>\backend\app\main.py` 存在 | 必需：no-bundle 产物的 exe 在 `target\release` 下，否则会报 “Backend dir not found” |
 | `ZHIFAN_PYTHON_PATH` | `python_candidates_with_mode()`：release 构建只接受它或 `<backend>\.portable-python\python.exe`；`.venv` 与 PATH `python` 仅 `cfg!(debug_assertions)` 可用 | release/no-bundle 构建**必须**设，否则 “portable python runtime missing” |
-| `USERPROFILE` | Rust 的 `user_home_dir()` 直接读它来定位 `<home>\.zhifan\window-state.json`；后端配置/凭据目录走 `app/services/config_dir.py`（`config.json` + `secrets.json` + `agent-providers\`），候选集固定且**已存在优先**：`<home>\.zhifan` → `%LOCALAPPDATA%\zhifan` → 默认（home 可解析就是 `<home>\.zhifan`，否则 `%LOCALAPPDATA%\zhifan`） | ✔ 把它指向一个临时目录**在临时 home 下还没有 `.zhifan` 时**能隔离配置/密钥/窗口几何（不加则动真实 `~/.zhifan`）。注意两边行为不同：Rust 用 `USERPROFILE`，失败才用 `HOMEDRIVE`+`HOMEPATH`；CPython 3.12+ `ntpath.expanduser` 只要 `USERPROFILE` **存在就直用**（不检查目录是否存在）。**新规则下还需同时设 `LOCALAPPDATA`**：一旦真机 `%LOCALAPPDATA%\zhifan` 已存在（曾有过缺 home 的启动），临时 home 里没有 `.zhifan` 时就会选到真机那份 |
-| `LOCALAPPDATA`（后端配置） | `config_dir.py` 的第二候选与最终回退根：`%LOCALAPPDATA%\zhifan` | ✔ 指到临时目录可把「缺 home 回退」那份配置也隔离；⚠ **不**重定向桌面壳自己的 `%LOCALAPPDATA%\com.zhifan.desktop`（Tauri 走 known-folder API，见下一行） |
+| `USERPROFILE` | Rust 的 `user_home_dir()` 直接读它来定位 `<home>\.zhifan\window-state.json`；后端配置/凭据目录走 `app/services/config_dir.py`（`config.json` + `secrets.json` + `agent-providers\`），取 `<home>\.zhifan` | ✔ 把它指向一个临时目录可隔离配置/密钥/窗口几何（不加则动真实 `~/.zhifan`）。
+注意两边行为不同：Rust 用 `USERPROFILE`，失败才用 `HOMEDRIVE`+`HOMEPATH`；CPython 3.12 `ntpath.expanduser` 只要 `USERPROFILE` **存在就直用**（不检查目录是否存在）。**把 `USERPROFILE` 删掉不再能把后端配置引到别处**：后端会问 Windows 要当前用户的 Profile 目录（`SHGetKnownFolderPath(FOLDERID_Profile)`），仍落在真实 `~/.zhifan`，于是隔离必须靠设置（而不是删除）这个变量 |
 | `%LOCALAPPDATA%\com.zhifan.desktop\{logs,cache}` | Tauri 的 `app_log_dir()` = `dirs::data_local_dir()/identifier/logs`、`app_cache_dir()` = `dirs::cache_dir()/identifier`；而 `dirs-sys 0.5.0` 在 Windows 上走 `Shell::FOLDERID_LocalAppData`（`known_folder_local_app_data()`） | ✖ 不会被上面任何一个变量重定向：smoke 会往真实诊断日志追加事件行，并可能新增 `cache\explainer-preview` 缓存文件（都是应用自有、有界、可按时间识别后自行删除） |
 | WebView 用户数据 / localStorage | Tauri 按标识符管理的 `EBWebView` 目录 | ✖ 同上，不受这些变量影响 |
 
@@ -274,12 +274,9 @@ Windows（MSVC）：
 set SMOKE=<自建临时目录>\zhifan-132-smoke
 mkdir "%SMOKE%\data"
 mkdir "%SMOKE%\home"
-mkdir "%SMOKE%\local"
 set ZHIFAN_REPO_ROOT=<本工位绝对路径，必须含 backend\app\main.py>
 set ZHIFAN_IPC_DATA_DIR=%SMOKE%\data
 set USERPROFILE=%SMOKE%\home
-:: 后端配置/凭据的第二候选根，与 USERPROFILE 一起设才不会选到真机那份
-set LOCALAPPDATA=%SMOKE%\local
 :: release/no-bundle 产物必须指定 python；debug 构建可略过
 :: （路径不存在就换成该主机自己的 Windows venv / portable runtime，见下方注意）
 set ZHIFAN_PYTHON_PATH=%ZHIFAN_REPO_ROOT%\backend\.venv\Scripts\python.exe
@@ -292,9 +289,8 @@ start "" "%ZHIFAN_REPO_ROOT%\frontend\src-tauri\target\release\zhifan-desktop.ex
 
 :: 3) 断言隔离真的生效（必须看到新文件，而不是只有空目录）
 dir "%ZHIFAN_IPC_DATA_DIR%\index\zhifan.sqlite3"
-:: 配置/密钥/窗口几何应落在临时 home（或临时 LOCALAPPDATA）下：
+:: 配置/密钥/窗口几何应落在临时 home 下
 if exist "%SMOKE%\home\.zhifan" dir "%SMOKE%\home\.zhifan"
-if exist "%SMOKE%\local\zhifan" dir "%SMOKE%\local\zhifan"
 
 :: 4) 事后比对：仓库正式数据没有新增/变化
 if exist "%ZHIFAN_REPO_ROOT%\data\index" dir "%ZHIFAN_REPO_ROOT%\data\index" > "%SMOKE%\after.txt"

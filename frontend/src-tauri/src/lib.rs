@@ -1498,68 +1498,6 @@ fn push_log(state: &SharedBackendState, message: impl Into<String>) {
     }
 }
 
-/// Size cap for the raw backend dump; when it overflows the newest lines stay
-/// and the oldest are dropped, because the last lines explain the failure.
-const BACKEND_DUMP_MAX_BYTES: usize = 512 * 1024;
-
-/// Render the dump text: one header line with the shell's own failure reason,
-/// then the backend output oldest-first, truncated from the front to the cap.
-fn render_backend_dump(reason: &str, lines: &[String]) -> String {
-    let mut text = String::new();
-    text.push_str("[start-failed] ");
-    text.push_str(reason);
-    text.push('\n');
-    for line in lines {
-        text.push_str(line.trim_end_matches('\n'));
-        text.push('\n');
-    }
-    if text.len() <= BACKEND_DUMP_MAX_BYTES {
-        return text;
-    }
-    let mut start = text.len() - BACKEND_DUMP_MAX_BYTES;
-    while start < text.len() && !text.is_char_boundary(start) {
-        start += 1;
-    }
-    text[start..].to_string()
-}
-
-/// Persist the backend output ring when a start fails (best effort).
-///
-/// The bounded diagnostic log (`diagnostics.rs`) can only hold static event
-/// codes, so a worker that dies during import leaves nothing on disk: the
-/// traceback lives in the in-memory ring and disappears with the process. This
-/// dump is the one place the worker's own stdout/stderr is written verbatim.
-/// It is replaced on every failed start, never appended, and stays local — it
-/// can contain absolute paths and credentials from the worker's environment, so
-/// it is not shareable as-is.
-fn dump_backend_failure(state: &SharedBackendState, reason: &str) {
-    let Some(dir) = diagnostics::log_dir() else {
-        return;
-    };
-    let lines: Vec<String> = match state.lock() {
-        Ok(locked) => locked.logs.iter().rev().cloned().collect(),
-        Err(_) => return,
-    };
-    let text = render_backend_dump(reason, &lines);
-    let _ = std::fs::write(dir.join(diagnostics::BACKEND_DUMP_FILE_NAME), text);
-}
-
-/// Delete a previous failed-start dump once a start succeeds (best effort).
-///
-/// The dump describes the last failure, so leaving it behind after a working
-/// start makes the user read a stale traceback as the current state. Only the
-/// dump is removed; the bounded event log keeps its own history.
-fn clear_backend_failure_dump() {
-    let Some(dir) = diagnostics::log_dir() else {
-        return;
-    };
-    remove_backend_dump(dir);
-}
-
-fn remove_backend_dump(dir: &Path) {
-    let _ = std::fs::remove_file(dir.join(diagnostics::BACKEND_DUMP_FILE_NAME));
-}
-
 fn read_pipe_lines<R: Read + Send + 'static>(
     pipe: R,
     label: &'static str,
@@ -2608,9 +2546,6 @@ fn start_backend_internal(state: &SharedBackendState) -> Result<String, String> 
     match result {
         Ok(()) => {
             push_log(state, "[backend] Worker ready (IPC)");
-            // A working start makes the previous failure report obsolete; a
-            // dump left on disk reads as the current state.
-            clear_backend_failure_dump();
             Ok("Backend started".to_string())
         }
         Err(err) => {
@@ -2623,9 +2558,6 @@ fn start_backend_internal(state: &SharedBackendState) -> Result<String, String> 
                 );
             }
             bridge.exited.store(true, Ordering::Release);
-            // After cleanup: the dump should also show how the dead worker was
-            // reaped, not just what it printed before it died.
-            dump_backend_failure(state, &message);
             Err(set_last_error(state, message))
         }
     }

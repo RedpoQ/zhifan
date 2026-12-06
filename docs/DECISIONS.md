@@ -1243,24 +1243,28 @@ DSH 侧的探测；#170 的「候选必须逐个启用」语义不变。
 失效边界：若将来真要回到「无 MCP stdio」的形态，必须先给出替代的唯一写路与参数门禁落点，
 并同时改本条与 #479 的门禁位置；不得只删文件。
 
-## 2026-12-06：桌面配置/凭据目录改成粘性解析，临时目录不再是候选（#525 复审）
+## 2026-12-06：缺 home 环境时向操作系统要 Profile 目录，配置目录只有一个候选（#525 复审）
 
 背景：缺 home 环境下 `Path.home()` 抛 `RuntimeError`，把整个本地服务在导入期带走（#525 第一轮）。
-第一轮的回退链是 `%LOCALAPPDATA%\zhifan` → `%XDG_CONFIG_HOME%\zhifan` → `%TEMP%\zhifan`，两个问题：
-`%TEMP%` 会被系统清理，而配置/凭据不该放在会被删的地方；更要紧的是回退只按「现在能不能解析」决定——
-环境恢复后 `Path.home()` 又指回 `~/.zhifan`，同一个用户两次启动读到两份配置，看上去就是「配置丢了」。
+第一轮的回退链是 `%LOCALAPPDATA%\zhifan` → `%XDG_CONFIG_HOME%\zhifan` → `%TEMP%\zhifan`；第二轮改成
+「候选固定、已存在优先」，仍然错在同一个地方：缺 home 的那次启动会在**别的根**下新建一份配置，而老用户
+`~/.zhifan/config.json` 与 `agent-providers\` 里的模型凭据留在原处；home 恢复后又换回去，于是同一个人
+看到「配置丢了 / 凭据没了」。空的新 profile 上看不出来，只有已存在的旧配置能暴露。
 
 决定（唯一所有者 `backend/app/services/config_dir.py`，配置与 Agent 凭据都从这里派生）：
 
-- 候选集固定、按「已存在优先」选：`<home>/.zhifan`（可解析且存在）→ `<app data>/zhifan`（存在）→
-  默认（home 可解析则 `<home>/.zhifan`，否则 `<app data>/zhifan`）；`<app data>` 是 `%LOCALAPPDATA%`，
-  非 Windows 取 `$XDG_CONFIG_HOME`。
-- **删掉 `%TEMP%` 一级**：临时目录不再是候选。两者都解析不出来时，import 仍不抛（D-1 保持），
-  但 `resolve_config_dir()` 抛 `ConfigDirUnavailable`，模块级常量落在一个写入即失败的哨兵路径上，
-  不静默写到别处。
+- **唯一候选 `<home>/.zhifan`**，删掉 app data / `%TEMP%` 的所有候选与「已存在优先」选择。别的根就是第二份
+  配置，不存在「回退后仍然正确」的情况。
+- 环境里的 home 优先（`Path.home()`，保留把 `USERPROFILE` 指到临时目录的隔离能力）；当环境里没有 home
+  变量时，**向操作系统要当前用户的 Profile 目录**：Windows 用 `SHGetKnownFolderPath(FOLDERID_Profile)`，
+  退 `SHGetFolderPathW(CSIDL_PROFILE)`；POSIX 用 `pwd`。它不读环境变量，返回的就是交互式登录使用的同一
+  个目录，所以缺变量的那次启动与正常启动读同一根。真机实测：从子进程环境删掉
+  `USERPROFILE`/`HOMEDRIVE`/`HOMEPATH` 后，OS 返回值与原 `USERPROFILE` 完全相等。
+- 环境与 OS 都问不到时，import 仍不抛（D-1 保持），但状态是具名的：`CONFIG_DIR` 落在哨兵路径上，
+  `ensure_config_dir()` 抛 `ConfigDirUnavailable`，配置写入以该错误失败，不猜别处；凭据目录同样由这一根
+  派生，不会另找地方。真正的文件系统错误（权限、被文件占位）仍原样抛 `OSError`，不被这条包装掉。
 - `provider_service` 不再自己拼 `~/.zhifan/agent-providers`，改调 `config_dir.agent_credentials_dir()`。
 
-依据：`backend/tests/test_desktop_config_home_fallback.py`（含「先不可解析写入 → 再可解析读回同目录」
-与「临时目录不是候选」两条），`provider_service._secret_path` 走同一根。代价：真机上若已存在
-`%LOCALAPPDATA%\zhifan`，把 `USERPROFILE` 指到临时目录不再足以隔离配置，需同时设 `LOCALAPPDATA`
-（`docs/EXPLAINER_HTML_EXPORT.md` §6.2.2 已更新）。
+依据：`backend/tests/test_desktop_config_home_fallback.py`（OS 查询与 `Path.home()` 落到同一根、环境 home
+优先、缺变量仍只有一根、两者都失败时具名失败、凭据同根），以及 `docs/EXPLAINER_HTML_EXPORT.md` §6.2.2
+的隔离说明。代价：**删掉 `USERPROFILE` 不再能把后端配置引到别处**，隔离必须靠「设成临时目录」而不是「删掉」。
