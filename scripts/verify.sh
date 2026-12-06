@@ -15,6 +15,7 @@
 #   scripts/verify.sh cross --backend-test <path> --frontend-test <path> [--dry-run]
 #   scripts/verify.sh tauri [--dry-run]
 #   scripts/verify.sh full [--dry-run]
+#   scripts/verify.sh --list-arch-gates
 #
 # full is the complete Tier 2 gate: docs, backend, frontend unit + subprocess
 # integration + lint/build, and Rust/Tauri tests + no-bundle desktop build.
@@ -24,14 +25,39 @@
 set -uo pipefail
 
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
-ARCH_GATES=(
-  tests/test_architecture_gate_imports.py
-  tests/test_architecture_gate_sqlite.py
-  tests/test_architecture_gate_review_sql.py
-  tests/test_architecture_gate_frontend.py
-  tests/test_architecture_gate_child_env.py
+# Architecture gate modules are collected by path convention, never from a
+# hand-maintained list: a hand-written list drifts every time a gate is added,
+# and an uncollected gate is a rule that silently does not run on the `changed`
+# targeted path. Coverage is itself checked: the gate contract in
+# docs/ARCHITECTURE_GATE.md makes every rule a `detect_<rule>(root)` module, and
+# backend/tests/test_architecture_gate_collection.py fails, naming the file, when
+# such a module is not collected here.
+ARCH_GATE_PATTERNS=(
+  "tests/test_architecture_gate_*.py"
+  "tests/test_model_budget_gate.py"
 )
+ARCH_GATES=()
 BACKEND_SMOKES=(tests/test_agent_dsh_loader.py)
+
+collect_arch_gates() {
+  local pattern gate
+  local -a matches=()
+  for pattern in "${ARCH_GATE_PATTERNS[@]}"; do
+    for gate in "$ROOT"/backend/$pattern; do
+      [ -f "$gate" ] || continue
+      matches+=("${gate#"$ROOT"/backend/}")
+    done
+  done
+  ARCH_GATES=()
+  [ ${#matches[@]} -gt 0 ] || return 0
+  # LC_ALL=C keeps the order stable across locales and filesystems; -u drops a
+  # gate that two patterns match.
+  while IFS= read -r gate; do
+    ARCH_GATES+=("$gate")
+  done < <(printf '%s\n' "${matches[@]}" | LC_ALL=C sort -u)
+}
+
+collect_arch_gates
 
 usage() {
   echo "USAGE: $*" >&2
@@ -46,6 +72,7 @@ usage() {
   scripts/verify.sh cross --backend-test <path> --frontend-test <path> [--dry-run]
   scripts/verify.sh tauri [--dry-run]
   scripts/verify.sh full [--dry-run]
+  scripts/verify.sh --list-arch-gates
   scripts/verify.sh --reuse-local <mode> [mode options]
 EOF
   exit 2
@@ -55,6 +82,14 @@ blocked() {
   echo "BLOCKED: $*" >&2
   exit 1
 }
+
+# The collected architecture gate modules, one path relative to backend/ per
+# line. The coverage self-check reads this, so the set it verifies is the set
+# this script would really run.
+if [ "${1:-}" = --list-arch-gates ]; then
+  [ ${#ARCH_GATES[@]} -eq 0 ] || printf '%s\n' "${ARCH_GATES[@]}"
+  exit 0
+fi
 
 REUSE_LOCAL=0
 if [ "${1:-}" = --reuse-local ]; then
@@ -192,6 +227,8 @@ validate_test_paths() {
 
 ensure_arch_gates() {
   local gate
+  [ ${#ARCH_GATES[@]} -gt 0 ] \
+    || blocked "no architecture gate module collected under backend/tests; check ARCH_GATE_PATTERNS"
   for gate in "${ARCH_GATES[@]}" "${BACKEND_SMOKES[@]}"; do
     [ -f "$ROOT/backend/$gate" ] || blocked "required backend check missing: backend/$gate"
   done
