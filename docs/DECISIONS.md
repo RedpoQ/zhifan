@@ -1226,3 +1226,19 @@ DSH 侧的探测；#170 的「候选必须逐个启用」语义不变。
 
 依据：`frontend/src/routes/index.tsx`、`frontend/src/routes/legacy-routes-159.test.tsx`
 （删除前 6 条「不落兜底」用例实跑失败 9 例，删除后 40 个用例全绿）、`docs/CURRENT_PRODUCT_SCOPE.md` §3。
+
+## 2026-12-06：更正「移除 MCP stdio 入口」，MCP 已重新引入并在线上写路径上
+
+决定：本条更正 [2026-11-15](#2026-11-15移除-mcp-stdio-入口含-trial-launcher) 的决定，不代表重新裁决 MCP 的产品地位。
+
+事实：`backend/app/services/agent/mcp_stdio.py` 与本文件的 2026-11-15 条目矛盾——它当前**在 main 上存在**，
+而且是 Agent 唯一写路的必经入口：
+- `backend/app/services/agent/learning_profile.py:145` 为每个 run 起 MCP 子进程；
+- `backend/app/services/agent/mcp_stdio.py:432` 是**唯一**调用 `validate_tool_arguments` 的地方（#479 的参数门禁落点）；
+- `backend/tests/test_agent_mcp_stdio.py` 28 个用例在 main 上通过。
+
+因此 2026-11-15 那条「删除 mcp_stdio.py / trial_mcp_server.py / test_agent_mcp_stdio.py」与源码不符，
+按 [docs/README.md](README.md) §1「源码是当前实现的事实来源」，以本条为准。
+
+失效边界：若将来真要回到「无 MCP stdio」的形态，必须先给出替代的唯一写路与参数门禁落点，
+并同时改本条与 #479 的门禁位置；不得只删文件。
