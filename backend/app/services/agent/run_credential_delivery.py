@@ -42,7 +42,6 @@ import time
 import uuid
 from pathlib import Path
 from typing import Mapping, Protocol
-from urllib.parse import urlsplit
 
 from app.services.agent.provider_failures import endpoint_label, parse_endpoint_parts
 from app.services.agent.provider_service import (
@@ -55,6 +54,7 @@ from app.services.agent.runtime_adapter import (
     RuntimeConfigSnapshot,
     RuntimeStartError,
 )
+from app.services.provider_headers import request_headers
 
 logger = logging.getLogger(__name__)
 
@@ -249,9 +249,13 @@ def dsh_provider_patch(
         lines.append(f"        apiKeyEnv: {env_name}")
     else:
         headers["authorization"] = KEYLESS_AUTH_PLACEHOLDER
-    # The SDK handles opencode.ai itself from the SDK session ID.
-    if conversation_id and (urlsplit(config.base_url).hostname or "").endswith(".opencode.ai"):
-        headers["x-opencode-session"] = conversation_id
+    # Which endpoints need a fixed session header (and its name) is owned by
+    # ``provider_headers``; this function only supplies the conversation id it
+    # has. Without one the runtime derives its own session, so nothing is added.
+    if conversation_id:
+        headers.update(
+            request_headers(config.base_url, session_id=conversation_id)
+        )
     if headers:
         lines.append("        headers:")
         lines.extend(f"          {name}: {_scalar(value)}" for name, value in headers.items())
