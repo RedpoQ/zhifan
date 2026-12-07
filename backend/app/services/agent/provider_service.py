@@ -36,7 +36,7 @@ from datetime import UTC, datetime
 from ipaddress import ip_address
 from pathlib import Path
 from threading import RLock
-from typing import Any, Callable, Iterable, Mapping
+from typing import Any, Callable, Iterable, Mapping, Protocol
 from urllib.parse import urlparse
 
 import httpx
@@ -79,11 +79,11 @@ PROVIDER_SOURCE_USER = "user"
 PROVIDER_SOURCE_LEGACY_MIGRATION = "legacy_migration"
 PROVIDER_SOURCES = frozenset({PROVIDER_SOURCE_USER, PROVIDER_SOURCE_LEGACY_MIGRATION})
 
-# Outcomes of reading a stored credential for a target. Three values, not a
-# ``str | None``: "the user never saved a key" and "the key was saved for
-# another endpoint" need different messages and different run diagnostics.
+# Outcomes of resolving authentication for a frozen provider target.
 CREDENTIAL_OK = "ok"
+CREDENTIAL_KEYLESS = "keyless"
 CREDENTIAL_MISSING = "missing"
+CREDENTIAL_REF_MISMATCH = "ref_mismatch"
 CREDENTIAL_TARGET_MISMATCH = "target_mismatch"
 #: Why a save was refused rather than quietly kept: the stored key is bound to
 #: the old address, so keeping it would make every request anonymous. Carried in
@@ -313,10 +313,10 @@ def _is_known_key_provider(config: "ProviderConfig") -> bool:
     return any(host == suffix or host.endswith("." + suffix) for suffix in _KEY_REQUIRED_HOSTS)
 
 
-def _is_local_keyless(config: "ProviderConfig") -> bool:
-    """Loopback only: a renameable id/name never grants keyless readiness."""
+def is_local_endpoint(base_url: str) -> bool:
+    """Whether a provider endpoint is loopback for keyless inference."""
 
-    return _is_loopback_host(_host_of(config.base_url))
+    return _is_loopback_host(_host_of(base_url))
 
 
 def _auth_mode(config: "ProviderConfig") -> str:
@@ -331,42 +331,28 @@ def _auth_mode(config: "ProviderConfig") -> str:
         return config.auth_mode
     if _is_known_key_provider(config):
         return AUTH_MODE_API_KEY
-    if _is_local_keyless(config):
+    if is_local_endpoint(config.base_url):
         return AUTH_MODE_LOCAL_NO_KEY
     return AUTH_MODE_CUSTOM
 
 
 def _readiness(
-    config: "ProviderConfig", *, readable: bool
+    config: "ProviderConfig", resolution: "CredentialResolution"
 ) -> ProviderAuthReadiness:
-    """Fold mode + credential facts into the single status.
-
-    A configured-but-unreadable secret is reported before the mode: the user
-    saved something and it no longer works, which is different from never saving
-    one. Without a credential a loopback endpoint and a stored
-    ``auth_mode='local_no_key'`` declaration are ready; a known key provider and
-    an unclassified endpoint are assumed to need a key (fail-closed).
-    ``kind='subscription'`` is deliberately **not** treated as keyless: it means
-    "subscription account", not "no credential".
-    """
-
     configured = bool(config.credential_ref)
-    mode = _auth_mode(config)
-    if configured and not readable:
-        status = AUTH_STATUS_CREDENTIAL_UNREADABLE
-    elif configured:
+    if resolution.ok:
         status = AUTH_STATUS_READY
-    elif mode == AUTH_MODE_API_KEY:
-        status = AUTH_STATUS_MISSING_CREDENTIAL
-    elif mode == AUTH_MODE_LOCAL_NO_KEY:
+    elif resolution.status == CREDENTIAL_KEYLESS:
         status = AUTH_STATUS_READY_KEYLESS_LOCAL
+    elif configured:
+        status = AUTH_STATUS_CREDENTIAL_UNREADABLE
     else:
         status = AUTH_STATUS_MISSING_CREDENTIAL
     return ProviderAuthReadiness(
-        auth_mode=mode,
+        auth_mode=_auth_mode(config),
         auth_status=status,
         credential_configured=configured,
-        credential_readable=readable,
+        credential_readable=resolution.ok,
     )
 
 
@@ -453,6 +439,10 @@ class ProviderConfig:
     def has_credential(self) -> bool:
         return bool(self.credential_ref)
 
+    @property
+    def keyless_allowed(self) -> bool:
+        return _auth_mode(self) == AUTH_MODE_LOCAL_NO_KEY
+
     def current_model(self) -> ProviderModel:
         for model in self.models:
             if model.id == self.current_model_id:
@@ -474,6 +464,7 @@ class ProviderConfig:
             protocol=self.protocol,
             credential_ref=self.credential_ref or "",
             max_output_tokens=model.max_tokens,
+            keyless_allowed=self.keyless_allowed,
         )
 
     def public_view(
@@ -559,9 +550,8 @@ class PriceView:
 class CredentialResolution:
     """A read-only credential lookup for one provider **and** endpoint.
 
-    ``secret`` is a value, so this object is for the runtime adapter only: it
-    must never be returned by an API model, logged, or put into an event. The
-    repr is redacted so an accidental ``%r`` in a log line cannot leak it.
+    Outbound requests use ``secret`` to authenticate. Keep it out of responses,
+    logs, and events. The repr redacts it.
     """
 
     status: str
@@ -569,13 +559,38 @@ class CredentialResolution:
 
     @property
     def ok(self) -> bool:
-        return self.status == CREDENTIAL_OK
+        return self.status == CREDENTIAL_OK and bool(self.secret)
 
     def __repr__(self) -> str:
         return (
             f"CredentialResolution(status={self.status!r}, "
             f"secret={'<redacted>' if self.secret is not None else None})"
         )
+
+
+class CredentialSource(Protocol):
+    def resolve_credential(
+        self, provider_id: str, *, base_url: str
+    ) -> CredentialResolution: ...
+
+
+def resolve_authentication(
+    credentials: CredentialSource,
+    *,
+    provider_id: str,
+    base_url: str,
+    credential_ref: str | None,
+    keyless_allowed: bool,
+) -> CredentialResolution:
+    """Resolve the auth policy and exact target that readiness and launch share."""
+
+    if not credential_ref:
+        return CredentialResolution(
+            CREDENTIAL_KEYLESS if keyless_allowed else CREDENTIAL_MISSING
+        )
+    if credential_ref != f"{CREDENTIAL_REF_PREFIX}{provider_id}":
+        return CredentialResolution(CREDENTIAL_REF_MISMATCH)
+    return credentials.resolve_credential(provider_id, base_url=base_url)
 
 
 # ---------------------------------------------------------------------------
@@ -701,9 +716,6 @@ def _number(value: object, field: str) -> float:
 
 #: The id a draft probe reports as the provider it asked (nothing is persisted).
 PROBE_DRAFT_PROVIDER_ID = "draft"
-#: A draft has no stored credential; this marker only makes ``_readiness`` count
-#: the typed key as "configured", which is what that function keys on.
-PROBE_DRAFT_CREDENTIAL_REF = "secret:agent/draft"
 
 
 class ProviderConfigService:
@@ -764,7 +776,7 @@ class ProviderConfigService:
     def auth_readiness_for(self, config: ProviderConfig) -> ProviderAuthReadiness:
         """The single readiness judgement for a persisted provider."""
 
-        return _readiness(config, readable=self.credential_readable(config))
+        return _readiness(config, self.authentication_for(config))
 
     def auth_readiness(self, provider_id: str) -> ProviderAuthReadiness:
         """Readiness by id; an unknown/unreadable provider is ``disabled`` instead
@@ -777,56 +789,19 @@ class ProviderConfigService:
         return self.auth_readiness_for(config)
 
     # -- credential reads ------------------------------------------------
-    def credential_readable(self, config: ProviderConfig) -> bool:
-        """Whether this provider *stores* a credential whose file is readable.
+    def authentication_for(self, config: ProviderConfig) -> CredentialResolution:
+        """Resolve the saved config's credential for probes and model clients."""
 
-        This is the "a key is stored and usable" fact — the same one the settings
-        list shows per row. It is deliberately **not** "the provider can
-        authenticate": a local gateway has no credential at all and still works
-        (``credential_ref IS NULL`` is a legal state, migration 0015). Capability
-        asks :meth:`authentication_ready`, which folds that state in.
-        """
-
-        if not config.credential_ref:
-            return False
-        try:
-            return self._read_credential(config.id, config.base_url) is not None
-        except AgentError:
-            # An id that cannot even be used as a credential filename (only
-            # reachable by editing the database) is "no readable credential", not
-            # a failed capability read.
-            return False
+        return resolve_authentication(
+            self,
+            provider_id=config.id,
+            base_url=config.base_url,
+            credential_ref=config.credential_ref,
+            keyless_allowed=config.keyless_allowed,
+        )
 
     def authentication_ready(self, provider_id: str) -> bool:
-        """Whether a run of this provider can authenticate — keyless included.
-
-        Delegates to :meth:`auth_readiness` so the list, the capability endpoint,
-        the connection probe and ``model_access`` can never disagree:
-
-        * a known API-key provider with no reference is **not** ready
-          (``missing_credential``) - the remote request will be refused;
-        * a local runner / loopback endpoint with no reference **is** ready
-          (``ready_keyless_local``) - the run path sends no key and succeeds;
-        * a reference that no longer resolves is not ready
-          (``credential_unreadable``), even though a reference exists;
-        * a user-defined endpoint with no reference is ready: HTTPS alone is not
-          evidence that a key is required.
-        """
-
         return self.auth_readiness(provider_id).ready
-
-    def credential_value(self, config: ProviderConfig) -> str | None:
-        """The secret an outbound compatibility probe authenticates with.
-
-        Never logged, never returned to a caller: the only consumer is the probe
-        path in ``app/api/desktop_config.py``, and the target binding is the same
-        one a run uses, so a key saved for another endpoint is not sent to this
-        one.
-        """
-
-        if not config.credential_ref:
-            return None
-        return self._read_credential(config.id, config.base_url)
 
     def credential_path(self, provider_id: str) -> Path:
         """Where this provider's credential file lives (path validity included)."""
@@ -1098,8 +1073,11 @@ class ProviderConfigService:
         Never log the returned value and never copy it into a response.
         """
 
-        record = self._load_credential(provider_id)
-        if record is None:
+        try:
+            record = self._load_credential(provider_id)
+        except ProviderInvalid:
+            return CredentialResolution(CREDENTIAL_MISSING)
+        if record is None or not record.secret.strip():
             return CredentialResolution(CREDENTIAL_MISSING)
         expected = self._credential_target(
             provider_id, base_url.strip().rstrip("/")
@@ -1125,15 +1103,11 @@ class ProviderConfigService:
         """
 
         config = self.get(provider_id)
-        resolution = (
-            self.resolve_credential(provider_id, base_url=config.base_url)
-            if config.credential_ref
-            else CredentialResolution(CREDENTIAL_MISSING)
-        )
+        resolution = self.authentication_for(config)
         return probe_connection(
             config=config,
             resolution=resolution,
-            readiness=_readiness(config, readable=resolution.ok),
+            readiness=_readiness(config, resolution),
             delivery=_auth_delivery(resolution),
             http_client=self._http_client,
             clock=self._clock,
@@ -1171,7 +1145,10 @@ class ProviderConfigService:
             kind="api_key",
             protocol=protocol or "openai-compatible",
             base_url=endpoint,
-            credential_ref=PROBE_DRAFT_CREDENTIAL_REF if typed else None,
+            credential_ref=(
+                f"{CREDENTIAL_REF_PREFIX}{provider_id or PROBE_DRAFT_PROVIDER_ID}"
+                if typed else None
+            ),
             models=(
                 (ProviderModel(current_model_id, current_model_id),)
                 if current_model_id
@@ -1182,15 +1159,11 @@ class ProviderConfigService:
             updated_at=now,
             auth_mode=auth_mode if auth_mode in AUTH_MODES else None,
         )
-        resolution = (
-            CredentialResolution(CREDENTIAL_OK, typed)
-            if typed
-            else CredentialResolution(CREDENTIAL_MISSING)
-        )
+        resolution = CredentialResolution(CREDENTIAL_OK, typed) if typed else self.authentication_for(config)
         return probe_connection(
             config=config,
             resolution=resolution,
-            readiness=_readiness(config, readable=bool(typed)),
+            readiness=_readiness(config, resolution),
             delivery=_auth_delivery(resolution),
             http_client=self._http_client,
             clock=self._clock,
@@ -1336,27 +1309,6 @@ class ProviderConfigService:
             written=written,
         )
 
-    def _read_credential(self, provider_id: str, base_url: str) -> str | None:
-        """Read the stored credential for this exact target, or ``None``."""
-
-        path = self._secret_path(provider_id)
-        try:
-            record = secret_store.load_record(path)
-        except secret_store.SecretStoreError as exc:
-            logger.warning("agent provider credential could not be loaded: %s", exc)
-            return None
-        if record is None:
-            return None
-        # A credential saved for another endpoint is not sent to this one.
-        if record.target != self._credential_target(
-            provider_id, base_url.strip().rstrip("/")
-        ):
-            logger.warning(
-                "stored credential for provider %s targets another endpoint", provider_id
-            )
-            return None
-        return record.secret
-
     def _load_credential(self, provider_id: str) -> secret_store.StoredSecret | None:
         path = self._secret_path(provider_id)
         try:
@@ -1476,11 +1428,14 @@ __all__ = [
     "AUTH_STATUS_READY_KEYLESS_LOCAL",
     "CREDENTIAL_MASK",
     "CREDENTIAL_REF_PREFIX",
+    "CREDENTIAL_KEYLESS",
     "CREDENTIAL_MISSING",
     "CREDENTIAL_OK",
+    "CREDENTIAL_REF_MISMATCH",
     "CREDENTIAL_TARGET_MISMATCH",
     "ConnectionProbe",
     "CredentialResolution",
+    "CredentialSource",
     "CredentialWrite",
     "PROVIDER_KINDS",
     "PROVIDER_SOURCES",
@@ -1499,5 +1454,7 @@ __all__ = [
     "ProviderNotFound",
     "TOKENS_PER_MILLION",
     "TOKENS_PER_UNIT",
+    "is_local_endpoint",
     "price_entry_from_row",
+    "resolve_authentication",
 ]

@@ -148,7 +148,7 @@ def get_config_status() -> ConfigStatus:
         model=view.model if view.provider_id is not None else None,
         llm_enabled=view.provider_id is not None,
         # "connected"/"failed" came from a persisted probe result, which the
-        # unified model does not keep; an unreadable credential is unconfigured.
+        # unified model does not keep; configured reflects authentication readiness.
         state="configured" if view.configured else "unconfigured",
         last_test_message=None,
     )

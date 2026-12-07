@@ -235,9 +235,8 @@ def test_migration_swallows_an_unexpected_failure(
 
 
 @pytest.fixture()
-def startup_environment(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """Isolate the startup hook: no real database, no env application."""
-    calls: list[str] = []
+def startup_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Isolate the startup hook from the default database."""
     monkeypatch.setattr(main, "get_default_database_path", lambda: Path("/nonexistent/zhifan.sqlite3"))
     monkeypatch.setattr(main, "init_database", lambda path: Path(path))
     monkeypatch.setattr(
@@ -245,14 +244,10 @@ def startup_environment(monkeypatch: pytest.MonkeyPatch) -> list[str]:
         "reconcile_all_review_tasks",
         lambda **kwargs: ReconcileResult(),
     )
-    monkeypatch.setattr(
-        desktop_config_service, "apply_saved_config_to_env", lambda: calls.append("apply-env")
-    )
-    return calls
 
 
 def test_startup_runs_the_migration_in_desktop_mode(
-    startup_environment: list[str], monkeypatch: pytest.MonkeyPatch
+    startup_environment: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     calls: list[str] = []
     monkeypatch.setenv("ZHIFAN_DESKTOP_MODE", "1")
@@ -265,12 +260,10 @@ def test_startup_runs_the_migration_in_desktop_mode(
     main._startup_init_database()
 
     assert calls == ["migrate"]
-    # Migration runs before the saved configuration is applied to the process.
-    assert startup_environment == ["apply-env"]
 
 
 def test_startup_does_not_migrate_outside_desktop_mode(
-    startup_environment: list[str], monkeypatch: pytest.MonkeyPatch
+    startup_environment: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     calls: list[str] = []
     monkeypatch.delenv("ZHIFAN_DESKTOP_MODE", raising=False)
@@ -284,11 +277,10 @@ def test_startup_does_not_migrate_outside_desktop_mode(
 
     # A plain server run must not rewrite the user's ~/.zhifan files.
     assert calls == []
-    assert startup_environment == []
 
 
 def test_startup_survives_a_failing_migration(
-    startup_environment: list[str],
+    startup_environment: None,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -304,19 +296,16 @@ def test_startup_survives_a_failing_migration(
 
     assert "Desktop credential migration failed at startup" in caplog.text
     assert "migration blew up" in caplog.text
-    # Startup still applied the saved configuration afterwards.
-    assert startup_environment == ["apply-env"]
 
 
 def test_startup_hook_with_a_real_migration_writes_once(
-    startup_environment: list[str],
+    startup_environment: None,
     isolated_desktop_config: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """End to end: the hook itself performs the migration on a legacy config."""
     _write_legacy_config()
     monkeypatch.setenv("ZHIFAN_DESKTOP_MODE", "1")
-    monkeypatch.setattr(desktop_config_service, "apply_saved_config_to_env", lambda: None)
 
     main._startup_init_database()
 

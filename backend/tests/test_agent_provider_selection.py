@@ -65,7 +65,10 @@ def runtime() -> FakeRuntime:
     return FakeRuntime()
 
 
-def _wire(db_path: Path, tmp_path: Path, runtime: FakeRuntime | None = None, profiles=None):
+def _wire(
+    db_path: Path, tmp_path: Path, runtime: FakeRuntime | None = None, profiles=None, *,
+    clock: MutableClock | None = None,
+):
     """Compose the way production does, against a real migrated database."""
 
     from app.services.agent.runtime_registry import ConfigurableRuntimeProvider
@@ -76,7 +79,7 @@ def _wire(db_path: Path, tmp_path: Path, runtime: FakeRuntime | None = None, pro
     services = build_services(
         store=MemoryAgentStore(),
         db_path=db_path,
-        clock=MutableClock(),
+        clock=clock or MutableClock(),
         runtimes=runtimes,
         profiles=profiles,
     )
@@ -364,6 +367,58 @@ def test_the_startup_probe_asks_the_provider_once_with_a_bounded_timeout(
     assert services.connectivity.start() is None
     assert len(calls) == 1
     assert services.connectivity.snapshot().status == "unreachable"
+
+
+def test_expired_connectivity_is_refreshed_on_the_next_check(
+    db_path: Path, tmp_path: Path, runtime: FakeRuntime
+) -> None:
+    clock = MutableClock()
+    services = _wire(db_path, tmp_path, runtime, clock=clock)
+    _create("alpha")
+    calls: list[tuple[str, float | None]] = []
+    services.providers._http_client = _http_client(401, calls=calls)
+    first = services.connectivity.start()
+    assert first is not None
+    first.join(timeout=10)
+    assert services.connectivity.snapshot().status == "unreachable"
+
+    clock.advance(600)
+    services.providers._http_client = _http_client(200, models=("model-a",), calls=calls)
+    refresh = services.connectivity.start()
+    assert refresh is not None
+    refresh.join(timeout=10)
+
+    assert _client().get("/api/agent/capability").json()["providerConnectivity"]["status"] == "reachable"
+    assert len(calls) == 2
+
+
+def test_capability_replaces_an_expired_answer_with_unknown_until_refresh(
+    db_path: Path, tmp_path: Path, runtime: FakeRuntime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clock = MutableClock()
+    services = _wire(db_path, tmp_path, runtime, clock=clock)
+    _create("alpha")
+    services.providers._http_client = _http_client(401)
+    assert services.connectivity.probe_once().status == "unreachable"
+    clock.advance(600)
+    services.providers._http_client = _http_client(200, models=("model-a",))
+    real_start = services.connectivity.start
+    threads = []
+
+    def start():
+        thread = real_start()
+        threads.append(thread)
+        return thread
+
+    monkeypatch.setattr(services.connectivity, "start", start)
+    client = _client()
+    expired = client.get("/api/agent/capability").json()["providerConnectivity"]
+    assert expired["status"] == "unknown"
+    assert len(threads) == 1 and threads[0] is not None
+    threads[0].join(timeout=10)
+    refreshed = client.get("/api/agent/capability").json()["providerConnectivity"]
+    assert refreshed["status"] == "reachable"
+    assert len(threads) == 1
 
 
 # ---------------------------------------------------------------------------

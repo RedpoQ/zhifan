@@ -14,15 +14,9 @@ three rules:
    (``env=``), with a name unique to the run so two concurrent runs cannot share
    it. The value is also reported as a *redaction* so the runtime can scrub it
    from diagnostics.
-3. **A missing credential is not an error for a local endpoint, a broken
-   reference always is.** Per the provider contract (migration 0015 /
-   ``ProviderRequest``), ``credential_ref`` NULL is the legal "local gateway
-   needs no key" state: the run proceeds and no credential is read. That state
-   is decided by the **endpoint**, not by the absence of a reference: a remote
-   endpoint with no reference would be called without an ``Authorization``
-   header, so it fails before any request is made (#173). A reference whose file
-   is unreadable, or whose stored target no longer matches the current
-   ``baseUrl``, also fails explicitly and is never sent.
+3. **Provider auth decides which launches are possible.** The frozen config
+   carries the provider's keyless policy and a reference, when saved. The
+   provider service resolves that same combination for readiness and launch.
 
 DSH is replaceable: this module builds DSH's patch *text* and nothing else in
 the domain layer imports it. The seam to the runtime is the
@@ -31,7 +25,6 @@ the domain layer imports it. The seam to the runtime is the
 
 from __future__ import annotations
 
-import ipaddress
 import json
 import logging
 import os
@@ -41,14 +34,16 @@ import threading
 import time
 import uuid
 from pathlib import Path
-from typing import Mapping, Protocol
+from typing import Mapping
 
-from app.services.agent.provider_failures import endpoint_label, parse_endpoint_parts
+from app.services.agent.provider_failures import endpoint_label
 from app.services.agent.provider_service import (
-    CREDENTIAL_OK,
+    CREDENTIAL_KEYLESS,
     CREDENTIAL_REF_PREFIX,
+    CREDENTIAL_REF_MISMATCH,
     CREDENTIAL_TARGET_MISMATCH,
-    CredentialResolution,
+    CredentialSource,
+    resolve_authentication,
 )
 from app.services.agent.runtime_adapter import (
     RuntimeConfigSnapshot,
@@ -110,14 +105,6 @@ class CredentialUnavailable(RuntimeStartError):
         self.reason = reason
 
 
-class CredentialSource(Protocol):
-    """Where a run's credential value comes from (``ProviderConfigService``)."""
-
-    def resolve_credential(
-        self, provider_id: str, *, base_url: str
-    ) -> CredentialResolution: ...
-
-
 def _missing_credential(config: RuntimeConfigSnapshot) -> CredentialUnavailable:
     return CredentialUnavailable(
         "no_credential: the stored credential for provider "
@@ -128,42 +115,16 @@ def _missing_credential(config: RuntimeConfigSnapshot) -> CredentialUnavailable:
     )
 
 
-def _remote_endpoint_without_credential(
+def _endpoint_requires_credential(
     config: RuntimeConfigSnapshot,
 ) -> CredentialUnavailable:
     return CredentialUnavailable(
         "no_credential: provider "
-        f"'{config.provider_profile_id}' points at the remote endpoint "
-        f"{endpoint_label(config.base_url)} but no API key is saved; save the API "
-        "key in settings before running the Agent (only a loopback endpoint may "
-        "run without one)",
+        f"'{config.provider_profile_id}' at {endpoint_label(config.base_url)} requires "
+        "a credential; save the API key in settings before running the Agent",
         provider_code="MISSING_CREDENTIAL",
         reason="remote_endpoint_requires_credential",
     )
-
-
-def is_local_endpoint(base_url: str) -> bool:
-    """Whether this endpoint may legally run without a credential.
-
-    Loopback only: ``localhost``, any ``127.0.0.0/8`` address and ``::1`` - the
-    same rule ``provider_service`` uses to infer a keyless provider, and the
-    reason a run without a stored key is not automatically a configuration
-    error. A LAN or public endpoint is *not* local here: the settings page
-    requires an explicit ``authMode='local_no_key'`` for those, and this module
-    cannot see that declaration, so it fails closed rather than send an
-    unauthenticated request. Hostnames are never trusted by name alone.
-    """
-
-    parts = parse_endpoint_parts(base_url)
-    host = (parts.hostname or "").strip().lower() if parts is not None else ""
-    if not host:
-        return False
-    if host == "localhost" or host.endswith(".localhost"):
-        return True
-    try:
-        return ipaddress.ip_address(host).is_loopback
-    except ValueError:
-        return False
 
 
 def _foreign_credential_ref(config: RuntimeConfigSnapshot) -> CredentialUnavailable:
@@ -314,28 +275,22 @@ def resolve_snapshot_credential(
 ) -> str | None:
     """Resolve one snapshot's credential reference or raise ``CredentialUnavailable``."""
 
-    ref = (config.credential_ref or "").strip()
-    if not ref:
-        # Legal state (migration 0015) only for a local gateway: no credential is
-        # read and none is sent. A remote endpoint without a reference would be
-        # called without an Authorization header and answer 401 "invalid key",
-        # which reads as a wrong key instead of a missing one (#173), so it fails
-        # here - before a runtime is started and before any request is made.
-        if is_local_endpoint(config.base_url):
-            return None
-        raise _remote_endpoint_without_credential(config)
-    if not ref.startswith(CREDENTIAL_REF_PREFIX):
-        raise _foreign_credential_ref(config)
-    if ref[len(CREDENTIAL_REF_PREFIX) :] != config.provider_profile_id:
-        # The snapshot's ref names another provider: resolving it would send
-        # that provider's key.
-        raise _foreign_credential_ref(config)
-    resolution = credentials.resolve_credential(
-        config.provider_profile_id, base_url=config.base_url
+    resolution = resolve_authentication(
+        credentials,
+        provider_id=config.provider_profile_id,
+        base_url=config.base_url,
+        credential_ref=config.credential_ref,
+        keyless_allowed=config.keyless_allowed,
     )
+    if resolution.status == CREDENTIAL_KEYLESS:
+        return None
+    if resolution.status == CREDENTIAL_REF_MISMATCH:
+        raise _foreign_credential_ref(config)
     if resolution.status == CREDENTIAL_TARGET_MISMATCH:
         raise _credential_target_changed(config)
-    if resolution.status != CREDENTIAL_OK or not resolution.secret:
+    if not resolution.ok:
+        if not config.credential_ref:
+            raise _endpoint_requires_credential(config)
         raise _missing_credential(config)
     return resolution.secret
 
@@ -358,7 +313,7 @@ class PerRunRuntimeEnvironment:
     def prepare(
         self, config: RuntimeConfigSnapshot, *, run_id: str, conversation_id: str | None = None,
     ) -> PreparedRun:
-        secret = self._credential(config)
+        secret = resolve_snapshot_credential(config, self._credentials)
         env_name = _env_name(run_id) if secret is not None else None
         # Build the text before touching disk: an unsupported protocol must fail
         # without leaving an empty run directory behind.
@@ -387,10 +342,6 @@ class PerRunRuntimeEnvironment:
         return sweep_stale_directories(
             self._root, max_age_seconds=max_age_seconds
         )
-
-    # -- credential ------------------------------------------------------
-    def _credential(self, config: RuntimeConfigSnapshot) -> str | None:
-        return resolve_snapshot_credential(config, self._credentials)
 
     # -- filesystem ------------------------------------------------------
     def _ensure_root(self) -> None:
@@ -490,7 +441,6 @@ __all__ = [
     "api_for_protocol",
     "dsh_provider_patch",
     "endpoint_label",
-    "is_local_endpoint",
     "resolve_snapshot_credential",
     "sweep_stale_directories",
     "write_private_text",

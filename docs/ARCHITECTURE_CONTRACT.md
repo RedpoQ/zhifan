@@ -299,7 +299,7 @@ revision，并提交 SQLite 中的新指针。候选发布后，打开事务、�
   资料目录。重处理通过只读归属检查补偿本次发布的候选，详见 §4.3。
   新增跨资源写入须先写 staging、原子发布，再提交 SQLite。失败时只清理能确认未被引用的本次产物。
 - **启动期写入是显式的**：`app/main.py::init_app_state` 依次 `init_database`、`recover_parsed_documents`（仅推进磁盘证据齐备的 `parsed` 行）、
-  Agent 服务装配与 `reconcile_after_restart`，桌面模式下再执行凭据迁移、旧 desktop llm 迁移与 `apply_saved_config_to_env`。
+  Agent 服务装配与 `reconcile_after_restart`，桌面模式下再执行凭据迁移与旧 desktop llm 迁移。
   运行时装配（`runtime_assembly.start_persisted_runtime_assembly`）也在启动期发起，但它在后台单线程完成，**不在业务就绪的关键路径上**；装配结果只经运行时注册表（`services.runtimes`）这一处入口可见。
   **ReviewTask 启动补齐已撤销**（R1-005 阶段 1）；读取路径不承担迁移、回填或修复。
 

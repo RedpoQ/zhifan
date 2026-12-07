@@ -6,7 +6,6 @@ import argparse
 import hashlib
 import inspect
 import json
-import os
 import subprocess
 import sys
 from datetime import UTC, datetime
@@ -97,17 +96,21 @@ def _run_generation(rows: list[dict[str, Any]], arm: str) -> tuple[list[dict[str
     model_id = None
     prompt_hash = None
     if arm == "model":
-        from app.services.llm_client import create_llm_client_from_env
-        availability = create_llm_client_from_env()
-        if not availability.configured:
+        from app.services import model_access
+        from app.services.agent.wiring import build_services
+        from app.services.agent_store_sqlite import build_store
+        from app.storage.database import get_default_database_path
+
+        db_path = get_default_database_path()
+        services = build_services(store=build_store(db_path), db_path=db_path)
+        access = model_access.resolve(services)
+        if access.client is None:
             raise RuntimeError(
-                "--arm model requires usable model configuration; "
-                f"LLM status is {availability.status} (set DEEPSEEK_API_KEY or ZHIFAN_LLM_API_KEY)."
+                "--arm model requires a usable provider selected in AI & Model settings "
+                f"({access.reason})."
             )
-        client = availability.client
-        model_id = (os.environ.get("DEEPSEEK_MODEL", "").strip()
-                    or os.environ.get("ZHIFAN_LLM_MODEL", "").strip()
-                    or getattr(client, "model", "configured-model"))
+        client = access.client
+        model_id = access.model_id
         from app.services.question_llm_service import _build_prompt
         prompt_hash = hashlib.sha256(inspect.getsource(_build_prompt).encode("utf-8")).hexdigest()
 

@@ -68,7 +68,7 @@ class AgentServices:
     providers: ProviderConfigService
     #: The one global selection (active provider) + the legacy-import mark.
     settings: AgentSettingsService
-    #: The startup answer to "does the selected provider actually answer" (#413).
+    #: The cached answer to "does the selected provider actually answer".
     connectivity: ProviderConnectivityProbe
     runtimes: ConfigurableRuntimeProvider
 

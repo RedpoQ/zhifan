@@ -317,11 +317,8 @@ LLM 客户端协议：
 ```python
 from app.services import DeepSeekClient, model_budget
 
-# 从环境变量创建
-client = DeepSeekClient.from_env()
-
-# 或直接构造
-client = DeepSeekClient(api_key="sk-xxx")
+# 应用通过 model_access 解析已选 provider。此处演示显式构造客户端。
+client = DeepSeekClient(api_key="sk-test-not-a-real-key")
 
 # 调用：budget 必填，取登记表里适合这次动作的那一行
 answer = client.answer_with_context(
@@ -343,25 +340,15 @@ answer = client.answer_with_context(
 
 - API 地址：`https://api.deepseek.com`
 - 默认模型：`deepseek-v4-flash`
-- 高质量模型：`deepseek-v4-pro`（需通过环境变量或构造参数指定）
+- 模型由已选 provider 指定。显式构造客户端时使用 `model` 参数。
 - 超时：**每个动作自己声明**，见 `app/services/model_budget.py`
 - 最大 token：**每个动作自己声明**，见 `app/services/model_budget.py`
 - temperature：0.2
 - 思考模式：关闭（`thinking.type=disabled`）
 - 流式：关闭（`stream=false`）
 
-环境变量：
-
-- `DEEPSEEK_API_KEY`（必填）
-- `DEEPSEEK_BASE_URL`（默认 `https://api.deepseek.com`）
-- `DEEPSEEK_MODEL`（默认 `deepseek-v4-flash`）
-- `DEEPSEEK_TEMPERATURE`（默认 0.2）
-
-超时与完成预算**没有**环境变量（`DEEPSEEK_TIMEOUT_SECONDS` / `DEEPSEEK_MAX_TOKENS` /
-`ZHIFAN_LLM_*` 于 #527 移除）：它们属于发起调用的那个动作，
-`answer_with_context(..., budget=...)` 必须传入 `app/services/model_budget.py` 的一行。
-`ZHIFAN_LLM_MAX_COMPLETION_TOKENS` 仍可设置，但只切换请求键
-（`max_completion_tokens` 代替 `max_tokens`，MiMo 需要），不再决定数值。
+应用通过 `app/services/model_access.py` 从已选 provider 读取地址、模型和认证配置。
+调用方从 `app/services/model_budget.py` 选择当前动作的超时与完成预算。
 
 错误层级：
 
@@ -372,8 +359,7 @@ answer = client.answer_with_context(
 
 当前说明：
 
-- 需要有效的 `DEEPSEEK_API_KEY` 才能真实调用
-- `DEEPSEEK_TEMPERATURE` 解析失败或取值越界时，统一抛 `LLMConfigurationError`
+- 需要已选 provider 可以认证。支持可读的 Key 或 provider 允许的无 Key 模式。
 - 测试使用 mock httpx，不真实调用 DeepSeek
 - 当前还没有问答 API 和前端接入
 - 不保存问答历史
@@ -496,11 +482,7 @@ answer = client.answer_with_context(
 
 说明：
 
-- 模型来自设置页配置的 provider（当前选中 + 可读凭据）。只有数据库里**完全没有** provider 时
-  才回落到环境变量客户端（迁移前安装 / 开发与 CI），此时读 `DEEPSEEK_API_KEY` /
-  `ZHIFAN_LLM_API_KEY`（以及可选的 `DEEPSEEK_BASE_URL` / `DEEPSEEK_MODEL`）
-- 环境变量解析失败（如 `DEEPSEEK_TEMPERATURE` 非法）不再有自己的码值：该路径视为无可用模型，
-  与其它情况一样返回 `503 MODEL_NOT_CONFIGURED`（`reason` 说明是「没配置」还是「没凭据」）
+- 模型来自设置页选中的 provider。凭据由 provider 配置解析，支持该 provider 允许的无 Key 模式。
 - 旧码值 `LLM_NOT_CONFIGURED` 不再产生（前端只在 `src/lib/api-errors.ts` 一处做兼容映射）
 - 需要文档存在且 status 为 `ready`
 - API 响应不暴露 `contextChunks`

@@ -20,16 +20,18 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import sqlite3
 from contextlib import closing
 from pathlib import Path
 
 import pytest
 
-from app.services import desktop_config_service
+from app.services import config_dir, desktop_config_service, model_access
 from app.services.agent import wiring
 from app.services.agent.runtime_registry import ConfigurableRuntimeProvider
 from app.services.agent.legacy_provider_migration import (
+    MIGRATION_FAILED,
     MIGRATION_SKIPPED_ALREADY_MIGRATED,
     MIGRATION_SKIPPED_DISABLED,
     MIGRATION_SKIPPED_NO_LEGACY_CONFIG,
@@ -47,6 +49,7 @@ from app.services.agent.usage_service import ProviderProfileRegistry
 from app.services.agent.wiring import build_services
 from app.storage import database
 from tests.agent_support import MutableClock
+from tests.env_isolation import LEGACY_MODEL_ENV_NAMES
 
 SECRET = "sk-legacy-desktop-key-not-real"
 LEGACY_PROVIDER = "deepseek"
@@ -73,8 +76,12 @@ def agent_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     home = tmp_path / ".zhifan"
     monkeypatch.setattr(desktop_config_service, "CONFIG_DIR", home)
     monkeypatch.setattr(desktop_config_service, "CONFIG_FILE", home / "config.json")
+    # ``_secret_path`` resolves through ``config_dir.CONFIG_DIR`` (bound at import),
+    # not through the desktop-config module. Leaving it unpatched makes these tests
+    # write credentials into the developer's real ~/.zhifan/agent-providers.
+    monkeypatch.setattr(config_dir, "CONFIG_DIR", home)
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
-    for name in desktop_config_service._ENV_VAR_NAMES:
+    for name in LEGACY_MODEL_ENV_NAMES:
         monkeypatch.delenv(name, raising=False)
     return home
 
@@ -292,8 +299,7 @@ def test_a_disabled_legacy_provider_is_not_migrated(
 
     assert outcome.status == MIGRATION_SKIPPED_DISABLED
     assert provider_rows(db_path) == []
-    # No row was created, so no mark is written: the next start checks again.
-    assert settings_rows(db_path) == []
+    assert AgentSettingsService(db_path=db_path).state().legacy_migrated_at is not None
 
 
 def test_an_untouched_default_config_is_not_migrated(
@@ -310,11 +316,28 @@ def test_an_untouched_default_config_is_not_migrated(
 
     assert outcome.status == MIGRATION_SKIPPED_NO_LEGACY_CONFIG
     assert provider_rows(db_path) == []
+    assert AgentSettingsService(db_path=db_path).state().legacy_migrated_at is not None
 
 
 # ---------------------------------------------------------------------------
 # Idempotence and "do not resurrect a deleted provider"
 # ---------------------------------------------------------------------------
+
+
+def test_an_unreadable_legacy_config_can_be_retried(
+    db_path: Path, providers: ProviderConfigService, agent_home: Path
+) -> None:
+    legacy_path = write_legacy_config(agent_home)
+    legacy_path.write_text("{", encoding="utf-8")
+
+    assert run_migration(db_path, providers, agent_home).status == MIGRATION_FAILED
+    assert provider_rows(db_path) == []
+    assert settings_rows(db_path) == []
+
+    write_legacy_config(agent_home)
+
+    assert run_migration(db_path, providers, agent_home).migrated
+    assert [row["id"] for row in provider_rows(db_path)] == [LEGACY_PROVIDER]
 
 
 def test_a_second_start_does_not_create_a_second_provider(
@@ -445,12 +468,20 @@ def test_a_concurrent_start_cannot_delete_the_credential_a_committed_row_referen
     assert providers.get(LEGACY_PROVIDER).credential_ref == f"secret:agent/{LEGACY_PROVIDER}"
 
 
-def test_an_existing_provider_blocks_the_migration_and_leaves_no_mark(
-    db_path: Path, providers: ProviderConfigService, agent_home: Path
+def test_an_existing_provider_retires_the_legacy_config_before_deletion(
+    db_path: Path,
+    providers: ProviderConfigService,
+    agent_home: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from app.services.agent.provider_service import ProviderDraft, ProviderModel
+    from app import main
+    from app.services.agent.provider_connectivity import ProviderConnectivityProbe
 
     write_legacy_config(agent_home)
+    monkeypatch.setenv("ZHIFAN_DESKTOP_MODE", "1")
+    monkeypatch.setattr(config_dir, "CONFIG_DIR", agent_home)
+    monkeypatch.setattr(main, "get_default_database_path", lambda: db_path)
+    monkeypatch.setattr(ProviderConnectivityProbe, "start", lambda self: None)
     providers.create(
         ProviderDraft(
             id="mine",
@@ -461,12 +492,61 @@ def test_an_existing_provider_blocks_the_migration_and_leaves_no_mark(
             models=(ProviderModel("model-a", "Model A"),),
         )
     )
+    settings = AgentSettingsService(db_path=db_path)
+    assert settings.state().legacy_migrated_at is None
 
-    outcome = run_migration(db_path, providers, agent_home)
+    main.init_app_state()
+
+    assert [row["id"] for row in provider_rows(db_path)] == ["mine"]
+    mark = settings.state().legacy_migrated_at
+    assert mark is not None
+    wiring.get_services().providers.delete("mine")
+    assert provider_rows(db_path) == []
+
+    main.init_app_state()
+
+    assert provider_rows(db_path) == []
+    assert settings.state().legacy_migrated_at == mark
+    assert not providers.credential_path(LEGACY_PROVIDER).exists()
+
+
+def test_a_provider_created_during_credential_copy_retires_the_legacy_config(
+    db_path: Path,
+    providers: ProviderConfigService,
+    agent_home: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.services.agent import legacy_provider_migration as migration
+
+    write_legacy_config(agent_home)
+    real_copy = migration._copy_credential
+
+    def create_provider_after_copy(*args, **kwargs):
+        copied = real_copy(*args, **kwargs)
+        providers.create(
+            ProviderDraft(
+                id="mine",
+                name="mine",
+                kind="api_key",
+                protocol="openai-compatible",
+                base_url="http://127.0.0.1:3425/v1",
+                models=(ProviderModel("model-a", "Model A"),),
+            )
+        )
+        return copied
+
+    with monkeypatch.context() as patch:
+        patch.setattr(migration, "_copy_credential", create_provider_after_copy)
+        outcome = run_migration(db_path, providers, agent_home)
 
     assert outcome.status == MIGRATION_SKIPPED_PROVIDERS_EXIST
     assert [row["id"] for row in provider_rows(db_path)] == ["mine"]
-    assert AgentSettingsService(db_path=db_path).state().legacy_migrated_at is None
+    assert not providers.credential_path(LEGACY_PROVIDER).exists()
+    assert AgentSettingsService(db_path=db_path).state().legacy_migrated_at is not None
+    providers.delete("mine")
+
+    assert run_migration(db_path, providers, agent_home).status == MIGRATION_SKIPPED_ALREADY_MIGRATED
+    assert provider_rows(db_path) == []
 
 
 # ---------------------------------------------------------------------------
@@ -558,6 +638,86 @@ def test_a_failed_commit_leaves_no_row_no_mark_and_no_new_credential(
 # ---------------------------------------------------------------------------
 
 
+def test_desktop_startup_does_not_export_a_legacy_key(
+    db_path: Path, agent_home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app import main
+    from app.services.agent.provider_connectivity import ProviderConnectivityProbe
+
+    write_legacy_config(agent_home)
+    monkeypatch.setenv("ZHIFAN_DESKTOP_MODE", "1")
+    monkeypatch.setattr(main, "get_default_database_path", lambda: db_path)
+    monkeypatch.setattr(ProviderConnectivityProbe, "start", lambda self: None)
+
+    main.init_app_state()
+
+    assert model_access.resolve().provenance == LEGACY_PROVIDER
+    exported = [name for name in ("DEEPSEEK_API_KEY", "ZHIFAN_LLM_API_KEY") if name in os.environ]
+    assert exported == []
+
+
+def test_deleted_provider_key_is_not_restored_from_the_legacy_copy_on_restart(
+    db_path: Path, agent_home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app import main
+    from app.services.agent.provider_connectivity import ProviderConnectivityProbe
+
+    write_legacy_config(agent_home)
+    monkeypatch.setenv("ZHIFAN_DESKTOP_MODE", "1")
+    monkeypatch.setattr(main, "get_default_database_path", lambda: db_path)
+    monkeypatch.setattr(ProviderConnectivityProbe, "start", lambda self: None)
+    main.init_app_state()
+    services = wiring.get_services()
+    config = services.providers.get(LEGACY_PROVIDER)
+    services.providers.update(
+        config.id,
+        ProviderDraft(
+            id=config.id,
+            name=config.name,
+            kind=config.kind,
+            protocol=config.protocol,
+            base_url=config.base_url,
+            models=config.models,
+            current_model_id=config.current_model_id,
+            clear_credential=True,
+        ),
+    )
+    for name in ("DEEPSEEK_API_KEY", "ZHIFAN_LLM_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+
+    main.init_app_state()
+
+    assert model_access.resolve().reason == "no_credential"
+    exported = [name for name in ("DEEPSEEK_API_KEY", "ZHIFAN_LLM_API_KEY") if name in os.environ]
+    assert exported == []
+
+
+def test_disabled_legacy_file_cannot_disable_a_current_provider(
+    db_path: Path, agent_home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app import main
+    from app.services.agent.provider_connectivity import ProviderConnectivityProbe
+
+    write_legacy_config(agent_home, enabled=False)
+    monkeypatch.setenv("ZHIFAN_DESKTOP_MODE", "1")
+    monkeypatch.setattr(main, "get_default_database_path", lambda: db_path)
+    monkeypatch.setattr(ProviderConnectivityProbe, "start", lambda self: None)
+    main.init_app_state()
+    wiring.get_services().providers.create(
+        ProviderDraft(
+            id="current",
+            name="current",
+            kind="api_key",
+            protocol="openai-compatible",
+            base_url="https://current.invalid/v1",
+            models=(ProviderModel("current-model", "Current model"),),
+            credential="sk-test-not-a-real-key",
+        )
+    )
+
+    assert model_access.resolve().reason is None
+
+
 def test_the_migration_is_not_run_outside_desktop_mode(
     db_path: Path, agent_home: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -567,7 +727,6 @@ def test_the_migration_is_not_run_outside_desktop_mode(
     monkeypatch.delenv("ZHIFAN_DESKTOP_MODE", raising=False)
     monkeypatch.setattr(main, "get_default_database_path", lambda: db_path)
     monkeypatch.setattr(database, "get_default_database_path", lambda: db_path)
-    monkeypatch.setattr(desktop_config_service, "apply_saved_config_to_env", lambda: None)
 
     main.init_app_state()
 
@@ -584,7 +743,6 @@ def test_startup_runs_the_migration_after_the_credential_migration(
     monkeypatch.setenv("ZHIFAN_DESKTOP_MODE", "1")
     monkeypatch.setattr(main, "get_default_database_path", lambda: db_path)
     monkeypatch.setattr(database, "get_default_database_path", lambda: db_path)
-    monkeypatch.setattr(desktop_config_service, "apply_saved_config_to_env", lambda: None)
     # Startup also schedules the connectivity probe, which is a real outbound
     # ``GET /models``. This test owns the migration, not the network.
     monkeypatch.setattr(ProviderConnectivityProbe, "start", lambda self: None)

@@ -107,9 +107,8 @@ revision sidecar 构成存储。Windows Desktop 是主要交付形态，当前�
 
 **模型可用性与本地能力**：无可用模型时，出题、AI 学习任务和资料问答统一返回 HTTP 503
 `MODEL_NOT_CONFIGURED`，响应含 `reason` 与 `settingsPath`；本地 keyless provider 可用，不要求填写 Key
-（`backend/app/services/model_access.py:63-80,102-129,132-162`）。设置原因词表由
-`backend/app/services/agent/settings_service.py:65-76` 定义；功能开关关闭时另返回 `ai_disabled`
-（`model_access.py:135-138`）。
+（`backend/app/services/model_access.py`）。模型可用性以所选 provider 的持久化配置为准。
+设置原因词表由 `backend/app/services/agent/settings_service.py` 定义。
 
 **离线评测**：`backend/evals/` 提供 runner、确定性 scorer 与统计模块，可分别运行固定数据集并比较两个 run
 （`backend/evals/README.md:3-10,20-30`）。离线 arm 无需模型；模型 arm 仅 generation 可用，必须显式传

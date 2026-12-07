@@ -206,6 +206,8 @@ class RuntimeConfigSnapshot:
     #: Defaulted so a snapshot built before this field existed keeps working; the
     #: adapter maps it explicitly and rejects values it cannot route.
     protocol: str = "openai-compatible"
+    #: Effective provider policy, frozen with the endpoint and credential reference.
+    keyless_allowed: bool = False
 
     def public_view(self) -> dict[str, object]:
         """Configuration that is safe to return to the UI (no credential ref)."""

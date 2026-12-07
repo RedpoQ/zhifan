@@ -63,6 +63,7 @@ from app.services.agent.provider_service import (
     ProviderDraft,
     ProviderInvalid,
     ProviderModel,
+    is_local_endpoint,
 )
 from app.services.agent.run_credential_delivery import (
     CREDENTIAL_ENV_PREFIX,
@@ -72,7 +73,6 @@ from app.services.agent.run_credential_delivery import (
     PreparedRun,
     dsh_provider_patch,
     endpoint_label,
-    is_local_endpoint,
 )
 from app.services.agent.runtime_adapter import (
     RuntimeAssemblyState,
@@ -271,7 +271,7 @@ def test_keyless_provider_prepares_a_run_without_reading_a_credential(
         root=tmp_path / "run-config", credentials=source
     )
     prepared = environment.prepare(
-        snapshot(base_url="http://127.0.0.1:11434/v1", credential_ref=""),
+        snapshot(base_url="http://127.0.0.1:11434/v1", credential_ref="", keyless_allowed=True),
         run_id="run-keyless",
     )
     try:
@@ -310,7 +310,7 @@ def test_remote_endpoint_without_a_reference_is_refused_before_preparing(
 
 
 def test_local_endpoint_rule_is_loopback_only() -> None:
-    """The run path agrees with ``provider_service``'s keyless inference."""
+    """Loopback inference is owned by the provider configuration."""
 
     for local in (
         "http://127.0.0.1:3425/v1",
@@ -639,6 +639,47 @@ def test_dsh_start_uses_prepared_patch_and_child_only_env(
     runtime.close(handle, timeout_seconds=0.2)
     assert not run_dir.exists(), "closing the run removes the per-run directory"
     assert not home.exists(), "closing the run removes the per-run DSH home"
+
+
+def test_a_ready_lan_keyless_provider_starts_dsh_without_a_child_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    RecordingProcess.instances.clear()
+    monkeypatch.setattr(dsh_runtime_module, "_RuntimeProcess", RecordingProcess)
+    db_path = tmp_path / "index" / "zhifan.sqlite3"
+    database.init_database(db_path)
+    services = _services(db_path)
+    provider = services.providers.create(
+        ProviderDraft(
+            id="lan-gateway",
+            name="LAN gateway",
+            kind="api_key",
+            protocol="openai-compatible",
+            base_url="http://192.168.1.10:11434/v1",
+            models=(ProviderModel(MODEL, MODEL),),
+            auth_mode="local_no_key",
+        )
+    )
+    runtime = _runtime(
+        tmp_path,
+        run_preparation=PerRunRuntimeEnvironment(
+            root=tmp_path / "run-config", credentials=services.providers
+        ),
+        patches=(static_patch(tmp_path),),
+    )
+    assert services.providers.authentication_ready(provider.id) is True
+
+    handle = runtime.start(
+        RuntimeStartRequest(run_id="keyless", config=provider.profile().snapshot(), user_input="hi"),
+        NullRecorder(),
+    )
+    try:
+        process = RecordingProcess.instances[0]
+        assert not any(name.startswith(CREDENTIAL_ENV_PREFIX) for name in process.env)
+        patch = Path(process.args[process.args.index("--patch") + 3])
+        assert f'authorization: "{KEYLESS_AUTH_PLACEHOLDER}"' in patch.read_text(encoding="utf-8")
+    finally:
+        runtime.close(handle, timeout_seconds=0.2)
 
 
 def test_dsh_start_cleans_up_when_spawn_fails(
@@ -1349,6 +1390,60 @@ def test_assembly_failure_stays_fail_closed_and_names_the_cause(
     assert body["runtime_ready"] is False
     assert body["reason"] == "no_runtime"
     assert "probe exploded" in caplog.text
+
+
+def test_failed_runtime_assembly_can_retry_within_the_same_composition(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.services.agent.runtime_assembly import start_persisted_runtime_assembly
+
+    db_path = tmp_path / "index" / "zhifan.sqlite3"
+    database.init_database(db_path)
+    services = _services(db_path)
+    with monkeypatch.context() as missing_binary:
+        missing_binary.setattr("app.services.agent.runtime_assembly.resolve_dsh_launch", lambda _: ())
+        first = start_persisted_runtime_assembly(services, data_dir=tmp_path / "data")
+        assert first is not None
+        first.join(timeout=10)
+    assert services.runtimes.assembly_state is RuntimeAssemblyState.FAILED
+    assert services.runtimes.assembly_detail
+
+    retry = start_persisted_runtime_assembly(
+        services, data_dir=tmp_path / "data", dsh_bin=_executable(tmp_path)
+    )
+    assert retry is not None, "a failed assembly must release the slot for retry"
+    retry.join(timeout=10)
+    assert services.runtimes.assembly_state is RuntimeAssemblyState.READY
+    assert services.runtimes.kinds() == ("dsh",)
+    assert services.runtimes.assembly_detail is None
+
+
+def test_retry_endpoint_reassembles_after_startup_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app import main
+
+    db_path = tmp_path / "data" / "index" / "zhifan.sqlite3"
+    database.init_database(db_path)
+    monkeypatch.setattr(main, "get_default_database_path", lambda: db_path)
+    monkeypatch.delenv("ZHIFAN_DESKTOP_MODE", raising=False)
+    with monkeypatch.context() as missing_binary:
+        missing_binary.setattr("app.services.agent.runtime_assembly.resolve_dsh_launch", lambda _: ())
+        main.init_app_state()
+        services = wiring.get_services()
+        assert _settle(services) is RuntimeAssemblyState.FAILED
+    assert _capability()["runtime_state"] == "unavailable"
+
+    monkeypatch.setenv("ZHIFAN_DSH_BIN", str(_executable(tmp_path)))
+    app = FastAPI()
+    app.include_router(agent_api.router, prefix="/api")
+    client = TestClient(app)
+    response = client.post("/api/agent/runtime/retry")
+    assert response.status_code == 202
+    assert response.json() == {"started": True}
+    assert _settle(services, timeout=10) is RuntimeAssemblyState.READY
+    assert _capability()["runtime_state"] == "ready"
+    assert client.post("/api/agent/runtime/retry").json() == {"started": False}
 
 
 def test_concurrent_assembly_requests_register_one_adapter(

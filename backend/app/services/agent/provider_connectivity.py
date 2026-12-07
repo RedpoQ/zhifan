@@ -1,32 +1,10 @@
-"""Whether the selected provider actually answers, asked once at startup (#413).
-
-``capability_snapshot`` used to answer "can the Agent run" from configuration
-alone, so a key the provider had already refused stayed "current provider" until
-the user sent a message and read the 401. This module owns that one extra fact:
-the result of one ``GET /models`` against the provider the next run would use.
-
-Three properties the answer keeps:
-
-* **one attempt per process.** A probe costs a request; startup is not the place
-  for a retry loop. :meth:`ProviderConnectivityProbe.start` takes the single
-  slot, so a second startup hook in the same process returns ``None`` instead of
-  probing again.
-* **bounded and off the startup path.** The request gets
-  ``provider_probe.PROBE_TIMEOUT_SECONDS`` and runs on a daemon thread: a slow or
-  absent endpoint cannot delay business readiness.
-* **no chat request.** The probe runs with ``verify_chat=False``: reading the
-  model list spends no tokens, which is what makes a startup probe acceptable.
-
-``unknown`` is a first-class value. "Not asked yet" and "asked and refused" are
-different states, and a UI that collapses them either alarms before the first
-check or promises a working provider it never spoke to.
-"""
+"""Cache the selected provider’s bounded, model-list-only connectivity probe."""
 
 from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from threading import RLock, Thread
 from typing import TYPE_CHECKING, Callable
 
@@ -72,10 +50,11 @@ class ProviderConnectivity:
 
 
 UNKNOWN_CONNECTIVITY = ProviderConnectivity()
+CONNECTIVITY_TTL = timedelta(minutes=1)
 
 
 class ProviderConnectivityProbe:
-    """Holds the one startup answer for the provider a run would use."""
+    """Warm on startup, then refresh an expired answer on the next read."""
 
     def __init__(
         self,
@@ -89,13 +68,20 @@ class ProviderConnectivityProbe:
         self._clock = clock or (lambda: datetime.now(UTC))
         self._lock = RLock()
         self._snapshot = UNKNOWN_CONNECTIVITY
-        self._started = False
+        self._in_flight = False
+        self._expires_at: datetime | None = None
 
     def snapshot(self) -> ProviderConnectivity:
-        """The last answer; ``unknown`` until :meth:`probe_once` runs."""
+        """Read a fresh answer, or trigger a refresh and report unknown."""
 
         with self._lock:
-            return self._snapshot
+            if self._expires_at is None or self._clock() < self._expires_at:
+                return self._snapshot
+        try:
+            self.start()
+        except RuntimeError as exc:
+            logger.warning("provider connectivity probe could not start: %s", type(exc).__name__)
+        return UNKNOWN_CONNECTIVITY
 
     def probe_once(self) -> ProviderConnectivity:
         """Ask the selected provider's model list once and publish the answer."""
@@ -103,6 +89,7 @@ class ProviderConnectivityProbe:
         result = self._probe()
         with self._lock:
             self._snapshot = result
+            self._expires_at = self._clock() + CONNECTIVITY_TTL
         if result.status != CONNECTIVITY_UNKNOWN:
             logger.info(
                 "provider connectivity: provider=%s status=%s http=%s",
@@ -113,20 +100,14 @@ class ProviderConnectivityProbe:
         return result
 
     def start(self) -> Thread | None:
-        """Probe on a daemon thread, at most once per process.
-
-        Returns the thread this call started, or ``None`` when the slot was
-        already taken - the same "one attempt" rule the runtime assembly follows,
-        for the same reason: a repeated startup hook must not re-send the request.
-        """
+        """Start one background probe when there is no fresh result."""
 
         with self._lock:
-            if self._started:
-                logger.info(
-                    "provider connectivity probe already started in this process; skipping"
-                )
+            if self._in_flight or (
+                self._expires_at is not None and self._clock() < self._expires_at
+            ):
                 return None
-            self._started = True
+            self._in_flight = True
 
         def _run() -> None:
             try:
@@ -135,13 +116,20 @@ class ProviderConnectivityProbe:
                 logger.warning(
                     "provider connectivity probe failed: %s", type(exc).__name__
                 )
+                with self._lock:
+                    self._snapshot = UNKNOWN_CONNECTIVITY
+                    self._expires_at = self._clock() + CONNECTIVITY_TTL
+            finally:
+                with self._lock:
+                    self._in_flight = False
 
         thread = Thread(target=_run, name="provider-connectivity-probe", daemon=True)
         try:
             thread.start()
         except RuntimeError:
             with self._lock:
-                self._started = False
+                self._in_flight = False
+                self._expires_at = self._clock()
             raise
         return thread
 

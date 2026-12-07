@@ -36,6 +36,7 @@ from app.services.agent.memory_store import MemoryAgentStore
 from app.services.agent.wiring import build_services
 from app.storage import database
 from tests.agent_support import MutableClock
+from tests.env_isolation import LEGACY_MODEL_ENV_NAMES
 
 SECRET = "sk-compat-secret-should-not-leak"
 
@@ -64,7 +65,7 @@ def isolated_desktop_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
     monkeypatch.setattr(desktop_config_service, "CONFIG_DIR", home)
     monkeypatch.setattr(desktop_config_service, "CONFIG_FILE", home / "config.json")
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
-    for name in desktop_config_service._ENV_VAR_NAMES:
+    for name in LEGACY_MODEL_ENV_NAMES:
         monkeypatch.delenv(name, raising=False)
     return home / "config.json"
 
@@ -327,6 +328,29 @@ def test_the_status_read_projects_the_active_provider(
     assert body["llm_enabled"] is True
     assert body["state"] == "configured"
     assert SECRET not in json.dumps(body, ensure_ascii=False)
+
+
+def test_status_reports_keyless_provider_as_configured_without_a_saved_key(
+    db_path: Path, tmp_path: Path
+) -> None:
+    _wire(db_path, tmp_path)
+    created = _client().post(
+        "/api/agent/providers",
+        json={
+            "name": "local gateway",
+            "kind": "api_key",
+            "protocol": "openai-compatible",
+            "baseUrl": "http://127.0.0.1:11434/v1",
+            "models": [{"id": "test-model"}],
+            "authMode": "local_no_key",
+        },
+    )
+    assert created.status_code == 201, created.text
+
+    status = _client().get("/api/desktop/config/status").json()
+    assert status["configured"] is True
+    assert status["state"] == "configured"
+    assert status["has_api_key"] is False
 
 
 def test_the_read_is_unconfigured_when_the_legacy_file_is_all_there_is(

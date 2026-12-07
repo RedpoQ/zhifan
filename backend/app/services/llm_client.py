@@ -9,7 +9,6 @@ from __future__ import annotations
 import json
 import os
 import time
-from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Protocol, runtime_checkable
 
@@ -122,16 +121,6 @@ class NotConfiguredLLMClient:
         )
 
 
-@dataclass(frozen=True, slots=True)
-class LLMClientAvailability:
-    """环境变量解析后的 LLM 可用性结果。"""
-
-    client: LLMClient
-    enabled: bool
-    configured: bool
-    status: str
-
-
 # ---------------------------------------------------------------------------
 # DeepSeekClient
 # ---------------------------------------------------------------------------
@@ -139,10 +128,6 @@ class LLMClientAvailability:
 _DEFAULT_BASE_URL = "https://api.deepseek.com"
 _DEFAULT_MODEL = "deepseek-v4-flash"
 _DEFAULT_TEMPERATURE = 0.2
-_DISABLED_LLM_VALUES = {"0", "false", "off", "no"}
-_VALID_THINKING_VALUES = {"disabled", "enabled", "auto"}
-_VALID_RESPONSE_FORMATS = {"json_object"}
-
 _SYSTEM_MESSAGE = (
     "你是一个基于资料片段回答问题的学习助手。"
     "只能根据用户提供的资料片段回答问题。"
@@ -157,71 +142,6 @@ _USER_TEMPLATE = (
     "问题：{question}\n\n"
     "要求：回答简洁准确，直接引用资料中的关键内容。"
 )
-
-
-def _parse_non_negative_float_env(var_name: str, raw_value: str) -> float:
-    """解析必须大于等于 0 的浮点环境变量。"""
-    try:
-        value = float(raw_value)
-    except ValueError as exc:
-        raise LLMConfigurationError(f"环境变量 {var_name} 非法。") from exc
-
-    if value < 0:
-        raise LLMConfigurationError(f"环境变量 {var_name} 必须大于等于 0。")
-
-    return value
-
-
-def env_with_fallback(*var_names: str, default: str = "") -> str:
-    """读取第一个非空的环境变量，全部缺失时返回 default。
-
-    优先级：按传入顺序依次尝试，先命中即返回。
-    """
-    for name in var_names:
-        value = os.environ.get(name, "").strip()
-        if value:
-            return value
-    return default
-
-
-def is_llm_enabled_from_env() -> bool:
-    """根据环境变量判断是否允许启用 LLM。"""
-    raw_value = os.environ.get("ZHIFAN_LLM_ENABLED")
-    if raw_value is None:
-        return True
-
-    normalized = raw_value.strip().lower()
-    if not normalized:
-        return True
-
-    return normalized not in _DISABLED_LLM_VALUES
-
-
-def create_llm_client_from_env() -> LLMClientAvailability:
-    """从环境变量创建题目生成链路使用的 LLM 客户端。"""
-    if not is_llm_enabled_from_env():
-        return LLMClientAvailability(
-            client=NotConfiguredLLMClient(),
-            enabled=False,
-            configured=False,
-            status="disabled",
-        )
-
-    api_key = env_with_fallback("DEEPSEEK_API_KEY", "ZHIFAN_LLM_API_KEY")
-    if not api_key:
-        return LLMClientAvailability(
-            client=NotConfiguredLLMClient(),
-            enabled=True,
-            configured=False,
-            status="missing_api_key",
-        )
-
-    return LLMClientAvailability(
-        client=DeepSeekClient.from_env(),
-        enabled=True,
-        configured=True,
-        status="configured",
-    )
 
 
 def _is_debug_payload_enabled() -> bool:
@@ -301,107 +221,6 @@ class DeepSeekClient:
         self.last_response_metadata: dict | None = None
 
     # ------------------------------------------------------------------
-    # from_env
-    # ------------------------------------------------------------------
-
-    @classmethod
-    def from_env(cls) -> DeepSeekClient:
-        """从环境变量读取配置创建客户端。
-
-        优先读取 DEEPSEEK_*，缺失时回退到 ZHIFAN_LLM_*。
-
-        Completion budget and timeout are **not** read from the environment: they
-        belong to the action that makes the call (:mod:`app.services.model_budget`),
-        and an ambient override made two actions share one number by accident
-        (#527). ``DEEPSEEK_MAX_TOKENS`` and ``DEEPSEEK_TIMEOUT_SECONDS`` were
-        removed in the same change.
-
-        Raises:
-            LLMConfigurationError: API Key 缺失或为空。
-        """
-        api_key = env_with_fallback("DEEPSEEK_API_KEY", "ZHIFAN_LLM_API_KEY")
-        if not api_key:
-            raise LLMConfigurationError(
-                "环境变量 DEEPSEEK_API_KEY 或 ZHIFAN_LLM_API_KEY 缺失或为空。"
-            )
-
-        temperature_raw = env_with_fallback(
-            "DEEPSEEK_TEMPERATURE", "ZHIFAN_LLM_TEMPERATURE",
-            default=str(_DEFAULT_TEMPERATURE),
-        )
-
-        # max_completion_tokens: an explicit *shape* switch, not a second budget.
-        # Setting it makes the client send the action's declared budget under
-        # ``max_completion_tokens`` (MiMo rejects ``max_tokens``); the number it
-        # holds is not read, because the action owns the number (#527).
-        max_completion_tokens_key = bool(
-            os.environ.get("ZHIFAN_LLM_MAX_COMPLETION_TOKENS", "").strip()
-        )
-
-        # thinking: 只在显式配置时发送，值必须是 disabled/enabled/auto
-        thinking_raw = os.environ.get("ZHIFAN_LLM_THINKING", "").strip().lower()
-        thinking: str | None = None
-        if thinking_raw:
-            if thinking_raw not in _VALID_THINKING_VALUES:
-                raise LLMConfigurationError(
-                    f"环境变量 ZHIFAN_LLM_THINKING 非法。"
-                    f"允许值：{', '.join(sorted(_VALID_THINKING_VALUES))}"
-                )
-            thinking = thinking_raw
-
-        # top_p: 只在显式配置时发送
-        top_p_raw = os.environ.get("ZHIFAN_LLM_TOP_P", "").strip()
-        top_p: float | None = None
-        if top_p_raw:
-            top_p = _parse_non_negative_float_env("ZHIFAN_LLM_TOP_P", top_p_raw)
-
-        # stream: 只在显式配置时发送
-        stream_raw = os.environ.get("ZHIFAN_LLM_STREAM", "").strip().lower()
-        stream: bool | None = None
-        if stream_raw:
-            if stream_raw in ("true", "1"):
-                stream = True
-            elif stream_raw in ("false", "0"):
-                stream = False
-            else:
-                raise LLMConfigurationError(
-                    "环境变量 ZHIFAN_LLM_STREAM 非法。允许值：true / false / 1 / 0"
-                )
-
-        # response_format: 只在显式配置时发送
-        response_format_raw = os.environ.get(
-            "ZHIFAN_LLM_RESPONSE_FORMAT", ""
-        ).strip().lower()
-        response_format: str | None = None
-        if response_format_raw:
-            if response_format_raw not in _VALID_RESPONSE_FORMATS:
-                raise LLMConfigurationError(
-                    f"环境变量 ZHIFAN_LLM_RESPONSE_FORMAT 非法。"
-                    f"允许值：{', '.join(sorted(_VALID_RESPONSE_FORMATS))}"
-                )
-            response_format = response_format_raw
-
-        return cls(
-            api_key=api_key,
-            base_url=env_with_fallback(
-                "DEEPSEEK_BASE_URL", "ZHIFAN_LLM_BASE_URL",
-                default=_DEFAULT_BASE_URL,
-            ),
-            model=env_with_fallback(
-                "DEEPSEEK_MODEL", "ZHIFAN_LLM_MODEL",
-                default=_DEFAULT_MODEL,
-            ),
-            temperature=_parse_non_negative_float_env(
-                "DEEPSEEK_TEMPERATURE", temperature_raw
-            ),
-            max_completion_tokens_key=max_completion_tokens_key,
-            thinking=thinking,
-            top_p=top_p,
-            stream=stream,
-            response_format=response_format,
-        )
-
-    # ------------------------------------------------------------------
     # answer_with_context
     # ------------------------------------------------------------------
 
@@ -435,10 +254,7 @@ class DeepSeekClient:
             model_call_record.record_failure(
                 entry=budget.action,
                 model_id=self._model,
-                # The closed domain for ``model_id`` is the configuration this
-                # client was built from: an environment-configured direct call
-                # declares exactly one model, so nothing else may be printed as
-                # its id (#524 F2).
+                # The configured model is the only ID this client may log (#524 F2).
                 known_model_ids=frozenset({self._model}),
                 started_at=started_at,
                 ended_at=datetime.now(UTC),

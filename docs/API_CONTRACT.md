@@ -155,12 +155,10 @@ ReviewTask V1 只支持 `review_learning_unit`。状态只允许
 用途：
 
 - 让 Agent 面板如实区分「runtime 未装配」/「没有 provider」/「没有选中 provider」/「凭证未配置」/「可用」。
-- 只读、无副作用：不创建 run / conversation / provider / settings 行，不返回凭证值，只回答“这个构建现在能用哪个 provider 发请求”。
+- 返回当前运行时与 provider 状态。读取不会写入数据库或返回凭据。连接结果过期时，触发后台探针。
 
-**判据（自 A2 第一阶段起）：Provider 配置是唯一事实源。** `credential_configured` 不再是
-`/api/desktop/config/status.configured`（那等于“旧链有没有存 Key”），而是
-「一次不带 `profileId` 的 run 会使用的那个 provider，其 `credential_ref` 存在且凭据文件可读」。
-旧 `config.json` 的 `llm` 段不再参与这个判断。
+`credential_configured` 表示不带 `profileId` 的 run 所用 provider 可以认证。
+就绪判定与启动均使用 provider 配置的认证规则。
 
 响应示例（运行时未装配、但已迁移出 provider 的形态）：
 
@@ -180,7 +178,7 @@ ReviewTask V1 只支持 `review_learning_unit`。状态只允许
 - `runtime_ready`：进程内是否装配了 agent runtime（`services.runtimes` 非空）。为 `false` 时前端不渲染可发送的输入框。
 - `profile_ready`：runtime 的候选 provider 视图是否非空（生产环境中即 `agent_providers` 的非空投影）。
 - `credential_configured`：**当前可解析 provider 能认证**——其凭据引用存在且文件可读，
-  **或**该 provider 没有凭据要求（`credential_ref IS NULL`，本地网关，keyless）。
+  **或** provider 允许无 Key 模式且 `credential_ref IS NULL`。
   引用非空但文件缺失/不可读仍为 `false`；没有可解析 provider 时恒为 `false`。
   这与 `GET /agent/providers` 每行的 `credentialConfigured`（「存了凭据吗」）是两个问题：
   keyless 行后者为 `false`，但该 provider 可用（ADR §4.4）。
@@ -194,6 +192,8 @@ ReviewTask V1 只支持 `review_learning_unit`。状态只允许
 - `activeProviderId`：`agent_settings.active_provider_id` 的存储值（用户没选过时为 `null`）。
 - `selectionReady`：是否存在可路由的选中项（active 命中候选中，或候选恰好只有一个）。
   为 `false` 时不要提示“填 Key”，应提示“选择当前提供商”。
+- `providerConnectivity`：所选 provider 的模型列表探针结果，在探针完成后保留一分钟。
+  过期后的第一次读取触发后台探针，该次读取返回 `unknown`。
 
 同一区分也出现在 `POST /api/agent/runs` 的 503 响应体里：`code` 仍是冻结码表内的
 `MODEL_NOT_CONFIGURED`（不新增错误码），但会带一个 `reason` 字段
@@ -201,6 +201,12 @@ ReviewTask V1 只支持 `review_learning_unit`。状态只允许
 而不是把后端英文 message 原样显示。
 
 ---
+
+### `POST /api/agent/runtime/retry`
+
+请求在后台重新装配运行时。响应为 HTTP 202 和 `{"started": true}`。
+装配正在进行或运行时已可用时，响应为 HTTP 202 和 `{"started": false}`。
+读取 `GET /api/agent/capability` 查看装配结果。
 
 ### 「没有可用模型」的统一错误体（所有 AI 调用方）
 
@@ -221,17 +227,13 @@ ReviewTask V1 只支持 `review_learning_unit`。状态只允许
 ```
 
 - 状态码 503，`code` 是冻结码表内的 `MODEL_NOT_CONFIGURED`（不新增错误码），响应 `detail` 含 `reason`、`message`、`settingsPath`。
-- Agent capability/run 的 provider 原因词表由 `app/services/agent/settings_service.py::REASONS` 定义：`no_runtime` / `no_profile` / `no_active_provider` / `no_credential`；模型功能调用 `model_access.py` 不需要 Agent runtime，返回其中适用的 provider 原因。`model_access.py` 另外为 `ZHIFAN_LLM_ENABLED=0` 返回 `ai_disabled`。因此全局响应可能出现五种 `reason`，具体值取决于调用入口。
-- keyless provider 可用（`credential_ref IS NULL`，本地网关）：这些功能发送与 Agent run 路径相同的
-  固定非密占位符（`run_credential_delivery.KEYLESS_AUTH_PLACEHOLDER`），不会被判成 `no_credential`。
-  只有「引用存在但文件缺失/不可读」才是 `no_credential`（文案指向「为这个提供商填写凭据」）。
-- 模型来源：设置页配置的 provider 行（`agent_providers` + 选中项 + 可读凭据）。判据读**数据库**，
-  不读进程内 registry 快照：进程的缓存陈旧时也不改变凭据来源。只有**一条 provider 行都没有**时才
-  回落到环境变量客户端（迁移前安装 / 开发与 CI）；存在 provider 但不能发送时如实报
-  `no_active_provider` / `no_credential`，不会静默改用环境变量里的 Key。
-- **keyless provider 可用**（`credential_ref IS NULL`，本地网关）：这些功能发送与 Agent run 路径相同的
-  固定非密占位符（`run_credential_delivery.KEYLESS_AUTH_PLACEHOLDER`），不会被判成 `no_credential`。
-  只有「引用存在但文件缺失/不可读」才是 `no_credential`（文案指向「为这个提供商填写凭据」）。
+- 原因词表由 `app/services/agent/settings_service.py::REASONS` 定义。直接模型调用返回
+  `no_profile`、`no_active_provider` 或 `no_credential`。Agent 另可返回 `no_runtime`。
+- `model_access.py` 从持久化 provider 行与选中项解析模型和凭据。能认证的所选 provider
+  可以供直接模型调用使用，无需装配 Agent runtime。
+- 允许无 Key 的 provider 发送与 Agent run 路径相同的固定非密占位符
+  （`run_credential_delivery.KEYLESS_AUTH_PLACEHOLDER`）。需要但缺少 Key、存储引用无效或文件
+  不可读时返回 `no_credential`。
 - 单选中的既有规则同样适用：只有一个 provider 且未显式选择时用它；多个且未选中是
   `no_active_provider`（不按 id 顺序猜）。
 - 旧码值 `AI_DISABLED` / `API_KEY_MISSING` / `PROVIDER_NOT_CONFIGURED` /

@@ -36,13 +36,6 @@ from types import SimpleNamespace
 
 import pytest
 
-# Aliased: the fixture below shares the name of the helper it drives.
-from tests.env_isolation import (
-    restore_llm_environment as _restore_llm_environment,
-    snapshot_llm_environment as _snapshot_llm_environment,
-)
-
-
 def _fingerprint(root: Path):
     """Comparable snapshot: directory set + per-file (size, mtime_ns, sha256).
 
@@ -83,25 +76,6 @@ def _diff(before, after) -> str:
     return "\n".join(lines) if lines else "  (no structural difference)"
 
 
-@pytest.fixture(autouse=True)
-def restore_llm_environment():
-    """Undo the process-wide env the legacy LLM config writes, in any order.
-
-    ``desktop_config_service.save_config`` / ``apply_saved_config_to_env`` write
-    ``DEEPSEEK_*`` / ``ZHIFAN_LLM_*`` directly into ``os.environ``. A test that
-    only deletes them on setup leaves them behind for the next test, which made
-    ``test_agent_dsh_runtime.py`` fail under a hand-picked ordering (the
-    alphabetical full suite hid it). ``monkeypatch`` cannot record those writes:
-    they happen inside product code, not through its setters. Snapshot before,
-    restore after - the names come from the product's own list
-    (``tests/env_isolation.py``).
-    """
-
-    snapshot = _snapshot_llm_environment()
-    yield
-    _restore_llm_environment(snapshot)
-
-
 @pytest.fixture(scope="session", autouse=True)
 def test_data_isolation():
     from app.storage import database
@@ -135,14 +109,21 @@ def test_data_isolation():
         return temp_root
 
     # Inject at the true resolution point. Save originals for a clean restore.
+    from app.services import config_dir as _config_dir
+
     saved = {
         "database_dir": database.get_default_data_dir,
         "storage_dir": storage_pkg.get_default_data_dir,
+        "config_dir": _config_dir.CONFIG_DIR,
         "env_had": "ZHIFAN_IPC_DATA_DIR" in os.environ,
         "env_old": os.environ.get("ZHIFAN_IPC_DATA_DIR"),
     }
     database.get_default_data_dir = isolated_data_dir
     storage_pkg.get_default_data_dir = isolated_data_dir   # by-value re-export
+    # Credentials resolve through ``config_dir.CONFIG_DIR`` (bound at import), not
+    # through the DB root. A test that calls ``providers.create(credential=...)``
+    # without patching it writes into the developer's real ~/.zhifan.
+    _config_dir.CONFIG_DIR = temp_root / "zhifan-home"
     # Process-level guard: subprocesses inherit os.environ by default; the IPC
     # worker reads this and re-points its own default root at the same dir.
     os.environ["ZHIFAN_IPC_DATA_DIR"] = str(temp_root)
@@ -160,6 +141,7 @@ def test_data_isolation():
         after = _fingerprint(real_root)
         database.get_default_data_dir = saved["database_dir"]
         storage_pkg.get_default_data_dir = saved["storage_dir"]
+        _config_dir.CONFIG_DIR = saved["config_dir"]
         if saved["env_had"]:
             os.environ["ZHIFAN_IPC_DATA_DIR"] = saved["env_old"]
         else:

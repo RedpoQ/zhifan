@@ -106,6 +106,7 @@ class ProviderProfile:
     capabilities: frozenset[str] = frozenset()
     max_output_tokens: int | None = None
     timeout_seconds: int = 600
+    keyless_allowed: bool = False
 
     def validate(self) -> None:
         for name, value in (
@@ -152,6 +153,7 @@ class ProviderProfile:
             max_output_tokens=self.max_output_tokens,
             timeout_seconds=self.timeout_seconds,
             protocol=self.protocol,
+            keyless_allowed=self.keyless_allowed,
         )
 
     def public_view(self) -> dict[str, object]:

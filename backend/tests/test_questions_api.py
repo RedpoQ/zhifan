@@ -583,23 +583,23 @@ def test_generate_questions_without_model_answers_guidance_and_writes_nothing(
         assert list_questions(conn, unit_id) == []
 
 
-def test_generate_questions_api_reports_the_remote_model_switch(
+def test_generate_questions_does_not_use_environment_credentials(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """`ZHIFAN_LLM_ENABLED=0` is a switch, not a missing key: say so."""
+    from app.services.agent import wiring
 
-    unit_id = _seed_with_units("doc-q-llm-disabled")
+    unit_id = _seed_with_units("doc-q-llm-env-only")
     unrestrict_model(monkeypatch)
-    monkeypatch.setenv("ZHIFAN_LLM_ENABLED", "false")
-    monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-test")
+    monkeypatch.setattr(wiring, "peek_services", lambda: None)
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-test-not-a-real-key")
 
     response = client.post(f"/api/learning-units/{unit_id}/generate-questions")
 
     assert response.status_code == 503
     detail = response.json()["detail"]
     assert detail["code"] == "MODEL_NOT_CONFIGURED"
-    assert detail["reason"] == "ai_disabled"
-    assert detail["message"] == model_access.DISABLED_MESSAGE
+    assert detail["reason"] == "no_profile"
+    assert detail["message"] == model_access.UNAVAILABLE_MESSAGE
     with database.get_connection(database.get_default_database_path()) as conn:
         assert list_questions(conn, unit_id) == []
 

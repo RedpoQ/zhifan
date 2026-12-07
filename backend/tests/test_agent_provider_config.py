@@ -307,8 +307,8 @@ def test_a_stored_credential_is_bound_to_its_endpoint(
         service.credential_target("magpie", "http://elsewhere:1/v1"),
     )
 
-    assert service._read_credential("magpie", "http://elsewhere:1/v1") == SECRET_VALUE
-    assert service._read_credential("magpie", "http://127.0.0.1:3425/v1") is None
+    assert service.resolve_credential("magpie", base_url="http://elsewhere:1/v1").secret == SECRET_VALUE
+    assert service.resolve_credential("magpie", base_url="http://127.0.0.1:3425/v1").secret is None
 
 
 def test_moving_the_endpoint_requires_the_key_again(
@@ -336,15 +336,15 @@ def test_moving_the_endpoint_requires_the_key_again(
     ]
     assert service.get("magpie").credential_ref == "secret:agent/magpie"
     assert secret_store.load_secret(tmp_path / "secrets" / "magpie.json") == SECRET_VALUE
-    assert service._read_credential("magpie", "http://127.0.0.1:3425/v1") == SECRET_VALUE
+    assert service.resolve_credential("magpie", base_url="http://127.0.0.1:3425/v1").secret == SECRET_VALUE
 
     # Re-entering the key is the way through, and it binds to the new address.
     moved = service.update(
         "magpie", draft(base_url="http://elsewhere:1/v1", credential="sk-second")
     )
     assert moved.base_url == "http://elsewhere:1/v1"
-    assert service._read_credential("magpie", "http://elsewhere:1/v1") == "sk-second"
-    assert service._read_credential("magpie", "http://127.0.0.1:3425/v1") is None
+    assert service.resolve_credential("magpie", base_url="http://elsewhere:1/v1").secret == "sk-second"
+    assert service.resolve_credential("magpie", base_url="http://127.0.0.1:3425/v1").secret is None
 
 
 def test_a_rejected_credential_write_does_not_leave_a_provider(
@@ -682,7 +682,7 @@ def test_a_duplicate_create_with_a_credential_leaves_the_existing_one_intact(
     assert after.public_view()["credentialConfigured"] is True
     # The live credential is still there and still readable for its endpoint.
     assert secret_store.load_secret(path) == SECRET_VALUE
-    assert service._read_credential("magpie", after.base_url) == SECRET_VALUE
+    assert service.resolve_credential("magpie", base_url=after.base_url).secret == SECRET_VALUE
 
 
 def test_a_duplicate_create_without_a_credential_touches_no_file(

@@ -11,10 +11,10 @@ Why the mark and not "the provider table is empty":
 * an installed user who deletes every provider on purpose must not get the old
   key migrated back on the next start. The ``legacy_desktop_llm_migrated_at``
   mark in ``agent_settings`` is the condition; emptiness is not.
-* a failed attempt writes **no** mark, so the next start retries. A successful
-  attempt writes the row **and** the mark in one transaction.
-* an already-configured install (providers exist, no mark) is never merged into:
-  the user's new configuration wins and the log says the old one was skipped.
+* a failed attempt writes **no** mark, so the next start retries. An import
+  writes the provider row and the mark in one transaction.
+* a completed skip also writes the mark. An existing provider, disabled legacy
+  configuration, or an untouched default closes the import decision.
 
 Cross-resource order follows ``ProviderConfigService.create`` (contract §6):
 
@@ -114,25 +114,35 @@ def migrate_legacy_desktop_llm(
     if state.legacy_migrated_at:
         return LegacyMigrationOutcome(MIGRATION_SKIPPED_ALREADY_MIGRATED)
 
-    legacy = desktop_config_service.load_config().llm
-    if not _is_meaningful(legacy):
-        return LegacyMigrationOutcome(MIGRATION_SKIPPED_NO_LEGACY_CONFIG)
-    if not legacy.enabled:
-        # "The user turned the remote model off" is a decision to respect, not a
-        # configuration to copy into the new store.
-        logger.info(
-            "legacy desktop llm is disabled; nothing was imported into agent providers"
-        )
-        return LegacyMigrationOutcome(MIGRATION_SKIPPED_DISABLED)
+    read_failure = None
+    try:
+        legacy = desktop_config_service.load_config(strict=True).llm
+    except (OSError, TypeError, ValueError, secret_store.SecretStoreError) as exc:
+        legacy = None
+        read_failure = type(exc).__name__
 
-    # Decide "already configured" *before* touching the filesystem. The check is
-    # repeated inside the write transaction (a concurrent start can win), but a
-    # plain restart must not write a credential file and delete it again: that is
-    # a needless side effect at startup and leaves an unreferenced secret copy if
-    # the process dies in between.
-    if _providers_configured(path):
-        logger.info("legacy desktop llm was not imported: agent providers already exist")
-        return LegacyMigrationOutcome(MIGRATION_SKIPPED_PROVIDERS_EXIST)
+    skip_status = None
+    if legacy is not None:
+        if not _is_meaningful(legacy):
+            skip_status = MIGRATION_SKIPPED_NO_LEGACY_CONFIG
+        elif not legacy.enabled:
+            skip_status = MIGRATION_SKIPPED_DISABLED
+
+    # Record a completed decision before copying a credential. The import
+    # transaction checks again in case another writer wins during the copy.
+    try:
+        with connection(path) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            skipped = _record_skip(conn, stamp=stamp, status=skip_status)
+    except (sqlite3.Error, OSError) as exc:
+        logger.warning("legacy desktop llm migration decision failed (%s)", type(exc).__name__)
+        return LegacyMigrationOutcome(MIGRATION_FAILED, detail=type(exc).__name__)
+    if skipped is not None:
+        logger.info("legacy desktop llm was not imported: %s", skipped.status)
+        return skipped
+    if legacy is None:
+        logger.warning("legacy desktop llm migration could not read configuration (%s)", read_failure)
+        return LegacyMigrationOutcome(MIGRATION_FAILED, detail=read_failure)
 
     provider_id = legacy.provider
     catalog = desktop_config_service.get_provider_defaults(provider_id)
@@ -179,9 +189,8 @@ def migrate_legacy_desktop_llm(
             MIGRATION_MIGRATED, provider_id=provider_id, credential=credential_state
         )
     if outcome.status != MIGRATION_FAILED:
-        # A skip means *this* run committed nothing, but a concurrent start may
-        # have committed the very same file; the guard inside decides.
-        # (The failure path inside ``_write_provider_row`` already rolled it back.)
+        # A skip leaves this copy unused unless a concurrent writer references
+        # it. The failure path already checks and rolls back its own copy.
         _rollback_credential(written, db_path=path, provider_id=provider_id)
     if outcome.status == MIGRATION_SKIPPED_PROVIDERS_EXIST:
         logger.info(
@@ -337,18 +346,6 @@ def _row_references_credential(db_path: Path, provider_id: str) -> bool:
     return bool(row is not None and row["credential_ref"])
 
 
-def _providers_configured(db_path: Path) -> bool:
-    """Read-only "does this install already have provider rows" check."""
-
-    try:
-        with readonly_connection(db_path) as conn:
-            return repo.count_agent_providers(conn) > 0
-    except (sqlite3.Error, OSError):
-        # Cannot tell: take the no-write path and let the in-transaction check
-        # decide. Startup never creates providers from an unreadable database.
-        return True
-
-
 def _delete(path: Path) -> None:
     try:
         secret_store.delete_secret(path)
@@ -359,6 +356,20 @@ def _delete(path: Path) -> None:
 # ---------------------------------------------------------------------------
 # Row + mark in one transaction
 # ---------------------------------------------------------------------------
+
+
+def _record_skip(
+    conn: sqlite3.Connection, *, stamp: str, status: str | None = None
+) -> LegacyMigrationOutcome | None:
+    row = repo.get_agent_settings(conn)
+    if row is not None and row["legacy_desktop_llm_migrated_at"]:
+        return LegacyMigrationOutcome(MIGRATION_SKIPPED_ALREADY_MIGRATED)
+    if status is None and repo.count_agent_providers(conn) > 0:
+        status = MIGRATION_SKIPPED_PROVIDERS_EXIST
+    if status is None:
+        return None
+    repo.mark_legacy_desktop_llm_migrated(conn, at=stamp)
+    return LegacyMigrationOutcome(status)
 
 
 def _write_provider_row(
@@ -377,13 +388,9 @@ def _write_provider_row(
     try:
         with connection(db_path) as conn:
             conn.execute("BEGIN IMMEDIATE")
-            row = repo.get_agent_settings(conn)
-            if row is not None and row["legacy_desktop_llm_migrated_at"]:
-                conn.rollback()
-                return LegacyMigrationOutcome(MIGRATION_SKIPPED_ALREADY_MIGRATED)
-            if repo.count_agent_providers(conn) > 0:
-                conn.rollback()
-                return LegacyMigrationOutcome(MIGRATION_SKIPPED_PROVIDERS_EXIST)
+            skipped = _record_skip(conn, stamp=stamp)
+            if skipped is not None:
+                return skipped
             repo.insert_agent_provider(
                 conn,
                 id=provider_id,

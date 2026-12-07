@@ -155,13 +155,8 @@ def init_app_state() -> None:
     if os.environ.get("ZHIFAN_DESKTOP_MODE") == "1":
         # The legacy-credential migration used to run inside the config read
         # path, so a GET wrote the secret store and config.json. It runs once
-        # here instead, before the saved configuration is applied. A failure is
-        # logged and never blocks startup: the read path keeps serving the
-        # unmigrated value until the next attempt.
-        #
-        # Desktop mode only: outside it the saved desktop config is never
-        # applied to this process, so there is nothing to migrate for it - and
-        # a plain pytest run must not rewrite the user's own ~/.zhifan files.
+        # here before the one-time provider import. Desktop mode is the only
+        # consumer of the retired file and a migration failure does not block startup.
         try:
             desktop_config_service.migrate_legacy_credentials()
         except Exception as exc:  # noqa: BLE001 - startup must not be blocked
@@ -186,14 +181,9 @@ def init_app_state() -> None:
             logger.info("legacy desktop llm migration: %s", outcome.status)
         except Exception as exc:  # noqa: BLE001 - startup must not be blocked
             logger.warning("Legacy provider migration failed at startup: %s", exc)
-        desktop_config_service.apply_saved_config_to_env()
 
-    # One lightweight ``GET /models`` against the provider a run would use (#413).
-    # It runs after the import above so a provider that was just migrated is asked
-    # too, and on its own daemon thread: a refused or slow endpoint must not delay
-    # startup, and the probe takes one shot (no retry loop). ``unknown`` stays the
-    # answer when nothing is configured, so "not configured" and "configured but
-    # refused" never collapse into one state.
+    # Warm the connectivity cache after legacy import. The probe runs off the
+    # startup path and refreshes on demand once its result expires.
     if services is not None:
         try:
             services.connectivity.start()

@@ -4,8 +4,7 @@ These tests pin the resolution order, not the wording of an endpoint:
 
 * the persisted provider configuration is the source (the model the settings
   screen shows is the model that answers);
-* the legacy environment client is only consulted when *no* provider exists, so
-  a provider that cannot send is never silently replaced by an environment key;
+* ambient credentials cannot make an unconfigured application ready;
 * the reason values come from the shared vocabulary in
   ``app.services.agent.settings_service``;
 * reading availability writes nothing.
@@ -164,10 +163,8 @@ def test_a_persisted_provider_wins_over_a_stale_registry(
 ) -> None:
     """The source is the provider table, not the composition's registry snapshot.
 
-    A process can hold a registry built when the database had no provider (startup
-    order, ``sync_registry()`` failure, or a second instance sharing the file). If
-    the fallback asked that cache instead of the rows, this process would quietly
-    send an environment key the user never selected.
+    The provider table supplies the selected settings even when another
+    composition’s registry snapshot predates the provider.
     """
 
     first = _wire(db_path, tmp_path)
@@ -238,31 +235,27 @@ def test_two_providers_without_a_selection_is_no_active_provider(
     assert access.reason == settings_service.REASON_NO_ACTIVE_PROVIDER
 
 
-def test_environment_is_only_the_legacy_fallback_when_no_provider_exists(
+def test_environment_credentials_cannot_configure_a_model(
     tmp_path: Path, db_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _wire(db_path, tmp_path)
-    monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-env-only")
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-test-not-a-real-key")
     monkeypatch.setenv("DEEPSEEK_BASE_URL", "https://env.invalid/v1")
     monkeypatch.setenv("DEEPSEEK_MODEL", "env-model")
 
-    legacy = model_access.resolve()
-    assert legacy.ready is True
-    assert legacy.provenance == "env"
-    assert legacy.client is not None and legacy.client._api_key == "sk-env-only"
+    access = model_access.resolve()
+    assert access.ready is False
+    assert access.client is None
+    assert access.reason == settings_service.REASON_NO_PROFILE
 
-    # Once a provider row exists it is the source: the environment key is never
-    # sent in its place, not even by a keyless provider (which sends the fixed
-    # placeholder a run sends rather than "no credential at all").
     _add_provider(tmp_path, db_path, authMode="local_no_key")
     provider_side = model_access.resolve()
     assert provider_side.provenance == "magpie"
     assert provider_side.client is not None
     assert provider_side.client._api_key == KEYLESS_AUTH_PLACEHOLDER
-    assert provider_side.client._api_key != "sk-env-only"
 
 
-def test_the_remote_model_switch_wins_over_every_source(
+def test_the_retired_environment_switch_cannot_disable_a_configured_model(
     tmp_path: Path, db_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _add_provider(tmp_path, db_path, apiKey=SECRET_VALUE)
@@ -270,9 +263,9 @@ def test_the_remote_model_switch_wins_over_every_source(
 
     access = model_access.resolve()
 
-    assert access.ready is False
-    assert access.reason == model_access.REASON_AI_DISABLED
-    assert access.message == model_access.DISABLED_MESSAGE
+    assert access.ready is True
+    assert access.provenance == "magpie"
+    assert access.reason is None
 
 
 def test_require_client_raises_the_one_error_shape(tmp_path: Path, db_path: Path) -> None:

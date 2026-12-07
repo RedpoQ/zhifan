@@ -13,8 +13,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.main import app
-from app.services import desktop_config_service
-from app.services.llm_client import create_llm_client_from_env
+from app.services import desktop_config_service, private_files
+from tests.env_isolation import LEGACY_MODEL_ENV_NAMES
 
 
 client = TestClient(app)
@@ -242,33 +242,6 @@ def test_get_config_response_never_carries_the_stored_secret() -> None:
     assert SECRET not in desktop_config_service.CONFIG_FILE.read_text(encoding="utf-8")
 
 
-def test_the_saved_config_still_feeds_the_non_agent_llm_environment() -> None:
-    """A2 phase 1 keeps the legacy env hand-off for 题目生成/资料问答.
-
-    That chain is switched to the provider route in phase 2; until then the
-    startup entry (``apply_saved_config_to_env``) is how it learns the model, and
-    the value must never appear in a response.
-    """
-
-    _save_llm(
-        {
-            "provider": "mimo",
-            "api_key": SECRET,
-            "base_url": "https://api.xiaomimimo.com/v1",
-            "model": "mimo-v2.5-pro",
-            "enabled": True,
-        }
-    )
-
-    assert desktop_config_service.os.environ["ZHIFAN_LLM_API_KEY"] == SECRET
-    assert desktop_config_service.os.environ["ZHIFAN_LLM_BASE_URL"] == "https://api.xiaomimimo.com/v1"
-    assert desktop_config_service.os.environ["ZHIFAN_LLM_MODEL"] == "mimo-v2.5-pro"
-    assert desktop_config_service.os.environ["ZHIFAN_LLM_ENABLED"] == "1"
-    response = client.get("/api/desktop/config")
-    assert SECRET not in response.text
-    assert '"api_key"' not in json.dumps(response.json(), ensure_ascii=False)
-
-
 def test_compatibility_update_drops_old_key_when_target_changes() -> None:
     _save_llm(
         {
@@ -470,8 +443,7 @@ def test_saved_key_is_bound_to_normalized_target(changes: dict, expected_key: st
     assert json.loads(config_file_text)["llm"]["api_key"] == ""
     assert SECRET not in config_file_text
     assert desktop_config_service._secret_file_path().exists() is bool(expected_key)
-    for name in ("DEEPSEEK_API_KEY", "ZHIFAN_LLM_API_KEY"):
-        assert os.environ.get(name, "") == expected_key
+    assert not any(name in os.environ for name in LEGACY_MODEL_ENV_NAMES)
 
 
 @pytest.mark.parametrize("query", [
@@ -561,13 +533,10 @@ def test_outgoing_requests_use_resolved_key_only(
     # Neither probe writes the retired llm stores.
     assert _file_digest() == legacy_before
 
-    # The resolution rule is still the legacy writer's rule (phase-1 env hand-off).
+    # The request resolves credentials using the same target-binding rule as a save.
     _save_llm(request)
     assert desktop_config_service.load_config().llm.api_key == expected_key
-    for name in ("DEEPSEEK_API_KEY", "ZHIFAN_LLM_API_KEY"):
-        assert os.environ.get(name, "") == expected_key
-    availability = create_llm_client_from_env()
-    assert availability.configured is bool(expected_key)
+    assert not any(name in os.environ for name in LEGACY_MODEL_ENV_NAMES)
 
 
 def test_existing_config_load_and_same_target_save_preserve_key() -> None:
@@ -664,9 +633,8 @@ def test_connection_result_preserves_config_saved_during_network_wait(
                 assert expected_file["llm"]["api_key"] == ""
                 assert expected_file["backend_port"] == 8020
                 assert desktop_config_service.load_config().llm.api_key == expected_key
-                for name in ("DEEPSEEK_API_KEY", "ZHIFAN_LLM_API_KEY"):
-                    assert os.environ.get(name, "") == expected_key
-                expected_env = {name: os.environ.get(name) for name in desktop_config_service._ENV_VAR_NAMES}
+                assert not any(name in os.environ for name in LEGACY_MODEL_ENV_NAMES)
+                expected_env = {name: os.environ.get(name) for name in LEGACY_MODEL_ENV_NAMES}
             finally:
                 release_request.set()
                 completed = await asyncio.wait_for(pending, timeout=5)
@@ -681,7 +649,7 @@ def test_connection_result_preserves_config_saved_during_network_wait(
             assert json.loads(
                 desktop_config_service.CONFIG_FILE.read_text(encoding="utf-8")
             ) == expected_file
-            assert {name: os.environ.get(name) for name in desktop_config_service._ENV_VAR_NAMES} == expected_env
+            assert {name: os.environ.get(name) for name in LEGACY_MODEL_ENV_NAMES} == expected_env
             actual = await api.get("/api/desktop/config")
             # The read projects the unified provider, which has a readable
             # credential; the value itself never appears.
@@ -691,15 +659,6 @@ def test_connection_result_preserves_config_saved_during_network_wait(
             assert SECRET not in actual.text
             assert "replacement-key" not in actual.text
             assert "target-b-key" not in actual.text
-            # Simulate startup with the resulting persisted config. A cleared
-            # credential must stay absent and cannot configure a later client.
-            desktop_config_service.apply_saved_config_to_env()
-            availability = create_llm_client_from_env()
-            assert availability.configured is bool(
-                expected_key and expected_file["llm"]["enabled"]
-            )
-            for name in ("DEEPSEEK_API_KEY", "ZHIFAN_LLM_API_KEY"):
-                assert os.environ.get(name, "") == expected_key
             if os.name == "posix":
                 assert stat.S_IMODE(desktop_config_service.CONFIG_FILE.stat().st_mode) == 0o600
 
@@ -783,9 +742,9 @@ def test_config_file_is_private_on_creation_and_rewrite() -> None:
 
 def test_non_posix_save_does_not_call_chmod(monkeypatch: pytest.MonkeyPatch) -> None:
     chmod = Mock(side_effect=AssertionError("Unix chmod must not run on Windows"))
-    monkeypatch.setattr(desktop_config_service, "os", SimpleNamespace(
-        name="nt", environ=os.environ, open=os.open, fdopen=os.fdopen,
-        O_WRONLY=os.O_WRONLY, O_CREAT=os.O_CREAT, O_TRUNC=os.O_TRUNC, fchmod=chmod,
+    monkeypatch.setattr(private_files, "os", SimpleNamespace(
+        name="nt", fdopen=os.fdopen, fsync=os.fsync, replace=os.replace,
+        unlink=os.unlink, chmod=chmod, fchmod=chmod,
     ))
     _seed_saved_key()
     chmod.assert_not_called()

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 from dataclasses import dataclass, field
 from hashlib import sha256
 from pathlib import Path
@@ -61,17 +60,6 @@ PROVIDER_CATALOG: dict[ProviderId, ProviderInfo] = {
         models=["mimo-v2.5-pro", "mimo-v2.5"],
     ),
 }
-
-_ENV_VAR_NAMES = (
-    "DEEPSEEK_API_KEY",
-    "DEEPSEEK_BASE_URL",
-    "DEEPSEEK_MODEL",
-    "ZHIFAN_LLM_API_KEY",
-    "ZHIFAN_LLM_BASE_URL",
-    "ZHIFAN_LLM_MODEL",
-    "ZHIFAN_LLM_ENABLED",
-)
-
 
 def _ensure_config_dir() -> None:
     ensure_config_dir(CONFIG_DIR)
@@ -170,11 +158,13 @@ def _secret_target(llm: LLMProviderConfig) -> dict[str, str]:
     return {"provider": normalized.provider, "base_url": normalized.base_url}
 
 
-def _read_stored_secret(target: dict[str, str]) -> str | None:
+def _read_stored_secret(target: dict[str, str], *, strict: bool = False) -> str | None:
     """Read the stored credential for ``target``; never writes anything."""
     try:
         record = secret_store.load_record(_secret_file_path())
     except secret_store.SecretStoreError as exc:
+        if strict:
+            raise
         logger.warning("Desktop credential could not be loaded: %s", exc)
         return None
     if record is None:
@@ -326,33 +316,38 @@ def _explicitly_clears_key(config: DesktopConfig | DesktopConfigRequest) -> bool
     )
 
 
-def _read_config_from_file() -> DesktopConfig | None:
-    """Parse config.json, or return None when it is missing or unreadable."""
-    if not CONFIG_FILE.exists():
-        return None
+def _read_config_from_file(*, strict: bool = False) -> DesktopConfig | None:
+    """Parse config.json. Strict reads distinguish absent and unreadable files."""
     try:
         data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
         return _normalize_desktop_config(DesktopConfig(**data))
+    except FileNotFoundError:
+        return None
     except Exception as exc:
+        if strict:
+            raise
         logger.warning("Failed to load desktop config, using defaults: %s", exc)
         return None
 
 
-def load_config() -> DesktopConfig:
+def load_config(*, strict: bool = False) -> DesktopConfig:
     """Read the desktop configuration without writing anything to disk.
 
     A GET must be side-effect free, so the legacy-credential migration no
     longer runs here: it used to write the secret store and rewrite config.json
     on the read path. ``migrate_legacy_credentials`` performs that work once at
     startup. A config that still holds a plaintext key is returned as-is here
-    and keeps working until the next migration attempt.
+    and keeps working until the next migration attempt. A strict read lets
+    startup retry an unreadable config or credential on the next launch.
     """
     with _CONFIG_LOCK:
-        config = _read_config_from_file()
+        config = _read_config_from_file(strict=strict)
         if config is None:
             return DesktopConfig()
         if not config.llm.api_key.strip():
-            config.llm.api_key = _read_stored_secret(_secret_target(config.llm)) or ""
+            config.llm.api_key = _read_stored_secret(
+                _secret_target(config.llm), strict=strict
+            ) or ""
         return config
 
 
@@ -401,32 +396,6 @@ def build_public_config(config: DesktopConfig) -> DesktopConfigResponse:
         ),
         backend_port=config.backend_port,
     )
-
-
-def _apply_runtime_env(config: DesktopConfig) -> None:
-    llm = _normalize_llm_config(config.llm)
-
-    for name in _ENV_VAR_NAMES:
-        os.environ.pop(name, None)
-
-    if not llm.api_key:
-        return
-
-    os.environ["DEEPSEEK_API_KEY"] = llm.api_key
-    os.environ["DEEPSEEK_BASE_URL"] = llm.base_url
-    os.environ["DEEPSEEK_MODEL"] = llm.model
-
-    os.environ["ZHIFAN_LLM_API_KEY"] = llm.api_key
-    os.environ["ZHIFAN_LLM_BASE_URL"] = llm.base_url
-    os.environ["ZHIFAN_LLM_MODEL"] = llm.model
-    os.environ["ZHIFAN_LLM_ENABLED"] = "1" if llm.enabled else "0"
-
-
-def apply_saved_config_to_env() -> None:
-    with _CONFIG_LOCK:
-        if not CONFIG_FILE.exists():
-            return
-        _apply_runtime_env(load_config())
 
 
 def _merge_request_into_config(current: DesktopConfig, request: DesktopConfigRequest) -> DesktopConfig:
@@ -480,10 +449,8 @@ def save_config(config: DesktopConfig | DesktopConfigRequest, *, preserve_test_s
             except BaseException:
                 _restore_secret_snapshot(snapshot)
                 raise
-            _apply_runtime_env(normalized)
         else:
             _write_config_file(normalized)
-            _apply_runtime_env(normalized)
             # Drop the credential only when the config no longer references it.
             _delete_secret_if_readable(force=explicit_clear)
         logger.info("Desktop config saved to %s", CONFIG_FILE)

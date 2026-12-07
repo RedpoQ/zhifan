@@ -64,6 +64,8 @@ from app.services.agent.run_credential_delivery import (
     write_private_text,
 )
 
+from app.storage.database import infer_data_dir_from_db_path
+
 logger = logging.getLogger(__name__)
 
 DSH_BIN_ENV = "ZHIFAN_DSH_BIN"
@@ -499,33 +501,22 @@ def register_persisted_runtime(
 def start_persisted_runtime_assembly(
     services,
     *,
-    data_dir: Path | str,
+    data_dir: Path | str | None = None,
     dsh_bin: Path | None = None,
 ) -> Thread | None:
-    """Assemble the real runtime on a background thread, at most once.
+    """Start one background attempt unless a runtime is installed or loading."""
 
-    Business readiness must not wait for the probes below: they spawn the pinned
-    harness (505-532 ms for three probes on Windows), and their answer decides
-    whether the *Agent* can run, not whether documents, notes and reviews work.
-    The registry owner (``services.runtimes``) holds the one assembly slot, so a
-    repeated call - a second startup hook, or an IPC worker that shares the same
-    composition - returns without starting a second thread or registering a
-    second adapter.
-
-    Returns the thread this call started, or ``None`` when the slot was already
-    taken. ``services.runtimes.assembly_state`` is the one fact the request path
-    reads: ``loading`` while this thread runs, then ``ready`` or ``failed``.
-    """
-
+    root = data_dir if data_dir is not None else infer_data_dir_from_db_path(
+        Path(services.context.db_path)
+    )
     if not services.runtimes.claim_assembly():
-        logger.info("agent runtime assembly already started in this process; skipping")
         return None
 
     def _assemble() -> None:
         assembled = False
         try:
             assembled = register_persisted_runtime(
-                services, data_dir=data_dir, dsh_bin=dsh_bin
+                services, data_dir=root, dsh_bin=dsh_bin
             )
         except Exception as exc:  # noqa: BLE001 - a background thread must not die loudly
             logger.warning("Agent runtime assembly failed in background: %s", exc)

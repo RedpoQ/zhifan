@@ -28,9 +28,8 @@ class ConfigurableRuntimeProvider:
     that installs its own adapter (tests, an embedded runtime) keeps that adapter
     and never sees an assembly: ``assembly_state`` stays ``IDLE``.
 
-    ``claim_assembly`` is the single-entry gate for the startup assembly: whoever
-    wins starts the one background assembly, and every later caller is told to do
-    nothing, so a repeated startup hook cannot register a second adapter.
+    ``claim_assembly`` allows one background assembly at a time. A successful
+    assembly keeps the slot. A failed attempt releases it for a retry.
     """
 
     def __init__(self) -> None:
@@ -80,12 +79,15 @@ class ConfigurableRuntimeProvider:
             return self._assembly
 
     def claim_assembly(self) -> bool:
-        """Take the one assembly slot; ``False`` when it was already taken."""
+        """Claim a first or retried assembly when no adapter is installed."""
 
         with self._lock:
-            if self._assembly is not RuntimeAssemblyState.IDLE:
+            if self._adapters or self._assembly not in (
+                RuntimeAssemblyState.IDLE, RuntimeAssemblyState.FAILED
+            ):
                 return False
             self._assembly = RuntimeAssemblyState.LOADING
+            self._assembly_detail = None
             return True
 
     def finish_assembly(self, *, assembled: bool, detail: str | None = None) -> None:

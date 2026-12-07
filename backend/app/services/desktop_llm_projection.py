@@ -7,7 +7,7 @@ section it answers with is a projection of the same facts the Agent reads:
 
 * which provider a run would use (``agent_settings.active_provider_id``, with the
   other candidates coming from the provider table through the registry), and
-* whether that provider's credential is readable.
+* whether that provider can authenticate, including keyless mode.
 
 There is deliberately no fallback to ``config.json``'s ``llm`` section: falling
 back would resurrect the second fact source and let the old card say "configured"
@@ -34,17 +34,14 @@ logger = logging.getLogger(__name__)
 class UnifiedLlmView:
     """What the legacy read surface may say about the unified configuration.
 
-    No credential value is part of this view - only "there is a readable one".
+    Readiness and the presence of a readable saved credential are separate facts.
     """
 
     provider_id: str | None = None
     base_url: str = ""
     model: str = ""
     credential_configured: bool = False
-
-    @property
-    def configured(self) -> bool:
-        return self.credential_configured
+    configured: bool = False
 
 
 EMPTY_VIEW = UnifiedLlmView()
@@ -80,11 +77,13 @@ def project_llm(
     except Exception as exc:  # noqa: BLE001 - a compat read must not fail
         logger.debug("unified llm projection could not read the provider: %s", exc)
         return EMPTY_VIEW
+    readiness = providers.auth_readiness_for(config)
     return UnifiedLlmView(
         provider_id=config.id,
         base_url=config.base_url,
         model=config.current_model_id,
-        credential_configured=providers.credential_readable(config),
+        credential_configured=readiness.credential_readable,
+        configured=readiness.ready,
     )
 
 
@@ -109,7 +108,8 @@ def probe_target(services=None) -> ProbeTarget | None:
         return None
     try:
         config = services.providers.get(view.provider_id)
-        secret = services.providers.credential_value(config) or ""
+        auth = services.providers.authentication_for(config)
+        secret = auth.secret if auth.ok else None
     except Exception as exc:  # noqa: BLE001 - a compat probe must not 500
         logger.debug("compat probe target could not be resolved: %s", exc)
         return None
@@ -117,7 +117,7 @@ def probe_target(services=None) -> ProbeTarget | None:
         provider_id=config.id,
         base_url=config.base_url,
         model=config.current_model_id,
-        api_key=secret,
+        api_key=secret or "",
     )
 
 

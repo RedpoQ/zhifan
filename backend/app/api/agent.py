@@ -41,8 +41,10 @@ from app.services.agent.provider_service import (
     ProviderModel,
 )
 from app.services.agent.run_command import start_conversation_run
+from app.api.agent_drafts import to_provider_draft as _draft
 from app.services.agent.run_service import AgentError
 from app.services.agent.runtime_adapter import RuntimeAssemblyState, RuntimeUnavailable
+from app.services.agent.runtime_assembly import start_persisted_runtime_assembly
 from app.services.agent.settings_service import (
     REASON_NO_CREDENTIAL,
     REASON_NO_RUNTIME,
@@ -167,23 +169,6 @@ def _services() -> AgentServices:
 def _providers() -> ProviderConfigService:
     return _services().providers
 
-
-def _draft(provider_id: str, request: ProviderRequest) -> ProviderDraft:
-    return ProviderDraft(
-        id=provider_id,
-        name=request.name,
-        kind=request.kind,
-        protocol=request.protocol,
-        base_url=request.baseUrl,
-        models=tuple(
-            ProviderModel(id=model.id, name=model.name or model.id, max_tokens=model.maxTokens)
-            for model in request.models
-        ),
-        current_model_id=request.currentModelId,
-        auth_mode=request.authMode,
-        credential=request.apiKey,
-        clear_credential=request.clearCredential,
-    )
 
 
 # ---------------------------------------------------------------------------
@@ -1184,6 +1169,15 @@ def _usage_report(group_by: str, start: str | None, end: str | None) -> UsageRep
     return UsageReportResponse(**report)  # type: ignore[arg-type]
 
 
+@router.post("/agent/runtime/retry", status_code=202)
+def retry_runtime_assembly() -> dict[str, bool]:
+    """Retry a failed runtime assembly without restarting the backend."""
+    try:
+        return {"started": start_persisted_runtime_assembly(_services()) is not None}
+    except RuntimeError as exc:
+        raise _http_error(_RuntimeNotAssembled("runtime assembly could not be scheduled")) from exc
+
+
 @router.get("/agent/capability", response_model=AgentCapabilityResponse)
 def get_capability() -> AgentCapabilityResponse:
     """Read-only readiness facts for the Agent panel.
@@ -1202,11 +1196,9 @@ def get_capability() -> AgentCapabilityResponse:
     wire compatibility; the per-row "a credential is stored" fact is the provider
     list's ``credentialConfigured`` and stays ``false`` for a keyless provider.
 
-    Side-effect free: no run, conversation, provider or settings row is created,
-    and no credential value is read out or returned. A process with no
-    composition at all answers honestly (nothing is ready) instead of failing,
-    because an unreadable capability is exactly the state the panel must not
-    confuse with "ready".
+    This read returns no credentials and writes no rows. An expired connectivity
+    result schedules a background probe. Without a composition, all readiness
+    fields are false.
     """
 
     services = peek_services()

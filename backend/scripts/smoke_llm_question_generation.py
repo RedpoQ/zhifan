@@ -7,15 +7,9 @@ It performs a real network call only when:
 2. A model is actually usable, and
 3. --confirm-real-llm-call is passed.
 
-"Usable" is decided by ``app.services.model_access`` -- never here:
-
-* a configured provider (``agent_providers`` + selection + readable credential)
-  wins, because that is the source the product uses; the script then talks to
-  that endpoint, whatever it is;
-* with **no** provider row at all (a fresh smoke database), the legacy
-  environment client is the fallback, so ``DEEPSEEK_API_KEY`` /
-  ``ZHIFAN_LLM_API_KEY`` (plus ``DEEPSEEK_BASE_URL`` / ``DEEPSEEK_MODEL`` to point
-  at a local OpenAI-compatible endpoint) is what a manual run uses.
+``app.services.model_access`` resolves the provider selected in AI & Model settings.
+The sample learning unit lives in a temporary SQLite database. Generated
+questions are printed to the terminal.
 
 There is no rule-based fallback to expect any more: without a model the script
 prints the same reason the API returns and exits non-zero.
@@ -38,7 +32,10 @@ if str(BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT))
 
 from app.models.question_types import normalize_question_type  # noqa: E402
-from app.services.model_access import ModelUnavailable  # noqa: E402
+from app.services.agent.wiring import build_services  # noqa: E402
+from app.services.agent_store_sqlite import build_store  # noqa: E402
+from app.services.model_access import resolve  # noqa: E402
+from app.storage.database import get_default_database_path  # noqa: E402
 from app.services.question_service import (  # noqa: E402
     generate_questions_for_learning_unit_result,
 )
@@ -149,21 +146,22 @@ def main() -> int:
         print("ERROR: pass --confirm-real-llm-call to run this manual smoke test.")
         return 2
 
+    provider_db = get_default_database_path()
+    access = resolve(build_services(store=build_store(provider_db), db_path=provider_db))
+    if access.client is None:
+        print(f"model_unavailable_reason: {access.reason}")
+        print(f"model_unavailable_message: {access.message}")
+        return 2
+
     with tempfile.TemporaryDirectory(prefix="zhifan-llm-smoke-") as tmp_dir:
         db_path = Path(tmp_dir) / "index" / "smoke.sqlite3"
         learning_unit_id = _seed_smoke_database(db_path)
-        try:
-            result = generate_questions_for_learning_unit_result(
-                learning_unit_id,
-                db_path=db_path,
-                max_questions=2,
-            )
-        except ModelUnavailable as exc:
-            body = exc.body()
-            print(f"model_unavailable_reason: {body['reason']}")
-            print(f"model_unavailable_message: {body['message']}")
-            print(f"model_unavailable_settings: {body['settingsPath']}")
-            return 2
+        result = generate_questions_for_learning_unit_result(
+            learning_unit_id,
+            db_path=db_path,
+            max_questions=2,
+            llm_client=access.client,
+        )
 
     print(f"strategy: {result.strategy}")
     print(f"llm_status: {result.llm_status}")
