@@ -1304,3 +1304,47 @@ DSH 侧的探测；#170 的「候选必须逐个启用」语义不变。
 后果与失效边界：数值要变，改 `model_budget.py` 并附实测；前端窗口自动跟随，不需要第二次改动。
 若将来出现「同一动作需要按租户/按调用区分预算」的真实需求，那是一个新的产品决定，不是把数字
 写回调用点。
+
+## 2026-12-07：资料摄取不再有 `parsed` 中间态（#553 T11a）
+
+背景：`documents.status` 曾经有三个值，其中 `parsed` 只是「正文已落盘、chunk 还没校验」的人为
+中间态，它的存在完全来自两条独立连接分写（`document_ingestion.py` 与 `document_processor.py`）。
+启动恢复 `recover_parsed_documents` 只在崩溃时把它推向 `ready`，且不校验 chunk、不更新
+`metadata.json`，于是 0 chunk 的坏文档会被晋升成可读资料，随后在组织/出题阶段异常。
+`find_document_with_same_source` 命中未就绪的 `parsed` 行还会阻断同一份资料的重新导入。
+
+决定：
+
+- 摄取改成单事务直接提交 `ready`：解析在事务外，正文、chunks、完整性校验与 `ready` 在一个
+  `BEGIN IMMEDIATE` 内落库。0 chunk 在写盘写库前就被拒绝（`NoChunksError`）。
+- 删除 `parsed` 状态与 `recover_parsed_documents`。`metadata.json` 与数据库不再有第二个写入方
+  在同一次摄取里各写一半。
+- 迁移 `m0553_document_ingestion_status` 一次性收敛历史行：**有非空 chunk 的历史 `parsed` 行改成
+  `ready`；一个非空 chunk 都没有的改成 `failed`**。
+
+数据行为变化与被影响的存量范围：
+
+- 只有历史库里真实存在的 `parsed` 行受影响，新上传不可能再产生 `failed` 资料：摄取失败直接在
+  请求上返回 `422 NO_TEXT_EXTRACTED` 或 `500 DOCUMENT_PROCESSING_FAILED`，**不建 `documents` 行**。
+  所以 `failed` 现在的含义是「迁移时确认没有任何可读正文的历史资料」。
+- 收敛成 `ready` 的行只加了一个状态值，正文、chunk 与 revision 没有变化，组织与出题行为不变。
+- 收敛成 `failed` 的行在本次迁移前就是读不出内容的资料，任何依赖 chunk 的操作（组织教学、出题、
+  生成讲解）本来就无法用它产生结果。变化是它不再显示为一个永远不会推进的中间态，而是显示为
+  「解析失败」，与资料列表里的其它失败语义一致。
+
+现有重试方式（本轮实跑核对，不是推断）：
+
+- `POST /api/documents/{id}/reprocess` **不校验 `status`**，`failed` 行可以重试。它需要原始上传文件
+  还在磁盘上，否则返回 `409 SOURCE_FILE_MISSING`。
+- 对确实是「文件里没有可提取文字」的那批行，重试不会变绿：同一份文件仍然产出 0 chunk，
+  `replace_document_content` 在持久化前抛 `NoChunksError`，接口返回 `422 NO_CHUNKS`。
+  这是有意的：**重试不能把没有正文的文件变成可读资料**，补救方式是换一份有可提取正文的源文件
+  重新上传（同一路径改了内容会得到一份新资料）。
+- 缺口：资料页在非 `ready` 行上只给「查看已有历史」，没有「重新解析」按钮（`UploadPage.tsx`
+  只在 `status === 'ready'` 时渲染 `MaterialActions`）。API 层可重试，UI 层没有入口。
+  这是已知缺口，单独开票处理，不在这里假装已可用。
+
+代价与失效边界：`documents.status` 只剩 `ready`（以及迁移产出的历史 `failed`）两个取值，任何按
+`parsed` 写的代码路径都失效——这是有意的减法。若将来引入「上传后异步解析」的真实需求（大文件
+后台解析、可恢复进度），那是一个新的产品决定，需要一个新的、有生命周期的状态，而不是把 `parsed`
+从历史里请回来。
