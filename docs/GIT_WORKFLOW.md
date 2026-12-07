@@ -270,6 +270,23 @@ Do not describe a behavioral rule as a security control. In particular, pstack `
 - Unresolved confirmed correctness, safety, security, data-loss, contract, or
   release blockers prevent merge. Advisory style or cleanup suggestions do not
   block by themselves.
+- Merge evidence binds to the PR's current head, and one script decides it. Post
+  the review as one PR comment whose body carries the record:
+
+  ```text
+  <!-- zhifan-review-record: {"reviewed_sha":"<40-hex>","verdict":"PASS"} -->
+  ```
+
+  The record cannot live in the branch: writing it is itself a commit, so it
+  would change the head it claims to describe. `bash scripts/pr-merge-gate.sh
+  <n>` reads that comment, the PR's own commits and the newest `pull_request`
+  CI run, and blocks while naming every condition that fails until all of them
+  hold: the newest record's `reviewed_sha` is `headRefOid`; its `verdict` is
+  `PASS`, with a later `FAIL` for the same sha overriding it; the run's
+  `head_sha` is `headRefOid` and its conclusion is `success`; the reviewed
+  commit is still among the PR's commits; and the PR is open and unmerged. A
+  review followed by a new commit has expired: review the new head and post a
+  new record.
 - Use `gh pr view` and `gh pr checks --watch` for PR and CI state. Do not maintain
   a local PR status ledger.
 

@@ -72,6 +72,7 @@ VALIDATION_TOOLS = (
         (*BASELINE_VALIDATION_TESTS, "tests/test_with_accept_port.py"),
     ),
     ValidationTool("scripts/pr-health.sh", ("tests/test_pr_health.py",)),
+    ValidationTool("scripts/pr-merge-gate.sh", ("tests/test_pr_merge_gate.py",)),
     ValidationTool("scripts/pr-preflight.sh", ("tests/test_pr_preflight.py",)),
     ValidationTool("scripts/integrate-batch.sh", (*BASELINE_VALIDATION_TESTS, "tests/test_integrate_batch.py")),
     ValidationTool("scripts/agent-resume.py", ("tests/test_agent_resume.py",)),

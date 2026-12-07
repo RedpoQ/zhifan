@@ -27,7 +27,7 @@ description: 核对知返 PR 的 CI、授权范围和运行证据。只读校准
 ## 逐个核对开放 PR
 
 1. 运行 `gh pr list --state open`，确保覆盖整份开放列表。
-2. 对每个 PR 先跑 `bash scripts/pr-health.sh <n>`，再运行 `gh pr view <n> --json body,headRefOid,baseRefName,isDraft,mergeable,reviewDecision`、`gh pr checks <n>` 和 `gh pr diff <n> --name-only`。按需读取关联任务和 Actions 运行及 attempt。核对这些事实仍属于同一候选提交。
+2. 对每个 PR 先跑 `bash scripts/pr-health.sh <n>` 和 `bash scripts/pr-merge-gate.sh <n>`，再运行 `gh pr view <n> --json body,headRefOid,baseRefName,isDraft,mergeable,reviewDecision`、`gh pr checks <n>` 和 `gh pr diff <n> --name-only`。按需读取关联任务和 Actions 运行及 attempt。核对这些事实仍属于同一候选提交。合并门禁返回 `BLOCKED` 时逐条读完点名的不满足项，不要用人工比对替代它。
 3. `CONFLICTING` 或 `no checks reported` 都记「交回」。有冲突时先把最新目标分支（通常是 `main`）合进 PR 分支并解决冲突，再等待新 head 的 CI。零检查时先核对目标分支是否已并入，再确认当前 head 是否触发 workflow。只有已有排队或运行记录且无阻断项时记「等待」。满足全部条件记「可合」。
 
 每个 PR 写一段，记录检查名称和结论、实际路径或范围差异、命令与结果摘要，以及具体阻断项。附 PR、CI 或日志链接。
