@@ -1,4 +1,11 @@
-"""E2 post-review validation using the original linked Question."""
+"""E2 post-review validation: the frozen write path and its replay.
+
+The E2 submission write retired with the weakness queue (R1-005 phase 1): every
+review task this module can load owns a WeaknessItem, so a new submission is
+refused with ``LEGACY_WEAKNESS_READ_ONLY`` and writes nothing. What stays live is
+the read of the validation question and the verbatim replay of a validation
+committed before the freeze.
+"""
 
 from __future__ import annotations
 
@@ -6,11 +13,10 @@ import json
 import sqlite3
 from contextlib import closing
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from app.services.answer_service import submit_answer_in_connection, submission_fingerprint
+from app.services.answer_service import submission_fingerprint
 from app.services.review_task_service import LegacyWeaknessReviewTaskReadOnlyError
 from app.models.question_delivery import learner_delivery, learner_delivery_stem
 from app.models.question_types import normalize_question_type
@@ -24,10 +30,6 @@ from app.storage import (
     get_review_task_record,
     get_review_validation_attempt_by_key,
     get_weakness_item,
-    insert_review_validation_attempt,
-    update_review_task_validation,
-    update_weakness_review_status,
-    update_weakness_item,
 )
 
 AWAITING_VALIDATION = "awaiting_validation"
@@ -81,10 +83,6 @@ class ValidationSubmission:
     replayed: bool = False
     historical: bool = False
     observation: dict[str, Any] = field(default_factory=dict)
-
-
-def _now() -> str:
-    return datetime.now(UTC).isoformat(timespec="seconds")
 
 
 def _json(value: object, fallback: Any) -> Any:
@@ -186,7 +184,6 @@ def submit_review_validation(
 ) -> ValidationSubmission | None:
     payload = answer_payload or {}
     fingerprint = _fingerprint(answer, payload, action)
-    timestamp = _now()
 
     with connection(Path(db_path)) as conn:
         try:
@@ -239,99 +236,12 @@ def submit_review_validation(
             # R1-005 phase 1: a WeaknessItem-backed task is history now. The
             # same-key replay above still returns the recorded result verbatim;
             # a new submission must not write an Attempt, a validation row, or
-            # a task status change. Recall-shaped tasks never reach here
-            # (_load_association rejects a missing WeaknessItem first).
-            if task["weakness_item_id"] is not None:
-                raise LegacyWeaknessReviewTaskReadOnlyError(review_task_id=review_task_id)
-
-            require_current_unit(conn, str(task["learning_unit_id"]))
-            status = str(task["status"])
-            if status != AWAITING_VALIDATION:
-                raise ReviewValidationTransitionError(status)
-
-            result = submit_answer_in_connection(
-                conn,
-                str(question["id"]),
-                answer,
-                answer_payload=payload,
-                timestamp=timestamp,
-                sync_weakness=False,
-                action=action,
-                provenance="review_validation_api",
-            )
-            if result is None:
-                raise ReviewValidationAssociationError(
-                    "复习任务关联的原始题目已不存在，请返回队列重新处理。"
-                )
-
-            if result.observation["observationKind"] == "performance" and result.result in {"wrong", "partial"}:
-                update_weakness_item(
-                    conn,
-                    id=str(task["weakness_item_id"]),
-                    attempt_id=result.attempt_id,
-                    missing_point=(
-                        result.missing_points[0] if result.missing_points else ""
-                    ),
-                    error_reason=result.error_reason,
-                    source_refs_json=json.dumps(
-                        _json(question["source_refs_json"], []),
-                        ensure_ascii=False,
-                    ),
-                    updated_at=timestamp,
-                )
-
-            insert_review_validation_attempt(
-                conn,
-                answer_attempt_id=result.attempt_id,
-                review_task_id=review_task_id,
-                idempotency_key=idempotency_key,
-                request_fingerprint=fingerprint,
-                result=result.result,
-                created_at=timestamp,
-            )
-            next_status = _submission_status(result.result, {"formatVersion": 2, **result.observation})
-            if not update_review_task_validation(
-                conn,
-                review_task_id=review_task_id,
-                expected_status=AWAITING_VALIDATION,
-                next_status=next_status,
-                validation_attempt_id=result.attempt_id,
-                validation_result=result.result,
-                validated_at=timestamp,
-            ):
-                raise ReviewValidationTransitionError(status)
-
-            if result.observation["observationKind"] == "performance":
-                update_weakness_review_status(
-                    conn,
-                    weakness_item_id=str(task["weakness_item_id"]),
-                    review_status=next_status,
-                    updated_at=timestamp,
-                )
-            refreshed = get_review_task_record(conn, review_task_id)
-            conn.commit()
+            # a task status change. `_load_association` only returns a task
+            # whose ``weakness_item_id`` resolves to a WeaknessItem, so every
+            # task that reaches this point is the frozen shape: the refusal is
+            # unconditional, not a branch with a live path beside it.
+            raise LegacyWeaknessReviewTaskReadOnlyError(review_task_id=review_task_id)
         except Exception:
             if conn.in_transaction:
                 conn.rollback()
             raise
-
-    assert refreshed is not None
-    return ValidationSubmission(
-        review_task_id=review_task_id,
-        attempt_id=result.attempt_id,
-        result=result.result,
-        missing_points=result.missing_points,
-        error_reason=result.error_reason,
-        explanation=str(question["explanation"] or ""),
-        source_refs=[
-            item
-            for item in _json(question["source_refs_json"], [])
-            if isinstance(item, dict)
-        ],
-        evaluation=result.evaluation,
-        task_status=str(refreshed["status"]),
-        validation_count=int(refreshed["validation_count"] or 0),
-        validated_at=str(refreshed["validated_at"]) if refreshed["validated_at"] else None,
-        replayed=False,
-        observation=result.observation,
-    )

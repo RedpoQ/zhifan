@@ -6,11 +6,8 @@ import {
   getLearningUnits,
   getNextPracticeQuestion,
   getQuestions,
-  getReviewTask,
-  getReviewValidationQuestion,
   getWeaknessDetail,
   submitAnswer as submitAnswerRequest,
-  submitReviewValidation,
 } from '@/lib/api'
 import { isContentRevisionSupersededError, isModelNotConfiguredError } from '@/lib/api-errors'
 import type {
@@ -19,9 +16,6 @@ import type {
   LearningUnitResponse,
   NextPracticeQuestionResponse,
   QuestionResponse,
-  ReviewTaskResponse,
-  ReviewValidationQuestion,
-  ReviewValidationResponse,
   WeaknessItemResponse,
 } from '@/lib/api-types'
 import { saveCurrentLearningUnit } from '@/lib/document-session'
@@ -698,136 +692,5 @@ export function useStudySession({
     toggleHint,
     submitAnswer,
     retryAnswer,
-  }
-}
-
-/**
- * The E2 review-validation submission, including its content-bound idempotency
- * key. The key is intentionally kept for the exact same request so an uncertain
- * first response cannot create a second AnswerAttempt; editing the answer
- * creates a new key.
- */
-export type ReviewValidationSession = {
-  question: ReviewValidationQuestion | null
-  loading: boolean
-  loadError: string | null
-  answerDraft: string
-  setAnswerDraft: (value: string) => void
-  submitting: boolean
-  submitError: string | null
-  result: ReviewValidationResponse | null
-  staleReplayTask: ReviewTaskResponse | null
-  superseded: boolean
-  canSubmit: boolean
-  submit: () => Promise<void>
-}
-
-export function useReviewValidationSession(task: ReviewTaskResponse): ReviewValidationSession {
-  const [question, setQuestion] = useState<ReviewValidationQuestion | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [loadError, setLoadError] = useState<string | null>(null)
-  const [answerDraft, setAnswerDraftState] = useState('')
-  const [submitting, setSubmitting] = useState(false)
-  const [submitError, setSubmitError] = useState<string | null>(null)
-  const [result, setResult] = useState<ReviewValidationResponse | null>(null)
-  const [staleReplayTask, setStaleReplayTask] = useState<ReviewTaskResponse | null>(null)
-  const [superseded, setSuperseded] = useState(false)
-  const idempotencyRequest = useRef<{ fingerprint: string; key: string } | null>(null)
-
-  useEffect(() => {
-    let cancelled = false
-    getReviewValidationQuestion(task.id)
-      .then((loaded) => {
-        if (!cancelled) setQuestion(loaded)
-      })
-      .catch((error) => {
-        if (!cancelled) {
-          setLoadError(error instanceof Error ? error.message : '获取验证题失败')
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false)
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [task.id])
-
-  const payload = buildAnswerPayload(answerDraft)
-  const display = buildAnswerDisplay(answerDraft)
-  const canSubmit = Boolean(display.trim() || payload)
-
-  async function submit() {
-    if (!canSubmit || submitting) return
-    const requestFingerprint = JSON.stringify({ answer: display, answerPayload: payload })
-    const requestKey = idempotencyRequest.current?.fingerprint === requestFingerprint
-      ? idempotencyRequest.current.key
-      : typeof crypto.randomUUID === 'function'
-        ? crypto.randomUUID()
-        : `validation-${Date.now()}-${Math.random().toString(36).slice(2)}`
-    if (idempotencyRequest.current?.fingerprint !== requestFingerprint) {
-      idempotencyRequest.current = { fingerprint: requestFingerprint, key: requestKey }
-    }
-    setSubmitting(true)
-    setSubmitError(null)
-    try {
-      const response = await submitReviewValidation(
-        task.id,
-        display,
-        payload,
-        requestKey,
-      )
-      if (response.replayed) {
-        if (response.historical) {
-          setResult(response)
-          return
-        }
-        try {
-          const currentTask = await getReviewTask(task.id)
-          const isCurrentAttempt =
-            currentTask.status === response.taskStatus &&
-            currentTask.validationAttemptId === response.attemptId &&
-            currentTask.validationResult === response.result &&
-            (response.result === 'correct' || response.result === 'unknown' || currentTask.sourceAttemptId === response.attemptId)
-          if (!isCurrentAttempt) {
-            setStaleReplayTask(currentTask)
-            return
-          }
-        } catch (error) {
-          if (isContentRevisionSupersededError(error)) {
-            setResult(response)
-            return
-          }
-          throw error
-        }
-      }
-      setResult(response)
-    } catch (error) {
-      // Keep every input state and the content-bound key so a retry of this
-      // exact request cannot create a second AnswerAttempt after an uncertain
-      // first response. Editing the answer deliberately creates a new key.
-      if (isContentRevisionSupersededError(error)) {
-        setSuperseded(true)
-      } else {
-        setSubmitError(error instanceof Error ? error.message : '提交复习验证失败')
-      }
-    } finally {
-      setSubmitting(false)
-    }
-  }
-
-  return {
-    question,
-    loading,
-    loadError,
-    answerDraft,
-    setAnswerDraft: setAnswerDraftState,
-    submitting,
-    submitError,
-    result,
-    staleReplayTask,
-    superseded,
-    canSubmit,
-    submit,
   }
 }

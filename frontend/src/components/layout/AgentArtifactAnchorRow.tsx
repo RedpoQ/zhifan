@@ -19,8 +19,8 @@ export type ArtifactAnchorRowProps = {
  * 让中央「建模理解」定位到这一份工件并切到讲解视图。同一份工件重复点，写进去的
  * 还是同一个工件 ID，中央不会多出第二个视图。
  *
- * 不抢焦、不打断当前编辑；未读提醒只由用户这次点击清掉。右栏两处入口
- * （`AgentArtifactAnchors`、`ThreadCoachPane`）共用这一行，标签规则只有一份。
+ * 不抢焦、不打断当前编辑；未读提醒只由用户这次点击清掉。右栏的工件入口
+ * （`AgentArtifactAnchors`）只渲染这一行，标签规则只有一份。
  */
 export function ArtifactAnchorRow({
   threadId,

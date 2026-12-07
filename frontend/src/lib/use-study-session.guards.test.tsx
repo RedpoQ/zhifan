@@ -3,10 +3,10 @@
  *
  * These pin the three request-generation guards (`submitRequestIdRef`,
  * `nextRequestIdRef`, `nextQuestionInFlightRef` + the practice-context
- * snapshot) and the review-validation idempotency key. They exist because the
- * extraction diff carried no test change: the 372 existing tests prove the
- * workbench still behaves, but nothing would fail if a guard or the key reuse
- * were quietly removed. Each test below fails if its guard is deleted.
+ * snapshot). They exist because the extraction diff carried no test change:
+ * the 372 existing tests prove the workbench still behaves, but nothing would
+ * fail if a guard were quietly removed. Each test below fails if its guard is
+ * deleted.
  */
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -19,11 +19,9 @@ import type {
   LearningUnitResponse,
   NextPracticeQuestionResponse,
   QuestionResponse,
-  ReviewTaskResponse,
-  ReviewValidationQuestion,
   WeaknessItemResponse,
 } from '@/lib/api-types'
-import { useReviewValidationSession, useStudySession } from '@/lib/use-study-session'
+import { useStudySession } from '@/lib/use-study-session'
 import { resetUnitsPolicyCache } from '@/lib/units-policy'
 
 vi.mock('@/lib/api', () => ({
@@ -33,11 +31,8 @@ vi.mock('@/lib/api', () => ({
   getUnitsPolicy: vi.fn(async () => ({ onDemand: false })),
   getNextPracticeQuestion: vi.fn(),
   getQuestions: vi.fn(),
-  getReviewTask: vi.fn(),
-  getReviewValidationQuestion: vi.fn(),
   getWeaknessDetail: vi.fn(),
   submitAnswer: vi.fn(),
-  submitReviewValidation: vi.fn(),
 }))
 
 /** A promise the test settles explicitly, so response order is under control. */
@@ -120,9 +115,6 @@ beforeEach(() => {
   vi.mocked(api.getNextPracticeQuestion).mockReset()
   vi.mocked(api.getWeaknessDetail).mockReset()
   vi.mocked(api.submitAnswer).mockReset()
-  vi.mocked(api.submitReviewValidation).mockReset()
-  vi.mocked(api.getReviewTask).mockReset()
-  vi.mocked(api.getReviewValidationQuestion).mockReset()
   vi.mocked(api.getUnitsPolicy).mockReset()
   vi.mocked(api.getUnitsPolicy).mockResolvedValue({ onDemand: false })
   resetUnitsPolicyCache()
@@ -266,90 +258,6 @@ describe('the next-question guard survives a unit change', () => {
     const callsBefore = vi.mocked(api.getNextPracticeQuestion).mock.calls.length
     await act(async () => { void result.current.nextQuestion() })
     expect(vi.mocked(api.getNextPracticeQuestion).mock.calls.length).toBe(callsBefore + 1)
-  })
-})
-
-function reviewTask(): ReviewTaskResponse {
-  return {
-    id: 'review-1',
-    weaknessItemId: 'weakness-1',
-    documentId: 'doc-1',
-    learningUnitId: 'unit-a',
-    learningUnitTitle: unitA.title,
-    questionId: 'qa-1',
-    questionStem: questionA1.stem,
-    sourceAttemptId: 'attempt-1',
-    actionType: 'review_learning_unit',
-    status: 'awaiting_validation',
-    concept: '核心概念',
-    missingPoint: '缺少核心定义',
-    errorReason: '没有说明定义',
-    sourceRefs: unitA.sourceRefs,
-    createdAt: '2026-07-21T00:00:00Z',
-    startedAt: '2026-07-21T00:01:00Z',
-    actionCompletedAt: '2026-07-21T00:02:00Z',
-    validationAttemptId: null,
-    validationCount: 0,
-    validationResult: null,
-    validatedAt: null,
-    validationFeedback: null,
-  }
-}
-
-function validationQuestion(): ReviewValidationQuestion {
-  return {
-    reviewTaskId: 'review-1',
-    questionId: 'qa-1',
-    learningUnitId: 'unit-a',
-    type: 'concept_recall',
-    interactionMode: 'text',
-    stem: questionA1.stem,
-    options: [],
-    difficulty: null,
-  }
-}
-
-describe('the review validation idempotency key', () => {
-  async function mountValidation() {
-    vi.mocked(api.getReviewValidationQuestion).mockResolvedValue(validationQuestion())
-    // An uncertain first response: the key must survive so a retry cannot
-    // create a second AnswerAttempt.
-    vi.mocked(api.submitReviewValidation).mockRejectedValue(new Error('网络中断'))
-    return renderHook(() => useReviewValidationSession(reviewTask()))
-  }
-
-  function submittedKeys() {
-    return vi.mocked(api.submitReviewValidation).mock.calls.map((call) => call[3])
-  }
-
-  it('reuses the same key when the same answer is retried', async () => {
-    const { result } = await mountValidation()
-    await waitFor(() => expect(result.current.question).not.toBeNull())
-
-    act(() => result.current.setAnswerDraft('同一个答案'))
-    await act(async () => { await result.current.submit() })
-    await act(async () => { await result.current.submit() })
-
-    const keys = submittedKeys()
-    expect(keys).toHaveLength(2)
-    expect(keys[0]).toEqual(expect.any(String))
-    expect(keys[0]).not.toBe('')
-    expect(keys[1]).toBe(keys[0])
-  })
-
-  it('mints a different key once the answer changes', async () => {
-    const { result } = await mountValidation()
-    await waitFor(() => expect(result.current.question).not.toBeNull())
-
-    act(() => result.current.setAnswerDraft('第一版答案'))
-    await act(async () => { await result.current.submit() })
-
-    act(() => result.current.setAnswerDraft('改过的答案'))
-    await act(async () => { await result.current.submit() })
-
-    const keys = submittedKeys()
-    expect(keys).toHaveLength(2)
-    expect(keys[1]).not.toBe(keys[0])
   })
 })
 

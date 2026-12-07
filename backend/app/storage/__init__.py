@@ -46,7 +46,6 @@ from .repositories import (
     update_recall_review_task_completed,
     update_review_task_completed,
     update_review_task_started,
-    update_review_task_validation,
     update_weakness_review_status,
     update_weakness_item,
 )
@@ -97,7 +96,6 @@ __all__ = [
     "update_recall_review_task_completed",
     "update_review_task_completed",
     "update_review_task_started",
-    "update_review_task_validation",
     "update_weakness_review_status",
     "update_weakness_item",
 ]

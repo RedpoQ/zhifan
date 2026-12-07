@@ -771,14 +771,10 @@ def test_cross_question_task_and_weakness_attempts_fail_closed_without_writes() 
     assert attempt_count == 1
 
 
-def test_failure_after_attempt_insert_rolls_back_everything(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_failure_after_attempt_insert_rolls_back_everything() -> None:
     # 历史 weakness 任务已冻结：新提交拒绝且逐字段保持所有业务行。
+    # 状态更新原语已随写路径删除，所以这里不再需要「更新不可达」的 monkeypatch。
     task_id, question_id, _, _ = _seed_awaiting_task(suffix="rollback")
-    def fail_update(*args, **kwargs):
-        pytest.fail("冻结任务不能走到状态更新")
-    monkeypatch.setattr(review_validation_service, "update_review_task_validation", fail_update)
     before = snapshot(database.get_default_database_path())
     with pytest.raises(review_task_service.LegacyWeaknessReviewTaskReadOnlyError):
         submit_review_validation(task_id, answer="正确", answer_payload=None, idempotency_key="rollback-request-001", db_path=database.get_default_database_path())

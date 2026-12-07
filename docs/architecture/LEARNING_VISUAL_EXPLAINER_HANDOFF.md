@@ -43,7 +43,7 @@
 | 作答 → 校验 → 导出 | 线程校验区、OpenUI 卡片与 HTML 导出读同一份作答快照（`bundle.latestSubmission` / `GET …/challenges/{promptId}`）。导出调用 `buildStudyThreadExplainerHtml(bundle, snapshot)`，含题面、原答、作答前提示事实、`not_judged` 判定与仅属于该作答的模型点评；点评失败时仍导出已保存作答，并在页面写「暂无模型点评」。 |
 | 复习与跨天恢复 | Review API 提供会话与排期。线程后端已注册 `/api/study-threads`（迁移 0020 + 前向 0021），Agent 服务端上下文消费 `studyThreadId` 并校验 run stamp。重启恢复走真实 HTTP 与桌面 IPC：`backend/tests/test_ipc_worker.py` 在同一临时库上建线程、追加经过、提交作答并校验重放。 |
 
-源码入口见 [全局 AI 栏](../../frontend/src/components/layout/AgentDock.tsx)、[线程页](../../frontend/src/pages/StudyThreadPage.tsx)、[线程教练](../../frontend/src/components/study-thread/ThreadCoachPane.tsx)、[校验区](../../frontend/src/components/study-thread/ThreadChallengeSection.tsx)、[HTML 模板](../../frontend/src/lib/study-thread/visual-explainer-html.ts) 和 [OpenUI catalog](../../frontend/src/lib/workspace/openui/catalog.ts)。
+源码入口见 [全局 AI 栏](../../frontend/src/components/layout/AgentDock.tsx)、[线程页](../../frontend/src/pages/StudyThreadPage.tsx)、[校验区](../../frontend/src/components/study-thread/ThreadChallengeSection.tsx)、[HTML 模板](../../frontend/src/lib/study-thread/visual-explainer-html.ts) 和 [OpenUI catalog](../../frontend/src/lib/workspace/openui/catalog.ts)。
 
 ## 已实装的接线（本轮）
 

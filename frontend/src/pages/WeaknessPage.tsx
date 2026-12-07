@@ -7,6 +7,11 @@ import { SURFACE_SECTION } from '@/components/ui/surface'
 import { getWeaknessItems } from '@/lib/api'
 import { saveCurrentLearningUnit } from '@/lib/document-session'
 import type { WeaknessItemResponse } from '@/lib/api-types'
+import {
+  releaseBadgeText,
+  useUnitReleases,
+  type BoundUnitReleaseRead,
+} from '@/lib/study-thread/release-badge'
 import { useCurrentDocumentId } from '@/lib/use-current-document-id'
 import { useDocument } from '@/lib/use-document'
 import { formatSourceRefs } from '@/lib/utils'
@@ -15,18 +20,21 @@ import { formatSourceRefs } from '@/lib/utils'
  * R1-005 phase 1: this page lists WeaknessItems, not executable review tasks.
  *
  * The weakness queue is retired, so nothing here starts, completes, or validates
- * a task. `reviewStatus` is the WeaknessItem's own column and is displayed
- * verbatim — the page never upgrades it into "mastered".
+ * a task. `weakness_items.review_status` is not progress any more: it was frozen
+ * at `pending` when the queue retired (#579), so the page no longer prints it.
+ * The progress a learner can act on is the unit's release projection, which is
+ * derived from the answer attempts themselves — `lib/study-thread/release-badge`
+ * owns that read and its wording, and this page only places it.
  */
-const REVIEW_STATUS_LABELS: Record<string, string> = {
-  pending: '待复习',
-  in_progress: '复习中',
-  awaiting_validation: '待再次验证',
-  validated: '曾验证通过',
+const LOADING_RELEASE: BoundUnitReleaseRead = { status: 'loading' }
+
+/** 弱点行上的复习进度：只来自释放投影（作答事实），不是弱点行的历史列。 */
+function weaknessReleaseLabel(read: BoundUnitReleaseRead): string {
+  return releaseBadgeText(read) ?? '释放状态不可用'
 }
 
-function reviewStatusLabel(status: string): string {
-  return REVIEW_STATUS_LABELS[status] ?? status
+function weaknessReleaseKey(read: BoundUnitReleaseRead): string {
+  return read.status === 'ready' ? read.release.state : read.status
 }
 
 export function WeaknessPage() {
@@ -86,6 +94,16 @@ export function WeaknessPage() {
     () => items.find((item) => item.id === selectedId) ?? items[0] ?? null,
     [selectedId, items],
   )
+
+  // Progress is the unit's release projection, derived from the answer attempts
+  // themselves; `weakness_items.review_status` froze at `pending` and is not
+  // progress any more (#579). One batch read for the whole list.
+  const unitIds = useMemo(() => items.map((item) => item.learningUnitId), [items])
+  const releases = useUnitReleases(unitIds)
+
+  function releaseOf(item: WeaknessItemResponse): BoundUnitReleaseRead {
+    return releases[item.learningUnitId] ?? LOADING_RELEASE
+  }
 
   // A plain unit read: no reviewTaskId, so nothing is enqueued or written.
   function openUnit(item: WeaknessItemResponse) {
@@ -152,62 +170,71 @@ export function WeaknessPage() {
       ) : (
         <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_360px]">
           <section className="space-y-3" aria-label="弱点列表">
-            {items.map((item) => (
-              <article
-                key={item.id}
-                data-weakness-review-status={item.reviewStatus}
-                className={`rounded-2xl border bg-[var(--panel-bg)] p-5 shadow-sm ${
-                  selectedItem?.id === item.id ? 'border-[var(--primary)] ring-1 ring-[var(--primary-fixed)]' : 'border-[var(--border)]'
-                }`}
-                onClick={() => setSelectedId(item.id)}
-              >
-                <div className="flex flex-wrap items-start justify-between gap-4">
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="rounded-full border border-[var(--border)] bg-[var(--surface-soft)] px-2.5 py-1 text-xs font-semibold text-[var(--secondary)]">
-                        {reviewStatusLabel(item.reviewStatus)}
-                      </span>
+            {items.map((item) => {
+              const read = releaseOf(item)
+              return (
+                <article
+                  key={item.id}
+                  data-weakness-unit-release={weaknessReleaseKey(read)}
+                  className={`rounded-2xl border bg-[var(--panel-bg)] p-5 shadow-sm ${
+                    selectedItem?.id === item.id ? 'border-[var(--primary)] ring-1 ring-[var(--primary-fixed)]' : 'border-[var(--border)]'
+                  }`}
+                  onClick={() => setSelectedId(item.id)}
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-4">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span
+                          className="rounded-full border border-[var(--border)] bg-[var(--surface-soft)] px-2.5 py-1 text-xs font-semibold text-[var(--secondary)]"
+                          title="复习进度取自该学习单元的作答事实（释放投影），不是弱点行上的历史状态。"
+                        >
+                          {weaknessReleaseLabel(read)}
+                        </span>
+                      </div>
+                      <h2 className="mt-3 text-lg font-semibold text-[var(--ink)]">
+                        {item.concept || '需要回看的内容'}
+                      </h2>
+                      <p
+                        className="mt-2 text-sm text-[var(--secondary)]"
+                        data-weakness-reason-source={item.missingPoint ? 'missing_point' : item.errorReason ? 'error_reason' : 'fallback'}
+                      >
+                        为什么记录：{item.missingPoint || item.errorReason || '本题存在未掌握记录'}
+                      </p>
+                      <p className="mt-2 text-sm text-[var(--secondary)]">
+                        原文位置：{formatSourceRefs(item.sourceRefs)}
+                      </p>
                     </div>
-                    <h2 className="mt-3 text-lg font-semibold text-[var(--ink)]">
-                      {item.concept || '需要回看的内容'}
-                    </h2>
-                    <p
-                      className="mt-2 text-sm text-[var(--secondary)]"
-                      data-weakness-reason-source={item.missingPoint ? 'missing_point' : item.errorReason ? 'error_reason' : 'fallback'}
-                    >
-                      为什么记录：{item.missingPoint || item.errorReason || '本题存在未掌握记录'}
-                    </p>
-                    <p className="mt-2 text-sm text-[var(--secondary)]">
-                      原文位置：{formatSourceRefs(item.sourceRefs)}
-                    </p>
-                  </div>
 
-                  <Button
-                    variant="secondary"
-                    type="button"
-                    onClick={(event) => {
-                      event.stopPropagation()
-                      openUnit(item)
-                    }}
-                  >
-                    <BookOpen className="mr-2 h-4 w-4" />
-                    回看对应单元
-                  </Button>
-                </div>
-              </article>
-            ))}
+                    <Button
+                      variant="secondary"
+                      type="button"
+                      onClick={(event) => {
+                        event.stopPropagation()
+                        openUnit(item)
+                      }}
+                    >
+                      <BookOpen className="mr-2 h-4 w-4" />
+                      回看对应单元
+                    </Button>
+                  </div>
+                </article>
+              )
+            })}
           </section>
 
           {selectedItem ? (
             <aside
               className="h-fit rounded-2xl border border-[var(--border)] bg-[var(--panel-bg)] p-5 shadow-sm"
-              data-weakness-review-status={selectedItem.reviewStatus}
+              data-weakness-unit-release={weaknessReleaseKey(releaseOf(selectedItem))}
             >
               <h2 className="font-semibold text-[var(--ink)]">弱点详情</h2>
               <dl className="mt-4 space-y-4 text-sm">
                 <Detail label="未掌握内容" value={selectedItem.concept} />
                 <Detail label="为什么记录" value={selectedItem.errorReason || selectedItem.missingPoint} />
-                <Detail label="当前状态" value={reviewStatusLabel(selectedItem.reviewStatus)} />
+                <Detail
+                  label="复习进度（来自作答事实）"
+                  value={weaknessReleaseLabel(releaseOf(selectedItem))}
+                />
                 <Detail label="原文位置" value={formatSourceRefs(selectedItem.sourceRefs)} />
               </dl>
               <Link

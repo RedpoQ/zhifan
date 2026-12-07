@@ -285,8 +285,8 @@ def test_detector_sees_the_derivations_the_service_exclusion_spares() -> None:
         if construct_statuses(construct) and len(scopes.get(scope, set())) >= 2
     ]
 
-    assert ("_submission_status", "branch", 106) in detected
-    assert ("_submission_status", "ternary", 108) in detected
+    assert ("_submission_status", "branch", 104) in detected
+    assert ("_submission_status", "ternary", 106) in detected
     # The exclusion, not the shape, keeps the repository green.
     assert detect_review_status_derivation(root) == []
 

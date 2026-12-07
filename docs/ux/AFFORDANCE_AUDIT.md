@@ -111,10 +111,13 @@
 
 ## 3. 本轮修复与固定行为的用例
 
+> `ThreadCoachPane` 随 #579 删除（无生产挂载点）。下表 C1／C2 两行是那次审计当时的证据，
+> 组件及其用例已不存在；这两条不再有现行实现可审。
+
 | 修复 | 文件 | 用例（断言的是含义，不是字面） |
 | --- | --- | --- |
-| 快捷问法不再改教法（C1） | `ThreadCoachPane.tsx` | `ThreadCoachPane.test.tsx`：点「给我看个例子」后 `teachingMode` 与点击前相同，且发送的是「看个例子」这句话 |
-| 两排 chip 语义区分（C2） | `ThreadCoachPane.tsx` | 同上文件：组名是「快捷问法」、被提示句 `aria-describedby` 描述，提示句同时说出「直接发送」与「预设问题只填进输入框」 |
+| 快捷问法不再改教法（C1） | `ThreadCoachPane.tsx`（已删除，#579） | 原 `ThreadCoachPane.test.tsx`（已随组件删除）：点「给我看个例子」后 `teachingMode` 与点击前相同，且发送的是「看个例子」这句话 |
+| 两排 chip 语义区分（C2） | `ThreadCoachPane.tsx`（已删除，#579） | 同上文件（已删除）：组名是「快捷问法」、被提示句 `aria-describedby` 描述，提示句同时说出「直接发送」与「预设问题只填进输入框」 |
 | 「用标准题考我」（C3） | `CoachPanelHeader.tsx` | `AgentDock.test.tsx`：按钮名与 title 都指向「本单元已保存的标准题」，title 不出现「生成／AI 出题」 |
 | 状态词点名缺什么（C4） | `model-guidance.ts` | `AgentDock.test.tsx`：`no-credential` 的状态词含 API Key 且整块不含「凭证」；`ModelGuidance.test.tsx`：所有 stateLabel 不含实现词 |
 | 导入只产资料（A1–A3） | `ImportOrCreateModal.tsx` | `ImportOrCreateModal.test.tsx`：说明里不出现「自动拆分」，出现「可读资料」且点明「单独一步」；粘贴片段按钮是「新建学习线程」，占位写明以这段文字为课题 |

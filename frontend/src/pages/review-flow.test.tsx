@@ -16,6 +16,11 @@ import type {
   WeaknessItemResponse,
 } from '@/lib/api-types'
 import { AppShell } from '@/components/layout/AppShell'
+import {
+  getLearningUnitRelease,
+  getLearningUnitsRelease,
+  type ReleaseState,
+} from '@/lib/clients/release'
 import { saveCurrentDocument } from '@/lib/document-session'
 import { AnalysisPage } from '@/pages/AnalysisPage'
 import { StudyWorkbenchPage } from '@/pages/StudyWorkbenchPage'
@@ -23,6 +28,12 @@ import { WeaknessDetailPage } from '@/pages/WeaknessDetailPage'
 import { WeaknessPage } from '@/pages/WeaknessPage'
 
 vi.mock('@/lib/version', () => ({ APP_DISPLAY_VERSION: 'v-test' }))
+
+// 弱点页的复习进度来自释放投影（作答事实），不再读 `review_status` 列。
+vi.mock('@/lib/clients/release', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/clients/release')>()
+  return { ...actual, getLearningUnitRelease: vi.fn(), getLearningUnitsRelease: vi.fn() }
+})
 
 vi.mock('@/lib/api', () => ({
   completeReviewTask: vi.fn(),
@@ -182,6 +193,27 @@ function mockWeaknessList(items: WeaknessItemResponse[]) {
     items,
     total: items.length,
   })
+}
+
+/** 弱点页展示的复习进度：单元释放投影（由作答事实派生）。 */
+function releaseFixture(unitId: string, state: ReleaseState) {
+  return {
+    learningUnitId: unitId,
+    state,
+    consecutiveIndependentPasses: 0,
+    isBlindSpot: false,
+    conditions: {
+      inSessionIndependentPass: false,
+      crossDayIndependentPasses: 0,
+      requiredCrossDayIndependentPasses: 1,
+    },
+  }
+}
+
+function weaknessReleaseState(state: ReleaseState) {
+  vi.mocked(getLearningUnitsRelease).mockImplementation(async (ids) =>
+    new Map(ids.map((id) => [id, releaseFixture(id, state)])),
+  )
 }
 
 function renderReviewWorkbench() {
@@ -437,6 +469,12 @@ function mistakesPanel(): Element | null {
 
 beforeEach(() => {
   vi.mocked(api.getDocumentById).mockResolvedValue(document)
+  vi.mocked(getLearningUnitsRelease).mockImplementation(async (ids) =>
+    new Map(ids.map((id) => [id, releaseFixture(id, 'not_started')])),
+  )
+  vi.mocked(getLearningUnitRelease).mockImplementation(async (id) =>
+    releaseFixture(id, 'not_started'),
+  )
   vi.mocked(api.getLearningUnits).mockResolvedValue({
     documentId: 'doc-1',
     units: [staleUnit, unit],
@@ -667,9 +705,15 @@ describe('ReviewTask queue', () => {
     await waitFor(() =>
       expect(globalThis.document.querySelector('[data-weakness-list-status="ready"]')).not.toBeNull(),
     )
-    // R1-005 阶段 1：弱点页只读 WeaknessItem，不再读复习任务队列。
-    const entry = globalThis.document.querySelector('[data-weakness-review-status]')
-    expect(entry).toHaveAttribute('data-weakness-review-status', 'pending')
+    // R1-005 阶段 1：弱点页只读 WeaknessItem，不再读复习任务队列；
+    // #579：进度来自释放投影，弱点行上冻结的 review_status 不再展示。
+    const entry = await waitFor(() => {
+      const article = globalThis.document.querySelector('[data-weakness-unit-release]')
+      expect(article).toHaveAttribute('data-weakness-unit-release', 'not_started')
+      return article as HTMLElement
+    })
+    expect(entry).toHaveTextContent('未开始')
+    expect(globalThis.document.querySelector('[data-weakness-review-status]')).toBeNull()
     expect(globalThis.document.querySelector('[data-weakness-reason-source]')).toHaveAttribute(
       'data-weakness-reason-source',
       'missing_point',
@@ -698,34 +742,39 @@ describe('ReviewTask queue', () => {
     expect(await screen.findByTestId('location')).toHaveTextContent('/study/doc-1')
   })
 
-  it('shows awaiting-validation wording without claiming mastery', async () => {
+  it('shows the derived release state instead of the frozen review_status', async () => {
+    weaknessReleaseState('consolidating')
     mockWeaknessList([weaknessItem('weak-1', 'lu-1', 'awaiting_validation')])
     renderQueue()
 
     const entry = await waitFor(() => {
-      const article = globalThis.document.querySelector('[data-weakness-review-status]')
+      const article = globalThis.document.querySelector('[data-weakness-unit-release]')
       expect(article).not.toBeNull()
       return article as HTMLElement
     })
-    expect(entry).toHaveAttribute('data-weakness-review-status', 'awaiting_validation')
-    // reviewStatus 原样展示，不得升级成「已掌握」。
-    expect(entry).toHaveTextContent('待再次验证')
+    // 弱点行上冻结的 awaiting_validation 不再当进度显示；显示的是作答事实派生的释放状态。
+    expect(entry).toHaveAttribute('data-weakness-unit-release', 'consolidating')
+    expect(entry).toHaveTextContent('巩固中')
+    expect(entry).not.toHaveTextContent('待再次验证')
     expect(screen.queryByText('已掌握')).not.toBeInTheDocument()
     expect(screen.queryByText('永久掌握')).not.toBeInTheDocument()
   })
 
-  it('keeps a validated weakness as history and still only opens the unit', async () => {
+  it('keeps a historical validated weakness from being called mastered', async () => {
     const user = userEvent.setup()
+    weaknessReleaseState('released')
     mockWeaknessList([weaknessItem('weak-1', 'lu-1', 'validated')])
     renderQueue()
 
     const entry = await waitFor(() => {
-      const article = globalThis.document.querySelector('[data-weakness-review-status]')
+      const article = globalThis.document.querySelector('[data-weakness-unit-release]')
       expect(article).not.toBeNull()
       return article as HTMLElement
     })
-    expect(entry).toHaveAttribute('data-weakness-review-status', 'validated')
-    expect(entry).toHaveTextContent('曾验证通过')
+    // 历史列 validated 不展示；展示的「已释放」也只是释放状态，不等于「已掌握」。
+    expect(entry).toHaveAttribute('data-weakness-unit-release', 'released')
+    expect(entry).toHaveTextContent('已释放')
+    expect(screen.queryByText(/已掌握|永久掌握/)).not.toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: '回看对应单元' }))
     expect(api.startReviewTask).not.toHaveBeenCalled()
@@ -805,39 +854,6 @@ describe('ReviewTask queue', () => {
     )
     // 反向断言：不得退回旧的「当前复习状态：待复习」口径，也不得说「已掌握」。
     expect(screen.queryByText(/当前复习状态：待复习|已掌握/)).not.toBeInTheDocument()
-  })
-
-  it('falls back to the raw status for a review status outside the contract', async () => {
-    mockWeaknessList([weaknessItem('weak-archived', 'lu-1', 'archived')])
-    renderQueue()
-
-    const entry = await waitFor(() => {
-      const article = globalThis.document.querySelector('[data-weakness-review-status]')
-      expect(article).not.toBeNull()
-      return article as HTMLElement
-    })
-    // 未知 reviewStatus 原样显示，不退化成空面板或假的「待复习」。
-    expect(entry).toHaveAttribute('data-weakness-review-status', 'archived')
-    expect(entry).toHaveTextContent('archived')
-    expect(entry).not.toHaveTextContent('待复习')
-  })
-
-  it('does not call a validated weakness mastered', async () => {
-    mockWeaknessList([weaknessItem('weak-1', 'lu-1', 'validated')])
-    renderQueue()
-
-    const entry = await waitFor(() => {
-      const article = globalThis.document.querySelector('[data-weakness-review-status]')
-      expect(article).not.toBeNull()
-      return article as HTMLElement
-    })
-    expect(entry).toHaveAttribute('data-weakness-review-status', 'validated')
-    expect(entry).toHaveTextContent('曾验证通过')
-    // 空态关键句：验证通过只是历史，不等于永久掌握。
-    expect(screen.queryByText(/已掌握|永久掌握/)).not.toBeInTheDocument()
-    expect(
-      screen.queryByRole('button', { name: /开始复习|完成本次回看|提交本轮验证/ }),
-    ).not.toBeInTheDocument()
   })
 })
 

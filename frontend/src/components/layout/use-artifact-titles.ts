@@ -12,8 +12,8 @@ const NO_TITLES: Record<string, string> = {}
  * 结果连同它属于哪个会话一起存，换对话后旧标题不会冒充成这一份工件的名字。
  *
  * 放在组件层而不是 `lib/`：它是一次业务读取（`listConversationArtifacts`），
- * 组件 ✗→ lib 业务读取 hook（`ARCHITECTURE_CONTRACT.md` §3）；右栏的两处入口
- * （`AgentArtifactAnchors`、`ThreadCoachPane`）共用这一份，避免各读一次、各写一套标签规则。
+ * 组件 ✗→ lib 业务读取 hook（`ARCHITECTURE_CONTRACT.md` §3）；右栏的工件入口
+ * （`AgentArtifactAnchors`）用它读标签，不自己另写一套标签规则。
  */
 export function useArtifactTitles(conversationId: string | null): Record<string, string> {
   const [read, setRead] = useState<{ conversationId: string; titles: Record<string, string> } | null>(

@@ -735,8 +735,9 @@ def update_recall_review_task_completed(
 ) -> None:
     """Record the single recall validation Attempt on a record-derived review.
 
-    This is the recall path's own completion shape; it is not the
-    WeaknessItem-backed transition in update_review_task_validation.
+    This is the recall path's own completion shape, and the only review-task
+    status transition still written: the WeaknessItem-backed one retired with
+    the queue (R1-005 phase 1), together with its primitive.
     """
     _reserve_write(conn)
     conn.execute(
@@ -852,45 +853,6 @@ def insert_recall_review_validation_attempt(
         """,
         (answer_attempt_id, review_task_id, idempotency_key, request_fingerprint, result, created_at),
     )
-
-
-def update_review_task_validation(
-    conn: sqlite3.Connection,
-    *,
-    review_task_id: str,
-    expected_status: str,
-    next_status: str,
-    validation_attempt_id: str,
-    validation_result: str,
-    validated_at: str,
-) -> bool:
-    _require_projection_current(conn, "review_tasks", review_task_id)
-    cursor = conn.execute(
-        """
-        UPDATE review_tasks
-        SET status = ?,
-            validation_attempt_id = ?,
-            validation_count = validation_count + 1,
-            validation_result = ?,
-            validated_at = ?,
-            source_attempt_id = CASE
-              WHEN ? = 'pending' THEN ?
-              ELSE source_attempt_id
-            END
-        WHERE id = ? AND status = ?;
-        """,
-        (
-            next_status,
-            validation_attempt_id,
-            validation_result,
-            validated_at,
-            next_status,
-            validation_attempt_id,
-            review_task_id,
-            expected_status,
-        ),
-    )
-    return cursor.rowcount == 1
 
 
 def update_weakness_review_status(
