@@ -196,6 +196,10 @@ def test_explicit_gate_target_is_not_executed_twice(tmp_path: Path) -> None:
     ]
     assert calls.count("tests/test_architecture_gate_imports.py") == 1
     assert "PASS: mode=backend" in result.stdout
+    # A run that took the slot without waiting must say nothing about queueing:
+    # moving the queued line out of the "could not take it" branch would print
+    # the timeout warning on every healthy run and train readers to ignore it.
+    assert "queued:" not in result.stdout
 
 
 def test_backend_dry_run_reports_selection_without_executing(tmp_path: Path) -> None:
@@ -540,7 +544,14 @@ def test_a_queued_run_names_the_holder_and_its_own_wait(tmp_path: Path) -> None:
         )
         output = queued.stdout + queued.stderr
         assert queued.returncode != 0
+        # The trap being prevented: an outer `timeout` around a run that is only
+        # queueing. The run must say that before it waits, not after it dies.
+        assert "queued: no free verify slot" in output
+        assert "An outer `timeout` shorter than that budget kills a run that is waiting, not failing" in output
         assert "waiting" in output and "verify slot" in output
+        # "before it waits" is the whole point: the queued line has to come out
+        # ahead of the periodic progress lines, not after the wait is over.
+        assert output.index("queued:") < output.index("-> waiting ")
         assert f"pid={holder.pid}" in output
         assert "waited 5s for a verify slot" in output
     finally:

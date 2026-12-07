@@ -43,7 +43,7 @@ hc run --bg --name review --cwd <repo> pi -p --no-approve \
 
 WSL 调用 Windows Herdr Core 时使用 `hc.exe --on wsl run`。不要用 pstack `readonly` 代替该 profile；它只排除 `edit`/`write`，仍保留 `bash`。
 
-Root 已运行测试并把真实输出交给 reviewer。reviewer 不运行测试、不加载扩展或 MCP、不接触 provider 凭据。Root 同时把 diff 或完整快照写到 `.logs/` 并传入路径；reviewer 只用读取工具查看。派工后用 `hc read` 或 `hc.exe --on wsl read` 核对实际工具与行为。
+Root 已运行测试并把真实输出交给 reviewer。reviewer 不运行测试、不加载扩展或 MCP、不接触 provider 凭据。Root 同时把 diff 或完整快照写到 `.logs/` 并传入路径；reviewer 只用读取工具查看。派工后用 `hc read <t>`（Windows 侧 `hc.exe read <t>`；另一个机器的终端用 `hc ls --all` 里的机器前缀地址，如 `hc.exe read wsl/t1yy`）核对实际工具与行为。`--on` 只属于 `run`/`exec`/`file`，`hc.exe --on wsl read` 是 usage error。
 
 **看不到它真的在审（只有回声、空屏、报错或压根没起来）就停，报 `BLOCKED`——不许自己单干却宣称审查已完成。**
 
