@@ -74,11 +74,11 @@ def agent_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """
 
     home = tmp_path / ".zhifan"
-    monkeypatch.setattr(desktop_config_service, "CONFIG_DIR", home)
-    monkeypatch.setattr(desktop_config_service, "CONFIG_FILE", home / "config.json")
-    # ``_secret_path`` resolves through ``config_dir.CONFIG_DIR`` (bound at import),
-    # not through the desktop-config module. Leaving it unpatched makes these tests
-    # write credentials into the developer's real ~/.zhifan/agent-providers.
+    # One patch, one root: ``desktop_config_service`` reads ``CONFIG_DIR`` and
+    # ``config_file()`` through ``config_dir`` at call time (G14), and
+    # ``_secret_path`` resolves through the same constant. Patching the module
+    # constant here is therefore enough -- and binding a frozen copy in the
+    # desktop-config module is exactly what used to leak into the real ~/.zhifan.
     monkeypatch.setattr(config_dir, "CONFIG_DIR", home)
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
     for name in LEGACY_MODEL_ENV_NAMES:

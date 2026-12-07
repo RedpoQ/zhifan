@@ -716,8 +716,11 @@ def test_profiles_endpoint_exposes_configuration_without_credentials() -> None:
 def _isolate_desktop_config(tmp_path: Path, monkeypatch, *, api_key: str | None):
     """Point the desktop config at a temp file so no real key is ever read."""
 
-    from app.services import desktop_config_service
+    from app.services import config_dir
 
+    # One patch: desktop_config_service reads CONFIG_DIR and config_file()
+    # through config_dir at call time, so a frozen copy can no longer leak.
+    monkeypatch.setattr(config_dir, "CONFIG_DIR", tmp_path)
     config_file = tmp_path / "config.json"
     if api_key is not None:
         config_file.write_text(
@@ -735,7 +738,6 @@ def _isolate_desktop_config(tmp_path: Path, monkeypatch, *, api_key: str | None)
             ),
             encoding="utf-8",
         )
-    monkeypatch.setattr(desktop_config_service, "CONFIG_FILE", config_file)
     return config_file
 
 

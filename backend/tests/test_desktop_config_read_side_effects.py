@@ -21,6 +21,7 @@ import app.main as main
 from app.main import app
 from app.services import desktop_config_service, review_task_service
 from app.services.review_task_service import ReconcileResult
+from app.services import config_dir as config_dir_module
 
 client = TestClient(app)
 SECRET = "sk-r1010-secret-should-not-leak"
@@ -42,8 +43,7 @@ def isolated_desktop_config(
     """Point the service at a throwaway config directory; never the real one."""
     config_dir = tmp_path / ".zhifan"
     config_file = config_dir / "config.json"
-    monkeypatch.setattr(desktop_config_service, "CONFIG_DIR", config_dir)
-    monkeypatch.setattr(desktop_config_service, "CONFIG_FILE", config_file)
+    monkeypatch.setattr(config_dir_module, "CONFIG_DIR", config_dir)
     for name in ENV_NAMES:
         monkeypatch.delenv(name, raising=False)
     return config_file
@@ -51,8 +51,8 @@ def isolated_desktop_config(
 
 def _write_legacy_config() -> None:
     """A pre-upgrade config.json that still holds the credential in plaintext."""
-    desktop_config_service.CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-    desktop_config_service.CONFIG_FILE.write_text(
+    config_dir_module.CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    config_dir_module.config_file().write_text(
         json.dumps(
             {
                 "llm": {
@@ -78,7 +78,7 @@ def _snapshot(paths: list[Path]) -> dict[Path, tuple[bool, bytes, int]]:
 
 
 def _tracked_paths() -> list[Path]:
-    return [desktop_config_service.CONFIG_FILE, desktop_config_service._secret_file_path()]
+    return [config_dir_module.config_file(), desktop_config_service._secret_file_path()]
 
 
 # ---------------------------------------------------------------------------
@@ -109,7 +109,7 @@ def test_get_config_and_status_do_not_write_anything(isolated_desktop_config: Pa
     # Bytes and mtimes unchanged; the secret store was never created.
     assert _snapshot(_tracked_paths()) == before
     assert not secret_path.exists()
-    assert SECRET in desktop_config_service.CONFIG_FILE.read_text(encoding="utf-8")
+    assert SECRET in config_dir_module.config_file().read_text(encoding="utf-8")
     assert desktop_config_service.load_config().llm.api_key == SECRET
 
 
@@ -117,13 +117,13 @@ def test_get_config_does_not_rewrite_a_migrated_configuration(
     isolated_desktop_config: Path,
 ) -> None:
     """A config that no longer holds the key is not rewritten by reads either."""
-    desktop_config_service.CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    config_dir_module.CONFIG_DIR.mkdir(parents=True, exist_ok=True)
     desktop_config_service.secret_store.save_secret(
         desktop_config_service._secret_file_path(),
         SECRET,
         {"provider": "deepseek", "base_url": "https://a.example/v1"},
     )
-    desktop_config_service.CONFIG_FILE.write_text(
+    config_dir_module.config_file().write_text(
         json.dumps({"llm": {"api_key": "", "base_url": "https://a.example/v1"}}),
         encoding="utf-8", newline="\n",
     )
@@ -156,7 +156,7 @@ def test_explicit_migration_writes_secret_and_blanks_the_config(
     assert record is not None
     assert record.secret == SECRET
     assert record.target == {"provider": "deepseek", "base_url": "https://a.example/v1"}
-    text = desktop_config_service.CONFIG_FILE.read_text(encoding="utf-8")
+    text = config_dir_module.config_file().read_text(encoding="utf-8")
     assert SECRET not in text
     assert json.loads(text)["llm"]["api_key"] == ""
     # The observable state matches the old read-time migration.
@@ -191,7 +191,7 @@ def test_migration_failure_is_logged_and_reads_keep_working(
     isolated_desktop_config: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     _write_legacy_config()
-    legacy_text = desktop_config_service.CONFIG_FILE.read_text(encoding="utf-8")
+    legacy_text = config_dir_module.config_file().read_text(encoding="utf-8")
 
     def fail(*args: object, **kwargs: object) -> None:
         raise desktop_config_service.secret_store.SecretStoreError("store unavailable")
@@ -205,7 +205,7 @@ def test_migration_failure_is_logged_and_reads_keep_working(
     assert "migration failed" in caplog.text
     assert SECRET not in caplog.text
     # Nothing was written and the read still returns the legacy value.
-    assert desktop_config_service.CONFIG_FILE.read_text(encoding="utf-8") == legacy_text
+    assert config_dir_module.config_file().read_text(encoding="utf-8") == legacy_text
     assert not desktop_config_service._secret_file_path().exists()
     assert desktop_config_service.load_config().llm.api_key == SECRET
     # The legacy store still answers ``load_config``; the read endpoint does not.
@@ -309,7 +309,7 @@ def test_startup_hook_with_a_real_migration_writes_once(
 
     main._startup_init_database()
 
-    assert json.loads(desktop_config_service.CONFIG_FILE.read_text(encoding="utf-8"))["llm"][
+    assert json.loads(config_dir_module.config_file().read_text(encoding="utf-8"))["llm"][
         "api_key"
     ] == ""
     record = desktop_config_service.secret_store.load_record(

@@ -30,6 +30,7 @@ from app.services.agent import wiring
 from app.services.agent.fake_runtime import FakeRuntime
 from app.services.agent.memory_store import MemoryAgentStore
 from app.services.agent.wiring import build_services
+from app.services import config_dir as config_dir_module
 from app.storage import database
 from tests.agent_support import MutableClock
 
@@ -125,8 +126,7 @@ def _isolate_legacy_config(tmp_path: Path, monkeypatch, *, api_key: str | None) 
             encoding="utf-8",
             newline="\n",
         )
-    monkeypatch.setattr(desktop_config_service, "CONFIG_FILE", config_file)
-    monkeypatch.setattr(desktop_config_service, "CONFIG_DIR", config_file.parent)
+    monkeypatch.setattr(config_dir_module, "CONFIG_DIR", config_file.parent)
     return config_file
 
 

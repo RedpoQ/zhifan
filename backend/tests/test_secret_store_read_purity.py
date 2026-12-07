@@ -23,6 +23,7 @@ from fastapi.testclient import TestClient
 
 from app.main import app
 from app.services import desktop_config_service, secret_store
+from app.services import config_dir as config_dir_module
 
 client = TestClient(app)
 ENV_NAMES = (
@@ -42,8 +43,7 @@ def isolated_desktop_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
     """Point the service at a throwaway config directory; never the real one."""
     config_dir = tmp_path / ".zhifan"
     config_file = config_dir / "config.json"
-    monkeypatch.setattr(desktop_config_service, "CONFIG_DIR", config_dir)
-    monkeypatch.setattr(desktop_config_service, "CONFIG_FILE", config_file)
+    monkeypatch.setattr(config_dir_module, "CONFIG_DIR", config_dir)
     for name in ENV_NAMES:
         monkeypatch.delenv(name, raising=False)
     config_dir.mkdir(parents=True, exist_ok=True)
@@ -56,7 +56,7 @@ def _secret_path() -> Path:
 
 def _write_migrated_config() -> None:
     """A config whose key lives in the secret store, so reads load it."""
-    desktop_config_service.CONFIG_FILE.write_text(
+    config_dir_module.config_file().write_text(
         json.dumps({"llm": {"api_key": "", "base_url": TARGET["base_url"]}}),
         encoding="utf-8", newline="\n",
     )

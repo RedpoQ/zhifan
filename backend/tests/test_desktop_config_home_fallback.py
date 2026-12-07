@@ -186,12 +186,7 @@ def test_a_missing_root_fails_the_config_write_by_name(monkeypatch, tmp_path):
     _no_env_home(monkeypatch)
     _os_profile_is(monkeypatch, None)
     monkeypatch.setattr(config_dir, "CONFIG_DIR", config_dir.UNAVAILABLE_CONFIG_DIR)
-    monkeypatch.setattr(config_dir, "CONFIG_FILE", config_dir.UNAVAILABLE_CONFIG_DIR / "config.json")
-    monkeypatch.setattr(desktop_config_service, "CONFIG_DIR", config_dir.UNAVAILABLE_CONFIG_DIR)
-    monkeypatch.setattr(
-        desktop_config_service, "CONFIG_FILE", config_dir.UNAVAILABLE_CONFIG_DIR / "config.json"
-    )
-
+    monkeypatch.setattr(config_dir, "CONFIG_DIR", config_dir.UNAVAILABLE_CONFIG_DIR)
     # Reading a configuration that cannot exist yields defaults.
     assert desktop_config_service.load_config() == DesktopConfig()
     with pytest.raises(config_dir.ConfigDirUnavailable):
@@ -249,10 +244,7 @@ def test_an_unwritable_config_dir_fails_the_save_instead_of_moving(
     unwritable = blocker / "zhifan"
     monkeypatch.setattr("pathlib.Path.home", classmethod(lambda cls: tmp_path / "home"))
     monkeypatch.setattr(config_dir, "CONFIG_DIR", unwritable)
-    monkeypatch.setattr(config_dir, "CONFIG_FILE", unwritable / "config.json")
-    monkeypatch.setattr(desktop_config_service, "CONFIG_DIR", unwritable)
-    monkeypatch.setattr(desktop_config_service, "CONFIG_FILE", unwritable / "config.json")
-
+    monkeypatch.setattr(config_dir, "CONFIG_DIR", unwritable)
     # Reading a config that cannot exist yields defaults, not an exception.
     assert desktop_config_service.load_config() == DesktopConfig()
     with pytest.raises(OSError):
@@ -289,11 +281,6 @@ def _without_any_root(monkeypatch) -> None:
     _no_env_home(monkeypatch)
     _os_profile_is(monkeypatch, None)
     monkeypatch.setattr(config_dir, "CONFIG_DIR", config_dir.UNAVAILABLE_CONFIG_DIR)
-    monkeypatch.setattr(
-        config_dir, "CONFIG_FILE", config_dir.UNAVAILABLE_CONFIG_DIR / "config.json"
-    )
-
-
 @pytest.fixture()
 def provider_api(monkeypatch, tmp_path):
     """The production composition and router with their one root under ``tmp_path``.
@@ -304,7 +291,6 @@ def provider_api(monkeypatch, tmp_path):
     """
     config_root = tmp_path / ".zhifan"
     monkeypatch.setattr(config_dir, "CONFIG_DIR", config_root)
-    monkeypatch.setattr(config_dir, "CONFIG_FILE", config_root / "config.json")
     db_path = tmp_path / "index" / "zhifan.sqlite3"
     database.init_database(db_path)
 

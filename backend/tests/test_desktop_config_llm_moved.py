@@ -34,6 +34,7 @@ from app.services.agent.fake_runtime import FakeRuntime
 from app.services.agent.runtime_registry import ConfigurableRuntimeProvider
 from app.services.agent.memory_store import MemoryAgentStore
 from app.services.agent.wiring import build_services
+from app.services import config_dir as config_dir_module
 from app.storage import database
 from tests.agent_support import MutableClock
 from tests.env_isolation import LEGACY_MODEL_ENV_NAMES
@@ -62,8 +63,7 @@ def _reset_wiring():
 @pytest.fixture(autouse=True)
 def isolated_desktop_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     home = tmp_path / ".zhifan"
-    monkeypatch.setattr(desktop_config_service, "CONFIG_DIR", home)
-    monkeypatch.setattr(desktop_config_service, "CONFIG_FILE", home / "config.json")
+    monkeypatch.setattr(config_dir_module, "CONFIG_DIR", home)
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
     for name in LEGACY_MODEL_ENV_NAMES:
         monkeypatch.delenv(name, raising=False)
@@ -113,8 +113,8 @@ def _seed_legacy_llm() -> None:
     anyway ("preserve every other key").
     """
 
-    desktop_config_service.CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-    desktop_config_service.CONFIG_FILE.write_text(
+    config_dir_module.CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    config_dir_module.config_file().write_text(
         json.dumps(
             {
                 "llm": {
@@ -145,7 +145,7 @@ def _digest(paths: list[Path]) -> list[str | None]:
 
 def _tracked() -> list[Path]:
     return [
-        desktop_config_service.CONFIG_FILE,
+        config_dir_module.config_file(),
         desktop_config_service._secret_file_path(),
     ]
 
@@ -239,7 +239,7 @@ def test_a_port_only_write_does_not_reserialize_the_rest_of_the_file(
     value being changed may move.
     """
 
-    desktop_config_service.CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    config_dir_module.CONFIG_DIR.mkdir(parents=True, exist_ok=True)
     compact = (
         '{"llm":{"provider":"deepseek","api_key":"sk-legacy-key","base_url":"https://a.example/v1",'
         '"model":"m1","enabled":true},"backend_port":8010,"future_setting":[1,2]}'
@@ -260,7 +260,7 @@ def test_an_unreadable_config_file_is_refused_instead_of_overwritten(
 ) -> None:
     """A truncated/hand-broken file is not a licence to drop the llm section."""
 
-    desktop_config_service.CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    config_dir_module.CONFIG_DIR.mkdir(parents=True, exist_ok=True)
     broken = '{"llm": {"provider": "mimo", "api_key": "sk-legacy'
     isolated_desktop_config.write_text(broken, encoding="utf-8", newline="\n")
     before = _digest(_tracked())

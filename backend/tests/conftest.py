@@ -13,11 +13,20 @@ This module installs one autouse, session-scoped fixture that:
   exports ``ZHIFAN_IPC_DATA_DIR`` so subprocesses that boot the app isolate
   themselves through the existing ``app.ipc_worker._install_test_data_dir``
   hook,
-* snapshots the real ``data/`` fingerprint at session start and asserts it is
+* points ``HOME``/``USERPROFILE`` at a temporary home, so a subprocess that
+  boots the app resolves the *same* isolated config root instead of the
+  developer's real ``~/.zhifan``,
+* snapshots the fingerprints of both real roots -- the repository ``data/`` and
+  the real per-user config root -- at session start and asserts both are
   unchanged at session end, failing the whole session with a printed diff.
 
-Only test-infrastructure files are touched; no production code is changed.
-The resolution point was verified as a plain module-level function (there is
+The production change that came with this guard is one resolution point:
+``desktop_config_service`` used to bind ``CONFIG_DIR``/``CONFIG_FILE`` by value
+at import, so the redirected module constant never reached it and a test wrote
+the developer's real ``~/.zhifan``. It now reads them through ``config_dir`` at
+call time, and ``backend/tests/test_architecture_gate_config_root.py`` (G14)
+keeps the next copy from appearing.
+The data-dir resolution point was verified as a plain module-level function (there is
 no ``Settings`` singleton and no ``ZHIFAN_DATA_DIR`` env var in the app):
 ``get_default_database_path()``, ``get_connection()``, ``ensure_storage_dirs()``,
 ``init_database()`` and ``app.main`` all resolve ``get_default_data_dir`` at
@@ -26,7 +35,6 @@ call time, so patching that one function (plus its by-value re-export in
 """
 from __future__ import annotations
 
-import hashlib
 import importlib
 import os
 import uuid
@@ -36,55 +44,27 @@ from types import SimpleNamespace
 
 import pytest
 
-def _fingerprint(root: Path):
-    """Comparable snapshot: directory set + per-file (size, mtime_ns, sha256).
+from app.services import config_dir
+from app.storage import database
+from tests.isolation_fingerprint import assert_unchanged, diff, fingerprint
 
-    Directory *mtimes* are intentionally not compared (they are noisy); the
-    directory name set still catches a newly created backup directory.
-    """
-    root = Path(root)
-    dirs: set[str] = set()
-    files: dict[str, tuple[int, int, str]] = {}
-    if root.exists():
-        for dirpath, dirnames, filenames in os.walk(root):
-            for d in dirnames:
-                dirs.add(str((Path(dirpath) / d).relative_to(root)))
-            for f in filenames:
-                p = Path(dirpath) / f
-                st = p.stat()
-                files[str(p.relative_to(root))] = (
-                    st.st_size,
-                    st.st_mtime_ns,
-                    hashlib.sha256(p.read_bytes()).hexdigest(),
-                )
-    return (tuple(sorted(dirs)), tuple(sorted(files.items())))
-
-
-def _diff(before, after) -> str:
-    bd, ad = set(before[0]), set(after[0])
-    bf, af = dict(before[1]), dict(after[1])
-    lines = []
-    for name in sorted(set(af) - set(bf)):
-        lines.append(f"  + file {name}: {af[name]}")
-    for name in sorted(set(bf) - set(af)):
-        lines.append(f"  - file {name}: {bf[name]}")
-    for name in sorted(set(bf) & set(af)):
-        if bf[name] != af[name]:
-            lines.append(f"  ~ file {name}: {bf[name]} -> {af[name]}")
-    for name in sorted(bd ^ ad):
-        lines.append(f"  {'+' if name in ad else '-'} dir  {name}")
-    return "\n".join(lines) if lines else "  (no structural difference)"
-
+# Baselines are taken here, at import, and not inside the fixture. pytest imports
+# a conftest before it collects test modules, so a module that writes the real
+# user data while being imported (collection time) is still caught. Taking the
+# snapshot in the fixture ran after that window.
+_REAL_REPO_ROOT = Path(database.__file__).resolve().parents[3]
+_REAL_DATA_ROOT = _REAL_REPO_ROOT / "data"
+_REAL_CONFIG_ROOT = Path(config_dir.CONFIG_DIR)
+_DATA_BASELINE = fingerprint(_REAL_DATA_ROOT)
+_CONFIG_BASELINE = fingerprint(_REAL_CONFIG_ROOT)
 
 @pytest.fixture(scope="session", autouse=True)
 def test_data_isolation():
-    from app.storage import database
-
     storage_pkg = importlib.import_module("app.storage")
 
-    repo_root = Path(database.__file__).resolve().parents[3]
-    real_root = repo_root / "data"                    # backend/../data
-    baseline = _fingerprint(real_root)                # BEFORE any test writes
+    repo_root = _REAL_REPO_ROOT
+    real_root = _REAL_DATA_ROOT
+    baseline = _DATA_BASELINE                          # taken at conftest import
 
     # A unique, gitignored, worktree-local temp root (never /tmp, per AGENTS.md).
     logs_dir = repo_root / ".logs"
@@ -105,16 +85,27 @@ def test_data_isolation():
     with (logs_dir / "test-data-isolation-runs.log").open("a", encoding="utf-8") as fh:
         fh.write(f"{stamp}\t{temp_root}\t{real_root}\n")
 
+    # The per-user config root is a second real root: credentials and desktop
+    # settings live under it. It is bound at import, so a module that copied the
+    # constant by value keeps writing the real one (G14 forbids new copies, but
+    # the fingerprint below is what proves nothing else did it).
+    real_config_root = _REAL_CONFIG_ROOT
+    config_baseline = _CONFIG_BASELINE                 # taken at conftest import
+
+    # A subprocess that boots the app resolves the config root from the home
+    # directory, not from ``config_dir.CONFIG_DIR``. Point home at the isolated
+    # root for the whole session; subprocesses inherit ``os.environ``.
+    isolated_home = temp_root / "home"
+    isolated_home.mkdir(parents=True, exist_ok=True)
+
     def isolated_data_dir() -> Path:
         return temp_root
 
     # Inject at the true resolution point. Save originals for a clean restore.
-    from app.services import config_dir as _config_dir
-
     saved = {
         "database_dir": database.get_default_data_dir,
         "storage_dir": storage_pkg.get_default_data_dir,
-        "config_dir": _config_dir.CONFIG_DIR,
+        "config_dir": config_dir.CONFIG_DIR,
         "env_had": "ZHIFAN_IPC_DATA_DIR" in os.environ,
         "env_old": os.environ.get("ZHIFAN_IPC_DATA_DIR"),
     }
@@ -123,34 +114,53 @@ def test_data_isolation():
     # Credentials resolve through ``config_dir.CONFIG_DIR`` (bound at import), not
     # through the DB root. A test that calls ``providers.create(credential=...)``
     # without patching it writes into the developer's real ~/.zhifan.
-    _config_dir.CONFIG_DIR = temp_root / "zhifan-home"
+    config_dir.CONFIG_DIR = temp_root / "zhifan-home"
     # Process-level guard: subprocesses inherit os.environ by default; the IPC
     # worker reads this and re-points its own default root at the same dir.
     os.environ["ZHIFAN_IPC_DATA_DIR"] = str(temp_root)
+    saved_home = {
+        name: os.environ.get(name)
+        for name in ("HOME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH")
+    }
+    os.environ["HOME"] = str(isolated_home)
+    os.environ["USERPROFILE"] = str(isolated_home)
+    drive = isolated_home.drive
+    os.environ["HOMEDRIVE"] = (drive.rstrip(":") or "/") if drive else str(isolated_home.anchor)
+    os.environ["HOMEPATH"] = str(isolated_home).removeprefix(isolated_home.anchor)
 
     info = SimpleNamespace(
         temp_root=temp_root,
         real_root=real_root,
+        real_config_root=real_config_root,
+        isolated_home=isolated_home,
         baseline=baseline,
-        fingerprint=_fingerprint,
-        diff=_diff,
+        fingerprint=fingerprint,
+        diff=diff,
     )
     try:
         yield info
     finally:
-        after = _fingerprint(real_root)
+        after = fingerprint(real_root)
+        after_config = fingerprint(real_config_root)
+        for name, value in saved_home.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
         database.get_default_data_dir = saved["database_dir"]
         storage_pkg.get_default_data_dir = saved["storage_dir"]
-        _config_dir.CONFIG_DIR = saved["config_dir"]
+        config_dir.CONFIG_DIR = saved["config_dir"]
         if saved["env_had"]:
             os.environ["ZHIFAN_IPC_DATA_DIR"] = saved["env_old"]
         else:
             os.environ.pop("ZHIFAN_IPC_DATA_DIR", None)
-        if after != baseline:
-            pytest.fail(
-                "TEST DATA ISOLATION VIOLATION: the repository data/ directory "
-                f"({real_root}) changed during the test session.\n"
-                + _diff(baseline, after)
-                + "\nRefusing to pass the session. These are user-data files: "
-                  "do NOT clean them up yourself - stop and report."
+        try:
+            assert_unchanged(baseline, after, real_root, "repository data/")
+            assert_unchanged(
+                config_baseline,
+                after_config,
+                real_config_root,
+                "per-user config (~/.zhifan)",
             )
+        except AssertionError as exc:
+            pytest.fail(str(exc))

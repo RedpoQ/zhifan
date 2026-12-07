@@ -13,6 +13,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.main import app
+from app.services import config_dir as config_dir_module
 from app.services import desktop_config_service, private_files
 from tests.env_isolation import LEGACY_MODEL_ENV_NAMES
 
@@ -143,10 +144,11 @@ def reset_agent_wiring():
 
 @pytest.fixture(autouse=True)
 def isolate_desktop_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    config_dir = tmp_path / ".zhifan"
-    config_file = config_dir / "config.json"
-    monkeypatch.setattr(desktop_config_service, "CONFIG_DIR", config_dir)
-    monkeypatch.setattr(desktop_config_service, "CONFIG_FILE", config_file)
+    home = tmp_path / ".zhifan"
+    # One patch covers settings, the legacy config file and the credential
+    # directory: desktop_config_service reads them through ``config_dir`` at
+    # call time (G14), so there is no frozen copy left to also patch here.
+    monkeypatch.setattr(config_dir_module, "CONFIG_DIR", home)
     # A provider service built here would otherwise reach into the real
     # ~/.zhifan for its credential directory (L4).
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
@@ -195,7 +197,7 @@ def test_list_providers_returns_supported_desktop_defaults() -> None:
 
 @pytest.mark.parametrize("legacy_model", ["deepseek-chat", "deepseek-reasoner"])
 def test_legacy_model_is_preserved_without_rewriting_config(legacy_model: str) -> None:
-    path = desktop_config_service.CONFIG_FILE
+    path = config_dir_module.config_file()
     path.parent.mkdir(parents=True)
     original = json.dumps({"llm": {"provider": "deepseek", "model": legacy_model}})
     path.write_text(original, encoding="utf-8")
@@ -239,7 +241,7 @@ def test_get_config_response_never_carries_the_stored_secret() -> None:
     assert body["has_api_key"] is False
     assert body["masked_api_key"] is None
     # The secret is stored but excluded from the ordinary configuration file.
-    assert SECRET not in desktop_config_service.CONFIG_FILE.read_text(encoding="utf-8")
+    assert SECRET not in config_dir_module.config_file().read_text(encoding="utf-8")
 
 
 def test_compatibility_update_drops_old_key_when_target_changes() -> None:
@@ -269,7 +271,7 @@ def test_compatibility_update_drops_old_key_when_target_changes() -> None:
     assert saved.enabled is True
     assert saved.api_key == ""
     assert "ZHIFAN_LLM_API_KEY" not in os.environ
-    config_file_text = desktop_config_service.CONFIG_FILE.read_text(encoding="utf-8")
+    config_file_text = config_dir_module.config_file().read_text(encoding="utf-8")
     assert SECRET not in config_file_text
 
 
@@ -392,7 +394,7 @@ def _file_digest() -> list[str | None]:
 
     digest: list[str | None] = []
     for path in (
-        desktop_config_service.CONFIG_FILE,
+        config_dir_module.config_file(),
         desktop_config_service._secret_file_path(),
     ):
         digest.append(hashlib.sha256(path.read_bytes()).hexdigest() if path.exists() else None)
@@ -439,7 +441,7 @@ def test_saved_key_is_bound_to_normalized_target(changes: dict, expected_key: st
     request = _seed_saved_key() | changes
     _save_llm(request)
     assert desktop_config_service.load_config().llm.api_key == expected_key
-    config_file_text = desktop_config_service.CONFIG_FILE.read_text(encoding="utf-8")
+    config_file_text = config_dir_module.config_file().read_text(encoding="utf-8")
     assert json.loads(config_file_text)["llm"]["api_key"] == ""
     assert SECRET not in config_file_text
     assert desktop_config_service._secret_file_path().exists() is bool(expected_key)
@@ -540,8 +542,8 @@ def test_outgoing_requests_use_resolved_key_only(
 
 
 def test_existing_config_load_and_same_target_save_preserve_key() -> None:
-    desktop_config_service.CONFIG_DIR.mkdir()
-    desktop_config_service.CONFIG_FILE.write_text(json.dumps({
+    config_dir_module.CONFIG_DIR.mkdir()
+    config_dir_module.config_file().write_text(json.dumps({
         "llm": {"api_key": SECRET, "base_url": "https://a.example/v1/", "model": "deepseek-chat"},
     }), encoding="utf-8", newline="\n")
     loaded = desktop_config_service.load_config()
@@ -552,7 +554,7 @@ def test_existing_config_load_and_same_target_save_preserve_key() -> None:
         "provider": "deepseek", "base_url": "https://a.example/v1", "model": "deepseek-reasoner",
     })
     assert desktop_config_service.load_config().llm.api_key == SECRET
-    assert SECRET not in desktop_config_service.CONFIG_FILE.read_text(encoding="utf-8")
+    assert SECRET not in config_dir_module.config_file().read_text(encoding="utf-8")
 
 
 def test_model_only_body_retains_nondefault_provider_target() -> None:
@@ -628,7 +630,7 @@ def test_connection_result_preserves_config_saved_during_network_wait(
                 _save_llm(original | changes)
                 desktop_config_service.save_backend_port(8020)
                 expected_file = json.loads(
-                    desktop_config_service.CONFIG_FILE.read_text(encoding="utf-8")
+                    config_dir_module.config_file().read_text(encoding="utf-8")
                 )
                 assert expected_file["llm"]["api_key"] == ""
                 assert expected_file["backend_port"] == 8020
@@ -647,7 +649,7 @@ def test_connection_result_preserves_config_saved_during_network_wait(
             assert SECRET not in completed.text
             # The concurrent save survives byte for byte.
             assert json.loads(
-                desktop_config_service.CONFIG_FILE.read_text(encoding="utf-8")
+                config_dir_module.config_file().read_text(encoding="utf-8")
             ) == expected_file
             assert {name: os.environ.get(name) for name in LEGACY_MODEL_ENV_NAMES} == expected_env
             actual = await api.get("/api/desktop/config")
@@ -660,7 +662,7 @@ def test_connection_result_preserves_config_saved_during_network_wait(
             assert "replacement-key" not in actual.text
             assert "target-b-key" not in actual.text
             if os.name == "posix":
-                assert stat.S_IMODE(desktop_config_service.CONFIG_FILE.stat().st_mode) == 0o600
+                assert stat.S_IMODE(config_dir_module.config_file().stat().st_mode) == 0o600
 
     asyncio.run(scenario())
 
@@ -734,10 +736,10 @@ def test_config_file_is_private_on_creation_and_rewrite() -> None:
         _seed_saved_key()
     finally:
         os.umask(previous_umask)
-    assert stat.S_IMODE(desktop_config_service.CONFIG_FILE.stat().st_mode) == 0o600
-    desktop_config_service.CONFIG_FILE.chmod(0o644)
+    assert stat.S_IMODE(config_dir_module.config_file().stat().st_mode) == 0o600
+    config_dir_module.config_file().chmod(0o644)
     _seed_saved_key()
-    assert stat.S_IMODE(desktop_config_service.CONFIG_FILE.stat().st_mode) == 0o600
+    assert stat.S_IMODE(config_dir_module.config_file().stat().st_mode) == 0o600
 
 
 def test_non_posix_save_does_not_call_chmod(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -754,7 +756,7 @@ def test_non_posix_save_does_not_call_chmod(monkeypatch: pytest.MonkeyPatch) -> 
 def test_saved_key_lives_only_in_protected_secret_store() -> None:
     _seed_saved_key()
 
-    config_text = desktop_config_service.CONFIG_FILE.read_text(encoding="utf-8")
+    config_text = config_dir_module.config_file().read_text(encoding="utf-8")
     assert SECRET not in config_text
     assert json.loads(config_text)["llm"]["api_key"] == ""
 
@@ -770,7 +772,7 @@ def test_saved_key_lives_only_in_protected_secret_store() -> None:
 
 
 def test_legacy_plaintext_config_is_migrated_idempotently() -> None:
-    desktop_config_service.CONFIG_DIR.mkdir()
+    config_dir_module.CONFIG_DIR.mkdir()
     legacy = {
         "llm": {
             "api_key": SECRET,
@@ -778,24 +780,24 @@ def test_legacy_plaintext_config_is_migrated_idempotently() -> None:
             "model": "deepseek-chat",
         }
     }
-    desktop_config_service.CONFIG_FILE.write_text(json.dumps(legacy), encoding="utf-8", newline="\n")
+    config_dir_module.config_file().write_text(json.dumps(legacy), encoding="utf-8", newline="\n")
 
     # Since R1-010 the read path never writes; migration is an explicit entry.
     desktop_config_service.migrate_legacy_credentials()
     first = desktop_config_service.load_config()
 
     assert first.llm.api_key == SECRET
-    migrated_text = desktop_config_service.CONFIG_FILE.read_text(encoding="utf-8")
+    migrated_text = config_dir_module.config_file().read_text(encoding="utf-8")
     assert SECRET not in migrated_text
     assert json.loads(migrated_text)["llm"]["api_key"] == ""
 
     second = desktop_config_service.load_config()
     assert second.llm.api_key == SECRET
-    assert desktop_config_service.CONFIG_FILE.read_text(encoding="utf-8") == migrated_text
+    assert config_dir_module.config_file().read_text(encoding="utf-8") == migrated_text
 
 
 def test_migration_failure_preserves_legacy_plaintext(monkeypatch, caplog) -> None:
-    desktop_config_service.CONFIG_DIR.mkdir()
+    config_dir_module.CONFIG_DIR.mkdir()
     legacy_text = json.dumps(
         {
             "llm": {
@@ -805,7 +807,7 @@ def test_migration_failure_preserves_legacy_plaintext(monkeypatch, caplog) -> No
             }
         }
     )
-    desktop_config_service.CONFIG_FILE.write_text(legacy_text, encoding="utf-8", newline="\n")
+    config_dir_module.config_file().write_text(legacy_text, encoding="utf-8", newline="\n")
 
     def fail(*args, **kwargs):
         raise desktop_config_service.secret_store.SecretStoreError("store unavailable")
@@ -816,18 +818,18 @@ def test_migration_failure_preserves_legacy_plaintext(monkeypatch, caplog) -> No
         loaded = desktop_config_service.load_config()
 
     assert loaded.llm.api_key == SECRET
-    assert desktop_config_service.CONFIG_FILE.read_text(encoding="utf-8") == legacy_text
+    assert config_dir_module.config_file().read_text(encoding="utf-8") == legacy_text
     assert SECRET not in caplog.text
 
 
 def test_interrupted_migration_recovers_and_rewrites_config() -> None:
-    desktop_config_service.CONFIG_DIR.mkdir()
+    config_dir_module.CONFIG_DIR.mkdir()
     desktop_config_service.secret_store.save_secret(
         desktop_config_service._secret_file_path(),
         "pending-key",
         {"provider": "deepseek", "base_url": "https://a.example/v1"},
     )
-    desktop_config_service.CONFIG_FILE.write_text(
+    config_dir_module.config_file().write_text(
         json.dumps(
             {
                 "llm": {
@@ -845,19 +847,19 @@ def test_interrupted_migration_recovers_and_rewrites_config() -> None:
     loaded = desktop_config_service.load_config()
 
     assert loaded.llm.api_key == "pending-key"
-    migrated = desktop_config_service.CONFIG_FILE.read_text(encoding="utf-8")
+    migrated = config_dir_module.config_file().read_text(encoding="utf-8")
     assert "pending-key" not in migrated
     assert json.loads(migrated)["llm"]["api_key"] == ""
 
 
 def test_plaintext_config_replaces_differing_stored_secret() -> None:
-    desktop_config_service.CONFIG_DIR.mkdir()
+    config_dir_module.CONFIG_DIR.mkdir()
     desktop_config_service.secret_store.save_secret(
         desktop_config_service._secret_file_path(),
         "older-stored-key",
         {"provider": "deepseek", "base_url": "https://a.example/v1"},
     )
-    desktop_config_service.CONFIG_FILE.write_text(
+    config_dir_module.config_file().write_text(
         json.dumps(
             {
                 "llm": {
@@ -879,14 +881,14 @@ def test_plaintext_config_replaces_differing_stored_secret() -> None:
         desktop_config_service._secret_file_path()
     )
     assert record is not None and record.secret == "newer-plaintext-key"
-    assert "newer-plaintext-key" not in desktop_config_service.CONFIG_FILE.read_text(
+    assert "newer-plaintext-key" not in config_dir_module.config_file().read_text(
         encoding="utf-8"
     )
 
 
 def test_corrupt_secret_is_unconfigured_and_log_has_no_credential(caplog) -> None:
-    desktop_config_service.CONFIG_DIR.mkdir()
-    desktop_config_service.CONFIG_FILE.write_text(
+    config_dir_module.CONFIG_DIR.mkdir()
+    config_dir_module.config_file().write_text(
         json.dumps({"llm": {"base_url": "https://a.example/v1"}}), encoding="utf-8", newline="\n"
     )
     desktop_config_service._secret_file_path().write_text(
@@ -945,8 +947,8 @@ def test_config_write_failure_rolls_back_credential() -> None:
 
 
 def test_credential_bound_to_another_target_is_not_used() -> None:
-    desktop_config_service.CONFIG_DIR.mkdir()
-    desktop_config_service.CONFIG_FILE.write_text(
+    config_dir_module.CONFIG_DIR.mkdir()
+    config_dir_module.config_file().write_text(
         json.dumps(
             {
                 "llm": {
@@ -971,8 +973,8 @@ def test_credential_bound_to_another_target_is_not_used() -> None:
 
 
 def test_unreadable_credential_is_not_deleted_by_ordinary_save() -> None:
-    desktop_config_service.CONFIG_DIR.mkdir()
-    desktop_config_service.CONFIG_FILE.write_text(
+    config_dir_module.CONFIG_DIR.mkdir()
+    config_dir_module.config_file().write_text(
         json.dumps({"llm": {"provider": "deepseek", "base_url": "https://a.example/v1"}}),
         encoding="utf-8", newline="\n",
     )
@@ -986,8 +988,8 @@ def test_unreadable_credential_is_not_deleted_by_ordinary_save() -> None:
 
 
 def test_explicit_clear_removes_unreadable_credential() -> None:
-    desktop_config_service.CONFIG_DIR.mkdir()
-    desktop_config_service.CONFIG_FILE.write_text(
+    config_dir_module.CONFIG_DIR.mkdir()
+    config_dir_module.config_file().write_text(
         json.dumps({"llm": {"provider": "deepseek", "base_url": "https://a.example/v1"}}),
         encoding="utf-8", newline="\n",
     )
@@ -1000,8 +1002,8 @@ def test_explicit_clear_removes_unreadable_credential() -> None:
 
 
 def test_non_utf8_secret_does_not_break_config_load(caplog) -> None:
-    desktop_config_service.CONFIG_DIR.mkdir()
-    desktop_config_service.CONFIG_FILE.write_text(
+    config_dir_module.CONFIG_DIR.mkdir()
+    config_dir_module.config_file().write_text(
         json.dumps({"llm": {"provider": "deepseek", "base_url": "https://a.example/v1"}}),
         encoding="utf-8", newline="\n",
     )
@@ -1017,8 +1019,8 @@ def test_non_utf8_secret_does_not_break_config_load(caplog) -> None:
 
 @pytest.mark.skipif(os.name != "nt", reason="DPAPI upgrade is Windows-only")
 def test_windows_upgrades_plaintext_file_backend_to_dpapi(monkeypatch: pytest.MonkeyPatch) -> None:
-    desktop_config_service.CONFIG_DIR.mkdir()
-    desktop_config_service.CONFIG_FILE.write_text(
+    config_dir_module.CONFIG_DIR.mkdir()
+    config_dir_module.config_file().write_text(
         json.dumps({"llm": {"provider": "deepseek", "base_url": "https://a.example/v1"}}),
         encoding="utf-8", newline="\n",
     )
@@ -1070,8 +1072,8 @@ def test_secret_verification_failure_rolls_back(monkeypatch: pytest.MonkeyPatch)
 def test_plaintext_migration_upgrades_matching_file_backend(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    desktop_config_service.CONFIG_DIR.mkdir()
-    desktop_config_service.CONFIG_FILE.write_text(
+    config_dir_module.CONFIG_DIR.mkdir()
+    config_dir_module.config_file().write_text(
         json.dumps(
             {
                 "llm": {
@@ -1104,8 +1106,8 @@ def test_plaintext_migration_upgrades_matching_file_backend(
 def test_failed_replacement_keeps_unreadable_credential_file(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    desktop_config_service.CONFIG_DIR.mkdir()
-    desktop_config_service.CONFIG_FILE.write_text(
+    config_dir_module.CONFIG_DIR.mkdir()
+    config_dir_module.config_file().write_text(
         json.dumps({"llm": {"provider": "deepseek", "base_url": "https://a.example/v1"}}),
         encoding="utf-8", newline="\n",
     )

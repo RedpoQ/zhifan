@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from app.services import desktop_config_service
+from app.services import config_dir as config_dir_module
 from tests.env_isolation import LEGACY_MODEL_ENV_NAMES
 
 
@@ -15,8 +16,7 @@ def test_saving_legacy_config_leaves_existing_environment_untouched(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     config_dir = tmp_path / ".zhifan"
-    monkeypatch.setattr(desktop_config_service, "CONFIG_DIR", config_dir)
-    monkeypatch.setattr(desktop_config_service, "CONFIG_FILE", config_dir / "config.json")
+    monkeypatch.setattr(config_dir_module, "CONFIG_DIR", config_dir)
     for index, name in enumerate(LEGACY_MODEL_ENV_NAMES):
         if index % 2:
             monkeypatch.setenv(name, f"placeholder-{index}")

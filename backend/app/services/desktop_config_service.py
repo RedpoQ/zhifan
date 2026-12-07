@@ -24,8 +24,8 @@ from app.models.desktop_config import (
     ProviderId,
     ProviderInfo,
 )
-from app.services import secret_store
-from app.services.config_dir import CONFIG_DIR, CONFIG_FILE, ensure_config_dir
+from app.services import config_dir, secret_store
+from app.services.config_dir import ensure_config_dir
 from app.services.private_files import write_private_bytes, write_private_text
 
 
@@ -62,7 +62,7 @@ PROVIDER_CATALOG: dict[ProviderId, ProviderInfo] = {
 }
 
 def _ensure_config_dir() -> None:
-    ensure_config_dir(CONFIG_DIR)
+    ensure_config_dir(config_dir.CONFIG_DIR)
 
 
 def _sanitize_message(message: str, api_key: str) -> str:
@@ -149,8 +149,8 @@ def get_provider_defaults(provider: str) -> ProviderInfo:
 
 def _secret_file_path() -> Path:
     # Keep the credential beside the configuration so profile overrides of
-    # CONFIG_FILE isolate the credential file as well.
-    return CONFIG_FILE.parent / "secrets.json"
+    # config_file() isolates the credential file as well.
+    return config_dir.config_file().parent / "secrets.json"
 
 
 def _secret_target(llm: LLMProviderConfig) -> dict[str, str]:
@@ -203,7 +203,7 @@ def _write_config_file(config: DesktopConfig) -> None:
     data = config.model_dump()
     # The ordinary configuration never carries the credential.
     data["llm"]["api_key"] = ""
-    write_private_text(CONFIG_FILE, json.dumps(data, ensure_ascii=False, indent=2) + "\n")
+    write_private_text(config_dir.config_file(), json.dumps(data, ensure_ascii=False, indent=2) + "\n")
 
 
 def _migrate_legacy_credential(config: DesktopConfig, target: dict[str, str]) -> str:
@@ -319,7 +319,7 @@ def _explicitly_clears_key(config: DesktopConfig | DesktopConfigRequest) -> bool
 def _read_config_from_file(*, strict: bool = False) -> DesktopConfig | None:
     """Parse config.json. Strict reads distinguish absent and unreadable files."""
     try:
-        data = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+        data = json.loads(config_dir.config_file().read_text(encoding="utf-8"))
         return _normalize_desktop_config(DesktopConfig(**data))
     except FileNotFoundError:
         return None
@@ -453,7 +453,7 @@ def save_config(config: DesktopConfig | DesktopConfigRequest, *, preserve_test_s
             _write_config_file(normalized)
             # Drop the credential only when the config no longer references it.
             _delete_secret_if_readable(force=explicit_clear)
-        logger.info("Desktop config saved to %s", CONFIG_FILE)
+        logger.info("Desktop config saved to %s", config_dir.config_file())
         return normalized
 
 
@@ -551,9 +551,9 @@ def save_backend_port(backend_port: int) -> DesktopConfig:
 
     with _CONFIG_LOCK:
         original: str | None = None
-        if CONFIG_FILE.exists():
+        if config_dir.config_file().exists():
             try:
-                original = CONFIG_FILE.read_text(encoding="utf-8")
+                original = config_dir.config_file().read_text(encoding="utf-8")
             except (OSError, UnicodeDecodeError) as exc:
                 raise DesktopConfigUnreadable(
                     "the desktop configuration file cannot be read"
@@ -590,8 +590,8 @@ def save_backend_port(backend_port: int) -> DesktopConfig:
 
         if original != updated:
             _ensure_config_dir()
-            write_private_text(CONFIG_FILE, updated)
-            logger.info("Desktop backend port saved to %s", CONFIG_FILE)
+            write_private_text(config_dir.config_file(), updated)
+            logger.info("Desktop backend port saved to %s", config_dir.config_file())
         return load_config()
 
 

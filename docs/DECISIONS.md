@@ -1348,3 +1348,35 @@ DSH 侧的探测；#170 的「候选必须逐个启用」语义不变。
 `parsed` 写的代码路径都失效——这是有意的减法。若将来引入「上传后异步解析」的真实需求（大文件
 后台解析、可恢复进度），那是一个新的产品决定，需要一个新的、有生命周期的状态，而不是把 `parsed`
 从历史里请回来。
+
+## 2026-12-07：测试不得写真实用户目录，这条改成机器判定
+
+背景：上一轮发现后端测试能通过两条路径写到开发者真实的 `~/.zhifan`：一条是把
+`desktop_config_service.CONFIG_DIR` / `CONFIG_FILE` 按值绑在模块里（重定向
+`config_dir.CONFIG_DIR` 到不了它），一条是子进程从 `HOME` 重新算配置根。当时的隔离是
+「记得 patch 这些常量」，所以只要有人漏一处、或者分支落后于修复，就会重犯——T12a 的候选分支
+就是这样重犯过一次，靠 rebase 才干净。
+
+决定：
+
+- `config_dir.CONFIG_FILE` 这个常量删除，改成 `config_file()` 每次从 `CONFIG_DIR` 推导。
+  同一个根只留一个答案。`desktop_config_service` 改成调用期读 `config_dir.CONFIG_DIR` 与
+  `config_dir.config_file()`，不再持有任何一份拷贝。
+- 新机检 G14（`backend/tests/test_architecture_gate_config_root.py`）：`app` 内不得
+  `from app.services.config_dir import CONFIG_DIR` 按值绑定，`config_dir.py` 之外不得重新声明
+  `CONFIG_DIR` / `CONFIG_FILE`。带负向测试，被 `scripts/verify.sh` 按路径收集。
+- `backend/tests/conftest.py` 把 `HOME` / `USERPROFILE` / `HOMEDRIVE` / `HOMEPATH` 指到会话临时根，
+  子进程（`python -m app.ipc_worker`）因此与父进程解析同一个配置根；会话结束时对**两个真实根**
+  （仓库 `data/` 与真实 `~/.zhifan`）做结构性指纹比对（目录名集合 + 每文件 size/mtime_ns/sha256），
+  有任何差异就让整个会话失败并打印差量。
+- 指纹比对抽到 `backend/tests/isolation_fingerprint.py`，并带自己的负向测试
+  （`backend/tests/test_isolation_guard.py` 证明新增文件、删文件、同大小改写都会红）。守卫不能靠
+  「看起来没写」成立。
+
+取舍：隔离从「patch 列表」变成「一个解析点 + 两层判定」。代价是会话级 fixture 变重（要在开始和
+结束各走两棵树），收益是漏 patch 与补丁打错地方都不再能静默通过。不引入新框架：仍是一个 `ast`
+检测函数加一个指纹函数。
+
+后果与失效边界：`CONFIG_FILE` 这个名字不再是常量，任何 `from app.services.config_dir import
+CONFIG_FILE` 会直接导入失败——这是有意的收缩。指纹比对按字节比，所以会话期间真实 `data/` 或
+`~/.zhifan` 被别的东西写（例如同时开着桌面应用）也会红；那时应当停并发，而不是放宽守卫。

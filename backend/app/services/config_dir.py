@@ -269,5 +269,17 @@ def require_agent_credentials_dir() -> Path:
 
 #: Desktop configuration directory, resolved once at import.
 CONFIG_DIR = _import_time_config_dir()
-#: Desktop configuration file inside :data:`CONFIG_DIR`.
-CONFIG_FILE = CONFIG_DIR / "config.json"
+#: File name of the desktop configuration inside :data:`CONFIG_DIR`.
+CONFIG_FILENAME = "config.json"
+
+
+def config_file(directory: Path | None = None) -> Path:
+    """The desktop configuration file, derived from the config root on each call.
+
+    There used to be a ``CONFIG_FILE = CONFIG_DIR / "config.json"`` constant
+    here. It froze the *real* path at import, so a process that moved
+    ``CONFIG_DIR`` (the backend test session does, to keep the developer's
+    ``~/.zhifan`` untouched) still wrote the real file through the constant.
+    Deriving it per call keeps one root with one answer.
+    """
+    return (CONFIG_DIR if directory is None else directory) / CONFIG_FILENAME

@@ -17,13 +17,15 @@
 | G11 | `app/**/*.py` 物理行数预算：未登记文件 ≤800 行；登记文件不得超过 `architecture_baseline_g11.json` 的当前行数上限（20 个文件，只许收缩；拆分后变小或删除无需改基线） | 已实现，20 条历史债务 |
 | G12 | Agent 子进程的显式 `env` 必须由 `app/services/agent/child_env.py` 的 `child_environment()` 生成 | 已实现，无豁免 |
 | G13 | 模型调用的完成预算与超时只能来自 `app/services/model_budget.py` 的登记表：`answer_with_context()` 必须传 `budget=` 且值是登记表行；调用点不得自带 `max_tokens` / `timeout_seconds` 数值；模块级不得声明 `*MAX_TOKENS` 常量 | 已实现，基线为空 |
+| G14 | `app/services/config_dir.CONFIG_DIR` 只能在调用期通过模块读取：不得 `from app.services.config_dir import CONFIG_DIR` 按值绑定，不得在 `config_dir.py` 之外重新声明 `CONFIG_DIR` / `CONFIG_FILE` 模块级名字 | 已实现，无豁免（`backend/tests/test_architecture_gate_config_root.py`） |
 | LEARNER-PROJECTION | 面向学习者的下发投影（函数名以 `learner_delivery` 结尾）必须以显式字段清单构造返回值，不得用 `{**row}` / `dict(**row)` 展开；展开会把该行的每个列都带下去 | 已实现，基线为空 |
 | G4 | `review_tasks` 状态推导只在 Review 服务内 | 已实现，基线为空（排除来自「Review 服务模块」的定义，不是豁免） |
 | G5 | review 域 GET 必须使用只读连接 | 已实现，基线为空（范围来自「review 域 API 模块」的定义，不是豁免） |
 | G7 | 不得跨模块导入 `app` 内私有符号；私有为单下划线开头且非 dunder，包重导出不改变私有性，跨模块星号导入一律违规 | 已实现，4 条登记债务（只许收缩） |
 
-编号归属：G13 由 #527 占用（模型预算与超时，`backend/tests/test_model_budget_gate.py`）。#515
-提议的 handler 同义参数校验机检若要实现，必须另取编号（G14 起），不要复用 G13。
+编号归属：G13 由 #527 占用（模型预算与超时，`backend/tests/test_model_budget_gate.py`）。G14 由本轮的
+测试隔离门禁占用（配置根晚绑定，`backend/tests/test_architecture_gate_config_root.py`）。#515 提议的
+handler 同义参数校验机检若要实现，取 G15 起，不要复用 G13 / G14。
 
 G4/G5 的检测语义见下两节。两者基线现在为空：合规来自「哪些模块算 Review 服务 / review 域
 API 模块」的定义，而不是逐条豁免；给它们新增基线条目等同于放宽规则，需要评审说明。
@@ -104,6 +106,27 @@ G12 识别直接导入及导入别名。它不追踪动态调用、位置参数�
 静态边界：只看函数名与本模块内的构造语句。抓不到的是——在别的模块拼好再按引用返回、构造后用
 `del` 删字段、以及不按 `learner_delivery` 命名的投影（所以门禁同时有一条反空转断言：
 仓库里必须存在至少一个 `app.models.question_delivery` 的 `learner_delivery`，否则规则视为失效）。
+
+### G14 检测语义
+
+G14 用 `ast` 静态检查 `backend/app/**/*.py` 里除 `config_dir.py` 之外的三类写法：
+
+1. `from app.services.config_dir import CONFIG_DIR`——绝对或**相对**（`from .config_dir import ...`、
+   `from ..config_dir import ...`）、带别名（`... import CONFIG_DIR as root`）都算。相对导入按
+   导入方自身的包路径**解析成完整模块名再比**，不用后缀匹配：`app.services.other_config_dir` 不会被误判。
+2. `from app.services.config_dir import *`——星号导入同样把 `CONFIG_DIR` 按值绑进调用方。
+3. 模块级把常量冻进另一个名字：`ROOT = config_dir.CONFIG_DIR`、`CONFIG_FILE = cd.CONFIG_FILE`
+   （`cd` 是 `config_dir` 的别名）。函数体内读 `config_dir.CONFIG_DIR` 是**允许**的形态，不判违规。
+
+静态上限：它只做语法层判定，不追踪运行期 `setattr`、`globals()` 改写、`getattr` 取计算名、或运行期
+拼出来的导入字符串。它也不认为「函数内把常量存进局部变量再返回」是违规——那是短生命周期，
+不是模块级冻结。
+
+为什么要有这条：`config_dir.CONFIG_DIR` 在导入时算一次，后端测试会话为了不碰开发者真实的
+`~/.zhifan` 会把它改到临时根。任何按值拷贝这个常量的模块都不受这次改写影响，于是测试一边看起来全绿，
+一边把真实 provider 凭据写进真实用户目录。2026-12-06 就是这样发生的，当时靠人记得 patch 三处常量。
+G14 让第二份拷贝无法写出来；`backend/tests/conftest.py` 再对真实配置根做会话前后指纹比对，
+两层一起才覆盖「记得 patch」和「补丁打错地方」两种失效。
 
 ### G13 检测语义
 
