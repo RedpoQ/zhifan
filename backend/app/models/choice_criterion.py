@@ -129,6 +129,25 @@ def _declared_options(question_row: object) -> list[ChoiceOption] | None:
     criterion the persisted question does not have.
     """
 
+    options = _option_pairs(question_row)
+    if options is None:
+        return None
+    keys = [option.key for option in options]
+    texts = [option.text for option in options]
+    if len(set(keys)) != len(keys) or len(set(texts)) != len(texts):
+        # Duplicate keys or texts make "which option did this key text name"
+        # ambiguous, so no criterion can be built from them.
+        return None
+    return options
+
+
+def _option_pairs(question_row: object) -> list[ChoiceOption] | None:
+    """``options_json`` as non-empty (key, text) pairs, uniqueness aside.
+
+    ``None`` means the row does not state a readable option list at all: no
+    options, an unparsable value, or an entry missing its key or text.
+    """
+
     parsed = _json(question_row["options_json"], [])
     if not isinstance(parsed, list):
         return None
@@ -141,13 +160,25 @@ def _declared_options(question_row: object) -> list[ChoiceOption] | None:
         if not key or not text:
             return None
         options.append(ChoiceOption(key=key, text=text))
-    keys = [option.key for option in options]
-    texts = [option.text for option in options]
-    if len(set(keys)) != len(keys) or len(set(texts)) != len(texts):
-        # Duplicate keys or texts make "which option did this key text name"
-        # ambiguous, so no criterion can be built from them.
-        return None
     return options
+
+
+def declares_option_set(question_row: object) -> bool:
+    """Whether the row states an option list, readable as a criterion or not.
+
+    This separates two rows that both yield no criterion (#537):
+
+    * a row that *declares* options and whose list no criterion can be built from
+      - duplicate keys or texts, or a correct-key set that contradicts the
+      options. It claims a closed answer space and fails to state one, so an
+      answer to it deserves a named abstention;
+    * a row that declares no options at all - the legacy open row, whose
+      ``options_json`` is ``[]``. It never claimed a closed answer space, and
+      saying nothing is the honest answer for it.
+    """
+
+    options = _option_pairs(question_row)
+    return options is not None and len(options) >= 2
 
 
 def choice_instrument(question_row: object) -> ChoiceInstrument | None:

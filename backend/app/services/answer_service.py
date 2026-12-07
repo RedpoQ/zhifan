@@ -49,7 +49,12 @@ from app.models.choice_criterion import (
     judge_choice_selection,
     judge_typed_option_text,
 )
-from app.models.question_types import MULTIPLE_CHOICE, SINGLE_CHOICE, normalize_question_type
+from app.services.closed_choice_text import (
+    NO_CLOSED_OPTION_SET,
+    abstains_by_name,
+    closed_choice_text_criterion,
+    is_closed_choice_text_question,
+)
 from app.services.release_projection_service import (
     ReleaseReviewCardError as ReleaseReviewCardError,
     record_answer_for_release_in_connection,
@@ -69,10 +74,6 @@ from app.services.weakness_write_service import (
     write_failed_criterion_weakness,
 )
 
-#: Question types whose answer space *is* the stored option set. A typed answer
-#: to one of them can only settle which declared option it names, so it is judged
-#: by the closed-option owner and never by text similarity (#523).
-CLOSED_CHOICE_TEXT_TYPES = frozenset({SINGLE_CHOICE, MULTIPLE_CHOICE})
 
 @dataclass(slots=True)
 class JudgmentResult:
@@ -299,23 +300,6 @@ def _judge_closed_choice_text(
     )
 
 
-def _closed_choice_criterion(question_row: Any) -> ChoiceCriterion | None:
-    """The closed option criterion a typed answer may name, or ``None``.
-
-    Narrow on purpose: only the two choice types whose whole answer space is
-    their option set. A judgment row keeps its visible binary criterion, and an
-    evidence-tracing or recall row keeps asking for the learner's own text - for
-    those, naming a hidden option text is not the interaction being asked for.
-    """
-
-    if is_self_checked_task(question_row):
-        return None
-    question_type = normalize_question_type(str(question_row["type"] or ""))
-    if question_type not in CLOSED_CHOICE_TEXT_TYPES:
-        return None
-    return choice_criterion(question_row)
-
-
 def _judge_persisted_text_answer(
     *,
     user_answer: str,
@@ -323,9 +307,21 @@ def _judge_persisted_text_answer(
     question_row: Any,
 ) -> JudgmentResult:
     contract = require_learner_text_contract(question_row)
-    closed_choice = _closed_choice_criterion(question_row)
+    closed_choice = closed_choice_text_criterion(question_row)
     if closed_choice is not None:
         return _judge_closed_choice_text(closed_choice, user_answer)
+    if abstains_by_name(question_row):
+        # A closed-choice row whose own options declare no answer space (they
+        # repeat a label, or contradict their correct keys, #537) is an abstention
+        # with a reason, not the silent empty-reason ``unknown`` that told the
+        # learner nothing. A legacy open row (no options at all) is not this case
+        # and keeps that silent path: it never claimed a closed answer space.
+        return JudgmentResult(
+            "unknown",
+            [],
+            NO_CLOSED_OPTION_SET,
+            {"interactionMode": "text", "criterionResult": "no_closed_option_set"},
+        )
     frozen = frozen_retrieval_criterion(question_row)
     if frozen is not None:
         # The frozen criterion *is* the standard: whole-text equality against the
@@ -382,10 +378,10 @@ def _resolve_choice_selection(
     """
 
     if is_self_checked_task(question_row):
-        raise ChoiceEvidenceRefused("question_has_no_closed_option_set")
+        raise ChoiceEvidenceRefused(NO_CLOSED_OPTION_SET)
     criterion = choice_criterion(question_row)
     if criterion is None:
-        raise ChoiceEvidenceRefused("question_has_no_closed_option_set")
+        raise ChoiceEvidenceRefused(NO_CLOSED_OPTION_SET)
     if choice_instrument(question_row) != selection.binding:
         raise ChoiceEvidenceRefused("practice_binding_does_not_match_question")
 
@@ -588,7 +584,7 @@ def submit_answer_in_connection(
     interaction_mode = str(question_row["interaction_mode"] or "text")
     contract = require_learner_text_contract(question_row)
     recall = is_self_checked_task(question_row)
-    closed_choice = _closed_choice_criterion(question_row)
+    closed_choice = closed_choice_text_criterion(question_row)
     resolved_choice: ResolvedChoice | None = None
     # The frozen whole-text instrument is the one open-looking shape that does have
     # a standard, so it must not inherit the open-answer contract.
@@ -1092,7 +1088,7 @@ def is_locally_judgeable_question(question_row: Any) -> bool:
     except LearnerTextContractError:
         return False
     if frozen_retrieval_criterion(question_row) is not None: return True
-    if _closed_choice_criterion(question_row) is not None: return True
+    if closed_choice_text_criterion(question_row) is not None: return True
     return not is_self_checked_task(question_row) and is_self_contained_text_judgment(question_row) and contract.standard_answer == str(question_row["answer"] or "").strip()
 
 

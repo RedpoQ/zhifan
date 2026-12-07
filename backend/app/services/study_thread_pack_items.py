@@ -85,6 +85,7 @@ def normalize_pack(
             )
         options: list[dict[str, Any]] = []
         seen_keys: set[str] = set()
+        seen_labels: set[str] = set()
         correct_keys: list[str] = []
         for raw_option in raw_item.get("options") or []:
             key = str(raw_option.get("key") or "").strip()
@@ -108,6 +109,18 @@ def normalize_pack(
                 correct_keys.append(key)
             if kind == PACK_KIND_TRUE_FALSE:
                 label = PACK_TRUE_LABEL if key == "true" else PACK_FALSE_LABEL
+            # The stored label *is* the choice the learner picks from, so two
+            # options that store the same one are one choice rendered twice and
+            # nothing downstream can tell them apart (#537). Checked after the
+            # judgment pair is forced above, so a fixed ``正确``/``错误`` pair never
+            # trips it. Labels that differ only in whitespace are *not* this
+            # rule: they stay distinguishable as stored text and are refused by
+            # name when a typed answer has to resolve one of them.
+            if label in seen_labels:
+                raise StudyThreadError(
+                    "MODEL_GENERATION_FAILED", "题包选项 label 不能重复。", 503
+                )
+            seen_labels.add(label)
             options.append(
                 {
                     "key": key,
