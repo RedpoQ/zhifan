@@ -73,6 +73,7 @@ usage() {
   scripts/verify.sh tauri [--dry-run]
   scripts/verify.sh full [--dry-run]
   scripts/verify.sh --list-arch-gates
+  scripts/verify.sh --slot-status
   scripts/verify.sh --reuse-local <mode> [mode options]
 EOF
   exit 2
@@ -82,6 +83,218 @@ blocked() {
   echo "BLOCKED: $*" >&2
   exit 1
 }
+
+# --- Host-wide heavy verification slots -------------------------------------
+# A local worktree and the four self-hosted CI runners share this machine, so
+# the cap has to be host-wide and not per process. Acquisition order is always
+# verification then rust, which keeps the two pools deadlock free. A slot is
+# released when this process exits, because flock releases on close and the
+# descriptor dies with it.
+#
+# Local and CI get separate pools. Sharing one pool starved CI: a local full run
+# held a slot while four runners queued behind it, and a queued job waits out
+# SLOT_WAIT and then dies at GitHub's job timeout. #547's backend and #549's main
+# tauri job both failed that way ("waited 2400s for a verify slot"), and neither
+# was a code defect. Separate pools keep one machine's total heavy work bounded
+# without letting either consumer starve the other: 1 local + 2 CI is 3 concurrent
+# suites, which is the most this 16 GB host carries safely.
+#
+# The wait budget differs on purpose. A local run waits because a human is
+# watching and will read the reason. A CI job fails fast instead, so the runner
+# frees up and a rerun has a real chance rather than hanging until cancellation.
+#
+# The pool sizes live here and nowhere else: --slot-status and a real run read
+# the same function, so the diagnostic can never describe a different pool than
+# the one the run queues on.
+SLOT_FD=""
+SLOT_OWNER_FILES=()
+SLOT_TAKEN=()
+SLOT_ORDER=(verify rust)
+
+configure_slots() {
+  if [ -n "${GITHUB_ACTIONS:-}" ]; then
+    SLOT_CONSUMER="ci"
+    VERIFY_SLOTS="${ZF_HEAVY_VERIFY_SLOTS:-2}"
+    RUST_SLOTS="${ZF_HEAVY_RUST_SLOTS:-2}"
+    SLOT_WAIT="${ZF_HEAVY_SLOT_WAIT:-900}"
+  else
+    SLOT_CONSUMER="local"
+    VERIFY_SLOTS="${ZF_HEAVY_VERIFY_SLOTS:-1}"
+    RUST_SLOTS="${ZF_HEAVY_RUST_SLOTS:-1}"
+    SLOT_WAIT="${ZF_HEAVY_SLOT_WAIT:-2400}"
+  fi
+  SLOT_DIR="${ZF_HEAVY_SLOT_DIR:-$HOME/.cache/zf/heavy-slots/$SLOT_CONSUMER}"
+  # How often a queued run says who it waits for. A silent queue and a hung test
+  # look identical from outside, and the runs that were killed by an external
+  # timeout during the #596 diagnosis were waiting on a slot, not testing.
+  SLOT_PROGRESS="${ZF_HEAVY_SLOT_PROGRESS:-10}"
+  case "$SLOT_PROGRESS" in ''|*[!0-9]*|0) SLOT_PROGRESS=10 ;; esac
+}
+
+slot_owner_file() { printf '%s/%s-%s.owner' "$SLOT_DIR" "$1" "$2"; }
+
+# One field of an owner record. A missing file or field yields the empty string.
+slot_owner_field() {
+  [ -f "$1" ] || return 0
+  sed -n "s/^$2=//p" "$1" 2>/dev/null | head -n 1
+}
+
+slot_held_seconds() {
+  local started="$1" now
+  case "$started" in ''|*[!0-9]*) return 0 ;; esac
+  now=$(date +%s)
+  [ "$now" -ge "$started" ] || return 0
+  printf '%s' "$((now - started))"
+}
+
+# A lock file is free when this probe can take it. The probe opens its own
+# descriptor inside a subshell, so it never disturbs the descriptor a live run
+# holds, and flock drops the probe lock when the subshell exits. A lock that no
+# run has ever taken is free too, and is not created by asking.
+slot_lock_free() {
+  [ -f "$1" ] || return 0
+  ( exec 9>>"$1" && flock -n 9 ) 2>/dev/null
+}
+
+# Who holds <pool>-<index>, as one line. The owner record is a hint: flock stays
+# authoritative, so a missing or stale record never reads as "free".
+describe_slot_holder() {
+  local pool="$1" index="$2" file owner_pid started mode kind root held
+  file="$(slot_owner_file "$pool" "$index")"
+  owner_pid="$(slot_owner_field "$file" pid)"
+  if [ -z "$owner_pid" ]; then
+    printf 'held by an unidentified process (no owner record at %s)' "$file"
+    return 0
+  fi
+  started="$(slot_owner_field "$file" started)"
+  mode="$(slot_owner_field "$file" mode)"
+  kind="$(slot_owner_field "$file" kind)"
+  root="$(slot_owner_field "$file" root)"
+  held="$(slot_held_seconds "$started")"
+  printf 'pid=%s' "$owner_pid"
+  [ -z "$mode" ] || printf ' mode=%s' "$mode"
+  [ -z "$kind" ] || printf ' (%s)' "$kind"
+  [ -z "$held" ] || printf ' held=%ss' "$held"
+  [ -z "$root" ] || printf ' root=%s' "$root"
+  if ! kill -0 "$owner_pid" 2>/dev/null; then
+    printf ' STALE (pid %s is gone, so the record outlived its process)' "$owner_pid"
+  fi
+}
+
+# A record whose process is gone, printed as its pid. Stale records self-heal
+# when that slot is reserved again; until then a status report shows them
+# instead of trusting them.
+slot_owner_stale_pid() {
+  local file pid
+  file="$(slot_owner_file "$1" "$2")"
+  pid="$(slot_owner_field "$file" pid)"
+  [ -n "$pid" ] || return 1
+  kill -0 "$pid" 2>/dev/null && return 1
+  printf '%s' "$pid"
+}
+
+# Every non-free slot of one pool, for the waiting line.
+describe_pool_holders() {
+  local pool="$1" count="$2" index
+  local -a parts=()
+  for ((index = 0; index < count; index++)); do
+    if ! slot_lock_free "$SLOT_DIR/$pool-$index.lock"; then
+      parts+=("$((index + 1)): $(describe_slot_holder "$pool" "$index")")
+    fi
+  done
+  if [ ${#parts[@]} -eq 0 ]; then
+    printf 'no slot looks held; the holder may be releasing one'
+    return 0
+  fi
+  local IFS='; '
+  printf '%s' "${parts[*]}"
+}
+
+write_slot_owner() {
+  local pool="$1" index="$2" count="$3" kind="$4" file
+  file="$(slot_owner_file "$pool" "$index")"
+  {
+    printf 'pid=%s\n' "$$"
+    printf 'pool=%s\n' "$pool"
+    printf 'index=%s\n' "$index"
+    printf 'count=%s\n' "$count"
+    printf 'kind=%s\n' "$kind"
+    printf 'mode=%s\n' "${MODE:-slot-status}"
+    printf 'root=%s\n' "$ROOT"
+    printf 'consumer=%s\n' "$SLOT_CONSUMER"
+    printf 'started=%s\n' "$(date +%s)"
+  } > "$file" 2>/dev/null || return 0
+  SLOT_OWNER_FILES+=("$file")
+}
+
+# Runs on exit, including an early `exit` from a failing stage. The pid check
+# keeps a reused path from deleting a newer holder's record.
+release_slot_owners() {
+  local file
+  for file in ${SLOT_OWNER_FILES[@]+"${SLOT_OWNER_FILES[@]}"}; do
+    [ -f "$file" ] || continue
+    [ "$(slot_owner_field "$file" pid)" = "$$" ] || continue
+    rm -f -- "$file" 2>/dev/null || true
+  done
+}
+
+slot_rank() {
+  local pool="$1" i
+  for i in "${!SLOT_ORDER[@]}"; do
+    [ "${SLOT_ORDER[$i]}" = "$pool" ] && { printf '%s' "$i"; return 0; }
+  done
+  return 1
+}
+
+# Two reservations the deadlock analysis depends on, checked instead of
+# remembered: one process never books the same pool twice, and pools are booked
+# in SLOT_ORDER. Taking rust first is what makes two concurrent runs able to
+# each hold one pool and wait forever for the other.
+assert_slot_order() {
+  local pool="$1" rank last last_rank held
+  rank="$(slot_rank "$pool")" || blocked "unknown heavy slot pool '$pool'"
+  for held in ${SLOT_TAKEN[@]+"${SLOT_TAKEN[@]}"}; do
+    [ "$held" = "$pool" ] \
+      && blocked "this run already holds the '$pool' pool; a second reservation in one process is a booking bug, not extra parallelism"
+  done
+  [ ${#SLOT_TAKEN[@]} -gt 0 ] || return 0
+  last="${SLOT_TAKEN[${#SLOT_TAKEN[@]}-1]}"
+  last_rank="$(slot_rank "$last")"
+  [ "$rank" -gt "$last_rank" ] \
+    || blocked "requested the '$pool' pool after '$last'; heavy pools are acquired in the order ${SLOT_ORDER[*]} (docs/TEST_GATE.md §Host-wide heavy verification concurrency) because the reverse order deadlocks the two pools"
+}
+
+print_slot_status() {
+  configure_slots
+  local spec pool count index file state
+  printf 'consumer=%s dir=%s wait=%ss progress=%ss order=%s\n' \
+    "$SLOT_CONSUMER" "$SLOT_DIR" "$SLOT_WAIT" "$SLOT_PROGRESS" "${SLOT_ORDER[*]}"
+  for spec in "verify:$VERIFY_SLOTS" "rust:$RUST_SLOTS"; do
+    pool="${spec%%:*}"
+    count="${spec##*:}"
+    for ((index = 0; index < count; index++)); do
+      file="$SLOT_DIR/$pool-$index.lock"
+      if slot_lock_free "$file"; then
+        state="free"
+        [ -e "$file" ] || state="free (never used)"
+        local stale_pid
+        if stale_pid="$(slot_owner_stale_pid "$pool" "$index")"; then
+          state="free, stale owner record pid=$stale_pid (that process is gone)"
+        fi
+        printf '%-6s %s/%s %s\n' "$pool" "$((index + 1))" "$count" "$state"
+      else
+        printf '%-6s %s/%s HELD   %s\n' "$pool" "$((index + 1))" "$count" "$(describe_slot_holder "$pool" "$index")"
+      fi
+    done
+  done
+}
+
+# Read-only: takes no slot, writes no log, and needs no mode.
+if [ "${1:-}" = --slot-status ]; then
+  [ $# -eq 1 ] || usage "--slot-status takes no arguments"
+  print_slot_status
+  exit 0
+fi
 
 # The collected architecture gate modules, one path relative to backend/ per
 # line. The coverage self-check reads this, so the set it verifies is the set
@@ -416,37 +629,10 @@ LOG="$(mktemp "$LOG_DIR/$MODE-$(date +%Y%m%d-%H%M%S)-XXXXXX.log")" \
 EVIDENCE_TOOL="$ROOT/scripts/verification-evidence.py"
 REUSED_SIGNATURE=""
 
-# --- Host-wide heavy verification slots -------------------------------------
-# A local worktree and the four self-hosted CI runners share this machine, so
-# the cap has to be host-wide and not per process. Acquisition order is always
-# verification then rust, which keeps the two pools deadlock free. A slot is
-# released when this process exits, because flock releases on close and the
-# descriptor dies with it.
-#
-# Local and CI get separate pools. Sharing one pool starved CI: a local full run
-# held a slot while four runners queued behind it, and a queued job waits out
-# SLOT_WAIT and then dies at GitHub's job timeout. #547's backend and #549's main
-# tauri job both failed that way ("waited 2400s for a verify slot"), and neither
-# was a code defect. Separate pools keep one machine's total heavy work bounded
-# without letting either consumer starve the other: 1 local + 2 CI is 3 concurrent
-# suites, which is the most this 16 GB host carries safely.
-#
-# The wait budget differs on purpose. A local run waits because a human is
-# watching and will read the reason. A CI job fails fast instead, so the runner
-# frees up and a rerun has a real chance rather than hanging until cancellation.
-if [ -n "${GITHUB_ACTIONS:-}" ]; then
-  SLOT_CONSUMER="ci"
-  VERIFY_SLOTS="${ZF_HEAVY_VERIFY_SLOTS:-2}"
-  RUST_SLOTS="${ZF_HEAVY_RUST_SLOTS:-2}"
-  SLOT_WAIT="${ZF_HEAVY_SLOT_WAIT:-900}"
-else
-  SLOT_CONSUMER="local"
-  VERIFY_SLOTS="${ZF_HEAVY_VERIFY_SLOTS:-1}"
-  RUST_SLOTS="${ZF_HEAVY_RUST_SLOTS:-1}"
-  SLOT_WAIT="${ZF_HEAVY_SLOT_WAIT:-2400}"
-fi
-SLOT_DIR="${ZF_HEAVY_SLOT_DIR:-$HOME/.cache/zf/heavy-slots/$SLOT_CONSUMER}"
-SLOT_FD=""
+# Pool sizing, the wait budget and the diagnostics all live in
+# `configure_slots` near the top of this script, so `--slot-status` and a real
+# run can never describe different pools.
+configure_slots
 
 try_pool() {
   local pool="$1" count="$2" base="$3" i fd
@@ -464,6 +650,7 @@ try_pool() {
 
 acquire_slot() {
   local pool="$1" count="$2" base="$3" label="$4"
+  assert_slot_order "$pool"
   # A test that runs verify.sh from inside verify.sh (backend/tests/test_verify_script.py
   # does exactly that) would ask for a second slot and wait out SLOT_WAIT behind its own
   # parent. The parent records which pools it already holds, so a nested run reuses a pool
@@ -477,16 +664,27 @@ acquire_slot() {
     return 0
   fi
   mkdir -p "$SLOT_DIR" || blocked "cannot create $SLOT_DIR"
-  local deadline=$((SECONDS + SLOT_WAIT)) index
+  local deadline=$((SECONDS + SLOT_WAIT)) index started next_report
+  started=$SECONDS
+  next_report=$((SECONDS + SLOT_PROGRESS))
   while :; do
     if try_pool "$pool" "$count" "$base"; then
       index=$((SLOT_FD - base + 1))
       printf '   -> %s slot: pool=%s %s/%s\n' "$label" "$pool" "$index" "$count" | tee -a "$LOG"
+      write_slot_owner "$pool" "$((index - 1))" "$count" "$label"
+      trap release_slot_owners EXIT
+      SLOT_TAKEN+=("$pool")
       export ZF_HEAVY_SLOT_HELD="${ZF_HEAVY_SLOT_HELD:+$ZF_HEAVY_SLOT_HELD }$pool"
       return 0
     fi
     if [ "$SECONDS" -ge "$deadline" ]; then
       blocked "waited ${SLOT_WAIT}s for a $pool slot in the $SLOT_CONSUMER pool ($SLOT_DIR); another verification run holds it"
+    fi
+    if [ "$SECONDS" -ge "$next_report" ]; then
+      printf '   -> waiting %ss for a %s slot in the %s pool (%s slots); held by %s\n' \
+        "$((SECONDS - started))" "$pool" "$SLOT_CONSUMER" "$count" \
+        "$(describe_pool_holders "$pool" "$count")" | tee -a "$LOG"
+      next_report=$((SECONDS + SLOT_PROGRESS))
     fi
     sleep 3
   done

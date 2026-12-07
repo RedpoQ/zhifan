@@ -10,6 +10,7 @@ import os
 import shutil
 import subprocess
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -54,6 +55,9 @@ def _fake_root(tmp_path: Path, *, backend_exit: int = 0) -> Path:
         "#!/usr/bin/env bash\n"
         "printf '%s\\n' \"$@\" >> \"$VERIFY_CALL_LOG\"\n"
         "if [[ $2 == ruff ]]; then exit \"$VERIFY_LINT_EXIT\"; fi\n"
+        # A stage that takes a while is what makes a slot reservation
+        # observable: with sleep 0 the whole run ends before a test can look.
+        "sleep \"${VERIFY_SLEEP:-0}\"\n"
         "exit \"${VERIFY_BACKEND_EXIT:-0}\"\n",
         encoding="utf-8",
     )
@@ -63,15 +67,14 @@ def _fake_root(tmp_path: Path, *, backend_exit: int = 0) -> Path:
     return root
 
 
-def _run(
+def _env(
     root: Path,
-    *args: str,
+    *,
     backend_exit: int = 0,
     lint_exit: int = 0,
     backend_jobs: str | None = None,
     extra_env: dict[str, str] | None = None,
-) -> tuple[subprocess.CompletedProcess[str], list[str]]:
-    log = root / ".logs" / "calls.txt"
+) -> dict[str, str]:
     env = os.environ.copy()
     for key in tuple(env):
         # ``ZF_HEAVY_SLOT_HELD`` is *not* stripped here. These tests run inside
@@ -83,7 +86,7 @@ def _run(
         # the variable in its own ``extra_env``.
         if key in {"CI", "PYTHONPATH", "PYTEST_ADDOPTS", "NODE_OPTIONS"} or key.startswith(("ZHIFAN_", "VITE_", "TAURI_")):
             env.pop(key)
-    env["VERIFY_CALL_LOG"] = str(log)
+    env["VERIFY_CALL_LOG"] = str(root / ".logs" / "calls.txt")
     env["VERIFY_BACKEND_EXIT"] = str(backend_exit)
     env["VERIFY_LINT_EXIT"] = str(lint_exit)
     # Hermetic: the caller's BACKEND_JOBS must not decide these assertions.
@@ -92,6 +95,25 @@ def _run(
         env["BACKEND_JOBS"] = backend_jobs
     if extra_env:
         env.update(extra_env)
+    return env
+
+
+def _run(
+    root: Path,
+    *args: str,
+    backend_exit: int = 0,
+    lint_exit: int = 0,
+    backend_jobs: str | None = None,
+    extra_env: dict[str, str] | None = None,
+) -> tuple[subprocess.CompletedProcess[str], list[str]]:
+    log = root / ".logs" / "calls.txt"
+    env = _env(
+        root,
+        backend_exit=backend_exit,
+        lint_exit=lint_exit,
+        backend_jobs=backend_jobs,
+        extra_env=extra_env,
+    )
     result = subprocess.run(
         ["bash", str(root / "scripts" / "verify.sh"), *args],
         cwd=root,
@@ -101,6 +123,52 @@ def _run(
     )
     calls = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
     return result, calls
+
+
+def _spawn(root: Path, *args: str, extra_env: dict[str, str]) -> subprocess.Popen[str]:
+    """Start a run that keeps its slot while the test looks at it."""
+    env = _env(root, extra_env=extra_env)
+    return subprocess.Popen(
+        ["bash", str(root / "scripts" / "verify.sh"), *args],
+        cwd=root,
+        env=env,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        text=True,
+    )
+
+
+def _wait_until(predicate: Callable[[], bool], *, timeout_s: float = 30.0, interval_s: float = 0.1) -> bool:
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        if predicate():
+            return True
+        time.sleep(interval_s)
+    return False
+
+
+def _stop(process: subprocess.Popen[str]) -> None:
+    if process.poll() is not None:
+        return
+    process.kill()
+    process.wait(timeout=10)
+
+
+def _private_slot_env(slot_dir: Path, **extra: str) -> dict[str, str]:
+    """A slot directory this test owns.
+
+    ``ZF_HEAVY_SLOT_HELD`` is cleared on purpose: inside verify.sh the parent
+    exports the pool it already holds, and a run that inherited it would reuse
+    the parent's slot instead of ever touching this directory.
+    """
+    env = {
+        "ZF_HEAVY_SLOT_DIR": str(slot_dir),
+        "ZF_HEAVY_VERIFY_SLOTS": "1",
+        "ZF_HEAVY_RUST_SLOTS": "1",
+        "ZF_HEAVY_SLOT_HELD": "",
+    }
+    env.update(extra)
+    return env
 
 
 def test_explicit_gate_target_is_not_executed_twice(tmp_path: Path) -> None:
@@ -373,3 +441,146 @@ def test_a_nested_run_reuses_the_slot_its_parent_already_holds(tmp_path: Path) -
     finally:
         holder.terminate()
         holder.wait(timeout=10)
+
+
+def test_a_slot_reservation_records_its_owner_and_removes_it_on_exit(tmp_path: Path) -> None:
+    """A held slot says who holds it, and a finished run leaves no record behind.
+
+    #596: while a run owned the slot, only a zero-byte lock file existed, so a
+    second run that had queued for 40 minutes could not name the process it was
+    waiting for. The record is written when the pool is taken and deleted when
+    the run exits, so a leftover record means the process really is gone.
+    """
+    root = _fake_root(tmp_path)
+    slot_dir = tmp_path / "slots"
+    slot_dir.mkdir()
+    record = slot_dir / "verify-0.owner"
+    holder = _spawn(
+        root,
+        "backend",
+        "--test",
+        "tests/test_health.py",
+        extra_env=_private_slot_env(slot_dir, VERIFY_SLEEP="4"),
+    )
+    try:
+        assert _wait_until(record.exists), "the run never recorded an owner for the slot it took"
+        fields = record.read_text(encoding="utf-8").splitlines()
+        assert f"pid={holder.pid}" in fields
+        assert "pool=verify" in fields
+        assert "mode=backend" in fields
+        assert "kind=heavy verification" in fields
+        assert f"root={root}" in fields
+    finally:
+        holder.wait(timeout=60)
+
+    assert holder.returncode == 0
+    assert not record.exists(), "the owner record outlived the run that wrote it"
+
+
+def test_slot_status_reports_the_live_holder_of_a_held_slot(tmp_path: Path) -> None:
+    """The status command answers "who is holding the heavy slot right now"."""
+    root = _fake_root(tmp_path)
+    slot_dir = tmp_path / "slots"
+    slot_dir.mkdir()
+    holder = _spawn(
+        root,
+        "backend",
+        "--test",
+        "tests/test_health.py",
+        extra_env=_private_slot_env(slot_dir, VERIFY_SLEEP="30"),
+    )
+    try:
+        assert _wait_until((slot_dir / "verify-0.owner").exists)
+        status = subprocess.run(
+            ["bash", str(root / "scripts" / "verify.sh"), "--slot-status"],
+            cwd=root,
+            env=_env(root, extra_env=_private_slot_env(slot_dir)),
+            capture_output=True,
+            text=True,
+        )
+        assert status.returncode == 0, status.stderr
+        assert "verify 1/1 HELD" in status.stdout
+        assert f"pid={holder.pid}" in status.stdout
+        assert "mode=backend" in status.stdout
+        assert "rust" in status.stdout
+        assert "free (never used)" in status.stdout
+        assert "order=verify rust" in status.stdout
+    finally:
+        _stop(holder)
+
+
+def test_a_queued_run_names_the_holder_and_its_own_wait(tmp_path: Path) -> None:
+    """A queued run reports progress instead of looking like a hung test.
+
+    The runs killed by an external timeout in the #596 diagnosis were waiting on
+    a slot, not testing, and nothing in their output said so.
+    """
+    root = _fake_root(tmp_path)
+    slot_dir = tmp_path / "slots"
+    slot_dir.mkdir()
+    holder = _spawn(
+        root,
+        "backend",
+        "--test",
+        "tests/test_health.py",
+        extra_env=_private_slot_env(slot_dir, VERIFY_SLEEP="30"),
+    )
+    try:
+        assert _wait_until((slot_dir / "verify-0.owner").exists)
+        queued, _ = _run(
+            root,
+            "backend",
+            "--test",
+            "tests/test_health.py",
+            extra_env=_private_slot_env(
+                slot_dir,
+                ZF_HEAVY_SLOT_PROGRESS="1",
+                ZF_HEAVY_SLOT_WAIT="5",
+            ),
+        )
+        output = queued.stdout + queued.stderr
+        assert queued.returncode != 0
+        assert "waiting" in output and "verify slot" in output
+        assert f"pid={holder.pid}" in output
+        assert "waited 5s for a verify slot" in output
+    finally:
+        _stop(holder)
+
+
+def test_slot_status_marks_a_record_whose_process_is_gone(tmp_path: Path) -> None:
+    """A stale record is reported, and never turns a free slot into a held one."""
+    root = _fake_root(tmp_path)
+    slot_dir = tmp_path / "slots"
+    slot_dir.mkdir()
+    reaped = subprocess.Popen(["true"])
+    reaped.wait(timeout=10)
+    (slot_dir / "verify-0.owner").write_text(
+        f"pid={reaped.pid}\npool=verify\nindex=0\nstarted=1\n", encoding="utf-8"
+    )
+
+    status = subprocess.run(
+        ["bash", str(root / "scripts" / "verify.sh"), "--slot-status"],
+        cwd=root,
+        env=_env(root, extra_env=_private_slot_env(slot_dir)),
+        capture_output=True,
+        text=True,
+    )
+
+    assert status.returncode == 0, status.stderr
+    assert f"verify 1/1 free, stale owner record pid={reaped.pid}" in status.stdout
+    assert "HELD" not in status.stdout
+
+
+def test_heavy_pools_are_requested_in_the_documented_order() -> None:
+    """verify then rust is the deadlock invariant; only the call sites hold it.
+
+    ``assert_slot_order`` refuses the reverse order at runtime, but nothing in
+    the script can reach it today: both call sites are already ordered. Reading
+    the call sites keeps a future edit from making the guard unreachable in the
+    broken direction.
+    """
+    script = VERIFY.read_text(encoding="utf-8")
+    calls = [line.split()[1] for line in script.splitlines() if line.strip().startswith("acquire_slot ")]
+
+    assert calls == ["verify", "rust"], calls
+    assert "heavy pools are acquired in the order" in script

@@ -185,6 +185,20 @@ A `verify.sh` started from inside a `verify.sh` stage —
 enclosing run already holds instead of asking for a second reservation, which on
 the one-slot local pool would wait out the budget behind its own parent. It
 still acquires any pool the parent did not take.
+- a run that takes a slot writes `<pool>-<n>.owner` beside the lock file, holding
+  `pid`, `pool`, `index`, `count`, `kind`, `mode`, `root`, `consumer` and
+  `started`, and deletes it when the process exits. A queued run prints
+  `waiting <n>s for a <pool> slot ...` every `ZF_HEAVY_SLOT_PROGRESS` seconds
+  (default 10), naming each holder, because a silent queue and a hung test look
+  identical from outside.
+- `bash scripts/verify.sh --slot-status` prints, read-only, every slot of both
+  pools as `free` or `HELD` with the holder's record, and reports a record whose
+  pid is gone as stale instead of trusting it. The record is a hint: `flock`
+  stays the authority, so a missing or stale record never makes a held slot look
+  free, and a stale record is overwritten by the next run that takes that slot.
+- the acquisition order is a runtime assertion rather than a comment: booking a
+  pool twice in one process, or booking `rust` before `verify`, stops the run
+  with `BLOCKED` and the order it has to follow.
 - heavy stages run in their own `systemd-run --user --scope` with
   `MemoryHigh=8G` and `MemoryMax=12G`, so an oversized test is throttled and
   killed inside the scope instead of being charged against the agents that
