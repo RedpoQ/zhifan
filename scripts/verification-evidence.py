@@ -86,6 +86,12 @@ def tree_signature(root, stage, backend_jobs):
     ignores the worktree path and the inode/mtime that fingerprint() uses, and
     compares toolchain *contents* instead. Two different candidates differ in
     their tree object, so they can never share a receipt.
+
+    Worker counts are recorded but never keyed: CI runs BACKEND_JOBS=4 and
+    VITEST_MAX_WORKERS=4 while a local run defaults to 8/8, so keying on them
+    made every CI pass for the same tree unmatchable locally -- exactly the
+    duplication this receipt exists to remove. CI stays the merge gate, so a
+    reused local skip is never merge evidence.
     """
     if git(root, "status", "--porcelain=v1", "--untracked-files=all"):
         return None
@@ -114,8 +120,7 @@ def tree_signature(root, stage, backend_jobs):
     except (OSError, subprocess.CalledProcessError):
         return None
     facts = (
-        git(root, "rev-parse", "HEAD^{tree}"), stage, backend_jobs,
-        os.environ.get("VITEST_MAX_WORKERS"), platform.uname().machine,
+        git(root, "rev-parse", "HEAD^{tree}"), stage, platform.uname().machine,
         contents, versions,
     )
     return hashlib.sha256(json.dumps(facts).encode()).hexdigest()
@@ -134,6 +139,7 @@ def shared_record(root, stage, backend_jobs):
             "commit": git(root, "rev-parse", "HEAD"),
             "stage": stage,
             "backend_jobs": backend_jobs,
+            "vitest_max_workers": os.environ.get("VITEST_MAX_WORKERS"),
             "origin": "ci" if os.environ.get("CI") else "local",
             "host": platform.node(),
             "recorded_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
@@ -159,7 +165,11 @@ def shared_last_pass(root, stage, backend_jobs):
         return None
     if record.get("origin") != "ci":
         return None
-    return f"{record.get('commit', '')[:12]} at {record.get('recorded_at', '')} on {record.get('host', '')}"
+    return (
+        f"{record.get('commit', '')[:12]} at {record.get('recorded_at', '')} on {record.get('host', '')}"
+        f" (backend_jobs={record.get('backend_jobs', 'unknown')},"
+        f" vitest_max_workers={record.get('vitest_max_workers', 'unknown')})"
+    )
 
 
 def main():

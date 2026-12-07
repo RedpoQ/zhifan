@@ -224,7 +224,12 @@ full path: jobs=8 measured 182 s at 13.1 GB against 205 s at 10.5 GB.
 A local run also skips a full stage that CI already passed for the same tree and
 toolchain, recorded under `$HOME/.cache/zf/verify-shared` and keyed on tree
 content plus toolchain content, never on a worktree path. CI is the merge gate
-and never takes that skip.
+and never takes that skip. Worker counts are recorded in the receipt and printed
+with it, but are not part of the key: CI runs `BACKEND_JOBS=4` and
+`VITEST_MAX_WORKERS=4` while a local run defaults to 8 and 8, so keying on them
+made every CI pass for the same tree unmatchable locally. The skip is a local
+convenience, never merge evidence, and the recorded counts are what a reader
+checks when a reused result is in question.
 
 On a local rerun, `bash scripts/verify.sh --reuse-local full` keeps the full
 plan and reuses matching docs, full backend, and full frontend passes from the
