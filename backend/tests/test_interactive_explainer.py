@@ -28,6 +28,8 @@ from typing import Any
 
 import pytest
 
+from tests.support.database_bytes import checkpointed_bytes
+
 from app.services import artifact_service
 from app.services import interactive_explainer_service as explainer
 from app.services import model_access
@@ -593,7 +595,7 @@ def test_get_unit_explanation_is_read_only(
 ) -> None:
     model = _stub_model(monkeypatch, [INTERACTIVE_RESPONSE])
     explainer.get_or_generate_unit_explanation(learning_unit_id=UNIT_ID, db_path=db_path)
-    before = db_path.read_bytes()
+    before = checkpointed_bytes(db_path)
 
     cached = explainer.get_unit_explanation(learning_unit_id=UNIT_ID, db_path=db_path)
 
@@ -601,7 +603,7 @@ def test_get_unit_explanation_is_read_only(
     assert cached["status"] == "cache_hit"
     assert cached["artifact"]["artifactId"]
     assert cached["artifact"]["document"]["complexity"] == "interactive"
-    assert db_path.read_bytes() == before
+    assert checkpointed_bytes(db_path) == before
 
 
 def test_get_envelope_fills_a_legacy_record_without_writing(
@@ -638,11 +640,11 @@ def test_get_envelope_fills_a_legacy_record_without_writing(
         artifact_id=artifact_id,
         db_path=db_path,
     )
-    before = db_path.read_bytes()
+    before = checkpointed_bytes(db_path)
 
     envelope = explainer.get_unit_explanation(learning_unit_id=UNIT_ID, db_path=db_path)
 
-    assert db_path.read_bytes() == before, "the GET DTO must not write"
+    assert checkpointed_bytes(db_path) == before, "the GET DTO must not write"
     assert set(envelope) == {
         "status",
         "complexity",
@@ -856,11 +858,11 @@ def test_get_projects_a_known_legacy_script_without_writing(
         artifact_id=artifact_id,
         db_path=db_path,
     )
-    before = db_path.read_bytes()
+    before = checkpointed_bytes(db_path)
 
     envelope = explainer.get_unit_explanation(learning_unit_id=UNIT_ID, db_path=db_path)
 
-    assert db_path.read_bytes() == before, "projection must not write the row"
+    assert checkpointed_bytes(db_path) == before, "projection must not write the row"
     projected = envelope["artifact"]["document"]["html"]
     assert projected != legacy_html
     assert explainer._EXECUTABLE_SCRIPT in projected
@@ -1316,30 +1318,30 @@ def test_workbench_cache_read_reports_model_setup_only_on_a_miss(
     path = "/api/artifacts/explainers"
     params = {"studyThreadId": THREAD_ID}
     checked = {**params, "checkModel": "true"}
-    before = db_path.read_bytes()
+    before = checkpointed_bytes(db_path)
 
     missed = client.get(path, params=checked)
     assert missed.status_code == 503, missed.text
     assert missed.json()["detail"] == model_access.ModelUnavailable("no_profile").body()
     assert client.get(path, params=params).status_code == 404
     assert _explainer_row_count(db_path) == 0
-    assert db_path.read_bytes() == before
+    assert checkpointed_bytes(db_path) == before
 
     model = _stub_model(monkeypatch, [INTERACTIVE_RESPONSE if bound else NO_MATERIAL_RESPONSE])
     available = client.get(path, params=checked)
     assert available.status_code == 404, available.text
     assert available.json()["detail"]["code"] == "RESOURCE_NOT_FOUND"
     assert model.calls == []
-    assert db_path.read_bytes() == before
+    assert checkpointed_bytes(db_path) == before
 
     generated = client.post(path, json=params)
     assert generated.status_code == 200, generated.text
     _refuse_model(monkeypatch)
-    before = db_path.read_bytes()
+    before = checkpointed_bytes(db_path)
     cached = client.get(path, params=checked)
     assert cached.status_code == 200, cached.text
     assert cached.json()["artifact"]["artifactId"] == generated.json()["artifact"]["artifactId"]
-    assert db_path.read_bytes() == before
+    assert checkpointed_bytes(db_path) == before
 
 
 def test_no_material_get_before_generation_is_404_not_422(db_path: Path) -> None:

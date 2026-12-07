@@ -86,7 +86,6 @@ RAW_BYTE_COMPARISONS: dict[str, int] = {
     "test_goal_completion_confirmations.py": 6,
     "test_goal_progress_projection.py": 2,
     "test_goals_api.py": 6,
-    "test_interactive_explainer.py": 6,
     "test_migration_ledger.py": 4,
     "test_migrations_versioned.py": 2,
     "test_no_key_recall.py": 6,
