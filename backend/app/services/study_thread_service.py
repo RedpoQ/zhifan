@@ -83,12 +83,11 @@ from app.services.study_thread_scope import (
     require_source,
     source_json,
     source_kind,
-    source_status,
 )
 from app.storage import database as storage_database
 from app.storage.study_thread_repository import (
     UNSET,
-    find_threads_for_unit,
+    get_current_unit_thread,
     get_thread as _get_thread_row,
     insert_thread,
     list_threads as _list_thread_rows,
@@ -216,6 +215,7 @@ def _write_thread_in_tx(
     start_conversation: str | None,
     requested_note: str | None,
     timestamp: str,
+    explicit_start: bool,
 ) -> sqlite3.Row:
     """Write the thread and the note and conversation it starts with.
 
@@ -257,6 +257,7 @@ def _write_thread_in_tx(
         next_action=None,
         created_at=timestamp,
         updated_at=timestamp,
+        explicit_start=explicit_start,
     )
     return require_thread(conn, identifier)
 
@@ -332,6 +333,7 @@ def create_thread(
             start_conversation=start_conversation,
             requested_note=requested_note,
             timestamp=timestamp,
+            explicit_start=True,
         )
         result = {
             "status": APPLIED,
@@ -367,27 +369,6 @@ def _require_unit_source(source: Mapping[str, Any] | None) -> dict[str, Any]:
             "按资料单元打开需要 documentId 和 learningUnitId。",
         )
     return normalized
-
-
-def _current_unit_thread(
-    conn: sqlite3.Connection, frozen_source: Mapping[str, Any]
-) -> sqlite3.Row | None:
-    """The thread this unit already has, if its frozen binding is still current.
-
-    Reuse is decided by the binding, not by the caller's key: a stored pointer
-    that still resolves to ``ready`` *is* this unit's thread. A reprocessed
-    document leaves the old pointer ``unlocatable``, so it is not reused and the
-    fresh open carries the new revision — an old revision is never silently
-    attached to a reprocessed document.
-    """
-    for row in find_threads_for_unit(
-        conn,
-        document_id=str(frozen_source["documentId"]),
-        learning_unit_id=str(frozen_source["learningUnitId"]),
-    ):
-        if source_status(conn, load_json(row["source_json"], None))[0] == "ready":
-            return row
-    return None
 
 
 def open_unit_thread(
@@ -442,7 +423,11 @@ def open_unit_thread(
         if replayed is not None:
             return replayed
         frozen_source = freeze_source(conn, normalized_source)
-        existing = _current_unit_thread(conn, frozen_source)
+        existing = get_current_unit_thread(
+            conn,
+            document_id=frozen_source["documentId"],
+            learning_unit_id=frozen_source["learningUnitId"],
+        )
         if existing is not None:
             result = {
                 "status": REUSED,
@@ -463,6 +448,7 @@ def open_unit_thread(
             start_conversation=None,
             requested_note=None,
             timestamp=timestamp,
+            explicit_start=False,
         )
         result = {
             "status": APPLIED,

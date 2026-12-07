@@ -387,6 +387,17 @@ def test_legacy_upgrade_stable_and_honest_about_unknowns():
             assert conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == 0
             conn.execute(f"DROP TABLE {table}")
         conn.execute("DROP INDEX uq_learning_units_grounding")
+        # #407 adds a view, its triggers and a projection table. A file from
+        # before that migration never had them, and SQLite refuses to drop a
+        # column a view still reads, so remove them to reach the legacy shape.
+        for (name,) in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'trigger' AND ("
+            "sql LIKE '%study_thread_current_bindings%'"
+            " OR sql LIKE '%study_thread_ready_bindings%')"
+        ).fetchall():
+            conn.execute(f"DROP TRIGGER IF EXISTS {name}")
+        conn.execute("DROP VIEW IF EXISTS study_thread_ready_bindings")
+        conn.execute("DROP TABLE IF EXISTS study_thread_current_bindings")
         for table, column in [("documents", "current_content_revision_id"), ("learning_units", "content_revision_id"),
                               ("questions", "instrument_snapshot_json"), ("answer_attempts", "observation_context_json")]:
             conn.execute(f"ALTER TABLE {table} DROP COLUMN {column}")

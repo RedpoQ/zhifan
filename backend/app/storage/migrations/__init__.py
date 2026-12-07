@@ -203,6 +203,7 @@ def _load_registry() -> tuple[Migration, ...]:
     from .m0576_artifact_revision_cas import MIGRATION as artifact_revision_cas
     from .m0577_pack_card_release_identity import MIGRATION as pack_card_release_identity
     from .m0578_state_invariants import MIGRATION as state_invariants
+    from .m0579_study_thread_current_bindings import MIGRATION as study_thread_current_bindings
 
     return (
         activity_observation,
@@ -239,6 +240,7 @@ def _load_registry() -> tuple[Migration, ...]:
         artifact_revision_cas,
         pack_card_release_identity,
         state_invariants,
+        study_thread_current_bindings,
     )
 
 

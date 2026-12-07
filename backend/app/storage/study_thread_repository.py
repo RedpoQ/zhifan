@@ -71,14 +71,17 @@ def insert_thread(
     updated_at: str,
     review_session_id: str | None = None,
     deleted_at: str | None = None,
+    explicit_start: bool = False,
 ) -> None:
+    explicit_column = ", explicit_start" if explicit_start else ""
+    explicit_value = ", 1" if explicit_start else ""
     conn.execute(
-        """
+        f"""
         INSERT INTO study_threads (
           id, title, problem_statement, checkpoint_summary, next_action,
           revision, source_json, note_id, conversation_id, review_session_id,
-          deleted_at, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+          deleted_at, created_at, updated_at{explicit_column}
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?{explicit_value});
         """,
         (
             id, title, problem_statement, checkpoint_summary, next_action,
@@ -203,6 +206,19 @@ def list_threads(
             params,
         )
     )
+
+
+def get_current_unit_thread(
+    conn: sqlite3.Connection, *, document_id: str, learning_unit_id: str
+) -> sqlite3.Row | None:
+    return conn.execute(
+        """
+        SELECT t.* FROM study_thread_current_bindings AS binding
+        JOIN study_threads AS t ON t.id = binding.thread_id
+        WHERE binding.document_id = ? AND binding.learning_unit_id = ?
+        """,
+        (document_id, learning_unit_id),
+    ).fetchone()
 
 
 def find_threads_for_unit(

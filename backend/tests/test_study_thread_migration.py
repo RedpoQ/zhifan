@@ -174,7 +174,7 @@ def test_fresh_database_creates_the_thread_tables_and_records_the_step(db_path: 
     assert [row for row in violations] == []
 
 
-def test_the_step_declares_the_only_study_tables_in_the_database(db_path: Path) -> None:
+def test_each_study_table_is_declared_by_its_migration(db_path: Path) -> None:
     with closing(database.get_connection(db_path)) as conn:
         study_tables = {
             row["name"]
@@ -183,7 +183,7 @@ def test_the_step_declares_the_only_study_tables_in_the_database(db_path: Path) 
                 " AND name LIKE 'study_thread%'"
             )
         }
-    assert study_tables == set(TABLES)
+    assert study_tables == {table for table in migrations.created_tables() if table.startswith("study_thread")}
 
 
 def test_the_closed_sets_are_the_ones_the_service_compiles_against() -> None:
@@ -198,21 +198,18 @@ def test_the_closed_sets_are_the_ones_the_service_compiles_against() -> None:
 
 
 def test_a_legacy_database_gains_the_tables_without_rewriting_existing_rows(
-    db_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Upgrade path: drop the step's objects, keep the ledger at 0019, restart."""
+    db_path = tmp_path / "index" / "zhifan.sqlite3"
+    before = tuple(migration for migration in migrations.registered() if migration.version < STEP)
+    with monkeypatch.context() as patch:
+        patch.setattr(migrations, "registered", lambda: before)
+        database.init_database(db_path)
     _seed_note(db_path)
 
-    with closing(database.get_connection(db_path)) as conn:
-        for table in (
-            "study_thread_receipts",
-            "study_thread_challenges",
-            "study_thread_checkpoints",
-            "study_threads",
-        ):
-            conn.execute(f"DROP TABLE {table}")
-        conn.execute("DELETE FROM schema_migrations WHERE version = ?", (STEP,))
-        conn.commit()
+    with database.readonly_connection(db_path) as conn:
+        tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+        assert set(TABLES).isdisjoint(tables)
 
     database.init_database(db_path)
 
@@ -231,7 +228,9 @@ def test_a_legacy_database_gains_the_tables_without_rewriting_existing_rows(
         violations = list(conn.execute("PRAGMA foreign_key_check"))
 
     assert ledger.count(STEP) == 1
+    assert ledger == list(migrations.baseline_and_steps())
     assert set(TABLES) <= tables
+    assert set(migrations.created_tables()) <= tables
     assert note["title"] == "汇报讲稿"
     assert violations == []
 

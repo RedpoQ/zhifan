@@ -292,6 +292,17 @@ def _reconstruct_pre_review_task_database(db_path: Path) -> None:
             "idx_questions_objective_version_id",
         ):
             conn.execute(f"DROP INDEX IF EXISTS {index}")
+        # #407 adds a view, its triggers and a projection table. A file from
+        # before that migration never had them, and SQLite refuses to drop a
+        # column a view still reads, so remove them to reach the legacy shape.
+        for (name,) in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'trigger' AND ("
+            "sql LIKE '%study_thread_current_bindings%'"
+            " OR sql LIKE '%study_thread_ready_bindings%')"
+        ).fetchall():
+            conn.execute(f"DROP TRIGGER IF EXISTS {name}")
+        conn.execute("DROP VIEW IF EXISTS study_thread_ready_bindings")
+        conn.execute("DROP TABLE IF EXISTS study_thread_current_bindings")
         for table, column in [
             ("documents", "current_content_revision_id"),
             ("learning_units", "content_revision_id"),
