@@ -14,18 +14,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Iterator
 
-try:
-    import fcntl
-except ImportError:  # pragma: no cover - Windows: the msvcrt branch below runs
-    fcntl = None  # type: ignore[assignment]
-
-try:
-    import msvcrt
-except ImportError:  # pragma: no cover - POSIX: the fcntl branch above runs
-    msvcrt = None  # type: ignore[assignment]
-
 from app.services import backup_offline_scope as scope_mod
 from app.services import backup_service
+from app.services import os_file_lock
 from app.services.backup_offline_scope import (
     DEFAULT_EXCLUDED_CATEGORIES,
     inventory_data_root,
@@ -37,7 +28,6 @@ from app.storage import migrations
 
 _SNAPSHOT_ID_RE = re.compile(r"^backup_\d{8}T\d{6}_[0-9a-f]{8}$")
 _LOCK_FILENAME = ".zhifan-backup.lock"
-_LOCK_CONFLICTS = (errno.EACCES, errno.EAGAIN, getattr(errno, "EWOULDBLOCK", 1), getattr(errno, "EDEADLK", 1), getattr(errno, "EDEADLOCK", 1))
 _ROLLBACK_FILENAME = backup_service.ROLLBACK_NAME
 
 __all__ = ["DEFAULT_EXCLUDED_CATEGORIES", "create_offline_backup", "inventory_data_root",
@@ -151,53 +141,23 @@ def _busy_error(lock_path: Path) -> BackupError:
 def _data_root_lock(lock_path: Path) -> Iterator[None]:
     """Hold the data root exclusively; a second operation gets BACKUP_BUSY.
 
-    ``flock`` and ``msvcrt.locking`` are OS locks owned by an open handle: exclusive by
-    construction, and dropped by the kernel when the holder dies, so a crashed backup
-    never leaves the data root locked. The old ``if fcntl is not None`` skipped all of it
-    on Windows — the platform this ships on — and let a backup and a restore rewrite the
-    same database. With neither primitive the lock file is created atomically instead
-    (``O_CREAT | O_EXCL``), though that one outlives a killed holder.
+    The exclusion itself is ``app.services.os_file_lock``: an OS lock owned by an open
+    handle, dropped by the kernel when the holder dies, so a crashed backup never leaves
+    the data root locked. It used to be implemented here; the per-answer claim in
+    ``study_thread_challenge_feedback`` needs the same primitive across processes, and
+    two copies of it would be two answers to one rule. What stays local is the backup
+    error vocabulary: a conflict is ``BACKUP_BUSY`` with the lock path.
     """
-    if fcntl is not None or msvcrt is not None:
-        handle = lock_path.open("a+b")
-        try:
-            if fcntl is not None:
-                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-            else:
-                # _locking counts from the current position: byte 0 for every holder.
-                handle.seek(0, os.SEEK_END)
-                if handle.tell() == 0:
-                    handle.write(b"\0")
-                    handle.flush()
-                handle.seek(0)
-                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
-        except OSError as exc:
-            handle.close()
-            if exc.errno not in _LOCK_CONFLICTS:
-                raise
-            raise _busy_error(lock_path) from exc
-        try:
-            yield
-        finally:
-            if fcntl is not None:
-                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
-            else:
-                handle.seek(0)
-                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
-            handle.close()
-        return
     try:
-        descriptor = os.open(lock_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_BINARY", 0), 0o600)
-    except FileExistsError as exc:
+        claim = os_file_lock.ExclusiveFileLock.acquire(lock_path)
+    except os_file_lock.FileLockBusy as exc:
         raise _busy_error(lock_path) from exc
     except OSError as exc:
         raise _map_io_error(exc, "acquire_lock") from exc
-    os.write(descriptor, json.dumps({"pid": os.getpid(), "startedAt": _utc_now()}).encode())
-    os.close(descriptor)
     try:
         yield
     finally:
-        lock_path.unlink(missing_ok=True)
+        claim.release()
 
 
 def create_offline_backup(

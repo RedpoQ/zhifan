@@ -15,7 +15,7 @@ import pytest
 
 from app import version as app_version
 from app.services import backup_offline_service as offline
-from app.services import backup_service, note_service
+from app.services import backup_service, note_service, os_file_lock
 from app.storage import backup_repository as backup_repo
 from app.storage import database, migrations
 from app.storage.repositories import (
@@ -503,8 +503,8 @@ def test_a_second_operation_is_refused_when_the_platform_has_no_fcntl(
     either of them: the second operation has to be told ``BACKUP_BUSY`` while the
     first one holds the data root, in both directions.
     """
-    monkeypatch.setattr(offline, "fcntl", None, raising=False)
-    monkeypatch.setattr(offline, "msvcrt", None, raising=False)
+    monkeypatch.setattr(os_file_lock, "fcntl", None, raising=False)
+    monkeypatch.setattr(os_file_lock, "msvcrt", None, raising=False)
 
     data_root = tmp_path / "sandbox-data"
     db_path, _ids = _seed_rich_installation(data_root)
@@ -583,8 +583,8 @@ def test_the_windows_lock_is_a_non_blocking_byte_range_on_the_shared_file(
             if mode == FakeMsvcrt.LK_NBLCK and holder.get("busy"):
                 raise OSError(errno.EACCES, "Permission denied")
 
-    monkeypatch.setattr(offline, "fcntl", None, raising=False)
-    monkeypatch.setattr(offline, "msvcrt", FakeMsvcrt, raising=False)
+    monkeypatch.setattr(os_file_lock, "fcntl", None, raising=False)
+    monkeypatch.setattr(os_file_lock, "msvcrt", FakeMsvcrt, raising=False)
     data_root = tmp_path / "sandbox-windows-lock"
     data_root.mkdir()
     db_path = data_root / "index" / "zhifan.sqlite3"
