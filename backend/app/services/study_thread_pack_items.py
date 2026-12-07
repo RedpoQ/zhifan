@@ -133,7 +133,6 @@ def normalize_pack(
             {
                 "itemId": f"{pack_id}-item-{index}",
                 "questionId": f"{pack_id}-q-{index}",
-                "cardId": f"pack-card-{pack_id}-q-{index}",
                 "kind": kind,
                 "prompt": prompt,
                 "options": options,
@@ -159,7 +158,7 @@ def normalize_pack(
 #: | --------------------------- | --------- | -------------------------------------------- |
 #: | ``packId``/``threadId``/``unitId`` | yes | identity the submit call and the UI label need; answers nothing |
 #: | ``hint``                    | yes       | the pre-answer nudge the learner may spend; using it is recorded as ``hintUsed``, so it cannot state the answer |
-#: | ``itemId``/``questionId``/``cardId`` | yes | identity the submit call sends back; answers nothing |
+#: | ``itemId``/``questionId`` | yes | identity the submit call sends back; answers nothing |
 #: | ``kind``                    | yes       | chooses the input control (true/false vs single choice) |
 #: | ``prompt``                  | yes       | the question itself; the item is what the answer answers |
 #: | ``options[].key``           | yes       | the value the submit call sends back |
@@ -192,7 +191,6 @@ def pack_learner_delivery(pack: Mapping[str, Any]) -> dict[str, Any]:
             {
                 "itemId": str(item["itemId"]),
                 "questionId": str(item["questionId"]),
-                "cardId": str(item["cardId"]),
                 "kind": str(item["kind"]),
                 "prompt": str(item["prompt"]),
                 "options": [

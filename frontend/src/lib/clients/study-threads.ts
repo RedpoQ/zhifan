@@ -554,11 +554,14 @@ export interface PracticePackOption {
  * （如判断题「两个变量同时变化。」的 takeaway 写的是「两个变量是先后关系。」），
  * 提交前下发等于直接给答案。提交后小结走提交回执
  * `SubmitPracticePackItemResult.noteTakeaway`，不要在这里加回来。
+ *
+ * 这里也**没有** `cardId`（#577）：一个题项不是一张卡，提交前它没有卡片身份；
+ * 作答落在哪个复习目标上由提交回执的 `cardId` 给出，卡片 id 的唯一规则在后端
+ * `release_projection_service.practice_card_id`。
  */
 export interface PracticePackItem {
   itemId: string
   questionId: string
-  cardId?: string
   kind: PracticePackItemKind
   prompt: string
   options: PracticePackOption[]

@@ -4,6 +4,9 @@ from __future__ import annotations
 import sqlite3
 from typing import Any
 
+#: 0577's record of a merged card id; written by the migration, read only here.
+ALIAS_TABLE = "fsrs_card_id_aliases"
+
 
 def create_card(
     conn: sqlite3.Connection,
@@ -28,8 +31,26 @@ def create_card(
     )
 
 
+def resolve_card_id(conn: sqlite3.Connection, card_id: str) -> str:
+    """The card that now carries ``card_id``; the one alias rule (#577).
+
+    0577 merged each historical ``pack-card-*`` card into the release card of its
+    own target and dropped the old row, so the old id is not a card any more. This
+    table is the only place it survives: every read of a card — and every write
+    that names one — comes through here, so an old id and the merged id are the
+    same card instead of each caller guessing at a prefix. An id with no alias is
+    its own card, which leaves every existing caller unchanged.
+    """
+    row = conn.execute(
+        f"SELECT card_id FROM {ALIAS_TABLE} WHERE old_card_id = ?", (card_id,)
+    ).fetchone()
+    return card_id if row is None else str(row["card_id"])
+
+
 def get_card(conn: sqlite3.Connection, card_id: str) -> sqlite3.Row | None:
-    return conn.execute("SELECT * FROM fsrs_cards WHERE id = ?", (card_id,)).fetchone()
+    return conn.execute(
+        "SELECT * FROM fsrs_cards WHERE id = ?", (resolve_card_id(conn, card_id),)
+    ).fetchone()
 
 
 def update_card_after_review(
@@ -61,15 +82,27 @@ def insert_review(
     conn.execute(
         """
         INSERT INTO fsrs_review_history (
-          id, card_id, rating, reviewed_at, previous_stability, previous_difficulty,
-          next_stability, next_difficulty, model_version, params_hash, rating_map_version
+          id, card_id, attempt_id, rating, reviewed_at, previous_stability,
+          previous_difficulty, next_stability, next_difficulty, model_version,
+          params_hash, rating_map_version
         ) VALUES (
-          :id, :card_id, :rating, :reviewed_at, :previous_stability, :previous_difficulty,
-          :next_stability, :next_difficulty, :model_version, :params_hash, :rating_map_version
+          :id, :card_id, :attempt_id, :rating, :reviewed_at, :previous_stability,
+          :previous_difficulty, :next_stability, :next_difficulty, :model_version,
+          :params_hash, :rating_map_version
         )
         """,
         values,
     )
+
+
+def get_review_for_attempt(
+    conn: sqlite3.Connection, card_id: str, attempt_id: str
+) -> sqlite3.Row | None:
+    """The one rating this Attempt already committed on this card, if any."""
+    return conn.execute(
+        "SELECT * FROM fsrs_review_history WHERE card_id = ? AND attempt_id = ?",
+        (card_id, attempt_id),
+    ).fetchone()
 
 
 def list_due_cards(conn: sqlite3.Connection, now: str) -> list[sqlite3.Row]:
@@ -143,7 +176,12 @@ def reviewed_release_targets_since(
 
 
 def list_reviews(conn: sqlite3.Connection, card_id: str) -> list[sqlite3.Row]:
+    """Every rating the card now carrying ``card_id`` has committed.
+
+    Read through :func:`resolve_card_id`, so the history a merged card inherited
+    is reachable through either name.
+    """
     return list(conn.execute(
         "SELECT * FROM fsrs_review_history WHERE card_id = ? ORDER BY reviewed_at, id",
-        (card_id,),
+        (resolve_card_id(conn, card_id),),
     ))

@@ -127,7 +127,14 @@ def sealed_material_free_version(
 
 
 def build_pre_0289_database(path: Path) -> None:
-    """Every registered step except 0289, so the old shape can be compared."""
+    """Every step before 0289, so the old shape can be compared.
+
+    0289 is skipped so the pre-rebuild shape survives; the steps *after* it are
+    skipped too, because a database that stopped before 0289 never ran them and
+    a later step may rely on the relaxed ``fsrs_cards`` shape (#577's 0577 does).
+    The callers upgrade this database again through the real runner, which then
+    applies 0289 and everything after it in version order.
+    """
     connection = database.get_connection(path)
     try:
         connection.executescript(database._get_schema_path().read_text(encoding="utf-8"))
@@ -135,8 +142,9 @@ def build_pre_0289_database(path: Path) -> None:
         connection.commit()
         connection.execute("BEGIN IMMEDIATE")
         for migration in migrations.registered():
-            if migration.version != m0289.VERSION:
-                migration.apply(connection)
+            if migration.version >= m0289.VERSION:
+                break
+            migration.apply(connection)
         connection.commit()
     finally:
         connection.close()
@@ -278,14 +286,25 @@ def test_old_unit_cards_and_their_history_survive_the_rebuild(tmp_path):
             str(row["name"]) for row in connection.execute("PRAGMA table_info(fsrs_cards)")
         ]
         cards_before = row_dump_sha256(connection, "fsrs_cards")
-        history_before = row_dump_sha256(connection, "fsrs_review_history")
+        # Later steps add columns of their own (0577 adds
+        # fsrs_review_history.attempt_id), so the digest keeps the columns this
+        # step's rebuild must preserve and ignores the ones added after it.
+        old_history_columns = [
+            str(row["name"])
+            for row in connection.execute("PRAGMA table_info(fsrs_review_history)")
+        ]
+        history_before = row_dump_sha256(
+            connection, "fsrs_review_history", only=old_history_columns
+        )
 
     database.init_database(pre)
 
     with closing(database.get_connection(pre)) as connection:
         assert "learning_unit_id TEXT NOT NULL" not in table_ddl(connection, "fsrs_cards")
         assert row_dump_sha256(connection, "fsrs_cards", only=old_columns) == cards_before
-        assert row_dump_sha256(connection, "fsrs_review_history") == history_before
+        assert row_dump_sha256(
+            connection, "fsrs_review_history", only=old_history_columns
+        ) == history_before
         assert connection.execute(
             "SELECT COUNT(*) FROM fsrs_cards WHERE objective_version_id IS NOT NULL"
         ).fetchone()[0] == 0, "a migration must not invent an Objective identity"

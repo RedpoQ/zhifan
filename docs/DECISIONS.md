@@ -1349,6 +1349,40 @@ DSH 侧的探测；#170 的「候选必须逐个启用」语义不变。
 后台解析、可恢复进度），那是一个新的产品决定，需要一个新的、有生命周期的状态，而不是把 `parsed`
 从历史里请回来。
 
+## 2026-12-07：题包错题共用资料单元的那一张 FSRS 卡（#577 T12b）
+
+背景：`fsrs_cards` 里并存两套卡片命名空间。标准答题、到期复习与写守卫都按「复习目标」的
+`release:<unit>` / `release:objective:<版本>` 找卡（#289 的 `review_target` + `release_projection_service`），
+而结构化题包给每个题项造了 `pack-card-<pack>-q-<n>`，按题项各自推进一条 FSRS 计划。同一个资料单元因此
+可能同时有三四张卡：到期队列把其中任意一张派给学习者，写守卫却按目标判归属，同一道题的作答回执与今日
+队列指向的卡可以不是同一张（R-02 / O-04）。
+
+决定：
+
+- **卡片身份只有一个定义**：`release_projection_service.practice_card_id`
+  （`release:<unit>` / `release:objective:<版本>`）。题包作答经
+  `record_answer_for_release_in_connection` 排期，与标准答题、线程挑战同一条路径；题包不再给题项编卡片 id，
+  下发的 `PracticePackItem` 不含 `cardId`，提交回执里的 `cardId` 是这张单元卡。
+- **同一 `(answer_attempt, rating)` 只算一次**：`fsrs_review_history.attempt_id` 记录评分来自哪个 Attempt，
+  `(card_id, attempt_id)` 上有部分唯一索引；重放返回已提交的卡，不重复推进计划、不改 `due_at`、不写第二条历史。
+- **历史 `pack-card-*` 收敛，不删除复习历史**：`m0577_pack_card_release_identity` 把每张历史题包卡并进它
+  自己目标的 release 卡——复习历史与 `release_review_attempts` 改成指向新卡，被并卡取**较晚的一次排期**
+  （`last_review_at` 大者）与两者 `review_count` 之和，`created_at` 保留目标卡的。无力化身份（两个目标都为 NULL）
+  的残留行会让迁移直接失败，而不是悄悄留成孤儿。
+
+被影响的存量范围与数据行为变化：
+
+- 存量库里真实存在的 `pack-card-*` 行会被合并；`fsrs_review_history` 的行数**不减**，只有 `card_id` 变。
+  空库升级是纯 no-op（没有可并的行）。
+- 新作答不再产生 `pack-card-*`。同一个单元的多道题包题共用一张卡：三分钟窗口内的重复作答只推进一次计划
+  （这是 `derive_release` 与写守卫一直用的窗口规则，题包以前绕过了它）。
+- 历史冻结题包 JSON（`study_thread_receipts.result_json`）里仍留着当年的 `cardId` 字符串。它是 write-once
+  回放缓存，不是卡片归属来源；下发投影不再读它，也不再对一个题项报出卡片 id。
+
+不做/失效边界：不换 FSRS 算法与库，不合并语义不同的记忆单元（unit 目标与 objective 目标仍是两张卡），
+不动 `study_thread_receipts` 的保护触发器。`scripts/verify-desktop-cua.py` 的第 6/8 步仍按「每题一张卡」的旧
+命名空间推导期望，需要 Windows 便携包 lane 重写；本轮没有运行它，不把它当作已验证。
+
 ## 2026-12-07：测试不得写真实用户目录，这条改成机器判定
 
 背景：上一轮发现后端测试能通过两条路径写到开发者真实的 `~/.zhifan`：一条是把
@@ -1380,3 +1414,33 @@ DSH 侧的探测；#170 的「候选必须逐个启用」语义不变。
 后果与失效边界：`CONFIG_FILE` 这个名字不再是常量，任何 `from app.services.config_dir import
 CONFIG_FILE` 会直接导入失败——这是有意的收缩。指纹比对按字节比，所以会话期间真实 `data/` 或
 `~/.zhifan` 被别的东西写（例如同时开着桌面应用）也会红；那时应当停并发，而不是放宽守卫。
+
+## 2026-12-08：题包卡片身份收敛留下的旧 id 保留在别名表里（#577 复审）
+
+背景：上一轮的 #577 收敛把历史 `pack-card-*` 卡的复习历史与 `release_review_attempts` 改指到目标卡，
+然后**删掉了旧卡行**。历史评分行没丢，但旧卡各自的 FSRS 状态再也无法从任何 id 反查——不可逆的数据删除
+属于人的决策边界，所以这一轮把删除改成可解析的合并。
+
+决定：
+
+- `m0577_pack_card_release_identity` 在删旧卡行之前，把每一对「旧卡 id → 目标卡 id」写进
+  `fsrs_card_id_aliases(old_card_id PK, card_id, source_migration, migrated_at)`，`source_migration`
+  记下是哪一步做的合并。表在建库时就存在（即使没有可并的卡），所以空库升级仍是纯 no-op。
+  `old_card_id` 不设外键（它指向的行已经删了），`card_id` 设 `RESTRICT` 外键，别名不可能活过它指向的卡。
+- **只有一个解析入口**：`fsrs_repository.resolve_card_id(conn, card_id)`。卡片的读（`get_card`、
+  `list_reviews`）与评分写（`record_rating_in_connection`）都经它，所以旧 id 与合并后的 id 指向同一张卡，
+  任何调用方都不按前缀自己猜。没有别名行的 id 解析到自己，存量调用行为不变。
+- **为什么这是收敛而不是删除**：卡片身份收敛的目标是「一个复习目标一张卡」，内存状态必须落到那一张上，
+  所以旧卡行不会保留；但「旧 id 还指得回那张卡」是收敛的一部分——复习历史与 `release_review_attempts`
+  的行数不减，评分不重算，旧 id 仍能打开它继承来的历史与计划。删除会丢的是这条可追溯性，不是行数。
+
+被影响的存量范围与数据行为变化：
+
+- 升级后旧卡 id 是**别名**而不是卡：`fsrs_card_id_aliases` 里有行的 id 读卡返回目标卡，
+  `list_reviews(旧 id)` 返回合并后卡的全部历史。写入走旧 id 会推进目标卡，不会再产生 `pack-card-*` 行。
+- 别名表被删或被改指时，解析跟着表走（`test_pack_card_identity_migration` 的正向/负向两条用例：
+  删行后旧 id 解析到自己且读不到卡，改指后解析到被指的那张卡）。
+
+不做/失效边界：别名只有一跳（`pack-card-*` → `release:*`），一次性合并，不做链式解析；不建按天/按目标的
+反查索引（当前没有这种读法）；不换 FSRS 算法与库；不删任何历史行；不改 `0576`、不动
+`study_thread_receipts`。

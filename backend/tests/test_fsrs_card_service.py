@@ -145,3 +145,35 @@ def test_review_time_uses_elapsed_utc_and_rejects_naive_time(db_path: Path) -> N
                for row in service.list_reviews("utc", db_path=db_path))
     with pytest.raises(service.FsrsCardError, match="timezone"):
         service.record_rating("utc", 2, db_path=db_path, now=datetime(2026, 11, 20))
+
+
+def test_one_attempt_cannot_advance_the_same_card_twice(db_path: Path) -> None:
+    """#577 acceptance 3: the same ``(answer_attempt, rating)`` is one fact.
+
+    A retried submission repays nothing: the card, its plan and its history stay
+    exactly as the first commit left them. A *different* Attempt is a different
+    fact and still rates the card.
+    """
+    service.create_card("unit-a", db_path=db_path, card_id="one-attempt")
+    first_at = datetime(2026, 11, 15, 10, 30, tzinfo=UTC)
+    committed = service.record_rating(
+        "one-attempt", 1, db_path=db_path, now=first_at, attempt_id="attempt-1"
+    )
+
+    replayed = service.record_rating(
+        "one-attempt", 1, db_path=db_path,
+        now=first_at + timedelta(hours=4), attempt_id="attempt-1",
+    )
+    assert replayed == committed
+    assert replayed["review_count"] == 1
+    assert replayed["due_at"] == committed["due_at"]
+    history = service.list_reviews("one-attempt", db_path=db_path)
+    assert [row["rating"] for row in history] == [1]
+    assert [row["attempt_id"] for row in history] == ["attempt-1"]
+
+    later = service.record_rating(
+        "one-attempt", 3, db_path=db_path,
+        now=first_at + timedelta(days=1), attempt_id="attempt-2",
+    )
+    assert later["review_count"] == 2
+    assert [row["rating"] for row in service.list_reviews("one-attempt", db_path=db_path)] == [1, 3]

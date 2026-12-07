@@ -53,7 +53,6 @@ PACK = {
         {
             "itemId": "practice-pack-523fixture-item-1",
             "questionId": "practice-pack-523fixture-q-1",
-            "cardId": "pack-card-practice-pack-523fixture-q-1",
             "kind": "true_false",
             "prompt": (
                 "在分层架构中，依赖方向只能从外层指向内层，"
@@ -68,7 +67,6 @@ PACK = {
         {
             "itemId": "practice-pack-523fixture-item-2",
             "questionId": "practice-pack-523fixture-q-2",
-            "cardId": "pack-card-practice-pack-523fixture-q-2",
             "kind": "single_choice",
             "prompt": "要检验业务规则有没有漏到外层，可以采用的判据是：删掉适配层之后，观察领域层出现什么结果。",
             "options": [
@@ -81,7 +79,6 @@ PACK = {
         {
             "itemId": "practice-pack-523fixture-item-3",
             "questionId": "practice-pack-523fixture-q-3",
-            "cardId": "pack-card-practice-pack-523fixture-q-3",
             "kind": "single_choice",
             "prompt": (
                 "资料中提到的最容易犯的错，是把业务判断写在适配层。"

@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import sqlite3
-from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
@@ -588,39 +587,35 @@ def _record_pack_observation_in_tx(
     return str(write.observation.get("id") or "")
 
 
-def _schedule_fsrs_review_in_tx(
+def _schedule_answer_in_tx(
     conn: sqlite3.Connection,
     *,
     unit_id: str,
-    card_id: str,
-    result: str,
+    attempt_id: str,
     hint_used: bool,
-    timestamp: str,
+    replayed: bool,
 ) -> dict[str, Any]:
-    """Ensure one FSRS card exists and record this submission's rating in-tx.
+    """Schedule this submission on the card its review target owns (#577).
 
-    The result/hint -> rating mapping is owned by ``release_projection_service``:
-    the same answer submitted through the standard answer path scores the same
-    way, so a hinted correct answer is Hard here as well (#393). The rating is
-    stamped with the submission's own timestamp, so the card, its history and the
-    learning observation all describe one moment.
+    The pack answers through the release owner, exactly like the standard answer
+    path and the study-thread challenge: the same Question therefore writes the
+    same card wherever it is answered, and the result/hint -> rating rule (#393)
+    is that owner's ``practice_rating``, not a second copy. The card id comes from
+    ``release_projection_service.practice_card_id``; this module spells none.
     """
-    occurred_at = datetime.fromisoformat(timestamp)
+    release_projection_service.record_answer_for_release_in_connection(
+        conn, attempt_id, hint_used=hint_used, review_card_id=None, replayed=replayed
+    )
+    card_id = release_projection_service.practice_card_id(learning_unit_id=unit_id)
     card = fsrs_card_service.get_card_in_connection(conn, card_id)
     if card is None:
-        card = fsrs_card_service.create_card_in_connection(
-            conn, unit_id, card_id=card_id, now=occurred_at
-        )
-    rated = fsrs_card_service.record_rating_in_connection(
-        conn,
-        card_id,
-        release_projection_service.practice_rating(result, hint_used),
-        now=occurred_at,
-    )
+        # The target is not reviewable right now (hidden or superseded unit);
+        # the submission is still recorded, but nothing was scheduled.
+        return {"cardId": card_id, "dueAt": None, "state": None, "scheduled": False}
     return {
-        "cardId": str(rated["id"]),
-        "dueAt": rated.get("due_at"),
-        "state": rated.get("state"),
+        "cardId": card_id,
+        "dueAt": card.get("due_at"),
+        "state": card.get("state"),
         "scheduled": True,
     }
 
@@ -718,13 +713,12 @@ def submit_practice_pack_item(
                 idempotency_key=key,
                 timestamp=timestamp,
             )
-            review = _schedule_fsrs_review_in_tx(
+            review = _schedule_answer_in_tx(
                 conn,
                 unit_id=str(pack["unitId"]),
-                card_id=str(item["cardId"]),
-                result=result,
+                attempt_id=answer_result.attempt_id,
                 hint_used=hint,
-                timestamp=timestamp,
+                replayed=answer_result.replayed,
             )
 
         result_payload = {
@@ -732,7 +726,11 @@ def submit_practice_pack_item(
             "itemId": str(item["itemId"]),
             "questionId": str(item["questionId"]),
             "unitId": str(pack["unitId"]),
-            "cardId": str(item["cardId"]),
+            # The card this item's answer is filed under (#577): the unit's own
+            # review target, never an id the pack invented for the item.
+            "cardId": release_projection_service.practice_card_id(
+                learning_unit_id=str(pack["unitId"])
+            ),
             "result": result,
             "selectedKey": selected,
             "selectedLabel": str(option_map[selected]["label"]),

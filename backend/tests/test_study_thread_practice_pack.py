@@ -11,6 +11,7 @@ path's own rule (#393), so the same submission scores the same way on both paths
 from __future__ import annotations
 
 import json
+import time
 from contextlib import closing
 from pathlib import Path
 
@@ -126,6 +127,32 @@ def _seed_source(db_path: Path) -> dict[str, str]:
     }
 
 
+def _seed_unit(db_path: Path, unit_id: str) -> dict[str, str]:
+    """Another LearningUnit of the same document: its own card, its own window.
+
+    A review target is a Unit (#577), so legs that must each start from a card
+    with no history need one unit each.
+    """
+    with _conn(db_path) as conn:
+        conn.execute(
+            """
+            INSERT INTO learning_units
+              (id, document_id, title, summary, key_points_json, difficulties_json,
+               source_refs_json, content_revision_id, status, created_at, updated_at)
+            VALUES (?,'doc-1',?,'摘要','[]','[]','[{"chunkId":"chunk-1"}]','rev-1','active',
+                    '2026-01-01T00:00:00+00:00','2026-01-01T00:00:00+00:00')
+            """,
+            (unit_id, f"图 3（{unit_id}）"),
+        )
+        conn.commit()
+    return {
+        "documentId": "doc-1",
+        "learningUnitId": unit_id,
+        "chunkId": "chunk-1",
+        "contentRevisionId": "rev-1",
+    }
+
+
 def _create_thread(db_path: Path, *, key: str = "thread-1", **overrides) -> dict:
     payload: dict = {"problem_statement": "讲清图 3 的因果链", "idempotency_key": key}
     payload.update(overrides)
@@ -231,13 +258,14 @@ def test_generate_persists_questions_and_replays_from_cache(
     assert pack["hint"] == RAW_PACK["hint"]
     assert [item["kind"] for item in pack["items"]] == ["true_false", "single_choice"]
     for item in pack["items"]:
-        assert item["itemId"] and item["questionId"] and item["cardId"]
+        # #577: a pack item is a Question, not a card. The card it files under is
+        # the unit's review target, which the submit receipt reports.
+        assert item["itemId"] and item["questionId"]
         # The delivered pack is the pre-submit projection (#524 F1): the frozen
         # answer key stays on the server, and the option text is what is sent.
         assert set(item) == {
             "itemId",
             "questionId",
-            "cardId",
             "kind",
             "prompt",
             "options",
@@ -382,13 +410,16 @@ def test_submit_judges_writes_weakness_and_schedules_review(
     assert wrong["weaknessItemId"] is not None
     assert wrong["observationId"] is not None
     assert wrong["review"]["scheduled"] is True
-    assert wrong["review"]["cardId"] == sc["cardId"]
-    card = fsrs_card_service.get_card(sc["cardId"], db_path=db_path)
+    # #577: the pack answer files under the unit's review card, the same id the
+    # release queue and the standard answer path use.
+    assert wrong["review"]["cardId"] == "release:unit-1"
+    assert wrong["cardId"] == "release:unit-1"
+    card = fsrs_card_service.get_card("release:unit-1", db_path=db_path)
     assert card is not None
     assert card["state"] == "review"
     assert card["due_at"] is not None
     # A wrong answer is Again in the FSRS history, not just any scheduled review.
-    assert _ratings(db_path, sc["cardId"]) == [1]
+    assert _ratings(db_path, "release:unit-1") == [1]
     with _conn(db_path) as conn:
         weakness = conn.execute(
             "SELECT review_status FROM weakness_items WHERE id = ?",
@@ -396,8 +427,10 @@ def test_submit_judges_writes_weakness_and_schedules_review(
         ).fetchone()
     assert weakness is not None and weakness["review_status"] == "pending"
 
-    # Hint used on a correct answer is hint-dependency evidence + review.
-    hint_thread = _create_thread(db_path, key="thread-hint", source=source)
+    # Hint used on a correct answer is hint-dependency evidence + review. One unit
+    # holds one card, so this leg needs a target of its own.
+    hint_source = _seed_unit(db_path, "unit-2")
+    hint_thread = _create_thread(db_path, key="thread-hint", source=hint_source)
     hint_pack = _generate(db_path, hint_thread["id"], monkeypatch)["pack"]
     hint_tf = next(item for item in hint_pack["items"] if item["kind"] == "true_false")
     hinted = study_thread_service.submit_practice_pack_item(
@@ -414,7 +447,7 @@ def test_submit_judges_writes_weakness_and_schedules_review(
     assert hinted["review"]["scheduled"] is True
     # #393: a hint is an answer condition, not a failure. The same fact on the
     # standard answer path is Hard, so the pack path must store Hard too.
-    assert _ratings(db_path, hint_tf["cardId"]) == [2]
+    assert _ratings(db_path, "release:unit-2") == [2]
     assert hinted["weaknessEvidence"] == "hint_dependency"
     with _conn(db_path) as conn:
         observation = conn.execute(
@@ -433,7 +466,7 @@ def test_submit_judges_writes_weakness_and_schedules_review(
         hint_used=True,
     )
     assert replay_hinted["status"] == "already_applied"
-    assert _ratings(db_path, hint_tf["cardId"]) == [2]
+    assert _ratings(db_path, "release:unit-2") == [2]
 
 
 def test_both_practice_paths_score_one_submission_the_same_way(
@@ -448,14 +481,15 @@ def test_both_practice_paths_score_one_submission_the_same_way(
     """
     source = _seed_source(db_path)
 
-    def pack_item(thread_key: str) -> tuple[dict, dict]:
-        thread = _create_thread(db_path, key=thread_key, source=source)
+    def pack_item(thread_key: str, unit_id: str) -> tuple[dict, dict, str]:
+        unit_source = _seed_unit(db_path, unit_id)
+        thread = _create_thread(db_path, key=thread_key, source=unit_source)
         pack = _generate(db_path, thread["id"], monkeypatch)["pack"]
         return thread, next(
             item for item in pack["items"] if item["kind"] == "true_false"
-        )
+        ), f"release:{unit_id}"
 
-    wrong_thread, wrong_item = pack_item("thread-control-wrong")
+    wrong_thread, wrong_item, wrong_card = pack_item("thread-control-wrong", "unit-2")
     wrong = study_thread_service.submit_practice_pack_item(
         wrong_thread["id"],
         wrong_item["itemId"],
@@ -464,7 +498,7 @@ def test_both_practice_paths_score_one_submission_the_same_way(
         selected_key="true",
     )
     assert wrong["result"] == "wrong"
-    assert _ratings(db_path, wrong_item["cardId"]) == [1]  # Again
+    assert _ratings(db_path, wrong_card) == [1]  # Again
     with _conn(db_path) as conn:
         wrong_observation = conn.execute(
             "SELECT hint_used FROM learning_observations WHERE id = ?",
@@ -472,7 +506,7 @@ def test_both_practice_paths_score_one_submission_the_same_way(
         ).fetchone()
     assert wrong_observation is not None and wrong_observation["hint_used"] == 0
 
-    hint_thread, hint_item = pack_item("thread-control-hint")
+    hint_thread, hint_item, hint_card = pack_item("thread-control-hint", "unit-3")
     hinted = study_thread_service.submit_practice_pack_item(
         hint_thread["id"],
         hint_item["itemId"],
@@ -483,7 +517,7 @@ def test_both_practice_paths_score_one_submission_the_same_way(
     )
     assert hinted["result"] == "correct"
     assert hinted["hintUsed"] is True
-    assert _ratings(db_path, hint_item["cardId"]) == [2]  # Hard, not Again
+    assert _ratings(db_path, hint_card) == [2]  # Hard, not Again
     with _conn(db_path) as conn:
         hint_observation = conn.execute(
             "SELECT hint_used FROM learning_observations WHERE id = ?",
@@ -590,7 +624,7 @@ def test_submit_rolls_back_when_fsrs_fails_and_retry_lands_once(
 
     original_rate = fsrs_card_service.record_rating_in_connection
 
-    def boom(conn, card_id, rating, *, now=None, desired_retention=0.9):
+    def boom(conn, card_id, rating, *, now=None, desired_retention=0.9, attempt_id=None):
         raise RuntimeError("fsrs write failed")
 
     monkeypatch.setattr(fsrs_card_service, "record_rating_in_connection", boom)
@@ -799,10 +833,10 @@ def test_practice_pack_api_wire_contract(
 
 
 def _pack_item_ids(pack: dict) -> set[str]:
-    """Every id a pack item claims: item, Question row and FSRS card."""
+    """Every id a pack item claims: item and Question row (#577: no card id)."""
     ids: set[str] = set()
     for item in pack["items"]:
-        ids.update({item["itemId"], item["questionId"], item["cardId"]})
+        ids.update({item["itemId"], item["questionId"]})
     return ids
 
 
@@ -1014,12 +1048,14 @@ def test_regenerate_preserves_old_attempt_and_fsrs_rows(
         assert (
             conn.execute("SELECT COUNT(*) FROM weakness_items").fetchone()[0] == 2
         )
+        # #577: both answers file under the one card of the unit, and the second
+        # lands in the first one's three-minute window, so the plan advanced once.
         assert (
             conn.execute("SELECT COUNT(*) FROM fsrs_review_history").fetchone()[0]
-            == 2
+            == 1
         )
         assert (
-            conn.execute("SELECT COUNT(*) FROM fsrs_cards").fetchone()[0] == 2
+            conn.execute("SELECT COUNT(*) FROM fsrs_cards").fetchone()[0] == 1
         )
         assert (
             conn.execute("SELECT COUNT(*) FROM questions").fetchone()[0] == 4
@@ -1088,7 +1124,8 @@ def test_two_regenerate_keys_produce_two_versions_without_pk_collision(
         selected_key="B",
     )
     assert second_answer["result"] == "wrong"
-    assert second_answer["review"]["cardId"] == new_sc["cardId"]
+    # The newest version's answer files under the unit's one card (#577).
+    assert second_answer["review"]["cardId"] == "release:unit-1"
 
     with _conn(db_path) as conn:
         assert conn.execute("SELECT COUNT(*) FROM questions").fetchone()[0] == 6
@@ -1110,9 +1147,14 @@ def test_two_regenerate_keys_produce_two_versions_without_pk_collision(
         assert (
             conn.execute("SELECT COUNT(*) FROM weakness_items").fetchone()[0] == 2
         )
+        # #577: one card per unit; both wrong answers are inside one three-minute
+        # window, so the plan advanced once and the second attempt is history-free.
+        assert (
+            conn.execute("SELECT COUNT(*) FROM fsrs_cards").fetchone()[0] == 1
+        )
         assert (
             conn.execute("SELECT COUNT(*) FROM fsrs_review_history").fetchone()[0]
-            == 2
+            == 1
         )
 
     # Each key's receipt is still a valid replay, including the superseded one.
@@ -1646,3 +1688,87 @@ def test_two_rule_violations_fail_with_their_own_reason(
             ).fetchone()[0]
             == 0
         )
+
+
+# ---------------------------------------------------------------------------
+# #577: the pack answers under the release projection's one card identity
+# ---------------------------------------------------------------------------
+
+
+def test_pack_answer_card_is_the_today_queue_card(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Acceptance 1: pack answer, ``GET /review/today`` and ``POST .../answer`` agree.
+
+    Before #577 the pack wrote ``pack-card-<pack>-q-<n>`` while the queue and the
+    answer guard worked the unit's ``release:<unit>`` card, so the card a learner
+    was handed and the card the answer filed under could differ.
+    """
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from app.api.questions import router as questions_router
+    from app.api.release import router as release_router
+    from app.api.study_threads import router as threads_router
+
+    path = tmp_path / "index" / "zhifan.sqlite3"
+    monkeypatch.setattr(database, "get_default_database_path", lambda: path)
+    database.init_database(path)
+    source = _seed_source(path)
+
+    app = FastAPI()
+    app.include_router(threads_router, prefix="/api")
+    app.include_router(questions_router, prefix="/api")
+    app.include_router(release_router, prefix="/api")
+    api = TestClient(app)
+
+    created = api.post(
+        "/api/study-threads",
+        json={
+            "idempotencyKey": "create-577",
+            "problemStatement": "讲清图 3 的因果链",
+            "sourceRef": source,
+        },
+    )
+    assert created.status_code == 201, created.text
+    thread_id = created.json()["bundle"]["thread"]["id"]
+
+    _fake_pack_generator(monkeypatch)
+    generated = api.post(f"/api/study-threads/{thread_id}/practice-pack", json={})
+    assert generated.status_code == 200, generated.text
+    pack = generated.json()["pack"]
+    assert all("cardId" not in item for item in pack["items"])
+    sc = next(item for item in pack["items"] if item["kind"] == "single_choice")
+
+    submitted = api.post(
+        f"/api/study-threads/{thread_id}/practice-pack/items/{sc['itemId']}/submit",
+        json={"idempotencyKey": "submit-577", "selectedKey": "B"},
+    )
+    assert submitted.status_code == 200, submitted.text
+    receipt = submitted.json()
+    assert receipt["result"] == "wrong"
+    assert receipt["cardId"] == "release:unit-1"
+    assert receipt["review"]["cardId"] == "release:unit-1"
+
+    # The queue hands out that same card — not a second card of the same unit.
+    # An Again rating on a fresh card falls due a few seconds after the review,
+    # so wait for the card to actually be due instead of faking the clock.
+    time.sleep(4)
+    today = api.get("/api/review/today").json()
+    queued = {item["card_id"]: item for item in today["items"]}
+    assert "release:unit-1" in queued
+    assert not [card_id for card_id in queued if card_id.startswith("pack-card")]
+
+    answered = api.post(
+        f"/api/questions/{sc['questionId']}/answer",
+        json={
+            "answer": receipt["correctLabel"],
+            "reviewCardId": "release:unit-1",
+            "expectedReviewDueAt": queued["release:unit-1"]["due_at"],
+            "idempotencyKey": "answer-577",
+        },
+    )
+    assert answered.status_code == 200, answered.text
+    assert answered.json()["result"] == "correct"
+    with _conn(path) as conn:
+        assert [
+            row["id"] for row in conn.execute("SELECT id FROM fsrs_cards ORDER BY id")
+        ] == ["release:unit-1"]

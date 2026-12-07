@@ -201,6 +201,7 @@ def _load_registry() -> tuple[Migration, ...]:
     from .m0553_document_ingestion_status import MIGRATION as document_ingestion_status
     from .m0574_study_thread_receipt_guards import MIGRATION as study_thread_receipt_guards
     from .m0576_artifact_revision_cas import MIGRATION as artifact_revision_cas
+    from .m0577_pack_card_release_identity import MIGRATION as pack_card_release_identity
 
     return (
         activity_observation,
@@ -235,6 +236,7 @@ def _load_registry() -> tuple[Migration, ...]:
         document_ingestion_status,
         study_thread_receipt_guards,
         artifact_revision_cas,
+        pack_card_release_identity,
     )
 
 

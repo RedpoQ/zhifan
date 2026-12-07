@@ -16,6 +16,13 @@ from app.services.study_thread_common import (
 
 
 def _pack_question_id_from_card(card_id: object) -> str | None:
+    """Read-only compatibility for card ids a pre-#577 build wrote.
+
+    The pack no longer gives an item a card of its own, and the 0577 step merges
+    those historical ``pack-card-*`` cards into the release identity, so this
+    projection never creates one. It only keeps an un-migrated row readable (a
+    database opened before the step runs, e.g. a read-only backup).
+    """
     prefix = "pack-card-"
     if isinstance(card_id, str) and card_id.startswith(prefix):
         return card_id[len(prefix):]

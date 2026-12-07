@@ -172,8 +172,14 @@ def record_rating(
     db_path: Path | str,
     now: datetime | None = None,
     desired_retention: float = 0.9,
+    attempt_id: str | None = None,
 ) -> dict[str, object]:
-    """Persist one exact Again/Hard/Good/Easy rating and update its card atomically."""
+    """Persist one exact Again/Hard/Good/Easy rating and update its card atomically.
+
+    ``attempt_id`` makes the write idempotent per Attempt: the same Attempt
+    submitting the same rating again returns the committed card untouched
+    instead of advancing the plan a second time.
+    """
     with connection(Path(db_path)) as conn:
         try:
             conn.execute("BEGIN IMMEDIATE")
@@ -183,6 +189,7 @@ def record_rating(
                 rating,
                 now=now,
                 desired_retention=desired_retention,
+                attempt_id=attempt_id,
             )
             conn.commit()
         except Exception:
@@ -198,18 +205,32 @@ def record_rating_in_connection(
     *,
     now: datetime | None = None,
     desired_retention: float = 0.9,
+    attempt_id: str | None = None,
 ) -> dict[str, object]:
-    """Validate, rate and update one card on the caller's transaction."""
+    """Validate, rate and update one card on the caller's transaction.
+
+    With an ``attempt_id`` the write is the Attempt's own fact: a replay of the
+    same Attempt finds the history row it already committed and returns the card
+    as it stands. The first committed rating stays the record; a replay never
+    advances the FSRS plan, changes ``due_at`` or appends a second history row.
+    """
     if isinstance(rating, bool) or not isinstance(rating, int) or rating not in _RATING_NAMES:
         raise FsrsCardError("rating must be an integer from 1 (Again) through 4 (Easy)")
     reviewed = _utc(now)
     reviewed_text = _text(reviewed)
+    # An id merged away by 0577 names the card that inherited it: the write belongs
+    # to that card, not to a history row under a retired name.
+    card_id = fsrs_repository.resolve_card_id(conn, card_id)
     card = fsrs_repository.get_card(conn, card_id)
     if card is None:
         raise FsrsCardError("FSRS card does not exist")
     _require_supported_versions(
         card["model_version"], card["params_hash"], card["rating_map_version"]
     )
+    if attempt_id is not None and fsrs_repository.get_review_for_attempt(
+        conn, card_id, attempt_id
+    ) is not None:
+        return dict(card)
     previous = None
     elapsed = 0.0
     if card["state"] == "review":
@@ -238,6 +259,7 @@ def record_rating_in_connection(
     fsrs_repository.insert_review(conn, values={
         "id": history_id,
         "card_id": card_id,
+        "attempt_id": attempt_id,
         "rating": rating,
         "reviewed_at": reviewed_text,
         "previous_stability": previous.stability if previous else None,

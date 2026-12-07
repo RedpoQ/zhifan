@@ -388,7 +388,9 @@ def _record_card_review(
     *, rating: int | None,
 ) -> None:
     if rating is not None:
-        fsrs_card_service.record_rating_in_connection(conn, card_id, rating, now=occurred_at)
+        fsrs_card_service.record_rating_in_connection(
+            conn, card_id, rating, now=occurred_at, attempt_id=attempt_id
+        )
     fsrs_repository.insert_release_review_attempt(
         conn,
         attempt_id=attempt_id,
@@ -420,6 +422,22 @@ def practice_rating(result: str, hint_used: bool) -> int:
     return 3  # Good
 
 
+def practice_card_id(
+    *, learning_unit_id: str | None = None, objective_version_id: str | None = None
+) -> str:
+    """The stable card id of one practice target; the one identity rule (#577).
+
+    A Unit target keeps its historical ``release:{unit}`` form and an Objective
+    target names the exact sealed version, so the two never collide, an old card
+    keeps its id, and no caller spells a card id of its own.
+    """
+    if objective_version_id is not None:
+        return f"release:objective:{objective_version_id}"
+    if not learning_unit_id:
+        raise ValueError("a practice card needs a LearningUnit or an Objective version")
+    return f"release:{learning_unit_id}"
+
+
 def _schedule_practice(
     conn: sqlite3.Connection,
     scope_id: str,
@@ -432,13 +450,14 @@ def _schedule_practice(
 ) -> None:
     """Lazily create or rate the stable card of one review scope.
 
-    The stable id keeps its historical ``release:{unit}`` form for a Unit target and
-    names the Objective version for an Objective target, so the two never collide
-    and an old card keeps its id.
+    The card id comes from :func:`practice_card_id`, so this module is the only
+    place that spells one: a practice pack answering the same Question writes the
+    same card the standard answer path does (#577).
     """
     objective = scope == "objective"
-    card_id = (
-        f"release:objective:{scope_id}" if objective else f"release:{scope_id}"
+    card_id = practice_card_id(
+        learning_unit_id=None if objective else scope_id,
+        objective_version_id=scope_id if objective else None,
     )
     card = fsrs_repository.get_card(conn, card_id)
     if card is None:
@@ -454,7 +473,8 @@ def _schedule_practice(
     ):
         return
     fsrs_card_service.record_rating_in_connection(
-        conn, card_id, practice_rating(result, hint_used), now=occurred_at
+        conn, card_id, practice_rating(result, hint_used), now=occurred_at,
+        attempt_id=attempt_id,
     )
 
 
