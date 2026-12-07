@@ -171,16 +171,69 @@ def test_a_receipt_never_crosses_trees(tmp_path: Path) -> None:
 
 
 def test_changing_a_pinned_toolchain_invalidates_the_receipt(tmp_path: Path) -> None:
+    """The pin participates in the key on its own, not through the tree object.
+
+    Committing the change would move the tree and prove nothing: a key that had
+    dropped the pins entirely would still mismatch. `assume-unchanged` edits the
+    file while the tree object and `git status` stay identical, so this can only
+    pass when the pin is really part of the key.
+    """
     root = _evidence_root(tmp_path)
     home = tmp_path / "home"
+    pin = root / "backend" / ".python-version"
     recorded = _run(root, "shared-record", str(root), "backend_full", "4", home=home)
     assert recorded.returncode == 0, recorded.stderr
 
-    (root / "backend" / ".python-version").write_text("3.13.0\n", encoding="utf-8")
-    _commit(root, "bump the pin")
+    hidden = subprocess.run(
+        ["git", "-C", str(root), "update-index", "--assume-unchanged", "backend/.python-version"],
+        capture_output=True, text=True,
+    )
+    assert hidden.returncode == 0, hidden.stderr
+    try:
+        pin.write_text("3.13.0\n", encoding="utf-8")
+        status = subprocess.run(
+            ["git", "-C", str(root), "status", "--porcelain=v1", "--untracked-files=all"],
+            capture_output=True, text=True, check=True,
+        )
+        assert status.stdout.strip() == "", "the fixture failed to keep the tree object unchanged"
+        tree_before = subprocess.run(
+            ["git", "-C", str(root), "rev-parse", "HEAD^{tree}"],
+            capture_output=True, text=True, check=True,
+        ).stdout.strip()
+        assert tree_before
 
-    reused = _run(root, "shared-last-pass", str(root), "backend_full", "8", home=home)
-    assert reused.stdout.strip() == "", "a different pinned toolchain must not reuse the receipt"
+        reused = _run(root, "shared-last-pass", str(root), "backend_full", "8", home=home)
+        assert reused.stdout.strip() == "", "a different pinned toolchain must not reuse the receipt"
+    finally:
+        subprocess.run(
+            ["git", "-C", str(root), "update-index", "--no-assume-unchanged", "backend/.python-version"],
+            capture_output=True, text=True,
+        )
+
+
+def test_the_two_stage_lists_agree() -> None:
+    """`STAGE_TOOLCHAINS` and `SHARED_STAGES` are one rule in two files.
+
+    Adding a stage to `verify.sh` without adding it to the Python side makes
+    `tree_signature` return None, so the receipt silently stops existing --
+    exactly the #604 failure, moved one file over. Neither file can see the other
+    at runtime, so this reads both.
+    """
+    import importlib.util as _importlib
+
+    spec = _importlib.spec_from_file_location("verification_evidence", EVIDENCE)
+    module = _importlib.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    script = (REPO_ROOT / "scripts" / "verify.sh").read_text(encoding="utf-8")
+    line = next(line for line in script.splitlines() if line.startswith("SHARED_STAGES="))
+    shared = set(line.split("=", 1)[1].strip().strip('"').split())
+
+    assert shared == set(module.STAGE_TOOLCHAINS), (
+        "scripts/verify.sh SHARED_STAGES and STAGE_TOOLCHAINS disagree: "
+        f"only in verify.sh {sorted(shared - set(module.STAGE_TOOLCHAINS))}, "
+        f"only in python {sorted(set(module.STAGE_TOOLCHAINS) - shared)}"
+    )
 
 
 def test_a_dirty_worktree_neither_records_nor_reuses(tmp_path: Path) -> None:

@@ -224,9 +224,10 @@ full path: jobs=8 measured 182 s at 13.1 GB against 205 s at 10.5 GB.
 A local run also skips a full stage that CI already passed for the same tree,
 recorded under `$HOME/.cache/zf/verify-shared`. CI is the merge gate and never
 takes that skip. The key is the tree object, the stage, the machine
-architecture, and the tracked pins that stage actually consumes
-(`backend/.python-version` for backend stages, `.node-version` for frontend and
-Tauri stages), never a worktree path. Three things are deliberately outside it:
+architecture, and the tracked pins that stage actually consumes: backend stages
+use `backend/.python-version`, frontend and Tauri stages use `.node-version`, and
+documentation checks consume no pin at all. It is never a worktree path. Three
+things are deliberately outside it:
 
 - **worker counts.** CI runs `BACKEND_JOBS=4` and `VITEST_MAX_WORKERS=4`, a local
   run defaults to 8 and 8. Keying on them made every CI pass for the same tree
@@ -236,12 +237,23 @@ Tauri stages), never a worktree path. Three things are deliberately outside it:
   receipt at all: the cache held 42 `frontend_full` and 4 `tauri_checks` receipts
   and zero backend ones (#604).
 - **install artifacts** (`pyvenv.cfg`, the installed node build). They differ per
-  environment even when the pins agree, and the wrappers already refuse a
-  toolchain that does not match the pins.
+  environment even when the pins agree. `scripts/backend-python.sh` refuses a
+  Python that is not exactly the pin, so for backend stages the pin is the
+  toolchain; `scripts/frontend-node.sh` only requires the same major version and
+  not older than `.node-version`, so a frontend receipt spans the node builds
+  that rule allows.
 
 Worker counts and the installed versions are written into the receipt body and
-printed with it, so a reader can tell what CI actually ran. Use a fresh run after
-a local environment change the pins cannot observe.
+printed with the reuse line, so a reader can tell what CI actually ran. Use a
+fresh run after a local environment change the pins cannot observe.
+
+`scripts/verify.sh` (`SHARED_STAGES`) and `scripts/verification-evidence.py`
+(`STAGE_TOOLCHAINS`) both list the shareable stages, and
+`backend/tests/test_verification_evidence.py` fails when the two lists disagree:
+a stage missing from the Python side silently records nothing, which is how the
+backend receipt went missing in the first place. Receipts written by an earlier
+key are unreachable under this one and may be deleted from
+`$HOME/.cache/zf/verify-shared`; nothing reads them again.
 
 On a local rerun, `bash scripts/verify.sh --reuse-local full` keeps the full
 plan and reuses matching docs, full backend, and full frontend passes from the

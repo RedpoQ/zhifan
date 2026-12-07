@@ -189,10 +189,15 @@ def shared_last_pass(root, stage, backend_jobs):
         return None
     if record.get("origin") != "ci":
         return None
+    installed = record.get("installed") or {}
+    used = ", ".join(
+        [f"backend_jobs={record.get('backend_jobs', 'unknown')}",
+         f"vitest_max_workers={record.get('vitest_max_workers', 'unknown')}"]
+        + [f"{name}={value}" for name, value in sorted(installed.items()) if value]
+    )
     return (
         f"{record.get('commit', '')[:12]} at {record.get('recorded_at', '')} on {record.get('host', '')}"
-        f" (backend_jobs={record.get('backend_jobs', 'unknown')},"
-        f" vitest_max_workers={record.get('vitest_max_workers', 'unknown')})"
+        f" ({used})"
     )
 
 

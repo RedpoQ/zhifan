@@ -738,8 +738,12 @@ heavy() {
 # --- Cross-boundary reuse ---------------------------------------------------
 # CI is the merge gate and always runs. A local run skips a full stage that the
 # same tree already passed under CI, which is the duplication docs/GIT_WORKFLOW.md
-# tells authors to avoid. The key is tree content plus toolchain content, never a
-# worktree path, so a different candidate never inherits a receipt.
+# tells authors to avoid. The key is the tree object, the stage and the pinned
+# toolchain that stage consumes -- never a worktree path, a worker count, or an
+# install artifact -- so a different candidate never inherits a receipt and the
+# same candidate always does. docs/TEST_GATE.md carries the rules; the two stage
+# lists (this one and STAGE_TOOLCHAINS in verification-evidence.py) are checked
+# for equality by backend/tests/test_verification_evidence.py.
 SHARED_STAGES=" docs_checks backend_full frontend_full tauri_checks "
 
 shared_stage() {
