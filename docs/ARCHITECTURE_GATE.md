@@ -19,13 +19,14 @@
 | G13 | 模型调用的完成预算与超时只能来自 `app/services/model_budget.py` 的登记表：`answer_with_context()` 必须传 `budget=` 且值是登记表行；调用点不得自带 `max_tokens` / `timeout_seconds` 数值；模块级不得声明 `*MAX_TOKENS` 常量 | 已实现，基线为空 |
 | G14 | `app/services/config_dir.CONFIG_DIR` 只能在调用期通过模块读取：不得 `from app.services.config_dir import CONFIG_DIR` 按值绑定，不得在 `config_dir.py` 之外重新声明 `CONFIG_DIR` / `CONFIG_FILE` 模块级名字 | 已实现，无豁免（`backend/tests/test_architecture_gate_config_root.py`） |
 | G15 | 已登记的状态表只允许由其写入所有者执行 DML，FSRS 卡片身份由现有入口构造与解析 | 已实现，基线为空（`backend/tests/test_architecture_gate_state_governance.py`） |
+| G16 | tool handler 不得复制 `input_schema` 已经声明的参数形状规则（`additionalProperties` / `enum` / `minLength` / `maxLength` / `minimum` / `maximum` / `pattern`）；schema 表达不了的检查进本模块的允许清单，逐条写明理由 | 已实现，允许清单 4 条（`backend/tests/test_architecture_gate_handler_params.py`） |
 | LEARNER-PROJECTION | 面向学习者的下发投影（函数名以 `learner_delivery` 结尾）必须以显式字段清单构造返回值，不得用 `{**row}` / `dict(**row)` 展开；展开会把该行的每个列都带下去 | 已实现，基线为空 |
 | G4 | `review_tasks` 状态推导只在 Review 服务内 | 已实现，基线为空（排除来自「Review 服务模块」的定义，不是豁免） |
 | G5 | `app/api/**` 的 GET 处理器不得直接打开可写连接或初始化数据库 | 已实现，基线为空 |
 | G7 | 不得跨模块导入 `app` 内私有符号；私有为单下划线开头且非 dunder，包重导出不改变私有性，跨模块星号导入一律违规 | 已实现，4 条登记债务（只许收缩） |
 
 G13 用于模型预算与超时（#527）。G14 用于测试配置根晚绑定（#583）。G15 用于状态写入与卡片身份所有权（#580）。
-#515 提议的 handler 同义参数校验如需新增机检，编号从 G16 起。
+G16 用于 tool handler 不再复制参数形状规则（#515）。
 
 ### G4 检测语义
 
@@ -138,6 +139,41 @@ G14 让第二份拷贝无法写出来；`backend/tests/conftest.py` 再对真实
 - key 为 `<模块相对路径> -> <顶层函数>: <操作和表名或身份前缀>`，同一 key 的多处按行号升序追加序号。
 - **静态边界**。检测需要完整、可静态辨认的表名或身份前缀。运行期计算、外部 SQL 文件、ORM 生成的写入
   不在扫描范围。列级权限、授权函数内部的业务转换和前端派生状态由领域测试与评审核对。
+
+### G16 检测语义
+
+工具参数形状的唯一所有者是每个工具声明的 `input_schema`，由
+`app/services/agent/tools/spec.py::validate_tool_arguments` 在 handler 之前执行（四个执行边加上
+`mcp_stdio`，见 §5）。#503（PR #514）删掉了 handler 里十处已经收不到输入的同类检查，但那条判据
+当时只活在提交信息与注释里。G16 把它变成机检。
+
+- **扫描范围**：`backend/app/services/agent/tools/**.py`（递归，含未来的子包）。
+- **违规形态**：handler 里一个**拒绝**（`if` 体里 `raise`）对工具参数、或对参数对象的键，做字面量比较。
+  按它复制的 schema 关键字归类：
+  - `additionalProperties`：`if arguments:`、`"goalIds" in payload`、以及
+    `unknown = [... if key not in KEYS]` 之后 `if unknown: raise` 的白名单扫描；
+  - `enum`：`kind not in ("openui", "lesson")`、`kind == "openui"`；
+  - `minLength` / `maxLength`：`len(value) > N`、`not value.strip()`、`value.strip() == ""`；
+  - `minimum` / `maximum`：`topK > MAX_TOP_K`（上限可来自模块级数值常量）；
+  - `pattern`：`DAY.fullmatch(value)` 这类编译好的正则在参数上取匹配。
+- **允许清单**：`backend/tests/test_architecture_gate_handler_params.py::HANDLER_PARAM_EXCEPTIONS`，
+  每条是 `(模块, 函数, 类别)` 加一句「schema 为什么表达不了」。当前 4 条：`require_argument` 的
+  非空白判断（`minLength: 1` 放过一串空格，且没有 `pattern`）、`activity` 的日历日正则（同上没有
+  `pattern`）、`artifacts._artifact_practice_question` 的 trim 后非空与 trim 后长度上限（`maxLength`
+  量的是未 trim 的原文，是另一条规则）。清单是棘轮：条目不再命中任何检查时门禁失败，只许删。
+- **不在清单里也不需要豁免的**：`note.patch` 的 `(noteId, expectedRevision)` 作用域绑定。它比的是
+  服务端已校验的运行期绑定，不是字面量，检测器不匹配，所以它既不是「允许」，也不该被加进清单充数。
+- key 为 `<模块相对路径> -> <函数名>`，同一函数多个类别各占一个 key。
+- **可信度**：把检测器指回 #503 之前的树（`137cde90^`）会点名 10 处，其中包括 #503 删掉的
+  `_reject_goal_ids`、`NOTE_PATCH_KEYS` 白名单扫描、`kind not in _TOOL_ARTIFACT_KINDS`、
+  `optional_positive_int` 的 `value <= 0`，以及四条保留项；指回当前树只剩这四条。
+
+静态边界：只做一跳静态值流（`arguments` 参数的 `.get()` / 下标 / `strip()` / `str()` / `int()` /
+`dict()` / `or` 兜底 / `require_argument`），所以经过无关 helper 中转之后再做的边界检查看不到；
+运行期拼装的比较（`getattr`、`eval`、循环里拼出的界限）看不到；回到「归一化老字段名」或「给缺省值」
+的转换（`artifacts.normalize_artifact_arguments`）不算复制规则，不抓。工具授权判定
+（`app/services/agent/policy_snapshot.py` 会读 `arguments` 决定放行与否）属于策略层，按 §3/§4 评审，
+不在本规则之内。
 
 ### G13 检测语义
 

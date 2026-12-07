@@ -284,6 +284,12 @@ SQL 操作核对已登记表的直接写入，范围见 [G15 检测语义](ARCHI
    `app/services/model_budget.py`；客户端与调用点都不持有数字，前端窗口由该表生成
    （`frontend/src/lib/model-budgets.generated.ts`）。换供应商属于 provider 选择，
    不是换预算；要改数字就改那一行并附实测（G13 机检）。
+7. **工具参数形状只在 `input_schema` 声明一次**。`backend/app/services/agent/tools/spec.py::validate_tool_arguments`
+   在 handler 之前拒绝不合声明的调用（四个执行边与 `mcp_stdio`），因此 handler 不得再写
+   `additionalProperties` / `enum` / `minLength` / `maxLength` / `minimum` / `maximum` / `pattern` 的同义检查：
+   它会是同一规则的第二份拷贝，而且从任何入口都收不到输入（#503）。schema 词表确实表达不了的检查
+   （非空白、日历日形状、trim 后的长度、作用域绑定）留在 handler，逐条登记在
+   `backend/tests/test_architecture_gate_handler_params.py::HANDLER_PARAM_EXCEPTIONS` 并写明理由（G16 机检）。
 
 ## 6. 状态与事务
 

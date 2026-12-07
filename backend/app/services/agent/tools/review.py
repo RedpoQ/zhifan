@@ -24,13 +24,14 @@ from app.services.agent.tools.spec import (
 def _suggest_thread_practice(
     context: ToolContext, arguments: Mapping[str, object]
 ) -> ToolResult:
-    """Return one verified stored question without starting or recording it."""
+    """Return one verified stored question without starting or recording it.
 
-    if arguments:
-        raise ToolNotAllowed(
-            "this tool takes no question or thread identity from the model",
-            detail={"reason": "invalid_arguments"},
-        )
+    The call takes no arguments, and the declared ``input_schema`` says so
+    (``properties: {}`` with ``additionalProperties: false``): the execution gate
+    refuses any key before this handler runs, so a second check here guarded an
+    unreachable branch (contracts §5, #503, G16).
+    """
+
     thread_id = context.authorized_thread_id
     thread_revision = context.authorized_thread_revision
     if not thread_id or thread_revision is None:
