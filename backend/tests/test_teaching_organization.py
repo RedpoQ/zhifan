@@ -330,7 +330,7 @@ def test_organize_unknown_document_and_not_ready_document() -> None:
             file_name="x.md",
             file_path="/tmp/x.md",
             page_count=1,
-            status="parsed",
+            status="processing",
             created_at=timestamp,
             updated_at=timestamp,
         )

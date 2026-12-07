@@ -93,14 +93,17 @@ def _insert_card(conn: sqlite3.Connection, card_id: str, *, unit_id: str, state:
     )
 
 
-def _insert_history(conn: sqlite3.Connection, history_id: str, card_id: str) -> None:
+def _insert_history(
+    conn: sqlite3.Connection, history_id: str, card_id: str, attempt_id: str | None = None,
+) -> None:
+    attempt_column, attempt_value = (", attempt_id", ", ?") if attempt_id is not None else ("", "")
+    values = (history_id, card_id, STAMP, MODEL_VERSION, FSRS7_PARAMETERS.sha256, RATING_MAP_VERSION)
     conn.execute(
-        """INSERT INTO fsrs_review_history
+        f"""INSERT INTO fsrs_review_history
            (id, card_id, rating, reviewed_at, next_stability, next_difficulty,
-            model_version, params_hash, rating_map_version)
-           VALUES (?, ?, 1, ?, 2.0, 5.0, ?, ?, ?)""",
-        (history_id, card_id, STAMP, MODEL_VERSION, FSRS7_PARAMETERS.sha256,
-         RATING_MAP_VERSION),
+            model_version, params_hash, rating_map_version{attempt_column})
+           VALUES (?, ?, 1, ?, 2.0, 5.0, ?, ?, ?{attempt_value})""",
+        values + ((attempt_id,) if attempt_id is not None else ()),
     )
 
 
@@ -194,20 +197,9 @@ def test_the_same_attempt_cannot_rate_one_card_twice(db_path: Path) -> None:
         _insert_card(conn, "release:unit-2", unit_id="unit-2", state="new",
                      review_count=0, last_review_at=None, due_at=None)
         conn.commit()
-        conn.execute(
-            "UPDATE fsrs_review_history SET attempt_id = 'attempt-x'"
-            " WHERE card_id = 'release:unit-2'"
-        )
-        _insert_history(conn, "history-dupe-1", "release:unit-2")
-        conn.execute(
-            "UPDATE fsrs_review_history SET attempt_id = 'attempt-x' WHERE id = 'history-dupe-1'"
-        )
-        _insert_history(conn, "history-dupe-2", "release:unit-2")
+        _insert_history(conn, "history-dupe-1", "release:unit-2", attempt_id="attempt-x")
         with pytest.raises(sqlite3.IntegrityError):
-            conn.execute(
-                "UPDATE fsrs_review_history SET attempt_id = 'attempt-x'"
-                " WHERE id = 'history-dupe-2'"
-            )
+            _insert_history(conn, "history-dupe-2", "release:unit-2", attempt_id="attempt-x")
         conn.rollback()
 
 

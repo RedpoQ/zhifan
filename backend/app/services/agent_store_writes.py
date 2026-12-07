@@ -89,6 +89,10 @@ def insert_run_row(conn: sqlite3.Connection, record: RunRecord) -> None:
         )
     except sqlite3.IntegrityError as exc:
         message = str(exc)
+        if message == "UNIQUE constraint failed: agent_runs.conversation_id":
+            raise ConversationBusy(
+                f"conversation {record.conversation_id} already has an active run"
+            ) from exc
         if "FOREIGN KEY" in message:
             raise AgentStoreError(
                 f"unknown conversation {record.conversation_id}"

@@ -56,7 +56,7 @@ from app.storage.database import connection, get_readonly_connection, readonly_c
 from app.storage.repositories import get_document
 
 ACTIVITY_KINDS = frozenset({"reading", "practice", "review", "external", "teaching"})
-ACTIVITY_STATUSES = frozenset({"planned", "active", "completed", "abandoned"})
+ACTIVITY_START_STATUSES = frozenset({"planned", "active"})
 SOURCE_TYPES = frozenset({"user_report", "app_observed", "imported_artifact", "model_inference"})
 RESOURCE_KINDS = frozenset({"note", "document", "reading", "lesson", "openui", "practice", "review"})
 
@@ -340,7 +340,7 @@ def start_activity_in_connection(
         activity_kind, ACTIVITY_KINDS, code="INVALID_ACTIVITY_KIND", message="不支持的活动类型。"
     )
     lifecycle = _require_member(
-        status, ACTIVITY_STATUSES, code="INVALID_ACTIVITY_STATUS", message="不支持的活动状态。"
+        status, ACTIVITY_START_STATUSES, code="INVALID_ACTIVITY_STATUS", message="不支持的活动状态。"
     )
     normalized = [ref for ref in (_normalize_resource(resource) for resource in resources) if ref]
     resolved_timestamp = timestamp or _now()

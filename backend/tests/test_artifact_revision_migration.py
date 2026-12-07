@@ -39,7 +39,9 @@ GUARDS = (
 
 
 @pytest.fixture()
-def fresh_path(tmp_path: Path) -> Path:
+def fresh_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    steps = tuple(item for item in migrations.registered() if item.version <= STEP)
+    monkeypatch.setattr(migrations, "registered", lambda: steps)
     path = tmp_path / "index" / "zhifan.sqlite3"
     database.init_database(path)
     return path
