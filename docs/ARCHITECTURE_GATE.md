@@ -20,13 +20,15 @@
 | G14 | `app/services/config_dir.CONFIG_DIR` 只能在调用期通过模块读取：不得 `from app.services.config_dir import CONFIG_DIR` 按值绑定，不得在 `config_dir.py` 之外重新声明 `CONFIG_DIR` / `CONFIG_FILE` 模块级名字 | 已实现，无豁免（`backend/tests/test_architecture_gate_config_root.py`） |
 | G15 | 已登记的状态表只允许由其写入所有者执行 DML，FSRS 卡片身份由现有入口构造与解析 | 已实现，基线为空（`backend/tests/test_architecture_gate_state_governance.py`） |
 | G16 | tool handler 不得复制 `input_schema` 已经声明的参数形状规则（`additionalProperties` / `enum` / `minLength` / `maxLength` / `minimum` / `maximum` / `pattern`）；schema 表达不了的检查进本模块的允许清单，逐条写明理由 | 已实现，允许清单 4 条（`backend/tests/test_architecture_gate_handler_params.py`） |
+| G17 | 「这次读没有写库」的断言不得比较数据库文件的原始字节，必须用 `tests.support.database_bytes.checkpointed_bytes`（先把 WAL 折进来） | 已实现，棘轮 25 条（`backend/tests/test_architecture_gate_database_bytes.py`，只许收缩） |
 | LEARNER-PROJECTION | 面向学习者的下发投影（函数名以 `learner_delivery` 结尾）必须以显式字段清单构造返回值，不得用 `{**row}` / `dict(**row)` 展开；展开会把该行的每个列都带下去 | 已实现，基线为空 |
 | G4 | `review_tasks` 状态推导只在 Review 服务内 | 已实现，基线为空（排除来自「Review 服务模块」的定义，不是豁免） |
 | G5 | `app/api/**` 的 GET 处理器不得直接打开可写连接或初始化数据库 | 已实现，基线为空 |
 | G7 | 不得跨模块导入 `app` 内私有符号；私有为单下划线开头且非 dunder，包重导出不改变私有性，跨模块星号导入一律违规 | 已实现，4 条登记债务（只许收缩） |
 
 G13 用于模型预算与超时（#527）。G14 用于测试配置根晚绑定（#583）。G15 用于状态写入与卡片身份所有权（#580）。
-G16 用于 tool handler 不再复制参数形状规则（#515）。
+G16 用于 tool handler 不再复制参数形状规则（#515）。G17 用于「读路径不写库」断言必须折 WAL（#421/#524，
+#615 合入后才红是一次收集失败，见下节）。
 
 ### G4 检测语义
 
@@ -175,6 +177,35 @@ G14 让第二份拷贝无法写出来；`backend/tests/conftest.py` 再对真实
 （`app/services/agent/policy_snapshot.py` 会读 `arguments` 决定放行与否）属于策略层，按 §3/§4 评审，
 不在本规则之内。
 
+### G17 检测语义
+
+`tests/support/database_bytes.py::checkpointed_bytes` 自 #421 起就是「这次读没有写库」断言的唯一合规快照方式：
+开了 WAL 之后已提交的帧还在 `<file>-wal` 里，主文件的字节取决于**别人**什么时候 checkpoint，而不是被测
+的那一次读，于是比较可能在「实际写了库」的请求上通过。#524 的 pptx 用例就是在 xdist 下差一个字节
+（`\x02` vs `\x01`）失败，同一个测试单跑 9/9 通过。
+
+这条判据从 #421 起就写成这个模块前身里的两条 pytest 断言（#618 改名，现在就是
+`backend/tests/test_architecture_gate_database_bytes.py`），而且仍然失效：
+PR #615（#606）往 `test_interactive_explainer.py` 加了 11 处 `db_path.read_bytes()` 比较，CI 全绿，合进
+main 之后才红（#617 修）。失效的不是判据而是文件名——定向轨道按 `ARCH_GATE_PATTERNS` 收集门禁文件，那个
+模块不匹配任何模式，`changed` 从不执行它。现在它是 `backend/tests/test_architecture_gate_database_bytes.py`，
+判据照旧，形状换成合同要求的 `detect_raw_database_byte_comparisons(root: Path) -> list[Violation]`（#618）。
+
+- **扫描范围**：`backend/tests/*.py`（一层，不递归；`tests/support/` 等子目录不在内）。
+- **违规形态**：对 `db_path.read_bytes()` 或 `database.get_default_database_path().read_bytes()` 的调用。
+  AST 解析，不是 grep：注释或字符串里只是提到该表达式不算，否则棘轮会替不存在的比较记账。
+- **允许清单来源**：本模块的 `RAW_BYTE_COMPARISONS`（`模块名 -> 允许保留的比较次数`），当前 25 条历史债务。
+  两个方向都在检测器的返回值里，不是两条独立断言——独立断言正是定向轨道有权跳过的东西：
+  未注册的模块出现比较、或已注册次数被超过，是违规；已注册的次数达不到（迁到 `checkpointed_bytes`
+  或模块已删），同样是违规，只有删行才能清账。
+- key 为 `tests/<模块名>`；超次数时把行号指向第一条未被允许的调用，`detail` 里给出修法
+  （`checkpointed_bytes`，#421/#524）。
+- **不覆盖**（每条边界都有一条测试钉住，而不是只在文字里声明）：`p = db_path; p.read_bytes()`、
+  `Path(...).read_bytes()`、以及对同一文件做 `os.stat` / `hashlib` 比较。这条规则是对**已经扩散的形态**
+  做棘轮，不是证明。
+- **可信度**：把检测器指回 #617 之前的树（`a8a3bbfb` 的 `test_interactive_explainer.py`），点名一处
+  「compares raw database bytes 11 time(s)」，与 PR #615 带进来的 11 处一致；指回当前树为空。
+
 ### G13 检测语义
 
 规则的存在理由：#527 之前，一次模型调用能用多少完成 token、能跑多久，在客户端默认值、
@@ -287,6 +318,9 @@ bash scripts/verify.sh backend --full
 `backend/tests/architecture_baseline.json` 按规则记录豁免，每条附原因。新增豁免必须
 在评审里说明；修复后必须删除对应条目，否则门禁失败。G11 使用同目录的
 `architecture_baseline_g11.json`（文件路径 → 当前行数上限），因为它的基线值是整数而非原因文本。
+G17 的棘轮同样不是原因文本，而是「模块 → 允许保留的比较次数」，所以它放在
+`backend/tests/test_architecture_gate_database_bytes.py::RAW_BYTE_COMPARISONS` 里，由检测器与过期条目检查
+一起读；规矩和上面一致：只许收缩，修复后必须删行。
 
 ## 静态检测的边界
 
@@ -303,6 +337,9 @@ bash scripts/verify.sh backend --full
   （`getattr(model_budget, name)`、按变量查表、`importlib`）、把登记表行先存进模块级别名再传
   （别名绑定的仍是那一行，没有第二个数字，但静态上无法证明）、以及环境变量或配置文件在运行时
   改写客户端行为。它也**不**判断数值本身是否正确——那属于一次实测与评审（`Budget.evidence`）。
+- G17 只认两种静态接收者（`db_path` 与 `database.get_default_database_path()`），所以换名中转
+  （`p = db_path`）、`Path(...)` 构造、`os.stat`/`hashlib` 摘要比较都看不到；它也不判断断言本身是否
+  合理（能用行/列断言的地方仍应优先用行/列）。
 - G4 只抓「条件结构分支 / 三元分支 / 字典字面量 value 里出现状态值」且所在函数体至少出现两个不同状态值
   的写法。抓不到：条件在该函数外算好后作为参数传入（`_pick(cond)`）、状态转移表放在模块级常量而读取
   发生在另一个函数、状态值由 `getattr`/配置/运行期字符串拼出、以及把变量改名成 `state` 后只能人工看出
@@ -343,6 +380,13 @@ bash scripts/verify.sh backend --full
   import connection, readonly_connection` 只记一条 `-> app.storage.database`，在同一语句里
   追加同模块的符号不会产生新 key。要新增对另一个 storage 模块的依赖（另一条 key），仍然会被
   挡下；被放过的只是「同一模块、同一语句内多取一个符号」。
+
+**文件名不是约束来源，`detect_` + 收集测试才是。** G17 的前身就是反例：同样一条判据、同样一批 AST 解析，
+文件名不匹配 `ARCH_GATE_PATTERNS` 就完全不在定向轨道上，全量套件里仍然是绿的，于是 PR #615 带着 11 处
+原始字节比较合进了 main。所以判断一条规则「有没有在跑」，只能看两处机器证据：模块是否暴露合同形状的
+`detect_*(root: Path) -> list[Violation]`，以及 `scripts/verify.sh --list-arch-gates` 是否输出它
+（`test_architecture_gate_collection.py` 比对这两个集合）。改名、换目录、只把断言挪进某个测试文件，
+都不会让规则生效；反过来，规则写进合同形状之后，文件名只是让它被收集的手段，不是它的身份。
 
 检测器只对自己能解析的源码断言。发现无法静态判断的写法时，应在评审中说明，而不是
 放宽规则去“通过”。
