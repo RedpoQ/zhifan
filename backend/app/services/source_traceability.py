@@ -71,6 +71,30 @@ def _quote(data: bytes, locator: dict) -> str:
     raise ValueError("unsupported locator")
 
 
+def revision_is_readable(
+    conn: sqlite3.Connection, document_id: str, content_revision_id: str
+) -> bool:
+    """The one fact for "this document's revision still has readable material".
+
+    A revision stays readable while it is the document's published one, or while
+    a learning unit of that document still names it: reprocessing retains the
+    sidecars of the revisions its chapters keep (#414), so a unit's own pointer is
+    evidence the material can still be read, not a stale one.
+
+    This is the retention evidence, not the readiness rule: whether a *thread
+    pointer* may still be opened belongs to ``study_thread_locatable_revisions``
+    (m0580). This answers "can this revision's chunks and sidecars still be
+    resolved at all", and it names which revision a refused pointer moved with.
+    """
+    return conn.execute(
+        "SELECT 1 FROM documents AS d WHERE d.id = ? AND ("
+        " d.current_content_revision_id = ? OR EXISTS ("
+        "  SELECT 1 FROM learning_units AS u WHERE u.document_id = d.id"
+        "   AND u.content_revision_id = ?))",
+        (document_id, content_revision_id, content_revision_id),
+    ).fetchone() is not None
+
+
 def get_chunk_sources(document_id: str, content_revision_id: str, chunk_id: str, *, db_path: Path | str) -> dict:
     """Resolve only retained, known revisions and verify original evidence bytes.
 
@@ -86,13 +110,10 @@ def get_chunk_sources(document_id: str, content_revision_id: str, chunk_id: str,
         # mode=ro prevents database creation or accidental migration on reads.
         connection = get_readonly_connection(db_path)
         try:
-            doc = connection.execute("SELECT file_path, current_content_revision_id FROM documents WHERE id = ?", (document_id,)).fetchone()
+            doc = connection.execute("SELECT file_path FROM documents WHERE id = ?", (document_id,)).fetchone()
             if doc is None:
                 raise ValueError("document missing")
-            if doc[1] != content_revision_id and connection.execute(
-                "SELECT 1 FROM learning_units WHERE document_id = ? AND content_revision_id = ? LIMIT 1",
-                (document_id, content_revision_id),
-            ).fetchone() is None:
+            if not revision_is_readable(connection, document_id, content_revision_id):
                 raise ValueError("revision is not published or retained")
         finally:
             connection.close()

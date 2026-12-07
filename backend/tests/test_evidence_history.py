@@ -396,7 +396,11 @@ def test_legacy_upgrade_stable_and_honest_about_unknowns():
             " OR sql LIKE '%study_thread_ready_bindings%')"
         ).fetchall():
             conn.execute(f"DROP TRIGGER IF EXISTS {name}")
-        conn.execute("DROP VIEW IF EXISTS study_thread_ready_bindings")
+        # Every view over the revision columns has to go with them (#407, #611).
+        for (name,) in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'view' AND name LIKE 'study_thread_%'"
+        ).fetchall():
+            conn.execute(f"DROP VIEW IF EXISTS {name}")
         conn.execute("DROP TABLE IF EXISTS study_thread_current_bindings")
         for table, column in [("documents", "current_content_revision_id"), ("learning_units", "content_revision_id"),
                               ("questions", "instrument_snapshot_json"), ("answer_attempts", "observation_context_json")]:

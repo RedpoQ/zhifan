@@ -295,6 +295,167 @@ def _open_unit(
     return response.json()
 
 
+def _bindings(db_path: Path) -> list[tuple[str, str, str]]:
+    with database.get_connection(db_path) as conn:
+        return [
+            tuple(row)
+            for row in conn.execute(
+                "SELECT document_id, learning_unit_id, thread_id"
+                " FROM study_thread_current_bindings"
+            )
+        ]
+
+
+def _reprocess(db_path: Path, revision: str) -> None:
+    """The state ``document_ingestion.replace_document`` leaves behind (#414).
+
+    The document publishes a new revision and replaces every chunk and page row;
+    the chapters the reader already has keep their own revision and their own
+    retained sidecars, so their stored paragraphs are no longer in ``chunks``.
+    """
+    with database.get_connection(db_path) as conn:
+        conn.execute("DELETE FROM chunks_fts WHERE document_id = 'doc-1'")
+        conn.execute("DELETE FROM chunks WHERE document_id = 'doc-1'")
+        conn.execute("DELETE FROM pages WHERE document_id = 'doc-1'")
+        conn.execute(
+            "INSERT INTO chunks (id, document_id, page_start, page_end, section,"
+            " content, token_count, created_at) VALUES (?, 'doc-1', 1, 1, '图 3',"
+            " '新正文', 3, ?)",
+            (f"{revision}-chunk-1", TIMESTAMP),
+        )
+        conn.execute(
+            "UPDATE documents SET current_content_revision_id = ? WHERE id = 'doc-1'",
+            (revision,),
+        )
+        conn.commit()
+
+
+def test_open_unit_after_reprocessing_opens_the_retained_revision(
+    api: TestClient, db_path: Path
+) -> None:
+    """#611: a chapter keeps its revision, so its thread still opens."""
+    _seed_material(db_path)
+    original = _open_unit(api, "open-unit-1")
+    thread_id = original["bundle"]["thread"]["id"]
+    # The frontend sends no contentRevisionId; the server freezes what the unit reads.
+    assert original["bundle"]["thread"]["sourceRef"] == {
+        "documentId": "doc-1",
+        "learningUnitId": "unit-1",
+        "contentRevisionId": "rev-1",
+    }
+
+    _reprocess(db_path, "revision_2")
+
+    reopened = _open_unit(api, "open-unit-2")
+    assert reopened["status"] == "reused"
+    assert reopened["bundle"]["thread"]["id"] == thread_id
+    assert reopened["bundle"]["sourceState"]["status"] == "ready"
+    # Still the revision actually read, not the document's newest one.
+    assert reopened["bundle"]["thread"]["sourceRef"]["contentRevisionId"] == "rev-1"
+    assert _thread_rows(db_path) == 1
+    assert _bindings(db_path) == [("doc-1", "unit-1", thread_id)]
+
+    # One unit still owns exactly one current binding after the reprocess.
+    again = _open_unit(api, "open-unit-3")
+    assert again["status"] == "reused"
+    assert again["bundle"]["thread"]["id"] == thread_id
+    assert _thread_rows(db_path) == 1
+
+
+def test_open_unit_still_refuses_a_paragraph_the_reprocess_deleted(
+    api: TestClient, db_path: Path
+) -> None:
+    """The paragraph dimension is untouched by #611: a gone chunk stays unlocatable."""
+    _seed_material(db_path)
+    with database.get_connection(db_path) as conn:
+        conn.execute(
+            "UPDATE learning_units SET source_refs_json = '[{\"chunkId\":\"chunk-1\"}]'"
+            " WHERE id = 'unit-1'"
+        )
+        conn.execute(
+            "INSERT INTO chunks (id, document_id, page_start, page_end, section,"
+            " content, token_count, created_at) VALUES ('chunk-1', 'doc-1', 1, 1,"
+            " '图 3', '旧正文', 3, ?)",
+            (TIMESTAMP,),
+        )
+        conn.commit()
+    unit_thread = _open_unit(api, "open-unit-1")
+
+    paragraph = api.post(
+        "/api/study-threads/open-unit",
+        json={
+            "idempotencyKey": "open-unit-paragraph",
+            "problemStatement": "摘要",
+            "title": "图 3",
+            "sourceRef": {
+                "documentId": "doc-1",
+                "learningUnitId": "unit-1",
+                "chunkId": "chunk-1",
+            },
+        },
+    )
+    assert paragraph.status_code in (200, 201), paragraph.text
+    assert paragraph.json()["bundle"]["sourceState"]["status"] == "ready"
+
+    _reprocess(db_path, "revision_2")
+
+    # The chunk row the pointer named was replaced with the new revision's.
+    refused = api.post(
+        "/api/study-threads/open-unit",
+        json={
+            "idempotencyKey": "open-unit-paragraph-after-reprocess",
+            "problemStatement": "摘要",
+            "title": "图 3",
+            "sourceRef": {
+                "documentId": "doc-1",
+                "learningUnitId": "unit-1",
+                "chunkId": "chunk-1",
+            },
+        },
+    )
+    assert refused.status_code == 422, refused.text
+    assert refused.json()["detail"]["details"] == {
+        "status": "unlocatable",
+        "detail": "chunk_not_in_document",
+    }
+    # The unit-level thread is unaffected and still opens.
+    assert _open_unit(api, "open-unit-2")["bundle"]["thread"]["id"] == (
+        unit_thread["bundle"]["thread"]["id"]
+    )
+
+
+def test_open_unit_refuses_a_deleted_unit_and_a_foreign_document(
+    api: TestClient, db_path: Path
+) -> None:
+    """The refusal shapes #611 must not absorb stay refusals."""
+    _seed_material(db_path)
+    original = _open_unit(api, "open-unit-1")
+    frozen = original["bundle"]["thread"]["sourceRef"]
+
+    foreign = api.post(
+        "/api/study-threads/open-unit",
+        json=_open_unit_payload("open-unit-foreign", document_id="doc-missing"),
+    )
+    assert foreign.status_code == 404, foreign.text
+    assert foreign.json()["detail"]["code"] == "RESOURCE_NOT_FOUND"
+
+    with database.get_connection(db_path) as conn:
+        conn.execute("DELETE FROM learning_units WHERE id = 'unit-1'")
+        conn.commit()
+    deleted = api.post(
+        "/api/study-threads/open-unit", json=_open_unit_payload("open-unit-deleted")
+    )
+    assert deleted.status_code == 404, deleted.text
+    assert deleted.json()["detail"]["code"] == "RESOURCE_NOT_FOUND"
+    gone = api.get(f"/api/study-threads/{original['bundle']['thread']['id']}")
+    assert gone.json()["sourceState"] == {
+        "status": "unlocatable",
+        "source": frozen,
+        "detail": "learning_unit_not_in_document",
+    }
+    assert _thread_rows(db_path) == 1
+
+
 def test_conversation_context_is_the_third_source_shape(
     api: TestClient, db_path: Path
 ) -> None:

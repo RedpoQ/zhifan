@@ -15,6 +15,15 @@ conversation context projects to ``status: "none"`` with
 ``detail: "conversation_context"``: there is no original text to read from it.
 Whether that conversation still exists is the Agent owner's read, not a
 material state.
+
+Whether a material pointer is still locatable is decided in one place:
+``study_thread_locatable_revisions`` (m0580), read through
+``study_thread_repository.revision_is_locatable``. That view states the one rule
+both entry points here share — opening a new pointer (``freeze_source``) and
+displaying a stored one (``source_status``) — so a thread cannot be openable by
+one and unlocatable by the other. This module adds only the paragraph check,
+which is a fact about a chunk row and the unit's ``source_refs``, and names
+*why* a pointer was refused.
 """
 from __future__ import annotations
 
@@ -28,8 +37,10 @@ from app.services.study_thread_common import (
     load_json,
     require_text,
 )
+from app.services.source_traceability import revision_is_readable
 from app.storage.agent_repository import get_conversation
 from app.storage.repositories import get_learning_unit
+from app.storage.study_thread_repository import revision_is_locatable
 
 
 DOCUMENT_SOURCE_FIELDS: tuple[str, ...] = (
@@ -155,20 +166,29 @@ def _chunk_in_document(
     ).fetchone() is not None
 
 
-def _revision_detail(
-    document: sqlite3.Row, unit: sqlite3.Row, frozen_revision: object
-) -> str | None:
-    document_revision = document["current_content_revision_id"]
-    unit_revision = unit["content_revision_id"]
-    if frozen_revision is not None:
-        if str(frozen_revision) != str(document_revision):
-            return "document_revision_changed"
-        if unit_revision is not None and str(frozen_revision) != str(unit_revision):
-            return "learning_unit_revision_changed"
-    elif unit_revision is not None and str(unit_revision) != str(document_revision):
+def _unready_revision_detail(
+    conn: sqlite3.Connection,
+    document_id: str,
+    unit: sqlite3.Row,
+    frozen_revision: object,
+) -> str:
+    """Name why the readiness view refused a pointer this module already read.
+
+    The decision belongs to ``study_thread_locatable_revisions``; this only picks
+    the sentence a reader gets, so it never reports ``ready`` and never adds a new
+    failure shape. A pointer whose revision the document can still read, but its
+    unit no longer uses, moved with its chapter (``learning_unit_revision_changed``);
+    one whose revision is gone from the document moved with the document.
+    """
+    if frozen_revision is None:
         # A legacy pointer cannot establish its intended revision after reprocessing.
         return "document_revision_changed"
-    return None
+    frozen = str(frozen_revision)
+    if not revision_is_readable(conn, document_id, frozen):
+        return "document_revision_changed"
+    if unit["content_revision_id"] is not None and frozen != str(unit["content_revision_id"]):
+        return "learning_unit_revision_changed"
+    return "document_revision_changed"
 
 
 def source_status(
@@ -199,8 +219,15 @@ def source_status(
             return "unlocatable", "chunk_not_in_document"
         if str(chunk_id) not in _unit_chunk_ids(unit):
             return "unlocatable", "chunk_not_in_learning_unit"
-    detail = _revision_detail(document, unit, source.get("contentRevisionId"))
-    return ("ready", None) if detail is None else ("unlocatable", detail)
+    revision = source.get("contentRevisionId")
+    if revision_is_locatable(
+        conn,
+        document_id=document_id,
+        learning_unit_id=str(unit["id"]),
+        content_revision_id=None if revision is None else str(revision),
+    ):
+        return "ready", None
+    return "unlocatable", _unready_revision_detail(conn, document_id, unit, revision)
 
 
 def freeze_source(
@@ -257,8 +284,17 @@ def freeze_source(
         normalized["contentRevisionId"] = str(inferred)
     if chunk_id is not None and not _chunk_in_document(conn, document_id, str(chunk_id)):
         detail = "chunk_not_in_document"
+    elif revision_is_locatable(
+        conn,
+        document_id=document_id,
+        learning_unit_id=str(unit["id"]),
+        content_revision_id=str(normalized["contentRevisionId"]),
+    ):
+        detail = None
     else:
-        detail = _revision_detail(document, unit, normalized["contentRevisionId"])
+        detail = _unready_revision_detail(
+            conn, document_id, unit, normalized["contentRevisionId"]
+        )
     if detail is not None:
         raise StudyThreadError(
             "INVALID_SOURCE_REF",

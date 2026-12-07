@@ -221,6 +221,36 @@ def get_current_unit_thread(
     ).fetchone()
 
 
+def revision_is_locatable(
+    conn: sqlite3.Connection,
+    *,
+    document_id: str,
+    learning_unit_id: str,
+    content_revision_id: str | None,
+) -> bool:
+    """Whether a material pointer still names a revision this document can read.
+
+    ``study_thread_locatable_revisions`` (m0580) is the one owner of that rule:
+    it states, per material unit, the revision a pointer to it may still name —
+    the unit's own retained revision (#414 keeps it readable after reprocessing),
+    or the document's own when the unit names none — plus whether that revision is
+    also the document's, which is what lets a pointer stored before revisions
+    existed be re-anchored. The same view backs ``study_thread_ready_bindings``,
+    so a thread a reader can open and the thread a unit's current binding picks
+    cannot disagree.
+
+    Callers pass the pointer they hold — a stored one or the one they are about
+    to freeze — and add only their own paragraph check, which is a separate fact
+    (the chunk row and the unit's ``source_refs``), not a second copy of this.
+    """
+    return conn.execute(
+        "SELECT 1 FROM study_thread_locatable_revisions"
+        " WHERE document_id IS ? AND learning_unit_id IS ?"
+        " AND (content_revision_id IS ? OR (? IS NULL AND names_document_revision = 1))",
+        (document_id, learning_unit_id, content_revision_id, content_revision_id),
+    ).fetchone() is not None
+
+
 def find_threads_for_unit(
     conn: sqlite3.Connection,
     *,

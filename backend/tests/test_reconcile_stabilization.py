@@ -301,7 +301,11 @@ def _reconstruct_pre_review_task_database(db_path: Path) -> None:
             " OR sql LIKE '%study_thread_ready_bindings%')"
         ).fetchall():
             conn.execute(f"DROP TRIGGER IF EXISTS {name}")
-        conn.execute("DROP VIEW IF EXISTS study_thread_ready_bindings")
+        # Every view over the revision columns has to go with them (#407, #611).
+        for (name,) in conn.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'view' AND name LIKE 'study_thread_%'"
+        ).fetchall():
+            conn.execute(f"DROP VIEW IF EXISTS {name}")
         conn.execute("DROP TABLE IF EXISTS study_thread_current_bindings")
         for table, column in [
             ("documents", "current_content_revision_id"),

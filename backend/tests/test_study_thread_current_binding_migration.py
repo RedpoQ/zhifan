@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import logging
 import sqlite3
 from contextlib import closing
@@ -9,10 +10,11 @@ import pytest
 
 from app.services import note_service, study_thread_service
 from app.services.agent_store_sqlite import create_conversation_in_tx
-from app.services.study_thread_scope import source_json
+from app.services.study_thread_scope import source_json, source_status
 from app.storage import database, migrations
+from app.storage.study_thread_repository import revision_is_locatable
 from tests.test_study_thread_service import _seed_source
-from tests.test_study_threads_api import _seed_material
+from tests.test_study_threads_api import TIMESTAMP, _seed_material
 
 SOURCE = {"documentId": "doc-1", "learningUnitId": "unit-1"}
 VERSION = "0579_study_thread_current_bindings"
@@ -174,3 +176,199 @@ def test_current_binding_follows_chunk_membership_and_thread_source(tmp_path: Pa
     opened = _open(db_path, "after-soft-delete")
     assert opened["status"] == "applied"
     assert opened["bundle"]["thread"]["id"] not in {original, alternate}
+
+
+# ---------------------------------------------------------------------------
+# m0580: a pointer at a unit's retained revision is still locatable
+# ---------------------------------------------------------------------------
+
+READY_VIEW = "study_thread_ready_bindings"
+REVISION_VIEW = "study_thread_locatable_revisions"
+
+#: (frozen revision, unit revision, document revision, chunk) for every pointer
+#: shape the readiness rule has to answer. ``None`` means "the pointer names
+#: none" (a pointer stored before revisions existed) or "the unit names none".
+POINTER_SHAPES = [
+    pytest.param("rev-1", "rev-1", "rev-1", None, id="all-current"),
+    pytest.param("rev-1", "rev-1", "rev-2", None, id="unit-retained-after-reprocess"),
+    pytest.param(None, "rev-1", "rev-1", None, id="legacy-pointer-current-unit"),
+    pytest.param(None, "rev-1", "rev-2", None, id="legacy-pointer-retained-unit"),
+    pytest.param("rev-0", "rev-1", "rev-1", None, id="frozen-revision-gone"),
+    pytest.param("rev-1", "rev-2", "rev-2", None, id="frozen-revision-retained-elsewhere"),
+    pytest.param("rev-1", None, "rev-1", None, id="unit-names-no-revision"),
+    pytest.param("rev-2", None, "rev-1", None, id="unit-names-no-revision-ahead"),
+    pytest.param("rev-1", "rev-1", "rev-2", "chunk-1", id="retained-with-paragraph"),
+    pytest.param("rev-1", "rev-1", "rev-2", "chunk-gone", id="paragraph-deleted"),
+]
+
+
+def _seed_pointer_shape(
+    conn: sqlite3.Connection, *, unit_id: str, unit_revision: str | None,
+    document_revision: str, chunk: str | None, thread_id: str, frozen: str | None,
+) -> None:
+    """One document, unit, optional paragraph and stored pointer of that shape."""
+    conn.execute(
+        "INSERT INTO documents (id, title, file_name, file_path, page_count, status,"
+        " created_at, updated_at, current_content_revision_id)"
+        " VALUES ('doc-1', '资料', 'doc.md', 'doc.md', 1, 'ready', ?, ?, ?)",
+        (TIMESTAMP, TIMESTAMP, document_revision),
+    )
+    conn.execute(
+        "INSERT INTO learning_units (id, document_id, title, summary, key_points_json,"
+        " difficulties_json, source_refs_json, content_revision_id, status, created_at, updated_at)"
+        " VALUES (?, 'doc-1', '单元', '摘要', '[]', '[]', ?, ?, 'active', ?, ?)",
+        (unit_id, '[{"chunkId":"chunk-1"}]' if chunk else "[]", unit_revision, TIMESTAMP, TIMESTAMP),
+    )
+    if chunk == "chunk-1":
+        conn.execute(
+            "INSERT INTO chunks (id, document_id, page_start, page_end, section, content,"
+            " token_count, created_at) VALUES ('chunk-1', 'doc-1', 1, 1, '图 3', '正文', 2, ?)",
+            (TIMESTAMP,),
+        )
+    source = {"documentId": "doc-1", "learningUnitId": unit_id}
+    if frozen is not None:
+        source["contentRevisionId"] = frozen
+    if chunk is not None:
+        source["chunkId"] = chunk
+    conn.execute(
+        "INSERT INTO study_threads (id, problem_statement, source_json, created_at, updated_at)"
+        " VALUES (?, '课题', ?, ?, ?)",
+        (thread_id, source_json(source), TIMESTAMP, TIMESTAMP),
+    )
+
+
+@pytest.mark.parametrize(
+    ("frozen", "unit_revision", "document_revision", "chunk"), POINTER_SHAPES
+)
+def test_the_ready_view_and_source_status_agree_on_every_pointer_shape(
+    tmp_path: Path, frozen: str | None, unit_revision: str | None,
+    document_revision: str, chunk: str | None,
+) -> None:
+    """``ARCHITECTURE_CONTRACT`` §6.2: binding eligibility *is* source_status.
+
+    The two are necessarily written in two places — the view decides for stored
+    threads, ``revision_is_locatable`` answers for the pointer a caller holds —
+    so this matrix pins them together: a shape the view calls ready but the
+    service refuses (or the reverse) fails here. ``revision_is_locatable`` is the
+    revision dimension only; the paragraph condition is the caller's own
+    (``_chunk_in_document`` / ``unit source_refs``), so it is compared through
+    the view exactly as the view and the service each apply it.
+    """
+    db_path = database.init_database(tmp_path / "index" / "zhifan.sqlite3")
+    with database.connection(db_path) as conn:
+        _seed_pointer_shape(
+            conn, unit_id="unit-1", unit_revision=unit_revision,
+            document_revision=document_revision, chunk=chunk,
+            thread_id="thread-1", frozen=frozen,
+        )
+        # A second unit keeps ``rev-1`` retained for the "retained elsewhere" shape.
+        conn.execute(
+            "INSERT INTO learning_units (id, document_id, title, summary, key_points_json,"
+            " difficulties_json, source_refs_json, content_revision_id, status, created_at, updated_at)"
+            " VALUES ('unit-retains', 'doc-1', '旁支', '摘要', '[]', '[]', '[]', 'rev-1', 'active', ?, ?)",
+            (TIMESTAMP, TIMESTAMP),
+        )
+    with database.connection(db_path) as conn:
+        source = json.loads(
+            conn.execute("SELECT source_json FROM study_threads WHERE id = 'thread-1'").fetchone()[0]
+        )
+        status, detail = source_status(conn, source)
+        pointer_says = revision_is_locatable(
+            conn,
+            document_id="doc-1",
+            learning_unit_id="unit-1",
+            content_revision_id=source.get("contentRevisionId"),
+        )
+        in_view = conn.execute(
+            f"SELECT 1 FROM {READY_VIEW} WHERE thread_id = 'thread-1'"
+        ).fetchone() is not None
+        bound = conn.execute(
+            "SELECT document_id, learning_unit_id, thread_id FROM study_thread_current_bindings"
+        ).fetchall()
+        revision_row = conn.execute(
+            f"SELECT content_revision_id, names_document_revision FROM {REVISION_VIEW}"
+            " WHERE learning_unit_id = 'unit-1'"
+        ).fetchone()
+    print(
+        f"frozen={frozen!r} unit={unit_revision!r} document={document_revision!r} "
+        f"chunk={chunk!r} -> view={in_view} pointer={pointer_says} "
+        f"status={status} detail={detail!r} binding={[tuple(row) for row in bound]} "
+        f"revision_row={tuple(revision_row) if revision_row else None}"
+    )
+    assert in_view == (status == "ready")
+    if chunk is None:
+        # Without a paragraph the two answers cover the same facts.
+        assert pointer_says == in_view
+    assert [tuple(row) for row in bound] == (
+        [("doc-1", "unit-1", "thread-1")] if in_view else []
+    )
+    if status == "ready":
+        assert detail is None
+
+
+def test_upgrade_rebinds_the_thread_of_a_revision_retained_across_reprocessing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """m0580 replays the binding selection so a retained unit is bound again.
+
+    Under 0579 alone the reprocessed unit has no binding *and* its thread is
+    refused when opened, so nothing is current; the upgrade must restore exactly
+    one, without letting a second thread become current.
+    """
+    db_path = tmp_path / "index" / "zhifan.sqlite3"
+    before = tuple(
+        migration
+        for migration in migrations.registered()
+        if migration.version < "0580_retained_revision_bindings"
+    )
+    with monkeypatch.context() as patch:
+        patch.setattr(migrations, "registered", lambda: before)
+        database.init_database(db_path)
+    _seed_material(db_path)
+    # Stored by hand: this file is a database from before 0580, whose code has no
+    # pointer view yet, so only the schema may be exercised here.
+    with database.connection(db_path) as conn:
+        conn.execute(
+            "INSERT INTO study_threads (id, problem_statement, source_json, created_at, updated_at)"
+            " VALUES ('thread-before-upgrade', '摘要', ?, ?, ?)",
+            (source_json({**SOURCE, "contentRevisionId": "rev-1"}), TIMESTAMP, TIMESTAMP),
+        )
+        # 0579 alone binds it: the unit's revision is still the document's.
+        assert [tuple(row) for row in conn.execute(
+            "SELECT document_id, learning_unit_id, thread_id FROM study_thread_current_bindings"
+        )] == [("doc-1", "unit-1", "thread-before-upgrade")]
+        # The reprocess: the document publishes a new revision, the unit keeps its own.
+        conn.execute("UPDATE documents SET current_content_revision_id = 'revision_2' WHERE id = 'doc-1'")
+
+    with database.connection(db_path) as conn:
+        assert conn.execute("SELECT 1 FROM study_thread_ready_bindings").fetchone() is None
+        assert conn.execute("SELECT 1 FROM study_thread_current_bindings").fetchone() is None
+        assert conn.execute(
+            "SELECT 1 FROM schema_migrations WHERE version = '0580_retained_revision_bindings'"
+        ).fetchone() is None
+
+    database.init_database(db_path)
+
+    with database.connection(db_path) as conn:
+        assert [
+            tuple(row)
+            for row in conn.execute(
+                "SELECT document_id, learning_unit_id, thread_id FROM study_thread_current_bindings"
+            )
+        ] == [("doc-1", "unit-1", "thread-before-upgrade")]
+        assert [row[0] for row in conn.execute("SELECT thread_id FROM study_thread_ready_bindings")] == [
+            "thread-before-upgrade"
+        ]
+        assert conn.execute(
+            "SELECT 1 FROM schema_migrations WHERE version = '0580_retained_revision_bindings'"
+        ).fetchone()
+        # The singleton is still enforced by SQLite, not by the service.
+        with pytest.raises(sqlite3.IntegrityError, match=BARE_INSERT_ERROR) as error:
+            _bare_copy(conn, "thread-before-upgrade")
+        print(f"upgraded: {error.value.sqlite_errorname}: {error.value}")
+
+    reopened = _open(db_path, "open-after-upgrade")
+    assert reopened["status"] == "reused"
+    assert reopened["bundle"]["thread"]["id"] == "thread-before-upgrade"
+    assert reopened["bundle"]["sourceState"]["status"] == "ready"
+    print("upgrade reopened reused thread-before-upgrade at frozen revision rev-1")

@@ -372,8 +372,11 @@ def test_source_snapshot_survives_a_document_revision_change(db_path: Path) -> N
         conn.commit()
 
     refreshed = study_thread_service.get_thread_bundle(thread["id"], db_path=db_path)
-    assert refreshed["sourceState"]["status"] == "unlocatable"
+    # The unit keeps its own revision across a reprocess (#414), so its material is
+    # still readable at the revision the thread froze — not a stale pointer (#611).
+    assert refreshed["sourceState"]["status"] == "ready"
     assert refreshed["sourceState"]["source"] == source
+    assert refreshed["thread"]["sourceRef"]["contentRevisionId"] == "rev-1"
     assert refreshed["checkpoints"] == []
     assert refreshed["artifactNoteState"]["note"]["revision"] == note["revision"]
 
@@ -401,9 +404,11 @@ def test_checkpoint_records_the_source_version_at_write_time(db_path: Path) -> N
         )
         conn.commit()
 
-    # History keeps the frozen pointer even though today's document moved on.
+    # History keeps the frozen pointer, and that revision is still readable because
+    # the unit kept it: reprocessing the document does not expire this chapter (#611).
     historical = study_thread_service.get_thread_bundle(thread["id"], db_path=db_path)
-    assert historical["sourceState"]["status"] == "unlocatable"
+    assert historical["sourceState"]["status"] == "ready"
+    assert historical["thread"]["sourceRef"]["contentRevisionId"] == "rev-1"
     assert historical["checkpoints"][0]["source"] == source
 
 
