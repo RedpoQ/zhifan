@@ -1,13 +1,21 @@
 """Behavior tests for the shared stage receipts in scripts/verification-evidence.py.
 
 The receipt is what lets a local run skip a full stage that CI already passed for
-the same tree. #604: the key carried the worker counts, so a CI pass recorded
-with ``BACKEND_JOBS=4`` could never match a local run defaulting to 8 and the
-skip never happened. These cases pin the key to tree plus toolchain, and pin the
-two things the skip must not do: cross trees, or launder a dirty worktree.
+the same tree. It had two faults, both found by measuring instead of reading:
+
+* #604: the key carried the worker counts, so a CI pass recorded with
+  ``BACKEND_JOBS=4`` could never match a local run defaulting to 8.
+* the key also asked every stage for `frontend/node_modules`, which the CI
+  backend job never installs, so **no backend receipt was ever recorded** -- the
+  cache held 42 `frontend_full` and 4 `tauri_checks` receipts and zero backend.
+
+These cases pin the key to the tree, the stage and the tracked pins that stage
+consumes, and pin the things the skip must not do: cross trees, launder a dirty
+worktree, or turn a local pass into shared evidence.
 """
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -19,20 +27,33 @@ EVIDENCE = REPO_ROOT / "scripts" / "verification-evidence.py"
 FAKE_PYTHON = "#!/bin/sh\nprintf '%s\\n' 'Python 3.12.14'\n"
 
 
-def _evidence_root(tmp_path: Path) -> Path:
-    """A clean git tree that has the two toolchain files the key reads."""
+def _evidence_root(
+    tmp_path: Path, *, with_backend_install: bool = True, with_node_install: bool = True
+) -> Path:
+    """A clean git tree with the tracked pins, plus the installs a caller wants.
+
+    The installs (`backend/.venv`, `frontend/node_modules`) are what a CI job has
+    only when it needs them: the backend job runs no `npm ci`, and a targeted
+    frontend job installs no Python. Passing them separately is what lets a test
+    prove a receipt does not depend on the other side's artifacts.
+    """
     root = tmp_path / "repo"
-    (root / "backend" / ".venv" / "bin").mkdir(parents=True)
-    (root / "backend" / ".venv" / "pyvenv.cfg").write_text(
-        "home = /usr/bin\nversion = 3.12.14\n", encoding="utf-8"
-    )
-    fake_python = root / "backend" / ".venv" / "bin" / "python"
-    fake_python.write_text(FAKE_PYTHON, encoding="utf-8")
-    fake_python.chmod(0o755)
-    (root / "frontend" / "node_modules").mkdir(parents=True)
-    (root / "frontend" / "node_modules" / ".package-lock.json").write_text(
-        '{"lockfileVersion": 3}\n', encoding="utf-8"
-    )
+    (root / "backend").mkdir(parents=True)
+    (root / "backend" / ".python-version").write_text("3.12.14\n", encoding="utf-8")
+    (root / ".node-version").write_text("24.21.0\n", encoding="utf-8")
+    if with_backend_install:
+        (root / "backend" / ".venv" / "bin").mkdir(parents=True)
+        (root / "backend" / ".venv" / "pyvenv.cfg").write_text(
+            "home = /usr/bin\nversion = 3.12.14\n", encoding="utf-8"
+        )
+        fake_python = root / "backend" / ".venv" / "bin" / "python"
+        fake_python.write_text(FAKE_PYTHON, encoding="utf-8")
+        fake_python.chmod(0o755)
+    if with_node_install:
+        (root / "frontend" / "node_modules").mkdir(parents=True)
+        (root / "frontend" / "node_modules" / ".package-lock.json").write_text(
+            '{"lockfileVersion": 3}\n', encoding="utf-8"
+        )
     (root / "module.py").write_text("VALUE = 1\n", encoding="utf-8")
     subprocess.run(["git", "init", "-q", str(root)], check=True)
     _commit(root, "fixture")
@@ -52,7 +73,9 @@ def _commit(root: Path, message: str) -> None:
     )
 
 
-def _run(root: Path, *args: str, home: Path, ci: bool = True, jobs: str = "4") -> subprocess.CompletedProcess[str]:
+def _run(
+    root: Path, *args: str, home: Path, ci: bool = True, jobs: str = "4"
+) -> subprocess.CompletedProcess[str]:
     env = os.environ.copy()
     for key in tuple(env):
         if key in {"CI", "PYTHONPATH", "PYTEST_ADDOPTS", "NODE_OPTIONS"}:
@@ -75,6 +98,10 @@ def _run(root: Path, *args: str, home: Path, ci: bool = True, jobs: str = "4") -
     )
 
 
+def _receipts(home: Path, stage: str) -> list[Path]:
+    return list((home / ".cache" / "zf" / "verify-shared").glob(f"*/{stage}.pass"))
+
+
 def test_a_ci_pass_is_reused_whatever_worker_count_the_local_run_uses(tmp_path: Path) -> None:
     root = _evidence_root(tmp_path)
     home = tmp_path / "home"
@@ -90,20 +117,43 @@ def test_a_ci_pass_is_reused_whatever_worker_count_the_local_run_uses(tmp_path: 
         assert "backend_jobs=4" in reused.stdout
 
 
-def test_the_receipt_records_the_worker_counts_it_was_produced_with(tmp_path: Path) -> None:
+def test_a_backend_receipt_does_not_need_the_frontend_toolchain(tmp_path: Path) -> None:
+    """The CI backend job runs no `npm ci`; requiring node_modules lost every receipt."""
+    root = _evidence_root(tmp_path, with_node_install=False)
+    home = tmp_path / "home"
+
+    recorded = _run(root, "shared-record", str(root), "backend_full", "4", home=home)
+    assert recorded.returncode == 0, recorded.stderr
+    assert len(_receipts(home, "backend_full")) == 1, "a backend pass recorded no receipt"
+
+    reused = _run(root, "shared-last-pass", str(root), "backend_full", "8", home=home)
+    assert reused.stdout.strip(), "a backend receipt was recorded but could not be reused"
+
+
+def test_a_frontend_receipt_does_not_need_the_python_toolchain(tmp_path: Path) -> None:
+    root = _evidence_root(tmp_path, with_backend_install=False)
+    home = tmp_path / "home"
+
+    recorded = _run(root, "shared-record", str(root), "frontend_full", "4", home=home)
+    assert recorded.returncode == 0, recorded.stderr
+    assert len(_receipts(home, "frontend_full")) == 1
+
+    reused = _run(root, "shared-last-pass", str(root), "frontend_full", "8", home=home)
+    assert reused.stdout.strip()
+
+
+def test_the_receipt_records_what_the_run_used(tmp_path: Path) -> None:
     root = _evidence_root(tmp_path)
     home = tmp_path / "home"
 
     recorded = _run(root, "shared-record", str(root), "backend_full", "4", home=home, jobs="4")
     assert recorded.returncode == 0, recorded.stderr
 
-    receipts = list((home / ".cache" / "zf" / "verify-shared").glob("*/backend_full.pass"))
-    assert len(receipts) == 1, receipts
-    body = receipts[0].read_text(encoding="utf-8")
-
-    assert '"backend_jobs": "4"' in body
-    assert '"vitest_max_workers": "4"' in body
-    assert '"origin": "ci"' in body
+    body = json.loads(_receipts(home, "backend_full")[0].read_text(encoding="utf-8"))
+    assert body["origin"] == "ci"
+    assert body["backend_jobs"] == "4"
+    assert body["vitest_max_workers"] == "4"
+    assert body["installed"]["python"] == "Python 3.12.14"
 
 
 def test_a_receipt_never_crosses_trees(tmp_path: Path) -> None:
@@ -118,6 +168,19 @@ def test_a_receipt_never_crosses_trees(tmp_path: Path) -> None:
     reused = _run(root, "shared-last-pass", str(root), "backend_full", "8", home=home)
     assert reused.returncode == 0, reused.stderr
     assert reused.stdout.strip() == "", "a receipt from another tree must never match"
+
+
+def test_changing_a_pinned_toolchain_invalidates_the_receipt(tmp_path: Path) -> None:
+    root = _evidence_root(tmp_path)
+    home = tmp_path / "home"
+    recorded = _run(root, "shared-record", str(root), "backend_full", "4", home=home)
+    assert recorded.returncode == 0, recorded.stderr
+
+    (root / "backend" / ".python-version").write_text("3.13.0\n", encoding="utf-8")
+    _commit(root, "bump the pin")
+
+    reused = _run(root, "shared-last-pass", str(root), "backend_full", "8", home=home)
+    assert reused.stdout.strip() == "", "a different pinned toolchain must not reuse the receipt"
 
 
 def test_a_dirty_worktree_neither_records_nor_reuses(tmp_path: Path) -> None:
@@ -148,3 +211,14 @@ def test_only_a_ci_pass_is_shared(tmp_path: Path) -> None:
     reused = _run(root, "shared-last-pass", str(root), "backend_full", "8", home=home)
     assert reused.returncode == 0, reused.stderr
     assert reused.stdout.strip() == "", "a local run's pass must not be reused as shared evidence"
+
+
+def test_a_stage_outside_the_shared_list_keeps_no_receipt(tmp_path: Path) -> None:
+    """Targeted stages run inside CI too; they are not shareable evidence."""
+    root = _evidence_root(tmp_path)
+    home = tmp_path / "home"
+
+    recorded = _run(root, "shared-record", str(root), "backend_targeted", "4", home=home)
+    assert recorded.returncode == 0, recorded.stderr
+    assert recorded.stdout.strip() == ""
+    assert _receipts(home, "backend_targeted") == []

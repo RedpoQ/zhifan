@@ -221,15 +221,27 @@ that moves the peak is how many paths run at once, which is what the slots bound
 Cargo stays at 4 because it is the heaviest single stage and may run beside a
 full path: jobs=8 measured 182 s at 13.1 GB against 205 s at 10.5 GB.
 
-A local run also skips a full stage that CI already passed for the same tree and
-toolchain, recorded under `$HOME/.cache/zf/verify-shared` and keyed on tree
-content plus toolchain content, never on a worktree path. CI is the merge gate
-and never takes that skip. Worker counts are recorded in the receipt and printed
-with it, but are not part of the key: CI runs `BACKEND_JOBS=4` and
-`VITEST_MAX_WORKERS=4` while a local run defaults to 8 and 8, so keying on them
-made every CI pass for the same tree unmatchable locally. The skip is a local
-convenience, never merge evidence, and the recorded counts are what a reader
-checks when a reused result is in question.
+A local run also skips a full stage that CI already passed for the same tree,
+recorded under `$HOME/.cache/zf/verify-shared`. CI is the merge gate and never
+takes that skip. The key is the tree object, the stage, the machine
+architecture, and the tracked pins that stage actually consumes
+(`backend/.python-version` for backend stages, `.node-version` for frontend and
+Tauri stages), never a worktree path. Three things are deliberately outside it:
+
+- **worker counts.** CI runs `BACKEND_JOBS=4` and `VITEST_MAX_WORKERS=4`, a local
+  run defaults to 8 and 8. Keying on them made every CI pass for the same tree
+  unmatchable, so the skip never happened (#604).
+- **the other stage's toolchain.** Requiring `frontend/node_modules` from a
+  backend stage meant the CI backend job, which runs no `npm ci`, recorded no
+  receipt at all: the cache held 42 `frontend_full` and 4 `tauri_checks` receipts
+  and zero backend ones (#604).
+- **install artifacts** (`pyvenv.cfg`, the installed node build). They differ per
+  environment even when the pins agree, and the wrappers already refuse a
+  toolchain that does not match the pins.
+
+Worker counts and the installed versions are written into the receipt body and
+printed with it, so a reader can tell what CI actually ran. Use a fresh run after
+a local environment change the pins cannot observe.
 
 On a local rerun, `bash scripts/verify.sh --reuse-local full` keeps the full
 plan and reuses matching docs, full backend, and full frontend passes from the
