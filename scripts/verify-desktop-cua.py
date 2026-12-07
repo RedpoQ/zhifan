@@ -11,8 +11,8 @@ drives that artifact through `cua-driver`, which reads the WebView2 UIA tree —
 the DOM's own `id`, visible text and `enabled` state — so every verdict below is
 a read of the real control, never a screenshot guess.
 
-The seven steps are one user journey (`docs/PRODUCT_DEFINITION.md`: 组织 → 理解 →
-训练 → 复习):
+The ten steps are one user journey (`docs/PRODUCT_DEFINITION.md`: 组织 → 理解 →
+训练 → 复习), with 8–10 as the #442 tail (close, reopen, come back):
 
   1  launch the portable package, window title
   2  configure and enable a provider (the UI says enabled, not "查看中")
@@ -21,8 +21,62 @@ The seven steps are one user journey (`docs/PRODUCT_DEFINITION.md`: 组织 → �
      「转为可交互演示」 demo on screen and actually driven, the unit's knowledge
      map opened, and the measured latency
   5  a practice pack: one answer right, one wrong
-  6  review queue: the wrong item is queued, the right one is not
+  6  review queue: both answers land on the unit's one card. A wrong answer files
+     a learning observation on it and (when it starts the window) rates it Again,
+     so the card is due immediately; a right answer leaves no schedule at all. No
+     answer in the pack gets a card of its own, and the pack answer spends none of
+     today's review quota (`release_review_attempts` is written by the review
+     paths only), so the card is expected on the queue page
   7  close through the app's own control; process and WebView2 children gone
+  8  reopen: the card, its due_at and its review_count are byte-identical, and the
+     queue still offers it while nothing has been reviewed today
+  9  review once: open the card from the queue page, answer it, and the submission
+     is filed on that same card — either it counts and advances the plan, or the
+     three-minute window keeps the plan as it is; both are asserted, not skipped
+  10 reopen again: the card, its history and today's counted reviews did not grow,
+     and the queue no longer offers it once it was counted
+
+Where the card identity comes from
+----------------------------------
+There is one card-identity rule and this script does not restate it:
+``app.services.release_projection_service.practice_card_id`` returns
+``release:<learning_unit_id>`` (or ``release:objective:<objective_version_id>``),
+and every answer path — the pack included — files its attempt on that card since
+#577, whose `m0577_pack_card_release_identity` step merged the retired
+``pack-card-<pack>-q-<n>`` rows into it (history rows kept, only ``card_id``
+re-pointed; ``docs/DECISIONS.md``). Consequences for this file:
+
+* Steps 6/8/9/10 take the card from what the app wrote, never from a name this
+  file builds: step 6 establishes it from the submission receipt's ``cardId``
+  (written in the answer's transaction) and proves it against ``fsrs_cards.id``,
+  ``fsrs_review_history``, ``release_review_attempts`` and
+  ``learning_observations``; 8/9/10 use that id and re-read ``fsrs_cards``. Every
+  read is filtered by rowid watermarks taken before step 5 answered, so a frozen
+  historical ``pack-card-*`` id cannot pass for this run's identity.
+* One unit has one card, so several pack items advance one plan: inside the
+  three-minute window the first rating is the plan's, later answers are recorded
+  but do not rate again. That is the model's intent (#577, `docs/DECISIONS.md`),
+  not a regression, and step 6 reports it rather than failing on it.
+
+Same-day reviews, and what one run can and cannot cover
+-------------------------------------------------------
+`release_review_attempts` is written by the review paths only
+(`_rate_answered_card`, `record_due_recall_in_connection`), never by a pack
+answer, so a pack answer does not spend the day's review quota: the card it
+schedules is on today's queue, and step 9 can open it there. Once a review is
+counted, `reviewed_release_targets_since` puts that target in the excluded set,
+and both `_select_today_reviews` and the write guard
+`review_card_eligible_in_connection` use it — so the same day offers exactly one
+review of that card, and step 10 asserts the consequence after a restart instead
+of trying a second review. A *cross-day* review (tomorrow's queue asking for the
+card again) is outside a single run: that stays a gap in this lane, not a check.
+
+Re-run this lane when the card identity rule moves (``practice_card_id``, a new
+migration that re-points ``fsrs_cards.id``, ``fsrs_card_id_aliases``) or when the
+pack answering path changes what it writes (``study_thread_practice_pack``:
+receipt ``result_json``, observations, ``release_review_attempts``). Step 6 reads
+those writes directly, so a change there shows up as a red step 6, not as a silent
+pass.
 
 Limits this script states instead of hiding
 -------------------------------------------
@@ -81,6 +135,7 @@ from datetime import datetime, timezone
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
+from urllib.parse import quote, unquote
 
 SESSION = "zhifan-cua-425"
 DRIVER_TIMEOUT = 180.0
@@ -231,9 +286,16 @@ class Context:
         self.thread_url: str | None = None
         self.answers: list[dict] = []
         self.pack_seq = 0
+        #: Snapshot taken before step 5's answers, so "what this run wrote" is not
+        #: polluted by earlier runs on the same package data root.
         self.cards_before: set[str] = set()
-        #: Cards created by a wrong answer in this run; #442 needs them across restarts.
-        self.wrong_cards: list[str] = []
+        self.card_rows_before: dict[str, dict] = {}
+        self.receipts_before: int | None = None
+        self.attempts_before: int | None = None
+        self.history_before: int | None = None
+        #: The one card the pack answered this run (one target, one card: #577).
+        #: #442 needs it across restarts.
+        self.practice_cards: list[str] = []
         #: What step 9 leaves behind for step 10 to compare against.
         self.continuation: dict | None = None
         self.latency_seconds: float | None = None
@@ -424,6 +486,25 @@ def db_query(path: Path, sql: str, params: tuple = ()) -> list[sqlite3.Row]:
         return list(conn.execute(sql, params))
     finally:
         conn.close()
+
+
+def _rowid_watermark(path: Path, table: str) -> int:
+    """Highest rowid in ``table`` now; anything above it is written after this call.
+
+    The package data root is not isolated (see the module docstring), so every
+    earlier run leaves its own receipts, attempts and reviews in the same file.
+    A rowid watermark separates "this run wrote it" from "it was already there"
+    without depending on clock skew between the app and this script.
+    """
+    rows = db_query(path, f"select coalesce(max(rowid), 0) as watermark from {table}")
+    return int(rows[0]["watermark"]) if rows else 0
+
+
+def _rows_since(path: Path, table: str, columns: str, watermark: int) -> list[dict]:
+    rows = db_query(
+        path, f"select {columns} from {table} where rowid > ? order by rowid", (watermark,)
+    )
+    return [dict(row) for row in rows]
 
 
 def mask(secret: str | None) -> str:
@@ -1157,7 +1238,19 @@ def _open_knowledge_map(ctx: Context) -> tuple[bool, str]:
 
 def step5_practice(ctx: Context) -> tuple[bool, list[str]]:
     detail: list[str] = []
-    ctx.cards_before = {row["id"] for row in db_query(ctx.db_path, "select id from fsrs_cards")}
+    # Everything this step is about to write gets a watermark first: step 6 has to
+    # tell this run's facts apart from the ones earlier runs left in the same
+    # package data root (launch_app cannot isolate it).
+    before_rows = db_query(
+        ctx.db_path,
+        "select id, learning_unit_id, objective_version_id, state, due_at, review_count,"
+        " last_review_at, created_at from fsrs_cards",
+    )
+    ctx.cards_before = {row["id"] for row in before_rows}
+    ctx.card_rows_before = {row["id"]: dict(row) for row in before_rows}
+    ctx.receipts_before = _rowid_watermark(ctx.db_path, "study_thread_receipts")
+    ctx.attempts_before = _rowid_watermark(ctx.db_path, "answer_attempts")
+    ctx.history_before = _rowid_watermark(ctx.db_path, "fsrs_review_history")
     ctx.click("2. 巩固测验", role="TabItem")
     time.sleep(2)
     log: list[str] = []
@@ -1264,105 +1357,386 @@ def _have_both_verdicts(ctx: Context) -> bool:
     return {answer["verdict"] for answer in ctx.answers} == {"correct", "wrong"}
 
 
-def step6_review_queue(ctx: Context) -> tuple[bool, list[str]]:
-    detail: list[str] = []
-    packs = {answer["pack"] for answer in ctx.answers}
-    chosen = None
-    for pack in sorted(packs, reverse=True):
-        verdicts = {a["verdict"] for a in ctx.answers if a["pack"] == pack}
-        if verdicts == {"correct", "wrong"}:
-            chosen = pack
-            break
-    scope = [a for a in ctx.answers if a["pack"] == chosen] if chosen else ctx.answers
-    wrong = [a for a in scope if a["verdict"] == "wrong"]
-    right = [a for a in scope if a["verdict"] == "correct"]
-    if not wrong or not right:
-        return False, ["本组没有「一正一误」，无法比较队列"]
+def _card_forms(card_id: str) -> tuple[str, ...]:
+    """The card id as a UIA link can carry it.
 
-    cards = db_query(
+    ``dueReviewPath`` percent-encodes the id (``release:unit-1`` becomes
+    ``release%3Aunit-1``), and UIA reports the href it was given, so either form
+    may show up in the tree. Both name the same card; matching only one of them
+    would report a queued card as missing.
+    """
+    encoded = quote(card_id, safe="")
+    return (card_id,) if encoded == card_id else (card_id, encoded)
+
+
+def _tree_has(tree: str, card_id: str) -> bool:
+    return any(form in tree for form in _card_forms(card_id))
+
+
+def _queue_cards(tree: str) -> set[str]:
+    """Card ids behind the 今日到期卡 links, decoded from their hrefs."""
+    return {unquote(raw) for raw in re.findall(r"/review/due/([^\s\"'<>\\,)]+)", tree)}
+
+
+def _parse_moment(value: str | None) -> datetime | None:
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
+
+
+def _practice_submissions(ctx: Context) -> list[dict]:
+    """What the app stored for each pack item this run's step 5 submitted.
+
+    ``study_thread_receipts.result_json`` is written in the answer's own
+    transaction, and the ``cardId`` in it is
+    ``release_projection_service.practice_card_id`` — the one card-identity rule
+    (#577) — not an id this script spells. Only rows above step 5's watermark are
+    read, so a frozen historical ``pack-card-*`` id cannot pass for this run's
+    identity (that is what #590 fixed here).
+    """
+    if ctx.receipts_before is None:
+        return []
+    submissions: list[dict] = []
+    for row in _rows_since(
         ctx.db_path,
-        "select id, learning_unit_id, due_at, stability, review_count from fsrs_cards order by created_at desc limit 20",
-    )
-    fresh = [row for row in cards if row["id"] not in ctx.cards_before]
-    observations = db_query(
+        "study_thread_receipts",
+        "command, idempotency_key, result_json, created_at",
+        ctx.receipts_before,
+    ):
+        if row["command"] != "submit_practice_pack_item":
+            continue
+        try:
+            payload = json.loads(row["result_json"])
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(payload, dict):
+            continue
+        submissions.append(
+            {
+                "idempotency_key": row["idempotency_key"],
+                "card_id": payload.get("cardId"),
+                "unit_id": payload.get("unitId"),
+                "question_id": payload.get("questionId"),
+                "result": payload.get("result"),
+                "observation_id": payload.get("observationId"),
+            }
+        )
+    return submissions
+
+
+def _pack_observations(ctx: Context, submissions: list[dict]) -> dict[str, dict]:
+    """The learning observations this run's pack answers wrote, by dedupe key."""
+    keys = [f"pack:{item['idempotency_key']}" for item in submissions]
+    if not keys:
+        return {}
+    marks = ",".join("?" for _ in keys)
+    rows = db_query(
         ctx.db_path,
-        "select resource_id, hint_used from learning_observations order by created_at desc limit 40",
+        "select id, dedupe_key, resource_kind, resource_id"
+        f" from learning_observations where dedupe_key in ({marks})",
+        tuple(keys),
     )
-    detail.append(f"SQLite fsrs_cards 最近 5 行={[dict(row) for row in cards]}"[:400])
-    detail.append(f"SQLite learning_observations 最近 5 行={[dict(row) for row in observations]}"[:400])
+    return {row["dedupe_key"]: dict(row) for row in rows}
+
+
+def _release_attempts(ctx: Context, attempt_ids: list[str]) -> dict[str, dict]:
+    if not attempt_ids:
+        return {}
+    marks = ",".join("?" for _ in attempt_ids)
+    rows = db_query(
+        ctx.db_path,
+        "select attempt_id, card_id, counts_toward_daily_limit from release_review_attempts"
+        f" where attempt_id in ({marks})",
+        tuple(attempt_ids),
+    )
+    return {row["attempt_id"]: dict(row) for row in rows}
+
+
+def _counted_reviews(ctx: Context, card_id: str, now: datetime) -> list[dict]:
+    """This card's counted reviews since local midnight, oldest first.
+
+    ``release_review_attempts`` is written by the *review* paths only
+    (``_rate_answered_card`` and ``record_due_recall_in_connection``); a pack
+    answer is learning and files nothing there, so it does not spend the day's
+    review quota. A row with ``counts_toward_daily_limit = 1`` is what
+    ``reviewed_release_targets_since`` counts, and that set is what keeps a target
+    off the rest of today's queue (``_select_today_reviews``) and what
+    ``review_card_eligible_in_connection`` re-checks before the next submission.
+    """
+    midnight = now.astimezone(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+    rows = db_query(
+        ctx.db_path,
+        "select r.attempt_id, r.counts_toward_daily_limit, a.created_at, a.rowid as attempt_rowid"
+        " from release_review_attempts r join answer_attempts a on a.id = r.attempt_id"
+        " where r.card_id = ? and a.created_at >= ? order by a.rowid",
+        (card_id, midnight.isoformat()),
+    )
+    return [dict(row) for row in rows]
+
+
+def _counted_today(ctx: Context, card_id: str, now: datetime) -> list[dict]:
+    return [row for row in _counted_reviews(ctx, card_id, now) if row["counts_toward_daily_limit"] == 1]
+
+
+def _card_history(ctx: Context, card_id: str) -> list[dict]:
+    """Every FSRS rating the card has committed, oldest first."""
+    rows = db_query(
+        ctx.db_path,
+        "select id, rating, reviewed_at, attempt_id from fsrs_review_history"
+        " where card_id = ? order by reviewed_at, id",
+        (card_id,),
+    )
+    return [dict(row) for row in rows]
+
+
+def _reviewed_today(ctx: Context, card_id: str, now: datetime) -> int:
+    return len(_counted_today(ctx, card_id, now))
+
+
+def _queue_verdict(ctx: Context, card_id: str, tree: str, now: datetime) -> tuple[bool, list[str]]:
+    """今天这张卡该不该在今日到期卡上，按产品自己的两条规则读，不猜。
+
+    1. 今日到期卡只放已经到期的卡（``due_at <= now``）；
+    2. 同一个目标当天已经计过一次复习的（``release_review_attempts`` 里
+       ``counts_toward_daily_limit=1``），服务端当天不再要求复查，会主动排除；
+    3. 页上只有 5 条，按 due_at 排，排到第 5 条之后的卡不出现也不等于没排期。
+
+    「答错题当场就要求复查」不是这个产品的行为：同日不再复查是每日额度规则，
+    所以这一步的方向是双向的——出现在页上必须有出现的原因，不在页上也必须有不
+    在的原因。
+    """
+    rows = db_query(ctx.db_path, "select due_at from fsrs_cards where id = ?", (card_id,))
+    if not rows:
+        return False, [f"{card_id} 不在 fsrs_cards 里，队列判据不成立"]
+    due = _parse_moment(rows[0]["due_at"])
+    queued = _queue_cards(tree)
+    in_queue = _tree_has(tree, card_id) or card_id in queued
+    page_capped = len(queued) >= 5
+    reviewed_today = _reviewed_today(ctx, card_id, now)
+    notes = [
+        f"今日到期卡链接={sorted(queued)}（一页 5 条，按 due_at 排）；这张卡在页上={in_queue}；页已满={page_capped}",
+        f"due_at={'空' if due is None else due.isoformat()}（现在 {now.isoformat()}）；今天已计过复习={reviewed_today}",
+    ]
+    due_now = due is not None and due <= now
+    if due_now:
+        if reviewed_today >= 1 and in_queue:
+            notes.append(
+                f"FAIL: 这张卡今天已经计过 {reviewed_today} 次复习，服务端本该把它排除在今日队列外，却出现在页上"
+            )
+            return False, notes
+        if reviewed_today == 0 and not in_queue and not page_capped:
+            notes.append("FAIL: 卡已到期、今天还没计过复习，却不在今日到期卡上（也不是页满导致的）")
+            return False, notes
+        if reviewed_today >= 1:
+            notes.append(
+                f"卡已到期，但今天已计过 {reviewed_today} 次复习，服务端当天不再要求复查（每日额度规则）"
+            )
+        return True, notes
+    if in_queue:
+        notes.append("FAIL: 卡还没到期，却出现在今日到期卡上")
+        return False, notes
+    notes.append("卡还没到期，不在今日到期卡上是对的")
+    return True, notes
+
+
+def step6_review_queue(ctx: Context) -> tuple[bool, list[str]]:
+    """一正一误都落在同一张卡上，各自的可见后果分开核对。
+
+    The retired expectation was one card per item: the wrong item got its own
+    ``pack-card-<pack>-q-<n>`` card and the check compared "the wrong card is
+    queued" with "the right card is not". #577 gave the pack the unit's single
+    card (``release_projection_service.practice_card_id``), so there is one card
+    and the comparison moves to what each answer left on it. Every fact below is
+    read from what the app wrote — the submission receipt, ``fsrs_cards``,
+    ``fsrs_review_history``, ``release_review_attempts`` and
+    ``learning_observations`` — never from an id this script spells.
+
+    答错题写 observation（`practice` / questionId），答对题什么也不写；两者都不写
+    `release_review_attempts`，因为题包作答是学习而不是复查，不占当天的复查额度。
+    """
+    detail: list[str] = []
+    if ctx.receipts_before is None:
+        return False, ["FAIL: 第 5 步没有留下作答前的快照（回执、作答、复习历史的水位），无法把本次写入与历史数据分开"]
+    if not _have_both_verdicts(ctx):
+        return False, ["FAIL: 本次界面作答不是「一正一误」，无法比较两种作答的后果"]
+
+    submissions = _practice_submissions(ctx)
+    if not submissions:
+        return False, ["FAIL: 本次没有读到任何题包作答回执（study_thread_receipts），卡片身份无从核对"]
+    detail.append(
+        "本次作答回执="
+        + str(
+            [
+                (item["question_id"], item["result"], item["card_id"])
+                for item in submissions
+            ]
+        )[:400]
+    )
+
+    card_ids = {item["card_id"] for item in submissions if item["card_id"]}
+    unit_ids = {item["unit_id"] for item in submissions if item["unit_id"]}
+    if not card_ids or not unit_ids:
+        return False, detail + ["FAIL: 作答回执没有同时报出 cardId 与 unitId，卡片身份无从核对"]
+    if len(card_ids) != 1 or len(unit_ids) != 1:
+        return False, detail + [
+            f"回执报出的卡={sorted(card_ids)}、单元={sorted(unit_ids)}",
+            "FAIL: 新模型下同一单元的多道题包题共用一张卡（#577），这里却分成了多张",
+        ]
+    card_id = next(iter(card_ids))
+    unit_id = next(iter(unit_ids))
+
+    rows = db_query(
+        ctx.db_path,
+        "select id, learning_unit_id, objective_version_id, state, due_at, review_count,"
+        " last_review_at, created_at from fsrs_cards where id = ?",
+        (card_id,),
+    )
+    if not rows:
+        return False, detail + [f"FAIL: 回执报出的卡 {card_id} 不在 fsrs_cards 里，这一步的判据不成立"]
+    card = dict(rows[0])
+    before = ctx.card_rows_before.get(card_id)
+
+    all_ids = {row["id"] for row in db_query(ctx.db_path, "select id from fsrs_cards")}
+    fresh_ids = sorted(all_ids - ctx.cards_before)
+    per_item_cards = [other for other in fresh_ids if other != card_id]
+    ctx.practice_cards = [card_id]
+    detail += [
+        f"这张卡={card}",
+        f"本次新建 fsrs_cards={fresh_ids}（按题另建的卡={per_item_cards}）",
+        f"作答前的卡={before}",
+    ]
+
+    now = datetime.now(timezone.utc)
+    if card["learning_unit_id"] != unit_id:
+        return False, detail + [
+            f"FAIL: 卡归属的单元={card['learning_unit_id']}，回执报的单元={unit_id}：卡与作答对不上"
+        ]
+    if per_item_cards:
+        return False, detail + ["FAIL: 题包按题另建了卡，一张卡的模型没有成立"]
+
+    attempts = _rows_since(
+        ctx.db_path,
+        "answer_attempts",
+        "id, question_id, result, created_at",
+        ctx.attempts_before or 0,
+    )
+    attempt_of: dict[str, dict] = {}
+    for attempt in attempts:
+        attempt_of[attempt["question_id"]] = attempt
+    attempts_of_run = [attempt["id"] for attempt in attempts]
+    filed = _release_attempts(ctx, attempts_of_run)
+    observations = _pack_observations(ctx, submissions)
+    history = _rows_since(
+        ctx.db_path,
+        "fsrs_review_history",
+        "card_id, rating, reviewed_at, attempt_id",
+        ctx.history_before or 0,
+    )
+    on_card = [row for row in history if row["card_id"] == card_id]
+    elsewhere = sorted({row["card_id"] for row in history} - {card_id})
+
+    # 每一条作答自己的可见后果，逐条读，不按“同一张卡所以都一样”糊过去。
+    problems: list[str] = []
+    wrong_items = [item for item in submissions if item["result"] == "wrong"]
+    right_items = [item for item in submissions if item["result"] == "correct"]
+    wrong_attempts: set[str] = set()
+    for item in submissions:
+        attempt = attempt_of.get(item["question_id"])
+        if attempt is None:
+            problems.append(f"题 {item['question_id']} 在本次作答里找不到 attempt 行")
+            continue
+        observation = observations.get(f"pack:{item['idempotency_key']}")
+        filed_row = filed.get(attempt["id"])
+        ratings = [row for row in on_card if row["attempt_id"] == attempt["id"]]
+        # 题包作答是学习，不是复查：两个路径都不写 release_review_attempts，
+        # 所以它不占今天的复查额度，那张卡当天仍在今日到期卡上（见 _counted_reviews）。
+        if filed_row is not None:
+            problems.append(
+                f"题 {item['question_id']} 在 release_review_attempts 里留了行："
+                "题包作答是学习，不该占用当天的复查额度"
+            )
+        if item["result"] == "wrong":
+            wrong_attempts.add(attempt["id"])
+            if observation is None:
+                problems.append(f"答错的题 {item['question_id']} 没有 learning_observations 行")
+            elif observation["resource_kind"] != "practice" or observation["resource_id"] != item["question_id"]:
+                problems.append(
+                    f"答错的题 {item['question_id']} 的观察记在"
+                    f" {observation['resource_kind']}/{observation['resource_id']} 上，不是这道题"
+                )
+            elif item["observation_id"] and item["observation_id"] != observation["id"]:
+                problems.append(
+                    f"答错的题 {item['question_id']} 回执报的观察 {item['observation_id']}"
+                    f" 与库里的 {observation['id']} 不是同一条"
+                )
+        elif item["result"] == "correct":
+            # 题包里答对不排期：不写观察、不写 release_review_attempt、不推进卡。
+            if observation is not None:
+                problems.append(f"答对的题 {item['question_id']} 写了 learning_observations，答对不该写")
+            if ratings:
+                problems.append(f"答对的题 {item['question_id']} 推进了卡：rating={[r['rating'] for r in ratings]}")
+        else:
+            problems.append(f"题 {item['question_id']} 的判定是 {item['result']!r}，既不是 correct 也不是 wrong")
+
+    if not wrong_items or not right_items:
+        problems.append(f"本次没有「一正一误」（答错 {len(wrong_items)} 题，答对 {len(right_items)} 题）")
+
+    # 卡上的推进只能来自本次答错的作答，且每推进一次必有一条复习历史。
+    rc_before = int(before["review_count"]) if before else 0
+    delta = int(card["review_count"]) - rc_before
+    foreign = sorted({row["attempt_id"] for row in on_card} - wrong_attempts)
+    ratings = [int(row["rating"]) for row in on_card]
+    if elsewhere:
+        problems.append(f"本次复习历史落在了别的卡上={elsewhere}")
+    if delta != len(on_card):
+        problems.append(f"review_count 增加 {delta}，但本次这张卡新增复习历史 {len(on_card)} 行，两者对不上")
+    if foreign:
+        problems.append(f"这张卡的新复习历史来自本次答错的作答之外：{foreign}")
+    if any(rating not in (1, 2, 3) for rating in ratings):
+        problems.append(f"题包推进的评级出现了 4（Easy）：{ratings}")
+
+    due = _parse_moment(card["due_at"])
+    due_note = "due_at 为空" if due is None else f"due_at={due.isoformat()}（现在 {now.isoformat()}）"
+    if card["state"] != "review" or due is None:
+        problems.append(f"这张卡没有进入复习状态：state={card['state']}，{due_note}")
+    elif ratings and ratings[-1] == 1 and due > now:
+        problems.append(f"最后一次评级是 1（Again），卡却不是立即到期：{due_note}")
+    elif ratings and ratings[-1] in (2, 3) and due <= now:
+        problems.append(f"最后一次评级是 {ratings[-1]}，卡却立即到期：{due_note}")
 
     ctx.click("开始新学习", role="Hyperlink")
     # The queue rows are links, so a projection on the section heading would
     # filter them out. Read the whole window and wait for the queue to settle.
     ctx.wait_for(
-        lambda: "/review/due/" in (ctx.text() or ""),
+        lambda: "/review/due/" in (ctx.text() or "") or "复查" in (ctx.text() or ""),
         timeout=45,
         interval=2.0,
-        what="今日到期卡里的复查链接",
+        what="今日复习区",
     )
-    # Only cards this run created count: earlier runs left their own cards, and a
-    # "-q-2" suffix from a different pack would make the comparison meaningless.
-    fresh_ids = {row["id"] for row in fresh}
-    expected_wrong = {
-        row["id"] for row in fresh if any(row["id"].endswith(f"q-{a['index']}") for a in wrong)
-    }
-    ctx.wrong_cards = sorted(expected_wrong)
-    detail.append(f"本次新建 fsrs_cards={sorted(fresh_ids)}")
-    detail.append(f"其中答错题的卡={sorted(expected_wrong)}")
-
-    # 今日到期卡 renders one page (5 links, ordered by due_at). A card that is
-    # due but sorts after the fifth one is therefore absent from the page without
-    # being unscheduled, so the primary facts are read from what the app wrote and
-    # the page is reported next to them instead of standing in for them.
-    appeared = ctx.wait_for(
-        lambda: any(card in (ctx.text() or "") for card in expected_wrong),
-        timeout=45,
-        interval=5.0,
-        what="本次答错的卡出现在今日到期卡",
-    )
-    tree = ctx.text()
+    tree = ctx.text() or ""
     ctx.save("06-review-queue.uia.txt", tree)
-    queued = set(re.findall(r"/review/due/([\w\-]+)", tree))
-    wrong_in = bool(expected_wrong) and any(card in queued for card in expected_wrong)
-    right_ids = {f"q-{a['index']}" for a in right}
-    right_in = any(
-        card in queued for card in fresh_ids if any(card.endswith(i) for i in right_ids)
-    )
-
-    now = datetime.now(timezone.utc)
-    due_ok, due_note = False, "没有答错题的卡"
-    for row in fresh:
-        if row["id"] in expected_wrong:
-            try:
-                due_at = datetime.fromisoformat(row["due_at"].replace("Z", "+00:00"))
-                if due_at.tzinfo is None:
-                    due_at = due_at.replace(tzinfo=timezone.utc)
-                due_ok = due_at <= now
-                due_note = f"due_at={due_at.isoformat()}（现在 {now.isoformat()}）"
-            except ValueError as exc:
-                due_note = f"due_at 解析失败：{exc}"
-    pack_prefixes = {card.split("-q-")[0] for card in expected_wrong}
-    right_card_ids = {
-        card
-        for card in fresh_ids
-        if any(card.startswith(prefix + "-q-") for prefix in pack_prefixes)
-        and any(card.endswith(i) for i in right_ids)
-    }
-    right_scheduled = bool(right_card_ids)
-    expected_resources = {card.split("pack-card-", 1)[1] for card in expected_wrong}
-    observed = {row["resource_id"] for row in observations if row["resource_id"]}
-    wrong_observed = bool(expected_resources) and expected_resources <= observed
-    page_capped = len(queued) >= 5
+    queue_ok, queue_notes = _queue_verdict(ctx, card_id, tree, now)
+    if not queue_ok:
+        problems += [line.removeprefix("FAIL: ") for line in queue_notes if line.startswith("FAIL")]
 
     detail += [
-        f"答错题的卡已到期={due_ok}（{due_note}）",
-        f"今日到期卡链接={sorted(queued)}（一页 5 条，按 due_at 排）",
-        f"答错题在这一页上={wrong_in}；没在这一页时页是否已满={page_capped}",
-        f"答对题没有排期={not right_scheduled}（本次新建的卡里没有它：{sorted(right_card_ids)}）",
-        f"答错题的 learning_observations={sorted(expected_resources)} 全部存在={wrong_observed}",
+        f"卡的状态：state={card['state']}，{due_note}，review_count {rc_before}→{card['review_count']}，本次新增评级={ratings}",
+        f"答错的作答={[item['question_id'] for item in wrong_items]}（只写 observation，不占复查额度）",
+        f"答对的作答不排期={[item['question_id'] for item in right_items]}（无观察、无评级）",
+        *queue_notes,
+        f"learning_observations={sorted(observations)}",
     ]
-    ok = due_ok and not right_scheduled and wrong_observed and (wrong_in or page_capped)
-    return ok, detail
+    if not on_card:
+        detail.append(
+            "注意：本次没有推进这张卡（三分钟窗口内复用同一张卡已有的计划，卡上的 due_at 来自上次）"
+        )
+    if problems:
+        return False, detail + [f"FAIL: {problem}" for problem in problems]
+    return True, detail
 
 
 def step7_close(ctx: Context) -> tuple[bool, list[str]]:
@@ -1409,11 +1783,11 @@ def _count(ctx: Context, sql: str) -> int:
 
 
 def step8_restart_keeps_the_card(ctx: Context) -> tuple[bool, list[str]]:
-    """A: 答错的题真的进了队列 —— 用应用自己的控件退出再打开，卡还在、时间没变。"""
+    """A: 答错的题留下的是这张卡 —— 用应用自己的控件退出再打开，卡还在、时间没变。"""
     detail: list[str] = []
-    if not ctx.wrong_cards:
-        return False, ["第 6 步没有记下答错题的卡，无法验证跨重启"]
-    before = _card_rows(ctx, ctx.wrong_cards)
+    if not ctx.practice_cards:
+        return False, ["第 6 步没有记下这张卡（题包作答落的那张），无法验证跨重启"]
+    before = _card_rows(ctx, ctx.practice_cards)
     ctx.save("08-before-restart.cards.json", json.dumps(before, ensure_ascii=False, indent=2))
     detail.append(f"关闭前的卡={before}")
 
@@ -1433,22 +1807,29 @@ def step8_restart_keeps_the_card(ctx: Context) -> tuple[bool, list[str]]:
     ctx.save("08-after-restart.window.uia.txt", ctx.text())
 
     ctx.click("开始新学习", role="Hyperlink")
-    seen = ctx.wait_for(
-        lambda: any(card in (ctx.text() or "") for card in ctx.wrong_cards),
+    ctx.wait_for(
+        lambda: "/review/due/" in (ctx.text() or "") or "复查" in (ctx.text() or ""),
         timeout=45,
         interval=3.0,
-        what="重开后今日到期卡上的错题卡",
+        what="重开后的今日复习区",
     )
-    ctx.save("08-after-restart.today.uia.txt", ctx.text())
-    after = _card_rows(ctx, ctx.wrong_cards)
+    tree = ctx.text() or ""
+    ctx.save("08-after-restart.today.uia.txt", tree)
+    after = _card_rows(ctx, ctx.practice_cards)
     ctx.save("08-after-restart.cards.json", json.dumps(after, ensure_ascii=False, indent=2))
+    # 「还在」指卡行与计划没变；「要不要今天复查」是每日额度规则，由
+    # ``_queue_verdict`` 双向判定，不把「页上看不见」当成卡丢了。
+    same = before == after and bool(after)
+    queue_ok, queue_notes = (
+        _queue_verdict(ctx, after[0]["id"], tree, datetime.now(UTC)) if after else (False, ["重开后的卡没读到"])
+    )
     detail += [
         f"重开后 pid={ctx.pid} window={ctx.window_id}",
-        f"今日到期卡上仍能看到这张卡={seen}",
         f"重开后的卡={after}",
         f"due_at / review_count 一字未变={before == after}",
+        *queue_notes,
     ]
-    return seen and before == after, detail
+    return same and queue_ok, detail
 
 
 def _click_review_link(ctx: Context, card_id: str) -> tuple[bool, str]:
@@ -1456,12 +1837,14 @@ def _click_review_link(ctx: Context, card_id: str) -> tuple[bool, str]:
 
     The links carry the unit title as their name, so several rows share a name
     from earlier runs; the href is the only unique part, and ``nth`` is how a
-    name target is disambiguated.
+    name target is disambiguated. A card id can appear raw or percent-encoded
+    in that href, so both forms are matched (see ``_card_forms``).
     """
+    forms = _card_forms(card_id)
     lines = (ctx.text() or "").splitlines()
     name: str | None = None
     for line in lines:
-        if "Hyperlink " in line and card_id in line:
+        if "Hyperlink " in line and any(form in line for form in forms):
             match = re.search(r'Hyperlink "([^"]*)"', line)
             name = match.group(1) if match else None
             break
@@ -1471,7 +1854,7 @@ def _click_review_link(ctx: Context, card_id: str) -> tuple[bool, str]:
     for line in lines:
         if f'Hyperlink "{name}"' not in line:
             continue
-        if card_id in line:
+        if any(form in line for form in forms):
             break
         nth += 1
     ctx.click(name, role="Hyperlink", nth=nth)
@@ -1483,27 +1866,56 @@ def _review_page_ready(ctx: Context) -> bool:
     return "/review/due/" in tree or "回到这个线程" in tree or "下次复查" in tree
 
 
-def step9_come_back_and_continue(ctx: Context) -> tuple[bool, list[str]]:
-    """B: 回来还能接着做 —— 同一张卡、原来的作答记录、再答一次会推进到期时间。"""
+def step9_review_once_today(ctx: Context) -> tuple[bool, list[str]]:
+    """B: 回来还能接着做 —— 从今日到期卡进复查页，一次提交落在这张卡上。
+
+    #590 之后这一步的口径是「同日只复查一次」，两半都在本次运行里可测：
+
+    * 题包作答是学习，不写 ``release_review_attempts``，所以那张卡当天仍然出现在今日
+      到期卡上（第 6 步已断言），复查入口就是产品自己的那条链接；
+    * 提交复查会写一条 ``release_review_attempts``；一旦它计入
+      （``counts_toward_daily_limit=1``），``_select_today_reviews`` 与
+      ``review_card_eligible_in_connection`` 当天不再派这张卡 —— 这一半由第 10 步在
+      重启后断言。跨日复查（第二天再要求这张卡）不在单次运行内，是这条 lane 的缺口；
+    * 三分钟窗口内重复作答不推进计划（``_starts_scope_window``）。这时断言的另一半是
+      「没推进 ⇒ 没计入 ⇒ 卡仍在队列里」，两种分支都从应用写下的行读，不把窗口当通过，
+      也不把窗口当失败。
+    """
     detail: list[str] = []
-    if not ctx.wrong_cards:
-        return False, ["没有答错题的卡"]
-    card = ctx.wrong_cards[0]
+    if not ctx.practice_cards:
+        return False, ["FAIL: 第 6 步没有记下这张卡，无法验证回来还能接着做"]
+    if ctx.attempts_before is None:
+        return False, ["FAIL: 第 5 步没有留下作答水位，无法把本次复查与更早的作答分开"]
+    card = ctx.practice_cards[0]
+    now = datetime.now(timezone.utc)
     before = _card_rows(ctx, [card])
+    if not before:
+        return False, [f"FAIL: {card} 不在 fsrs_cards 里，复查无从进入"]
+    history_before = _card_history(ctx, card)
+    counted_before = _counted_today(ctx, card, now)
     threads_before = _count(ctx, "select count(*) c from study_threads")
     attempts_before = _count(ctx, "select count(*) c from answer_attempts")
-    detail.append(f"进入前：卡={before} threads={threads_before} answer_attempts={attempts_before}")
+    detail += [
+        f"进入前：卡={before}，历史 {len(history_before)} 行，今天已计过复习 {len(counted_before)} 次，"
+        f"threads={threads_before} answer_attempts={attempts_before}",
+        "题包作答不占复查额度，所以这张卡今天仍应在队列里（第 6 步已核对过队列）",
+    ]
 
     clicked, note = _click_review_link(ctx, card)
     detail.append(note)
     if not clicked:
-        return False, detail
+        queued = _queue_cards(ctx.text() or "")
+        return False, detail + [
+            f"FAIL: 今日到期卡没有给出这张卡的复查入口（页上链接={sorted(queued)}，"
+            f"due_at={dict(before[0]).get('due_at')}，今天已计过复习={len(counted_before)} 次）；"
+            "题包作答不占额度，同日应有一条入口，缺了就是产品侧的问题"
+        ]
 
     entered = ctx.wait_for(lambda: _review_page_ready(ctx), timeout=45, interval=2.0, what="复查页")
     ctx.save("09-review-page.uia.txt", ctx.text())
     detail.append(f"进入复查页={entered}")
     if not entered:
-        return False, detail
+        return False, detail + ["FAIL: 点了复查链接但没进到复查页"]
 
     # 原来的作答记录：复查页要能看到上次答的是什么、对不对。
     tree = ctx.text() or ""
@@ -1514,9 +1926,8 @@ def step9_come_back_and_continue(ctx: Context) -> tuple[bool, list[str]]:
 
     items = _pack_items(ctx.text())
     if not items:
-        # A practice-generated card has no directly answerable question: the app
-        # offers 「生成换境题」 instead, which is the product's real path for
-        # "come back and continue". Follow it rather than declaring failure.
+        # 这张卡没有可直接作答的原题：产品给的路径是「生成换境题」，跟着它走，
+        # 不是把「没有题」当成通过。
         ctx.save("09-before-variant.uia.txt", ctx.text())
         if "生成换境题" in ctx.text("生成换境题"):
             detail.append("复查页没有原题，按产品给的路径点「生成换境题」")
@@ -1531,72 +1942,158 @@ def step9_come_back_and_continue(ctx: Context) -> tuple[bool, list[str]]:
             ctx.save("09-variant.uia.txt", ctx.text())
     if not items:
         ctx.save("09-no-question.uia.txt", ctx.text())
-        return False, detail + ["复查页上没有可作答的题，也没有「生成换境题」"]
+        return False, detail + ["FAIL: 复查页上没有可作答的题，也没有「生成换境题」"]
     _answer(ctx, 99, 1, items[0][0], detail)
 
     after = _card_rows(ctx, [card])
+    history_after = _card_history(ctx, card)
+    counted_after = _counted_today(ctx, card, now)
     threads_after = _count(ctx, "select count(*) c from study_threads")
     attempts_after = _count(ctx, "select count(*) c from answer_attempts")
-    advanced = False
-    if before and after:
-        try:
-            was = datetime.fromisoformat(before[0]["due_at"].replace("Z", "+00:00"))
-            now_due = datetime.fromisoformat(after[0]["due_at"].replace("Z", "+00:00"))
-            advanced = now_due > was
-        except (KeyError, ValueError):
-            advanced = False
-    reviewed = bool(before and after and after[0]["review_count"] > before[0]["review_count"])
-    detail += [
-        f"作答后：卡={after} threads={threads_after} answer_attempts={attempts_after}",
-        f"review_count 增加={reviewed}；due_at 前移={advanced}",
-        f"没有新建线程={threads_after == threads_before}；只多了一条作答={attempts_after == attempts_before + 1}",
+    run_attempts = _rows_since(
+        ctx.db_path, "answer_attempts", "id, question_id, result, created_at", ctx.attempts_before
+    )
+    filed = _release_attempts(ctx, [row["id"] for row in run_attempts])
+    latest = run_attempts[-1] if run_attempts else None
+    filed_row = filed.get(latest["id"]) if latest else None
+
+    new_history = history_after[len(history_before):]
+    advanced = len(history_after) > len(history_before)
+    depth = int(after[0]["review_count"]) - int(before[0]["review_count"]) if after else 0
+    in_run_counted = [
+        row for row in counted_after if row["attempt_rowid"] > (ctx.attempts_before or 0)
     ]
+    detail += [
+        f"作答后：卡={after}，历史 {len(history_after)} 行（本次新增 {len(new_history)} 行 {[r['rating'] for r in new_history]}）",
+        f"本次复查的 release_review_attempts 行={filed_row}",
+        f"threads {threads_before}→{threads_after}，answer_attempts {attempts_before}→{attempts_after}",
+        f"今天这张卡的 counted 复习={len(counted_after)}（本次运行写入 {len(in_run_counted)} 条）",
+    ]
+
+    problems: list[str] = []
+    if not shows_previous:
+        problems.append("复查页上看不到原来的作答记录")
+    if attempts_after != attempts_before + 1:
+        problems.append(f"这次复查没有恰好新增一条作答：{attempts_before}→{attempts_after}")
+    if threads_after != threads_before:
+        problems.append(f"这次复查多建了线程：{threads_before}→{threads_after}")
+    if filed_row is None:
+        problems.append("这次复查没有写 release_review_attempts（复查的作答要挂在卡上）")
+    elif filed_row["card_id"] != card:
+        problems.append(f"这次复查挂在 {filed_row['card_id']} 上，不是这张卡")
+    flagged = bool(filed_row and filed_row["counts_toward_daily_limit"] == 1)
+    # 计入 ⇔ 推进 ⇔ 多一条复习历史 ⇔ review_count 加一，四个信号必须同向。
+    for label, sign in (
+        ("计入当天复查额度", flagged),
+        ("推进了计划（新复习历史）", advanced),
+        ("review_count 加一", depth == 1),
+        ("占用了今天的复查计数", bool(in_run_counted)),
+    ):
+        if sign != flagged:
+            problems.append(f"「计入额度 / 推进」不一致：{label}={sign}，counted={flagged}")
+    if flagged and len(in_run_counted) > 1:
+        problems.append(f"本次运行给这张卡写了 {len(in_run_counted)} 条 counted 复查，同日只应有一条")
+    due_after = _parse_moment(after[0]["due_at"]) if after else None
+    if new_history and due_after is not None:
+        rating = int(new_history[-1]["rating"])
+        if rating == 1 and due_after > now:
+            problems.append(f"复查评级是 1（Again），卡却不是立即到期：due_at={due_after.isoformat()}")
+        elif rating in (2, 3) and due_after <= now:
+            problems.append(f"复查评级是 {rating}，卡却立即到期：due_at={due_after.isoformat()}")
+    if not advanced:
+        detail.append(
+            "注意：这次复查落在三分钟窗口内，按产品规则不推进计划（不加历史行、不占额度，"
+            "卡仍在队列里）；第 10 步断言的就是这一种同日边界"
+        )
+
     ctx.continuation = {
         "card": card,
+        "due_at": after[0]["due_at"] if after else None,
+        "review_count": after[0]["review_count"] if after else None,
+        "history": len(history_after),
+        "counted": len(counted_after),
+        "advanced": advanced,
         "threads": threads_after,
         "attempts": attempts_after,
     }
-    ok = (
-        shows_previous
-        and reviewed
-        and advanced
-        and threads_after == threads_before
-        and attempts_after == attempts_before + 1
-    )
-    return ok, detail
+    if problems:
+        return False, detail + [f"FAIL: {problem}" for problem in problems]
+    return True, detail
 
 
 def step10_restart_does_not_duplicate(ctx: Context) -> tuple[bool, list[str]]:
-    """B 的第二半：再退出重开，仍然只有一份记录 —— 不产生重复线程/重复作答。"""
+    """同日的「不重复推进」：再退出重开，卡只按那一次推进，没有第二条 counted 复查。
+
+    #590 把这一步从「跨重启不产生重复线程」改成同日可测的形式：本次运行对这张卡只写了
+    一条 counted 复查（第 9 步），重启后 ``fsrs_cards`` 的 ``review_count`` / ``due_at``、
+    复习历史行数、当天 counted 行数都不许再长；队列也不再派这张卡（计过就不派，
+    ``_select_today_reviews`` + 写守卫共用同一条规则）。
+    """
     detail: list[str] = []
     if not ctx.continuation:
-        return False, ["第 9 步没有留下续接后的状态"]
+        return False, ["FAIL: 第 9 步没有留下复查后的状态，无法验证同日不重复推进"]
     card = ctx.continuation["card"]
+    now = datetime.now(timezone.utc)
     before = _card_rows(ctx, [card])
+    history_before = _card_history(ctx, card)
+    counted_before = _counted_today(ctx, card, now)
     threads_before = _count(ctx, "select count(*) c from study_threads")
     attempts_before = _count(ctx, "select count(*) c from answer_attempts")
+    detail.append(
+        f"关闭前：卡={before}，历史 {len(history_before)} 行，今天 counted 复习 {len(counted_before)} 条，"
+        f"threads={threads_before} answer_attempts={attempts_before}"
+    )
 
     closed, closed_detail = step7_close(ctx)
     detail += [f"关闭：{line}" for line in closed_detail]
     if not closed:
-        return False, detail + ["没能用应用自己的控件关闭"]
+        return False, detail + ["FAIL: 没能用应用自己的控件关闭"]
     ok, launch_detail = _launch(ctx)
     detail += [f"重开：{line}" for line in launch_detail]
     if not ok:
-        return False, detail
+        return False, detail + ["FAIL: 重开失败"]
 
     ctx.click("开始新学习", role="Hyperlink")
-    time.sleep(3)
-    ctx.save("10-after-second-restart.today.uia.txt", ctx.text())
+    ctx.wait_for(
+        lambda: "/review/due/" in (ctx.text() or "") or "复查" in (ctx.text() or ""),
+        timeout=45,
+        interval=3.0,
+        what="重开后的今日复习区",
+    )
+    tree = ctx.text() or ""
+    ctx.save("10-after-second-restart.today.uia.txt", tree)
     after = _card_rows(ctx, [card])
+    history_after = _card_history(ctx, card)
+    counted_after = _counted_today(ctx, card, now)
     threads_after = _count(ctx, "select count(*) c from study_threads")
     attempts_after = _count(ctx, "select count(*) c from answer_attempts")
+    queue_ok, queue_notes = _queue_verdict(ctx, card, tree, now)
     detail += [
-        f"重开后：卡={after} threads={threads_after} answer_attempts={attempts_after}",
-        f"卡没有变={before == after}；线程数没有增加={threads_after == threads_before}；"
-        f"作答数没有增加={attempts_after == attempts_before}",
+        f"重开后：卡={after}，历史 {len(history_after)} 行，今天 counted 复习 {len(counted_after)} 条，"
+        f"threads={threads_after} answer_attempts={attempts_after}",
+        f"卡没有变={before == after}；历史没有多={len(history_after) == len(history_before)}；"
+        f"counted 没有多={len(counted_after) == len(counted_before)}；"
+        f"线程没有多={threads_after == threads_before}；作答没有多={attempts_after == attempts_before}",
+        *queue_notes,
     ]
-    return before == after and threads_after == threads_before and attempts_after == attempts_before, detail
+    problems: list[str] = []
+    if not after:
+        problems.append("重开后在库里读不到这张卡")
+    elif before != after:
+        problems.append(f"重开后卡变了：{before} → {after}")
+    if len(history_after) != len(history_before):
+        problems.append(f"重开后的复习历史行数变了：{len(history_before)} → {len(history_after)}")
+    if len(counted_after) != len(counted_before):
+        problems.append(f"重开后今天的 counted 复查多了：{len(counted_before)} → {len(counted_after)}")
+    if threads_after != threads_before:
+        problems.append(f"重开后线程数变了：{threads_before} → {threads_after}")
+    if attempts_after != attempts_before:
+        problems.append(f"重开后作答数变了：{attempts_before} → {attempts_after}")
+    if not queue_ok:
+        problems += [line.removeprefix("FAIL: ") for line in queue_notes if line.startswith("FAIL")]
+    if problems:
+        return False, detail + [f"FAIL: {problem}" for problem in problems]
+    return True, detail
 
 
 STEPS = [
@@ -1607,9 +2104,9 @@ STEPS = [
     ("5", "练习题包：一正一误", step5_practice, ("4",)),
     ("6", "复习队列：答错的排队", step6_review_queue, ("5",)),
     ("7", "用应用自己的关闭控件退出", step7_close, ()),
-    ("8", "跨重启：错题真的入队（关闭再打开，卡还在、时间没变）", step8_restart_keeps_the_card, ("6", "7")),
-    ("9", "回来还能接着做：同一张卡、原作答记录、到期时间前移", step9_come_back_and_continue, ("8",)),
-    ("10", "再退出重开：不多出重复线程与重复作答", step10_restart_does_not_duplicate, ("9",)),
+    ("8", "跨重启：答错题的那张卡还在、计划没变（关闭再打开）", step8_restart_keeps_the_card, ("6", "7")),
+    ("9", "同日只复查一次：从今日到期卡进复查页，一次提交落在这张卡上", step9_review_once_today, ("8",)),
+    ("10", "再退出重开：同日不重复推进（卡、复习历史、counted 复查都不许多）", step10_restart_does_not_duplicate, ("9",)),
 ]
 
 

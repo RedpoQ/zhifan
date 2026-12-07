@@ -1380,8 +1380,24 @@ DSH 侧的探测；#170 的「候选必须逐个启用」语义不变。
   回放缓存，不是卡片归属来源；下发投影不再读它，也不再对一个题项报出卡片 id。
 
 不做/失效边界：不换 FSRS 算法与库，不合并语义不同的记忆单元（unit 目标与 objective 目标仍是两张卡），
-不动 `study_thread_receipts` 的保护触发器。`scripts/verify-desktop-cua.py` 的第 6/8 步仍按「每题一张卡」的旧
+不动 `study_thread_receipts` 的保护触发器。`scripts/verify-desktop-cua.py` 的第 6/8 步当时仍按「每题一张卡」的旧
 命名空间推导期望，需要 Windows 便携包 lane 重写；本轮没有运行它，不把它当作已验证。
+
+补（#590）：那条 lane 的第 6/8/9/10 步已按本决定重写。卡片身份改读应用自己写下的值（作答回执 `cardId`、
+`fsrs_cards.id`、`fsrs_review_history`、`release_review_attempts`、`learning_observations`），用第 5 步作答前的
+rowid 水位把本次写入与历史数据分开，不再拼任何卡片 id。
+
+同时按产品的真实写入路径改正了两条旧期望（读码 + 后端 probe 核对：题包作答走 `_schedule_practice`，
+只写复习历史，不写 `release_review_attempts`）：
+
+- 题包作答是学习，不占当天的复查额度，所以那张卡当天仍在今日到期卡上；计入每日额度的只有复查提交
+  （`_rate_answered_card`）与闭卷自查（`record_due_recall_in_connection`）。第 6 步因此断言「答错的题在队列上」，
+  第 9 步从这条队列入口进复查页。
+- 一旦复查计入，`reviewed_release_targets_since` 把该目标放进排除集，`_select_today_reviews` 与写守卫
+  `review_card_eligible_in_connection` 共用它，所以同日只剩这一次复查。第 10 步把这条约束变成可测断言：
+  重启后卡、复习历史、当天 counted 复查都不许多，队列也不再派这张卡。跨日复查不在单次运行内，仍是缺口。
+
+#590 这一轮同样**没有**在 Windows 便携包上跑 6/8/9/10 步（该 lane 没有 Windows/WebView2），仍未验证。
 
 ## 2026-12-07：测试不得写真实用户目录，这条改成机器判定
 

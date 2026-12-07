@@ -111,6 +111,16 @@ Linux 通道的能力在 Windows 上拿不到，因为 WebView2 不提供可用�
   **0 个文件**，只多了 `documents/`、`index/`、`wrong_questions/` 三个空目录。判「数据根隔离成立」
   看文件数，不看目录数（#483 实测）。
 
+复习卡的判据（#590）：`scripts/verify-desktop-cua.py` 的第 6/8/9/10 步不再假设「每题一张卡」。卡片身份只从应用
+自己写下的事实读：作答回执的 `cardId`（`release_projection_service.practice_card_id` 的值）、`fsrs_cards.id`、
+`fsrs_review_history`、`release_review_attempts`、`learning_observations`；「本次写入」与历史数据用第 5 步
+作答前的 rowid 水位分开，因为便携包的 `data/` 不能被隔离。第 6 步的队列判据是双向的：卡已到期且今天没计过
+复查就必须在今日到期卡上；今天已经计过复查的（`release_review_attempts.counts_toward_daily_limit=1`，只有复查
+提交与闭卷自查会写）就必须不在。第 9 步从这条队列入口进复查页只做一次复查，第 10 步重启后断言「卡、复习历史、
+当天 counted 复查都不许多，队列也不再派它」；跨日复查（第二天队列再要求这张卡）不在单次运行内。卡片身份规则
+（`practice_card_id`、重指 `fsrs_cards.id` 的迁移）或题包作答的写入路径（`study_thread_practice_pack` 的回执、
+观察、`release_review_attempts`）改动后要重跑这条 lane。
+
 关闭链路（#485 起四条齐全）：点窗口标题栏的关闭控件后，诊断日志按序出现
 `window.close_requested` → `app.exit_requested` → `window.destroyed` → `process.exit`，随后
 `Get-Process -Name zhifan-desktop` 与 IPC worker 均无残留。
