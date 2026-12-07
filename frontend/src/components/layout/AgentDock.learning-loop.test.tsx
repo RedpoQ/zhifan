@@ -69,6 +69,7 @@ const listMessages = vi.mocked(agent.listMessages)
 const getLearningContext = vi.mocked(agent.getLearningContext)
 const listGoals = vi.mocked(goals.listGoals)
 const createNote = vi.mocked(notes.createNote)
+const getNote = vi.mocked(notes.getNote)
 const setNoteGoals = vi.mocked(notes.setNoteGoals)
 const getLearningUnits = vi.mocked(learningUnits.getLearningUnits)
 
@@ -726,6 +727,72 @@ describe('保存为笔记', () => {
     })
     await waitFor(() => expect(setNoteGoals).toHaveBeenCalledWith('note-from-run-run_1', ['goal_1']))
     expect(await screen.findByTestId('agent-note-state')).toHaveTextContent('已保存到笔记')
+    expect(screen.getByTestId('agent-note-open')).toBeInTheDocument()
+  })
+
+  // D-04：旧实现里关联失败也写 `savedNoteId`，于是按钮文案说「重试关联目标」而
+  // 按钮自己被禁用了。文案与可点性必须讲同一件事。
+  it('keeps 重试关联目标 clickable when only the goal link failed', async () => {
+    localStorage.setItem(AGENT_SESSION_STORAGE_KEY, JSON.stringify({ conversationId: CONVERSATION }))
+    mockTranscript([question, reply])
+    createNote.mockResolvedValue({
+      status: 'applied',
+      resourceIds: ['note-from-run-run_1'],
+      revisions: { 'note-from-run-run_1': 1 },
+      note: {
+        id: 'note-from-run-run_1',
+        title: '学习笔记',
+        bodyMarkdown: 'x',
+        revision: 1,
+        createdAt: '2026-11-14T00:00:00Z',
+        updatedAt: '2026-11-14T00:00:00Z',
+        deletedAt: null,
+        folderId: null,
+        goalIds: [],
+      },
+    })
+    setNoteGoals.mockRejectedValueOnce(new Error('网络中断'))
+    renderDock()
+    await openPanel()
+
+    fireEvent.click(await screen.findByRole('button', { name: '保存为笔记…' }))
+    const editor = await screen.findByTestId('agent-note-draft')
+    fireEvent.click(within(editor).getByRole('button', { name: '确认保存' }))
+
+    const retry = await within(editor).findByRole('button', { name: '重试关联目标' })
+    expect(retry).toBeEnabled()
+    expect(await screen.findByTestId('agent-note-state')).toHaveTextContent('关联目标待重试')
+
+    getNote.mockResolvedValue({
+      id: 'note-from-run-run_1',
+      title: '学习笔记',
+      bodyMarkdown: 'x',
+      revision: 1,
+      createdAt: '2026-11-14T00:00:00Z',
+      updatedAt: '2026-11-14T00:00:00Z',
+      deletedAt: null,
+      folderId: null,
+      goalIds: [],
+    })
+    setNoteGoals.mockResolvedValue({
+      id: 'note-from-run-run_1',
+      title: '学习笔记',
+      bodyMarkdown: 'x',
+      revision: 1,
+      createdAt: '2026-11-14T00:00:00Z',
+      updatedAt: '2026-11-14T00:00:00Z',
+      deletedAt: null,
+      folderId: null,
+      goalIds: ['goal_1'],
+    })
+    fireEvent.click(retry)
+
+    await waitFor(() => expect(setNoteGoals).toHaveBeenCalledTimes(2))
+    // 重试只补关联：不重复创建笔记。
+    expect(createNote).toHaveBeenCalledTimes(1)
+    await waitFor(() =>
+      expect(screen.getByTestId('agent-note-state')).toHaveTextContent('已保存到笔记'),
+    )
     expect(screen.getByTestId('agent-note-open')).toBeInTheDocument()
   })
 })

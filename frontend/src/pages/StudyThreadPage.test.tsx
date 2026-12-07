@@ -1200,6 +1200,47 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
     expect((await openNoteEditor()).value).toContain('建议先写明样本量与对照条件。')
   })
 
+  // D-30：线程页此前自己判定就绪（`credential_configured !== false` 等三个条件），
+  // 服务端已经说「认证不了」时它仍会替用户发出去。现在只问唯一的判定模块。
+  it('只在服务端说可发送时才替用户发问，不自算就绪 (#575)', async () => {
+    getBundleMock.mockResolvedValue(fixtureBundle())
+    getCapabilityMock.mockResolvedValue({
+      runtime_ready: true,
+      profile_ready: true,
+      credential_configured: true,
+      reason: 'no_credential',
+      selectionReady: true,
+    })
+    getConfigStatusMock.mockResolvedValue({
+      configured: true,
+      provider: 'deepseek',
+      has_api_key: true,
+      base_url: 'https://api.deepseek.com',
+      model: 'deepseek-chat',
+      llm_enabled: true,
+      state: 'configured',
+      last_test_message: null,
+    })
+
+    render(
+      <MemoryRouter initialEntries={['/threads/thread-dc690bdda0044b4ab4e0c9cb0ada34e3']}>
+        <TopNav actions={<AgentToggle />} />
+        <Routes>
+          <Route path="/threads/:threadId" element={<StudyThreadPage />} />
+        </Routes>
+        <AgentDock />
+      </MemoryRouter>,
+    )
+
+    await screen.findByRole('heading', { name: '周五实验报告汇报' })
+    await openView('坑点笔记')
+    fireEvent.click(await screen.findByTestId('pitfall-quiz-me'))
+
+    // 面板打开并说明原因，但不替用户发一条注定被拒的请求。
+    expect(await screen.findByTestId('agent-unconfigured')).toBeInTheDocument()
+    expect(createRunMock).not.toHaveBeenCalled()
+  })
+
   it('auto-expands and focuses AgentDock when clicking 解释第 1 段 (#141)', async () => {
     const boundBundle = fixtureBundle()
     boundBundle.sourceState = {

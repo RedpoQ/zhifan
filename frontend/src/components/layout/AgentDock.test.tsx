@@ -464,6 +464,43 @@ describe('AgentDock single active run', () => {
     expect(sendButton()).toBeEnabled()
   })
 
+  it('frees the input as soon as the user stops, without waiting for the cancel answer', async () => {
+    // D-05（另一半）：停止是用户的决定，输入不该等取消请求的网络往返。但 run 的真实
+    // 状态仍然由服务端说，所以这一段不把「我点了停止」写成「已经停了」。
+    configureModel()
+    mockRunningRun()
+    let releaseCancel: (run: RunView) => void = () => {}
+    cancelRun.mockReturnValue(
+      new Promise<RunView>((resolve) => {
+        releaseCancel = resolve
+      }),
+    )
+    renderDock()
+    await openComposer()
+
+    typeAndSend('第一个问题')
+    await waitFor(() => expect(getRun).toHaveBeenCalled())
+
+    fireEvent.click(screen.getByRole('button', { name: '停止' }))
+    await waitFor(() => expect(cancelRun).toHaveBeenCalledWith('run_1', 'user'))
+
+    // 取消请求还没回来：输入已经可以继续，状态行仍说的是服务端事实（running）。
+    fireEvent.change(agentInput(), { target: { value: QUESTION } })
+    expect(sendButton()).toBeEnabled()
+    expect(screen.getByTestId('agent-run-state')).toHaveAttribute('data-state', 'running')
+    expect(screen.getByTestId('agent-run-state')).not.toHaveTextContent('已停止本轮回复')
+    expect(screen.getByTestId('agent-run-active-notice')).toHaveTextContent('已经请求停止')
+    // 停止键不重复给：已经请求过了。
+    expect(screen.getByRole('button', { name: '停止' })).toBeDisabled()
+
+    await act(async () => {
+      releaseCancel(runView('run_1', 'cancelled'))
+    })
+    await waitFor(() =>
+      expect(screen.getByTestId('agent-run-state')).toHaveAttribute('data-state', 'cancelled'),
+    )
+  })
+
   it('does not tell the user the coach is still replying while the run waits for their confirmation', async () => {
     configureModel()
     createRun.mockResolvedValue(runView('run_1', 'awaiting_confirmation'))
@@ -678,6 +715,23 @@ describe('AgentDock 三态就绪', () => {
     expect(screen.queryByTestId('agent-teaching-mode')).not.toBeInTheDocument()
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
     expect(createRun).not.toHaveBeenCalled()
+  })
+
+  // D-30：服务端已经判定「这次运行认证不了」，而 `credential_configured` 仍是
+  // 那一行的原始事实（存了一个读不出来的凭据）。面板自己按布尔重算，会把一个
+  // 发不出去的人直接放进输入框。判据只能来自服务端的 reason，
+  // 否则面板、设置页与线程页会各说一句。
+  it('以服务端的 reason 为准，不拿原始凭证布尔自己重算', async () => {
+    configureModel()
+    getAgentCapability.mockResolvedValue(
+      capability({ credential_configured: true, reason: 'no_credential' }),
+    )
+    renderDock()
+    fireEvent.click(agentTrigger())
+
+    const state = await screen.findByTestId('agent-unconfigured')
+    expect(state).toHaveAttribute('data-state', 'no-credential')
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
   })
 
   it('把 no_active_provider 的运行拒绝翻成“先选择提供商”，不说去配置 Key', async () => {

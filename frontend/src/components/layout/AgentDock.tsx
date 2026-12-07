@@ -10,7 +10,9 @@ import { ProviderSwitchHint } from '@/components/model/ProviderSwitchHint'
 import { Button } from '@/components/ui/button'
 import { getAgentCapability } from '@/lib/clients/agent'
 import type { AgentCapability } from '@/lib/clients/agent'
-import { getConfigStatus, type ConfigStatus } from '@/lib/desktop-config-api'
+import { agentReadiness, type AgentReadiness } from '@/lib/agent-status'
+import { agentSession } from '@/lib/agent/session-store'
+import { getConfigStatus } from '@/lib/desktop-config-api'
 import { setAgentOpen, useAgentFocusSeq, useChromeLayout } from '@/lib/chrome/layout-preferences'
 import { SHELL_AGENT_RAIL_WIDTH } from '@/lib/chrome/shell-layout'
 import { modelGuidance } from '@/lib/model-guidance'
@@ -40,33 +42,14 @@ import { cn } from '@/lib/utils'
  */
 
 /**
- * 就绪是三件事，不是一件：
- * - `runtime-loading`：启动后后台线程还在装配运行时，这一次读晚了。它不是判
- *   定，面板会在下面自己重读，所以不能把它渲染成“暂不可用”；
- * - `no-runtime`：本次构建没有装配 Agent 运行时。与 Key、与模型都无关，
- *   即使 Key 已配也发不出去，所以这里**不渲染输入框**；
- * - `no-profile`：有运行时但没有模型路由（provider profile）；
- * - `no-active-provider`：有运行时、有多个 Provider，但用户没有选定 Agent 要
- *   使用哪一个。这个状态不是凭证问题（`credential_configured` 在未选择时恒为
- *   false），所以不能说“去配置 Key”；
- * - `no-credential`：有运行时、有路由、已选定 Provider，但没有本地凭证；
- * - `ready`：以上齐备，才出现可发送的输入。
- *
- * 旧判据只有“有没有 Key”（`ConfigStatus.configured`），它回答的是凭证问题，
- * 却曾被当成“能不能跑”的答案（P0-F）。
+ * 就绪判定的**所有者不在本文件**：`lib/agent-status.ts`。面板、设置页与线程页
+ * 都是它的订阅者，三处各自重算就会在同一条服务端事实上给出不同结论（D-30）。
+ * 这里只保留本组件自己的两个本地态（还在读 / 读不到）。
  */
+type Readiness = { status: 'loading' } | { status: 'error'; message: string } | AgentReadiness
+
 /** 装配进行中的重读间隔：足够快让用户看不到“暂不可用”，也不至于打满接口。 */
 const RUNTIME_LOADING_RETRY_MS = 400
-
-type Readiness =
-  | { status: 'loading' }
-  | { status: 'error'; message: string }
-  | { status: 'runtime-loading' }
-  | { status: 'no-runtime' }
-  | { status: 'no-profile' }
-  | { status: 'no-active-provider' }
-  | { status: 'no-credential' }
-  | { status: 'ready' }
 
 /**
  * 未就绪/错误状态共用的容器：面板高度由外壳决定，内容超出时只在这里滚，
@@ -112,25 +95,6 @@ function AgentStateArea({
   )
 }
 
-function readinessFrom(config: ConfigStatus, capability: AgentCapability): Readiness {
-  if (capability.runtime_state === 'assembling') return { status: 'runtime-loading' }
-  // 顺序有意：运行时未装配优先。此时“配了 Key 就能用”是不成立的，
-  // 先报凭证问题会让用户去改一个改不好这件事的地方。
-  if (!capability.runtime_ready) return { status: 'no-runtime' }
-  if (!capability.profile_ready) return { status: 'no-profile' }
-  // 未选择先于凭证：后端在「有多个 Provider 但没有 active」时拒跑，
-  // `credential_configured` 此时恒为 false；从它反推会把用户送去加 Key，
-  // 而加 Key 解决不了未选择。`reason` 是后端判定的权威事实，
-  // `selectionReady === false` 是同一事实的布尔形态（旧后端不带时不影响）。
-  if (capability.reason === 'no_active_provider' || capability.selectionReady === false) {
-    return { status: 'no-active-provider' }
-  }
-  // 能力端点是凭证判据的来源；旧后端不带该字段时回落到 config/status 的同一判据。
-  const credentialConfigured = capability.credential_configured ?? config.configured
-  if (!credentialConfigured) return { status: 'no-credential' }
-  return { status: 'ready' }
-}
-
 function describeError(reason: unknown): string {
   return reason instanceof Error && reason.message ? reason.message : '请求失败，请稍后重试'
 }
@@ -157,7 +121,8 @@ function AgentPanel({
       .then(([config, next]) => {
         if (cancelled) return
         setCapability(next)
-        setReadiness(readinessFrom(config, next))
+        // 旧后端不带凭证字段时，`config/status` 的 `configured` 是同一判据的另一份读法。
+        setReadiness(agentReadiness(next, { credentialFallback: config.configured }))
       })
       .catch((reason: unknown) => {
         if (cancelled) return
@@ -314,6 +279,21 @@ export function AgentDock({ rail = false, toggleRef }: AgentDockProps) {
     wasOpenRef.current = agentOpen
     prevFocusSeqRef.current = focusSeq
   }, [agentOpen, focusSeq])
+
+  // 线程绑定跟随路由（D-32）：离开或切到别的线程时立刻解绑，否则面板会把上一页
+  // 的线程当成发送上下文，`remember()` 也会把旧线程写回会话记忆。解绑是幂等的，
+  // 所以重复渲染与 StrictMode 都不会把正在用的绑定清掉。
+  //
+  // 卸载也要解绑：设置页会把整个 `AgentDock` 卸载（`AppShell`），不清理就留下一份
+  // 没有 owner 的线程绑定。清理只撤「本实例负责的那条」——切线程时新线程的绑定
+  // 已经挂上，旧实例的清理不得把它一并清掉。
+  useEffect(() => {
+    const boundThreadId = threadId ?? null
+    agentSession.releaseStudyThread(boundThreadId)
+    return () => {
+      agentSession.releaseStudyThreadBinding(boundThreadId)
+    }
+  }, [threadId])
 
   function onKeyDown(event: KeyboardEvent<HTMLElement>) {
     if (event.key !== 'Escape') return

@@ -16,6 +16,10 @@ import { TERMINAL_RUN_STATES } from './agent'
  * - a page whose first `seq` does not follow the local cursor is discarded and
  *   the cursor is kept, so a truncated page can never silently skip content;
  * - polling stops at the first terminal state and on `stop()`;
+ * - a response that arrives after `stop()` is dropped (a stopped observer has no
+ *   owner left to show it to, and writing it back would resurrect `running`);
+ * - a user cancel unlocks sending immediately (`cancelRequested`) while `state` keeps
+ *   reporting the server's fact, so "I asked to stop" never renders as "it stopped";
  * - consecutive failures back off, and a success resets the delay.
  */
 
@@ -39,6 +43,14 @@ export type RunTrackerSnapshot = {
   error: string | null
   /** Set when a page had a sequence gap and the next poll must refetch. */
   needsRefetch: boolean
+  /**
+   * 用户已经要求停止这一条 run（本地事实）；服务端是否真的停下来了还没确认。
+   *
+   * 与 `state` 是**两件事**：`state` 只说服务端的事实，这个只回答「输入能不能继续」。
+   * 取消请求的网络往返不能成为解锁输入的前提，否则点了停止之后按钮还要等一个 RTT
+   * 才恢复（D-05 的另一半）。
+   */
+  cancelRequested: boolean
 }
 
 export type RunTrackerOptions = {
@@ -73,6 +85,11 @@ export class AgentRunTracker {
   private delayMs: number
   private stopped = true
   private inFlight = false
+  /**
+   * 观察代次：`stop()` 与 `start()` 都 +1。在途响应自己记下开始时的代次，回来时
+   * 代次不一致就整份丢弃（D-05）。只靠 `stopped` 挡不住：响应已经在路上。
+   */
+  private epoch = 0
 
   constructor(source: RunSource, runId: string, initial: RunView | null = null, options: RunTrackerOptions = {}) {
     this.source = source
@@ -94,6 +111,7 @@ export class AgentRunTracker {
       polling: false,
       error: null,
       needsRefetch: false,
+      cancelRequested: false,
     }
   }
 
@@ -117,12 +135,14 @@ export class AgentRunTracker {
     if (!this.stopped || this.isTerminal) {
       return
     }
+    this.epoch += 1
     this.stopped = false
     this.patch({ polling: true })
     this.enqueue(0)
   }
 
   stop(): void {
+    this.epoch += 1
     this.stopped = true
     if (this.timer !== null) {
       this.unschedule(this.timer)
@@ -132,8 +152,16 @@ export class AgentRunTracker {
   }
 
   async cancel(reason = 'user'): Promise<void> {
+    const epoch = this.epoch
+    // 点下停止的这一刻就是事实：先解锁输入，再去问服务端。`state` 不动，所以
+    // 服务端还在跑的时候界面不会说「已停止」。
+    this.patch({ cancelRequested: true })
     const run = await this.source.cancelRun(this.runId, reason)
-    this.patch({ run, state: run.state })
+    // 用户点了停止之后才发出的取消：`.stop()` 已经先 +1，所以这里拿到的代次是
+    // 停止之后的当前值，它的响应可以落地。而在途轮询手里的旧代次一律被丢弃。
+    if (epoch !== this.epoch) return
+    // 响应只确认，不能反过来锁住输入：还不是终态就继续让输入可用。
+    this.patch({ run, state: run.state, cancelRequested: !TERMINAL_RUN_STATES.has(run.state) })
     if (TERMINAL_RUN_STATES.has(run.state)) {
       this.stop()
     }
@@ -144,10 +172,13 @@ export class AgentRunTracker {
     if (this.inFlight) {
       return this.snapshot
     }
+    const epoch = this.epoch
     this.inFlight = true
     try {
-      const gap = await this.drainEvents()
+      const gap = await this.drainEvents(epoch)
+      if (epoch !== this.epoch) return this.snapshot
       const run = await this.source.getRun(this.runId)
+      if (epoch !== this.epoch) return this.snapshot
       this.patch({
         run,
         state: run.state,
@@ -159,6 +190,7 @@ export class AgentRunTracker {
       }
       return this.snapshot
     } catch (error) {
+      if (epoch !== this.epoch) return this.snapshot
       this.delayMs = Math.min(Math.round(this.delayMs * this.backoffFactor), this.maxIntervalMs)
       this.patch({
         error: error instanceof Error ? error.message : '运行状态读取失败',
@@ -169,13 +201,14 @@ export class AgentRunTracker {
     }
   }
 
-  private async drainEvents(): Promise<boolean> {
+  private async drainEvents(epoch: number): Promise<boolean> {
     // Loops at most 20 pages per poll so one slow run cannot occupy the client;
     // the cursor is durable, so the next poll simply continues.
     for (let guard = 0; guard < 20; guard += 1) {
       const page = await this.source.getRunEvents(this.runId, this.snapshot.lastSeq, {
         limit: this.pageSize,
       })
+      if (epoch !== this.epoch) return false
       if (page.events.length === 0) {
         return false
       }
@@ -237,4 +270,24 @@ export class AgentRunTracker {
       listener(this.snapshot)
     }
   }
+}
+
+/**
+ * 这条 run 在服务端还没到终态。**与「输入是否被拦住」无关**：
+ * 用它决定「要不要显示停止键 / 正在回复的提示」，不要用它决定能不能发。
+ */
+export function runHasNotFinished(snapshot: RunTrackerSnapshot | null): boolean {
+  return snapshot !== null && !TERMINAL_RUN_STATES.has(snapshot.state)
+}
+
+/**
+ * 这一条 run 现在还该拦住下一条发送吗？
+ *
+ * 判据只有一个：run 未到终态，且用户没有要求停止。用户要求停止之后就不再拦——
+ * 能不能发是用户的决定，不该等取消请求的网络往返（D-05）。run 是否真的结束仍然
+ * 只看 `state`，两件事不合并。
+ */
+export function runBlocksSending(snapshot: RunTrackerSnapshot | null): boolean {
+  if (snapshot === null) return false
+  return runHasNotFinished(snapshot) && !snapshot.cancelRequested
 }

@@ -64,7 +64,7 @@ export function CoachPanelHeader({
     () => agentSession.subscribeDraft((text) => setDraftEmpty(!text.trim())),
     [],
   )
-  const clearDisabled = sending || Boolean(run && !TERMINAL_RUN_STATES.has(run.state)) || note?.saving || (
+  const clearDisabled = sending || Boolean(run && !TERMINAL_RUN_STATES.has(run.state)) || note?.save.status === 'saving' || (
     inThread && (!currentContext || !conversationId || restoring || Boolean(blockedRunId))
   )
 

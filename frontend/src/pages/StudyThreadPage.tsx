@@ -20,6 +20,7 @@ import { Icon } from '@/components/ui/icon'
 import { SURFACE_SECTION } from '@/components/ui/surface'
 import { WORKBENCH_HEADER_TITLE } from '@/components/ui/typography'
 import { agentSession } from '@/lib/agent/session-store'
+import { agentReadiness, isAgentSendable } from '@/lib/agent-status'
 import { openAgentAndFocus } from '@/lib/chrome/layout-preferences'
 import { getAgentCapability } from '@/lib/clients/agent'
 import { createNote } from '@/lib/clients/notes'
@@ -89,16 +90,15 @@ function sourceSummaryLabel(bundle: StudyThreadBundle): string | null {
   return src.chunkId ? `已定位段落` : '已绑定资料'
 }
 
+/**
+ * 能不能替用户把这句话发出去。判据只在 `lib/agent-status.ts`（D-30）：
+ * 本页不重新组合 `runtime_ready` / `profile_ready` / `credential_configured`，
+ * 否则服务端已判定发不出去时，这里会替用户发一条注定被拒的请求。
+ * 读不到能力事实时不挡路：面板会重读并把真实原因说给人听。
+ */
 async function isModelReadyForCoachSend(): Promise<boolean> {
   try {
-    const cap = await getAgentCapability()
-    return Boolean(
-      cap.runtime_ready &&
-        cap.profile_ready &&
-        cap.reason !== 'no_active_provider' &&
-        cap.selectionReady !== false &&
-        cap.credential_configured !== false,
-    )
+    return isAgentSendable(agentReadiness(await getAgentCapability()))
   } catch {
     return true
   }

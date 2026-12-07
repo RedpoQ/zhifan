@@ -1,0 +1,142 @@
+import { act, render } from '@testing-library/react'
+import { useEffect } from 'react'
+import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { AgentDock } from '@/components/layout/AgentDock'
+import { agentSession } from '@/lib/agent/session-store'
+import * as agent from '@/lib/clients/agent'
+import * as desktopConfig from '@/lib/desktop-config-api'
+import { resetChromeLayout } from '@/lib/chrome/layout-preferences'
+import { resetShellRouteFamily } from '@/lib/chrome/shell-route'
+
+/**
+ * D-32：线程绑定跟随路由，**卸载也要解绑**。
+ *
+ * 设置页会把整个 `AgentDock` 卸载（`AppShell`）。如果卸载不清理，面板的线程绑定
+ * 会留在一份没有 owner 的会话状态里，回到工作台就会把上一个线程当成发送上下文。
+ * 同时反向要求：切线程时新线程的绑定不能被上一任的清理误清。
+ */
+
+vi.mock('@/lib/version', () => ({ APP_DISPLAY_VERSION: 'v-test' }))
+
+vi.mock('@/lib/clients/agent', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/clients/agent')>()
+  return {
+    ...actual,
+    createRun: vi.fn(),
+    getRun: vi.fn(),
+    getRunEvents: vi.fn(),
+    cancelRun: vi.fn(),
+    listMessages: vi.fn(),
+    listConversationArtifacts: vi.fn().mockResolvedValue([]),
+    getAgentCapability: vi.fn(),
+    getLearningContext: vi.fn(),
+  }
+})
+
+vi.mock('@/lib/desktop-config-api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/desktop-config-api')>()
+  return { ...actual, getConfigStatus: vi.fn() }
+})
+
+const getAgentCapability = vi.mocked(agent.getAgentCapability)
+const getLearningContext = vi.mocked(agent.getLearningContext)
+const getConfigStatus = vi.mocked(desktopConfig.getConfigStatus)
+
+const STAMP = {
+  goalId: null,
+  goalIntentVersionNo: null,
+  documentId: null,
+  learningUnitId: null,
+  contentRevisionId: null,
+  materialFingerprint: null,
+  contextFingerprint: null,
+}
+
+let navigateForTest: ((to: string) => void) | null = null
+
+function NavigateProbe() {
+  const navigate = useNavigate()
+  useEffect(() => {
+    navigateForTest = navigate
+  }, [navigate])
+  return null
+}
+
+function navigateTo(to: string) {
+  if (!navigateForTest) throw new Error('router probe not mounted')
+  navigateForTest(to)
+}
+
+function renderDock(path: string) {
+  return render(
+    <MemoryRouter initialEntries={[path]}>
+      <Routes>
+        <Route path="/threads/:threadId" element={<AgentDock />} />
+        <Route path="/settings" element={<h1>设置</h1>} />
+      </Routes>
+      <NavigateProbe />
+    </MemoryRouter>,
+  )
+}
+
+function boundThreadId(): string | null {
+  return agentSession.getSnapshot().context.selection.studyThreadId ?? null
+}
+
+beforeEach(() => {
+  localStorage.clear()
+  resetChromeLayout()
+  resetShellRouteFamily()
+  agentSession.reset()
+  vi.clearAllMocks()
+  navigateForTest = null
+  getAgentCapability.mockResolvedValue({
+    runtime_ready: true,
+    profile_ready: true,
+    credential_configured: true,
+    reason: null,
+  })
+  getConfigStatus.mockResolvedValue({
+    configured: true,
+    provider: 'deepseek',
+    has_api_key: true,
+    base_url: 'https://api.deepseek.com',
+    model: 'deepseek-chat',
+    llm_enabled: true,
+    state: 'configured',
+    last_test_message: null,
+  })
+  getLearningContext.mockResolvedValue({ goal: null, material: null, stamp: STAMP })
+})
+
+describe('AgentDock 线程绑定（D-32）', () => {
+  it('unbinds the thread when the dock is unmounted', async () => {
+    await agentSession.bindStudyThread({ studyThreadId: 'th_1', conversationId: null })
+
+    const { unmount } = renderDock('/threads/th_1')
+    // 挂载时仍在同一线程上，绑定不动（StrictMode 的重复执行也不能清）。
+    expect(boundThreadId()).toBe('th_1')
+
+    unmount()
+
+    // 卸载即解绑：设置页之后不再留一份没有 owner 的线程绑定。
+    expect(boundThreadId()).toBeNull()
+  })
+
+  it('does not clear the binding of the thread the route moved on to', async () => {
+    await agentSession.bindStudyThread({ studyThreadId: 'th_1', conversationId: null })
+    renderDock('/threads/th_1')
+
+    // 新线程页先挂上自己的绑定，然后路由切换让上一任的清理执行。
+    await act(async () => {
+      await agentSession.bindStudyThread({ studyThreadId: 'th_2', conversationId: null })
+    })
+    await act(async () => {
+      navigateTo('/threads/th_2')
+    })
+
+    expect(boundThreadId()).toBe('th_2')
+  })
+})

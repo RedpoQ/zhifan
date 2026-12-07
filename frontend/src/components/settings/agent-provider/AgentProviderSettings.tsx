@@ -6,6 +6,8 @@ import { Icon } from '@/components/ui/icon'
 import { SURFACE_SECTION } from '@/components/ui/surface'
 import { SUBSECTION_TITLE } from '@/components/ui/typography'
 import { getAgentCapability, listAgentProviders, setAgentActiveProvider } from '@/lib/api'
+import { agentCredentialFacts, agentReadiness } from '@/lib/agent-status'
+import { modelGuidance } from '@/lib/model-guidance'
 import { useAgentSession } from '@/lib/agent/use-agent-session'
 import type {
   AgentCapability,
@@ -84,38 +86,47 @@ function capabilitySummary(
     failedProviderName: string | null = null,
   ) => ({ label, detail, tone, failedProviderName })
 
-  if (!capability.runtime_ready) {
-    return summary(
-      'AI 对话暂不可用',
-      '当前版本尚未启用 AI 对话引擎，模型配置仍可先保存；资料阅读、笔记与手动复习不受影响。',
-      'pending',
-    )
-  }
-  if (capability.reason === 'no_profile') {
-    return summary(
-      '未配置模型',
-      '在下方选择一家模型服务商并填写密钥（或选用本地免密模型），即可开启 AI 教练。未配置时本地功能不受影响。',
-      'pending',
-    )
-  }
-  if (capability.reason === 'no_active_provider') {
-    return summary('未指定默认服务商', '已有可用配置，请在右侧点击「启用并保存」。', 'pending')
-  }
-  if (
-    capability.authStatus === 'credential_unreadable' ||
-    (capability.credentialConfigured && capability.credentialReadable === false)
-  ) {
-    return summary('密钥不可读', '当前默认服务商的本机密钥无法读取，请在下方重新填写并保存。', 'pending')
-  }
-  const ready =
-    capability.authentication_ready ??
-    (capability.profile_ready && capability.credential_configured && capability.reason === null)
-  if (!ready || capability.reason === 'no_credential') {
-    return summary(
-      '未填写密钥',
-      '未配置密钥时，资料阅读、笔记记录与手动复习不受影响；填写密钥后即可开启 AI 教练。',
-      'pending',
-    )
+  // 就绪判据只在 `lib/agent-status.ts`：本页与面板、线程页必须对同一条
+  // 服务端事实给出同一句结论（D-30）。这里只负责把它说成设置页的话。
+  const readiness = agentReadiness(capability)
+  const credentials = agentCredentialFacts(capability)
+
+  switch (readiness.status) {
+    case 'runtime-loading': {
+      // 装配中的那一次读早了：它不是「配了也没用」，所以不说「暂不可用」。
+      const guidance = modelGuidance('runtime_loading')
+      return summary(guidance.title, guidance.detail, 'pending')
+    }
+    case 'no-runtime':
+      return summary(
+        'AI 对话暂不可用',
+        '当前版本尚未启用 AI 对话引擎，模型配置仍可先保存；资料阅读、笔记与手动复习不受影响。',
+        'pending',
+      )
+    case 'no-profile':
+      return summary(
+        '未配置模型',
+        '在下方选择一家模型服务商并填写密钥（或选用本地免密模型），即可开启 AI 教练。未配置时本地功能不受影响。',
+        'pending',
+      )
+    case 'no-active-provider':
+      return summary('未指定默认服务商', '已有可用配置，请在右侧点击「启用并保存」。', 'pending')
+    case 'no-credential':
+      // 「存了凭证但读不出来」与「压根没填」是两回事：前者重填密钥才有用。
+      return credentials.unreadable
+        ? summary('密钥不可读', '当前默认服务商的本机密钥无法读取，请在下方重新填写并保存。', 'pending')
+        : summary(
+            '未填写密钥',
+            '未配置密钥时，资料阅读、笔记记录与手动复习不受影响；填写密钥后即可开启 AI 教练。',
+            'pending',
+          )
+    case 'ready':
+      break
+    default: {
+      // 新增 blocker 时这里编译失败：设置页必须为它说一句话。
+      const exhaustive: never = readiness
+      return exhaustive
+    }
   }
 
   if (activeProbe?.reachable && activeProbe.chatVerified === true) {

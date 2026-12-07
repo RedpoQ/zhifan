@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/button'
 import { Icon } from '@/components/ui/icon'
 import { agentSession, type AgentDetachReason } from '@/lib/agent/session-store'
 import { useAgentSession } from '@/lib/agent/use-agent-session'
-import { TERMINAL_RUN_STATES } from '@/lib/clients/agent'
+import { runBlocksSending, runHasNotFinished } from '@/lib/clients/agent-runs'
 import { currentShellRouteFamily } from '@/lib/chrome/shell-route'
 import { getChromeLayout } from '@/lib/chrome/layout-preferences'
 import { cn } from '@/lib/utils'
@@ -83,17 +83,21 @@ export function AgentComposer({ focusToken = 0 }: { focusToken?: number }) {
 
   // 轮询只在当前 run 未到终态时进行；一条 run 结束前不允许再发一条，
   // 否则前一条就再也看不见、也无法从 UI 取消。
-  const runActive = snapshot !== null && !TERMINAL_RUN_STATES.has(snapshot.state)
+  // 用户点过“停止”就不再拦发送：输入不等取消请求的网络往返（D-05）。
+  // 「能不能发」与「run 是否真的结束」是两件事，判据在 `agent-runs`。
+  const runNotFinished = runHasNotFinished(snapshot)
+  const runBlocking = runBlocksSending(snapshot)
+  const stopRequested = runNotFinished && (snapshot?.cancelRequested ?? false)
 
   const canSend = !(
     sending ||
-    runActive ||
+    runBlocking ||
     !draft.trim() ||
     context.loading ||
     context.stale ||
     Boolean(context.error)
   )
-  const canStop = Boolean(snapshot && !TERMINAL_RUN_STATES.has(snapshot.state))
+  const canStop = runNotFinished && !stopRequested
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -158,11 +162,13 @@ export function AgentComposer({ focusToken = 0 }: { focusToken?: number }) {
           {/* 与设计 A 的底栏一致：草稿只在本次工作台会话内保留，不落盘、不跨会话。 */}
           <span className="ml-auto text-xs text-[var(--secondary)]" data-testid="agent-session-note">仅本次工作台会话</span>
         </div>
-        {runActive ? (
+        {runNotFinished ? (
           <p role="status" data-testid="agent-run-active-notice" className="text-xs leading-5 text-[var(--secondary)]">
-            {snapshot?.state === 'awaiting_confirmation'
-              ? '这条回复在等你确认内容改动：确认或拒绝后，才能发送下一条。'
-              : '教练还在回复上一条：等它完成，或先点“停止”再发送。'}
+            {stopRequested
+              ? '已经请求停止这一条：现在可以继续输入，它的真实结果仍以服务端为准。'
+              : snapshot?.state === 'awaiting_confirmation'
+                ? '这条回复在等你确认内容改动：确认或拒绝后，才能发送下一条。'
+                : '教练还在回复上一条：等它完成，或先点“停止”再发送。'}
           </p>
         ) : null}
         {context.stale ? (

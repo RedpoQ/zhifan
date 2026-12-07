@@ -503,8 +503,12 @@ describe('保存笔记', () => {
     expect(createNote.mock.calls[0]![0].noteId).toBe('note-from-run-run_1')
     expect(createNote.mock.calls[0]![0].idempotencyKey).toBe('note-from-run-run_1')
     expect(setNoteGoals).toHaveBeenCalledWith('note-from-run-run_1', ['goal_1'])
-    expect(store.getSnapshot().note?.savedNoteId).toBe('note-from-run-run_1')
-    expect(store.getSnapshot().note?.linkPending).toBe(false)
+    // 已建且已关联：只有这一态叫「已保存」。
+    expect(store.getSnapshot().note?.save).toEqual({
+      status: 'saved',
+      noteId: 'note-from-run-run_1',
+      revision: 1,
+    })
   })
 
   it('retries only the goal link when the note was saved but the link failed', async () => {
@@ -529,9 +533,10 @@ describe('保存笔记', () => {
     store.openNoteDraft(reply)
 
     await store.saveNote()
-    expect(store.getSnapshot().note?.linkPending).toBe(true)
-    expect(store.getSnapshot().note?.savedNoteId).toBe('note-from-run-run_1')
-    expect(store.getSnapshot().note?.error).toContain('关联学习目标失败')
+    // 笔记写进去了、目标没关联上：这不叫「已保存」（D-04）。
+    const pending = store.getSnapshot().note?.save
+    expect(pending).toMatchObject({ status: 'link_pending', noteId: 'note-from-run-run_1' })
+    expect(pending && 'message' in pending ? pending.message : '').toContain('关联学习目标失败')
 
     setNoteGoals.mockResolvedValue({
       id: 'note-from-run-run_1',
@@ -561,7 +566,7 @@ describe('保存笔记', () => {
     expect(createNote).toHaveBeenCalledTimes(1)
     expect(setNoteGoals).toHaveBeenCalledTimes(2)
     expect(setNoteGoals.mock.calls[1]).toEqual(['note-from-run-run_1', ['goal_other', 'goal_1']])
-    expect(store.getSnapshot().note?.linkPending).toBe(false)
+    expect(store.getSnapshot().note?.save.status).toBe('saved')
   })
 
   it('keeps the note goals when a retried save is replayed as already_applied', async () => {
@@ -638,9 +643,11 @@ describe('保存笔记', () => {
     expect(note).not.toBeNull()
     // The edited text is kept, and the user is told it was NOT saved.
     expect(note?.title).toBe('我编辑过的标题')
-    expect(note?.error).toContain('没有保存')
+    const save = note?.save
+    expect(save?.status).toBe('conflict')
+    expect(save && 'message' in save ? save.message : '').toContain('没有保存')
     // The existing note is still openable, but it is not presented as this save.
-    expect(note?.savedNoteId).toBe('note-from-run-run_1')
+    expect(save).toMatchObject({ noteId: 'note-from-run-run_1' })
   })
 
   it('never overwrites an existing note and keeps its other goals on conflict', async () => {
@@ -681,8 +688,172 @@ describe('保存笔记', () => {
       'goal_1',
     ])
     const note = store.getSnapshot().note
-    expect(note?.savedNoteId).toBe('note-from-run-run_1')
-    expect(note?.savedRevision).toBe(3)
+    // 冲突态仍带着「服务端上那一篇」的标识与 revision，所以它可以被打开；
+    // 但这次修改没有落盘，state 不能叫 saved。
+    expect(note?.save).toMatchObject({
+      status: 'conflict',
+      noteId: 'note-from-run-run_1',
+      revision: 3,
+    })
+  })
+})
+
+describe('会话止血（D-32）', () => {
+  const reply = message()
+
+  it('reserves the send before the pre-send hook so a second click cannot start a second run', async () => {
+    listMessages.mockResolvedValue(page([]))
+    createRun.mockResolvedValue(runView({ state: 'running', finishReason: null }))
+    const store = createAgentSessionStore()
+    let releaseHook: () => void = () => {}
+    store.setBeforeSendHook(
+      () =>
+        new Promise<void>((resolve) => {
+          releaseHook = resolve
+        }),
+    )
+
+    const first = store.send('第一问')
+    const second = store.send('第二问')
+    // 占位在钩子之前就建立：等待中的那一次不能给第二次点击留出发送路径。
+    expect(store.getSnapshot().sending).toBe(true)
+
+    releaseHook()
+    expect(await first).toBe(true)
+    expect(await second).toBe(false)
+    expect(createRun).toHaveBeenCalledTimes(1)
+  })
+
+  it('drops a note write-back that arrives after the draft was closed', async () => {
+    let releaseCreate: (value: unknown) => void = () => {}
+    createNote.mockReturnValue(
+      new Promise((resolve) => {
+        releaseCreate = resolve
+      }) as unknown as ReturnType<typeof notes.createNote>,
+    )
+    const store = createAgentSessionStore()
+    store.openNoteDraft(reply)
+
+    const saving = store.saveNote()
+    store.closeNoteDraft()
+    releaseCreate({
+      status: 'applied',
+      resourceIds: ['note-from-run-run_1'],
+      revisions: { 'note-from-run-run_1': 1 },
+      note: {
+        id: 'note-from-run-run_1',
+        title: '学习笔记',
+        bodyMarkdown: 'x',
+        revision: 1,
+        createdAt: '2026-11-14T00:00:00Z',
+        updatedAt: '2026-11-14T00:00:00Z',
+        deletedAt: null,
+        folderId: null,
+        goalIds: [],
+      },
+    })
+    await saving
+
+    // 草稿已关：这次保存的结果不得把编辑器重新塞回快照。
+    expect(store.getSnapshot().note).toBeNull()
+  })
+
+  it('unbinds the thread context when the route is no longer that thread', async () => {
+    getLearningContext.mockResolvedValue({ goal: null, material: null, stamp: STAMP })
+    const store = createAgentSessionStore()
+    await store.bindStudyThread({ studyThreadId: 'thread_1', conversationId: null })
+    expect(store.getSnapshot().context.selection.studyThreadId).toBe('thread_1')
+
+    // 路由已经不在这个线程上：线程上下文不得再跟着面板走。
+    store.releaseStudyThread(null)
+    expect(store.getSnapshot().context.selection.studyThreadId).toBeNull()
+    expect(store.getSnapshot().context.preview).toBeNull()
+
+    // 仍在同一个线程上时是 no-op（StrictMode / 重复渲染不能把绑定清掉）。
+    await store.bindStudyThread({ studyThreadId: 'thread_1', conversationId: null })
+    store.releaseStudyThread('thread_1')
+    expect(store.getSnapshot().context.selection.studyThreadId).toBe('thread_1')
+  })
+
+  it('drops a preview that resolves after the thread was released', async () => {
+    let releasePreview: (value: unknown) => void = () => {}
+    getLearningContext.mockReturnValue(
+      new Promise((resolve) => {
+        releasePreview = resolve
+      }) as unknown as ReturnType<typeof agent.getLearningContext>,
+    )
+    const store = createAgentSessionStore()
+    const binding = store.bindStudyThread({ studyThreadId: 'thread_1', conversationId: null })
+    store.releaseStudyThread(null)
+    releasePreview({ goal: null, material: null, stamp: STAMP })
+    await binding
+
+    const state = store.getSnapshot()
+    expect(state.context.selection.studyThreadId).toBeNull()
+    expect(state.context.preview).toBeNull()
+  })
+
+  it('releasing on unmount only unbinds the thread this panel bound', async () => {
+    getLearningContext.mockResolvedValue({ goal: null, material: null, stamp: STAMP })
+    const store = createAgentSessionStore()
+    await store.bindStudyThread({ studyThreadId: 'thread_1', conversationId: null })
+
+    // 卸载清理：绑定就是自己那一条 → 解绑（否则设置页会留下一份没 owner 的绑定）。
+    store.releaseStudyThreadBinding('thread_1')
+    expect(store.getSnapshot().context.selection.studyThreadId).toBeNull()
+
+    // 新线程的绑定已经挂上：上一任的清理无权清它（切线程时不能误清）。
+    await store.bindStudyThread({ studyThreadId: 'thread_2', conversationId: null })
+    store.releaseStudyThreadBinding('thread_1')
+    expect(store.getSnapshot().context.selection.studyThreadId).toBe('thread_2')
+  })
+
+  it('keeps the binding while a run from that thread is still live', async () => {
+    getLearningContext.mockResolvedValue({ goal: null, material: null, stamp: STAMP })
+    listMessages.mockResolvedValue(page([]))
+    createRun.mockResolvedValue(runView({ state: 'running', finishReason: null }))
+    const store = createAgentSessionStore()
+    await store.bindStudyThread({ studyThreadId: 'thread_1', conversationId: 'conv_1' })
+    expect(await store.send('继续解释')).toBe(true)
+
+    store.releaseStudyThreadBinding('thread_1')
+
+    // 绑定留着：面板重新挂回来时它是这条 run 的身份，撤掉就会当成「换了线程」全重置，
+    // 把正在跟踪的 run 一并丢掉并停掉轮询。
+    expect(store.getSnapshot().context.selection.studyThreadId).toBe('thread_1')
+    expect(store.getSnapshot().run?.state).toBe('running')
+    store.detach('panel-closed')
+  })
+
+  it('does not let a late cancel answer clear a newer blocked run', async () => {
+    listMessages.mockResolvedValue(page([]))
+    createRun.mockRejectedValueOnce(
+      new AgentApiError('busy', 'CONVERSATION_BUSY', 409, null, 'run_old'),
+    )
+    let releaseCancel: (value: RunView) => void = () => {}
+    cancelRun.mockReturnValueOnce(
+      new Promise<RunView>((resolve) => {
+        releaseCancel = resolve
+      }),
+    )
+    const store = createAgentSessionStore()
+
+    expect(await store.send('第一条')).toBe(false)
+    expect(store.getSnapshot().blockedRunId).toBe('run_old')
+
+    const stopping = store.stopBlockedRun()
+    store.newConversation()
+    createRun.mockRejectedValueOnce(
+      new AgentApiError('busy', 'CONVERSATION_BUSY', 409, null, 'run_new'),
+    )
+    expect(await store.send('新对话的第一条')).toBe(false)
+    expect(store.getSnapshot().blockedRunId).toBe('run_new')
+
+    releaseCancel(runView({ runId: 'run_old', state: 'cancelled' }))
+
+    // 旧会话的取消响应属于旧作用域：既不能说“停成功了”，也不能清掉新会话的阻塞态。
+    expect(await stopping).toBe(false)
+    expect(store.getSnapshot().blockedRunId).toBe('run_new')
   })
 })
 

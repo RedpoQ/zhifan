@@ -99,9 +99,31 @@ function NoteDraftEditor({ note }: { note: AgentNoteDraft }) {
     titleRef.current?.focus()
   }, [])
 
+  // 保存态是唯一事实（`AgentNoteSaveState`）：文案与可点性都从它派生，
+  // 不再用「有没有笔记 id」兼任「已保存」与「待重试」两件事（D-04）。
+  const save = note.save
+  /** 服务端上确实存在的那篇笔记：已保存、只差关联、或内容已存在且不同。 */
+  const storedNote =
+    save.status === 'saved' || save.status === 'link_pending' || save.status === 'conflict'
+      ? { id: save.noteId, revision: save.revision }
+      : null
+  const message = 'message' in save ? save.message : null
+  const buttonLabel =
+    save.status === 'saving' ? '保存中…' : save.status === 'link_pending' ? '重试关联目标' : '确认保存'
+  const stateLabel =
+    save.status === 'saved'
+      ? '已保存到笔记'
+      : save.status === 'link_pending'
+        ? '已保存；关联目标待重试'
+        : save.status === 'saving'
+          ? '保存中…'
+          : save.status === 'conflict'
+            ? '这次修改没有保存'
+            : '尚未保存'
+
   function openSavedNote() {
-    if (!note.savedNoteId || note.savedRevision === null) return
-    openContent({ kind: 'note', id: note.savedNoteId, revision: note.savedRevision })
+    if (!storedNote || storedNote.revision === null) return
+    openContent({ kind: 'note', id: storedNote.id, revision: storedNote.revision })
     navigate(WORKSPACE_PATH)
   }
 
@@ -133,31 +155,28 @@ function NoteDraftEditor({ note }: { note: AgentNoteDraft }) {
         }}
         className="w-full resize-y rounded-control border border-[var(--border)] bg-[var(--panel-bg)] px-2 py-1 text-sm text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
       />
-      {note.error ? (
-        <p role="alert" data-testid="agent-note-error" className="text-xs text-[var(--secondary)]">{note.error}</p>
+      {message ? (
+        <p role="alert" data-testid="agent-note-error" className="text-xs text-[var(--secondary)]">{message}</p>
       ) : null}
       <div className="flex flex-wrap items-center gap-2">
         <Button
           variant="primary"
           onClick={() => void agentSession.saveNote()}
-          disabled={note.saving || Boolean(note.savedNoteId)}
+          // 只有「保存中」与「全部完成」不可点；关联待重试、内容冲突、失败都可以再点一次。
+          disabled={save.status === 'saving' || save.status === 'saved'}
         >
-          {note.saving ? '保存中…' : note.linkPending ? '重试关联目标' : '确认保存'}
+          {buttonLabel}
         </Button>
-        {note.savedNoteId ? (
+        {storedNote ? (
           <Button variant="secondary" onClick={openSavedNote} data-testid="agent-note-open">
             在中央工作区打开
           </Button>
         ) : null}
-        <Button variant="ghost" onClick={() => agentSession.closeNoteDraft()} disabled={note.saving}>
+        <Button variant="ghost" onClick={() => agentSession.closeNoteDraft()} disabled={save.status === 'saving'}>
           取消
         </Button>
         <span data-testid="agent-note-state" className="ml-auto text-xs text-[var(--secondary)]">
-          {note.savedNoteId
-            ? note.linkPending
-              ? '已保存；关联目标待重试'
-              : '已保存到笔记'
-            : '尚未保存'}
+          {stateLabel}
         </span>
       </div>
     </section>

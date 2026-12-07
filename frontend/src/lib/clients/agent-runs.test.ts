@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { TERMINAL_RUN_STATES, type AgentEvent, type RunView } from './agent'
-import { AgentRunTracker, type RunSource } from './agent-runs'
+import { AgentRunTracker, runBlocksSending, runHasNotFinished, type RunSource } from './agent-runs'
 
 function event(seq: number, text = `t${seq}`): AgentEvent {
   return {
@@ -194,6 +194,101 @@ describe('AgentRunTracker', () => {
     await vi.advanceTimersByTimeAsync(10_000)
     expect(client.getRun.mock.calls.length).toBe(1)
     expect(tracker.getSnapshot().polling).toBe(false)
+  })
+
+  // D-05：停止之后到达的响应属于已经不存在的观察者。迟到的 `running` 写回去
+   // 会让面板永远显示「教练正在回复」，而实际上没人再轮询它了。
+  it('drops a run response that arrives after stop()', async () => {
+    const client = source()
+    let release: (value: RunView) => void = () => {}
+    client.getRun.mockReturnValue(
+      new Promise<RunView>((resolve) => {
+        release = resolve
+      }),
+    )
+    const tracker = new AgentRunTracker(client, 'run-1', run('queued'))
+
+    const cycle = tracker.pollOnce()
+    tracker.stop()
+    release(run('running'))
+    await cycle
+
+    const snapshot = tracker.getSnapshot()
+    expect(snapshot.state).toBe('queued')
+    expect(snapshot.run?.state).toBe('queued')
+    expect(snapshot.polling).toBe(false)
+  })
+
+  it('drops events that arrive after stop()', async () => {
+    const client = source()
+    let release: (value: { events: AgentEvent[]; nextCursor: number; hasMore: boolean }) => void =
+      () => {}
+    client.getRunEvents.mockReturnValue(
+      new Promise((resolve) => {
+        release = resolve
+      }),
+    )
+    const tracker = new AgentRunTracker(client, 'run-1', run('queued'))
+
+    const cycle = tracker.pollOnce()
+    tracker.stop()
+    release({ events: [event(1)], nextCursor: 1, hasMore: false })
+    await cycle
+
+    expect(tracker.getSnapshot().events).toEqual([])
+    expect(tracker.getSnapshot().lastSeq).toBe(0)
+  })
+
+  it('still adopts the cancel answer when local polling was stopped first', async () => {
+    // 用户点「停止」：先停轮询、再显式取消。取消的响应是这次点击的结果，
+    // 不是迟到的轮询，必须落到快照上（否则面板停在 running）。
+    const client = source()
+    const tracker = new AgentRunTracker(client, 'run-1', run('running'))
+
+    tracker.stop()
+    await tracker.cancel('user')
+
+    expect(tracker.getSnapshot().state).toBe('cancelled')
+  })
+
+  // D-05（另一半）：用户点了停止，输入就不再等取消请求的网络往返。run 的真实状态
+  // 仍然只看 `state`，所以「我点了停止」不会被显示成「已经停了」。
+  it('unblocks sending the moment the user cancels, before the cancel answer arrives', async () => {
+    const client = source()
+    let release: (value: RunView) => void = () => {}
+    client.cancelRun.mockReturnValue(
+      new Promise<RunView>((resolve) => {
+        release = resolve
+      }),
+    )
+    const tracker = new AgentRunTracker(client, 'run-1', run('running'))
+    expect(runBlocksSending(tracker.getSnapshot())).toBe(true)
+
+    const pending = tracker.cancel('user')
+
+    // 请求还在路上：输入已经解锁，但 run 状态仍是服务端的事实（running）。
+    expect(runBlocksSending(tracker.getSnapshot())).toBe(false)
+    expect(tracker.getSnapshot().cancelRequested).toBe(true)
+    expect(tracker.getSnapshot().state).toBe('running')
+    expect(runHasNotFinished(tracker.getSnapshot())).toBe(true)
+
+    release(run('cancelled'))
+    await pending
+    expect(tracker.getSnapshot().state).toBe('cancelled')
+    expect(tracker.getSnapshot().cancelRequested).toBe(false)
+  })
+
+  it('does not re-block sending when the cancel answer is not terminal yet', async () => {
+    // 响应只能确认，不能反过来锁住输入：服务端如果还在收尾，用户仍然能继续发。
+    const client = source()
+    client.cancelRun.mockResolvedValue(run('running'))
+    const tracker = new AgentRunTracker(client, 'run-1', run('running'))
+
+    await tracker.cancel('user')
+
+    expect(tracker.getSnapshot().state).toBe('running')
+    expect(tracker.getSnapshot().cancelRequested).toBe(true)
+    expect(runBlocksSending(tracker.getSnapshot())).toBe(false)
   })
 
   it('notifies subscribers with the current snapshot on subscribe', () => {

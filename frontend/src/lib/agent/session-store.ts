@@ -46,7 +46,7 @@ import type {
 } from '@/lib/clients/agent'
 import { modelGuidance } from '@/lib/model-guidance'
 import { isCancellation } from '@/lib/cancellation'
-import { AgentRunTracker, type RunTrackerSnapshot } from '@/lib/clients/agent-runs'
+import { AgentRunTracker, runBlocksSending, type RunTrackerSnapshot } from '@/lib/clients/agent-runs'
 import {
   UNDELIVERED_REQUEST_MESSAGE,
   describeActionFailure,
@@ -175,6 +175,23 @@ export type AgentContextState = {
   stale: boolean
 }
 
+/**
+ * 保存笔记的**服务端事实**。按钮能不能点、状态行说什么都只读它。
+ *
+ * 旧形状是 `savedNoteId` + `linkPending` + `error` 三个散字段：笔记一写入就把
+ * `savedNoteId` 写上，于是「关联失败」与「已保存」共用一个状态，按钮文案说
+ * 「重试关联目标」却被同一条 id 禁用了（D-04）。现在只有「笔记已建且目标已关联」
+ * 才叫 `saved`；`link_pending` / `conflict` / `failed` 各自带着自己的说明，
+ * 并且都可以再点一次。
+ */
+export type AgentNoteSaveState =
+  | { status: 'editing' }
+  | { status: 'saving' }
+  | { status: 'link_pending'; noteId: string; revision: number | null; message: string }
+  | { status: 'saved'; noteId: string; revision: number | null }
+  | { status: 'conflict'; noteId: string; revision: number | null; message: string }
+  | { status: 'failed'; message: string }
+
 export type AgentNoteDraft = {
   runId: string
   /** 稳定的笔记标识：重放不会产生第二条笔记。 */
@@ -182,14 +199,7 @@ export type AgentNoteDraft = {
   title: string
   body: string
   goalId: string | null
-  saving: boolean
-  /** 已保存（或本来就存在）的笔记标识：非空时按钮变成"打开笔记"。 */
-  savedNoteId: string | null
-  /** 已保存笔记的 revision：中央工作区按 (id, revision) 打开。 */
-  savedRevision: number | null
-  error: string | null
-  /** true = 笔记已写入，只有目标关联失败；重试只补关联。 */
-  linkPending: boolean
+  save: AgentNoteSaveState
 }
 
 /** 被订阅的运行状态（不含草稿，理由见文件头）。 */
@@ -325,6 +335,24 @@ export type AgentSessionStore = {
   saveNote(): Promise<void>
   closeNoteDraft(): void
   /**
+   * 学习线程绑定跟随路由：`keepStudyThreadId` 是当前路由上的线程（不在线程页为 `null`）。
+   * 绑定的线程与路由不一致时立即解绑，避免离开线程后仍把旧线程当成发送上下文。
+   */
+  releaseStudyThread(keepStudyThreadId: string | null): void
+  /**
+   * 面板**卸载**时调用：只解绑「就是这一条」的线程绑定。
+   *
+   * 与 `releaseStudyThread` 的差别在判据方向：卸载时路由上已经没有这条线程了，
+   * 所以不能拿“当前路由”当保留项；但也只能在绑定仍然属于自己时解绑——切线程时
+   * 新线程的后挂绑定不能被上一任的清理误清（D-32）。
+   *
+   * 例外：这个线程的 run 还在跑（`sending` / 未终态）时保留绑定。绑定是它在面板
+   * 重新挂回时的唯一身份——被撤掉后 `bindStudyThread` 会走「换线程」的全重置路径，
+   * 把正在跟踪的 run 一并丢掉并停轮询。这条例外不是放宽解绑，而是“卸载不丢掉
+   * 活着的 owner”。
+   */
+  releaseStudyThreadBinding(studyThreadId: string | null): void
+  /**
    * 面板卸载时调用；关闭由 `reason` 决定是否停止跟踪。
    *
    * - `'panel-closed'` 停止本地跟踪；不取消服务端 run（取消必须由用户明确点“停止”）；
@@ -334,6 +362,9 @@ export type AgentSessionStore = {
   /** 测试用：丢弃全部会话状态（不请求服务端）。 */
   reset(): void
 }
+
+/** 草稿刚打开、还没写过服务端。 */
+const NOTE_SAVE_EDITING: AgentNoteSaveState = { status: 'editing' }
 
 const EMPTY_CONTEXT: AgentContextState = {
   selection: EMPTY_CONTEXT_SELECTION,
@@ -602,6 +633,8 @@ export function createAgentSessionStore(): AgentSessionStore {
   let unsubscribeTracker: (() => void) | null = null
   let inFlight: AbortController | null = null
   let previewAbort: AbortController | null = null
+  /** 预览代次：新的选择/解绑都 +1，迟到的预览不得写回旧选择。 */
+  let previewTicket = 0
   /**
    * 丢弃代次：`detach('panel-closed')` 与 `reset()` 会 +1，之后任何在途
    * `createRun` 的结果都不得生效（W-1：关闭面板不留下没有 owner 的 tracker）。
@@ -684,6 +717,29 @@ export function createAgentSessionStore(): AgentSessionStore {
     tracker = null
   }
 
+  /**
+   * 解绑当前学习线程。两个入口（跟随路由、面板卸载）用同一份实现，
+   * 判据不同但副作用只有这一份。
+   */
+  function unbindStudyThread(): void {
+    // 解绑也是一次新的预览代次：在途的那次属于已经离开的线程。
+    previewAbort?.abort()
+    previewAbort = null
+    previewTicket += 1
+    const selection: AgentContextSelection = { ...state.context.selection, studyThreadId: null }
+    patch({
+      context: {
+        ...state.context,
+        selection,
+        preview: null,
+        loading: false,
+        stale: false,
+      },
+    })
+    // 会话记忆里的选择也要跟着改：刷新后不该把上一个线程当成本次的上下文。
+    remember(selection)
+  }
+
   function discard(): void {
     // W-1：停轮询、中止在途 createRun、丢弃结果，并且不留下"看起来还在跑"的快照。
     generation += 1
@@ -692,7 +748,17 @@ export function createAgentSessionStore(): AgentSessionStore {
     actionInFlight = null
     actionOutcomes.clear()
     stopTracker()
-    patch({ sending: false, run: null, activeReviewBasis: null, toolActions: [], actionFeedback: null })
+    patch({
+      sending: false,
+      run: null,
+      activeReviewBasis: null,
+      toolActions: [],
+      actionFeedback: null,
+      // 在途的笔记保存会因代次变化被丢弃：不能把编辑器永久留在「保存中…」。
+      ...(state.note?.save.status === 'saving'
+        ? { note: { ...state.note, save: NOTE_SAVE_EDITING } }
+        : {}),
+    })
   }
 
   function runActive(): boolean {
@@ -934,6 +1000,9 @@ export function createAgentSessionStore(): AgentSessionStore {
     previewAbort?.abort()
     const controller = new AbortController()
     previewAbort = controller
+    const ticket = ++previewTicket
+    /** 这次预览是否还能写回快照：换了选择/解绑了线程之后，它讲的是上一份事实。 */
+    const stale = (): boolean => controller.signal.aborted || ticket !== previewTicket
     const hasSelection = Boolean(
       selection.goalId ||
         (selection.documentId && selection.learningUnitId) ||
@@ -959,12 +1028,12 @@ export function createAgentSessionStore(): AgentSessionStore {
         },
         controller.signal,
       )
-      if (controller.signal.aborted) return
+      if (stale()) return
       patch({
         context: { selection, preview, loading: false, error: null, stale: false },
       })
     } catch (reason) {
-      if (isCancellation(reason)) return
+      if (isCancellation(reason) || stale()) return
       patch({
         context: {
           selection,
@@ -998,28 +1067,44 @@ export function createAgentSessionStore(): AgentSessionStore {
   async function sendRun(text: string): Promise<boolean> {
     const input = text.trim()
     // 运行中不创建第二条 run：按钮已禁用，这里再挡一次程序化提交。
-    if (!input || state.sending || runActive()) return false
-    if (beforeSendHook) {
-      await beforeSendHook()
-      if (state.sending || runActive()) return false
-    }
-    // 有选择但预览还没成功（或已过期）：不发“用户没看过的内容”。
-    const { selection, preview } = state.context
-    const wantsContext = Boolean(
-      selection.goalId ||
-        (selection.documentId && selection.learningUnitId) ||
-        selection.studyThreadId,
-    )
-    if (state.context.stale) return false
-    if (wantsContext && !preview) return false
+    // 例外只有一条：用户已经点过“停止”（`cancelRequested`）→ 输入立刻可用，不等取消
+    // 请求的响应；服务端真的还忙着的话，它自己会用 409 CONVERSATION_BUSY 告诉用户。
+    if (!input || state.sending || runBlocksSending(state.run)) return false
 
     const ticket = generation
-    const context = contextPayload()
-    const controller = new AbortController()
-    inFlight = controller
+    let controller: AbortController | null = null
+    /** 用户已经看见的那份上下文是否还在（钩子可能把选择/预览换掉）。 */
+    function contextBlocked(): boolean {
+      const { selection, preview } = state.context
+      if (state.context.stale) return true
+      const wantsContext = Boolean(
+        selection.goalId ||
+          (selection.documentId && selection.learningUnitId) ||
+          selection.studyThreadId,
+      )
+      return wantsContext && !preview
+    }
+
+    // 先占位，再等钩子：钩子要做一次异步的草稿落盘 + 上下文重读，那段时间里
+    // `sending` 仍是 false 的话，第二次点击就能走进同一条发送路径（D-32）。
     patch({ sending: true, error: null, activeReviewBasis: null })
 
     try {
+      if (beforeSendHook) {
+        await beforeSendHook()
+        // 钩子期间面板被关/换了作用域：这一次不算数（不创建 run）。
+        if (ticket !== generation) return false
+        // 钩子本身又把上下文改坏了（如落盘失败后预览失效）：不拿用户没看过的内容发。
+        if (contextBlocked()) return false
+      } else if (contextBlocked()) {
+        return false
+      }
+
+      const context = contextPayload()
+      const next = new AbortController()
+      controller = next
+      inFlight = next
+
       const run = await createRun(
         {
           input,
@@ -1027,7 +1112,7 @@ export function createAgentSessionStore(): AgentSessionStore {
           ...(state.conversationId ? { conversationId: state.conversationId } : {}),
           ...(context ? { context } : {}),
         },
-        controller.signal,
+        next.signal,
       )
       // 面板已关闭（或整仓重置）：结果一律丢弃，不创建 tracker（W-1）。
       if (ticket !== generation) return false
@@ -1065,7 +1150,7 @@ export function createAgentSessionStore(): AgentSessionStore {
       patch({ error: describeRunError(reason) })
       return false
     } finally {
-      if (inFlight === controller) inFlight = null
+      if (controller !== null && inFlight === controller) inFlight = null
       if (ticket === generation) patch({ sending: false })
     }
   }
@@ -1388,17 +1473,21 @@ export function createAgentSessionStore(): AgentSessionStore {
     async recover() {
       // A live run keeps its tracker and events: nothing to recover.
       if (state.run) return
+      // 恢复是异步的：换对话/切线程之后，它的写回属于上一个作用域。
+      const ticket = generation
       if (state.conversationId) {
         // Reopened after the panel was closed (or a remount): the server may have
         // finished the run meanwhile. The transcript is the authoritative answer,
         // so refetch it instead of leaving the panel with neither run nor reply.
         await refreshTranscript()
+        if (ticket !== generation) return
         // If the remembered run is still active (a hung runtime keeps it active),
         // adopt it so the user's "stop" is reachable instead of a silent dead end.
         const remembered = readSessionMemory()
         if (remembered.runId && state.run === null) {
           try {
             const run = await getRun(remembered.runId)
+            if (ticket !== generation) return
             if (state.conversationId !== remembered.conversationId) return
             if (run.conversationId !== remembered.conversationId) {
               // Local session memory is not a fact source: a run that belongs to
@@ -1407,7 +1496,7 @@ export function createAgentSessionStore(): AgentSessionStore {
               return
             }
             if (!TERMINAL_RUN_STATES.has(run.state)) {
-              await adoptRun(run.runId, run, generation)
+              await adoptRun(run.runId, run, ticket)
             }
           } catch {
             // The run is gone: the transcript above is the whole truth.
@@ -1416,7 +1505,6 @@ export function createAgentSessionStore(): AgentSessionStore {
         return
       }
       if (recovery) return recovery
-      const ticket = generation
       recovery = (async () => {
         const memory = readSessionMemory()
         if (!memory.conversationId) return
@@ -1492,6 +1580,8 @@ export function createAgentSessionStore(): AgentSessionStore {
           // belongs to it.
           if (TERMINAL_RUN_STATES.has(run.state)) await refreshTranscript()
         } catch (reason) {
+          // 晚到的失败属于上一个作用域：不得把 run/error 写进新对话。
+          if (ticket !== generation) return
           // The remembered run is gone: say so instead of pretending it finished.
           if (reason instanceof AgentApiError && reason.code === 'RESOURCE_NOT_FOUND') {
             patch({ run: null })
@@ -1532,7 +1622,7 @@ export function createAgentSessionStore(): AgentSessionStore {
 
     clearThreadConversation() {
       const { conversationId, context, messages, restoring, sending, note, blockedRunId } = state
-      if (!context.selection.studyThreadId || !conversationId || restoring || sending || runActive() || note?.saving || blockedRunId) return
+      if (!context.selection.studyThreadId || !conversationId || restoring || sending || runActive() || note?.save.status === 'saving' || blockedRunId) return
       const lastMessage = messages.at(-1)
       if (lastMessage) clearedThreadMessages.set(conversationId, lastMessage.seq)
       discard()
@@ -1551,6 +1641,21 @@ export function createAgentSessionStore(): AgentSessionStore {
 
     async setContext(selection) {
       await runPreview(selection)
+    },
+
+    releaseStudyThread(keepStudyThreadId) {
+      const bound = state.context.selection.studyThreadId ?? null
+      if (bound === null || bound === keepStudyThreadId) return
+      unbindStudyThread()
+    },
+
+    releaseStudyThreadBinding(studyThreadId) {
+      const bound = state.context.selection.studyThreadId ?? null
+      // 只解绑自己那一条：已经换成别的线程时，本实例的清理无权动它。
+      if (bound === null || bound !== studyThreadId) return
+      // 这条线程的 run 还在跑：绑定是它被重新挂回去时的身份，撤掉会丢掉跟踪。
+      if (state.sending || runActive()) return
+      unbindStudyThread()
     },
 
     async bindStudyThread({ studyThreadId, conversationId, forceRefresh = false }) {
@@ -1661,12 +1766,18 @@ export function createAgentSessionStore(): AgentSessionStore {
     async stopBlockedRun() {
       const runId = state.blockedRunId
       if (!runId) return false
+      // 代次 + 同名双重守卫：取消的响应属于发出它的那个作用域。旧会话（或已换了
+      // 阻塞对象）返回得晚，不得把**新**会话的阻塞状态清掉（D-32）。
+      const ticket = generation
+      const stillMine = (): boolean => ticket === generation && state.blockedRunId === runId
       try {
         await cancelRun(runId, 'user')
       } catch (reason) {
+        if (!stillMine()) return false
         patch({ error: describeRunError(reason) })
         return false
       }
+      if (!stillMine()) return false
       patch({ blockedRunId: null, error: null })
       await refreshTranscript()
       return true
@@ -1693,11 +1804,7 @@ export function createAgentSessionStore(): AgentSessionStore {
           title: defaultNoteTitle(message, goalName, unitTitle),
           body,
           goalId,
-          saving: false,
-          savedNoteId: null,
-          savedRevision: null,
-          error: null,
-          linkPending: false,
+          save: NOTE_SAVE_EDITING,
         },
       })
     },
@@ -1715,108 +1822,141 @@ export function createAgentSessionStore(): AgentSessionStore {
 
     async saveNote() {
       const note = state.note
-      if (!note || note.saving) return
-      const commit = { ...note, saving: true, error: null }
-      patch({ note: commit })
-      try {
-        let noteId = commit.savedNoteId
-        let revision = commit.savedRevision
-        let existingGoals: string[] = []
-        // Set only when the payload differs from what is already stored: the save
-        // must be reported as *not* applied, with the editor left open.
-        let conflictMessage: string | null = null
-        if (!noteId) {
+      if (!note || note.save.status === 'saving') return
+      const ticket = generation
+      const draftRunId = note.runId
+      /**
+       * 写回前的代次守卫（D-32）：保存跨越两次网络往返，期间可能换对话、换线程、
+       * 关掉草稿。迟到的结果属于上一个作用域，写回去会把已关掉的编辑器重新塞回快照。
+       */
+      const stillCurrent = (): boolean =>
+        generation === ticket && state.note?.runId === draftRunId
+
+      function finish(save: AgentNoteSaveState): void {
+        const current = state.note
+        if (!current || !stillCurrent()) return
+        // 合并进**当前**草稿（用户在保存期间打的字不能被这次写回改回去）。
+        patch({ note: { ...current, save } })
+      }
+
+      /** 先把「这次要写什么」定下来：之后用户再改也不影响这一次保存。 */
+      const draftNote = note
+      patch({ note: { ...draftNote, save: { status: 'saving' } } })
+
+      type PreparedNote = {
+        noteId: string
+        revision: number | null
+        existingGoals: string[]
+        /** 非空 = 服务端已有同 id 但内容不同的笔记，这次修改没有落盘。 */
+        conflict: string | null
+      }
+
+      async function prepareNote(previous: AgentNoteSaveState): Promise<PreparedNote> {
+        if (previous.status === 'link_pending') {
+          // 笔记已经写进去了，只差关联：读它现在的目标集合，不重复创建。
           try {
-            const created = await createNote({
-              title: commit.title.trim() || '学习笔记',
-              bodyMarkdown: commit.body,
-              noteId: commit.noteId,
-              idempotencyKey: commit.noteId,
-            })
-            noteId = created.note.id
-            revision = created.note.revision
-            if (created.status === 'already_applied') {
-              // A replay of an earlier save whose response was lost: the note and
-              // its goals already exist. Read them so linking cannot drop others.
-              try {
-                const stored = await getNote(noteId)
-                existingGoals = stored.goalIds ?? []
-                revision = stored.revision
-              } catch {
-                // Unreadable now: keep going with what create returned.
-              }
+            const stored = await getNote(previous.noteId)
+            return {
+              noteId: stored.id,
+              revision: stored.revision,
+              existingGoals: stored.goalIds ?? [],
+              conflict: null,
             }
-          } catch (reason) {
-            if (!isNotesCode(reason, 'IDEMPOTENCY_CONFLICT')) throw reason
-            // The id is taken (an earlier save whose response was lost, or the
-            // body was edited after a successful save). Verify what is actually
-            // stored instead of assuming; never overwrite the existing note.
-            let existing
-            try {
-              existing = await getNote(commit.noteId)
-            } catch {
-              throw reason
-            }
-            // Read what is actually stored: this save must not overwrite it.
-            noteId = existing.id
-            revision = existing.revision
-            existingGoals = existing.goalIds ?? []
-            conflictMessage =
-              '这次修改没有保存：这篇笔记已经存在且内容不同。已保存的版本可以打开；'
-              + '如果想保留当前修改，请改回原标题/正文后重试，或复制内容到一篇新笔记。'
-          }
-        } else {
-          // A retried save (the note is already written, only the goal link is
-          // pending): read the goals that are actually linked now, so adding this
-          // one does not drop the note's other goals.
-          try {
-            const stored = await getNote(noteId)
-            existingGoals = stored.goalIds ?? []
-            revision = stored.revision
           } catch {
-            // The note cannot be read: keep going with the link the user
-            // confirmed, and let the set operation speak for itself.
+            return {
+              noteId: previous.noteId,
+              revision: previous.revision,
+              existingGoals: [],
+              conflict: null,
+            }
           }
         }
-        const savedId = noteId as string
-        if (commit.goalId && !existingGoals.includes(commit.goalId)) {
+        try {
+          const created = await createNote({
+            title: draftNote.title.trim() || '学习笔记',
+            bodyMarkdown: draftNote.body,
+            noteId: draftNote.noteId,
+            idempotencyKey: draftNote.noteId,
+          })
+          if (created.status === 'already_applied') {
+            // A replay of an earlier save whose response was lost: the note and
+            // its goals already exist. Read them so linking cannot drop others.
+            try {
+              const stored = await getNote(created.note.id)
+              return {
+                noteId: stored.id,
+                revision: stored.revision,
+                existingGoals: stored.goalIds ?? [],
+                conflict: null,
+              }
+            } catch {
+              // Unreadable now: keep going with what create returned.
+            }
+          }
+          return {
+            noteId: created.note.id,
+            revision: created.note.revision,
+            existingGoals: [],
+            conflict: null,
+          }
+        } catch (reason) {
+          if (!isNotesCode(reason, 'IDEMPOTENCY_CONFLICT')) throw reason
+          // The id is taken (an earlier save whose response was lost, or the
+          // body was edited after a successful save). Verify what is actually
+          // stored instead of assuming; never overwrite the existing note.
+          let existing
+          try {
+            existing = await getNote(draftNote.noteId)
+          } catch {
+            throw reason
+          }
+          return {
+            noteId: existing.id,
+            revision: existing.revision,
+            existingGoals: existing.goalIds ?? [],
+            conflict:
+              '这次修改没有保存：这篇笔记已经存在且内容不同。已保存的版本可以打开；'
+              + '如果想保留当前修改，请改回原标题/正文后重试，或复制内容到一篇新笔记。',
+          }
+        }
+      }
+
+      try {
+        const prepared = await prepareNote(draftNote.save)
+        if (!stillCurrent()) return
+        if (draftNote.goalId && !prepared.existingGoals.includes(draftNote.goalId)) {
           // A set operation over the goals that are already linked: adding the
           // one goal this save confirmed must not drop the note's other goals.
           try {
-            await setNoteGoals(savedId, [...existingGoals, commit.goalId])
+            await setNoteGoals(prepared.noteId, [...prepared.existingGoals, draftNote.goalId])
           } catch (reason) {
-            patch({
-              note: {
-                ...commit,
-                saving: false,
-                savedNoteId: savedId,
-                savedRevision: revision,
-                linkPending: true,
-                error: `笔记已保存，但关联学习目标失败：${
-                  reason instanceof Error ? reason.message : '请求失败'
-                }。可以重试关联，不会重复创建笔记。`,
-              },
+            finish({
+              status: 'link_pending',
+              noteId: prepared.noteId,
+              revision: prepared.revision,
+              message: `笔记已保存，但关联学习目标失败：${
+                reason instanceof Error ? reason.message : '请求失败'
+              }。可以重试关联，不会重复创建笔记。`,
             })
             return
           }
+          if (!stillCurrent()) return
         }
-        patch({
-          note: {
-            ...commit,
-            saving: false,
-            savedNoteId: savedId,
-            savedRevision: revision,
-            linkPending: false,
-            error: conflictMessage,
-          },
-        })
+        finish(
+          prepared.conflict
+            ? {
+                status: 'conflict',
+                noteId: prepared.noteId,
+                revision: prepared.revision,
+                message: prepared.conflict,
+              }
+            : { status: 'saved', noteId: prepared.noteId, revision: prepared.revision },
+        )
       } catch (reason) {
-        patch({
-          note: {
-            ...commit,
-            saving: false,
-            error: reason instanceof Error && reason.message ? reason.message : '保存笔记失败，请重试',
-          },
+        finish({
+          status: 'failed',
+          message:
+            reason instanceof Error && reason.message ? reason.message : '保存笔记失败，请重试',
         })
       }
     },

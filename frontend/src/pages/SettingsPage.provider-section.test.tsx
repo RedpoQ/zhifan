@@ -23,7 +23,14 @@ import { SettingsPage } from './SettingsPage'
  * 不会出现（旧页把 `/api/desktop/*` 的 DeepSeek 配置当成模型设置）。
  */
 
-function stubBackend() {
+function stubBackend(
+  capability: Record<string, unknown> = {
+    runtime_ready: false,
+    profile_ready: false,
+    credential_configured: true,
+    reason: 'no_runtime',
+  },
+) {
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL) => {
@@ -35,12 +42,7 @@ function stubBackend() {
         })
       if (url.pathname === '/api/agent/providers') return json({ providers: [] })
       if (url.pathname === '/api/agent/capability') {
-        return json({
-          runtime_ready: false,
-          profile_ready: false,
-          credential_configured: true,
-          reason: 'no_runtime',
-        })
+        return json(capability)
       }
       if (url.pathname === '/api/agent/usage/daily') {
         return json({
@@ -137,5 +139,21 @@ describe('SettingsPage provider section', () => {
     )
     expect(await screen.findByRole('heading', { name: 'DeepSeek' })).toBeInTheDocument()
     await waitFor(() => expect(screen.getByTestId('agent-runtime-row')).toHaveTextContent('AI 对话暂不可用'))
+  })
+
+  // D-30：设置页此前自己从布尔字段推一遍「能不能跑」。旧服务端不带 `reason`
+  // 时，缺模型路由会被读成「未填写密钥」，而用户去填密钥也跑不起来。
+  it('在没有 reason 的旧服务端上把「缺模型路由」说成未配置模型，而不是未填写密钥', async () => {
+    stubBackend({
+      runtime_ready: true,
+      profile_ready: false,
+      credential_configured: false,
+      reason: null,
+    })
+    renderPage()
+
+    const row = await screen.findByTestId('agent-runtime-row')
+    await waitFor(() => expect(row).toHaveTextContent('未配置模型'))
+    expect(row).not.toHaveTextContent('未填写密钥')
   })
 })
