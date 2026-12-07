@@ -33,9 +33,12 @@ The dry run prints the selected scopes and test paths without executing them.
 Use it before a long run and include it in delivery evidence when selection is in
 question.
 
-`--integrate` adds a full Tier 2 run for changes to CI execution. CI uses this
-option on the proposed merge for pull requests and on the actual push to `main`.
-For a push, use the previous `main` revision as the base:
+`--integrate` escalates a change to CI execution to the widest plan the planner
+can name: documentation checks, the full backend suite, and the full frontend
+suite. The Rust/Tauri stage is not part of that escalation, and the last
+paragraph of this section states when it runs. CI uses this option on the
+proposed merge for pull requests and on the actual push to `main`. For a push,
+use the previous `main` revision as the base:
 
 ```bash
 bash scripts/verify.sh changed --integrate --base <previous-main-sha> --dry-run
@@ -49,7 +52,21 @@ the whole rule. The two scripts the planning job also runs
 to their own regression test: a change to them can only fail the plan job
 visibly, not alter what the other jobs run.
 A missing or unusable comparison, including an empty diff in integration mode,
-also selects Tier 2.
+also selects Tier 2, and that case does include the Rust/Tauri stage.
+
+The escalated plan sets the Rust/Tauri stage from the changed paths alone, not
+from the escalation: `frontend/src-tauri/`, `frontend/package.json`,
+`frontend/package-lock.json`, `frontend/vite.config.ts`,
+`frontend/vitest.config.ts`, `frontend/tsconfig.json`,
+`frontend/tsconfig.app.json`, `frontend/tsconfig.node.json`,
+`frontend/index.html`, and `scripts/cargo-windows-msvc.ps1`. A gate edit that
+touches none of them reports `run_tauri=false`, so the `tauri` job is
+`skipping`. That job answers a question only a Rust-surface change can ask: it
+runs `cargo test` plus `npm run tauri build -- --no-bundle` (303-498 s measured
+on the CI host), while the full frontend stage already runs the same
+`npm run build`. A missing or unusable comparison is the exception above, and
+the nightly and tag runs set the flag themselves, so Tier 2 still contains the
+Rust build there.
 
 ### Selection rules
 

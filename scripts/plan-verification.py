@@ -661,7 +661,10 @@ def main() -> int:
     parser.add_argument(
         "--integrate",
         action="store_true",
-        help="integration plan: run full Tier 2 for changes to the CI gate",
+        help=(
+            "integration plan: full backend and frontend for a CI gate change; "
+            "Rust only when the change touches the Rust surface"
+        ),
     )
     args = parser.parse_args()
 
