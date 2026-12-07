@@ -12,10 +12,16 @@ import { SURFACE_SECTION } from '@/components/ui/surface'
 import { CARD_TITLE } from '@/components/ui/typography'
 import { UploadCard } from '@/components/workspace/UploadCard'
 import { enterFirstUnitWorkbench } from '@/components/workspace/import-material'
-import { getDocuments } from '@/lib/api'
+import { getDocuments, reprocessDocument } from '@/lib/api'
 import type { CurrentDocumentResponse, DocumentListItem, UploadDocumentResponse } from '@/lib/api-types'
+import {
+  REPROCESS_NO_CHUNKS_CODE,
+  REPROCESS_SOURCE_FILE_MISSING_CODE,
+  isDocumentReprocessError,
+} from '@/lib/api-errors'
 import { mapUploadToCurrentDocument, saveCurrentDocument, saveCurrentDocumentId } from '@/lib/document-session'
 import { pageTitleForPath } from '@/lib/routes'
+import { useOperationGate } from '@/lib/single-flight'
 import { toCurrentDocumentRecord, useDocument } from '@/lib/use-document'
 
 type UploadFlowState =
@@ -92,6 +98,123 @@ function MaterialActions({ documentId }: { documentId: string }) {
         <p role="alert" className="text-xs text-[var(--error-text)]">
           {error}
         </p>
+      )}
+    </div>
+  )
+}
+
+/**
+ * 一个失败行要说的三件事：什么没成、为什么、下一步。
+ *
+ * 「没有可提取的正文」与「原始文件不在磁盘上」的下一步都是重新上传，但它们造成的
+ * 后果不同（一个没有内容可学，一个连文件都没有），所以各有一份文案，不合并成通用错误。
+ */
+type ReprocessFailure = {
+  title: string
+  detail: string
+  /** 错误码只给测试与排查用，不进用户可见文案。 */
+  code: string | undefined
+}
+
+/** 重新上传的落点：页面顶部的上传区，与下面的「换一份文件重新上传」共用。 */
+const UPLOAD_ANCHOR_ID = 'material-upload'
+
+function reprocessFailureCopy(reason: unknown): ReprocessFailure {
+  const code = isDocumentReprocessError(reason) ? reason.code : undefined
+  if (code === REPROCESS_NO_CHUNKS_CODE) {
+    return {
+      title: '这份文件没有可提取的正文',
+      detail: '重新解析没有从这份文件里读到任何正文，所以没有学习内容可生成。',
+      code,
+    }
+  }
+  if (code === REPROCESS_SOURCE_FILE_MISSING_CODE) {
+    return {
+      title: '原始文件已不在磁盘上',
+      detail: '本机找不到这份资料的原始文件，无法重新解析。已有的学习历史仍然保留。',
+      code,
+    }
+  }
+  const message = reason instanceof Error && reason.message ? reason.message : '原因未取到'
+  return {
+    title: '重新解析没有完成',
+    detail: `${message}。可以再点一次「重新解析」；如果一直不成功，需要重新上传这份文件。`,
+    code,
+  }
+}
+
+/**
+ * 非 `ready` 资料唯一的真实动作（#581）。
+ *
+ * 写请求单飞用共用的 `single-flight` gate（T10）：双击只发一次请求。同一份资料的重试是
+ * 同一个意图，所以不 `retire`，重试复用同一把幂等键。
+ */
+function MaterialReprocessAction({
+  documentId,
+  onReprocessed,
+}: {
+  documentId: string
+  onReprocessed: (documentId: string) => void
+}) {
+  const mountedRef = useRef(true)
+  const operations = useOperationGate()
+  const [running, setRunning] = useState(false)
+  const [failure, setFailure] = useState<ReprocessFailure | null>(null)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+
+  async function handleReprocess() {
+    if (running) return
+    setRunning(true)
+    setFailure(null)
+    try {
+      await operations.run('reprocess-document', documentId, async () => reprocessDocument(documentId))
+      if (!mountedRef.current) return
+      onReprocessed(documentId)
+    } catch (reason: unknown) {
+      if (!mountedRef.current) return
+      setFailure(reprocessFailureCopy(reason))
+    } finally {
+      if (mountedRef.current) setRunning(false)
+    }
+  }
+
+  return (
+    <div className="space-y-2" data-reprocess-status={running ? 'running' : failure ? 'failed' : 'idle'}>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          type="button"
+          variant="ghost"
+          disabled={running}
+          aria-busy={running}
+          onClick={() => void handleReprocess()}
+        >
+          <Icon
+            icon={running ? Loader2 : RefreshCcw}
+            className="h-5 w-5"
+            iconClassName={running ? 'motion-safe:animate-spin' : undefined}
+          />
+          {running ? '正在重新解析…' : '重新解析'}
+        </Button>
+        <Button asChild variant="link">
+          <Link to={`/history/${documentId}`}>查看已有历史</Link>
+        </Button>
+      </div>
+      {failure && (
+        <Alert variant="destructive" data-reprocess-error={failure.code ?? 'unknown'}>
+          <p className="mb-1 font-medium">{failure.title}</p>
+          <AlertDescription className="space-y-2">
+            <p>{failure.detail}</p>
+            <a className="text-[var(--primary)] underline" href={`#${UPLOAD_ANCHOR_ID}`}>
+              换一份文件重新上传
+            </a>
+          </AlertDescription>
+        </Alert>
       )}
     </div>
   )
@@ -195,6 +318,12 @@ export function UploadPage() {
     setPollMessage('')
   }
 
+  function handleReprocessed(documentId: string) {
+    // 状态不由这页编：成功后用户看到的当前状态来自学习地图与之后的列表重读。
+    saveCurrentDocumentId(documentId)
+    navigate(`/analysis/${documentId}`)
+  }
+
   function handleUploadSuccess(result: UploadDocumentResponse) {
     setListRevision((count) => count + 1)
     // 只有 `ready`/`processing` 能变成会话记录；其余状态没有诚实的记录可写，
@@ -225,16 +354,18 @@ export function UploadPage() {
     >
       <PageHeader title={pageTitleForPath('/upload')} />
 
-      <UploadCard
-        onUploadStart={({ fileName }) => { setPollMessage(''); setEnterError(null); setUploadState({ phase: 'uploading', fileName }) }}
-        onUploadSuccess={handleUploadSuccess}
-        onUploadError={({ fileName, message }) => setUploadState({ phase: 'issue', fileName, message, label: '上传未完成' })}
-        onBatchImportSettled={() => {
-          // Any settled batch re-reads the list, so the materials that did land
-          // stay visible even when other files in the same request failed.
-          setListRevision((count) => count + 1)
-        }}
-      />
+      <div id={UPLOAD_ANCHOR_ID}>
+        <UploadCard
+          onUploadStart={({ fileName }) => { setPollMessage(''); setEnterError(null); setUploadState({ phase: 'uploading', fileName }) }}
+          onUploadSuccess={handleUploadSuccess}
+          onUploadError={({ fileName, message }) => setUploadState({ phase: 'issue', fileName, message, label: '上传未完成' })}
+          onBatchImportSettled={() => {
+            // Any settled batch re-reads the list, so the materials that did land
+            // stay visible even when other files in the same request failed.
+            setListRevision((count) => count + 1)
+          }}
+        />
+      </div>
 
       {uploadState.phase === 'uploading' && (
         <p role="status" className="break-words text-sm text-[var(--secondary)]">
@@ -355,6 +486,8 @@ export function UploadPage() {
                 </div>
                 {item.status === 'ready' ? (
                   <MaterialActions documentId={item.id} />
+                ) : item.status === 'failed' ? (
+                  <MaterialReprocessAction documentId={item.id} onReprocessed={handleReprocessed} />
                 ) : (
                   <div>
                     <Button asChild variant="link">

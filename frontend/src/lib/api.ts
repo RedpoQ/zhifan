@@ -41,7 +41,12 @@ import type {
   UploadDocumentResponse,
   WeaknessItemListResponse,
 } from '@/lib/api-types'
-import { createApiError } from '@/lib/api-errors'
+import {
+  REPROCESS_NO_CHUNKS_CODE,
+  REPROCESS_SOURCE_FILE_MISSING_CODE,
+  createApiError,
+  createReprocessError,
+} from '@/lib/api-errors'
 import { QUESTION_GENERATION_TIMEOUT_MS } from '@/lib/request-timeouts'
 import { getTransport, type TransportResponse } from '@/lib/transport'
 
@@ -301,8 +306,8 @@ export async function importDocumentsBatch(
 const LU_ERROR_MESSAGES: Record<string, string> = {
   DOCUMENT_NOT_FOUND: '文档不存在，请重新上传',
   DOCUMENT_NOT_READY: '文档还未完成解析，请稍后再试',
-  NO_CHUNKS: '文档没有可学习的内容，无法生成学习单元',
-  SOURCE_FILE_MISSING: '原始文件不存在，请重新上传资料',
+  [REPROCESS_NO_CHUNKS_CODE]: '文档没有可学习的内容，无法生成学习单元',
+  [REPROCESS_SOURCE_FILE_MISSING_CODE]: '原始文件不存在，请重新上传资料',
   REPROCESS_FAILED: '重新解析资料失败，请检查原始文件是否可读',
 }
 
@@ -454,7 +459,8 @@ export async function reprocessDocument(
       LU_ERROR_MESSAGES[errorInfo.code ?? ''] ??
       errorInfo.message ??
       '重新解析资料失败'
-    throw createApiError(errorInfo.code, message)
+    // 这里的失败要靠码值分流下一步（换文件 / 找回原始文件），所以不丢码值。
+    throw createReprocessError(errorInfo.code, message)
   }
 
   return parseJson<ReprocessDocumentResponse>(response)

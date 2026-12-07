@@ -85,6 +85,46 @@ export function isDocumentNotFoundError(
 }
 
 /**
+ * 重新解析的两种「文件本身的结论」（#581）。
+ *
+ * 这两种结局的下一步与「稍后再试」完全不同：一个要换文件，一个要找回原始文件。
+ * 所以码值要跟着错误走，页面才能选对文案，而不是去读服务端英文 message 或
+ * 匹配中文串。码值本身不进用户可见文案。
+ */
+export const REPROCESS_NO_CHUNKS_CODE = 'NO_CHUNKS'
+export const REPROCESS_SOURCE_FILE_MISSING_CODE = 'SOURCE_FILE_MISSING'
+
+export class DocumentReprocessError extends Error {
+  readonly code: string | undefined
+
+  constructor(code: string | undefined, message: string) {
+    super(message)
+    this.name = 'DocumentReprocessError'
+    this.code = code
+  }
+}
+
+export function isDocumentReprocessError(
+  error: unknown,
+): error is DocumentReprocessError {
+  return error instanceof DocumentReprocessError
+}
+
+/**
+ * 重新解析失败的分类点：唯一入口是这里，不是各页面。
+ *
+ * 「资料不存在」继续用全站同一个类型（会话指针失效判定认它）；其余码值都随
+ * {@link DocumentReprocessError} 返回，交给调用方决定下一步。
+ */
+export function createReprocessError(
+  code: string | undefined,
+  message: string,
+): Error {
+  if (code === DOCUMENT_NOT_FOUND_CODE) return new DocumentNotFoundError(message)
+  return new DocumentReprocessError(code, message)
+}
+
+/**
  * 「没有可用模型」的唯一码值。
  *
  * `reason` 才是可执行的那一半：同一个码对应「没配置」「没选择」「没凭据」等
