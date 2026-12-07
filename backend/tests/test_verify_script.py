@@ -540,6 +540,10 @@ def test_a_queued_run_names_the_holder_and_its_own_wait(tmp_path: Path) -> None:
         )
         output = queued.stdout + queued.stderr
         assert queued.returncode != 0
+        # The trap being prevented: an outer `timeout` around a run that is only
+        # queueing. The run must say that before it waits, not after it dies.
+        assert "queued: no free verify slot" in output
+        assert "An outer `timeout` shorter than that budget kills a run that is waiting, not failing" in output
         assert "waiting" in output and "verify slot" in output
         assert f"pid={holder.pid}" in output
         assert "waited 5s for a verify slot" in output

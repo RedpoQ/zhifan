@@ -199,6 +199,15 @@ still acquires any pool the parent did not take.
 - the acquisition order is a runtime assertion rather than a comment: booking a
   pool twice in one process, or booking `rust` before `verify`, stops the run
   with `BLOCKED` and the order it has to follow.
+- do not wrap `verify.sh` in an outer `timeout`. A queued run is waiting, not
+  failing, and a budget shorter than the slot wait turns a queue into a killed
+  run with no result: the 900 s kills in one diagnosis session were all queueing
+  runs, not slow tests. A run that has to queue says so before it waits —
+  `queued: no free <pool> slot ... waiting up to <n>s, held by ...` — and names
+  the command that shows the holder. Bound the wait with
+  `ZF_HEAVY_SLOT_WAIT=<seconds>` instead: it ends in an explicit `BLOCKED` naming
+  the pool and the budget, so the outcome is a recorded timeout rather than a
+  missing result.
 - heavy stages run in their own `systemd-run --user --scope` with
   `MemoryHigh=8G` and `MemoryMax=12G`, so an oversized test is throttled and
   killed inside the scope instead of being charged against the agents that
