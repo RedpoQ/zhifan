@@ -41,6 +41,7 @@
 | 改动面 → 必需验证 | [TEST_GATE.md](TEST_GATE.md) | ACTIVE |
 | 审查触发与阻断 | [REVIEW_POLICY.md](REVIEW_POLICY.md) | ACTIVE |
 | 分支、worktree、PR、破坏性操作 | [GIT_WORKFLOW.md](GIT_WORKFLOW.md) | ACTIVE |
+| 改代码到进 main 的必做步骤（索引） | [CHANGE_TO_MAIN.md](CHANGE_TO_MAIN.md) | ACTIVE |
 | 当前阶段与可选任务顺序 | [ACTIVE_DEVELOPMENT_ROADMAP.md](ACTIVE_DEVELOPMENT_ROADMAP.md) | ACTIVE |
 | 历史决策与取舍 | [DECISIONS.md](DECISIONS.md) 与 [decisions/](decisions/)（ADR 详版） | ACTIVE（追加式） |
 | HTTP / Desktop IPC 形状 | [API_CONTRACT.md](API_CONTRACT.md)（部分历史）/ [DESKTOP_IPC_PROTOCOL.md](DESKTOP_IPC_PROTOCOL.md)（FROZEN）；接口清单核对源码 | 混合 |
