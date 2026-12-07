@@ -511,9 +511,14 @@ heavy() {
       printf '   -> contained in a systemd scope: MemoryHigh=%s MemoryMax=%s\n' \
         "$HEAVY_SCOPE_HIGH" "$HEAVY_SCOPE_MAX" >> "$LOG"
     fi
+    # The unit name carries a random suffix on top of pid+stage: a run that was
+    # killed leaves its transient unit loaded, and when the kernel hands the same
+    # pid to a later run, systemd refuses the duplicate name with "Failed to start
+    # transient scope unit ... was already loaded" -- the whole stage then fails
+    # before running anything. A fresh name each time keeps reuse from colliding.
     systemd-run --user --scope --quiet \
       -p MemoryHigh="$HEAVY_SCOPE_HIGH" -p MemoryMax="$HEAVY_SCOPE_MAX" \
-      --unit="zf-verify-$$-$HEAVY_SEQ" -- "$@"
+      --unit="zf-verify-$$-$HEAVY_SEQ-$RANDOM" -- "$@"
     status=$?
     HEAVY_SEQ=$((HEAVY_SEQ + 1))
     return "$status"

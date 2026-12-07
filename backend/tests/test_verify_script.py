@@ -9,7 +9,10 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import time
 from pathlib import Path
+
+import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 VERIFY = REPO_ROOT / "scripts" / "verify.sh"
@@ -66,10 +69,18 @@ def _run(
     backend_exit: int = 0,
     lint_exit: int = 0,
     backend_jobs: str | None = None,
+    extra_env: dict[str, str] | None = None,
 ) -> tuple[subprocess.CompletedProcess[str], list[str]]:
     log = root / ".logs" / "calls.txt"
     env = os.environ.copy()
     for key in tuple(env):
+        # ``ZF_HEAVY_SLOT_HELD`` is *not* stripped here. These tests run inside
+        # verify.sh on CI and locally, and the local pool has exactly one slot: a
+        # nested run that forgets the pool its parent holds waits out SLOT_WAIT
+        # (2400s) behind its own parent -- the #565 deadlock. Inheritance is the
+        # whole point of the mechanism, so the default is to keep it, and a case
+        # that wants to prove "this run had to acquire the slot itself" clears
+        # the variable in its own ``extra_env``.
         if key in {"CI", "PYTHONPATH", "PYTEST_ADDOPTS", "NODE_OPTIONS"} or key.startswith(("ZHIFAN_", "VITE_", "TAURI_")):
             env.pop(key)
     env["VERIFY_CALL_LOG"] = str(log)
@@ -79,6 +90,8 @@ def _run(
     env.pop("BACKEND_JOBS", None)
     if backend_jobs is not None:
         env["BACKEND_JOBS"] = backend_jobs
+    if extra_env:
+        env.update(extra_env)
     result = subprocess.run(
         ["bash", str(root / "scripts" / "verify.sh"), *args],
         cwd=root,
@@ -281,3 +294,82 @@ def test_integrate_flag_belongs_to_changed_mode_only(tmp_path: Path) -> None:
     assert result.returncode == 2
     assert "--integrate" in result.stderr
     assert calls == []
+
+
+def test_a_nested_run_reuses_the_slot_its_parent_already_holds(tmp_path: Path) -> None:
+    """verify.sh calling verify.sh must not queue behind its own parent.
+
+    #558 分池后，父 run 持有唯一槽位，内部测试再调 verify.sh 时会等同一个槽位，
+    #565 因此死锁。修复是父 run 把已持有的池写进 ZF_HEAVY_SLOT_HELD，嵌套 run 直接
+    复用。这里真的把本地池的唯一锁拿住，然后跑一次嵌套 run：
+
+    * 带继承变量时必须放行（复用父槽位）；
+    * 不带时必须等满 SLOT_WAIT 并失败，这一半证明锁是真的被拿住的，
+      否则前半就变成了空断言。
+    """
+    root = _fake_root(tmp_path)
+    slot_dir = tmp_path / "slots"
+    slot_dir.mkdir()
+    # The local pool is one verify slot: try_pool opens ``<pool>-<i>.lock`` for
+    # i in [0, count), so the only local slot file is ``verify-0.lock``.
+    slot_file = slot_dir / "verify-0.lock"
+    holder = subprocess.Popen(
+        ["flock", "-x", str(slot_file), "sleep", "120"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        # Give flock a moment to take the lock; a false pass here would make the
+        # negative case below meaningless, so it asserts too.
+        for _ in range(50):
+            probe = subprocess.run(
+                ["flock", "-n", str(slot_file), "true"],
+                capture_output=True,
+                check=False,
+            )
+            if probe.returncode != 0:
+                break
+            time.sleep(0.1)
+        else:
+            pytest.fail("could not take the verify slot lock for the fixture")
+
+        inherited, _ = _run(
+            root,
+            "backend",
+            "--test",
+            "tests/test_health.py",
+            extra_env={
+                "ZF_HEAVY_SLOT_DIR": str(slot_dir),
+                # Pin the pool to one slot. CI runs two (ZF_HEAVY_VERIFY_SLOTS=2),
+                # and holding verify-0 there would leave verify-1 free, so the
+                # negative case below would start the run instead of waiting.
+                "ZF_HEAVY_VERIFY_SLOTS": "1",
+                "ZF_HEAVY_SLOT_HELD": "verify",
+                "ZF_HEAVY_SLOT_WAIT": "5",
+            },
+        )
+        assert inherited.returncode == 0, inherited.stderr
+        log = (root / ".logs" / "verify").glob("*")
+        output = "\n".join(p.read_text(encoding="utf-8") for p in log)
+        assert "reused from the enclosing run" in output, output[-2000:]
+
+        blocked, _ = _run(
+            root,
+            "backend",
+            "--test",
+            "tests/test_health.py",
+            extra_env={
+                "ZF_HEAVY_SLOT_DIR": str(slot_dir),
+                "ZF_HEAVY_VERIFY_SLOTS": "1",
+                # Cleared explicitly: when this suite runs inside verify.sh the
+                # parent exports its own pool, and inheriting it here would reuse
+                # the slot instead of waiting on it.
+                "ZF_HEAVY_SLOT_HELD": "",
+                "ZF_HEAVY_SLOT_WAIT": "5",
+            },
+        )
+        assert blocked.returncode != 0, "a run without the inherited pool should have waited"
+        assert "waited 5s for a verify slot" in blocked.stderr + blocked.stdout
+    finally:
+        holder.terminate()
+        holder.wait(timeout=10)
