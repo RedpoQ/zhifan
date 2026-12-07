@@ -53,6 +53,7 @@ def _isolated_data_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     db_path = data_dir / "index" / "zhifan.sqlite3"
     monkeypatch.setattr(database, "get_default_data_dir", lambda: data_dir)
     monkeypatch.setattr(database, "get_default_database_path", lambda: db_path)
+    database.init_database(db_path)
     return data_dir
 
 
@@ -371,8 +372,8 @@ def test_commit_applied_but_reported_failed_keeps_committed_candidate(
     original_storage_connection = document_ingestion.storage_connection
 
     @contextmanager
-    def uncertain_commit_connection(db_path: object = None) -> Iterator[object]:
-        with original_storage_connection(db_path) as connection:
+    def uncertain_commit_connection(db_path: object = None, **kwargs) -> Iterator[object]:
+        with original_storage_connection(db_path, **kwargs) as connection:
             yield _CommitReportedAsFailed(connection)
 
     monkeypatch.setattr(
@@ -473,7 +474,7 @@ def test_failed_reprocess_keeps_another_operation_in_flight_candidate(
 # --- GREEN guards: the failure window starts right after publication ----------
 
 
-def _fail_second_ingestion_connection(
+def _fail_ingestion_write_connection(
     monkeypatch: pytest.MonkeyPatch, failure: str
 ) -> None:
     """Leave the pre-read working and break only the transaction's connection.
@@ -482,7 +483,6 @@ def _fail_second_ingestion_connection(
     (``BEGIN IMMEDIATE`` on that connection).
     """
     original = document_ingestion.storage_connection
-    calls = {"n": 0}
 
     class _BeginFails:
         def __init__(self, connection: sqlite3.Connection) -> None:
@@ -497,15 +497,10 @@ def _fail_second_ingestion_connection(
             return self._connection.execute(sql, *params)
 
     @contextmanager
-    def flaky_connection(db_path: object = None) -> Iterator[object]:
-        calls["n"] += 1
-        if calls["n"] == 1:
-            with original(db_path) as connection:
-                yield connection
-            return
+    def flaky_connection(db_path: object = None, **kwargs) -> Iterator[object]:
         if failure == "open":
             raise sqlite3.OperationalError("unable to open database file (模拟连接打开失败)")
-        with original(db_path) as connection:
+        with original(db_path, **kwargs) as connection:
             yield _BeginFails(connection)
 
     monkeypatch.setattr(document_ingestion, "storage_connection", flaky_connection)
@@ -523,7 +518,7 @@ def test_failure_opening_the_transaction_after_publish_leaves_no_candidate(
     baseline_state = _document_state(document_id)
     assert _revision_dirs(document_dir) == set()
 
-    _fail_second_ingestion_connection(monkeypatch, failure)
+    _fail_ingestion_write_connection(monkeypatch, failure)
     response = _reprocess(document_id)
 
     assert response.status_code == 422, response.text

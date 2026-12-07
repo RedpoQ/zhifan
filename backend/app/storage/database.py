@@ -301,9 +301,10 @@ def _get_schema_path() -> Path:
 BUSY_TIMEOUT_SECONDS = 5.0
 
 
-def get_connection(db_path: Path | None = None) -> sqlite3.Connection:
+def get_connection(db_path: Path | None = None, *, create: bool = True) -> sqlite3.Connection:
     target_path = Path(db_path) if db_path is not None else get_default_database_path()
-    connection = sqlite3.connect(target_path, timeout=BUSY_TIMEOUT_SECONDS)
+    database = target_path if create else target_path.resolve().as_uri() + "?mode=rw"
+    connection = sqlite3.connect(database, uri=not create, timeout=BUSY_TIMEOUT_SECONDS)
     try:
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA foreign_keys = ON;")
@@ -336,16 +337,14 @@ def get_readonly_connection(db_path: Path | str | None = None, *, immutable: boo
 
 
 @contextmanager
-def connection(db_path: Path | str | None = None) -> Iterator[sqlite3.Connection]:
+def connection(db_path: Path | str | None = None, *, create: bool = True) -> Iterator[sqlite3.Connection]:
     """Yield a writable connection that commits, rolls back, and always closes.
 
-    ``with conn:`` keeps sqlite3's own commit-on-success / rollback-on-error
-    behaviour callers rely on; wrapping ``get_connection`` in
-    ``contextlib.closing`` would silently drop it, and this wrapper only adds the
-    ``close()`` that ``with get_connection(...)`` never performed.
-    ``get_connection`` is looked up at call time so monkeypatch-based tests work.
+    Pass ``create=False`` when the write requires a database initialized at startup.
+    ``with conn:`` preserves sqlite3's commit-on-success and rollback-on-error.
     """
-    conn = get_connection(Path(db_path) if db_path is not None else None)
+    target_path = Path(db_path) if db_path is not None else None
+    conn = get_connection(target_path) if create else get_connection(target_path, create=False)
     try:
         with conn:
             yield conn

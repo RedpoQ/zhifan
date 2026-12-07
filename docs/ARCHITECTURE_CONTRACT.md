@@ -193,16 +193,16 @@
 
 §4.1 的例外只覆盖「只读查询」。下面这些**没有被批准保留**，只是不在本轮修复范围内：
 
-| 债务 | 站点（2026-11-22 核对） |
+| 债务 | 站点 |
 | --- | --- |
-| API 层直接打开可写连接 | **4 处**：`documents.py` 2（ask / reprocess）、`questions.py` 2 |
+| API 层直接打开可写连接 | **3 处**（`documents.py` 的 ask 和 `questions.py` 2 处） |
 | 只读连接上再手写 `BEGIN;`（不改数据，但仍是 API 层管理事务） | **9 处**：`documents.py` 2、`learning_units.py` 1、`questions.py` 3、`review_tasks.py` 1、`weakness.py` 2 |
-| 可写连接上自持 `BEGIN;` | **3 处**：`documents.py` 1、`questions.py` 2 |
+| 可写连接上自持 `BEGIN;` | **2 处**（`questions.py`） |
 | API 模块自己写 SQL 文本（均为 SELECT） | **3 处**：`documents.py` 列表查询（含 LEFT JOIN 子查询）与 `COUNT(*)`、`questions.py` 的 Attempt JOIN |
 
-计数而不是行号才是债务身份（行号已多次漂移；上表按 2026-12-01 的 HEAD 核对）。核对命令：
+计数用于定位现有站点。核对命令
 `grep -n 'with connection(' app/api/*.py`、`grep -n 'conn.execute("BEGIN;"' app/api/*.py`。
-4 个可写连接全部位于 `@router.post` handler；67 个 GET handler 无一个打开可写连接。
+3 个可写连接均位于 `@router.post` handler。GET handler 均不开可写连接。
 
 目标形态：API 层只做「协议适配 → 校验入参 → 调用 Application 层 → 映射错误码」；连接选择与事务起止属于
 Application / Storage。迁移这些站点时，**先抽出 Application 查询函数，再删 API 里的连接与 SQL**，一步完成；
@@ -253,7 +253,7 @@ revision，并提交 SQLite 中的新指针。候选发布后，打开事务、�
 | --- | --- | --- |
 | `review_tasks` | 合规 | 写入点（`app/services/review_task_service.py:165,287,508,536`、`review_validation_service.py:290`、`recall_service.py:220,260`）全部经 `app/storage/repositories.py` 原语（G3 强制）；每处对应各自的领域事件（reconcile 决策 / 动作 start·complete / E2 验证结论 / 回忆完成）。转换的前置条件**有三种写法并存**，不是都有 `expected_status` 参数：① `update_review_task_validation`（`repositories.py:788-824`）显式收 `expected_status`；② `update_review_task_started` / `update_review_task_completed`（`:625-656`）把前置状态写死在 SQL `WHERE ... AND status = ?` 里；③ `update_recall_review_task_completed`（`:659-685`）只按 `id` 更新，靠调用方在同一写事务内先读并校验 `in_progress`（`recall_service.py:199-205`）。状态**决策**也不只有一个位置：reconcile 决策在 `review_task_service::reconcile_decision`，start/complete 的转换判断在同模块的对应动作里，E2 转换在 `review_validation_service::submit_review_validation`。 |
 | `weakness_items` | 合规 | 写入口分属「作答失败产生 weakness」与「作答前使用提示产生 hint dependency weakness」（`answer_service.py` 的 `submit_answer_in_connection` / `record_hint_dependency_weakness_in_connection`，实际写入与「本 Question 有无 unit 作用域」的判定在 `weakness_write_service.py`），以及「验证结论更新 review_status」（`review_validation_service.py:265,302`）三个领域事件，各自经原语、各自在自己的事务内。 |
-| `documents` | 合规 | `document_ingestion.py:432`（元数据）、`:505`（`current_content_revision_id`）、`document_processor.py:89`（`status`）各写不同列；`storage/database.py:276` 的迁移只在 `current_content_revision_id IS NULL` 时回填，属于升级边界，不与运行期写入竞争。批量导入（`#424`）**不是新的 `documents` 写入口**：它逐文件调用 `process_document`，没有自己的 INSERT/UPDATE；新增的只是一条**读**的身份判据（`find_document_with_same_source`，只读连接）。 |
+| `documents` | 合规 | `document_ingestion.py` 的首次入库直接写 `ready`。重处理通过当前内容版本校验后提交新内容和新指针。批量导入逐文件调用 `process_document`。历史 `parsed` 行由启动期迁移收敛。 |
 
 **结论**：多写入口本身不是整改理由。真正的风险是「不变量被绕开」——将来若某处绕过状态前置条件直接改 `status`，
 那就是缺陷，评审按第 1 条判定。G3 只保证写 SQL 在 storage 内，**不保证前置条件存在**。
@@ -295,11 +295,12 @@ revision，并提交 SQLite 中的新指针。候选发布后，打开事务、�
 - **失败即回滚**：服务 `except` 后 `rollback()` 再原样抛出（`app/services/review_task_service.py:347,429,499`）。
   读接口不写库：`app/api/**` 的 67 个 GET handler 无一个打开可写连接；全仓只有 `app/storage/database.py` 构造
   `?mode=ro`，任何只读读取都经同一实现。
-- **跨资源副作用**（SQLite + 文件系统）没有分布式事务。首次入库在 SQLite 首次提交前失败会清理本次新建的
-  资料目录。重处理通过只读归属检查补偿本次发布的候选，详见 §4.3。
-  新增跨资源写入须先写 staging、原子发布，再提交 SQLite。失败时只清理能确认未被引用的本次产物。
-- **启动期写入是显式的**：`app/main.py::init_app_state` 依次 `init_database`、`recover_parsed_documents`（仅推进磁盘证据齐备的 `parsed` 行）、
-  Agent 服务装配与 `reconcile_after_restart`，桌面模式下再执行凭据迁移与旧 desktop llm 迁移。
+- **跨资源副作用**（SQLite + 文件系统）没有分布式事务。首次入库先在 staging 写出 `ready` sidecar，再原子发布目录，
+  随后在同一个 SQLite 事务中把资料直接提交为 `ready`（没有 `parsed` 中间态）。新增跨资源写入也须先写 staging、
+  原子发布、再提交 SQLite；失败时只清理能确认未被引用的本次产物。重处理的失败补偿见 §4.3。
+- **启动期写入是显式的**。`app/main.py::init_app_state` 先运行 `init_database` 和版本迁移，再装配 Agent 服务并调用
+  `reconcile_after_restart`。桌面模式下随后迁移凭据与旧 desktop llm 配置；旧配置只作为迁移来源导入一次，
+  不再向 `os.environ` 导出。
   运行时装配（`runtime_assembly.start_persisted_runtime_assembly`）也在启动期发起，但它在后台单线程完成，**不在业务就绪的关键路径上**；装配结果只经运行时注册表（`services.runtimes`）这一处入口可见。
   **ReviewTask 启动补齐已撤销**（R1-005 阶段 1）；读取路径不承担迁移、回填或修复。
 

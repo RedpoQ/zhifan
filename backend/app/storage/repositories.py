@@ -5,7 +5,13 @@ import sqlite3
 import uuid
 from typing import Any
 
+from app.models.learning_unit_status import UNIT_STATUS_ACTIVE
+
 from .history import (
+    REVIEW_TASK_SELECT,
+    list_current_learning_units,
+    list_current_review_tasks,
+    list_current_weakness_items,
     ensure_instrument_snapshot,
     instrument_snapshot_v2,
     observation_context,
@@ -610,20 +616,6 @@ def insert_recall_review_task(
     )
 
 
-_REVIEW_TASK_SELECT = """
-SELECT
-  rt.*,
-  wi.concept,
-  wi.missing_point,
-  wi.error_reason,
-  wi.source_refs_json,
-  lu.title AS learning_unit_title,
-  q.stem AS question_stem
-FROM review_tasks rt
-JOIN weakness_items wi ON wi.id = rt.weakness_item_id
-JOIN learning_units lu ON lu.id = rt.learning_unit_id
-JOIN questions q ON q.id = rt.question_id
-"""
 
 
 def find_review_task_for_weakness(
@@ -631,14 +623,14 @@ def find_review_task_for_weakness(
     weakness_item_id: str,
 ) -> sqlite3.Row | None:
     return conn.execute(
-        _REVIEW_TASK_SELECT + " WHERE rt.weakness_item_id = ?;",
+        REVIEW_TASK_SELECT + " WHERE rt.weakness_item_id = ?;",
         (weakness_item_id,),
     ).fetchone()
 
 
 def get_review_task(conn: sqlite3.Connection, review_task_id: str) -> sqlite3.Row | None:
     return conn.execute(
-        _REVIEW_TASK_SELECT + " WHERE rt.id = ?;",
+        REVIEW_TASK_SELECT + " WHERE rt.id = ?;",
         (review_task_id,),
     ).fetchone()
 
@@ -655,7 +647,7 @@ def get_review_task_record(
 
 def list_review_tasks(conn: sqlite3.Connection, document_id: str) -> list[sqlite3.Row]:
     rows = conn.execute(
-        _REVIEW_TASK_SELECT
+        REVIEW_TASK_SELECT
         + """
         WHERE rt.document_id = ?
         ORDER BY
@@ -917,28 +909,6 @@ def update_weakness_review_status(
         """,
         (review_status, updated_at, weakness_item_id),
     )
-
-
-# Explicit operational projections. Raw getters/lists above remain historical reads.
-def list_current_learning_units(conn: sqlite3.Connection, document_id: str) -> list[sqlite3.Row]:
-    return list(conn.execute("""SELECT lu.* FROM learning_units lu JOIN documents d ON d.id = lu.document_id
-        WHERE lu.document_id = ? AND lu.content_revision_id = d.current_content_revision_id
-        ORDER BY lu.created_at, lu.id""", (document_id,)).fetchall())
-
-
-def list_current_weakness_items(conn: sqlite3.Connection, document_id: str) -> list[sqlite3.Row]:
-    return list(conn.execute("""SELECT wi.* FROM weakness_items wi
-        JOIN learning_units lu ON lu.id = wi.learning_unit_id JOIN documents d ON d.id = lu.document_id
-        WHERE wi.document_id = ? AND lu.content_revision_id = d.current_content_revision_id
-        ORDER BY wi.created_at DESC, wi.id DESC""", (document_id,)).fetchall())
-
-
-def list_current_review_tasks(conn: sqlite3.Connection, document_id: str) -> list[sqlite3.Row]:
-    return list(conn.execute(_REVIEW_TASK_SELECT + """
-        JOIN documents d ON d.id = lu.document_id
-        WHERE rt.document_id = ? AND lu.content_revision_id = d.current_content_revision_id
-        ORDER BY CASE rt.status WHEN 'in_progress' THEN 0 WHEN 'pending' THEN 1
-        WHEN 'awaiting_validation' THEN 2 ELSE 3 END, rt.created_at DESC, rt.id DESC""", (document_id,)).fetchall())
 
 
 def list_document_ids_with_weakness_items(conn: sqlite3.Connection) -> list[str]:

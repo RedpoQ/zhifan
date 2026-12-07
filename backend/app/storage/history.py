@@ -2,6 +2,13 @@
 
 Snapshots are bounded instrument context, not document version retention.
 No learner-state interpretation belongs in this module.
+
+The one status rule that does live here is ownership of *operational
+projections*: which rows a current view may see. Those queries filter on the
+shared ``learning_units.status`` constant — they do not invent a vocabulary and
+do not decide anything the domain services have not already decided. They sit
+here because ``repositories.py`` is at its file-size ceiling (G11), and the
+import direction (repositories → history) is the permitted one within storage.
 """
 from __future__ import annotations
 
@@ -12,10 +19,12 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal, TypedDict
 
+from app.models.learning_unit_status import UNIT_STATUS_ACTIVE
+
 
 class SupersededScopeError(ValueError):
-    def __init__(self) -> None:
-        super().__init__("资料已重新解析，旧学习内容不能继续执行，请返回当前资料。")
+    def __init__(self, message: str = "资料已重新解析，旧学习内容不能继续执行，请返回当前资料。") -> None:
+        super().__init__(message)
 
 
 def require_revision(conn: sqlite3.Connection, document_id: str, expected: str) -> None:
@@ -26,10 +35,17 @@ def require_revision(conn: sqlite3.Connection, document_id: str, expected: str) 
         raise SupersededScopeError()
 
 
-def require_current_unit(conn: sqlite3.Connection, unit_id: str) -> sqlite3.Row | None:
+def require_unit_in_current_revision(conn: sqlite3.Connection, unit_id: str) -> sqlite3.Row | None:
     row = conn.execute("SELECT * FROM learning_units WHERE id = ?", (unit_id,)).fetchone()
     if row is not None:
         require_revision(conn, row["document_id"], row["content_revision_id"])
+    return row
+
+
+def require_current_unit(conn: sqlite3.Connection, unit_id: str) -> sqlite3.Row | None:
+    row = require_unit_in_current_revision(conn, unit_id)
+    if row is not None and row["status"] != UNIT_STATUS_ACTIVE:
+        raise SupersededScopeError("学习章节已不可用，请返回当前资料。")
     return row
 
 
@@ -74,8 +90,9 @@ def require_answerable_question(conn: sqlite3.Connection, question_id: str) -> s
 def is_current_unit(conn: sqlite3.Connection, unit_id: str) -> bool:
     return conn.execute(
         """SELECT 1 FROM learning_units lu JOIN documents d ON d.id = lu.document_id
-           WHERE lu.id = ? AND lu.content_revision_id = d.current_content_revision_id""",
-        (unit_id,),
+           WHERE lu.id = ? AND lu.content_revision_id = d.current_content_revision_id
+             AND lu.status = ?""",
+        (unit_id, UNIT_STATUS_ACTIVE),
     ).fetchone() is not None
 
 
@@ -137,7 +154,8 @@ def instrument_snapshot(
         chunk = conn.execute(
             "SELECT * FROM chunks WHERE id = ? AND document_id = ?", (chunk_id, doc["id"])
         ).fetchone()
-        if chunk is None or not is_current_unit(conn, unit["id"]):
+        if (chunk is None or unit["content_revision_id"] is None
+                or unit["content_revision_id"] != doc["current_content_revision_id"]):
             limitations.append("source_context_unrecoverable")
             continue
         excerpt = ref.get("excerpt")
@@ -452,3 +470,46 @@ def list_attempt_summaries(conn: sqlite3.Connection, document_id: str) -> list[d
     """
     rows = conn.execute(ATTEMPT_SUMMARY_SQL, (document_id,)).fetchall()
     return [dict(row) for row in rows]
+
+
+REVIEW_TASK_SELECT = """
+SELECT
+  rt.*,
+  wi.concept,
+  wi.missing_point,
+  wi.error_reason,
+  wi.source_refs_json,
+  lu.title AS learning_unit_title,
+  q.stem AS question_stem
+FROM review_tasks rt
+JOIN weakness_items wi ON wi.id = rt.weakness_item_id
+JOIN learning_units lu ON lu.id = rt.learning_unit_id
+JOIN questions q ON q.id = rt.question_id
+"""
+
+
+# Explicit operational projections. Raw getters/lists above remain historical reads.
+def list_current_learning_units(conn: sqlite3.Connection, document_id: str, *,
+                                include_inactive: bool = False) -> list[sqlite3.Row]:
+    return list(conn.execute("""SELECT lu.* FROM learning_units lu JOIN documents d ON d.id = lu.document_id
+        WHERE lu.document_id = ? AND lu.content_revision_id = d.current_content_revision_id
+          AND (? OR lu.status = ?) ORDER BY lu.created_at, lu.id""",
+        (document_id, include_inactive, UNIT_STATUS_ACTIVE)).fetchall())
+
+
+def list_current_weakness_items(conn: sqlite3.Connection, document_id: str) -> list[sqlite3.Row]:
+    return list(conn.execute("""SELECT wi.* FROM weakness_items wi
+        JOIN learning_units lu ON lu.id = wi.learning_unit_id JOIN documents d ON d.id = lu.document_id
+        WHERE wi.document_id = ? AND lu.content_revision_id = d.current_content_revision_id
+          AND lu.status = ? ORDER BY wi.created_at DESC, wi.id DESC""",
+        (document_id, UNIT_STATUS_ACTIVE)).fetchall())
+
+
+def list_current_review_tasks(conn: sqlite3.Connection, document_id: str) -> list[sqlite3.Row]:
+    return list(conn.execute(REVIEW_TASK_SELECT + """
+        JOIN documents d ON d.id = lu.document_id
+        WHERE rt.document_id = ? AND lu.content_revision_id = d.current_content_revision_id
+          AND lu.status = ?
+        ORDER BY CASE rt.status WHEN 'in_progress' THEN 0 WHEN 'pending' THEN 1 WHEN 'awaiting_validation' THEN 2 ELSE 3 END,
+        rt.created_at DESC, rt.id DESC""",
+        (document_id, UNIT_STATUS_ACTIVE)).fetchall())

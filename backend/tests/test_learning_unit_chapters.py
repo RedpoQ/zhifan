@@ -119,7 +119,7 @@ def db(tmp_path: Path) -> Path:
 
 def _rows(db_path: Path) -> list:
     with database.get_readonly_connection(db_path) as conn:
-        return list_current_learning_units(conn, DOCUMENT_ID)
+        return list_current_learning_units(conn, DOCUMENT_ID, include_inactive=True)
 
 
 def _row(db_path: Path, unit_id: str):
@@ -255,9 +255,9 @@ def test_hiding_does_not_stop_work_on_the_chapter(db: Path) -> None:
     assert thread["sourceRef"]["learningUnitId"] == unit_id
 
     with database.get_readonly_connection(db) as conn:
-        assert [row["id"] for row in list_current_learning_units(conn, DOCUMENT_ID)][
-            1
-        ] == unit_id
+        # Hidden rows are no longer in the default listing; the data is still there.
+        rows = list_current_learning_units(conn, DOCUMENT_ID, include_inactive=True)
+        assert [row["id"] for row in rows][1] == unit_id
 
 
 # ---------------------------------------------------------------------------
@@ -665,7 +665,7 @@ def _seed_fsrs_card(
 
 def _due_for_all_units(db_path: Path) -> dict:
     with database.get_readonly_connection(db_path) as conn:
-        rows = list_current_learning_units(conn, DOCUMENT_ID)
+        rows = list_current_learning_units(conn, DOCUMENT_ID, include_inactive=True)
         return service.due_reviews_for_units(conn, [str(row["id"]) for row in rows])
 
 
@@ -688,7 +688,7 @@ def test_due_reviews_are_batched_into_the_visible_projection(db: Path) -> None:
     )
 
     with database.get_readonly_connection(db) as conn:
-        rows = list_current_learning_units(conn, DOCUMENT_ID)
+        rows = list_current_learning_units(conn, DOCUMENT_ID, include_inactive=True)
     due = _due_for_all_units(db)
     listing = project_learning_units(
         rows, document_id=DOCUMENT_ID, due_reviews=due

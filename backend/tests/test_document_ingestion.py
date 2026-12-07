@@ -1,10 +1,13 @@
 import json
+import subprocess
+import sys
 from pathlib import Path
 
 import fitz
+import pytest
 
 from app.services import ingest_parsed_document, parse_pdf
-from app.storage import get_connection, get_document, list_chunks, list_pages
+from app.storage import get_connection, get_document, init_database, list_chunks, list_pages, readonly_connection
 
 
 def _create_pdf(
@@ -39,6 +42,7 @@ def test_ingest_parsed_document_writes_sqlite_and_jsonl_sidecars(tmp_path: Path)
     parsed = parse_pdf(pdf_path)
     data_dir = tmp_path / "data"
     db_path = data_dir / "index" / "zhifan.sqlite3"
+    init_database(db_path)
 
     ingested = ingest_parsed_document(parsed, pdf_path, db_path=db_path, data_dir=data_dir)
 
@@ -47,7 +51,7 @@ def test_ingest_parsed_document_writes_sqlite_and_jsonl_sidecars(tmp_path: Path)
     assert ingested.pageCount == 2
     assert ingested.pageCountWritten == 2
     assert ingested.chunkCount >= 1
-    assert ingested.status == "parsed"
+    assert ingested.status == "ready"
     assert db_path.is_file()
 
     with get_connection(db_path) as connection:
@@ -63,7 +67,8 @@ def test_ingest_parsed_document_writes_sqlite_and_jsonl_sidecars(tmp_path: Path)
     assert document_row["title"] == "入库测试文档"
     assert document_row["file_name"] == "ingest-source.pdf"
     assert document_row["page_count"] == 2
-    assert document_row["status"] == "parsed"
+    assert document_row["status"] == "ready"
+    assert Path(document_row["file_path"]).read_bytes() == pdf_path.read_bytes()
     assert len(page_rows) == 2
     assert [row["page_number"] for row in page_rows] == [1, 2]
     assert len(chunk_rows) >= 1
@@ -95,10 +100,68 @@ def test_ingest_parsed_document_writes_sqlite_and_jsonl_sidecars(tmp_path: Path)
     assert metadata["title"] == "入库测试文档"
     assert metadata["fileName"] == "ingest-source.pdf"
     assert metadata["pageCount"] == 2
-    assert metadata["status"] == "parsed"
+    assert metadata["status"] == "ready"
+    assert metadata["contentRevisionId"] == document_row["current_content_revision_id"]
+    assert list((data_dir / "documents").iterdir()) == [document_dir]
     assert len(pages_jsonl) == 2
     assert [row["pageNumber"] for row in pages_jsonl] == [1, 2]
     assert len(chunks_jsonl) == len(chunk_rows)
     assert all(row["documentId"] == ingested.documentId for row in pages_jsonl)
     assert all(row["documentId"] == ingested.documentId for row in chunks_jsonl)
     assert data_dir.is_relative_to(tmp_path)
+
+
+@pytest.mark.parametrize("commit_first", [False, True])
+def test_process_exit_at_first_commit_leaves_no_partial_document(tmp_path: Path, commit_first: bool) -> None:
+    data_dir = tmp_path / "data"
+    db_path = init_database(data_dir / "index" / "zhifan.sqlite3")
+    source = tmp_path / "restart.md"
+    source.write_text("# Crash boundary\n\nA learnable paragraph.\n", encoding="utf-8")
+    child = subprocess.run(
+        [sys.executable, "-c", """
+from contextlib import contextmanager
+from pathlib import Path
+import os
+import sys
+
+from app.services import document_ingestion, parse_markdown
+from app.storage import connection
+
+class ExitAtCommit:
+    def __init__(self, conn):
+        self.conn = conn
+
+    def __getattr__(self, name):
+        return getattr(self.conn, name)
+
+    def commit(self):
+        if sys.argv[4] == 'True':
+            self.conn.commit()
+        os._exit(61)
+
+@contextmanager
+def exit_at_commit(db_path, **kwargs):
+    with connection(db_path, **kwargs) as conn:
+        yield ExitAtCommit(conn)
+
+source, db_path, data_dir = map(Path, sys.argv[1:4])
+document_ingestion.storage_connection = exit_at_commit
+document_ingestion.ingest_parsed_document(parse_markdown(source), source, db_path, data_dir)
+""", str(source), str(db_path), str(data_dir), str(commit_first)],
+        cwd=Path(__file__).resolve().parents[1], capture_output=True, text=True, timeout=15,
+    )
+    assert child.returncode == 61, child.stderr
+
+    with readonly_connection(db_path) as conn:
+        rows = conn.execute("SELECT id, status, file_path FROM documents").fetchall()
+        assert [row["status"] for row in rows] == (["ready"] if commit_first else [])
+        for table in ("pages", "chunks", "chunks_fts"):
+            assert [row[0] for row in conn.execute(f"SELECT document_id FROM {table}")] == [
+                row["id"] for row in rows
+            ]
+    if commit_first:
+        stored = Path(rows[0]["file_path"])
+        assert stored.read_bytes() == source.read_bytes()
+        assert json.loads((stored.parent / "metadata.json").read_text(encoding="utf-8"))["status"] == "ready"
+        for name in ("source-evidence.md", "pages.jsonl", "chunks.jsonl"):
+            assert (stored.parent / name).stat().st_size > 0

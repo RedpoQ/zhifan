@@ -245,7 +245,7 @@ def get_learning_units(
                 detail={"code": "DOCUMENT_NOT_FOUND", "message": "文档不存在。"},
             )
 
-        rows = list_current_learning_units(conn, document_id)
+        rows = list_current_learning_units(conn, document_id, include_inactive=True)
         # One batched query for the whole page (no N+1, no second connection).
         due_reviews = learning_unit_service.due_reviews_for_units(
             conn, (str(row["id"]) for row in rows)

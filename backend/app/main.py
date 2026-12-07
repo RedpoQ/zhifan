@@ -87,31 +87,6 @@ def init_app_state() -> None:
     # R1-005 phase 1: startup no longer reconciles review tasks. The weakness
     # queue is retired, so there is nothing to repair into existence — and a
     # read path must not write tasks even as a side effect of booting.
-    #
-    # Startup-only repair for the two-connection finalization crash window: a
-    # document can sit at status='parsed' although its source file and
-    # metadata.json are already complete. Recovery writes only documents.status
-    # and only for rows with matching disk evidence; the read path never calls
-    # it. Global failures (e.g. an unreachable database) propagate out of the
-    # recovery function, so keep them from taking startup down here.
-    try:
-        from app.services.document_processor import recover_parsed_documents
-
-        recovery = recover_parsed_documents(
-            db_path=db_path,
-            data_dir=infer_data_dir_from_db_path(db_path),
-        )
-        logger.info(
-            "document startup recovery: scanned=%d advanced=%d skipped=%d failed=%d",
-            recovery.scanned,
-            recovery.advanced,
-            recovery.skipped,
-            recovery.failed,
-        )
-        for issue in recovery.issues:
-            logger.info("document startup recovery: %s", issue)
-    except Exception as exc:  # noqa: BLE001 - startup must not be blocked
-        logger.warning("Document startup recovery failed at startup: %s", exc)
     # Agent services use the durable tables from migration 0004. The runtime
     # registry stays empty on purpose: a run fails with MODEL_NOT_CONFIGURED
     # until a real runtime is connected, instead of pretending FakeRuntime is

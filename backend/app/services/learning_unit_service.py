@@ -36,7 +36,12 @@ from pathlib import Path
 from typing import Any, Iterable, Iterator, Mapping, Sequence
 
 
-from app.models.learning_unit_status import HIDDEN_UNIT_STATUSES, UNIT_STATUS_HIDDEN, UNIT_STATUS_MERGED
+from app.models.learning_unit_status import (
+    HIDDEN_UNIT_STATUSES,
+    UNIT_STATUS_ACTIVE,
+    UNIT_STATUS_HIDDEN,
+    UNIT_STATUS_MERGED,
+)
 from app.services.retrieval_contract import canonical_chunk_excerpt
 from app.services.study_thread_due_review import due_review_batch
 from app.storage import (
@@ -47,14 +52,13 @@ from app.storage import (
     insert_learning_unit,
     list_chunks,
 )
-from app.storage.history import SupersededScopeError, require_current_unit
+from app.storage.history import SupersededScopeError, require_unit_in_current_revision
 from app.storage.repositories import list_current_learning_units
 
 #: ``status`` values this module owns. A unit is listed in the navigation tree only
 #: while it is ``active``; ``hidden`` and ``merged`` rows stay in the table (and stay
 #: readable with ``include_hidden=True``) so the chapter, its source refs and its
 #: questions remain traceable.
-UNIT_STATUS_ACTIVE = "active"
 
 MAX_ID_LENGTH = 200
 #: The due-review shape every chapter carries, whether or not it has cards. The
@@ -651,14 +655,6 @@ def _apply_due_reviews(
     unit["nextDueAt"] = payload.get("nextDueAt")
 
 
-def visible_learning_units(rows: list[sqlite3.Row]) -> list[sqlite3.Row]:
-    """The chapters a reader can see, in the owner's order (``active`` only)."""
-
-    return [
-        row for row in rows if str(row["status"] or UNIT_STATUS_ACTIVE) == UNIT_STATUS_ACTIVE
-    ]
-
-
 def hide_learning_unit(unit_id: str, *, db_path: Path | str) -> dict[str, Any]:
     """Soft-hide one chapter: status only, no row and no reference is removed.
 
@@ -673,7 +669,7 @@ def hide_learning_unit(unit_id: str, *, db_path: Path | str) -> dict[str, Any]:
     with writable_connection(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
         try:
-            unit = require_current_unit(conn, identifier)
+            unit = require_unit_in_current_revision(conn, identifier)
             if unit is None:
                 raise LearningUnitError(
                     "LEARNING_UNIT_NOT_FOUND",
@@ -750,8 +746,8 @@ def merge_learning_units(
     with writable_connection(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
         try:
-            target = require_current_unit(conn, target_id)
-            source = require_current_unit(conn, source_id)
+            target = require_unit_in_current_revision(conn, target_id)
+            source = require_unit_in_current_revision(conn, source_id)
             for row, field, identifier in (
                 (target, "targetUnitId", target_id),
                 (source, "sourceUnitId", source_id),
@@ -785,9 +781,7 @@ def merge_learning_units(
                     )
             order = [
                 str(row["id"])
-                for row in visible_learning_units(
-                    list_current_learning_units(conn, document_id)
-                )
+                for row in list_current_learning_units(conn, document_id)
             ]
             if target_id not in order or source_id not in order:
                 raise LearningUnitError(

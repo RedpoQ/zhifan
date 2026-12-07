@@ -31,6 +31,7 @@ def paths(tmp_path, monkeypatch):
     monkeypatch.setattr(database, "get_default_data_dir", lambda: root)
     monkeypatch.setattr(database, "get_default_database_path", lambda: root / "index" / "zhifan.sqlite3")
     use_stub_model(monkeypatch, JudgmentStubModel())
+    database.init_database(database.get_default_database_path())
 
 
 def seed(*, task_status=None):
@@ -347,8 +348,6 @@ def test_snapshot_failure_keeps_revision_sidecars_and_old_content(monkeypatch):
         conn.execute("DROP TRIGGER immutable_instrument_snapshot")
         conn.execute("UPDATE questions SET instrument_snapshot_json = NULL WHERE id = ?", (q,))
         conn.commit()
-    # Avoid init's upgrade consuming the injected missing snapshot first.
-    monkeypatch.setattr(document_ingestion, "init_database", lambda path: path)
     def fail(*args, **kwargs):
         raise RuntimeError("snapshot capture failed")
     monkeypatch.setattr(document_ingestion, "ensure_instrument_snapshot", fail)

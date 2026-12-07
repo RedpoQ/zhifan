@@ -280,16 +280,9 @@ def _batch_sources_from_directory(directory: str) -> list[Path]:
 
 def _materialize_inline_files(
     files: list[BatchImportInlineFile],
-) -> tuple[list[tuple[Path, str | None]], list[BatchImportFailureItem], list[Path]]:
-    """Write uploaded file contents into the upload temp dir.
-
-    The temp files are the same hand-off the single upload uses, so parsing,
-    chunking and sidecar publication are not re-implemented for this entry. Each
-    file keeps the client's label for the report; ``os.path.basename`` protects
-    the target name from a path in ``fileName``.
-    """
-
-    tmp_files: list[tuple[Path, str | None]] = []
+) -> tuple[dict[Path, BatchImportInlineFile], list[BatchImportFailureItem], list[Path]]:
+    """Write uploaded file contents into the upload temp dir."""
+    tmp_files: dict[Path, BatchImportInlineFile] = {}
     failures: list[BatchImportFailureItem] = []
     written: list[Path] = []
     total = sum(len(item.contentBase64) for item in files) * 3 // 4
@@ -342,7 +335,7 @@ def _materialize_inline_files(
         tmp_path = tmp_dir / f"{uuid.uuid4().hex}{suffix}"
         tmp_path.write_bytes(content)
         written.append(tmp_path)
-        tmp_files.append((tmp_path, item.relativePath))
+        tmp_files[tmp_path] = item
     return tmp_files, failures, written
 
 
@@ -370,6 +363,7 @@ def import_documents_batch(body: BatchImportRequest) -> BatchImportResponse:
     db_path = database.get_default_database_path()
     data_dir = database.get_default_data_dir()
     is_inline = body.files is not None
+    inline_files: dict[Path, BatchImportInlineFile] = {}
     labels: dict[Path, str | None] = {}
     written: list[Path] = []
     inline_failures: list[BatchImportFailureItem] = []
@@ -384,15 +378,16 @@ def import_documents_batch(body: BatchImportRequest) -> BatchImportResponse:
                 )
             sources = [Path(value).expanduser() for value in body.paths]
         else:
-            sources_and_labels, inline_failures, written = _materialize_inline_files(body.files or [])
-            sources = [path for path, _label in sources_and_labels]
-            labels = {path: label for path, label in sources_and_labels}
+            inline_files, inline_failures, written = _materialize_inline_files(body.files or [])
+            sources = list(inline_files)
+            labels = {path: item.relativePath for path, item in inline_files.items()}
 
         result = document_processor.import_materials(
             sources,
             db_path=db_path,
             data_dir=data_dir,
             organize_units=body.organizeUnits,
+            original_filenames={path: item.fileName for path, item in inline_files.items()},
         )
     finally:
         for path in written:
@@ -729,21 +724,17 @@ def reprocess_document(document_id: str) -> ReprocessResponse:
     db_path = database.get_default_database_path()
     data_dir = database.get_default_data_dir()
 
-    with connection(db_path) as conn:
-        conn.execute("BEGIN;")
-        doc = get_document(conn, document_id)
-        if doc is None:
-            raise HTTPException(
-                status_code=404,
-                detail={"code": "DOCUMENT_NOT_FOUND", "message": "文档不存在。"},
-            )
-
     try:
         result = document_processor.reprocess_document(
             document_id,
             db_path=db_path,
             data_dir=data_dir,
         )
+    except document_processor.DocumentNotFoundError as exc:
+        raise HTTPException(
+            status_code=404,
+            detail={"code": "DOCUMENT_NOT_FOUND", "message": str(exc)},
+        ) from exc
     except FileNotFoundError as exc:
         raise HTTPException(
             status_code=409,

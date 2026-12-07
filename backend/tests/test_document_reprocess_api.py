@@ -30,6 +30,7 @@ def _patch_paths(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     db_path = data_dir / "index" / "zhifan.sqlite3"
     monkeypatch.setattr(database, "get_default_data_dir", lambda: data_dir)
     monkeypatch.setattr(database, "get_default_database_path", lambda: db_path)
+    database.init_database(db_path)
 
 
 def _xml_escape(text: str) -> str:
@@ -263,6 +264,21 @@ def _answer_wrong(question_id: str) -> None:
     )
     assert task is not None
     assert task.id == task_id
+
+
+def test_reprocess_leaves_pending_startup_work_alone() -> None:
+    db_path = database.get_default_database_path()
+    document_id = _upload_markdown("reprocess.md", "Titles stay stable")
+    # A missing checksum is valid legacy ledger data. Only startup backfills it.
+    with database.connection(db_path) as conn:
+        conn.execute("UPDATE schema_migrations SET checksum = NULL WHERE version = '0001_baseline'")
+
+    response = client.post(f"/api/documents/{document_id}/reprocess")
+
+    assert response.status_code == 200, response.text
+    with database.readonly_connection(db_path) as conn:
+        row = conn.execute("SELECT checksum FROM schema_migrations WHERE version = '0001_baseline'").fetchone()
+        assert row["checksum"] is None
 
 
 def test_reprocess_never_creates_learning_units() -> None:

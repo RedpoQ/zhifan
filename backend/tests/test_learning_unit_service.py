@@ -91,6 +91,52 @@ def _seed_document(db_path: Path, document_id: str = "doc-001", with_chunks: boo
         conn.commit()
 
 
+@pytest.mark.parametrize("status", ["hidden", "merged"])
+def test_inactive_current_revision_unit_cannot_be_selected(db: Path, status: str) -> None:
+    from app.storage.history import SupersededScopeError, require_current_unit
+    from app.storage.repositories import get_learning_unit
+
+    _seed_document(db)
+    with database.connection(db) as conn:
+        conn.execute("""
+            INSERT INTO learning_units
+              (id, document_id, title, content_revision_id, status, created_at, updated_at)
+            SELECT ?, id, ?, current_content_revision_id, ?, created_at, updated_at FROM documents
+        """, ("unit-inactive", "Hidden or merged", status))
+        conn.execute("""
+            INSERT INTO learning_units
+              (id, document_id, title, content_revision_id, created_at, updated_at)
+            SELECT ?, id, ?, current_content_revision_id, created_at, updated_at FROM documents
+        """, ("unit-active", "Active chapter"))
+
+    with database.readonly_connection(db) as conn:
+        assert require_current_unit(conn, "unit-active")["id"] == "unit-active"
+        assert get_learning_unit(conn, "unit-inactive")["status"] == status
+        with pytest.raises(SupersededScopeError):
+            require_current_unit(conn, "unit-inactive")
+
+
+@pytest.mark.parametrize("status", ["hidden", "merged"])
+def test_inactive_units_are_excluded_from_current_list(db: Path, status: str) -> None:
+    from app.storage.repositories import list_current_learning_units
+
+    _seed_document(db)
+    with database.connection(db) as conn:
+        for unit_id, unit_status in (("unit-active", "active"), ("unit-inactive", status)):
+            conn.execute("""
+                INSERT INTO learning_units
+                  (id, document_id, title, content_revision_id, status, created_at, updated_at)
+                SELECT ?, id, ?, current_content_revision_id, ?, created_at, updated_at FROM documents
+            """, (unit_id, unit_id, unit_status))
+
+    with database.readonly_connection(db) as conn:
+        assert [row["id"] for row in list_current_learning_units(conn, "doc-001")] == ["unit-active"]
+        including_inactive = list_current_learning_units(conn, "doc-001", include_inactive=True)
+        assert {row["id"]: row["status"] for row in including_inactive} == {
+            "unit-active": "active", "unit-inactive": status,
+        }
+
+
 def test_extract_title_from_first_line() -> None:
     assert _extract_title("第一章 介绍\n这是正文内容") == "第一章 介绍"
 

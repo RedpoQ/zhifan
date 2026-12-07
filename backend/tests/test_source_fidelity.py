@@ -30,6 +30,7 @@ def isolated(tmp_path, monkeypatch):
     monkeypatch.setattr(database, "get_default_data_dir", lambda: root)
     monkeypatch.setattr(database, "get_default_database_path", lambda: root / "index" / "zhifan.sqlite3")
     use_stub_model(monkeypatch)
+    database.init_database(database.get_default_database_path())
     return root
 
 

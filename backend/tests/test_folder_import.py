@@ -41,6 +41,7 @@ def isolated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr(
         database, "get_default_database_path", lambda: root / "index" / "zhifan.sqlite3"
     )
+    database.init_database(database.get_default_database_path())
     return root
 
 
@@ -187,6 +188,22 @@ def test_reimporting_the_same_bytes_reports_existing_without_a_copy(tmp_path: Pa
     assert second.imported[0].unit_titles == first.imported[0].unit_titles
 
 
+def test_batch_retry_ignores_a_failed_copy_of_the_same_source(tmp_path: Path) -> None:
+    note = _write(tmp_path / "notes", "重新导入.md", _body() + "\n")
+    first = _import([note], organize_units=False).imported[0]
+    with database.connection() as conn:
+        conn.execute("UPDATE documents SET status = 'failed' WHERE id = ?", (first.document_id,))
+        conn.execute("DELETE FROM chunks WHERE document_id = ?", (first.document_id,))
+        conn.execute("DELETE FROM chunks_fts WHERE document_id = ?", (first.document_id,))
+
+    retried = _import([note], organize_units=False).imported[0]
+
+    assert retried.status == "created"
+    assert retried.document_id != first.document_id
+    assert retried.chunk_count > 0
+    assert sorted(row["status"] for row in _documents()) == ["failed", "ready"]
+
+
 def test_same_note_name_in_two_folders_with_different_content_is_two_materials(
     tmp_path: Path,
 ) -> None:
@@ -258,6 +275,28 @@ def test_api_partial_failure_is_still_200_and_keeps_the_success_visible(
     assert body["failed"][0]["code"] == document_processor.NO_TEXT_EXTRACTED
     listed = client.get("/api/documents").json()["documents"]
     assert [row["fileName"] for row in listed] == ["可导入.md"]
+
+
+def test_inline_import_keeps_each_original_filename_and_fallback_title() -> None:
+    names = ("原始甲.md", "原始乙.md")
+    response = client.post("/api/documents/import-batch", json={
+        "files": [
+            {
+                "fileName": name,
+                "relativePath": f"folder/{name}",
+                "contentBase64": base64.b64encode(f"正文 {index} {_body(400)}".encode()).decode(),
+            }
+            for index, name in enumerate(names)
+        ],
+        "organizeUnits": False,
+    })
+
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["failed"] == []
+    expected = [(name, Path(name).stem) for name in names]
+    assert [(item["fileName"], item["title"]) for item in result["imported"]] == expected
+    assert sorted((row["file_name"], row["title"]) for row in _documents()) == sorted(expected)
 
 
 def test_api_inline_files_are_labelled_by_relative_path(tmp_path: Path) -> None:

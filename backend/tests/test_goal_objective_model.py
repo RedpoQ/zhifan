@@ -450,6 +450,7 @@ def live(tmp_path, monkeypatch):
     monkeypatch.setattr(database, "get_default_data_dir", lambda: root)
     monkeypatch.setattr(database, "get_default_database_path", lambda: path)
     use_stub_model(monkeypatch, JudgmentStubModel())
+    database.init_database(path)
     client = TestClient(app)
     uploaded = client.post("/api/documents/upload", files={"file": (
         "retrieval.md", "# 主动回忆\n\n主动回忆是指学习者在没有提示的情况下尝试提取知识。主动回忆帮助识别遗漏并强化记忆。".encode(),

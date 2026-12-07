@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from contextlib import closing
+from datetime import UTC, datetime
 from pathlib import Path
 import asyncio
 import io
@@ -25,6 +27,7 @@ def _patch_paths(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     db_path = data_dir / "index" / "zhifan.sqlite3"
     monkeypatch.setattr(database, "get_default_data_dir", lambda: data_dir)
     monkeypatch.setattr(database, "get_default_database_path", lambda: db_path)
+    database.init_database(db_path)
 
 
 def _make_pdf_bytes() -> bytes:
@@ -476,6 +479,77 @@ def _success_md_result() -> DocumentProcessResult:
         chunk_count=3,
         error_message=None,
     )
+
+
+def _document_status_audit() -> None:
+    with closing(database.get_connection(database.get_default_database_path())) as conn:
+        conn.executescript("""
+            CREATE TABLE document_status_audit (status TEXT NOT NULL);
+            CREATE TRIGGER audit_document_insert AFTER INSERT ON documents
+            BEGIN INSERT INTO document_status_audit VALUES (NEW.status); END;
+            CREATE TRIGGER audit_document_update AFTER UPDATE OF status ON documents
+            BEGIN INSERT INTO document_status_audit VALUES (NEW.status); END;
+        """)
+
+
+def test_zero_chunks_upload_leaves_no_document_write() -> None:
+    _document_status_audit()
+
+    response = client.post(
+        "/api/documents/upload",
+        files={"file": ("heading-only.md", b"# Heading without body\n", "text/markdown")},
+    )
+
+    assert response.status_code == 422, response.text
+    assert response.json()["detail"]["code"] == "NO_TEXT_EXTRACTED"
+    with database.readonly_connection() as conn:
+        assert conn.execute("SELECT status FROM documents").fetchall() == []
+        assert [row[0] for row in conn.execute("SELECT status FROM document_status_audit")] == []
+    assert list((database.get_default_data_dir() / "documents").iterdir()) == []
+
+
+def test_upload_writes_ready_without_a_parsed_row() -> None:
+    _document_status_audit()
+
+    response = client.post(
+        "/api/documents/upload",
+        files={"file": ("atomic.md", _md_bytes(), "text/markdown")},
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["status"] == "ready"
+    with database.readonly_connection() as conn:
+        assert [row[0] for row in conn.execute("SELECT status FROM document_status_audit")] == ["ready"]
+
+
+def test_upload_uses_utc_iso_timestamps() -> None:
+    response = client.post(
+        "/api/documents/upload",
+        files={"file": ("timestamp.md", _md_bytes(), "text/markdown")},
+    )
+
+    assert response.status_code == 200, response.text
+    with database.readonly_connection() as conn:
+        row = conn.execute("SELECT created_at, updated_at FROM documents").fetchone()
+    updated = datetime.fromisoformat(row["updated_at"])
+    assert updated.tzinfo == UTC, row["updated_at"]
+    assert row["updated_at"] == updated.isoformat(timespec="seconds")
+    assert row["updated_at"] >= row["created_at"]
+
+
+def test_upload_refuses_to_create_a_missing_database() -> None:
+    db_path = database.get_default_database_path()
+    db_path.unlink()
+
+    response = client.post(
+        "/api/documents/upload",
+        files={"file": ("missing-db.md", _md_bytes(), "text/markdown")},
+    )
+
+    assert response.status_code == 500, response.text
+    assert response.json()["detail"]["code"] == "DOCUMENT_PROCESSING_FAILED"
+    assert not db_path.exists()
+    assert list((database.get_default_data_dir() / "documents").iterdir()) == []
 
 
 def test_upload_md_success(monkeypatch: pytest.MonkeyPatch) -> None:

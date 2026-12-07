@@ -10,10 +10,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from app.storage import (
-    # Aliased because two call sites bind the connection to a local `connection`.
     connection as storage_connection,
-    ensure_storage_dirs,
-    init_database,
+    database,
     insert_chunks,
     insert_chunks_fts,
     insert_document,
@@ -54,7 +52,7 @@ class ReplacedDocument:
 
 
 class NoChunksError(ValueError):
-    """Raised before persistence when a reprocess yields no learnable chunks."""
+    """Raised before persistence when parsing yields no learnable chunks."""
 
 
 def _resolve_paths(
@@ -74,7 +72,7 @@ def _resolve_paths(
         resolved_data_dir = Path(data_dir)
         return resolved_data_dir / "index" / "zhifan.sqlite3", resolved_data_dir
 
-    default_data_dir = ensure_storage_dirs()
+    default_data_dir = database.get_default_data_dir()
     return default_data_dir / "index" / "zhifan.sqlite3", default_data_dir
 
 
@@ -96,18 +94,6 @@ def _write_jsonl(path: Path, rows: list[dict[str, object]]) -> None:
 def _stored_source_path(document_dir: Path, file_name: str) -> Path:
     suffix = Path(file_name).suffix.lower() or ".bin"
     return document_dir / f"source{suffix}"
-
-
-def _copy_source_file(source_path: Path, document_dir: Path, file_name: str) -> Path:
-    target_path = _stored_source_path(document_dir, file_name)
-    source = Path(source_path)
-    try:
-        if target_path.exists() and source.resolve() == target_path.resolve():
-            return target_path
-    except OSError:
-        pass
-    shutil.copy2(source, target_path)
-    return target_path
 
 
 def _build_page_rows(document_id: str, parsed_doc: ParsedDocument, revision: str = "") -> list[dict[str, object]]:
@@ -151,41 +137,33 @@ def _write_document_sidecars(
     *,
     document_id: str,
     parsed_doc: ParsedDocument,
-    status: str,
+    revision: str,
+    source_path: Path,
     page_rows: list[dict[str, object]],
     chunk_rows: list[dict[str, object]],
-    output_paths: dict[str, Path] | None = None,
 ) -> None:
     metadata = {
         "documentId": document_id,
         "title": parsed_doc.title,
         "fileName": parsed_doc.fileName,
         "pageCount": parsed_doc.pageCount,
-        "status": status,
+        "status": "ready",
+        "contentRevisionId": revision,
     }
-    paths = output_paths or {
-        "metadata": document_dir / "metadata.json",
-        "pages": document_dir / "pages.jsonl",
-        "chunks": document_dir / "chunks.jsonl",
-    }
-    _write_json(paths["metadata"], metadata)
-    _write_jsonl(paths["pages"], page_rows)
-    _write_jsonl(paths["chunks"], chunk_rows)
-
-
-def _write_source_evidence(directory: Path, parsed_doc: ParsedDocument, source_path: Path) -> None:
-    """Keep immutable original bytes beside the revision's derived sidecars."""
     if parsed_doc.blocks is None:
-        return  # Legacy formats have no new exact locator contract.
-    data = source_path.read_bytes()
-    if hashlib.sha256(data).hexdigest() != parsed_doc.sourceSha256:
-        raise ParseError("原始资料在解析后发生变化，请重试；不能发布不匹配的来源。")
-    name = "source-evidence" + source_path.suffix.lower()
-    (directory / name).write_bytes(data)
-    metadata_path = directory / "metadata.json"
-    metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
-    metadata["sourceEvidenceFile"] = name
-    _write_json(metadata_path, metadata)
+        metadata["sourceFingerprint"] = source_sha256(source_path)
+    else:
+        data = source_path.read_bytes()
+        fingerprint = hashlib.sha256(data).hexdigest()
+        if fingerprint != parsed_doc.sourceSha256:
+            raise ParseError("原始资料在解析后发生变化，请重试；不能发布不匹配的来源。")
+        name = "source-evidence" + source_path.suffix.lower()
+        (document_dir / name).write_bytes(data)
+        metadata["sourceEvidenceFile"] = name
+        metadata["sourceFingerprint"] = fingerprint
+    _write_json(document_dir / "metadata.json", metadata)
+    _write_jsonl(document_dir / "pages.jsonl", page_rows)
+    _write_jsonl(document_dir / "chunks.jsonl", chunk_rows)
 
 
 def _candidate_is_referenced(
@@ -203,7 +181,8 @@ def _candidate_is_referenced(
                 "SELECT current_content_revision_id FROM documents WHERE id = ?;",
                 (document_id,),
             ).fetchone()
-            if current is not None and current[0] == revision:
+            # The flat initial directory also holds the source for later revisions.
+            if current is not None and (revision.startswith("initial_") or current[0] == revision):
                 return True
             retained = connection.execute(
                 "SELECT 1 FROM learning_units WHERE content_revision_id = ? LIMIT 1;",
@@ -223,11 +202,8 @@ def _discard_unreferenced_candidate(
     other operations' in-flight candidates are never touched. Cleanup failures are
     swallowed so they cannot replace the original error.
     """
-    if candidate.name != revision:
-        return
-    if _candidate_is_referenced(db_path, document_id, revision) is not False:
-        return
-    shutil.rmtree(candidate, ignore_errors=True)
+    if _candidate_is_referenced(db_path, document_id, revision) is False:
+        shutil.rmtree(candidate, ignore_errors=True)
 
 
 def _prepare_revision_sidecars(
@@ -241,17 +217,13 @@ def _prepare_revision_sidecars(
     candidate = revisions / revision
     staging.mkdir(exist_ok=False)
     try:
-        _write_document_sidecars(staging, document_id=document_id, parsed_doc=parsed_doc,
-                                status="ready", page_rows=page_rows, chunk_rows=chunk_rows)
-        metadata_path = staging / "metadata.json"
-        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
-        metadata.update(contentRevisionId=revision,
-                        sourceFingerprint=hashlib.sha256(source_file_path.read_bytes()).hexdigest())
-        _write_json(metadata_path, metadata)
-        _write_source_evidence(staging, parsed_doc, source_file_path)
+        _write_document_sidecars(
+            staging, document_id=document_id, parsed_doc=parsed_doc, revision=revision,
+            source_path=source_file_path, page_rows=page_rows, chunk_rows=chunk_rows,
+        )
         # Candidate must be available as a complete set before SQLite can name it.
         os.replace(staging, candidate)
-    except Exception:
+    except BaseException:
         shutil.rmtree(staging, ignore_errors=True)
         raise
     return candidate
@@ -306,12 +278,10 @@ def find_document_with_same_source(
         return None
     db_file = Path(db_path)
     if not db_file.is_file():
-        # A fresh data root has nothing to be identical to; the database is
-        # created by the import that follows, not by a read.
         return None
     with readonly_connection(db_file) as connection:
         rows = connection.execute(
-            "SELECT id, title, file_name, file_path FROM documents "
+            "SELECT id, title, file_name, file_path FROM documents WHERE status = 'ready' "
             "ORDER BY created_at, id;"
         ).fetchall()
         for row in rows:
@@ -343,40 +313,36 @@ def ingest_parsed_document(
     data_dir: Path | None = None,
 ) -> IngestedDocument:
     target_db_path, storage_root = _resolve_paths(db_path, data_dir)
-    ensure_storage_dirs(storage_root)
-    init_database(target_db_path)
-
     document_id = f"doc_{uuid.uuid4().hex}"
-    document_dir = storage_root / "documents" / document_id
-    document_dir.mkdir(parents=True, exist_ok=False)
-
-    timestamp = datetime.now(UTC).isoformat(timespec="seconds")
-    status = "parsed"
     revision = f"initial_{uuid.uuid4().hex}"
     page_rows = _build_page_rows(document_id, parsed_doc)
     chunk_rows = _build_chunk_rows(document_id, parsed_doc, revision)
+    if not chunk_rows:
+        raise NoChunksError("文档解析结果未生成任何可入库 chunk。")
 
+    document_dir = storage_root / "documents" / document_id
+    staging = document_dir.with_name(f".{document_id}.tmp")
+    staged_source = _stored_source_path(staging, parsed_doc.fileName)
+    stored_source_path = document_dir / staged_source.name
+    timestamp = datetime.now(UTC).isoformat(timespec="seconds")
+    published = False
     try:
-        stored_source_path = _copy_source_file(source_pdf_path, document_dir, parsed_doc.fileName)
-        _write_document_sidecars(
-            document_dir,
-            document_id=document_id,
-            parsed_doc=parsed_doc,
-            status=status,
-            page_rows=page_rows,
-            chunk_rows=chunk_rows,
-        )
-
-        metadata_path = document_dir / "metadata.json"
-        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
-        metadata["sourceFingerprint"] = hashlib.sha256(stored_source_path.read_bytes()).hexdigest()
-        metadata["contentRevisionId"] = revision
-        _write_json(metadata_path, metadata)
-        _write_source_evidence(document_dir, parsed_doc, stored_source_path)
-
-        with storage_connection(target_db_path) as connection:
+        with storage_connection(target_db_path, create=False) as connection:
+            staging.mkdir(parents=True)
             try:
-                connection.execute("BEGIN IMMEDIATE;")
+                shutil.copy2(source_pdf_path, staged_source)
+                _write_document_sidecars(
+                    staging, document_id=document_id, parsed_doc=parsed_doc, revision=revision,
+                    source_path=staged_source, page_rows=page_rows, chunk_rows=chunk_rows,
+                )
+                os.replace(staging, document_dir)
+                published = True
+            finally:
+                if not published:
+                    shutil.rmtree(staging, ignore_errors=True)
+
+            connection.execute("BEGIN IMMEDIATE;")
+            try:
                 insert_document(
                     connection,
                     id=document_id,
@@ -384,7 +350,7 @@ def ingest_parsed_document(
                     file_name=parsed_doc.fileName,
                     file_path=str(stored_source_path),
                     page_count=parsed_doc.pageCount,
-                    status=status,
+                    status="ready",
                     created_at=timestamp,
                     updated_at=timestamp,
                     current_content_revision_id=revision,
@@ -430,12 +396,14 @@ def ingest_parsed_document(
                     ],
                 )
                 connection.commit()
-            except Exception:
+            except BaseException:
                 connection.rollback()
                 raise
-    except Exception:
-        if document_dir.exists():
-            shutil.rmtree(document_dir)
+    except BaseException:
+        if published:
+            _discard_unreferenced_candidate(
+                target_db_path, document_id=document_id, revision=revision, candidate=document_dir,
+            )
         raise
 
     return IngestedDocument(
@@ -445,7 +413,7 @@ def ingest_parsed_document(
         pageCount=parsed_doc.pageCount,
         pageCountWritten=len(page_rows),
         chunkCount=len(chunk_rows),
-        status=status,
+        status="ready",
     )
 
 
@@ -459,13 +427,8 @@ def replace_document_content(
     expected_revision: str | None = None,
 ) -> ReplacedDocument:
     target_db_path, storage_root = _resolve_paths(db_path, data_dir)
-    ensure_storage_dirs(storage_root)
-    init_database(target_db_path)
-
     document_dir = storage_root / "documents" / document_id
-    document_dir.mkdir(parents=True, exist_ok=True)
-
-    with storage_connection(target_db_path) as conn:
+    with readonly_connection(target_db_path) as conn:
         doc = conn.execute("SELECT * FROM documents WHERE id = ?", (document_id,)).fetchone()
         if doc is None:
             raise FileNotFoundError("文档不存在。")
@@ -490,7 +453,7 @@ def replace_document_content(
     committed = False
     unit_titles: list[str] = []
     try:
-        with storage_connection(target_db_path) as connection:
+        with storage_connection(target_db_path, create=False) as connection:
             connection.execute("BEGIN IMMEDIATE;")
             require_revision(connection, document_id, expected_revision)
             # Finalize all recoverable old instruments before current chunks disappear.

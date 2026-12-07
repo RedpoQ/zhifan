@@ -198,6 +198,7 @@ def _load_registry() -> tuple[Migration, ...]:
     )
     from .m0285_objective_unbound_questions import MIGRATION as objective_unbound_questions
     from .m0289_fsrs_card_objective_identity import MIGRATION as fsrs_card_objective_identity
+    from .m0553_document_ingestion_status import MIGRATION as document_ingestion_status
     from .m0574_study_thread_receipt_guards import MIGRATION as study_thread_receipt_guards
 
     return (
@@ -230,6 +231,7 @@ def _load_registry() -> tuple[Migration, ...]:
         study_thread_objective_binding,
         objective_unbound_questions,
         fsrs_card_objective_identity,
+        document_ingestion_status,
         study_thread_receipt_guards,
     )
 

@@ -192,7 +192,7 @@ def project_units(conn: sqlite3.Connection, document_id: str) -> dict[str, Any]:
     """
 
     listing = learning_unit_service.project_learning_units(
-        list_current_learning_units(conn, document_id), document_id=document_id
+        list_current_learning_units(conn, document_id, include_inactive=True), document_id=document_id
     )
     anchors = section_anchors(conn, document_id)
     return {
@@ -214,7 +214,7 @@ def _current_units(conn: sqlite3.Connection, document_id: str) -> list[dict[str,
     """
 
     return learning_unit_service.project_learning_units(
-        list_current_learning_units(conn, document_id),
+        list_current_learning_units(conn, document_id, include_inactive=True),
         document_id=document_id,
         include_hidden=True,
     )["units"]

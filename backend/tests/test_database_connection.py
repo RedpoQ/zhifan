@@ -21,7 +21,6 @@ from tests.model_support import use_stub_model
 from app.services import (
     ai_learning_service,
     document_ingestion,
-    document_processor,
     local_retrieval,
     question_service,
     review_task_service,
@@ -245,8 +244,8 @@ def _spy_on_connection(
     captured: list[sqlite3.Connection] = []
 
     @contextmanager
-    def spy(db_path: Path | str | None = None) -> Iterator[sqlite3.Connection]:
-        with database.connection(db_path) as conn:
+    def spy(db_path: Path | str | None = None, **kwargs) -> Iterator[sqlite3.Connection]:
+        with database.connection(db_path, **kwargs) as conn:
             captured.append(conn)
             yield conn
 
@@ -267,6 +266,7 @@ def test_ingest_parsed_document_commits_and_closes(
 ) -> None:
     data_dir = tmp_path / "data"
     db_path = data_dir / "index" / "zhifan.sqlite3"
+    init_database(db_path)
     source = tmp_path / "source.md"
     source.write_text("# 主动回忆\n\n主动回忆是提取练习。", encoding="utf-8", newline="\n")
     captured = _spy_on_connection(monkeypatch, document_ingestion, "storage_connection")
@@ -291,7 +291,7 @@ def test_ingest_parsed_document_commits_and_closes(
     finally:
         raw.close()
 
-    assert document == ("入库测试文档", "parsed", 2)
+    assert document == ("入库测试文档", "ready", 2)
     assert page_count == 2
     assert chunk_count >= 1
     # The call site really uses connection(), and it closed what it opened.
@@ -304,6 +304,7 @@ def test_ingest_parsed_document_rolls_back_when_the_write_path_fails(
 ) -> None:
     data_dir = tmp_path / "data"
     db_path = data_dir / "index" / "zhifan.sqlite3"
+    init_database(db_path)
     source = tmp_path / "source.md"
     source.write_text("# 主动回忆\n\n主动回忆是提取练习。", encoding="utf-8", newline="\n")
 
@@ -326,42 +327,46 @@ def test_ingest_parsed_document_rolls_back_when_the_write_path_fails(
     assert not any((data_dir / "documents").iterdir())
 
 
-def test_document_processor_cleanup_commits_and_closes(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_initial_commit_reported_failed_preserves_published_evidence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     data_dir = tmp_path / "data"
-    db_path = data_dir / "index" / "zhifan.sqlite3"
-    init_database(db_path)
-    raw = sqlite3.connect(db_path)
-    try:
-        raw.execute(
-            "INSERT INTO documents (id, title, file_name, file_path, page_count,"
-            " status, created_at, updated_at) VALUES ('doc-cleanup', 't', 'f.md',"
-            " '/tmp/f.md', 1, 'parsed', 't', 't')"
-        )
-        raw.execute(
-            "INSERT INTO pages (id, document_id, page_number, text, created_at)"
-            " VALUES ('page-1', 'doc-cleanup', 1, 'text', 't')"
-        )
-        raw.execute(
-            "INSERT INTO chunks (id, document_id, page_start, page_end, section,"
-            " content, token_count, created_at) VALUES ('chunk-1', 'doc-cleanup',"
-            " 1, 1, NULL, 'text', 1, 't')"
-        )
-        raw.commit()
-    finally:
-        raw.close()
-    captured = _spy_on_connection(monkeypatch, document_processor, "storage_connection")
+    db_path = init_database(data_dir / "index" / "zhifan.sqlite3")
+    source = tmp_path / "source.md"
+    source.write_text("Source bytes remain available.", encoding="utf-8")
+    captured = []
 
-    document_processor._cleanup_ingested_document(
-        db_path=db_path, data_dir=data_dir, document_id="doc-cleanup"
-    )
+    class CommitReportedAsFailed:
+        def __init__(self, conn: sqlite3.Connection) -> None:
+            self.conn = conn
 
-    assert captured
-    assert all(_is_closed(conn) for conn in captured)
-    assert _raw_count(db_path, "documents") == 0
-    assert _raw_count(db_path, "pages") == 0
-    assert _raw_count(db_path, "chunks") == 0
+        def __getattr__(self, name):
+            return getattr(self.conn, name)
+
+        def commit(self):
+            self.conn.commit()
+            raise sqlite3.OperationalError("injected uncertain commit")
+
+    @contextmanager
+    def uncertain_connection(path, **kwargs):
+        with database.connection(path, **kwargs) as conn:
+            captured.append(conn)
+            yield CommitReportedAsFailed(conn)
+
+    monkeypatch.setattr(document_ingestion, "storage_connection", uncertain_connection)
+    with pytest.raises(sqlite3.OperationalError, match="injected uncertain commit"):
+        document_ingestion.ingest_parsed_document(_parsed_document(), source, db_path, data_dir)
+
+    assert len(captured) == 1
+    assert _is_closed(captured[0])
+    with database.readonly_connection(db_path) as conn:
+        row = conn.execute("SELECT status, file_path FROM documents").fetchone()
+        assert row["status"] == "ready"
+        stored_source = Path(row["file_path"])
+    assert stored_source.read_bytes() == source.read_bytes()
+    assert (stored_source.parent / "metadata.json").is_file()
+    assert (stored_source.parent / "chunks.jsonl").is_file()
+
 
 def test_ai_learning_service_uses_the_closing_context_manager() -> None:
     # Its single call site binds `conn`, so it imports the manager under its own
@@ -580,56 +585,32 @@ def test_local_retrieval_shadowed_connection_name_executes(
 # ---------------------------------------------------------------------------
 
 
-def test_document_processor_cleanup_rolls_back_when_a_delete_fails(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_failed_fts_write_rolls_back_ingestion_and_preserves_existing_document(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     data_dir = tmp_path / "data"
-    db_path = data_dir / "index" / "zhifan.sqlite3"
-    init_database(db_path)
-    raw = sqlite3.connect(db_path)
-    try:
-        raw.execute(
-            "INSERT INTO documents (id, title, file_name, file_path, page_count,"
-            " status, created_at, updated_at) VALUES ('doc-cleanup', 't', 'f.md',"
-            " '/tmp/f.md', 1, 'parsed', 't', 't')"
-        )
-        raw.execute(
-            "INSERT INTO pages (id, document_id, page_number, text, created_at)"
-            " VALUES ('page-1', 'doc-cleanup', 1, 'text', 't')"
-        )
-        raw.execute(
-            "INSERT INTO chunks (id, document_id, page_start, page_end, section,"
-            " content, token_count, created_at) VALUES ('chunk-1', 'doc-cleanup',"
-            " 1, 1, NULL, 'text', 1, 't')"
-        )
-        raw.execute(
-            "INSERT INTO chunks_fts (chunk_id, document_id, content)"
-            " VALUES ('chunk-1', 'doc-cleanup', 'text')"
-        )
-        # The cleanup deletes chunks_fts, then chunks, then pages, then documents;
-        # aborting on the second statement proves the first one rolls back too.
-        raw.execute(
-            "CREATE TRIGGER reject_chunk_delete BEFORE DELETE ON chunks"
-            " BEGIN SELECT RAISE(ABORT, 'injected delete failure'); END"
-        )
-        raw.commit()
-    finally:
-        raw.close()
-    captured = _spy_on_connection(monkeypatch, document_processor, "storage_connection")
+    db_path = init_database(data_dir / "index" / "zhifan.sqlite3")
+    source = tmp_path / "source.md"
+    source.write_text("Keep the first import.", encoding="utf-8")
+    first = document_ingestion.ingest_parsed_document(_parsed_document(), source, db_path, data_dir)
+    insert_fts = document_ingestion.insert_chunks_fts
 
-    with pytest.raises(sqlite3.IntegrityError, match="injected delete failure"):
-        document_processor._cleanup_ingested_document(
-            db_path=db_path, data_dir=data_dir, document_id="doc-cleanup"
-        )
+    def fail_after_insert(conn, rows):
+        insert_fts(conn, rows)
+        raise sqlite3.OperationalError("injected FTS write failure")
 
-    # A separate connection still sees the complete original data, including the
-    # chunks_fts row whose DELETE already ran inside the rolled-back transaction.
+    monkeypatch.setattr(document_ingestion, "insert_chunks_fts", fail_after_insert)
+    captured = _spy_on_connection(monkeypatch, document_ingestion, "storage_connection")
+    with pytest.raises(sqlite3.OperationalError, match="injected FTS write failure"):
+        document_ingestion.ingest_parsed_document(_parsed_document(), source, db_path, data_dir)
+
+    assert len(captured) == 1
+    assert _is_closed(captured[0])
     assert _raw_count(db_path, "documents") == 1
-    assert _raw_count(db_path, "pages") == 1
-    assert _raw_count(db_path, "chunks") == 1
-    assert _raw_count(db_path, "chunks_fts") == 1
-    assert captured
-    assert all(_is_closed(conn) for conn in captured)
+    assert _raw_count(db_path, "pages") == first.pageCountWritten
+    assert _raw_count(db_path, "chunks") == first.chunkCount
+    assert _raw_count(db_path, "chunks_fts") == first.chunkCount
+    assert [path.name for path in (data_dir / "documents").iterdir()] == [first.documentId]
 
 
 def test_ai_learning_generation_rolls_back_when_the_write_fails(

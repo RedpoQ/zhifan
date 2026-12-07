@@ -75,6 +75,9 @@ def fixed_input(tmp_path, suffix):
 
 
 def upload_and_units(client, path):
+    db_path = database.get_default_database_path()
+    if not db_path.exists():
+        database.init_database(db_path)
     upload = client.post("/api/documents/upload", files={"file": (path.name, path.read_bytes(), "application/octet-stream")})
     assert upload.status_code == 200, upload.text
     document_id = upload.json()["documentId"]
@@ -275,6 +278,7 @@ SHORT_MARKDOWN = (
 
 
 def upload_short_markdown(client, tmp_path) -> str:
+    database.init_database(database.get_default_database_path())
     path = tmp_path / "short.md"
     path.write_text(SHORT_MARKDOWN, encoding="utf-8", newline="\n")
     upload = client.post(
