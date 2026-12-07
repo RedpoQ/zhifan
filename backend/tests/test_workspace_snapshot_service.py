@@ -163,6 +163,25 @@ def test_saving_when_no_snapshot_exists_but_a_revision_is_expected_conflicts(
     assert _rows(db_path) == []
 
 
+def test_an_unknown_id_on_an_empty_store_is_not_found_and_creates_nothing(
+    db_path: Path,
+) -> None:
+    """A real id with no row is a stale client, not a request to start a workspace.
+
+    The first save is the alias's job (``workspace_local``). Accepting any id on an
+    empty store let a stale client from another install create "the" workspace
+    under an id this one never issued, and the next aliased save then wrote into
+    that same single row — two clients, one silent identity change (#576).
+    """
+    with pytest.raises(WorkspaceError) as raised:
+        _save(db_path, expected=0, workspace_id="workspace_from_another_install")
+
+    assert (raised.value.code, raised.value.status) == ("RESOURCE_NOT_FOUND", 404)
+    assert _rows(db_path) == []
+    # The store is still an empty store: the alias can start it afterwards.
+    assert get_snapshot(CURRENT_WORKSPACE_ALIAS, db_path=db_path)["revision"] == 0
+
+
 def test_unknown_workspace_id_never_creates_a_second_workspace(db_path: Path) -> None:
     saved = _save(db_path, expected=0)
 

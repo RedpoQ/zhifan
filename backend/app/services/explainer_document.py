@@ -1,0 +1,305 @@
+"""What one interactive explainer document may contain, and what keeps it safe.
+
+The explainer service orchestrates a request: resolve the binding, ask the model,
+persist the single cache record, project the DTO. *This* module answers one
+question for it — is this document allowed to become an artifact — and it owns
+the closed sets the answer is phrased in.
+
+It has its own file because it is the second gate in front of persistence and it
+depends on nothing in the service: the allowlist, the parser, the frozen-script
+full match and the two closed sets (``complexity``, ``materialScope``) are read
+by the template module's output and by the service's write path, and the service
+is registered against the file-size gate (G11). Splitting here keeps that gate
+honest instead of raising a ceiling to fit a validator.
+
+What it is **not**: an obfuscation-proof sandbox. The generator is the only
+producer and this is defence in depth — the tag/attribute allowlist, the exact
+frozen ``<script>``, the trusted CSP meta and the trusted style block. Acceptance
+tests assert that the obvious dangerous input is refused, never that evasion
+fails.
+
+The parent-window message types live here because the only reader that cares is
+the frozen script full match: a cached row may send exactly these three, all to
+``window.parent``.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from html.parser import HTMLParser
+from typing import Any, Mapping
+
+from app.services.explainer_demo_contract import (
+    DEMO_SHAPE_MECHANISM,
+    DEMO_SHAPE_PARAM,
+    validate_data_demo,
+    validate_demo_fields,
+)
+from app.services.explainer_demo_script import EXECUTABLE_SCRIPT
+from app.services.explainer_demo_templates import (
+    CONTENT_SECURITY_POLICY,
+    THEME_VARIABLES,
+    TRUSTED_STYLE_SHA256,
+    trusted_style,
+)
+
+COMPLEXITY_INTERACTIVE = "interactive"
+COMPLEXITY_STATIC = "static_card"
+COMPLEXITIES = (COMPLEXITY_INTERACTIVE, COMPLEXITY_STATIC)
+
+#: Whether an explainer is grounded in the user's material. ``material`` means a
+#: current learning unit was resolved (原文引用/页码可用); ``none`` means the
+#: thread has no bound material and the explanation is general knowledge.
+MATERIAL_SCOPE_MATERIAL = "material"
+MATERIAL_SCOPE_NONE = "none"
+MATERIAL_SCOPES = (MATERIAL_SCOPE_MATERIAL, MATERIAL_SCOPE_NONE)
+
+SNAPSHOT_MESSAGE_TYPE = "zhifan:explainer-snapshot"
+HEIGHT_MESSAGE_TYPE = "zhifan:explainer-height"
+#: Additive channel for the current parent window: it listens for
+#: ``zhifan:explainer:snapshot`` and appends ``summary`` to the note. The frozen
+#: script emits it only from its own button click, so a parent that also appends
+#: immediately does not receive an unsolicited duplicate.
+PARENT_SNAPSHOT_MESSAGE_TYPE = "zhifan:explainer:snapshot"
+
+# ---------------------------------------------------------------------------
+# Strict static validation (positive allowlist + frozen script full match)
+# ---------------------------------------------------------------------------
+
+_ALLOWED_TAGS = {
+    "html", "head", "meta", "title", "style", "body",
+    "div", "h1", "h2", "h3", "p", "span", "strong", "em",
+    "ul", "ol", "li", "br", "button", "input", "label", "section",
+    "script", "table", "thead", "tbody", "tr", "th", "td",
+    # The mechanism diagram (#435): the only SVG the generator can emit.
+    "svg", "g", "line", "rect", "polygon", "path", "text",
+}
+
+_GLOBAL_ATTRS = {"id", "class", "role", "title", "aria-label", "lang"}
+
+#: Presentation attributes are allowed instead of a ``style`` attribute: the
+#: style block is frozen, and the generator computes every coordinate.
+_TAG_ATTRS: dict[str, set[str]] = {
+    "meta": {"charset", "name", "content", "http-equiv"},
+    "input": {"type", "min", "max", "step", "value"},
+    "button": {"type"},
+    "script": {"type"},
+    "svg": {"viewbox", "width", "height"},
+    "g": {"data-after", "visibility", "transform"},
+    "line": {"x1", "y1", "x2", "y2", "stroke", "stroke-width", "stroke-dasharray"},
+    "rect": {"x", "y", "width", "height", "rx", "fill", "stroke"},
+    "polygon": {"points", "fill"},
+    "path": {"d", "fill", "stroke", "stroke-width"},
+    "text": {
+        "x",
+        "y",
+        "font-size",
+        "font-weight",
+        "fill",
+        "text-anchor",
+    },
+}
+
+_FORBIDDEN_CSS_TOKENS = (
+    "@import", "url(", "expression(", "behavior:", "javascript:",
+    "http://", "https://", "//", "data:",
+)
+
+_POST_MESSAGE_RE = re.compile(r"(?P<receiver>[A-Za-z_][\w.]*)\s*\.\s*postMessage\s*\(")
+_MESSAGE_TYPE_RE = re.compile(r"zhifan:[a-zA-Z0-9_:-]+")
+
+
+class ExplainerHTMLParser(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.errors: list[str] = []
+        self.executable_scripts: list[str] = []
+        self.data_scripts: list[str] = []
+        self.styles: list[str] = []
+        self.csp_metas: list[tuple[str | None, bool]] = []
+        self._assets_started = False
+        self._in_executable_script = False
+        self._in_data_script = False
+        self._in_style = False
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        tag = tag.lower()
+        keys = [key.lower() for key, _value in attrs]
+        if len(keys) != len(set(keys)):
+            self.errors.append(f"<{tag}> 存在重复属性")
+        attr_map = {key.lower(): value for key, value in attrs}
+        if tag not in _ALLOWED_TAGS:
+            self.errors.append(f"不允许的标签 <{tag}>")
+        allowed = _TAG_ATTRS.get(tag, set()) | _GLOBAL_ATTRS
+        for key in attr_map:
+            if key not in allowed:
+                self.errors.append(f"<{tag}> 不允许属性 {key}")
+        if tag == "meta":
+            http_equiv = attr_map.get("http-equiv")
+            if http_equiv is not None:
+                if str(http_equiv).strip().lower() != "content-security-policy":
+                    self.errors.append(
+                        f"meta http-equiv 只允许 Content-Security-Policy，收到 {http_equiv}"
+                    )
+                else:
+                    self.csp_metas.append((attr_map.get("content"), self._assets_started))
+        if tag == "input":
+            if attr_map.get("type") not in (None, "range"):
+                self.errors.append("input 只允许 type=range")
+        if tag == "button":
+            if attr_map.get("type") not in (None, "button"):
+                self.errors.append("button 只允许 type=button")
+        if tag == "script":
+            if attr_map.get("src"):
+                self.errors.append("script 不允许 src 外链")
+            script_type = attr_map.get("type")
+            if script_type in (None, "text/javascript"):
+                self._in_executable_script = True
+            elif script_type == "application/json":
+                self._in_data_script = True
+            else:
+                self.errors.append("script type 只允许 application/json 或 text/javascript")
+        elif tag == "style":
+            self._in_style = True
+        if tag in ("style", "script"):
+            self._assets_started = True
+
+    def handle_endtag(self, tag: str) -> None:
+        tag = tag.lower()
+        if tag == "script":
+            self._in_executable_script = False
+            self._in_data_script = False
+        elif tag == "style":
+            self._in_style = False
+
+    def handle_data(self, data: str) -> None:
+        if self._in_executable_script:
+            self.executable_scripts.append(data)
+        elif self._in_data_script:
+            self.data_scripts.append(data)
+        elif self._in_style:
+            self.styles.append(data)
+
+
+def _validate_executable_script(script: str) -> None:
+    """Positive freeze: the executable script must match the constant byte-for-byte."""
+    if script != EXECUTABLE_SCRIPT:
+        raise ValueError("可执行 script 与固定可信脚本不一致。")
+
+    # Belt-and-suspenders on the frozen script itself: only the parent window,
+    # only the two whitelisted message types.
+    receivers = [match.group("receiver") for match in _POST_MESSAGE_RE.finditer(script)]
+    for receiver in receivers:
+        if receiver not in ("window.parent", "parent"):
+            raise ValueError(f"postMessage 只允许发给父窗，收到 {receiver}")
+    allowed_types = (
+        SNAPSHOT_MESSAGE_TYPE,
+        PARENT_SNAPSHOT_MESSAGE_TYPE,
+        HEIGHT_MESSAGE_TYPE,
+    )
+    for message_type in _MESSAGE_TYPE_RE.findall(script):
+        if message_type not in allowed_types:
+            raise ValueError(f"不支持的 postMessage 类型：{message_type}")
+
+
+def _validate_data_script(raw: str) -> None:
+    """The declarative data node must be valid JSON with the shape it declares."""
+    try:
+        data = json.loads(raw)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("explainer-data 必须是合法 JSON。") from exc
+    if not isinstance(data, Mapping):
+        raise ValueError("explainer-data 必须是 JSON 对象。")
+    if not isinstance(data.get("title"), str):
+        raise ValueError("explainer-data 缺少 title。")
+    if data.get("shape") in (DEMO_SHAPE_MECHANISM, DEMO_SHAPE_PARAM):
+        validate_data_demo(data)
+        return
+    if not isinstance(data.get("steps"), list):
+        raise ValueError("explainer-data 缺少 title 或 steps。")
+
+
+def _validate_style(style: str) -> None:
+    """Positive freeze: the style block must match the trusted template exactly."""
+    if style != trusted_style():
+        raise ValueError("style 与固定可信样式不一致。")
+    # Keep the explicit token denials as belt-and-suspenders documentation.
+    for token in _FORBIDDEN_CSS_TOKENS:
+        if token in style:
+            raise ValueError(f"style 含禁用内容：{token}")
+
+
+def _validate_csp_meta(parser: ExplainerHTMLParser) -> None:
+    """Exactly one CSP meta, byte-equal to the trusted policy, before assets."""
+    if not parser.csp_metas:
+        raise ValueError("缺少 Content-Security-Policy meta。")
+    if len(parser.csp_metas) > 1:
+        raise ValueError("Content-Security-Policy meta 只能出现一次。")
+    content, assets_started = parser.csp_metas[0]
+    if content != CONTENT_SECURITY_POLICY:
+        raise ValueError("Content-Security-Policy meta 与可信策略不一致。")
+    if assets_started:
+        raise ValueError("Content-Security-Policy meta 必须位于 style/script 之前。")
+
+
+def validate_interactive_html(html: str) -> None:
+    """Refuse anything the frozen template would not emit (defense in depth).
+
+    Acceptance verifies *defence logic*: external scripts/resources,
+    ``fetch``/``XMLHttpRequest``/``WebSocket``, ``document.cookie`` and
+    ``parent``/``top`` overreach are refused by the tag/attribute allowlist and
+    the frozen-script full match. It is not an obfuscation-proof sandbox — the
+    generator is the only producer, and this validator is the second gate in
+    front of persistence.
+    """
+    if not isinstance(html, str) or not html.strip():
+        raise ValueError("html 不能为空。")
+    parser = ExplainerHTMLParser()
+    try:
+        parser.feed(html)
+        parser.close()
+    except Exception as exc:  # pragma: no cover - parser is tolerant by design
+        raise ValueError(f"HTML 无法解析：{exc}") from exc
+    if parser.errors:
+        raise ValueError("；".join(parser.errors))
+    _validate_csp_meta(parser)
+    if len(parser.executable_scripts) != 1:
+        raise ValueError("必须且只能有一个可执行 <script> 元素。")
+    if len(parser.data_scripts) != 1:
+        raise ValueError("必须且只能有一个 explainer-data <script> 元素。")
+    _validate_executable_script(parser.executable_scripts[0])
+    _validate_data_script(parser.data_scripts[0])
+    for style in parser.styles:
+        _validate_style(style)
+
+
+def validate_explainer_document(document: Any) -> None:
+    """The full interactive_html ``document`` shape, before persistence."""
+    if not isinstance(document, Mapping):
+        raise ValueError("interactive_html 的 document 必须是对象。")
+    complexity = document.get("complexity")
+    if complexity not in COMPLEXITIES:
+        raise ValueError("complexity 必须是 interactive 或 static_card。")
+    material_scope = document.get("materialScope")
+    if material_scope is not None and material_scope not in MATERIAL_SCOPES:
+        raise ValueError("materialScope 必须是 material 或 none。")
+    summary_markdown = document.get("summaryMarkdown")
+    if not isinstance(summary_markdown, str) or not summary_markdown.strip():
+        raise ValueError("summaryMarkdown 不能为空。")
+    fallback_blocks = document.get("fallbackBlocks")
+    if not isinstance(fallback_blocks, list) or any(
+        not isinstance(block, Mapping) for block in fallback_blocks
+    ):
+        raise ValueError("fallbackBlocks 必须是对象数组。")
+    template = document.get("stateSnapshotTemplate")
+    if not isinstance(template, str):
+        raise ValueError("stateSnapshotTemplate 必须是字符串。")
+    html = document.get("html")
+    if not isinstance(html, str):
+        raise ValueError("html 必须是字符串。")
+    if complexity == COMPLEXITY_INTERACTIVE and not html.strip():
+        raise ValueError("interactive 的 html 不能为空。")
+    validate_demo_fields(document, complexity=complexity, has_html=bool(html.strip()))
+    if html.strip():
+        validate_interactive_html(html)

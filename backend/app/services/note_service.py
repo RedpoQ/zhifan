@@ -212,9 +212,7 @@ def _require_key(value: object) -> str:
 
 
 def _optional_key(value: object) -> str | None:
-    if value is None:
-        return None
-    return _require_key(value)
+    return None if value is None else _require_key(value)
 
 
 def _is_migration_gap(exc: sqlite3.Error) -> bool:
@@ -389,6 +387,8 @@ def create_note_in_tx(
     """Create note revision 1 inside the caller's transaction (no commit)."""
     clean_title = _require_title(title)
     body = _require_body(body_markdown)
+    # No public wrapper in front: study threads call this directly (#576).
+    key = _optional_key(idempotency_key)
     identifier = _require_id(note_id) if note_id is not None else f"note-{uuid.uuid4().hex}"
     created_at = timestamp or _now()
     if get_note_view(conn, identifier) is not None:
@@ -405,7 +405,7 @@ def create_note_in_tx(
         revision=1,
         title=clean_title,
         body_markdown=body,
-        idempotency_key=idempotency_key,
+        idempotency_key=key,
         request_fingerprint=request_fingerprint,
         created_at=created_at,
     )
@@ -429,6 +429,7 @@ def update_note_in_tx(
     """Append a note revision inside the caller's transaction (no commit)."""
     identifier = _require_id(note_id)
     expected = _require_revision(expected_revision)
+    key = _optional_key(idempotency_key)
     if title is None and body_markdown is None:
         raise NoteError("INVALID_NOTE_INPUT", "更新必须包含标题或正文。")
     new_title = None if title is None else _require_title(title)
@@ -450,7 +451,7 @@ def update_note_in_tx(
         revision=next_revision,
         title=stored_title,
         body_markdown=stored_body,
-        idempotency_key=idempotency_key,
+        idempotency_key=key,
         request_fingerprint=request_fingerprint,
         created_at=updated_at,
     )
@@ -853,7 +854,8 @@ def rename_note_folder(folder_id: str, *, db_path: Path | str, name: str) -> dic
             conn, folder_id=identifier, name=clean_name, updated_at=timestamp
         ) != 1:
             raise NoteError("RESOURCE_NOT_FOUND", "文件夹不存在。", 404)
-        renamed = _folder_dict(get_note_folder(conn, identifier), 0)
+        counts = {row["folder_id"]: int(row["note_count"]) for row in count_notes_per_folder(conn)}
+        renamed = _folder_dict(get_note_folder(conn, identifier), counts.get(identifier, 0))
         conn.commit()
     return renamed
 
@@ -965,7 +967,7 @@ def list_note_tags(*, db_path: Path | str) -> dict[str, Any]:
 
 
 def delete_note_tag(tag_id: str, *, db_path: Path | str) -> dict[str, Any]:
-    """Delete a tag and its relations. Notes and their text are untouched."""
+    """Delete a tag and its relations; only live notes are counted as detached."""
     identifier = _require_id(tag_id)
 
     with _writable(db_path) as conn:
@@ -973,11 +975,8 @@ def delete_note_tag(tag_id: str, *, db_path: Path | str) -> dict[str, Any]:
         tag = get_note_tag(conn, identifier)
         if tag is None:
             raise NoteError("RESOURCE_NOT_FOUND", "标签不存在。", 404)
-        detached = int(
-            conn.execute(
-                "SELECT COUNT(*) FROM note_tag_relations WHERE tag_id = ?;", (identifier,)
-            ).fetchone()[0]
-        )
+        counts = {row["tag_id"]: int(row["note_count"]) for row in count_tag_relations_per_tag(conn)}
+        detached = counts.get(identifier, 0)
         conn.execute("DELETE FROM note_tag_relations WHERE tag_id = ?;", (identifier,))
         if _delete_note_tag_row(conn, identifier) != 1:
             raise NoteError("RESOURCE_NOT_FOUND", "标签不存在。", 404)

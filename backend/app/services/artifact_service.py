@@ -210,14 +210,32 @@ def update_artifact(
     document: Any,
     raw: str,
     sources: Sequence[Mapping[str, Any]] | None = None,
+    expected_revision: int | None = None,
     db_path: Path | str,
 ) -> ArtifactView:
-    """Publish a new explainer revision under the existing public artifact ID."""
+    """Publish a new explainer revision under the existing public artifact ID.
+
+    ``expected_revision`` is the compare-and-set token: the caller names the
+    revision it read (``ArtifactView["revision"]``), and the refresh is applied
+    only while the stored row still carries it. A mismatch is
+    ``REVISION_CONFLICT`` (409) naming both numbers, which is the same code
+    ``submit_artifact_answer`` already raises for a stale revision, so a second
+    writer cannot publish an envelope the first one never saw. ``None`` means
+    "refresh whatever is current" and is kept for callers that hold no
+    expectation.
+
+    Two writes race for the same row: SQLite's ``BEGIN IMMEDIATE`` serialises
+    them, so the loser reads the winner's revision inside its own transaction
+    and gets the 409 instead of overwriting it.
+    """
     identifier = _readable_identifier(artifact_id)
     document_json = _serialize_document(document)
     artifact_raw = _require_raw(raw)
     artifact_title = _require_title(title) if title is not None else None
     sources_json = _serialize_sources(sources) if sources is not None else None
+    expected = (
+        None if expected_revision is None else _require_revision(expected_revision)
+    )
 
     with connection(Path(db_path)) as conn:
         conn.execute("BEGIN IMMEDIATE")
@@ -226,21 +244,53 @@ def update_artifact(
             raise ArtifactError("RESOURCE_NOT_FOUND", "交互内容不存在。", 404)
         if existing["renderer_kind"] != "interactive_html":
             raise ValueError("update_artifact 只能刷新 interactive_html 缓存。")
-        refresh_explainer(
-            conn,
-            artifact_id=existing["id"],
-            revision=existing["revision"],
-            title=artifact_title,
-            document_json=document_json,
-            raw=artifact_raw,
-            sources_json=sources_json,
-            updated_at=_now(),
-        )
+        if expected is not None and int(existing["revision"]) != expected:
+            raise _revision_conflict(expected, int(existing["revision"]))
+        try:
+            advanced = refresh_explainer(
+                conn,
+                artifact_id=existing["id"],
+                revision=int(existing["revision"]),
+                title=artifact_title,
+                document_json=document_json,
+                raw=artifact_raw,
+                sources_json=sources_json,
+                updated_at=_now(),
+            )
+        except sqlite3.IntegrityError as exc:
+            # Another writer already archived this revision: the row moved under
+            # us even though the SELECT above matched. Report the conflict the
+            # caller can act on instead of a 500.
+            current = _get_artifact_row(conn, existing["id"])
+            raise _revision_conflict(
+                expected if expected is not None else int(existing["revision"]),
+                int(current["revision"]) if current is not None else None,
+            ) from exc
+        if not advanced:  # pragma: no cover - the SELECT above matched the same token
+            current = _get_artifact_row(conn, existing["id"])
+            raise _revision_conflict(
+                expected if expected is not None else int(existing["revision"]),
+                int(current["revision"]) if current is not None else None,
+            )
         row = _get_artifact_row(conn, existing["id"])
 
     if row is None:  # pragma: no cover - the update above either worked or raised
         raise RuntimeError("artifact row was not readable after update")
     return _view(row)
+
+
+def _revision_conflict(expected: int, current: int | None) -> ArtifactError:
+    """The frozen ``REVISION_CONFLICT`` (409), the code ``submit_artifact_answer`` already uses.
+
+    ``ArtifactError`` is the activity domain error and carries no ``details``
+    mapping, so the message names both revisions instead of inventing a payload
+    field for one caller.
+    """
+    return ArtifactError(
+        "REVISION_CONFLICT",
+        f"交互内容已在别处更新（当前 revision {current}，期望 {expected}），请重新读取后再保存。",
+        409,
+    )
 
 
 def get_artifact(
@@ -574,6 +624,13 @@ def _require_raw(value: object) -> str:
 def _require_version(value: object, *, field: str) -> int:
     if isinstance(value, bool) or not isinstance(value, int) or value < 1:
         raise ValueError(f"{field} 必须是从 1 开始的整数，收到 {value!r}。")
+    return value
+
+
+def _require_revision(value: object) -> int:
+    """A compare-and-set token is a stored revision: an integer from 1 upwards."""
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise ValueError(f"expected_revision 必须是从 1 开始的整数，收到 {value!r}。")
     return value
 
 

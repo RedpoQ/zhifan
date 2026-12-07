@@ -354,3 +354,55 @@ def test_title_only_update_keeps_the_body_and_vice_versa(db_path: Path) -> None:
     )
     assert retitled["note"]["title"] == "新标题"
     assert retitled["note"]["bodyMarkdown"] == "新正文"
+
+
+# ---------------------------------------------------------------------------
+# The idempotency key is refused at the owner, not by SQLite (#576)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("blank", ["", " ", "   ", "\t", "\n  "])
+def test_a_blank_idempotency_key_is_a_client_error_not_an_integrity_error(
+    db_path: Path, blank: str
+) -> None:
+    """``"   "`` is not a key.
+
+    The public wrappers already refused it, but ``create_note_in_tx`` /
+    ``update_note_in_tx`` are the owners the study-thread service and the agent's
+    ``note.create`` tool call directly. A blank key reached SQLite there and came
+    back as ``CHECK constraint failed: idempotency_key`` — a 500 for what is a
+    caller's input error.
+    """
+    with closing(database.get_connection(db_path)) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        with pytest.raises(note_service.NoteError) as raised:
+            note_service.create_note_in_tx(conn, title="标题", idempotency_key=blank)
+        assert raised.value.code == "INVALID_NOTE_INPUT"
+        conn.rollback()
+
+    created = note_service.create_note(db_path=db_path, title="标题", body_markdown="正文")
+    note_id = created["note"]["id"]
+
+    with closing(database.get_connection(db_path)) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        with pytest.raises(note_service.NoteError) as raised:
+            note_service.update_note_in_tx(
+                conn, note_id, expected_revision=1, body_markdown="新正文", idempotency_key=blank
+            )
+        assert raised.value.code == "INVALID_NOTE_INPUT"
+        conn.rollback()
+
+    # Nothing was written by either refusal.
+    assert _revisions(db_path, note_id) == [(1, "标题", "正文")]
+
+
+def test_a_blank_idempotency_key_never_reaches_the_revision_table(db_path: Path) -> None:
+    with closing(database.get_connection(db_path)) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        with pytest.raises(note_service.NoteError):
+            note_service.create_note_in_tx(conn, title="标题", idempotency_key="  ")
+        conn.rollback()
+
+    with closing(database.get_connection(db_path)) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM notes").fetchone()[0] == 0
+        assert conn.execute("SELECT COUNT(*) FROM note_revisions").fetchone()[0] == 0

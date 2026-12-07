@@ -109,22 +109,33 @@ def refresh_explainer(
     raw: str,
     sources_json: str | None,
     updated_at: str,
-) -> None:
-    """Archive the current envelope and advance it in the caller's transaction."""
-    conn.execute(
+) -> bool:
+    """Archive the current envelope and advance it in the caller's transaction.
+
+    ``revision`` is the compare-and-set token the caller read, not an estimate:
+    the archive key *and* the live-row update both name it, so a writer whose
+    expectation is stale either collides on ``<id>@<revision>`` (another writer
+    archived that revision) or matches no live row. Returns whether the live row
+    advanced; the caller owns the transaction, so a ``False`` here is answered by
+    the caller and not swallowed here.
+    """
+    archived = conn.execute(
         f"""
         INSERT INTO artifacts ({', '.join(_COLUMNS)})
         SELECT ?, {', '.join(_COLUMNS[1:])} FROM artifacts WHERE id = ?;
         """,
         (f"{artifact_id}@{revision}", artifact_id),
     )
-    conn.execute(
+    if archived.rowcount != 1:  # pragma: no cover - the caller re-checked the row
+        return False
+    updated = conn.execute(
         """
         UPDATE artifacts
            SET title = COALESCE(?, title), document_json = ?, raw = ?,
                sources_json = COALESCE(?, sources_json), updated_at = ?,
                revision = revision + 1
-         WHERE id = ?;
+         WHERE id = ? AND revision = ?;
         """,
-        (title, document_json, raw, sources_json, updated_at, artifact_id),
+        (title, document_json, raw, sources_json, updated_at, artifact_id, revision),
     )
+    return updated.rowcount == 1

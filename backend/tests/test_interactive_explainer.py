@@ -21,6 +21,8 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -1342,6 +1344,41 @@ def test_no_material_explanation_is_cached_per_thread_and_regenerable(
     assert len(model.calls) == 2
 
 
+def test_no_material_cache_misses_after_the_thread_revision_changes(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A rewritten thread must not serve the explanation of its old statement.
+
+    The no-material key is ``(thread id, thread revision)``, so the cache has to
+    miss on a revision bump. Hitting here would mean the key silently dropped the
+    revision again, and the learner would keep reading an explanation of a problem
+    statement they replaced.
+    """
+    _insert_thread(db_path)
+    model = _stub_model(monkeypatch, [NO_MATERIAL_RESPONSE, NO_MATERIAL_RESPONSE])
+
+    first = explainer.get_or_generate_unit_explanation(
+        study_thread_id=THREAD_ID, db_path=db_path
+    )
+    assert first["status"] == "generated"
+    assert len(model.calls) == 1
+
+    with database.connection(db_path) as conn:
+        conn.execute(
+            "UPDATE study_threads SET revision = revision + 1,"
+            " problem_statement = ? WHERE id = ?",
+            ("子网掩码和广播地址的关系是什么？", THREAD_ID),
+        )
+
+    after_rewrite = explainer.get_or_generate_unit_explanation(
+        study_thread_id=THREAD_ID, db_path=db_path
+    )
+
+    assert after_rewrite["status"] == "generated"
+    assert after_rewrite["artifact"]["artifactId"] != first["artifact"]["artifactId"]
+    assert len(model.calls) == 2
+
+
 def test_no_material_drops_anchors_a_disobedient_model_invents(
     db_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -2457,3 +2494,204 @@ def test_chapter_points_carry_no_source_bullets(db_path: Path) -> None:
     # The source's own markers are gone, so no block reads as a nested list.
     assert "- - " not in context
     assert "- * " not in context
+
+
+# ---------------------------------------------------------------------------
+# Cache identity and generation turns (#576)
+# ---------------------------------------------------------------------------
+
+#: A second, unrelated chapter. Its id is arbitrary; what matters is that it is a
+#: different chapter, so nothing about it depends on the first one being done.
+DOC_B = "doc-explainer-b"
+UNIT_B = "doc-explainer-rev1-lu-00082"
+UNIT_B_TITLE = "归并排序的合并步"
+
+
+def _insert_second_unit(path: Path) -> None:
+    with database.connection(path) as conn:
+        conn.execute(
+            "INSERT INTO documents (id, title, file_name, file_path, page_count,"
+            " status, created_at, updated_at, current_content_revision_id)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (DOC_B, "资料二", "资料二.md", "/tmp/资料二.md", 5, "ready", "t", "t", "rev1"),
+        )
+        conn.execute(
+            "INSERT INTO learning_units (id, document_id, title, summary,"
+            " key_points_json, difficulties_json, source_refs_json,"
+            " content_revision_id, status, created_at, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                UNIT_B,
+                DOC_B,
+                UNIT_B_TITLE,
+                "把两段有序序列合并成一段。",
+                json.dumps(["比较两段的首元素"], ensure_ascii=False),
+                json.dumps(["相等时取左边"], ensure_ascii=False),
+                json.dumps(UNIT_SOURCE_REFS, ensure_ascii=False),
+                "rev1",
+                "active",
+                "t",
+                "t",
+            ),
+        )
+        conn.execute(
+            "INSERT INTO chunks (id, document_id, page_start, page_end, section,"
+            " content, token_count, created_at) VALUES (?, ?, 3, 3, ?, ?, 20, 't')",
+            ("chunk-b-1", DOC_B, UNIT_B_TITLE, "比较中点后缩小到左半或右半。取中点是唯一的一步。"),
+        )
+
+
+class _BlockingModel:
+    """A model that parks the first chapter inside the call until released."""
+
+    def __init__(self, *, block_title: str, response: dict) -> None:
+        self.calls: list[tuple[str, str]] = []
+        self.entered = threading.Event()
+        self.release = threading.Event()
+        self._block_title = block_title
+        self._response = response
+
+    def answer_with_context(self, *, question: str, context: str, **kwargs) -> str:
+        self.calls.append((question, context))
+        if self._block_title in context:
+            self.entered.set()
+            assert self.release.wait(30), "the test never released the blocked model"
+        return json.dumps(self._response, ensure_ascii=False)
+
+
+def test_a_slow_chapter_does_not_block_another_chapter(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One chapter's model call must not make another chapter wait.
+
+    Generation used to run inside one of 64 shared shard locks, so any chapter
+    that hashed to the same shard waited out the whole model call — the only long
+    part of the request. Two different chapters are two different chapters.
+    """
+    _insert_second_unit(db_path)
+    model = _BlockingModel(block_title=UNIT_TITLE, response=INTERACTIVE_RESPONSE)
+    monkeypatch.setattr(model_access, "require_client", lambda: (model, "fake"))
+    monkeypatch.setattr(
+        model_access,
+        "resolve",
+        lambda: model_access.ModelAccess(ready=True, client=model, provenance="fake"),
+    )
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        slow = pool.submit(
+            explainer.get_or_generate_unit_explanation,
+            learning_unit_id=UNIT_ID,
+            db_path=db_path,
+        )
+        assert model.entered.wait(30), "the first chapter never reached the model"
+        fast = pool.submit(
+            explainer.get_or_generate_unit_explanation,
+            learning_unit_id=UNIT_B,
+            db_path=db_path,
+        )
+        try:
+            second = fast.result(timeout=15)
+        finally:
+            model.release.set()
+        first = slow.result(timeout=30)
+
+    assert first["status"] == "generated"
+    assert second["status"] == "generated", "the second chapter waited for the first"
+    assert second["artifact"]["artifactId"] != first["artifact"]["artifactId"]
+    assert len(model.calls) == 2
+
+
+def test_the_no_material_cache_follows_the_thread_revision(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A rewritten problem statement gets a new explanation, not the old one.
+
+    The no-material cache was keyed by the thread id alone, so the explanation of
+    the problem statement the learner had already replaced stayed a 0-token hit
+    forever. The thread's own row is the content in that mode (#576).
+    """
+    _insert_thread(db_path)
+    model = _stub_model(monkeypatch, [NO_MATERIAL_RESPONSE, NO_MATERIAL_RESPONSE])
+
+    first = explainer.get_or_generate_unit_explanation(
+        study_thread_id=THREAD_ID, db_path=db_path
+    )
+    assert first["status"] == "generated"
+    replay = explainer.get_or_generate_unit_explanation(
+        study_thread_id=THREAD_ID, db_path=db_path
+    )
+    assert replay["status"] == "cache_hit"
+    assert len(model.calls) == 1
+
+    # The learner rewrites the intent: the thread row's guarded revision moves.
+    with database.connection(db_path) as conn:
+        conn.execute(
+            "UPDATE study_threads SET revision = revision + 1, problem_statement = ?"
+            " WHERE id = ?",
+            ("子网掩码和 CIDR 前缀长度是什么关系？", THREAD_ID),
+        )
+
+    rewritten = explainer.get_or_generate_unit_explanation(
+        study_thread_id=THREAD_ID, db_path=db_path
+    )
+
+    assert rewritten["status"] == "generated"
+    assert rewritten["artifact"]["artifactId"] != first["artifact"]["artifactId"]
+    assert len(model.calls) == 2
+    # The new request was generated from the current text, not replayed.
+    assert "CIDR" in model.calls[1][1]
+
+
+def _static_document() -> dict[str, Any]:
+    return {
+        "complexity": explainer.COMPLEXITY_STATIC,
+        "materialScope": explainer.MATERIAL_SCOPE_MATERIAL,
+        "summaryMarkdown": "## 二分查找的边界\n\n另一台机器写的静态卡片 [原文 p.3]。",
+        "html": "",
+        "fallbackBlocks": [],
+        "stateSnapshotTemplate": explainer.SNAPSHOT_TEMPLATE,
+        "provenance": explainer.PROVENANCE_MODEL,
+    }
+
+
+def test_losing_the_insert_race_keeps_the_explicit_interactive_request(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A cross-process race must not turn "转为可交互演示" back into a static card.
+
+    The winner of the INSERT is re-read so a benign race is not a 500, but that
+    winner answered a request that did **not** force interactivity. Reporting it
+    as ``cache_hit`` told the client its explicit request was applied while the
+    row was still a static card (#576).
+    """
+    import sqlite3 as sqlite_module
+
+    _stub_model(monkeypatch, [INTERACTIVE_RESPONSE])
+    original = artifact_service.create_artifact
+
+    def racing_create(**kwargs):
+        # The other process installed a static card under the same id first.
+        original(
+            **{
+                **kwargs,
+                "document": _static_document(),
+                "raw": _static_document()["summaryMarkdown"],
+            }
+        )
+        raise sqlite_module.IntegrityError("UNIQUE constraint failed: artifacts.id")
+
+    monkeypatch.setattr(artifact_service, "create_artifact", racing_create)
+
+    result = explainer.get_or_generate_unit_explanation(
+        learning_unit_id=UNIT_ID, force_interactive=True, db_path=db_path
+    )
+
+    assert result["status"] == "regenerated"
+    assert result["complexity"] == explainer.COMPLEXITY_INTERACTIVE
+    assert result["artifact"]["revision"] == 2
+    assert result["artifact"]["document"]["complexity"] == explainer.COMPLEXITY_INTERACTIVE
+    # The archived revision still holds what the other process wrote.
+    archived = artifact_service.get_artifact(
+        result["artifact"]["artifactId"], revision=1, db_path=db_path
+    )
+    assert archived["document"]["complexity"] == explainer.COMPLEXITY_STATIC

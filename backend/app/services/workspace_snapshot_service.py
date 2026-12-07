@@ -190,6 +190,12 @@ def save_snapshot(
         existing = get_any_snapshot(conn)
 
         if existing is None:
+            if identifier != CURRENT_WORKSPACE_ALIAS:
+                # An empty store plus a real id is a stale client: the workspace
+                # was reset, or the id belongs to another install. Creating a row
+                # under it would silently fork the single workspace, so this is
+                # the same 404 the non-empty branch answers (#576).
+                raise WorkspaceError("RESOURCE_NOT_FOUND", "工作区不存在。", 404)
             if expected != 0:
                 # The caller believes a snapshot exists, but none does.
                 raise WorkspaceError(

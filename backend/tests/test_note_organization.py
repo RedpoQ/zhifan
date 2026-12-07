@@ -560,3 +560,58 @@ def test_folder_rows_cannot_be_self_parented_or_renumbered_by_sql(db_path: Path)
         with pytest.raises(sqlite3.IntegrityError, match="immutable"):
             conn.execute("UPDATE note_folders SET id = 'renamed' WHERE id = ?", (folder["id"],))
         conn.rollback()
+
+
+# ---------------------------------------------------------------------------
+# The counts a folder/tag write reports (#576)
+# ---------------------------------------------------------------------------
+
+
+def test_renaming_a_folder_reports_the_live_notes_inside_it(db_path: Path) -> None:
+    """A rename answers with the same ``noteCount`` the folder listing shows.
+
+    It used to answer 0 for every folder, so a client that replaced its list row
+    with the response showed an empty folder after a rename.
+    """
+    folder = note_service.create_note_folder(db_path=db_path, name="算法")
+    for title in ("二分查找", "快速排序"):
+        note = _note(db_path, title=title, body=f"{title} 的正文")
+        note_service.move_note_to_folder(note["id"], db_path=db_path, folder_id=folder["id"])
+
+    renamed = note_service.rename_note_folder(folder["id"], db_path=db_path, name="排序")
+
+    assert renamed["name"] == "排序"
+    assert renamed["noteCount"] == 2
+    listed = next(
+        item
+        for item in note_service.list_note_folders(db_path=db_path)["items"]
+        if item["id"] == folder["id"]
+    )
+    assert listed["noteCount"] == renamed["noteCount"]
+
+
+def test_a_deleted_note_is_not_counted_as_moved_or_detached(db_path: Path) -> None:
+    """Soft-deleted notes are not notes the learner can see losing a folder or tag."""
+    folder = note_service.create_note_folder(db_path=db_path, name="要删的")
+    tag = note_service.create_note_tag(db_path=db_path, name="算法")
+    live = _note(db_path, title="留下的", body="正文一")
+    gone = _note(db_path, title="删掉的", body="正文二")
+    for note in (live, gone):
+        note_service.move_note_to_folder(note["id"], db_path=db_path, folder_id=folder["id"])
+        note_service.set_note_tags(note["id"], db_path=db_path, tag_ids=[tag["id"]])
+    note_service.soft_delete_note(gone["id"], db_path=db_path)
+
+    deleted_tag = note_service.delete_note_tag(tag["id"], db_path=db_path)
+    deleted_folder = note_service.delete_note_folder(folder["id"], db_path=db_path)
+
+    assert deleted_tag["detachedNoteCount"] == 1
+    assert deleted_folder["movedNoteCount"] == 1
+    # The deleted note keeps the placement and the tag it had: nothing rewrote it.
+    with closing(database.get_connection(db_path)) as conn:
+        row = get_note_view(conn, gone["id"])
+        assert row is not None
+        assert row["folder_id"] == folder["id"]
+        assert conn.execute(
+            "SELECT COUNT(*) FROM note_tag_relations WHERE note_id = ?", (gone["id"],)
+        ).fetchone()[0] == 0
+    assert note_service.get_note(live["id"], db_path=db_path)["folderId"] is None

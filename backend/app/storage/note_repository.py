@@ -351,13 +351,13 @@ def soft_delete_note_folder(
 
 
 def clear_folder_for_notes(conn: sqlite3.Connection, folder_id: str) -> int:
-    """Move every note in a folder to "未整理" (``folder_id = NULL``).
+    """Move every *live* note in a folder to "未整理" (``folder_id = NULL``).
 
-    Not part of a note's content, so ``updated_at`` (last content change) stays as
-    it is: a folder deletion must not reshuffle the note list.
+    Not part of a note's content, so ``updated_at`` stays as it is. A soft-deleted
+    note keeps its link and is not counted, so the count is "live notes moved" (#576).
     """
     cursor = conn.execute(
-        "UPDATE notes SET folder_id = NULL WHERE folder_id = ?;", (folder_id,)
+        "UPDATE notes SET folder_id = NULL WHERE folder_id = ? AND deleted_at IS NULL;", (folder_id,)
     )
     return cursor.rowcount
 

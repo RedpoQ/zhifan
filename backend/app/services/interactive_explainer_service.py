@@ -29,11 +29,13 @@ Boundary and safety rules encoded here:
   is a closed set ``openui``/``lesson``), projected back to the domain kind on
   read. Both ``interactive`` and ``static_card`` use the same renderer; the
   document's ``complexity`` field carries the distinction. The cache id is
-  deterministic per (learning unit, content revision), so a restart reads the
-  same row and a repeated request is a 0-token cache hit. The demo *shape* is
-  part of the hit key instead (``_demo_cache_key``): a row stored before #435
-  has no ``demoShape``, so an explicit force-interactive request regenerates it
-  once rather than serving the old paging demo forever;
+  deterministic per (learning unit, content revision) — or per (thread, thread
+  revision) in no-material mode, because that thread row is the only content
+  there is — so a restart reads the same row and a repeated request is a 0-token
+  cache hit. The demo *shape* is part of the hit key instead
+  (``_demo_cache_key``): a row stored before #435 has no ``demoShape``, so an
+  explicit force-interactive request regenerates it once rather than serving the
+  old paging demo forever;
 * the executable ``<script>`` is a **frozen constant**; the validator full-matches
   it. Step data lives in a ``<script type="application/json">`` data node (a
   non-executable position) and is validated as JSON. Tags/attributes are
@@ -109,19 +111,31 @@ from app.services.explainer_demo_contract import (
     validate_data_demo,
     validate_demo_fields,
 )
-from app.services.explainer_demo_script import (
-    EXECUTABLE_SCRIPT,
-    EXECUTABLE_SCRIPT_SHA256,
-)
+from app.services.explainer_demo_script import EXECUTABLE_SCRIPT_SHA256
 from app.services.explainer_demo_templates import (
-    CONTENT_SECURITY_POLICY,
     SNAPSHOT_TEMPLATE,
     THEME_VARIABLES,
     TRUSTED_STYLE_SHA256,
     render_mechanism_html,
     render_param_html,
     render_steps_html,
+)
+from app.services.explainer_document import (
+    COMPLEXITIES,
+    COMPLEXITY_INTERACTIVE,
+    COMPLEXITY_STATIC,
+    CONTENT_SECURITY_POLICY,
+    EXECUTABLE_SCRIPT,
+    HEIGHT_MESSAGE_TYPE,
+    MATERIAL_SCOPES,
+    MATERIAL_SCOPE_MATERIAL,
+    MATERIAL_SCOPE_NONE,
+    PARENT_SNAPSHOT_MESSAGE_TYPE,
+    SNAPSHOT_MESSAGE_TYPE,
+    ExplainerHTMLParser,
     trusted_style,
+    validate_explainer_document,
+    validate_interactive_html,
 )
 from app.services.llm_client import LLMClientError, LLMRequestError, LLMResponseError
 from app.storage import database as storage_database
@@ -134,47 +148,53 @@ from app.storage.study_thread_repository import get_thread
 #: cannot invent a code the frozen contract does not have.
 ExplainerError = artifact_service.ArtifactError
 
-#: A fixed number of sharded in-process locks keyed by the deterministic cache
-#: id. They make "re-check cache → generate → store" atomic for concurrent first
-#: requests in this process, so a chapter is explained by exactly one model call
-#: and one row. (A cross-process race is still handled at the DB in
-#: ``_store_explainer`` by re-reading the winner after a unique collision.)
-_CACHE_LOCK_SHARDS = 64
-_CACHE_LOCKS = tuple(threading.Lock() for _ in range(_CACHE_LOCK_SHARDS))
+#: In-process single flight, one *turn* per deterministic cache id. The turn is
+#: what makes "re-check cache → generate → store" exclusive for concurrent
+#: requests of the same chapter, so that chapter is explained by exactly one
+#: model call and one row.
+#:
+#: It is deliberately **not** a lock held across the model call. A shard lock
+#: keyed by a 1/64 hash made one slow generation block every other chapter that
+#: landed on the same shard, and the model call is the only long part; the turn
+#: here is a registry entry, taken and released in a short critical section, and
+#: the waiting request sleeps on that entry's event instead of on a shared lock.
+#: (A cross-process race is still handled at the DB in ``_store_explainer`` by
+#: re-reading the winner after a unique collision.)
+_TURN_REGISTRY_LOCK = threading.Lock()
+_TURNS: dict[str, threading.Event] = {}
+
+#: How long a request that lost the turn waits for the holder before retrying.
+#: A generation takes as long as the model takes, so this is a poll interval, not
+#: a deadline: the waiter re-reads the cache after every wait and answers from it.
+_TURN_POLL_SECONDS = 0.05
 
 
-def _cache_lock(artifact_id: str) -> threading.Lock:
-    suffix = artifact_id.rsplit("_", 1)[-1]
-    try:
-        shard = int(suffix[:8], 16) % _CACHE_LOCK_SHARDS
-    except ValueError:  # pragma: no cover - ids are always hex by construction
-        shard = 0
-    return _CACHE_LOCKS[shard]
+def _begin_turn(artifact_id: str) -> threading.Event | None:
+    """Take this cache id's turn, or return the event of the one already running.
+
+    ``None`` means the caller owns the turn and must call :func:`_end_turn`
+    afterwards (including on failure); an :class:`threading.Event` means another
+    request is generating the same chapter right now and this caller should wait
+    for it and then re-read the cache instead of calling the model twice.
+    """
+    with _TURN_REGISTRY_LOCK:
+        running = _TURNS.get(artifact_id)
+        if running is not None:
+            return running
+        _TURNS[artifact_id] = threading.Event()
+        return None
 
 
-COMPLEXITY_INTERACTIVE = "interactive"
-COMPLEXITY_STATIC = "static_card"
-COMPLEXITIES = (COMPLEXITY_INTERACTIVE, COMPLEXITY_STATIC)
+def _end_turn(artifact_id: str) -> None:
+    """Release the turn and wake every request waiting on it."""
+    with _TURN_REGISTRY_LOCK:
+        finished = _TURNS.pop(artifact_id, None)
+    if finished is not None:
+        finished.set()
+
 
 PROVENANCE_MODEL = "model"
 PROVENANCE_FALLBACK = "deterministic_fallback"
-
-#: Whether an explainer is grounded in the user's material. ``material`` means a
-#: current learning unit was resolved (原文引用/页码可用); ``none`` means the
-#: thread has no bound material and the explanation is general knowledge. This
-#: marker is decided **only** by :func:`material_scope_of` / :func:`_resolve_binding`
-#: and stored on the document; nothing else re-derives it (contract §5).
-MATERIAL_SCOPE_MATERIAL = "material"
-MATERIAL_SCOPE_NONE = "none"
-MATERIAL_SCOPES = (MATERIAL_SCOPE_MATERIAL, MATERIAL_SCOPE_NONE)
-
-SNAPSHOT_MESSAGE_TYPE = "zhifan:explainer-snapshot"
-HEIGHT_MESSAGE_TYPE = "zhifan:explainer-height"
-#: Additive channel for the current parent window: it listens for
-#: ``zhifan:explainer:snapshot`` and appends ``summary`` to the note. The frozen
-#: script emits it only from its own button click, so a parent that also appends
-#: immediately does not receive an unsolicited duplicate.
-PARENT_SNAPSHOT_MESSAGE_TYPE = "zhifan:explainer:snapshot"
 
 logger = logging.getLogger(__name__)
 
@@ -377,11 +397,21 @@ def _artifact_id_for(binding: Mapping[str, Any]) -> str:
     """The deterministic cache id for this binding.
 
     A bound chapter keeps its per-(unit, revision) id; a no-material thread is
-    keyed by the thread itself, because there is no chapter identity to key on
-    and the thread's own record is what the explanation is about.
+    keyed by the thread **and its revision**, because there is no chapter
+    identity to key on: the thread's own problem statement, topic and draft are
+    what the explanation is about, and every one of those changes under a new
+    ``study_threads.revision``. Without it the key was the thread id alone, so a
+    thread whose problem statement the learner rewrote kept serving the
+    explanation of the text it no longer had.
+
+    The thread revision comes from the binding's own row (``_resolve_binding``
+    reads it in the same snapshot); ``None`` means a row that predates the
+    column, which cannot happen for ``study_threads`` (0020 created it).
     """
     if binding.get("materialScope") == MATERIAL_SCOPE_NONE:
-        payload = f"explainer:thread:{binding['bindingId']}"
+        thread = binding.get("thread")
+        revision = thread.get("revision") if isinstance(thread, Mapping) else None
+        payload = f"explainer:thread:{binding['bindingId']}:r{revision}"
         return f"art_{hashlib.sha256(payload.encode('utf-8')).hexdigest()[:32]}"
     return _cache_artifact_id(binding["unit"])
 
@@ -795,11 +825,11 @@ def _fallback_blocks(summary_markdown: str, points: list[str]) -> list[dict[str,
 # template module renders; this module keeps the contract, the parse, the cache
 # and the second-gate validator, which still reads the frozen bytes below.
 
-#: Aliases kept for this module's own validator and for the existing callers.
+#: Kept for this module's own projection and for the existing callers.
+_render_interactive_html = render_steps_html
 _EXECUTABLE_SCRIPT = EXECUTABLE_SCRIPT
 _CONTENT_SECURITY_POLICY = CONTENT_SECURITY_POLICY
 _trusted_style = trusted_style
-_render_interactive_html = render_steps_html
 
 #: Scripts written by earlier releases from the same trusted template. A cached
 #: row whose script digest matches one of these can be *projected* to the current
@@ -814,248 +844,6 @@ _TRUSTED_LEGACY_EXECUTABLE_SCRIPT_SHA256 = frozenset(
         "3e224cdb40877dea36e201d4721f5d01e3099f41b78457362aae51e88b01037f",
     }
 )
-
-
-# ---------------------------------------------------------------------------
-# Strict static validation (positive allowlist + frozen script full match)
-# ---------------------------------------------------------------------------
-
-_ALLOWED_TAGS = {
-    "html", "head", "meta", "title", "style", "body",
-    "div", "h1", "h2", "h3", "p", "span", "strong", "em",
-    "ul", "ol", "li", "br", "button", "input", "label", "section",
-    "script", "table", "thead", "tbody", "tr", "th", "td",
-    # The mechanism diagram (#435): the only SVG the generator can emit.
-    "svg", "g", "line", "rect", "polygon", "path", "text",
-}
-
-_GLOBAL_ATTRS = {"id", "class", "role", "title", "aria-label", "lang"}
-
-#: Presentation attributes are allowed instead of a ``style`` attribute: the
-#: style block is frozen, and the generator computes every coordinate.
-_TAG_ATTRS: dict[str, set[str]] = {
-    "meta": {"charset", "name", "content", "http-equiv"},
-    "input": {"type", "min", "max", "step", "value"},
-    "button": {"type"},
-    "script": {"type"},
-    "svg": {"viewbox", "width", "height"},
-    "g": {"data-after", "visibility", "transform"},
-    "line": {"x1", "y1", "x2", "y2", "stroke", "stroke-width", "stroke-dasharray"},
-    "rect": {"x", "y", "width", "height", "rx", "fill", "stroke"},
-    "polygon": {"points", "fill"},
-    "path": {"d", "fill", "stroke", "stroke-width"},
-    "text": {
-        "x",
-        "y",
-        "font-size",
-        "font-weight",
-        "fill",
-        "text-anchor",
-    },
-}
-
-_FORBIDDEN_CSS_TOKENS = (
-    "@import", "url(", "expression(", "behavior:", "javascript:",
-    "http://", "https://", "//", "data:",
-)
-
-_POST_MESSAGE_RE = re.compile(r"(?P<receiver>[A-Za-z_][\w.]*)\s*\.\s*postMessage\s*\(")
-_MESSAGE_TYPE_RE = re.compile(r"zhifan:[a-zA-Z0-9_:-]+")
-
-
-class _ExplainerHTMLParser(HTMLParser):
-    def __init__(self) -> None:
-        super().__init__(convert_charrefs=True)
-        self.errors: list[str] = []
-        self.executable_scripts: list[str] = []
-        self.data_scripts: list[str] = []
-        self.styles: list[str] = []
-        self.csp_metas: list[tuple[str | None, bool]] = []
-        self._assets_started = False
-        self._in_executable_script = False
-        self._in_data_script = False
-        self._in_style = False
-
-    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        tag = tag.lower()
-        keys = [key.lower() for key, _value in attrs]
-        if len(keys) != len(set(keys)):
-            self.errors.append(f"<{tag}> 存在重复属性")
-        attr_map = {key.lower(): value for key, value in attrs}
-        if tag not in _ALLOWED_TAGS:
-            self.errors.append(f"不允许的标签 <{tag}>")
-        allowed = _TAG_ATTRS.get(tag, set()) | _GLOBAL_ATTRS
-        for key in attr_map:
-            if key not in allowed:
-                self.errors.append(f"<{tag}> 不允许属性 {key}")
-        if tag == "meta":
-            http_equiv = attr_map.get("http-equiv")
-            if http_equiv is not None:
-                if str(http_equiv).strip().lower() != "content-security-policy":
-                    self.errors.append(
-                        f"meta http-equiv 只允许 Content-Security-Policy，收到 {http_equiv}"
-                    )
-                else:
-                    self.csp_metas.append((attr_map.get("content"), self._assets_started))
-        if tag == "input":
-            if attr_map.get("type") not in (None, "range"):
-                self.errors.append("input 只允许 type=range")
-        if tag == "button":
-            if attr_map.get("type") not in (None, "button"):
-                self.errors.append("button 只允许 type=button")
-        if tag == "script":
-            if attr_map.get("src"):
-                self.errors.append("script 不允许 src 外链")
-            script_type = attr_map.get("type")
-            if script_type in (None, "text/javascript"):
-                self._in_executable_script = True
-            elif script_type == "application/json":
-                self._in_data_script = True
-            else:
-                self.errors.append("script type 只允许 application/json 或 text/javascript")
-        elif tag == "style":
-            self._in_style = True
-        if tag in ("style", "script"):
-            self._assets_started = True
-
-    def handle_endtag(self, tag: str) -> None:
-        tag = tag.lower()
-        if tag == "script":
-            self._in_executable_script = False
-            self._in_data_script = False
-        elif tag == "style":
-            self._in_style = False
-
-    def handle_data(self, data: str) -> None:
-        if self._in_executable_script:
-            self.executable_scripts.append(data)
-        elif self._in_data_script:
-            self.data_scripts.append(data)
-        elif self._in_style:
-            self.styles.append(data)
-
-
-def _validate_executable_script(script: str) -> None:
-    """Positive freeze: the executable script must match the constant byte-for-byte."""
-    if script != _EXECUTABLE_SCRIPT:
-        raise ValueError("可执行 script 与固定可信脚本不一致。")
-
-    # Belt-and-suspenders on the frozen script itself: only the parent window,
-    # only the two whitelisted message types.
-    receivers = [match.group("receiver") for match in _POST_MESSAGE_RE.finditer(script)]
-    for receiver in receivers:
-        if receiver not in ("window.parent", "parent"):
-            raise ValueError(f"postMessage 只允许发给父窗，收到 {receiver}")
-    allowed_types = (
-        SNAPSHOT_MESSAGE_TYPE,
-        PARENT_SNAPSHOT_MESSAGE_TYPE,
-        HEIGHT_MESSAGE_TYPE,
-    )
-    for message_type in _MESSAGE_TYPE_RE.findall(script):
-        if message_type not in allowed_types:
-            raise ValueError(f"不支持的 postMessage 类型：{message_type}")
-
-
-def _validate_data_script(raw: str) -> None:
-    """The declarative data node must be valid JSON with the shape it declares."""
-    try:
-        data = json.loads(raw)
-    except (TypeError, ValueError) as exc:
-        raise ValueError("explainer-data 必须是合法 JSON。") from exc
-    if not isinstance(data, Mapping):
-        raise ValueError("explainer-data 必须是 JSON 对象。")
-    if not isinstance(data.get("title"), str):
-        raise ValueError("explainer-data 缺少 title。")
-    if data.get("shape") in (DEMO_SHAPE_MECHANISM, DEMO_SHAPE_PARAM):
-        validate_data_demo(data)
-        return
-    if not isinstance(data.get("steps"), list):
-        raise ValueError("explainer-data 缺少 title 或 steps。")
-
-
-def _validate_style(style: str) -> None:
-    """Positive freeze: the style block must match the trusted template exactly."""
-    if style != _trusted_style():
-        raise ValueError("style 与固定可信样式不一致。")
-    # Keep the explicit token denials as belt-and-suspenders documentation.
-    for token in _FORBIDDEN_CSS_TOKENS:
-        if token in style:
-            raise ValueError(f"style 含禁用内容：{token}")
-
-
-def _validate_csp_meta(parser: _ExplainerHTMLParser) -> None:
-    """Exactly one CSP meta, byte-equal to the trusted policy, before assets."""
-    if not parser.csp_metas:
-        raise ValueError("缺少 Content-Security-Policy meta。")
-    if len(parser.csp_metas) > 1:
-        raise ValueError("Content-Security-Policy meta 只能出现一次。")
-    content, assets_started = parser.csp_metas[0]
-    if content != _CONTENT_SECURITY_POLICY:
-        raise ValueError("Content-Security-Policy meta 与可信策略不一致。")
-    if assets_started:
-        raise ValueError("Content-Security-Policy meta 必须位于 style/script 之前。")
-
-
-def validate_interactive_html(html: str) -> None:
-    """Refuse anything the frozen template would not emit (defense in depth).
-
-    Acceptance verifies *defence logic*: external scripts/resources,
-    ``fetch``/``XMLHttpRequest``/``WebSocket``, ``document.cookie`` and
-    ``parent``/``top`` overreach are refused by the tag/attribute allowlist and
-    the frozen-script full match. It is not an obfuscation-proof sandbox — the
-    generator is the only producer, and this validator is the second gate in
-    front of persistence.
-    """
-    if not isinstance(html, str) or not html.strip():
-        raise ValueError("html 不能为空。")
-    parser = _ExplainerHTMLParser()
-    try:
-        parser.feed(html)
-        parser.close()
-    except Exception as exc:  # pragma: no cover - parser is tolerant by design
-        raise ValueError(f"HTML 无法解析：{exc}") from exc
-    if parser.errors:
-        raise ValueError("；".join(parser.errors))
-    _validate_csp_meta(parser)
-    if len(parser.executable_scripts) != 1:
-        raise ValueError("必须且只能有一个可执行 <script> 元素。")
-    if len(parser.data_scripts) != 1:
-        raise ValueError("必须且只能有一个 explainer-data <script> 元素。")
-    _validate_executable_script(parser.executable_scripts[0])
-    _validate_data_script(parser.data_scripts[0])
-    for style in parser.styles:
-        _validate_style(style)
-
-
-def validate_explainer_document(document: Any) -> None:
-    """The full interactive_html ``document`` shape, before persistence."""
-    if not isinstance(document, Mapping):
-        raise ValueError("interactive_html 的 document 必须是对象。")
-    complexity = document.get("complexity")
-    if complexity not in COMPLEXITIES:
-        raise ValueError("complexity 必须是 interactive 或 static_card。")
-    material_scope = document.get("materialScope")
-    if material_scope is not None and material_scope not in MATERIAL_SCOPES:
-        raise ValueError("materialScope 必须是 material 或 none。")
-    summary_markdown = document.get("summaryMarkdown")
-    if not isinstance(summary_markdown, str) or not summary_markdown.strip():
-        raise ValueError("summaryMarkdown 不能为空。")
-    fallback_blocks = document.get("fallbackBlocks")
-    if not isinstance(fallback_blocks, list) or any(
-        not isinstance(block, Mapping) for block in fallback_blocks
-    ):
-        raise ValueError("fallbackBlocks 必须是对象数组。")
-    template = document.get("stateSnapshotTemplate")
-    if not isinstance(template, str):
-        raise ValueError("stateSnapshotTemplate 必须是字符串。")
-    html = document.get("html")
-    if not isinstance(html, str):
-        raise ValueError("html 必须是字符串。")
-    if complexity == COMPLEXITY_INTERACTIVE and not html.strip():
-        raise ValueError("interactive 的 html 不能为空。")
-    validate_demo_fields(document, complexity=complexity, has_html=bool(html.strip()))
-    if html.strip():
-        validate_interactive_html(html)
 
 
 # ---------------------------------------------------------------------------
@@ -1079,11 +867,20 @@ def _store_explainer(
     demo_fallback_reason: str | None = None,
     citations: object = None,
     rendered_text: str = "",
+    force_interactive: bool = False,
 ) -> tuple[dict[str, Any], str]:
     """Persist one *single* cache record per (chapter, revision).
 
-    Regeneration advances the current revision under the deterministic id.
-    Readers with a pinned revision can still retrieve the previous envelope.
+    Regeneration advances the current revision under the deterministic id with
+    that revision as the compare-and-set token: a second writer either loses the
+    CAS or has already produced an answer this caller can use, and neither case
+    silently overwrites the other's envelope.
+
+    ``force_interactive`` is the caller's demand, not the model's choice. It
+    decides one thing here: when the INSERT loses a cross-process race to a row
+    that is *not* interactive, that row cannot answer this request, so it is
+    refreshed instead of reported as a cache hit (#576).
+
     ``demo_shape=None`` writes a row without ``demoShape``, which is exactly what
     a pre-#435 build stored; only tests use it to reproduce such a row.
     """
@@ -1114,15 +911,17 @@ def _store_explainer(
 
     existing = _try_get_cache(binding, db_path)
     if existing is not None:
-        view = artifact_service.update_artifact(
+        return _refresh_explainer(
             artifact_id=artifact_id,
-            title=title,
+            existing=existing,
+            binding=binding,
+            force_interactive=force_interactive,
             document=document,
-            raw=summary_markdown,
+            title=title,
+            summary_markdown=summary_markdown,
             sources=sources,
             db_path=db_path,
-        )
-        return view, "regenerated"
+        ), "regenerated"
 
     try:
         view = artifact_service.create_artifact(
@@ -1143,8 +942,78 @@ def _store_explainer(
         winner = _try_get_cache(binding, db_path)
         if winner is None:
             raise
+        if force_interactive and _document_complexity(winner) != COMPLEXITY_INTERACTIVE:
+            # The winner answered a request that did *not* ask for interactivity.
+            # Returning it as a cache hit would report the caller's explicit
+            # "转为可交互演示" as done while the row is still a static card, so
+            # refresh that row under its own revision instead.
+            return _refresh_explainer(
+                artifact_id=artifact_id,
+                existing=winner,
+                binding=binding,
+                force_interactive=force_interactive,
+                document=document,
+                title=title,
+                summary_markdown=summary_markdown,
+                sources=sources,
+                db_path=db_path,
+            ), "regenerated"
         return winner, "cache_hit"
     return view, "generated"
+
+
+#: How many compare-and-set attempts a refresh makes. One retry is enough to
+#: answer a revision that moved once; a third loss is reported instead of looping.
+_REFRESH_ATTEMPTS = 2
+
+
+def _refresh_explainer(
+    *,
+    artifact_id: str,
+    existing: Mapping[str, Any],
+    binding: Mapping[str, Any],
+    force_interactive: bool,
+    document: Mapping[str, Any],
+    title: str,
+    summary_markdown: str,
+    sources: object,
+    db_path: Path | str,
+) -> dict[str, Any]:
+    """Refresh the cached row with its revision as the compare-and-set token.
+
+    A lost CAS is not silently retried: the winner is re-read first, and if it
+    already answers this request it is returned as the hit it is. Only a winner
+    that still needs generating (a static card under an explicit interactive
+    request, or an explicit ``regenerate``) makes this caller write again, once.
+    A second loss is the domain ``REVISION_CONFLICT``, which the API maps to 409.
+    """
+    winner = existing
+    for _attempt in range(_REFRESH_ATTEMPTS):
+        try:
+            return artifact_service.update_artifact(
+                artifact_id=artifact_id,
+                title=title,
+                document=document,
+                raw=summary_markdown,
+                sources=sources,
+                expected_revision=int(winner["revision"]),
+                db_path=db_path,
+            )
+        except artifact_service.ArtifactError as exc:
+            if exc.code != "REVISION_CONFLICT":
+                raise
+            reread = _try_get_cache(binding, db_path)
+            if reread is None:  # pragma: no cover - a conflict means a row exists
+                raise
+            if not _needs_generation(
+                reread,
+                binding=binding,
+                force_interactive=force_interactive,
+                regenerate=False,
+            ):
+                return reread
+            winner = reread
+    raise ExplainerError("REVISION_CONFLICT", "交互内容版本反复变化，请重试。", 409)
 
 
 def _step_texts(steps: Any) -> list[str]:
@@ -1223,7 +1092,7 @@ def _project_known_script(html: str) -> str:
     """
     if not html.strip():
         return ""
-    parser = _ExplainerHTMLParser()
+    parser = ExplainerHTMLParser()
     try:
         parser.feed(html)
         parser.close()
@@ -1435,22 +1304,42 @@ def get_or_generate_unit_explanation(
         return _response("cache_hit", cached)
 
     artifact_id = _artifact_id_for(binding)
-    with _cache_lock(artifact_id):
-        # Re-check inside the lock: a concurrent first request may have just
-        # written the row while this one waited. Then this is a 0-token hit.
-        cached = _try_get_cache(binding, resolved_db_path)
-        if not _needs_generation(
-            cached,
-            binding=binding,
-            force_interactive=force_interactive,
-            regenerate=regenerate,
-        ):
-            return _response("cache_hit", cached)
-        return _generate_and_store(
-            binding=binding,
-            force_interactive=force_interactive,
-            db_path=resolved_db_path,
-        )
+    while True:
+        running = _begin_turn(artifact_id)
+        if running is not None:
+            # Same chapter is being generated right now by another request. Wait
+            # for that turn instead of calling the model a second time, then
+            # re-read: the holder either wrote the row (a 0-token hit) or failed
+            # (this request takes its own turn). The wait is on that turn's own
+            # event, not on a shard lock shared with unrelated chapters.
+            running.wait(_TURN_POLL_SECONDS)
+            cached = _try_get_cache(binding, resolved_db_path)
+            if not _needs_generation(
+                cached,
+                binding=binding,
+                force_interactive=force_interactive,
+                regenerate=regenerate,
+            ):
+                return _response("cache_hit", cached)
+            continue
+        try:
+            # Re-check with the turn held: a request that just finished may have
+            # written the row while this one was waiting.
+            cached = _try_get_cache(binding, resolved_db_path)
+            if not _needs_generation(
+                cached,
+                binding=binding,
+                force_interactive=force_interactive,
+                regenerate=regenerate,
+            ):
+                return _response("cache_hit", cached)
+            return _generate_and_store(
+                binding=binding,
+                force_interactive=force_interactive,
+                db_path=resolved_db_path,
+            )
+        finally:
+            _end_turn(artifact_id)
 
 
 def _generate_and_store(
@@ -1461,11 +1350,12 @@ def _generate_and_store(
 ) -> dict[str, Any]:
     """Call the model and persist the single cache record.
 
-    Always invoked while holding the per-cache shard lock. A model failure
-    propagates unchanged (``model_access.ModelUnavailable`` /
-    :class:`ExplainerError`): the caller reports it and this function writes
-    nothing, so no stand-in artifact can appear and an existing row is left
-    untouched.
+    Always invoked while holding this cache id's turn (``_begin_turn``) — the
+    turn is a registry entry, not a lock held across the model call, so one slow
+    chapter does not block another. A model failure propagates unchanged
+    (``model_access.ModelUnavailable`` / :class:`ExplainerError`): the caller
+    reports it and this function writes nothing, so no stand-in artifact can
+    appear and an existing row is left untouched.
     """
     data = _call_model(binding, force_interactive=force_interactive, db_path=db_path)
     complexity = data["complexity"]
@@ -1530,6 +1420,7 @@ def _generate_and_store(
         demo_fallback_reason=demo_fallback_reason,
         citations=data.get("citations"),
         rendered_text=rendered_text,
+        force_interactive=force_interactive,
     )
     return _response(status, view)
 
