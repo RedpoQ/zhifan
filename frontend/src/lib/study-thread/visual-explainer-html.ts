@@ -1,3 +1,4 @@
+import { judgedVerdictAnswer } from '@/lib/verdict-labels'
 import type { ReviewFeedback } from '@/lib/clients/review'
 import type { ChallengeSubmission, StudyThreadBundle } from '@/lib/clients/study-threads'
 
@@ -135,7 +136,7 @@ export function buildStudyThreadExplainerHtml(
                   <p><strong>正式判定：</strong>${escapeHtml(
                     sub.formalJudgement.source === 'not_judged'
                       ? '未判定（无冻结评分标准 · unverified）'
-                      : `${sub.formalJudgement.result} (${sub.formalJudgement.source})`,
+                      : `${judgedVerdictAnswer(sub.formalJudgement.result) ?? '未自动判定'}`,
                   )}</p>
                   ${fb ? `<p><strong>模型点评：</strong>${escapeHtml(fb.body)}</p>` : '<p class="muted">暂无模型点评。</p>'}
                 </div>

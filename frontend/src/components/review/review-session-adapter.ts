@@ -95,6 +95,7 @@ export class ReviewSessionAdapter implements ViewAdapter {
   private state: ReviewViewState = initialState()
   private ref: ContentRef | null = null
   private requestId = 0
+  private pendingWrite: { intent: string; result: Promise<void> } | null = null
   /** 已经尝试过自动开始的那几个 `会话@revision`，避免失败后无限重试。 */
   private readonly activationAttempts = new Set<string>()
 
@@ -217,8 +218,10 @@ export class ReviewSessionAdapter implements ViewAdapter {
   private async refresh(): Promise<boolean> {
     const sessionId = this.readySession()?.id ?? this.state.sessionId
     if (!sessionId) return false
+    const token = this.requestId
     try {
       const { session, suggestion } = await this.readSession(sessionId)
+      if (token !== this.requestId) return false
       this.applySession(session, suggestion)
       return true
     } catch {
@@ -231,30 +234,40 @@ export class ReviewSessionAdapter implements ViewAdapter {
   private async refreshSuggestion(): Promise<void> {
     const session = this.readySession()
     if (!session) return
+    const token = this.requestId
     try {
       const suggestion = await getReviewNextSuggestion(session.id)
-      this.applySession(session, suggestion)
+      if (token === this.requestId) this.applySession(session, suggestion)
     } catch {
       // 建议读不到时保留现有面板，不影响会话。
     }
   }
 
-  private async runWrite(work: () => Promise<void>): Promise<void> {
-    if (this.write.pending) return
-    this.setWrite({ pending: true, error: null })
-    try {
-      await work()
-    } catch (reason) {
-      this.setWrite({ pending: false, error: reviewWriteFailure(reason) })
-      // 409 的两个码表示「本页拿的会话状态已经不对」：读回真实状态，别让用户
-      // 在过期页面上继续点。
-      const code = reason instanceof ReviewApiError ? reason.code : null
-      if (code === 'REVISION_CONFLICT' || code === 'INVALID_SESSION_TRANSITION') {
-        await this.refresh()
-      }
-      return
+  private runWrite(intent: string, work: (isCurrent: () => boolean) => Promise<void>): Promise<void> {
+    if (this.pendingWrite) {
+      return this.pendingWrite.intent === intent ? this.pendingWrite.result : Promise.resolve()
     }
-    this.setWrite({ pending: false, error: null })
+    const token = this.requestId
+    const isCurrent = () => token === this.requestId
+    const result = Promise.resolve().then(async () => {
+      if (!isCurrent()) return
+      try {
+        await work(isCurrent)
+        if (isCurrent()) this.setWrite(IDLE_WRITE)
+      } catch (reason) {
+        if (!isCurrent()) return
+        this.setWrite({ pending: false, error: reviewWriteFailure(reason) })
+        const code = reason instanceof ReviewApiError ? reason.code : null
+        if (code === 'REVISION_CONFLICT' || code === 'INVALID_SESSION_TRANSITION') {
+          await this.refresh()
+        }
+      }
+    }).finally(() => {
+      if (this.pendingWrite?.result === result) this.pendingWrite = null
+    })
+    this.pendingWrite = { intent, result }
+    this.setWrite({ pending: true, error: null })
+    return result
   }
 
   readContext(): { paneId: string; tabId: string; resource: ContentRef; expectedRevision?: number } | null {
@@ -305,9 +318,9 @@ export class ReviewSessionAdapter implements ViewAdapter {
     const attempt = `${session.id}@${session.revision}`
     if (this.activationAttempts.has(attempt) || this.write.pending) return
     this.activationAttempts.add(attempt)
-    await this.runWrite(async () => {
+    await this.runWrite(`activate:${attempt}`, async (isCurrent) => {
       const active = await activateReviewSession(session.id, session.revision)
-      this.applySession(active, this.currentSuggestion())
+      if (isCurrent()) this.applySession(active, this.currentSuggestion())
     })
   }
 
@@ -324,11 +337,10 @@ export class ReviewSessionAdapter implements ViewAdapter {
    * 同一次提交重试只会拿到 `already_applied`，不会多出一条回答。
    * 写入成功后清空草稿并回读，界面上的回答永远是服务端记录的那条。
    */
-  async submitAnswer(body: string): Promise<void> {
+  submitAnswer(body: string): Promise<void> {
     const session = this.readySession()
-    if (!session || session.state !== 'active') return
     const text = body.trim()
-    if (!text) return
+    if (!session || session.state !== 'active' || !text) return Promise.resolve()
     const promptId = this.state.selectedPromptId
     const dedupeKey = responseDedupeKey({
       sessionId: session.id,
@@ -336,15 +348,16 @@ export class ReviewSessionAdapter implements ViewAdapter {
       body: text,
       selfAssessment: null,
     })
-    await this.runWrite(async () => {
+    return this.runWrite(dedupeKey, async (isCurrent) => {
       await recordReviewResponse(session.id, {
         body: text,
         promptId: promptId ?? undefined,
         sourceType: 'user_report',
         dedupeKey,
       })
-      this.setState({ draft: '' })
-      if (!(await this.refresh())) {
+      if (!isCurrent()) return
+      if (this.state.draft.trim() === text) this.setState({ draft: '' })
+      if (!(await this.refresh()) && isCurrent()) {
         // 写入已经被后端接受，但这一页没能读回会话：如实说清楚，不假装失败，
         // 也不在本地拼一条「看起来像服务端记录」的回答。
         throw new Error('回答已经保存，但没能重新读回这次会话。重新打开这个标签可以确认它。')
@@ -356,8 +369,9 @@ export class ReviewSessionAdapter implements ViewAdapter {
   async endSession(state: 'completed' | 'abandoned' = 'completed'): Promise<void> {
     const session = this.readySession()
     if (!session || session.state !== 'active') return
-    await this.runWrite(async () => {
+    await this.runWrite(`end:${session.id}:${session.revision}:${state}`, async (isCurrent) => {
       const ended = await closeReviewSession(session.id, session.revision, state)
+      if (!isCurrent()) return
       this.applySession(ended, this.currentSuggestion())
       await this.refreshSuggestion()
     })
@@ -367,6 +381,8 @@ export class ReviewSessionAdapter implements ViewAdapter {
     // Invalidate in-flight loads instead of permanently poisoning the adapter,
     // so React StrictMode's simulated unmount/remount can still load.
     this.requestId += 1
+    this.pendingWrite = null
+    this.write = IDLE_WRITE
   }
 }
 

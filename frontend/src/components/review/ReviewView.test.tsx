@@ -269,6 +269,18 @@ describe('ReviewSessionAdapter', () => {
 })
 
 describe('ReviewView', () => {
+  it('labels a stored verdict in the learner’s language', async () => {
+    transport.send.mockResolvedValueOnce(respond(200, session({ state: 'completed' })))
+    const adapter = new ReviewSessionAdapter({ paneId: 'pane-1', tabId: 'tab-1' })
+    await adapter.load({ kind: 'review', id: 'review-session-1' })
+
+    render(<ReviewView adapter={adapter} />)
+
+    expect(screen.getByTestId('review-feedback')).toHaveTextContent('结论：部分正确')
+    expect(screen.getByTestId('review-feedback')).not.toHaveTextContent('partial')
+    adapter.release()
+  })
+
   it('renders hints and responses apart and never claims mastery on completion', async () => {
     const completed = session({
       state: 'completed',
@@ -285,7 +297,11 @@ describe('ReviewView', () => {
     expect(screen.getByTestId('review-hints').textContent).toContain(RECORDS.hint)
     expect(screen.getByTestId('review-responses').textContent).toContain(RECORDS.prompt)
     expect(screen.getByTestId('review-self-assessment').textContent).toContain(
-      '其它来源自评（model_inference）',
+      // 来源也只说中文：`model_inference` 这种机器值不再渲染给学习者（D-34）。
+      '其它来源自评（模型推断）',
+    )
+    expect(screen.getByTestId('review-self-assessment').textContent).not.toContain(
+      'model_inference',
     )
     expect(screen.getByTestId('review-self-assessment').textContent).toContain(
       reviewSelfAssessmentLabel('partial', 'model_inference'),
@@ -476,6 +492,28 @@ describe('ReviewView 作答闭环', () => {
 
     await waitFor(() => expect(requests('POST', '/activate')).toHaveLength(2))
     expect(await screen.findByTestId('review-answer-input')).toBeInTheDocument()
+    adapter.release()
+  })
+
+  it('lets two submissions wait for the same saved review answer', async () => {
+    const adapter = await mountUnanswered()
+    let accept!: (reply: ReturnType<typeof respond>) => void
+    const write = new Promise<ReturnType<typeof respond>>((resolve) => { accept = resolve })
+    transport.send
+      .mockReturnValueOnce(write)
+      .mockResolvedValueOnce(respond(200, session()))
+      .mockResolvedValueOnce(respond(200, suggestionBody()))
+    let duplicateFinished = false
+    const first = adapter.submitAnswer(ANSWER.body)
+    const duplicate = adapter.submitAnswer(ANSWER.body).then(() => { duplicateFinished = true })
+
+    await Promise.resolve()
+    const finishedBeforeWrite = duplicateFinished
+    accept(respond(200, { status: 'applied', response: ANSWER }))
+    await Promise.all([first, duplicate])
+
+    expect(finishedBeforeWrite).toBe(false)
+    expect(requests('POST', '/responses')).toHaveLength(1)
     adapter.release()
   })
 

@@ -1,3 +1,4 @@
+import { verdictWordingOf } from '@/lib/verdict-labels'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { CheckCircle2, CircleHelp, RefreshCw, Target, XCircle } from 'lucide-react'
 
@@ -18,7 +19,7 @@ import {
   type ObjectiveInstrumentQuestion,
   type ObjectiveVersion,
 } from '@/lib/clients/objectives'
-import { nextIdempotencyKey } from '@/lib/clients/study-threads'
+import { useOperationGate } from '@/lib/single-flight'
 
 /**
  * 「能力目标」区（#288 P2 自由探索旅程的前端接线）。
@@ -54,14 +55,6 @@ type EvidenceState =
 
 type AnswerReceipt = { attemptId: string; result: string; explanation: string }
 
-/** 作答结果的可见词表（后端 `AnswerResponse.result` 的四档）。 */
-const ANSWER_RESULT_LABELS: Record<string, string> = {
-  correct: '答对',
-  partial: '部分正确',
-  wrong: '答错',
-  unknown: '未判定',
-}
-
 /** 每条 ledger 记录的贡献词：后端枚举 → 界面词，不做第二次判定。 */
 const CONTRIBUTION_LABELS: Record<string, string> = {
   supporting: '支持',
@@ -71,7 +64,7 @@ const CONTRIBUTION_LABELS: Record<string, string> = {
 }
 
 function contributionLabel(contribution: string): string {
-  return CONTRIBUTION_LABELS[contribution] ?? contribution
+  return Object.hasOwn(CONTRIBUTION_LABELS, contribution) ? CONTRIBUTION_LABELS[contribution] : '贡献未识别'
 }
 
 function describeError(reason: unknown, fallback: string): string {
@@ -124,6 +117,7 @@ export function ThreadObjectiveSection({
   objectiveVersionId,
   onObjectiveVersionChange,
 }: ThreadObjectiveSectionProps) {
+  const operations = useOperationGate()
   const [actionText, setActionText] = useState('')
   const [contentText, setContentText] = useState('')
   const [criterionTexts, setCriterionTexts] = useState<string[]>([''])
@@ -139,18 +133,6 @@ export function ThreadObjectiveSection({
   const [answering, setAnswering] = useState(false)
   const [answerError, setAnswerError] = useState<string | null>(null)
   const [answerReceipt, setAnswerReceipt] = useState<AnswerReceipt | null>(null)
-  /**
-   * 一次作答意图的幂等键，按 (题目, 回答) 绑定。同样的答案重试沿用同一个键，避免
-   * 网络重试变成两条 Attempt；换成另一段回答就是新的作答意图，不能复用旧键，
-   * 否则后端会把它当作同一次提交的重放（相同键、不同内容），用户的修改被丢掉。
-   */
-  const answerKeyRef = useRef<{ questionId: string; answer: string; key: string } | null>(null)
-  /**
-   * 密封意图的幂等键，按这次提交的目标内容绑定。内容相同的重试沿用同一个键，
-   * 后端会重放已提交的版本而不是再封一份；换了内容就是新的意图。成功后清空，
-   * 因为「换一个能力目标」后再用同样的文字密封是一次新的意图。
-   */
-  const sealKeyRef = useRef<{ signature: string; key: string } | null>(null)
   const readSeqRef = useRef(0)
   /**
    * 已经读过的版本 ID。仅靠 `version.id` 判断会有一个竞态：用户点「换一个能力目标」
@@ -250,11 +232,8 @@ export function ThreadObjectiveSection({
       setSealError({ code: null, message: '动作、目标内容与至少一条判据文本都要填写。' })
       return
     }
-    setSealing(true)
-    setSealError(null)
-    // 密封是一次新的选择：还在路上的旧读取不再有权改画面。
-    const seq = ++versionSeqRef.current
     const signature = JSON.stringify({
+      threadId,
       action: trimmedAction,
       content: trimmedContent,
       // 元素 ID 来自输入行号，必须一起进签名：把同一个判据从第 2 行挪到第 1 行，
@@ -262,80 +241,86 @@ export function ThreadObjectiveSection({
       // 返回 IDEMPOTENCY_CONFLICT，用户的重试永远失败。
       criterion: elements,
     })
-    const pendingSeal = sealKeyRef.current
-    const sealKey =
-      pendingSeal?.signature === signature ? pendingSeal.key : nextIdempotencyKey('objective-seal')
-    sealKeyRef.current = { signature, key: sealKey }
-    try {
-      // 判据形状、可执行性与条件都由后端判定；界面只把用户写的原样送上去。
-      // 密封与「这条线程的目标是哪个版本」由后端一个事务写入（#153）。
-      const sealed = await sealThreadObjective(
-        threadId,
-        {
-          actionText: trimmedAction,
-          contentText: trimmedContent,
-          criterion: {
-            type: 'retrieval_text_set_v1',
-            responseMode: 'text',
-            completion: 'all_required',
-            requiredElements: elements,
+    return operations.run('objective-seal', signature, async (key) => {
+      setSealing(true)
+      setSealError(null)
+      const seq = ++versionSeqRef.current
+      try {
+        // 判据形状、可执行性与条件都由后端判定；界面只把用户写的原样送上去。
+        // 密封与「这条线程的目标是哪个版本」由后端一个事务写入（#153）。
+        const sealed = await sealThreadObjective(
+          threadId,
+          {
+            actionText: trimmedAction,
+            contentText: trimmedContent,
+            criterion: {
+              type: 'retrieval_text_set_v1',
+              responseMode: 'text',
+              completion: 'all_required',
+              requiredElements: elements,
+            },
           },
-        },
-        { idempotencyKey: sealKey },
-      )
-      sealKeyRef.current = null
-      // 请求已经提交（服务端指针已写入）。用户若在这期间点了「换一个能力目标」，
-      // 画面与 URL 保持用户的选择，不把刚清掉的版本写回去；下次进入仍会读到它。
-      if (seq !== versionSeqRef.current) return
-      setVersion(sealed.objectiveVersion)
-      setInstrument({ status: 'idle' })
-      setAnswerReceipt(null)
-      setAnswerText('')
-      setAnswerError(null)
-      await readEvidence(sealed.objectiveVersion.id)
-      // 读账本也要时间：这期间用户可能已经点了「换一个能力目标」，那就不再把版本写回 URL。
-      if (seq !== versionSeqRef.current) return
-      // 这个版本已经在本组件里读过（就是刚密封的那份）：记下它，页面把 ID 写进
-      // URL 后的重渲染不会再发一次读取，把刚生成的仪器状态清掉。
-      requestedVersionRef.current = sealed.objectiveVersion.id
-      onObjectiveVersionChange(sealed.objectiveVersion.id)
-    } catch (reason: unknown) {
-      setSealError({
-        code: reason instanceof ObjectiveApiError ? reason.code : null,
-        message: describeError(reason, '密封能力目标失败'),
-      })
-    } finally {
-      setSealing(false)
-    }
+          { idempotencyKey: key },
+        )
+        operations.retire('objective-seal', signature)
+        // 请求已经提交（服务端指针已写入）。用户若在这期间点了「换一个能力目标」，
+        // 画面与 URL 保持用户的选择，不把刚清掉的版本写回去；下次进入仍会读到它。
+        if (seq !== versionSeqRef.current) return
+        setVersion(sealed.objectiveVersion)
+        setInstrument({ status: 'idle' })
+        setAnswerReceipt(null)
+        setAnswerText('')
+        setAnswerError(null)
+        await readEvidence(sealed.objectiveVersion.id)
+        // 读账本也要时间：这期间用户可能已经点了「换一个能力目标」，那就不再把版本写回 URL。
+        if (seq !== versionSeqRef.current) return
+        // 这个版本已经在本组件里读过（就是刚密封的那份）：记下它，页面把 ID 写进
+        // URL 后的重渲染不会再发一次读取，把刚生成的仪器状态清掉。
+        requestedVersionRef.current = sealed.objectiveVersion.id
+        onObjectiveVersionChange(sealed.objectiveVersion.id)
+      } catch (reason: unknown) {
+        setSealError({
+          code: reason instanceof ObjectiveApiError ? reason.code : null,
+          message: describeError(reason, '密封能力目标失败'),
+        })
+      } finally {
+        setSealing(false)
+      }
+    })
   }
 
   async function handleGenerateInstrument() {
     if (!version || instrument.status === 'creating') return
-    setInstrument({ status: 'creating' })
-    try {
-      const created = await createObjectiveInstrument(version.id, { maxQuestions: 1 })
-      const question = created.questions[0]
-      setInstrument(
-        question ? { status: 'ready', question } : { status: 'failed', message: '后端没有返回可作答的仪器。' },
-      )
-    } catch (reason: unknown) {
-      if (reason instanceof ObjectiveApiError && reason.code === NO_EXECUTABLE_INSTRUMENT) {
-        // #286 owns the reason; show it verbatim instead of a generic failure.
+    return operations.run('objective-instrument', version.id, async () => {
+      setInstrument({ status: 'creating' })
+      const seq = versionSeqRef.current
+      try {
+        const created = await createObjectiveInstrument(version.id, { maxQuestions: 1 })
+        if (seq !== versionSeqRef.current) return
+        const question = created.questions[0]
+        setInstrument(
+          question ? { status: 'ready', question } : { status: 'failed', message: '后端没有返回可作答的仪器。' },
+        )
+      } catch (reason: unknown) {
+        if (seq !== versionSeqRef.current) return
+        if (reason instanceof ObjectiveApiError && reason.code === NO_EXECUTABLE_INSTRUMENT) {
+          // #286 owns the reason; show it verbatim instead of a generic failure.
+          setInstrument({
+            status: 'refused',
+            code: NO_EXECUTABLE_INSTRUMENT,
+            reason: reason.reason,
+            message: reason.message,
+          })
+          // 同一个版本在没有仪器时读取账本，覆盖理由也应来自后端。
+          await readEvidence(version.id)
+          return
+        }
         setInstrument({
-          status: 'refused',
-          code: NO_EXECUTABLE_INSTRUMENT,
-          reason: reason.reason,
-          message: reason.message,
+          status: 'failed',
+          message: describeError(reason, '生成仪器失败'),
         })
-        // 同一个版本在没有仪器时读取账本，覆盖理由也应来自后端。
-        await readEvidence(version.id)
-        return
       }
-      setInstrument({
-        status: 'failed',
-        message: describeError(reason, '生成仪器失败'),
-      })
-    }
+    })
   }
 
   async function handleSubmitAnswer(event: React.FormEvent) {
@@ -347,33 +332,35 @@ export function ThreadObjectiveSection({
       setAnswerError('请先写下你的回答。')
       return
     }
-    setAnswering(true)
-    setAnswerError(null)
-    const pending = answerKeyRef.current
-    const key = pending?.questionId === questionId && pending.answer === text
-      ? pending.key
-      : nextIdempotencyKey('objective-answer')
-    answerKeyRef.current = { questionId, answer: text, key }
-    try {
-      const result = await submitAnswer(questionId, text, undefined, undefined, key)
-      answerKeyRef.current = null
-      setAnswerReceipt({
-        attemptId: result.attemptId,
-        result: result.result,
-        explanation: result.explanation,
-      })
-      setAnswerText('')
-      if (version) await readEvidence(version.id)
-    } catch (reason: unknown) {
-      setAnswerError(describeError(reason, '提交作答失败'))
-    } finally {
-      setAnswering(false)
-    }
+    const intent = JSON.stringify([questionId, text])
+    return operations.run('objective-answer', intent, async (key) => {
+      setAnswering(true)
+      setAnswerError(null)
+      const seq = versionSeqRef.current
+      try {
+        const result = await submitAnswer(questionId, text, undefined, undefined, key)
+        operations.retire('objective-answer', intent)
+        if (seq !== versionSeqRef.current) return
+        setAnswerReceipt({
+          attemptId: result.attemptId,
+          result: result.result,
+          explanation: result.explanation,
+        })
+        setAnswerText('')
+        if (version) await readEvidence(version.id)
+      } catch (reason: unknown) {
+        if (seq === versionSeqRef.current) setAnswerError(describeError(reason, '提交作答失败'))
+      } finally {
+        if (seq === versionSeqRef.current) setAnswering(false)
+      }
+    })
   }
 
   function handleReplaceObjective() {
     // 作废在途的读取与密封续体，它们回来时不能再把画面改回旧版本。
     versionSeqRef.current += 1
+    readSeqRef.current += 1
+    setAnswering(false)
     // 仍然记下当前版本 ID：URL 参数晚一步才消失，不这样记的话 effect 会把它读回来。
     requestedVersionRef.current = version?.id ?? null
     onObjectiveVersionChange(null)
@@ -639,7 +626,7 @@ export function ThreadObjectiveSection({
                 className="text-xs leading-relaxed text-[var(--secondary)]"
               >
                 本次作答已记入 Attempt {answerReceipt.attemptId}：
-                {ANSWER_RESULT_LABELS[answerReceipt.result] ?? answerReceipt.result}
+                {verdictWordingOf(answerReceipt.result).answer}
                 {answerReceipt.explanation ? `（${answerReceipt.explanation}）` : ''}
               </p>
             )}

@@ -1,3 +1,4 @@
+import { readingStatusLabel } from '@/lib/reading-status-labels'
 import { Link } from 'react-router-dom'
 import {
   ArrowLeft,
@@ -23,19 +24,19 @@ export function ReadingNav({ documentId, unitId, reading }: ReadingNavProps) {
       case 'RESOLVED':
         return (
           <Badge variant="secondary" data-state="RESOLVED" className="gap-1 font-medium text-[var(--success-text)] bg-[var(--success-bg)] border-[var(--success-border)]">
-            来源已定位
+            {readingStatusLabel(reading.status)}
           </Badge>
         )
       case 'PAGE_SCOPE':
         return (
           <Badge variant="outline" data-state="PAGE_SCOPE" className="gap-1 font-medium text-[var(--warning-text)] bg-[var(--warning-bg)] border-[var(--warning-border)]">
-            页级范围提取
+            {readingStatusLabel(reading.status)}
           </Badge>
         )
       case 'UNLOCATABLE':
         return (
           <Badge variant="destructive" data-state="UNLOCATABLE" className="gap-1 font-medium">
-            无法定位原文
+            {readingStatusLabel(reading.status)}
           </Badge>
         )
       default:
@@ -114,7 +115,7 @@ export function ReadingNav({ documentId, unitId, reading }: ReadingNavProps) {
       {reading && (
         <div className="min-w-0 space-y-1.5">
           <p className="break-words break-all [overflow-wrap:anywhere] text-xs text-[var(--secondary)]">
-            内容修订：{reading.contentRevisionId ?? '未知'} · {reading.status}
+            内容修订：{reading.contentRevisionId ?? '未知'} · {readingStatusLabel(reading.status)}
           </p>
           {reading.limitations.map((text) => (
             <p key={text} className="break-words break-all [overflow-wrap:anywhere] text-sm text-[var(--secondary)]">

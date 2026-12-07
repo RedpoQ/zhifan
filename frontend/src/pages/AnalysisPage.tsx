@@ -1,3 +1,4 @@
+import { useOperationGate } from '@/lib/single-flight'
 import {
   useEffect,
   useMemo,
@@ -309,6 +310,12 @@ export function AnalysisPage() {
   const [retryCount, setRetryCount] = useState(0)
   const [selectedUnitId, setSelectedUnitId] = useState<string | null>(null)
   const [isReprocessing, setIsReprocessing] = useState(false)
+  const operations = useOperationGate()
+  const currentDocument = useRef(documentId)
+  useEffect(() => {
+    currentDocument.current = documentId
+    return () => { currentDocument.current = '' }
+  }, [documentId])
   const [reprocessDialogOpen, setReprocessDialogOpen] = useState(false)
   const [reprocessMessage, setReprocessMessage] = useState<string | null>(null)
   const [reprocessError, setReprocessError] = useState<string | null>(null)
@@ -383,19 +390,24 @@ export function AnalysisPage() {
    */
   async function handleOrganizeTeaching() {
     if (generating) return
-    setGenerating(true)
-    setError(null)
-    try {
-      const organized = await generateLearningUnits(documentId)
-      setUnits(organized.units)
-      if (organized.units.length > 0) {
-        setSelectedUnitId((prev) => prev ?? organized.units[0].id)
+    return operations.run('organize-teaching', documentId, async () => {
+      setGenerating(true)
+      setError(null)
+      try {
+        const organized = await generateLearningUnits(documentId)
+        if (currentDocument.current !== documentId) return
+        setUnits(organized.units)
+        if (organized.units.length > 0) {
+          setSelectedUnitId((prev) => prev ?? organized.units[0].id)
+        }
+      } catch (err) {
+        if (currentDocument.current !== documentId) return
+        setError(err instanceof Error ? err.message : '组织教学失败')
+      } finally {
+        operations.retire('organize-teaching', documentId)
+        if (currentDocument.current === documentId) setGenerating(false)
       }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : '组织教学失败')
-    } finally {
-      setGenerating(false)
-    }
+    })
   }
 
   useEffect(() => {
@@ -450,29 +462,34 @@ export function AnalysisPage() {
 
   async function executeReprocess() {
     if (isReprocessing) return
-    setIsReprocessing(true)
-    setReprocessMessage(null)
-    setReprocessError(null)
+    return operations.run('reprocess-document', documentId, async () => {
+      setIsReprocessing(true)
+      setReprocessMessage(null)
+      setReprocessError(null)
 
-    try {
-      const result = await reprocessDocument(documentId)
-      setSelectedUnitId(null)
-      setUnits([])
-      setLoading(true)
-      clearCurrentLearningUnit(documentId)
-      setRetryCount((count) => count + 1)
-      const titlePreview = result.learningUnitTitles.slice(0, 3).join(' / ')
-      setReprocessMessage(
-        titlePreview
-          ? `当前内容已重新解析并重建：${result.learningUnitsCount} 个学习单元，${result.chunksCount} 个正文片段。历史作答和复习记录已保留，来源绑定的历史任务可从学习历史再次查看。学习单元：${titlePreview}`
-          : `当前内容已重新解析并重建：${result.learningUnitsCount} 个学习单元，${result.chunksCount} 个正文片段。历史作答和复习记录已保留，来源绑定的历史任务可从学习历史再次查看。`,
-      )
-    } catch (err) {
-      setReprocessError(err instanceof Error ? err.message : '重新解析资料失败')
-    } finally {
-      setIsReprocessing(false)
-      setReprocessDialogOpen(false)
-    }
+      try {
+        const result = await reprocessDocument(documentId)
+        if (currentDocument.current !== documentId) return
+        setSelectedUnitId(null)
+        setUnits([])
+        setLoading(true)
+        clearCurrentLearningUnit(documentId)
+        setRetryCount((count) => count + 1)
+        const titlePreview = result.learningUnitTitles.slice(0, 3).join(' / ')
+        setReprocessMessage(
+          titlePreview
+            ? `当前内容已重新解析并重建：${result.learningUnitsCount} 个学习单元，${result.chunksCount} 个正文片段。历史作答和复习记录已保留，来源绑定的历史任务可从学习历史再次查看。学习单元：${titlePreview}`
+            : `当前内容已重新解析并重建：${result.learningUnitsCount} 个学习单元，${result.chunksCount} 个正文片段。历史作答和复习记录已保留，来源绑定的历史任务可从学习历史再次查看。`,
+        )
+      } catch (err) {
+        if (currentDocument.current !== documentId) return
+        setReprocessError(err instanceof Error ? err.message : '重新解析资料失败')
+      } finally {
+        operations.retire('reprocess-document', documentId)
+        if (currentDocument.current === documentId) setIsReprocessing(false)
+        if (currentDocument.current === documentId) setReprocessDialogOpen(false)
+      }
+    })
   }
 
   if (docLoading) {

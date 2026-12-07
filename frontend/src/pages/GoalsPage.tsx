@@ -270,6 +270,53 @@ function criteriaDraftProblem(draft: string): string | null {
   return draft.trim() ? null : CRITERIA_EMPTY_ERROR
 }
 
+/**
+ * 目标详情一次写请求的相位（完成条件与重新确认共用）。
+ *
+ * - `pending`：请求在飞，按钮锁住；
+ * - `refreshing`：409 之后正在重读，错误文案已经要给用户看，但锁还没放开；
+ * - `failed`：这次写入失败，可以原地重试；
+ * - `conflict`：版本号已被别人换掉，只能由用户显式选“读取最新版本”或
+ *   “保留我的修改重试”。
+ *
+ * 相位互斥，所以 `pending && conflict`、`pending && error` 这两种非法组合
+ * 在类型层写不出来（#578 R-11）。
+ */
+type DetailWrite =
+  | { goalId: string; phase: 'pending' }
+  | { goalId: string; phase: 'refreshing'; error: string }
+  | { goalId: string; phase: 'failed'; error: string }
+  | { goalId: string; phase: 'conflict'; error: string }
+
+/** 重新确认没有 409 分支：冲突只能引导用户重读详情。 */
+type ReconfirmWrite = Extract<DetailWrite, { phase: 'pending' | 'refreshing' | 'failed' }>
+/** 完成条件编辑没有 `refreshing`：冲突后由用户显式点两个选项。 */
+type CriteriaWrite = Extract<DetailWrite, { phase: 'pending' | 'failed' | 'conflict' }>
+
+/** 写请求是否还锁着入口（`refreshing` 也算：重读期间按钮看起来可点是假可用）。 */
+function isWritePending(write: DetailWrite | null): boolean {
+  return write?.phase === 'pending' || write?.phase === 'refreshing'
+}
+
+/** 要展示的错误文案；`pending` 没有。 */
+function writeErrorOf(write: DetailWrite | null): string | null {
+  return write && write.phase !== 'pending' ? write.error : null
+}
+
+/** `data-criteria-write-status` 的对外状态词（既有契约：idle / pending / conflict / error）。 */
+function criteriaWriteStatus(write: CriteriaWrite | null): string {
+  switch (write?.phase) {
+    case 'pending':
+      return 'pending'
+    case 'conflict':
+      return 'conflict'
+    case 'failed':
+      return 'error'
+    default:
+      return 'idle'
+  }
+}
+
 export function GoalsPage() {
   const { goalId: routeGoalId } = useParams<{ goalId: string }>()
   const navigate = useNavigate()
@@ -305,27 +352,20 @@ export function GoalsPage() {
   // 但不复用全局 busy——页面上其它分区的动作不应该连带锁住这张表单。
   const [creating, setCreating] = useState(false)
   // 重新确认：请求与状态所有权都在页面，卡片只负责展示与转交点击。
-  const [reconfirmState, setReconfirmState] = useState<{
-    goalId: string
-    pending: boolean
-    error: string | null
-  } | null>(null)
+  const [reconfirmState, setReconfirmState] = useState<ReconfirmWrite | null>(null)
   const [reconfirmSuccess, setReconfirmSuccess] = useState('')
   // 完成条件就地编辑（设计 B §8.2）：草稿、写入状态与公告都归页面所有，
   // 按钮/输入框只是受控展示。`goalId` 跟着状态走，换目标时不会串台。
   const [criteriaEditor, setCriteriaEditor] = useState<{ goalId: string; draft: string } | null>(null)
-  const [criteriaState, setCriteriaState] = useState<{
-    goalId: string
-    pending: boolean
-    error: string | null
-    conflict: boolean
-  } | null>(null)
+  const [criteriaState, setCriteriaState] = useState<CriteriaWrite | null>(null)
   const [criteriaNotice, setCriteriaNotice] = useState<{ goalId: string; text: string } | null>(null)
   const criteriaInFlight = useRef(false)
   // 生命周期写入成功后的公告：状态变化要看得见（不只是卡片上一个词换了）。
   const [lifecycleNotice, setLifecycleNotice] = useState('')
   // 单飞锁用 ref：按钮被点得比一次渲染还快时，state 仍是旧的。
   const reconfirmInFlight = useRef(false)
+  // 新建表单同理：同 tick 的第二次点击不得再发一份 createGoal（D-31）。
+  const createInFlight = useRef(false)
 
   // 新建表单的一次「提交意图」= 一组未被修改的输入，配一个 request id。
   // id 只活在这个组件里：不进 store、不进 URL、不持久化。后端按 `goalId` 幂等，
@@ -525,12 +565,17 @@ export function GoalsPage() {
   }
 
   async function submitCreate() {
+    // 同一次提交意图只能有一个在飞请求：第二次点击直接返回，不会用同一个
+    // `createRequestId` 再发一遍（后端会当成重放，但没必要多跑一次往返）。
+    if (createInFlight.current) return
+    createInFlight.current = true
     // 飞行中不允许编辑字段：改了字符会换掉 request id，响应丢失时就可能用新 id
     // 再建一个同 payload 的对象（MINOR-1）。
     setCreating(true)
     try {
       await submitCreateIntent()
     } finally {
+      createInFlight.current = false
       setCreating(false)
     }
   }
@@ -619,14 +664,14 @@ export function GoalsPage() {
     if (reconfirmInFlight.current) return
     reconfirmInFlight.current = true
     setReconfirmSuccess('')
-    setReconfirmState({ goalId, pending: true, error: null })
+    setReconfirmState({ goalId, phase: 'pending' })
     try {
       const fresh = await getGoal(goalId)
       const versionNo = fresh.intent?.versionNo
       if (versionNo === undefined) {
         setReconfirmState({
           goalId,
-          pending: false,
+          phase: 'failed',
           error: '该目标还没有完成条件，无法确认完成条件。',
         })
         return
@@ -651,12 +696,12 @@ export function GoalsPage() {
         const conflictError = '完成条件已被更新，请刷新后重试。'
         // 保持 pending 直到重读结束：刷新期间按钮看起来可点、点了却被单飞锁静默
         // 忽略，是最糟的一种「假可用」。错误文案先在重读期间就显示出来。
-        setReconfirmState({ goalId, pending: true, error: conflictError })
+        setReconfirmState({ goalId, phase: 'refreshing', error: conflictError })
         await refreshAfterReconfirmConflict()
-        setReconfirmState({ goalId, pending: false, error: conflictError })
+        setReconfirmState({ goalId, phase: 'failed', error: conflictError })
         return
       }
-      setReconfirmState({ goalId, pending: false, error: reconfirmErrorMessage(reason) })
+      setReconfirmState({ goalId, phase: 'failed', error: reconfirmErrorMessage(reason) })
     } finally {
       reconfirmInFlight.current = false
     }
@@ -714,14 +759,13 @@ export function GoalsPage() {
         reason instanceof GoalApiError &&
         (reason.status === 409 || reason.code === 'REVISION_CONFLICT')
       ) {
-        setCriteriaState({ goalId, pending: false, error: CRITERIA_CONFLICT_ERROR, conflict: true })
+        setCriteriaState({ goalId, phase: 'conflict', error: CRITERIA_CONFLICT_ERROR })
         return
       }
       setCriteriaState({
         goalId,
-        pending: false,
+        phase: 'failed',
         error: `完成条件保存失败：${messageOf(reason)}`,
-        conflict: false,
       })
     } finally {
       criteriaInFlight.current = false
@@ -735,20 +779,19 @@ export function GoalsPage() {
     if (!editor || versionNo === undefined) {
       setCriteriaState({
         goalId: goal.id,
-        pending: false,
+        phase: 'failed',
         error: '这个目标还没有目标设定，无法保存完成条件。',
-        conflict: false,
       })
       return
     }
     const problem = criteriaDraftProblem(editor.draft)
     if (problem) {
-      setCriteriaState({ goalId: goal.id, pending: false, error: problem, conflict: false })
+      setCriteriaState({ goalId: goal.id, phase: 'failed', error: problem })
       return
     }
     criteriaInFlight.current = true
     setCriteriaNotice(null)
-    setCriteriaState({ goalId: goal.id, pending: true, error: null, conflict: false })
+    setCriteriaState({ goalId: goal.id, phase: 'pending' })
     await submitCriteriaChange(goal.id, editor.draft, versionNo)
   }
 
@@ -756,7 +799,7 @@ export function GoalsPage() {
   async function readLatestCriteria(goalId: string) {
     if (criteriaInFlight.current) return
     criteriaInFlight.current = true
-    setCriteriaState({ goalId, pending: true, error: null, conflict: false })
+    setCriteriaState({ goalId, phase: 'pending' })
     try {
       const fresh = await getGoal(goalId)
       applyWrittenGoal(fresh)
@@ -769,9 +812,8 @@ export function GoalsPage() {
     } catch (reason) {
       setCriteriaState({
         goalId,
-        pending: false,
+        phase: 'conflict',
         error: `读取最新版本失败：${messageOf(reason)}`,
-        conflict: true,
       })
     } finally {
       criteriaInFlight.current = false
@@ -785,11 +827,11 @@ export function GoalsPage() {
     if (!editor) return
     const problem = criteriaDraftProblem(editor.draft)
     if (problem) {
-      setCriteriaState({ goalId, pending: false, error: problem, conflict: true })
+      setCriteriaState({ goalId, phase: 'conflict', error: problem })
       return
     }
     criteriaInFlight.current = true
-    setCriteriaState({ goalId, pending: true, error: null, conflict: false })
+    setCriteriaState({ goalId, phase: 'pending' })
     let fresh: GoalDetail
     try {
       fresh = await getGoal(goalId)
@@ -797,9 +839,8 @@ export function GoalsPage() {
       criteriaInFlight.current = false
       setCriteriaState({
         goalId,
-        pending: false,
+        phase: 'conflict',
         error: `重试前读取最新版本失败：${messageOf(reason)}`,
-        conflict: true,
       })
       return
     }
@@ -809,9 +850,8 @@ export function GoalsPage() {
       criteriaInFlight.current = false
       setCriteriaState({
         goalId,
-        pending: false,
+        phase: 'conflict',
         error: '这个目标还没有目标设定，无法保存完成条件。',
-        conflict: true,
       })
       return
     }
@@ -1099,9 +1139,9 @@ export function GoalsPage() {
               todayLocalDate={clock.todayLocalDate}
               onSelect={selectGoal}
               onReconfirm={(goalId) => void reconfirmCompletion(goalId)}
-              reconfirmPending={reconfirmState?.goalId === goal.id && reconfirmState.pending}
+              reconfirmPending={reconfirmState?.goalId === goal.id && isWritePending(reconfirmState)}
               reconfirmError={
-                reconfirmState?.goalId === goal.id ? reconfirmState.error : null
+                reconfirmState?.goalId === goal.id ? writeErrorOf(reconfirmState) : null
               }
               onChangeLifecycle={(goalId, status) => {
                 if (goalId === selectedId) {
@@ -1196,17 +1236,7 @@ export function GoalsPage() {
               data-criteria-status={detail.intent?.completionCriteria?.trim() ? 'set' : 'unset'}
               data-criteria-editor={openCriteriaEditor ? 'open' : 'closed'}
               data-criteria-intent-version={detail.intent?.versionNo ?? 'unknown'}
-              data-criteria-write-status={
-                criteriaWriteState
-                  ? criteriaWriteState.error
-                    ? 'error'
-                    : criteriaWriteState.pending
-                      ? 'pending'
-                      : criteriaWriteState.conflict
-                        ? 'conflict'
-                        : 'idle'
-                  : 'idle'
-              }
+              data-criteria-write-status={criteriaWriteStatus(criteriaWriteState)}
             >
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <h3 className={SUBSECTION_TITLE}>完成条件</h3>
@@ -1234,7 +1264,7 @@ export function GoalsPage() {
                       data-testid="goal-completion-criteria-input"
                       rows={3}
                       value={openCriteriaEditor.draft}
-                      disabled={criteriaWriteState?.pending ?? false}
+                      disabled={isWritePending(criteriaWriteState)}
                       onChange={(event) =>
                         setCriteriaEditor({ goalId: detail.id, draft: event.target.value })
                       }
@@ -1251,11 +1281,11 @@ export function GoalsPage() {
                   </p>
                   <div className="flex flex-wrap gap-2">
                     {/* 409 之后只剩两个显式选择：旧版本号重发只会再 409 一次。 */}
-                    {criteriaWriteState?.conflict ? null : (
+                    {criteriaWriteState?.phase === 'conflict' ? null : (
                       <Button
                         variant="primary"
                         type="submit"
-                        disabled={criteriaWriteState?.pending ?? false}
+                        disabled={isWritePending(criteriaWriteState)}
                       >
                         保存完成条件
                       </Button>
@@ -1263,17 +1293,17 @@ export function GoalsPage() {
                     <Button
                       type="button"
                       variant="secondary"
-                      disabled={criteriaWriteState?.pending ?? false}
+                      disabled={isWritePending(criteriaWriteState)}
                       onClick={cancelCriteriaEdit}
                     >
                       取消
                     </Button>
-                    {criteriaWriteState?.conflict ? (
+                    {criteriaWriteState?.phase === 'conflict' ? (
                       <>
                         <Button
                           type="button"
                           variant="secondary"
-                          disabled={criteriaWriteState.pending}
+                          disabled={isWritePending(criteriaWriteState)}
                           onClick={() => void readLatestCriteria(detail.id)}
                         >
                           读取最新版本
@@ -1281,7 +1311,7 @@ export function GoalsPage() {
                         <Button
                           type="button"
                           variant="secondary"
-                          disabled={criteriaWriteState.pending}
+                          disabled={isWritePending(criteriaWriteState)}
                           onClick={() => void retryCriteriaChange(detail.id)}
                         >
                           保留我的修改重试
@@ -1289,18 +1319,18 @@ export function GoalsPage() {
                       </>
                     ) : null}
                   </div>
-                  {criteriaWriteState?.pending ? (
+                  {isWritePending(criteriaWriteState) ? (
                     <p role="status" className="text-xs text-[var(--secondary)]">
                       正在保存，请稍候。
                     </p>
                   ) : null}
-                  {criteriaWriteState?.error ? (
+                  {writeErrorOf(criteriaWriteState) ? (
                     <p
                       role="alert"
                       data-testid="goal-completion-criteria-error"
                       className="text-sm text-[var(--error-text)]"
                     >
-                      {criteriaWriteState.error}
+                      {writeErrorOf(criteriaWriteState)}
                     </p>
                   ) : null}
                 </form>
@@ -1312,8 +1342,8 @@ export function GoalsPage() {
               <CompletionConfirmationNotice
                 confirmation={detail.completionConfirmation}
                 onReconfirm={() => void reconfirmCompletion(detail.id)}
-                pending={reconfirmState?.goalId === detail.id && reconfirmState.pending}
-                error={reconfirmState?.goalId === detail.id ? reconfirmState.error : null}
+                pending={reconfirmState?.goalId === detail.id && isWritePending(reconfirmState)}
+                error={reconfirmState?.goalId === detail.id ? writeErrorOf(reconfirmState) : null}
               />
               {criteriaSuccess ? (
                 <p

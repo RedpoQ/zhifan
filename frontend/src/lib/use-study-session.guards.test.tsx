@@ -145,6 +145,22 @@ beforeEach(() => {
   )
 })
 
+it('saves only one answer when two submit events arrive before a render', async () => {
+  const pending = deferred<AnswerSubmitResponse>()
+  vi.mocked(api.submitAnswer).mockReturnValue(pending.promise)
+  const { result } = mountStudy()
+  await waitFor(() => expect(result.current.currentQuestion?.id).toBe('qa-1'))
+  act(() => result.current.setAnswerDraft('同一份回答'))
+  act(() => {
+    void result.current.submitAnswer()
+    void result.current.submitAnswer()
+  })
+
+  await act(async () => pending.resolve(answerResult('attempt-1', null)))
+  expect(api.submitAnswer).toHaveBeenCalledTimes(1)
+  expect(result.current.submissionResult?.attemptId).toBe('attempt-1')
+})
+
 describe('a submit that is still in flight when the unit changes', () => {
   it('never writes its result, error or progress into the new unit', async () => {
     const pendingSubmit = deferred<AnswerSubmitResponse>()

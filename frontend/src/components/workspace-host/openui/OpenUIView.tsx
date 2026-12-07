@@ -6,6 +6,7 @@
  * 不兼容/非法内容只降级为只读说明，不整页崩溃。
  */
 
+import { verdictLabel } from '@/lib/verdict-labels'
 import { useSyncExternalStore, type ReactNode } from 'react'
 
 import { OpenUIBlock } from './renderers'
@@ -223,7 +224,7 @@ function PracticeFeedbackPanel({
         ) : null}
       </div>
       <p className="text-xs text-[var(--secondary)]" data-testid="openui-feedback-verdict">
-        {verdictLabel(judgement)}
+        {practiceVerdictLabel(judgement)}
       </p>
       {detail ? (
         <p className="text-[var(--secondary)]" data-testid="openui-feedback-detail">
@@ -293,18 +294,9 @@ function feedbackHeadline(feedback: OpenUIPracticeFeedback): string {
   return '已记录本次作答'
 }
 
-function verdictLabel(judgement: OpenUIPracticeFeedback['judgement']): string {
-  if (judgement.source !== 'app_judged') {
-    return '判定依据：无（未自动判定对错）'
-  }  const mapped =
-    judgement.result === 'correct'
-      ? '正确'
-      : judgement.result === 'partial'
-        ? '部分正确'
-        : judgement.result === 'wrong'
-          ? '错误'
-          : '无法判定'
-  return `判定结果：自动核对 · ${mapped}`
+function practiceVerdictLabel(judgement: OpenUIPracticeFeedback['judgement']): string {
+  if (judgement.source !== 'app_judged') return '判定依据：无（未自动判定对错）'
+  return `判定结果：自动核对 · ${verdictLabel(judgement.result)}`
 }
 
 /** 后端说的是「没发生什么」，这里只照实转述，不扩写成产品承诺。 */
@@ -345,7 +337,7 @@ function noteLabel(note: string): string {
   if (note.startsWith('review_followup_unavailable:')) {
     return '复习排期未建立。'
   }
-  return note
+  return '本次反馈包含未识别的说明。'
 }
 
 function reasonLabel(reason: string): string {

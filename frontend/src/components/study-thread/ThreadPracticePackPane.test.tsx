@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -205,6 +205,21 @@ describe('ThreadPracticePackPane 内容状态（#189）', () => {
     expect(alert).toHaveAttribute('data-failure-kind', 'model')
     expect(alert).toHaveTextContent('还没有选择 Agent 使用的提供商')
     expect(alert).not.toHaveTextContent('MODEL_NOT_CONFIGURED')
+  })
+
+  it('submits two same-tick clicks as one practice answer', async () => {
+    getPackMock.mockResolvedValue(readResponse(pack()))
+    submitItemMock.mockResolvedValue(wrongItem1())
+    renderPane()
+    const option = await screen.findByRole('button', { name: '能' })
+    act(() => {
+      fireEvent.click(option)
+      fireEvent.click(option)
+    })
+
+    expect(await screen.findByText('参考答案：不能')).toBeInTheDocument()
+    expect(submitItemMock).toHaveBeenCalledTimes(1)
+    expect(submitItemMock.mock.calls[0][2].idempotencyKey).toBeTruthy()
   })
 
   it('看过的提示收起后再答仍按已用提示提交', async () => {

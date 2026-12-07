@@ -32,6 +32,7 @@
  * 而不是在 effect 里先 setState 再请求。
  */
 
+import { createOperationGate } from '@/lib/single-flight'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 
 import type { TabRendererProps } from '@/components/workspace-host/registry'
@@ -130,6 +131,8 @@ type NoteEditorSurfaceProps = {
   reportTitle?: TabRendererProps['reportTitle']
 }
 
+const noteWrites = createOperationGate(createIdempotencyKey)
+
 function NoteEditorSurface({ content, active, adapter, reportTitle }: NoteEditorSurfaceProps) {
   const noteAdapter: NoteViewAdapter | null = isNoteViewAdapter(adapter) ? adapter : null
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
@@ -137,12 +140,6 @@ function NoteEditorSurface({ content, active, adapter, reportTitle }: NoteEditor
   const [reloadToken, setReloadToken] = useState(0)
   const [snapshot, setSnapshot] = useState<LoadSnapshot | null>(null)
   const [save, setSave] = useState<SaveState>({ status: 'idle' })
-  const pendingSaveKeyRef = useRef<{
-    noteId: string
-    expectedRevision: number
-    bodyMarkdown: string
-    key: string
-  } | null>(null)
   /**
    * 笔记的复习会话。
    *
@@ -285,29 +282,15 @@ function NoteEditorSurface({ content, active, adapter, reportTitle }: NoteEditor
     const note = view.note
     const editor = editorRef.current
     const bodyMarkdown = editor ? editor.getValue() : currentText
-    if (
-      !pendingSaveKeyRef.current ||
-      pendingSaveKeyRef.current.noteId !== note.id ||
-      pendingSaveKeyRef.current.expectedRevision !== note.revision ||
-      pendingSaveKeyRef.current.bodyMarkdown !== bodyMarkdown
-    ) {
-      pendingSaveKeyRef.current = {
-        noteId: note.id,
-        expectedRevision: note.revision,
-        bodyMarkdown,
-        key: createIdempotencyKey(),
-      }
-    }
-    const idempotencyKey = pendingSaveKeyRef.current.key
+    const intent = JSON.stringify([note.id, note.revision, bodyMarkdown])
     const mySaveSeq = ++saveSeqRef.current
     setSave({ status: 'saving' })
     try {
-      const result = await updateNote(note.id, {
-        expectedRevision: note.revision,
-        idempotencyKey,
-        bodyMarkdown,
-      })
-      pendingSaveKeyRef.current = null
+      const result = await noteWrites.run('note-save', intent, (idempotencyKey) =>
+        updateNote(note.id, { expectedRevision: note.revision, idempotencyKey, bodyMarkdown }),
+      )
+      noteWrites.retire('note-save', intent)
+      if (latestRequestKeyRef.current !== requestKey || saveSeqRef.current !== mySaveSeq) return
       if (latestRequestKeyRef.current === requestKey) {
         setSnapshot({
           key: requestKey,
@@ -340,8 +323,9 @@ function NoteEditorSurface({ content, active, adapter, reportTitle }: NoteEditor
         // 正文已成功保存；若刷新来源失败，保留既有来源引用。
       }
     } catch (error) {
+      if (latestRequestKeyRef.current !== requestKey || saveSeqRef.current !== mySaveSeq) return
       if (error instanceof NotesApiError && error.code === 'REVISION_CONFLICT') {
-        pendingSaveKeyRef.current = null
+        noteWrites.retire('note-save', intent)
         const currentRevision =
           typeof error.details?.currentRevision === 'number' ? error.details.currentRevision : null
         setSave({ status: 'conflict', message: error.message, currentRevision })

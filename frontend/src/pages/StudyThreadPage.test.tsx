@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { Link, MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { AgentDock } from '@/components/layout/AgentDock'
@@ -295,6 +295,7 @@ async function openNoteEditor(): Promise<HTMLTextAreaElement> {
 function renderThread(id = 'thread-dc690bdda0044b4ab4e0c9cb0ada34e3', search = '') {
   return render(
     <MemoryRouter initialEntries={[`/threads/${id}${search}`]}>
+      <Link to="?tab=challenge">打开测验深链</Link>
       <Routes>
         <Route path="/threads/:threadId" element={<StudyThreadPage />} />
       </Routes>
@@ -393,6 +394,17 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
 
   afterEach(() => {
     vi.unstubAllGlobals()
+  })
+
+  it('opens a different tab from the URL without rereading the bundle', async () => {
+    getBundleMock.mockResolvedValue(fixtureBundle())
+    renderThread(undefined, '?tab=source')
+    await screen.findByRole('heading', { name: '周五实验报告汇报' })
+
+    fireEvent.click(screen.getByRole('link', { name: '打开测验深链' }))
+
+    await waitFor(() => expect(viewTab(/巩固测验/)).toHaveAttribute('aria-selected', 'true'))
+    expect(getBundleMock).toHaveBeenCalledTimes(1)
   })
 
   it('opens a coach-requested stored question in the central practice pane by id only', async () => {

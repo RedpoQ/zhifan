@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -270,6 +270,24 @@ describe('GoalsPage', () => {
     expect(root).not.toHaveClass('p-6')
     expect(root!.className).not.toMatch(/max-w-5xl/)
     expect(root!.className).not.toMatch(/(^|\s)mx-auto(\s|$)/)
+  })
+
+  it('submits one goal for two same-tick saves', async () => {
+    const created = detail()
+    createGoal.mockResolvedValue(created)
+    getGoal.mockResolvedValue(created)
+    renderGoals()
+    fireEvent.change(await screen.findByLabelText('名称'), { target: { value: '写一个小工具' } })
+    // 「保存目标」是 type=button（不在 form 里），所以同 tick 双提交只能靠点击。
+    const save = screen.getByRole('button', { name: '保存目标' })
+    act(() => {
+      fireEvent.click(save)
+      fireEvent.click(save)
+    })
+
+    await screen.findByRole('heading', { name: goalName })
+    expect(createGoal).toHaveBeenCalledTimes(1)
+    expect(createGoal.mock.calls[0][0].goalId).toBeTruthy()
   })
 
   it('creates an open-learning goal from the minimum fields only', async () => {

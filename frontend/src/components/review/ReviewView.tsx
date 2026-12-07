@@ -14,6 +14,7 @@
  * - 写入失败只影响这一次写入，已读到的会话保留在页面上并附可读错误。
  */
 
+import { verdictLabel } from '@/lib/verdict-labels'
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from 'react'
 
 import {
@@ -133,7 +134,7 @@ function PromptList({
                     {promptResponses.map((response) => (
                       <li key={response.id}>
                         <p data-testid="review-response-body">{response.body}</p>
-                        <p className="text-muted-foreground" data-testid="review-self-assessment">
+                        <p className="text-muted-foreground" data-testid="review-self-assessment" data-source={response.selfAssessmentSource ?? response.sourceType}>
                           {response.selfAssessment === null
                             ? '未自评'
                             : reviewSelfAssessmentLabel(
@@ -159,7 +160,7 @@ function PromptList({
                                   <span className="font-medium">
                                     {REVIEW_FEEDBACK_SOURCE_LABELS[feedback.sourceType]}
                                   </span>
-                                  {feedback.verdict === null ? '' : `（结论：${feedback.verdict}）`}
+                                  {feedback.verdict === null ? '' : `（结论：${verdictLabel(feedback.verdict)}）`}
                                   ：{feedback.body}
                                   {feedback.modelRef === null ? '' : ` · ${feedback.modelRef}`}
                                 </li>

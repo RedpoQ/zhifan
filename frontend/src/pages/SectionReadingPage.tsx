@@ -1,3 +1,4 @@
+import { readingStatusLabel } from '@/lib/reading-status-labels'
 import { useCallback, useEffect, useState } from 'react'
 import { Link, Navigate, useParams, useSearchParams } from 'react-router-dom'
 import { ArrowLeft, BookOpen } from 'lucide-react'
@@ -110,7 +111,7 @@ export function SectionReadingPage() {
                 {reading.sectionTitle}
               </h2>
               <Badge variant="outline" data-state={reading.status} className="text-xs">
-                {reading.status}
+                {readingStatusLabel(reading.status)}
               </Badge>
               <span className="text-xs text-[var(--secondary)]">尚未组织教学，读的是资料原文</span>
             </div>
@@ -120,7 +121,7 @@ export function SectionReadingPage() {
         {reading && (
           <div className="min-w-0 space-y-1.5">
             <p className="break-words break-all [overflow-wrap:anywhere] text-xs text-[var(--secondary)]">
-              内容修订：{reading.contentRevisionId ?? '未知'} · {reading.status}
+              内容修订：{reading.contentRevisionId ?? '未知'} · {readingStatusLabel(reading.status)}
             </p>
             {reading.limitations.map((text) => (
               <p

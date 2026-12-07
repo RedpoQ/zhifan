@@ -4,7 +4,7 @@
  * 开关打开时，没有章节的资料显示资料结构与显式「组织教学」入口；点按钮才写库。
  */
 
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -96,6 +96,19 @@ describe('a readable document with no teaching group', () => {
       screen.getByText(/现在就能从资料大纲点开任意一段正文/),
     ).toBeInTheDocument()
     expect(api.generateLearningUnits).not.toHaveBeenCalled()
+  })
+
+  it('organizes teaching once for two same-tick clicks', async () => {
+    vi.mocked(api.generateLearningUnits).mockResolvedValue({ documentId: 'doc-1', generated: 1, units: [UNIT] })
+    renderMap()
+    const organize = await screen.findByRole('button', { name: '组织教学' })
+    act(() => {
+      fireEvent.click(organize)
+      fireEvent.click(organize)
+    })
+
+    await waitFor(() => expect(screen.getAllByText('一、分层模型').length).toBeGreaterThan(0))
+    expect(api.generateLearningUnits).toHaveBeenCalledTimes(1)
   })
 
   it('organizes teaching only when the explicit entry is used', async () => {

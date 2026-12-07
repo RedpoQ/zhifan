@@ -85,6 +85,20 @@ it('reader enters honest no-key recall; hides reference until saved answer; save
   )
 })
 
+it('saves one recall answer when two submit events arrive in the same tick', async () => {
+  renderFlow('/recall/doc/unit?questionId=q')
+  const answer = await screen.findByRole('textbox', { name: '你的回答' })
+  fireEvent.change(answer, { target: { value: '同一份回答' } })
+  const form = answer.closest('form')!
+  act(() => {
+    fireEvent.submit(form)
+    fireEvent.submit(form)
+  })
+
+  await screen.findByRole('heading', { name: '已保存记录与自主核对' })
+  expect(api.submitRecall).toHaveBeenCalledTimes(1)
+})
+
 it('labels due self-check without presenting it as judged release', async () => {
   const dueRecord = { ...record, activity: 'answer', dueRecall: true as const }
   vi.mocked(api.submitRecall).mockResolvedValueOnce(dueRecord)
@@ -101,7 +115,9 @@ it('labels due self-check without presenting it as judged release', async () => 
   fireEvent.click(screen.getByRole('radio', { name: /^符合参考内容$/ }))
   fireEvent.click(screen.getByRole('button', { name: '保存自主核对' }))
   expect(await screen.findByText('自查通过（非变式释放）')).toBeInTheDocument()
-  expect(screen.getByText('未评价（unknown）')).toBeInTheDocument()
+  // 后端裁决码不再直接渲染给学习者（D-34）：`unknown` 只说“未评价”。
+  expect(screen.getByText('未评价')).toBeInTheDocument()
+  expect(screen.queryByText(/unknown/)).toBeNull()
 })
 
 it('wraps full unspaced frozen metadata without changing history or source facts', async () => {
@@ -110,8 +126,11 @@ it('wraps full unspaced frozen metadata without changing history or source facts
   const original = structuredClone(historical)
   vi.mocked(api.getLearningRecord).mockResolvedValue(historical)
   renderFlow('/history/doc/a')
-  const metadata = await screen.findByText(`${reference.documentTitle} · ${reference.unitTitle} · ${reference.status}`)
-  expect(metadata.textContent).toBe(`${reference.documentTitle} · ${reference.unitTitle} · ${reference.status}`)
+  // 来源覆盖度也只显示中文口径，不再把后端 `PAGE_SCOPE` 直接写进元数据（D-34）。
+  const expected = `${reference.documentTitle} · ${reference.unitTitle} · 页级范围提取`
+  const metadata = await screen.findByText(expected)
+  expect(metadata.textContent).toBe(expected)
+  expect(metadata.textContent).not.toMatch(/PAGE_SCOPE/)
   expect(metadata).toHaveClass('min-w-0', '[overflow-wrap:anywhere]')
   expect(metadata.closest('section')).toHaveClass('min-w-0')
   expect(metadata.className).not.toMatch(/truncate|line-clamp|overflow-hidden/)

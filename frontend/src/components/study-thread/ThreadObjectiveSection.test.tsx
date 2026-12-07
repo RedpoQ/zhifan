@@ -1,6 +1,6 @@
 import { useState } from 'react'
 
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ThreadObjectiveSection } from '@/components/study-thread/ThreadObjectiveSection'
@@ -164,6 +164,22 @@ function sealed(overrides: Partial<ObjectiveVersion> = {}) {
 }
 
 describe('ThreadObjectiveSection', () => {
+  it('returns one sealed version for two same-tick submissions', async () => {
+    sealObjectiveMock.mockResolvedValue(sealed())
+    const { onObjectiveVersionChange } = renderSection()
+    fillSealForm()
+    const form = screen.getByTestId('objective-seal').closest('form')!
+    act(() => {
+      fireEvent.submit(form)
+      fireEvent.submit(form)
+    })
+
+    await waitFor(() => expect(onObjectiveVersionChange).toHaveBeenCalledWith('ov-1'))
+    expect(onObjectiveVersionChange).toHaveBeenCalledTimes(1)
+    expect(sealObjectiveMock).toHaveBeenCalledTimes(1)
+    expect(sealObjectiveMock.mock.calls[0][2].idempotencyKey).toBeTruthy()
+  })
+
   it('密封能力目标后显示目标版本，并把版本 ID 交给页面', async () => {
     sealObjectiveMock.mockResolvedValue(sealed())
     const { onObjectiveVersionChange } = renderSection()

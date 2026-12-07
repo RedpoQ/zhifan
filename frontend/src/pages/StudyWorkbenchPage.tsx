@@ -1,3 +1,4 @@
+import { verdictWordingOf } from '@/lib/verdict-labels'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowLeft,
@@ -46,7 +47,6 @@ type WorkbenchViewState =
   | 'completed'
 
 type FeedbackTone = {
-  label: string
   summary: string
   bannerClassName: string
   iconClassName: string
@@ -54,25 +54,21 @@ type FeedbackTone = {
 
 const FEEDBACK_TONE: Record<AnswerSubmitResponse['result'], FeedbackTone> = {
   correct: {
-    label: '结果：回答正确',
     summary: '你已经覆盖了当前题目的关键点，可以直接进入下一题。',
     bannerClassName: 'border-[var(--success-border)] bg-[var(--success-bg)] text-[var(--success-text)]',
     iconClassName: 'text-[var(--success-text)]',
   },
   partial: {
-    label: '结果：部分正确',
     summary: '你已经答出了一部分关键内容，但还有遗漏，建议先看反馈再继续。',
     bannerClassName: 'border-[var(--error-border)] bg-[var(--review-bg)] text-[var(--warning-text)]',
     iconClassName: 'text-[var(--warning-text)]',
   },
   wrong: {
-    label: '结果：回答有误',
     summary: '当前答案与题目关键点偏差较大，建议回看依据后再继续。',
     bannerClassName: 'border-[var(--error-border)] bg-[var(--error-chip-bg)] text-[var(--error-text)]',
     iconClassName: 'text-[var(--error-text)]',
   },
   unknown: {
-    label: '结果：暂未明确判定',
     summary: '系统未能稳定判定结果，请结合原文依据和反馈自行复核。',
     bannerClassName: 'border-[var(--border)] bg-[var(--panel-bg)] text-[var(--secondary)]',
     iconClassName: 'text-[var(--secondary)]',
@@ -282,7 +278,7 @@ function StudyWorkbenchContent() {
           <>
             <p className="text-base font-semibold text-[var(--ink)]">本次作答已保存</p>
             <p role="status" className="mt-2 text-sm text-[var(--error-text)]">
-              {FEEDBACK_TONE[submissionResult.result].label}。资料随后重新解析，旧学习内容不能继续执行。
+              {verdictWordingOf(submissionResult.result).banner}。资料随后重新解析，旧学习内容不能继续执行。
             </p>
           </>
         ) : (
@@ -786,7 +782,7 @@ function StudyWorkbenchContent() {
                 >
                   <CircleAlert className={['mt-0.5 h-6 w-6 shrink-0', wasSkipped ? 'text-[var(--warning-text)]' : FEEDBACK_TONE[submissionResult.result].iconClassName].join(' ')} />
                   <div>
-                    <p className="text-xs font-bold">{wasSkipped ? '已记录跳过本题' : FEEDBACK_TONE[submissionResult.result].label}</p>
+                    <p className="text-xs font-bold">{wasSkipped ? '已记录跳过本题' : verdictWordingOf(submissionResult.result).banner}</p>
                     <div className="mt-1 space-y-2 text-xs opacity-90">
                       {wasSkipped ? (
                         <>

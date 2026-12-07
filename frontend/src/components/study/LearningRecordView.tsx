@@ -1,3 +1,5 @@
+import { readingStatusLabel } from '@/lib/reading-status-labels'
+import { verdictWordingOf } from '@/lib/verdict-labels'
 import { useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { Button } from '@/components/ui/button'
@@ -25,7 +27,6 @@ export function LearningRecordView({ initial }: { initial: LearningRecord }) {
   const reviewKey = useRef(crypto.randomUUID())
   const navigate = useNavigate()
   const reference = record.referenceReading
-  const labels: Record<string, string> = { correct: '当时评价：正确', partial: '当时评价：部分正确', wrong: '当时评价：错误', unknown: '未评价（unknown）' }
 
   async function save() {
     if (!choice || busy) return
@@ -64,14 +65,14 @@ export function LearningRecordView({ initial }: { initial: LearningRecord }) {
     {record.sourceAttemptId && <Link to={`/history/${record.documentId}/${record.sourceAttemptId}`} className="text-[var(--primary)]">查看此次复习的原记录</Link>}
     <h2 className="text-xl font-semibold">原始回答</h2>
     <pre className="whitespace-pre-wrap rounded-xl border p-4 font-mono">{record.rawAnswer || (record.activity === 'skip' ? '已明确跳过，无回答' : '原始回答为空')}</pre>
-    <p data-evaluation-status={record.systemEvaluation.result}>{labels[record.systemEvaluation.result] ?? `当时评价：${record.systemEvaluation.result}`}</p>
+    <p data-evaluation-status={record.systemEvaluation.result}>{verdictWordingOf(record.systemEvaluation.result).recorded}</p>
     <p className="text-sm text-[var(--secondary)]">系统评价与用户自主核对独立保存；自评不表示掌握或系统认证。</p>
     {record.systemEvaluation.scorer?.identity && <p>当时评价方法：{record.systemEvaluation.scorer.identity} {record.systemEvaluation.scorer.version}</p>}
     {record.systemEvaluation.limitations.map((text) => <p key={text} className="text-sm">评价限制：{text}</p>)}
     {record.generationPath === 'grounded_ai_learning_v1' && <section className="space-y-2"><h2 className="text-xl font-semibold">冻结参考答案</h2><pre className="whitespace-pre-wrap">{record.frozenReference}</pre>{record.explanation && <p data-record-explanation-status="present">解释：{record.explanation}</p>}<p>结构与来源定位校验不等于参考答案语义已获证明；请对照原文自主核对。</p>{record.referenceSourceRefs.map((ref, index) => <p key={index}>引用原文：{ref.excerpt} · Chunk：{ref.chunkId} · 位置号：{ref.page}</p>)}</section>}
     <h2 className="text-xl font-semibold">冻结参考内容与来源</h2>
     {reference ? <div data-reference-status="present">
-      <p className="min-w-0 [overflow-wrap:anywhere]" data-reference-identity-status="present">{reference.documentTitle} · {reference.unitTitle} · {reference.status}</p>
+      <p className="min-w-0 [overflow-wrap:anywhere]" data-reference-identity-status="present" data-reading-status={reference.status}>{reference.documentTitle} · {reference.unitTitle} · {readingStatusLabel(reference.status)}</p>
       {reference.limitations.map((text) => <p key={text} className="text-sm">{text}</p>)}
       {reference.status === 'PAGE_SCOPE' && <p data-reference-precision-status="page_scope">页/幻灯片范围，不是精确字符引用。</p>}
       {reference.blocks.map((block) => <section key={block.id} className="space-y-2 rounded-xl border p-4">

@@ -11,6 +11,7 @@
  * 展开提示、拖动参数、切换示例、输入草稿、选择选项都只走 `handlers.local`。
  */
 
+import { verdictWordingOf } from '@/lib/verdict-labels'
 import type { ReactNode } from 'react'
 
 import { MicroBlank, StepCard } from './local-learning'
@@ -295,18 +296,11 @@ function ResultBlock({ node }: { node: OpenUINormalizedNode }) {
   const title = textProp(node, 'title')
   const detail = textProp(node, 'detail')
 
-  const labels: Record<OpenUIResultStatus, string> = {
-    correct: '正确',
-    partial: '部分正确',
-    wrong: '错误',
-    unknown: '未判定',
-  }
-
   return (
     <Block node={node} title={title ?? '结果反馈'}>
       {status ? (
         <p className="text-sm font-semibold text-[var(--ink)]" data-testid="openui-result-status" data-state={status}>
-          {labels[status]}
+          {verdictWordingOf(status)[status === 'unknown' ? 'answer' : 'label']}
         </p>
       ) : null}
       {detail ? (

@@ -1,3 +1,4 @@
+import { useOperationGate } from '@/lib/single-flight'
 import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react'
 import { Calendar, CheckCircle2, HelpCircle, Lightbulb, RefreshCw } from 'lucide-react'
 
@@ -14,7 +15,6 @@ import {
 import {
   isStudyThreadCode,
   listThreadPracticeQuestions,
-  nextIdempotencyKey,
   requestThreadChallengeFeedback,
   startThreadChallenge,
   submitThreadChallenge,
@@ -40,6 +40,8 @@ type ThreadChallengeSectionProps = {
   practiceRequest?: CentralPracticeRequest | null
   onPracticeRequestHandled?: (requestId: number) => void
 }
+
+type ActionPhase = { status: 'idle' | 'pending' } | { status: 'error'; message: string }
 
 function addDaysIso(days: number): string {
   const target = new Date(Date.now() + days * 24 * 60 * 60 * 1000)
@@ -69,39 +71,46 @@ export function ThreadChallengeSection({
   practiceRequest = null,
   onPracticeRequestHandled,
 }: ThreadChallengeSectionProps) {
-  const [starting, setStarting] = useState(false)
+  const operations = useOperationGate()
+  const [start, setStart] = useState<ActionPhase>({ status: 'idle' })
+  const starting = start.status === 'pending'
   const handledPracticeRequests = useRef(new Set<number>())
   const [manualModeOpen, setManualModeOpen] = useState(false)
   const [manualPrompt, setManualPrompt] = useState('')
-  const [startError, setStartError] = useState<string | null>(null)
 
   const [boundPickerOpen, setBoundPickerOpen] = useState(false)
   const [practiceCandidates, setPracticeCandidates] = useState<ThreadPracticeQuestion[] | null>(null)
-  const [practiceLoading, setPracticeLoading] = useState(false)
-  const [practiceError, setPracticeError] = useState<string | null>(null)
+  // 与上面四个请求一致：读取中不可能同时带着错误（#578 R-11）。
+  const [practiceLoad, setPracticeLoad] = useState<ActionPhase>({ status: 'idle' })
+  const practiceLoading = practiceLoad.status === 'pending'
+  const practiceError = practiceLoad.status === 'error' ? practiceLoad.message : null
 
   const [hintsState, setHintsState] = useState<{ promptId: string | null; items: ReviewHint[] }>({
     promptId: null,
     items: [],
   })
-  const [hintLoading, setHintLoading] = useState(false)
-  const [hintError, setHintError] = useState<string | null>(null)
+  const [hint, setHint] = useState<ActionPhase>({ status: 'idle' })
+  const hintLoading = hint.status === 'pending'
+  const hintError = hint.status === 'error' ? hint.message : null
 
   const [answerDraft, setAnswerDraft] = useState({ promptId: null as string | null, text: '' })
   const [selectedOptions, setSelectedOptions] = useState({
     promptId: null as string | null,
     keys: [] as string[],
   })
-  const [submitting, setSubmitting] = useState(false)
-  const [submitError, setSubmitError] = useState<string | null>(null)
+  const [submit, setSubmit] = useState<ActionPhase>({ status: 'idle' })
+  const submitting = submit.status === 'pending'
+  const submitError = submit.status === 'error' ? submit.message : null
 
   const submission = snapshot?.submission
   const feedback = snapshot?.feedback
-  const [feedbackLoading, setFeedbackLoading] = useState(false)
-  const [feedbackError, setFeedbackError] = useState<string | null>(null)
+  const [feedbackRequest, setFeedbackRequest] = useState<ActionPhase>({ status: 'idle' })
+  const feedbackLoading = feedbackRequest.status === 'pending'
+  const feedbackError = feedbackRequest.status === 'error' ? feedbackRequest.message : null
 
-  const [scheduling, setScheduling] = useState(false)
-  const [scheduleError, setScheduleError] = useState<string | null>(null)
+  const [scheduleRequest, setScheduleRequest] = useState<ActionPhase>({ status: 'idle' })
+  const scheduling = scheduleRequest.status === 'pending'
+  const scheduleError = scheduleRequest.status === 'error' ? scheduleRequest.message : null
 
   const openChallenge = activeChallenge?.state === 'active' &&
     !(submission && matchesChallenge(submission, activeChallenge)) ? activeChallenge : null
@@ -116,7 +125,7 @@ export function ThreadChallengeSection({
     ? selectedKeys.length > 0
     : Boolean(answerText.trim())
   const hints = activePromptId && hintsState.promptId === activePromptId ? hintsState.items : []
-  const displayedStartError = startError ?? externalTriggerError
+  const displayedStartError = start.status === 'error' ? start.message : externalTriggerError
   const showManualForm = manualModeOpen || Boolean(externalTriggerError)
 
   useEffect(() => {
@@ -146,34 +155,36 @@ export function ThreadChallengeSection({
       setManualModeOpen(true)
       return
     }
-    setStarting(true)
-    setStartError(null)
-    try {
-      await onFlushDraftSave()
-      await startThreadChallenge(thread.id, {
-        idempotencyKey: nextIdempotencyKey('challenge'),
-        expectedThreadRevision: thread.revision,
-        mode,
-        ...(mode === 'manual' ? { promptBody: manualPrompt.trim() } : {}),
-      })
-      setManualPrompt('')
-      setManualModeOpen(false)
-      setAnswerDraft({ promptId: null, text: '' })
-      setSelectedOptions({ promptId: null, keys: [] })
-      setSubmitError(null)
-      setHintError(null)
-      setFeedbackError(null)
-      setSnapshot(null)
-      await onRefreshBundle()
-    } catch (reason: unknown) {
-      const msg = reason instanceof Error ? reason.message : '出题失败，可直接手动输入题目继续。'
-      setStartError(msg)
-      if (isStudyThreadCode(reason, 'MODEL_NOT_CONFIGURED') || isStudyThreadCode(reason, 'MODEL_GENERATION_FAILED')) {
-        setManualModeOpen(true)
+    const intent = JSON.stringify([thread.id, thread.revision, mode, mode === 'manual' ? manualPrompt.trim() : null])
+    return operations.run('challenge', intent, async (idempotencyKey) => {
+      setStart({ status: 'pending' })
+      try {
+        await onFlushDraftSave()
+        await startThreadChallenge(thread.id, {
+          idempotencyKey,
+          expectedThreadRevision: thread.revision,
+          mode,
+          ...(mode === 'manual' ? { promptBody: manualPrompt.trim() } : {}),
+        })
+        setManualPrompt('')
+        setManualModeOpen(false)
+        setAnswerDraft({ promptId: null, text: '' })
+        setSelectedOptions({ promptId: null, keys: [] })
+        setSubmit({ status: 'idle' })
+        setHint({ status: 'idle' })
+        setFeedbackRequest({ status: 'idle' })
+        setSnapshot(null)
+        await onRefreshBundle()
+      } catch (reason: unknown) {
+        const msg = reason instanceof Error ? reason.message : '出题失败，可直接手动输入题目继续。'
+        setStart({ status: 'error', message: msg })
+        if (isStudyThreadCode(reason, 'MODEL_NOT_CONFIGURED') || isStudyThreadCode(reason, 'MODEL_GENERATION_FAILED')) {
+          setManualModeOpen(true)
+        }
+      } finally {
+        setStart((current) => current.status === 'pending' ? { status: 'idle' } : current)
       }
-    } finally {
-      setStarting(false)
-    }
+    })
   }
 
   async function handleToggleBoundPicker() {
@@ -183,67 +194,73 @@ export function ThreadChallengeSection({
     }
     setBoundPickerOpen(true)
     if (practiceCandidates !== null || practiceLoading) return
-    setPracticeLoading(true)
-    setPracticeError(null)
+    setPracticeLoad({ status: 'pending' })
     try {
       const response = await listThreadPracticeQuestions(thread.id)
       setPracticeCandidates(response.questions)
       if (response.questions.length === 0) {
-        setPracticeError(
-          response.reason === 'thread_has_no_source_unit'
-            ? '当前学习还没有绑定资料章节，暂时没有可绑定的标准题。'
-            : '本单元暂时没有可绑定的标准题，可继续手动或让 AI 出题。',
-        )
+        setPracticeLoad({
+          status: 'error',
+          message:
+            response.reason === 'thread_has_no_source_unit'
+              ? '当前学习还没有绑定资料章节，暂时没有可绑定的标准题。'
+              : '本单元暂时没有可绑定的标准题，可继续手动或让 AI 出题。',
+        })
+        return
       }
+      setPracticeLoad({ status: 'idle' })
     } catch (reason: unknown) {
-      setPracticeError(reason instanceof Error ? reason.message : '读取标准题失败，请重试')
-    } finally {
-      setPracticeLoading(false)
+      setPracticeLoad({
+        status: 'error',
+        message: reason instanceof Error ? reason.message : '读取标准题失败，请重试',
+      })
     }
   }
 
   const handleStartBound = useCallback(async (requestedQuestionId: string | null) => {
     if (starting) return
-    setStarting(true)
-    setStartError(null)
-    try {
-      let questionId = requestedQuestionId
-      if (questionId === null) {
-        const response = await listThreadPracticeQuestions(thread.id)
-        const candidate = response.questions.find((question) => question.judgeable)
-        if (!candidate) {
-          throw new Error(
-            response.reason === 'thread_has_no_source_unit'
-              ? '当前学习还没有绑定资料章节，暂时没有可作的正式题。'
-              : '本单元暂时没有可自动判定的正式题，可继续手动出题。',
-          )
+    const intent = JSON.stringify([thread.id, thread.revision, requestedQuestionId])
+    return operations.run('bound-challenge', intent, async (idempotencyKey) => {
+      setStart({ status: 'pending' })
+      try {
+        let questionId = requestedQuestionId
+        if (questionId === null) {
+          const response = await listThreadPracticeQuestions(thread.id)
+          const candidate = response.questions.find((question) => question.judgeable)
+          if (!candidate) {
+            throw new Error(
+              response.reason === 'thread_has_no_source_unit'
+                ? '当前学习还没有绑定资料章节，暂时没有可作的正式题。'
+                : '本单元暂时没有可自动判定的正式题，可继续手动出题。',
+            )
+          }
+          questionId = candidate.questionId
         }
-        questionId = candidate.questionId
+        await onFlushDraftSave()
+        // Only the question id travels. The server derives the frozen option set
+        // and judges the keys; the client never sends a standard or a verdict.
+        await startThreadChallenge(thread.id, {
+          idempotencyKey,
+          expectedThreadRevision: thread.revision,
+          mode: 'manual',
+          practiceQuestionId: questionId,
+        })
+        setBoundPickerOpen(false)
+        setPracticeCandidates(null)
+        setAnswerDraft({ promptId: null, text: '' })
+        setSelectedOptions({ promptId: null, keys: [] })
+        setSubmit({ status: 'idle' })
+        setHint({ status: 'idle' })
+        setFeedbackRequest({ status: 'idle' })
+        setSnapshot(null)
+        await onRefreshBundle()
+      } catch (reason: unknown) {
+        setStart({ status: 'error', message: reason instanceof Error ? reason.message : '绑定标准题失败，请重试' })
+      } finally {
+        setStart((current) => current.status === 'pending' ? { status: 'idle' } : current)
       }
-      await onFlushDraftSave()
-      // Only the question id travels. The server derives the frozen option set
-      // and judges the keys; the client never sends a standard or a verdict.
-      await startThreadChallenge(thread.id, {
-        idempotencyKey: nextIdempotencyKey('bound-challenge'),
-        expectedThreadRevision: thread.revision,
-        mode: 'manual',
-        practiceQuestionId: questionId,
-      })
-      setBoundPickerOpen(false)
-      setPracticeCandidates(null)
-      setAnswerDraft({ promptId: null, text: '' })
-      setSelectedOptions({ promptId: null, keys: [] })
-      setSubmitError(null)
-      setHintError(null)
-      setFeedbackError(null)
-      setSnapshot(null)
-      await onRefreshBundle()
-    } catch (reason: unknown) {
-      setStartError(reason instanceof Error ? reason.message : '绑定标准题失败，请重试')
-    } finally {
-      setStarting(false)
-    }
-  }, [onFlushDraftSave, onRefreshBundle, setSnapshot, starting, thread.id, thread.revision])
+    })
+  }, [onFlushDraftSave, onRefreshBundle, operations, setSnapshot, starting, thread.id, thread.revision])
 
   useEffect(() => {
     if (!practiceRequest || handledPracticeRequests.current.has(practiceRequest.id)) return
@@ -278,96 +295,104 @@ export function ThreadChallengeSection({
   async function handleRevealHint() {
     if (!openChallenge || hintLoading || submitting) return
     const activeChallenge = openChallenge
-    setHintLoading(true)
-    setHintError(null)
-    const hintBody = thread.checkpointSummary
-      ? `回忆上一个检查点「${thread.checkpointSummary}」，再检验当前题干里的关键限制条件。`
-      : '先写出“成立前提 + 反例边界”，不要只给结论。'
-    try {
-      const res = await recordReviewHint(activeChallenge.reviewSessionId, {
-        promptId: activeChallenge.promptId,
-        body: hintBody,
-        level: hints.length + 1,
-        dedupeKey: `thread-hint-${activeChallenge.promptId}-${hints.length + 1}`,
-      })
-      setHintsState((prev) => {
-        const base = prev.promptId === activeChallenge.promptId ? prev.items : []
-        const next = base.some((h) => h.id === res.hint.id) ? base : [...base, res.hint]
-        return { promptId: activeChallenge.promptId, items: next }
-      })
-    } catch (reason: unknown) {
-      setHintError(reason instanceof Error ? reason.message : '记录提示失败，请重试')
-    } finally {
-      setHintLoading(false)
-    }
+    return operations.run('reveal-hint', JSON.stringify([activeChallenge.promptId, hints.length + 1]), async () => {
+      setHint({ status: 'pending' })
+      const hintBody = thread.checkpointSummary
+        ? `回忆上一个检查点「${thread.checkpointSummary}」，再检验当前题干里的关键限制条件。`
+        : '先写出“成立前提 + 反例边界”，不要只给结论。'
+      try {
+        const res = await recordReviewHint(activeChallenge.reviewSessionId, {
+          promptId: activeChallenge.promptId,
+          body: hintBody,
+          level: hints.length + 1,
+          dedupeKey: `thread-hint-${activeChallenge.promptId}-${hints.length + 1}`,
+        })
+        setHintsState((prev) => {
+          const base = prev.promptId === activeChallenge.promptId ? prev.items : []
+          const next = base.some((h) => h.id === res.hint.id) ? base : [...base, res.hint]
+          return { promptId: activeChallenge.promptId, items: next }
+        })
+      } catch (reason: unknown) {
+        setHint({ status: 'error', message: reason instanceof Error ? reason.message : '记录提示失败，请重试' })
+      } finally {
+        setHint((current) => current.status === 'pending' ? { status: 'idle' } : current)
+      }
+    })
   }
 
   async function handleSubmit() {
     if (!openChallenge || !canSubmitAnswer || submitting || hintLoading) return
     const { promptId } = openChallenge
-    setSubmitting(true)
-    setSubmitError(null)
-    try {
-      const committedRevision = await onFlushDraftSave()
-      const res = await submitThreadChallenge(thread.id, promptId, {
-        idempotencyKey: nextIdempotencyKey('submit-challenge'),
-        ...(requiresSelection
-          ? { selectedOptionKeys: selectedKeys }
-          : { answerText: answerText.trim() }),
-        ...(committedRevision ? { noteRevision: committedRevision } : {}),
-      })
-      const saved = captureChallengeSnapshot(openChallenge, res.submission)
-      if (!saved || saved.submission.threadId !== thread.id) {
-        throw new Error('作答回执与本题不匹配，请重新读取后确认。')
+    const answer = requiresSelection ? { selectedOptionKeys: [...selectedKeys].sort() } : { answerText: answerText.trim() }
+    const intent = JSON.stringify([thread.id, promptId, answer])
+    return operations.run('submit-challenge-flow', intent, async () => {
+      setSubmit({ status: 'pending' })
+      try {
+        const committedRevision = await onFlushDraftSave()
+        const writeIntent = JSON.stringify([intent, committedRevision])
+        const res = await operations.run('submit-challenge', writeIntent, (idempotencyKey) =>
+          submitThreadChallenge(thread.id, promptId, {
+            idempotencyKey,
+            ...answer,
+            ...(committedRevision ? { noteRevision: committedRevision } : {}),
+          }),
+        )
+        const saved = captureChallengeSnapshot(openChallenge, res.submission)
+        if (!saved || saved.submission.threadId !== thread.id) {
+          throw new Error('作答回执与本题不匹配，请重新读取后确认。')
+        }
+        setSelectedOptions({ promptId: null, keys: [] })
+        setFeedbackRequest({ status: 'idle' })
+        setSnapshot(saved)
+        await onRefreshBundle()
+      } catch (reason: unknown) {
+        setSubmit({ status: 'error', message: reason instanceof Error ? reason.message : '提交作答失败，请重试' })
+      } finally {
+        setSubmit((current) => current.status === 'pending' ? { status: 'idle' } : current)
       }
-      setSelectedOptions({ promptId: null, keys: [] })
-      setFeedbackError(null)
-      setSnapshot(saved)
-      await onRefreshBundle()
-    } catch (reason: unknown) {
-      setSubmitError(reason instanceof Error ? reason.message : '提交作答失败，请重试')
-    } finally {
-      setSubmitting(false)
-    }
+    })
   }
 
   async function handleRequestFeedback() {
     if (!submission || feedbackLoading) return
-    setFeedbackLoading(true)
-    setFeedbackError(null)
-    try {
-      const res = await requestThreadChallengeFeedback(submission.threadId, submission.promptId)
-      if (!isModelFeedback(submission, res.feedback)) {
-        throw new Error('收到的模型点评与本次作答不匹配，可重试。')
+    return operations.run('request-feedback', submission.response.id, async () => {
+      setFeedbackRequest({ status: 'pending' })
+      try {
+        const res = await requestThreadChallengeFeedback(submission.threadId, submission.promptId)
+        if (!isModelFeedback(submission, res.feedback)) {
+          throw new Error('收到的模型点评与本次作答不匹配，可重试。')
+        }
+        setSnapshot((current) => current?.submission === submission
+          ? { ...current, feedback: res.feedback }
+          : current)
+      } catch (reason: unknown) {
+        setFeedbackRequest({
+          status: 'error',
+          message: reason instanceof Error ? reason.message : '模型点评失败，已保存的作答不受影响，可稍后重试。',
+        })
+      } finally {
+        setFeedbackRequest((current) => current.status === 'pending' ? { status: 'idle' } : current)
       }
-      setSnapshot((current) => current?.submission === submission
-        ? { ...current, feedback: res.feedback }
-        : current)
-    } catch (reason: unknown) {
-      setFeedbackError(
-        reason instanceof Error ? reason.message : '模型点评失败，已保存的作答不受影响，可稍后重试。',
-      )
-    } finally {
-      setFeedbackLoading(false)
-    }
+    })
   }
 
   async function handleSchedule(days: number) {
     const sessionId = submission?.reviewSessionId ?? activeChallenge?.reviewSessionId ?? thread.reviewSessionId
     if (!sessionId || scheduling) return
-    setScheduling(true)
-    setScheduleError(null)
-    try {
-      await scheduleReviewNextCheck(sessionId, {
-        dueAt: addDaysIso(days),
-        dedupeKey: nextIdempotencyKey('thread-schedule'),
-      })
-      await onRefreshBundle()
-    } catch (reason: unknown) {
-      setScheduleError(reason instanceof Error ? reason.message : '设置复查日期失败')
-    } finally {
-      setScheduling(false)
-    }
+    return operations.run('schedule-challenge', JSON.stringify([sessionId, days, schedule?.dueAt]), async (dedupeKey) => {
+      setScheduleRequest({ status: 'pending' })
+      try {
+        await scheduleReviewNextCheck(sessionId, {
+          dueAt: addDaysIso(days),
+          dedupeKey,
+        })
+        await onRefreshBundle()
+      } catch (reason: unknown) {
+        setScheduleRequest({ status: 'error', message: reason instanceof Error ? reason.message : '设置复查日期失败' })
+      } finally {
+        setScheduleRequest((current) => current.status === 'pending' ? { status: 'idle' } : current)
+      }
+    })
   }
 
   return (

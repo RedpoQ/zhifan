@@ -9,7 +9,7 @@
  * `fetch` 用真实 transport 之外的替身，因此请求路径、方法与 JSON body 都是实际形状；
  * 不 mock `lib/clients/notes.ts`。
  */
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { NoteView } from './NoteView'
@@ -270,6 +270,30 @@ describe('编辑与保存', () => {
     expect(adapter.isDirty()).toBe(false)
     // 保存后上下文里的 revision 必须跟着走，否则下一次写入会拿旧版本去撞冲突。
     await waitFor(() => expect(adapter.readContext()?.expectedRevision).toBe(2))
+  })
+
+  it('writes two same-tick saves as one note revision', async () => {
+    const calls = stubApi({
+      get: () => ({ body: notePayload() }),
+      put: () => ({ body: {
+        status: 'applied',
+        resourceIds: [NOTE.id],
+        revisions: { [NOTE.id]: 2 },
+        note: notePayload({ bodyMarkdown: DRAFT.edited, revision: 2 }),
+      } }),
+    })
+    renderNote(await hostView())
+    fireEvent.input(await liveEditor(), { target: { value: DRAFT.edited } })
+    const save = screen.getByTestId('note-save')
+    act(() => {
+      fireEvent.click(save)
+      fireEvent.click(save)
+    })
+
+    await waitFor(() => expect(screen.getByTestId('note-status')).toHaveAttribute('data-state', 'saved'))
+    const writes = calls.filter((call) => call.method === 'PUT')
+    expect(writes).toHaveLength(1)
+    expect(writes[0].body).toMatchObject({ idempotencyKey: expect.any(String) })
   })
 
   it('冲突保留本地草稿，读取最新版本后可以再次保存', async () => {

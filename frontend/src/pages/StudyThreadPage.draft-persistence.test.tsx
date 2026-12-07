@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { Link, MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom'
+import { Link, MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { agentSession } from '@/lib/agent/session-store'
@@ -131,18 +131,6 @@ function NavHarness({ initialEntries = ['/threads/thread-wu1-1'] }: { initialEnt
         <Route path="/upload" element={<div>资料库占位页</div>} />
       </Routes>
     </MemoryRouter>
-  )
-}
-
-function TriggerSecondBundleLoad() {
-  const navigate = useNavigate()
-  return (
-    <div>
-      <button type="button" onClick={() => navigate('/threads/thread-wu1-1?tab=draft')}>
-        再次触发加载
-      </button>
-      <StudyThreadPage />
-    </div>
   )
 }
 
@@ -513,28 +501,29 @@ describe('StudyThreadPage draft persistence & recovery', () => {
     expect(window.localStorage.getItem(`${STUDY_THREAD_DRAFT_KEY_PREFIX}note-wu1-1`)).toBeNull()
   })
 
-  it('ignores out-of-order stale getStudyThreadBundle responses', async () => {
+  it('ignores an out-of-order stale getStudyThreadBundle response', async () => {
     const firstSlow = deferred<StudyThreadBundle>()
     const secondFast = deferred<StudyThreadBundle>()
     getBundleMock.mockReturnValueOnce(firstSlow.promise).mockReturnValueOnce(secondFast.promise)
 
-    render(
-      <MemoryRouter initialEntries={['/threads/thread-wu1-1']}>
-        <Routes>
-          <Route path="/threads/:threadId" element={<TriggerSecondBundleLoad />} />
-        </Routes>
-      </MemoryRouter>,
-    )
+    // 换线程是真正会重读 bundle 的用户动作；`?tab=` 不再触发重读（R-11）。
+    render(<NavHarness />)
+    fireEvent.click(screen.getByRole('link', { name: '前往线程B' }))
 
-    fireEvent.click(screen.getByRole('button', { name: '再次触发加载' }))
-
-    // Second request resolves first with fresher revision 5
+    // 第二个请求先回来：线程 B 的 rev.5 笔记
     await act(async () => {
-      secondFast.resolve(makeBundle({ revision: 5, body: '较新服务端 rev.5 内容' }))
+      secondFast.resolve(
+        makeBundle({
+          threadId: 'thread-wu1-2',
+          noteId: 'note-wu1-2',
+          revision: 5,
+          body: '较新服务端 rev.5 内容',
+        }),
+      )
     })
     expect(await openNoteEditor()).toHaveValue('较新服务端 rev.5 内容')
 
-    // First stale request resolves late with revision 2 -> must NOT overwrite UI
+    // 已经离开的线程 A 的迟到响应：不得覆盖当前线程的笔记
     await act(async () => {
       firstSlow.resolve(makeBundle({ revision: 2, body: '迟到的旧版 rev.2 内容' }))
     })

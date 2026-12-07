@@ -49,6 +49,21 @@ import { readUnitsPolicy } from '@/lib/units-policy'
 
 export type SelectionReason = NextPracticeQuestionResponse['selectionReason']
 
+/**
+ * 一次作答提交的全部状态。
+ *
+ * 四个相位互斥，所以「正在提交」不可能同时带着结果或错误——这类组合在类型层
+ * 就写不出来（#578 R-11）。{@link StudySession} 上的 `submitLoading` /
+ * `submissionResult` / `submitError` 是它的**投影**，不是另外两份状态。
+ */
+export type AnswerSubmission =
+  | { phase: 'idle' }
+  | { phase: 'submitting' }
+  | { phase: 'saved'; result: AnswerSubmitResponse }
+  | { phase: 'failed'; error: string }
+
+const IDLE_SUBMISSION: AnswerSubmission = { phase: 'idle' }
+
 export function buildAnswerDisplay(answerDraft: string) {
   return answerDraft.trim()
 }
@@ -184,12 +199,21 @@ export function useStudySession({
 
   const [answerDraft, setAnswerDraftState] = useState('')
   const [submittedAnswer, setSubmittedAnswer] = useState('')
-  const [submitLoading, setSubmitLoading] = useState(false)
-  const [submitError, setSubmitError] = useState<string | null>(null)
-  const [submissionResult, setSubmissionResult] = useState<AnswerSubmitResponse | null>(null)
+  const [submission, setSubmission] = useState<AnswerSubmission>(IDLE_SUBMISSION)
   const [submittedWeakness, setSubmittedWeakness] = useState<WeaknessItemResponse | null>(null)
   const [weaknessError, setWeaknessError] = useState<string | null>(null)
   const [showHint, setShowHint] = useState(false)
+
+  /**
+   * The one submission call in flight, with the request generation that owns it.
+   *
+   * `submission` is state, so two calls in the same tick both read the previous
+   * phase and both issue a write (D-31: a double click recorded two attempts).
+   * The generation check keeps the supersede semantics intact: once
+   * {@link abandonSubmit} bumps the generation, this entry no longer matches and
+   * the next submit is allowed through instead of joining an abandoned request.
+   */
+  const submitInFlightRef = useRef<{ requestId: number; promise: Promise<void> } | null>(null)
 
   /**
    * The submission that owns `submitLoading`; `null` when none is running.
@@ -204,7 +228,8 @@ export function useStudySession({
   /** End the loading state owned by the current submission, if any. */
   function settleSubmit() {
     inFlightSubmitRef.current = null
-    setSubmitLoading(false)
+    // 只收掉「正在提交」：已经落到结果/错误上的相位是学习事实，不能被收尾抹掉。
+    setSubmission((current) => (current.phase === 'submitting' ? IDLE_SUBMISSION : current))
   }
 
   /**
@@ -212,7 +237,7 @@ export function useStudySession({
    * the loading state it owned ends now rather than in a `finally` that is no
    * longer the owner (D-07: starting a "next question" used to bump the request
    * generation, so the superseded submit's `finally` skipped
-   * `setSubmitLoading(false)` and one failed next-question fetch sealed the
+   * `setSubmission(IDLE_SUBMISSION)` and one failed next-question fetch sealed the
    * submit entry point for the rest of the session).
    */
   function abandonSubmit() {
@@ -318,7 +343,6 @@ export function useStudySession({
 
     async function loadQuestions() {
       setNextQuestionLoading(false)
-      setSubmitLoading(false)
       setQuestionLoading(false)
       setQuestionError(null)
       setNextQuestionError(null)
@@ -331,10 +355,9 @@ export function useStudySession({
       setCurrentQuestionProgressCounted(false)
       setAnswerDraftState('')
       setSubmittedAnswer('')
-      setSubmissionResult(null)
+      setSubmission(IDLE_SUBMISSION)
       setSubmittedWeakness(null)
       setWeaknessError(null)
-      setSubmitError(null)
       setShowHint(false)
       if (!resolvedActiveUnitId || reviewTaskId) return
 
@@ -418,11 +441,41 @@ export function useStudySession({
     setAnswerDraftState(value)
   }
 
-  async function submitAnswer(action?: 'skip') {
-    if (!currentQuestion || submitLoading || nextQuestionInFlightRef.current || nextQuestionLoading) return
+  /**
+   * Submit the current draft (or an explicit skip).
+   *
+   * Returns the promise of this intent: a second call in the same tick joins the
+   * one already in flight instead of issuing a second write (D-31). A request
+   * that was superseded no longer matches the generation, so the learner can
+   * still submit again after it (D-07).
+   */
+  function submitAnswer(action?: 'skip'): Promise<void> {
+    const running = submitInFlightRef.current
+    if (running && running.requestId === submitRequestIdRef.current) return running.promise
+    if (
+      !currentQuestion
+      || submission.phase === 'submitting'
+      || nextQuestionInFlightRef.current
+      || nextQuestionLoading
+    ) {
+      return Promise.resolve()
+    }
 
     const submitRequestId = submitRequestIdRef.current + 1
     submitRequestIdRef.current = submitRequestId
+    // One intent = one key. The same question, action and body keep the key of
+    // the previous attempt (a retry replays); anything else gets a new one.
+    const promise = runSubmit(submitRequestId, action).finally(() => {
+      if (submitInFlightRef.current?.requestId === submitRequestId) {
+        submitInFlightRef.current = null
+      }
+    })
+    submitInFlightRef.current = { requestId: submitRequestId, promise }
+    return promise
+  }
+
+  async function runSubmit(submitRequestId: number, action?: 'skip'): Promise<void> {
+    if (!currentQuestion) return
     const submittedUnitId = resolvedActiveUnitId
     const submittedQuestionId = currentQuestion.id
     const isCurrentSubmitRequest = () => (
@@ -434,8 +487,6 @@ export function useStudySession({
     const normalizedAnswer = action === 'skip' ? '' : answerDisplay.trim()
     if (action !== 'skip' && !normalizedAnswer && !payload) return
 
-    // One intent = one key. The same question, action and body keep the key of
-    // the previous attempt (a retry replays); anything else gets a new one.
     const submissionFingerprint = answerSubmissionFingerprint(
       submittedQuestionId,
       action === 'skip' ? 'skip' : 'answer',
@@ -448,10 +499,10 @@ export function useStudySession({
         : createAnswerIdempotencyKey()
     answerIdempotencyRef.current = { fingerprint: submissionFingerprint, key: idempotencyKey }
 
-    setSubmitLoading(true)
+    // 一个相位写一次：正在提交时不可能同时还带着结果或错误。
+    setSubmission({ phase: 'submitting' })
     // This request now owns the loading state until it ends or is superseded.
     inFlightSubmitRef.current = submitRequestId
-    setSubmitError(null)
     setWeaknessError(null)
 
     try {
@@ -470,7 +521,7 @@ export function useStudySession({
         answerIdempotencyRef.current = null
       }
       setSubmittedAnswer(normalizedAnswer)
-      setSubmissionResult(result)
+      setSubmission({ phase: 'saved', result })
       setShowHint(false)
       if (practiceSelectionReason === 'unseen' && !currentQuestionProgressCounted) {
         setCompletedQuestionCount((count) => count === null ? null : count + 1)
@@ -498,7 +549,10 @@ export function useStudySession({
         setRevisionError(error.message)
         return
       }
-      setSubmitError(error instanceof Error ? error.message : '提交答案失败')
+      setSubmission({
+        phase: 'failed',
+        error: error instanceof Error ? error.message : '提交答案失败',
+      })
     } finally {
       // The request that still owns the loading state ends it. A superseded
       // request was already settled by whoever superseded it, and a newer
@@ -512,10 +566,9 @@ export function useStudySession({
   function resetSubmissionState(nextDraft = '') {
     setAnswerDraftState(nextDraft)
     setSubmittedAnswer('')
-    setSubmissionResult(null)
+    setSubmission(IDLE_SUBMISSION)
     setSubmittedWeakness(null)
     setWeaknessError(null)
-    setSubmitError(null)
     setShowHint(false)
   }
 
@@ -598,6 +651,11 @@ export function useStudySession({
     if (nextQuestionInFlightRef.current) return
     setShowHint((open) => !open)
   }
+
+  // 公开的三个字段是 `submission` 的投影（单一真的状态在上面，不另存一份）。
+  const submitLoading = submission.phase === 'submitting'
+  const submitError = submission.phase === 'failed' ? submission.error : null
+  const submissionResult = submission.phase === 'saved' ? submission.result : null
 
   return {
     unitsLoading,

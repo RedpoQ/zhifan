@@ -9,6 +9,7 @@
  * 不是「正确答案」；历史自评来源以响应保存的 sourceType 展示。
  */
 
+import { verdictLabel } from '@/lib/verdict-labels'
 import type {
   ReviewFeedbackSource,
   ReviewFeedbackVerdict,
@@ -42,9 +43,9 @@ export function reviewSelfAssessmentLabel(
   source: ReviewSourceType,
 ): string {
   const value = REVIEW_SELF_ASSESSMENT_TEXT[assessment]
-  return source === 'user_report'
-    ? `我的自评（用户自报）：${value}`
-    : `其它来源自评（${source}）：${value}`
+  if (source === 'user_report') return `我的自评（用户自报）：${value}`
+  const label = source === 'model_inference' ? '模型推断' : '应用记录'
+  return `其它来源自评（${label}）：${value}`
 }
 
 export const REVIEW_FEEDBACK_SOURCE_LABELS: Record<ReviewFeedbackSource, string> = {
@@ -53,16 +54,10 @@ export const REVIEW_FEEDBACK_SOURCE_LABELS: Record<ReviewFeedbackSource, string>
 }
 
 export const REVIEW_FEEDBACK_VERDICT_LABELS: Record<ReviewFeedbackVerdict, string> = {
-  correct: '正确',
-  partial: '部分正确',
-  wrong: '错误',
-  unknown: '无法判断',
-}
-
-/** 反馈来源的机器值，界面上与中文标签一起显示，避免把用户自报看成模型判定。 */
-export const REVIEW_FEEDBACK_SOURCE_KEYS: Record<ReviewFeedbackSource, string> = {
-  model_inference: 'model_inference',
-  user_report: 'user_report',
+  correct: verdictLabel('correct'),
+  partial: verdictLabel('partial'),
+  wrong: verdictLabel('wrong'),
+  unknown: verdictLabel('unknown'),
 }
 
 export const REVIEW_SCOPE_KIND_LABELS: Record<ReviewScopeKind, string> = {
@@ -74,8 +69,7 @@ export const REVIEW_SCOPE_KIND_LABELS: Record<ReviewScopeKind, string> = {
 }
 
 /**
- * `/next-suggestion` 的 `reasons` 是后端给出的可解释代码；未知代码原样显示，
- * 不翻译成已知原因。
+ * `/next-suggestion` 的 `reasons` 按已知代码显示原因。
  */
 export const SUGGESTION_REASON_LABELS: Record<string, string> = {
   no_explicit_due_date: '还没有明确的检查时间（不会因此被排成最差）',
@@ -92,7 +86,9 @@ export const SUGGESTION_REASON_LABELS: Record<string, string> = {
 }
 
 export function suggestionReasonLabel(reason: string): string {
-  return SUGGESTION_REASON_LABELS[reason] ?? reason
+  return Object.hasOwn(SUGGESTION_REASON_LABELS, reason)
+    ? SUGGESTION_REASON_LABELS[reason]
+    : '原因未识别'
 }
 
 /** Old persisted schedules did not preserve the assessment's source. */

@@ -1,3 +1,4 @@
+import { judgedVerdictAnswer } from '@/lib/verdict-labels'
 import type { ReviewFeedback } from '@/lib/clients/review'
 import type {
   ChallengeSubmission,
@@ -72,11 +73,10 @@ export function snapshotFromSaved(
 
 export function challengeFacts({ promptBody, submission, feedback }: ChallengeSnapshot) {
   const judgement = submission.formalJudgement
-  const resultLabels: Record<string, string> = { correct: '答对', partial: '部分正确', wrong: '答错' }
-  const resultLabel = judgement && judgement.source === 'app_judged' && judgement.reason !== 'no_frozen_rubric'
-    ? resultLabels[judgement.result]
-    : undefined
-  const judgementLabel = resultLabel === '答对'
+  const resultLabel = judgement?.source === 'app_judged' && judgement.reason !== 'no_frozen_rubric'
+    ? judgedVerdictAnswer(judgement.result)
+    : null
+  const judgementLabel = resultLabel && judgement?.result === 'correct'
     ? submission.hintUsed ? '借助提示答对' : '这道题独立通过'
     : resultLabel
   const reasonLabels: Record<string, string> = {

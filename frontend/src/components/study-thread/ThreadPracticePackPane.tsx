@@ -1,3 +1,4 @@
+import { useOperationGate } from '@/lib/single-flight'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   ArrowLeft,
@@ -18,7 +19,6 @@ import { Icon } from '@/components/ui/icon'
 import {
   generatePracticePack,
   getPracticePack,
-  nextIdempotencyKey,
   submitPracticePackItem,
   type PracticePack,
   type PracticePackItem,
@@ -75,6 +75,7 @@ export function ThreadPracticePackPane({
   onOpenExplainer,
   onRefreshThread,
 }: ThreadPracticePackPaneProps) {
+  const operations = useOperationGate()
   const bridge = useThreadWorkbenchBridge()
   const effectiveRevision =
     typeof threadRevision === 'number'
@@ -146,6 +147,7 @@ export function ThreadPracticePackPane({
     async function readCached() {
       try {
         const res = await getPracticePack(threadId, controller.signal)
+        if (controller.signal.aborted) return
         resolveCached(res?.status === 'ready' ? res.pack : null, res?.submissions ?? {})
       } catch {
         // 读不到（含主动取消）不是「生成失败」：没有题包就是「未生成」。
@@ -165,42 +167,48 @@ export function ThreadPracticePackPane({
   async function handleGenerate() {
     if (paneContentStore.read(threadId).practice.phase === 'generating') return
     const current = paneContentStore.read(threadId).practice.pack
-    paneContentStore.beginPracticeGeneration(threadId)
-    try {
-      // 已经有题包时，「换一组 / 重试」要真的出一组新题：后端把
-      // `regenerate=true` + 幂等键当作追加一个新版本（失败不覆盖旧题包）。
-      // 首次出题仍走内容寻址，已有同内容题包时免费回放。
-      const res = await generatePracticePack(
-        threadId,
-        current
-          ? { regenerate: true, idempotencyKey: nextIdempotencyKey('practice-pack') }
-          : {},
-      )
-      paneContentStore.resolvePracticeGeneration(threadId, res.pack)
-      setHintView({ packKey: practicePackKey(res.pack), shown: false })
-    } catch (reason: unknown) {
-      // 失败保留上一组题；重试按钮再发起一次同样的出题。
-      paneContentStore.failPractice(threadId, reason, 'generate')
-    }
+    const intent = JSON.stringify([threadId, practicePackKey(current)])
+    return operations.run('practice-pack', intent, async (idempotencyKey) => {
+      paneContentStore.beginPracticeGeneration(threadId)
+      try {
+        // 已经有题包时，「换一组 / 重试」要真的出一组新题：后端把
+        // `regenerate=true` + 幂等键当作追加一个新版本（失败不覆盖旧题包）。
+        // 首次出题仍走内容寻址，已有同内容题包时免费回放。
+        const res = await generatePracticePack(
+          threadId,
+          current
+            ? { regenerate: true, idempotencyKey }
+            : {},
+        )
+        paneContentStore.resolvePracticeGeneration(threadId, res.pack)
+        setHintView({ packKey: practicePackKey(res.pack), shown: false })
+      } catch (reason: unknown) {
+        // 失败保留上一组题；重试按钮再发起一次同样的出题。
+        paneContentStore.failPractice(threadId, reason, 'generate')
+      }
+    })
   }
 
   async function handleSelectOption(item: PracticePackItem, optionKey: string) {
     if (submittingItemId || results[item.itemId]) return
-    setSubmittingItemId(item.itemId)
-    paneContentStore.clearPracticeSubmissionFailure(threadId)
-    try {
-      const res = await submitPracticePackItem(threadId, item.itemId, {
-        idempotencyKey: nextIdempotencyKey(`pack-${item.itemId}`),
-        selectedKey: optionKey,
-        hintUsed,
-      })
-      paneContentStore.recordPracticeSubmission(threadId, item.itemId, res)
-      onSubmitted?.({ item, result: res })
-    } catch (reason: unknown) {
-      paneContentStore.failPracticeSubmission(threadId, reason)
-    } finally {
-      setSubmittingItemId(null)
-    }
+    const intent = JSON.stringify([threadId, packKey, item.itemId, optionKey, hintUsed])
+    return operations.run('practice-answer', intent, async (idempotencyKey) => {
+      setSubmittingItemId(item.itemId)
+      paneContentStore.clearPracticeSubmissionFailure(threadId)
+      try {
+        const res = await submitPracticePackItem(threadId, item.itemId, {
+          idempotencyKey,
+          selectedKey: optionKey,
+          hintUsed,
+        })
+        paneContentStore.recordPracticeSubmission(threadId, item.itemId, res)
+        onSubmitted?.({ item, result: res })
+      } catch (reason: unknown) {
+        paneContentStore.failPracticeSubmission(threadId, reason)
+      } finally {
+        setSubmittingItemId(null)
+      }
+    })
   }
 
   return (

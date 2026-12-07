@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import {
@@ -196,6 +196,21 @@ beforeEach(() => {
 })
 
 describe('ThreadChallengeSection bound practice question', () => {
+  it('saves two same-tick clicks as one answer', async () => {
+    submitChallengeMock.mockResolvedValue(boundSubmission())
+    render(<Harness />)
+    fireEvent.click(within(screen.getByRole('group', { name: '冻结选项' })).getByRole('checkbox', { name: /A\./ }))
+    const save = screen.getByRole('button', { name: '保存本次作答' })
+    act(() => {
+      fireEvent.click(save)
+      fireEvent.click(save)
+    })
+
+    expect(await screen.findByText('作答已保存')).toBeInTheDocument()
+    expect(submitChallengeMock).toHaveBeenCalledTimes(1)
+    expect(submitChallengeMock.mock.calls[0][2].idempotencyKey).toBeTruthy()
+  })
+
   it('submits frozen option keys (never text) and shows the app verdict from the shared snapshot', async () => {
     submitChallengeMock.mockResolvedValue(boundSubmission())
     feedbackMock.mockRejectedValue(new Error('模型网关暂时超时'))

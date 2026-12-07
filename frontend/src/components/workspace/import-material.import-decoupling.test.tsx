@@ -112,6 +112,16 @@ describe('the rollback path keeps the previous behaviour when the switch is off'
     } as never)
   })
 
+  it('joins two concurrent requests for the same imported document', async () => {
+    const first = enterFirstUnitWorkbench('doc-1')
+    const second = enterFirstUnitWorkbench('doc-1')
+    const [target, duplicate] = await Promise.all([first, second])
+
+    expect(duplicate).toBe(target)
+    expect(generateLearningUnitsMock).toHaveBeenCalledOnce()
+    expect(createStudyThreadMock).toHaveBeenCalledOnce()
+  })
+
   it('generates units and creates the first thread as before', async () => {
     const target = await importMaterialToWorkbench(file())
 

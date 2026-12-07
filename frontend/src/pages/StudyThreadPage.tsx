@@ -109,6 +109,22 @@ export function StudyThreadPage() {
   return <StudyThreadWorkspace key={threadId} threadId={threadId} />
 }
 
+/**
+ * URL 的 `?tab=` → 中央视图。只认识四种深链取值；其余一律按「没写」处理，
+ * 不抛错、也不参与数据拉取依赖。
+ */
+function deepLinkViewOf(tab: string | null): WorkbenchViewId | null {
+  switch (tab) {
+    case 'source':
+    case 'explainer':
+    case 'challenge':
+    case 'draft':
+      return viewForCentralTab(tab)
+    default:
+      return null
+  }
+}
+
 function StudyThreadWorkspace({ threadId }: { threadId: string }) {
   const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
@@ -348,18 +364,6 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
         .then(async (nextBundle) => {
           if (!active || !mountedRef.current || seq !== loadSeqRef.current) return
           applyLoadedBundle(nextBundle)
-          // 刷新后回到上次视图：视图状态自己从 localStorage 读，这里只处理深链。
-          const deepLink = explicitTab
-            ? viewForCentralTab(
-                explicitTab === 'source' ||
-                  explicitTab === 'draft' ||
-                  explicitTab === 'challenge' ||
-                  explicitTab === 'explainer'
-                  ? explicitTab
-                  : null,
-              )
-            : null
-          if (deepLink) workbenchViewStore.setView(threadId, deepLink)
           setLoading(false)
           await agentSession.bindStudyThread({
             studyThreadId: nextBundle.thread.id,
@@ -380,7 +384,22 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
     return () => {
       active = false
     }
-  }, [threadId, explicitTab, applyLoadedBundle])
+    // 只依赖线程身份：`?tab=` 是纯视图状态，换 tab 不得重读整份 bundle（R-11）。
+  }, [threadId, applyLoadedBundle])
+
+  /**
+   * 深链只改视图，不碰数据。
+   *
+   * `?tab=` 是纯视图状态（R-11）：它映射到哪个中央视图由
+   * `viewForCentralTab` 唯一决定，不认识的取值按没写处理；这条 effect 不发起
+   * 任何读取，所以换 tab 不会让 `getStudyThreadBundle` 整页重载。刷新后回到上次
+   * 视图仍然靠 `workbenchViewStore` 自己的 localStorage 记忆。
+   */
+  useEffect(() => {
+    if (!threadId) return
+    const deepLink = deepLinkViewOf(explicitTab)
+    if (deepLink) workbenchViewStore.setView(threadId, deepLink)
+  }, [threadId, explicitTab])
 
   // 桥接请求（AgentDock / 工作区）翻译成视图；映射只有一份。
   useEffect(() => {

@@ -1,3 +1,4 @@
+import { createOperationGate } from '@/lib/single-flight'
 import {
   generateLearningUnits,
   getDocumentById,
@@ -8,7 +9,6 @@ import type { BatchImportResponse } from '@/lib/api-types'
 import {
   createStudyThread,
   listStudyThreads,
-  nextIdempotencyKey,
   notifyStudyThreadsChanged,
 } from '@/lib/clients/study-threads'
 import { saveCurrentDocumentId } from '@/lib/document-session'
@@ -107,9 +107,23 @@ export type WorkbenchEntryTarget = {
  * 「导入只产生可读资料」在这里落地：不预生成教学单元，也不创建学习线程（Issue #287
  * P1）。开关的关闭态只作为回退保留，不是第二条产品路径。
  */
-export async function enterFirstUnitWorkbench(
+const importOperations = createOperationGate()
+
+export function enterFirstUnitWorkbench(
   documentId: string,
   options?: { reuseExistingThread?: boolean },
+): Promise<WorkbenchEntryTarget> {
+  const intent = JSON.stringify([documentId, options?.reuseExistingThread === true])
+  return importOperations.run('import-workbench', intent, async () => {
+    const target = await openImportedWorkbench(documentId, options?.reuseExistingThread === true)
+    importOperations.retire('import-workbench', intent)
+    return target
+  })
+}
+
+async function openImportedWorkbench(
+  documentId: string,
+  reuseExistingThread: boolean,
 ): Promise<WorkbenchEntryTarget> {
   const policy = await readUnitsPolicy()
   if (policy.onDemand) {
@@ -137,7 +151,7 @@ export async function enterFirstUnitWorkbench(
     }
   }
 
-  if (options?.reuseExistingThread) {
+  if (reuseExistingThread) {
     const existingList = await listStudyThreads({ limit: 40 }).catch(() => null)
     const existing = existingList?.threads.find(
       (thread) => thread.sourceRef?.learningUnitId === firstUnit.id,
@@ -153,15 +167,16 @@ export async function enterFirstUnitWorkbench(
     }
   }
 
-  const created = await createStudyThread({
-    idempotencyKey: nextIdempotencyKey('import-unit'),
+  const input = {
     title: firstUnit.title,
     problemStatement: firstUnit.summary || firstUnit.title,
-    sourceRef: {
-      documentId,
-      learningUnitId: firstUnit.id,
-    },
-  })
+    sourceRef: { documentId, learningUnitId: firstUnit.id },
+  }
+  const intent = JSON.stringify(input)
+  const created = await importOperations.run('import-unit', intent, (idempotencyKey) =>
+    createStudyThread({ ...input, idempotencyKey }),
+  )
+  importOperations.retire('import-unit', intent)
 
   saveCurrentDocumentId(documentId)
   notifyStudyThreadsChanged()
