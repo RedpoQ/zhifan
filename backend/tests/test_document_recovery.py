@@ -24,9 +24,9 @@ def db_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 def _init_legacy_db(db_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    previous_registry = [step for step in migrations.registered() if step.version != VERSION]
+    previous_registry = tuple(step for step in migrations.registered() if step.version < VERSION)
     with monkeypatch.context() as legacy:
-        legacy.setattr(migrations, "registered", lambda: tuple(previous_registry))
+        legacy.setattr(migrations, "registered", lambda: previous_registry)
         database.init_database(db_path)
 
 

@@ -176,8 +176,9 @@ def test_run_round_trip_and_transition_table(store) -> None:
 
 def test_list_runs_in_states(store) -> None:
     _conversation(store)
+    _conversation(store, "conv-2")
     _run(store, "run-1")
-    _run(store, "run-2")
+    _run(store, "run-2", conversation_id="conv-2")
     _run_to_running(store, "run-2")
 
     queued = store.list_runs_in_states(frozenset({RunState.QUEUED}))

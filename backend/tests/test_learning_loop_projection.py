@@ -93,7 +93,7 @@ def test_old_goal_and_objective_versions_keep_frozen_labels_and_evidence(db, mak
                             objective_id=old["objective_id"])
     newer_goal = goal(db, newer, goal_id=gv["goal_id"])
     with closing(database.get_connection(db)) as conn, conn:
-        conn.execute("UPDATE documents SET status='error', current_content_revision_id='later'")
+        conn.execute("UPDATE documents SET status='failed', current_content_revision_id='later'")
         conn.execute("UPDATE chunks SET content='后来修改的材料'")
     assert read(db, gv) == before
     result = read(db, newer_goal)

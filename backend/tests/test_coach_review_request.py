@@ -33,7 +33,7 @@ from fastapi.testclient import TestClient
 
 from app.api import agent as agent_api
 from app.api import coach_reviews as coach_reviews_api
-from app.services import artifact_service, study_thread_service
+from app.services import activity_service, artifact_service, study_thread_service
 from app.services.agent import learning_context, wiring
 from app.services.agent.fake_runtime import FakeRuntime, text
 from app.services.agent.provider_service import ProviderDraft, ProviderModel
@@ -42,6 +42,7 @@ from app.services.agent.wiring import build_services
 from app.services.agent_store_sqlite import build_store
 from app.services.study_thread_service import StudyThreadError
 from app.storage import database, init_database
+from app.storage.artifact_repository import insert_artifact
 
 
 DOCUMENT_ID = "doc-coach"
@@ -858,21 +859,32 @@ def test_a_card_whose_observed_revision_is_gone_is_refused(
     db_path: Path, services, api: TestClient
 ) -> None:
     thread = _thread(db_path, key="coach-gone-revision")
-    artifact = _artifact(db_path, services, thread, bound=False)
-    submitted = _submit_card(db_path, artifact)
-    with database.get_connection(db_path) as conn:
-        conn.execute(
-            "UPDATE artifacts SET revision = revision + 1 WHERE id = ?",
-            (artifact["artifactId"],),
+    run_id = _thread_run(services, thread)
+    artifact_id = "art_" + "a" * 32
+    # Recreate the persisted state of a legacy card whose first revision is missing.
+    with database.connection(db_path) as conn:
+        insert_artifact(
+            conn, artifact_id=artifact_id, kind="openui", title="因果链判断", renderer_kind="openui",
+            schema_version=1, catalog_version=1, raw="[]", document_json="[]", sources_json="[]",
+            ephemeral=False, revision=2, run_id=run_id, created_at=TIMESTAMP, updated_at=TIMESTAMP,
         )
-        conn.commit()
+    resource = {"kind": "openui", "id": artifact_id, "revision": "1"}
+    activity = activity_service.start_activity(activity_kind="teaching", resources=[resource], db_path=db_path)
+    saved = activity_service.record_observation(
+        activity_id=activity["id"], resource=resource, source_type="app_observed",
+        method="openui_submission", dedupe_key=f"openui:{artifact_id}:1:q1", observed_revision="1",
+        body="我先看箭头的方向", details={"componentId": "q1"}, db_path=db_path,
+    )
+    assert artifact_service.get_artifact(artifact_id, db_path=db_path)["revision"] == 2
+    with pytest.raises(artifact_service.ArtifactError, match="版本 1 不存在"):
+        artifact_service.get_artifact(artifact_id, revision=1, db_path=db_path)
 
     response = _review(
         api,
         thread,
         kind="openui_observation",
-        observationId=submitted["observation"]["id"],
-        artifactId=artifact["artifactId"],
+        observationId=saved.observation["id"],
+        artifactId=artifact_id,
     )
     assert response.status_code == 404, response.text
     assert response.json()["detail"]["reason"] == "submission_not_in_thread"

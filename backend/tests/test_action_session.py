@@ -212,7 +212,7 @@ def test_review_only_exposes_exact_frozen_material_and_never_creates_evidence(db
     with closing(database.get_connection(db)) as conn, conn:
         conn.execute("UPDATE chunks SET content='新的文本'")
         conn.execute("UPDATE learning_units SET summary='额外摘要'")
-        conn.execute("UPDATE documents SET status='error', current_content_revision_id='later'")
+        conn.execute("UPDATE documents SET status='failed', current_content_revision_id='later'")
     before_facts = {table: rows(db, table) for table in ("questions", "answer_attempts", "weakness_items", "review_tasks")}
     before_profile = read_claim_profile(db_path=db, objective_version_id=ov["id"])
     before_ledger = read_evidence_ledger(db_path=db, objective_version_id=ov["id"])

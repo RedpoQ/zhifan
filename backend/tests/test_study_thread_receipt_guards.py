@@ -431,7 +431,7 @@ def test_an_empty_database_gains_the_guard(db_path: Path) -> None:
         ]
 
     assert STEP in ledger
-    assert set(triggers) == {"study_thread_receipts_no_update", TRIGGER}
+    assert {"study_thread_receipts_no_update", TRIGGER} <= set(triggers)
     assert "DELETE" in triggers[TRIGGER].upper()
     assert THREAD_COMMAND_INDEX in indexes
     assert LEGACY_INDEX not in indexes

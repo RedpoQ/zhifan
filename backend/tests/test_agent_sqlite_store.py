@@ -26,6 +26,7 @@ import pytest
 from app.services.agent.agent_store import (
     ActionRecord,
     AgentStoreError,
+    ConversationBusy,
     ConversationRecord,
     GrantRecord,
     ProviderCallRecord,
@@ -202,6 +203,16 @@ def test_unknown_usage_cannot_carry_token_counts(store, db_path: Path) -> None:
             )
 
 
+def test_store_reports_an_active_conversation_for_a_conflicting_insert(store) -> None:
+    _conversation(store)
+    _run(store)
+
+    with pytest.raises(ConversationBusy):
+        _run(store, "conflicting-run")
+    assert store.get_run("run-1") is not None
+    assert store.get_run("conflicting-run") is None
+
+
 def test_run_requires_an_existing_conversation(store, db_path: Path) -> None:
     with pytest.raises(AgentStoreError):
         _run(store, conversation_id="conv-missing")
@@ -300,10 +311,15 @@ def test_runtime_enums_match_the_sql_checks(store, db_path: Path) -> None:
     _conversation(store)
     with closing(database.get_connection(db_path)) as conn:
         for index, state in enumerate(RunState):
+            conversation_id = f"conv-state-{index}"
+            conn.execute(
+                "INSERT INTO conversations (id, created_at, updated_at) VALUES (?, 't', 't')",
+                (conversation_id,),
+            )
             conn.execute(
                 "INSERT INTO agent_runs (id, conversation_id, state, runtime_kind, config_json,"
-                " user_input, created_at, updated_at) VALUES (?, 'conv-1', ?, 'fake', '{}', 'x', 't', 't')",
-                (f"run-{index}", str(state)),
+                " user_input, created_at, updated_at) VALUES (?, ?, ?, 'fake', '{}', 'x', 't', 't')",
+                (f"run-{index}", conversation_id, str(state)),
             )
         with pytest.raises(sqlite3.IntegrityError):
             conn.execute(

@@ -151,7 +151,7 @@ def test_generate_learning_units_not_ready() -> None:
             file_name="proc.pdf",
             file_path="/tmp/proc.pdf",
             page_count=1,
-            status="parsed",
+            status="processing",
             created_at=ts,
             updated_at=ts,
         )
