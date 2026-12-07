@@ -253,6 +253,14 @@ Do not describe a behavioral rule as a security control. In particular, pstack `
   delivery order. The script submits that same body. Pass `--check-only` to
   run the preflight without opening a PR. The audit sees registered worktrees
   in this repository on the current host.
+- Before merging, run `bash scripts/pr-health.sh <pr-number>` on the candidate. It
+  blocks a PR that is not open, is `CONFLICTING`, has no check records, or has an
+  **empty body**. (#572 merged with an empty body on 2026-12-06; the body states
+  why the change exists and how it was verified, so it is part of the candidate,
+  not decoration.)
+- The body and the review record must name the revision they describe. Evidence
+  gathered on an earlier head does not cover a rebase or a later commit; re-run
+  the affected checks or prove the tree is equivalent.
 - Use a regular merge commit unless the user chooses another strategy.
 - Do not merge, publish, or advance the product phase when the user has reserved
   that decision.

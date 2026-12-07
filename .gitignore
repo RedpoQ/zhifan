@@ -68,3 +68,6 @@ frontend/src-tauri/gen/schemas
 # local logs and agent decision trails
 .logs/
 /.audit/
+
+# 派工任务包与审查包：worktree 内的临时协作文件，不进仓库（放 .logs/ 或这里）
+.zf/
