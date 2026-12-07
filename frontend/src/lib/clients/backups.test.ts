@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { BACKUP_CREATE_TIMEOUT_MS } from '@/lib/request-timeouts'
 import * as client from './backups'
 import { BackupApiError, backupPath, createBackup, getBackup, listBackups } from './backups'
 
@@ -110,7 +111,12 @@ describe('备份 client', () => {
 
     const created = await createBackup()
 
-    expect(transport.send).toHaveBeenCalledWith({ method: 'POST', path: '/api/backups' })
+    expect(transport.send).toHaveBeenCalledWith({
+      method: 'POST',
+      path: '/api/backups',
+      // 备份跟整库规模走，所以它带自己的窗口（#538），不是传输层兜底。
+      timeoutMs: BACKUP_CREATE_TIMEOUT_MS,
+    })
     expect(created.snapshotId).toBe('backup_20261115T101500_ab12cd34')
     expect(created.createdAt).toBe('2026-11-15T10:15:00+00:00')
     expect(created.artifactPath).toBe('/data/backups/backup_20261115T101500_ab12cd34')

@@ -47,7 +47,11 @@ import {
   createApiError,
   createReprocessError,
 } from '@/lib/api-errors'
-import { QUESTION_GENERATION_TIMEOUT_MS } from '@/lib/request-timeouts'
+import {
+  DOCUMENT_REPROCESS_TIMEOUT_MS,
+  LEARNING_UNIT_GENERATION_TIMEOUT_MS,
+  QUESTION_GENERATION_TIMEOUT_MS,
+} from '@/lib/request-timeouts'
 import { getTransport, type TransportResponse } from '@/lib/transport'
 
 export { API_BASE_URL } from '@/lib/transport'
@@ -346,6 +350,7 @@ export async function generateLearningUnits(
     method: 'POST',
     path: `/api/documents/${documentId}/generate-learning-units`,
     json: options?.ranges ? { ranges: options.ranges } : {},
+    timeoutMs: LEARNING_UNIT_GENERATION_TIMEOUT_MS,
   })
 
   if (!isSuccess(response.status)) {
@@ -451,6 +456,7 @@ export async function reprocessDocument(
   const response = await getTransport().send({
     method: 'POST',
     path: `/api/documents/${documentId}/reprocess`,
+    timeoutMs: DOCUMENT_REPROCESS_TIMEOUT_MS,
   })
 
   if (!isSuccess(response.status)) {

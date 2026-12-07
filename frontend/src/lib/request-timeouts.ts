@@ -56,3 +56,52 @@ export const QUESTION_GENERATION_TIMEOUT_MS = requestWindowMs('question_generati
  * 模型预算登记表；改动时同时改这两处。
  */
 export const AGENT_RUN_START_TIMEOUT_MS = 30_000 + REQUEST_BUDGET_MARGIN_MS
+
+/**
+ * 下面三条是**前端声明**的窗口，不是从后端推导出来的（#538）。
+ *
+ * 它们都不是模型动作（本地解析 / 本地抽取 / 本地整库复制），所以推导不到
+ * `model-budgets.generated.ts`；后端也没有对应的上限可以引用——
+ * `backend/app/services/document_ingestion.py`、`pdf_parser.py`、`backup_service.py`
+ * 里都没有 timeout 常量，请求会在后端一直跑下去，直到前端这一侧超时放弃。这正是
+ * 「前端先判死、后端还在写」的形状（#149 R-02），所以窗口只能由前端声明，并在这里
+ * 写明它的依据。
+ *
+ * 三条都**不低于**传输层兜底（`transport.ts::HTTP_DEFAULT_TIMEOUT_MS = 60_000`）：
+ * 兜底是「调用方忘了声明」时的值，不是任何一条路由的预算。倍数关系与「不低于兜底」
+ * 由 `request-timeouts.test.ts` 钉住——兜底变了，那里会红。
+ */
+
+/**
+ * `POST /api/documents/{id}/reprocess` —— 用本地 PDF 解析器把一份资料重新解析一遍
+ * （`backend/app/api/documents.py:722` → `document_processor.reprocess_document`）。
+ * 它慢的原因很直接：这条路由本身就是一次解析——页数多、扫描版、要重新抽文本与结构时，
+ * 几十秒是常态。
+ *
+ * 数字依据：后端没有上限，这是前端声明的窗口，取 60 s 兜底的 2 倍。一次单份资料的
+ * 解析不会比一次整份上传（`HTTP_UPLOAD_TIMEOUT_MS = 180_000`，只算传输）更久，但它
+ * 明确会超过 60 s，所以不能继续吃兜底。
+ */
+export const DOCUMENT_REPROCESS_TIMEOUT_MS = 120_000
+
+/**
+ * `POST /api/documents/{id}/generate-learning-units` —— 本地抽取 + 教学单元切分的
+ * 显式组织动作（`frontend/src/lib/api.ts::generateLearningUnits`），不调用模型。
+ *
+ * 数字依据：后端没有上限，这是前端声明的窗口，取 60 s 兜底的 3 倍：它比 reprocess 多做
+ * 一步（在解析结果上做抽取与单元切分），因此窗口严格大于
+ * {@link DOCUMENT_REPROCESS_TIMEOUT_MS}，并与整份文档上传的窗口
+ * （`HTTP_UPLOAD_TIMEOUT_MS = 180_000`）同量级。
+ */
+export const LEARNING_UNIT_GENERATION_TIMEOUT_MS = 180_000
+
+/**
+ * `POST /api/backups` —— 发布一次备份快照（`backend/app/services/backup_service.py::create_backup`）：
+ * 把整个数据根（SQLite 库 + 每个资料原文件）逐个 `shutil.copy2` 进 staging，再写清单、
+ * 逐文件算 sha256、写 `integrity_check` 结果，最后发布。
+ *
+ * 数字依据：后端没有上限，这是前端声明的窗口，取 60 s 兜底的 6 倍。它比另两条大是
+ * 有理由的：那两条的时长跟**一份**资料走，这条跟**整个数据根**走——资料越多、文件越大，
+ * 复制 + 哈希的总量线性增长。三个数字不拍成同一个，就是为了让这个差别留在注释里。
+ */
+export const BACKUP_CREATE_TIMEOUT_MS = 360_000

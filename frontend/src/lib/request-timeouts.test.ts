@@ -2,17 +2,22 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { createRun } from '@/lib/clients/agent'
 import { generateUnitExplanation } from '@/lib/clients/artifacts'
+import { createBackup } from '@/lib/clients/backups'
 import { generatePracticePack } from '@/lib/clients/study-threads'
-import { generateQuestions } from '@/lib/api'
+import { generateLearningUnits, generateQuestions, reprocessDocument } from '@/lib/api'
 import { MODEL_ACTION_BUDGETS } from '@/lib/model-budgets.generated'
 import {
   AGENT_RUN_START_TIMEOUT_MS,
+  BACKUP_CREATE_TIMEOUT_MS,
+  DOCUMENT_REPROCESS_TIMEOUT_MS,
   EXPLAINER_GENERATION_TIMEOUT_MS,
+  LEARNING_UNIT_GENERATION_TIMEOUT_MS,
   PRACTICE_PACK_TIMEOUT_MS,
   QUESTION_GENERATION_TIMEOUT_MS,
   REQUEST_BUDGET_MARGIN_MS,
   requestWindowMs,
 } from '@/lib/request-timeouts'
+import { HTTP_DEFAULT_TIMEOUT_MS } from '@/lib/transport'
 
 /**
  * #149 R-02：慢路由必须自己声明等待上限。
@@ -25,7 +30,12 @@ import {
 
 const transport = vi.hoisted(() => ({ send: vi.fn(), kind: 'http' as const }))
 
-vi.mock('@/lib/transport', () => ({ getTransport: () => transport }))
+// 只替掉 `getTransport`：`HTTP_DEFAULT_TIMEOUT_MS` 这类真实导出要保持原值，才能断言
+// 「声明的窗口不低于兜底」（#538）。
+vi.mock('@/lib/transport', async importOriginal => ({
+  ...(await importOriginal<typeof import('@/lib/transport')>()),
+  getTransport: () => transport,
+}))
 
 function respond(body: unknown) {
   return { status: 200, contentType: 'application/json', text: JSON.stringify(body) }
@@ -96,5 +106,38 @@ describe('慢路由的等待上限', () => {
 
   it('练习包的窗口必须容下 2 × 120 s 的后端预算', () => {
     expect(PRACTICE_PACK_TIMEOUT_MS).toBeGreaterThan(240_000)
+  })
+})
+
+/**
+ * #538：三条不调用模型的本地长活（重解析 / 生成学习单元 / 建备份）原先都在吃 60 s
+ * 传输兜底——前端先判死，后端还在写。这里钉两件事：调用点真的把窗口发出去了，以及
+ * 窗口不低于兜底、备份窗口覆盖「整库复制」所以比另两条大。
+ */
+describe('非模型长活的等待上限', () => {
+  it('重新解析资料带上自己的窗口', async () => {
+    await reprocessDocument('doc-1')
+    expect(sentTimeout()).toBe(DOCUMENT_REPROCESS_TIMEOUT_MS)
+  })
+
+  it('生成学习单元带上自己的窗口', async () => {
+    await generateLearningUnits('doc-1')
+    expect(sentTimeout()).toBe(LEARNING_UNIT_GENERATION_TIMEOUT_MS)
+  })
+
+  it('创建备份带上自己的窗口', async () => {
+    // 建备份的响应要能解出 snapshotId，否则 client 在拿到窗口前就抛解析错误。
+    transport.send.mockResolvedValue(respond({ snapshotId: 'snap-1' }))
+    await createBackup()
+    expect(sentTimeout()).toBe(BACKUP_CREATE_TIMEOUT_MS)
+  })
+
+  it('三个窗口都不低于 60 s 兜底，备份窗口比另两条大', () => {
+    expect(DOCUMENT_REPROCESS_TIMEOUT_MS).toBeGreaterThanOrEqual(HTTP_DEFAULT_TIMEOUT_MS)
+    expect(LEARNING_UNIT_GENERATION_TIMEOUT_MS).toBeGreaterThanOrEqual(HTTP_DEFAULT_TIMEOUT_MS)
+    expect(BACKUP_CREATE_TIMEOUT_MS).toBeGreaterThanOrEqual(HTTP_DEFAULT_TIMEOUT_MS)
+    // 备份复制的是整个数据根，不是一份资料：窗口必须比另两条都大（#538）。
+    expect(BACKUP_CREATE_TIMEOUT_MS).toBeGreaterThan(DOCUMENT_REPROCESS_TIMEOUT_MS)
+    expect(BACKUP_CREATE_TIMEOUT_MS).toBeGreaterThan(LEARNING_UNIT_GENERATION_TIMEOUT_MS)
   })
 })

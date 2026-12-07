@@ -22,6 +22,7 @@
  * 说话，不按码值分支。加码表属于后端契约变更，会让这份前端投影再次漂移。
  */
 
+import { BACKUP_CREATE_TIMEOUT_MS } from '@/lib/request-timeouts'
 import { getTransport, type TransportResponse } from '@/lib/transport'
 
 /** `problems[]` 的一项：问题码 + 该码携带的事实。 */
@@ -293,7 +294,11 @@ export function backupPath(snapshotId: string): string {
 
 /** 创建一次备份。**只在用户点击时调用**：它会在数据根下写产物与账本行。 */
 export async function createBackup(): Promise<CreatedBackup> {
-  const response = await getTransport().send({ method: 'POST', path: '/api/backups' })
+  const response = await getTransport().send({
+    method: 'POST',
+    path: '/api/backups',
+    timeoutMs: BACKUP_CREATE_TIMEOUT_MS,
+  })
   if (!isSuccess(response.status)) throw readError(response)
   return decodeCreated(parseBody(response))
 }

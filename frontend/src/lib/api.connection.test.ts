@@ -25,10 +25,14 @@ it.each([
     message: `无法连接本地后端服务，请确认 ${address} 已启动。`, cause,
   })
   // 每条直连 HTTP 的请求都带上自己的上限（#511），所以 init 不再可以是 undefined。
-  expect(fetch).toHaveBeenCalledWith(
-    `${address}/api/documents`,
-    expect.objectContaining({ signal: expect.anything() }),
-  )
+  // 纯 GET 的请求形状也一并钉住（#538）：方法就是 GET，且**没有** body / headers。
+  // 这里不用 `objectContaining`——它会把方法、body、headers 一起放过。
+  const [url, init] = fetch.mock.calls[0] as [string, RequestInit]
+  expect(url).toBe(`${address}/api/documents`)
+  expect(init.method).toBe('GET')
+  expect(init.body).toBeUndefined()
+  expect(init.headers).toBeUndefined()
+  expect(init.signal).toBeInstanceOf(AbortSignal)
 })
 
 it('does not expose URL credentials, private paths, queries or fragments in guidance', async () => {

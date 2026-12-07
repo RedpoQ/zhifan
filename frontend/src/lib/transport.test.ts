@@ -73,10 +73,14 @@ describe('http transport', () => {
       query: { limit: '5', q: 'a b' },
     })
 
-    expect(fetchMock).toHaveBeenCalledWith(
-      'http://127.0.0.1:18112/api/documents?limit=5&q=a+b',
-      expect.objectContaining({ signal: expect.anything() }),
-    )
+    // 纯 GET 的请求形状：只带方法、上限信号与查询串（#538 补回）。不加 body/headers，
+    // `objectContaining` 会把它们一起放过，所以逐项钉住。
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+    expect(url).toBe('http://127.0.0.1:18112/api/documents?limit=5&q=a+b')
+    expect(init.method).toBe('GET')
+    expect(init.body).toBeUndefined()
+    expect(init.headers).toBeUndefined()
+    expect(init.signal).toBeInstanceOf(AbortSignal)
     expect(response).toEqual({ status: 200, contentType: 'application/json', text: '{}' })
   })
 

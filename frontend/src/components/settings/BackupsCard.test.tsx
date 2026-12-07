@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { BackupsCard } from '@/components/settings/BackupsCard'
 import * as client from '@/lib/clients/backups'
+import { BACKUP_CREATE_TIMEOUT_MS } from '@/lib/request-timeouts'
 
 /**
  * 备份区（设置页「数据与备份」）的行为合同：创建 / 列出 / 查看三个动作，
@@ -154,7 +155,12 @@ describe('创建备份是显式用户动作', () => {
     expect(notice).toHaveTextContent('3 个文件')
     expect(notice).toHaveTextContent('2,048 字节')
 
-    expect(transport.send).toHaveBeenNthCalledWith(1, { method: 'POST', path: '/api/backups' })
+    expect(transport.send).toHaveBeenNthCalledWith(1, {
+      method: 'POST',
+      path: '/api/backups',
+      // 创建备份是长活，带自己的窗口（#538）。
+      timeoutMs: BACKUP_CREATE_TIMEOUT_MS,
+    })
     // 列表是服务端事实：创建成功后重新读一次（同一次用户动作内，不是挂载时）。
     expect(transport.send).toHaveBeenNthCalledWith(2, { method: 'GET', path: '/api/backups' })
 
