@@ -107,7 +107,19 @@ The dispatch message only adds the live execution details the Issue cannot hold:
 - Extending the writable scope, crossing into a second domain, or delegating a sub-task needs Root's agreement first.
 - Return the delivered SHA and tree, commands actually run with their results, log paths, and blockers.
 - Record execution status in the Herdr task board. Do not create a handoff or task ledger.
-- Wait with the Herdr Core command for the current shell: `hc wait` on Windows, `hc.exe --on wsl wait` on WSL. Do not create a polling script.
+- Wait with the Herdr Core command for the current shell, never with `sleep` or
+  a polling loop. Each wait ends on a real event, so it reports when the thing
+  actually happened instead of when a timer expired:
+  - child agents: `hc wait --children any` (`hc.exe --on wsl wait --children
+    any`). It returns on the next child news — a turn ended, it blocked, it
+    errored, or it exited — so one command covers a fan-out instead of a loop.
+  - CI: `gh pr checks <n> --watch`, which exits when the checks finish.
+  - a person or a worker replying: a message typed into this terminal also ends
+    `hc wait`, so noticing an answer needs no timer either.
+  A wait that reports a timeout is a checkpoint, not proof of failure; report it
+  and keep waiting. Measured on this host: `hc wait --children any` returned in
+  6.0 s against a child that ran 6 s, and `gh pr checks --watch` returned in 1 s
+  against finished checks.
 
 **Shared resources — one repository, many worktrees.**
 
@@ -228,7 +240,7 @@ Do not describe a behavioral rule as a security control. In particular, pstack `
 - Do not repeat the same failed attempt. After the same error occurs twice, or the same CI cause remains after one fix-forward, Root records the blocker and investigates a new hypothesis. Escalate to the user only when [Task authorization](#task-authorization) requires a human decision.
 - A denied permission or any need for credentials, paid models, user data or destructive operations stops the task immediately. Do not retry around the approval.
 - Stop a stuck child with pstack `stop_agent` or the appropriate Herdr interrupt/kill command. If stopping the child makes no progress, Root reassigns or investigates the cause.
-- For a Herdr worker use `hc wait --timeout 180` or `hc.exe --on wsl wait --timeout 180`. A timeout is a checkpoint, not proof of failure. For pstack background agents use completion notices, `list_agents`, and `stop_agent`; do not sleep or poll.
+- For a Herdr worker use `hc wait --timeout 180` or `hc.exe --on wsl wait --timeout 180`; for a fan-out of workers, `hc wait --children any` returns on whichever one reports first. A timeout is a checkpoint, not proof of failure. For pstack background agents use completion notices, `list_agents`, and `stop_agent`; do not sleep or poll.
 
 ## Runtime boundaries
 
