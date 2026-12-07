@@ -16,6 +16,7 @@ import type { StudyThread } from '@/lib/clients/study-threads'
 import { MODEL_GUIDANCE_SETTINGS_TAB } from '@/lib/model-guidance'
 import { paneContentStore } from '@/lib/study-thread/pane-content-state'
 import { threadWorkbenchBridge } from '@/lib/study-thread/thread-workbench-bridge'
+import { useExplainerCache } from '@/lib/study-thread/use-explainer-cache'
 
 // 中央的渲染器分派是本组件的职责；交互卡内部渲染（OpenUI 运行时）不在本文件范围。
 vi.mock('@/components/study-thread/ThreadOpenUICard', () => ({
@@ -97,6 +98,7 @@ function explainerResponse(summary: string): UnitExplainerResponse {
 function PaneHarness({ hasMaterial = false }: { hasMaterial?: boolean }) {
   // 原文对照的开合由宿主持有（线程页 / 工作区标签各一份），这里模拟宿主。
   const [sourceOpen, setSourceOpen] = useState(false)
+  useExplainerCache(THREAD.id)
   return (
     <ThreadExplainPane
       sourceOpen={sourceOpen}

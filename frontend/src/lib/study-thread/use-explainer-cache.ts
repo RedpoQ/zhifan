@@ -1,0 +1,37 @@
+import { useEffect } from 'react'
+
+import { ModelNotConfiguredError } from '@/lib/api-errors'
+import { ArtifactApiError, getUnitExplanation } from '@/lib/clients/artifacts'
+import { paneContentStore } from '@/lib/study-thread/pane-content-state'
+
+export function useExplainerCache(threadId: string | undefined, checkModel = false): void {
+  useEffect(() => {
+    if (!threadId) return
+    const controller = new AbortController()
+    paneContentStore.beginExplainerRead(threadId)
+
+    async function readCached(id: string) {
+      try {
+        const result = await getUnitExplanation({ studyThreadId: id, checkModel }, controller.signal)
+        if (!controller.signal.aborted) {
+          paneContentStore.resolveExplainerRead(id, result ?? null)
+        }
+      } catch (error: unknown) {
+        if (controller.signal.aborted) return
+        if (checkModel && error instanceof ModelNotConfiguredError) {
+          paneContentStore.resolveExplainerRead(id, error)
+        } else if (checkModel && error instanceof ArtifactApiError && error.code === 'RESOURCE_NOT_FOUND') {
+          paneContentStore.resolveExplainerRead(id, 'model-available')
+        } else {
+          paneContentStore.resolveExplainerRead(id, null)
+        }
+      }
+    }
+
+    const timer = window.setTimeout(() => void readCached(threadId), 0)
+    return () => {
+      window.clearTimeout(timer)
+      controller.abort()
+    }
+  }, [threadId, checkModel])
+}

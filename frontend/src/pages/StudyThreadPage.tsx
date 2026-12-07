@@ -44,6 +44,7 @@ import {
 } from '@/lib/study-thread/draft-persistence'
 import {
   deriveNotePanePhase,
+  explainerReadFailureReason,
   panePhaseLabel,
   usePaneContent,
   type PaneContentPhase,
@@ -65,6 +66,7 @@ import {
 } from '@/lib/study-thread/pitfall-notes'
 import { notifyUnitReleaseChanged } from '@/lib/study-thread/release-badge'
 import type { PitfallAnchor } from '@/lib/study-thread/selection'
+import { useExplainerCache } from '@/lib/study-thread/use-explainer-cache'
 import {
   centralTabForView,
   useWorkbenchView,
@@ -208,6 +210,10 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
   const draft = useStudyThreadDraft(activeNoteId)
   // 讲解/练习的内容相位来自唯一 store；笔记相位由既有 owner 派生（#189）。
   const paneContent = usePaneContent(threadId)
+  // 从设置返回时，即使当前在测验或笔记，也要刷新右栏依赖的上一次模型失败。
+  const explainerBlocked = explainerReadFailureReason(paneContent.explain) !== null
+  const needsExplainerRead = view === 'model' || explainerBlocked
+  useExplainerCache(needsExplainerRead ? bundle?.thread.id : undefined, true)
   const [emptyDraftCoachHint, setEmptyDraftCoachHint] = useState(false)
   /** 划词「记进坑点」之后的确认提示（aria-live），不是持久状态。 */
   const [pitfallNotice, setPitfallNotice] = useState<string | null>(null)
@@ -709,6 +715,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
           model: {
             text: panePhaseLabel('explain', paneContent.explain.phase),
             phase: paneContent.explain.phase,
+            showInCompact: explainerBlocked,
           },
         }
       : {}),
@@ -888,6 +895,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
                 <ThreadExplainPane
                   thread={thread}
                   sourceState={sourceState}
+                  showModelBlocker
                   onBindSource={handleBindSource}
                   onAppendToNote={appendToNote}
                   onExplainExcerpt={(payload) => {

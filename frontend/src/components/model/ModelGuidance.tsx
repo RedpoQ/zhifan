@@ -12,17 +12,19 @@ import { modelGuidance, MODEL_GUIDANCE_SETTINGS_TAB } from '@/lib/model-guidance
 
 export function ModelGuidance({
   reason,
+  forExplanation = false,
   heading = true,
   actionVariant = 'secondary',
   className,
 }: {
   reason?: unknown
+  forExplanation?: boolean
   /** 调用方已经用同一份文案渲染了标题时置 false，避免一句标题出现两次。 */
   heading?: boolean
   actionVariant?: 'primary' | 'secondary'
   className?: string
 }) {
-  const guidance = modelGuidance(reason)
+  const guidance = modelGuidance(reason, forExplanation)
   return (
     <div
       data-testid="model-guidance"

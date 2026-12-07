@@ -99,12 +99,14 @@ def generate_unit_explainer(body: ExplainerGenerateRequest):
 def read_unit_explainer(
     learningUnitId: str | None = Query(default=None, max_length=200),
     studyThreadId: str | None = Query(default=None, max_length=200),
+    checkModel: bool = False,
 ):
     _require_exactly_one(learningUnitId, studyThreadId)
     return _call(
         explainer.get_unit_explanation,
         learning_unit_id=learningUnitId,
         study_thread_id=studyThreadId,
+        check_model=checkModel,
     )
 
 

@@ -9,12 +9,7 @@ import { ThreadSourcePane, type SourceJump } from '@/components/study-thread/Thr
 import { StepCard } from '@/components/workspace-host/openui/local-learning'
 import { Button } from '@/components/ui/button'
 import { Icon } from '@/components/ui/icon'
-import {
-  generateUnitExplanation,
-  getArtifact,
-  getUnitExplanation,
-  type UnitExplainerResponse,
-} from '@/lib/clients/artifacts'
+import { generateUnitExplanation, getArtifact } from '@/lib/clients/artifacts'
 import { listConversationArtifacts, type ConversationArtifactRef } from '@/lib/clients/agent'
 import { WORKSPACE_PATH } from '@/lib/routes'
 import {
@@ -29,6 +24,7 @@ import {
   type ExplainerModelRef,
 } from '@/lib/study-thread/explainer-models'
 import {
+  explainerReadFailureReason,
   paneContentStore,
   usePaneContent,
   type PaneRetryAction,
@@ -49,6 +45,7 @@ import type {
 interface ThreadExplainPaneProps {
   thread: StudyThread
   sourceState: SourceState
+  showModelBlocker?: boolean
   onBindSource: (sourceRef: StudyThreadSourceRef | null) => Promise<void>
   onAppendToNote: (text: string) => void
   onExplainExcerpt?: (payload: {
@@ -207,6 +204,7 @@ type SelectedModelRead =
 export function ThreadExplainPane({
   thread,
   sourceState,
+  showModelBlocker = false,
   onBindSource,
   onAppendToNote,
   onExplainExcerpt,
@@ -228,7 +226,9 @@ export function ThreadExplainPane({
   const explainer = pane.explainer
   const generating = pane.phase === 'generating'
   const loading = pane.phase === 'loading'
-  const failure = pane.failure
+  const readFailedForModel = explainerReadFailureReason(pane) !== null
+  const modelBlocked = showModelBlocker && readFailedForModel
+  const failure = !showModelBlocker && readFailedForModel ? null : pane.failure
 
   /**
    * 会话里出现过的讲解 artifact（只读引用）；只有一份时不显示胶囊条。
@@ -251,36 +251,6 @@ export function ThreadExplainPane({
   const [selectedRead, setSelectedRead] = useState<{ key: string; read: SelectedModelRead } | null>(
     null,
   )
-
-  const resolveCached = useCallback(
-    (res: UnitExplainerResponse | null) => {
-      paneContentStore.resolveExplainerRead(thread.id, res)
-    },
-    [thread.id],
-  )
-
-  useEffect(() => {
-    const controller = new AbortController()
-    paneContentStore.beginExplainerRead(thread.id)
-    async function readCached() {
-      try {
-        const res = await getUnitExplanation({ studyThreadId: thread.id }, controller.signal)
-        resolveCached(res ?? null)
-      } catch {
-        // 404 或未生成：没有缓存不是失败，回到「未生成」。
-        // 主动取消（切页/切窗）时不改写状态，下一次挂载会重新读。
-        if (controller.signal.aborted) return
-        resolveCached(null)
-      }
-    }
-    const timer = window.setTimeout(() => {
-      void readCached()
-    }, 0)
-    return () => {
-      window.clearTimeout(timer)
-      controller.abort()
-    }
-  }, [thread.id, resolveCached])
 
   // 会话里的讲解 artifact 引用：只读、失败不影响本节讲解。
   useEffect(() => {
@@ -525,7 +495,7 @@ export function ThreadExplainPane({
           className="space-y-2 border-l-2 border-[var(--error-border)] bg-[var(--error-bg)] px-3 py-2 text-xs text-[var(--error-text)]"
         >
           {failure.kind === 'model' ? (
-            <ModelGuidance reason={failure.reason} />
+            <ModelGuidance reason={failure.reason} forExplanation={modelBlocked} />
           ) : (
             <p>{failure.message}</p>
           )}
@@ -666,26 +636,30 @@ export function ThreadExplainPane({
         <p className="py-6 text-sm text-[var(--secondary)]">正在读取本节讲解…</p>
       ) : !doc ? (
         <div className="mx-auto w-full max-w-[68ch] space-y-4 py-2">
-          <p className="text-sm leading-relaxed text-[var(--secondary)]">
-            {noMaterial ? (
-              <span data-testid="explainer-no-material">
-                未绑定资料，讲解基于一般知识，不是来自你的资料。
-              </span>
-            ) : (
-              '尚未生成 AI 讲解；你可以先展开「原文对照」直接阅读，或在配置模型后生成讲解。'
-            )}
-          </p>
+          {!modelBlocked && (
+            <p className="text-sm leading-relaxed text-[var(--secondary)]">
+              {noMaterial ? (
+                <span data-testid="explainer-no-material">
+                  未绑定资料，讲解基于一般知识，不是来自你的资料。
+                </span>
+              ) : (
+                '尚未生成 AI 讲解；你可以先展开「原文对照」直接阅读，或在配置模型后生成讲解。'
+              )}
+            </p>
+          )}
           <div className="flex flex-wrap items-center gap-2">
-            <Button
-              type="button"
-              variant="primary"
-              className="h-9 min-h-0 shrink-0 whitespace-nowrap px-4 text-xs"
-              disabled={generating}
-              onClick={() => void handleGenerate()}
-            >
-              <Icon icon={Sparkles} className="h-5 w-5" />
-              {generating ? '正在生成讲解…' : '生成本节讲解'}
-            </Button>
+            {!modelBlocked && (
+              <Button
+                type="button"
+                variant="primary"
+                className="h-9 min-h-0 shrink-0 whitespace-nowrap px-4 text-xs"
+                disabled={generating}
+                onClick={() => void handleGenerate()}
+              >
+                <Icon icon={Sparkles} className="h-5 w-5" />
+                {generating ? '正在生成讲解…' : '生成本节讲解'}
+              </Button>
+            )}
             {noMaterial ? (
               <Button
                 type="button"

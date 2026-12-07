@@ -24,6 +24,7 @@ import { useCallback, useSyncExternalStore } from 'react'
 import {
   isModelNotConfiguredError,
   MODEL_NOT_CONFIGURED_CODE,
+  ModelNotConfiguredError,
 } from '@/lib/api-errors'
 import { ArtifactApiError, type UnitExplainerResponse } from '@/lib/clients/artifacts'
 import {
@@ -62,6 +63,13 @@ export type ExplainerPaneState = {
   phase: PaneContentPhase
   explainer: UnitExplainerResponse | null
   failure: PaneContentFailure | null
+}
+
+export function explainerReadFailureReason(state: ExplainerPaneState): ModelUnavailableReason | null {
+  const { phase, failure } = state
+  return phase === 'failed' && failure?.kind === 'model' && failure.retry === null
+    ? failure.reason
+    : null
 }
 
 export type PracticePaneState = {
@@ -264,24 +272,37 @@ export const paneContentStore = {
 
   /** 读缓存前调用。已有内容时保持相位不变，避免把「已就绪」闪成「读取中」。 */
   beginExplainerRead(threadId: string): void {
-    const { phase, explainer } = read(threadId).explain
-    if (explainer) return
-    if (phase === 'loading') return
+    const current = read(threadId).explain
+    if (current.explainer || current.phase === 'loading' || current.phase === 'generating') return
+    if (explainerReadFailureReason(current)) return
     patchExplain(threadId, { phase: 'loading' })
   },
 
-  /** 缓存读结束。`null` 表示没有缓存；已有内容时不被空结果覆盖。 */
-  resolveExplainerRead(threadId: string, explainer: UnitExplainerResponse | null): void {
+  /** 缓存读结束。空缓存和服务端报告的模型不可用是不同的结果。 */
+  resolveExplainerRead(
+    threadId: string,
+    result: UnitExplainerResponse | ModelNotConfiguredError | 'model-available' | null,
+  ): void {
     const current = read(threadId).explain
     // 生成中的结果更新，不能被另一处（工作区标签 / 线程页）更早发起的缓存读覆盖。
     if (current.phase === 'generating') return
-    if (!explainer) {
+    if (result instanceof ModelNotConfiguredError) {
       if (current.explainer) return
-      if (current.phase === 'idle') return
-      patchExplain(threadId, { phase: 'idle' })
+      patchExplain(threadId, {
+        phase: 'failed',
+        failure: { kind: 'model', reason: result.reason, retry: null },
+      })
       return
     }
-    patchExplain(threadId, { phase: 'ready', explainer, failure: null })
+    if (result === null || result === 'model-available') {
+      if (current.explainer || current.phase === 'idle') return
+      // 普通缓存未命中不说明模型是否可用。只有带检查的 404 才能解除上一次 503。
+      const wasBlocked = explainerReadFailureReason(current) !== null
+      if (wasBlocked && result === null) return
+      patchExplain(threadId, { phase: 'idle', failure: wasBlocked ? null : current.failure })
+      return
+    }
+    patchExplain(threadId, { phase: 'ready', explainer: result, failure: null })
   },
 
   beginExplainerGeneration(threadId: string): void {

@@ -7,6 +7,7 @@ import { AgentToggle } from '@/components/layout/AgentToggle'
 import { TopNav } from '@/components/layout/TopNav'
 import { getDocuments, getLearningUnitReading, getLearningUnits } from '@/lib/api'
 import { agentSession } from '@/lib/agent/session-store'
+import { ModelNotConfiguredError } from '@/lib/api-errors'
 import { resetChromeLayout } from '@/lib/chrome/layout-preferences'
 import {
   createRun,
@@ -16,7 +17,7 @@ import {
   getRunEvents,
   listMessages,
 } from '@/lib/clients/agent'
-import { generateUnitExplanation, getUnitExplanation } from '@/lib/clients/artifacts'
+import { ArtifactApiError, generateUnitExplanation, getUnitExplanation } from '@/lib/clients/artifacts'
 import { updateNote } from '@/lib/clients/notes'
 import {
   getObjectiveClaimProfile,
@@ -695,7 +696,7 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
     expect(screen.getByTestId('explainer-no-material')).toHaveTextContent('一般知识')
     // 缓存读取仍然走一次 GET（无缓存 → 404 → 空态），不再是「不请求」。
     expect(getExplanationMock).toHaveBeenCalledWith(
-      { studyThreadId: 'thread-dc690bdda0044b4ab4e0c9cb0ada34e3' },
+      { studyThreadId: 'thread-dc690bdda0044b4ab4e0c9cb0ada34e3', checkModel: true },
       expect.anything(),
     )
 
@@ -2076,6 +2077,74 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
       expect(screen.queryByTestId('workbench-view-status-quiz')).not.toBeInTheDocument()
       expect(screen.getByTestId('practice-pack-needs-source')).toBeInTheDocument()
       expect(viewTab(/巩固测验/)).toHaveAttribute('aria-selected', 'true')
+    })
+
+    it('切走建模理解时取消缓存读取，迟到的 503 不影响下次读取', async () => {
+      getBundleMock.mockResolvedValue(fixtureBundle())
+      let rejectRead: (error: ModelNotConfiguredError) => void = () => undefined
+      getExplanationMock
+        .mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectRead = reject }))
+        .mockResolvedValue(cachedExplanation())
+      renderThread()
+
+      await waitFor(() => expect(getExplanationMock).toHaveBeenCalledTimes(1))
+      const signal = getExplanationMock.mock.calls[0][1] as AbortSignal
+      await openView('坑点笔记')
+      expect(signal.aborted).toBe(true)
+      await act(async () => rejectRead(new ModelNotConfiguredError('no_profile')))
+      expect(viewTab(/建模理解/)).not.toHaveAccessibleDescription('失败')
+
+      await openView('建模理解')
+      await waitFor(() => expect(screen.getByTestId('workbench-view-status-model')).toHaveTextContent('已就绪'))
+    })
+
+    it.each(['坑点笔记', '巩固测验'] as const)('缺模型时显示建模失败，从 %s 的右栏进设置后能恢复', async returnView => {
+      const bundle = fixtureBundle()
+      const entry = `/threads/${bundle.thread.id}`
+      if (returnView === '巩固测验') {
+        const source = { documentId: 'doc-1', learningUnitId: 'lu-1', chunkId: null }
+        bundle.thread.sourceRef = source
+        bundle.sourceState = { status: 'ready', source, detail: null }
+      }
+      getBundleMock.mockResolvedValue(bundle)
+      getExplanationMock.mockRejectedValue(new ModelNotConfiguredError('no_profile'))
+      getCapabilityMock.mockResolvedValue({
+        runtime_ready: false, profile_ready: false, credential_configured: false, reason: 'no_runtime',
+      })
+
+      render(
+        <MemoryRouter initialEntries={[entry]}>
+          <Routes>
+            <Route path="/threads/:threadId" element={<><TopNav actions={<AgentToggle />} /><StudyThreadPage /><AgentDock /></>} />
+            <Route path="/settings" element={<Link to={entry}>返回工作台</Link>} />
+          </Routes>
+        </MemoryRouter>,
+      )
+
+      const failure = await screen.findByTestId('explainer-failure')
+      expect(failure).toHaveTextContent('建模理解需要模型。')
+      expect(failure).toHaveTextContent('还没有可用的模型')
+      expect(within(failure).getByRole('link', { name: '去设置配置模型' })).toHaveAttribute('href', '/settings?tab=settings-learning')
+      expect(screen.getByTestId('workbench-view-status-model')).toHaveTextContent('失败')
+      expect(screen.queryByRole('button', { name: '生成本节讲解' })).not.toBeInTheDocument()
+      expect(screen.getByRole('button', { name: '原文对照' })).toBeEnabled()
+      expect(generateExplanationMock).not.toHaveBeenCalled()
+
+      await openView(returnView)
+      fireEvent.click(screen.getByRole('button', { name: '打开教练' }))
+      const dock = screen.getByRole('complementary', { name: 'Agent' })
+      expect(dock).toHaveTextContent('建模理解需要模型。')
+      fireEvent.click(within(dock).getByRole('link', { name: '去设置配置模型' }))
+
+      getExplanationMock.mockRejectedValue(new ArtifactApiError('RESOURCE_NOT_FOUND', '没有缓存', 404))
+      getCapabilityMock.mockResolvedValue({
+        runtime_ready: true, profile_ready: true, credential_configured: true, reason: null,
+      })
+      fireEvent.click(await screen.findByRole('link', { name: '返回工作台' }))
+      expect(await screen.findByRole('tab', { name: new RegExp(returnView), selected: true })).toBeInTheDocument()
+      await waitFor(() => expect(screen.getByTestId('workbench-view-status-model')).toHaveTextContent('未生成'))
+      expect(await within(screen.getByRole('complementary', { name: 'Agent' })).findByRole('textbox')).toBeEnabled()
+      expect(screen.queryByTestId('agent-explainer-model-unavailable')).not.toBeInTheDocument()
     })
 
     it('生成失败后状态词变失败，切走再切回不丢内容、也不重复生成', async () => {

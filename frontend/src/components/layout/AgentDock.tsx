@@ -15,7 +15,8 @@ import { agentSession } from '@/lib/agent/session-store'
 import { getConfigStatus } from '@/lib/desktop-config-api'
 import { setAgentOpen, useAgentFocusSeq, useChromeLayout } from '@/lib/chrome/layout-preferences'
 import { SHELL_AGENT_RAIL_WIDTH } from '@/lib/chrome/shell-layout'
-import { modelGuidance } from '@/lib/model-guidance'
+import { modelGuidance, type ModelUnavailableReason } from '@/lib/model-guidance'
+import { explainerReadFailureReason, usePaneContent } from '@/lib/study-thread/pane-content-state'
 import { cn } from '@/lib/utils'
 
 /**
@@ -46,7 +47,8 @@ import { cn } from '@/lib/utils'
  * 都是它的订阅者，三处各自重算就会在同一条服务端事实上给出不同结论（D-30）。
  * 这里只保留本组件自己的两个本地态（还在读 / 读不到）。
  */
-type Readiness = { status: 'loading' } | { status: 'error'; message: string } | AgentReadiness
+type AgentPanelReadiness = { status: 'loading' } | { status: 'error'; message: string } | AgentReadiness
+type Readiness = AgentPanelReadiness | { status: 'explainer-model-unavailable'; reason: ModelUnavailableReason }
 
 /** 装配进行中的重读间隔：足够快让用户看不到“暂不可用”，也不至于打满接口。 */
 const RUNTIME_LOADING_RETRY_MS = 400
@@ -101,13 +103,19 @@ function describeError(reason: unknown): string {
 
 function AgentPanel({
   focusToken,
+  threadId,
   onReadinessChange,
 }: {
   focusToken: number
+  threadId?: string
   /** 输入区在不在：标题行据此决定要不要摆「填一句话」的入口（预设问题）。 */
   onReadinessChange?: (ready: boolean) => void
 }) {
-  const [readiness, setReadiness] = useState<Readiness>({ status: 'loading' })
+  const [agentStatus, setReadiness] = useState<AgentPanelReadiness>({ status: 'loading' })
+  const modelBlocker = explainerReadFailureReason(usePaneContent(threadId ?? '').explain)
+  const readiness: Readiness = modelBlocker
+    ? { status: 'explainer-model-unavailable', reason: modelBlocker }
+    : agentStatus
   const [capability, setCapability] = useState<AgentCapability | null>(null)
   const [reloadToken, setReloadToken] = useState(0)
   const stateAreaRef = useRef<HTMLDivElement | null>(null)
@@ -163,6 +171,20 @@ function AgentPanel({
     const target = stateAreaRef.current?.querySelector<HTMLElement>('a, button') ?? stateAreaRef.current
     target?.focus()
   }, [focusToken, readiness.status])
+
+  if (readiness.status === 'explainer-model-unavailable') {
+    const guidance = modelGuidance(readiness.reason)
+    return (
+      <AgentStateArea
+        areaRef={stateAreaRef}
+        testId="agent-explainer-model-unavailable"
+        title={guidance.title}
+        state="explainer-model-unavailable"
+      >
+        <ModelGuidance reason={guidance.reason} forExplanation heading={false} actionVariant="primary" />
+      </AgentStateArea>
+    )
+  }
 
   if (readiness.status === 'loading') {
     return (
@@ -352,7 +374,7 @@ export function AgentDock({ rail = false, toggleRef }: AgentDockProps) {
               也要能从右栏定位到中央（DEF-07：不需要模型的能力不应随模型不可用而消失）。
             */}
             <AgentArtifactAnchors />
-            <AgentPanel focusToken={focusToken} onReadinessChange={handleReadinessChange} />
+            <AgentPanel focusToken={focusToken} threadId={threadId} onReadinessChange={handleReadinessChange} />
           </div>
         ) : null}
       </aside>

@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { ModelNotConfiguredError } from '@/lib/api-errors'
 import { ArtifactApiError, type UnitExplainerResponse } from '@/lib/clients/artifacts'
 import {
   StudyThreadApiError,
@@ -104,6 +105,19 @@ describe('paneContentStore：讲解/练习内容相位唯一事实源', () => {
     paneContentStore.resolveExplainerRead(THREAD_ID, null)
     expect(paneContentStore.read(THREAD_ID).explain.phase).toBe('idle')
     expect(paneContentStore.read(THREAD_ID).explain.failure).toBeNull()
+  })
+
+  it('纯缓存未命中保留模型失败，已确认模型可用的未命中才能恢复未生成', () => {
+    paneContentStore.resolveExplainerRead(THREAD_ID, new ModelNotConfiguredError('no_profile'))
+    paneContentStore.beginExplainerRead(THREAD_ID)
+    paneContentStore.resolveExplainerRead(THREAD_ID, null)
+    expect(paneContentStore.read(THREAD_ID).explain).toMatchObject({
+      phase: 'failed',
+      failure: { kind: 'model', reason: 'no_profile', retry: null },
+    })
+
+    paneContentStore.resolveExplainerRead(THREAD_ID, 'model-available')
+    expect(paneContentStore.read(THREAD_ID).explain).toMatchObject({ phase: 'idle', failure: null })
   })
 
   it('生成中保留旧内容，成功后才替换', () => {

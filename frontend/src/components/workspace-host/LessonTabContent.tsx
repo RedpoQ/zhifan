@@ -12,6 +12,7 @@ import {
   type StudyThreadSourceRef,
 } from '@/lib/clients/study-threads'
 import { studyThreadDraftStore } from '@/lib/study-thread/draft-persistence'
+import { useExplainerCache } from '@/lib/study-thread/use-explainer-cache'
 
 export function LessonTabContent({ content, reportTitle }: TabRendererProps) {
   const threadId = content.kind === 'lesson' ? content.id : ''
@@ -21,6 +22,7 @@ export function LessonTabContent({ content, reportTitle }: TabRendererProps) {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const mountedRef = useRef(true)
+  useExplainerCache(!loading && !error ? bundle?.thread.id : undefined)
 
   const loadBundle = useCallback(async () => {
     if (!threadId) return

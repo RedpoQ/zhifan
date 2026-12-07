@@ -1194,6 +1194,7 @@ def get_unit_explanation(
     *,
     learning_unit_id: str | None = None,
     study_thread_id: str | None = None,
+    check_model: bool = False,
     db_path: Path | str | None = None,
 ) -> dict[str, Any]:
     """Read-only cache read (GET path): never writes, never generates.
@@ -1202,7 +1203,8 @@ def get_unit_explanation(
     no-material mode, so this is a plain read of it; a missing record is the
     frozen ``RESOURCE_NOT_FOUND``. The response uses the same DTO envelope as the
     POST route, so a reopened chapter sees the same shape whether it came from
-    cache or generation.
+    cache or generation. A caller can opt in to a model configuration check
+    on a cache miss. It never makes a provider request.
     """
     resolved_db_path = Path(db_path) if db_path is not None else default_db_path()
     binding = _resolve_binding(
@@ -1212,6 +1214,8 @@ def get_unit_explanation(
     )
     cached = _try_get_cache(binding, resolved_db_path)
     if cached is None:
+        if check_model:
+            model_access.require_client()
         raise ExplainerError("RESOURCE_NOT_FOUND", "该章节还没有生成讲解。", 404)
     return _response("cache_hit", cached)
 

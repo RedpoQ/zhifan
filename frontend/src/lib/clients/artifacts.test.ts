@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { ArtifactApiError, artifactPath, getArtifact } from './artifacts'
+import { ModelNotConfiguredError } from '@/lib/api-errors'
+
+import { ArtifactApiError, artifactPath, getArtifact, getUnitExplanation } from './artifacts'
 
 const transport = vi.hoisted(() => ({
   send: vi.fn(),
@@ -117,6 +119,35 @@ describe('artifact client', () => {
     transport.send.mockRejectedValueOnce(new TypeError('Failed to fetch'))
 
     await expect(getArtifact('art_1')).rejects.toBeInstanceOf(TypeError)
+  })
+
+  it('按工作台请求检查模型，并保留服务端的配置失败原因', async () => {
+    transport.send.mockResolvedValueOnce(respond(503, {
+      detail: {
+        code: 'MODEL_NOT_CONFIGURED',
+        reason: 'no_credential',
+        message: '还没有可用的模型。',
+        settingsPath: '/settings?tab=settings-learning',
+      },
+    }))
+    const check = getUnitExplanation({ studyThreadId: 'thread-1', checkModel: true })
+    await expect(check).rejects.toBeInstanceOf(ModelNotConfiguredError)
+    await expect(check).rejects.toMatchObject({ reason: 'no_credential' })
+    expect(transport.send).toHaveBeenLastCalledWith({
+      method: 'GET',
+      path: '/api/artifacts/explainers',
+      query: { studyThreadId: 'thread-1', checkModel: 'true' },
+    })
+
+    transport.send.mockResolvedValueOnce(respond(404, {
+      detail: { code: 'RESOURCE_NOT_FOUND', message: '该章节还没有生成讲解。' },
+    }))
+    await expect(getUnitExplanation({ studyThreadId: 'thread-1' })).rejects.toMatchObject({ status: 404 })
+    expect(transport.send).toHaveBeenLastCalledWith({
+      method: 'GET',
+      path: '/api/artifacts/explainers',
+      query: { studyThreadId: 'thread-1' },
+    })
   })
 
   it('artifactPath 对 id 做百分号编码', () => {

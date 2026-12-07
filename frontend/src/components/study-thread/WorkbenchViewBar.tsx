@@ -32,7 +32,7 @@ export function WorkbenchViewBar({
    * `lib/study-thread/pane-content-state.ts`；这里只负责显示，没有内容状态时
    * 不造一个「就绪」出来。
    */
-  statuses?: Partial<Record<WorkbenchViewId, { text: string; phase: string }>>
+  statuses?: Partial<Record<WorkbenchViewId, { text: string; phase: string; showInCompact?: boolean }>>
 }) {
   const { containerRef, indicatorRef, ready, indicatorStyle } = useSlidingIndicator({
     activeKey: active,
@@ -86,7 +86,7 @@ export function WorkbenchViewBar({
                 id={`workbench-view-status-${spec.id}`}
                 data-testid={`workbench-view-status-${spec.id}`}
                 data-state={status.phase}
-                className="ml-1 hidden whitespace-nowrap text-[var(--muted)] @[920px]:inline"
+                className={`ml-1 whitespace-nowrap text-[var(--muted)] ${status.showInCompact ? 'inline' : 'hidden @[920px]:inline'}`}
               >
                 {status.text}
               </span>

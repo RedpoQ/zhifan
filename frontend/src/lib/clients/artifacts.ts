@@ -16,7 +16,7 @@
  * 由使用方直接从 `@/lib/clients/artifacts` 引入；`lib/api.ts` 是旧域模块，
  * 不是桶文件。
  */
-import { createApiError } from '@/lib/api-errors'
+import { createApiError, MODEL_NOT_CONFIGURED_CODE } from '@/lib/api-errors'
 import { EXPLAINER_GENERATION_TIMEOUT_MS } from '@/lib/request-timeouts'
 import { getTransport, type TransportResponse } from '@/lib/transport'
 import type { ContentRef } from '@/lib/workspace/content-ref'
@@ -117,9 +117,10 @@ export class ArtifactApiError extends Error {
 }
 
 type ErrorEnvelope = {
-  detail?: string | { code?: unknown; message?: unknown }
+  detail?: string | { code?: unknown; message?: unknown; reason?: unknown }
   code?: unknown
   message?: unknown
+  reason?: unknown
 }
 
 export function artifactPath(artifactId: string): string {
@@ -164,12 +165,13 @@ export async function submitArtifactAnswer(
 }
 
 export async function getUnitExplanation(
-  params: { learningUnitId?: string; studyThreadId?: string },
+  params: { learningUnitId?: string; studyThreadId?: string; checkModel?: boolean },
   signal?: AbortSignal,
 ): Promise<UnitExplainerResponse> {
   const query: Record<string, string> = {}
   if (params.learningUnitId) query.learningUnitId = params.learningUnitId
   if (params.studyThreadId) query.studyThreadId = params.studyThreadId
+  if (params.checkModel) query.checkModel = 'true'
 
   const response = await getTransport().send({
     method: 'GET',
@@ -210,9 +212,10 @@ export async function generateUnitExplanation(
   return parseJsonResponse<UnitExplainerResponse>(response, '生成章节讲解')
 }
 
-function readError(response: TransportResponse): ArtifactApiError {
+function readError(response: TransportResponse): Error {
   let code: string | null = null
   let message: string | undefined
+  let reason: string | undefined
 
   try {
     const body = JSON.parse(response.text) as ErrorEnvelope | null
@@ -222,9 +225,11 @@ function readError(response: TransportResponse): ArtifactApiError {
     } else if (detail) {
       if (typeof detail.code === 'string') code = detail.code
       if (typeof detail.message === 'string') message = detail.message
+      if (typeof detail.reason === 'string') reason = detail.reason
     } else {
       if (typeof body?.code === 'string') code = body.code
       if (typeof body?.message === 'string') message = body.message
+      if (typeof body?.reason === 'string') reason = body.reason
     }
   } catch {
     // 非 JSON 错误体：只带 HTTP 状态，不回显原始文本（可能含内部细节）。
@@ -232,7 +237,10 @@ function readError(response: TransportResponse): ArtifactApiError {
 
   // 文案映射复用既有的 `createApiError`，不在这里写第二份 code -> 文案表。
   const text = message ?? `交互内容请求失败（HTTP ${response.status}）。`
-  return new ArtifactApiError(code, createApiError(code ?? undefined, text).message, response.status)
+  const error = createApiError(code ?? undefined, text, reason)
+  return code === MODEL_NOT_CONFIGURED_CODE
+    ? error
+    : new ArtifactApiError(code, error.message, response.status)
 }
 
 function parseJsonResponse<T>(response: TransportResponse, label: string): T {

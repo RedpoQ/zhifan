@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ThreadExplainPane } from '@/components/study-thread/ThreadExplainPane'
 import { ArtifactApiError, getArtifact, getUnitExplanation } from '@/lib/clients/artifacts'
+import { useExplainerCache } from '@/lib/study-thread/use-explainer-cache'
 import { listConversationArtifacts } from '@/lib/clients/agent'
 import type { StudyThread } from '@/lib/clients/study-threads'
 import { paneContentStore } from '@/lib/study-thread/pane-content-state'
@@ -55,19 +56,22 @@ const THREAD: StudyThread = {
   updatedAt: '2026-12-05T00:00:00Z',
 }
 
-function renderPane() {
-  return render(
-    <MemoryRouter>
-      <ThreadExplainPane
-        sourceOpen={false}
-        onSourceOpenChange={vi.fn()}
-        thread={THREAD}
-        sourceState={{ status: 'none', source: null, detail: null }}
-        onBindSource={vi.fn().mockResolvedValue(undefined)}
-        onAppendToNote={vi.fn()}
-      />
-    </MemoryRouter>,
+function PaneHarness() {
+  useExplainerCache(THREAD.id)
+  return (
+    <ThreadExplainPane
+      sourceOpen={false}
+      onSourceOpenChange={vi.fn()}
+      thread={THREAD}
+      sourceState={{ status: 'none', source: null, detail: null }}
+      onBindSource={vi.fn().mockResolvedValue(undefined)}
+      onAppendToNote={vi.fn()}
+    />
   )
+}
+
+function renderPane() {
+  return render(<MemoryRouter><PaneHarness /></MemoryRouter>)
 }
 
 beforeEach(() => {

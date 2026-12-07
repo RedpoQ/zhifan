@@ -1305,6 +1305,43 @@ def test_material_mode_is_unchanged_and_still_cites_the_chunk(
     assert "没有绑定资料" not in context
 
 
+@pytest.mark.parametrize("bound", [False, True])
+def test_workbench_cache_read_reports_model_setup_only_on_a_miss(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch, bound: bool
+) -> None:
+    source = {"learningUnitId": UNIT_ID, "documentId": DOC_ID, "contentRevisionId": "rev1"}
+    _insert_thread(db_path, source=source if bound else None)
+    client = _api_client(db_path, monkeypatch)
+    _refuse_model(monkeypatch)
+    path = "/api/artifacts/explainers"
+    params = {"studyThreadId": THREAD_ID}
+    checked = {**params, "checkModel": "true"}
+    before = db_path.read_bytes()
+
+    missed = client.get(path, params=checked)
+    assert missed.status_code == 503, missed.text
+    assert missed.json()["detail"] == model_access.ModelUnavailable("no_profile").body()
+    assert client.get(path, params=params).status_code == 404
+    assert _explainer_row_count(db_path) == 0
+    assert db_path.read_bytes() == before
+
+    model = _stub_model(monkeypatch, [INTERACTIVE_RESPONSE if bound else NO_MATERIAL_RESPONSE])
+    available = client.get(path, params=checked)
+    assert available.status_code == 404, available.text
+    assert available.json()["detail"]["code"] == "RESOURCE_NOT_FOUND"
+    assert model.calls == []
+    assert db_path.read_bytes() == before
+
+    generated = client.post(path, json=params)
+    assert generated.status_code == 200, generated.text
+    _refuse_model(monkeypatch)
+    before = db_path.read_bytes()
+    cached = client.get(path, params=checked)
+    assert cached.status_code == 200, cached.text
+    assert cached.json()["artifact"]["artifactId"] == generated.json()["artifact"]["artifactId"]
+    assert db_path.read_bytes() == before
+
+
 def test_no_material_get_before_generation_is_404_not_422(db_path: Path) -> None:
     _insert_thread(db_path)
 

@@ -102,6 +102,13 @@ export function normalizeModelReason(value: unknown): ModelUnavailableReason {
     : 'unknown'
 }
 
-export function modelGuidance(value: unknown): ModelGuidance {
-  return MODEL_GUIDANCE[normalizeModelReason(value)]
+export function modelGuidance(value: unknown, forExplanation = false): ModelGuidance {
+  const guidance = MODEL_GUIDANCE[normalizeModelReason(value)]
+  if (!forExplanation) return guidance
+  return {
+    ...guidance,
+    detail: guidance.reason === 'no_profile'
+      ? '建模理解需要模型。请在设置的「AI 与模型」中添加模型提供商。'
+      : `建模理解需要模型。${guidance.detail}`,
+  }
 }
