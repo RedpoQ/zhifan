@@ -111,6 +111,39 @@ describe('布局操作', () => {
     expect(state.focusedPaneId).toBe(secondPane)
   })
 
+  /**
+   * D-33: view state 的键带 pane。跨 pane 移动只换了 tab 的归属，状态必须跟着走，
+   * 否则拖一次标签就丢掉滚动位置、未保存草稿和 OpenUI 交互状态。
+   */
+  it('moveTab 跨 pane 时把 view state 一起搬到新键', () => {
+    const store = createWorkspaceStore()
+    store.openTab(NOTE)
+    store.openTab(DOC)
+    const secondPane = store.split('pane_1', 'horizontal')
+    if (!secondPane) throw new Error('split failed')
+
+    const saved = { scrollTop: 240, draft: '未保存的草稿' }
+    store.setViewState(viewStateKey('pane_1', 'tab_2'), saved)
+
+    store.moveTab('tab_2', secondPane)
+
+    expect(store.getViewState(viewStateKey(secondPane, 'tab_2'))).toEqual(saved)
+    expect(store.getViewState(viewStateKey('pane_1', 'tab_2'))).toBeUndefined()
+  })
+
+  it('moveTab 同 pane 内重排保留原键', () => {
+    const store = createWorkspaceStore()
+    store.openTab(NOTE)
+    store.openTab(DOC)
+    const saved = { scrollTop: 12 }
+    store.setViewState(viewStateKey('pane_1', 'tab_2'), saved)
+
+    store.moveTab('tab_2', 'pane_1', 0)
+
+    expect(store.getSnapshot().layout.panes.pane_1.tabs.map((tab) => tab.tabId)).toEqual(['tab_2', 'tab_1'])
+    expect(store.getViewState(viewStateKey('pane_1', 'tab_2'))).toEqual(saved)
+  })
+
   it('closeTab 清掉对应 view state', () => {
     const store = createWorkspaceStore()
     store.openTab(NOTE)

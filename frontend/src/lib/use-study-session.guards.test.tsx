@@ -14,6 +14,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as api from '@/lib/api'
 import { ContentRevisionSupersededError } from '@/lib/api-errors'
 import type {
+  AnswerPayload,
   AnswerSubmitResponse,
   LearningUnitResponse,
   NextPracticeQuestionResponse,
@@ -718,5 +719,253 @@ describe('opening the practice page never organizes teaching on demand', () => {
 
     await waitFor(() => expect(api.generateLearningUnits).toHaveBeenCalledTimes(1))
     await waitFor(() => expect(result.current.currentUnits).toEqual([unitA]))
+  })
+})
+
+/**
+ * D-07: a submission that is still in flight when the learner asks for the next
+ * question. `nextQuestion()` supersedes the submission (its result must not land
+ * on a different question), so the superseding call owes the learner an end to
+ * `submitLoading`. On the unfixed hook the generation was bumped without ending
+ * the loading state, the abandoned submit's `finally` skipped
+ * `setSubmitLoading(false)`, and one failed next-question fetch left the submit
+ * entry point sealed for the rest of the session.
+ */
+describe('D-07: a submit in flight when the next question fails', () => {
+  it('ends the submit loading and lets the learner submit again', async () => {
+    const pendingSubmit = deferred<AnswerSubmitResponse>()
+    vi.mocked(api.submitAnswer).mockReturnValueOnce(pendingSubmit.promise)
+
+    const { result } = mountStudy()
+    await waitFor(() => expect(result.current.currentQuestion?.id).toBe('qa-1'))
+
+    act(() => result.current.setAnswerDraft('提交中的答案'))
+    await act(async () => { void result.current.submitAnswer() })
+    expect(result.current.submitLoading).toBe(true)
+
+    const pendingNext = deferred<NextPracticeQuestionResponse>()
+    vi.mocked(api.getNextPracticeQuestion).mockReturnValueOnce(pendingNext.promise)
+    await act(async () => { void result.current.nextQuestion() })
+    expect(result.current.nextQuestionLoading).toBe(true)
+
+    await act(async () => { pendingNext.reject(new Error('获取下一题失败：网络中断')) })
+
+    expect(result.current.nextQuestionError).toBe('获取下一题失败：网络中断')
+    expect(result.current.nextQuestionLoading).toBe(false)
+    expect(result.current.currentQuestion?.id).toBe('qa-1')
+    // The superseded submission no longer owns the loading state, so it is over.
+    expect(result.current.submitLoading).toBe(false)
+
+    // A sealed submit entry would make this call a no-op.
+    vi.mocked(api.submitAnswer).mockResolvedValueOnce(answerResult('attempt-2'))
+    await act(async () => { await result.current.submitAnswer() })
+
+    expect(vi.mocked(api.submitAnswer)).toHaveBeenCalledTimes(2)
+    expect(result.current.submissionResult?.attemptId).toBe('attempt-2')
+    expect(result.current.submitLoading).toBe(false)
+
+    // The abandoned request finishes last: it may neither write nor touch loading.
+    await act(async () => { pendingSubmit.resolve(answerResult('attempt-1')) })
+    expect(result.current.submissionResult?.attemptId).toBe('attempt-2')
+    expect(result.current.submitLoading).toBe(false)
+  })
+})
+
+/**
+ * A stand-in for the backend's answer idempotency side table (migration 0014,
+ * `answer_attempt_idempotency`), faithful on the one thing the tests below
+ * turn on: when a POST records a second Attempt and when it replays.
+ *
+ * - no key: always a new Attempt;
+ * - key already recorded and the request fingerprint matches: replay the
+ *   recorded Attempt and write nothing;
+ * - key already recorded with a different fingerprint: `IDEMPOTENCY_CONFLICT`.
+ *
+ * `attempts` is what the learner's record grows by, so a second entry for one
+ * answer is exactly the duplicate write under test. A request only reaches the
+ * store when the test calls `commit`, so response order is under control while
+ * the recording still happens at completion, as it does in the backend.
+ */
+function createFakeAnswerBackend() {
+  type Attempt = { attemptId: string; questionId: string; answer: string }
+  const attempts: Attempt[] = []
+  const committed = new Map<string, { fingerprint: string; attempt: Attempt }>()
+  const requests: {
+    questionId: string
+    action: 'answer' | 'skip'
+    answer: string
+    payload: AnswerPayload | undefined
+    key: string | undefined
+    pending: ReturnType<typeof deferred<AnswerSubmitResponse>>
+  }[] = []
+
+  function fingerprintOf(request: (typeof requests)[number]) {
+    return JSON.stringify({
+      questionId: request.questionId,
+      action: request.action,
+      answer: request.answer,
+      answerPayload: request.payload ?? null,
+    })
+  }
+
+  function record(request: (typeof requests)[number]): string {
+    const fingerprint = fingerprintOf(request)
+    if (request.key !== undefined) {
+      const prior = committed.get(request.key)
+      if (prior) {
+        if (prior.fingerprint !== fingerprint) {
+          throw new Error('同一作答已提交过不同内容，请重新打开这张卡')
+        }
+        return prior.attempt.attemptId
+      }
+    }
+    const attempt: Attempt = {
+      attemptId: `attempt-${attempts.length + 1}`,
+      questionId: request.questionId,
+      answer: request.answer,
+    }
+    attempts.push(attempt)
+    if (request.key !== undefined) committed.set(request.key, { fingerprint, attempt })
+    return attempt.attemptId
+  }
+
+  return {
+    attempts,
+    requests,
+    keys: () => requests.map((request) => request.key),
+    submit: (
+      questionId: string,
+      answer: string,
+      answerPayload?: AnswerPayload,
+      action?: 'skip',
+      idempotencyKey?: string,
+    ) => {
+      const pending = deferred<AnswerSubmitResponse>()
+      requests.push({
+        questionId,
+        action: action ?? 'answer',
+        answer,
+        payload: answerPayload,
+        key: idempotencyKey,
+        pending,
+      })
+      return pending.promise
+    },
+    /** Complete one recorded request: commit it, then hand the result back. */
+    commit(index: number) {
+      const request = requests[index]
+      try {
+        request.pending.resolve(answerResult(record(requests[index])))
+      } catch (error) {
+        request.pending.reject(error)
+      }
+    },
+    fail(index: number, message: string) {
+      requests[index].pending.reject(new Error(message))
+    },
+  }
+}
+
+/**
+ * D-07b: the submit slot that `nextQuestion()` releases (D-07) also makes a
+ * sequence reachable in which a *superseded* submit's success keeps writing.
+ *
+ * The learner submits, asks for the next question, the fetch fails so they stay
+ * on the same question, and only then does the abandoned submission succeed.
+ * They never saw that result, so their answer is still one intent and a retry
+ * must replay it. On the unfixed hook the late success cleared the key, the
+ * retry minted a fresh one, and the backend recorded a second Attempt for one
+ * answer.
+ */
+describe('D-07b: a late success must not retire the retryable intent', () => {
+  /** Submit `answer`, then leave the question with a next-question fetch that fails. */
+  async function submitThenFailedNext(
+    result: ReturnType<typeof mountStudy>['result'],
+    backend: ReturnType<typeof createFakeAnswerBackend>,
+    answer: string,
+  ) {
+    act(() => result.current.setAnswerDraft(answer))
+    await act(async () => { void result.current.submitAnswer() })
+    expect(result.current.submitLoading).toBe(true)
+
+    vi.mocked(api.getNextPracticeQuestion).mockRejectedValueOnce(new Error('获取下一题失败：网络中断'))
+    await act(async () => { await result.current.nextQuestion() })
+
+    // The fetch failed, so the question and its draft are still on screen and
+    // the submit slot is free again (D-07).
+    expect(result.current.currentQuestion?.id).toBe('qa-1')
+    expect(result.current.answerDraft).toBe(answer)
+    expect(result.current.submitLoading).toBe(false)
+    expect(backend.requests).toHaveLength(1)
+  }
+
+  it('D-07b-1 replays the same key when the same answer is retried after a late success', async () => {
+    const backend = createFakeAnswerBackend()
+    vi.mocked(api.submitAnswer).mockImplementation(backend.submit)
+    const { result } = mountStudy()
+    await waitFor(() => expect(result.current.currentQuestion?.id).toBe('qa-1'))
+
+    await submitThenFailedNext(result, backend, '第一题答案')
+
+    // The abandoned submission's response arrives last, and it committed.
+    await act(async () => { backend.commit(0) })
+    expect(backend.attempts).toHaveLength(1)
+    // Nothing reached the learner: a superseded response may not write.
+    expect(result.current.submissionResult).toBeNull()
+
+    // They retry the same answer.
+    await act(async () => { void result.current.submitAnswer() })
+    expect(backend.requests).toHaveLength(2)
+    await act(async () => { backend.commit(1) })
+
+    expect(backend.attempts).toHaveLength(1)
+    expect(backend.keys()[1]).toBe(backend.keys()[0])
+    expect(backend.requests[1].answer).toBe(backend.requests[0].answer)
+    expect(result.current.submissionResult?.attemptId).toBe(backend.attempts[0].attemptId)
+  })
+
+  it('D-07b-2 sends a new key for a genuinely different answer in the same situation', async () => {
+    const backend = createFakeAnswerBackend()
+    vi.mocked(api.submitAnswer).mockImplementation(backend.submit)
+    const { result } = mountStudy()
+    await waitFor(() => expect(result.current.currentQuestion?.id).toBe('qa-1'))
+
+    await submitThenFailedNext(result, backend, '第一题答案')
+    await act(async () => { backend.commit(0) })
+    expect(backend.attempts).toHaveLength(1)
+
+    // Reusing a key across two different answers would silently merge them on
+    // the backend (one Attempt where the learner wrote two), so this direction
+    // has to stay red if the fix reuses keys unconditionally.
+    act(() => result.current.setAnswerDraft('第一题答案（补充说明）'))
+    await act(async () => { void result.current.submitAnswer() })
+    await act(async () => { backend.commit(1) })
+
+    expect(backend.requests[1].answer).toBe('第一题答案（补充说明）')
+    expect(backend.keys()[1]).not.toBe(backend.keys()[0])
+    expect(backend.attempts).toHaveLength(2)
+    expect(result.current.submitError).toBeNull()
+  })
+
+  it('D-07b-3 still starts a new intent after the learner saw a success and answers again', async () => {
+    const backend = createFakeAnswerBackend()
+    vi.mocked(api.submitAnswer).mockImplementation(backend.submit)
+    const { result } = mountStudy()
+    await waitFor(() => expect(result.current.currentQuestion?.id).toBe('qa-1'))
+
+    act(() => result.current.setAnswerDraft('第一题答案'))
+    await act(async () => { void result.current.submitAnswer() })
+    await act(async () => { backend.commit(0) })
+    expect(result.current.submissionResult?.attemptId).toBe('attempt-1')
+
+    // 「重新作答」shows the draft again; submitting it is a new submission, not
+    // a replay of the one whose result was already on screen.
+    act(() => result.current.retryAnswer())
+    await act(async () => { void result.current.submitAnswer() })
+    await act(async () => { backend.commit(1) })
+
+    expect(backend.keys()[1]).not.toBe(backend.keys()[0])
+    expect(backend.attempts).toHaveLength(2)
+    expect(result.current.submissionResult?.attemptId).toBe('attempt-2')
   })
 })

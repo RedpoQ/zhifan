@@ -256,7 +256,7 @@ describe('提交', () => {
     expect(Object.keys(snapshot.interactive.submissions)).toEqual(['short'])
   })
 
-  it('选择提交只回调一次', async () => {
+  it('提交成功后重复点击不产生第二次请求', async () => {
     const { onSubmit } = await mountReady()
 
     fireEvent.click(screen.getByRole('radio', { name: '比较中点' }))
@@ -271,7 +271,7 @@ describe('提交', () => {
     })
   })
 
-  it('提交失败给出提示，但不回滚记录（避免重复写入）', async () => {
+  it('提交失败回滚本地记录，重试真的发出第二次请求', async () => {
     const onSubmit = vi.fn(() => Promise.reject(new Error(ART.submitError)))
     const adapter = createOpenUIAdapter(INIT, {
       resolveArtifact: async () => artifactInput(),
@@ -286,12 +286,17 @@ describe('提交', () => {
     fireEvent.click(screen.getByRole('button', { name: '提交选择' }))
 
     expect(await screen.findByRole('alert')).toHaveTextContent(ART.submitError)
-    const snapshot = adapter.openui.getSnapshot()
-    if (snapshot.status !== 'ready') throw new Error('expected ready')
-    expect(snapshot.interactive.submissions.choice).toEqual({
-      kind: 'choice',
-      optionIndices: [0],
-    })
+    // 失败不得锁死：提交记录回滚，控件与按钮重新可用。
+    const failed = adapter.openui.getSnapshot()
+    if (failed.status !== 'ready') throw new Error('expected ready')
+    expect(failed.interactive.submissions).toEqual({})
+    expect(screen.queryByTestId('openui-submitted')).toBeNull()
+    const retry = screen.getByRole('button', { name: '提交选择' })
+    expect(retry).toBeEnabled()
+
+    // 后端 dedupe key 是确定性的，重试不会变成第二条记录；前端只管解锁。
+    fireEvent.click(retry)
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(2))
   })
 })
 

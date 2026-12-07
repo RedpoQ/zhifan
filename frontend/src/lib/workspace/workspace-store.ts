@@ -147,11 +147,15 @@ export function createWorkspaceStore(options: WorkspaceStoreOptions = {}): Works
     return `split_${splitCounter}`
   }
 
-  function applyLayout(layout: WorkspaceLayout, focusedPaneId = state.focusedPaneId) {
+  function applyLayout(
+    layout: WorkspaceLayout,
+    focusedPaneId = state.focusedPaneId,
+    viewStates = state.viewStates,
+  ) {
     if (layout === state.layout && focusedPaneId === state.focusedPaneId) return
     const paneIds = listPaneIds(layout)
     const focused = paneIds.includes(focusedPaneId) ? focusedPaneId : (paneIds[0] ?? state.focusedPaneId)
-    commit({ workspaceId: state.workspaceId, layout, focusedPaneId: focused, viewStates: state.viewStates })
+    commit({ workspaceId: state.workspaceId, layout, focusedPaneId: focused, viewStates })
   }
 
   function restoreState(next: WorkspaceState) {
@@ -261,7 +265,8 @@ export function createWorkspaceStore(options: WorkspaceStoreOptions = {}): Works
         toPaneId,
         index,
       })
-      applyLayout(layout, toPaneId)
+      if (layout === state.layout) return
+      applyLayout(layout, toPaneId, moveViewState(state.viewStates, existing.paneId, toPaneId, tabId))
     },
 
     getViewState(viewKey) {
@@ -316,4 +321,28 @@ function sameViewState(a: unknown, b: unknown): boolean {
   } catch {
     return false
   }
+}
+
+/**
+ * 把 tab 的视图状态从源 pane 搬到目标 pane（D-33）。
+ *
+ * `viewStates` 的键是 `paneId::tabId`，布局移动只改 tab 的归属，状态必须跟着
+ * 一起走：否则同一份内容换到另一个 pane 就丢掉滚动位置、未保存草稿和 OpenUI
+ * 交互状态，而旧键还留在已不含该 tab 的 pane 下。
+ *
+ * 同一 pane 内重排不需要搬（键不变）；源 pane 没有记录时不动其它键。
+ */
+function moveViewState(
+  viewStates: Record<string, unknown>,
+  fromPaneId: string,
+  toPaneId: string,
+  tabId: string,
+): Record<string, unknown> {
+  if (fromPaneId === toPaneId) return viewStates
+  const fromKey = viewStateKey(fromPaneId, tabId)
+  if (!(fromKey in viewStates)) return viewStates
+  const toKey = viewStateKey(toPaneId, tabId)
+  const next = { ...viewStates, [toKey]: viewStates[fromKey] }
+  delete next[fromKey]
+  return next
 }

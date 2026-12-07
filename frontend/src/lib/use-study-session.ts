@@ -40,6 +40,8 @@ import { readUnitsPolicy } from '@/lib/units-policy'
  *   practice-context snapshot (`activePracticeContextRef`) decide whether an
  *   in-flight answer/next-question response may still write anything;
  * - `nextQuestionInFlightRef` serialises "next question" against submit/retry;
+ * - `inFlightSubmitRef` names the submission that owns `submitLoading`, so a
+ *   superseded submission never has to clear a state it no longer owns;
  * - `answerIdempotencyRef` binds one submission intent (question + action +
  *   body) to one idempotency key, so a retry replays the backend attempt
  *   instead of creating a second one. It is session-only, never persisted.
@@ -154,8 +156,8 @@ export function useStudySession({
   const nextQuestionInFlightRef = useRef(false)
   /**
    * The idempotency key of the submission intent currently retryable. Kept on
-   * failure so a retry replays instead of duplicating the attempt; cleared on
-   * success, on a new question and on a new unit.
+   * failure so a retry replays instead of duplicating the attempt. Retired only
+   * by a success the learner actually saw, and by a new question or unit.
    */
   const answerIdempotencyRef = useRef<{ fingerprint: string; key: string } | null>(null)
 
@@ -189,6 +191,35 @@ export function useStudySession({
   const [weaknessError, setWeaknessError] = useState<string | null>(null)
   const [showHint, setShowHint] = useState(false)
 
+  /**
+   * The submission that owns `submitLoading`; `null` when none is running.
+   *
+   * Loading belongs to the request that turned it on: that request ends it only
+   * while it still owns it. Whoever supersedes a submission (a new question, a
+   * unit switch, a retry, a reload) settles the loading state itself, because
+   * the superseded request is no longer allowed to write anything at all.
+   */
+  const inFlightSubmitRef = useRef<number | null>(null)
+
+  /** End the loading state owned by the current submission, if any. */
+  function settleSubmit() {
+    inFlightSubmitRef.current = null
+    setSubmitLoading(false)
+  }
+
+  /**
+   * Supersede the in-flight submission: it may no longer write its result, and
+   * the loading state it owned ends now rather than in a `finally` that is no
+   * longer the owner (D-07: starting a "next question" used to bump the request
+   * generation, so the superseded submit's `finally` skipped
+   * `setSubmitLoading(false)` and one failed next-question fetch sealed the
+   * submit entry point for the rest of the session).
+   */
+  function abandonSubmit() {
+    submitRequestIdRef.current += 1
+    settleSubmit()
+  }
+
   useEffect(() => {
     if (!documentId) return
 
@@ -214,6 +245,7 @@ export function useStudySession({
 
         if (!cancelled) {
           submitRequestIdRef.current += 1
+          inFlightSubmitRef.current = null
           nextRequestIdRef.current += 1
           nextQuestionInFlightRef.current = false
           setNextQuestionLoading(false)
@@ -227,6 +259,7 @@ export function useStudySession({
       } catch (error) {
         if (!cancelled) {
           submitRequestIdRef.current += 1
+          inFlightSubmitRef.current = null
           nextRequestIdRef.current += 1
           nextQuestionInFlightRef.current = false
           setNextQuestionLoading(false)
@@ -262,7 +295,7 @@ export function useStudySession({
 
   function selectUnit(unitId: string) {
     if (unitId !== resolvedActiveUnitId) {
-      submitRequestIdRef.current += 1
+      abandonSubmit()
       nextRequestIdRef.current += 1
       nextQuestionInFlightRef.current = false
       answerIdempotencyRef.current = null
@@ -273,7 +306,10 @@ export function useStudySession({
   }
 
   useEffect(() => {
+    // Ref-only invalidation: the reload below resets every flag itself, and a
+    // synchronous setState in an effect body only adds a cascading render.
     submitRequestIdRef.current += 1
+    inFlightSubmitRef.current = null
     nextRequestIdRef.current += 1
     nextQuestionInFlightRef.current = false
     answerIdempotencyRef.current = null
@@ -413,6 +449,8 @@ export function useStudySession({
     answerIdempotencyRef.current = { fingerprint: submissionFingerprint, key: idempotencyKey }
 
     setSubmitLoading(true)
+    // This request now owns the loading state until it ends or is superseded.
+    inFlightSubmitRef.current = submitRequestId
     setSubmitError(null)
     setWeaknessError(null)
 
@@ -420,12 +458,17 @@ export function useStudySession({
       const result = action === 'skip'
         ? await submitAnswerRequest(currentQuestion.id, '', undefined, 'skip', idempotencyKey)
         : await submitAnswerRequest(currentQuestion.id, normalizedAnswer, payload, undefined, idempotencyKey)
-      // A committed submission ends the intent. Only drop our own key: after a
+      if (!isCurrentSubmitRequest()) return
+      // The intent ends when its result reaches the learner, not when the
+      // response arrives. A superseded submission returns above: it never
+      // showed a result, so the learner's answer is still the same intent and
+      // its retry must replay the key it was recorded under. Retiring the key
+      // here instead handed that retry a fresh key and the backend recorded a
+      // second Attempt for one answer (D-07b). Only drop our own key: after a
       // unit/question switch a newer submission may already own the slot.
       if (answerIdempotencyRef.current?.key === idempotencyKey) {
         answerIdempotencyRef.current = null
       }
-      if (!isCurrentSubmitRequest()) return
       setSubmittedAnswer(normalizedAnswer)
       setSubmissionResult(result)
       setShowHint(false)
@@ -457,8 +500,11 @@ export function useStudySession({
       }
       setSubmitError(error instanceof Error ? error.message : '提交答案失败')
     } finally {
-      if (submitRequestIdRef.current === submitRequestId) {
-        setSubmitLoading(false)
+      // The request that still owns the loading state ends it. A superseded
+      // request was already settled by whoever superseded it, and a newer
+      // submission may own the slot by now.
+      if (inFlightSubmitRef.current === submitRequestId) {
+        settleSubmit()
       }
     }
   }
@@ -488,7 +534,7 @@ export function useStudySession({
     setCurrentQuestionProgressCounted(false)
     resetSubmissionState()
     answerIdempotencyRef.current = null
-    setSubmitLoading(false)
+    settleSubmit()
     nextQuestionInFlightRef.current = false
     setNextQuestionLoading(false)
     setNextQuestionError(null)
@@ -500,7 +546,10 @@ export function useStudySession({
     const requestedNextUnitId = activeUnit.id
     const nextRequestId = nextRequestIdRef.current + 1
     nextRequestIdRef.current = nextRequestId
-    submitRequestIdRef.current += 1
+    // A new question supersedes any submission still in flight: it may no longer
+    // write, and its loading state ends here instead of waiting for a `finally`
+    // that is no longer the owner (D-07).
+    abandonSubmit()
     setNextQuestionLoading(true)
     setNextQuestionError(null)
     try {
@@ -527,7 +576,8 @@ export function useStudySession({
       // A failed fetch must not touch the active question, its index, the last
       // valid progress or any submitted state. Only this attempt ends (finally
       // clears the loading/in-flight flags); the error is surfaced so the
-      // learner can retry just the next-question request.
+      // learner can retry just the next-question request. The superseded submit
+      // was settled by `abandonSubmit` above, so the submit entry stays usable.
       setNextQuestionError(error instanceof Error ? error.message : '获取下一题失败')
     } finally {
       if (nextRequestIdRef.current === nextRequestId && nextQuestionInFlightRef.current) {
@@ -539,8 +589,7 @@ export function useStudySession({
 
   function retryAnswer() {
     if (nextQuestionInFlightRef.current || nextQuestionLoading) return
-    submitRequestIdRef.current += 1
-    setSubmitLoading(false)
+    abandonSubmit()
     setNextQuestionError(null)
     resetSubmissionState(submittedAnswer)
   }

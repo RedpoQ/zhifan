@@ -197,11 +197,13 @@ export function UploadPage() {
 
   function handleUploadSuccess(result: UploadDocumentResponse) {
     setListRevision((count) => count + 1)
-    if (!result.documentId || (result.status !== 'ready' && result.status !== 'processing')) {
+    // 只有 `ready`/`processing` 能变成会话记录；其余状态没有诚实的记录可写，
+    // 直接进入 issue 分支，而不是把它当成 `processing` 继续轮询。
+    const document = result.documentId ? mapUploadToCurrentDocument(result) : null
+    if (!document) {
       setUploadState({ phase: 'issue', fileName: result.fileName, label: result.documentId ? statusLabel(result.status) : '上传结果未知', message: !result.documentId ? '响应缺少资料身份，无法确认保存结果；请刷新列表确认。' : '请按资料列表中的实际状态检查或重试。' })
       return
     }
-    const document = mapUploadToCurrentDocument(result)
     saveCurrentDocument(document)
     setUploadState({ phase: document.status === 'ready' ? 'ready' : 'processing', document })
     if (document.status === 'ready') {

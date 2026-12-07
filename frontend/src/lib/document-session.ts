@@ -31,7 +31,17 @@ function notifyCurrentDocumentChanged() {
   }
 }
 
-export function mapUploadToCurrentDocument(result: UploadDocumentResponse): CurrentDocumentResponse {
+/**
+ * Project an upload response into the session record.
+ *
+ * 客户端不认识的解析状态（含 `failed`）返回 `null`：会话记录只能声称
+ * `ready`/`processing`，把 `failed` 写成 `processing` 会让「继续学习」指向一份已经
+ * 解析失败的资料（D-09）。调用方据此进入 issue 分支。
+ */
+export function mapUploadToCurrentDocument(
+  result: UploadDocumentResponse,
+): CurrentDocumentResponse | null {
+  if (result.status !== 'ready' && result.status !== 'processing') return null
   const isReady = result.status === 'ready'
 
   return {
@@ -41,7 +51,7 @@ export function mapUploadToCurrentDocument(result: UploadDocumentResponse): Curr
     totalPages: result.pageCount,
     parsedPages: isReady ? result.pageCount : 0,
     chunkCount: isReady ? result.chunkCount : 0,
-    status: isReady ? 'ready' : 'processing',
+    status: result.status,
   }
 }
 

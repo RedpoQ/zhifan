@@ -169,12 +169,27 @@ describe('Sprint 3A Document Context & Source/Route Relationships', () => {
         status: 'ready',
         errorMessage: null,
       })
+      if (!doc) throw new Error('a ready upload must produce a session record')
 
       expect(doc.id).toBe('uploaded-123')
       expect(doc.totalPages).toBe(10)
       expect(doc.parsedPages).toBe(10)
       expect(doc.chunkCount).toBe(25)
       expect(doc.status).toBe('ready')
+    })
+
+    it('does not force an unparseable upload status into processing', () => {
+      const doc = mapUploadToCurrentDocument({
+        documentId: 'uploaded-456',
+        title: 'Broken Document',
+        fileName: 'broken.pdf',
+        pageCount: 10,
+        chunkCount: 0,
+        status: 'failed',
+        errorMessage: 'parse failed',
+      })
+
+      expect(doc).toBeNull()
     })
   })
 })

@@ -68,6 +68,48 @@ describe('useDocument owns the document read', () => {
     expect(getCurrentDocumentFromStorage()).toBeNull()
   })
 
+  /**
+   * D-09: the upload flow leaves a `processing` pointer for the document it just
+   * created, and polling later reads the document again. Skipping the write for a
+   * `failed` document left that pointer in place, so the overview kept offering
+   * "继续学习" on material the server had given up on.
+   */
+  it('clears the stale processing pointer once the server reports the document failed', async () => {
+    saveCurrentDocument({
+      id: 'doc-1',
+      title: '资料一',
+      fileName: 'one.md',
+      totalPages: 4,
+      parsedPages: 0,
+      chunkCount: 0,
+      status: 'processing',
+    })
+    vi.mocked(api.getDocumentById).mockResolvedValue(documentWith({ status: 'failed' }))
+
+    const { result } = renderHook(() => useDocument('doc-1'))
+
+    await waitFor(() => expect(result.current.document?.status).toBe('failed'))
+    expect(getCurrentDocumentFromStorage()).toBeNull()
+  })
+
+  it('leaves another document\'s session pointer alone when one read fails', async () => {
+    saveCurrentDocument({
+      id: 'doc-2',
+      title: '资料二',
+      fileName: 'two.md',
+      totalPages: 2,
+      parsedPages: 2,
+      chunkCount: 3,
+      status: 'ready',
+    })
+    vi.mocked(api.getDocumentById).mockResolvedValue(documentWith({ status: 'failed' }))
+
+    const { result } = renderHook(() => useDocument('doc-1'))
+
+    await waitFor(() => expect(result.current.document?.status).toBe('failed'))
+    expect(getCurrentDocumentFromStorage()).toMatchObject({ id: 'doc-2', status: 'ready' })
+  })
+
   it('reports the exact API error and re-reads on refresh', async () => {
     const message = 'TechnicalErrorIdentifier_'.repeat(10)
     vi.mocked(api.getDocumentById).mockRejectedValueOnce(new Error(message)).mockResolvedValueOnce(ready)

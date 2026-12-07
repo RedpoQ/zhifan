@@ -13,7 +13,11 @@
 import type { ContentRef } from '@/lib/workspace/content-ref'
 import type { ViewTarget } from '@/lib/workspace/context-envelope'
 import type { ViewAdapter, ViewAdapterInit } from '@/lib/workspace/view-adapter'
-import type { OpenUIInteraction, OpenUISubmission } from '@/lib/workspace/openui/actions'
+import type {
+  OpenUIAnswer,
+  OpenUIInteraction,
+  OpenUISubmission,
+} from '@/lib/workspace/openui/actions'
 import {
   decodeOpenUIArtifact,
   type OpenUIArtifact,
@@ -95,6 +99,33 @@ export function createOpenUIAdapter(
     for (const listener of [...listeners]) listener()
   }
 
+  /**
+   * 回滚一次提交失败的本地提交记录。
+   *
+   * `submissions[componentId]` 是「已提交」的本地锁，回滚它才能让同一组件再发一次请求。
+   * 成功后仍保持锁定（`applyOpenUIInteraction` 对已提交组件返回 `ignored`），所以
+   * 「重复点击不重复写」与「失败后可重试」是两件事，分别由这里的回滚和那里的锁定保证。
+   *
+   * 只回滚发起这次提交的那条记录：`recorded` 是当时写进状态的对象引用，重新加载、
+   * 恢复快照或在同一组件上的后续提交都会换成另一个引用。
+   *
+   * 幂等由后端兜底：`submit_artifact_answer` 的 dedupe key 是确定性的
+   * `openui:<artifactId>:r<revision>:<componentId>`，同一组件在同一 revision 内重放
+   * 只会命中已有的观察记录，不会产生第二条。
+   */
+  function rollbackSubmission(componentId: string, recorded: OpenUIAnswer, message: string) {
+    if (snapshot.status !== 'ready') return
+    if (snapshot.interactive.submissions[componentId] !== recorded) return
+    const submissions = { ...snapshot.interactive.submissions }
+    delete submissions[componentId]
+    snapshot = {
+      ...snapshot,
+      interactive: { ...snapshot.interactive, submissions },
+      submitError: message,
+    }
+    emit()
+  }
+
   function restoreFor(artifact: OpenUIArtifact): {
     interactive: OpenUIInteractiveState
     diagnostics: OpenUIDiagnostic[]
@@ -138,7 +169,12 @@ export function createOpenUIAdapter(
       const onSubmit = options.onSubmit
       if (!onSubmit) return
 
-      // 提交失败不回滚提交记录：避免用户重复点击产生第二次领域写入。
+      // 提交进行中：清掉上一次的错误，失败后再回滚。
+      // `recorded` 是本次提交在状态里的那条记录，回滚只认它。
+      const recorded: OpenUIAnswer | undefined = result.state.submissions[submission.componentId]
+      snapshot = { ...snapshot, submitError: null }
+      emit()
+
       void Promise.resolve()
         .then(() => onSubmit(submission))
         .then((received) => {
@@ -152,11 +188,12 @@ export function createOpenUIAdapter(
           emit()
         })
         .catch((reason: unknown) => {
-          const message =
-            reason instanceof Error && reason.message ? reason.message : '提交失败，请稍后重试'
-          if (snapshot.status !== 'ready') return
-          snapshot = { ...snapshot, submitError: message }
-          emit()
+          if (!recorded) return
+          rollbackSubmission(
+            submission.componentId,
+            recorded,
+            reason instanceof Error && reason.message ? reason.message : '提交失败，请稍后重试',
+          )
         })
     },
   }
