@@ -657,7 +657,8 @@ acquire_slot() {
   # reservation it inherits -- the nested run already executes inside the parent's scope,
   # where a second reservation buys nothing and deadlocks -- and still acquires any pool
   # the parent did not take (a nested `tauri` run must still reserve `rust`, or the Rust
-  # concurrency cap disappears). test_verify_script.py asserts nothing about slot output.
+  # concurrency cap disappears). The slot lines these runs print are asserted
+  # by test_verify_script.py, including that a run which never queues stays quiet.
   if [ -n "${ZF_HEAVY_SLOT_HELD:-}" ] \
      && [[ " ${ZF_HEAVY_SLOT_HELD} " == *" ${pool} "* ]]; then
     printf '   -> %s slot: pool=%s reused from the enclosing run\n' "$label" "$pool" | tee -a "$LOG"
@@ -686,8 +687,8 @@ acquire_slot() {
       # a trap: the run is waiting, not failing, and a budget shorter than the
       # slot wait turns a queue into a killed run with no result. Say so in the
       # output the caller is already reading.
-      printf '   -> queued: no free %s slot in the %s pool; waiting up to %ss, held by %s.\n      An outer `timeout` shorter than that budget kills a run that is waiting, not failing; `bash scripts/verify.sh --slot-status` names the holder.\n' \
-        "$pool" "$SLOT_CONSUMER" "$SLOT_WAIT" "$(describe_pool_holders "$pool" "$count")" | tee -a "$LOG"
+      printf '   -> queued: no free %s slot in the %s pool; waiting up to %ss, held by %s.\n      An outer `timeout` shorter than that budget kills a run that is waiting, not failing; `bash %s/scripts/verify.sh --slot-status` names the holder.\n' \
+        "$pool" "$SLOT_CONSUMER" "$SLOT_WAIT" "$(describe_pool_holders "$pool" "$count")" "$ROOT" | tee -a "$LOG"
     fi
     if [ "$SECONDS" -ge "$next_report" ]; then
       printf '   -> waiting %ss for a %s slot in the %s pool (%s slots); held by %s\n' \
