@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import ast
 import json
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -101,6 +102,38 @@ def string_constants(tree: ast.AST) -> list[tuple[str, int]]:
             )
             constants.append((literal, node.lineno))
     return constants
+
+
+# SQLite accepts comments in place of whitespace and a conflict clause after
+# INSERT/UPDATE. A quoted identifier may close directly against the next token.
+_SQL_RUN = r"(?:\s|/\*(?:[^*]|\*(?!/))*\*/|--[^\n]*(?:\n|$))+"
+_QUOTED_NAME = (
+    r'"(?:[^"]|"")*"'
+    r"|'(?:[^']|'')*'"
+    r"|`(?:[^`]|``)*`"
+    r"|\[[^\]]*\]"
+)
+_SCHEMA = (
+    rf"(?:[A-Za-z_][A-Za-z0-9_]*|{_QUOTED_NAME})"
+    rf"(?:{_SQL_RUN})?\.(?:{_SQL_RUN})?"
+)
+
+
+def sql_write_pattern(table: str) -> re.Pattern[str]:
+    """Match literal SQLite DML against one named table."""
+    table = re.escape(table)
+    bare = rf"{table}(?![A-Za-z0-9_])"
+    quoted = rf'''(?:"{table}"(?!")|'{table}'(?!')|`{table}`(?!`)|\[{table}\](?!\]))'''
+    target = rf"(?:{_SQL_RUN}(?:{_SCHEMA})?{bare}|(?:{_SQL_RUN})?(?:{_SCHEMA})?{quoted})"
+    return re.compile(
+        rf"\b(?:"
+        rf"(?P<insert>INSERT){_SQL_RUN}(?:OR{_SQL_RUN}[A-Za-z]+{_SQL_RUN})?INTO"
+        rf"|(?P<replace>REPLACE){_SQL_RUN}INTO"
+        rf"|(?P<update>UPDATE)(?:{_SQL_RUN}OR{_SQL_RUN}[A-Za-z]+)?"
+        rf"|(?P<delete>DELETE){_SQL_RUN}FROM"
+        rf"){target}",
+        re.IGNORECASE | re.DOTALL,
+    )
 
 
 def load_baseline(path: Path = BASELINE_PATH) -> dict[str, dict[str, str]]:

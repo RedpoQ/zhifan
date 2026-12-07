@@ -36,6 +36,7 @@ from tests.architecture_gate_support import (
     iter_modules,
     load_baseline,
     parse,
+    sql_write_pattern,
     string_constants,
 )
 
@@ -43,49 +44,7 @@ RULE = "G3"
 STORAGE_PACKAGE = ("app", "storage")
 DETAIL_LIMIT = 80
 
-# SQLite accepts comments in place of whitespace and a conflict clause after
-# INSERT/UPDATE. A gap unit consumes one whitespace character or one whole
-# comment whose body cannot cross its own closing delimiter, so gaps stay
-# linear. A bare table name must be separated from the keyword (or from the
-# schema qualifier); a quoted identifier may close directly against the next
-# keyword, which is still a token boundary.
-_SQL_RUN = r"(?:\s|/\*(?:[^*]|\*(?!/))*\*/|--[^\n]*(?:\n|$))+"
-_BARE_TABLE = r"review_tasks(?![A-Za-z0-9_])"
-_QUOTED_TABLE = (
-    r'(?:"review_tasks"(?!")'
-    r"|'review_tasks'(?!')"
-    r"|`review_tasks`(?!`)"
-    r"|\[review_tasks\](?!\])"
-    r")"
-)
-# A schema qualifier is one identifier followed by a dot; SQLite quotes it with
-# the same four delimiters as the table and allows comments around the dot. A
-# double quote, single quote or backtick is escaped by doubling it; a bracket
-# identifier cannot contain `]` at all (SQLite rejects `]]`).
-_QUOTED_NAME = (
-    r'"(?:[^"]|"")*"'
-    r"|'(?:[^']|'')*'"
-    r"|`(?:[^`]|``)*`"
-    r"|\[[^\]]*\]"
-)
-_SCHEMA = (
-    rf"(?:[A-Za-z_][A-Za-z0-9_]*|{_QUOTED_NAME})"
-    rf"(?:{_SQL_RUN})?\.(?:{_SQL_RUN})?"
-)
-_TABLE_EXPR = (
-    rf"(?:{_SQL_RUN}(?:{_SCHEMA})?{_BARE_TABLE}"
-    rf"|(?:{_SQL_RUN})?(?:{_SCHEMA})?{_QUOTED_TABLE})"
-)
-
-_WRITE_PATTERN = re.compile(
-    rf"\b(?:"
-    rf"INSERT{_SQL_RUN}(?:OR{_SQL_RUN}[A-Za-z]+{_SQL_RUN})?INTO"
-    rf"|REPLACE{_SQL_RUN}INTO"
-    rf"|UPDATE(?:{_SQL_RUN}OR{_SQL_RUN}[A-Za-z]+)?"
-    rf"|DELETE{_SQL_RUN}FROM"
-    rf"){_TABLE_EXPR}",
-    re.IGNORECASE | re.DOTALL,
-)
+_WRITE_PATTERN = sql_write_pattern("review_tasks")
 
 
 def _normalise(fragment: str) -> str:

@@ -18,17 +18,14 @@
 | G12 | Agent 子进程的显式 `env` 必须由 `app/services/agent/child_env.py` 的 `child_environment()` 生成 | 已实现，无豁免 |
 | G13 | 模型调用的完成预算与超时只能来自 `app/services/model_budget.py` 的登记表：`answer_with_context()` 必须传 `budget=` 且值是登记表行；调用点不得自带 `max_tokens` / `timeout_seconds` 数值；模块级不得声明 `*MAX_TOKENS` 常量 | 已实现，基线为空 |
 | G14 | `app/services/config_dir.CONFIG_DIR` 只能在调用期通过模块读取：不得 `from app.services.config_dir import CONFIG_DIR` 按值绑定，不得在 `config_dir.py` 之外重新声明 `CONFIG_DIR` / `CONFIG_FILE` 模块级名字 | 已实现，无豁免（`backend/tests/test_architecture_gate_config_root.py`） |
+| G15 | 已登记的状态表只允许由其写入所有者执行 DML，FSRS 卡片身份由现有入口构造与解析 | 已实现，基线为空（`backend/tests/test_architecture_gate_state_governance.py`） |
 | LEARNER-PROJECTION | 面向学习者的下发投影（函数名以 `learner_delivery` 结尾）必须以显式字段清单构造返回值，不得用 `{**row}` / `dict(**row)` 展开；展开会把该行的每个列都带下去 | 已实现，基线为空 |
 | G4 | `review_tasks` 状态推导只在 Review 服务内 | 已实现，基线为空（排除来自「Review 服务模块」的定义，不是豁免） |
-| G5 | review 域 GET 必须使用只读连接 | 已实现，基线为空（范围来自「review 域 API 模块」的定义，不是豁免） |
+| G5 | `app/api/**` 的 GET 处理器不得直接打开可写连接或初始化数据库 | 已实现，基线为空 |
 | G7 | 不得跨模块导入 `app` 内私有符号；私有为单下划线开头且非 dunder，包重导出不改变私有性，跨模块星号导入一律违规 | 已实现，4 条登记债务（只许收缩） |
 
-编号归属：G13 由 #527 占用（模型预算与超时，`backend/tests/test_model_budget_gate.py`）。G14 由本轮的
-测试隔离门禁占用（配置根晚绑定，`backend/tests/test_architecture_gate_config_root.py`）。#515 提议的
-handler 同义参数校验机检若要实现，取 G15 起，不要复用 G13 / G14。
-
-G4/G5 的检测语义见下两节。两者基线现在为空：合规来自「哪些模块算 Review 服务 / review 域
-API 模块」的定义，而不是逐条豁免；给它们新增基线条目等同于放宽规则，需要评审说明。
+G13 用于模型预算与超时（#527）。G14 用于测试配置根晚绑定（#583）。G15 用于状态写入与卡片身份所有权（#580）。
+#515 提议的 handler 同义参数校验如需新增机检，编号从 G16 起。
 
 ### G4 检测语义
 
@@ -53,8 +50,7 @@ API 模块」的定义，而不是逐条豁免；给它们新增基线条目等�
 
 ### G5 检测语义
 
-- **review 域 API 模块**：`app/api` 下文件名以 `review_` 开头的模块（当前 `review_tasks.py`、
-  `review_sessions.py`）。规则只判这些文件里的 GET 处理器。
+- **API 模块**覆盖 `app/api/**/*.py`，包括子包和 `__init__.py`。
 - **GET 处理器**：模块级函数，装饰器形如 `@<x>.get(...)`，或 `@<x>.api_route(..., methods=[...])`
   且 `methods` 里含 `GET`（大小写不敏感）。
 - **只读连接入口**：本仓库实际存在两个，都在 `app/storage/database.py`，并由 `app.storage`
@@ -63,9 +59,9 @@ API 模块」的定义，而不是逐条豁免；给它们新增基线条目等�
   `recall_service.readonly`）也都包在这两个之上。
 - **写连接入口**：`connection(...)`（可写上下文管理器）、`get_connection(...)`（裸可写连接）、
   `init_database(...)`（创建/迁移存储），从 `app.storage` 或 `app.storage.database` 导入。
-- **违规**：GET 处理器体内出现写入口的调用，三种写法都算：直接导入名（`connection(...)`，含
-  `as` 重命名）、模块属性（`database.connection(...)`）、完整点号路径
-  （`app.storage.database.connection(...)`）。
+- **违规**包括直接调用导入的写入口（如 `connection(...)`），以及通过模块属性或完整点号路径调用
+  （如 `database.connection(...)` 或 `app.storage.database.connection(...)`）。识别绝对导入、
+  相对导入和导入别名。
 - key 为 `<模块相对路径> -> <处理器名>`；同一处理器内多处写入口按行号升序追加 `#2`、`#3`。
 - 抓不到：处理器调用的服务函数内部打开写连接（读写选择在那个服务里）；`getattr`/`importlib`/`exec`
   取得的工厂或作为参数传入的工厂；裸 `sqlite3.connect`（G8 负责）；`add_api_route` 或运行期拼装的
@@ -128,6 +124,21 @@ G14 用 `ast` 静态检查 `backend/app/**/*.py` 里除 `config_dir.py` 之外�
 G14 让第二份拷贝无法写出来；`backend/tests/conftest.py` 再对真实配置根做会话前后指纹比对，
 两层一起才覆盖「记得 patch」和「补丁打错地方」两种失效。
 
+### G15 检测语义
+
+- **状态写入**扫描 `backend/app/**/*.py` 的字面量 DML，包括带 schema 前缀、引号、注释和冲突子句的写法。
+  检测表为 `documents`、`learning_units`、`agent_providers`、`learning_activities`、
+  `study_thread_receipts`、`fsrs_review_history`、`artifacts`、`agent_runs`。
+  拥有写入权限的模块、顶层函数和 SQL 操作类型见检测器的 `WRITE_OWNERS`。例如 `agent_runs` 的状态转换经
+  `agent_repository.cas_run_state`。同一模块另一处函数直接更新也会报违规。已登记的启动期写入仍可运行。
+- **卡片身份**识别以 `release:` 或 `pack-card-` 开头的普通字符串和 f-string，以及别名表名的字面量引用。
+  当前 ID 由 `release_projection_service.practice_card_id` 构造，旧 ID 经 `fsrs_repository.resolve_card_id`
+  查询别名。`study_thread_due_review._pack_question_id_from_card` 保留旧备份的只读前缀解析。
+- **迁移**目录不参与扫描，版本化迁移需要按历史版本回填与重建。其运行期依赖与数据保全仍按合同 §6.1 验证。
+- key 为 `<模块相对路径> -> <顶层函数>: <操作和表名或身份前缀>`，同一 key 的多处按行号升序追加序号。
+- **静态边界**。检测需要完整、可静态辨认的表名或身份前缀。运行期计算、外部 SQL 文件、ORM 生成的写入
+  不在扫描范围。列级权限、授权函数内部的业务转换和前端派生状态由领域测试与评审核对。
+
 ### G13 检测语义
 
 规则的存在理由：#527 之前，一次模型调用能用多少完成 token、能跑多久，在客户端默认值、
@@ -167,7 +178,7 @@ key 为 `<模块相对路径> -> <所在函数>`；同一函数内多处按行�
 - 每条规则必须带负向测试：把同一个函数指向 `tmp_path` 下的合成目录树，证明注入
   违规后检测器确实失败。没有负向测试的规则不算门禁。
 - `Violation.key` 是对照基线的稳定身份，`path:line` 只给人看。基线里已有的条目必须
-  用能承受无关改动的 key（格式见下节「key 粒度」）。G2/G3/G4/G5/G6/G8/G9 的基线现在为空，对应
+  用能承受无关改动的 key（格式见下节「key 粒度」）。G2/G3/G4/G5/G6/G8/G9/G15 的基线现在为空，对应
   测试还断言它保持为空；给这几条规则新增豁免是一次需要评审的改动：同时改
   `architecture_baseline.json` 和那条断言，并把 key 换成稳定形式。G10 的基线不是空表，
   而是合同 §4.1 登记的 14 个只读例外——它只许收缩，不新增；`assert_no_unexpected` 的
@@ -261,7 +272,7 @@ bash scripts/verify.sh backend --full
   发生在另一个函数、状态值由 `getattr`/配置/运行期字符串拼出、以及把变量改名成 `state` 后只能人工看出
   语义的推导。G4 也不判断推导的**正确性**（合法性、前置条件），那些仍按 `ARCHITECTURE_CONTRACT.md`
   §4.6.1 由评审负责。
-- G5 只判断 review 域 API 模块里的 GET 处理器是否**直接**调用写连接入口。处理器调用的服务函数在内部
+- G5 判断 `app/api/**` 中的 GET 处理器是否**直接**调用写连接入口。处理器调用的服务函数在内部
   开可写连接时看不见；`getattr(module, "connection")`、作为参数传入的工厂、`importlib`/`exec` 取得的
   入口同样看不见；裸 `sqlite3.connect` 由 G8 负责；`add_api_route` 与非装饰器注册的路由不在范围内。
   它也不检查事务：只读连接上再手写 `BEGIN;`（§4.2 已登记的 8 处债务）不在本规则内。

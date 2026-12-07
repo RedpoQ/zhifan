@@ -1,43 +1,12 @@
-"""G5: every review-domain GET handler reads through a read-only connection.
+"""G5: API GET handlers may only open read-only database connections.
 
-Contract: [`docs/ARCHITECTURE_GATE.md`](../../docs/ARCHITECTURE_GATE.md) and
-`ARCHITECTURE_CONTRACT.md` §6 ("读接口不写库"). The detector is static: it
-parses sources with ``ast``, never imports or executes the application.
-
-Detection semantics:
-
-* **review-domain API module** — a top-level module of ``app/api`` whose file
-  name starts with ``review_`` (``review_tasks.py``, ``review_sessions.py``).
-  The rule is scoped to the files that serve the review domain, so unrelated
-  GET handlers are not judged by it.
-* **GET handler** — a module-level function decorated with ``@<x>.get(...)`` or
-  with ``@<x>.api_route(..., methods=[...])`` whose ``methods`` list contains
-  ``GET`` (case-insensitive).
-* **read-only entry point** — this repository has exactly two, both in
-  ``app/storage/database.py`` and re-exported by ``app.storage``:
-  ``get_readonly_connection(...)`` (returns a ``?mode=ro`` connection) and
-  ``readonly_connection(...)`` (the closing context manager over it). Every
-  read path in the repository goes through one of them.
-* **write entry point** — the three that open or create a writable database:
-  ``connection(...)`` (writable context manager), ``get_connection(...)`` (raw
-  writable connection) and ``init_database(...)`` (creates/migrates storage),
-  imported from ``app.storage`` or ``app.storage.database``.
-
-A handler violates the rule when its body contains a call to a write entry
-point, written as a direct import (``connection(...)``), a module attribute
-(``database.connection(...)``), or a dotted module path
-(``app.storage.database.connection(...)``).
-
-What the gate does **not** cover: a write connection opened indirectly through a
-service function the handler calls (the read/write decision lives in that
-service), connections obtained via ``getattr``/``importlib``/``exec`` or a
-factory passed in as an argument, raw ``sqlite3.connect`` (G8 owns that
-boundary), and routes registered outside a decorator
-(``app.add_api_route`` / a router built at runtime).
+The AST detector covers decorated GET handlers throughout ``app/api``.
+See ``docs/ARCHITECTURE_GATE.md`` for the import forms and static limits.
 """
 from __future__ import annotations
 
 import ast
+from importlib.util import resolve_name
 from pathlib import Path
 
 import pytest
@@ -53,8 +22,7 @@ from tests.architecture_gate_support import (
 
 RULE = "G5"
 
-API_PACKAGE = ("app", "api")
-REVIEW_MODULE_PREFIX = "review_"
+API_PACKAGE = "app/api"
 
 #: The read-only entries this repository actually has.
 READ_ENTRY_NAMES = frozenset({"get_readonly_connection", "readonly_connection"})
@@ -82,49 +50,40 @@ def _dotted(node: ast.AST) -> str | None:
     return ".".join(reversed(parts))
 
 
-def _write_names(tree: ast.Module) -> set[str]:
-    """Local names bound to a write entry point by a direct import."""
+def _storage_bindings(package: str, tree: ast.Module) -> tuple[set[str], dict[str, str]]:
     names: set[str] = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom) and not node.level:
-            if node.module not in STORAGE_MODULES:
-                continue
-            for alias in node.names:
-                if alias.name in WRITE_ENTRY_NAMES:
-                    names.add(alias.asname or alias.name)
-    return names
-
-
-def _module_aliases(tree: ast.Module) -> dict[str, str]:
-    """Local name → storage module, for the import forms that bind a module."""
     aliases: dict[str, str] = {}
     for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom) and not node.level:
-            if node.module != "app.storage":
+        if isinstance(node, ast.ImportFrom):
+            module = ("." * node.level) + (node.module or "")
+            try:
+                module = resolve_name(module, package)
+            except ImportError:
                 continue
             for alias in node.names:
-                if alias.name == "database":
-                    aliases[alias.asname or alias.name] = "app.storage.database"
+                local = alias.asname or alias.name
+                if module in STORAGE_MODULES and alias.name in WRITE_ENTRY_NAMES:
+                    names.add(local)
+                qualified = f"{module}.{alias.name}"
+                if qualified in STORAGE_MODULES:
+                    aliases[local] = qualified
         elif isinstance(node, ast.Import):
             for alias in node.names:
-                if alias.name in STORAGE_MODULES:
-                    aliases[alias.asname or alias.name] = alias.name
-    return aliases
-
-
-def _resolved_module(name: str, aliases: dict[str, str]) -> str:
-    return aliases.get(name, name)
+                if alias.name in STORAGE_MODULES and alias.asname is not None:
+                    aliases[alias.asname] = alias.name
+    return names, aliases
 
 
 def write_calls(
-    node: ast.AST,
+    handler: ast.FunctionDef | ast.AsyncFunctionDef,
     *,
     names: set[str],
     aliases: dict[str, str],
 ) -> list[tuple[int, str]]:
-    """``(line, spelling)`` for every write entry point call inside ``node``."""
+    """Return the line and spelling of write entry calls in the handler body."""
     calls: list[tuple[int, str]] = []
-    for child in ast.walk(node):
+    nodes = (node for statement in handler.body for node in ast.walk(statement))
+    for child in nodes:
         if not isinstance(child, ast.Call):
             continue
         func = child.func
@@ -136,7 +95,9 @@ def write_calls(
         head = _dotted(func.value)
         if head is None:
             continue
-        if _resolved_module(head, aliases) in STORAGE_MODULES:
+        package, _, suffix = head.partition(".")
+        module = aliases.get(package, package) + (f".{suffix}" if suffix else "")
+        if module in STORAGE_MODULES:
             calls.append((child.lineno, f"{head}.{func.attr}"))
     return sorted(calls)
 
@@ -170,26 +131,13 @@ def get_handlers(tree: ast.Module) -> list[ast.FunctionDef | ast.AsyncFunctionDe
     ]
 
 
-def _review_modules(root: Path) -> list[Path]:
-    api = root.joinpath(*API_PACKAGE)
-    if not api.is_dir():
-        return []
-    return sorted(
-        path
-        for path in api.glob("*.py")
-        if path.name.startswith(REVIEW_MODULE_PREFIX)
-    )
-
-
-def detect_review_get_write_connections(root: Path) -> list[Violation]:
-    """Review-domain GET handlers under ``root/app/api`` that open a write connection."""
+def detect_api_get_write_connections(root: Path) -> list[Violation]:
+    """GET handlers under ``root/app/api`` that open a write connection."""
     violations: list[Violation] = []
-    for path in _review_modules(root):
+    for module, path in iter_modules(root, API_PACKAGE):
         relative = path.relative_to(root).as_posix()
         tree = parse(path)
-        # Imports are resolved per module: a handler inherits its module's names.
-        names = _write_names(tree)
-        aliases = _module_aliases(tree)
+        names, aliases = _storage_bindings(module.rpartition(".")[0], tree)
         for handler in get_handlers(tree):
             for ordinal, (line, spelling) in enumerate(
                 write_calls(handler, names=names, aliases=aliases), start=1
@@ -224,7 +172,7 @@ def _write_tree(tmp_path: Path, files: dict[str, str]) -> Path:
 
 
 def _detect_one(tmp_path: Path, relative: str, source: str) -> list[Violation]:
-    return detect_review_get_write_connections(_write_tree(tmp_path, {relative: source}))
+    return detect_api_get_write_connections(_write_tree(tmp_path, {relative: source}))
 
 
 # ---------------------------------------------------------------------------
@@ -232,8 +180,8 @@ def _detect_one(tmp_path: Path, relative: str, source: str) -> list[Violation]:
 # ---------------------------------------------------------------------------
 
 
-def test_real_repository_review_gets_use_only_readonly_connections() -> None:
-    violations = detect_review_get_write_connections(backend_root())
+def test_real_repository_gets_do_not_open_writable_connections() -> None:
+    violations = detect_api_get_write_connections(backend_root())
 
     assert load_baseline()[RULE] == {}
     assert_no_unexpected(RULE, violations, load_baseline())
@@ -259,7 +207,7 @@ def test_detector_recognises_the_real_review_get_handlers() -> None:
         "get_validation_question",
     } <= set(handlers)
     assert read_calls
-    assert detect_review_get_write_connections(root) == []
+    assert detect_api_get_write_connections(root) == []
 
 
 # ---------------------------------------------------------------------------
@@ -396,7 +344,7 @@ def test_several_review_modules_are_reported_in_a_stable_order(
         },
     )
 
-    violations = detect_review_get_write_connections(root)
+    violations = detect_api_get_write_connections(root)
 
     assert [violation.path for violation in violations] == [
         "app/api/review_sessions.py",
@@ -467,20 +415,34 @@ def test_write_connection_outside_a_handler_is_not_detected(tmp_path: Path) -> N
     assert violations == []
 
 
-def test_non_review_api_modules_are_out_of_scope(tmp_path: Path) -> None:
+@pytest.mark.parametrize("relative", ["app/api/documents.py", "app/api/library/documents.py"])
+def test_non_review_api_modules_are_checked(tmp_path: Path, relative: str) -> None:
     source = (
-        "from app.storage import database\n"
-        "\n"
+        "from app import storage as db\n"
         "\n"
         "@router.get('/documents')\n"
-        "def list_documents():\n"
-        "    with database.connection() as conn:\n"
-        "        return conn.execute('SELECT 1').fetchall()\n"
+        "async def list_documents():\n"
+        "    return db.database.get_connection()\n"
     )
 
-    violations = _detect_one(tmp_path, "app/api/documents.py", source)
+    violations = _detect_one(tmp_path, relative, source)
 
-    assert violations == []
+    assert [violation.key for violation in violations] == [f"{relative} -> list_documents"]
+
+
+def test_relative_import_in_a_nested_api_module_is_checked(tmp_path: Path) -> None:
+    source = (
+        "from ...storage import connection as writer\n"
+        "\n"
+        "@router.api_route('/library', methods=('POST', 'get'))\n"
+        "async def library():\n"
+        "    return writer()\n"
+    )
+
+    violations = _detect_one(tmp_path, "app/api/library/routes.py", source)
+
+    assert [violation.line for violation in violations] == [5]
+    assert "writer" in violations[0].detail
 
 
 def test_a_look_alike_named_function_is_not_a_write_entry(tmp_path: Path) -> None:
@@ -519,7 +481,7 @@ def test_tests_and_scripts_outside_the_api_package_are_not_detected(
     )
 
     assert iter_modules(root)
-    assert detect_review_get_write_connections(root) == []
+    assert detect_api_get_write_connections(root) == []
 
 
 @pytest.mark.parametrize(

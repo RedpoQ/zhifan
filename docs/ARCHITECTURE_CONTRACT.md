@@ -255,8 +255,9 @@ revision，并提交 SQLite 中的新指针。候选发布后，打开事务、�
 | `weakness_items` | 合规 | 写入口分属「作答失败产生 weakness」与「作答前使用提示产生 hint dependency weakness」（`answer_service.py` 的 `submit_answer_in_connection` / `record_hint_dependency_weakness_in_connection`，实际写入与「本 Question 有无 unit 作用域」的判定在 `weakness_write_service.py`）两个领域事件，各自经原语、各自在自己的事务内。`review_status` 列只承载历史值：E2 写入随队列退役后不再有代码推进它，弱点进度的展示改由 `answer_attempts` 派生的释放投影提供（#579），不读这一列。 |
 | `documents` | 合规 | `document_ingestion.py` 的首次入库直接写 `ready`。重处理通过当前内容版本校验后提交新内容和新指针。批量导入逐文件调用 `process_document`。历史 `parsed` 行由启动期迁移收敛。 |
 
-**结论**：多写入口本身不是整改理由。真正的风险是「不变量被绕开」——将来若某处绕过状态前置条件直接改 `status`，
-那就是缺陷，评审按第 1 条判定。G3 只保证写 SQL 在 storage 内，**不保证前置条件存在**。
+新增领域写入必须复用所属领域的转换与公开写入原语。G3 核对 ReviewTask 写 SQL 的层级。G15 按模块、函数和
+SQL 操作核对已登记表的直接写入，范围见 [G15 检测语义](ARCHITECTURE_GATE.md#g15-检测语义)。状态前置条件、
+列级修改权限和事务归属仍按上面三条核对。
 
 ### 4.6.2 `app/services/__init__.py` 未重导出全部模块
 
@@ -273,8 +274,8 @@ revision，并提交 SQLite 中的新指针。候选发布后，打开事务、�
 2. **不复制业务状态机**。ReviewTask 的 reconcile 决策只在
    `app/services/review_task_service.py::reconcile_decision`，动作 start/complete 的转换只在同模块的对应动作里；
    E2 转换只在 `app/services/review_validation_service.py::submit_review_validation`；资料身份规则只在
-   `src/lib/use-current-document-id.ts`。
-   （写入口与前置条件的完整清单见 §4.6.1，别按「只有一个决策点」去简化。）
+   `src/lib/use-current-document-id.ts`。FSRS 新卡片身份统一由 `release_projection_service.practice_card_id`
+   构造，读取历史卡片 ID 时通过 `fsrs_repository.resolve_card_id` 解析迁移别名（G15）。
 3. **不因形似而抽象**。`useDocument`（单资料读取）与 `useStudySession`（答题会话）职责不同，保持独立；
    `UploadPage` 的上传相位机形状相近但语义不同，仍留在页面内。抽象前提是有第二个真实调用方。
 4. **不造没有调用方的通用工具**。新增 `lib/*`、`services/*` 模块必须当场有使用点。
@@ -293,8 +294,8 @@ revision，并提交 SQLite 中的新指针。候选发布后，打开事务、�
   `review_validation_service.py`、`document_ingestion.py`、`question_service.py`、`learning_unit_service.py`、
   `fsrs_card_service.py`）。API 层自持事务是债务（§4.2），不是合法形态。
 - **失败即回滚**：服务 `except` 后 `rollback()` 再原样抛出（`app/services/review_task_service.py:347,429,499`）。
-  读接口不写库：`app/api/**` 的 67 个 GET handler 无一个打开可写连接；全仓只有 `app/storage/database.py` 构造
-  `?mode=ro`，任何只读读取都经同一实现。
+- **读接口不写库**。`app/api/**` 的 GET 处理器通过 `app/storage/database.py` 的只读实现或其服务包装读取。
+  G5 拦截处理器直接打开写连接或初始化库的调用。读服务也要维持这条边界。
 - **跨资源副作用**（SQLite + 文件系统）没有分布式事务。首次入库先在 staging 写出 `ready` sidecar，再原子发布目录，
   随后在同一个 SQLite 事务中把资料直接提交为 `ready`（没有 `parsed` 中间态）。新增跨资源写入也须先写 staging、
   原子发布、再提交 SQLite；失败时只清理能确认未被引用的本次产物。重处理的失败补偿见 §4.3。
@@ -339,8 +340,8 @@ revision，并提交 SQLite 中的新指针。候选发布后，打开事务、�
    与 `src/pages/StudyWorkbenchPage.tsx` 各有自己的「等待再次验证 / 本轮验证通过」文案表，没有门禁能发现新增的第三份。
    原先登记的 `src/lib/review-task-status.ts` 因零消费者已删除（见 [`DECISIONS.md`](DECISIONS.md) 2026-11-14 条），
    那条所有权声明随之失效，不是把所有者搬到了别处。
-4. **API 层的裸 SQL 与自持事务**（§4.2）没有静态规则覆盖：G10 只挡「新增 `app.storage` 导入」，已经在
-   §4.1 基线里的 6 个模块再写裸 SQL、再开可写事务，门禁看不见。
+4. **API 层的裸 SQL 与自持事务**（§4.2）：G10 检查导入边界，G5 检查 GET 里直接打开写连接，G15 检查
+   已登记表的字面量 DML。通过服务间接写入和在已有连接上启停事务仍需评审。
 5. **跨模块私有符号引用**（§4.4）：G7 未实现，`_` 前缀符号被跨模块调用不会被门禁发现。
 6. **事务所有权**没有静态检查：谁 `BEGIN`、谁 `commit`、异常是否回滚，只能靠评审读代码；G1–G3、G6、G8–G10 都看不见。
 7. **状态机前置条件**（§4.6.1）：多写入口本身合规，但「写入前是否校验当前状态」只能靠评审；G3 只保证写 SQL 在
