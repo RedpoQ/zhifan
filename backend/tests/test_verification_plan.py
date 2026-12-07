@@ -535,6 +535,14 @@ VALIDATION_TOOL_SELECTIONS = {
         "tests/test_verification_plan.py",
         "tests/test_verify_script.py",
     ],
+    # The desktop journey driver cannot run here (Windows portable package +
+    # WebView2), so what its change surface selects is its own regression tests
+    # plus the planner harness -- never the full Tier 2 plan (#597).
+    "scripts/verify-desktop-cua.py": [
+        "tests/test_verification_plan.py",
+        "tests/test_verify_desktop_cua_script.py",
+        "tests/test_verify_script.py",
+    ],
     "scripts/perf/bench-startup.ps1": [
         "tests/test_verification_plan.py",
         "tests/test_verify_script.py",
@@ -564,11 +572,13 @@ def _validation_repo(tmp_path: Path) -> tuple[Path, str]:
             "scripts/pr-body.sh": "#!/usr/bin/env bash\n",
             "scripts/agent-handoff.sh": "#!/usr/bin/env bash\n",
             "scripts/verification-evidence.py": "print('evidence')\n",
+            "scripts/verify-desktop-cua.py": "print('cua')\n",
             "scripts/ci/install-runner.sh": "#!/usr/bin/env bash\n",
             "backend/tests/test_dev_loop_scripts.py": "def test_scripts():\n    pass\n",
             "backend/tests/test_integrate_batch.py": "def test_batch():\n    pass\n",
             "backend/tests/test_verification_plan.py": "def test_plan():\n    pass\n",
             "backend/tests/test_verify_script.py": "def test_script():\n    pass\n",
+            "backend/tests/test_verify_desktop_cua_script.py": "def test_cua():\n    pass\n",
             "backend/tests/test_verify_skill_check.py": "def test_map():\n    pass\n",
         },
     )

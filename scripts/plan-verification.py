@@ -57,6 +57,14 @@ VALIDATION_TOOLS = (
         "scripts/soak-real-flow.py",
         (*BASELINE_VALIDATION_TESTS, "tests/test_soak_real_flow_script.py"),
     ),
+    # The desktop journey driver runs on Windows against the portable package, so
+    # this lane cannot execute it. Its card-identity and today-queue verdicts are
+    # pure and carry their own regression tests (#597); the ten-step journey
+    # itself stays a Windows acceptance run in `docs/DESKTOP_VERIFICATION.md`.
+    ValidationTool(
+        "scripts/verify-desktop-cua.py",
+        (*BASELINE_VALIDATION_TESTS, "tests/test_verify_desktop_cua_script.py"),
+    ),
     ValidationTool("scripts/dev-backend.sh", ("tests/test_dev_loop_entrypoints.py",)),
     ValidationTool("scripts/dev-desktop.ps1", ("tests/test_dev_loop_entrypoints.py",)),
     ValidationTool("scripts/agent-handoff.sh", ("tests/test_dev_loop_scripts.py",)),
