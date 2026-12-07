@@ -348,34 +348,41 @@ def test_accept_opens_one_challenge_and_replays_the_receipt(
 
 
 @pytest.mark.parametrize("same_thread", [False, True])
-def test_an_ordinary_challenge_receipt_is_not_a_recommendation_acceptance(
+def test_a_client_challenge_cannot_take_the_acceptance_namespace(
     db_path: Path, services, api: TestClient, monkeypatch: pytest.MonkeyPatch, same_thread: bool
 ) -> None:
+    """An ordinary challenge is not an acceptance — and cannot wear its key.
+
+    Before 0574 a client could start a challenge under
+    ``coach-recommendation:<id>``. That row then shadowed the recommendation: the
+    status projection reported it ``accepted``, while the real acceptance failed
+    with IDEMPOTENCY_CONFLICT and stayed locked. The key is reserved now, so the
+    collision cannot be written at all and the recommendation stays acceptable.
+    """
     thread = _thread(db_path)
     item_id = _saved_answer(db_path, monkeypatch, thread)
     recommendation, _ = _recommendation(services, api, thread, item_id)
     other = thread if same_thread else _thread(db_path, key="unrelated-thread")
-    challenge_service.start_challenge(
-        other["id"],
-        db_path=db_path,
-        idempotency_key=recommendation_service.receipt_key(recommendation["recommendationId"]),
-        expected_thread_revision=other["revision"],
-        mode="manual",
-        prompt_body="这是普通出题命令。",
-    )
 
+    with pytest.raises(StudyThreadError) as excinfo:
+        challenge_service.start_challenge(
+            other["id"],
+            db_path=db_path,
+            idempotency_key=recommendation_service.receipt_key(
+                recommendation["recommendationId"]
+            ),
+            expected_thread_revision=other["revision"],
+            mode="manual",
+            prompt_body="这是普通出题命令。",
+        )
+
+    assert excinfo.value.code == "INVALID_IDEMPOTENCY_KEY"
+    assert _count(db_path, "SELECT COUNT(*) FROM study_thread_challenges;") == 0
     refreshed, = _statuses(api, thread["conversationId"])
-    assert refreshed["status"] == ("expired" if same_thread else "available")
-    response = api.post(
-        f"/api/study-threads/{thread['id']}/coach-recommendations/{recommendation['recommendationId']}/accept",
-        json={"expectedThreadRevision": recommendation["threadRevision"]},
-    )
-    assert response.status_code == 409, response.text
-    detail = response.json()["detail"]
-    if same_thread:
-        assert detail["reason"] == "recommendation_expired"
-    else:
-        assert detail["code"] == "IDEMPOTENCY_CONFLICT"
+    assert refreshed["status"] == "available"
+
+    accepted = _accept(db_path, thread, recommendation)
+    assert accepted["status"] == "applied"
     assert _count(db_path, "SELECT COUNT(*) FROM study_thread_challenges;") == 1
 
 
@@ -434,6 +441,7 @@ def test_the_slot_rule_is_decided_after_the_receipt_inside_the_owner_transaction
         mode="manual",
         practice_question_id=OTHER_QUESTION_ID,
         allow_active_reuse=False,
+        internal_receipt_key=True,
     )
     assert applied["status"] == "applied"
 
@@ -445,6 +453,7 @@ def test_the_slot_rule_is_decided_after_the_receipt_inside_the_owner_transaction
         mode="manual",
         practice_question_id=OTHER_QUESTION_ID,
         allow_active_reuse=False,
+        internal_receipt_key=True,
     )
     assert replay["status"] == "already_applied"
     assert replay["challenge"]["id"] == applied["challenge"]["id"]

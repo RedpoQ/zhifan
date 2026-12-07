@@ -244,6 +244,7 @@ def start_challenge(
     focus_hint: str | None = None,
     practice_question_id: str | None = None,
     allow_active_reuse: bool = True,
+    internal_receipt_key: bool = False,
 ) -> dict[str, Any]:
     """Start one challenge in the thread's single formal slot.
 
@@ -255,10 +256,15 @@ def start_challenge(
     happens inside the write transaction **after** the receipt replay, so a retried
     command always gets its own challenge back — that is what makes a double click
     idempotent under concurrency.
+
+    ``internal_receipt_key`` is for ``study_thread_coach_recommendation`` only: a
+    practice acceptance commits under ``coach-recommendation:<id>``, which is the
+    acceptance's identity. The API-facing wrapper in ``study_thread_service`` does
+    not forward it, so a client key cannot reach the reserved namespace.
     """
 
     identifier = require_id(thread_id, what="学习线程标识")
-    key = require_key(idempotency_key)
+    key = require_key(idempotency_key, internal=internal_receipt_key)
     expected = require_revision(
         expected_thread_revision, field="expectedThreadRevision"
     )

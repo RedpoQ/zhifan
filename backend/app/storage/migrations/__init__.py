@@ -198,6 +198,7 @@ def _load_registry() -> tuple[Migration, ...]:
     )
     from .m0285_objective_unbound_questions import MIGRATION as objective_unbound_questions
     from .m0289_fsrs_card_objective_identity import MIGRATION as fsrs_card_objective_identity
+    from .m0574_study_thread_receipt_guards import MIGRATION as study_thread_receipt_guards
 
     return (
         activity_observation,
@@ -229,6 +230,7 @@ def _load_registry() -> tuple[Migration, ...]:
         study_thread_objective_binding,
         objective_unbound_questions,
         fsrs_card_objective_identity,
+        study_thread_receipt_guards,
     )
 
 

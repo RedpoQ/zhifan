@@ -42,6 +42,7 @@ from app.services.study_thread_pack_items import (
     submit_pack_answer_in_tx,
 )
 from app.services.study_thread_receipts import (
+    PRACTICE_PACK_RECEIPT_PREFIX,
     fingerprint_payload,
     replay_receipt,
     require_key,
@@ -56,12 +57,13 @@ from app.storage.study_thread_repository import (
 
 
 PACK_COMMAND = "generate_structured_practice_pack"
+SUBMIT_ITEM_COMMAND = "submit_practice_pack_item"
 MAX_PACK_SOURCE_CHARS = 6000
 MAX_PACK_NOTE_CHARS = 2200
 
 
 def pack_receipt_key(thread_id: str, fingerprint: str) -> str:
-    return f"practice-pack:{thread_id}:{fingerprint[:24]}"
+    return f"{PRACTICE_PACK_RECEIPT_PREFIX}{thread_id}:{fingerprint[:24]}"
 
 
 def pack_content_fingerprint(
@@ -749,7 +751,7 @@ def submit_practice_pack_item(
             conn,
             key=key,
             thread_id=identifier,
-            command="submit_practice_pack_item",
+            command=SUBMIT_ITEM_COMMAND,
             fingerprint=fingerprint,
             result=result_payload,
             timestamp=timestamp,

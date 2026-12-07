@@ -20,7 +20,7 @@ past the revision the recommendation was written at and nothing was accepted), o
 ``available``.
 
 The third rule is the slot rule: one active challenge per thread, owned by
-``study_thread_service.start_challenge``. This module never writes that slot; it
+``study_thread_challenge.start_challenge``. This module never writes that slot; it
 refuses with ``active_challenge_conflict`` and lets the owner keep its own state.
 
 The fourth is that **accepting is not sending** (#390). An ``explain_step``
@@ -36,8 +36,8 @@ import sqlite3
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
+from app.services import study_thread_challenge as challenge_service
 from app.services import study_thread_challenge_projection as challenge_projection
-from app.services import study_thread_service
 from app.services.agent import coach_review
 from app.services.study_thread_common import (
     ALREADY_APPLIED,
@@ -54,6 +54,7 @@ from app.services.study_thread_common import (
 )
 from app.services.study_thread_receipts import (
     COACH_RECOMMENDATION_COMMAND,
+    COACH_RECOMMENDATION_RECEIPT_PREFIX,
     fingerprint_payload,
     replay_receipt,
     store_receipt,
@@ -65,7 +66,7 @@ from app.storage.study_thread_repository import (
 )
 
 #: Receipt key namespace. One recommendation has one acceptance, forever.
-RECEIPT_PREFIX = "coach-recommendation:"
+RECEIPT_PREFIX = COACH_RECOMMENDATION_RECEIPT_PREFIX
 STATUS_AVAILABLE = "available"
 STATUS_ACCEPTED = "accepted"
 STATUS_EXPIRED = "expired"
@@ -424,7 +425,7 @@ def _accept_practice(
     try:
         # The command itself commits the challenge and its receipt together, under
         # this recommendation's key: the acceptance *is* that command.
-        result = study_thread_service.start_challenge(
+        result = challenge_service.start_challenge(
             thread_id,
             db_path=db_path,
             idempotency_key=key,
@@ -432,6 +433,9 @@ def _accept_practice(
             mode="manual",
             practice_question_id=question_id,
             allow_active_reuse=False,
+            # The receipt key is this recommendation's acceptance identity.
+            internal_receipt_key=True,
+            clock=_now,
         )
     except StudyThreadError as exc:
         raise _map_owner_refusal(exc, recommendation=recommendation) from exc
