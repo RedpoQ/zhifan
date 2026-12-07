@@ -3,9 +3,11 @@ from __future__ import annotations
 
 import errno
 import json
+import shutil
 import sqlite3
 import subprocess
 import sys
+import threading
 from contextlib import closing
 from pathlib import Path
 
@@ -406,10 +408,11 @@ def test_recover_interrupted_restore_restores_previous_state(tmp_path: Path) -> 
     (previous_dir / "wrong_questions" / "export.md").write_text("- missed invariant\n", encoding="utf-8")
     (previous_dir / "ROLLBACK.json").write_text(
         json.dumps(
-            {
-                "snapshotId": "backup_20261201T000000_deadbeef",
-                "existedBefore": {"database": True, "documents": True, "wrong_questions": True},
-            }
+            backup_service.build_rollback_record(
+                snapshot_id="backup_20261201T000000_deadbeef",
+                data_root=data_root,
+                database_file=db_path,
+            )
         ),
         encoding="utf-8",
     )
@@ -431,3 +434,429 @@ def test_recover_interrupted_restore_restores_previous_state(tmp_path: Path) -> 
     with pytest.raises(backup_service.BackupError) as err_missing_rollback:
         offline.recover_interrupted_restore(data_dir=data_root)
     assert err_missing_rollback.value.code == "BACKUP_INVALID"
+
+
+def test_recovery_refuses_a_rollback_record_it_cannot_check_against_the_root(
+    tmp_path: Path,
+) -> None:
+    """A record it cannot check is refused, not interpreted into a delete.
+
+    `existedBefore` used to be written with a `database` key by one restore path and
+    with `index/zhifan.sqlite3` by the other. Reading the wrong one left every key
+    missing, and a missing key read as "it did not exist" means deleting the live
+    database. The shape is now shared and validated, so a foreign shape stops the
+    recovery before it touches anything.
+    """
+    data_root = tmp_path / "sandbox-recover-shape"
+    db_path, ids = _seed_rich_installation(data_root)
+    previous_dir = data_root / ".restore-previous-backup_20261201T000000_deadbeef_12345678"
+    (previous_dir / "index").mkdir(parents=True)
+    backup_repo.copy_database(db_path, previous_dir / "index" / "zhifan.sqlite3")
+    rollback_path = previous_dir / "ROLLBACK.json"
+
+    state = backup_service.build_rollback_record(
+        snapshot_id="backup_20261201T000000_deadbeef",
+        data_root=data_root,
+        database_file=db_path,
+    )["existedBefore"]
+    for broken in (
+        {"snapshotId": "backup_20261201T000000_deadbeef", "existedBefore": {"database": True}},
+        {
+            "formatVersion": backup_service.ROLLBACK_FORMAT_VERSION,
+            "dataRoot": str(data_root),
+            "existedBefore": {**state, "extra": True},
+        },
+        {
+            "formatVersion": backup_service.ROLLBACK_FORMAT_VERSION + 1,
+            "dataRoot": str(data_root),
+            "existedBefore": state,
+        },
+        {
+            "formatVersion": backup_service.ROLLBACK_FORMAT_VERSION,
+            "dataRoot": str(tmp_path / "some-other-root"),
+            "existedBefore": state,
+        },
+    ):
+        rollback_path.write_text(json.dumps(broken), encoding="utf-8")
+        with pytest.raises(backup_service.BackupError) as refused:
+            offline.recover_interrupted_restore(data_dir=data_root)
+        assert refused.value.code == "BACKUP_INVALID"
+        assert previous_dir.exists(), "a refused record must not be acted on"
+        assert note_service.get_note(ids["noteId"], db_path=db_path)["bodyMarkdown"] == (
+            "Revision 2 body"
+        )
+
+
+# ---------------------------------------------------------------------------
+# D-27.1 — the maintenance lock is exclusive on Windows too
+# ---------------------------------------------------------------------------
+
+
+def test_a_second_operation_is_refused_when_the_platform_has_no_fcntl(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without ``fcntl`` the lock must still be a lock, not a skipped branch.
+
+    ``fcntl`` does not exist on Windows, which is the platform this ships on, so
+    the branch that used to be skipped is the branch that runs in production. The
+    two primitives are removed here to prove the exclusion does not depend on
+    either of them: the second operation has to be told ``BACKUP_BUSY`` while the
+    first one holds the data root, in both directions.
+    """
+    monkeypatch.setattr(offline, "fcntl", None, raising=False)
+    monkeypatch.setattr(offline, "msvcrt", None, raising=False)
+
+    data_root = tmp_path / "sandbox-data"
+    db_path, _ids = _seed_rich_installation(data_root)
+    snapshot = offline.create_offline_backup(db_path=db_path)
+
+    holding = threading.Event()
+    release = threading.Event()
+    real_walk = offline.scope_mod.walk_resources
+
+    blocked = {"count": 0}
+
+    def blocking_walk(*args, **kwargs):
+        # Only the first caller is held: the point of the test is that the second
+        # one is refused at the lock, not that it waits behind this hook.
+        if blocked["count"] == 0:
+            blocked["count"] += 1
+            holding.set()
+            assert release.wait(20), "the holder was never released"
+        return real_walk(*args, **kwargs)
+
+    monkeypatch.setattr(offline.scope_mod, "walk_resources", blocking_walk)
+    results: dict[str, dict] = {}
+
+    def hold_the_lock() -> None:
+        results["backup"] = offline.create_offline_backup(db_path=db_path)
+
+    worker = threading.Thread(target=hold_the_lock, name="backup-holder")
+    worker.start()
+    try:
+        assert holding.wait(20), "the first operation never reached its locked section"
+        for second in (
+            lambda: offline.create_offline_backup(db_path=db_path),
+            lambda: offline.restore_offline_backup(
+                snapshot["snapshotId"], confirm=True, db_path=db_path
+            ),
+        ):
+            with pytest.raises(backup_service.BackupError) as busy:
+                second()
+            assert busy.value.code == "BACKUP_BUSY"
+            assert busy.value.status == 409
+    finally:
+        release.set()
+        worker.join(30)
+
+    assert not worker.is_alive()
+    assert results["backup"]["snapshotId"]
+
+    monkeypatch.setattr(offline.scope_mod, "walk_resources", real_walk)
+    restored = offline.restore_offline_backup(
+        snapshot["snapshotId"], confirm=True, db_path=db_path
+    )
+    assert restored["verified"] is True
+
+
+def test_the_windows_lock_is_a_non_blocking_byte_range_on_the_shared_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The Windows branch calls ``msvcrt.locking`` on the same lock file, one byte.
+
+    A recorder pins only the call shape: same lock file, one byte at offset 0,
+    ``LK_NBLCK`` so a second holder fails instead of waiting, ``LK_UNLCK`` on
+    release, and a conflict errno turned into ``BACKUP_BUSY``. It cannot show that
+    two holders really conflict — that is
+    ``test_two_windows_processes_cannot_hold_the_data_root_lock`` below.
+    """
+    calls: list[tuple[int, int]] = []
+    holder: dict[str, object] = {}
+
+    class FakeMsvcrt:
+        LK_UNLCK = 2
+        LK_NBLCK = 4
+
+        @staticmethod
+        def locking(fd: int, mode: int, nbytes: int) -> None:
+            calls.append((mode, nbytes))
+            if mode == FakeMsvcrt.LK_NBLCK and holder.get("busy"):
+                raise OSError(errno.EACCES, "Permission denied")
+
+    monkeypatch.setattr(offline, "fcntl", None, raising=False)
+    monkeypatch.setattr(offline, "msvcrt", FakeMsvcrt, raising=False)
+    data_root = tmp_path / "sandbox-windows-lock"
+    data_root.mkdir()
+    db_path = data_root / "index" / "zhifan.sqlite3"
+
+    holder["busy"] = True
+    with pytest.raises(backup_service.BackupError) as busy:
+        with offline.offline_maintenance_lock(data_root, db_path):
+            pass
+    assert busy.value.code == "BACKUP_BUSY"
+    assert calls == [(FakeMsvcrt.LK_NBLCK, 1)]
+
+    calls.clear()
+    holder["busy"] = False
+    with offline.offline_maintenance_lock(data_root, db_path):
+        pass
+    assert calls == [(FakeMsvcrt.LK_NBLCK, 1), (FakeMsvcrt.LK_UNLCK, 1)]
+
+
+# Run through ``python -c`` so each holder is its own OS process, which is the case
+# the lock exists for: a backup in one process must exclude a restore in another.
+# ``msvcrt.locking`` is a real, unmocked primitive here.
+_WINDOWS_LOCK_CHILD = '''
+import json
+import sys
+from pathlib import Path
+
+backend_dir, data_root, mode = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
+sys.path.insert(0, str(backend_dir))
+
+from app.services import backup_offline_service as offline
+from app.services.backup_service import BackupError
+
+db_path = data_root / "index" / "zhifan.sqlite3"
+try:
+    with offline.offline_maintenance_lock(data_root, db_path):
+        print(json.dumps({"held": True}), flush=True)
+        if mode == "hold":
+            # The lock is held until this process leaves the block; stdin EOF is
+            # the parent's way of saying "release now".
+            sys.stdin.read()
+except BackupError as exc:
+    print(json.dumps({"code": exc.code, "status": exc.status}), flush=True)
+    raise SystemExit(0)
+print(json.dumps({"released": True}), flush=True)
+'''
+
+
+def _run_windows_lock_child(data_root: Path, mode: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            _WINDOWS_LOCK_CHILD,
+            str(Path(__file__).resolve().parent.parent),
+            str(data_root),
+            mode,
+        ],
+        capture_output=True,
+        text=True,
+        timeout=180,
+    )
+
+
+@pytest.mark.skipif(
+    sys.platform != "win32", reason="msvcrt.locking exists only on Windows"
+)
+def test_two_windows_processes_cannot_hold_the_data_root_lock(tmp_path: Path) -> None:
+    """The Windows branch really excludes a second holder, in both directions.
+
+    The recorder test above proves which arguments are passed to ``msvcrt``; it
+    cannot prove that two holders conflict, because it decides the answer itself.
+    Here a second OS process runs the production lock code against the same lock
+    file, with no stand-in for ``msvcrt``: while this process holds the data root
+    the child is refused, and while the child holds it this process is refused.
+    The refusal is ``BACKUP_BUSY`` with status 409, which the API turns into 409.
+
+    This runs only on Windows. The development and CI environment is Linux, so it
+    skips there; see ``.logs/t6/report-fix.md`` for the Windows command.
+    """
+    data_root = tmp_path / "sandbox-windows-processes"
+    db_path = data_root / "index" / "zhifan.sqlite3"
+
+    # Direction 1: this process holds, the child process is refused.
+    with offline.offline_maintenance_lock(data_root, db_path):
+        refused = _run_windows_lock_child(data_root, "try")
+    assert refused.returncode == 0, refused.stderr
+    assert json.loads(refused.stdout.splitlines()[-1]) == {
+        "code": "BACKUP_BUSY",
+        "status": 409,
+    }, refused.stdout
+
+    # Direction 2: the child process holds, this process is refused, and the lock
+    # is available again once the child has really exited.
+    holder = subprocess.Popen(
+        [
+            sys.executable,
+            "-c",
+            _WINDOWS_LOCK_CHILD,
+            str(Path(__file__).resolve().parent.parent),
+            str(data_root),
+            "hold",
+        ],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert json.loads(holder.stdout.readline()) == {"held": True}, "child never locked"
+        with pytest.raises(backup_service.BackupError) as busy:
+            with offline.offline_maintenance_lock(data_root, db_path):
+                pass
+        assert busy.value.code == "BACKUP_BUSY"
+        assert busy.value.status == 409
+    finally:
+        try:
+            holder.stdin.close()
+        except OSError:
+            pass
+        holder.wait(timeout=180)
+    assert holder.returncode == 0
+
+    with offline.offline_maintenance_lock(data_root, db_path):
+        pass
+
+
+def test_the_posix_lock_is_a_non_blocking_flock_on_the_same_file(
+    tmp_path: Path,
+) -> None:
+    """The POSIX branch is unchanged in intent: flock, immediate, on that file."""
+    data_root = tmp_path / "sandbox-posix-lock"
+    db_path = data_root / "index" / "zhifan.sqlite3"
+
+    with offline.offline_maintenance_lock(data_root, db_path):
+        with pytest.raises(backup_service.BackupError) as busy:
+            with offline.offline_maintenance_lock(data_root, db_path):
+                pass
+        assert busy.value.code == "BACKUP_BUSY"
+        assert busy.value.details["lockPath"] == str(data_root / ".zhifan-backup.lock")
+
+    with offline.offline_maintenance_lock(data_root, db_path):
+        pass
+
+
+# ---------------------------------------------------------------------------
+# D-27.2 — a failed swap never removes the live database
+# ---------------------------------------------------------------------------
+
+
+def test_an_interrupted_swap_leaves_the_live_database_complete(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The live database is copied aside and swapped, never deleted first.
+
+    The injected failure is the one that used to be fatal: the copy of the live
+    database is interrupted half way. The old rollback then read that truncated
+    copy back over the (already deleted) live file, so a failed restore replaced a
+    working installation with a broken one. What has to hold now is that the live
+    file is still a complete database holding the pre-restore rows.
+    """
+    data_root = tmp_path / "sandbox-interrupted-swap"
+    db_path, ids = _seed_rich_installation(data_root)
+    snapshot = offline.create_offline_backup(db_path=db_path)
+    live_note = note_service.create_note(
+        db_path=db_path,
+        title="Written After The Backup",
+        body_markdown="must survive a failed swap",
+        idempotency_key="live-after-backup",
+    )["note"]
+
+    def interrupted_copy(src, dst):
+        Path(dst).parent.mkdir(parents=True, exist_ok=True)
+        Path(dst).write_bytes(b"SQLite format 3\x00" + b"\x00" * 512)
+        raise OSError(errno.EIO, "injected interruption during the swap")
+
+    monkeypatch.setattr(backup_repo, "copy_database", interrupted_copy)
+    with pytest.raises(backup_service.BackupError) as failed:
+        offline.restore_offline_backup(
+            snapshot["snapshotId"], confirm=True, db_path=db_path
+        )
+    assert failed.value.code == "BACKUP_RESTORE_FAILED"
+    assert failed.value.details["rolledBack"] is True
+
+    monkeypatch.undo()
+    assert backup_repo.inspect_sqlite_snapshot(db_path)["integrity"] == "ok"
+    assert note_service.get_note(live_note["id"], db_path=db_path)["bodyMarkdown"] == (
+        "must survive a failed swap"
+    )
+    assert note_service.get_note(ids["noteId"], db_path=db_path)["bodyMarkdown"] == "Revision 2 body"
+    assert not [path for path in data_root.iterdir() if path.name.startswith(".restore-")]
+
+
+# ---------------------------------------------------------------------------
+# D-27.3 — one ROLLBACK.json shape, read across both restore implementations
+# ---------------------------------------------------------------------------
+
+
+def test_the_online_restore_record_is_read_by_offline_recovery(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The record one service writes is the record the other one reads.
+
+    Both restore paths leave ``.restore-previous-*`` + ``ROLLBACK.json`` behind, so
+    they have to agree on the key set and on the path base. They did not: one named
+    the database by its relative path and the other called it ``database``, and a
+    missing key was read as "it did not exist", which deletes a live database.
+    This drives the real online restore, then recovers with the offline one.
+    """
+    target_root = tmp_path / "sandbox-target"
+    target_db, target_ids = _seed_rich_installation(target_root)
+    source_root = tmp_path / "sandbox-source"
+    source_db, _source_ids = _seed_rich_installation(source_root)
+    snapshot = backup_service.create_backup(db_path=source_db)
+    artifact = Path(snapshot["artifactPath"])
+
+    real_copy = backup_repo.copy_database
+    calls = {"n": 0}
+
+    def failing_copy(src, dst):
+        calls["n"] += 1
+        if calls["n"] >= 2:
+            raise OSError(errno.EIO, "injected swap failure")
+        return real_copy(src, dst)
+
+    monkeypatch.setattr(backup_repo, "copy_database", failing_copy)
+    with pytest.raises(backup_service.BackupError) as failed:
+        backup_service._restore_backup_for_sandbox(
+            snapshot["snapshotId"],
+            confirm=True,
+            db_path=target_db,
+            backup_root=artifact.parent,
+        )
+    assert failed.value.code == "BACKUP_RESTORE_FAILED"
+
+    previous = [
+        path for path in target_root.iterdir() if path.name.startswith(".restore-previous-")
+    ]
+    assert len(previous) == 1, "the failed restore has to leave its record behind"
+    record = json.loads((previous[0] / "ROLLBACK.json").read_text(encoding="utf-8"))
+    expected = backup_service.build_rollback_record(
+        snapshot_id="", data_root=target_root, database_file=target_db
+    )["existedBefore"]
+    assert set(record["existedBefore"]) == set(expected)
+    assert offline.read_rollback_record(
+        previous[0] / "ROLLBACK.json", data_root=target_root, database_file=target_db
+    ) == record["existedBefore"]
+
+    monkeypatch.setattr(backup_repo, "copy_database", real_copy)
+    recovered = offline.recover_interrupted_restore(data_dir=target_root)
+    assert recovered["recovered"] is True
+    assert not previous[0].exists()
+    assert note_service.get_note(target_ids["noteId"], db_path=target_db)["bodyMarkdown"] == (
+        "Revision 2 body"
+    )
+
+
+# ---------------------------------------------------------------------------
+# D-27.4 — an inconsistent snapshot is not published
+# ---------------------------------------------------------------------------
+
+
+def test_offline_backup_refuses_an_installation_whose_rows_and_directories_disagree(
+    tmp_path: Path,
+) -> None:
+    data_root = tmp_path / "sandbox-inconsistent"
+    db_path, _ids = _seed_rich_installation(data_root)
+    shutil.rmtree(data_root / "documents" / "doc-hist")
+
+    with pytest.raises(backup_service.BackupError) as raised:
+        offline.create_offline_backup(db_path=db_path)
+
+    assert raised.value.code == "BACKUP_INCONSISTENT"
+    assert raised.value.details["missingDocumentDirs"] == ["doc-hist"]
+    backups_root = data_root / backup_service.BACKUPS_DIRNAME
+    assert not list(backups_root.glob(".staging-*")), "staging must be cleaned up"
+    assert not [path for path in backups_root.iterdir() if path.is_dir()]

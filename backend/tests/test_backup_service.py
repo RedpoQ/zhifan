@@ -169,19 +169,22 @@ def test_backup_copies_a_consistent_database_not_a_file_copy(
         )
 
 
-def test_backup_records_an_inconsistent_installation_instead_of_hiding_it(
+def test_backup_refuses_an_installation_whose_rows_and_directories_disagree(
     install: tuple[Path, Path],
 ) -> None:
     db_path, data_root = install
     shutil.rmtree(data_root / "documents" / "doc_1")
 
-    summary = create_backup(db_path=db_path)
+    # Publishing an artifact whose rows and directories already disagree produces a
+    # snapshot that can never be restored (the restore refuses exactly this), so the
+    # snapshot is refused where it is made and the staging copy is removed.
+    with pytest.raises(BackupError) as raised:
+        create_backup(db_path=db_path)
 
-    manifest = json.loads(
-        (Path(summary["artifactPath"]) / "manifest.json").read_text(encoding="utf-8")
-    )
-    assert summary["consistent"] is False
-    assert manifest["consistency"]["missingDocumentDirs"] == ["doc_1"]
+    assert raised.value.code == "BACKUP_INCONSISTENT"
+    assert raised.value.details["missingDocumentDirs"] == ["doc_1"]
+    assert _ledger_ids(db_path) == []
+    assert list((data_root / "backups").iterdir()) == [], "staging must not survive"
 
 
 def test_backup_removes_the_published_artifact_when_the_ledger_write_fails(
@@ -274,14 +277,39 @@ def test_inspect_refuses_an_artifact_whose_rows_and_files_disagree(
     install: tuple[Path, Path],
 ) -> None:
     db_path, data_root = install
-    shutil.rmtree(data_root / "documents" / "doc_1")
     summary = create_backup(db_path=db_path)
+    artifact = Path(summary["artifactPath"])
+    # Creation now refuses to publish this shape, so the mismatch is injected into a
+    # published artifact: a document row with no directory behind it.
+    artifact_db = artifact / "index" / "zhifan.sqlite3"
+    conn = sqlite3.connect(artifact_db)
+    try:
+        insert_document(
+            conn,
+            id="doc_2",
+            title="孤儿记录",
+            file_name="b.pdf",
+            file_path=str(data_root / "documents" / "doc_2" / "b.pdf"),
+            page_count=1,
+            status="ready",
+            created_at="t",
+            updated_at="t",
+        )
+        conn.commit()
+    finally:
+        # A plain `with sqlite3.connect(...)` does not close the connection, and a
+        # row left in a `-wal` is invisible to the immutable artifact read below.
+        conn.close()
+    manifest_path = artifact / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["database"]["sha256"] = backup_repo.file_sha256(artifact_db)
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
 
     with pytest.raises(BackupError) as raised:
         inspect_backup(summary["snapshotId"], db_path=db_path)
 
     assert raised.value.code == "BACKUP_INCONSISTENT"
-    assert raised.value.details["missingDocumentDirs"] == ["doc_1"]
+    assert raised.value.details["missingDocumentDirs"] == ["doc_2"]
 
     with pytest.raises(BackupError) as restore_error:
         restore_backup(summary["snapshotId"], confirm=True, db_path=db_path)

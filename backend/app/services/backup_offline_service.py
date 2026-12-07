@@ -16,8 +16,13 @@ from typing import Any, Iterator
 
 try:
     import fcntl
-except ImportError:  # pragma: no cover - non-POSIX fallback
+except ImportError:  # pragma: no cover - Windows: the msvcrt branch below runs
     fcntl = None  # type: ignore[assignment]
+
+try:
+    import msvcrt
+except ImportError:  # pragma: no cover - POSIX: the fcntl branch above runs
+    msvcrt = None  # type: ignore[assignment]
 
 from app.services import backup_offline_scope as scope_mod
 from app.services import backup_service
@@ -32,17 +37,11 @@ from app.storage import migrations
 
 _SNAPSHOT_ID_RE = re.compile(r"^backup_\d{8}T\d{6}_[0-9a-f]{8}$")
 _LOCK_FILENAME = ".zhifan-backup.lock"
-_ROLLBACK_FILENAME = "ROLLBACK.json"
+_LOCK_CONFLICTS = (errno.EACCES, errno.EAGAIN, getattr(errno, "EWOULDBLOCK", 1), getattr(errno, "EDEADLK", 1), getattr(errno, "EDEADLOCK", 1))
+_ROLLBACK_FILENAME = backup_service.ROLLBACK_NAME
 
-__all__ = [
-    "DEFAULT_EXCLUDED_CATEGORIES",
-    "create_offline_backup",
-    "inventory_data_root",
-    "offline_maintenance_lock",
-    "recover_interrupted_restore",
-    "restore_offline_backup",
-    "verify_offline_backup",
-]
+__all__ = ["DEFAULT_EXCLUDED_CATEGORIES", "create_offline_backup", "inventory_data_root",
+           "offline_maintenance_lock", "recover_interrupted_restore", "restore_offline_backup", "verify_offline_backup"]  # noqa: E501
 
 
 def _utc_now() -> str:
@@ -117,20 +116,7 @@ def offline_maintenance_lock(
 ) -> Iterator[None]:
     """Acquire an exclusive data-root lock and verify no live SQLite writer is active."""
     data_root.mkdir(parents=True, exist_ok=True)
-    lock_path = data_root / _LOCK_FILENAME
-    handle = lock_path.open("a+", encoding="utf-8")
-    try:
-        if fcntl is not None:
-            try:
-                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError as exc:
-                raise BackupError(
-                    "BACKUP_BUSY",
-                    "已有离线备份或恢复操作正在进行，请稍后重试。",
-                    409,
-                    details={"lockPath": str(lock_path)},
-                ) from exc
-
+    with _data_root_lock(data_root / _LOCK_FILENAME):
         try:
             writable = backup_repo.probe_write_lock(db_path)
         except sqlite3.DatabaseError as exc:
@@ -154,12 +140,64 @@ def offline_maintenance_lock(
                 details={"dbPath": str(db_path)},
             )
         yield
-    finally:
+
+
+def _busy_error(lock_path: Path) -> BackupError:
+    return BackupError("BACKUP_BUSY", "已有离线备份或恢复操作正在进行，请稍后重试。",
+                       409, details={"lockPath": str(lock_path)})
+
+
+@contextmanager
+def _data_root_lock(lock_path: Path) -> Iterator[None]:
+    """Hold the data root exclusively; a second operation gets BACKUP_BUSY.
+
+    ``flock`` and ``msvcrt.locking`` are OS locks owned by an open handle: exclusive by
+    construction, and dropped by the kernel when the holder dies, so a crashed backup
+    never leaves the data root locked. The old ``if fcntl is not None`` skipped all of it
+    on Windows — the platform this ships on — and let a backup and a restore rewrite the
+    same database. With neither primitive the lock file is created atomically instead
+    (``O_CREAT | O_EXCL``), though that one outlives a killed holder.
+    """
+    if fcntl is not None or msvcrt is not None:
+        handle = lock_path.open("a+b")
         try:
             if fcntl is not None:
-                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
-        finally:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            else:
+                # _locking counts from the current position: byte 0 for every holder.
+                handle.seek(0, os.SEEK_END)
+                if handle.tell() == 0:
+                    handle.write(b"\0")
+                    handle.flush()
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        except OSError as exc:
             handle.close()
+            if exc.errno not in _LOCK_CONFLICTS:
+                raise
+            raise _busy_error(lock_path) from exc
+        try:
+            yield
+        finally:
+            if fcntl is not None:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+            else:
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+            handle.close()
+        return
+    try:
+        descriptor = os.open(lock_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_BINARY", 0), 0o600)
+    except FileExistsError as exc:
+        raise _busy_error(lock_path) from exc
+    except OSError as exc:
+        raise _map_io_error(exc, "acquire_lock") from exc
+    os.write(descriptor, json.dumps({"pid": os.getpid(), "startedAt": _utc_now()}).encode())
+    os.close(descriptor)
+    try:
+        yield
+    finally:
+        lock_path.unlink(missing_ok=True)
 
 
 def create_offline_backup(
@@ -204,9 +242,21 @@ def create_offline_backup(
                 archived_paths={item["path"] for item in files},
                 rejected_links=rejected_links,
             )
+            if not consistency["documentRowsMatchDirs"]:
+                # Such a snapshot is one no restore can use.
+                raise BackupError(
+                    "BACKUP_INCONSISTENT",
+                    "资料目录与数据库记录不一致，已放弃本次离线备份。",
+                    422,
+                    details=consistency,
+                )
             created_at = _utc_now()
             db_sha = backup_repo.file_sha256(staged_db)
             db_bytes = staged_db.stat().st_size
+            # The verdict of the checks `verify_offline_backup` runs, never a constant.
+            # `consistent` stays stricter: a path outside this root makes a snapshot
+            # untransportable, not unusable.
+            verified = db_snap["integrity"] == "ok" and not db_snap["foreignKeyViolations"]
             ver_identity = scope_mod.version_identity()
             total_bytes = db_bytes + sum(item["bytes"] for item in files)
             manifest = {
@@ -298,7 +348,7 @@ def create_offline_backup(
         "fileCount": manifest["fileCount"],
         "totalBytes": total_bytes,
         "excludedCount": len(excluded_entries),
-        "verified": True,
+        "verified": verified,
         "consistent": consistency["consistent"],
     }
 
@@ -435,6 +485,31 @@ def verify_offline_backup(
     }
 
 
+def read_rollback_record(
+    path: Path, *, data_root: Path, database_file: Path
+) -> dict[str, bool]:
+    """Read a ``ROLLBACK.json``, refusing anything that is not the shape it was written in.
+
+    The expected shape is exactly `backup_service.build_rollback_record`'s, so both restore
+    paths agree by construction; a misread record deletes a live database.
+    """
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise BackupError("BACKUP_INVALID", f"恢复回退清单 {_ROLLBACK_FILENAME} 无法读取: {exc}", 422) from exc
+    expected = backup_service.build_rollback_record(snapshot_id="", data_root=data_root, database_file=database_file)["existedBefore"]
+    existed = payload.get("existedBefore") if isinstance(payload, dict) else None
+    shape_ok = (isinstance(payload, dict)
+                and payload.get("formatVersion") == backup_service.ROLLBACK_FORMAT_VERSION
+                and Path(str(payload.get("dataRoot"))).resolve() == Path(data_root).resolve()
+                and isinstance(existed, dict) and set(existed) == set(expected)
+                and all(isinstance(value, bool) for value in existed.values()))
+    if not shape_ok:
+        raise BackupError("BACKUP_INVALID", f"恢复回退清单 {_ROLLBACK_FILENAME} 与当前数据布局不一致，拒绝猜测。",
+                          422, details={"expectedPaths": sorted(expected)})
+    return dict(existed)
+
+
 def _pending_previous_dirs(data_root: Path) -> list[Path]:
     if not data_root.is_dir():
         return []
@@ -452,6 +527,30 @@ def _remove_transient_sqlite_files(db_path: Path) -> None:
             side.unlink()
 
 
+def _replace_database(source_db: Path, target_db: Path) -> None:
+    """Put ``source_db``'s content at ``target_db`` without ever removing it first.
+
+    ``copy_database`` writes page by page, so copying straight into the live file means an
+    interruption leaves a half-written database where a working one used to be. Swapping
+    in a copy built beside it with ``os.replace`` (atomic on one filesystem) keeps the
+    invariant that decides whether a failed restore is survivable: the live path always
+    names a complete database, the old one or the new one. Stale sqlite sidecars go just
+    before the swap (an earlier journal would corrupt another file), and a temporary file
+    left by a killed copy is swept here, under the maintenance lock.
+    """
+    target_db.parent.mkdir(parents=True, exist_ok=True)
+    for stale in target_db.parent.glob(f".{target_db.name}.*.tmp"):
+        stale.unlink(missing_ok=True)
+    staged = target_db.with_name(f".{target_db.name}.{uuid.uuid4().hex[:8]}.tmp")
+    try:
+        backup_repo.copy_database(source_db, staged)
+        _remove_transient_sqlite_files(target_db)
+        os.replace(staged, target_db)
+    except BaseException:
+        staged.unlink(missing_ok=True)
+        raise
+
+
 def _rollback_target(
     *,
     data_root: Path,
@@ -460,26 +559,24 @@ def _rollback_target(
     existed_before: dict[str, Any],
 ) -> list[str]:
     residue: list[str] = []
+    db_key = backup_service.DB_RELPATH.as_posix()
     try:
         prev_db = previous_dir / backup_service.DB_RELPATH
-        if not existed_before.get("database"):
+        if not existed_before[db_key]:
+            # No database before the attempt: putting the state back means removing it.
             _remove_transient_sqlite_files(target_db)
             if target_db.exists():
                 target_db.unlink()
         elif prev_db.is_file():
-            _remove_transient_sqlite_files(target_db)
-            if target_db.exists():
-                target_db.unlink()
-            target_db.parent.mkdir(parents=True, exist_ok=True)
-            backup_repo.copy_database(prev_db, target_db)
-    except OSError as exc:
+            _replace_database(prev_db, target_db)
+    except (OSError, sqlite3.Error) as exc:
         residue.append(f"database:{exc}")
 
     for resource_dir in backup_service.FILE_RESOURCE_DIRS:
         live_dir = data_root / resource_dir
         prev_res = previous_dir / resource_dir
         try:
-            if not existed_before.get(resource_dir):
+            if not existed_before[resource_dir]:
                 if live_dir.exists():
                     shutil.rmtree(live_dir)
             elif prev_res.is_dir():
@@ -503,11 +600,9 @@ def _commit_target_swap(
 ) -> None:
     if target_db.is_file():
         prev_db = previous_dir / backup_service.DB_RELPATH
-        prev_db.parent.mkdir(parents=True, exist_ok=True)
-        # Copy before unlinking sidecars so uncheckpointed WAL/journal state lands in prev_db.
-        backup_repo.copy_database(target_db, prev_db)
-        _remove_transient_sqlite_files(target_db)
-        target_db.unlink()
+        # Copy before touching sidecars so uncheckpointed WAL state lands in prev_db, then
+        # publish atomically: an interrupted copy leaves prev_db absent, not truncated.
+        _replace_database(target_db, prev_db)
     else:
         _remove_transient_sqlite_files(target_db)
 
@@ -525,8 +620,7 @@ def _commit_target_swap(
             live_dir.mkdir(parents=True, exist_ok=True)
 
     staged_db = staging_dir / backup_service.DB_RELPATH
-    target_db.parent.mkdir(parents=True, exist_ok=True)
-    backup_repo.copy_database(staged_db, target_db)
+    _replace_database(staged_db, target_db)
 
     snap = backup_repo.inspect_sqlite_snapshot(target_db, immutable=True)
     if snap["integrity"] != "ok" or snap["foreignKeyViolations"] > 0:
@@ -592,18 +686,14 @@ def restore_offline_backup(
             try:
                 shutil.copytree(iso_root, staging_dir)
                 previous_dir.mkdir(parents=True, exist_ok=False)
-                existed_before: dict[str, Any] = {
-                    "database": target_db.is_file(),
-                    **{d: (data_root / d).exists() for d in backup_service.FILE_RESOURCE_DIRS},
-                }
-                _write_json(
-                    previous_dir / _ROLLBACK_FILENAME,
-                    {
-                        "snapshotId": valid_id,
-                        "startedAt": _utc_now(),
-                        "existedBefore": existed_before,
-                    },
+                # Written and used from the same dict: recovery reads what this wrote.
+                rollback_record = backup_service.build_rollback_record(
+                    snapshot_id=valid_id,
+                    data_root=data_root,
+                    database_file=target_db,
                 )
+                existed_before = rollback_record["existedBefore"]
+                _write_json(previous_dir / _ROLLBACK_FILENAME, rollback_record)
             except OSError as exc:
                 shutil.rmtree(staging_dir, ignore_errors=True)
                 shutil.rmtree(previous_dir, ignore_errors=True)
@@ -683,27 +773,17 @@ def recover_interrupted_restore(
                     422,
                     details={"previousDir": previous_dir.name},
                 )
-            try:
-                meta = json.loads(rollback_path.read_text(encoding="utf-8"))
-            except (OSError, ValueError) as exc:
-                raise BackupError(
-                    "BACKUP_INVALID",
-                    f"恢复回退清单 {_ROLLBACK_FILENAME} 损坏: {exc}",
-                    422,
-                    details={"previousDir": previous_dir.name},
-                ) from exc
-            if not isinstance(meta, dict) or not isinstance(meta.get("existedBefore"), dict):
-                raise BackupError(
-                    "BACKUP_INVALID",
-                    f"恢复回退清单 {_ROLLBACK_FILENAME} 缺少 existedBefore。",
-                    422,
-                    details={"previousDir": previous_dir.name},
-                )
+            # One shared reader, so the online restore's record is read here too, and a
+            # shape it cannot check is refused — reading a missing key as "it was not
+            # there" is how a recovery deletes a live database.
+            existed_before = read_rollback_record(
+                rollback_path, data_root=data_root, database_file=target_db
+            )
             residue = _rollback_target(
                 data_root=data_root,
                 target_db=target_db,
                 previous_dir=previous_dir,
-                existed_before=dict(meta["existedBefore"]),
+                existed_before=existed_before,
             )
             if residue:
                 raise BackupError(

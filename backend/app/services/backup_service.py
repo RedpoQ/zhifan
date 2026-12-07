@@ -1,72 +1,55 @@
 """Consistent backup and restore of the SQLite database plus its file resources.
 
-Contract: `docs/ARCHITECTURE_CONTRACT.md` §6 and the implementation plan §5.6.
+Contract: `docs/ARCHITECTURE_CONTRACT.md` §6, implementation plan §5.6. The 0.1
+`restore_backup` entry point is disabled: the implementation below is unreachable
+through it, and its verified file/database round-trip runs only in the sandbox CLI at
+`backend/scripts/verify_backup_restore.py`.
 
-The 0.1 `restore_backup` entry point is intentionally disabled; the implementation
-below remains in place but cannot be reached through this public service function.
-Its verified file/database round-trip is exercised only by the sandbox CLI at
-`backend/scripts/verify_backup_restore.py`; the product restore entry point remains disabled.
+A Zhifan installation is *two* stores — `index/zhifan.sqlite3` and the sidecar files
+under `documents/<document_id>/` (plus the legacy `wrong_questions/` export directory)
+— with no shared transaction: a backup is meaningful only if both are captured at one
+instant, a restore only if both are put back together. Ordering rules (the
+contract's "staging → atomic rename → then commit the row, cleaning the artifact"):
 
-A Zhifan installation is *two* stores: `index/zhifan.sqlite3` and the sidecar files
-under `documents/<document_id>/` (plus the legacy `wrong_questions/` export
-directory). They share no transaction, so a backup is only meaningful if both
-are captured at one instant and a restore only if both are put back together.
-
-Ordering rules this module implements (the contract's "staging → atomic rename →
-then commit the database row, cleaning the published artifact on failure"):
-
-* **backup**: build the whole artifact in `.<id>.staging` on the same filesystem
-  → `os.replace` to the final name (atomic publish) → insert the ledger row. If
-  the ledger insert fails, the published directory is removed, so `backups`
-  never names a directory that does not exist.
-* **restore**: verify the artifact (manifest, every file hash, `integrity_check`,
+* **backup**: build the artifact in `.<id>.staging` on the same filesystem →
+  `os.replace` to the final name → insert the ledger row; a failed insert removes the
+  published directory, so `backups` never names a missing one.
+* **restore**: verify the artifact (manifest, every hash, `integrity_check`,
   documents↔directories) → stage it next to the data root → rename every live
-  file-resource directory aside, rename the staged ones in, then commit the
-  database by copying the artifact database over the live file with SQLite's
-  backup API → run the startup migrations on it. Any failure in that window puts
-  the previous database and the previous file-resource directories back before
-  re-raising, so a failed restore leaves the installation exactly as it was —
-  including the case where there was nothing there to begin with (that is what
-  `existedBefore` in `ROLLBACK.json` is for).
+  file-resource directory aside and the staged ones in → commit the database with
+  SQLite's backup API → run startup migrations. Any failure in that window puts the
+  previous database and directories back before re-raising, including when there was
+  nothing there before (`existedBefore` in `ROLLBACK.json`).
 
-Scope rules: the snapshot covers `FILE_RESOURCE_DIRS` only, and a symlink or
-Windows junction inside them is **refused rather than followed** — following one
-would copy a file that is not part of this data root into the backup. Every
-refused entry is named in the manifest (`rejectedLinks`) instead of disappearing.
+The snapshot covers `FILE_RESOURCE_DIRS` only, and a symlink or Windows junction
+inside them is **refused rather than followed** — following one would copy a foreign
+file into the backup; each refused entry is named in the manifest (`rejectedLinks`)
+instead of disappearing. `consistent` describes the captured snapshot as a whole
+(row↔directory set, every original file present, every path inside it captured);
+`verified` is false whenever any problem was found, so a caller cannot mistake "the
+manifest hashes match" for "this snapshot is usable". A restore is
+refused when the snapshot cannot be trusted as a whole — manifest or database hash
+mismatch, `integrity_check` not ok, `documentRowsMatchDirs` false (restoring would
+spread a row/directory mismatch), or a non-empty `PRAGMA foreign_key_check`
+(`BACKUP_FOREIGN_KEYS`: publishing a database that disagrees with itself would replace a
+working installation with a broken one). Creation refuses that mismatch as well
+(`BACKUP_INCONSISTENT`). An incomplete snapshot — a missing original file, or a path no
+captured directory covers — is reported through `verified: false` and `problems` and
+stays restorable: refusing it would lock a user out of the only backup they have.
 
-Honesty rules: `consistent` and `verified` answer different questions.
-`consistent` describes the captured snapshot as a whole (row↔directory set,
-every document's original file present, every referenced path inside a captured
-directory). `verified` is false whenever any problem was found, so a caller
-cannot mistake "the manifest hashes match" for "this snapshot is usable".
-
-What refuses a restore, and what only warns: a restore is refused when the
-snapshot cannot be trusted as a whole — manifest or database hash mismatch,
-`integrity_check` not ok, `documentRowsMatchDirs` false (restoring would spread
-a row/directory mismatch), or a non-empty `PRAGMA foreign_key_check`
-(`BACKUP_FOREIGN_KEYS`: publishing a database that disagrees with itself would
-replace a working installation with a broken one). An incomplete snapshot — a
-document whose original file is missing, or a referenced path that no captured
-directory covers — is reported through `verified: false` and `problems` and can
-still be restored, because refusing it would lock a user out of the only backup
-they have.
-
-Disk failures are domain errors: `ENOSPC`/`EDQUOT` becomes `BACKUP_NO_SPACE`
-(HTTP 507) and any other filesystem `OSError` becomes `BACKUP_IO_ERROR`, so the
-API never answers a bare 500 without a code.
-
-Boundaries: this module never rewrites domain rows (no attempt, revision, sealed
-version or document identity is touched); reads use read-only connections and
-never write, migrate or repair; nothing here runs on a GET path.
-
-Known limits, stated instead of papered over: a crash *between* the renames
-leaves a `.<ts>.restore-previous` directory behind. The next restore refuses to
-run until that directory is dealt with (`BACKUP_RESTORE_PENDING`) rather than
-guessing which half is current, and the directory's `ROLLBACK.json` names exactly
-what has to be put back. Nothing here stops other writers from writing during a
-restore; the caller owns that, and a write committed inside the swap window is
-lost (a known, unfixed product gap).
+Disk failures are domain errors: `ENOSPC`/`EDQUOT` becomes `BACKUP_NO_SPACE` (HTTP
+507) and any other filesystem `OSError` becomes `BACKUP_IO_ERROR`, so the API never
+answers a bare 500 without a code. Boundaries: no domain row is rewritten (no attempt,
+revision, sealed version or document identity); reads are read-only and never write,
+migrate or repair; nothing runs on a GET path. Known limits, stated plainly: a crash
+*between* the renames leaves a `.<ts>.restore-previous` directory behind, and the next
+restore refuses to run (`BACKUP_RESTORE_PENDING`) rather than guessing which half is
+current; that directory's `ROLLBACK.json` names exactly what to put back — one shape,
+built by `build_rollback_record`, so both restore paths act on each other's record and
+anything else is refused instead of interpreted. Writers are not stopped during a
+restore: the caller owns that, and a write inside the swap window is lost.
 """
+
 from __future__ import annotations
 
 import errno
@@ -96,6 +79,10 @@ STAGING_PREFIX = "."
 RESTORE_STAGING_PREFIX = ".restore-staging-"
 RESTORE_PREVIOUS_PREFIX = ".restore-previous-"
 ROLLBACK_NAME = "ROLLBACK.json"
+#: Version of the ``ROLLBACK.json`` shape. Both restore implementations write and
+#: read it through `build_rollback_record` / `read_rollback_record`, so the record
+#: one of them leaves behind is always the record the other one understands.
+ROLLBACK_FORMAT_VERSION = 1
 #: Filesystem errnos that mean "the destination is out of room", not "a bug".
 SPACE_ERRORS = frozenset({errno.ENOSPC, errno.EDQUOT})
 #: How many foreign-key rows a refusal quotes before truncating.
@@ -287,6 +274,28 @@ def _is_inside(path: Path, root: Path) -> bool:
     except (OSError, ValueError):
         return False
     return True
+
+
+def build_rollback_record(
+    *, snapshot_id: str, data_root: Path, database_file: Path
+) -> dict[str, Any]:
+    """The one ``ROLLBACK.json`` shape, whichever restore path writes it.
+
+    Both restore paths write through here and the offline one validates the shape back,
+    so a record left by one is a record the other acts on rather than interprets. Keys
+    are data-root-relative, and the database is named by its real relative path: a
+    record saying ``"database": true`` cannot be checked against a data root at all.
+    """
+    return {
+        "formatVersion": ROLLBACK_FORMAT_VERSION,
+        "snapshotId": snapshot_id,
+        "startedAt": _now(),
+        "dataRoot": str(data_root),
+        "existedBefore": {
+            DB_RELPATH.as_posix(): database_file.is_file(),
+            **{name: (data_root / name).exists() for name in FILE_RESOURCE_DIRS},
+        },
+    }
 
 
 def _relative_to(path: Path, root: Path) -> str | None:
@@ -516,6 +525,15 @@ def create_backup(
             and not missing_sources
             and not anchor["uncovered"]
         )
+        if not consistency["documentRowsMatchDirs"]:
+            # Publishing a snapshot whose rows and directories already disagree only
+            # fills the backup list with an artifact a restore must refuse.
+            raise BackupError(
+                "BACKUP_INCONSISTENT",
+                "资料目录与数据库记录不一致，已放弃本次备份。",
+                422,
+                details=consistency,
+            )
         problems: list[dict[str, Any]] = []
         problems += [{"code": "BACKUP_MISSING_SOURCE", "path": p} for p in missing_sources]
         problems += [
@@ -949,15 +967,15 @@ def _restore_backup_for_sandbox(
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S")
     staging = data_root / f"{RESTORE_STAGING_PREFIX}{stamp}"
     previous = data_root / f"{RESTORE_PREVIOUS_PREFIX}{stamp}"
-    # What was actually here before this call. A failed restore has to put back
-    # exactly this, including "nothing": the previous version only restored what
-    # it found in `previous/`, so a restore into an empty root that failed still
-    # left a fresh database and a fresh documents/ behind while reporting that it
-    # had rolled back.
+    # What was actually here before this call, in the shared record shape: a failed
+    # restore has to put back exactly this, including "nothing" (the previous version
+    # only restored what `previous/` held, so a failed restore into an empty root left
+    # a fresh database and documents/ behind while reporting a rollback).
     db_relpath = DB_RELPATH.as_posix()
-    existed_before: dict[str, bool] = {db_relpath: database_file.is_file()}
-    for directory in FILE_RESOURCE_DIRS:
-        existed_before[directory] = (data_root / directory).exists()
+    rollback_record = build_rollback_record(
+        snapshot_id=identifier, data_root=data_root, database_file=database_file
+    )
+    existed_before = rollback_record["existedBefore"]
     try:
         # 1. Stage the artifact next to the data root (same filesystem).
         (staging / "index").mkdir(parents=True)
@@ -969,27 +987,9 @@ def _restore_backup_for_sandbox(
         (previous / "index").mkdir(parents=True)
         if database_file.is_file():
             repo.copy_database(database_file, previous / DB_RELPATH)
-        _write_json(
-            previous / ROLLBACK_NAME,
-            {
-                "createdAt": _now(),
-                "restoredFrom": identifier,
-                "databasePath": str(database_file),
-                "existedBefore": existed_before,
-                "previousDatabase": (previous / DB_RELPATH).as_posix(),
-                "previousDirectories": {
-                    directory: (previous / directory).as_posix()
-                    for directory in FILE_RESOURCE_DIRS
-                    if existed_before[directory]
-                },
-                "instructions": (
-                    "Copy previousDatabase over databasePath, move each "
-                    "previousDirectories entry back to its literal name, and remove "
-                    "any directory listed as false in existedBefore. That restores "
-                    "the state from before the interrupted restore."
-                ),
-            },
-        )
+        # The same record, so the offline recovery path reads exactly what this path
+        # wrote: the database by its relative path, the directories by name.
+        _write_json(previous / ROLLBACK_NAME, rollback_record)
     except OSError as exc:
         shutil.rmtree(staging, ignore_errors=True)
         shutil.rmtree(previous, ignore_errors=True)
