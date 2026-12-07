@@ -11,6 +11,7 @@ import {
   importMaterialToWorkbench,
   type ImportPhase,
 } from '@/components/workspace/import-material'
+import { isCancellation } from '@/lib/cancellation'
 import { getTodayReviews, type TodayReviews } from '@/lib/clients/release'
 import {
   listReviewSessions,
@@ -319,7 +320,7 @@ export function TodayDeskPage() {
       if (!mountedRef.current) return
       navigate(target.path)
     } catch (reason: unknown) {
-      if (reason instanceof DOMException && reason.name === 'AbortError') return
+      if (isCancellation(reason)) return
       if (!mountedRef.current) return
       setQuickStartError(describeError(reason, '导入资料失败，请检查文件格式后重试'))
     } finally {

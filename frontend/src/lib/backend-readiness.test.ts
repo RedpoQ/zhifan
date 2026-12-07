@@ -130,6 +130,28 @@ describe('backend readiness gate', () => {
   })
 
   /**
+   * 同一条取消合同也管闸门自己：排队期间调用方取消（组件卸载、切换线程）结束时，
+   * 上层的取消判定必须认得它是取消，而不是一次真错误。
+   */
+  it('reports a cancelled queue wait in the same shape a browser abort has', async () => {
+    stubFetch()
+    const { readiness, transport } = await loadSubjects()
+
+    readiness.setBackendReadiness('pending')
+    const controller = new AbortController()
+    const held = transport
+      .getTransport()
+      .send({ method: 'GET', path: '/api/documents', signal: controller.signal })
+
+    await settle()
+    controller.abort()
+
+    const error = await held.then(() => null, (reason: unknown) => reason)
+    expect(error).toBeInstanceOf(DOMException)
+    expect(error).toMatchObject({ name: 'AbortError' })
+  })
+
+  /**
    * #511：等结论本身也必须有上限。结论本该由启动门在 `START_TIMEOUT_MS` 时写下，
    * 但启动门可能被卸载或者没能再挂载；那时若只靠 signal，排队请求就永远挂着。
    */

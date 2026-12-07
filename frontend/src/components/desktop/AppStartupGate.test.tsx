@@ -355,6 +355,84 @@ describe('AppStartupGate', () => {
     })
   })
 
+  /**
+   * R-11：重试必须是**一次全新的尝试**。
+   *
+   * 第一次尝试「自动拉起后端一次」这个事实若记在组件级 ref 上，它就会跨过重试继续
+   * 生效：点重试时 Rust 还报 `starting`（`shouldStart` 为假，不重复 start），随后它掉回
+   * `stopped`，轮询里的自动拉起又因为「本次尝试已经拉过」而被跳过。结果是后端明明已经
+   * 停了，闸门却再也拉不起它，只能在闪屏与超时页之间循环 15 s。
+   */
+  it('starts a stopped backend again after a retry instead of reusing the previous attempt’s single start', async () => {
+    vi.useFakeTimers()
+    // 第一次尝试：后端 stopped，闸门自动拉起一次；之后一直停在 starting。
+    getBackendStatus.mockResolvedValueOnce(
+      backendStatus({ running: false, healthy: false, status: 'stopped' }),
+    )
+    getBackendStatus.mockResolvedValue(
+      backendStatus({ running: false, healthy: false, status: 'starting' }),
+    )
+
+    renderGate()
+    await flush()
+    expect(startBackend).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(START_TIMEOUT_MS)
+    })
+    expect(gate()).toHaveAttribute('data-state', 'error')
+
+    // 报的是 starting，实际已经死了：重试之后它应当再被拉起一次。
+    getBackendStatus.mockResolvedValue(
+      backendStatus({ running: false, healthy: false, status: 'stopped' }),
+    )
+    fireEvent.click(retryButton())
+    await flush()
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS * 2)
+    })
+
+    expect(startBackend).toHaveBeenCalledTimes(2)
+  })
+
+  /**
+   * R-11：一笔永远不回话的状态读取不能把后续每一次重试都堵死。
+   *
+   * 桌面端的状态读取是一次没有截止时间的 Tauri 命令（`desktop-api.ts::getBackendStatus`）。
+   * 「读在途」若记在组件级 ref 上，第一次读到一半丢失，本次尝试的每一轮轮询都只能看见
+   * 「还在读」并跳过一次真正的读取；重试开的新尝试同样被它拦住，于是闸门再也读不到
+   * 后端状态，后端明明已就绪也进不去工作台。
+   */
+  it('keeps reading backend status after a retry when the previous read never answered', async () => {
+    vi.useFakeTimers()
+    let reads = 0
+    getBackendStatus.mockImplementation(() => {
+      reads += 1
+      // 第一笔永远不结束；之后的读取都正常。
+      if (reads === 1) return new Promise<desktopApi.BackendStatus>(() => undefined)
+      return Promise.resolve(backendStatus())
+    })
+
+    renderGate()
+    await flush()
+    expect(reads).toBe(1)
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(START_TIMEOUT_MS)
+    })
+    expect(gate()).toHaveAttribute('data-state', 'error')
+
+    fireEvent.click(retryButton())
+    await flush()
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS * 2)
+    })
+
+    expect(getBackendStatus.mock.calls.length).toBeGreaterThan(1)
+    await flush()
+    expect(screen.getByTestId('workspace')).toBeInTheDocument()
+  })
+
   it('shows the real status and recent logs in diagnostics', async () => {
     getBackendStatus.mockResolvedValue(
       backendStatus({

@@ -32,7 +32,6 @@ import {
   deriveStartupView,
   formatStartupDiagnostics,
   nextPollDelayMs,
-  type StartupGateFailure,
   type StartupView,
 } from '@/lib/desktop-startup'
 
@@ -53,6 +52,60 @@ import {
 
 export interface AppStartupGateProps {
   children: ReactNode
+}
+
+/**
+ * 一次启动尝试已经落定的结论。**互斥**是这里的重点：过去的四个布尔
+ * （`readFailed` / `startFailed` / `timedOut` / `slow`）可以同时为真，读失败会把
+ * 拉起失败盖掉，超时之后的一次读失败又会把超时页换成另一张失败页；判别联合让
+ * 「同一时刻只有一个结论」成为类型事实，不需要靠赋值顺序维持。
+ */
+type AttemptOutcome =
+  | { kind: 'waiting' }
+  | { kind: 'read-failed' }
+  | { kind: 'start-failed' }
+  | { kind: 'timed-out' }
+
+/**
+ * 一次启动尝试：结论 + 与结论正交的慢启动事实 + 它自己的 id。
+ *
+ * 为什么 `id` 在这里：所有「本次尝试」的在途事实（在途读、已经自动拉过后端）都以
+ * 它为准。重试换一个新 id，上一次尝试留下的东西就自动作废——这正是 R-11 里
+ * 「重试后卡住」的根因：那些事实原先记在不随重试变化的组件级 ref 上。
+ *
+ * `slow` 不进判别联合：慢启动是**已经等多久**，与结论正交（慢启动之后仍可能读失败）。
+ */
+interface Attempt {
+  readonly id: number
+  readonly outcome: AttemptOutcome
+  readonly slow: boolean
+}
+
+const WAITING: AttemptOutcome = { kind: 'waiting' }
+const FAILED_READ: AttemptOutcome = { kind: 'read-failed' }
+const TIMED_OUT: AttemptOutcome = { kind: 'timed-out' }
+
+const NEW_ATTEMPT: Attempt = { id: 0, outcome: WAITING, slow: false }
+
+/** 一次成功的读取清掉读失败；`starting` 说明上一次拉起已经生效，也清掉拉起失败。 */
+function afterSuccessfulRead(next: BackendStatus): (outcome: AttemptOutcome) => AttemptOutcome {
+  return (outcome) => {
+    if (outcome.kind === 'timed-out') return outcome
+    if (outcome.kind === 'read-failed') return WAITING
+    if (outcome.kind === 'start-failed' && next.status === 'starting') return WAITING
+    return outcome
+  }
+}
+
+/** 拉起失败。超时是本次尝试的终态，之后不再被改写——重试是唯一出口。 */
+function afterFailedStart(outcome: AttemptOutcome): AttemptOutcome {
+  return outcome.kind === 'timed-out' ? outcome : { kind: 'start-failed' }
+}
+
+/** 把一个结论写进尝试；结论没换一种就返回同一个对象，避免白渲染。 */
+function withOutcome(attempt: Attempt, map: (outcome: AttemptOutcome) => AttemptOutcome): Attempt {
+  const outcome = map(attempt.outcome)
+  return outcome.kind === attempt.outcome.kind ? attempt : { ...attempt, outcome }
 }
 
 function prefersReducedMotion(): boolean {
@@ -155,24 +208,27 @@ function DiagnosticsPanel({
 
 export function AppStartupGate({ children }: AppStartupGateProps) {
   const [status, setStatus] = useState<BackendStatus | null>(null)
-  const [slow, setSlow] = useState(false)
-  const [timedOut, setTimedOut] = useState(false)
-  const [readFailed, setReadFailed] = useState(false)
-  const [startFailed, setStartFailed] = useState(false)
+  // 本次尝试的结论 + 它自己的在途事实，全都挂在 `attempt.id` 上（见 `Attempt`）。
+  const [attempt, setAttempt] = useState<Attempt>(NEW_ATTEMPT)
   const [splashVisible, setSplashVisible] = useState(false)
   const [exitFading, setExitFading] = useState(false)
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false)
   // slow 态点「查看诊断」后才挂载诊断面板；初始阶段不出现诊断。
   const [diagnosticsRequested, setDiagnosticsRequested] = useState(false)
-  // 每次重试自增：重置慢启动/超时计时，并重启快退避轮询。
-  const [attempt, setAttempt] = useState(0)
   // 首屏数据批次结束后由 tracker 写入；记录事件发生在随之而来的渲染提交之后。
   const [settled, setSettled] = useState<StartupSettledOutcome | null>(null)
 
+  const attemptId = attempt.id
+
   const mountedRef = useRef(true)
-  const readingRef = useRef(false)
-  const startInFlightRef = useRef(false)
-  const startAttemptedRef = useRef(false)
+  // 「本次尝试的在途读」与「本次尝试已经自动拉过后端」都记 attempt id，而不是布尔：
+  // 重试换新 id，上一次尝试留下的在途事实（含一笔永远不回话的读）自然不再匹配，
+  // 不需要谁记得在重试时把它们逐个清掉。
+  const readInFlightRef = useRef<number | null>(null)
+  const autoStartedRef = useRef<number | null>(null)
+  // 单飞：同一时刻只允许一笔 `start_backend` 在途。按 attempt id 记账，所以它挡的
+  // 是同一次尝试里的重复点击，而不是以后每一次重试。
+  const startInFlightRef = useRef<number | null>(null)
   const splashVisibleRef = useRef(false)
   // 「首屏数据已就绪」诊断事件只记一次，重复渲染不重复记。
   // `frontend.workspace_visible` 不在这里：它由工作区框架自己的首帧提交记录（#493）。
@@ -236,28 +292,36 @@ export function AppStartupGate({ children }: AppStartupGateProps) {
       }, delay)
     }
 
+    /** 只改本次尝试的结论；attempt id 已经变了的迟来回调一律丢掉。 */
+    function conclude(map: (outcome: AttemptOutcome) => AttemptOutcome) {
+      setAttempt(current =>
+        current.id === attemptId ? withOutcome(current, map) : current,
+      )
+    }
+
     async function startIfStopped(next: BackendStatus) {
-      if (startInFlightRef.current || startAttemptedRef.current) return
+      if (startInFlightRef.current === attemptId) return
+      if (autoStartedRef.current === attemptId) return
       // Rust setup 已经拉起后端；starting 阶段只轮询，不重复 start。
       if (next.status !== 'stopped') return
 
-      startAttemptedRef.current = true
-      startInFlightRef.current = true
+      autoStartedRef.current = attemptId
+      startInFlightRef.current = attemptId
       try {
         await startBackend()
       } catch {
-        if (!cancelled) setStartFailed(true)
+        if (!cancelled) conclude(afterFailedStart)
       } finally {
-        startInFlightRef.current = false
+        if (startInFlightRef.current === attemptId) startInFlightRef.current = null
       }
     }
 
     async function poll() {
-      if (readingRef.current) {
+      if (readInFlightRef.current === attemptId) {
         scheduleNextPoll()
         return
       }
-      readingRef.current = true
+      readInFlightRef.current = attemptId
       let ready = false
       try {
         const next = await getBackendStatus()
@@ -275,20 +339,18 @@ export function AppStartupGate({ children }: AppStartupGateProps) {
             }, STARTUP_EXIT_DURATION_MS)
           }
           setStatus(next)
-          setReadFailed(false)
-          setStartFailed(false)
+          conclude(afterSuccessfulRead(next))
           return
         }
         setStatus(next)
-        setReadFailed(false)
-        // 只有真正有进展才清掉启动失败：stopped 说明 start_backend 没拉起服务。
-        if (next.status === 'starting') setStartFailed(false)
+        conclude(afterSuccessfulRead(next))
         void startIfStopped(next)
       } catch {
         if (cancelled) return
-        setReadFailed(true)
+        // 读失败只是本次尝试的一个结论：下一轮读成功就退出它（除非已经超时）。
+        conclude(() => FAILED_READ)
       } finally {
-        readingRef.current = false
+        if (readInFlightRef.current === attemptId) readInFlightRef.current = null
         if (!cancelled && !ready) {
           scheduleNextPoll()
         }
@@ -299,10 +361,14 @@ export function AppStartupGate({ children }: AppStartupGateProps) {
       if (!cancelled) setSplashVisible(true)
     }, STARTUP_REVEAL_DELAY_MS)
     slowTimer = window.setTimeout(() => {
-      if (!cancelled) setSlow(true)
+      if (!cancelled) {
+        setAttempt(current =>
+          current.id === attemptId && !current.slow ? { ...current, slow: true } : current,
+        )
+      }
     }, SLOW_THRESHOLD_MS)
     timeoutTimer = window.setTimeout(() => {
-      if (!cancelled) setTimedOut(true)
+      if (!cancelled) conclude(() => TIMED_OUT)
     }, START_TIMEOUT_MS)
 
     void poll()
@@ -312,10 +378,19 @@ export function AppStartupGate({ children }: AppStartupGateProps) {
       mountedRef.current = false
       stopTimers()
     }
-  }, [attempt])
+  }, [attemptId])
 
-  const failure: StartupGateFailure | null = readFailed ? 'read' : startFailed ? 'start' : null
-  const view = deriveStartupView({ status, slow, timedOut, failure })
+  const view = deriveStartupView({
+    status,
+    slow: attempt.slow,
+    timedOut: attempt.outcome.kind === 'timed-out',
+    failure:
+      attempt.outcome.kind === 'read-failed'
+        ? 'read'
+        : attempt.outcome.kind === 'start-failed'
+          ? 'start'
+          : null,
+  })
 
   // 数据请求闸门的唯一写入点：未就绪时业务请求排队，就绪后按序发出，启动失败时
   // 以一条可执行错误结束（不把注定失败的网络错误留在界面上）。
@@ -328,46 +403,52 @@ export function AppStartupGate({ children }: AppStartupGateProps) {
       setBackendReadiness('ready')
     } else {
       setBackendReadiness('failed')
-      // 只有**终态**失败才算「没有首屏数据」：轮询里的一次读失败（`readFailed`）
+      // 只有**终态**失败才算「没有首屏数据」：轮询里的一次读失败（`read-failed`）
       // 下一轮就可能就绪，提前记一个失败的 settled 会把指标截短。超时或拉起失败
       // 则不会再有数据，此时要记一次失败而不是沉默。
-      if (timedOut || startFailed) failStartupSettling()
+      const terminal =
+        attempt.outcome.kind === 'timed-out' || attempt.outcome.kind === 'start-failed'
+      if (terminal) failStartupSettling()
     }
-  }, [view.phase, timedOut, startFailed])
+  }, [view.phase, attempt.outcome])
 
   const handleRetry = useCallback(() => {
-    if (startInFlightRef.current) return
+    // 同一次尝试里的重复点击被这一条挡住；上一次尝试里那笔还在途的 start 不挡
+    // 这一次（Rust 的 `start_backend_internal` 对「已启动 / 正在启动」是幂等的）。
+    if (startInFlightRef.current === attemptId) return
 
     if (exitTimerRef.current !== undefined) {
       window.clearTimeout(exitTimerRef.current)
       exitTimerRef.current = undefined
     }
-    setSlow(false)
-    setTimedOut(false)
-    setReadFailed(false)
-    setStartFailed(false)
     setSplashVisible(false)
     setExitFading(false)
     setDiagnosticsOpen(false)
     setDiagnosticsRequested(false)
 
+    const nextId = attemptId + 1
     // starting 阶段（Rust 正在启动）不重复 start，只重新开始计时与轮询。
     const shouldStart = !(status?.running || status?.status === 'starting')
     if (shouldStart) {
-      startAttemptedRef.current = true
-      startInFlightRef.current = true
+      autoStartedRef.current = nextId
+      startInFlightRef.current = nextId
       void (async () => {
         try {
           await startBackend()
         } catch {
-          if (mountedRef.current) setStartFailed(true)
+          if (mountedRef.current) {
+            setAttempt(current =>
+              current.id === nextId ? withOutcome(current, afterFailedStart) : current,
+            )
+          }
         } finally {
-          startInFlightRef.current = false
+          if (startInFlightRef.current === nextId) startInFlightRef.current = null
         }
       })()
     }
-    setAttempt((value) => value + 1)
-  }, [status])
+    // 重试 = 一次全新的尝试：慢启动、超时、读失败、拉起失败的记账一次清空。
+    setAttempt({ id: nextId, outcome: WAITING, slow: false })
+  }, [attemptId, status])
 
   const toggleDiagnostics = useCallback(() => {
     setDiagnosticsOpen((prev) => !prev)

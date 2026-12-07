@@ -272,6 +272,31 @@ describe('ipc transport errors', () => {
       code: 'BACKEND_EXITED',
     })
   })
+
+  /**
+   * 取消对上层必须是**同一件事**。浏览器走 fetch abort，拿到的是
+   * `DOMException('AbortError')`；桌面走 IPC，Rust 以 `IPC_CANCELLED` 结束这次调用。
+   * 两者形状不同时，上层的取消判定（`session-store.ts::isAbort`）只认前者：桌面端
+   * 一次快速切换学习线程会被当成真错误写进状态（预览被清空、显示「请求已取消」）。
+   *
+   * 这里钉的是传输层产出的形状，不是每个调用点各加一个分支：形状对上以后，现有的
+   * 取消判定不用改就认得它。断言与上面 Web 取消那条同形（`name === 'AbortError'`）。
+   */
+  it('reports a cancelled request in the same shape a browser abort has', async () => {
+    mocks.isTauri = true
+    mocks.invokeIpc.mockReturnValue({
+      id: 'r1',
+      result: Promise.reject({ code: 'IPC_CANCELLED', message: 'request cancelled' }),
+    })
+    const { getTransport } = await loadTransport()
+
+    const error = await getTransport()
+      .send({ method: 'GET', path: '/api/agent/learning-context' })
+      .then(() => null, (reason: unknown) => reason)
+
+    expect(error).toBeInstanceOf(DOMException)
+    expect(error).toMatchObject({ name: 'AbortError' })
+  })
 })
 
 /**

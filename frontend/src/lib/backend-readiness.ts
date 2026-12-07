@@ -12,6 +12,7 @@
  * 启动门挂载后才会把它推成 `pending`。
  */
 
+import { requestCancelledError } from './cancellation'
 import { REQUEST_BUDGET_MARGIN_MS } from './request-timeouts'
 import { START_TIMEOUT_MS } from './desktop-startup'
 
@@ -19,8 +20,6 @@ export type BackendReadiness = 'pending' | 'ready' | 'failed'
 
 /** 启动失败时排队请求的结束方式：一句可执行的话，不是网络错误原文。 */
 export const BACKEND_NOT_READY_MESSAGE = '本地服务未能就绪，请重试启动后再操作。'
-/** 等待期间调用方自己取消（组件卸载、切换页面）。 */
-export const REQUEST_CANCELLED_MESSAGE = '请求已取消'
 
 /**
  * 排队请求等结论的上限。
@@ -77,7 +76,7 @@ export function setBackendReadiness(next: BackendReadiness): void {
 export function awaitBackendReady(signal?: AbortSignal): Promise<void> {
   if (readiness === 'ready') return Promise.resolve()
   if (readiness === 'failed') return Promise.reject(new Error(BACKEND_NOT_READY_MESSAGE))
-  if (signal?.aborted) return Promise.reject(new Error(REQUEST_CANCELLED_MESSAGE))
+  if (signal?.aborted) return Promise.reject(requestCancelledError())
 
   return new Promise<void>((resolve, reject) => {
     let timer: ReturnType<typeof setTimeout> | undefined
@@ -91,7 +90,8 @@ export function awaitBackendReady(signal?: AbortSignal): Promise<void> {
     function onAbort() {
       waiters.delete(waiter)
       detach()
-      reject(new Error(REQUEST_CANCELLED_MESSAGE))
+      // 排队期间的取消与传输层的取消是同一件事（`lib/cancellation.ts`）：上层只做一次判定。
+      reject(requestCancelledError())
     }
     function onCeiling() {
       timer = undefined

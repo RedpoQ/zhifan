@@ -45,6 +45,7 @@ import type {
   TeachingMode,
 } from '@/lib/clients/agent'
 import { modelGuidance } from '@/lib/model-guidance'
+import { isCancellation } from '@/lib/cancellation'
 import { AgentRunTracker, type RunTrackerSnapshot } from '@/lib/clients/agent-runs'
 import {
   UNDELIVERED_REQUEST_MESSAGE,
@@ -410,10 +411,6 @@ function describeRunError(reason: unknown): string {
     }
   }
   return reason instanceof Error && reason.message ? reason.message : '请求失败，请稍后重试'
-}
-
-function isAbort(reason: unknown): boolean {
-  return reason instanceof DOMException && reason.name === 'AbortError'
 }
 
 type SessionMemory = {
@@ -967,7 +964,7 @@ export function createAgentSessionStore(): AgentSessionStore {
         context: { selection, preview, loading: false, error: null, stale: false },
       })
     } catch (reason) {
-      if (isAbort(reason)) return
+      if (isCancellation(reason)) return
       patch({
         context: {
           selection,
@@ -1047,7 +1044,7 @@ export function createAgentSessionStore(): AgentSessionStore {
     } catch (reason) {
       if (ticket !== generation) return false
       // 关闭面板引起的中止不是用户可见的错误。
-      if (isAbort(reason)) return false
+      if (isCancellation(reason)) return false
       if (reason instanceof AgentApiError && reason.code === 'CONVERSATION_BUSY') {
         patch({
           blockedRunId: reason.runId,
@@ -1179,7 +1176,7 @@ export function createAgentSessionStore(): AgentSessionStore {
           reviewBasis: created.reviewBasis,
         }
       } catch (reason) {
-        if (ticket !== generation || isAbort(reason)) {
+        if (ticket !== generation || isCancellation(reason)) {
           return {
             ok: false,
             kind: 'failed',
@@ -1281,7 +1278,7 @@ export function createAgentSessionStore(): AgentSessionStore {
         await refreshTranscript()
         return { ok: true, runId: started.runId, conversationId: started.conversationId }
       } catch (reason) {
-        if (ticket !== generation || isAbort(reason)) {
+        if (ticket !== generation || isCancellation(reason)) {
           return {
             ok: false,
             kind: 'failed',
