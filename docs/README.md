@@ -135,8 +135,7 @@
 | 无模型学习的产品地位 | 采纳 `DEF-07` 与 [`ADR-ai-native-single-track`](decisions/ADR-ai-native-single-track.md)：只维护一条 AI 原生学习主线，取消无模型独立学习闭环承诺；确定性能力保留，入口与测试契约收敛在 `#278`（2026-11-30） | [DECISIONS.md](DECISIONS.md) |
 | 交互基准（原 issue `#133` 三栏定版） | 2026-11-29 裁决为 `state:归档候选`：旧三栏方案会推翻已合并的 #237，现行交互以 #216 A2 单视图三态为准 | [DECISIONS.md](DECISIONS.md) 2026-11-29 第 9 条 |
 | 主动教学与长期适配 | 2026-12-08 裁决；产品定义看 [PRODUCT_DEFINITION](PRODUCT_DEFINITION.md)，行为看 [PRD](PRD.md) §3.5，证据语义看 [LEARNING_MODEL_V1](LEARNING_MODEL_V1.md)；实现边界另见 §7.2 | [DECISIONS.md](DECISIONS.md) |
-
-本轮技术收敛**候选，待审查**：教学与正式判定见 [学习模型：教学和判定](LEARNING_MODEL_V1.md#13-llm-algorithms-and-agent)，执行见 [架构契约](ARCHITECTURE_CONTRACT.md)，实现差距见 [CURRENT_PRODUCT_SCOPE](CURRENT_PRODUCT_SCOPE.md)，取舍理由见 [DECISIONS.md](DECISIONS.md)。
+| 自适应教学技术原则 | 2026-12-08 产品负责人审查通过五轮原则。教学与正式判定以 [学习模型](LEARNING_MODEL_V1.md#13-llm-algorithms-and-agent) 为准；执行以 [架构契约](ARCHITECTURE_CONTRACT.md) 为准。已裁决不等于已实现，差距见 [CURRENT_PRODUCT_SCOPE](CURRENT_PRODUCT_SCOPE.md)；机制与验收未决项见 §7.2。 | [DECISIONS.md](DECISIONS.md) |
 
 ### 7.2 未裁决（裁决前不要选边）
 

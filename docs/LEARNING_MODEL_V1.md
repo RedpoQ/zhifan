@@ -1,6 +1,6 @@
 # Zhifan Learning Model v1
 
-> Status: **Design Freeze candidate accepted for the next product-validation cycle**
+> Status: **Canonical semantics; adaptive-teaching technical principles ratified on 2026-12-08.** Items explicitly left open below are not ratified mechanisms or evidence of implementation.
 >
 > This document defines the canonical learning-model semantics for Zhifan. It does **not** claim that the model is a scientific theory of cognition, and it does not imply that the current code already implements the model.
 

@@ -22,7 +22,7 @@
 | 学习语义、产品范围、已定决策 | `LEARNING_MODEL_V1.md`、`CURRENT_PRODUCT_SCOPE.md`、`DECISIONS.md` |
 
 **不定义产品语义**。`R1-005` 的 `validated` 长期展示方式仍待产品决定；`R1-014` 已有产品决定，但实现与验收未完成。
-实现与验收状态只在 [`CURRENT_PRODUCT_SCOPE.md`](CURRENT_PRODUCT_SCOPE.md) 维护；本合同定义工程职责与约束，不把候选规则当作已交付能力。
+实现与验收状态只在 [`CURRENT_PRODUCT_SCOPE.md`](CURRENT_PRODUCT_SCOPE.md) 维护；本合同定义工程职责与约束，不把已裁决的工程原则或候选机制当作已交付能力。
 
 ## 2. 模块所有权表
 
@@ -113,7 +113,7 @@
 | 生成式 HTML 预览（默认浏览器） | Tauri 壳 | 渲染进程**只传 HTML 文本**，没有 path/URL/文件名；壳决定缓存位置（`app_cache_dir()/explainer-preview`）与内容定址文件名，文档先过静态白名单结构校验，`canonicalize` 二次校验后才调壳侧 `open`；不新增 capability、不改 CSP、不存 artifact | `frontend/src-tauri/src/explainer_artifact.rs`、`explainer_html.rs`（命令在 `lib.rs`；前端入口 `src/lib/desktop-api.ts`、`src/lib/explainer-export.ts`；边界见 `docs/EXPLAINER_HTML_EXPORT.md`） |
 | 启动期副作用 | 后端启动钩子 | `init_database` → 桌面模式下的凭据迁移与配置应用。**不再 reconcile review tasks**：读路径不得写库（见 §6） | `backend/app/main.py` |
 
-### 2.4 统一教练的执行边界（候选规则，不是交付状态）
+### 2.4 统一教练的执行边界（已裁决原则，非交付状态）
 
 日常教学判断与正式判定的语义按 [学习模型 §13](LEARNING_MODEL_V1.md#13-llm-algorithms-and-agent)。Harness 负责受控执行：装配授权上下文、运行生命周期、工具准入、确认与预算；不成为第二套日常教学策略引擎。领域服务在同一事实所有者下校验、计算、写入或重放回执；模型言语、run 终态与工具回显不能替代业务提交。统一教练不要求合并模型调用入口；普通 run 与专用解释、出题、点评可分别存在，但应共享对象身份、条件和事实来源。
 
