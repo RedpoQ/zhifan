@@ -695,3 +695,147 @@ def test_cancel_that_arrives_before_its_call_is_never_executed(
     worker.send({"op": "call", "id": "list", "method": "GET", "path": "/api/goals"})
     goals = json.loads(worker.read()["body"])["goals"]
     assert goals == [], f"a cancelled request still wrote {goals}"
+
+
+# ---------------------------------------------------------------------------
+# Answer ordering: the flag is set before the answer can leave, not after
+# ---------------------------------------------------------------------------
+
+
+class _AnswerGate:
+    """The writer side of the caller's observation point.
+
+    The sink is what ``FrameWriter`` writes to, so parking a frame here parks it
+    exactly where the desktop's stdout pipe would receive it: the event loop
+    cannot get past ``await FrameWriter.send(...)`` while this blocks, so
+    "the frame is written but not yet readable" is a deterministic state rather
+    than a race the test hopes to hit.
+    """
+
+    def __init__(self) -> None:
+        self.armed = False
+        self.writing = threading.Event()
+        self.release = threading.Event()
+        self.frame: dict | None = None
+
+    def arm(self) -> None:
+        self.armed = True
+
+    def park(self, frame: dict) -> None:
+        if not self.armed or frame.get("op") not in ("result", "error"):
+            return
+        self.frame = frame
+        self.writing.set()
+        if not self.release.wait(timeout=30):
+            raise AssertionError("the test never released the parked answer frame")
+
+
+@pytest.mark.parametrize("answer", ["cancel", "timeout"])
+def test_the_answer_leaves_only_after_the_call_is_abandoned(
+    answer: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """置位在后、回答在前 is refused: no write may land once the caller can see the answer.
+
+    Both answers — the 499 of a cancel and the ``IPC_TIMEOUT`` of a declared
+    budget — are written by ``Worker._await_call`` while the handler thread is
+    still inside its own transaction. The subprocess drives in
+    ``test_ipc_cancelled_write.py`` cannot see the order, because they read the
+    frame and only then let the handler continue; by then the answer is out.
+
+    This drive holds the answer *inside the writer* and releases the handler's
+    COMMIT while it is still held. Nothing has reached the caller, so a write
+    that lands now is a write that committed after the caller was answered:
+    with ``abandon()`` after the ``send``, the row appears here.
+
+    Both ``WriteScope`` set points are covered: ``Worker._cancel`` abandons
+    before it cancels the task (whose 499 is sent from ``_await_call``), and the
+    timeout branch abandons before it writes ``IPC_TIMEOUT``.
+    """
+
+    from tests.ipc_write_support import (  # deferred: this module is its importee
+        CommitBarrier,
+        InProcessWorker,
+        booted_data_root,
+        call,
+        note_app,
+        note_facts,
+    )
+
+    database = booted_data_root(tmp_path)
+    app = note_app(monkeypatch, database)
+    barrier = CommitBarrier(monkeypatch)
+    gate = _AnswerGate()
+    note_id = f"note-answer-{answer}"
+    call_id = f"answer-{answer}"
+    baseline_key = f"baseline-{answer}"
+    update_key = f"update-{answer}"
+    baseline = {"currentRevision": 1, "revisions": [(1, baseline_key)]}
+
+    with InProcessWorker(app, monkeypatch, on_frame=gate.park) as worker:
+        ids = count()
+        call(
+            worker,
+            ids,
+            "POST",
+            "/api/notes",
+            json={
+                "noteId": note_id,
+                "title": "取消前的草稿",
+                "bodyMarkdown": "基线正文。",
+                "idempotencyKey": baseline_key,
+            },
+        )
+        assert note_facts(database, note_id) == baseline
+
+        barrier.arm()
+        gate.arm()
+        request = {
+            "op": "call",
+            "id": call_id,
+            "method": "PUT",
+            "path": f"/api/notes/{note_id}",
+            "json": {
+                "expectedRevision": 1,
+                "idempotencyKey": update_key,
+                "title": "取消后的标题",
+                "bodyMarkdown": "这条正文只有在这次调用没有被放弃时才应该出现。",
+            },
+        }
+        if answer == "timeout":
+            request["timeoutMs"] = 250
+        worker.send(request)
+
+        assert barrier.arrived.wait(timeout=30), (
+            "the handler never reached its commit, so this drive proved nothing"
+        )
+        if answer == "cancel":
+            worker.send({"op": "cancel", "id": call_id})
+        # The declared budget answers on its own.
+
+        # The answer is written and the caller still cannot have read it.
+        assert gate.writing.wait(timeout=30), "the worker never wrote an answer"
+        assert gate.frame is not None
+        assert gate.frame["id"] == call_id, gate.frame
+
+        # Let the parked COMMIT run while the answer is still held. If the flag
+        # were set only after the send returned, this commit would land.
+        barrier.release.set()
+        assert barrier.finished.wait(timeout=30), "the parked commit never settled"
+        barrier.disarm()
+        landed = note_facts(database, note_id)
+
+        gate.release.set()
+        frame = worker.read(timeout=30)
+        assert frame["id"] == call_id, frame
+        if answer == "cancel":
+            assert frame["op"] == "result" and frame["status"] == 499, frame
+        else:
+            assert frame["op"] == "error", frame
+            assert frame["error"]["code"] == "IPC_TIMEOUT", frame
+
+    assert landed == baseline, (
+        "a write committed while the caller was being answered; the abandon flag "
+        f"is set after the frame left: {landed}"
+    )
+    assert barrier.outcome == "WriteAbandoned", barrier.outcome
+    assert barrier.calls == 1, barrier.calls

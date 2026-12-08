@@ -12,7 +12,7 @@ from pathlib import Path
 from queue import Empty, Queue
 from threading import Thread
 
-from . import migrations, wal_conversion
+from . import migrations, wal_conversion, write_scope
 
 
 def get_default_data_dir() -> Path:
@@ -304,7 +304,7 @@ BUSY_TIMEOUT_SECONDS = 5.0
 def get_connection(db_path: Path | None = None, *, create: bool = True) -> sqlite3.Connection:
     target_path = Path(db_path) if db_path is not None else get_default_database_path()
     database = target_path if create else target_path.resolve().as_uri() + "?mode=rw"
-    connection = sqlite3.connect(database, uri=not create, timeout=BUSY_TIMEOUT_SECONDS)
+    connection = sqlite3.connect(database, uri=not create, timeout=BUSY_TIMEOUT_SECONDS, factory=write_scope.WriteGuardedConnection)
     try:
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA foreign_keys = ON;")

@@ -80,7 +80,24 @@ React  --Tauri command-->  Rust  --stdio NDJSON-->  Python worker  --ASGITranspo
 {"op":"cancel","id":"..."}
 ```
 
-尽力取消；被取消的请求仍必须回一条 `result`（`status` 499）或 `error`。
+被取消的请求仍必须回一条 `result`（`status` 499）或 `error`。回答**不是**取消生效的全部内容：调用方收到
+499 或 `IPC_TIMEOUT` 之后，这次调用的写入按下面两条结算（`docs/ARCHITECTURE_CONTRACT.md` §9.3）：
+
+- **已经 COMMIT 的事务保持提交。** 不回滚、不补偿、不因此产生第二次写。调用方没看到成功通常会重试：带
+  `idempotencyKey` 的路由重演那次提交并回原回执（`already_applied`）；不带幂等键的路由没有回执可查，
+  重试就是第二次写（`POST /api/documents/upload`，`backend/app/api/documents.py:73`）。
+- **尚未 COMMIT 的事务不得提交**，它的幂等回执一并不留。调用方的重试就是该请求的第一次生效。
+
+分界是 COMMIT 本身，不是答案发出的时刻：`cancel` 与超时先置位该调用的 abandon 旗标，再回 499 /
+`IPC_TIMEOUT`。旗标与提交边界只有一处所有者——`app/storage/write_scope.py` 持有旗标，
+`app/storage/database.py` 的提交边界在 COMMIT 前读它，命中就回滚。因此取消不必中断正在执行的 `sync def`
+线程（它们的工作线程收不到事件循环的取消），也不会碰已经提交的数据。
+
+桌面路径上**先回答的是 Rust**：`ipc_cancel_internal` 先以 `IPC_CANCELLED` 完成该请求（
+`frontend/src-tauri/src/lib.rs:2058`）再发 `cancel` 帧（`:2059`），硬超时同样是先发 `cancel` 帧（`:2035`）
+才返回 `IPC_TIMEOUT`（`:2046-2049`），§5 也以 Rust 侧第一次完成为准。所以从「Rust 已答」到「worker 读到
+`cancel` 帧」之间还有管道与调度的几毫秒窗口：这段时间里已经 COMMIT 的写入保持提交，abandon 旗标只能管到
+worker 读到 `cancel` 之后的未提交写入。这一段不可由 worker 单方收紧。
 
 ### 4.6 shutdown
 

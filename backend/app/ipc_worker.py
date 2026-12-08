@@ -171,12 +171,35 @@ class _TooLarge(Exception):
     pass
 
 
+def _write_scope():
+    """The abandon flag module, imported lazily.
+
+    This module claims fd 1 before any application module is imported, so the
+    storage package is reached on demand rather than at import time.
+    """
+    from app.storage import write_scope as module
+
+    return module
+
+
+class _InFlight:
+    """One in-flight call: its task, and the flag a cancel must abandon."""
+
+    __slots__ = ("task", "scope")
+
+    def __init__(self, task: asyncio.Task, scope: Any) -> None:
+        self.task = task
+        self.scope = scope
+
+
 class Worker:
     def __init__(self, app, writer: FrameWriter) -> None:
         self._app = app
         self._writer = writer
         self._client = None
-        self._tasks: dict[str, asyncio.Task] = {}
+        # One entry per in-flight call: the awaiting task and the write scope
+        # ``_cancel`` abandons before it answers the caller with 499.
+        self._tasks: dict[str, _InFlight] = {}
         # Ids cancelled before their call frame was read, in arrival order.
         self._cancelled: dict[str, bool] = {}
 
@@ -266,13 +289,16 @@ class Worker:
             return
         # Correlate cancellations with the request itself. The awaiting task
         # stays untracked so cancelling before it starts still yields a 499.
-        inner = asyncio.create_task(self._perform(call_id, message))
-        self._tasks[call_id] = inner
-        asyncio.create_task(self._await_call(call_id, message, inner))
+        scope = _write_scope().WriteScope()
+        inner = asyncio.create_task(self._perform(call_id, message, scope))
+        entry = _InFlight(inner, scope)
+        self._tasks[call_id] = entry
+        asyncio.create_task(self._await_call(call_id, message, entry))
 
     async def _await_call(
-        self, call_id: str, message: dict[str, Any], inner: asyncio.Task
+        self, call_id: str, message: dict[str, Any], entry: _InFlight
     ) -> None:
+        inner = entry.task
         timeout_ms = message.get("timeoutMs")
         timeout = (
             timeout_ms / 1000.0
@@ -285,6 +311,9 @@ class Worker:
             else:
                 response = await asyncio.wait_for(inner, timeout)
         except asyncio.TimeoutError:
+            # Same rule as cancel: the caller is answered now, so the write this
+            # handler has not committed yet must not land afterwards.
+            entry.scope.abandon()
             await self._writer.send(
                 {
                     "op": "error",
@@ -312,7 +341,7 @@ class Worker:
         else:
             await self._writer.send(response)
         finally:
-            if self._tasks.get(call_id) is inner:
+            if self._tasks.get(call_id) is entry:
                 self._tasks.pop(call_id, None)
 
     def _cancel(self, message: dict[str, Any]) -> None:
@@ -320,9 +349,12 @@ class Worker:
         if not isinstance(call_id, str) or not call_id:
             logging.error("malformed cancel frame")
             _exit(4)
-        task = self._tasks.get(call_id)
-        if task is not None:
-            task.cancel()
+        entry = self._tasks.get(call_id)
+        if entry is not None:
+            # Abandon first: the 499 below is what the caller sees, and a handler
+            # thread still inside its own transaction must not commit after it.
+            entry.scope.abandon()
+            entry.task.cancel()
             return
         # The cancel beat the call it belongs to onto the wire. Frames are
         # correlated by id alone, so dropping an unknown id here would let the
@@ -381,7 +413,9 @@ class Worker:
         content_type = file_spec.get("contentType") or "application/octet-stream"
         return {"data": data, "files": {"file": (name, content, content_type)}}
 
-    async def _perform(self, call_id: str, message: dict[str, Any]) -> dict[str, Any]:
+    async def _perform(
+        self, call_id: str, message: dict[str, Any], scope: Any
+    ) -> dict[str, Any]:
         path = message["path"]
         if not _valid_path(path):
             return {
@@ -406,7 +440,11 @@ class Worker:
                 "error": _protocol_error("IPC_INTERNAL", str(exc)),
             }
 
-        response = await self._client.request(message["method"], path, **kwargs)
+        # The scope is bound for the request only: Starlette copies this context
+        # into the thread that runs a ``sync def`` handler, which is where the
+        # commit boundary reads it (``app/storage/write_scope``).
+        with _write_scope().bound_scope(scope):
+            response = await self._client.request(message["method"], path, **kwargs)
         try:
             body = response.content.decode("utf-8")
             encoding = None
