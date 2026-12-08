@@ -165,9 +165,14 @@ def request_coach_review(body: CoachReviewRequest) -> CoachReviewResponse:
         raise _thread_error(exc) from exc
     try:
         # The thread's own bounded context (task, note, material, learning state)
-        # travels with the review, exactly as it does for an ordinary thread run.
+        # travels with the review, exactly as it does for an ordinary thread run -
+        # except its generic saved-answer block: this run sends the *precise*
+        # submission block it is reviewing (``coachReview.submissionText``), and two
+        # answer blocks would compete for the same "点评依据" role (#355).
         learning = learning_context.resolve_learning_context(
-            db_path=db_path, study_thread_id=plan.thread_id
+            db_path=db_path,
+            study_thread_id=plan.thread_id,
+            include_thread_submission=False,
         )
     except AgentError as exc:
         raise _http_error(exc) from exc

@@ -52,9 +52,12 @@ get_thread_bundle(thread_id: str, *, db_path: Path | str, checkpoint_limit: int 
 | 预览与 run stamp | `thread.revision`、`thread.conversationId`、`artifactNoteState.note.revision`、`checkpoints[].learnerQuote/evidenceQuote` 的指纹 |
 | 有界作品 | `artifactNoteState.status` + 作品正文（Agent 仍通过 `note_service.get_note` 读**当前**修订，`include_deleted=True`） |
 | 有界经过 | `checkpoints[]`（按 `createdAt`、`id` 倒序取最近 4 条；`learnerQuote`/`evidenceQuote`/`checkpointSummary`/`nextAction` 各截断到 240 字） |
+| 有界作答（#355） | `latestSubmission`（题面截断到 600 字；`answerText` 前 1 200 字 + 精确省略字数；`hints[].body` 最多 3 条各 240 字；`formalJudgement.result/source`） |
 | 作用域校验 | `sourceState.source.documentId/learningUnitId`、`thread.noteId` |
 
-`activeChallenge`、`latestSubmission`、排期与线程到期字段来自 bundle；普通线程投影没有把它们作为对应对象直接带入。范围内「最近一次」的自评或提示与用户指定的提交不是同一回事。专项复盘可按提交引用解析真源；详见 [CURRENT_PRODUCT_SCOPE](../CURRENT_PRODUCT_SCOPE.md)。
+`activeChallenge`、排期与线程到期字段来自 bundle；普通线程投影没有把它们作为对应对象直接带入。范围内「最近一次」的自评或提示与用户指定的提交不是同一回事。专项复盘可按提交引用解析真源；详见 [CURRENT_PRODUCT_SCOPE](../CURRENT_PRODUCT_SCOPE.md)。
+
+`latestSubmission` 是**唯一**一项例外（#355）：普通线程投影带它，作为 `ThreadContext.submission` 进入 run 的非可信上下文，由 `app/services/agent/thread_submission.py` 投影与渲染。接受条件只有一条：属于本线程、`challengeState == "submitted"`、题面与作答原文都存在；否则状态是 `unavailable`（不发任何原文，也不把 240 字的经过引用当成原答）。点评命令（coach review）用 `include_thread_submission=False` 解析，因为它自己发送精确的作答点评段，两段作答不能争同一个「点评依据」角色。
 
 ## 上下文选择原则（已裁决，非交付状态）
 
