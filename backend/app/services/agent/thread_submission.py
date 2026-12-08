@@ -20,8 +20,7 @@ Three rules are enforced here instead of at each caller:
   names another thread, a challenge that is not ``submitted``, or a row whose
   question or answer text is gone is ``unavailable``: no text is sent and nothing
   is reconstructed from the checkpoint copy;
-* **bounded, and honest about the bound**: the question and the answer keep their
-  head, and the exact number of characters the model does not receive is stated
+* **bounded, and honest about the bound**: the question keeps its head, the answer keeps its head and tail, and the exact number of characters the model does not receive is stated
   in the text itself;
 * **a verdict is quoted, never inferred**: an answer saved without one renders as
   ``未判定``. It is never shown as correct, and never as mastery.
@@ -41,11 +40,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Mapping
 
-#: The answer keeps its head: a wrong answer is wrong at its first wrong step, and
-#: 1 200 characters is room for a full sentence-level argument. Not derived from a
-#: provider context window - this adapter has no measured limit for the routed
-#: model, so the product states its own bound and says exactly what it cut.
+#: Keep both the learner's setup and conclusion without enlarging chat history.
 MAX_SUBMISSION_CHARS = 1_200
+ANSWER_HEAD_CHARS = 800
+ANSWER_TAIL_CHARS = MAX_SUBMISSION_CHARS - ANSWER_HEAD_CHARS
 #: The question the answer belongs to. Same role as the thread's problem
 #: statement, hence the same order of magnitude.
 MAX_SUBMISSION_PROMPT_CHARS = 600
@@ -53,7 +51,7 @@ MAX_SUBMISSION_PROMPT_CHARS = 600
 #: checkpoint quote window because these are hint rows, not learner quotes.
 MAX_SUBMISSION_HINTS = 3
 MAX_SUBMISSION_HINT_CHARS = 240
-SUBMISSION_TRUNCATION_MARK = "…（作答已截断，另有 {omitted} 字没有发送）"
+SUBMISSION_TRUNCATION_MARK = "\n…（作答中间有 {omitted} 字没有发送）…\n"
 PROMPT_TRUNCATION_MARK = "…（题目已截断）"
 HINT_TRUNCATION_MARK = "…（提示已截断）"
 
@@ -89,6 +87,7 @@ class ThreadSubmission:
     state: str
     prompt_id: str | None = None
     challenge_id: str | None = None
+    response_id: str | None = None
     prompt_body: str | None = None
     answer: str | None = None
     answer_truncated: bool = False
@@ -107,6 +106,7 @@ class ThreadSubmission:
             "state": self.state,
             "promptId": self.prompt_id,
             "challengeId": self.challenge_id,
+            "responseId": self.response_id,
             "promptBody": self.prompt_body,
             "answer": self.answer,
             "answerTruncated": self.answer_truncated,
@@ -141,12 +141,14 @@ def project_thread_submission(
         return ThreadSubmission(state=STATE_UNAVAILABLE)
     prompt_id = _text(raw.get("promptId"))
     challenge_id = _text(raw.get("challengeId"))
+    response_id = _text(raw.get("responseId"))
     question = _text(raw.get("promptBody"))
     answer = _text(raw.get("answerText"))
     if (
         _text(raw.get("challengeState")) != SUBMITTED
         or prompt_id is None
         or challenge_id is None
+        or response_id is None
         or question is None
         or answer is None
     ):
@@ -165,6 +167,7 @@ def project_thread_submission(
         state=STATE_READY,
         prompt_id=prompt_id,
         challenge_id=challenge_id,
+        response_id=response_id,
         prompt_body=_head(question, MAX_SUBMISSION_PROMPT_CHARS, PROMPT_TRUNCATION_MARK),
         answer=bounded,
         answer_truncated=truncated,
@@ -191,6 +194,7 @@ def render_thread_submission_lines(thread: Mapping[str, object]) -> list[str]:
     if _text(raw.get("state")) != STATE_READY:
         return [SECTION_UNAVAILABLE]
     lines = [SECTION_SUBMISSION]
+    lines.append(f"保存引用：题目 {raw['promptId']} / 作答 {raw['responseId']}")
     question = _text(raw.get("promptBody"))
     answer = _text(raw.get("answer"))
     if answer is None:  # a broken projection is not a saved answer
@@ -200,8 +204,8 @@ def render_thread_submission_lines(thread: Mapping[str, object]) -> list[str]:
     lines.append(f"用户原文作答：{answer}")
     if raw.get("answerTruncated") is True:
         lines.append(
-            f"注意：以上作答只发送了前 {raw.get('limitChars')} 字，后面另有 "
-            f"{raw.get('omittedChars')} 字你看不到；需要更多请让用户补充，不要假装读过全文。"
+            f"注意：以上作答保留开头 {ANSWER_HEAD_CHARS} 字和结尾 {ANSWER_TAIL_CHARS} 字，"
+            f"中间另有 {raw.get('omittedChars')} 字你看不到；需要更多请让用户补充，不要假装读过全文。"
         )
     lines.extend(_hint_lines(raw))
     lines.append(_verdict_line(raw))
@@ -258,10 +262,10 @@ def _verdict_line(raw: Mapping[str, object]) -> str:
 def _bounded_answer(answer: str) -> tuple[str, bool, int]:
     if len(answer) <= MAX_SUBMISSION_CHARS:
         return answer, False, 0
-    kept = answer[:MAX_SUBMISSION_CHARS]
+    head, tail = answer[:ANSWER_HEAD_CHARS], answer[-ANSWER_TAIL_CHARS:]
     omitted = len(answer) - MAX_SUBMISSION_CHARS
     return (
-        kept + SUBMISSION_TRUNCATION_MARK.format(omitted=omitted),
+        head + SUBMISSION_TRUNCATION_MARK.format(omitted=omitted) + tail,
         True,
         omitted,
     )
@@ -292,7 +296,7 @@ def _verdict(raw: object) -> tuple[str | None, str | None]:
     source = _text(raw.get("source"))
     if source not in JUDGEMENT_SOURCES:
         return None, None
-    if result not in (*JUDGED_RESULTS, UNKNOWN_RESULT):
+    if result != UNKNOWN_RESULT and (source != "app_judged" or result not in JUDGED_RESULTS):
         return None, None
     return result, source
 

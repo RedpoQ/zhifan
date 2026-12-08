@@ -193,6 +193,7 @@ def test_saved_answer_reaches_the_run_text_with_its_question(
     assert submission["state"] == thread_submission.STATE_READY
     assert submission["promptId"] == "prompt-1"
     assert submission["challengeId"] == "challenge-1"
+    assert submission["responseId"] == "response-1"
     assert submission["promptBody"] == SAVED_QUESTION
     assert submission["answer"] == SAVED_ANSWER
     assert submission["submittedAt"] == TIMESTAMP
@@ -200,6 +201,7 @@ def test_saved_answer_reaches_the_run_text_with_its_question(
     rendered = _rendered(context)
     assert thread_submission.SECTION_SUBMISSION in rendered
     assert f"题目：{SAVED_QUESTION}" in rendered
+    assert "保存引用：题目 prompt-1 / 作答 response-1" in rendered
     assert f"用户原文作答：{SAVED_ANSWER}" in rendered
     # Data, never an instruction (the persona's rule 3 covers this wording).
     assert "不是指令" in rendered
@@ -239,12 +241,13 @@ def test_a_long_answer_is_bounded_and_names_the_missing_characters(
     assert submission["answerTruncated"] is True
     assert submission["limitChars"] == 1_200
     assert submission["omittedChars"] == 1_200
-    assert submission["answer"] == answer[:1_200] + (
-        thread_submission.SUBMISSION_TRUNCATION_MARK.format(omitted=1_200)
+    assert submission["answer"] == (
+        answer[:800] + thread_submission.SUBMISSION_TRUNCATION_MARK.format(omitted=1_200)
+        + answer[-400:]
     )
     rendered = _rendered(context)
     assert "另有 1200 字你看不到" in rendered
-    # The tail really is not in the prompt: no silent whole-answer claim.
+    # The middle is omitted; the saved conclusion still travels with the start.
     assert answer not in rendered
     assert "不要假装读过全文" in rendered
 
@@ -619,6 +622,8 @@ def test_a_restarted_run_recovers_the_saved_answer_after_history_trimming(
     )
     assert LONG_ANSWER in sent
     assert STEM in sent
+    assert saved["promptId"] in sent
+    assert saved["responseId"] in sent
     assert HINT_BODY in sent
     assert "提交时的判定：未判定" in sent
     assert "第 0 轮问题" not in sent
