@@ -352,7 +352,9 @@ def _observation_facts(
     )
     body = str(observation["body"] or "")
     instrument = choice_instrument(question) if question is not None else None
-    card_prompt, card_options = _component_view(artifact, component_id)
+    card_prompt, card_options, card_material = _component_view(
+        artifact, component_id, include_material=not question_id and revision > 0
+    )
     prompt_text = (
         str(question["stem"] or "")
         if question is not None
@@ -367,6 +369,7 @@ def _observation_facts(
         thread=thread,
         source_label=f"OpenUI 交互内容《{str(artifact['title'] or '').strip()}》",
         prompt=prompt_text,
+        card_material=card_material,
         options=options_text,
         answer=body,
         verdict=(
@@ -478,18 +481,11 @@ def _openui_verdict(
 
 
 def _component_view(
-    artifact: Mapping[str, Any], component_id: str
-) -> tuple[str | None, list[dict[str, str]]]:
-    """The prompt and declared options of one component, as the card stored them.
-
-    A best-effort read of the card's own document tree, used only when the card is
-    not bound to a stored question (nothing else describes the question the learner
-    answered). Anything unexpected yields ``(None, [])`` — the review then says the
-    prompt is unavailable instead of guessing one.
-    """
-
+    artifact: Mapping[str, Any], component_id: str, *, include_material: bool
+) -> tuple[str | None, list[dict[str, str]], str | None]:
+    """Read the referenced control, without treating card prose as a formal question."""
     if not component_id:
-        return None, []
+        return None, [], None
     raw = artifact.get("document_json")
     document = load_json(raw, None) if isinstance(raw, str) else raw
     nodes = document if isinstance(document, list) else None
@@ -501,7 +497,7 @@ def _component_view(
             continue
         props = node.get("props")
         if not isinstance(props, Mapping):
-            return None, []
+            return None, [], None
         prompt = props.get("prompt") or props.get("label") or props.get("title")
         options: list[dict[str, str]] = []
         raw_options = props.get("options")
@@ -521,8 +517,33 @@ def _component_view(
         return (
             prompt.strip() if isinstance(prompt, str) and prompt.strip() else None,
             options,
+            _card_material(nodes, node) if include_material else None,
         )
-    return None, []
+    return None, [], None
+
+
+def _card_material(nodes: list, target: Mapping[str, Any]) -> str | None:
+    # Exact two-block exercise: visible prose, then its only answer control.
+    # Do not guess which display, hint or question belongs to a larger exercise.
+    if (
+        len(nodes) != 2 or nodes[1] is not target
+        or target.get("component") not in ("choice", "shortAnswer")
+    ):
+        return None
+    display = nodes[0]
+    if not isinstance(display, Mapping) or display.get("component") != "markdown":
+        return None
+    props = display.get("props")
+    material = props.get("text") if isinstance(props, Mapping) else None
+    if not isinstance(material, str) or not material.strip():
+        return None
+    # Keep SQL comments, code indentation and table rows intact. A prefix alone
+    # can change the exercise, so report an omitted block rather than cropping it.
+    if len(material) <= MAX_PROMPT_CHARS:
+        quoted = "\n".join("> " + line for line in material.splitlines())
+        if len(quoted) <= MAX_PROMPT_CHARS:
+            return quoted
+    return "（超出长度上限，本次未提供）"
 
 
 def _artifact_in_thread(
@@ -661,6 +682,7 @@ def _render_facts(
     verdict: str,
     hint_used: bool,
     review_basis: str,
+    card_material: str | None = None,
 ) -> str:
     """The saved facts as the data section the prompt carries."""
 
@@ -670,6 +692,8 @@ def _render_facts(
         f"来源：{source_label}",
         f"题面：{_clip(prompt, MAX_PROMPT_CHARS) or '（未保存题面）'}",
     ]
+    if card_material:
+        lines.append(f"卡片显示材料（非正式题干）：\n{card_material}")
     if options:
         lines.append(f"选项：{_clip(options, MAX_OPTIONS_CHARS)}")
     lines.append(f"学习者已提交的作答：{_clip(answer, MAX_ANSWER_CHARS) or '（未保存内容）'}")

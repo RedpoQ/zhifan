@@ -438,12 +438,15 @@ def _artifact(
     *,
     bound: bool,
     question_id: str | None = None,
+    document: list[dict] | None = None,
 ) -> dict:
     run_id = _thread_run(services, thread)
     return artifact_service.create_artifact(
         kind="openui",
         title="因果链判断",
-        document=[{"id": "q1", "component": "choice", "props": {"prompt": "因果方向"}}],
+        document=document if document is not None else [
+            {"id": "q1", "component": "choice", "props": {"prompt": "因果方向"}}
+        ],
         raw="[]",
         sources=[],
         catalog_version=1,
@@ -607,6 +610,57 @@ def test_openui_observation_without_a_verdict_is_pending_judgement(
     assert marker["recommendationKind"] in ("practice_question", "explain_step")
     if marker["recommendationKind"] == "explain_step":
         assert "最不确定" in marker["explainPrompt"]
+
+
+@pytest.mark.parametrize("shape", ["simple", "long", "two_questions", "hint", "bound"])
+def test_openui_review_reads_only_unambiguous_unbound_card_material(
+    db_path: Path, services, api: TestClient, shape: str
+) -> None:
+    thread = _thread(db_path)
+    sql = (
+        "users: 1, 2, 3; orders: (1, paid), (2, void)\n"
+        "SELECT u.id, o.status FROM users u LEFT JOIN orders o -- filter here\n"
+        "ON u.id=o.uid AND o.status='paid'"
+    )
+    options = ["2 行 (1,paid),(2,NULL)", "3 行 (1,paid),(2,NULL),(3,NULL)"]
+    material = sql if shape != "long" else sql + "x" * 1000
+    block = {"id": "data", "component": "markdown", "props": {"text": material}}
+    choice = {"id": "q1", "component": "choice", "props": {"prompt": "选一个", "options": options}}
+    blocks = [block, choice]
+    if shape == "two_questions":
+        blocks.append({"id": "q2", "component": "shortAnswer", "props": {"prompt": "为什么？"}})
+    if shape == "hint":
+        blocks[0] = {"id": "data", "component": "hint", "props": {"summary": "提示", "body": sql}}
+    bound = shape == "bound"
+    card = _artifact(db_path, services, thread, bound=bound, document=blocks)
+    submitted = _submit_card(db_path, card, answer=(
+        {"kind": "choice", "selectedOptionKeys": ["B"]} if bound
+        else {"kind": "choice", "optionIndex": 0}
+    ))
+    # A FakeRuntime serves one run; the setup turn created the card.
+    review_runtime = FakeRuntime(mode="script", script=(text(REVIEW_REPLY),))
+    services.runtimes.register(review_runtime)
+    response = _review(
+        api, thread, kind="openui_observation",
+        observationId=submitted["observation"]["id"], artifactId=card["artifactId"],
+    )
+    assert response.status_code == 202, response.text
+    [request] = review_runtime.start_requests
+    facts = request.context["coachReview"]["submissionText"]
+    assert ("LEFT JOIN" in facts) == (shape == "simple")
+    if shape == "simple":
+        assert "卡片显示材料" in facts and "题面：选一个" in facts
+        assert sql.splitlines()[0] in facts and "filter here\n> ON" in facts
+    if shape == "long":
+        assert "超出长度上限" in facts
+    if bound:
+        assert "图 3 的因果方向是甲到乙" in facts and "未通过（错误）" in facts
+    else:
+        assert response.json()["reviewBasis"] == "pending_judgement"
+        assert "1. " + options[0] in facts and "学习者已提交的作答：选项 #1" in facts
+        assert "作答前是否看过提示：否" in facts
+        assert _count(db_path, "SELECT COUNT(*) FROM answer_attempts") == 0
+        assert _count(db_path, "SELECT COUNT(*) FROM fsrs_cards") == 0
 
 
 def test_openui_observation_with_a_committed_verdict_is_judged(
