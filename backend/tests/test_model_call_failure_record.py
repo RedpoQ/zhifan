@@ -12,9 +12,14 @@ Nothing secret may ride along: no prompt text, no reply text, no credential.
 
 from __future__ import annotations
 
+import json
 import logging
+import os
 import re
+import subprocess
+import sys
 from datetime import UTC, datetime
+from pathlib import Path
 
 import httpx
 import pytest
@@ -25,6 +30,9 @@ from app.services.llm_client import (
     LLMTimeoutError,
 )
 from app.services import model_budget, model_call_record
+from app.storage import database
+
+BACKEND_DIR = Path(__file__).resolve().parents[1]
 
 PROMPT_MARKER = "单元测试用的题干标记-PROMPT"
 CONTEXT_MARKER = "单元测试用的资料标记-CONTEXT"
@@ -542,3 +550,374 @@ def test_upstream_usage_text_cannot_print() -> None:
     # elapsed time is counted here too; text in its place is not a duration
     assert _fields(_line(elapsed_ms="12"))["elapsed_ms"] == model_call_record.UNKNOWN
     assert _fields(_line(elapsed_ms=True))["elapsed_ms"] == model_call_record.UNKNOWN
+
+
+# ---------------------------------------------------------------------------
+# the durable sink: the same line survives the process that wrote it (#545)
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture()
+def data_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """One isolated data root per test, injected at the single resolution point."""
+
+    monkeypatch.setattr(database, "get_default_data_dir", lambda: tmp_path)
+    return tmp_path
+
+
+#: A reader in a *fresh* process: it imports the module, resolves the data root
+#: from ``ZHIFAN_IPC_DATA_DIR`` and prints what it read. Nothing of the writing
+#: process survives into it, which is the whole claim of the sink.
+_READER_SNIPPET = """
+import json
+from app.services import model_call_record as record
+
+log = record.read_failure_records()
+print(json.dumps({
+    "state": log.state,
+    "skipped": log.skipped_lines,
+    "records": [dict(item) for item in log.records],
+    "path": str(record.failure_log_path()),
+}))
+"""
+
+
+def _read_in_a_new_process(data_root: Path) -> dict:
+    completed = subprocess.run(
+        [sys.executable, "-c", _READER_SNIPPET],
+        cwd=str(BACKEND_DIR),
+        env={**os.environ, "ZHIFAN_IPC_DATA_DIR": str(data_root)},
+        capture_output=True,
+        text=True,
+        timeout=180,
+    )
+    assert completed.returncode == 0, completed.stderr
+    return json.loads(completed.stdout.strip().splitlines()[-1])
+
+
+def _drive_one_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    """One failure through the real client, so the production writer is under test."""
+
+    reply = _truncated_reply()
+    monkeypatch.setattr(
+        "app.services.llm_client.httpx.Client",
+        lambda **kwargs: _FakeTransport(reply, **kwargs),
+    )
+    _call(_client(reply))
+
+
+def test_a_failure_is_readable_after_a_restart(
+    data_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#545's acceptance: entry, status, elapsed and finish_reason after a restart."""
+
+    _drive_one_failure(monkeypatch)
+
+    # Same assertion in this process first, so a failure below is about the
+    # restart and not about the write.
+    here = model_call_record.read_failure_records()
+    assert here.state == model_call_record.STATE_OK, here
+    assert len(here.records) == 1
+
+    there = _read_in_a_new_process(data_root)
+
+    assert there["path"] == str(model_call_record.failure_log_path())
+    assert there["state"] == model_call_record.STATE_OK
+    assert there["skipped"] == 0
+    assert len(there["records"]) == 1
+    record = there["records"][0]
+    assert record["status"] == "error"
+    assert record["entry"] == "question_generation"
+    assert record["model_id"] == "deepseek-v4-flash"
+    assert record["finish_reason"] == "length"
+    assert record["elapsed_ms"].isdigit()
+    assert record["position"] == "choices[0].message.content"
+
+
+def test_the_file_carries_no_prompt_no_reply_no_key_no_uuid(
+    data_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The same privacy boundary as the log line, now on disk."""
+
+    _drive_one_failure(monkeypatch)
+    plain = httpx.Response(
+        status_code=200,
+        content=REPLY_MARKER.encode(),
+        headers={"content-type": "text/plain"},
+        request=httpx.Request("POST", "https://api.deepseek.com/chat/completions"),
+    )
+    monkeypatch.setattr(
+        "app.services.llm_client.httpx.Client",
+        lambda **kwargs: _FakeTransport(plain, **kwargs),
+    )
+    with pytest.raises(LLMResponseError):
+        _client(plain).answer_with_context(
+            question=PROMPT_MARKER,
+            context=CONTEXT_MARKER,
+            budget=model_budget.QUESTION_GENERATION,
+        )
+
+    raw = model_call_record.failure_log_path().read_text(encoding="utf-8")
+
+    assert raw.count(f"{model_call_record.FAILURE_EVENT} ") == 2
+    for marker in (PROMPT_MARKER, CONTEXT_MARKER, KEY_MARKER, REPLY_MARKER):
+        assert marker not in raw
+    assert not re.search(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}", raw)
+    # Both lines are records of the one shape, not text that merely looks close.
+    readable = model_call_record.read_failure_records()
+    assert len(readable.records) == 2
+    assert readable.skipped_lines == 0
+
+
+def test_the_file_is_bounded_and_keeps_one_archive(
+    data_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Retention is a size cap plus one archive — no scheduler, no growth."""
+
+    cap = 900
+    monkeypatch.setattr(model_call_record, "MAX_FILE_BYTES", cap)
+    now = datetime.now(UTC)
+
+    def one(index: int) -> None:
+        model_call_record.record_failure(
+            entry="question_generation",
+            model_id="deepseek-v4-flash",
+            known_model_ids=CONFIGURED_MODEL_IDS,
+            started_at=now,
+            ended_at=now,
+            elapsed_ms=index,
+            reason="LLMResponseError",
+            position=model_call_record.POSITION_CONTENT,
+            finish_reason="length",
+        )
+
+    for index in range(30):
+        one(index)
+
+    target = model_call_record.failure_log_path()
+    archive = target.with_name(target.name + model_call_record.ARCHIVE_SUFFIX)
+    assert target.exists() and archive.exists()
+    assert sorted(path.name for path in target.parent.iterdir()) == [
+        target.name,
+        archive.name,
+    ]
+    total = target.stat().st_size + archive.stat().st_size
+    assert target.stat().st_size <= cap
+    assert total <= 2 * cap
+
+    log = model_call_record.read_failure_records(limit=1000)
+    assert log.state == model_call_record.STATE_OK
+    assert 0 < len(log.records) < 30
+    assert log.records[-1]["elapsed_ms"] == "29"
+    # Oldest first, so the window reads as a timeline and the oldest records are
+    # exactly what the cap dropped.
+    assert int(log.records[0]["elapsed_ms"]) > 0
+
+
+def test_reader_state_is_a_closed_vocabulary(data_root: Path) -> None:
+    """missing / empty / corrupt / unreadable are states, not empty lists."""
+
+    target = model_call_record.failure_log_path()
+
+    nothing = model_call_record.read_failure_records()
+    assert nothing.state == model_call_record.STATE_NO_SOURCE
+    assert nothing.state in model_call_record.FILE_STATES
+    assert nothing.records == ()
+    # A read does not create the directory it looked in.
+    assert not target.parent.exists()
+
+    target.parent.mkdir()
+    target.write_bytes(b"")
+    assert model_call_record.read_failure_records().state == model_call_record.STATE_EMPTY
+
+    target.write_text("not a record\nprovider_call status=error\n", encoding="utf-8")
+    corrupt = model_call_record.read_failure_records()
+    assert corrupt.state == model_call_record.STATE_CORRUPT
+    assert corrupt.records == ()
+    assert corrupt.skipped_lines == 2
+    # ... and the reader left the file exactly as it found it.
+    assert target.read_text(encoding="utf-8") == "not a record\nprovider_call status=error\n"
+
+    intact = _line()
+    target.write_text(f"garbage\n{intact}\n", encoding="utf-8")
+    mixed = model_call_record.read_failure_records()
+    assert mixed.state == model_call_record.STATE_OK
+    assert mixed.skipped_lines == 1
+    assert [record["entry"] for record in mixed.records] == ["question_generation"]
+
+    unreadable = target.with_name(target.name + model_call_record.ARCHIVE_SUFFIX)
+    unreadable.mkdir()
+    assert model_call_record.read_failure_records().state == (
+        model_call_record.STATE_UNREADABLE
+    )
+    # Every state the reader can answer is in the declared closed set.
+    assert model_call_record.FILE_STATES == {
+        model_call_record.STATE_OK,
+        model_call_record.STATE_EMPTY,
+        model_call_record.STATE_CORRUPT,
+        model_call_record.STATE_NO_SOURCE,
+        model_call_record.STATE_UNREADABLE,
+    }
+
+
+def test_a_write_that_cannot_land_never_raises(
+    data_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A diagnostics write must not turn one model failure into another."""
+
+    (data_root / model_call_record.DIAGNOSTICS_DIRNAME).write_text(
+        "a file where the directory should be", encoding="utf-8"
+    )
+    now = datetime.now(UTC)
+
+    line = model_call_record.record_failure(
+        entry="question_generation",
+        model_id="deepseek-v4-flash",
+        known_model_ids=CONFIGURED_MODEL_IDS,
+        started_at=now,
+        ended_at=now,
+        elapsed_ms=1,
+        reason="LLMResponseError",
+        position=model_call_record.POSITION_CONTENT,
+        finish_reason="length",
+    )
+
+    assert line.startswith(f"{model_call_record.FAILURE_EVENT} status=error ")
+    assert model_call_record.read_failure_records().state == (
+        model_call_record.STATE_NO_SOURCE
+    )
+
+
+def test_a_line_the_writer_could_not_produce_is_not_read_back(data_root: Path) -> None:
+    """One shape: the reader accepts exactly what the writer prints."""
+
+    target = model_call_record.failure_log_path()
+    target.parent.mkdir(parents=True)
+    good = _line()
+    overlong = good.replace(
+        "elapsed_ms=12", f"elapsed_ms={'9' * (model_call_record.MAX_FIELD_CHARS + 1)}"
+    )
+    duplicated = good.replace(" status=error", " status=error status=error")
+    target.write_text(f"{good}\n{overlong}\n{duplicated}\n", encoding="utf-8")
+
+    log = model_call_record.read_failure_records()
+
+    assert log.state == model_call_record.STATE_OK
+    assert len(log.records) == 1
+    assert log.skipped_lines == 2
+    assert [token.split("=")[0] for token in good.split(" ")][1:] == list(
+        model_call_record.RECORD_KEYS
+    )
+
+
+# ---------------------------------------------------------------------------
+# the review of 38401ac1: one shape means one shape on both sides
+# ---------------------------------------------------------------------------
+
+#: A ``str`` no UTF-8 encoder accepts (review S3). It can only arrive as
+#: ``model_id`` through a configuration value, which is exactly where the
+#: renderer's domain comes from — so this is the reachable repro, not a fuzzer
+#: string.
+LONE_SURROGATE_MODEL_ID = "a\ud800b"
+
+
+def test_a_value_utf8_cannot_encode_is_dropped_and_never_raised(
+    data_root: Path,
+) -> None:
+    """S3: an encoding failure may not change the outcome of the recorded call."""
+
+    now = datetime.now(UTC)
+    known = frozenset({LONE_SURROGATE_MODEL_ID})
+
+    line = model_call_record.record_failure(
+        entry="question_generation",
+        model_id=LONE_SURROGATE_MODEL_ID,
+        known_model_ids=known,
+        started_at=now,
+        ended_at=now,
+        elapsed_ms=1,
+        reason="LLMResponseError",
+        position=model_call_record.POSITION_CONTENT,
+    )
+
+    # The value is dropped, not printed: the line stayed printable ASCII.
+    assert _fields(line)["model_id"] == model_call_record.OUT_OF_DOMAIN
+    assert line.isascii() and len(line.splitlines()) == 1
+
+    # ... and the durable line is still readable, so the record was not lost.
+    log = model_call_record.read_failure_records()
+    assert log.state == model_call_record.STATE_OK
+    assert log.skipped_lines == 0
+    assert [record["model_id"] for record in log.records] == [
+        model_call_record.OUT_OF_DOMAIN
+    ]
+
+
+def test_a_config_value_the_reader_cannot_split_is_not_written(
+    data_root: Path,
+) -> None:
+    """S4a: a saved model id with internal whitespace must not write a dead line."""
+
+    now = datetime.now(UTC)
+
+    for spaced in ("my model", "my\tmodel", "my\u00a0model"):
+        line = model_call_record.record_failure(
+            entry="question_generation",
+            model_id=spaced,
+            known_model_ids=frozenset({spaced}),
+            started_at=now,
+            ended_at=now,
+            elapsed_ms=1,
+            reason="LLMResponseError",
+            position=model_call_record.POSITION_CONTENT,
+        )
+        assert _fields(line)["model_id"] == model_call_record.OUT_OF_DOMAIN, spaced
+        assert len(line.splitlines()) == 1, spaced
+
+    # One line per call, every one of them readable: nothing was written that the
+    # reader has to throw away.
+    log = model_call_record.read_failure_records()
+    assert log.state == model_call_record.STATE_OK
+    assert log.skipped_lines == 0
+    assert [record["model_id"] for record in log.records] == [
+        model_call_record.OUT_OF_DOMAIN
+    ] * 3
+
+
+def test_the_reader_requires_the_writers_field_order(data_root: Path) -> None:
+    """S2: same tokens in another order is a line this module did not write."""
+
+    target = model_call_record.failure_log_path()
+    target.parent.mkdir(parents=True)
+    event, *tokens = _line().split(" ")
+    target.write_text(f"{event} {' '.join(reversed(tokens))}\n", encoding="utf-8")
+
+    log = model_call_record.read_failure_records()
+
+    assert log.state == model_call_record.STATE_CORRUPT
+    assert log.records == ()
+    assert log.skipped_lines == 1
+
+
+def test_the_reader_rejects_a_value_holding_whitespace(data_root: Path) -> None:
+    """The mirror of the writer's rule: a value is one token, or no record."""
+
+    target = model_call_record.failure_log_path()
+    target.parent.mkdir(parents=True)
+    good = _line()
+    target.write_text(
+        "\n".join(
+            [
+                good,
+                good.replace("deepseek-v4-flash", "deepseek\tv4-flash"),
+                good.replace("deepseek-v4-flash", "deepseek\u00a0v4-flash"),
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    log = model_call_record.read_failure_records()
+
+    assert len(log.records) == 1
+    assert log.skipped_lines == 2

@@ -26,6 +26,8 @@ venv/
 data/documents/*
 data/index/*
 data/wrong_questions/*
+# Diagnostic artifacts (#545): appended at runtime, never a fact source.
+data/diagnostics/
 !data/documents/.gitkeep
 !data/index/.gitkeep
 !data/wrong_questions/.gitkeep
