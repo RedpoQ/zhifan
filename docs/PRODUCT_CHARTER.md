@@ -65,7 +65,7 @@ Agent 是核心交互与学习协调方式；产品目的仍是帮助用户学�
 
 ## 5. 底层 Learning Alignment Loop
 
-系统的底层长期方向是：
+正式目标、证据与验证路径的长期方向是（不是日常教学必经步骤）：
 
 ~~~text
 Goal
@@ -119,7 +119,7 @@ Goal
    资料与学习记录默认在本机保存；资料导入、解析、切分、检索、阅读、笔记、历史与复习调度的确定性部分不调用模型。用户明确配置并使用远程 Provider 时，模型所需材料会按该功能发送到所选服务，本地优先不等于远程 AI 请求完全离线。默认保存最少必要的学习数据；不以持续摄像、全局键盘、窗口监控或完整浏览轨迹作为 learner model 基础。
 
 10. **Agent 核心交互，事实由产品持有。**
-    Agent 承担教学协调、相关上下文找回、任务与计划候选、参考解释及受约束分析；用户也可直接编辑内容、接受或拒绝建议。首期主动性限于用户请求和前台相关上下文的非阻断式建议，不默认后台监控或自动操作其他应用。无可用模型时保留资料、阅读、笔记、历史与手动安排；需要模型的能力明确失败并给出可执行引导，不伪造 AI。keyless Provider（本地网关）是合法模型配置，不以是否填写 API Key 判断模型能力。AI 不拥有 learner-state truth 或 runtime Policy，不因输出流畅就获得能力判定权。
+    Agent 承担教学协调、相关上下文找回、任务与计划候选、参考解释及受约束分析；用户也可直接编辑内容、接受或拒绝建议。首期主动性限于用户请求和前台相关上下文的非阻断式建议，不默认后台监控或自动操作其他应用。无可用模型时保留资料、阅读、笔记、历史与手动安排；需要模型的能力明确失败并给出可执行引导，不伪造 AI。keyless Provider（本地网关）是合法模型配置，不以是否填写 API Key 判断模型能力。AI 不拥有 learner-state truth 或正式 Policy 的决定权；日常教学判断与正式判定的分工见 [LEARNING_MODEL_V1](LEARNING_MODEL_V1.md#13-llm-algorithms-and-agent)。
 
 11. **解释性优先于伪精确。**
     不把未经校准的 mastery 百分比包装成心理事实。用户应该看到当前 Claim、依据、不确定性和推荐原因。
@@ -138,7 +138,7 @@ Goal
 - Warranted Claims；
 - Action History。
 
-不同之处主要在 Policy：
+不同之处主要在教学目标、优先级和时间范围；是否纳入现行正式 Policy 另按其合同裁决：
 
 - **Exam Mode** 更重视 deadline、考试范围、分值、题型匹配和单位时间得分回报；
 - **Mastery Mode** 更重视 prerequisite structure、长期保持、未来复用和 transfer。
@@ -163,13 +163,7 @@ Goal
 
 ## 9. AI / Algorithm / Agent 边界
 
-默认架构原则：
-
-> **LLM 编译，算法运行，Agent 协调。**
-
-- LLM 负责语义候选：Objective、Construct、rubric、probe、variant、explanation、misconception hypothesis；
-- 可重放算法负责 Evidence semantics、claim evaluation、spacing、Policy 和 runtime decision；
-- Agent 负责自然语言协调、Goal / constraints 捕获、工具编排和推荐解释。
+用户拥有学习控制权；LLM 可以动态组织教学，但不能把生成结果变成能力事实。[学习模型 §13](LEARNING_MODEL_V1.md#13-llm-algorithms-and-agent) 定义日常教学与正式判定的边界，[架构契约](ARCHITECTURE_CONTRACT.md) 定义执行与写入职责。
 
 该分工同时约束产品定位：不为了强调 AI 原生，把资料导入、解析、切分、检索、阅读、笔记、历史、复习调度等确定性能力或确定性判定改写为模型调用（[PRODUCT_DEFINITION](PRODUCT_DEFINITION.md) `DEF-07`）。
 

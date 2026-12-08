@@ -12,6 +12,8 @@ validation slice, not research laws or a scientific learner model. The broader
 not implement its future capabilities. Feature-branch implementation and local
 validation do not mean shipped or stabilized.
 
+**Scope freeze.** Preserve this bounded formal lane and its existing consumers; do not extend it or wire it into ordinary coaching in this phase. `STOP` or `DEFER` in this contract does not block a learner from continuing teaching, asking for an explanation or changing course. Its eventual retention or retirement depends on actual consumers and product value and requires a separate decision. This freeze does not change parameters, Evidence, scheduling or existing formal execution.
+
 ## Input and Claim boundary
 
 The input is the trusted, service-produced `basis` returned by Slice 3A's

@@ -22,7 +22,9 @@
 6. **#130 的 v1 段保持原样，v2 段只追加。** `STRUCTURED_TEACHING_GUIDANCE`（v1）一个字符都不改——它里面 `comparison.leftTitle/rightTitle`、`slider.title/initialValue`、`hint.title/text` 与前端 v1 不一致，由 #130 对齐。引入点写在 `prompt.py` 的 `# --- #131 引入点` 注释块：v2 段 = `OPENUI_CATALOG_V2_COMPONENTS` + `render_openui_catalog_v2_guidance()`，只被 `build_system_prompt()` 追加在 v1 段之后。v2 段自身声明“属性名以本表为准”，因此联调期间模型不会拿到两套互相矛盾的权威表。
 7. **“定义辨析不硬画图”写进提示词规则。** 只有概念有结构（流程/层级/因果/依赖）、代码逐行执行、或数值随参数变化时才用 `diagram`/`codeTrace`/`plot`；纯定义辨析优先 `comparison`/`markdown`。理由：把两条定义塞进两个框里没有增加结构信息，只是模板味。
 
-## Skill 可跟踪原则与运行时消费方式
+## Skill 可跟踪原则与运行时消费方式（原切片记录）
+
+Catalog 和旧卡兼容决定仍有效。下述 DSH 无工具、仅 Native 消费 Catalog 的记录仅适用于 #131 当时。后续 DSH 按获准 run 发布产品内置 Skill 和 MCP 工具，Native 执行循环已退役；仍不读取开发仓库 `.agents/skills/**`。现行范围见 [当前实现](../CURRENT_PRODUCT_SCOPE.md) 与 [退役记录](../reports/DSH_WINDOWS_BUNDLE_AND_NATIVE_RETIREMENT.md)。
 
 1. **可跟踪的 skill**：仓库只跟踪与产品行为直接相关、可离线执行、无用户私有内容的 skill（`.agents/skills/zhifan-*`，供开发 Agent 按 `AGENTS.md` 工作流读取）。用户级 skill（例如 `karpathy-visual-explainer`，存放在开发者自己的全局 skill 目录）是**个人资产**：只读参考，不整文件复制进仓库。其产品相关部分（四段式叙事、对照优先于装饰、定义辨析不硬画图、导出 HTML 的 CSP 底线）以“编译后的契约”落地为 `prompt.py` 常量 + 前端白名单，而不是把 SKILL.md 当运行时输入。
 2. **运行时消费方式**：产品运行时**不读** `.agents/skills/**`。

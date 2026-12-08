@@ -26,6 +26,18 @@ IMPLEMENTED 表示源码存在；INTEGRATED 表示正式调用链静态接通；
 
 依据：[Transport](../frontend/src/lib/transport.ts)、[desktop-api](../frontend/src/lib/desktop-api.ts)、[配置 client](../frontend/src/lib/desktop-config-api.ts)、[Rust](../frontend/src-tauri/src/lib.rs)、[worker](../backend/app/ipc_worker.py)、[secret store](../backend/app/services/secret_store.py)、[IPC 合同](DESKTOP_IPC_PROTOCOL.md)。
 
+### 2.1 教学技术收敛核对（2026-12-08 静态基线 `aa790c0`）
+
+本小节仅覆盖本轮核对过的学习执行链，不把历史验收迁到本提交。以下是实际连通的部件与差距，而不是新规范：
+
+| 路径 | 已有实现 | 尚未满足或未验证 |
+| --- | --- | --- |
+| 资料到学习线 | React 经 [Transport](../frontend/src/lib/transport.ts) 走浏览器 HTTP 或 Tauri IPC；桌面的 Rust 启动 Python worker，[worker](../backend/app/ipc_worker.py) 经进程内 ASGI 调同一 FastAPI 应用，业务仍由同一领域服务与 SQLite 持有。资料可先阅读、再组织单元；问题也可直接开学习线。Goal/Objective 不等于单元、线程或卡片。 | 局部源码核对不是重跑打包或整条真实学习旅程。 |
+| 教练与现场 | [run](../backend/app/services/agent/run_command.py) 装配近期对话和有界的领域上下文；[DSH](../backend/app/services/agent/dsh_launch.py) 按 run 发布允许的产品 Skills 和 MCP 工具，运行回执与领域提交分开。题包、互动讲解、挑战点评等仍有专用模型调用；共用对话身份不等于同一事实投影。 | 普通教练未直接投影线程 bundle 的指定挑战、提交与到期对象；受限 `document.read_unit` 仅返回授权摘录。挑战点评仍要求追问，专项复盘按可绑题预选建议；未证明只改提示词就足够。 |
+| 工件、作答与失败 | [OpenUI 提交](../backend/app/services/artifact_service.py) 按工件、修订、组件记录观察，再委托已有判定/复查所有者；卡片与新绑定题面可同事务落库。桌面取消守卫约束未提交写入，不撤销已提交事实；模型点评失败不抹去已存回答。结构化图与可交互讲解并存，后者部分例子有 [确定性计算](../backend/app/services/explainer_param_demo.py)。 | 展示、草稿和本地联动不等于正式作答；没有通用任意仿真或 AI 开放题正式判定验收。 |
+| 证据、正式 Policy、复习 | [解释器](../backend/app/services/evidence_interpretation_service.py) 有界解释冻结的 `retrieval_access` 表现；正式 Policy 有内部投影与 Action Session 消费，不是课堂调度器。FSRS 复用 Unit／ObjectiveVersion 卡；[release queue](../backend/app/services/release_projection_service.py) 的当前每日选择过滤已 released 的单元目标，不等于删除卡或证明永久保持。 | 持续保持与现有 released 过滤有差距；无资料正式路径仍受冻结文本标准与来源条件限制，不等于已交付免逐字、通用自由探索复习。开放讨论只记观察；评分映射、开放自评和长期复习身份未验证。 |
+| 跨天与适配 | 线程、检查点、提交、对话与到期各由原所有者恢复；[M1](../backend/app/services/agent/recall_projection.py) 已接线，是有范围和预算的只读召回。旧弱点任务与线程下一步可成为有限线索，不是当前 FSRS 或事实终判。 | 未证明不同入口跨天都恢复到用户当前指向的提交；跨线程原文回读 M2、可撤回背景复用和真实长期适配收益不作为已交付。 |
+
 ## 3. 产品能力矩阵
 
 | 能力 | 主线静态事实 | 未完成/未验证边界 |
@@ -37,7 +49,7 @@ IMPLEMENTED 表示源码存在；INTEGRATED 表示正式调用链静态接通；
 | 首页与导航 | 浏览器根路由 `/` 渲染 `TodayDeskPage`「今日学习台」（`frontend/src/routes/index.tsx:54`，`frontend/src/pages/TodayDeskPage.tsx`）：顶部三合一投入框（输入主题/问题 → 创建线程；选择或拖入资料 → 解析就绪后直接进入第 1 个学习单元工作台），下方「今日 3 分钟复查」（只读 `GET /api/review-sessions`，最多 5 条）与「接着上次继续」（读 `study-threads` 与断点）两栏。问题表单（「我现在卡在哪件事 / 这轮想解决什么问题？」）在 `/threads`（`frontend/src/routes/index.tsx:64`，`frontend/src/pages/StudyThreadsEntryPage.tsx`）；资料库在 `/upload`（`frontend/src/routes/index.tsx:66`），解析就绪后同样一步直达第 1 个学习单元（`frontend/src/components/workspace/import-material.ts:163`，无学习单元时回落 `/analysis/:id`）。一级入口是「开始新学习」→ `/` 与 Issue #159 补回的「目标」→ `/goals`（`frontend/src/lib/routes.ts:107`），底部「资料库 / 笔记」，设置固定底部。旧路由按 [DECISIONS](DECISIONS.md) 2026-12-04「旧路由处置表（#159 收口）」与 2026-12-05 追加裁决逐条处置：`/overview`、`/review`、`/read`、`/reading`、`/recall`、`/history` 这 6 条**裸别名已删除、不再注册**（产品负责人 2026-12-05 裁决），与未知路径走同一条兜底 `*` → replace 回 `/`。仍保留并渲染自己页面的：`/analysis`、`/analysis/:documentId`（学习地图）、`/goals`、`/goals/:goalId`、`/notes`、`/threads`、`/threads/:threadId`、`/upload`、`/review/due/:cardId`（到期复习）、`/read/:documentId*`、`/reading/:documentId*`、`/recall/:documentId/:unitId`、`/history/:documentId*`、`/study*`（学习工作台）、`/weakness*`（弱点）。`/learning` 仍可达但只声明路径：它是应用壳的常驻工作区，不渲染页面元素（依据：`frontend/src/routes/index.tsx:54-89`、`frontend/src/lib/routes.ts`、#159 收口） | **「四项一级导航」硬约束已于 2026-11-24 裁决取消**，不再是 PRD §5 / UX_BASELINE 与实现的冲突；剩余差异是 PRD §5 写「主入口直接进入共享学习线程工作区」，实现是今日学习台（线程工作区在 `/threads/:threadId`）。该差异是产品待裁决项，记在 [UX_BASELINE](UX_BASELINE.md) 入口小节与[文档地图](README.md) §7.2；本行只写代码事实，不选边 |
 | 学习线程工作台 | `StudyThreadPage` 三类窗格（讲解 / 笔记 / 练习，`openPanes`）、线程列表、断点与下一步、题目标准判定、按题绑定工件与跨天恢复的持久化（`study_threads`/`checkpoints`/`challenges`/`receipts`，m0020–m0022）；每个窗格的内容相位（未生成 / 读取中 / 生成中 / 已就绪 / 失败）由 `frontend/src/lib/study-thread/pane-content-state.ts` 统一持有，顶部标签显示该相位（#189） | 窗格类型是**当前实现**，不是目标 UX；教练决策与「按具体内容自由开窗」仍是提案（PR #135） |
 | 启动界面 | 独立启动台已移除；启动门 `AppStartupGate` 负责启动/重试，诊断入口在设置页 | 失败重试与诊断的 Windows 真机验收未收口（issue #76） |
-| 统一 Agent、工件与 OpenUI | Agent run 生命周期、对话消息、工具策略快照、动作确认/授权、工件创建（`artifacts`，`renderer_kind` 区分 openui/lesson/interactive_html）、用量记账、启动期 DSH 装配已有代码与路由（`/api/agent/*`、`/api/artifacts`） | Windows 便携包默认装配 DSH，源码运行可配置 `ZHIFAN_DSH_BIN`；交互式教学与教练决策仍是提案；工具读权限边界见开放 PR #136 |
+| 统一 Agent、工件与 OpenUI | Agent run 生命周期、对话消息、工具策略快照、动作确认/授权、工件创建（`artifacts`，`renderer_kind` 区分 openui/lesson/interactive_html）、用量记账、启动期 DSH 装配已有代码与路由（`/api/agent/*`、`/api/artifacts`） | Windows 便携包默认装配 DSH，源码运行可配置 `ZHIFAN_DSH_BIN`；有限教学方法、受控工具和交互卡片已有可达路径；自主切换教学方式、精准现场与长期适配质量未在本轮通过产品验收，见 §2.1 |
 | 模型配置 | 已有配置、连接测试及 OpenAI-compatible 适配 | 多配置、所有网关、订阅额度统计和教学质量须各自验证 |
 
 依据：[实际路由](../frontend/src/routes/index.tsx)、[API 注册](../backend/app/api/router.py)、[前端业务入口](../frontend/src/lib/api.ts)及对应服务。API endpoint 存在不等于产品 UI 已接入。
@@ -146,14 +158,14 @@ revision sidecar 构成存储。Windows Desktop 是主要交付形态，当前�
 [路由](../frontend/src/routes/index.tsx)、
 [启动门](../frontend/src/components/desktop/AppStartupGate.tsx)、[启动状态](../frontend/src/lib/desktop-startup.ts)。
 
-### 6.3 INTERNAL-ONLY 与其他非正式表面
+### 6.3 能力目标公开切片与内部正式循环
 
 | 模块 | 已提交实现及边界 | 用户产品集成 |
 | --- | --- | --- |
-| Goal / Objective versions | sealed 版本、exact membership、冻结 historical grounding、freshness 元数据 | 无公共 API/UI；freshness 不是学习者能力 |
-| Objective-aware Instrument | 显式 exact ObjectiveVersion 绑定；与 nullable generic 任务区分 | 无正式调用方；普通学习任务不自动补 target |
-| Evidence Interpretation | 逐 Attempt 只读派生 supporting/counter/unjudgeable/excluded；窄 typed retrieval 合同、冻结来源及条件 gate | 无正式 API/UI；活动、skip、自评、generic/unbound 记录不自动成为能力 Evidence |
-| Claim Profile | exact-version 派生聚合，support 与 contestation 可并存、coverage 有边界 | 无持久化 Claim 表及正式 API/UI |
+| Goal / Objective versions | sealed 版本、exact membership、冻结 historical grounding、freshness 元数据 | Objective 有建档、密封及线程绑定入口；不等于完整版本管理或 Goal–Policy 管线开放。freshness 不是学习者能力 |
+| Objective-aware Instrument | 显式 exact ObjectiveVersion 绑定；与 nullable generic 任务区分 | Objective 仪器有产品调用；普通学习任务不自动补 target |
+| Evidence Interpretation | 逐 Attempt 只读派生 supporting/counter/unjudgeable/excluded；窄 typed retrieval 合同、冻结来源及条件 gate | Objective 证据有只读 API 与工作台投影；活动、skip、自评、generic/unbound 记录不自动成为能力 Evidence |
+| Claim Profile | exact-version 派生聚合，support 与 contestation 可并存、coverage 有边界 | 无持久化 Claim 表；Objective 的只读 claim-profile 已接入，不等于完整 Policy 产品化 |
 | Decision / Policy | immutable basis/trace、stale fingerprint gate；确定性 BUILD/DIAGNOSE、DEFER/STOP；排序为工程 heuristic | 无用户 Policy 集成；未实现完整 VERIFY/MAINTAIN 或个性化模式/截止期策略 |
 | Learning Loop Projection / Action Session | 薄只读投影；trace+append-only event 原子执行 retrieval_probe 或 grounded review，支持完成/放弃 | 无公共 API/UI；阅读完成只记录活动，不产生 competence Evidence；无自动下一步/BUILD→probe |
 | 资料自由问答 | 已注册 `/api/documents/{document_id}/ask`，FTS5 + LLM、有来源 | 未接入当前正式路由；界面属 P1，不是 RAG Chat 主路径 |
