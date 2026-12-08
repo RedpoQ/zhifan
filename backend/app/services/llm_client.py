@@ -199,6 +199,7 @@ class DeepSeekClient:
         top_p: float | None = None,
         stream: bool | None = None,
         response_format: str | None = None,
+        conversation_id: str | None = None,
     ) -> None:
         if not api_key or not api_key.strip():
             raise LLMConfigurationError("DeepSeek API Key 不能为空。")
@@ -216,6 +217,11 @@ class DeepSeekClient:
         self._top_p = top_p
         self._stream = stream
         self._response_format = response_format
+        #: The conversation this client's requests belong to (#520), or ``None``
+        #: when the caller is not in one. Which endpoint needs a session header and
+        #: which value wins is ``provider_headers``' judgement, never re-decided
+        #: here -- this client only hands the conversation over.
+        self._conversation_id = conversation_id
         #: What the provider said about its last reply (model ids, finish reason,
         #: usage); ``None`` before an attempt runs or after one fails to reply.
         self.last_response_metadata: dict | None = None
@@ -281,12 +287,14 @@ class DeepSeekClient:
         # caller must not read the previous attempt's facts after a failure.
         self.last_response_metadata = None
 
-        # 哪些端点需要哪个固定请求头归 provider_headers（#512：opencode.ai 缺
-        # ``x-opencode-session`` 会被上游 400 拒绝）。这里没有对话上下文，用进程
-        # 内稳定的 session id，不能每次请求换新的。
+        # 哪些端点需要哪个固定请求头、以及头上取哪个值，都归 provider_headers（#512：
+        # opencode.ai 缺 ``x-opencode-session`` 会被上游 400 拒绝）。这里只把调用方
+        # 所在的对话交过去（#520）：有对话就按对话计费，没有就用进程内稳定的默认 id，
+        # 与 DSH run 路径同一条规则。
         headers = request_headers(
             self._base_url,
             api_key=self._api_key,
+            session_id=self._conversation_id,
             headers={"Content-Type": "application/json"},
         )
 

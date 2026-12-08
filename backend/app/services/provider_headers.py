@@ -15,10 +15,19 @@ Rules this module keeps:
   is listed explicitly because the provider row uses it
   (``https://opencode.ai/inference/go/openai/v1``): a suffix-only rule misses it,
   which is exactly how the direct path stayed broken.
+* **one value rule.** :func:`session_id_for` is the only place that answers "which
+  value goes on the wire": the caller's conversation id wins **when this endpoint
+  requires the session header and the caller is in a conversation**, otherwise the
+  caller's own fallback applies. Both paths that send the header use it -- a direct
+  HTTP call (:func:`request_headers`, falling back to the process-wide id) and the
+  DSH run path (:func:`app.services.agent.dsh_launch._session_id`, falling back to
+  that run's own id) -- so the two can never drift apart. "Which endpoints require
+  the header, and its name" is :func:`session_header_for`; nothing here decides
+  that again.
 * **one value per process.** :func:`default_session_id` is minted once and
-  reused. The gateway bills and rate-limits per session, so a fresh id per
-  request would be a fresh quota per request. A caller that holds a conversation
-  or run context passes that id in instead; it must stay stable for the whole
+  reused as the direct path's fallback. The gateway bills and rate-limits per
+  session, so a fresh id per request would be a fresh quota per request. A caller
+  that holds a conversation passes that id in; it must stay stable for the whole
   conversation, never per request.
 * **merge, never overwrite.** :func:`request_headers` takes the caller's own
   headers and only adds what is missing, so a declaration that already carries a
@@ -93,6 +102,32 @@ def _has_header(headers: Mapping[str, str], name: str) -> bool:
     return any(existing.lower() == wanted for existing in headers)
 
 
+def session_id_for(
+    base_url: str,
+    conversation_id: str | None,
+    *,
+    fallback: str | None = None,
+) -> str:
+    """The session value one request to ``base_url`` carries -- decided once.
+
+    The rule both senders follow: the conversation wins only when this endpoint
+    requires a session header **and** the caller is in a conversation; otherwise
+    the caller's own fallback applies. The fallbacks differ by path and that is
+    all that differs: a direct HTTP call has no run to name, so it falls back to
+    :func:`default_session_id` (the process-wide id), while the DSH run path
+    passes ``zhifan-{run_id}`` for the run it started.
+
+    ``fallback`` omitted means :func:`default_session_id`. An empty or blank
+    ``conversation_id`` counts as no conversation, so a caller may hand over the
+    raw column value.
+    """
+
+    conversation = (conversation_id or "").strip()
+    if conversation and session_header_for(base_url) is not None:
+        return conversation
+    return fallback or default_session_id()
+
+
 def request_headers(
     base_url: str,
     *,
@@ -102,10 +137,11 @@ def request_headers(
 ) -> dict[str, str]:
     """The headers one request to ``base_url`` must carry.
 
-    ``session_id`` is the caller's conversation/run id when it has one; without
-    it the process-wide id is used. ``headers`` are the caller's own headers,
-    kept as given. ``api_key`` becomes a bearer ``Authorization`` only when the
-    caller did not already supply one.
+    ``session_id`` is the conversation the caller is in when it holds one; the
+    value rule (conversation wins only where the endpoint requires the header) is
+    :func:`session_id_for`, and without a conversation it is the process-wide id.
+    ``headers`` are the caller's own headers, kept as given. ``api_key`` becomes a
+    bearer ``Authorization`` only when the caller did not already supply one.
     """
 
     merged = dict(headers or {})
@@ -113,7 +149,7 @@ def request_headers(
         merged["Authorization"] = f"Bearer {api_key}"
     name = session_header_for(base_url)
     if name is not None and not _has_header(merged, name):
-        merged[name] = (session_id or "").strip() or default_session_id()
+        merged[name] = session_id_for(base_url, session_id)
     return merged
 
 
@@ -124,4 +160,5 @@ __all__ = [
     "default_session_id",
     "request_headers",
     "session_header_for",
+    "session_id_for",
 ]

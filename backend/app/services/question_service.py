@@ -640,6 +640,10 @@ def _try_generate_questions_with_llm(
     )
     # ``model_access`` owns "is there a model at all": without one this raises
     # before a single candidate is built, instead of producing an approximation.
+    # No session id: these questions belong to a learning unit, not to a
+    # conversation -- one unit can be practised from several threads, so tying the
+    # upstream session to it would merge them. The client keeps
+    # ``provider_headers``' process-wide id (#520).
     client = llm_client if llm_client is not None else model_access.require_client()[0]
     result = generate_question_candidates_with_llm(
         learning_unit_id=learning_unit_id,

@@ -5,6 +5,12 @@ it owns nothing the challenge row owns: it never rewrites the answer, the verdic
 or the thread. It is deduped by response id, so one saved answer carries at most
 one model commentary.
 
+The commentary is this thread's answer, so its model call follows the thread's
+conversation (#520): the thread id the command already holds is resolved to that
+conversation here, rather than an API parameter restating an identity the caller
+already gave. Which value the wire carries stays
+``provider_headers.session_id_for``'s judgement.
+
 Two requests can arrive together (a double click, a retried request that carries
 no idempotency key, a second backend process). Waiting to see whether a row
 already exists is not enough: both would pass the empty check and both would pay
@@ -21,7 +27,12 @@ from typing import Any, Callable, Mapping
 from app.services import os_file_lock, review_session_service
 from app.services.review_session_service import ReviewSessionError
 from app.services.study_thread_challenge_projection import get_challenge_submission
-from app.services.study_thread_common import ALREADY_APPLIED, StudyThreadError
+from app.services.study_thread_common import (
+    ALREADY_APPLIED,
+    StudyThreadError,
+    readable_thread_connection,
+    require_thread,
+)
 
 
 #: One lock file per answer, beside the database that owns the answer. The claim is
@@ -80,12 +91,30 @@ def _recorded_feedback(submission: Mapping[str, Any]) -> dict[str, Any] | None:
     return None
 
 
+def _thread_conversation_id(thread_id: str, db_path: Path | str) -> str | None:
+    """The conversation the thread belongs to, or ``None`` if it has none (#520).
+
+    The commentary is *this thread's* answer, so its model call follows the
+    thread's conversation -- the same id the DSH run path pins for that
+    conversation -- and the caller already holds the thread id, so this module
+    resolves it here instead of growing an API parameter that would only restate
+    it. Read-only, and only an identity lookup: which value reaches the wire, and
+    whether the endpoint carries one, stays ``provider_headers.session_id_for``.
+    """
+    with readable_thread_connection(db_path) as conn:
+        thread = require_thread(conn, thread_id)
+        value = thread["conversation_id"]
+    return str(value) if value else None
+
+
 def model_comment(
     *,
     prompt_body: str,
     answer_text: str,
     hint_used: bool,
+    conversation_id: str | None = None,
 ) -> tuple[str, str]:
+    """One commentary generation, in the answer's own conversation (#520)."""
     try:
         from app.services import study_thread_coaching as coaching
 
@@ -93,6 +122,7 @@ def model_comment(
             prompt_body=prompt_body,
             answer_text=answer_text,
             hint_used=hint_used,
+            conversation_id=conversation_id,
         )
     except ImportError as exc:  # pragma: no cover - owned by another slice
         raise StudyThreadError(
@@ -191,6 +221,7 @@ def record_challenge_feedback(
             prompt_body=submission["promptBody"],
             answer_text=submission["answerText"],
             hint_used=bool(submission["hintUsed"]),
+            conversation_id=_thread_conversation_id(thread_id, db_path),
         )
         try:
             recorded = review_session_service.record_feedback(

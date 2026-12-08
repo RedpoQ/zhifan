@@ -123,7 +123,7 @@ def seeded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
     monkeypatch.setattr(
         study_thread_service,
         "_pack_model_generation",
-        lambda snapshot, *, focus_hint=None, retry_feedback=None: json.loads(
+        lambda snapshot, *, focus_hint=None, retry_feedback=None, conversation_id=None: json.loads(
             json.dumps(RAW_PACK)
         ),
     )

@@ -590,6 +590,9 @@ async def ask_document(
     # The client comes from the one owner of "is there a model"; without one it
     # raises ``ModelUnavailable`` and the app-level handler answers 503 with the
     # same code/reason/message as question generation and grounded AI tasks.
+    # No session id: document Q&A is one question over a document, not part of a
+    # dialogue, so there is no conversation to follow and the client keeps
+    # ``provider_headers``' process-wide id (#520).
     llm_client, _provenance = model_access.require_client()
 
     # 调用问答 service

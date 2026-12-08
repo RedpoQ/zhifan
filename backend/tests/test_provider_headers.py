@@ -36,14 +36,16 @@ from app.services.agent.provider_service import (
     CredentialResolution,
     CREDENTIAL_OK,
 )
+from app.services.agent import dsh_launch
 from app.services.agent.run_credential_delivery import dsh_provider_patch
-from app.services.agent.runtime_adapter import RuntimeConfigSnapshot
+from app.services.agent.runtime_adapter import RuntimeConfigSnapshot, RuntimeStartRequest
 from app.services.llm_client import DeepSeekClient
 from app.services.provider_headers import (
     OPENCODE_SESSION_HEADER,
     default_session_id,
     request_headers,
     session_header_for,
+    session_id_for,
 )
 
 OPENCODE_APEX = "https://opencode.ai/inference/go/openai/v1"
@@ -202,6 +204,46 @@ class TestRequestHeaders:
 
 
 # ---------------------------------------------------------------------------
+# the value rule: who wins, the conversation or the caller's own fallback
+# ---------------------------------------------------------------------------
+
+
+class TestTheValueRule:
+    def test_a_conversation_wins_where_the_endpoint_needs_the_header(self) -> None:
+        assert session_id_for(OPENCODE_APEX, "conversation-42") == "conversation-42"
+        assert (
+            session_id_for("https://go.opencode.ai/v1", "conversation-42")
+            == "conversation-42"
+        )
+
+    def test_a_conversation_never_reaches_an_endpoint_that_needs_no_header(self) -> None:
+        # The DSH precedent: the conversation is used only for the gateway that
+        # requires the header; elsewhere the caller's own value stands.
+        assert (
+            session_id_for("https://api.deepseek.com", "conversation-42")
+            == default_session_id()
+        )
+
+    def test_without_a_conversation_the_process_default_stands(self) -> None:
+        assert session_id_for(OPENCODE_APEX, None) == default_session_id()
+        # A raw column value: blank counts as no conversation, not as a value.
+        assert session_id_for(OPENCODE_APEX, "   ") == default_session_id()
+
+    def test_the_callers_own_fallback_replaces_the_process_default(self) -> None:
+        # The run path names its own run; a direct call has no run to name.
+        assert (
+            session_id_for(OPENCODE_APEX, None, fallback="zhifan-run-1")
+            == "zhifan-run-1"
+        )
+        assert (
+            session_id_for(
+                "https://api.deepseek.com", "conversation-42", fallback="zhifan-run-1"
+            )
+            == "zhifan-run-1"
+        )
+
+
+# ---------------------------------------------------------------------------
 # the direct client (llm_client) -- this is the path #512 broke
 # ---------------------------------------------------------------------------
 
@@ -232,6 +274,43 @@ class TestDirectClient:
         first, second = (call["headers"] for call in recorded_client.seen)
         assert first[OPENCODE_SESSION_HEADER] == second[OPENCODE_SESSION_HEADER]
         assert first[OPENCODE_SESSION_HEADER]
+
+    def test_one_conversation_sends_one_session_id(
+        self, monkeypatch: pytest.MonkeyPatch, recorded_client: type[_RecordingClient]
+    ) -> None:
+        """#520: a caller holding a conversation pins that id, not the process one."""
+        monkeypatch.setattr("app.services.llm_client.httpx.Client", recorded_client)
+        client = DeepSeekClient(
+            api_key="sk-fixture", base_url=OPENCODE_APEX, conversation_id="conversation-42"
+        )
+
+        client.answer_with_context(question="Q1", context="C1", budget=model_budget.EXPLAINER)
+        client.answer_with_context(question="Q2", context="C2", budget=model_budget.EXPLAINER)
+
+        first, second = (call["headers"] for call in recorded_client.seen)
+        assert first[OPENCODE_SESSION_HEADER] == "conversation-42"
+        assert second[OPENCODE_SESSION_HEADER] == "conversation-42"
+        # Two conversations must not collapse onto the process-wide id.
+        assert first[OPENCODE_SESSION_HEADER] != default_session_id()
+
+    def test_two_conversations_send_two_session_ids(
+        self, monkeypatch: pytest.MonkeyPatch, recorded_client: type[_RecordingClient]
+    ) -> None:
+        monkeypatch.setattr("app.services.llm_client.httpx.Client", recorded_client)
+        for conversation in ("conversation-42", "conversation-7"):
+            client = DeepSeekClient(
+                api_key="sk-fixture",
+                base_url=OPENCODE_APEX,
+                conversation_id=conversation,
+            )
+            client.answer_with_context(
+                question="Q", context="C", budget=model_budget.EXPLAINER
+            )
+
+        first, second = (call["headers"] for call in recorded_client.seen)
+        assert first[OPENCODE_SESSION_HEADER] == "conversation-42"
+        assert second[OPENCODE_SESSION_HEADER] == "conversation-7"
+        assert first[OPENCODE_SESSION_HEADER] != second[OPENCODE_SESSION_HEADER]
 
     def test_another_provider_gets_no_session_header(
         self, monkeypatch: pytest.MonkeyPatch, recorded_client: type[_RecordingClient]
@@ -322,6 +401,52 @@ class TestDshPatchKeepsTheHeader:
         )
 
         assert OPENCODE_SESSION_HEADER not in text
+
+class TestTheRunPathAndADirectCallAgree:
+    """#520: one rule, two senders. They must produce the same value.
+
+    A direct call and the DSH run of the same conversation talking to the same
+    gateway must land in one upstream session; two answers here would split the
+    conversation's billing and rate limit without any test noticing.
+    """
+
+    def _request(self, base_url: str, conversation_id: str | None) -> RuntimeStartRequest:
+        return RuntimeStartRequest(
+            run_id="run-1",
+            config=_snapshot(base_url),
+            user_input="讲讲二分查找",
+            conversation_id=conversation_id,
+        )
+
+    def test_one_conversation_one_value_on_the_wire(self) -> None:
+        for base_url in (OPENCODE_APEX, "https://go.opencode.ai/v1"):
+            request = self._request(base_url, "conversation-42")
+
+            run_value = dsh_launch._session_id(request)
+            direct_value = request_headers(base_url, session_id="conversation-42")[
+                OPENCODE_SESSION_HEADER
+            ]
+
+            assert run_value == direct_value == "conversation-42"
+
+    def test_without_a_conversation_each_path_names_its_own(self) -> None:
+        # The run has a run id to fall back to; a direct call has only the process.
+        request = self._request(OPENCODE_APEX, None)
+
+        assert dsh_launch._session_id(request) == "zhifan-run-1"
+        assert (
+            request_headers(OPENCODE_APEX)[OPENCODE_SESSION_HEADER]
+            == default_session_id()
+        )
+
+    def test_a_host_that_needs_no_header_uses_no_conversation(self) -> None:
+        request = self._request("https://api.deepseek.com", "conversation-42")
+
+        assert dsh_launch._session_id(request) == "zhifan-run-1"
+        assert OPENCODE_SESSION_HEADER not in request_headers(
+            "https://api.deepseek.com", session_id="conversation-42"
+        )
+
 
 def test_merge_treats_header_names_case_insensitively() -> None:
     """HTTP header names are case-insensitive: a caller's own casing counts."""

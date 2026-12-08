@@ -22,7 +22,9 @@ class RecordingClient:
 
 def test_generated_new_condition_uses_only_bounded_thread_fields(monkeypatch) -> None:
     client = RecordingClient("  换一张图，解释这次观察能支持什么结论。  ")
-    monkeypatch.setattr(study_thread_coaching, "require_client", lambda: (client, "fixture"))
+    monkeypatch.setattr(
+        study_thread_coaching, "require_client", lambda **_kwargs: (client, "fixture")
+    )
     bundle = {
         "thread": {"problemStatement": "讲清图表", "checkpointSummary": "已区分因果"},
         "artifactNoteState": {"status": "ready", "note": {"bodyMarkdown": "稿" * 9000}},
@@ -35,9 +37,56 @@ def test_generated_new_condition_uses_only_bounded_thread_fields(monkeypatch) ->
     assert "旧记录" not in str(client.sent)
 
 
+def _recording_require_client(monkeypatch, client) -> list[str | None]:
+    """Capture the upstream session the coaching call asks the client for."""
+    seen: list[str | None] = []
+
+    def _require_client(conversation_id: str | None = None):
+        seen.append(conversation_id)
+        return client, "fixture"
+
+    monkeypatch.setattr(study_thread_coaching, "require_client", _require_client)
+    return seen
+
+
+def test_the_new_condition_question_follows_the_thread_conversation(monkeypatch) -> None:
+    """#520: a direct call inside a conversation uses that conversation's session.
+
+    The DSH run path pins the same conversation id, so this shares the run's one
+    gateway session instead of opening a second one beside it.
+    """
+    client = RecordingClient("换一张图，解释这次观察能支持什么结论。")
+    seen = _recording_require_client(monkeypatch, client)
+
+    study_thread_coaching.generate_challenge_prompt(
+        {
+            "thread": {
+                "id": "thread-1",
+                "conversationId": "conversation-42",
+                "problemStatement": "讲清图表",
+            }
+        }
+    )
+
+    assert seen == ["conversation-42"]
+
+
+def test_a_thread_without_a_conversation_keeps_the_process_wide_session(monkeypatch) -> None:
+    client = RecordingClient("换一张图。")
+    seen = _recording_require_client(monkeypatch, client)
+
+    study_thread_coaching.generate_challenge_prompt(
+        {"thread": {"id": "thread-1", "conversationId": None, "problemStatement": "讲清图表"}}
+    )
+
+    assert seen == [None]
+
+
 def test_commentary_returns_attributed_text_and_rejects_blank_reply(monkeypatch) -> None:
     client = RecordingClient("请给出支持结论的证据。")
-    monkeypatch.setattr(study_thread_coaching, "require_client", lambda: (client, "fixture"))
+    monkeypatch.setattr(
+        study_thread_coaching, "require_client", lambda **_kwargs: (client, "fixture")
+    )
     params = {"prompt_body": "讲清图 3", "answer_text": "图 3 中有相关趋势", "hint_used": True}
     assert study_thread_coaching.comment_on_response(**params) == (client.output, "fixture")
     assert client.sent == {"prompt": params["prompt_body"], "answer": params["answer_text"], "hintUsed": True}
@@ -123,7 +172,9 @@ def test_generated_pack_asks_for_a_literal_shape_example(monkeypatch) -> None:
         return client.output
 
     client.answer_with_context = answer_with_context  # type: ignore[method-assign]
-    monkeypatch.setattr(study_thread_coaching, "require_client", lambda: (client, "fixture"))
+    monkeypatch.setattr(
+        study_thread_coaching, "require_client", lambda **_kwargs: (client, "fixture")
+    )
 
     study_thread_coaching.generate_structured_pack(
         {"task": "理解三次握手", "sourceText": "资料正文", "noteDraft": ""}
@@ -165,7 +216,9 @@ def test_pack_retry_feedback_extends_the_requirements_not_the_context(monkeypatc
         return client.output
 
     client.answer_with_context = answer_with_context  # type: ignore[method-assign]
-    monkeypatch.setattr(study_thread_coaching, "require_client", lambda: (client, "fixture"))
+    monkeypatch.setattr(
+        study_thread_coaching, "require_client", lambda **_kwargs: (client, "fixture")
+    )
     snapshot = {"task": "理解三次握手", "sourceText": "资料正文", "noteDraft": ""}
     feedback = "上一次返回的题包违反了这条规则：题面必须自包含。"
 
@@ -200,7 +253,7 @@ def test_pack_generation_asks_for_its_own_budget(monkeypatch) -> None:
             seen.update(kwargs)
             return '{"hint": "", "items": []}'
 
-    monkeypatch.setattr(coaching, "require_client", lambda: (_Client(), "test"))
+    monkeypatch.setattr(coaching, "require_client", lambda **_kwargs: (_Client(), "test"))
 
     try:
         coaching.generate_structured_pack(

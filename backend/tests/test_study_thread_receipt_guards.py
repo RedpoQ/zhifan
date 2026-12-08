@@ -213,7 +213,7 @@ def test_the_only_copy_of_a_generated_pack_survives_a_cleanup_pass(
     monkeypatch.setattr(
         study_thread_service,
         "_pack_model_generation",
-        lambda snapshot, *, focus_hint=None, retry_feedback=None: json.loads(
+        lambda snapshot, *, focus_hint=None, retry_feedback=None, conversation_id=None: json.loads(
             json.dumps(RAW_PACK)
         ),
     )

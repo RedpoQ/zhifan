@@ -235,7 +235,9 @@ def test_concurrent_feedback_generates_once_and_refuses_the_second(
     thread, challenge = _answered_thread(db_path)
     calls: list[int] = []
 
-    def slow_comment(*, prompt_body: str, answer_text: str, hint_used: bool):
+    def slow_comment(
+        *, prompt_body: str, answer_text: str, hint_used: bool, conversation_id=None
+    ):
         # The counter is taken before the sleep: two overlapping callers must get
         # two *different* texts, which is what makes the second write a conflict.
         call = len(calls) + 1
@@ -348,7 +350,9 @@ def test_a_sequential_feedback_retry_still_replays_the_recorded_one(
     thread, challenge = _answered_thread(db_path)
     calls: list[int] = []
 
-    def comment(*, prompt_body: str, answer_text: str, hint_used: bool):
+    def comment(
+        *, prompt_body: str, answer_text: str, hint_used: bool, conversation_id=None
+    ):
         calls.append(1)
         return "因果链表述已改善，下次补数据来源。", "model-ref-1"
 

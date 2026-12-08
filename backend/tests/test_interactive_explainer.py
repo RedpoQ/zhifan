@@ -34,6 +34,7 @@ from app.services import artifact_service
 from app.services import interactive_explainer_service as explainer
 from app.services import model_access
 from app.services import model_budget
+from app.services import provider_headers
 from app.services.explainer_demo_contract import DEMO_CAPABILITY_VERSION, PARAM_READOUTS
 from app.services.explainer_demo_templates import render_mechanism_html, render_param_html
 from app.storage import database, init_database
@@ -220,7 +221,7 @@ class FakeModel:
 
 def _stub_model(monkeypatch: pytest.MonkeyPatch, responses: list[dict]) -> FakeModel:
     model = FakeModel(responses)
-    monkeypatch.setattr(model_access, "require_client", lambda: (model, "fake"))
+    monkeypatch.setattr(model_access, "require_client", lambda **_kwargs: (model, "fake"))
     monkeypatch.setattr(
         model_access,
         "resolve",
@@ -230,7 +231,7 @@ def _stub_model(monkeypatch: pytest.MonkeyPatch, responses: list[dict]) -> FakeM
 
 
 def _refuse_model(monkeypatch: pytest.MonkeyPatch) -> None:
-    def _raise() -> None:
+    def _raise(**_kwargs) -> None:
         raise model_access.ModelUnavailable("no_profile")
 
     monkeypatch.setattr(model_access, "require_client", _raise)
@@ -509,7 +510,7 @@ def test_provider_failure_with_no_cache_writes_no_artifact(
             raise LLMRequestError("connection reset")
 
     monkeypatch.setattr(
-        model_access, "require_client", lambda: (FailingModel(), "fake")
+        model_access, "require_client", lambda **_kwargs: (FailingModel(), "fake")
     )
     before = _explainer_row_count(db_path)
 
@@ -1108,6 +1109,10 @@ def test_validate_interactive_html_rejects_non_json_data_node() -> None:
 # ---------------------------------------------------------------------------
 
 THREAD_ID = "thread-no-material"
+#: The conversation the thread belongs to. Its id is what the DSH run path pins
+#: on the wire, so a direct call in the same conversation must send the same id
+#: (#520) instead of a second gateway session.
+THREAD_CONVERSATION_ID = "conversation-subnet-1"
 DRAFT_NOTE_ID = "note-draft-1"
 DRAFT_BODY = "我的草稿：子网掩码是怎么把 IP 分成网络号和主机号的？"
 
@@ -1130,8 +1135,15 @@ def _insert_thread(
     note_id: str | None = None,
     title: str | None = "子网掩码怎么理解",
     problem_statement: str = "子网掩码到底在做什么？",
+    conversation_id: str | None = None,
 ) -> None:
     with database.connection(path) as conn:
+        if conversation_id is not None:
+            conn.execute(
+                "INSERT INTO conversations (id, title, created_at, updated_at)"
+                " VALUES (?, '', 't', 't')",
+                (conversation_id,),
+            )
         conn.execute(
             "INSERT INTO study_threads (id, title, problem_statement, checkpoint_summary,"
             " next_action, revision, source_json, note_id, conversation_id,"
@@ -1146,7 +1158,7 @@ def _insert_thread(
                 1,
                 json.dumps(source, ensure_ascii=False) if source is not None else None,
                 note_id,
-                None,
+                conversation_id,
                 None,
                 None,
                 "t",
@@ -1381,6 +1393,96 @@ def test_no_material_explanation_is_cached_per_thread_and_regenerable(
     assert regenerated["status"] == "regenerated"
     assert regenerated["artifact"]["artifactId"] == first["artifact"]["artifactId"]
     assert len(model.calls) == 2
+
+
+def _recording_require_client(
+    monkeypatch: pytest.MonkeyPatch, model: FakeModel
+) -> list[str | None]:
+    """Capture the upstream session each generation asks the client for."""
+    seen: list[str | None] = []
+
+    def _require_client(conversation_id: str | None = None):
+        seen.append(conversation_id)
+        return model, "fake"
+
+    monkeypatch.setattr(model_access, "require_client", _require_client)
+    return seen
+
+
+def test_a_thread_explainer_follows_the_thread_conversation(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#520: a thread's generation belongs to that thread's conversation upstream.
+
+    The DSH run path pins the same conversation id, so pinning it here shares one
+    gateway session with the run instead of opening a second one beside it.
+    """
+    _insert_thread(db_path, conversation_id=THREAD_CONVERSATION_ID)
+    seen = _recording_require_client(monkeypatch, FakeModel([NO_MATERIAL_RESPONSE]))
+
+    explainer.get_or_generate_unit_explanation(
+        study_thread_id=THREAD_ID, db_path=db_path
+    )
+
+    assert seen == [THREAD_CONVERSATION_ID]
+
+
+def test_a_thread_without_a_conversation_keeps_the_process_wide_session(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No conversation id, nothing to follow: the process-wide id stands (#520)."""
+    _insert_thread(db_path)
+    seen = _recording_require_client(monkeypatch, FakeModel([NO_MATERIAL_RESPONSE]))
+
+    explainer.get_or_generate_unit_explanation(
+        study_thread_id=THREAD_ID, db_path=db_path
+    )
+
+    assert seen == [None]
+
+
+def test_a_chapter_explainer_keeps_the_process_wide_session(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A chapter explanation is cached per chapter and belongs to no dialogue."""
+    seen = _recording_require_client(monkeypatch, FakeModel([INTERACTIVE_RESPONSE]))
+
+    explainer.get_or_generate_unit_explanation(
+        learning_unit_id=UNIT_ID, db_path=db_path
+    )
+
+    assert seen == [None]
+
+
+def test_a_chapter_bound_thread_explainer_follows_the_thread_conversation(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#520: a bound thread's explainer follows that thread's conversation too.
+
+    The bound branch reads the thread row to find its chapter; keeping that row on
+    the binding is what lets the model call hand over the same conversation the
+    no-material branch does, instead of the process-wide session. A chapter
+    explanation that belongs to no thread keeps the process-wide id, which
+    ``test_a_chapter_explainer_keeps_the_process_wide_session`` pins.
+    """
+    _insert_thread(
+        db_path,
+        conversation_id=THREAD_CONVERSATION_ID,
+        source={
+            "learningUnitId": UNIT_ID,
+            "documentId": DOC_ID,
+            "contentRevisionId": "rev1",
+        },
+    )
+    seen = _recording_require_client(monkeypatch, FakeModel([INTERACTIVE_RESPONSE]))
+
+    generated = explainer.get_or_generate_unit_explanation(
+        study_thread_id=THREAD_ID, db_path=db_path
+    )
+
+    assert generated["materialScope"] == "material"
+    assert seen == [THREAD_CONVERSATION_ID]
+    assert THREAD_CONVERSATION_ID != provider_headers.default_session_id()
 
 
 def test_no_material_cache_misses_after_the_thread_revision_changes(
@@ -1952,7 +2054,7 @@ def test_provider_failure_retries_without_the_mechanism_contract(monkeypatch) ->
                 ensure_ascii=False,
             )
 
-    monkeypatch.setattr(svc.model_access, "require_client", lambda: (_Client(), "test"))
+    monkeypatch.setattr(svc.model_access, "require_client", lambda **_kwargs: (_Client(), "test"))
 
     data = svc._call_model(
         {"unit": {"title": "三次握手", "body": "材料"}, "materialScope": "material"},
@@ -1973,7 +2075,7 @@ def test_both_attempts_failing_surfaces_the_provider_error(monkeypatch) -> None:
         def answer_with_context(self, *, question: str, context: str, **kwargs) -> str:
             raise svc.LLMRequestError("HTTP 502：Provider 请求失败。")
 
-    monkeypatch.setattr(svc.model_access, "require_client", lambda: (_Client(), "test"))
+    monkeypatch.setattr(svc.model_access, "require_client", lambda **_kwargs: (_Client(), "test"))
 
     with pytest.raises(svc.ExplainerError) as excinfo:
         svc._call_model(
@@ -2009,7 +2111,7 @@ def test_explainer_asks_for_a_budget_big_enough_for_a_structured_answer(monkeypa
                 ensure_ascii=False,
             )
 
-    monkeypatch.setattr(svc.model_access, "require_client", lambda: (_Client(), "test"))
+    monkeypatch.setattr(svc.model_access, "require_client", lambda **_kwargs: (_Client(), "test"))
 
     svc._call_model(
         {"unit": {"title": "三次握手", "body": "材料"}, "materialScope": "material"},
@@ -2047,7 +2149,7 @@ def test_a_truncated_first_answer_still_degrades_to_steps(monkeypatch) -> None:
                 ensure_ascii=False,
             )
 
-    monkeypatch.setattr(svc.model_access, "require_client", lambda: (_Client(), "test"))
+    monkeypatch.setattr(svc.model_access, "require_client", lambda **_kwargs: (_Client(), "test"))
 
     data = svc._call_model(
         {"unit": {"title": "三次握手", "body": "材料"}, "materialScope": "material"},
@@ -2609,7 +2711,7 @@ def test_a_slow_chapter_does_not_block_another_chapter(
     """
     _insert_second_unit(db_path)
     model = _BlockingModel(block_title=UNIT_TITLE, response=INTERACTIVE_RESPONSE)
-    monkeypatch.setattr(model_access, "require_client", lambda: (model, "fake"))
+    monkeypatch.setattr(model_access, "require_client", lambda **_kwargs: (model, "fake"))
     monkeypatch.setattr(
         model_access,
         "resolve",

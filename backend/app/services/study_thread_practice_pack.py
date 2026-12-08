@@ -361,6 +361,10 @@ def generate_structured_practice_pack(
             "sourceText": source_text[:MAX_PACK_SOURCE_CHARS],
             "noteDraft": note_markdown[:MAX_PACK_NOTE_CHARS],
         }
+        # The pack belongs to this thread, so its model calls follow the thread's
+        # conversation (#520). Read from the same row snapshot as the inputs; a
+        # thread without one keeps the process-wide id.
+        conversation_id = thread["conversation_id"]
 
     # One model call, plus one feedback retry when the reply breaks a pack rule
     # (#449); both attempts go through ``generate``, so both are accounted the
@@ -372,6 +376,7 @@ def generate_structured_practice_pack(
         validate=lambda raw: normalize_pack(
             pack_id=pack_id, thread_id=identifier, unit_id=unit_id, raw=raw
         ),
+        conversation_id=conversation_id,
     )
     questions = pack_to_questions(
         normalized, unit_id=unit_id, content_revision_id=revision

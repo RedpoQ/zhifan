@@ -22,7 +22,6 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Mapping
-from urllib.parse import urlsplit
 
 from app.services.agent.dsh_redaction import credential_env_values, redact_text
 from app.services.agent.dsh_transport import DshError, RuntimeProcess
@@ -40,6 +39,7 @@ from app.services.agent.learning_profile import (
     validate_profile_receipt,
 )
 from app.services.agent.policy_snapshot import GRANT_FREE_WRITE_TOOL
+from app.services.provider_headers import DEFAULT_SESSION_PREFIX, session_id_for
 from app.services.agent.prompt import build_prompt, build_system_prompt, render_dsh_persona_patch
 from app.services.agent.provider_failures import (
     classify_provider_error,
@@ -472,10 +472,14 @@ def prepare_launch(
 def _session_id(request: RuntimeStartRequest) -> str:
     # DSH derives OpenCode's affinity header from the SDK session ID. Each run
     # has its own DSH_HOME even when the ID follows the conversation.
-    provider_host = urlsplit(request.config.base_url).hostname or ""
-    if request.conversation_id and provider_host == "opencode.ai":
-        return request.conversation_id
-    return f"zhifan-{request.run_id}"
+    # The value rule is ``provider_headers.session_id_for`` -- the same one a
+    # direct HTTP call follows -- with this run's own id as its fallback, so the
+    # run path and a direct call in one conversation cannot drift apart (#520).
+    return session_id_for(
+        request.config.base_url,
+        request.conversation_id,
+        fallback=f"{DEFAULT_SESSION_PREFIX}{request.run_id}",
+    )
 
 
 def handshake(

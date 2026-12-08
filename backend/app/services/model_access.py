@@ -58,9 +58,17 @@ class ModelUnavailable(Exception):
         }
 
 
-def resolve(services: wiring.AgentServices | None = None) -> ModelAccess:
-    """Read the provider rows and resolve auth for the selected configuration."""
+def resolve(
+    services: wiring.AgentServices | None = None,
+    *,
+    conversation_id: str | None = None,
+) -> ModelAccess:
+    """Read the provider rows and resolve auth for the selected configuration.
 
+    ``conversation_id`` is the conversation the caller is in, handed to the client
+    so its requests follow it (``None`` = no conversation context, so
+    :mod:`app.services.provider_headers` uses the process-wide id).
+    """
     services = services if services is not None else wiring.peek_services()
     if services is None:
         return _unavailable(agent_settings.REASON_NO_PROFILE)
@@ -93,6 +101,7 @@ def resolve(services: wiring.AgentServices | None = None) -> ModelAccess:
                 base_url=selected.base_url,
                 model=selected.current_model_id,
                 stream=False,
+                conversation_id=conversation_id,
             ),
             provenance=selected.id,
             model_id=selected.current_model_id,
@@ -106,10 +115,20 @@ def _unavailable(reason: str) -> ModelAccess:
     return ModelAccess(ready=False, reason=reason, message=UNAVAILABLE_MESSAGE)
 
 
-def require_client() -> tuple[LLMClient, str]:
-    """The client and its provenance, or :class:`ModelUnavailable`."""
+def require_client(conversation_id: str | None = None) -> tuple[LLMClient, str]:
+    """The client and its provenance, or :class:`ModelUnavailable`.
 
-    access = resolve()
+    ``conversation_id`` is the conversation this caller's requests belong to
+    (#520): a caller inside one passes its id, so the gateway bills and
+    rate-limits that conversation instead of the process -- the same value the DSH
+    run path pins for the same conversation. Which endpoints need the header, and
+    which value wins, stays in :mod:`app.services.provider_headers`
+    (:func:`~app.services.provider_headers.session_id_for`); this function only
+    hands the conversation over, and ``None`` (a caller with no conversation
+    context) is the behaviour every caller had before #520.
+    """
+
+    access = resolve(conversation_id=conversation_id)
     if not access.ready or access.client is None:
         raise ModelUnavailable(
             access.reason or agent_settings.REASON_NO_PROFILE, access.message

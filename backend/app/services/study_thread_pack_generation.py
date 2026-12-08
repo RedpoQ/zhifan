@@ -26,6 +26,10 @@ Rules this module keeps:
 * **one model path.** Every attempt goes through the injected ``generate``
   callable, i.e. the single ``model_access.require_client`` path, so a retry is
   accounted exactly like the first call. Nothing here caches or bypasses a call.
+* **one conversation per pack.** ``conversation_id`` is a keyword beside the
+  snapshot, never a field inside it, and it reaches both attempts: a retry is the
+  same pack in the same conversation, not a second session (#520). Which value
+  the wire carries stays ``provider_headers.session_id_for``'s judgement.
 """
 
 from __future__ import annotations
@@ -67,18 +71,24 @@ def generate_pack_from_model(
     *,
     focus_hint: str | None,
     retry_feedback: str | None = None,
+    conversation_id: str | None = None,
 ) -> dict[str, Any]:
     """Ask for one raw pack; maps the model owner's failures to study-thread codes.
 
     ``retry_feedback`` is the violated-rule sentence of a rejected first reply,
     or ``None`` on a first attempt; it only extends the prompt, never replaces
-    the snapshot.
+    the snapshot. ``conversation_id`` is the thread's conversation, passed on
+    unchanged to the model owner -- this module carries identity, it never
+    decides the wire value (#520).
     """
     try:
         from app.services import study_thread_coaching as coaching
 
         raw = coaching.generate_structured_pack(
-            snapshot, focus_hint=focus_hint, retry_feedback=retry_feedback
+            snapshot,
+            focus_hint=focus_hint,
+            retry_feedback=retry_feedback,
+            conversation_id=conversation_id,
         )
     except ImportError as exc:  # pragma: no cover - module is owned by this slice
         raise StudyThreadError(
@@ -134,6 +144,7 @@ def generate_compliant_pack(
     focus_hint: str | None,
     generate: Callable[..., dict[str, Any]],
     validate: Callable[[Mapping[str, Any]], dict[str, Any]],
+    conversation_id: str | None = None,
 ) -> dict[str, Any]:
     """Generate, and regenerate **once** with feedback if a product rule broke.
 
@@ -142,14 +153,27 @@ def generate_compliant_pack(
     the model's own reply broke (``normalize_pack`` owns those), hence
     retryable; a provider failure is raised by ``generate`` and never reaches
     the retry, so it keeps its own vocabulary.
+
+    ``conversation_id`` reaches both attempts, so the second one is the same
+    pack in the same conversation rather than a fresh gateway session (#520).
     """
-    raw = generate(snapshot, focus_hint=focus_hint, retry_feedback=None)
+    raw = generate(
+        snapshot,
+        focus_hint=focus_hint,
+        retry_feedback=None,
+        conversation_id=conversation_id,
+    )
     try:
         return validate(raw)
     except StudyThreadError as first:
         feedback = generation_feedback(str(first))
 
-    raw = generate(snapshot, focus_hint=focus_hint, retry_feedback=feedback)
+    raw = generate(
+        snapshot,
+        focus_hint=focus_hint,
+        retry_feedback=feedback,
+        conversation_id=conversation_id,
+    )
     try:
         return validate(raw)
     except StudyThreadError as second:

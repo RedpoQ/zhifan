@@ -364,6 +364,12 @@ def _resolve_binding(
             "documentId": str(unit["document_id"]),
             "learningUnitId": unit_id,
             "unit": _row_to_dict(unit),
+            # The thread row travels with the binding it came from (#520): this
+            # explanation is still *this thread's*, so its model call must follow
+            # the thread's conversation like the no-material branch does. Dropping
+            # the row here is what left the call on the process-wide session while
+            # the DSH run of the same thread used another one.
+            "thread": _row_to_dict(thread),
         }
 
 
@@ -772,7 +778,19 @@ def _call_model(
 ) -> dict[str, Any]:
     """Call the model once and return validated declarative explainer data."""
     no_material = binding.get("materialScope") == MATERIAL_SCOPE_NONE
-    client, _provider = model_access.require_client()
+    # An explainer generated for a thread is *that thread's* explanation, so it
+    # follows the thread's conversation; which value that puts on the wire is
+    # ``provider_headers.session_id_for``, the same rule the DSH run path follows
+    # for the same conversation (#520). Both thread bindings carry the thread row
+    # (``_resolve_binding``), bound to a chapter or not. A chapter explanation
+    # (``learningUnitId``) belongs to no dialogue -- it is cached per (chapter,
+    # revision) and reachable without a thread -- so it keeps the process-wide id.
+    thread = binding.get("thread")
+    client, _provider = model_access.require_client(
+        conversation_id=(
+            thread.get("conversation_id") if isinstance(thread, Mapping) else None
+        )
+    )
     context = (
         _no_material_context(binding)
         if no_material
@@ -1215,6 +1233,8 @@ def get_unit_explanation(
     cached = _try_get_cache(binding, resolved_db_path)
     if cached is None:
         if check_model:
+            # A configuration check only: no provider request is made, so there is
+            # no upstream session to follow (#520).
             model_access.require_client()
         raise ExplainerError("RESOURCE_NOT_FOUND", "该章节还没有生成讲解。", 404)
     return _response("cache_hit", cached)

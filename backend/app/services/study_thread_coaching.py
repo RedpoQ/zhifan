@@ -158,6 +158,7 @@ def generate_structured_pack(
     *,
     focus_hint: str | None = None,
     retry_feedback: str | None = None,
+    conversation_id: str | None = None,
 ) -> dict[str, object]:
     """Generate one structured practice pack from a bounded snapshot.
 
@@ -169,6 +170,13 @@ def generate_structured_pack(
     ``retry_feedback`` is the violated-rule sentence of a rejected reply (#449).
     It is appended to the requirements rather than to the context, because the
     context is declared to the model as study material, not as an instruction.
+
+    ``conversation_id`` is the thread's conversation, handed over by the pack
+    pipeline that already holds it (#520). It is a keyword beside the snapshot,
+    never a field inside it: the snapshot is the model's study material. Which
+    value reaches the wire, and whether this endpoint carries one at all, stays
+    ``provider_headers.session_id_for``; ``None`` -- a caller with no thread
+    context -- keeps the process-wide id, as every caller had before #520.
     """
     retry_note = "" if not retry_feedback else f"{str(retry_feedback)[:600]}\n"
 
@@ -178,7 +186,10 @@ def generate_structured_pack(
         "noteDraft": str(snapshot.get("noteDraft") or "")[:2200],
         "requestedFocus": (focus_hint or "")[:400],
     }
-    client, _ = require_client()
+    # A pack belongs to the practice thread it was asked for, so the call follows
+    # that thread's conversation -- the same id the DSH run path pins for it -- and
+    # a thread without one keeps the process-wide id (#520).
+    client, _ = require_client(conversation_id=conversation_id)
     # A pack is one structured answer for 3 questions with an explanation on
     # every option, so it needs room of its own (#449 CLI run: 503
     # MODEL_GENERATION_FAILED, details.reason=LLMRequestError, because the old
@@ -240,7 +251,11 @@ def generate_challenge_prompt(
         "draftExcerpt": str(note.get("bodyMarkdown") or "")[:2200],
         "requestedFocus": (focus_hint or "")[:400],
     }
-    client, _ = require_client()
+    # A thread carries the conversation it belongs to, so this call follows it;
+    # ``provider_headers.session_id_for`` decides the value (the same rule the DSH
+    # run path follows for that conversation), and a thread without one keeps the
+    # process-wide id (#520).
+    client, _ = require_client(conversation_id=thread.get("conversationId"))
     return _nonempty_output(
         client.answer_with_context(
             budget=model_budget.CHALLENGE_PROMPT,
@@ -256,10 +271,21 @@ def generate_challenge_prompt(
 
 
 def comment_on_response(
-    *, prompt_body: str, answer_text: str, hint_used: bool
+    *,
+    prompt_body: str,
+    answer_text: str,
+    hint_used: bool,
+    conversation_id: str | None = None,
 ) -> tuple[str, str]:
-    """Return attributed model commentary about an already-saved response."""
-    client, provider = require_client()
+    """Return attributed model commentary about an already-saved response.
+
+    ``conversation_id`` is the thread's conversation, resolved by the feedback
+    service from the ``thread_id`` it already holds (#520): commentary on one
+    thread's answer belongs to that thread's dialogue, so this call follows it
+    instead of opening a second gateway session beside the run. ``None`` keeps
+    the process-wide id; the value rule is ``provider_headers.session_id_for``.
+    """
+    client, provider = require_client(conversation_id=conversation_id)
     context = json.dumps(
         {
             "prompt": prompt_body[:2000],

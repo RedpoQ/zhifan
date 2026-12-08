@@ -58,7 +58,7 @@ from app.services.study_thread_common import StudyThreadError
 log_path, ready_path, go_path = Path(log_path), Path(ready_path), Path(go_path)
 
 
-def comment(*, prompt_body, answer_text, hint_used):
+def comment(*, prompt_body, answer_text, hint_used, conversation_id=None):
     with log_path.open("a", encoding="utf-8") as handle:
         handle.write("generation\\n")
     ready_path.write_text("holding", encoding="utf-8")
@@ -178,7 +178,9 @@ class _Holder:
 
 
 def _parent_comment(log: Path):
-    def comment(*, prompt_body: str, answer_text: str, hint_used: bool):
+    def comment(
+        *, prompt_body: str, answer_text: str, hint_used: bool, conversation_id=None
+    ):
         with log.open("a", encoding="utf-8") as handle:
             handle.write("generation\n")
         return "父进程生成的点评", "model-ref-parent"

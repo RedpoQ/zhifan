@@ -20,7 +20,12 @@ from pathlib import Path
 
 import pytest
 
-from app.services import note_service, review_session_service, study_thread_coaching
+from app.services import (
+    note_service,
+    provider_headers,
+    review_session_service,
+    study_thread_coaching,
+)
 from app.services import study_thread_service
 from app.services.llm_client import LLMResponseError
 from app.services.model_access import ModelUnavailable
@@ -263,7 +268,9 @@ def test_model_commentary_attaches_to_the_saved_answer_and_is_retriable(
     )["submission"]
 
     client = RecordingClient()
-    monkeypatch.setattr(study_thread_coaching, "require_client", lambda: (client, "fixture"))
+    monkeypatch.setattr(
+        study_thread_coaching, "require_client", lambda **_kwargs: (client, "fixture")
+    )
     recorded = study_thread_service.record_challenge_feedback(
         thread["id"], challenge["promptId"], db_path=db_path
     )
@@ -289,6 +296,49 @@ def test_model_commentary_attaches_to_the_saved_answer_and_is_retriable(
     assert [item["id"] for item in snapshot["feedbacks"]] == [recorded["feedback"]["id"]]
     assert snapshot["answerText"] == submitted["answerText"]
     assert snapshot["formalJudgement"] == submitted["formalJudgement"]
+
+
+def test_the_commentary_follows_the_thread_conversation(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#520: commentary on a thread's answer is that thread's dialogue upstream.
+
+    The command already holds the thread id the API gave it, so it resolves that
+    thread's conversation itself instead of growing a parameter that would restate
+    an identity already in hand. The DSH run of the same thread pins the same id.
+    """
+    thread = _thread(db_path)
+    challenge = _challenge(
+        db_path,
+        thread,
+        key="challenge-comment-conversation",
+        prompt="两台主机 192.168.1.20 和 192.168.2.50 都用 /24，是否同网？",
+        revision=1,
+    )
+    study_thread_service.submit_challenge(
+        thread["id"],
+        challenge["promptId"],
+        db_path=db_path,
+        idempotency_key="submit-comment-conversation",
+        answer_text="网络地址分别是 192.168.1.0 和 192.168.2.0，所以不同网。",
+    )
+    thread_conversation = thread["conversationId"]
+    assert thread_conversation
+    seen: list[str | None] = []
+
+    def _require_client(conversation_id: str | None = None):
+        seen.append(conversation_id)
+        return RecordingClient(), "fixture"
+
+    monkeypatch.setattr(study_thread_coaching, "require_client", _require_client)
+
+    recorded = study_thread_service.record_challenge_feedback(
+        thread["id"], challenge["promptId"], db_path=db_path
+    )
+
+    assert recorded["status"] == "applied"
+    assert seen == [thread_conversation]
+    assert thread_conversation != provider_headers.default_session_id()
 
 
 def test_failed_model_commentary_keeps_the_answer_readable_and_exportable(
@@ -318,7 +368,7 @@ def test_failed_model_commentary_keeps_the_answer_readable_and_exportable(
             return "   "
 
     monkeypatch.setattr(
-        study_thread_coaching, "require_client", lambda: (BlankClient(), "fixture")
+        study_thread_coaching, "require_client", lambda **_kwargs: (BlankClient(), "fixture")
     )
     with pytest.raises(study_thread_service.StudyThreadError) as excinfo:
         study_thread_service.record_challenge_feedback(
@@ -339,7 +389,7 @@ def test_failed_model_commentary_keeps_the_answer_readable_and_exportable(
         "latestSubmission"
     ]["answerText"] == submitted["answerText"]
 
-    def unavailable():
+    def unavailable(**_kwargs):
         raise ModelUnavailable(reason="no_key", settings_path="/settings/agent")
 
     monkeypatch.setattr(study_thread_coaching, "require_client", unavailable)
@@ -351,7 +401,9 @@ def test_failed_model_commentary_keeps_the_answer_readable_and_exportable(
 
     # A later successful retry binds to the *same* saved answer.
     client = RecordingClient("点评：网络地址算对了，可以补一句掩码长度的影响。")
-    monkeypatch.setattr(study_thread_coaching, "require_client", lambda: (client, "fixture"))
+    monkeypatch.setattr(
+        study_thread_coaching, "require_client", lambda **_kwargs: (client, "fixture")
+    )
     retried = study_thread_service.record_challenge_feedback(
         thread["id"], challenge["promptId"], db_path=db_path
     )

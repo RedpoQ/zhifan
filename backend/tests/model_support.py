@@ -108,7 +108,7 @@ def use_stub_model(monkeypatch, model: StubModel | None = None) -> StubModel:
     """Point the single availability owner at the stub client."""
 
     stub = model or StubModel()
-    monkeypatch.setattr(model_access, "require_client", lambda: (stub, "stub"))
+    monkeypatch.setattr(model_access, "require_client", lambda **_kwargs: (stub, "stub"))
     monkeypatch.setattr(
         model_access,
         "resolve",
@@ -133,7 +133,7 @@ def unrestrict_model(monkeypatch) -> None:
 def refuse_model(monkeypatch, reason: str | None = None) -> None:
     """Answer "there is no model" the way the real resolver does."""
 
-    def _raise() -> None:
+    def _raise(**_kwargs) -> None:
         raise model_access.ModelUnavailable(
             reason or model_access.agent_settings.REASON_NO_PROFILE
         )

@@ -283,6 +283,31 @@ def test_require_client_raises_the_one_error_shape(tmp_path: Path, db_path: Path
     }
 
 
+def test_require_client_hands_a_conversation_id_to_the_client(
+    tmp_path: Path, db_path: Path
+) -> None:
+    """#520: a caller holding a conversation pins it on the client it gets back."""
+    _add_provider(tmp_path, db_path, apiKey=SECRET_VALUE)
+
+    client, provenance = model_access.require_client(conversation_id="conversation-42")
+
+    assert provenance == "magpie"
+    assert client._conversation_id == "conversation-42"
+
+
+def test_require_client_without_a_conversation_keeps_the_process_default(
+    tmp_path: Path, db_path: Path
+) -> None:
+    """The behaviour every caller had before #520, and the ones without a
+    conversation context still keep: the client carries no id and
+    ``provider_headers`` uses the process-wide one."""
+    _add_provider(tmp_path, db_path, apiKey=SECRET_VALUE)
+
+    client, _provenance = model_access.require_client()
+
+    assert client._conversation_id is None
+
+
 def test_resolving_writes_nothing(tmp_path: Path, db_path: Path) -> None:
     _add_provider(tmp_path, db_path, apiKey=SECRET_VALUE)
 

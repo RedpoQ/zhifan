@@ -173,6 +173,10 @@ def create_due_review_variant(
             return DueReviewVariantResult(card, saved)
         anchor = select_transfer_anchor(conn, card.learning_unit_id)
 
+    # No session id: a transfer question is keyed by the review card and built from
+    # the card's learning unit, not from any dialogue -- the review session around
+    # it is an activity, not a conversation with the model. The client keeps
+    # ``provider_headers``' process-wide id (#520).
     client = model_access.require_client()[0]
     generated = generate_questions_for_learning_unit_result(
         card.learning_unit_id,

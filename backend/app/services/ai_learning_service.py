@@ -29,6 +29,9 @@ def _configured_client():
     One owner answers "which model, and why none" (:mod:`app.services.
     model_access`), so this path cannot report a different reason -- or a
     different sentence -- than question generation and document Q&A.
+
+    No session id: these tasks belong to a learning unit, not to a conversation,
+    so the client keeps ``provider_headers``' process-wide id (#520).
     """
 
     return model_access.require_client()

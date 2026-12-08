@@ -17,7 +17,12 @@ from pathlib import Path
 
 import pytest
 
-from app.services import answer_service, fsrs_card_service, study_thread_service
+from app.services import (
+    answer_service,
+    fsrs_card_service,
+    provider_headers,
+    study_thread_service,
+)
 from app.services.fsrs_card_service import RATING_MAP_VERSION
 from app.services.fsrs_inference import FSRS7_PARAMETERS, MODEL_VERSION
 from app.storage import database
@@ -162,7 +167,7 @@ def _create_thread(db_path: Path, *, key: str = "thread-1", **overrides) -> dict
 
 
 def _fake_pack_generator(monkeypatch: pytest.MonkeyPatch, *, counter: list | None = None):
-    def fake(snapshot, *, focus_hint=None, retry_feedback=None):
+    def fake(snapshot, *, focus_hint=None, retry_feedback=None, conversation_id=None):
         if counter is not None:
             counter.append(snapshot)
         return json.loads(json.dumps(RAW_PACK))
@@ -237,6 +242,50 @@ def _seed_fsrs_card(
                 ),
             )
         conn.commit()
+
+
+class _PackReplyClient:
+    """A model that answers the pack prompt with one fixed reply."""
+
+    def __init__(self, reply: dict) -> None:
+        self.reply = json.dumps(reply)
+
+    def answer_with_context(self, **_kwargs: object) -> str:
+        return self.reply
+
+
+def test_a_thread_pack_generation_follows_the_thread_conversation(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#520: the pack is this thread's, so its direct call follows that conversation.
+
+    The pack pipeline already holds the thread row; the row's conversation is what
+    reaches the model client here, not the process-wide session it used before --
+    the same id the DSH run path pins for that conversation.
+    """
+    source = _seed_source(db_path)
+    thread = _create_thread(db_path, source=source)
+    thread_conversation = thread["conversationId"]
+    assert thread_conversation
+    seen: list[str | None] = []
+
+    def _require_client(conversation_id: str | None = None):
+        seen.append(conversation_id)
+        return _PackReplyClient(RAW_PACK), "fixture"
+
+    # The real pipeline is under test here (no injected generator): only the model
+    # client is replaced, so the identity has to travel the whole way itself.
+    monkeypatch.setattr(
+        "app.services.study_thread_coaching.require_client", _require_client
+    )
+
+    generated = study_thread_service.generate_structured_practice_pack(
+        thread["id"], db_path=db_path
+    )
+
+    assert generated["status"] == "applied"
+    assert seen == [thread_conversation]
+    assert thread_conversation != provider_headers.default_session_id()
 
 
 def test_generate_persists_questions_and_replays_from_cache(
@@ -342,7 +391,7 @@ def test_generate_requires_a_source_unit_and_rejects_bad_composition(
         },
     )
 
-    def bad_pack(snapshot, *, focus_hint=None, retry_feedback=None):
+    def bad_pack(snapshot, *, focus_hint=None, retry_feedback=None, conversation_id=None):
         return {"hint": "", "items": [RAW_PACK["items"][0]]}  # only one item
 
     monkeypatch.setattr(study_thread_service, "_pack_model_generation", bad_pack)
@@ -949,7 +998,7 @@ def test_regenerate_failure_keeps_previous_pack_and_retry_lands_once(
     thread, old_pack = _seed_thread_with_pack(db_path, monkeypatch)
     old_items = {item["kind"]: item for item in old_pack["items"]}
 
-    def boom(snapshot, *, focus_hint=None, retry_feedback=None):
+    def boom(snapshot, *, focus_hint=None, retry_feedback=None, conversation_id=None):
         raise study_thread_service.StudyThreadError(
             "MODEL_GENERATION_FAILED", "模型出题失败，请稍后再试。", 503
         )
@@ -1593,7 +1642,7 @@ VIOLATING_PACK["items"][1]["prompt"] = "请选择图 3 展示的因果方向？"
 def _rule_violation_attempts(counter: list):
     """A generator that answers with ``VIOLATING_PACK`` then ``RAW_PACK``."""
 
-    def generate(snapshot, *, focus_hint=None, retry_feedback=None):
+    def generate(snapshot, *, focus_hint=None, retry_feedback=None, conversation_id=None):
         counter.append({"snapshot": snapshot, "retryFeedback": retry_feedback})
         reply = VIOLATING_PACK if len(counter) == 1 else RAW_PACK
         return json.loads(json.dumps(reply))
@@ -1651,7 +1700,7 @@ def test_two_rule_violations_fail_with_their_own_reason(
     thread = _create_thread(db_path, source=source)
     attempts: list = []
 
-    def always_violating(snapshot, *, focus_hint=None, retry_feedback=None):
+    def always_violating(snapshot, *, focus_hint=None, retry_feedback=None, conversation_id=None):
         attempts.append(retry_feedback)
         return json.loads(json.dumps(VIOLATING_PACK))
 
