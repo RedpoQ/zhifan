@@ -48,6 +48,7 @@ from app.models.question_types import counts_toward_review
 from app.services import answer_service, review_session_service
 from app.storage.database import readonly_connection
 from app.storage.repositories import get_question
+from app.storage.review_session_repository import find_response_by_dedupe_key
 
 #: Verdicts that already mean "this answer failed a criterion". Only the answer
 #: service may produce them, and only for a question with a real text contract.
@@ -58,6 +59,7 @@ FAILURE_RESULTS = frozenset({"wrong", "partial"})
 #: interactive card needs: a bound card reviews its practice question, an
 #: unbound one reviews the card itself.
 REVIEW_SCOPE_KIND = "concept"
+OPENUI_RESPONSE_KEY_PREFIX = "openui-response:"
 
 
 def record_practice_followup(
@@ -521,6 +523,28 @@ def _blind_spot(*, judgement: Mapping[str, Any], hint_used: bool) -> dict[str, A
 # ---------------------------------------------------------------------------
 
 
+def _openui_session_id(artifact_id: str, revision: int) -> str:
+    return f"review-session-openui-{artifact_id}-r{revision}"
+
+
+def _openui_response_key(artifact_id: str, revision: int, component_id: str) -> str:
+    return f"{OPENUI_RESPONSE_KEY_PREFIX}{artifact_id}:r{revision}:{component_id}"
+
+
+def has_linked_openui_response(
+    conn: sqlite3.Connection, artifact_id: str, revision: int, component_id: str,
+    observation: sqlite3.Row,
+) -> bool:
+    """Only a persisted response for this exact card is positive linkage. Never synthesize one."""
+    row = find_response_by_dedupe_key(conn, _openui_response_key(artifact_id, revision, component_id))
+    return (
+        row is not None and row["session_id"] == _openui_session_id(artifact_id, revision)
+        and row["source_type"] == observation["source_type"] == "app_observed"
+        and row["observation_id"] == observation["id"]
+        and row["body"] == observation["body"] and row["hint_used"] == observation["hint_used"]
+    )
+
+
 def _review_followup(
     *,
     artifact_id: str,
@@ -538,7 +562,7 @@ def _review_followup(
         f"practice:{practice_question_id}" if practice_question_id else f"openui:{artifact_id}"
     )
     title = artifact_title or "交互练习"
-    session_id = f"review-session-openui-{artifact_id}-r{revision}"
+    session_id = _openui_session_id(artifact_id, revision)
     try:
         created = review_session_service.create_session(
             scope_kind=REVIEW_SCOPE_KIND,
@@ -563,7 +587,7 @@ def _review_followup(
             source_type="app_observed",
             hint_used=hint_used,
             observation_id=observation_id,
-            dedupe_key=f"openui-response:{artifact_id}:r{revision}:{component_id}",
+            dedupe_key=_openui_response_key(artifact_id, revision, component_id),
             db_path=db_path,
         )
         scheduled = review_session_service.schedule_next_check(

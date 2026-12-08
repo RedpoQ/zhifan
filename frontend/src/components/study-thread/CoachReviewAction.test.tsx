@@ -156,7 +156,7 @@ describe('CoachReviewAction & entry points (#351)', () => {
     expect(screen.getByText(/参考答案：错/)).toBeInTheDocument()
   })
 
-  it('OpenUI 只有观察记录时保留「待判断」标记，不自动发送，且恢复后仍携带 observationId 发起点评', async () => {
+  it('OpenUI 有作答回执但尚未判定时保留「待判断」，恢复后可自行引用或显式发起点评', async () => {
     getArtifactMock.mockResolvedValue(OPENUI_ARTIFACT)
     submitArtifactAnswerMock.mockResolvedValue({
       status: 'applied',
@@ -165,7 +165,7 @@ describe('CoachReviewAction & entry points (#351)', () => {
       feedback: {
         judgement: { result: 'unknown', source: 'not_judged', missingPoints: [], errorReason: '', reason: null },
         blindSpot: { kind: 'diagnosis_pending', recorded: false, weaknessItemId: null, missingPoint: '', errorReason: '' },
-        review: null,
+        review: { sessionId: 'session_obs', scheduleId: null, dueAt: null, state: null, reasons: [], scopeKind: 'concept' },
         notes: ['artifact_not_bound_to_question'],
       },
     })
@@ -199,6 +199,13 @@ describe('CoachReviewAction & entry points (#351)', () => {
 
     // 卸载并重新挂载（模拟切换标签或刷新恢复后的 state 还原）
     firstRender.unmount()
+    const quote = vi.spyOn(agentSession, 'quoteSubmission').mockResolvedValue()
+    const send = vi.spyOn(agentSession, 'send')
+    const current = agentSession.getSnapshot()
+    vi.spyOn(agentSession, 'getSnapshot').mockReturnValue({
+      ...current, context: { ...current.context, selection: { ...current.context.selection, studyThreadId: 'thread_1' } },
+    })
+
 
     render(
       <MemoryRouter>
@@ -213,6 +220,11 @@ describe('CoachReviewAction & entry points (#351)', () => {
     )
 
     expect(await screen.findByTestId('openui-feedback-pending-judgement')).toHaveTextContent('待判断')
+    await waitFor(() => expect(screen.getByRole('button', { name: '引用这次作答提问' })).toBeEnabled())
+    fireEvent.click(screen.getByRole('button', { name: '引用这次作答提问' }))
+    expect(quote).toHaveBeenCalledWith({ threadId: 'thread_1', submissionObservationId: 'obs_only_1', submissionArtifactId: 'art_obs_1' })
+    expect(startSpy).not.toHaveBeenCalled()
+    expect(send).not.toHaveBeenCalled()
     fireEvent.click(screen.getByTestId('coach-review-trigger'))
 
     await waitFor(() => {
@@ -229,6 +241,26 @@ describe('CoachReviewAction & entry points (#351)', () => {
     expect(await screen.findByTestId('coach-review-started')).toHaveTextContent('待判断')
     expect(typeof resolveArtifact).toBe('function')
     expect(typeof onSubmit).toBe('function')
+  })
+
+  it('答对且未用提示、没有作答回执时不提供普通引用，也不强推专项点评', async () => {
+    getArtifactMock.mockResolvedValue(OPENUI_ARTIFACT)
+    submitArtifactAnswerMock.mockResolvedValue({
+      status: 'applied', observation: { id: 'obs-correct' }, activityId: 'act-c',
+      feedback: {
+        judgement: { result: 'correct', source: 'app_judged', missingPoints: [], errorReason: '', reason: null },
+        blindSpot: null, review: null, notes: [],
+      },
+    })
+    render(<MemoryRouter><ThreadOpenUICard artifactId="art_obs_1" threadId="thread_1" threadRevision={5} /></MemoryRouter>)
+    const answer = await screen.findByRole('textbox', { name: '写出循环终止条件' })
+    expect(screen.queryByRole('button', { name: '引用这次作答提问' })).not.toBeInTheDocument()
+    fireEvent.change(answer, { target: { value: 'left <= right' } })
+    fireEvent.click(screen.getByRole('button', { name: '提交回答' }))
+    // Wait for the actual submission acknowledgement to render before checking absence.
+    expect(await screen.findByTestId('openui-practice-feedback')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '引用这次作答提问' })).not.toBeInTheDocument()
+    expect(screen.queryByTestId('coach-review-trigger')).not.toBeInTheDocument()
   })
 
   it('开放讨论题：点评完成后说「本来就不判定」，不说「待判断」', async () => {

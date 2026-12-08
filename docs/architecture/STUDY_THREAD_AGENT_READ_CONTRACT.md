@@ -57,7 +57,9 @@ get_thread_bundle(thread_id: str, *, db_path: Path | str, checkpoint_limit: int 
 
 `activeChallenge`、排期与线程到期字段来自 bundle；普通线程投影没有把它们作为对应对象直接带入。范围内「最近一次」的自评或提示与用户指定的提交不是同一回事。专项复盘可按提交引用解析真源；详见 [CURRENT_PRODUCT_SCOPE](../CURRENT_PRODUCT_SCOPE.md)。
 
-`latestSubmission` 是**唯一**一项例外（#355）：普通线程投影带它，作为 `ThreadContext.submission` 进入 run 的非可信上下文，由 `app/services/agent/thread_submission.py` 投影与渲染。接受条件只有一条：属于本线程、`challengeState == "submitted"`、题目与作答引用和正文都存在；否则状态是 `unavailable`（不发任何原文，也不把 240 字的经过引用当成原答）。点评命令（coach review）用 `include_thread_submission=False` 解析，因为它自己发送精确的作答点评段，两段作答不能争同一个「点评依据」角色。
+在线程 bundle 中，`latestSubmission` 是唯一自动带入的作答（#355）：普通线程投影带它，作为 `ThreadContext.submission` 进入 run 的非可信上下文，由 `app/services/agent/thread_submission.py` 投影与渲染。接受条件只有一条：属于本线程、`challengeState == "submitted"`、题目与作答引用和正文都存在；否则状态是 `unavailable`（不发任何原文，也不把 240 字的经过引用当成原答）。点评命令（coach review）用 `include_thread_submission=False` 解析，因为它自己发送精确的作答点评段，两段作答不能争同一个「点评依据」角色。
+
+普通提问可以显式引用当前线程的已提交 OpenUI 作答。预览与发送都只接收卡片、观察的标识，由已有点评读路径校验两者归属，并核对应用保存的同版作答回执；按观察所记录的原修订与组件读出有界材料。未显式选择时不自动猜测最近一张卡；选中时不同时带入默认 Challenge 作答。预览凭证固定这条引用及其内容，线程或笔记的向前修订不能放宽该校验。引用仅提供非可信资料，不改教学模式，不运行点评命令或写学习事实；观察仍不是正式判定。 没有对应应用作答回执的卡片不提供此普通引用入口；不为引用补造复习记录。 该回执的保留写入标识归卡片提交入口所有，不由通用活动或复习接口代写。
 
 ## 上下文选择原则（已裁决，非交付状态）
 

@@ -48,6 +48,7 @@ or material).
 from __future__ import annotations
 
 import hashlib
+import json
 import sqlite3
 from contextlib import closing, contextmanager
 from dataclasses import dataclass, replace
@@ -60,6 +61,7 @@ from app.services import (
     goal_intent_service,
     note_service,
     review_session_service,
+    study_thread_coach_review,
 )
 from app.services.agent import prompt as prompt_builder
 from app.services.agent import study_thread_source
@@ -88,6 +90,7 @@ from app.services.agent.learning_state_projection import (  # noqa: E402,I001
     unit_weaknesses as _read_unit_weaknesses,
 )
 from app.services.agent.run_service import AgentError
+from app.services.study_thread_common import StudyThreadError
 
 if TYPE_CHECKING:  # pragma: no cover - typing only; the import is local at runtime
     from app.services.agent.recall_projection import RecallProjection
@@ -149,6 +152,10 @@ class ContextScopeMismatch(AgentError):
     """
 
     code = "REVISION_CONFLICT"
+
+
+class InvalidSubmissionSelection(AgentError):
+    code = "VALIDATION_FAILED"
 
 
 class ContextNotFound(AgentError):
@@ -327,9 +334,10 @@ class ThreadContext:
     #: the two never look alike. Omitted for a coach review, which sends its own
     #: precise submission block (``include_thread_submission=False``).
     submission: ThreadSubmission | None = None
+    referenced_submission: dict[str, object] | None = None
 
     def to_wire(self) -> dict[str, object]:
-        return {
+        wire: dict[str, object] = {
             "id": self.id,
             "revision": self.revision,
             "updatedAt": self.updated_at,
@@ -350,6 +358,9 @@ class ThreadContext:
             "omittedCheckpoints": self.omitted_checkpoints,
             "checkpointLimit": MAX_THREAD_CHECKPOINTS,
         }
+        if self.referenced_submission is not None:
+            wire["referencedSubmission"] = self.referenced_submission
+        return wire
 
 
 @dataclass(frozen=True, slots=True)
@@ -391,7 +402,7 @@ class LearningContext:
         carried next to it for an actionable error ("which field went stale").
         """
 
-        return {
+        stamp: dict[str, object] = {
             "goalId": None if self.goal is None else self.goal.id,
             "goalIntentVersionNo": (
                 None if self.goal is None else self.goal.intent_version_no
@@ -440,6 +451,11 @@ class LearningContext:
             ),
             "snapshotAt": self.snapshot_at,
         }
+        if self.thread and self.thread.referenced_submission:
+            stamp["submissionFingerprint"] = fingerprint(
+                json.dumps(self.thread.referenced_submission, ensure_ascii=False, sort_keys=True)
+            )
+        return stamp
 
     def _model_view(self) -> dict[str, object]:
         """The goal/material/thread mappings exactly as they are sent to the model."""
@@ -495,6 +511,8 @@ def resolve_learning_context(
     learning_unit_id: str | None = None,
     study_thread_id: str | None = None,
     note_id: str | None = None,
+    submission_observation_id: str | None = None,
+    submission_artifact_id: str | None = None,
     snapshot_at: str | None = None,
     include_thread_submission: bool = True,
 ) -> LearningContext:
@@ -512,6 +530,11 @@ def resolve_learning_context(
     precise submission block and must not have a second one compete with it.
     """
 
+    selected = submission_observation_id is not None or submission_artifact_id is not None
+    if selected and not (study_thread_id and all(
+        value and value.strip() for value in (submission_observation_id, submission_artifact_id)
+    )):
+        raise InvalidSubmissionSelection("请在当前学习线程中同时选择作答与题卡。")
     with _typed_read_errors():
         thread = (
             None
@@ -519,9 +542,14 @@ def resolve_learning_context(
             else _resolve_thread(
                 study_thread_id,
                 db_path=db_path,
-                include_submission=include_thread_submission,
+                include_submission=include_thread_submission and not selected,
             )
         )
+        if thread is not None and submission_observation_id and submission_artifact_id:
+            ref = study_thread_coach_review.read_referenced_submission(
+                thread.id, submission_observation_id, submission_artifact_id, db_path=db_path
+            )
+            thread = replace(thread, referenced_submission=ref)
         document_id, learning_unit_id = _thread_scope(
             thread,
             document_id=document_id,
@@ -906,6 +934,10 @@ def _typed_read_errors() -> Iterator[None]:
         raise ContextSourceUnavailable(str(exc), detail=dict(exc.detail)) from exc
     except AgentError:
         raise
+    except StudyThreadError as exc:
+        if exc.code == "RESOURCE_NOT_FOUND":
+            raise ContextNotFound("当前学习线程中找不到这次作答。") from exc
+        raise ContextSourceUnavailable("当前作答暂不可读取。") from exc
     except (
         goal_intent_service.GoalError,
         note_service.NoteError,
@@ -943,6 +975,7 @@ _STRICT_STAMP_FIELDS = (
     # agreed to send.
     "recalledIds",
     "recallFingerprint",
+    "submissionFingerprint",
 )
 #: The thread's own mutable content: the thread owner auto-saves the artifact
 #: note and bumps the thread revision on every checkpoint. Forward-only advances
@@ -974,7 +1007,7 @@ def require_same_context(
 
     current = actual.stamp()
     stale = [
-        field for field in _STRICT_STAMP_FIELDS if expected.get(field) != current[field]
+        field for field in _STRICT_STAMP_FIELDS if expected.get(field) != current.get(field)
     ]
     drifted = [
         field

@@ -57,6 +57,7 @@ from app.storage.repositories import get_question
 #: ``ArtifactError`` class here would be a second implementation of the same
 #: thing, so the alias only names what the API layer catches.
 ArtifactError = activity_service.ActivityError
+OPENUI_SUBMISSION_METHOD = "openui_submission"
 
 #: Domain kinds the service accepts. ``interactive_html`` is persisted with the
 #: existing ``lesson`` kind (``artifacts.kind`` has ``CHECK (openui, lesson)``)
@@ -384,7 +385,7 @@ def submit_artifact_answer(
         activity_id=activity["id"],
         resource=resource,
         source_type="app_observed",
-        method="openui_submission",
+        method=OPENUI_SUBMISSION_METHOD,
         dedupe_key=f"openui:{artifact_id}:{expected_revision}:{clean_component}",
         occurred_at=submitted_at,
         observed_revision=str(expected_revision),

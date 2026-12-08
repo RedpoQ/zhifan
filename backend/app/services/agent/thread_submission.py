@@ -188,6 +188,9 @@ def render_thread_submission_lines(thread: Mapping[str, object]) -> list[str]:
     same characters. Nothing here re-reads a domain owner.
     """
 
+    referenced = thread.get("referencedSubmission")
+    if isinstance(referenced, Mapping) and isinstance(referenced.get("text"), str):
+        return ["【数据·用户指定的已保存作答】", str(referenced["text"])]
     raw = thread.get("submission")
     if not isinstance(raw, Mapping):
         return []

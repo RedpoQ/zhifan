@@ -67,6 +67,7 @@ router = APIRouter(tags=["agent"])
 DEFAULT_USAGE_WINDOW_DAYS = 30
 
 _ERROR_STATUS: dict[str, int] = {
+    "VALIDATION_FAILED": 422,
     "RESOURCE_NOT_FOUND": 404,
     "SOURCE_UNAVAILABLE": 503,
     "REVISION_CONFLICT": 409,
@@ -611,6 +612,8 @@ def preview_learning_context(
     documentId: str | None = Query(default=None, min_length=1, max_length=200),
     learningUnitId: str | None = Query(default=None, min_length=1, max_length=200),
     studyThreadId: str | None = Query(default=None, min_length=1, max_length=200),
+    submissionObservationId: str | None = Query(default=None, min_length=1, max_length=200),
+    submissionArtifactId: str | None = Query(default=None, min_length=1, max_length=200),
 ) -> LearningContextPayload:
     """Read-only preview of exactly what a run with this selection would send.
 
@@ -636,6 +639,7 @@ def preview_learning_context(
             document_id=documentId,
             learning_unit_id=learningUnitId,
             study_thread_id=studyThreadId,
+            submission_observation_id=submissionObservationId, submission_artifact_id=submissionArtifactId,
         )
     except AgentError as exc:
         raise _http_error(exc) from exc
@@ -656,12 +660,14 @@ _CONTEXT_ID_KEYS = (
     ("learningUnitId", "learning_unit_id"),
     ("studyThreadId", "study_thread_id"),
     ("noteId", "note_id"),
+    ("submissionObservationId", "submission_observation_id"), ("submissionArtifactId", "submission_artifact_id"),
 )
 _STAMP_KEYS = (
     "goalIntentVersionNo",
     "contentRevisionId",
     "materialFingerprint",
     "contextFingerprint",
+    "submissionFingerprint",
     "recalledIds",
     "recallFingerprint",
     "threadRevision",
@@ -714,6 +720,8 @@ def _learning_selection(context: Mapping[str, object] | None) -> _LearningSelect
                 "message": "context.documentId 与 context.learningUnitId 必须成对提供。",
             },
         )
+    if context.get("submissionFingerprint") is not None and not ids:
+        raise HTTPException(status_code=422, detail={"code": "VALIDATION_FAILED", "message": "作答引用缺少标识。"})
     stamp: dict[str, object] = {}
     for key in _STAMP_KEYS:
         if key in context:

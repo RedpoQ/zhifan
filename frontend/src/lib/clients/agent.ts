@@ -342,6 +342,8 @@ export type LearningContextSelection = {
   learningUnitId?: string | null
   studyThreadId?: string | null
   noteId?: string | null
+  submissionObservationId?: string
+  submissionArtifactId?: string
 }
 
 export type LearningThreadNoteView = {
@@ -384,6 +386,13 @@ export type LearningThreadContextView = {
   checkpoints: LearningThreadCheckpointView[]
   omittedCheckpoints: number
   checkpointLimit: number
+  referencedSubmission?: {
+    observationId: string
+    artifactId: string
+    componentId: string
+    observedRevision: number
+    text: string
+  } | null
 }
 
 export type LearningGoalView = {
@@ -691,6 +700,10 @@ export function getLearningContext(
     query.learningUnitId = selection.learningUnitId
   }
   if (selection.studyThreadId) query.studyThreadId = selection.studyThreadId
+  if (selection.submissionObservationId && selection.submissionArtifactId) {
+    query.submissionObservationId = selection.submissionObservationId
+    query.submissionArtifactId = selection.submissionArtifactId
+  }
   return request<LearningContextPreview>('GET', '/api/agent/learning-context', {
     ...(Object.keys(query).length ? { query } : {}),
     signal,

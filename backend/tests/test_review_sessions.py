@@ -1921,3 +1921,14 @@ def test_a_retried_schedule_request_is_the_same_request_after_the_session_moved(
     assert replay["status"] == "already_applied"
     assert replay["schedule"]["id"] == first["schedule"]["id"]
     assert replay["schedule"] == first["schedule"]
+
+
+def test_generic_response_reserves_artifact_receipt_namespace(monkeypatch: pytest.MonkeyPatch) -> None:
+    from fastapi import HTTPException
+    from app.api import review_sessions as route
+
+    monkeypatch.setattr(route, "_call", lambda *a, **kw: pytest.fail("reserved key reached a writer"))
+    request = route.ResponseRequest(body="fixture", dedupeKey="openui-response:fixture")
+    with pytest.raises(HTTPException) as refused:
+        route.record_response("fixture", request)
+    assert refused.value.status_code == 422 and refused.value.detail["code"] == "INVALID_RESPONSE"

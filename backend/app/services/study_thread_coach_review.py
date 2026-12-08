@@ -41,6 +41,8 @@ from app.models.choice_criterion import choice_instrument, instrument_metadata
 from app.models.question_types import counts_toward_review
 from app.services import study_thread_challenge_projection as challenge_projection
 from app.services.agent import coach_review
+from app.services.artifact_followup_service import has_linked_openui_response
+from app.services.artifact_service import OPENUI_SUBMISSION_METHOD
 from app.services.study_thread_challenge_answer import JUDGED_RESULTS
 from app.services.study_thread_common import (
     StudyThreadError,
@@ -281,8 +283,22 @@ def _practice_item_facts(
 # ---------------------------------------------------------------------------
 
 
+def read_referenced_submission(
+    thread_id: str, observation_id: str, artifact_id: str, *, db_path: Path | str
+) -> dict[str, object]:
+    """Read this saved answer for an ordinary question; never plan a recommendation."""
+    with readable_thread_connection(db_path) as conn:
+        ref = {"observationId": observation_id, "artifactId": artifact_id}
+        facts = _observation_facts(conn, require_thread(conn, thread_id), ref, exact_reference=True)
+    return {
+        "observationId": observation_id, "artifactId": artifact_id,
+        "observedRevision": facts["observedRevision"], "componentId": facts["componentId"],
+        "text": facts["submissionText"],
+    }
+
+
 def _observation_facts(
-    conn: sqlite3.Connection, thread: sqlite3.Row, source_ref: Mapping[str, str]
+    conn: sqlite3.Connection, thread: sqlite3.Row, source_ref: Mapping[str, str], *, exact_reference: bool = False
 ) -> dict[str, Any]:
     """One saved OpenUI submission, verified against the thread's own card.
 
@@ -311,11 +327,13 @@ def _observation_facts(
     if (
         str(observation["resource_kind"]) != "openui"
         or str(observation["resource_id"]) != artifact_id
-        or str(observation["method"]) != "openui_submission"
+        or str(observation["method"]) != OPENUI_SUBMISSION_METHOD
     ):
         raise _not_in_thread("这次 OpenUI 作答")
 
     revision = _observed_revision(observation)
+    if exact_reference and not revision:
+        raise _not_in_thread("这次 OpenUI 作答")
     artifact = _artifact_at_revision(conn, artifact_id, revision)
     if artifact is None or not _artifact_in_thread(conn, artifact, thread):
         raise _not_in_thread("这次 OpenUI 作答")
@@ -326,6 +344,8 @@ def _observation_facts(
         if isinstance(details, Mapping)
         else ""
     )
+    if exact_reference and not has_linked_openui_response(conn, artifact_id, revision, component_id, observation):
+        raise _not_in_thread("这次 OpenUI 作答")
     question_id = str(artifact.get("practice_question_id") or "")
     question = None if not question_id else get_question(conn, question_id)
     # One rule, read in two places: the same predicate the review follow-up uses to
@@ -353,7 +373,7 @@ def _observation_facts(
     body = str(observation["body"] or "")
     instrument = choice_instrument(question) if question is not None else None
     card_prompt, card_options, card_material = _component_view(
-        artifact, component_id, include_material=not question_id and revision > 0
+        artifact, component_id, include_material=not question_id and revision > 0, require_component=exact_reference
     )
     prompt_text = (
         str(question["stem"] or "")
@@ -366,7 +386,7 @@ def _observation_facts(
         else _render_options(card_options)
     )
     submission_text = _render_facts(
-        thread=thread,
+        thread=None if exact_reference else thread,
         source_label=f"OpenUI 交互内容《{str(artifact['title'] or '').strip()}》",
         prompt=prompt_text,
         card_material=card_material,
@@ -398,6 +418,7 @@ def _observation_facts(
         "hintUsed": bool(observation["hint_used"]),
         "artifactTitle": str(artifact["title"] or ""),
         "componentId": component_id,
+        "observedRevision": revision,
     }
 
 
@@ -481,11 +502,9 @@ def _openui_verdict(
 
 
 def _component_view(
-    artifact: Mapping[str, Any], component_id: str, *, include_material: bool
+    artifact: Mapping[str, Any], component_id: str, *, include_material: bool, require_component: bool = False
 ) -> tuple[str | None, list[dict[str, str]], str | None]:
     """Read the referenced control, without treating card prose as a formal question."""
-    if not component_id:
-        return None, [], None
     raw = artifact.get("document_json")
     document = load_json(raw, None) if isinstance(raw, str) else raw
     nodes = document if isinstance(document, list) else None
@@ -493,11 +512,11 @@ def _component_view(
         candidate = document.get("nodes")
         nodes = candidate if isinstance(candidate, list) else None
     for node in nodes or ():
-        if not isinstance(node, Mapping) or str(node.get("id") or "") != component_id:
+        if not component_id or not isinstance(node, Mapping) or node.get("id") != component_id:
             continue
         props = node.get("props")
         if not isinstance(props, Mapping):
-            return None, [], None
+            break
         prompt = props.get("prompt") or props.get("label") or props.get("title")
         options: list[dict[str, str]] = []
         raw_options = props.get("options")
@@ -519,6 +538,8 @@ def _component_view(
             options,
             _card_material(nodes, node) if include_material else None,
         )
+    if require_component:
+        raise _not_in_thread("这次 OpenUI 作答")
     return None, [], None
 
 
@@ -674,7 +695,7 @@ def _explain_prompt(facts: Mapping[str, Any], *, source_kind: str) -> str:
 
 def _render_facts(
     *,
-    thread: sqlite3.Row,
+    thread: sqlite3.Row | None,
     source_label: str,
     prompt: str,
     options: str,
@@ -686,12 +707,14 @@ def _render_facts(
 ) -> str:
     """The saved facts as the data section the prompt carries."""
 
-    lines = [
+    lines = [] if thread is None else [
         f"学习线程：{str(thread['title'] or thread['problem_statement'] or '').strip()}"
         f"（线程版本 {int(thread['revision'])}）",
+    ]
+    lines.extend([
         f"来源：{source_label}",
         f"题面：{_clip(prompt, MAX_PROMPT_CHARS) or '（未保存题面）'}",
-    ]
+    ])
     if card_material:
         lines.append(f"卡片显示材料（非正式题干）：\n{card_material}")
     if options:
@@ -766,5 +789,6 @@ __all__ = [
     "REASON_THREAD_REVISION_STALE",
     "REVIEW_REQUEST",
     "plan_review",
+    "read_referenced_submission",
     "submission_text_for_prompt",
 ]

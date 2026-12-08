@@ -1,6 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'react'
 
 import { onSubmit, resolveArtifact } from '@/components/layout/openui-host'
+import { Button } from '@/components/ui/button'
+import { agentSession } from '@/lib/agent/session-store'
+import { openAgentAndFocus } from '@/lib/chrome/layout-preferences'
 import { CoachReviewAction } from '@/components/study-thread/CoachReviewAction'
 import {
   createOpenUIAdapter,
@@ -50,6 +53,10 @@ export function ThreadOpenUICard({
   onFlushPersist = flushWorkspaceSnapshot,
 }: ThreadOpenUICardProps) {
   const bridge = useThreadWorkbenchBridge()
+  const canQuote = useSyncExternalStore(agentSession.subscribe, () => {
+    const session = agentSession.getSnapshot()
+    return !session.sending && !!threadId && session.context.selection.studyThreadId === threadId
+  })
   const effectiveRevision =
     typeof threadRevision === 'number'
       ? threadRevision
@@ -187,7 +194,8 @@ export function ThreadOpenUICard({
 
   const renderPracticeFeedbackAction = useCallback(
     ({ artifactId: cardArtifactId, feedback, hintUsed }: OpenUIPracticeFeedbackActionContext) => {
-      if (!threadId || typeof effectiveRevision !== 'number' || !feedback.observationId) {
+      const observationId = feedback.observationId
+      if (!threadId || !observationId) {
         return null
       }
       const pendingJudgement = feedback.judgement.source !== 'app_judged'
@@ -197,22 +205,40 @@ export function ThreadOpenUICard({
         feedback.blindSpot?.kind === 'wrong_answer' ||
         feedback.blindSpot?.kind === 'hint_dependency' ||
         hintUsed
-      if (!shouldOffer) return null
       return (
-        <CoachReviewAction
-          threadId={threadId}
-          threadRevision={effectiveRevision}
-          submissionRef={{
-            kind: 'openui_observation',
-            observationId: feedback.observationId,
-            artifactId: cardArtifactId,
-          }}
-          pendingJudgement={pendingJudgement}
-          onRefreshThread={effectiveRefresh}
-        />
+        <div className="flex flex-wrap items-start gap-2">
+          {feedback.review && (
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={!canQuote}
+              onClick={() => {
+                void agentSession.quoteSubmission({
+                  threadId, submissionObservationId: observationId, submissionArtifactId: cardArtifactId,
+                })
+                openAgentAndFocus()
+              }}
+            >
+              引用这次作答提问
+            </Button>
+          )}
+          {shouldOffer && typeof effectiveRevision === 'number' && (
+            <CoachReviewAction
+              threadId={threadId}
+              threadRevision={effectiveRevision}
+              submissionRef={{
+                kind: 'openui_observation',
+                observationId,
+                artifactId: cardArtifactId,
+              }}
+              pendingJudgement={pendingJudgement}
+              onRefreshThread={effectiveRefresh}
+            />
+          )}
+        </div>
       )
     },
-    [effectiveRefresh, effectiveRevision, threadId],
+    [canQuote, effectiveRefresh, effectiveRevision, threadId],
   )
 
   return (
