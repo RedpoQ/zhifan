@@ -1,4 +1,4 @@
-import { act, render } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { useEffect } from 'react'
 import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -7,7 +7,7 @@ import { AgentDock } from '@/components/layout/AgentDock'
 import { agentSession } from '@/lib/agent/session-store'
 import * as agent from '@/lib/clients/agent'
 import * as desktopConfig from '@/lib/desktop-config-api'
-import { resetChromeLayout } from '@/lib/chrome/layout-preferences'
+import { openAgentAndFocus, resetChromeLayout } from '@/lib/chrome/layout-preferences'
 import { resetShellRouteFamily } from '@/lib/chrome/shell-route'
 
 /**
@@ -139,4 +139,30 @@ describe('AgentDock 线程绑定（D-32）', () => {
 
     expect(boundThreadId()).toBe('th_2')
   })
+})
+
+it('可查看并移除本条消息的作答引用，不发送、不丢草稿', async () => {
+  const thread = {
+    id: 'th-chip', revision: 1, updatedAt: null, conversationId: null,
+    title: '题卡引用', problemStatement: null, checkpointSummary: null, nextAction: null,
+    sourceState: 'absent', source: null, noteId: null, noteState: 'missing', note: null,
+    checkpoints: [], omittedCheckpoints: 0, checkpointLimit: 4,
+  }
+  getLearningContext.mockImplementation(async (selection) => ({
+    goal: null, material: null, thread: { ...thread, referencedSubmission: selection.submissionObservationId
+      ? { artifactId: 'card', observationId: 'obs', componentId: 'q', observedRevision: 1, text: '实际保存的选项 #1' }
+      : null }, stamp: { snapshotAt: '2026-12-08T00:00:00Z', submissionFingerprint: selection.submissionObservationId ? 'fp' : null },
+  }))
+  await agentSession.bindStudyThread({ studyThreadId: thread.id, conversationId: null })
+  agentSession.setDraft('我只想问这一步')
+  renderDock('/threads/th-chip')
+  act(() => openAgentAndFocus())
+  const composer = await screen.findByRole('textbox', { name: '给教练的消息' })
+  await act(() => agentSession.quoteSubmission({ threadId: thread.id, submissionArtifactId: 'card', submissionObservationId: 'obs' }))
+  fireEvent.click(screen.getByText('本条消息引用的作答'))
+  expect(screen.getByText('实际保存的选项 #1')).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: '移除作答引用' }))
+  await waitFor(() => expect(screen.queryByText('本条消息引用的作答')).not.toBeInTheDocument())
+  expect(composer).toHaveValue('我只想问这一步')
+  expect(agent.createRun).not.toHaveBeenCalled()
 })
