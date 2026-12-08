@@ -110,8 +110,8 @@ MODE_INSTRUCTIONS: Mapping[TeachingMode, str] = MappingProxyType({
         "Put the formal answer in the main assistant response, not only in a tool call or artifact."
     ),
     TeachingMode.GUIDED: (
-        "Advance one manageable step at a time, invite the learner's response, and adapt the "
-        "next step to it. Do not silently complete the whole task for the learner."
+        "Advance one manageable step at a time. Invite a response only if it fits this turn, and adapt the "
+        "next step to it. When guiding an attempt, do not silently complete it for the learner."
     ),
     TeachingMode.INDEPENDENT_PRACTICE: (
         "While independent practice continues, give one meaningful retrieval task and wait for "
