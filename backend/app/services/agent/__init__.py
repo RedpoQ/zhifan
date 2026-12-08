@@ -14,6 +14,7 @@ Layering inside this package (no import cycles):
                          catalog that only concatenates them (contracts §8)
     conversation_service conversation/message reads
     usage_service        ProviderProfile snapshot + call accounting
+    run_timing           read-only per-run timing projection (adds no fact)
     wiring               composition root used by ``app/api/agent.py``
 
 No module here imports ``app.api``; the API module imports ``wiring``.
