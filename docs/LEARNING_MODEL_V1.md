@@ -16,7 +16,7 @@ The user-facing learning loop remains:
 组织 → 理解 → 训练 → 复习
 ```
 
-The system-level Learning Alignment Loop is:
+For formal, objective-bound learning work, the Learning Alignment Loop is below. Ordinary teaching need not enter this loop to begin or continue:
 
 ```text
 Goal
@@ -82,7 +82,7 @@ Passive activity may influence context or decide what is worth checking, but it 
 
 A Goal represents the outcome the user is trying to achieve, including relevant constraints such as deadline, scope, mode, and available resources.
 
-Exam Mode and Mastery Mode share the same evidence history and objective structure. They differ mainly in policy priorities, horizon, and sufficiency criteria.
+Exam Mode and Mastery Mode share the same evidence history and objective structure. They differ in teaching priorities and horizon, not in the criteria already sealed for a verification.
 
 ### 4.2 Learning Objective
 

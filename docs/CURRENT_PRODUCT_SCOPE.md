@@ -158,14 +158,14 @@ revision sidecar 构成存储。Windows Desktop 是主要交付形态，当前�
 [路由](../frontend/src/routes/index.tsx)、
 [启动门](../frontend/src/components/desktop/AppStartupGate.tsx)、[启动状态](../frontend/src/lib/desktop-startup.ts)。
 
-### 6.3 INTERNAL-ONLY 与其他非正式表面
+### 6.3 能力目标公开切片与内部正式循环
 
 | 模块 | 已提交实现及边界 | 用户产品集成 |
 | --- | --- | --- |
-| Goal / Objective versions | sealed 版本、exact membership、冻结 historical grounding、freshness 元数据 | 无公共 API/UI；freshness 不是学习者能力 |
-| Objective-aware Instrument | 显式 exact ObjectiveVersion 绑定；与 nullable generic 任务区分 | 无正式调用方；普通学习任务不自动补 target |
-| Evidence Interpretation | 逐 Attempt 只读派生 supporting/counter/unjudgeable/excluded；窄 typed retrieval 合同、冻结来源及条件 gate | 无正式 API/UI；活动、skip、自评、generic/unbound 记录不自动成为能力 Evidence |
-| Claim Profile | exact-version 派生聚合，support 与 contestation 可并存、coverage 有边界 | 无持久化 Claim 表及正式 API/UI |
+| Goal / Objective versions | sealed 版本、exact membership、冻结 historical grounding、freshness 元数据 | Objective 有建档、密封及线程绑定入口；不等于完整版本管理或 Goal–Policy 管线开放。freshness 不是学习者能力 |
+| Objective-aware Instrument | 显式 exact ObjectiveVersion 绑定；与 nullable generic 任务区分 | Objective 仪器有产品调用；普通学习任务不自动补 target |
+| Evidence Interpretation | 逐 Attempt 只读派生 supporting/counter/unjudgeable/excluded；窄 typed retrieval 合同、冻结来源及条件 gate | Objective 证据有只读 API 与工作台投影；活动、skip、自评、generic/unbound 记录不自动成为能力 Evidence |
+| Claim Profile | exact-version 派生聚合，support 与 contestation 可并存、coverage 有边界 | 无持久化 Claim 表；Objective 的只读 claim-profile 已接入，不等于完整 Policy 产品化 |
 | Decision / Policy | immutable basis/trace、stale fingerprint gate；确定性 BUILD/DIAGNOSE、DEFER/STOP；排序为工程 heuristic | 无用户 Policy 集成；未实现完整 VERIFY/MAINTAIN 或个性化模式/截止期策略 |
 | Learning Loop Projection / Action Session | 薄只读投影；trace+append-only event 原子执行 retrieval_probe 或 grounded review，支持完成/放弃 | 无公共 API/UI；阅读完成只记录活动，不产生 competence Evidence；无自动下一步/BUILD→probe |
 | 资料自由问答 | 已注册 `/api/documents/{document_id}/ask`，FTS5 + LLM、有来源 | 未接入当前正式路由；界面属 P1，不是 RAG Chat 主路径 |

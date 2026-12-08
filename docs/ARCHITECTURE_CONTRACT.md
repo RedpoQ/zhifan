@@ -22,7 +22,7 @@
 | 学习语义、产品范围、已定决策 | `LEARNING_MODEL_V1.md`、`CURRENT_PRODUCT_SCOPE.md`、`DECISIONS.md` |
 
 **不定义产品语义**。`R1-005` 的 `validated` 长期展示方式仍待产品决定；`R1-014` 已有产品决定，但实现与验收未完成。
-当前状态只在 [`CURRENT_PRODUCT_SCOPE.md`](CURRENT_PRODUCT_SCOPE.md) 维护，本合同只记录代码现状。
+实现与验收状态只在 [`CURRENT_PRODUCT_SCOPE.md`](CURRENT_PRODUCT_SCOPE.md) 维护；本合同定义工程职责与约束，不把候选规则当作已交付能力。
 
 ## 2. 模块所有权表
 

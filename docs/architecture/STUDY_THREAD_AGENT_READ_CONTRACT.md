@@ -18,7 +18,7 @@ get_thread_bundle(thread_id: str, *, db_path: Path | str, checkpoint_limit: int 
 `app.services.study_thread_service` 由 `study_thread_source` **惰性导入**（线程服务未合并时，
 带 `studyThreadId` 的请求以 `SOURCE_UNAVAILABLE` 503 显式失败，而不是进程 import 崩溃）。
 
-## 返回形状
+## 返回形状（选摘，非完整字段表）
 
 ```python
 {
@@ -63,8 +63,8 @@ get_thread_bundle(thread_id: str, *, db_path: Path | str, checkpoint_limit: int 
 ## 变异点与边界
 
 - Agent **不会**写线程：不追加 checkpoint、不改 `noteId`/`conversationId`/`revision`。
-- Agent 只读一次 bundle，一次请求一次读取；预览与 run 复用同一解析函数（`learning_context.resolve_learning_context`），
-  所以「看到的」与「发出去的」由同一个 `contextFingerprint` 绑定。
+- Agent 每次解析只读一次 bundle；预览与 run 复用 `learning_context.resolve_learning_context`，
+  并用 `require_same_context` 校验身份与修订。合法向前修订的窄例外可以改变派生 `contextFingerprint`，不承诺同一指纹。
 - 线程绑定是 run 的作用域：带 `studyThreadId` 的请求若携带与之矛盾的
   `documentId`/`learningUnitId`/`noteId`，在**任何写入之前**返回 `409 REVISION_CONFLICT`
   （`detail.mismatchedFields`）；预览过期按 `require_same_context` 返回 `409 STALE_CONTEXT`，但同一线程和同一笔记身份的合法向前修订可按该函数的窄例外采纳
