@@ -110,6 +110,20 @@ export function AgentComposer({ focusToken = 0 }: { focusToken?: number }) {
           void submit()
         }}
       >
+        {context.selection.submissionRef && (
+          <div className="flex flex-wrap items-start gap-2 rounded-lg border border-[var(--border)] p-2 text-xs">
+            <details className="min-w-0 flex-1">
+              <summary className="cursor-pointer">本条消息引用的作答</summary>
+              <p className="mt-1 max-h-44 overflow-auto whitespace-pre-wrap break-words">
+                {context.preview?.thread?.referencedSubmission?.text ??
+                  (context.loading ? '正在读取原作答…' : '原作答暂不可用。')}
+              </p>
+            </details>
+            <button type="button" disabled={sending} onClick={() => void agentSession.removeSubmissionRef()}>
+              移除作答引用
+            </button>
+          </div>
+        )}
         <label className="sr-only" htmlFor="agent-input">给教练的消息</label>
         <textarea
           id="agent-input"

@@ -273,3 +273,45 @@ describe('确认动作不碰草稿与工作区分区', () => {
     workspaceStore.reset()
   })
 })
+
+describe('普通提问的显式作答引用', () => {
+  const ref = { submissionArtifactId: 'art-a', submissionObservationId: 'obs-a' }
+  const selected = { threadId: 'th_1', ...ref }
+  it('只预览指定引用，不发消息、不改写草稿；失败保留，成功后消耗', async () => {
+    const store = createAgentSessionStore()
+    await store.bindStudyThread({ studyThreadId: 'th_1', conversationId: THREAD_CONVERSATION })
+    store.setDraft('我的自选问题')
+    getLearningContext.mockResolvedValue({ ...THREAD_PREVIEW,
+      stamp: { ...THREAD_PREVIEW.stamp, submissionFingerprint: 'fp-a' },
+      thread: { ...THREAD_PREVIEW.thread, referencedSubmission: { artifactId: 'art-a', observationId: 'obs-a', observedRevision: 1, componentId: 'q1', text: 'original' } },
+    } as never)
+    await store.quoteSubmission(selected)
+    expect(store.getDraft()).toBe('我的自选问题')
+    expect(createRun).not.toHaveBeenCalled()
+    expect(getLearningContext).toHaveBeenLastCalledWith(expect.objectContaining(ref), expect.any(AbortSignal))
+    expect(localStorage.getItem(AGENT_SESSION_STORAGE_KEY)).not.toContain('obs-a')
+    createRun.mockRejectedValueOnce(new Error('不可用'))
+    expect(await store.send(store.getDraft())).toBe(false)
+    expect(store.getSnapshot().context.selection.submissionRef).toEqual(ref)
+    expect(await store.send(store.getDraft())).toBe(true)
+    expect(createRun).toHaveBeenLastCalledWith(expect.objectContaining({ input: '我的自选问题', context: expect.objectContaining({ ...ref, submissionFingerprint: 'fp-a' }) }), expect.any(AbortSignal))
+    expect(store.getSnapshot().context.selection.submissionRef).toBeUndefined()
+    store.detach('panel-closed')
+  })
+
+  it('新引用预览未完成不能用原预览发送；换线程后迟到的预览不能把引用带回来', async () => {
+    const store = createAgentSessionStore()
+    await store.bindStudyThread({ studyThreadId: 'th_1', conversationId: THREAD_CONVERSATION })
+    let resolve!: (v: never) => void
+    getLearningContext.mockImplementationOnce(() => new Promise(done => { resolve = done }))
+    const pending = store.quoteSubmission(selected)
+    expect(await store.send('不要带上旧题')).toBe(false)
+    await store.bindStudyThread({ studyThreadId: 'th_2', conversationId: null })
+    resolve(THREAD_PREVIEW as never)
+    await pending
+    expect(store.getSnapshot().context.selection.studyThreadId).toBe('th_2')
+    expect(store.getSnapshot().context.selection.submissionRef).toBeUndefined()
+    expect(createRun).not.toHaveBeenCalled()
+    store.detach('panel-closed')
+  })
+})

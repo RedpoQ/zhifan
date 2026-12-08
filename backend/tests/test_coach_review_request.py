@@ -948,3 +948,83 @@ def test_plan_review_refuses_a_missing_thread(db_path: Path) -> None:
     with pytest.raises(StudyThreadError) as raised:
         study_thread_service.get_thread_bundle("no-such-thread", db_path=db_path)
     assert raised.value.code == "RESOURCE_NOT_FOUND"
+
+
+def test_ordinary_run_can_reference_one_exact_openui_answer(db_path: Path, services, api: TestClient) -> None:
+    from app.services.agent.prompt import build_prompt
+
+    thread = _thread(db_path, with_source=False)
+    query = {"studyThreadId": thread["id"]}
+    doc = [
+        {"id": "text", "component": "markdown", "props": {"text": "SQL-731: SELECT u.id FROM users u"}},
+        {"id": "q1", "component": "choice", "props": {"prompt": "挑一项", "options": ["四行", "三行"]}},
+    ]
+    card = _artifact(db_path, services, thread, bound=False, document=doc)
+    observed = _submit_card(db_path, card, answer={"kind": "choice", "optionIndex": 0})["observation"]["id"]
+    ids = {"submissionArtifactId": card["artifactId"], "submissionObservationId": observed}
+    services.runtimes.register(FakeRuntime(mode="script", script=(text("出卡"),)))
+    other = _artifact(db_path, services, thread, bound=False, document=doc)
+    other_observed = _submit_card(db_path, other, answer={"kind": "choice", "optionIndex": 0})["observation"]["id"]
+    other_ids = {"submissionArtifactId": other["artifactId"], "submissionObservationId": other_observed}
+    preview = api.get("/api/agent/learning-context", params={**query, **ids})
+    assert preview.status_code == 200, preview.text
+    view = preview.json()
+    selected = view["thread"]["referencedSubmission"]
+    assert selected["observationId"] == observed and selected["artifactId"] == card["artifactId"]
+    assert selected["componentId"] == "q1" and selected["observedRevision"] == card["revision"]
+    assert "SQL-731" in selected["text"] and "选项 #1" in selected["text"]
+    assert view["thread"].get("submission") is None
+    plain = api.get("/api/agent/learning-context", params=query).json()
+    assert "referencedSubmission" not in plain["thread"] and "submissionFingerprint" not in plain["stamp"]
+    runtime = FakeRuntime(mode="script", script=(text("收到"),))
+    services.runtimes.register(runtime)
+    wrong_thread = _thread(db_path, key="other-reference", with_source=False)
+    foreign = api.get("/api/agent/learning-context", params={**ids, "studyThreadId": wrong_thread["id"]})
+    missing = api.get("/api/agent/learning-context", params={**query, **ids, "submissionObservationId": "missing"})
+    assert foreign.status_code == missing.status_code == 404
+    assert foreign.json()["detail"] == missing.json()["detail"]
+    assert api.get("/api/agent/learning-context", params=ids).status_code == 422
+    assert api.get("/api/agent/learning-context", params={**query, "submissionArtifactId": card["artifactId"]}).status_code == 422
+    mismatched = api.post("/api/agent/runs", json={"input": "比较一下", "context": {
+        **query, **view["stamp"], **ids, "submissionArtifactId": other["artifactId"],
+    }})
+    assert mismatched.status_code == 404
+    count = _count(db_path, "SELECT COUNT(*) FROM agent_runs")
+    study_thread_service.update_thread(thread["id"], db_path=db_path, expected_thread_revision=thread["revision"],
+                                       idempotency_key="advance-ref", next_action="自己再算")
+    for stamp in (plain["stamp"], {**view["stamp"], "submissionFingerprint": "not-that-answer"}):
+        refused = api.post("/api/agent/runs", json={"input": "比较一下", "context": {**query, **ids, **stamp}})
+        assert refused.status_code == 409, refused.text
+    swapped = api.post("/api/agent/runs", json={"input": "比较一下", "context": {**query, **other_ids, **view["stamp"]}})
+    assert swapped.status_code == 409 and "submissionFingerprint" in swapped.json()["detail"]["staleFields"]
+    assert _count(db_path, "SELECT COUNT(*) FROM agent_runs") == count
+    assert not runtime.start_requests
+    body = {"input": "我的 SQL 为什么少一行？", "teachingMode": "direct_answer", "context": {**query, **ids, **view["stamp"]}}
+    result = api.post("/api/agent/runs", json=body)
+    assert result.status_code == 202, result.text
+    [request] = runtime.start_requests
+    assert request.user_input == body["input"] and "coachReview" not in request.context
+    assert request.context["teaching"]["mode"] == "direct_answer"
+    assert selected["text"] in build_prompt(request)
+    assert _count(db_path, "SELECT COUNT(*) FROM answer_attempts") == 0
+    assert _count(db_path, "SELECT COUNT(*) FROM fsrs_cards") == 0
+
+
+@pytest.mark.parametrize(("revision", "component"), [(None, "q1"), ("1", "missing"), ("2", "q1")])
+def test_ordinary_reference_never_substitutes_latest_or_different_control(
+    db_path: Path, services, api: TestClient, revision: str | None, component: str
+) -> None:
+    thread = _thread(db_path, with_source=False)
+    card = _artifact(db_path, services, thread, bound=False)
+    resource = {"kind": "openui", "id": card["artifactId"]}
+    activity = activity_service.start_activity(activity_kind="teaching", resources=[resource], db_path=db_path)
+    saved = activity_service.record_observation(
+        activity_id=activity["id"], resource=resource, source_type="app_observed",
+        method="openui_submission", dedupe_key="legacy-test", observed_revision=revision,
+        body="测试回答", details={"componentId": component}, db_path=db_path,
+    )
+    result = api.get("/api/agent/learning-context", params={
+        "studyThreadId": thread["id"], "submissionArtifactId": card["artifactId"],
+        "submissionObservationId": saved.observation["id"],
+    })
+    assert result.status_code == 404 and "测试回答" not in result.text

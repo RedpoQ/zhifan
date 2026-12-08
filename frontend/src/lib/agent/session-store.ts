@@ -151,8 +151,11 @@ export type CoachExplainStartResult =
       blockedRunId?: string | null
     }
 
-/** 用户显式选中的学习上下文（只有标识：目标、当前资料的学习单元）。 */
+/** An explicitly selected saved answer, for the next ordinary message only. */
+type SubmissionRef = { submissionArtifactId: string; submissionObservationId: string }
+
 export type AgentContextSelection = {
+  submissionRef?: SubmissionRef
   goalId: string | null
   documentId: string | null
   learningUnitId: string | null
@@ -312,6 +315,8 @@ export type AgentSessionStore = {
   refreshTranscript(): Promise<void>
   /** 用户改变学习上下文选择：重新预览（同一份解析函数，所见即所发）。 */
   setContext(selection: AgentContextSelection): Promise<void>
+  quoteSubmission(ref: SubmissionRef & { threadId: string }): Promise<void>
+  removeSubmissionRef(): Promise<void>
   /** 绑定到指定学习线程及其专属对话与上下文预览。 */
   bindStudyThread(params: {
     studyThreadId: string
@@ -498,7 +503,7 @@ function writeSessionMemory(memory: SessionMemory): void {
       JSON.stringify({
         conversationId: memory.conversationId,
         runId: memory.runId,
-        selection: memory.selection,
+        selection: { ...memory.selection, submissionRef: undefined },
       }),
     )
   } catch {
@@ -726,7 +731,7 @@ export function createAgentSessionStore(): AgentSessionStore {
     previewAbort?.abort()
     previewAbort = null
     previewTicket += 1
-    const selection: AgentContextSelection = { ...state.context.selection, studyThreadId: null }
+    const selection: AgentContextSelection = { ...state.context.selection, studyThreadId: null, submissionRef: undefined }
     patch({
       context: {
         ...state.context,
@@ -1014,7 +1019,7 @@ export function createAgentSessionStore(): AgentSessionStore {
       })
       return
     }
-    patch({ context: { ...state.context, selection, loading: true, error: null } })
+    patch({ context: { ...state.context, selection, preview: null, loading: true, error: null } })
     // The identifiers are remembered across a refresh; the preview is re-derived
     // on recover, so the text a user confirms is always the current text.
     remember(selection)
@@ -1025,10 +1030,20 @@ export function createAgentSessionStore(): AgentSessionStore {
           documentId: selection.documentId,
           learningUnitId: selection.learningUnitId,
           ...(selection.studyThreadId ? { studyThreadId: selection.studyThreadId } : {}),
+          ...selection.submissionRef,
         },
         controller.signal,
       )
       if (stale()) return
+      const ref = selection.submissionRef
+      const resolved = preview.thread?.referencedSubmission
+      if (ref && (
+        resolved?.observationId !== ref.submissionObservationId ||
+        resolved.artifactId !== ref.submissionArtifactId ||
+        !preview.stamp.submissionFingerprint
+      )) {
+        throw new Error('未能确认引用的作答，请重新选择或移除引用后发送。')
+      }
       patch({
         context: { selection, preview, loading: false, error: null, stale: false },
       })
@@ -1051,7 +1066,7 @@ export function createAgentSessionStore(): AgentSessionStore {
   function contextPayload(): Record<string, unknown> | undefined {
     const { selection, preview } = state.context
     if (!preview) return undefined
-    const payload: Record<string, unknown> = {}
+    const payload: Record<string, unknown> = { ...selection.submissionRef }
     if (selection.goalId) payload.goalId = selection.goalId
     if (selection.documentId && selection.learningUnitId) {
       payload.documentId = selection.documentId
@@ -1117,6 +1132,9 @@ export function createAgentSessionStore(): AgentSessionStore {
       // 面板已关闭（或整仓重置）：结果一律丢弃，不创建 tracker（W-1）。
       if (ticket !== generation) return false
       patch({ conversationId: run.conversationId, blockedRunId: null })
+      if (state.context.selection.submissionRef) {
+        void runPreview({ ...state.context.selection, submissionRef: undefined })
+      }
       // 第一条 run 建出对话后，这次会话的即时选择才落到「这个对话」名下：
       // 在这之前没有可归属的作用域，写盘只会变成一个全局默认值。
       persistTeachingMode()
@@ -1612,6 +1630,9 @@ export function createAgentSessionStore(): AgentSessionStore {
         teachingMode: modeChosenInScope ? state.teachingMode : DEFAULT_TEACHING_MODE,
         context: { ...state.context, stale: false },
       })
+      if (state.context.selection.submissionRef) {
+        void runPreview({ ...state.context.selection, submissionRef: undefined })
+      }
       // 新对话是新的作用域：上一个对话里「已显式选过」的记账不跟过来。
       modeChosenInScope = false
       // 动作与响应事实属于上一个 run/对话。
@@ -1637,6 +1658,16 @@ export function createAgentSessionStore(): AgentSessionStore {
         // Keep the current session usable when storage is unavailable.
       }
       patch({ preferCoachFollowUp: enabled })
+    },
+
+    async quoteSubmission({ threadId, ...submissionRef }) {
+      if (state.sending || state.context.selection.studyThreadId !== threadId) return
+      await runPreview({ ...state.context.selection, submissionRef })
+    },
+
+    async removeSubmissionRef() {
+      if (state.sending || !state.context.selection.submissionRef) return
+      await runPreview({ ...state.context.selection, submissionRef: undefined })
     },
 
     async setContext(selection) {
@@ -1690,6 +1721,7 @@ export function createAgentSessionStore(): AgentSessionStore {
         documentId: null,
         learningUnitId: null,
         studyThreadId,
+        ...(sameThread && sameConversation ? { submissionRef: state.context.selection.submissionRef } : {}),
       }
       patch({
         ...emptySnapshot(state.preferCoachFollowUp),
@@ -1740,7 +1772,7 @@ export function createAgentSessionStore(): AgentSessionStore {
       }
 
       if (ticket !== generation) return
-      await runPreview(nextSelection)
+      await runPreview(state.context.selection)
     },
 
     setBeforeSendHook(hook) {
