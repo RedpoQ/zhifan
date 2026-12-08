@@ -137,6 +137,10 @@ These dimensions are not additive weights. Zhifan v1 must not reduce them to a u
 - familiar-item success ≠ novel application;
 - one composite-task failure ≠ failure of every dependency;
 - missing evidence ≠ negative evidence.
+- a correct choice alone does not establish independent understanding: guessing, recognition and recent imitation are alternative explanations;
+- an incorrect or unknown response does not identify its cause; a skipped activity is neither a failed answer nor a successful verification;
+- self-reported confidence, preference and background are contextual observations, not competence claims; they may help choose a follow-up but do not upgrade the evidence by themselves;
+- independent explanation, recall, prediction, reasoning, practice and transfer can all provide objective-aligned evidence under stated conditions; permitted reference resources need not invalidate independence if the targeted cognitive work is the learner's.
 
 ## 6. Policy-neutral Evidence Interpretation
 
@@ -178,7 +182,7 @@ It asks:
 
 Only those uncertainties are decision-relevant.
 
-Additional measurement is not justified merely because the learner model could become more detailed.
+Additional measurement is not justified merely because the learner model could become more detailed. A local knowledge gap need not be resolved immediately: compare remediation, development, maintenance, continuation and deferral against the overall goal, time and learner's expressed willingness. Respect a request to stop or skip; do not infer disengagement solely from a short response. Keep unresolved claims bounded rather than lowering the verification criterion.
 
 ## 8. Minimum Evidence Sync
 
@@ -272,7 +276,7 @@ For a composite task requiring A + B + C:
 
 ## 11. Policy Contract
 
-Policy exists to choose the current action with the highest defensible **marginal goal value** under limited resources.
+Formal Policy exists to choose an action with the highest defensible **marginal goal value** within its explicit Goal/Objective scope. It does not select the next move of ordinary teaching. The current bounded implementation and its freeze are defined by the [Deterministic Policy Contract](DETERMINISTIC_POLICY_CONTRACT.md).
 
 It does not optimize a mastery percentage, question count, session duration, or engagement.
 
@@ -357,7 +361,7 @@ They share:
 - Warranted Claims;
 - Action History.
 
-They differ mainly in policy objective and sufficiency criteria.
+They differ in teaching priorities, planning horizon and the performance worth sampling. A mode change does not weaken a sealed verification criterion or activate the mode as an input to the current formal Policy.
 
 ### Exam Mode tends to emphasize
 
@@ -379,9 +383,7 @@ The mode may change what action is worthwhile; it must not rewrite Evidence.
 
 ## 13. LLM, algorithms, and Agent
 
-Canonical engineering principle:
-
-> **LLM 编译，算法运行，Agent 协调。**
+The learner controls direction, help, skipping and stopping. The LLM chooses and adapts ordinary teaching moves within the active request: explain, ask, change method, return to the main thread, or end without a follow-up. Deterministic services own valid learning facts, formal interpretation and scheduling. A formal Policy abstention does not stop teaching; a coach suggestion does not replace a sealed formal decision. Execution boundaries are in the [Architecture Contract](ARCHITECTURE_CONTRACT.md).
 
 ### LLM may
 
@@ -395,17 +397,17 @@ Canonical engineering principle:
 
 - directly write learner-state truth;
 - directly declare permanent mastery;
-- own daily runtime Policy;
+- own or silently replace a formal Policy decision;
 - turn an unsupported hypothesis into a persistent fact.
 
 ### Algorithms own
 
 - evidence semantics;
 - recomputable claim evaluation;
-- deterministic MES stopping rules;
+- stopping and eligibility rules inside explicitly defined formal protocols, not when a coach must ask another question;
 - scheduling / spacing rules;
-- prerequisite routing;
-- runtime Policy selection.
+- validity of formal prerequisite constraints;
+- selection inside the current formal Policy contract.
 
 ### Agent owns
 
@@ -413,6 +415,22 @@ Canonical engineering principle:
 - goal / constraint capture;
 - explanation of decisions;
 - orchestration across tools.
+
+### 13.1 Longitudinal teaching adaptation (product semantics, 2026-12-08)
+
+The coaching behavior in [PRD](PRD.md) §3.5 uses current context and relevant authorized history. Distinguish:
+
+- learner-provided background, domain familiarity, constraints and preferences;
+- observed activities, original outputs, assistance conditions and formal Evidence;
+- revisable diagnostic hypotheses and candidate teaching-method interpretations.
+
+Past teaching experiences can inform which analogy, representation, difficulty or assistance may be useful next. A preference for diagrams is not evidence of a fixed learning style, and a single successful lesson does not establish that the method caused improvement. Knowledge in one domain may be used as a bridge to another, but it is not verification of competence in the target domain or of general cognitive improvement. Assistance is task-dependent, not a monotonic function of user tenure. The user can correct interpretations; old failures and newer supported performances may coexist.
+
+Preserve recorded learning facts at their legitimate write boundary. Summarization, retrieval and optional longitudinal consolidation cannot silently change Evidence, Claim criteria, review history or scheduling truth. Only use authorized context. Simulated or deliberately scripted answers used to evaluate the product are not authentic learner Evidence.
+
+Keep three kinds of continuity separate: restoring the current workspace, recovering the recorded learning history, and adapting teaching from relevant experience. Use recorded state for deterministic restoration; do not rely on the conversation window or a summary to tell whether a submission happened. When teaching experience is worth retaining, preserve its task, conditions and basis; keep interpretations revisable. Record facts at the time of action, organize useful information at meaningful checkpoints, and rederive transient judgments when needed.
+
+Relevant background reuse must be authorized, visible, correctable and revocable. Permission to reuse a specific background fact is not permission to read its source thread. A recalled summary, including M1 output, is neither new Evidence nor proof of a current obligation. Dialogue claims and summaries cannot override current source state. The scope and lifecycle of optional background reuse remain open; this distinction does not authorize cross-thread access, a new profile store or background consolidation.
 
 ## 14. Evidence discipline
 
@@ -441,7 +459,7 @@ These sources constrain the model; they do not directly prove that the full Zhif
 
 ### Frozen for the next validation cycle
 
-- Goal → Objective → Evidence → Interpretation → Decision → Policy → Action → New Evidence;
+- where formal verification is used: Goal → Objective → Evidence → Interpretation → Decision → formal Policy → Action → New Evidence; this is not a prerequisite to start ordinary learning;
 - Evidence Ledger as competence-history source of truth;
 - Activity ≠ Evidence;
 - policy-neutral Evidence Interpretation;
@@ -453,7 +471,13 @@ These sources constrain the model; they do not directly prove that the full Zhif
 - Priority ≠ Weakness;
 - repeated ineffective intervention requires reconsideration;
 - STOP / DEFER are valid;
-- LLM does not own learner-state truth or runtime Policy.
+- LLM does not own learner-state truth or formal Policy.
+
+### Review and retention boundary
+
+One original performance has one authoritative record. It may inform teaching, support a condition-specific interpretation, or be admitted as a scheduling input under separate rules. Correct, wrong, guessed, unknown, skipped, assisted and independent are not learner-state labels: distinguish observed result, learner report, delivery conditions and scorer abstention. Open output can guide teaching; uncalibrated model scoring does not grant formal mastery.
+
+Retain FSRS as the scheduling mechanism. A scheduling rating is not a capability verdict, and reaching a stage-level release must not itself end long-term retention. Free exploration needs durable review without mandatory textbook binding or a verbatim verification criterion. This is a product requirement, not a claim that all current free-exploration paths support it. Validate rating mappings and possible self-assessed open-output review before changing them. Review-target identity and granularity are open: neither an entire StudyThread nor a new LearningAnchor is the default ruling.
 
 ### Explicitly not frozen
 
@@ -461,7 +485,7 @@ These sources constrain the model; they do not directly prove that the full Zhif
 - exact probe count;
 - exact number of Construct families;
 - Objective granularity;
-- spacing algorithm;
+- FSRS input mapping, target granularity and eligibility of self-assessed or open-output review;
 - verification thresholds;
 - UI / routes;
 - statistical learner models;

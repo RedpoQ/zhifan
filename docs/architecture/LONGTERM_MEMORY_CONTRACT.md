@@ -22,7 +22,9 @@
 
 ---
 
-## 1. 现状基线（每条都能就地复现）
+## 1. M1 前的历史基线
+
+本节及 §1.1 描述 M1 之前的问题；不是当前缺失声明。主线实现与差距见 [CURRENT_PRODUCT_SCOPE](../CURRENT_PRODUCT_SCOPE.md)。
 
 本轮的「现状」判断只用下面这些命令得出。谁能复现，谁就能推翻我。
 
@@ -236,7 +238,7 @@ RecallProjection {
 | 规则 | 同源实现点 | 复用方式 |
 | --- | --- | --- |
 | 「本次选择的绑定对不对」 | `_thread_scope`（`learning_context.py:572`），抛 `ContextScopeMismatch`（`:122`，code `REVISION_CONFLICT`，`raise` 在 `:598`） | 召回**后**再调用一次同一函数式校验，不新增 `MemoryScopeMismatch` |
-| 「预览与发送同字节」 | `require_same_context`（`:1140`），字段表 `_STRICT_STAMP_FIELDS` | 把召回相关字段（`recalledIds`、`recallFingerprint`）**加入同一字段表**，而不是新增比较器 |
+| 「预览与发送同字节」 | `require_same_context` 的严格召回身份及摘要指纹字段；同线程／笔记向前修订的窄例外见 [线程读契约](STUDY_THREAD_AGENT_READ_CONTRACT.md) | 把召回相关字段（`recalledIds`、`recallFingerprint`）**加入同一字段表**，而不是新增比较器 |
 | 「读取失败不是没有」 | `ContextSourceUnavailable`（`:139`） | 同一错误类 |
 | 「未知就是未知」 | `NOT_PROVIDED`（`:103`） | 同一状态词 |
 
@@ -251,7 +253,7 @@ RecallProjection {
 1. **同目标谱系**：两个线程都指向同一个 `objective_id`（版本可不同，靠 `goal_objective_bindings` 证明可达）。
    此时不跨线程内容，跨的是**同一目标**下的历史——这是「同目标的旧事」，不是「别人的线程」。
 2. **同资料单元**：K1 全等。跨的是资料，不是对话。
-3. **用户显式请求**（P4）：一次性、可见、可拒绝，且在预览里点名来源。
+3. **用户显式请求**（P4/M2，待裁决、未实施）：一次性、可见、可拒绝，且在预览里点名来源。授权复用一条背景不等于授权读取其来源线程正文；撤回应停止未来引用，不等于已删除历史原文。
 
 其余一律 `ContextScopeMismatch`，且发生在**任何写入之前**（与 `:598` 的时序一致：不创建 conversation/run/message）。
 

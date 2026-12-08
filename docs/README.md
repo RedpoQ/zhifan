@@ -1,7 +1,7 @@
 # 文档地图
 
 更新：2026-11-27（治理去重）；2026-11-28 补 §7.2 一行（`/` 入口形态差异，issue #161）；2026-11-30 补 §5 ADR 与 §7.1 裁决行（#277）；
-2026-12-02 补 §2 桌面真实应用验证一行（`DESKTOP_VERIFICATION.md`）。本文件只回答「想知道 X 该读哪里」，
+2026-12-02 补 §2 桌面真实应用验证一行（`DESKTOP_VERIFICATION.md`）；2026-12-08 补 §2、§7 教学行为裁决及待定实现边界。本文件只回答「想知道 X 该读哪里」，
 每类信息只有一个权威来源；其它文件只许链接，不再复述同一事实。实现事实以源码与
 [CURRENT_PRODUCT_SCOPE](CURRENT_PRODUCT_SCOPE.md) 为准；任务状态以 Git、GitHub 与 Herdr 为准。
 
@@ -28,7 +28,7 @@
 | Coding Agent 开工规则 | [AGENTS.md](../AGENTS.md) | ACTIVE |
 | **产品定义（是什么 / 给谁 / 边界 / 怎么算成）** | **[PRODUCT_DEFINITION.md](PRODUCT_DEFINITION.md)** —— 唯一来源，其它文档只许链接 | ACTIVE |
 | 产品使命与长期原则 | [PRODUCT_CHARTER.md](PRODUCT_CHARTER.md) | ACTIVE |
-| 目标行为、范围、验收场景 | [PRD.md](PRD.md) | ACTIVE |
+| 目标行为、范围、验收场景（含 §3.5 主动、自适应教学） | [PRD.md](PRD.md) | ACTIVE |
 | Evidence / Interpretation / Verification / Policy 语义 | [LEARNING_MODEL_V1.md](LEARNING_MODEL_V1.md) | ACTIVE |
 | 目标交互原则（已批准的 UX 基线） | [UX_BASELINE.md](UX_BASELINE.md) | ACTIVE |
 | 桌面端视觉、排版、色彩与控件设计规范（学习者极简版） | [UI_DESIGN_SPEC.md](UI_DESIGN_SPEC.md) | ACTIVE |
@@ -134,12 +134,17 @@
 | 一级导航形态 | 采纳单一学习线程入口（「开始新学习」→ `/`），取消四项一级导航硬约束，同步更新 [PRD.md](PRD.md) §5 与 [UX_BASELINE.md](UX_BASELINE.md)；`/` 打开后的内容形态另见 §7.2 | [DECISIONS.md](DECISIONS.md) |
 | 无模型学习的产品地位 | 采纳 `DEF-07` 与 [`ADR-ai-native-single-track`](decisions/ADR-ai-native-single-track.md)：只维护一条 AI 原生学习主线，取消无模型独立学习闭环承诺；确定性能力保留，入口与测试契约收敛在 `#278`（2026-11-30） | [DECISIONS.md](DECISIONS.md) |
 | 交互基准（原 issue `#133` 三栏定版） | 2026-11-29 裁决为 `state:归档候选`：旧三栏方案会推翻已合并的 #237，现行交互以 #216 A2 单视图三态为准 | [DECISIONS.md](DECISIONS.md) 2026-11-29 第 9 条 |
+| 主动教学与长期适配 | 2026-12-08 裁决；产品定义看 [PRODUCT_DEFINITION](PRODUCT_DEFINITION.md)，行为看 [PRD](PRD.md) §3.5，证据语义看 [LEARNING_MODEL_V1](LEARNING_MODEL_V1.md)；实现边界另见 §7.2 | [DECISIONS.md](DECISIONS.md) |
 
-### 7.2 未裁决（2026-11-25、2026-11-28 核对新增，裁决前不要选边）
+本轮技术收敛**候选，待审查**：教学与正式判定见 [学习模型：教学和判定](LEARNING_MODEL_V1.md#13-llm-algorithms-and-agent)，执行见 [架构契约](ARCHITECTURE_CONTRACT.md)，实现差距见 [CURRENT_PRODUCT_SCOPE](CURRENT_PRODUCT_SCOPE.md)，取舍理由见 [DECISIONS.md](DECISIONS.md)。
+
+### 7.2 未裁决（裁决前不要选边）
 
 | 主题 | 双方 | 临时处置 |
 | --- | --- | --- |
 | `/` 入口内容形态 | [PRD.md](PRD.md) §5「主入口直接进入共享学习线程工作区（`/`）」↔ 实现：`/` 是今日学习台，线程工作区在 `/threads/:threadId`（#223 合并后，见 [CURRENT_PRODUCT_SCOPE.md](CURRENT_PRODUCT_SCOPE.md) §3） | 按实现读代码、按 PRD 引用产品承诺；差异正文只在 [UX_BASELINE.md](UX_BASELINE.md) 入口小节，两侧都不当新规范 |
-| Exam/Mastery 是否参与 Policy 选择 | [PRODUCT_CHARTER.md](PRODUCT_CHARTER.md) §7「不同之处主要在 Policy」↔ [DETERMINISTIC_POLICY_CONTRACT.md](DETERMINISTIC_POLICY_CONTRACT.md)「Goal mode (exam/mastery) … not selection-active」 | 改 Policy 前必须先裁决；现状以合同为准（模式不参与选择） |
+| 正式 Policy 的最终去留与 Exam/Mastery 是否参与选择 | [正式 Policy 合同](DETERMINISTIC_POLICY_CONTRACT.md) 保留限定路径 | 暂冻结扩展、不接管日常教学；现行正式选择不受模式影响。 |
+| 长期复习的目标身份、评级与开放题自评 | [学习模型](LEARNING_MODEL_V1.md#review-and-retention-boundary) | 保留 FSRS 与现行合同；待真实验证，不预定以整线程或新实体为目标。 |
+| 背景复用授权、跨线程原文、压缩与长期整理 | [学习模型：长期适配](LEARNING_MODEL_V1.md#131-longitudinal-teaching-adaptation-product-semantics-2026-12-08) / [长期记忆专项草案](architecture/LONGTERM_MEMORY_CONTRACT.md) | 先用现有恢复与 M1；新增机制、范围及教学收益待验证。 |
 
 本表是职责索引，不新增放行标准。任务授权与风险边界只按 [GIT_WORKFLOW](GIT_WORKFLOW.md)；历史任务授权不能套用到新任务。

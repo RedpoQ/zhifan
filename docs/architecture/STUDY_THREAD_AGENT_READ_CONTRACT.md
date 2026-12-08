@@ -54,7 +54,11 @@ get_thread_bundle(thread_id: str, *, db_path: Path | str, checkpoint_limit: int 
 | 有界经过 | `checkpoints[]`（按 `createdAt`、`id` 倒序取最近 4 条；`learnerQuote`/`evidenceQuote`/`checkpointSummary`/`nextAction` 各截断到 240 字） |
 | 作用域校验 | `sourceState.source.documentId/learningUnitId`、`thread.noteId` |
 
-`activeChallenge` 与 `schedule` 由前端工作室从 bundle 直接读取，Agent 本轮不投影它们。
+`activeChallenge`、`latestSubmission`、排期与线程到期字段来自 bundle；普通线程投影没有把它们作为对应对象直接带入。范围内「最近一次」的自评或提示与用户指定的提交不是同一回事。专项复盘可按提交引用解析真源；详见 [CURRENT_PRODUCT_SCOPE](../CURRENT_PRODUCT_SCOPE.md)。
+
+## 上下文选择原则（候选）
+
+先识别用户指向的资料／修订、题、提交或活动，优先给当前意图及能改变教法或防止误判的最小事实；其余在授权范围内按需读取。不同入口复用领域身份、来源、版本和条件，不强求相同 prompt 或把 bundle 整包发送。明确区分缺失、未知、截断、过期及未授权；无权时不能泄露来源存在。固定窗口不能承载持久学习状态，摘要不得替代事实。这里只定原则，不冻结切片大小、压缩机制或新的上下文管理模块。
 
 ## 变异点与边界
 
@@ -63,6 +67,6 @@ get_thread_bundle(thread_id: str, *, db_path: Path | str, checkpoint_limit: int 
   所以「看到的」与「发出去的」由同一个 `contextFingerprint` 绑定。
 - 线程绑定是 run 的作用域：带 `studyThreadId` 的请求若携带与之矛盾的
   `documentId`/`learningUnitId`/`noteId`，在**任何写入之前**返回 `409 REVISION_CONFLICT`
-  （`detail.mismatchedFields`）；预览过期（作品修订、经过、线程修订变化）返回 `409 STALE_CONTEXT`
+  （`detail.mismatchedFields`）；预览过期按 `require_same_context` 返回 `409 STALE_CONTEXT`，但同一线程和同一笔记身份的合法向前修订可按该函数的窄例外采纳
   （`detail.staleFields`）；`conversationId` 与线程绑定不符同样在写入前 409。
 - 需要新字段时先改本文件，再改 `study_thread_source` + `learning_context` 投影；不得在 Agent 侧另建线程读表。
