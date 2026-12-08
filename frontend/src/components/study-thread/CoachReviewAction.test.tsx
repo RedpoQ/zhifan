@@ -156,7 +156,7 @@ describe('CoachReviewAction & entry points (#351)', () => {
     expect(screen.getByText(/参考答案：错/)).toBeInTheDocument()
   })
 
-  it('OpenUI 只有观察记录时保留「待判断」标记，不自动发送，且恢复后仍携带 observationId 发起点评', async () => {
+  it('OpenUI 有作答回执但尚未判定时保留「待判断」，恢复后可自行引用或显式发起点评', async () => {
     getArtifactMock.mockResolvedValue(OPENUI_ARTIFACT)
     submitArtifactAnswerMock.mockResolvedValue({
       status: 'applied',
@@ -165,7 +165,7 @@ describe('CoachReviewAction & entry points (#351)', () => {
       feedback: {
         judgement: { result: 'unknown', source: 'not_judged', missingPoints: [], errorReason: '', reason: null },
         blindSpot: { kind: 'diagnosis_pending', recorded: false, weaknessItemId: null, missingPoint: '', errorReason: '' },
-        review: null,
+        review: { sessionId: 'session_obs', scheduleId: null, dueAt: null, state: null, reasons: [], scopeKind: 'concept' },
         notes: ['artifact_not_bound_to_question'],
       },
     })
@@ -243,7 +243,7 @@ describe('CoachReviewAction & entry points (#351)', () => {
     expect(typeof onSubmit).toBe('function')
   })
 
-  it('已正式答对且没用提示的卡仍能按需引用，不强推专项点评', async () => {
+  it('答对且未用提示、没有作答回执时不提供普通引用，也不强推专项点评', async () => {
     getArtifactMock.mockResolvedValue(OPENUI_ARTIFACT)
     submitArtifactAnswerMock.mockResolvedValue({
       status: 'applied', observation: { id: 'obs-correct' }, activityId: 'act-c',
@@ -257,7 +257,9 @@ describe('CoachReviewAction & entry points (#351)', () => {
     expect(screen.queryByRole('button', { name: '引用这次作答提问' })).not.toBeInTheDocument()
     fireEvent.change(answer, { target: { value: 'left <= right' } })
     fireEvent.click(screen.getByRole('button', { name: '提交回答' }))
-    expect(await screen.findByRole('button', { name: '引用这次作答提问' })).toBeInTheDocument()
+    // Wait for the actual submission acknowledgement to render before checking absence.
+    expect(await screen.findByTestId('openui-practice-feedback')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '引用这次作答提问' })).not.toBeInTheDocument()
     expect(screen.queryByTestId('coach-review-trigger')).not.toBeInTheDocument()
   })
 

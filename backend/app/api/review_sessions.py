@@ -28,6 +28,7 @@ from pydantic import BaseModel, Field
 from app.services import legacy_review_adapter as legacy
 from app.services import review_schedule_projection as schedule_projection
 from app.services import review_session_service as service
+from app.services.artifact_followup_service import OPENUI_RESPONSE_KEY_PREFIX
 
 router = APIRouter(tags=["review"])
 
@@ -230,6 +231,10 @@ def record_hint(session_id: str, body: HintRequest):
 
 @router.post("/review-sessions/{session_id}/responses")
 def record_response(session_id: str, body: ResponseRequest):
+    if body.dedupeKey is not None and body.dedupeKey.startswith(OPENUI_RESPONSE_KEY_PREFIX):
+        raise HTTPException(status_code=422, detail={
+            "code": "INVALID_RESPONSE", "message": "题卡作答回执的去重键由题卡入口生成。",
+        })
     return _call(
         service.record_response,
         session_id,

@@ -314,3 +314,15 @@ def test_legacy_refs_page_limit_is_validated(api: tuple[TestClient, Path]) -> No
 
     assert response.status_code == 422
     assert response.json()["detail"]["code"] == "INVALID_PAGE_LIMIT"
+
+
+def test_generic_observation_reserves_artifact_submission_method(monkeypatch: pytest.MonkeyPatch) -> None:
+    from fastapi import HTTPException
+    from app.api import activities as route
+
+    monkeypatch.setattr(route, "_call", lambda *a, **kw: pytest.fail("reserved method reached a writer"))
+    request = route.ObservationRequest(resourceRef={"kind": "note", "id": "fixture"}, sourceType="user_report",
+                                       method=" openui_submission ", dedupeKey="test")
+    with pytest.raises(HTTPException) as refused:
+        route.record_observation("fixture", request)
+    assert refused.value.status_code == 422 and refused.value.detail["code"] == "INVALID_OBSERVATION_METHOD"

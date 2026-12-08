@@ -12,6 +12,7 @@ from fastapi import APIRouter, HTTPException, Path, Response
 from pydantic import BaseModel, Field
 
 from app.services import activity_service as service
+from app.services.artifact_service import OPENUI_SUBMISSION_METHOD
 
 router = APIRouter(tags=["activities"])
 
@@ -119,6 +120,10 @@ def complete_activity(activity_id: str, body: CompleteActivityRequest):
 
 @router.post("/activities/{activity_id}/observations", response_model=ObservationResponse)
 def record_observation(activity_id: str, body: ObservationRequest):
+    if body.method.strip() == OPENUI_SUBMISSION_METHOD:
+        raise HTTPException(status_code=422, detail={
+            "code": "INVALID_OBSERVATION_METHOD", "message": "题卡提交只能由题卡作答入口记录。",
+        })
     write = _call(
         service.record_observation,
         activity_id=activity_id,

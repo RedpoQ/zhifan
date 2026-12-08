@@ -1028,3 +1028,21 @@ def test_ordinary_reference_never_substitutes_latest_or_different_control(
         "submissionObservationId": saved.observation["id"],
     })
     assert result.status_code == 404 and "测试回答" not in result.text
+
+
+def test_ordinary_reference_requires_linked_openui_receipt(
+    db_path: Path, services, api: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The follow-up can fail after the observation commits; don't claim a linked response."""
+    from app.services import artifact_followup_service
+
+    thread = _thread(db_path, with_source=False)
+    card = _artifact(db_path, services, thread, bound=False)
+    monkeypatch.setattr(artifact_followup_service, "record_practice_followup", lambda **_: {})
+    observed = _submit_card(db_path, card)["observation"]["id"]
+    assert _count(db_path, "SELECT COUNT(*) FROM review_session_responses") == 0
+    with pytest.raises(learning_context.ContextNotFound):
+        learning_context.resolve_learning_context(
+            db_path=db_path, study_thread_id=thread["id"],
+            submission_observation_id=observed, submission_artifact_id=card["artifactId"],
+        )

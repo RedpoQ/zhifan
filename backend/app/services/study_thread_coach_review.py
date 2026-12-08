@@ -41,6 +41,8 @@ from app.models.choice_criterion import choice_instrument, instrument_metadata
 from app.models.question_types import counts_toward_review
 from app.services import study_thread_challenge_projection as challenge_projection
 from app.services.agent import coach_review
+from app.services.artifact_followup_service import has_linked_openui_response
+from app.services.artifact_service import OPENUI_SUBMISSION_METHOD
 from app.services.study_thread_challenge_answer import JUDGED_RESULTS
 from app.services.study_thread_common import (
     StudyThreadError,
@@ -325,7 +327,7 @@ def _observation_facts(
     if (
         str(observation["resource_kind"]) != "openui"
         or str(observation["resource_id"]) != artifact_id
-        or str(observation["method"]) != "openui_submission"
+        or str(observation["method"]) != OPENUI_SUBMISSION_METHOD
     ):
         raise _not_in_thread("这次 OpenUI 作答")
 
@@ -342,6 +344,8 @@ def _observation_facts(
         if isinstance(details, Mapping)
         else ""
     )
+    if exact_reference and not has_linked_openui_response(conn, artifact_id, revision, component_id, observation):
+        raise _not_in_thread("这次 OpenUI 作答")
     question_id = str(artifact.get("practice_question_id") or "")
     question = None if not question_id else get_question(conn, question_id)
     # One rule, read in two places: the same predicate the review follow-up uses to

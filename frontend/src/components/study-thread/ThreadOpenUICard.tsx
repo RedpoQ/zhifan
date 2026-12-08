@@ -207,19 +207,21 @@ export function ThreadOpenUICard({
         hintUsed
       return (
         <div className="flex flex-wrap items-start gap-2">
-          <Button
-            type="button"
-            variant="secondary"
-            disabled={!canQuote}
-            onClick={() => {
-              void agentSession.quoteSubmission({
-                threadId, submissionObservationId: observationId, submissionArtifactId: cardArtifactId,
-              })
-              openAgentAndFocus()
-            }}
-          >
-            引用这次作答提问
-          </Button>
+          {feedback.review && (
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={!canQuote}
+              onClick={() => {
+                void agentSession.quoteSubmission({
+                  threadId, submissionObservationId: observationId, submissionArtifactId: cardArtifactId,
+                })
+                openAgentAndFocus()
+              }}
+            >
+              引用这次作答提问
+            </Button>
+          )}
           {shouldOffer && typeof effectiveRevision === 'number' && (
             <CoachReviewAction
               threadId={threadId}
