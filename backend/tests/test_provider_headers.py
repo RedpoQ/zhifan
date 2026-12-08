@@ -19,6 +19,7 @@ beyond the throwaway fixture strings.
 
 from __future__ import annotations
 
+import asyncio
 import threading
 from datetime import UTC, datetime
 from typing import Any, Mapping
@@ -26,7 +27,8 @@ from typing import Any, Mapping
 import httpx
 import pytest
 
-from app.services import model_budget
+from app.models.desktop_config import LLMProviderConfig
+from app.services import desktop_config_service, model_budget
 from app.services.agent.provider_probe import probe_connection
 from app.services.agent.provider_service import (
     AUTH_STATUS_READY,
@@ -366,6 +368,119 @@ class TestProviderProbe:
 
         for call in recorded_client.seen:
             assert OPENCODE_SESSION_HEADER not in call["headers"]
+
+
+class _RecordingAsyncClient:
+    """Replaces ``httpx.AsyncClient``: records what ``fetch_models`` sends."""
+
+    seen: list[dict[str, Any]] = []
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        pass
+
+    async def __aenter__(self) -> "_RecordingAsyncClient":
+        return self
+
+    async def __aexit__(self, *exc_info: object) -> None:
+        return None
+
+    async def get(
+        self, url: str, *, headers: Mapping[str, str] | None = None, **kwargs: Any
+    ) -> httpx.Response:
+        type(self).seen.append({"url": url, "headers": dict(headers or {})})
+        return httpx.Response(
+            status_code=200,
+            json={"data": [{"id": "opencode-go/deepseek-v4.1-flash"}]},
+            request=httpx.Request("GET", url),
+        )
+
+
+@pytest.fixture()
+def recorded_async_client() -> type[_RecordingAsyncClient]:
+    """A fresh recorder class per test (no state leaks between tests)."""
+
+    return type("_RecordingAsyncClientForTest", (_RecordingAsyncClient,), {"seen": []})
+
+
+class TestModelsFetch:
+    """``GET /models`` is a direct HTTP call, so it asks the same one owner.
+
+    #520 tail 2: the desktop ``fetch_models`` used to build its own
+    ``Bearer`` header. It now asks :func:`request_headers`, so the endpoint's
+    fixed headers -- including the gateway's session header -- cannot drift
+    from every other direct caller.
+
+    Evidence level for the gateway: refusing a request that carries no
+    ``x-opencode-session`` is measured upstream for ``chat/completions`` (HTTP
+    400 ``MissingSessionID``, #512 L3: 6 of 13 calls rejected). For ``/models``
+    nothing is measured, so "``/models`` is refused without it" is an
+    **inference** (``推断``). Sending a header the gateway requires is safe under
+    either premise: it is accepted wherever it is ignored, and required where
+    it is not.
+    """
+
+    def _fetch(
+        self,
+        base_url: str,
+        recorder: type[_RecordingAsyncClient],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> desktop_config_service.ModelFetchResult:
+        monkeypatch.setattr(
+            "app.services.desktop_config_service.httpx.AsyncClient", recorder
+        )
+        config = LLMProviderConfig(
+            provider="deepseek",
+            api_key="sk-fixture",
+            base_url=base_url,
+            model="deepseek-v4-flash",
+            enabled=True,
+        )
+        return asyncio.run(desktop_config_service.fetch_models(config))
+
+    def test_the_opencode_gateway_gets_the_session_header(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        recorded_async_client: type[_RecordingAsyncClient],
+    ) -> None:
+        result = self._fetch(OPENCODE_APEX, recorded_async_client, monkeypatch)
+
+        assert result.source == "remote"
+        sent = recorded_async_client.seen[-1]
+        assert sent["url"] == f"{OPENCODE_APEX}/models"
+        assert sent["headers"][OPENCODE_SESSION_HEADER] == default_session_id()
+        assert sent["headers"]["Authorization"] == "Bearer sk-fixture"
+
+    def test_another_provider_gets_no_session_header(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        recorded_async_client: type[_RecordingAsyncClient],
+    ) -> None:
+        self._fetch("https://api.deepseek.com/v1", recorded_async_client, monkeypatch)
+
+        assert OPENCODE_SESSION_HEADER not in recorded_async_client.seen[-1]["headers"]
+
+    def test_the_request_headers_are_the_owner_s_answer_not_a_second_judgement(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        recorded_async_client: type[_RecordingAsyncClient],
+    ) -> None:
+        """Fails if ``fetch_models`` ever builds a header the owner does not."""
+        self._fetch(OPENCODE_APEX, recorded_async_client, monkeypatch)
+
+        assert recorded_async_client.seen[-1]["headers"] == request_headers(
+            OPENCODE_APEX, api_key="sk-fixture"
+        )
+
+    def test_two_fetches_use_the_same_process_session(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        recorded_async_client: type[_RecordingAsyncClient],
+    ) -> None:
+        self._fetch(OPENCODE_APEX, recorded_async_client, monkeypatch)
+        self._fetch(OPENCODE_APEX, recorded_async_client, monkeypatch)
+
+        first, second = (call["headers"] for call in recorded_async_client.seen)
+        assert first[OPENCODE_SESSION_HEADER] == second[OPENCODE_SESSION_HEADER]
 
 
 def _snapshot(base_url: str) -> RuntimeConfigSnapshot:
