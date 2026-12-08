@@ -31,6 +31,7 @@ from app.services.agent.teaching import (
     mode_instruction,
     teaching_system_text,
 )
+from app.services.agent.thread_submission import render_thread_submission_lines
 
 if TYPE_CHECKING:  # pragma: no cover - typing only, no runtime dependency
     from app.services.agent.runtime_adapter import RuntimeStartRequest
@@ -593,6 +594,7 @@ def _thread_section(thread: Mapping[str, object]) -> str:
     lines.append(
         f"下一步：{next_action}" if next_action else "下一步：（用户还没有确认下一步）"
     )
+    lines.extend(render_thread_submission_lines(thread))
     source_state = _text(thread.get("sourceState")) or "none"
     lines.append(f"资料定位：{_SOURCE_STATE_LABELS.get(source_state, source_state)}")
     note_state = _text(thread.get("noteState")) or "none"

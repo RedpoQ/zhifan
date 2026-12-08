@@ -30,8 +30,10 @@ What this module owns:
 * **the study thread** (Study Thread V1). When a run selects ``studyThreadId``
   the thread owner's bundle is read **once**, read-only, through
   ``app.services.agent.study_thread_source``; the projection carries the
-  thread's own task fields, the currently bound artifact note (one revision) and
-  the most recent bounded learning-history entries. The thread's binding is also the run's
+  thread's own task fields, the currently bound artifact note (one revision),
+  the most recent saved answer (``latestSubmission``, #355 - its own module owns
+  the acceptance rule and the budget) and the most recent bounded
+  learning-history entries. The thread's binding is also the run's
   scope: a stamped selection that names a different document, unit or note is
   refused *before* any write, and a changed note revision, checkpoint set or
   thread revision is ``STALE_CONTEXT``.
@@ -61,6 +63,10 @@ from app.services import (
 )
 from app.services.agent import prompt as prompt_builder
 from app.services.agent import study_thread_source
+from app.services.agent.thread_submission import (
+    ThreadSubmission,
+    project_thread_submission,
+)
 
 #: The learning-state snapshot moved to ``learning_state_projection`` so this
 #: module keeps its G11 file-size budget. Every name stays importable here because
@@ -315,6 +321,12 @@ class ThreadContext:
     note: ThreadNote | None
     checkpoints: tuple[ThreadCheckpoint, ...]
     omitted_checkpoints: int
+    #: The thread's most recent saved answer, projected from the bundle's
+    #: ``latestSubmission`` (#355). ``None`` is "this thread has no saved answer";
+    #: a row that cannot be sent safely is carried as ``unavailable`` instead, so
+    #: the two never look alike. Omitted for a coach review, which sends its own
+    #: precise submission block (``include_thread_submission=False``).
+    submission: ThreadSubmission | None = None
 
     def to_wire(self) -> dict[str, object]:
         return {
@@ -331,6 +343,9 @@ class ThreadContext:
             "noteId": self.note_id,
             "noteState": self.note_state,
             "note": None if self.note is None else self.note.to_wire(),
+            "submission": (
+                None if self.submission is None else self.submission.to_wire()
+            ),
             "checkpoints": [entry.to_wire() for entry in self.checkpoints],
             "omittedCheckpoints": self.omitted_checkpoints,
             "checkpointLimit": MAX_THREAD_CHECKPOINTS,
@@ -481,6 +496,7 @@ def resolve_learning_context(
     study_thread_id: str | None = None,
     note_id: str | None = None,
     snapshot_at: str | None = None,
+    include_thread_submission: bool = True,
 ) -> LearningContext:
     """Resolve the context from stable ids only (nothing else is accepted).
 
@@ -490,14 +506,21 @@ def resolve_learning_context(
     When ``study_thread_id`` is given the thread's own binding wins: the bundle is
     read read-only, a stamped ``documentId``/``learningUnitId``/``noteId`` that
     contradicts it is a :class:`ContextScopeMismatch` (409, before any write), and
-    the bound note + recent checkpoints are projected into the context.
+    the bound note + recent checkpoints are projected into the context. The
+    thread's most recent saved answer travels with it (#355) unless the caller is
+    a coach review (``include_thread_submission=False``) that sends its own
+    precise submission block and must not have a second one compete with it.
     """
 
     with _typed_read_errors():
         thread = (
             None
             if study_thread_id is None
-            else _resolve_thread(study_thread_id, db_path=db_path)
+            else _resolve_thread(
+                study_thread_id,
+                db_path=db_path,
+                include_submission=include_thread_submission,
+            )
         )
         document_id, learning_unit_id = _thread_scope(
             thread,
@@ -542,7 +565,9 @@ def resolve_learning_context(
         recall=recall_projection.recall_prior_records(resolved, db_path=db_path),
     )
 
-def _resolve_thread(thread_id: str, *, db_path: Path | str) -> ThreadContext:
+def _resolve_thread(
+    thread_id: str, *, db_path: Path | str, include_submission: bool = True
+) -> ThreadContext:
     """Project the thread owner's read-only bundle into what a run may send.
 
     One read, no write. Field by field:
@@ -553,6 +578,10 @@ def _resolve_thread(thread_id: str, *, db_path: Path | str) -> ThreadContext:
       the excerpt is the latest artifact revision and the stamp's
       ``noteRevision`` is the one that text came from; a deleted or missing note
       keeps the pointer and drops the text (recovery must still work);
+    * the saved answer is projected from ``bundle['latestSubmission']`` through
+      ``thread_submission`` - its own module owns the acceptance rule and the
+      budget, so this adapter never re-derives either; it is skipped entirely for
+      a caller that sends its own precise submission block;
     * checkpoints are ordered here (newest first, stable by id) and cut to
       ``MAX_THREAD_CHECKPOINTS``, with the omitted count reported honestly - the
       bundle's own order is the owner's business, the window is ours.
@@ -597,8 +626,9 @@ def _resolve_thread(thread_id: str, *, db_path: Path | str) -> ThreadContext:
             + THREAD_PROBLEM_TRUNCATION_MARK
         )
     revision = raw_thread.get("revision")
+    owner_thread_id = str(raw_thread.get("id") or thread_id)
     return ThreadContext(
-        id=str(raw_thread.get("id") or thread_id),
+        id=owner_thread_id,
         revision=_int_or_none(revision) or 0,
         updated_at=_text(raw_thread.get("updatedAt")),
         conversation_id=_text(raw_thread.get("conversationId")),
@@ -611,6 +641,13 @@ def _resolve_thread(thread_id: str, *, db_path: Path | str) -> ThreadContext:
         note_id=note_pointer,
         note_state=note_state,
         note=note,
+        submission=(
+            None
+            if not include_submission
+            else project_thread_submission(
+                bundle.get("latestSubmission"), thread_id=owner_thread_id
+            )
+        ),
         checkpoints=checkpoints,
         omitted_checkpoints=omitted,
     )
@@ -1132,6 +1169,7 @@ __all__ = [
     "ThreadCheckpoint",
     "ThreadContext",
     "ThreadNote",
+    "ThreadSubmission",
     "fingerprint",
     "note_binding_from_context",
     "require_same_context",
