@@ -68,15 +68,27 @@ def test_candidate_and_release_gates_remain_in_the_packaging_script() -> None:
     assert '$tagCommit -cne $headCommit' in source
 
 
-def test_packaging_repair_does_not_change_version_metadata() -> None:
+def test_version_metadata_stays_consistent_across_manifests() -> None:
+    """The version lives in two manifests and a bump must move both.
+
+    This used to pin the literal `0.2.0-alpha.1`, which froze a repair PR's
+    scope but also failed every later bump for the wrong reason: it asserted a
+    value that a release is allowed to change. The durable rule is that
+    `VERSION.json` keeps its schema and the frontend claims the same version it
+    is packaged as.
+    """
     manifest = json.loads((ROOT / "VERSION.json").read_text(encoding="utf-8"))
 
-    assert manifest == {
-        "schemaVersion": 1,
-        "version": "0.2.0-alpha.1",
-        "channel": "alpha",
-        "displayVersion": "v0.2-alpha.1",
-    }
+    assert set(manifest) == {"schemaVersion", "version", "channel", "displayVersion"}
+    assert manifest["schemaVersion"] == 1
+    assert manifest["version"].strip()
+    assert manifest["displayVersion"].strip()
+
+    package = json.loads((ROOT / "frontend" / "package.json").read_text(encoding="utf-8"))
+    assert package["version"] == manifest["version"], (
+        "frontend/package.json and VERSION.json disagree; bump both or the packaged "
+        "app reports a version it was not built as"
+    )
     assert 'Join-Path $repoRoot "VERSION.json"' in _source()
 
 
