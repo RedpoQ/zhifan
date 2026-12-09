@@ -591,9 +591,9 @@ def _thread_section(thread: Mapping[str, object]) -> str:
         if checkpoint_summary else "断点：（用户还没有记录断点）"
     )
     next_action = _text(thread.get("nextAction"))
-    lines.append(
-        f"下一步：{next_action}" if next_action else "下一步：（用户还没有确认下一步）"
-    )
+    lines.append(f"下一步：{next_action}" if next_action else "下一步：（线程未单独记录下一步）")
+    if accepted := _text(thread.get("acceptedExplanation")):
+        lines.append(f"用户此前采纳的讲解建议（仅作记录，不代表仍待执行）：{accepted}")
     lines.extend(render_thread_submission_lines(thread))
     source_state = _text(thread.get("sourceState")) or "none"
     lines.append(f"资料定位：{_SOURCE_STATE_LABELS.get(source_state, source_state)}")
