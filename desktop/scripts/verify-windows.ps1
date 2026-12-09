@@ -197,11 +197,11 @@ function Add-Blocked([string]$Name, [string]$Detail) {
 
 $timer = [Diagnostics.Stopwatch]::StartNew()
 # Pass argv directly: the Windows stage may contain Unicode, spaces or quotes.
-$wslStage = (& wsl.exe -d $distro -- wslpath -a -u $pkg | Out-String).Trim()
+$wslStage = (& wsl.exe -d $distro --exec wslpath -a -u $pkg | Out-String).Trim()
 if ($LASTEXITCODE -ne 0 -or -not $wslStage) { throw "cannot translate stage path: $pkg" }
 $buildArgs = @("$wslDesktop/scripts/verification_build.py", $wslStage)
 if ($ReuseBuild) { $buildArgs += '--reuse' }
-$proof = & wsl.exe -d $distro -- python3 @buildArgs
+$proof = & wsl.exe -d $distro --exec python3 @buildArgs
 if ($LASTEXITCODE -ne 0) { throw "verification build/staging failed (exit $LASTEXITCODE)" }
 $facts['buildProof'] = ($proof | ConvertFrom-Json)
 $facts['build'] = if ($ReuseBuild) { 'reused' } else { 'fresh' }
