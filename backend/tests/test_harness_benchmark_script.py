@@ -18,6 +18,7 @@ import importlib.util
 import json
 import sqlite3
 import subprocess
+import urllib.parse
 import sys
 from pathlib import Path
 
@@ -110,7 +111,8 @@ def test_summarise_splits_paths_by_its_own_step_windows() -> None:
     assert facts["unattributed"]["requests"] == 1
     assert facts["rowsForThisAgent"] == 4
     assert facts["rowsReturnedByGateway"] == 5
-    assert facts["attributed"] == facts["rowsForThisAgent"]
+    assert facts["attributed"] == facts["inThisRun"]
+    assert facts["unaccounted"] == 0
 
 
 def test_one_row_is_never_counted_in_two_paths() -> None:
@@ -375,3 +377,61 @@ def test_help_documents_every_knob_a_run_needs() -> None:
         assert flag in result.stdout
     for name in BENCH.SCENARIOS:
         assert name in result.stdout
+
+
+def test_gateway_rows_pages_past_the_endpoint_page_cap(monkeypatch) -> None:
+    """The endpoint answers at most ``page`` rows; one call is not the record."""
+
+    def page(offset: int, size: int) -> dict:
+        # newest first, 1200 rows overall, this agent's rows only in the first 900
+        rows = []
+        for index in range(offset, min(offset + size, 1200)):
+            rows.append(
+                {
+                    "t": _stamp(10_000.0 - index),
+                    "agent": "zhifan-bench-long" if index < 900 else "someone-else",
+                    "in": 1000,
+                }
+            )
+        return {"rows": rows}
+
+    calls: list[int] = []
+
+    class Stub:
+        def __init__(self, *args, **kwargs) -> None:
+            pass
+
+        def read(self) -> bytes:
+            return json.dumps(page(calls[-1], 500)).encode()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc) -> None:
+            return None
+
+    def fake_urlopen(request, timeout=0):
+        query = urllib.parse.parse_qs(request.full_url.split("?", 1)[1])
+        calls.append(int(query.get("offset", ["0"])[0]))
+        return Stub()
+
+    monkeypatch.setattr(BENCH.urllib.request, "urlopen", fake_urlopen)
+    rows, note, truncated = BENCH.gateway_rows("http://gw/v1", "magpie-x", "zhifan-bench-long")
+    assert note == ""
+    assert truncated is False
+    assert len(rows) == 900  # every row this identity has, not one page of it
+    # pages 0 and 500 hold its rows; page 1000 holds none, so it stopped there
+    assert calls == [0, 500, 1000]
+    # ordered oldest first, whatever order the gateway sent
+    assert rows[0]["t"] < rows[-1]["t"]
+
+
+def test_a_probe_window_cannot_swallow_a_request_row() -> None:
+    # the probe shares its start with the step after it and /v1/models is never in
+    # the request log, so a probe window would make the next step's first row vanish
+    scam = _scenario("artifact", [("probe", 999.0, 999.0), ("explainer", 999.0, 1_100.0)])
+    scam.steps[0].kind = "probe"
+    rows = [_row(999.5, agent=scam.agent, tokens=1814)]
+    facts = BENCH.summarise(scam, rows)
+    assert facts["direct"]["requests"] == 1
+    assert facts["unaccounted"] == 0

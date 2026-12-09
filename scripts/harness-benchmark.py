@@ -372,6 +372,10 @@ def drive_run(
             break
         time.sleep(2)
     abandoned = detail.get("state") not in TERMINAL_STATES
+    if truncated:
+        lines += ["", "**网关记录在页数上限处停止**（更早的行没有取到，"
+                  "「该身份请求」在这几个场景里是下限）：", "",
+                  "- " + "、".join(f"`{name}`" for name in truncated)]
     if abandoned:
         # A run still executing when its budget ran out keeps making requests, and
         # those land in whatever step is open next. Saying so is the difference
@@ -883,27 +887,48 @@ def _epoch(stamp: Any) -> float | None:
         return None
 
 
-def gateway_rows(api_base: str, identity_key: str, limit: int = 600) -> tuple[list[dict[str, Any]], str]:
+def gateway_rows(
+    api_base: str, identity_key: str, agent: str, *, page: int = 500, max_pages: int = 20
+) -> tuple[list[dict[str, Any]], str, bool]:
     """Every request the gateway recorded for one identity, oldest first.
 
-    ``api_base`` is the same base the provider was configured with -- including
-    the admission path when the gateway is on another machine -- so reading the
-    record cannot take a different route than making the traffic did.
+    The record is paged newest-first and the endpoint answers at most ``page`` rows
+    whatever ``limit`` asks for, so one call was silently 500 rows of a much longer
+    history: an identity's earlier rows (or a long scenario's own early rows) could
+    read short with no error. This walks pages until one holds no row for this
+    agent, and says so when it stopped for a different reason.
+
+    ``api_base`` is the base the provider was configured with -- admission path
+    included -- so reading the record cannot take a different route than the
+    traffic did.
     """
 
-    query = urllib.parse.urlencode({"limit": limit})
-    request = urllib.request.Request(
-        f"{api_base}/magpie/usage/requests?{query}", headers={"accept": "application/json"}
-    )
-    request.add_header("Authorization", f"Bearer {identity_key}")
-    try:
-        with urllib.request.urlopen(request, timeout=60) as response:
-            body = json.loads(response.read().decode())
-    except Exception as exc:  # a gateway we cannot read is evidence, not silence
-        return [], f"{type(exc).__name__}: {exc}"
-    rows = [row for row in (body.get("rows") or []) if isinstance(row, dict)]
-    rows.sort(key=lambda row: _epoch(row.get("t")) or 0.0)
-    return rows, ""
+    collected: list[dict[str, Any]] = []
+    offset = 0
+    truncated = False
+    for _ in range(max_pages):
+        query = urllib.parse.urlencode({"limit": page, "offset": offset})
+        request = urllib.request.Request(
+            f"{api_base}/magpie/usage/requests?{query}", headers={"accept": "application/json"}
+        )
+        request.add_header("Authorization", f"Bearer {identity_key}")
+        try:
+            with urllib.request.urlopen(request, timeout=60) as response:
+                body = json.loads(response.read().decode())
+        except Exception as exc:  # a gateway we cannot read is evidence, not silence
+            return collected, f"{type(exc).__name__}: {exc}", truncated
+        batch = [row for row in (body.get("rows") or []) if isinstance(row, dict)]
+        mine = [row for row in batch if row.get("agent") == agent]
+        collected.extend(mine)
+        if len(batch) < page:
+            break  # the end of the record
+        if not mine and collected:
+            break  # past this identity's rows: older pages hold none of them
+        offset += page
+    else:
+        truncated = True  # stopped at max_pages, not because the record ended
+    collected.sort(key=lambda row: _epoch(row.get("t")) or 0.0)
+    return collected, "", truncated
 
 
 def _number(value: Any) -> float | None:
@@ -944,10 +969,13 @@ def summarise(sc: Scenario, rows: list[dict[str, Any]]) -> dict[str, Any]:
     else:
         in_run = own
     earlier = len(own) - len(in_run)
+    # Only steps that can own a request row. A probe never appears in the gateway's
+    # request log, so giving it a window would let a row vanish into it -- counted
+    # as "in this run" while belonging to no reported path.
     windows = [
         (step, step.started - 1.0, step.ended + 1.0)
         for step in sc.steps
-        if step.kind in {"coach", "direct", "probe"} and step.started and step.ended
+        if step.kind in {"coach", "direct"} and step.started and step.ended
     ]
     by_step: dict[int, list[dict[str, Any]]] = {}
     unattributed: list[dict[str, Any]] = []
@@ -1023,7 +1051,10 @@ def summarise(sc: Scenario, rows: list[dict[str, Any]]) -> dict[str, Any]:
         "coach": path_facts(coach),
         "direct": path_facts(direct),
         "unattributed": path_facts(unattributed),
+        # The closure the report's accounting table asserts, computed rather than
+        # assumed: every in-run row is in exactly one reported path.
         "attributed": len(coach) + len(direct) + len(unattributed),
+        "unaccounted": len(in_run) - (len(coach) + len(direct) + len(unattributed)),
         "inThisRun": len(in_run),
         "beforeThisRun": earlier,
         "rowsForThisAgent": len(own),
@@ -1370,14 +1401,21 @@ def main() -> int:
 def _collect(args, sc: Scenario, data: Path, api_base: str, before: dict[str, int]) -> dict[str, Any]:
     """Everything this scenario's own records say, read once, joined by name."""
 
-    rows, note = gateway_rows(api_base, sc.key)
+    rows, note, truncated = gateway_rows(api_base, sc.key, sc.agent)
     entry = sc.as_dict()
     entry["gateway"] = summarise(sc, rows)
     entry["gatewayNote"] = note
+    entry["gatewayTruncated"] = truncated
     entry["tools"] = tool_facts(sc)
     entry["persistence"] = persistence_facts(data, sc, before)
     if note:
         print(f"  NOTE  gateway read failed: {note}")
+    if truncated:
+        print("  NOTE  gateway read stopped at the page cap; older rows exist beyond it")
+    if entry["gateway"]["unaccounted"]:
+        # A row that belongs to no path is a measurement hole, not a rounding error.
+        print(f"  FAIL  {entry['gateway']['unaccounted']} row(s) accounted for by no path")
+        entry["failedSteps"] = [*entry["failedSteps"], "gateway-accounting"]
     unattributed = entry["gateway"]["unattributed"]["requests"]
     if unattributed:
         print(f"  NOTE  {unattributed} row(s) fell outside every step window")
@@ -1534,6 +1572,7 @@ def _markdown(results: list[dict[str, Any]], args, port: int) -> str:
         for entry in results
         if entry["facts"].get("abandonedRuns")
     ]
+    truncated = [entry["scenario"] for entry in results if entry.get("gatewayTruncated")]
     notes = [entry for entry in results if entry.get("gatewayNote")]
     lines += [
         "",
@@ -1544,6 +1583,10 @@ def _markdown(results: list[dict[str, Any]], args, port: int) -> str:
         "- 连接探针走 `GET /v1/models`，网关不为它记请求行，所以不在上表的请求数里；探针次数与延迟见下方。",
         "- Context Score 与四项子分由网关按 agent 计算，仅在其 Context 页可见；本次要读的六个 agent 名字写在 `context-windows.json`。",
     ]
+    if truncated:
+        lines += ["", "**网关记录在页数上限处停止**（更早的行没有取到，"
+                  "「该身份请求」在这几个场景里是下限）：", "",
+                  "- " + "、".join(f"`{name}`" for name in truncated)]
     if abandoned:
         lines += ["", "**未被等待到结束的 run**（其后续请求可能落进下一步的时间窗）：", ""]
         for name, runs in abandoned:
