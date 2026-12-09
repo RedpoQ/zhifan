@@ -48,6 +48,11 @@ data/
 
 说明：
 
+- 这个 `data/` 根目录的位置取决于发行形态（`backend/app/storage/database.py`
+  `resolve_data_root`）：**便携包**放在可执行文件旁边，跟着文件夹走；**安装包**
+  放在用户配置目录（Windows 为 `%APPDATA%\zhifan\data`）。安装包必须这样，因为
+  NSIS 卸载段执行 `RMDir /r "$INSTDIR"`，放安装目录里的数据会被卸载连根删掉。
+  判断依据是安装目录里有 `Uninstall.exe`（便携包没有）。
 - `documents/{document_id}/original.pdf` 保存原始文件；
 - `metadata.json` 保存文档级元数据与处理状态；
 - `pages.jsonl` 保存逐页文本；

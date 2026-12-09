@@ -13,19 +13,30 @@ from queue import Empty, Queue
 from threading import Thread
 
 from . import migrations, wal_conversion, write_scope
+from .data_root import (
+    deduplicate_roots,
+    infer_data_dir_from_db_path,
+    installed_data_dir,
+    package_root,
+    resolve_data_root,
+)
 
-
+# The seam the test suite replaces wholesale to keep tests off the checkout's
+# `data/`. It must stay in this module: a caller importing it from `data_root`
+# would read a binding the suite cannot patch.
 def get_default_data_dir() -> Path:
     """Resolve the data root, honoring only an explicit isolated override.
 
-    ``ZHIFAN_IPC_DATA_DIR`` is test-only. It must be absolute and must never
-    point into the repository's real ``data/`` tree, so a launcher that forgets
-    the IPC helper cannot silently fall back to user data.
+    ``ZHIFAN_IPC_DATA_DIR`` is test-only: it must be absolute and must not point
+    into the repository's ``data/`` tree, so a launcher that forgets the IPC
+    helper cannot silently fall back to user data. Everything else - an
+    installed app beside ``Uninstall.exe`` versus a portable package - is
+    ``data_root.resolve_data_root``.
     """
-    default = Path(__file__).resolve().parents[3] / "data"
+    default = package_root() / "data"
     raw = os.environ.get("ZHIFAN_IPC_DATA_DIR", "").strip()
     if not raw:
-        return default
+        return resolve_data_root(package_root())
     configured = Path(raw)
     if not configured.is_absolute():
         raise RuntimeError("ZHIFAN_IPC_DATA_DIR must be an absolute path")
@@ -49,17 +60,6 @@ def ensure_storage_dirs(data_dir: Path | None = None) -> Path:
     (storage_root / "index").mkdir(parents=True, exist_ok=True)
     (storage_root / "wrong_questions").mkdir(parents=True, exist_ok=True)
     return storage_root
-
-
-def infer_data_dir_from_db_path(db_path: Path) -> Path:
-    """The data root that owns ``db_path`` (``<root>/index/zhifan.sqlite3``).
-
-    Public because backup/restore has to copy the sibling file resources from the
-    same root; it is a path rule, not a second source of truth for the layout.
-    """
-    if db_path.parent.name == "index":
-        return db_path.parent.parent
-    return db_path.parent
 
 
 EMPTY_DATABASE_OVERRIDE_ENV = "ZHIFAN_ALLOW_EMPTY_DATA"
@@ -87,6 +87,13 @@ def _known_data_root_candidates(current_data_root: Path) -> list[Path]:
     ``~/.zhifan`` and does not use APPDATA as its learning-data root.
     """
     roots = [current_data_root]
+    # An installed app keeps data in the user profile, so the install directory
+    # is where a previous build left it. Scanning the profile's siblings instead
+    # would walk %APPDATA%, which holds every application and is capped.
+    installed = installed_data_dir()
+    if installed is not None and _normalized_absolute_path(current_data_root) == _normalized_absolute_path(installed):
+        roots.append(package_root() / "data")
+        return deduplicate_roots(roots, _normalized_absolute_path)
     appdata = os.environ.get("APPDATA")
     if appdata:
         appdata_zhifan = Path(appdata) / "zhifan"
@@ -134,14 +141,7 @@ def _known_data_root_candidates(current_data_root: Path) -> list[Path]:
             f"cannot inspect possible older package directory {package_parent}: {exc}"
         ) from exc
 
-    unique: list[Path] = []
-    seen: set[str] = set()
-    for root in roots:
-        key = _normalized_absolute_path(root)
-        if key not in seen:
-            seen.add(key)
-            unique.append(root)
-    return unique
+    return deduplicate_roots(roots, _normalized_absolute_path)
 
 
 def _data_marker(data_root: Path) -> Path | None:
