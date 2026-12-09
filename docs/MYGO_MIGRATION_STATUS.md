@@ -45,7 +45,18 @@ Windows 真机上一轮完整验证 **27/27 通过、`host_exit 0`**；业务验
 **安装包只装壳，不装后端**：安装版自己的诊断日志写着 `backend.autostart.begin` →
 `backend.autostart.finished ok=false`，装完的目录里只有 exe 与卸载器。这与 Tauri 时代一致
 （`tauri.conf.json` 的 `bundle.resources` 为空），完整分发件是便携包，它才带 Python 与 DSH 运行时。
-便携包的 release 打包需要外部锁定的 DSH 载荷（`-DshRuntimeRoot`），本轮 **`NOT RUN`**。
+便携包（完整分发件）已在 `main@ba835a57` + 标签 `v0.2-alpha.1` 上打包并真机运行通过：
+
+| 项 | 实测 |
+| --- | --- |
+| 产物 | `zhifan-v0.2-alpha.1-windows-x64-portable.zip` 400,203,763 B，SHA256 `4F5F32AF…D011F` |
+| 内容 | `backend/`（含 `.portable-python\python.exe`）、`runtime\dsh\node_modules\@deepseek-ai\dsh\lib\bin.js`、`dist/`、`data/`、`VERSION.json`、`zhifan-desktop.exe` |
+| 启动 | `backend.autostart.finished ok=true` —— 解释器来自包内 `.portable-python`（`worker.findPython` 的 P3 顺序在真实产物上生效） |
+| 页面 | `frontend.workspace_visible` → `frontend.settled ok=true requests=7` —— 页面经绑定发出 7 个请求并完成首屏 |
+| 关闭 | `window.close_requested` → `app.exit_requested` → `process.exit`，`exit 0`，事后 `python 0 / zhifan-desktop 0` |
+
+注意：worker 是 stdio 传输（`backend/app/ipc_worker.py` 只做传输，不起 HTTP 服务），所以**进程不监听任何端口**；
+`BackendStatus.port=8010` 是契约 D1 的固定兼容键，不是可探测的监听端口。用 `http://127.0.0.1:8010/health` 探测会失败，这是预期行为。
 
 ## 真机跑出来、随后修掉的缺陷
 
@@ -79,7 +90,7 @@ Windows 真机上一轮完整验证 **27/27 通过、`host_exit 0`**；业务验
 1. **11 条验收路径只证了 3 条**（导入资料、自由学习、关闭重启续学）。其余 8 条在 Issue #660，未合并即未发生。
 2. **`L3` 全部 `NOT RUN`**：用户裁决不消耗真实模型额度。凡需要模型的路径，只能到 `L2`，验收表必须如此标注。
 3. **React 面的元素级覆盖为 0**：`mygo-automation` 对 page 窗口只支持 `eval`，`snapshot` 不可用；旧 WebDriver 的 120 项页面级断言整段标 `NOT RUN`（`features/driver-mapping.md`）。
-4. **便携包（完整分发件）未打包、未运行**：NSIS 安装包的 `P` 证据已在 `5a908c1f` 上重做（装/启动/关闭/卸载 exit 0），但它只装壳；带后端的便携包需要外部 DSH 载荷，本轮未做。
+4. **NSIS 安装包仍然只装壳**：它的 `P` 证据在 `5a908c1f` 上重做（装/启动/关闭/卸载 exit 0），但装完的目录里没有后端与 DSH；完整分发件是便携包（上一节已通过）。这沿用 Tauri 时代的分发形态（`bundle.resources` 为空）。
 5. **`.portable-python` 只有单元测试**：`worker.findPython` 顺序被 2 个测试钉住，但便携包端到端未跑。
 6. **M8 对照未做**：Tauri 已删除，事后只能与历史数据比，结论要标清来源。
 7. **Linux 桌面运行时 `BLOCKED`**：本机无 GTK 4.14 / WebKitGTK 6.0；用户裁决 v1 只做 Windows。
