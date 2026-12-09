@@ -3,9 +3,6 @@
 async function resumeNotePage(step, fixture) {
   const el = (selector) => document.querySelector(selector)
   const visible = (node) => node && node.getClientRects().length > 0 && getComputedStyle(node).visibility !== 'hidden'
-  const button = (text) => [...document.querySelectorAll('button')].find(
-    (b) => visible(b) && !b.disabled && b.textContent.trim() === text,
-  )
   async function wait(label, read) {
     const deadline = performance.now() + 15_000
     while (performance.now() < deadline) {
@@ -31,16 +28,22 @@ async function resumeNotePage(step, fixture) {
     transfer.items.add(new File([fixture.markdown], fixture.file, { type: 'text/markdown' }))
     input.files = transfer.files
     input.dispatchEvent(new Event('change', { bubbles: true }))
-    const target = await wait('import result', () => pathId() || el('[data-unit-list-status=unorganized]') || button('开始学习'))
-    // Import can lead to the map or to the unit thread under the existing setting.
-    if (!pathId()) {
-      if (target.matches('[data-unit-list-status=unorganized]')) {
-        (await wait('organize teaching', () => button('组织教学'))).click()
-      }
-      (await wait('start learning', () => button('开始学习'))).click()
-    }
+    const map = await wait('unorganized material on its map', () => {
+      const m = el('[data-unit-list-status="unorganized"]')
+      return visible(m) && /^\/analysis\/[^/]+$/.test(location.pathname) && m
+    })
+    const documentId = location.pathname.split('/').pop()
+    // The sidebar has a different “组织教学”. Its action updates the sidebar, not this map.
+    const organize = await wait('organize from the map', () => [...map.querySelectorAll('button')].find(
+      (b) => visible(b) && !b.disabled && b.textContent.trim() === '组织教学'))
+    organize.click()
+    const unit = await wait('first organized unit', () => el('[data-unit-list-status="ready"] article[data-unit-id]'))
+    const start = await wait('start this unit', () => [...unit.querySelectorAll('button')].find(
+      (b) => visible(b) && !b.disabled && b.textContent.trim() === '开始学习'))
+    const unitId = unit.dataset.unitId
+    start.click()
     await wait('linked thread', () => pathId() && visible(tab()))
-    return pathId()
+    return { threadId: pathId(), documentId, unitId }
   }
   if (step === 'save') {
     const editor = await openNote()

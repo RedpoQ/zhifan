@@ -6,6 +6,8 @@ function Invoke-ResumeNoteJourney {
     markdown = "# Transfer invariant`n`nA transfer credits one account and debits another. Their combined balance does not change."
     note = '转账前后，两账户的余额之和不变。'
     threadId = ''
+    documentId = ''
+    unitId = ''
   }
   $page = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'resume-note-page.js') -Raw -Encoding utf8
   $stages = [ordered]@{}
@@ -34,7 +36,7 @@ WHERE d.file_name='resume-note.md' AND t.deleted_at IS NULL
 '@
     if ($rows.error -or $rows.items.Count -ne 1) { throw "Expected one linked note for this material: rows=$($rows.items.Count) error=$($rows.error)" }
     $row = $rows.items[0]
-    if ($row.thread -cne $fixture.threadId -or $row.body -cne $fixture.note -or $row.providerCalls -ne 0) {
+    if ($row.document -cne $fixture.documentId -or $row.unit -cne $fixture.unitId -or $row.thread -cne $fixture.threadId -or $row.body -cne $fixture.note -or $row.providerCalls -ne 0) {
       throw "Readback mismatch: thread=$($row.thread) revision=$($row.revision) providerCalls=$($row.providerCalls)"
     }
     return $row
@@ -45,7 +47,10 @@ WHERE d.file_name='resume-note.md' AND t.deleted_at IS NULL
       Open-Session $ctx
       Wait-Page 'return !!document.querySelector("[data-testid=today-quick-start]")' 'Home on the fresh profile'
     }
-    $fixture.threadId = Run-Stage 'importAndOpenThread' { Invoke-ResumePage 'import' }
+    $opened = Run-Stage 'importAndOpenThread' { Invoke-ResumePage 'import' }
+    $fixture.threadId = $opened.threadId
+    $fixture.documentId = $opened.documentId
+    $fixture.unitId = $opened.unitId
     if (-not $fixture.threadId) { throw 'No thread ID on the visible workbench route' }
     $saved = Run-Stage 'saveNote' { Invoke-ResumePage 'save' }
     $before = Run-Stage 'checkSavedFacts' { Read-LinkedNote }
