@@ -19,21 +19,29 @@
 - 进入有来源的学习线程 → 视图 2「巩固测验」。
 - 先用「看懂了，测一下这一节 →」（`[data-testid="workbench-go-quiz"]`）切到测验视图，再选题包或「手动出题继续」。
 
-## Driving it with WebKitWebDriver
+## Driving it（MyGo 宿主 / mygo-automation）
 
-状态：`PARTIAL`（题包未生成态与失败文案、手动出题/提示/回执/笔记出处 `VERIFIED`；题包内容需模型 `NOT RUN`）。
+状态：`PARTIAL`。
 
-- 场景：`practice-journey`（`scripts/drive/practice-journey.mjs`），22 项检查。
-- 复跑：`node .claude/skills/verify-zhifan-desktop/scripts/harness.mjs run practice-journey --label practice --record`
-- 本轮运行：候选 `583ab1429ae57b8ad0c399a82c18b473c9e9708d`（分支 `feat/333-practice-journey`，
-  worktree `/home/redpoq/code/wt-333-practice`），运行目录 `20261205-155737-333-practice`，
-  22 项检查全部通过（`checks.json` 里 22 条 `pass: true`），10 组图文证明（`NN-<name>.png` + `NN-<name>.ui.txt`），`provider_calls=0`、
-  `answer_attempts=0`、`db-learning-observations.json` 0 行。
-- 台架来源：该 worktree 没有 `frontend/src-tauri/target`，release 二进制与
-  `.logs/verify-desktop/toolchain`（WebKitWebDriver）从主 checkout `/home/redpoq/code/zhifan-learning`
-  复制；两者同一提交，本场景不改 app 代码，所以构建产物等价。证据仍落在本 worktree 的 `.logs/`。
-- 证据：`run` 打印的 `.logs/verify-desktop/<run-id>/evidence/`；`<run-id>` 是运行时的时间戳加 `--label`，
-  `.logs/` 被 `.gitignore:69` 忽略，不进仓库，要证据就当场重跑。
+本轮 `VERIFIED` 的部分（`acceptance` 旅程，`acceptance-practice-manual-verdict`）：手动题面 → 作答 →
+读回快照三步都是 200；无冻结标准时判定是规则给的 `unknown/not_judged/no_frozen_rubric`；作答写进
+`review_session_responses`，challenge 变 `submitted`，同时在 `study_thread_checkpoints` 留一条
+`challenge_result` 经过。模型入口按名失败（`acceptance-nomodel-model-gate`：模型出题 `503
+MODEL_GENERATION_FAILED`、模型点评 `503 MODEL_COMMENTARY_FAILED`），作答不因点评失败而丢。
+
+`NOT RUN` 的部分：题包本体（`F-D03-pack-content`）与冻结标准的选择题判分需要先有 `questions` 行，
+而标准题由模型生成；按用户裁决不消耗真实额度。
+
+这条功能原先由 `practice-journey`（`practice-journey.mjs`，22 项检查，已随本轮删除）在
+WebDriver 通道上覆盖。迁移对照见 [`driver-mapping.md`](./driver-mapping.md) §4。
+
+迁移时这几条是纯 `eval` + 只读 SQLite，代价不大：`[data-testid="workbench-go-quiz"]` 切视图、
+`[data-testid="practice-failure"][data-failure-kind="model"]` 的文案、`provider_calls` /
+`answer_attempts` / `learning_observations` 的计数、`review_session_responses (hint_used=1)`。
+`input[type=file]` 那条（导入资料）在 page 窗口不适用，见 [`driver-mapping.md`](./driver-mapping.md) §1。
+
+`F-D03-*` 状态词仍是**旧通道在候选 `583ab142` 上**的结论（运行目录 `20261205-155737-333-practice`，
+22 项全过、`provider_calls=0`）。那是历史证据，不是本轮重跑，本轮没有可复跑的入口。
 
 ## Gotchas
 

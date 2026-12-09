@@ -9,9 +9,7 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('./desktop-api', () => ({
-  get isTauri() {
-    return mocks.isTauri
-  },
+  isDesktopMode: () => mocks.isTauri,
   invokeIpc: mocks.invokeIpc,
   cancelIpc: mocks.cancelIpc,
 }))
@@ -301,6 +299,46 @@ describe('ipc transport errors', () => {
     expect(error).toBeInstanceOf(DOMException)
     expect(error).toMatchObject({ name: 'AbortError' })
   })
+
+  /**
+   * 桌面切换后 `invokeIpc` 的真实拒绝形状：`desktop-client` 把 Go 的
+   * `<CODE>: <message>` 归一成带 `code` 的 `Error`（`DesktopCommandError`），不是
+   * 上面那些纯对象。两条分支必须给出同一个形状，否则真窗口里取消会被当成真失败
+   * （测试用纯对象时仍然是绿的，这正是要钉的原因）。
+   */
+  it('reports a cancelled request carried by an Error in the same browser-abort shape', async () => {
+    mocks.isTauri = true
+    mocks.invokeIpc.mockReturnValue({
+      id: 'r1',
+      result: Promise.reject(
+        Object.assign(new Error('request cancelled'), { code: 'IPC_CANCELLED' }),
+      ),
+    })
+    const { getTransport } = await loadTransport()
+
+    const error = await getTransport()
+      .send({ method: 'GET', path: '/api/agent/learning-context' })
+      .then(() => null, (reason: unknown) => reason)
+
+    expect(error).toBeInstanceOf(DOMException)
+    expect(error).toMatchObject({ name: 'AbortError' })
+  })
+
+  it('maps a protocol code carried by an Error to its readable text and keeps the code', async () => {
+    mocks.isTauri = true
+    mocks.invokeIpc.mockReturnValue({
+      id: 'r1',
+      result: Promise.reject(
+        Object.assign(new Error('backend worker is not running'), { code: 'BACKEND_EXITED' }),
+      ),
+    })
+    const { getTransport } = await loadTransport()
+
+    await expect(getTransport().send({ method: 'GET', path: '/api/documents' })).rejects.toMatchObject({
+      message: '本地服务已停止，请重新启动知返',
+      code: 'BACKEND_EXITED',
+    })
+  })
 })
 
 /**
@@ -328,4 +366,16 @@ describe('first-screen read counting', () => {
 
     expect(outcomes).toEqual([{ ok: true, requests: 1 }])
   })
+})
+
+// The shell's bridge can arrive after the first request has already asked: a
+// cached answer from that moment pinned the page to HTTP for the life of the
+// window, while the router had already switched to the desktop gate.
+it('switches to IPC once the shell appears, instead of caching the first no', async () => {
+  mocks.isTauri = false
+  const transport = await loadTransport('http://127.0.0.1:18071')
+  expect(transport.getTransport().kind).toBe('http')
+
+  mocks.isTauri = true
+  expect(transport.getTransport().kind).toBe('ipc')
 })

@@ -24,7 +24,7 @@ IMPLEMENTED 表示源码存在；INTEGRATED 表示正式调用链静态接通；
 - 配置与凭据分开；Windows 凭据使用 DPAPI，其他平台为受限权限独立文件，不声称等价加密。普通配置不保存明文 Key。
 - Transport 已有 signal/timeout 和 IPC cancel 路径；页面是否传 signal、后端取消后的业务原子性仍需逐用例核验。
 
-依据：[Transport](../frontend/src/lib/transport.ts)、[desktop-api](../frontend/src/lib/desktop-api.ts)、[配置 client](../frontend/src/lib/desktop-config-api.ts)、[Rust](../frontend/src-tauri/src/lib.rs)、[worker](../backend/app/ipc_worker.py)、[secret store](../backend/app/services/secret_store.py)、[IPC 合同](DESKTOP_IPC_PROTOCOL.md)。
+依据：[Transport](../frontend/src/lib/transport.ts)、[desktop-api](../frontend/src/lib/desktop-api.ts)、[配置 client](../frontend/src/lib/desktop-config-api.ts)、[Go 宿主](../desktop/main.go)、[worker](../backend/app/ipc_worker.py)、[secret store](../backend/app/services/secret_store.py)、[IPC 合同](DESKTOP_IPC_PROTOCOL.md)。
 
 ### 2.1 教学技术收敛核对（2026-12-08 静态基线 `aa790c0`）
 
@@ -195,7 +195,7 @@ revision sidecar 构成存储。Windows Desktop 是主要交付形态，当前�
 | 观察 | 证据 / 边界 | 计划 |
 | --- | --- | --- |
 | 静态资源路径未校验目录归属 | [main.py](../backend/app/main.py) 中 SPA fallback 直接拼接路径；请求级风险尚未复现 | A03 |
-| 主线服务健康探测只判断成功状态 | [Tauri](../frontend/src-tauri/src/lib.rs)；PR #69 已有未合并身份校验候选，版本仅作诊断，Windows 验收待收口 | A04 / Issue #11，复用现有候选 |
+| 主线服务健康探测只判断成功状态 | [宿主](../desktop/service_stubs_worker.go)；PR #69 已有未合并身份校验候选，版本仅作诊断，Windows 验收待收口 | A04 / Issue #11，复用现有候选 |
 | 上传同步解析阻塞异步处理；全量读取后限制大小 | [documents.py](../backend/app/api/documents.py)；未进行慢资料耗时测量 | A05 |
 | 0.1 备份恢复显式禁用 | `POST /api/backups/{snapshot_id}/restore` 与 service 入口以 `BACKUP_RESTORE_DISABLED` 拒绝；并发写入互斥、跨数据根路径重写及 journal/启动恢复尚未验证安全。设置页已接创建、列出与逐项核对（`frontend/src/components/settings/BackupsCard.tsx:18-30,254-256`），但没有恢复控件。 | A06（恢复安全待独立修复与验收） |
 | 历史列表规模成本 | [list_history](../backend/app/services/recall_service.py) 全量列表逐项读取详情；未做性能测试 | B01 |

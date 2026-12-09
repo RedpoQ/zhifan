@@ -506,9 +506,9 @@ def test_slot_status_reports_the_live_holder_of_a_held_slot(tmp_path: Path) -> N
         assert "verify 1/1 HELD" in status.stdout
         assert f"pid={holder.pid}" in status.stdout
         assert "mode=backend" in status.stdout
-        assert "rust" in status.stdout
+        assert "desktop" in status.stdout
         assert "free (never used)" in status.stdout
-        assert "order=verify rust" in status.stdout
+        assert "order=verify desktop" in status.stdout
     finally:
         _stop(holder)
 
@@ -583,7 +583,7 @@ def test_slot_status_marks_a_record_whose_process_is_gone(tmp_path: Path) -> Non
 
 
 def test_heavy_pools_are_requested_in_the_documented_order() -> None:
-    """verify then rust is the deadlock invariant; only the call sites hold it.
+    """verify then desktop is the deadlock invariant; only the call sites hold it.
 
     ``assert_slot_order`` refuses the reverse order at runtime, but nothing in
     the script can reach it today: both call sites are already ordered. Reading
@@ -593,5 +593,5 @@ def test_heavy_pools_are_requested_in_the_documented_order() -> None:
     script = VERIFY.read_text(encoding="utf-8")
     calls = [line.split()[1] for line in script.splitlines() if line.strip().startswith("acquire_slot ")]
 
-    assert calls == ["verify", "rust"], calls
+    assert calls == ["verify", "desktop"], calls
     assert "heavy pools are acquired in the order" in script

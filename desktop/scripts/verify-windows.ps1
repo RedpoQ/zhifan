@@ -1,0 +1,1639 @@
+#Requires -Version 7
+<#
+.SYNOPSIS
+Drives the Windows desktop host (MyGo + WebView2) through `mygo-automation` and
+reports what the real window and the real Python worker did.
+
+.DESCRIPTION
+This is the desktop verification driver for the MyGo host. `mygo-automation` is
+the client: the host links MyGo's automation plugin (build tag `e2e`) and
+listens on the Unix domain socket `MYGO_AUTOMATION` names; the client speaks
+newline-delimited JSON over that socket. Nothing here uses WebDriver,
+msedgedriver or a UIA tree: a page window has no native elements to read
+(`snapshot` answers `unsupported`), so every read and every assertion is a
+script evaluated in the page (`eval`) plus the answer of a bound Go method,
+and every screenshot is the plugin's `capture`.
+
+What one run proves, with the checks it records in `checks.json`:
+
+  shell     window kind/geometry as the plugin reports them; an OS-level resize
+            (SetWindowPos, what a user does by dragging the edge) written to
+            MyGo's `window-state.json`; the same geometry after a restart;
+            blur/focus attenuating the shell chrome only; the persisted
+            diagnostic log; the settings bindings that read and clear it.
+  business  the shell's own backend lifecycle (StartBackend → running+healthy),
+            business reads and writes through `Desktop.IpcSend` — a Markdown
+            import and a free-learning thread — read back through the same
+            transport and from the isolated SQLite file, `provider_calls = 0`,
+            and the same facts after a restart.
+  release   a build without the `e2e` tag has no listening socket, and this
+            driver fails with the reason instead of pretending to attach.
+  parallel  two hosts at once, each with its own stage, socket, session name,
+            WebView2 profile and data root, that cannot see each other's data.
+  acceptance  the eight user paths #660 lists and the four journeys above do
+            not cover, one named check each: coach turns and their context, a
+            manual question judged by rule, the generated-HTML hand-off (file,
+            content address, CSP, bounds), a note's create/edit/read-back, a
+            cross-day review produced by a clock proxy on the due instant, a
+            cancelled request's `IPC_CANCELLED`, a killed worker's
+            `BACKEND_EXITED` and the restart that recovers it, and the entries
+            that need a model failing by name while `provider_calls` stays 0.
+
+Isolation is per run: a session name from the clock and the process id, a stage
+directory of its own under %TEMP%, its own automation socket and session file,
+its own `MYGO_AUTOMATION_DIR`, `APPDATA`/`LOCALAPPDATA`/`WEBVIEW2_USER_DATA_FOLDER`,
+its own `ZHIFAN_IPC_DATA_DIR`, a private copy of `backend/` and `frontend/dist`.
+Two runs side by side share nothing.
+
+Run it from WSL, where the Go module and the frontend live:
+
+    pwsh.exe -ExecutionPolicy Bypass -File desktop/scripts/verify-windows.ps1
+
+or through the wrapper, `desktop/scripts/verify-windows.sh`. Evidence
+(screenshots, `checks.json`, `facts.json`, `actions.jsonl`, the app's stderr and
+its diagnostic log) is written to `.logs/verify-desktop/<run-id>/` in the
+repository, which git ignores.
+
+The result is the exit code: 0 only when every check that ran passed. A check
+that is `FAIL` prints what was measured; nothing is downgraded to "the window
+opened", and a lane that cannot run says `BLOCKED` with the missing piece.
+#>
+[CmdletBinding()]
+param(
+  [ValidateSet('all', 'shell', 'business', 'release', 'parallel', 'acceptance')]
+  [string[]]$Journey = @('all'),
+  # The repository as WSL sees it. Empty derives it from this script's location.
+  [string]$RepoWsl = '',
+  # Letters, digits, `.`, `_` and `-`. Empty makes one up from the clock and this
+  # process, so two runs at once never share a session file.
+  [string]$Session = '',
+  [string]$Python = 'C:\Users\20634\zhifan-win-venv\Scripts\python.exe',
+  # Reuse the executables the run before built. Two runs in parallel need it:
+  # they would otherwise compile into the same desktop/build at the same time.
+  [switch]$ReuseBuild,
+  # Keep the %TEMP% stage after the run (evidence is copied out either way).
+  [switch]$KeepStage
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+$env:WSL_UTF8 = '1'
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new()
+
+# ---------------------------------------------------------------------------
+# Paths: the repository is in WSL, the window runs on Windows.
+# ---------------------------------------------------------------------------
+
+$scriptDir = $PSScriptRoot
+$unc = [regex]::Match($scriptDir, '^\\\\wsl(?:\.localhost|\$)\\(?<distro>[^\\]+)(?<rest>\\.*)$')
+if ($unc.Success) {
+  $distro = $unc.Groups['distro'].Value
+  $wslScripts = $unc.Groups['rest'].Value.Replace('\', '/')
+  if ($RepoWsl -eq '') { $RepoWsl = $wslScripts -replace '/desktop/scripts$', '' }
+} else {
+  throw "run this script from WSL (pwsh.exe -File <repo>/desktop/scripts/verify-windows.ps1): $scriptDir is not a WSL path"
+}
+$wslDesktop = "$RepoWsl/desktop"
+$wslRepo = $RepoWsl
+
+function Get-WslFile([string]$WslPath) {
+  return "\\wsl.localhost\$distro" + ($WslPath -replace '/', '\')
+}
+
+# A non-login shell inside WSL has no `go`; the toolchain lives in ~/.local/bin.
+$goPath = 'export PATH="$HOME/.local/bin:$PATH"'
+
+function Invoke-Wsl {
+  param([Parameter(Mandatory)][string]$Script, [switch]$AllowFailure)
+  # The script crosses as base64: PowerShell's quoting of a command line that
+  # holds quotes, pipes and parentheses does not survive wsl.exe.
+  $encoded = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($Script))
+  $out = & wsl.exe -d $distro -- bash -c "echo $encoded | base64 -d | bash" 2>&1 | Out-String
+  if ($LASTEXITCODE -ne 0 -and -not $AllowFailure) {
+    throw "wsl command failed (exit $LASTEXITCODE)`n$Script`n$out"
+  }
+  return $out.Trim()
+}
+
+$sha = Invoke-Wsl "cd '$wslRepo' && git rev-parse HEAD"
+$dirty = Invoke-Wsl "cd '$wslRepo' && git status --short" -AllowFailure
+if ($Session -eq '') {
+  $Session = "zhifan-verify-$(Get-Date -Format 'yyyyMMdd-HHmmss')-$PID"
+}
+$runId = $Session -replace '^zhifan-verify-', ''
+
+# The stage is `%TEMP%\zdv-<run-id>`, and the package the host runs from is its
+# `pkg` child. The backend's empty-database guard scans the *package's* parent for
+# sibling `zhifan-*` directories and refuses to create a fresh database when it
+# finds one; a dedicated parent keeps this run's fresh data root unambiguous, and
+# the stage name itself never starts with `zhifan-`.
+$stage = Join-Path $env:TEMP "zdv-$runId"
+$pkg = Join-Path $stage 'pkg'
+if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
+$null = New-Item -ItemType Directory -Force $pkg,
+  (Join-Path $pkg 'dist'),
+  (Join-Path $pkg 'repo'),
+  (Join-Path $pkg 'data'),
+  (Join-Path $pkg 'appdata'),
+  (Join-Path $pkg 'local-appdata'),
+  (Join-Path $pkg 'cache'),
+  (Join-Path $pkg 'evidence'),
+  (Join-Path $stage 'evidence')
+
+$evidenceRoot = "$wslRepo/.logs/verify-desktop/$runId"
+$null = New-Item -ItemType Directory -Force (Get-WslFile "$evidenceRoot/evidence")
+
+$facts = [ordered]@{
+  runId            = $runId
+  session          = $Session
+  candidateSha     = $sha
+  candidateDirty   = ($dirty -ne '')
+  stage            = $stage
+  socket           = (Join-Path $stage 'app.sock')
+  automationDir    = (Join-Path $pkg 'automation-state')
+  automationCache  = (Join-Path $pkg 'local-appdata')
+  dataDir          = (Join-Path $pkg 'data')
+  appData          = (Join-Path $pkg 'appdata')
+  localAppData     = (Join-Path $pkg 'local-appdata')
+  webviewProfile   = (Join-Path $stage 'wv-profile')
+  python           = $Python
+  evidence         = "$wslRepo/.logs/verify-desktop/$runId"
+  startedAt        = (Get-Date).ToString('o')
+}
+$facts | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8 (Join-Path $stage 'evidence\facts.json')
+
+# mygo-automation keeps a session's socket, window and refs in the user's cache
+# directory (os.UserCacheDir()). Pointing LOCALAPPDATA (Windows) and
+# XDG_CACHE_HOME (Linux) at the stage keeps this run's session files apart from
+# every other run's; MYGO_AUTOMATION_DIR is set too, for the versions that read
+# it.
+$env:LOCALAPPDATA = Join-Path $pkg 'local-appdata'
+$env:XDG_CACHE_HOME = Join-Path $pkg 'cache'
+$env:MYGO_AUTOMATION_DIR = Join-Path $pkg 'automation-state'
+
+$runTimer = [Diagnostics.Stopwatch]::StartNew()
+$script:launchCount = 0
+$script:activeSession = $null
+$checks = [System.Collections.Generic.List[object]]::new()
+$actions = [System.Collections.Generic.List[object]]::new()
+
+function Add-Action([string]$Action, [string]$Detail) {
+  $actions.Add([ordered]@{ at = (Get-Date).ToString('o'); session = $Session; action = $Action; detail = $Detail })
+}
+
+function Add-Check([string]$Name, [bool]$Ok, [string]$Detail) {
+  $checks.Add([ordered]@{ name = $Name; status = $(if ($Ok) { 'PASS' } else { 'FAIL' }); detail = $Detail })
+  $label = if ($Ok) { 'PASS' } else { 'FAIL' }
+  Write-Host ("  [$label] {0}" -f $Name)
+  Write-Host ("         {0}" -f $Detail)
+}
+
+function Add-Blocked([string]$Name, [string]$Detail) {
+  $checks.Add([ordered]@{ name = $Name; status = 'BLOCKED'; detail = $Detail })
+  Write-Host ("  [BLOCKED] {0}" -f $Name)
+  Write-Host ("         {0}" -f $Detail)
+}
+
+# ---------------------------------------------------------------------------
+# Build: the host (with and without the automation plugin) and its client.
+# ---------------------------------------------------------------------------
+
+function Build-All {
+  $timer = [Diagnostics.Stopwatch]::StartNew()
+  Write-Host "verify: go vet ./... and go build ./... in $wslDesktop"
+  $null = Invoke-Wsl "$goPath; cd '$wslDesktop' && go vet ./... && go build -o build/ ./..."
+  $facts['goVet'] = 'pass'
+
+  Write-Host 'verify: cross-compiling windows/amd64 (e2e + release shapes, client)'
+  $build = Invoke-Wsl @"
+$goPath
+cd '$wslDesktop' || exit 1
+mkdir -p build
+GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -tags e2e -trimpath -o build/zhifan-desktop.exe . || exit 1
+GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o build/zhifan-desktop-release.exe . || exit 1
+GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -o build/mygo-automation.exe github.com/egoist/mygo/plugins/automation/cmd/mygo-automation || exit 1
+echo BUILD_OK
+"@
+  if ($build -notmatch 'BUILD_OK') { throw "cross build failed`n$build" }
+  $facts['crossBuildMs'] = $timer.ElapsedMilliseconds
+
+  # The release host serves the built frontend from disk, so stage the bytes
+  # beside the executable instead of reading them over the WSL share.
+  Write-Host 'verify: staging frontend/dist'
+  $null = Invoke-Wsl "test -f '$wslRepo/frontend/dist/index.html' || { cd '$wslRepo/frontend' && npm run build; }"
+  Copy-Item (Join-Path (Get-WslFile "$wslRepo/frontend/dist") '*') (Join-Path $pkg 'dist') -Recurse -Force
+  $facts['distFiles'] = (Get-ChildItem -Recurse -File (Join-Path $pkg 'dist')).Count
+  if ($facts['distFiles'] -lt 1) { throw 'frontend/dist is empty' }
+
+  # The Python worker imports `app` from this copy and reads VERSION.json one
+  # level above it. A private copy keeps the run from writing into the checkout
+  # and lets the backend find its version manifest where it expects it.
+  Write-Host 'verify: staging backend (app + pyproject) and VERSION.json'
+  $null = New-Item -ItemType Directory -Force (Join-Path $pkg 'repo\backend')
+  Copy-Item (Get-WslFile "$wslRepo/backend/app") (Join-Path $pkg 'repo\backend') -Recurse -Force
+  Copy-Item (Get-WslFile "$wslRepo/backend/pyproject.toml") (Join-Path $pkg 'repo\backend') -Force
+  Copy-Item (Get-WslFile "$wslRepo/VERSION.json") (Join-Path $pkg 'repo') -Force
+
+  Copy-Item (Get-WslFile "$wslDesktop/build/zhifan-desktop.exe") $pkg -Force
+  Copy-Item (Get-WslFile "$wslDesktop/build/zhifan-desktop-release.exe") $pkg -Force
+  Copy-Item (Get-WslFile "$wslDesktop/build/mygo-automation.exe") $pkg -Force
+  $facts['exeBytes'] = (Get-Item (Join-Path $pkg 'zhifan-desktop.exe')).Length
+  $facts['releaseExeBytes'] = (Get-Item (Join-Path $pkg 'zhifan-desktop-release.exe')).Length
+}
+
+if ($ReuseBuild) {
+  # Reusing a build still stages what the run needs; only the compile is skipped.
+  Write-Host "verify: reusing the exes in $wslDesktop/build"
+  $facts['build'] = 'reused'
+  Copy-Item (Get-WslFile "$wslDesktop/build/zhifan-desktop.exe") $pkg -Force
+  Copy-Item (Get-WslFile "$wslDesktop/build/zhifan-desktop-release.exe") $pkg -Force
+  Copy-Item (Get-WslFile "$wslDesktop/build/mygo-automation.exe") $pkg -Force
+  Copy-Item (Join-Path (Get-WslFile "$wslRepo/frontend/dist") '*') (Join-Path $pkg 'dist') -Recurse -Force
+  $null = New-Item -ItemType Directory -Force (Join-Path $pkg 'repo\backend')
+  Copy-Item (Get-WslFile "$wslRepo/backend/app") (Join-Path $pkg 'repo\backend') -Recurse -Force
+  Copy-Item (Get-WslFile "$wslRepo/backend/pyproject.toml") (Join-Path $pkg 'repo\backend') -Force
+  Copy-Item (Get-WslFile "$wslRepo/VERSION.json") (Join-Path $pkg 'repo') -Force
+} else {
+  Build-All
+}
+
+$exe = Join-Path $pkg 'zhifan-desktop.exe'
+$releaseExe = Join-Path $pkg 'zhifan-desktop-release.exe'
+$cli = Join-Path $pkg 'mygo-automation.exe'
+
+# ---------------------------------------------------------------------------
+# Launch and drive
+# ---------------------------------------------------------------------------
+
+# One shape for every host process: the run's own package, socket, profile, app
+# data and data root, and none of this shell's credentials or opinions.
+#
+# Each launch gets its own WebView2 profile (`wv-profile-<n>`). A restart reuses
+# the same data root on purpose, but not the browser profile: WebView2's host
+# processes outlive the app by a moment, and a profile the previous launch still
+# holds makes the next window never load.
+function New-HostInfo([string]$exePath, [string]$socketPath, [string]$root, [int]$profile) {
+  $info = [Diagnostics.ProcessStartInfo]::new((Join-Path $root (Split-Path $exePath -Leaf)))
+  $info.WorkingDirectory = $root
+  $info.CreateNoWindow = $true
+  $info.UseShellExecute = $false
+  $info.RedirectStandardError = $true
+  $info.RedirectStandardOutput = $true
+  foreach ($key in @($info.Environment.Keys)) {
+    if ($key -match 'KEY|TOKEN|PASSWORD|SECRET|^ZHIFAN_|^VITE_|^MYGO_') { [void]$info.Environment.Remove($key) }
+  }
+  $profileDir = Join-Path $root "wv-profile-$profile"
+  $null = New-Item -ItemType Directory -Force $profileDir
+  $info.Environment['MYGO_AUTOMATION'] = $socketPath
+  $info.Environment['MYGO_AUTOMATION_DIR'] = (Join-Path $root 'automation-state')
+  $info.Environment['WEBVIEW2_USER_DATA_FOLDER'] = $profileDir
+  $info.Environment['APPDATA'] = (Join-Path $root 'appdata')
+  $info.Environment['LOCALAPPDATA'] = (Join-Path $root 'local-appdata')
+  $info.Environment['ZHIFAN_HOST_MODE'] = 'release'
+  $info.Environment['ZHIFAN_DESKTOP_DIST'] = (Join-Path $root 'dist')
+  $info.Environment['ZHIFAN_BACKEND_DIR'] = (Join-Path $root 'repo\backend')
+  $info.Environment['ZHIFAN_PYTHON'] = $Python
+  $info.Environment['ZHIFAN_IPC_DATA_DIR'] = (Join-Path $root 'data')
+  return $info
+}
+
+function Start-Host($ctx, [string]$exePath = '', [string]$Root = '') {
+  if ($Root -eq '') { $Root = $pkg }
+  if ($exePath -eq '') { $exePath = Join-Path $Root 'zhifan-desktop.exe' }
+  $script:launchCount += 1
+  $info = New-HostInfo -exePath $exePath -socketPath $ctx.Socket -root $Root -profile $script:launchCount
+  $timer = [Diagnostics.Stopwatch]::StartNew()
+  $proc = [Diagnostics.Process]::Start($info)
+  $ctx.Proc = $proc
+  $ctx.Stdout = $proc.StandardOutput.ReadToEndAsync()
+  $ctx.Stderr = $proc.StandardError.ReadToEndAsync()
+  $ctx.Started = $timer
+  $ctx.Profile = "$Root\wv-profile-$($script:launchCount)"
+  Add-Action 'start-host' "pid=$($proc.Id) exe=$exePath socket=$($ctx.Socket) profile=$($ctx.Profile)"
+  Write-Host ("  ... host pid {0} started at {1}ms ({2})" -f $proc.Id, $runTimer.ElapsedMilliseconds, $ctx.Profile)
+  return $proc
+}
+
+function Stop-Host($ctx, [string]$why = 'journey end') {
+  if ($null -ne $ctx.Session) { $null = Invoke-CliQuiet @('close', '--session', $ctx.Session) }
+  # The name stays with the context: a restart of the same journey is the same
+  # session, with the refs forgotten by `open` and the window chosen again.
+  $script:activeSession = $null
+  $proc = $ctx.Proc
+  if ($null -eq $proc) { return '' }
+  $how = 'already exited'
+  if (-not $proc.HasExited) {
+    $null = $proc.CloseMainWindow()
+    if ($proc.WaitForExit(6000)) { $how = 'closed by CloseMainWindow' }
+    else { $proc.Kill(); $null = $proc.WaitForExit(4000); $how = 'forced after 6s' }
+  }
+  Add-Action 'stop-host' "${why}: $how exit=$($proc.ExitCode)"
+  $ctx.Proc = $null
+  return $how
+}
+
+# The host's stderr, but never blocking: an async read of a process that is still
+# running would wait for the stream to close (the process to exit), turning an
+# assertion into a hang.
+function Get-HostStderr($ctx) {
+  if ($null -eq $ctx.Stderr) { return '' }
+  if (-not $ctx.Stderr.IsCompleted) { return '<host stderr still open: the process is running>' }
+  try { return $ctx.Stderr.Result } catch { return "$_" }
+}
+
+# Runs the client with a wall-clock bound and without a quoting round trip: the
+# arguments go to Start-Process as they are, and a script for `eval -` travels on
+# standard input from a file. A client that never returns must fail a check, not
+# hang the run, so a timeout is an error with the command in it.
+function Invoke-Cli([string[]]$Arguments, [int]$TimeoutMs = 120000, [string]$StdinText = '') {
+  $all = @($Arguments)
+  if ($script:activeSession -and ($all -notcontains '--session')) { $all += @('--session', $script:activeSession) }
+  $stamp = [guid]::NewGuid().ToString('N')
+  $outFile = Join-Path $stage "cli-$stamp.out"
+  $errFile = Join-Path $stage "cli-$stamp.err"
+  $startArgs = @{
+    FilePath               = $cli
+    ArgumentList           = $all
+    NoNewWindow            = $true
+    PassThru               = $true
+    RedirectStandardOutput = $outFile
+    RedirectStandardError  = $errFile
+  }
+  $inFile = ''
+  if ($StdinText -ne '') {
+    $inFile = Join-Path $stage "cli-$stamp.in"
+    [IO.File]::WriteAllText($inFile, $StdinText, [Text.UTF8Encoding]::new($false))
+    $startArgs['RedirectStandardInput'] = $inFile
+  }
+  $proc = Start-Process @startArgs
+  $finished = $proc.WaitForExit($TimeoutMs)
+  if (-not $finished) {
+    try { $proc.Kill() } catch { $null = $_ }
+    throw "mygo-automation $($all -join ' ') did not return within ${TimeoutMs}ms"
+  }
+  $stdout = ''
+  $stderr = ''
+  if (Test-Path $outFile) { $stdout = Get-Content $outFile -Raw }
+  if (Test-Path $errFile) { $stderr = Get-Content $errFile -Raw }
+  Remove-Item $outFile, $errFile -Force -ErrorAction SilentlyContinue
+  if ($inFile -ne '') { Remove-Item $inFile -Force -ErrorAction SilentlyContinue }
+  if ($proc.ExitCode -ne 0) {
+    throw "mygo-automation $($all -join ' ') failed (exit $($proc.ExitCode)): $(($stdout + $stderr).Trim())"
+  }
+  return (($stdout + $stderr).Trim())
+}
+
+# The same client, for calls whose failure is not an error (a session that is
+# already gone, a close after the host exited).
+function Invoke-CliQuiet([string[]]$Arguments) {
+  try { return (Invoke-Cli @Arguments -TimeoutMs 20000) } catch { return "$_" }
+}
+
+function Open-Session($ctx, [int]$SocketWaitMs = 20000) {
+  $script:activeSession = $ctx.Session
+  # Wait for the socket file before dialing: on Windows a connect to a path that
+  # does not exist takes about 40 s to fail, so a build without the automation
+  # plugin would look like a hang instead of the refusal it is.
+  $deadline = (Get-Date).AddMilliseconds($SocketWaitMs)
+  while (-not (Test-Path $ctx.Socket)) {
+    if ($ctx.Proc.HasExited) {
+      throw "the host exited before the automation plugin listened (exit $($ctx.Proc.ExitCode)): $(Get-HostStderr $ctx)"
+    }
+    if ((Get-Date) -gt $deadline) {
+      $stderrText = Get-HostStderr $ctx
+      throw "the automation plugin never listened on $($ctx.Socket) within ${SocketWaitMs}ms: the build has no e2e tag (no automation plugin), or MYGO_AUTOMATION did not reach the host. host stderr: $stderrText"
+    }
+    Start-Sleep -Milliseconds 100
+  }
+  try {
+    $null = Invoke-Cli @('open', '--socket', $ctx.Socket) -TimeoutMs 30000
+  } catch {
+    $stderrText = Get-HostStderr $ctx
+    throw "mygo-automation could not attach to $($ctx.Socket) after $($ctx.Started.ElapsedMilliseconds)ms: $($_.Exception.Message) host stderr: $stderrText"
+  }
+  Add-Action 'open-session' "socket=$($ctx.Socket) session=$($ctx.Session) after=$($ctx.Started.ElapsedMilliseconds)ms"
+  Write-Host ("  ... session {0} attached at {1}ms" -f $ctx.Session, $runTimer.ElapsedMilliseconds)
+}
+
+# eval takes the script on standard input: statements with quotes, backticks and
+# template literals survive without a second round of quoting.
+function Eval-Page([string]$Script) {
+  $out = Invoke-Cli @('eval', '-') -StdinText $Script -TimeoutMs 60000
+  Add-Action 'eval' $Script
+  return $out
+}
+
+function Wait-Page([string]$Script, [string]$What, [int]$TimeoutMs = 60000) {
+  $deadline = (Get-Date).AddMilliseconds($TimeoutMs)
+  $last = ''
+  Write-Host ("  ... waiting for {0} ({1}ms budget)" -f $What, $TimeoutMs)
+  while ((Get-Date) -lt $deadline) {
+    try {
+      $last = Eval-Page $Script
+      if ($last -eq 'true') { return }
+    } catch { $last = "$_" }
+    Start-Sleep -Milliseconds 100
+  }
+  throw "the page never showed $What (last answer: $last)"
+}
+
+function Get-WindowInfo {
+  $json = Invoke-Cli @('windows', '--json')
+  $parsed = $json | ConvertFrom-Json
+  return $parsed.windows[0]
+}
+
+# One page-level call to a bound Go method, with the arguments carried as data.
+#
+# The arguments travel as a JSON literal the page parses, so a title holding a
+# quote, a brace or a newline cannot break the script, and the script itself
+# stays one fixed string. The promise's rejection is an answer (`ok=false` with
+# the message), not a driver error: a check about a refused call has to read it.
+function Invoke-PageCall([string]$Method, $Arguments = $null) {
+  $spec = [ordered]@{ method = $Method }
+  if ($null -ne $Arguments) { $spec['arguments'] = @($Arguments) }
+  $literal = ConvertTo-Json -InputObject (ConvertTo-Json -InputObject $spec -Compress -Depth 12) -Compress
+  $script = @(
+    "const _call = JSON.parse($literal);",
+    'return await (async () => {',
+    '  try {',
+    '    const _args = _call.arguments || [];',
+    '    const _value = _args.length === 0',
+    '      ? await window.mygo.call(_call.method)',
+    '      : await window.mygo.call(_call.method, ..._args);',
+    '    return JSON.stringify({ ok: true, value: _value });',
+    '  } catch (e) {',
+    '    return JSON.stringify({ ok: false, error: String((e && e.message) || e) });',
+    '  }',
+    '})();'
+  ) -join "`n"
+  $raw = Eval-Page $script
+  try { return ($raw | ConvertFrom-Json) } catch {
+    return [pscustomobject]@{ ok = $false; error = "unparseable page answer: $raw" }
+  }
+}
+
+function Save-Shot([string]$Name) {
+  $path = Join-Path $stage "evidence\$Name.png"
+  $null = Invoke-Cli @('screenshot', $path)
+  Add-Action 'screenshot' $path
+  return $path
+}
+
+# ---------------------------------------------------------------------------
+# Read-only facts about the run
+# ---------------------------------------------------------------------------
+
+function Get-RepoDataDigest {
+  return (Invoke-Wsl "cd '$wslRepo' && find data -type f | sort | xargs -r sha256sum | sha256sum | cut -d' ' -f1").Trim()
+}
+
+function Get-DbCounts {
+  $db = Join-Path $pkg 'data\index\zhifan.sqlite3'
+  if (-not (Test-Path $db)) { return $null }
+  $script = 'import json,sqlite3,sys' + "`n" +
+  'db=sqlite3.connect("file:" + sys.argv[1].replace("\\","/") + "?mode=ro", uri=True)' + "`n" +
+  'names=[r[0] for r in db.execute("select name from sqlite_master where type=''table''")]' + "`n" +
+  'counts={n:db.execute("select count(*) from ''"+n+"''").fetchone()[0] for n in names if n in ("documents","learning_units","study_threads","note_revisions","provider_calls","fsrs_cards","release_review_attempts")}' + "`n" +
+  'print(json.dumps(counts, sort_keys=True))'
+  $scriptPath = Join-Path $stage 'db-counts.py'
+  Set-Content -Path $scriptPath -Value $script -Encoding utf8
+  $out = & $Python $scriptPath $db 2>&1 | Out-String
+  if ($LASTEXITCODE -ne 0) { return @{ error = $out.Trim() } }
+  return ($out.Trim() | ConvertFrom-Json -AsHashtable)
+}
+
+# A property that may be absent, read without tripping StrictMode.
+#
+# The assertions below read answers whose shape depends on the outcome (a 200
+# body has `total`, a 503 body has `detail.code`). Reading a missing property
+# directly would turn "the call failed" into a driver crash, which is the one
+# thing a check must never do.
+function Get-Prop($Object, [string]$Name) {
+  if ($null -eq $Object) { return $null }
+  $property = $Object.PSObject.Properties[$Name]
+  if ($null -eq $property) { return $null }
+  return $property.Value
+}
+
+# One read-only SQL statement against the isolated database.
+#
+# The connection is `mode=ro`, the statement travels in a file (so quotes and
+# newlines need no escaping), and the rows come back as JSON. Reading facts this
+# way is evidence; it never creates the state a check then "observes".
+function Invoke-DbQuery([string]$Sql) {
+  $db = Join-Path $pkg 'data\index\zhifan.sqlite3'
+  if (-not (Test-Path $db)) { return [pscustomobject]@{ items = @(); error = "no database at $db" } }
+  $program = Join-Path $stage 'db-query.py'
+  $queryFile = Join-Path $stage 'db-query.sql'
+  $lines = @(
+    'import json, sqlite3, sys',
+    'db = sqlite3.connect("file:" + sys.argv[1].replace("\\", "/") + "?mode=ro", uri=True)',
+    'db.row_factory = sqlite3.Row',
+    'with open(sys.argv[2], encoding="utf-8-sig") as handle:',
+    '    sql = handle.read()',
+    # ASCII-escaped on purpose: the worker's stdout encoding is the machine locale,
+    # and a check that compares Chinese text must not depend on it matching the
+    # console. `\uXXXX` survives any of them.
+    'print(json.dumps([dict(row) for row in db.execute(sql)], ensure_ascii=True))'
+  )
+  Set-Content -Path $program -Value $lines -Encoding utf8
+  Set-Content -Path $queryFile -Value $Sql -Encoding utf8
+  $out = & $Python $program $db $queryFile 2>&1 | Out-String
+  if ($LASTEXITCODE -ne 0) {
+    return [pscustomobject]@{ items = @(); error = ($out -replace '\s+', ' ').Trim() }
+  }
+  $parsed = @()
+  try { $parsed = @($out.Trim() | ConvertFrom-Json) } catch { $parsed = @() }
+  return [pscustomobject]@{ items = $parsed; error = '' }
+}
+
+# The diagnostic log the app itself writes. It is found by walking the isolated
+# APPDATA instead of assuming the directory: the host resolves `App.Path(PathLogs)`
+# before it sets its name, so the directory is a fact to measure, not to guess.
+function Find-DesktopLog {
+  $found = @(Get-ChildItem -Path (Join-Path $pkg 'appdata') -Recurse -Filter 'zhifan-desktop.log' -File -ErrorAction SilentlyContinue)
+  if ($found.Count -eq 0) { return $null }
+  return $found[0].FullName
+}
+
+# ---------------------------------------------------------------------------
+# Journeys
+# ---------------------------------------------------------------------------
+
+function Invoke-ShellJourney {
+  Write-Host ''
+  Write-Host '=== shell: window geometry, persisted state, diagnostic log ==='
+  $ctx = @{ Socket = $facts.socket; Session = "$Session-shell"; Proc = $null; Stdout = $null; Stderr = $null; Started = $null }
+  $repoDataBefore = Get-RepoDataDigest
+  Set-Content -Path (Join-Path $stage 'evidence\repo-data-before.txt') -Value $repoDataBefore -Encoding utf8
+  try {
+    $null = Start-Host $ctx
+    Open-Session $ctx
+    Wait-Page 'return !!document.querySelector("[data-testid=today-quick-start]")' 'the workspace frame'
+
+    # 1. The window the plugin reports, before anything is changed.
+    $win = Get-WindowInfo
+    Set-Content -Path (Join-Path $stage 'evidence\window-initial.json') -Value ($win | ConvertTo-Json -Depth 6) -Encoding utf8
+    Add-Check 'window-kind-is-page' ($win.kind -eq 'page') "kind=$($win.kind) title=$($win.title) url=$($win.url)"
+    Add-Check 'window-geometry-real' `
+      ($win.visible -eq $true -and $win.bounds.width -eq 1200 -and $win.bounds.height -eq 800) `
+      "visible=$($win.visible) bounds=$($win.bounds.width)x$($win.bounds.height) content=$($win.contentBounds.width)x$($win.contentBounds.height)"
+    $null = Save-Shot '01-window-initial'
+
+    # 2. Resize the real OS window, as a user does by dragging its edge, then read
+    #    the geometry back through the plugin rather than from the request.
+    if (-not ('Win32WindowGeometry' -as [type])) {
+      Add-Type @"
+using System;
+using System.Runtime.InteropServices;
+public static class Win32WindowGeometry {
+  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
+  [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+}
+"@
+    }
+    $ctx.Proc.Refresh()
+    $hwnd = $ctx.Proc.MainWindowHandle
+    $target = @{ x = 110; y = 80; width = 1024; height = 700 }
+    $moved = [Win32WindowGeometry]::SetWindowPos($hwnd, [IntPtr]::Zero, $target.x, $target.y, $target.width, $target.height, 0x0040)
+    Add-Action 'resize-window' "hwnd=$hwnd target=$($target.width)x$($target.height) ok=$moved"
+    $resized = $null
+    for ($i = 0; $i -lt 60; $i++) {
+      Start-Sleep -Milliseconds 100
+      $resized = Get-WindowInfo
+      if ($resized.bounds.width -eq $target.width -and $resized.bounds.height -eq $target.height) { break }
+    }
+    Set-Content -Path (Join-Path $stage 'evidence\window-resized.json') -Value ($resized | ConvertTo-Json -Depth 6) -Encoding utf8
+    Add-Check 'window-resized' ($resized.bounds.width -eq $target.width -and $resized.bounds.height -eq $target.height) `
+      "requested=$($target.width)x$($target.height) reported=$($resized.bounds.width)x$($resized.bounds.height) at=$($resized.bounds.x),$($resized.bounds.y)"
+    $null = Save-Shot '02-window-resized'
+
+    # 3. MyGo remembers a window with a StateKey and saves the state when the
+    #    window closes or the app quits. Close first, then read the file: a
+    #    check before the close would only prove that nothing is saved yet.
+    Write-Host '  ... closing the host to persist the window state'
+    $stopHow = Stop-Host $ctx 'before restart'
+    $stateFile = $null
+    for ($i = 0; $i -lt 50; $i++) {
+      $candidate = @(Get-ChildItem -Path (Join-Path $pkg 'appdata') -Recurse -Filter 'window-state.json' -File -ErrorAction SilentlyContinue)
+      if ($candidate.Count -gt 0) {
+        $parsed = Get-Content $candidate[0].FullName -Raw | ConvertFrom-Json
+        $state = $parsed.main
+        if ($null -ne $state -and $state.width -eq $target.width -and $state.height -eq $target.height) {
+          $stateFile = $candidate[0].FullName
+          break
+        }
+      }
+      Start-Sleep -Milliseconds 100
+    }
+    if ($null -eq $stateFile) {
+      Add-Check 'window-state-persisted' $false "no window-state.json with $($target.width)x$($target.height) under $stage\appdata"
+    } else {
+      $stateBody = Get-Content $stateFile -Raw
+      Copy-Item $stateFile (Join-Path $stage 'evidence\window-state-before-restart.json') -Force
+      Add-Check 'window-state-persisted' $true "file=$stateFile body=$($stateBody -replace '\s+', ' ')"
+    }
+
+    # 4. Restart: the same data root, a new process, the remembered geometry.
+    Write-Host '  ... restarting the host'
+    $null = Start-Host $ctx
+    Open-Session $ctx
+    Wait-Page 'return !!document.querySelector("[data-testid=today-quick-start]")' 'the workspace frame after restart'
+    $restored = Get-WindowInfo
+    Set-Content -Path (Join-Path $stage 'evidence\window-after-restart.json') -Value ($restored | ConvertTo-Json -Depth 6) -Encoding utf8
+    Add-Check 'window-restored-after-restart' `
+      ($restored.visible -eq $true -and $restored.bounds.width -eq $target.width -and $restored.bounds.height -eq $target.height) `
+      "closed=$stopHow restored=$($restored.bounds.width)x$($restored.bounds.height) at=$($restored.bounds.x),$($restored.bounds.y) expected=$($target.width)x$($target.height)"
+    $null = Save-Shot '03-window-restored'
+
+    Write-Host '  ... reading focus metrics'
+    # 5. Blur attenuates the shell chrome only: the reading column keeps its
+    #    opacity. The events are the page's own `focus`/`blur` handlers.
+    $readMetrics = 'return JSON.stringify((()=>{const shell=document.querySelector(".app-shell");const sidebar=document.querySelector(".shell-sidebar");const topbar=document.querySelector("[data-testid=shell-topbar]");const main=document.querySelector("#main-content");return {focused:shell?shell.getAttribute("data-window-focused"):null,sidebar:sidebar?Number.parseFloat(getComputedStyle(sidebar).opacity):null,topbar:topbar?Number.parseFloat(getComputedStyle(topbar).opacity):null,main:main?Number.parseFloat(getComputedStyle(main).opacity):null}})())'
+    $focused = Eval-Page $readMetrics | ConvertFrom-Json
+    $null = Eval-Page 'window.dispatchEvent(new Event("blur")); return true'
+    Start-Sleep -Milliseconds 300
+    $blurred = Eval-Page $readMetrics | ConvertFrom-Json
+    $null = Eval-Page 'window.dispatchEvent(new Event("focus")); return true'
+    Start-Sleep -Milliseconds 300
+    $refocused = Eval-Page $readMetrics | ConvertFrom-Json
+    Set-Content -Path (Join-Path $stage 'evidence\focus-metrics.json') `
+      -Value (@{ focused = $focused; blurred = $blurred; refocused = $refocused } | ConvertTo-Json -Depth 5) -Encoding utf8
+    Add-Check 'blur-attenuates-chrome-only' `
+      ($blurred.focused -eq 'false' -and $blurred.sidebar -lt 0.9 -and $blurred.topbar -lt 0.9 -and $blurred.main -eq 1) `
+      "focused=$($focused.focused) blurred=$($blurred | ConvertTo-Json -Compress)"
+    Add-Check 'refocus-restores-full-opacity' `
+      ($refocused.focused -eq 'true' -and $refocused.sidebar -eq 1 -and $refocused.topbar -eq 1 -and $refocused.main -eq 1) `
+      "refocused=$($refocused | ConvertTo-Json -Compress)"
+    $null = Save-Shot '04-window-blurred'
+
+    Write-Host '  ... reading the diagnostic log'
+    # 6. The persisted diagnostic log. The app writes it; the binding reports it.
+    $logFile = Find-DesktopLog
+    $logText = ''
+    if ($null -ne $logFile) { $logText = Get-Content $logFile -Raw }
+    if ($null -ne $logFile) { Copy-Item $logFile (Join-Path $stage 'evidence\app-diagnostics.log') -Force }
+    Add-Check 'diagnostic-log-written-by-app' `
+      ($null -ne $logFile -and $logText -match 'process\.start') `
+      $(if ($null -eq $logFile) { "no zhifan-desktop.log under $stage\appdata" } else { "file=$logFile lines=$(($logText -split "`n").Count) has_process.start=$([bool]($logText -match 'process\.start'))" })
+
+    $diag = Eval-Page 'return JSON.stringify(await window.mygo.call("Desktop.GetDiagnosticLogInfo"))' | ConvertFrom-Json
+    Set-Content -Path (Join-Path $stage 'evidence\diagnostic-log-info.json') -Value ($diag | ConvertTo-Json -Depth 6) -Encoding utf8
+    $reportedDir = $diag.directory
+    $reportedFiles = @($diag.files)
+    $sameDir = ($null -ne $logFile) -and ($reportedDir.TrimEnd([char]'\') -eq (Split-Path $logFile -Parent).TrimEnd([char]'\'))
+    Add-Check 'diagnostic-log-binding-reads-it' `
+      ($sameDir -and $reportedFiles.Count -gt 0) `
+      "written=$(if ($null -eq $logFile) { 'none' } else { (Split-Path $logFile -Parent) + '\' + (Split-Path $logFile -Leaf) }) reported_dir=$reportedDir reported_files=$($reportedFiles.Count) same_dir=$sameDir"
+
+    $cleared = Eval-Page 'return JSON.stringify(await window.mygo.call("Desktop.ClearDiagnosticLogs"))'
+    Start-Sleep -Milliseconds 300
+    $afterClear = Eval-Page 'return JSON.stringify(await window.mygo.call("Desktop.GetDiagnosticLogInfo"))' | ConvertFrom-Json
+    $stillThere = ($null -ne $logFile) -and (Test-Path $logFile)
+    Set-Content -Path (Join-Path $stage 'evidence\diagnostic-log-after-clear.json') -Value ($afterClear | ConvertTo-Json -Depth 6) -Encoding utf8
+    Add-Check 'diagnostic-log-clear-removes-it' `
+      (-not $stillThere -and @($afterClear.files).Count -eq 0) `
+      "clear_returned=$cleared still_on_disk=$stillThere reported_files_after=$(@($afterClear.files).Count)"
+
+    Write-Host '  ... checking the checkout data/ and the isolated database'
+    # 7. The checkout's own data/ is not this run's data root.
+    $repoDataAfter = Get-RepoDataDigest
+    Set-Content -Path (Join-Path $stage 'evidence\repo-data-after.txt') -Value $repoDataAfter -Encoding utf8
+    Add-Check 'repo-data-untouched' ($repoDataAfter -eq $repoDataBefore) `
+      "before=$($repoDataBefore.Substring(0, 12)) after=$($repoDataAfter.Substring(0, 12))"
+
+    # No provider check here: the shell journey never starts the backend, so its
+    # isolated database does not exist. `provider_calls` is asserted in the
+    # business journey, where the worker really ran.
+  } finally {
+    $null = Stop-Host $ctx 'shell journey end'
+    try { Get-HostStderr $ctx | Set-Content -Encoding utf8 (Join-Path $stage 'evidence\shell-host-stderr.log') } catch { $null = $_ }
+  }
+}
+
+function Invoke-BusinessJourney {
+  Write-Host ''
+  Write-Host '=== business: shell transport, import, free-learning thread, restart ==='
+  $ctx = @{ Socket = $facts.socket; Session = "$Session-business"; Proc = $null; Stdout = $null; Stderr = $null; Started = $null }
+  $repoDataBefore = Get-RepoDataDigest
+  try {
+    $null = Start-Host $ctx
+    Open-Session $ctx
+    Wait-Page 'return !!document.querySelector("[data-testid=today-quick-start]")' 'the workspace frame'
+
+    # 1. The shell's own backend lifecycle, as the page calls it.
+    $started = Eval-Page 'return JSON.stringify(await window.mygo.call("Desktop.StartBackend"))'
+    Add-Action 'start-backend' $started
+    Wait-Page '(async()=>{try{const s=await window.mygo.call("Desktop.GetBackendStatus");return s.running===true&&s.healthy===true}catch(e){return false}})()' 'the backend running and healthy' 120000
+    $status = Eval-Page 'return JSON.stringify(await window.mygo.call("Desktop.GetBackendStatus"))' | ConvertFrom-Json
+    Set-Content -Path (Join-Path $stage 'evidence\backend-status.json') -Value ($status | ConvertTo-Json -Depth 6) -Encoding utf8
+    Add-Check 'backend-started-healthy' `
+      ($status.running -eq $true -and $status.healthy -eq $true -and $status.controlled_by_desktop -eq $true) `
+      "start=$started running=$($status.running) healthy=$($status.healthy) controlled=$($status.controlled_by_desktop) status=$($status.status) pid_message=$($status.message)"
+
+    # 2. A business read over the shell transport (the page's own IPC path).
+    $documents = Eval-Page '(async()=>{const r=await window.mygo.call("Desktop.IpcSend","verify-documents",{method:"GET",path:"/api/documents"});return JSON.stringify({status:r.status,body:r.body})})()' | ConvertFrom-Json
+    Set-Content -Path (Join-Path $stage 'evidence\api-documents-before.json') -Value $documents.body -Encoding utf8
+    Add-Check 'transport-get-documents' ($documents.status -eq 200 -and ($documents.body | ConvertFrom-Json).total -eq 0) `
+      "status=$($documents.status) body=$($documents.body)"
+
+    # 3. Import one Markdown file with the payload the page's upload sends.
+    $markdown = "# 极限与连续`n`n函数在一点的极限存在，当且仅当左右极限存在且相等。`n`n连续还要求该极限等于函数值。`n"
+    $base64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($markdown))
+    $uploadScript = @"
+(async()=>{const r=await window.mygo.call("Desktop.IpcSend","verify-upload",{method:"POST",path:"/api/documents/upload",form:{file:{name:"limit-continuity.md",contentType:"text/markdown",base64:"$base64"}}});return JSON.stringify({status:r.status,body:r.body})})()
+"@
+    $upload = Eval-Page $uploadScript | ConvertFrom-Json
+    $uploadBody = $upload.body | ConvertFrom-Json
+    Set-Content -Path (Join-Path $stage 'evidence\api-upload.json') -Value $upload.body -Encoding utf8
+    Add-Check 'import-markdown-through-shell' `
+      ($upload.status -eq 200 -and $null -ne $uploadBody.documentId -and $uploadBody.chunkCount -ge 1) `
+      "status=$($upload.status) documentId=$($uploadBody.documentId) title=$($uploadBody.title) chunks=$($uploadBody.chunkCount) file=$($uploadBody.fileName)"
+
+    $documentsAfter = (Eval-Page '(async()=>{const r=await window.mygo.call("Desktop.IpcSend","verify-documents-2",{method:"GET",path:"/api/documents"});return JSON.stringify({status:r.status,body:r.body})})()' | ConvertFrom-Json)
+    $documentsBody = $documentsAfter.body | ConvertFrom-Json
+    Set-Content -Path (Join-Path $stage 'evidence\api-documents-after.json') -Value $documentsAfter.body -Encoding utf8
+    Add-Check 'import-read-back-through-transport' `
+      ($documentsAfter.status -eq 200 -and $documentsBody.total -eq 1 -and $documentsBody.documents[0].id -eq $uploadBody.documentId) `
+      "total=$($documentsBody.total) id=$($documentsBody.documents[0].id) title=$($documentsBody.documents[0].title)"
+
+    # 4. A free-learning thread: the quick-start payload, through the same
+    #    transport. No material, no provider.
+    $topic = '验证极限与连续的关系'
+    $threadScript = @"
+(async()=>{const r=await window.mygo.call("Desktop.IpcSend","verify-thread",{method:"POST",path:"/api/study-threads",json:{idempotencyKey:"verify-$Session",title:"极限与连续",problemStatement:"$topic"}});return JSON.stringify({status:r.status,body:r.body})})()
+"@
+    $created = Eval-Page $threadScript | ConvertFrom-Json
+    $threadBody = $created.body | ConvertFrom-Json
+    $threadId = $threadBody.bundle.thread.id
+    Set-Content -Path (Join-Path $stage 'evidence\api-thread-created.json') -Value $created.body -Encoding utf8
+    Add-Check 'free-thread-created' `
+      ($created.status -eq 201 -and $null -ne $threadId -and $threadBody.bundle.thread.title -eq '极限与连续' -and $null -eq $threadBody.bundle.thread.sourceRef) `
+      "status=$($created.status) thread=$threadId title=$($threadBody.bundle.thread.title) sourceRef=$($threadBody.bundle.thread.sourceRef)"
+
+    $readBack = Eval-Page ('(async()=>{const r=await window.mygo.call("Desktop.IpcSend","verify-thread-get",{method:"GET",path:"/api/study-threads/' + $threadId + '"});return JSON.stringify({status:r.status,body:r.body})})()') | ConvertFrom-Json
+    $readBody = $readBack.body | ConvertFrom-Json
+    Set-Content -Path (Join-Path $stage 'evidence\api-thread-read.json') -Value $readBack.body -Encoding utf8
+    Add-Check 'readback-both-entities' `
+      ($readBack.status -eq 200 -and $readBody.thread.id -eq $threadId -and $readBody.thread.title -eq '极限与连续') `
+      "status=$($readBack.status) thread=$($readBody.thread.id) title=$($readBody.thread.title) revision=$($readBody.thread.revision)"
+
+    $counts = Get-DbCounts
+    Get-ChildItem -Path (Join-Path $pkg 'data') -Recurse -File -ErrorAction SilentlyContinue |
+      ForEach-Object { $_.FullName } | Set-Content -Encoding utf8 (Join-Path $stage 'evidence\data-files.txt')
+    Set-Content -Path (Join-Path $stage 'evidence\db-counts.json') -Value ($counts | ConvertTo-Json -Depth 4) -Encoding utf8
+    Add-Check 'provider-calls-zero' `
+      ($null -ne $counts -and $counts['provider_calls'] -eq 0) `
+      "counts=$($counts | ConvertTo-Json -Compress)"
+
+    $null = Save-Shot '05-business-before-restart'
+
+    # 5. Restart: new process, same isolated data root, same two facts.
+    $stopHow = Stop-Host $ctx 'before restart'
+    $null = Start-Host $ctx
+    Open-Session $ctx
+    Wait-Page 'return !!document.querySelector("[data-testid=today-quick-start]")' 'the workspace frame after restart'
+    # A release host pulls its worker up on the first page load; a business read
+    # before that answers BACKEND_EXITED. Wait for the worker instead of sleeping.
+    $restartStart = Eval-Page 'return JSON.stringify(await window.mygo.call("Desktop.StartBackend"))'
+    Wait-Page '(async()=>{try{const s=await window.mygo.call("Desktop.GetBackendStatus");return s.running===true&&s.healthy===true}catch(e){return false}})()' 'the backend after restart' 120000
+    Add-Action 'start-backend-after-restart' $restartStart
+    $threadAfter = Eval-Page ('(async()=>{const r=await window.mygo.call("Desktop.IpcSend","verify-thread-get-2",{method:"GET",path:"/api/study-threads/' + $threadId + '"});return JSON.stringify({status:r.status,body:r.body})})()') | ConvertFrom-Json
+    $documentsRestart = (Eval-Page '(async()=>{const r=await window.mygo.call("Desktop.IpcSend","verify-documents-3",{method:"GET",path:"/api/documents"});return JSON.stringify({status:r.status,body:r.body})})()' | ConvertFrom-Json)
+    $documentsRestartBody = $documentsRestart.body | ConvertFrom-Json
+    Set-Content -Path (Join-Path $stage 'evidence\api-thread-after-restart.json') -Value $threadAfter.body -Encoding utf8
+    Add-Check 'restart-keeps-documents-and-thread' `
+      ($threadAfter.status -eq 200 -and $documentsRestart.status -eq 200 -and $documentsRestartBody.total -eq 1) `
+      "closed=$stopHow thread_status=$($threadAfter.status) thread_title=$((($threadAfter.body | ConvertFrom-Json).thread.title)) documents=$($documentsRestartBody.total)"
+
+    # 6. The user-visible half: the page's own data path. This is where the React
+    #    page has to reach the worker without this driver calling the binding for
+    #    it; a page that shows the unreachable-backend notice fails here.
+    $null = Eval-Page 'setTimeout(()=>location.reload(),0); return true'
+    Start-Sleep -Milliseconds 1500
+    Wait-Page 'return !!document.querySelector("[data-testid=today-quick-start]")' 'the workspace frame after reload'
+    Start-Sleep -Milliseconds 1500
+    $bodyText = Eval-Page 'return document.body.innerText.replace(/\s+/g," ")'
+    $continueText = Eval-Page '(()=>{const e=document.querySelector("[data-testid=today-continue-list]");return e?e.innerText.replace(/\s+/g," "):""})()'
+    $unreachable = [bool]($bodyText -match '无法连接本地后端服务')
+    Set-Content -Path (Join-Path $stage 'evidence\page-after-reload.txt') -Value $bodyText -Encoding utf8
+    Add-Check 'page-reaches-backend' `
+      (-not $unreachable -and $continueText -match '极限与连续') `
+      "unreachable_notice=$unreachable continue_list=$($continueText.Substring(0, [Math]::Min(120, $continueText.Length)))"
+    $null = Save-Shot '06-page-after-reload'
+
+    $repoDataAfter = Get-RepoDataDigest
+    Add-Check 'repo-data-untouched' ($repoDataAfter -eq $repoDataBefore) `
+      "before=$($repoDataBefore.Substring(0, 12)) after=$($repoDataAfter.Substring(0, 12))"
+  } finally {
+    $null = Stop-Host $ctx 'business journey end'
+    try { Get-HostStderr $ctx | Set-Content -Encoding utf8 (Join-Path $stage 'evidence\business-host-stderr.log') } catch { $null = $_ }
+  }
+}
+
+function Invoke-ReleaseJourney {
+  Write-Host ''
+  Write-Host '=== release: a build without the automation plugin must be refused ==='
+  $ctx = @{ Socket = (Join-Path $stage 'release.sock'); Session = "$Session-release"; Proc = $null; Stdout = $null; Stderr = $null; Started = $null }
+  try {
+    $null = Start-Host $ctx $releaseExe
+    # The plugin listens at startup, before the first window. A build without it
+    # creates no socket, whether or not MYGO_AUTOMATION is set.
+    $deadline = (Get-Date).AddSeconds(15)
+    while ((Get-Date) -lt $deadline -and -not $ctx.Proc.HasExited) {
+      if (Test-Path $ctx.Socket) { break }
+      Start-Sleep -Milliseconds 200
+    }
+    $socketPresent = Test-Path $ctx.Socket
+    Add-Check 'release-socket-absent' (-not $socketPresent) `
+      "socket=$($ctx.Socket) present=$socketPresent exe=$releaseExe"
+
+    # And this driver must fail to attach, naming the reason.
+    $failure = ''
+    try {
+      $null = Open-Session $ctx -SocketWaitMs 8000
+      $failure = 'attached'
+    } catch {
+      $failure = "$_"
+    }
+    $refused = ($failure -ne 'attached') -and ($failure -match 'never listened') -and ($failure -match [regex]::Escape($ctx.Socket)) -and ($failure -match 'no e2e tag')
+    Set-Content -Path (Join-Path $stage 'evidence\release-driver-failure.txt') -Value $failure -Encoding utf8
+    $oneLine = ($failure -replace '\s+', ' ').Trim()
+    if ($oneLine.Length -gt 400) { $oneLine = $oneLine.Substring(0, 400) }
+    Add-Check 'release-driver-refuses-with-reason' $refused "driver_error=$oneLine"
+  } finally {
+    $null = Stop-Host $ctx 'release journey end'
+    try { Get-HostStderr $ctx | Set-Content -Encoding utf8 (Join-Path $stage 'evidence\release-host-stderr.log') } catch { $null = $_ }
+  }
+}
+
+function Invoke-ParallelJourney {
+  Write-Host ''
+  Write-Host '=== parallel: two instances, two packages, no interference ==='
+  # Two hosts at once, each with its own package (socket, WebView2 profile,
+  # APPDATA, data root), its own session name and its own database. The second
+  # package is a copy of the first minus its data: exactly what a second
+  # operator's run looks like on the same machine.
+  $stageB = Join-Path $env:TEMP "zdv-$runId-b"
+  $pkgB = Join-Path $stageB 'pkg'
+  if (Test-Path $stageB) { Remove-Item -Recurse -Force $stageB }
+  $null = New-Item -ItemType Directory -Force $pkgB, (Join-Path $stageB 'evidence')
+  foreach ($item in @('dist', 'repo')) {
+    Copy-Item (Join-Path $pkg $item) (Join-Path $pkgB $item) -Recurse -Force
+  }
+  foreach ($item in @('appdata', 'local-appdata', 'cache', 'data', 'automation-state')) {
+    $null = New-Item -ItemType Directory -Force (Join-Path $pkgB $item)
+  }
+  foreach ($item in @('zhifan-desktop.exe', 'mygo-automation.exe')) {
+    Copy-Item (Join-Path $pkg $item) (Join-Path $pkgB $item) -Force
+  }
+  $facts['parallelPackage'] = $pkgB
+
+  $ctxA = @{ Socket = (Join-Path $pkg 'app.sock'); Session = "$Session-parallel-a"; Proc = $null; Stdout = $null; Stderr = $null; Started = $null }
+  $ctxB = @{ Socket = (Join-Path $pkgB 'app.sock'); Session = "$Session-parallel-b"; Proc = $null; Stdout = $null; Stderr = $null; Started = $null }
+  try {
+    $null = Start-Host $ctxA
+    Open-Session $ctxA
+    $null = Start-Host $ctxB '' $pkgB
+    Open-Session $ctxB
+
+    Add-Check 'parallel-two-sockets' ((Test-Path $ctxA.Socket) -and (Test-Path $ctxB.Socket) -and ($ctxA.Socket -ne $ctxB.Socket)) `
+      "A=$($ctxA.Socket) B=$($ctxB.Socket) sessions=$($ctxA.Session),$($ctxB.Session)"
+
+    # A writes a thread and starts its backend; B must see neither.
+    $script:activeSession = $ctxA.Session
+    Wait-Page 'return !!document.querySelector("[data-testid=today-quick-start]")' 'A workspace'
+    $script:activeSession = $ctxA.Session
+    $null = Eval-Page 'return JSON.stringify(await window.mygo.call("Desktop.StartBackend"))'
+    Wait-Page '(async()=>{try{const s=await window.mygo.call("Desktop.GetBackendStatus");return s.running===true&&s.healthy===true}catch(e){return false}})()' 'A backend running' 120000
+    $threadScript = @'
+(async()=>{const r=await window.mygo.call("Desktop.IpcSend","parallel-a",{method:"POST",path:"/api/study-threads",json:{idempotencyKey:"parallel-a-__RUN__",title:"并行隔离 A",problemStatement:"只有 A 的线程"}});return JSON.stringify({status:r.status,body:r.body})})()
+'@
+    $threadScript = $threadScript.Replace('__RUN__', $runId)
+    $createdA = (Eval-Page $threadScript) | ConvertFrom-Json
+    $threadA = ($createdA.body | ConvertFrom-Json).bundle.thread.id
+
+    $script:activeSession = $ctxB.Session
+    Wait-Page 'return !!document.querySelector("[data-testid=today-quick-start]")' 'B workspace'
+    $script:activeSession = $ctxB.Session
+    $null = Eval-Page 'return JSON.stringify(await window.mygo.call("Desktop.StartBackend"))'
+    Wait-Page '(async()=>{try{const s=await window.mygo.call("Desktop.GetBackendStatus");return s.running===true&&s.healthy===true}catch(e){return false}})()' 'B backend running' 120000
+
+    $script:activeSession = $ctxA.Session
+    $listA = (Eval-Page '(async()=>{const r=await window.mygo.call("Desktop.IpcSend","parallel-a-list",{method:"GET",path:"/api/study-threads"});return JSON.stringify({status:r.status,body:r.body})})()') | ConvertFrom-Json
+    $threadsA = ($listA.body | ConvertFrom-Json).threads
+    $script:activeSession = $ctxB.Session
+    $listB = (Eval-Page '(async()=>{const r=await window.mygo.call("Desktop.IpcSend","parallel-b-list",{method:"GET",path:"/api/study-threads"});return JSON.stringify({status:r.status,body:r.body})})()') | ConvertFrom-Json
+    $threadsB = ($listB.body | ConvertFrom-Json).threads
+
+    $dbA = Join-Path $pkg 'data\index\zhifan.sqlite3'
+    $dbB = Join-Path $pkgB 'data\index\zhifan.sqlite3'
+    Set-Content -Path (Join-Path $stage 'evidence\parallel.json') `
+      -Value (@{ A = @{ socket = $ctxA.Socket; session = $ctxA.Session; data = (Join-Path $pkg 'data'); threads = $threadsA }; B = @{ socket = $ctxB.Socket; session = $ctxB.Session; data = (Join-Path $pkgB 'data'); threads = $threadsB } } | ConvertTo-Json -Depth 8) -Encoding utf8
+    # A's package may already hold what an earlier journey wrote, so the check is
+    # "A has this run's thread and B has none", not "A has exactly one".
+    $aHasThread = @($threadsA | Where-Object { $_.id -eq $threadA }).Count -eq 1
+    Add-Check 'parallel-data-isolated' `
+      ($aHasThread -and @($threadsB).Count -eq 0 -and (Test-Path $dbA) -and (Test-Path $dbB) -and ((Get-FileHash $dbA).Hash -ne (Get-FileHash $dbB).Hash)) `
+      "A_threads=$(@($threadsA).Count) B_threads=$(@($threadsB).Count) A_has_new_thread=$aHasThread A_db=$(Test-Path $dbA) B_db=$(Test-Path $dbB) A_thread=$threadA"
+
+    $sessionDir = Join-Path $pkg 'local-appdata\mygo\automation'
+    $sessionFiles = @(Get-ChildItem -Path $sessionDir -Filter '*.json' -File -ErrorAction SilentlyContinue | ForEach-Object { $_.Name })
+    Add-Check 'parallel-sessions-isolated' `
+      ($ctxA.Session -ne $ctxB.Session -and $sessionFiles -contains "$($ctxA.Session).json" -and $sessionFiles -contains "$($ctxB.Session).json") `
+      "sessions=$($ctxA.Session),$($ctxB.Session) session_files=$($sessionFiles -join ',') dir=$sessionDir"
+
+    $script:activeSession = $ctxA.Session
+    $answerA = Eval-Page 'return document.body.innerText.replace(/\s+/g," ").slice(0,60)'
+    $script:activeSession = $ctxB.Session
+    $answerB = Eval-Page 'return document.body.innerText.replace(/\s+/g," ").slice(0,60)'
+    Add-Check 'parallel-both-responsive' ($answerA.Length -gt 10 -and $answerB.Length -gt 10) `
+      "A_page=$($answerA) B_page=$($answerB)"
+    $null = Save-Shot '07-parallel-a'
+  } finally {
+    $null = Stop-Host $ctxB 'parallel journey end'
+    $null = Stop-Host $ctxA 'parallel journey end'
+    try { Get-HostStderr $ctxA | Set-Content -Encoding utf8 (Join-Path $stage 'evidence\parallel-a-stderr.log') } catch { $null = $_ }
+    try { Get-HostStderr $ctxB | Set-Content -Encoding utf8 (Join-Path $stageB 'evidence\parallel-b-stderr.log') } catch { $null = $_ }
+  }
+}
+
+# ---------------------------------------------------------------------------
+# Acceptance (#660): the eight paths the four journeys above do not cover.
+# ---------------------------------------------------------------------------
+
+# One business request through the shell, as the page sends it.
+#
+# The answer keeps the three things a check needs apart: whether the promise
+# settled at all (`ok`), the HTTP status and body when it did, and the coded
+# rejection text (`error`, e.g. `IPC_CANCELLED: …`) when it did not. A business
+# refusal is an answer with a status, never a rejection.
+function Invoke-AcceptanceIpc {
+  param(
+    [Parameter(Mandatory)][string]$Id,
+    [Parameter(Mandatory)][string]$Method,
+    [Parameter(Mandatory)][string]$Path,
+    $Json = $null,
+    $Form = $null,
+    $Query = $null,
+    [int]$TimeoutMs = 0
+  )
+  $request = [ordered]@{ method = $Method; path = $Path }
+  if ($null -ne $Json) { $request['json'] = $Json }
+  if ($null -ne $Form) { $request['form'] = $Form }
+  if ($null -ne $Query) { $request['query'] = $Query }
+  if ($TimeoutMs -gt 0) { $request['timeoutMs'] = $TimeoutMs }
+  $answer = Invoke-PageCall 'Desktop.IpcSend' @($Id, $request)
+  $settled = [bool](Get-Prop $answer 'ok')
+  $status = 0
+  $body = ''
+  $parsed = $null
+  if ($settled) {
+    $status = [int](Get-Prop (Get-Prop $answer 'value') 'status')
+    $body = [string](Get-Prop (Get-Prop $answer 'value') 'body')
+    if ($body -ne '') {
+      try { $parsed = $body | ConvertFrom-Json } catch { $parsed = $null }
+    }
+  }
+  return [pscustomobject]@{
+    id     = $Id
+    ok     = $settled
+    status = $status
+    body   = $body
+    json   = $parsed
+    error  = [string](Get-Prop $answer 'error')
+  }
+}
+
+# The managed preview files in one cache directory.
+function Get-PreviewFiles([string]$Directory) {
+  if ([string]::IsNullOrEmpty($Directory) -or -not (Test-Path $Directory)) { return @() }
+  return @(Get-ChildItem -Path $Directory -File -ErrorAction SilentlyContinue |
+    Where-Object { $_.Name -match '^zhifan-explainer-[0-9a-f]{32}\.html$' })
+}
+
+# Where the shell actually put the preview cache.
+#
+# `mygo.App.Path(PathCache)` is a fact to measure: the isolated `LOCALAPPDATA` is
+# searched first, and the real profile only as a fallback with the app's own
+# folder names, so a resolved-by-known-folder path is found rather than assumed
+# away. The answer says which of the two it was.
+function Find-PreviewDir {
+  $hits = @(Get-ChildItem -Path $pkg -Recurse -Directory -Filter 'explainer-preview' -ErrorAction SilentlyContinue)
+  if ($hits.Count -gt 0) { return [pscustomobject]@{ path = $hits[0].FullName; root = 'stage' } }
+  $realLocal = [Environment]::GetFolderPath('LocalApplicationData')
+  foreach ($name in @('知返', 'zhifan-desktop', 'com.redpoq.zhifan')) {
+    $candidate = Join-Path $realLocal $name
+    if (-not (Test-Path $candidate)) { continue }
+    $found = @(Get-ChildItem -Path $candidate -Recurse -Directory -Filter 'explainer-preview' -ErrorAction SilentlyContinue)
+    if ($found.Count -gt 0) { return [pscustomobject]@{ path = $found[0].FullName; root = "profile:$candidate" } }
+  }
+  return [pscustomobject]@{ path = ''; root = 'not-found' }
+}
+
+# The worker processes the host started: python children of the host itself.
+#
+# `proctree` starts the interpreter as the tree's root and adopts it, so the
+# worker is a direct child; the empty answer is the fact a stopped backend is
+# measured by. Name and command line travel with the id so a check that counts
+# them can say what it counted.
+function Get-WorkerProcesses($ctx) {
+  if ($null -eq $ctx.Proc) { return @() }
+  try {
+    $children = @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($ctx.Proc.Id)" -ErrorAction Stop)
+  } catch {
+    return @()
+  }
+  return @($children | Where-Object { $_.Name -match '^python' } | ForEach-Object {
+      [pscustomobject]@{ pid = [int]$_.ProcessId; name = [string]$_.Name; commandLine = [string]$_.CommandLine }
+    })
+}
+
+function Get-WorkerProcessIds($ctx) {
+  return @(Get-WorkerProcesses $ctx | ForEach-Object { $_.pid })
+}
+
+# The eight paths #660 lists and the four journeys above do not cover, one named
+# check each, in the order a learner would reach them.
+#
+# What it drives: the page's own bindings (`Desktop.IpcSend`, `IpcCancel`,
+# `StartBackend`, `StopBackend`, `GetBackendStatus`, `OpenGeneratedHtmlPreview`),
+# the real Python worker behind them, and read-only SQLite for the rows. Two
+# things are deliberately *real* rather than simulated:
+#
+#   - `OpenGeneratedHtmlPreview` hands the document to the machine's default
+#     browser, so a run opens two tabs (the artifact and the retention write).
+#     That is the product behaviour, not residue; the driver never closes a
+#     browser it did not start as its own process.
+#   - the cross-day read-back uses a clock proxy on the *stored due instant*
+#     (yesterday), never the machine's clock, and proves it by reopening the
+#     host and reading the row again from both the API and the page.
+#
+# The model is never called: `provider_calls` is asserted to be 0 at the end,
+# and the three model-only entries are required to fail by name.
+function Invoke-AcceptanceJourney {
+  Write-Host ''
+  Write-Host '=== acceptance: the eight remaining paths of #660, one named check each ==='
+  $ctx = @{ Socket = $facts.socket; Session = "$Session-acceptance"; Proc = $null; Stdout = $null; Stderr = $null; Started = $null }
+  $repoDataBefore = Get-RepoDataDigest
+  $tag = $runId
+  $record = [ordered]@{ session = $ctx.Session; workerPid = 0 }
+  $facts['acceptance'] = $record
+  try {
+    $null = Start-Host $ctx
+    Open-Session $ctx
+    Wait-Page 'return !!document.querySelector("[data-testid=today-quick-start]")' 'the workspace frame'
+    # The host starts its own worker at launch (`main.go`). Opening a second one
+    # here would race that start and leave the loser of the race as an orphaned
+    # process inside the job, so this waits for the host's own start and only asks
+    # for one when it really did not happen.
+    $autoStarted = $true
+    try {
+      Wait-Page '(async()=>{try{const s=await window.mygo.call("Desktop.GetBackendStatus");return s.running===true&&s.healthy===true}catch(e){return false}})()' 'the backend the host starts on its own' 45000
+    } catch {
+      $autoStarted = $false
+      $null = Invoke-PageCall 'Desktop.StartBackend'
+      Wait-Page '(async()=>{try{const s=await window.mygo.call("Desktop.GetBackendStatus");return s.running===true&&s.healthy===true}catch(e){return false}})()' 'the backend running and healthy' 120000
+    }
+    Add-Action 'acceptance-backend-start' "auto_started=$autoStarted"
+
+    # ------------------------------------------------------------------ 8a --
+    # What works with no model at all: the material, its outline and one
+    # section's text. Reading is a deterministic capability (DEF-07), so this
+    # must not depend on a provider.
+    Write-Host '  ... path 8: material, outline and reading with no model'
+    $markdown = "# 数列极限`n`n数列收敛：存在一项之后所有项都落在任意给定邻域内。`n`n## 单调有界`n`n单调且有界的数列必有极限，且极限就是上确界。`n"
+    $uploadForm = [ordered]@{ file = [ordered]@{ name = 'sequence-limit.md'; contentType = 'text/markdown'; base64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($markdown)) } }
+    $upload = Invoke-AcceptanceIpc -Id "acceptance-upload-$tag" -Method 'POST' -Path '/api/documents/upload' -Form $uploadForm
+    $documentId = [string](Get-Prop $upload.json 'documentId')
+    $documents = Invoke-AcceptanceIpc -Id "acceptance-documents-$tag" -Method 'GET' -Path '/api/documents'
+    $outline = Invoke-AcceptanceIpc -Id "acceptance-outline-$tag" -Method 'GET' -Path "/api/documents/$documentId/teaching-outline"
+    $sections = @(Get-Prop $outline.json 'sections')
+    $sectionKey = ''
+    if ($sections.Count -gt 0) { $sectionKey = [string](Get-Prop $sections[0] 'key') }
+    $reading = $null
+    if ($sectionKey -ne '') {
+      $reading = Invoke-AcceptanceIpc -Id "acceptance-reading-$tag" -Method 'GET' -Path "/api/documents/$documentId/reading" -Query @{ section = $sectionKey }
+    }
+    $blocks = @(Get-Prop (Get-Prop $reading 'json') 'blocks')
+    $readingStatus = 0
+    if ($null -ne $reading) { $readingStatus = $reading.status }
+    Add-Check 'acceptance-nomodel-reading-available' `
+      ($upload.status -eq 200 -and $documents.status -eq 200 -and [int](Get-Prop $documents.json 'total') -ge 1 -and $outline.status -eq 200 -and $sections.Count -ge 1 -and $readingStatus -eq 200 -and $blocks.Count -ge 1) `
+      "document=$documentId chunks=$(Get-Prop $upload.json 'chunkCount') documents_total=$(Get-Prop $documents.json 'total') | outline status=$($outline.status) sections=$($sections.Count) first='$sectionKey' | reading status=$readingStatus blocks=$($blocks.Count) status_field=$(Get-Prop (Get-Prop $reading 'json') 'status')"
+    $record['documentId'] = $documentId
+    $record['sectionKey'] = $sectionKey
+
+    # ------------------------------------------------------------------- 4 --
+    Write-Host '  ... path 4: note create, edit, read back'
+    $noteTitle = "验收笔记 $tag"
+    $firstBody = '第一版：极限的 epsilon-delta 定义。'
+    $secondBody = '第二版：左右极限存在且相等，并且等于函数值。'
+    $noteCreate = Invoke-AcceptanceIpc -Id "acceptance-note-create-$tag" -Method 'POST' -Path '/api/notes' -Json ([ordered]@{ title = $noteTitle; bodyMarkdown = $firstBody; idempotencyKey = "acceptance-note-create-$tag" })
+    $noteId = [string](Get-Prop (Get-Prop (Get-Prop $noteCreate 'json') 'note') 'id')
+    $noteUpdate = Invoke-AcceptanceIpc -Id "acceptance-note-update-$tag" -Method 'PUT' -Path "/api/notes/$noteId" -Json ([ordered]@{ expectedRevision = 1; idempotencyKey = "acceptance-note-update-$tag"; bodyMarkdown = $secondBody })
+    $noteRead = Invoke-AcceptanceIpc -Id "acceptance-note-read-$tag" -Method 'GET' -Path "/api/notes/$noteId"
+    $noteRows = Invoke-DbQuery "select revision, body_markdown from note_revisions where note_id = '$noteId' order by revision"
+    $readBody = [string](Get-Prop $noteRead.json 'bodyMarkdown')
+    $readRevision = [int](Get-Prop $noteRead.json 'revision')
+    Add-Check 'acceptance-note-create-edit-readback' `
+      ($noteCreate.status -ge 200 -and $noteCreate.status -lt 300 -and $noteUpdate.status -eq 200 -and $noteRead.status -eq 200 -and $readBody -eq $secondBody -and $readRevision -eq 2 -and $noteRows.items.Count -eq 2 -and $noteRows.error -eq '') `
+      "note=$noteId create=$($noteCreate.status) update=$($noteUpdate.status) readback=$($noteRead.status) revision=$readRevision body_readback_equals_edit=$($readBody -eq $secondBody) note_revisions=$($noteRows.items.Count) rows=$(($noteRows.items | ForEach-Object { $_.revision }) -join ',') db_error=$($noteRows.error)"
+    $record['noteId'] = $noteId
+
+    # ------------------------------------------------------------------- 5 --
+    # Cross-day review with a clock proxy: the schedule is written with
+    # yesterday as its due instant through the real API, so today's desk has to
+    # consider it due without the machine's clock being touched.
+    Write-Host '  ... path 5: cross-day review, clock proxy on the due instant'
+    $yesterday = (Get-Date).ToUniversalTime().AddDays(-1).ToString('yyyy-MM-ddTHH:mm:ssZ')
+    $sessionTitle = "跨天复查 $tag"
+    $reviewSession = Invoke-AcceptanceIpc -Id "acceptance-review-session-$tag" -Method 'POST' -Path '/api/review-sessions' -Json ([ordered]@{ scopeKind = 'note'; scope = [ordered]@{ noteId = $noteId; title = $noteTitle }; title = $sessionTitle; idempotencyKey = "acceptance-review-session-$tag" })
+    $reviewSessionId = [string](Get-Prop (Get-Prop $reviewSession.json 'session') 'id')
+    $schedule = Invoke-AcceptanceIpc -Id "acceptance-review-schedule-$tag" -Method 'POST' -Path "/api/review-sessions/$reviewSessionId/schedules" -Json ([ordered]@{ dueAt = $yesterday; dedupeKey = "acceptance-review-schedule-$tag" })
+    $scheduleId = [string](Get-Prop (Get-Prop $schedule.json 'schedule') 'id')
+    $todayChecks = Invoke-AcceptanceIpc -Id "acceptance-today-checks-$tag" -Method 'GET' -Path '/api/review/today-checks' -Query @{ limit = '50' }
+    $checkItems = @(Get-Prop $todayChecks.json 'items')
+    $mine = @($checkItems | Where-Object { [string](Get-Prop $_ 'scheduleId') -eq $scheduleId })
+    $dueStatus = ''
+    if ($mine.Count -gt 0) { $dueStatus = [string](Get-Prop $mine[0] 'dueStatus') }
+    # The stored text is compared inside SQL and printed bracketed: PowerShell's
+    # ConvertFrom-Json turns an ISO instant into a DateTime, so a string compare in
+    # the driver would be comparing two different formatting choices, not the fact.
+    $scheduleRows = Invoke-DbQuery "select id, '[' || due_at || ']' as due_at_text, '[' || state || ']' as state_text, due_at = '$yesterday' as due_at_exact from review_schedules where id = '$scheduleId'"
+    $storedDue = ''
+    $storedState = ''
+    $storedExact = 0
+    if ($scheduleRows.items.Count -eq 1) {
+      $storedDue = [string]$scheduleRows.items[0].due_at_text
+      $storedState = [string]$scheduleRows.items[0].state_text
+      $storedExact = [int]$scheduleRows.items[0].due_at_exact
+    }
+    Add-Check 'acceptance-review-clock-proxy-scheduled' `
+      ($reviewSession.status -ge 200 -and $reviewSession.status -lt 300 -and $schedule.status -eq 200 -and $scheduleId -ne '' -and $todayChecks.status -eq 200 -and $mine.Count -eq 1 -and $dueStatus -eq 'due' -and $storedExact -eq 1 -and $storedState -eq '[scheduled]') `
+      "session=$reviewSessionId($($reviewSession.status)) schedule=$scheduleId($($schedule.status)) dueAt_sent=$yesterday dueAt_stored=$storedDue stored_equals_sent=$($storedExact -eq 1) state=$storedState today_checks=$($checkItems.Count) mine=$($mine.Count) dueStatus=$dueStatus"
+    $record['reviewSessionId'] = $reviewSessionId
+    $record['scheduleId'] = $scheduleId
+    $record['dueAt'] = $yesterday
+
+    # Reopen the host: same data root, new process, the page's own fetch. The
+    # due check has to be there because it is stored, not because the window
+    # that wrote it still holds it.
+    Write-Host '  ... path 5: reopening the host, reading the due check again'
+    $stopHow = Stop-Host $ctx 'before the cross-day read-back'
+    $null = Start-Host $ctx
+    Open-Session $ctx
+    Wait-Page 'return !!document.querySelector("[data-testid=today-quick-start]")' 'the workspace frame after restart'
+    $autoStartedAfterRestart = $true
+    try {
+      Wait-Page '(async()=>{try{const s=await window.mygo.call("Desktop.GetBackendStatus");return s.running===true&&s.healthy===true}catch(e){return false}})()' 'the backend after restart' 45000
+    } catch {
+      $autoStartedAfterRestart = $false
+      $null = Invoke-PageCall 'Desktop.StartBackend'
+      Wait-Page '(async()=>{try{const s=await window.mygo.call("Desktop.GetBackendStatus");return s.running===true&&s.healthy===true}catch(e){return false}})()' 'the backend running and healthy after restart' 120000
+    }
+    Add-Action 'acceptance-restart' "closed=$stopHow auto_started=$autoStartedAfterRestart"
+    # The desk fetches on mount, and the mount happened before the worker was
+    # ready; reload once so the page's own read runs against a live backend
+    # (the same step `business` takes before reading the page's data).
+    $null = Eval-Page 'setTimeout(()=>location.reload(),0); return true'
+    Start-Sleep -Milliseconds 1500
+    Wait-Page 'return !!document.querySelector("[data-testid=today-quick-start]")' 'the workspace frame after reload'
+    $checksAfterRestart = Invoke-AcceptanceIpc -Id "acceptance-today-checks-2-$tag" -Method 'GET' -Path '/api/review/today-checks' -Query @{ limit = '50' }
+    $itemsAfterRestart = @(Get-Prop $checksAfterRestart.json 'items')
+    $mineAfterRestart = @($itemsAfterRestart | Where-Object { [string](Get-Prop $_ 'scheduleId') -eq $scheduleId })
+    $dueAfterRestart = ''
+    if ($mineAfterRestart.Count -eq 1) { $dueAfterRestart = [string](Get-Prop $mineAfterRestart[0] 'dueStatus') }
+    # The desk is the user-visible half: the row has to be on the page with the
+    # due label today, not merely present in the response.
+    $pageRow = ''
+    $pageDeadline = (Get-Date).AddSeconds(45)
+    while ((Get-Date) -lt $pageDeadline) {
+      $pageRow = Eval-Page '(()=>{const s=document.querySelector("[data-testid=today-check-status][data-due-status=due]");if(!s)return "";const li=s.closest("li");return (li?li.innerText:"").replace(/\s+/g," ").trim()})()'
+      if ($pageRow -ne '') { break }
+      Start-Sleep -Milliseconds 500
+    }
+    $deskState = Eval-Page '(()=>{const e=document.querySelector("[data-testid=today-check-error]");const m=document.querySelector("[data-testid=today-check-empty]");const l=document.querySelector("[data-testid=today-check-list]");return "error=[" + (e?e.innerText.replace(/\s+/g," "):"") + "] empty=[" + (m?m.innerText:"") + "] list=[" + (l?l.innerText.replace(/\s+/g," "):"") + "]"})()'
+    if ($pageRow -ne '') {
+      Set-Content -Path (Join-Path $stage 'evidence\today-check-row.txt') -Value $pageRow -Encoding utf8
+    }
+    $null = Save-Shot '08-acceptance-today'
+    Add-Check 'acceptance-review-due-after-restart' `
+      ($checksAfterRestart.status -eq 200 -and $mineAfterRestart.Count -eq 1 -and $dueAfterRestart -eq 'due' -and $pageRow.Contains($sessionTitle)) `
+      "closed=$stopHow auto_started=$autoStartedAfterRestart api_status=$($checksAfterRestart.status) items=$($itemsAfterRestart.Count) mine=$($mineAfterRestart.Count) dueStatus=$dueAfterRestart page_row=[$pageRow] page_shows_title=$($pageRow.Contains($sessionTitle)) desk=$deskState"
+
+    # ------------------------------------------------------------------- 1 --
+    # The coach conversation's own record. Two turns are appended through the
+    # thread's checkpoint command, and the second one names what the first said;
+    # reading the bundle back has to show both, in order, with the context. The
+    # model's own reply is L3 (agent/runs needs a provider, see the gate below).
+    Write-Host '  ... path 1: two coach turns persisted, the second reading the first'
+    $threadCreate = Invoke-AcceptanceIpc -Id "acceptance-thread-$tag" -Method 'POST' -Path '/api/study-threads' -Json ([ordered]@{ idempotencyKey = "acceptance-thread-$tag"; title = "教练连续对话 $tag"; problemStatement = '验证两轮经过的上下文能读回' })
+    $threadId = [string](Get-Prop (Get-Prop (Get-Prop $threadCreate.json 'bundle') 'thread') 'id')
+    $threadRevision = [int](Get-Prop (Get-Prop (Get-Prop $threadCreate.json 'bundle') 'thread') 'revision')
+    $turnOneQuote = '我认为极限只要求函数值接近，不要求相等。'
+    $turnTwoQuote = '修正：连续要求极限存在且等于函数值。'
+    $turnTwoSummary = "承接第一轮（$turnOneQuote）：连续比极限多一个条件。"
+    $turnOne = Invoke-AcceptanceIpc -Id "acceptance-turn-1-$tag" -Method 'POST' -Path "/api/study-threads/$threadId/checkpoints" -Json ([ordered]@{ idempotencyKey = "acceptance-turn-1-$tag"; expectedThreadRevision = $threadRevision; entryKind = 'learning_record'; learnerQuote = $turnOneQuote; checkpointSummary = '第一轮：区分极限与连续'; nextAction = '举一个极限存在但不连续的例子' })
+    $turnOneRevision = [int](Get-Prop (Get-Prop $turnOne.json 'thread') 'revision')
+    $turnTwo = Invoke-AcceptanceIpc -Id "acceptance-turn-2-$tag" -Method 'POST' -Path "/api/study-threads/$threadId/checkpoints" -Json ([ordered]@{ idempotencyKey = "acceptance-turn-2-$tag"; expectedThreadRevision = $turnOneRevision; entryKind = 'correction'; learnerQuote = $turnTwoQuote; checkpointSummary = $turnTwoSummary; nextAction = '回到第一轮的例子上判断连续性' })
+    $bundle = Invoke-AcceptanceIpc -Id "acceptance-thread-read-$tag" -Method 'GET' -Path "/api/study-threads/$threadId"
+    $checkpoints = @(Get-Prop $bundle.json 'checkpoints')
+    # The bundle lists the newest turn first, so the order is rebuilt from the
+    # sequence number each row carries: a check about "both turns, in order" must
+    # read the order the rows declare, not the order one endpoint happens to use.
+    $kindBySequence = @{}
+    $secondSummary = ''
+    foreach ($point in $checkpoints) {
+      $sequence = [string](Get-Prop $point 'sequence')
+      $kindBySequence[$sequence] = [string](Get-Prop $point 'entryKind')
+      if ($sequence -eq '2') { $secondSummary = [string](Get-Prop $point 'checkpointSummary') }
+    }
+    $chain = (@('1', '2') | ForEach-Object { "$_`:$($kindBySequence[$_])" }) -join ','
+    $checkpointRows = Invoke-DbQuery "select sequence, entry_kind, learner_quote from study_thread_checkpoints where thread_id = '$threadId' order by sequence"
+    $dbChain = (@($checkpointRows.items | ForEach-Object { "$($_.sequence)`:$($_.entry_kind)" })) -join ','
+    $contextCarried = ($secondSummary.Length -gt 0) -and ($secondSummary.Contains($turnOneQuote) -or $secondSummary.Contains('第一轮'))
+    Add-Check 'acceptance-coach-two-turn-context' `
+      ($threadCreate.status -ge 200 -and $threadCreate.status -lt 300 -and $turnOne.status -eq 200 -and $turnTwo.status -eq 200 -and $bundle.status -eq 200 -and $checkpoints.Count -eq 2 -and $chain -eq '1:learning_record,2:correction' -and $contextCarried -and $dbChain -eq '1:learning_record,2:correction') `
+      "thread=$threadId revision=$threadRevision->$turnOneRevision->$([int](Get-Prop (Get-Prop $turnTwo.json 'thread') 'revision')) turns: record=$($turnOne.status) correction=$($turnTwo.status) bundle=$($bundle.status) checkpoints=$($checkpoints.Count) chain=$chain db_chain=$dbChain second_summary_carries_first=$contextCarried"
+    $record['threadId'] = $threadId
+
+    # ------------------------------------------------------------------- 2 --
+    # Hitting a question, judging it and reading the commentary back without a
+    # model: the manual prompt has no frozen standard, so the verdict is the
+    # rule's own `not_judged` / `no_frozen_rubric`, and it is recorded with the
+    # answer instead of being guessed.
+    Write-Host '  ... path 2: ask, judge, read back (no model path)'
+    $challengeRevision = [int](Get-Prop (Get-Prop $turnTwo.json 'thread') 'revision')
+    $promptBody = '用一句话说明：数列收敛为什么只由尾部决定？'
+    $challenge = Invoke-AcceptanceIpc -Id "acceptance-challenge-$tag" -Method 'POST' -Path "/api/study-threads/$threadId/challenges" -Json ([ordered]@{ idempotencyKey = "acceptance-challenge-$tag"; expectedThreadRevision = $challengeRevision; mode = 'manual'; promptBody = $promptBody })
+    $promptId = [string](Get-Prop (Get-Prop $challenge.json 'challenge') 'promptId')
+    $answerText = '因为有限项的最大最小不会改变尾部是否落在邻域内。'
+    $submission = $null
+    if ($promptId -ne '') {
+      $submission = Invoke-AcceptanceIpc -Id "acceptance-submit-$tag" -Method 'POST' -Path "/api/study-threads/$threadId/challenges/$promptId/submit" -Json ([ordered]@{ idempotencyKey = "acceptance-submit-$tag"; answerText = $answerText })
+    }
+    $snapshot = $null
+    if ($promptId -ne '') {
+      $snapshot = Invoke-AcceptanceIpc -Id "acceptance-snapshot-$tag" -Method 'GET' -Path "/api/study-threads/$threadId/challenges/$promptId"
+    }
+    $verdict = Get-Prop (Get-Prop (Get-Prop $submission 'json') 'submission') 'formalJudgement'
+    $verdictReason = [string](Get-Prop $verdict 'reason')
+    $verdictSource = [string](Get-Prop $verdict 'source')
+    $verdictResult = [string](Get-Prop $verdict 'result')
+    $responseRows = Invoke-DbQuery "select id, body, hint_used, source_type from review_session_responses where session_id = (select id from review_sessions where id = (select review_session_id from study_thread_challenges where thread_id = '$threadId'))"
+    $challengeRows = Invoke-DbQuery "select id, state, prompt_id from study_thread_challenges where thread_id = '$threadId'"
+    $resultCheckpoints = Invoke-DbQuery "select id, entry_kind, review_session_id, response_id from study_thread_checkpoints where thread_id = '$threadId' and entry_kind = 'challenge_result'"
+    $answerStored = $false
+    foreach ($row in $responseRows.items) { if ([string]$row.body -eq $answerText) { $answerStored = $true } }
+    $submitStatus = 0
+    if ($null -ne $submission) { $submitStatus = $submission.status }
+    $snapshotStatus = 0
+    if ($null -ne $snapshot) { $snapshotStatus = $snapshot.status }
+    $challengeState = 'none'
+    if ($challengeRows.items.Count -eq 1) { $challengeState = [string]$challengeRows.items[0].state }
+    Add-Check 'acceptance-practice-manual-verdict' `
+      ($challenge.status -ge 200 -and $challenge.status -lt 300 -and $promptId -ne '' -and $submitStatus -eq 200 -and $snapshotStatus -eq 200 -and $verdictResult -eq 'unknown' -and $verdictSource -eq 'not_judged' -and $verdictReason -eq 'no_frozen_rubric' -and $answerStored -and $challengeRows.items.Count -eq 1 -and $challengeState -eq 'submitted' -and $resultCheckpoints.items.Count -eq 1) `
+      "challenge=$($challenge.status) challenge_error=$($challenge.error) prompt=$promptId submit=$submitStatus snapshot=$snapshotStatus verdict=result:$verdictResult/source:$verdictSource/reason:$verdictReason answer_in_db=$answerStored db_responses=$($responseRows.items.Count) challenge_state=$challengeState result_checkpoints=$($resultCheckpoints.items.Count)"
+    $record['promptId'] = $promptId
+
+    # ------------------------------------------------------------------- 3 --
+    # The generated-diagram hand-off: a content-addressed file in the app's own
+    # cache, with the shell's CSP, and the four bounds the renderer-facing
+    # contract names.
+    Write-Host '  ... path 3: generated html preview (artifact, untrusted page, bounds)'
+    $previewHtml = @(
+      '<!doctype html>',
+      '<html lang="zh-CN">',
+      '<head>',
+      '<meta charset="utf-8">',
+      '<title>学习线程图解</title>',
+      '<style>body{margin:0;padding:24px;font-family:serif;color:#1a1a1a}</style>',
+      '</head>',
+      '<body>',
+      '<main class="page">',
+      '<h1>数列极限</h1>',
+      '<p>单调且有界的数列必有极限。</p>',
+      '</main>',
+      '</body>',
+      '</html>'
+    ) -join "`n"
+    $preview = Invoke-PageCall 'Desktop.OpenGeneratedHtmlPreview' @($previewHtml)
+    $previewName = [string](Get-Prop (Get-Prop $preview 'value') 'fileName')
+    $previewBytes = [int](Get-Prop (Get-Prop $preview 'value') 'bytes')
+    $previewDir = Find-PreviewDir
+    $record['previewDir'] = $previewDir.path
+    $record['previewRoot'] = $previewDir.root
+    $previewPath = ''
+    if ($previewDir.path -ne '' -and $previewName -ne '') { $previewPath = Join-Path $previewDir.path $previewName }
+    $storedHash = ''
+    $storedLength = 0
+    if ($previewPath -ne '' -and (Test-Path $previewPath)) {
+      $storedHash = (Get-FileHash -Algorithm SHA256 -Path $previewPath).Hash.ToLower().Substring(0, 32)
+      $storedLength = (Get-Item $previewPath).Length
+    }
+    $nameDigest = ''
+    if ($previewName -match '^zhifan-explainer-([0-9a-f]{32})\.html$') { $nameDigest = $Matches[1] }
+    $managedAfterFirst = @(Get-PreviewFiles $previewDir.path)
+    Add-Check 'acceptance-preview-artifact' `
+      ([bool](Get-Prop $preview 'ok') -and $previewName -ne '' -and $previewBytes -gt 0 -and $nameDigest -ne '' -and $nameDigest -eq $storedHash -and $storedLength -eq $previewBytes -and $managedAfterFirst.Count -eq 1) `
+      "binding_ok=$([bool](Get-Prop $preview 'ok')) fileName=$previewName bytes=$previewBytes stored_bytes=$storedLength name_digest=$nameDigest file_sha256_32=$storedHash dir=$($previewDir.path) root=$($previewDir.root) managed_files=$($managedAfterFirst.Count) error=$(Get-Prop $preview 'error')"
+
+    # The page the user's browser opens is the Only-Text shape: the CSP meta is
+    # the shell's own and comes first, and nothing in the document can run code
+    # or fetch a remote resource. No Go binding exists on a `file://` page, so
+    # "cannot call Go" is the absence of script plus the policy that would block
+    # it if one ever appeared.
+    $storedText = ''
+    if ($previewPath -ne '' -and (Test-Path $previewPath)) { $storedText = Get-Content -Path $previewPath -Raw }
+    $cspOk = $storedText -match '(?s)<head[^>]*>\s*<meta http-equiv="Content-Security-Policy" content="default-src ''none''; style-src ''unsafe-inline''; form-action ''none''; base-uri ''none''" />'
+    $noScript = -not ($storedText -match '(?i)<script')
+    $noRemote = -not ($storedText -match '(?i)https?://')
+    if ($storedText -ne '') { Copy-Item $previewPath (Join-Path $stage 'evidence\preview-artifact.html') -Force }
+    Add-Check 'acceptance-preview-untrusted' `
+      ($cspOk -and $noScript -and $noRemote -and $storedText.Length -gt 0) `
+      "csp_meta_first=$cspOk has_script=$(-not $noScript) has_remote_url=$(-not $noRemote) bytes=$($storedText.Length) head_head=$(($storedText -split "`n" | Select-Object -Skip 2 -First 2) -join ' | ')"
+
+    # The bounds: an empty document, one over 4 MiB, and one that is not the
+    # app's own template shape are refused by name, and a refused preview writes
+    # no file. Retention keeps at most 8 managed files: eight managed names with
+    # older timestamps plus this write is nine, so exactly the oldest goes.
+    $filesBeforeBounds = @(Get-PreviewFiles $previewDir.path).Count
+    $emptyAnswer = Invoke-PageCall 'Desktop.OpenGeneratedHtmlPreview' @('')
+    # The 4 MiB refusal is measured on a document built in the page: sending 4 MiB
+    # of `x` through the socket would measure the frame limit, not the preview's.
+    $largeCode = Eval-Page 'return await (async () => { try { await window.mygo.call("Desktop.OpenGeneratedHtmlPreview", "x".repeat(4194305)); return "NO_ERROR"; } catch (e) { return String((e && e.message) || e); } })();'
+    $foreignHtml = '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>外来</title></head><body><main><h1>外来脚本</h1><script>alert(1)</script></main></body></html>'
+    $foreignAnswer = Invoke-PageCall 'Desktop.OpenGeneratedHtmlPreview' @($foreignHtml)
+    $filesAfterBounds = @(Get-PreviewFiles $previewDir.path).Count
+    $seedNames = @()
+    if ($previewDir.path -ne '') {
+      for ($i = 0; $i -lt 8; $i++) {
+        $seedName = 'zhifan-explainer-' + [guid]::NewGuid().ToString('N').Substring(0, 32) + '.html'
+        $seedPath = Join-Path $previewDir.path $seedName
+        Set-Content -Path $seedPath -Value ('<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>seed ' + $i + '</title></head><body><main><p>seed</p></main></body></html>') -Encoding utf8
+        (Get-Item $seedPath).LastWriteTimeUtc = (Get-Date).ToUniversalTime().AddMinutes(-10 + $i)
+        $seedNames += $seedName
+      }
+    }
+    $retentionAnswer = Invoke-PageCall 'Desktop.OpenGeneratedHtmlPreview' @($previewHtml)
+    $filesAfterRetention = @(Get-PreviewFiles $previewDir.path)
+    $retentionNames = @($filesAfterRetention | ForEach-Object { $_.Name })
+    $oldestSeed = if ($seedNames.Count -gt 0) { $seedNames[0] } else { '' }
+    $oldestGone = ($oldestSeed -ne '') -and ($retentionNames -notcontains $oldestSeed)
+    $keptArtifact = $retentionNames -contains $previewName
+    $emptyCode = ([string](Get-Prop $emptyAnswer 'error'))
+    $foreignCode = ([string](Get-Prop $foreignAnswer 'error'))
+    Add-Check 'acceptance-preview-bounds' `
+      ($emptyCode -match '^EXPLAINER_HTML_EMPTY' -and $largeCode -match '^EXPLAINER_HTML_TOO_LARGE' -and $foreignCode -match '^EXPLAINER_HTML_NOT_GENERATED' -and $filesBeforeBounds -eq $filesAfterBounds -and $filesAfterRetention.Count -eq 8 -and $oldestGone -and $keptArtifact -and [bool](Get-Prop $retentionAnswer 'ok')) `
+      "empty=$($emptyCode.Split(':')[0]) too_large=$($largeCode.Split(':')[0]) foreign=$($foreignCode.Split(':')[0]) refused_wrote_nothing=$($filesBeforeBounds -eq $filesAfterBounds)(count=$filesAfterBounds) retention_managed=$($filesAfterRetention.Count) oldest_seed_pruned=$oldestGone artifact_kept=$keptArtifact"
+
+    # ------------------------------------------------------------------- 6 --
+    # Cancelling a request. The same id is sent and withdrawn from the page; the
+    # code the page receives has to be `IPC_CANCELLED` and not the catch-all, and
+    # the shell must stay usable afterwards. A request that finishes before the
+    # cancel is retried at the next delay, and the delay that lost the race is
+    # reported instead of hidden.
+    Write-Host '  ... path 6: ipcSend then ipcCancel answers IPC_CANCELLED'
+    $cancelScript = @(
+      "const _doc = '$documentId';",
+      'return await (async () => {',
+      '  const attempts = [];',
+      '  for (const delay of [0, 1, 2, 4, 8, 16, 32, 64]) {',
+      '    const id = "acceptance-cancel-inflight-" + delay;',
+      '    const started = performance.now();',
+      '    const pending = window.mygo.call("Desktop.IpcSend", id, { method: "POST", path: "/api/documents/" + _doc + "/reprocess" });',
+      '    await new Promise((resolve) => setTimeout(resolve, delay));',
+      '    await window.mygo.call("Desktop.IpcCancel", id);',
+      '    let outcome;',
+      '    try { const result = await pending; outcome = { status: result.status }; }',
+      '    catch (e) { outcome = { error: String((e && e.message) || e) }; }',
+      '    attempts.push({ delay: delay, elapsedMs: Math.round(performance.now() - started), outcome: outcome });',
+      '    if (outcome.error && outcome.error.indexOf("IPC_CANCELLED") === 0) break;',
+      '    await new Promise((resolve) => setTimeout(resolve, 250));',
+      '  }',
+      '  return JSON.stringify(attempts);',
+      '})();'
+    ) -join "`n"
+    $cancelRaw = Eval-Page $cancelScript
+    $cancelAttempts = @()
+    try { $cancelAttempts = @($cancelRaw | ConvertFrom-Json) } catch { $cancelAttempts = @() }
+    $cancelled = $null
+    foreach ($attempt in $cancelAttempts) {
+      $text = [string](Get-Prop (Get-Prop $attempt 'outcome') 'error')
+      if ($text -like 'IPC_CANCELLED*') { $cancelled = $attempt; break }
+    }
+    $notInternal = $true
+    $notExited = $true
+    foreach ($attempt in $cancelAttempts) {
+      $text = [string](Get-Prop (Get-Prop $attempt 'outcome') 'error')
+      if ($text -like '*DESKTOP_INTERNAL*' -or $text -like '*IPC_INTERNAL*') { $notInternal = $false }
+      if ($text -like '*BACKEND_EXITED*') { $notExited = $false }
+    }
+    $cancelDetail = ($cancelAttempts | ForEach-Object { "delay=$($_.delay)($($_.elapsedMs)ms)->$(if ([string](Get-Prop $_.outcome 'error') -ne '') { [string](Get-Prop $_.outcome 'error') } else { 'status=' + [string](Get-Prop $_.outcome 'status') })" }) -join '; '
+    Add-Check 'acceptance-cancel-inflight-code' `
+      ($null -ne $cancelled -and $notInternal -and $notExited) `
+      "attempts=$($cancelAttempts.Count) expected_delay=$(if ($null -ne $cancelled) { $cancelled.delay } else { 'none' }) outcome=[$cancelDetail] no_internal_code=$notInternal no_backend_exited=$notExited"
+
+    $afterCancel = Invoke-AcceptanceIpc -Id "acceptance-after-cancel-$tag" -Method 'GET' -Path '/api/documents'
+    $workersAfterCancel = @(Get-WorkerProcesses $ctx)
+    $providerRows = Invoke-DbQuery 'select count(*) as n from provider_calls'
+    $providerCount = -1
+    if ($providerRows.items.Count -eq 1) { $providerCount = [int]$providerRows.items[0].n }
+    Add-Check 'acceptance-cancel-no-residue' `
+      ($afterCancel.status -eq 200 -and $workersAfterCancel.Count -ge 1 -and $providerCount -eq 0) `
+      "next_call_status=$($afterCancel.status) next_call_error=$($afterCancel.error) workers=$($workersAfterCancel.Count) [$(($workersAfterCancel | ForEach-Object { "$($_.pid):$($_.name)" }) -join ', ')] provider_calls=$providerCount"
+
+    # ------------------------------------------------------------------- 7 --
+    # The backend's own failure and recovery: kill the worker process, read what
+    # the shell reports, and start it again from the page.
+    Write-Host '  ... path 7: kill the worker, read the failure, start it again'
+    $workers = @(Get-WorkerProcessIds $ctx)
+    $killedPid = 0
+    if ($workers.Count -ge 1) {
+      $killedPid = $workers[0]
+      foreach ($workerPid in $workers) { Stop-Process -Id $workerPid -Force -ErrorAction SilentlyContinue }
+    }
+    $record['workerPid'] = $killedPid
+    Add-Action 'kill-worker' "pids=$($workers -join ',')"
+    $exitedObserved = $false
+    if ($killedPid -ne 0) {
+      $deadline = (Get-Date).AddSeconds(30)
+      while ((Get-Date) -lt $deadline) {
+        $status = Invoke-PageCall 'Desktop.GetBackendStatus'
+        $value = Get-Prop $status 'value'
+        if ([bool](Get-Prop $status 'ok') -and [bool](Get-Prop $value 'has_child') -eq $false -and [bool](Get-Prop $value 'running') -eq $false) { $exitedObserved = $true; break }
+        Start-Sleep -Milliseconds 200
+      }
+    }
+    $statusAfterKill = Invoke-PageCall 'Desktop.GetBackendStatus'
+    $statusValue = Get-Prop $statusAfterKill 'value'
+    $callAfterKill = Invoke-AcceptanceIpc -Id "acceptance-after-exit-$tag" -Method 'GET' -Path '/api/documents'
+    $exitedCode = $callAfterKill.error
+    Add-Check 'acceptance-backend-exit-observed' `
+      ($killedPid -ne 0 -and $exitedObserved -and -not $callAfterKill.ok -and $exitedCode -like 'BACKEND_EXITED*') `
+      "killed_pid=$killedPid observed_has_child_false=$exitedObserved status=$(Get-Prop $statusValue 'status') running=$(Get-Prop $statusValue 'running') has_child=$(Get-Prop $statusValue 'has_child') healthy=$(Get-Prop $statusValue 'healthy') call_settled=$($callAfterKill.ok) call_status=$($callAfterKill.status) call_code=[$exitedCode]"
+
+    # The second half of the path: a start after the exit has to bring the shell
+    # back. `StartBackend` is what the page's own retry calls, so it is measured
+    # on its own first; only then does the driver stop and start, which is what
+    # the settings-side lifecycle offers.
+    $restartStart = Invoke-PageCall 'Desktop.StartBackend'
+    $startAloneRecovered = $false
+    $startDeadline = (Get-Date).AddSeconds(25)
+    while ((Get-Date) -lt $startDeadline) {
+      $probe = Get-Prop (Invoke-PageCall 'Desktop.GetBackendStatus') 'value'
+      if ([bool](Get-Prop $probe 'running') -and [bool](Get-Prop $probe 'healthy')) { $startAloneRecovered = $true; break }
+      Start-Sleep -Milliseconds 400
+    }
+    $startAloneStatus = Get-Prop (Invoke-PageCall 'Desktop.GetBackendStatus') 'value'
+    $startAloneWorkers = @(Get-WorkerProcessIds $ctx)
+    Add-Check 'acceptance-backend-start-after-exit' $startAloneRecovered `
+      "StartBackend answered [$(Get-Prop $restartStart 'value')] $(Get-Prop $restartStart 'error'); after 25s: status=$(Get-Prop $startAloneStatus 'status') running=$(Get-Prop $startAloneStatus 'running') healthy=$(Get-Prop $startAloneStatus 'healthy') has_child=$(Get-Prop $startAloneStatus 'has_child') message=$(Get-Prop $startAloneStatus 'message') workers=[$($startAloneWorkers -join ',')] -- the shell keeps the exited worker's session in its slot (desktop/backend.go Start returns 'already running' when m.session != nil), so the page retry in AppStartupGate cannot recover; StopBackend+StartBackend can (next check)"
+
+    $stopBackend = Invoke-PageCall 'Desktop.StopBackend'
+    $restartAgain = Invoke-PageCall 'Desktop.StartBackend'
+    Wait-Page '(async()=>{try{const s=await window.mygo.call("Desktop.GetBackendStatus");return s.running===true&&s.healthy===true}catch(e){return false}})()' 'the backend healthy again after the worker was killed' 120000
+    $statusRecovered = Invoke-PageCall 'Desktop.GetBackendStatus'
+    $recoveredValue = Get-Prop $statusRecovered 'value'
+    $workersRecovered = @(Get-WorkerProcessIds $ctx)
+    $readAfterRecovery = Invoke-AcceptanceIpc -Id "acceptance-after-recovery-$tag" -Method 'GET' -Path '/api/documents'
+    $newPid = if ($workersRecovered.Count -ge 1) { $workersRecovered[0] } else { 0 }
+    Add-Check 'acceptance-backend-restart-healthy' `
+      ($stopBackend.ok -and $restartAgain.ok -and [bool](Get-Prop $recoveredValue 'running') -and [bool](Get-Prop $recoveredValue 'healthy') -and [bool](Get-Prop $recoveredValue 'has_child') -and $newPid -ne 0 -and $newPid -ne $killedPid -and $readAfterRecovery.status -eq 200) `
+      "stop=[$(Get-Prop $stopBackend 'value')] start=[$(Get-Prop $restartAgain 'value')] status=$(Get-Prop $recoveredValue 'status') running=$(Get-Prop $recoveredValue 'running') healthy=$(Get-Prop $recoveredValue 'healthy') worker_pid=$killedPid->$newPid business_after=$($readAfterRecovery.status)"
+    $record['workerPid'] = $newPid
+
+    # ------------------------------------------------------------------ 8b --
+    # The other half of DEF-07: everything that needs a model fails by name
+    # instead of silently returning nothing, and nothing reached a provider.
+    Write-Host '  ... path 8: model-only entries fail by name, provider_calls stays 0'
+    $runAttempt = Invoke-AcceptanceIpc -Id "acceptance-model-run-$tag" -Method 'POST' -Path '/api/agent/runs' -Json ([ordered]@{ input = '请解释数列极限'; runtimeKind = 'dsh' })
+    $feedbackAttempt = $null
+    if ($promptId -ne '') {
+      $feedbackAttempt = Invoke-AcceptanceIpc -Id "acceptance-model-feedback-$tag" -Method 'POST' -Path "/api/study-threads/$threadId/challenges/$promptId/feedback"
+    }
+    # A model-mode prompt is the third entry: the generator is asked for a
+    # question and the missing model is reported before anything is written.
+    $revisionAfterSubmit = [int](Get-Prop (Get-Prop (Get-Prop $submission 'json') 'thread') 'revision')
+    $modelChallenge = Invoke-AcceptanceIpc -Id "acceptance-model-challenge-$tag" -Method 'POST' -Path "/api/study-threads/$threadId/challenges" -Json ([ordered]@{ idempotencyKey = "acceptance-model-challenge-$tag"; expectedThreadRevision = $revisionAfterSubmit; mode = 'model' })
+    $codeOf = {
+      param($answer)
+      $detail = Get-Prop (Get-Prop $answer 'json') 'detail'
+      $code = [string](Get-Prop $detail 'code')
+      if ($code -eq '') { $code = [string](Get-Prop (Get-Prop $answer 'json') 'code') }
+      return $code
+    }
+    $runCode = & $codeOf $runAttempt
+    $feedbackCode = & $codeOf $feedbackAttempt
+    $challengeCode = & $codeOf $modelChallenge
+    $feedbackStatus = 0
+    if ($null -ne $feedbackAttempt) { $feedbackStatus = $feedbackAttempt.status }
+    # The set is the frozen model vocabulary the error tables name; a code inside
+    # it means the entry said which capability is missing, which is what DEF-07
+    # asks for. A 200, an empty answer or a silent default would all fail here.
+    $modelCodes = @('MODEL_NOT_CONFIGURED', 'MODEL_GENERATION_FAILED', 'PROVIDER_UNAVAILABLE', 'MODEL_COMMENTARY_FAILED', 'LLM_FAILED')
+    $finalProviderRows = Invoke-DbQuery 'select count(*) as n from provider_calls'
+    $finalProvider = -1
+    if ($finalProviderRows.items.Count -eq 1) { $finalProvider = [int]$finalProviderRows.items[0].n }
+    $allNamed = ($modelCodes -contains $runCode) -and ($modelCodes -contains $feedbackCode) -and ($modelCodes -contains $challengeCode)
+    Add-Check 'acceptance-nomodel-model-gate' `
+      ($runAttempt.status -eq 503 -and $feedbackStatus -eq 503 -and $modelChallenge.status -eq 503 -and $allNamed -and $finalProvider -eq 0) `
+      "agent/runs=$($runAttempt.status):${runCode} feedback=${feedbackStatus}:${feedbackCode} model-challenge=$($modelChallenge.status):${challengeCode} provider_calls=$finalProvider run_detail=[$((Get-Prop $runAttempt.json 'detail') | ConvertTo-Json -Compress -Depth 4)] challenge_detail=[$((Get-Prop (Get-Prop $modelChallenge 'json') 'detail') | ConvertTo-Json -Compress -Depth 4)]"
+
+    Add-Check 'acceptance-provider-calls-zero' ($finalProvider -eq 0) `
+      "provider_calls=$finalProvider (a model call here would mean the L3 gap was crossed without a decision)"
+
+    $null = Save-Shot '09-acceptance'
+
+    $repoDataAfter = Get-RepoDataDigest
+    Add-Check 'repo-data-untouched' ($repoDataAfter -eq $repoDataBefore) `
+      "before=$($repoDataBefore.Substring(0, 12)) after=$($repoDataAfter.Substring(0, 12))"
+  } finally {
+    $null = Stop-Host $ctx 'acceptance journey end'
+    try { Get-HostStderr $ctx | Set-Content -Encoding utf8 (Join-Path $stage 'evidence\acceptance-host-stderr.log') } catch { $null = $_ }
+    # The worker outlives nothing: the host's process tree takes it down, and this
+    # check is the measurement rather than the hope.
+    $lastPid = [int]$record['workerPid']
+    $gone = $true
+    if ($lastPid -ne 0) {
+      $gone = $false
+      for ($i = 0; $i -lt 50; $i++) {
+        if ($null -eq (Get-Process -Id $lastPid -ErrorAction SilentlyContinue)) { $gone = $true; break }
+        Start-Sleep -Milliseconds 100
+      }
+    }
+    Add-Check 'acceptance-no-residual-worker' ($lastPid -eq 0 -or $gone) `
+      "worker_pid=$lastPid still_running=$(-not $gone)"
+    $facts['acceptance'] = $record
+  }
+}
+
+# ---------------------------------------------------------------------------
+# Run
+# ---------------------------------------------------------------------------
+
+Write-Host "verify-windows: run=$runId session=$Session"
+Write-Host "verify-windows: candidate=$sha dirty=$($dirty -ne '')"
+Write-Host "verify-windows: stage=$stage"
+Write-Host "verify-windows: socket=$($facts.socket)"
+Write-Host "verify-windows: data=$($facts.dataDir)"
+$facts['journeys'] = $Journey
+
+$exitCode = 1
+try {
+  $wanted = $Journey
+  if ($wanted -contains 'all') { $wanted = @('release', 'shell', 'business', 'acceptance', 'parallel') }
+  foreach ($name in $wanted) {
+    switch ($name) {
+      'shell' { Invoke-ShellJourney }
+      'business' { Invoke-BusinessJourney }
+      'release' { Invoke-ReleaseJourney }
+      'parallel' { Invoke-ParallelJourney }
+      'acceptance' { Invoke-AcceptanceJourney }
+    }
+  }
+  $failed = @($checks | Where-Object { $_.status -ne 'PASS' })
+  $exitCode = if ($failed.Count -eq 0) { 0 } else { 1 }
+} catch {
+  Add-Check 'driver-completed' $false "$_`n$($_.ScriptStackTrace)"
+  $exitCode = 1
+} finally {
+  # Evidence out of the stage and into the repository, whatever the outcome.
+  $null = Stop-Host @{ Proc = $null; Socket = $facts.socket; Session = $null } 'final cleanup'
+  $checks | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8 (Join-Path $stage 'evidence\checks.json')
+  $actions | ForEach-Object { $_ | ConvertTo-Json -Depth 4 -Compress } | Set-Content -Encoding utf8 (Join-Path $stage 'evidence\actions.jsonl')
+  $facts['finishedAt'] = (Get-Date).ToString('o')
+  $facts['exitCode'] = $exitCode
+  $facts['checks'] = @{ total = $checks.Count; pass = @($checks | Where-Object { $_.status -eq 'PASS' }).Count; fail = @($checks | Where-Object { $_.status -eq 'FAIL' }).Count; blocked = @($checks | Where-Object { $_.status -eq 'BLOCKED' }).Count }
+  $facts | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8 (Join-Path $stage 'evidence\facts.json')
+  Copy-Item (Join-Path $stage 'evidence\*') (Get-WslFile "$evidenceRoot/evidence") -Recurse -Force -ErrorAction SilentlyContinue
+  $summary = @()
+  $summary += "run: $runId"
+  $summary += "session: $Session"
+  $summary += "candidate: $sha (dirty=$($dirty -ne ''))"
+  $summary += "stage: $stage"
+  $summary += "socket: $($facts.socket)"
+  $summary += "data: $($facts.dataDir)"
+  $summary += "evidence: $evidenceRoot"
+  $summary += ''
+  foreach ($check in $checks) { $summary += ("{0,-8} {1}" -f $check.status, $check.name) }
+  $summary | Set-Content -Encoding utf8 (Join-Path $stage 'evidence\summary.txt')
+  Copy-Item (Join-Path $stage 'evidence\summary.txt') (Get-WslFile "$evidenceRoot/summary.txt") -Force
+  if (-not $KeepStage) {
+    # The stage holds a private backend copy and WebView2 profile; the evidence
+    # and the stderr logs have been copied out, so it can go.
+    try { Remove-Item -Recurse -Force $stage } catch { $null = $_ }
+  }
+}
+
+Write-Host ''
+Write-Host 'verify-windows: results'
+foreach ($check in $checks) { Write-Host ("  {0,-8} {1}" -f $check.status, $check.name) }
+Write-Host ''
+Write-Host "evidence: $evidenceRoot"
+if ($KeepStage) { Write-Host "stage:    $stage" }
+Write-Host "exit:     $exitCode"
+exit $exitCode

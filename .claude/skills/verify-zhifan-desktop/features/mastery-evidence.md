@@ -15,16 +15,23 @@
 - 今日学习台输入一句问题 → 开始学习 → 进入线程 → 视图 2「巩固测验」。
 - 页面最上方就是能力目标区：填表 → 密封 → 生成仪器 → 作答 → 证据账本。
 
-## Driving it with WebKitWebDriver
+## Driving it（MyGo 宿主 / mygo-automation）
 
-`node .claude/skills/verify-zhifan-desktop/scripts/harness.mjs run free-journey --label free`
+状态：`NOT RUN`。原 `free-journey`（14 项）随 WebDriver 通道退役删除；MyGo 窗口里页面自己的传输还没接通
+（[`../../../../docs/DESKTOP_VERIFICATION.md`](../../../../docs/DESKTOP_VERIFICATION.md) §13.1），
+能力目标区点不动，所以这轮没有任何页面级结论。逐条对照见 [`driver-mapping.md`](./driver-mapping.md) §4。
 
-句柄：`#objective-action`、`#objective-content`、`#objective-criterion-1/2`、`objective-add-criterion`、
-`objective-seal`、`objective-instrument-generate`、`objective-instrument-refusal`、`objective-answer-input`、
-`objective-answer-submit`、`objective-evidence-record`、`objective-replace`。
+传输层替身（`business` 旅程，本轮 `VERIFIED`）：创建一条自由学习线程（`title`「极限与连续」、`source` 为空），
+`GET /api/study-threads/<id>` 回读到同一条，重启后仍在，`provider_calls=0`。它证明线程与账本的后端可用，
+**不证明**密封目标、仪器与证据账本的页面路径。
 
-结束状态：`evidence-contributions.json` 为两条且覆盖两种 contribution；`counts-after-answers.json` 的
-`answer_attempts` 增长、`provider_calls` 为 0、`documents` 与 `learning_units` 不变。
+迁移时句柄照用（`#objective-action`、`#objective-content`、`#objective-criterion-1/2`、
+`#objective-seal`、`#objective-instrument-generate`、`#objective-instrument-refusal`、
+`#objective-answer-input`、`#objective-answer-submit`、`#objective-evidence-record`），
+取值改成 `eval`：`value` 用原生 setter 写、再派发 `input`；目标元素用 `querySelector` 重查，不留句柄。
+
+结束状态：证据账本两条且覆盖两种 contribution；`answer_attempts` 增长、`provider_calls` 为 0、
+`documents` 与 `learning_units` 不变。
 
 ## Gotchas
 

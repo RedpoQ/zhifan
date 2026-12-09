@@ -1,6 +1,6 @@
 # 桌面 IPC 旅程（真子进程 + NDJSON 帧）
 
-桌面端不是浏览器：React 调 `invoke('ipc_request')`，Tauri 侧 `frontend/src-tauri/src/lib.rs`
+桌面端不是浏览器：React 调 `invoke('ipc_request')`，宿主侧 `desktop/internal/ipc/bridge.go`
 拉起 `python -u -m app.ipc_worker`，请求与响应是同一条 stdin/stdout 上的 NDJSON 帧，帧后面
 仍是同一个 FastAPI 应用。Rust 只做传输，不改错误分类。本文件覆盖这条链路上「完整学习旅程」
 的真实运行证据：真子进程、真帧、真隔离数据根，不依赖 Windows，也不需要 Tauri 窗口。

@@ -13,12 +13,12 @@
 #   scripts/verify.sh frontend --test <frontend test path> [--test ...] [--dry-run]
 #   scripts/verify.sh frontend --full|--integration [--dry-run]
 #   scripts/verify.sh cross --backend-test <path> --frontend-test <path> [--dry-run]
-#   scripts/verify.sh tauri [--dry-run]
+#   scripts/verify.sh desktop [--dry-run]
 #   scripts/verify.sh full [--dry-run]
 #   scripts/verify.sh --list-arch-gates
 #
 # full is the complete Tier 2 gate: docs, backend, frontend unit + subprocess
-# integration + lint/build, and Rust/Tauri tests + no-bundle desktop build.
+# integration + lint/build, and the Go host's vet + tests + Windows cross-build.
 # Missing local toolchains report BLOCKED; this script never installs anything.
 # Prefix a local command with --reuse-local to reuse compatible stage receipts.
 
@@ -70,7 +70,7 @@ usage() {
   scripts/verify.sh frontend --test <frontend test path> [--test ...] [--dry-run]
   scripts/verify.sh frontend --full|--integration [--dry-run]
   scripts/verify.sh cross --backend-test <path> --frontend-test <path> [--dry-run]
-  scripts/verify.sh tauri [--dry-run]
+  scripts/verify.sh desktop [--dry-run]
   scripts/verify.sh full [--dry-run]
   scripts/verify.sh --list-arch-gates
   scripts/verify.sh --slot-status
@@ -87,14 +87,14 @@ blocked() {
 # --- Host-wide heavy verification slots -------------------------------------
 # A local worktree and the four self-hosted CI runners share this machine, so
 # the cap has to be host-wide and not per process. Acquisition order is always
-# verification then rust, which keeps the two pools deadlock free. A slot is
+# verification then desktop, which keeps the two pools deadlock free. A slot is
 # released when this process exits, because flock releases on close and the
 # descriptor dies with it.
 #
 # Local and CI get separate pools. Sharing one pool starved CI: a local full run
 # held a slot while four runners queued behind it, and a queued job waits out
 # SLOT_WAIT and then dies at GitHub's job timeout. #547's backend and #549's main
-# tauri job both failed that way ("waited 2400s for a verify slot"), and neither
+# desktop job both failed that way ("waited 2400s for a verify slot"), and neither
 # was a code defect. Separate pools keep one machine's total heavy work bounded
 # without letting either consumer starve the other: 1 local + 2 CI is 3 concurrent
 # suites, which is the most this 16 GB host carries safely.
@@ -109,18 +109,18 @@ blocked() {
 SLOT_FD=""
 SLOT_OWNER_FILES=()
 SLOT_TAKEN=()
-SLOT_ORDER=(verify rust)
+SLOT_ORDER=(verify desktop)
 
 configure_slots() {
   if [ -n "${GITHUB_ACTIONS:-}" ]; then
     SLOT_CONSUMER="ci"
     VERIFY_SLOTS="${ZF_HEAVY_VERIFY_SLOTS:-2}"
-    RUST_SLOTS="${ZF_HEAVY_RUST_SLOTS:-2}"
+    DESKTOP_SLOTS="${ZF_HEAVY_DESKTOP_SLOTS:-2}"
     SLOT_WAIT="${ZF_HEAVY_SLOT_WAIT:-900}"
   else
     SLOT_CONSUMER="local"
     VERIFY_SLOTS="${ZF_HEAVY_VERIFY_SLOTS:-1}"
-    RUST_SLOTS="${ZF_HEAVY_RUST_SLOTS:-1}"
+    DESKTOP_SLOTS="${ZF_HEAVY_DESKTOP_SLOTS:-1}"
     SLOT_WAIT="${ZF_HEAVY_SLOT_WAIT:-2400}"
   fi
   SLOT_DIR="${ZF_HEAVY_SLOT_DIR:-$HOME/.cache/zf/heavy-slots/$SLOT_CONSUMER}"
@@ -248,7 +248,7 @@ slot_rank() {
 
 # Two reservations the deadlock analysis depends on, checked instead of
 # remembered: one process never books the same pool twice, and pools are booked
-# in SLOT_ORDER. Taking rust first is what makes two concurrent runs able to
+# in SLOT_ORDER. Taking desktop first is what makes two concurrent runs able to
 # each hold one pool and wait forever for the other.
 assert_slot_order() {
   local pool="$1" rank last last_rank held
@@ -269,7 +269,7 @@ print_slot_status() {
   local spec pool count index file state
   printf 'consumer=%s dir=%s wait=%ss progress=%ss order=%s\n' \
     "$SLOT_CONSUMER" "$SLOT_DIR" "$SLOT_WAIT" "$SLOT_PROGRESS" "${SLOT_ORDER[*]}"
-  for spec in "verify:$VERIFY_SLOTS" "rust:$RUST_SLOTS"; do
+  for spec in "verify:$VERIFY_SLOTS" "desktop:$DESKTOP_SLOTS"; do
     pool="${spec%%:*}"
     count="${spec##*:}"
     for ((index = 0; index < count; index++)); do
@@ -340,7 +340,7 @@ case "$MODE" in
     done
     [ -n "$BASE" ] || usage "mode 'changed' needs --base <git-revision>"
     ;;
-  docs|tauri|full)
+  docs|desktop|full)
     while [ $# -gt 0 ]; do
       case "$1" in
         --dry-run) DRY_RUN=1; shift ;;
@@ -452,10 +452,10 @@ ensure_frontend_toolchain() {
     || blocked "frontend/node_modules/.bin/vitest is missing; run the documented install, nothing is downloaded here"
 }
 
-ensure_tauri_toolchain() {
-  command -v cargo >/dev/null 2>&1 || blocked "cargo is missing; Tauri validation cannot run"
-  [ -x "$ROOT/frontend/node_modules/.bin/tauri" ] \
-    || blocked "frontend/node_modules/.bin/tauri is missing; run the documented install, nothing is downloaded here"
+ensure_desktop_toolchain() {
+  command -v go >/dev/null 2>&1 || blocked "go is missing; the desktop host validation cannot run"
+  [ -f "$ROOT/desktop/go.mod" ] \
+    || blocked "desktop/go.mod is missing; the Go host module is the desktop stage's subject"
 }
 
 RUN_DOCS=0
@@ -463,7 +463,7 @@ RUN_BACKEND=0
 BACKEND_SCOPE=none
 RUN_FRONTEND=0
 FRONTEND_SCOPE=none
-RUN_TAURI=0
+RUN_DESKTOP=0
 CHANGED_COUNT=0
 CHANGED_PATHS=""
 FALLBACK=false
@@ -477,20 +477,16 @@ REASON=""
 #   one path, one worker per core (8 / 16 vitest):        209 s, 12.6 GB peak
 #   one path, quarter workers (4 / 4 vitest):             481 s, 12.6 GB peak
 #   two paths, one worker per core:                       334 s, 13.2 GB peak
-#   cargo cold build: jobs=8 182 s at 13.1 GB, jobs=4 205 s at 10.5 GB
 # Cutting workers per run bought no memory back and cost 2.3x wall time; what
 # the host was missing is a limit on how many paths run at once. That limit is
-# the host-wide slot pool below (2 verification, 1 rust), so the per-run caps
-# stay at half the core count and cargo stays at 4 because it is the single
-# heaviest stage and may run beside a full path. BACKEND_JOBS=1 is the serial
+# the host-wide slot pool below (2 verification, 1 desktop), so the per-run caps
+# stay at half the core count. BACKEND_JOBS=1 is the serial
 # fallback.
 BACKEND_JOBS="${BACKEND_JOBS:-8}"
 VITEST_MAX_WORKERS="${VITEST_MAX_WORKERS:-8}"
-CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}"
-# VITEST_MAX_WORKERS is read by frontend/vitest.config.ts; CARGO_BUILD_JOBS by
-# cargo. Export so the child tool chains inherit the cap rather than recomputing
-# one from the core count.
-export VITEST_MAX_WORKERS CARGO_BUILD_JOBS
+# VITEST_MAX_WORKERS is read by frontend/vitest.config.ts. Export so the child
+# tool chain inherits the cap rather than recomputing one from the core count.
+export VITEST_MAX_WORKERS
 
 set_explicit_plan() {
   RUN_DOCS=0
@@ -498,7 +494,7 @@ set_explicit_plan() {
   BACKEND_SCOPE=none
   RUN_FRONTEND=0
   FRONTEND_SCOPE=none
-  RUN_TAURI=0
+  RUN_DESKTOP=0
   CHANGED_COUNT=0
   CHANGED_PATHS=""
   FALLBACK=false
@@ -525,14 +521,14 @@ set_explicit_plan() {
       RUN_FRONTEND=1
       FRONTEND_SCOPE=targeted
       ;;
-    tauri) RUN_TAURI=1 ;;
+    desktop) RUN_DESKTOP=1 ;;
     full)
       RUN_DOCS=1
       RUN_BACKEND=1
       BACKEND_SCOPE=full
       RUN_FRONTEND=1
       FRONTEND_SCOPE=full
-      RUN_TAURI=1
+      RUN_DESKTOP=1
       REASON="complete Tier 2 gate"
       ;;
   esac
@@ -563,7 +559,7 @@ load_changed_plan() {
         FRONTEND_TESTS=()
         IFS=',' read -r -a FRONTEND_TESTS <<< "$value"
         ;;
-      run_tauri) RUN_TAURI="$([ "$value" = true ] && echo 1 || echo 0)" ;;
+      run_desktop) RUN_DESKTOP="$([ "$value" = true ] && echo 1 || echo 0)" ;;
       fallback) FALLBACK="$value" ;;
       reason) REASON="$value" ;;
     esac
@@ -592,7 +588,7 @@ render_plan() {
   printf 'run_frontend=%s\n' "$([ "$RUN_FRONTEND" -eq 1 ] && echo true || echo false)"
   printf 'frontend_scope=%s\n' "$FRONTEND_SCOPE"
   printf 'frontend_tests=%s\n' "$frontend_csv"
-  printf 'run_tauri=%s\n' "$([ "$RUN_TAURI" -eq 1 ] && echo true || echo false)"
+  printf 'run_desktop=%s\n' "$([ "$RUN_DESKTOP" -eq 1 ] && echo true || echo false)"
   printf 'fallback=%s\n' "$FALLBACK"
   printf 'reason=%s\n' "$REASON"
 }
@@ -619,7 +615,7 @@ validate_test_paths frontend "${FRONTEND_TESTS[@]+"${FRONTEND_TESTS[@]}"}"
 # Preflight every selected toolchain before a long run can fail halfway through.
 [ "$RUN_BACKEND" -eq 0 ] || ensure_arch_gates
 [ "$RUN_FRONTEND" -eq 0 ] || ensure_frontend_toolchain
-[ "$RUN_TAURI" -eq 0 ] || ensure_tauri_toolchain
+[ "$RUN_DESKTOP" -eq 0 ] || ensure_desktop_toolchain
 
 LOG_DIR="$ROOT/.logs/verify"
 mkdir -p "$LOG_DIR" || blocked "cannot create $LOG_DIR"
@@ -656,8 +652,8 @@ acquire_slot() {
   # parent. The parent records which pools it already holds, so a nested run reuses a pool
   # reservation it inherits -- the nested run already executes inside the parent's scope,
   # where a second reservation buys nothing and deadlocks -- and still acquires any pool
-  # the parent did not take (a nested `tauri` run must still reserve `rust`, or the Rust
-  # concurrency cap disappears). The slot lines these runs print are asserted
+  # the parent did not take (a nested `desktop` run must still reserve `desktop`,
+  # or that concurrency cap disappears). The slot lines these runs print are asserted
   # by test_verify_script.py, including that a run which never queues stays quiet.
   if [ -n "${ZF_HEAVY_SLOT_HELD:-}" ] \
      && [[ " ${ZF_HEAVY_SLOT_HELD} " == *" ${pool} "* ]]; then
@@ -744,7 +740,7 @@ heavy() {
 # same candidate always does. docs/TEST_GATE.md carries the rules; the two stage
 # lists (this one and STAGE_TOOLCHAINS in verification-evidence.py) are checked
 # for equality by backend/tests/test_verification_evidence.py.
-SHARED_STAGES=" docs_checks backend_full frontend_full tauri_checks "
+SHARED_STAGES=" docs_checks backend_full frontend_full desktop_checks "
 
 shared_stage() {
   case "$SHARED_STAGES" in *" $1 "*) return 0 ;; *) return 1 ;; esac
@@ -865,9 +861,21 @@ frontend_full() {
 frontend_integration() {
   heavy bash "$ROOT/scripts/frontend-node.sh" npm run test:integration
 }
-tauri_checks() {
-  (cd "$ROOT/frontend/src-tauri" && heavy cargo test) || return $?
-  heavy bash "$ROOT/scripts/frontend-node.sh" npm run tauri build -- --no-bundle
+desktop_checks() {
+  (cd "$ROOT/desktop" && heavy go vet ./...) || return $?
+  (cd "$ROOT/desktop" && heavy go test ./...) || return $?
+  # The Windows binary is what ships, so its cross-build is part of the gate and
+  # not only of the packaging script. It compiles into a temporary directory: a
+  # gate must not leave an artifact where a later `go build` would read it.
+  local out
+  out="$(mktemp -d)" || return 1
+  if ! (cd "$ROOT/desktop" \
+    && GOOS=windows GOARCH=amd64 CGO_ENABLED=0 heavy go build -trimpath -o "$out/zhifan-desktop.exe" .); then
+    rm -rf "$out"
+    return 1
+  fi
+  ls -l "$out/zhifan-desktop.exe"
+  rm -rf "$out"
 }
 
 echo "mode=$MODE root=$ROOT log=$LOG" | tee -a "$LOG"
@@ -879,7 +887,7 @@ render_plan | tee -a "$LOG"
 # Concurrency is bounded host-wide before any heavy stage starts. Every local
 # worktree and every CI runner goes through this one acquisition point, so three
 # agents can no longer start three full paths at once.
-if [ "$RUN_BACKEND" -eq 1 ] || [ "$RUN_FRONTEND" -eq 1 ] || [ "$RUN_TAURI" -eq 1 ]; then
+if [ "$RUN_BACKEND" -eq 1 ] || [ "$RUN_FRONTEND" -eq 1 ] || [ "$RUN_DESKTOP" -eq 1 ]; then
   acquire_slot verify "$VERIFY_SLOTS" 8 "heavy verification"
 fi
 
@@ -898,11 +906,11 @@ if [ "$RUN_FRONTEND" -eq 1 ]; then
     integration) step "frontend subprocess integration" frontend_integration ;;
   esac
 fi
-if [ "$RUN_TAURI" -eq 1 ]; then
-  # Rust is the single heaviest stage, so it gets its own one-slot pool on top
-  # of the verification slot already held. Acquired second, never first.
-  acquire_slot rust "$RUST_SLOTS" 20 "rust build"
-  step "Rust/Tauri tests + no-bundle build" tauri_checks
+if [ "$RUN_DESKTOP" -eq 1 ]; then
+  # The Go stage has its own compiler and tests, so it gets its own pool on top of
+  # the verification slot already held. Acquired second, never first.
+  acquire_slot desktop "$DESKTOP_SLOTS" 20 "desktop build"
+  step "Go host vet + tests + Windows cross-build" desktop_checks
 fi
 
 if [ -n "$REUSED_SIGNATURE" ] && [ "$(verification_signature)" != "$REUSED_SIGNATURE" ]; then

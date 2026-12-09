@@ -44,6 +44,22 @@
 - 仍不是生产级密钥保险箱：同一 Windows 用户下的恶意进程可能以该用户身份解密凭据；备份/导出默认不应包含 `secrets.json`。
 - 测试者不要把真实 API Key、私人资料、日志或本机配置提交到仓库或 issue
 
+### 桌面壳的 CSP 只有 `<meta>` 这一种载体（#658）
+
+- Go/MyGo 宿主没有窗口级 CSP 载体：既没有 HTTP 响应头可写，也没有 webview 配置项。页面自己能给的唯一一种
+  是 `<meta http-equiv="Content-Security-Policy">`，只在 `vite build` 的产物里注入（`frontend/vite.config.ts`
+  的 `zhifan-production-csp`），dev server 不注入。策略是
+  `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'`。
+- **meta 表达不了、本应用也不需要**的两条：
+  - `frame-ancestors`（禁止被别的文档嵌套）：只在响应头里有效，meta 里会被忽略。知返是桌面窗口里的顶层文档，
+    不提供被嵌入的入口；浏览器后备（`vite dev` / 自托管）由使用者自己决定部署形状，本仓库不为它声明一个
+    它在桌面里无法执行的策略。
+  - `report-uri` / `report-to`（违规上报）：meta 同样不生效，且把页面事实发到网络上违背「资料与学习数据
+    不出本机」的边界。违规事实改在本地读：真窗口里的 `securitypolicyviolation` 事件由
+    `desktop/scripts/smoke-windows.ps1 -Mode release` 断言（连 `blockedURI` 一起打印）。
+- 这条策略是**页面级最小防护**，不是沙箱：它不管宿主进程、不管同源脚本自己做什么，也不替代代码审查
+  与架构门禁（G9 仍禁止直连被退役的宿主包）。
+
 ## 当前不做
 
 - OCR

@@ -7,9 +7,9 @@
  * 整份文档是一个模板，所有插值字段先 `escapeHtml`，没有 `<script>`、没有远程资源）。
  * 同一个文档要落到两个不同的「交付面」：
  *
- * * **桌面（Tauri）**：交给 Rust 写进应用缓存并调用系统默认浏览器。渲染进程不提供
+ * * **桌面（桌面壳）**：交给宿主写进应用缓存并调用系统默认浏览器。渲染进程不提供
  *   任何路径/URL/文件名参数，见 `desktop-api.ts::openGeneratedHtmlPreview` 与
- *   `src-tauri/src/explainer_artifact.rs`。
+ *   `desktop/internal/preview`。
  * * **浏览器（`npm run dev` / 网页构建）**：没有壳、没有应用缓存，退化为本地下载
  *   `Blob`，用户自己决定存放位置。这条退路也保证桌面端 `open` 失败时用户仍有出口。
  *

@@ -35,8 +35,8 @@ question.
 
 `--integrate` escalates a change to CI execution to the widest plan the planner
 can name: documentation checks, the full backend suite, and the full frontend
-suite. The Rust/Tauri stage is not part of that escalation, and the last
-paragraph of this section states when it runs. CI uses this option on the
+suite. The Go host stage is not part of that escalation, and the last paragraph
+of this section states when it runs. CI uses this option on the
 proposed merge for pull requests and on the actual push to `main`. For a push,
 use the previous `main` revision as the base:
 
@@ -52,21 +52,20 @@ the whole rule. The two scripts the planning job also runs
 to their own regression test: a change to them can only fail the plan job
 visibly, not alter what the other jobs run.
 A missing or unusable comparison, including an empty diff in integration mode,
-also selects Tier 2, and that case does include the Rust/Tauri stage.
+also selects Tier 2, and that case does include the Go host stage.
 
-The escalated plan sets the Rust/Tauri stage from the changed paths alone, not
-from the escalation: `frontend/src-tauri/`, `frontend/package.json`,
+The escalated plan sets the Go host stage from the changed paths alone, not from
+the escalation: anything under `desktop/`, plus `frontend/package.json`,
 `frontend/package-lock.json`, `frontend/vite.config.ts`,
 `frontend/vitest.config.ts`, `frontend/tsconfig.json`,
-`frontend/tsconfig.app.json`, `frontend/tsconfig.node.json`,
-`frontend/index.html`, and `scripts/cargo-windows-msvc.ps1`. A gate edit that
-touches none of them reports `run_tauri=false`, so the `tauri` job is
-`skipping`. That job answers a question only a Rust-surface change can ask: it
-runs `cargo test` plus `npm run tauri build -- --no-bundle` (303-498 s measured
-on the CI host), while the full frontend stage already runs the same
-`npm run build`. A missing or unusable comparison is the exception above, and
-the nightly and tag runs set the flag themselves, so Tier 2 still contains the
-Rust build there.
+`frontend/tsconfig.app.json`, `frontend/tsconfig.node.json`, and
+`frontend/index.html`. A gate edit that touches none of them reports
+`run_desktop=false`, so the `desktop` job is `skipping`. That job answers a
+question only a host-surface change can ask: it runs `go vet ./...`,
+`go test ./...` and the Windows cross-build (about 30 s warm on the CI host),
+while the full frontend stage already runs the same `npm run build`. A missing or
+unusable comparison is the exception above, and the nightly and tag runs set the
+flag themselves, so Tier 2 still contains the host stage there.
 
 ### Selection rules
 
@@ -87,9 +86,9 @@ Rust build there.
 | Frontend subprocess integration test or reading-flow boundary | Subprocess integration suite. Overlapping frontend behavior escalates to the full frontend gate. |
 | Shared frontend boundary | Full frontend gate. |
 | Frontend and backend | Both selected backend and frontend checks. |
-| Rust or Tauri | Rust tests plus the no-bundle desktop build. |
+| Go host (`desktop/`, or the dependency and config files its build reads) | `go vet ./...`, `go test ./...`, and the Windows cross-build (`GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build`), run through `scripts/verify.sh desktop`. |
 | Release metadata or packaging scripts | Full Tier 2 gate, plus platform acceptance where applicable. |
-| Build or runtime script that is not validation tooling (`scripts/package_windows_portable.ps1`, `scripts/portable_python_runtime.py`, `scripts/dev.ps1`, `scripts/stop_zhifan_dev.ps1`) | Full Tier 2 gate. `scripts/cargo-windows-msvc.ps1` selects the Rust/Tauri gate. |
+| Build or runtime script that is not validation tooling (`scripts/package_windows_portable.ps1`, `scripts/portable_python_runtime.py`, `scripts/dev.ps1`, `scripts/stop_zhifan_dev.ps1`) | Full Tier 2 gate. Anything under `desktop/`, including `desktop/scripts/`, selects the Go host stage. |
 | Unknown, release-wide, or unbounded change | Full Tier 2 gate. |
 
 The verification skills are the two verification maps
@@ -176,7 +175,8 @@ bash scripts/verify.sh full
 3. Frontend lint and build.
 4. Full frontend unit suite, excluding `*.integration.test.tsx`.
 5. Frontend subprocess integration suite with real uvicorn and PDF worker.
-6. Rust tests and `npm run tauri build -- --no-bundle`.
+6. Go host: `go vet ./...`, `go test ./...`, and the Windows cross-build of
+   `desktop/`.
 
 ### Host-wide heavy verification concurrency
 
@@ -186,15 +186,15 @@ takes a slot before any heavy stage, from a pool chosen by consumer under
 `$HOME/.cache/zf/heavy-slots/<consumer>`:
 
 - **local** (a worktree a human is watching): **one** verification slot and
-  **one** Rust slot, acquired in that order so the two pools cannot deadlock;
+  **one** desktop slot, acquired in that order so the two pools cannot deadlock;
   a slot is released when the process exits.
-- **ci** (`GITHUB_ACTIONS` set): **two** verification slots and **two** Rust
+- **ci** (`GITHUB_ACTIONS` set): **two** verification slots and **two** desktop
   slots. CI fails fast instead of queuing: the wait budget is 900 s against the
   local 2400 s, so a runner is freed for a rerun rather than hanging until
   GitHub cancels the job.
 
 The split exists because one shared 2 + 1 pool starved CI: a local full run held
-a slot while four runners queued, and #547's backend and #549's tauri job both
+a slot while four runners queued, and #547's backend and #549's desktop job both
 died with `waited 2400s for a verify slot` without a code defect. 1 local +
 2 CI is three concurrent suites, which is what this host carries safely.
 
@@ -215,7 +215,7 @@ still acquires any pool the parent did not take.
   stays the authority, so a missing or stale record never makes a held slot look
   free, and a stale record is overwritten by the next run that takes that slot.
 - the acquisition order is a runtime assertion rather than a comment: booking a
-  pool twice in one process, or booking `rust` before `verify`, stops the run
+  pool twice in one process, or booking `desktop` before `verify`, stops the run
   with `BLOCKED` and the order it has to follow.
 - do not wrap `verify.sh` in an outer `timeout`. A queued run is waiting, not
   failing, and a budget shorter than the slot wait turns a queue into a killed
@@ -231,20 +231,19 @@ still acquires any pool the parent did not take.
   killed inside the scope instead of being charged against the agents that
   share the `hc-hold` cgroup.
 
-Per-run parallelism is a cap, not a target: `VITEST_MAX_WORKERS=8` and
-`CARGO_BUILD_JOBS=4` default locally. Measured on this host, capping the per-run
-worker count further did not lower the peak: `BACKEND_JOBS=4` with four Vitest
-workers took 481 s at 14.8 GB against 232 s at 14.8 GB for 8 / 8. The variable
-that moves the peak is how many paths run at once, which is what the slots bound.
-Cargo stays at 4 because it is the heaviest single stage and may run beside a
-full path: jobs=8 measured 182 s at 13.1 GB against 205 s at 10.5 GB.
+Per-run parallelism is a cap, not a target: `VITEST_MAX_WORKERS=8` defaults
+locally. Measured on this host, capping the per-run worker count further did not
+lower the peak: `BACKEND_JOBS=4` with four Vitest workers took 481 s at 14.8 GB
+against 232 s at 14.8 GB for 8 / 8. The variable that moves the peak is how many
+paths run at once, which is what the slots bound.
 
 A local run also skips a full stage that CI already passed for the same tree,
 recorded under `$HOME/.cache/zf/verify-shared`. CI is the merge gate and never
 takes that skip. The key is the tree object, the stage, the machine
 architecture, and the tracked pins that stage actually consumes: backend stages
-use `backend/.python-version`, frontend and Tauri stages use `.node-version`, and
-documentation checks consume no pin at all. It is never a worktree path. Three
+use `backend/.python-version`, frontend stages use `.node-version`, the desktop
+stage uses `desktop/go.mod` (its `go` directive pins the toolchain and its `tool`
+block pins `go tool mygo`), and documentation checks consume no pin at all. It is never a worktree path. Three
 things are deliberately outside it:
 
 - **worker counts.** CI runs `BACKEND_JOBS=4` and `VITEST_MAX_WORKERS=4`, a local
@@ -252,7 +251,7 @@ things are deliberately outside it:
   unmatchable, so the skip never happened (#604).
 - **the other stage's toolchain.** Requiring `frontend/node_modules` from a
   backend stage meant the CI backend job, which runs no `npm ci`, recorded no
-  receipt at all: the cache held 42 `frontend_full` and 4 `tauri_checks` receipts
+  receipt at all: the cache held 42 `frontend_full` and 4 `desktop_checks` receipts
   and zero backend ones (#604).
 - **install artifacts** (`pyvenv.cfg`, the installed node build). They differ per
   environment even when the pins agree. `scripts/backend-python.sh` refuses a
@@ -278,7 +277,7 @@ plan and reuses matching docs, full backend, and full frontend passes from the
 same clean worktree. `verify.sh` records each stage’s exit code and worktree
 and toolchain fingerprint alongside its log. A different tree, an unreadable
 receipt, or a later matching failure causes the check to run again. The new log
-links each reused stage to its original log. Targeted modes, Tauri, and CI run
+links each reused stage to its original log. Targeted modes, the host stage, and CI run
 their selected checks. Use a fresh run after a local environment change that
 the toolchain fingerprint cannot observe.
 
@@ -288,11 +287,11 @@ The component modes are available when only one Tier 2 component is needed:
 bash scripts/verify.sh backend --full
 bash scripts/verify.sh frontend --full
 bash scripts/verify.sh frontend --integration
-bash scripts/verify.sh tauri
+bash scripts/verify.sh desktop
 ```
 
-On Windows MSVC hosts, run Rust checks through
-`.\scripts\cargo-windows-msvc.ps1 test`. A no-bundle build does not replace
+The Go host stage cross-compiles the Windows binary from whatever host has the
+pinned Go, so it needs no Windows toolchain. A cross-build does not replace
 Windows desktop acceptance.
 
 Tier 2 does not drive the desktop window. Proving a real desktop user path is an
@@ -305,7 +304,7 @@ scenarios to the pull-request plan.
 ## CI contract
 
 `.github/workflows/architecture-gate.yml` runs documentation checks in `plan`
-and starts backend, frontend, and Tauri jobs as selected.
+and starts backend, frontend, and desktop jobs as selected.
 
 - Pull requests check base ancestry and [migration number collisions](ARCHITECTURE_CONTRACT.md#61-迁移编号),
   then run `verify.sh changed --integrate` against the PR base SHA on GitHub's
@@ -315,8 +314,9 @@ and starts backend, frontend, and Tauri jobs as selected.
 - Nightly CI runs the complete Tier 2 gate on `main` at 19:17 UTC. Pushes of
   `v*` tags also run Tier 2. Run `verify.sh full` for pre-release validation.
 - CI creates `backend/.venv` and runs `npm ci` for the selected jobs. Self-hosted
-  runners use their local package caches. The Tauri job checks the Linux build
-  dependencies before calling `verify.sh`.
+  runners use their local package caches. The desktop job installs the pinned Go
+  toolchain (`actions/setup-go` reading `desktop/go.mod`) and then calls the same
+  `scripts/verify.sh desktop` a developer runs.
 - Full backend runs collect the architecture gates once as part of pytest.
 
 The workflow defines jobs, not branch-protection requirements. Required checks
@@ -360,7 +360,7 @@ implementation.
 `frontend/src/test/setup.ts` sets Testing Library's `asyncUtilTimeout` to 3000 ms
 for the whole suite. The library default is 1000 ms of wall clock. The full unit
 suite runs as four Vitest workers on a 16-core runner that also runs the backend
-and Tauri jobs, so one `findBy*` or `waitFor` can wait on a React update while its
+and desktop jobs, so one `findBy*` or `waitFor` can wait on a React update while its
 worker has no CPU and fail on scheduling rather than on behaviour (#328).
 
 The budget is a wait limit, not an assertion. Every query still has to reach its

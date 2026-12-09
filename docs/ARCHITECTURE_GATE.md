@@ -12,7 +12,7 @@
 | G3 | `review_tasks` 的写 SQL 只能出现在 `app/storage` | 已实现，基线为空 |
 | G6 | `app` 内**显式的模块级 import 语句**不得成环 | 已实现，基线为空 |
 | G8 | `sqlite3.connect(` 只能出现在 `app/storage` | 已实现，基线为空 |
-| G9 | 前端除约定 Transport（`lib/desktop-api.ts`）与 `*.d.ts` 外，不得 import `@tauri-apps/api*`，也不得引用 `window.__TAURI__` / `globalThis.__TAURI__` | 已实现，基线为空 |
+| G9 | 壳接触面唯一：全仓代码（`.ts/.tsx/.js/.jsx/.mjs/.cjs`，含 `*.d.ts`）不得出现 `@tauri-apps*`（含 `import('@tauri-apps/' + x)` 这类运行期拼接），也不得引用 `window.__TAURI__` / `globalThis.__TAURI__`；`frontend/src/lib/desktop-api.ts` 与 `*.d.ts` **都不再例外**；`frontend/package.json` 与 `package-lock.json` 的 `@tauri-apps*` 必须零命中 | 已实现，基线为空 |
 | G10 | `app/api` 不得依赖 `app/storage` | 已实现，14 条登记例外（6 个模块 / 14 个导入点，见 `ARCHITECTURE_CONTRACT.md` §4.1，只许收缩） |
 | G11 | `app/**/*.py` 物理行数预算：未登记文件 ≤800 行；登记文件不得超过 `architecture_baseline_g11.json` 的当前行数上限（20 个文件，只许收缩；拆分后变小或删除无需改基线） | 已实现，20 条历史债务 |
 | G12 | Agent 子进程的显式 `env` 必须由 `app/services/agent/child_env.py` 的 `child_environment()` 生成 | 已实现，无豁免 |
@@ -239,7 +239,7 @@ key 为 `<模块相对路径> -> <所在函数>`；同一函数内多处按行�
 `backend/tests/architecture_gate_support.py`；各规则的 `detect_*` 与测试在`backend/tests/test_architecture_gate_*.py`：
 
 - `detect_<rule>(root: Path) -> list[Violation]` 是纯函数；`root` 是包含 `app`
-  包的目录（本仓库的 `backend/`；G9 例外，指向 `frontend/src`）。这个形状本身就是身份：
+  包的目录（本仓库的 `backend/`；G9 例外，指向仓库根）。这个形状本身就是身份：
   `detect_` 前缀 + 首个参数标注 `Path` + 返回 `list[Violation]` 即「这是一个机检模块」，覆盖集合
   自检（见「运行」）按它识别机检文件。
 - 每条规则必须带负向测试：把同一个函数指向 `tmp_path` 下的合成目录树，证明注入
@@ -370,10 +370,14 @@ G17 的棘轮同样不是原因文本，而是「模块 → 允许保留的比�
   `from sqlite3 import connect [as Y]; Y(...)`。`getattr(sqlite3, "connect")`、经
   `importlib`/`exec` 取得、或先把工厂另存别名（`open_db = sqlite3.connect; open_db(...)`）
   再调用的写法都看不到；扫描范围是 `root/app`，测试与 `scripts/` 天然在范围外。
-- G9 是**文本级导入扫描**，只挡常见直连：运行期拼接的模块名（`import('@tauri-apps/' + 'api/core')`、
-  `import(someVar)`）、计算出的 specifier、以及通过别名间接取全局（`const g = window; g.__TAURI__`、
-  `window[key]`）都覆盖不到；注释会被先剥离（注释里的包名不会误报），但字符串字面量里
-  只是提到包名仍会命中。它不能替代架构审查。
+- G9 是**文本级扫描**，扫描范围是全仓代码（`node_modules`/`dist`/`build`/`.venv`/`.logs`/`target`
+  与 `frontend/scripts/`、`.claude/` 下的浏览器驱动不在内——后者是 C12 的 WebDriver 通道，归
+  M7）。它挡的是：写成字面量的包名（静态/动态 import、require、re-export）、**以
+  `@tauri-apps/` 开头的字面量**（所以 `import('@tauri-apps/' + module)` 与
+  `` import(`@tauri-apps/api/${m}`) `` 都会命中）、以及三种 `__TAURI__` 全局写法。它挡不住：
+  完全由片段拼出的包名（`const p = '@tauri'`）、从数据里读出的 specifier、通过别名间接取全局
+  （`const g = window; g.__TAURI__`）、`window[key]`。注释会被先剥离（注释里的包名不会误报），
+  但字符串字面量里只是提到包名仍会命中。它不能替代架构审查。
 - G10 只挡**导入**，不挡导入之后的行为。已经在基线里的模块继续在 API 层写裸 SQL、开可写
   连接或自持事务，门禁看不见（对应 `ARCHITECTURE_CONTRACT.md` §4.2 的未清偿债务，靠评审）。
   粒度也是「一条 import 语句一条边」，不是「一个符号一条边」：`from app.storage.database

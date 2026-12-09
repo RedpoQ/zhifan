@@ -2,13 +2,13 @@
  * Native window title, derived from the same route→title table the shell uses.
  *
  * The title is cosmetic: it must never affect navigation, and it must be a
- * silent no-op in a browser build (vite dev, jsdom tests). The actual Tauri
- * call lives in `desktop-api.ts`, the single allowed Tauri exit (gate G9).
+ * silent no-op in a browser build (vite dev, jsdom tests). The actual host
+ * call lives in `desktop-api.ts`, the single allowed shell exit (gate G9).
  */
 
 import { useEffect } from 'react'
 
-import { isTauri, setWindowTitle } from './desktop-api'
+import { isDesktopMode, setWindowTitle } from './desktop-api'
 import { pageTitleForPath } from './routes'
 
 const APP_NAME = '知返'
@@ -34,7 +34,7 @@ export async function applyWindowTitle(
   pathname: string,
   deps: WindowTitleDeps = {},
 ): Promise<void> {
-  if (!(deps.isDesktop ?? isTauri)) return
+  if (!(deps.isDesktop ?? isDesktopMode())) return
   try {
     await (deps.setTitle ?? setWindowTitle)(windowTitleForPath(pathname))
   } catch {

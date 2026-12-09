@@ -15,7 +15,9 @@ Omarchy Linux is the primary development environment for:
 - backend development;
 - frontend development;
 - tests; and
-- Tauri Linux development validation.
+- desktop host validation: `go vet`, `go test`, and the Windows cross-build of
+  `desktop/` (the Go host's window needs GTK 4 and WebKitGTK 6.0, which this machine
+  does not install; a window run is a Windows action).
 
 ### Current Verified Linux Baseline
 
@@ -24,29 +26,33 @@ Omarchy Linux is the primary development environment for:
 | OS | Omarchy `4.0.3-1` |
 | Python | `3.12.14` via mise |
 | Node | `24.21.0` via mise |
-| Rust | `1.98.1` stable via rustup |
+| Go | `1.27.3` from the official tarball, `GOROOT=$HOME/.local/go1.27.3` |
+| `go tool mygo` | `1.0.0-beta.6` (the `tool` directive of `desktop/go.mod`) |
 
-The corresponding toolchain ranges are Python `3.12.x`, Node `24.x`, and Rust
-`stable`. npm checks the supported Node major on install. The frontend wrapper
+The corresponding toolchain ranges are Python `3.12.x`, Node `24.x`, and Go
+`1.27.3`. npm checks the supported Node major on install. The frontend wrapper
 also checks the minimum version pinned in [`.node-version`](../.node-version).
 
-Validation provenance:
+Two baselines live here, and only the second one is current.
 
-- Validation date: `2026-09-15`;
-- commit SHA: `0247be7a3f4560a6a8cb8eeea746ff9311916cca`.
+**Historical baseline, Tauri era** (provenance only; the Rust shell is retired by
+#653, so these numbers cannot be reproduced):
 
-The validation summary is:
+- Validation date: `2026-09-15`; commit SHA
+  `0247be7a3f4560a6a8cb8eeea746ff9311916cca`;
+- backend `472 passed`, frontend `68 passed`, Rust `10 passed`, lint/build `PASS`,
+  Tauri Linux build `PASS`.
 
-- backend: `472 passed`;
-- frontend: `68 passed`;
-- Rust: `10 passed`;
-- lint: `PASS`;
-- build: `PASS`;
-- Tauri Linux build: `PASS`.
+**Current baseline, Go host** (measured `2026-12-09`, `6e2d1d34` + #653):
 
-These results are the current verified Linux baseline. For a new change, use
-the applicable gates in [`TEST_GATE.md`](TEST_GATE.md) and report the checks
-actually run.
+- `bash scripts/verify.sh desktop`: `go vet ./...` clean, `go test ./...`
+  `119 passed in 9 packages`, Windows cross-build produced a
+  `17,711,104`-byte `zhifan-desktop.exe`;
+- frontend: `npm test` `217 files / 2273 tests passed`;
+- `python3 scripts/check_version_consistency.py` `passed`.
+
+For a new change, use the applicable gates in [`TEST_GATE.md`](TEST_GATE.md) and
+report the checks actually run.
 
 ## 本地开发反馈循环
 
@@ -55,13 +61,13 @@ actually run.
 | 场景 | 入口 | 改完看到结果 |
 | --- | --- | --- |
 | 业务前后端开发（浏览器） | `scripts/dev-backend.sh` + `frontend` 里 `npm run dev` | CSS/React 热更新、Python 自动重载 |
-| 桌面开发（真实 Tauri 窗口） | 上面两个 + Windows 上 `scripts/dev-desktop.ps1` | 同上，窗口是真实 Tauri，不重打包 |
+| 桌面开发（真实 MyGo 窗口） | 上面两个 + `desktop/scripts/dev.ps1`（`go tool mygo dev`） | 前端走 Vite HMR；改 Go 由 `mygo dev` 重建并重启窗口，不重打包 |
 | 正式发布 | `scripts/package_windows_portable.ps1` | 只在发布门禁执行 |
 
 ### 桌面开发模式怎么生效
 
-窗口默认走 IPC，连 Rust 自己拉起的后端子进程；那条链路把后端生命周期绑在窗口上，
-改 Python 就得重启应用。设置 `VITE_DEV_BACKEND_URL`（`dev-desktop.ps1` 会设）后：
+窗口默认走 IPC，连宿主自己拉起的后端子进程（`desktop/backend.go`）；那条链路把后端
+生命周期绑在窗口上，改 Python 就得重启应用。设置 `VITE_DEV_BACKEND_URL` 后：
 
 - 窗口改用 HTTP 直连开发后端（`lib/dev-backend.ts`）、启动门禁读该后端的 `/health`；
 - React/CSS 由 Vite HMR 推送；
@@ -70,18 +76,20 @@ actually run.
 
 未设置该变量时行为与正式包完全一致（IPC，shell 托管子进程）。
 
-`dev-desktop.ps1` 额外处理两件本机事实：rustup 默认宿主是
-`x86_64-pc-windows-gnu`（链接不了这个 crate，脚本固定 MSVC），以及
-`beforeDevCommand` 会再起一个 Vite 与 WSL 侧 5173 抢端口（脚本用 config override 关掉）。
+`desktop/scripts/dev.ps1` 额外处理两件本机事实：Go 工具链在 WSL（脚本把仓库映射回
+WSL 路径并在那里跑 `go tool mygo dev`），以及开发态必须显式传
+`ZHIFAN_HOST_MODE=dev`（宿主未设置时按发布态启动，会去找内置前端而不是 Vite）。
+重建/重启归属 `mygo dev`，脚本自己不实现第二套生命周期。
 
-### 实测（2026-12-05，WSL 后端 + WSL Vite + Windows Tauri 窗口）
+### 实测（2026-12-05，WSL 后端 + WSL Vite + Windows 窗口；前端/HMR 与 Python 两行
+仍是当天测得，Go 重建一行取自 `desktop/README.md` 的同机测量）
 
 | 改动 | 改造后 | 改造前（打包链路） |
 | --- | --- | --- |
 | 改 CSS（`globals.css`） | 6–31 ms 热更新到窗口 | 12–18 min（重打包 + 装包 + 重启窗口） |
 | 改 React（`GoalsPage.tsx`） | 27 ms 热更新到窗口 | 同上 |
 | 改 Python（`document_processor.py` 上传上限 10MB→24MB） | 773 ms 后新规则可服务（同一 20.6MB 上传：413 → 200） | 同上 |
-| 改 Rust（`src-tauri`） | 增量编译 0.9 s（首次 10.4 s） | 同上 |
+| 改 Go（`desktop/`） | 窗口回来 2.9–3.1 s（重建 1.9–2.0 s + 页面就绪 0.7 s） | 同上 |
 
 同一轮里 CUA 直接在开发窗口完成真实业务操作（新建目标「开发循环探针目标」并出现在「全部目标」），
 未打包；ego-browser 在 `http://127.0.0.1:5173` 上读到同一份热更新结果。
@@ -93,7 +101,8 @@ actually run.
 Windows is used for release validation of:
 
 - Windows Desktop;
-- the Tauri Windows build with the MSVC toolchain; and
+- the Go host's Windows build (`desktop/`, cross-compiled with the pinned Go) and the
+  packaged executable; and
 - portable release artifact verification.
 
 This role does not make Windows the primary backend or frontend development
