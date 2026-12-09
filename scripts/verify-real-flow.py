@@ -662,13 +662,13 @@ def _capability(http: Http, seconds: float = 120.0) -> tuple[bool, str, object]:
 
 
 def _configure_provider(
-    http: Http, base_url: str, api_key: str, model: str
+    http: Http, base_url: str, api_key: str, model: str, name: str = "real-flow"
 ) -> tuple[bool, str, object]:
     status, body = http.request(
         "POST",
         "/api/agent/providers",
         {
-            "name": "real-flow",
+            "name": name,
             "baseUrl": base_url,
             "models": [{"id": model, "name": model}],
             "currentModelId": model,
@@ -688,7 +688,7 @@ def _configure_provider(
         status, listing = http.request("GET", "/api/agent/providers")
         if status < 400 and isinstance(listing, dict):
             for row in listing.get("providers") or []:
-                if row.get("name") == "real-flow":
+                if row.get("name") == name:
                     provider_id = row.get("id")
                     break
     status, active = http.request(

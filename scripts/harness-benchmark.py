@@ -23,9 +23,10 @@ its four sub-scores are the gateway's, read from its Context page (it exposes no
 API for them) -- this script writes ``context-windows.json`` naming the six agent
 ids whose cards to read. Everything else here is a recorded fact.
 
-Usage (from the task worktree):
+Usage (from the task worktree). ``-u`` matters: without it a redirected run prints
+nothing for ten minutes, because stdout is block-buffered.
 
-  bash scripts/backend-python.sh "$PWD/scripts/harness-benchmark.py" \
+  bash scripts/backend-python.sh -u "$PWD/scripts/harness-benchmark.py" \
       --api-key-prefix magpie-zhifan-bench \
       --gateway http://192.168.208.1:3425 \
       --gateway-admission-key "$(cat ~/.magpie-wsl-key)" \
@@ -52,7 +53,9 @@ import subprocess
 import sys
 import time
 import urllib.parse
+import urllib.request
 import uuid
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 
@@ -148,6 +151,8 @@ class Scenario:
         self.unit_id: str | None = None
         self.runs: list[str] = []
         self.tool_calls: list[dict[str, Any]] = []
+        self.started_at = 0.0
+        self.ended_at = 0.0
 
     # -- record one step -------------------------------------------------
     def step(self, name: str, kind: str, fn: Callable[[Step], None]) -> bool:
@@ -156,7 +161,10 @@ class Scenario:
         step.started = time.time()
         try:
             fn(step)
-        except Exception as exc:  # a failed step is evidence, not a crash
+        except (Exception, SystemExit) as exc:
+            # A failed step is evidence, not a crash. ``SystemExit`` is here on
+            # purpose: the launcher this driver reuses reports a dead backend by
+            # raising it, and letting it through would end the whole run.
             step.ok = False
             step.detail = f"{type(exc).__name__}: {exc}"
         finally:
@@ -191,34 +199,18 @@ class Scenario:
 # ---------------------------------------------------------------------------
 
 
-def configure_provider(http, *, name: str, base_url: str, api_key: str, model: str) -> str:
-    status, body = http.request(
-        "POST",
-        "/api/agent/providers",
-        {
-            "name": name,
-            "baseUrl": base_url,
-            "models": [{"id": model, "name": model}],
-            "currentModelId": model,
-            "authMode": "api_key",
-            "apiKey": api_key,
-        },
-    )
-    if status >= 400:
-        raise RuntimeError(f"create-provider -> HTTP {status}: {body}")
-    provider_id = body.get("id") or body.get("providerId") or (body.get("provider") or {}).get("id")
-    if not provider_id:
-        status, listing = http.request("GET", "/api/agent/providers")
-        for row in (listing.get("providers") or []) if isinstance(listing, dict) else []:
-            if row.get("name") == name:
-                provider_id = row.get("id")
-                break
-    if not provider_id:
-        raise RuntimeError("create-provider: no provider id in the answer")
-    status, active = http.request("PUT", "/api/agent/active-provider", {"providerId": provider_id})
-    if status >= 400:
-        raise RuntimeError(f"activate-provider -> HTTP {status}: {active}")
-    return provider_id
+def configure_provider(http, *, name: str, base_url: str, api_key: str, model: str) -> dict[str, Any]:
+    """Create and activate the provider, through the real-flow driver's own helper.
+
+    That helper also reads ``/api/agent/capability``, so an unreachable provider is
+    reported once here instead of six times as six failed scenarios.
+    """
+
+    ok, detail, payload = VF._configure_provider(http, base_url, api_key, model, name=name)
+    if not ok:
+        raise RuntimeError(f"provider not usable: {detail}")
+    provider_id = (payload.get("provider") or {}).get("id") if isinstance(payload, dict) else None
+    return {"providerId": provider_id, "detail": detail}
 
 
 def thread_from(body: dict[str, Any]) -> tuple[str | None, str | None]:
@@ -266,6 +258,25 @@ def learning_context(http, thread_id: str) -> dict[str, Any]:
 
 TERMINAL_STATES = {"completed", "failed", "cancelled", "interrupted"}
 
+#: How long one coach run may take before the driver stops waiting. ``main`` sets
+#: it from ``--run-timeout``; every run goes through here so it cannot drift.
+RUN_TIMEOUT = 420.0
+
+
+def _skill_name(args: Any) -> str | None:
+    """The skill a ``skill`` tool call names, from either argument shape."""
+
+    payload: Any = args
+    if isinstance(args, str):
+        try:
+            payload = json.loads(args)
+        except ValueError:
+            return None
+    if isinstance(payload, dict):
+        name = payload.get("name") or payload.get("skill") or payload.get("skillName")
+        return str(name) if name else None
+    return None
+
 
 def _collect_events(http, run_id: str, after: int = 0) -> tuple[list[dict[str, Any]], int]:
     """Every event so far, and the cursor to resume from."""
@@ -295,7 +306,7 @@ def drive_run(
     teaching_mode: str | None = None,
     thread_id: str | None = None,
     context: dict[str, Any] | None = None,
-    timeout: float = 420.0,
+    timeout: float | None = None,
     confirm: bool = False,
 ) -> dict[str, Any]:
     """One coach run, polled to an end, with its events collected.
@@ -306,6 +317,7 @@ def drive_run(
     a business tool call is asking about.
     """
 
+    budget = RUN_TIMEOUT if timeout is None else timeout
     if thread_id is not None:
         stamp = dict((learning_context(http, thread_id).get("stamp") or {}))
         payload_context: dict[str, Any] = dict(stamp)
@@ -332,7 +344,7 @@ def drive_run(
     confirmed: set[str] = set()
     events: list[dict[str, Any]] = []
     cursor = 0
-    deadline = time.time() + timeout
+    deadline = time.time() + budget
     detail: dict[str, Any] = created
     while time.time() < deadline:
         status, detail = http.request("GET", f"/api/agent/runs/{run_id}")
@@ -359,6 +371,7 @@ def drive_run(
         if detail.get("state") in TERMINAL_STATES:
             break
         time.sleep(2)
+    abandoned = detail.get("state") not in TERMINAL_STATES
 
     if not events:
         events, cursor = _collect_events(http, run_id, 0)
@@ -374,6 +387,10 @@ def drive_run(
             entry = calls.setdefault(key, {"run": run_id, "tool": None, "ok": None, "result": None})
             entry["tool"] = entry["tool"] or payload.get("tool")
             args = payload.get("arguments")
+            # The full value is parsed for the skill name first: truncating before
+            # parsing turns a real skill call into "no skill loaded" (a 400-char
+            # argument list would raise and be dropped).
+            entry["skillName"] = _skill_name(args)
             entry["arguments"] = (
                 json.dumps(args, ensure_ascii=False)[:400] if isinstance(args, dict)
                 else (args[:400] if isinstance(args, str) else None)
@@ -389,6 +406,10 @@ def drive_run(
     return {
         "runId": run_id,
         "state": detail.get("state"),
+        # a run the driver stopped waiting for is still executing, so its later
+        # requests land in whatever window comes next: say so instead of letting
+        # the following step absorb them silently.
+        "abandoned": abandoned,
         "finishReason": detail.get("finishReason"),
         "errorCode": detail.get("errorCode"),
         "conversationId": detail.get("conversationId"),
@@ -411,30 +432,36 @@ def answer_keys(data_root: Path, item: dict[str, Any]) -> tuple[str | None, str 
     """``(correct key, a wrong key)`` read from the isolated database, read-only.
 
     The pack read deliberately carries no answer key, so the driver reads its own
-    data root instead of asking the product to reveal one. Nothing is written; a
-    missing row is reported as a missing row, never guessed.
+    data root instead of asking the product to reveal one. This mirrors the rule
+    ``scripts/verify-real-flow.py`` already uses: no options or no declared answer
+    is reported as missing, and a "wrong" key is one that is not among the correct
+    ones -- a question with two correct answers must not hand back a second one.
     """
 
     question_id = str(item.get("questionId") or "")
     db_path = data_root / "index" / "zhifan.sqlite3"
     if not question_id or not db_path.exists():
         return None, None
-    connection = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=20)
+    try:
+        connection = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=20)
+    except sqlite3.Error:
+        return None, None
     try:
         row = connection.execute(
             "SELECT options_json, correct_answers_json FROM questions WHERE id = ?;",
             (question_id,),
         ).fetchone()
+    except sqlite3.Error:
+        return None, None
     finally:
         connection.close()
     if row is None:
         return None, None
-    options = json.loads(row[0] or "[]")
-    correct = json.loads(row[1] or "[]") or []
-    keys = [o.get("key") if isinstance(o, dict) else str(o) for o in options]
-    right = str(correct[0]) if correct else (keys[0] if keys else None)
-    miss = next((key for key in keys if key != right), None)
-    return right, miss
+    options = [str(option.get("key") if isinstance(option, dict) else option) for option in json.loads(row[0] or "[]")]
+    correct = [str(key) for key in json.loads(row[1] or "[]")]
+    if not options or not correct:
+        return None, None
+    return correct[0], next((key for key in options if key not in correct), None)
 
 
 def submit_item(http, thread_id: str, item: dict[str, Any], *, key: str | None) -> dict[str, Any]:
@@ -580,16 +607,14 @@ def scenario_skill(http, sc: Scenario, args) -> None:
     for index, (mode, prompt) in enumerate(SKILL_TURNS, start=1):
         def turn(step: Step, mode=mode, prompt=prompt) -> None:
             result = drive_run(http, sc, text=prompt, teaching_mode=mode, thread_id=sc.thread_id)
-            names: list[str] = []
-            for call in sc.tool_calls:
-                if call.get("run") != result["runId"] or call.get("tool") != "skill":
-                    continue
-                raw = call.get("arguments") or ""
-                try:
-                    names.append(json.loads(raw).get("name") or "")
-                except (ValueError, AttributeError):
-                    names.append("")
-            loaded.extend([n for n in names if n])
+            names = [
+                call["skillName"]
+                for call in sc.tool_calls
+                if call.get("run") == result["runId"]
+                and call.get("tool") == "skill"
+                and call.get("skillName")
+            ]
+            loaded.extend(names)
             step.ok = result["state"] == "completed" and bool(result["text"].strip())
             step.detail = (
                 f"mode={mode} run={result['runId'][:14]} state={result['state']} "
@@ -622,19 +647,27 @@ def scenario_artifact(http, sc: Scenario, args) -> None:
         artifact = body.get("artifact") or {}
         document = artifact.get("document") or {}
         html = document.get("html") or ""
-        measured = html.count('id="msg-')
+        # Both counts come from the same reading the real-flow driver uses: the
+        # data node the iframe itself consumes, and the nodes it rendered.
+        demo = (VF._explainer_data(html).get("demo") or {})
+        messages = demo.get("messages") or []
+        rendered = html.count('id="msg-')
         step.ok = body.get("status") == "generated" and body.get("provenance") == "model"
         step.detail = (
             f"status={body.get('status')} provenance={body.get('provenance')} "
-            f"id={artifact.get('artifactId') or artifact.get('id')} demoShape={document.get('demoShape') or '-'} "
-            f"messages={measured} fallback={body.get('demoFallbackReason') or '-'}"
+            f"id={artifact.get('artifactId') or artifact.get('id')} "
+            f"demoShape={document.get('demoShape') or '-'} messages={len(messages)} "
+            f"rendered={rendered} fallback={body.get('demoFallbackReason') or '-'}"
         )
         sc.facts["artifact"] = {
             "status": body.get("status"),
             "provenance": body.get("provenance"),
             "id": artifact.get("artifactId") or artifact.get("id"),
             "kind": artifact.get("kind"),
-            "messages": measured,
+            "demoShape": document.get("demoShape"),
+            "messages": len(messages),
+            "renderedNodes": rendered,
+            "fallbackReason": body.get("demoFallbackReason"),
         }
 
     sc.step("explainer", "direct", explainer)
@@ -682,6 +715,8 @@ def scenario_practice(http, sc: Scenario, args) -> None:
         if not items:
             raise RuntimeError("no pack item to answer")
         right, _miss = answer_keys(args.data_root, items[0])
+        if right is None:
+            raise RuntimeError(f"no committed answer key for item {items[0].get('questionId')}")
         reply = submit_item(http, sc.thread_id, items[0], key=right)
         sc.facts["answerCorrect"] = {
             "result": reply.get("result"),
@@ -697,6 +732,10 @@ def scenario_practice(http, sc: Scenario, args) -> None:
         items = sc.facts.get("_items") or []
         target = items[1] if len(items) > 1 else items[0]
         _right, miss_key = answer_keys(args.data_root, target)
+        if miss_key is None:
+            raise RuntimeError(
+                f"item {target.get('questionId')} offers no verifiably wrong option"
+            )
         reply = submit_item(http, sc.thread_id, target, key=miss_key)
         review = reply.get("review") or {}
         sc.facts["answerWrong"] = {
@@ -819,176 +858,321 @@ def scenario_long(http, sc: Scenario, args, *, restart: Callable[[], None]) -> N
 # ---------------------------------------------------------------------------
 
 
-def gateway_rows(gateway: str, admission_key: str | None, identity_key: str, limit: int = 600):
-    """Every request the gateway recorded for one identity key, newest first."""
+def _epoch(stamp: Any) -> float | None:
+    """A gateway timestamp as epoch seconds, offset included.
+
+    The gateway writes local time with its offset; the driver runs elsewhere. Both
+    halves used to compare wall-clock text and drop the offset, which turns a
+    timezone difference into "this scenario made no requests" with no error.
+    """
+
+    if not isinstance(stamp, str) or not stamp:
+        return None
+    try:
+        return datetime.fromisoformat(stamp).timestamp()
+    except ValueError:
+        return None
+
+
+def gateway_rows(api_base: str, identity_key: str, limit: int = 600) -> tuple[list[dict[str, Any]], str]:
+    """Every request the gateway recorded for one identity, oldest first.
+
+    ``api_base`` is the same base the provider was configured with -- including
+    the admission path when the gateway is on another machine -- so reading the
+    record cannot take a different route than making the traffic did.
+    """
 
     query = urllib.parse.urlencode({"limit": limit})
-    url = f"{gateway.rstrip('/')}/v1/magpie/usage/requests?{query}"
-    request = urllib.request.Request(url, headers={"accept": "application/json"})
+    request = urllib.request.Request(
+        f"{api_base}/magpie/usage/requests?{query}", headers={"accept": "application/json"}
+    )
     request.add_header("Authorization", f"Bearer {identity_key}")
-    if admission_key:
-        request.add_header("x-api-key", admission_key)
     try:
         with urllib.request.urlopen(request, timeout=60) as response:
             body = json.loads(response.read().decode())
-    except Exception as exc:  # the gateway not reachable is evidence too
+    except Exception as exc:  # a gateway we cannot read is evidence, not silence
         return [], f"{type(exc).__name__}: {exc}"
-    return body.get("rows") or [], ""
+    rows = [row for row in (body.get("rows") or []) if isinstance(row, dict)]
+    rows.sort(key=lambda row: _epoch(row.get("t")) or 0.0)
+    return rows, ""
+
+
+def _number(value: Any) -> float | None:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number
+
+
+def _median(values: list[float]) -> float | None:
+    return statistics.median(values) if values else None
 
 
 def summarise(sc: Scenario, rows: list[dict[str, Any]]) -> dict[str, Any]:
-    """Per-path facts from the gateway's rows, plus this run's own steps."""
+    """Path facts from the gateway's rows, with every row in exactly one place.
 
-    def as_int(value: Any) -> int:
-        try:
-            return int(value or 0)
-        except (TypeError, ValueError):
-            return 0
+    Each row is attributed to the single step whose window holds it (the later
+    step wins when two windows touch). Everything else is counted as
+    ``unattributed`` rather than folded into a path, and the three counts must add
+    up to the rows this agent produced -- so one row can never be reported as both
+    a coach call and a direct call.
+    """
 
-    def split(kind: str) -> list[dict[str, Any]]:
-        picks: list[dict[str, Any]] = []
-        for row in rows:
-            if row.get("agent") != sc.agent:
-                continue
-            stamp = (row.get("t") or "")[:19]
-            for step in sc.steps:
-                if step.kind != kind:
-                    continue
-                if step.started == 0.0:
-                    continue
-                if _iso(step.started - 2) <= stamp <= _iso(step.ended + 3):
-                    picks.append(row)
-                    break
-        return picks
+    own = [row for row in rows if row.get("agent") == sc.agent]
+    # ordered here, not by the caller: "起步" is the first row in time, and the
+    # gateway's own ordering is not part of what this function was promised.
+    own.sort(key=lambda row: _epoch(row.get("t")) or 0.0)
+    # A stable identity key keeps its whole day. This run is the part inside its
+    # own start and end; everything else is reported as ``beforeThisRun`` so the
+    # table still accounts for every row without mixing two runs into one number.
+    if sc.started_at and sc.ended_at:
+        in_run = [
+            row for row in own
+            if (stamp := _epoch(row.get("t"))) is not None
+            and sc.started_at - 5.0 <= stamp <= sc.ended_at + 5.0
+        ]
+    else:
+        in_run = own
+    earlier = len(own) - len(in_run)
+    windows = [
+        (step, step.started - 1.0, step.ended + 1.0)
+        for step in sc.steps
+        if step.kind in {"coach", "direct", "probe"} and step.started and step.ended
+    ]
+    by_step: dict[int, list[dict[str, Any]]] = {}
+    unattributed: list[dict[str, Any]] = []
+    for row in in_run:
+        stamp = _epoch(row.get("t"))
+        if stamp is None:
+            unattributed.append(row)
+            continue
+        candidates = [item for item in windows if item[1] <= stamp <= item[2]]
+        if not candidates:
+            unattributed.append(row)
+            continue
+        step = max(candidates, key=lambda item: item[0].started)[0]
+        by_step.setdefault(id(step), []).append(row)
+
+    def path_rows(kind: str) -> list[dict[str, Any]]:
+        picked: list[dict[str, Any]] = []
+        for step in sc.steps:
+            if step.kind == kind:
+                picked.extend(by_step.get(id(step), []))
+        return picked
 
     def path_facts(picks: list[dict[str, Any]]) -> dict[str, Any]:
-        tokens = [as_int(r.get("in")) for r in picks]
-        cache = sum(as_int(r.get("cache_read")) for r in picks)
-        prompt = sum(tokens)
-        millis = [as_int(r.get("ms")) for r in picks if as_int(r.get("ms"))]
-        sessions = {r.get("session") for r in picks if r.get("session")}
-        growth = [
-            tokens[i] - tokens[i - 1] for i in range(1, len(tokens)) if tokens[i] > tokens[i - 1]
+        # The gateway splits one prompt into what it had to send (``in``) and what
+        # came from cache (``cache_read``). The context size is the sum; ``in``
+        # alone is not a smaller prompt, it is the uncached part of a bigger one.
+        tokens: list[float] = []
+        uncached = 0
+        for row in picks:
+            fresh = _number(row.get("in"))
+            if fresh is None:
+                continue
+            cached = _number(row.get("cache_read")) or 0
+            tokens.append(fresh + cached)
+            uncached += fresh
+        cache = sum(
+            number for number in (_number(row.get("cache_read")) for row in picks) if number is not None
+        )
+        prompt = uncached
+        deltas = [tokens[i] - tokens[i - 1] for i in range(1, len(tokens))]
+        millis = [
+            number for number in (_number(row.get("ms")) for row in picks) if number is not None
         ]
-        parts: dict[str, int] = {}
+        parts: dict[str, float] = {}
         for row in picks:
             for name, value in (row.get("up_parts") or {}).items():
-                parts[name] = parts.get(name, 0) + as_int(value)
+                amount = _number(value)
+                if amount is not None:
+                    parts[name] = parts.get(name, 0) + amount
         return {
             "requests": len(picks),
-            "sessions": len(sessions),
-            "initialContext": tokens[0] if tokens else None,
-            "typicalContext": int(statistics.median(tokens)) if tokens else None,
-            "maxContext": max(tokens) if tokens else None,
-            "turnGrowthMedian": int(statistics.median(growth)) if growth else None,
+            "sessions": len({row.get("session") for row in picks if row.get("session")}),
+            "tokenSamples": len(tokens),
+            "initialContext": _round(tokens[0]) if tokens else None,
+            "typicalContext": _round(_median(tokens)),
+            "maxContext": _round(max(tokens)) if tokens else None,
+            # signed on purpose: dropping shrinking turns hides trimming
+            "turnGrowthMedian": _round(_median(deltas)),
+            "turnGrowthNet": _round(tokens[-1] - tokens[0]) if len(tokens) > 1 else None,
+            "turnGrowthMax": _round(max(deltas)) if deltas else None,
             "cacheHitRate": round(cache / (cache + prompt), 4) if (cache + prompt) else None,
-            "latencyMedianMs": int(statistics.median(millis)) if millis else None,
-            "latencyP90Ms": int(statistics.quantiles(millis, n=10)[-1]) if len(millis) >= 10 else (
-                max(millis) if millis else None
-            ),
-            "statuses": _counts(as_int(r.get("status")) for r in picks),
-            "stops": _counts(r.get("stop") for r in picks),
+            "latencySamples": len(millis),
+            "latencyMedianMs": _round(_median(millis)),
+            "latencyP90Ms": _round(_p90(millis)),
+            "statuses": _counts(row.get("status") for row in picks),
+            "stops": _counts(row.get("stop") for row in picks),
             "promptPartsBytes": parts,
         }
 
-    started = [step.started for step in sc.steps if step.started]
-    ended = [step.ended for step in sc.steps if step.ended]
-    low, high = (_iso(min(started) - 5), _iso(max(ended) + 5)) if started else ("", "")
-    own = [
-        row for row in rows
-        if row.get("agent") == sc.agent and low <= (row.get("t") or "")[:19] <= high
-    ]
-    coach = split("coach")
-    direct = split("direct")
+    coach = path_rows("coach")
+    direct = path_rows("direct")
     return {
         "coach": path_facts(coach),
         "direct": path_facts(direct),
-        "allRequests": path_facts(own),
+        "unattributed": path_facts(unattributed),
+        "attributed": len(coach) + len(direct) + len(unattributed),
+        "inThisRun": len(in_run),
+        "beforeThisRun": earlier,
         "rowsForThisAgent": len(own),
         "rowsReturnedByGateway": len(rows),
     }
 
 
+def _round(value: float | None) -> int | None:
+    return None if value is None else int(round(value))
+
+
+def _p90(millis: list[float]) -> float | None:
+    """The 90th percentile, and when the sample is too small, the sample says so.
+
+    Below ten samples an interpolated quantile is not a percentile, so the maximum
+    is reported instead: ``latencySamples`` sits next to it in every table.
+    """
+
+    if not millis:
+        return None
+    if len(millis) < 10:
+        return max(millis)
+    return statistics.quantiles(millis, n=10)[-1]
+
+
 def _counts(values) -> dict[str, int]:
     out: dict[str, int] = {}
     for value in values:
-        key = str(value)
+        key = "none" if value is None else str(value)
         out[key] = out.get(key, 0) + 1
     return dict(sorted(out.items()))
 
 
 def tool_facts(sc: Scenario) -> dict[str, Any]:
-    proposed = [c for c in sc.tool_calls if c.get("ok") is not None]
-    ok = [c for c in proposed if c.get("ok") is True]
+    """Settled calls, and the proposals that never came back, kept apart.
+
+    A proposal the runtime never answered is not a success. Counting only settled
+    calls in the denominator would make a runtime that drops calls look better.
+    """
+
+    settled = [call for call in sc.tool_calls if call.get("ok") is not None]
+    unsettled = [call for call in sc.tool_calls if call.get("ok") is None]
+    ok = [call for call in settled if call.get("ok") is True]
     errors = [
-        {"tool": c.get("tool"), "result": c.get("result")}
-        for c in proposed
-        if c.get("ok") is not True
+        {"tool": call.get("tool"), "result": call.get("result")} for call in settled
+        if call.get("ok") is not True
     ]
-    by_tool = _counts(c.get("tool") or "?" for c in proposed)
     return {
-        "calls": len(proposed),
+        "calls": len(settled),
         "ok": len(ok),
-        "successRate": round(len(ok) / len(proposed), 4) if proposed else None,
-        "byTool": by_tool,
-        "errors": errors[:10],
+        "unsettled": len(unsettled),
+        "successRate": round(len(ok) / len(settled), 4) if settled else None,
+        "byTool": _counts(call.get("tool") or "?" for call in settled),
+        "errors": errors,
     }
 
 
-# ---------------------------------------------------------------------------
-# persistence facts straight from the isolated data root
-# ---------------------------------------------------------------------------
+def table_counts(data_root: Path) -> dict[str, int]:
+    """Row counts of the tables this driver reads, for one data root."""
 
-
-def persistence_facts(data_root: Path, thread_id: str | None) -> dict[str, Any]:
     db = data_root / "index" / "zhifan.sqlite3"
     if not db.exists():
-        return {"db": "missing"}
-    facts: dict[str, Any] = {"db": str(db.name)}
+        return {}
     try:
         connection = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=10)
-        connection.row_factory = sqlite3.Row
+    except sqlite3.Error:
+        return {}
+    try:
         tables = [
             row[0]
             for row in connection.execute(
                 "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name"
             )
         ]
-        facts["tables"] = len(tables)
-        for table in (
-            "agent_runs", "agent_events", "answer_attempts", "artifacts",
-            "practice_pack_items", "study_thread_checkpoints",
-        ):
-            if table not in tables:
-                continue
-            facts[table] = connection.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
-        if thread_id and "study_thread_checkpoints" in tables:
-            facts["threadCheckpoints"] = connection.execute(
-                "SELECT COUNT(*) FROM study_thread_checkpoints WHERE thread_id = ?", (thread_id,)
-            ).fetchone()[0]
-        if "agent_runs" in tables:
-            facts["agentRunsByState"] = {
-                row[0]: row[1]
-                for row in connection.execute(
-                    "SELECT state, COUNT(*) FROM agent_runs GROUP BY state ORDER BY state"
-                )
-            }
-        if "agent_events" in tables:
-            facts["agentEventsByType"] = {
-                row[0]: row[1]
-                for row in connection.execute(
-                    "SELECT type, COUNT(*) FROM agent_events GROUP BY type ORDER BY type"
-                )
-            }
+        return {
+            table: connection.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+            for table in ("agent_runs", "run_events", "artifacts", "questions", "answer_attempts",
+                          "study_thread_checkpoints", "review_tasks")
+            if table in tables
+        }
+    except sqlite3.Error:
+        return {}
+    finally:
         connection.close()
+
+
+def persistence_facts(
+    data_root: Path,
+    sc: Scenario,
+    before: dict[str, int],
+) -> dict[str, Any]:
+    """What this scenario itself persisted.
+
+    Two kinds of fact, labelled as such: rows joined to this scenario's own run ids
+    or thread id, and the change in whole-table counts across the scenario (the
+    attempt tables carry neither). Nothing here is a running total handed over as
+    if it were this scenario's own.
+    """
+
+    db = data_root / "index" / "zhifan.sqlite3"
+    if not db.exists():
+        return {"db": "missing"}
+    facts: dict[str, Any] = {"db": db.name}
+    runs = list(sc.runs)
+    try:
+        connection = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=10)
+        connection.row_factory = sqlite3.Row
+        try:
+            tables = {
+                row[0] for row in connection.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                )
+            }
+            if runs and "agent_runs" in tables:
+                marks = ",".join("?" * len(runs))
+                facts["runs"] = connection.execute(
+                    f"SELECT COUNT(*) FROM agent_runs WHERE id IN ({marks})", runs
+                ).fetchone()[0]
+                facts["runStates"] = {
+                    row[0]: row[1] for row in connection.execute(
+                        f"SELECT state, COUNT(*) FROM agent_runs WHERE id IN ({marks}) "
+                        "GROUP BY state ORDER BY state",
+                        runs,
+                    )
+                }
+            if runs and "run_events" in tables:
+                marks = ",".join("?" * len(runs))
+                facts["runEvents"] = connection.execute(
+                    f"SELECT COUNT(*) FROM run_events WHERE run_id IN ({marks})", runs
+                ).fetchone()[0]
+                facts["runEventsByType"] = {
+                    row[0]: row[1] for row in connection.execute(
+                        f"SELECT type, COUNT(*) FROM run_events WHERE run_id IN ({marks}) "
+                        "GROUP BY type ORDER BY type",
+                        runs,
+                    )
+                }
+            if runs and "artifacts" in tables:
+                marks = ",".join("?" * len(runs))
+                facts["artifactRows"] = connection.execute(
+                    f"SELECT COUNT(*) FROM artifacts WHERE run_id IN ({marks})", runs
+                ).fetchone()[0]
+            if sc.thread_id and "study_thread_checkpoints" in tables:
+                facts["threadCheckpoints"] = connection.execute(
+                    "SELECT COUNT(*) FROM study_thread_checkpoints WHERE thread_id = ?",
+                    (sc.thread_id,),
+                ).fetchone()[0]
+        finally:
+            connection.close()
     except sqlite3.Error as exc:
         facts["error"] = f"{type(exc).__name__}: {exc}"
+    after = table_counts(data_root)
+    facts["tableDelta"] = {
+        table: after.get(table, 0) - before.get(table, 0)
+        for table in sorted(set(before) | set(after))
+        if after.get(table, 0) != before.get(table, 0)
+    }
     return facts
-
-
-# ---------------------------------------------------------------------------
-# main
-# ---------------------------------------------------------------------------
 
 
 def main() -> int:
@@ -1000,16 +1184,30 @@ def main() -> int:
         help="magpie's WSL key, when the gateway is on another machine: it rides in x-api-key "
         "while Authorization keeps the app identity",
     )
-    parser.add_argument("--api-key-prefix", default="magpie-zhifan-bench")
+    parser.add_argument(
+        "--api-key-prefix",
+        default="magpie-zhifan-bench",
+        help="identity prefix; each scenario appends its own name, so the six cards "
+        "stay separable",
+    )
     parser.add_argument("--model", default=os.environ.get("HARNESS_MODEL", "opencode-go/deepseek-v4.1-flash"))
     parser.add_argument("--fixture", type=Path, default=None)
     parser.add_argument("--dsh-bin", type=Path, default=Path.home() / ".cache/zf/dsh-linux/dsh")
     parser.add_argument("--port", type=int, default=0)
     parser.add_argument("--only", action="append", choices=SCENARIOS, default=None)
     parser.add_argument("--keep", action="store_true", help="leave the backend running")
-    parser.add_argument("--timeout", type=float, default=600.0)
+    parser.add_argument("--timeout", type=float, default=600.0, help="one HTTP call's budget")
+    parser.add_argument(
+        "--run-timeout",
+        type=float,
+        default=420.0,
+        help="one coach run's budget; a run still going when it expires is reported "
+        "as abandoned and its later requests land outside any step window",
+    )
     parser.add_argument("--out", type=Path, default=None)
     args = parser.parse_args()
+    global RUN_TIMEOUT
+    RUN_TIMEOUT = args.run_timeout
 
     chosen = tuple(args.only or SCENARIOS)
     stamp = time.strftime("%Y%m%d-%H%M%S")
@@ -1041,6 +1239,8 @@ def main() -> int:
     if args.dsh_bin.exists():
         env["ZHIFAN_DSH_BIN"] = str(args.dsh_bin)
         env["ZHIFAN_DSH_HOME"] = str(home / ".dsh")
+    else:
+        print(f"WARNING: agent runtime missing at {args.dsh_bin}; every coach run will fail")
 
     def spawn() -> subprocess.Popen:
         return subprocess.Popen(
@@ -1053,14 +1253,20 @@ def main() -> int:
     http = VF.Http(f"http://127.0.0.1:{port}", args.timeout)
 
     def stop() -> None:
+        if proc.poll() is not None:
+            return  # already reaped: its pid may now belong to someone else
         try:
             os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
-        except ProcessLookupError:
+        except (ProcessLookupError, PermissionError):
             return
         try:
             proc.wait(timeout=20)
         except subprocess.TimeoutExpired:
-            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+            try:
+                os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                return
+            proc.wait(timeout=20)
 
     def respawn() -> None:
         """Stop the backend and start it again on the same data root and port."""
@@ -1071,26 +1277,40 @@ def main() -> int:
         proc = spawn()
         VF.wait_health(http, proc)
 
-    base_url = f"{args.gateway.rstrip('/')}/v1"
+    api_base = f"{args.gateway.rstrip('/')}/v1"
     if args.gateway_admission_key:
-        base_url = f"{args.gateway.rstrip('/')}/{args.gateway_admission_key}/v1"
+        api_base = f"{args.gateway.rstrip('/')}/{args.gateway_admission_key}/v1"
+
+    if args.api_key_prefix.rstrip("-") in {"magpie-zhifan", "magpie"}:
+        raise SystemExit(
+            "BLOCKED: --api-key-prefix would make benchmark traffic share the product's "
+            "own agent identity, so the two could no longer be told apart."
+        )
 
     results: list[dict[str, Any]] = []
     failures = 0
+    started_at = time.time()
     try:
         VF.wait_health(http, proc)
         print(f"backend  http://127.0.0.1:{port}  data={data}")
-        print(f"gateway  {args.gateway}  model={args.model}")
+        print(f"gateway  {args.gateway.rstrip('/')}  model={args.model}")
         for name in chosen:
             key = f"{args.api_key_prefix}-{name}"
             sc = Scenario(name, key, args.model)
             print(f"\n## {name} — {SCENARIO_TITLES[name]}")
-            configure_provider(
-                http, name=f"bench-{name}", base_url=base_url, api_key=key, model=args.model
-            )
+            before = table_counts(data)
+            sc.started_at = time.time()
+
+            def setup(step: Step) -> None:
+                setup_result = configure_provider(
+                    http, name=f"bench-{name}", base_url=api_base, api_key=key, model=args.model
+                )
+                sc.facts["provider"] = setup_result
+                step.ok = True
+                step.detail = setup_result["detail"]
 
             def probe(step: Step, key=key) -> None:
-                measured = probe_models(base_url, key)
+                measured = probe_models(api_base, key)
                 step.ok = measured.get("status") == 200
                 step.detail = (
                     f"status={measured.get('status')} models={measured.get('models')} "
@@ -1098,6 +1318,14 @@ def main() -> int:
                 ).strip()
                 sc.facts["probe"] = measured
 
+            sc.step("provider", "local", setup)
+            if not sc.steps[-1].ok:
+                sc.ended_at = time.time()
+                # without a usable provider every later step would fail for the
+                # same reason; record the scenario and move on.
+                results.append(_collect(args, sc, data, api_base, before))
+                failures += 1
+                continue
             sc.step("probe", "probe", probe)
             if name == "free":
                 scenario_free(http, sc, args)
@@ -1111,22 +1339,52 @@ def main() -> int:
                 scenario_practice(http, sc, args)
             elif name == "long":
                 scenario_long(http, sc, args, restart=respawn)
-            rows, note = gateway_rows(args.gateway, args.gateway_admission_key, key)
-            entry = sc.as_dict()
-            entry["gateway"] = summarise(sc, rows)
-            entry["gatewayNote"] = note
-            entry["tools"] = tool_facts(sc)
-            entry["persistence"] = persistence_facts(data, sc.thread_id)
+            sc.ended_at = time.time()
+            entry = _collect(args, sc, data, api_base, before)
             results.append(entry)
-            if sc.failed():
+            if entry["failedSteps"] or entry["gatewayNote"]:
                 failures += 1
     finally:
+        # Evidence is written before the backend is stopped: an abort halfway
+        # through must not discard the scenarios that already ran.
+        _write_evidence(out, results, args, port, chosen, data, api_base, started_at)
         if args.keep:
             print(f"\nbackend left running: pid={proc.pid} port={port} log={log_path}")
         else:
             stop()
         log.flush()
 
+    print(f"\nevidence {out}")
+    return min(failures, 120)
+
+
+def _collect(args, sc: Scenario, data: Path, api_base: str, before: dict[str, int]) -> dict[str, Any]:
+    """Everything this scenario's own records say, read once, joined by name."""
+
+    rows, note = gateway_rows(api_base, sc.key)
+    entry = sc.as_dict()
+    entry["gateway"] = summarise(sc, rows)
+    entry["gatewayNote"] = note
+    entry["tools"] = tool_facts(sc)
+    entry["persistence"] = persistence_facts(data, sc, before)
+    if note:
+        print(f"  NOTE  gateway read failed: {note}")
+    unattributed = entry["gateway"]["unattributed"]["requests"]
+    if unattributed:
+        print(f"  NOTE  {unattributed} row(s) fell outside every step window")
+    return entry
+
+
+def _write_evidence(
+    out: Path,
+    results: list[dict[str, Any]],
+    args,
+    port: int,
+    chosen: tuple[str, ...],
+    data: Path,
+    api_base: str,
+    started_at: float,
+) -> None:
     (out / "scenarios.json").write_text(
         json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8"
     )
@@ -1136,9 +1394,11 @@ def main() -> int:
                 "note": "Read the Context page (用量 → 上下文) for each agent below; the gateway "
                 "exposes no API for its score. Product traffic is 'zhifan'; each benchmark "
                 "scenario is its own agent so the six are separable.",
-                "agents": [entry["agent"] for entry in results],
+                "agents": [f"{args.api_key_prefix}-{name}".removeprefix("magpie-") for name in chosen],
                 "window": "今天 / 7 天 as the run's stamp requires",
-                "stamp": stamp,
+                "stamp": time.strftime("%Y%m%d-%H%M%S", time.localtime(started_at)),
+                "apiBase": api_base,
+                "dataRoot": str(data),
             },
             ensure_ascii=False,
             indent=2,
@@ -1146,8 +1406,16 @@ def main() -> int:
         encoding="utf-8",
     )
     (out / "summary.md").write_text(_markdown(results, args, port), encoding="utf-8")
-    print(f"\nevidence {out}")
-    return min(failures, 120)
+
+
+def _cell(value: Any) -> str:
+    """One table cell: a missing value says so, and a dict is written out, not repr'd."""
+
+    if value is None:
+        return "—"
+    if isinstance(value, dict):
+        return " ".join(f"{key}×{count}" for key, count in value.items())
+    return str(value)
 
 
 def _markdown(results: list[dict[str, Any]], args, port: int) -> str:
@@ -1155,13 +1423,15 @@ def _markdown(results: list[dict[str, Any]], args, port: int) -> str:
         "# Harness Benchmark V1 — 本次运行",
         "",
         f"- 时间：{time.strftime('%Y-%m-%d %H:%M:%S')}",
-        f"- 模型：`{args.model}`　网关：`{args.gateway}`（每个场景一个身份键）",
+        f"- 模型：`{args.model}`　网关：`{args.gateway.rstrip('/')}`（每个场景一个身份键）",
         f"- 后端：`http://127.0.0.1:{port}`，独立数据根",
         "",
         "## 场景 × 指标（数字全部来自网关自己的记录与本产品自己的持久化）",
         "",
-        "| 场景 | 路径 | 请求 | 会话 | 初始 | 典型 | 最大 | 每轮增长 | 缓存命中 | 中位耗时 | 状态 |",
-        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+        "每行只统计落在该场景自己步骤时间窗内的请求；一条请求只会算进一条路径。",
+        "",
+        "| 场景 | 路径 | 请求 | 会话 | 起步 | 典型 | 最大 | 每轮增长（中位） | 净增长 | 最大单跳 | 缓存命中 | 中位耗时 | p90 | 状态 |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
     for entry in results:
         for path in ("coach", "direct"):
@@ -1169,56 +1439,102 @@ def _markdown(results: list[dict[str, Any]], args, port: int) -> str:
             if not facts["requests"]:
                 continue
             lines.append(
-                "| {sc} | {path} | {req} | {sess} | {init} | {typ} | {mx} | {grow} | {cache} | {ms}ms | {status} |".format(
+                "| {sc} | {path} | {req} | {sess} | {init} | {typ} | {mx} | {grow} | {net} | {jump} | {cache} | {ms} | {p90} | {status} |".format(
                     sc=entry["scenario"],
                     path=path,
                     req=facts["requests"],
                     sess=facts["sessions"],
-                    init=facts["initialContext"],
-                    typ=facts["typicalContext"],
-                    mx=facts["maxContext"],
-                    grow=facts["turnGrowthMedian"],
+                    init=_cell(facts["initialContext"]),
+                    typ=_cell(facts["typicalContext"]),
+                    mx=_cell(facts["maxContext"]),
+                    grow=_cell(facts["turnGrowthMedian"]),
+                    net=_cell(facts["turnGrowthNet"]),
+                    jump=_cell(facts["turnGrowthMax"]),
                     cache="—" if facts["cacheHitRate"] is None else f"{facts['cacheHitRate'] * 100:.1f}%",
-                    ms=facts["latencyMedianMs"],
-                    status=facts["statuses"],
+                    ms=f"{(facts['latencyMedianMs'] or 0)}ms",
+                    p90=f"{(facts['latencyP90Ms'] or 0)}ms ({facts['latencySamples']} 样本)",
+                    status=_cell(facts["statuses"]),
                 )
             )
+    lines += ["", "## 每条请求都归了类", "",
+              "「更早」= 同一身份键在本次运行开始之前就有的请求（稳定的键会累积当天流量）；"
+              "「未归属」= 在本次运行内，但不在任何步骤时间窗内。",
+              "",
+              "| 场景 | 该身份请求 | 本次运行 | 更早 | 教练 | 直连 | 未归属 | 网关返回行数 |",
+              "| --- | --- | --- | --- | --- | --- | --- | --- |"]
+    for entry in results:
+        gateway = entry["gateway"]
+        lines.append(
+            f"| {entry['scenario']} | {gateway['rowsForThisAgent']} | {gateway['inThisRun']} | "
+            f"{gateway['beforeThisRun']} | {gateway['coach']['requests']} | "
+            f"{gateway['direct']['requests']} | {gateway['unattributed']['requests']} | "
+            f"{gateway['rowsReturnedByGateway']} |"
+        )
+
     lines += ["", "## 工具调用与完成率", "",
-              "| 场景 | 步骤 | 工具调用 | 成功 | 成功率 | 按工具 | 未完成步骤 |",
-              "| --- | --- | --- | --- | --- | --- | --- |"]
+              "| 场景 | 步骤 | 已回话调用 | 成功 | 成功率 | 未回话 | 按工具 | 未完成步骤 |",
+              "| --- | --- | --- | --- | --- | --- | --- | --- |"]
     for entry in results:
         tools = entry["tools"]
         lines.append(
-            "| {sc} | {steps} | {calls} | {ok} | {rate} | {by} | {failed} |".format(
+            "| {sc} | {steps} | {calls} | {ok} | {rate} | {unsettled} | {by} | {failed} |".format(
                 sc=entry["scenario"],
                 steps=len(entry["steps"]),
                 calls=tools["calls"],
                 ok=tools["ok"],
                 rate="—" if tools["successRate"] is None else f"{tools['successRate'] * 100:.0f}%",
-                by=tools["byTool"],
+                unsettled=tools["unsettled"],
+                by=_cell(tools["byTool"]) or "—",
                 failed=", ".join(entry["failedSteps"]) or "—",
             )
         )
+        for error in tools["errors"]:
+            lines.append(f"|  |  |  |  |  |  | `{error['tool']}`: {error['result']} |  |")
+
     lines += ["", "## 连接探针（单独计量，不进上面的请求数）", "",
               "| 场景 | 状态 | 可见模型 | 耗时 |", "| --- | --- | --- | --- |"]
     for entry in results:
         measured = entry["facts"].get("probe") or {}
         lines.append(
-            f"| {entry['scenario']} | {measured.get('status')} | {measured.get('models')} | {measured.get('ms')}ms |"
+            f"| {entry['scenario']} | {_cell(measured.get('status'))} | "
+            f"{_cell(measured.get('models'))} | {_cell(measured.get('ms'))}ms |"
         )
 
-    lines += ["", "## 持久化证据", ""]
+    lines += ["", "## 持久化证据", "",
+              "「本次场景新增」是场景开始与结束时的全表计数差；其余按本场景自己的 run id 或 thread id 精确统计。", "",
+              "| 场景 | 本场景 run | run 状态 | run 事件 | 工件行 | 线程检查点 | 本次场景新增 |",
+              "| --- | --- | --- | --- | --- | --- | --- |"]
     for entry in results:
-        lines.append(f"- `{entry['scenario']}`: {entry['persistence']}")
+        facts = entry["persistence"]
+        lines.append(
+            "| {sc} | {runs} | {states} | {events} | {artifacts} | {checkpoints} | {delta} |".format(
+                sc=entry["scenario"],
+                runs=_cell(facts.get("runs")),
+                states=_cell(facts.get("runStates")),
+                events=_cell(facts.get("runEvents")),
+                artifacts=_cell(facts.get("artifactRows")),
+                checkpoints=_cell(facts.get("threadCheckpoints")),
+                delta=_cell(facts.get("tableDelta")),
+            )
+        )
+        if facts.get("error"):
+            lines.append(f"|  |  |  |  |  |  | {facts['error']} |")
+
+    notes = [entry for entry in results if entry.get("gatewayNote")]
     lines += [
         "",
         "## 说明",
         "",
         "- `coach` = DSH 教练 run 时间窗内的请求；`direct` = 直连生成调用（讲解工件/题包）时间窗内的请求。",
-        "- 连接探针走 `GET /v1/models`，网关不为它记请求行，所以不在本表的请求数里；探针次数与延迟见下方。",
+        "- 每轮增长（中位）与净增长都包含缩短的那几轮：只取正增长会把历史裁剪藏起来。",
+        "- 连接探针走 `GET /v1/models`，网关不为它记请求行，所以不在上表的请求数里；探针次数与延迟见下方。",
         "- Context Score 与四项子分由网关按 agent 计算，仅在其 Context 页可见；本次要读的六个 agent 名字写在 `context-windows.json`。",
-        "",
     ]
+    if notes:
+        lines += ["", "**网关读取失败**（本次这些场景没有网关侧数字，不是 0）：", ""]
+        for entry in notes:
+            lines.append(f"- `{entry['scenario']}`: {entry['gatewayNote']}")
+    lines.append("")
     return "\n".join(lines)
 
 
