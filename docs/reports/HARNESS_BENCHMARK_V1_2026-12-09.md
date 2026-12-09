@@ -94,7 +94,22 @@ loopback 网关接受任意 token；跨主机时走 `/<wsl-key>/v1` 路径准入
 | long | 21 | 1 | 4,754 | 7,399 | 12,315 | +896 | +1,759 | 1,943 | 77.9% | 9.3s | 17.1s | 21×200 |
 | practice | — | — | — | — | — | — | — | — | — | — | — | 该场景无教练调用 |
 
-六次教练路径没有任何非 200。停止原因（`stop` / `tool_calls`）在 `scenarios.json` 每行里。
+教练路径没有任何非 200。停止原因按路径计数（`stop` / `tool_calls`）记在 `scenarios.json`
+每条的 `gateway.coach.stops` 里，没有逐行的停止原因。
+
+每条请求的去向（稳定身份键会累积当天流量，所以「更早」不为零）：
+
+| 场景 | 该身份请求 | 本次运行 | 更早 | 教练 | 直连 | 未归属 |
+| --- | --- | --- | --- | --- | --- | --- |
+| free | 29 | 4 | 25 | 4 | 0 | 0 |
+| material | 21 | 4 | 17 | 4 | 0 | 0 |
+| skill | 50 | 9 | 41 | 9 | 0 | 0 |
+| artifact | 20 | 3 | 17 | 2 | 1 | 0 |
+| practice | 6 | 1 | 5 | 0 | 1 | 0 |
+| long | 83 | 21 | 62 | 21 | 0 | 0 |
+
+本次运行 = 教练 + 直连 + 未归属，六个场景的未归属都是 0：没有一条请求被算进两条路径，也没有一条
+被悄悄留在外面。
 
 ### 2.2 直连路径（不经过 DSH，单独看）
 
@@ -121,7 +136,7 @@ loopback 网关接受任意 token；跨主机时走 `/<wsl-key>/v1` 路径准入
 | `zhifan-bench-skill` | 50·6 | 89 | 优秀 | 24/35 | 25/25 | 20/20 | 20/20 | 5.7K | 8.8K | 3.4K | +840 | 62.65% |
 | `zhifan-bench-artifact` | 20·13 | 81 | 良好 | 16/35 | 25/25 | 20/20 | 20/20 | 4.8K | 9.2K | 3.6K | +3.1K | 40.94% |
 | `zhifan-bench-practice` | 6·6 | 71 | 良好 | **6/35** | 25/25 | 20/20 | 20/20 | 671 | 671 | 69 | — | 15.90% |
-| `zhifan-bench-long` | 82·5 | 92 | 优秀 | 28/35 | 25/25 | 20/20 | 19/20 | 6.5K | 8.8K | 3.5K | +952 | 71.56% |
+| `zhifan-bench-long` | 83·5 | 92 | 优秀 | 28/35 | 25/25 | 20/20 | 19/20 | 6.5K | 8.8K | 3.5K | +952 | 71.56% |
 | `zhifan`（产品） | 23·11 | 88 | 优秀 | 23/35 | 25/25 | 20/20 | 20/20 | 5.3K | 9K | 3.5K | +2.1K | 60.28% |
 
 提示词构成（同一批身份）：
@@ -135,6 +150,9 @@ loopback 网关接受任意 token；跨主机时走 `/<wsl-key>/v1` 路径准入
 | practice | 10% | — | — | — | — | — | 90% |
 | long | 34% | 13% | 2% | 2% | — | 7% | 43% |
 | `zhifan` | 32% | 13% | 2% | 2% | — | 8% | 42% |
+
+`zhifan-bench-long` 的请求数：卡在 23:34 显示 82，同一身份在请求行里已经是 83；差 1 行是这次
+读取之后才入账的，两张表并不矛盾，只是读的时刻不同。
 
 读法：**六个身份没有一个拿到缓存满分**，全部落在 6/35–28/35。掉得最狠的是两条一次性直连路径
 （`practice` 6/35、`artifact` 16/35），其余四个教练身份在 23–28/35 之间。两次读数之间六个身份
@@ -151,7 +169,7 @@ loopback 网关接受任意 token；跨主机时走 `/<wsl-key>/v1` 路径准入
 | artifact | 2 | 2 | 100% | 1 | `artifact_create`×1、`note_create`×1 |
 | practice | 0 | — | — | 0 | — |
 | long | 14 | 11 | 79% | 0 | `artifact_create`×7、`study_thread_suggest_practice`×2、`skill`×5 |
-| **合计** | **26** | **25** | **96.2%** | **1** | |
+| **合计** | **26** | **23** | **88.5%** | **1** | |
 
 `long` 的三次失败都是同一类：教练要生成练习题工件，`artifact_create` 拒绝，理由分别是
 `检查题的可见题干与标准文本答案无法建立一致契约。`（两次）与 `every correct key must name a declared option`。
@@ -170,12 +188,12 @@ loopback 网关接受任意 token；跨主机时走 `/<wsl-key>/v1` 路径准入
 
 | 场景 | 本场景 run | run 事件 | 工件行 | 本次场景新增 | 教学产出 |
 | --- | --- | --- | --- | --- | --- |
-| free | 2 completed | 23 | 2 | agent_runs×2、artifacts×2 | 两轮引导式追问 + 一张工件 |
-| material | 2 completed | 12 | 0 | agent_runs×2 | 两轮材料陪学 |
-| skill | 3 completed | 22 | 1 | agent_runs×3、artifacts×1、questions×1 | 三种模式各一轮，三轮都加载了对应 Skill |
-| artifact | 1 completed | 12 | 1 | agent_runs×1、artifacts×2 | 讲解工件 `generated`/`model`、7 条报文节点且与渲染节点数一致；笔记落库 |
-| practice | — | — | — | answer_attempts×2、questions×2 | 题包 3 题；答对不排复习，答错排复习并给 `dueAt` |
-| long | 7 completed | 47 | 2 | agent_runs×7、artifacts×2、questions×1 | 六轮追问 + 重启后继续一轮 |
+| free | 2 completed | 12 | 0 | agent_runs×2、run_events×12 | 两轮引导式追问（本轮教练没有落工件） |
+| material | 2 completed | 12 | 0 | agent_runs×2、run_events×12 | 两轮材料陪学 |
+| skill | 3 completed | 29 | 2 | agent_runs×3、artifacts×2、questions×1、run_events×29 | 三种模式各一轮，三轮都加载了对应 Skill，并落 2 张工件 |
+| artifact | 1 completed | 12 | 1 | agent_runs×1、artifacts×2、run_events×12 | 讲解工件 `generated`/`model`、7 条报文节点且与渲染节点数一致；确认后笔记与工件落库 |
+| practice | — | — | — | answer_attempts×2、questions×3 | 题包 3 题；答对不排复习，答错排复习并给 `dueAt` |
+| long | 7 completed | 67 | 4 | agent_runs×7、artifacts×4、questions×1、run_events×67 | 六轮追问 + 重启后继续一轮，落 4 张工件 |
 
 跨重启恢复（`long`）：
 
@@ -205,7 +223,8 @@ loopback 网关接受任意 token；跨主机时走 `/<wsl-key>/v1` 路径准入
    逐轮中位数仍只有 +896——历史在增长，但不是每轮成倍增长。
 4. **练习题工件会被工具拒绝**：`long` 里 7 次 `artifact_create` 有 3 次被拒，理由是检查题的
    题干与答案无法建立一致契约。这是模型与工具契约之间的落差，不是运行时故障。
-5. **跨重启没有额外成本**：重启后的第一轮与重启前的会话一致，起步仍回到 4,7K 量级。
+5. **跨重启沿用同一会话，没有重新预热**：重启后那一轮的三次请求分别是 7,842、9,362、6,513 token，
+   比该场景的起步（4,754，重启前第一轮）更高——线程的上下文被延续下来，不是从零重建。
 6. **`direct_answer` 的 Skill 加载不稳定**：三次运行里两次加载 `guided-explanation`、一次没加载。
 
 ## 4. 优化候选（下一阶段，本轮不实施）
@@ -217,7 +236,7 @@ loopback 网关接受任意 token；跨主机时走 `/<wsl-key>/v1` 路径准入
 | 1 | 直连生成的提示词前缀稳定化（讲解工件、题包） | 两条直连路径缓存命中 0%，耗时 42.5s / 17.9s；`practice` 卡 6/35、`artifact` 卡 16/35 缓存子分 | 同一场景重跑，比对 `direct` 行的缓存命中率与耗时，以及这两张卡的缓存子分 |
 | 2 | 练习题工件工具的错误可操作化 | `long` 里 3/7 次 `artifact_create` 被拒，理由要求模型猜「一致契约」；工具成功率 79% | 重跑 `--only long`，比对工具成功率与 run 完成率；拒绝理由应指向具体缺什么 |
 | 3 | `direct_answer` 模式的 Skill 路由确定性 | 三次运行里 1 次未加载 Skill（本轮已加载） | 连跑 3 次 `--only skill`，统计第三格出现 Skill 的次数 |
-| 4 | 起步 4.5K 的系统提示词与工具面体积 | 五个教练场景起步都在 4,479–4,758，占总窗口的 60%–100% | 重跑任意场景，比对起步值与提示词构成里的「系统提示词」占比 |
+| 4 | 起步 4.5K 的系统提示词与工具面体积 | 五个教练场景起步都在 4,479–4,758，等于各自典型窗口的 64%–89%（`long` 0.64、`free` 0.89） | 重跑任意场景，比对起步值与提示词构成里的「系统提示词」占比 |
 | 5 | 长会话身份的可靠性 19/20 | `zhifan-bench-long` 卡可靠性 19/20，而本轮 21 次请求全是 200 | 先按 §5 的办法取一次窗口干净的读数，确认它是否真的复现；未复现就不算问题 |
 
 候选 2 的证据比候选 1 弱一档：它只在一个场景、一次运行里出现三次，属于同一类失败，不是随机噪声，
@@ -233,9 +252,9 @@ loopback 网关接受任意 token；跨主机时走 `/<wsl-key>/v1` 路径准入
    缓存是唯一主要失分项），但 `practice`、`artifact` 的缓存子分随一次性直连调用次数摆动。
    要比较两个 Harness 版本，应当各跑多次取中位，而不是各跑一次。
 3. **探针不进请求明细**：`GET /v1/models` 不写 usage 行，所以探针只有本驱动测到的延迟。
-4. **会话数偏多**：`artifact` 卡显示 13 个会话而本轮只有 3 个 run——讲解工件这类无 `conversationId`
-   的直连调用由网关按提示词开场哈希自行归并（PR #672 已记录的限制），本报告 §2.1 的会话数取自
-   请求行里的 `session` 字段，不受这条限制影响。
+4. **会话数偏多**：`artifact` 卡显示 13 个会话，而本轮这个身份只有 3 条请求（2 条教练 + 1 条直连）
+   ——讲解工件这类无 `conversationId` 的直连调用由网关按提示词开场哈希自行归并（PR #672 已记录的
+   限制），本报告 §2.1 的会话数取自请求行里的 `session` 字段，不受这条限制影响。
 5. **单一模型、单一供应商、单机（WSL）**：换模型或换平台需要重跑，不能外推。
 6. **本轮 4 次尝试**：前三次是为了修驱动本身（行归属、时间窗、token 口径），只有
    `20261209-231827` 这次被当作基线；更早的运行只影响 §2.4 的当天汇总，不影响 §2.1–§2.3。
@@ -244,6 +263,15 @@ loopback 网关接受任意 token；跨主机时走 `/<wsl-key>/v1` 路径准入
 
 基线运行的原始证据在任务 worktree 的 `.logs/harness-benchmark/20261209-231827/`
 （git-ignored，未入库）：`scenarios.json`、`summary.md`、`context-windows.json`、`backend.log`、`data/`、`home/`。
+
+报告里的每个表格数字都能用同一目录下的 `check-report.py` 对着 `scenarios.json` 重算一遍：
+
+```bash
+bash scripts/backend-python.sh "$PWD/.logs/harness-benchmark/20261209-231827/check-report.py"
+```
+
+它检查 §2.1 的教练行、§2.2 的直连行、§2.5 的工具合计与 §2.6 的持久化行；输出 `checked 6 scenario(s)`
+且没有 `PROBLEM` 行，就说明报告与被引用的证据一致。
 
 可复核性：`scenarios.json` 每条事实带时间戳，能对上 `backend.log` 的请求行与
 `data/index/zhifan.sqlite3` 的行；`summary.md` 的「每条请求都归了类」表给出该身份请求、本次运行、

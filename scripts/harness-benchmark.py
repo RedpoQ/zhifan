@@ -372,6 +372,15 @@ def drive_run(
             break
         time.sleep(2)
     abandoned = detail.get("state") not in TERMINAL_STATES
+    if abandoned:
+        # A run still executing when its budget ran out keeps making requests, and
+        # those land in whatever step is open next. Saying so is the difference
+        # between "the next step was busy" and "we stopped looking".
+        scenario.facts.setdefault("abandonedRuns", []).append(run_id)
+        print(
+            f"  NOTE  run {run_id} still {detail.get('state')} after {budget:.0f}s; "
+            "its later requests can land in the next step's window"
+        )
 
     if not events:
         events, cursor = _collect_events(http, run_id, 0)
@@ -1201,8 +1210,8 @@ def main() -> int:
         "--run-timeout",
         type=float,
         default=420.0,
-        help="one coach run's budget; a run still going when it expires is reported "
-        "as abandoned and its later requests land outside any step window",
+        help="one coach run's budget; a run still going when it expires is reported as "
+        "abandoned, and its remaining requests can land in the next step's window",
     )
     parser.add_argument("--out", type=Path, default=None)
     args = parser.parse_args()
@@ -1520,6 +1529,11 @@ def _markdown(results: list[dict[str, Any]], args, port: int) -> str:
         if facts.get("error"):
             lines.append(f"|  |  |  |  |  |  | {facts['error']} |")
 
+    abandoned = [
+        (entry["scenario"], entry["facts"]["abandonedRuns"])
+        for entry in results
+        if entry["facts"].get("abandonedRuns")
+    ]
     notes = [entry for entry in results if entry.get("gatewayNote")]
     lines += [
         "",
@@ -1530,6 +1544,10 @@ def _markdown(results: list[dict[str, Any]], args, port: int) -> str:
         "- 连接探针走 `GET /v1/models`，网关不为它记请求行，所以不在上表的请求数里；探针次数与延迟见下方。",
         "- Context Score 与四项子分由网关按 agent 计算，仅在其 Context 页可见；本次要读的六个 agent 名字写在 `context-windows.json`。",
     ]
+    if abandoned:
+        lines += ["", "**未被等待到结束的 run**（其后续请求可能落进下一步的时间窗）：", ""]
+        for name, runs in abandoned:
+            lines.append(f"- `{name}`: {', '.join(runs)}")
     if notes:
         lines += ["", "**网关读取失败**（本次这些场景没有网关侧数字，不是 0）：", ""]
         for entry in notes:
