@@ -60,6 +60,8 @@ WHERE d.file_name='resume-note.md' AND t.deleted_at IS NULL
       if ($closed -ne 'closed by CloseMainWindow') { throw "Expected a normal window close, got: $closed" }
       $null = Start-Host $ctx
       Open-Session $ctx
+      # Socket readiness precedes the initial WebView navigation; only poll a read until Home has mounted.
+      Wait-Page 'return !!document.querySelector("[data-testid=today-quick-start]")' 'Home on the restarted profile'
     }
     $resumed = Run-Stage 'homeContinueAndRead' { Invoke-ResumePage 'resume' }
     $after = Run-Stage 'checkRestoredFacts' { Read-LinkedNote }
