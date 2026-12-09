@@ -292,6 +292,32 @@ def test_a_wrong_answer_is_judged_and_enters_review(
     assert plan.marker["practiceQuestionId"] != question_id  # the answered one is excluded
 
 
+def test_a_coach_choice_submission_reaches_fsrs_once_by_its_attempt(
+    harness: Harness, db_path: Path
+) -> None:
+    """The option clicked on the coach's card is the attempt that scheduled review."""
+    artifact = harness.create_card(_practice_payload())
+    selection = {"kind": "choice", "selectedOptionKeys": ["B"]}
+    first = harness.submit(artifact, selection)["feedback"]["judgement"]
+    replay = harness.submit(artifact, selection)["feedback"]["judgement"]
+    assert first["result"] == "wrong"
+    assert replay["replayed"] and replay["attemptId"] == first["attemptId"]
+
+    # The scheduler owns its target; provenance is the attempt, not a
+    # requirement that its card ID be the question ID.
+    reviews = _rows(
+        db_path,
+        "SELECT a.id, a.question_id, a.user_answer, c.due_at "
+        "FROM fsrs_review_history h JOIN answer_attempts a ON a.id = h.attempt_id "
+        "JOIN fsrs_cards c ON c.id = h.card_id",
+    )
+    assert len(reviews) == 1
+    assert reviews[0]["id"] == first["attemptId"]
+    assert reviews[0]["question_id"] == artifact["practiceQuestionId"]
+    assert reviews[0]["user_answer"] == OPTIONS[1]["text"]
+    assert reviews[0]["due_at"] is not None
+
+
 def test_an_open_discussion_prompt_is_bound_and_explicitly_not_counted(
     harness: Harness, db_path: Path
 ) -> None:
@@ -327,6 +353,7 @@ def test_an_open_discussion_prompt_is_bound_and_explicitly_not_counted(
     assert feedback["blindSpot"] is None
 
     # Nothing was compared and nothing was scheduled.
+    assert _rows(db_path, "SELECT id FROM fsrs_review_history") == []
     assert _rows(db_path, "SELECT * FROM answer_attempts") == []
     assert _rows(db_path, "SELECT * FROM review_schedules") == []
     assert _rows(db_path, "SELECT * FROM weakness_items") == []
