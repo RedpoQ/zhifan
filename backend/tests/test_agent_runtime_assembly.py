@@ -398,6 +398,7 @@ def test_patch_maps_protocol_and_rejects_unknown_values(tmp_path: Path) -> None:
         snapshot(provider="Magpie 网关: main", model_id="auto/hy3", protocol="dsh-adapter"),
         route="zhifan",
         env_name="ZHIFAN_RUN_KEY_X",
+        run_id="run-1",
     )
     assert f'baseURL: "{GATEWAY}"' in text
     assert 'id: "auto/hy3"' in text
@@ -410,6 +411,7 @@ def test_patch_maps_protocol_and_rejects_unknown_values(tmp_path: Path) -> None:
             snapshot(protocol="anthropic"),
             route="zhifan",
             env_name="ZHIFAN_RUN_KEY_X",
+            run_id="run-1",
         )
     assert caught.value.code == "MODEL_CAPABILITY_UNSUPPORTED"
     assert "anthropic" in str(caught.value)
