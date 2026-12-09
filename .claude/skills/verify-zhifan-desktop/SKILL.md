@@ -64,6 +64,7 @@ description: 知返桌面（MyGo 宿主 + WebView2）真实应用验证。需要
 | `business` | `StartBackend` → `running+healthy`；`Desktop.IpcSend` 上的业务读、Markdown 导入、自由学习线程、回读、`provider_calls=0`、重启后两条事实仍在；页面自己是否走通同一条传输 | 否 |
 | `release` | 无 `e2e` tag 的构建没有 socket，驱动以「没有 e2e tag」明确失败 | 否 |
 | `parallel` | 两个实例同时跑，各自 stage/socket/session/profile/data 互不可见 | 否 |
+| `resume-note`（单独选择，不在 `all` 中） | 经真实 UI 导入资料、记笔记，重启后从首页找回 | 否 |
 
 ## 3. 三档产物：先分清你验证的是哪一档
 
@@ -82,7 +83,7 @@ description: 知返桌面（MyGo 宿主 + WebView2）真实应用验证。需要
 ```bash
 bash desktop/scripts/verify-windows.sh all                     # 全部旅程（含 11 条验收路径）
 bash desktop/scripts/verify-windows.sh shell business           # 指定旅程
-bash desktop/scripts/verify-windows.sh all -ReuseBuild          # 复用上一轮编译的 exe
+bash desktop/scripts/verify-windows.sh all -ReuseBuild          # 仅复用来源与舞台字节匹配的构建
 ```
 
 从 Windows：
@@ -99,7 +100,7 @@ pwsh -ExecutionPolicy Bypass -File desktop/scripts/verify-windows.ps1 -Journey s
 
 1. `go vet ./...`、`go build ./...`（linux），再交叉编译 `zhifan-desktop.exe`（`-tags e2e`）、
    `zhifan-desktop-release.exe`（无 tag）与 `mygo-automation.exe`。
-2. `frontend/dist` 缺失时 `npm run build`，整套字节拷进舞台；`backend/app` + `pyproject.toml` +
+2. 默认重新构建前端。显式 `-ReuseBuild` 才跳过编译：仅适用于同一 WSL 工作树及锁文件安装的未修改依赖；工作树来源和舞台内 dist、三个 exe 的字节摘要必须与上次成功构建一致（外部 Go workspace、本地替换依赖或自定义 Vite 环境不签发热复用凭据），否则去掉 `-ReuseBuild` 重跑；`backend/app` + `pyproject.toml` +
    `VERSION.json` 拷成舞台内的「仓库形状」（worker 从 `backend/app/version.py` 的 `parents[2]` 读版本清单）。
 3. 每次启动一个宿主进程：自己的 socket、session 名、WebView2 profile（每次启动一个新目录）、
    `APPDATA`/`LOCALAPPDATA`、`ZHIFAN_IPC_DATA_DIR`，并从环境里剔除 `*KEY*`/`*TOKEN*`/`*SECRET*`/`ZHIFAN_*` 等继承项。
