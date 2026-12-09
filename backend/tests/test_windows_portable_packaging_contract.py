@@ -13,53 +13,35 @@ def _source() -> str:
     return PACKAGE_SCRIPT.read_text(encoding="utf-8")
 
 
-def test_resolves_and_allows_only_supported_rust_host_targets() -> None:
+def test_builds_the_go_host_only_and_refuses_a_stale_executable() -> None:
     source = _source()
 
-    assert "rustc -vV" in source
-    assert "$hostLines.Count -ne 1" in source
-    assert '"x86_64-pc-windows-msvc"' in source
-    assert '"x86_64-pc-windows-gnu"' in source
-    assert "$allowedTargets -cnotcontains $targetTriple" in source
-    assert 'npx tauri build --no-bundle --target $targetTriple' in source
-    assert 'cargo metadata --no-deps --format-version 1' in source
-    assert '"target_directory"' in source
-    assert '$targetReleaseDir = Join-Path $cargoTargetDirectory "$targetTriple\\release"' in source
+    # One build path, one output. The Go host is cross-compiled for Windows with
+    # no cgo, and `-trimpath` keeps local paths out of the shipped binary.
+    assert 'Invoke-DesktopBuild -DesktopDir $desktopDir -Destination $releaseExe' in source
+    assert 'go build -trimpath -o build/zhifan-desktop-release.exe .' in source
+    assert 'GOOS=windows GOARCH=amd64 CGO_ENABLED=0' in source
+    assert '$releaseExe = Join-Path $desktopDir "build\\zhifan-desktop-release.exe"' in source
+    # The automation plugin must never ship: a tagged build would put a socket in
+    # the app a user installs (`desktop/README.md`).
+    assert "-tags e2e" not in source
+    # A stale executable means the build was skipped, and the package would ship
+    # old code.
     assert '$builtExe.LastWriteTime -lt $buildStartedAt.AddSeconds(-5)' in source
-    assert 'src-tauri\\target\\$targetTriple\\release' not in source
-    assert 'src-tauri\\target\\release\\zhifan-desktop.exe' not in source
+    assert 'throw "the build produced no executable at $releaseExe"' in source
 
 
-def test_loader_is_conditional_and_has_no_ambient_dll_fallback() -> None:
+def test_the_package_carries_the_built_frontend_and_no_ambient_dll_fallback() -> None:
     source = _source()
-    assert (
-        '$requiresStandaloneWebViewLoader = $targetTriple -ceq '
-        '"x86_64-pc-windows-gnu"'
-    ) in source
 
-    exe_assertion = 'Assert-PathExists -Path $releaseExe'
-    loader_condition = "if ($requiresStandaloneWebViewLoader)"
-    assert source.index(exe_assertion) < source.index(loader_condition, source.index(exe_assertion))
+    # The Go host serves `dist` from disk in release mode (`desktop/config.go`),
+    # so the staged package must carry it next to the executable.
+    assert 'Invoke-Robocopy -Source $frontendDist -Destination $stagingDist -IncludeBuiltFiles' in source
+    assert 'Assert-PathExists -Path (Join-Path $stagingDist "index.html")' in source
+    assert 'Assert-PathExists -Path (Join-Path $stagingDir "zhifan-desktop.exe")' in source
 
-    staging_contract = source.split(
-        exe_assertion, maxsplit=1
-    )[1].split(
-        'Copy-Item -LiteralPath $versionManifestPath', maxsplit=1
-    )[0]
-
-    assert re.search(
-        r"if \(\$requiresStandaloneWebViewLoader\)\s*\{\s*"
-        r"Assert-PathExists -Path \$webViewDll",
-        staging_contract,
-    )
-    assert re.search(
-        r"if \(\$requiresStandaloneWebViewLoader\)\s*\{\s*"
-        r"Copy-Item -LiteralPath \$webViewDll",
-        staging_contract,
-    )
-    assert "Get-ChildItem" not in staging_contract
-    assert "PATH" not in staging_contract
-
+    # Nothing is taken from an ambient location: no downloads directory, no
+    # browser installation, no PATH search for a loader.
     lower_source = source.casefold()
     for forbidden_location in (
         "cloudflare",
@@ -69,11 +51,7 @@ def test_loader_is_conditional_and_has_no_ambient_dll_fallback() -> None:
         "program files\\microsoft\\edge",
     ):
         assert forbidden_location not in lower_source
-
-    loader_path_assignment = (
-        '$webViewDll = Join-Path $targetReleaseDir "WebView2Loader.dll"'
-    )
-    assert source.count(loader_path_assignment) == 1
+    assert "WebView2Loader" not in source
 
 
 def test_candidate_and_release_gates_remain_in_the_packaging_script() -> None:
@@ -90,42 +68,46 @@ def test_candidate_and_release_gates_remain_in_the_packaging_script() -> None:
     assert '$tagCommit -cne $headCommit' in source
 
 
-def test_packaging_repair_does_not_change_version_metadata() -> None:
+def test_version_metadata_stays_consistent_across_manifests() -> None:
+    """The version lives in two manifests and a bump must move both.
+
+    This used to pin the literal `0.2.0-alpha.1`, which froze a repair PR's
+    scope but also failed every later bump for the wrong reason: it asserted a
+    value that a release is allowed to change. The durable rule is that
+    `VERSION.json` keeps its schema and the frontend claims the same version it
+    is packaged as.
+    """
     manifest = json.loads((ROOT / "VERSION.json").read_text(encoding="utf-8"))
 
-    assert manifest == {
-        "schemaVersion": 1,
-        "version": "0.2.0-alpha.1",
-        "channel": "alpha",
-        "displayVersion": "v0.2-alpha.1",
-    }
+    assert set(manifest) == {"schemaVersion", "version", "channel", "displayVersion"}
+    assert manifest["schemaVersion"] == 1
+    assert manifest["version"].strip()
+    assert manifest["displayVersion"].strip()
+
+    package = json.loads((ROOT / "frontend" / "package.json").read_text(encoding="utf-8"))
+    assert package["version"] == manifest["version"], (
+        "frontend/package.json and VERSION.json disagree; bump both or the packaged "
+        "app reports a version it was not built as"
+    )
     assert 'Join-Path $repoRoot "VERSION.json"' in _source()
 
 
-def test_cargo_eol_restore_requires_all_safety_gates_before_restore() -> None:
+def test_the_retired_rust_build_leaves_no_trace_in_the_packaging_script() -> None:
+    """#653: the Cargo/Tauri branch is gone, not merely bypassed.
+
+    A leftover `npx tauri build` or a `cargo metadata` probe would run against a
+    module that no longer exists, and the release entry point would fail late,
+    after the frontend build.
+    """
     source = _source()
-    diff_guard = source.split(
-        "function Assert-GitDiffEmpty", maxsplit=1
-    )[1].split("function Resolve-RustHostTarget", maxsplit=1)[0]
-    cleanup = source.split(
-        "function Restore-CargoTomlWorktreeIfSafe", maxsplit=1
-    )[1].split("function Get-RequiredManifestString", maxsplit=1)[0]
-    before_restore = cleanup.split("$restoreOutput", maxsplit=1)[0]
 
-    assert "$currentIndexBlob -cne $ExpectedIndexBlob" in before_restore
-    assert "$currentIndexBlob -cne $ExpectedHeadBlob" in before_restore
-    assert '"diff", "--cached", "--quiet"' in before_restore
-    assert '"hash-object", "--path=$RelativePath"' in before_restore
-    assert '"--ignore-space-at-eol", "--exit-code"' in before_restore
-    assert '$ErrorActionPreference = "Continue"' in diff_guard
-    assert "$ErrorActionPreference = $originalErrorActionPreference" in diff_guard
-    assert "--worktree --source=HEAD" in cleanup
-    assert "git checkout" not in cleanup
-    assert "git reset" not in cleanup
-
-    tauri_build = source.split(
-        "npx tauri build --no-bundle --target $targetTriple", maxsplit=1
-    )[1]
-    assert "finally" in tauri_build.split(
-        "Restore-CargoTomlWorktreeIfSafe", maxsplit=1
-    )[0]
+    for retired in ("cargo", "rustc", "RUSTFLAGS", "tauri build", "tauri.conf.json"):
+        assert retired.casefold() not in source.casefold(), retired
+    # The Python runtime organisation is what this script is still responsible
+    # for, so it must survive the removal.
+    assert "portable_python_runtime.py" in source
+    assert "Precompiling backend bytecode" in source
+    # No cargo-style worktree restore remains: nothing in this script rewrites a
+    # tracked file any more.
+    assert "git restore" not in source
+    assert re.search(r"git .*checkout", source) is None

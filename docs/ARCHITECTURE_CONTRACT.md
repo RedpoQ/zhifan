@@ -107,10 +107,10 @@
 
 | 边界 | 归属 | 说明 | 路径 |
 | --- | --- | --- | --- |
-| 进程生命周期与 IPC | Tauri 壳 | 正式 Desktop 以 `python -u -m app.ipc_worker` 拉起 Python worker 并注入 `ZHIFAN_DESKTOP_MODE=1`，经 stdio NDJSON 通信；不启动业务 uvicorn，不绑定业务端口 | `frontend/src-tauri/src/lib.rs` |
+| 进程生命周期与 IPC | 宿主（Go，`desktop/`） | 正式 Desktop 以 `python -u -m app.ipc_worker` 拉起 Python worker 并注入 `ZHIFAN_DESKTOP_MODE=1`，经 stdio NDJSON 通信；不启动业务 uvicorn，不绑定业务端口 | `desktop/backend.go`、`desktop/internal/worker`、`desktop/internal/ipc` |
 | 业务数据 | Python 后端 | 浏览器 HTTP 与 worker ASGITransport 共用 FastAPI/API/Application 语义；前端不直接访问 SQLite | `backend/app/ipc_worker.py`、`backend/app/main.py`、`backend/app/api/router.py` |
 | 桌面配置与凭据 | 后端 `desktop_config` + `desktop_config_service`/`secret_store` | 前端经 `desktop-config-api.ts` 与统一 client/Transport；`desktop-api.ts` 保留兼容重导出，密钥只以掩码回传 | `backend/app/api/desktop_config.py` |
-| 生成式 HTML 预览（默认浏览器） | Tauri 壳 | 渲染进程**只传 HTML 文本**，没有 path/URL/文件名；壳决定缓存位置（`app_cache_dir()/explainer-preview`）与内容定址文件名，文档先过静态白名单结构校验，`canonicalize` 二次校验后才调壳侧 `open`；不新增 capability、不改 CSP、不存 artifact | `frontend/src-tauri/src/explainer_artifact.rs`、`explainer_html.rs`（命令在 `lib.rs`；前端入口 `src/lib/desktop-api.ts`、`src/lib/explainer-export.ts`；边界见 `docs/EXPLAINER_HTML_EXPORT.md`） |
+| 生成式 HTML 预览（默认浏览器） | 宿主（Go，`desktop/`） | 渲染进程**只传 HTML 文本**，没有 path/URL/文件名；宿主决定缓存位置（应用缓存目录下的 `explainer-preview`）与内容定址文件名，文档先过静态白名单结构校验，路径二次校验后才调宿主侧 opener；不新增 capability、不改应用 CSP、不存 artifact | `desktop/internal/preview/preview.go`、`validate.go`（命令在 `desktop/service_stubs_desktop.go`；前端入口 `src/lib/desktop-api.ts`、`src/lib/explainer-export.ts`；边界见 `docs/EXPLAINER_HTML_EXPORT.md`） |
 | 启动期副作用 | 后端启动钩子 | `init_database` → 桌面模式下的凭据迁移与配置应用。**不再 reconcile review tasks**：读路径不得写库（见 §6） | `backend/app/main.py` |
 
 ### 2.4 统一教练的执行边界（已裁决原则，非交付状态）

@@ -8,23 +8,21 @@ name: architecture-gate
 #   ZHIFAN_CI_RUNNER_LIGHT     - plan
 #   ZHIFAN_CI_RUNNER_BACKEND   - backend
 #   ZHIFAN_CI_RUNNER_FRONTEND  - frontend
-#   ZHIFAN_CI_RUNNER_TAURI     - tauri
+#   ZHIFAN_CI_RUNNER_TAURI     - desktop (retired name; still honoured)
 #
 # Use a JSON label array such as ["self-hosted","zhifan-ci-fast"]. Restore an
 # online runner with the selected labels before rerunning a queued or failed job.
 # Provision system dependencies on the host. See docs/CI_SELF_HOSTED_RUNNERS.md.
 #
-# Rust build cache (tauri job only):
+# The `desktop` job builds the Go host (`desktop/`), which replaced the Tauri
+# job in #653. Its toolchain is the one `desktop/go.mod` names (`go 1.27.3`), read
+# by `actions/setup-go` from that file; when the runner does not already carry
+# that version, setup-go fetches the official tarball from https://go.dev/dl/.
+# The step after it prints and checks `go version`, so the run always states which
+# toolchain it used instead of inheriting whatever PATH happened to hold.
 #
-#   ZHIFAN_CI_CARGO_TARGET_DIR - absolute host path reused as CARGO_TARGET_DIR.
-#   ZHIFAN_CI_CARGO_CLEAN      - 'true' deletes that path before the build.
-#
-# Unset, the Tauri job compiles into the checkout and pays the full cold build
-# every run. Set, a warm directory turns the measured 208 s Tauri step into 42 s
-# on the same host. The path is per host state, not repository state, so it lives
-# in a repository variable instead of this file. Measurements, the concurrency
-# behaviour of a shared directory, and the revert path are in
-# docs/CI_SELF_HOSTED_RUNNERS.md.
+# The module cache is what makes a repeat run cheap; `actions/setup-go` caches
+# `desktop/go.sum` and the toolchain per runner by default.
 #
 # `timeout-minutes` bounds a job so a dead runner or a hung test fails the check
 # instead of blocking a pull request indefinitely.
@@ -68,7 +66,7 @@ jobs:
       run_frontend: ${{ steps.select.outputs.run_frontend }}
       frontend_scope: ${{ steps.select.outputs.frontend_scope }}
       frontend_tests: ${{ steps.select.outputs.frontend_tests }}
-      run_tauri: ${{ steps.select.outputs.run_tauri }}
+      run_desktop: ${{ steps.select.outputs.run_desktop }}
       fallback: ${{ steps.select.outputs.fallback }}
       reason: ${{ steps.select.outputs.reason }}
     steps:
@@ -146,7 +144,7 @@ jobs:
           esac
           while IFS='=' read -r key value; do
             case "$key" in
-              changed_count|changed_paths|run_docs|run_backend|backend_scope|backend_tests|run_frontend|frontend_scope|frontend_tests|run_tauri|fallback|reason)
+              changed_count|changed_paths|run_docs|run_backend|backend_scope|backend_tests|run_frontend|frontend_scope|frontend_tests|run_desktop|fallback|reason)
                 printf '%s=%s\n' "$key" "$value" >> "$GITHUB_OUTPUT"
                 ;;
             esac
@@ -286,14 +284,15 @@ jobs:
               ;;
           esac
 
-  tauri:
+  desktop:
     needs: plan
-    if: needs.plan.outputs.run_tauri == 'true'
-    runs-on: ${{ fromJSON(vars.ZHIFAN_CI_RUNNER_TAURI || '["self-hosted","zhifan-ci-fast"]') }}
-    timeout-minutes: 60
-    defaults:
-      run:
-        working-directory: frontend
+    if: needs.plan.outputs.run_desktop == 'true'
+    # The host's runner pool is the one the Tauri job used; the new variable takes
+    # over when a deployment sets it, so an existing pool keeps its routing.
+    runs-on: ${{ fromJSON(vars.ZHIFAN_CI_RUNNER_DESKTOP || vars.ZHIFAN_CI_RUNNER_TAURI || '["self-hosted","zhifan-ci-fast"]') }}
+    # Measured locally: vet + 119 tests + the Windows cross-build finish in about
+    # 30 s warm. The budget is for a cold module cache, not for a hung test.
+    timeout-minutes: 20
     steps:
       # HTTPS to github.com is unusable from this runner pool: six consecutive
       # `git ls-remote https://github.com/...` calls timed out at 25 s each while SSH
@@ -320,66 +319,48 @@ jobs:
 
       - uses: actions/checkout@v4
 
-      # The Tauri job is the slowest job in a complete Tier 2 run and its Cargo
-      # target directory is 4.8 GiB that `actions/checkout` deletes on every run.
-      # A host directory outside the workspace survives that clean, so the second
-      # and later runs reuse compiled crates. Cargo keeps its fingerprints
-      # content-based, so a shared directory still rebuilds on a source, build
-      # script, config, or capability change; two concurrent jobs serialise on the
-      # build-directory lock instead of colliding.
-      - name: Prepare the Rust build cache
-        env:
-          CACHE_DIR: ${{ vars.ZHIFAN_CI_CARGO_TARGET_DIR }}
-          FORCE_CLEAN: ${{ vars.ZHIFAN_CI_CARGO_CLEAN }}
+      # The version comes from `desktop/go.mod`'s `go` directive (1.27.3), which is
+      # also the `tool` directive's toolchain. A runner that already carries it is
+      # used as is; otherwise this downloads the official release. `continue-on-error`
+      # keeps a blocked download from failing here: the guard below then fails with
+      # the provisioning instruction instead of a network error nobody can act on.
+      - uses: actions/setup-go@v5
+        id: setup-go
+        continue-on-error: true
+        with:
+          go-version-file: desktop/go.mod
+          cache-dependency-path: desktop/go.sum
+
+      - name: Prove the Go toolchain is the pinned one
         shell: bash
         run: |
           set -euo pipefail
-          if [[ -z "${CACHE_DIR:-}" ]]; then
-            echo "::notice::ZHIFAN_CI_CARGO_TARGET_DIR is unset; this job compiles the Rust workspace from scratch."
-            exit 0
+          pinned="$(awk '$1 == "go" { print $2; exit }' desktop/go.mod)"
+          if ! command -v go >/dev/null 2>&1; then
+            echo "::error::No Go toolchain. Provision go${pinned} for the runner user"
+            echo "::error::(official tarball go${pinned}.linux-amd64.tar.gz, unpacked under"
+            echo "::error::$HOME/.local and put on PATH) and rerun."
+            exit 1
           fi
-          case "$CACHE_DIR" in
-            /*) ;;
-            *)
-              echo "::error::ZHIFAN_CI_CARGO_TARGET_DIR must be an absolute path, got: $CACHE_DIR"
-              exit 1
-              ;;
-          esac
-          if [[ "${FORCE_CLEAN:-}" == "true" ]]; then
-            echo "Removing $CACHE_DIR because ZHIFAN_CI_CARGO_CLEAN is true."
-            rm -rf -- "$CACHE_DIR"
-          fi
-          mkdir -p -- "$CACHE_DIR"
-          printf 'CARGO_TARGET_DIR=%s\n' "$CACHE_DIR" >> "$GITHUB_ENV"
-          # The installer refuses a host under 5 GiB, so this reuses that floor
-          # instead of inventing a second one: below it a Rust build only produces
-          # a confusing partial-artifact failure.
-          free_kb="$(df -Pk -- "$CACHE_DIR" | awk 'NR==2 {print $4}')"
-          echo "Rust target cache: $CACHE_DIR ($(du -sh -- "$CACHE_DIR" | cut -f1) used, $((free_kb / 1048576)) GiB free)"
-          if [[ "$free_kb" -lt 5242880 ]]; then
-            echo "::error::$CACHE_DIR is on a filesystem with under 5 GiB free; free space before rerunning."
+          installed="$(go version | awk '{ print $3 }')"
+          echo "desktop/go.mod pins go${pinned}; runner reports ${installed}"
+          if [[ "${installed}" != "go${pinned}" ]]; then
+            echo "::error::The runner's Go is ${installed}, but desktop/go.mod pins go${pinned}."
+            echo "::error::The toolchain is part of what this stage proves; install exactly"
+            echo "::error::go${pinned} (GOTOOLCHAIN=auto would silently download a different one)."
             exit 1
           fi
 
+      # `desktop/backend_test.go` starts the real Python worker (A9/A11/A18 are about
+      # that process tree), so the job needs the canonical `backend/.venv` as well.
+      # The first CI run of this job failed exactly there: `go test` reached
+      # `TestBackendLifecycleReachesTheRealWorker` and got
+      # `ModuleNotFoundError: No module named 'fastapi'`.
       - uses: ./.github/actions/setup-backend-runtime
 
-      - uses: actions/setup-node@v4
-        with:
-          node-version-file: .node-version
-
-      - name: Check Linux Tauri build dependencies
+      # One entry point, the same one a developer runs: `scripts/verify.sh desktop`
+      # is `go vet ./...`, `go test ./...` and the Windows cross-build, plus the
+      # host-wide heavy slot that keeps four runners from compiling at once.
+      - name: Run the Go host validation
         shell: bash
-        run: |
-          set -euo pipefail
-          for tool in cargo rustc pkg-config patchelf; do
-            command -v "$tool" >/dev/null || { echo "Tauri runner is missing $tool" >&2; exit 1; }
-          done
-          for library in webkit2gtk-4.1 ayatana-appindicator3-0.1 librsvg-2.0; do
-            pkg-config --print-errors --exists "$library"
-          done
-
-      - name: Install frontend dependencies
-        run: npm ci
-
-      - name: Run Rust and Tauri validation
-        run: bash ../scripts/verify.sh tauri
+        run: bash scripts/verify.sh desktop

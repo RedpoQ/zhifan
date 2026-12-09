@@ -25,9 +25,15 @@ STAGE_TOOLCHAINS = {
     "docs_checks": (),
     "backend_full": ("python",),
     "frontend_full": ("node",),
-    "tauri_checks": ("node",),
+    "desktop_checks": ("go",),
 }
-PINNED_TOOLCHAINS = {"python": "backend/.python-version", "node": ".node-version"}
+PINNED_TOOLCHAINS = {
+    "python": "backend/.python-version",
+    "node": ".node-version",
+    # The Go module's own directive (`go 1.27.3`) plus its `tool` block, which
+    # pins `go tool mygo` to the version the generated client was produced with.
+    "go": "desktop/go.mod",
+}
 
 
 def git(root, *args):
@@ -146,6 +152,8 @@ def _installed_toolchain(root, stage):
         used["python"] = _version(str(root / "backend/.venv/bin/python"))
     if "node" in STAGE_TOOLCHAINS.get(stage, ()):
         used["node"] = _version(shutil.which("node"))
+    if "go" in STAGE_TOOLCHAINS.get(stage, ()):
+        used["go"] = _version(shutil.which("go"))
     return used
 
 

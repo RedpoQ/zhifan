@@ -1,0 +1,7 @@
+# `go build ./...` writes a binary named after the package directory here;
+# the cross-compiled ones land in build/.
+build/
+# `mygo dev` builds the development app here, on disk rather than in build/.
+.mygo/
+/desktop
+/*.exe

@@ -1,69 +1,77 @@
 /**
- * Tauri-facing desktop shell API.
+ * The desktop shell adapter: the only seam between the page and the host.
  *
- * This is the only module allowed to touch the Tauri API (architecture gate G9).
- * It owns desktop-mode detection, the Tauri command wrappers and backend process
- * lifecycle. Business calls to `/api/desktop/*` live in `desktop-config-api.ts`
- * and are re-exported here so existing import paths keep working.
+ * This is the only module allowed to reach the desktop shell (architecture gate
+ * G9). It owns desktop-mode detection, the command wrappers that keep their
+ * historical names, and the browser fallbacks (contract B11). The transport below
+ * them is `./desktop-client`, the client generated from the Go host's bindings: it
+ * maps each command name to its `Desktop.<Method>` binding and normalizes a
+ * failure into a coded or messaged error. Swapping the host changes that module,
+ * not this one.
+ *
+ * Business calls to `/api/desktop/*` live in `desktop-config-api.ts` and are
+ * re-exported here so existing import paths keep working.
  */
 
 export * from './desktop-config-api'
 
+import {
+  check_backend_health,
+  clear_diagnostic_logs,
+  get_backend_status,
+  get_diagnostic_log_info,
+  ipc_cancel,
+  ipc_send,
+  isDesktopShell,
+  open_generated_html_preview,
+  record_frontend_settled,
+  record_frontend_workspace_visible,
+  set_window_title,
+  start_backend,
+  type BackendStatus,
+  type DiagnosticLogFile,
+  type DiagnosticLogInfo,
+  type GeneratedHtmlPreview,
+  type IpcFilePayload,
+  type IpcRequestPayload,
+  type IpcResult,
+} from './desktop-client'
+
 import { DEV_BACKEND_ORIGIN, devBackendPort, usesDevBackend } from './dev-backend'
 
-export const isTauri = typeof window !== 'undefined' && '__TAURI__' in window
-
-export interface BackendStatus {
-  running: boolean
-  healthy: boolean
-  has_child: boolean
-  controlled_by_desktop: boolean
-  port: number
-  port_in_use: boolean
-  status: 'running' | 'starting' | 'stopped' | 'error'
-  message: string | null
-  recent_logs: string[]
-  last_error: string | null
-  last_health_error: string | null
-  last_exit_code: number | null
-  command: string | null
-  cwd: string | null
+// The command surface's types are owned by the generated client; re-exported so a
+// caller never has to know that the generated file exists.
+export type {
+  BackendStatus,
+  DiagnosticLogFile,
+  DiagnosticLogInfo,
+  GeneratedHtmlPreview,
+  IpcFilePayload,
+  IpcRequestPayload,
+  IpcResult,
 }
 
-export interface IpcFilePayload {
-  name: string
-  contentType: string
-  base64: string
-}
-
-export interface IpcRequestPayload {
-  method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
-  path: string
-  query?: Record<string, string>
-  json?: unknown
-  form?: { fields?: Record<string, string>; file?: IpcFilePayload }
-  timeoutMs?: number
-}
-
-export interface IpcResult {
-  status: number
-  contentType: string
-  body: string
-  encoding?: 'base64'
+/**
+ * Whether this page runs inside the desktop shell, asked at call time.
+ *
+ * The answer used to be a module constant (`isTauri`), on the assumption that
+ * the bridge exists before the page's first script. A release build disproved
+ * it: `window.mygo` was still undefined when the bundle's modules evaluated, so
+ * the constant stayed `false` for the life of the page while `window.mygo.call`
+ * worked from the very next tick — the page then chose its browser HTTP
+ * transport inside the shell and every request failed with "无法连接本地后端服务".
+ *
+ * `mygo-runtime`'s `isMyGo()` reads `globalThis.mygo` when called, so a function
+ * is the honest shape: a browser build (vite dev, jsdom tests) has no runtime
+ * and gets `false` on every call; there is no path that hard-codes `true`.
+ */
+export function isDesktopMode(): boolean {
+  return isDesktopShell()
 }
 
 export interface IpcCall {
   id: string
   result: Promise<IpcResult>
-}
-
-async function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
-  if (!isTauri) {
-    throw new Error('Not running in Tauri environment')
-  }
-
-  const { invoke: tauriInvoke } = await import('@tauri-apps/api/core' as string)
-  return tauriInvoke(cmd, args)
 }
 
 function createRequestId(): string {
@@ -74,31 +82,32 @@ function createRequestId(): string {
 }
 
 /**
- * Send one business request through Rust.
+ * Send one business request through the shell.
  *
- * Tauri command contract: `ipc_send({ id, request })` where `id` is the
- * correlation key used by `ipc_cancel({ id })`. The id is generated here so the
- * caller can cancel before the response arrives.
+ * Command contract: `ipc_send({ id, request })` where `id` is the correlation key
+ * used by `ipc_cancel({ id })`. The id is generated here so the caller can cancel
+ * before the response arrives. A cancelled call rejects with `IPC_CANCELLED`,
+ * which keeps its code (`desktop-client`'s `DesktopCommandError`) rather than
+ * becoming a generic internal failure.
  */
 export function invokeIpc(request: IpcRequestPayload): IpcCall {
   const id = createRequestId()
-  return { id, result: invoke<IpcResult>('ipc_send', { id, request }) }
+  return { id, result: ipc_send({ id, request }) }
 }
 
 export function cancelIpc(id: string): Promise<void> {
-  return invoke<void>('ipc_cancel', { id })
+  return ipc_cancel({ id })
 }
 
 /**
  * Set the native window title (desktop only).
  *
- * This stays in the Tauri transport module (architecture gate G9): the window
- * API is imported dynamically and never resolved in a browser build.
+ * The shell call lives in `desktop-client` (gate G9); a browser build returns
+ * without touching anything.
  */
 export async function setWindowTitle(title: string): Promise<void> {
-  if (!isTauri) return
-  const { getCurrentWindow } = await import('@tauri-apps/api/window' as string)
-  await getCurrentWindow().setTitle(title)
+  if (!isDesktopMode()) return
+  await set_window_title({ title })
 }
 
 export async function startBackend(): Promise<string> {
@@ -106,15 +115,15 @@ export async function startBackend(): Promise<string> {
     // 后端由开发进程托管（uvicorn --reload）；窗口无权也不该拉起第二个。
     return `由开发后端托管：${DEV_BACKEND_ORIGIN}`
   }
-  if (isTauri) {
-    return invoke<string>('start_backend')
+  if (isDesktopMode()) {
+    return start_backend()
   }
   throw new Error('启动后端仅在桌面模式下可用')
 }
 
 export async function getBackendStatus(): Promise<BackendStatus> {
-  if (isTauri && !usesDevBackend) {
-    return invoke<BackendStatus>('get_backend_status')
+  if (isDesktopMode() && !usesDevBackend) {
+    return get_backend_status()
   }
 
   const port = devBackendPort()
@@ -138,38 +147,14 @@ export async function getBackendStatus(): Promise<BackendStatus> {
 }
 
 /**
- * One persisted diagnostic file. `name` is a bare file name, never a path.
- */
-export interface DiagnosticLogFile {
-  name: string
-  bytes: number
-}
-
-/**
- * Read-only view of the bounded desktop diagnostic log lifecycle.
- *
- * `directory` is Tauri's application log directory (an absolute local path), so
- * it is support data: show it locally, do not upload it.
- */
-export interface DiagnosticLogInfo {
-  directory: string
-  file_name: string
-  max_file_bytes: number
-  max_rotated_files: number
-  max_total_bytes: number
-  files: DiagnosticLogFile[]
-  total_bytes: number
-}
-
-/**
  * Read where the persisted diagnostic log lives and how much is retained.
  *
  * Returns `null` outside desktop mode: a browser build has no application log
  * directory and must not guess one.
  */
 export async function getDiagnosticLogInfo(): Promise<DiagnosticLogInfo | null> {
-  if (!isTauri) return null
-  return invoke<DiagnosticLogInfo>('get_diagnostic_log_info')
+  if (!isDesktopMode()) return null
+  return get_diagnostic_log_info()
 }
 
 /**
@@ -179,10 +164,10 @@ export async function getDiagnosticLogInfo(): Promise<DiagnosticLogInfo | null> 
  * touched; anything else in the log directory is left alone.
  */
 export async function clearDiagnosticLogs(): Promise<number> {
-  if (!isTauri) {
+  if (!isDesktopMode()) {
     throw new Error('清除诊断日志仅在桌面模式下可用')
   }
-  return invoke<number>('clear_diagnostic_logs')
+  return clear_diagnostic_logs()
 }
 
 /**
@@ -198,8 +183,8 @@ export async function clearDiagnosticLogs(): Promise<number> {
  * `docs/DIAGNOSTIC_LOGS.md` §7.
  */
 export async function recordWorkspaceVisible(): Promise<void> {
-  if (!isTauri) return
-  await invoke<void>('record_frontend_workspace_visible').catch(() => undefined)
+  if (!isDesktopMode()) return
+  await record_frontend_workspace_visible().catch(() => undefined)
 }
 
 /**
@@ -218,31 +203,19 @@ export async function recordFrontendSettled(outcome: {
   ok: boolean
   requests: number
 }): Promise<void> {
-  if (!isTauri) return
-  await invoke<void>('record_frontend_settled', {
+  if (!isDesktopMode()) return
+  await record_frontend_settled({
     ok: outcome.ok,
     requests: outcome.requests,
   }).catch(() => undefined)
 }
 
 /**
- * One generated HTML preview that the desktop shell wrote and handed to the OS.
- *
- * `fileName` is the shell's own content-addressed name inside the application
- * cache. The absolute path stays in Rust: the page has no use for it, and not
- * sending it keeps local paths out of the UI.
- */
-export interface GeneratedHtmlPreview {
-  fileName: string
-  bytes: number
-}
-
-/**
  * Stable failure codes for {@link openGeneratedHtmlPreview}.
  *
- * The four `EXPLAINER_*` codes come from `explainer_artifact::ArtifactError` in
- * `src-tauri/src/explainer_artifact.rs`; `DESKTOP_UNAVAILABLE` is produced here
- * when the build has no Tauri shell at all (browser/dev mode).
+ * The four `EXPLAINER_*` codes come from the host's preview hand-off
+ * (`desktop/internal/preview`); `DESKTOP_UNAVAILABLE` is produced here when the
+ * build has no desktop shell at all (browser/dev mode).
  */
 export type GeneratedHtmlPreviewErrorCode =
   | 'EXPLAINER_HTML_EMPTY'
@@ -271,9 +244,9 @@ export class GeneratedHtmlPreviewFailure extends Error {
 }
 
 /**
- * Byte cap mirrored from `explainer_artifact::MAX_ARTIFACT_BYTES` in the Rust
- * shell (4 MiB). Rust remains the authority; this constant only lets a caller
- * skip a pointless round trip for an obviously oversized document.
+ * Byte cap mirrored from the host's preview ceiling (4 MiB). The host remains the
+ * authority; this constant only lets a caller skip a pointless round trip for an
+ * obviously oversized document.
  */
 export const MAX_GENERATED_HTML_BYTES = 4 * 1024 * 1024
 
@@ -282,7 +255,7 @@ export const MAX_GENERATED_HTML_BYTES = 4 * 1024 * 1024
  * `false` in a browser build, which has no shell and no application cache.
  */
 export function canOpenGeneratedHtmlPreview(): boolean {
-  return isTauri
+  return isDesktopMode()
 }
 
 function isPreviewErrorCode(value: unknown): value is GeneratedHtmlPreviewErrorCode {
@@ -293,8 +266,9 @@ function isPreviewErrorCode(value: unknown): value is GeneratedHtmlPreviewErrorC
 }
 
 function toPreviewFailure(error: unknown): GeneratedHtmlPreviewFailure {
-  // The command rejects with its serialized `{ code, message }` payload; the
-  // message is already bounded and path-free on the Rust side.
+  // The command rejects with its serialized `{ code, message }` shape (a
+  // `DesktopCommandError` from `desktop-client` carries the same fields); the
+  // message is already bounded and path-free on the host side.
   if (typeof error === 'object' && error !== null) {
     const payload = error as { code?: unknown; message?: unknown }
     if (isPreviewErrorCode(payload.code) && typeof payload.message === 'string') {
@@ -313,22 +287,22 @@ function toPreviewFailure(error: unknown): GeneratedHtmlPreviewFailure {
  *
  * The renderer sends the HTML **text only**: there is no path, URL or file name
  * argument, so this can never be used as a generic opener. The shell picks the
- * location (`app_cache_dir()/explainer-preview`), derives the file name from the
- * content digest, bounds the file (4 MiB) and retention (8 previews), refuses
+ * location (its application cache), derives the file name from the content
+ * digest, bounds the file (4 MiB) and retention (8 previews), refuses
  * active-content markers, and re-validates the path before the OS hand-off.
  *
  * Callers that also work in a browser build must go through
- * `lib/explainer-export.ts` instead of branching on `isTauri` themselves.
+ * `lib/explainer-export.ts` instead of branching on `isDesktopMode()` themselves.
  */
 export async function openGeneratedHtmlPreview(html: string): Promise<GeneratedHtmlPreview> {
-  if (!isTauri) {
+  if (!isDesktopMode()) {
     throw new GeneratedHtmlPreviewFailure(
       'DESKTOP_UNAVAILABLE',
       '仅桌面模式可在默认浏览器中打开图解预览。',
     )
   }
   try {
-    return await invoke<GeneratedHtmlPreview>('open_generated_html_preview', { html })
+    return await open_generated_html_preview({ html })
   } catch (error) {
     throw toPreviewFailure(error)
   }
@@ -337,11 +311,12 @@ export async function openGeneratedHtmlPreview(html: string): Promise<GeneratedH
 /**
  * Process-health probe. It is not a business request: `/health` is outside the
  * `/api/` namespace owned by Transport, so the browser fallback keeps its direct
- * fetch. In desktop mode the Tauri command handles it.
+ * fetch. In desktop mode the shell command handles it; the `port` argument is
+ * accepted and ignored there (the desktop path speaks IPC, not TCP — contract D2).
  */
 export async function checkBackendHealth(port: number = 8010): Promise<boolean> {
-  if (isTauri && !usesDevBackend) {
-    return invoke<boolean>('check_backend_health', { port })
+  if (isDesktopMode() && !usesDevBackend) {
+    return check_backend_health({ port })
   }
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), 1500)

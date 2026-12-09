@@ -33,7 +33,7 @@ vi.mock('@/lib/desktop-api', () => ({
   recordFrontendSettled: mocks.recordFrontendSettled,
   // 统一 transport 也从这里取通道；桌面侧计数不关心走 HTTP 还是 IPC，
   // 这里固定成浏览器 HTTP，并用 stub 的 fetch 代替本地服务。
-  isTauri: false,
+  isDesktopMode: () => false,
   invokeIpc: mocks.invokeIpc,
   cancelIpc: mocks.cancelIpc,
 }))

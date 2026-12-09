@@ -20,16 +20,32 @@
 - 或者用侧栏「导入或新建」进到学习线程列表，从列表里点回线程。
 - 答错一道题 → 关闭应用 → 重新打开 → 首页「今日 3 分钟复习 / 今日到期卡」里点回那张卡。
 
-## Driving it with WebKitWebDriver
+## Driving it（MyGo 宿主 / mygo-automation）
 
-三个场景都包含重启：`material-journey` 第 9 步、`free-journey` 第 7 步、
-`restart-continue-journey` 场景 A 第 4 步与场景 B 第 5 步。机制是删会话 → 同一运行目录新建会话
-（`restartApp()`；`restart-continue-journey` 用同路径的 `closeAndReopen()`，只为在两步之间多读一次诊断日志）。
+状态：`PARTIAL`。
 
-结束状态：`api-thread.json` 与重启后重读的线程 id 一致；`note-restored-after-restart` 的 textarea `value`
-包含原文本；`resumed-after-restart` 的能力目标版本与重启前相同、`objective-evidence-record` 仍是 2 条。
+本轮 `VERIFIED` 的部分（`business` 旅程，传输层）：`Stop-Host`（`CloseMainWindow`）→ `Start-Host`
+（新 WebView2 profile、同一 `ZHIFAN_IPC_DATA_DIR`）→ `Desktop.IpcSend` 读回资料与线程，`restart-keeps-documents-and-thread`
+断言 document 数、线程 id 与标题都不变。`shell` 旅程另有 `window-restored-after-restart`：1024×700 的
+几何在重启后原样回来。
 
-## #442 的真实运行（两个验收项）
+`NOT RUN` 的部分：从首页「接着上次继续」卡片或 `/threads` 列表点回原线程、草稿与笔记正文恢复、
+能力目标版本恢复、FSRS 到期卡的 `cardId`/`due_at` 跨重启保持。这些要页面自己点回原线程，
+目前还没有人按 `eval` 重写。今天能证明的「重启后还在」是传输层与页面读出的事实
+（资料/线程/复习队列），不是「从续学入口点回原线程」的事实。逐条对照见
+[`driver-mapping.md`](./driver-mapping.md) §4。
+
+本轮新增的跨重启证据（`acceptance` 旅程，`acceptance-review-due-after-restart`）：同一数据根、
+新进程、页面重新加载后，昨日到期的复习项仍在 `today-check-list` 上并标着 `data-due-status=due`。
+
+重启机制现在是：`Stop-Host` → `Start-Host`，同一舞台、同一数据根、每次启动新的 WebView2 profile
+（旧 profile 会被上一轮的 WebView2 锁住，所以不复用）。
+
+## #442 的历史运行（旧 WebDriver 通道，保留作记录）
+
+下面这组数字来自已删除的 `restart-continue-journey`（38–40 项），**不是本轮结果**。其中 A2 的阻塞
+（没有应用内退出控件、`window.close()` 被 ACL 拒）在新通道里不再是问题：`mygo-automation` 用 Win32
+`CloseMainWindow` 关窗，等价于用户点标题栏的关闭按钮，`business` 与 `shell` 的重启都走这条路。
 
 场景 `restart-continue-journey`，运行目录
 `.logs/verify-desktop/20261205-172845-442-restart/`，候选 `3c903929`（`origin/main` 已并入本分支、工作区干净），
@@ -54,7 +70,7 @@
 
 - 页面上 28 个可交互控件里没有任何「退出 / 关闭应用」按钮或菜单项——产品没有应用内退出控件。
 - `window.__TAURI__.window.getCurrentWindow().close()` → `rejected: Command plugin:window|close not allowed by ACL`
-  （`frontend/src-tauri/capabilities/default.json` 只放行 `core:window:allow-set-title`）。
+  （`desktop/service.go` 只绑定 `Desktop.SetWindowTitle`，没有 ACL 层）。
 - 窗口标题栏由 WSLg 的 Weston 合成；本机 X 树里没有知返窗口（GTK 走 Wayland），WebDriver 只能操作页面内容。
 
 删会话关掉应用后，诊断日志在关闭窗口期写了 0 行：`window.close_requested` / `app.exit_requested` /

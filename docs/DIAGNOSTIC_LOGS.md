@@ -38,7 +38,7 @@ Windows 手动定位：`Win+R` → 粘贴 `%LOCALAPPDATA%\com.zhifan.desktop\log
 
 ## 4. 磁盘日志为什么可以安全分享
 
-持久化是**按事件白名单**写入的（`frontend/src-tauri/src/diagnostics.rs`）：
+持久化是**按事件白名单**写入的（`desktop/internal/diag/event.go`）：
 
 - 只有静态事件代码（如 `process.start`、`setup.window.create_failed`）与固定的安全字段（`count=`、`ok=`、`step=`）；
 - 事件类型里没有自由文本分支，因此错误对象、异常消息、绝对路径、文件名、URL、`Authorization`/`Cookie` 头、API Key、Provider 凭据、配置转储**在类型层面无法写入**；
@@ -55,9 +55,9 @@ Windows 手动定位：`Win+R` → 粘贴 `%LOCALAPPDATA%\com.zhifan.desktop\log
 
 ## 6. 实现与测试位置
 
-- 实现：`frontend/src-tauri/src/diagnostics.rs`（白名单事件、固定字段、UTC 时间戳、有界轮转/保留、清除）。
-- 接线：`frontend/src-tauri/src/lib.rs`（`setup` 用 `app_log_dir()` 初始化、`get_diagnostic_log_info` / `clear_diagnostic_logs` 命令）。
-- 确定性检查：`frontend/src-tauri/src/tests/log_lifecycle.rs`（事件行只含静态代码与安全字段、时间戳、轮转上限、失败旋转不追加、单行上限、保留清理、清除只删受管文件）。
+- 实现：`desktop/internal/diag`（`event.go` 白名单事件与固定字段、`sink.go` 有界轮转/保留、`files.go` 清除）。
+- 接线：`desktop/service_stubs_desktop.go` 与 `desktop/service_stubs_worker.go`（应用缓存目录初始化、`GetDiagnosticLogInfo` / `ClearDiagnosticLogs` 绑定）。
+- 确定性检查：`desktop/internal/diag` 的 `event_test.go` / `sink_test.go` / `files_test.go`（事件行只含静态代码与安全字段、时间戳、轮转上限、失败旋转不追加、单行上限、保留清理、清除只删受管文件）。
 - 用户界面：`frontend/src/components/settings/LocalServiceDiagnostics.tsx`。
 
 ## 7. 启动三段：`frontend.workspace_visible` 与 `frontend.settled`
@@ -157,26 +157,21 @@ React 已经提交了一次左侧导航 / 顶栏 / 内容外框的渲染。**它
 
 ## 8. 关闭链路：四条事件
 
-关闭应用时，磁盘日志按事件发生顺序记录四条，一次关闭各一条：
+设计上，关闭应用时磁盘日志按事件发生顺序记录四条，一次关闭各一条：
 
-| 事件代码 | 记录点 | 含义 |
+| 事件代码 | Go 侧代码 | 含义 |
 | --- | --- | --- |
-| `window.close_requested` | `WindowEvent::CloseRequested` | 用户或系统要求关闭主窗口；后端清理从这一步开始 |
-| `app.exit_requested` | `RunEvent::ExitRequested`（`app.run` 回调） | 事件循环接受了这次退出请求 |
-| `window.destroyed` | `WindowEvent::Destroyed` | 主窗口已销毁 |
-| `process.exit` | `RunEvent::Exit`（`app.run` 回调） | 事件循环正在销毁；`std::process::exit` 紧随其后 |
+| `window.close_requested` | `internal/diag/event.go` 的 `WindowCloseRequested` | 用户或系统要求关闭主窗口；后端清理从这一步开始 |
+| `app.exit_requested` | `AppExitRequested` | 事件循环接受了这次退出请求 |
+| `window.destroyed` | `WindowDestroyed` | 主窗口已销毁 |
+| `process.exit` | `ProcessExit` | 事件循环正在销毁，进程即将退出 |
 
-实测（#485，Windows 真机三次关闭）：`close_requested → app.exit_requested` 52–53 ms、
-`→ window.destroyed` 11–18 ms、`→ process.exit` 32–37 ms，3/3 都是四条各一条。
+实测（#485，Tauri 窗口，Windows 真机三次关闭）：`close_requested → app.exit_requested` 52–53 ms、
+`→ window.destroyed` 11–18 ms、`→ process.exit` 32–37 ms，3/3 都是四条各一条。这组数字是
+Tauri 宿主上的测量，**换宿主后必须重测**，不能当作 Go 宿主已验证。
 
-四条都只带时间戳与事件名，口径与第 4 节的白名单一致。
-
-**为什么不写在 `.run()` 之后**：tauri 2.11.3 的 `App::run` 不返回，事件循环结束时直接
-`std::process::exit`（`tauri-2.11.3/src/app.rs`）。写在 `.run(...)` 之后的 `diag(..)` 永远执行不到——
-#483 实测，同一份日志里 `window.close_requested` 有 67 条而 `process.exit` 有 0 条，不是样本不足。
-#485 起这两条记录挪进 `app.run(|_app, event| …)` 的回调（`frontend/src-tauri/src/lib.rs`），
-所以 `process.exit` 现在真的可达。
-
-`app.exit_requested` 每次关闭只记一条：Tauri 会从两条内部路径报告同一件事
-（`AppHandle::exit` 与「最后一个窗口被销毁」），而一次关闭只对应一次退出请求，所以重复报告
-不再追加（`exit_chain_record`）。判「应用自己关的」看这四条齐全，判「被强杀」看它们缺失。
+**当前状态（#653 记录）**：四个事件的构造函数已经在 `desktop/internal/diag`，但退出链路的接线
+属于 M6（`internal/diag/event.go` 的注释写明 `app.exit_requested` 由 `service.go` 与 M6 接）。
+接线落地之前，Go 宿主的磁盘日志**还不会**写出这四条，判「自己关的 / 被强杀」的能力暂缺。
+Tauri 时代那条教训——必须挂在事件循环回调里，写在 `App::run` 之后永远执行不到（#483/#485）——
+是这次接线要继承的经验；原文留在 `6e2d1d34` 的历史版本里。

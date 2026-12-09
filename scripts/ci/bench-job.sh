@@ -45,7 +45,7 @@ docs                 bash scripts/verify.sh docs
 frontend-deps        npm ci
 frontend             bash scripts/verify.sh frontend --full
 frontend-integration bash scripts/verify.sh frontend --integration
-tauri                bash scripts/verify.sh tauri
+desktop              bash scripts/verify.sh desktop
 EOF
 }
 
@@ -95,8 +95,8 @@ case "$JOB" in
   frontend-integration)
     cmd=(bash scripts/verify.sh frontend --integration)
     ;;
-  tauri)
-    cmd=(bash scripts/verify.sh tauri)
+  desktop)
+    cmd=(bash scripts/verify.sh desktop)
     ;;
   *)
     jobs >&2

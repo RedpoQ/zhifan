@@ -1,6 +1,6 @@
 """开发反馈循环入口脚本的契约。
 
-`scripts/dev-backend.sh` 与 `scripts/dev-desktop.ps1` 是「改代码 → 看到结果」的入口。
+`scripts/dev-backend.sh` 与 `desktop/scripts/dev.ps1` 是「改代码 → 看到结果」的入口。
 一旦有人把它们改回打包链路、或去掉数据隔离/开发后端开关，这里先红：断言的是脚本
 承诺的行为，不是它的实现写法。
 """
@@ -11,7 +11,7 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEV_BACKEND = REPO_ROOT / "scripts" / "dev-backend.sh"
-DEV_DESKTOP = REPO_ROOT / "scripts" / "dev-desktop.ps1"
+DEV_DESKTOP = REPO_ROOT / "desktop" / "scripts" / "dev.ps1"
 
 
 def test_backend_dev_script_reloads_and_isolates_data() -> None:
@@ -28,22 +28,24 @@ def test_backend_dev_script_reloads_and_isolates_data() -> None:
     assert "ZHIFAN_PYTHON_PATH" in text
 
 
-def test_desktop_dev_script_points_window_at_the_dev_backend() -> None:
+def test_desktop_dev_script_runs_the_official_go_dev_loop() -> None:
     text = DEV_DESKTOP.read_text(encoding="utf-8")
 
-    # 桌面热开发模式的开关：没有它，窗口回去连 shell 拉起的子进程。
-    assert "VITE_DEV_BACKEND_URL" in text
-    # 本机 GNU 宿主链接不了这个 crate。
-    assert "stable-x86_64-pc-windows-msvc" in text
-    # beforeDevCommand 会另起一个 Vite，和 WSL 的 5173 抢端口。
-    assert "beforeDevCommand" in text
-    assert "tauri dev" in text
+    # 重建/重启由官方 dev loop 拥有；脚本自己再实现一遍就是第二套生命周期。
+    assert "@('tool', 'mygo', 'dev')" in text
+    # 开发态必须显式声明：宿主默认按发布态启动（config.go），漏掉这句窗口就去
+    # 找内置前端而不是 Vite。
+    assert "ZHIFAN_HOST_MODE=dev" in text
+    # 已有 Vite 在跑时不能再起一个（端口会打架），所以留出跳过开关。
+    assert "-skip-dev-command" in text
+    # Go 工具链在 WSL，脚本必须把仓库映射回 WSL 路径才找得到它。
+    assert ".localhost" in text
+    assert "wsl.exe" in text
 
 
-def test_desktop_dev_script_fails_when_dev_services_are_missing() -> None:
+def test_desktop_dev_script_fails_when_the_repository_cannot_be_mapped() -> None:
     text = DEV_DESKTOP.read_text(encoding="utf-8")
 
-    # 服务没起来时必须明确报错并指出该启动什么，不能黑窗干等。
-    assert "/health" in text
-    assert "dev-backend.sh" in text
+    # 映射不出来时必须明确报错并指出怎么跑，不能静默起一个错路径的窗口。
+    assert "cannot map" in text
     assert "throw" in text

@@ -66,7 +66,6 @@ VALIDATION_TOOLS = (
         (*BASELINE_VALIDATION_TESTS, "tests/test_verify_desktop_cua_script.py"),
     ),
     ValidationTool("scripts/dev-backend.sh", ("tests/test_dev_loop_entrypoints.py",)),
-    ValidationTool("scripts/dev-desktop.ps1", ("tests/test_dev_loop_entrypoints.py",)),
     ValidationTool("scripts/agent-handoff.sh", ("tests/test_dev_loop_scripts.py",)),
     ValidationTool("scripts/pr-body.sh", ("tests/test_dev_loop_scripts.py",)),
     ValidationTool("scripts/task-brief.sh", ("tests/test_dev_loop_scripts.py",)),
@@ -252,7 +251,7 @@ class VerificationPlan:
     run_frontend: bool = False
     frontend_scope: str = "none"
     frontend_tests: tuple[str, ...] = ()
-    run_tauri: bool = False
+    run_desktop: bool = False
     fallback: bool = False
     reason: str = ""
 
@@ -269,36 +268,35 @@ class VerificationPlan:
             "run_frontend=true" if self.run_frontend else "run_frontend=false",
             f"frontend_scope={self.frontend_scope}",
             f"frontend_tests={','.join(self.frontend_tests)}",
-            "run_tauri=true" if self.run_tauri else "run_tauri=false",
+            "run_desktop=true" if self.run_desktop else "run_desktop=false",
             "fallback=true" if self.fallback else "fallback=false",
             f"reason={self.reason}",
         ]
         return "\n".join(lines)
 
 
-#: Paths whose change can break the Rust/Tauri build. A gate-definition change
-#: escalates everything else to full, but the Rust build only answers a question
-#: that a Rust-surface change can ask. `verify.sh tauri` runs `cargo test` plus
-#: `npm run tauri build -- --no-bundle` (303-498 s measured on the CI host), and
-#: a frontend break is already caught by the full frontend stage, which runs the
-#: same `npm run build`. Nightly and tag runs still set the flag themselves.
-TAURI_SURFACE_PREFIXES = ("frontend/src-tauri/",)
-TAURI_SURFACE_FILES = frozenset(
+#: Paths whose change can break the Go host. A gate-definition change escalates
+#: everything else to full, but the host build only answers a question that a
+#: host-surface change can ask. `verify.sh desktop` runs `go vet ./...`,
+#: `go test ./...` and the Windows cross-build, and a frontend break is already
+#: caught by the full frontend stage, which runs the same `npm run build`.
+#: Nightly and tag runs still set the flag themselves.
+DESKTOP_SURFACE_PREFIXES = ("desktop/",)
+DESKTOP_SURFACE_FILES = frozenset(
     {
         "frontend/package.json",
         "frontend/package-lock.json",
         "frontend/vite.config.ts",
         "frontend/vitest.config.ts",
-        "scripts/cargo-windows-msvc.ps1",
     }
 )
 
 
-def _touches_tauri_surface(changed: tuple[str, ...]) -> bool:
+def _touches_desktop_surface(changed: tuple[str, ...]) -> bool:
     for path in changed:
-        if path in TAURI_SURFACE_FILES:
+        if path in DESKTOP_SURFACE_FILES:
             return True
-        if path.startswith(TAURI_SURFACE_PREFIXES):
+        if path.startswith(DESKTOP_SURFACE_PREFIXES):
             return True
         if path.startswith("frontend/tsconfig") or path.startswith("frontend/index.html"):
             return True
@@ -306,7 +304,7 @@ def _touches_tauri_surface(changed: tuple[str, ...]) -> bool:
 
 
 def _full_plan(
-    changed_paths: tuple[str, ...], reason: str, *, run_tauri: bool = True
+    changed_paths: tuple[str, ...], reason: str, *, run_desktop: bool = True
 ) -> VerificationPlan:
     return VerificationPlan(
         changed_paths=changed_paths,
@@ -314,7 +312,7 @@ def _full_plan(
         backend_scope="full",
         run_frontend=True,
         frontend_scope="full",
-        run_tauri=run_tauri,
+        run_desktop=run_desktop,
         fallback=True,
         reason=reason,
     )
@@ -526,7 +524,7 @@ def plan(root: Path, base: str, integrate: bool = False) -> VerificationPlan:
                 return _full_plan(
                     changed,
                     f"CI gate definition changed: {path}",
-                    run_tauri=_touches_tauri_surface(changed),
+                    run_desktop=_touches_desktop_surface(changed),
                 )
 
     backend_production: list[str] = []
@@ -535,7 +533,7 @@ def plan(root: Path, base: str, integrate: bool = False) -> VerificationPlan:
     frontend_explicit: set[str] = set()
     validation_tests: set[str] = set()
     integration = False
-    tauri = False
+    desktop = False
     fallback_reason: str | None = None
 
     for path in changed:
@@ -545,11 +543,11 @@ def plan(root: Path, base: str, integrate: bool = False) -> VerificationPlan:
             continue
         if _is_docs(path):
             continue
-        if path == "scripts/cargo-windows-msvc.ps1":
-            tauri = True
-            continue
-        if path.startswith("frontend/src-tauri/"):
-            tauri = True
+        # The Go host is its own module and its own gate: a change anywhere in
+        # `desktop/` asks the vet/test/cross-build stage a question no other
+        # stage can answer.
+        if path.startswith("desktop/"):
+            desktop = True
             continue
         if path.startswith("backend/tests/test_") and path.endswith(".py"):
             if _backend_full(path):
@@ -648,7 +646,7 @@ def plan(root: Path, base: str, integrate: bool = False) -> VerificationPlan:
         run_frontend=frontend_scope != "none",
         frontend_scope=frontend_scope,
         frontend_tests=selected_frontend,
-        run_tauri=tauri,
+        run_desktop=desktop,
         fallback=fallback_reason is not None,
         reason=reason,
     )
@@ -663,7 +661,7 @@ def main() -> int:
         action="store_true",
         help=(
             "integration plan: full backend and frontend for a CI gate change; "
-            "Rust only when the change touches the Rust surface"
+            "the Go host only when the change touches the desktop module"
         ),
     )
     args = parser.parse_args()

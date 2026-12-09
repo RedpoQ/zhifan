@@ -96,7 +96,7 @@ def test_localized_backend_change_selects_matching_tests(tmp_path: Path) -> None
     assert _tests(values, "backend_tests") == ["tests/test_text_chunker.py"]
     assert values["backend_architecture_gates"] == "once"
     assert values["run_frontend"] == "false"
-    assert values["run_tauri"] == "false"
+    assert values["run_desktop"] == "false"
 
 
 def test_shared_backend_change_escalates_to_full_suite(tmp_path: Path) -> None:
@@ -185,7 +185,7 @@ def test_docs_only_change_does_not_run_product_suites(tmp_path: Path) -> None:
     assert values["run_docs"] == "true"
     assert values["run_backend"] == "false"
     assert values["run_frontend"] == "false"
-    assert values["run_tauri"] == "false"
+    assert values["run_desktop"] == "false"
 
 
 @pytest.mark.parametrize(
@@ -237,7 +237,7 @@ def test_unknown_path_falls_back_to_full_tier_two(tmp_path: Path) -> None:
     assert values["fallback"] == "true"
     assert values["backend_scope"] == "full"
     assert values["frontend_scope"] == "full"
-    assert values["run_tauri"] == "true"
+    assert values["run_desktop"] == "true"
 
 
 def test_invalid_base_falls_back_instead_of_guessing(tmp_path: Path) -> None:
@@ -250,7 +250,7 @@ def test_invalid_base_falls_back_instead_of_guessing(tmp_path: Path) -> None:
     assert values["fallback"] == "true"
     assert values["backend_scope"] == "full"
     assert values["frontend_scope"] == "full"
-    assert values["run_tauri"] == "true"
+    assert values["run_desktop"] == "true"
 
 
 def test_untracked_file_is_part_of_local_selection(tmp_path: Path) -> None:
@@ -283,17 +283,17 @@ def test_empty_integration_range_runs_full_gate(tmp_path: Path) -> None:
     assert result.returncode == 0, result.stderr
     assert values["backend_scope"] == "full"
     assert values["frontend_scope"] == "full"
-    assert values["run_tauri"] == "true"
+    assert values["run_desktop"] == "true"
 
 
-def test_tauri_change_runs_desktop_gate_only(tmp_path: Path) -> None:
-    root, base = _repo(tmp_path, {"frontend/src-tauri/src/lib.rs": "fn main() {}\n"})
-    _change(root, "frontend/src-tauri/src/lib.rs", "fn main() { println!(\"x\"); }\n")
+def test_desktop_change_runs_desktop_gate_only(tmp_path: Path) -> None:
+    root, base = _repo(tmp_path, {"desktop/internal/ipc/ipc.go": "package ipc\n"})
+    _change(root, "desktop/internal/ipc/ipc.go", "package ipc\n\n// changed\n")
 
     result, values = _plan(root, base)
 
     assert result.returncode == 0, result.stderr
-    assert values["run_tauri"] == "true"
+    assert values["run_desktop"] == "true"
     assert values["run_backend"] == "false"
     assert values["run_frontend"] == "false"
 
@@ -481,7 +481,7 @@ def test_packaging_script_change_falls_back_to_full_tier_two(tmp_path: Path) -> 
     assert values["fallback"] == "true"
     assert values["backend_scope"] == "full"
     assert values["frontend_scope"] == "full"
-    assert values["run_tauri"] == "true"
+    assert values["run_desktop"] == "true"
 
 
 # --- Validation tooling is a table, not a guess ---------------------------
@@ -600,7 +600,7 @@ def test_validation_tool_change_stays_on_the_light_path(
     assert values["backend_architecture_gates"] == "once"
     assert _tests(values, "backend_tests") == VALIDATION_TOOL_SELECTIONS[changed_path]
     assert values["run_frontend"] == "false"
-    assert values["run_tauri"] == "false"
+    assert values["run_desktop"] == "false"
 
 
 @pytest.mark.parametrize(
@@ -630,18 +630,18 @@ def test_build_and_runtime_script_keeps_the_heavy_path(
     assert values["fallback"] == "true"
     assert values["backend_scope"] == "full"
     assert values["frontend_scope"] == "full"
-    assert values["run_tauri"] == "true"
+    assert values["run_desktop"] == "true"
 
 
-def test_tauri_build_script_selects_the_desktop_gate(tmp_path: Path) -> None:
-    """The Tauri build wrapper is a desktop-build change, not validation tooling."""
+def test_desktop_scripts_select_the_desktop_gate(tmp_path: Path) -> None:
+    """The host's own scripts are a desktop-build change, not validation tooling."""
     root, base = _validation_repo(tmp_path)
-    _change(root, "scripts/cargo-windows-msvc.ps1", "Write-Output 'cargo'\n")
+    _change(root, "desktop/scripts/smoke-windows.ps1", "Write-Output 'smoke'\n")
 
     result, values = _plan(root, base)
 
     assert result.returncode == 0, result.stderr
-    assert values["run_tauri"] == "true"
+    assert values["run_desktop"] == "true"
     assert values["backend_scope"] == "none"
     assert values["frontend_scope"] == "none"
 
@@ -668,10 +668,10 @@ def test_integration_escalates_a_gate_definition_change(tmp_path: Path) -> None:
     assert result.returncode == 0, result.stderr
     assert values["backend_scope"] == "full"
     assert values["frontend_scope"] == "full"
-    # The Rust build follows the Rust surface, not the escalation: `verify.sh` is
+    # The host build follows the desktop surface, not the escalation: `verify.sh` is
     # shell, and the full frontend stage already runs the same `npm run build`.
     # The case where the surface did change keeps `true` below.
-    assert values["run_tauri"] == "false"
+    assert values["run_desktop"] == "false"
     assert values["fallback"] == "true"
     assert "CI gate definition changed" in values["reason"]
 
@@ -693,7 +693,7 @@ def test_integration_keeps_a_process_script_targeted(tmp_path: Path) -> None:
     assert result.returncode == 0, result.stderr
     assert values["backend_scope"] == "targeted"
     assert values["run_frontend"] == "false"
-    assert values["run_tauri"] == "false"
+    assert values["run_desktop"] == "false"
     assert values["fallback"] == "false"
 
 
@@ -714,7 +714,7 @@ def test_integration_keeps_a_localized_product_change_targeted(
     assert result.returncode == 0, result.stderr
     assert values["backend_scope"] == "targeted"
     assert _tests(values, "backend_tests") == ["tests/test_note_writer.py"]
-    assert values["run_tauri"] == "false"
+    assert values["run_desktop"] == "false"
     assert values["fallback"] == "false"
 
 
@@ -767,7 +767,7 @@ def test_composite_action_change_is_validation_tooling(tmp_path: Path) -> None:
         "tests/test_verify_script.py",
     ]
     assert values["run_frontend"] == "false"
-    assert values["run_tauri"] == "false"
+    assert values["run_desktop"] == "false"
 
 
 def test_frontend_file_pinned_by_a_backend_test_runs_that_test(tmp_path: Path) -> None:
@@ -812,17 +812,17 @@ def test_unpinned_frontend_file_alone_skips_the_backend_job(tmp_path: Path) -> N
     assert values["run_backend"] == "false"
 
 
-def test_gate_definition_change_skips_the_rust_build_when_no_rust_surface_changed(
+def test_gate_definition_change_skips_the_desktop_stage_when_no_desktop_surface_changed(
     tmp_path: Path,
 ) -> None:
-    """A gate edit must still prove the gate, not rebuild Rust.
+    """A gate edit must still prove the gate, not rebuild the host.
 
-    Measured on the CI host: the tauri job (`cargo test` + `npm run tauri build
-    -- --no-bundle`) took 303-498 s and sat on the critical path of every
-    escalated run. Escalating a planner mapping edit to `full` is honest - the
-    plan must be proven end to end - but the Rust build answers a question only
-    a Rust-surface change asks, and the full frontend stage already runs the
-    same `npm run build`.
+    The desktop stage (`go vet` + `go test` + the Windows cross-build) sits on the
+    critical path of every escalated run, and the Tauri stage it replaced took
+    303-498 s measured on the CI host. Escalating a planner mapping edit to `full`
+    is honest - the plan must be proven end to end - but the host build answers a
+    question only a `desktop/` change asks, and the full frontend stage already
+    runs the same `npm run build`.
     """
     root, base = _repo(
         tmp_path,
@@ -840,24 +840,24 @@ def test_gate_definition_change_skips_the_rust_build_when_no_rust_surface_change
     assert values["reason"].startswith("CI gate definition changed")
     assert values["backend_scope"] == "full"
     assert values["frontend_scope"] == "full"
-    assert values["run_tauri"] == "false"
+    assert values["run_desktop"] == "false"
 
 
-def test_gate_definition_change_still_builds_rust_when_the_rust_surface_changed(
+def test_gate_definition_change_still_builds_the_host_when_desktop_changed(
     tmp_path: Path,
 ) -> None:
     root, base = _repo(
         tmp_path,
         {
             "scripts/verify.sh": "#!/usr/bin/env bash\n",
-            "frontend/src-tauri/Cargo.toml": "[package]\nname = \"app\"\n",
+            "desktop/go.mod": "module example\n",
         },
     )
     _change(root, "scripts/verify.sh", "#!/usr/bin/env bash\n# changed\n")
-    _change(root, "frontend/src-tauri/Cargo.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\n")
+    _change(root, "desktop/go.mod", "module example\n\ngo 1.27.3\n")
 
     result, values = _plan(root, base, integrate=True)
 
     assert result.returncode == 0, result.stderr
     assert values["fallback"] == "true"
-    assert values["run_tauri"] == "true"
+    assert values["run_desktop"] == "true"
