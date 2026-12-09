@@ -191,18 +191,18 @@ function Test-DevBackend {
 function Start-DevBackend {
   $started = Invoke-Wsl @"
 export XDG_RUNTIME_DIR=/run/user/`$(id -u)
-mkdir -p '$devDataRootWsl'
+mkdir -p '$devDataRootWsl' '/tmp/$Session/home'
 cd '$wslRepo/backend' || exit 1
 python='$wslRepo/backend/.venv/bin/python'
 [ -x "`$python" ] || python=`$(command -v python3) || exit 1
 systemctl --user stop $devBackendUnit >/dev/null 2>&1 || true
 if command -v systemd-run >/dev/null 2>&1 && systemctl --user is-system-running >/dev/null 2>&1; then
   systemd-run --user --unit=$devBackendUnit --collect --quiet --working-directory='$wslRepo/backend' \
-    --setenv=ZHIFAN_IPC_DATA_DIR='$devDataRootWsl' \
+    --setenv=HOME='/tmp/$Session/home' --setenv=ZHIFAN_IPC_DATA_DIR='$devDataRootWsl' \
     "`$python" -m uvicorn app.main:app --app-dir '$wslRepo/backend' --host 127.0.0.1 --port $BackendPort || exit 1
   echo STARTED=systemd-run
 else
-  ZHIFAN_IPC_DATA_DIR='$devDataRootWsl' setsid nohup "`$python" -m uvicorn app.main:app \
+  HOME='/tmp/$Session/home' ZHIFAN_IPC_DATA_DIR='$devDataRootWsl' setsid nohup "`$python" -m uvicorn app.main:app \
     --app-dir '$wslRepo/backend' --host 127.0.0.1 --port $BackendPort </dev/null >/dev/null 2>&1 &
   sleep 3
   echo "STARTED=setsid BACKEND_PID=`$!"
@@ -386,6 +386,14 @@ function New-HostInfo([string]$exePath, [string]$automationSocket, [string]$prof
   $info.Environment['WEBVIEW2_USER_DATA_FOLDER'] = (Join-Path $stage $profile)
   $info.Environment['APPDATA'] = (Join-Path $stage 'appdata')
   $info.Environment['LOCALAPPDATA'] = (Join-Path $stage 'local-appdata')
+  # Windows Python resolves Path.home() from USERPROFILE, not HOME or APPDATA.
+  # Keep legacy provider configuration and its credential store out of this run.
+  $userProfile = Join-Path $stage 'user-profile'
+  $null = New-Item -ItemType Directory -Force -Path $userProfile
+  $info.Environment['USERPROFILE'] = $userProfile
+  $info.Environment['HOME'] = $userProfile
+  [void]$info.Environment.Remove('HOMEDRIVE')
+  [void]$info.Environment.Remove('HOMEPATH')
   $info.Environment['ZHIFAN_HOST_MODE'] = $Mode
   if ($Mode -eq 'dev') { $info.Environment['VITE_DEV_URL'] = $devUrl }
   if ($Mode -eq 'release') { $info.Environment['ZHIFAN_DESKTOP_DIST'] = $distStage }

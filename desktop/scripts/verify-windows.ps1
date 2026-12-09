@@ -289,6 +289,14 @@ function New-HostInfo([string]$exePath, [string]$socketPath, [string]$root, [int
   $info.Environment['WEBVIEW2_USER_DATA_FOLDER'] = $profileDir
   $info.Environment['APPDATA'] = (Join-Path $root 'appdata')
   $info.Environment['LOCALAPPDATA'] = (Join-Path $root 'local-appdata')
+  # Windows Python resolves Path.home() from USERPROFILE, not HOME or APPDATA.
+  # Keep legacy provider configuration and its credential store out of this run.
+  $userProfile = Join-Path $root 'user-profile'
+  $null = New-Item -ItemType Directory -Force -Path $userProfile
+  $info.Environment['USERPROFILE'] = $userProfile
+  $info.Environment['HOME'] = $userProfile
+  [void]$info.Environment.Remove('HOMEDRIVE')
+  [void]$info.Environment.Remove('HOMEPATH')
   $info.Environment['ZHIFAN_HOST_MODE'] = 'release'
   $info.Environment['ZHIFAN_DESKTOP_DIST'] = (Join-Path $root 'dist')
   $info.Environment['ZHIFAN_BACKEND_DIR'] = (Join-Path $root 'repo\backend')
