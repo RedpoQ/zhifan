@@ -11,6 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.services import review_session_service, study_thread_service
+from app.services.agent.child_env import child_environment
 from app.storage import database
 from tests.support.dsh_capture import prompt_texts
 from tests.support.runtime_fixtures import dsh_logs, dsh_runtime, wait_terminal
@@ -122,8 +123,9 @@ def test_reopened_app_scopes_the_confirmed_step_and_exact_saved_answer(
     # No ambient credentials, user configuration, network provider, or desktop.
     home = tmp_path / "home"
     home.mkdir()
-    env = {"PATH": os.defpath, "HOME": str(home), "LANG": "C.UTF-8",
-           "ZHIFAN_IPC_DATA_DIR": str(db_path.parent.parent)}
+    # Preserve the CI interpreter's loader path, never the parent credentials.
+    env = child_environment({"PATH": os.defpath, "HOME": str(home), "LANG": "C.UTF-8",
+                             "ZHIFAN_IPC_DATA_DIR": str(db_path.parent.parent)})
     pids = []
     for label, tids in (("before", [thread["id"]]), ("reopened", [thread["id"], other["id"]])):
         result = subprocess.run(
