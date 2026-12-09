@@ -100,7 +100,7 @@ pwsh -ExecutionPolicy Bypass -File desktop/scripts/verify-windows.ps1 -Journey s
 
 1. `go vet ./...`、`go build ./...`（linux），再交叉编译 `zhifan-desktop.exe`（`-tags e2e`）、
    `zhifan-desktop-release.exe`（无 tag）与 `mygo-automation.exe`。
-2. 默认重新构建前端。显式 `-ReuseBuild` 才跳过编译：工作树构建输入及舞台内 dist 和三个 exe 的摘要必须与上次成功构建一致，否则去掉 `-ReuseBuild` 重跑；`backend/app` + `pyproject.toml` +
+2. 默认重新构建前端。显式 `-ReuseBuild` 才跳过编译：仅适用于同一 WSL 工作树及锁文件安装的未修改依赖；工作树来源和舞台内 dist、三个 exe 的字节摘要必须与上次成功构建一致（外部 Go workspace、本地替换依赖或自定义 Vite 环境不签发热复用凭据），否则去掉 `-ReuseBuild` 重跑；`backend/app` + `pyproject.toml` +
    `VERSION.json` 拷成舞台内的「仓库形状」（worker 从 `backend/app/version.py` 的 `parents[2]` 读版本清单）。
 3. 每次启动一个宿主进程：自己的 socket、session 名、WebView2 profile（每次启动一个新目录）、
    `APPDATA`/`LOCALAPPDATA`、`ZHIFAN_IPC_DATA_DIR`，并从环境里剔除 `*KEY*`/`*TOKEN*`/`*SECRET*`/`ZHIFAN_*` 等继承项。
