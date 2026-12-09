@@ -55,6 +55,24 @@ Windows 真机上一轮完整验证 **27/27 通过、`host_exit 0`**；业务验
 | 页面 | `frontend.workspace_visible` → `frontend.settled ok=true requests=7` —— 页面经绑定发出 7 个请求并完成首屏 |
 | 关闭 | `window.close_requested` → `app.exit_requested` → `process.exit`，`exit 0`，事后 `python 0 / zhifan-desktop 0` |
 
+### 写入路径（便携包阶段，e2e 构建驱动）
+
+发布件本身不带自动化插件，所以这一条用**同一棵树的 `-tags e2e` 宿主可执行文件**放进便携包舞台后驱动，其余（`backend/`、`.portable-python`、`dist/`、`runtime/dsh`）都是包内原件：
+
+| 步骤 | 实测 |
+| --- | --- |
+| `Desktop.StartBackend` | 答「后端已在运行」——发布版自启动已经拉起了 worker |
+| `POST /api/notes`（经 `Desktop.IpcSend`） | `200`、`status=applied`、`note-36ddcee1871d4a2483d437f58f13ebd1`、`revision=1` |
+| `GET /api/notes` | 同一 id，标题与正文一致，`total=1` |
+| 落盘 | `data/index/zhifan.sqlite3`（含 `-wal`/`-shm`），84 张表，`notes` / `note_revisions` / `note_search_fts` 均有对应行 |
+| 重启后 | 新进程、同一数据根，`GET /api/notes` 仍返回同一 id |
+| 收尾 | 结束后 `python 0` / 宿主 0，无残留 |
+
+两处必须说清的口径：
+
+- 这两轮 e2e 是以**结束进程**收尾的（`mygo-automation` 的 `close` 只解除会话，关窗要 `CloseMainWindow`）；**优雅退出链**由发布件那一轮证明（`window.close_requested → app.exit_requested → process.exit`，`exit 0`）。
+- `data/` 里的 `documents/`、`index/` 是后端自建；空库首次写入时才建表，`GET` 不建库。
+
 注意：worker 是 stdio 传输（`backend/app/ipc_worker.py` 只做传输，不起 HTTP 服务），所以**进程不监听任何端口**；
 `BackendStatus.port=8010` 是契约 D1 的固定兼容键，不是可探测的监听端口。用 `http://127.0.0.1:8010/health` 探测会失败，这是预期行为。
 
