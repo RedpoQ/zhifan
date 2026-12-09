@@ -862,6 +862,12 @@ frontend_integration() {
   heavy bash "$ROOT/scripts/frontend-node.sh" npm run test:integration
 }
 desktop_checks() {
+  # The version lives in four manifests (VERSION.json, frontend/package.json and
+  # its lock, desktop/mygo.json). `check_version_consistency.py` was reachable
+  # only from `package_windows_portable.ps1`, so a bump that missed one of them
+  # passed every gate and failed ten minutes into a release build, after the
+  # payload was staged. Run it here, where a bump is cheap to correct.
+  heavy python3 "$ROOT/scripts/check_version_consistency.py" || return $?
   (cd "$ROOT/desktop" && heavy go vet ./...) || return $?
   (cd "$ROOT/desktop" && heavy go test ./...) || return $?
   # The Windows binary is what ships, so its cross-build is part of the gate and

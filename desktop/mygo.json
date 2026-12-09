@@ -2,7 +2,7 @@
   "name": "知返",
   "slug": "zhifan",
   "identifier": "com.redpoq.zhifan",
-  "version": "0.2.0-alpha.1",
+  "version": "0.2.0-alpha.2",
   "main": ".",
   "devUrl": "http://127.0.0.1:5173",
   "devCommand": "npm --prefix ../frontend run dev",
