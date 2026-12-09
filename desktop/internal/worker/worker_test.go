@@ -216,3 +216,26 @@ func TestFindPythonFallsBackToVenv(t *testing.T) {
 		t.Fatalf("findPython picked %q, want %q", got, venv)
 	}
 }
+
+// An installer cannot ship a hidden directory (`mygo build` leaves dot-directories
+// out), so the same interpreter payload also has to be found under its visible
+// name. Without this the installed app started with no backend at all.
+func TestFindPythonAcceptsTheInstallerLayout(t *testing.T) {
+	backend := t.TempDir()
+	installed := filepath.Join(backend, InstalledPythonDir, "python.exe")
+	if err := os.MkdirAll(filepath.Dir(installed), 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if err := os.WriteFile(installed, []byte("stub"), 0o755); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+
+	t.Setenv(envPython, "")
+	got, err := findPython(backend)
+	if err != nil {
+		t.Fatalf("findPython: %v", err)
+	}
+	if got != installed {
+		t.Fatalf("findPython picked %q, want the installer layout %q", got, installed)
+	}
+}

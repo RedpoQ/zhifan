@@ -115,8 +115,18 @@ func envKey(entry string) string {
 }
 
 // PortablePythonDir is the interpreter directory `scripts/portable_python_runtime.py`
-// writes into a packaged backend.
+// writes into a portable package's backend.
 const PortablePythonDir = ".portable-python"
+
+// InstalledPythonDir is the same payload under a name an installer can ship.
+//
+// `mygo build` copies the project's `resources` directory into the app, but a
+// hidden directory is left out, so `.portable-python` reached the installed tree
+// as nothing at all: the shell started, found no interpreter, and reported
+// `backend.autostart.finished ok=false`. The installer stages the same runtime
+// under this visible name, and both names are accepted so a portable package
+// and an installed app read the interpreter they were packaged with.
+const InstalledPythonDir = "portable-python"
 
 // Resolve fills in the interpreter and the backend directory.
 //
@@ -195,6 +205,9 @@ func findPython(backend string) (string, error) {
 		filepath.Join(backend, PortablePythonDir, "python.exe"),
 		filepath.Join(backend, PortablePythonDir, "bin", "python3"),
 		filepath.Join(backend, PortablePythonDir, "bin", "python"),
+		filepath.Join(backend, InstalledPythonDir, "python.exe"),
+		filepath.Join(backend, InstalledPythonDir, "bin", "python3"),
+		filepath.Join(backend, InstalledPythonDir, "bin", "python"),
 		filepath.Join(backend, ".venv", "bin", "python"),
 		filepath.Join(backend, ".venv", "Scripts", "python.exe"),
 	}
