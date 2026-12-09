@@ -25,9 +25,7 @@ const desktopMock = vi.hoisted(() => ({
 }))
 
 vi.mock('@/lib/desktop-api', () => ({
-  get isTauri() {
-    return desktopMock.isTauri
-  },
+  isDesktopMode: () => desktopMock.isTauri,
   getBackendStatus: vi.fn(),
   getDiagnosticLogInfo: vi.fn(),
   clearDiagnosticLogs: vi.fn(),

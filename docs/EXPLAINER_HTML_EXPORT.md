@@ -12,10 +12,10 @@
 | 渲染进程给壳什么 | **只有 HTML 文本**。没有 path / URL / 文件名参数 |
 | 壳把文件写哪 | `app_cache_dir()/explainer-preview/zhifan-explainer-<sha256前32hex>.html` |
 | 文件是否持久事实 | **否**。缓存投影，有界保留 8 个，可随时重建 |
-| 是否新增 Tauri 权限 | **否**。不新增 capability，不改生产 CSP，不用 JS 侧 shell 插件 |
-| 壳怎么打开 | `tauri-plugin-shell` 的 **Rust 侧** `open` → `open` crate → Windows `ShellExecuteExW` / Linux launcher / macOS `open` |
+| 是否新增宿主权限 | **否**。不新增绑定/ACL，不改应用 CSP，不用前端 shell 能力 |
+| 壳怎么打开 | 宿主自己的 opener（`desktop/internal/preview/open_*.go`）：Windows 走系统默认程序关联、Linux `xdg-open`、macOS `open`；不是通用 shell |
 | 文档被谁约束 | 两层：落盘前 **静态白名单结构校验**（标签/属性/样式/实体），落盘时壳再**注入固定 CSP meta**（`default-src 'none'` + `style-src 'unsafe-inline'` + `form-action/base-uri 'none'`），在真实浏览器里真正拦住任何请求与脚本 |
-| 结构校验 | Rust 白名单解析器（标签 / 属性 / 样式 / 实体四层），失败即拒绝 |
+| 结构校验 | 宿主的白名单解析器（标签 / 属性 / 样式 / 实体四层），失败即拒绝 |
 | 浏览器构建 | 退化为本地下载（`Blob`），没有壳就没有应用缓存 |
 
 ## 2. 为什么不用现成的 shell 插件能力
@@ -26,14 +26,14 @@ JS `open` 需要 capabilities 里一条**通用 URL/路径 scope**（比如允�
 
 因此：
 
-- capabilities 保持 `core:window:allow-set-title` 一条（`frontend/src/test/tauri-csp.test.ts` 有等式门禁）；
-- 渲染进程走 app 自定义命令 `open_generated_html_preview`，自定义命令不经 capabilities 授权；
-- 壳内部只在拿到**自己刚写入并二次校验过的**路径后调用 `shell().open(path)`。
+- 宿主只绑定这一个命令所需的窗口标题能力（`desktop/service.go` 的 `Desktop.SetWindowTitle`），没有 ACL 层需要新增；
+- 渲染进程走绑定命令 `open_generated_html_preview`，参数只有 HTML；
+- 壳内部只在拿到**自己刚写入并二次校验过的**路径后调用平台 opener（`desktop/internal/preview/open_*.go`）。
 
-`tauri-plugin-opener` 是 Tauri 2 推荐的替代（shell 的 `open` 已标记 deprecated、迁移指引指向它），
-本次**没有**引入：它需要新的 crate 依赖与新的 capability 面，而本能力的目标集合只有一个自产文件，
-既有 shell 插件的 Rust 侧 `open` 已经够用且不需要授权。等实际需要「打开用户文件/外链」时再单独评估，
-届时也应各自走独立的最小权限切片，而不是把一个通用 open 借给预览用。
+这一段原先是「不引入 `tauri-plugin-opener`」的论证。Tauri 退役后它不再有对象：宿主的 opener
+（`desktop/internal/preview/open_*.go`）只为这一个自产文件存在，参数是已校验的路径，
+没有通用 shell 面。等实际需要「打开用户文件/外链」时再单独评估，届时也应各自走独立的最小权限切片，
+而不是把一个通用 open 借给预览用。
 
 Windows 语义确认（`open` 5.x + `shellexecute-on-windows`，由 shell 插件启用）：
 `that_detached` 走 `ShellExecuteExW`，`lpFile` 是路径本身，**不拼接 shell 字符串**，
@@ -41,13 +41,14 @@ Windows 语义确认（`open` 5.x + `shellexecute-on-windows`，由 shell 插件
 
 ## 3. 边界（壳侧五层）
 
-实现：`frontend/src-tauri/src/explainer_artifact.rs`（落盘与打开、CSP 注入）、
-`frontend/src-tauri/src/explainer_html.rs`（白名单结构校验）。
+实现：`desktop/internal/preview/preview.go`（落盘与打开、预览 CSP 注入）、
+`desktop/internal/preview/validate.go`（白名单结构校验）。这两件事原先是 Tauri 壳的两个
+Rust 模块，随 #653 退役，行为与拒绝集在 Go 侧由 `internal/preview` 的测试钉住。
 
 1. **参数面**：命令签名 `open_generated_html_preview(app, html)`。没有路径、没有 URL、
    没有文件名。目标路径由壳决定，文件名由内容摘要决定，因此不存在穿越或指定目标。
-2. **体量与保留**：单文档 ≤ 4 MiB（`MAX_ARTIFACT_BYTES`，前端有同名常量做快速预判，
-   Rust 是权威）；目录里只保留最近 8 个受管文件（`MAX_RETAINED_ARTIFACTS`），
+2. **体量与保留**：单文档 ≤ 4 MiB（`MaxArtifactBytes`，前端有同名常量做快速预判，
+   宿主是权威）；目录里只保留最近 8 个受管文件（`MAX_RETAINED_ARTIFACTS`），
    只删除自己的命名模式（`zhifan-explainer-<32 hex>.html` 与其 `.tmp` 暂存件），
    目录里其它文件/子目录一律不动。写入是「暂存 → 原子改名 → 再清理」，
    同内容重复点击不会重写；长度不符的半截文件会被重新写入。
@@ -64,8 +65,9 @@ Windows 语义确认（`open` 5.x + `shellexecute-on-windows`，由 shell 插件
    这两枚标签已进入白名单（`explainer_html::allowed_attributes`，只带 `class`/`id`/`role`/`aria-*`）。
    `open` **不在**属性表里，所以结构层只接受**未展开**的形状；参考解是否出现仍由页面判定
    （只有该迁移题已交卷时才把 `reference` 传给模板）。两侧同时有回归：
-   `frontend/src-tauri/src/tests/explainer_html_guard.rs::the_collapsed_reference_solution_shape_is_accepted`
-   ／ `...::each_rejection_names_the_rule_that_fired`（`open` → `attribute`）。
+   `desktop/internal/preview/validate_test.go` 的
+   `TestCollapsedReferenceSolutionShapeIsAccepted` ／ `TestEachRejectionNamesTheRuleThatFired`
+   （`open` → `attribute`）。
 4. **打开前二次校验**：把待打开路径与预览目录同时 `canonicalize`，要求父目录一致、
    文件名匹配受管模式。缓存目录里被塞进符号链接或手工文件时不会被当成预览目标。
 5. **注入固定 CSP meta（壳生成，渲染进程无法提供）**：落盘的文档在 `<head>` 的**第一个子元素**
@@ -78,7 +80,13 @@ Windows 语义确认（`open` 5.x + `shellexecute-on-windows`，由 shell 插件
    `default-src 'none'` 一次性关掉了 img/font/connect/script/frame/object 全部回退，
    `style-src 'unsafe-inline'` 是唯一放开（模板的内联 `<style>`），`form-action` / `base-uri` 锁死导航类旁路。
    渲染进程**无法**自带策略：白名单属性表里没有 `http-equiv`，自带会被拒绝（否则会出现第二个策略）。
-   主 WebView 的 `tauri.conf.json` CSP **不变**（`frontend/src/test/tauri-csp.test.ts` 有等式门禁）。
+   主窗口没有应用级 CSP 注入（MyGo 1.0.0-beta.6 不提供 CSP 配置），所以这条「预览不能污染应用 CSP」
+   的等式门禁随 Tauri 一起退场；预览文档自己的 meta 由 `validate.go` 拒绝渲染进程自带的第二个策略。
+
+
+**缺口（#653 记录）**：桌面窗口级 CSP（原 `tauri.conf.json` 的 `app.security.csp`）目前在 Go 宿主上
+没有载体。预览文档的 CSP meta 仍然生效且被测试钉住；应用窗口本身的内容策略要等宿主侧补上一次
+响应头或等 MyGo 提供配置项。这一段必须写在这里，而不是让门禁红着没人知道。
 
 另外 `explainer_html` 的 CSS 禁用词已包含 `image-set(` 与 `src:`，作为形状层的第二道；但**CSP 才是权威**，
 它不依赖任何关键词枚举。
@@ -152,10 +160,10 @@ const outcome = await exportExplainerHtml({ html: buildStudyThreadExplainerHtml(
 ### 6.1 自动化（本 worktree 实跑）
 
 ```bash
-# Rust：白名单 + 落盘/保留/打开目标边界（67 个单测）
-cd frontend/src-tauri && cargo test --offline
-# 前端：交付面选择、失败回退、跨语言契约（15 个用例）
-cd frontend && npx vitest run src/lib/explainer-export.test.ts src/test/explainer-preview-contract.test.ts
+# 宿主（Go）：白名单 + 落盘/保留/打开目标边界（preview + open）
+cd desktop && go test ./internal/preview
+# 前端：交付面选择与失败回退
+cd frontend && npx vitest run src/lib/explainer-export.test.ts src/lib/desktop-client
 ```
 
 - `explainer_html_guard`：模板形状的正向样本（含真实 `<style>` 块与转义文本）+ 23 条负向样本
@@ -171,7 +179,7 @@ cd frontend && npx vitest run src/lib/explainer-export.test.ts src/test/explaine
 
 ### 6.2 真实浏览器调用（需要桌面实机）
 
-Rust 单测**不**启动浏览器（CI 不能弹窗），所以「用户点一下真的会打开默认浏览器」必须在桌面实机验证。
+宿主单测**不**启动浏览器（CI 不能弹窗），所以「用户点一下真的会打开默认浏览器」必须在桌面实机验证。
 本 worktree 的实际执行情况分两段：
 
 **已执行（开发机 WSL/Linux，验证 launcher 语义）**：用与 shell 插件相同的 `open` 5.3.5 +
@@ -185,9 +193,7 @@ Rust 单测**不**启动浏览器（CI 不能弹窗），所以「用户点一�
 再交给 Chromium 加载该文件：
 
 ```bash
-PROBE_DIR=$(mktemp -d)   # 明确新建的临时目录，不碰任何既有路径
-ZHIFAN_PREVIEW_PROBE_DIR="$PROBE_DIR" cargo test --offline \
-  write_probe_document_for_browser_check -- --ignored --nocapture   # 打印 PROBE_DOCUMENT=…
+cd desktop && go test ./internal/preview -run TestStoredDocumentStartsWithTheShellCSPMeta -v
 ```
 
 然后用该枚举加载刚才的文件（本机用 Windows Chrome headless；WSL 自带的 Playwright Chromium 缺
@@ -210,9 +216,11 @@ ZHIFAN_PREVIEW_PROBE_DIR="$PROBE_DIR" cargo test --offline \
 运行前先读 §6.2.2（数据隔离到底靠哪个环境变量）—— 旧版本文用的 `ZHIFAN_DATA_DIR` **不存在**，
 代码里没有任何地方读取它。
 
-Windows（MSVC）：
+Windows（Go 宿主）：
 
-1. `cd frontend && npm run tauri build -- --no-bundle`（或 `src-tauri/scripts/cargo-windows-msvc.ps1` 下的等价命令）；
+1. `pwsh.exe -File desktop/scripts/smoke-windows.ps1 -Mode release`（交叉编译出
+   `desktop/build/zhifan-desktop-release.exe` 并开一个真实窗口；只想拿 exe 时用
+   `cd desktop && GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o build/zhifan-desktop-release.exe .`）；
 2. 按 §6.2.2 设好 `ZHIFAN_REPO_ROOT` / `ZHIFAN_IPC_DATA_DIR`（必要时 `ZHIFAN_PYTHON_PATH`）后再启动 exe，
    并确认新的数据根里真的长出了 `index\zhifan.sqlite3`；
 3. 在应用里创建一个学习线程，点击「导出 / 打开图解」→ 断言：默认浏览器新开一个标签页并渲染图解；
@@ -221,7 +229,12 @@ Windows（MSVC）：
 5. 把默认浏览器关联临时改成不存在的程序再点一次 → `ShellExecuteExW` 失败应转成
    「无法在默认浏览器中打开图解预览」提示，且页面可用下载回退，不崩溃、不写坏文件。
 
-#### 6.2.1 Windows 实机构建条件核实（2026-11-18，BLOCKED）
+#### 6.2.1 Windows 实机构建条件核实（2026-11-18，BLOCKED；Tauri 时代的历史记录）
+
+> **当前状态（#653）**：下面这份阻塞记录已经不成立。Go 宿主是纯 Go、无 cgo，
+Windows 二进制由 WSL 交叉编译（`GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build
+-trimpath`），不需要 MSVC、cargo 或 tauri CLI。保留原文只作历史证据；
+当天的探测命令与结论不再代表现在的构建路径。
 
 按“不装依赖、不改共享环境”的约束，只做了只读探测（全部从 WSL 发起，未写入任何既有目录）：
 
@@ -259,9 +272,9 @@ Windows（MSVC）：
 | 杠杆 | 代码事实 | 能不能隔离 |
 | --- | --- | --- |
 | `ZHIFAN_IPC_DATA_DIR` | `backend/app/ipc_worker.py` 的 `_install_test_data_dir()`（注释明说“Production never sets it”）读取它，把 `database.get_default_data_dir()` 改为 `<dir>`、`get_default_database_path()` 改为 `<dir>\index\zhifan.sqlite3` | ✔ **只**重定向业务数据根（documents/index）；文档 sidecar 与 SQLite 都在其下 |
-| 环境是否会传到 worker | `frontend/src-tauri/src/lib.rs`（`start_backend_internal`）用 `Command::new(python)` + `.env("ZHIFAN_DESKTOP_MODE", "1")` + `current_dir(backend_dir)` 启动 `python -u -m app.ipc_worker`，**没有 `env_clear()`**，所以 worker 继承桌面进程的整个环境 | ✔ 在启动 exe 前设置即生效（不是 Rust 特意转发，而是不清环境） |
-| `ZHIFAN_REPO_ROOT` | `repo_root_candidates()`（`lib.rs`）先看它，再用 exe/cwd 祖先目录；`resolve_backend_dir()` 要求 `<root>\backend\app\main.py` 存在 | 必需：no-bundle 产物的 exe 在 `target\release` 下，否则会报 “Backend dir not found” |
-| `ZHIFAN_PYTHON_PATH` | `python_candidates_with_mode()`：release 构建只接受它或 `<backend>\.portable-python\python.exe`；`.venv` 与 PATH `python` 仅 `cfg!(debug_assertions)` 可用 | release/no-bundle 构建**必须**设，否则 “portable python runtime missing” |
+| 环境是否会传到 worker | `desktop/internal/worker/worker.go` 的 `Spec.Environment()`：宿主环境 `mergeEnv` 之后只**追加** `ZHIFAN_DESKTOP_MODE=1`（以及测试用的 `ZHIFAN_IPC_DATA_DIR`），没有清空环境，所以 worker 继承桌面进程的整个环境 | ✔ 在启动 exe 前设置即生效（不是宿主特意转发，而是不清环境） |
+| `ZHIFAN_REPO_ROOT` | `desktop/internal/worker/worker.go` 的 `findBackend()` 先看它（要求 `<root>\backend\app\ipc_worker.py` 存在），否则从 cwd 逐级向上找 `backend/` | 必需：产物 exe 在 `desktop\build` 下，否则会报 “backend dir not found” |
+| `ZHIFAN_PYTHON_PATH` | `findPython()`：先看它，再看 `<backend>\.venv`（`bin/python`、`Scripts\python.exe`），最后 PATH 上的 `python3`/`python`。**便携运行时的 `.portable-python` 尚未被解析**（`Resolve` 的 release 矩阵是 M3 的 TODO） | release/便携包**必须**设（指到 `.portable-python\python.exe`），否则会走 .venv 或 PATH |
 | `USERPROFILE` | Rust 的 `user_home_dir()` 直接读它来定位 `<home>\.zhifan\window-state.json`；后端配置/凭据目录走 `app/services/config_dir.py`（`config.json` + `secrets.json` + `agent-providers\`），取 `<home>\.zhifan` | ✔ 把它指向一个临时目录可隔离配置/密钥/窗口几何（不加则动真实 `~/.zhifan`）。
 注意两边行为不同：Rust 用 `USERPROFILE`，失败才用 `HOMEDRIVE`+`HOMEPATH`；CPython 3.12 `ntpath.expanduser` 只要 `USERPROFILE` **存在就直用**（不检查目录是否存在）。**把 `USERPROFILE` 删掉不再能把后端配置引到别处**：后端会问 Windows 要当前用户的 Profile 目录（`SHGetKnownFolderPath(FOLDERID_Profile)`），仍落在真实 `~/.zhifan`，于是隔离必须靠设置（而不是删除）这个变量 |
 | `%LOCALAPPDATA%\com.zhifan.desktop\{logs,cache}` | Tauri 的 `app_log_dir()` = `dirs::data_local_dir()/identifier/logs`、`app_cache_dir()` = `dirs::cache_dir()/identifier`；而 `dirs-sys 0.5.0` 在 Windows 上走 `Shell::FOLDERID_LocalAppData`（`known_folder_local_app_data()`） | ✖ 不会被上面任何一个变量重定向：smoke 会往真实诊断日志追加事件行，并可能新增 `cache\explainer-preview` 缓存文件（都是应用自有、有界、可按时间识别后自行删除） |
@@ -285,7 +298,7 @@ set ZHIFAN_PYTHON_PATH=%ZHIFAN_REPO_ROOT%\backend\.venv\Scripts\python.exe
 if exist "%ZHIFAN_REPO_ROOT%\data\index" dir "%ZHIFAN_REPO_ROOT%\data\index" > "%SMOKE%\before.txt"
 
 :: 2) 启动 no-bundle 构建
-start "" "%ZHIFAN_REPO_ROOT%\frontend\src-tauri\target\release\zhifan-desktop.exe"
+start "" "%ZHIFAN_REPO_ROOT%\desktop\build\zhifan-desktop-release.exe"
 
 :: 3) 断言隔离真的生效（必须看到新文件，而不是只有空目录）
 dir "%ZHIFAN_IPC_DATA_DIR%\index\zhifan.sqlite3"
@@ -303,7 +316,7 @@ fc "%SMOKE%\before.txt" "%SMOKE%\after.txt"
   在 Windows 上不可用；`ZHIFAN_PYTHON_PATH` 要指向该主机自己创建的 `backend\.venv\Scripts\python.exe`
   或随包 `backend\.portable-python\python.exe`。创建 Windows venv 等于装依赖，**不在本工位职责内**，
   也是当前环境无法完成的一步（见 §6.2.1）。
-- 后端进程的 **CWD** 是 `backend/`（Rust 指定），所以后端即使没有 `ZHIFAN_IPC_DATA_DIR` 也会把数据写进仓库
+- 后端进程的 **CWD** 是 `backend/`（宿主指定），所以后端即使没有 `ZHIFAN_IPC_DATA_DIR` 也会把数据写进仓库
   `data/`；要验证隔离，就看 `%ZHIFAN_IPC_DATA_DIR%\index\zhifan.sqlite3` 而不是看 CWD。
 - 不要把 `ZHIFAN_IPC_DATA_DIR` 指回仓库 `data/`，也不要在同一个临时目录里跑第二个正式实例。
 - 若只是想确认「数据根被重定向」，不需要 GUI，也**不需要 Windows**：
@@ -311,8 +324,9 @@ fc "%SMOKE%\before.txt" "%SMOKE%\after.txt"
   （worker 等 stdin 帧；用 ctrl+c 或空行退出）。本工位已实跑过一次（2026-11-18）：生成
   `<tmp>/data/index/zhifan.sqlite3`、`<tmp>/data/documents/`、`<tmp>/data/wrong_questions/`，
   启动日志里 `document startup recovery` 正常，随后因 stdin 非 JSON 帧退出（exit 4）。
-- 与 Windows 无关、也不在本轮验证范围内的一点：Rust 侧「环境是否能传到 worker」是从
-  `lib.rs` 源码读出来的（没 `env_clear()`），**未在 Windows 实机跑过**。
+- 与 Windows 无关、也不在本轮验证范围内的一点：宿主「环境是否能传到 worker」是从
+  `desktop/internal/worker/worker.go` 的 `Spec.Environment()` 读出来的（只追加、不清空），
+  **未在 Windows 实机跑过**。
 
 ### 6.3 已知边界（非目标）
 

@@ -3,7 +3,7 @@ import { requestCancelledError } from './cancellation'
 import {
   cancelIpc,
   invokeIpc,
-  isTauri,
+  isDesktopMode,
   type IpcFilePayload,
   type IpcRequestPayload,
   type IpcResult,
@@ -189,34 +189,42 @@ const IPC_ERROR_MESSAGES: Record<string, string> = {
 }
 
 /**
- * Rust 用这个码结束被 `ipc_cancel` 取消的调用（`src-tauri/src/lib.rs` 的
- * `ipc_cancel_internal`）。它不是一次失败，而是「调用方自己撤了」：这里把它翻成
- * 浏览器 abort 的同一个形状（见 `lib/cancellation.ts`），上层就不再需要在每个调用点
- * 分辨「这是取消吗」。
+ * 桌面宿主用这个码结束被 `ipc_cancel` 取消的调用（`desktop/internal/ipc`）。它不是
+ * 一次失败，而是「调用方自己撤了」：这里把它翻成浏览器 abort 的同一个形状（见
+ * `lib/cancellation.ts`），上层就不再需要在每个调用点分辨「这是取消吗」。
  */
 const IPC_CANCELLED_CODE = 'IPC_CANCELLED'
 
+/**
+ * One failure, two carriers: `desktop-client` rejects a coded command with a
+ * `DesktopCommandError` (an `Error` carrying `code`), while a caller that stubs
+ * the seam may reject with the serialized `{ code, message }` object. Both carry
+ * the same fields, so the mapping below reads `code`/`message` off either shape.
+ */
 function normalizeIpcError(error: unknown): Error {
   if (typeof error === 'string') {
     return new Error(error)
   }
-  if (error instanceof Error) {
-    return error
+  const record =
+    typeof error === 'object' && error !== null
+      ? (error as { code?: unknown; message?: unknown })
+      : null
+  if (record?.code === IPC_CANCELLED_CODE) {
+    return requestCancelledError()
   }
-  if (typeof error === 'object' && error !== null) {
-    const record = error as { code?: unknown; message?: unknown }
-    if (record.code === IPC_CANCELLED_CODE) {
-      return requestCancelledError()
-    }
+  const code = typeof record?.code === 'string' ? record.code : undefined
+  const mapped = code !== undefined ? IPC_ERROR_MESSAGES[code] : undefined
+  if (error instanceof Error) {
+    // A coded failure keeps its code either way; only the text is replaced, so a
+    // caller that branches on `code` sees the protocol value, not the host's message.
+    return mapped !== undefined ? Object.assign(new Error(mapped), { code }) : error
+  }
+  if (record !== null) {
     const fallbackMessage = typeof record.message === 'string' ? record.message : '桌面通信失败，请稍后重试'
-    const message =
-      typeof record.code === 'string' && IPC_ERROR_MESSAGES[record.code]
-        ? IPC_ERROR_MESSAGES[record.code]
-        : fallbackMessage
-    if (typeof record.code === 'string') {
-      return Object.assign(new Error(message), { code: record.code })
+    if (code !== undefined) {
+      return Object.assign(new Error(mapped ?? fallbackMessage), { code })
     }
-    return new Error(message)
+    return new Error(fallbackMessage)
   }
   return new Error(String(error))
 }
@@ -299,16 +307,26 @@ function trackFirstScreenReads(base: Transport): Transport {
   }
 }
 
-let cachedTransport: Transport | undefined
+// 两种传输各自缓存一次。不缓存「这一次的判定结果」：壳的 bridge 可能晚于首帧
+// 注入，把第一次问到的 `false` 永久固定下来，会让页面在壳里一直发 HTTP
+// （#657 真机现象），而路由那边已经按注入后的答案切到了桌面启动门。
+let cachedHttp: Transport | undefined
+let cachedIpc: Transport | undefined
+
+function wrap(base: Transport): Transport {
+  // 计数放在就绪闸门内侧：只有真正派发出去的读请求才算首批（未就绪时排队的
+  // 请求在放行的那一刻才进入计数，不会出现「计入 1 条、结束 1 条」的错配）。
+  return gateOnBackendReadiness(trackFirstScreenReads(base))
+}
 
 export function getTransport(): Transport {
-  if (!cachedTransport) {
-    // `isTauri` is resolved at module import time, matching desktop-api's guard.
-    // 开发后端模式下窗口也走 HTTP：后端由 uvicorn --reload 托管，不归 shell 管。
-    const base = usesDevBackend ? httpTransport : isTauri ? ipcTransport : httpTransport
-    // 计数放在就绪闸门内侧：只有真正派发出去的读请求才算首批（未就绪时排队的
-    // 请求在放行的那一刻才进入计数，不会出现「计入 1 条、结束 1 条」的错配）。
-    cachedTransport = gateOnBackendReadiness(trackFirstScreenReads(base))
+  // Asked on every call, not at module load: the shell's bridge is not guaranteed
+  // to exist when the bundle evaluates (see `desktop-api.ts::isDesktopMode`).
+  // 开发后端模式下窗口也走 HTTP：后端由 uvicorn --reload 托管，不归 shell 管。
+  if (!usesDevBackend && isDesktopMode()) {
+    cachedIpc ??= wrap(ipcTransport)
+    return cachedIpc
   }
-  return cachedTransport
+  cachedHttp ??= wrap(httpTransport)
+  return cachedHttp
 }

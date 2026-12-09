@@ -17,15 +17,31 @@
 - 首页「今日 3 分钟复查」卡片 → 复习会话或到期卡（`/review/due/:cardId`）。
 - 资料学习地图 → 单元「为这个单元开始复习」→ 中央工作区的「复习」标签（开始 / 作答 / 结束）。
 
-## Driving it with WebKitWebDriver
+## Driving it（MyGo 宿主 / mygo-automation）
 
-笔记由 `material-journey` 与 `practice-journey` 覆盖；复习与排期由 `review-journey`（`scripts/drive/review-journey.mjs`）覆盖：
+状态：`PARTIAL`。
 
-- 复跑：`node .claude/skills/verify-zhifan-desktop/scripts/harness.mjs run review-journey --label review --record`
-- 候选 SHA（工作区复习会话，已并入 #387 的合并树）：`c4384fa5219d1a198140350f5ec0fdac7ccad5b3`
-- 状态：`VERIFIED`（今日到期卡闭环 + `review_schedules` 排期一致性 + 工作区复习会话的开始/作答/回读/结束；跨 UTC 日释放仍 `NOT RUN`）
-- 证据：`run` 打印的 `.logs/verify-desktop/<run-id>/evidence/`；`<run-id>` 是运行时的时间戳加 `--label`，`.logs/` 被 `.gitignore:69` 忽略，不进仓库，要证据就当场重跑。
-- 历史运行：该候选上跑过一次 25 项检查全过、11 个 proof 的运行（PR #400 合入，合并提交 `dbbd9b2d`），产物是 `api-review-session-answered.json`、`db-review-responses.json`、`api-workspace-review-session-after-restart.json` 等本地证据，`provider_calls=0`、`review_tasks=0`；这组数字属于那次运行，不当作重跑结论。
+本轮 `VERIFIED` 的部分（`acceptance` 旅程）：
+
+- `acceptance-note-create-edit-readback`：`POST /api/notes` → `PUT /api/notes/<id>` → `GET /api/notes/<id>` 读回，
+  revision `1→2`、正文等于改写后的正文、`note_revisions` 两行。
+- `acceptance-review-clock-proxy-scheduled`：以笔记为范围的复习会话 + `dueAt` 写成**昨天**（时钟代理，
+  不改系统时间），写进 `review_schedules` 后 `/api/review/today-checks` 把它报为 `due`。
+- `acceptance-review-due-after-restart`：重开宿主后 API 与页面（`today-check-status` 的
+  `data-due-status=due`）都还有这一行，说明它是存下的，不是旧窗口手里的。
+
+`NOT RUN` 的部分：页面自己的笔记正文编辑（「已自动保存」→ `note_revisions`）、FSRS 到期卡与
+`/review/due/:cardId` 作答、`F-D05-cross-day-release` 的真实跨 UTC 日到期。
+
+笔记原先由 `material-journey` / `practice-journey` 覆盖，复习与排期由 `review-journey`
+（26 项）覆盖；逐条对照见 [`driver-mapping.md`](./driver-mapping.md) §4。
+
+上面 `F-D05-*` 的状态词是**旧通道在候选 `c4384fa5` 上**的结论（PR #400 合入，合并提交 `dbbd9b2d`，
+25 项全过、11 个 proof、`provider_calls=0`、`review_tasks=0`）。那是历史证据，本轮没有可复跑的入口。
+
+迁移时笔记两条最容易：`[aria-label="坑点笔记正文"]` 用 `eval` 原生 setter 写 + `input` 事件，
+`[data-testid="draft-save-status"]` 的文案、`note_revisions` 的只读计数。
+复习面要等 §13.1 的传输接通（它靠页面发起请求），届时按 `driver-mapping.md` §4 的清单补回。
 
 ## Gotchas
 

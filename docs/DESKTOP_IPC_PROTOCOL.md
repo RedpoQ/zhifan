@@ -93,9 +93,9 @@ React  --Tauri command-->  Rust  --stdio NDJSON-->  Python worker  --ASGITranspo
 `app/storage/database.py` 的提交边界在 COMMIT 前读它，命中就回滚。因此取消不必中断正在执行的 `sync def`
 线程（它们的工作线程收不到事件循环的取消），也不会碰已经提交的数据。
 
-桌面路径上**先回答的是 Rust**：`ipc_cancel_internal` 先以 `IPC_CANCELLED` 完成该请求（
-`frontend/src-tauri/src/lib.rs:2058`）再发 `cancel` 帧（`:2059`），硬超时同样是先发 `cancel` 帧（`:2035`）
-才返回 `IPC_TIMEOUT`（`:2046-2049`），§5 也以 Rust 侧第一次完成为准。所以从「Rust 已答」到「worker 读到
+桌面路径上**先回答的是宿主**：`desktop/internal/ipc/bridge.go` 的 `Cancel` 先以 `IPC_CANCELLED` 完成该
+请求再发 `cancel` 帧，硬超时同样先发 `cancel` 帧才返回 `IPC_TIMEOUT`，§5 也以宿主侧第一次完成为准
+（Tauri 退役前的口径一字未改，只换了实现位置的引用，见 #653）。所以从「宿主已答」到「worker 读到
 `cancel` 帧」之间还有管道与调度的几毫秒窗口：这段时间里已经 COMMIT 的写入保持提交，abandon 旗标只能管到
 worker 读到 `cancel` 之后的未提交写入。这一段不可由 worker 单方收紧。
 

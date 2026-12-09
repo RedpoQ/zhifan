@@ -3,8 +3,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 /**
  * 开发后端开关的契约：设了 `VITE_DEV_BACKEND_URL` 就走 HTTP，没设就保持原样。
  *
- * 这里不伪造 `window.__TAURI__`：架构门禁 G9 规定只有 `lib/desktop-api.ts` 能碰
- * Tauri（测试文件也算）。因此"窗口里不再向 Rust 要后端状态"这条由真实运行验证
+ * 这里不伪造 `window.mygo`：架构门禁 G9 规定只有 `lib/desktop-api.ts` 走生成客户端
+ * 接桌面壳（测试文件也算）。因此"窗口里不再向宿主后端要状态"这条由真实运行验证
  * （docs/DEVELOPMENT_ENVIRONMENT.md 的实测表），单测只钉住可观察的接缝：地址解析、
  * 传输选择、健康探测的端口。
  */

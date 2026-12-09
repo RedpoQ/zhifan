@@ -982,44 +982,31 @@ def test_generated_html_carries_a_deny_by_default_csp() -> None:
     explainer.validate_interactive_html(html)
 
 
-def test_tauri_production_csp_allows_exactly_these_inline_blocks() -> None:
-    """桌面 CSP 的哈希必须等于这份模板的字节：否则真机 iframe 空白。
+def test_the_audited_inline_hashes_still_describe_the_current_template_bytes() -> None:
+    """审计过的内联哈希必须等于这份模板的字节：否则真机 iframe 空白。
 
-    iframe 的 HTML 是后端**运行时**给的，不在前端打包产物里，所以 Tauri 打包期
-    推算不出它的 ``'sha256-…'``（Tauri 只对打包 asset 追加哈希）。这一对值只能由
-    人写进 ``frontend/src-tauri/tauri.conf.json``，改动 ``_EXECUTABLE_SCRIPT`` /
-    ``_trusted_style()`` 时必须同步重算，否则桌面端会被自己的 CSP 拦住（本测试就是
-    那条同步线）。另一侧 ``frontend/src/test/tauri-csp.test.ts`` 只允许这对值。
+    iframe 的 HTML 是后端**运行时**给的，不在前端打包产物里，任何宿主都推算不出
+    它的 ``'sha256-…'``。这两个值原本由人写进
+    ``frontend/src-tauri/tauri.conf.json``（Tauri 的窗口 CSP），Tauri 退役后宿主级
+    CSP 没有载体（MyGo 1.0.0-beta.6 不提供 CSP 配置，见 PR 记录的缺口），所以这里
+    钉住的是**审计过的字节本身**：``_EXECUTABLE_SCRIPT`` / ``_trusted_style()`` 一改，
+    本测试立刻变红，逼着重算并重跑真机验证。
     """
     import base64
     import hashlib
-    import json
 
-    config = json.loads(
-        (Path(__file__).resolve().parents[2] / "frontend" / "src-tauri" / "tauri.conf.json")
-        .read_text(encoding="utf-8")
-    )
-    policy = config["app"]["security"]["csp"]
-    directives = {
-        name: sources
-        for raw in policy.split(";")
-        for name, *sources in [raw.split()]
+    #: 真机验收审计过的那一对（``.logs/ux-v4-wire-20261119``）。
+    audited = {
+        "script": "cixsTeRYuY5gxvXBv3RgAY4/e6Iavpl6qeGu74fKUrg=",
+        "style": "hnKypYfd65Gr9TieXeLjNKyTg6dDqmCHzbou4FNhWB4=",
     }
 
     def b64(text: str) -> str:
         digest = hashlib.sha256(text.encode("utf-8")).digest()
-        return f"'sha256-{base64.b64encode(digest).decode()}'"
+        return base64.b64encode(digest).decode()
 
-    assert directives["script-src"] == ["'self'", b64(explainer._EXECUTABLE_SCRIPT)]
-    assert directives["style-src"] == ["'self'", b64(explainer._trusted_style())]
-
-    hashes = [
-        source
-        for sources in directives.values()
-        for source in sources
-        if source.startswith("'sha256-")
-    ]
-    assert len(hashes) == 2, hashes
+    assert b64(explainer._EXECUTABLE_SCRIPT) == audited["script"]
+    assert b64(explainer._trusted_style()) == audited["style"]
 
 
 def test_validate_interactive_html_requires_the_trusted_csp_meta() -> None:

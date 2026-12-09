@@ -12,14 +12,18 @@ import { SUBNET_CHALLENGE_PROMPT, subnetLessonFor } from '@/lib/study-thread/sub
 import { buildStudyThreadExplainerHtml } from '@/lib/study-thread/visual-explainer-html'
 
 /**
- * 真实模板 fixture：Rust 侧的静态白名单（`explainer_html::validate`）跑的是
+ * 真实模板 fixture：Go 宿主的静态白名单（`desktop/internal/preview`）跑的是
  * **这份由真实渲染函数产出的文档**，不是手写样例。
  *
  * 两侧共用同一个文件：
  * - 这里证明「模板改了什么、磁盘上的 fixture 就会变」（不带 WRITE_EXPLAINER_FIXTURE
  *   时是等值断言，改模板却忘了刷 fixture 会直接变红）；
- * - `frontend/src-tauri/src/tests/real_template_fixture.rs` 用 `include_str!` 读同一份
- *   字节，证明它过得了 guard 并被壳注入 CSP。
+ * - `desktop/internal/preview/validate_test.go` 读同一份字节，证明它过得了 guard
+ *   并被宿主注入预览 CSP。
+ *
+ * Tauri 退役后这份 fixture 从 `frontend/src-tauri/src/tests/fixtures/` 移到
+ * `desktop/internal/preview/testdata/`：字节未变（同一份模板输出），只是消费者
+ * 从 Rust guard 换成了 Go guard。
  *
  * 数据取验收路径（子网 /24 → /26），并故意带上需要转义的字符。
  */
@@ -27,7 +31,7 @@ import { buildStudyThreadExplainerHtml } from '@/lib/study-thread/visual-explain
 // vitest 以 `frontend/` 为工作目录运行（见 package.json 脚本）。
 const FIXTURE_PATH = path.resolve(
   process.cwd(),
-  'src-tauri/src/tests/fixtures/study-thread-explainer.html',
+  '../desktop/internal/preview/testdata/study-thread-explainer.html',
 )
 
 const threadId = 'thread-6f1f0d0d5b7a4f0f8d3f0a1c2b3d4e5f'
@@ -195,7 +199,7 @@ const reference = {
 
 const html = buildStudyThreadExplainerHtml(bundle, snapshot, reference)
 
-describe('单页图解 fixture（真实模板 → Rust guard 共用）', () => {
+describe('单页图解 fixture（真实模板 → Go guard 共用）', () => {
   it('模板输出稳定，且 fixture 与模板同步', () => {
     if (process.env.WRITE_EXPLAINER_FIXTURE === '1') {
       writeFileSync(FIXTURE_PATH, html, 'utf8')

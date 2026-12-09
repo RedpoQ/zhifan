@@ -18,9 +18,10 @@ SEMVER_PATTERN = re.compile(
 )
 PACKAGE_JSON = ROOT / "frontend" / "package.json"
 PACKAGE_LOCK = ROOT / "frontend" / "package-lock.json"
-CARGO_TOML = ROOT / "frontend" / "src-tauri" / "Cargo.toml"
-CARGO_LOCK = ROOT / "frontend" / "src-tauri" / "Cargo.lock"
-TAURI_CONFIG = ROOT / "frontend" / "src-tauri" / "tauri.conf.json"
+# The host's own manifest. The Go module carries the UI version `mygo build`
+# stamps into the app, so it mirrors VERSION.json like package.json does. The Rust
+# side (Cargo.toml / Cargo.lock / tauri.conf.json) is retired (#653).
+MYGO_MANIFEST = ROOT / "desktop" / "mygo.json"
 BACKEND_PYPROJECT = ROOT / "backend" / "pyproject.toml"
 VITE_CONFIG = ROOT / "frontend" / "vite.config.ts"
 FRONTEND_VERSION_MODULE = ROOT / "frontend" / "src" / "lib" / "version.ts"
@@ -73,19 +74,6 @@ def read_source(path: Path) -> str:
         raise ValueError(f"{path.relative_to(ROOT)} not found") from exc
 
 
-def cargo_manifest_version(path: Path) -> str | None:
-    source = read_source(path)
-    package_match = re.search(
-        r'^\[package\]\s*$([\s\S]*?)(?=^\[|\Z)', source, re.MULTILINE
-    )
-    if package_match is None:
-        return None
-    version_match = re.search(
-        r'^version\s*=\s*"([^"]+)"\s*$', package_match.group(1), re.MULTILINE
-    )
-    return version_match.group(1) if version_match else None
-
-
 def project_manifest_version(path: Path) -> str | None:
     source = read_source(path)
     project_match = re.search(
@@ -97,20 +85,6 @@ def project_manifest_version(path: Path) -> str | None:
         r'^version\s*=\s*"([^"]+)"\s*$', project_match.group(1), re.MULTILINE
     )
     return version_match.group(1) if version_match else None
-
-
-def cargo_lock_package_versions(path: Path, package_name: str) -> list[str | None]:
-    source = read_source(path)
-    versions: list[str | None] = []
-    for block in re.split(r'^\[\[package\]\]\s*$', source, flags=re.MULTILINE)[1:]:
-        name_match = re.search(r'^name\s*=\s*"([^"]+)"\s*$', block, re.MULTILINE)
-        if name_match is None or name_match.group(1) != package_name:
-            continue
-        version_match = re.search(
-            r'^version\s*=\s*"([^"]+)"\s*$', block, re.MULTILINE
-        )
-        versions.append(version_match.group(1) if version_match else None)
-    return versions
 
 
 def require_version(source: str, expected: object, actual: object) -> None:
@@ -146,28 +120,9 @@ def check_version_mirrors(manifest: dict[str, object]) -> None:
         "frontend/package-lock.json root package version", expected, root_version
     )
 
-    cargo_version = cargo_manifest_version(CARGO_TOML)
+    mygo_manifest = load_json_object(MYGO_MANIFEST)
     require_version(
-        "frontend/src-tauri/Cargo.toml package version", expected, cargo_version
-    )
-
-    desktop_versions = cargo_lock_package_versions(CARGO_LOCK, "zhifan-desktop")
-    if len(desktop_versions) != 1:
-        raise ValueError(
-            "frontend/src-tauri/Cargo.lock zhifan-desktop entry: "
-            f"expected exactly 1, found {len(desktop_versions)}"
-        )
-    require_version(
-        "frontend/src-tauri/Cargo.lock zhifan-desktop version",
-        expected,
-        desktop_versions[0],
-    )
-
-    tauri_config = load_json_object(TAURI_CONFIG)
-    require_version(
-        "frontend/src-tauri/tauri.conf.json version",
-        expected,
-        tauri_config.get("version"),
+        "desktop/mygo.json version", expected, mygo_manifest.get("version")
     )
 
     require_version(
@@ -226,7 +181,7 @@ def check_portable_packaging() -> None:
         (r"Build mode:\s*\$buildMode", "build mode log"),
         (r"This artifact is not a public release", "candidate warning"),
         (r"check_version_consistency\.py", "pre-build version consistency gate"),
-        (r"--remap-path-prefix", "Rust build path remapping"),
+        (r"go build -trimpath", "Go desktop build"),
     )
     for pattern, capability in capabilities:
         if re.search(pattern, source, re.MULTILINE | re.IGNORECASE) is None:

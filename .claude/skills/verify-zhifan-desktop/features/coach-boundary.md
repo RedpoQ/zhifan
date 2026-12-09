@@ -14,10 +14,25 @@
 - 进入任一学习线程 → 右上角「教练」按钮 → 面板从右侧展开。
 - 没有配置 Provider 时面板直接说「教练暂不可用」，并指向设置页。
 
-## Driving it with WebKitWebDriver
+## Driving it（MyGo 宿主 / mygo-automation）
 
-`material-journey` 的第 8 步已经覆盖：`[aria-label="打开教练"]` → 等待文本「教练暂不可用」→ 断言
-`counts-coach-open.json` 的 `provider_calls` 为 0。
+状态：`PARTIAL`。
+
+本轮 `VERIFIED` 的部分（`acceptance` 旅程，`acceptance-coach-two-turn-context`）：两轮教练经过经
+`POST /api/study-threads/<id>/checkpoints` 落进 `study_thread_checkpoints`（`1:learning_record`、
+`2:correction`），thread revision `1→2→3`，第二轮的 `checkpointSummary` 带着第一轮的知识点，bundle 与只读
+SQLite 两边读到同一串。它证明的是**对话记录与上下文持久化**，不是模型回复。
+
+`NOT RUN` 的部分：教练回复本身（`POST /api/agent/runs`）需要模型，本进程没有 runtime，
+同一次运行的 `acceptance-nomodel-model-gate` 实测是 `503 MODEL_NOT_CONFIGURED`（`reason=no_runtime`）；
+页面的「教练暂不可用」文案也还没在新通道上跑。
+
+页面级迁移记录（原文保留）：这条断言原先挂在 `material-journey` 的第 8 步。
+
+迁移时用 `eval`：`document.querySelector('[aria-label="打开教练"]').click()` → 轮询
+`document.querySelector('[data-testid="agent-readiness-state"]').innerText` 含「教练暂不可用」→
+`window.mygo.call("Desktop.IpcSend", …)` 或只读 SQLite 读 `provider_calls`。全链路可见文案仍归浏览器轨道
+（`.claude/skills/verify/SKILL.md` 的教练功能）覆盖。
 
 ## Gotchas
 

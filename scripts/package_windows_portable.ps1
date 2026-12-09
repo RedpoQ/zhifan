@@ -42,133 +42,95 @@ function Get-GitOutput {
     return @($output | ForEach-Object { $_.ToString() })
 }
 
-function Get-RequiredGitOutput {
-    param(
-        [string[]]$Arguments,
-        [string]$Description
-    )
+function Resolve-WslRepositoryPath {
+    <#
+    The repository's WSL coordinates, or $null when it is not on the WSL filesystem.
 
-    $output = @(Get-GitOutput -Arguments $Arguments)
-    if ($output.Count -ne 1 -or [string]::IsNullOrWhiteSpace($output[0])) {
-        throw "$Description returned unexpected output: $($output -join [Environment]::NewLine)"
+    The Go side of this product is built with the Go in WSL (`desktop/README.md`,
+    `desktop/scripts/smoke-windows.ps1`): the Windows host has no Go toolchain, and
+    cross-compiling from WSL is the measured path. A checkout on a Windows drive
+    is reachable from WSL too, but only through a second mapping; refusing it is
+    better than guessing a path that silently builds the wrong tree.
+    #>
+    $match = [regex]::Match($repoRoot, '^\\\\wsl(?:\.localhost|\$)\\(?<distro>[^\\]+)(?<rest>\\.*)$')
+    if (-not $match.Success) {
+        return $null
     }
-    return $output[0].Trim()
+    return @{
+        Distro = $match.Groups['distro'].Value
+        Rest = $match.Groups['rest'].Value
+    }
 }
 
-function Assert-GitDiffEmpty {
+function Invoke-DesktopBuild {
+    <#
+    Build desktop/build/zhifan-desktop-release.exe and put it at $Destination.
+
+    Two toolchain paths, in this order:
+
+      1. a native `go` on this host, which is what a release engineer with Go
+         installed uses;
+      2. otherwise the Go in WSL, from a repository that lives on the WSL
+         filesystem, which is how this machine builds it (same command as
+         `desktop/scripts/smoke-windows.ps1`: GOOS=windows GOARCH=amd64
+         CGO_ENABLED=0, `-trimpath` so the binary carries no local paths).
+
+    No `e2e` tag: the automation plugin must not be in a package a user receives.
+    #>
     param(
-        [string[]]$Arguments,
-        [string]$Message
+        [string]$DesktopDir,
+        [string]$Destination
     )
 
-    $originalErrorActionPreference = $ErrorActionPreference
-    try {
-        # Windows PowerShell 5.1 promotes native stderr to NativeCommandError
-        # under Stop. Git can emit harmless EOL warnings on stderr with exit 0,
-        # so capture the complete native result before applying fail-closed logic.
-        $ErrorActionPreference = "Continue"
-        $output = & git -C $repoRoot @Arguments 2>&1
-        $exitCode = $LASTEXITCODE
-    }
-    finally {
-        $ErrorActionPreference = $originalErrorActionPreference
-    }
-    $lines = @($output | ForEach-Object { $_.ToString() })
-    if ($exitCode -eq 0) {
+    $nativeGo = Get-Command go -ErrorAction SilentlyContinue
+    if ($null -ne $nativeGo) {
+        Write-Host "Go toolchain: $($nativeGo.Source)"
+        $saved = @{
+            GOOS = $env:GOOS
+            GOARCH = $env:GOARCH
+            CGO_ENABLED = $env:CGO_ENABLED
+        }
+        Push-Location $DesktopDir
+        try {
+            $env:GOOS = 'windows'
+            $env:GOARCH = 'amd64'
+            $env:CGO_ENABLED = '0'
+            & go build -trimpath -o $Destination .
+            if ($LASTEXITCODE -ne 0) {
+                throw "go build failed (exit $LASTEXITCODE)"
+            }
+        }
+        finally {
+            Pop-Location
+            foreach ($name in $saved.Keys) {
+                if ($null -eq $saved[$name]) {
+                    Remove-Item "Env:$name" -ErrorAction SilentlyContinue
+                }
+                else {
+                    Set-Item "Env:$name" $saved[$name]
+                }
+            }
+        }
         return
     }
 
-    $details = $lines -join [Environment]::NewLine
-    if ([string]::IsNullOrWhiteSpace($details)) {
-        $details = "git returned no diff output."
+    $wsl = Resolve-WslRepositoryPath
+    if ($null -eq $wsl) {
+        throw "No Go toolchain: install Go on Windows, or run this script from the checkout's WSL path (\\\\wsl.localhost\\<distro>\\...) so the build can use the Go in WSL."
     }
-    if ($exitCode -eq 1) {
-        throw "$Message`n$details"
+    $wslDesktop = $wsl.Rest.Replace('\', '/') + '/desktop'
+    $wslScript = "set -euo pipefail`ncd '$wslDesktop'`nmkdir -p build`ngo version`nGOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o build/zhifan-desktop-release.exe .`n"
+    $encoded = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($wslScript))
+    $output = & wsl.exe -d $wsl.Distro -- bash -c "echo $encoded | base64 -d | bash" 2>&1 | Out-String
+    if ($LASTEXITCODE -ne 0) {
+        throw "the WSL Go build failed (exit $LASTEXITCODE)`n$output"
     }
-    throw "$Message could not be determined (git exit $exitCode).`n$details"
-}
+    $goVersion = ($output -split "`n" | Select-Object -First 1).Trim()
+    Write-Host "Go toolchain: $goVersion (WSL distro $($wsl.Distro))"
 
-function Resolve-RustHostTarget {
-    $rustcOutput = & rustc -vV 2>&1
-    $rustcExitCode = $LASTEXITCODE
-    $rustcLines = @($rustcOutput | ForEach-Object { $_.ToString() })
-    if ($rustcExitCode -ne 0) {
-        throw "rustc -vV failed (exit $rustcExitCode): $($rustcLines -join [Environment]::NewLine)"
-    }
-
-    $hostLines = @($rustcLines | Where-Object { $_ -match '^\s*host\s*:' })
-    if ($hostLines.Count -ne 1) {
-        throw "rustc -vV must contain exactly one host line; found $($hostLines.Count)."
-    }
-
-    $hostMatch = [regex]::Match($hostLines[0], '^\s*host\s*:\s*(?<target>\S+)\s*$')
-    if (-not $hostMatch.Success) {
-        throw "rustc -vV host line is malformed: $($hostLines[0])"
-    }
-    $targetTriple = $hostMatch.Groups["target"].Value
-    $allowedTargets = @(
-        "x86_64-pc-windows-msvc",
-        "x86_64-pc-windows-gnu"
-    )
-    if ($allowedTargets -cnotcontains $targetTriple) {
-        throw "Unsupported Rust host target '$targetTriple'. Expected exactly x86_64-pc-windows-msvc or x86_64-pc-windows-gnu."
-    }
-    return $targetTriple
-}
-
-function Restore-CargoTomlWorktreeIfSafe {
-    param(
-        [string]$RelativePath,
-        [string]$ExpectedHeadBlob,
-        [string]$ExpectedIndexBlob
-    )
-
-    $currentHeadBlob = Get-RequiredGitOutput `
-        -Arguments @("rev-parse", "--verify", "HEAD:$RelativePath") `
-        -Description "HEAD blob for $RelativePath"
-    if ($currentHeadBlob -cne $ExpectedHeadBlob) {
-        throw "$RelativePath HEAD changed during the Tauri build; leaving the worktree copy untouched."
-    }
-
-    $currentIndexBlob = Get-RequiredGitOutput `
-        -Arguments @("rev-parse", "--verify", ":$RelativePath") `
-        -Description "index blob for $RelativePath"
-    if ($currentIndexBlob -cne $ExpectedIndexBlob) {
-        throw "$RelativePath index changed during the Tauri build; leaving the worktree copy untouched."
-    }
-    if ($currentIndexBlob -cne $ExpectedHeadBlob) {
-        throw "$RelativePath has a staged/index change; leaving the worktree copy untouched."
-    }
-    Assert-GitDiffEmpty `
-        -Arguments @("diff", "--cached", "--quiet", "--", $RelativePath) `
-        -Message "$RelativePath staged/index diff is not empty; leaving the worktree copy untouched."
-
-    $filteredWorktreeBlob = Get-RequiredGitOutput `
-        -Arguments @("hash-object", "--path=$RelativePath", "--", $RelativePath) `
-        -Description "Git-filtered worktree blob for $RelativePath"
-    if ($filteredWorktreeBlob -cne $ExpectedHeadBlob) {
-        throw "$RelativePath has a true content change after the Tauri build; leaving the worktree copy untouched."
-    }
-    Assert-GitDiffEmpty `
-        -Arguments @("diff", "--no-ext-diff", "--ignore-space-at-eol", "--exit-code", "--", $RelativePath) `
-        -Message "$RelativePath semantic diff is not empty; leaving the worktree copy untouched."
-
-    $restoreOutput = & git -C $repoRoot restore --worktree --source=HEAD -- $RelativePath 2>&1
-    $restoreExitCode = $LASTEXITCODE
-    if ($restoreExitCode -ne 0) {
-        $restoreDetails = @($restoreOutput | ForEach-Object { $_.ToString() }) -join [Environment]::NewLine
-        throw "Failed to restore only the $RelativePath worktree copy (git exit $restoreExitCode): $restoreDetails"
-    }
-
-    $restoredFilteredBlob = Get-RequiredGitOutput `
-        -Arguments @("hash-object", "--path=$RelativePath", "--", $RelativePath) `
-        -Description "restored Git-filtered worktree blob for $RelativePath"
-    if ($restoredFilteredBlob -cne $ExpectedHeadBlob) {
-        throw "$RelativePath worktree restore did not reproduce the HEAD blob."
-    }
-    Assert-GitDiffEmpty `
-        -Arguments @("diff", "--no-ext-diff", "--ignore-space-at-eol", "--exit-code", "--", $RelativePath) `
-        -Message "$RelativePath still has a semantic diff after the worktree-only restore."
+    $built = "\\\\wsl.localhost\\$($wsl.Distro)$($wsl.Rest)\desktop\build\zhifan-desktop-release.exe"
+    Assert-PathExists -Path $built -Message "the WSL build produced no executable at $built"
+    Copy-Item -LiteralPath $built -Destination $Destination -Force
 }
 
 function Get-RequiredManifestString {
@@ -321,17 +283,6 @@ if (-not $Release) {
     Write-Host "This artifact is not a public release."
 }
 
-Write-Step "Resolving Rust host target"
-$targetTriple = Resolve-RustHostTarget
-$requiresStandaloneWebViewLoader = $targetTriple -ceq "x86_64-pc-windows-gnu"
-Write-Host "Rust host target: $targetTriple"
-if ($requiresStandaloneWebViewLoader) {
-    Write-Host "GNU target requires the target-output WebView2Loader.dll."
-}
-else {
-    Write-Host "MSVC target uses the statically linked WebView2Loader; no standalone loader DLL is required."
-}
-
 if ([string]::IsNullOrWhiteSpace($PythonPath)) {
     $PythonPath = Join-Path $repoRoot "backend\.venv\Scripts\python.exe"
 }
@@ -348,56 +299,28 @@ if ([string]::IsNullOrWhiteSpace($ReleaseRoot)) {
 }
 $frontendDir = Join-Path $repoRoot "frontend"
 $backendDir = Join-Path $repoRoot "backend"
+$desktopDir = Join-Path $repoRoot "desktop"
 $releaseDir = $ReleaseRoot
 $stagingDir = Join-Path $releaseDir $artifactName
 $zipPath = Join-Path $releaseDir "$artifactName.zip"
 $shaPath = Join-Path $releaseDir "$artifactName.zip.sha256"
-# ``cargo`` decides where artifacts go: an explicit ``CARGO_TARGET_DIR``
-# (a user environment variable) or ``[build] target-dir`` relocates everything,
-# so a hard-coded ``src-tauri\target`` silently packages whatever the *previous*
-# build left there. Ask cargo for the real path; the check after the build
-# refuses a stale executable.
-Write-Step "Resolving cargo target directory"
-$cargoMetadataText = (& cargo metadata --no-deps --format-version 1 --manifest-path (Join-Path $frontendDir "src-tauri\Cargo.toml") | Out-String)
-if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($cargoMetadataText)) {
-    throw "cargo metadata failed; cannot resolve the cargo target directory"
-}
-# Read the one field with a regex instead of ``ConvertFrom-Json``: cargo writes
-# UTF-8, Windows PowerShell 7 decodes native output with the console code page,
-# and a crate description in Chinese (this one has one) then corrupts the JSON.
-# ``target_directory`` is a path, so the match is lossless even when other
-# strings in the same document arrive mangled.
-if ($cargoMetadataText -notmatch '"target_directory"\s*:\s*"((?:[^"\\]|\\.)*)"') {
-    throw "cargo metadata returned no target_directory"
-}
-$cargoTargetDirectory = $Matches[1].Replace('\\', '\')
-if ([string]::IsNullOrWhiteSpace($cargoTargetDirectory)) {
-    throw "cargo metadata returned an empty target_directory"
-}
-Write-Host "cargo target directory: $cargoTargetDirectory"
-$targetReleaseDir = Join-Path $cargoTargetDirectory "$targetTriple\release"
-$releaseExe = Join-Path $targetReleaseDir "zhifan-desktop.exe"
-$webViewDll = Join-Path $targetReleaseDir "WebView2Loader.dll"
+# One path, built by `Invoke-DesktopBuild` and checked for freshness after the build.
+# It sits in the Go module's own `build/` (gitignored) so a rebuild replaces it and
+# nothing packages whatever a previous run left behind.
+$releaseExe = Join-Path $desktopDir "build\zhifan-desktop-release.exe"
+$frontendDist = Join-Path $frontendDir "dist"
 $stagingBackend = Join-Path $stagingDir "backend"
 $stagingPortablePython = Join-Path $stagingBackend ".portable-python"
 $stagingData = Join-Path $stagingDir "data"
+# The Go host serves the built frontend from disk in release mode, so the staged
+# package carries it next to the executable (`desktop/config.go`: `dist` beside
+# the binary is one of the locations it accepts).
+$stagingDist = Join-Path $stagingDir "dist"
 $builderScript = Join-Path $repoRoot "scripts\portable_python_runtime.py"
-$cargoTomlRelativePath = "frontend/src-tauri/Cargo.toml"
-$cargoTomlHeadBlob = Get-RequiredGitOutput `
-    -Arguments @("rev-parse", "--verify", "HEAD:$cargoTomlRelativePath") `
-    -Description "HEAD blob for $cargoTomlRelativePath before the Tauri build"
-$cargoTomlIndexBlobBeforeBuild = Get-RequiredGitOutput `
-    -Arguments @("rev-parse", "--verify", ":$cargoTomlRelativePath") `
-    -Description "index blob for $cargoTomlRelativePath before the Tauri build"
-if ($cargoTomlIndexBlobBeforeBuild -cne $cargoTomlHeadBlob) {
-    throw "$cargoTomlRelativePath index does not match HEAD before the Tauri build."
-}
-Assert-GitDiffEmpty `
-    -Arguments @("diff", "--cached", "--quiet", "--", $cargoTomlRelativePath) `
-    -Message "$cargoTomlRelativePath has a staged/index diff before the Tauri build."
 
 Assert-PathExists -Path $frontendDir -Message "frontend directory not found: $frontendDir"
 Assert-PathExists -Path $backendDir -Message "backend directory not found: $backendDir"
+Assert-PathExists -Path $desktopDir -Message "desktop module not found: $desktopDir"
 Assert-PathExists -Path $builderScript -Message "portable python runtime builder missing: $builderScript"
 
 Write-Step "Preparing release directory"
@@ -420,38 +343,8 @@ if (-not $SkipBuild) {
             throw "npm run build failed"
         }
 
-        Write-Step "Building Tauri desktop executable"
-        $cargoHome = if ([string]::IsNullOrWhiteSpace($env:CARGO_HOME)) {
-            Join-Path $HOME ".cargo"
-        }
-        else {
-            $env:CARGO_HOME
-        }
-        $originalRustFlags = $env:RUSTFLAGS
-        $pathRemapFlags = "--remap-path-prefix=$repoRoot=/source --remap-path-prefix=$cargoHome=/cargo"
-        $env:RUSTFLAGS = "$originalRustFlags $pathRemapFlags".Trim()
-        try {
-            try {
-                npx tauri build --no-bundle --target $targetTriple
-                if ($LASTEXITCODE -ne 0) {
-                    throw "npx tauri build --no-bundle --target $targetTriple failed"
-                }
-            }
-            finally {
-                Restore-CargoTomlWorktreeIfSafe `
-                    -RelativePath $cargoTomlRelativePath `
-                    -ExpectedHeadBlob $cargoTomlHeadBlob `
-                    -ExpectedIndexBlob $cargoTomlIndexBlobBeforeBuild
-            }
-        }
-        finally {
-            if ($null -eq $originalRustFlags) {
-                Remove-Item Env:RUSTFLAGS -ErrorAction SilentlyContinue
-            }
-            else {
-                $env:RUSTFLAGS = $originalRustFlags
-            }
-        }
+        Write-Step "Building the desktop executable (Go)"
+        Invoke-DesktopBuild -DesktopDir $desktopDir -Destination $releaseExe
     }
     finally {
         Pop-Location
@@ -459,8 +352,8 @@ if (-not $SkipBuild) {
 }
 
 if (-not $SkipBuild) {
-    # A stale executable here means the build wrote somewhere else (a relocated
-    # cargo target dir, a skipped step) and the package would ship old code.
+    # A stale executable here means the build was skipped and the package would
+    # ship old code.
     $builtExe = Get-Item -LiteralPath $releaseExe -ErrorAction SilentlyContinue
     if ($null -eq $builtExe) {
         throw "the build produced no executable at $releaseExe"
@@ -471,16 +364,14 @@ if (-not $SkipBuild) {
 }
 
 Assert-PathExists -Path $releaseExe -Message "desktop executable not found: $releaseExe"
-if ($requiresStandaloneWebViewLoader) {
-    Assert-PathExists -Path $webViewDll -Message "WebView2Loader.dll not found: $webViewDll"
-}
+Assert-PathExists -Path (Join-Path $frontendDist "index.html") -Message "built frontend not found: $frontendDist\index.html (run without -SkipBuild, or `npm run build` in frontend/)"
 
 Write-Step "Copying runtime files"
 Copy-Item -LiteralPath $releaseExe -Destination (Join-Path $stagingDir "zhifan-desktop.exe")
-if ($requiresStandaloneWebViewLoader) {
-    Copy-Item -LiteralPath $webViewDll -Destination (Join-Path $stagingDir "WebView2Loader.dll")
-}
 Copy-Item -LiteralPath $versionManifestPath -Destination (Join-Path $stagingDir "VERSION.json")
+# `-IncludeBuiltFiles` because the source *is* the build output: the default
+# exclusion list drops every `dist` directory.
+Invoke-Robocopy -Source $frontendDist -Destination $stagingDist -IncludeBuiltFiles
 Invoke-Robocopy -Source $backendDir -Destination $stagingBackend -ExtraArgs @(
     "/XD",
     ".venv",
@@ -583,6 +474,10 @@ Write-Step "Validating staged portable layout"
 Assert-PathExists -Path (Join-Path $stagingBackend "app\main.py") -Message "portable backend app is missing"
 Assert-PathExists -Path (Join-Path $stagingPortablePython "python.exe") -Message "portable python runtime is missing"
 Assert-PathExists -Path (Join-Path $stagingDir "VERSION.json") -Message "portable VERSION.json is missing"
+Assert-PathExists -Path (Join-Path $stagingDir "zhifan-desktop.exe") -Message "portable desktop executable is missing"
+# The Go host serves its frontend from disk (`dist` beside the binary) instead of
+# embedding it in the executable, so a missing `dist` is a window that never paints.
+Assert-PathExists -Path (Join-Path $stagingDist "index.html") -Message "portable frontend dist\index.html is missing"
 if (Test-Path -LiteralPath (Join-Path $stagingDir "backend\backend")) {
     throw "portable staging is polluted with nested backend\backend"
 }

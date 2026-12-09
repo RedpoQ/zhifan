@@ -1,33 +1,45 @@
 name: desktop-nightly
 
-# Nightly batch for the deterministic desktop scenarios.
+# Nightly batch for deterministic, model-free desktop work.
 #
-# Pull requests and pushes keep their gate in architecture-gate.yml: a desktop
-# journey needs a real window and a release build, which is too slow and too
-# environment-dependent for a pull request. This workflow is the only place the
-# scenarios run unattended. Policy, scope and how to read a failure live in
-# docs/DESKTOP_VERIFICATION.md §12.
+# Pull requests and pushes keep their gate in architecture-gate.yml. This
+# workflow is the only place desktop work runs unattended. Policy, scope and how
+# to read a failure live in docs/DESKTOP_VERIFICATION.md §11–§12.
 #
 #   schedule           one batch per day against main.
 #   workflow_dispatch  the same batch on demand.
 #
-# Only deterministic, model-free work runs here:
+# What runs here:
 #
-#   material-journey   the desktop learning journey over real IPC.
-#   free-journey       the mastery/evidence journey over real IPC.
-#   practice-journey   practice, hints and answer receipts over real IPC.
-#   review-journey     a due card scheduled, waited out and answered over real IPC.
-#   shell-journey      window geometry, diagnostics and focus over real IPC.
-#   test_ipc_journey   the same transport driven by the Python worker alone.
+#   test_ipc_journey   the Python worker alone, answering NDJSON frames: upload,
+#                      organize, answer, restart and read back. No window, so it
+#                      runs on the Linux runner pool and still yields transport
+#                      evidence on a headless host.
 #
-# The five desktop scenarios run one after another inside a single job. The
-# harness holds a single-instance lock (one WebKitWebDriver automation context),
-# so they must never overlap.
+# What is deliberately excluded, and why:
 #
-# Deliberately excluded: anything that needs a Provider (real model replies,
-# coach evals), Windows-native acceptance (no msedgedriver session on this
-# runner), and the exploratory REPL (scripts/explore.mjs) — exploration has no
-# assertion to pass or fail, so a nightly run of it would only burn time.
+#   shell / business / release / parallel
+#       Desktop journeys. They need a real MyGo host in WebView2, which needs a
+#       Windows runner with an interactive desktop. That runner does not exist
+#       yet; the requirements to add it are listed in
+#       docs/DESKTOP_VERIFICATION.md §12.2. Until then the journeys are run by an
+#       operator on Windows (`desktop/scripts/verify-windows.sh`), and their
+#       conclusions belong in the issue or pull request, not here.
+#   material / free / practice / review / restart-continue
+#       Page-level journeys that were never ported: the page cannot reach the
+#       backend yet (docs/DESKTOP_VERIFICATION.md §13.1), so no assertion past
+#       "the shell rendered" could pass. See the assertion map
+#       (.claude/skills/verify-zhifan-desktop/features/driver-mapping.md §4).
+#   Provider paths, run_coach_evals.py --run
+#       Real model calls cost money and are not repeatable.
+#   Exploratory channel
+#       It does not exist right now (§7 of the same document): its recording
+#       structure died with the WebDriver lane.
+#
+# The `ipc-journey` job carries the whole batch. The step below prints the
+# exclusion list into the run log so a reader of the run sees the same boundary
+# the document states, instead of inferring that "green" means "desktop
+# verified".
 #
 # Runner routing mirrors architecture-gate.yml, including the SSH transport step
 # that has to run before checkout.
@@ -42,10 +54,9 @@ on:
 permissions:
   contents: read
 
-# The desktop harness holds a single-instance lock
-# (`.logs/verify-desktop/active-run.json`) because WebKitWebDriver allows one
-# automation context at a time. Two batches must never overlap, so a running
-# batch is never cancelled in favour of a newer one.
+# One batch at a time: the IPC journey writes into a fixed .logs/ tree and a
+# second batch would race it. A running batch is never cancelled in favour of a
+# newer one.
 concurrency:
   group: desktop-nightly
   cancel-in-progress: false
@@ -56,7 +67,7 @@ jobs:
     # runs even when the runner has no display, so a headless host still yields
     # transport evidence instead of only a BLOCKED line.
     runs-on: ${{ fromJSON(vars.ZHIFAN_CI_RUNNER_BACKEND || '["self-hosted","zhifan-ci-fast"]') }}
-    timeout-minutes: 6
+    timeout-minutes: 10
     steps:
       # HTTPS to github.com is unusable from this runner pool. See
       # docs/CI_SELF_HOSTED_RUNNERS.md and architecture-gate.yml.
@@ -79,6 +90,25 @@ jobs:
 
       - uses: ./.github/actions/setup-backend-runtime
 
+      # Reads the boundary out of the document so the run log and the policy
+      # cannot drift apart silently.
+      - name: State what this batch covers and what it excludes
+        shell: bash
+        run: |
+          cat <<'EOF'
+          batch: deterministic, model-free desktop work
+          covered: test_ipc_journey.py (Python worker over NDJSON, no window)
+          excluded: shell / business / release / parallel
+                    -> need a Windows runner with an interactive desktop
+                       (docs/DESKTOP_VERIFICATION.md §12.2)
+          excluded: material / free / practice / review / restart-continue
+                    -> page-level journeys are NOT RUN; the page cannot reach
+                       the backend yet (docs/DESKTOP_VERIFICATION.md §13.1)
+          excluded: provider paths, run_coach_evals.py --run
+          excluded: exploratory channel (does not exist, §7)
+          A green run here does NOT mean "the desktop app is verified".
+          EOF
+
       # The pytest wrapper isolates each run on tmp_path. `--basetemp` moves that
       # under `.logs/ipc-journey/` so a failed night keeps the driver's own
       # `evidence/result.json` instead of losing it with the runner workspace.
@@ -99,164 +129,5 @@ jobs:
         with:
           name: ipc-journey
           path: .logs/ipc-journey/
-          retention-days: 14
-          if-no-files-found: ignore
-
-  desktop-journeys:
-    runs-on: ${{ fromJSON(vars.ZHIFAN_CI_RUNNER_TAURI || '["self-hosted","zhifan-ci-fast"]') }}
-    # Five scenarios measured at 488 s on run 47053498644 (build 159 s + scenarios
-    # 261 s), so 15 minutes holds with ~7 minutes spare. The variable is the cold
-    # build on a fresh checkout, not the scenarios; see §12.1 before changing it.
-    timeout-minutes: 15
-    steps:
-      - name: Route github.com over SSH
-        shell: bash
-        run: |
-          authenticated="$(ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -T git@github.com 2>&1 || true)"
-          case "$authenticated" in
-            *"successfully authenticated"*) ;;
-            *)
-              echo "::error::This runner cannot reach github.com over SSH, and HTTPS is"
-              echo "::error::measured unusable here. Provision ~/.ssh for the runner user"
-              echo "::error::or revert the transport step. Output was: $authenticated"
-              exit 1
-              ;;
-          esac
-          git config --global url."git@github.com:".insteadOf "https://github.com/"
-
-      - uses: actions/checkout@v4
-
-      - uses: ./.github/actions/setup-backend-runtime
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version-file: .node-version
-
-      - name: Install frontend dependencies
-        working-directory: frontend
-        run: npm ci
-
-      # The runner service and the logged-in user share one uid, and WSLg's
-      # Xwayland socket is world-writable, so the display is reachable — the
-      # service process just never inherited DISPLAY. Supply one unless the job
-      # already has it. Override per host with the ZHIFAN_CI_DISPLAY variable.
-      # The driver lives in .logs/ (gitignored), so a fresh checkout never has it.
-      # This helper fetches the WebKitGTK WebDriver with `apt-get download` +
-      # `dpkg-deb -x`: no root, and it matches the installed libwebkit2gtk.
-      - name: Install WebKitWebDriver without root
-        shell: bash
-        run: bash .claude/skills/verify-zhifan-desktop/scripts/install-webkit-driver.sh
-
-      - name: Resolve the display
-        shell: bash
-        run: |
-          if [[ -n "${DISPLAY:-}" ]]; then
-            echo "inherited DISPLAY=$DISPLAY"
-            exit 0
-          fi
-          echo "DISPLAY=${{ vars.ZHIFAN_CI_DISPLAY || ':0' }}" >> "$GITHUB_ENV"
-          echo "DISPLAY=${{ vars.ZHIFAN_CI_DISPLAY || ':0' }} (from ZHIFAN_CI_DISPLAY)"
-
-      - name: Require a display and the Tauri build tools
-        shell: bash
-        env:
-          XDG_RUNTIME_DIR: ${{ env.XDG_RUNTIME_DIR || '/run/user/1000' }}
-        run: |
-          set -euo pipefail
-          mkdir -p .logs/verify-desktop
-          exec > >(tee .logs/verify-desktop/preflight.log) 2>&1
-          echo "DISPLAY=${DISPLAY:-<unset>}"
-          echo "WAYLAND_DISPLAY=${WAYLAND_DISPLAY:-<unset>}"
-          ls -l /tmp/.X11-unix 2>&1 || true
-          wayland_socket="${WAYLAND_DISPLAY:-}"
-          if [[ "$wayland_socket" != /* ]]; then
-            wayland_socket="${XDG_RUNTIME_DIR:-}/$wayland_socket"
-          fi
-          if ! { [[ -n "${DISPLAY:-}" ]] && timeout 5s xdpyinfo >/dev/null 2>&1; } \
-            && ! { [[ -n "${WAYLAND_DISPLAY:-}" && -S "$wayland_socket" ]]; }; then
-            echo "::error::BLOCKED: 无可显示环境"
-            exit 1
-          fi
-          node --input-type=module <<'JS'
-          import { resolveWebKitDriver } from './.claude/skills/verify-zhifan-desktop/scripts/lib/run.mjs'
-          const driver = await resolveWebKitDriver()
-          if (!driver) {
-            console.error('::error::BLOCKED: WebKitWebDriver is unavailable on this runner')
-            process.exit(1)
-          }
-          console.log('WebKitWebDriver available:', driver)
-          JS
-          for tool in cargo rustc pkg-config patchelf node npm; do
-            command -v "$tool" >/dev/null || { echo "::error::missing $tool on this runner"; exit 1; }
-          done
-          for library in webkit2gtk-4.1 ayatana-appindicator3-0.1 librsvg-2.0; do
-            pkg-config --print-errors --exists "$library" \
-              || { echo "::error::missing pkg-config module $library"; exit 1; }
-          done
-
-      # Built once and reused by all five scenarios. The build is outside the
-      # per-scenario budget on purpose: a scenario limit must bound the drive,
-      # not a cold Rust release build.
-      - name: Build the unbundled desktop binary
-        shell: bash
-        run: node .claude/skills/verify-zhifan-desktop/scripts/harness.mjs build
-
-      - name: Run material-journey
-        shell: bash
-        run: |
-          timeout 6m node .claude/skills/verify-zhifan-desktop/scripts/harness.mjs \
-            run material-journey --label nightly-material --record
-
-      - name: Run free-journey
-        shell: bash
-        run: |
-          timeout 6m node .claude/skills/verify-zhifan-desktop/scripts/harness.mjs \
-            run free-journey --label nightly-free --record
-
-      - name: Run practice-journey
-        shell: bash
-        run: |
-          timeout 6m node .claude/skills/verify-zhifan-desktop/scripts/harness.mjs \
-            run practice-journey --label nightly-practice --record
-
-      # This scenario answers a due card only after the backend's 3-minute
-      # REVIEW_WINDOW has passed, so it spends about 3 minutes idle on purpose.
-      # That is inside the 6-minute limit; do not read the long step as a hang.
-      - name: Run review-journey
-        shell: bash
-        run: |
-          timeout 6m node .claude/skills/verify-zhifan-desktop/scripts/harness.mjs \
-            run review-journey --label nightly-review --record
-
-      - name: Run shell-journey
-        shell: bash
-        run: |
-          timeout 6m node .claude/skills/verify-zhifan-desktop/scripts/harness.mjs \
-            run shell-journey --label nightly-shell --record
-
-      # `timeout` kills the harness without running its own cleanup, so a timed-out
-      # scenario leaves the single-instance lock and a stray app process behind.
-      # A run that finished, passed or failed, already stopped itself and left no
-      # lock; only the killed case needs this step.
-      - name: Stop a scenario that hit its time limit
-        if: always()
-        shell: bash
-        run: |
-          if [[ -f .logs/verify-desktop/active-run.json ]]; then
-            node .claude/skills/verify-zhifan-desktop/scripts/harness.mjs stop || true
-          else
-            echo "no active run lock: the harness cleaned up after itself"
-          fi
-
-      - name: Upload desktop scenario evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: verify-desktop
-          path: |
-            .logs/verify-desktop/*.log
-            .logs/verify-desktop/*/evidence/
-            .logs/verify-desktop/*/run.txt
-            .logs/verify-desktop/*/*.log
           retention-days: 14
           if-no-files-found: ignore

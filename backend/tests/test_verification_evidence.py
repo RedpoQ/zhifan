@@ -7,7 +7,7 @@ the same tree. It had two faults, both found by measuring instead of reading:
   ``BACKEND_JOBS=4`` could never match a local run defaulting to 8.
 * the key also asked every stage for `frontend/node_modules`, which the CI
   backend job never installs, so **no backend receipt was ever recorded** -- the
-  cache held 42 `frontend_full` and 4 `tauri_checks` receipts and zero backend.
+  cache held 42 `frontend_full` and 4 `desktop_checks` receipts and zero backend.
 
 These cases pin the key to the tree, the stage and the tracked pins that stage
 consumes, and pin the things the skip must not do: cross trees, launder a dirty

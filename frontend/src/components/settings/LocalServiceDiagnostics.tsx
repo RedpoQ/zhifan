@@ -7,7 +7,7 @@ import {
   clearDiagnosticLogs,
   getBackendStatus,
   getDiagnosticLogInfo,
-  isTauri,
+  isDesktopMode,
   type BackendStatus,
   type DiagnosticLogInfo,
 } from '@/lib/desktop-api'
@@ -91,7 +91,7 @@ async function readWebBackendStatus(): Promise<BackendStatus> {
 }
 
 function readCurrentBackendStatus(): Promise<BackendStatus> {
-  return isTauri ? getBackendStatus() : readWebBackendStatus()
+  return isDesktopMode() ? getBackendStatus() : readWebBackendStatus()
 }
 
 function formatBytes(bytes: number): string {
@@ -106,7 +106,7 @@ export function LocalServiceDiagnostics() {
   const [loading, setLoading] = useState(true)
   const [readFailed, setReadFailed] = useState(false)
   const [logInfo, setLogInfo] = useState<DiagnosticLogInfo | null>(null)
-  const [logInfoLoaded, setLogInfoLoaded] = useState(!isTauri)
+  const [logInfoLoaded, setLogInfoLoaded] = useState(!isDesktopMode())
   const [logInfoFailed, setLogInfoFailed] = useState(false)
   const [clearing, setClearing] = useState(false)
   const [clearMessage, setClearMessage] = useState<string | null>(null)
@@ -131,7 +131,7 @@ export function LocalServiceDiagnostics() {
   }, [])
 
   const refreshLogInfo = useCallback(async () => {
-    if (!isTauri) return
+    if (!isDesktopMode()) return
     try {
       const next = await getDiagnosticLogInfo()
       if (!mountedRef.current) return
@@ -164,7 +164,7 @@ export function LocalServiceDiagnostics() {
         setLoading(false)
       })
 
-    if (isTauri) {
+    if (isDesktopMode()) {
       getDiagnosticLogInfo()
         .then((next) => {
           if (cancelled) return
@@ -188,7 +188,7 @@ export function LocalServiceDiagnostics() {
   }, [])
 
   const handleClearLogs = useCallback(() => {
-    if (clearing || !isTauri) return
+    if (clearing || !isDesktopMode()) return
     setClearing(true)
     setClearMessage(null)
     clearDiagnosticLogs()
@@ -342,7 +342,7 @@ export function LocalServiceDiagnostics() {
                 </p>
               ) : null}
             </div>
-            {isTauri ? (
+            {isDesktopMode() ? (
               <Button
                 type="button"
                 variant="secondary"
