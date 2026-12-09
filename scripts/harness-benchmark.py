@@ -1507,15 +1507,14 @@ def _markdown(results: list[dict[str, Any]], args, port: int) -> str:
               "「更早」= 同一身份键在本次运行开始之前就有的请求（稳定的键会累积当天流量）；"
               "「未归属」= 在本次运行内，但不在任何步骤时间窗内。",
               "",
-              "| 场景 | 该身份请求 | 本次运行 | 更早 | 教练 | 直连 | 未归属 | 网关返回行数 |",
-              "| --- | --- | --- | --- | --- | --- | --- | --- |"]
+              "| 场景 | 该身份请求 | 本次运行 | 更早 | 教练 | 直连 | 未归属 |",
+              "| --- | --- | --- | --- | --- | --- | --- |"]
     for entry in results:
         gateway = entry["gateway"]
         lines.append(
             f"| {entry['scenario']} | {gateway['rowsForThisAgent']} | {gateway['inThisRun']} | "
             f"{gateway['beforeThisRun']} | {gateway['coach']['requests']} | "
-            f"{gateway['direct']['requests']} | {gateway['unattributed']['requests']} | "
-            f"{gateway['rowsReturnedByGateway']} |"
+            f"{gateway['direct']['requests']} | {gateway['unattributed']['requests']} |"
         )
 
     lines += ["", "## 工具调用与完成率", "",
