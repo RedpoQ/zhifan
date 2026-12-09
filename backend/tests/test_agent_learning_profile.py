@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import json
 import stat
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
+from app.services.agent.dsh_launch import DshRuntimeConfig, PatchInventory, RunResources, prepare_launch
 from app.services.agent.learning_profile import (
     MODEL_TOOL_NAMES,
     PLUGIN_ID,
@@ -19,6 +21,7 @@ from app.services.agent.learning_profile import (
     run_skill_patch_text,
     validate_profile_receipt,
 )
+from app.services.agent.policy_snapshot import ToolPolicySnapshot
 from app.services.agent.runtime_adapter import (
     RuntimeConfigSnapshot,
     RuntimeStartError,
@@ -129,3 +132,34 @@ def test_activation_receipt_must_match_the_product_contract(tmp_path: Path) -> N
     }), encoding="utf-8")
     with pytest.raises(RuntimeStartError):
         validate_profile_receipt(receipt)
+
+
+@pytest.mark.parametrize("with_artifacts", [False, True], ids=["chat", "with-card-tool"])
+def test_dsh_publishes_learner_turn_control_with_optional_guidance(tmp_path, with_artifacts):
+    """Inspect the actual launch inputs, not a scripted model's answer (#153)."""
+    run = replace(
+        request(["guided-explanation"], {"guided-explanation": "1"}),
+        user_input="只讲一下这个概念，别出题，讲完就停。",
+        tool_policy=ToolPolicySnapshot(
+            frozenset({"artifact.create"} if with_artifacts else ()), (), "test", "dsh",
+        ),
+    )
+    assets = materialize_learning_profile(tmp_path / "profile")
+    plan = prepare_launch(
+        DshRuntimeConfig(home_root=tmp_path / "homes", profile_root=assets.root, db_path=tmp_path / "db"),
+        run, PatchInventory(()), (), RunResources(preparation=None, keep_home=False),
+    )
+    persona = (plan.home / "zhifan-teaching.yaml").read_text(encoding="utf-8")
+    guided = (plan.home / "skills/guided-explanation.md").read_text(encoding="utf-8")
+
+    # User text belongs in the user turn. The trusted guidance is unconditional
+    # in availability, conditional in meaning; it never filters out a capability.
+    assert run.user_input not in persona
+    assert "本轮明确要求优先" in persona
+    assert "不布置练习" in persona and "不追加追问或下一步建议" in persona
+    assert "仅在学员愿意继续时邀请回应" in guided
+    if with_artifacts:
+        assert "不必凑齐" in persona
+    assert "skill" in plan.allowed_model_tools
+    assert ("practiceQuestion" in persona) is with_artifacts
+    assert "用户要求练习时" in persona
