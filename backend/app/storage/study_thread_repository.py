@@ -614,6 +614,16 @@ def list_practice_pack_submission_receipts(
     )
 
 
+def latest_thread_command_receipt(
+    conn: sqlite3.Connection, thread_id: str, command: str
+) -> sqlite3.Row | None:
+    """One committed command in this thread, without paging through its transcript."""
+    return conn.execute(
+        "SELECT * FROM study_thread_receipts WHERE thread_id = ? AND command = ?"
+        " ORDER BY rowid DESC LIMIT 1", (thread_id, command),
+    ).fetchone()
+
+
 def find_receipt(conn: sqlite3.Connection, idempotency_key: str) -> sqlite3.Row | None:
     """The receipt a retry replays, or ``None`` for a first attempt."""
     return conn.execute(

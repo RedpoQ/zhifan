@@ -335,6 +335,7 @@ class ThreadContext:
     #: precise submission block (``include_thread_submission=False``).
     submission: ThreadSubmission | None = None
     referenced_submission: dict[str, object] | None = None
+    accepted_explanation: str | None = None
 
     def to_wire(self) -> dict[str, object]:
         wire: dict[str, object] = {
@@ -358,6 +359,8 @@ class ThreadContext:
             "omittedCheckpoints": self.omitted_checkpoints,
             "checkpointLimit": MAX_THREAD_CHECKPOINTS,
         }
+        if self.accepted_explanation:
+            wire["acceptedExplanation"] = self.accepted_explanation
         if self.referenced_submission is not None:
             wire["referencedSubmission"] = self.referenced_submission
         return wire
@@ -664,6 +667,7 @@ def _resolve_thread(
         problem_statement=problem_statement,
         checkpoint_summary=_text(raw_thread.get("checkpointSummary")),
         next_action=_text(raw_thread.get("nextAction")),
+        accepted_explanation=_bounded_quote(bundle.get("acceptedExplanation")) if include_submission else None,
         source_state=source_state,
         source=bounded_source,
         note_id=note_pointer,
