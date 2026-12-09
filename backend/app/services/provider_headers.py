@@ -35,6 +35,17 @@ Rules this module keeps:
 * **no secret handling.** The API key is formatted into an ``Authorization``
   value the caller already holds; nothing here reads, stores or logs a
   credential.
+* **name this app, and its conversation.** Two headers go on every request we
+  send: ``User-Agent: zhifan/<version>`` (:func:`app_user_agent`) and, when the
+  caller is in a conversation, ``X-Magpie-Session`` (:func:`gateway_session_for`).
+  Neither is *required* by a vendor, which is why they are not in
+  :func:`session_header_for`: a gateway reads them and a vendor ignores them, so
+  one rule covers a local gateway, a shared one and a vendor alike. Without them
+  a gateway counts this app as the HTTP library that carried the request
+  (``python-httpx``) and cannot tell one of its conversations from another.
+  A gateway that names apps by the key they send (magpie: ``Authorization: Bearer
+  magpie-<app-id>``) names this app by the key the caller configured, so nothing
+  here has to recognise which gateway it is talking to.
 
 What this module deliberately does *not* own: the DSH patch text
 (:func:`app.services.agent.run_credential_delivery.dsh_provider_patch`) and which
@@ -49,8 +60,20 @@ import uuid
 from collections.abc import Mapping
 from urllib.parse import urlsplit
 
+from app.version import get_version
+
 #: The header the OpenCode gateway reads.
 OPENCODE_SESSION_HEADER = "x-opencode-session"
+
+#: The header the magpie gateway reads as the conversation a call belongs to
+#: (``X-Magpie-Session``). Its value is opaque to a vendor and names no content.
+MAGPIE_SESSION_HEADER = "X-Magpie-Session"
+
+#: The header that names the app behind a request.
+USER_AGENT_HEADER = "User-Agent"
+
+#: The name this app answers to in a gateway's usage and context report.
+APP_ID = "zhifan"
 
 #: Host family -> the session header it requires. A host matches when it equals
 #: the domain or ends with ``"." + domain``.
@@ -64,6 +87,36 @@ DEFAULT_SESSION_PREFIX = "zhifan-"
 
 _lock = threading.Lock()
 _default_session_id: str | None = None
+_app_user_agent: str | None = None
+
+
+def _app_version() -> str:
+    """The shipped version, or ``"unknown"`` for a build without a manifest.
+
+    A missing or unreadable ``VERSION.json`` must not cost the app its name: the
+    request still goes out, and it still says ``zhifan``.
+    """
+
+    try:
+        return get_version()["version"]
+    except (RuntimeError, OSError, ValueError):
+        return "unknown"
+
+
+def app_user_agent() -> str:
+    """``zhifan/<version>`` - what every request from this app says it is.
+
+    Minted once per process: the version cannot change under a running build, and
+    a header builder should not read a file per request. A gateway that counts a
+    call by the first word of its User-Agent then names this app instead of the
+    HTTP library that sent it.
+    """
+
+    global _app_user_agent
+    with _lock:
+        if _app_user_agent is None:
+            _app_user_agent = f"{APP_ID}/{_app_version()}"
+        return _app_user_agent
 
 
 def default_session_id() -> str:
@@ -128,36 +181,75 @@ def session_id_for(
     return fallback or default_session_id()
 
 
+def gateway_session_for(
+    conversation_id: str | None, *, fallback: str | None = None
+) -> str | None:
+    """The conversation a gateway is told this request belongs to, or ``None``.
+
+    The value is the caller's conversation -- the same id the endpoint-specific
+    headers carry -- or the caller's own fallback (a run's id) when it is in none.
+
+    There is deliberately **no process-wide default**, unlike
+    :func:`session_id_for`: that id exists to give an endpoint which bills per
+    session one stable value, while this header names a *conversation*. One id for
+    every unrelated call would report them all as a single conversation, which is
+    the opposite of what it is for. A call with no conversation sends nothing and
+    the gateway derives its own id from the prompt.
+    """
+
+    conversation = (conversation_id or "").strip()
+    if conversation:
+        return conversation
+    return (fallback or "").strip() or None
+
+
 def request_headers(
     base_url: str,
     *,
     session_id: str | None = None,
+    session_fallback: str | None = None,
     api_key: str | None = None,
     headers: Mapping[str, str] | None = None,
+    user_agent: bool = True,
 ) -> dict[str, str]:
     """The headers one request to ``base_url`` must carry.
 
     ``session_id`` is the conversation the caller is in when it holds one; the
     value rule (conversation wins only where the endpoint requires the header) is
     :func:`session_id_for`, and without a conversation it is the process-wide id.
-    ``headers`` are the caller's own headers, kept as given. ``api_key`` becomes a
-    bearer ``Authorization`` only when the caller did not already supply one.
+    ``session_fallback`` is the caller's own id for a request that belongs to no
+    conversation (a run naming itself), and is what :func:`gateway_session_for`
+    falls back to. ``headers`` are the caller's own headers, kept as given.
+    ``api_key`` becomes a bearer ``Authorization`` only when the caller did not
+    already supply one. ``user_agent`` is ``False`` for a sender whose runtime
+    replaces it (see :func:`app.services.agent.run_credential_delivery.dsh_provider_patch`).
     """
 
     merged = dict(headers or {})
+    if user_agent and not _has_header(merged, USER_AGENT_HEADER):
+        merged[USER_AGENT_HEADER] = app_user_agent()
     if api_key is not None and not _has_header(merged, "Authorization"):
         merged["Authorization"] = f"Bearer {api_key}"
     name = session_header_for(base_url)
     if name is not None and not _has_header(merged, name):
-        merged[name] = session_id_for(base_url, session_id)
+        merged[name] = session_id_for(base_url, session_id, fallback=session_fallback)
+    if not _has_header(merged, MAGPIE_SESSION_HEADER):
+        conversation = gateway_session_for(session_id, fallback=session_fallback)
+        if conversation is not None:
+            merged[MAGPIE_SESSION_HEADER] = conversation
     return merged
 
 
 __all__ = [
+    "APP_ID",
     "DEFAULT_SESSION_PREFIX",
+    "MAGPIE_SESSION_HEADER",
     "OPENCODE_SESSION_HEADER",
     "SESSION_HEADERS_BY_HOST",
+    "USER_AGENT_HEADER",
+    "app_user_agent",
     "default_session_id",
+    "gateway_session_for",
     "request_headers",
     "session_header_for",
     "session_id_for",
