@@ -31,6 +31,9 @@ def schedule_projection(conn: sqlite3.Connection, thread: sqlite3.Row) -> dict[s
 def build_thread_bundle(
     conn: sqlite3.Connection, thread: sqlite3.Row, *, checkpoint_limit: int
 ) -> dict[str, Any]:
+    # Imported here because recommendation acceptance itself uses the challenge owner.
+    from app.services.study_thread_coach_recommendation import latest_accepted_explanation
+
     note = (
         None
         if thread["note_id"] is None
@@ -67,6 +70,7 @@ def build_thread_bundle(
         # Kept separate from ``activeChallenge``: after submission the prompt is no
         # longer open, but the answer/facts must still restore (and export).
         "latestSubmission": latest_submission(conn, thread),
+        "acceptedExplanation": latest_accepted_explanation(conn, thread),
         "schedule": schedule_projection(conn, thread),
         **(due_review_for_thread(conn, thread, now=now_iso())),
     }

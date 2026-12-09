@@ -62,6 +62,7 @@ from app.services.study_thread_receipts import (
 from app.storage.agent_repository import find_message_ref
 from app.storage.study_thread_repository import (
     find_receipt,
+    latest_thread_command_receipt,
     get_thread as _get_thread_row,
 )
 
@@ -180,6 +181,29 @@ def _acceptance_receipt(
 # ---------------------------------------------------------------------------
 # Delivery (#390): accepting is not sending
 # ---------------------------------------------------------------------------
+
+
+def latest_accepted_explanation(conn: sqlite3.Connection, thread: sqlite3.Row) -> str | None:
+    """One still-relevant, user-accepted explanation, not a pending dispatch."""
+    row = latest_thread_command_receipt(conn, thread["id"], COACH_RECOMMENDATION_COMMAND)
+    if row is None:
+        return None
+    key = row["idempotency_key"]
+    if not key.startswith(RECEIPT_PREFIX):
+        return None
+    stored = load_json(row["result_json"], {}) or {}
+    target = stored.get("target") or {}
+    if stored.get("threadId") != thread["id"] or target.get("kind") != coach_review.KIND_EXPLAIN_STEP:
+        return None
+    try:
+        ref = _find_recommendation(conn, thread, key[len(RECEIPT_PREFIX):])
+    except StudyThreadError as exc:
+        if exc.code != "RESOURCE_NOT_FOUND":
+            raise
+        return None
+    if ref.get("threadRevision") != thread["revision"]:
+        return None
+    return str(target.get("prompt") or "").strip() or None
 
 
 def dispatched_explain_run(

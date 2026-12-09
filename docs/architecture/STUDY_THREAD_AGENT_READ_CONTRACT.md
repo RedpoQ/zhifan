@@ -53,6 +53,7 @@ get_thread_bundle(thread_id: str, *, db_path: Path | str, checkpoint_limit: int 
 | 有界作品 | `artifactNoteState.status` + 作品正文（Agent 仍通过 `note_service.get_note` 读**当前**修订，`include_deleted=True`） |
 | 有界经过 | `checkpoints[]`（按 `createdAt`、`id` 倒序取最近 4 条；`learnerQuote`/`evidenceQuote`/`checkpointSummary`/`nextAction` 各截断到 240 字） |
 | 有界作答（#355） | `latestSubmission`（题目与作答引用；题面截断到 600 字；`answerText` 保留首尾共 1 200 字并注明中间省略字数；`hints[].body` 最多 3 条各 240 字；`formalJudgement.result/source`） |
+| 已采纳的讲解建议（#355） | 仅普通续学按本线程最新接受回执及仍可读取、同修订的推荐消息引用回读。与用户填写的 `nextAction` 分开；只说明已采纳，不推断待办、派发或完成。显式作答引用或专项点评不附带。 |
 | 作用域校验 | `sourceState.source.documentId/learningUnitId`、`thread.noteId` |
 
 `activeChallenge`、排期与线程到期字段来自 bundle；普通线程投影没有把它们作为对应对象直接带入。范围内「最近一次」的自评或提示与用户指定的提交不是同一回事。专项复盘可按提交引用解析真源；详见 [CURRENT_PRODUCT_SCOPE](../CURRENT_PRODUCT_SCOPE.md)。
