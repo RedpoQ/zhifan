@@ -60,7 +60,7 @@ opened", and a lane that cannot run says `BLOCKED` with the missing piece.
 #>
 [CmdletBinding()]
 param(
-  [ValidateSet('all', 'shell', 'business', 'release', 'parallel', 'acceptance')]
+  [ValidateSet('all', 'shell', 'business', 'release', 'parallel', 'acceptance', 'resume-note')]
   [string[]]$Journey = @('all'),
   # The repository as WSL sees it. Empty derives it from this script's location.
   [string]$RepoWsl = '',
@@ -99,9 +99,6 @@ $wslRepo = $RepoWsl
 function Get-WslFile([string]$WslPath) {
   return "\\wsl.localhost\$distro" + ($WslPath -replace '/', '\')
 }
-
-# A non-login shell inside WSL has no `go`; the toolchain lives in ~/.local/bin.
-$goPath = 'export PATH="$HOME/.local/bin:$PATH"'
 
 function Invoke-Wsl {
   param([Parameter(Mandatory)][string]$Script, [switch]$AllowFailure)
@@ -198,64 +195,27 @@ function Add-Blocked([string]$Name, [string]$Detail) {
 # Build: the host (with and without the automation plugin) and its client.
 # ---------------------------------------------------------------------------
 
-function Build-All {
-  $timer = [Diagnostics.Stopwatch]::StartNew()
-  Write-Host "verify: go vet ./... and go build ./... in $wslDesktop"
-  $null = Invoke-Wsl "$goPath; cd '$wslDesktop' && go vet ./... && go build -o build/ ./..."
-  $facts['goVet'] = 'pass'
+$timer = [Diagnostics.Stopwatch]::StartNew()
+# Pass argv directly: the Windows stage may contain Unicode, spaces or quotes.
+$wslStage = (& wsl.exe -d $distro -- wslpath -a -u $pkg | Out-String).Trim()
+if ($LASTEXITCODE -ne 0 -or -not $wslStage) { throw "cannot translate stage path: $pkg" }
+$buildArgs = @("$wslDesktop/scripts/verification_build.py", $wslStage)
+if ($ReuseBuild) { $buildArgs += '--reuse' }
+$proof = & wsl.exe -d $distro -- python3 @buildArgs
+if ($LASTEXITCODE -ne 0) { throw "verification build/staging failed (exit $LASTEXITCODE)" }
+$facts['buildProof'] = ($proof | ConvertFrom-Json)
+$facts['build'] = if ($ReuseBuild) { 'reused' } else { 'fresh' }
+if (-not $ReuseBuild) { $facts['goVet'] = 'pass' }
+$facts['buildAndStageMs'] = $timer.ElapsedMilliseconds
+$facts['distFiles'] = (Get-ChildItem -Recurse -File (Join-Path $pkg 'dist')).Count
+$facts['exeBytes'] = (Get-Item (Join-Path $pkg 'zhifan-desktop.exe')).Length
+$facts['releaseExeBytes'] = (Get-Item (Join-Path $pkg 'zhifan-desktop-release.exe')).Length
 
-  Write-Host 'verify: cross-compiling windows/amd64 (e2e + release shapes, client)'
-  $build = Invoke-Wsl @"
-$goPath
-cd '$wslDesktop' || exit 1
-mkdir -p build
-GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -tags e2e -trimpath -o build/zhifan-desktop.exe . || exit 1
-GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o build/zhifan-desktop-release.exe . || exit 1
-GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -o build/mygo-automation.exe github.com/egoist/mygo/plugins/automation/cmd/mygo-automation || exit 1
-echo BUILD_OK
-"@
-  if ($build -notmatch 'BUILD_OK') { throw "cross build failed`n$build" }
-  $facts['crossBuildMs'] = $timer.ElapsedMilliseconds
-
-  # The release host serves the built frontend from disk, so stage the bytes
-  # beside the executable instead of reading them over the WSL share.
-  Write-Host 'verify: staging frontend/dist'
-  $null = Invoke-Wsl "test -f '$wslRepo/frontend/dist/index.html' || { cd '$wslRepo/frontend' && npm run build; }"
-  Copy-Item (Join-Path (Get-WslFile "$wslRepo/frontend/dist") '*') (Join-Path $pkg 'dist') -Recurse -Force
-  $facts['distFiles'] = (Get-ChildItem -Recurse -File (Join-Path $pkg 'dist')).Count
-  if ($facts['distFiles'] -lt 1) { throw 'frontend/dist is empty' }
-
-  # The Python worker imports `app` from this copy and reads VERSION.json one
-  # level above it. A private copy keeps the run from writing into the checkout
-  # and lets the backend find its version manifest where it expects it.
-  Write-Host 'verify: staging backend (app + pyproject) and VERSION.json'
-  $null = New-Item -ItemType Directory -Force (Join-Path $pkg 'repo\backend')
-  Copy-Item (Get-WslFile "$wslRepo/backend/app") (Join-Path $pkg 'repo\backend') -Recurse -Force
-  Copy-Item (Get-WslFile "$wslRepo/backend/pyproject.toml") (Join-Path $pkg 'repo\backend') -Force
-  Copy-Item (Get-WslFile "$wslRepo/VERSION.json") (Join-Path $pkg 'repo') -Force
-
-  Copy-Item (Get-WslFile "$wslDesktop/build/zhifan-desktop.exe") $pkg -Force
-  Copy-Item (Get-WslFile "$wslDesktop/build/zhifan-desktop-release.exe") $pkg -Force
-  Copy-Item (Get-WslFile "$wslDesktop/build/mygo-automation.exe") $pkg -Force
-  $facts['exeBytes'] = (Get-Item (Join-Path $pkg 'zhifan-desktop.exe')).Length
-  $facts['releaseExeBytes'] = (Get-Item (Join-Path $pkg 'zhifan-desktop-release.exe')).Length
-}
-
-if ($ReuseBuild) {
-  # Reusing a build still stages what the run needs; only the compile is skipped.
-  Write-Host "verify: reusing the exes in $wslDesktop/build"
-  $facts['build'] = 'reused'
-  Copy-Item (Get-WslFile "$wslDesktop/build/zhifan-desktop.exe") $pkg -Force
-  Copy-Item (Get-WslFile "$wslDesktop/build/zhifan-desktop-release.exe") $pkg -Force
-  Copy-Item (Get-WslFile "$wslDesktop/build/mygo-automation.exe") $pkg -Force
-  Copy-Item (Join-Path (Get-WslFile "$wslRepo/frontend/dist") '*') (Join-Path $pkg 'dist') -Recurse -Force
-  $null = New-Item -ItemType Directory -Force (Join-Path $pkg 'repo\backend')
-  Copy-Item (Get-WslFile "$wslRepo/backend/app") (Join-Path $pkg 'repo\backend') -Recurse -Force
-  Copy-Item (Get-WslFile "$wslRepo/backend/pyproject.toml") (Join-Path $pkg 'repo\backend') -Force
-  Copy-Item (Get-WslFile "$wslRepo/VERSION.json") (Join-Path $pkg 'repo') -Force
-} else {
-  Build-All
-}
+# The backend isn't part of the build cache: stage the current checkout every time.
+$null = New-Item -ItemType Directory -Force (Join-Path $pkg 'repo\backend')
+Copy-Item (Get-WslFile "$wslRepo/backend/app") (Join-Path $pkg 'repo\backend') -Recurse -Force
+Copy-Item (Get-WslFile "$wslRepo/backend/pyproject.toml") (Join-Path $pkg 'repo\backend') -Force
+Copy-Item (Get-WslFile "$wslRepo/VERSION.json") (Join-Path $pkg 'repo') -Force
 
 $exe = Join-Path $pkg 'zhifan-desktop.exe'
 $releaseExe = Join-Path $pkg 'zhifan-desktop-release.exe'
@@ -1601,6 +1561,7 @@ try {
       'release' { Invoke-ReleaseJourney }
       'parallel' { Invoke-ParallelJourney }
       'acceptance' { Invoke-AcceptanceJourney }
+      'resume-note' { . (Join-Path $PSScriptRoot 'verify-resume-note.ps1'); Invoke-ResumeNoteJourney }
     }
   }
   $failed = @($checks | Where-Object { $_.status -ne 'PASS' })
