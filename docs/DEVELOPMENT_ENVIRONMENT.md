@@ -29,6 +29,27 @@ Omarchy Linux is the primary development environment for:
 | Go | `1.27.3` from the official tarball, `GOROOT=$HOME/.local/go1.27.3` |
 | `go tool mygo` | `1.0.0-beta.6` (the `tool` directive of `desktop/go.mod`) |
 
+### 宿主框架的文档在本机，不用查网
+
+MyGo 的中英文文档随模块一起下载，版本与 `desktop/go.mod` 的 `tool` 指令一致：
+
+```
+~/go/pkg/mod/github.com/egoist/mygo@<version>/docs/      英文
+~/go/pkg/mod/github.com/egoist/mygo@<version>/docs-zh/   中文
+```
+
+`<version>` 换成 `go.mod` 里钉的版本（当前 `1.0.0-beta.6`）。改宿主、改打包、
+调 resources 之前先读对应章节；两次真机事故都源于没读：
+
+- **隐藏目录不进 `resources`**（`distribution.md`）：`.portable-python` 因此没进
+  安装包，安装后没有解释器，`backend.autostart.finished ok=false`
+- **卸载删整个安装目录**（`distribution.md`）：数据放 `<install>/data` 会被卸载
+  连根删除，所以安装版的数据根在 `%APPDATA%\zhifan\data`（`backend/app/storage/data_root.py`）
+
+同一章还写了 `windows.installerInclude` 的 `customInit` / `customInstall` /
+`customUnInstallBefore` / `customUnInstall` 四个宏，以及重装会装进已安装版本的
+文件夹——先读，能省一整轮打包。
+
 The corresponding toolchain ranges are Python `3.12.x`, Node `24.x`, and Go
 `1.27.3`. npm checks the supported Node major on install. The frontend wrapper
 also checks the minimum version pinned in [`.node-version`](../.node-version).
