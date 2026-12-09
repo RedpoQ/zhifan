@@ -43,8 +43,12 @@ from app.services.agent.run_credential_delivery import dsh_provider_patch
 from app.services.agent.runtime_adapter import RuntimeConfigSnapshot, RuntimeStartRequest
 from app.services.llm_client import DeepSeekClient
 from app.services.provider_headers import (
+    MAGPIE_SESSION_HEADER,
     OPENCODE_SESSION_HEADER,
+    USER_AGENT_HEADER,
+    app_user_agent,
     default_session_id,
+    gateway_session_for,
     request_headers,
     session_header_for,
     session_id_for,
@@ -179,7 +183,10 @@ class TestRequestHeaders:
     def test_no_session_header_for_other_hosts(self) -> None:
         headers = request_headers("https://api.deepseek.com", api_key="sk-fixture")
         assert OPENCODE_SESSION_HEADER not in headers
-        assert headers == {"Authorization": "Bearer sk-fixture"}
+        assert headers == {
+            "Authorization": "Bearer sk-fixture",
+            USER_AGENT_HEADER: app_user_agent(),
+        }
 
     def test_declared_headers_are_merged_not_overwritten(self) -> None:
         headers = request_headers(
@@ -325,6 +332,39 @@ class TestDirectClient:
         client.answer_with_context(question="Q", context="C", budget=model_budget.EXPLAINER)
 
         assert OPENCODE_SESSION_HEADER not in recorded_client.seen[-1]["headers"]
+
+    def test_the_app_names_itself_and_its_conversation_on_every_call(
+        self, monkeypatch: pytest.MonkeyPatch, recorded_client: type[_RecordingClient]
+    ) -> None:
+        """A gateway counts the call as ours, and as this conversation (#520)."""
+        monkeypatch.setattr("app.services.llm_client.httpx.Client", recorded_client)
+        client = DeepSeekClient(
+            api_key="magpie-zhifan",
+            base_url="http://127.0.0.1:3425/v1",
+            conversation_id="conversation-42",
+        )
+
+        client.answer_with_context(question="Q1", context="C1", budget=model_budget.EXPLAINER)
+        client.answer_with_context(question="Q2", context="C2", budget=model_budget.EXPLAINER)
+
+        for call in recorded_client.seen:
+            sent = call["headers"]
+            assert sent[USER_AGENT_HEADER] == app_user_agent()
+            assert sent[MAGPIE_SESSION_HEADER] == "conversation-42"
+            # The configured key is the app's own name: not replaced, not rewritten.
+            assert sent["Authorization"] == "Bearer magpie-zhifan"
+
+    def test_a_call_with_no_conversation_sends_no_gateway_session(
+        self, monkeypatch: pytest.MonkeyPatch, recorded_client: type[_RecordingClient]
+    ) -> None:
+        monkeypatch.setattr("app.services.llm_client.httpx.Client", recorded_client)
+        client = DeepSeekClient(
+            api_key="magpie-zhifan", base_url="http://127.0.0.1:3425/v1"
+        )
+
+        client.answer_with_context(question="Q", context="C", budget=model_budget.EXPLAINER)
+
+        assert MAGPIE_SESSION_HEADER not in recorded_client.seen[-1]["headers"]
 
 
 # ---------------------------------------------------------------------------
@@ -505,17 +545,78 @@ class TestDshPatchKeepsTheHeader:
             _snapshot(OPENCODE_APEX),
             route="zhifan",
             env_name="ZHIFAN_RUN_KEY_X",
+            run_id="run-1",
             conversation_id="conversation-42",
         )
 
         assert f'{OPENCODE_SESSION_HEADER}: "conversation-42"' in text
 
-    def test_the_patch_adds_no_session_header_without_a_conversation(self) -> None:
+    def test_without_a_conversation_the_run_names_itself(self) -> None:
+        # The same value ``dsh_launch._session_id`` hands the runtime, so the
+        # header and the SDK session cannot name two sessions.
         text = dsh_provider_patch(
-            _snapshot(OPENCODE_APEX), route="zhifan", env_name="ZHIFAN_RUN_KEY_X"
+            _snapshot(OPENCODE_APEX),
+            route="zhifan",
+            env_name="ZHIFAN_RUN_KEY_X",
+            run_id="run-1",
         )
 
-        assert OPENCODE_SESSION_HEADER not in text
+        assert f'{OPENCODE_SESSION_HEADER}: "zhifan-run-1"' in text
+        assert f'{MAGPIE_SESSION_HEADER}: "zhifan-run-1"' in text
+
+
+class TestDshPatchNamesTheGatewayConversation:
+    """The run path's turns are one session in a gateway's report.
+
+    Measured on magpie's gateway before this rule existed: a real coaching run's
+    three turns had no session, so its Context report could not draw the run.
+    """
+
+    def test_the_patch_carries_the_conversation_for_the_gateway(self) -> None:
+        text = dsh_provider_patch(
+            _snapshot("http://127.0.0.1:3425/v1"),
+            route="zhifan",
+            env_name="ZHIFAN_RUN_KEY_X",
+            conversation_id="conversation-42",
+            run_id="run-1",
+        )
+
+        assert f'{MAGPIE_SESSION_HEADER}: "conversation-42"' in text
+
+    def test_a_run_without_a_conversation_names_itself(self) -> None:
+        # A run is a conversation of its own: one session, not one per turn.
+        text = dsh_provider_patch(
+            _snapshot("http://127.0.0.1:3425/v1"),
+            route="zhifan",
+            env_name="ZHIFAN_RUN_KEY_X",
+            run_id="run-1",
+        )
+
+        assert f'{MAGPIE_SESSION_HEADER}: "zhifan-run-1"' in text
+
+    def test_the_patch_carries_no_user_agent_the_runtime_would_replace(self) -> None:
+        # ``dsh-llm``'s attributionHeaders removes a declared user-agent from the
+        # profile's headers, so a line here would be text the runtime never sends.
+        text = dsh_provider_patch(
+            _snapshot("http://127.0.0.1:3425/v1"),
+            route="zhifan",
+            env_name="ZHIFAN_RUN_KEY_X",
+            run_id="run-1",
+            conversation_id="conversation-42",
+        )
+
+        assert f"{USER_AGENT_HEADER}:" not in text
+
+    def test_the_keyless_placeholder_is_still_the_only_authorization(self) -> None:
+        text = dsh_provider_patch(
+            _snapshot("http://127.0.0.1:3425/v1"),
+            route="zhifan",
+            env_name=None,
+            run_id="run-1",
+            conversation_id="conversation-42",
+        )
+
+        assert text.count("authorization:") == 1
 
 class TestTheRunPathAndADirectCallAgree:
     """#520: one rule, two senders. They must produce the same value.
@@ -570,10 +671,89 @@ def test_merge_treats_header_names_case_insensitively() -> None:
         "https://opencode.ai/inference/go/openai/v1",
         api_key="sk-fixture",
         session_id="conv-1",
-        headers={"authorization": "Bearer caller", "X-OpenCode-Session": "caller-session"},
+        headers={
+            "authorization": "Bearer caller",
+            "X-OpenCode-Session": "caller-session",
+            "user-agent": "caller/1.0",
+            "x-magpie-session": "caller-conversation",
+        },
     )
 
     assert headers == {
         "authorization": "Bearer caller",
         "X-OpenCode-Session": "caller-session",
+        "user-agent": "caller/1.0",
+        "x-magpie-session": "caller-conversation",
     }
+
+
+# ---------------------------------------------------------------------------
+# the app's own name, and its conversation: what a gateway counts us by
+# ---------------------------------------------------------------------------
+
+
+class TestTheAppNamesItself:
+    """A gateway counts a call by its User-Agent; a vendor ignores the header.
+
+    Measured on magpie's gateway before this rule existed: a direct call sent
+    ``python-httpx/0.28.1`` and was counted as ``python-httpx``, the HTTP library,
+    beside the app nobody could name.
+    """
+
+    def test_every_request_carries_the_app_user_agent(self) -> None:
+        for base_url in (OPENCODE_APEX, "https://api.deepseek.com", "http://127.0.0.1:3425/v1"):
+            assert request_headers(base_url)[USER_AGENT_HEADER] == app_user_agent()
+
+    def test_the_value_names_the_app_and_its_version(self) -> None:
+        assert app_user_agent().startswith("zhifan/")
+        assert app_user_agent() == app_user_agent()
+
+    def test_a_declared_user_agent_is_kept(self) -> None:
+        headers = request_headers(
+            "https://api.deepseek.com", headers={USER_AGENT_HEADER: "caller/1.0"}
+        )
+        assert headers[USER_AGENT_HEADER] == "caller/1.0"
+
+
+class TestTheGatewaySession:
+    """One conversation, one session in the gateway's report.
+
+    Measured on magpie's gateway before this rule existed: a real coaching run's
+    three turns were three rows with no session at all, so the Context report
+    could not draw one conversation's growth.
+    """
+
+    def test_a_conversation_is_the_session(self) -> None:
+        assert gateway_session_for("conversation-42") == "conversation-42"
+        assert (
+            request_headers("http://127.0.0.1:3425/v1", session_id="conversation-42")[
+                MAGPIE_SESSION_HEADER
+            ]
+            == "conversation-42"
+        )
+
+    def test_a_blank_conversation_is_no_conversation(self) -> None:
+        assert gateway_session_for("   ") is None
+        assert gateway_session_for(None) is None
+
+    def test_the_callers_own_fallback_stands_in_for_a_conversation(self) -> None:
+        assert gateway_session_for(None, fallback="zhifan-run-1") == "zhifan-run-1"
+        assert gateway_session_for("conversation-42", fallback="zhifan-run-1") == (
+            "conversation-42"
+        )
+
+    def test_no_process_wide_default_is_ever_sent(self) -> None:
+        # The process id exists for an endpoint that bills per session; this
+        # header names a conversation, so unrelated calls must not share one.
+        assert gateway_session_for(None) is None
+        assert MAGPIE_SESSION_HEADER not in request_headers(
+            "http://127.0.0.1:3425/v1"
+        )
+
+    def test_a_declared_gateway_session_is_kept(self) -> None:
+        headers = request_headers(
+            "http://127.0.0.1:3425/v1",
+            session_id="conversation-42",
+            headers={MAGPIE_SESSION_HEADER: "caller-conversation"},
+        )
+        assert headers[MAGPIE_SESSION_HEADER] == "caller-conversation"

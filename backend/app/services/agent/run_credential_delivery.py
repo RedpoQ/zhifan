@@ -49,7 +49,7 @@ from app.services.agent.runtime_adapter import (
     RuntimeConfigSnapshot,
     RuntimeStartError,
 )
-from app.services.provider_headers import request_headers
+from app.services.provider_headers import DEFAULT_SESSION_PREFIX, request_headers
 
 logger = logging.getLogger(__name__)
 
@@ -181,6 +181,7 @@ def dsh_provider_patch(
     *,
     route: str,
     env_name: str | None,
+    run_id: str,
     protocol: str | None = None,
     conversation_id: str | None = None,
 ) -> str:
@@ -191,6 +192,12 @@ def dsh_provider_patch(
     ``env_name=None`` the provider is keyless and the patch carries the fixed
     non-secret placeholder header pi-ai requires (see
     :data:`KEYLESS_AUTH_PLACEHOLDER`).
+
+    ``run_id`` names the run, and stands in for a conversation the run is not in:
+    a run is a conversation of its own, so its turns stay one session in a
+    gateway's report instead of one session per turn. It is required rather than
+    defaulted because the only other value available here is the process-wide
+    session id, which would put every unnamed run in one session.
     """
 
     api = api_for_protocol(protocol or config.protocol)
@@ -210,13 +217,22 @@ def dsh_provider_patch(
         lines.append(f"        apiKeyEnv: {env_name}")
     else:
         headers["authorization"] = KEYLESS_AUTH_PLACEHOLDER
-    # Which endpoints need a fixed session header (and its name) is owned by
-    # ``provider_headers``; this function only supplies the conversation id it
-    # has. Without one the runtime derives its own session, so nothing is added.
-    if conversation_id:
-        headers.update(
-            request_headers(config.base_url, session_id=conversation_id)
+    # Which fixed headers a request carries is owned by ``provider_headers``;
+    # this function only supplies the conversation (or this run) it has.
+    #
+    # ``user_agent=False``: DSH's own attribution replaces a declared
+    # ``user-agent`` on every provider request (``dsh-llm``'s
+    # ``attributionHeaders`` filters the collision out of the profile's headers),
+    # so a line here would be text the runtime never sends. A gateway still names
+    # this app on the run path by the key ``apiKeyEnv`` carries.
+    headers.update(
+        request_headers(
+            config.base_url,
+            session_id=conversation_id,
+            session_fallback=f"{DEFAULT_SESSION_PREFIX}{run_id}",
+            user_agent=False,
         )
+    )
     if headers:
         lines.append("        headers:")
         lines.extend(f"          {name}: {_scalar(value)}" for name, value in headers.items())
@@ -322,6 +338,7 @@ class PerRunRuntimeEnvironment:
             route=self._provider_route,
             env_name=env_name,
             conversation_id=conversation_id,
+            run_id=run_id,
         )
         directory, patch = self._paths_for(run_id)
         self._ensure_root()
