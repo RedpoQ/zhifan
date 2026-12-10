@@ -69,6 +69,97 @@ fail() {
   exit 1
 }
 
+# --- 结果判定：INCOMPLETE 不是成功（#529）----------------------------------
+# `browser-result*.json` 的 `result` 只有三种含义：
+#   PASS        断言全过，且每一步的截图与 ARIA 快照都拿到了
+#   INCOMPLETE  断言全过，但有证据缺口（截图/快照没拿到）——不是断言失败
+#   FAIL        断言有一条没过
+# 以前只要求 `PASS` 或 `INCOMPLETE`，于是「截图全失败、断言全过」的 run 也打印
+# PASS 并 exit 0：证据没了却绿了。现在两步分开：先判断言有没有过（INCOMPLETE 在
+# 这一步是合法值），再要求结果确实是 PASS。判据只写一份，主流程与
+# `--check-result`（机检测试走它）都走这里，避免两份判据漂移。
+browser_result_flags() {
+  case "${1:-}" in
+    primary) printf '%s' '.draftRestored == true' ;;
+    restart) printf '%s' '.draftRestored == true and .threadListUnchanged == true and .startStillIdempotent == true' ;;
+    *) return 2 ;;
+  esac
+}
+
+# 打印一份结果的断言与证据缺口。PASS 返回 0，其余返回 1。
+check_browser_result() {
+  local phase="${1:-}" file="${2:-}" flags result log found gapfile
+  flags="$(browser_result_flags "$phase")" || {
+    printf 'USAGE: %s --check-result <primary|restart> <browser-result.json>\n' "$0" >&2
+    return 2
+  }
+  [ -n "$file" ] || {
+    printf 'USAGE: %s --check-result <primary|restart> <browser-result.json>\n' "$0" >&2
+    return 2
+  }
+  [ -f "$file" ] || {
+    printf 'BLOCKED: missing browser result: %s\n' "$file" >&2
+    return 1
+  }
+  if ! jq -e . "$file" >/dev/null 2>&1; then
+    printf 'BLOCKED: %s is not valid JSON\n' "$file" >&2
+    return 1
+  fi
+  log="$(dirname "$file")/browser-result-check-$phase.txt"
+
+  # 第一步：断言。INCOMPLETE 在这里是合法值，因为它说的是「证据不完整」，不是
+  # 「断言失败」；两者在报告里必须分开，否则一次截图超时看起来像应用坏了。
+  if ! jq -e "(.result == \"PASS\" or .result == \"INCOMPLETE\") and ($flags)" "$file" >/dev/null 2>&1; then
+    {
+      printf 'BLOCKED: browser assertions did not complete (%s): %s\n' "$phase" "$file"
+      printf '  required: result in {PASS, INCOMPLETE} and %s\n' "$flags"
+      jq -r '"  actual: result=\(.result // "<missing>") draftRestored=\(.draftRestored // "null") threadListUnchanged=\(.threadListUnchanged // "null") startStillIdempotent=\(.startStillIdempotent // "null") assertions=\((.assertions // {}) | tojson)"' "$file" 2>/dev/null ||
+        printf '  actual: <unreadable>\n'
+    } >"$log"
+    cat "$log" >&2
+    return 1
+  fi
+
+  # 第二步：PASS 之外都不算成功。断言可能一条没挂，但这一轮没有证据，所以既不
+  # 打印 PASS 也不 exit 0，并且明确写出这是证据不完整、不是断言失败。
+  result="$(jq -r '.result' "$file")"
+  if [ "$result" != "PASS" ]; then
+    {
+      printf 'BLOCKED: browser evidence is INCOMPLETE (%s), not an assertion failure: %s\n' "$phase" "$file"
+      jq -r '"  assertions that ran: \((.assertions // {}) | tojson)"' "$file"
+      jq -r '"  evidence gaps: \((.evidenceGaps // []) | length)"' "$file"
+      jq -r '(.evidenceGaps // [])[] | "    - \(.artifact // "?") \(.stage // "?") \(.status // "?") \(.message // "")"' "$file"
+      printf '  gap files:'
+      found=0
+      for gapfile in "$(dirname "$file")"/*.capture-failure.json; do
+        [ -f "$gapfile" ] || continue
+        found=1
+        printf ' %s' "$(basename "$gapfile")"
+      done
+      [ "$found" = 1 ] || printf ' <none beside %s>' "$(basename "$file")"
+      printf '\n'
+      printf '  the assertions above passed; this run has no screenshot/ARIA evidence for the steps listed above.\n'
+      printf '  not a pass; the full report is %s\n' "$log"
+    } >"$log"
+    cat "$log" >&2
+    return 1
+  fi
+
+  printf 'PASS: browser result (%s) result=PASS assertions=%s\n' "$phase" "$(jq -c '.assertions // {}' "$file")"
+  return 0
+}
+
+# 机检测试用这个入口跑同一份判据（`journey.test.mjs`），不复制表达式。
+if [ "${1:-}" = "--check-result" ]; then
+  [ $# -eq 3 ] || {
+    printf 'USAGE: %s --check-result <primary|restart> <browser-result.json>\n' "$0" >&2
+    exit 2
+  }
+  CHECK_STATUS=0
+  check_browser_result "$2" "$3" || CHECK_STATUS=$?
+  exit "$CHECK_STATUS"
+fi
+
 cleanup() {
   status=$?
   for pid in "$UI_PID" "$SERVER_PID"; do
@@ -210,14 +301,15 @@ jq -e --arg version "$EXPECTED_VERSION" '.status == "ok" and .service == "zhifan
 # --- Contract-refusal criteria must prove themselves first (#684, #689) ---
 # 判据只在这个阶段生效：驱动按 `lib/journey.mjs` 的五条把一条 503 记成「产品按
 # 契约拒绝」或故障。放松任一条都不会让别的检查变红，所以这里先用 `node --test`
-# 跑判据自己的机检测试，非零就不启动浏览器阶段。工具链走 `frontend-node.sh`，
+# 跑判据自己的机检测试，非零就不启动浏览器阶段。同一份测试还守着 #529 的
+# 「INCOMPLETE 不是成功」与「失败保留缺口」两条。工具链走 `frontend-node.sh`，
 # 不假设 PATH 里的 node 是 `.node-version` 那一版；测试路径必须传绝对路径，
 # 那个包装脚本会先 cd 到 `frontend/`。
 if [ "$BROWSER_MODE" = "1" ]; then
-  [ -f "$ROOT/.claude/skills/verify/scripts/lib/journey.test.mjs" ] || fail "contract-refusal tests missing"
+  [ -f "$ROOT/.claude/skills/verify/scripts/lib/journey.test.mjs" ] || fail "journey criteria tests missing"
   bash "$ROOT/scripts/frontend-node.sh" node --test \
     "$ROOT/.claude/skills/verify/scripts/lib/journey.test.mjs" 2>&1 | tee "$EVIDENCE/journey-tests.log" ||
-    fail "contract-refusal criteria rejected their own tests; see $EVIDENCE/journey-tests.log"
+    fail "journey criteria rejected their own tests; see $EVIDENCE/journey-tests.log"
 fi
 
 # --- Optional UI launch ---------------------------------------------------
@@ -277,8 +369,8 @@ if [ "$BROWSER_MODE" = "1" ]; then
   run_drive primary "$EVIDENCE/browser.log"
   DOC_ID="$(jq -r '.documentId // empty' "$EVIDENCE/browser-result.json")"
   UNIT_ID="$(jq -r '.unitId // empty' "$EVIDENCE/browser-result.json")"
-  jq -e '(.result == "PASS" or .result == "INCOMPLETE") and .draftRestored == true' \
-    "$EVIDENCE/browser-result.json" >/dev/null || fail "browser assertions did not complete"
+  # INCOMPLETE 不算成功：断言可能全过，但截图/快照有缺口，这一轮没有证据（#529）。
+  check_browser_result primary "$EVIDENCE/browser-result.json" || exit 1
 
   # --- Restart: same data root, new backend process, new browser session ----
   restart_backend
@@ -289,9 +381,7 @@ if [ "$BROWSER_MODE" = "1" ]; then
     fail "the restarted backend does not report the expected service/version"
   bash "$0" --doctor "$EVIDENCE" | tee "$EVIDENCE/doctor-after-restart.txt"
   run_drive restart "$EVIDENCE/browser-restart.log"
-  jq -e '(.result == "PASS" or .result == "INCOMPLETE") and .draftRestored == true and .threadListUnchanged == true and .startStillIdempotent == true' \
-    "$EVIDENCE/browser-result-restart.json" >/dev/null ||
-    fail "restart recovery assertions did not complete; see $EVIDENCE/browser-result-restart.json"
+  check_browser_result restart "$EVIDENCE/browser-result-restart.json" || exit 1
   jq -e --arg thread "$(jq -r '.threadId' "$EVIDENCE/browser-result.json")" --arg revision "$(jq -r '.noteRevision' "$EVIDENCE/browser-result.json")" \
     '.threadId == $thread and (.noteRevision | tostring) == $revision' \
     "$EVIDENCE/browser-result-restart.json" >/dev/null ||

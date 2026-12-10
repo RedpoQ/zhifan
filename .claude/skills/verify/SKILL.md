@@ -99,7 +99,11 @@ VERIFY_PROFILE=real bash scripts/verify-backend-flow.sh               # 固定 p
 | `assertion` | 被测应用的行为不符（或驱动定位/等待失败） | `error` 字段、`99-failure.png`、`browser.log` |
 | `evidence-capture` | 应用的断言已经过了，是截图/ARIA 快照没拿到（例如 `Page.captureScreenshot` 超时） | `evidenceFailure` 字段 + `<步骤>.capture-failure.json` |
 
-`assertions.passed` 记录实际通过数。ego 如果遇到截图超时，同一阶段剩余截图标为 `NOT RUN`，继续收集 ARIA 快照与行为断言。阶段结束时，证据有缺口则写 `result: INCOMPLETE` 和 `evidenceGaps`。每个缺口另存 `<步骤>.<类型>.capture-failure.json`。完整验收脚本会跑完重启与持久化检查，然后以非零退出。
+`assertions.passed` 记录实际通过数。ego 如果遇到截图超时，同一阶段剩余截图标为 `NOT RUN`，继续收集 ARIA 快照与行为断言。阶段结束时，证据有缺口则写 `result: INCOMPLETE` 和 `evidenceGaps`，每个缺口另存 `<步骤>.<类型>.capture-failure.json`。
+
+`INCOMPLETE` 不算通过（#529）：断言可能一条没挂，但这一轮没有截图/快照证据。`verify-backend-flow.sh` 先判断言（`INCOMPLETE` 在这一步是合法值），再单独要求结果确实是 `PASS`；不是 `PASS` 就打印「证据不完整，不是断言失败」+ 断言数 + 缺口条数与清单 + 缺口文件名，写一份 `browser-result-check-<阶段>.txt`，然后非零退出。任一阶段失败都会停下，不会继续跑完后面的阶段。
+
+驱动本身失败时写的 `browser-failure.json` 也带 `evidenceGaps`（到那一刻累计的全部缺口），所以一次 FAIL 不需要逐份翻 `*.capture-failure.json`。
 
 ### profile 档：clean（默认）与 real
 
