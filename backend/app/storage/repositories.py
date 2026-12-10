@@ -5,19 +5,23 @@ import sqlite3
 import uuid
 from typing import Any
 
-from app.models.learning_unit_status import UNIT_STATUS_ACTIVE
-
 from .history import (
     REVIEW_TASK_SELECT,
     ensure_instrument_snapshot,
     instrument_snapshot_v2,
-    list_current_learning_units,
-    list_current_review_tasks,
-    list_current_weakness_items,
     observation_context,
     require_current_question,
     require_current_unit,
     require_revision,
+)
+from .history import (
+    list_current_learning_units as list_current_learning_units,
+)
+from .history import (
+    list_current_review_tasks as list_current_review_tasks,
+)
+from .history import (
+    list_current_weakness_items as list_current_weakness_items,
 )
 
 

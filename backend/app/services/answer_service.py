@@ -10,33 +10,17 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from app.storage.history import require_answerable_question, is_self_checked_task, ensure_instrument_snapshot, observation_context, learner_observation
-
-from app.storage import (
-    connection,
-    find_weakness_item_for_question,
-    get_answer_attempt_idempotency,
-    get_learning_unit,
-    get_question,
-    insert_answer_attempt,
-    insert_answer_attempt_idempotency,
-    insert_weakness_item,
-    list_questions,
-    update_weakness_review_status,
-    update_weakness_item,
-)
 from app.models.answer_submission import (
     EVIDENCE_FAILED_CRITERION,
     EVIDENCE_HINT_DEPENDENCY,
     HINT_DEPENDENCY_ERROR_REASON,
     HINT_DEPENDENCY_MISSING_POINT,
-    AnswerIdempotencyConflict as AnswerIdempotencyConflict,
-    submission_fingerprint as submission_fingerprint,
 )
-from app.models.question_delivery import (
-    LearnerTextContractError,
-    is_self_contained_text_judgment,
-    require_learner_text_contract,
+from app.models.answer_submission import (
+    AnswerIdempotencyConflict as AnswerIdempotencyConflict,
+)
+from app.models.answer_submission import (
+    submission_fingerprint as submission_fingerprint,
 )
 from app.models.choice_criterion import (
     CLOSED_CHOICE_TEXT_NOT_AN_OPTION,
@@ -49,17 +33,20 @@ from app.models.choice_criterion import (
     judge_choice_selection,
     judge_typed_option_text,
 )
+from app.models.question_delivery import (
+    LearnerTextContractError,
+    is_self_contained_text_judgment,
+    require_learner_text_contract,
+)
 from app.services.closed_choice_text import (
     NO_CLOSED_OPTION_SET,
     abstains_by_name,
     closed_choice_text_criterion,
-    is_closed_choice_text_question,
 )
-from app.services.release_projection_service import (
-    ReleaseReviewCardError as ReleaseReviewCardError,
-    record_answer_for_release_in_connection,
+from app.services.due_review_submission import (
+    ReviewCardPreflight,
+    review_card_allows_question_in_connection,
 )
-from app.services.retrieval_contract import DELIVERY_FACTS, evaluate_text
 from app.services.frozen_retrieval import (
     RETRIEVAL_CRITERION_IDENTITY,
     RETRIEVAL_MISMATCH_MISSING_POINT,
@@ -67,11 +54,36 @@ from app.services.frozen_retrieval import (
     frozen_retrieval_criterion,
     retrieval_evaluation,
 )
-from app.services.due_review_submission import ReviewCardPreflight, review_card_allows_question_in_connection
+from app.services.release_projection_service import (
+    ReleaseReviewCardError as ReleaseReviewCardError,
+)
+from app.services.release_projection_service import (
+    record_answer_for_release_in_connection,
+)
+from app.services.retrieval_contract import DELIVERY_FACTS, evaluate_text
 from app.services.weakness_write_service import (
     UNIT_SCOPED,
     weakness_scope,
     write_failed_criterion_weakness,
+)
+from app.storage import (
+    connection,
+    find_weakness_item_for_question,
+    get_answer_attempt_idempotency,
+    get_learning_unit,
+    get_question,
+    insert_answer_attempt,
+    insert_answer_attempt_idempotency,
+    insert_weakness_item,
+    update_weakness_item,
+    update_weakness_review_status,
+)
+from app.storage.history import (
+    ensure_instrument_snapshot,
+    is_self_checked_task,
+    learner_observation,
+    observation_context,
+    require_answerable_question,
 )
 
 

@@ -13,7 +13,7 @@ citations 由 service 根据检索 chunks 自动生成，不依赖模型生成�
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 
 from app.services import model_budget

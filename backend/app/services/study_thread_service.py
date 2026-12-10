@@ -17,8 +17,14 @@ from typing import Any, Mapping
 
 from app.services import (
     note_service,
+)
+from app.services import (
     study_thread_challenge as challenge_service,
+)
+from app.services import (
     study_thread_challenge_feedback as challenge_feedback_service,
+)
+from app.services import (
     study_thread_practice_pack as practice_pack,
 )
 from app.services.agent_store_sqlite import create_conversation_in_tx
@@ -26,6 +32,8 @@ from app.services.study_thread_bundle import build_thread_bundle, schedule_proje
 from app.services.study_thread_challenge_feedback import model_comment as _model_comment
 from app.services.study_thread_challenge_projection import (
     get_challenge_submission as get_challenge_submission,
+)
+from app.services.study_thread_challenge_projection import (
     list_practice_questions as list_practice_questions,
 )
 from app.services.study_thread_checkpoints import (
@@ -34,17 +42,36 @@ from app.services.study_thread_checkpoints import (
 )
 from app.services.study_thread_common import (
     ALREADY_APPLIED as ALREADY_APPLIED,
+)
+from app.services.study_thread_common import (
     APPLIED as APPLIED,
+)
+from app.services.study_thread_common import (
     DEFAULT_CHECKPOINT_LIMIT as DEFAULT_CHECKPOINT_LIMIT,
+)
+from app.services.study_thread_common import (
     MAX_ANSWER_LENGTH as MAX_ANSWER_LENGTH,
+)
+from app.services.study_thread_common import (
     MAX_ID_LENGTH as MAX_ID_LENGTH,
+)
+from app.services.study_thread_common import (
     MAX_PROMPT_LENGTH as MAX_PROMPT_LENGTH,
+)
+from app.services.study_thread_common import (
     MAX_QUOTE_LENGTH as MAX_QUOTE_LENGTH,
+)
+from app.services.study_thread_common import (
     MAX_SUMMARY_LENGTH as MAX_SUMMARY_LENGTH,
+)
+from app.services.study_thread_common import (
     REUSED as REUSED,
+)
+from app.services.study_thread_common import (
     StudyThreadError as StudyThreadError,
+)
+from app.services.study_thread_common import (
     load_json,
-    now_iso as _now,
     optional_text,
     readable_thread_connection,
     require_id,
@@ -55,26 +82,47 @@ from app.services.study_thread_common import (
     thread_dict,
     writable_thread_connection,
 )
+from app.services.study_thread_common import (
+    now_iso as _now,
+)
 from app.services.study_thread_due_review import (
     due_review_batch as due_review_batch,
+)
+from app.services.study_thread_due_review import (
     due_review_for_thread,
+)
+from app.services.study_thread_due_review import (
     list_due_reviews_for_document as list_due_reviews_for_document,
 )
 from app.services.study_thread_practice_pack import (
     PACK_COMMAND as PACK_COMMAND,
+)
+from app.services.study_thread_practice_pack import (
     generate_pack_from_model as _pack_model_generation,
+)
+from app.services.study_thread_practice_pack import (
     get_practice_pack as get_practice_pack,
-    pack_content_fingerprint as _pack_content_fingerprint,
-    pack_receipt_key as _pack_receipt_key,
+)
+from app.services.study_thread_practice_pack import (
+    pack_content_fingerprint as _pack_content_fingerprint,  # noqa: F401
+)
+from app.services.study_thread_practice_pack import (
+    pack_receipt_key as _pack_receipt_key,  # noqa: F401
+)
+from app.services.study_thread_practice_pack import (
     read_pack_inputs as _pack_inputs,
+)
+from app.services.study_thread_practice_pack import (
     submit_practice_pack_item as submit_practice_pack_item,
 )
 from app.services.study_thread_receipts import (
     fingerprint_payload,
-    fingerprint_payload as _fingerprint,
     replay_receipt,
     require_key,
     store_receipt,
+)
+from app.services.study_thread_receipts import (
+    fingerprint_payload as _fingerprint,  # noqa: F401
 )
 from app.services.study_thread_scope import (
     SOURCE_KIND_CONVERSATION,
@@ -88,12 +136,17 @@ from app.storage import database as storage_database
 from app.storage.study_thread_repository import (
     UNSET,
     get_current_unit_thread,
-    get_thread as _get_thread_row,
     insert_thread,
+)
+from app.storage.study_thread_repository import (
+    get_thread as _get_thread_row,
+)
+from app.storage.study_thread_repository import (
     list_threads as _list_thread_rows,
+)
+from app.storage.study_thread_repository import (
     update_thread as _update_thread_row,
 )
-
 
 ENTRY_KINDS: tuple[str, ...] = (
     "learning_record",

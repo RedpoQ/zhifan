@@ -68,19 +68,11 @@ from app.services.agent.agent_store import (
 )
 from app.services.agent.authorization import AuthorizationService
 from app.services.agent.confirmation_wait import (
-    DECISION_APPLIED,
     DECISION_CANCELLED,
-    DECISION_CONFIRMED,
     DECISION_EXPIRED,
     DECISION_GONE,
     DECISION_REJECTED,
     ConfirmationWaiter,
-)
-from app.services.agent.run_service import (
-    AgentError,
-    InvalidTransition,
-    RunNotActive,
-    RunService,
 )
 from app.services.agent.policy_snapshot import (
     DSH_RUNTIME_KIND,
@@ -88,6 +80,12 @@ from app.services.agent.policy_snapshot import (
     NATIVE_RUNTIME_KIND,
     ToolPolicyReason,
     ToolPolicySnapshot,
+)
+from app.services.agent.run_service import (
+    AgentError,
+    InvalidTransition,
+    RunNotActive,
+    RunService,
 )
 from app.services.agent.runtime_adapter import ACTIVE_RUN_STATES, EventType, RunState
 from app.services.agent.tools import (
@@ -100,7 +98,10 @@ from app.services.agent.tools import (
     WriteTarget,
     validate_tool_arguments,
 )
-from app.services.agent.tools.artifacts import committed_result, normalize_artifact_arguments
+from app.services.agent.tools.artifacts import (
+    committed_result,
+    normalize_artifact_arguments,
+)
 
 if TYPE_CHECKING:
     from app.services.agent.learning_context import MaterialContext

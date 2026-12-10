@@ -44,13 +44,14 @@ from app.services.study_thread_common import (
     APPLIED,
     StudyThreadError,
     load_json,
-    now_iso as _now,
     readable_thread_connection,
     require_id,
     require_revision,
     require_thread,
-    revision_conflict,
     writable_thread_connection,
+)
+from app.services.study_thread_common import (
+    now_iso as _now,
 )
 from app.services.study_thread_receipts import (
     COACH_RECOMMENDATION_COMMAND,
@@ -63,6 +64,8 @@ from app.storage.agent_repository import find_message_ref
 from app.storage.study_thread_repository import (
     find_receipt,
     latest_thread_command_receipt,
+)
+from app.storage.study_thread_repository import (
     get_thread as _get_thread_row,
 )
 

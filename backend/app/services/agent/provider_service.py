@@ -49,7 +49,6 @@ from app.services.agent.provider_failures import (
 )
 from app.services.agent.provider_probe import ConnectionProbe, probe_connection
 from app.services.agent.run_service import AgentError
-from app.services.agent.runtime_adapter import ProviderErrorKind
 from app.services.agent.usage_service import (
     PriceEntry,
     ProfileInvalid,

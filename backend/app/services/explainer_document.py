@@ -24,7 +24,6 @@ the frozen script full match: a cached row may send exactly these three, all to
 """
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 from html.parser import HTMLParser
@@ -39,8 +38,6 @@ from app.services.explainer_demo_contract import (
 from app.services.explainer_demo_script import EXECUTABLE_SCRIPT
 from app.services.explainer_demo_templates import (
     CONTENT_SECURITY_POLICY,
-    THEME_VARIABLES,
-    TRUSTED_STYLE_SHA256,
     trusted_style,
 )
 

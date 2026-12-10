@@ -29,7 +29,6 @@ from app.services.agent.runtime_adapter import (
     FinishReason,
     RunHandle,
     RuntimeCallbacks,
-    RuntimeConfigSnapshot,
     RuntimeEventDraft,
     RuntimeOutcome,
     RuntimeStartRequest,
