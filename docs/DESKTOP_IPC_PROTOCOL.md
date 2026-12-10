@@ -15,12 +15,12 @@
 ## 2. 拓扑
 
 ```
-React  --Tauri command-->  Rust  --stdio NDJSON-->  Python worker  --ASGITransport-->  FastAPI app
+React  --(宿主命令)-->  Go 宿主(MyGo)  --stdio NDJSON-->  Python worker  --ASGITransport-->  FastAPI app
 ```
 
 - 正式 Desktop 不启动 uvicorn，不绑定任何业务端口。
-- **Rust 不实现业务规则**：它只负责进程、请求关联、超时、取消、大小限制、错误分类。
-- **Python worker 不感知 Tauri**：它只读 stdin、写 stdout。
+- **宿主（MyGo/Go 桌面壳）不实现业务规则**：它只负责进程、请求关联、超时、取消、大小限制、错误分类。
+- **Python worker 不感知宿主**：它只读 stdin、写 stdout。
 - **FastAPI 应用不感知传输**：路由、依赖注入、校验、错误映射原样复用。
 
 ## 3. 分帧
@@ -29,7 +29,7 @@ React  --Tauri command-->  Rust  --stdio NDJSON-->  Python worker  --ASGITranspo
 - **stdout 只写协议帧。** 日志、告警、第三方库输出一律走 stderr。
 - 单帧上限 32 MiB。超限：worker 以退出码 3 退出。
 - 无法解析的行：worker 以退出码 4 退出。**不跳过、不猜边界、不缓存半帧。**
-- worker 完成初始化后先发 `ready`，Rust 收到 `ready` 之前不接受业务请求。
+- worker 完成初始化后先发 `ready`，宿主收到 `ready` 之前不接受业务请求。
 
 ## 4. 消息
 
@@ -48,7 +48,7 @@ React  --Tauri command-->  Rust  --stdio NDJSON-->  Python worker  --ASGITranspo
 
 | 字段 | 规则 |
 | --- | --- |
-| `id` | 唯一字符串，由 Rust 生成 |
+| `id` | 唯一字符串，由宿主生成 |
 | `method` | `GET` / `POST` / `PUT` / `DELETE` |
 | `path` | **必须以 `/api/` 开头**；否则回 `IPC_INVALID_PATH` |
 | `query` | 字符串键值对，可选 |
@@ -119,7 +119,7 @@ worker 正常退出（退出码 0），不等待进行中的请求。退出前�
 
 ## 5. 关联、超时、取消
 
-- Rust 维护 `id → pending`；每条请求**恰好完成一次**：result / error / 超时 / 进程退出 / 前端取消。
+- 宿主维护 `id → pending`；每条请求**恰好完成一次**：result / error / 超时 / 进程退出 / 前端取消。
 - 硬超时：默认 60 s；`POST /api/documents/upload` 为 180 s；调用方可覆盖。超时 → 回
   `IPC_TIMEOUT`，同时向 worker 发 `cancel`。
 - 默认值只作用于**没有显式声明** `timeoutMs` 的调用，它是傅底而不是任何一条路由的预算。
@@ -129,8 +129,8 @@ worker 正常退出（退出码 0），不等待进行中的请求。退出前�
   生成），`request-timeouts.ts` 只做「超时 × 尝试次数 + 固定余量」的推导（#527）；
   agent run 那一项不是模型动作，仍在前端按 launch 握手 30 s 推导。传输上限与后端预算等宽
   时必然误判死（#149 R-02）。
-- 前端 `AbortSignal` → `ipc_cancel` → Rust 立即以 `IPC_CANCELLED` 完成该请求，并尽力通知 worker。
-- **竞争**：以 Rust 侧第一次完成为准，之后的重复完成忽略。worker 侧若请求已经正常完成，取消是空操作。
+- 前端 `AbortSignal` → `ipc_cancel` → 宿主立即以 `IPC_CANCELLED` 完成该请求，并尽力通知 worker。
+- **竞争**：以宿主侧第一次完成为准，之后的重复完成忽略。worker 侧若请求已经正常完成，取消是空操作。
 - 不可取消：进程退出、shutdown。
 
 ## 6. 进程生命周期
@@ -145,7 +145,7 @@ worker 正常退出（退出码 0），不等待进行中的请求。退出前�
 ## 7. 上传与文件
 
 - 文件内容以 base64 进入 `form.file`，**不传路径**，因此不存在路径穿越与任意文件读取面。
-- 解码后单请求上限 24 MiB；超过 → Rust 在发送前拒绝并回 `IPC_TOO_LARGE`，前端给出可读文案。
+- 解码后单请求上限 24 MiB；超过 → 宿主在发送前拒绝并回 `IPC_TOO_LARGE`，前端给出可读文案。
 - worker 解码后交给既有的上传处理，临时文件生命周期不变。
 
 ## 8. 权限
@@ -207,4 +207,4 @@ worker 正常退出（退出码 0），不等待进行中的请求。退出前�
 
 ## 10. 版本
 
-`protocol: 1`。不兼容变更必须递增版本号并同时更新 Rust 与 Python 两侧。
+`protocol: 1`。不兼容变更必须递增版本号并同时更新两侧（宿主与 worker）。
