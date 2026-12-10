@@ -301,6 +301,28 @@ window and takes minutes: see [DESKTOP_VERIFICATION](DESKTOP_VERIFICATION.md) an
 Pull requests and `main` keep their selected checks; do not add the desktop
 scenarios to the pull-request plan.
 
+## Pre-commit lint gate
+
+`.githooks/pre-commit` blocks a commit that adds **new** import-order (I001)
+violations to a file that was clean at `HEAD`. Enable it once per clone:
+
+```bash
+git config core.hooksPath .githooks
+```
+
+It is a ratchet, not a wall: a file that already carries I001 debt can still be
+committed while carrying the same debt, so pre-existing violations never block
+unrelated work. New files are held to zero.
+
+`F401` is deliberately not enforced here. This repository re-exports symbols
+through facade modules — `app/storage/repositories.py` forwards
+`list_current_learning_units` to six callers — so a mechanical unused-import
+fix deletes live API and fails the import path. Handle F401 per file, and make a
+kept re-export explicit with `name as name`.
+
+Use `SKIP_LINT=1 git commit ...` only for an emergency commit that a follow-up
+commit repairs.
+
 ## CI contract
 
 `.github/workflows/architecture-gate.yml` runs documentation checks in `plan`
