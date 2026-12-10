@@ -114,6 +114,10 @@ export async function runSession(driver) {
     console.log(JSON.stringify(summary('FAIL', { failureKind, error: message })))
     throw error
   } finally {
+    // 契约拒绝在汇总前就分类完了，这里只负责把这类事实写进证据（#684）。
+    await writeContractRefusals(driver).catch((error) => {
+      console.log(`[journey] 写契约拒绝证据失败：${String(error?.message ?? error).split('\n')[0]}`)
+    })
     await driver.close()
   }
 }
@@ -423,4 +427,120 @@ async function runRestartRecovery(driver) {
     threadListUnchanged: true,
     startStillIdempotent: true,
   }
+}
+
+// --- 记录的 API 事实（#684）-------------------------------------------------
+//
+// 一条被记录的 API 响应用原来只有一种含义：`status >= 500` 就是浏览器旅程故障。
+// 在这个验证脚本自己的无模型模式下，这个判据是错的：`GET
+// /api/artifacts/explainers?checkModel=true` 按产品契约回 503
+// `MODEL_NOT_CONFIGURED`（`ModelUnavailable` -> `backend/app/main.py` 里唯一的
+// handler；前端 `use-explainer-cache.ts` 显式识别它），而
+// `scripts/verify-backend-flow.sh` 就是带 `ZHIFAN_LLM_ENABLED=0` 启动后端的。
+// 把这条设计内的拒绝当成驱动故障，会让 40 条断言全过的旅程 FAIL（#684）。
+//
+// 除它以外一律不放行。下面五条必须同时成立，缺一条仍记失败：
+//   1. 本次运行确实是无模型模式（`llmEnabled === false`，来自启动脚本的环境，
+//      不靠猜、不默认成立）；
+//   2. 响应与被测后端同源；
+//   3. 请求是旅程预期的那个：`GET /api/artifacts/explainers`、`checkModel=true`，
+//      且 `learningUnitId` / `studyThreadId` 恰好给一个（与后端入参契约一致）；
+//   4. 状态恰好 503；
+//   5. 响应体 `detail.code` 恰好是 `MODEL_NOT_CONFIGURED`——从响应体里认，不靠状态码猜。
+// 其它 5xx、读不到响应体、响应体解析失败、以及其它契约码一律仍是失败。
+// 放行也不等于丢弃：它照样以独立计数与条目进 `browser-contract-refusals*.json`。
+
+/** `ZHIFAN_LLM_ENABLED` 里表示「没有模型」的取值。 */
+export const LLM_DISABLED_VALUES = ['0', 'false', 'off', 'no']
+
+/**
+ * `ZHIFAN_LLM_ENABLED` -> `true` / `false`；这次运行没说就是 `null`。
+ * 保持纯函数：读进程环境是驱动的事，这里只解析。没写、写空一律 `null`，
+ * 而 `null` 永远不放行（见 `contractRefusalCode`）。
+ */
+export function llmEnabledFromEnv(raw) {
+  if (raw === undefined || raw === null || String(raw).trim() === '') return null
+  return !LLM_DISABLED_VALUES.includes(String(raw).trim().toLowerCase())
+}
+
+/** 唯一一个「无模型拒绝」属于契约、不属于故障的请求。 */
+export const MODEL_NOT_CONFIGURED_REFUSAL = {
+  method: 'GET',
+  pathname: '/api/artifacts/explainers',
+  queryFlag: 'checkModel',
+  queryTargets: ['learningUnitId', 'studyThreadId'],
+  status: 503,
+  code: 'MODEL_NOT_CONFIGURED',
+}
+
+/** 2xx/3xx 不记；其余都记，包括状态为 0 或缺失的网络错误。 */
+export function isRecordedApiStatus(status) {
+  const numeric = Number(status)
+  return !(Number.isFinite(numeric) && numeric >= 200 && numeric < 400)
+}
+
+/** 这条响应带的契约码；不是契约拒绝就 `null`。 */
+function contractRefusalCode({ apiUrl, llmEnabled, method, url, status, bodyText }) {
+  const route = MODEL_NOT_CONFIGURED_REFUSAL
+  if (llmEnabled !== false) return null
+  if (Number(status) !== route.status) return null
+  if (String(method ?? '').toUpperCase() !== route.method) return null
+  let target
+  try {
+    target = new URL(url)
+    if (target.origin !== new URL(apiUrl).origin) return null
+  } catch (error) {
+    return null
+  }
+  if (target.pathname !== route.pathname) return null
+  if (target.searchParams.get(route.queryFlag) !== 'true') return null
+  const targets = route.queryTargets.filter((name) => (target.searchParams.get(name) ?? '').length > 0)
+  if (targets.length !== 1) return null
+  let body
+  try {
+    body = JSON.parse(String(bodyText ?? ''))
+  } catch (error) {
+    return null
+  }
+  const detail = body?.detail
+  const code = detail && typeof detail === 'object' ? detail.code : null
+  return code === route.code ? code : null
+}
+
+/**
+ * 一条被记录的 API 响应到底是什么：不记时 `null`，否则
+ * `{ kind: 'refusal' | 'failure', fact }`。两个驱动问的是同一个问题，所以判据只在这里。
+ */
+export function classifyApiResponse(input) {
+  if (!isRecordedApiStatus(input.status)) return null
+  const code = contractRefusalCode(input)
+  if (code) {
+    return {
+      kind: 'refusal',
+      fact: {
+        url: input.url,
+        status: MODEL_NOT_CONFIGURED_REFUSAL.status,
+        method: MODEL_NOT_CONFIGURED_REFUSAL.method,
+        code,
+      },
+    }
+  }
+  // 形状与改动前一致：真实故障读起来没有变化。
+  return { kind: 'failure', fact: { url: input.url, status: input.status } }
+}
+
+/**
+ * 把本阶段「产品按契约拒绝」单独写成证据文件。
+ *
+ * 不并进 `browser-result*.json` / `browser-console.json`：那两个文件的字段正被
+ * `scripts/verify-backend-flow.sh` 的 jq 断言消费。事实仍然逐阶段落盘，带计数。
+ */
+export async function writeContractRefusals(driver) {
+  const refusals = driver.contractRefusals ?? []
+  const name = driver.phase === 'primary' ? 'browser-contract-refusals.json' : 'browser-contract-refusals-restart.json'
+  await driver.writeEvidence(
+    name,
+    `${JSON.stringify({ phase: driver.phase, driver: driver.driverName, count: refusals.length, contractRefusals: refusals }, null, 2)}\n`,
+  )
+  console.log(`[journey] contractRefusals=${refusals.length} -> ${name}${refusals.length ? ` ${JSON.stringify(refusals)}` : ''}`)
 }

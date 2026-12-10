@@ -205,6 +205,15 @@ export async function createEgoDriver(config) {
   const pageErrors = []
   const consoleErrors = []
   const apiFailures = []
+  // 「产品按契约拒绝」单独记：它不是故障，但也不能静默丢掉（#684）。
+  const contractRefusals = []
+  // 响应事件里没有请求方法，只能从 `Network.requestWillBeSent` 记住 requestId -> method。
+  const requestMethods = new Map()
+  // 分类要读响应体，所以是异步的；`drainEvents` 会等完它们，汇总时不会「先记失败再改判」。
+  const pendingApiFacts = []
+  // `isRecordedApiStatus` / `classifyApiResponse` 来自 `lib/journey.mjs`：`drive-browser.mjs`
+  // 把两个文件内联成同一个脚本、同一个作用域，所以这里能直接用，不需要 import
+  //（本文件从不被单独 import）。判据本身只写在 journey.mjs 一处。
   const appOrigin = new URL(config.uiUrl).origin
   const actionLog = nodePath.join(config.evidence, phase === 'primary' ? 'browser-actions.jsonl' : 'browser-actions-restart.jsonl')
 
@@ -311,7 +320,8 @@ export async function createEgoDriver(config) {
     try {
       events = await page.events()
     } catch (error) {
-      return
+      // 读不到事件也要把已登记的响应体分类等完（#684），不能在这里丢掉它们。
+      events = []
     }
     for (const event of events) {
       const params = event?.params ?? {}
@@ -335,12 +345,46 @@ export async function createEgoDriver(config) {
         pageErrors.push(`${details.text ?? 'uncaught exception'}${description ? `: ${description}` : ''}`)
         continue
       }
+      if (event.method === 'Network.requestWillBeSent') {
+        const method = params.request?.method
+        if (method) requestMethods.set(params.requestId, method)
+        continue
+      }
       if (event.method === 'Network.responseReceived') {
         const response = params.response ?? {}
         if (!String(response.url ?? '').startsWith(config.apiUrl)) continue
-        if (Number(response.status) >= 500) apiFailures.push({ url: response.url, status: response.status })
+        // 2xx/3xx 不记，也不去读它们的体；其余都要分类（#684）。
+        if (!isRecordedApiStatus(response.status)) continue
+        pendingApiFacts.push(recordApiFact({ requestId: params.requestId, url: response.url, status: Number(response.status) }))
       }
     }
+    // 读完本批次的响应体再返回：判据在体里（`detail.code`），不能只看状态码。
+    if (pendingApiFacts.length) await Promise.allSettled(pendingApiFacts.splice(0))
+  }
+
+  /** 读一条响应的体并分类；读不到体就只剩状态码，按失败记（不放行）。 */
+  async function recordApiFact({ requestId, url, status }) {
+    let bodyText = null
+    try {
+      const read = await page.cdp('Network.getResponseBody', { requestId })
+      bodyText = read?.body ?? null
+      if (bodyText && read?.base64Encoded) {
+        bodyText = typeof Buffer === 'function' ? Buffer.from(bodyText, 'base64').toString('utf8') : null
+      }
+    } catch (error) {
+      bodyText = null
+    }
+    const verdict = classifyApiResponse({
+      apiUrl: config.apiUrl,
+      llmEnabled: config.llmEnabled,
+      method: requestMethods.get(requestId) ?? null,
+      url,
+      status,
+      bodyText,
+    })
+    if (!verdict) return
+    if (verdict.kind === 'refusal') contractRefusals.push(verdict.fact)
+    else apiFailures.push(verdict.fact)
   }
 
   const escapeAttr = (value) => String(value).replace(/\\/g, '\\\\').replace(/"/g, '\\"')
@@ -467,6 +511,7 @@ export async function createEgoDriver(config) {
     pageErrors,
     consoleErrors,
     apiFailures,
+    contractRefusals,
     drainEvents,
 
     /**

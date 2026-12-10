@@ -146,6 +146,7 @@ VERIFY_PROFILE=real bash scripts/verify-backend-flow.sh               # 固定 p
 | `browser-actions.jsonl` | 每次用户动作、URL 和产生的资源 ID |
 | `01-*.png` 到 `10-*.png`、对应 `.aria.txt` | 动作后的可见状态与可访问结构 |
 | `browser-result.json`、`browser-console.json` | 驱动结论、页面错误与 API 5xx |
+| `journey-tests.log` | 判据自身的机检测试（`node --test`，浏览器阶段开跑前先跑，不通过就不启动驱动） |
 | `restart.txt`、`health-after-restart.json`、`doctor-after-restart.txt` | 重启前后后端 PID、同一数据根、新进程的端口与版本身份 |
 | `drive-state.json`、`browser-result-restart.json` | 重启前记录的线程/笔记/revision 与重启恢复的结论 |
 | `11-thread-reopened-after-restart.png` 到 `13-same-thread-after-restart.png` | 重启后从列表重开、草稿恢复、同一单元再开始学习 |
@@ -164,7 +165,8 @@ VERIFY_PROFILE=real bash scripts/verify-backend-flow.sh               # 固定 p
 - 重启恢复必须能证明三件事：后端进程换了（`restart.txt` 的前后 PID）、数据根没换（同一 `repo/data` 与 `HOME`）、浏览器 profile 换了（两份 `ego-profile-<phase>.json` 的 id 不同）。缺任一件，脚本判 `FAIL`。
 - `--profile real` 或 `VERIFY_PROFILE=real` 的跑法仍保留给需要登录态的 dogfood，但它写的 `evidence-path.txt` 是 `browser_profile_isolated=NO`，不能当隔离验收证据引用。
 - 只读查询可以证明事实，不得用来绕过用户写入路径。
-- 404 可能是已实现的空状态，例如未生成讲解；驱动只把页面异常和 API 5xx 视为驱动错误，功能文件仍需解释该状态。
+- 404 可能是已实现的空状态，例如未生成讲解；驱动只把页面异常和契约外的 API 5xx 视为驱动错误，功能文件仍需解释该状态。
+- 「契约内的拒绝」只有一条：无模型模式下 `GET /api/artifacts/explainers?checkModel=true` 带恰好一个 `learningUnitId` / `studyThreadId` 的 503 `MODEL_NOT_CONFIGURED`。它按契约记进 `browser-contract-refusals.json`，不算故障。判据在 `.claude/skills/verify/scripts/lib/journey.mjs`，由同目录的 `journey.test.mjs` 用 `node --test` 守住（`bash scripts/frontend-node.sh node --test "$PWD/.claude/skills/verify/scripts/lib/journey.test.mjs"`，包装脚本会先 `cd frontend/`，所以测试路径要写绝对路径）；浏览器阶段开跑前先跑它，非零即 `BLOCKED`。
 - 外部 Provider 只有在任务明确授权且已有生产隔离方式时才替换；默认不调用真实模型。
 
 ## 6. Cleanup

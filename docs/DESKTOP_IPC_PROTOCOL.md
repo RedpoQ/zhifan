@@ -4,7 +4,10 @@
 > 本文件是 React ⇄ 宿主 ⇄ Python 的唯一通信合同。实现与测试以本文件为准。
 > **宿主实现已由 Tauri/Rust 换成 MyGo/Go**（自 #663，`desktop/`）：**协议帧、超时、取消与终态语义
 > 未变，`protocol: 1` 不变**；命令注册点见 §8.2。
-> 修改它会改变放行条件与检查范围，按 `docs/REVIEW_POLICY.md` §2 的「治理元变更」规则处理；
+> 修改它会改变放行条件与检查范围：新增或放宽命令面**先获准、再改实现**（获准的定义与位置只在 §8.2）；
+> 所需审查按 `docs/REVIEW_POLICY.md` §2 的触发面（「权限、隔离、真实用户目录」与「改门禁或合并判定本身」
+> 两行，派一次只读独立审查），授权按 `docs/GIT_WORKFLOW.md` 的「Task authorization」与
+> 「Authority and enforcement」（`Approval is task-scoped`）取得——§2 只规定何时派审查，它本身不是授权；
 > 与该节不一致的冲突按 `docs/README.md` §7 的冲突处置执行。
 
 ## 1. 范围
@@ -165,11 +168,17 @@ worker 正常退出（退出码 0），不等待进行中的请求。退出前�
   迁移前后的对应关系见 [MYGO_HOST_CONTRACT](MYGO_HOST_CONTRACT.md) 的 N12。
 - 取消本地端口不等于获得安全性：文件访问与状态规则仍由 Python 侧既有实现裁决。
 
-### 8.2 权威枚举（以实现注册为准）
+### 8.2 权威枚举（注册点用来核对，不授予权限）
 
 注册点：`desktop/main.go:79` 的 `mygo.BindAs("Desktop", &DesktopService{})`，绑定的是
-`DesktopService` 的**导出方法**——所以「新增一个导出方法」就等于「新增一条命令」。
-**本清单以实现注册为准，实现新增命令必须同时更新本节。**
+`DesktopService` 的**导出方法**——所以在语法上，「新增一个导出方法」就等于「新增一条命令」。
+
+- **注册点是核对的位置，不是授权的来源。** 它只回答「渲染进程现在能调到什么」。本表与注册点逐条
+  对上，只说明本节没有漏记；对上了**不等于**这条命令已获准，对不上就是缺陷（§8.1 第三条）。
+- **新增绑定先获准，再更新本节。** 新增或放宽一条绑定，必须在 §10 的版本判定与
+  `docs/REVIEW_POLICY.md` §2 触发面派出的只读独立审查里**先**获准（授权按文首指向的
+  `docs/GIT_WORKFLOW.md` 两节取得），然后才更新本节。**实现先行、文档追认不算获准**：只加了导出方法、
+  本节没动，就是把这 11 条悄悄变成 12 条，属 §8.1 第三条的违规，不属「文档滞后」。
 
 | # | 命令 | 分类 | 用途 | 现行注册点 |
 | --- | --- | --- | --- | --- |
@@ -180,16 +189,42 @@ worker 正常退出（退出码 0），不等待进行中的请求。退出前�
 | 5 | `get_backend_status` | 生命周期 | 后端状态快照 | `desktop/service_stubs_worker.go:161` |
 | 6 | `check_backend_health` | 生命周期 | 固定 `/health` 探测；唯一能到达 `/api/` 之外的路径（`desktop/internal/ipc/bridge.go:186`） | `desktop/service_stubs_worker.go:168` |
 | 7 | `get_diagnostic_log_info` | 诊断 | 报告诊断日志的绝对目录、文件名、配额与占用 | `desktop/service_stubs_desktop.go:32` |
-| 8 | `clear_diagnostic_logs` | 诊断（有副作用：删除） | 删除本应用自己写的诊断日志文件并返回条数；只删 `diag` 写过的名字 | `desktop/service_stubs_desktop.go:58` |
+| 8 | `clear_diagnostic_logs` | 诊断（有副作用：删除；不经 `ValidatePath`，见 §8.2.1） | 删除本应用自己写的诊断日志文件并返回条数；只删 `diag` 写过的名字 | `desktop/service_stubs_desktop.go:58` |
 | 9 | `record_frontend_workspace_visible` | 前端事件 | 记录工作区首次可见；无载荷、不拒绝 | `desktop/service.go:47` |
 | 10 | `record_frontend_settled` | 前端事件 | 记录首屏数据安定（`ok` + 请求数）；无载荷、不拒绝 | `desktop/service.go:59` |
-| 11 | `open_generated_html_preview` | 预览（有副作用：落盘 + 交系统 handler） | 把渲染进程提供的 HTML 交 `desktop/internal/preview` 校验、注入 CSP、落盘，再交系统默认 handler 打开 | `desktop/service_stubs_desktop.go:78` |
+| 11 | `open_generated_html_preview` | 预览（有副作用：落盘 + 交系统 handler；不经 `ValidatePath`，见 §8.2.1） | 把渲染进程提供的 HTML 交 `desktop/internal/preview` 校验、注入 CSP、落盘，再交系统默认 handler 打开 | `desktop/service_stubs_desktop.go:78` |
 
 绑定集合实际是 12 条：第 12 条 `set_window_title`（`desktop/service.go:31`）是窗口标题，
 不含可转发目标或路径，对应 Tauri 时期由窗口核心 API 提供的能力而不是应用命令，故不参与本节判定。
 
+#### 8.2.1 不经 `ValidatePath` 的条目：按副作用单独审查
+
+`ValidatePath`（`desktop/internal/ipc/ipc.go:174`）只管 `/api/` 转发的 `path`，判据见 §8.1 第二条。
+下面两条没有 `path` 参数，**不经过它**：白名单对它们的约束只剩「命令名 + 参数形状 + 副作用边界」。
+所以审查者不能只对照路径校验与上表的「用途」列就放行，必须各自按副作用审一遍。
+
+- **`clear_diagnostic_logs`（#8，删除）。** 副作用边界：删除范围只限 `mygo.App.Path(PathLogs)` 目录下、
+  由 `desktop/internal/diag` 自己的命名函数生成的 `zhifan-desktop.log` 与 `zhifan-desktop.log.1..3`
+  （`diag.ManagedFiles` / `diag.Clear`，`files.go:264`）；带受管名字的**目录**不删，用户自己放进该目录
+  的文件不删；返回值是删除条数，不回带路径。边界细节见 `docs/DIAGNOSTIC_LOGS.md` §3、§5。
+  审查要点：删除集合是否仍由 `diag` 的命名函数生成（改成「清空目录」即越界）；新增可删名字算放宽命令面，
+  要先按 §8.2 获准；失败信息不得回带路径。
+- **`open_generated_html_preview`（#11，落盘 + 交系统 handler）。** 内容来源与检查位置：调用方只提供 HTML
+  文本，没有 path / URL / 文件名。落盘**前**由 `desktop/internal/preview` 校验：是否仍是前端模板能产生的
+  形状（静态白名单标签/属性/样式/实体，`validate.go`）、≤ 4 MiB、只保留 8 个受管文件、按内容寻址命名
+  （`zhifan-explainer-<sha256 前 32 hex>.html`），落点固定 `<PathCache>/explainer-preview`，CSP meta 由
+  宿主注入、不接受渲染进程提供。交系统 handler **前**还有一次二次校验 `preview.EnsureOpenTarget`：
+  目录与目标都 `EvalSymlinks`，要求父目录一致且基名仍是受管名；opener 的命令行只带这一个已校验路径，
+  不经 shell。边界细节见 `docs/EXPLAINER_HTML_EXPORT.md` §1、§3。
+  审查要点：静态白名单是否仍只放行模板形状（放宽一处即两侧改动）；CSP 是否仍只由宿主注入；
+  `EnsureOpenTarget` 是否仍在 `OpenInDefaultBrowser` 之前且不可绕过；不得出现 URL、参数串或通用 opener。
+
 ### 8.3 变更记录
 
+- **2026-12-10（#686，措辞修正，不改命令面）**：§8.2 不再写「以实现注册为准」这种可被读成授权的句子，
+  改为「注册点是核对位置、不是授权来源」+「新增绑定先获准再更新本节」；补 §8.2.1 把两条不经 `ValidatePath`
+  的绑定（`clear_diagnostic_logs`、`open_generated_html_preview`）按副作用单独列出。命令仍是 11 条 + 1 条豁免，
+  不变量、枚举、注册点与 `protocol: 1` 均未动。
 - **2026-12-10（#638，治理元变更）**：以实现为准补入 5 条——诊断 2（`get_diagnostic_log_info`、
   `clear_diagnostic_logs`）、前端事件 2（`record_frontend_workspace_visible`、`record_frontend_settled`）、
   预览 1（`open_generated_html_preview`），并把本节从「6 条名单」改成不变量 + 枚举 + 变更记录三层。
