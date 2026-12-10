@@ -4,7 +4,8 @@ import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { AgentDock } from '@/components/layout/AgentDock'
-import { agentSession } from '@/lib/agent/session-store'
+import { openCoachWith } from '@/lib/study-thread/coach-quote'
+import { AGENT_SESSION_STORAGE_KEY, agentSession } from '@/lib/agent/session-store'
 import * as agent from '@/lib/clients/agent'
 import * as desktopConfig from '@/lib/desktop-config-api'
 import { openAgentAndFocus, resetChromeLayout } from '@/lib/chrome/layout-preferences'
@@ -73,6 +74,7 @@ function renderDock(path: string) {
   return render(
     <MemoryRouter initialEntries={[path]}>
       <Routes>
+        <Route path="/" element={<AgentDock />} />
         <Route path="/threads/:threadId" element={<AgentDock />} />
         <Route path="/settings" element={<h1>设置</h1>} />
       </Routes>
@@ -112,6 +114,41 @@ beforeEach(() => {
 })
 
 describe('AgentDock 线程绑定（D-32）', () => {
+  it('never presents a late global card as a pending thread card', async () => {
+    localStorage.setItem(AGENT_SESSION_STORAGE_KEY, JSON.stringify({ conversationId: 'home-a' }))
+    vi.mocked(agent.listMessages).mockImplementation(async (conversationId) => ({
+      conversationId, messages: [], nextCursor: 0, hasMore: false,
+    }))
+    let finishHome!: () => void
+    const delayed = new Promise<{ artifactId: string }[]>((resolve) => {
+      finishHome = () => resolve([{ artifactId: 'home-card' }])
+    })
+    vi.mocked(agent.listConversationArtifacts).mockImplementation(async (id) =>
+      id === 'home-a' ? delayed : [{ artifactId: 'thread-b-card' }],
+    )
+    try {
+      renderDock('/')
+      act(() => openAgentAndFocus())
+      await waitFor(() => expect(agent.listConversationArtifacts).toHaveBeenCalledWith('home-a'))
+      await act(async () => navigateTo('/threads/b'))
+      await act(async () => finishHome())
+      // The Home request was already in flight. Its data is not B's data.
+      expect(agentSession.getSnapshot().artifactIds).toContain('home-card')
+      expect(screen.queryByTestId('agent-open-artifact')).not.toBeInTheDocument()
+      expect(screen.queryByTestId('agent-artifact-anchors')).not.toBeInTheDocument()
+      expect(agent.listConversationArtifacts).not.toHaveBeenCalledWith('home-a', expect.anything())
+      await act(() => agentSession.bindStudyThread({ studyThreadId: 'b', conversationId: 'conv-b' }))
+      expect(await screen.findByTestId('agent-artifact-anchor-1')).toHaveAttribute('data-artifact-id', 'thread-b-card')
+      await act(async () => navigateTo('/'))
+      expect(screen.queryByTestId('agent-artifact-anchors')).not.toBeInTheDocument()
+      expect(await screen.findByTestId('agent-open-artifact')).toBeInTheDocument()
+      expect(boundThreadId()).toBeNull()
+      expect(agent.createRun).not.toHaveBeenCalled()
+    } finally {
+      vi.mocked(agent.listConversationArtifacts).mockResolvedValue([])
+    }
+  })
+
   it('unbinds the thread when the dock is unmounted', async () => {
     await agentSession.bindStudyThread({ studyThreadId: 'th_1', conversationId: null })
 
@@ -164,5 +201,60 @@ it('可查看并移除本条消息的作答引用，不发送、不丢草稿', a
   fireEvent.click(screen.getByRole('button', { name: '移除作答引用' }))
   await waitFor(() => expect(screen.queryByText('本条消息引用的作答')).not.toBeInTheDocument())
   expect(composer).toHaveValue('我只想问这一步')
+  expect(agent.createRun).not.toHaveBeenCalled()
+})
+
+
+it('只在原学习线程展示及发送引文，预填与切换不会发送', async () => {
+  const quote = 'DDIA：超时不代表事务未提交'
+  const sqlDraft = 'SQL：为什么这里用 HAVING？'
+  const bind = (id: string) => agentSession.bindStudyThread({ studyThreadId: id, conversationId: null })
+  await bind('ddia')
+  renderDock('/threads/ddia')
+  await act(async () => { openCoachWith({ quote, sourceTitle: '事务' }) })
+  const input = await screen.findByRole('textbox', { name: '给教练的消息' })
+  const quotedDraft = (input as HTMLTextAreaElement).value
+  expect(quotedDraft).toContain(quote)
+  // 路由先到达，新线程的 bundle 仍未到；不能在旧／空上下文输入、发送。
+  await act(async () => { navigateTo('/threads/sql') })
+  expect(input).toHaveValue('')
+  expect(input).toBeDisabled()
+  expect(screen.getByRole('button', { name: '发送' })).toBeDisabled()
+  await act(() => bind('sql'))
+  expect(input).toBeEnabled()
+  expect(input).toHaveValue('')
+  fireEvent.change(input, { target: { value: sqlDraft } })
+  await act(async () => { await bind('ddia'); navigateTo('/threads/ddia') })
+  expect(input).toHaveValue(quotedDraft)
+  expect(agent.createRun).not.toHaveBeenCalled()
+  expect(JSON.stringify(localStorage)).not.toContain(quote)
+  vi.mocked(agent.createRun).mockRejectedValue(new Error('测试：请求不出网'))
+  fireEvent.click(screen.getByRole('button', { name: '发送' }))
+  await waitFor(() => expect(agent.createRun).toHaveBeenCalledTimes(1))
+  expect(vi.mocked(agent.createRun).mock.calls[0][0]).toMatchObject({
+    input: quotedDraft, context: { studyThreadId: 'ddia' },
+  })
+  await act(async () => { await bind('sql'); navigateTo('/threads/sql') })
+  expect(input).toHaveValue(sqlDraft)
+  fireEvent.click(screen.getByRole('button', { name: '发送' }))
+  await waitFor(() => expect(agent.createRun).toHaveBeenCalledTimes(2))
+  expect(vi.mocked(agent.createRun).mock.calls[1][0]).toMatchObject({
+    input: sqlDraft, context: { studyThreadId: 'sql' },
+  })
+})
+
+
+it('等待路由线程绑定时也不提供可能写进普通工作台的预设问题', async () => {
+  renderDock('/threads/ddia')
+  act(() => openAgentAndFocus())
+  const input = await screen.findByRole('textbox', { name: '给教练的消息' })
+  expect(input).toBeDisabled()
+  expect(screen.queryByTestId('agent-suggested-prompts')).not.toBeInTheDocument()
+  await act(() => agentSession.bindStudyThread({ studyThreadId: 'ddia', conversationId: null }))
+  expect(await screen.findByTestId('agent-suggested-prompts')).toBeInTheDocument()
+  await act(async () => { navigateTo('/threads/sql') })
+  expect(input).toBeDisabled()
+  expect(screen.queryByTestId('agent-suggested-prompts')).not.toBeInTheDocument()
+  expect(agentSession.getDraft()).toBe('')
   expect(agent.createRun).not.toHaveBeenCalled()
 })
