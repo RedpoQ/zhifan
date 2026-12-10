@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { AgentDock } from '@/components/layout/AgentDock'
 import { openCoachWith } from '@/lib/study-thread/coach-quote'
-import { agentSession } from '@/lib/agent/session-store'
+import { AGENT_SESSION_STORAGE_KEY, agentSession } from '@/lib/agent/session-store'
 import * as agent from '@/lib/clients/agent'
 import * as desktopConfig from '@/lib/desktop-config-api'
 import { openAgentAndFocus, resetChromeLayout } from '@/lib/chrome/layout-preferences'
@@ -74,6 +74,7 @@ function renderDock(path: string) {
   return render(
     <MemoryRouter initialEntries={[path]}>
       <Routes>
+        <Route path="/" element={<AgentDock />} />
         <Route path="/threads/:threadId" element={<AgentDock />} />
         <Route path="/settings" element={<h1>设置</h1>} />
       </Routes>
@@ -113,6 +114,41 @@ beforeEach(() => {
 })
 
 describe('AgentDock 线程绑定（D-32）', () => {
+  it('never presents a late global card as a pending thread card', async () => {
+    localStorage.setItem(AGENT_SESSION_STORAGE_KEY, JSON.stringify({ conversationId: 'home-a' }))
+    vi.mocked(agent.listMessages).mockImplementation(async (conversationId) => ({
+      conversationId, messages: [], nextCursor: 0, hasMore: false,
+    }))
+    let finishHome!: () => void
+    const delayed = new Promise<{ artifactId: string }[]>((resolve) => {
+      finishHome = () => resolve([{ artifactId: 'home-card' }])
+    })
+    vi.mocked(agent.listConversationArtifacts).mockImplementation(async (id) =>
+      id === 'home-a' ? delayed : [{ artifactId: 'thread-b-card' }],
+    )
+    try {
+      renderDock('/')
+      act(() => openAgentAndFocus())
+      await waitFor(() => expect(agent.listConversationArtifacts).toHaveBeenCalledWith('home-a'))
+      await act(async () => navigateTo('/threads/b'))
+      await act(async () => finishHome())
+      // The Home request was already in flight. Its data is not B's data.
+      expect(agentSession.getSnapshot().artifactIds).toContain('home-card')
+      expect(screen.queryByTestId('agent-open-artifact')).not.toBeInTheDocument()
+      expect(screen.queryByTestId('agent-artifact-anchors')).not.toBeInTheDocument()
+      expect(agent.listConversationArtifacts).not.toHaveBeenCalledWith('home-a', expect.anything())
+      await act(() => agentSession.bindStudyThread({ studyThreadId: 'b', conversationId: 'conv-b' }))
+      expect(await screen.findByTestId('agent-artifact-anchor-1')).toHaveAttribute('data-artifact-id', 'thread-b-card')
+      await act(async () => navigateTo('/'))
+      expect(screen.queryByTestId('agent-artifact-anchors')).not.toBeInTheDocument()
+      expect(await screen.findByTestId('agent-open-artifact')).toBeInTheDocument()
+      expect(boundThreadId()).toBeNull()
+      expect(agent.createRun).not.toHaveBeenCalled()
+    } finally {
+      vi.mocked(agent.listConversationArtifacts).mockResolvedValue([])
+    }
+  })
+
   it('unbinds the thread when the dock is unmounted', async () => {
     await agentSession.bindStudyThread({ studyThreadId: 'th_1', conversationId: null })
 
