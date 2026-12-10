@@ -7,7 +7,7 @@ import { LearningContextSection } from '@/components/layout/AgentLearningContext
 import { Button } from '@/components/ui/button'
 import { Icon } from '@/components/ui/icon'
 import { agentSession, type AgentDetachReason } from '@/lib/agent/session-store'
-import { useAgentSession } from '@/lib/agent/use-agent-session'
+import { coachThreadReady, useAgentSession } from '@/lib/agent/use-agent-session'
 import { runBlocksSending, runHasNotFinished } from '@/lib/clients/agent-runs'
 import { currentShellRouteFamily } from '@/lib/chrome/shell-route'
 import { getChromeLayout } from '@/lib/chrome/layout-preferences'
@@ -33,7 +33,7 @@ export function AgentComposer({ focusToken = 0 }: { focusToken?: number }) {
   const draft = useSyncExternalStore(agentSession.subscribeDraft, agentSession.getDraft)
   const thread = context.selection.studyThreadId ?? null
   const routeThread = useMatch('/threads/:threadId')?.params.threadId
-  const awaitingThread = routeThread !== undefined && routeThread !== thread
+  const awaitingThread = !coachThreadReady(routeThread, thread)
   const inputRef = useRef<HTMLTextAreaElement | null>(null)
   const lastFocusedTokenRef = useRef(0)
 

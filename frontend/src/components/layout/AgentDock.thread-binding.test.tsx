@@ -206,3 +206,19 @@ it('只在原学习线程展示及发送引文，预填与切换不会发送', a
     input: sqlDraft, context: { studyThreadId: 'sql' },
   })
 })
+
+
+it('等待路由线程绑定时也不提供可能写进普通工作台的预设问题', async () => {
+  renderDock('/threads/ddia')
+  act(() => openAgentAndFocus())
+  const input = await screen.findByRole('textbox', { name: '给教练的消息' })
+  expect(input).toBeDisabled()
+  expect(screen.queryByTestId('agent-suggested-prompts')).not.toBeInTheDocument()
+  await act(() => agentSession.bindStudyThread({ studyThreadId: 'ddia', conversationId: null }))
+  expect(await screen.findByTestId('agent-suggested-prompts')).toBeInTheDocument()
+  await act(async () => { navigateTo('/threads/sql') })
+  expect(input).toBeDisabled()
+  expect(screen.queryByTestId('agent-suggested-prompts')).not.toBeInTheDocument()
+  expect(agentSession.getDraft()).toBe('')
+  expect(agent.createRun).not.toHaveBeenCalled()
+})
