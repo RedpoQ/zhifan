@@ -819,7 +819,7 @@ docs_checks() {
 }
 
 backend_lint() {
-  bash "$ROOT/scripts/backend-python.sh" -m ruff check app
+  bash "$ROOT/scripts/backend-python.sh" "$ROOT/scripts/check_ruff_baseline.py"
 }
 
 backend_targeted() {

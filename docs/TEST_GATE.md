@@ -100,9 +100,16 @@ there stays documentation.
 
 ### Backend targeting
 
-Both backend scopes run `ruff check app` through `scripts/backend-python.sh`
-before pytest. Rules cover syntax errors and undefined names. The Ruff version
-comes from the backend `dev` extra used by local worktrees and CI.
+Both backend scopes run `scripts/check_ruff_baseline.py` through
+`scripts/backend-python.sh` before pytest. Ruff selects the rule families listed in
+`backend/pyproject.toml` and compares each file/rule count with
+`backend/ruff_baseline.json`. Any increase fails; a shrink passes and is reported.
+Refresh the baseline only after fixing debt, using the shrink-only command:
+
+`bash scripts/backend-python.sh <repo-root>/scripts/check_ruff_baseline.py --refresh-baseline`
+
+The command refuses to record counts above the committed baseline. Ruff comes
+from the backend `dev` extra used by local worktrees and CI.
 
 The planner selects a test when its filename or source mentions the changed
 module. It uses the module name without common suffixes such as `_service`,
