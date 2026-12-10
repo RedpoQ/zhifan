@@ -8,9 +8,9 @@ after a restart without a cursor that depends on wall-clock time.
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Callable, Iterable, Mapping, Sequence
 from uuid import uuid4
 
 from app.services.agent.agent_store import (

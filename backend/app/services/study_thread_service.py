@@ -12,8 +12,9 @@ import binascii
 import json
 import sqlite3
 import uuid
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any
 
 from app.services import (
     note_service,
@@ -31,44 +32,44 @@ from app.services.agent_store_sqlite import create_conversation_in_tx
 from app.services.study_thread_bundle import build_thread_bundle, schedule_projection
 from app.services.study_thread_challenge_feedback import model_comment as _model_comment
 from app.services.study_thread_challenge_projection import (
-    get_challenge_submission as get_challenge_submission,
+    get_challenge_submission as get_challenge_submission,  # noqa: PLC0414
 )
 from app.services.study_thread_challenge_projection import (
-    list_practice_questions as list_practice_questions,
+    list_practice_questions as list_practice_questions,  # noqa: PLC0414
 )
 from app.services.study_thread_checkpoints import (
     append_checkpoint_in_tx,
     checkpoint_dict,
 )
 from app.services.study_thread_common import (
-    ALREADY_APPLIED as ALREADY_APPLIED,
+    ALREADY_APPLIED as ALREADY_APPLIED,  # noqa: PLC0414
 )
 from app.services.study_thread_common import (
-    APPLIED as APPLIED,
+    APPLIED as APPLIED,  # noqa: PLC0414
 )
 from app.services.study_thread_common import (
-    DEFAULT_CHECKPOINT_LIMIT as DEFAULT_CHECKPOINT_LIMIT,
+    DEFAULT_CHECKPOINT_LIMIT as DEFAULT_CHECKPOINT_LIMIT,  # noqa: PLC0414
 )
 from app.services.study_thread_common import (
-    MAX_ANSWER_LENGTH as MAX_ANSWER_LENGTH,
+    MAX_ANSWER_LENGTH as MAX_ANSWER_LENGTH,  # noqa: PLC0414
 )
 from app.services.study_thread_common import (
-    MAX_ID_LENGTH as MAX_ID_LENGTH,
+    MAX_ID_LENGTH as MAX_ID_LENGTH,  # noqa: PLC0414
 )
 from app.services.study_thread_common import (
-    MAX_PROMPT_LENGTH as MAX_PROMPT_LENGTH,
+    MAX_PROMPT_LENGTH as MAX_PROMPT_LENGTH,  # noqa: PLC0414
 )
 from app.services.study_thread_common import (
-    MAX_QUOTE_LENGTH as MAX_QUOTE_LENGTH,
+    MAX_QUOTE_LENGTH as MAX_QUOTE_LENGTH,  # noqa: PLC0414
 )
 from app.services.study_thread_common import (
-    MAX_SUMMARY_LENGTH as MAX_SUMMARY_LENGTH,
+    MAX_SUMMARY_LENGTH as MAX_SUMMARY_LENGTH,  # noqa: PLC0414
 )
 from app.services.study_thread_common import (
-    REUSED as REUSED,
+    REUSED as REUSED,  # noqa: PLC0414
 )
 from app.services.study_thread_common import (
-    StudyThreadError as StudyThreadError,
+    StudyThreadError as StudyThreadError,  # noqa: PLC0414
 )
 from app.services.study_thread_common import (
     load_json,
@@ -86,22 +87,22 @@ from app.services.study_thread_common import (
     now_iso as _now,
 )
 from app.services.study_thread_due_review import (
-    due_review_batch as due_review_batch,
+    due_review_batch as due_review_batch,  # noqa: PLC0414
 )
 from app.services.study_thread_due_review import (
     due_review_for_thread,
 )
 from app.services.study_thread_due_review import (
-    list_due_reviews_for_document as list_due_reviews_for_document,
+    list_due_reviews_for_document as list_due_reviews_for_document,  # noqa: PLC0414
 )
 from app.services.study_thread_practice_pack import (
-    PACK_COMMAND as PACK_COMMAND,
+    PACK_COMMAND as PACK_COMMAND,  # noqa: PLC0414
 )
 from app.services.study_thread_practice_pack import (
     generate_pack_from_model as _pack_model_generation,
 )
 from app.services.study_thread_practice_pack import (
-    get_practice_pack as get_practice_pack,
+    get_practice_pack as get_practice_pack,  # noqa: PLC0414
 )
 from app.services.study_thread_practice_pack import (
     pack_content_fingerprint as _pack_content_fingerprint,  # noqa: F401
@@ -113,7 +114,7 @@ from app.services.study_thread_practice_pack import (
     read_pack_inputs as _pack_inputs,
 )
 from app.services.study_thread_practice_pack import (
-    submit_practice_pack_item as submit_practice_pack_item,
+    submit_practice_pack_item as submit_practice_pack_item,  # noqa: PLC0414
 )
 from app.services.study_thread_receipts import (
     fingerprint_payload,

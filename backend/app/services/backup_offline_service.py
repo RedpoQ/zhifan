@@ -9,10 +9,11 @@ import shutil
 import sqlite3
 import tempfile
 import uuid
+from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any
 
 from app.services import backup_offline_scope as scope_mod
 from app.services import backup_service, os_file_lock

@@ -17,9 +17,9 @@ This module only reads:
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from contextlib import closing
 from pathlib import Path
-from typing import Sequence
 
 from app.services.document_reading import read_learning_unit
 from app.services.local_retrieval import search_chunks

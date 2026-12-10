@@ -39,10 +39,10 @@ from __future__ import annotations
 import json
 import logging
 import sqlite3
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Callable
 
 from app.services import desktop_config_service, secret_store
 from app.services.agent.provider_service import (
@@ -211,7 +211,7 @@ def _copy_credential(
     provider_id: str,
     secret: str | None,
     target: dict[str, str],
-) -> tuple[str | None, str, "tuple[Path, secret_store.StoredSecret] | None"]:
+) -> tuple[str | None, str, tuple[Path, secret_store.StoredSecret] | None]:
     """Copy the legacy secret to the provider's own file; never overwrite blindly.
 
     Returns ``(credential_ref, state, written)`` where ``written`` remembers the
@@ -277,7 +277,7 @@ def _load_existing(path: Path) -> secret_store.StoredSecret | None:
 
 
 def _rollback_credential(
-    written: "tuple[Path, secret_store.StoredSecret] | None",
+    written: tuple[Path, secret_store.StoredSecret] | None,
     *,
     db_path: Path,
     provider_id: str,
@@ -381,7 +381,7 @@ def _write_provider_row(
     model: str,
     credential_ref: str | None,
     stamp: str,
-    written: "tuple[Path, secret_store.StoredSecret] | None",
+    written: tuple[Path, secret_store.StoredSecret] | None,
 ) -> LegacyMigrationOutcome:
     """Insert row + selection + mark in one transaction (no partial migration)."""
 
@@ -465,7 +465,6 @@ __all__ = [
     "CREDENTIAL_ABSENT",
     "CREDENTIAL_COPIED",
     "CREDENTIAL_NEEDS_REENTRY",
-    "LegacyMigrationOutcome",
     "MIGRATION_FAILED",
     "MIGRATION_MIGRATED",
     "MIGRATION_SKIPPED_ALREADY_MIGRATED",
@@ -473,5 +472,6 @@ __all__ = [
     "MIGRATION_SKIPPED_NO_DATABASE",
     "MIGRATION_SKIPPED_NO_LEGACY_CONFIG",
     "MIGRATION_SKIPPED_PROVIDERS_EXIST",
+    "LegacyMigrationOutcome",
     "migrate_legacy_desktop_llm",
 ]

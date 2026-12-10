@@ -21,8 +21,8 @@ not choose a target revision, and does not fingerprint a command.
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from datetime import datetime
-from typing import Callable
 
 from app.services.agent.agent_store import ActionRecord, AgentStore, WriteTransaction
 from app.services.agent.authorization import AuthorizationError

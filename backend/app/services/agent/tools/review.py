@@ -7,7 +7,7 @@ that rule would produce evidence nothing verified.
 
 from __future__ import annotations
 
-from typing import Mapping
+from collections.abc import Mapping
 
 from app.services.agent.policy_snapshot import THREAD_PRACTICE_TOOL
 from app.services.agent.tools.spec import (

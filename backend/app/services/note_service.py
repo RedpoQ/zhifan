@@ -39,10 +39,11 @@ import hashlib
 import json
 import sqlite3
 import uuid
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Iterator, Mapping
+from typing import Any
 
 from app.storage import database as storage_database
 from app.storage.database import connection, readonly_connection
@@ -58,12 +59,11 @@ from app.storage.note_repository import (
     advance_current_revision,
     clear_folder_for_notes,
     clear_note_links,
+    count_note_views,
     count_notes_fts,
     count_notes_like,
     count_notes_per_folder,
-    count_note_views,
     count_tag_relations_per_tag,
-    delete_note_tag as _delete_note_tag_row,
     external_record_exists,
     find_live_note_folder_by_name,
     find_note_tag_by_name,
@@ -72,7 +72,6 @@ from app.storage.note_repository import (
     get_note_folder,
     get_note_tag,
     get_note_view,
-    get_note_revision as _get_note_revision_row,
     insert_note,
     insert_note_folder,
     insert_note_link,
@@ -85,22 +84,40 @@ from app.storage.note_repository import (
     list_child_folder_ids,
     list_goal_ids_for_notes,
     list_note_external_sources,
-    list_note_folders as _list_note_folders,
     list_note_goal_ids,
     list_note_link_rows,
-    list_note_tags as _list_note_tags,
     list_note_tags_of,
     list_note_views,
     list_tags_for_notes,
-    rename_note_folder as _rename_note_folder_row,
     search_notes_fts,
     search_notes_like,
-    set_note_folder as _set_note_folder_row,
-    soft_delete_note as _soft_delete_note_row,
-    soft_delete_note_folder as _soft_delete_note_folder_row,
     unlink_note_external_source,
     unlink_note_goal,
     unlink_note_tag,
+)
+from app.storage.note_repository import (
+    delete_note_tag as _delete_note_tag_row,
+)
+from app.storage.note_repository import (
+    get_note_revision as _get_note_revision_row,
+)
+from app.storage.note_repository import (
+    list_note_folders as _list_note_folders,
+)
+from app.storage.note_repository import (
+    list_note_tags as _list_note_tags,
+)
+from app.storage.note_repository import (
+    rename_note_folder as _rename_note_folder_row,
+)
+from app.storage.note_repository import (
+    set_note_folder as _set_note_folder_row,
+)
+from app.storage.note_repository import (
+    soft_delete_note as _soft_delete_note_row,
+)
+from app.storage.note_repository import (
+    soft_delete_note_folder as _soft_delete_note_folder_row,
 )
 
 APPLIED = "applied"

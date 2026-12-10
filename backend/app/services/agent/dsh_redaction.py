@@ -10,7 +10,7 @@ this one implementation, so no path is left unprotected by accident.
 from __future__ import annotations
 
 import re
-from typing import Mapping, Sequence
+from collections.abc import Mapping, Sequence
 
 #: An env var whose *name* looks like a credential is redacted from diagnostics
 #: even outside the per-run preparation (trial/config injections).

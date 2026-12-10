@@ -39,9 +39,10 @@ source shapes a caller is allowed to produce - the card path decides that in
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import closing, contextmanager
 from pathlib import Path
-from typing import Any, Iterator, Mapping, Sequence
+from typing import Any
 
 from app.services.retrieval_contract import locates_material
 from app.storage.database import get_readonly_connection

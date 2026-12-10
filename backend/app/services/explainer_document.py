@@ -26,8 +26,9 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Mapping
 from html.parser import HTMLParser
-from typing import Any, Mapping
+from typing import Any
 
 from app.services.explainer_demo_contract import (
     DEMO_SHAPE_MECHANISM,

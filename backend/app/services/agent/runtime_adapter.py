@@ -17,10 +17,11 @@ Cancel semantics (fixed by W0 for Desktop V1):
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
-from typing import TYPE_CHECKING, Mapping, Protocol
+from typing import TYPE_CHECKING, Protocol
 
 if TYPE_CHECKING:
     from app.services.agent.policy_snapshot import ToolPolicySnapshot

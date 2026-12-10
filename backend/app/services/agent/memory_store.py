@@ -9,11 +9,11 @@ authorization and dispatch rules can be tested for real today.
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import datetime
 from threading import RLock
-from typing import Iterable, Iterator, Mapping, Sequence
 
 from app.services.agent.agent_store import (
     ActionRecord,
@@ -47,7 +47,7 @@ class _MemoryWriteTransaction:
     A process that dies loses the store. Only SQLite can guarantee durability.
     """
 
-    def __init__(self, store: "MemoryAgentStore") -> None:
+    def __init__(self, store: MemoryAgentStore) -> None:
         self._store = store
 
     def connection(self) -> None:

@@ -10,7 +10,7 @@ record counts as evidence is the domain's answer (``user_report`` /
 from __future__ import annotations
 
 import re
-from typing import Mapping
+from collections.abc import Mapping
 
 from app.services import activity_service
 from app.services.agent.tools.spec import (

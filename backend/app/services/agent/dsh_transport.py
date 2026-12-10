@@ -19,8 +19,9 @@ import queue
 import signal
 import subprocess
 import threading
+from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Any
 
 from app.services.agent.child_env import child_environment
 from app.services.agent.dsh_redaction import redact_text

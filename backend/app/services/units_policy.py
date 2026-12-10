@@ -23,7 +23,7 @@ not read the environment themselves, so both sides cannot diverge.
 from __future__ import annotations
 
 import os
-from typing import Mapping
+from collections.abc import Mapping
 
 #: Environment variable that carries the switch. Absolute name so a caller
 #: cannot accidentally rely on a shorter alias.

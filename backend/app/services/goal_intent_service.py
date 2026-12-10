@@ -31,10 +31,11 @@ from __future__ import annotations
 import logging
 import sqlite3
 import uuid
+from collections.abc import Iterable, Mapping
 from contextlib import closing
 from datetime import UTC, date, datetime
 from pathlib import Path
-from typing import Any, Iterable, Mapping
+from typing import Any
 
 from app.storage import database as storage_database
 from app.storage.database import connection, get_readonly_connection
@@ -44,10 +45,8 @@ from app.storage.goal_intent_repository import (
     find_adopted_revision,
     find_completion_confirmation,
     get_capability,
-    get_goal as _get_goal_row,
     get_phase,
     get_plan_revision,
-    get_plan_task as _get_plan_task_row,
     insert_capability,
     insert_completion_confirmation,
     insert_goal,
@@ -64,12 +63,20 @@ from app.storage.goal_intent_repository import (
     list_lifecycle_events,
     list_phases,
     list_plan_revisions,
-    list_plan_tasks as _list_plan_tasks,
     next_confirmation_no,
     next_intent_version_no,
     next_plan_revision_no,
     update_plan_task_details,
     update_plan_task_status,
+)
+from app.storage.goal_intent_repository import (
+    get_goal as _get_goal_row,
+)
+from app.storage.goal_intent_repository import (
+    get_plan_task as _get_plan_task_row,
+)
+from app.storage.goal_intent_repository import (
+    list_plan_tasks as _list_plan_tasks,
 )
 
 logger = logging.getLogger(__name__)

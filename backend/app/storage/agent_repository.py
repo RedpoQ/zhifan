@@ -18,7 +18,8 @@ read-then-write, because they are the ones two writers can race on:
 from __future__ import annotations
 
 import sqlite3
-from typing import Any, Iterable, Mapping
+from collections.abc import Iterable, Mapping
+from typing import Any
 
 #: Columns a run transition may assign besides ``state``/``updated_at``.
 RUN_TRANSITION_COLUMNS = frozenset(

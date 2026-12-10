@@ -173,7 +173,6 @@ __all__ = [
     "ACTIONS",
     "AI_LEARNING_TASKS",
     "BY_ACTION",
-    "Budget",
     "CHALLENGE_PROMPT",
     "CHAT_PROBE",
     "DOCUMENT_ANSWER",
@@ -181,4 +180,5 @@ __all__ = [
     "PRACTICE_PACK",
     "QUESTION_GENERATION",
     "RESPONSE_COMMENTARY",
+    "Budget",
 ]

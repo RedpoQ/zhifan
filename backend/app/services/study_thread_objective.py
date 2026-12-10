@@ -22,8 +22,9 @@ readable through its own URL, which is what old rows keep.
 """
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any
 
 from app.services import goal_objective_service as objectives
 from app.services.study_thread_common import (

@@ -33,8 +33,8 @@ import shutil
 import threading
 import time
 import uuid
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Mapping
 
 from app.services.agent.provider_failures import endpoint_label
 from app.services.agent.provider_service import (
@@ -445,16 +445,16 @@ def sweep_stale_directories(root: Path, *, max_age_seconds: float) -> int:
 __all__ = [
     "CREDENTIAL_ENV_PREFIX",
     "CREDENTIAL_REF_PREFIX",
-    "CredentialSource",
-    "CredentialUnavailable",
     "DSH_API_BY_PROTOCOL",
     "DSH_PROVIDER_API",
     "DSH_PROVIDER_ROUTE",
     "KEYLESS_AUTH_PLACEHOLDER",
     "PATCH_FILENAME",
+    "RUN_CONFIG_DIRNAME",
+    "CredentialSource",
+    "CredentialUnavailable",
     "PerRunRuntimeEnvironment",
     "PreparedRun",
-    "RUN_CONFIG_DIRNAME",
     "api_for_protocol",
     "dsh_provider_patch",
     "endpoint_label",

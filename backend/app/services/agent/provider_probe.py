@@ -21,9 +21,10 @@ only to build a request header, and every upstream sentence is redacted.
 
 from __future__ import annotations
 
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
-from typing import TYPE_CHECKING, Any, Callable, Mapping
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urljoin
 
 import httpx
@@ -68,7 +69,7 @@ class ConnectionProbe:
     latency_ms: int | None
     model_ids: tuple[str, ...]
     message: str
-    auth: "ProviderAuthReadiness | None" = None
+    auth: ProviderAuthReadiness | None = None
     chat_verified: bool = False
     chat_http_status: int | None = None
     chat_message: str = ""
@@ -124,9 +125,9 @@ class ChatVerification:
 
 def probe_connection(
     *,
-    config: "ProviderConfig",
-    resolution: "CredentialResolution",
-    readiness: "ProviderAuthReadiness",
+    config: ProviderConfig,
+    resolution: CredentialResolution,
+    readiness: ProviderAuthReadiness,
     delivery: str,
     http_client: Callable[..., Any],
     clock: Callable[[], datetime],
@@ -282,7 +283,7 @@ def probe_connection(
 
 def _record_chat_failure(
     *,
-    config: "ProviderConfig",
+    config: ProviderConfig,
     started_at: datetime,
     ended_at: datetime,
     reason: str,
@@ -315,10 +316,10 @@ def _record_chat_failure(
 
 def _chat_probe(
     client: Any,
-    config: "ProviderConfig",
+    config: ProviderConfig,
     headers: Mapping[str, str],
     *,
-    readiness: "ProviderAuthReadiness",
+    readiness: ProviderAuthReadiness,
     clock: Callable[[], datetime],
     delivery: str = AUTH_DELIVERY_SENT,
 ) -> ChatVerification:

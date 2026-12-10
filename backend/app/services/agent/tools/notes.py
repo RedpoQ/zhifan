@@ -32,7 +32,7 @@ would fork the rule.
 
 from __future__ import annotations
 
-from typing import Mapping
+from collections.abc import Mapping
 
 from app.services import note_service
 from app.services.agent.learning_context import note_binding_from_context
@@ -50,6 +50,7 @@ from app.services.agent.tools.spec import (
     string_argument,
     unwired,
 )
+
 
 def _note_result(write: Mapping[str, object]) -> ToolResult:
     """Report the note the service read back, not the arguments (contracts §7.1 rule 3)."""

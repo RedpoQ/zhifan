@@ -31,12 +31,13 @@ import json
 import logging
 import re
 import sqlite3
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from ipaddress import ip_address
 from pathlib import Path
 from threading import RLock
-from typing import Any, Callable, Iterable, Mapping, Protocol
+from typing import Any, Protocol
 from urllib.parse import urlparse
 
 import httpx
@@ -302,7 +303,7 @@ def _is_loopback_host(host: str) -> bool:
         return False
 
 
-def _is_known_key_provider(config: "ProviderConfig") -> bool:
+def _is_known_key_provider(config: ProviderConfig) -> bool:
     tokens, compact = _identifier_tokens(config.id, config.name)
     if tokens & _KEY_REQUIRED_TOKENS:
         return True
@@ -318,7 +319,7 @@ def is_local_endpoint(base_url: str) -> bool:
     return _is_loopback_host(_host_of(base_url))
 
 
-def _auth_mode(config: "ProviderConfig") -> str:
+def _auth_mode(config: ProviderConfig) -> str:
     """Explicit declaration, then hosted identity, then the endpoint.
 
     A stored ``auth_mode`` is the user's decision (``0023``); a NULL value is an
@@ -336,7 +337,7 @@ def _auth_mode(config: "ProviderConfig") -> str:
 
 
 def _readiness(
-    config: "ProviderConfig", resolution: "CredentialResolution"
+    config: ProviderConfig, resolution: CredentialResolution
 ) -> ProviderAuthReadiness:
     configured = bool(config.credential_ref)
     if resolution.ok:
@@ -366,7 +367,7 @@ def _disabled_readiness() -> ProviderAuthReadiness:
     )
 
 
-def _auth_delivery(resolution: "CredentialResolution") -> str:
+def _auth_delivery(resolution: CredentialResolution) -> str:
     """Whether this request carries an ``Authorization`` header, and why not.
 
     The probe used to answer only "the provider said 401", which is the same
@@ -515,8 +516,8 @@ class CredentialWrite:
     """
 
     ref: str
-    previous: "secret_store.StoredSecret | None"
-    written: "secret_store.StoredSecret | None"
+    previous: secret_store.StoredSecret | None
+    written: secret_store.StoredSecret | None
 
     @property
     def wrote(self) -> bool:
@@ -1425,34 +1426,34 @@ __all__ = [
     "AUTH_STATUS_MISSING_CREDENTIAL",
     "AUTH_STATUS_READY",
     "AUTH_STATUS_READY_KEYLESS_LOCAL",
-    "CREDENTIAL_MASK",
-    "CREDENTIAL_REF_PREFIX",
     "CREDENTIAL_KEYLESS",
+    "CREDENTIAL_MASK",
     "CREDENTIAL_MISSING",
     "CREDENTIAL_OK",
     "CREDENTIAL_REF_MISMATCH",
+    "CREDENTIAL_REF_PREFIX",
     "CREDENTIAL_TARGET_MISMATCH",
-    "ConnectionProbe",
-    "CredentialResolution",
-    "CredentialSource",
-    "CredentialWrite",
+    "PROBE_DRAFT_PROVIDER_ID",
     "PROVIDER_KINDS",
     "PROVIDER_SOURCES",
     "PROVIDER_SOURCE_LEGACY_MIGRATION",
     "PROVIDER_SOURCE_USER",
-    "PROBE_DRAFT_PROVIDER_ID",
+    "TOKENS_PER_MILLION",
+    "TOKENS_PER_UNIT",
+    "ConnectionProbe",
+    "CredentialResolution",
+    "CredentialSource",
+    "CredentialWrite",
     "PriceView",
+    "ProviderAuthReadiness",
     "ProviderConfig",
     "ProviderConfigService",
-    "ProviderAuthReadiness",
     "ProviderConflict",
     "ProviderCredentialUnavailable",
     "ProviderDraft",
     "ProviderInvalid",
     "ProviderModel",
     "ProviderNotFound",
-    "TOKENS_PER_MILLION",
-    "TOKENS_PER_UNIT",
     "is_local_endpoint",
     "price_entry_from_row",
     "resolve_authentication",

@@ -48,9 +48,9 @@ and tool results — is never copied, following the closed-set diagnostics rule 
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Mapping, Sequence
 
 from app.services.agent.agent_store import AgentStore, RunRecord, StoredEvent
 from app.services.agent.run_errors import RunNotFound

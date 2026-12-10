@@ -24,10 +24,10 @@ UI claim may say it does.
 
 from __future__ import annotations
 
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from secrets import token_urlsafe
-from typing import Callable, Mapping
 
 from app.services.agent.agent_store import AgentStore, GrantRecord, WriteTransaction
 from app.services.agent.run_service import AgentError
@@ -171,8 +171,8 @@ class AuthorizationService:
 
 
 __all__ = [
+    "DEFAULT_TTL_SECONDS",
     "AuthorizationError",
     "AuthorizationRequest",
     "AuthorizationService",
-    "DEFAULT_TTL_SECONDS",
 ]

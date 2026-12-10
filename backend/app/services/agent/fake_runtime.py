@@ -19,10 +19,10 @@ it must not be reported as evidence for DSH acceptance (implementation plan
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from threading import Event, RLock, Thread
-from typing import Callable, Mapping, Sequence
 
 from app.services.agent.runtime_adapter import (
     EventType,
@@ -206,8 +206,8 @@ class FakeRuntime:
 __all__ = [
     "FakeRuntime",
     "ScriptedEvent",
+    "_Callbacks",
     "text",
     "tool_proposed",
     "tool_result",
-    "_Callbacks",
 ]

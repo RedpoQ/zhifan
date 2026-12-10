@@ -33,9 +33,10 @@ import json
 import re
 import sqlite3
 import uuid
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Mapping, Sequence, TypedDict
+from typing import Any, TypedDict
 
 from app.models.choice_criterion import (
     ChoiceInstrument,
@@ -43,11 +44,14 @@ from app.models.choice_criterion import (
     instrument_from_metadata,
     instrument_metadata,
 )
-from app.services import activity_service
-from app.services import artifact_followup_service
+from app.services import activity_service, artifact_followup_service
 from app.storage import database as storage_database
+from app.storage.artifact_repository import (
+    get_archived_revision,
+    insert_artifact,
+    refresh_explainer,
+)
 from app.storage.artifact_repository import get_artifact as _get_artifact_row
-from app.storage.artifact_repository import get_archived_revision, insert_artifact, refresh_explainer
 from app.storage.database import connection, readonly_connection
 from app.storage.repositories import get_question
 

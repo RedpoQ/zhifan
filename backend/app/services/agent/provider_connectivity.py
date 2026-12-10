@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from threading import RLock, Thread
-from typing import TYPE_CHECKING, Callable
+from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from app.services.agent.provider_service import ProviderConfigService
@@ -59,8 +60,8 @@ class ProviderConnectivityProbe:
     def __init__(
         self,
         *,
-        providers: "ProviderConfigService",
-        settings: "AgentSettingsService",
+        providers: ProviderConfigService,
+        settings: AgentSettingsService,
         clock: Callable[[], datetime] | None = None,
     ) -> None:
         self._providers = providers
@@ -178,7 +179,7 @@ __all__ = [
     "CONNECTIVITY_STATUSES",
     "CONNECTIVITY_UNKNOWN",
     "CONNECTIVITY_UNREACHABLE",
+    "UNKNOWN_CONNECTIVITY",
     "ProviderConnectivity",
     "ProviderConnectivityProbe",
-    "UNKNOWN_CONNECTIVITY",
 ]

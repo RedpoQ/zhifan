@@ -1,17 +1,23 @@
 """Application service exports."""
 
+from app.models.question_types import normalize_question_type, question_type_label
+
 from .answer_service import AnswerResult, submit_answer
 from .document_ingestion import IngestedDocument, ingest_parsed_document
 from .document_parsers import (
-    ParseError,
     ParsedDocument,
     ParsedPage,
+    ParseError,
     get_parser,
     parse_docx,
     parse_markdown,
     parse_pptx,
 )
-from .document_processor import DocumentProcessResult, process_document, process_pdf_document
+from .document_processor import (
+    DocumentProcessResult,
+    process_document,
+    process_pdf_document,
+)
 from .learning_unit_service import (
     GeneratedLearningUnit,
     generate_learning_units_for_document,
@@ -35,7 +41,6 @@ from .question_llm_service import (
     QuestionLLMResult,
     generate_question_candidates_with_llm,
 )
-from app.models.question_types import normalize_question_type, question_type_label
 from .question_service import (
     GeneratedQuestion,
     generate_questions_for_learning_unit,
@@ -56,8 +61,8 @@ __all__ = [
     "IngestedDocument",
     "LLMClient",
     "LLMClientError",
-    "LLMContextChunk",
     "LLMConfigurationError",
+    "LLMContextChunk",
     "LLMQuestionCandidate",
     "LLMRequestError",
     "LLMResponseError",

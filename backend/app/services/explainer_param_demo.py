@@ -29,7 +29,8 @@ dependency runs one way.
 from __future__ import annotations
 
 import math
-from typing import Any, Mapping
+from collections.abc import Mapping
+from typing import Any
 
 #: Which readouts exist is the contract's fact; how they read is this module's.
 from app.services.explainer_demo_contract import PARAM_READOUTS

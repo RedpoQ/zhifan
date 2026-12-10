@@ -18,10 +18,10 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections.abc import Mapping
 from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Mapping
 
 from app.services import review_task_service
 from app.services.agent.learning_context import (
@@ -46,8 +46,11 @@ from app.services.agent.recall_vocabulary import (
     SOURCE_STATE_READY,
     SOURCE_STATE_SUPERSEDED,
 )
-from app.storage import get_readonly_connection
-from app.storage import goal_objective_repository, study_thread_repository
+from app.storage import (
+    get_readonly_connection,
+    goal_objective_repository,
+    study_thread_repository,
+)
 from app.storage import repositories as storage_repositories
 
 

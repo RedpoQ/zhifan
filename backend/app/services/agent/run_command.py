@@ -28,14 +28,18 @@ The order is load-bearing and mirrors the run's own contract:
 
 from __future__ import annotations
 
-from typing import Mapping, Sequence
+from collections.abc import Mapping, Sequence
 
 from app.services.agent.agent_store import (
     RUN_INPUT_REF_KIND,
     MessageRefKey,
     RunRecord,
 )
-from app.services.agent.learning_context import LearningContext, MaterialContext, ThreadContext
+from app.services.agent.learning_context import (
+    LearningContext,
+    MaterialContext,
+    ThreadContext,
+)
 from app.services.agent.run_service import AgentError, RunService
 from app.services.agent.runtime_adapter import RuntimeAdapter
 from app.services.agent.settings_service import (

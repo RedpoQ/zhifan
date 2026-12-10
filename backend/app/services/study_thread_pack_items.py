@@ -14,7 +14,8 @@ produces. The verdict keeps its own path, the submission receipt.
 from __future__ import annotations
 
 import sqlite3
-from typing import Any, Mapping
+from collections.abc import Mapping
+from typing import Any
 
 from app.models.choice_criterion import ChoiceInstrument, instrument_from_metadata
 from app.models.question_delivery import (

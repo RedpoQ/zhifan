@@ -10,8 +10,9 @@ from __future__ import annotations
 import json
 import sqlite3
 import uuid
+from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Any, Callable, Mapping
+from typing import Any
 
 from app.models.choice_criterion import instrument_from_metadata
 from app.services import note_service, review_session_service
@@ -70,9 +71,10 @@ from app.storage.study_thread_repository import (
     insert_challenge,
     next_challenge_sequence,
     update_challenge_state,
+)
+from app.storage.study_thread_repository import (
     update_thread as _update_thread_row,
 )
-
 
 SERVICE_MODES: tuple[str, ...] = ("manual", "model", "new_condition")
 

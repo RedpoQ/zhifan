@@ -91,8 +91,9 @@ import logging
 import re
 import sqlite3
 import threading
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any
 
 from app.services import (
     artifact_service,
@@ -138,13 +139,13 @@ from app.services.explainer_document import (
     validate_interactive_html,
 )
 from app.services.llm_client import (
-    LLMClientError as LLMClientError,
+    LLMClientError as LLMClientError,  # noqa: PLC0414
 )
 from app.services.llm_client import (
-    LLMRequestError as LLMRequestError,
+    LLMRequestError as LLMRequestError,  # noqa: PLC0414
 )
 from app.services.llm_client import (
-    LLMResponseError as LLMResponseError,
+    LLMResponseError as LLMResponseError,  # noqa: PLC0414
 )
 from app.services.question_llm_service import prompt_items as prompt_field_items
 from app.storage import database as storage_database
@@ -1461,13 +1462,13 @@ def _generate_and_store(
 __all__ = [
     "COMPLEXITY_INTERACTIVE",
     "COMPLEXITY_STATIC",
+    "DEMO_SHAPES",
     "DEMO_SHAPE_MECHANISM",
     "DEMO_SHAPE_PARAM",
     "DEMO_SHAPE_STEPS",
-    "DEMO_SHAPES",
+    "EXECUTABLE_SCRIPT_SHA256",
     "EXPLAINER_CATALOG_VERSION",
     "EXPLAINER_SCHEMA_VERSION",
-    "EXECUTABLE_SCRIPT_SHA256",
     "HEIGHT_MESSAGE_TYPE",
     "MATERIAL_SCOPE_MATERIAL",
     "MATERIAL_SCOPE_NONE",

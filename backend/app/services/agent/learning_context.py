@@ -50,11 +50,12 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Iterator, Mapping
+from typing import TYPE_CHECKING
 
 from app.services import (
     document_reading,
@@ -70,46 +71,46 @@ from app.services.agent import study_thread_source
 #: module keeps its G11 file-size budget. Every name stays importable here because
 #: the prompt contract and its tests read them from this module.
 from app.services.agent.learning_state_projection import (  # noqa: E402,I001
-    DUE_NOT_PROVIDED_REASON as DUE_NOT_PROVIDED_REASON,
+    DUE_NOT_PROVIDED_REASON as DUE_NOT_PROVIDED_REASON,  # noqa: PLC0414
 )
 from app.services.agent.learning_state_projection import (
-    MAX_SNAPSHOT_GOAL_CHARS as MAX_SNAPSHOT_GOAL_CHARS,
+    MAX_SNAPSHOT_GOAL_CHARS as MAX_SNAPSHOT_GOAL_CHARS,  # noqa: PLC0414
 )
 from app.services.agent.learning_state_projection import (
-    MAX_SNAPSHOT_ITEMS as MAX_SNAPSHOT_ITEMS,
+    MAX_SNAPSHOT_ITEMS as MAX_SNAPSHOT_ITEMS,  # noqa: PLC0414
 )
 from app.services.agent.learning_state_projection import (
-    MAX_SNAPSHOT_JUDGMENT_CHARS as MAX_SNAPSHOT_JUDGMENT_CHARS,
+    MAX_SNAPSHOT_JUDGMENT_CHARS as MAX_SNAPSHOT_JUDGMENT_CHARS,  # noqa: PLC0414
 )
 from app.services.agent.learning_state_projection import (
-    MAX_SNAPSHOT_NOTES_CHARS as MAX_SNAPSHOT_NOTES_CHARS,
+    MAX_SNAPSHOT_NOTES_CHARS as MAX_SNAPSHOT_NOTES_CHARS,  # noqa: PLC0414
 )
 from app.services.agent.learning_state_projection import (
-    MAX_SNAPSHOT_REVIEW_CHARS as MAX_SNAPSHOT_REVIEW_CHARS,
+    MAX_SNAPSHOT_REVIEW_CHARS as MAX_SNAPSHOT_REVIEW_CHARS,  # noqa: PLC0414
 )
 from app.services.agent.learning_state_projection import (
-    MAX_SNAPSHOT_WEAKNESS_CHARS as MAX_SNAPSHOT_WEAKNESS_CHARS,
+    MAX_SNAPSHOT_WEAKNESS_CHARS as MAX_SNAPSHOT_WEAKNESS_CHARS,  # noqa: PLC0414
 )
 from app.services.agent.learning_state_projection import (
-    NOT_PROVIDED as NOT_PROVIDED,
+    NOT_PROVIDED as NOT_PROVIDED,  # noqa: PLC0414
 )
 from app.services.agent.learning_state_projection import (
-    SNAPSHOT_READ_WINDOW as SNAPSHOT_READ_WINDOW,
+    SNAPSHOT_READ_WINDOW as SNAPSHOT_READ_WINDOW,  # noqa: PLC0414
 )
 from app.services.agent.learning_state_projection import (
-    WEAKNESS_SOURCE as WEAKNESS_SOURCE,
+    WEAKNESS_SOURCE as WEAKNESS_SOURCE,  # noqa: PLC0414
 )
 from app.services.agent.learning_state_projection import (
-    bounded_mapping as bounded_mapping,
+    bounded_mapping as bounded_mapping,  # noqa: PLC0414
 )
 from app.services.agent.learning_state_projection import (
-    bounded_records as bounded_records,
+    bounded_records as bounded_records,  # noqa: PLC0414
 )
 from app.services.agent.learning_state_projection import (
     resolve_learning_state as _resolve_learning_state,
 )
 from app.services.agent.learning_state_projection import (
-    unit_weaknesses as unit_weaknesses,
+    unit_weaknesses as unit_weaknesses,  # noqa: PLC0414
 )
 from app.services.agent.thread_submission import (
     ThreadSubmission,
@@ -411,7 +412,7 @@ class LearningContext:
     #: ``none``/``unavailable`` states - "no candidates" must not be confused
     #: with "recall never ran". It is part of the model view, so the preview
     #: fingerprint covers the exact recall text.
-    recall: "RecallProjection | None" = None
+    recall: RecallProjection | None = None
 
     def __bool__(self) -> bool:
         return self.goal is not None or self.material is not None or self.thread is not None
@@ -1223,8 +1224,8 @@ __all__ = [
     "MAX_THREAD_PROBLEM_CHARS",
     "MAX_THREAD_QUOTE_CHARS",
     "THREAD_NOTE_HEAD_CHARS",
-    "THREAD_NOTE_TAIL_CHARS",
     "THREAD_NOTE_STATES",
+    "THREAD_NOTE_TAIL_CHARS",
     "THREAD_SOURCE_STATES",
     "ContextNotFound",
     "ContextScopeMismatch",

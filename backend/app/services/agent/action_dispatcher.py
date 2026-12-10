@@ -40,9 +40,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Callable, Mapping
+from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from app.services.agent.action_ledger import (
@@ -770,7 +771,7 @@ class ActionDispatcher:
         command: WriteCommand,
         fingerprint: str,
         confirmed_id: str | None,
-        authorized_material: "MaterialContext | None",
+        authorized_material: MaterialContext | None,
     ) -> WriteResult:
         """Commit the handler's row, its receipt and its event together.
 
@@ -841,7 +842,7 @@ class ActionDispatcher:
         command: WriteCommand,
         fingerprint: str,
         confirmed_id: str | None,
-        authorized_material: "MaterialContext | None",
+        authorized_material: MaterialContext | None,
     ) -> WriteResult:
         """The unchanged contract for a handler that owns its own connection.
 
@@ -982,11 +983,11 @@ def _replayed(record: ActionRecord) -> WriteResult:
 __all__ = [
     "APPLIED_STATUS",
     "CONFIRMED_STATUS",
+    "PROPOSAL_STATUS",
+    "REJECTED_STATUS",
     "ActionDispatcher",
     "ActionNotFound",
     "IdempotencyConflict",
-    "PROPOSAL_STATUS",
-    "REJECTED_STATUS",
     "RevisionConflict",
     "WriteCommand",
     "WriteResult",

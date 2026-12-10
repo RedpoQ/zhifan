@@ -33,7 +33,8 @@ from __future__ import annotations
 
 import math
 import re
-from typing import Any, Mapping
+from collections.abc import Mapping
+from typing import Any
 
 #: The three demo shapes the model must choose between (#435, #456). ``steps`` is
 #: the paging panel for pure definitions; ``mechanism`` is a message/state

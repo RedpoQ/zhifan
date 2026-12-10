@@ -35,17 +35,20 @@ from __future__ import annotations
 import json
 import sqlite3
 import uuid
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any
 
 from app.storage import database as storage_database
 from app.storage.database import connection, readonly_connection
 from app.storage.workspace_repository import (
     cas_snapshot,
     get_any_snapshot,
-    get_snapshot as _get_snapshot_row,
     insert_snapshot,
+)
+from app.storage.workspace_repository import (
+    get_snapshot as _get_snapshot_row,
 )
 
 #: Mirrors W3's ``WORKSPACE_SCHEMA_VERSION``. A stored row above this is not

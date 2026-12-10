@@ -18,8 +18,9 @@ lines inside the caller:
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable, Sequence
 from datetime import datetime
-from typing import TYPE_CHECKING, Callable, Sequence
+from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from app.services.agent.agent_store import AgentStore, RunRecord

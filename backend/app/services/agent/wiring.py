@@ -16,11 +16,11 @@ with the process. Tests and the eventual product composition call
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from threading import RLock
-from typing import Callable
 
 from app.services.agent.action_dispatcher import ActionDispatcher
 from app.services.agent.agent_store import AgentStore
@@ -44,7 +44,7 @@ from app.services.agent.usage_service import (
 _logger = logging.getLogger(__name__)
 
 _LOCK = RLock()
-_SERVICES: "AgentServices | None" = None
+_SERVICES: AgentServices | None = None
 
 
 class AgentUnavailable(AgentError):

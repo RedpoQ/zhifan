@@ -13,8 +13,8 @@ stable across edits.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from types import ModuleType
-from typing import Sequence
 
 from app.services.agent.policy_snapshot import ToolPolicyReason
 from app.services.agent.tools import activity, artifacts, goals, notes, reads, review

@@ -3,14 +3,18 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections.abc import Iterable
 from contextlib import closing
 from pathlib import Path
-from typing import Iterable
 
 from app.services.evidence_interpretation_service import evidence_ledger_in_connection
 from app.services.retrieval_contract import (
-    APP_CONDITION, DIMENSION_BY_TASK_SCOPE, INTERPRETATION_VERSION, claim_scope,
-    material_free_grounding, retrieval_task,
+    APP_CONDITION,
+    DIMENSION_BY_TASK_SCOPE,
+    INTERPRETATION_VERSION,
+    claim_scope,
+    material_free_grounding,
+    retrieval_task,
 )
 from app.storage.database import get_readonly_connection
 from app.storage.goal_objective_repository import get_objective_version

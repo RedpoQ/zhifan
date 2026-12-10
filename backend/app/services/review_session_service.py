@@ -38,11 +38,14 @@ import hashlib
 import json
 import sqlite3
 import uuid
+from collections.abc import Mapping, Sequence
 from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Any
 
+from app.services.review_session_errors import ReviewSessionError
+from app.services.review_session_states import select_schedule_states, select_states
 from app.storage import database as storage_database
 from app.storage.activity_repository import (
     get_activity,
@@ -52,12 +55,6 @@ from app.storage.activity_repository import (
 )
 from app.storage.database import connection, get_readonly_connection
 from app.storage.goal_intent_repository import get_capability, get_goal, get_phase
-from app.storage.note_repository import get_note, get_note_revision
-from app.storage.repositories import get_learning_unit
-from app.storage.migrations.m0009_review_feedback import (
-    FEEDBACK_SOURCE_TYPES,
-    FEEDBACK_VERDICTS,
-)
 from app.storage.migrations.m0006_review_sessions import (
     PROMPT_INTERACTIONS,
     PROMPT_ORIGINS,
@@ -67,10 +64,16 @@ from app.storage.migrations.m0006_review_sessions import (
     SELF_ASSESSMENTS,
     TEACHING_ARTIFACT_KINDS,
 )
-from app.services.review_session_errors import ReviewSessionError
-from app.services.review_session_states import select_schedule_states, select_states
+from app.storage.migrations.m0009_review_feedback import (
+    FEEDBACK_SOURCE_TYPES,
+    FEEDBACK_VERDICTS,
+)
+from app.storage.note_repository import get_note, get_note_revision
+from app.storage.repositories import get_learning_unit
 from app.storage.review_session_repository import (
     close_teaching_segment as _close_teaching_segment,
+)
+from app.storage.review_session_repository import (
     find_feedback_by_dedupe_key,
     find_hint_by_dedupe_key,
     find_open_teaching_segment,
@@ -82,8 +85,6 @@ from app.storage.review_session_repository import (
     get_prompt,
     get_response,
     get_schedule,
-    get_session as _get_session_row,
-    get_teaching_segment as _get_teaching_segment_row,
     insert_feedback,
     insert_hint,
     insert_prompt,
@@ -94,13 +95,23 @@ from app.storage.review_session_repository import (
     list_hints,
     list_prompts,
     list_responses,
-    list_schedules as _list_schedules,
     list_session_feedbacks,
-    list_sessions as _list_sessions,
     list_teaching_segments,
     next_prompt_sequence,
     transition_session,
     update_schedule_state,
+)
+from app.storage.review_session_repository import (
+    get_session as _get_session_row,
+)
+from app.storage.review_session_repository import (
+    get_teaching_segment as _get_teaching_segment_row,
+)
+from app.storage.review_session_repository import (
+    list_schedules as _list_schedules,
+)
+from app.storage.review_session_repository import (
+    list_sessions as _list_sessions,
 )
 
 APPLIED = "applied"
@@ -1591,8 +1602,8 @@ __all__ = [
     "close_session",
     "close_teaching_segment",
     "create_session",
-    "defer_check",
     "default_db_path",
+    "defer_check",
     "get_session",
     "ignore_check",
     "list_schedules",

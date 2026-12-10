@@ -19,9 +19,9 @@ import logging
 import os
 import shutil
 import time
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Mapping
 
 from app.services.agent.dsh_redaction import credential_env_values, redact_text
 from app.services.agent.dsh_transport import DshError, RuntimeProcess
@@ -39,8 +39,11 @@ from app.services.agent.learning_profile import (
     validate_profile_receipt,
 )
 from app.services.agent.policy_snapshot import GRANT_FREE_WRITE_TOOL
-from app.services.provider_headers import DEFAULT_SESSION_PREFIX, session_id_for
-from app.services.agent.prompt import build_prompt, build_system_prompt, render_dsh_persona_patch
+from app.services.agent.prompt import (
+    build_prompt,
+    build_system_prompt,
+    render_dsh_persona_patch,
+)
 from app.services.agent.provider_failures import (
     classify_provider_error,
     extract_http_status,
@@ -54,6 +57,7 @@ from app.services.agent.runtime_adapter import (
     RuntimeStartRequest,
     RuntimeUnavailable,
 )
+from app.services.provider_headers import DEFAULT_SESSION_PREFIX, session_id_for
 
 logger = logging.getLogger(__name__)
 

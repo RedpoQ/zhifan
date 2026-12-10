@@ -33,8 +33,9 @@ first is the receipt, the second is the run that actually went out.
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Iterable, Mapping
 from pathlib import Path
-from typing import Any, Iterable, Mapping
+from typing import Any
 
 from app.services import study_thread_challenge as challenge_service
 from app.services import study_thread_challenge_projection as challenge_projection

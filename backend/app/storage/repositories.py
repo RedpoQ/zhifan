@@ -15,13 +15,13 @@ from .history import (
     require_revision,
 )
 from .history import (
-    list_current_learning_units as list_current_learning_units,
+    list_current_learning_units as list_current_learning_units,  # noqa: PLC0414
 )
 from .history import (
-    list_current_review_tasks as list_current_review_tasks,
+    list_current_review_tasks as list_current_review_tasks,  # noqa: PLC0414
 )
 from .history import (
-    list_current_weakness_items as list_current_weakness_items,
+    list_current_weakness_items as list_current_weakness_items,  # noqa: PLC0414
 )
 
 

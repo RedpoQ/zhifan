@@ -90,7 +90,7 @@ def _projected_probe_base() -> LLMProviderConfig | None:
     )
 
 
-def _projected_llm(view: "desktop_llm_projection.UnifiedLlmView") -> MaskedLLMProviderConfig:
+def _projected_llm(view: desktop_llm_projection.UnifiedLlmView) -> MaskedLLMProviderConfig:
     return MaskedLLMProviderConfig(
         provider=view.provider_id or "deepseek",
         base_url=view.base_url,

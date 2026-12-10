@@ -17,10 +17,11 @@ cannot form an import cycle (G6).
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Mapping
+from typing import TYPE_CHECKING
 
 from app.services import (
     goal_intent_service,
