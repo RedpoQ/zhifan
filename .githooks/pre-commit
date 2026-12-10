@@ -29,25 +29,28 @@ LINT_SELECT="I001"
 mapfile -t files < <(git diff --cached --name-only --diff-filter=ACMR -- '*.py')
 [ "${#files[@]}" -eq 0 ] && exit 0
 
-tmp="$(mktemp -d)"
-trap 'rm -rf "$tmp"' EXIT
-
 violations=0
 report=""
 
-count_violations() { # $1=path
-  "$ruff" check --select "$LINT_SELECT" --no-cache --quiet --statistics "$1" 2>/dev/null \
-    | awk '{s+=$1} END {print s+0}'
+count_violations() { # $1=repo-relative path; reads the selected blob from stdin
+  local file="$1" output status
+  output=$("$ruff" check --select "$LINT_SELECT" --no-cache --quiet --statistics \
+    --config backend/pyproject.toml --stdin-filename "$file" - 2>&1)
+  status=$?
+  if [ "$status" -gt 1 ]; then
+    printf 'pre-commit: Ruff 检查失败（%s）：\n%s\n' "$file" "$output" >&2
+    return "$status"
+  fi
+  printf '%s\n' "$output" | awk '$2 == "I001" {s += $1} END {print s+0}'
 }
 
 for f in "${files[@]}"; do
-  [ -f "$f" ] || continue
-  now=$(count_violations "$f")
+  # Check the exact staged blob. The working tree can contain unstaged edits.
+  now=$(git show ":$f" | count_violations "$f") || exit 1
   [ "$now" -eq 0 ] && continue
 
-  base="$tmp/base.py"
-  if git show "HEAD:$f" >"$base" 2>/dev/null; then
-    was=$(count_violations "$base")
+  if git cat-file -e "HEAD:$f" 2>/dev/null; then
+    was=$(git show "HEAD:$f" | count_violations "$f") || exit 1
   else
     was=0   # 新文件：基线视为干净
   fi

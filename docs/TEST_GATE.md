@@ -312,7 +312,8 @@ git config core.hooksPath .githooks
 
 It is a ratchet, not a wall: a file that already carries I001 debt can still be
 committed while carrying the same debt, so pre-existing violations never block
-unrelated work. New files are held to zero.
+unrelated work. New files are held to zero. The hook compares the staged blob
+for the proposed commit with the blob at `HEAD`; unstaged working-tree edits do not affect the result.
 
 `F401` is deliberately not enforced here. This repository re-exports symbols
 through facade modules — `app/storage/repositories.py` forwards
