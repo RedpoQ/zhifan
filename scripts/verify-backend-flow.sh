@@ -128,6 +128,10 @@ UNTRACKED_SHA="$(git -C "$ROOT" ls-files --others --exclude-standard -z | sort -
 } >"$EVIDENCE/run.txt"
 
 # --- Launch ---------------------------------------------------------------
+# 无 Key 是这个脚本唯一的预期运行模式（#684）。后端与浏览器驱动必须拿同一个值：
+# 驱动只凭它判断「`MODEL_NOT_CONFIGURED` 的 503 是不是设计内的拒绝」，所以两处
+# 都从这一个变量来，不各写一个字面量。
+LLM_ENABLED=0
 # One launch path for the first start and for the restart: the restart must reuse
 # the same interpreter, isolated data root and environment, or it would prove a
 # different backend than the one that wrote the data.
@@ -136,7 +140,7 @@ start_backend() {
   setsid env -u ZHIFAN_DESKTOP_MODE -u ZHIFAN_DSH_BIN -u ZHIFAN_MCP_CONFIG \
     -u DEEPSEEK_API_KEY -u DEEPSEEK_BASE_URL -u DEEPSEEK_MODEL \
     -u ZHIFAN_LLM_API_KEY -u ZHIFAN_LLM_BASE_URL -u ZHIFAN_LLM_MODEL -u OPENAI_API_KEY \
-    HOME="$EVIDENCE/home" ZHIFAN_IPC_DATA_DIR="$SCRATCH/data" ZHIFAN_LLM_ENABLED=0 \
+    HOME="$EVIDENCE/home" ZHIFAN_IPC_DATA_DIR="$SCRATCH/data" ZHIFAN_LLM_ENABLED="$LLM_ENABLED" \
     bash "$ROOT/scripts/backend-python.sh" -m uvicorn app.main:app \
       --host 127.0.0.1 --port "$PORT" --log-level info >"$log" 2>&1 &
   SERVER_PID=$!
@@ -194,6 +198,19 @@ curl -fsS "$BASE/health" -o "$EVIDENCE/health.json"
 jq -e --arg version "$EXPECTED_VERSION" '.status == "ok" and .service == "zhifan-backend" and .version == $version' "$EVIDENCE/health.json" >/dev/null ||
   fail "doctor: /health did not report the expected service/version"
 
+# --- Contract-refusal criteria must prove themselves first (#684, #689) ---
+# 判据只在这个阶段生效：驱动按 `lib/journey.mjs` 的五条把一条 503 记成「产品按
+# 契约拒绝」或故障。放松任一条都不会让别的检查变红，所以这里先用 `node --test`
+# 跑判据自己的机检测试，非零就不启动浏览器阶段。工具链走 `frontend-node.sh`，
+# 不假设 PATH 里的 node 是 `.node-version` 那一版；测试路径必须传绝对路径，
+# 那个包装脚本会先 cd 到 `frontend/`。
+if [ "$BROWSER_MODE" = "1" ]; then
+  [ -f "$ROOT/.claude/skills/verify/scripts/lib/journey.test.mjs" ] || fail "contract-refusal tests missing"
+  bash "$ROOT/scripts/frontend-node.sh" node --test \
+    "$ROOT/.claude/skills/verify/scripts/lib/journey.test.mjs" 2>&1 | tee "$EVIDENCE/journey-tests.log" ||
+    fail "contract-refusal criteria rejected their own tests; see $EVIDENCE/journey-tests.log"
+fi
+
 # --- Optional UI launch ---------------------------------------------------
 if [ "$BROWSER_MODE" = "1" ]; then
   [ -f "$ROOT/.claude/skills/verify/scripts/drive-browser.mjs" ] || fail "browser driver missing"
@@ -240,7 +257,7 @@ if [ "$BROWSER_MODE" = "1" ]; then
       cd "$ROOT/frontend"
       exec env VERIFY_EVIDENCE="$EVIDENCE" VERIFY_UI_URL="$UI_BASE" VERIFY_API_URL="$BASE" \
         VERIFY_SAMPLE="$EVIDENCE/sample.md" VERIFY_VERSION="$EXPECTED_VERSION" \
-        VERIFY_DRIVE_PHASE="$phase" \
+        VERIFY_DRIVE_PHASE="$phase" ZHIFAN_LLM_ENABLED="$LLM_ENABLED" \
         bash "$ROOT/scripts/frontend-node.sh" node "$ROOT/.claude/skills/verify/scripts/drive-browser.mjs"
     ) >"$log" 2>&1 || {
       tail -80 "$log" >&2
