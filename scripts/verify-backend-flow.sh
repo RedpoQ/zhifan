@@ -198,6 +198,19 @@ curl -fsS "$BASE/health" -o "$EVIDENCE/health.json"
 jq -e --arg version "$EXPECTED_VERSION" '.status == "ok" and .service == "zhifan-backend" and .version == $version' "$EVIDENCE/health.json" >/dev/null ||
   fail "doctor: /health did not report the expected service/version"
 
+# --- Contract-refusal criteria must prove themselves first (#684, #689) ---
+# 判据只在这个阶段生效：驱动按 `lib/journey.mjs` 的五条把一条 503 记成「产品按
+# 契约拒绝」或故障。放松任一条都不会让别的检查变红，所以这里先用 `node --test`
+# 跑判据自己的机检测试，非零就不启动浏览器阶段。工具链走 `frontend-node.sh`，
+# 不假设 PATH 里的 node 是 `.node-version` 那一版；测试路径必须传绝对路径，
+# 那个包装脚本会先 cd 到 `frontend/`。
+if [ "$BROWSER_MODE" = "1" ]; then
+  [ -f "$ROOT/.claude/skills/verify/scripts/lib/journey.test.mjs" ] || fail "contract-refusal tests missing"
+  bash "$ROOT/scripts/frontend-node.sh" node --test \
+    "$ROOT/.claude/skills/verify/scripts/lib/journey.test.mjs" 2>&1 | tee "$EVIDENCE/journey-tests.log" ||
+    fail "contract-refusal criteria rejected their own tests; see $EVIDENCE/journey-tests.log"
+fi
+
 # --- Optional UI launch ---------------------------------------------------
 if [ "$BROWSER_MODE" = "1" ]; then
   [ -f "$ROOT/.claude/skills/verify/scripts/drive-browser.mjs" ] || fail "browser driver missing"
