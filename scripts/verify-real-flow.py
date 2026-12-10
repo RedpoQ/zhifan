@@ -160,6 +160,224 @@ def _explainer_data(html: str) -> dict:
     return data if isinstance(data, dict) else {}
 
 
+# ---------------------------------------------------------------------------
+# The three facts that make the ``coach-card`` scenario a pass (#685)
+# ---------------------------------------------------------------------------
+#
+# #680 read a PASS out of evidence that could hold without the fact under test:
+# a run that ended ``failed`` could still leave an answerable card behind, a
+# card could be bound to a question that already existed, and the schedule check
+# accepted any historical row for the same question. Each fact is decided here,
+# once, by a function that takes plain data instead of a live backend - that is
+# what lets the negative controls in ``backend/tests/test_verify_real_flow_script.py``
+# flip one fact and watch the scenario fail.
+#
+# The steps below decide PASS/FAIL only through these functions, so no assertion
+# can pass a step whose verdict function said FAIL.
+
+#: The wire name the model is told to call, and the catalog name it maps to.
+_ARTIFACT_CREATE_TOOLS = frozenset({"artifact_create", "artifact.create"})
+
+
+def artifact_create_proposals(events: dict) -> tuple[list[dict], list[dict]]:
+    """``(created, bound)``: this run's ``artifact.create`` calls, by question shape.
+
+    ``practiceQuestion`` means the call *wrote* the question its card asks;
+    ``questionId`` means it bound a question that already existed. Those are
+    different facts: only the first one can show the coach wrote this question in
+    this run, and a run whose only cards bound an existing question proves
+    nothing about the coach's own question (#685).
+
+    The arguments come from the ``tool_proposed`` events the runtime reports
+    (``app/services/agent/dsh_events.py``), which is the only place a model's
+    tool arguments survive.
+    """
+
+    created: list[dict] = []
+    bound: list[dict] = []
+    for event in (events or {}).get("events") or []:
+        if not isinstance(event, dict):
+            continue
+        if str(event.get("type") or "") != "tool_proposed":
+            continue
+        payload = event.get("payload") or {}
+        if not isinstance(payload, dict):
+            continue
+        tool = str(payload.get("tool") or "")
+        if tool not in _ARTIFACT_CREATE_TOOLS:
+            continue
+        arguments = payload.get("arguments") or {}
+        if not isinstance(arguments, dict):
+            continue
+        record: dict = {
+            "seq": event.get("seq"),
+            "tool": tool,
+            "argumentKeys": sorted(str(key) for key in arguments),
+        }
+        question = arguments.get("practiceQuestion")
+        if isinstance(question, dict) and str(question.get("stem") or "").strip():
+            record["type"] = str(question.get("type") or "")
+            record["stem"] = str(question.get("stem") or "")
+            created.append(record)
+        elif str(arguments.get("questionId") or "").strip():
+            record["questionId"] = str(arguments["questionId"])
+            bound.append(record)
+    return created, bound
+
+
+def _shape_evidence(records: list[dict]) -> list[dict]:
+    """One proposal as evidence: the stem's length, never the stem itself."""
+
+    return [
+        {
+            **{key: value for key, value in record.items() if key != "stem"},
+            "stemChars": len(record.get("stem") or ""),
+        }
+        for record in records
+    ]
+
+
+def coach_card_verdict(
+    *,
+    run_id: str,
+    run_state: str,
+    events: dict,
+    views: list[dict],
+    question: dict | None,
+    observed: dict | None = None,
+) -> tuple[bool, str, dict]:
+    """Whether the coach wrote, this run, a decidable question the card asks.
+
+    ``question`` is the stored question the card is bound to (``questionId``,
+    ``artifactId``, ``type``, ``stem``, the declared ``options`` and the
+    ``correct`` keys); ``None`` means no card carried a question id at all.
+    """
+
+    seen = observed or {}
+    created, bound = artifact_create_proposals(events)
+    shapes = {"created": _shape_evidence(created), "bound": bound}
+    payload: dict = {
+        "run": run_id,
+        "state": run_state,
+        "shapes": shapes,
+        "calls": seen.get("calls"),
+        "seconds": seen.get("seconds"),
+        "text": seen.get("text") or "",
+    }
+    counts = f"calls={seen.get('calls')} seconds={seen.get('seconds')}"
+    if run_state != "completed":
+        # A failed or cancelled run can still leave a card behind. Nothing it left
+        # is evidence that this run produced a working one, so the scenario stops
+        # here instead of hunting for a card the run never finished writing.
+        return False, (
+            f"run={run_id} state={run_state or '-'} artifacts={len(views)} {counts}: "
+            "运行终态不是 completed，本次 run 的卡片、判定与排期都不作为证据"
+        ), payload
+    if not views or question is None:
+        return False, (
+            f"run={run_id} state={run_state} artifacts={len(views)} {counts}: "
+            "教练没有写出带题面 id 的卡片"
+        ), payload
+    question_id = str(question.get("questionId") or "")
+    question_type = str(question.get("type") or "")
+    option_keys = [str(key) for key in (question.get("options") or [])]
+    correct_keys = [str(key) for key in (question.get("correct") or [])]
+    summary = (
+        f"run={run_id} state={run_state} artifacts={len(views)} "
+        f"card={question.get('artifactId')} question={question_id} "
+        f"type={question_type} options={len(option_keys)} correct={correct_keys} "
+        f"created={len(created)} bound={len(bound)} {counts}"
+    )
+    judgeable = (
+        question_type in {"single_choice", "multiple_choice"}
+        and len(option_keys) >= 2
+        and bool(correct_keys)
+    )
+    if not judgeable:
+        return False, f"{summary}: 未证明可判定分支({question_type})", payload
+    if not created:
+        if bound:
+            question_ids = ", ".join(str(record.get("questionId")) for record in bound)
+            shape = f"只有 questionId 绑定形态（绑定到既有题 {question_ids}）"
+        else:
+            shape = "本次 run 没有 artifact_create 的调用记录"
+        return False, f"{summary}: 题面不是本次新建的：{shape}", payload
+    stored_stem = str(question.get("stem") or "")
+    if not any(record.get("stem") == stored_stem for record in created):
+        return False, (
+            f"{summary}: 本次 run 用 practiceQuestion 新建了 {len(created)} 道题，"
+            "但卡片绑定的题面与本次创建的题面都不一致"
+        ), payload
+    return True, summary, payload
+
+
+def card_review_verdict(
+    *,
+    question_id: str,
+    card_question: str | None,
+    attempt_id: str,
+    attempt_question: str | None,
+    attempt_result: str | None,
+    review: dict,
+    schedule_row: dict | None,
+    all_schedule_concepts: list[str | None],
+    fsrs_rows: list[dict],
+    evidence: dict,
+) -> tuple[bool, str, dict]:
+    """Whether *this* submission is the one the schedule and the card row name.
+
+    Every identity is the one the submission returned (``attemptId``,
+    ``review.scheduleId``, ``review.sessionId``) read back from the row it names.
+    Reading the whole table and filtering by ``practice:<question_id>`` is what
+    let a historical row stand in for this one (#685), so that predicate is kept
+    only as the weaker fact it is: the row this submission named must also pass
+    everything below.
+    """
+
+    schedule = schedule_row or {}
+    schedule_row_id = str(schedule.get("id") or "")
+    schedule_scope = str(schedule.get("conceptId") or "")
+    schedule_session = str(schedule.get("sessionId") or "")
+    review_schedule_id = str(review.get("scheduleId") or "")
+    review_session = str(review.get("sessionId") or "")
+    expected = f"practice:{question_id}"
+    this_attempt = [
+        row for row in fsrs_rows if str(row.get("attemptId") or "") == attempt_id
+    ]
+    checks = {
+        "cardQuestion==question": card_question == question_id,
+        "attemptQuestion==question": attempt_question == question_id,
+        "attemptResult==wrong": attempt_result == "wrong",
+        "attemptIdPresent": bool(attempt_id),
+        "reviewScheduleIdPresent": bool(review_schedule_id),
+        "scheduleRowExists": bool(schedule_row) and bool(schedule_row_id),
+        # Kept, not replaced: the scope still exists somewhere in the table. What
+        # makes it this submission's row is the term below it, not this one.
+        "scheduleScopeExists": expected in all_schedule_concepts,
+        "scheduleRowScope==expected": schedule_scope == expected,
+        "scheduleRowSession==reviewSession": (
+            bool(review_session) and schedule_session == review_session
+        ),
+        "fsrsRowForThisAttempt": bool(this_attempt),
+        "fsrsRowQuestion==question": bool(this_attempt)
+        and all(str(row.get("questionId") or "") == question_id for row in this_attempt),
+        "fsrsDueAtPresent": bool(this_attempt)
+        and all(bool(row.get("dueAt")) for row in this_attempt),
+    }
+    failed = [name for name, passed in checks.items() if not passed]
+    evidence = {**evidence, "checks": checks, "failed": failed}
+    detail = (
+        f"cardQuestion={card_question} attempt={attempt_id or '-'} "
+        f"attemptQuestion={attempt_question} attemptResult={attempt_result or '-'} "
+        f"schedule={review_schedule_id or '-'} row={schedule_row_id or '-'} "
+        f"scheduleScope={schedule_scope or '-'} "
+        f"reviewSession={review_session or '-'} "
+        f"fsrsDue={[row.get('dueAt') for row in this_attempt]} "
+        f"failed={failed}"
+    )
+    return not failed, detail, evidence
+
+
 
 @dataclass
 class Step:
@@ -674,17 +892,52 @@ def run(
         finally:
             connection.close()
 
-    def question_keys(question_id: str) -> tuple[str, list[str], list[str]]:
+    def stored_question(question_id: str) -> dict:
+        """The asking-side facts of one stored question, as the store holds them."""
+
         rows = _readonly_rows(
-            "SELECT type, options_json, correct_answers_json FROM questions WHERE id = ?;",
+            "SELECT type, stem, options_json, correct_answers_json "
+            "FROM questions WHERE id = ?;",
             (question_id,),
         )
         if not rows:
             raise RuntimeError(f"no stored question for {question_id}")
-        declared, options_json, correct_json = rows[0]
+        declared, stem, options_json, correct_json = rows[0]
         options = [str(option.get("key") or "") for option in json.loads(options_json or "[]")]
         correct = [str(key) for key in json.loads(correct_json or "[]")]
-        return str(declared), options, correct
+        return {
+            "type": str(declared),
+            "stem": str(stem or ""),
+            "options": options,
+            "correct": correct,
+        }
+
+    def event_log(run_id: str, limit: int = 200, pages: int = 10) -> dict:
+        """Every event page for one run.
+
+        A proposal carries the model's own tool arguments, and one page can be
+        full for a long run; a truncated read would make "which question shape
+        did the model use" answerable only by guess (#685).
+        """
+
+        collected: list[dict] = []
+        cursor = 0
+        for _ in range(pages):
+            status, page = http.request(
+                "GET", f"/api/agent/runs/{run_id}/events?after={cursor}&limit={limit}"
+            )
+            if status >= 400 or not isinstance(page, dict):
+                return {"events": collected, "status": status, "complete": False}
+            collected.extend(
+                event for event in (page.get("events") or []) if isinstance(event, dict)
+            )
+            if not page.get("hasMore"):
+                return {"events": collected, "complete": True}
+            next_cursor = page.get("nextCursor")
+            if not isinstance(next_cursor, int) or next_cursor <= cursor:
+                return {"events": collected, "complete": False, "nextCursor": next_cursor}
+            cursor = next_cursor
+        return {"events": collected, "complete": False, "reason": "page cap"}
 
     def write_evidence(name: str, payload: object) -> str:
         folder = evidence / "coach-card"
@@ -707,26 +960,51 @@ def run(
         bound to an ``open_discussion`` prompt is a working product shape that
         proves nothing about judgement, so it is reported as "the judgeable
         branch was not produced" rather than as a pass.
+
+        Three facts decide the pass (#685) and all three live in
+        :func:`coach_card_verdict`: the run ended ``completed``, the question the
+        card asks was *created* by this run's ``artifact.create`` call rather than
+        bound from an existing one, and the card's question is decidable. This
+        step only gathers the inputs; it does not judge them a second time.
         """
 
         context = learning_context()
         started = time.time()
-        run_id, detail, text, events, contention = drive_run(
+        # The run's own event page from ``drive_run`` is not enough here: one page
+        # can be full, so the proposal arguments are re-read in full below.
+        run_id, detail, text, _events, contention = drive_run(
             COACH_CARD_PROMPT, teaching_mode="guided", context=context, key="coach-card"
         )
         seconds = round(time.time() - started, 1)
+        run_state = str(detail.get("state") or "")
         state["coachCardRunId"] = run_id
         state["coachCardSeconds"] = seconds
+        state["coachCardState"] = run_state
+        state["cardRunLockRetries"] = contention
         # The model's own words are the evidence; a summary of them is not.
         write_evidence("model-output.txt", text)
         write_evidence("run.json", detail)
-        write_evidence("events.json", events)
+        traffic = event_log(run_id)
+        write_evidence("events.json", traffic)
         usage_status, usage = http.request("GET", f"/api/agent/runs/{run_id}/usage")
         write_evidence(
             "usage.json", usage if usage_status < 400 else {"status": usage_status}
         )
         calls = len((usage or {}).get("calls") or []) if usage_status < 400 else None
         state["coachCardCalls"] = calls
+        observed = {"calls": calls, "seconds": seconds, "text": text[:2000]}
+        if run_state != "completed":
+            # A failed or cancelled run can still leave an answerable card behind;
+            # walking on to it is exactly how #680 read a PASS out of a run that
+            # did not finish (#685).
+            return coach_card_verdict(
+                run_id=run_id,
+                run_state=run_state,
+                events=traffic,
+                views=[],
+                question=None,
+                observed=observed,
+            )
 
         artifact_ids = [
             str(row[0])
@@ -743,39 +1021,40 @@ def run(
         state["coachCardArtifactIds"] = artifact_ids
 
         bound = [view for view in views if view.get("practiceQuestionId")]
-        if not bound:
-            return False, (
-                f"run={run_id} state={detail.get('state')} artifacts={len(views)} "
-                f"calls={calls} seconds={seconds}: 教练没有写出带题面 id 的卡片"
-            ), {"run": run_id, "text": text[:2000], "calls": calls}
-
-        card = bound[0]
-        question_id = str(card["practiceQuestionId"])
-        question_type, option_keys, correct_keys = question_keys(question_id)
-        judgeable = (
-            question_type in {"single_choice", "multiple_choice"}
-            and len(option_keys) >= 2
-            and bool(correct_keys)
-        )
-        state["cardArtifactId"] = card.get("artifactId")
-        state["cardQuestionId"] = question_id
-        state["cardQuestionType"] = question_type
-        state["cardOptionKeys"] = option_keys
-        state["cardCorrectKeys"] = correct_keys
-        state["cardRunLockRetries"] = contention
-        summary = (
-            f"run={run_id} artifacts={len(views)} card={card.get('artifactId')} "
-            f"question={question_id} type={question_type} options={len(option_keys)} "
-            f"correct={correct_keys} calls={calls} seconds={seconds}"
-        )
-        if not judgeable:
-            return False, f"{summary}: 未证明可判定分支({question_type})", {
-                "run": run_id, "text": text[:2000], "calls": calls
+        question: dict | None = None
+        if bound:
+            card = bound[0]
+            question_id = str(card["practiceQuestionId"])
+            stored = stored_question(question_id)
+            state["cardArtifactId"] = card.get("artifactId")
+            state["cardQuestionId"] = question_id
+            state["cardQuestionType"] = stored["type"]
+            state["cardOptionKeys"] = stored["options"]
+            state["cardCorrectKeys"] = stored["correct"]
+            question = {
+                "artifactId": card.get("artifactId"),
+                "questionId": question_id,
+                **stored,
             }
-        return True, summary, {"run": run_id, "text": text[:2000], "calls": calls}
+        return coach_card_verdict(
+            run_id=run_id,
+            run_state=run_state,
+            events=traffic,
+            views=views,
+            question=question,
+            observed=observed,
+        )
 
     # 10 - answer the coach's own card, and be judged
     def step_card_answer() -> tuple[bool, str, dict]:
+        if state.get("coachCardState") != "completed":
+            # The run that was supposed to write this card did not finish, so there
+            # is no card whose answer could mean anything (#685).
+            raise RuntimeError(
+                "coach-card run ended "
+                f"{state.get('coachCardState') or 'unknown'!r}, so there is no card "
+                "from a completed run to answer"
+            )
         artifact_id = state.get("cardArtifactId")
         question_id = state.get("cardQuestionId")
         if not artifact_id or not question_id:
@@ -814,18 +1093,25 @@ def run(
         review = feedback.get("review") or {}
         state["cardAttemptId"] = judgement.get("attemptId")
         state["cardJudgement"] = judgement.get("result")
+        # The submission's own ids are the only ones the schedule check may use
+        # (#685): a row looked up by question id can belong to another attempt.
+        state["cardReview"] = review
+        state["cardReviewPolicy"] = feedback.get("reviewPolicy")
         ok = (
             judgement.get("source") == "app_judged"
             and judgement.get("result") == "wrong"
             and feedback.get("reviewPolicy") == "scheduled"
             and bool(review)
+            and bool(judgement.get("attemptId"))
+            and bool(review.get("scheduleId"))
         )
         return ok, (
             f"card={artifact_id} question={question_id} component={component_id} "
             f"picked={wrong} result={judgement.get('result')} "
             f"source={judgement.get('source')} attempt={judgement.get('attemptId')} "
             f"reviewPolicy={feedback.get('reviewPolicy')} "
-            f"reviewDue={review.get('dueAt')} reviewCard={review.get('cardId')}"
+            f"reviewDue={review.get('dueAt')} reviewCard={review.get('cardId')} "
+            f"schedule={review.get('scheduleId')} reviewSession={review.get('sessionId')}"
         ), {"card": artifact_id, "submission": body}
 
     # 11 - the same question id at the card, the attempt and the schedule
@@ -834,57 +1120,118 @@ def run(
         question_id = state.get("cardQuestionId")
         if not artifact_id or not question_id:
             raise RuntimeError("no coach question to trace into review")
+        attempt_id = str(state.get("cardAttemptId") or "")
+        review = state.get("cardReview") or {}
+        schedule_id = str(review.get("scheduleId") or "")
+        if not attempt_id or not schedule_id:
+            raise RuntimeError(
+                "the submission returned attempt="
+                f"{attempt_id or '-'} schedule={schedule_id or '-'}: without this "
+                "submission's own ids, no row can be bound to this answer"
+            )
         # Each surface is read from its own owner: the card from the artifact API,
-        # the attempt from the row the answer wrote, the schedule from the review
-        # session that consumed it.
+        # the attempt from the row the answer wrote, the schedule from the row this
+        # submission named, the FSRS history from the attempt it names.
         status, card = http.request("GET", f"/api/artifacts/{artifact_id}")
         fail_if(status, card, "re-read-card")
         attempt_rows = _readonly_rows(
-            "SELECT question_id FROM answer_attempts WHERE id = ?;",
-            (str(state.get("cardAttemptId") or ""),),
+            "SELECT question_id, result FROM answer_attempts WHERE id = ?;",
+            (attempt_id,),
         )
         attempt_question = str(attempt_rows[0][0]) if attempt_rows else None
+        attempt_result = str(attempt_rows[0][1]) if attempt_rows else None
         schedule_rows = _readonly_rows(
-            "SELECT id, scope_json, due_at FROM review_schedules;"
+            "SELECT id, session_id, scope_json, due_at FROM review_schedules WHERE id = ?;",
+            (schedule_id,),
         )
-        scopes = []
-        for row in schedule_rows:
+        schedule_row: dict | None = None
+        if schedule_rows:
+            row = schedule_rows[0]
             try:
-                scopes.append(json.loads(row[1] or "{}").get("conceptId"))
+                concept_id = json.loads(row[2] or "{}").get("conceptId")
             except ValueError:
-                scopes.append(None)
+                concept_id = None
+            schedule_row = {
+                "id": str(row[0]),
+                "sessionId": str(row[1] or ""),
+                "conceptId": None if concept_id is None else str(concept_id),
+                "dueAt": row[3],
+            }
+        # Kept from #680, unchanged and only as evidence: which concept ids exist
+        # somewhere in the table. It is not what decides the pass any more.
+        all_concepts: list[str | None] = []
+        for row in _readonly_rows("SELECT scope_json FROM review_schedules;"):
+            try:
+                value = json.loads(row[0] or "{}").get("conceptId")
+            except ValueError:
+                value = None
+            all_concepts.append(None if value is None else str(value))
         fsrs_rows = _readonly_rows(
-            "SELECT a.question_id, a.user_answer, c.due_at "
-            "FROM fsrs_review_history h JOIN answer_attempts a ON a.id = h.attempt_id "
-            "JOIN fsrs_cards c ON c.id = h.card_id;"
+            "SELECT h.attempt_id, a.question_id, h.card_id, c.due_at "
+            "FROM fsrs_review_history h "
+            "LEFT JOIN answer_attempts a ON a.id = h.attempt_id "
+            "JOIN fsrs_cards c ON c.id = h.card_id "
+            "WHERE h.attempt_id = ?;",
+            (attempt_id,),
         )
-        expected = f"practice:{question_id}"
-        fsrs_bound = [row for row in fsrs_rows if str(row[0]) == question_id]
+        this_attempt = [
+            {
+                "attemptId": row[0],
+                "questionId": row[1],
+                "cardId": row[2],
+                "dueAt": row[3],
+            }
+            for row in fsrs_rows
+        ]
+        # What #680 read as "the review exists": any row for this question. Recorded
+        # so a substitution by a historical row is visible in the evidence.
+        for_question = [
+            {"attemptId": row[0], "questionId": row[1], "dueAt": row[2]}
+            for row in _readonly_rows(
+                "SELECT h.attempt_id, a.question_id, c.due_at "
+                "FROM fsrs_review_history h "
+                "LEFT JOIN answer_attempts a ON a.id = h.attempt_id "
+                "JOIN fsrs_cards c ON c.id = h.card_id "
+                "WHERE a.question_id = ?;",
+                (question_id,),
+            )
+        ]
         evidence_row = {
-            "card": {"artifactId": artifact_id, "practiceQuestionId": card.get("practiceQuestionId")},
-            "attempt": {"attemptId": state.get("cardAttemptId"), "questionId": attempt_question},
-            "reviewSchedule": {
-                "expectedConceptId": expected,
-                "scopes": scopes,
-                "rows": [{"id": row[0], "dueAt": row[2]} for row in schedule_rows],
+            "card": {
+                "artifactId": artifact_id,
+                "practiceQuestionId": card.get("practiceQuestionId"),
             },
-            "fsrs": [
-                {"questionId": row[0], "answer": row[1], "dueAt": row[2]} for row in fsrs_rows
-            ],
+            "attempt": {
+                "attemptId": attempt_id,
+                "questionId": attempt_question,
+                "result": attempt_result,
+            },
+            "reviewSchedule": {
+                "expectedConceptId": f"practice:{question_id}",
+                "scheduleId": schedule_id,
+                "reviewSessionId": review.get("sessionId"),
+                "bound": schedule_row,
+                "allConceptIds": all_concepts,
+            },
+            "fsrs": {"thisAttempt": this_attempt, "forQuestion": for_question},
         }
-        write_evidence("review-trace.json", evidence_row)
-        ok = (
-            card.get("practiceQuestionId") == question_id
-            and attempt_question == question_id
-            and expected in scopes
-            and bool(fsrs_bound)
-            and fsrs_bound[0][2] is not None
+        ok, detail, payload = card_review_verdict(
+            question_id=question_id,
+            card_question=card.get("practiceQuestionId"),
+            attempt_id=attempt_id,
+            attempt_question=attempt_question,
+            attempt_result=attempt_result,
+            review=review,
+            schedule_row=schedule_row,
+            all_schedule_concepts=all_concepts,
+            fsrs_rows=this_attempt,
+            evidence=evidence_row,
         )
+        write_evidence("review-trace.json", payload)
         return ok, (
-            f"cardQuestion={card.get('practiceQuestionId')} attemptQuestion={attempt_question} "
-            f"scheduleScopes={scopes} fsrsDue={[row[2] for row in fsrs_bound]} "
+            f"{detail} "
             f"trace={(evidence / 'coach-card' / 'review-trace.json').relative_to(ROOT)}"
-        ), evidence_row
+        ), payload
 
     def step_launch() -> tuple[bool, str, dict]:
         state["process"] = proc.pid
