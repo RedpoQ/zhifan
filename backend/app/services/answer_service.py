@@ -15,12 +15,8 @@ from app.models.answer_submission import (
     EVIDENCE_HINT_DEPENDENCY,
     HINT_DEPENDENCY_ERROR_REASON,
     HINT_DEPENDENCY_MISSING_POINT,
-)
-from app.models.answer_submission import (
-    AnswerIdempotencyConflict as AnswerIdempotencyConflict,
-)
-from app.models.answer_submission import (
-    submission_fingerprint as submission_fingerprint,
+    AnswerIdempotencyConflict,  # noqa: F401 - public compatibility export
+    submission_fingerprint,
 )
 from app.models.choice_criterion import (
     CLOSED_CHOICE_TEXT_NOT_AN_OPTION,
@@ -55,9 +51,7 @@ from app.services.frozen_retrieval import (
     retrieval_evaluation,
 )
 from app.services.release_projection_service import (
-    ReleaseReviewCardError as ReleaseReviewCardError,
-)
-from app.services.release_projection_service import (
+    ReleaseReviewCardError,  # noqa: F401 - public compatibility export
     record_answer_for_release_in_connection,
 )
 from app.services.retrieval_contract import DELIVERY_FACTS, evaluate_text
