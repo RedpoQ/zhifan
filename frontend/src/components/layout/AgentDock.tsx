@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
-import { Link, useMatch } from 'react-router-dom'
+import { Link, useLocation, useMatch } from 'react-router-dom'
 
 import { AgentComposer } from '@/components/layout/AgentComposer'
 import { AgentArtifactAnchors } from '@/components/layout/AgentThreadNotices'
@@ -11,9 +11,10 @@ import { Button } from '@/components/ui/button'
 import { getAgentCapability } from '@/lib/clients/agent'
 import type { AgentCapability } from '@/lib/clients/agent'
 import { agentReadiness, type AgentReadiness } from '@/lib/agent-status'
-import { agentSession } from '@/lib/agent/session-store'
+import { agentSession, type AgentDetachReason } from '@/lib/agent/session-store'
 import { getConfigStatus } from '@/lib/desktop-config-api'
-import { setAgentOpen, useAgentFocusSeq, useChromeLayout } from '@/lib/chrome/layout-preferences'
+import { getChromeLayout, setAgentOpen, useAgentFocusSeq, useChromeLayout } from '@/lib/chrome/layout-preferences'
+import { currentShellRouteFamily } from '@/lib/chrome/shell-route'
 import { SHELL_AGENT_RAIL_WIDTH } from '@/lib/chrome/shell-layout'
 import { modelGuidance, type ModelUnavailableReason } from '@/lib/model-guidance'
 import { explainerReadFailureReason, usePaneContent } from '@/lib/study-thread/pane-content-state'
@@ -283,6 +284,7 @@ type AgentDockProps = {
  * （见 `AgentToggle`）。开合与宽度是外壳布局偏好，跨模块、刷新后一致。
  */
 export function AgentDock({ rail = false, toggleRef }: AgentDockProps) {
+  const { pathname } = useLocation()
   const { agentOpen } = useChromeLayout()
   const focusSeq = useAgentFocusSeq()
   const wasOpenRef = useRef(agentOpen)
@@ -316,6 +318,23 @@ export function AgentDock({ rail = false, toggleRef }: AgentDockProps) {
       agentSession.releaseStudyThreadBinding(boundThreadId)
     }
   }, [threadId])
+
+  useEffect(() => {
+    if (!agentOpen) return
+    // 即使不能发送，也要恢复本地已保存的工件。线程页由 bindStudyThread 指定对话。
+    if (!pathname.startsWith('/threads/')) {
+      void agentSession.recover()
+    }
+    return () => {
+      const reason: AgentDetachReason =
+        currentShellRouteFamily() === 'settings'
+          ? 'navigation'
+          : getChromeLayout().agentOpen
+            ? 'crash'
+            : 'panel-closed'
+      agentSession.detach(reason)
+    }
+  }, [agentOpen, pathname])
 
   function onKeyDown(event: KeyboardEvent<HTMLElement>) {
     if (event.key !== 'Escape') return

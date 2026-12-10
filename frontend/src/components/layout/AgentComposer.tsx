@@ -1,33 +1,24 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react'
 import { Send, Square } from 'lucide-react'
-import { useLocation, useMatch } from 'react-router-dom'
+import { useMatch } from 'react-router-dom'
 
 import { AgentTranscript } from '@/components/layout/AgentTranscript'
 import { LearningContextSection } from '@/components/layout/AgentLearningContext'
 import { Button } from '@/components/ui/button'
 import { Icon } from '@/components/ui/icon'
-import { agentSession, type AgentDetachReason } from '@/lib/agent/session-store'
+import { agentSession } from '@/lib/agent/session-store'
 import { coachThreadReady, useAgentSession } from '@/lib/agent/use-agent-session'
 import { runBlocksSending, runHasNotFinished } from '@/lib/clients/agent-runs'
-import { currentShellRouteFamily } from '@/lib/chrome/shell-route'
-import { getChromeLayout } from '@/lib/chrome/layout-preferences'
 import { cn } from '@/lib/utils'
 
 /**
- * 输入区与发送生命周期：草稿、发送、停止，以及对话的恢复/挂卸载上报。
+ * 输入区：草稿、发送、停止。会话恢复由外层面板触发，不依赖输入区是否可用。
  * **不持任何生命周期**：状态全在 `lib/agent/session-store`，本组件只订阅并调用它。
  *
  * 建议问法（预设问题）不在这里：入口在标题行的「⋯」菜单（`CoachPanelHeader`），
  * 这里只负责把填进来的文本显示出来。
- *
- * 卸载不是“关闭面板”：外层换成设置布局时也会卸载，那时 run 必须继续被跟踪。
- * 所以卸载清理只上报“我因为什么不在了”，由 store 决定是否保留：
- * - 外壳已切到设置族 → `'navigation'`：保留草稿、继续轮询；
- * - 其它（用户点关闭 / Esc / 卸载整棵应用）→ `'panel-closed'`：既有契约 W-1，
- *   停止轮询、中止在途 `createRun` 并丢弃它的结果。
  */
 export function AgentComposer({ focusToken = 0 }: { focusToken?: number }) {
-  const location = useLocation()
   // 本组件只取一份快照；标题行、消息区与笔记区各自订阅同一条通道，不重复订阅。
   const { sending, run: snapshot, context } = useAgentSession()
   const draft = useSyncExternalStore(agentSession.subscribeDraft, agentSession.getDraft)
@@ -52,23 +43,6 @@ export function AgentComposer({ focusToken = 0 }: { focusToken?: number }) {
     // 等待回复时可能已切换线程，或正在写下一句；只清空刚刚提交的原草稿。
     if (accepted && isCurrent()) agentSession.setDraft('')
   }
-
-  useEffect(() => {
-    // 恢复上次对话一次（StrictMode 双执行由 store 的幂等保证）；线程页由
-    // StudyThreadPage 的 bindStudyThread 决定恢复哪条对话。
-    if (!location.pathname.startsWith('/threads/')) {
-      void agentSession.recover()
-    }
-    return () => {
-      const reason: AgentDetachReason =
-        currentShellRouteFamily() === 'settings'
-          ? 'navigation'
-          : getChromeLayout().agentOpen
-            ? 'crash'
-            : 'panel-closed'
-      agentSession.detach(reason)
-    }
-  }, [location.pathname])
 
   // 轮询只在当前 run 未到终态时进行；一条 run 结束前不允许再发一条，
   // 否则前一条就再也看不见、也无法从 UI 取消。
