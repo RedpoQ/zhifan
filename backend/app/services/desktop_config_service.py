@@ -29,7 +29,6 @@ from app.services.config_dir import ensure_config_dir
 from app.services.private_files import write_private_bytes, write_private_text
 from app.services.provider_headers import request_headers
 
-
 logger = logging.getLogger(__name__)
 
 # Shared by sync route writers and async test completion. Never held across

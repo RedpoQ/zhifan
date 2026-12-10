@@ -12,7 +12,6 @@ from typing import Mapping
 
 from app.services import document_query_service
 from app.services.agent.policy_snapshot import UNIT_READ_TOOL
-from app.services.local_retrieval import MAX_TOP_K
 from app.services.agent.tools.spec import (
     ToolContext,
     ToolGroup,
@@ -22,6 +21,7 @@ from app.services.agent.tools.spec import (
     ToolSpec,
     require_argument,
 )
+from app.services.local_retrieval import MAX_TOP_K
 
 _READ_SCHEMA: Mapping[str, object] = {
     "type": "object",

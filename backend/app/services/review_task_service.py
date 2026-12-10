@@ -10,21 +10,20 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from app.storage import (
+    connection,
+    find_review_task_for_weakness,
+    get_latest_review_validation_feedback,
+    get_readonly_connection,
+    get_review_task,
+    update_review_task_completed,
+    update_review_task_started,
+)
 from app.storage.history import SupersededScopeError, require_current_unit
 from app.storage.repositories import (
     list_current_review_tasks,
     list_document_ids_with_weakness_items,
     list_weakness_items,
-)
-
-from app.storage import (
-    connection,
-    find_review_task_for_weakness,
-    get_readonly_connection,
-    get_latest_review_validation_feedback,
-    get_review_task,
-    update_review_task_completed,
-    update_review_task_started,
 )
 
 REVIEW_LEARNING_UNIT = "review_learning_unit"

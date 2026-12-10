@@ -58,8 +58,8 @@ from app.services.agent.policy_snapshot import (
     ToolPolicySnapshot,
     is_dsh_write_tool,
 )
-from app.services.agent.run_service import AgentError, RunService
 from app.services.agent.run_credential_delivery import write_private_text
+from app.services.agent.run_service import AgentError, RunService
 from app.services.agent.tools import (
     ToolCatalog,
     ToolContext,

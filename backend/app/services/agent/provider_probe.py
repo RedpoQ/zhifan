@@ -28,6 +28,7 @@ from urllib.parse import urljoin
 
 import httpx
 
+from app.services import model_call_record
 from app.services.agent.dsh_redaction import redact_text
 from app.services.agent.provider_failures import (
     AUTH_DELIVERY_MISMATCH,
@@ -42,7 +43,6 @@ from app.services.agent.provider_failures import (
     models_probe_failure_message,
     upstream_error_text,
 )
-from app.services import model_call_record
 from app.services.model_budget import CHAT_PROBE
 from app.services.provider_headers import request_headers
 

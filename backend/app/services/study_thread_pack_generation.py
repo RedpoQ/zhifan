@@ -39,7 +39,6 @@ from typing import Any, Callable, Mapping
 from app.services import model_budget
 from app.services.study_thread_common import StudyThreadError
 
-
 #: ``details.reason`` of "generated twice, still non-compliant". Distinct from
 #: the provider failure vocabulary so logs and clients can tell them apart.
 RULE_VIOLATION_REASON = "pack_rule_violation"

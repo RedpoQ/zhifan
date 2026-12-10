@@ -7,9 +7,9 @@ from pathlib import Path
 from threading import Lock
 
 from .document_parsers import (
-    ParseError,
     ParsedDocument,
     ParsedPage,
+    ParseError,
 )
 
 # Backward-compatible aliases

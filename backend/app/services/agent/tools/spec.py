@@ -32,9 +32,9 @@ from enum import StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable, Mapping
 
-from app.services.agent.run_service import AgentError
-from app.services.agent.policy_snapshot import ToolPolicyReason
 from app.services.activity_service import ActivityError
+from app.services.agent.policy_snapshot import ToolPolicyReason
+from app.services.agent.run_service import AgentError
 from app.services.goal_intent_service import GoalError
 from app.services.note_service import NoteError
 

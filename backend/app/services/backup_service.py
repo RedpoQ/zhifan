@@ -65,8 +65,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
-from app.storage import database as storage_database
 from app.storage import backup_repository as repo
+from app.storage import database as storage_database
 from app.storage.database import connection, readonly_connection
 
 FORMAT_VERSION = 1

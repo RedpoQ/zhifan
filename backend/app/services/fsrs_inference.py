@@ -7,10 +7,10 @@ no I/O and reads no clock.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import hashlib
 import json
 import math
+from dataclasses import dataclass
 from typing import Final
 
 MODEL_VERSION: Final = "FSRS-7"

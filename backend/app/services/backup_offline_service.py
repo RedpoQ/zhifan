@@ -15,8 +15,7 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from app.services import backup_offline_scope as scope_mod
-from app.services import backup_service
-from app.services import os_file_lock
+from app.services import backup_service, os_file_lock
 from app.services.backup_offline_scope import (
     DEFAULT_EXCLUDED_CATEGORIES,
     inventory_data_root,

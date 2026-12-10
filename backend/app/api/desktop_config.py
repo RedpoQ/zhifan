@@ -38,8 +38,8 @@ from app.models.desktop_config import (
     ModelFetchResult,
     ProviderInfo,
 )
-from app.services import desktop_llm_projection
 from app.services import desktop_config_service as config_service
+from app.services import desktop_llm_projection
 from app.services.agent.provider_service import CREDENTIAL_MASK
 
 router = APIRouter(prefix="/desktop", tags=["desktop"])

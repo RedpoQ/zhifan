@@ -8,7 +8,13 @@ from typing import Any, Literal
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field, field_validator
 
+from app.models.question_delivery import (
+    LearnerTextContractError,
+    learner_delivery,
+    learner_delivery_stem,
+)
 from app.models.question_types import normalize_question_type
+from app.services import release_projection_service
 from app.services.answer_service import (
     AnswerIdempotencyConflict,
     InvalidObservationSubmission,
@@ -16,7 +22,6 @@ from app.services.answer_service import (
     is_locally_judgeable_question,
     submit_answer,
 )
-from app.services import release_projection_service
 from app.services.due_review_submission import (
     select_locally_judgeable_question,
     select_locally_judgeable_question_for_objective,
@@ -25,11 +30,6 @@ from app.services.due_review_variant import (
     DueReviewVariantError,
     create_due_review_variant,
     read_saved_due_review_variant,
-)
-from app.models.question_delivery import (
-    LearnerTextContractError,
-    learner_delivery,
-    learner_delivery_stem,
 )
 from app.services.question_service import (
     generate_questions_for_learning_unit_result,

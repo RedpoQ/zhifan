@@ -15,8 +15,8 @@ from app.services.fsrs_inference import (
     MemoryState,
     next_states,
 )
-from app.storage.database import connection, readonly_connection
 from app.storage import fsrs_repository
+from app.storage.database import connection, readonly_connection
 from app.storage.goal_objective_repository import get_objective_version
 
 RATING_MAP_VERSION = "again-hard-good-easy-v1"

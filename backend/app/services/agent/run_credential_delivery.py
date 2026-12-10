@@ -39,8 +39,8 @@ from typing import Mapping
 from app.services.agent.provider_failures import endpoint_label
 from app.services.agent.provider_service import (
     CREDENTIAL_KEYLESS,
-    CREDENTIAL_REF_PREFIX,
     CREDENTIAL_REF_MISMATCH,
+    CREDENTIAL_REF_PREFIX,
     CREDENTIAL_TARGET_MISMATCH,
     CredentialSource,
     resolve_authentication,

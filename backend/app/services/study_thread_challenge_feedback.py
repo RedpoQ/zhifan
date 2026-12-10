@@ -34,7 +34,6 @@ from app.services.study_thread_common import (
     require_thread,
 )
 
-
 #: One lock file per answer, beside the database that owns the answer. The claim is
 #: an exclusive OS lock on that file, so it excludes the other threads of this
 #: process *and* the other processes reading the same database, and the kernel

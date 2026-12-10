@@ -38,9 +38,9 @@ from __future__ import annotations
 import json
 import sqlite3
 
-from . import Migration
 from ..note_link_parser import parse_note_links
 from ..note_link_resolution import classify_link_candidates
+from . import Migration
 
 RESOLUTIONS = ("resolved", "unresolved", "ambiguous")
 

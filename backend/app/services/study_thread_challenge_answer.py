@@ -11,7 +11,6 @@ from app.services import answer_service, release_projection_service
 from app.services.study_thread_common import StudyThreadError
 from app.storage.repositories import get_question
 
-
 JUDGED_RESULTS: tuple[str, ...] = ("correct", "partial", "wrong")
 
 

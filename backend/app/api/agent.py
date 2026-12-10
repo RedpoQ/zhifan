@@ -21,19 +21,15 @@ from typing import Literal, Mapping
 from fastapi import APIRouter, Body, HTTPException, Query, Response
 from pydantic import BaseModel, Field, model_validator
 
+from app.api.agent_drafts import to_provider_draft as _draft
 from app.services import study_thread_coach_recommendation as coach_recommendation
+from app.services.agent import learning_context
 from app.services.agent.action_dispatcher import (
     ActionDispatcher,
     WriteCommand,
     WriteTarget,
 )
-from app.services.agent import learning_context
 from app.services.agent.authorization import AuthorizationError
-from app.services.agent.run_events import (
-    DEFAULT_EVENT_PAGE_SIZE,
-    MAX_EVENT_PAGE_SIZE,
-    read_page,
-)
 from app.services.agent.provider_connectivity import ProviderConnectivity
 from app.services.agent.provider_service import (
     ProviderConfigService,
@@ -41,7 +37,11 @@ from app.services.agent.provider_service import (
     ProviderModel,
 )
 from app.services.agent.run_command import start_conversation_run
-from app.api.agent_drafts import to_provider_draft as _draft
+from app.services.agent.run_events import (
+    DEFAULT_EVENT_PAGE_SIZE,
+    MAX_EVENT_PAGE_SIZE,
+    read_page,
+)
 from app.services.agent.run_service import AgentError
 from app.services.agent.runtime_adapter import RuntimeAssemblyState, RuntimeUnavailable
 from app.services.agent.runtime_assembly import start_persisted_runtime_assembly
@@ -54,13 +54,13 @@ from app.services.agent.usage_service import (
     DEFAULT_CALL_PAGE,
     MAX_CALL_PAGE,
 )
-from app.services.study_thread_common import StudyThreadError
 from app.services.agent.wiring import (
     AgentServices,
     AgentUnavailable,
     get_services,
     peek_services,
 )
+from app.services.study_thread_common import StudyThreadError
 
 router = APIRouter(tags=["agent"])
 

@@ -31,7 +31,6 @@ from app.services.agent.agent_store import (
 from app.services.agent.runtime_adapter import ACTIVE_RUN_STATES
 from app.storage import agent_repository as repo
 
-
 # ---------------------------------------------------------------------------
 # Value conversion
 # ---------------------------------------------------------------------------

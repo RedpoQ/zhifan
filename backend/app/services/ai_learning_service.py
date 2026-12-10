@@ -7,14 +7,12 @@ import time
 import uuid
 from urllib.parse import urlsplit, urlunsplit
 
-from app.services import model_access
-from app.services import model_budget
+from app.services import model_access, model_budget
 from app.services import question_service as questions
 from app.services.document_reading import read_learning_unit
-from app.services.llm_client import (LLMRequestError,
-                                    LLMResponseError, LLMClientError)
+from app.services.llm_client import LLMClientError, LLMRequestError, LLMResponseError
 from app.services.question_llm_service import LLMQuestionCandidate, _parse_candidates
-from app.services.recall_service import RecallError, delivery, readonly, _now
+from app.services.recall_service import RecallError, _now, delivery, readonly
 from app.services.retrieval_contract import is_unique_literal_excerpt, source_ref_parts
 from app.storage import connection
 from app.storage.history import require_current_unit, require_revision

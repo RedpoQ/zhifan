@@ -6,6 +6,8 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
+from app.models.question_delivery import LearnerTextContractError
+from app.services.answer_service import InvalidObservationSubmission
 from app.services.review_task_service import (
     LegacyWeaknessReviewTaskReadOnlyError,
     ReviewTask,
@@ -15,7 +17,6 @@ from app.services.review_task_service import (
     list_review_tasks_for_document,
     start_review_task,
 )
-from app.services.answer_service import InvalidObservationSubmission
 from app.services.review_validation_service import (
     ReviewValidationAssociationError,
     ReviewValidationIdempotencyConflict,
@@ -24,7 +25,6 @@ from app.services.review_validation_service import (
     get_review_validation_question,
     submit_review_validation,
 )
-from app.models.question_delivery import LearnerTextContractError
 from app.storage import database
 from app.storage.repositories import get_document
 

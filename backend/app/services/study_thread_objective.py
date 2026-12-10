@@ -35,15 +35,14 @@ from app.services.study_thread_common import (
     require_thread,
     writable_thread_connection,
 )
-from app.services.study_thread_scope import source_status
 from app.services.study_thread_receipts import (
     fingerprint_payload,
     replay_receipt,
     require_key,
     store_receipt,
 )
+from app.services.study_thread_scope import source_status
 from app.storage.study_thread_repository import bind_objective_version
-
 
 COMMAND = "seal_thread_objective"
 

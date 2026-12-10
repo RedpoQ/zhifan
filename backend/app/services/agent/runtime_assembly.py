@@ -63,7 +63,6 @@ from app.services.agent.run_credential_delivery import (
     sweep_stale_directories,
     write_private_text,
 )
-
 from app.storage.database import infer_data_dir_from_db_path
 
 logger = logging.getLogger(__name__)

@@ -35,8 +35,8 @@ from __future__ import annotations
 from typing import Any
 
 from app.services import study_thread_coach_recommendation as coach_recommendation
-from app.services.agent.agent_store import MessageRefKey
 from app.services.agent import coach_review
+from app.services.agent.agent_store import MessageRefKey
 from app.services.agent.run_command import start_conversation_run
 from app.services.agent.run_service import DeliveryAlreadyMade
 from app.services.agent.runtime_adapter import RuntimeAdapter, RuntimeUnavailable

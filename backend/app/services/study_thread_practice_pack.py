@@ -27,6 +27,7 @@ from app.services.study_thread_common import (
     require_thread,
     writable_thread_connection,
 )
+
 # The model call itself (attempt + feedback retry) lives in its own module; the
 # names are re-exported here because this service owns the pack command that
 # ``study_thread_service`` imports them for.
@@ -53,7 +54,6 @@ from app.storage.study_thread_repository import (
     find_active_pack_receipt,
     list_practice_pack_submission_receipts,
 )
-
 
 PACK_COMMAND = "generate_structured_practice_pack"
 SUBMIT_ITEM_COMMAND = "submit_practice_pack_item"

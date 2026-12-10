@@ -16,8 +16,8 @@ from __future__ import annotations
 from types import ModuleType
 from typing import Sequence
 
-from app.services.agent.tools import activity, artifacts, goals, notes, reads, review
 from app.services.agent.policy_snapshot import ToolPolicyReason
+from app.services.agent.tools import activity, artifacts, goals, notes, reads, review
 from app.services.agent.tools.spec import ToolNotAllowed, ToolSpec
 
 #: Every module the default catalog is built from (contracts §8.2). Adding a

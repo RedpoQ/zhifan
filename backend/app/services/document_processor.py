@@ -17,7 +17,7 @@ from .document_ingestion import (
     replace_document_content,
     source_sha256,
 )
-from .document_parsers import ParseError, ParsedDocument, get_parser
+from .document_parsers import ParsedDocument, ParseError, get_parser
 
 logger = logging.getLogger(__name__)
 
