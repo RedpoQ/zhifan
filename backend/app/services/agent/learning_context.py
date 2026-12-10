@@ -67,50 +67,48 @@ from app.services import (
 from app.services.agent import prompt as prompt_builder
 from app.services.agent import study_thread_source
 
-#: The learning-state snapshot moved to ``learning_state_projection`` so this
-#: module keeps its G11 file-size budget. Every name stays importable here because
-#: the prompt contract and its tests read them from this module.
-from app.services.agent.learning_state_projection import (  # noqa: E402,I001
-    DUE_NOT_PROVIDED_REASON as DUE_NOT_PROVIDED_REASON,  # noqa: PLC0414
+
+from app.services.agent.learning_state_projection import (
+    DUE_NOT_PROVIDED_REASON as DUE_NOT_PROVIDED_REASON,
 )
 from app.services.agent.learning_state_projection import (
-    MAX_SNAPSHOT_GOAL_CHARS as MAX_SNAPSHOT_GOAL_CHARS,  # noqa: PLC0414
+    MAX_SNAPSHOT_GOAL_CHARS as MAX_SNAPSHOT_GOAL_CHARS,
 )
 from app.services.agent.learning_state_projection import (
-    MAX_SNAPSHOT_ITEMS as MAX_SNAPSHOT_ITEMS,  # noqa: PLC0414
+    MAX_SNAPSHOT_ITEMS as MAX_SNAPSHOT_ITEMS,
 )
 from app.services.agent.learning_state_projection import (
-    MAX_SNAPSHOT_JUDGMENT_CHARS as MAX_SNAPSHOT_JUDGMENT_CHARS,  # noqa: PLC0414
+    MAX_SNAPSHOT_JUDGMENT_CHARS as MAX_SNAPSHOT_JUDGMENT_CHARS,
 )
 from app.services.agent.learning_state_projection import (
-    MAX_SNAPSHOT_NOTES_CHARS as MAX_SNAPSHOT_NOTES_CHARS,  # noqa: PLC0414
+    MAX_SNAPSHOT_NOTES_CHARS as MAX_SNAPSHOT_NOTES_CHARS,
 )
 from app.services.agent.learning_state_projection import (
-    MAX_SNAPSHOT_REVIEW_CHARS as MAX_SNAPSHOT_REVIEW_CHARS,  # noqa: PLC0414
+    MAX_SNAPSHOT_REVIEW_CHARS as MAX_SNAPSHOT_REVIEW_CHARS,
 )
 from app.services.agent.learning_state_projection import (
-    MAX_SNAPSHOT_WEAKNESS_CHARS as MAX_SNAPSHOT_WEAKNESS_CHARS,  # noqa: PLC0414
+    MAX_SNAPSHOT_WEAKNESS_CHARS as MAX_SNAPSHOT_WEAKNESS_CHARS,
 )
 from app.services.agent.learning_state_projection import (
-    NOT_PROVIDED as NOT_PROVIDED,  # noqa: PLC0414
+    NOT_PROVIDED as NOT_PROVIDED,
 )
 from app.services.agent.learning_state_projection import (
-    SNAPSHOT_READ_WINDOW as SNAPSHOT_READ_WINDOW,  # noqa: PLC0414
+    SNAPSHOT_READ_WINDOW as SNAPSHOT_READ_WINDOW,
 )
 from app.services.agent.learning_state_projection import (
-    WEAKNESS_SOURCE as WEAKNESS_SOURCE,  # noqa: PLC0414
+    WEAKNESS_SOURCE as WEAKNESS_SOURCE,
 )
 from app.services.agent.learning_state_projection import (
-    bounded_mapping as bounded_mapping,  # noqa: PLC0414
+    bounded_mapping as bounded_mapping,
 )
 from app.services.agent.learning_state_projection import (
-    bounded_records as bounded_records,  # noqa: PLC0414
+    bounded_records as bounded_records,
 )
 from app.services.agent.learning_state_projection import (
     resolve_learning_state as _resolve_learning_state,
 )
 from app.services.agent.learning_state_projection import (
-    unit_weaknesses as unit_weaknesses,  # noqa: PLC0414
+    unit_weaknesses as unit_weaknesses,
 )
 from app.services.agent.thread_submission import (
     ThreadSubmission,

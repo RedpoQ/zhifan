@@ -45,6 +45,12 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from app.services.note_service_errors import (
+    NoteError,
+    require_live_note as _require_live_note,
+    require_note_folder as _require_note_folder,
+    require_note_view as _require_note_view,
+)
 from app.storage import database as storage_database
 from app.storage.database import connection, readonly_connection
 from app.storage.note_link_parser import parse_note_links
@@ -125,23 +131,6 @@ MAX_SEARCH_QUERY_LENGTH = 200
 DEFAULT_SEARCH_LIMIT = 20
 MAX_SEARCH_LIMIT = 100
 EXCERPT_RADIUS = 40
-
-
-class NoteError(ValueError):
-    """Domain error carrying a frozen contract code and an HTTP status."""
-
-    def __init__(
-        self,
-        code: str,
-        message: str,
-        status: int = 422,
-        *,
-        details: Mapping[str, Any] | None = None,
-    ) -> None:
-        self.code = code
-        self.status = status
-        self.details = dict(details or {})
-        super().__init__(message)
 
 
 def default_db_path() -> Path:
@@ -413,7 +402,7 @@ def create_note_in_tx(
     _sync_note_links(
         conn, note_id=identifier, revision=1, body_markdown=body, created_at=created_at
     )
-    return _write_result(APPLIED, _note_dict(get_note_view(conn, identifier)))
+    return _write_result(APPLIED, _note_dict(_require_note_view(conn, identifier)))
 
 
 def update_note_in_tx(
@@ -472,7 +461,7 @@ def update_note_in_tx(
         body_markdown=stored_body,
         created_at=updated_at,
     )
-    return _write_result(APPLIED, _note_dict(get_note_view(conn, identifier)))
+    return _write_result(APPLIED, _note_dict(_require_note_view(conn, identifier)))
 
 
 # ---------------------------------------------------------------------------
@@ -623,7 +612,7 @@ def soft_delete_note(
         )
         if deleted != 1:
             raise _conflict(identifier, current_revision)
-        note = _note_dict(get_note_view(conn, identifier))
+        note = _note_dict(_require_note_view(conn, identifier))
         conn.commit()
     return _write_result(APPLIED, note)
 
@@ -752,15 +741,6 @@ def _folder_dict(row: sqlite3.Row, note_count: int) -> dict[str, Any]:
     }
 
 
-def _require_live_note(conn: sqlite3.Connection, identifier: str) -> sqlite3.Row:
-    row = get_note_view(conn, identifier)
-    if row is None:
-        raise NoteError("RESOURCE_NOT_FOUND", "笔记不存在。", 404)
-    if row["deleted_at"] is not None:
-        raise NoteError("RESOURCE_NOT_FOUND", "笔记已删除。", 404)
-    return row
-
-
 # ---------------------------------------------------------------------------
 # Folders
 # ---------------------------------------------------------------------------
@@ -810,7 +790,7 @@ def create_note_folder(
             created_at=timestamp,
             updated_at=timestamp,
         )
-        folder = _folder_dict(get_note_folder(conn, identifier), 0)
+        folder = _folder_dict(_require_note_folder(conn, identifier), 0)
         conn.commit()
     return folder
 
@@ -856,7 +836,7 @@ def rename_note_folder(folder_id: str, *, db_path: Path | str, name: str) -> dic
         ) != 1:
             raise NoteError("RESOURCE_NOT_FOUND", "文件夹不存在。", 404)
         counts = {row["folder_id"]: int(row["note_count"]) for row in count_notes_per_folder(conn)}
-        renamed = _folder_dict(get_note_folder(conn, identifier), counts.get(identifier, 0))
+        renamed = _folder_dict(_require_note_folder(conn, identifier), counts.get(identifier, 0))
         conn.commit()
     return renamed
 
@@ -889,7 +869,7 @@ def delete_note_folder(folder_id: str, *, db_path: Path | str) -> dict[str, Any]
             conn, folder_id=identifier, deleted_at=timestamp, updated_at=timestamp
         ) != 1:
             raise NoteError("RESOURCE_NOT_FOUND", "文件夹不存在。", 404)
-        deleted = _folder_dict(get_note_folder(conn, identifier), 0)
+        deleted = _folder_dict(_require_note_folder(conn, identifier), 0)
         conn.commit()
     return {"status": APPLIED, "folder": deleted, "movedNoteCount": moved}
 
@@ -915,7 +895,7 @@ def move_note_to_folder(
                 raise NoteError("RESOURCE_NOT_FOUND", "文件夹不存在。", 404)
         if _set_note_folder_row(conn, note_id=identifier, folder_id=target) != 1:
             raise NoteError("RESOURCE_NOT_FOUND", "笔记不存在。", 404)
-        note = _one_with_relations(conn, get_note_view(conn, identifier))
+        note = _one_with_relations(conn, _require_note_view(conn, identifier))
         conn.commit()
     return note
 
@@ -1006,7 +986,7 @@ def set_note_tags(
             unlink_note_tag(conn, note_id=identifier, tag_id=tag_id)
         for tag_id in wanted:
             link_note_tag(conn, note_id=identifier, tag_id=tag_id, created_at=timestamp)
-        note = _one_with_relations(conn, get_note_view(conn, identifier))
+        note = _one_with_relations(conn, _require_note_view(conn, identifier))
         conn.commit()
     return note
 
@@ -1043,7 +1023,7 @@ def set_note_goals(
                 raise NoteError(
                     "RESOURCE_NOT_FOUND", "目标不存在。", 404, details={"goalId": goal_id}
                 ) from exc
-        note = _one_with_relations(conn, get_note_view(conn, identifier))
+        note = _one_with_relations(conn, _require_note_view(conn, identifier))
         conn.commit()
     return note
 

@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
-from app.services import learning_unit_service as learning_unit_service  # noqa: PLC0414
+from app.services import learning_unit_service as learning_unit_service
 from app.storage import (
     connection as storage_connection,
 )

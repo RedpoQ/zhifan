@@ -18,61 +18,34 @@ from typing import Any
 
 from app.services import (
     note_service,
-)
-from app.services import (
     study_thread_challenge as challenge_service,
-)
-from app.services import (
     study_thread_challenge_feedback as challenge_feedback_service,
-)
-from app.services import (
     study_thread_practice_pack as practice_pack,
 )
 from app.services.agent_store_sqlite import create_conversation_in_tx
 from app.services.study_thread_bundle import build_thread_bundle, schedule_projection
 from app.services.study_thread_challenge_feedback import model_comment as _model_comment
 from app.services.study_thread_challenge_projection import (
-    get_challenge_submission as get_challenge_submission,  # noqa: PLC0414
-)
-from app.services.study_thread_challenge_projection import (
-    list_practice_questions as list_practice_questions,  # noqa: PLC0414
+    get_challenge_submission as get_challenge_submission,
+    list_practice_questions as list_practice_questions,
 )
 from app.services.study_thread_checkpoints import (
     append_checkpoint_in_tx,
     checkpoint_dict,
 )
 from app.services.study_thread_common import (
-    ALREADY_APPLIED as ALREADY_APPLIED,  # noqa: PLC0414
-)
-from app.services.study_thread_common import (
-    APPLIED as APPLIED,  # noqa: PLC0414
-)
-from app.services.study_thread_common import (
-    DEFAULT_CHECKPOINT_LIMIT as DEFAULT_CHECKPOINT_LIMIT,  # noqa: PLC0414
-)
-from app.services.study_thread_common import (
-    MAX_ANSWER_LENGTH as MAX_ANSWER_LENGTH,  # noqa: PLC0414
-)
-from app.services.study_thread_common import (
-    MAX_ID_LENGTH as MAX_ID_LENGTH,  # noqa: PLC0414
-)
-from app.services.study_thread_common import (
-    MAX_PROMPT_LENGTH as MAX_PROMPT_LENGTH,  # noqa: PLC0414
-)
-from app.services.study_thread_common import (
-    MAX_QUOTE_LENGTH as MAX_QUOTE_LENGTH,  # noqa: PLC0414
-)
-from app.services.study_thread_common import (
-    MAX_SUMMARY_LENGTH as MAX_SUMMARY_LENGTH,  # noqa: PLC0414
-)
-from app.services.study_thread_common import (
-    REUSED as REUSED,  # noqa: PLC0414
-)
-from app.services.study_thread_common import (
-    StudyThreadError as StudyThreadError,  # noqa: PLC0414
-)
-from app.services.study_thread_common import (
+    ALREADY_APPLIED as ALREADY_APPLIED,
+    APPLIED as APPLIED,
+    DEFAULT_CHECKPOINT_LIMIT as DEFAULT_CHECKPOINT_LIMIT,
+    MAX_ANSWER_LENGTH as MAX_ANSWER_LENGTH,
+    MAX_ID_LENGTH as MAX_ID_LENGTH,
+    MAX_PROMPT_LENGTH as MAX_PROMPT_LENGTH,
+    MAX_QUOTE_LENGTH as MAX_QUOTE_LENGTH,
+    MAX_SUMMARY_LENGTH as MAX_SUMMARY_LENGTH,
+    REUSED as REUSED,
+    StudyThreadError as StudyThreadError,
     load_json,
+    now_iso as _now,
     optional_text,
     readable_thread_connection,
     require_id,
@@ -83,47 +56,26 @@ from app.services.study_thread_common import (
     thread_dict,
     writable_thread_connection,
 )
-from app.services.study_thread_common import (
-    now_iso as _now,
-)
 from app.services.study_thread_due_review import (
-    due_review_batch as due_review_batch,  # noqa: PLC0414
-)
-from app.services.study_thread_due_review import (
+    due_review_batch as due_review_batch,
     due_review_for_thread,
-)
-from app.services.study_thread_due_review import (
-    list_due_reviews_for_document as list_due_reviews_for_document,  # noqa: PLC0414
+    list_due_reviews_for_document as list_due_reviews_for_document,
 )
 from app.services.study_thread_practice_pack import (
-    PACK_COMMAND as PACK_COMMAND,  # noqa: PLC0414
-)
-from app.services.study_thread_practice_pack import (
+    PACK_COMMAND as PACK_COMMAND,
     generate_pack_from_model as _pack_model_generation,
-)
-from app.services.study_thread_practice_pack import (
-    get_practice_pack as get_practice_pack,  # noqa: PLC0414
-)
-from app.services.study_thread_practice_pack import (
-    pack_content_fingerprint as _pack_content_fingerprint,  # noqa: F401
-)
-from app.services.study_thread_practice_pack import (
-    pack_receipt_key as _pack_receipt_key,  # noqa: F401
-)
-from app.services.study_thread_practice_pack import (
+    get_practice_pack as get_practice_pack,
+    pack_content_fingerprint as _pack_content_fingerprint,
+    pack_receipt_key as _pack_receipt_key,
     read_pack_inputs as _pack_inputs,
-)
-from app.services.study_thread_practice_pack import (
-    submit_practice_pack_item as submit_practice_pack_item,  # noqa: PLC0414
+    submit_practice_pack_item as submit_practice_pack_item,
 )
 from app.services.study_thread_receipts import (
     fingerprint_payload,
+    fingerprint_payload as _fingerprint,
     replay_receipt,
     require_key,
     store_receipt,
-)
-from app.services.study_thread_receipts import (
-    fingerprint_payload as _fingerprint,  # noqa: F401
 )
 from app.services.study_thread_scope import (
     SOURCE_KIND_CONVERSATION,
@@ -136,16 +88,11 @@ from app.services.study_thread_scope import (
 from app.storage import database as storage_database
 from app.storage.study_thread_repository import (
     UNSET,
+    UnsetType,
     get_current_unit_thread,
-    insert_thread,
-)
-from app.storage.study_thread_repository import (
     get_thread as _get_thread_row,
-)
-from app.storage.study_thread_repository import (
+    insert_thread,
     list_threads as _list_thread_rows,
-)
-from app.storage.study_thread_repository import (
     update_thread as _update_thread_row,
 )
 
@@ -357,7 +304,8 @@ def create_thread(
     # stay there. Every other start creates the thread's conversation below.
     start_conversation = (
         str(normalized_source["conversationId"])
-        if source_kind(normalized_source) == SOURCE_KIND_CONVERSATION
+        if normalized_source is not None
+        and source_kind(normalized_source) == SOURCE_KIND_CONVERSATION
         else None
     )
     identifier = requested_thread or f"thread-{uuid.uuid4().hex}"
@@ -417,7 +365,7 @@ def _require_unit_source(source: Mapping[str, Any] | None) -> dict[str, Any]:
     rule that has no unit to reuse.
     """
     normalized = require_source(source)
-    if source_kind(normalized) != SOURCE_KIND_DOCUMENT:
+    if normalized is None or source_kind(normalized) != SOURCE_KIND_DOCUMENT:
         raise StudyThreadError(
             "INVALID_SOURCE_REF",
             "按资料单元打开需要 documentId 和 learningUnitId。",
@@ -477,6 +425,8 @@ def open_unit_thread(
         if replayed is not None:
             return replayed
         frozen_source = freeze_source(conn, normalized_source)
+        if frozen_source is None:
+            raise StudyThreadError("INVALID_SOURCE_REF", "学习单元来源不可用。")
         existing = get_current_unit_thread(
             conn,
             document_id=frozen_source["documentId"],
@@ -527,12 +477,12 @@ def update_thread(
     db_path: Path | str,
     idempotency_key: str,
     expected_thread_revision: int,
-    title: object = UNSET,
-    problem_statement: object = UNSET,
-    source: object = UNSET,
-    note_id: object = UNSET,
-    checkpoint_summary: object = UNSET,
-    next_action: object = UNSET,
+    title: str | None | UnsetType = UNSET,
+    problem_statement: str | UnsetType = UNSET,
+    source: Mapping[str, Any] | None | UnsetType = UNSET,
+    note_id: str | None | UnsetType = UNSET,
+    checkpoint_summary: str | None | UnsetType = UNSET,
+    next_action: str | None | UnsetType = UNSET,
 ) -> dict[str, Any]:
     identifier = require_id(thread_id, what="学习线程标识")
     key = require_key(idempotency_key)
@@ -630,7 +580,9 @@ def update_thread(
                 )
             },
             source_json=(
-                UNSET if frozen_source is UNSET else source_json(frozen_source)
+                UNSET
+                if isinstance(frozen_source, UnsetType)
+                else source_json(frozen_source)
             ),
             note_id=changes.get("note_id", UNSET),
         )
@@ -659,10 +611,10 @@ def append_checkpoint(
     expected_thread_revision: int,
     entry_kind: str,
     learner_quote: str | None = None,
-    source: object = UNSET,
+    source: Mapping[str, Any] | None | UnsetType = UNSET,
     evidence_quote: str | None = None,
-    checkpoint_summary: object = UNSET,
-    next_action: object = UNSET,
+    checkpoint_summary: str | None | UnsetType = UNSET,
+    next_action: str | None | UnsetType = UNSET,
     note: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Append one confirmed step, optionally appending to the artifact note.
@@ -781,20 +733,20 @@ def append_checkpoint(
                 if not body.strip()
                 else f"{body.rstrip()}\n\n{note_change['appendMarkdown']}"
             )
-            updated = note_service.update_note_in_tx(
+            note_update_result = note_service.update_note_in_tx(
                 conn,
                 str(thread["note_id"]),
                 expected_revision=note_change["expectedRevision"],
                 body_markdown=appended,
                 timestamp=timestamp,
             )
-            updated_note = updated["note"]
+            updated_note = note_update_result["note"]
             note_id = updated_note["id"]
             note_revision = updated_note["revision"]
 
         source_snapshot = (
-            load_json(thread["source_json"], None)
-            if normalized_source is UNSET
+            require_source(load_json(thread["source_json"], None))
+            if isinstance(normalized_source, UnsetType)
             else normalized_source
         )
         checkpoint = append_checkpoint_in_tx(
@@ -804,8 +756,10 @@ def append_checkpoint(
             learner_quote=quote,
             source=source_snapshot,
             evidence_quote=evidence,
-            checkpoint_summary=None if summary is UNSET else summary,
-            next_action=None if action is UNSET else action,
+            checkpoint_summary=(
+                None if isinstance(summary, UnsetType) else summary
+            ),
+            next_action=None if isinstance(action, UnsetType) else action,
             note_id=note_id,
             note_revision=note_revision,
             review_session_id=None,
@@ -873,7 +827,7 @@ def start_challenge(
     expected_thread_revision: int,
     mode: str = "manual",
     prompt_body: str | None = None,
-    target_source: object = UNSET,
+    target_source: Mapping[str, Any] | None | UnsetType = UNSET,
     focus_hint: str | None = None,
     practice_question_id: str | None = None,
     allow_active_reuse: bool = True,

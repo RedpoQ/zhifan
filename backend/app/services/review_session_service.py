@@ -79,12 +79,12 @@ from app.storage.review_session_repository import (
     find_response_by_dedupe_key,
     find_schedule_by_dedupe_key,
     find_session_by_idempotency_key,
-    find_teaching_segment_by_dedupe_key,
+    find_teaching_segment_by_dedupe_key as _find_segment_by_key,
     get_prompt,
     get_response,
     get_schedule,
     get_session as _get_session_row,
-    get_teaching_segment as _get_teaching_segment_row,
+    get_teaching_segment as _get_segment_row,
     insert_feedback,
     insert_hint,
     insert_prompt,
@@ -100,12 +100,16 @@ from app.storage.review_session_repository import (
     list_sessions as _list_sessions,
     list_teaching_segments,
     next_prompt_sequence,
+    require_persisted_row as _r,
     transition_session,
     update_schedule_state,
 )
 
 APPLIED = "applied"
 ALREADY_APPLIED = "already_applied"
+
+
+
 
 #: Required and optional keys per scope kind. Unknown keys are refused instead
 #: of being silently stored: the union is frozen by this table, not by hope.
@@ -360,7 +364,7 @@ def _response_dict(
     }
 
 
-def _teaching_segment_dict(row: sqlite3.Row) -> dict[str, Any]:
+def _segment_dict(row: sqlite3.Row) -> dict[str, Any]:
     return {
         "id": row["id"],
         "sessionId": row["session_id"],
@@ -431,7 +435,7 @@ def _session_dict(
                 for item in responses
             ],
             "teachingSegments": [
-                _teaching_segment_dict(item)
+                _segment_dict(item)
                 for item in list_teaching_segments(conn, row["id"])
             ],
         }
@@ -609,7 +613,7 @@ def record_prompt_in_tx(
         request_fingerprint=fingerprint,
         created_at=timestamp or _now(),
     )
-    return _prompt_dict(find_prompt_by_dedupe_key(conn, key))
+    return _prompt_dict(_r(find_prompt_by_dedupe_key(conn, key), "prompt"))
 
 
 def record_hint_in_tx(
@@ -653,7 +657,7 @@ def record_hint_in_tx(
         request_fingerprint=fingerprint,
         created_at=timestamp or _now(),
     )
-    return _hint_dict(find_hint_by_dedupe_key(conn, key))
+    return _hint_dict(_r(find_hint_by_dedupe_key(conn, key), "hint"))
 
 
 def hints_for_prompt_in_tx(
@@ -741,7 +745,7 @@ def record_response_in_tx(
         request_fingerprint=fingerprint,
         created_at=timestamp or _now(),
     )
-    return _response_dict(find_response_by_dedupe_key(conn, key))
+    return _response_dict(_r(find_response_by_dedupe_key(conn, key), "response"))
 
 
 # ---------------------------------------------------------------------------
@@ -1195,7 +1199,7 @@ def record_feedback(
             request_fingerprint=payload_fingerprint,
             created_at=_now(),
         )
-        payload = _feedback_dict(find_feedback_by_dedupe_key(conn, key))
+        payload = _feedback_dict(_r(find_feedback_by_dedupe_key(conn, key), "feedback"))
         conn.commit()
     return {"status": APPLIED, "feedback": payload}
 
@@ -1266,18 +1270,18 @@ def open_teaching_segment(
                 "只有进行中的复习会话可以转入教学。",
                 409,
             )
-        prior = find_teaching_segment_by_dedupe_key(conn, key)
+        prior = _find_segment_by_key(conn, key)
         if prior is not None:
             if prior["request_fingerprint"] != payload_fingerprint:
                 raise ReviewSessionError(
                     "IDEMPOTENCY_CONFLICT", "同一记录标识不能写入不同的教学片段。", 409
                 )
-            payload = _teaching_segment_dict(prior)
+            payload = _segment_dict(prior)
             conn.rollback()
             return {"status": ALREADY_APPLIED, "segment": payload}
         open_row = find_open_teaching_segment(conn, session_id)
         if open_row is not None:
-            payload = _teaching_segment_dict(open_row)
+            payload = _segment_dict(open_row)
             conn.rollback()
             return {"status": "already_open", "segment": payload}
         now = _now()
@@ -1297,7 +1301,7 @@ def open_teaching_segment(
             created_at=now,
             updated_at=now,
         )
-        payload = _teaching_segment_dict(find_teaching_segment_by_dedupe_key(conn, key))
+        payload = _segment_dict(_r(_find_segment_by_key(conn, key), "segment"))
         conn.commit()
     return {"status": APPLIED, "segment": payload}
 
@@ -1320,11 +1324,11 @@ def close_teaching_segment(
     with connection(Path(db_path)) as conn:
         conn.execute("BEGIN IMMEDIATE")
         session = _require_session(conn, session_id)
-        row = _get_teaching_segment_row(conn, segment_id)
+        row = _get_segment_row(conn, segment_id)
         if row is None or str(row["session_id"]) != session_id:
             raise ReviewSessionError("RESOURCE_NOT_FOUND", "教学片段不存在。", 404)
         if row["state"] == "closed":
-            payload = _teaching_segment_dict(row)
+            payload = _segment_dict(row)
             resumed = _session_dict(conn, session, include_records=True)
             conn.rollback()
             return {"status": "already_closed", "segment": payload, "session": resumed}
@@ -1336,7 +1340,7 @@ def close_teaching_segment(
             raise ReviewSessionError(
                 "REVISION_CONFLICT", "教学片段状态已变化，请重新读取。", 409
             )
-        payload = _teaching_segment_dict(_get_teaching_segment_row(conn, segment_id))
+        payload = _segment_dict(_r(_get_segment_row(conn, segment_id), "segment"))
         resumed = _session_dict(conn, session, include_records=True)
         conn.commit()
     return {"status": APPLIED, "segment": payload, "session": resumed}
@@ -1465,7 +1469,7 @@ def schedule_next_check(
             created_at=now,
             updated_at=now,
         )
-        payload = _schedule_dict(find_schedule_by_dedupe_key(conn, key))
+        payload = _schedule_dict(_r(find_schedule_by_dedupe_key(conn, key), "schedule"))
         conn.commit()
     return {"status": APPLIED, "schedule": payload, "suggestion": suggestion}
 
@@ -1578,7 +1582,7 @@ def update_schedule(
             raise ReviewSessionError(
                 "REVISION_CONFLICT", "检查建议已变化，请重新读取。", 409
             )
-        payload = _schedule_dict(get_schedule(conn, schedule_id))
+        payload = _schedule_dict(_r(get_schedule(conn, schedule_id), "schedule"))
         conn.commit()
     return payload
 

@@ -65,6 +65,7 @@ from app.services.study_thread_scope import require_source, source_json, source_
 from app.storage.repositories import get_question
 from app.storage.study_thread_repository import (
     UNSET,
+    UnsetType,
     find_active_challenge,
     find_challenge_by_prompt,
     get_challenge,
@@ -242,7 +243,7 @@ def start_challenge(
     expected_thread_revision: int,
     mode: str = "manual",
     prompt_body: str | None = None,
-    target_source: object = UNSET,
+    target_source: Mapping[str, Any] | None | UnsetType = UNSET,
     focus_hint: str | None = None,
     practice_question_id: str | None = None,
     allow_active_reuse: bool = True,
@@ -310,7 +311,11 @@ def start_challenge(
         )
     else:
         body = None
-    normalized_target = UNSET if target_source is UNSET else require_source(target_source)
+    normalized_target = (
+        UNSET
+        if isinstance(target_source, UnsetType)
+        else require_source(target_source)
+    )
     focus = optional_text(
         focus_hint,
         code="INVALID_CHALLENGE",
@@ -327,7 +332,7 @@ def start_challenge(
             "promptBody": body,
             "practiceQuestionId": bound_question_id,
             "targetSource": None
-            if normalized_target is UNSET
+            if isinstance(normalized_target, UnsetType)
             else normalized_target,
             "focusHint": focus,
         }
@@ -423,7 +428,7 @@ def start_challenge(
         )
         target = (
             load_json(thread["source_json"], None)
-            if normalized_target is UNSET
+            if isinstance(normalized_target, UnsetType)
             else normalized_target
         )
         challenge_id = f"thread-challenge-{uuid.uuid4().hex}"

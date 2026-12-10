@@ -513,7 +513,7 @@
       "I001": 1
     },
     "app/services/study_thread_challenge.py": {
-      "E501": 4,
+      "E501": 3,
       "I001": 1,
       "SIM102": 1
     },

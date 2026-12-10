@@ -15,6 +15,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal, TypedDict
@@ -340,7 +341,7 @@ class ObservationContext(TypedDict):
     observationKind: Literal["unknown", "performance", "skip", "self_report"]
     instrumentSnapshotId: str
     legacyReconstruction: bool
-    scorer: dict[str, str | None]
+    scorer: dict[str, str | int | None]
     evaluationCriterion: str | dict[str, Any]
     limitations: list[str]
     assistance: Literal["unknown"]
@@ -351,6 +352,16 @@ class ObservationContext(TypedDict):
     transfer: Literal["unknown"]
 
 
+class ChoiceSelectionContext(TypedDict):
+    criterion: str
+    criterionVersion: int
+    artifactId: str
+    revision: int
+    componentId: str
+    selectedOptionKeys: list[str]
+    selectedOptionTexts: list[str]
+
+
 class CapturedObservationContext(ObservationContext, total=False):
     rawSubmission: dict[str, Any]
     deliveredInstrument: dict[str, Any]
@@ -359,6 +370,9 @@ class CapturedObservationContext(ObservationContext, total=False):
     performanceResult: str | None
     provenance: str
     semanticsReconstruction: bool
+    appDeliveryFacts: Mapping[str, str | None]
+    reviewContext: dict[str, Any]
+    choiceSelection: ChoiceSelectionContext
 
 
 def observation_context(snapshot: dict[str, Any], *, legacy: bool, familiar: bool = False) -> CapturedObservationContext:
@@ -401,9 +415,9 @@ def upgrade_observation_context(context: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def learner_observation(context: dict[str, Any]) -> dict[str, Any]:
+def learner_observation(context: Mapping[str, Any]) -> dict[str, Any]:
     """Explicit allowlist: never serialize snapshot, raw answers or criteria."""
-    context = upgrade_observation_context(context)
+    context = upgrade_observation_context(dict(context))
     return {key: context.get(key) for key in (
         "observationKind", "instrumentSnapshotId", "criterionApplicable",
         "scorerRan", "performanceResult", "provenance", "legacyReconstruction",

@@ -819,7 +819,20 @@ docs_checks() {
 }
 
 backend_lint() {
-  bash "$ROOT/scripts/backend-python.sh" "$ROOT/scripts/check_ruff_baseline.py"
+  bash "$ROOT/scripts/backend-python.sh" "$ROOT/scripts/check_ruff_baseline.py" || return $?
+  bash "$ROOT/scripts/backend-python.sh" -m mypy \
+    --follow-imports=silent \
+    --show-error-codes \
+    app/storage/database.py \
+    app/storage/write_scope.py \
+    app/storage/repositories.py \
+    app/services/answer_service.py \
+    app/services/document_ingestion.py \
+    app/services/note_service.py \
+    app/services/review_session_service.py \
+    app/services/study_thread_service.py \
+    app/services/review_session_errors.py \
+    app/services/agent/run_errors.py
 }
 
 backend_targeted() {
@@ -895,6 +908,7 @@ render_plan | tee -a "$LOG"
 # agents can no longer start three full paths at once.
 if [ "$RUN_BACKEND" -eq 1 ] || [ "$RUN_FRONTEND" -eq 1 ] || [ "$RUN_DESKTOP" -eq 1 ]; then
   acquire_slot verify "$VERIFY_SLOTS" 8 "heavy verification"
+  step "new Python comments policy" python3 "$ROOT/scripts/check_new_python_comments.py" --base "${BASE:-origin/main}"
 fi
 
 [ "$RUN_DOCS" -eq 0 ] || step "docs whitespace + links" docs_checks

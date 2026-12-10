@@ -15,7 +15,7 @@ from app.models.answer_submission import (
     EVIDENCE_HINT_DEPENDENCY,
     HINT_DEPENDENCY_ERROR_REASON,
     HINT_DEPENDENCY_MISSING_POINT,
-    AnswerIdempotencyConflict,  # noqa: F401 - public compatibility export
+    AnswerIdempotencyConflict,
     submission_fingerprint,
 )
 from app.models.choice_criterion import (
@@ -51,7 +51,7 @@ from app.services.frozen_retrieval import (
     retrieval_evaluation,
 )
 from app.services.release_projection_service import (
-    ReleaseReviewCardError,  # noqa: F401 - public compatibility export
+    ReleaseReviewCardError,
     record_answer_for_release_in_connection,
 )
 from app.services.retrieval_contract import DELIVERY_FACTS, evaluate_text
@@ -669,7 +669,7 @@ def submit_answer_in_connection(
     if review_context is not None:
         # Persisted so hint replay recomputes the same fingerprint.
         context["reviewContext"] = review_context
-    if resolved_choice is not None:
+    if resolved_choice is not None and choice_selection is not None:
         # The selection is recorded as its own fact: which keys this card's verified
         # option set received. No correct key is stored here.
         context["choiceSelection"] = {

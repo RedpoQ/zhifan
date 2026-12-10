@@ -24,6 +24,14 @@ from __future__ import annotations
 import sqlite3
 from collections.abc import Sequence
 
+
+def require_persisted_row(
+    row: sqlite3.Row | None, resource: str
+) -> sqlite3.Row:
+    if row is None:
+        raise RuntimeError(f"Persisted review {resource} could not be read back")
+    return row
+
 # ---------------------------------------------------------------------------
 # review_sessions
 # ---------------------------------------------------------------------------
