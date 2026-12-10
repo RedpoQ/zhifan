@@ -295,10 +295,13 @@ $ grep -n "tauri::command" -A2 frontend/src-tauri/src/lib.rs | grep -c "tauri::c
 | N11 | `path` 前缀由宿主与 worker 双方校验 | §8 | **沿用** | A1 |
 | N12 | capability 只对 `main` 窗口开放；不提供任意命令执行入口 | §8 | **变化** | MyGo 的权限模型取代 Tauri capability（C2）。**不变量**：不得因为迁移而出现可被渲染进程传入目标的通用执行/打开入口 |
 
-**协议本身需要一次治理变更**（不在本任务范围，另开 Issue）：§8 的白名单只列 6 条命令
-（`DESKTOP_IPC_PROTOCOL.md:151-155`），实现注册了 11 条（`lib.rs:3161-3173`）。新增的 5 条
-（诊断 2 + 前端事件 2 + 预览 1）分别由 `DIAGNOSTIC_LOGS.md` 与 `EXPLAINER_HTML_EXPORT.md` 定义，
-但冻结协议未收录。M2 必须让协议与绑定表一致，且只能通过治理流程改。
+**该协议治理变更已由 #638 完成**（2026-12-10）：§8 已按实现同步，改成三层——不变量（§8.1）、
+权威枚举（§8.2，11 条命令 + 第 12 条 `set_window_title` 豁免）、变更记录（§8.3）；新增的 5 条
+（诊断 2 + 前端事件 2 + 预览 1）由 `DIAGNOSTIC_LOGS.md` 与 `EXPLAINER_HTML_EXPORT.md` 定义，现已收录。
+现行注册点是 `desktop/main.go:79` 的 `mygo.BindAs("Desktop", &DesktopService{})`，绑定的是
+`desktop/service.go`、`desktop/service_stubs_desktop.go`、`desktop/service_stubs_worker.go` 的导出方法。
+**N11/N12 的不变量不变**：`path` 仍由宿主与 worker 双方各自校验，仍不提供可被渲染进程
+传入目标的通用执行/打开入口。
 
 ## 5. 绑定契约表
 

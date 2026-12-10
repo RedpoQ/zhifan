@@ -1,9 +1,11 @@
 # DESKTOP IPC PROTOCOL V1
 
 > 状态：FROZEN（2026-11-03）。基线：`chore/r1-integration-v1` @ `436d803`。
-> 本文件是 React ⇄ Rust ⇄ Python 的唯一通信合同。实现与测试以本文件为准；
-> 修改它会改变放行条件与检查范围，按 `AGENTS.md` §Review 的「治理元变更」规则处理；
-> 该节与 `docs/REVIEW_POLICY.md` 的冲突按 `docs/README.md` §7 临时处置。
+> 本文件是 React ⇄ 宿主 ⇄ Python 的唯一通信合同。实现与测试以本文件为准。
+> **宿主实现已由 Tauri/Rust 换成 MyGo/Go**（自 #663，`desktop/`）：**协议帧、超时、取消与终态语义
+> 未变，`protocol: 1` 不变**；命令注册点见 §8.2。
+> 修改它会改变放行条件与检查范围，按 `docs/REVIEW_POLICY.md` §2 的「治理元变更」规则处理；
+> 与该节不一致的冲突按 `docs/README.md` §7 的冲突处置执行。
 
 ## 1. 范围
 
