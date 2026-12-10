@@ -37,29 +37,21 @@ from app.storage import database as storage_database
 from app.storage.activity_repository import (
     find_external_record_by_dedupe_key,
     find_observation_by_dedupe_key,
+    get_activity as _get_activity_row,
     get_document_current_revision,
+    get_external_learning_record as _get_external_record_row,
     get_learning_unit_revision,
+    get_observation as _get_observation_row,
     insert_activity,
     insert_external_learning_record,
     insert_learning_observation,
     link_activity_goal,
     link_activity_resource,
     list_activity_goals,
+    list_activity_observations as _list_activity_observations,
     list_activity_resources,
     list_legacy_attempt_refs,
     update_activity_completion,
-)
-from app.storage.activity_repository import (
-    get_activity as _get_activity_row,
-)
-from app.storage.activity_repository import (
-    get_external_learning_record as _get_external_record_row,
-)
-from app.storage.activity_repository import (
-    get_observation as _get_observation_row,
-)
-from app.storage.activity_repository import (
-    list_activity_observations as _list_activity_observations,
 )
 from app.storage.database import (
     connection,

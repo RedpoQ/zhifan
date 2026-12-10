@@ -40,3 +40,6 @@ target-version = "py312"
 
 [tool.ruff.lint]
 select = ["E9", "F821", "F823"]
+
+[tool.ruff.lint.isort]
+combine-as-imports = true

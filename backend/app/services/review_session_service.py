@@ -72,8 +72,6 @@ from app.storage.note_repository import get_note, get_note_revision
 from app.storage.repositories import get_learning_unit
 from app.storage.review_session_repository import (
     close_teaching_segment as _close_teaching_segment,
-)
-from app.storage.review_session_repository import (
     find_feedback_by_dedupe_key,
     find_hint_by_dedupe_key,
     find_open_teaching_segment,
@@ -85,6 +83,8 @@ from app.storage.review_session_repository import (
     get_prompt,
     get_response,
     get_schedule,
+    get_session as _get_session_row,
+    get_teaching_segment as _get_teaching_segment_row,
     insert_feedback,
     insert_hint,
     insert_prompt,
@@ -95,23 +95,13 @@ from app.storage.review_session_repository import (
     list_hints,
     list_prompts,
     list_responses,
+    list_schedules as _list_schedules,
     list_session_feedbacks,
+    list_sessions as _list_sessions,
     list_teaching_segments,
     next_prompt_sequence,
     transition_session,
     update_schedule_state,
-)
-from app.storage.review_session_repository import (
-    get_session as _get_session_row,
-)
-from app.storage.review_session_repository import (
-    get_teaching_segment as _get_teaching_segment_row,
-)
-from app.storage.review_session_repository import (
-    list_schedules as _list_schedules,
-)
-from app.storage.review_session_repository import (
-    list_sessions as _list_sessions,
 )
 
 APPLIED = "applied"
