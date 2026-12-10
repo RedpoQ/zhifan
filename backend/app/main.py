@@ -12,15 +12,15 @@ from app.api.router import api_router, install_deferred_routes
 from app.models.schemas import HealthResponse
 from app.services import desktop_config_service
 from app.services.model_access import ModelUnavailable
-from app.storage.history import SupersededScopeError
+from app.static_paths import resolve_frontend_path
 from app.storage.database import (
     get_default_database_path,
     guard_missing_database_startup,
     infer_data_dir_from_db_path,
     init_database,
 )
+from app.storage.history import SupersededScopeError
 from app.version import get_version
-from app.static_paths import resolve_frontend_path
 
 logger = logging.getLogger(__name__)
 

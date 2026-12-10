@@ -9,11 +9,11 @@ from app.models.learning_unit_status import UNIT_STATUS_ACTIVE
 
 from .history import (
     REVIEW_TASK_SELECT,
+    ensure_instrument_snapshot,
+    instrument_snapshot_v2,
     list_current_learning_units,
     list_current_review_tasks,
     list_current_weakness_items,
-    ensure_instrument_snapshot,
-    instrument_snapshot_v2,
     observation_context,
     require_current_question,
     require_current_unit,

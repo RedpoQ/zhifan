@@ -6,7 +6,6 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-
 ProviderId = Literal["deepseek", "mimo"]
 ConfigState = Literal["unconfigured", "configured", "connected", "failed"]
 ModelSource = Literal["remote", "builtin"]

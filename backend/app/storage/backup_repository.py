@@ -25,7 +25,6 @@ from typing import Any
 
 from .database import get_readonly_connection
 
-
 _FTS_SHADOW_SUFFIXES = ("_data", "_idx", "_content", "_docsize", "_config")
 
 

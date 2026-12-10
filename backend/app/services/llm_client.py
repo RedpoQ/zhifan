@@ -18,7 +18,6 @@ from app.services import model_call_record
 from app.services.model_budget import Budget
 from app.services.provider_headers import request_headers
 
-
 # ---------------------------------------------------------------------------
 # 错误层级
 # ---------------------------------------------------------------------------

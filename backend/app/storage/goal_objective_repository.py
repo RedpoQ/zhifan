@@ -6,8 +6,8 @@ resolve live material, infer learner state, or select a latest Objective.
 from __future__ import annotations
 
 import sqlite3
-from contextlib import contextmanager
 from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 
 
 @contextmanager

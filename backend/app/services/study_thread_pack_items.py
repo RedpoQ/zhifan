@@ -24,7 +24,6 @@ from app.models.question_delivery import (
 from app.services import answer_service, question_service
 from app.services.study_thread_common import StudyThreadError
 
-
 PACK_KIND_TRUE_FALSE = "true_false"
 PACK_KIND_SINGLE_CHOICE = "single_choice"
 PACK_KINDS: tuple[str, ...] = (PACK_KIND_TRUE_FALSE, PACK_KIND_SINGLE_CHOICE)

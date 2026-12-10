@@ -22,14 +22,14 @@ from app.services.release_projection_service import (
 from app.storage import (
     connection,
     insert_question,
-    readonly_connection,
     insert_recall_review_task,
     insert_recall_review_validation_attempt,
+    readonly_connection,
     update_recall_review_task_completed,
 )
 from app.storage.history import (
-    is_source_bound_recall,
     is_self_checked_task,
+    is_source_bound_recall,
     list_attempt_summaries,
     require_revision,
 )

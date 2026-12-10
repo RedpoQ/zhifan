@@ -13,7 +13,6 @@ from app.services.review_session_service import ReviewSessionError
 from app.storage.database import connection, get_readonly_connection
 from app.storage.study_thread_repository import get_thread as _get_thread_row
 
-
 APPLIED = "applied"
 ALREADY_APPLIED = "already_applied"
 REUSED = "reused"

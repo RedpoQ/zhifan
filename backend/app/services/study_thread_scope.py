@@ -31,17 +31,16 @@ import json
 import sqlite3
 from typing import Any, Mapping
 
+from app.services.source_traceability import revision_is_readable
 from app.services.study_thread_common import (
     MAX_ID_LENGTH,
     StudyThreadError,
     load_json,
     require_text,
 )
-from app.services.source_traceability import revision_is_readable
 from app.storage.agent_repository import get_conversation
 from app.storage.repositories import get_learning_unit
 from app.storage.study_thread_repository import revision_is_locatable
-
 
 DOCUMENT_SOURCE_FIELDS: tuple[str, ...] = (
     "documentId",
