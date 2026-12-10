@@ -19,7 +19,7 @@
 
 - 在任务 worktree 执行 `VERIFY_BROWSER=1 bash scripts/verify-backend-flow.sh`。
 - 后端 `127.0.0.1:3187`，Vite `127.0.0.1:4173`，使用本次 scratch 数据和 HOME。
-- 浏览器为全新 Playwright context，不读取用户浏览器 profile。
+- 浏览器为 ego（默认）驱动，每个阶段一个本次新建并删掉的专用 profile，不读取用户自己的 profile；ego 不可用时才退回 Playwright 新 context。
 - 默认样本是一份小型 Markdown；导入后生成真实学习单元。
 - 无 Agent 运行时、Provider 或凭据。Coach 只验证真实不可用状态，不发送付费请求。
 - 一次只运行一个实例；端口冲突时停止并报告 `BLOCKED`，不要结束他人进程。
@@ -35,7 +35,8 @@
   自由探索旅程走 `node frontend/scripts/check-free-journey-browser.mjs`（见 [F-06](./free-journey.md)）。
   桌面 IPC 传输另有一个不依赖 GUI 的驱动，见 [F-07](./ipc-journey.md)。
 - 两个驱动都包含一次后端进程重启恢复：同一隔离数据根与端口上停掉并重启后端，再用新浏览器会话
-  从正常入口重开原线程，核对同一资源 ID、同一 revision，且线程与记录数不增。
+  从正常入口重开原线程，核对同一资源 ID、同一 revision，且线程与记录数不增。资料驱动还要求两阶段
+  的后端 PID 与浏览器 profile 都不同（`evidence-path.txt`、`ego-profile-<phase>.json`）。
 
 ## 功能索引
 

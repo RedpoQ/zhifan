@@ -32,7 +32,7 @@ Preconditions:
 - **编辑草稿。** 在 `getByLabel('作品笔记正文')` 输入合成正文，记录输入值。等待 `draft-save-status` 为「已自动保存」，保存动作日志和 `07-draft-saved.png`。
 - **刷新重读。** 刷新同一 `/threads/:threadId`，断言正文完全相同。保存 `08-draft-restored.png`。
 - **第二入口重读。** 访问 `/threads`，点击同名线程链接，再次断言正文。保存 `10-thread-reopened.png`。
-- **后端重启恢复。** `VERIFY_BROWSER=1 bash scripts/verify-backend-flow.sh` 在资料旅程通过后停掉本次后端进程，用同一隔离数据根、HOME 与端口起新进程（`restart.txt` 记录前后 PID），再跑第二个驱动进程：新浏览器会话从 `/threads` 点回原线程，核对草稿正文与 `artifactNoteState.note.revision` 与重启前相同、`study_threads` 仍为 1；再对同一单元点「开始学习」，仍回到原线程。保存 `11-thread-reopened-after-restart.png`、`12-draft-restored-after-restart.png`、`13-same-thread-after-restart.png`，并保留 `browser-result-restart.json`、`doctor-after-restart.txt`、`health-after-restart.json`。
+- **后端重启恢复。** `VERIFY_BROWSER=1 bash scripts/verify-backend-flow.sh` 在资料旅程通过后停掉本次后端进程，用同一隔离数据根、HOME 与端口起新进程（`restart.txt` 记录前后 PID，`evidence-path.txt` 记录 `backend_pid_before/after` 与 `data_root`），再跑第二个驱动进程：**新的专用浏览器 profile**（两阶段各自的 `ego-profile-primary.json` / `ego-profile-restart.json` 的 `profileId` 必须不同）从 `/threads` 点回原线程，核对草稿正文与 `artifactNoteState.note.revision` 与重启前相同、`study_threads` 仍为 1；再对同一单元点「开始学习」，仍回到原线程。保存 `11-thread-reopened-after-restart.png`、`12-draft-restored-after-restart.png`、`13-same-thread-after-restart.png`，并保留 `browser-result-restart.json`、`doctor-after-restart.txt`、`health-after-restart.json`。
 - **服务端证据。** 从 scratch DB 只读查询该线程 `note_id` 对应最新 `note_revisions.body_markdown`，确认与输入一致；`note_revisions` 数量应随保存增长。
 - **线程目标。** 点击「调整任务/下一步」，修改下一步约定，点击「保存线程目标」；刷新并读取线程 bundle，核对新值。
 - **布局持久化。** 在 `/learning` 打开两个内容、向右分屏、切换焦点；等待同步后刷新，核对 pane/tab 结构和服务端 workspace snapshot revision。
@@ -42,6 +42,8 @@ Preconditions:
 ## Gotchas
 
 - localStorage 草稿恢复只证明浏览器本地恢复。必须同时核对服务端最新 revision 才能宣称持久化。
+- 两阶段共用同一个浏览器 profile 时，重启阶段的草稿可能来自 localStorage，整个恢复不被采信。两阶段必须各自一个新建专用 profile（驱动自动建与删），并把两份 `ego-profile-<phase>.json` 的 id 写成不同值。
+- `--profile real` / `VERIFY_PROFILE=real` 的跑法保留给需要登录态的 dogfood，但它不是隔离证据（`browser_profile_isolated=NO`），不能用来支持本功能文件的 `VERIFIED` 结论。
 - Recall 回答草稿明确不跨刷新恢复；`/study` 和 `/review` 草稿是组件状态。期待这些草稿跨刷新恢复时标 `PARTIAL`，不是产品 bug 的自动判定。
 - Coach 消息在 SQLite，`zhifan.agent-session` 只存 conversation/run/context 标识；不能靠 localStorage 证明对话持久化。
 - 工作区中央复习 tab 是只读预览，草稿可能随快照保存，但不能提交。
@@ -53,6 +55,6 @@ Preconditions:
 ## 状态
 
 - 线程草稿刷新与列表重开：`VERIFIED`。
-- 后端进程重启恢复（同一数据根、新浏览器会话）：`VERIFIED`（`11`–`13` 与 `browser-result-restart.json`）。
+- 后端进程重启恢复（同一数据根、新浏览器会话与新专用 profile）：`VERIFIED`（`11`–`13` 与 `browser-result-restart.json`）。
 - 冲突、布局、Coach 历史、学习事实：`NOT RUN`。
 - 真实跨日与 Windows 原生桌面：`NOT RUN`。

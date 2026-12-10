@@ -6,8 +6,11 @@
 # Drive   -> upload a document, list its learning units, read the first unit
 #            VERIFY_BROWSER=1 adds the real UI import -> thread -> draft -> reload path,
 #            then restarts this backend on the same isolated data root and reopens
-#            the thread in a new browser session (restart recovery)
-# Evidence-> response bodies, row counts, browser artifacts, and disk state
+#            the thread in a new browser session (restart recovery). Each phase gets
+#            its own dedicated browser profile; the run only counts as isolated
+#            evidence when those two profiles really differ (#529).
+# Evidence-> response bodies, row counts, browser artifacts, disk state, and
+#            evidence-path.txt (backend PIDs, data root, per-phase profile ids)
 # Cleanup -> stop only the processes this script started; evidence stays under .logs/
 #
 # ZHIFAN_IPC_DATA_DIR and HOME point beneath this run's evidence directory.
@@ -51,6 +54,8 @@ PYTHON="${VERIFY_PYTHON:-$ROOT/backend/.venv/bin/python}"
 PORT="${VERIFY_PORT:-3187}"
 UI_PORT="${VERIFY_UI_PORT:-4173}"
 BROWSER_MODE="${VERIFY_BROWSER:-0}"
+PROFILE_MODE="${VERIFY_PROFILE:-clean}"
+DRIVER_MODE="${VERIFY_DRIVER:-auto}"
 RUN_ID="$(date +%Y%m%d-%H%M%S)-$$"
 EVIDENCE="$ROOT/.logs/verify-backend-flow/$RUN_ID"
 SCRATCH="$EVIDENCE/repo"
@@ -83,6 +88,8 @@ trap cleanup EXIT INT TERM
 [ -x "$PYTHON" ] || fail "backend/.venv/bin/python missing; see docs/TEST_GATE.md"
 [ -f "$ROOT/VERSION.json" ] || fail "VERSION.json missing at the repository root"
 case "$BROWSER_MODE" in 0|1) ;; *) fail "VERIFY_BROWSER must be 0 or 1" ;; esac
+case "$PROFILE_MODE" in clean|real) ;; *) fail "VERIFY_PROFILE must be clean or real" ;; esac
+case "$DRIVER_MODE" in auto|ego|playwright) ;; *) fail "VERIFY_DRIVER must be ego or playwright" ;; esac
 case "$PORT" in
   8010|5173|3199|4173) fail "port $PORT is reserved for acceptance/UI runs; pick another" ;;
 esac
@@ -121,6 +128,8 @@ UNTRACKED_SHA="$(git -C "$ROOT" ls-files --others --exclude-standard -z | sort -
   echo "root=$ROOT"
   echo "scratch=$SCRATCH"
   echo "browser_mode=$BROWSER_MODE"
+  echo "browser_profile=$PROFILE_MODE"
+  echo "browser_driver=$DRIVER_MODE"
   echo "version=$EXPECTED_VERSION"
   echo "sha=$EXPECTED_SHA"
   echo "worktree_diff_sha256=$WORKTREE_DIFF_SHA"
@@ -251,7 +260,8 @@ if [ "$BROWSER_MODE" = "1" ]; then
   run_drive primary "$EVIDENCE/browser.log"
   DOC_ID="$(jq -r '.documentId // empty' "$EVIDENCE/browser-result.json")"
   UNIT_ID="$(jq -r '.unitId // empty' "$EVIDENCE/browser-result.json")"
-  jq -e '.result == "PASS" and .draftRestored == true' "$EVIDENCE/browser-result.json" >/dev/null || fail "browser proof is incomplete"
+  jq -e '(.result == "PASS" or .result == "INCOMPLETE") and .draftRestored == true' \
+    "$EVIDENCE/browser-result.json" >/dev/null || fail "browser assertions did not complete"
 
   # --- Restart: same data root, new backend process, new browser session ----
   restart_backend
@@ -262,13 +272,64 @@ if [ "$BROWSER_MODE" = "1" ]; then
     fail "the restarted backend does not report the expected service/version"
   bash "$0" --doctor "$EVIDENCE" | tee "$EVIDENCE/doctor-after-restart.txt"
   run_drive restart "$EVIDENCE/browser-restart.log"
-  jq -e '.result == "PASS" and .draftRestored == true and .threadListUnchanged == true and .startStillIdempotent == true' \
+  jq -e '(.result == "PASS" or .result == "INCOMPLETE") and .draftRestored == true and .threadListUnchanged == true and .startStillIdempotent == true' \
     "$EVIDENCE/browser-result-restart.json" >/dev/null ||
-    fail "restart recovery proof is incomplete; see $EVIDENCE/browser-result-restart.json"
+    fail "restart recovery assertions did not complete; see $EVIDENCE/browser-result-restart.json"
   jq -e --arg thread "$(jq -r '.threadId' "$EVIDENCE/browser-result.json")" --arg revision "$(jq -r '.noteRevision' "$EVIDENCE/browser-result.json")" \
     '.threadId == $thread and (.noteRevision | tostring) == $revision' \
     "$EVIDENCE/browser-result-restart.json" >/dev/null ||
     fail "the restart re-entered a different thread or a different draft revision"
+
+  # --- Evidence path: the two phases must be provable independently (#529) ---
+  # The restart only proves server-side recovery if the backend process really
+  # changed, the data root did not, and the second browser session did not inherit
+  # the first one's profile. A shared clean profile hides a backend that lost the
+  # draft, because localStorage would restore it and look like a pass.
+  PATH_PROOF="$EVIDENCE/evidence-path.txt"
+  : >"$PATH_PROOF"
+  note() { echo "$*" | tee -a "$PATH_PROOF"; }
+  PID_BEFORE="$(sed -n 's/^previous_server_pid=//p' "$EVIDENCE/restart.txt")"
+  PID_AFTER="$(sed -n 's/^server_pid=//p' "$EVIDENCE/restart.txt")"
+  [ -n "$PID_BEFORE" ] && [ -n "$PID_AFTER" ] && [ "$PID_BEFORE" != "$PID_AFTER" ] ||
+    fail "restart evidence does not show a replaced backend process: previous=${PID_BEFORE:-<missing>} current=${PID_AFTER:-<missing>}; see $EVIDENCE/restart.txt"
+  [ "$(sed -n 's/^data=//p' "$EVIDENCE/restart.txt")" = "$SCRATCH/data" ] ||
+    fail "the restarted backend did not reuse this run's isolated data root; see $EVIDENCE/restart.txt"
+  [ "$(sed -n 's/^home=//p' "$EVIDENCE/restart.txt")" = "$EVIDENCE/home" ] ||
+    fail "the restarted backend did not reuse this run's isolated HOME; see $EVIDENCE/restart.txt"
+  note "backend_pid_before=$PID_BEFORE"
+  note "backend_pid_after=$PID_AFTER"
+  note "data_root=$SCRATCH/data"
+  DRIVER_USED="$(jq -r '.driver // empty' "$EVIDENCE/browser-result-restart.json")"
+  note "browser_driver=$DRIVER_USED"
+  if [ "$PROFILE_MODE" = "real" ]; then
+    note "browser_profile_mode=real"
+    note "browser_profile_isolated=NO"
+    echo "NOTE: real profile run — browser state is not isolated, so this run is dogfood evidence, not isolated acceptance evidence." >&2
+  elif [ "$DRIVER_USED" != "ego" ]; then
+    note "browser_profile_mode=$PROFILE_MODE"
+    note "browser_profile_isolated=NO"
+    echo "NOTE: driver is ${DRIVER_USED:-<unknown>}, so no per-phase profile evidence exists; this run cannot be counted as isolated ego evidence." >&2
+  else
+    PRIMARY_PROFILE="$EVIDENCE/ego-profile-primary.json"
+    RESTART_PROFILE="$EVIDENCE/ego-profile-restart.json"
+    [ -f "$PRIMARY_PROFILE" ] || fail "ego primary phase wrote no $PRIMARY_PROFILE"
+    [ -f "$RESTART_PROFILE" ] || fail "ego restart phase wrote no $RESTART_PROFILE"
+    for profile_file in "$PRIMARY_PROFILE" "$RESTART_PROFILE"; do
+      jq -e '.mode == "clean" and ((.id // "") | length > 0) and ((.name // "") | length > 0)' "$profile_file" >/dev/null ||
+        fail "profile evidence is not a named clean profile: $profile_file"
+      jq -e '.cleanup.deleted == true' "$profile_file" >/dev/null ||
+        fail "the dedicated profile this phase created was not released: $profile_file"
+    done
+    ID_PRIMARY="$(jq -r '.id' "$PRIMARY_PROFILE")"
+    ID_RESTART="$(jq -r '.id' "$RESTART_PROFILE")"
+    [ "$ID_PRIMARY" != "$ID_RESTART" ] ||
+      fail "both phases ran in browser profile $ID_PRIMARY; the restart recovery would not prove server-side state"
+    note "browser_profile_mode=clean"
+    note "browser_profile_primary=$(jq -r '.name' "$PRIMARY_PROFILE") ($ID_PRIMARY)"
+    note "browser_profile_restart=$(jq -r '.name' "$RESTART_PROFILE") ($ID_RESTART)"
+    note "browser_profiles_distinct=true"
+    note "browser_profile_isolated=YES"
+  fi
 else
 curl -fsS -F "file=@$EVIDENCE/sample.md;type=text/markdown" \
   "$BASE/api/documents/upload" -o "$EVIDENCE/upload.json"
@@ -342,6 +403,12 @@ fingerprint_user_data >"$EVIDENCE/user-data.after.sha256"
 cmp "$EVIDENCE/user-data.before.sha256" "$EVIDENCE/user-data.after.sha256" ||
   fail "repository data/ content changed during verification"
 
+if [ "$BROWSER_MODE" = "1" ]; then
+  jq -e -s 'all(.[]; .result == "PASS")' \
+    "$EVIDENCE/browser-result.json" "$EVIDENCE/browser-result-restart.json" >/dev/null ||
+    fail "browser assertions completed with incomplete evidence; see evidenceGaps in $EVIDENCE/browser-result*.json"
+fi
+
 {
   echo "result=PASS"
   echo "document_id=$DOC_ID"
@@ -352,6 +419,7 @@ cmp "$EVIDENCE/user-data.before.sha256" "$EVIDENCE/user-data.after.sha256" ||
     echo "note_revision=$(jq -r '.noteRevision' "$EVIDENCE/browser-result-restart.json")"
     echo "browser=PASS"
     echo "restart_recovery=PASS"
+    cat "$EVIDENCE/evidence-path.txt"
   else
     echo "blocks=$(jq '.blocks | length' "$EVIDENCE/reading.json")"
     echo "units=$(jq '.units | length' "$EVIDENCE/units.json")"

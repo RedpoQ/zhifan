@@ -8,12 +8,13 @@
  *   node .claude/skills/verify/scripts/drive-browser.mjs --profile real         # ego 跑在本机真实 profile 上
  *
  * `--profile` 只对 ego 有意义，两档：
- *   clean（默认）  专用 profile，无用户扩展、无登录态；名字取 `lib/ego.mjs` 的
- *                   `CLEAN_PROFILE_NAME`，不存在时由 ego 现场创建一个，跑完保留复用。
- *   real          本机真实 profile，保留登录态与已装扩展，给需要真实登录态的 dogfood 用。
+ *   clean（默认）  专用 profile：每个阶段现建一个（名字带阶段与时间戳），跑完删掉本次建的那个，
+ *                  无用户扩展、无登录态。两个阶段用两个不同 profile，重启恢复证的才是服务端数据。
+ *   real          本机真实 profile，保留登录态与已装扩展，给需要真实登录态的 dogfood 用；
+ *                  它不是隔离证据，`verify-backend-flow.sh` 的 summary 会标 `browser_profile_isolated=NO`。
  * 两档都不使用隐式默认 profile：每次建 space 都显式传 `profileId`，输出里打印
- * 本次的档位、id、名字、目录、扩展清单与落地页节点数（同时写 `ego-profile.json`）。
- * clean 不是 hermetic：它仍是真实 Chromium profile，机器级外部扩展会被动装进来。
+ * 本阶段的档位、id、名字、目录、扩展清单与落地页节点数（同时写 `ego-profile-<phase>.json`）。
+ * clean 不是 hermetic：真实 profile 的机器级外部扩展还是会被动装进来。
  *
  * 两条路径跑的是同一份旅程代码与同一套断言，证据文件名也相同
  * （`browser-actions*.jsonl`、`browser-result*.json`、`NN-name.png`、`NN-name.aria.txt`），
@@ -24,7 +25,8 @@
  *     都用 `wslpath -w` 转成 `\\wsl.localhost\...` 再传进去。
  *   - 脚本从 stdin 喂进去，不从环境变量读配置（ego 不继承启动它的 shell 环境），
  *     所以配置、`lib/ego.mjs` 与 `lib/journey.mjs` 的源码都内联进同一个任务脚本；
- *     任务脚本同时留一份在 `.logs/ego-driver-task-<phase>.mjs` 便于复查。
+ *     任务脚本与完整输出都带阶段名（`.logs/ego-driver-task-<phase>.mjs`、
+ *     `.logs/ego-driver-<phase>.log`），两个阶段的记录不互相覆盖。
  */
 import { execFile, spawn } from 'node:child_process'
 import { constants as fsConstants } from 'node:fs'
@@ -612,7 +614,7 @@ async function runEgoDriver(egoBin, profile) {
   ].join('\n\n')
 
   const taskPath = path.join(repoRoot, '.logs', `ego-driver-task-${phase}.mjs`)
-  const logPath = path.join(repoRoot, '.logs', 'ego-driver.log')
+  const logPath = path.join(repoRoot, '.logs', `ego-driver-${phase}.log`)
   await mkdir(path.dirname(taskPath), { recursive: true })
   await writeFile(taskPath, task)
   console.log(`[drive-browser] driver=ego phase=${phase} profile=${profile} bin=${egoBin} task=${taskPath} log=${logPath}`)
@@ -646,11 +648,11 @@ async function runEgoDriver(egoBin, profile) {
 }
 
 /**
- * 读回 ego 写的 profile 证据。缺了就报错：本次到底跑在哪个 profile 上无法证明，
- * 不能当成通过。
+ * 读回 ego 写的本阶段 profile 证据。缺了就报错：本阶段到底跑在哪个 profile 上
+ * 无法证明，不能当成通过。文件名带阶段，所以两个阶段各自留一份，能直接比对 id。
  */
 async function reportProfileEvidence(requestedProfile) {
-  const file = path.join(evidence, 'ego-profile.json')
+  const file = path.join(evidence, `ego-profile-${phase}.json`)
   let record
   try {
     record = JSON.parse(await readFile(file, 'utf8'))
@@ -666,7 +668,7 @@ async function reportProfileEvidence(requestedProfile) {
   const wslDir = record.dir ? await toLinuxPath(record.dir) : null
   const names = record.extensions.map((item) => `${item.name ?? item.id}${item.version ? `@${item.version}` : ''}`)
   console.log(
-    `[drive-browser] profile=${record.mode} id=${record.id ?? '<隐式默认>'} name=${record.name} ` +
+    `[drive-browser] profile=${record.mode} phase=${record.phase ?? phase} id=${record.id ?? '<隐式默认>'} name=${record.name} ` +
       `created=${record.created} dir=${record.dir ?? '<未解析>'}${wslDir ? ` (wsl ${wslDir})` : ''}`,
   )
   console.log(
@@ -674,6 +676,12 @@ async function reportProfileEvidence(requestedProfile) {
       `落地页节点数=${record.nodeCount ?? '<未取到>'}；来源=${record.source}`,
   )
   if (record.extensionError) console.log(`[drive-browser] profile 扩展清单不完整：${record.extensionError}`)
+  if (record.cleanup) {
+    console.log(`[drive-browser] profile 清理=${JSON.stringify(record.cleanup)}`)
+    if (!record.cleanup.deleted) {
+      console.log(`[drive-browser] WARNING: 本次建的专用 profile ${record.id} 没删掉（${record.cleanup.error ?? '原因未记录'}）`)
+    }
+  }
 }
 
 // --- main ---------------------------------------------------------------

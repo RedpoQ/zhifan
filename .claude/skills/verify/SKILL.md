@@ -28,13 +28,14 @@ VERIFY_BROWSER=1 bash scripts/verify-backend-flow.sh
 - FastAPI：`127.0.0.1:3187`，经 `scripts/backend-python.sh` 使用 `backend/.venv`。
 - Vite：`127.0.0.1:4173`，经 `scripts/frontend-node.sh` 使用已安装依赖，`VITE_API_BASE_URL` 指向上述后端。
 - 后端数据与 `HOME`：本次 `.logs/verify-backend-flow/<run-id>/repo/data` 和 `home/`。
-- 浏览器：已安装的 Playwright Chromium，每次新建无持久化 context。
+- 浏览器：ego（默认）驱动真实 ego lite 浏览器，每个阶段各自一个本次新建的专用 profile；ego 不可用时才退回 Playwright 无头 Chromium。
 
 就绪标准不是端口开放。脚本必须完成健康与版本检查、Vite 可服务、真实资料上传、学习单元生成、线程创建、草稿自动保存、刷新恢复和列表重开。默认驱动见 [`features/material-import.md`](features/material-import.md) 与 [`features/learning-state-persistence.md`](features/learning-state-persistence.md)。
 
 同一命令随后停掉并重启本次后端（同一隔离数据根、`HOME` 与端口），再跑第二个驱动进程：
-新浏览器会话从 `/threads` 重开原线程，核对同一线程、同一 `noteRevision`，并对同一单元再点一次
-「开始学习」。步骤与证据见 [`features/learning-state-persistence.md`](features/learning-state-persistence.md) 的「后端重启恢复」。
+新浏览器会话（**另一个专用 profile**，不是上一阶段那个）从 `/threads` 重开原线程，核对同一线程、同一 `noteRevision`，并对同一单元再点一次「开始学习」。
+两阶段共用同一个 profile 时，「恢复」可能只是浏览器本地状态回来了，所以脚本会拒绝这种证据。
+步骤与证据见 [`features/learning-state-persistence.md`](features/learning-state-persistence.md) 的「后端重启恢复」。
 自由探索旅程的重启恢复在它自己的驱动里，见 [`features/free-journey.md`](features/free-journey.md)。
 
 只需验证公开 HTTP 后端时，保留既有命令：
@@ -43,9 +44,9 @@ VERIFY_BROWSER=1 bash scripts/verify-backend-flow.sh
 bash scripts/verify-backend-flow.sh
 ```
 
-冲突与缺失依赖会输出 `BLOCKED`。不要安装依赖、换解释器、杀占用端口的进程或改用真实 `data/`。端口 8010、5173、3199 保留给其他验收；本脚本默认使用 3187/4173。可用 `VERIFY_PORT`、`VERIFY_UI_PORT` 指定其他空闲端口，UI 端口必须出现在后端 CORS 允许列表，当前为 4173。
+冲突与缺失依赖会输出 `BLOCKED`。不要安装依赖、换解释器、杀占用端口的进程或改用真实 `data/`。端口 8010、5173、3199 保留给其他验收；本脚本默认使用 3187/4173。可用 `VERIFY_PORT`、`VERIFY_UI_PORT` 指定其他空闲端口，UI 端口必须出现在后端 CORS 允许列表，当前为 4173 与 5174。
 
-多个 worktree 可能同时需要这一对端口，4173 又是 CORS 允许列表里的唯一 UI 端口，所以同样要串行。把整条命令交给端口锁，让第二个跑到这里的任务排队而不是撞端口：
+多个 worktree 可能同时需要这一对端口，又是同一份验收环境，所以同样要串行。把整条命令交给端口锁，让第二个跑到这里的任务排队而不是撞端口：
 
 ```bash
 bash scripts/with-accept-port.sh env VERIFY_BROWSER=1 bash scripts/verify-backend-flow.sh
@@ -98,7 +99,7 @@ VERIFY_PROFILE=real bash scripts/verify-backend-flow.sh               # 固定 p
 | `assertion` | 被测应用的行为不符（或驱动定位/等待失败） | `error` 字段、`99-failure.png`、`browser.log` |
 | `evidence-capture` | 应用的断言已经过了，是截图/ARIA 快照没拿到（例如 `Page.captureScreenshot` 超时） | `evidenceFailure` 字段 + `<步骤>.capture-failure.json` |
 
-`assertions.passed` 是失败前的真实通过数；`evidence-capture` 不再被读成「刚过的几条断言失败」。注意这不是放宽标准：截图没拿到仍然是失败，证据缺口的步骤不能算通过。
+`assertions.passed` 记录实际通过数。ego 如果遇到截图超时，同一阶段剩余截图标为 `NOT RUN`，继续收集 ARIA 快照与行为断言。阶段结束时，证据有缺口则写 `result: INCOMPLETE` 和 `evidenceGaps`。每个缺口另存 `<步骤>.<类型>.capture-failure.json`。完整验收脚本会跑完重启与持久化检查，然后以非零退出。
 
 ### profile 档：clean（默认）与 real
 
@@ -106,14 +107,15 @@ VERIFY_PROFILE=real bash scripts/verify-backend-flow.sh               # 固定 p
 
 | 档 | 用途 | 有什么 |
 | --- | --- | --- |
-| `clean`（默认） | 常规验收：要的就是被测应用本身 | 专用 profile `zhifan-verify-clean`，无用户扩展、无登录态 |
-| `real` | 需要真实登录态、脚本注入或扩展行为的 dogfood | 本机默认 profile（用户已装扩展、cookie 全在） |
+| `clean`（默认） | 常规验收：要的就是被测应用本身 | 每个阶段各新建一个 `zhifan-verify-clean-<阶段>-<时间戳>`，无用户扩展、无登录态，跑完删掉 |
+| `real` | 需要真实登录态、脚本注入或扩展行为的 dogfood | 本机默认 profile（用户已装扩展、cookie 全在）；**不是隔离证据** |
 
-- 专用 profile 落在 ego lite 用户数据根下的 `<profileId>` 目录（Windows 上是 `%LOCALAPPDATA%\Citro Labs\ego lite\User Data\<profileId>`）。`profiles()`（`help("profiles")` 的入口）里没有这个**名字**时，驱动用 ego 的 `createProfile(name)` 现场建一个，之后按名字复用；不需要时**不要手删**，删了下次会重建。
-- `profileId` 只是**建 space 的参数**（`help("taskSpace")` 写明），不是全局设置，所以同一档每次都要重新传；space 名字因此带档位与时间戳。
-- 每次运行都把档位、`profileId`、名字、目录、扩展清单、落地页节点数打印到 stdout，并写进证据目录的 `ego-profile.json`。两次 ego 运行可以按这个文件直接比扩展与节点数。缺这个文件时驱动报错，不接受「没记录但看起来是通过」。
+- 专用 profile 落在 ego lite 用户数据根下的 `<profileId>` 目录（Windows 上是 `%LOCALAPPDATA%\Citro Labs\ego lite\User Data\<profileId>`）。驱动每个阶段调一次 ego 的 `createProfile(name)` 新建，`close` 时调 `deleteProfile(id)` 删掉**本次建的那一个**；`deleteProfile` 只接受 `createProfile` 建出的 id，所以用户自己建的 profile 结构上删不到。
+- 两个阶段因此永远是两个不同 profile。重启恢复证的是服务端数据，不是浏览器 localStorage 或 cookie（#529：两阶段共用 `zhifan-verify-clean` 时，`ego-profile.json` 也被后写的阶段覆盖，只剩一份）。
+- `profileId` 只是**建 space 的参数**（`help("taskSpace")` 写明），不是全局设置，所以每阶段都要重新传；space 名字因此带档位、阶段与时间戳。
+- 每次运行都把档位、`profileId`、名字、目录、扩展清单、落地页节点数打印到 stdout，并写进**本阶段自己的**证据文件 `ego-profile-primary.json` 与 `ego-profile-restart.json`；清理结果记在同一个文件的 `cleanup` 字段。两阶段可以按这两个文件直接比 id、扩展与节点数。缺文件时驱动报错，不接受「没记录但看起来是通过」。
 - **clean 不是 hermetic**：它是这台机器上真实启动的 Chromium profile，机器级外部扩展（例如迅雷的浏览器支持扩展）会被自动装进来，系统代理、字体、GPU 都还是真实的。它只保证「没有用户自己装的、会往页面里注入节点的扩展，也没有登录态」。
-- 建不出专用 profile（ego 没有 `createProfile`）时驱动报 `BLOCKED`，不会退回默认 profile。处理办法是在 ego lite 里手动建一个名为 `zhifan-verify-clean` 的 profile（右上角头像 → 「添加」/ Manage profiles），再重跑同一命令。
+- 建不出专用 profile（ego 没有 `createProfile`）时驱动报 `BLOCKED`，不会退回默认 profile，也不会复用人工建的 profile。升级 ego lite 后重跑同一命令。
 - 两档都只清 `127.0.0.1` 这个源的 localStorage/sessionStorage，不动 cookie；`real` 档因此不会把用户登出任何站点。
 
 稳定入口与操作顺序：
@@ -151,12 +153,16 @@ VERIFY_PROFILE=real bash scripts/verify-backend-flow.sh               # 固定 p
 | `counts.json`、`repo/data/index/zhifan.sqlite3` | 资料、单元、线程、笔记与 revision 副作用 |
 | `repo/data/documents/<document-id>/` | 上传资料的真实落盘目录 |
 | `user-data.before.sha256`、`user-data.after.sha256` | 真实 `data/` 内容未改变 |
-| `summary.txt`、`server.log`、`ui.log`、`browser.log` | 结果摘要与诊断上下文 |
+| `ego-profile-primary.json`、`ego-profile-restart.json` | 两阶段各自的 profile 身份、扩展清单、节点数与清理结果；两份 id 必须不同 |
+| `evidence-path.txt` | 重启前后后端 PID、同一数据根与 HOME、两阶段 profile 与 `browser_profile_isolated` |
+| `summary.txt`、`server.log`、`ui.log`、`browser.log`、`browser-restart.log`、`ego-driver-<phase>.log` | 结果摘要与诊断上下文（两阶段的日志分开，不互相覆盖） |
 
 证明标准：
 
 - 同时 capture 动作和结果状态，不能只交最终截图。
 - 持久化必须刷新或从第二入口重读，并核对数据库最新 revision；本地草稿恢复不等于服务端已保存。
+- 重启恢复必须能证明三件事：后端进程换了（`restart.txt` 的前后 PID）、数据根没换（同一 `repo/data` 与 `HOME`）、浏览器 profile 换了（两份 `ego-profile-<phase>.json` 的 id 不同）。缺任一件，脚本判 `FAIL`。
+- `--profile real` 或 `VERIFY_PROFILE=real` 的跑法仍保留给需要登录态的 dogfood，但它写的 `evidence-path.txt` 是 `browser_profile_isolated=NO`，不能当隔离验收证据引用。
 - 只读查询可以证明事实，不得用来绕过用户写入路径。
 - 404 可能是已实现的空状态，例如未生成讲解；驱动只把页面异常和 API 5xx 视为驱动错误，功能文件仍需解释该状态。
 - 外部 Provider 只有在任务明确授权且已有生产隔离方式时才替换；默认不调用真实模型。
@@ -164,6 +170,8 @@ VERIFY_PROFILE=real bash scripts/verify-backend-flow.sh               # 固定 p
 ## 6. Cleanup
 
 Launch/Drive 无论成功或失败都会执行 EXIT/INT/TERM cleanup：向本次启动的进程组发 TERM，并等待自身子进程；不按进程名杀服务。进程结束后保留整个证据目录，包括 scratch 数据库与资料目录。
+
+浏览器侧只清本次建的东西：每个阶段的任务空间用 `finish({ keep: [] })` 关掉，本阶段新建的专用 profile 用 `deleteProfile` 删掉（结果写在 `ego-profile-<phase>.json` 的 `cleanup`）。用户自己建的 profile、其他窗口与其他 run 的证据都不碰。
 
 清理后确认：
 

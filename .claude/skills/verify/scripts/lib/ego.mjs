@@ -24,9 +24,14 @@
  * profile（`config.profile`，`clean` | `real`）：
  *   - `real` 是本机真实 profile（用户登录态 + 已装扩展），建 space 时显式传它的
  *     `profileId`，与不传 `profileId` 的默认行为同一个 profile。
- *   - `clean` 是专用 profile：先按名字在 `profiles()` 里找，找不到才
- *     `ego.createProfile(name)` 建一个。两档都不使用「不传 profileId」这种隐式默认，
- *     否则一旦专用 profile 建不出来就会静默跑在真实 profile 上。
+ *   - `clean` 是**本次、本阶段专用**的 profile：每次都用 `ego.createProfile(name)`
+ *     现建一个，名字带阶段与启动时间戳，跑完用 `ego.deleteProfile(id)` 删掉本次建的那个。
+ *     两个阶段因此永远是两个不同 profile，重启阶段不可能从浏览器的 localStorage
+ *     或 cookie 里继承上一阶段的草稿（#529：两阶段共用 `zhifan-verify-clean` 时，
+ *     「重启恢复」证明不了服务端持久化）。
+ *   - 两档都不使用「不传 profileId」这种隐式默认，否则一旦专用 profile 建不出来就会
+ *     静默跑在真实 profile 上。`deleteProfile` 只接受 `createProfile` 建出来的 id，
+ *     所以本驱动结构上删不掉用户自己建的 profile。
  *   - `profileId` 只是建 space 的参数（实测：`help("profiles")` 指向 `profiles()`，
  *     `help("taskSpace")` 写明 `profileId` 仅建新 space 时生效），所以每个 space
  *     都要重新传；同一个名字的 space 会被复用，名字因此带时间戳。
@@ -40,10 +45,10 @@ const ASSERT_TIMEOUT = 5_000
 const SELECTOR_PROBE_TIMEOUT = 2_000
 
 /**
- * 专用 profile 的名字。改这里等于换一个 profile，旧的自定义 profile 不会被删。
- * `drive-browser.mjs` 只转发档位，不重复这个名字。
+ * 专用 profile 的名字前缀。完整名字是 `<前缀>-<阶段>-<启动时间戳>`：每个阶段各建一个，
+ * 跑完删掉。`drive-browser.mjs` 只转发档位，不重复这个名字。
  */
-export const CLEAN_PROFILE_NAME = 'zhifan-verify-clean'
+export const CLEAN_PROFILE_PREFIX = 'zhifan-verify-clean'
 
 /** 本机 ego lite 的用户数据根。每个 profile 是它下面的一个目录：`<root>/<profileId>`。 */
 function egoUserDataDir(nodePath) {
@@ -122,10 +127,12 @@ async function listExtensions(fs, nodePath, userDataDir, profileId) {
 /**
  * 按档决定这次用哪个 profile。
  *
- * `profiles()` 是 `help("profiles")` 给出的入口；`ego.createProfile(name)` 是同一次
- * 运行里的底层创建入口（`help()` 没有列它）。缺它就直接报错，不退回默认 profile。
+ * `profiles()` 是 `help("profiles")` 给出的入口；`ego.createProfile(name)` 与
+ * `ego.deleteProfile(id)` 是同一次运行里的底层入口（`help()` 没有列它们）。缺
+ * `createProfile` 就直接报错，不退回默认 profile，也不复用人工建的 profile：
+ * 复用无法证明两个阶段用的不是同一个 profile。
  */
-async function resolveProfile(mode) {
+async function resolveProfile(mode, phase) {
   const listed = await profiles()
   const defaultId = listed.find((entry) => entry.isDefault)?.id ?? null
   if (mode === 'real') {
@@ -137,10 +144,8 @@ async function resolveProfile(mode) {
       source: defaultId ? 'profiles() 报告的默认 profile' : 'profiles() 没有报告默认 profile，退回 ego 隐式默认',
     }
   }
-  const existing = listed.find((entry) => entry.name === CLEAN_PROFILE_NAME)
-  const resolved = existing
-    ? { id: existing.id, name: existing.name, created: false, source: '复用 profiles() 里的同名专用 profile' }
-    : await createCleanProfile(CLEAN_PROFILE_NAME)
+  const name = `${CLEAN_PROFILE_PREFIX}-${phase}-${Date.now()}`
+  const resolved = await createCleanProfile(name)
   if (resolved.id === defaultId) {
     throw new Error(`BLOCKED: clean 档拿到的 profileId ${resolved.id} 就是默认（真实）profile，拒绝在真实 profile 上跑 clean 档`)
   }
@@ -152,8 +157,8 @@ async function createCleanProfile(name) {
   const egoApi = globalThis.ego
   if (typeof egoApi?.createProfile !== 'function') {
     throw new Error(
-      `BLOCKED: 这个 ego lite 没有 createProfile，无法程序化创建专用 profile「${name}」。` +
-        '请在 ego lite 里手动新建一个名为该值的 profile（右上角头像 → 「添加」/ Manage profiles），然后重跑同一命令。',
+      `BLOCKED: 这个 ego lite 没有 createProfile，无法程序化创建本次专用的 profile「${name}」。` +
+        '每个阶段必须有自己的 profile，复用人工建的 profile 证明不了阶段隔离。升级 ego lite 后重跑同一命令。',
     )
   }
   const created = await egoApi.createProfile(name)
@@ -161,7 +166,34 @@ async function createCleanProfile(name) {
   if (!hit) {
     throw new Error(`BLOCKED: ego 报告创建了 profile ${JSON.stringify(created)}，但 profiles() 没有列出它，无法确认专用 profile 生效`)
   }
-  return { id: hit.id, name: hit.name, created: true, source: '本次运行创建了专用 profile' }
+  return { id: hit.id, name: hit.name, created: true, source: '本次运行创建了本阶段专用的 profile' }
+}
+
+/**
+ * 删掉本次建的那个专用 profile；`real` 档与「不是本次建的」一律不动。
+ * 只删 `ego.createProfile` 建出来的 id，所以用户自己建的 profile 不会被误删。
+ */
+async function releaseOwnProfile(profile) {
+  if (profile.mode !== 'clean' || !profile.created) return null
+  const egoApi = globalThis.ego
+  if (typeof egoApi?.deleteProfile !== 'function') return { deleted: false, error: 'ego 没有 deleteProfile，无法删除本次建的专用 profile' }
+  try {
+    await egoApi.deleteProfile(profile.id)
+  } catch (error) {
+    return { deleted: false, error: String(error?.message ?? error).split('\n')[0] }
+  }
+  let stillListed = null
+  try {
+    stillListed = (await profiles()).some((entry) => entry.id === profile.id)
+  } catch (error) {
+    stillListed = null
+  }
+  if (stillListed === false) return { deleted: true, stillListed }
+  return {
+    deleted: false,
+    stillListed,
+    error: stillListed === null ? '删除后 profiles() 读不到，无法确认结果' : `deleteProfile(${profile.id}) 已返回，但 profiles() 还列着它`,
+  }
 }
 
 export async function createEgoDriver(config) {
@@ -179,12 +211,17 @@ export async function createEgoDriver(config) {
   await fs.mkdir(config.evidence, { recursive: true })
   await fs.writeFile(actionLog, '')
 
-  const profile = await resolveProfile(config.profile === 'real' ? 'real' : 'clean')
-  console.log(`[ego] profile 档=${profile.mode} id=${profile.id ?? '<隐式默认>'} name=${profile.name} 来源=${profile.source}`)
+  const profile = await resolveProfile(config.profile === 'real' ? 'real' : 'clean', phase)
+  console.log(`[ego] profile 档=${profile.mode} id=${profile.id ?? '<隐式默认>'} name=${profile.name} created=${profile.created} 来源=${profile.source}`)
 
   const task = await taskSpace(config.spaceName, profile.id ? { profileId: profile.id } : {})
   const existing = await task.pages()
   const page = existing[0] ?? (await task.newPage())
+  const evidenceGaps = []
+  let screenshotTimeoutAt
+  /** 本次阶段的 profile 证据；由 `beginSession` 写，`close` 末尾补上清理结果。 */
+  let profileRecord = null
+  const profileEvidenceName = `ego-profile-${phase}.json`
 
   await page.cdp('egoAutomated.disable')
   await page.cdp('Runtime.enable')
@@ -194,8 +231,9 @@ export async function createEgoDriver(config) {
   const firstLine = (error) => String(error?.message ?? error).split('\n')[0]
 
   /**
-   * 把这次实际生效的 profile 写成证据，并打印出来：档位、id、名字、目录、扩展清单、
-   * 落地页节点数。节点数在 `beginSession` 的同一个页面状态上取，两档可比。
+   * 把这次实际生效的 profile 写成本阶段自己的证据（`ego-profile-<phase>.json`），
+   * 并打印：档位、id、名字、目录、扩展清单、落地页节点数。节点数在 `beginSession`
+   * 的同一个页面状态上取，两阶段可比。文件名带阶段，两个阶段各自留一份。
    */
   async function recordProfile() {
     const userDataDir = egoUserDataDir(nodePath)
@@ -206,7 +244,8 @@ export async function createEgoDriver(config) {
     } catch (error) {
       nodeCount = null
     }
-    const record = {
+    profileRecord = {
+      phase,
       mode: profile.mode,
       id: profile.id,
       name: profile.name,
@@ -220,11 +259,16 @@ export async function createEgoDriver(config) {
       nodeCount,
       uiUrl: config.uiUrl,
       measuredAt: new Date().toISOString(),
+      cleanup: null,
     }
-    await fs.writeFile(nodePath.join(config.evidence, 'ego-profile.json'), `${JSON.stringify(record, null, 2)}\n`)
-    console.log(`[ego] profile 目录=${record.dir ?? '<未解析>'} 扩展=${record.extensionCount} 节点=${nodeCount ?? '<未取到>'}`)
+    await writeProfileRecord()
+    console.log(`[ego] profile ${profileEvidenceName} 目录=${profileRecord.dir ?? '<未解析>'} 扩展=${profileRecord.extensionCount} 节点=${nodeCount ?? '<未取到>'}`)
     console.log(`[ego] profile 扩展清单=${JSON.stringify(inventory.extensions.map((item) => `${item.name ?? item.id}@${item.version ?? '?'}`))}`)
     if (inventory.error) console.log(`[ego] profile 扩展清单不完整：${inventory.error}`)
+  }
+
+  async function writeProfileRecord() {
+    await fs.writeFile(nodePath.join(config.evidence, profileEvidenceName), `${JSON.stringify(profileRecord, null, 2)}\n`)
   }
 
   async function safeUrl() {
@@ -426,9 +470,9 @@ export async function createEgoDriver(config) {
     drainEvents,
 
     /**
-     * 同一个 profile 会跨阶段、跨运行保留客户端存储与 cookie；只清本源的
-     * localStorage/sessionStorage，与 Playwright 的新 context 对齐，不动 cookie。
-     * profile 证据在同一个落地页状态上取，两档的节点数才可比。
+     * 本次静默使用本阶段专用的新 profile，客户端存储本来就是空的；还是清一次本源
+     * 的 localStorage/sessionStorage（不动 cookie），与 Playwright 的新 context 对齐。
+     * profile 证据在同一个落地页状态上取，两阶段的节点数才可比。
      */
     async beginSession() {
       await page.goto(config.uiUrl, { waitUntil: 'load', timeout: ACTION_TIMEOUT })
@@ -603,29 +647,36 @@ export async function createEgoDriver(config) {
       await drainEvents()
     },
 
-    /**
-     * 证据截图与断言分开。截图超时（#410 在 ego 0.6.4.28 上见过
-     * `Page.captureScreenshot` 15s 超时）不能被读成「刚过的几条断言失败」：
-     * 这里给错误打上 `evidenceFailure` 标记，由 `runSession` 记成
-     * `failureKind: "evidence-capture"` 并写下失败证据。
-     */
     async proof(name) {
+      const previousGapCount = evidenceGaps.length
+      const recordGap = async (stage, status, message) => {
+        const gap = { artifact: name, stage, status, message, url: await safeUrl() }
+        evidenceGaps.push(gap)
+        await driver.writeEvidence(`${name}.${stage}.capture-failure.json`, `${JSON.stringify(gap, null, 2)}\n`)
+        await driver.action('proof-gap', { artifact: name, stage, status })
+      }
       const capture = async (stage, act) => {
         try {
           await act()
         } catch (error) {
-          const failure = { artifact: name, stage, message: firstLine(error), url: await safeUrl() }
-          await driver.writeEvidence(`${name}.capture-failure.json`, `${JSON.stringify(failure, null, 2)}\n`).catch(() => {})
-          throw Object.assign(new Error(`证据捕获失败 ${name}（${stage}）：${failure.message}（URL ${failure.url}）`), {
-            evidenceFailure: failure,
-          })
+          const message = firstLine(error)
+          if (stage === 'screenshot' && /did not answer Page\.captureScreenshot within/i.test(message)) {
+            screenshotTimeoutAt = name
+          }
+          await recordGap(stage, 'FAIL', message)
         }
       }
-      await capture('screenshot', () => page.screenshot({ path: nodePath.join(config.evidence, `${name}.png`) }))
+      if (screenshotTimeoutAt) {
+        await recordGap('screenshot', 'NOT RUN', `Page.captureScreenshot already timed out at ${screenshotTimeoutAt}`)
+      } else {
+        await capture('screenshot', () => page.screenshot({ path: nodePath.join(config.evidence, `${name}.png`) }))
+      }
       await capture('aria-snapshot', async () => {
         await fs.writeFile(nodePath.join(config.evidence, `${name}.aria.txt`), await page.snapshot({ scope: 'full_page' }))
       })
-      await driver.action('proof-captured', { artifact: name })
+      if (evidenceGaps.length === previousGapCount) {
+        await driver.action('proof-captured', { artifact: name })
+      }
     },
 
     async writeEvidence(name, content) {
@@ -642,8 +693,21 @@ export async function createEgoDriver(config) {
       } catch (error) {
         console.log(`[ego] 关闭任务空间失败：${firstLine(error)}`)
       }
+      // 只删本次建的那个专用 profile；`real` 档与不是本次建的 profile 一律不动。
+      const cleanup = await releaseOwnProfile(profile)
+      if (cleanup && profileRecord) {
+        profileRecord = { ...profileRecord, cleanup: { ...cleanup, at: new Date().toISOString() } }
+        try {
+          await writeProfileRecord()
+        } catch (error) {
+          console.log(`[ego] 写 profile 清理结果失败：${firstLine(error)}`)
+        }
+        console.log(`[ego] profile 清理=${JSON.stringify(profileRecord.cleanup)}`)
+      } else if (cleanup) {
+        console.log(`[ego] profile 清理=${JSON.stringify(cleanup)}（没有 profile 证据可补写）`)
+      }
     },
   }
 
-  return driver
+  return Object.assign(driver, { evidenceGaps: () => [...evidenceGaps] })
 }
