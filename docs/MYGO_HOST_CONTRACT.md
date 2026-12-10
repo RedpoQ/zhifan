@@ -523,7 +523,7 @@ M2 的验收脚本必须覆盖第 2 条：这是唯一能区分「路径错了�
 
 | 目标 | 状态 | 处理 |
 | --- | --- | --- |
-| `DESKTOP_IPC_PROTOCOL.md` | FROZEN | **本任务不改**。§8 白名单与实现的差（§4 末）另开 Issue 走治理元变更 |
+| `DESKTOP_IPC_PROTOCOL.md` | FROZEN | §8 已按 #638 治理元变更（2026-12-10）同步：不变量 + 11 条权属枚举 + 变更记录；§3–§7、§9、§10 与 `protocol: 1` 未动 |
 | `DESKTOP_VERIFICATION.md` | ACTIVE | §3/§4 的驱动通道整章重写；§10 已知限制重列 |
 | `DIAGNOSTIC_LOGS.md` | ACTIVE | §2 路径表按 F3 裁决更新；§6 的实现位置改指 Go |
 | `EXPLAINER_HTML_EXPORT.md` | ACTIVE | 边界不变；实现位置改指 Go |
