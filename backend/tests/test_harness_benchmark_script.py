@@ -435,3 +435,38 @@ def test_a_probe_window_cannot_swallow_a_request_row() -> None:
     facts = BENCH.summarise(scam, rows)
     assert facts["direct"]["requests"] == 1
     assert facts["unaccounted"] == 0
+
+
+def test_every_generated_table_has_one_width() -> None:
+    """A table whose header, delimiter and rows disagree renders as literal pipes."""
+
+    scenario = _scenario("free", [("coach-1", 1_000.0, 1_100.0), ("pack", 1_200.0, 1_300.0)])
+    scenario.started_at, scenario.ended_at = 999.0, 1_301.0
+    rows = [_row(1_005.0, agent=scenario.agent, tokens=1000), _row(1_250.0, agent=scenario.agent, tokens=400)]
+    scenario.facts["probe"] = {"status": 200, "models": 62, "ms": 47}
+    scenario.tool_calls = [{"run": "run-1", "tool": "skill", "ok": True}]
+    entry = scenario.as_dict()
+    entry["gateway"] = BENCH.summarise(scenario, rows)
+    entry["tools"] = BENCH.tool_facts(scenario)
+    entry["gatewayNote"] = ""
+    entry["persistence"] = {"db": "zhifan.sqlite3", "runs": 1, "runStates": {"completed": 1}}
+
+    class Args:
+        model = "some/model"
+        gateway = "http://127.0.0.1:3425"
+
+    lines = BENCH._markdown([entry], Args(), 3211).splitlines()
+    index = 0
+    tables = 0
+    while index < len(lines):
+        if lines[index].startswith("|"):
+            block = []
+            while index < len(lines) and lines[index].startswith("|"):
+                block.append(lines[index])
+                index += 1
+            widths = {len(line.split("|")[1:-1]) for line in block}
+            assert len(widths) == 1, (block[0], sorted(widths))
+            tables += 1
+            continue
+        index += 1
+    assert tables >= 5  # metrics, accounting, tools, probe, persistence
