@@ -151,6 +151,7 @@ VERIFY_PROFILE=real bash scripts/verify-backend-flow.sh               # 固定 p
 | `01-*.png` 到 `10-*.png`、对应 `.aria.txt` | 动作后的可见状态与可访问结构 |
 | `browser-result.json`、`browser-console.json` | 驱动结论、页面错误与 API 5xx |
 | `journey-tests.log` | 判据自身的机检测试（`node --test`，浏览器阶段开跑前先跑，不通过就不启动驱动） |
+| `ego-window.json` | ego 前置检查的结论：本次 ego lite 有没有可见窗口（`MainWindowHandle != 0`），以及 pid 与标题 |
 | `restart.txt`、`health-after-restart.json`、`doctor-after-restart.txt` | 重启前后后端 PID、同一数据根、新进程的端口与版本身份 |
 | `drive-state.json`、`browser-result-restart.json` | 重启前记录的线程/笔记/revision 与重启恢复的结论 |
 | `11-thread-reopened-after-restart.png` 到 `13-same-thread-after-restart.png` | 重启后从列表重开、草稿恢复、同一单元再开始学习 |
