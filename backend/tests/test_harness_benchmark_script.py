@@ -466,6 +466,13 @@ def test_every_generated_table_has_one_width() -> None:
                 index += 1
             widths = {len(line.split("|")[1:-1]) for line in block}
             assert len(widths) == 1, (block[0], sorted(widths))
+            # One width is not enough: a note between the header and the delimiter
+            # splits a table into two blocks that are each consistent, and only the
+            # delimiter in second place tells a real table from that. A block of one
+            # line is that same break with the delimiter alone below the note.
+            assert len(block) >= 2, block
+            assert all(set(cell.strip()) == {"-"} and len(cell.strip()) >= 3
+                       for cell in block[1].split("|")[1:-1]), block[:2]
             tables += 1
             continue
         index += 1
