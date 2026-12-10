@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useSyncExternalStore } from 'react'
 import { Send, Square } from 'lucide-react'
-import { useLocation } from 'react-router-dom'
+import { useLocation, useMatch } from 'react-router-dom'
 
 import { AgentTranscript } from '@/components/layout/AgentTranscript'
 import { LearningContextSection } from '@/components/layout/AgentLearningContext'
@@ -30,15 +30,10 @@ export function AgentComposer({ focusToken = 0 }: { focusToken?: number }) {
   const location = useLocation()
   // 本组件只取一份快照；标题行、消息区与笔记区各自订阅同一条通道，不重复订阅。
   const { sending, run: snapshot, context } = useAgentSession()
-  /**
-   * 输入框的即时值：**本地状态驱动渲染**，同时写进 store 的持久单元。
-   *
-   * 为什么不用 store → 渲染：外部订阅的通知在 jsdom + `act` 下偶尔晚一帧，那一帧
-   * 里发送键还是 `disabled`，“输入后立即点发送”就丢一次提交（实测可复现）。
-   * 为什么不用 store 作为唯一值：面板会因导航卸载，输入值必须活过卸载。
-   * 两者靠“写入只有一个入口（本组件的 onChange）”+ 发送成功后清空两者来保持一致。
-   */
-  const [draft, setDraft] = useState(() => agentSession.getDraft())
+  const draft = useSyncExternalStore(agentSession.subscribeDraft, agentSession.getDraft)
+  const thread = context.selection.studyThreadId ?? null
+  const routeThread = useMatch('/threads/:threadId')?.params.threadId
+  const awaitingThread = routeThread !== undefined && routeThread !== thread
   const inputRef = useRef<HTMLTextAreaElement | null>(null)
   const lastFocusedTokenRef = useRef(0)
 
@@ -49,19 +44,13 @@ export function AgentComposer({ focusToken = 0 }: { focusToken?: number }) {
     inputRef.current?.focus()
   }, [focusToken])
 
-  useEffect(
-    // 外部填一句（标题行的预设问题、划词引用）：持久单元不会自己反映到本地状态，
-    // 所以走 store 的定向通道。同值直接返回同一个引用，不触发重渲染。
-    () => agentSession.subscribeDraft((text) => setDraft((current) => (current === text ? current : text))),
-    [],
-  )
-
   async function submit() {
+    const isCurrent = () => (agentSession.getSnapshot().context.selection.studyThreadId ?? null) === thread
+      && agentSession.getDraft() === draft
+    if (awaitingThread || !isCurrent()) return
     const accepted = await agentSession.send(draft)
-    if (!accepted) return
-    // 发出去的那一条不再留在输入框：本地与持久单元一起清空（旧行为）。
-    setDraft('')
-    agentSession.setDraft('')
+    // 等待回复时可能已切换线程，或正在写下一句；只清空刚刚提交的原草稿。
+    if (accepted && isCurrent()) agentSession.setDraft('')
   }
 
   useEffect(() => {
@@ -90,6 +79,7 @@ export function AgentComposer({ focusToken = 0 }: { focusToken?: number }) {
   const stopRequested = runNotFinished && (snapshot?.cancelRequested ?? false)
 
   const canSend = !(
+    awaitingThread ||
     sending ||
     runBlocking ||
     !draft.trim() ||
@@ -128,12 +118,11 @@ export function AgentComposer({ focusToken = 0 }: { focusToken?: number }) {
         <textarea
           id="agent-input"
           ref={inputRef}
-          value={draft}
+          value={awaitingThread ? '' : draft}
+          disabled={awaitingThread}
           aria-keyshortcuts="Control+Enter Meta+Enter"
           onChange={(event) => {
-            const next = event.target.value
-            setDraft(next)
-            agentSession.setDraft(next)
+            agentSession.setDraft(event.target.value)
           }}
           onKeyDown={(event) => {
             if (

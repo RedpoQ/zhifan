@@ -139,6 +139,36 @@ describe('草稿连续性', () => {
     expect(localStorage.getItem(AGENT_SESSION_STORAGE_KEY)).toBeNull()
   })
 
+  it('非线程工作台与线程分别保留草稿，重置后都不保留', async () => {
+    const store = createAgentSessionStore()
+    const bind = () => store.bindStudyThread({ studyThreadId: 'th_1', conversationId: null })
+    store.setDraft('工作台草稿')
+    await bind()
+    expect(store.getDraft()).toBe('')
+    store.setDraft('教材原文')
+    store.releaseStudyThread(null)
+    expect(store.getDraft()).toBe('工作台草稿')
+    await bind()
+    expect(store.getDraft()).toBe('教材原文')
+    store.reset()
+    expect(store.getDraft()).toBe('')
+    await bind()
+    expect(store.getDraft()).toBe('')
+  })
+
+  it('等待发送钩子期间解绑，不拿旧线程的草稿创建无主 run', async () => {
+    const store = createAgentSessionStore()
+    await store.bindStudyThread({ studyThreadId: 'th_1', conversationId: null })
+    store.setDraft('来自本线程的引用')
+    let resume!: () => void
+    store.setBeforeSendHook(() => new Promise<void>((resolve) => { resume = resolve }))
+    const pending = store.send(store.getDraft())
+    store.releaseStudyThread(null)
+    resume()
+    expect(await pending).toBe(false)
+    expect(createRun).not.toHaveBeenCalled()
+  })
+
   it('发送成功才会清空草稿（清空是调用方的决定，store 不替它清）', async () => {
     const store = createAgentSessionStore()
     store.setDraft('这个问题要发出去')
@@ -257,8 +287,8 @@ describe('确认动作不碰草稿与工作区分区', () => {
     getRun.mockResolvedValue({ ...completedRun(), state: 'awaiting_confirmation' })
 
     const store = createAgentSessionStore()
-    store.setDraft('还没发出去的半句话')
     await store.bindStudyThread({ studyThreadId: 'th_1', conversationId: THREAD_CONVERSATION })
+    store.setDraft('还没发出去的半句话')
     expect(await store.send('把结论补进笔记')).toBe(true)
     await vi.waitFor(() => expect(store.getSnapshot().toolActions).toHaveLength(1))
 

@@ -4,6 +4,7 @@ import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { AgentDock } from '@/components/layout/AgentDock'
+import { openCoachWith } from '@/lib/study-thread/coach-quote'
 import { agentSession } from '@/lib/agent/session-store'
 import * as agent from '@/lib/clients/agent'
 import * as desktopConfig from '@/lib/desktop-config-api'
@@ -165,4 +166,43 @@ it('可查看并移除本条消息的作答引用，不发送、不丢草稿', a
   await waitFor(() => expect(screen.queryByText('本条消息引用的作答')).not.toBeInTheDocument())
   expect(composer).toHaveValue('我只想问这一步')
   expect(agent.createRun).not.toHaveBeenCalled()
+})
+
+
+it('只在原学习线程展示及发送引文，预填与切换不会发送', async () => {
+  const quote = 'DDIA：超时不代表事务未提交'
+  const sqlDraft = 'SQL：为什么这里用 HAVING？'
+  const bind = (id: string) => agentSession.bindStudyThread({ studyThreadId: id, conversationId: null })
+  await bind('ddia')
+  renderDock('/threads/ddia')
+  await act(async () => { openCoachWith({ quote, sourceTitle: '事务' }) })
+  const input = await screen.findByRole('textbox', { name: '给教练的消息' })
+  const quotedDraft = (input as HTMLTextAreaElement).value
+  expect(quotedDraft).toContain(quote)
+  // 路由先到达，新线程的 bundle 仍未到；不能在旧／空上下文输入、发送。
+  await act(async () => { navigateTo('/threads/sql') })
+  expect(input).toHaveValue('')
+  expect(input).toBeDisabled()
+  expect(screen.getByRole('button', { name: '发送' })).toBeDisabled()
+  await act(() => bind('sql'))
+  expect(input).toBeEnabled()
+  expect(input).toHaveValue('')
+  fireEvent.change(input, { target: { value: sqlDraft } })
+  await act(async () => { await bind('ddia'); navigateTo('/threads/ddia') })
+  expect(input).toHaveValue(quotedDraft)
+  expect(agent.createRun).not.toHaveBeenCalled()
+  expect(JSON.stringify(localStorage)).not.toContain(quote)
+  vi.mocked(agent.createRun).mockRejectedValue(new Error('测试：请求不出网'))
+  fireEvent.click(screen.getByRole('button', { name: '发送' }))
+  await waitFor(() => expect(agent.createRun).toHaveBeenCalledTimes(1))
+  expect(vi.mocked(agent.createRun).mock.calls[0][0]).toMatchObject({
+    input: quotedDraft, context: { studyThreadId: 'ddia' },
+  })
+  await act(async () => { await bind('sql'); navigateTo('/threads/sql') })
+  expect(input).toHaveValue(sqlDraft)
+  fireEvent.click(screen.getByRole('button', { name: '发送' }))
+  await waitFor(() => expect(agent.createRun).toHaveBeenCalledTimes(2))
+  expect(vi.mocked(agent.createRun).mock.calls[1][0]).toMatchObject({
+    input: sqlDraft, context: { studyThreadId: 'sql' },
+  })
 })
