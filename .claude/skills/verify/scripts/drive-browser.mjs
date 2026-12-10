@@ -34,6 +34,7 @@ import { access, appendFile, mkdir, readFile, readdir, writeFile } from 'node:fs
 import { createRequire } from 'node:module'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { allowHiddenFromEnv, egoWindowVerdict, probeEgoWindow } from './lib/ego-window.mjs'
 import { classifyApiResponse, isRecordedApiStatus, llmEnabledFromEnv, runSession } from './lib/journey.mjs'
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url))
@@ -735,9 +736,29 @@ async function main() {
     return
   }
   const ego = await resolveEgoBin()
+  // 只在真要跑 ego 时才探窗口：ego 不可用时窗口状态无意义，别拿它冒充原因。
+  const window = ego.path
+    ? egoWindowVerdict({
+        probe: await probeEgoWindow({ execFile }),
+        allowHidden: allowHiddenFromEnv(process.env.VERIFY_EGO_ALLOW_HIDDEN),
+      })
+    : null
+  // 把窗口状态落成证据：这正是 #528 当时缺的那个数据点（进程在、管道在，但窗口不可见）。
+  await mkdir(evidence, { recursive: true })
+  await writeFile(
+    path.join(evidence, 'ego-window.json'),
+    `${JSON.stringify({ driver: 'ego', resolved: ego.path ? `version=${ego.version} bin=${ego.path}` : ego.reason, verdict: window }, null, 2)}\n`,
+  )
   if (ego.path) {
     console.log(`[drive-browser] ego 选用 version=${ego.version} bin=${ego.path}`)
-    await runEgoDriver(ego.path, profile)
+    if (requested === 'ego' && !window.ok) throw new Error(window.reason)
+    if (window.ok) {
+      console.log(`[drive-browser] ${window.note}`)
+      await runEgoDriver(ego.path, profile)
+      return
+    }
+    console.log(`[drive-browser] ego 未通过窗口前置检查，已退回 playwright 驱动；本次 PASS 不代表 ego 路径通过，profile=${profile} 也未生效`)
+    await runPlaywrightDriver()
     return
   }
   if (requested === 'ego') {

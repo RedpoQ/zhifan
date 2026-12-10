@@ -307,8 +307,10 @@ jq -e --arg version "$EXPECTED_VERSION" '.status == "ok" and .service == "zhifan
 # 那个包装脚本会先 cd 到 `frontend/`。
 if [ "$BROWSER_MODE" = "1" ]; then
   [ -f "$ROOT/.claude/skills/verify/scripts/lib/journey.test.mjs" ] || fail "journey criteria tests missing"
+  [ -f "$ROOT/.claude/skills/verify/scripts/lib/ego-window.test.mjs" ] || fail "ego window precondition tests missing"
   bash "$ROOT/scripts/frontend-node.sh" node --test \
-    "$ROOT/.claude/skills/verify/scripts/lib/journey.test.mjs" 2>&1 | tee "$EVIDENCE/journey-tests.log" ||
+    "$ROOT/.claude/skills/verify/scripts/lib/journey.test.mjs" \
+    "$ROOT/.claude/skills/verify/scripts/lib/ego-window.test.mjs" 2>&1 | tee "$EVIDENCE/journey-tests.log" ||
     fail "journey criteria rejected their own tests; see $EVIDENCE/journey-tests.log"
 fi
 
