@@ -30,9 +30,9 @@ function threadSnapshot(overrides: Record<string, unknown> = {}) {
   }
 }
 
-function renderAnchors() {
+function renderAnchors(path = '/threads/thread-1') {
   return render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={[path]}>
       <AgentArtifactAnchors />
     </MemoryRouter>,
   )
@@ -189,6 +189,19 @@ describe('右栏图解入口（#217）', () => {
     snapSpy.mockRestore()
   })
 
+  it('离开线程时，绑定释放前不把线程卡当成全局入口', () => {
+    const snapSpy = vi.spyOn(agentSession, 'getSnapshot').mockReturnValue(
+      threadSnapshot() as ReturnType<typeof agentSession.getSnapshot>,
+    )
+    try {
+      renderAnchors('/')
+      expect(screen.queryAllByRole('button')).toHaveLength(0)
+      expect(listArtifactsMock).not.toHaveBeenCalled()
+    } finally {
+      snapSpy.mockRestore()
+    }
+  })
+
   it('非线程场景保留工作区打开入口', async () => {
     const snapSpy = vi.spyOn(agentSession, 'getSnapshot').mockReturnValue({
       ...threadSnapshot(),
@@ -198,7 +211,7 @@ describe('右栏图解入口（#217）', () => {
       },
     } as ReturnType<typeof agentSession.getSnapshot>)
 
-    renderAnchors()
+    renderAnchors('/')
 
     expect(await screen.findByTestId('agent-open-artifact')).toBeInTheDocument()
     expect(screen.queryByTestId('agent-artifact-anchors')).not.toBeInTheDocument()
