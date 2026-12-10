@@ -22,7 +22,7 @@
 
 | 文件 | 内容 | 基线 |
 | --- | --- | --- |
-| [HARNESS_BENCHMARK_V1_2026-12-09.md](HARNESS_BENCHMARK_V1_2026-12-09.md) | 六场景 Harness 基线（只测量，不含优化）与优化候选 | `origin/main@dada39d7` |
+| [HARNESS_BENCHMARK_V1_2026-12-09.md](HARNESS_BENCHMARK_V1_2026-12-09.md) | 六场景 Harness 基线（只测量，不含优化）与优化候选 | `origin/main@13f31b0c` |
 | [PHASE_3B_READING_REPORT.md](PHASE_3B_READING_REPORT.md) | 3B 可靠阅读候选 | 2026-10-10 |
 | [PHASE_3D_AI_TASKS_REPORT.md](PHASE_3D_AI_TASKS_REPORT.md) | 3D AI 学习任务候选 | 2026-10-10 |
 | [U2_REVIEW_2026-11-09.md](U2_REVIEW_2026-11-09.md) | U2（下一题失败）修复的独立复核 | 2026-11-09 |
