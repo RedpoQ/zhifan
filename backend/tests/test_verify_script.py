@@ -36,7 +36,8 @@ def _repo_gate_names() -> list[str]:
 
 ARCH_GATES = _repo_gate_names()
 DSH_LOADER_SMOKE = "tests/test_agent_dsh_loader.py"
-RUFF_CHECK = ["-m", "ruff", "check", "app"]
+def _ruff_check(root: Path) -> list[str]:
+    return [str(root / "scripts" / "check_ruff_baseline.py")]
 
 
 def _fake_root(tmp_path: Path, *, backend_exit: int = 0) -> Path:
@@ -54,7 +55,7 @@ def _fake_root(tmp_path: Path, *, backend_exit: int = 0) -> Path:
     wrapper.write_text(
         "#!/usr/bin/env bash\n"
         "printf '%s\\n' \"$@\" >> \"$VERIFY_CALL_LOG\"\n"
-        "if [[ $2 == ruff ]]; then exit \"$VERIFY_LINT_EXIT\"; fi\n"
+        "if [[ ${1##*/} == check_ruff_baseline.py ]]; then exit \"$VERIFY_LINT_EXIT\"; fi\n"
         # A stage that takes a while is what makes a slot reservation
         # observable: with sleep 0 the whole run ends before a test can look.
         "sleep \"${VERIFY_SLEEP:-0}\"\n"
@@ -62,6 +63,7 @@ def _fake_root(tmp_path: Path, *, backend_exit: int = 0) -> Path:
         encoding="utf-8",
     )
     wrapper.chmod(0o755)
+    (scripts / "check_ruff_baseline.py").write_text("# fake lint checker\n", encoding="utf-8")
     (root / ".logs").mkdir()
     (root / ".logs" / "backend-exit").write_text(str(backend_exit), encoding="utf-8")
     return root
@@ -187,7 +189,7 @@ def test_explicit_gate_target_is_not_executed_twice(tmp_path: Path) -> None:
 
     assert result.returncode == 0, result.stderr
     assert calls == [
-        *RUFF_CHECK,
+        *_ruff_check(root),
         "-m",
         "pytest",
         *ARCH_GATES,
@@ -220,7 +222,7 @@ def test_first_failure_exit_code_is_preserved_and_pass_is_not_printed(tmp_path: 
     result, calls = _run(root, "backend", "--test", "tests/test_health.py", backend_exit=7)
 
     assert result.returncode == 7
-    assert calls[:len(RUFF_CHECK) + 3] == [*RUFF_CHECK, "-m", "pytest", ARCH_GATES[0]]
+    assert calls[:len(_ruff_check(root)) + 3] == [*_ruff_check(root), "-m", "pytest", ARCH_GATES[0]]
     assert "FAIL: backend targeted + architecture gates (exit 7)" in result.stderr
     assert "PASS: mode=backend" not in result.stdout
 
@@ -231,7 +233,7 @@ def test_lint_failure_stops_before_pytest(tmp_path: Path) -> None:
     result, calls = _run(root, "backend", "--test", "tests/test_health.py", lint_exit=1)
 
     assert result.returncode == 1
-    assert calls == RUFF_CHECK
+    assert calls == _ruff_check(root)
     assert "PASS: mode=backend" not in result.stdout
 
 
@@ -271,7 +273,7 @@ def test_backend_full_defaults_to_eight_loadfile_workers(tmp_path: Path) -> None
     result, calls = _run(root, "backend", "--full")
 
     assert result.returncode == 0, result.stderr
-    assert calls == [*RUFF_CHECK, "-m", "pytest", "--durations=25", "-n", "8", "--dist", "loadfile"]
+    assert calls == [*_ruff_check(root), "-m", "pytest", "--durations=25", "-n", "8", "--dist", "loadfile"]
 
 
 def test_backend_jobs_sets_the_worker_count(tmp_path: Path) -> None:
@@ -280,7 +282,7 @@ def test_backend_jobs_sets_the_worker_count(tmp_path: Path) -> None:
     result, calls = _run(root, "backend", "--full", backend_jobs="8")
 
     assert result.returncode == 0, result.stderr
-    assert calls == [*RUFF_CHECK, "-m", "pytest", "--durations=25", "-n", "8", "--dist", "loadfile"]
+    assert calls == [*_ruff_check(root), "-m", "pytest", "--durations=25", "-n", "8", "--dist", "loadfile"]
 
 
 def test_backend_jobs_one_restores_the_serial_command(tmp_path: Path) -> None:
@@ -289,7 +291,7 @@ def test_backend_jobs_one_restores_the_serial_command(tmp_path: Path) -> None:
     result, calls = _run(root, "backend", "--full", backend_jobs="1")
 
     assert result.returncode == 0, result.stderr
-    assert calls == [*RUFF_CHECK, "-m", "pytest", "--durations=25"]
+    assert calls == [*_ruff_check(root), "-m", "pytest", "--durations=25"]
 
 
 def test_a_non_numeric_backend_jobs_is_a_usage_error(tmp_path: Path) -> None:
@@ -327,7 +329,7 @@ def test_local_reuse_skips_only_the_same_clean_full_stage(tmp_path: Path) -> Non
 
     different_workers, changed_calls = _run(root, "--reuse-local", "backend", "--full", backend_jobs="1")
     assert different_workers.returncode == 0
-    assert changed_calls == [*calls, *RUFF_CHECK, "-m", "pytest", "--durations=25"]
+    assert changed_calls == [*calls, *_ruff_check(root), "-m", "pytest", "--durations=25"]
     assert "reused PASS:" not in different_workers.stdout
 
     dirty_path = root / "backend" / "tests" / "test_health.py"
