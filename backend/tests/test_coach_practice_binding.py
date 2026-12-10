@@ -52,6 +52,16 @@ OPTIONS = [
     {"key": "B", "text": "O(n)，因为要逐个比较"},
     {"key": "C", "text": "O(n log n)，因为要先排序"},
 ]
+#: A coach question with more than one correct key: the third type the coach may
+#: create, and the only one whose criterion is a whole set rather than one key.
+MULTI_STEM = "二分查找的两个事实是？"
+MULTI_OPTIONS = [
+    {"key": "A", "text": "每一步把搜索区间折半"},
+    {"key": "B", "text": "数组无序时也能保证对数时间"},
+    {"key": "C", "text": "最坏情况的比较次数是对数级"},
+    {"key": "D", "text": "每次比较都要复制整个数组"},
+]
+MULTI_CORRECT = ["A", "C"]
 CHOICE_BLOCKS = [
     {
         "id": "q1",
@@ -290,6 +300,75 @@ def test_a_wrong_answer_is_judged_and_enters_review(
     assert plan.review_basis == "judged"
     assert f"practice:{question_id}" == json.loads(schedules[0]["scope_json"])["conceptId"]
     assert plan.marker["practiceQuestionId"] != question_id  # the answered one is excluded
+
+
+def test_a_coach_multiple_choice_card_is_judged_by_its_declared_key_set(
+    harness: Harness, db_path: Path
+) -> None:
+    """The coach's multi-key question is decidable too, from its declared set."""
+
+    artifact = harness.create_card(
+        _practice_payload(
+            type="multiple_choice",
+            stem=MULTI_STEM,
+            options=MULTI_OPTIONS,
+            correctKeys=MULTI_CORRECT,
+        )
+    )
+    question_id = artifact["practiceQuestionId"]
+    assert question_id
+
+    # The card presents the stored option set, and the binding keeps every key, so
+    # a selection can name any of them.
+    assert artifact["practiceChoice"]["interactionMode"] == "multiple_choice"
+    assert [option["key"] for option in artifact["practiceChoice"]["options"]] == [
+        option["key"] for option in MULTI_OPTIONS
+    ]
+
+    # One of the two correct keys: a missing key is a failed criterion, not a
+    # verdict about the option the learner happened to pick.
+    submitted = harness.submit(
+        artifact, {"kind": "choice", "selectedOptionKeys": [MULTI_CORRECT[0]]}
+    )
+    judgement = submitted["feedback"]["judgement"]
+    assert judgement["source"] == "app_judged"
+    assert judgement["result"] == "wrong"
+    assert judgement["errorReason"]
+    assert submitted["feedback"]["reviewPolicy"] == "scheduled"
+    assert submitted["feedback"]["review"]
+
+    assert [row["question_id"] for row in _rows(db_path, "SELECT * FROM answer_attempts")] == [
+        question_id
+    ]
+    assert [
+        json.loads(row["scope_json"])["conceptId"]
+        for row in _rows(db_path, "SELECT * FROM review_schedules")
+    ] == [f"practice:{question_id}"]
+
+
+def test_a_correct_answer_on_a_coach_question_is_judged_correct(
+    harness: Harness, db_path: Path
+) -> None:
+    """The verdict has two sides: a clean hit is judged, and it is not a blind spot."""
+
+    artifact = harness.create_card(_practice_payload())
+    question_id = artifact["practiceQuestionId"]
+    assert question_id
+
+    submitted = harness.submit(artifact, {"kind": "choice", "selectedOptionKeys": ["A"]})
+    judgement = submitted["feedback"]["judgement"]
+    assert judgement["source"] == "app_judged"
+    assert judgement["result"] == "correct"
+    assert judgement["attemptId"]
+    assert submitted["feedback"]["blindSpot"] is None
+
+    # The verdict is bound to the same question the card names, and a correct
+    # answer is not a failed criterion: nothing is queued as a miss.
+    assert [row["question_id"] for row in _rows(db_path, "SELECT * FROM answer_attempts")] == [
+        question_id
+    ]
+    assert _rows(db_path, "SELECT * FROM review_schedules") == []
+    assert _rows(db_path, "SELECT * FROM weakness_items") == []
 
 
 def test_a_coach_choice_submission_reaches_fsrs_once_by_its_attempt(
