@@ -526,7 +526,7 @@ M2 的验收脚本必须覆盖第 2 条：这是唯一能区分「路径错了�
 
 | 目标 | 状态 | 处理 |
 | --- | --- | --- |
-| `DESKTOP_IPC_PROTOCOL.md` | FROZEN | §8 已按 #638 治理元变更（2026-12-10）同步：不变量 + 11 条权属枚举 + 变更记录；§3–§7、§9、§10 与 `protocol: 1` 未动 |
+| `DESKTOP_IPC_PROTOCOL.md` | FROZEN | §8 已按 #638 治理元变更（2026-12-10）同步：不变量 + 11 条权属枚举 + 变更记录；§3–§7、§9、§10 与 `protocol: 1` 未动。随后又做一次措辞同步：§2/§3/§4.2/§5/§7/§10 叙述里的「Rust/Tauri」改为「宿主（MyGo/Go 桌面壳）」，帧格式、超时、取消语义与 `protocol: 1` 仍未动 |
 | `DESKTOP_VERIFICATION.md` | ACTIVE | §3/§4 的驱动通道整章重写；§10 已知限制重列 |
 | `DIAGNOSTIC_LOGS.md` | ACTIVE | §2 路径表按 F3 裁决更新；§6 的实现位置改指 Go |
 | `EXPLAINER_HTML_EXPORT.md` | ACTIVE | 边界不变；实现位置改指 Go |
