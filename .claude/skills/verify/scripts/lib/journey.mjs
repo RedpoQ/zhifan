@@ -70,23 +70,30 @@ export async function runSession(driver) {
     if (driver.pageErrors.length || driver.apiFailures.length) {
       throw new Error(`browser/API errors: ${JSON.stringify({ pageErrors: driver.pageErrors, apiFailures: driver.apiFailures })}`)
     }
+    const evidenceGaps = driver.evidenceGaps?.() ?? []
+    const verdict = evidenceGaps.length ? 'INCOMPLETE' : 'PASS'
     const body = {
-      result: 'PASS',
+      result: verdict,
       phase,
       driver: driver.driverName,
       ...result,
       pageErrors: driver.pageErrors,
       apiFailures: driver.apiFailures,
       assertions: { ...driver.stats },
+      evidenceGaps,
     }
     await driver.writeEvidence(resultName, `${JSON.stringify(body, null, 2)}\n`)
     await driver.writeEvidence('browser-console.json', `${JSON.stringify({ pageErrors: driver.pageErrors, consoleErrors: driver.consoleErrors, apiFailures: driver.apiFailures }, null, 2)}\n`)
-    console.log(JSON.stringify(summary('PASS', { threadId: result.threadId })))
-    return summary('PASS')
+    const outcome = summary(verdict, { threadId: result.threadId, evidenceGaps: evidenceGaps.length })
+    console.log(JSON.stringify(outcome))
+    return outcome
   } catch (error) {
     const message = String(error?.message ?? error).split('\n')[0]
     // 截图/快照失败不是断言失败：分开记，否则一次截图超时会拖死刚通过的那几条断言（#410）。
     const failureKind = error?.evidenceFailure ? 'evidence-capture' : 'assertion'
+    // 失败也必须保留已经收集到的缺口（#529）：这些缺口是这一轮失败前唯一的证据线索，
+    // 丢掉它们就只能去翻一堆单独的 `*.capture-failure.json`。
+    const evidenceGaps = driver.evidenceGaps?.() ?? []
     await driver.proof(phase === 'primary' ? '99-failure' : '99-restart-failure').catch(() => {})
     await driver
       .writeEvidence(
@@ -100,6 +107,7 @@ export async function runSession(driver) {
             error: message,
             evidenceFailure: error?.evidenceFailure ?? null,
             assertions: { ...driver.stats },
+            evidenceGaps,
           },
           null,
           2,
@@ -107,7 +115,7 @@ export async function runSession(driver) {
       )
       .catch(() => {})
     await driver.writeEvidence('browser-console.json', `${JSON.stringify({ pageErrors: driver.pageErrors, consoleErrors: driver.consoleErrors, apiFailures: driver.apiFailures }, null, 2)}\n`).catch(() => {})
-    console.log(JSON.stringify(summary('FAIL', { failureKind, error: message })))
+    console.log(JSON.stringify(summary('FAIL', { failureKind, error: message, evidenceGaps: evidenceGaps.length })))
     throw error
   } finally {
     // 契约拒绝在汇总前就分类完了，这里只负责把这类事实写进证据（#684）。

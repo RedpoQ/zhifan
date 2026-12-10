@@ -18,16 +18,29 @@
  * 或任何依赖，`node --test` 直接跑。入口在
  * `scripts/verify-backend-flow.sh` 的浏览器阶段之前（判据只在那个阶段生效，
  * 所以它必须先自证）。
+ *
+ * 同一个文件还守着 #529 的两条：
+ *   - `INCOMPLETE`（断言全过、截图/ARIA 快照有缺口）不得算成功。判据只有一份，
+ *     写在 `scripts/verify-backend-flow.sh` 的 `check_browser_result` 里，这里
+ *     用它的 `--check-result` 入口跑固定样本，不复制 jq 表达式。
+ *   - `runSession` 的失败分支必须把已经收集到的全部缺口写进
+ *     `browser-failure.json`，不能让它只剩一堆单独的 `*.capture-failure.json`。
  */
 
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
 import { describe, it } from 'node:test'
+import { fileURLToPath } from 'node:url'
 
 import {
   MODEL_NOT_CONFIGURED_REFUSAL,
   classifyApiResponse,
   isRecordedApiStatus,
   llmEnabledFromEnv,
+  runSession,
 } from './journey.mjs'
 
 /** 被测后端的地址；旅程里 `VITE_API_BASE_URL` 指向它。 */
@@ -292,4 +305,287 @@ describe('isRecordedApiStatus', () => {
       assert.equal(isRecordedApiStatus(status), true)
     })
   }
+})
+
+// --- #529：INCOMPLETE 不是成功 -------------------------------------------
+//
+// 判据本身只写在 `scripts/verify-backend-flow.sh` 的 `check_browser_result`
+// 里。这里不复制表达式：`--check-result` 是那条判据自己的入口，测试通过它跑
+// 固定的 `browser-result*.json` 样本。复制一份判据会让两边一起漂移，而这张
+// 测试要守的正是「INCOMPLETE 不得打印 PASS」这件事本身。
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../..')
+const FLOW_SCRIPT = path.join(REPO_ROOT, 'scripts', 'verify-backend-flow.sh')
+
+/** 临时目录在进程退出时统一删掉，用例之间不共享状态。 */
+const tempDirs = []
+process.on('exit', () => {
+  for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true })
+})
+
+/** 一次 `--check-result` 调用；样本与报告都落在临时目录里。 */
+function checkBrowserResult(phase, body, extraFiles = {}) {
+  const dir = mkdtempSync(path.join(tmpdir(), 'journey-result-'))
+  tempDirs.push(dir)
+  for (const [name, content] of Object.entries(extraFiles)) {
+    writeFileSync(path.join(dir, name), `${JSON.stringify(content, null, 2)}\n`)
+  }
+  const file = path.join(dir, 'browser-result.json')
+  writeFileSync(file, `${JSON.stringify(body, null, 2)}\n`)
+  const run = spawnSync('bash', [FLOW_SCRIPT, '--check-result', phase, file], { encoding: 'utf8' })
+  return {
+    dir,
+    file,
+    status: run.status,
+    stdout: run.stdout,
+    stderr: run.stderr,
+    report: () => readFileSync(path.join(dir, `browser-result-check-${phase}.txt`), 'utf8'),
+  }
+}
+
+/** 一条断言全过、证据完整的 primary 结果。 */
+const primaryResult = (overrides = {}) => ({
+  result: 'PASS',
+  phase: 'primary',
+  driver: 'ego',
+  threadId: 'thread-1',
+  draftRestored: true,
+  assertions: { passed: 40, failed: 0, skipped: 0 },
+  evidenceGaps: [],
+  ...overrides,
+})
+
+/** 一条断言全过、证据完整的 restart 结果。 */
+const restartResult = (overrides = {}) =>
+  primaryResult({ phase: 'restart', threadListUnchanged: true, startStillIdempotent: true, ...overrides })
+
+const gap = (artifact, stage, status, message) => ({
+  artifact,
+  stage,
+  status,
+  message,
+  url: 'http://127.0.0.1:4173/analysis/doc-1',
+})
+
+describe('#529 PASS 仍然通过（判据没有把成功也掐掉）', () => {
+  it('primary：断言全过且无缺口 -> exit 0，打印 PASS', () => {
+    const run = checkBrowserResult('primary', primaryResult())
+    assert.equal(run.status, 0, run.stderr)
+    assert.match(run.stdout, /PASS: browser result \(primary\)/)
+  })
+
+  it('restart：三个标志齐全且无缺口 -> exit 0', () => {
+    const run = checkBrowserResult('restart', restartResult())
+    assert.equal(run.status, 0, run.stderr)
+    assert.match(run.stdout, /PASS: browser result \(restart\)/)
+  })
+})
+
+describe('#529 INCOMPLETE 不得算成功', () => {
+  const incompletePrimary = () =>
+    primaryResult({
+      result: 'INCOMPLETE',
+      evidenceGaps: [
+        gap('02-material-unorganized', 'screenshot', 'FAIL', 'Page.captureScreenshot did not answer within 30000ms'),
+        gap('03-teaching-organized', 'screenshot', 'NOT RUN', 'Page.captureScreenshot already timed out at 02-material-unorganized'),
+      ],
+    })
+
+  it('primary 的 INCOMPLETE exit 非 0，并且从不打印 PASS', () => {
+    const run = checkBrowserResult('primary', incompletePrimary(), {
+      '02-material-unorganized.screenshot.capture-failure.json': gap(
+        '02-material-unorganized',
+        'screenshot',
+        'FAIL',
+        'Page.captureScreenshot did not answer within 30000ms',
+      ),
+    })
+    assert.notEqual(run.status, 0, `INCOMPLETE 必须是失败，实际 exit ${run.status}\n${run.stdout}`)
+    assert.doesNotMatch(run.stdout, /PASS:/, 'INCOMPLETE 不得打印任何 PASS 行')
+  })
+
+  it('失败信息写明这是证据不完整、不是断言失败，并给出缺口条数与位置', () => {
+    const run = checkBrowserResult('primary', incompletePrimary())
+    assert.match(run.stderr, /evidence is INCOMPLETE \(primary\), not an assertion failure/)
+    assert.match(run.stderr, /the assertions above passed/)
+    assert.match(run.stderr, /evidence gaps: 2/, '缺口条数必须出现')
+    assert.match(run.stderr, /02-material-unorganized screenshot FAIL/, '每条缺口都要列出')
+    assert.match(run.stderr, /03-teaching-organized screenshot NOT RUN/)
+    assert.match(run.stderr, /browser-result-check-primary\.txt/, '要能顺手找到完整报告')
+  })
+
+  it('断言真失败时报告第一步（断言未过），不与「证据不完整」混为一谈', () => {
+    const run = checkBrowserResult(
+      'primary',
+      primaryResult({
+        result: 'FAIL',
+        evidenceGaps: [gap('02-material-unorganized', 'screenshot', 'FAIL', 'boom')],
+      }),
+    )
+    assert.notEqual(run.status, 0)
+    assert.match(run.stderr, /browser assertions did not complete \(primary\)/)
+    assert.doesNotMatch(run.stderr, /evidence is INCOMPLETE/, '断言失败不得被描述成证据不完整')
+    assert.match(run.stderr, /actual: result=FAIL/)
+  })
+
+  it('PASS 但行为标志不成立仍然被拒（判据没有被放宽）', () => {
+    const run = checkBrowserResult('primary', primaryResult({ draftRestored: false }))
+    assert.notEqual(run.status, 0)
+    assert.match(run.stderr, /browser assertions did not complete/)
+  })
+
+  it('restart 的 INCOMPLETE 也被拒：第二处 jq 断言没有漏掉', () => {
+    const run = checkBrowserResult(
+      'restart',
+      restartResult({
+        result: 'INCOMPLETE',
+        evidenceGaps: [gap('12-draft-restored-after-restart', 'aria-snapshot', 'FAIL', 'snapshot failed')],
+      }),
+    )
+    assert.notEqual(run.status, 0, `restart 的 INCOMPLETE 必须是失败，实际 exit ${run.status}\n${run.stdout}`)
+    assert.doesNotMatch(run.stdout, /PASS:/)
+    assert.match(run.stderr, /evidence is INCOMPLETE \(restart\)/)
+    assert.match(run.stderr, /evidence gaps: 1/)
+  })
+
+  it('restart 缺 threadListUnchanged 被拒', () => {
+    const body = restartResult()
+    delete body.threadListUnchanged
+    const run = checkBrowserResult('restart', body)
+    assert.notEqual(run.status, 0)
+    assert.match(run.stderr, /browser assertions did not complete/)
+  })
+
+  it('缺口清单与断言结果落在证据目录的检查报告里', () => {
+    const run = checkBrowserResult('primary', incompletePrimary(), {
+      '02-material-unorganized.screenshot.capture-failure.json': gap(
+        '02-material-unorganized',
+        'screenshot',
+        'FAIL',
+        'Page.captureScreenshot did not answer within 30000ms',
+      ),
+    })
+    const report = run.report()
+    assert.match(report, /evidence gaps: 2/)
+    assert.match(report, /assertions that ran: \{"passed":40,"failed":0,"skipped":0\}/)
+    assert.match(report, /02-material-unorganized screenshot FAIL/)
+    assert.match(report, /02-material-unorganized\.screenshot\.capture-failure\.json/, '缺口文件要按文件名列出')
+    assert.match(run.stderr, /02-material-unorganized\.screenshot\.capture-failure\.json/, 'stderr 也要给出缺口文件')
+  })
+
+  it('未知阶段是用法错误，不是通过', () => {
+    const run = checkBrowserResult('nonsense', primaryResult())
+    assert.notEqual(run.status, 0)
+    assert.match(run.stderr, /USAGE:/)
+  })
+})
+
+// --- #529：失败也要留住已经收集到的缺口 -----------------------------------
+//
+// `runSession` 的 catch 分支以前只写 `evidenceFailure` 与断言数：一次 FAIL
+// 之后，此前记下的全部缺口只剩一堆单独的 `*.capture-failure.json`。
+// 下面用假驱动注入缺口，再让旅程在第一步就抛错，正好落在那个分支。
+async function runFailingSession(gaps, failure) {
+  const written = new Map()
+  const calls = { proofs: [], closed: 0 }
+  const driver = {
+    driverName: 'fake',
+    phase: 'primary',
+    config: {
+      uiUrl: 'http://127.0.0.1:4173',
+      apiUrl: 'http://127.0.0.1:3187',
+      expectedVersion: '0.0.0-test',
+      samplePath: '/tmp/sample.md',
+    },
+    stats: { passed: 7, failed: 1, skipped: 0 },
+    pageErrors: [],
+    consoleErrors: [],
+    apiFailures: [],
+    contractRefusals: [],
+    evidenceGaps: () => [...gaps],
+    async beginSession() {},
+    async goto() {},
+    async assertVisible() {
+      throw failure
+    },
+    async action() {},
+    async proof(name) {
+      calls.proofs.push(name)
+    },
+    async writeEvidence(name, content) {
+      written.set(name, content)
+    },
+    async readEvidence(name) {
+      return written.get(name) ?? ''
+    },
+    async drainEvents() {},
+    async close() {
+      calls.closed += 1
+    },
+  }
+  const logs = []
+  const originalLog = console.log
+  console.log = (...args) => logs.push(args.join(' '))
+  try {
+    await assert.rejects(
+      () => runSession(driver),
+      (error) => error === failure,
+      'runSession 必须把失败抛出去，不能吞掉',
+    )
+  } finally {
+    console.log = originalLog
+  }
+  const failureBody = written.has('browser-failure.json')
+    ? JSON.parse(written.get('browser-failure.json'))
+    : null
+  const summaries = logs
+    .filter((line) => line.startsWith('{'))
+    .map((line) => JSON.parse(line))
+  return { written, calls, logs, failure: failureBody, summaries }
+}
+
+describe('#529 失败证据保留累计缺口', () => {
+  const accumulated = [
+    gap('02-material-unorganized', 'screenshot', 'FAIL', 'Page.captureScreenshot did not answer within 30000ms'),
+    gap('03-teaching-organized', 'screenshot', 'NOT RUN', 'Page.captureScreenshot already timed out at 02-material-unorganized'),
+    gap('04-reading-no-thread', 'aria-snapshot', 'FAIL', 'snapshot: element detached'),
+  ]
+
+  it('断言失败时 browser-failure.json 带着全部累计缺口', async () => {
+    const { failure } = await runFailingSession(accumulated, new Error('找不到「资料库」标题'))
+    assert.ok(failure, 'browser-failure.json 必须写出来')
+    assert.equal(failure.result, 'FAIL')
+    assert.equal(failure.failureKind, 'assertion')
+    assert.equal(failure.error, '找不到「资料库」标题')
+    assert.deepEqual(failure.evidenceGaps, accumulated, '已收集的缺口必须全部留下，不是一条')
+    assert.deepEqual(failure.assertions, { passed: 7, failed: 1, skipped: 0 })
+  })
+
+  it('console 汇总里带缺口条数', async () => {
+    const { summaries } = await runFailingSession(accumulated, new Error('找不到「资料库」标题'))
+    const failed = summaries.find((row) => row.result === 'FAIL')
+    assert.ok(failed, `没有找到 FAIL 汇总行：${JSON.stringify(summaries)}`)
+    assert.equal(failed.evidenceGaps, 3)
+  })
+
+  it('evidence-capture 失败同样保留缺口（两个失败类别都不丢）', async () => {
+    const evidenceFailure = gap('07-draft-saved', 'screenshot', 'FAIL', 'Page.captureScreenshot timeout')
+    const error = Object.assign(new Error('证据捕获失败 07-draft-saved（screenshot）'), { evidenceFailure })
+    const { failure } = await runFailingSession([evidenceFailure], error)
+    assert.equal(failure.failureKind, 'evidence-capture')
+    assert.deepEqual(failure.evidenceFailure, evidenceFailure)
+    assert.deepEqual(failure.evidenceGaps, [evidenceFailure])
+  })
+
+  it('没有缺口时也写 evidenceGaps: []，下游可以无条件读', async () => {
+    const { failure } = await runFailingSession([], new Error('找不到「资料库」标题'))
+    assert.deepEqual(failure.evidenceGaps, [])
+  })
+
+  it('失败前已经写下的缺口文件本身不被覆盖（只读它们，不重写）', async () => {
+    const { written, calls } = await runFailingSession(accumulated, new Error('boom'))
+    assert.deepEqual(calls.proofs, ['99-failure'], '失败时补一次失败现场截图')
+    assert.equal(calls.closed, 1, 'finally 里必须关掉浏览器')
+    assert.ok(written.has('browser-console.json'))
+    assert.ok(!written.has('02-material-unorganized.screenshot.capture-failure.json'), '缺口文件由 proof() 写，runSession 不重写')
+  })
 })
