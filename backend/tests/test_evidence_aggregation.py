@@ -6,6 +6,7 @@ import itertools
 import json
 import sqlite3
 from contextlib import closing
+from pathlib import Path
 
 import pytest
 
@@ -26,6 +27,35 @@ from tests.test_goal_objective_model import db, live, goal
 
 def profile(path, ov):
     return read_claim_profile(db_path=path, objective_version_id=ov["id"])
+
+
+def settled_bytes(path: Path) -> bytes:
+    """Bytes of the main database file once every committed WAL frame is in it.
+
+    The database runs in WAL mode (``app/storage/wal_conversion.py``), so the main
+    file legitimately lags the logical database: committed pages stay in ``-wal``
+    until a connection checkpoints them, and *when* that happens is SQLite's and
+    the garbage collector's decision, not the read path's. Raw bytes therefore
+    measure "has a checkpoint run yet", not "did the read path write". Measured
+    here: ``seed_historical_performance`` leaves a writable connection open, the
+    WAL then holds three frames (pages 27-29), and closing that connection at
+    collection time writes them into the main file - bytes change at page 27
+    offset 4 (file offset 106500) while no row changes. A full checkpoint on both
+    snapshots removes that artifact and keeps the byte-level claim: whatever the
+    read path writes is still in the settled file.
+    """
+    with closing(sqlite3.connect(str(path), timeout=database.BUSY_TIMEOUT_SECONDS)) as conn:
+        busy = conn.execute("PRAGMA wal_checkpoint(FULL)").fetchone()[0]
+        assert busy == 0, "another connection blocked the checkpoint; snapshot is not settled"
+    return path.read_bytes()
+
+
+def schema_state(conn: sqlite3.Connection) -> tuple[object, ...]:
+    """The schema markers a read path must never move."""
+    return tuple(
+        conn.execute(f"PRAGMA {name}").fetchone()[0]
+        for name in ("schema_version", "user_version", "application_id", "journal_mode")
+    )
 
 
 @pytest.fixture
@@ -260,9 +290,10 @@ def test_missing_or_unsealed_exact_version_is_rejected(db, event, tmp_path):
 
 
 def test_read_profile_is_select_only_and_changes_no_data_or_schema(db, event):
-    original = db.read_bytes()
+    original = settled_bytes(db)
     with closing(database.get_connection(db)) as conn:
         before = list(conn.iterdump())
+        schema = schema_state(conn)
         sql = []
         conn.set_trace_callback(sql.append)
         allowed = {sqlite3.SQLITE_SELECT, sqlite3.SQLITE_READ, sqlite3.SQLITE_FUNCTION}
@@ -271,9 +302,11 @@ def test_read_profile_is_select_only_and_changes_no_data_or_schema(db, event):
         conn.set_authorizer(None)
         conn.set_trace_callback(None)
         assert sql and all(s.lstrip().startswith("SELECT") for s in sql)
+        assert conn.total_changes == 0
         assert list(conn.iterdump()) == before
+        assert schema_state(conn) == schema
     assert profile(db, event["objective"])["supported"]
-    assert db.read_bytes() == original
+    assert settled_bytes(db) == original
 
 
 def test_real_review_replay_and_reprocess_preserve_historical_profile(live):
