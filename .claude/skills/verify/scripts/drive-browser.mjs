@@ -32,7 +32,7 @@ import { access, appendFile, mkdir, readFile, readdir, writeFile } from 'node:fs
 import { createRequire } from 'node:module'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { runSession } from './lib/journey.mjs'
+import { classifyApiResponse, isRecordedApiStatus, llmEnabledFromEnv, runSession } from './lib/journey.mjs'
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url))
 const repoRoot = path.resolve(scriptDir, '../../../..')
@@ -47,6 +47,12 @@ const uiUrl = process.env.VERIFY_UI_URL
 const apiUrl = process.env.VERIFY_API_URL
 const samplePath = process.env.VERIFY_SAMPLE
 const expectedVersion = process.env.VERIFY_VERSION
+/**
+ * 这次运行是否被起成「无模型模式」。只有它为 `false` 时，`GET
+ * /api/artifacts/explainers?checkModel=true` 的 503 才算产品按契约拒绝（#684）；
+ * 没写或写不清都是 `null`，那样的运行里没有任何拒绝会被放行。
+ */
+const llmEnabled = llmEnabledFromEnv(process.env.ZHIFAN_LLM_ENABLED)
 /**
  * `primary` walks the whole material journey and records what the restart has to
  * find again. `restart` runs after `scripts/verify-backend-flow.sh` stopped and
@@ -69,7 +75,7 @@ for (const [name, value] of Object.entries(required)) {
   if (!value) throw new Error(`${name} is required`)
 }
 
-const config = { uiUrl, apiUrl, expectedVersion, samplePath }
+const config = { uiUrl, apiUrl, expectedVersion, samplePath, llmEnabled }
 
 // --- CLI ----------------------------------------------------------------
 
@@ -294,7 +300,7 @@ function stripExports(source) {
 
 // --- Playwright driver ---------------------------------------------------
 
-function createPlaywrightDriver({ page, context, browser, actionLog, pageErrors, consoleErrors, apiFailures }) {
+function createPlaywrightDriver({ page, context, browser, actionLog, pageErrors, consoleErrors, apiFailures, contractRefusals, pendingApiFacts }) {
   const stats = { passed: 0, failed: 0, skipped: 0 }
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -376,7 +382,11 @@ function createPlaywrightDriver({ page, context, browser, actionLog, pageErrors,
     pageErrors,
     consoleErrors,
     apiFailures,
-    async drainEvents() {},
+    contractRefusals,
+    /** 等完还没结束的响应体分类（判据在体里，不能只看状态码）再返回（#684）。 */
+    async drainEvents() {
+      if (pendingApiFacts.length) await Promise.allSettled(pendingApiFacts.splice(0))
+    },
 
     /** Playwright 每个驱动进程都是新 context，客户端存储本来就是空的。 */
     async beginSession() {
@@ -568,17 +578,45 @@ async function runPlaywrightDriver() {
   const pageErrors = []
   const consoleErrors = []
   const apiFailures = []
+  // 「产品按契约拒绝」单独记：它不是故障，但也不能静默丢掉（#684）。
+  const contractRefusals = []
+  // 分类要读响应体，所以是异步的；`drainEvents` 会等完它们，汇总时不会「先记失败再改判」。
+  const pendingApiFacts = []
+  /** 记一条 API 事实：契约拒绝与故障分开；读不到体就只剩状态码，按失败记。 */
+  const recordApiFact = (response) => {
+    const url = response.url()
+    const status = response.status()
+    const method = response.request().method()
+    const bodyText = response.text().catch(() => null)
+    return bodyText.then((text) => {
+      const verdict = classifyApiResponse({ apiUrl, llmEnabled, method, url, status, bodyText: text })
+      if (!verdict) return
+      if (verdict.kind === 'refusal') contractRefusals.push(verdict.fact)
+      else apiFailures.push(verdict.fact)
+    })
+  }
   page.on('pageerror', (error) => pageErrors.push(String(error)))
   page.on('console', (message) => {
     if (message.type() === 'error') consoleErrors.push(message.text())
   })
   page.on('response', (response) => {
-    if (response.url().startsWith(apiUrl) && response.status() >= 500) {
-      apiFailures.push({ url: response.url(), status: response.status() })
-    }
+    if (!response.url().startsWith(apiUrl)) return
+    // 2xx/3xx 不记，也不去读它们的体；其余都要分类（#684）。
+    if (!isRecordedApiStatus(response.status())) return
+    pendingApiFacts.push(recordApiFact(response))
   })
 
-  const driver = createPlaywrightDriver({ page, context, browser, actionLog, pageErrors, consoleErrors, apiFailures })
+  const driver = createPlaywrightDriver({
+    page,
+    context,
+    browser,
+    actionLog,
+    pageErrors,
+    consoleErrors,
+    apiFailures,
+    contractRefusals,
+    pendingApiFacts,
+  })
   await driver.beginSession()
   await runSession(driver)
 }
@@ -596,6 +634,8 @@ async function runEgoDriver(egoBin, profile) {
     samplePath: windowsSample,
     expectedVersion,
     profile,
+    // ego 不继承启动它的 shell 环境，所以无模型模式必须随配置一起进去（#684）。
+    llmEnabled,
     spaceName: `zhifan-verify-${phase}-${profile}-${Date.now()}`,
   }
   const harness = stripExports(await readFile(path.join(scriptDir, 'lib/ego.mjs'), 'utf8'))
