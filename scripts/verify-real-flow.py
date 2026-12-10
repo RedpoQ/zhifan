@@ -20,8 +20,22 @@ the evidence directory, so a failure is diagnosable without re-running.
 
 It never prints the API key and never touches the real data directory.
 
+Two scenarios share the launch, provider and import steps:
+
+  * ``flow`` (default) walks thread -> coach chat -> explainer -> practice pack
+    -> submit -> review;
+  * ``coach-card`` asks the coach itself to write a practice question (#518) and
+    then answers, judges and schedules that card. It is the only scenario that
+    can prove the coach's own question is decidable, because the question text
+    here is produced by the model, not by a fixture. A card whose question the
+    coach typed as ``open_discussion`` is *not* a pass: it has no criterion by
+    design, so the run reports the branch it actually produced instead of
+    calling an undecidable prompt a verified flow.
+
 Usage:
   bash scripts/backend-python.sh scripts/verify-real-flow.py [options]
+
+  --scenario NAME    flow | coach-card    (default: flow)
 
   --base-url URL     provider base URL   (env ZHIFAN_REAL_BASE_URL)
   --api-key KEY      provider key        (env ZHIFAN_REAL_API_KEY, else
@@ -91,6 +105,48 @@ TCP 建连通常通过三次握手让双方交换并确认各自的初始序列�
 _DATA_NODE_RE = re.compile(
     r'<script type="application/json" id="explainer-data">(.*?)</script>', re.S
 )
+
+
+#: What the coach is asked when the scenario is ``coach-card`` (#518).
+#:
+#: It names the shape the acceptance is about - a closed-option card whose answer
+#: is judged and scheduled - without telling the model what to put in the question.
+#: The material, the unit and the option set are the model's own output; that is
+#: the fact under test.
+COACH_CARD_PROMPT = (
+    "请现在就给我出一张练习卡：一道单选题（四个选项），我要点选项作答，"
+    "答完请判定对错并进入复习。题目用我们这份材料里刚讲的内容，"
+    "题干要能离开上下文也读得懂。"
+)
+
+#: The steps each scenario runs, in order. ``--plan`` prints this list and
+#: ``run()`` executes it, so the printed plan cannot drift from what runs.
+SCENARIO_STEPS: dict[str, tuple[str, ...]] = {
+    "flow": (
+        "launch",
+        "capability",
+        "provider",
+        "import",
+        "units",
+        "thread",
+        "coach",
+        "explainer",
+        "pack",
+        "answer",
+        "review",
+    ),
+    "coach-card": (
+        "launch",
+        "capability",
+        "provider",
+        "import",
+        "units",
+        "thread",
+        "coach-card",
+        "card-answer",
+        "card-review",
+    ),
+}
 
 
 def _explainer_data(html: str) -> dict:
@@ -236,8 +292,10 @@ def run(
     port: int,
     keep: bool,
     timeout: float,
+    scenario: str = "flow",
 ) -> int:
     stamp = time.strftime("%Y%m%d-%H%M%S")
+    started_at = time.time()
     evidence = ROOT / ".logs" / "real-flow" / stamp
     home = evidence / "home"
     data = evidence / "data"
@@ -381,7 +439,9 @@ def run(
         return bool(thread_id), f"thread={thread_id}", {"body": body}
 
     # 4 - coach run (real model, real runtime)
-    def step_coach() -> tuple[bool, str, dict]:
+    def learning_context() -> dict:
+        """The run's context: identifiers and the stamp, never text."""
+
         status, body = http.request(
             "GET", f"/api/agent/learning-context?studyThreadId={state['threadId']}"
         )
@@ -403,17 +463,29 @@ def run(
         state["materialChars"] = len(
             str((body.get("material") or {}).get("excerpt") or "")
         )
+        return context
+
+    def drive_run(
+        input_text: str, *, teaching_mode: str, context: dict, key: str
+    ) -> tuple[str, dict, str, dict, int]:
+        """Create one agent run, wait for its terminal state, read what it said.
+
+        Returns ``(run_id, detail, text, events, lock_contention)``. A 500 while
+        polling means the reader lost a race with the run's writer, so it is
+        retried and counted: the count is evidence, not noise.
+        """
+
         status, body = http.request(
             "POST",
             "/api/agent/runs",
             {
-                "input": "我卡在这里：为什么第三次握手不能省掉？请用问题引导我自己想出来。",
-                "teachingMode": "guided",
+                "input": input_text,
+                "teachingMode": teaching_mode,
                 "context": context,
-                "idempotencyKey": f"real-flow-run-{stamp}",
+                "idempotencyKey": f"real-flow-{key}-{stamp}",
             },
         )
-        fail_if(status, body, "create-run")
+        fail_if(status, body, f"create-run:{key}")
         run_id = body.get("runId")
         deadline = time.time() + timeout
         detail = body
@@ -422,9 +494,6 @@ def run(
         while time.time() < deadline:
             status, detail = http.request("GET", f"/api/agent/runs/{run_id}")
             if status >= 500:
-                # A 500 here means the reader lost a race with the run's writer.
-                # Retry a few times so one collision does not hide the flow, but
-                # count it: the count is evidence, not noise.
                 contention += 1
                 if retries >= 5:
                     raise RuntimeError(
@@ -438,14 +507,16 @@ def run(
             if detail.get("state") in {"completed", "failed", "cancelled"}:
                 break
             time.sleep(2)
-        state["runContention"] = contention
         text = ""
-        events_status, events = http.request("GET", f"/api/agent/runs/{run_id}/events?limit=200")
+        events: dict = {}
+        events_status, events = http.request(
+            "GET", f"/api/agent/runs/{run_id}/events?limit=200"
+        )
         if events_status < 400 and isinstance(events, dict):
             for event in events.get("events") or []:
                 payload = event.get("payload") or {}
-                for key in ("text", "delta", "content"):
-                    value = payload.get(key)
+                for field_name in ("text", "delta", "content"):
+                    value = payload.get(field_name)
                     if isinstance(value, str):
                         text += value
         if not text.strip():
@@ -457,6 +528,17 @@ def run(
                 for message in messages.get("messages") or []:
                     if message.get("role") == "assistant":
                         text = message.get("content") or message.get("text") or ""
+        return run_id, detail, text, (events if isinstance(events, dict) else {}), contention
+
+    def step_coach() -> tuple[bool, str, dict]:
+        context = learning_context()
+        run_id, detail, text, events, contention = drive_run(
+            "我卡在这里：为什么第三次握手不能省掉？请用问题引导我自己想出来。",
+            teaching_mode="guided",
+            context=context,
+            key="run",
+        )
+        state["runContention"] = contention
         state["coachText"] = text
         claims_no_material = any(
             phrase in text
@@ -473,7 +555,7 @@ def run(
             f"material={state.get('materialChars')}c lockRetries={contention} "
             f"text={text.strip()[:120]!r}"
         ), {
-            "run": detail, "text": text[:4000], "events": (events if isinstance(events, dict) else {})
+            "run": detail, "text": text[:4000], "events": events
         }
 
     # 5 - explainer artifact
@@ -576,20 +658,259 @@ def run(
             f"review={(review or {}).get('dueAt') or (review or {}).get('cardId')}"
         ), {"submit": body}
 
+    def _readonly_rows(sql: str, params: tuple[object, ...] = ()) -> list[tuple]:
+        """Read the isolated store without ever writing it.
+
+        Some facts a driver needs are not on a wire response (the option keys a
+        question declares, which artifact a run wrote). Reading one's own
+        isolated database read-only is honest evidence; asking the product to
+        reveal an answer key is not.
+        """
+
+        db_path = data / "index" / "zhifan.sqlite3"
+        connection = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=20)
+        try:
+            return connection.execute(sql, params).fetchall()
+        finally:
+            connection.close()
+
+    def question_keys(question_id: str) -> tuple[str, list[str], list[str]]:
+        rows = _readonly_rows(
+            "SELECT type, options_json, correct_answers_json FROM questions WHERE id = ?;",
+            (question_id,),
+        )
+        if not rows:
+            raise RuntimeError(f"no stored question for {question_id}")
+        declared, options_json, correct_json = rows[0]
+        options = [str(option.get("key") or "") for option in json.loads(options_json or "[]")]
+        correct = [str(key) for key in json.loads(correct_json or "[]")]
+        return str(declared), options, correct
+
+    def write_evidence(name: str, payload: object) -> str:
+        folder = evidence / "coach-card"
+        folder.mkdir(parents=True, exist_ok=True)
+        path = folder / name
+        path.write_text(
+            payload
+            if isinstance(payload, str)
+            else json.dumps(payload, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+        return str(path.relative_to(ROOT))
+
+    # 9 - the coach writes the question itself (#518)
+    def step_coach_card() -> tuple[bool, str, dict]:
+        """Ask the coach for a practice card and read back the question it wrote.
+
+        Two different outcomes must stay different: a card bound to a question
+        with a closed option set is the branch this acceptance is about; a card
+        bound to an ``open_discussion`` prompt is a working product shape that
+        proves nothing about judgement, so it is reported as "the judgeable
+        branch was not produced" rather than as a pass.
+        """
+
+        context = learning_context()
+        started = time.time()
+        run_id, detail, text, events, contention = drive_run(
+            COACH_CARD_PROMPT, teaching_mode="guided", context=context, key="coach-card"
+        )
+        seconds = round(time.time() - started, 1)
+        state["coachCardRunId"] = run_id
+        state["coachCardSeconds"] = seconds
+        # The model's own words are the evidence; a summary of them is not.
+        write_evidence("model-output.txt", text)
+        write_evidence("run.json", detail)
+        write_evidence("events.json", events)
+        usage_status, usage = http.request("GET", f"/api/agent/runs/{run_id}/usage")
+        write_evidence(
+            "usage.json", usage if usage_status < 400 else {"status": usage_status}
+        )
+        calls = len((usage or {}).get("calls") or []) if usage_status < 400 else None
+        state["coachCardCalls"] = calls
+
+        artifact_ids = [
+            str(row[0])
+            for row in _readonly_rows(
+                "SELECT id FROM artifacts WHERE run_id = ? ORDER BY created_at;", (run_id,)
+            )
+        ]
+        views: list[dict] = []
+        for artifact_id in artifact_ids:
+            view_status, view = http.request("GET", f"/api/artifacts/{artifact_id}")
+            if view_status < 400 and isinstance(view, dict):
+                views.append(view)
+        write_evidence("artifacts.json", views)
+        state["coachCardArtifactIds"] = artifact_ids
+
+        bound = [view for view in views if view.get("practiceQuestionId")]
+        if not bound:
+            return False, (
+                f"run={run_id} state={detail.get('state')} artifacts={len(views)} "
+                f"calls={calls} seconds={seconds}: 教练没有写出带题面 id 的卡片"
+            ), {"run": run_id, "text": text[:2000], "calls": calls}
+
+        card = bound[0]
+        question_id = str(card["practiceQuestionId"])
+        question_type, option_keys, correct_keys = question_keys(question_id)
+        judgeable = (
+            question_type in {"single_choice", "multiple_choice"}
+            and len(option_keys) >= 2
+            and bool(correct_keys)
+        )
+        state["cardArtifactId"] = card.get("artifactId")
+        state["cardQuestionId"] = question_id
+        state["cardQuestionType"] = question_type
+        state["cardOptionKeys"] = option_keys
+        state["cardCorrectKeys"] = correct_keys
+        state["cardRunLockRetries"] = contention
+        summary = (
+            f"run={run_id} artifacts={len(views)} card={card.get('artifactId')} "
+            f"question={question_id} type={question_type} options={len(option_keys)} "
+            f"correct={correct_keys} calls={calls} seconds={seconds}"
+        )
+        if not judgeable:
+            return False, f"{summary}: 未证明可判定分支({question_type})", {
+                "run": run_id, "text": text[:2000], "calls": calls
+            }
+        return True, summary, {"run": run_id, "text": text[:2000], "calls": calls}
+
+    # 10 - answer the coach's own card, and be judged
+    def step_card_answer() -> tuple[bool, str, dict]:
+        artifact_id = state.get("cardArtifactId")
+        question_id = state.get("cardQuestionId")
+        if not artifact_id or not question_id:
+            raise RuntimeError("no coach card bound to a question to answer")
+        status, view = http.request("GET", f"/api/artifacts/{artifact_id}")
+        fail_if(status, view, "get-card")
+        blocks = [
+            block
+            for block in (view.get("document") or [])
+            if isinstance(block, dict) and block.get("component") == "choice"
+        ]
+        if len(blocks) != 1:
+            raise RuntimeError(
+                f"the card has {len(blocks)} 'choice' blocks, so 'which was answered' has no answer"
+            )
+        component_id = str(blocks[0].get("id") or "")
+        correct = state.get("cardCorrectKeys") or []
+        wrong = next(
+            (key for key in (state.get("cardOptionKeys") or []) if key not in correct), None
+        )
+        if wrong is None:
+            raise RuntimeError("the coach's question declares no wrong option to submit")
+        status, body = http.request(
+            "POST",
+            f"/api/artifacts/{artifact_id}/submissions",
+            {
+                "revision": int(view["revision"]),
+                "componentId": component_id,
+                "answer": {"kind": "choice", "selectedOptionKeys": [wrong]},
+            },
+        )
+        fail_if(status, body, "submit-card")
+        write_evidence("submission.json", body)
+        feedback = body.get("feedback") or {}
+        judgement = feedback.get("judgement") or {}
+        review = feedback.get("review") or {}
+        state["cardAttemptId"] = judgement.get("attemptId")
+        state["cardJudgement"] = judgement.get("result")
+        ok = (
+            judgement.get("source") == "app_judged"
+            and judgement.get("result") == "wrong"
+            and feedback.get("reviewPolicy") == "scheduled"
+            and bool(review)
+        )
+        return ok, (
+            f"card={artifact_id} question={question_id} component={component_id} "
+            f"picked={wrong} result={judgement.get('result')} "
+            f"source={judgement.get('source')} attempt={judgement.get('attemptId')} "
+            f"reviewPolicy={feedback.get('reviewPolicy')} "
+            f"reviewDue={review.get('dueAt')} reviewCard={review.get('cardId')}"
+        ), {"card": artifact_id, "submission": body}
+
+    # 11 - the same question id at the card, the attempt and the schedule
+    def step_card_review() -> tuple[bool, str, dict]:
+        artifact_id = state.get("cardArtifactId")
+        question_id = state.get("cardQuestionId")
+        if not artifact_id or not question_id:
+            raise RuntimeError("no coach question to trace into review")
+        # Each surface is read from its own owner: the card from the artifact API,
+        # the attempt from the row the answer wrote, the schedule from the review
+        # session that consumed it.
+        status, card = http.request("GET", f"/api/artifacts/{artifact_id}")
+        fail_if(status, card, "re-read-card")
+        attempt_rows = _readonly_rows(
+            "SELECT question_id FROM answer_attempts WHERE id = ?;",
+            (str(state.get("cardAttemptId") or ""),),
+        )
+        attempt_question = str(attempt_rows[0][0]) if attempt_rows else None
+        schedule_rows = _readonly_rows(
+            "SELECT id, scope_json, due_at FROM review_schedules;"
+        )
+        scopes = []
+        for row in schedule_rows:
+            try:
+                scopes.append(json.loads(row[1] or "{}").get("conceptId"))
+            except ValueError:
+                scopes.append(None)
+        fsrs_rows = _readonly_rows(
+            "SELECT a.question_id, a.user_answer, c.due_at "
+            "FROM fsrs_review_history h JOIN answer_attempts a ON a.id = h.attempt_id "
+            "JOIN fsrs_cards c ON c.id = h.card_id;"
+        )
+        expected = f"practice:{question_id}"
+        fsrs_bound = [row for row in fsrs_rows if str(row[0]) == question_id]
+        evidence_row = {
+            "card": {"artifactId": artifact_id, "practiceQuestionId": card.get("practiceQuestionId")},
+            "attempt": {"attemptId": state.get("cardAttemptId"), "questionId": attempt_question},
+            "reviewSchedule": {
+                "expectedConceptId": expected,
+                "scopes": scopes,
+                "rows": [{"id": row[0], "dueAt": row[2]} for row in schedule_rows],
+            },
+            "fsrs": [
+                {"questionId": row[0], "answer": row[1], "dueAt": row[2]} for row in fsrs_rows
+            ],
+        }
+        write_evidence("review-trace.json", evidence_row)
+        ok = (
+            card.get("practiceQuestionId") == question_id
+            and attempt_question == question_id
+            and expected in scopes
+            and bool(fsrs_bound)
+            and fsrs_bound[0][2] is not None
+        )
+        return ok, (
+            f"cardQuestion={card.get('practiceQuestionId')} attemptQuestion={attempt_question} "
+            f"scheduleScopes={scopes} fsrsDue={[row[2] for row in fsrs_bound]} "
+            f"trace={(evidence / 'coach-card' / 'review-trace.json').relative_to(ROOT)}"
+        ), evidence_row
+
+    def step_launch() -> tuple[bool, str, dict]:
+        state["process"] = proc.pid
+        return True, f"pid={proc.pid} port={port} log={log_path.name}", {}
+
+    available = {
+        "launch": step_launch,
+        "capability": lambda: _capability(http),
+        "provider": lambda: _configure_provider(http, base_url, api_key, model),
+        "import": step_import,
+        "units": step_units,
+        "thread": step_thread,
+        "coach": step_coach,
+        "explainer": step_explainer,
+        "pack": step_pack,
+        "answer": step_answer,
+        "review": step_review,
+        "coach-card": step_coach_card,
+        "card-answer": step_card_answer,
+        "card-review": step_card_review,
+    }
+
     try:
         wait_health(http, proc)
-        state["process"] = proc.pid
-        attempt("launch", lambda: (True, f"pid={proc.pid} port={port} log={log_path.name}", {}))
-        attempt("capability", lambda: _capability(http))
-        attempt("provider", lambda: _configure_provider(http, base_url, api_key, model))
-        attempt("import", step_import)
-        attempt("units", step_units)
-        attempt("thread", step_thread)
-        attempt("coach", step_coach)
-        attempt("explainer", step_explainer)
-        attempt("pack", step_pack)
-        attempt("answer", step_answer)
-        attempt("review", step_review)
+        for step_name in SCENARIO_STEPS[scenario]:
+            attempt(step_name, available[step_name])
     finally:
         log.flush()
         if keep:
@@ -609,6 +930,11 @@ def run(
         json.dumps(
             {
                 "fixture": str(fixture),
+                "scenario": scenario,
+                "command": " ".join(
+                    "[redacted]" if part == api_key else part for part in sys.argv
+                ),
+                "totalSeconds": round(time.time() - started_at, 1),
                 "model": model,
                 "baseUrl": base_url,
                 "apiKey": redact(api_key),
@@ -720,7 +1046,33 @@ def main() -> int:
     parser.add_argument("--port", type=int, default=0)
     parser.add_argument("--keep", action="store_true")
     parser.add_argument("--timeout", type=float, default=300.0)
+    parser.add_argument(
+        "--scenario",
+        default="flow",
+        choices=("flow", "coach-card"),
+        help="flow: the existing end-to-end walk; coach-card: the coach writes"
+        " the practice question itself (#518)",
+    )
+    parser.add_argument(
+        "--plan",
+        action="store_true",
+        help="print what this scenario would run and exit; launches nothing and"
+        " makes no model call",
+    )
     args = parser.parse_args()
+
+    if args.plan:
+        print(f"scenario   {args.scenario}")
+        print(f"provider   {args.base_url}")
+        print(f"model      {args.model}")
+        print(f"fixture    {args.fixture or '(the built-in TCP fixture)'}")
+        print(f"port       {args.port or 'first free from 3211'}")
+        print(f"key        {redact(os.environ.get('ZHIFAN_REAL_API_KEY') or '')}")
+        print("steps:")
+        for index, name in enumerate(SCENARIO_STEPS[args.scenario], start=1):
+            print(f"  {index:2}. {name}")
+        print("no backend launched, no model call made")
+        return 0
 
     if not VENV_PYTHON.exists():
         raise SystemExit(
@@ -758,6 +1110,7 @@ def main() -> int:
         port=port,
         keep=args.keep,
         timeout=args.timeout,
+        scenario=args.scenario,
     )
 
 
