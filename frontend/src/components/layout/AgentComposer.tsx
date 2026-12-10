@@ -1,44 +1,30 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useSyncExternalStore } from 'react'
 import { Send, Square } from 'lucide-react'
-import { useLocation } from 'react-router-dom'
+import { useMatch } from 'react-router-dom'
 
 import { AgentTranscript } from '@/components/layout/AgentTranscript'
 import { LearningContextSection } from '@/components/layout/AgentLearningContext'
 import { Button } from '@/components/ui/button'
 import { Icon } from '@/components/ui/icon'
-import { agentSession, type AgentDetachReason } from '@/lib/agent/session-store'
-import { useAgentSession } from '@/lib/agent/use-agent-session'
+import { agentSession } from '@/lib/agent/session-store'
+import { coachThreadReady, useAgentSession } from '@/lib/agent/use-agent-session'
 import { runBlocksSending, runHasNotFinished } from '@/lib/clients/agent-runs'
-import { currentShellRouteFamily } from '@/lib/chrome/shell-route'
-import { getChromeLayout } from '@/lib/chrome/layout-preferences'
 import { cn } from '@/lib/utils'
 
 /**
- * 输入区与发送生命周期：草稿、发送、停止，以及对话的恢复/挂卸载上报。
+ * 输入区：草稿、发送、停止。会话恢复由外层面板触发，不依赖输入区是否可用。
  * **不持任何生命周期**：状态全在 `lib/agent/session-store`，本组件只订阅并调用它。
  *
  * 建议问法（预设问题）不在这里：入口在标题行的「⋯」菜单（`CoachPanelHeader`），
  * 这里只负责把填进来的文本显示出来。
- *
- * 卸载不是“关闭面板”：外层换成设置布局时也会卸载，那时 run 必须继续被跟踪。
- * 所以卸载清理只上报“我因为什么不在了”，由 store 决定是否保留：
- * - 外壳已切到设置族 → `'navigation'`：保留草稿、继续轮询；
- * - 其它（用户点关闭 / Esc / 卸载整棵应用）→ `'panel-closed'`：既有契约 W-1，
- *   停止轮询、中止在途 `createRun` 并丢弃它的结果。
  */
 export function AgentComposer({ focusToken = 0 }: { focusToken?: number }) {
-  const location = useLocation()
   // 本组件只取一份快照；标题行、消息区与笔记区各自订阅同一条通道，不重复订阅。
   const { sending, run: snapshot, context } = useAgentSession()
-  /**
-   * 输入框的即时值：**本地状态驱动渲染**，同时写进 store 的持久单元。
-   *
-   * 为什么不用 store → 渲染：外部订阅的通知在 jsdom + `act` 下偶尔晚一帧，那一帧
-   * 里发送键还是 `disabled`，“输入后立即点发送”就丢一次提交（实测可复现）。
-   * 为什么不用 store 作为唯一值：面板会因导航卸载，输入值必须活过卸载。
-   * 两者靠“写入只有一个入口（本组件的 onChange）”+ 发送成功后清空两者来保持一致。
-   */
-  const [draft, setDraft] = useState(() => agentSession.getDraft())
+  const draft = useSyncExternalStore(agentSession.subscribeDraft, agentSession.getDraft)
+  const thread = context.selection.studyThreadId ?? null
+  const routeThread = useMatch('/threads/:threadId')?.params.threadId
+  const awaitingThread = !coachThreadReady(routeThread, thread)
   const inputRef = useRef<HTMLTextAreaElement | null>(null)
   const lastFocusedTokenRef = useRef(0)
 
@@ -49,37 +35,14 @@ export function AgentComposer({ focusToken = 0 }: { focusToken?: number }) {
     inputRef.current?.focus()
   }, [focusToken])
 
-  useEffect(
-    // 外部填一句（标题行的预设问题、划词引用）：持久单元不会自己反映到本地状态，
-    // 所以走 store 的定向通道。同值直接返回同一个引用，不触发重渲染。
-    () => agentSession.subscribeDraft((text) => setDraft((current) => (current === text ? current : text))),
-    [],
-  )
-
   async function submit() {
+    const isCurrent = () => (agentSession.getSnapshot().context.selection.studyThreadId ?? null) === thread
+      && agentSession.getDraft() === draft
+    if (awaitingThread || !isCurrent()) return
     const accepted = await agentSession.send(draft)
-    if (!accepted) return
-    // 发出去的那一条不再留在输入框：本地与持久单元一起清空（旧行为）。
-    setDraft('')
-    agentSession.setDraft('')
+    // 等待回复时可能已切换线程，或正在写下一句；只清空刚刚提交的原草稿。
+    if (accepted && isCurrent()) agentSession.setDraft('')
   }
-
-  useEffect(() => {
-    // 恢复上次对话一次（StrictMode 双执行由 store 的幂等保证）；线程页由
-    // StudyThreadPage 的 bindStudyThread 决定恢复哪条对话。
-    if (!location.pathname.startsWith('/threads/')) {
-      void agentSession.recover()
-    }
-    return () => {
-      const reason: AgentDetachReason =
-        currentShellRouteFamily() === 'settings'
-          ? 'navigation'
-          : getChromeLayout().agentOpen
-            ? 'crash'
-            : 'panel-closed'
-      agentSession.detach(reason)
-    }
-  }, [location.pathname])
 
   // 轮询只在当前 run 未到终态时进行；一条 run 结束前不允许再发一条，
   // 否则前一条就再也看不见、也无法从 UI 取消。
@@ -90,6 +53,7 @@ export function AgentComposer({ focusToken = 0 }: { focusToken?: number }) {
   const stopRequested = runNotFinished && (snapshot?.cancelRequested ?? false)
 
   const canSend = !(
+    awaitingThread ||
     sending ||
     runBlocking ||
     !draft.trim() ||
@@ -128,12 +92,11 @@ export function AgentComposer({ focusToken = 0 }: { focusToken?: number }) {
         <textarea
           id="agent-input"
           ref={inputRef}
-          value={draft}
+          value={awaitingThread ? '' : draft}
+          disabled={awaitingThread}
           aria-keyshortcuts="Control+Enter Meta+Enter"
           onChange={(event) => {
-            const next = event.target.value
-            setDraft(next)
-            agentSession.setDraft(next)
+            agentSession.setDraft(event.target.value)
           }}
           onKeyDown={(event) => {
             if (

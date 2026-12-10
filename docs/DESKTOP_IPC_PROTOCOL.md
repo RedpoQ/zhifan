@@ -1,9 +1,11 @@
 # DESKTOP IPC PROTOCOL V1
 
 > 状态：FROZEN（2026-11-03）。基线：`chore/r1-integration-v1` @ `436d803`。
-> 本文件是 React ⇄ Rust ⇄ Python 的唯一通信合同。实现与测试以本文件为准；
-> 修改它会改变放行条件与检查范围，按 `AGENTS.md` §Review 的「治理元变更」规则处理；
-> 该节与 `docs/REVIEW_POLICY.md` 的冲突按 `docs/README.md` §7 临时处置。
+> 本文件是 React ⇄ 宿主 ⇄ Python 的唯一通信合同。实现与测试以本文件为准。
+> **宿主实现已由 Tauri/Rust 换成 MyGo/Go**（自 #663，`desktop/`）：**协议帧、超时、取消与终态语义
+> 未变，`protocol: 1` 不变**；命令注册点见 §8.2。
+> 修改它会改变放行条件与检查范围，按 `docs/REVIEW_POLICY.md` §2 的「治理元变更」规则处理；
+> 与该节不一致的冲突按 `docs/README.md` §7 的冲突处置执行。
 
 ## 1. 范围
 
@@ -148,11 +150,54 @@ worker 正常退出（退出码 0），不等待进行中的请求。退出前�
 
 ## 8. 权限
 
-- Tauri 命令白名单只有：`ipc_send`、`ipc_cancel`、`start_backend`、`stop_backend`、
-  `get_backend_status`、`check_backend_health`。
-- 不提供任意命令执行入口；`path` 前缀由 Rust 与 worker **双方**校验。
-- capability 仍然只对 `main` 窗口开放。
+本节分三层：**不变量**（真正的冻结对象）、**权威枚举**（当前实现注册的命令）、**变更记录**。
+只有第一层是规范；第二层是实现的事实，对不上就是缺陷，按 §10 与 `docs/REVIEW_POLICY.md` 处理。
+
+### 8.1 不变量
+
+- **不提供任意命令执行入口**：渲染进程不能指定可执行文件、shell 命令或任意目标。
+- **可转发的 `/api/` 路径只有 `ipc_send` 一条**：`path` 必须 `/api/` 开头且不含 `.` / `..` 段，
+  由宿主与 worker **双方各自**校验；宿主不因为 worker 会查就跳过，worker 也不因为宿主查过就跳过。
+  唯一能到达 `/api/` 之外的路径是固定 `/health`，它属于生命周期探测，**不接受调用方传入的 path**。
+- **命令集合是封闭白名单**：渲染进程可调用的命令就是 §8.2 枚举的那些；多出一条即协议变更。
+- **窗口权限**：MyGo 的权限模型取代了 Tauri capability，「只对 `main` 窗口开放」不再由 capability
+  文件表达——但**不变量本身不变**：不得因为宿主迁移出现「可被渲染进程传入目标的通用执行/打开入口」。
+  迁移前后的对应关系见 [MYGO_HOST_CONTRACT](MYGO_HOST_CONTRACT.md) 的 N12。
 - 取消本地端口不等于获得安全性：文件访问与状态规则仍由 Python 侧既有实现裁决。
+
+### 8.2 权威枚举（以实现注册为准）
+
+注册点：`desktop/main.go:79` 的 `mygo.BindAs("Desktop", &DesktopService{})`，绑定的是
+`DesktopService` 的**导出方法**——所以「新增一个导出方法」就等于「新增一条命令」。
+**本清单以实现注册为准，实现新增命令必须同时更新本节。**
+
+| # | 命令 | 分类 | 用途 | 现行注册点 |
+| --- | --- | --- | --- | --- |
+| 1 | `ipc_send` | 业务转发 | 唯一的 `/api/` 转发入口；`path` 由宿主与 worker 双方校验 | `desktop/service_stubs_worker.go:46` |
+| 2 | `ipc_cancel` | 业务转发（取消） | 以 `IPC_CANCELLED` 立即完成该请求，并尽力通知 worker（§4.5） | `desktop/service_stubs_worker.go:68` |
+| 3 | `start_backend` | 生命周期 | 启动 worker 进程 | `desktop/service_stubs_worker.go:151` |
+| 4 | `stop_backend` | 生命周期 | 结束 worker；无产品调用点，但它是「用户可停后端」的发布能力入口 | `desktop/service_stubs_worker.go:156` |
+| 5 | `get_backend_status` | 生命周期 | 后端状态快照 | `desktop/service_stubs_worker.go:161` |
+| 6 | `check_backend_health` | 生命周期 | 固定 `/health` 探测；唯一能到达 `/api/` 之外的路径（`desktop/internal/ipc/bridge.go:186`） | `desktop/service_stubs_worker.go:168` |
+| 7 | `get_diagnostic_log_info` | 诊断 | 报告诊断日志的绝对目录、文件名、配额与占用 | `desktop/service_stubs_desktop.go:32` |
+| 8 | `clear_diagnostic_logs` | 诊断（有副作用：删除） | 删除本应用自己写的诊断日志文件并返回条数；只删 `diag` 写过的名字 | `desktop/service_stubs_desktop.go:58` |
+| 9 | `record_frontend_workspace_visible` | 前端事件 | 记录工作区首次可见；无载荷、不拒绝 | `desktop/service.go:47` |
+| 10 | `record_frontend_settled` | 前端事件 | 记录首屏数据安定（`ok` + 请求数）；无载荷、不拒绝 | `desktop/service.go:59` |
+| 11 | `open_generated_html_preview` | 预览（有副作用：落盘 + 交系统 handler） | 把渲染进程提供的 HTML 交 `desktop/internal/preview` 校验、注入 CSP、落盘，再交系统默认 handler 打开 | `desktop/service_stubs_desktop.go:78` |
+
+绑定集合实际是 12 条：第 12 条 `set_window_title`（`desktop/service.go:31`）是窗口标题，
+不含可转发目标或路径，对应 Tauri 时期由窗口核心 API 提供的能力而不是应用命令，故不参与本节判定。
+
+### 8.3 变更记录
+
+- **2026-12-10（#638，治理元变更）**：以实现为准补入 5 条——诊断 2（`get_diagnostic_log_info`、
+  `clear_diagnostic_logs`）、前端事件 2（`record_frontend_workspace_visible`、`record_frontend_settled`）、
+  预览 1（`open_generated_html_preview`），并把本节从「6 条名单」改成不变量 + 枚举 + 变更记录三层。
+  白名单目的未削弱：5 条都不接受调用方传入的 `path` 或目标，可转发的 `/api/` 路径面仍只有 `ipc_send`，
+  判据是宿主的 `ValidatePath`（`desktop/internal/ipc/ipc.go:174`）与 worker 的 `_valid_path`
+  （`backend/app/ipc_worker.py:162`）。其中 3 条带副作用：`open_generated_html_preview`（渲染进程提供的内容
+  落盘后交系统 handler）、`clear_diagnostic_logs`（删除，范围限诊断自有文件）、`get_diagnostic_log_info`
+  （把绝对日志目录与文件名交给渲染进程）。`protocol: 1` 不变：帧、超时、取消与终态语义都没有动。
 
 ## 9. 与 HTTP 的关系
 

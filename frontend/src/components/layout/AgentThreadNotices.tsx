@@ -1,10 +1,11 @@
-import { useLocation, useNavigate } from 'react-router-dom'
+import { useLocation, useMatch, useNavigate } from 'react-router-dom'
 
 import { ArtifactAnchorRow } from '@/components/layout/AgentArtifactAnchorRow'
 import { useAgentThreadScope } from '@/components/layout/use-agent-thread-scope'
 import { useArtifactTitles } from '@/components/layout/use-artifact-titles'
 import { Button } from '@/components/ui/button'
 import { agentSession } from '@/lib/agent/session-store'
+import { coachThreadReady } from '@/lib/agent/use-agent-session'
 import type { AgentEvent } from '@/lib/clients/agent'
 import { WORKSPACE_PATH } from '@/lib/routes'
 import { challengeFacts } from '@/lib/study-thread/challenge-snapshot'
@@ -222,12 +223,18 @@ export function AgentArtifactAnchors() {
   const navigate = useNavigate()
   const location = useLocation()
   const { snapshot, inThread, threadId } = useAgentThreadScope()
+  const routeThread = useMatch('/threads/:threadId')?.params.threadId
+  // A late global recovery cannot furnish a thread's cards (or labels). In the
+  // other direction, wait for the dock to release its old thread binding.
+  const currentScope = routeThread
+    ? coachThreadReady(routeThread, snapshot.context.selection.studyThreadId)
+    : !inThread
   const { artifactIds } = snapshot
   // 没有工件就不发请求：标签是装饰，入口本身来自 `artifactIds`。
   const titles = useArtifactTitles(
-    artifactIds.length > 0 && snapshot.conversationId?.trim() ? snapshot.conversationId : null,
+    currentScope && artifactIds.length > 0 && snapshot.conversationId?.trim() ? snapshot.conversationId : null,
   )
-  if (artifactIds.length === 0) return null
+  if (!currentScope || artifactIds.length === 0) return null
 
   if (!inThread || !threadId) {
     const latestArtifactId = artifactIds[artifactIds.length - 1]

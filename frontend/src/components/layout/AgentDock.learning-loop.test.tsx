@@ -196,6 +196,23 @@ beforeEach(() => {
 })
 
 describe('恢复的对话', () => {
+  it('restores a saved card after a failed run even when the coach cannot send', async () => {
+    getAgentCapability.mockResolvedValue({ ...capability(), runtime_ready: false, reason: 'no_runtime' })
+    localStorage.setItem(AGENT_SESSION_STORAGE_KEY, JSON.stringify({ conversationId: CONVERSATION, runId: 'failed_1' }))
+    mockTranscript([])
+    vi.mocked(agent.listConversationArtifacts).mockResolvedValueOnce([{ artifactId: 'saved_1' }])
+    getRun.mockResolvedValue(runView({ runId: 'failed_1', state: 'failed', finishReason: 'error' }))
+    renderDock()
+    fireEvent.click(screen.getByRole('button', { name: '打开教练' }))
+
+    expect(await screen.findByTestId('agent-runtime-unavailable')).toBeVisible()
+    expect(await screen.findByTestId('agent-open-artifact')).toBeVisible()
+    expect(agentSession.getSnapshot().artifactIds).toContain('saved_1')
+    expect(screen.queryByRole('textbox')).toBeNull()
+    expect(createRun).not.toHaveBeenCalled()
+    expect(cancelRun).not.toHaveBeenCalled()
+  })
+
   it('reopens the same conversation after a refresh and keeps the reply readable', async () => {
     localStorage.setItem(
       AGENT_SESSION_STORAGE_KEY,

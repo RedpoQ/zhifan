@@ -6,7 +6,7 @@ import { Icon } from '@/components/ui/icon'
 import { formatPlatformShortcut } from '@/lib/chrome/shell-layout'
 import { agentSession } from '@/lib/agent/session-store'
 import { suggestedPrompts } from '@/lib/agent/suggested-prompts'
-import { useAgentSession } from '@/lib/agent/use-agent-session'
+import { coachThreadReady, useAgentSession } from '@/lib/agent/use-agent-session'
 import { TERMINAL_RUN_STATES } from '@/lib/clients/agent'
 import { setAgentOpen } from '@/lib/chrome/layout-preferences'
 import { threadWorkbenchBridge } from '@/lib/study-thread/thread-workbench-bridge'
@@ -46,7 +46,7 @@ export function CoachPanelHeader({
   const snapshot = useAgentSession()
   const { context, run, sending, restoring, conversationId, blockedRunId, note, preferCoachFollowUp, teachingMode } = snapshot
   const boundThreadId = context.selection.studyThreadId
-  const currentContext = !threadId || threadId === boundThreadId
+  const currentContext = coachThreadReady(threadId, boundThreadId)
   const preview = currentContext ? context.preview : null
   const thread = preview?.thread
   const unit = preview?.material?.unitTitle
@@ -148,7 +148,7 @@ export function CoachPanelHeader({
               长期追问偏好
               <span aria-hidden="true" className="text-[var(--secondary)]">{preferCoachFollowUp ? '开' : '关'}</span>
             </Button>
-            {promptsAvailable ? (
+            {promptsAvailable && currentContext ? (
               <div
                 role="group"
                 aria-label="预设问题"
@@ -171,6 +171,8 @@ export function CoachPanelHeader({
                     title={prompt.prompt}
                     className="h-auto w-full flex-col items-start gap-0.5 whitespace-normal px-2 py-1.5 text-left"
                     onClick={() => {
+                      if (!coachThreadReady(threadId, agentSession.getSnapshot().context.selection.studyThreadId)
+                        || agentSession.getDraft().trim()) return
                       agentSession.setDraft(prompt.prompt)
                       closeMenu()
                     }}

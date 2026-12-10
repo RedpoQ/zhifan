@@ -268,15 +268,11 @@ export type AgentDetachReason = 'panel-closed' | 'navigation' | 'crash'
 export type AgentSessionStore = {
   getSnapshot(): AgentSessionSnapshot
   subscribe(listener: () => void): () => void
-  /** 草稿的持久单元：跨面板卸载/重挂载保留，但不参与订阅通知。 */
+  /** 当前线程（或非线程工作台）的内存草稿，跨面板卸载保留，不落盘。 */
   getDraft(): string
   setDraft(text: string): void
   /**
-   * 外部把一句话填进输入区（预设问题、划词引用）时的定向通道。
-   *
-   * 输入框的即时值由 `AgentComposer` 的本地状态驱动渲染（理由见那里的注释），
-   * 所以「填一句」不能只写持久单元：面板已经打开时那份本地状态不会自己跟上。
-   * 草稿本身仍不进快照——这条通道只在写入时通知，不参与快照 diff。
+   * 草稿不进运行快照；输入、外部预填与线程切换都在这条通道通知。
    */
   subscribeDraft(listener: (text: string) => void): () => void
   /**
@@ -632,7 +628,13 @@ export function createAgentSessionStore(): AgentSessionStore {
   const listeners = new Set<() => void>()
   const draftListeners = new Set<(text: string) => void>()
   let state: AgentSessionSnapshot = emptySnapshot()
-  let draft = ''
+  const drafts = new Map<string | null, string>()
+  const draftScope = () => state.context.selection.studyThreadId ?? null
+  const getDraft = () => drafts.get(draftScope()) ?? ''
+  function notifyDraft(): void {
+    const text = getDraft()
+    for (const listener of draftListeners) listener(text)
+  }
   let beforeSendHook: (() => Promise<void>) | null = null
   let tracker: AgentRunTracker | null = null
   let unsubscribeTracker: (() => void) | null = null
@@ -655,7 +657,9 @@ export function createAgentSessionStore(): AgentSessionStore {
   const clearedThreadMessages = new Map<string, number>()
 
   function patch(partial: Partial<AgentSessionSnapshot>): void {
+    const previousScope = draftScope()
     state = { ...state, ...partial }
+    if (previousScope !== draftScope()) notifyDraft()
     if (partial.messages && state.conversationId) {
       const clearedThrough = clearedThreadMessages.get(state.conversationId)
       if (clearedThrough !== undefined) {
@@ -1087,6 +1091,7 @@ export function createAgentSessionStore(): AgentSessionStore {
     if (!input || state.sending || runBlocksSending(state.run)) return false
 
     const ticket = generation
+    const originThread = draftScope()
     let controller: AbortController | null = null
     /** 用户已经看见的那份上下文是否还在（钩子可能把选择/预览换掉）。 */
     function contextBlocked(): boolean {
@@ -1108,7 +1113,7 @@ export function createAgentSessionStore(): AgentSessionStore {
       if (beforeSendHook) {
         await beforeSendHook()
         // 钩子期间面板被关/换了作用域：这一次不算数（不创建 run）。
-        if (ticket !== generation) return false
+        if (ticket !== generation || originThread !== draftScope()) return false
         // 钩子本身又把上下文改坏了（如落盘失败后预览失效）：不拿用户没看过的内容发。
         if (contextBlocked()) return false
       } else if (contextBlocked()) {
@@ -1185,15 +1190,12 @@ export function createAgentSessionStore(): AgentSessionStore {
       }
     },
 
-    getDraft() {
-      return draft
-    },
+    getDraft,
 
     setDraft(text) {
-      draft = text
-      // 每个写入都通知：输入框自己过滤同值，外部订阅者（标题行只关心「空不空」）
-      // 因此永远看到最新草稿，不需要再复制一份草稿状态。
-      for (const listener of draftListeners) listener(text)
+      if (text) drafts.set(draftScope(), text)
+      else drafts.delete(draftScope())
+      notifyDraft()
     },
 
     subscribeDraft(listener) {
@@ -2007,7 +2009,8 @@ export function createAgentSessionStore(): AgentSessionStore {
 
     reset() {
       discard()
-      draft = ''
+      drafts.clear()
+      notifyDraft()
       recovery = null
       previewAbort?.abort()
       previewAbort = null

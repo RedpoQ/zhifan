@@ -57,6 +57,13 @@ VALIDATION_TOOLS = (
         "scripts/soak-real-flow.py",
         (*BASELINE_VALIDATION_TESTS, "tests/test_soak_real_flow_script.py"),
     ),
+    # The six-scenario harness benchmark needs a live gateway and a real runtime,
+    # so this lane checks the arithmetic it does over recorded rows instead. The
+    # run itself stays a manual measurement, described in the report it feeds.
+    ValidationTool(
+        "scripts/harness-benchmark.py",
+        (*BASELINE_VALIDATION_TESTS, "tests/test_harness_benchmark_script.py"),
+    ),
     # The desktop journey driver runs on Windows against the portable package, so
     # this lane cannot execute it. Its card-identity and today-queue verdicts are
     # pure and carry their own regression tests (#597); the ten-step journey
