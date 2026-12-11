@@ -15,6 +15,24 @@ checker = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(checker)
 
 
+def test_current_counts_pins_the_fingerprinted_config(monkeypatch: pytest.MonkeyPatch) -> None:
+    observed: dict[str, object] = {}
+
+    def fake_run(command, **kwargs):
+        observed["command"] = command
+        observed["cwd"] = kwargs["cwd"]
+        return checker.subprocess.CompletedProcess(command, 0, "[]", "")
+
+    monkeypatch.setattr(checker.subprocess, "run", fake_run)
+
+    assert checker.current_counts() == {}
+    command = observed["command"]
+    assert isinstance(command, list)
+    assert observed["cwd"] == checker.BACKEND
+    config_index = command.index("--config")
+    assert command[config_index + 1] == str(checker.ruff_config_path())
+
+
 def test_same_or_lower_per_file_counts_pass() -> None:
     baseline = {"app/a.py": {"E501": 5, "ARG001": 2}}
     current = {"app/a.py": {"E501": 5, "ARG001": 1}}

@@ -29,7 +29,10 @@ for (const result of results) {
     counts.set(key, (counts.get(key) ?? 0) + 1)
   }
   const source = readFileSync(result.filePath, 'utf8')
-  for (const directive of extractInlineConfigDirectives(source)) {
+  const config = await eslint.calculateConfigForFile(result.filePath)
+  const parser = config?.languageOptions?.parser
+  if (!parser) throw new Error('ESLint did not resolve a parser for ' + filename)
+  for (const directive of extractInlineConfigDirectives(source, parser, { filePath: result.filePath })) {
     suppressions.push(filename + '::' + directive)
   }
 }

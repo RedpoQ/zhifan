@@ -18,8 +18,12 @@ BASELINE_PATH = BACKEND / "ruff_baseline.json"
 SCHEMA_VERSION = 2
 
 
+def ruff_config_path() -> Path:
+    return BACKEND / "pyproject.toml"
+
+
 def ruff_settings() -> dict[str, Any]:
-    with (BACKEND / "pyproject.toml").open("rb") as stream:
+    with ruff_config_path().open("rb") as stream:
         project = tomllib.load(stream)
     return project["tool"]["ruff"]
 
@@ -64,7 +68,18 @@ def read_baseline(
 
 def current_counts() -> dict[str, dict[str, int]]:
     process = subprocess.run(
-        [sys.executable, "-m", "ruff", "check", "app", "--output-format", "json", "--exit-zero"],
+        [
+            sys.executable,
+            "-m",
+            "ruff",
+            "check",
+            "app",
+            "--config",
+            str(ruff_config_path()),
+            "--output-format",
+            "json",
+            "--exit-zero",
+        ],
         cwd=BACKEND,
         capture_output=True,
         text=True,
