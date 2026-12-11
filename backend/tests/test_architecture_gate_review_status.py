@@ -285,10 +285,25 @@ def test_detector_sees_the_derivations_the_service_exclusion_spares() -> None:
         if construct_statuses(construct) and len(scopes.get(scope, set())) >= 2
     ]
 
-    assert ("_submission_status", "branch", 104) in detected
-    assert ("_submission_status", "ternary", 106) in detected
+    detected_shapes = {(scope, kind) for scope, kind, _line in detected}
+    assert ("_submission_status", "branch") in detected_shapes
+    assert ("_submission_status", "ternary") in detected_shapes
     # The exclusion, not the shape, keeps the repository green.
     assert detect_review_status_derivation(root) == []
+
+
+def test_violation_keys_survive_unrelated_line_movement(tmp_path: Path) -> None:
+    source = (
+        "def choose(status):\n"
+        "    if status == 'pending':\n"
+        "        return 'in_progress'\n"
+        "    return 'validated'\n"
+    )
+    first = _detect_one(tmp_path, "app/services/copy.py", source)
+    shifted = _detect_one(tmp_path, "app/services/copy.py", "\n\n" + source)
+
+    assert [violation.key for violation in first] == [violation.key for violation in shifted]
+    assert [violation.line + 2 for violation in first] == [violation.line for violation in shifted]
 
 
 def test_review_service_exclusions_exist_in_the_repository() -> None:
