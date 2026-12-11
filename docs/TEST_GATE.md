@@ -101,15 +101,26 @@ there stays documentation.
 ### Backend targeting
 
 Both backend scopes run `scripts/check_ruff_baseline.py` through
-`scripts/backend-python.sh` before pytest. Ruff selects the rule families listed in
-`backend/pyproject.toml` and compares each file/rule count with
-`backend/ruff_baseline.json`. Any increase fails; a shrink passes and is reported.
-Refresh the baseline only after fixing debt, using the shrink-only command:
+`scripts/backend-python.sh` before pytest. Ruff compares each file/rule count
+with `backend/ruff_baseline.json`; any increase fails, while a shrink passes
+and is reported. The baseline also fingerprints the complete `[tool.ruff]`
+configuration, including per-file ignores and exclusions, so a config change
+cannot silently hide diagnostics.
+
+Refresh after fixing debt with the shrink-only command:
 
 `bash scripts/backend-python.sh <repo-root>/scripts/check_ruff_baseline.py --refresh-baseline`
 
-The command refuses to record counts above the committed baseline. Ruff comes
-from the backend `dev` extra used by local worktrees and CI.
+After reviewing an intentional config change, use
+`--refresh-baseline --accept-config-change`. Both commands refuse to record
+counts above the committed baseline. Ruff comes from the backend `dev` extra
+used by local worktrees and CI.
+
+The frontend baseline at `frontend/eslint_baseline.json` tracks per-file/rule
+errors, the `eslint.config.js` fingerprint, and inline ESLint disable/enable
+directives. Config or suppression changes fail until explicitly reviewed and
+refreshed with `cd frontend && npm run lint:accept-config-change`; the command
+still rejects any count increase.
 
 The planner selects a test when its filename or source mentions the changed
 module. It uses the module name without common suffixes such as `_service`,
@@ -174,15 +185,22 @@ bash scripts/verify.sh full
 
 `full` contains all of these checks:
 
-1. Documentation whitespace, links, cited paths, section references, and the
+1. New-Python-comment policy (`scripts/check_new_python_comments.py`) against
+   `--base`, run once before any backend, frontend, or desktop stage. A comment on
+   a line the diff adds fails the run; the fix is a name, a type, or a test, and
+   public API documentation belongs in a docstring.
+2. Documentation whitespace, links, cited paths, section references, and the
    verification map's cited paths and driver coverage.
-2. Ruff on `backend/app`, then the full backend pytest suite under pytest-xdist: `-n BACKEND_JOBS --dist
+3. Ruff debt ratchet over `backend/app` (`scripts/check_ruff_baseline.py`) and a
+   fixed mypy subset, then the full backend pytest suite under pytest-xdist: `-n BACKEND_JOBS --dist
    loadfile`, default `BACKEND_JOBS=8` (CI injects 4 per job), `BACKEND_JOBS=1`
-   restores the serial command, with the 25 slowest tests reported.
-3. Frontend lint and build.
-4. Full frontend unit suite, excluding `*.integration.test.tsx`.
-5. Frontend subprocess integration suite with real uvicorn and PDF worker.
-6. Go host: `go vet ./...`, `go test ./...`, and the Windows cross-build of
+   restores the serial command, with the 25 slowest tests reported. `backend_lint`
+   in `scripts/verify.sh` owns the mypy file list; a mypy finding there is a gate
+   failure, not a warning.
+4. Frontend lint and build.
+5. Full frontend unit suite, excluding `*.integration.test.tsx`.
+6. Frontend subprocess integration suite with real uvicorn and PDF worker.
+7. Go host: `go vet ./...`, `go test ./...`, and the Windows cross-build of
    `desktop/`.
 
 ### Host-wide heavy verification concurrency

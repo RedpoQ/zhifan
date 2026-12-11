@@ -1,5 +1,5 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "select": [
     "E",
     "F",
@@ -18,6 +18,7 @@
     "RUF002",
     "RUF003"
   ],
+  "config_sha256": "7e41350a312bab1c3fcaae2807bac06c71578bb7e6ead0871fc46a9c85a1a61a",
   "files": {
     "app/api/activities.py": {
       "E501": 5
@@ -160,9 +161,7 @@
       "E501": 3
     },
     "app/services/agent/learning_context.py": {
-      "E402": 2,
-      "E501": 12,
-      "I001": 1
+      "E501": 12
     },
     "app/services/agent/learning_profile.py": {
       "E501": 5
@@ -424,7 +423,6 @@
     },
     "app/services/interactive_explainer_service.py": {
       "E501": 24,
-      "I001": 1,
       "SIM118": 2
     },
     "app/services/learning_loop_projection_service.py": {
@@ -554,8 +552,7 @@
       "E501": 3
     },
     "app/services/study_thread_service.py": {
-      "E501": 7,
-      "I001": 1
+      "E501": 7
     },
     "app/services/teaching_organization.py": {
       "B905": 1,
@@ -706,8 +703,7 @@
       "E501": 12
     },
     "app/storage/repositories.py": {
-      "E501": 19,
-      "I001": 1
+      "E501": 19
     },
     "app/storage/study_thread_repository.py": {
       "E501": 3

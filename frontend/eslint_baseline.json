@@ -1,5 +1,6 @@
 {
-  "version": 1,
+  "version": 2,
+  "configSha256": "ebcc828998f064727ac28d8009c960b7043b9bd2d524f41f1e244934d70a1eed",
   "counts": {
     "src/components/layout/AgentDock.coach-recommendations.test.tsx::@typescript-eslint/no-misused-promises": 1,
     "src/components/layout/AgentDock.thread-binding.test.tsx::@typescript-eslint/no-misused-promises": 1,

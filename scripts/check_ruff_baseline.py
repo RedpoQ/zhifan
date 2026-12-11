@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import subprocess
 import sys
@@ -14,25 +15,46 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[1]
 BACKEND = ROOT / "backend"
 BASELINE_PATH = BACKEND / "ruff_baseline.json"
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
+
+
+def ruff_settings() -> dict[str, Any]:
+    with (BACKEND / "pyproject.toml").open("rb") as stream:
+        project = tomllib.load(stream)
+    return project["tool"]["ruff"]
+
+
+def config_fingerprint(settings: dict[str, Any]) -> str:
+    canonical = json.dumps(settings, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def ruff_config_fingerprint() -> str:
+    return config_fingerprint(ruff_settings())
 
 
 def lint_settings() -> tuple[list[str], list[str]]:
-    with (BACKEND / "pyproject.toml").open("rb") as stream:
-        project = tomllib.load(stream)
-    lint = project["tool"]["ruff"]["lint"]
+    lint = ruff_settings()["lint"]
     return list(lint["select"]), list(lint.get("ignore", []))
 
 
-def read_baseline(path: Path = BASELINE_PATH) -> dict[str, Any]:
+def read_baseline(
+    path: Path = BASELINE_PATH, *, allow_config_change: bool = False
+) -> dict[str, Any]:
     try:
         baseline = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         raise RuntimeError(f"Cannot read Ruff baseline {path}: {exc}") from exc
-    if baseline.get("schema_version") != SCHEMA_VERSION:
+    legacy_schema = allow_config_change and baseline.get("schema_version") == 1
+    if baseline.get("schema_version") != SCHEMA_VERSION and not legacy_schema:
         raise RuntimeError(f"Unsupported Ruff baseline schema in {path}")
+    if baseline.get("config_sha256") != ruff_config_fingerprint() and not allow_config_change:
+        raise RuntimeError(
+            "Ruff baseline configuration does not match backend/pyproject.toml; "
+            "review the full Ruff configuration and run --refresh-baseline --accept-config-change explicitly"
+        )
     select, ignore = lint_settings()
-    if baseline.get("select") != select or baseline.get("ignore") != ignore:
+    if (baseline.get("select") != select or baseline.get("ignore") != ignore) and not allow_config_change:
         raise RuntimeError(
             "Ruff baseline rules do not match backend/pyproject.toml; "
             "review the rule change and regenerate the baseline explicitly"
@@ -97,6 +119,7 @@ def write_baseline(current: dict[str, dict[str, int]]) -> None:
         "schema_version": SCHEMA_VERSION,
         "select": select,
         "ignore": ignore,
+        "config_sha256": ruff_config_fingerprint(),
         "files": current,
     }
     BASELINE_PATH.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -109,10 +132,17 @@ def main() -> int:
         action="store_true",
         help="record lower counts; refuse any increase over the committed baseline",
     )
+    parser.add_argument(
+        "--accept-config-change",
+        action="store_true",
+        help="explicitly review Ruff config changes while refreshing a shrink-only baseline",
+    )
     args = parser.parse_args()
+    if args.accept_config_change and not args.refresh_baseline:
+        parser.error("--accept-config-change requires --refresh-baseline")
 
     try:
-        baseline = read_baseline()
+        baseline = read_baseline(allow_config_change=args.accept_config_change)
         current = current_counts()
     except RuntimeError as exc:
         print(f"RUFF BASELINE: FAIL\n{exc}", file=sys.stderr)

@@ -166,30 +166,57 @@ def scope_statuses(node: ast.AST) -> set[str]:
     return found
 
 
-def _constructs(tree: ast.Module) -> list[tuple[str, ast.AST]]:
-    """``(innermost enclosing scope name, construct)`` for every conditional."""
-    found: list[tuple[str, ast.AST]] = []
+def _constructs(tree: ast.Module) -> list[tuple[ast.AST, ast.AST]]:
+    """``(scope node, construct)`` for every conditional."""
+    found: list[tuple[ast.AST, ast.AST]] = []
 
-    def visit(node: ast.AST, scope: str) -> None:
+    def visit(node: ast.AST, scope_node: ast.AST) -> None:
         for child in ast.iter_child_nodes(node):
             if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                visit(child, child.name)
+                visit(child, child)
                 continue
             if isinstance(child, (ast.If, ast.IfExp, ast.Match, ast.Dict)):
-                found.append((scope, child))
-            visit(child, scope)
+                found.append((scope_node, child))
+            visit(child, scope_node)
 
-    visit(tree, _MODULE_SCOPE)
+    visit(tree, tree)
     return found
 
 
-def _scope_statuses_by_name(tree: ast.Module) -> dict[str, set[str]]:
-    """Status values per scope name, so relevance is decided once per scope."""
-    scopes: dict[str, set[str]] = {_MODULE_SCOPE: scope_statuses(tree)}
+def _scope_statuses_by_node(tree: ast.Module) -> dict[ast.AST, set[str]]:
+    """Status values keyed by the actual scope node, never a reusable name."""
+    scopes: dict[ast.AST, set[str]] = {tree: scope_statuses(tree)}
     for node in ast.walk(tree):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            scopes[node.name] = scopes.get(node.name, set()) | scope_statuses(node)
+            scopes[node] = scope_statuses(node)
     return scopes
+
+
+def _scope_labels(tree: ast.Module) -> dict[ast.AST, str]:
+    """Stable qualified labels for diagnostics, disambiguating repeated names."""
+    labels: dict[ast.AST, str] = {tree: _MODULE_SCOPE}
+    occurrences: dict[tuple[tuple[str, ...], str, str], int] = {}
+
+    def visit(node: ast.AST, parents: tuple[str, ...]) -> None:
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, ast.ClassDef):
+                key = (parents, "class", child.name)
+                occurrences[key] = occurrences.get(key, 0) + 1
+                count = occurrences[key]
+                segment = child.name if count == 1 else f"{child.name}#{count}"
+                visit(child, (*parents, segment))
+            elif isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                key = (parents, "function", child.name)
+                occurrences[key] = occurrences.get(key, 0) + 1
+                count = occurrences[key]
+                segment = child.name if count == 1 else f"{child.name}#{count}"
+                labels[child] = ".".join((*parents, segment))
+                visit(child, (*parents, segment))
+            else:
+                visit(child, parents)
+
+    visit(tree, ())
+    return labels
 
 
 def _kind(node: ast.AST) -> str:
@@ -210,23 +237,25 @@ def detect_review_status_derivation(root: Path) -> list[Violation]:
         if relative in REVIEW_SERVICE_MODULES:
             continue
         tree = parse(path)
-        scopes = _scope_statuses_by_name(tree)
-        per_scope: dict[str, int] = {}
-        for scope, construct in sorted(
-            _constructs(tree), key=lambda item: (item[1].lineno, item[0])
+        statuses_by_node = _scope_statuses_by_node(tree)
+        labels = _scope_labels(tree)
+        seen_sites: set[tuple[ast.AST, int]] = set()
+        per_scope_count: dict[ast.AST, int] = {}
+        for scope_node, construct in sorted(
+            _constructs(tree), key=lambda item: (item[1].lineno, labels[item[0]])
         ):
             produced = construct_statuses(construct)
             if not produced:
                 continue
-            if len(scopes.get(scope, set())) < 2:
+            if len(statuses_by_node.get(scope_node, set())) < 2:
                 continue
-            # One site per (scope, line): an if-chain reports each producing
-            # branch once, and a nested ternary never doubles its parent.
-            site = f"{scope}@{construct.lineno}"
-            if site in per_scope:
+            site = (scope_node, construct.lineno)
+            if site in seen_sites:
                 continue
-            per_scope[site] = construct.lineno
-            ordinal = sum(1 for name in per_scope if name.startswith(f"{scope}@")) - 1
+            seen_sites.add(site)
+            ordinal = per_scope_count.get(scope_node, 0)
+            per_scope_count[scope_node] = ordinal + 1
+            scope = labels[scope_node]
             suffix = "" if ordinal == 0 else f"#{ordinal + 1}"
             kinds = _kind(construct)
             violations.append(
@@ -278,9 +307,10 @@ def test_detector_sees_the_derivations_the_service_exclusion_spares() -> None:
     """Anti-vacuous guard: the owner modules WOULD be violations."""
     root = backend_root()
     tree = parse(root / "app" / "services" / "review_validation_service.py")
-    scopes = _scope_statuses_by_name(tree)
+    scopes = _scope_statuses_by_node(tree)
+    labels = _scope_labels(tree)
     detected = [
-        (scope, _kind(construct), construct.lineno)
+        (labels[scope], _kind(construct), construct.lineno)
         for scope, construct in _constructs(tree)
         if construct_statuses(construct) and len(scopes.get(scope, set())) >= 2
     ]
@@ -290,6 +320,27 @@ def test_detector_sees_the_derivations_the_service_exclusion_spares() -> None:
     assert ("_submission_status", "ternary") in detected_shapes
     # The exclusion, not the shape, keeps the repository green.
     assert detect_review_status_derivation(root) == []
+
+
+def test_same_named_functions_keep_independent_status_sets(tmp_path: Path) -> None:
+    source = (
+        "class Qualified:\n"
+        "    def step(self, status):\n"
+        "        if status == 'pending':\n"
+        "            return 'in_progress'\n"
+        "        return 'validated'\n"
+        "\n"
+        "class Unqualified:\n"
+        "    def step(self, status):\n"
+        "        if status == 'pending':\n"
+        "            return None\n"
+        "        return status\n"
+    )
+
+    violations = _detect_one(tmp_path, "app/services/copied.py", source)
+
+    assert len(violations) == 1
+    assert violations[0].key == "app/services/copied.py -> Qualified.step"
 
 
 def test_violation_keys_survive_unrelated_line_movement(tmp_path: Path) -> None:

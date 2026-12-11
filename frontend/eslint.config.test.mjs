@@ -41,7 +41,11 @@ describe('no-positional-test-selectors', () => {
     expect(result.messages).toEqual([])
   })
 
-  it('allows only the recorded number of legacy sites in their exact files', async () => {
+  // Type-aware linting builds a TypeScript program per worker, so the exact
+  // file/rule assertions below fit easily alone but can pass 5 s while three CI
+  // jobs share the host. The assertions stay the same; only the wall-clock budget
+  // is explicit.
+  it('allows only the recorded number of legacy sites in their exact files', { timeout: 30_000 }, async () => {
     const filePath = 'src/components/goals/CompletionConfirmationNotice.test.tsx'
     const [allowed] = await lint(
       "notice.querySelectorAll('button')\nnotice.querySelectorAll('button')\nnotice.querySelectorAll('button')",
