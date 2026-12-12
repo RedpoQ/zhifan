@@ -106,8 +106,8 @@ def test_a_material_free_version_links_by_its_own_identity_with_an_empty_scope(d
     assert json.loads(linked["goalVersion"]["scope_json"]) == {"documentIds": []}
     assert [binding["objective_version_id"] for binding in
             linked["goalVersion"]["objectiveBindings"]] == [ov["id"]]
-    # Replaying the same link is the unchanged answer, not another Goal version.
     replay = link(db, created["id"], ov, documents=())
+    assert replay["status"] == "unchanged", "replaying the same link is not another version"
     assert replay["status"] == "unchanged"
     assert goal_version_count(db, created["id"]) == 1
 

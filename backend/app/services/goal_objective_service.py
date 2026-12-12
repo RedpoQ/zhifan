@@ -283,6 +283,13 @@ def insert_goal_version(
     current, whether the goal is still writable) must not be separated from this
     write by another connection's commit. ``create_goal_version`` is the
     standalone spelling for callers that own nothing yet.
+
+    ``scope`` is a durable material contract, not today's Policy context. Its
+    ``documentIds`` may be empty (#719): that is the true scope of a Goal whose
+    linked versions are all material-free, and it claims no document. A version
+    that does name material must still sit inside the scope, so an empty scope can
+    never cover one; a material-free version has no scope to be checked against,
+    because its edge identity is the Objective version itself.
     """
     outcome_text = _text(outcome_text, "outcome_text")
     if mode not in ("exam", "mastery"):
@@ -295,9 +302,6 @@ def insert_goal_version(
             datetime.fromisoformat(deadline)
     scope_json = _json_object(scope, "scope")
     scope = json.loads(scope_json)
-    # A material scope is a durable contract, not today's Policy context.
-    # An empty list is a real answer since #719: it is the scope of a Goal whose
-    # only linked versions are material-free, and it claims no document at all.
     documents = scope.get("documentIds")
     if set(scope) != {"documentIds"} or type(documents) is not list:
         raise ValueError("scope must contain only a documentIds list")
@@ -321,10 +325,6 @@ def insert_goal_version(
         if objective is None:
             raise ValueError(REFUSAL_SEALED_VERSION_MISSING)
         grounded = repository.get_objective_bindings(conn, objective_version_id)
-        # A material version must still sit inside the Goal's document scope, and
-        # an empty scope can therefore never cover one. A material-free version
-        # names no document (#285), so its edge identity is the Objective version
-        # itself and there is no scope to check against (#719).
         if grounded and not {row["document_id"] for row in grounded} <= set(documents):
             raise ValueError(REFUSAL_OUTSIDE_SCOPE)
         bindings.append((objective["objective_id"], objective_version_id))
@@ -381,12 +381,6 @@ def link_goal_objective_versions(
                 version = read_objective_version_in_tx(conn, version_id)
                 if version is None:
                     raise GoalError("OBJECTIVE_VERSION_NOT_FOUND", "能力版本不存在或尚未密封。", 404)
-                # Linking is the only place that cares how fresh the material is:
-                # sealing a goal version over re-parsed material would enshrine an
-                # outdated scope. A definition without material reports
-                # ``not_applicable`` here, which is a different answer from "the
-                # material moved on": there is nothing to be stale, so it links
-                # (its identity is the version, #719).
                 freshness = version["freshness"]["overall"]
                 if freshness not in ("current", "not_applicable"):
                     raise GoalError(
@@ -436,8 +430,6 @@ def _distinct_ids(values: tuple[str, ...], message: str) -> tuple[str, ...]:
     return cleaned
 
 
-#: One refusal text for a scope the caller named wrongly; the empty scope is a
-#: real answer and never reaches this message.
 _SCOPE_MESSAGE = "关联能力版本时给出的资料范围不合法。"
 
 
@@ -446,7 +438,8 @@ def _document_scope(values: tuple[str, ...]) -> tuple[str, ...]:
 
     An empty scope claims no document (#719). It is not the same answer as "the
     caller forgot the scope": a blank identifier and a duplicate are still
-    refused, and a material version can never fit an empty scope.
+    refused with ``_SCOPE_MESSAGE``, and a material version can never fit an
+    empty scope.
     """
     identifiers = tuple(values)
     if not identifiers:
@@ -600,8 +593,6 @@ def read_evidence_candidates(*, db_path: Path | str) -> dict[str, Any]:
                     "documentTitles": titles,
                     "learningUnitCount": len({b["learning_unit_id"] for b in bindings}),
                     "freshness": freshness,
-                    # ``not_applicable`` is a material-free version: nothing can be
-                    # stale, so it links by version identity.
                     "linkable": freshness in ("current", "not_applicable"),
                     "claimProfile": _candidate_profile(conn, str(version["id"])),
                 }

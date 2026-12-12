@@ -55,18 +55,15 @@ def test_material_objective_projection_is_unchanged(db):
 
 
 def test_material_free_objective_joins_a_goal_by_version_identity(db):
+    """#719: no document to be outside, so the version is the edge identity."""
     version = no_material_objective(db)
     material = service.create_objective_version(candidate(), db_path=db)
-    # A material version is still never covered by an empty scope: that would seal
-    # a Goal claiming no document while binding material from one (#285).
     with pytest.raises(ValueError) as refusal:
         service.create_goal_version(
             db_path=db, outcome_text="在考试中回忆核心定义", mode="exam",
             scope={"documentIds": []}, objective_version_ids=(material["id"],),
         )
     assert str(refusal.value) == "Objective material is outside the Goal scope"
-    # A material-free version names no document (#719): the edge identity is the
-    # exact version, not a material, so the empty scope is the true answer.
     goal = service.create_goal_version(
         db_path=db, outcome_text="在考试中回忆核心定义", mode="exam",
         scope={"documentIds": []}, objective_version_ids=(version["id"],),

@@ -15,16 +15,23 @@ from fastapi.testclient import TestClient
 from app.main import app
 from app.services import fsrs_card_service
 from app.storage import database
-from tests.test_goal_objective_model import db  # noqa: F401
 from tests.test_objective_without_material import material_free_objective
 
 DAY_1 = datetime(2026, 1, 1, 12, tzinfo=UTC)
 
 
-@pytest.fixture()
-def api(db, monkeypatch: pytest.MonkeyPatch) -> TestClient:
-    """The real app over the shared fixture's database."""
-    monkeypatch.setattr(database, "get_default_database_path", lambda: db)
+@pytest.fixture(name="seeded_db")
+def _empty_seeded_db(tmp_path):
+    """A real database with no material at all: the case under test."""
+    path = tmp_path / "data" / "index" / "test.sqlite3"
+    database.init_database(path)
+    return path
+
+
+@pytest.fixture(name="api")
+def _api_over_seeded_db(seeded_db, monkeypatch: pytest.MonkeyPatch) -> TestClient:
+    """The real app over the fixture's database."""
+    monkeypatch.setattr(database, "get_default_database_path", lambda: seeded_db)
     return TestClient(app)
 
 
@@ -43,9 +50,11 @@ def _dump(db_path) -> list[str]:
         return list(conn.iterdump())
 
 
-def test_a_material_free_card_reports_no_material_source_before_the_action(db, api: TestClient):
-    version, card = material_free_due_card(db)
-    before = _dump(db)
+def test_a_material_free_card_reports_no_material_source_before_the_action(
+    seeded_db, api,
+):
+    version, card = material_free_due_card(seeded_db)
+    before = _dump(seeded_db)
 
     target = api.get(f"/api/review/today/{card['id']}")
     assert target.status_code == 200, target.text
@@ -57,22 +66,19 @@ def test_a_material_free_card_reports_no_material_source_before_the_action(db, a
     for kind in ("variant", "recall"):
         assert preparation[kind]["available"] is False
         assert preparation[kind]["unavailable_reason"] == "NO_MATERIAL_SOURCE"
-        # The reason is spoken here, not as a refusal after the click.
-        assert preparation[kind]["message"]
+        assert preparation[kind]["message"], "the reason precedes the click"
     assert "没有资料" in preparation["variant"]["message"]
     assert "没有资料" in preparation["recall"]["message"]
-    # Reading the card is still strictly read-only.
-    assert _dump(db) == before
+    assert _dump(seeded_db) == before, "reading the card stays read-only"
 
 
-def test_the_material_free_variant_refusal_is_the_guard_behind_the_read(db, api: TestClient):
-    _, card = material_free_due_card(db)
-    before = _dump(db)
+def test_the_material_free_variant_refusal_is_the_guard_behind_the_read(seeded_db, api):
+    _, card = material_free_due_card(seeded_db)
+    ended = _dump(seeded_db)
 
     refused = api.post(
         f"/api/review/today/{card['id']}/variant",
         json={"expectedReviewDueAt": card["due_at"]},
     )
     assert refused.status_code == 409
-    # The read told the learner first; nothing was written by the attempt.
-    assert _dump(db) == before
+    assert _dump(seeded_db) == ended, "the refused attempt writes nothing"

@@ -527,6 +527,7 @@ def test_linking_twice_with_the_same_versions_keeps_one_version(db, goals_api: T
 
 
 def test_linking_an_empty_or_malformed_body_writes_nothing(db, goals_api: TestClient) -> None:
+    """An empty scope is nameable (#719), so an unknown version reaches its own 404."""
     goal = _create_goal(goals_api)
 
     empty = _link(goals_api, goal["id"], [], ["d1"])
@@ -536,8 +537,6 @@ def test_linking_an_empty_or_malformed_body_writes_nothing(db, goals_api: TestCl
     assert blank_scope.status_code == 422, blank_scope.text
     assert _strict_counts(db) == {"goal_versions": 0, "goal_objective_bindings": 0}
 
-    # An empty scope is a nameable scope (#719), so an unknown version reaches its
-    # own 404 instead of being answered with the scope error.
     unknown = _link(goals_api, goal["id"], ["objective_version_missing"], [])
     assert unknown.status_code == 404, unknown.text
     assert unknown.json()["detail"]["code"] == "OBJECTIVE_VERSION_NOT_FOUND"
