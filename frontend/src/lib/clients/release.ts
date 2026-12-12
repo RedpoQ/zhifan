@@ -68,6 +68,19 @@ export type TodayReviews = {
 
 export type DueReviewSelectionReason = 'unseen' | 'retry' | 'redo' | 'transfer'
 
+/** 一项依赖单元原文的准备能力：能不能用，不能用的原因是闭集，文案随状态一起来。 */
+export type DueReviewPreparationItem = {
+  available: boolean
+  unavailableReason: 'NO_MATERIAL_SOURCE' | null
+  message: string | null
+}
+
+/** 换境题与闭卷自查的**读时**状态位（#719）：读到卡就知道能不能点，不用先点再收 409。 */
+export type DueReviewPreparation = {
+  variant: DueReviewPreparationItem
+  recall: DueReviewPreparationItem
+}
+
 export type DueReviewTarget = {
   cardId: string
   targetKind: ReviewTargetKind
@@ -86,6 +99,7 @@ export type DueReviewTarget = {
   } | null
   selectionReason: DueReviewSelectionReason | null
   noQuestionReason: 'no_question' | null
+  preparation: DueReviewPreparation
 }
 
 /** 释放投影不存在（单元已不在资料里）。 */
@@ -214,6 +228,23 @@ function readNullableLiteral<const T extends string>(
   return match
 }
 
+function decodePreparationItem(input: unknown, path: string): DueReviewPreparationItem {
+  const row = readObject(input, path)
+  return {
+    available: readBoolean(row, 'available', path),
+    unavailableReason: readNullableLiteral(row, 'unavailable_reason', ['NO_MATERIAL_SOURCE'], path),
+    message: readNullableString(row, 'message', path),
+  }
+}
+
+function decodePreparation(input: unknown, path: string): DueReviewPreparation {
+  const row = readObject(input, path)
+  return {
+    variant: decodePreparationItem(row.variant, `${path}.variant`),
+    recall: decodePreparationItem(row.recall, `${path}.recall`),
+  }
+}
+
 function readTargetKind(source: Record<string, unknown>, path: string): ReviewTargetKind {
   const kind = readNullableLiteral(source, 'target_kind', ['objective', 'unit'], path)
   if (kind === null) throw parseFailure(`${path}.target_kind`)
@@ -310,6 +341,7 @@ function decodeDueReviewTarget(input: unknown): DueReviewTarget {
     noQuestionReason: readNullableLiteral(
       root, 'no_question_reason', ['no_question'], path,
     ),
+    preparation: decodePreparation(root.preparation, `${path}.preparation`),
   }
 }
 

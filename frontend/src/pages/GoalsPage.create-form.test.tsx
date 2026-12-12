@@ -526,6 +526,41 @@ describe('GoalsPage 新建目标时关联已有能力证据（#392）', () => {
     await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/goals/goal-1'))
   })
 
+  it('无资料的能力版本可勾选，资料范围为空但按版本关联（#719）', async () => {
+    const user = setupUser()
+    const created = detail()
+    createGoal.mockResolvedValue(created)
+    getGoal.mockResolvedValue(created)
+    listEvidenceCandidates.mockResolvedValue(
+      candidateList([
+        candidate({
+          objectiveVersionId: 'objective_version_free',
+          actionText: '回忆三个必要条件',
+          documentIds: [],
+          documentTitles: [],
+          learningUnitCount: 0,
+          freshness: 'not_applicable',
+        }),
+      ]),
+    )
+    linkGoalEvidence.mockResolvedValue(linkWrite())
+    renderGoals()
+
+    await user.type(screen.getByLabelText('名称'), '写一个小工具')
+    await user.click(screen.getByRole('button', { name: '选择已有练习记录' }))
+    const freeCheckbox = await screen.findByRole('checkbox', { name: /回忆三个必要条件/ })
+    expect(freeCheckbox.parentElement).toHaveTextContent(/无资料（按版本身份关联）/)
+    expect(freeCheckbox).toBeEnabled()
+    await user.click(freeCheckbox)
+    await user.click(saveButton())
+
+    await waitFor(() => expect(linkGoalEvidence).toHaveBeenCalledTimes(1))
+    expect(linkGoalEvidence).toHaveBeenCalledWith('goal-1', {
+      objectiveVersionIds: ['objective_version_free'],
+      documentIds: [],
+    })
+  })
+
   it('没有勾选任何版本就只创建目标，不发关联请求', async () => {
     const user = setupUser()
     const created = detail()

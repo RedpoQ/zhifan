@@ -79,6 +79,61 @@ function submissionFingerprint(target: DueReviewTarget, answer: string): string 
   })
 }
 
+/**
+ * 换境题与闭卷自查的状态区（#719）：能用的给按钮，不能用的先说明原因。
+ *
+ * 两者都读单元原文。把一个无资料的目标的卡读回来时，状态位已经说明它们不可用，
+ * 所以读者不会先点一下才知道要收 409。
+ */
+function DueReviewPreparationPanel({
+  target,
+  busy,
+  error,
+  onPrepare,
+}: {
+  target: DueReviewTarget
+  busy: Preparation | null
+  error: string | null
+  onPrepare: (kind: Preparation) => void
+}) {
+  const { variant, recall } = target.preparation
+  const offerVariant = variant.available && target.selectionReason !== 'transfer'
+  const unavailable = [variant, recall].filter((item) => !item.available)
+  if (!offerVariant && !recall.available && unavailable.length === 0) return null
+  return (
+    <div className="space-y-2">
+      {(offerVariant || recall.available) && (
+        <div className="flex flex-wrap gap-2">
+          {offerVariant && (
+            <Button type="button" variant="secondary" disabled={busy !== null} onClick={() => onPrepare('variant')}>
+              {busy === 'variant' ? '正在生成换境题…' : '生成换境题'}
+            </Button>
+          )}
+          {recall.available && (
+            <Button type="button" variant="ghost" disabled={busy !== null} onClick={() => onPrepare('recall')}>
+              {busy === 'recall' ? '正在准备自查…' : '闭卷自查'}
+            </Button>
+          )}
+        </div>
+      )}
+      {unavailable.length > 0 && (
+        <ul
+          data-testid="due-review-preparation"
+          data-preparation="unavailable"
+          className="space-y-1 text-sm text-[var(--secondary)]"
+        >
+          {unavailable.map((item, index) => (
+            <li key={`${item.unavailableReason ?? 'unavailable'}-${index}`} data-reason={item.unavailableReason ?? 'unknown'}>
+              {item.message}
+            </li>
+          ))}
+        </ul>
+      )}
+      {error && <p role="alert" className="text-sm text-[var(--error-text)]">{error}</p>}
+    </div>
+  )
+}
+
 export function DueReviewPage() {
   const params = useParams()
   const navigate = useNavigate()
@@ -243,21 +298,13 @@ export function DueReviewPage() {
         返回今日学习台
       </Link>
 
-      {(phase.status === 'answering' || phase.status === 'no_question') &&
-        phase.target.learningUnitId !== null && (
-        <div className="space-y-2">
-          <div className="flex flex-wrap gap-2">
-            {phase.target.selectionReason !== 'transfer' && (
-              <Button type="button" variant="secondary" disabled={preparation !== null} onClick={() => void prepare('variant')}>
-                {preparation === 'variant' ? '正在生成换境题…' : '生成换境题'}
-              </Button>
-            )}
-            <Button type="button" variant="ghost" disabled={preparation !== null} onClick={() => void prepare('recall')}>
-              {preparation === 'recall' ? '正在准备自查…' : '闭卷自查'}
-            </Button>
-          </div>
-          {preparationError && <p role="alert" className="text-sm text-[var(--error-text)]">{preparationError}</p>}
-        </div>
+      {(phase.status === 'answering' || phase.status === 'no_question') && (
+        <DueReviewPreparationPanel
+          target={phase.target}
+          busy={preparation}
+          error={preparationError}
+          onPrepare={(kind) => void prepare(kind)}
+        />
       )}
 
       {phase.status === 'loading' ? (

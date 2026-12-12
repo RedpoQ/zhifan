@@ -807,10 +807,11 @@ export function getGoalsProgress(signal?: AbortSignal): Promise<ProgressOverview
 }
 
 /**
- * 可关联的已有能力版本（已密封、带资料）。
+ * 可关联的已有能力版本（已密封）。
  *
- * 只读、与具体目标无关：新建目标前就要能选。`linkable` 为假时 `freshness`
- * 说明原因（资料已重新解析），列表仍显示它，而不是让它凭空消失。
+ * 只读、与具体目标无关：新建目标前就要能选。有资料的版本 `linkable` 为假时
+ * `freshness` 说明原因（资料已重新解析），列表仍显示它，而不是让它凭空消失。
+ * 无资料版本（#719）`documentIds` 为空、`linkable` 为真：它的边身份是版本自身。
  */
 export type EvidenceCandidate = {
   objectiveVersionId: string
@@ -851,7 +852,11 @@ export function listEvidenceCandidates(signal?: AbortSignal): Promise<EvidenceCa
 export type EvidenceLinkInput = {
   /** Already sealed capability versions the user picked by hand. */
   objectiveVersionIds: string[]
-  /** The material scope the goal covers; every chosen version must sit inside it. */
+  /**
+   * The material scope the goal covers; every chosen material version must sit
+   * inside it. Empty is legal when every chosen version is material-free (#719):
+   * then the edge identity is the version itself, not a document.
+   */
   documentIds: string[]
 }
 

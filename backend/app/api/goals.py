@@ -100,10 +100,14 @@ class LinkEvidenceRequest(BaseModel):
     Both lists are required: the caller names the versions and the document scope
     the goal covers. Nothing is inferred from activity, and a blank identifier is
     a 422 before any write reaches the strict model.
+
+    ``documentIds`` may be empty (#719): a material-free ObjectiveVersion names
+    no document, so its link identity is the version itself. An empty scope
+    claims no document and can never cover a material-bearing version.
     """
 
     objectiveVersionIds: list[str] = Field(min_length=1, max_length=32)
-    documentIds: list[str] = Field(min_length=1, max_length=64)
+    documentIds: list[str] = Field(max_length=64)
 
     @field_validator("objectiveVersionIds", "documentIds")
     @classmethod
@@ -272,7 +276,7 @@ def budget_conflicts(
 
 @router.get("/goals/evidence-candidates")
 def evidence_candidates():
-    """Sealed, material-bearing versions the user may link to a goal."""
+    """Sealed versions the user may link to a goal, by material or by version."""
     return _call(objectives.read_evidence_candidates)
 
 

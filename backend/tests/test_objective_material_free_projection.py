@@ -6,6 +6,8 @@ and every existing field of a material Objective's projection is unchanged.
 """
 from __future__ import annotations
 
+import pytest
+
 from app.services import goal_objective_service as service
 from tests.test_goal_objective_model import candidate, db, objective  # noqa: F401
 
@@ -52,24 +54,24 @@ def test_material_objective_projection_is_unchanged(db):
     assert service.read_objective_version(db_path=db, version_id="missing") is None
 
 
-def test_material_free_objective_still_cannot_join_a_goal(db):
+def test_material_free_objective_joins_a_goal_by_version_identity(db):
     version = no_material_objective(db)
     material = service.create_objective_version(candidate(), db_path=db)
-    # Goal scope stays material-bound on purpose: this ticket does not widen it.
-    try:
+    # A material version is still never covered by an empty scope: that would seal
+    # a Goal claiming no document while binding material from one (#285).
+    with pytest.raises(ValueError) as refusal:
         service.create_goal_version(
             db_path=db, outcome_text="在考试中回忆核心定义", mode="exam",
-            scope={"documentIds": ["d1"]}, objective_version_ids=(version["id"],),
+            scope={"documentIds": []}, objective_version_ids=(material["id"],),
         )
-    except ValueError as error:
-        assert str(error) == "Objective material is outside the Goal scope"
-    else:  # pragma: no cover - the assertion above is the contract
-        raise AssertionError("a material-free Objective must not join a Goal")
+    assert str(refusal.value) == "Objective material is outside the Goal scope"
+    # A material-free version names no document (#719): the edge identity is the
+    # exact version, not a material, so the empty scope is the true answer.
     goal = service.create_goal_version(
         db_path=db, outcome_text="在考试中回忆核心定义", mode="exam",
-        scope={"documentIds": ["d1"]}, objective_version_ids=(material["id"],),
+        scope={"documentIds": []}, objective_version_ids=(version["id"],),
     )
     assert [binding["objective_version_id"] for binding in
             service.read_goal_version(db_path=db, version_id=goal["id"])["objectiveBindings"]] == [
-        material["id"],
+        version["id"],
     ]
