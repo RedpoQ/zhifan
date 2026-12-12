@@ -60,7 +60,7 @@ opened", and a lane that cannot run says `BLOCKED` with the missing piece.
 #>
 [CmdletBinding()]
 param(
-  [ValidateSet('all', 'shell', 'business', 'release', 'parallel', 'acceptance', 'resume-note', 'provider')]
+  [ValidateSet('all', 'shell', 'business', 'release', 'parallel', 'acceptance', 'resume-note', 'provider', 'explainer')]
   [string[]]$Journey = @('all'),
   # The repository as WSL sees it. Empty derives it from this script's location.
   [string]$RepoWsl = '',
@@ -1775,6 +1775,180 @@ function Invoke-ProviderJourney {
 }
 
 # ---------------------------------------------------------------------------
+# Material explanation (#518): the unit explanation the learner actually reads.
+# ---------------------------------------------------------------------------
+
+function Invoke-ExplainerJourney {
+  Write-Host ''
+  Write-Host '=== explainer: a real model explains one unit, and its absence refuses by name ==='
+  if ($RuntimeFrom -eq '') {
+    throw 'the explainer journey needs a packaged runtime: -RuntimeFrom <installed app>\runtime'
+  }
+  $ctx = @{ Socket = $facts.socket; Session = "$Session-explainer"; Proc = $null; Stdout = $null; Stderr = $null; Started = $null }
+  $record = [ordered]@{
+    session = $ctx.Session; documentId = ''; unitId = ''; threadId = ''
+    artifactId = ''; provenance = ''; explainerMs = 0; refusalStatus = 0; refusalCode = ''
+  }
+  $facts['explainer'] = $record
+  $purgeProviders = @'
+import sqlite3, sys
+db = sqlite3.connect(sys.argv[1])
+db.execute("delete from agent_providers")
+db.execute("update agent_settings set active_provider_id=NULL")
+db.commit()
+print("providers=0 active=NULL")
+'@
+  $markdown = "# 极限与连续`n`n函数在一点的极限存在，当且仅当左右极限存在且相等。`n`n连续还要求该极限等于函数值。`n"
+  try {
+    $null = Set-SeededConfig
+    Start-Host $ctx
+    Open-Session $ctx
+    $null = Wait-Page 'return !!document.querySelector("[data-testid=today-quick-start]")' 'the workspace frame'
+    # The worker creates and migrates the database at startup, so the provider row
+    # can only be written once it exists.
+    $null = Set-SeededProvider $true
+
+    # Assembly runs in the background so business startup is not blocked; a read
+    # that lands mid-flight answers `assembling`, which is not the product state.
+    $capability = $null
+    $deadline = (Get-Date).AddSeconds(90)
+    while ($true) {
+      $capability = Invoke-AcceptanceIpc -Id 'explainer-capability' -Method 'GET' -Path '/api/agent/capability'
+      $state = [string](Get-Prop $capability.json 'runtime_state')
+      if ($state -ne 'assembling' -or (Get-Date) -gt $deadline) { break }
+      Start-Sleep -Milliseconds 500
+    }
+    $cap = $capability.json
+    Add-Check 'explainer-runtime-ready' `
+      ($capability.status -eq 200 -and [string](Get-Prop $cap 'runtime_state') -eq 'ready') `
+      "status=$($capability.status) runtime_state=[$(Get-Prop $cap 'runtime_state')] runtime_ready=[$(Get-Prop $cap 'runtime_ready')] reason=[$(Get-Prop $cap 'reason')] reasonDetail=[$(Get-Prop $cap 'reasonDetail')]"
+    Add-Check 'explainer-provider-selected' `
+      ([bool](Get-Prop $cap 'selectionReady') -and [string](Get-Prop $cap 'activeProviderId') -eq $SeedProviderId) `
+      "activeProviderId=[$(Get-Prop $cap 'activeProviderId')] expected=[$SeedProviderId] selectionReady=[$(Get-Prop $cap 'selectionReady')] credential_configured=[$(Get-Prop $cap 'credential_configured')] authStatus=[$(Get-Prop $cap 'authStatus')]"
+
+    $base64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($markdown))
+    $upload = Invoke-AcceptanceIpc -Id 'explainer-upload' -Method 'POST' -Path '/api/documents/upload' `
+      -Form @{ file = @{ name = 'explainer-journey.md'; contentType = 'text/markdown'; base64 = $base64 } }
+    $record.documentId = [string](Get-Prop $upload.json 'documentId')
+    Set-Content -Path (Join-Path $stage 'evidence\explainer-upload.json') -Value $upload.body -Encoding utf8
+    Add-Check 'explainer-import-lands-unorganized' `
+      ($upload.status -eq 200 -and $record.documentId -ne '' -and [int](Get-Prop $upload.json 'chunkCount') -ge 1) `
+      "status=$($upload.status) documentId=$($record.documentId) chunks=[$(Get-Prop $upload.json 'chunkCount')]（导入只产生可读资料，默认按需组织）"
+    if ($record.documentId -eq '') {
+      Add-Blocked 'explainer-organize-creates-units' '没有资料就没有单元：先看 explainer-upload.json'
+      return
+    }
+
+    $organize = Invoke-AcceptanceIpc -Id 'explainer-organize' -Method 'POST' `
+      -Path "/api/documents/$($record.documentId)/generate-learning-units"
+    Set-Content -Path (Join-Path $stage 'evidence\explainer-organize.json') -Value $organize.body -Encoding utf8
+    $units = @()
+    if ($null -ne $organize.json) { $units = @(Get-Prop $organize.json 'units') }
+    if ($units.Count -gt 0) { $record.unitId = [string](Get-Prop $units[0] 'id') }
+    Add-Check 'explainer-organize-creates-units' `
+      ($organize.status -eq 200 -and $record.unitId -ne '' -and [int](Get-Prop $organize.json 'generated') -ge 1) `
+      "status=$($organize.status) generated=[$(Get-Prop $organize.json 'generated')] created=[$(Get-Prop $organize.json 'created')] units=$($units.Count) unitId=$($record.unitId)"
+
+    $open = Invoke-AcceptanceIpc -Id 'explainer-open-unit' -Method 'POST' -Path '/api/study-threads/open-unit' `
+      -Json ([ordered]@{
+          idempotencyKey = "explainer-journey-$runId"
+          problemStatement = '这一节的核心结论是什么？'
+          title = '极限与连续'
+          sourceRef = [ordered]@{ documentId = $record.documentId; learningUnitId = $record.unitId }
+        })
+    Set-Content -Path (Join-Path $stage 'evidence\explainer-open-unit.json') -Value $open.body -Encoding utf8
+    $record.threadId = [string](Get-Prop (Get-Prop (Get-Prop $open.json 'bundle') 'thread') 'id')
+    Add-Check 'explainer-unit-workbench-opens' `
+      (($open.status -eq 200 -or $open.status -eq 201) -and $record.threadId -ne '') `
+      "status=$($open.status) threadId=$($record.threadId) body=$($open.body.Substring(0, [Math]::Min(160, $open.body.Length)))"
+    if ($record.threadId -eq '') {
+      Add-Blocked 'explainer-generated' '没有线程就没有讲解入口：先看 explainer-open-unit.json'
+      return
+    }
+
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    $explainer = Invoke-AcceptanceIpc -Id 'explainer-generate' -Method 'POST' -Path '/api/artifacts/explainers' `
+      -Json ([ordered]@{ studyThreadId = $record.threadId; forceInteractive = $false; regenerate = $false }) `
+      -TimeoutMs 300000
+    $record.explainerMs = $timer.ElapsedMilliseconds
+    $artifact = Get-Prop $explainer.json 'artifact'
+    $record.artifactId = [string](Get-Prop $artifact 'artifactId')
+    $record.provenance = [string](Get-Prop $explainer.json 'provenance')
+    Set-Content -Path (Join-Path $stage 'evidence\explainer-generate.json') -Value $explainer.body -Encoding utf8
+    Add-Check 'explainer-generated' `
+      ($explainer.status -eq 200 -and [string](Get-Prop $explainer.json 'status') -eq 'generated' -and $record.artifactId -ne '') `
+      "status=$($explainer.status) outcome=[$(Get-Prop $explainer.json 'status')] artifactId=$($record.artifactId) kind=[$(Get-Prop $artifact 'kind')] ms=$($record.explainerMs)"
+    Add-Check 'explainer-is-model-output' `
+      ($record.provenance -eq 'model') `
+      "provenance=[$($record.provenance)] complexity=[$(Get-Prop $explainer.json 'complexity')] demoShape=[$(Get-Prop $explainer.json 'demoShape')] demoFallbackReason=[$(Get-Prop $explainer.json 'demoFallbackReason')]（provenance 是产品自己的归属声明：模型产物与规则降级必须分得开）"
+
+    # A direct call is not an Agent run: `provider_calls.run_id` is a foreign key
+    # into `agent_runs`, so a correct explainer leaves both tables empty and only
+    # the artifact row proves the call.
+    $artifactRows = Invoke-DbQuery 'select count(*) as n from artifacts'
+    $runRows = Invoke-DbQuery 'select count(*) as n from agent_runs'
+    $callRows = Invoke-DbQuery 'select count(*) as n from provider_calls'
+    $artifactCount = if ($artifactRows.error -eq '' -and $artifactRows.items.Count -eq 1) { [int]$artifactRows.items[0].n } else { -1 }
+    Add-Check 'explainer-artifact-without-run-rows' `
+      ($artifactCount -ge 1 -and $runRows.items[0].n -eq 0 -and $callRows.items[0].n -eq 0) `
+      "artifacts=$artifactCount agent_runs=$($runRows.items[0].n) provider_calls=$($callRows.items[0].n)（直接模型调用没有 run，两张 run 表应为 0）"
+
+    # The page the learner lands on. A full `location` navigation to a mygo:// URL
+    # took the host down once; routing the SPA in place keeps the app alive.
+    $route = "/threads/$($record.threadId)"
+    $null = Eval-Page "(()=>{window.history.pushState({}, '', '$route'); window.dispatchEvent(new PopStateEvent('popstate')); return true})()"
+    $paneState = 'missing'
+    $paneDeadline = (Get-Date).AddSeconds(90)
+    while ((Get-Date) -lt $paneDeadline) {
+      $paneState = [string](Eval-Page '(()=>{const e=document.querySelector("[data-testid=workbench-view-status-model]");return e?e.getAttribute("data-state"):"missing"})()')
+      if ($paneState -in @('ready', 'failed')) { break }
+      Start-Sleep -Milliseconds 500
+    }
+    Save-Shot '60-explainer-ready' | Out-Null
+    if ($paneState -eq 'missing') {
+      Add-Blocked 'explainer-renders-in-page' "route=$route 页面上没有 [data-testid=workbench-view-status-model]；工件已由 API 与数据库断言，页面渲染另记"
+    } else {
+      Add-Check 'explainer-renders-in-page' ($paneState -eq 'ready') "route=$route data-state=[$($paneState)] artifactId=$($record.artifactId)"
+    }
+
+    $null = Stop-Host $ctx 'explainer: switch to the no-provider shape'
+    # Clearing the selection alone is not enough: the legacy migration still
+    # leaves a `mimo` row behind, and the next start claims it as active, so the
+    # request reaches a dead provider and the learner sees a 502 instead of the
+    # "model not configured" refusal. The no-provider shape has no rows at all.
+    $purge = Join-Path $stage 'purge-providers.py'
+    Set-Content -Path $purge -Value $purgeProviders -Encoding utf8
+    $purgeOut = & $Python $purge (Join-Path $pkg 'data\index\zhifan.sqlite3') 2>&1 | Out-String
+    if ($LASTEXITCODE -ne 0) { throw "purging providers failed: $($purgeOut -replace '\s+', ' ')" }
+    Add-Action 'purge-providers' ($purgeOut.Trim())
+    $ctx = @{ Socket = $facts.socket; Session = "$Session-explainer"; Proc = $null; Stdout = $null; Stderr = $null; Started = $null }
+    Start-Host $ctx
+    Open-Session $ctx
+    $null = Wait-Page 'return !!document.querySelector("[data-testid=today-quick-start]")' 'the workspace frame'
+    $capabilityOff = Invoke-AcceptanceIpc -Id 'explainer-capability-off' -Method 'GET' -Path '/api/agent/capability'
+    # `regenerate` is what makes this a real call: an identical request with a
+    # cached artifact answers `cache_hit` and needs no provider at all, which is
+    # correct behaviour and not a refusal.
+    $refusal = Invoke-AcceptanceIpc -Id 'explainer-off' -Method 'POST' -Path '/api/artifacts/explainers' `
+      -Json ([ordered]@{ learningUnitId = $record.unitId; regenerate = $true }) -TimeoutMs 120000
+    $record.refusalStatus = $refusal.status
+    $record.refusalCode = Get-ErrorCode $refusal
+    Set-Content -Path (Join-Path $stage 'evidence\explainer-refusal.json') -Value $refusal.body -Encoding utf8
+    Add-Check 'explainer-absence-refuses-by-name' `
+      ($refusal.status -eq 503 -and $record.refusalCode -eq 'MODEL_NOT_CONFIGURED' -and [string](Get-Prop $capabilityOff.json 'reason') -in @('no_profile', 'no_active_provider', 'no_credential') -and [string](Get-Prop (Get-Prop $refusal.json 'detail') 'reason') -eq [string](Get-Prop $capabilityOff.json 'reason')) `
+      "capability_reason=[$(Get-Prop $capabilityOff.json 'reason')] refusal_reason=[$(Get-Prop (Get-Prop $refusal.json 'detail') 'reason')] refusal_status=$($refusal.status) refusal_code=[$($record.refusalCode)] body_head=$($refusal.body.Substring(0, [Math]::Min(200, $refusal.body.Length)))（拒绝体的 reason 必须与能力接口报的原因同一个，否则两处文案会各说各话）"
+
+    Save-Shot '61-explainer-refusal' | Out-Null
+    $artifactRowsAfter = Invoke-DbQuery 'select count(*) as n from artifacts'
+    Add-Check 'explainer-refusal-writes-nothing' `
+      ([int]$artifactRowsAfter.items[0].n -eq $artifactCount) `
+      "artifacts_before=$artifactCount artifacts_after=$([int]$artifactRowsAfter.items[0].n)（被拒绝的请求不得写出工件）"
+  } finally {
+    $null = Stop-Host $ctx 'explainer journey end'
+  }
+}
+
+# ---------------------------------------------------------------------------
 # Run
 # ---------------------------------------------------------------------------
 
@@ -1798,6 +1972,7 @@ try {
       'acceptance' { Invoke-AcceptanceJourney }
       'resume-note' { . (Join-Path $PSScriptRoot 'verify-resume-note.ps1'); Invoke-ResumeNoteJourney }
       'provider' { Invoke-ProviderJourney }
+      'explainer' { Invoke-ExplainerJourney }
     }
   }
   $failed = @($checks | Where-Object { $_.status -ne 'PASS' })
