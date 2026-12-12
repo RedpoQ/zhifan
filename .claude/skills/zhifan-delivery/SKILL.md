@@ -36,9 +36,15 @@ scripts/agent-handoff.sh <terminal>          # 终端或 wsl/<terminal>
 用官方模板启动只读审查（模板在 `~/.config/herdr-core/templates/`，见 `scripts/hc-templates-bootstrap.sh`）：
 
 ```bash
-hc run --bg --name review --cwd <repo> reviewer "<审查范围与契约>"
-hc read review      # 看不到它在真审就停
+hc run --bg --json --name review-<n|短名> --cwd <repo> reviewer "<审查范围与契约>"
+hc read review-<n|短名>
 ```
+
+`--name` 在 core 里全局唯一，不要固定写 `review`：两个仓库或两条分支同时派审查会撞名。
+
+只读由模板 `command` 里的 `--tools read,grep,find,ls --no-extensions --no-mcp` 强制（`docs/GIT_WORKFLOW.md` 说的「Tool-enforced」就是这一行），不靠角色文案。
+
+**看不到它真的在审（只有回声、空屏、报错或压根没起来）就停，报 `BLOCKED`——不许自己单干却宣称审查已完成。**
 
 WSL 调 Windows Core 用 `hc.exe --on wsl run ...`；`--on` 只属于 `run`/`exec`/`file`，
 `hc.exe --on wsl read` 是 usage error（另一个机器的终端用 `hc ls --all` 里的 `machine/t7` 地址）。
