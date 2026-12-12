@@ -158,10 +158,13 @@ function evidenceLines(
 }
 
 function evidenceCandidateLabel(candidate: EvidenceCandidate): string {
+  // 无资料的能力版本（#719）按版本身份关联，没有资料可列。
   const documents =
     candidate.documentTitles.length > 0
       ? candidate.documentTitles.join('、')
-      : candidate.documentIds.join('、')
+      : candidate.documentIds.length > 0
+        ? candidate.documentIds.join('、')
+        : '无资料（按版本身份关联）'
   const claim = candidate.claimProfile
     ? `${candidate.claimProfile.supported ? '有支持证据' : '暂无支持证据'} · 覆盖 ${coverageStatusLabel(
         candidate.claimProfile.coverageStatus,

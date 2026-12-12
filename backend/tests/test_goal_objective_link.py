@@ -7,6 +7,7 @@ bind a version the reader had already judged current.
 """
 from __future__ import annotations
 
+import json
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
 from threading import Event
@@ -81,3 +82,60 @@ def test_a_stale_version_cannot_be_bound_by_a_reader_that_raced_a_reprocess(db, 
 
     assert refusal.value.code == "OBJECTIVE_VERSION_STALE"
     assert goal_version_count(db, created["id"]) == 0
+
+
+def no_material_objective(db_path):
+    return service.create_objective_version(
+        service.prepare_objective(
+            action_text="回忆", content_text="三个必要条件",
+            condition={"sourceAccess": "closed"}, criterion={"required": ["三个必要条件"]},
+            sources=(),
+        ),
+        db_path=db_path,
+    )
+
+
+def test_a_material_free_version_links_by_its_own_identity_with_an_empty_scope(db):
+    """#719: no document to be stale or outside; the version is the edge identity."""
+    created = intents.create_goal(db_path=db, name="无资料目标", goal_kind="exam")
+    ov = no_material_objective(db)
+
+    linked = link(db, created["id"], ov, documents=())
+
+    assert linked["status"] == "applied"
+    assert json.loads(linked["goalVersion"]["scope_json"]) == {"documentIds": []}
+    assert [binding["objective_version_id"] for binding in
+            linked["goalVersion"]["objectiveBindings"]] == [ov["id"]]
+    replay = link(db, created["id"], ov, documents=())
+    assert replay["status"] == "unchanged", "replaying the same link is not another version"
+    assert replay["status"] == "unchanged"
+    assert goal_version_count(db, created["id"]) == 1
+
+
+def test_an_empty_scope_still_never_covers_a_material_version(db):
+    created = intents.create_goal(db_path=db, name="有资料目标", goal_kind="project")
+    ov = objective(db)
+
+    with pytest.raises(intents.GoalError) as refusal:
+        link(db, created["id"], ov, documents=())
+
+    assert refusal.value.code == "EVIDENCE_SCOPE_MISMATCH"
+    assert goal_version_count(db, created["id"]) == 0
+
+
+def test_a_mixed_link_keeps_the_material_scope_it_names(db):
+    created = intents.create_goal(db_path=db, name="混合目标", goal_kind="project")
+    material = objective(db)
+    free = no_material_objective(db)
+
+    linked = service.link_goal_objective_versions(
+        created["id"], db_path=db,
+        objective_version_ids=(material["id"], free["id"]), document_ids=("d1",),
+    )
+
+    assert linked["status"] == "applied"
+    assert json.loads(linked["goalVersion"]["scope_json"]) == {"documentIds": ["d1"]}
+    assert sorted(binding["objective_version_id"] for binding in
+                  linked["goalVersion"]["objectiveBindings"]) == sorted(
+        [material["id"], free["id"]],
+    )

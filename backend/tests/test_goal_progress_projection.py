@@ -13,6 +13,7 @@ The rules under test are the ones a single "progress %" would destroy:
 """
 from __future__ import annotations
 
+import json
 from contextlib import closing
 from pathlib import Path
 
@@ -450,8 +451,8 @@ def test_linking_refuses_an_unknown_version_without_partial_writes(db, goals_api
     assert _strict_counts(db) == {"goal_versions": 0, "goal_objective_bindings": 0}
 
 
-def test_linking_refuses_a_material_free_version(db, goals_api: TestClient) -> None:
-    """A definition without material is not the evidence this entry point means."""
+def test_linking_accepts_a_material_free_version_by_its_own_identity(db, goals_api: TestClient) -> None:
+    """#719: no document to be stale or outside, so the version is the edge identity."""
     free = objectives.create_objective_version(
         objectives.prepare_objective(
             action_text="回忆并写出", content_text="函数定义的三个必要条件",
@@ -461,11 +462,43 @@ def test_linking_refuses_a_material_free_version(db, goals_api: TestClient) -> N
     )
     goal = _create_goal(goals_api)
 
-    refused = _link(goals_api, goal["id"], [free["id"]], ["d1"])
+    linked = _link(goals_api, goal["id"], [free["id"]], [])
 
-    assert refused.status_code == 422, refused.text
-    assert refused.json()["detail"]["code"] == "INVALID_EVIDENCE_LINK"
-    assert _strict_counts(db) == {"goal_versions": 0, "goal_objective_bindings": 0}
+    assert linked.status_code == 200, linked.text
+    body = linked.json()
+    assert body["status"] == "applied"
+    assert json.loads(body["goalVersion"]["scope_json"]) == {"documentIds": []}
+    assert [binding["objective_version_id"] for binding in
+            body["goalVersion"]["objectiveBindings"]] == [free["id"]]
+    assert _strict_counts(db) == {"goal_versions": 1, "goal_objective_bindings": 1}
+    evidence = goals_api.get(f"/api/goals/{goal['id']}/progress").json()["progress"][
+        "evidenceConclusion"
+    ]
+    assert evidence["status"] == "sealed_model_present"
+    assert [profile["objectiveVersionId"] for profile in evidence["objectiveProfiles"]] == [
+        free["id"],
+    ]
+
+
+def test_evidence_candidates_list_a_material_free_version_as_linkable(db, goals_api: TestClient) -> None:
+    free = objectives.create_objective_version(
+        objectives.prepare_objective(
+            action_text="回忆并写出", content_text="函数定义的三个必要条件",
+            criterion={"required": ["三个必要条件"]}, sources=(),
+        ),
+        db_path=db,
+    )
+
+    listing = goals_api.get("/api/goals/evidence-candidates").json()
+    listed = next(
+        item for item in listing["candidates"] if item["objectiveVersionId"] == free["id"]
+    )
+
+    assert listed["documentIds"] == []
+    assert listed["documentTitles"] == []
+    assert listed["learningUnitCount"] == 0
+    assert listed["freshness"] == "not_applicable"
+    assert listed["linkable"] is True
 
 
 def test_linking_twice_with_the_same_versions_keeps_one_version(db, goals_api: TestClient) -> None:
@@ -494,11 +527,17 @@ def test_linking_twice_with_the_same_versions_keeps_one_version(db, goals_api: T
 
 
 def test_linking_an_empty_or_malformed_body_writes_nothing(db, goals_api: TestClient) -> None:
+    """An empty scope is nameable (#719), so an unknown version reaches its own 404."""
     goal = _create_goal(goals_api)
 
     empty = _link(goals_api, goal["id"], [], ["d1"])
-    no_scope = _link(goals_api, goal["id"], ["objective_version_missing"], [])
+    blank_scope = _link(goals_api, goal["id"], ["objective_version_missing"], [" "])
 
     assert empty.status_code == 422, empty.text
-    assert no_scope.status_code == 422, no_scope.text
+    assert blank_scope.status_code == 422, blank_scope.text
+    assert _strict_counts(db) == {"goal_versions": 0, "goal_objective_bindings": 0}
+
+    unknown = _link(goals_api, goal["id"], ["objective_version_missing"], [])
+    assert unknown.status_code == 404, unknown.text
+    assert unknown.json()["detail"]["code"] == "OBJECTIVE_VERSION_NOT_FOUND"
     assert _strict_counts(db) == {"goal_versions": 0, "goal_objective_bindings": 0}

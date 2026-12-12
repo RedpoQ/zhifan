@@ -283,6 +283,13 @@ def insert_goal_version(
     current, whether the goal is still writable) must not be separated from this
     write by another connection's commit. ``create_goal_version`` is the
     standalone spelling for callers that own nothing yet.
+
+    ``scope`` is a durable material contract, not today's Policy context. Its
+    ``documentIds`` may be empty (#719): that is the true scope of a Goal whose
+    linked versions are all material-free, and it claims no document. A version
+    that does name material must still sit inside the scope, so an empty scope can
+    never cover one; a material-free version has no scope to be checked against,
+    because its edge identity is the Objective version itself.
     """
     outcome_text = _text(outcome_text, "outcome_text")
     if mode not in ("exam", "mastery"):
@@ -295,10 +302,9 @@ def insert_goal_version(
             datetime.fromisoformat(deadline)
     scope_json = _json_object(scope, "scope")
     scope = json.loads(scope_json)
-    # A material scope is a durable contract, not today's Policy context.
     documents = scope.get("documentIds")
-    if set(scope) != {"documentIds"} or type(documents) is not list or not documents:
-        raise ValueError("scope must contain only a nonempty documentIds list")
+    if set(scope) != {"documentIds"} or type(documents) is not list:
+        raise ValueError("scope must contain only a documentIds list")
     for document in documents:
         _text(document, "documentId")
     if len(set(documents)) != len(documents):
@@ -319,9 +325,7 @@ def insert_goal_version(
         if objective is None:
             raise ValueError(REFUSAL_SEALED_VERSION_MISSING)
         grounded = repository.get_objective_bindings(conn, objective_version_id)
-        # A material-free definition is not "inside the scope" either: the
-        # Goal scope stays material-bound on purpose (#285).
-        if not grounded or not {row["document_id"] for row in grounded} <= set(documents):
+        if grounded and not {row["document_id"] for row in grounded} <= set(documents):
             raise ValueError(REFUSAL_OUTSIDE_SCOPE)
         bindings.append((objective["objective_id"], objective_version_id))
     if len({identity_id for identity_id, _ in bindings}) != len(bindings):
@@ -348,12 +352,17 @@ def link_goal_objective_versions(
     goal_id: str, *, db_path: Path, objective_version_ids: tuple[str, ...],
     document_ids: tuple[str, ...],
 ) -> dict[str, Any]:
-    """Explicitly bind already sealed, material-bearing versions to a product goal.
+    """Explicitly bind already sealed versions to a product goal.
 
     The caller names the exact versions and the document scope the goal covers.
     Nothing is inferred from the learner's activity, no evidence ledger is copied,
     and a sealed version is never rewritten: the link is one more Goal version
     through ``insert_goal_version``.
+
+    A material-bearing version must still be current and inside the named scope.
+    A material-free version (#285) has no document to be stale or outside, so its
+    edge identity is the Objective version itself and ``documents`` may be empty
+    (#719).
 
     Freshness, the unchanged-replay answer, the archived refusal and the write
     share one ``BEGIN IMMEDIATE`` transaction. A freshness answer read outside the
@@ -361,7 +370,7 @@ def link_goal_objective_versions(
     the binding and the goal would enshrine a stale scope.
     """
     versions = _distinct_ids(objective_version_ids, "要关联的能力版本不能为空。")
-    documents = _distinct_ids(document_ids, "关联能力版本时必须给出资料范围。")
+    documents = _document_scope(document_ids)
     with closing(get_connection(db_path)) as conn:
         with repository.version_set_transaction(conn):
             # An archived goal is history: it never adopts another version.
@@ -372,15 +381,8 @@ def link_goal_objective_versions(
                 version = read_objective_version_in_tx(conn, version_id)
                 if version is None:
                     raise GoalError("OBJECTIVE_VERSION_NOT_FOUND", "能力版本不存在或尚未密封。", 404)
-                # Linking is the only place that cares how fresh the material is:
-                # sealing a goal version over re-parsed material would enshrine an
-                # outdated scope. A definition without material reports
-                # ``not_applicable`` here, which is a different answer from "the
-                # material moved on".
                 freshness = version["freshness"]["overall"]
-                if freshness == "not_applicable":
-                    raise GoalError("INVALID_EVIDENCE_LINK", "只能关联带资料且已密封的能力版本。", 422)
-                if freshness != "current":
+                if freshness not in ("current", "not_applicable"):
                     raise GoalError(
                         "OBJECTIVE_VERSION_STALE", "该能力版本的资料已更新，不能作为当前证据关联。", 409
                     )
@@ -425,6 +427,29 @@ def _distinct_ids(values: tuple[str, ...], message: str) -> tuple[str, ...]:
         raise GoalError("INVALID_EVIDENCE_LINK", message, 422) from exc
     if len(set(cleaned)) != len(cleaned):
         raise GoalError("INVALID_EVIDENCE_LINK", message, 422)
+    return cleaned
+
+
+_SCOPE_MESSAGE = "关联能力版本时给出的资料范围不合法。"
+
+
+def _document_scope(values: tuple[str, ...]) -> tuple[str, ...]:
+    """The Goal's document scope; empty is legal for material-free versions.
+
+    An empty scope claims no document (#719). It is not the same answer as "the
+    caller forgot the scope": a blank identifier and a duplicate are still
+    refused with ``_SCOPE_MESSAGE``, and a material version can never fit an
+    empty scope.
+    """
+    identifiers = tuple(values)
+    if not identifiers:
+        return ()
+    try:
+        cleaned = tuple(_text(value, "document_id") for value in identifiers)
+    except ValueError as exc:
+        raise GoalError("INVALID_EVIDENCE_LINK", _SCOPE_MESSAGE, 422) from exc
+    if len(set(cleaned)) != len(cleaned):
+        raise GoalError("INVALID_EVIDENCE_LINK", _SCOPE_MESSAGE, 422)
     return cleaned
 
 
@@ -534,20 +559,19 @@ def _candidate_profile(conn: sqlite3.Connection, version_id: str) -> dict[str, A
 
 
 def read_evidence_candidates(*, db_path: Path | str) -> dict[str, Any]:
-    """Sealed, material-bearing Objective versions a goal may link as evidence.
+    """Sealed Objective versions a goal may link as evidence.
 
     Read-only and goal-independent, because the Goals workspace offers this choice
     before a goal exists too. A version whose material has been re-parsed is still
     listed but is not linkable: hiding it would leave the user wondering where it
-    went, so the reason travels with it.
+    went, so the reason travels with it. A material-free version is listed and
+    linkable too (#719): it names no document, so its identity is the version.
     """
     with closing(get_readonly_connection(db_path)) as conn:
         conn.execute("BEGIN")
         candidates: list[dict[str, Any]] = []
         for version in repository.list_sealed_objective_versions(conn)[:EVIDENCE_CANDIDATE_LIMIT]:
             bindings = repository.get_objective_bindings(conn, str(version["id"]))
-            if not bindings:
-                continue
             document_ids = sorted({str(binding["document_id"]) for binding in bindings})
             titles = []
             for document_id in document_ids:
@@ -569,7 +593,7 @@ def read_evidence_candidates(*, db_path: Path | str) -> dict[str, Any]:
                     "documentTitles": titles,
                     "learningUnitCount": len({b["learning_unit_id"] for b in bindings}),
                     "freshness": freshness,
-                    "linkable": freshness == "current",
+                    "linkable": freshness in ("current", "not_applicable"),
                     "claimProfile": _candidate_profile(conn, str(version["id"])),
                 }
             )
@@ -579,10 +603,14 @@ def read_evidence_candidates(*, db_path: Path | str) -> dict[str, Any]:
             "total": len(candidates),
             "limit": EVIDENCE_CANDIDATE_LIMIT,
             "limitations": [
-                "candidates_are_sealed_material_versions_only",
+                "candidates_are_sealed_objective_versions_only",
+                "linkable_by_current_material_or_version_identity",
                 "linking_is_explicit_never_inferred",
             ],
-            "note": "只有带资料且已密封的能力版本可以关联；关联本身不产生证据。",
+            "note": (
+                "已密封的能力版本都可以关联；有资料的版本要求资料未重新解析，"
+                "无资料的版本按版本身份关联；关联本身不产生证据。"
+            ),
         }
 
 

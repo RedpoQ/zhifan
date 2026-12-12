@@ -476,7 +476,11 @@ def test_due_card_target_is_read_only_and_prefers_unseen_judgeable_question(db_p
     body = target.json()
     assert set(body) == {
         "card_id", "target_kind", "learning_unit_id", "objective_version_id", "unit_title",
-        "due_at", "question", "selection_reason", "no_question_reason",
+        "due_at", "question", "selection_reason", "no_question_reason", "preparation",
+    }
+    assert body["preparation"] == {
+        "variant": {"available": True, "unavailable_reason": None, "message": None},
+        "recall": {"available": True, "unavailable_reason": None, "message": None},
     }
     assert body["target_kind"] == "unit" and body["objective_version_id"] is None
     assert set(body["question"]) == {
