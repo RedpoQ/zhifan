@@ -491,6 +491,7 @@ def test_packaging_script_change_falls_back_to_full_tier_two(tmp_path: Path) -> 
 # scripts/ change that affects the build or the runtime may cost more.
 VALIDATION_TOOL_SELECTIONS = {
     "scripts/check_verify_skill.py": ["tests/test_verify_skill_check.py"],
+    "scripts/check_docs_links.py": ["tests/test_docs_links_check.py"],
     "scripts/plan-verification.py": [
         "tests/test_verification_plan.py",
         "tests/test_verify_script.py",
@@ -580,6 +581,7 @@ def _validation_repo(tmp_path: Path) -> tuple[Path, str]:
             "backend/tests/test_verify_script.py": "def test_script():\n    pass\n",
             "backend/tests/test_verify_desktop_cua_script.py": "def test_cua():\n    pass\n",
             "backend/tests/test_verify_skill_check.py": "def test_map():\n    pass\n",
+            "backend/tests/test_docs_links_check.py": "def test_links():\n    pass\n",
         },
     )
 
@@ -646,7 +648,8 @@ def test_desktop_scripts_select_the_desktop_gate(tmp_path: Path) -> None:
     assert values["frontend_scope"] == "none"
 
 
-def test_documentation_checker_alone_stays_docs_only(tmp_path: Path) -> None:
+def test_documentation_checker_runs_its_own_tests_with_the_doc_gate(tmp_path: Path) -> None:
+    """The docs run never sees a stale pin, so the checker ships negative tests."""
     root, base = _validation_repo(tmp_path)
     _change(root, "scripts/check_docs_links.py", "print('links')\n")
 
@@ -654,7 +657,8 @@ def test_documentation_checker_alone_stays_docs_only(tmp_path: Path) -> None:
 
     assert result.returncode == 0, result.stderr
     assert values["run_docs"] == "true"
-    assert values["run_backend"] == "false"
+    assert values["backend_scope"] == "targeted"
+    assert _tests(values, "backend_tests") == ["tests/test_docs_links_check.py"]
     assert values["frontend_scope"] == "none"
     assert values["fallback"] == "false"
 

@@ -60,7 +60,7 @@ opened", and a lane that cannot run says `BLOCKED` with the missing piece.
 #>
 [CmdletBinding()]
 param(
-  [ValidateSet('all', 'shell', 'business', 'release', 'parallel', 'acceptance', 'resume-note', 'model')]
+  [ValidateSet('all', 'shell', 'business', 'release', 'parallel', 'acceptance', 'resume-note', 'provider')]
   [string[]]$Journey = @('all'),
   # The repository as WSL sees it. Empty derives it from this script's location.
   [string]$RepoWsl = '',
@@ -73,20 +73,21 @@ param(
   [switch]$ReuseBuild,
   # Keep the %TEMP% stage after the run (evidence is copied out either way).
   [switch]$KeepStage,
-  # Seed a real provider into the stage, for the journeys that must reach a model.
-  # The stage is a fresh user profile with no credential of its own, so
-  # `-ProviderConfig` copies the named profile's config.json, secrets.json and
-  # agent-providers/, and `-ProviderId` copies that one row out of `-ProviderDb`
-  # (read-only) and selects it. Only the row and the selection are copied: no
-  # learning data leaves the source database.
-  [string]$ProviderConfig = '',
-  [string]$ProviderId = 'magpie-local',
-  [string]$ProviderDb = (Join-Path $env:APPDATA 'zhifan\data\index\zhifan.sqlite3'),
-  # A packaged runtime directory (the `runtime` child of an installed build) to
-  # junction into the stage. Only the Windows packager bundles `runtime/dsh`; a
-  # stage built from the repository has none, so assembly always reports
-  # `no_runtime` and no journey can prove the model path.
-  [string]$RuntimeFrom = ''
+  # The packaged runtime a real installation ships (`repo\runtime`). A stage built
+  # from the repository has none, so the assembly probe reports a fresh install
+  # that is missing it; linking a real one is what makes the probe run. Omitted
+  # keeps the no_runtime shape the acceptance journey asserts.
+  [string]$RuntimeFrom = '',
+  # The provider row the `provider` journey seeds, copied read-only out of this
+  # database. `all` never includes that journey: every other journey asserts
+  # provider_calls = 0, so a model is only ever in play when asked for by name.
+  [string]$SeedProviderDb = (Join-Path $env:APPDATA 'zhifan\data\index\zhifan.sqlite3'),
+  [string]$SeedProviderId = 'magpie-local',
+  # The real user directory the provider journey copies its config and credentials
+  # from (`config.json`, `secrets.json`, `agent-providers`). A provider row without
+  # a credential is the same 503 as no provider at all, and that would make the
+  # remove-the-provider check pass for the wrong reason.
+  [string]$SeedConfigFrom = (Join-Path $env:USERPROFILE '.zhifan')
 )
 
 Set-StrictMode -Version Latest
@@ -222,18 +223,6 @@ $facts['build'] = if ($ReuseBuild) { 'reused' } else { 'fresh' }
 if (-not $ReuseBuild) { $facts['goVet'] = 'pass' }
 $facts['buildAndStageMs'] = $timer.ElapsedMilliseconds
 $facts['distFiles'] = (Get-ChildItem -Recurse -File (Join-Path $pkg 'dist')).Count
-
-if ($RuntimeFrom -ne '') {
-  # A junction has to point at a local NTFS volume; pointing it at a UNC path
-  # fails with "requires a local NTFS volume".
-  $link = Join-Path $pkg 'repo\runtime'
-  if (Test-Path $link) { $null = cmd /c "rmdir `"$link`"" 2>&1 }
-  if (-not (Test-Path $RuntimeFrom)) { throw "runtime directory not found: $RuntimeFrom" }
-  $out = cmd /c "mklink /J `"$link`" `"$RuntimeFrom`"" 2>&1
-  if (-not (Test-Path (Join-Path $link 'dsh\node_modules'))) { throw "runtime junction failed: $out" }
-  $facts['runtimeLink'] = "$link -> $RuntimeFrom"
-  Write-Host "verify-windows: runtime=$link -> $RuntimeFrom"
-}
 $facts['exeBytes'] = (Get-Item (Join-Path $pkg 'zhifan-desktop.exe')).Length
 $facts['releaseExeBytes'] = (Get-Item (Join-Path $pkg 'zhifan-desktop-release.exe')).Length
 
@@ -246,6 +235,21 @@ Copy-Item (Get-WslFile "$wslRepo/VERSION.json") (Join-Path $pkg 'repo') -Force
 $exe = Join-Path $pkg 'zhifan-desktop.exe'
 $releaseExe = Join-Path $pkg 'zhifan-desktop-release.exe'
 $cli = Join-Path $pkg 'mygo-automation.exe'
+
+# --- packaged runtime (provider journey) -----------------------------------
+# `mklink /J` needs a local NTFS volume: pointing it at a UNC path fails with
+# "requires a local NTFS volume". The stage is under %TEMP%, so this only needs
+# $RuntimeFrom to be a local Windows directory, which a real install is.
+if ($RuntimeFrom -ne '') {
+  $runtimeLink = Join-Path $pkg 'repo\runtime'
+  if (Test-Path $runtimeLink) { $null = cmd /c "rmdir `"$runtimeLink`"" 2>&1 }
+  if (-not (Test-Path $RuntimeFrom)) { throw "runtime directory does not exist: $RuntimeFrom" }
+  $linkOutput = cmd /c "mklink /J `"$runtimeLink`" `"$RuntimeFrom`"" 2>&1
+  if (-not (Test-Path (Join-Path $runtimeLink 'dsh\node_modules'))) {
+    throw "stage runtime junction did not appear: $linkOutput"
+  }
+  Add-Action 'stage-runtime' "junction $runtimeLink -> $RuntimeFrom"
+}
 
 # ---------------------------------------------------------------------------
 # Launch and drive
@@ -471,6 +475,12 @@ function Save-Shot([string]$Name) {
   $path = Join-Path $stage "evidence\$Name.png"
   $null = Invoke-Cli @('screenshot', $path)
   Add-Action 'screenshot' $path
+  return $path
+}
+
+function Save-EvidenceJson([string]$Name, $Value) {
+  $path = Join-Path $stage "evidence\$Name"
+  $Value | ConvertTo-Json -Depth 6 | Set-Content -Encoding utf8 $path
   return $path
 }
 
@@ -951,264 +961,6 @@ function Invoke-ParallelJourney {
     $null = Stop-Host $ctxA 'parallel journey end'
     try { Get-HostStderr $ctxA | Set-Content -Encoding utf8 (Join-Path $stage 'evidence\parallel-a-stderr.log') } catch { $null = $_ }
     try { Get-HostStderr $ctxB | Set-Content -Encoding utf8 (Join-Path $stageB 'evidence\parallel-b-stderr.log') } catch { $null = $_ }
-  }
-}
-
-# ---------------------------------------------------------------------------
-# Model (#518/#695): the one journey that lets a real provider answer.
-# ---------------------------------------------------------------------------
-
-$script:seedProviderProgram = @'
-import json, sqlite3, sys
-
-real_path, stage_path, provider_id = sys.argv[1], sys.argv[2], sys.argv[3]
-real = sqlite3.connect("file:" + real_path.replace("\\", "/") + "?mode=ro", uri=True)
-cols = [row[1] for row in real.execute("pragma table_info(agent_providers)")]
-row = real.execute("select * from agent_providers where id=?", (provider_id,)).fetchone()
-if row is None:
-    raise SystemExit("source database has no provider " + provider_id)
-stage = sqlite3.connect(stage_path)
-stage.execute("insert or replace into agent_providers (" + ",".join(cols) + ") values (" + ",".join("?" * len(cols)) + ")", row)
-stage.execute("update agent_settings set active_provider_id=?", (provider_id,))
-stage.commit()
-print(json.dumps({
-    "providers": [r[0] for r in stage.execute("select id from agent_providers")],
-    "active": [r[0] for r in stage.execute("select active_provider_id from agent_settings")],
-}))
-'@
-
-#: One read-only snapshot of what a model journey must prove in the database.
-$script:modelRowsProgram = @'
-import json, sqlite3, sys
-
-db = sqlite3.connect("file:" + sys.argv[1].replace("\\", "/") + "?mode=ro", uri=True)
-runs = [dict(zip([c[0] for c in db.execute("select id, state, error_code from agent_runs").description], row))
-        for row in db.execute("select id, state, error_code from agent_runs")]
-calls = [dict(zip([c[0] for c in db.execute("select run_id, provider, model_id, status from provider_calls").description], row))
-         for row in db.execute("select run_id, provider, model_id, status from provider_calls")]
-messages = [row[0] for row in db.execute("select count(*) from messages")]
-artifacts = db.execute("select count(*) from artifacts").fetchone()[0]
-print(json.dumps({"runs": runs, "calls": calls, "messages": messages, "artifacts": artifacts}))
-'@
-
-function Set-ProviderSeed {
-  param([Parameter(Mandatory)][string]$Root)
-  if ($ProviderConfig -eq '') {
-    throw 'a model journey needs a real provider: pass -ProviderConfig "$env:USERPROFILE\.zhifan" (the stage is an isolated user profile and carries no credential of its own)'
-  }
-  if (-not (Test-Path $ProviderConfig)) { throw "provider profile directory not found: $ProviderConfig" }
-  $target = Join-Path (Join-Path $Root 'user-profile') '.zhifan'
-  $null = New-Item -ItemType Directory -Force $target
-  $copied = @()
-  foreach ($leaf in @('config.json', 'secrets.json', 'agent-providers')) {
-    $source = Join-Path $ProviderConfig $leaf
-    if (-not (Test-Path $source)) { continue }
-    Copy-Item $source $target -Recurse -Force
-    $copied += $leaf
-  }
-  if (-not (Test-Path (Join-Path $target 'config.json'))) { throw "seed has no config.json: $ProviderConfig" }
-  # Sizes only: the credential never reaches a log line.
-  $sizes = @($copied | ForEach-Object {
-    $path = Join-Path $target $_
-    if (Test-Path $path -PathType Container) { "$_=dir" } else { "$_=$((Get-Item $path).Length)B" }
-  })
-  Add-Action 'seed-provider-config' "from=$ProviderConfig to=$target files=[$($copied -join ',')] sizes=[$($sizes -join ' ')]"
-}
-
-function Set-ProviderRow {
-  param([Parameter(Mandatory)][string]$Root)
-  if ($ProviderId -eq '') { return }
-  $stageDb = Join-Path (Join-Path $Root 'data') 'index\zhifan.sqlite3'
-  if (-not (Test-Path $stageDb)) { throw "the stage database is not there yet: $stageDb" }
-  if (-not (Test-Path $ProviderDb)) { throw "source database not found: $ProviderDb" }
-  $program = Join-Path $stage 'seed-provider.py'
-  Set-Content -Path $program -Value $script:seedProviderProgram -Encoding utf8
-  $out = & $Python $program $ProviderDb $stageDb $ProviderId 2>&1 | Out-String
-  if ($LASTEXITCODE -ne 0) { throw "seeding the provider row failed: $($out -replace '\s+', ' ')" }
-  Add-Action 'seed-provider-row' (($out.Trim() -split "`n") -join ' ')
-}
-
-function Get-ModelRows {
-  param([Parameter(Mandatory)][string]$Root)
-  $db = Join-Path (Join-Path $Root 'data') 'index\zhifan.sqlite3'
-  $program = Join-Path $stage 'model-rows.py'
-  Set-Content -Path $program -Value $script:modelRowsProgram -Encoding utf8
-  $out = & $Python $program $db 2>&1 | Out-String
-  if ($LASTEXITCODE -ne 0) { return @{ error = ($out -replace '\s+', ' ').Trim() } }
-  return ($out.Trim() | ConvertFrom-Json -AsHashtable)
-}
-
-function Set-ProviderSelectionOff {
-  param([Parameter(Mandatory)][string]$Root)
-  $db = Join-Path (Join-Path $Root 'data') 'index\zhifan.sqlite3'
-  $program = Join-Path $stage 'clear-provider.py'
-  $script = @'
-import sqlite3, sys
-db = sqlite3.connect(sys.argv[1])
-db.execute("update agent_settings set active_provider_id=NULL")
-db.commit()
-print("active=NULL")
-'@
-  Set-Content -Path $program -Value $script -Encoding utf8
-  $out = & $Python $program $db 2>&1 | Out-String
-  if ($LASTEXITCODE -ne 0) { throw "clearing the selection failed: $($out -replace '\s+', ' ')" }
-  Add-Action 'provider-selection-cleared' ($out.Trim())
-}
-
-function Invoke-ModelJourney {
-  Write-Host ''
-  Write-Host '=== model: a real provider answers once, and its absence fails by name ==='
-  $ctx = @{ Socket = $facts.socket; Session = "$Session-model"; Proc = $null; Stdout = $null; Stderr = $null; Started = $null }
-  $record = [ordered]@{
-    session = $ctx.Session; documentId = ''; unitId = ''; threadId = ''
-    explainerId = ''; explainerMs = 0; refusalStatus = 0; refusalCode = ''
-  }
-  $facts['model'] = $record
-  $markdown = "# 极限与连续`n`n函数在一点的极限存在，当且仅当左右极限存在且相等。`n`n连续还要求该极限等于函数值。`n"
-  try {
-    Set-ProviderSeed $pkg
-    Start-Host $ctx
-    Open-Session $ctx
-    Wait-Page 'return !!document.querySelector("[data-testid=today-quick-start]")' 'the workspace frame'
-    # The worker creates and migrates the database at startup, so the row can
-    # only be seeded once it exists. Same order as the product's own migration.
-    Set-ProviderRow $pkg
-
-    $capability = Invoke-AcceptanceIpc -Id 'model-capability' -Method 'GET' -Path '/api/agent/capability'
-    # Assembly runs in the background so business startup is not blocked; the
-    # read has to wait for it to finish, otherwise it reports `assembling`.
-    $assembleDeadline = (Get-Date).AddSeconds(90)
-    while ([string](Get-Prop $capability.json 'runtime_state') -eq 'assembling' -and (Get-Date) -lt $assembleDeadline) {
-      Start-Sleep -Milliseconds 500
-      $capability = Invoke-AcceptanceIpc -Id 'model-capability' -Method 'GET' -Path '/api/agent/capability'
-    }
-    $cap = $capability.json
-    Add-Check 'model-runtime-assembled' `
-      ($capability.status -eq 200 -and [string]$cap.runtime_state -eq 'ready') `
-      "status=$($capability.status) runtime_state=[$($cap.runtime_state)] runtime_ready=$($cap.runtime_ready) reason=[$($cap.reason)] reasonDetail=[$($cap.reasonDetail)]"
-    Add-Check 'model-provider-selected' `
-      ($cap.selectionReady -eq $true -and [string]$cap.activeProviderId -eq $ProviderId) `
-      "activeProviderId=[$($cap.activeProviderId)] expected=[$($ProviderId)] selectionReady=$($cap.selectionReady) credential_configured=$($cap.credential_configured) authStatus=[$($cap.authStatus)] reason=[$($cap.reason)]"
-
-    $base64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($markdown))
-    $upload = Invoke-AcceptanceIpc -Id 'model-upload' -Method 'POST' -Path '/api/documents/upload' `
-      -Form @{ file = @{ name = 'model-journey.md'; contentType = 'text/markdown'; base64 = $base64 } }
-    Set-Content -Path (Join-Path $stage 'evidence\model-upload.json') -Value $upload.body -Encoding utf8
-    $record.documentId = [string]$upload.json.documentId
-    Add-Check 'model-import-lands-unorganized' `
-      ($upload.status -eq 200 -and $record.documentId -ne '' -and [int]$upload.json.chunkCount -ge 1) `
-      "status=$($upload.status) documentId=$($record.documentId) chunks=$($upload.json.chunkCount)"
-
-    $organize = Invoke-AcceptanceIpc -Id 'model-organize' -Method 'POST' `
-      -Path "/api/documents/$($record.documentId)/generate-learning-units"
-    Set-Content -Path (Join-Path $stage 'evidence\model-organize.json') -Value $organize.body -Encoding utf8
-    if ($null -ne $organize.json -and @($organize.json.units).Count -gt 0) {
-      $record.unitId = [string]$organize.json.units[0].id
-    }
-    Add-Check 'model-organize-creates-units' `
-      ($organize.status -eq 200 -and $record.unitId -ne '' -and [int]$organize.json.generated -ge 1) `
-      "status=$($organize.status) generated=$($organize.json.generated) created=$($organize.json.created) unitId=$($record.unitId) units=$(@($organize.json.units).Count)"
-
-    $open = Invoke-AcceptanceIpc -Id 'model-open-unit' -Method 'POST' -Path '/api/study-threads/open-unit' `
-      -Json ([ordered]@{
-        idempotencyKey = "model-journey-$runId"
-        problemStatement = '这一节的核心结论是什么？'
-        title = '极限与连续'
-        sourceRef = [ordered]@{ documentId = $record.documentId; learningUnitId = $record.unitId }
-      })
-    if ($null -ne $open.json) { $record.threadId = [string](Get-Prop (Get-Prop (Get-Prop $open.json 'bundle') 'thread') 'id') }
-    Set-Content -Path (Join-Path $stage 'evidence\model-open.json') -Value $open.body -Encoding utf8
-    Add-Check 'model-unit-workbench-opens' `
-      (($open.status -eq 200 -or $open.status -eq 201) -and $record.threadId -ne '') `
-      "status=$($open.status) threadId=$($record.threadId) body=$($open.body.Substring(0, [Math]::Min(200, $open.body.Length)))"
-    if ($record.threadId -eq '') {
-      Add-Blocked 'model-explainer-generated' '没有线程就没有讲解入口：先看 model-open.json 的返回体'
-      return
-    }
-
-    $timer = [Diagnostics.Stopwatch]::StartNew()
-    $explainer = Invoke-AcceptanceIpc -Id 'model-explainer' -Method 'POST' -Path '/api/artifacts/explainers' `
-      -Json ([ordered]@{ studyThreadId = $record.threadId; forceInteractive = $false; regenerate = $false }) `
-      -TimeoutMs 300000
-    $record.explainerMs = $timer.ElapsedMilliseconds
-    $artifact = Get-Prop $explainer.json 'artifact'
-    $record.explainerId = [string](Get-Prop $artifact 'artifactId')
-    $record.provenance = [string](Get-Prop $explainer.json 'provenance')
-    Set-Content -Path (Join-Path $stage 'evidence\model-explainer.json') -Value $explainer.body -Encoding utf8
-    Add-Check 'model-explainer-generated' `
-      ($explainer.status -eq 200 -and [string](Get-Prop $explainer.json 'status') -eq 'generated' -and $record.explainerId -ne '') `
-      "status=$($explainer.status) outcome=[$(Get-Prop $explainer.json 'status')] artifactId=$($record.explainerId) kind=[$(Get-Prop $artifact 'kind')] ms=$($record.explainerMs) body_head=$($explainer.body.Substring(0, [Math]::Min(160, $explainer.body.Length)))"
-    Add-Check 'model-explainer-is-model-output' `
-      ($record.provenance -eq 'model') `
-      "provenance=[$($record.provenance)] complexity=[$(Get-Prop $explainer.json 'complexity')] demoShape=[$(Get-Prop $explainer.json 'demoShape')] demoFallbackReason=[$(Get-Prop $explainer.json 'demoFallbackReason')] (provenance 是产品自己的归属声明：model 与非模型的降级必须分得开)"
-
-    # A direct call is not an Agent run: `provider_calls.run_id` is a foreign key
-    # into `agent_runs`, so a correct explainer leaves zero rows in both. The
-    # artifact row is what proves the call landed.
-    $rows = Get-ModelRows $pkg
-    $artifactCount = if ($rows.ContainsKey('artifacts')) { [int]$rows['artifacts'] } else { -1 }
-    Add-Check 'model-artifact-recorded-without-agent-run' `
-      ($rows.ContainsKey('error') -eq $false -and $artifactCount -ge 1 -and @($rows['runs']).Count -eq 0 -and @($rows['calls']).Count -eq 0) `
-      "artifacts=$artifactCount agent_runs=$(@($rows['runs']).Count) provider_calls=$(@($rows['calls']).Count) messages=$($rows['messages']) db_error=[$(if ($rows.ContainsKey('error')) { $rows['error'] } else { '' })] (直接模型调用没有 run：两张表都应为 0，artifacts 至少 1)"
-
-    # The page a learner lands on. Route the SPA in place: a full `location`
-    # navigation to a mygo:// URL took the host down once, and a driver that
-    # kills its own app proves nothing.
-    $route = "/threads/$($record.threadId)"
-    $null = Eval-Page "(()=>{window.history.pushState({}, '', '$route'); window.dispatchEvent(new PopStateEvent('popstate')); return true})()"
-    $paneState = ''
-    $paneDeadline = (Get-Date).AddSeconds(60)
-    while ((Get-Date) -lt $paneDeadline) {
-      $paneState = [string](Eval-Page '(()=>{const e=document.querySelector("[data-testid=workbench-view-status-model]");return e?e.getAttribute("data-state"):"missing"})()')
-      if ($paneState -in @('ready', 'failed')) { break }
-      Start-Sleep -Milliseconds 500
-    }
-    Save-Shot '50-model-explainer'
-    if ($paneState -eq 'missing') {
-      Add-Blocked 'model-explainer-renders-in-page' `
-        "route=$route 页面上没有 [data-testid=workbench-view-status-model]（host 仍活着=$($null -eq $ctx.Proc.HasExited -or -not $ctx.Proc.HasExited)）；讲解已生成并通过 API 断言，页面渲染另记"
-    } else {
-      Add-Check 'model-explainer-renders-in-page' `
-        ($paneState -eq 'ready') `
-        "route=$route data-state=[$($paneState)] artifactId=$($record.explainerId)"
-    }
-
-    $null = Stop-Host $ctx 'model journey: switch to the no-provider shape'
-
-    # The negative control: the provider row still exists, the selection is gone,
-    # so the product must refuse by name instead of degrading into a silent
-    # failure.
-    Set-ProviderSelectionOff $pkg
-    $ctx = @{ Socket = $facts.socket; Session = "$Session-model"; Proc = $null; Stdout = $null; Stderr = $null; Started = $null }
-    Start-Host $ctx
-    Open-Session $ctx
-    $null = Wait-Page 'return !!document.querySelector("[data-testid=today-quick-start]")' 'the workspace frame'
-    $capabilityOff = Invoke-AcceptanceIpc -Id 'model-capability-off' -Method 'GET' -Path '/api/agent/capability'
-    $capOff = $capabilityOff.json
-    # ``regenerate`` is what makes this a real call: an identical request with a
-    # cached artifact answers ``cache_hit`` and never needs a provider, which is
-    # correct behaviour and not a refusal.
-    $refusal = Invoke-AcceptanceIpc -Id 'model-explainer-off' -Method 'POST' -Path '/api/artifacts/explainers' `
-      -Json ([ordered]@{ learningUnitId = $record.unitId; regenerate = $true }) -TimeoutMs 60000
-    $record.refusalStatus = $refusal.status
-    $record.refusalCode = [string](Get-Prop $refusal.json 'code')
-    if ($record.refusalCode -eq '') {
-      $detail = Get-Prop $refusal.json 'detail'
-      $record.refusalCode = [string](Get-Prop $detail 'code')
-    }
-    Set-Content -Path (Join-Path $stage 'evidence\model-refusal.json') -Value $refusal.body -Encoding utf8
-    Add-Check 'model-absence-fails-by-name' `
-      ($refusal.status -eq 503 -and $record.refusalCode -eq 'MODEL_NOT_CONFIGURED' -and [string](Get-Prop $capOff 'reason') -eq 'no_active_provider') `
-      "capability_reason=[$(Get-Prop $capOff 'reason')] selectionReady=[$(Get-Prop $capOff 'selectionReady')] refusal_status=$($refusal.status) refusal_code=[$($record.refusalCode)] body_head=$($refusal.body.Substring(0, [Math]::Min(200, $refusal.body.Length)))"
-
-    Save-Shot '51-model-refusal'
-    $rowsAfter = Get-ModelRows $pkg
-    Add-Check 'model-refusal-leaves-no-artifact' `
-      ([int]$rowsAfter['artifacts'] -eq $artifactCount) `
-      "artifacts_before=$artifactCount artifacts_after=$([int]$rowsAfter['artifacts']) (被拒绝的请求不得写出工件)"
-
-  } finally {
-    $null = Stop-Host $ctx 'model journey end'
   }
 }
 
@@ -1824,6 +1576,205 @@ function Invoke-AcceptanceJourney {
 }
 
 # ---------------------------------------------------------------------------
+# provider: one real model call, and the same ask failing by name without one
+# ---------------------------------------------------------------------------
+
+# One row copied out of a real installation database, read-only, and made active
+# in the stage. Nothing else moves: the stage keeps zero documents and units
+# until this journey uploads its own material, so the argument is that a real
+# provider answers a real question about real material, not that data came along.
+$script:seedProviderProgram = @'
+import json, sqlite3, sys
+
+action, stage_path, real_path, provider_id = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+stage = sqlite3.connect(stage_path)
+if action == 'seed':
+    real = sqlite3.connect("file:" + real_path.replace("\\", "/") + "?mode=ro", uri=True)
+    cols = [row[1] for row in real.execute("pragma table_info(agent_providers)")]
+    row = real.execute("select * from agent_providers where id=?", (provider_id,)).fetchone()
+    if row is None:
+        raise SystemExit("real database has no provider " + provider_id)
+    stage.execute("insert or replace into agent_providers (" + ",".join(cols) + ") values (" + ",".join("?" * len(cols)) + ")", row)
+    stage.execute("update agent_settings set active_provider_id=?", (provider_id,))
+else:
+    stage.execute("delete from agent_providers where id=?", (provider_id,))
+    stage.execute("update agent_settings set active_provider_id=null")
+stage.commit()
+print(json.dumps({
+    "action": action,
+    "providers": [r[0] for r in stage.execute("select id from agent_providers")],
+    "active": [r[0] for r in stage.execute("select active_provider_id from agent_settings")],
+    "provider_calls": stage.execute("select count(*) from provider_calls").fetchone()[0],
+}))
+'@
+
+function Set-SeededProvider([bool]$Present) {
+  $stageDb = Join-Path $pkg 'data\index\zhifan.sqlite3'
+  if (-not (Test-Path $stageDb)) { throw "the stage database does not exist yet: $stageDb" }
+  if ($Present -and -not (Test-Path $SeedProviderDb)) { throw "provider database does not exist: $SeedProviderDb" }
+  $program = Join-Path $stage 'seed-provider.py'
+  Set-Content -Path $program -Value $script:seedProviderProgram -Encoding utf8
+  $action = if ($Present) { 'seed' } else { 'clear' }
+  $output = & $Python $program $action $stageDb $SeedProviderDb $SeedProviderId 2>&1 | Out-String
+  if ($LASTEXITCODE -ne 0) { throw "writing the provider row failed: $($output -replace '\s+', ' ')" }
+  Add-Action "provider-$action" (($output.Trim() -split "`n") -join ' ')
+  return ($output.Trim() | ConvertFrom-Json)
+}
+
+function Get-ProviderCallCount {
+  $rows = Invoke-DbQuery 'select count(*) as n from provider_calls'
+  if ($rows.items.Count -ne 1) { return -1 }
+  return [int]$rows.items[0].n
+}
+
+function Set-SeededConfig {
+  if (-not (Test-Path $SeedConfigFrom)) { throw "seed config does not exist: $SeedConfigFrom" }
+  $target = Join-Path $pkg 'user-profile\.zhifan'
+  $null = New-Item -ItemType Directory -Force $target
+  $copied = @()
+  foreach ($leaf in @('config.json', 'secrets.json', 'agent-providers')) {
+    $source = Join-Path $SeedConfigFrom $leaf
+    if (-not (Test-Path $source)) { continue }
+    Copy-Item $source $target -Recurse -Force
+    $copied += $leaf
+  }
+  if (-not (Test-Path (Join-Path $target 'config.json'))) { throw "seed config has no config.json: $SeedConfigFrom" }
+  $sizes = @($copied | ForEach-Object {
+      $path = Join-Path $target $_
+      if (Test-Path $path -PathType Container) { "$_=(dir)" } else { "$_=$((Get-Item $path).Length)B" }
+    })
+  Add-Action 'provider-config' "from=$SeedConfigFrom to=$target files=[$($copied -join ',')] sizes=[$($sizes -join ' ')]（只记文件与字节，不读不打印任何密钥内容）"
+  return $copied
+}
+
+function Invoke-Ask([string]$Id, [string]$DocumentId, [string]$Question) {
+  # 409 is "document not ready"; `no_context` right after an upload is the same
+  # wait seen from the other side, because the chunks_fts index is built after the
+  # document row turns ready. A keyword question matches the material, so a
+  # remaining no_context after the budget is a real answer and is reported as one.
+  $deadline = (Get-Date).AddSeconds(120)
+  $answer = $null
+  while ((Get-Date) -lt $deadline) {
+    $answer = Invoke-AcceptanceIpc -Id $Id -Method 'POST' -Path "/api/documents/$DocumentId/ask" `
+      -Json ([ordered]@{ question = $Question; topK = 3 }) -TimeoutMs 240000
+    $state = [string](Get-Prop $answer.json 'status')
+    if ($answer.status -ne 409 -and $state -ne 'no_context') { break }
+    if ($answer.status -eq 503) { break }
+    Start-Sleep -Milliseconds 2000
+  }
+  return $answer
+}
+
+function Get-ErrorCode($Answer) {
+  if ($null -eq $Answer) { return '' }
+  $detail = Get-Prop $Answer.json 'detail'
+  $code = [string](Get-Prop $detail 'code')
+  if ($code -eq '') { $code = [string](Get-Prop $Answer.json 'code') }
+  return $code
+}
+
+function Invoke-ProviderJourney {
+  Write-Host ''
+  Write-Host '=== provider: a real model answers a question about imported material'
+  if ($RuntimeFrom -eq '') {
+    throw 'the provider journey needs a packaged runtime: -RuntimeFrom <installed app>\runtime'
+  }
+  if (-not (Test-Path $SeedProviderDb)) {
+    throw "the provider journey needs a real provider row: -SeedProviderDb $SeedProviderDb"
+  }
+  $ctx = @{ Socket = $facts.socket; Session = "$Session-provider"; Proc = $null; Stdout = $null; Stderr = $null; Started = $null }
+  $repoDataBefore = Get-RepoDataDigest
+  $tag = $runId
+  # chunks_fts is searched with a phrase built from these words, so the question
+  # has to be a phrase that appears in the material; a full sentence retrieves
+  # nothing and the ask answers no_context before any model is involved.
+  $question = '单调有界'
+  try {
+    # Warm start only: migrations create the stage database, and the provider row
+    # goes in after that. Writing it into a database that does not exist yet is
+    # the reason the first attempt of this shape threw instead of asserting.
+    $null = Start-Host $ctx
+    Open-Session $ctx
+    Wait-Page '(async()=>{try{const s=await window.mygo.call("Desktop.GetBackendStatus");return s.running===true&&s.healthy===true}catch(e){return false}})()' 'the backend the host starts on its own' 120000
+    $null = Stop-Host $ctx 'provider warm start'
+    $seeded = Set-SeededProvider $true
+    $seededFiles = Set-SeededConfig
+
+    $null = Start-Host $ctx
+    Open-Session $ctx
+    Wait-Page 'return !!document.querySelector("[data-testid=today-quick-start]")' 'the workspace frame' 90000
+    Wait-Page '(async()=>{try{const s=await window.mygo.call("Desktop.GetBackendStatus");return s.running===true&&s.healthy===true}catch(e){return false}})()' 'the backend running and healthy' 120000
+    Add-Action 'provider-ready' "providers=[$($seeded.providers -join ',')] active=[$($seeded.active -join ',')] config=[$($seededFiles -join ',')]"
+
+    $runtimeLinked = Test-Path (Join-Path $pkg 'repo\runtime\dsh\node_modules')
+    Add-Check 'provider-stage-has-runtime' $runtimeLinked `
+      "repo_runtime_dsh_node_modules=$runtimeLinked runtime_from=$RuntimeFrom（不加真运行时，舞台永远是「全新安装缺运行时」，模型请求会在装配阶段失败而不是 «没配 provider»）"
+
+    $markdown = "# 数列极限`n`n数列收敛：存在一项之后所有项都落在任意给定邻域内。`n`n## 单调有界`n`n单调且有界的数列必有极限，且极限就是上确界。`n"
+    $uploadForm = [ordered]@{ file = [ordered]@{ name = 'sequence-limit.md'; contentType = 'text/markdown'; base64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($markdown)) } }
+    $upload = Invoke-AcceptanceIpc -Id "provider-upload-$tag" -Method 'POST' -Path '/api/documents/upload' -Form $uploadForm
+    $documentId = [string](Get-Prop $upload.json 'documentId')
+    Add-Action 'provider-import' "status=$($upload.status) document=$documentId"
+
+    $ask = Invoke-Ask "provider-ask-$tag" $documentId $question
+    $answerText = [string](Get-Prop $ask.json 'answer')
+    $askStatus = [string](Get-Prop $ask.json 'status')
+    $askError = [string](Get-Prop $ask.json 'errorMessage')
+    $citations = @(Get-Prop $ask.json 'citations')
+    $null = Save-Shot '50-provider-answer'
+    # `answered` is the status this endpoint reports for a grounded model answer
+    # (`no_context` and `llm_failed` are the other two), and the answer has to
+    # quote the material rather than come from a canned string.
+    $grounded = $answerText.Contains('上确界') -or $answerText.Contains('单调有界')
+    Add-Check 'provider-ask-answered' `
+      ($ask.status -eq 200 -and $answerText.Length -ge 20 -and $askStatus -eq 'answered' -and $askError -eq '' -and $grounded) `
+      "http=$($ask.status) code=[$(Get-ErrorCode $ask)] status=[$askStatus] answer_chars=$($answerText.Length) citations=$($citations.Count) error=[$askError] answer=[$(if ($answerText.Length -gt 160) { $answerText.Substring(0, 160) } else { $answerText })]（正文必须来自模型；空串或兜底文案都算失败）"
+
+    $callsAfterAnswer = Get-ProviderCallCount
+    $callRows = Invoke-DbQuery 'select run_id, provider, model_id, status from provider_calls order by started_at'
+    $rows = @($callRows.items)
+    $models = @($rows | ForEach-Object { [string]$_.model_id } | Where-Object { $_ -ne '' } | Select-Object -Unique)
+    $runIds = @($rows | ForEach-Object { [string]$_.run_id } | Where-Object { $_ -ne '' })
+    # 教材问答目前不写 provider_calls（agent run 才写），所以这里只把事实记进
+    # provider-facts.json，不用一条会「修好后变红」的断言把这个缺口钉死。
+
+    $null = Save-Shot '51-provider-db-readback'
+    $removed = Set-SeededProvider $false
+    $askAgain = Invoke-Ask "provider-ask-nomodel-$tag" $documentId $question
+    $codeAgain = Get-ErrorCode $askAgain
+    $callsAfterRemoval = Get-ProviderCallCount
+    $modelCodes = @('MODEL_NOT_CONFIGURED', 'MODEL_GENERATION_FAILED', 'PROVIDER_UNAVAILABLE', 'MODEL_COMMENTARY_FAILED', 'LLM_FAILED')
+    Add-Check 'provider-nomodel-fails-by-name' `
+      ($ask.status -eq 200 -and $askStatus -eq 'answered' -and $askAgain.status -eq 503 -and ($modelCodes -contains $codeAgain) -and $callsAfterRemoval -eq $callsAfterAnswer) `
+      "seeded_http=$($ask.status) seeded_status=[$askStatus] removed_http=$($askAgain.status) code=[$codeAgain] providers_after=[$($removed.providers -join ',')] active_after=[$($removed.active -join ',')] provider_calls=$callsAfterRemoval（前置：种子阶段必须真的答过；移除后同一问题必须按名字失败，且不得多一次调用）"
+    $null = Save-Shot '52-provider-nomodel'
+
+    $repoDataAfter = Get-RepoDataDigest
+    Add-Check 'repo-data-untouched' ($repoDataAfter -eq $repoDataBefore) `
+      "before=$repoDataBefore after=$repoDataAfter（旅程只许动舞台，真用户数据根不得出现变化）"
+
+    Save-EvidenceJson 'provider-facts.json' ([ordered]@{
+        journey        = 'provider'
+        runtimeFrom    = $RuntimeFrom
+        providerId     = $SeedProviderId
+        providerDb     = $SeedProviderDb
+        documentId     = $documentId
+        question       = $question
+        answerChars    = $answerText.Length
+        answerStatus   = $askStatus
+        citations      = $citations.Count
+        providerCalls  = $callsAfterRemoval
+        callRows       = $rows
+        nomodelCode    = $codeAgain
+        nomodelStatus  = $askAgain.status
+      })
+  } finally {
+    $how = Stop-Host $ctx 'provider journey end'
+    Add-Action 'host-stopped' $how
+  }
+}
+
+# ---------------------------------------------------------------------------
 # Run
 # ---------------------------------------------------------------------------
 
@@ -1846,7 +1797,7 @@ try {
       'parallel' { Invoke-ParallelJourney }
       'acceptance' { Invoke-AcceptanceJourney }
       'resume-note' { . (Join-Path $PSScriptRoot 'verify-resume-note.ps1'); Invoke-ResumeNoteJourney }
-      'model' { Invoke-ModelJourney }
+      'provider' { Invoke-ProviderJourney }
     }
   }
   $failed = @($checks | Where-Object { $_.status -ne 'PASS' })

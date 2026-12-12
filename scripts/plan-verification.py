@@ -97,6 +97,10 @@ VALIDATION_TOOLS = (
         "scripts/check_verify_skill.py",
         ("tests/test_verify_skill_check.py",),
     ),
+    ValidationTool(
+        "scripts/check_docs_links.py",
+        ("tests/test_docs_links_check.py",),
+    ),
 )
 # Changes to CI execution require a full run of the gate they affect.
 CI_GATE_FILES = {
@@ -131,11 +135,6 @@ VALIDATION_PREFIXES = (
     ".agents/skills/verify/",
     ".agents/skills/verify-zhifan-desktop/",
 )
-DOCS_EXACT = {
-    # The documentation checker is documentation work, not validation tooling:
-    # its own gate is the documentation check it runs in.
-    "scripts/check_docs_links.py",
-}
 DOCS_PREFIXES = (
     "docs/",
     ".claude/skills/",
@@ -365,7 +364,7 @@ def _changed_paths(root: Path, base: str) -> tuple[tuple[str, ...], str | None]:
 
 
 def _is_docs(path: str) -> bool:
-    if path in DOCS_EXACT or path.startswith(DOCS_PREFIXES):
+    if path.startswith(DOCS_PREFIXES):
         return True
     if not path.endswith(".md"):
         return False

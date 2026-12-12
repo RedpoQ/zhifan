@@ -111,8 +111,11 @@
 
 ## 6. 维护工具
 
-- `python3 scripts/check_docs_links.py`：只读检查两个方向——Markdown 相对链接是否指向存在的文件；
-  `ACTIVE` 文档里反引号包裹的仓内路径是否存在。它是 `TEST_GATE` 的文档门禁，
+- `python3 scripts/check_docs_links.py`：只读检查六个方向——Markdown 相对链接是否指向存在的文件；
+  `ACTIVE` 文档里反引号包裹的仓内路径是否存在；链接与证据引用是否指向 Git 追踪的路径（`.alma/`、
+  `.logs/` 里的具体文件在本机存在但干净检出里打不开，目录与 `<run-id>` 模板不算引用）；文档里写出的
+  `github.com/egoist/mygo` 版本是否等于 `desktop/go.mod` 的 pin（记历史版本的行末写 `allow-mygo-version`）；
+  本文件的裸 `§N` 自引用；跨文件 `<file>.md §N` 是否指向存在的编号标题。它是 `TEST_GATE` 的文档门禁，
   由 `scripts/verify.sh docs` 执行，CI 入口见 [TEST_GATE.md](TEST_GATE.md#ci-contract)。
   历史文档（`docs/reports/`、`docs/ux/`、`archive/`、`product/`、`AI_WORKLOG`、`CHANGELOG_DEV`）里的
   失效源码路径是历史，不要求修。

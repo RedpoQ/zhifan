@@ -24,7 +24,7 @@ desktop/
   scripts/generate-bindings.sh the generator, without a rewrite of its output
 ```
 
-Dependency: `github.com/egoist/mygo v1.0.0-beta.6`, whose `go.mod` asks for Go
+Dependency: `github.com/egoist/mygo v1.0.0-beta.11`, whose `go.mod` asks for Go
 1.27.3 — the toolchain here is go1.27.3, so no pseudo-version fallback was
 needed. The tool directive pins the CLI: `go tool mygo` runs that exact version
 from `desktop/`, with no Bun and no global install. The frontend keeps npm/Vite as
