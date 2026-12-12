@@ -234,7 +234,7 @@ Approval is task-scoped. A Ready label, a tool being available, or a repository 
 | `reset`, `clean`, `stash`, `rebase`, `amend`, force-push or destructive filesystem cleanup | Prohibited unless the exact target is approved | Git has no approval gate | Manual approval |
 | Install, upgrade or remove dependencies | Prohibited unless approved | No package-manager task gate | Manual approval |
 | Spawn child agents | Root approval | pstack depth limit; `readonly` excludes only edit/write | Depth enforced, commands and paths are not |
-| Independent review or architecture audit | Read-only profile when dispatched | Command in `.claude/skills/independent-review/SKILL.md` | Tool-enforced; Root supplies test output |
+| Independent review or architecture audit | Read-only profile when dispatched | Command in `.claude/skills/zhifan-delivery/SKILL.md` | Tool-enforced; Root supplies test output |
 | Write Herdr task board | Coordinator only | Herdr terminal and session ownership check | Enforced |
 | Record Tier 1 check evidence | Existing checks only | Fixed command, timeout and before/after fingerprint | Enforced freshness, not a policy gate |
 | CI token | Read-only contents | Workflow `permissions: contents: read` | Enforced for this workflow |
@@ -251,7 +251,7 @@ Do not describe a behavioral rule as a security control. In particular, pstack `
 
 ## Runtime boundaries
 
-- Pi executes tools. Startup flags can narrow the tool list, but project trust is not a security boundary. The read-only review command is defined in `.claude/skills/independent-review/SKILL.md`.
+- Pi executes tools. Startup flags can narrow the tool list, but project trust is not a security boundary. The read-only review command is defined in `.claude/skills/zhifan-delivery/SKILL.md`.
 - Herdr owns live terminals, task-board status and check freshness. It does not enforce command or path policy.
 - pstack owns short-lived child context, worktree placement, depth and stop behavior. It does not own task state and must not wrap a Herdr worker in a second orchestration layer.
 - GitHub owns durable Issue and PR facts and CI evidence. Branch protection and rulesets are unavailable on the current repository plan.
