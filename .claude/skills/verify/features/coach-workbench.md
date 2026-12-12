@@ -14,7 +14,7 @@
 - `F-02-draft-edit`：编辑作品笔记标题/正文，自动保存或立即保存。
 - `F-02-source-read`：有绑定资料时点击「查看原文对照」展开来源；没有绑定时通过「去绑定资料」设置来源。
 - `F-02-coach-panel`：「打开教练」展开 `aside[aria-label="Agent"]`，显示上下文与真实可用性。
-- `F-02-coach-now`：`/coach/now` 的「现在」页——把今天**真实存在**的到期复查、手动复查与线程下一步排成一次 30 分钟内的动作清单；每条动作的「开始」落到它自己的深链。入口是命令面板里的 `nav-coach-now` 条目。已由完整 Playwright primary 旅程（56/0/0）验证快速跳转、计划显示和同线程回跳，证据在 `.logs/verify-backend-flow/20261211-152701-2885554/`；记录为 `browser_profile_isolated=NO`，不是 Ego profile 或原生 MyGo/Tauri 证据。同一运行没有 restart 阶段的 Coach Now 步骤（那 16 条只覆盖草稿/线程重启恢复）。
+- `F-02-coach-now`：`/coach/now` 的「现在」页——把今天**真实存在**的到期复查、手动复查与线程下一步排成一次 30 分钟内的动作清单；每条动作的「开始」落到它自己的深链。入口是命令面板里的 `nav-coach-now` 条目。已由完整 Playwright primary 旅程（56/0/0）验证快速跳转、计划显示和同线程回跳，证据在 `.logs/verify-backend-flow/20261211-152701-2885554/`；记录为 `browser_profile_isolated=NO`，不是 Ego profile 或原生 MyGo 证据。同一运行没有 restart 阶段的 Coach Now 步骤（那 16 条只覆盖草稿/线程重启恢复）。
 - `F-02-coach-chat`：发送消息、跟踪 run、恢复持久对话、确认工具动作。
 - `F-02-teaching-modes`：先诊后教、直接拆解、直接考我及独立练习出口。
 - `F-02-model-content`：精讲、交互演示、AI 出题/点评、教练回复。讲解工作区标签使用 `GET /api/artifacts/{id}?revision=N` 回读保存的版本；重新生成后保留旧版。
@@ -69,5 +69,5 @@ Preconditions:
 - 「现在」不重复渲染交互卡（`ThreadOpenUICard` 只在常驻 `WorkspaceHost` 挂载一次）：工作区里开着卡时，本页只给一个「去工作区看这张卡」的入口。
 - 计划没有「最少几个动作」的下限：真实事项不足时它只排一条 `onboarding` 动作，指向 `/threads`。因此在只有一条线程、且该线程没有 `nextAction` 时，「开始」**不会**回到那条线程；驱动因此先经「修改目标」写入下一步，再断言同线程回跳。
 - 三个来源任一读失败时页面给出 `data-testid="coach-now-partial"` 并点名缺了哪一块，计划只含读到的那部分；不能把这个状态写成「今天没有事项」。
-- `/coach/now` 浏览器步骤已验证：运行 `20261211-152701-2885554`，Playwright **primary 56/0/0**（restart 阶段 16/0/0 只覆盖线程/草稿的后端重启恢复，不包含本页的步骤，不能当作 Coach Now 的证据）；通过顶部「快速跳转」打开 `nav-coach-now`，计划里「继续线程」那条的「开始」返回同一 `threadId`，线程数保持 1。截图与 ARIA 证据为 `08b-coach-now-plan.*`、`08c-coach-now-start-returns.*`。测试在隔离数据目录里通过可见的「修改目标」表单填入下一步约定；真实库未使用。运行记录 `browser_profile_isolated=NO`，不替代原生 Windows MyGo/Tauri 验收。
-- Linux 浏览器验证不替代 Windows Tauri/WebView2 原生桌面验收。
+- `/coach/now` 浏览器步骤已验证：运行 `20261211-152701-2885554`，Playwright **primary 56/0/0**（restart 阶段 16/0/0 只覆盖线程/草稿的后端重启恢复，不包含本页的步骤，不能当作 Coach Now 的证据）；通过顶部「快速跳转」打开 `nav-coach-now`，计划里「继续线程」那条的「开始」返回同一 `threadId`，线程数保持 1。截图与 ARIA 证据为 `08b-coach-now-plan.*`、`08c-coach-now-start-returns.*`。测试在隔离数据目录里通过可见的「修改目标」表单填入下一步约定；真实库未使用。运行记录 `browser_profile_isolated=NO`，不替代原生 Windows MyGo 验收。
+- Linux 浏览器验证不替代 Windows MyGo/WebView2 原生桌面验收。
