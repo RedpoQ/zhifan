@@ -60,7 +60,7 @@ opened", and a lane that cannot run says `BLOCKED` with the missing piece.
 #>
 [CmdletBinding()]
 param(
-  [ValidateSet('all', 'shell', 'business', 'release', 'parallel', 'acceptance', 'resume-note', 'provider', 'explainer', 'practice')]
+  [ValidateSet('all', 'shell', 'business', 'release', 'parallel', 'acceptance', 'resume-note', 'provider', 'explainer', 'practice', 'no-material')]
   [string[]]$Journey = @('all'),
   # The repository as WSL sees it. Empty derives it from this script's location.
   [string]$RepoWsl = '',
@@ -2161,6 +2161,178 @@ print("providers=0 active=NULL")
 }
 
 # ---------------------------------------------------------------------------
+# No material (#718): a topic without a document is a first-class start.
+# ---------------------------------------------------------------------------
+
+function Invoke-NoMaterialJourney {
+  Write-Host ''
+  Write-Host '=== no-material: a topic with no document is a first-class start, not a degraded one ==='
+  if ($RuntimeFrom -eq '') {
+    throw 'the no-material journey needs a packaged runtime: -RuntimeFrom <installed app>\runtime'
+  }
+  $ctx = @{ Socket = $facts.socket; Session = "$Session-nomaterial"; Proc = $null; Stdout = $null; Stderr = $null; Started = $null }
+  $record = [ordered]@{
+    session = $ctx.Session; threadId = ''; objectiveId = ''; goalId = ''
+    artifactId = ''; provenance = ''; materialScope = ''; explainerMs = 0
+    packStatus = 0; packCode = ''; packMessage = ''
+    refusalStatus = 0; refusalCode = ''
+  }
+  $facts['noMaterial'] = $record
+  $purgeProviders = @'
+import sqlite3, sys
+db = sqlite3.connect(sys.argv[1])
+db.execute("delete from agent_providers")
+db.execute("update agent_settings set active_provider_id=NULL")
+db.commit()
+print("providers=0 active=NULL")
+'@
+  try {
+    $null = Set-SeededConfig
+    Start-Host $ctx
+    Open-Session $ctx
+    $null = Wait-Page 'return !!document.querySelector("[data-testid=today-quick-start]")' 'the workspace frame'
+    $null = Set-SeededProvider $true
+
+    $capability = $null
+    $deadline = (Get-Date).AddSeconds(90)
+    while ($true) {
+      $capability = Invoke-AcceptanceIpc -Id 'nm-capability' -Method 'GET' -Path '/api/agent/capability'
+      $state = [string](Get-Prop $capability.json 'runtime_state')
+      if ($state -ne 'assembling' -or (Get-Date) -gt $deadline) { break }
+      Start-Sleep -Milliseconds 500
+    }
+    $cap = $capability.json
+    Add-Check 'no-material-runtime-ready' `
+      ([string](Get-Prop $cap 'runtime_state') -eq 'ready') `
+      "runtime_state=[$(Get-Prop $cap 'runtime_state')] reason=[$(Get-Prop $cap 'reason')]"
+
+    # The learner's entry: a topic, no file. `sourceRef` omitted on purpose.
+    $thread = Invoke-AcceptanceIpc -Id 'nm-thread' -Method 'POST' -Path '/api/study-threads' `
+      -Json ([ordered]@{
+          idempotencyKey = "no-material-$runId"
+          title = '导数的含义'
+          problemStatement = '导数到底在描述什么？我只想理解这个概念。'
+        })
+    Set-Content -Path (Join-Path $stage 'evidence\nomaterial-thread.json') -Value $thread.body -Encoding utf8
+    $bundle = Get-Prop $thread.json 'bundle'
+    $threadBody = Get-Prop $bundle 'thread'
+    $record.threadId = [string](Get-Prop $threadBody 'id')
+    $source = Get-Prop $threadBody 'source'
+    Add-Check 'no-material-thread-without-material' `
+      ($thread.status -eq 201 -and $record.threadId -ne '' -and $null -eq $source) `
+      "status=$($thread.status) threadId=$($record.threadId) source=[$(if ($null -eq $source) { 'null' } else { $source | ConvertTo-Json -Compress -Depth 4 })]（不导入资料也能开会话）"
+    if ($record.threadId -eq '') {
+      Add-Blocked 'no-material-explainer-from-general-knowledge' '线程没建出来：先看 nomaterial-thread.json'
+      return
+    }
+
+    # Explanation with no material: the product's own name for this state is
+    # materialScope = none ("general knowledge"), not a failure.
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    $explainer = Invoke-AcceptanceIpc -Id 'nm-explainer' -Method 'POST' -Path '/api/artifacts/explainers' `
+      -Json ([ordered]@{ studyThreadId = $record.threadId }) -TimeoutMs 300000
+    $record.explainerMs = $timer.ElapsedMilliseconds
+    Set-Content -Path (Join-Path $stage 'evidence\nomaterial-explainer.json') -Value $explainer.body -Encoding utf8
+    $record.provenance = [string](Get-Prop $explainer.json 'provenance')
+    $record.materialScope = [string](Get-Prop $explainer.json 'materialScope')
+    $record.artifactId = [string](Get-Prop (Get-Prop $explainer.json 'artifact') 'artifactId')
+    Add-Check 'no-material-explainer-from-general-knowledge' `
+      ($explainer.status -eq 200 -and $record.provenance -eq 'model' -and $record.materialScope -eq 'none' -and $record.artifactId -ne '') `
+      "status=$($explainer.status) provenance=[$($record.provenance)] materialScope=[$($record.materialScope)] artifactId=$($record.artifactId) ms=$($record.explainerMs) body_head=$($explainer.body.Substring(0, [Math]::Min(160, $explainer.body.Length)))"
+
+    $artifactRows = Invoke-DbQuery "select count(*) as n from artifacts where id='$($record.artifactId)'"
+    $runRows = Invoke-DbQuery 'select count(*) as n from agent_runs'
+    Add-Check 'no-material-explainer-is-one-artifact-no-run' `
+      ($artifactRows.error -eq '' -and $artifactRows.items.Count -eq 1 -and [int]$artifactRows.items[0].n -eq 1 -and [int]$runRows.items[0].n -eq 0) `
+      "artifacts_with_that_id=$($artifactRows.items.Count) rows=$([int]$artifactRows.items[0].n) agent_runs=$([int]$runRows.items[0].n)（直接模型调用不写 run）"
+
+    # An objective with no sources is a definition, and a goal may cover it
+    # without naming documents (measured 200, not 422).
+    $objective = Invoke-AcceptanceIpc -Id 'nm-objective' -Method 'POST' -Path '/api/objectives' `
+      -Json ([ordered]@{
+          actionText = '解释导数在一点的含义'
+          contentText = '用自己的话说出导数描述的变化率，并说明左右导数与存在性的关系。'
+          criterion = [ordered]@{ kind = 'rubric'; items = @('说到变化率', '说到左右导数相等') }
+        }) -TimeoutMs 120000
+    Set-Content -Path (Join-Path $stage 'evidence\nomaterial-objective.json') -Value $objective.body -Encoding utf8
+    $record.objectiveId = [string](Get-Prop $objective.json 'id')
+    $goal = $null
+    if ($record.objectiveId -ne '') {
+      $goal = Invoke-AcceptanceIpc -Id 'nm-goal' -Method 'POST' -Path '/api/goals' `
+        -Json ([ordered]@{
+            name = '搞懂导数'
+            goalKind = 'open_learning'
+            objectiveVersionIds = @($record.objectiveId)
+            documentIds = @()
+          }) -TimeoutMs 120000
+      Set-Content -Path (Join-Path $stage 'evidence\nomaterial-goal.json') -Value $goal.body -Encoding utf8
+      $record.goalId = [string](Get-Prop $goal.json 'id')
+    }
+    Add-Check 'no-material-goal-accepts-empty-scope' `
+      ($objective.status -eq 201 -and $record.objectiveId -ne '' -and $null -ne $goal -and $goal.status -eq 200) `
+      "objective_status=$($objective.status) objectiveVersionId=$($record.objectiveId) goal_status=[$(if ($null -eq $goal) { 'skipped' } else { $goal.status })] goalId=[$($record.goalId)]（无资料目标进 Goal 不该被 422 挡住）"
+
+    # What the learner sees: the thread page renders, not an error state.
+    $route = "/threads/$($record.threadId)"
+    $null = Eval-Page "(()=>{window.history.pushState({}, '', '$route'); window.dispatchEvent(new PopStateEvent('popstate')); return true})()"
+    $paneState = 'missing'
+    $paneDeadline = (Get-Date).AddSeconds(90)
+    while ((Get-Date) -lt $paneDeadline) {
+      $paneState = [string](Eval-Page '(()=>{const t=document.body.innerText||"";if(t.includes("导数的含义"))return "ready";if(t.includes("出错了")||t.includes("无法打开"))return "failed";return "missing"})()')
+      if ($paneState -in @('ready', 'failed')) { break }
+      Start-Sleep -Milliseconds 500
+    }
+    Save-Shot '80-no-material-thread' | Out-Null
+    Add-Check 'no-material-thread-page-renders' `
+      ($paneState -eq 'ready') `
+      "page_state=[$paneState] route=$route 截图 80-no-material-thread.png"
+
+    # Known gap, recorded as BLOCKED with the product's own words: the pack needs
+    # a learning unit, and units only come from material. Tracked as #718.
+    $pack = Invoke-AcceptanceIpc -Id 'nm-pack' -Method 'POST' -Path "/api/study-threads/$($record.threadId)/practice-pack" `
+      -Json ([ordered]@{}) -TimeoutMs 60000
+    Set-Content -Path (Join-Path $stage 'evidence\nomaterial-pack.json') -Value $pack.body -Encoding utf8
+    $record.packStatus = $pack.status
+    $record.packCode = Get-ErrorCode $pack
+    $record.packMessage = [string](Get-Prop (Get-Prop $pack.json 'detail') 'message')
+    Add-Blocked 'no-material-practice-pack-needs-unit' `
+      "status=$($pack.status) code=[$($record.packCode)] message=「$($record.packMessage)」—— 无资料目标还练不了（#718），这是已知缺口：本次运行不算它通过"
+
+    # The refusal has to name the model, not the material.
+    $null = Stop-Host $ctx 'no-material: switch to the no-provider shape'
+    $purge = Join-Path $stage 'purge-providers-nomaterial.py'
+    Set-Content -Path $purge -Value $purgeProviders -Encoding utf8
+    $purgeOut = & $Python $purge (Join-Path $pkg 'data\index\zhifan.sqlite3') 2>&1 | Out-String
+    if ($LASTEXITCODE -ne 0) { throw "purging providers failed: $($purgeOut -replace '\s+', ' ')" }
+    Add-Action 'purge-providers' ($purgeOut.Trim())
+    $artifactsBefore = Invoke-DbQuery 'select count(*) as n from artifacts'
+    $ctx = @{ Socket = $facts.socket; Session = "$Session-nomaterial"; Proc = $null; Stdout = $null; Stderr = $null; Started = $null }
+    Start-Host $ctx
+    Open-Session $ctx
+    $null = Wait-Page 'return !!document.querySelector("[data-testid=today-quick-start]")' 'the workspace frame'
+    # `regenerate` is the difference between a cache read and a model call: the
+    # cached artifact needs no provider, so a plain repost answers cache_hit/200
+    # and proves nothing about the refusal.
+    $refusal = Invoke-AcceptanceIpc -Id 'nm-explainer-off' -Method 'POST' -Path '/api/artifacts/explainers' `
+      -Json ([ordered]@{ studyThreadId = $record.threadId; regenerate = $true }) -TimeoutMs 120000
+    Set-Content -Path (Join-Path $stage 'evidence\nomaterial-refusal.json') -Value $refusal.body -Encoding utf8
+    $record.refusalStatus = $refusal.status
+    $record.refusalCode = Get-ErrorCode $refusal
+    Add-Check 'no-material-refusal-names-the-model' `
+      ($refusal.status -eq 503 -and $record.refusalCode -eq 'MODEL_NOT_CONFIGURED' -and [string](Get-Prop $refusal.json 'status') -ne 'cache_hit') `
+      "status=$($refusal.status) code=[$($record.refusalCode)] body_head=$($refusal.body.Substring(0, [Math]::Min(200, $refusal.body.Length)))（没有资料不是拒绝理由，没有模型才是）"
+    $artifactsAfter = Invoke-DbQuery 'select count(*) as n from artifacts'
+    $before = if ($artifactsBefore.items.Count -eq 1) { [int]$artifactsBefore.items[0].n } else { -1 }
+    $after = if ($artifactsAfter.items.Count -eq 1) { [int]$artifactsAfter.items[0].n } else { -1 }
+    Add-Check 'no-material-refusal-writes-no-artifact' `
+      ($before -ge 0 -and $after -ge 0 -and $after -eq $before) `
+      "artifacts_before=$before after=$after"
+  } finally {
+    $null = Stop-Host $ctx 'no-material journey end'
+  }
+}
+
+# ---------------------------------------------------------------------------
 # Run
 # ---------------------------------------------------------------------------
 
@@ -2186,6 +2358,7 @@ try {
       'provider' { Invoke-ProviderJourney }
       'explainer' { Invoke-ExplainerJourney }
       'practice' { Invoke-PracticeJourney }
+      'no-material' { Invoke-NoMaterialJourney }
     }
   }
   $failed = @($checks | Where-Object { $_.status -ne 'PASS' })
