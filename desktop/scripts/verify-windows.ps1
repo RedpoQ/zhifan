@@ -1831,9 +1831,14 @@ print("providers=0 active=NULL")
       -Form @{ file = @{ name = 'explainer-journey.md'; contentType = 'text/markdown'; base64 = $base64 } }
     $record.documentId = [string](Get-Prop $upload.json 'documentId')
     Set-Content -Path (Join-Path $stage 'evidence\explainer-upload.json') -Value $upload.body -Encoding utf8
+    $unitsAfterImport = -1
+    if ($record.documentId -ne '') {
+      $unitRows = Invoke-DbQuery "select count(*) as n from learning_units where document_id='$($record.documentId)'"
+      if ($unitRows.error -eq '' -and $unitRows.items.Count -eq 1) { $unitsAfterImport = [int]$unitRows.items[0].n }
+    }
     Add-Check 'explainer-import-lands-unorganized' `
-      ($upload.status -eq 200 -and $record.documentId -ne '' -and [int](Get-Prop $upload.json 'chunkCount') -ge 1) `
-      "status=$($upload.status) documentId=$($record.documentId) chunks=[$(Get-Prop $upload.json 'chunkCount')]（导入只产生可读资料，默认按需组织）"
+      ($upload.status -eq 200 -and $record.documentId -ne '' -and [int](Get-Prop $upload.json 'chunkCount') -ge 1 -and $unitsAfterImport -eq 0) `
+      "status=$($upload.status) documentId=$($record.documentId) chunks=[$(Get-Prop $upload.json 'chunkCount')] learning_units=$unitsAfterImport（名字里的 unorganized 是真的：导入后单元数必须为 0，否则默认按需组织已经被改掉）"
     if ($record.documentId -eq '') {
       Add-Blocked 'explainer-organize-creates-units' '没有资料就没有单元：先看 explainer-upload.json'
       return
@@ -1885,13 +1890,13 @@ print("providers=0 active=NULL")
     # A direct call is not an Agent run: `provider_calls.run_id` is a foreign key
     # into `agent_runs`, so a correct explainer leaves both tables empty and only
     # the artifact row proves the call.
-    $artifactRows = Invoke-DbQuery 'select count(*) as n from artifacts'
+    $artifactRows = Invoke-DbQuery "select count(*) as n from artifacts where id='$($record.artifactId)'"
     $runRows = Invoke-DbQuery 'select count(*) as n from agent_runs'
     $callRows = Invoke-DbQuery 'select count(*) as n from provider_calls'
     $artifactCount = if ($artifactRows.error -eq '' -and $artifactRows.items.Count -eq 1) { [int]$artifactRows.items[0].n } else { -1 }
     Add-Check 'explainer-artifact-without-run-rows' `
-      ($artifactCount -ge 1 -and $runRows.items[0].n -eq 0 -and $callRows.items[0].n -eq 0) `
-      "artifacts=$artifactCount agent_runs=$($runRows.items[0].n) provider_calls=$($callRows.items[0].n)（直接模型调用没有 run，两张 run 表应为 0）"
+      ($artifactCount -eq 1 -and $runRows.items[0].n -eq 0 -and $callRows.items[0].n -eq 0) `
+      "artifacts_with_this_id=$artifactCount agent_runs=$($runRows.items[0].n) provider_calls=$($callRows.items[0].n) artifactId=$($record.artifactId)（行必须就是接口返回的那个工件；直接模型调用没有 run，两张 run 表应为 0）"
 
     # The page the learner lands on. A full `location` navigation to a mygo:// URL
     # took the host down once; routing the SPA in place keeps the app alive.
@@ -1939,10 +1944,10 @@ print("providers=0 active=NULL")
       "capability_reason=[$(Get-Prop $capabilityOff.json 'reason')] refusal_reason=[$(Get-Prop (Get-Prop $refusal.json 'detail') 'reason')] refusal_status=$($refusal.status) refusal_code=[$($record.refusalCode)] body_head=$($refusal.body.Substring(0, [Math]::Min(200, $refusal.body.Length)))（拒绝体的 reason 必须与能力接口报的原因同一个，否则两处文案会各说各话）"
 
     Save-Shot '61-explainer-refusal' | Out-Null
-    $artifactRowsAfter = Invoke-DbQuery 'select count(*) as n from artifacts'
+    $artifactRowsAfter = Invoke-DbQuery "select count(*) as n from artifacts where id='$($record.artifactId)'"
     Add-Check 'explainer-refusal-writes-nothing' `
       ([int]$artifactRowsAfter.items[0].n -eq $artifactCount) `
-      "artifacts_before=$artifactCount artifacts_after=$([int]$artifactRowsAfter.items[0].n)（被拒绝的请求不得写出工件）"
+      "artifact_rows_before=$artifactCount artifact_rows_after=$([int]$artifactRowsAfter.items[0].n)（被拒绝的请求不得写出工件）"
   } finally {
     $null = Stop-Host $ctx 'explainer journey end'
   }
