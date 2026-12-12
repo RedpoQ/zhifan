@@ -1627,6 +1627,13 @@ function Get-ProviderCallCount {
   return [int]$rows.items[0].n
 }
 
+function Get-AnswerAttemptCount {
+  # -1 on any read failure: a missing table must read as red, never as 0 -eq 0.
+  $rows = Invoke-DbQuery 'select count(*) as n from answer_attempts'
+  if ($rows.error -ne '' -or $rows.items.Count -ne 1) { return -1 }
+  return [int]$rows.items[0].n
+}
+
 function Set-SeededConfig {
   if (-not (Test-Path $SeedConfigFrom)) { throw "seed config does not exist: $SeedConfigFrom" }
   $target = Join-Path $pkg 'user-profile\.zhifan'
@@ -1967,7 +1974,7 @@ function Invoke-PracticeJourney {
   $record = [ordered]@{
     session = $ctx.Session; documentId = ''; unitId = ''; threadId = ''
     packItems = 0; itemId = ''; questionId = ''; judgement = ''; reviewPolicy = ''
-    judged = $false; cardId = ''; dueAt = ''
+    judged = $false; cardId = ''; dueAt = ''; itemKind = ''
     refusalStatus = 0; refusalCode = ''
   }
   $facts['practice'] = $record
@@ -2043,10 +2050,18 @@ print("providers=0 active=NULL")
     $items = @()
     if ($null -ne $pack.json) { $items = @(Get-Prop (Get-Prop $pack.json 'pack') 'items') }
     $record.packItems = $items.Count
-    if ($items.Count -gt 0) {
-      $record.itemId = [string](Get-Prop $items[0] 'itemId')
-      $record.questionId = [string](Get-Prop $items[0] 'questionId')
-      if ($record.questionId -eq '') { $record.questionId = [string](Get-Prop $items[0] 'practiceQuestionId') }
+    # A legal pack may put a short-answer item first, and that item cannot be
+    # answered by a key (the API wants text), so pick the first *closed* item.
+    $item = $null
+    foreach ($candidate in $items) {
+      $kind = [string](Get-Prop $candidate 'kind')
+      if ($kind -in @('single_choice', 'multiple_choice', 'true_false')) { $item = $candidate; break }
+    }
+    if ($null -ne $item) {
+      $record.itemId = [string](Get-Prop $item 'itemId')
+      $record.itemKind = [string](Get-Prop $item 'kind')
+      $record.questionId = [string](Get-Prop $item 'questionId')
+      if ($record.questionId -eq '') { $record.questionId = [string](Get-Prop $item 'practiceQuestionId') }
     }
     Add-Check 'practice-pack-generated-by-model' `
       ($pack.status -eq 200 -and $items.Count -ge 1 -and $record.itemId -ne '' -and $record.questionId -ne '') `
@@ -2068,7 +2083,7 @@ print("providers=0 active=NULL")
     $wrongKey = ''
     $answerRows = Invoke-DbQuery "select correct_answers_json from questions where id='$($record.questionId)'"
     $optionKeys = @()
-    if ($items.Count -gt 0) { $optionKeys = @(Get-Prop $items[0] 'options' | ForEach-Object { [string](Get-Prop $_ 'key') }) }
+    if ($null -ne $item) { $optionKeys = @(Get-Prop $item 'options' | ForEach-Object { [string](Get-Prop $_ 'key') }) }
     if ($answerRows.items.Count -eq 1) {
       $correct = @()
       try { $correct = @(($answerRows.items[0].correct_answers_json | ConvertFrom-Json)) } catch { $correct = @() }
@@ -2076,9 +2091,13 @@ print("providers=0 active=NULL")
         if ($key -ne '' -and $correct -notcontains $key) { $wrongKey = $key; break }
       }
     }
+    # A multiple-choice item takes a key list; the single-key field is rejected for it.
+    $answer = [ordered]@{ idempotencyKey = "practice-journey-$runId-1" }
+    if ($record.itemKind -eq 'multiple_choice') { $answer.selectedKeys = @($wrongKey) } else { $answer.selectedKey = $wrongKey }
+    $attemptsBeforeSubmit = Get-AnswerAttemptCount
     $submit = Invoke-AcceptanceIpc -Id 'practice-submit' -Method 'POST' `
       -Path "/api/study-threads/$($record.threadId)/practice-pack/items/$($record.itemId)/submit" `
-      -Json ([ordered]@{ idempotencyKey = "practice-journey-$runId-1"; selectedKey = $wrongKey }) -TimeoutMs 120000
+      -Json $answer -TimeoutMs 120000
     Set-Content -Path (Join-Path $stage 'evidence\practice-submit.json') -Value $submit.body -Encoding utf8
     $record.judgement = [string](Get-Prop $submit.json 'result')
     $record.judged = [bool](Get-Prop $submit.json 'judged')
@@ -2095,16 +2114,18 @@ print("providers=0 active=NULL")
     # is the product's own claim; the row is the proof.
     $cardRows = Invoke-DbQuery "select due_at, state from fsrs_cards where id='$($record.cardId)'"
     $cardDue = if ($cardRows.items.Count -eq 1) { [string]$cardRows.items[0].due_at } else { '' }
+    $expectedCard = "release:$($record.unitId)"
     Add-Check 'practice-judgement-enters-review' `
-      ($record.reviewPolicy -eq 'scheduled' -and $record.dueAt -ne '' -and $cardRows.items.Count -eq 1 -and $cardDue -ne '') `
-      "review_scheduled=[$($record.reviewPolicy)] cardId=$($record.cardId) dueAt_response=[$($record.dueAt)] dueAt_db=[$cardDue] card_state=[$(if ($cardRows.items.Count -eq 1) { $cardRows.items[0].state } else { '' })]"
+      ($record.reviewPolicy -eq 'scheduled' -and $record.dueAt -ne '' -and $cardRows.items.Count -eq 1 -and $cardDue -ne '' -and $record.cardId -eq $expectedCard) `
+      "review_scheduled=[$($record.reviewPolicy)] cardId=$($record.cardId) expected_card=[$expectedCard] dueAt_response=[$($record.dueAt)] dueAt_db=[$cardDue] card_state=[$(if ($cardRows.items.Count -eq 1) { $cardRows.items[0].state } else { '' })]"
 
     # The stem the learner answered is one row, and the attempt names it.
     $attemptRows = Invoke-DbQuery 'select question_id from answer_attempts order by rowid desc limit 1'
     $attemptQuestion = if ($attemptRows.items.Count -eq 1) { [string]$attemptRows.items[0].question_id } else { '' }
+    $attemptsAfterSubmit = Get-AnswerAttemptCount
     Add-Check 'practice-card-and-attempt-share-the-stem' `
-      ($attemptQuestion -eq $record.questionId -and $stemRows.items.Count -eq 1) `
-      "card_questionId=$($record.questionId) attempt_question_id=[$attemptQuestion] questions_rows=$($stemRows.items.Count)（题包项、作答行、题面表必须是同一个 id）"
+      ($attemptQuestion -eq $record.questionId -and $stemRows.items.Count -eq 1 -and $attemptsBeforeSubmit -ge 0 -and $attemptsAfterSubmit -eq ($attemptsBeforeSubmit + 1)) `
+      "card_questionId=$($record.questionId) attempt_question_id=[$attemptQuestion] questions_rows=$($stemRows.items.Count) attempts_before=$attemptsBeforeSubmit after=$attemptsAfterSubmit（题包项、作答行、题面表必须是同一个 id，且这次恰好新增一行）"
 
     $null = Stop-Host $ctx 'practice: switch to the no-provider shape'
     # Clearing the selection alone leaves the legacy `mimo` row behind, and the
@@ -2115,7 +2136,8 @@ print("providers=0 active=NULL")
     $purgeOut = & $Python $purge (Join-Path $pkg 'data\index\zhifan.sqlite3') 2>&1 | Out-String
     if ($LASTEXITCODE -ne 0) { throw "purging providers failed: $($purgeOut -replace '\s+', ' ')" }
     Add-Action 'purge-providers' ($purgeOut.Trim())
-    $attemptsBefore = Invoke-DbQuery 'select count(*) as n from answer_attempts'
+    $attemptsBefore = Get-AnswerAttemptCount
+    if ($attemptsBefore -lt 0) { throw 'cannot read answer_attempts before the refusal: the negative control would be green for the wrong reason' }
     $ctx = @{ Socket = $facts.socket; Session = "$Session-practice"; Proc = $null; Stdout = $null; Stderr = $null; Started = $null }
     Start-Host $ctx
     Open-Session $ctx
@@ -2129,10 +2151,10 @@ print("providers=0 active=NULL")
     Add-Check 'practice-refuses-without-model' `
       ($refusal.status -eq 503 -and $record.refusalCode -eq 'MODEL_NOT_CONFIGURED') `
       "status=$($refusal.status) code=[$($record.refusalCode)] body_head=$($refusal.body.Substring(0, [Math]::Min(200, $refusal.body.Length)))"
-    $attemptsAfter = Invoke-DbQuery 'select count(*) as n from answer_attempts'
+    $attemptsAfter = Get-AnswerAttemptCount
     Add-Check 'practice-refusal-writes-no-attempt' `
-      ([int]$attemptsAfter.items[0].n -eq [int]$attemptsBefore.items[0].n) `
-      "answer_attempts_before=$([int]$attemptsBefore.items[0].n) after=$([int]$attemptsAfter.items[0].n)"
+      ($attemptsAfter -ge 0 -and $attemptsBefore -ge 0 -and $attemptsAfter -eq $attemptsBefore) `
+      "answer_attempts_before=$attemptsBefore after=$attemptsAfter"
   } finally {
     $null = Stop-Host $ctx 'practice journey end'
   }
