@@ -178,6 +178,43 @@ def test_error_mapping_uses_the_frozen_codes(db_path: Path, tmp_path: Path) -> N
     assert invalid_catalog.json()["detail"]["code"] == "MODEL_CAPABILITY_UNSUPPORTED"
 
 
+def test_a_chinese_name_is_saved_with_an_ascii_location(db_path: Path, tmp_path: Path) -> None:
+    """A create must answer 201, not fail after the row is already committed.
+
+    The slug keeps the characters of the name, so a Chinese name reaches the
+    ``Location`` header as non-latin-1 text and the response blows up *after*
+    the insert: the user sees "save failed", the row exists and is selected, and
+    a retry collides with it. The header carries the id percent-encoded instead,
+    and following it resolves to the same row.
+    """
+
+    _wire(db_path, tmp_path)
+    client = _client()
+    body = _provider_body(name="本机网关")
+
+    created = client.post("/api/agent/providers", json=body)
+
+    assert created.status_code == 201
+    assert created.json()["providerId"] == "本机网关"
+    location = created.headers["Location"]
+    assert location.isascii()
+    assert location == (
+        "/api/agent/providers/%E6%9C%AC%E6%9C%BA%E7%BD%91%E5%85%B3"
+    )
+
+    followed = client.get(location)
+    assert followed.status_code == 200
+    assert followed.json()["providerId"] == "本机网关"
+    assert followed.json()["name"] == "本机网关"
+
+    # The reported failure was a lie: the row exists, so a retry collides
+    # instead of creating a second provider.
+    duplicate = client.post("/api/agent/providers", json=body)
+    assert duplicate.status_code == 409
+    listed = client.get("/api/agent/providers").json()["providers"]
+    assert [item["providerId"] for item in listed] == ["本机网关"]
+
+
 def test_unwired_composition_answers_source_unavailable() -> None:
     response = _client().get("/api/agent/providers")
 
