@@ -117,7 +117,12 @@ def objective_version_is_sealed(
 
 
 def require_pack_target(conn: sqlite3.Connection, thread: sqlite3.Row) -> PackTarget:
-    """The pack target, refused when the thread has none or it is unusable."""
+    """The pack target, refused when the thread has none or it is unusable.
+
+    The Objective pointer is the thread's own (#153), so the refusal here is the
+    pointer's integrity: the version it names must still be one sealed row, or the
+    pack would practise nothing.
+    """
     target = pack_target(thread)
     if target is None:
         raise StudyThreadError(
@@ -127,8 +132,6 @@ def require_pack_target(conn: sqlite3.Connection, thread: sqlite3.Row) -> PackTa
             details={"detail": "thread_has_no_source_unit"},
         )
     if target.objective_version_id is not None:
-        # The pointer is the thread's own (#153); the version it names must still
-        # be a sealed row, or the pack would practise nothing.
         if not objective_version_is_sealed(conn, target.objective_version_id):
             raise StudyThreadError(
                 "INVALID_STUDY_THREAD_INPUT",

@@ -441,13 +441,17 @@ def _record_card_review(
 def _starts_scope_window(
     conn: sqlite3.Connection, scope: str, scope_id: str, attempt_id: str
 ) -> bool:
+    """Whether this Attempt opens a new review window for its scope.
+
+    An Attempt whose Question names neither a Unit nor a version for this scope
+    (the Objective practice pack, #718) is not on this timeline at all, so it has
+    no neighbours to share a window with: it opens one of its own rather than
+    borrowing another Attempt's.
+    """
     facts = _attempt_facts(conn, (scope_id,), scope=scope)[scope_id]
     for assessment in _assessments(facts):
         if assessment.attempt.attempt_id == attempt_id:
             return assessment.starts_window
-    # An Attempt whose Question names no Unit and no version for this scope (the
-    # Objective practice pack, #718) has no neighbours on this timeline: it opens
-    # a window of its own rather than borrowing another Attempt's.
     return True
 
 

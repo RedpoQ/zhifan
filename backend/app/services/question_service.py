@@ -90,9 +90,14 @@ def _has_dangling_pronoun(text: str) -> bool:
 
 @dataclass(slots=True)
 class GeneratedQuestion:
+    """One Question the caller may persist; nothing here writes a row.
+
+    ``learning_unit_id`` is NULL for a material-free Objective instrument (#286)
+    and for a practice pack that practises an Objective version (#718). Both
+    cases are legal in storage, so the annotation follows the column.
+    """
+
     id: str
-    #: NULL for a material-free Objective instrument (#286) and for a practice
-    #: pack that practises an Objective version (#718); the column is nullable.
     learning_unit_id: str | None
     type: str
     stem: str

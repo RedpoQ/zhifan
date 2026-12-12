@@ -250,6 +250,11 @@ def generate_structured_practice_pack(
 
     ``GET`` (``get_practice_pack``) and pack submission resolve the same active
     version through :func:`_find_active_pack`; GET never generates or writes.
+
+    The scope is rechecked under the write lock, before anything is inserted: a
+    thread whose chapter/revision/version moved during the model call is
+    ``RESOURCE_CHANGED`` (409), and the model inputs snapshotted above are not
+    read again for that check.
     """
     identifier = require_id(thread_id, what="学习线程标识")
     focus = optional_text(
@@ -301,8 +306,6 @@ def generate_structured_practice_pack(
                 )
             pack_id = f"practice-pack-{fingerprint[:16]}"
 
-        # Only a real miss reads the model inputs (source text + note body) and
-        # enforces that at least one of them is usable.
         _, source_text, note = read_inputs(conn, thread)
         note_markdown = (
             ""
@@ -338,9 +341,6 @@ def generate_structured_practice_pack(
     questions = pack_to_questions(
         normalized,
         unit_id=target.unit_id,
-        # An Objective pack has no document revision to freeze: there is no
-        # document. ``None`` (not ``""``) is what the question writer reads as
-        # "no revision to check".
         content_revision_id=target.content_revision_id or None,
     )
     timestamp = now_iso()
@@ -348,9 +348,6 @@ def generate_structured_practice_pack(
     with writable_thread_connection(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
         thread = require_thread(conn, identifier)
-        # Scope recheck under the write lock: ``require_pack_target`` still
-        # rejects a revision/chapter/version drift (409) without re-reading the
-        # model inputs, which were already snapshotted for this generation.
         target_now = require_pack_target(conn, thread)
         fingerprint_now = pack_content_fingerprint(
             thread_id=identifier,
@@ -453,8 +450,6 @@ def get_practice_pack(thread_id: str, *, db_path: Path | str) -> dict[str, Any]:
                 "submissions": {},
             }
         if target.objective_version_id is not None:
-            # A sealed version has no document revision to go stale and no
-            # chapter text to lose: the version id is the whole target (#718).
             if not objective_version_is_sealed(conn, target.objective_version_id):
                 return {
                     "threadId": identifier,
@@ -484,7 +479,12 @@ def get_practice_pack(thread_id: str, *, db_path: Path | str) -> dict[str, Any]:
 def _pack_read(
     conn: sqlite3.Connection, thread_id: str, target: PackTarget
 ) -> dict[str, Any]:
-    """The read answer for a resolved target: a delivered pack or "not generated"."""
+    """The read answer for a resolved target: a delivered pack or "not generated".
+
+    A sealed Objective target has no document revision to go stale and no chapter
+    text to lose, so its only unusable state is a version that is no longer a
+    sealed row; :func:`get_practice_pack` answers that before reading a pack.
+    """
     pack = _find_active_pack(conn, thread_id, target)
     if pack is None:
         return {

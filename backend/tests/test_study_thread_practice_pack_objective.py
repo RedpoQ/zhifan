@@ -130,6 +130,13 @@ def _fake_generator(monkeypatch: pytest.MonkeyPatch, *, calls: list | None = Non
 def test_a_source_free_thread_packs_its_objective_version(
     db_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """The target is the sealed version, and its Questions stay unbound.
+
+    The model is asked about the version's own frozen words, not a chapter. The
+    persisted Questions name neither the Unit nor the version because they are
+    practice instruments for the thread's target; binding them to the version
+    would file model-written practice as that version's Evidence (#718 vs #719).
+    """
     thread = _create_source_free_thread(db_path)
     version_id = _seal(db_path, thread["id"])
     calls: list = []
@@ -146,7 +153,6 @@ def test_a_source_free_thread_packs_its_objective_version(
     assert pack["unitId"] is None
     assert pack["objectiveVersionId"] == version_id
     assert [item["kind"] for item in pack["items"]] == ["single_choice", "true_false"]
-    # The model is asked about the version's own frozen words, not a chapter.
     assert "函数定义的三个必要条件" in calls[0]["sourceText"]
     assert FROZEN_TEXT not in json.dumps(calls[0], ensure_ascii=False)
 
@@ -156,9 +162,6 @@ def test_a_source_free_thread_packs_its_objective_version(
         ).fetchall()
     assert [row["id"] for row in rows] == [item["questionId"] for item in pack["items"]]
     assert all(row["learning_unit_id"] is None for row in rows)
-    # A practice instrument for the target, not the version's sealed Instrument:
-    # binding it to the version would file model-written practice as the
-    # objective's Evidence (#718 vs #719).
     assert all(row["objective_version_id"] is None for row in rows)
 
     read = study_thread_service.get_practice_pack(thread["id"], db_path=db_path)
@@ -178,6 +181,12 @@ def test_a_source_free_thread_packs_its_objective_version(
 def test_a_wrong_answer_schedules_the_objective_card(
     db_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """One wrong item becomes one Again rating on the version's own card.
+
+    The version's Evidence ledger still reads nothing, because no Question binds
+    the Attempt to the version; and one Attempt per client submission stays the
+    pack's own rule.
+    """
     thread = _create_source_free_thread(db_path)
     version_id = _seal(db_path, thread["id"])
     _fake_generator(monkeypatch)
@@ -219,14 +228,12 @@ def test_a_wrong_answer_schedules_the_objective_card(
         review["rating"] for review in fsrs_card_service.list_reviews(
             expected_card, db_path=db_path
         )
-    ] == [1]  # Again: the single practice-result -> rating rule (#393)
+    ] == [1]
 
-    # The version's Evidence ledger never reads an unbound practice Attempt.
     assert evidence_interpretation_service.read_evidence_ledger(
         db_path=db_path, objective_version_id=version_id
     ) == []
 
-    # One Attempt per client submission stays the pack's own rule.
     with pytest.raises(study_thread_service.StudyThreadError) as excinfo:
         study_thread_service.submit_practice_pack_item(
             thread["id"],
@@ -241,6 +248,10 @@ def test_a_wrong_answer_schedules_the_objective_card(
 def test_a_new_seal_is_a_new_pack_identity(
     db_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """A new seal is a new target, so it is a new pack; the older one stays read.
+
+    Both packs' Questions coexist, which is why the count is four and not two.
+    """
     thread = _create_source_free_thread(db_path)
     first_version = _seal(db_path, thread["id"], key="seal-1")
     calls: list = []
@@ -259,7 +270,6 @@ def test_a_new_seal_is_a_new_pack_identity(
     assert second["objectiveVersionId"] == second_version
     assert second["pack"]["packId"] != first["packId"]
     assert len(calls) == 2
-    # The earlier version's pack stays readable and untouched.
     with _conn(db_path) as conn:
         count = conn.execute(
             "SELECT COUNT(*) FROM questions WHERE learning_unit_id IS NULL;"

@@ -222,7 +222,7 @@ def normalize_pack(
 #:
 #: | frozen key                  | delivered | why                                          |
 #: | --------------------------- | --------- | -------------------------------------------- |
-#: | ``packId``/``threadId``/``unitId``/``objectiveVersionId`` | yes | identity the submit call and the UI label need; answers nothing |
+#: | ``packId``/``threadId``/``unitId`` | yes | identity the submit call and the UI label need; answers nothing |
 #: | ``hint``                    | yes       | the pre-answer nudge the learner may spend; using it is recorded as ``hintUsed``, so it cannot state the answer |
 #: | ``itemId``/``questionId`` | yes | identity the submit call sends back; answers nothing |
 #: | ``prompt``                  | yes       | the question itself; the item is what the answer answers |
@@ -239,7 +239,9 @@ def pack_learner_delivery(pack: Mapping[str, Any]) -> dict[str, Any]:
     Built field by field from the table above: identity, ``kind``, the stem, and
     each option's ``key``/``label``. Nothing that answers the item leaves the
     server, including ``item``-level prose — ``noteTakeaway`` states the verdict
-    in words just as ``isCorrect`` does in a boolean. The frozen pack keeps all
+    in words just as ``isCorrect`` does in a boolean. ``objectiveVersionId``
+    belongs to the same identity group as ``unitId`` (#718): it says which target
+    the pack practises and answers nothing. The frozen pack keeps all
     of it, because judging, regeneration and the attempt history read it; only
     the delivered copy loses it. After a submission the client reads the
     solution from the submission receipt (``correctKey`` / ``correctLabel`` /
