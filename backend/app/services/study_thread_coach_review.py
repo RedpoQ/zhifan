@@ -54,6 +54,17 @@ from app.services.study_thread_common import (
     require_thread,
     revision_conflict,
 )
+from app.services.study_thread_review_rendering import (
+    MAX_ANSWER_CHARS,
+    MAX_EXPLANATION_CHARS,
+    MAX_OPTIONS_CHARS,
+    MAX_PROMPT_CHARS,
+    clip,
+    excerpt,
+    render_facts,
+    render_options,
+    verdict_line,
+)
 from app.storage.activity_repository import get_observation
 from app.storage.agent_repository import get_run as get_agent_run
 from app.storage.artifact_repository import get_archived_revision, get_artifact
@@ -63,13 +74,6 @@ from app.storage.repositories import (
     get_question,
 )
 from app.storage.study_thread_repository import list_practice_pack_submission_receipts
-
-#: Every bound keeps what a model would otherwise receive unbounded.
-MAX_PROMPT_CHARS = 800
-MAX_OPTIONS_CHARS = 900
-MAX_ANSWER_CHARS = 600
-MAX_EXPLANATION_CHARS = 600
-MAX_EXCERPT_CHARS = 120
 
 REASON_THREAD_REVISION_STALE = "thread_revision_stale"
 REASON_SUBMISSION_NOT_IN_THREAD = "submission_not_in_thread"
@@ -214,18 +218,27 @@ def _not_in_thread(what: str) -> StudyThreadError:
 
 
 # ---------------------------------------------------------------------------
-# Practice pack item (judged)
 # ---------------------------------------------------------------------------
+
+SHORT_ANSWER_NOT_JUDGED_VERDICT = (
+    "这道简答题没有自动判定：应用只保存了你的作答，没有比较它，也没有通过与未通过。"
+)
 
 
 def _practice_item_facts(
     conn: sqlite3.Connection, thread: sqlite3.Row, source_ref: Mapping[str, str]
 ) -> dict[str, Any]:
-    """The saved submission receipt of one pack item, judged at submit time.
+    """The saved submission receipt of one pack item, as it was judged.
 
     The receipt is scoped by ``thread_id``, so an item id from another thread
     simply has no receipt here — which is exactly the refusal we want, without a
     second ownership rule to keep in step.
+
+    A closed item was judged at submit time; a short answer was not. The receipt
+    carries both facts (``judged`` and the item's own ``answerText``), and the
+    question type agrees (``open_discussion`` is the declared "nothing compares
+    this"). Reading the receipt as a verdict anyway would invent a pass for the
+    one kind whose whole point is that no verdict exists.
     """
 
     item_id = source_ref["itemId"]
@@ -251,27 +264,47 @@ def _practice_item_facts(
     options = (
         instrument_metadata(instrument)["options"] if instrument is not None else []
     )
-    answer_text = str(payload.get("selectedLabel") or payload.get("selectedKey") or "")
-    submission_text = _render_facts(
-        thread=thread,
-        source_label="普通题包",
-        prompt=str(question["stem"] or ""),
-        options=_render_options(options),
-        answer=answer_text,
-        verdict=_verdict_line(
+    judged = bool(payload.get("judged", True)) and counts_toward_review(
+        str(question["type"] or "")
+    )
+    answer_text = str(
+        payload.get("answerText")
+        or payload.get("selectedLabel")
+        or payload.get("selectedKey")
+        or ""
+    )
+    if judged:
+        verdict = verdict_line(
             result=str(payload.get("result") or ""),
             correct_label=str(payload.get("correctLabel") or ""),
             explanation=str(payload.get("correctExplanation") or ""),
-        ),
+        )
+    else:
+        reference = str(payload.get("expectedAnswer") or "").strip()
+        verdict = SHORT_ANSWER_NOT_JUDGED_VERDICT + (
+            f"参考要点：{clip(reference, MAX_EXPLANATION_CHARS)}" if reference else ""
+        )
+    review_basis = (
+        coach_review.BASIS_JUDGED
+        if judged
+        else coach_review.BASIS_NOT_JUDGED_BY_DESIGN
+    )
+    submission_text = render_facts(
+        thread=thread,
+        source_label="普通题包",
+        prompt=str(question["stem"] or ""),
+        options=render_options(options),
+        answer=answer_text,
+        verdict=verdict,
         hint_used=bool(payload.get("hintUsed")),
-        review_basis=coach_review.BASIS_JUDGED,
+        review_basis=review_basis,
     )
     return {
-        "reviewBasis": coach_review.BASIS_JUDGED,
+        "reviewBasis": review_basis,
         "submissionText": submission_text,
         "questionId": str(payload.get("questionId") or ""),
-        "promptExcerpt": _excerpt(str(question["stem"] or "")),
-        "answerExcerpt": _excerpt(answer_text),
+        "promptExcerpt": excerpt(str(question["stem"] or "")),
+        "answerExcerpt": excerpt(answer_text),
         "result": str(payload.get("result") or ""),
         "hintUsed": bool(payload.get("hintUsed")),
         "artifactTitle": None,
@@ -382,11 +415,11 @@ def _observation_facts(
         else (card_prompt or f"（卡片组件 {component_id or '未知'}，题面未保存）")
     )
     options_text = (
-        _render_options(instrument_metadata(instrument)["options"])
+        render_options(instrument_metadata(instrument)["options"])
         if instrument is not None
-        else _render_options(card_options)
+        else render_options(card_options)
     )
-    submission_text = _render_facts(
+    submission_text = render_facts(
         thread=None if exact_reference else thread,
         source_label=f"OpenUI 交互内容《{str(artifact['title'] or '').strip()}》",
         prompt=prompt_text,
@@ -394,7 +427,7 @@ def _observation_facts(
         options=options_text,
         answer=body,
         verdict=(
-            _verdict_line(
+            verdict_line(
                 result=str(verdict["result"]),
                 correct_label="",
                 explanation=str(verdict.get("detail") or ""),
@@ -413,8 +446,8 @@ def _observation_facts(
         "reviewBasis": basis,
         "submissionText": submission_text,
         "questionId": question_id,
-        "promptExcerpt": _excerpt(prompt_text),
-        "answerExcerpt": _excerpt(body),
+        "promptExcerpt": excerpt(prompt_text),
+        "answerExcerpt": excerpt(body),
         "result": "" if verdict is None else str(verdict["result"]),
         "hintUsed": bool(observation["hint_used"]),
         "artifactTitle": str(artifact["title"] or ""),
@@ -651,11 +684,9 @@ def _candidate_question(
 
 def _practice_reason(facts: Mapping[str, Any]) -> str:
     if facts.get("reviewBasis") == coach_review.BASIS_NOT_JUDGED_BY_DESIGN:
-        # No step went unconfirmed here: nothing was ever compared. The offer is a
-        # judged question for the same unit, not a re-confirmation of a gap.
         return (
-            "这次是开放讨论题，按题型本来就不判定，也不计入复习。"
-            "换一道同一单元的判定题，把讨论里用到的判断独立走一遍。"
+            "这次是按题型不判定的题（开放讨论题或简答题），不计入复习。"
+            "换一道同一单元的判定题，把刚才用到的判断独立走一遍。"
         )
     if facts.get("reviewBasis") == coach_review.BASIS_PENDING_JUDGEMENT:
         return (
@@ -687,87 +718,6 @@ def _explain_prompt(facts: Mapping[str, Any], *, source_kind: str) -> str:
     if prompt:
         return f"请解释你在「{prompt}」这道题里最不确定的那一步，以及你是怎么判断的。"
     return "请解释这道题里你最不确定的那一步，以及你是怎么判断的。"
-
-
-# ---------------------------------------------------------------------------
-# Rendering
-# ---------------------------------------------------------------------------
-
-
-def _render_facts(
-    *,
-    thread: sqlite3.Row | None,
-    source_label: str,
-    prompt: str,
-    options: str,
-    answer: str,
-    verdict: str,
-    hint_used: bool,
-    review_basis: str,
-    card_material: str | None = None,
-) -> str:
-    """The saved facts as the data section the prompt carries."""
-
-    lines = [] if thread is None else [
-        f"学习线程：{str(thread['title'] or thread['problem_statement'] or '').strip()}"
-        f"（线程版本 {int(thread['revision'])}）",
-    ]
-    lines.extend([
-        f"来源：{source_label}",
-        f"题面：{_clip(prompt, MAX_PROMPT_CHARS) or '（未保存题面）'}",
-    ])
-    if card_material:
-        lines.append(f"卡片显示材料（非正式题干）：\n{card_material}")
-    if options:
-        lines.append(f"选项：{_clip(options, MAX_OPTIONS_CHARS)}")
-    lines.append(f"学习者已提交的作答：{_clip(answer, MAX_ANSWER_CHARS) or '（未保存内容）'}")
-    lines.append(f"判定：{verdict}")
-    lines.append(f"作答前是否看过提示：{'是' if hint_used else '否'}")
-    lines.append(
-        "点评基准："
-        + {
-            coach_review.BASIS_JUDGED: "已保存的正式判定",
-            coach_review.BASIS_NOT_JUDGED_BY_DESIGN: "按题型不判定（开放讨论题，不计入复习）",
-        }.get(review_basis, "只有观察记录，没有正式判定")
-    )
-    return "\n".join(lines)
-
-
-def _render_options(options: Any) -> str:
-    parts: list[str] = []
-    for option in options or ():
-        if not isinstance(option, Mapping):
-            continue
-        key = str(option.get("key") or "").strip()
-        text = str(option.get("text") or "").strip()
-        if key and text:
-            parts.append(f"{key}. {text}")
-    return "；".join(parts)
-
-
-def _verdict_line(*, result: str, correct_label: str, explanation: str) -> str:
-    label = {
-        "correct": "通过（正确）",
-        "partial": "部分正确",
-        "wrong": "未通过（错误）",
-    }.get(result, "已保存（结果未标注）")
-    parts = [label]
-    if correct_label.strip():
-        parts.append(f"正确答案：{_clip(correct_label, MAX_EXPLANATION_CHARS)}")
-    if explanation.strip():
-        parts.append(f"解析：{_clip(explanation, MAX_EXPLANATION_CHARS)}")
-    return "；".join(parts)
-
-
-def _clip(value: str, limit: int) -> str:
-    text = " ".join(str(value or "").split())
-    if len(text) <= limit:
-        return text
-    return text[: limit - 1] + "…"
-
-
-def _excerpt(value: str) -> str:
-    return _clip(value, MAX_EXCERPT_CHARS)
 
 
 def submission_text_for_prompt(marker: Mapping[str, object] | None) -> str | None:

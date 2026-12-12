@@ -117,9 +117,11 @@ const ROUTE_MANIFEST = [
   { key: '/threads', url: () => '/threads', seed: 'none' },
   { key: '/threads/:threadId', url: (ids) => `/threads/${ids.threadId}`, seed: 'thread' },
   { key: '/upload', url: () => '/upload', seed: 'none' },
+  { key: '/coach/now', url: () => '/coach/now', seed: 'none' },
   { key: '/analysis', url: () => '/analysis', seed: 'none' },
   { key: '/analysis/:documentId', url: (ids) => `/analysis/${ids.documentId}`, seed: 'document' },
   { key: '/read', url: () => '/read', seed: 'none', note: 'route-level redirect to /analysis' },
+  { key: '/read/:documentId', url: (ids) => `/read/${ids.documentId}`, seed: 'document' },
   { key: '/read/:documentId/:unitId', url: (ids) => `/read/${ids.documentId}/${ids.unitId}`, seed: 'unit' },
   { key: '/reading', url: () => '/reading', seed: 'none', note: 'route-level redirect to /analysis' },
   { key: '/reading/:documentId', url: (ids) => `/reading/${ids.documentId}`, seed: 'document' },
@@ -901,7 +903,7 @@ try {
   await mkdir(homeDir, { recursive: true })
 
   // Guard: the manifest must cover every registered path.
-  const routeSource = await readFile(resolve(frontend, 'src/routes/index.tsx'), 'utf8')
+  const routeSource = await readFile(resolve(frontend, 'src/routes/app-routes.tsx'), 'utf8')
   const registered = registeredRoutePaths(routeSource)
   const manifestKeys = new Set(ROUTE_MANIFEST.map((entry) => entry.key))
   const uncovered = registered.filter((path) => !manifestKeys.has(path))

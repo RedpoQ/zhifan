@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import random
 import re
 import subprocess
 import sys
@@ -921,3 +922,146 @@ def test_the_reader_rejects_a_value_holding_whitespace(data_root: Path) -> None:
 
     assert len(log.records) == 1
     assert log.skipped_lines == 2
+
+
+
+PROPERTY_SEED = 20261211
+
+SAFE_VALUE_DOMAINS = (
+    model_call_record.STATUSES,
+    model_call_record.ENTRIES,
+    model_call_record.POSITIONS,
+    model_call_record.FINISH_REASONS,
+    model_call_record.REASONS,
+)
+
+HOSTILE_VALUES = (
+    "line\nbreak",
+    "carriage\rreturn",
+    "tab\tvalue",
+    'quote"value',
+    "single'quote",
+    "spaced value",
+    "unit-test-prompt-marker",
+    "sk-test-key-marker",
+    "\ud800lone-surrogate",
+    "a" * (model_call_record.MAX_FIELD_CHARS * 3),
+)
+
+
+def _fail(property_name: str, case: object) -> None:
+    raise AssertionError(
+        f"property {property_name} violated · seed={PROPERTY_SEED} · case={case!r}"
+    )
+
+
+def _one_printable_token(value: str) -> bool:
+    """Test-owned restatement of the one-field rule, i.e. of ``_one_token``.
+
+    The owner rejects exactly two things: whitespace (the reader splits the line
+    on spaces) and a character UTF-8 cannot encode (the payload is written as
+    UTF-8). A quote is *not* rejected there, so this property does not claim it
+    is - it only requires that an out-of-domain value never prints.
+    """
+
+    if any(char.isspace() for char in value):
+        return False
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def _safe_value_cases(count: int = 60) -> list[dict]:
+    rng = random.Random(PROPERTY_SEED)
+    cases: list[dict] = []
+    for case_index in range(1, count + 1):
+        domain = rng.choice(SAFE_VALUE_DOMAINS)
+        allowed = frozenset(domain)
+        kind = rng.choice(
+            (
+                "in-domain",
+                "hostile",
+                "blank",
+                "overlong",
+                "unhashable",
+                "other",
+            )
+        )
+        if kind == "in-domain":
+            raw: object = rng.choice(sorted(domain))
+        elif kind == "hostile":
+            raw = rng.choice(HOSTILE_VALUES)
+            allowed = frozenset({raw})
+        elif kind == "blank":
+            raw = rng.choice((None, "", "   ", "\n\t ", " \u3000 "))
+        elif kind == "overlong":
+            raw = rng.choice(sorted(domain)) * 20
+            allowed = frozenset({str(raw)})
+        elif kind == "unhashable":
+            raw = rng.choice((["stop"], {"stop": 1}, {"a", "b"}))
+        else:
+            raw = f"unknown-value-{case_index}"
+        cases.append(
+            {
+                "caseIndex": case_index,
+                "raw": raw,
+                "allowed": allowed,
+                "kind": kind,
+            }
+        )
+    return cases
+
+
+def _expected_safe_value(raw: object, allowed: frozenset[object]) -> str:
+    """The module's own rules, restated: blank, out of domain, or the token itself."""
+
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        return model_call_record.UNKNOWN
+    try:
+        in_domain = raw in allowed
+    except TypeError:
+        in_domain = False
+    if not in_domain:
+        return model_call_record.OUT_OF_DOMAIN
+    printed = str(raw)[: model_call_record.MAX_FIELD_CHARS]
+    if not printed:
+        return model_call_record.UNKNOWN
+    return printed if _one_printable_token(printed) else model_call_record.OUT_OF_DOMAIN
+
+
+def test_safe_value_prints_one_bounded_token_and_never_echoes_hostile_text() -> None:
+    """Every field is one whitespace-free token inside ``MAX_FIELD_CHARS``.
+
+    An out-of-domain value - and any in-domain value that cannot be one field,
+    i.e. one carrying whitespace or a surrogate - prints the named substitute,
+    never itself.
+    """
+
+    for case in _safe_value_cases():
+        rendered = model_call_record._safe_value(case["raw"], allowed=case["allowed"])
+        if not isinstance(rendered, str) or not rendered:
+            _fail("a field renders as non-empty text", {**case, "rendered": rendered})
+        if any(char.isspace() for char in rendered):
+            _fail("a field holds no whitespace", {**case, "rendered": rendered})
+        if len(rendered) > model_call_record.MAX_FIELD_CHARS:
+            _fail("a field stays inside the record's bound", {**case, "rendered": rendered})
+
+        expected = _expected_safe_value(case["raw"], case["allowed"])
+        if rendered != expected:
+            _fail(
+                "a field prints the owner's answer for it",
+                {**case, "rendered": rendered, "expected": expected},
+            )
+
+        if expected != model_call_record.OUT_OF_DOMAIN:
+            continue
+
+        raw_text = str(case["raw"])
+        if raw_text.strip() and raw_text.replace(" ", "") in rendered.replace(" ", ""):
+            _fail("the substituted value never leaks", {**case, "rendered": rendered})
+
+        again = model_call_record._safe_value(rendered, allowed=frozenset({rendered}))
+        if again != rendered:
+            _fail("re-rendering a printed token is stable", {**case, "again": again})

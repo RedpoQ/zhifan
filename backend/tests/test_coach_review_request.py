@@ -90,6 +90,19 @@ RAW_PACK = {
     ],
 }
 
+SHORT_ANSWER_PACK = {
+    "hint": "先回想图 3 的因果链。",
+    "items": [
+        RAW_PACK["items"][1],
+        {
+            "kind": "short_answer",
+            "prompt": "用自己的话说明图 3 的因果链为什么不能颠倒。",
+            "answer": "因为甲先发生、乙是结果，颠倒顺序就没有原文依据。",
+            "noteTakeaway": "因果顺序来自原文的先后关系。",
+        },
+    ],
+}
+
 TIMESTAMP = "2026-01-01T00:00:00+00:00"
 
 
@@ -398,6 +411,82 @@ def test_hint_after_a_correct_answer_is_still_judged(
     marker = _marker(services, response.json()["runId"])
     assert "通过（正确）" in marker["submissionText"]
     assert marker["recommendationKind"] == "practice_question"
+
+
+def test_short_answer_review_shows_the_saved_text_without_a_verdict(
+    db_path: Path, services, api: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A short answer is stored, not judged — the review must say exactly that.
+
+    The regression this pins: the review used to read only ``selectedLabel``/
+    ``selectedKey`` (empty for a short answer, so the learner's own words were
+    lost) and to render the receipt as ``judged`` with the reference labelled
+    ``正确答案``. Nothing compared the text, so quoting either a pass or a fail is
+    inventing a verdict, and the next-step copy claimed the answer had passed.
+
+    It also proves the review is read-only: no weakness row, no card and no
+    review schedule appears from reviewing, only from the submission the learner
+    actually made (and that submission made none for a short answer).
+    """
+
+    thread = _thread(db_path)
+    monkeypatch.setattr(
+        study_thread_service,
+        "_pack_model_generation",
+        lambda snapshot, *, focus_hint=None, retry_feedback=None, conversation_id=None: json.loads(
+            json.dumps(SHORT_ANSWER_PACK)
+        ),
+    )
+    pack = study_thread_service.generate_structured_practice_pack(
+        thread["id"], db_path=db_path
+    )["pack"]
+    short_item = next(item for item in pack["items"] if item["kind"] == "short_answer")
+    learner_answer = "因为甲先发生、乙是结果，所以因果顺序不能颠倒。"
+    saved = study_thread_service.submit_practice_pack_item(
+        thread["id"],
+        short_item["itemId"],
+        db_path=db_path,
+        idempotency_key=f"submit-{short_item['itemId']}",
+        text=learner_answer,
+    )
+    assert saved["judged"] is False
+    assert saved["result"] == "unknown"
+
+    evidence_tables = (
+        "weakness_items",
+        "fsrs_cards",
+        "fsrs_review_history",
+        "review_schedules",
+        "answer_attempts",
+    )
+    before = {table: _count(db_path, f"SELECT COUNT(*) FROM {table}") for table in evidence_tables}
+
+    response = _review(
+        api, thread, kind="practice_pack_item", itemId=short_item["itemId"]
+    )
+    assert response.status_code == 202, response.text
+    body = response.json()
+    assert body["reviewBasis"] == "not_judged_by_design"
+
+    marker = _marker(services, body["runId"])
+    submission_text = marker["submissionText"]
+    assert f"学习者已提交的作答：{learner_answer}" in submission_text
+    assert "没有自动判定" in submission_text
+    assert "没有比较它" in submission_text
+    assert "参考要点：" in submission_text
+    assert SHORT_ANSWER_PACK["items"][1]["answer"] in submission_text
+    assert "按题型不判定" in submission_text
+    assert "通过（正确）" not in submission_text
+    assert "未通过（错误）" not in submission_text
+    assert "已经通过判定" not in str(marker["reason"])
+    assert "开放讨论题或简答题" in str(marker["reason"])
+
+    after = {table: _count(db_path, f"SELECT COUNT(*) FROM {table}") for table in evidence_tables}
+    assert after == before
+    assert after["weakness_items"] == 0
+    assert after["fsrs_cards"] == 0
+    assert after["fsrs_review_history"] == 0
+    assert after["review_schedules"] == 0
 
 
 def test_explain_step_when_no_other_question_can_be_bound(

@@ -175,8 +175,52 @@ def _explainer_data(html: str) -> dict:
 # The steps below decide PASS/FAIL only through these functions, so no assertion
 # can pass a step whose verdict function said FAIL.
 
-#: The wire name the model is told to call, and the catalog name it maps to.
-_ARTIFACT_CREATE_TOOLS = frozenset({"artifact_create", "artifact.create"})
+_ARTIFACT_CREATE_SPELLINGS = frozenset({"artifact.create", "artifact_create"})
+
+_MCP_WIRE_TOOL_RE = re.compile(r"^mcp__[A-Za-z0-9_-]+__(?P<tool>[A-Za-z0-9_.]+)$")
+
+
+def _catalog_tool_name(tool: str) -> str:
+    """``tool`` as the catalog spells it, whichever surface offered it.
+
+    A real run reaches product tools through the MCP server, so the name the
+    runtime records is ``mcp__<server>__<underscored>``
+    (``backend/app/services/agent/mcp_stdio.py``). Comparing the raw name made the
+    "this run created the question" fact unreadable on real evidence: run
+    ``real-flow/20261212-122311`` had the call, with a ``practiceQuestion`` whose
+    stem matched the card, and the scenario read ``created=0 bound=0`` (#518).
+    """
+
+    match = _MCP_WIRE_TOOL_RE.match(tool.strip())
+    return match.group("tool") if match else tool.strip()
+
+
+def is_artifact_create_tool(tool: str) -> bool:
+    """Whether ``tool`` is ``artifact.create`` on any surface that offers it."""
+
+    return _catalog_tool_name(tool) in _ARTIFACT_CREATE_SPELLINGS
+
+
+def recorded_arguments(value: object) -> dict | None:
+    """One call's arguments as a mapping, from either recorded encoding.
+
+    A live DSH reports ``arguments`` as the JSON *text* the model emitted
+    (``backend/tests/fixtures/fake_dsh_runtime.py`` mirrors that live shape), and
+    the event projection stores it as the runtime gave it, so real evidence
+    carries a string while the synthetic fixtures carry an object. Both describe
+    one call; anything else - malformed text, a list, nothing - has no shape to
+    read, and the caller must not treat that as a created question.
+    """
+
+    if isinstance(value, dict):
+        return value
+    if isinstance(value, str) and value.strip():
+        try:
+            decoded = json.loads(value)
+        except ValueError:
+            return None
+        return decoded if isinstance(decoded, dict) else None
+    return None
 
 
 def artifact_create_proposals(events: dict) -> tuple[list[dict], list[dict]]:
@@ -204,10 +248,10 @@ def artifact_create_proposals(events: dict) -> tuple[list[dict], list[dict]]:
         if not isinstance(payload, dict):
             continue
         tool = str(payload.get("tool") or "")
-        if tool not in _ARTIFACT_CREATE_TOOLS:
+        if not is_artifact_create_tool(tool):
             continue
-        arguments = payload.get("arguments") or {}
-        if not isinstance(arguments, dict):
+        arguments = recorded_arguments(payload.get("arguments"))
+        if arguments is None:
             continue
         record: dict = {
             "seq": event.get("seq"),

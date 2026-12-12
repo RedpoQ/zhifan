@@ -1,5 +1,11 @@
 # 全路由控件巡检（UI control sweep）
 
+## Drive entry
+
+- `entry_wsl`: `bash scripts/frontend-node.sh node frontend/scripts/sweep-controls.mjs`
+- `entry_windows`: `node frontend/scripts/sweep-controls.mjs`
+- `verify_case`: `frontend/scripts/sweep-controls.mjs#ROUTE_MANIFEST`
+
 现有验证是旅程驱动的：每条旅程走一条主路径、点大约十个控件。这个巡检是补集——
 把 30 条注册路由上的每个可交互元素各点一次，把「点了没反应 / 报错读不懂 / 布局可疑 /
 需要服务商」四类结果连同截图、控制台错误、失败响应、`[role=alert]` 文案记下来，
@@ -80,7 +86,7 @@ bash scripts/frontend-node.sh node scripts/sweep-controls.mjs
 名称里的种子 id 与长数字会被归一化（`thread 8f3a…` → `thread :id`、`第 12345 条` → `第 :n 条`），
 否则每次运行的 id 都不同，diff 永远全是新增。
 
-路由清单在脚本里显式列出（`ROUTE_MANIFEST`），启动时与 `frontend/src/routes/index.tsx`
+路由清单在脚本里显式列出（`ROUTE_MANIFEST`），启动时与 `frontend/src/routes/app-routes.tsx`
 的注册路径比对：新增页面没有登记就报错，巡检不会静默漏掉一条路由。
 
 ## 报告怎么看

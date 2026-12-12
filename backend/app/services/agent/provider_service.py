@@ -256,6 +256,17 @@ class ProviderAuthReadiness:
             AUTH_STATUS_READY_KEYLESS_LOCAL,
         )
 
+    @property
+    def keyless(self) -> bool:
+        """Ready with no credential: a request carries the keyless marker, no bearer.
+
+        This is the state a sender asks about before it builds its auth header
+        (:func:`app.services.provider_headers.request_headers`), so the probe, the
+        DSH run patch and the direct clients cannot answer it differently (#695).
+        """
+
+        return self.auth_status == AUTH_STATUS_READY_KEYLESS_LOCAL
+
     def to_wire(self) -> dict[str, object]:
         return {
             "authMode": self.auth_mode,

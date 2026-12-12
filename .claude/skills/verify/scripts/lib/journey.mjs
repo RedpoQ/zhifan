@@ -301,6 +301,24 @@ async function runPrimary(driver) {
   await driver.action('explicit-start-is-idempotent', { documentId, unitId, threadId, threads: threadsAfterRepeat })
   await driver.proof('06-same-thread-no-duplicate')
 
+  // 「现在」的计划只排真实存在的事项，而这条线程的候选就是它自己的下一步
+  // （`study_threads.next_action`，`frontend/src/lib/coach/now-plan.ts` 的
+  // `continueThreadAction`）。这里用工作台里用户可见的「修改目标」表单填一次，与笔记
+  // 草稿同一类页面动作：点按钮、填字段、提交，不写库、不走内部 setter、不用测试端点。
+  // 没有这一步，计划里只会有一条「打开一份资料或一个学习线程」，无法验证计划里的
+  // 「开始」是否回到这条线程。
+  const nextAction = '把这条线程的坑点笔记补成一句话，再对照参考要点自检一次。'
+  await driver.click(TARGET.inside('[data-testid="thread-task-overview"]', 'button', '修改目标'))
+  await driver.assertVisible(TARGET.css('#meta-next'))
+  await driver.fill(TARGET.css('#meta-next'), nextAction)
+  await driver.click(TARGET.role('button', '保存目标'))
+  // 保存成功后表单关闭，摘要区显示「下一步约定：<文本>」；同时按公开 bundle 复核一次。
+  await driver.assertPageText(nextAction, { exact: false, timeout: 15_000 })
+  const afterNextAction = await threadBundle(driver, threadId)
+  await driver.assertEqual(afterNextAction?.thread?.nextAction ?? null, nextAction, '线程保存后的下一步约定')
+  await driver.action('thread-next-action-saved', { threadId, documentId, unitId, nextAction })
+  await driver.proof('06b-thread-next-action')
+
   const draftBody = '主动回忆是先自己检索答案，再核对反馈。间隔练习把多次检索分散开，避免只在一次学习中制造熟悉感。'
   await openPitfallView(driver)
   await driver.fill(TARGET.label('坑点笔记正文'), draftBody)
@@ -314,6 +332,63 @@ async function runPrimary(driver) {
   await driver.assertValue(TARGET.label('坑点笔记正文'), draftBody)
   await driver.action('persistence-after-reload', { threadId, draftRestored: true })
   await driver.proof('08-draft-restored')
+
+  // 全屏教练的「现在」（`/coach/now`）。入口是命令面板里的真实条目
+  // `nav-coach-now`：标题取 `pageTitleForPath('/coach/now')`，副标题是「一次坐下的
+  // 30 分钟计划与当前交互卡」。条目本身没有 `data-testid`，用户能看到的定位信息就是
+  // 这两段文本，所以按可访问名的这一段副标题定位（不要按 id 或列表下标）。
+  // 面板本身由顶栏那个 `aria-label="快速跳转"` 的按钮打开：驱动接口没有键盘，
+  // Ctrl+K 走不了，而这是用户同样能点的同一个控件。
+  const noteBeforeNow = await threadNote(driver, threadId)
+  await driver.click(TARGET.label('快速跳转'))
+  await driver.assertVisible(TARGET.css('[data-testid="command-palette"]'))
+  await driver.click(TARGET.role('option', '一次坐下的 30 分钟计划', { match: 'substring' }))
+  await driver.waitForUrl(/\/coach\/now$/, { timeout: 15_000 })
+  await driver.assertVisible(TARGET.role('heading', '现在'), { timeout: 15_000 })
+  // 计划预算只写在 `NOW_PLAN_BUDGET_MINUTES` 一处，页面把它落在分区的可访问名上。
+  await driver.assertVisible(TARGET.css('section[aria-label="30 分钟计划"]'), { timeout: 15_000 })
+  await driver.assertVisible(TARGET.testId('coach-now-plan'))
+  // 三个只读来源都读到了：没有报错态，也没有「缺了哪一块」的提示。
+  await driver.assertCount(TARGET.testId('coach-now-error'), 0)
+  await driver.assertCount(TARGET.testId('coach-now-partial'), 0)
+  await driver.assertPageText(`继续「${title}」`, { exact: false })
+  await driver.action('coach-now-opened', {
+    entry: 'command-palette:nav-coach-now',
+    route: '/coach/now',
+    planBudgetMinutes: 30,
+    threadId,
+    nextAction,
+  })
+  await driver.proof('08b-coach-now-plan')
+
+  // 计划里的「开始」必须回到刚才这条线程：不是新建线程、不是线程列表、也不是
+  // 另一个单元的复习页。顺带证明这一页只读：笔记 identity 与 revision、线程行数都没变。
+  //
+  // 每条计划链接的可见文字都是「开始」，区分它们的是页面给的 `aria-label`
+  // （`开始：<动作标题>`）。这里按「继续线程」那条自己的名字定位，不用列表下标，
+  // 也不依赖「第一条开始链接」这种顺序假设。
+  await driver.click(
+    TARGET.inside(
+      '[data-testid="coach-now-action-continue-thread"]',
+      'link',
+      `开始：继续「${title}」`,
+    ),
+  )
+  await driver.waitForUrl(new RegExp(`/threads/${threadId}$`), { timeout: 45_000 })
+  await driver.assertVisible(TARGET.role('heading', title))
+  const noteAfterNow = await threadNote(driver, threadId)
+  await driver.assertEqual(noteAfterNow.id, noteBeforeNow.id, '「现在」往返后读到的笔记 id')
+  await driver.assertEqual(noteAfterNow.revision, noteBeforeNow.revision, '「现在」往返后的草稿版本号（只读页面不得写库）')
+  const threadsAfterNow = await threadCount(driver)
+  await driver.assertEqual(threadsAfterNow, 1, '「现在」往返后的 study_threads 行数')
+  await driver.action('coach-now-start-returns-thread', {
+    threadId,
+    documentId,
+    unitId,
+    noteRevision: noteAfterNow.revision,
+    threads: threadsAfterNow,
+  })
+  await driver.proof('08c-coach-now-start-returns')
 
   await driver.click(TARGET.role('button', '打开教练'))
   await driver.assertVisible(TARGET.role('complementary', 'Agent'))
@@ -353,11 +428,14 @@ async function runPrimary(driver) {
   await driver.writeEvidence('drive-state.json', `${JSON.stringify(state, null, 2)}\n`)
   return {
     ...state,
+    nextAction,
     draftRestored: true,
     coachBoundary: capability.reason,
     explicitStart: true,
     readingCreatesNoThread: true,
     startIdempotent: true,
+    coachNowPlanRead: true,
+    coachNowStartReturnsThread: true,
   }
 }
 

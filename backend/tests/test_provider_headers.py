@@ -20,6 +20,7 @@ beyond the throwaway fixture strings.
 from __future__ import annotations
 
 import asyncio
+import random
 import threading
 from datetime import UTC, datetime
 from typing import Any, Mapping
@@ -757,3 +758,117 @@ class TestTheGatewaySession:
             headers={MAGPIE_SESSION_HEADER: "caller-conversation"},
         )
         assert headers[MAGPIE_SESSION_HEADER] == "caller-conversation"
+
+
+
+PROPERTY_SEED = 20261211
+
+BASE_URLS = (
+    "https://opencode.ai/inference/go/openai/v1",
+    "https://api.opencode.ai/v1",
+    "https://OPENCODE.AI/v1",
+    "https://opencode.ai.evil.example/v1",
+    "https://api.deepseek.com/v1",
+    "https://gateway.example/v1",
+    "",
+    "not-a-url",
+)
+
+CALLER_VALUE = "sk-caller-value-0001"
+
+
+def _fail(property_name: str, case: object) -> None:
+    raise AssertionError(
+        f"property {property_name} violated · seed={PROPERTY_SEED} · case={case!r}"
+    )
+
+
+def _cased(name: str, rng: Any) -> str:
+    """One random casing of a header name (HTTP names are case-insensitive)."""
+
+    if rng.random() < 0.5:
+        return name.lower()
+    return "".join(char.upper() if rng.random() < 0.5 else char.lower() for char in name)
+
+
+def _header_cases(count: int = 40) -> list[dict]:
+    rng = random.Random(PROPERTY_SEED)
+    cases = []
+    pool = ("Authorization", "User-Agent", "x-opencode-session", "X-Magpie-Session", "X-Trace-Id")
+    for case_index in range(1, count + 1):
+        chosen = rng.sample(pool, rng.randint(0, len(pool)))
+        caller = {}
+        for index, name in enumerate(chosen):
+            caller[_cased(name, rng)] = f"caller-value-{case_index}-{index}"
+        cases.append(
+            {
+                "caseIndex": case_index,
+                "baseUrl": rng.choice(BASE_URLS),
+                "callerHeaders": caller,
+                "sessionId": rng.choice(("conv-1", " conv-2 ", "", None)),
+                "fallback": rng.choice(("zhifan-run-1", None)),
+                "apiKey": rng.choice((None, "sk-api-1")),
+            }
+        )
+    return cases
+
+
+def _lower_names(headers: dict[str, str]) -> list[str]:
+    return [name.lower() for name in headers]
+
+
+def test_request_headers_is_idempotent_and_names_each_header_once() -> None:
+    """Adding headers twice adds nothing; no name appears in two cases."""
+
+    for case in _header_cases():
+        kwargs = {
+            "session_id": case["sessionId"],
+            "session_fallback": case["fallback"],
+            "api_key": case["apiKey"],
+            "headers": case["callerHeaders"],
+        }
+        first = request_headers(case["baseUrl"], **kwargs)
+        again = request_headers(case["baseUrl"], **kwargs)
+        if again != first:
+            _fail("the same call returns the same headers", {**case, "first": first, "again": again})
+
+        echoed = request_headers(case["baseUrl"], **{**kwargs, "headers": first})
+        if echoed != first:
+            _fail("feeding its own output back changes nothing", {**case, "echoed": echoed})
+
+        names = _lower_names(first)
+        if len(names) != len(set(names)):
+            _fail("each header name appears once, compared lowercase", {**case, "headers": first})
+        for name, value in first.items():
+            if not isinstance(value, str) or not value:
+                _fail("every header carries a value", {**case, "name": name, "value": value})
+
+
+def test_a_caller_authorization_is_preserved_at_any_casing() -> None:
+    """The caller's own credential is never replaced by a bearer copy."""
+
+    for case in _header_cases():
+        caller = {
+            name: value
+            for name, value in case["callerHeaders"].items()
+            if name.lower() == "authorization"
+        }
+        headers = request_headers(
+            case["baseUrl"],
+            session_id=case["sessionId"],
+            session_fallback=case["fallback"],
+            api_key="sk-api-1",
+            headers=caller,
+        )
+        found = {name: value for name, value in headers.items() if name.lower() == "authorization"}
+        if caller:
+            if found != caller:
+                _fail(
+                    "the caller's Authorization is preserved verbatim",
+                    {**case, "caller": caller, "headers": headers},
+                )
+            continue
+        if list(found) != ["Authorization"]:
+            _fail("an absent Authorization is added once", {**case, "headers": headers})
+        if found["Authorization"] != "Bearer sk-api-1":
+            _fail("the added Authorization is the configured key", {**case, "headers": headers})

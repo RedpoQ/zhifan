@@ -30,6 +30,7 @@ from app.services.agent import wiring
 from app.services.agent.agent_store import ProviderCallRecord
 from app.services.agent.runtime_adapter import RuntimeConfigSnapshot
 from app.services.agent.wiring import build_services
+from app.services.provider_headers import KEYLESS_AUTH_PLACEHOLDER
 from app.services.agent_store_sqlite import build_store
 from app.storage import database
 from tests.agent_support import START, MutableClock
@@ -293,14 +294,43 @@ def test_test_connection_reports_what_the_provider_answered(
     assert SECRET_VALUE not in response.text
 
 
-def test_a_provider_without_credential_is_probed_without_authorization(
+def test_a_keyless_provider_is_probed_with_the_run_marker_not_a_bearer(
     db_path: Path, tmp_path: Path
 ) -> None:
+    """A loopback provider needs no key: the probe carries the shared marker (#695).
+
+    The Agent run declares the same fixed, non-secret value, so "test connection"
+    answers the question the run will actually ask. Sending **no** header here was
+    how the two paths came to disagree.
+    """
+
     _wire(db_path, tmp_path)
     client = _client()
 
     with _models_server() as (base_url, seen):
         client.post("/api/agent/providers", json=_provider_body(baseUrl=base_url))
+        client.post("/api/agent/providers/magpie/test")
+
+    assert seen[0]["authorization"] == KEYLESS_AUTH_PLACEHOLDER
+
+
+def test_a_remote_provider_without_a_credential_is_probed_without_authorization(
+    db_path: Path, tmp_path: Path
+) -> None:
+    """No key and no keyless declaration: the probe still sends nothing (#75/#153).
+
+    A 401 after this request never saw a key, so it must not be reported as a
+    refused key.
+    """
+
+    _wire(db_path, tmp_path)
+    client = _client()
+
+    with _models_server() as (base_url, seen):
+        client.post(
+            "/api/agent/providers",
+            json=_provider_body(baseUrl=base_url, authMode="custom"),
+        )
         client.post("/api/agent/providers/magpie/test")
 
     assert seen[0]["authorization"] == ""

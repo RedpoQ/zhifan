@@ -1,5 +1,11 @@
 # 桌面 IPC 旅程（真子进程 + NDJSON 帧）
 
+## Drive entry
+
+- `entry_wsl`: `bash desktop/scripts/verify-windows.sh business`
+- `entry_windows`: `pwsh -NoProfile -File desktop/scripts/verify-windows.ps1 -Journey business`
+- `verify_case`: `desktop/backend_test.go#TestBackendLifecycleReachesTheRealWorker`
+
 桌面端不是浏览器：React 调 `invoke('ipc_request')`，宿主侧 `desktop/internal/ipc/bridge.go`
 拉起 `python -u -m app.ipc_worker`，请求与响应是同一条 stdin/stdout 上的 NDJSON 帧，帧后面
 仍是同一个 FastAPI 应用。Rust 只做传输，不改错误分类。本文件覆盖这条链路上「完整学习旅程」

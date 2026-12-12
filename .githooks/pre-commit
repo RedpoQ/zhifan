@@ -35,7 +35,7 @@ report=""
 count_violations() { # $1=repo-relative path; reads the selected blob from stdin
   local file="$1" output status
   output=$("$ruff" check --select "$LINT_SELECT" --no-cache --quiet --statistics \
-    --config backend/pyproject.toml --stdin-filename "$file" - 2>&1)
+    --config backend/pyproject.toml --config 'src = ["backend"]' --stdin-filename "$file" - 2>&1)
   status=$?
   if [ "$status" -gt 1 ]; then
     printf 'pre-commit: Ruff 检查失败（%s）：\n%s\n' "$file" "$output" >&2

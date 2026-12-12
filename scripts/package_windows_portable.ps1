@@ -121,16 +121,28 @@ function Invoke-DesktopBuild {
     $wslDesktop = $wsl.Rest.Replace('\', '/') + '/desktop'
     $wslScript = "set -euo pipefail`ncd '$wslDesktop'`nmkdir -p build`ngo version`nGOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o build/zhifan-desktop-release.exe .`n"
     $encoded = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($wslScript))
-    $output = & wsl.exe -d $wsl.Distro -- bash -c "echo $encoded | base64 -d | bash" 2>&1 | Out-String
-    if ($LASTEXITCODE -ne 0) {
-        throw "the WSL Go build failed (exit $LASTEXITCODE)`n$output"
+    $savedPreference = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        $output = & wsl.exe -d $wsl.Distro -- bash -lc "echo $encoded | base64 -d | bash" 2>&1 | Out-String
+        $wslExitCode = $LASTEXITCODE
+    }
+    finally {
+        $ErrorActionPreference = $savedPreference
+    }
+    if ($wslExitCode -ne 0) {
+        throw "the WSL Go build failed (exit $wslExitCode)`n$output"
     }
     $goVersion = ($output -split "`n" | Select-Object -First 1).Trim()
     Write-Host "Go toolchain: $goVersion (WSL distro $($wsl.Distro))"
 
-    $built = "\\\\wsl.localhost\\$($wsl.Distro)$($wsl.Rest)\desktop\build\zhifan-desktop-release.exe"
+    $built = Join-Path $repoRoot "desktop\build\zhifan-desktop-release.exe"
     Assert-PathExists -Path $built -Message "the WSL build produced no executable at $built"
-    Copy-Item -LiteralPath $built -Destination $Destination -Force
+    $builtFullPath = [System.IO.Path]::GetFullPath($built)
+    $destinationFullPath = [System.IO.Path]::GetFullPath($Destination)
+    if (-not [string]::Equals($builtFullPath, $destinationFullPath, [System.StringComparison]::OrdinalIgnoreCase)) {
+        Copy-Item -LiteralPath $built -Destination $Destination -Force
+    }
 }
 
 function Get-RequiredManifestString {
@@ -220,7 +232,7 @@ function Invoke-Robocopy {
     }
 }
 
-$repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+$repoRoot = (Get-Item -LiteralPath (Join-Path $PSScriptRoot "..")).FullName
 $versionManifestPath = Join-Path $repoRoot "VERSION.json"
 Assert-PathExists -Path $versionManifestPath -Message "VERSION.json not found: $versionManifestPath"
 try {
@@ -335,20 +347,39 @@ $buildStartedAt = $null
 if (-not $SkipBuild) {
     $buildStartedAt = Get-Date
     Write-Step "Building frontend assets"
-    Push-Location $frontendDir
-    try {
-        Remove-IfExists -Path (Join-Path $frontendDir "dist")
-        npm run build
-        if ($LASTEXITCODE -ne 0) {
-            throw "npm run build failed"
+    Remove-IfExists -Path (Join-Path $frontendDir "dist")
+    $wslBuild = Resolve-WslRepositoryPath
+    if ($null -ne $wslBuild) {
+        $wslFrontend = $wslBuild.Rest.Replace('\', '/') + '/frontend'
+        $savedPreference = $ErrorActionPreference
+        $ErrorActionPreference = "Continue"
+        try {
+            $output = & wsl.exe -d $wslBuild.Distro -- bash -lc "cd '$wslFrontend' && npm run build" 2>&1 | Out-String
+            $wslExitCode = $LASTEXITCODE
         }
+        finally {
+            $ErrorActionPreference = $savedPreference
+        }
+        if ($wslExitCode -ne 0) {
+            throw "the WSL frontend build failed (exit $wslExitCode)`n$output"
+        }
+        Write-Host "Frontend build: WSL distro $($wslBuild.Distro)"
+    }
+    else {
+        Push-Location $frontendDir
+        try {
+            npm run build
+            if ($LASTEXITCODE -ne 0) {
+                throw "npm run build failed (exit $LASTEXITCODE)"
+            }
+        }
+        finally {
+            Pop-Location
+        }
+    }
 
-        Write-Step "Building the desktop executable (Go)"
-        Invoke-DesktopBuild -DesktopDir $desktopDir -Destination $releaseExe
-    }
-    finally {
-        Pop-Location
-    }
+    Write-Step "Building the desktop executable (Go)"
+    Invoke-DesktopBuild -DesktopDir $desktopDir -Destination $releaseExe
 }
 
 if (-not $SkipBuild) {

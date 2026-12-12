@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import random
 import shutil
 import subprocess
 import sys
@@ -34,7 +35,7 @@ from app.storage import migrations
 from app.storage.review_session_repository import insert_response, insert_schedule
 from app.storage.study_thread_repository import insert_challenge, insert_thread
 from app.storage.migrations import m0006_review_sessions, m0009_review_feedback
-from app.storage.migrations.m0006_review_sessions import TABLES
+from app.storage.migrations.m0006_review_sessions import SESSION_STATES, TABLES
 from app.storage.migrations.m0009_review_feedback import TABLES as FEEDBACK_TABLES
 
 DOCUMENT_ID = "doc-1"
@@ -1932,3 +1933,116 @@ def test_generic_response_reserves_artifact_receipt_namespace(monkeypatch: pytes
     with pytest.raises(HTTPException) as refused:
         route.record_response("fixture", request)
     assert refused.value.status_code == 422 and refused.value.detail["code"] == "INVALID_RESPONSE"
+
+
+
+PROPERTY_SEED = 20261211
+
+REFUSAL_SEED = PROPERTY_SEED + 1
+
+
+def _fail(property_name: str, case: object, *, seed: int = PROPERTY_SEED) -> None:
+    """Raise with the seed that reproduces *case*, not the module default."""
+
+    raise AssertionError(
+        f"property {property_name} violated · seed={seed} · case={case!r}"
+    )
+
+
+def _seed_state_sessions(db_path: Path, rng, count: int) -> list[str]:
+    """Sessions in every state, with timestamps that collide on purpose.
+
+    The first four sessions walk the real lifecycle once per state, so the
+    session table is reached the same way the app reaches it; the rest are
+    random draws. Only ``created_at`` is written directly, because the domain
+    writer always stamps "now" and the ordering needs stable collisions.
+    """
+
+    ids = []
+    for index in range(count):
+        state = (
+            SESSION_STATES[index]
+            if index < len(SESSION_STATES)
+            else rng.choice(SESSION_STATES)
+        )
+        if state == "prepared":
+            session_id = _create(db_path)["session"]["id"]
+        elif state == "active":
+            session_id = _active(db_path)["id"]
+        else:
+            session_id = _closed_session(db_path, state=state)
+        _stamp_created_at(db_path, session_id, f"2026-04-01T00:00:{rng.randint(0, 3):02d}+00:00")
+        ids.append(session_id)
+    return ids
+
+
+def _reference_order(db_path: Path) -> list[dict]:
+    """Every session, newest first, ties broken by id - computed in Python."""
+
+    with closing(database.get_readonly_connection(db_path)) as conn:
+        rows = [dict(row) for row in conn.execute("SELECT * FROM review_sessions;")]
+    return sorted(rows, key=lambda row: (row["created_at"], row["id"]), reverse=True)
+
+
+def test_a_state_selection_equals_filtering_the_full_listing(db_path: Path) -> None:
+    """Filtered pages are a filter of the whole table, never a slice of it."""
+
+    rng = random.Random(PROPERTY_SEED)
+    _seed_state_sessions(db_path, rng, count=14)
+    ordered = _reference_order(db_path)
+
+    full = review_session_service.list_sessions(db_path=db_path, limit=200)
+    if [row["id"] for row in full] != [row["id"] for row in ordered]:
+        _fail("the listing is every session, newest first", {"ordered": ordered, "full": full})
+
+    rescued = 0
+    for draw in range(20):
+        states = tuple(rng.sample(SESSION_STATES, rng.randint(1, len(SESSION_STATES))))
+        limit = rng.randint(1, 6)
+        expected = [row["id"] for row in ordered if row["state"] in set(states)][:limit]
+        actual = [
+            row["id"]
+            for row in review_session_service.list_sessions(
+                db_path=db_path, states=states, limit=limit
+            )
+        ]
+        if actual != expected:
+            _fail(
+                "filter first, then truncate",
+                {"draw": draw, "states": states, "limit": limit,
+                 "expected": expected, "actual": actual},
+            )
+        unfiltered = [row["id"] for row in ordered][:limit]
+        rescued += len(set(expected) - set(unfiltered))
+
+        legacy = [
+            row["id"]
+            for row in review_session_service.list_sessions(db_path=db_path, limit=limit)
+        ]
+        if legacy != [row["id"] for row in ordered][:limit]:
+            _fail(
+                "no selection means every state",
+                {"draw": draw, "limit": limit, "legacy": legacy},
+            )
+
+    if not rescued:
+        raise AssertionError(
+            f"property domain is vacuous · seed={PROPERTY_SEED} · no row was rescued"
+        )
+
+
+def test_a_state_selection_refuses_a_selection_it_cannot_apply(db_path: Path) -> None:
+    """Unknown or empty selections are refused, never widened to every state."""
+
+    rng = random.Random(REFUSAL_SEED)
+    _seed_state_sessions(db_path, rng, count=2)
+    unknown = tuple(rng.sample(("done", "validated", "", "PREPARED", "all"), rng.randint(1, 3)))
+    for states in (unknown, ()):
+        with pytest.raises(ReviewSessionError) as raised:
+            review_session_service.list_sessions(db_path=db_path, states=states)
+        if (raised.value.code, raised.value.status) != ("INVALID_SESSION_STATE", 422):
+            _fail(
+                "an unappliable selection is refused",
+                {"states": states, "error": raised.value},
+                seed=REFUSAL_SEED,
+            )

@@ -1,5 +1,11 @@
 # 学习历史与学习证据
 
+## Drive entry
+
+- `entry_wsl`: `bash desktop/scripts/verify-windows.sh acceptance`
+- `entry_windows`: `pwsh -NoProfile -File desktop/scripts/verify-windows.ps1 -Journey acceptance`
+- `verify_case`: `desktop/scripts/verify-windows.ps1#acceptance-note-create-edit-readback`
+
 用户回看已保存答案、冻结参考、自检与薄弱点，并在目标进度中区分活动、任务、自报和证据结论。
 
 ## Sub-features

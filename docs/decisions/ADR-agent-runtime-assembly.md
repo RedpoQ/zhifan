@@ -90,8 +90,11 @@ persona 与运行时上下文。
 其 `assertRequestAuth` 要求 API key 或 `authorization`/`x-api-key`/
 `cf-aig-authorization` 之一非空，且 `llm-pi-ai` 在没有 `apiKeyEnv` 时回落到 pi-ai
 自己的环境发现。因此 keyless provider 的 per-run patch 携带常量占位头
-`authorization: none`：它不是用户凭据、不是空 key，也不会随 provider 变化。要做到字面
-意义的“完全不发送认证头”，需要运行时侧支持或更换适配层；本文档记录该限制，产品
+`authorization: none`：它不是用户凭据、不是空 key，也不会随 provider 变化。同一个值由
+`provider_headers.keyless_auth_headers()` 给出，设置页连接探测也必须用它，否则「测试连接通过」
+与「侧栏 401」会并存（#695）。直连模型调用不在这个值上：它发 `Bearer <占位符>`，是 #695 之前
+就可用、本次刻意不动的一条路径（把它改成裸占位头会让接受无认证头、拒绝占位头的网关退化）。
+要做到字面意义的“完全不发送认证头”，需要运行时侧支持或更换适配层；本文档记录该限制，产品
 需在下一阶段决定。
 
 ### 1.5 DSH home 与隐私

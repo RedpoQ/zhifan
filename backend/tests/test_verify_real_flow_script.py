@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import functools
 import importlib.util
+import json
 import os
 import subprocess
 import sys
@@ -352,6 +353,94 @@ def test_question_shapes_are_read_from_the_runs_own_events() -> None:
         _traffic({**(_created_call()), "tool": "artifact.create"})
     )
     assert len(dotted) == 1
+
+
+
+WIRE_ARTIFACT_CREATE = "mcp__zhifan__artifact_create"
+
+
+def _wire(call: dict) -> dict:
+    """The same call shaped the way a real run records it.
+
+    Both facts come from run ``real-flow/20261212-122311``: the tool name carries
+    the MCP prefix, and ``arguments`` is the JSON *string* the runtime reported —
+    the shape ``backend/tests/fixtures/fake_dsh_runtime.py`` calls "live DSH".
+    """
+
+    arguments = call["arguments"]
+    return {
+        **call,
+        "tool": WIRE_ARTIFACT_CREATE,
+        "arguments": json.dumps(arguments, ensure_ascii=False),
+    }
+
+
+def test_the_wire_name_a_real_run_records_still_counts_as_the_created_question() -> None:
+    created, bound = _script().artifact_create_proposals(_traffic(_wire(_created_call())))
+    assert [record["stem"] for record in created] == [CARD_STEM]
+    assert bound == []
+
+    verdict, detail, _payload = _script().coach_card_verdict(
+        run_id="run-wire",
+        run_state="completed",
+        events=_traffic(_wire(_created_call())),
+        views=[_card()],
+        question=_question(),
+    )
+    assert verdict is True, detail
+    assert "created=1 bound=0" in detail
+
+
+def test_both_recorded_argument_encodings_describe_the_same_call() -> None:
+    """An object and its JSON-text form are one call, not two facts."""
+
+    as_object, _none = _script().artifact_create_proposals(_traffic(_created_call()))
+    as_text, _also_none = _script().artifact_create_proposals(_traffic(_wire(_created_call())))
+    assert [record["stem"] for record in as_object] == [record["stem"] for record in as_text]
+    assert as_object[0]["argumentKeys"] == as_text[0]["argumentKeys"]
+
+
+def test_arguments_that_cannot_be_read_are_not_a_created_question() -> None:
+    """Unreadable evidence stays a FAIL, never a pass by omission."""
+
+    for unreadable in ("not json", "[1, 2]", "", None):
+        created, bound = _script().artifact_create_proposals(
+            _traffic({**_wire(_created_call()), "arguments": unreadable})
+        )
+        assert (created, bound) == ([], []), unreadable
+
+
+def test_the_wire_name_binding_an_existing_question_is_still_a_bound_call() -> None:
+    """Renaming the caller must not change which shape the arguments describe."""
+
+    created, bound = _script().artifact_create_proposals(_traffic(_wire(_bound_call())))
+    assert created == []
+    assert [record["questionId"] for record in bound] == [EXISTING_QUESTION_ID]
+
+    verdict, detail, _payload = _script().coach_card_verdict(
+        run_id="run-wire-bound",
+        run_state="completed",
+        events=_traffic(_wire(_bound_call())),
+        views=[_card(EXISTING_QUESTION_ID)],
+        question=_question(question_id=EXISTING_QUESTION_ID),
+    )
+    assert verdict is False, detail
+    assert "questionId 绑定形态" in detail, detail
+
+
+def test_a_sibling_product_tool_cannot_stand_in_for_artifact_create() -> None:
+    """The wire prefix is shared; only ``artifact_create`` writes the question."""
+
+    verdict, detail, payload = _script().coach_card_verdict(
+        run_id="run-sibling",
+        run_state="completed",
+        events=_traffic({**_created_call(), "tool": "mcp__zhifan__note_create"}),
+        views=[_card()],
+        question=_question(),
+    )
+    assert verdict is False, detail
+    assert "没有 artifact_create 的调用记录" in detail, detail
+    assert payload["shapes"] == {"created": [], "bound": []}
 
 
 # -- negative control (c): the schedule must be this submission's ------------

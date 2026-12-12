@@ -273,10 +273,13 @@ def chunk_pages(
 
     while start < text_length:
         end = min(start + chunk_size, text_length)
-        content = combined_text[start:end].strip()
+        window = combined_text[start:end]
+        content = window.strip()
         if content:
-            page_start = _resolve_page_number(page_ranges, start)
-            page_end = _resolve_page_number(page_ranges, max(start, end - 1))
+            first = start + (len(window) - len(window.lstrip()))
+            last = max(first, start + len(window.rstrip()) - 1)
+            page_start = _resolve_page_number(page_ranges, first)
+            page_end = _resolve_page_number(page_ranges, last)
             section = _resolve_section(heading_positions, start)
 
             chunks.append(

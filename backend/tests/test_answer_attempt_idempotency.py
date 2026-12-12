@@ -18,6 +18,7 @@ the session-wide root); the checked-out ``data/`` is never touched.
 
 from __future__ import annotations
 
+import random
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -29,7 +30,11 @@ from fastapi.testclient import TestClient
 
 from app.api import questions as questions_api
 from app.main import app
-from app.services.answer_service import AnswerIdempotencyConflict, submit_answer
+from app.services.answer_service import (
+    AnswerIdempotencyConflict,
+    submission_fingerprint,
+    submit_answer,
+)
 from app.storage import database, init_database
 from app.storage.migrations import m0014_answer_attempt_idempotency as m0014
 
@@ -581,3 +586,153 @@ def test_r3_mapping_failure_rolls_the_attempt_back(monkeypatch: pytest.MonkeyPat
     assert committed is not None and committed.replayed is False
     assert _attempt_count(question_id) == 1
     assert len(_mapping_rows()) == 1
+
+
+
+PROPERTY_SEED = 20261211
+
+FINGERPRINT_ORDER_SEED = PROPERTY_SEED + 3
+
+ANSWER_TEXTS = (
+    "答",
+    "  答  ",
+    "答 案",
+    "答  案",
+    "分层\n架构",
+    "🙂 emoji",
+)
+
+
+def _fail(property_name: str, case: object, *, seed: int = PROPERTY_SEED) -> None:
+    """Raise with the seed that reproduces *case*, not the module default."""
+
+    raise AssertionError(
+        f"property {property_name} violated · seed={seed} · case={case!r}"
+    )
+
+
+def _shuffled(value: object, rng: random.Random) -> object:
+    """The same JSON value with every dict's keys inserted in random order."""
+
+    if isinstance(value, dict):
+        items = list(value.items())
+        rng.shuffle(items)
+        return {key: _shuffled(item, rng) for key, item in items}
+    if isinstance(value, list):
+        return [_shuffled(item, rng) for item in value]
+    return value
+
+
+def _payload_cases(count: int = 40) -> list[dict]:
+    """Nested payloads, including lists of dicts, so ``sort_keys`` is exercised."""
+
+    rng = random.Random(PROPERTY_SEED)
+    cases = []
+    for case_index in range(1, count + 1):
+        payload: dict = {}
+        for key in rng.sample(("text", "kind", "options", "meta", "nested", "z"), rng.randint(1, 5)):
+            if key == "options":
+                payload[key] = [
+                    {"key": chr(ord("A") + index), "nested": {"b": index, "a": index + 1}}
+                    for index in range(rng.randint(1, 3))
+                ]
+            elif key in ("meta", "nested"):
+                payload[key] = {"beta": rng.randint(0, 9), "alpha": {"y": "值", "x": [1, 2]}}
+            else:
+                payload[key] = rng.choice(ANSWER_TEXTS)
+        cases.append({"caseIndex": case_index, "payload": payload})
+    return cases
+
+
+def test_fingerprint_ignores_dict_key_order_and_is_stable() -> None:
+    """Key order never changes the hash, and recomputation is byte-stable."""
+
+    rng = random.Random(FINGERPRINT_ORDER_SEED)
+    for case in _payload_cases():
+        payload = case["payload"]
+        answer = rng.choice(ANSWER_TEXTS).strip()
+        reference = submission_fingerprint(answer, payload)
+        if len(reference) != 64:
+            _fail(
+                "fingerprint is a sha256 hex digest",
+                {**case, "fingerprint": reference},
+                seed=FINGERPRINT_ORDER_SEED,
+            )
+        for _ in range(3):
+            if submission_fingerprint(answer, _shuffled(payload, rng)) != reference:
+                _fail(
+                    "payload key order does not change the fingerprint",
+                    case,
+                    seed=FINGERPRINT_ORDER_SEED,
+                )
+        if submission_fingerprint(answer, _shuffled(payload, rng)) != submission_fingerprint(
+            answer, _shuffled(payload, rng)
+        ):
+            _fail("recomputation is stable", case, seed=FINGERPRINT_ORDER_SEED)
+
+
+def test_fingerprint_separates_the_semantic_boundaries_it_names() -> None:
+    """Each switch is its own submission; only the documented pairs collide."""
+
+    answer = "分层架构的依赖方向"
+    for case in _payload_cases(count=20):
+        generated = case["payload"]
+        variants = {
+            "base": {"answer": answer, "answer_payload": generated},
+            "same-payload-reordered": {
+                "answer": answer,
+                "answer_payload": _shuffled(generated, random.Random(PROPERTY_SEED)),
+            },
+            "trailing-space": {"answer": "  " + answer + "  ", "answer_payload": generated},
+            "hint": {"answer": answer, "answer_payload": generated, "hint_used": True},
+            "hint-false": {"answer": answer, "answer_payload": generated, "hint_used": False},
+            "skip": {"answer": answer, "answer_payload": generated, "action": "skip"},
+            "self-report": {
+                "answer": answer,
+                "answer_payload": generated,
+                "action": "self_report",
+            },
+            "answer-action": {"answer": answer, "answer_payload": generated, "action": "answer"},
+            "review-context": {
+                "answer": answer,
+                "answer_payload": generated,
+                "review_context": {"cardId": "card-1", "dueAt": "2026-12-11T00:00:00+00:00"},
+            },
+            "review-context-reordered": {
+                "answer": answer,
+                "answer_payload": generated,
+                "review_context": {"dueAt": "2026-12-11T00:00:00+00:00", "cardId": "card-1"},
+            },
+            "review-context-empty": {
+                "answer": answer,
+                "answer_payload": generated,
+                "review_context": {},
+            },
+            "internal-whitespace": {"answer": "分层  架构的依赖方向", "answer_payload": generated},
+        }
+        fingerprints = {
+            label: submission_fingerprint(**kwargs) for label, kwargs in variants.items()
+        }
+        same_groups = (
+            ("base", "same-payload-reordered"),
+            ("base", "trailing-space"),
+            ("base", "hint-false"),
+            ("base", "answer-action"),
+            ("review-context", "review-context-reordered"),
+        )
+        for left, right in same_groups:
+            if fingerprints[left] != fingerprints[right]:
+                _fail(
+                    "equivalent submissions share one fingerprint",
+                    {**case, "left": left, "right": right},
+                )
+        distinct = (
+            "base", "hint", "skip", "self-report", "review-context",
+            "review-context-empty", "internal-whitespace",
+        )
+        seen: dict[str, str] = {}
+        for label in distinct:
+            other = seen.get(fingerprints[label])
+            if other is not None:
+                _fail("different submissions collide", {**case, "left": other, "right": label})
+            seen[fingerprints[label]] = label

@@ -17,6 +17,7 @@ rows these tests answer are shaped exactly like the ones a practice pack stores.
 from __future__ import annotations
 
 import json
+import random
 from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
@@ -25,7 +26,12 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.main import app
-from app.models.choice_criterion import choice_criterion, judge_choice_selection
+from app.models.choice_criterion import (
+    choice_criterion,
+    judge_choice_selection,
+    judge_typed_option_text,
+    normalize_option_text,
+)
 from app.services import question_service
 from app.services.answer_service import is_locally_judgeable_question
 from app.services.study_thread_pack_items import pack_to_questions
@@ -515,3 +521,254 @@ def test_a_choice_option_label_never_becomes_the_binary_judgment_standard() -> N
     # The visible binary criterion stays the only standard for a judgment row.
     assert label.status_code == 200
     assert label.json()["result"] == "wrong"
+
+
+
+PROPERTY_SEED = 20261211
+
+ORDER_INDEPENDENCE_SEED = PROPERTY_SEED + 2
+
+OPTION_TEXT_POOL = (
+    "领域层仍能编译并跑测试",
+    "适配层被删掉后其测试无从谈起",
+    "应用层能自动补上被删掉的适配层代码",
+    "依赖方向从外层指向内层",
+    "答案 正确",
+    "答案  正确",
+    "先有依赖 才有分层",
+)
+
+FOREIGN_LINES = (
+    "我觉得删掉适配层以后领域层还能跑起来就算对了",
+    "这行不是任何选项",
+)
+
+
+def _fail(property_name: str, case: object, *, seed: int = PROPERTY_SEED) -> None:
+    """Raise with the seed that reproduces *case*, not the module default."""
+
+    raise AssertionError(
+        f"property {property_name} violated · seed={seed} · case={case!r}"
+    )
+
+
+def _choice_row(
+    options: list[tuple[str, str]], correct_keys: list[str], question_type: str
+) -> dict:
+    """A persisted-question row as ``choice_criterion`` reads it."""
+
+    return {
+        "type": question_type,
+        "options_json": json.dumps(
+            [{"key": key, "text": text} for key, text in options], ensure_ascii=False
+        ),
+        "correct_answers_json": json.dumps(correct_keys, ensure_ascii=False),
+    }
+
+
+def _choice_cases(count: int = 60) -> list[dict]:
+    rng = random.Random(PROPERTY_SEED)
+    cases = []
+    for case_index in range(1, count + 1):
+        size = rng.randint(2, 4)
+        texts = rng.sample(OPTION_TEXT_POOL, size)
+        options = [(chr(ord("A") + index), text) for index, text in enumerate(texts)]
+        question_type = rng.choice(("single_choice", "single_choice", "multiple_choice"))
+        if question_type == "multiple_choice":
+            correct = rng.sample([key for key, _ in options], rng.randint(1, size - 1))
+        else:
+            correct = [rng.choice(options)[0]]
+        typed_subset = rng.sample(texts, rng.randint(1, size))
+        shared = next(
+            (
+                text
+                for text in texts
+                if sum(
+                    1
+                    for other in texts
+                    if normalize_option_text(other) == normalize_option_text(text)
+                )
+                > 1
+            ),
+            None,
+        )
+        if shared is not None and case_index % 2 == 0:
+            question_type = "single_choice"
+            correct = [next(key for key, text in options if text == shared)]
+            typed_subset = [normalize_option_text(shared)]
+        cases.append(
+            {
+                "caseIndex": case_index,
+                "options": options,
+                "correctKeys": correct,
+                "questionType": question_type,
+                "typed": "\n".join(typed_subset),
+            }
+        )
+    return cases
+
+
+def _verdict_shape(verdict) -> tuple | None:
+    if verdict is None:
+        return None
+    return (
+        verdict.result,
+        verdict.missing_points,
+        verdict.error_reason,
+        json.dumps(verdict.evaluation, sort_keys=True, ensure_ascii=False),
+    )
+
+
+def _unambiguous_texts(options: list[tuple[str, str]]) -> set[str]:
+    """Normalized texts that exactly one declared option claims (test-owned oracle)."""
+
+    counts: dict[str, int] = {}
+    for _, text in options:
+        normalized = normalize_option_text(text)
+        counts[normalized] = counts.get(normalized, 0) + 1
+    return {text for text, count in counts.items() if count == 1}
+
+
+def test_judging_a_typed_answer_ignores_option_order() -> None:
+    """Permuting the declared options changes neither verdict nor reason.
+
+    The two whitespace-differing texts are part of the domain: whichever order
+    they are declared in, the text they share names no single option, so the
+    verdict stays the abstention in both.
+    """
+
+    rng = random.Random(ORDER_INDEPENDENCE_SEED)
+    for case in _choice_cases():
+        options = case["options"]
+        criterion = choice_criterion(
+            _choice_row(options, case["correctKeys"], case["questionType"])
+        )
+        if criterion is None:
+            _fail("a generated case is a usable criterion", case, seed=ORDER_INDEPENDENCE_SEED)
+
+        shuffled = list(options)
+        rng.shuffle(shuffled)
+        permuted = choice_criterion(
+            _choice_row(shuffled, case["correctKeys"], case["questionType"])
+        )
+        if permuted is None:
+            _fail(
+                "permuted case is a usable criterion",
+                {**case, "permuted": shuffled},
+                seed=ORDER_INDEPENDENCE_SEED,
+            )
+
+        for typed in (case["typed"], "\n".join(text for _, text in options)):
+            first = judge_typed_option_text(criterion, typed)
+            second = judge_typed_option_text(permuted, typed)
+            if _verdict_shape(first) != _verdict_shape(second):
+                _fail(
+                    "option order does not decide the verdict",
+                    {**case, "typed": typed, "first": first, "second": second},
+                    seed=ORDER_INDEPENDENCE_SEED,
+                )
+
+            reversed_order = choice_criterion(
+                _choice_row(
+                    list(reversed(options)), case["correctKeys"], case["questionType"]
+                )
+            )
+            if reversed_order is None:
+                _fail("reversed case is a usable criterion", {**case}, seed=ORDER_INDEPENDENCE_SEED)
+            reversed_verdict = judge_typed_option_text(reversed_order, typed)
+            if _verdict_shape(first) != _verdict_shape(reversed_verdict):
+                _fail(
+                    "reversing the declared option order does not decide the verdict",
+                    {
+                        **case,
+                        "typed": typed,
+                        "first": first,
+                        "reversed": reversed_verdict,
+                    },
+                    seed=ORDER_INDEPENDENCE_SEED,
+                )
+
+            named = {
+                normalize_option_text(line)
+                for line in typed.splitlines()
+                if normalize_option_text(line)
+            }
+            resolvable = named and named <= _unambiguous_texts(options)
+            if (first is not None) != bool(resolvable):
+                _fail(
+                    "only text naming one declared option is judged",
+                    {**case, "typed": typed, "verdict": first, "named": named},
+                    seed=ORDER_INDEPENDENCE_SEED,
+                )
+
+        selection = rng.sample([key for key, _ in options], rng.randint(1, len(options)))
+        direct = judge_choice_selection(criterion, selection)
+        permuted_direct = judge_choice_selection(permuted, selection)
+        if _verdict_shape(direct) != _verdict_shape(permuted_direct):
+            _fail(
+                "option order does not decide a key selection",
+                {**case, "selection": selection},
+                seed=ORDER_INDEPENDENCE_SEED,
+            )
+
+
+def test_a_line_that_names_no_option_is_never_read_as_one() -> None:
+    """One foreign line makes the whole answer abstain; no line is rounded up."""
+
+    for case in _choice_cases(count=30):
+        criterion = choice_criterion(
+            _choice_row(case["options"], case["correctKeys"], case["questionType"])
+        )
+        if criterion is None:
+            _fail("a generated case is a usable criterion", case)
+        option_text = case["options"][0][1]
+
+        attempts = [
+            case["typed"] + "\n" + FOREIGN_LINES[0],
+            FOREIGN_LINES[0],
+            FOREIGN_LINES[1],
+            option_text + "。",
+            option_text[:-1] if len(option_text) > 1 else option_text + "x",
+            "  " + option_text + " 尾随",
+        ]
+        for typed in attempts:
+            if judge_typed_option_text(criterion, typed) is not None:
+                _fail(
+                    "text naming no declared option abstains",
+                    {**case, "typed": typed},
+                )
+
+
+def test_adding_an_unambiguous_option_does_not_change_a_verdict() -> None:
+    """A new option with its own text leaves every existing verdict alone."""
+
+    for case in _choice_cases(count=30):
+        options = case["options"]
+        criterion = choice_criterion(
+            _choice_row(options, case["correctKeys"], case["questionType"])
+        )
+        if criterion is None:
+            _fail("a generated case is a usable criterion", case)
+        normalized = {normalize_option_text(text) for _, text in options}
+        candidates = [
+            text
+            for text in OPTION_TEXT_POOL
+            if normalize_option_text(text) not in normalized
+        ]
+        if not candidates:
+            continue
+        extended_options = options + [("Z", candidates[0])]
+        extended = choice_criterion(
+            _choice_row(extended_options, case["correctKeys"], case["questionType"])
+        )
+        if extended is None:
+            _fail("the extended case is a usable criterion", {**case, "added": candidates[0]})
+
+        for typed in (case["typed"], "\n".join(text for _, text in options)):
+            before = judge_typed_option_text(criterion, typed)
+            after = judge_typed_option_text(extended, typed)
+            if _verdict_shape(before) != _verdict_shape(after):
+                _fail(
+                    "an added unambiguous option changes nothing",
+                    {**case, "typed": typed, "before": before, "after": after},
+                )

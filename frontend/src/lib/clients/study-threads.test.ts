@@ -9,17 +9,20 @@ vi.mock('@/lib/transport', () => ({
 }))
 import {
   appendThreadCheckpoint,
+  correctKeysOf,
   createStudyThread,
   getStudyThreadBundle,
   getThreadChallengeSubmission,
   isStudyThreadCode,
   listStudyThreads,
   requestThreadChallengeFeedback,
+  selectedKeysOf,
   startThreadChallenge,
   StudyThreadApiError,
   submitThreadChallenge,
   updateStudyThread,
   type StudyThreadBundle,
+  type SubmitPracticePackItemResult,
 } from './study-threads'
 
 const BUNDLE_FIXTURE: StudyThreadBundle = {
@@ -296,5 +299,69 @@ describe('study-threads client', () => {
     expect(caught).toBeInstanceOf(StudyThreadApiError)
     expect(isStudyThreadCode(caught, 'REVISION_CONFLICT')).toBe(true)
     expect((caught as StudyThreadApiError).details?.currentRevision).toBe(5)
+  })
+})
+
+/** A committed pack receipt; overrides are what each read path has to survive. */
+function receipt(
+  overrides: Partial<SubmitPracticePackItemResult> = {},
+): SubmitPracticePackItemResult {
+  return {
+    status: 'applied',
+    itemId: 'item-1',
+    questionId: 'question-1',
+    unitId: 'unit-1',
+    cardId: 'release:unit-1',
+    result: 'correct',
+    selectedKey: 'A',
+    selectedLabel: '甲',
+    correctKey: 'A',
+    correctLabel: '甲',
+    correctExplanation: '箭头从甲指向乙。',
+    hintUsed: false,
+    wrongOrHint: false,
+    ...overrides,
+  }
+}
+
+describe('practice-pack receipt keys after W4', () => {
+  it('reads the full arrays when the receipt carries them (multiple choice)', () => {
+    const saved = receipt({ selectedKeys: ['C', 'A'], correctKeys: ['A', 'C'] })
+
+    expect(selectedKeysOf(saved)).toEqual(['C', 'A'])
+    expect(correctKeysOf(saved)).toEqual(['A', 'C'])
+  })
+
+  it('falls back to the legacy scalar for receipts written before the arrays', () => {
+    // Old receipts on disk have no selectedKeys/correctKeys at all: the single key
+    // is still the submitted fact, so it must render as a one-key selection.
+    const legacy = receipt({ selectedKey: 'false', correctKey: 'false' })
+    expect('selectedKeys' in legacy).toBe(false)
+    expect(selectedKeysOf(legacy)).toEqual(['false'])
+    expect(correctKeysOf(legacy)).toEqual(['false'])
+    expect(legacy.judged).toBeUndefined()
+  })
+
+  it('prefers an empty array over a stale scalar on a short-answer receipt', () => {
+    const short = receipt({
+      result: 'unknown',
+      selectedKey: '',
+      correctKey: '',
+      selectedKeys: [],
+      correctKeys: [],
+      answerText: '因为甲先发生，乙是结果。',
+      expectedAnswer: '甲先发生。',
+      judged: false,
+    })
+
+    expect(selectedKeysOf(short)).toEqual([])
+    expect(correctKeysOf(short)).toEqual([])
+  })
+
+  it('reads a legacy short-answer receipt with no keys as no selection', () => {
+    const legacyShort = receipt({ selectedKey: '', correctKey: '' })
+
+    expect(selectedKeysOf(legacyShort)).toEqual([])
+    expect(correctKeysOf(legacyShort)).toEqual([])
   })
 })

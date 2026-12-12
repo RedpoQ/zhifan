@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import random
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -10,6 +12,7 @@ from tests.model_support import JudgmentStubModel, use_stub_model
 from fastapi.testclient import TestClient
 
 from app.main import app
+from app.services import answer_service
 from app.services.learning_unit_service import (
     generate_learning_units_for_document,
     save_learning_units,
@@ -247,3 +250,132 @@ def test_weakness_item_detail() -> None:
 def test_weakness_item_not_found() -> None:
     response = client.get("/api/weakness-items/nonexistent")
     assert response.status_code == 404
+
+
+
+PROPERTY_SEED = 20261211
+
+CLOCK_BASE = datetime(2026, 12, 11, 0, 0, 0, tzinfo=UTC)
+
+
+def _fail(property_name: str, case: object) -> None:
+    raise AssertionError(
+        f"property {property_name} violated · seed={PROPERTY_SEED} · case={case!r}"
+    )
+
+
+def _ticking_clock(base: datetime) -> type[datetime]:
+    """A ``datetime`` class whose ``now`` advances one second per call."""
+
+    ticks = {"count": 0}
+
+    class _TickingDatetime(datetime):
+        @classmethod
+        def now(cls, tz: object = None) -> datetime:
+            moment = base + timedelta(seconds=ticks["count"])
+            ticks["count"] += 1
+            return moment if tz is None else moment.astimezone(tz)
+
+    return _TickingDatetime
+
+
+def _weakness_rows(question_id: str) -> list[dict]:
+    db_path = database.get_default_database_path()
+    with database.get_connection(db_path) as conn:
+        return [
+            dict(row)
+            for row in conn.execute(
+                "SELECT * FROM weakness_items WHERE question_id = ?;", (question_id,)
+            )
+        ]
+
+
+def _attempt_created_at(attempt_id: str) -> str:
+    db_path = database.get_default_database_path()
+    with database.get_connection(db_path) as conn:
+        row = conn.execute(
+            "SELECT created_at FROM answer_attempts WHERE id = ?;", (attempt_id,)
+        ).fetchone()
+    return "" if row is None else str(row["created_at"])
+
+
+def test_k_wrong_answers_keep_one_row_pointing_at_the_last_attempt(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The row is refreshed, never duplicated, and dated by the newest submission."""
+
+    monkeypatch.setattr(answer_service, "datetime", _ticking_clock(CLOCK_BASE))
+    rng = random.Random(PROPERTY_SEED)
+    for case_index in range(1, 5):
+        document_id = f"doc-wi-property-{case_index}"
+        _, question_id = _seed_full(document_id)
+        failures = rng.randint(2, 5)
+        attempt_ids: list[str] = []
+        updates: list[str] = []
+        for attempt in range(failures):
+            body = client.post(
+                f"/api/questions/{question_id}/answer",
+                json={"answer": f"第{attempt}次错误回答-{rng.randint(1, 99)}"},
+            )
+            if body.status_code != 200:
+                _fail("a wrong answer is accepted", {"case": case_index, "body": body.text})
+            answered = body.json()
+            if answered["result"] != "wrong" or not answered["weaknessItemId"]:
+                _fail(
+                    "a wrong answer records a failure weakness",
+                    {"case": case_index, "body": answered},
+                )
+            rows = _weakness_rows(question_id)
+            if len(rows) != 1:
+                _fail(
+                    "one question keeps one weakness row",
+                    {"case": case_index, "attempt": attempt, "rows": rows},
+                )
+            updates.append(rows[0]["updated_at"])
+            attempt_ids.append(answered["attemptId"])
+
+        row = _weakness_rows(question_id)[0]
+        if row["attempt_id"] != attempt_ids[-1]:
+            _fail(
+                "the row points at the newest attempt",
+                {"case": case_index, "row": row, "attempts": attempt_ids},
+            )
+        if updates != sorted(updates) or len(set(updates)) != len(updates):
+            _fail(
+                "updated_at moves forward with every submission",
+                {"case": case_index, "updates": updates},
+            )
+        newest_attempt_at = _attempt_created_at(attempt_ids[-1])
+        if row["updated_at"] != newest_attempt_at:
+            _fail(
+                "updated_at is the newest submission's time, not the first one's",
+                {
+                    "case": case_index,
+                    "row": row,
+                    "newestAttemptAt": newest_attempt_at,
+                    "firstAttemptAt": _attempt_created_at(attempt_ids[0]),
+                },
+            )
+
+        first_row = dict(row)
+        second_question = _ensure_second_question(document_id, question_id)[1]
+        if second_question == question_id:
+            _fail("the second question is a different row", {"case": case_index})
+        client.post(
+            f"/api/questions/{second_question}/answer",
+            json={"answer": f"另一个问题的错误回答-{rng.randint(1, 99)}"},
+        )
+        if _weakness_rows(question_id) != [first_row]:
+            _fail(
+                "another question does not touch this row",
+                {"case": case_index, "row": _weakness_rows(question_id)},
+            )
+        if len(_weakness_rows(second_question)) != 1:
+            _fail(
+                "the second question gets its own row",
+                {"case": case_index, "rows": _weakness_rows(second_question)},
+            )
+        listed = client.get(f"/api/documents/{document_id}/weakness-items").json()
+        if listed["total"] != 2:
+            _fail("the document lists one row per question", {"case": case_index,
+                                                             "listed": listed})

@@ -19,6 +19,7 @@ Two layers are exercised here:
 from __future__ import annotations
 
 import json
+import logging
 import shutil
 import subprocess
 import threading
@@ -209,17 +210,25 @@ def _insert_unit(path: Path) -> None:
 
 
 class FakeModel:
-    def __init__(self, responses: list[dict]) -> None:
+    """Scripted model: dict answers, or an exception to raise, in order.
+
+    An ``Exception`` entry is what lets a test reproduce a provider that kills
+    the richer attempt (the measured 502 in #518's real run) without any network.
+    """
+
+    def __init__(self, responses: list[object]) -> None:
         self.responses = list(responses)
         self.calls: list[tuple[str, str]] = []
 
     def answer_with_context(self, *, question: str, context: str, **kwargs) -> str:
         self.calls.append((question, context))
         response = self.responses.pop(0) if self.responses else self.responses[-1]
+        if isinstance(response, BaseException):
+            raise response
         return json.dumps(response, ensure_ascii=False)
 
 
-def _stub_model(monkeypatch: pytest.MonkeyPatch, responses: list[dict]) -> FakeModel:
+def _stub_model(monkeypatch: pytest.MonkeyPatch, responses: list[object]) -> FakeModel:
     model = FakeModel(responses)
     monkeypatch.setattr(model_access, "require_client", lambda **_kwargs: (model, "fake"))
     monkeypatch.setattr(
@@ -2073,6 +2082,120 @@ def test_both_attempts_failing_surfaces_the_provider_error(monkeypatch) -> None:
     assert excinfo.value.code == "PROVIDER_REQUEST_FAILED"
 
 
+def test_an_unreadable_answer_retries_the_contract_with_a_shorter_answer(monkeypatch) -> None:
+    """The 2026-12-12 real runs: the mechanism answer arrived as unreadable JSON.
+
+    Both runs recorded ``retry:invalid_model_response`` and served a steps panel,
+    so the reader lost the mechanism demo after one bad answer. A retry that
+    drops the contract cannot fix a reply that was too large to arrive whole: the
+    contract stays and the answer it asks for gets smaller.
+    """
+    from app.services import interactive_explainer_service as svc
+
+    prompts: list[str] = []
+
+    class _Client:
+        last_response_metadata = {
+            "finishReason": "length",
+            "tokenUsage": {"completion_tokens": 6000},
+        }
+
+        def answer_with_context(self, *, question: str, context: str, **kwargs) -> str:
+            prompts.append(question)
+            if len(prompts) == 1:
+                return '{"title": "三次握手", "summaryMarkdown": "双方交换'
+            return _model_json(MECHANISM_RESPONSE)
+
+    monkeypatch.setattr(svc.model_access, "require_client", lambda **_kwargs: (_Client(), "test"))
+
+    data = svc._call_model(
+        {"unit": {"title": "三次握手", "body": "材料"}, "materialScope": "material"},
+        force_interactive=False,
+        db_path=Path("unused.sqlite3"),
+    )
+
+    assert len(prompts) == 2, "one attempt, one retry: the count does not grow"
+    assert prompts[1] != prompts[0]
+    assert "mechanism" in prompts[1], "the retry keeps the contract"
+    assert "<=300 字" in prompts[1], "the retry bounds the answer"
+    assert "2..3 条" in prompts[1], "steps shrink with it"
+    assert data["demoShape"] == "mechanism"
+    assert data["demoFallbackReason"] is None
+
+
+def test_a_failed_answer_logs_the_providers_own_verdict(monkeypatch, caplog) -> None:
+    """Telling a cut-off answer from a broken one must not need a re-run (#522)."""
+    from app.services import interactive_explainer_service as svc
+
+    class _Client:
+        last_response_metadata = {
+            "finishReason": "length",
+            "tokenUsage": {"completion_tokens": 6000},
+        }
+
+        def answer_with_context(self, *, question: str, context: str, **kwargs) -> str:
+            return '{"title": "三次握手", "summaryMarkdown": "双方交换'
+
+    monkeypatch.setattr(svc.model_access, "require_client", lambda **_kwargs: (_Client(), "test"))
+
+    with caplog.at_level(logging.WARNING), pytest.raises(svc.ExplainerError):
+        svc._call_model(
+            {"unit": {"title": "三次握手", "body": "材料"}, "materialScope": "material"},
+            force_interactive=False,
+            db_path=Path("unused.sqlite3"),
+        )
+
+    assert "finish_reason=length" in caplog.text
+    assert "completion_tokens=6000" in caplog.text
+
+
+
+
+def test_a_failed_mechanism_attempt_is_recorded_as_the_rows_degradation(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    model = _stub_model(
+        monkeypatch,
+        [explainer.LLMRequestError("HTTP 502：Provider 请求失败。"), INTERACTIVE_RESPONSE],
+    )
+
+    result = explainer.get_or_generate_unit_explanation(
+        learning_unit_id=UNIT_ID, force_interactive=True, db_path=db_path
+    )
+
+    assert len(model.calls) == 2, "one mechanism attempt, one steps-only retry"
+    assert result["demoShape"] == "steps"
+    assert result["demoFallbackReason"] == "retry:provider"
+    document = result["artifact"]["document"]
+    assert document["demoFallbackReason"] == "retry:provider"
+
+
+def test_a_degraded_row_is_retried_on_the_next_explicit_request(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    model = _stub_model(
+        monkeypatch,
+        [
+            explainer.LLMRequestError("HTTP 502：Provider 请求失败。"),
+            INTERACTIVE_RESPONSE,
+            MECHANISM_RESPONSE,
+        ],
+    )
+
+    first = explainer.get_or_generate_unit_explanation(
+        learning_unit_id=UNIT_ID, force_interactive=True, db_path=db_path
+    )
+    assert first["demoShape"] == "steps"
+
+    second = explainer.get_or_generate_unit_explanation(
+        learning_unit_id=UNIT_ID, force_interactive=True, db_path=db_path
+    )
+    assert len(model.calls) == 3
+    assert second["status"] == "regenerated"
+    assert second["demoShape"] == "mechanism"
+    assert second["demoFallbackReason"] is None
+
+
 def test_explainer_asks_for_a_budget_big_enough_for_a_structured_answer(monkeypatch) -> None:
     """#438 soak: 6 of 11 real explainer calls came back truncated mid-JSON.
 
@@ -2111,11 +2234,13 @@ def test_explainer_asks_for_a_budget_big_enough_for_a_structured_answer(monkeypa
     assert model_budget.EXPLAINER.timeout_seconds >= 120
 
 
-def test_a_truncated_first_answer_still_degrades_to_steps(monkeypatch) -> None:
-    """A parse failure must join the same fallback as a client exception.
+def test_a_truncated_first_answer_retries_with_a_shorter_answer(monkeypatch) -> None:
+    """A parse failure retries exactly once, and the retry still owes a demo.
 
     #444 only retried on client exceptions, so the 6 truncated answers it met in
-    the soak still ended as a 502 for the user.
+    the soak still ended as a 502 for the user. The retry that fixes a truncated
+    answer is a smaller answer under the same contract; the model may still
+    answer ``steps``, and that stays an honest degradation with a reason.
     """
     from app.services import interactive_explainer_service as svc
 
@@ -2145,8 +2270,10 @@ def test_a_truncated_first_answer_still_degrades_to_steps(monkeypatch) -> None:
     )
 
     assert len(calls) == 2
-    assert "mechanism" not in calls[1]
+    assert "mechanism" in calls[1]
     assert data["title"] == "三次握手"
+    assert data["demoShape"] == "steps"
+    assert data["demoFallbackReason"] == "retry:invalid_model_response"
 
 
 # ---------------------------------------------------------------------------

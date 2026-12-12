@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import os
+import random
 import time
 from pathlib import Path
 
@@ -223,3 +224,129 @@ def test_temp_cleanup_ignores_unrelated_files() -> None:
 
     assert unrelated.read_text(encoding="utf-8") == "keep me"
     assert os.path.exists(unrelated)
+
+
+
+PROPERTY_SEED = 20261211
+
+
+class _FrozenClock:
+    """Stands in for the ``time`` module inside ``secret_store`` only."""
+
+    def __init__(self, now: float) -> None:
+        self._now = now
+
+    def time(self) -> float:
+        return self._now
+
+
+def _fail(property_name: str, case: object) -> None:
+    raise AssertionError(
+        f"property {property_name} violated · seed={PROPERTY_SEED} · case={case!r}"
+    )
+
+
+def _cleanup_cases(count: int = 16) -> list[dict]:
+    """Leftovers on both sides of the threshold, plus names that must not match."""
+
+    rng = random.Random(PROPERTY_SEED)
+    threshold = secret_store.STALE_TEMP_FILE_AGE_SECONDS
+    ages = (
+        0,
+        1,
+        threshold // 2,
+        threshold - 1,
+        threshold,
+        threshold + 1,
+        2 * threshold,
+        7 * threshold,
+    )
+    cases = []
+    for case_index in range(1, count + 1):
+        files = []
+        for age in rng.sample(ages, rng.randint(3, 5)):
+            files.append((age, f".secrets.json.{rng.randint(1000, 9999)}.tmp"))
+        extra = [
+            (rng.choice(ages), "secrets.json.4242.tmp"),
+            (rng.choice(ages), ".other.json.4242.tmp"),
+            (rng.choice(ages), ".secrets.json.tmp"),
+        ]
+        cases.append({"caseIndex": case_index, "tempFiles": files, "extra": extra})
+    return cases
+
+
+def _stale_temp_files(path: Path, entries: list[tuple[float, str]], frozen: float) -> None:
+    for age, name in entries:
+        leftover = path.parent / name
+        leftover.write_text('{"schemaVersion": 1, "partial": ', encoding="utf-8", newline="\n")
+        stamp = frozen - age
+        os.utime(leftover, (stamp, stamp))
+
+
+def test_temp_cleanup_reclaims_only_what_is_past_the_safety_window(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A temp file is removed exactly when its age reaches the threshold."""
+
+    frozen = 1_800_000_000.0
+    threshold = secret_store.STALE_TEMP_FILE_AGE_SECONDS
+    monkeypatch.setattr(secret_store, "time", _FrozenClock(frozen))
+    kept = removed = 0
+
+    for case in _cleanup_cases():
+        target = tmp_path / f"case-{case['caseIndex']}" / "secrets.json"
+        target.parent.mkdir(parents=True)
+        _stale_temp_files(target, case["tempFiles"], frozen)
+        _stale_temp_files(target, case["extra"], frozen)
+
+        secret_store._cleanup_stale_temp_files(target)
+
+        for age, name in case["tempFiles"]:
+            exists = (target.parent / name).exists()
+            should_remove = frozen - age <= frozen - threshold
+            if exists == should_remove:
+                _fail(
+                    "a temp file is reclaimed exactly at the age threshold",
+                    {**case, "age": age, "name": name, "threshold": threshold,
+                     "exists": exists},
+                )
+            kept += 0 if should_remove else 1
+            removed += 1 if should_remove else 0
+        for age, name in case["extra"]:
+            if not (target.parent / name).exists():
+                _fail(
+                    "only .<name>.*.tmp siblings are candidates",
+                    {**case, "age": age, "name": name},
+                )
+
+    if not kept or not removed:
+        raise AssertionError(
+            f"property domain is vacuous · seed={PROPERTY_SEED} · kept={kept} removed={removed}"
+        )
+
+
+def test_save_secret_applies_the_same_window(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The write-path cleanup is where the rule runs, not only a helper call."""
+
+    frozen = 1_800_000_000.0
+    threshold = secret_store.STALE_TEMP_FILE_AGE_SECONDS
+    monkeypatch.setattr(secret_store, "time", _FrozenClock(frozen))
+
+    for case in _cleanup_cases(count=8):
+        target = tmp_path / f"save-{case['caseIndex']}" / "secrets.json"
+        target.parent.mkdir(parents=True)
+        _stale_temp_files(target, case["tempFiles"], frozen)
+
+        secret_store.save_secret(target, "sk-property-secret", TARGET)
+
+        for age, name in case["tempFiles"]:
+            exists = (target.parent / name).exists()
+            should_remove = frozen - age <= frozen - threshold
+            if exists == should_remove:
+                _fail(
+                    "save_secret reclaims exactly past the threshold",
+                    {**case, "age": age, "name": name, "threshold": threshold,
+                     "exists": exists},
+                )
+        if secret_store.load_secret(target) != "sk-property-secret":
+            _fail("the save still commits its own secret", case)
