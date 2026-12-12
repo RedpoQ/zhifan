@@ -207,8 +207,6 @@ def test_a_chinese_name_is_saved_with_an_ascii_location(db_path: Path, tmp_path:
     assert followed.json()["providerId"] == "本机网关"
     assert followed.json()["name"] == "本机网关"
 
-    # The reported failure was a lie: the row exists, so a retry collides
-    # instead of creating a second provider.
     duplicate = client.post("/api/agent/providers", json=body)
     assert duplicate.status_code == 409
     listed = client.get("/api/agent/providers").json()["providers"]

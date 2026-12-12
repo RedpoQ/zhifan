@@ -981,8 +981,6 @@ def create_provider(request: ProviderRequest, response: Response) -> dict[str, o
         created = service.create(_draft(provider_id, request))
     except AgentError as exc:
         raise _http_error(exc) from exc
-    # The id keeps the characters of the name, so a non-ASCII name cannot go into
-    # a header verbatim (latin-1 only) and would fail *after* the row is committed.
     response.headers["Location"] = f"/api/agent/providers/{quote(created.id, safe='')}"
     return _provider_view(created.id)
 
