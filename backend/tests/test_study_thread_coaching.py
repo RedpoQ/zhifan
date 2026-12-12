@@ -135,6 +135,183 @@ def test_parse_structured_pack_accepts_questions_and_question_aliases() -> None:
     assert parsed["items"][1]["options"][0]["key"] == "A"
 
 
+def test_parse_structured_pack_accepts_multiple_correct_options() -> None:
+    """A multiple choice keeps its own correct-count rule, not the single one."""
+
+    reply = json.dumps(
+        {
+            "hint": "",
+            "items": [
+                {
+                    "kind": "multiple_choice",
+                    "prompt": "哪些步骤属于三次握手？",
+                    "options": [
+                        {"key": "A", "label": "SYN", "isCorrect": True, "explanation": "第一步。"},
+                        {"key": "B", "label": "SYN-ACK", "isCorrect": True, "explanation": "第二步。"},
+                        {"key": "C", "label": "断链", "isCorrect": False, "explanation": "不是握手。"},
+                    ],
+                }
+            ],
+        },
+        ensure_ascii=False,
+    )
+
+    parsed = study_thread_coaching.parse_structured_pack(reply)
+
+    [item] = parsed["items"]
+    assert item["kind"] == "multiple_choice"
+    assert [option["key"] for option in item["options"] if option["isCorrect"]] == [
+        "A",
+        "B",
+    ]
+
+
+def test_parse_structured_pack_refuses_a_single_answer_multiple_choice() -> None:
+    reply = json.dumps(
+        {
+            "hint": "",
+            "items": [
+                {
+                    "kind": "multiple_choice",
+                    "prompt": "哪些步骤属于三次握手？",
+                    "options": [
+                        {"key": "A", "label": "SYN", "isCorrect": True, "explanation": "第一步。"},
+                        {"key": "B", "label": "断链", "isCorrect": False, "explanation": "不是握手。"},
+                    ],
+                }
+            ],
+        },
+        ensure_ascii=False,
+    )
+
+    with pytest.raises(LLMResponseError) as excinfo:
+        study_thread_coaching.parse_structured_pack(reply)
+
+    assert "多选题至少需要两个正确答案" in str(excinfo.value)
+
+
+def test_parse_structured_pack_accepts_a_short_answer_without_options() -> None:
+    """The reference is the item's standard; there is no option set to judge."""
+
+    reply = json.dumps(
+        {
+            "hint": "",
+            "items": [
+                {
+                    "kind": "short_answer",
+                    "prompt": "用自己的话说明三次握手为什么不安全。",
+                    "answer": "没有证书校验时，中间人可以冒充双方。",
+                    "noteTakeaway": "握手本身不提供身份验证。",
+                }
+            ],
+        },
+        ensure_ascii=False,
+    )
+
+    parsed = study_thread_coaching.parse_structured_pack(reply)
+
+    [item] = parsed["items"]
+    assert item == {
+        "kind": "short_answer",
+        "prompt": "用自己的话说明三次握手为什么不安全。",
+        "answer": "没有证书校验时，中间人可以冒充双方。",
+        "noteTakeaway": "握手本身不提供身份验证。",
+    }
+    assert "options" not in item
+
+
+def test_parse_structured_pack_refuses_a_short_answer_without_reference() -> None:
+    reply = json.dumps(
+        {
+            "hint": "",
+            "items": [
+                {
+                    "kind": "short_answer",
+                    "prompt": "用自己的话说明三次握手为什么不安全。",
+                    "answer": "   ",
+                }
+            ],
+        },
+        ensure_ascii=False,
+    )
+
+    with pytest.raises(LLMResponseError) as excinfo:
+        study_thread_coaching.parse_structured_pack(reply)
+
+    assert "参考要点" in str(excinfo.value)
+
+
+def test_the_pack_prompt_renders_the_composition_owners_bounds(monkeypatch) -> None:
+    """One owner for kinds and item bounds: the prompt only renders them."""
+
+    from app.services import study_thread_pack_items as pack_items
+
+    client = RecordingClient(
+        json.dumps(
+            {
+                "hint": "",
+                "items": [
+                    {
+                        "kind": "true_false",
+                        "prompt": "三次握手同步双方 ISN。",
+                        "options": [
+                            {"key": "true", "label": "正确", "explanation": "资料。", "isCorrect": True},
+                            {"key": "false", "label": "错误", "explanation": "资料。", "isCorrect": False},
+                        ],
+                    },
+                    {
+                        "kind": "single_choice",
+                        "prompt": "省掉第三次握手缺什么确认？",
+                        "options": [
+                            {"key": "A", "label": "自己的 ISN", "explanation": "资料。", "isCorrect": True},
+                            {"key": "B", "label": "对端可达", "explanation": "资料。", "isCorrect": False},
+                        ],
+                    },
+                ],
+            },
+            ensure_ascii=False,
+        )
+    )
+    captured: dict[str, str] = {}
+
+    def answer_with_context(*, question: str, context: str, **kwargs) -> str:
+        captured["question"] = question
+        return client.output
+
+    client.answer_with_context = answer_with_context
+    monkeypatch.setattr(
+        study_thread_coaching, "require_client", lambda **_kwargs: (client, "fixture")
+    )
+
+    study_thread_coaching.generate_structured_pack(
+        {"task": "理解三次握手", "sourceText": "资料正文", "noteDraft": ""}
+    )
+
+    question = captured["question"]
+    assert f"{pack_items.MIN_PACK_ITEMS}~{pack_items.MAX_PACK_ITEMS} 道题" in question
+    for kind in pack_items.PACK_KINDS:
+        assert f'kind="{kind}"' in question
+
+
+def test_pack_kind_label_and_rule_tables_cover_the_admitted_kinds() -> None:
+    """题型的准入清单与两张提示词查表必须是同一组 key。
+
+    `PACK_KINDS` 是准入的唯一清单，`_PACK_KIND_LABELS` / `_PACK_KIND_RULES` 是提示词
+    用的两张查表。新增一种题型时只改准入清单也能「通过」：出题提示词要么在拼装时
+    `KeyError`，要么静默少一段说明——两种都不会让别的用例变红。所以这里直接比集合。
+    """
+
+    from app.services import study_thread_pack_items as pack_items
+
+    admitted = set(pack_items.PACK_KINDS)
+    assert set(study_thread_coaching._PACK_KIND_LABELS) == admitted
+    assert set(study_thread_coaching._PACK_KIND_RULES) == admitted
+    assert set(pack_items.JUDGED_PACK_KINDS) <= admitted
+    for kind in admitted:
+        assert study_thread_coaching._PACK_KIND_LABELS[kind].strip()
+        assert study_thread_coaching._PACK_KIND_RULES[kind].strip()
+
+
 def test_generated_pack_asks_for_a_literal_shape_example(monkeypatch) -> None:
     """提示词必须给出字面示例：只说 items/prompt 时模型会换成自己的形状。"""
 

@@ -49,7 +49,12 @@ from app.services.agent.runtime_adapter import (
     RuntimeConfigSnapshot,
     RuntimeStartError,
 )
-from app.services.provider_headers import DEFAULT_SESSION_PREFIX, request_headers
+from app.services.provider_headers import (
+    DEFAULT_SESSION_PREFIX,
+    KEYLESS_AUTH_PLACEHOLDER,
+    keyless_auth_headers,
+    request_headers,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -71,10 +76,7 @@ DSH_API_BY_PROTOCOL: Mapping[str, str] = {
 #: A keyless provider (local gateway) still has to satisfy pi-ai's request-auth
 #: assertion, which accepts only a real key or one of three auth headers
 #: (verified in the bundled runtime: ``assertRequestAuth`` / ``hasRequestAuth``).
-#: The runtime therefore carries this fixed, non-secret placeholder - never a
-#: user key, never an empty value. See the ADR and report for the deviation from
 #: "send no auth header at all".
-KEYLESS_AUTH_PLACEHOLDER = "none"
 
 CREDENTIAL_ENV_PREFIX = "ZHIFAN_RUN_KEY_"
 PATCH_FILENAME = "provider.patch.yml"
@@ -216,7 +218,7 @@ def dsh_provider_patch(
     if env_name is not None:
         lines.append(f"        apiKeyEnv: {env_name}")
     else:
-        headers["authorization"] = KEYLESS_AUTH_PLACEHOLDER
+        headers.update(keyless_auth_headers())
     # Which fixed headers a request carries is owned by ``provider_headers``;
     # this function only supplies the conversation (or this run) it has.
     #

@@ -27,15 +27,117 @@ from app.services.study_thread_common import StudyThreadError
 
 PACK_KIND_TRUE_FALSE = "true_false"
 PACK_KIND_SINGLE_CHOICE = "single_choice"
-PACK_KINDS: tuple[str, ...] = (PACK_KIND_TRUE_FALSE, PACK_KIND_SINGLE_CHOICE)
+PACK_KIND_MULTIPLE_CHOICE = "multiple_choice"
+PACK_KIND_SHORT_ANSWER = "short_answer"
+PACK_KINDS: tuple[str, ...] = (
+    PACK_KIND_TRUE_FALSE,
+    PACK_KIND_SINGLE_CHOICE,
+    PACK_KIND_MULTIPLE_CHOICE,
+    PACK_KIND_SHORT_ANSWER,
+)
+JUDGED_PACK_KINDS: tuple[str, ...] = (
+    PACK_KIND_TRUE_FALSE,
+    PACK_KIND_SINGLE_CHOICE,
+    PACK_KIND_MULTIPLE_CHOICE,
+)
 PACK_TRUE_LABEL = "正确"
 PACK_FALSE_LABEL = "错误"
+
+MIN_PACK_ITEMS = 2
+MAX_PACK_ITEMS = 4
 
 MAX_PACK_HINT_CHARS = 800
 MAX_PACK_PROMPT_CHARS = 800
 MAX_PACK_OPTION_LABEL_CHARS = 400
 MAX_PACK_EXPLANATION_CHARS = 1200
 MAX_PACK_TAKEAWAY_CHARS = 800
+MAX_PACK_ANSWER_CHARS = 1200
+
+
+def _composition_error(message: str) -> StudyThreadError:
+    return StudyThreadError("MODEL_GENERATION_FAILED", message, 503)
+
+
+def _takeaway(raw_item: Mapping[str, Any]) -> str | None:
+    takeaway = (raw_item.get("noteTakeaway") or "").strip()
+    return takeaway[:MAX_PACK_TAKEAWAY_CHARS] or None
+
+
+def _closed_options(
+    *, kind: str, raw_item: Mapping[str, Any]
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """Freeze one closed-option item's options and its correct keys.
+
+    Every rule here is a way the item could stop being judgeable, so it is
+    enforced at admission rather than discovered at submission: two options are
+    the minimum a choice needs, a judgment is exactly the 正确/错误 pair, single
+    choice has exactly one correct option, and multiple choice needs at least two
+    so "pick the second one as well" is not a single-choice question in disguise.
+    """
+    options: list[dict[str, Any]] = []
+    seen_keys: set[str] = set()
+    seen_labels: set[str] = set()
+    correct_keys: list[str] = []
+    for raw_option in raw_item.get("options") or []:
+        key = str(raw_option.get("key") or "").strip()
+        label = str(raw_option.get("label") or "").strip()[
+            :MAX_PACK_OPTION_LABEL_CHARS
+        ]
+        explanation = str(raw_option.get("explanation") or "").strip()[
+            :MAX_PACK_EXPLANATION_CHARS
+        ]
+        is_correct = bool(raw_option.get("isCorrect"))
+        if not key or not label or not explanation:
+            raise _composition_error("题包选项缺少 key/label/explanation。")
+        if key in seen_keys:
+            raise _composition_error("题包选项 key 不能重复。")
+        seen_keys.add(key)
+        if is_correct:
+            correct_keys.append(key)
+        if kind == PACK_KIND_TRUE_FALSE:
+            label = PACK_TRUE_LABEL if key == "true" else PACK_FALSE_LABEL
+        if label in seen_labels:
+            raise _composition_error("题包选项 label 不能重复。")
+        seen_labels.add(label)
+        options.append(
+            {
+                "key": key,
+                "label": label,
+                "isCorrect": is_correct,
+                "explanation": explanation,
+            }
+        )
+    if len(options) < 2:
+        raise _composition_error("题包题目至少需要两个选项。")
+    if kind == PACK_KIND_TRUE_FALSE:
+        if set(seen_keys) != {"true", "false"}:
+            raise _composition_error("判断题的选项 key 必须是 true/false。")
+        if len(correct_keys) != 1:
+            raise _composition_error("判断题必须恰好有一个正确答案。")
+    elif kind == PACK_KIND_SINGLE_CHOICE:
+        if len(correct_keys) != 1:
+            raise _composition_error("单选题必须恰好有一个正确答案。")
+    else:
+        if len(correct_keys) < 2:
+            raise _composition_error("多选题至少需要两个正确答案。")
+        if len(options) - len(correct_keys) < 1:
+            raise _composition_error("多选题至少需要一个错误选项。")
+    return options, correct_keys
+
+
+def _short_answer_reference(raw_item: Mapping[str, Any]) -> str:
+    """The frozen reference answer a short-answer item must carry.
+
+    Without it the item would ask for prose and then have nothing to check
+    against; a prompt that cannot be checked is refused at admission instead of
+    being delivered as if it could be.
+    """
+    if raw_item.get("options") not in (None, []):
+        raise _composition_error("简答题不能带选项。")
+    answer = str(raw_item.get("answer") or "").strip()[:MAX_PACK_ANSWER_CHARS]
+    if not answer:
+        raise _composition_error("简答题必须给出参考要点（answer）。")
+    return answer
 
 
 def normalize_pack(
@@ -43,9 +145,10 @@ def normalize_pack(
 ) -> dict[str, Any]:
     """Freeze a model pack into the persisted shape with stable ids.
 
-    Enforces the composition contract here (one ``true_false`` plus one or two
-    ``single_choice``) and assigns the item/question/card ids deterministically
-    from the cache fingerprint so a cache hit returns the same pack.
+    Enforces the composition contract here (2–4 items; at most one judgment; at
+    least one app-judged choice item) and assigns the item/question/card ids
+    deterministically from the cache fingerprint so a cache hit returns the same
+    pack.
     """
     hint = raw.get("hint") or ""
     if not isinstance(hint, str):
@@ -54,104 +157,42 @@ def normalize_pack(
 
     raw_items = raw.get("items")
     if not isinstance(raw_items, list) or not raw_items:
-        raise StudyThreadError(
-            "MODEL_GENERATION_FAILED", "模型没有返回题包题目，请重新生成。", 503
+        raise _composition_error("模型没有返回题包题目，请重新生成。")
+    if not MIN_PACK_ITEMS <= len(raw_items) <= MAX_PACK_ITEMS:
+        raise _composition_error(
+            f"题包必须包含 {MIN_PACK_ITEMS}～{MAX_PACK_ITEMS} 道题，请重新生成。"
         )
-    true_false = [item for item in raw_items if item.get("kind") == PACK_KIND_TRUE_FALSE]
-    single_choice = [
-        item for item in raw_items if item.get("kind") == PACK_KIND_SINGLE_CHOICE
-    ]
-    if len(true_false) != 1 or not 1 <= len(single_choice) <= 2:
-        raise StudyThreadError(
-            "MODEL_GENERATION_FAILED",
-            "题包必须恰好包含 1 道判断题和 1～2 道单选题，请重新生成。",
-            503,
-        )
-    if len(true_false) + len(single_choice) != len(raw_items):
-        raise StudyThreadError(
-            "MODEL_GENERATION_FAILED", "题包包含不受支持的题型，请重新生成。", 503
+    if any(item.get("kind") not in PACK_KINDS for item in raw_items):
+        raise _composition_error("题包包含不受支持的题型，请重新生成。")
+    kinds = [str(item["kind"]) for item in raw_items]
+    if kinds.count(PACK_KIND_TRUE_FALSE) > 1:
+        raise _composition_error("题包最多包含 1 道判断题，请重新生成。")
+    if not any(kind in JUDGED_PACK_KINDS for kind in kinds):
+        raise _composition_error(
+            "题包至少要包含 1 道判断题、单选题或多选题，请重新生成。"
         )
 
-    ordered = true_false + single_choice
     items: list[dict[str, Any]] = []
-    for index, raw_item in enumerate(ordered, start=1):
-        kind = raw_item["kind"]
+    for index, raw_item in enumerate(raw_items, start=1):
+        kind = str(raw_item["kind"])
         prompt = str(raw_item["prompt"] or "").strip()[:MAX_PACK_PROMPT_CHARS]
         if not is_independent_text_stem(question_type="single_choice", stem=prompt):
-            raise StudyThreadError(
-                "MODEL_GENERATION_FAILED",
-                "题面必须自包含，不能包含“请选择/下列/选项/哪一项”等选择措辞。",
-                503,
+            raise _composition_error(
+                "题面必须自包含，不能包含“请选择/下列/选项/哪一项”等选择措辞。"
             )
-        options: list[dict[str, Any]] = []
-        seen_keys: set[str] = set()
-        seen_labels: set[str] = set()
-        correct_keys: list[str] = []
-        for raw_option in raw_item.get("options") or []:
-            key = str(raw_option.get("key") or "").strip()
-            label = str(raw_option.get("label") or "").strip()[
-                :MAX_PACK_OPTION_LABEL_CHARS
-            ]
-            explanation = str(raw_option.get("explanation") or "").strip()[
-                :MAX_PACK_EXPLANATION_CHARS
-            ]
-            is_correct = bool(raw_option.get("isCorrect"))
-            if not key or not label or not explanation:
-                raise StudyThreadError(
-                    "MODEL_GENERATION_FAILED", "题包选项缺少 key/label/explanation。", 503
-                )
-            if key in seen_keys:
-                raise StudyThreadError(
-                    "MODEL_GENERATION_FAILED", "题包选项 key 不能重复。", 503
-                )
-            seen_keys.add(key)
-            if is_correct:
-                correct_keys.append(key)
-            if kind == PACK_KIND_TRUE_FALSE:
-                label = PACK_TRUE_LABEL if key == "true" else PACK_FALSE_LABEL
-            # The stored label *is* the choice the learner picks from, so two
-            # options that store the same one are one choice rendered twice and
-            # nothing downstream can tell them apart (#537). Checked after the
-            # judgment pair is forced above, so a fixed ``正确``/``错误`` pair never
-            # trips it. Labels that differ only in whitespace are *not* this
-            # rule: they stay distinguishable as stored text and are refused by
-            # name when a typed answer has to resolve one of them.
-            if label in seen_labels:
-                raise StudyThreadError(
-                    "MODEL_GENERATION_FAILED", "题包选项 label 不能重复。", 503
-                )
-            seen_labels.add(label)
-            options.append(
-                {
-                    "key": key,
-                    "label": label,
-                    "isCorrect": is_correct,
-                    "explanation": explanation,
-                }
-            )
-        if len(options) < 2:
-            raise StudyThreadError(
-                "MODEL_GENERATION_FAILED", "题包题目至少需要两个选项。", 503
-            )
-        if len(correct_keys) != 1:
-            raise StudyThreadError(
-                "MODEL_GENERATION_FAILED", "题包题目必须恰好有一个正确答案。", 503
-            )
-        if kind == PACK_KIND_TRUE_FALSE and set(seen_keys) != {"true", "false"}:
-            raise StudyThreadError(
-                "MODEL_GENERATION_FAILED", "判断题的选项 key 必须是 true/false。", 503
-            )
-        takeaway = (raw_item.get("noteTakeaway") or "").strip()
-        items.append(
-            {
-                "itemId": f"{pack_id}-item-{index}",
-                "questionId": f"{pack_id}-q-{index}",
-                "kind": kind,
-                "prompt": prompt,
-                "options": options,
-                "noteTakeaway": takeaway[:MAX_PACK_TAKEAWAY_CHARS] or None,
-            }
-        )
+        item: dict[str, Any] = {
+            "itemId": f"{pack_id}-item-{index}",
+            "questionId": f"{pack_id}-q-{index}",
+            "kind": kind,
+            "prompt": prompt,
+            "noteTakeaway": _takeaway(raw_item),
+        }
+        if kind == PACK_KIND_SHORT_ANSWER:
+            item["answer"] = _short_answer_reference(raw_item)
+        else:
+            options, _ = _closed_options(kind=kind, raw_item=raw_item)
+            item["options"] = options
+        items.append(item)
     return {
         "packId": pack_id,
         "threadId": thread_id,
@@ -172,7 +213,6 @@ def normalize_pack(
 #: | ``packId``/``threadId``/``unitId`` | yes | identity the submit call and the UI label need; answers nothing |
 #: | ``hint``                    | yes       | the pre-answer nudge the learner may spend; using it is recorded as ``hintUsed``, so it cannot state the answer |
 #: | ``itemId``/``questionId`` | yes | identity the submit call sends back; answers nothing |
-#: | ``kind``                    | yes       | chooses the input control (true/false vs single choice) |
 #: | ``prompt``                  | yes       | the question itself; the item is what the answer answers |
 #: | ``options[].key``           | yes       | the value the submit call sends back |
 #: | ``options[].label``         | yes       | the choice text; without ``isCorrect`` the correct one is indistinguishable |
@@ -208,7 +248,7 @@ def pack_learner_delivery(pack: Mapping[str, Any]) -> dict[str, Any]:
                 "prompt": str(item["prompt"]),
                 "options": [
                     {"key": str(option["key"]), "label": str(option["label"])}
-                    for option in item["options"]
+                    for option in item.get("options") or []
                 ],
             }
             for item in pack["items"]
@@ -217,98 +257,168 @@ def pack_learner_delivery(pack: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _pack_item_instrument(item: Mapping[str, Any]) -> ChoiceInstrument | None:
+    interaction_mode = (
+        PACK_KIND_MULTIPLE_CHOICE
+        if str(item["kind"]) == PACK_KIND_MULTIPLE_CHOICE
+        else PACK_KIND_SINGLE_CHOICE
+    )
     return instrument_from_metadata(
         {
-            "interactionMode": "single_choice",
+            "interactionMode": interaction_mode,
             "options": [
                 {"key": str(option["key"]), "text": str(option["label"])}
-                for option in item["options"]
+                for option in item.get("options") or []
             ],
         }
+    )
+
+
+def _closed_question(item: Mapping[str, Any], *, unit_id: str, content_revision_id: str):
+    options = [
+        {"key": str(o["key"]), "text": str(o["label"])}
+        for o in item.get("options") or []
+    ]
+    correct = [o for o in item.get("options") or [] if o["isCorrect"]]
+    kind = str(item["kind"])
+    question_type = (
+        "multiple_choice" if kind == PACK_KIND_MULTIPLE_CHOICE else "single_choice"
+    )
+    return question_service.GeneratedQuestion(
+        id=str(item["questionId"]),
+        learning_unit_id=unit_id,
+        type=question_type,
+        stem=str(item["prompt"]),
+        answer="\n".join(str(o["label"]) for o in correct),
+        explanation="\n".join(str(o["explanation"]) for o in correct),
+        source_refs=[],
+        interaction_mode=question_type,
+        options=options,
+        correct_answers=[str(o["key"]) for o in correct],
+        distractors=[str(o["key"]) for o in item.get("options") or [] if not o["isCorrect"]],
+        evaluation={"rubric": "按冻结选项集判题，零模型调用。"},
+        difficulty="L2",
+        content_revision_id=content_revision_id,
+        generation_path="structured_practice_pack",
+        objective_version_id=None,
+    )
+
+
+def _short_answer_question(
+    item: Mapping[str, Any], *, unit_id: str, content_revision_id: str
+):
+    """One short-answer prompt, stored as the explicitly unjudged question type.
+
+    ``open_discussion`` is the product's existing way of saying "this prompt is
+    not compared": the answer owner records the text with ``result=unknown``,
+    ``counts_toward_review`` excludes it from review evidence, and no weakness is
+    invented. The pack therefore adds no second judging rule — it uses the one
+    that already exists for exactly this shape.
+    """
+    reference = str(item["answer"])
+    return question_service.GeneratedQuestion(
+        id=str(item["questionId"]),
+        learning_unit_id=unit_id,
+        type="open_discussion",
+        stem=str(item["prompt"]),
+        answer=reference,
+        explanation=reference,
+        source_refs=[],
+        interaction_mode="text",
+        options=[],
+        correct_answers=[],
+        distractors=[],
+        evaluation={"rubric": "简答题只有冻结参考要点，提交后不自动判定。"},
+        difficulty="L2",
+        content_revision_id=content_revision_id,
+        generation_path="structured_practice_pack",
+        objective_version_id=None,
     )
 
 
 def pack_to_questions(
     pack: Mapping[str, Any], *, unit_id: str, content_revision_id: str
 ) -> list[Any]:
-    """Map each pack item to a persisted single-choice Question row.
+    """Map each pack item to a persisted Question row the answer owner can judge.
 
-    Both ``true_false`` and ``single_choice`` are stored as ``single_choice``
-    questions (with ``true``/``false`` or ``A``/``B`` keys): the learner sees the
-    pack's own ``kind`` and labels, and the Question row is the closed-option
-    standard the answer owner judges against without a model call.
+    Closed items keep the pack's own options and labels; the Question row is the
+    closed-option standard the answer owner judges against without a model call.
+    A short answer keeps its frozen reference as the row's answer and is stored as
+    ``open_discussion`` so nothing downstream claims it was judged.
     """
     questions: list[Any] = []
     for item in pack["items"]:
-        options = [{"key": str(o["key"]), "text": str(o["label"])} for o in item["options"]]
-        correct = next(o for o in item["options"] if o["isCorrect"])
-        questions.append(
-            question_service.GeneratedQuestion(
-                id=str(item["questionId"]),
-                learning_unit_id=unit_id,
-                type="single_choice",
-                stem=str(item["prompt"]),
-                answer=str(correct["label"]),
-                explanation=str(correct["explanation"]),
-                source_refs=[],
-                interaction_mode="single_choice",
-                options=options,
-                correct_answers=[str(correct["key"])],
-                distractors=[
-                    str(o["key"]) for o in item["options"] if not o["isCorrect"]
-                ],
-                evaluation={"rubric": "按冻结选项集判题，零模型调用。"},
-                difficulty="L2",
-                content_revision_id=content_revision_id,
-                generation_path="structured_practice_pack",
-                objective_version_id=None,
+        if str(item["kind"]) == PACK_KIND_SHORT_ANSWER:
+            questions.append(
+                _short_answer_question(
+                    item, unit_id=unit_id, content_revision_id=content_revision_id
+                )
             )
-        )
+        else:
+            questions.append(
+                _closed_question(
+                    item, unit_id=unit_id, content_revision_id=content_revision_id
+                )
+            )
     return questions
+
+
+SHORT_ANSWER_NOT_JUDGED = "pack_short_answer_reference_only_v1"
 
 
 def submit_pack_answer_in_tx(
     conn: sqlite3.Connection,
     *,
     item: Mapping[str, Any],
-    selected_key: str,
+    selected_keys: tuple[str, ...],
+    text: str,
     hint_used: bool,
     idempotency_key: str,
     timestamp: str,
 ) -> answer_service.AnswerResult | None:
     """Judge one pack item through the answer owner, in the caller's transaction.
 
-    The Attempt and (on wrong/hint) the weakness row commit with the receipt, or
-    all roll back. Zero model call: the standard is the frozen option set.
+    A closed item is judged against its frozen option set (one key for judgment /
+    single choice, several for multiple choice). A short-answer item submits its
+    text and is recorded as unjudged — the receipt carries the frozen reference
+    beside it. Either way the Attempt and (on wrong/hint) the weakness row commit
+    with the receipt, or all roll back, and no model call is made.
     """
-    instrument = _pack_item_instrument(item)
-    if instrument is None:
+    is_short_answer = str(item["kind"]) == PACK_KIND_SHORT_ANSWER
+    instrument = None if is_short_answer else _pack_item_instrument(item)
+    if not is_short_answer and instrument is None:
         raise StudyThreadError(
             "INVALID_RESPONSE", "题包选项无法形成判题标准。", 422
+        )
+    payload: dict[str, Any] = {
+        "source": "study_thread_practice_pack",
+        "itemId": str(item["itemId"]),
+        "questionId": str(item["questionId"]),
+    }
+    if is_short_answer:
+        payload["text"] = text
+        payload["criterion"] = SHORT_ANSWER_NOT_JUDGED
+        selection = None
+    else:
+        payload["selectedOptionKeys"] = list(selected_keys)
+        selection = answer_service.ChoiceSelection(
+            selected_keys=selected_keys,
+            binding=instrument,
+            artifact_id=str(item["itemId"]),
+            revision=1,
+            component_id=str(item["itemId"]),
         )
     try:
         return answer_service.submit_answer_in_connection(
             conn,
             str(item["questionId"]),
             "",
-            answer_payload={
-                "source": "study_thread_practice_pack",
-                "itemId": str(item["itemId"]),
-                "questionId": str(item["questionId"]),
-                "selectedOptionKeys": [selected_key],
-            },
+            answer_payload=payload,
             timestamp=timestamp,
             # One attempt per client submission: the submit receipt is the retry
             # boundary, and the service rejects a fresh key for an answered item.
             idempotency_key=f"pack:{idempotency_key}",
             hint_used=hint_used,
-            choice_selection=answer_service.ChoiceSelection(
-                selected_keys=(selected_key,),
-                binding=instrument,
-                artifact_id=str(item["itemId"]),
-                revision=1,
-                component_id=str(item["itemId"]),
-            ),
+            choice_selection=selection,
         )
     except answer_service.ChoiceEvidenceRefused as exc:
         raise StudyThreadError(

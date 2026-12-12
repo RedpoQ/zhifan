@@ -72,7 +72,10 @@ const pending = new Map()
 const FROZEN_TEXT = '三个必要条件：定义域、对应法则、值域。'
 const WRONG_TEXT = '这是与冻结判据无关的一句话。'
 // 已经在使用的浏览器检查占着这个允许的 CORS 来源：本脚本挑空闲的一个。
-const WEB_PORT_CANDIDATES = [4173, 4174]
+// 回退必须是后端 `allow_origins` 里真实存在的来源（5174），不能顺手写成 4174：
+// 那不在允许列表里，浏览器会把每个 `/api` 响应按跨源拦掉，驱动只会停在
+// 「Timed out: thread route」，看起来像应用坏了。5173 保留给人工验收。
+const WEB_PORT_CANDIDATES = [4173, 5174]
 
 function start(command, args, cwd, env = process.env) {
   const child = spawn(command, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] })

@@ -232,8 +232,12 @@ ReviewTask V1 只支持 `review_learning_unit`。状态只允许
 - `model_access.py` 从持久化 provider 行与选中项解析模型和凭据。能认证的所选 provider
   可以供直接模型调用使用，无需装配 Agent runtime。
 - 允许无 Key 的 provider 发送与 Agent run 路径相同的固定非密占位符
-  （`run_credential_delivery.KEYLESS_AUTH_PLACEHOLDER`）。需要但缺少 Key、存储引用无效或文件
-  不可读时返回 `no_credential`。
+  （`provider_headers.KEYLESS_AUTH_PLACEHOLDER`，由 `provider_headers.keyless_auth_headers()`
+  给出）。设置页的连接探测与 Agent run 必须是同一个值：否则「测试连接通过」与侧栏对话 401 会
+  同时成立（#695）。直连调用保留自己的既有投递（`Authorization: Bearer <占位符>`，
+  `model_access` + `llm_client`）：它在 #695 之前可用，且把可用路径改成另一个头会让「接受无认证
+  头、拒绝占位头」的网关退化，因此不改；该值由测试钉住。需要但缺少 Key、存储引用无效或文件不可读
+  时返回 `no_credential`。
 - 单选中的既有规则同样适用：只有一个 provider 且未显式选择时用它；多个且未选中是
   `no_active_provider`（不按 id 顺序猜）。
 - 旧码值 `AI_DISABLED` / `API_KEY_MISSING` / `PROVIDER_NOT_CONFIGURED` /

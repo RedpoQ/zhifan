@@ -1,11 +1,12 @@
 """Observation facts must not turn non-performance into remediation."""
 import json
+import random
 
 import pytest
 
 from tests.legacy_review_fixtures import snapshot, seed_validation
 from app.services import answer_service
-from app.storage import database, init_database, list_answer_attempts
+from app.storage import database, init_database, insert_answer_attempt, list_answer_attempts
 from app.storage.history import upgrade_observation_context, learner_observation
 from tests.test_review_validation import _api_database, _seed_awaiting_task, _seed_unanswered_question, client
 
@@ -269,3 +270,87 @@ def test_unknown_ordinary_submission_does_not_reopen_validated_task():
     assert unknown['weaknessItemId'] is None
     assert _row('review_tasks', task) == before_task
     assert _row('weakness_items', weakness) == before_weakness
+
+
+
+PROPERTY_SEED = 20261211
+
+TIMESTAMPS = (
+    "2026-10-05T00:00:00+00:00",
+    "2026-10-05T00:00:01+00:00",
+    "2026-10-05T00:00:02+00:00",
+)
+
+
+def _fail(property_name: str, case: object) -> None:
+    raise AssertionError(
+        f"property {property_name} violated · seed={PROPERTY_SEED} · case={case!r}"
+    )
+
+
+def _attempt_cases(count: int = 6) -> list[dict]:
+    """Random UUID-shaped ids, insertion order, and a timestamp per attempt."""
+
+    rng = random.Random(PROPERTY_SEED)
+    cases = []
+    for case_index in range(1, count + 1):
+        size = rng.randint(3, 9)
+        ids = [f"attempt-{rng.getrandbits(128):032x}" for _ in range(size)]
+        if ids == sorted(ids):
+            ids[0], ids[-1] = ids[-1], ids[0]
+        stamps = [TIMESTAMPS[0]] * size
+        for index in rng.sample(range(size), rng.randint(0, min(2, size))):
+            stamps[index] = rng.choice(TIMESTAMPS[1:])
+        cases.append({"caseIndex": case_index, "ids": ids, "stamps": stamps})
+    return cases
+
+
+def test_latest_attempt_is_the_last_inserted_at_equal_timestamps() -> None:
+    """Repeated reads agree, and a later insert always reads as the latest."""
+
+    for case in _attempt_cases():
+        ids, stamps = case["ids"], case["stamps"]
+        _, question = _seed_unanswered_question(suffix=f"latest-{case['caseIndex']}")
+        db_path = database.get_default_database_path()
+        with database.get_connection(db_path) as conn:
+            for attempt_id, stamp in zip(ids, stamps):
+                insert_answer_attempt(
+                    conn,
+                    id=attempt_id,
+                    question_id=question,
+                    user_answer="正确",
+                    result="correct",
+                    missing_points_json="[]",
+                    error_reason="",
+                    source_refs_json="[]",
+                    created_at=stamp,
+                )
+            conn.commit()
+
+            expected = [
+                attempt_id
+                for _, _, attempt_id in sorted(
+                    zip(stamps, range(len(ids)), ids), reverse=True
+                )
+            ]
+            first = [row["id"] for row in list_answer_attempts(conn, question)]
+            second = [row["id"] for row in list_answer_attempts(conn, question)]
+            if first != expected:
+                _fail(
+                    "newest first, ties by latest insert",
+                    {**case, "expected": expected, "actual": first},
+                )
+            if second != first:
+                _fail("repeated reads are stable", {**case, "first": first, "second": second})
+            newest_stamp = max(stamps)
+            last_of_newest = max(index for index, stamp in enumerate(stamps) if stamp == newest_stamp)
+            if first[0] != ids[last_of_newest]:
+                _fail(
+                    "the latest attempt is the last inserted row of that second",
+                    {**case, "first": first[0], "expected": ids[last_of_newest]},
+                )
+
+        init_database(db_path)
+        with database.get_connection(db_path) as conn:
+            if [row["id"] for row in list_answer_attempts(conn, question)] != first:
+                _fail("order survives a database reinit", case)

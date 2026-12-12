@@ -32,9 +32,22 @@ Rules this module keeps:
 * **merge, never overwrite.** :func:`request_headers` takes the caller's own
   headers and only adds what is missing, so a declaration that already carries a
   header keeps it.
+* **one marker for "no key" on the run path.** A provider with no credential is a
+  supported configuration (a local gateway). :func:`keyless_auth_headers` is the
+  only place that answers "what does the DSH run's request carry": a fixed,
+  non-secret value on the one header the runtime's own request-auth assertion
+  requires. The settings probe asks it too, so "test connection" cannot be green
+  while a run is refused with 401 (#695). It is *not* a credential and must never
+  be folded into a bearer value.
+  The direct model clients are deliberately **not** included: they send
+  ``Bearer <placeholder>`` (``model_access`` + ``llm_client``), they were working
+  before this issue, and moving a working caller onto the run's marker would
+  regress a gateway that tolerates the bearer shape but refuses a bare marker.
+  ``tests/test_provider_auth_delivery.py`` pins that value instead.
 * **no secret handling.** The API key is formatted into an ``Authorization``
   value the caller already holds; nothing here reads, stores or logs a
-  credential.
+  credential. A keyless caller passes ``keyless=True``, which never emits a
+  ``Bearer`` value.
 * **name this app, and its conversation.** Two headers go on every request we
   send: ``User-Agent: zhifan/<version>`` (:func:`app_user_agent`) and, when the
   caller is in a conversation, ``X-Magpie-Session`` (:func:`gateway_session_for`).
@@ -74,6 +87,8 @@ USER_AGENT_HEADER = "User-Agent"
 
 #: The name this app answers to in a gateway's usage and context report.
 APP_ID = "zhifan"
+
+KEYLESS_AUTH_PLACEHOLDER = "none"
 
 #: Host family -> the session header it requires. A host matches when it equals
 #: the domain or ends with ``"." + domain``.
@@ -155,6 +170,16 @@ def _has_header(headers: Mapping[str, str], name: str) -> bool:
     return any(existing.lower() == wanted for existing in headers)
 
 
+def keyless_auth_headers() -> dict[str, str]:
+    """The fixed header a request with no credential carries - decided once.
+
+    Lower-case name: that is the spelling the ``llm-pi-ai`` patch declares, and
+    the run path is the sender whose wire format cannot change.
+    """
+
+    return {"authorization": KEYLESS_AUTH_PLACEHOLDER}
+
+
 def session_id_for(
     base_url: str,
     conversation_id: str | None,
@@ -211,6 +236,7 @@ def request_headers(
     api_key: str | None = None,
     headers: Mapping[str, str] | None = None,
     user_agent: bool = True,
+    keyless: bool = False,
 ) -> dict[str, str]:
     """The headers one request to ``base_url`` must carry.
 
@@ -223,12 +249,22 @@ def request_headers(
     ``api_key`` becomes a bearer ``Authorization`` only when the caller did not
     already supply one. ``user_agent`` is ``False`` for a sender whose runtime
     replaces it (see :func:`app.services.agent.run_credential_delivery.dsh_provider_patch`).
+    ``keyless`` says this provider has no credential: the request carries
+    :func:`keyless_auth_headers` instead of a bearer, and an ``api_key`` is
+    ignored rather than sent (#695 - a caller's mistake must not become a
+    credential on the wire). It is what the settings probe passes, because the
+    probe has to send what the run sends; the direct model clients keep their own
+    ``Bearer`` value (see the module rules above).
     """
 
     merged = dict(headers or {})
     if user_agent and not _has_header(merged, USER_AGENT_HEADER):
         merged[USER_AGENT_HEADER] = app_user_agent()
-    if api_key is not None and not _has_header(merged, "Authorization"):
+    if keyless:
+        for name, value in keyless_auth_headers().items():
+            if not _has_header(merged, name):
+                merged[name] = value
+    elif api_key is not None and not _has_header(merged, "Authorization"):
         merged["Authorization"] = f"Bearer {api_key}"
     name = session_header_for(base_url)
     if name is not None and not _has_header(merged, name):
@@ -243,6 +279,7 @@ def request_headers(
 __all__ = [
     "APP_ID",
     "DEFAULT_SESSION_PREFIX",
+    "KEYLESS_AUTH_PLACEHOLDER",
     "MAGPIE_SESSION_HEADER",
     "OPENCODE_SESSION_HEADER",
     "SESSION_HEADERS_BY_HOST",
@@ -250,6 +287,7 @@ __all__ = [
     "app_user_agent",
     "default_session_id",
     "gateway_session_for",
+    "keyless_auth_headers",
     "request_headers",
     "session_header_for",
     "session_id_for",

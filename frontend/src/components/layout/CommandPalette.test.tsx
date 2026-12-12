@@ -81,6 +81,29 @@ describe('CommandPalette', () => {
     expect(screen.getByTestId('current-path')).toHaveTextContent('/threads/thread_abc')
   })
 
+  it('exposes the coach now entry and routes to /coach/now when activated', () => {
+    renderApp('/')
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
+    const dialog = screen.getByTestId('command-palette')
+    const searchInput = within(dialog).getByLabelText('搜索命令或页面')
+
+    // '现在' 只属于这一个入口，过滤后应当只剩它自己的导航项。
+    fireEvent.change(searchInput, { target: { value: '现在' } })
+    const options = within(dialog).getAllByRole('option')
+    expect(options).toHaveLength(1)
+
+    const entry = options[0]
+    expect(entry).toHaveTextContent('现在')
+    expect(entry).toHaveTextContent('导航')
+    expect(entry).toHaveTextContent('30 分钟计划')
+
+    fireEvent.keyDown(dialog, { key: 'Enter' })
+
+    expect(screen.queryByTestId('command-palette')).not.toBeInTheDocument()
+    // 锚定整条路径：'/coach/now' 的任意前缀匹配或后缀都不算通过。
+    expect(screen.getByTestId('current-path')).toHaveTextContent(/^\/coach\/now$/)
+  })
+
   it('uses unified destination names from routes.ts without 学习线程 jargon', () => {
     renderApp('/')
     fireEvent.keyDown(window, { key: 'k', ctrlKey: true })

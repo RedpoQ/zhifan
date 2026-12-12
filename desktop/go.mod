@@ -3,7 +3,7 @@ module github.com/RedpoQ/zhifan/desktop
 go 1.27.3
 
 require (
-	github.com/egoist/mygo v1.0.0-beta.6
+	github.com/egoist/mygo v1.0.0-beta.11
 	golang.org/x/sys v0.48.0
 )
 

@@ -1,5 +1,11 @@
 # 学习状态持久化
 
+## Drive entry
+
+- `entry_wsl`: `bash desktop/scripts/verify-windows.sh business`
+- `entry_windows`: `pwsh -NoProfile -File desktop/scripts/verify-windows.ps1 -Journey business`
+- `verify_case`: `desktop/scripts/verify-windows.ps1#restart-keeps-documents-and-thread`
+
 用户保存线程草稿、线程目标/下一步、工作区布局和学习记录后，刷新或重新进入应用，仍能读到同一状态；失败与冲突必须可见。
 
 ## Sub-features
@@ -29,12 +35,12 @@ Preconditions:
 - 使用隔离 scratch 数据库，不复制或读取用户学习数据。
 - 合成正文包含可唯一识别的「主动回忆」「间隔练习」。
 
-- **编辑草稿。** 在 `getByLabel('作品笔记正文')` 输入合成正文，记录输入值。等待 `draft-save-status` 为「已自动保存」，保存动作日志和 `07-draft-saved.png`。
+- **编辑草稿。** 在 `getByLabel('坑点笔记正文')` 输入合成正文，记录输入值。等待 `draft-save-status` 为「已自动保存」，保存动作日志和 `07-draft-saved.png`。
 - **刷新重读。** 刷新同一 `/threads/:threadId`，断言正文完全相同。保存 `08-draft-restored.png`。
 - **第二入口重读。** 访问 `/threads`，点击同名线程链接，再次断言正文。保存 `10-thread-reopened.png`。
 - **后端重启恢复。** `VERIFY_BROWSER=1 bash scripts/verify-backend-flow.sh` 在资料旅程通过后停掉本次后端进程，用同一隔离数据根、HOME 与端口起新进程（`restart.txt` 记录前后 PID，`evidence-path.txt` 记录 `backend_pid_before/after` 与 `data_root`），再跑第二个驱动进程：**新的专用浏览器 profile**（两阶段各自的 `ego-profile-primary.json` / `ego-profile-restart.json` 的 `profileId` 必须不同）从 `/threads` 点回原线程，核对草稿正文与 `artifactNoteState.note.revision` 与重启前相同、`study_threads` 仍为 1；再对同一单元点「开始学习」，仍回到原线程。保存 `11-thread-reopened-after-restart.png`、`12-draft-restored-after-restart.png`、`13-same-thread-after-restart.png`，并保留 `browser-result-restart.json`、`doctor-after-restart.txt`、`health-after-restart.json`。
 - **服务端证据。** 从 scratch DB 只读查询该线程 `note_id` 对应最新 `note_revisions.body_markdown`，确认与输入一致；`note_revisions` 数量应随保存增长。
-- **线程目标。** 点击「调整任务/下一步」，修改下一步约定，点击「保存线程目标」；刷新并读取线程 bundle，核对新值。
+- **线程目标。** 点击「调整任务/下一步」，修改下一步约定，点击「保存目标」；刷新并读取线程 bundle，核对新值。
 - **布局持久化。** 在 `/learning` 打开两个内容、向右分屏、切换焦点；等待同步后刷新，核对 pane/tab 结构和服务端 workspace snapshot revision。
 - **冲突路径。** 用两个隔离 context 打开同一笔记，A 保存后 B 基于旧 revision 保存。断言 B 显示冲突与「用当前草稿保存为新版本 / 重新载入最新草稿」，不得静默覆盖。
 - **学习事实。** 完成 F-04 的一次作答/复习后，从公开历史或只读 DB 重读 Attempt、response、schedule/observation；不得只看提交成功 toast。

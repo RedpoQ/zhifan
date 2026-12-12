@@ -64,7 +64,7 @@ export function genericIdSegments(path) {
 }
 
 /**
- * Route paths registered in `frontend/src/routes/index.tsx`.
+ * Route paths registered in `frontend/src/routes/app-routes.tsx`.
  *
  * Used as a guard: the manifest must cover every registered path, so a new page
  * cannot be shipped without the sweep noticing it. Parsing the route table is a

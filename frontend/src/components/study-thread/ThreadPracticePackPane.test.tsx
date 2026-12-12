@@ -9,6 +9,7 @@ import {
   StudyThreadApiError,
   submitPracticePackItem,
   type PracticePack,
+  type PracticePackItemKind,
   type PracticePackReadResponse,
   type PracticePackResponse,
 } from '@/lib/clients/study-threads'
@@ -234,6 +235,13 @@ describe('ThreadPracticePackPane 内容状态（#189）', () => {
       result: 'correct',
       selectedKey: 'B',
       selectedLabel: '不能',
+      selectedKeys: ['B'],
+      selectedLabels: ['不能'],
+      correctKeys: ['B'],
+      correctLabels: ['不能'],
+      answerText: '',
+      expectedAnswer: '',
+      judged: true,
       correctKey: 'B',
       correctLabel: '不能',
       correctExplanation: '相关性不排除混杂因素。',
@@ -272,6 +280,13 @@ describe('ThreadPracticePackPane 内容状态（#189）', () => {
       result: 'wrong',
       selectedKey: 'A',
       selectedLabel: '能',
+      selectedKeys: ['A'],
+      selectedLabels: ['能'],
+      correctKeys: ['B'],
+      correctLabels: ['不能'],
+      answerText: '',
+      expectedAnswer: '',
+      judged: true,
       correctKey: 'B',
       correctLabel: '不能',
       correctExplanation: '相关性不排除混杂因素。',
@@ -376,6 +391,13 @@ describe('ThreadPracticePackPane 内容状态（#189）', () => {
       result: 'correct',
       selectedKey: 'B',
       selectedLabel: '不能',
+      selectedKeys: ['B'],
+      selectedLabels: ['不能'],
+      correctKeys: ['B'],
+      correctLabels: ['不能'],
+      answerText: '',
+      expectedAnswer: '',
+      judged: true,
       correctKey: 'B',
       correctLabel: '不能',
       correctExplanation: '相关性不排除混杂因素。',
@@ -399,5 +421,244 @@ describe('ThreadPracticePackPane 内容状态（#189）', () => {
     await waitFor(() => {
       expect(screen.queryByTestId('practice-submit-failure')).not.toBeInTheDocument()
     })
+  })
+})
+
+describe('ThreadPracticePackPane 题型扩展（W4）', () => {
+  function mixedPack(): PracticePack {
+    return {
+      packId: 'pack-mixed',
+      hint: null,
+      items: [
+        {
+          itemId: 'item-mc',
+          questionId: 'q-mc',
+          kind: 'multiple_choice',
+          prompt: '图 3 里哪些关系有原文依据？',
+          options: [
+            { key: 'A', label: '甲先于乙' },
+            { key: 'B', label: '乙影响甲' },
+            { key: 'C', label: '两者有因果关系' },
+          ],
+        },
+        {
+          itemId: 'item-sa',
+          questionId: 'q-sa',
+          kind: 'short_answer',
+          prompt: '用自己的话说明因果链为什么不能颠倒。',
+          options: [],
+        },
+      ],
+    }
+  }
+
+  it('多选勾选后按所选键集合提交，回执按正确键集合标出答案', async () => {
+    getPackMock.mockResolvedValue(readResponse(mixedPack()))
+    submitItemMock.mockResolvedValue({
+      status: 'applied',
+      itemId: 'item-mc',
+      questionId: 'q-mc',
+      unitId: 'unit-1',
+      cardId: 'card-1',
+      result: 'wrong',
+      selectedKey: 'A',
+      selectedLabel: '甲先于乙',
+      selectedKeys: ['A'],
+      selectedLabels: ['甲先于乙'],
+      correctKey: 'A\nC',
+      correctLabel: '甲先于乙\n两者有因果关系',
+      correctKeys: ['A', 'C'],
+      correctLabels: ['甲先于乙', '两者有因果关系'],
+      correctExplanation: '原文给了两条依据。',
+      answerText: '',
+      expectedAnswer: '',
+      judged: true,
+      hintUsed: false,
+      wrongOrHint: true,
+      review: null,
+    })
+
+    renderPane()
+    expect(await screen.findByText('图 3 里哪些关系有原文依据？')).toBeInTheDocument()
+    expect(screen.getByText('多选')).toBeInTheDocument()
+
+    const submit = screen.getByRole('button', { name: '提交答案' })
+    expect(submit).toBeDisabled()
+
+    fireEvent.click(screen.getByRole('button', { name: /甲先于乙/ }))
+    expect(screen.getByRole('button', { name: '提交答案' })).toBeEnabled()
+    fireEvent.click(screen.getByRole('button', { name: '提交答案' }))
+
+    await waitFor(() => expect(submitItemMock).toHaveBeenCalledTimes(1))
+    expect(submitItemMock).toHaveBeenCalledWith(
+      THREAD_ID,
+      'item-mc',
+      expect.objectContaining({ selectedKeys: ['A'] }),
+    )
+  })
+
+  it('简答题提交文本，不当作判错，并显示未自动判定', async () => {
+    getPackMock.mockResolvedValue(readResponse(mixedPack()))
+    submitItemMock.mockResolvedValue({
+      status: 'applied',
+      itemId: 'item-sa',
+      questionId: 'q-sa',
+      unitId: 'unit-1',
+      cardId: 'card-1',
+      result: 'unknown',
+      selectedKey: '',
+      selectedLabel: '',
+      selectedKeys: [],
+      selectedLabels: [],
+      correctKey: '',
+      correctLabel: '因为甲先发生，乙是结果。',
+      correctKeys: [],
+      correctLabels: [],
+      correctExplanation: '因为甲先发生，乙是结果。',
+      answerText: '因为甲先发生，乙是结果',
+      expectedAnswer: '因为甲先发生，乙是结果。',
+      judged: false,
+      hintUsed: false,
+      wrongOrHint: false,
+      review: null,
+    })
+
+    renderPane()
+    const textarea = await screen.findByTestId('practice-answer-text-item-sa')
+    expect(screen.getByText('简答')).toBeInTheDocument()
+
+    const submit = screen.getByRole('button', { name: '提交作答' })
+    expect(submit).toBeDisabled()
+
+    fireEvent.change(textarea, { target: { value: '因为甲先发生，乙是结果' } })
+    fireEvent.click(screen.getByRole('button', { name: '提交作答' }))
+
+    await waitFor(() => expect(submitItemMock).toHaveBeenCalledTimes(1))
+    expect(submitItemMock).toHaveBeenCalledWith(
+      THREAD_ID,
+      'item-sa',
+      expect.objectContaining({ text: '因为甲先发生，乙是结果' }),
+    )
+    expect(await screen.findByTestId('practice-not-judged')).toBeInTheDocument()
+    expect(screen.getByText('参考要点')).toBeInTheDocument()
+    expect(screen.queryByText('回答正确')).not.toBeInTheDocument()
+    // 未自动判定不会声称排进了下次复查。
+    expect(screen.queryByTestId('practice-review-receipt')).not.toBeInTheDocument()
+  })
+
+  it('未自动判定的回执是中性的，判错回执仍带警告与失败叉号', async () => {
+    getPackMock.mockResolvedValue(readResponse(mixedPack()))
+    submitItemMock
+      .mockResolvedValueOnce({
+        status: 'applied',
+        itemId: 'item-sa',
+        questionId: 'q-sa',
+        unitId: 'unit-1',
+        cardId: 'card-1',
+        result: 'unknown',
+        selectedKey: '',
+        selectedLabel: '',
+        selectedKeys: [],
+        selectedLabels: [],
+        correctKey: '',
+        correctLabel: '因为甲先发生，乙是结果。',
+        correctKeys: [],
+        correctLabels: [],
+        correctExplanation: '因为甲先发生，乙是结果。',
+        answerText: '因为甲先发生，乙是结果',
+        expectedAnswer: '因为甲先发生，乙是结果。',
+        judged: false,
+        hintUsed: false,
+        wrongOrHint: false,
+        review: null,
+      })
+      .mockResolvedValueOnce({
+        status: 'applied',
+        itemId: 'item-mc',
+        questionId: 'q-mc',
+        unitId: 'unit-1',
+        cardId: 'card-1',
+        result: 'wrong',
+        selectedKey: 'A',
+        selectedLabel: '甲先于乙',
+        selectedKeys: ['A'],
+        selectedLabels: ['甲先于乙'],
+        correctKey: 'A\nC',
+        correctLabel: '甲先于乙\n两者有因果关系',
+        correctKeys: ['A', 'C'],
+        correctLabels: ['甲先于乙', '两者有因果关系'],
+        correctExplanation: '原文给了两条依据。',
+        answerText: '',
+        expectedAnswer: '',
+        judged: true,
+        hintUsed: false,
+        wrongOrHint: true,
+        review: null,
+      })
+
+    renderPane()
+
+    // 1. 简答题：服务端只存档、不判定，回执必须是中性呈现。
+    const textarea = await screen.findByTestId('practice-answer-text-item-sa')
+    fireEvent.change(textarea, { target: { value: '因为甲先发生，乙是结果' } })
+    fireEvent.click(screen.getByRole('button', { name: '提交作答' }))
+    await waitFor(() => expect(submitItemMock).toHaveBeenCalledTimes(1))
+
+    const [unjudgedBanner] = screen.getAllByTestId('practice-verdict-banner')
+    expect(unjudgedBanner).toHaveAttribute('data-tone', 'unjudged')
+    // 中性回执：既没有警告色（--warning-*），也没有错误色（--error-*），更没有判错的红色叉号。
+    // 图标按真实渲染出的 svg 类名断言（lucide 0.554 里 XCircle 输出 `lucide-circle-x`）。
+    expect(unjudgedBanner.className).not.toContain('warning')
+    expect(unjudgedBanner.className).not.toContain('error')
+    expect(unjudgedBanner.querySelector('svg.lucide-circle-x')).toBeNull()
+    expect(unjudgedBanner.querySelector('svg.lucide-notebook-pen')).not.toBeNull()
+
+    // 2. 多选判错：失败标记必须还在，不能被中性回执改造误伤。
+    fireEvent.click(screen.getByRole('button', { name: /甲先于乙/ }))
+    fireEvent.click(screen.getByRole('button', { name: '提交答案' }))
+    await waitFor(() => expect(submitItemMock).toHaveBeenCalledTimes(2))
+
+    // 题包顺序是多选在前、简答在后，所以回执顺序是「判错 → 未判定」。
+    await waitFor(() =>
+      expect(screen.getAllByTestId('practice-verdict-banner')).toHaveLength(2),
+    )
+    const [wrongBanner] = screen.getAllByTestId('practice-verdict-banner')
+    expect(wrongBanner).toHaveAttribute('data-tone', 'wrong')
+    expect(wrongBanner.className).toContain('warning')
+    expect(wrongBanner.querySelector('svg.lucide-circle-x')).not.toBeNull()
+  })
+
+  it('已存题包里出现本界面不认识的题型时，给显式说明而不是一张没有控件的空卡', async () => {
+    // 后端的准入清单是第一道闸，但题包是**已存数据**：旧快照或被缩小的 `PACK_KINDS`
+    // 都可能让一个这里没登记的 kind 落到 UI 上。这种形状在类型上不可达、运行时可达，
+    // 所以要构造它。旧渲染会把它归进选择题分支，结果是一张没有任何可点控件、
+    // 也没有一句话说明的死卡。
+    const unknownKind = 'matching_pair' as PracticePackItemKind
+    getPackMock.mockResolvedValue(
+      readResponse({
+        packId: 'pack-unknown',
+        hint: null,
+        items: [
+          {
+            itemId: 'item-unknown',
+            questionId: 'q-unknown',
+            kind: unknownKind,
+            prompt: '把左右两侧的因果关系配对。',
+            options: [],
+          },
+        ],
+      }),
+    )
+
+    renderPane()
+
+    expect(await screen.findByText('把左右两侧的因果关系配对。')).toBeInTheDocument()
+    const notice = screen.getByTestId('practice-unsupported-kind')
+    expect(notice).toHaveTextContent('matching_pair')
+    expect(screen.getByText('未知题型')).toBeInTheDocument()
+    // 没有假控件：不给一个提交不了的空选项区，也不给作答框。
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
+    expect(screen.queryAllByRole('button', { name: /提交/ })).toHaveLength(0)
+    expect(submitItemMock).not.toHaveBeenCalled()
   })
 })

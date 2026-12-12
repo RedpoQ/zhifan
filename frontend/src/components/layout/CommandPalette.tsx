@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import {
   BookOpen,
   Bot,
+  Clock,
   FileText,
   FolderUp,
   LayoutDashboard,
@@ -19,6 +20,7 @@ import {
 import { useLocation, useNavigate } from 'react-router-dom'
 
 import { Icon } from '@/components/ui/icon'
+import { NOW_PLAN_BUDGET_MINUTES } from '@/lib/coach/now-plan'
 import {
   setAgentOpen,
   setSidebarCollapsed,
@@ -31,6 +33,7 @@ import {
   useThemePreference,
 } from '@/lib/chrome/theme-preferences'
 import {
+  COACH_NOW_PATH,
   GOALS_PATH,
   UPLOAD_PATH,
   WORKSPACE_PATH,
@@ -142,6 +145,16 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
         icon: LayoutDashboard,
         navigates: true,
         run: go('/'),
+      },
+      {
+        id: 'nav-coach-now',
+        group: '导航',
+        title: pageTitleForPath(COACH_NOW_PATH),
+        subtitle: `一次坐下的 ${NOW_PLAN_BUDGET_MINUTES} 分钟计划与当前交互卡`,
+        keywords: 'coach now jiaolian 教练 现在 30 分钟 计划',
+        icon: Clock,
+        navigates: true,
+        run: go(COACH_NOW_PATH),
       },
       {
         id: 'nav-notes',

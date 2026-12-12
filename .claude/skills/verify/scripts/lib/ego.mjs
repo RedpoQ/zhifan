@@ -50,6 +50,40 @@ const SELECTOR_PROBE_TIMEOUT = 2_000
  */
 export const CLEAN_PROFILE_PREFIX = 'zhifan-verify-clean'
 
+/** 属性选择器里的转义：反斜杠与双引号在选择器字符串里必须加倍。 */
+export function escapeAttr(value) {
+  return String(value).replace(/\\/g, '\\\\').replace(/"/g, '\\"')
+}
+
+/**
+ * 一个 `role` 目标的选择器候选，按优先级排列（`egoSelectors` 的 role 分支就是它）。
+ *
+ * ego 的 `loc=role` 只接受 name / name*，没有 level，所以带 level 的标题退回标签等价物。
+ * `loc=role:<角色>[name*="…"]` 对 `<button role="option">` 这类非交互元素角色是否成立
+ * 没有实测（0.6.4.28 上没跑过），所以包含匹配时再给一条同名 CSS 文本候选：`:has-text`
+ * 与 `>> nth=0` 都是本驱动已在用的写法（见 `linkContaining`）。它只是 role 候选之后的
+ * 一条退路，不取代 role 定位。
+ *
+ * 抽成导出的纯函数，是因为这个回退在整条旅程里只会命中一次、失败一次也很难归因，
+ * 所以由 `ego-locator.test.mjs` 用 `node --test` 直接把候选顺序钉住。
+ */
+export function egoRoleSelectors({ role, name, match, level } = {}) {
+  if (role === 'heading' && level) {
+    return [`css=h${level}:text-is("${escapeAttr(name)}")`]
+  }
+  const namePart =
+    match === 'substring'
+      ? `name*="${escapeAttr(name)}"`
+      : `name="${escapeAttr(name)}"`
+  const candidates = [`loc=role:${role}[${namePart}]`]
+  if (match === 'substring') {
+    candidates.push(
+      `css=[role="${escapeAttr(role)}"]:has-text("${escapeAttr(name)}") >> nth=0`,
+    )
+  }
+  return candidates
+}
+
 /** 本机 ego lite 的用户数据根。每个 profile 是它下面的一个目录：`<root>/<profileId>`。 */
 function egoUserDataDir(nodePath) {
   const localAppData =
@@ -387,8 +421,6 @@ export async function createEgoDriver(config) {
     else apiFailures.push(verdict.fact)
   }
 
-  const escapeAttr = (value) => String(value).replace(/\\/g, '\\\\').replace(/"/g, '\\"')
-
   function roleTag(role) {
     if (role === 'button') return 'button'
     if (role === 'link') return 'a'
@@ -413,12 +445,9 @@ export async function createEgoDriver(config) {
         return [`loc=css:[data-testid="${escapeAttr(target.id)}"]`]
       case 'label':
         return [`loc=css:[aria-label="${escapeAttr(target.name)}"]`]
-      case 'role': {
-        // ego 的 loc=role 只接受 name / name*，没有 level；标题层级用标签等价物。
-        if (target.role === 'heading' && target.level) return [`css=h${target.level}:text-is("${escapeAttr(target.name)}")`]
-        const name = target.match === 'substring' ? `name*="${escapeAttr(target.name)}"` : `name="${escapeAttr(target.name)}"`
-        return [`loc=role:${target.role}[${name}]`]
-      }
+      case 'role':
+        // 候选顺序与理由见 `egoRoleSelectors`。
+        return egoRoleSelectors(target)
       case 'inside': {
         const tag = roleTag(target.role)
         const name = escapeAttr(target.name)

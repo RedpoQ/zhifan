@@ -8,11 +8,8 @@ from typing import Any
 
 from app.models.question_delivery import LearnerTextContractError
 from app.services import (
-    activity_service,
-    fsrs_card_service,
     note_service,
     question_service,
-    release_projection_service,
 )
 from app.services.study_thread_common import (
     ALREADY_APPLIED,
@@ -37,10 +34,18 @@ from app.services.study_thread_pack_generation import (
     generate_pack_from_model,
 )
 from app.services.study_thread_pack_items import (
+    PACK_KIND_SHORT_ANSWER,
     normalize_pack,
     pack_learner_delivery,
     pack_to_questions,
     submit_pack_answer_in_tx,
+)
+from app.services.study_thread_pack_submission import (
+    answered_text,
+    record_observation_in_tx,
+    schedule_answer_in_tx,
+    submission_facts,
+    submission_receipt,
 )
 from app.services.study_thread_receipts import (
     PRACTICE_PACK_RECEIPT_PREFIX,
@@ -539,93 +544,6 @@ def _find_pack_item(pack: Mapping[str, Any], item_id: str) -> dict[str, Any]:
     raise StudyThreadError("RESOURCE_NOT_FOUND", "题包中没有这道题。", 404)
 
 
-def _correct_pack_option(item: Mapping[str, Any]) -> dict[str, Any]:
-    for option in item["options"]:
-        if option["isCorrect"]:
-            return option
-    raise StudyThreadError("RESOURCE_NOT_FOUND", "题包题目缺少正确答案。", 404)
-
-
-def _record_pack_observation_in_tx(
-    conn: sqlite3.Connection,
-    *,
-    thread_id: str,
-    item: Mapping[str, Any],
-    selected_label: str,
-    hint_used: bool,
-    idempotency_key: str,
-    timestamp: str,
-) -> str | None:
-    """Write one learning observation in the caller's transaction.
-
-    Reuses the activity owner's in-connection entries so the observation, the
-    Attempt/weakness and the FSRS schedule commit atomically with the receipt.
-    """
-    activity_id = f"activity-pack-{thread_id}"
-    resource = {"kind": "practice", "id": str(item["questionId"])}
-    if activity_service.get_activity_in_tx(conn, activity_id) is None:
-        activity_service.start_activity_in_connection(
-            conn,
-            activity_kind="practice",
-            title="随堂题包练习",
-            resources=[resource],
-            activity_id=activity_id,
-            timestamp=timestamp,
-        )
-    write = activity_service.record_observation_in_connection(
-        conn,
-        activity_id=activity_id,
-        resource=resource,
-        source_type="app_observed",
-        method="practice_pack_submission",
-        dedupe_key=f"pack:{idempotency_key}",
-        occurred_at=timestamp,
-        hint_used=bool(hint_used),
-        body=selected_label,
-        details={
-            "itemId": str(item["itemId"]),
-            "questionId": str(item["questionId"]),
-            "kind": str(item["kind"]),
-            "prompt": str(item["prompt"])[:400],
-        },
-        timestamp=timestamp,
-    )
-    return str(write.observation.get("id") or "")
-
-
-def _schedule_answer_in_tx(
-    conn: sqlite3.Connection,
-    *,
-    unit_id: str,
-    attempt_id: str,
-    hint_used: bool,
-    replayed: bool,
-) -> dict[str, Any]:
-    """Schedule this submission on the card its review target owns (#577).
-
-    The pack answers through the release owner, exactly like the standard answer
-    path and the study-thread challenge: the same Question therefore writes the
-    same card wherever it is answered, and the result/hint -> rating rule (#393)
-    is that owner's ``practice_rating``, not a second copy. The card id comes from
-    ``release_projection_service.practice_card_id``; this module spells none.
-    """
-    release_projection_service.record_answer_for_release_in_connection(
-        conn, attempt_id, hint_used=hint_used, review_card_id=None, replayed=replayed
-    )
-    card_id = release_projection_service.practice_card_id(learning_unit_id=unit_id)
-    card = fsrs_card_service.get_card_in_connection(conn, card_id)
-    if card is None:
-        # The target is not reviewable right now (hidden or superseded unit);
-        # the submission is still recorded, but nothing was scheduled.
-        return {"cardId": card_id, "dueAt": None, "state": None, "scheduled": False}
-    return {
-        "cardId": card_id,
-        "dueAt": card.get("due_at"),
-        "state": card.get("state"),
-        "scheduled": True,
-    }
-
-
 def submit_practice_pack_item(
     thread_id: str,
     item_id: str,
@@ -633,28 +551,43 @@ def submit_practice_pack_item(
     db_path: Path | str,
     idempotency_key: str,
     selected_key: str | None = None,
+    selected_keys: list[str] | None = None,
+    text: str | None = None,
     hint_used: bool = False,
 ) -> dict[str, Any]:
-    """Submit one pack item and judge it from the persisted options.
+    """Submit one pack item and judge it with its own frozen standard.
 
     One ``BEGIN IMMEDIATE`` transaction commits the Attempt + (on wrong/hint)
     weakness, the learning observation, the FSRS rating and the command receipt
     together - a failure in any owner rolls everything back and a retry replays
     the committed receipt exactly once. A new key for an item that already has a
     committed receipt is rejected before any Attempt write.
+
+    A closed item arrives as option keys (``selectedKey`` is the single-choice
+    spelling kept for existing clients); a short answer arrives as ``text`` and
+    is recorded as unjudged.
     """
     identifier = require_id(thread_id, what="学习线程标识")
     item_identifier = require_id(item_id, what="题包题目标识")
     key = require_key(idempotency_key)
-    selected = optional_text(
+    single = optional_text(
         selected_key,
         code="INVALID_RESPONSE",
         message="所选选项不能为空。",
         max_length=MAX_ID_LENGTH,
     )
-    if selected is None:
+    requested_keys = [
+        str(value).strip() for value in (selected_keys or []) if str(value).strip()
+    ]
+    if single is not None and requested_keys:
         raise StudyThreadError(
-            "INVALID_RESPONSE", "题包题目必须提交所选选项。", 422
+            "INVALID_RESPONSE", "所选选项只接受一种提交形状。", 422
+        )
+    keys = [single] if single is not None else requested_keys
+    answer_text = (text or "").strip()
+    if not keys and not answer_text:
+        raise StudyThreadError(
+            "INVALID_RESPONSE", "题包题目必须提交所选选项或作答文本。", 422
         )
     hint = bool(hint_used)
     fingerprint = fingerprint_payload(
@@ -662,7 +595,9 @@ def submit_practice_pack_item(
             "op": "submit_practice_pack_item",
             "threadId": identifier,
             "itemId": item_identifier,
-            "selectedKey": selected,
+            "selectedKey": single,
+            "selectedKeys": requested_keys,
+            "text": answer_text,
             "hintUsed": hint,
         }
     )
@@ -685,18 +620,31 @@ def submit_practice_pack_item(
                 409,
                 details={"threadId": identifier, "itemId": item_identifier},
             )
-        option_map = {str(option["key"]): option for option in item["options"]}
-        if selected not in option_map:
-            raise StudyThreadError(
-                "INVALID_RESPONSE", "所选选项不属于这道题声明的选项。", 422
-            )
-        correct = _correct_pack_option(item)
+        is_short_answer = str(item["kind"]) == PACK_KIND_SHORT_ANSWER
+        if is_short_answer:
+            if keys:
+                raise StudyThreadError(
+                    "INVALID_RESPONSE", "这道题需要作答文本，不提交选项。", 422
+                )
+            if not answer_text:
+                raise StudyThreadError(
+                    "INVALID_RESPONSE", "这道题需要作答文本。", 422
+                )
+            selected: list[dict[str, Any]] = []
+            correct: list[dict[str, Any]] = []
+        else:
+            if answer_text:
+                raise StudyThreadError(
+                    "INVALID_RESPONSE", "这道题是选择题，不提交作答文本。", 422
+                )
+            selected, correct = submission_facts(item, selected_keys=keys)
 
         answer_result = submit_pack_answer_in_tx(
             conn,
             item=item,
-            selected_key=selected,
-            hint_used=hint,
+            selected_keys=tuple(str(option["key"]) for option in selected),
+            text=answer_text,
+            hint_used=hint and not is_short_answer,
             idempotency_key=key,
             timestamp=timestamp,
         )
@@ -706,20 +654,20 @@ def submit_practice_pack_item(
             )
 
         result = answer_result.result
-        wrong_or_hint = result == "wrong" or hint
+        wrong_or_hint = (result == "wrong" or hint) and not is_short_answer
         observation_id = None
         review = None
         if wrong_or_hint:
-            observation_id = _record_pack_observation_in_tx(
+            observation_id = record_observation_in_tx(
                 conn,
                 thread_id=identifier,
                 item=item,
-                selected_label=str(option_map[selected]["label"]),
+                selected_label=answered_text(item, selected=selected, text=answer_text),
                 hint_used=hint,
                 idempotency_key=key,
                 timestamp=timestamp,
             )
-            review = _schedule_answer_in_tx(
+            review = schedule_answer_in_tx(
                 conn,
                 unit_id=str(pack["unitId"]),
                 attempt_id=answer_result.attempt_id,
@@ -727,30 +675,19 @@ def submit_practice_pack_item(
                 replayed=answer_result.replayed,
             )
 
-        result_payload = {
-            "status": APPLIED,
-            "itemId": str(item["itemId"]),
-            "questionId": str(item["questionId"]),
-            "unitId": str(pack["unitId"]),
-            # The card this item's answer is filed under (#577): the unit's own
-            # review target, never an id the pack invented for the item.
-            "cardId": release_projection_service.practice_card_id(
-                learning_unit_id=str(pack["unitId"])
-            ),
-            "result": result,
-            "selectedKey": selected,
-            "selectedLabel": str(option_map[selected]["label"]),
-            "correctKey": str(correct["key"]),
-            "correctLabel": str(correct["label"]),
-            "correctExplanation": str(correct["explanation"]),
-            "hintUsed": hint,
-            "weaknessItemId": answer_result.weakness_item_id,
-            "weaknessEvidence": answer_result.weakness_evidence,
-            "observationId": observation_id,
-            "noteTakeaway": item.get("noteTakeaway"),
-            "wrongOrHint": wrong_or_hint,
-            "review": review,
-        }
+        result_payload = submission_receipt(
+            item=item,
+            unit_id=str(pack["unitId"]),
+            selected=selected,
+            correct=correct,
+            answer_text=answer_text,
+            result=result,
+            hint_used=hint,
+            weakness_item_id=answer_result.weakness_item_id,
+            weakness_evidence=answer_result.weakness_evidence,
+            observation_id=observation_id,
+            review=review,
+        )
         store_receipt(
             conn,
             key=key,

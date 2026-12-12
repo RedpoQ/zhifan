@@ -11,9 +11,11 @@ Two facts the report has to carry, because the old one could not be acted on
 
 * **which URLs were called** (``modelsEndpoint`` / ``chatEndpoint``) - a probe
   against a different address than the run uses answers a different question;
-* **whether an ``Authorization`` header was attached** (``authDelivery``:
+* **whether the saved credential was attached** (``authDelivery``:
   ``sent`` / ``missing`` / ``mismatch``) - a 401 after ``missing``/``mismatch``
-  never saw a key, so it is not "the key was refused".
+  never saw a key, so it is not "the key was refused". A keyless provider sends
+  the fixed non-secret marker every path shares and still reports ``missing``:
+  a marker is not a key (``provider_headers.keyless_auth_headers``, #695).
 
 Nothing here ever puts a credential value into the report: the secret is used
 only to build a request header, and every upstream sentence is redacted.
@@ -145,11 +147,11 @@ def probe_connection(
     secret = resolution.secret if resolution.ok else None
     endpoint = endpoint_label(config.base_url)
     # The probe asks the same endpoint the run uses, so it must send the same
-    # fixed headers; which ones is owned by ``provider_headers`` (#512).
     headers = request_headers(
         config.base_url,
         api_key=secret,
         headers={"Accept": "application/json"},
+        keyless=readiness.keyless,
     )
     url = urljoin(config.base_url.rstrip("/") + "/", "models")
     models_endpoint = endpoint_label(url)

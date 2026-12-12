@@ -50,6 +50,7 @@ from __future__ import annotations
 
 import argparse
 import re
+import shlex
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -298,6 +299,60 @@ def check_status_words(
     return problems, checked
 
 
+TICK = chr(96)
+FEATURE_METADATA = re.compile(
+    r"^\s*-\s*" + re.escape(TICK) + r"(entry_wsl|entry_windows|verify_case)"
+    + re.escape(TICK) + r":\s*" + re.escape(TICK) + r"([^\x60]+)"
+    + re.escape(TICK) + r"\s*$"
+)
+
+
+def check_feature_entries(root: Path, skill: SkillRoot, verbose: bool) -> tuple[list[str], int]:
+    if skill.name != "verify":
+        return [], 0
+    problems: list[str] = []
+    paths = sorted(path for path in (root / skill.directory).glob(FEATURE_GLOB) if path.name != "README.md")
+    for path in paths:
+        rel = path.relative_to(root).as_posix()
+        text = path.read_text(encoding="utf-8", errors="replace")
+        fields: dict[str, str] = {}
+        for lineno, line in enumerate(text.splitlines(), start=1):
+            match = FEATURE_METADATA.match(line)
+            if not match:
+                continue
+            key, value = match.groups()
+            if key in fields:
+                problems.append(f"{rel}:{lineno}: duplicate {key} entry")
+            fields[key] = value
+        for key in ("entry_wsl", "entry_windows", "verify_case"):
+            if not fields.get(key):
+                problems.append(f"{rel}: missing required Feature Map field {key}")
+        for key in ("entry_wsl", "entry_windows"):
+            if key not in fields:
+                continue
+            try:
+                command = shlex.split(fields[key])
+            except ValueError as exc:
+                problems.append(f"{rel}: invalid {key} command: {exc}")
+                continue
+            scripts = [part for part in command if Path(part).suffix in {".sh", ".ps1", ".mjs"}]
+            if not scripts or any(not (root / script).is_file() for script in scripts):
+                problems.append(f"{rel}: {key} must name an existing launch script")
+        case = fields.get("verify_case", "")
+        if "#" not in case:
+            problems.append(f"{rel}: verify_case must be path#case-name")
+        else:
+            case_path, marker = case.split("#", 1)
+            source = root / case_path
+            if not source.is_file():
+                problems.append(f"{rel}: verify_case source missing -> {case_path}")
+            elif marker not in source.read_text(encoding="utf-8", errors="replace"):
+                problems.append(f"{rel}: verify_case marker missing -> {marker}")
+        if verbose:
+            print(f"  {'✓' if not any(rel in problem for problem in problems) else '!'} {rel}")
+    return problems, len(paths)
+
+
 class UnknownRoot(ValueError):
     """``--root`` named a skill root this checker does not know."""
 
@@ -359,6 +414,7 @@ def main() -> int:
         driver_problems, drivers = check_driver_coverage(root, skill, args.verbose)
         pointer_problems, pointers = check_pointers(root, skill, args.verbose)
         status_problems, status_words = check_status_words(root, skill, args.verbose)
+        feature_problems, feature_maps = check_feature_entries(root, skill, args.verbose)
 
         print(f"== {skill.directory}")
         print(f"checked {len(docs)} verification-map document(s) in {root}")
@@ -370,10 +426,13 @@ def main() -> int:
                 f"  status words ............ {len(status_problems)} problem(s) "
                 f"({status_words} status word(s))"
             )
+        if skill.name == "verify":
+            print(f"  feature entries ......... {len(feature_problems)} problem(s) ({feature_maps} map(s))")
         problems.extend(path_problems)
         problems.extend(driver_problems)
         problems.extend(pointer_problems)
         problems.extend(status_problems)
+        problems.extend(feature_problems)
 
     for problem in problems:
         print(f"- {problem}")

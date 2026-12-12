@@ -64,6 +64,12 @@ export function dueReviewPath(cardId: string): string {
 
 /** 资料库／资料导入入口。 */
 export const UPLOAD_PATH = '/upload'
+/**
+ * 全屏教练的「现在」入口（W4）。
+ *
+ * 它不是新的工作台族：只读今天的事项并渲染 30 分钟计划，教练会话仍在右侧面板。
+ */
+export const COACH_NOW_PATH = '/coach/now'
 /** 学习线程主入口 `/`（同时兼容 `/threads`）与工作台详情路径。 */
 export const THREADS_PATH = '/threads'
 
@@ -177,6 +183,8 @@ export function goalIdFromPath(pathname: string): string | null {
  * 页面不存在就不该继续显示旧导航口径的名字（Issue #159）。
  */
 export const ROUTE_TITLES = [
+  // 页面自己的 H1 是「现在」（`CoachNowPage`），标题与 H1 必须同一个词。
+  { prefix: COACH_NOW_PATH, title: '现在' },
   { prefix: '/review/due/', title: '到期复习' },
   { prefix: '/threads/', title: '学习工作台' },
   { prefix: '/threads', title: '学习记录' },

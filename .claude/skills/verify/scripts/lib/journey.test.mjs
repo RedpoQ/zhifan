@@ -307,6 +307,62 @@ describe('isRecordedApiStatus', () => {
   }
 })
 
+// --- W4：「现在」必须走命令面板条目，而且「开始」要回到同一条线程 ---
+//
+// 这一步的全部价值在两件事上：入口是用户能点的真实控件（命令面板里的 `nav-coach-now`，
+// 不是深链），以及计划里的「开始」回到刚才那条线程（不是新建、不是列表）。两件事都只在
+// 整条浏览器旅程里跑得到，所以这里是源码级守卫：它不证明行为，但它会在有人把这一步改成
+// `goto('/coach/now')`、或让「开始」不再核对线程 id 时变红——那种改动看起来仍然通过，
+// 实际什么都没证明。
+const JOURNEY_SOURCE = readFileSync(
+  path.join(path.dirname(fileURLToPath(import.meta.url)), 'journey.mjs'),
+  'utf8',
+)
+
+describe('「现在」的驱动步骤不能被改回深链或去掉同线程断言', () => {
+  // 断言写成空白宽容的正则：这几处如果被格式化拆成多行，字符串匹配会假红。
+  it('从命令面板的快速跳转按钮打开面板，再点那个真实条目', () => {
+    assert.match(
+      JOURNEY_SOURCE,
+      /TARGET\.label\(\s*'快速跳转'\s*\)/,
+      '必须通过顶栏 `aria-label="快速跳转"` 的按钮打开命令面板',
+    )
+    assert.match(
+      JOURNEY_SOURCE,
+      /TARGET\.role\(\s*'option',\s*'一次坐下的 30 分钟计划',\s*\{\s*match:\s*'substring'\s*\}\s*\)/,
+      '必须点命令面板里 `nav-coach-now` 那个条目（按可访问名定位，不按 id 或列表下标）',
+    )
+  })
+
+  it('不直接导航到 /coach/now', () => {
+    assert.doesNotMatch(
+      JOURNEY_SOURCE,
+      /goto\([^)]*coach\/now/,
+      '「现在」只能从命令面板进入；深链会绕开用户真正走的那条路',
+    )
+  })
+
+  it('点的是计划里的「开始」，并等回到同一个 threadId', () => {
+    assert.match(
+      JOURNEY_SOURCE,
+      /TARGET\.inside\(\s*'\[data-testid="coach-now-action-continue-thread"\]',\s*'link',\s*`开始：继续「\$\{title\}」`,?\s*\)/,
+      '点「开始」必须限定在「继续线程」那条动作里，并按它自己的 aria-label（`开始：继续「<标题>」`）定位',
+    )
+    // 页面上每条计划链接的可见文字都是「开始」：按 `'开始'` 定位会落到第一条，
+    // 也就是到期复查那条。这条守卫拦住那种退回去的写法。
+    assert.doesNotMatch(
+      JOURNEY_SOURCE,
+      /TARGET\.inside\(\s*'\[data-testid="coach-now-action-continue-thread"\]',\s*'link',\s*'开始'\s*\)/,
+      '不能只按全页重名的「开始」定位：必须带动作标题',
+    )
+    assert.match(
+      JOURNEY_SOURCE,
+      /waitForUrl\(\s*new RegExp\(`\/threads\/\$\{threadId\}\$`\)/,
+      '「开始」之后必须断言回到同一个 threadId',
+    )
+  })
+})
+
 // --- #529：INCOMPLETE 不是成功 -------------------------------------------
 //
 // 判据本身只写在 `scripts/verify-backend-flow.sh` 的 `check_browser_result`

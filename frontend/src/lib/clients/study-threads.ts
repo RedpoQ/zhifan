@@ -532,7 +532,15 @@ export function getThreadChallengeSubmission(
   })
 }
 
-export type PracticePackItemKind = 'true_false' | 'single_choice'
+/**
+ * 题包题型：判断、单选、多选由服务端冻结选项集判定；简答只带固定参考要点，
+ * 提交后记为「未自动判定」（`result: 'unknown'`），不进复习排期。
+ */
+export type PracticePackItemKind =
+  | 'true_false'
+  | 'single_choice'
+  | 'multiple_choice'
+  | 'short_answer'
 
 /**
  * 客户端能读到的选项：只有身份与显示文本。
@@ -587,7 +595,12 @@ export interface PracticePackReadResponse extends PracticePackResponse {
 
 export interface SubmitPracticePackItemInput {
   idempotencyKey: string
+  /** 判断/单选的选项键；多选也可以走这里（一个键的数组）。 */
   selectedKey?: string | null
+  /** 多选的选项键集合。 */
+  selectedKeys?: string[] | null
+  /** 简答的作答文本。 */
+  text?: string | null
   hintUsed?: boolean
 }
 
@@ -597,12 +610,31 @@ export interface SubmitPracticePackItemResult {
   questionId: string
   unitId: string
   cardId: string
-  result: 'correct' | 'wrong' | string
+  result: 'correct' | 'wrong' | 'unknown' | string
+  /** 单选/判断的旧写字面量：单键时等于 `selectedKeys` 里的那一个。 */
   selectedKey: string
   selectedLabel: string
+  /**
+   * 完整的选择/答案键集合。**可能缺省**：它们是在支持多选时新增的，本次
+   * 变更前落库的提交回执只有 `selectedKey`/`correctKey` 两个字符串，读出来
+   * 也仍然要能渲染（用 `selectedKeysOf` / `correctKeysOf` 读）。
+   */
+  selectedKeys?: string[]
+  selectedLabels?: string[]
   correctKey: string
   correctLabel: string
+  correctKeys?: string[]
+  correctLabels?: string[]
   correctExplanation: string
+  /**
+   * 简答的作答文本；选择题为空字符串。和数组字段一样**可能缺省**（本次变更前
+   * 落库的回执没有它），读侧按缺省处理成「不是简答」。
+   */
+  answerText?: string
+  /** 简答的固定参考要点；选择题为空字符串。旧回执缺省。 */
+  expectedAnswer?: string
+  /** false 表示服务端没有比较这次作答（简答题）。旧回执缺省，视为已判定。 */
+  judged?: boolean
   hintUsed: boolean
   weaknessItemId?: string | null
   weaknessEvidence?: unknown
@@ -642,6 +674,23 @@ export function generatePracticePack(
     timeoutMs: PRACTICE_PACK_TIMEOUT_MS,
     signal,
   })
+}
+
+/**
+ * 回执里本次选了哪些选项键。
+ *
+ * 新回执带 `selectedKeys`；本次变更前落库的回执只有单个 `selectedKey`，它们
+ * 仍是已提交的事实，所以按旧字段读回一个键。
+ */
+export function selectedKeysOf(result: SubmitPracticePackItemResult): string[] {
+  if (Array.isArray(result.selectedKeys)) return result.selectedKeys
+  return result.selectedKey ? [result.selectedKey] : []
+}
+
+/** 回执里正确答案的选项键集合；旧回执回退到 `correctKey`。 */
+export function correctKeysOf(result: SubmitPracticePackItemResult): string[] {
+  if (Array.isArray(result.correctKeys)) return result.correctKeys
+  return result.correctKey ? [result.correctKey] : []
 }
 
 export function submitPracticePackItem(

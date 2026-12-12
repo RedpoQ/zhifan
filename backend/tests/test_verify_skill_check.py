@@ -19,6 +19,14 @@ CHECKER = REPO_ROOT / "scripts" / "check_verify_skill.py"
 # The Pi/Agent-Skills discovery pointer defers to the authoritative document.
 POINTER_DOC = ".agents/skills/verify/SKILL.md"
 POINTER_TEXT = "正文只有一个来源：`.claude/skills/verify/SKILL.md`。\n"
+FEATURE_TICK = chr(96)
+FEATURE_MAP_FIELDS = "\n".join(
+    (
+        f"- {FEATURE_TICK}entry_wsl{FEATURE_TICK}: {FEATURE_TICK}node .claude/skills/verify/scripts/drive-browser.mjs{FEATURE_TICK}",
+        f"- {FEATURE_TICK}entry_windows{FEATURE_TICK}: {FEATURE_TICK}node .claude/skills/verify/scripts/drive-browser.mjs{FEATURE_TICK}",
+        f"- {FEATURE_TICK}verify_case{FEATURE_TICK}: {FEATURE_TICK}.claude/skills/verify/scripts/drive-browser.mjs#driver{FEATURE_TICK}",
+    )
+) + "\n"
 
 # The desktop map is a second skill root with its own document, drivers,
 # pointer and status vocabulary.
@@ -63,8 +71,9 @@ def _skill_root(
 ) -> Path:
     root = tmp_path / "repo"
     _write(root, ".claude/skills/verify/SKILL.md", skill_md)
-    _write(root, ".claude/skills/verify/features/coach-workbench.md", feature_md)
-    if driver_name:
+    _write(root, ".claude/skills/verify/features/coach-workbench.md", feature_md + "\n" + FEATURE_MAP_FIELDS)
+    _write(root, ".claude/skills/verify/scripts/drive-browser.mjs", "// driver\n")
+    if driver_name and driver_name != "drive-browser.mjs":
         _write(root, f".claude/skills/verify/scripts/{driver_name}", "// driver\n")
     if pointer_md is not None:
         _write(root, POINTER_DOC, pointer_md)

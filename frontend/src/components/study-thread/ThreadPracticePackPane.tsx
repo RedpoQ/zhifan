@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   HelpCircle,
   Lightbulb,
+  NotebookPen,
   RefreshCw,
   Sparkles,
   StickyNote,
@@ -19,9 +20,12 @@ import { Icon } from '@/components/ui/icon'
 import {
   generatePracticePack,
   getPracticePack,
+  correctKeysOf,
+  selectedKeysOf,
   submitPracticePackItem,
   type PracticePack,
   type PracticePackItem,
+  type PracticePackItemKind,
   type StudyThreadCheckpoint,
   type SubmitPracticePackItemResult,
 } from '@/lib/clients/study-threads'
@@ -66,6 +70,31 @@ const LEARNING_RECORD_LABELS: Record<string, string> = {
   challenge_result: '挑战结果',
 }
 
+/**
+ * 题型标签与输入方式。
+ *
+ * 判断/单选/多选是闭集：选项就是全部答案空间，由服务端逐键判定；简答题把
+ * 作答文本交给服务端存档，回执里给固定参考要点，并明确写 `judged: false`。这里
+ * 不自己判对错，也不把简答题假装成判定题。
+ */
+const KIND_LABELS: Record<PracticePackItemKind, string> = {
+  true_false: '判断',
+  single_choice: '单选',
+  multiple_choice: '多选',
+  short_answer: '简答',
+}
+
+/**
+ * 题型标签；本界面不认识的 kind 返回 null。
+ *
+ * 后端的准入清单是第一道闸，但题包是**已存数据**：旧快照、或被缩小的 `PACK_KINDS`
+ * 都可能让一个这里没有登记的 kind 出现在界面上。那时不能给一张没有控件、没有提交
+ * 入口的空白卡——它看起来像「这题坏了」。调用点拿到 null 时给一句显式说明。
+ */
+function kindLabelOf(kind: PracticePackItemKind): string | null {
+  return KIND_LABELS[kind] ?? null
+}
+
 export function ThreadPracticePackPane({
   threadId,
   threadRevision,
@@ -100,6 +129,10 @@ export function ThreadPracticePackPane({
     shown: false,
   })
   const [submittingItemId, setSubmittingItemId] = useState<string | null>(null)
+  // 多选的勾选与简答的草稿是本地 UI 状态：提交前它们不属于任何已存事实，
+  // 提交后判定以服务端回执为准。
+  const [pickedKeys, setPickedKeys] = useState<Record<string, string[]>>({})
+  const [answerTexts, setAnswerTexts] = useState<Record<string, string>>({})
   // 聚焦只是把视点和键盘焦点移到目标题，不改动任何已保存的作答。
   const itemElements = useRef(new Map<string, HTMLLIElement>())
   const packKey = practicePackKey(pack)
@@ -189,16 +222,19 @@ export function ThreadPracticePackPane({
     })
   }
 
-  async function handleSelectOption(item: PracticePackItem, optionKey: string) {
+  async function handleSubmitAnswer(
+    item: PracticePackItem,
+    answer: { selectedKeys?: string[]; text?: string },
+  ) {
     if (submittingItemId || results[item.itemId]) return
-    const intent = JSON.stringify([threadId, packKey, item.itemId, optionKey, hintUsed])
+    const intent = JSON.stringify([threadId, packKey, item.itemId, answer, hintUsed])
     return operations.run('practice-answer', intent, async (idempotencyKey) => {
       setSubmittingItemId(item.itemId)
       paneContentStore.clearPracticeSubmissionFailure(threadId)
       try {
         const res = await submitPracticePackItem(threadId, item.itemId, {
           idempotencyKey,
-          selectedKey: optionKey,
+          ...answer,
           hintUsed,
         })
         paneContentStore.recordPracticeSubmission(threadId, item.itemId, res)
@@ -207,6 +243,18 @@ export function ThreadPracticePackPane({
         paneContentStore.failPracticeSubmission(threadId, reason)
       } finally {
         setSubmittingItemId(null)
+      }
+    })
+  }
+
+  function togglePick(itemId: string, key: string) {
+    setPickedKeys((current) => {
+      const keys = current[itemId] ?? []
+      return {
+        ...current,
+        [itemId]: keys.includes(key)
+          ? keys.filter((value) => value !== key)
+          : [...keys, key],
       }
     })
   }
@@ -325,9 +373,18 @@ export function ThreadPracticePackPane({
           <ol className="divide-y divide-[var(--border-soft)]">
           {pack.items.map((item, idx) => {
             const verdict = results[item.itemId]
+            // null = 已存题包里出现了本界面不支持的 kind，下面给显式说明而不是空卡。
+            const kindLabel = kindLabelOf(item.kind)
             const isCorrect = verdict?.result === 'correct'
+            // 简答题：服务端只存档、不比较（回执 `judged: false`），不能显示成判错。
+            const isUnjudged = verdict?.judged === false
+            // 未判定是中性的存档回执：中性色 + 存档图标，不用判错的叉号与警告色。
+            const verdictTone = isCorrect ? 'correct' : isUnjudged ? 'unjudged' : 'wrong'
+            const verdictGlyph = isCorrect ? CheckCircle2 : isUnjudged ? NotebookPen : XCircle
             const isPendingJudgement =
-              Boolean(verdict) && verdict?.result !== 'correct' && verdict?.result !== 'wrong'
+              Boolean(verdict) &&
+              (isUnjudged ||
+                (verdict?.result !== 'correct' && verdict?.result !== 'wrong'))
             const showCoachReview =
               typeof effectiveRevision === 'number' &&
               Boolean(verdict && (verdict.wrongOrHint || verdict.result === 'wrong' || isPendingJudgement))
@@ -348,68 +405,152 @@ export function ThreadPracticePackPane({
                     {item.prompt}
                   </p>
                   <span className="shrink-0 whitespace-nowrap rounded-control bg-[var(--surface-soft)] px-2 py-1 text-xs text-[var(--secondary)]">
-                    {item.kind === 'true_false' ? '判断' : '单选'}
+                    {kindLabel ?? '未知题型'}
                   </span>
                 </div>
 
-                <div className="grid gap-2 sm:grid-cols-2">
-                  {item.options.map((opt) => {
-                    const chosen = verdict?.selectedKey === opt.key
-                    const correctOpt = verdict?.correctKey === opt.key
-                    let pillClass =
-                      'border-[var(--field-border)] bg-[var(--surface)] text-[var(--ink)] hover:bg-[var(--state-hover)]'
-                    if (verdict) {
-                      if (correctOpt) {
-                        pillClass =
-                          'border-[var(--success-border)] bg-[var(--success-bg)] font-semibold text-[var(--success-text)]'
-                      } else if (chosen && !isCorrect) {
-                        pillClass =
-                          'border-[var(--error-border)] bg-[var(--error-bg)] text-[var(--error-text)]'
-                      } else {
-                        pillClass = 'border-[var(--border)] bg-[var(--panel-bg)] text-[var(--secondary)] opacity-75'
+                {kindLabel === null ? (
+                  <p
+                    data-testid="practice-unsupported-kind"
+                    className="border-l-2 border-[var(--warning-border)] bg-[var(--warning-bg)] px-3 py-2 text-xs leading-relaxed text-[var(--warning-text)]"
+                  >
+                    这道题的题型（{item.kind}）还不在界面支持范围内，所以没有作答控件。本组其它题目照常作答，也可以换一组练习。
+                  </p>
+                ) : item.kind === 'short_answer' ? (
+                  <div className="space-y-2">
+                    <textarea
+                      aria-label={`第 ${idx + 1} 题作答`}
+                      data-testid={`practice-answer-text-${item.itemId}`}
+                      value={verdict?.answerText ?? answerTexts[item.itemId] ?? ''}
+                      readOnly={Boolean(verdict)}
+                      onChange={(event) =>
+                        setAnswerTexts((current) => ({
+                          ...current,
+                          [item.itemId]: event.target.value,
+                        }))
                       }
-                    }
-                    return (
-                      <button
-                        key={opt.key}
+                      rows={4}
+                      className="w-full rounded-control border border-[var(--field-border)] bg-[var(--surface)] px-3 py-2 text-sm text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+                    />
+                    {!verdict && (
+                      <Button
                         type="button"
-                        disabled={Boolean(verdict) || isSubmitting}
-                        onClick={() => void handleSelectOption(item, opt.key)}
-                        className={`flex items-center justify-between gap-2 rounded-control border px-3 py-2 text-left text-sm transition-colors focus-visible:outline-2 focus-visible:outline-[var(--ring)] ${pillClass}`}
+                        variant="secondary"
+                        className="h-8 min-h-0 shrink-0 whitespace-nowrap px-3 text-xs"
+                        disabled={
+                          isSubmitting ||
+                          (answerTexts[item.itemId] ?? '').trim().length === 0
+                        }
+                        onClick={() =>
+                          void handleSubmitAnswer(item, {
+                            text: (answerTexts[item.itemId] ?? '').trim(),
+                          })
+                        }
                       >
-                        <span>
-                          {item.kind === 'single_choice' && (
-                            <span className="mr-2 font-semibold">{opt.key}.</span>
-                          )}
-                          {opt.label}
-                        </span>
-                      </button>
-                    )
-                  })}
-                </div>
+                        {isSubmitting ? '正在保存…' : '提交作答'}
+                      </Button>
+                    )}
+                  </div>
+                ) : (
+                  <>
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      {item.options.map((opt) => {
+                        const chosen = verdict
+                          ? selectedKeysOf(verdict).includes(opt.key)
+                          : (pickedKeys[item.itemId] ?? []).includes(opt.key)
+                        const correctOpt = verdict
+                          ? correctKeysOf(verdict).includes(opt.key)
+                          : false
+                        let pillClass =
+                          'border-[var(--field-border)] bg-[var(--surface)] text-[var(--ink)] hover:bg-[var(--state-hover)]'
+                        if (verdict) {
+                          if (correctOpt) {
+                            pillClass =
+                              'border-[var(--success-border)] bg-[var(--success-bg)] font-semibold text-[var(--success-text)]'
+                          } else if (verdict.result !== 'correct' && chosen) {
+                            pillClass =
+                              'border-[var(--error-border)] bg-[var(--error-bg)] text-[var(--error-text)]'
+                          } else {
+                            pillClass =
+                              'border-[var(--border)] bg-[var(--panel-bg)] text-[var(--secondary)] opacity-75'
+                          }
+                        } else if (chosen) {
+                          pillClass =
+                            'border-[var(--primary)] bg-[var(--surface-soft)] text-[var(--ink)]'
+                        }
+                        return (
+                          <button
+                            key={opt.key}
+                            type="button"
+                            aria-pressed={item.kind === 'multiple_choice' ? chosen : undefined}
+                            disabled={Boolean(verdict) || isSubmitting}
+                            onClick={() =>
+                              item.kind === 'multiple_choice'
+                                ? togglePick(item.itemId, opt.key)
+                                : void handleSubmitAnswer(item, {
+                                    selectedKeys: [opt.key],
+                                  })
+                            }
+                            className={`flex items-center justify-between gap-2 rounded-control border px-3 py-2 text-left text-sm transition-colors focus-visible:outline-2 focus-visible:outline-[var(--ring)] ${pillClass}`}
+                          >
+                            <span>
+                              {item.kind !== 'true_false' && (
+                                <span className="mr-2 font-semibold">{opt.key}.</span>
+                              )}
+                              {opt.label}
+                            </span>
+                          </button>
+                        )
+                      })}
+                    </div>
+                    {item.kind === 'multiple_choice' && !verdict && (
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        className="h-8 min-h-0 shrink-0 whitespace-nowrap px-3 text-xs"
+                        disabled={
+                          isSubmitting || (pickedKeys[item.itemId] ?? []).length === 0
+                        }
+                        onClick={() =>
+                          void handleSubmitAnswer(item, {
+                            selectedKeys: pickedKeys[item.itemId] ?? [],
+                          })
+                        }
+                      >
+                        {isSubmitting ? '正在提交…' : '提交答案'}
+                      </Button>
+                    )}
+                  </>
+                )}
 
                 {verdict && (
                   <div
+                    data-testid="practice-verdict-banner"
+                    data-tone={verdictTone}
                     className={`space-y-2 border-l-2 p-3 text-xs ${
                       isCorrect
                         ? 'border-[var(--success-border)] bg-[var(--success-bg)] text-[var(--success-text)]'
-                        : 'border-[var(--warning-border)] bg-[var(--warning-bg)] text-[var(--warning-text)]'
+                        : isUnjudged
+                          ? 'border-[var(--border)] bg-[var(--surface-soft)] text-[var(--ink)]'
+                          : 'border-[var(--warning-border)] bg-[var(--warning-bg)] text-[var(--warning-text)]'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="inline-flex items-center gap-1 font-semibold">
-                        <Icon icon={isCorrect ? CheckCircle2 : XCircle} className="h-5 w-5" />
+                        <Icon icon={verdictGlyph} className="h-5 w-5" />
                         {isCorrect
                           ? '回答正确'
-                          : isPendingJudgement
-                            ? '已记录作答'
-                            : `参考答案：${verdict.correctLabel}`}
+                          : isUnjudged
+                            ? '参考要点'
+                            : isPendingJudgement
+                              ? '已记录作答'
+                              : `参考答案：${verdict.correctLabel}`}
                         {isPendingJudgement ? (
                           <span
                             data-testid="practice-feedback-pending-judgement"
                             className="ml-1 rounded-control border border-[var(--border)] bg-[var(--panel-bg)] px-2 py-0.5 text-xs font-medium text-[var(--ink)]"
                           >
-                            待判断
+                            {isUnjudged ? '未自动判定' : '待判断'}
                           </span>
                         ) : null}
                       </span>
@@ -427,6 +568,11 @@ export function ThreadPracticePackPane({
                       </button>
                     </div>
                     <p className="leading-relaxed">{verdict.correctExplanation}</p>
+                    {isUnjudged && (
+                      <p data-testid="practice-not-judged" className="leading-relaxed">
+                        这道题只保存你的作答，没有自动判定；对照参考要点自己确认。
+                      </p>
+                    )}
                     {verdict.wrongOrHint && (
                       <p data-testid="practice-review-receipt" className="leading-relaxed">
                         {verdict.review?.scheduled

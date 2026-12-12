@@ -13,7 +13,7 @@ and 17 calls dying at the 30 s default -- is recorded on that row.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from app.services import model_budget
@@ -26,6 +26,26 @@ class ProviderFailure(Exception):
     def __init__(self, cause: BaseException) -> None:
         super().__init__(str(cause))
         self.cause = cause
+
+
+def reply_note(client: Any) -> str:
+    """The provider's own verdict on its last reply, for a failure line.
+
+    ``finish_reason=length`` is the difference between an answer cut off by the
+    completion budget and one the provider refused (#522); the client records it
+    before the content is judged, so a caller that failed to parse can print what
+    the provider said about its own reply. Empty when the client has no metadata,
+    so a scripted client in a test reads the same line without one.
+    """
+    metadata = getattr(client, "last_response_metadata", None)
+    if not isinstance(metadata, Mapping):
+        return ""
+    usage = metadata.get("tokenUsage")
+    tokens = usage.get("completion_tokens") if isinstance(usage, Mapping) else None
+    return (
+        f", finish_reason={metadata.get('finishReason') or '-'}"
+        f", completion_tokens={tokens if isinstance(tokens, int) else '-'}"
+    )
 
 
 def generate(

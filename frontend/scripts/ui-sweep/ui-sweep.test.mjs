@@ -253,6 +253,21 @@ describe('route identity', () => {
       '/*',
     ])
   })
+
+  it('the UI sweep manifest covers the production route table', async () => {
+    const { readFile } = await import('node:fs/promises')
+    const { resolve } = await import('node:path')
+    const [source, driver] = await Promise.all([
+      readFile(resolve(process.cwd(), 'src/routes/app-routes.tsx'), 'utf8'),
+      readFile(resolve(process.cwd(), 'scripts/sweep-controls.mjs'), 'utf8'),
+    ])
+    const routes = registeredRoutePaths(source)
+    const manifest = new Set([...driver.matchAll(/key: '([^']+)'/g)].map((match) => match[1]))
+    expect(routes).toContain('/threads/:threadId')
+    expect(routes).toContain('/review/due/:cardId')
+    expect(routes).toContain('/*')
+    expect(routes.filter((route) => !manifest.has(route))).toEqual([])
+  })
 })
 
 describe('run diff and report', () => {

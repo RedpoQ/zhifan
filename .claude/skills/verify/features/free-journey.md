@@ -1,5 +1,11 @@
 # 自由探索旅程（能力目标 → 仪器 → 证据）
 
+## Drive entry
+
+- `entry_wsl`: `bash desktop/scripts/verify-windows.sh business`
+- `entry_windows`: `pwsh -NoProfile -File desktop/scripts/verify-windows.ps1 -Journey business`
+- `verify_case`: `desktop/scripts/verify-windows.ps1#free-thread-created`
+
 从一句提问开始，不导入资料也能走完一次学习回合：写下能力目标、密封成不可变版本、
 用一件只考该判据的仪器作答、读回证据账本与 claim profile。全程不创建 Document、
 不创建 LearningUnit、不调用模型。#288 P2 的后端端点由 #285/#286 拥有；本文件覆盖
@@ -58,7 +64,7 @@ node frontend/scripts/check-free-journey-browser.mjs
 ```
 
 脚本自己起后端（临时数据目录 + 临时 `HOME`，无 Provider 凭据）与 Vite，用一次性
-Chromium profile 驱动真实页面；Vite 只用后端 CORS 允许的 4173 / 4174，遇到占用就换一个，
+Chromium profile 驱动真实页面；Vite 只用后端 CORS 允许的 4173 / 5174，遇到占用就换一个，
 不占 8010 / 5173 / 3199。Chromium 依次取 `CHROMIUM_BIN`、PATH 上的常见名字、
 已安装的 Playwright 缓存。
 

@@ -141,8 +141,9 @@ class GeneratePracticePackRequest(BaseModel):
 
 class SubmitPracticePackItemRequest(BaseModel):
     idempotencyKey: str = Field(min_length=1, max_length=MAX_ID)
-    # Exactly one option key of this pack item (true_false / single_choice).
     selectedKey: str | None = Field(default=None, max_length=MAX_ID)
+    selectedKeys: list[str] | None = Field(default=None, max_length=64)
+    text: str | None = Field(default=None, max_length=MAX_ANSWER)
     hintUsed: bool = False
 
 
@@ -408,11 +409,11 @@ def get_study_thread_practice_pack(thread_id: str):
 def submit_study_thread_practice_pack_item(
     thread_id: str, item_id: str, body: SubmitPracticePackItemRequest
 ):
-    """Judge one pack item from its persisted options, zero model call.
+    """Judge one pack item with its own frozen standard, zero model call.
 
     A wrong answer or ``hintUsed`` writes the Attempt + weakness in one
     transaction, then the learning observation and the FSRS review schedule
-    through their owners.
+    through their owners. A short answer records the text as unjudged.
     """
     return _call(
         practice_pack.submit_practice_pack_item,
@@ -420,5 +421,7 @@ def submit_study_thread_practice_pack_item(
         item_id,
         idempotency_key=body.idempotencyKey,
         selected_key=body.selectedKey,
+        selected_keys=body.selectedKeys,
+        text=body.text,
         hint_used=body.hintUsed,
     )

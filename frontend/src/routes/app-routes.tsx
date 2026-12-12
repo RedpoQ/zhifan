@@ -8,6 +8,7 @@ import { ReadingPage } from '@/pages/ReadingPage'
 import { SectionReadingPage } from '@/pages/SectionReadingPage'
 import { DueReviewPage } from '@/pages/DueReviewPage'
 import { TodayDeskPage } from '@/pages/TodayDeskPage'
+import { CoachNowPage } from '@/pages/CoachNowPage'
 import { UploadPage } from '@/pages/UploadPage'
 import {
   AnalysisPage,
@@ -61,6 +62,8 @@ export function createAppRoutes(): RouteObject[] {
         { path: 'threads', element: <LazyRoute><StudyThreadsEntryPage /></LazyRoute> },
         { path: 'threads/:threadId', element: <LazyRoute><StudyThreadPage /></LazyRoute> },
         { path: 'upload', element: <UploadPage /> },
+        // 全屏教练的「现在」：只读今日事项 + 30 分钟计划，状态仍归各领域所有者。
+        { path: 'coach/now', element: <CoachNowPage /> },
 
         // 旧资料与学习链接。`/analysis` 保留为学习地图入口。
         { path: 'analysis', element: <LazyRoute><AnalysisPage /></LazyRoute> },
