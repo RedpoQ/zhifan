@@ -87,16 +87,21 @@ def pack_content_fingerprint(
     cache contract); only a document reprocess (new ``contentRevisionId``) or a
     different chapter changes this key. An Objective pack is keyed by the sealed
     version instead, so sealing a new version makes a new identity.
+
+    The Objective key joins the payload only when there is one: a Unit pack's
+    payload therefore stays byte-identical to the pre-#718 one, so a receipt that
+    was committed before this change keeps its exact identity and a replay is
+    ``ALREADY_APPLIED``, never ``IDEMPOTENCY_CONFLICT`` (#724 review).
     """
-    return fingerprint_payload(
-        {
-            "op": "structured_practice_pack",
-            "threadId": thread_id,
-            "unitId": unit_id,
-            "objectiveVersionId": objective_version_id,
-            "contentRevisionId": content_revision_id,
-        }
-    )
+    payload: dict[str, Any] = {
+        "op": "structured_practice_pack",
+        "threadId": thread_id,
+        "unitId": unit_id,
+        "contentRevisionId": content_revision_id,
+    }
+    if objective_version_id is not None:
+        payload["objectiveVersionId"] = objective_version_id
+    return fingerprint_payload(payload)
 
 
 def _pack_regenerate_fingerprint(
@@ -111,17 +116,21 @@ def _pack_regenerate_fingerprint(
     the same key + same request replays the committed pack (no second model call,
     no second set of questions); the same key with a different hint/chapter is
     ``IDEMPOTENCY_CONFLICT``.
+
+    Like :func:`pack_content_fingerprint`, the Objective key joins the payload
+    only for an Objective target, so a ``regenerate=true`` receipt committed
+    before #718 keeps its identity and replays instead of conflicting.
     """
-    return fingerprint_payload(
-        {
-            "op": "regenerate_structured_practice_pack",
-            "threadId": thread_id,
-            "unitId": target.unit_id,
-            "objectiveVersionId": target.objective_version_id,
-            "contentRevisionId": target.content_revision_id,
-            "focusHint": focus_hint or "",
-        }
-    )
+    payload: dict[str, Any] = {
+        "op": "regenerate_structured_practice_pack",
+        "threadId": thread_id,
+        "unitId": target.unit_id,
+        "contentRevisionId": target.content_revision_id,
+        "focusHint": focus_hint or "",
+    }
+    if target.objective_version_id is not None:
+        payload["objectiveVersionId"] = target.objective_version_id
+    return fingerprint_payload(payload)
 
 
 def _pack_version_id(*, key: str, request_fingerprint: str) -> str:

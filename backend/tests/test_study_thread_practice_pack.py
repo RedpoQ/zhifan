@@ -1579,6 +1579,77 @@ def test_active_pack_filters_scope_before_limit_and_orders_by_insert(
     assert len(calls) == 2
 
 
+PRE_UPGRADE_THREAD_ID = "thread-upgrade-cache-1"
+PRE_UPGRADE_CONTENT_FINGERPRINT = (
+    "fe56240588e69d62a5e25679b0799fe7a883db384f291149ada1520539045bd5"
+)
+PRE_UPGRADE_REGENERATE_FINGERPRINT = (
+    "cc02ed4ca4421048a7031c4612814ff442cea8dad0ebc45f84c311a1fe03e177"
+)
+
+
+def test_a_receipt_committed_before_718_still_replays_at_its_own_identity(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Both pre-upgrade spellings replay, and neither spends a model call.
+
+    The two fingerprints above are literals of the pre-#718 payload (sha256 over
+    the JSON that carries no ``objectiveVersionId`` key, with the pre-#718
+    operation names) — deliberately *not* values recomputed by the function under
+    test, because an expectation the code computes for itself agrees with any
+    payload change and proves nothing. Upgrading must not orphan a committed
+    receipt, so a Unit pack's identity has to stay exactly the bytes #718 replaced.
+
+    The ``regenerate=true`` leg is the sharper one: a fingerprint that moved by
+    even one key denies the client its committed answer with 409
+    ``IDEMPOTENCY_CONFLICT``. The other leg is the oldest spelling (only ``pack``),
+    resolved at its own content key + fingerprint, which a moved identity would
+    silently turn into a second pack and a second model call.
+    """
+    source = _seed_source(db_path)
+    thread = _create_thread(
+        db_path,
+        key="upgrade-1",
+        thread_id=PRE_UPGRADE_THREAD_ID,
+        source=source,
+    )
+    _insert_pack_receipt(
+        db_path,
+        key=f"practice-pack:{thread['id']}:{PRE_UPGRADE_CONTENT_FINGERPRINT[:24]}",
+        thread_id=thread["id"],
+        fingerprint=PRE_UPGRADE_CONTENT_FINGERPRINT,
+        pack=_fake_pack("pack-upgrade-legacy", thread_id=thread["id"]),
+    )
+    _insert_pack_receipt(
+        db_path,
+        key="client-upgrade-regenerate",
+        thread_id=thread["id"],
+        fingerprint=PRE_UPGRADE_REGENERATE_FINGERPRINT,
+        pack=_fake_pack("pack-upgrade-regenerated", thread_id=thread["id"]),
+    )
+
+    calls: list = []
+    _fake_pack_generator(monkeypatch, counter=calls)
+
+    replayed = study_thread_service.generate_structured_practice_pack(
+        thread["id"],
+        db_path=db_path,
+        regenerate=True,
+        idempotency_key="client-upgrade-regenerate",
+        focus_hint="图 3 的因果",
+    )
+    assert replayed["status"] == "already_applied"
+    assert replayed["pack"]["packId"] == "pack-upgrade-regenerated"
+
+    plain = study_thread_service.generate_structured_practice_pack(
+        thread["id"], db_path=db_path
+    )
+    assert plain["status"] == "already_applied"
+    assert plain["pack"]["packId"] == "pack-upgrade-legacy"
+
+    assert calls == []
+
+
 def test_legacy_pack_receipt_resolves_only_at_its_own_content_key(
     db_path: Path,
 ) -> None:
