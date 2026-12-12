@@ -68,6 +68,7 @@ description: 知返桌面（MyGo 宿主 + WebView2）真实应用验证。需要
 | `resume-note`（单独选择，不在 `all` 中） | 经真实 UI 导入资料、记笔记，重启后从首页找回 | 否 |
 | `acceptance` | #660 剩余八条路径各一条具名断言（导入落点、笔记回读、复习排期与重启后到期、讲解预览三种、取消、后端退出与重启、无模型门禁），全程断言 `provider_calls=0` | 否 |
 | `provider`（单独选择，不在 `all` 中） | 真实 provider 对导入的资料答一个问题：运行时装配完成、provider 被选、答案来自模型；再清掉 provider，同一请求按名字拒绝 | **是** |
+| `practice`（单独选择，不在 `all` 中） | 真模型为单元出一道题包：每题带可判定题面 id（题包项 / 作答行 / 题面表同一个 id）；答错得到 `judged=true` 与 `result=wrong`，并进单元 FSRS 复习卡（`due_at` 有值）；清空 provider 后强制重新生成 → 503 `MODEL_NOT_CONFIGURED` 且不新增作答 | **是** |
 | `explainer`（单独选择，不在 `all` 中） | 教材讲解那一段：导入只产可读资料 → 组织教学出单元 → 开单元工作台 → 请求讲解得到 `provenance=model` 的工件（约 17 秒）→ 页面上该讲解状态位到 `ready`；再清空 provider 并强制 `regenerate`，同一请求 503 `MODEL_NOT_CONFIGURED`，且拒绝不写工件 | **是** |
 
 `model` 是唯一会真调模型的旅程，必须同时给 `-ProviderConfig`（真用户 `.zhifan` 目录，只复制 config.json / secrets.json / agent-providers）与 `-RuntimeFrom`（把打包 `runtime` 目录 junction 进舞台，否则装配一定 `no_runtime`）。`-ProviderId` 从 `-ProviderDb` 只读搬一行 provider 并设为 active，不搬任何学习数据。
