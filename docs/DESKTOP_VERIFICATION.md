@@ -504,3 +504,22 @@ MyGo 宿主里没有 `__TAURI__`，于是页面走 `httpTransport`，请求发�
 `*-host-stderr.log`、`repo-data-before.txt`/`repo-data-after.txt`。
 
 引用时必须连候选 SHA、档位、旅程、运行目录一起引；不要写成「桌面已验证」。
+
+## 16. beta.11 依赖升级候选的桌面闸门（2026-12-11）
+
+MyGo 从 beta.6 升到 beta.11 的依赖升级候选（基于 `5e53c1fa` 的隔离工作树，只改 Go 与 npm 两份 pin 与锁文件）在真实 Windows MyGo/WebView2 上跑完整桌面闸门，5 条旅程 `shell`、`business`、`release`、`acceptance`、`parallel` 共 **45/45 项通过**，运行目录 `<run-id> 20261211-210709-32260`，`provider_calls=0`，隔离数据根与 worker 生命周期均在真实宿主机上。
+
+同批另跑 `resume-note` 4/4（运行目录 `20261211-210932-37372`）：首页保存、关闭重开后续学、笔记内容一致、无 Provider 调用。
+
+门禁：提交 `12b2c949722a346704af4b554b53464e3b31ac62`、tree `631cd25b3accbc4d59f41d8527f13fdb32533bdf`，`bash scripts/verify.sh --reuse-local changed --base origin/main` 在同一 tree 通过（后端 4,639 passed / 34 skipped，前端 2,322 单测 + 12 集成，Go vet/tests/Windows cross-build），退出码 0。
+
+**这一轮证明了什么**：beta.11 宿主能承载现有五条旅程的全部检查，且页面传输、worker、隔离数据根在升级后仍然成立。
+
+**这一轮没有证明什么**：
+
+- 它是**未打包候选**。安装器、`mygo build` 的内嵌资源、干净 Windows 用户首次安装都不在范围内。
+- 同日另有一段便携 ZIP 证据（候选 `c311f855aa78e8dc893593a18838b6b3a2e93197`，383 MiB，`sha256sum -c` 通过，隔离 profile 下精确 EXE 启动、可见窗口、打包 Python worker 与正常关闭均正常）。它只证明发行包能启动与关闭，**没有跑 DOM 控件或业务旅程**。
+- 真实模型质量、输入法过程、多日使用仍未验证。
+- 本轮只记录总数 45/45，没有逐旅程拆分，因此 [`verify-zhifan-desktop/features/README.md`](../.claude/skills/verify-zhifan-desktop/features/README.md) 的 F-D01–F-D07 分级状态保持不变。
+
+**证据位置**：运行目录位于当时的隔离工作树 `~/code/wt-mygo-beta11-w4`，该工作树已删除，因此目录路径不可再引用。摘要与原始日志摘抄保存在仓库外的本地记录 `.alma/evidence/2026-12-11-mygo-beta11.md`（`.alma` 未入库，**不要在文档里写成链接**，否则在 CI 与别的克隆上必然断链）。候选提交 `5e53c1fa`、`12b2c949`、`c311f855` 均在本仓库历史中，可用 `git show` 复核。
