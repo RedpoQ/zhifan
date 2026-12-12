@@ -1,0 +1,35 @@
+# 学习闭环（导入 → 学习线程 → 作答）
+
+## Drive entry
+
+- `entry_wsl`: `bash desktop/scripts/verify-windows.sh business acceptance`
+- `entry_windows`: `pwsh -NoProfile -ExecutionPolicy Bypass -Command desktop/scripts/verify-windows.ps1 -Journey business,acceptance`
+- `verify_case`: `desktop/scripts/verify-windows.ps1#acceptance-practice-manual-verdict`
+
+同一份资料在同一个库上走完三段：Markdown 导入并创建学习线程（`business`）、手动判定一道题并排进复习、草稿与计数在重启后仍是同一事实（`acceptance`）。两次 journey 在**一次驱动调用**里跑，所以共享一个 stage 目录、一个数据根和一个 app 进程；分成两次调用会得到两个互不相干的库，「同一份资料」这个前提就没了。
+
+**未覆盖的一跳**：本图没有走「组织教学」（`organize_teaching` 写 `learning_units`），所以 `db-counts.json` 里 `learning_units` 仍是 0——它建的是自由探索线程，不是从资料单元开始的线程。这一步目前只有浏览器路径的 `F-01-organize-teaching` 证据，桌面驱动尚无。别把本图的全绿读成「单元也验过了」。
+
+## Sub-features
+
+- `F-02-import-then-thread`：导入后资料可读，再用快捷表单建一个自由探索线程；两步都不调用模型。
+- `F-02-answer-on-same-document`：作答落在刚导入那份资料的学习单元上，不是空白库里的另一个线程。
+- `F-02-manual-verdict-enters-review`：手动判定后 `judged=true` 且复习排期有值，不会停在 `pending_judgement`。
+- `F-02-persistence-across-restart`：重启后资料、单元、线程与草稿仍在，计数不变。
+
+## How to get to it (user POV)
+
+- 主导航「资料库」`/upload`，选一份 Markdown，进入资料的学习地图。
+- 点「组织教学」，再点单元上的「开始学习」，进入工作台。
+- 在工作台作答一题，按规则判对/判错，看到它进入复习。
+- 关掉窗口重开，确认同一线程、同一草稿、同一到期复习。
+
+## Why this is its own map
+
+其它地图各管一个功能（导入、作答、复习各一张）。这张管的是**它们之间的接缝**：同一份资料、同一个库、同一次运行里走完。阶段之间断掉（例如作答落到另一个线程、重启后计数变化）在单功能地图里都是绿的，只有连起来跑才红。
+
+## Gotchas
+
+- 一次驱动调用里 `-Journey` 只能给一个值：`-File` 模式把参数当字面量，逗号不会拆成数组，重复给 `-Journey` 会被判「多次指定」。所以 Windows 侧入口用 `-Command` 形式，WSL 侧用本脚本的多旅程语法（内部同样走 `-Command`）。
+- 两段都断言 `provider_calls = 0`：本闭环不需要模型。要真模型的讲解/出题各有自己的旅程（`provider`、`explainer`、`practice`），不要在这里合并。
+- 运行时总量别指望它省时间：两个 journey 各自构建一次 stage，整条比单跑 `acceptance` 慢一倍左右；它的价值是「连起来成立」，不是「更快」。
