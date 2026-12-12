@@ -55,7 +55,7 @@ description: 知返桌面（MyGo 宿主 + WebView2）真实应用验证。需要
 1. 读 [`features/README.md`](features/README.md) 挑与被改动面相关的旅程；断言逐条对照
    [`features/driver-mapping.md`](features/driver-mapping.md)（旧 WebDriver 断言 → 新 `eval`/绑定断言）。
 2. 记录候选身份：`git rev-parse HEAD`、`git status --short`。驱动会把它们写进 `facts.json`。
-3. 无 Provider 的运行只能证明本地路径与真实的不可用提示。只有 `provider` 与 `explainer` 两个旅程会真调模型，它们必须同时给 `-RuntimeFrom`（打包 `runtime` 目录）与 provider 种子；其余旅程默认不调模型。
+3. 无 Provider 的运行只能证明本地路径与真实的不可用提示。只有 `provider`、`practice`、`explainer` 三个旅程会真调模型，它们必须同时给 `-RuntimeFrom`（打包 `runtime` 目录）与 provider 种子；其余旅程默认不调模型。
 
 可用旅程（`verify-windows.ps1 -Journey` 的取值是唯一权威）：
 
@@ -68,9 +68,10 @@ description: 知返桌面（MyGo 宿主 + WebView2）真实应用验证。需要
 | `resume-note`（单独选择，不在 `all` 中） | 经真实 UI 导入资料、记笔记，重启后从首页找回 | 否 |
 | `acceptance` | #660 剩余八条路径各一条具名断言（导入落点、笔记回读、复习排期与重启后到期、讲解预览三种、取消、后端退出与重启、无模型门禁），全程断言 `provider_calls=0` | 否 |
 | `provider`（单独选择，不在 `all` 中） | 真实 provider 对导入的资料答一个问题：运行时装配完成、provider 被选、答案来自模型；再清掉 provider，同一请求按名字拒绝 | **是** |
+| `practice`（单独选择，不在 `all` 中） | 真模型为单元出一道题包：每道题都带可判定题面 id，脚本挑第一道封闭题作答（简答题排第一是合法题包）并核对题包项 / 作答行 / 题面表是同一个 id；答错得到 `judged=true` 与 `result=wrong`，并进单元 FSRS 复习卡（`due_at` 有值）；清空 provider 后强制重新生成 → 503 `MODEL_NOT_CONFIGURED` 且不新增作答 | **是** |
 | `explainer`（单独选择，不在 `all` 中） | 教材讲解那一段：导入只产可读资料 → 组织教学出单元 → 开单元工作台 → 请求讲解得到 `provenance=model` 的工件（约 17 秒）→ 页面上该讲解状态位到 `ready`；再清空 provider 并强制 `regenerate`，同一请求 503 `MODEL_NOT_CONFIGURED`，且拒绝不写工件 | **是** |
 
-`model` 是唯一会真调模型的旅程，必须同时给 `-ProviderConfig`（真用户 `.zhifan` 目录，只复制 config.json / secrets.json / agent-providers）与 `-RuntimeFrom`（把打包 `runtime` 目录 junction 进舞台，否则装配一定 `no_runtime`）。`-ProviderId` 从 `-ProviderDb` 只读搬一行 provider 并设为 active，不搬任何学习数据。
+真调模型的旅程有三个（`provider` / `practice` / `explainer`），它们必须同时给 `-RuntimeFrom`（把打包 `runtime` 目录 junction 进舞台，否则装配一定 `no_runtime`）与 provider 种子：`-SeedConfigFrom`（真用户 `.zhifan` 目录，只复制 config.json / secrets.json / agent-providers）、`-SeedProviderDb` + `-SeedProviderId`（只读搬一行 provider 并设为 active，不搬任何学习数据）；暖启动时用 `-SeedProviderId` 现建库。
 
 ## 3. 三档产物：先分清你验证的是哪一档
 
