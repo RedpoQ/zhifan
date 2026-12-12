@@ -18,9 +18,9 @@ from __future__ import annotations
 import json
 import os
 import sys
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Mapping
 
 from app.services.agent.policy_snapshot import ToolPolicySnapshot
 from app.services.agent.run_credential_delivery import write_private_text
@@ -106,7 +106,7 @@ class McpRunConfig:
         }, ensure_ascii=False, indent=2) + "\n"
 
     @classmethod
-    def from_text(cls, text: str) -> "McpRunConfig":
+    def from_text(cls, text: str) -> McpRunConfig:
         value = json.loads(text)
         if not isinstance(value, Mapping):
             raise ValueError("MCP run config must be an object")
@@ -306,7 +306,6 @@ __all__ = [
     "MCP_MODULE_ID",
     "MCP_READY_FILENAME",
     "MCP_SERVER_NAME",
-    "McpRunConfig",
     "MODEL_TOOL_NAMES",
     "PLUGIN_FILENAME",
     "PLUGIN_ID",
@@ -317,6 +316,7 @@ __all__ = [
     "PROFILE_VERSION",
     "READY_FILENAME",
     "LearningProfileAssets",
+    "McpRunConfig",
     "learning_profile_patch_text",
     "materialize_learning_profile",
     "mcp_patch_text",

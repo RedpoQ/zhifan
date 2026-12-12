@@ -61,12 +61,12 @@ import shutil
 import stat
 import tempfile
 import uuid
+from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Iterable, Mapping
+from typing import Any
 
-from app.storage import backup_repository as repo
-from app.storage import database as storage_database
+from app.storage import backup_repository as repo, database as storage_database
 from app.storage.database import connection, readonly_connection
 
 FORMAT_VERSION = 1

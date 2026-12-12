@@ -39,9 +39,18 @@ from __future__ import annotations
 import logging
 import threading
 import time
+from collections.abc import Callable
 from datetime import UTC, datetime
-from typing import Callable
 
+from app.services.agent.dsh_events import (
+    FINISH_REASON_MAP,
+    TurnEnd,
+    assistant_text,
+    decode_session_event,
+    map_session_event,
+    turn_finish_reason,
+    usage_totals,
+)
 from app.services.agent.dsh_launch import (
     DEFAULT_PROFILE,
     DEFAULT_PROVIDER_ROUTE,
@@ -54,22 +63,17 @@ from app.services.agent.dsh_launch import (
     prepare_run_preparation,
     resolve_launch_args,
 )
-from app.services.agent.dsh_events import (
-    FINISH_REASON_MAP,
-    TurnEnd,
-    assistant_text,
-    decode_session_event,
-    map_session_event,
-    turn_finish_reason,
-    usage_totals,
-)
 from app.services.agent.dsh_redaction import redact_exception, redact_text
 from app.services.agent.dsh_transport import (
     EOF as _EOF,
+)
+from app.services.agent.dsh_transport import (
     DshError,
     DshRpcError,
     DshTimeout,
     DshTransportClosed,
+)
+from app.services.agent.dsh_transport import (
     RuntimeProcess as _RuntimeProcess,
 )
 from app.services.agent.provider_failures import (
@@ -210,7 +214,7 @@ class DshRuntime:
     def _resolve_launch_args(self) -> tuple[str, ...]:
         return resolve_launch_args(self._config)
 
-    def _take(self, run_id: str) -> "_Session | None":
+    def _take(self, run_id: str) -> _Session | None:
         with self._lock:
             session = self._sessions.pop(run_id, None)
             if session is not None:
@@ -474,13 +478,13 @@ class _Session:
 __all__ = [
     "DEFAULT_PROFILE",
     "DEFAULT_PROVIDER_ROUTE",
+    "FINISH_REASON_MAP",
     "DshError",
     "DshRpcError",
     "DshRuntime",
     "DshRuntimeConfig",
     "DshTimeout",
     "DshTransportClosed",
-    "FINISH_REASON_MAP",
     "ProviderFailure",
     "TurnEnd",
     "assistant_text",

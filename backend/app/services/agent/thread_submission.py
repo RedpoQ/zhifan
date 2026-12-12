@@ -37,8 +37,8 @@ block is absent and two answer blocks never compete for the "点评依据" role.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Mapping
 
 #: Keep both the learner's setup and conclusion without enlarging chat history.
 MAX_SUBMISSION_CHARS = 1_200
@@ -327,9 +327,9 @@ __all__ = [
     "SUBMISSION_NOTICE",
     "SUBMISSION_TRUNCATION_MARK",
     "SUBMITTED",
-    "ThreadSubmission",
     "UNKNOWN_RESULT",
     "VERDICT_LABELS",
+    "ThreadSubmission",
     "project_thread_submission",
     "render_thread_submission_lines",
 ]

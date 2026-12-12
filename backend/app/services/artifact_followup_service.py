@@ -39,8 +39,9 @@ say honestly what did *not* happen ("未自动判定", "复习排期未建立").
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any
 
 from app.models.choice_criterion import ChoiceInstrument, instrument_from_metadata
 from app.models.question_delivery import LearnerTextContractError

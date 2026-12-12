@@ -1,0 +1,97 @@
+from __future__ import annotations
+
+import argparse
+import io
+import re
+import subprocess
+import sys
+import tokenize
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+HUNK_START = re.compile(r"^@@ .*?\+(\d+)(?:,(\d+))? @@")
+
+
+def git(*args: str) -> str:
+    result = subprocess.run(
+        ["git", "-C", str(ROOT), *args], capture_output=True, text=True, check=False
+    )
+    if result.returncode:
+        raise RuntimeError(result.stderr.strip() or "git command failed")
+    return result.stdout
+
+
+def changed_python_lines(base: str) -> dict[str, set[int]]:
+    diff = git("diff", "--unified=0", "--no-color", base, "--")
+    changed: dict[str, set[int]] = {}
+    current: str | None = None
+    line_numbers: set[int] = set()
+    for line in diff.splitlines():
+        if line.startswith("+++ b/"):
+            current = line[6:]
+            line_numbers = changed.setdefault(current, set())
+        elif line.startswith("@@") and current is not None:
+            match = HUNK_START.match(line)
+            if match:
+                start = int(match.group(1))
+                count = int(match.group(2) or "1")
+                line_numbers.update(range(start, start + count))
+
+    untracked = git(
+        "ls-files", "--others", "--exclude-standard", "-z", "--", "*.py"
+    )
+    for path in untracked.split("\0"):
+        if path.endswith(".py"):
+            source = ROOT / path
+            if source.is_file():
+                changed[path] = set(range(1, len(source.read_text(encoding="utf-8").splitlines()) + 1))
+    return {path: lines for path, lines in changed.items() if path.endswith(".py") and lines}
+
+
+def added_comments(path: str, changed_lines: set[int]) -> list[tuple[int, str]]:
+    source_path = ROOT / path
+    with tokenize.open(source_path) as handle:
+        source = handle.read()
+    comments: list[tuple[int, str]] = []
+    for token in tokenize.tokenize(io.BytesIO(source.encode("utf-8")).readline):
+        if token.type != tokenize.COMMENT or token.start[0] not in changed_lines:
+            continue
+        text = token.string.strip()
+        normalized = text[1:].strip().lower()
+        if text.startswith("#!") or normalized.startswith(
+            ("copyright", "spdx-license-identifier")
+        ):
+            continue
+        comments.append((token.start[0], text))
+    return comments
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--base", default="origin/main")
+    args = parser.parse_args()
+    try:
+        git("rev-parse", "--verify", args.base)
+        changed = changed_python_lines(args.base)
+        violations = [
+            (path, line, text)
+            for path, lines in changed.items()
+            for line, text in added_comments(path, lines)
+        ]
+    except (RuntimeError, OSError, tokenize.TokenError, IndentationError) as exc:
+        print(f"Python comment policy: FAIL — {exc}", file=sys.stderr)
+        return 1
+    if violations:
+        print("Python comment policy: FAIL — new comments are not allowed")
+        for path, line, _text in sorted(violations):
+            print(
+                f"  {path}:{line}: remove the comment; express the invariant in a name, type, or test. "
+                "Use a docstring for public API documentation."
+            )
+        return 1
+    print(f"Python comment policy: PASS — {len(changed)} changed Python files; no new comments")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

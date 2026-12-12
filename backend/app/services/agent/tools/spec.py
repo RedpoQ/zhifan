@@ -27,10 +27,11 @@ Rules encoded here:
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
-from typing import TYPE_CHECKING, Callable, Mapping
+from typing import TYPE_CHECKING
 
 from app.services.activity_service import ActivityError
 from app.services.agent.policy_snapshot import ToolPolicyReason

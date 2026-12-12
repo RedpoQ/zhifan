@@ -33,11 +33,11 @@ from __future__ import annotations
 
 import logging
 import sqlite3
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from threading import RLock
-from typing import Callable, Iterable, Sequence
 
 from app.services.agent.provider_service import ProviderNotFound
 from app.storage import agent_repository as repo
@@ -241,13 +241,13 @@ def candidate_ids(profiles: Sequence[object]) -> tuple[str, ...]:
 
 __all__ = [
     "AGENT_SETTINGS_ID",
-    "AgentSettingsService",
-    "AgentSettingsState",
+    "REASONS",
     "REASON_NO_ACTIVE_PROVIDER",
     "REASON_NO_CREDENTIAL",
     "REASON_NO_PROFILE",
     "REASON_NO_RUNTIME",
-    "REASONS",
+    "AgentSettingsService",
+    "AgentSettingsState",
     "Selection",
     "candidate_ids",
     "resolve_reason",

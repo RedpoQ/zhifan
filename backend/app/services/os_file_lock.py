@@ -58,7 +58,7 @@ LOCK_CONFLICTS = (
 #: is bounded so a caller cannot spin on a path another process keeps replacing.
 _ATTEMPTS = 3
 
-__all__ = ["ExclusiveFileLock", "FileLockBusy", "LOCK_CONFLICTS"]
+__all__ = ["LOCK_CONFLICTS", "ExclusiveFileLock", "FileLockBusy"]
 
 
 class FileLockBusy(Exception):
@@ -116,7 +116,7 @@ class ExclusiveFileLock:
         self._created_exclusively = created_exclusively
 
     @classmethod
-    def acquire(cls, path: Path | str) -> "ExclusiveFileLock":
+    def acquire(cls, path: Path | str) -> ExclusiveFileLock:
         """Take the lock on ``path`` now; ``FileLockBusy`` if someone else holds it.
 
         Other ``OSError`` values (a directory that cannot be created, a disk that
@@ -146,7 +146,7 @@ class ExclusiveFileLock:
         raise FileLockBusy(resolved)
 
     @classmethod
-    def _create_exclusively(cls, path: Path) -> "ExclusiveFileLock":
+    def _create_exclusively(cls, path: Path) -> ExclusiveFileLock:
         try:
             descriptor = os.open(
                 path,
@@ -175,7 +175,7 @@ class ExclusiveFileLock:
         finally:
             handle.close()
 
-    def __enter__(self) -> "ExclusiveFileLock":
+    def __enter__(self) -> ExclusiveFileLock:
         return self
 
     def __exit__(self, *exc_info: object) -> bool:

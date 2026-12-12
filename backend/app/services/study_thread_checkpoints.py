@@ -3,7 +3,8 @@ from __future__ import annotations
 
 import sqlite3
 import uuid
-from typing import Any, Mapping
+from collections.abc import Mapping
+from typing import Any
 
 from app.services.study_thread_common import load_json
 from app.services.study_thread_scope import source_json

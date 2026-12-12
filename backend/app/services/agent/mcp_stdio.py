@@ -42,10 +42,11 @@ import os
 import sys
 import threading
 import traceback
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import IO, Any, Mapping
+from typing import IO, Any
 
 from app.services.agent.action_dispatcher import ActionDispatcher
 from app.services.agent.authorization import AuthorizationService
@@ -609,8 +610,8 @@ if __name__ == "__main__":  # pragma: no cover - process entry
 
 __all__ = [
     "DEFAULT_PROTOCOL_VERSION",
-    "McpStdioServer",
     "SUPPORTED_PROTOCOL_VERSIONS",
+    "McpStdioServer",
     "exposed_name",
     "main",
 ]

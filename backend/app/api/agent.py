@@ -14,9 +14,10 @@ business run is never tied to one request's lifetime.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Literal, Mapping
+from typing import Literal
 
 from fastapi import APIRouter, Body, HTTPException, Query, Response
 from pydantic import BaseModel, Field, model_validator
@@ -29,12 +30,9 @@ from app.services.agent.action_dispatcher import (
     WriteCommand,
     WriteTarget,
 )
-from app.services.agent.authorization import AuthorizationError
 from app.services.agent.provider_connectivity import ProviderConnectivity
 from app.services.agent.provider_service import (
     ProviderConfigService,
-    ProviderDraft,
-    ProviderModel,
 )
 from app.services.agent.run_command import start_conversation_run
 from app.services.agent.run_events import (
@@ -46,7 +44,6 @@ from app.services.agent.run_service import AgentError
 from app.services.agent.runtime_adapter import RuntimeAssemblyState, RuntimeUnavailable
 from app.services.agent.runtime_assembly import start_persisted_runtime_assembly
 from app.services.agent.settings_service import (
-    REASON_NO_CREDENTIAL,
     REASON_NO_RUNTIME,
     resolve_reason,
 )
@@ -156,7 +153,7 @@ def _terminal_payload(services: AgentServices, record) -> dict[str, object] | No
     return dict(payload) if isinstance(payload, dict) else None
 
 
-def _run_response(services: AgentServices, record) -> "RunResponse":
+def _run_response(services: AgentServices, record) -> RunResponse:
     return RunResponse.of(record, _terminal_payload(services, record))
 
 
@@ -252,7 +249,7 @@ class RunResponse(BaseModel):
     learningContext: dict[str, object] | None = None
 
     @classmethod
-    def of(cls, record, terminal_payload: dict | None = None) -> "RunResponse":
+    def of(cls, record, terminal_payload: dict | None = None) -> RunResponse:
         payload = terminal_payload or {}
         http_status = payload.get("httpStatus")
         provider_code = payload.get("providerCode")
@@ -322,7 +319,7 @@ class ActionDecisionScope(BaseModel):
     conversationId: str | None = Field(default=None, min_length=1, max_length=200)
 
     @model_validator(mode="after")
-    def require_scope_pair(self) -> "ActionDecisionScope":
+    def require_scope_pair(self) -> ActionDecisionScope:
         if (self.runId is None) != (self.conversationId is None):
             raise ValueError("runId and conversationId must be provided together")
         return self

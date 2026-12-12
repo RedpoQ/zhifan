@@ -2,8 +2,9 @@
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any
 
 from app.models.choice_criterion import (
     choice_criterion,
@@ -26,10 +27,11 @@ from app.storage.repositories import get_answer_attempt, list_questions
 from app.storage.review_session_repository import get_prompt, list_hints
 from app.storage.study_thread_repository import (
     find_challenge_by_prompt,
-    get_thread as _get_thread_row,
     list_challenges,
 )
-
+from app.storage.study_thread_repository import (
+    get_thread as _get_thread_row,
+)
 
 NO_RUBRIC_JUDGEMENT: dict[str, Any] = {
     "result": "unknown",

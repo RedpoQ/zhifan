@@ -26,10 +26,11 @@ Design rules the port encodes:
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field, replace
 from datetime import datetime
-from typing import Mapping, Protocol, Sequence
+from typing import Protocol
 
 # ---------------------------------------------------------------------------
 # Errors
@@ -379,9 +380,9 @@ class AgentStore(Protocol):
         to_state: str,
         now: datetime,
         fields: Mapping[str, object] | None,
-        message: "MessageRecord | None" = None,
+        message: MessageRecord | None = None,
         terminal_event: Mapping[str, object] | None = None,
-    ) -> tuple["RunRecord | None", "MessageRecord | None"]:
+    ) -> tuple[RunRecord | None, MessageRecord | None]:
         """CAS with an optional transcript and terminal event in one commit.
 
         A terminal event payload is accepted only for a terminal target. A lost

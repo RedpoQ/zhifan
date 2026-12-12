@@ -27,10 +27,10 @@ command's job).
 
 from __future__ import annotations
 
+from collections.abc import Callable, Mapping
 from importlib import import_module
 from pathlib import Path
 from threading import RLock
-from typing import Callable, Mapping
 
 from app.services.agent.run_service import AgentError
 

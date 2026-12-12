@@ -22,7 +22,7 @@ command; neither is guessed here.
 
 from __future__ import annotations
 
-from typing import Mapping
+from collections.abc import Mapping
 
 from app.services.agent.agent_store import RUN_INPUT_REF_KIND, run_id_from_refs
 

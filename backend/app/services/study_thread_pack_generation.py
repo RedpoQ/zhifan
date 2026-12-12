@@ -34,7 +34,8 @@ Rules this module keeps:
 
 from __future__ import annotations
 
-from typing import Any, Callable, Mapping
+from collections.abc import Callable, Mapping
+from typing import Any
 
 from app.services import model_budget
 from app.services.study_thread_common import StudyThreadError

@@ -49,10 +49,10 @@ from the previous run).
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Mapping
 
 from app.services.agent.learning_context import (
     MAX_RECALL_CHARS,
@@ -64,7 +64,6 @@ from app.services.agent.learning_context import (
 from app.services.agent.recall_sources import (
     RecallRow,
     RecallScope,
-    clip_text,
     read_rows,
     scope_from_context,
     text_value,
@@ -439,13 +438,6 @@ def _candidate(row: RecallRow, scope: RecallScope, read_at: str) -> RecallCandid
 
 
 __all__ = [
-    "RecallCandidate",
-    "RecallProjection",
-    "RecallScope",
-    "admit",
-    "matched_keys",
-    "recall_prior_records",
-    "scope_from_context",
     "DOMAIN_ATTEMPT",
     "DOMAIN_REVIEW_TASK",
     "DOMAIN_THREAD",
@@ -477,4 +469,11 @@ __all__ = [
     "STATE_NONE",
     "STATE_RECALLED",
     "STATE_UNAVAILABLE",
+    "RecallCandidate",
+    "RecallProjection",
+    "RecallScope",
+    "admit",
+    "matched_keys",
+    "recall_prior_records",
+    "scope_from_context",
 ]

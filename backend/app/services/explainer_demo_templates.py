@@ -63,7 +63,8 @@ from __future__ import annotations
 import hashlib
 import html
 import json
-from typing import Any, Mapping
+from collections.abc import Mapping
+from typing import Any
 
 from app.services.explainer_demo_contract import DEMO_SHAPE_PARAM
 from app.services.explainer_demo_script import EXECUTABLE_SCRIPT

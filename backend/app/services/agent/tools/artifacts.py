@@ -26,7 +26,7 @@ declares it (#531, split out of #519).
 from __future__ import annotations
 
 import json
-from typing import Mapping
+from collections.abc import Mapping
 
 from app.models.choice_criterion import choice_instrument
 from app.models.question_delivery import LearnerTextContractError

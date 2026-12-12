@@ -8,8 +8,9 @@ of one notification.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any, Mapping
+from typing import Any
 
 from app.services.agent.provider_failures import (
     ProviderFailure,
@@ -332,7 +333,7 @@ class EventDecode:
     #: The committed assistant text, when the event carries one.
     text: str | None = None
     #: The parsed ``turn/end`` reason, when this event ends the turn.
-    turn_end: "TurnEnd | None" = None
+    turn_end: TurnEnd | None = None
 
 
 def decode_session_event(
@@ -348,9 +349,9 @@ def decode_session_event(
 
 __all__ = [
     "ARTIFACT_EVENT_PREFIX",
-    "EventDecode",
     "FINISH_REASON_MAP",
     "TEXT_CHUNK_TYPES",
+    "EventDecode",
     "TurnEnd",
     "assistant_text",
     "decode_session_event",

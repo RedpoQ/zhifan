@@ -29,8 +29,13 @@ from __future__ import annotations
 
 import sqlite3
 
+
+class UnsetType:
+    __slots__ = ()
+
+
 #: Marker for "the caller did not mention this column". ``None`` means "clear".
-UNSET: object = object()
+UNSET = UnsetType()
 
 
 def _set_clause(column: str, value: object, assignments: list[str], params: list[object]) -> None:

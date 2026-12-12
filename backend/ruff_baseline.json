@@ -1,0 +1,718 @@
+{
+  "schema_version": 2,
+  "select": [
+    "E",
+    "F",
+    "W",
+    "I",
+    "B",
+    "UP",
+    "ARG",
+    "SIM",
+    "C4",
+    "PIE",
+    "RET"
+  ],
+  "ignore": [
+    "RUF001",
+    "RUF002",
+    "RUF003"
+  ],
+  "config_sha256": "7e41350a312bab1c3fcaae2807bac06c71578bb7e6ead0871fc46a9c85a1a61a",
+  "files": {
+    "app/api/activities.py": {
+      "E501": 5
+    },
+    "app/api/agent.py": {
+      "B008": 1,
+      "E501": 24
+    },
+    "app/api/agent_drafts.py": {
+      "E501": 1
+    },
+    "app/api/artifacts.py": {
+      "E501": 1,
+      "I001": 1
+    },
+    "app/api/backups.py": {
+      "ARG001": 1
+    },
+    "app/api/coach_reviews.py": {
+      "E501": 2,
+      "I001": 1
+    },
+    "app/api/desktop_config.py": {
+      "ARG001": 5,
+      "E501": 3,
+      "I001": 1
+    },
+    "app/api/documents.py": {
+      "B904": 3,
+      "E501": 24
+    },
+    "app/api/goals.py": {
+      "B008": 1,
+      "E501": 1,
+      "I001": 1
+    },
+    "app/api/learning_units.py": {
+      "E501": 3
+    },
+    "app/api/notes.py": {
+      "E501": 5
+    },
+    "app/api/objectives.py": {
+      "I001": 1
+    },
+    "app/api/questions.py": {
+      "E501": 14
+    },
+    "app/api/recall.py": {
+      "E501": 9
+    },
+    "app/api/release.py": {
+      "E501": 7
+    },
+    "app/api/review_sessions.py": {
+      "E501": 2,
+      "I001": 1
+    },
+    "app/api/review_tasks.py": {
+      "E501": 3
+    },
+    "app/api/router.py": {
+      "E501": 1
+    },
+    "app/api/study_threads.py": {
+      "E501": 1,
+      "I001": 1
+    },
+    "app/api/weakness.py": {
+      "E501": 2
+    },
+    "app/ipc_worker.py": {
+      "E501": 3,
+      "SIM105": 2,
+      "UP041": 1
+    },
+    "app/main.py": {
+      "ARG001": 2,
+      "E501": 5
+    },
+    "app/models/choice_criterion.py": {
+      "E501": 7
+    },
+    "app/models/desktop_config.py": {
+      "E501": 3
+    },
+    "app/models/question_delivery.py": {
+      "E501": 3,
+      "SIM103": 1
+    },
+    "app/models/question_types.py": {
+      "E501": 1
+    },
+    "app/models/schemas.py": {
+      "E501": 2
+    },
+    "app/services/action_session_service.py": {
+      "E501": 15,
+      "I001": 1
+    },
+    "app/services/activity_service.py": {
+      "E501": 28
+    },
+    "app/services/agent/action_dispatcher.py": {
+      "ARG002": 1,
+      "E501": 13
+    },
+    "app/services/agent/action_ledger.py": {
+      "ARG001": 1,
+      "E501": 3
+    },
+    "app/services/agent/agent_store.py": {
+      "E501": 4
+    },
+    "app/services/agent/authorization.py": {
+      "E501": 2
+    },
+    "app/services/agent/conversation_service.py": {
+      "E501": 3
+    },
+    "app/services/agent/dsh_events.py": {
+      "E501": 5
+    },
+    "app/services/agent/dsh_launch.py": {
+      "E501": 7,
+      "SIM105": 1
+    },
+    "app/services/agent/dsh_runtime.py": {
+      "E501": 10,
+      "I001": 1,
+      "SIM105": 1
+    },
+    "app/services/agent/dsh_transport.py": {
+      "E501": 7,
+      "SIM105": 4,
+      "SIM112": 1
+    },
+    "app/services/agent/fake_runtime.py": {
+      "ARG002": 2,
+      "E501": 3
+    },
+    "app/services/agent/learning_context.py": {
+      "E501": 12
+    },
+    "app/services/agent/learning_profile.py": {
+      "E501": 5
+    },
+    "app/services/agent/learning_state_projection.py": {
+      "E501": 21,
+      "I001": 1
+    },
+    "app/services/agent/legacy_provider_migration.py": {
+      "E501": 7
+    },
+    "app/services/agent/mcp_stdio.py": {
+      "E501": 14
+    },
+    "app/services/agent/memory_store.py": {
+      "E501": 4
+    },
+    "app/services/agent/policy_snapshot.py": {
+      "E501": 13
+    },
+    "app/services/agent/prompt.py": {
+      "E501": 25
+    },
+    "app/services/agent/provider_connectivity.py": {
+      "E501": 1
+    },
+    "app/services/agent/provider_failures.py": {
+      "E501": 3,
+      "SIM102": 1
+    },
+    "app/services/agent/provider_probe.py": {
+      "E501": 1,
+      "F822": 1
+    },
+    "app/services/agent/provider_service.py": {
+      "E501": 11
+    },
+    "app/services/agent/recall_projection.py": {
+      "C420": 1,
+      "E501": 1
+    },
+    "app/services/agent/recall_sources.py": {
+      "ARG001": 2,
+      "E501": 5,
+      "I001": 1
+    },
+    "app/services/agent/run_credential_delivery.py": {
+      "E501": 5,
+      "SIM105": 2
+    },
+    "app/services/agent/run_errors.py": {
+      "E501": 1
+    },
+    "app/services/agent/run_service.py": {
+      "E501": 6,
+      "I001": 1
+    },
+    "app/services/agent/run_shutdown.py": {
+      "E501": 1
+    },
+    "app/services/agent/run_timing.py": {
+      "E501": 5
+    },
+    "app/services/agent/runtime_adapter.py": {
+      "E501": 1
+    },
+    "app/services/agent/runtime_assembly.py": {
+      "E501": 17,
+      "PIE810": 1,
+      "SIM105": 1
+    },
+    "app/services/agent/runtime_registry.py": {
+      "B009": 1
+    },
+    "app/services/agent/settings_service.py": {
+      "B009": 1,
+      "E501": 2,
+      "SIM117": 1
+    },
+    "app/services/agent/skills/catalog.py": {
+      "E501": 1
+    },
+    "app/services/agent/skills/loader.py": {
+      "E501": 1,
+      "UP033": 1
+    },
+    "app/services/agent/skills/routing.py": {
+      "ARG001": 2,
+      "C409": 1,
+      "E501": 9
+    },
+    "app/services/agent/teaching.py": {
+      "E501": 22
+    },
+    "app/services/agent/thread_submission.py": {
+      "C416": 1,
+      "E501": 6
+    },
+    "app/services/agent/tools/activity.py": {
+      "E501": 1
+    },
+    "app/services/agent/tools/artifacts.py": {
+      "E501": 1
+    },
+    "app/services/agent/tools/notes.py": {
+      "E501": 2
+    },
+    "app/services/agent/tools/reads.py": {
+      "ARG001": 1,
+      "E501": 2
+    },
+    "app/services/agent/tools/review.py": {
+      "ARG001": 1
+    },
+    "app/services/agent/tools/spec.py": {
+      "ARG001": 2,
+      "C416": 1,
+      "E501": 9,
+      "SIM102": 1
+    },
+    "app/services/agent/usage_service.py": {
+      "E501": 4,
+      "SIM102": 1
+    },
+    "app/services/agent_store_sqlite.py": {
+      "E501": 4,
+      "I001": 1
+    },
+    "app/services/ai_learning_service.py": {
+      "E501": 44,
+      "E702": 3,
+      "I001": 1
+    },
+    "app/services/answer_service.py": {
+      "ARG001": 2,
+      "E501": 33,
+      "E701": 2,
+      "SIM102": 2
+    },
+    "app/services/artifact_followup_service.py": {
+      "E501": 10
+    },
+    "app/services/artifact_service.py": {
+      "E501": 7,
+      "I001": 1
+    },
+    "app/services/artifact_sources.py": {
+      "E501": 4
+    },
+    "app/services/backup_offline_scope.py": {
+      "E501": 14
+    },
+    "app/services/backup_offline_service.py": {
+      "E501": 28,
+      "I001": 1
+    },
+    "app/services/backup_service.py": {
+      "ARG001": 4,
+      "E501": 13,
+      "SIM105": 1
+    },
+    "app/services/closed_choice_text.py": {
+      "E501": 1,
+      "I001": 1
+    },
+    "app/services/decision_trace_service.py": {
+      "E501": 19,
+      "I001": 1,
+      "SIM117": 2
+    },
+    "app/services/desktop_config_service.py": {
+      "E501": 21,
+      "SIM108": 1
+    },
+    "app/services/desktop_llm_projection.py": {
+      "B009": 1,
+      "E501": 1
+    },
+    "app/services/deterministic_policy_service.py": {
+      "E501": 18,
+      "I001": 1
+    },
+    "app/services/document_ingestion.py": {
+      "C420": 1,
+      "E501": 17,
+      "I001": 1
+    },
+    "app/services/document_parsers.py": {
+      "E501": 16
+    },
+    "app/services/document_processor.py": {
+      "E501": 2
+    },
+    "app/services/document_reading.py": {
+      "E501": 23
+    },
+    "app/services/due_review_submission.py": {
+      "E501": 2,
+      "I001": 1
+    },
+    "app/services/due_review_variant.py": {
+      "E501": 9
+    },
+    "app/services/evidence_aggregation_service.py": {
+      "E501": 16
+    },
+    "app/services/evidence_interpretation_service.py": {
+      "E501": 37,
+      "I001": 1
+    },
+    "app/services/explainer_demo_contract.py": {
+      "E501": 14,
+      "SIM300": 1
+    },
+    "app/services/explainer_demo_script.py": {
+      "E501": 3
+    },
+    "app/services/explainer_demo_templates.py": {
+      "E501": 9
+    },
+    "app/services/explainer_document.py": {
+      "E501": 3,
+      "SIM102": 2
+    },
+    "app/services/explainer_param_demo.py": {
+      "E501": 2
+    },
+    "app/services/external_learning_service.py": {
+      "C416": 1,
+      "E501": 7,
+      "F541": 1
+    },
+    "app/services/frozen_retrieval.py": {
+      "E501": 2
+    },
+    "app/services/fsrs_card_service.py": {
+      "E501": 8,
+      "SIM102": 1
+    },
+    "app/services/fsrs_inference.py": {
+      "E501": 7,
+      "SIM300": 2
+    },
+    "app/services/goal_intent_service.py": {
+      "E501": 25
+    },
+    "app/services/goal_objective_service.py": {
+      "E501": 36,
+      "I001": 1,
+      "SIM117": 3
+    },
+    "app/services/goal_progress_service.py": {
+      "E501": 11,
+      "SIM102": 1
+    },
+    "app/services/instrument_objective_service.py": {
+      "E501": 52,
+      "I001": 1
+    },
+    "app/services/interactive_explainer_service.py": {
+      "E501": 24,
+      "SIM118": 2
+    },
+    "app/services/learning_loop_projection_service.py": {
+      "E501": 9,
+      "I001": 1
+    },
+    "app/services/learning_unit_service.py": {
+      "E501": 9,
+      "I001": 1
+    },
+    "app/services/legacy_review_adapter.py": {
+      "E501": 4
+    },
+    "app/services/llm_client.py": {
+      "ARG002": 3,
+      "E501": 6,
+      "F541": 2
+    },
+    "app/services/model_access.py": {
+      "E501": 3,
+      "I001": 1
+    },
+    "app/services/model_budget.py": {
+      "E501": 6
+    },
+    "app/services/model_call_record.py": {
+      "B905": 1,
+      "E501": 2
+    },
+    "app/services/note_service.py": {
+      "E501": 27
+    },
+    "app/services/pdf_parser.py": {
+      "E501": 1
+    },
+    "app/services/private_files.py": {
+      "SIM105": 1
+    },
+    "app/services/provider_headers.py": {
+      "E501": 1
+    },
+    "app/services/question_llm_service.py": {
+      "ARG001": 1,
+      "E501": 11
+    },
+    "app/services/question_service.py": {
+      "ARG001": 1,
+      "B905": 2,
+      "E501": 11,
+      "I001": 2,
+      "SIM110": 1
+    },
+    "app/services/recall_service.py": {
+      "E501": 51
+    },
+    "app/services/release_projection_service.py": {
+      "E501": 13
+    },
+    "app/services/retrieval_contract.py": {
+      "E501": 11
+    },
+    "app/services/review_session_service.py": {
+      "E501": 23,
+      "SIM102": 1
+    },
+    "app/services/review_session_states.py": {
+      "E501": 1
+    },
+    "app/services/review_task_service.py": {
+      "ARG001": 2,
+      "E501": 6,
+      "RET504": 1
+    },
+    "app/services/review_validation_service.py": {
+      "E501": 4,
+      "I001": 1
+    },
+    "app/services/secret_store.py": {
+      "E501": 3
+    },
+    "app/services/source_traceability.py": {
+      "E501": 11
+    },
+    "app/services/study_thread_bundle.py": {
+      "E501": 2,
+      "I001": 1
+    },
+    "app/services/study_thread_challenge.py": {
+      "E501": 3,
+      "I001": 1,
+      "SIM102": 1
+    },
+    "app/services/study_thread_challenge_feedback.py": {
+      "E501": 2,
+      "UP012": 1
+    },
+    "app/services/study_thread_challenge_projection.py": {
+      "E501": 1,
+      "I001": 1,
+      "SIM118": 1
+    },
+    "app/services/study_thread_coach_recommendation.py": {
+      "E501": 6,
+      "I001": 1,
+      "SIM109": 1
+    },
+    "app/services/study_thread_coach_review.py": {
+      "ARG001": 2,
+      "E501": 12
+    },
+    "app/services/study_thread_coaching.py": {
+      "E501": 2
+    },
+    "app/services/study_thread_common.py": {
+      "E501": 2
+    },
+    "app/services/study_thread_objective.py": {
+      "E501": 2
+    },
+    "app/services/study_thread_pack_items.py": {
+      "E501": 13
+    },
+    "app/services/study_thread_practice_pack.py": {
+      "E501": 2
+    },
+    "app/services/study_thread_scope.py": {
+      "E501": 3
+    },
+    "app/services/study_thread_service.py": {
+      "E501": 7
+    },
+    "app/services/teaching_organization.py": {
+      "B905": 1,
+      "E501": 4
+    },
+    "app/services/text_chunker.py": {
+      "ARG001": 1,
+      "E501": 3
+    },
+    "app/services/workspace_snapshot_service.py": {
+      "E501": 1,
+      "I001": 1
+    },
+    "app/static_paths.py": {
+      "E501": 1
+    },
+    "app/storage/activity_repository.py": {
+      "E501": 5
+    },
+    "app/storage/agent_repository.py": {
+      "E501": 12
+    },
+    "app/storage/backup_repository.py": {
+      "E501": 5,
+      "SIM117": 1
+    },
+    "app/storage/data_root.py": {
+      "E501": 2,
+      "F811": 2
+    },
+    "app/storage/database.py": {
+      "E501": 66,
+      "I001": 1,
+      "SIM113": 1
+    },
+    "app/storage/fsrs_repository.py": {
+      "E501": 3
+    },
+    "app/storage/goal_intent_repository.py": {
+      "E501": 8
+    },
+    "app/storage/goal_objective_repository.py": {
+      "E501": 14
+    },
+    "app/storage/goal_progress_repository.py": {
+      "E501": 2
+    },
+    "app/storage/history.py": {
+      "E501": 58,
+      "I001": 1
+    },
+    "app/storage/legacy_review_repository.py": {
+      "E501": 1
+    },
+    "app/storage/migrations/__init__.py": {
+      "E501": 4
+    },
+    "app/storage/migrations/m0002_activity_observation.py": {
+      "E501": 9,
+      "F541": 1
+    },
+    "app/storage/migrations/m0003_notes.py": {
+      "E501": 3
+    },
+    "app/storage/migrations/m0004_agent_tables.py": {
+      "E501": 1
+    },
+    "app/storage/migrations/m0006_review_sessions.py": {
+      "E501": 2,
+      "F541": 1
+    },
+    "app/storage/migrations/m0007_workspace_snapshots.py": {
+      "E501": 1
+    },
+    "app/storage/migrations/m0008_note_organization.py": {
+      "E501": 1
+    },
+    "app/storage/migrations/m0009_review_feedback.py": {
+      "E501": 2
+    },
+    "app/storage/migrations/m0010_note_links.py": {
+      "E501": 2
+    },
+    "app/storage/migrations/m0011_backups.py": {
+      "E501": 2
+    },
+    "app/storage/migrations/m0012_artifacts.py": {
+      "E501": 1
+    },
+    "app/storage/migrations/m0013_goal_completion_confirmations.py": {
+      "E501": 2
+    },
+    "app/storage/migrations/m0015_agent_providers.py": {
+      "E501": 1
+    },
+    "app/storage/migrations/m0017_fsrs_cards.py": {
+      "E501": 2
+    },
+    "app/storage/migrations/m0018_artifact_practice_question.py": {
+      "E501": 1
+    },
+    "app/storage/migrations/m0019_choice_evidence.py": {
+      "E501": 1
+    },
+    "app/storage/migrations/m0020_study_threads.py": {
+      "E501": 2
+    },
+    "app/storage/migrations/m0021_study_thread_challenge_sequence.py": {
+      "E501": 2
+    },
+    "app/storage/migrations/m0024_note_external_sources.py": {
+      "E501": 2
+    },
+    "app/storage/migrations/m0025_release_review_attempts.py": {
+      "E501": 2
+    },
+    "app/storage/migrations/m0118_external_record_source_fields.py": {
+      "E501": 1
+    },
+    "app/storage/migrations/m0285_objective_unbound_questions.py": {
+      "E501": 13
+    },
+    "app/storage/migrations/m0289_fsrs_card_objective_identity.py": {
+      "E501": 1
+    },
+    "app/storage/migrations/m0553_document_ingestion_status.py": {
+      "E501": 1
+    },
+    "app/storage/migrations/m0574_study_thread_receipt_guards.py": {
+      "E501": 1
+    },
+    "app/storage/migrations/m0576_artifact_revision_cas.py": {
+      "E501": 3
+    },
+    "app/storage/migrations/m0577_pack_card_release_identity.py": {
+      "E501": 2
+    },
+    "app/storage/migrations/m0578_state_invariants.py": {
+      "E501": 20
+    },
+    "app/storage/migrations/m0579_study_thread_current_bindings.py": {
+      "E501": 19
+    },
+    "app/storage/migrations/m0580_retained_revision_bindings.py": {
+      "E501": 4
+    },
+    "app/storage/note_repository.py": {
+      "E501": 12
+    },
+    "app/storage/repositories.py": {
+      "E501": 19
+    },
+    "app/storage/study_thread_repository.py": {
+      "E501": 3
+    },
+    "app/storage/workspace_repository.py": {
+      "E501": 1
+    },
+    "app/storage/write_scope.py": {
+      "E501": 1
+    }
+  }
+}

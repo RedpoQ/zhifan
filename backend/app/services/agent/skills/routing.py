@@ -5,8 +5,8 @@ packaged body only after selection.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Mapping
 
 from app.services.agent.skills.catalog import CATALOG, spec_for
 

@@ -16,11 +16,15 @@ side (``dsh_events``).
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any, Mapping
+from typing import Any
 from urllib.parse import SplitResult, urlsplit
 
-from app.services.agent.runtime_adapter import PROVIDER_ERROR_TO_DOMAIN, ProviderErrorKind
+from app.services.agent.runtime_adapter import (
+    PROVIDER_ERROR_TO_DOMAIN,
+    ProviderErrorKind,
+)
 
 # Matches the leading HTTP status some adapters put in front of the body, e.g.
 # llm-pi-ai's `"401: {\"message\": \"…\"}"`. Deliberately anchored: a bare

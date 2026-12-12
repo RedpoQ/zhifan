@@ -29,12 +29,12 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Iterable, Iterator, Mapping, Sequence
-
+from typing import Any
 
 from app.models.learning_unit_status import (
     HIDDEN_UNIT_STATUSES,
@@ -48,6 +48,8 @@ from app.storage import (
     # Aliased: save_learning_units takes a parameter named `connection`, which
     # would shadow the manager and make the `with` expression call None.
     connection as storage_connection,
+)
+from app.storage import (
     get_learning_unit,
     insert_learning_unit,
     list_chunks,

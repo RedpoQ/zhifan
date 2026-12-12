@@ -13,7 +13,8 @@ and 17 calls dying at the 30 s default -- is recorded on that row.
 
 from __future__ import annotations
 
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
 from app.services import model_budget
 from app.services.llm_client import LLMClientError, LLMRequestError, LLMResponseError

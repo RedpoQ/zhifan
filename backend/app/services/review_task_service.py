@@ -105,7 +105,7 @@ class ReconcileResult:
     dry_run: bool = False
     documents: int = 0
 
-    def merged(self, other: "ReconcileResult") -> "ReconcileResult":
+    def merged(self, other: ReconcileResult) -> ReconcileResult:
         return ReconcileResult(
             scanned=self.scanned + other.scanned,
             created=self.created + other.created,
@@ -200,7 +200,7 @@ class ReviewTask:
     validation_count: int
     validation_result: str | None
     validated_at: str | None
-    validation_feedback: "ReviewTaskValidationFeedback | None"
+    validation_feedback: ReviewTaskValidationFeedback | None
 
 
 @dataclass(slots=True)

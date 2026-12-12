@@ -91,14 +91,17 @@ import logging
 import re
 import sqlite3
 import threading
-from html.parser import HTMLParser
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any
 
-from app.services import artifact_service, artifact_sources
-from app.services import explainer_model_call, model_access
+from app.services import (
+    artifact_service,
+    artifact_sources,
+    explainer_model_call,
+    model_access,
+)
 from app.services.document_reading import read_learning_unit
-from app.services.question_llm_service import prompt_items as prompt_field_items
 from app.services.explainer_demo_contract import (
     DEMO_CAPABILITY_VERSION,
     DEMO_CONTRACT_PROMPT,
@@ -108,8 +111,6 @@ from app.services.explainer_demo_contract import (
     DEMO_SHAPES,
     parse_demo,
     read_demo_fields,
-    validate_data_demo,
-    validate_demo_fields,
 )
 from app.services.explainer_demo_script import EXECUTABLE_SCRIPT_SHA256
 from app.services.explainer_demo_templates import (
@@ -127,9 +128,9 @@ from app.services.explainer_document import (
     CONTENT_SECURITY_POLICY,
     EXECUTABLE_SCRIPT,
     HEIGHT_MESSAGE_TYPE,
-    MATERIAL_SCOPES,
     MATERIAL_SCOPE_MATERIAL,
     MATERIAL_SCOPE_NONE,
+    MATERIAL_SCOPES,
     PARENT_SNAPSHOT_MESSAGE_TYPE,
     SNAPSHOT_MESSAGE_TYPE,
     ExplainerHTMLParser,
@@ -137,7 +138,12 @@ from app.services.explainer_document import (
     validate_explainer_document,
     validate_interactive_html,
 )
-from app.services.llm_client import LLMClientError, LLMRequestError, LLMResponseError
+from app.services.llm_client import (
+    LLMClientError as LLMClientError,
+    LLMRequestError as LLMRequestError,
+    LLMResponseError as LLMResponseError,
+)
+from app.services.question_llm_service import prompt_items as prompt_field_items
 from app.storage import database as storage_database
 from app.storage.database import readonly_connection
 from app.storage.history import SupersededScopeError, require_current_unit
@@ -1452,13 +1458,13 @@ def _generate_and_store(
 __all__ = [
     "COMPLEXITY_INTERACTIVE",
     "COMPLEXITY_STATIC",
+    "DEMO_SHAPES",
     "DEMO_SHAPE_MECHANISM",
     "DEMO_SHAPE_PARAM",
     "DEMO_SHAPE_STEPS",
-    "DEMO_SHAPES",
+    "EXECUTABLE_SCRIPT_SHA256",
     "EXPLAINER_CATALOG_VERSION",
     "EXPLAINER_SCHEMA_VERSION",
-    "EXECUTABLE_SCRIPT_SHA256",
     "HEIGHT_MESSAGE_TYPE",
     "MATERIAL_SCOPE_MATERIAL",
     "MATERIAL_SCOPE_NONE",

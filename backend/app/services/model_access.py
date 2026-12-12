@@ -145,10 +145,10 @@ def client_if_available() -> LLMClient | None:
 
 __all__ = [
     "CODE",
-    "ModelAccess",
-    "ModelUnavailable",
     "SETTINGS_PATH",
     "UNAVAILABLE_MESSAGE",
+    "ModelAccess",
+    "ModelUnavailable",
     "client_if_available",
     "require_client",
     "resolve",

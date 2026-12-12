@@ -38,13 +38,11 @@ from __future__ import annotations
 
 import hashlib
 import re
+import sqlite3
 import sys
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Sequence
-
-import sqlite3
-
 
 BASELINE_VERSION = "0001_baseline"
 _VERSION_RE = re.compile(r"^\d{4}_[a-z0-9_]+$")
@@ -172,12 +170,18 @@ def _load_registry() -> tuple[Migration, ...]:
     from .m0010_note_links import MIGRATION as note_links
     from .m0011_backups import MIGRATION as backups
     from .m0012_artifacts import MIGRATION as artifacts
-    from .m0013_goal_completion_confirmations import MIGRATION as goal_completion_confirmations
-    from .m0014_answer_attempt_idempotency import MIGRATION as answer_attempt_idempotency
+    from .m0013_goal_completion_confirmations import (
+        MIGRATION as goal_completion_confirmations,
+    )
+    from .m0014_answer_attempt_idempotency import (
+        MIGRATION as answer_attempt_idempotency,
+    )
     from .m0015_agent_providers import MIGRATION as agent_providers
     from .m0016_agent_settings import MIGRATION as agent_settings
     from .m0017_fsrs_cards import MIGRATION as fsrs_cards
-    from .m0018_artifact_practice_question import MIGRATION as artifact_practice_question
+    from .m0018_artifact_practice_question import (
+        MIGRATION as artifact_practice_question,
+    )
     from .m0019_choice_evidence import MIGRATION as choice_evidence
     from .m0020_study_threads import MIGRATION as study_threads
     from .m0021_study_thread_challenge_sequence import (
@@ -196,15 +200,27 @@ def _load_registry() -> tuple[Migration, ...]:
     from .m0153_study_thread_objective_binding import (
         MIGRATION as study_thread_objective_binding,
     )
-    from .m0285_objective_unbound_questions import MIGRATION as objective_unbound_questions
-    from .m0289_fsrs_card_objective_identity import MIGRATION as fsrs_card_objective_identity
+    from .m0285_objective_unbound_questions import (
+        MIGRATION as objective_unbound_questions,
+    )
+    from .m0289_fsrs_card_objective_identity import (
+        MIGRATION as fsrs_card_objective_identity,
+    )
     from .m0553_document_ingestion_status import MIGRATION as document_ingestion_status
-    from .m0574_study_thread_receipt_guards import MIGRATION as study_thread_receipt_guards
+    from .m0574_study_thread_receipt_guards import (
+        MIGRATION as study_thread_receipt_guards,
+    )
     from .m0576_artifact_revision_cas import MIGRATION as artifact_revision_cas
-    from .m0577_pack_card_release_identity import MIGRATION as pack_card_release_identity
+    from .m0577_pack_card_release_identity import (
+        MIGRATION as pack_card_release_identity,
+    )
     from .m0578_state_invariants import MIGRATION as state_invariants
-    from .m0579_study_thread_current_bindings import MIGRATION as study_thread_current_bindings
-    from .m0580_retained_revision_bindings import MIGRATION as retained_revision_bindings
+    from .m0579_study_thread_current_bindings import (
+        MIGRATION as study_thread_current_bindings,
+    )
+    from .m0580_retained_revision_bindings import (
+        MIGRATION as retained_revision_bindings,
+    )
 
     return (
         activity_observation,

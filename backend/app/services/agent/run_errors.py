@@ -11,7 +11,7 @@ site moves.
 
 from __future__ import annotations
 
-from typing import Mapping
+from collections.abc import Mapping
 
 
 class AgentError(RuntimeError):
@@ -110,11 +110,11 @@ class InvalidTransition(AgentError):
 
 
 __all__ = [
+    "CONFIRMATION_EXPIRED_MESSAGE",
     "AgentError",
     "ConversationBusy",
     "DeliveryAlreadyMade",
     "InvalidTransition",
-    "CONFIRMATION_EXPIRED_MESSAGE",
     "RunBudgetExceeded",
     "RunConfirmationExpired",
     "RunInterrupted",

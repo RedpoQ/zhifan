@@ -15,9 +15,9 @@ Constraints this module implements (implementation plan §7.3, contracts §1.4):
 from __future__ import annotations
 
 import json
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Callable, Mapping, Sequence
 
 from app.services.agent.agent_store import AgentStore, StoredEvent
 from app.services.agent.runtime_adapter import EventType

@@ -21,8 +21,9 @@ being handed a second generation or an unmapped server error.
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Any, Callable, Mapping
+from typing import Any
 
 from app.services import os_file_lock, review_session_service
 from app.services.review_session_service import ReviewSessionError

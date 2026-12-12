@@ -26,12 +26,14 @@ import hashlib
 import json
 import sqlite3
 import uuid
+from collections.abc import Iterable, Mapping
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Iterable, Mapping
+from typing import Any
 
+from app.storage import database as storage_database
 from app.storage.activity_repository import (
     find_external_record_by_dedupe_key,
     find_observation_by_dedupe_key,
@@ -51,8 +53,11 @@ from app.storage.activity_repository import (
     list_legacy_attempt_refs,
     update_activity_completion,
 )
-from app.storage import database as storage_database
-from app.storage.database import connection, get_readonly_connection, readonly_connection
+from app.storage.database import (
+    connection,
+    get_readonly_connection,
+    readonly_connection,
+)
 from app.storage.repositories import get_document
 
 ACTIVITY_KINDS = frozenset({"reading", "practice", "review", "external", "teaching"})

@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import TYPE_CHECKING, Mapping
+from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from app.services.agent.learning_context import MaterialContext
@@ -77,7 +78,7 @@ class ToolPolicySnapshot:
         }
 
     @classmethod
-    def from_wire(cls, value: object) -> "ToolPolicySnapshot":
+    def from_wire(cls, value: object) -> ToolPolicySnapshot:
         from app.services.agent.learning_context import MaterialContext
 
         if not isinstance(value, Mapping):
@@ -238,9 +239,9 @@ def create_tool_policy_snapshot(
 
 
 __all__ = [
+    "THREAD_PRACTICE_TOOL",
     "ToolPolicyDecision",
     "ToolPolicyReason",
     "ToolPolicySnapshot",
-    "THREAD_PRACTICE_TOOL",
     "create_tool_policy_snapshot",
 ]

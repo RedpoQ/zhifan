@@ -33,9 +33,10 @@ above passed, so a refused review leaves the saved answer exactly as it was.
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any
 
 from app.models.choice_criterion import choice_instrument, instrument_metadata
 from app.models.question_types import counts_toward_review
@@ -781,13 +782,13 @@ def submission_text_for_prompt(marker: Mapping[str, object] | None) -> str | Non
 
 
 __all__ = [
-    "CoachReviewPlan",
     "MAX_ANSWER_CHARS",
     "MAX_OPTIONS_CHARS",
     "MAX_PROMPT_CHARS",
     "REASON_SUBMISSION_NOT_IN_THREAD",
     "REASON_THREAD_REVISION_STALE",
     "REVIEW_REQUEST",
+    "CoachReviewPlan",
     "plan_review",
     "read_referenced_submission",
     "submission_text_for_prompt",

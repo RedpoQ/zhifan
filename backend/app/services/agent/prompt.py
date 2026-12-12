@@ -20,7 +20,8 @@ from __future__ import annotations
 
 import hashlib
 import json
-from typing import TYPE_CHECKING, Mapping, Sequence
+from collections.abc import Mapping, Sequence
+from typing import TYPE_CHECKING
 
 from app.services.agent.skills.catalog import spec_for as skill_spec
 from app.services.agent.skills.routing import IN_RUN_SELECTION
@@ -215,7 +216,7 @@ def render_prompt(
     return "\n\n".join(section for section in sections if section.strip())
 
 
-def build_prompt(request: "RuntimeStartRequest") -> str:
+def build_prompt(request: RuntimeStartRequest) -> str:
     """The prompt for one run request.
 
     The single seam between the adapter's request shape and the text the model
@@ -483,7 +484,7 @@ def _teaching_candidate_note(route: Mapping[str, object] | None) -> str:
 
 
 def build_teaching_contract(
-    request: "RuntimeStartRequest", *, include_artifacts: bool = True,
+    request: RuntimeStartRequest, *, include_artifacts: bool = True,
     artifact_tool_name: str = ARTIFACT_WIRE_NAME,
 ) -> str:
     """Compose teaching instructions from the server-selected mode and route."""
@@ -545,7 +546,7 @@ def build_teaching_contract(
 
 
 def build_system_prompt(
-    request: "RuntimeStartRequest", *, include_artifacts: bool = True,
+    request: RuntimeStartRequest, *, include_artifacts: bool = True,
     artifact_tool_name: str = ARTIFACT_WIRE_NAME,
 ) -> str:
     """Compose trusted persona and teaching text for the runtime's capabilities."""
@@ -773,18 +774,11 @@ def _text(value: object) -> str | None:
 __all__ = [
     "DATA_NOTICE",
     "DEFAULT_TEACHING_SKILL_BY_MODE",
+    "NO_CONTEXT_NOTE",
     "OPENUI_CATALOG_V2_COMPONENTS",
     "OPENUI_CATALOG_V2_RULES",
     "OPENUI_CATALOG_V2_VERSION",
     "OPENUI_COMPONENT_GUIDANCE",
-    "STRUCTURED_TEACHING_GUIDANCE",
-    "THREAD_NOTICE",
-    "build_prompt",
-    "build_system_prompt",
-    "context_fingerprint",
-    "render_context_sections",
-    "render_openui_catalog_v2_guidance",
-    "NO_CONTEXT_NOTE",
     "PRODUCT_PERSONA",
     "RECALL_NONE_NOTE",
     "SECTION_GOAL",
@@ -793,7 +787,14 @@ __all__ = [
     "SECTION_QUESTION",
     "SECTION_RECALL",
     "SECTION_THREAD",
+    "STRUCTURED_TEACHING_GUIDANCE",
+    "THREAD_NOTICE",
+    "build_prompt",
+    "build_system_prompt",
+    "context_fingerprint",
     "recall_fingerprint",
+    "render_context_sections",
+    "render_openui_catalog_v2_guidance",
     "render_prompt",
     "render_recall_section",
 ]

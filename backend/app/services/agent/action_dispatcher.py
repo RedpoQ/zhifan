@@ -40,9 +40,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Callable, Mapping
+from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from app.services.agent.action_ledger import (
@@ -68,19 +69,11 @@ from app.services.agent.agent_store import (
 )
 from app.services.agent.authorization import AuthorizationService
 from app.services.agent.confirmation_wait import (
-    DECISION_APPLIED,
     DECISION_CANCELLED,
-    DECISION_CONFIRMED,
     DECISION_EXPIRED,
     DECISION_GONE,
     DECISION_REJECTED,
     ConfirmationWaiter,
-)
-from app.services.agent.run_service import (
-    AgentError,
-    InvalidTransition,
-    RunNotActive,
-    RunService,
 )
 from app.services.agent.policy_snapshot import (
     DSH_RUNTIME_KIND,
@@ -88,6 +81,12 @@ from app.services.agent.policy_snapshot import (
     NATIVE_RUNTIME_KIND,
     ToolPolicyReason,
     ToolPolicySnapshot,
+)
+from app.services.agent.run_service import (
+    AgentError,
+    InvalidTransition,
+    RunNotActive,
+    RunService,
 )
 from app.services.agent.runtime_adapter import ACTIVE_RUN_STATES, EventType, RunState
 from app.services.agent.tools import (
@@ -100,7 +99,10 @@ from app.services.agent.tools import (
     WriteTarget,
     validate_tool_arguments,
 )
-from app.services.agent.tools.artifacts import committed_result, normalize_artifact_arguments
+from app.services.agent.tools.artifacts import (
+    committed_result,
+    normalize_artifact_arguments,
+)
 
 if TYPE_CHECKING:
     from app.services.agent.learning_context import MaterialContext
@@ -769,7 +771,7 @@ class ActionDispatcher:
         command: WriteCommand,
         fingerprint: str,
         confirmed_id: str | None,
-        authorized_material: "MaterialContext | None",
+        authorized_material: MaterialContext | None,
     ) -> WriteResult:
         """Commit the handler's row, its receipt and its event together.
 
@@ -840,7 +842,7 @@ class ActionDispatcher:
         command: WriteCommand,
         fingerprint: str,
         confirmed_id: str | None,
-        authorized_material: "MaterialContext | None",
+        authorized_material: MaterialContext | None,
     ) -> WriteResult:
         """The unchanged contract for a handler that owns its own connection.
 
@@ -981,11 +983,11 @@ def _replayed(record: ActionRecord) -> WriteResult:
 __all__ = [
     "APPLIED_STATUS",
     "CONFIRMED_STATUS",
+    "PROPOSAL_STATUS",
+    "REJECTED_STATUS",
     "ActionDispatcher",
     "ActionNotFound",
     "IdempotencyConflict",
-    "PROPOSAL_STATUS",
-    "REJECTED_STATUS",
     "RevisionConflict",
     "WriteCommand",
     "WriteResult",

@@ -30,8 +30,8 @@ order (the backfill orders by id, the service by ``updated_at``).
 """
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import Iterable
 
 LINK_RESOLVED = "resolved"
 LINK_UNRESOLVED = "unresolved"

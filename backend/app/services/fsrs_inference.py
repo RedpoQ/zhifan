@@ -35,7 +35,7 @@ class ParameterSet:
     sha256: str
 
     @classmethod
-    def from_values(cls, values: tuple[float, ...]) -> "ParameterSet":
+    def from_values(cls, values: tuple[float, ...]) -> ParameterSet:
         frozen = tuple(values)
         return cls(frozen, _parameter_digest(frozen))
 

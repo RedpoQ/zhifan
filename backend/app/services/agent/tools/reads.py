@@ -8,7 +8,7 @@ and returns its result unchanged — no SQL, no file paths, no private helpers.
 
 from __future__ import annotations
 
-from typing import Mapping
+from collections.abc import Mapping
 
 from app.services import document_query_service
 from app.services.agent.policy_snapshot import UNIT_READ_TOOL

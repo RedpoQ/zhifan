@@ -12,8 +12,9 @@ import binascii
 import json
 import sqlite3
 import uuid
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any
 
 from app.services import (
     note_service,
@@ -87,13 +88,13 @@ from app.services.study_thread_scope import (
 from app.storage import database as storage_database
 from app.storage.study_thread_repository import (
     UNSET,
+    UnsetType,
     get_current_unit_thread,
     get_thread as _get_thread_row,
     insert_thread,
     list_threads as _list_thread_rows,
     update_thread as _update_thread_row,
 )
-
 
 ENTRY_KINDS: tuple[str, ...] = (
     "learning_record",
@@ -303,7 +304,8 @@ def create_thread(
     # stay there. Every other start creates the thread's conversation below.
     start_conversation = (
         str(normalized_source["conversationId"])
-        if source_kind(normalized_source) == SOURCE_KIND_CONVERSATION
+        if normalized_source is not None
+        and source_kind(normalized_source) == SOURCE_KIND_CONVERSATION
         else None
     )
     identifier = requested_thread or f"thread-{uuid.uuid4().hex}"
@@ -363,7 +365,7 @@ def _require_unit_source(source: Mapping[str, Any] | None) -> dict[str, Any]:
     rule that has no unit to reuse.
     """
     normalized = require_source(source)
-    if source_kind(normalized) != SOURCE_KIND_DOCUMENT:
+    if normalized is None or source_kind(normalized) != SOURCE_KIND_DOCUMENT:
         raise StudyThreadError(
             "INVALID_SOURCE_REF",
             "按资料单元打开需要 documentId 和 learningUnitId。",
@@ -423,6 +425,8 @@ def open_unit_thread(
         if replayed is not None:
             return replayed
         frozen_source = freeze_source(conn, normalized_source)
+        if frozen_source is None:
+            raise StudyThreadError("INVALID_SOURCE_REF", "学习单元来源不可用。")
         existing = get_current_unit_thread(
             conn,
             document_id=frozen_source["documentId"],
@@ -473,12 +477,12 @@ def update_thread(
     db_path: Path | str,
     idempotency_key: str,
     expected_thread_revision: int,
-    title: object = UNSET,
-    problem_statement: object = UNSET,
-    source: object = UNSET,
-    note_id: object = UNSET,
-    checkpoint_summary: object = UNSET,
-    next_action: object = UNSET,
+    title: str | None | UnsetType = UNSET,
+    problem_statement: str | UnsetType = UNSET,
+    source: Mapping[str, Any] | None | UnsetType = UNSET,
+    note_id: str | None | UnsetType = UNSET,
+    checkpoint_summary: str | None | UnsetType = UNSET,
+    next_action: str | None | UnsetType = UNSET,
 ) -> dict[str, Any]:
     identifier = require_id(thread_id, what="学习线程标识")
     key = require_key(idempotency_key)
@@ -576,7 +580,9 @@ def update_thread(
                 )
             },
             source_json=(
-                UNSET if frozen_source is UNSET else source_json(frozen_source)
+                UNSET
+                if isinstance(frozen_source, UnsetType)
+                else source_json(frozen_source)
             ),
             note_id=changes.get("note_id", UNSET),
         )
@@ -605,10 +611,10 @@ def append_checkpoint(
     expected_thread_revision: int,
     entry_kind: str,
     learner_quote: str | None = None,
-    source: object = UNSET,
+    source: Mapping[str, Any] | None | UnsetType = UNSET,
     evidence_quote: str | None = None,
-    checkpoint_summary: object = UNSET,
-    next_action: object = UNSET,
+    checkpoint_summary: str | None | UnsetType = UNSET,
+    next_action: str | None | UnsetType = UNSET,
     note: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Append one confirmed step, optionally appending to the artifact note.
@@ -727,20 +733,20 @@ def append_checkpoint(
                 if not body.strip()
                 else f"{body.rstrip()}\n\n{note_change['appendMarkdown']}"
             )
-            updated = note_service.update_note_in_tx(
+            note_update_result = note_service.update_note_in_tx(
                 conn,
                 str(thread["note_id"]),
                 expected_revision=note_change["expectedRevision"],
                 body_markdown=appended,
                 timestamp=timestamp,
             )
-            updated_note = updated["note"]
+            updated_note = note_update_result["note"]
             note_id = updated_note["id"]
             note_revision = updated_note["revision"]
 
         source_snapshot = (
-            load_json(thread["source_json"], None)
-            if normalized_source is UNSET
+            require_source(load_json(thread["source_json"], None))
+            if isinstance(normalized_source, UnsetType)
             else normalized_source
         )
         checkpoint = append_checkpoint_in_tx(
@@ -750,8 +756,10 @@ def append_checkpoint(
             learner_quote=quote,
             source=source_snapshot,
             evidence_quote=evidence,
-            checkpoint_summary=None if summary is UNSET else summary,
-            next_action=None if action is UNSET else action,
+            checkpoint_summary=(
+                None if isinstance(summary, UnsetType) else summary
+            ),
+            next_action=None if isinstance(action, UnsetType) else action,
             note_id=note_id,
             note_revision=note_revision,
             review_session_id=None,
@@ -819,7 +827,7 @@ def start_challenge(
     expected_thread_revision: int,
     mode: str = "manual",
     prompt_body: str | None = None,
-    target_source: object = UNSET,
+    target_source: Mapping[str, Any] | None | UnsetType = UNSET,
     focus_hint: str | None = None,
     practice_question_id: str | None = None,
     allow_active_reuse: bool = True,

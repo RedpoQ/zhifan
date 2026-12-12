@@ -9,8 +9,11 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
+from app.services import learning_unit_service as learning_unit_service
 from app.storage import (
     connection as storage_connection,
+)
+from app.storage import (
     database,
     insert_chunks,
     insert_chunks_fts,
@@ -19,11 +22,9 @@ from app.storage import (
     list_learning_units,
     readonly_connection,
 )
+from app.storage.history import ensure_instrument_snapshot, require_revision
 
-from app.storage.history import require_revision, ensure_instrument_snapshot
-
-from .document_parsers import ParseError, ParsedDocument
-from . import learning_unit_service
+from .document_parsers import ParsedDocument, ParseError
 from .text_chunker import chunk_pages
 
 

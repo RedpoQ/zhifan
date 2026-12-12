@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# 提交前门禁（ratchet 版）
+#
+# 规则：一个文件如果在你改它之前是干净的，改完也必须干净。
+# 这样存量债不会拦人，新债进不来。
+#
+# 现在只查 I001（import 排序）——它语义为零、修复成本最低。
+# F401 暂时不开：本仓库大量转发导出，机械删除会断调用方（见 PR #693）。
+#
+# 跳过一次：SKIP_LINT=1 git commit ...
+set -uo pipefail
+
+[ "${SKIP_LINT:-0}" = "1" ] && { echo "pre-commit: 已跳过（SKIP_LINT=1）"; exit 0; }
+
+root="$(git rev-parse --show-toplevel 2>/dev/null)" || exit 0
+cd "$root" || exit 0
+
+ruff=""
+for c in backend/.venv/bin/ruff ../zhifan-learning/backend/.venv/bin/ruff; do
+  [ -x "$c" ] && { ruff="$c"; break; }
+done
+[ -z "$ruff" ] && command -v ruff >/dev/null 2>&1 && ruff="$(command -v ruff)"
+if [ -z "$ruff" ]; then
+  echo "pre-commit: 找不到 ruff，跳过（不阻塞提交）"
+  exit 0
+fi
+
+LINT_SELECT="I001"
+mapfile -t files < <(git diff --cached --name-only --diff-filter=ACMR -- '*.py')
+[ "${#files[@]}" -eq 0 ] && exit 0
+
+violations=0
+report=""
+
+count_violations() { # $1=repo-relative path; reads the selected blob from stdin
+  local file="$1" output status
+  output=$("$ruff" check --select "$LINT_SELECT" --no-cache --quiet --statistics \
+    --config backend/pyproject.toml --stdin-filename "$file" - 2>&1)
+  status=$?
+  if [ "$status" -gt 1 ]; then
+    printf 'pre-commit: Ruff 检查失败（%s）：\n%s\n' "$file" "$output" >&2
+    return "$status"
+  fi
+  printf '%s\n' "$output" | awk '$2 == "I001" {s += $1} END {print s+0}'
+}
+
+for f in "${files[@]}"; do
+  # Check the exact staged blob. The working tree can contain unstaged edits.
+  now=$(git show ":$f" | count_violations "$f") || exit 1
+  [ "$now" -eq 0 ] && continue
+
+  if git cat-file -e "HEAD:$f" 2>/dev/null; then
+    was=$(git show "HEAD:$f" | count_violations "$f") || exit 1
+  else
+    was=0   # 新文件：基线视为干净
+  fi
+
+  if [ "$now" -gt "$was" ]; then
+    violations=$((violations + 1))
+    report+="  $f  改前 $was 处 → 改后 $now 处"$'\n'
+  fi
+done
+
+if [ "$violations" -gt 0 ]; then
+  echo "pre-commit 拦下了：这些文件在你这笔提交里新增了 import 乱序（I001）"
+  printf '%s' "$report"
+  echo
+  echo "修法：backend/.venv/bin/ruff check --select $LINT_SELECT --fix <文件...>"
+  echo "     然后重新 git add；急可 SKIP_LINT=1 git commit ..."
+  exit 1
+fi
+exit 0
