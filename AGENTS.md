@@ -35,8 +35,8 @@ Do not expand into generic RAG chat, cloud collaboration, or an agent platform w
 - 新增或修改业务功能：`.claude/skills/zhifan-feature-development/SKILL.md`。
 - 提交或交付前：`.claude/skills/zhifan-change-verification/SKILL.md`。验证命令与改动面只在 `docs/TEST_GATE.md`。
 - 需要证明桌面（MyGo 宿主）用户路径真的可用：`.claude/skills/verify-zhifan-desktop/SKILL.md`，边界与三档产物在 `docs/DESKTOP_VERIFICATION.md`。
-- 派工任务包与收工核对：`.claude/skills/herdr-task-package/SKILL.md`、`.claude/skills/dev-loop-automation/SKILL.md`。
-- 独立审查与合并裁决：`.claude/skills/independent-review/SKILL.md`、`.claude/skills/merge-steward/SKILL.md`。
+- 派工：`.claude/skills/herdr-task-package/SKILL.md`（角色模板在 `herdr/templates/`，装用 `bash scripts/hc-templates-bootstrap.sh`）。
+- 交付三段（收工核对 / 独立审查 / 合并裁决）：`.claude/skills/zhifan-delivery/SKILL.md`。
 - 桌面前端 UI/UX 与连续性动效：`.claude/skills/zhifan-desktop-ui-motion/SKILL.md`。
 - 学习成效验收：`.claude/skills/zhifan-learning-evaluation/SKILL.md`。
 - 授权、派工、Issue/Git/Herdr/PR、风险边界、停止与恢复只在 `docs/GIT_WORKFLOW.md`。

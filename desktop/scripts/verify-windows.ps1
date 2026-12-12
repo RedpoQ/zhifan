@@ -60,7 +60,6 @@ opened", and a lane that cannot run says `BLOCKED` with the missing piece.
 #>
 [CmdletBinding()]
 param(
-  [ValidateSet('all', 'shell', 'business', 'release', 'parallel', 'acceptance', 'resume-note', 'provider', 'explainer', 'practice')]
   [string[]]$Journey = @('all'),
   # The repository as WSL sees it. Empty derives it from this script's location.
   [string]$RepoWsl = '',
@@ -94,6 +93,28 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $env:WSL_UTF8 = '1'
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new()
+
+# `-File` hands PowerShell a literal argv, so `-Journey business,acceptance` arrives
+# as one string. Splitting it here (instead of `ValidateSet`) is what lets one run
+# take several journeys; a typo is still rejected, by name, before anything builds.
+$Journey = @(
+  $Journey |
+    ForEach-Object { $_ -split ',' } |
+    ForEach-Object { $_.Trim() } |
+    Where-Object { $_ -ne '' }
+)
+if ($Journey.Count -eq 0) { $Journey = @('all') }
+$knownJourneys = @(
+  'all', 'shell', 'business', 'release', 'parallel',
+  'acceptance', 'resume-note', 'provider', 'explainer', 'practice'
+)
+if (($Journey -contains 'all') -and $Journey.Count -gt 1) {
+  throw "'all' already means every journey; do not list it with another name"
+}
+$unknownJourneys = @($Journey | Where-Object { $knownJourneys -notcontains $_ })
+if ($unknownJourneys.Count -gt 0) {
+  throw "unknown journey(s): $($unknownJourneys -join ', '); expected one of: $($knownJourneys -join ', ')"
+}
 
 # ---------------------------------------------------------------------------
 # Paths: the repository is in WSL, the window runs on Windows.
@@ -2014,6 +2035,15 @@ print("providers=0 active=NULL")
     $upload = Invoke-AcceptanceIpc -Id 'practice-upload' -Method 'POST' -Path '/api/documents/upload' `
       -Form @{ file = @{ name = 'practice-journey.md'; contentType = 'text/markdown'; base64 = $base64 } }
     $record.documentId = [string](Get-Prop $upload.json 'documentId')
+    # 导入是只读的：组织教学是显式动作，上传本身不许写 learning_units（#387）。
+    $unitsBeforeOrganize = Invoke-DbQuery "select count(*) as n from learning_units where document_id='$($record.documentId)'"
+    $unitsBeforeCount = -1
+    if ($unitsBeforeOrganize.error -eq '' -and $unitsBeforeOrganize.items.Count -eq 1) {
+      $unitsBeforeCount = [int]$unitsBeforeOrganize.items[0].n
+    }
+    Add-Check 'practice-import-writes-no-unit' `
+      ($record.documentId -ne '' -and $unitsBeforeCount -eq 0) `
+      "documentId=$($record.documentId) learning_units_after_upload=$unitsBeforeCount error=[$($unitsBeforeOrganize.error)]"
     $organize = $null
     if ($record.documentId -ne '') {
       $organize = Invoke-AcceptanceIpc -Id 'practice-organize' -Method 'POST' `
@@ -2034,6 +2064,14 @@ print("providers=0 active=NULL")
       $record.threadId = [string](Get-Prop (Get-Prop (Get-Prop $open.json 'bundle') 'thread') 'id')
     }
     Set-Content -Path (Join-Path $stage 'evidence\practice-thread.json') -Value ($open.body) -Encoding utf8
+    $unitRows = Invoke-DbQuery "select id, document_id, status from learning_units where document_id='$($record.documentId)'"
+    $namedUnit = @()
+    if ($unitRows.error -eq '') {
+      $namedUnit = @($unitRows.items | Where-Object { [string]$_.id -eq $record.unitId })
+    }
+    Add-Check 'practice-unit-written-by-organize' `
+      ($record.unitId -ne '' -and $unitRows.items.Count -ge 1 -and $namedUnit.Count -eq 1 -and [string]$namedUnit[0].document_id -eq $record.documentId) `
+      "units_for_document=$($unitRows.items.Count) named_unit_rows=$($namedUnit.Count) status=[$(if ($namedUnit.Count -eq 1) { $namedUnit[0].status } else { '' })] expected_unit=$($record.unitId) error=[$($unitRows.error)]"
     Add-Check 'practice-material-and-thread' `
       ($record.documentId -ne '' -and $record.unitId -ne '' -and $record.threadId -ne '') `
       "documentId=$($record.documentId) unitId=$($record.unitId) threadId=$($record.threadId)"
