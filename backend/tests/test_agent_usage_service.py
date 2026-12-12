@@ -591,3 +591,61 @@ def test_one_unpriced_call_keeps_the_amount_unknown_even_in_one_currency() -> No
     assert bucket["mixedCurrency"] is False
     assert bucket["cost"] is None
     assert (bucket["pricedCalls"], bucket["unpricedCalls"]) == (1, 1)
+
+
+def test_a_direct_call_is_recorded_apart_from_runs() -> None:
+    """Document Q&A has no run; its row says so instead of faking one."""
+
+    store = MemoryAgentStore()
+    service = UsageService(store, clock=lambda: START)
+
+    record = service.record_call(
+        run_id=None,
+        config=snapshot(),
+        usage=None,
+        started_at=START,
+        status="ok",
+        source="document_ask",
+    )
+
+    assert record.run_id is None
+    assert record.source == "document_ask"
+    assert record.status == "ok"
+    assert [call.source for call in store.list_provider_calls_between(
+        since=START - timedelta(days=1), until=START + timedelta(days=1)
+    )] == ["document_ask"]
+
+
+def test_the_report_leaves_direct_calls_out_unless_asked_for_them() -> None:
+    """A run total must not silently grow by a call no run made."""
+
+    store = MemoryAgentStore()
+    service = UsageService(store, clock=lambda: START)
+    service.record_from_run(
+        run_id="run-1",
+        config=snapshot(),
+        events=[usage_event({"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15})],
+        started_at=START,
+        ended_at=START,
+        run_state="completed",
+    )
+    service.record_call(
+        run_id=None,
+        config=snapshot(),
+        usage={"prompt_tokens": 7, "completion_tokens": 3, "total_tokens": 10},
+        started_at=START,
+        status="ok",
+        source="document_ask",
+    )
+
+    runs_only = service.report(since=START - timedelta(days=1), until=START + timedelta(days=1))
+    everything = service.report(
+        since=START - timedelta(days=1),
+        until=START + timedelta(days=1),
+        include_non_run=True,
+    )
+
+    assert runs_only["includeNonRun"] is False
+    assert runs_only["totals"]["totalTokens"] == 15
+    assert everything["includeNonRun"] is True
+    assert everything["totals"]["totalTokens"] == 25

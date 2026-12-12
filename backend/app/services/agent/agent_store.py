@@ -229,8 +229,16 @@ class GrantRecord:
 
 @dataclass(frozen=True, slots=True)
 class ProviderCallRecord:
+    """One settled model call, as accounting stores it.
+
+    ``source`` says which kind of call this was: one a run made, or a direct one
+    that no run made and that therefore has no ``run_id``. The two are told apart
+    here rather than by which column happens to be null, so a reader never has to
+    guess, and an existing row keeps meaning ``agent_run``.
+    """
+
     id: str
-    run_id: str
+    run_id: str | None
     provider_profile_id: str
     provider: str
     model_id: str
@@ -244,6 +252,7 @@ class ProviderCallRecord:
     cost_estimate: float | None
     cost_currency: str | None
     price_version: str | None
+    source: str = "agent_run"
 
 
 # ---------------------------------------------------------------------------

@@ -197,6 +197,7 @@ def _provider_call(row: Mapping[str, Any]) -> ProviderCallRecord:
         cost_estimate=row["cost_estimate"],
         cost_currency=row["cost_currency"],
         price_version=row["price_version"],
+        source=row["source"],
     )
 
 
@@ -778,6 +779,7 @@ class SqliteAgentStore:
                     cost_estimate=record.cost_estimate,
                     cost_currency=record.cost_currency,
                     price_version=record.price_version,
+                    source=record.source,
                 )
             except sqlite3.IntegrityError as exc:
                 message = str(exc)

@@ -5,8 +5,12 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 
+import contextlib
+from datetime import datetime
+
 from app.services.agent import settings_service as agent_settings
 from app.services.agent import wiring
+from app.services.agent.runtime_adapter import RuntimeConfigSnapshot
 from app.services.agent.provider_service import CREDENTIAL_KEYLESS
 from app.services.agent.run_credential_delivery import KEYLESS_AUTH_PLACEHOLDER
 from app.services.llm_client import DeepSeekClient, LLMClient
@@ -22,7 +26,13 @@ UNAVAILABLE_MESSAGE = (
 
 @dataclass(frozen=True, slots=True)
 class ModelAccess:
-    """The resolved client and its provenance, or the reason it is unavailable."""
+    """The resolved client and its provenance, or the reason it is unavailable.
+
+    ``snapshot`` is the frozen provider/model configuration the access resolved,
+    present when it is ready. A caller that spends a model call records it from
+    here, so the accounting row carries the provider, model and endpoint the call
+    actually used.
+    """
 
     ready: bool
     client: LLMClient | None = None
@@ -30,6 +40,7 @@ class ModelAccess:
     reason: str | None = None
     message: str = ""
     model_id: str | None = None
+    snapshot: RuntimeConfigSnapshot | None = None
 
 
 class ModelUnavailable(Exception):
@@ -105,6 +116,15 @@ def resolve(
             ),
             provenance=selected.id,
             model_id=selected.current_model_id,
+            snapshot=RuntimeConfigSnapshot(
+                provider_profile_id=selected.id,
+                provider=selected.name,
+                model_id=selected.current_model_id,
+                base_url=selected.base_url,
+                credential_ref=selected.credential_ref or "",
+                protocol=getattr(selected, "protocol", "openai-compatible"),
+                keyless_allowed=auth.status == CREDENTIAL_KEYLESS,
+            ),
         )
     except Exception as exc:  # noqa: BLE001 - an availability read must not 500
         logger.debug("model access could not read provider configuration: %s", type(exc).__name__)
@@ -128,12 +148,61 @@ def require_client(conversation_id: str | None = None) -> tuple[LLMClient, str]:
     context) is the behaviour every caller had before #520.
     """
 
+    access = require_access(conversation_id=conversation_id)
+    if access.client is None:
+        raise ModelUnavailable(
+            access.reason or agent_settings.REASON_NO_PROFILE, access.message
+        )
+    return access.client, access.provenance or "unknown"
+
+
+def require_access(conversation_id: str | None = None) -> ModelAccess:
+    """The resolved access, or :class:`ModelUnavailable`.
+
+    Callers that also record the call they are about to make need the snapshot,
+    not just the client; this returns the object both live on.
+    """
+
     access = resolve(conversation_id=conversation_id)
     if not access.ready or access.client is None:
         raise ModelUnavailable(
             access.reason or agent_settings.REASON_NO_PROFILE, access.message
         )
-    return access.client, access.provenance or "unknown"
+    return access
+
+
+def record_call(
+    *,
+    access: ModelAccess,
+    started_at: datetime,
+    status: str,
+    source: str,
+    ended_at: datetime | None = None,
+) -> None:
+    """Hand one settled model call to the accounting owner.
+
+    ``app.services.agent.usage_service`` owns the row shape, the cost estimate and
+    the honesty rules; this only resolves the services and passes the snapshot
+    that call actually used. A caller whose access has no snapshot records
+    nothing rather than inventing a provider or a model.
+    """
+
+    if access.snapshot is None:
+        return
+    services = wiring.peek_services()
+    if services is None:
+        logger.debug("model call not recorded: agent services are not assembled")
+        return
+    with contextlib.suppress(Exception):
+        services.usage.record_call(
+            run_id=None,
+            config=access.snapshot,
+            usage=None,
+            started_at=started_at,
+            ended_at=ended_at,
+            status=status,
+            source=source,
+        )
 
 
 def client_if_available() -> LLMClient | None:
@@ -150,6 +219,8 @@ __all__ = [
     "ModelAccess",
     "ModelUnavailable",
     "client_if_available",
+    "record_call",
+    "require_access",
     "require_client",
     "resolve",
 ]
