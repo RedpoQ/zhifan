@@ -98,6 +98,22 @@ describe('starting a study thread from an organized unit', () => {
     }
   })
 
+  it('marks each unit action group with its unit and place', async () => {
+    renderMap()
+
+    const groups = await screen.findAllByRole('navigation', { name: '单元学习方式' })
+    expect(groups).toHaveLength(2)
+    expect(groups.map((group) => group.getAttribute('data-unit-actions-place'))).toEqual([
+      'row',
+      'panel',
+    ])
+    for (const group of groups) {
+      expect(group.getAttribute('data-unit-id')).toBe('lu-1')
+    }
+    expect(screen.getByTestId('start-unit-study-row')).toBeInTheDocument()
+    expect(screen.getByTestId('start-unit-study-panel')).toBeInTheDocument()
+  })
+
   it('creates or reopens the unit thread and lands on the shared workbench', async () => {
     const user = userEvent.setup()
     renderMap()

@@ -913,22 +913,30 @@ function PathUnitRow({
         <OpenUnitInWorkspace unit={item.unit} />
       </div>
       <div className="col-span-2 border-t border-[var(--border-soft)] pt-3">
-        <UnitActions unit={item.unit} />
+        <UnitActions unit={item.unit} place="row" />
       </div>
       </Card>
     </article>
   )
 }
 
-function UnitActions({ unit }: { unit: LearningUnitResponse }) {
+function UnitActions({
+  unit,
+  place,
+}: {
+  unit: LearningUnitResponse
+  place: UnitActionsPlace
+}) {
   return (
     <nav
       aria-label="单元学习方式"
       data-unit-actions-status="present"
+      data-unit-id={unit.id}
+      data-unit-actions-place={place}
       className="flex flex-wrap items-center gap-3 text-sm"
       onClick={(event) => event.stopPropagation()}
     >
-      <StartUnitStudy unit={unit} />
+      <StartUnitStudy unit={unit} place={place} />
       <Button variant="secondary" asChild>
         <Link to={`/read/${unit.documentId}/${unit.id}`}>阅读完整正文</Link>
       </Button>
@@ -947,6 +955,12 @@ function UnitActions({ unit }: { unit: LearningUnitResponse }) {
 }
 
 /**
+ * 单元动作出现在两个地方（列表行和详情面板），同一个单元因此有两组同名按钮。
+ * 驱动脚本按 `data-unit-id` + `data-unit-actions-place` 定位，不靠按钮顺序。
+ */
+type UnitActionsPlace = 'row' | 'panel'
+
+/**
  * 「开始学习」：一个单元进入学习线程的唯一显式动作（Issue #288 P3）。
  *
  * 资料陪学与自由探索共用同一个线程工作台，所以这里只负责把单元变成线程并跳转
@@ -956,7 +970,13 @@ function UnitActions({ unit }: { unit: LearningUnitResponse }) {
  *
  * 阅读、切章节、打开学习地图都不经过这里，所以它们都不会创建线程。
  */
-function StartUnitStudy({ unit }: { unit: LearningUnitResponse }) {
+function StartUnitStudy({
+  unit,
+  place,
+}: {
+  unit: LearningUnitResponse
+  place: UnitActionsPlace
+}) {
   const navigate = useNavigate()
   const [state, setState] = useState<
     | { status: 'idle' }
@@ -997,6 +1017,7 @@ function StartUnitStudy({ unit }: { unit: LearningUnitResponse }) {
       <Button
         type="button"
         variant="primary"
+        data-testid={`start-unit-study-${place}`}
         onClick={() => void startStudy()}
         disabled={state.status === 'opening'}
         title="为这个单元创建或重开学习线程，进入学习工作台"
@@ -1276,7 +1297,7 @@ function DetailPanel({  item,
             <p className="mt-2 whitespace-pre-wrap break-words leading-6 text-[var(--secondary)]">{item.unit.summary || '暂无摘要'}</p>
           </details>
           <Separator />
-          <UnitActions unit={item.unit} />
+          <UnitActions unit={item.unit} place="panel" />
         </CardContent>
       </Card>
     </aside>
