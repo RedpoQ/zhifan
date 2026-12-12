@@ -53,6 +53,9 @@
 `acceptance` 的逐条判据与实测值、以及十一条路径 × L1/L2/L3/W/P 的覆盖表，只在
 [`docs/DESKTOP_VERIFICATION.md`](../../../../docs/DESKTOP_VERIFICATION.md) §8.1 与 §15 维护。
 
+最近一轮：MyGo beta.11 依赖升级候选（基于 `5e53c1fa`）在 2026-12-11 跑满五条旅程 **45/45**，运行目录 `20261211-210709-32260`，`provider_calls=0`。该轮只记录总数，未逐旅程拆分，因此下表 F-D01–F-D07 的分级状态照旧；候选、边界与证据位置的完整说明只在
+[`docs/DESKTOP_VERIFICATION.md`](../../../../docs/DESKTOP_VERIFICATION.md) §16。
+
 ## 功能索引
 
 | ID | 功能 | 源码状态 | 默认验证状态 |
