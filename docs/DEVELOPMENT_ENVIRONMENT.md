@@ -27,7 +27,7 @@ Omarchy Linux is the primary development environment for:
 | Python | `3.12.14` via mise |
 | Node | `24.21.0` via mise |
 | Go | `1.27.3` from the official tarball, `GOROOT=$HOME/.local/go1.27.3` |
-| `go tool mygo` | `1.0.0-beta.6` (the `tool` directive of `desktop/go.mod`) |
+| `go tool mygo` | the version the `tool` directive of `desktop/go.mod` pins; read it with `grep -m1 'egoist/mygo ' desktop/go.mod` instead of restating it here |
 
 ### 宿主框架的文档在本机，不用查网
 
@@ -38,7 +38,7 @@ MyGo 的中英文文档随模块一起下载，版本与 `desktop/go.mod` 的 `t
 ~/go/pkg/mod/github.com/egoist/mygo@<version>/docs-zh/   中文
 ```
 
-`<version>` 换成 `go.mod` 里钉的版本（当前 `1.0.0-beta.6`）。改宿主、改打包、
+`<version>` 换成 `go.mod` 里钉的版本（用 `grep -m1 'egoist/mygo ' desktop/go.mod` 取当前值）。改宿主、改打包、
 调 resources 之前先读对应章节；两次真机事故都源于没读：
 
 - **隐藏目录不进 `resources`**（`distribution.md`）：`.portable-python` 因此没进

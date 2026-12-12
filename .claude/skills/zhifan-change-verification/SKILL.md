@@ -11,7 +11,9 @@ description: Worker 完成修改、准备提交或交付前使用。先用 verif
 ## 1. 判定改动面与风险
 
 按实际 diff 归类，先用 `scripts/verify.sh changed --base <base> --dry-run` 查看
-`docs/TEST_GATE.md` 选出的验证范围，再去掉 `--dry-run` 执行。本地复验用
+`docs/TEST_GATE.md` 选出的验证范围，再去掉 `--dry-run` 执行。`<base>` 要用已 fetch 的 `origin/main`：
+planner 报 `base is not an ancestor of HEAD` 并 `fallback=true` 时范围已经扩到 full，那行输出不能
+当作选面结论，先 `git fetch origin` 再确认祖先关系。本地复验用
 `bash scripts/verify.sh --reuse-local changed --base <base>`。升到全量时用
 `bash scripts/verify.sh --reuse-local full`，日志会指向复用的原始记录，缺少匹配证据的阶段会实际运行。
 不要手工缩小验证范围；无法确认影响面时让 planner 扩到 full。是否派独立审查只看
@@ -106,8 +108,8 @@ git rev-parse 'HEAD^{tree}'
 要求：**必须见过它失败**（在故意破坏的变体上跑一次）；报告写清性质、被验证的代码或模型、假设与边界、
 可执行命令、未覆盖项、同步方式。模型检查通过 ≠ 整个程序的数学证明。
 
-旧 `docs/REVIEW_POLICY.md` 的 §5（V1 Phase D）已随 V2 退出；本仓目前没有专门的形式化工具，能复用普通测试与
-`backend/tests/` 的状态模型。
+旧 `docs/REVIEW_POLICY.md` 的 §5（V1 Phase D）已随 V2 退出。本仓没有强制的形式化门禁，默认能复用普通测试与
+`backend/tests/` 的状态模型；需要时可用外部 TLA+ / Lean 工具（例如 pstack 的 `statechart`），但那是可选路径，不是交付条件。
 
 ## 5. 架构自检（机器查不出）
 

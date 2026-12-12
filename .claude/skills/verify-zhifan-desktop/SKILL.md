@@ -32,7 +32,8 @@ description: 知返桌面（MyGo 宿主 + WebView2）真实应用验证。需要
 | `eval` | 在页面里执行脚本：读 DOM、读状态、点控件、填字段、调绑定 | 读原生元素 |
 | `capture` | 截图（`screenshot`） | 代替断言 |
 
-官方原文（`go tool mygo-automation skills`，本项目锁 `mygo@v1.0.0-beta.6`）：
+官方原文（`go tool mygo-automation skills`）。版本不在这里抄写，以 `desktop/go.mod` 的 pin 为准：
+`grep -m1 'egoist/mygo ' desktop/go.mod`。
 
 > A window showing a web page has no tree: `tree` answers `unsupported`, and clients read the page with `eval`.
 >
@@ -113,7 +114,7 @@ pwsh -ExecutionPolicy Bypass -File desktop/scripts/verify-windows.ps1 -Journey s
 | --- | --- | --- |
 | 会话 | session 名 `zhifan-verify-<时间戳>-<pid>`（每次启动再带上 `-shell` / `-business` 等后缀） | 两个实例的 session 文件都出现在 `local-appdata\mygo\automation\`，名字不同 |
 | 自动化 socket | `%TEMP%\zdv-<run-id>\pkg\app.sock` | `parallel` 旅程断言两个 socket 同时存在且不同 |
-| 客户端缓存 | `LOCALAPPDATA`、`XDG_CACHE_HOME`、`MYGO_AUTOMATION_DIR` 都指向舞台（`mygo@v1.0.0-beta.6` 的会话文件走 `os.UserCacheDir()`，实际生效的是前两项） | 会话文件落在舞台里，不动用户自己的 `%LOCALAPPDATA%\mygo` |
+| 客户端缓存 | `LOCALAPPDATA`、`XDG_CACHE_HOME`、`MYGO_AUTOMATION_DIR` 都指向舞台（当前 pin 的会话文件走 `os.UserCacheDir()`，实际生效的是前两项） | 会话文件落在舞台里，不动用户自己的 `%LOCALAPPDATA%\mygo` |
 | 应用数据 / 日志 / 窗口状态 | `APPDATA`、`LOCALAPPDATA` 指向舞台；`WEBVIEW2_USER_DATA_FOLDER` 每次启动一个新目录 | 设置里显示的日志目录是舞台内路径；`window-state.json` 落在舞台内 |
 | 学习数据 | `ZHIFAN_IPC_DATA_DIR=<pkg>\data` | 唯一落库点 `<pkg>\data\index\zhifan.sqlite3`（含 `-wal`/`-shm`），仓库 `data/` 指纹前后一致 |
 | 后端 | 私有 `backend/app` 副本 + `ZHIFAN_PYTHON` 指向 Windows venv | `GetBackendStatus` 的 `running/healthy` 为真；仓库 checkout 不被写 |
@@ -177,7 +178,8 @@ tasklist.exe | grep -i zhifan-desktop || echo "no host left"
   `eval` + 绑定，能力上限就是「脚本能看到、能点到的」。
 - **两处真实缺陷由这条通道发现，尚未修**（都不在本 Issue 的可写范围内，证据在
   [`docs/DESKTOP_VERIFICATION.md`](../../../docs/DESKTOP_VERIFICATION.md) §13）：
-  1. 页面仍走 HTTP 传输（`frontend/src/lib/transport.ts` 的 `isTauri` 分支），MyGo 窗口里每张卡显示
+  1. 页面仍走 HTTP 传输（`frontend/src/lib/transport.ts` 依据 `isDesktopMode`，定义在
+     `frontend/src/lib/desktop-api.ts`），MyGo 窗口里每张卡显示
      「无法连接本地后端服务」，点「开始学习」不跳转；`Desktop.IpcSend` 本身是通的。
   2. 诊断日志读写不同源：写 `…\<应用名>\logs\desktop\zhifan-desktop.log`（`desktop/main.go` 的 `diag.Init`），
      读 `…\<应用名>\logs`（`desktop/service_stubs_desktop.go`），所以设置页报 0 个文件、清除返回 0。

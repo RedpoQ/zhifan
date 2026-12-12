@@ -1,3 +1,11 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="design/brand/zhifan-banner-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="design/brand/zhifan-banner-light.svg" />
+    <img alt="Zhifan 知返" src="design/brand/zhifan-banner-light.svg" width="100%" />
+  </picture>
+</p>
+
 # 知返 / Zhifan Learning
 
 知返是 AI 原生、本地优先、以统一学习 Agent 为核心的个人学习工作台。目标是让用户在软件内理解、练习、修正和复习，并把产品外的必要学习记录接回来，帮助下一次继续。

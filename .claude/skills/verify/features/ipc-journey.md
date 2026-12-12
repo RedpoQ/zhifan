@@ -9,7 +9,7 @@
 桌面端不是浏览器：React 调 `invoke('ipc_request')`，宿主侧 `desktop/internal/ipc/bridge.go`
 拉起 `python -u -m app.ipc_worker`，请求与响应是同一条 stdin/stdout 上的 NDJSON 帧，帧后面
 仍是同一个 FastAPI 应用。Rust 只做传输，不改错误分类。本文件覆盖这条链路上「完整学习旅程」
-的真实运行证据：真子进程、真帧、真隔离数据根，不依赖 Windows，也不需要 Tauri 窗口。
+的真实运行证据：真子进程、真帧、真隔离数据根，不依赖 Windows，也不需要原生窗口。
 
 `backend/tests/test_ipc_worker.py` 已经在真子进程上测协议场景（健康检查、上传、重启恢复线程
 与草稿）。本文件不是把那个能力再建一遍，而是把覆盖从「协议场景」扩到「一次完整旅程」：
@@ -107,7 +107,7 @@ bash scripts/backend-python.sh tests/ipc_journey_driver.py --inject-fault missin
 | 入口 | `VERIFY_BROWSER=1 bash scripts/verify-backend-flow.sh` | `node frontend/scripts/check-free-journey-browser.mjs` | `bash scripts/backend-python.sh tests/ipc_journey_driver.py` |
 | 驱动面 | 真实页面 + 公开 API | 真实页面 + 公开 API | 真子进程 + NDJSON 帧 |
 | 证明什么 | 页面行为与持久化 | 页面行为与证据账本 | 桌面传输能走完同一条学习路径 |
-| 证明不了什么 | 桌面 IPC 传输 | 桌面 IPC 传输 | 页面渲染、Tauri 窗口、Windows 原生包 |
+| 证明不了什么 | 桌面 IPC 传输 | 桌面 IPC 传输 | 页面渲染、原生窗口、Windows 原生包 |
 
 两个驱动的事实口径一致：`/api/documents` 的 `total`、`/api/study-threads` 的行数、
 `/api/agent/usage/daily` 的 `measuredCalls + unknownCalls + partialCalls`（即 `provider_calls`）。
@@ -115,7 +115,7 @@ bash scripts/backend-python.sh tests/ipc_journey_driver.py --inject-fault missin
 
 ## Gotchas
 
-- 这**不是** GUI 验收。它证明「桌面传输 + 业务旅程」可用；页面、Tauri 窗口与 Windows
+- 这**不是** GUI 验收。它证明「桌面传输 + 业务旅程」可用；页面、原生窗口与 Windows
   原生安装包仍未验证，不要用它替代桌面验收。
 - worker 在 import 应用前把 fd 1 重定向到 stderr，stdout 只走帧。驱动按行解析，
   任何混进 JSON 的日志都会以退出码 `2` 立刻失败，而不是猜一个边界。
@@ -141,4 +141,4 @@ bash scripts/backend-python.sh tests/ipc_journey_driver.py --inject-fault missin
   Attempt 前后一致，线程数不增）。
 - 反向证据：`VERIFIED`（`--inject-fault missing-thread` → 退出码 1、第 8 步点名失败）。
 - 模型调用：`NOT RUN` 且不需要（`provider_calls +0` 是断言）。
-- 页面渲染 / Tauri 窗口 / Windows 原生包：`NOT RUN`（本旅程不覆盖）。
+- 页面渲染 / 原生窗口 / Windows 原生包：`NOT RUN`（本旅程不覆盖）。

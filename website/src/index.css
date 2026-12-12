@@ -1,0 +1,162 @@
+@import "tailwindcss";
+
+:root,
+:root[data-theme="paper"] {
+  --bg: #F8F8F7;
+  --surface: #FFFFFF;
+  --surface-subtle: #F1F3F6;
+  --surface-raised: #E8ECF2;
+  --ink: #161A1F;
+  --ink-secondary: #46505C;
+  --ink-muted: #667280;
+  --border: #E3E6EB;
+  --border-strong: #CBD2DC;
+  --primary: #2B4C7E;
+  --primary-hover: #213C66;
+  --on-primary: #FFFFFF;
+  --primary-soft: #EBF1F9;
+  --accent: #C24A34;
+  --accent-soft: #FAECE9;
+  --verified: #1E5F3A;
+  --verified-soft: #E9F5EE;
+  --glass-bg: rgba(255, 255, 255, 0.94);
+  --glass-border: rgba(255, 255, 255, 0.94);
+  --glass-outer-ring: rgba(22, 26, 31, 0.08);
+  --glass-thumb: rgba(255, 255, 255, 0.96);
+  --glass-shadow: 0 12px 32px -12px rgba(22, 26, 31, 0.16), 0 2px 6px rgba(22, 26, 31, 0.06);
+  --stage-shadow: 0 28px 70px -30px rgba(22, 26, 31, 0.16), 0 4px 16px -4px rgba(22, 26, 31, 0.06);
+}
+
+:root[data-theme="sage"] {
+  --bg: #F1F5F2;
+  --surface: #FAFDFB;
+  --surface-subtle: #E6EFE8;
+  --surface-raised: #D9E6DD;
+  --ink: #171F1A;
+  --ink-secondary: #3D4B41;
+  --ink-muted: #58685D;
+  --border: #D5E0D8;
+  --border-strong: #B9C8BE;
+  --primary: #1D5E44;
+  --primary-hover: #154A35;
+  --on-primary: #FFFFFF;
+  --primary-soft: #E1EFE6;
+  --accent: #B84733;
+  --accent-soft: #F7EAE6;
+  --verified: #15573C;
+  --verified-soft: #DFEFE5;
+  --glass-bg: rgba(248, 252, 249, 0.94);
+  --glass-border: rgba(255, 255, 255, 0.92);
+  --glass-outer-ring: rgba(23, 31, 26, 0.09);
+  --glass-thumb: rgba(255, 255, 255, 0.96);
+  --glass-shadow: 0 12px 32px -12px rgba(23, 31, 26, 0.15), 0 2px 6px rgba(23, 31, 26, 0.06);
+  --stage-shadow: 0 28px 70px -30px rgba(23, 31, 26, 0.16), 0 4px 16px -4px rgba(23, 31, 26, 0.06);
+}
+
+:root[data-theme="ink"] {
+  --bg: #121417;
+  --surface: #191C21;
+  --surface-subtle: #21252C;
+  --surface-raised: #292F38;
+  --ink: #EDEFEF;
+  --ink-secondary: #B5BDC6;
+  --ink-muted: #8A94A0;
+  --border: #2A2F38;
+  --border-strong: #3C4350;
+  --primary: #7AA2F7;
+  --primary-hover: #93B5FA;
+  --on-primary: #0F141F;
+  --primary-soft: #212C42;
+  --accent: #E0705B;
+  --accent-soft: #35211E;
+  --verified: #74C998;
+  --verified-soft: #172B21;
+  --glass-bg: rgba(25, 28, 33, 0.94);
+  --glass-border: rgba(255, 255, 255, 0.16);
+  --glass-outer-ring: rgba(0, 0, 0, 0.45);
+  --glass-thumb: rgba(45, 51, 62, 0.94);
+  --glass-shadow: 0 14px 36px -12px rgba(0, 0, 0, 0.58), 0 2px 8px rgba(0, 0, 0, 0.35);
+  --stage-shadow: 0 32px 80px -24px rgba(0, 0, 0, 0.62), 0 4px 18px -4px rgba(0, 0, 0, 0.4);
+}
+
+:root {
+  --font-sans: "Geist", "Noto Sans SC", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --text-heading: clamp(1.625rem, 2.8vw, 2.25rem);
+  --text-body: 1rem;
+  --text-sm: 0.875rem;
+  --ease-spring: cubic-bezier(0.22, 1.12, 0.36, 1);
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+html {
+  scroll-behavior: smooth;
+  background-color: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+body {
+  margin: 0;
+  min-height: 100dvh;
+  background-color: var(--bg);
+  color: var(--ink);
+  font-size: var(--text-body);
+  line-height: 1.65;
+  font-variant-numeric: tabular-nums;
+  transition: background-color 200ms var(--ease-out), color 200ms var(--ease-out);
+}
+
+:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+@layer components {
+  /* Liquid Glass Floating Control Surface (used strictly on floating nav & stage pill) */
+  .liquid-glass {
+    background-color: var(--glass-bg);
+    backdrop-filter: blur(28px) saturate(180%);
+    -webkit-backdrop-filter: blur(28px) saturate(180%);
+    border: 1px solid var(--glass-outer-ring);
+    box-shadow:
+      inset 0 1px 0 var(--glass-border),
+      inset 0 -1px 0 rgba(255, 255, 255, 0.14),
+      var(--glass-shadow);
+    transition: background-color 200ms var(--ease-out), box-shadow 200ms var(--ease-out), border-color 200ms var(--ease-out);
+  }
+}
+
+.liquid-glass-thumb {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  border-radius: 9999px;
+  background-color: var(--glass-thumb);
+  box-shadow:
+    inset 0 1px 0 var(--glass-border),
+    0 2px 8px rgba(22, 26, 31, 0.08);
+  transition: transform 340ms var(--ease-spring), width 340ms var(--ease-spring), background-color 200ms var(--ease-out);
+  pointer-events: none;
+}
+
+.heading-balance {
+  text-wrap: balance;
+}
+
+.section-anchor {
+  scroll-margin-top: 88px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  .liquid-glass,
+  .liquid-glass-thumb,
+  body {
+    transition: none;
+  }
+}

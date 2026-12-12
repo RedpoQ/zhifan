@@ -80,7 +80,7 @@ Rust 模块，随 #653 退役，行为与拒绝集在 Go 侧由 `internal/previe
    `default-src 'none'` 一次性关掉了 img/font/connect/script/frame/object 全部回退，
    `style-src 'unsafe-inline'` 是唯一放开（模板的内联 `<style>`），`form-action` / `base-uri` 锁死导航类旁路。
    渲染进程**无法**自带策略：白名单属性表里没有 `http-equiv`，自带会被拒绝（否则会出现第二个策略）。
-   主窗口没有应用级 CSP 注入（MyGo 1.0.0-beta.6 不提供 CSP 配置），所以这条「预览不能污染应用 CSP」
+   主窗口没有应用级 CSP 注入（当前 MyGo pin 不提供 CSP 配置），所以这条「预览不能污染应用 CSP」
    的等式门禁随 Tauri 一起退场；预览文档自己的 meta 由 `validate.go` 拒绝渲染进程自带的第二个策略。
 
 
