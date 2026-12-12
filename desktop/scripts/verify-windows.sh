@@ -7,11 +7,14 @@
 # which the driver maps back to a WSL path for the build.
 #
 #   desktop/scripts/verify-windows.sh                       # every journey
-#   desktop/scripts/verify-windows.sh shell business        # named journeys
+#   desktop/scripts/verify-windows.sh shell business        # named journeys, one stage
 #   desktop/scripts/verify-windows.sh acceptance            # #660 paths only
 #   desktop/scripts/verify-windows.sh all -ReuseBuild       # reuse the exes
 #
-# Anything after the journey names is passed to the driver unchanged.
+# Several journeys in one call run inside one driver invocation, so they share a
+# stage, a data root and one app process: `business acceptance` imports material
+# and then answers questions on the same database. Anything after the journey
+# names is passed to the driver unchanged.
 set -eu
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -35,13 +38,15 @@ else
 fi
 
 # Split the journey names from the driver switches: a bare word is a journey, a
-# `-Switch` belongs to the driver. `PowerShell` needs one `-Journey` per run.
+# `-Switch` belongs to the driver.
 journeys=""
+journey_count=0
 rest=""
 for arg in "$@"; do
   case "$arg" in
     -*) rest="$rest $arg" ;;
     *)
+      journey_count=$((journey_count + 1))
       if [ -z "$journeys" ]; then
         journeys="$arg"
       else
@@ -51,11 +56,32 @@ for arg in "$@"; do
   esac
 done
 
-set -- -NoProfile -ExecutionPolicy Bypass -File "$script_win"
-if [ -n "$journeys" ]; then
-  # PowerShell parses the unquoted comma as an array literal, which is what the
-  # [string[]] parameter takes.
-  set -- "$@" -Journey "$journeys"
+if [ "$journey_count" -ge 2 ]; then
+  case " $journeys " in
+    *" all,"* | *",all "*)
+      echo "verify-windows: 'all' already means every journey; do not list it with others" >&2
+      exit 2
+      ;;
+  esac
+  # `-File` hands PowerShell a literal argv: `-Journey business,acceptance` arrives
+  # as one string and ValidateSet rejects it, while `-Journey a -Journey b` is
+  # "parameter specified more than once". `-Command` parses the comma into the
+  # string array the parameter takes, and one invocation keeps every journey on
+  # one stage, one data root and one app.
+  set -- -NoProfile -ExecutionPolicy Bypass -Command "& '$script_win' -Journey $journeys $rest"
+else
+  set -- -NoProfile -ExecutionPolicy Bypass -File "$script_win"
+  if [ -n "$journeys" ]; then
+    set -- "$@" -Journey "$journeys"
+  fi
+  # shellcheck disable=SC2086
+  set -- "$@" $rest
 fi
+
+if [ "${VERIFY_WINDOWS_DRYRUN:-}" = "1" ]; then
+  for arg in "$@"; do printf '%s\n' "$arg"; done
+  exit 0
+fi
+
 # shellcheck disable=SC2086
-exec "$pwsh" "$@" $rest
+exec "$pwsh" "$@"
