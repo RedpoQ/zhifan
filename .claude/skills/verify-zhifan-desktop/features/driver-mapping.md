@@ -77,7 +77,8 @@ MyGo 宿主 + `mygo-automation`。旧场景脚本已从仓库移除（详见 §4
 
 `material-journey`（20 项）、`free-journey`（14 项）、`practice-journey`（22 项）、
 `review-journey`（26 项）、`restart-continue-journey`（38 项）依赖「页面自己把请求送到后端」。
-MyGo 窗口里这条传输**当前没接通**（`frontend/src/lib/transport.ts` 的 `isTauri` 分支，证据见
+MyGo 窗口里这条传输**当前没接通**（`frontend/src/lib/transport.ts` 依据 `isDesktopMode`，
+定义在 `frontend/src/lib/desktop-api.ts`，证据见
 [`../../../../docs/DESKTOP_VERIFICATION.md`](../../../../docs/DESKTOP_VERIFICATION.md) §13.1），
 页面显示「无法连接本地后端服务」，点击不产生请求。因此：
 

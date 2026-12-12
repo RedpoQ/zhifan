@@ -56,7 +56,8 @@
 | `eval` | 页面里执行脚本：读 DOM、点控件、填字段、调绑定 | 不读原生元素 |
 | `capture` | 截图 | 不是断言 |
 
-官方原文（`go tool mygo-automation skills`，本项目锁 `mygo@v1.0.0-beta.6`）：
+官方原文（`go tool mygo-automation skills`）。版本不在这里抄写，以 `desktop/go.mod` 的 pin 为准：
+`grep -m1 'egoist/mygo ' desktop/go.mod`。
 
 > A window showing a web page has no tree: `tree` answers `unsupported`, and clients read the page with `eval`.
 >
@@ -404,7 +405,7 @@ Windows venv Python 3.12.10；无 Provider；候选 `6e2d1d34`（工作树有未
 
 ### 13.1 页面仍走 HTTP 传输（`frontend/src/lib/transport.ts`）
 
-`transport.ts` 按 `isTauri` 选传输：`isTauri = '__TAURI__' in window`（`frontend/src/lib/desktop-api.ts`）。
+`transport.ts` 当时按 `isTauri` 选传输：`isTauri = '__TAURI__' in window`（`frontend/src/lib/desktop-api.ts`）；现在是 `isDesktopMode()`。
 MyGo 宿主里没有 `__TAURI__`，于是页面走 `httpTransport`，请求发往一个不存在的 HTTP 端口。
 
 实测（`business` 旅程）：

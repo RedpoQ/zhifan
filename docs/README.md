@@ -37,7 +37,7 @@
 | 模块所有权、依赖方向、事务语义 | [ARCHITECTURE_CONTRACT.md](ARCHITECTURE_CONTRACT.md) | ACTIVE |
 | 架构机检规则、基线、检测边界 | [ARCHITECTURE_GATE.md](ARCHITECTURE_GATE.md) | ACTIVE |
 | 真实应用行为验证（浏览器 / HTTP 传输） | [`.claude/skills/verify/SKILL.md`](../.claude/skills/verify/SKILL.md) 与 [功能地图](../.claude/skills/verify/features/README.md) | ACTIVE |
-| 桌面真实应用验证（Tauri / IPC 传输） | [DESKTOP_VERIFICATION.md](DESKTOP_VERIFICATION.md) 与 [`.claude/skills/verify-zhifan-desktop/SKILL.md`](../.claude/skills/verify-zhifan-desktop/SKILL.md) | ACTIVE |
+| 桌面真实应用验证（MyGo 宿主 / IPC 传输） | [DESKTOP_VERIFICATION.md](DESKTOP_VERIFICATION.md) 与 [`.claude/skills/verify-zhifan-desktop/SKILL.md`](../.claude/skills/verify-zhifan-desktop/SKILL.md) | ACTIVE |
 | 改动面 → 必需验证 | [TEST_GATE.md](TEST_GATE.md) | ACTIVE |
 | 审查触发与阻断 | [REVIEW_POLICY.md](REVIEW_POLICY.md) | ACTIVE |
 | 分支、worktree、PR、破坏性操作 | [GIT_WORKFLOW.md](GIT_WORKFLOW.md) | ACTIVE |
