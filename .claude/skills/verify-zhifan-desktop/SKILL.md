@@ -66,6 +66,10 @@ description: 知返桌面（MyGo 宿主 + WebView2）真实应用验证。需要
 | `release` | 无 `e2e` tag 的构建没有 socket，驱动以「没有 e2e tag」明确失败 | 否 |
 | `parallel` | 两个实例同时跑，各自 stage/socket/session/profile/data 互不可见 | 否 |
 | `resume-note`（单独选择，不在 `all` 中） | 经真实 UI 导入资料、记笔记，重启后从首页找回 | 否 |
+| `acceptance` | #660 剩余八条路径各一条具名断言（导入落点、笔记回读、复习排期与重启后到期、讲解预览三种、取消、后端退出与重启、无模型门禁），全程断言 `provider_calls=0` | 否 |
+| `model`（单独选择，不在 `all` 中） | 真实 provider 回答一次：运行时装配完成、provider 被选、导入只产出可读资料、组织教学出单元、开单元工作台、请求讲解得到 `provenance=model` 的工件、页面状态位 `ready`；再清掉选择，同一请求**按名字拒绝**（503 `MODEL_NOT_CONFIGURED`）且不写工件 | **是** |
+
+`model` 是唯一会真调模型的旅程，必须同时给 `-ProviderConfig`（真用户 `.zhifan` 目录，只复制 config.json / secrets.json / agent-providers）与 `-RuntimeFrom`（把打包 `runtime` 目录 junction 进舞台，否则装配一定 `no_runtime`）。`-ProviderId` 从 `-ProviderDb` 只读搬一行 provider 并设为 active，不搬任何学习数据。
 
 ## 3. 三档产物：先分清你验证的是哪一档
 
@@ -194,7 +198,7 @@ tasklist.exe | grep -i zhifan-desktop || echo "no host left"
 
 | 文件 | 用途 |
 | --- | --- |
-| `desktop/scripts/verify-windows.ps1` | 唯一的桌面驱动：构建、舞台、启动、全部旅程（shell / business / acceptance / release / parallel）、证据、退出码 |
+| `desktop/scripts/verify-windows.ps1` | 唯一的桌面驱动：构建、舞台、启动、全部旅程（shell / business / acceptance / release / parallel / model）、证据、退出码 |
 | `desktop/scripts/verify-windows.sh` | 从 WSL 调 PowerShell 的包装（找 pwsh、转 Windows 路径、分流参数） |
 | `desktop/build/mygo-automation.exe` | 客户端本体（由 `go build github.com/egoist/mygo/plugins/automation/cmd/mygo-automation` 产出） |
 | [`features/driver-mapping.md`](features/driver-mapping.md) | 旧 WebDriver 断言到新 `eval`/绑定断言的逐条对照 |
