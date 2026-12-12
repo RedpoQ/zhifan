@@ -523,3 +523,58 @@ MyGo 从 beta.6 升到 beta.11 的依赖升级候选（基于 `5e53c1fa` 的隔�
 - 本轮只记录总数 45/45，没有逐旅程拆分，因此 [`verify-zhifan-desktop/features/README.md`](../.claude/skills/verify-zhifan-desktop/features/README.md) 的 F-D01–F-D07 分级状态保持不变。
 
 **证据位置**：运行目录位于当时的隔离工作树 `~/code/wt-mygo-beta11-w4`，该工作树已删除，因此目录路径不可再引用。摘要与原始日志摘抄保存在仓库外的本地记录 `.alma/evidence/2026-12-11-mygo-beta11.md`（`.alma` 未入库，**不要在文档里写成链接**，否则在 CI 与别的克隆上必然断链）。候选提交 `5e53c1fa`、`12b2c949`、`c311f855` 均在本仓库历史中，可用 `git show` 复核。
+
+## 17. 真模型旅程（`-Journey provider`，2026-12-12）
+
+在这一轮之前，所有桌面旅程都刻意断言 `provider_calls = 0`：仓库自带验收 18 PASS、beta.11 的 45/45，证明的都是「没有模型时按名字失败」。**真模型讲解从未被《DESKTOP_VERIFICATION》验证过**，而它恰恰是学习产品唯一无法替代的能力。这一节补上它。
+
+### 17.1 怎么跑
+
+`desktop/scripts/verify-windows.ps1` 新增 `-Journey provider` 与三个参数。它需要真实安装的形状，不能用仓库里构建出来的舞台凭空跑：
+
+```powershell
+pwsh -NoProfile -ExecutionPolicy Bypass -File <repo>\desktop\scripts\verify-windows.ps1 -Journey provider `
+  -RuntimeFrom 'C:\Users\<user>\AppData\Local\Programs\知返\runtime'
+```
+
+- `-RuntimeFrom`：把安装版打包的 `runtime`（含 `dsh/node_modules`）用 `mklink /J` 挂进舞台的 `repo\runtime`。不给这一项，装配探针永远报「全新安装缺运行时」，模型请求会在装配阶段失败，而不是「没配 provider」——这正是 #704 在 17/17 全绿下漏掉的那个 bug 的形状。
+- `-SeedProviderDb`（默认 `%APPDATA%\zhifan\data\index\zhifan.sqlite3`）与 `-SeedProviderId`（默认 `magpie-local`）：从真实安装版数据库**只读**复制一行 `agent_providers` 进舞台并设为 active。只复制这一行，不搬文档、单元或任何学习数据。
+- `-SeedConfigFrom`（默认 `~/.zhifan`）：复制 `config.json`、`secrets.json`、`agent-providers`。**没有这一项，provider 行存在但没有凭据，同一个 503 `MODEL_NOT_CONFIGURED`，于是「拿掉 provider 后按名字失败」会因为和种子阶段一样的原因而通过**——这是本轮踩到的假绿，已在检查里加了前置断言（种子阶段必须真的 `answered`）。
+
+`-Journey all` **不包含** `provider`：其余旅程都断言 `provider_calls = 0`，模型只在该出现的时候出现。
+
+### 17.2 它断言什么
+
+| 检查 | 断言 |
+| --- | --- |
+| `provider-stage-has-runtime` | 舞台里 `repo\runtime\dsh\node_modules` 存在（挂了真运行时） |
+| `provider-ask-answered` | 导入 Markdown 后 `POST /api/documents/{id}/ask` 返回 200、`status=answered`、至少 1 条引用、正文 ≥20 字且**引用材料原文**（`上确界` 或 `单调有界`） |
+| `provider-nomodel-fails-by-name` | 删掉 provider 行并清空 active 后，同一问题 503 且码在冻结词表里（实测 `MODEL_NOT_CONFIGURED`），`provider_calls` 不多一条 |
+| `repo-data-untouched` | 真用户数据根摘要前后一致 |
+
+### 17.3 本轮实测
+
+运行目录 `<run-id> 20261212-210125-22444`，`Journey=provider`，退出码 0，4/4 通过。模型是安装版里配置的 `magpie-local`，回答 22 字：「单调且有界的数列必有极限，且极限就是上确界。」（另一轮拿到 30 字版本，带 `**` 标记，见 17.4）。
+
+跑通这一条之前失败过三轮，每一轮都是它自己抓出来的：
+
+1. **只有 provider 行、没有凭据** → 503，且「拿掉 provider」也因此假绿。修法：`-SeedConfigFrom` + 前置断言。
+2. **整句提问检索不到** → `status=no_context`、`citations=0`。`chunks_fts` 用问题里的短语做匹配，长问句命不中原文。修法：问题改为材料里出现的短语，并在 `no_context` 时重试等待索引。
+3. **状态词写错** → 期望 `ok`，接口实际返回 `answered`。修法：按接口契约断言。
+
+### 17.4 这一轮顺带查出的三件事
+
+1. **教材问答不写 `provider_calls`。** `/api/documents/{id}/ask` 经 `model_access.require_client()` 直连模型，只有 agent run 记账。所以「真模型被调用」在这条路上没有任何数据库证据，只有响应正文。这是记账缺口，不是本轮的断言，记在 `provider-facts.json` 的 `providerCalls` 字段里。
+2. **真实回复带 Markdown。** 30 字版本返回 `资料指出：**单调有界的数列必有极限…**`，前端是否渲染、观感如何未核。
+3. **检索是短语匹配，不是语义检索。** 用户问「用一句话解释这篇材料里的单调有界定理，并说明它为什么需要「有界」」会拿到 `no_context` 与一句礼貌兜底，且**不消耗模型调用**。产品侧要不要把这句话变成「没检索到，换个说法」需要产品决定，不是驱动能定的。
+
+### 17.5 它没有证明什么
+
+- 只跑一次、一个问题、一个文档。多轮、长材料、多文档未验。
+- 只验「教材问答」这一条模型路径。教练对话（agent run）、出题生成、点评仍未在真模型下验过。
+- 未验失败恢复：模型超时、限流、错误码透出到界面。
+- 装配探针（`runtime_state`）的结论未在本旅程中断言，只保证运行时目录存在。
+
+### 17.6 与 `.logs` 里那份驱动的关系
+
+本轮之前，同样的「真 provider + 真回复」是在一个未版本化的驱动里跑出来的。现在这套开关与断言在 `desktop/scripts/verify-windows.ps1` 里，**版本化的是这一份**；`-Journey provider` 与 `-Journey acceptance` 共用同一套舞台、宿主、IPC、数据库回查助手。未版本化的那份不再需要维护。
