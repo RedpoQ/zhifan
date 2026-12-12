@@ -696,6 +696,12 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
   const dueDateLabel = formatDueLabel(schedule?.dueAt ?? null)
   const showEmptyDraftCoachHint = emptyDraftCoachHint && !draft.body.trim()
   const learningUnitId = sourceState.source?.learningUnitId ?? null
+  /**
+   * 题包练什么：#718 之后有两种目标 —— 有资料线程的单元，和无资料线程里已密封的
+   * 能力目标版本。无资料又没有目标版本时仍然只有上面那一个练习入口（#303）。
+   */
+  const hasPracticePackTarget =
+    sourceState.status !== 'none' || Boolean(objectiveVersionId)
   const viewSpec = viewSpecOf(view)
   /**
    * 视图 → 内容相位的对应：视图 1 是讲解、2 是练习、3 是笔记。
@@ -719,9 +725,10 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
           },
         }
       : {}),
-    // #303: without a source unit the pack is not rendered, so a practice phase
-    // would describe a pane nobody mounted. Say nothing instead of "未生成".
-    ...(sourceState.status !== 'none' && phaseKnown(view === 'quiz', paneContent.practice.phase)
+    // #303: without a source unit *or* a sealed objective the pack is not
+    // rendered, so a practice phase would describe a pane nobody mounted. Say
+    // nothing instead of "未生成".
+    ...(hasPracticePackTarget && phaseKnown(view === 'quiz', paneContent.practice.phase)
       ? {
           quiz: {
             text: panePhaseLabel('practice', paneContent.practice.phase),
@@ -996,18 +1003,10 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
                   onObjectiveVersionChange={setObjectiveVersionId}
                 />
               )}
-              {sourceState.status === 'none' ? (
-                // #303: a thread without a source unit has one practice entry, the
-                // capability goal above. The unit-scoped pack can never generate here,
-                // so showing it offered a second entry that always explained itself
-                // away with `thread_has_no_source_unit`.
-                <p
-                  data-testid="practice-pack-needs-source"
-                  className="rounded-control bg-[var(--surface-soft)] px-3 py-2 text-xs leading-relaxed text-[var(--secondary)]"
-                >
-                  当前学习尚未绑定资料，练习请使用上方的能力目标。
-                </p>
-              ) : (
+              {hasPracticePackTarget ? (
+                // #718: a thread without material still practises — against the
+                // Objective version it sealed above, whose card is
+                // `release:objective:<version>`.
                 <ThreadPracticePackPane
                   threadId={thread.id}
                   threadRevision={thread.revision}
@@ -1026,6 +1025,17 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
                   onOpenExplainer={() => selectView('model')}
                   onRefreshThread={loadBundle}
                 />
+              ) : (
+                // #303: a thread with neither a source unit nor a sealed
+                // objective has one practice entry, the capability goal above.
+                // Showing the pack offered a second entry that always explained
+                // itself away with `thread_has_no_source_unit`.
+                <p
+                  data-testid="practice-pack-needs-source"
+                  className="rounded-control bg-[var(--surface-soft)] px-3 py-2 text-xs leading-relaxed text-[var(--secondary)]"
+                >
+                  当前学习尚未绑定资料，练习请使用上方的能力目标。
+                </p>
               )}
               {pitfallNotice && (
                 <p

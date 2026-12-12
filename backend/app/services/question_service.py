@@ -91,7 +91,9 @@ def _has_dangling_pronoun(text: str) -> bool:
 @dataclass(slots=True)
 class GeneratedQuestion:
     id: str
-    learning_unit_id: str
+    #: NULL for a material-free Objective instrument (#286) and for a practice
+    #: pack that practises an Objective version (#718); the column is nullable.
+    learning_unit_id: str | None
     type: str
     stem: str
     answer: str

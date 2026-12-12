@@ -1627,3 +1627,37 @@ CONFIG_FILE` 会直接导入失败——这是有意的收缩。指纹比对按�
 不做/边界：本条不给教材问答造 `agent_runs`／`conversations` 行（那会污染 run 历史与「一条消息一个 run」
 的不变量），也不把 agent run 的记账改成每次 HTTP 调用一行。`source` 目前只有两个取值，第三种调用形态
 出现时加值并同步 §使用口径，不加「其它」兜底值。
+
+## 2026-12-12：无资料目标的题包练「目标版本」，但不算该目标的仪器作答
+
+背景：`study_thread_practice_pack` 只认资料区间，所以无来源线程（#288 自由探索入口）
+在密封能力目标之后仍然不能在题包里练（422 `thread_has_no_source_unit`）。#718 要求
+「无资料目标也能练」，而同一目标版本已经被 #286 赋予了唯一一种可执行仪器：
+`criterion_text_v1`（`questions.learning_unit_id IS NULL` + `objective_version_id`
+绑定，作答经 `retrieve_text_set_v1` 判据进证据账本）。
+
+可选方案：
+
+1. 把题包的题面绑到该目标版本（`questions.objective_version_id = <版本>`）。复查身份
+   与证据投影都能免费复用，但必须放宽 `_admit_material_free_question` 那条「无资料目标
+   的仪器只能是它自己的冻结判据文本」的准入不变式；后果是模型写的选择题会被当成该目标
+   仪器的作答进入证据账本（按判据比较，选择标签必然 `not_met`），一次练错就可能让该目标
+   的覆盖结论变成 `contested`。
+2. 新增第二套「目标题包」服务/表。
+3. 题包多一种 source：**目标版本**。题面的 Question 既不命名单元也不命名目标版本；题包
+   回执记录目标（`objectiveVersionId`），复查卡由 release 所有者按该目标排期
+   （`release:objective:<版本>`）。
+
+决定：选 3。
+
+- 卡片 id 与「新建/评分」规则仍只在 `release_projection_service`（`practice_card_id`、
+  `_schedule_practice`），题包只声明目标，不拼 id、不自己建卡（§4.6.1：转换的唯一所有者不变）。
+- 题面包不新增表、不新增服务：仍是 `study_thread_practice_pack` 的一个 source，目标判定
+  拆到 `study_thread_pack_target`（同一个 owner，只是职责切分）。
+- 题面包的 Attempt 因此**不进**目标版本的证据账本：`interpret_attempt` 对「没有显式目标」
+  的题面返回 `no_explicit_objective_target`（`unbound`、`excluded`），这是既有规则，不是新加
+  的排除名单。要让练习计入目标证据，属于 #719（证据关联）而不是本条的顺带结果。
+
+不做/边界：不改 `_admit_material_free_question`，不改目标仪器的准入不变式，不把题面包的
+Question 绑到目标版本；换境题/闭卷自查对无资料目标的 409 仍是 #719；同一个目标版本的多道
+题包题共享一张复查卡（与单元题包同一规则，#577）。
