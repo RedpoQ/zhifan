@@ -64,6 +64,11 @@ def _probe_plan(patch: Path, persona: Path, profile_patch: Path):
     )
 
 
+def _captured(handle) -> str:
+    handle.seek(0)
+    return handle.read().decode("utf-8", "replace")
+
+
 def _run_probe(launch, args, home: Path, timeout: float) -> dict[str, object]:
     from app.services.agent.child_env import child_environment
 
@@ -72,31 +77,31 @@ def _run_probe(launch, args, home: Path, timeout: float) -> dict[str, object]:
         "DSH_TELEMETRY_DISABLED": "1",
     })
     started = time.monotonic()
-    try:
-        result = subprocess.run(
-            [*launch, *args],
-            check=False,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=timeout,
-            env=environment,
-            cwd=str(home),
-        )
-    except (OSError, subprocess.TimeoutExpired) as exc:
+    with tempfile.TemporaryFile() as out_file, tempfile.TemporaryFile() as err_file:
+        try:
+            result = subprocess.run(
+                [*launch, *args],
+                check=False,
+                stdin=subprocess.DEVNULL,
+                stdout=out_file,
+                stderr=err_file,
+                timeout=timeout,
+                env=environment,
+                cwd=str(home),
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            return {
+                "status": type(exc).__name__,
+                "seconds": time.monotonic() - started,
+                "stdout": "",
+                "stderr": (_captured(err_file).strip() or str(exc)),
+            }
         return {
-            "status": type(exc).__name__,
+            "status": result.returncode,
             "seconds": time.monotonic() - started,
-            "stdout": "",
-            "stderr": str(exc),
+            "stdout": _captured(out_file),
+            "stderr": _captured(err_file).strip(),
         }
-    return {
-        "status": result.returncode,
-        "seconds": time.monotonic() - started,
-        "stdout": result.stdout,
-        "stderr": result.stderr,
-    }
 
 
 def _first_line(text: str, limit: int = 160) -> str:
@@ -192,8 +197,9 @@ def main(argv: list[str] | None = None) -> int:
     print("")
     print(f"total = {total:.2f}s across three probes")
     if version_output:
-        matches = "matches" if version_output == EXPECTED_DSH_VERSION else "differs from"
-        print(f"observed version = {version_output} ({matches} pinned)")
+        same = version_output == EXPECTED_DSH_VERSION
+        verdict = "matches" if same else "differs from"
+        print(f"observed version = {version_output} ({verdict} pinned)")
     if failed:
         print(f"verdict: {', '.join(failed)} did not exit 0; assembly would")
         print("name that step in reasonDetail (no_runtime)")
