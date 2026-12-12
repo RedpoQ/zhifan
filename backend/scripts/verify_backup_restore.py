@@ -2,13 +2,16 @@
 
 Run from the repository root through scripts/backend-python.sh. The source
 installation is accepted only below the system temporary root or in a named
-sandbox under the ignored `.logs/backup-verify` directory; the restore
-destination is created afresh there.
+sandbox under the script's own sandbox root; the restore destination is created
+afresh there. That root is `.logs/backup-verify` in the repository, except on a
+Windows UNC checkout, where SQLite cannot address a database beside the share
+and the sandbox moves to the system temporary directory instead.
 """
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import shutil
 import sys
 import tempfile
@@ -25,7 +28,30 @@ from app.storage import database
 from app.storage.database import readonly_connection
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-EVIDENCE_ROOT = REPO_ROOT / ".logs" / "backup-verify"
+
+
+def _is_unc_path(path: Path) -> bool:
+    """True for a Windows UNC path, including the long ``\\\\?\\UNC\\`` form."""
+    raw = os.fspath(path)
+    return raw.startswith("\\\\") or raw.startswith("//")
+
+
+def _evidence_root(repo_root: Path) -> Path:
+    """Root of this script's sandbox: drill copies, backup roots, destinations.
+
+    SQLite addresses a database through ``Path.as_uri()``, which turns a UNC
+    path into ``file://server/share/...``; the server part is read as a URI
+    authority and the file cannot be opened. A UNC checkout therefore keeps the
+    same per-run ``mkdtemp`` sandboxes under the system temporary directory,
+    which each caller removes in its ``finally``. Every other checkout keeps the
+    repository-local default.
+    """
+    if _is_unc_path(repo_root):
+        return Path(tempfile.gettempdir()) / "zhifan-backup-verify"
+    return repo_root / ".logs" / "backup-verify"
+
+
+EVIDENCE_ROOT = _evidence_root(REPO_ROOT)
 
 
 def _assert_temporary_source(data_root: Path) -> Path:
@@ -157,7 +183,7 @@ def verify_round_trip(data_root: Path, *, destination: Path | None = None) -> di
         # repeat the exact startup path, then explicitly verify the ledger owner.
         database.init_database(target_db)
         expected = database._expected_checksums(database._get_schema_path().read_bytes())
-        with database.get_connection(target_db) as conn:
+        with database.connection(target_db) as conn:
             database._verify_ledger(conn, expected)
         record("startup migration/ledger verification", True,
                "init_database and _verify_ledger completed without LedgerDrift")
@@ -212,7 +238,7 @@ def verify_mutation_round_trip(data_root: Path) -> dict[str, Any]:
             f"tables={precheck['tableCount']} files={precheck['fileCount']}",
         )
 
-        with database.get_connection(drill_db) as conn:
+        with database.connection(drill_db) as conn:
             conn.execute(
                 "CREATE TABLE IF NOT EXISTS _drill_post_backup_mutation (id TEXT PRIMARY KEY);"
             )
@@ -275,7 +301,7 @@ def verify_mutation_round_trip(data_root: Path) -> dict[str, Any]:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("data_dir", type=Path, help="disposable source sandbox under the system temp root or .logs/backup-verify")
+    parser.add_argument("data_dir", type=Path, help="disposable source sandbox under the system temp root or this script's sandbox root")
     parser.add_argument("--drill", action="store_true", help="run backup -> mutate copy -> offline restore -> verify drill")
     args = parser.parse_args(argv)
     try:
