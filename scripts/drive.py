@@ -37,7 +37,10 @@ def load_features() -> list[dict[str, Any]]:
         missing = [key for key in ("entry_wsl", "entry_windows", "verify_case") if not fields.get(key)]
         if missing:
             raise ValueError(f"{path.name}: missing Feature Map fields: {', '.join(missing)}")
-        entries = {key: shlex.split(fields[key]) for key in ("entry_wsl", "entry_windows")}
+        entries = {
+            key: [os.path.expandvars(part) for part in shlex.split(fields[key])]
+            for key in ("entry_wsl", "entry_windows")
+        }
         for key, command in entries.items():
             scripts = [part for part in command if Path(part).suffix in {".sh", ".ps1", ".mjs"}]
             if not scripts or any(not (ROOT / script).is_file() for script in scripts):
@@ -244,6 +247,12 @@ def main() -> int:
             if match is None:
                 raise ValueError(f"unknown feature {args.feature!r}; run drive features to list journeys")
             command = match["entry_windows"] if os.name == "nt" else match["entry_wsl"]
+            unset = [part for part in command if "$" in part]
+            if unset:
+                raise ValueError(
+                    f"{args.feature} needs an environment variable that is not set: "
+                    + ", ".join(unset)
+                )
             if args.dry_run:
                 emit({"feature": args.feature, "verify_case": match["verify_case"], "command": command}, args.json)
                 return 0
