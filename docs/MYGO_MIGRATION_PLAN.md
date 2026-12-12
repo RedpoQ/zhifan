@@ -33,7 +33,7 @@ React / TypeScript  ──绑定调用（类型化，AbortSignal 取消）──
 
 ```text
 desktop/
-  go.mod                  # module zhifan/desktop；依赖 github.com/egoist/mygo v1.0.0-beta.6
+  go.mod                  # module zhifan/desktop；依赖 github.com/egoist/mygo（版本以 go.mod 为准）
   main.go                 # 装配：App 元信息、单实例、窗口、退出链（≤200 行）
   internal/host/          # 窗口创建、页面加载、quit 链、dev/release 判定
   internal/bindings/      # 12 个绑定方法（薄适配，只做协议适配与错误码映射）

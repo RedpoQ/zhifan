@@ -32,6 +32,20 @@ Four checks, all purely static (no imports of app code, no network, no writes):
    ``[<file>.md](path) §N`` forms are read; a bare ``§N`` without a file name is
    left to check 3 so this check never guesses an owner.
 
+5. **Citations to paths Git does not track** — a relative link, or a backticked
+   evidence path under :data:`LOCAL_EVIDENCE_PREFIXES`, that resolves only
+   because this checkout has it on disk passes locally and breaks in a clean
+   checkout or on CI. The file may exist and still be the wrong citation, so
+   this check asks Git, not the filesystem. Directory-only mentions (``.logs/``)
+   are the documented convention for where runs live and are not citations; a
+   token naming a specific file is.
+
+6. **Pinned dependency versions quoted in prose** — the ``github.com/egoist/mygo``
+   version in :data:`DEPENDENCY_PINS` is the only source of truth. A Markdown
+   file that writes that version out must write the pinned one; a stale literal
+   is invisible to every other check and drifts on each upgrade. A line that
+   records a historical version on purpose ends with ``allow-mygo-version``.
+
 This is the documentation gate in ``docs/TEST_GATE.md``. ``scripts/verify.sh docs``
 runs it locally, and the CI `plan` job runs the same verifier mode.
 
@@ -105,6 +119,11 @@ INLINE_CODE = re.compile(r"`[^`\n]+`")
 BACKTICK_TOKEN = re.compile(r"`([^`\n]+)`")
 CODE_PATH = re.compile(r"^[\w./-]+\.(py|ts|tsx|rs|json|sh|toml|sql|md|ps1|css|html)$")
 LINE_SUFFIX = re.compile(r":\d[\d,\-]*$")
+
+LOCAL_EVIDENCE_PREFIXES = (".alma/", ".logs/")
+DEPENDENCY_PINS = (("mygo", "desktop/go.mod", re.compile(r"github\.com/egoist/mygo\s+(v[^\s#]+)")),)
+MYGO_QUOTE = re.compile(r"mygo\s*@?\s*(v\d+\.\d+\.\d+(?:-[0-9A-Za-z.\-]+)?)")
+MYGO_ESCAPE = "allow-mygo-version"
 
 
 def tracked_markdown(root: Path) -> list[Path]:
@@ -184,6 +203,154 @@ def check_cited_paths(root: Path, verbose: bool) -> list[str]:
                     problems.append(f"{rel}:{lineno}: cited path missing -> {token}")
                     if verbose:
                         print(f"  ! {rel}:{lineno} -> {token}")
+    return problems
+
+
+def tracked_paths(root: Path) -> frozenset[str]:
+    """Repository-relative paths Git tracks, as posix strings."""
+    try:
+        out = subprocess.run(
+            ["git", "ls-files", "-z"],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+    except (OSError, subprocess.CalledProcessError) as exc:
+        raise SystemExit(f"error: cannot list tracked paths via git: {exc}")
+    return frozenset(entry for entry in out.split("\0") if entry)
+
+
+def _is_tracked(tracked: frozenset[str], rel: str, is_dir: bool) -> bool:
+    if is_dir:
+        prefix = rel.rstrip("/") + "/"
+        return any(path.startswith(prefix) for path in tracked)
+    return rel in tracked
+
+
+def _resolve_inside(root: Path, source: Path, target: str) -> tuple[str, bool] | None:
+    """Repo-relative posix path and directory flag, or None when outside the repo."""
+    candidate = (source.parent / target).resolve()
+    try:
+        rel = candidate.relative_to(root)
+    except ValueError:
+        return None
+    return rel.as_posix(), candidate.is_dir()
+
+
+def evidence_citation(token: str) -> str | None:
+    """The evidence file a backticked token names, or ``None``.
+
+    A trailing slash names the directory the convention documents, and a
+    ``<run-id>``-style marker is a template rather than a citation. Neither is a
+    path a reader could open, so neither is reported.
+    """
+    cleaned = token
+    while cleaned.startswith("./"):
+        cleaned = cleaned[2:]
+    if not cleaned.startswith(LOCAL_EVIDENCE_PREFIXES):
+        return None
+    if cleaned.endswith("/"):
+        return None
+    if any(marker in cleaned for marker in ("<", ">", "*")):
+        return None
+    return LINE_SUFFIX.sub("", cleaned)
+
+
+def check_untracked_citations(
+    root: Path, files: list[Path], tracked: frozenset[str], verbose: bool
+) -> list[str]:
+    """Citations that resolve only because this checkout has the file on disk."""
+    problems: list[str] = []
+    for path in files:
+        rel = path.relative_to(root)
+        text = path.read_text(encoding="utf-8", errors="replace")
+        visible = strip_code(text).splitlines()
+        for lineno, line in enumerate(visible, start=1):
+            for match in LINK.finditer(line):
+                target = match.group(1).strip()
+                if not target or target.startswith(URL_PREFIXES):
+                    continue
+                cleaned = target.split("#", 1)[0].split("?", 1)[0]
+                if not cleaned:
+                    continue
+                resolved = _resolve_inside(root, path, cleaned)
+                if resolved is None:
+                    continue
+                target_rel, is_dir = resolved
+                if not (root / target_rel).exists():
+                    continue
+                if _is_tracked(tracked, target_rel, is_dir):
+                    continue
+                problems.append(
+                    f"{rel}:{lineno}: link to untracked path -> {target} "
+                    f"(exists here, breaks in a clean checkout)"
+                )
+                if verbose:
+                    print(f"  ! {rel}:{lineno} -> {target} (untracked)")
+
+    for rel in evidence_checked_docs(root):
+        path = root / rel
+        text = path.read_text(encoding="utf-8", errors="replace")
+        for lineno, line in enumerate(text.splitlines(), start=1):
+            for match in BACKTICK_TOKEN.finditer(line):
+                token = match.group(1).strip()
+                cited = evidence_citation(token)
+                if cited is None or _is_tracked(tracked, cited, False):
+                    continue
+                problems.append(
+                    f"{rel}:{lineno}: cites untracked evidence -> {token} "
+                    f"(no reader in a clean checkout can follow it)"
+                )
+                if verbose:
+                    print(f"  ! {rel}:{lineno} -> {token} (untracked evidence)")
+    return problems
+
+
+def evidence_checked_docs(root: Path) -> list[str]:
+    """Current-state docs plus the skill instructions that cite evidence."""
+    docs = [rel for rel in PATH_CHECKED_DOCS if (root / rel).exists()]
+    for prefix in (".claude/skills", ".claude/agents", ".agents/skills"):
+        base = root / prefix
+        if not base.is_dir():
+            continue
+        docs.extend(sorted(path.relative_to(root).as_posix() for path in base.glob("**/*.md")))
+    seen: list[str] = []
+    for rel in docs:
+        if rel not in seen:
+            seen.append(rel)
+    return seen
+
+
+def check_dependency_pins(root: Path, files: list[Path], verbose: bool) -> list[str]:
+    """Versions quoted in prose must equal the pin its manifest declares."""
+    pins: list[tuple[str, str]] = []
+    for _name, manifest, declaration in DEPENDENCY_PINS:
+        path = root / manifest
+        if not path.exists():
+            continue
+        found = declaration.search(path.read_text(encoding="utf-8", errors="replace"))
+        if found is None:
+            continue
+        pins.append((found.group(1), manifest))
+
+    problems: list[str] = []
+    for path in files:
+        rel = path.relative_to(root)
+        text = path.read_text(encoding="utf-8", errors="replace")
+        for lineno, line in enumerate(text.splitlines(), start=1):
+            if MYGO_ESCAPE in line:
+                continue
+            for pinned, manifest in pins:
+                for match in MYGO_QUOTE.finditer(line):
+                    if match.group(1) == pinned:
+                        continue
+                    problems.append(
+                        f"{rel}:{lineno}: mygo {match.group(1)} != {pinned} ({manifest}); "
+                        f"add {MYGO_ESCAPE} when the old version is history"
+                    )
+                    if verbose:
+                        print(f"  ! {rel}:{lineno} -> {match.group(1)} != {pinned}")
     return problems
 
 
@@ -346,8 +513,11 @@ def main() -> int:
         return 2
 
     files = tracked_markdown(root)
+    tracked = tracked_paths(root)
     link_problems = check_links(root, files, args.verbose)
     path_problems = check_cited_paths(root, args.verbose)
+    untracked_problems = check_untracked_citations(root, files, tracked, args.verbose)
+    pin_problems = check_dependency_pins(root, files, args.verbose)
     section_problems = check_self_section_refs(root, args.verbose)
     file_section_problems = check_file_section_refs(root, args.verbose)
     section_docs = file_section_docs(root)
@@ -356,15 +526,25 @@ def main() -> int:
     print(f"  relative links .......... {len(link_problems)} problem(s)")
     print(f"  cited repo paths ........ {len(path_problems)} problem(s) "
           f"({len(PATH_CHECKED_DOCS)} documents)")
+    print(f"  untracked citations ..... {len(untracked_problems)} problem(s)")
+    print(f"  dependency pins ......... {len(pin_problems)} problem(s)")
     print(f"  self section refs ....... {len(section_problems)} problem(s) "
           f"({len(SELF_SECTION_DOCS)} document(s))")
     print(f"  file section refs ....... {len(file_section_problems)} problem(s) "
           f"({len(section_docs)} documents)")
 
-    for problem in link_problems + path_problems + section_problems + file_section_problems:
+    all_problems = (
+        link_problems
+        + path_problems
+        + untracked_problems
+        + pin_problems
+        + section_problems
+        + file_section_problems
+    )
+    for problem in all_problems:
         print(f"- {problem}")
 
-    if link_problems or path_problems or section_problems or file_section_problems:
+    if all_problems:
         print("\nFAIL: fix the items above, or document why the citation is historical.")
         return 1
     print("\nPASS")
