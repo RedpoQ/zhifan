@@ -18,6 +18,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Literal
+from urllib.parse import quote
 
 from fastapi import APIRouter, Body, HTTPException, Query, Response
 from pydantic import BaseModel, Field, model_validator
@@ -980,7 +981,7 @@ def create_provider(request: ProviderRequest, response: Response) -> dict[str, o
         created = service.create(_draft(provider_id, request))
     except AgentError as exc:
         raise _http_error(exc) from exc
-    response.headers["Location"] = f"/api/agent/providers/{created.id}"
+    response.headers["Location"] = f"/api/agent/providers/{quote(created.id, safe='')}"
     return _provider_view(created.id)
 
 
