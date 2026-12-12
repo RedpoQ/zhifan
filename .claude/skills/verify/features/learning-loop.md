@@ -8,12 +8,20 @@
 
 同一份资料在同一个库上走完三段：Markdown 导入并创建学习线程（`business`）、手动判定一道题并排进复习、草稿与计数在重启后仍是同一事实（`acceptance`）。两次 journey 在**一次驱动调用**里跑，所以共享一个 stage 目录、一个数据根和一个 app 进程；分成两次调用会得到两个互不相干的库，「同一份资料」这个前提就没了。
 
-**未覆盖的一跳**：本图没有走「组织教学」（`organize_teaching` 写 `learning_units`），所以 `db-counts.json` 里 `learning_units` 仍是 0——它建的是自由探索线程，不是从资料单元开始的线程。这一步目前只有浏览器路径的 `F-01-organize-teaching` 证据，桌面驱动尚无。别把本图的全绿读成「单元也验过了」。
+**这条线只到「无模型」为止。** 它建的是自由探索线程，`db-counts.json` 里 `learning_units` 仍是 0——不是从资料单元开始的线程。
+
+**带模型的完整闭环另有旅程**：`-Journey practice`（真模型出题 → 作答 → 判定 → 进复习），它走的是 `POST /api/documents/{id}/generate-learning-units` 显式组织教学，并用两条断言把这一步钉住：
+
+- `practice-import-writes-no-unit`：上传后该资料的 `learning_units` 必须是 **0**（导入只读，#387）
+- `practice-unit-written-by-organize`：组织教学后该资料有单元，且 `unitId` 恰好一行、`status=active`
+
+它需要 `-RuntimeFrom`（打包运行时）与真 provider，串行手跑，不进 `all`。
 
 ## Sub-features
 
 - `F-02-import-then-thread`：导入后资料可读，再用快捷表单建一个自由探索线程；两步都不调用模型。
 - `F-02-answer-on-same-document`：作答落在刚导入那份资料的学习单元上，不是空白库里的另一个线程。
+- `F-02-organize-teaching-writes-unit`：组织教学是显式动作，上传本身不写单元；单元落库后属于同一份资料（`practice` 旅程）。
 - `F-02-manual-verdict-enters-review`：手动判定后 `judged=true` 且复习排期有值，不会停在 `pending_judgement`。
 - `F-02-persistence-across-restart`：重启后资料、单元、线程与草稿仍在，计数不变。
 

@@ -37,51 +37,26 @@ else
   script_win="$here/verify-windows.ps1"
 fi
 
-# Split the journey names from the driver switches: a bare word is a journey, a
-# `-Switch` belongs to the driver.
+# Journey names come first; the first `-Switch` ends them and everything from
+# there on belongs to the driver unchanged (`-RuntimeFrom 'C:\...\runtime'` is a
+# switch *and its value*, so guessing mid-list would eat the path as a journey).
 journeys=""
-journey_count=0
-rest=""
-for arg in "$@"; do
-  case "$arg" in
-    -*) rest="$rest $arg" ;;
-    *)
-      journey_count=$((journey_count + 1))
-      if [ -z "$journeys" ]; then
-        journeys="$arg"
-      else
-        journeys="$journeys,$arg"
-      fi
-      ;;
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -*) break ;;
+    *) journeys="${journeys:+$journeys,}$1"; shift ;;
   esac
 done
 
-if [ "$journey_count" -ge 2 ]; then
-  case " $journeys " in
-    *" all,"* | *",all "*)
-      echo "verify-windows: 'all' already means every journey; do not list it with others" >&2
-      exit 2
-      ;;
-  esac
-  # `-File` hands PowerShell a literal argv: `-Journey business,acceptance` arrives
-  # as one string and ValidateSet rejects it, while `-Journey a -Journey b` is
-  # "parameter specified more than once". `-Command` parses the comma into the
-  # string array the parameter takes, and one invocation keeps every journey on
-  # one stage, one data root and one app.
-  set -- -NoProfile -ExecutionPolicy Bypass -Command "& '$script_win' -Journey $journeys $rest"
-else
-  set -- -NoProfile -ExecutionPolicy Bypass -File "$script_win"
-  if [ -n "$journeys" ]; then
-    set -- "$@" -Journey "$journeys"
-  fi
-  # shellcheck disable=SC2086
-  set -- "$@" $rest
-fi
-
 if [ "${VERIFY_WINDOWS_DRYRUN:-}" = "1" ]; then
+  printf '%s\n' -NoProfile -ExecutionPolicy Bypass -File "$script_win"
+  if [ -n "$journeys" ]; then printf '%s\n' -Journey "$journeys"; fi
   for arg in "$@"; do printf '%s\n' "$arg"; done
   exit 0
 fi
 
-# shellcheck disable=SC2086
-exec "$pwsh" "$@"
+if [ -n "$journeys" ]; then
+  exec "$pwsh" -NoProfile -ExecutionPolicy Bypass -File "$script_win" -Journey "$journeys" "$@"
+fi
+
+exec "$pwsh" -NoProfile -ExecutionPolicy Bypass -File "$script_win" "$@"
