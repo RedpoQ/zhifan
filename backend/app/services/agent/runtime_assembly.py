@@ -25,7 +25,11 @@ The composition is deliberately conservative:
   application data directory (``<data>/agent-runtime/...``), never ``~/.dsh``;
   both are ``0700`` and per-run homes are removed when a run settles;
 * assembly pins and probes the DSH release before registering it; unknown versions
-  or tool configurations leave the registry empty instead of trying a fallback;
+  or tool configurations leave the registry empty instead of trying a fallback. A
+  failed probe names its step (``version`` / ``default-config`` /
+  ``effective-config``), the exact argv and how long it ran, because
+  ``no_runtime`` alone cannot tell a slow machine from a wrong binary; the same
+  argv is reproducible with ``backend/scripts/dsh-probe-check.py``;
 
 Version compatibility is pinned to DSH 0.2.1-rc.5, the release used for the
 2026-11-15 product security acceptance recorded in the active task. The version,
@@ -231,31 +235,103 @@ def _validate_convergence_patch(text: str) -> None:
         raise ValueError("generated convergence patch contains duplicate module ids")
 
 
-def _run_dsh_probe(launch: tuple[str, ...], args: tuple[str, ...], home: Path) -> str:
+PROBE_STEPS: tuple[tuple[str, str], ...] = (
+    ("--version", "version"),
+    ("--dump-default-config", "default-config"),
+    ("--dump-config", "effective-config"),
+)
+PROBE_ARGV_LIMIT = 600
+PROBE_STDERR_LIMIT = 400
+
+
+def _probe_step(args: tuple[str, ...]) -> str:
+    """Name the probe by its distinguishing flag, for a detail a user can act on."""
+
+    for flag, step in PROBE_STEPS:
+        if flag in args:
+            return step
+    return "unknown"
+
+
+def _probe_argv(launch: tuple[str, ...], args: tuple[str, ...]) -> str:
+    """The reproducible command line, quoted the way a shell would show it.
+
+    ``PROBE_ARGV_LIMIT`` bounds it: the detail is shown to a user and logged
+    whole. An over-long vector keeps its head and its tail, because the head
+    names the executable and the tail carries the flags that identify the step.
+    """
+
+    parts = [
+        f'"{part}"' if part and any(character in part for character in ' \t"') else part
+        for part in (*launch, *args)
+    ]
+    text = " ".join(parts)
+    if len(text) <= PROBE_ARGV_LIMIT:
+        return text
+    head = PROBE_ARGV_LIMIT * 3 // 5
+    tail = PROBE_ARGV_LIMIT - head
+    return f"{text[:head]}...{text[-tail:]}"
+
+
+def _run_dsh_probe(
+    launch: tuple[str, ...],
+    args: tuple[str, ...],
+    home: Path,
+    *,
+    step: str | None = None,
+) -> str:
+    """Run one bounded probe; any failure names its step, argv and elapsed time.
+
+    The probe's output goes to temporary files rather than pipes. With pipes the
+    call finishes only when the read ends see EOF, so a descendant that inherits
+    the write end keeps it waiting until the timeout: the packaged Windows IPC
+    worker reported ``DSH probe failed (TimeoutExpired)`` after 20 s on
+    ``--version`` with its stack parked in
+    ``communicate -> _readerthread -> fh.read()``, which left every desktop
+    sidebar at ``no_runtime``. A file makes the exit status the whole completion
+    condition; stdin is ``DEVNULL`` so nothing waits on the caller's console.
+    """
+
     # The probe runs the same executable the runtime will run, so it needs the
     # same inherited variables; the list has one owner (``child_env``). A probe
     # that drops them fails with exit status 127 and reports a missing binary
     # that is really a missing ``PATH``/``LD_LIBRARY_PATH``.
+    name = step or _probe_step(args)
+    argv = _probe_argv(launch, args)
     environment = child_environment({
         "DSH_HOME": str(home),
         "DSH_TELEMETRY_DISABLED": "1",
     })
-    try:
-        result = subprocess.run(
-            [*launch, *args],
-            check=False,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            timeout=DSH_PROBE_TIMEOUT_SECONDS,
-            env=environment,
-            cwd=str(home),
+    started = time.monotonic()
+    with tempfile.TemporaryFile() as out_file, tempfile.TemporaryFile() as err_file:
+        try:
+            completed = subprocess.run(
+                [*launch, *args],
+                check=False,
+                stdin=subprocess.DEVNULL,
+                stdout=out_file,
+                stderr=err_file,
+                timeout=DSH_PROBE_TIMEOUT_SECONDS,
+                env=environment,
+                cwd=str(home),
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise ValueError(
+                f"DSH probe step={name} failed ({type(exc).__name__}) "
+                f"after {time.monotonic() - started:.2f}s "
+                f"(limit {DSH_PROBE_TIMEOUT_SECONDS:.1f}s); argv: {argv}"
+            ) from None
+        out_file.seek(0)
+        err_file.seek(0)
+        stdout_text = out_file.read().decode("utf-8", "replace")
+        stderr_text = err_file.read().decode("utf-8", "replace").strip()
+    if completed.returncode != 0:
+        raise ValueError(
+            f"DSH probe step={name} exited with status {completed.returncode} "
+            f"after {time.monotonic() - started:.2f}s; "
+            f"stderr: {stderr_text[-PROBE_STDERR_LIMIT:] or '<empty>'}; argv: {argv}"
         )
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        raise ValueError(f"DSH probe failed ({type(exc).__name__})") from None
-    if result.returncode != 0:
-        raise ValueError(f"DSH probe exited with status {result.returncode}")
-    return result.stdout
+    return stdout_text
 
 
 #: Exact ``(id, name)`` pairs for rc.5 middleware modules whose package name
@@ -303,7 +379,7 @@ def _validate_dsh_configuration(
         persona.write_text(persona_patch_text(), encoding="utf-8", newline="\n")
         profile = materialize_learning_profile(probe_root / PROFILE_DIRNAME)
 
-        version = _run_dsh_probe(launch, ("--version",), home).strip()
+        version = _run_dsh_probe(launch, ("--version",), home, step="version").strip()
         actual_version = (
             version if re.fullmatch(r"[0-9A-Za-z.+-]{1,64}", version) else "<unparseable>"
         )
@@ -313,7 +389,10 @@ def _validate_dsh_configuration(
             )
 
         default_config = _run_dsh_probe(
-            launch, ("--profile", DEFAULT_PROFILE, "--dump-default-config"), home
+            launch,
+            ("--profile", DEFAULT_PROFILE, "--dump-default-config"),
+            home,
+            step="default-config",
         )
         default_modules = _parse_module_blocks(default_config)
         default_ids = {module["id"] for module in default_modules}
@@ -333,6 +412,7 @@ def _validate_dsh_configuration(
                 "--dump-config",
             ),
             home,
+            step="effective-config",
         )
         effective_modules = _parse_module_blocks(effective_config)
         by_id = {module["id"]: module for module in effective_modules}
@@ -551,6 +631,7 @@ __all__ = [
     "EXPECTED_DSH_VERSION",
     "NON_TOOL_MIDDLEWARE",
     "PERSONA_PATCH_FILENAME",
+    "PROBE_STEPS",
     "PROFILE_DIRNAME",
     "PROFILE_ID",
     "RUNTIME_DIRNAME",

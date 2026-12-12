@@ -28,8 +28,10 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import shlex
 import stat
+import subprocess
 import sys
 import threading
 import time
@@ -44,6 +46,7 @@ from fastapi.testclient import TestClient
 from app.api import agent as agent_api
 from app.services import secret_store
 from app.services.agent import dsh_runtime as dsh_runtime_module
+from app.services.agent import runtime_assembly as runtime_assembly_module
 from app.services.agent import wiring
 from app.services.agent.dsh_runtime import DshRuntime, DshRuntimeConfig
 from app.services.agent.learning_profile import (
@@ -978,6 +981,113 @@ def test_assembly_rejects_missing_default_module_id_and_names_it(
     assert not (tmp_path / "data" / "agent-runtime").exists()
 
 
+def test_probe_timeout_names_the_step_the_argv_and_the_elapsed_time(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """超时的探针必须说清是哪一步、用什么 argv、跑了多久。
+
+    安装版只留下 `DSH probe failed (TimeoutExpired)`，`--version`、
+    `--dump-default-config` 和带三个 patch 的 `--dump-config` 三条探针看起来
+    一模一样，所以没法判断是二进制不对、harness 卡死，还是磁盘冷。
+    耗时用假时钟：这里断言的是"报出来了"，不是这台机器多快。
+    """
+
+    ticks = iter([100.0, 120.25])
+    monkeypatch.setattr(
+        runtime_assembly_module,
+        "time",
+        types.SimpleNamespace(monotonic=lambda: next(ticks)),
+    )
+
+    def timed_out(*_args: object, **_kwargs: object):
+        raise subprocess.TimeoutExpired(cmd="dsh", timeout=20.0)
+
+    monkeypatch.setattr(runtime_assembly_module.subprocess, "run", timed_out)
+
+    with pytest.raises(ValueError) as raised:
+        runtime_assembly_module._run_dsh_probe(
+            ("/opt/dsh/node", "/opt/dsh/lib/bin.js"),
+            ("--profile", "sdk", "--dump-config"),
+            tmp_path,
+        )
+
+    detail = str(raised.value)
+    assert "step=effective-config" in detail
+    assert "TimeoutExpired" in detail
+    assert "after 20.25s" in detail
+    assert "limit 20.0s" in detail
+    assert "/opt/dsh/node /opt/dsh/lib/bin.js" in detail
+    assert "--dump-config" in detail
+    assert "--version" not in detail
+
+
+def test_probe_nonzero_exit_names_the_step_the_argv_and_the_elapsed_time(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ticks = iter([7.0, 8.5])
+    monkeypatch.setattr(
+        runtime_assembly_module,
+        "time",
+        types.SimpleNamespace(monotonic=lambda: next(ticks)),
+    )
+
+    class _Exited:
+        returncode = 2
+        stdout = ""
+
+    monkeypatch.setattr(
+        runtime_assembly_module.subprocess, "run", lambda *_a, **_k: _Exited()
+    )
+
+    with pytest.raises(ValueError) as raised:
+        runtime_assembly_module._run_dsh_probe(
+            ("/opt/dsh/node",), ("--version",), tmp_path
+        )
+
+    detail = str(raised.value)
+    assert "step=version" in detail
+    assert "exited with status 2" in detail
+    assert "after 1.50s" in detail
+    assert "--version" in detail
+
+
+def test_assembly_reports_the_probe_step_that_timed_out(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """失败的装配必须把卡住的那一步交给 ``reasonDetail`` 和日志。
+
+    前两条探针真的跑 stub 二进制（版本与默认清单校验仍然生效），第三条
+    （带三个 patch 的 ``--dump-config``）进来就跑超时，正是安装版卡住的位置。
+    """
+
+    services = _services(tmp_path / "unused.sqlite3")
+    real_run = subprocess.run
+
+    def timed_out_on_the_effective_config(args, **kwargs):
+        if "--dump-config" in args:
+            raise subprocess.TimeoutExpired(cmd=list(args), timeout=kwargs["timeout"])
+        return real_run(args, **kwargs)
+
+    monkeypatch.setattr(
+        runtime_assembly_module.subprocess, "run", timed_out_on_the_effective_config
+    )
+
+    assert register_persisted_runtime(
+        services, data_dir=tmp_path / "data", dsh_bin=_executable(tmp_path)
+    ) is False
+
+    assert services.runtimes.kinds() == ()
+    detail = services.runtimes.assembly_detail or ""
+    assert "step=effective-config" in detail
+    assert "TimeoutExpired" in detail
+    assert re.search(r"after \d+\.\d{2}s \(limit 20\.0s\)", detail)
+    assert "argv:" in detail
+    assert "--patch" in detail
+    assert "--dump-config" in detail
+    assert "step=effective-config" in caplog.text
+    assert not (tmp_path / "data" / "agent-runtime").exists()
+
+
 def test_only_module_tools_count_as_model_tools() -> None:
     # Enabled middleware of the pinned rc.5 composition, captured from a real
     # --dump-config on 2026-11-16. Treating them as tools rejects the runtime.
@@ -1522,3 +1632,41 @@ def test_capability_reads_after_startup_write_no_database_bytes(
     for _ in range(3):
         assert _capability()["runtime_ready"] is False
     assert snapshot() == before, "a capability read must not write the database"
+
+
+def test_probe_completes_when_a_descendant_holds_the_output_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """探针的完成只看子进程退出，不看输出管道什么时候 EOF。
+
+    安装版 IPC worker 里 ``--version`` 卡满 20 秒超时，线程栈停在
+    ``communicate -> _readerthread -> fh.read()``：写端被继承该管道的后代进程
+    继续握着，读端等不到 EOF。探针改成把输出落到文件，完成条件就只剩退出码。
+    """
+
+    stub = tmp_path / "dsh_stub.py"
+    marker = tmp_path / "holder.pid"
+    stub.write_text(
+        "import subprocess, sys\n"
+        "print('0.2.1-rc.5')\n"
+        "sys.stdout.flush()\n"
+        "holder = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+        f"open({str(marker)!r}, 'w').write(str(holder.pid))\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(runtime_assembly_module, "DSH_PROBE_TIMEOUT_SECONDS", 5.0)
+
+    started = time.monotonic()
+    try:
+        output = runtime_assembly_module._run_dsh_probe(
+            (sys.executable, str(stub)), ("--version",), tmp_path
+        )
+    finally:
+        if marker.exists():
+            try:
+                os.kill(int(marker.read_text(encoding="utf-8")), 9)
+            except (OSError, ValueError):
+                pass
+
+    assert output.strip() == "0.2.1-rc.5"
+    assert time.monotonic() - started < 5.0
