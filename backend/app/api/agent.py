@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import datetime
 from typing import Literal
 from urllib.parse import quote
 
@@ -61,8 +61,6 @@ from app.services.agent.wiring import (
 from app.services.study_thread_common import StudyThreadError
 
 router = APIRouter(tags=["agent"])
-
-DEFAULT_USAGE_WINDOW_DAYS = 30
 
 _ERROR_STATUS: dict[str, int] = {
     "VALIDATION_FAILED": 422,
@@ -523,15 +521,6 @@ class ActiveProviderRequest(BaseModel):
 class PriceListResponse(BaseModel):
     providerId: str
     prices: list[dict[str, object]]
-
-
-class UsageReportResponse(BaseModel):
-    groupBy: str
-    from_: str = Field(alias="from")
-    to: str
-    buckets: list[dict[str, object]]
-    totals: dict[str, object]
-    model_config = {"populate_by_name": True}
 
 
 # ---------------------------------------------------------------------------
@@ -1119,60 +1108,6 @@ def delete_provider_price(provider_id: str, modelId: str = Query(min_length=1)) 
     except AgentError as exc:
         raise _http_error(exc) from exc
     return Response(status_code=204)
-
-
-@router.get("/agent/usage/daily", response_model=UsageReportResponse)
-def get_daily_usage(
-    start: str | None = Query(default=None, alias="from"),
-    end: str | None = Query(default=None, alias="to"),
-) -> UsageReportResponse:
-    """Token/cost totals per UTC day; unknown stays null, never 0."""
-
-    return _usage_report("day", start, end)
-
-
-@router.get("/agent/usage/by-model", response_model=UsageReportResponse)
-def get_usage_by_model(
-    start: str | None = Query(default=None, alias="from"),
-    end: str | None = Query(default=None, alias="to"),
-) -> UsageReportResponse:
-    """Token/cost totals per (provider, model)."""
-
-    return _usage_report("model", start, end)
-
-
-def _parse_timestamp(value: str | None, *, default: datetime) -> datetime:
-    """Parse an API timestamp into an aware UTC datetime.
-
-    A ``datetime-local`` value (``2026-11-01T00:00``) carries no offset. Treating
-    it as UTC keeps every parsed value comparable and keeps the day buckets in one
-    zone; returning it naive made a ``from``/``to`` comparison raise ``TypeError``
-    and surface as a 500 instead of a usable window.
-    """
-
-    if value is None:
-        return default
-    try:
-        parsed = datetime.fromisoformat(value)
-    except ValueError as exc:
-        raise HTTPException(
-            status_code=422,
-            detail={"code": "VALIDATION_FAILED", "message": f"invalid date: {value}"},
-        ) from exc
-    return parsed.replace(tzinfo=UTC) if parsed.tzinfo is None else parsed.astimezone(UTC)
-
-
-def _usage_report(group_by: str, start: str | None, end: str | None) -> UsageReportResponse:
-    now = datetime.now(UTC)
-    since = _parse_timestamp(start, default=now - timedelta(days=DEFAULT_USAGE_WINDOW_DAYS))
-    until = _parse_timestamp(end, default=now + timedelta(days=1))
-    if until <= since:
-        raise HTTPException(
-            status_code=422,
-            detail={"code": "VALIDATION_FAILED", "message": "'to' must be after 'from'"},
-        )
-    report = _services().usage.report(since=since, until=until, group_by=group_by)
-    return UsageReportResponse(**report)  # type: ignore[arg-type]
 
 
 @router.post("/agent/runtime/retry", status_code=202)

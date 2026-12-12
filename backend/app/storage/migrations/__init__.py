@@ -221,6 +221,7 @@ def _load_registry() -> tuple[Migration, ...]:
     from .m0580_retained_revision_bindings import (
         MIGRATION as retained_revision_bindings,
     )
+    from .m0581_provider_call_source import MIGRATION as provider_call_source
 
     return (
         activity_observation,
@@ -259,6 +260,7 @@ def _load_registry() -> tuple[Migration, ...]:
         state_invariants,
         study_thread_current_bindings,
         retained_revision_bindings,
+        provider_call_source,
     )
 
 

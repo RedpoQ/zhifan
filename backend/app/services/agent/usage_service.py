@@ -506,13 +506,20 @@ class UsageService:
     def record_call(
         self,
         *,
-        run_id: str,
+        run_id: str | None,
         config: RuntimeConfigSnapshot,
         usage: Mapping[str, object] | None,
         started_at: datetime,
         ended_at: datetime | None = None,
         status: str = "ok",
+        source: str = "agent_run",
     ) -> ProviderCallRecord:
+        """Record one model call, whether or not a run made it.
+
+        ``run_id`` is ``None`` for a call a run did not make (document Q&A calls
+        the model directly). ``source`` says which kind it was, so grouping never
+        has to infer it from which column is null.
+        """
         prompt = completion = total = None
         usage_source = USAGE_SOURCE_UNKNOWN
         if isinstance(usage, Mapping):
@@ -544,6 +551,7 @@ class UsageService:
             cost_estimate=cost,
             cost_currency=currency,
             price_version=price_version,
+            source=source,
         )
         return self._store.record_provider_call(record)
 
@@ -642,6 +650,7 @@ class UsageService:
         since: datetime,
         until: datetime,
         group_by: str = "day",
+        include_non_run: bool = False,
     ) -> dict[str, object]:
         """Aggregate every call in ``[since, until)`` by day or by model.
 
@@ -652,7 +661,12 @@ class UsageService:
 
         if group_by not in AGGREGATE_GROUPS:
             raise ValueError(f"unsupported usage grouping: {group_by}")
-        calls = list(self._store.list_provider_calls_between(since=since, until=until))
+        every_call = self._store.list_provider_calls_between(since=since, until=until)
+        calls = [
+            call
+            for call in every_call
+            if include_non_run or call.source == "agent_run"
+        ]
         grouped: dict[tuple[str, ...], list[ProviderCallRecord]] = {}
         for call in calls:
             grouped.setdefault(_group_key(call, group_by), []).append(call)
@@ -673,6 +687,7 @@ class UsageService:
             "groupBy": group_by,
             "from": since.isoformat(),
             "to": until.isoformat(),
+            "includeNonRun": include_non_run,
             "buckets": buckets,
             "totals": _totals(calls),
         }

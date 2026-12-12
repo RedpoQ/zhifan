@@ -25,6 +25,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.api import agent as agent_api
+from app.api import agent_usage as agent_usage_api
 from app.services import secret_store
 from app.services.agent import wiring
 from app.services.agent.agent_store import ProviderCallRecord
@@ -51,6 +52,7 @@ SECRET_VALUE = "sk-test-only-not-a-real-key"
 def _client() -> TestClient:
     app = FastAPI()
     app.include_router(agent_api.router, prefix="/api")
+    app.include_router(agent_usage_api.router, prefix="/api")
     return TestClient(app)
 
 

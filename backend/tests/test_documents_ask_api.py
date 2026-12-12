@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import sqlite3
 from contextlib import contextmanager
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Iterator
@@ -18,6 +19,10 @@ from fastapi.testclient import TestClient
 from app.api import documents
 from app.main import app
 from app.services import model_access
+from app.services.agent import wiring
+from app.services.agent.memory_store import MemoryAgentStore
+from app.services.agent.runtime_adapter import RuntimeConfigSnapshot
+from app.services.agent.usage_service import UsageService
 from app.services.question_answering import Citation, DocumentAnswer
 from app.storage import connection as storage_connection, database, init_database
 
@@ -131,11 +136,20 @@ def _llm_failed_result(
 
 
 def _patch_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    """替换模型可用性判据，使其不读取真实配置或环境变量。"""
+    """替换模型可用性判据，使其不读取真实配置或环境变量。
+
+    端点现在走 ``require_access()`` 拿快照（记账需要 provider/model），所以替换的
+    是它而不是 ``require_client()``；``snapshot`` 留空即「本用例不写记账行」。
+    """
     monkeypatch.setattr(
         model_access,
-        "require_client",
-        lambda: (SimpleNamespace(), "stub"),
+        "require_access",
+        lambda conversation_id=None: model_access.ModelAccess(
+            ready=True,
+            client=SimpleNamespace(),
+            provenance="stub",
+            model_id="stub",
+        ),
     )
 
 
@@ -538,3 +552,93 @@ def test_ask_opens_the_writable_connection_and_closes_it(
     # driver error for a closed connection.
     with pytest.raises(sqlite3.ProgrammingError, match="Cannot operate on a closed database"):
         captured[0].in_transaction
+
+
+def _seeded_usage(monkeypatch: pytest.MonkeyPatch) -> MemoryAgentStore:
+    """把记账服务换成内存实现，让本用例能读到真实写入的行。"""
+    store = MemoryAgentStore()
+    usage = UsageService(store, clock=lambda: datetime.now(UTC))
+    monkeypatch.setattr(wiring, "peek_services", lambda: SimpleNamespace(usage=usage))
+    return store
+
+
+def test_ask_records_one_direct_call(monkeypatch: pytest.MonkeyPatch) -> None:
+    """一次真实的教材问答在记账里留一行，且明确标为「不是 run 发的」。"""
+    _patch_document(monkeypatch, _ready_doc())
+    monkeypatch.setattr(
+        model_access,
+        "require_access",
+        lambda conversation_id=None: model_access.ModelAccess(
+            ready=True,
+            client=SimpleNamespace(),
+            provenance="magpie-local",
+            model_id="test-model",
+            snapshot=RuntimeConfigSnapshot(
+                provider_profile_id="magpie-local",
+                provider="magpie",
+                model_id="test-model",
+                base_url="http://127.0.0.1:1/v1",
+                credential_ref="",
+            ),
+        ),
+    )
+    monkeypatch.setattr(documents, "ask_document_question", lambda **kwargs: _answered_result())
+    store = _seeded_usage(monkeypatch)
+
+    response = client.post("/api/documents/doc_001/ask", json={"question": "什么是机器学习？"})
+
+    assert response.status_code == 200
+    now = datetime.now(UTC)
+    rows = list(
+        store.list_provider_calls_between(since=now - timedelta(hours=1), until=now + timedelta(hours=1))
+    )
+    assert len(rows) == 1
+    assert rows[0].source == "document_ask"
+    assert rows[0].run_id is None
+    assert rows[0].status == "ok"
+    assert rows[0].model_id == "test-model"
+
+
+def test_no_context_records_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    """没有检索到内容就没有调用模型，不能凭空记一行。"""
+    _patch_document(monkeypatch, _ready_doc())
+    monkeypatch.setattr(
+        model_access,
+        "require_access",
+        lambda conversation_id=None: model_access.ModelAccess(
+            ready=True,
+            client=SimpleNamespace(),
+            provenance="magpie-local",
+            model_id="test-model",
+            snapshot=RuntimeConfigSnapshot(
+                provider_profile_id="magpie-local",
+                provider="magpie",
+                model_id="test-model",
+                base_url="http://127.0.0.1:1/v1",
+                credential_ref="",
+            ),
+        ),
+    )
+    monkeypatch.setattr(
+        documents,
+        "ask_document_question",
+        lambda **kwargs: DocumentAnswer(
+            document_id="doc_001",
+            question="无关问题",
+            answer="",
+            citations=[],
+            context_chunks=[],
+            status="no_context",
+            error_message="未找到与问题相关的原文内容。",
+        ),
+    )
+    store = _seeded_usage(monkeypatch)
+
+    response = client.post("/api/documents/doc_001/ask", json={"question": "无关问题"})
+
+    assert response.status_code == 200
+    now = datetime.now(UTC)
+    rows = list(
+        store.list_provider_calls_between(since=now - timedelta(hours=1), until=now + timedelta(hours=1))
+    )
+    assert rows == []

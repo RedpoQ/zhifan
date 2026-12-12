@@ -497,7 +497,7 @@ def insert_provider_call(
     conn: sqlite3.Connection,
     *,
     id: str,
-    run_id: str,
+    run_id: str | None,
     provider_profile_id: str,
     provider: str,
     model_id: str,
@@ -511,19 +511,20 @@ def insert_provider_call(
     cost_estimate: float | None,
     cost_currency: str | None,
     price_version: str | None,
+    source: str = "agent_run",
 ) -> None:
     conn.execute(
         """
         INSERT INTO provider_calls (
           id, run_id, provider_profile_id, provider, model_id, started_at,
           ended_at, status, prompt_tokens, completion_tokens, total_tokens,
-          usage_source, cost_estimate, cost_currency, price_version
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+          usage_source, cost_estimate, cost_currency, price_version, source
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
         """,
         (
             id, run_id, provider_profile_id, provider, model_id, started_at,
             ended_at, status, prompt_tokens, completion_tokens, total_tokens,
-            usage_source, cost_estimate, cost_currency, price_version,
+            usage_source, cost_estimate, cost_currency, price_version, source,
         ),
     )
 
@@ -533,7 +534,6 @@ def list_provider_calls(conn: sqlite3.Connection, run_id: str) -> list[dict[str,
         "SELECT * FROM provider_calls WHERE run_id = ? ORDER BY started_at, id;", (run_id,)
     ).fetchall()
     return _dicts(rows)
-
 
 def list_provider_calls_between(
     conn: sqlite3.Connection, *, since: str, until: str

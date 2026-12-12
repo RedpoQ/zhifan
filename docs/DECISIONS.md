@@ -1600,3 +1600,30 @@ CONFIG_FILE` 会直接导入失败——这是有意的收缩。指纹比对按�
 不做/失效边界：本条不新增命令、不改 `desktop/**` 实现、不改 §8.1 的不变量与 11 条枚举的注册点；
 「新增宿主命令由谁批准」仍是**没有写下来的规则**，本条只把要求写明、把授权指向既有两节，没有替它发明
 一个批准者。§8.2.1 的 `#8` / `#11` 交叉引用目前没有机检，另开票处理。
+
+## 2026-12-12：教材问答的模型调用要记账，`provider_calls` 因此不再只属于 run
+
+背景：`provider_calls.run_id` 外键指向 `agent_runs`，所以只有 run 发的调用可记账。教材问答
+（`POST /api/documents/{id}/ask`）经 `model_access.require_client()` 直连模型，没有 run 也没有会话，
+它的调用此前一行都不写。后果不是少一张报表，而是「模型真的被调用」在这条路上**没有任何数据库证据**：
+调用次数、失败次数、花费都不可观测，而 `/api/agent/usage/*` 恰好读的就是这张表。
+
+决定：`run_id` 放宽为可空，并加一列 `source`（`agent_run` / `document_ask`，默认 `agent_run`）。
+记账所有者仍是 `UsageService`，只是多一个 `run_id=None` 的入口。
+
+- 外键不删：SQLite 的外键对 NULL 满足，run 发的调用照旧被 `agent_runs` 约束，没有 run 的调用是合法行
+  而不是假引用。
+- `source` 显式写，不靠「`run_id` 是否为空」推断。默认值让所有旧行继续表示 `agent_run`，也让尚不认识
+  这一列的读取方看到一个合法的表。
+- `/api/agent/usage/daily`、`/by-model` 默认只统计 `agent_run`，新参数 `includeNonRun=true` 才把直调
+  算进去。理由是**run 的合计不能因为一次 run 没发的调用而悄悄变大**；响应里回显 `includeNonRun`，
+  调用方不用猜自己拿到的是哪个口径。
+- 只有真的调了模型才写行：`answered` → `ok`，`llm_failed` → `error`，`no_context` 与「没有可用模型」
+  不写。检索没命中时模型根本没被调用，记一行就是把没发生的事写成测量值。
+- 迁移 0581 重建整表（SQLite 不能就地改外键），拷行时一律标 `agent_run`；索引 DDL 从 `sqlite_master`
+  读回，避免这一步漏掉后来加的索引。备份与回滚按 `~/AGENTS.md` 的 `x-ui.db` 同类规矩：`cp -a` +
+  一致性快照在写入前完成，失败即回滚。
+
+不做/边界：本条不给教材问答造 `agent_runs`／`conversations` 行（那会污染 run 历史与「一条消息一个 run」
+的不变量），也不把 agent run 的记账改成每次 HTTP 调用一行。`source` 目前只有两个取值，第三种调用形态
+出现时加值并同步 §使用口径，不加「其它」兜底值。

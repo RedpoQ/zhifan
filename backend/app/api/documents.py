@@ -6,6 +6,7 @@ import base64
 import binascii
 import os
 import uuid
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
@@ -593,16 +594,33 @@ async def ask_document(
     # No session id: document Q&A is one question over a document, not part of a
     # dialogue, so there is no conversation to follow and the client keeps
     # ``provider_headers``' process-wide id (#520).
-    llm_client, _provenance = model_access.require_client()
+    access = model_access.require_access()
+    llm_client = access.client
 
-    # 调用问答 service
-    result = ask_document_question(
-        document_id=document_id,
-        question=question,
-        db_path=db_path,
-        top_k=top_k,
-        llm_client=llm_client,
-    )
+    started = datetime.now(UTC)
+    try:
+        result = ask_document_question(
+            document_id=document_id,
+            question=question,
+            db_path=db_path,
+            top_k=top_k,
+            llm_client=llm_client,
+        )
+    except Exception:
+        model_access.record_call(
+            access=access,
+            started_at=started,
+            status="error",
+            source="document_ask",
+        )
+        raise
+    if result.status in ("answered", "llm_failed"):
+        model_access.record_call(
+            access=access,
+            started_at=started,
+            status="ok" if result.status == "answered" else "error",
+            source="document_ask",
+        )
 
     if result.status == "llm_failed":
         raise HTTPException(
