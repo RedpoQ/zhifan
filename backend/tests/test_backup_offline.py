@@ -7,6 +7,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import threading
 from contextlib import closing
 from pathlib import Path
@@ -55,7 +56,7 @@ def _seed_rich_installation(root: Path) -> tuple[Path, dict[str, str]]:
     (wrong_dir / "export.md").write_text("- missed invariant\n", encoding="utf-8")
     (wrong_dir / "scratch.tmp").write_text("temp scratch\n", encoding="utf-8")
 
-    with database.get_connection(db_path) as conn:
+    with database.connection(db_path) as conn:
         insert_document(
             conn,
             id="doc-hist",
@@ -219,7 +220,7 @@ def test_offline_backup_and_restore_refuse_active_sqlite_writer(tmp_path: Path) 
 def test_offline_backup_and_restore_discover_tables_without_fixed_business_list(tmp_path: Path) -> None:
     data_root = tmp_path / "sandbox-data"
     db_path, _ids = _seed_rich_installation(data_root)
-    with database.get_connection(db_path) as conn:
+    with database.connection(db_path) as conn:
         conn.execute(
             "CREATE TABLE dom_future_experiment (id TEXT PRIMARY KEY, payload TEXT NOT NULL);"
         )
@@ -230,14 +231,14 @@ def test_offline_backup_and_restore_discover_tables_without_fixed_business_list(
 
     snapshot = offline.create_offline_backup(db_path=db_path)
 
-    with database.get_connection(db_path) as conn:
+    with database.connection(db_path) as conn:
         conn.execute("DELETE FROM dom_future_experiment;")
         conn.commit()
 
     restored = offline.restore_offline_backup(snapshot["snapshotId"], confirm=True, db_path=db_path)
     assert restored["verified"] is True
 
-    with database.get_connection(db_path) as conn:
+    with database.connection(db_path) as conn:
         rows = conn.execute("SELECT id, payload FROM dom_future_experiment").fetchall()
     assert [tuple(row) for row in rows] == [("exp-1", "preserved")]
 
@@ -392,6 +393,75 @@ def test_full_backup_mutate_restore_drill_and_cli(tmp_path: Path) -> None:
     assert completed.returncode == 0, completed.stderr
     payload = json.loads(completed.stdout)
     assert payload["dataRoot"] == str(data_root.resolve())
+
+
+def _connection_is_closed(conn: sqlite3.Connection) -> bool:
+    try:
+        conn.execute("SELECT 1;")
+    except sqlite3.ProgrammingError:
+        return True
+    return False
+
+
+def test_the_drill_holds_no_open_database_handle_when_the_restore_swaps_the_copy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An unclosed sqlite3 handle breaks the restore on Windows only.
+
+    SQLite keeps ``-wal``/``-shm`` beside the database while a handle is open,
+    and the drill's post-backup mutation step is the only writer it owns. On
+    Windows the restore then cannot unlink them (WinError 32); on POSIX the
+    unlink succeeds with the handle still open, so only an explicit check of
+    the handles catches a regression back to a bare ``get_connection``.
+    """
+    data_root = tmp_path / "sandbox-drill-handles"
+    _seed_rich_installation(data_root)
+
+    created: list[sqlite3.Connection] = []
+    real_get_connection = database.get_connection
+
+    def tracking_get_connection(db_path=None, *, create=True):
+        conn = real_get_connection(db_path, create=create)
+        created.append(conn)
+        return conn
+
+    monkeypatch.setattr(database, "get_connection", tracking_get_connection)
+
+    open_at_restore: list[int] = []
+    real_restore = offline.restore_offline_backup
+
+    def probing_restore(snapshot_id: str, **kwargs):
+        open_at_restore.extend(
+            index for index, conn in enumerate(created) if not _connection_is_closed(conn)
+        )
+        return real_restore(snapshot_id, **kwargs)
+
+    monkeypatch.setattr(offline, "restore_offline_backup", probing_restore)
+
+    report = verifier.verify_mutation_round_trip(data_root)
+
+    assert report["status"] == "PASS"
+    assert created, "the drill must still open its working copy"
+    assert open_at_restore == [], "a handle was still open when the restore swapped the copy"
+    assert [conn for conn in created if not _connection_is_closed(conn)] == []
+
+
+def test_a_unc_checkout_keeps_the_drill_sandbox_off_the_share() -> None:
+    """SQLite reads a UNC root as a URI authority, so the sandbox moves to temp."""
+    share_repo = Path("//fileserver/team/zhifan-learning")
+
+    evidence_root = verifier._evidence_root(share_repo)
+
+    assert evidence_root == Path(tempfile.gettempdir()) / "zhifan-backup-verify"
+    assert not verifier._is_unc_path(evidence_root)
+    assert verifier._is_unc_path(share_repo)
+
+
+def test_evidence_sandbox_stays_repository_local_off_a_share() -> None:
+    repo_root = Path("/opt/checkouts/zhifan-learning")
+
+    assert verifier._evidence_root(repo_root) == repo_root / ".logs" / "backup-verify"
+    assert verifier.EVIDENCE_ROOT == verifier._evidence_root(verifier.REPO_ROOT)
 
 
 def test_recover_interrupted_restore_restores_previous_state(tmp_path: Path) -> None:
