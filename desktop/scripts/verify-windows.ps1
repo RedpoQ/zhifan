@@ -60,7 +60,7 @@ opened", and a lane that cannot run says `BLOCKED` with the missing piece.
 #>
 [CmdletBinding()]
 param(
-  [ValidateSet('all', 'shell', 'business', 'release', 'parallel', 'acceptance', 'resume-note', 'provider', 'explainer')]
+  [ValidateSet('all', 'shell', 'business', 'release', 'parallel', 'acceptance', 'resume-note', 'provider', 'explainer', 'practice')]
   [string[]]$Journey = @('all'),
   # The repository as WSL sees it. Empty derives it from this script's location.
   [string]$RepoWsl = '',
@@ -1627,6 +1627,13 @@ function Get-ProviderCallCount {
   return [int]$rows.items[0].n
 }
 
+function Get-AnswerAttemptCount {
+  # -1 on any read failure: a missing table must read as red, never as 0 -eq 0.
+  $rows = Invoke-DbQuery 'select count(*) as n from answer_attempts'
+  if ($rows.error -ne '' -or $rows.items.Count -ne 1) { return -1 }
+  return [int]$rows.items[0].n
+}
+
 function Set-SeededConfig {
   if (-not (Test-Path $SeedConfigFrom)) { throw "seed config does not exist: $SeedConfigFrom" }
   $target = Join-Path $pkg 'user-profile\.zhifan'
@@ -1954,6 +1961,206 @@ print("providers=0 active=NULL")
 }
 
 # ---------------------------------------------------------------------------
+# Judged practice (#518): the question the coach writes, answered and reviewed.
+# ---------------------------------------------------------------------------
+
+function Invoke-PracticeJourney {
+  Write-Host ''
+  Write-Host '=== practice: a real model writes a judged question, and the judgment enters review ==='
+  if ($RuntimeFrom -eq '') {
+    throw 'the practice journey needs a packaged runtime: -RuntimeFrom <installed app>\runtime'
+  }
+  $ctx = @{ Socket = $facts.socket; Session = "$Session-practice"; Proc = $null; Stdout = $null; Stderr = $null; Started = $null }
+  $record = [ordered]@{
+    session = $ctx.Session; documentId = ''; unitId = ''; threadId = ''
+    packItems = 0; itemId = ''; questionId = ''; judgement = ''; reviewPolicy = ''
+    judged = $false; cardId = ''; dueAt = ''; itemKind = ''
+    refusalStatus = 0; refusalCode = ''
+  }
+  $facts['practice'] = $record
+  $markdown = "# 导数的定义`n`n导数描述函数在一点的变化率，是差商的极限。`n`n它存在的充要条件是左右导数存在且相等。`n"
+  $purgeProviders = @'
+import sqlite3, sys
+db = sqlite3.connect(sys.argv[1])
+db.execute("delete from agent_providers")
+db.execute("update agent_settings set active_provider_id=NULL")
+db.commit()
+print("providers=0 active=NULL")
+'@
+  try {
+    $null = Set-SeededConfig
+    Start-Host $ctx
+    Open-Session $ctx
+    $null = Wait-Page 'return !!document.querySelector("[data-testid=today-quick-start]")' 'the workspace frame'
+    $null = Set-SeededProvider $true
+
+    $capability = $null
+    $deadline = (Get-Date).AddSeconds(90)
+    while ($true) {
+      $capability = Invoke-AcceptanceIpc -Id 'practice-capability' -Method 'GET' -Path '/api/agent/capability'
+      $state = [string](Get-Prop $capability.json 'runtime_state')
+      if ($state -ne 'assembling' -or (Get-Date) -gt $deadline) { break }
+      Start-Sleep -Milliseconds 500
+    }
+    $cap = $capability.json
+    Add-Check 'practice-runtime-ready' `
+      ([string](Get-Prop $cap 'runtime_state') -eq 'ready') `
+      "runtime_state=[$(Get-Prop $cap 'runtime_state')] reason=[$(Get-Prop $cap 'reason')] reasonDetail=[$(Get-Prop $cap 'reasonDetail')]"
+    Add-Check 'practice-provider-selected' `
+      ([bool](Get-Prop $cap 'selectionReady') -and [string](Get-Prop $cap 'activeProviderId') -eq $SeedProviderId) `
+      "activeProviderId=[$(Get-Prop $cap 'activeProviderId')] selectionReady=[$(Get-Prop $cap 'selectionReady')] credential_configured=[$(Get-Prop $cap 'credential_configured')]"
+
+    $base64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($markdown))
+    $upload = Invoke-AcceptanceIpc -Id 'practice-upload' -Method 'POST' -Path '/api/documents/upload' `
+      -Form @{ file = @{ name = 'practice-journey.md'; contentType = 'text/markdown'; base64 = $base64 } }
+    $record.documentId = [string](Get-Prop $upload.json 'documentId')
+    $organize = $null
+    if ($record.documentId -ne '') {
+      $organize = Invoke-AcceptanceIpc -Id 'practice-organize' -Method 'POST' `
+        -Path "/api/documents/$($record.documentId)/generate-learning-units"
+      $units = @()
+      if ($null -ne $organize.json) { $units = @(Get-Prop $organize.json 'units') }
+      if ($units.Count -gt 0) { $record.unitId = [string](Get-Prop $units[0] 'id') }
+    }
+    $open = $null
+    if ($record.unitId -ne '') {
+      $open = Invoke-AcceptanceIpc -Id 'practice-open-unit' -Method 'POST' -Path '/api/study-threads/open-unit' `
+        -Json ([ordered]@{
+            idempotencyKey = "practice-journey-$runId"
+            problemStatement = '这一节的核心结论是什么？'
+            title = '导数的定义'
+            sourceRef = [ordered]@{ documentId = $record.documentId; learningUnitId = $record.unitId }
+          })
+      $record.threadId = [string](Get-Prop (Get-Prop (Get-Prop $open.json 'bundle') 'thread') 'id')
+    }
+    Set-Content -Path (Join-Path $stage 'evidence\practice-thread.json') -Value ($open.body) -Encoding utf8
+    Add-Check 'practice-material-and-thread' `
+      ($record.documentId -ne '' -and $record.unitId -ne '' -and $record.threadId -ne '') `
+      "documentId=$($record.documentId) unitId=$($record.unitId) threadId=$($record.threadId)"
+    if ($record.threadId -eq '') {
+      Add-Blocked 'practice-pack-generated-by-model' '没有学习线程就没有题包：先看 practice-thread.json'
+      return
+    }
+
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    $pack = Invoke-AcceptanceIpc -Id 'practice-pack' -Method 'POST' -Path "/api/study-threads/$($record.threadId)/practice-pack" `
+      -Json ([ordered]@{ focusHint = '这一节的极限定义' }) -TimeoutMs 300000
+    $packMs = $timer.ElapsedMilliseconds
+    Set-Content -Path (Join-Path $stage 'evidence\practice-pack.json') -Value $pack.body -Encoding utf8
+    $items = @()
+    if ($null -ne $pack.json) { $items = @(Get-Prop (Get-Prop $pack.json 'pack') 'items') }
+    $record.packItems = $items.Count
+    # A legal pack may put a short-answer item first, and that item cannot be
+    # answered by a key (the API wants text), so pick the first *closed* item.
+    $item = $null
+    foreach ($candidate in $items) {
+      $kind = [string](Get-Prop $candidate 'kind')
+      if ($kind -in @('single_choice', 'multiple_choice', 'true_false')) { $item = $candidate; break }
+    }
+    if ($null -ne $item) {
+      $record.itemId = [string](Get-Prop $item 'itemId')
+      $record.itemKind = [string](Get-Prop $item 'kind')
+      $record.questionId = [string](Get-Prop $item 'questionId')
+      if ($record.questionId -eq '') { $record.questionId = [string](Get-Prop $item 'practiceQuestionId') }
+    }
+    Add-Check 'practice-pack-generated-by-model' `
+      ($pack.status -eq 200 -and $items.Count -ge 1 -and $record.itemId -ne '' -and $record.questionId -ne '') `
+      "status=$($pack.status) items=$($items.Count) itemId=$($record.itemId) questionId=$($record.questionId) ms=$packMs body_head=$($pack.body.Substring(0, [Math]::Min(200, $pack.body.Length)))"
+    if ($record.questionId -eq '') {
+      Add-Blocked 'practice-question-is-one-stem' '题目没有带题面 id：这正是 #518 要消灭的 `practiceQuestionId=null` 形状，先看 practice-pack.json'
+      return
+    }
+
+    # One stem owner: the question the pack names must exist once, in the
+    # questions table, and that is the only text anyone judges.
+    $stemRows = Invoke-DbQuery "select id, type, learning_unit_id from questions where id='$($record.questionId)'"
+    Add-Check 'practice-question-is-one-stem' `
+      ($stemRows.error -eq '' -and $stemRows.items.Count -eq 1 -and [string]$stemRows.items[0].learning_unit_id -eq $record.unitId) `
+      "questions_with_that_id=$($stemRows.items.Count) type=[$(if ($stemRows.items.Count -eq 1) { $stemRows.items[0].type } else { '' })] learning_unit_id=[$(if ($stemRows.items.Count -eq 1) { $stemRows.items[0].learning_unit_id } else { '' })] expected_unit=$($record.unitId)"
+
+    # A wrong answer from the declared option set: it must be a verdict (app
+    # judged), not a "pending" placeholder, and it must enter review.
+    $wrongKey = ''
+    $answerRows = Invoke-DbQuery "select correct_answers_json from questions where id='$($record.questionId)'"
+    $optionKeys = @()
+    if ($null -ne $item) { $optionKeys = @(Get-Prop $item 'options' | ForEach-Object { [string](Get-Prop $_ 'key') }) }
+    if ($answerRows.items.Count -eq 1) {
+      $correct = @()
+      try { $correct = @(($answerRows.items[0].correct_answers_json | ConvertFrom-Json)) } catch { $correct = @() }
+      foreach ($key in $optionKeys) {
+        if ($key -ne '' -and $correct -notcontains $key) { $wrongKey = $key; break }
+      }
+    }
+    # A multiple-choice item takes a key list; the single-key field is rejected for it.
+    $answer = [ordered]@{ idempotencyKey = "practice-journey-$runId-1" }
+    if ($record.itemKind -eq 'multiple_choice') { $answer.selectedKeys = @($wrongKey) } else { $answer.selectedKey = $wrongKey }
+    $attemptsBeforeSubmit = Get-AnswerAttemptCount
+    $submit = Invoke-AcceptanceIpc -Id 'practice-submit' -Method 'POST' `
+      -Path "/api/study-threads/$($record.threadId)/practice-pack/items/$($record.itemId)/submit" `
+      -Json $answer -TimeoutMs 120000
+    Set-Content -Path (Join-Path $stage 'evidence\practice-submit.json') -Value $submit.body -Encoding utf8
+    $record.judgement = [string](Get-Prop $submit.json 'result')
+    $record.judged = [bool](Get-Prop $submit.json 'judged')
+    $review = Get-Prop $submit.json 'review'
+    $record.reviewPolicy = if ([bool](Get-Prop $review 'scheduled')) { 'scheduled' } else { 'not-scheduled' }
+    $record.cardId = [string](Get-Prop $review 'cardId')
+    $record.dueAt = [string](Get-Prop $review 'dueAt')
+    Add-Check 'practice-wrong-answer-is-judged' `
+      ($submit.status -eq 200 -and $record.judged -and $record.judgement -eq 'wrong') `
+      "status=$($submit.status) selectedKey=[$wrongKey] correctKey=[$(Get-Prop $submit.json 'correctKey')] judged=$($record.judged) result=[$($record.judgement)] answerText=[$(Get-Prop $submit.json 'answerText')]（未判定的题停在 pending，不是终点）"
+
+    # The pack answers through the release owner: the card is the unit's practice
+    # card (`release:<unit>`), not a second scheduling table. `review.scheduled`
+    # is the product's own claim; the row is the proof.
+    $cardRows = Invoke-DbQuery "select due_at, state from fsrs_cards where id='$($record.cardId)'"
+    $cardDue = if ($cardRows.items.Count -eq 1) { [string]$cardRows.items[0].due_at } else { '' }
+    $expectedCard = "release:$($record.unitId)"
+    Add-Check 'practice-judgement-enters-review' `
+      ($record.reviewPolicy -eq 'scheduled' -and $record.dueAt -ne '' -and $cardRows.items.Count -eq 1 -and $cardDue -ne '' -and $record.cardId -eq $expectedCard) `
+      "review_scheduled=[$($record.reviewPolicy)] cardId=$($record.cardId) expected_card=[$expectedCard] dueAt_response=[$($record.dueAt)] dueAt_db=[$cardDue] card_state=[$(if ($cardRows.items.Count -eq 1) { $cardRows.items[0].state } else { '' })]"
+
+    # The stem the learner answered is one row, and the attempt names it.
+    $attemptRows = Invoke-DbQuery 'select question_id from answer_attempts order by rowid desc limit 1'
+    $attemptQuestion = if ($attemptRows.items.Count -eq 1) { [string]$attemptRows.items[0].question_id } else { '' }
+    $attemptsAfterSubmit = Get-AnswerAttemptCount
+    Add-Check 'practice-card-and-attempt-share-the-stem' `
+      ($attemptQuestion -eq $record.questionId -and $stemRows.items.Count -eq 1 -and $attemptsBeforeSubmit -ge 0 -and $attemptsAfterSubmit -eq ($attemptsBeforeSubmit + 1)) `
+      "card_questionId=$($record.questionId) attempt_question_id=[$attemptQuestion] questions_rows=$($stemRows.items.Count) attempts_before=$attemptsBeforeSubmit after=$attemptsAfterSubmit（题包项、作答行、题面表必须是同一个 id，且这次恰好新增一行）"
+
+    $null = Stop-Host $ctx 'practice: switch to the no-provider shape'
+    # Clearing the selection alone leaves the legacy `mimo` row behind, and the
+    # next start claims it, so the request would reach a dead provider and report
+    # a 502 instead of the "model not configured" refusal.
+    $purge = Join-Path $stage 'purge-providers-practice.py'
+    Set-Content -Path $purge -Value $purgeProviders -Encoding utf8
+    $purgeOut = & $Python $purge (Join-Path $pkg 'data\index\zhifan.sqlite3') 2>&1 | Out-String
+    if ($LASTEXITCODE -ne 0) { throw "purging providers failed: $($purgeOut -replace '\s+', ' ')" }
+    Add-Action 'purge-providers' ($purgeOut.Trim())
+    $attemptsBefore = Get-AnswerAttemptCount
+    if ($attemptsBefore -lt 0) { throw 'cannot read answer_attempts before the refusal: the negative control would be green for the wrong reason' }
+    $ctx = @{ Socket = $facts.socket; Session = "$Session-practice"; Proc = $null; Stdout = $null; Stderr = $null; Started = $null }
+    Start-Host $ctx
+    Open-Session $ctx
+    $null = Wait-Page 'return !!document.querySelector("[data-testid=today-quick-start]")' 'the workspace frame'
+    $refusal = Invoke-AcceptanceIpc -Id 'practice-pack-off' -Method 'POST' `
+      -Path "/api/study-threads/$($record.threadId)/practice-pack" `
+      -Json ([ordered]@{ regenerate = $true; idempotencyKey = "practice-off-$runId" }) -TimeoutMs 120000
+    $record.refusalStatus = $refusal.status
+    $record.refusalCode = Get-ErrorCode $refusal
+    Set-Content -Path (Join-Path $stage 'evidence\practice-refusal.json') -Value $refusal.body -Encoding utf8
+    Add-Check 'practice-refuses-without-model' `
+      ($refusal.status -eq 503 -and $record.refusalCode -eq 'MODEL_NOT_CONFIGURED') `
+      "status=$($refusal.status) code=[$($record.refusalCode)] body_head=$($refusal.body.Substring(0, [Math]::Min(200, $refusal.body.Length)))"
+    $attemptsAfter = Get-AnswerAttemptCount
+    Add-Check 'practice-refusal-writes-no-attempt' `
+      ($attemptsAfter -ge 0 -and $attemptsBefore -ge 0 -and $attemptsAfter -eq $attemptsBefore) `
+      "answer_attempts_before=$attemptsBefore after=$attemptsAfter"
+  } finally {
+    $null = Stop-Host $ctx 'practice journey end'
+  }
+}
+
+# ---------------------------------------------------------------------------
 # Run
 # ---------------------------------------------------------------------------
 
@@ -1978,6 +2185,7 @@ try {
       'resume-note' { . (Join-Path $PSScriptRoot 'verify-resume-note.ps1'); Invoke-ResumeNoteJourney }
       'provider' { Invoke-ProviderJourney }
       'explainer' { Invoke-ExplainerJourney }
+      'practice' { Invoke-PracticeJourney }
     }
   }
   $failed = @($checks | Where-Object { $_.status -ne 'PASS' })
