@@ -92,7 +92,7 @@ def test_the_baseline_itself_cannot_be_quietly_rewritten() -> None:
         cwd=ROOT, capture_output=True, text=True, check=False,
     )
     if recorded.returncode != 0:
-        return  # a tree without origin/main cannot argue with itself; CI has it
+        return
     remote = json.loads(recorded.stdout)
     here = json.loads(BASELINE.read_text(encoding="utf-8"))
     remote_files = remote.get("files") or {}
