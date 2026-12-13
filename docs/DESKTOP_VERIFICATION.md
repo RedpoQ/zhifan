@@ -578,3 +578,71 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File <repo>\desktop\scripts\verify-wind
 ### 17.6 与 `.logs` 里那份驱动的关系
 
 本轮之前，同样的「真 provider + 真回复」是在一个未版本化的驱动里跑出来的。现在这套开关与断言在 `desktop/scripts/verify-windows.ps1` 里，**版本化的是这一份**；`-Journey provider` 与 `-Journey acceptance` 共用同一套舞台、宿主、IPC、数据库回查助手。未版本化的那份不再需要维护。
+
+## 18. 教练对话旅程（`-Journey coach`，2026-12-13）
+
+### 18.1 为什么单独一条旅程
+
+`acceptance` 里有一条 `acceptance-coach-two-turn-context`，它只证明「两轮对话能带上上下文」。它**不**证明：回复来自模型（而不是占位文案）、run 与 provider 调用真的落库、app 报出的 active provider 与 run 实际用的是同一个。
+
+这三件事是「侧边栏 Agent 到底能不能用」的全部内容，而在此之前一条证据都没有。
+
+### 18.2 怎么跑
+
+```powershell
+pwsh -NoProfile -ExecutionPolicy Bypass -File <repo>\desktop\scripts\verify-windows.ps1 `
+  -Journey coach `
+  -RuntimeFrom "C:\Users\<you>\AppData\Local\Programs\知返\runtime" `
+  -SeedDataFrom "C:\Users\<you>\AppData\Roaming\zhifan\data\index\zhifan.sqlite3" `
+  -KeepAllProviders
+```
+
+`-SeedDataFrom` 与 `-KeepAllProviders` 是为这条旅程加的（见 18.5）。
+
+### 18.3 断言（13 条）
+
+| 断言 | 证明什么 |
+| --- | --- |
+| `coach-real-database-snapshotted` | 真实库在**启动前**被只读快照进舞台（含 `-wal` / `-shm`，用 `sqlite3.backup` 而不是文件复制） |
+| `coach-shell-painted` | 页面画出外壳锚点（`#agent-dock` 或 `today-quick-start`）。真实库会重开到用户上次的页面，所以锚点是外壳不是 Today 页 |
+| `coach-app-lists-the-chosen-provider` | app **自报**的 provider 列表与 active 与期望一致（`providers=[mimo,magpie-local] activeProviderId=[magpie-local]`） |
+| `coach-runtime-ready` | `runtime_state=ready` |
+| `coach-run-accepted` | run 被接受（202）并给出 `runId` / `conversationId` |
+| `coach-run-completed` | 走到终态 `completed`，`finishReason=completed` |
+| `coach-reply-is-model-text` | 同一会话 2 条消息、合计 755 字符：用户一句 + 教练一句，且不是空白占位 |
+| `coach-run-row-persisted` | `agent_runs(state=completed)` 恰好 1 行 |
+| `coach-provider-call-bound-to-run` | `provider_calls(run_id=…)` 恰好 1 行，`used=magpie-local` |
+| `coach-run-uses-the-chosen-provider` | run 实际用的 provider 等于 app 报的那个——回答「到底用了谁」，不靠推断 |
+| `coach-second-turn-keeps-conversation` | 第二轮落在同一个 `conversationId` 上并同样 `completed` |
+| `coach-second-turn-carries-history` | 第二轮前 messages 是 2，第二轮后是 4：历史确实被带上 |
+| `coach-after-delete-behaves-honestly` | 删掉好 provider、只剩一个凭据无效的之后，同一请求 `state=failed errorCode=AUTH_INVALID http=401`，且 `agent_runs` **不写行**（`failureRunRows=0`） |
+
+给了 `-SeedDataFrom` 时，`coach-stage-keeps-one-provider` 与 `coach-active-provider-applied` 这两条分支不执行（前者被 `-KeepAllProviders` 跳过并记 Action，后者只在现建库时走）；它们要证明的「舞台里只剩一个 provider 且被设成 active」改由 `coach-app-lists-the-chosen-provider` 直接对 app 自报的事实断言。
+
+### 18.4 本轮运行
+
+```
+run: 20261213-175010-35368   candidate: d24412c7   Journey=coach   exit 0   13/13 PASS
+runId            run_d2d0da719e2648b78355506f21adef51
+conversationId   conv_ee712f0d1b5f4e17bfc6f219d09b3cdd
+replyChars       755      runRows 1      provider_calls 1（used=magpie-local）
+turn2            run_e69d51fd…  同一 conversation   messages 2 → 4
+删掉好 provider 后   state=failed  AUTH_INVALID  http=401  runRows=0
+```
+
+证据目录：`<worktree>/.logs/verify-desktop/20261213-175010-35368/`（`summary.txt`、`evidence/checks.json`、`evidence/facts.json`、截图）。
+
+### 18.5 为什么必须用真实库快照，而不是往库里塞 provider
+
+app 的 provider 注册表是**启动时**构建的。启动之后往 `agent_providers` 里插一行，app 看不见，它会静默继续用启动时加载的那一份——于是旅程测的是一个用户到不了的状态，断言却照样绿。本节之前的几次尝试正是这么失败的：塞 provider、删 provider 都在启动后做，得到的 401 与产品行为无关（见 `docs/DESKTOP_VERIFICATION.md` 的既有教训与 #695 的复核）。
+
+现在的做法是：把用户真实库在**启动前**只读快照进舞台（拷贝 `.sqlite3` + `-wal` + `-shm` 到临时目录，再用 `sqlite3.backup` 取一致快照），`-KeepAllProviders` 保留全部 provider——「真实 profile 里有一个死掉的 provider」正是 #695 的现场，它必须可达。
+
+### 18.6 它没有证明什么
+
+- 只跑两轮、一个问题。长对话、上下文压缩、多轮后的历史窗口未验。
+- **没有验流式**：断言的是终态与落库，不是逐字推送的时序。
+- 没有验失败恢复：模型超时、限流、中途断网。
+- 只覆盖「删掉好 provider 后 401」这一种失败。两个 provider 都有效时的**切换**分支在 `-KeepAllProviders` 下不执行。
+- 删除 provider 后 app 的 UI 文案是否把 401 讲清楚，没有断言——只断言了 run 的失败码与「不写行」。
+- 第 13 条里 401 是**真实结局**，不是旅程想要的结果：它证明的是「失败会如实说」，不是「401 已经被修好」。
