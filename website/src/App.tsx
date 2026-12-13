@@ -1,10 +1,51 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { ArrowUpRight, CornerDownLeft } from "lucide-react";
 import { BrandMark } from "./components/BrandMark";
 import { InteractiveVisualsSection } from "./components/InteractiveVisualsSection";
 import { WorkflowVisual, type StepKey } from "./components/WorkflowVisuals";
 
 const FEEDBACK_URL = "https://github.com/RedpoQ/zhifan-feedback";
+const NAV_SECTIONS = ["workflow", "visuals", "difference", "faq"] as const;
+type NavSectionId = (typeof NAV_SECTIONS)[number];
+
+function Reveal({
+  children,
+  className = "",
+  delay = 0,
+}: {
+  children: ReactNode;
+  className?: string;
+  delay?: number;
+}) {
+  const ref = useRef<HTMLDivElement | null>(null);
+  const [visible, setVisible] = useState(false);
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry.isIntersecting) {
+          setVisible(true);
+          observer.disconnect();
+        }
+      },
+      { threshold: 0.1, rootMargin: "0px 0px -40px 0px" },
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  return (
+    <div
+      ref={ref}
+      className={`reveal ${visible ? "is-visible" : ""} ${className}`}
+      style={delay > 0 ? { transitionDelay: `${delay}ms` } : undefined}
+    >
+      {children}
+    </div>
+  );
+}
 
 interface StepItem {
   key: StepKey;
@@ -104,14 +145,50 @@ const FAQ_ITEMS = [
 
 export default function App() {
   const [scrolled, setScrolled] = useState(false);
+  const [scrollProgress, setScrollProgress] = useState(0);
+  const [heroParallax, setHeroParallax] = useState(0);
+  const [activeNav, setActiveNav] = useState<NavSectionId | null>(null);
   const [activeStep, setActiveStep] = useState<StepKey>("organize");
   const stepTabRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   useEffect(() => {
-    const onScroll = () => setScrolled(window.scrollY > 18);
+    const prefersReduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const onScroll = () => {
+      const y = window.scrollY;
+      setScrolled(y > 18);
+      const maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+      setScrollProgress(Math.min(1, Math.max(0, y / maxScroll)));
+      if (!prefersReduced) {
+        setHeroParallax(Math.min(1, y / 420));
+      }
+    };
     onScroll();
     window.addEventListener("scroll", onScroll, { passive: true });
     return () => window.removeEventListener("scroll", onScroll);
+  }, []);
+
+  useEffect(() => {
+    const elements = NAV_SECTIONS.map((id) => document.getElementById(id)).filter(
+      (el): el is HTMLElement => el !== null,
+    );
+    if (elements.length === 0) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const visible = entries
+          .filter((e) => e.isIntersecting)
+          .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
+        if (visible.length > 0) {
+          setActiveNav(visible[0].target.id as NavSectionId);
+        } else if (window.scrollY < 260) {
+          setActiveNav(null);
+        }
+      },
+      { rootMargin: "-22% 0px -58% 0px", threshold: 0.05 },
+    );
+
+    elements.forEach((el) => observer.observe(el));
+    return () => observer.disconnect();
   }, []);
 
   const currentStep = LEARNING_STEPS.find((s) => s.key === activeStep) ?? LEARNING_STEPS[0];
@@ -134,6 +211,15 @@ export default function App() {
       <header className="sticky top-0 z-40 px-4 sm:px-6 pt-3 pb-2">
         <div
           aria-hidden="true"
+          className="pointer-events-none fixed top-0 left-0 right-0 z-50 h-[2px] origin-left transition-opacity duration-200"
+          style={{
+            backgroundColor: "var(--primary)",
+            opacity: scrolled ? 0.55 : 0,
+            transform: `scaleX(${scrollProgress})`,
+          }}
+        />
+        <div
+          aria-hidden="true"
           className={`header-backdrop pointer-events-none absolute inset-x-0 top-0 h-20 transition-opacity duration-200 ${
             scrolled ? "opacity-100" : "opacity-0"
           }`}
@@ -154,16 +240,16 @@ export default function App() {
           </a>
 
           <nav className="hidden md:flex items-center gap-7 text-[14px] font-medium" aria-label="主导航">
-            <a href="#workflow" className="nav-link">
+            <a href="#workflow" className="nav-link" data-active={activeNav === "workflow"}>
               如何学习
             </a>
-            <a href="#visuals" className="nav-link">
+            <a href="#visuals" className="nav-link" data-active={activeNav === "visuals"}>
               难点图解
             </a>
-            <a href="#difference" className="nav-link">
+            <a href="#difference" className="nav-link" data-active={activeNav === "difference"}>
               有什么不同
             </a>
-            <a href="#faq" className="nav-link">
+            <a href="#faq" className="nav-link" data-active={activeNav === "faq"}>
               常见问题
             </a>
           </nav>
@@ -187,17 +273,17 @@ export default function App() {
             <h1
               className="m-0 font-bold tracking-[-0.03em] leading-[1.16] heading-balance"
               style={{
-                fontSize: "clamp(2.05rem, 4.1vw, 3.35rem)",
+                fontSize: "clamp(2.25rem, 4.5vw, 3.6rem)",
                 color: "var(--ink)",
               }}
             >
-              桌面上的学习教练，提问或带资料都能学
+              你的桌面学习教练
             </h1>
             <p
-              className="mx-auto mt-5 mb-0 max-w-[46em] text-[16px] heading-balance"
+              className="mx-auto mt-5 mb-0 max-w-[44em] text-[16px] heading-balance"
               style={{ color: "var(--ink-secondary)" }}
             >
-              不必先准备教材。你可以直接问一个问题，也可以带一份资料，两者进入同一个学习工作台——一起拆解难点、主动试答，并按节奏复查。
+              直接问一个问题，或放进一份资料，都在同一个工作台里。帮你讲清卡住的地方，检验是否真懂，再按节奏提醒复习。
             </p>
             <div className="mt-7 flex justify-center">
               <a
@@ -224,7 +310,10 @@ export default function App() {
               src="./hero-studio.jpg"
               alt=""
               aria-hidden="true"
-              className="hero-wallpaper absolute inset-0 w-full h-full object-cover scale-[1.03] select-none pointer-events-none"
+              className="hero-wallpaper absolute inset-0 w-full h-full object-cover select-none pointer-events-none"
+              style={{
+                transform: `scale(1.06) translate3d(0, ${(heroParallax * 14).toFixed(1)}px, 0)`,
+              }}
             />
             <div aria-hidden="true" className="hero-scrim absolute inset-0 pointer-events-none" />
 
@@ -233,6 +322,7 @@ export default function App() {
               style={{
                 backgroundColor: "var(--surface)",
                 borderColor: "var(--border)",
+                transform: `translate3d(0, ${(-heroParallax * 6).toFixed(1)}px, 0)`,
               }}
             >
               <div
@@ -348,12 +438,13 @@ export default function App() {
           </div>
         </section>
 
-        {/* Section 2: Four-step Learning Loop (Focused Single-Moment View) */}
+        {/* Section 2: Learning Moments (Focused Single-Moment View) */}
         <section
           id="workflow"
-          className="mx-auto max-w-[1040px] px-5 sm:px-7 py-16 sm:py-24 border-t section-anchor"
+          className="border-t section-anchor"
           style={{ borderColor: "var(--border)" }}
         >
+          <Reveal className="mx-auto max-w-[1040px] px-5 sm:px-7 py-16 sm:py-24">
           <div className="max-w-[660px]">
             <h2
               className="m-0 font-bold tracking-[-0.025em] leading-[1.24] heading-balance"
@@ -429,16 +520,22 @@ export default function App() {
               </div>
             </div>
           </div>
+          </Reveal>
         </section>
 
-        <InteractiveVisualsSection />
+        <div className="section-band border-t" style={{ borderColor: "var(--border)" }}>
+          <Reveal>
+            <InteractiveVisualsSection />
+          </Reveal>
+        </div>
 
         {/* Section 3: Comparison Table (1px Architectural Grid) */}
         <section
           id="difference"
-          className="mx-auto max-w-[1040px] px-5 sm:px-7 py-16 sm:py-24 border-t section-anchor"
+          className="border-t section-anchor"
           style={{ borderColor: "var(--border)" }}
         >
+          <Reveal className="mx-auto max-w-[1040px] px-5 sm:px-7 py-16 sm:py-24">
           <div className="max-w-[660px]">
             <h2
               className="m-0 font-bold tracking-[-0.025em] leading-[1.24] heading-balance"
@@ -481,13 +578,15 @@ export default function App() {
               ))}
             </ul>
           </div>
+          </Reveal>
         </section>
 
         {/* Section 4: Three Core Principles */}
         <section
-          className="mx-auto max-w-[1040px] px-5 sm:px-7 py-16 sm:py-20 border-t"
+          className="section-band border-t"
           style={{ borderColor: "var(--border)" }}
         >
+          <Reveal className="mx-auto max-w-[1040px] px-5 sm:px-7 py-16 sm:py-20">
           <ul className="m-0 p-0 list-none divide-y" style={{ borderColor: "var(--border)" }}>
             {PRODUCT_FACTS.map((item) => (
               <li
@@ -503,14 +602,16 @@ export default function App() {
               </li>
             ))}
           </ul>
+          </Reveal>
         </section>
 
         {/* Section 5: FAQ Static Architectural Grid (zero bounce, immediate scan) */}
         <section
           id="faq"
-          className="mx-auto max-w-[1040px] px-5 sm:px-7 py-16 sm:py-24 border-t section-anchor"
+          className="border-t section-anchor"
           style={{ borderColor: "var(--border)" }}
         >
+          <Reveal className="mx-auto max-w-[1040px] px-5 sm:px-7 py-16 sm:py-24">
           <div className="max-w-[660px]">
             <h2
               className="m-0 font-bold tracking-[-0.025em] leading-[1.24] heading-balance"
@@ -535,13 +636,15 @@ export default function App() {
               </div>
             ))}
           </div>
+          </Reveal>
         </section>
 
         {/* Closing */}
         <section
-          className="mx-auto max-w-[1040px] px-5 sm:px-7 py-16 sm:py-22 border-t text-center"
+          className="section-band border-t text-center"
           style={{ borderColor: "var(--border)" }}
         >
+          <Reveal className="mx-auto max-w-[1040px] px-5 sm:px-7 py-16 sm:py-22">
           <div className="mx-auto max-w-[560px]">
             <h2
               className="m-0 font-bold tracking-[-0.025em] leading-[1.24] heading-balance"
@@ -562,6 +665,7 @@ export default function App() {
               <ArrowUpRight className="w-4 h-4" />
             </a>
           </div>
+          </Reveal>
         </section>
       </main>
 

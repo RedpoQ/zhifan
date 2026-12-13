@@ -10,6 +10,7 @@
 
   /* Porcelain Light (瓷白) — default for light mode */
   --bg: #F6F8FA;
+  --band-bg: #EEF2F6;
   --surface: #FFFFFF;
   --surface-subtle: #EEF2F6;
   --surface-raised: #E4EAF2;
@@ -38,6 +39,7 @@
   :root {
     /* Ink Dark (墨夜) — automatic for dark mode */
     --bg: #121417;
+    --band-bg: #161A20;
     --surface: #191C21;
     --surface-subtle: #21252C;
     --surface-raised: #292F38;
@@ -132,20 +134,57 @@ body {
   }
 
   .nav-link {
+    position: relative;
     color: var(--ink-secondary);
-    transition: color 150ms var(--ease-out);
+    transition: color 160ms var(--ease-out);
   }
 
-  .nav-link:hover {
+  .nav-link:hover,
+  .nav-link[data-active="true"] {
     color: var(--ink);
+  }
+
+  .nav-link::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    bottom: -6px;
+    width: 14px;
+    height: 2px;
+    border-radius: 999px;
+    background-color: var(--primary);
+    transform: translateX(-50%) scaleX(0);
+    opacity: 0;
+    transition: transform 220ms var(--ease-out), opacity 180ms var(--ease-out);
+  }
+
+  .nav-link[data-active="true"]::after {
+    transform: translateX(-50%) scaleX(1);
+    opacity: 1;
   }
 
   .header-backdrop {
     background: var(--header-fade);
   }
 
+  .section-band {
+    background-color: var(--band-bg);
+  }
+
+  .reveal {
+    opacity: 0;
+    transform: translateY(16px);
+    transition: opacity 540ms var(--ease-out), transform 540ms var(--ease-out);
+    will-change: opacity, transform;
+  }
+
+  .reveal.is-visible {
+    opacity: 1;
+    transform: translateY(0);
+  }
+
   .panel-enter {
-    animation: panelFade 190ms var(--ease-out) both;
+    animation: panelFade 210ms var(--ease-out) both;
   }
 }
 
@@ -174,8 +213,15 @@ body {
   }
 
   .liquid-glass,
-  .cta-primary {
+  .cta-primary,
+  .nav-link::after,
+  .reveal {
     transition: none;
+  }
+
+  .reveal {
+    opacity: 1;
+    transform: none;
   }
 
   .panel-enter {
