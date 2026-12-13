@@ -71,7 +71,7 @@ describe('DesktopPage deep-link app mode and focus return (F-01)', () => {
     const shell = shellOf(container)!
     expect(shell).toBeTruthy()
 
-    await navigateViaDrawer('开始新学习')
+    await navigateViaDrawer('今天')
 
     expect(screen.getByTestId('path')).toHaveTextContent(/^\/$/)
     expect(shell.isConnected).toBe(true)
@@ -80,7 +80,7 @@ describe('DesktopPage deep-link app mode and focus return (F-01)', () => {
 
   it('leaves focus on a connected, meaningful element after deep link /study/:id -> /', async () => {
     const { container } = renderDesktop('/study/doc-1')
-    await navigateViaDrawer('开始新学习')
+    await navigateViaDrawer('今天')
     await waitFor(() => expect(shellOf(container)).toBeTruthy())
 
     const active = document.activeElement as HTMLElement
@@ -125,7 +125,7 @@ describe('DesktopPage deep-link app mode and focus return (F-01)', () => {
     renderDesktop('/analysis/doc-1')
     fireEvent.click(screen.getByRole('button', { name: '打开导航' }))
     const dialog = screen.getByRole('dialog', { name: '导航' })
-    const link = within(dialog).getByRole('link', { name: '开始新学习' })
+    const link = within(dialog).getByRole('link', { name: '今天' })
     document.addEventListener('click', (event) => event.preventDefault(), { once: true })
     fireEvent.click(link, { ctrlKey: true })
     expect(dialog).toHaveAttribute('open')

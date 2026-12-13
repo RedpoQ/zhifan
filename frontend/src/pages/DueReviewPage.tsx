@@ -1,12 +1,14 @@
 /** 今日学习台的一张到期卡：读目标 → 作答 → 反馈，三个互斥相位。 */
 import { useEffect, useRef, useState } from 'react'
-import { ArrowLeft, RotateCw } from 'lucide-react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { ArrowLeft, ArrowRight, RotateCw } from 'lucide-react'
+import { createPortal } from 'react-dom'
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 
 import { Button } from '@/components/ui/button'
 import { Icon } from '@/components/ui/icon'
-import { PageHeader } from '@/components/ui/page-header'
-import { SURFACE_SECTION } from '@/components/ui/surface'
+import { useTopNavSlot } from '@/components/layout/TopNavSlotContext'
+import { formatPlatformShortcut } from '@/lib/chrome/shell-layout'
+import { SURFACE_GROUP } from '@/components/ui/surface'
 import { CARD_TITLE } from '@/components/ui/typography'
 import { createDueRecall, submitAnswer } from '@/lib/api'
 import type { AnswerSubmitResponse } from '@/lib/api-types'
@@ -16,15 +18,19 @@ import {
   getTodayReviews,
   type DueReviewSelectionReason,
   type DueReviewTarget,
+  type TodayReviews,
 } from '@/lib/clients/release'
+import { publishReviewCount } from '@/lib/chrome/palette-recent-cache'
 import { REVIEW_FEEDBACK_VERDICT_LABELS } from '@/lib/review/review-labels'
-import { pageTitleForPath } from '@/lib/routes'
+import { dueReviewPath, pageTitleForPath } from '@/lib/routes'
 import { notifyUnitReleaseChanged } from '@/lib/study-thread/release-badge'
 
 const TODAY_REVIEW_LIMIT = 5
+const REVIEW_SURFACE = `${SURFACE_GROUP} p-5 sm:p-6`
+type ReviewProgress = { current: number; total: number }
 
 const ANSWER_FIELD_CLASS =
-  'w-full rounded-lg border border-[var(--border)] bg-[var(--panel-bg)] px-3 py-2 text-sm leading-6 text-[var(--ink)] placeholder:text-[var(--secondary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]'
+  'block w-full min-h-32 rounded-card border border-[var(--border-soft)] bg-[var(--panel-bg)] px-4 py-4 text-sm shadow-card leading-6 text-[var(--ink)] placeholder:text-[var(--secondary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]'
 
 const SELECTION_LABELS: Record<DueReviewSelectionReason, string> = {
   unseen: '未见过的题',
@@ -53,9 +59,6 @@ type Phase =
       status: 'feedback'
       target: DueReviewTarget
       result: AnswerSubmitResponse
-      remainingToday: number | null
-      deferredReason: 'daily_limit' | null
-      queueError: string | null
     }
   | { status: 'error'; message: string }
 
@@ -77,6 +80,72 @@ function submissionFingerprint(target: DueReviewTarget, answer: string): string 
     expectedReviewDueAt: target.dueAt,
     answer,
   })
+}
+
+type QueueState =
+  | { status: 'loading' }
+  | { status: 'ready'; queue: TodayReviews }
+  | { status: 'error' }
+
+/** 作答已经保存。只重读服务端队列，失败或重试都不重复提交。 */
+function ReviewContinuation({ cardId, current }: { cardId: string; current: number }) {
+  const [state, setState] = useState<QueueState>({ status: 'loading' })
+  const [retry, setRetry] = useState(0)
+
+  useEffect(() => {
+    const controller = new AbortController()
+    getTodayReviews({ limit: TODAY_REVIEW_LIMIT, signal: controller.signal })
+      .then((queue) => {
+        if (controller.signal.aborted) return
+        publishReviewCount(queue.remainingToday)
+        setState({ status: 'ready', queue })
+      })
+      .catch(() => {
+        if (controller.signal.aborted) return
+        publishReviewCount(null)
+        setState({ status: 'error' })
+      })
+    return () => controller.abort()
+  }, [retry])
+
+  if (state.status === 'loading') {
+    return <p role="status" className="text-sm text-[var(--secondary)]">已保存，正在读取复习队列…</p>
+  }
+  if (state.status === 'error') {
+    return (
+      <div className="flex flex-wrap items-center gap-3">
+        <p role="status" data-testid="due-review-queue-error" className="text-sm text-[var(--secondary)]">
+          作答已保存，暂时无法读取剩余的到期卡。
+        </p>
+        <Button onClick={() => { setState({ status: 'loading' }); setRetry((n) => n + 1) }}>
+          <Icon icon={RotateCw} />重试读取
+        </Button>
+      </div>
+    )
+  }
+
+  const { items, remainingToday, deferredReason } = state.queue
+  const next = items.find((item) => item.cardId !== cardId)
+  const finishedTitle = deferredReason === 'daily_limit' ? '已达到今日复习上限' : '本轮到期卡已完成'
+  return (
+    <div className="space-y-3 border-t border-[var(--border-soft)] pt-4" aria-live="polite">
+      <h3 className={CARD_TITLE}>
+        {next ? `接下来 · ${next.unitTitle}` : remainingToday > 0 ? '这张卡仍在复习队列中' : finishedTitle}
+      </h3>
+      <p data-testid="due-review-remaining" className="text-sm tabular-nums text-[var(--secondary)]">
+        本轮剩余 {remainingToday} 张卡
+        {deferredReason === 'daily_limit' && ' · 受每日复习上限限制，部分项目已延后。'}
+      </p>
+      <Button variant="primary" className="min-h-9 text-[length:var(--text-detail)] font-medium" asChild>
+        {next ? (
+          <Link to={dueReviewPath(next.cardId)} replace
+            state={{ reviewProgress: { current: current + 1, total: current + remainingToday } }}>
+            下一张<Icon icon={ArrowRight} />
+          </Link>
+        ) : <Link to="/" replace>回到今天</Link>}
+      </Button>
+    </div>
+  )
 }
 
 /**
@@ -105,12 +174,12 @@ function DueReviewPreparationPanel({
       {(offerVariant || recall.available) && (
         <div className="flex flex-wrap gap-2">
           {offerVariant && (
-            <Button type="button" variant="secondary" disabled={busy !== null} onClick={() => onPrepare('variant')}>
+            <Button type="button" variant="secondary" className="min-h-8 px-3 text-xs font-medium" disabled={busy !== null} onClick={() => onPrepare('variant')}>
               {busy === 'variant' ? '正在生成换境题…' : '生成换境题'}
             </Button>
           )}
           {recall.available && (
-            <Button type="button" variant="ghost" disabled={busy !== null} onClick={() => onPrepare('recall')}>
+            <Button type="button" variant="ghost" className="min-h-8 px-3 text-xs font-medium" disabled={busy !== null} onClick={() => onPrepare('recall')}>
               {busy === 'recall' ? '正在准备自查…' : '闭卷自查'}
             </Button>
           )}
@@ -135,34 +204,28 @@ function DueReviewPreparationPanel({
 }
 
 export function DueReviewPage() {
-  const params = useParams()
+  const { cardId = '' } = useParams()
+  // 每张卡独立持有草稿、反馈与提交标识。切换卡片时直接进入新卡的加载态。
+  return <DueReviewCard key={cardId} cardId={cardId} />
+}
+
+function DueReviewCard({ cardId }: { cardId: string }) {
   const navigate = useNavigate()
-  const cardId = params.cardId ?? ''
+  const topNav = useTopNavSlot()
+  const progress: ReviewProgress | undefined = useLocation().state?.reviewProgress
+  const current = progress?.current ?? 1
   const [phase, setPhase] = useState<Phase>({ status: 'loading' })
   const [loadNonce, setLoadNonce] = useState(0)
   const [preparation, setPreparation] = useState<Preparation | null>(null)
   const [preparationError, setPreparationError] = useState<string | null>(null)
   const mountedRef = useRef(true)
-  const currentCardIdRef = useRef(cardId)
-  currentCardIdRef.current = cardId
-  const submitInFlightRef = useRef<string | null>(null)
+  const submitInFlightRef = useRef(false)
   const preparationInFlight = useRef<AbortController | null>(null)
   const idempotencyRef = useRef<{ fingerprint: string; key: string } | null>(null)
 
   useEffect(() => {
     mountedRef.current = true
-    return () => {
-      mountedRef.current = false
-    }
-  }, [])
-
-  // One abortable read owns every load/retry. A cardId change starts a new read
-  // and aborts the previous one; stale responses never write phase.
-  useEffect(() => {
     const controller = new AbortController()
-    setPhase({ status: 'loading' })
-    setPreparation(null)
-    setPreparationError(null)
     getDueReviewTarget(cardId, controller.signal)
       .then((target) => {
         if (!mountedRef.current || controller.signal.aborted) return
@@ -177,6 +240,7 @@ export function DueReviewPage() {
         setPhase({ status: 'error', message: describeError(reason, '读取到期卡失败') })
       })
     return () => {
+      mountedRef.current = false
       controller.abort()
       preparationInFlight.current?.abort()
       preparationInFlight.current = null
@@ -185,14 +249,14 @@ export function DueReviewPage() {
 
   async function prepare(kind: Preparation) {
     if (phase.status !== 'answering' && phase.status !== 'no_question') return
-    if (preparationInFlight.current || submitInFlightRef.current === cardId) return
+    if (preparationInFlight.current || submitInFlightRef.current) return
     const { target } = phase
     if (target.cardId !== cardId) return
     const request = new AbortController()
     preparationInFlight.current = request
     setPreparation(kind)
     setPreparationError(null)
-    const isCurrent = () => !request.signal.aborted && mountedRef.current && currentCardIdRef.current === cardId
+    const isCurrent = () => !request.signal.aborted && mountedRef.current
     try {
       if (kind === 'recall') {
         const task = await createDueRecall({ cardId, expectedReviewDueAt: target.dueAt })
@@ -219,7 +283,7 @@ export function DueReviewPage() {
   }
 
   async function submit() {
-    if (phase.status !== 'answering' || preparationInFlight.current || submitInFlightRef.current === cardId) return
+    if (phase.status !== 'answering' || preparationInFlight.current || submitInFlightRef.current) return
     const { target, draft } = phase
     if (target.question === null || target.cardId !== cardId) return
     const answer = draft.trim()
@@ -232,7 +296,7 @@ export function DueReviewPage() {
       idempotencyRef.current = { fingerprint, key: newIdempotencyKey() }
     }
     const idempotencyKey = idempotencyRef.current.key
-    submitInFlightRef.current = cardId
+    submitInFlightRef.current = true
     setPhase({ status: 'submitting', target, draft })
     try {
       const result = await submitAnswer(
@@ -246,81 +310,54 @@ export function DueReviewPage() {
       // A material-free Objective target owns no unit, so there is no unit badge
       // to refresh (#289).
       if (target.learningUnitId !== null) notifyUnitReleaseChanged(target.learningUnitId)
-      if (!mountedRef.current || currentCardIdRef.current !== cardId) return
+      if (!mountedRef.current) return
       idempotencyRef.current = null
-      // The POST is committed. A queue read failure is shown beside this
-      // feedback; it must never turn a saved answer into "提交失败".
-      setPhase({
-        status: 'feedback',
-        target,
-        result,
-        remainingToday: null,
-        deferredReason: null,
-        queueError: null,
-      })
-      try {
-        const queue = await getTodayReviews({ limit: TODAY_REVIEW_LIMIT })
-        if (!mountedRef.current || currentCardIdRef.current !== cardId) return
-        setPhase((current) => (
-          current.status === 'feedback' && current.target.cardId === target.cardId
-            ? {
-                ...current,
-                remainingToday: queue.remainingToday,
-                deferredReason: queue.deferredReason,
-              }
-            : current
-        ))
-      } catch (queueReason: unknown) {
-        if (!mountedRef.current || currentCardIdRef.current !== cardId) return
-        setPhase((current) => (
-          current.status === 'feedback' && current.target.cardId === target.cardId
-            ? { ...current, queueError: describeError(queueReason, '队列读数暂不可用') }
-            : current
-        ))
-      }
+      setPhase({ status: 'feedback', target, result })
     } catch (reason: unknown) {
-      if (!mountedRef.current || currentCardIdRef.current !== cardId) return
+      if (!mountedRef.current) return
       setPhase({ status: 'answering', target, draft, error: describeError(reason, '提交失败') })
     } finally {
-      if (submitInFlightRef.current === cardId) submitInFlightRef.current = null
+      submitInFlightRef.current = false
     }
   }
 
   return (
-    <div className="mx-auto w-full max-w-3xl space-y-5">
-      <PageHeader title={pageTitleForPath('/review/due/')} />
-      <Link
-        to="/"
-        data-testid="due-review-exit"
-        className="inline-flex items-center gap-1 text-sm text-[var(--secondary)] transition-colors hover:text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
-      >
-        <Icon icon={ArrowLeft} className="h-4 w-4" />
-        返回今日学习台
-      </Link>
-
-      {(phase.status === 'answering' || phase.status === 'no_question') && (
-        <DueReviewPreparationPanel
-          target={phase.target}
-          busy={preparation}
-          error={preparationError}
-          onPrepare={(kind) => void prepare(kind)}
-        />
+    <div className="mx-auto w-full -mt-2 max-w-[656px] space-y-6 [overflow-wrap:anywhere]">
+      {topNav && createPortal(
+        <Link to="/" className="inline-flex min-h-8 items-center gap-2 rounded-control px-3 text-xs font-medium text-[var(--secondary)] hover:bg-[var(--state-hover)]">
+          <Icon icon={ArrowLeft} className="size-4" iconClassName="size-3.5" />今天
+        </Link>, topNav,
       )}
+      <div className="flex min-h-8 items-center gap-3 text-xs text-[var(--secondary)]">
+        <h1>{pageTitleForPath('/review/due/')}</h1>
+        {progress && <span className="tabular-nums">{current} / {progress.total}</span>}
+        <div className="h-1 flex-1 overflow-hidden rounded-full bg-[var(--surface-soft)]">
+          {progress && <div className="h-full bg-[var(--primary)]"
+            style={{ width: `${(current - (phase.status === 'feedback' ? 0 : 1)) / progress.total * 100}%` }} />}
+        </div>
+        <Link to="/" data-testid="due-review-exit"
+          className="inline-flex min-h-8 items-center rounded-control px-3 font-medium hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]">
+          返回今天
+        </Link>
+      </div>
 
       {phase.status === 'loading' ? (
-        <section data-testid="due-review-phase" data-phase="loading" className={SURFACE_SECTION}>
+        <section data-testid="due-review-phase" data-phase="loading" className={REVIEW_SURFACE}>
           <p role="status" className="text-sm text-[var(--muted)]">正在读取到期卡…</p>
         </section>
       ) : phase.status === 'error' ? (
-        <section data-testid="due-review-phase" data-phase="error" className={`${SURFACE_SECTION} space-y-3`}>
+        <section data-testid="due-review-phase" data-phase="error" className={`${REVIEW_SURFACE} space-y-3`}>
           <p role="alert" className="text-sm text-[var(--error-text)]">{phase.message}</p>
-          <Button type="button" variant="secondary" onClick={() => setLoadNonce((n) => n + 1)}>
+          <Button type="button" variant="secondary" onClick={() => {
+            setPhase({ status: 'loading' })
+            setLoadNonce((n) => n + 1)
+          }}>
             <Icon icon={RotateCw} className="h-5 w-5" />
             重试
           </Button>
         </section>
       ) : phase.status === 'no_question' ? (
-        <section data-testid="due-review-phase" data-phase="no_question" className={`${SURFACE_SECTION} space-y-3`}>
+        <section data-testid="due-review-phase" data-phase="no_question" className={`${REVIEW_SURFACE} space-y-3`}>
           <h2 className={CARD_TITLE}>{phase.target.unitTitle}</h2>
           <p className="text-sm text-[var(--secondary)]">
             {phase.target.learningUnitId === null
@@ -329,7 +366,7 @@ export function DueReviewPage() {
           </p>
         </section>
       ) : phase.status === 'feedback' ? (
-        <section data-testid="due-review-phase" data-phase="feedback" className={`${SURFACE_SECTION} space-y-3`}>
+        <section data-testid="due-review-phase" data-phase="feedback" className={`${REVIEW_SURFACE} space-y-3`}>
           <h2 className={CARD_TITLE}>{phase.target.unitTitle}</h2>
           <p data-testid="due-review-verdict" className="text-sm font-medium text-[var(--ink)]">
             {REVIEW_FEEDBACK_VERDICT_LABELS[phase.result.result]}
@@ -342,37 +379,31 @@ export function DueReviewPage() {
           {phase.result.explanation && (
             <p className="text-sm text-[var(--secondary)]">{phase.result.explanation}</p>
           )}
-          {phase.remainingToday !== null && (
-            <p data-testid="due-review-remaining" className="text-sm tabular-nums text-[var(--ink)]">
-              今日待复习 {phase.remainingToday} 项
-            </p>
-          )}
-          {phase.deferredReason === 'daily_limit' && (
-            <p className="text-sm text-[var(--secondary)]">受每日复习上限限制，部分项目已延后。</p>
-          )}
-          {phase.queueError && (
-            <p role="status" data-testid="due-review-queue-error" className="text-sm text-[var(--secondary)]">
-              作答已保存；队列读数暂不可用，返回今日学习台会重新读取。
-            </p>
-          )}
+          <ReviewContinuation cardId={phase.target.cardId} current={current} />
         </section>
       ) : (
-        <section data-testid="due-review-phase" data-phase={phase.status} className={`${SURFACE_SECTION} space-y-4`}>
-          <div className="space-y-1">
-            <h2 className={CARD_TITLE}>{phase.target.unitTitle}</h2>
-            <p className="text-xs text-[var(--secondary)]">
-              {phase.target.selectionReason ? SELECTION_LABELS[phase.target.selectionReason] : ''}
+        <section data-testid="due-review-phase" data-phase={phase.status} className="space-y-5">
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center gap-2 text-xs font-medium leading-5 text-[var(--secondary)]">
+              <h2>{phase.target.unitTitle}</h2>
+              {phase.target.selectionReason && <><span aria-hidden>·</span><span>{SELECTION_LABELS[phase.target.selectionReason]}</span></>}
+            </div>
+            <p className="whitespace-pre-wrap text-xl font-semibold leading-7 text-[var(--ink)]">
+              {phase.target.question?.stem}
             </p>
           </div>
-          <p className="whitespace-pre-wrap text-sm text-[var(--ink)]">
-            {phase.target.question?.stem}
-          </p>
-          <div className="space-y-2" data-testid="due-review-answer-area">
-            <label htmlFor="due-review-answer" className="block text-sm font-medium text-[var(--ink)]">
+          <div data-testid="due-review-answer-area">
+            <label htmlFor="due-review-answer" className="sr-only">
               你的答案
             </label>
             <textarea
               id="due-review-answer"
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing) {
+                  event.preventDefault()
+                  void submit()
+                }
+              }}
               data-testid="due-review-answer"
               rows={3}
               value={phase.draft}
@@ -388,15 +419,23 @@ export function DueReviewPage() {
           {phase.status === 'answering' && phase.error && (
             <p role="alert" className="text-sm text-[var(--error-text)]">{phase.error}</p>
           )}
-          <Button
-            type="button"
-            variant="primary"
-            disabled={phase.status === 'submitting' || preparation !== null}
-            onClick={() => void submit()}
-          >
-            {phase.status === 'submitting' ? '提交中…' : '提交答案'}
-          </Button>
+          <div className="flex items-center justify-between gap-2 border-t border-[var(--border-soft)] pt-4">
+            <Button type="button" variant="primary" className="min-h-9 text-[length:var(--text-detail)] font-medium"
+              disabled={phase.status === 'submitting' || preparation !== null} onClick={() => void submit()}>
+              {phase.status === 'submitting' ? '提交中…' : '提交答案'}
+            </Button>
+            <kbd className="text-xs text-[var(--muted)]">{formatPlatformShortcut('Enter')}</kbd>
+          </div>
         </section>
+      )}
+
+      {(phase.status === 'answering' || phase.status === 'no_question') && (
+        <DueReviewPreparationPanel
+          target={phase.target}
+          busy={preparation}
+          error={preparationError}
+          onPrepare={(kind) => void prepare(kind)}
+        />
       )}
     </div>
   )

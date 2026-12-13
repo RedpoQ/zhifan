@@ -25,10 +25,10 @@
 @theme {
   /* Legacy aliases (neutralized to match UI_DESIGN_SPEC.md §2) */
   --color-paper: #FAFAFA;
-  --color-surface-soft: #F2F2F0;
+  --color-surface-soft: #EDEFF3;
   --color-primary-dark: #16396E;
-  --color-ink: #181818;
-  --color-muted: #6A6A6A;
+  --color-ink: #14181F;
+  --color-muted: #5B6472;
   --color-border-green: #DCE6F4;
   --color-track: #E5E5E2;
   --color-success-border: #B7DFC7;
@@ -39,7 +39,7 @@
   --color-question-bg: #F3F3F1;
   --color-wash: rgba(250, 250, 250, 0.92);
 
-  /* Warm Paper-Ink Desktop Palette (90% neutral / 10% calm indigo) */
+  /* Paper desktop palette (90% neutral / 10% calm indigo) */
   --color-app-bg: #F8F8F7;
   --color-panel-bg: #FFFFFF;
   --color-surface: #FAFAFA;
@@ -52,10 +52,10 @@
   --color-primary-fixed: #EAF0F8;
   --color-on-primary-fixed: #13284A;
   --color-on-primary-fixed-variant: #213B63;
-  --color-secondary: #454545;
-  --color-on-surface: #181818;
-  --color-on-surface-variant: #454545;
-  --color-secondary-container: #EAE4D8;
+  --color-secondary: #3F4754;
+  --color-on-surface: #14181F;
+  --color-on-surface-variant: #3F4754;
+  --color-secondary-container: #E6EAF0;
   --color-outline: #666666;
   --color-outline-variant: #C8C8C4;
   --color-border-default: #E5E5E2;
@@ -88,6 +88,15 @@
 }
 
 @layer base {
+  /* 原生窗口到首帧沿用 --app-bg。进入工作台后再应用纸白主题的分区颜色。 */
+  :root[data-theme="paper"] {
+    --desk-canvas: #F5F6F8;
+    --desk-sidebar: #ECEEF2;
+    --review-dot: #CC770A;
+    --border-soft: rgba(20, 32, 54, 0.06);
+    --surface-soft: #EAECF0;
+  }
+
   :root {
     --background: var(--app-bg);
     --foreground: var(--on-surface);
@@ -97,16 +106,16 @@
     --accent: var(--secondary-container);
     --ring: var(--primary);
     --primary-hover: #213B63;
-    --state-hover: #EAE4D8;
-    --state-pressed: #E0D9CA;
+    --state-hover: #E6EAF0;
+    --state-pressed: #DCE2EA;
 
-    /* Legacy vars (warm paper-ink) */
+    /* Legacy aliases */
     --paper: #FAFAFA;
-    --surface-soft: #F2F2F0;
+    --surface-soft: #EDEFF3;
     --primary-dark: #213B63;
-    --ink: #181818;
-    --secondary: #454545;
-    --muted: #6A6A6A;
+    --ink: #14181F;
+    --secondary: #3F4754;
+    --muted: #5B6472;
     --border-green: #DCE6F4;
     --track: #E5E5E2;
     --success-border: #B7DFC7;
@@ -117,7 +126,7 @@
     --question-bg: #F6F4EF;
     --wash: rgba(248, 248, 247, 0.92);
 
-    /* Warm Paper-Ink Desktop Palette */
+    /* Paper desktop palette */
     --app-bg: #F8F8F7;
     --panel-bg: #FFFFFF;
     --surface: #FAFAFA;
@@ -130,9 +139,9 @@
     --primary-fixed: #EAF0F8;
     --on-primary-fixed: #13284A;
     --on-primary-fixed-variant: #213B63;
-    --on-surface: #181818;
-    --on-surface-variant: #454545;
-    --secondary-container: #EAE4D8;
+    --on-surface: #14181F;
+    --on-surface-variant: #3F4754;
+    --secondary-container: #E6EAF0;
     --outline: #666666;
     --outline-variant: #C8C8C4;
     --border: #E5E5E2;

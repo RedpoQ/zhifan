@@ -154,23 +154,21 @@ describe('TodayDeskPage (S1 + S2)', () => {
     vi.mocked(getUnitsPolicy).mockResolvedValue({ onDemand: false })
   })
 
-  it('renders quick-start bar, two body cards, empty states, and removes the long problem form', async () => {
-    const { container } = renderTodayDesk()
+  it('offers a quiet first start only once all three sources and recent threads are empty', async () => {
+    renderTodayDesk()
 
-    expect(await screen.findByRole('heading', { name: '今日学习台' })).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: '今日 3 分钟复习' })).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: '接着上次继续' })).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: '全部记录' })).toHaveTextContent(/^全部记录$/)
+    expect(await screen.findByRole('heading', { name: '今天' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: '想先弄懂什么？' })).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: '现在先做' })).not.toBeInTheDocument()
+    expect(screen.queryByTestId('today-review-card')).not.toBeInTheDocument()
+    expect(screen.queryByText('接着上次')).not.toBeInTheDocument()
+    expect(screen.queryByText('还没有进行中的学习记录。')).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '全部记录' })).toHaveAttribute('href', '/threads')
 
-    expect(screen.queryByText(/我现在卡在哪件事/)).not.toBeInTheDocument()
-    expect(screen.getByText('今天暂时没有待复习项目。')).toBeInTheDocument()
-    expect(screen.getByText(/还没有进行中的学习记录/)).toBeInTheDocument()
-
-    const primaryButtons = Array.from(container.querySelectorAll('button, a')).filter((el) =>
-      (el.getAttribute('class') ?? '').includes('bg-[var(--primary)]'),
-    )
-    expect(primaryButtons).toHaveLength(1)
-    expect(primaryButtons[0]).toHaveTextContent('开始学习')
+    fireEvent.click(screen.getByRole('button', { name: /试试/ }))
+    expect(screen.getByLabelText('想学的主题或问题')).toHaveFocus()
+    expect(screen.getByRole('button', { name: '开始学习' })).toBeEnabled()
+    expect(createStudyThreadMock).not.toHaveBeenCalled()
   })
 
   it('creates a thread directly from the quick-start topic input', async () => {
@@ -178,10 +176,10 @@ describe('TodayDeskPage (S1 + S2)', () => {
     renderTodayDesk()
 
     const input = await screen.findByLabelText('想学的主题或问题')
-    const submitBtn = screen.getByRole('button', { name: '开始学习' })
-    expect(submitBtn).toBeDisabled()
+    expect(screen.queryByRole('button', { name: '开始学习' })).not.toBeInTheDocument()
 
     fireEvent.change(input, { target: { value: '理解红黑树旋转' } })
+    const submitBtn = screen.getByRole('button', { name: '开始学习' })
     expect(submitBtn).toBeEnabled()
     fireEvent.click(submitBtn)
 
@@ -386,9 +384,62 @@ describe('TodayDeskPage (S1 + S2)', () => {
     const dueList = await screen.findByTestId('today-due-list')
     expect(within(dueList).getByRole('link')).toHaveAttribute('href', '/review/due/card-1')
     expect(within(dueList).getByText('水的沸点')).toBeInTheDocument()
-    expect(screen.getByText('今日待复习 1 项')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: '今日复习 · 2 项' })).toBeInTheDocument()
     expect(screen.getByText('受每日复习上限限制，部分项目已延后。')).toBeInTheDocument()
     expect(screen.getByTestId('today-review-card').textContent).not.toMatch(/逾期|积压/)
+  })
+
+  it('counts an open session with a due schedule once and keeps the schedule destination', async () => {
+    listReviewSessionsMock.mockResolvedValue([makeReviewSession(1)])
+    listTodayChecksMock.mockResolvedValue([makeCheck(1, { sessionState: 'prepared', threadId: 't-1' })])
+    renderTodayDesk()
+
+    expect(await screen.findByRole('heading', { name: '今日复习 · 1 项' })).toBeInTheDocument()
+    const queue = within(screen.getByTestId('today-review-card'))
+    expect(queue.getAllByRole('listitem')).toHaveLength(1)
+    expect(queue.getByTestId('today-check-status')).toHaveTextContent('已到期')
+    expect(screen.queryByRole('button', { name: '换个安排' })).not.toBeInTheDocument()
+    fireEvent.click(queue.getByRole('button'))
+    expect(screen.getByTestId('route-probe')).toHaveTextContent('/threads/t-1')
+  })
+
+  it('keeps all actionable rows visible when changing the suggestion and starts the selected destination', async () => {
+    listReviewSessionsMock.mockResolvedValue([makeReviewSession(1, 'active')])
+    listTodayChecksMock.mockResolvedValue([makeCheck(2, { threadId: 't-2' })])
+    getTodayReviewsMock.mockResolvedValue({
+      items: ['card:3', 'card:4'].map((cardId) => ({
+        cardId, targetKind: 'unit', learningUnitId: cardId, objectiveVersionId: null,
+        unitTitle: '复习 ' + cardId, dueAt: '2026-01-02T00:00:00Z', coverage: null,
+      })),
+      remainingToday: 2, deferredReason: null,
+    })
+    renderTodayDesk()
+
+    const suggestion = await screen.findByRole('region', { name: '现在先做' })
+    const queue = screen.getByTestId('today-review-card')
+    expect(within(queue).getByRole('heading')).toHaveTextContent('今日复习 · 4 项')
+    expect(within(queue).getByRole('link', { name: '连续复习 2 张卡' }))
+      .toHaveAttribute('href', '/review/due/card%3A3')
+    expect(suggestion).toHaveTextContent('复习 card:3')
+    fireEvent.click(within(suggestion).getByRole('button', { name: '换个安排' }))
+    expect(suggestion).toHaveTextContent('复习 card:4')
+    expect(within(queue).getAllByRole('listitem')).toHaveLength(4)
+    fireEvent.click(within(suggestion).getByRole('button', { name: '换个安排' }))
+    fireEvent.click(within(suggestion).getByRole('button', { name: '开始复习' }))
+    expect(screen.getByTestId('route-probe')).toHaveTextContent('/threads/t-2')
+  })
+
+  it('keeps available sources usable and hides the total on a failed queue read', async () => {
+    listReviewSessionsMock.mockResolvedValue([makeReviewSession(3)])
+    getTodayReviewsMock.mockRejectedValueOnce(new Error('到期卡暂不可用'))
+    renderTodayDesk()
+    const queue = screen.getByTestId('today-review-card')
+    expect(await within(queue).findByRole('alert')).toHaveTextContent('到期卡暂不可用')
+    expect(within(queue).getByRole('heading')).toHaveTextContent(/^今日复习$/)
+    expect(within(queue).getByText('复查项目 3')).toBeInTheDocument()
+    fireEvent.click(within(queue).getByRole('button', { name: '重试' }))
+    expect(await within(queue).findByRole('heading', { name: '今日复习 · 1 项' })).toBeInTheDocument()
+    expect(listReviewSessionsMock).toHaveBeenCalledTimes(1)
   })
 
   it('shows #286 coverage for an objective target without turning it into a verdict', async () => {
@@ -519,8 +570,10 @@ describe('TodayDeskPage (S1 + S2)', () => {
     fireEvent.click(within(reviewCard).getByRole('button', { name: '重试' }))
     fireEvent.click(within(continueCard).getByRole('button', { name: '重试' }))
 
-    expect(await within(reviewCard).findByText('今天暂时没有待复习项目。')).toBeInTheDocument()
-    expect(await within(continueCard).findByText(/还没有进行中的学习记录/)).toBeInTheDocument()
+    expect(await screen.findByText('想先弄懂什么？')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(listReviewSessionsMock).toHaveBeenCalledTimes(2)
+    expect(listStudyThreadsMock).toHaveBeenCalledTimes(2)
   })
 
   it('shows an overdue manual check the session list cannot show, and returns to its thread', async () => {
@@ -552,7 +605,8 @@ describe('TodayDeskPage (S1 + S2)', () => {
     renderTodayDesk()
 
     const list = await screen.findByTestId('today-check-list')
-    const rows = within(list).getAllByRole('listitem')
+    const other = screen.getByTestId('today-other-checks')
+    const rows = [...within(list).getAllByRole('listitem'), ...within(other).getAllByRole('listitem')]
     const statuses = rows.map((row) => within(row).getByTestId('today-check-status'))
     expect(statuses.map((badge) => badge.getAttribute('data-due-status'))).toEqual([
       'due',
@@ -563,7 +617,8 @@ describe('TodayDeskPage (S1 + S2)', () => {
     expect(statuses[1]).toHaveTextContent(/2026-01-03 复习/)
     // 没日期不是「今天 0 条」：它带着自己的词出现。
     expect(statuses[2]).toHaveTextContent('日期未知')
-    expect(screen.getByText('1 项已到期')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: '今日复习 · 1 项' })).toBeInTheDocument()
+    expect(within(list).getAllByRole('listitem')).toHaveLength(1)
 
     // FSRS 队列与手动排期是两张分得开的列表：手动排期行是按钮，FSRS 行才是卡片链接。
     expect(within(list).queryByRole('link')).not.toBeInTheDocument()
@@ -617,6 +672,8 @@ describe('TodayDeskPage (S1 + S2)', () => {
 
     fireEvent.click(within(within(reviewCard).getByTestId('today-check-error')).getByRole('button'))
 
-    expect(await within(reviewCard).findByText('没有排期复习。')).toBeInTheDocument()
+    expect(await screen.findByText('想先弄懂什么？')).toBeInTheDocument()
+    expect(listTodayChecksMock).toHaveBeenCalledTimes(2)
+    expect(getTodayReviewsMock).toHaveBeenCalledTimes(1)
   })
 })

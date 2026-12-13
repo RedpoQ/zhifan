@@ -121,7 +121,7 @@ describe('Issue #159 裸别名已删除：/overview、/review、/read、/reading
 
     await waitFor(() => expect(router.state.location.pathname).toBe('/'))
     expect(router.state.historyAction).toBe('REPLACE')
-    expect(await screen.findByRole('heading', { name: '今日学习台' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: '今天' })).toBeInTheDocument()
   })
 
   it('/learning 仍被注册：壳路径删掉会让工作区挂载失效', () => {
@@ -165,8 +165,8 @@ describe('Issue #159 保留：/analysis 与 /goals', () => {
     expect(leafRoute('/goals').path).toBe('goals')
     expect(leafRoute('/goals/goal-1').path).toBe('goals/:goalId')
 
-    const goalsNav = PRIMARY_NAV.find((item) => item.id === 'goals')
-    expect(goalsNav).toMatchObject({ label: '目标', to: '/goals' })
+    const goalsNav = PRIMARY_NAV.find((item) => item.id === 'materials')
+    expect(goalsNav).toMatchObject({ label: '资料', to: '/materials' })
     expect(isNavItemActive(goalsNav!, '/goals')).toBe(true)
     expect(isNavItemActive(goalsNav!, '/goals/goal-1')).toBe(true)
   })
@@ -268,10 +268,11 @@ function openPalette() {
 }
 
 describe('Issue #159 ⌘K 全局检索与路由处置一致', () => {
-  it('侧栏渲染目标入口，且不再有概览/复习入口', () => {
+  it('侧栏展示资料，目标在资料内，旧概览和复习不占一级入口', () => {
     renderShell('/')
     const nav = document.querySelector('aside.shell-sidebar nav') as HTMLElement
-    expect(nav.querySelector('a[href="/goals"]')).not.toBeNull()
+    expect(nav.querySelector('a[href="/materials"]')).not.toBeNull()
+    expect(nav.querySelector('a[href="/goals"]')).toBeNull()
     expect(nav.querySelector('a[href="/overview"]')).toBeNull()
     expect(nav.querySelector('a[href="/review"]')).toBeNull()
   })

@@ -31,7 +31,7 @@ import {
 } from '@/lib/chrome/shell-layout'
 
 /** 侧栏展开宽度默认值（px）：够放下「知返 / 个人主动学习工作台」与四个入口。 */
-export const SIDEBAR_DEFAULT_WIDTH = 220
+export const SIDEBAR_DEFAULT_WIDTH = 212
 /** Agent 面板默认宽度（px）：与旧 1440 宽下 0.75 比例（约 320px）一致。 */
 export const AGENT_DEFAULT_WIDTH = 320
 

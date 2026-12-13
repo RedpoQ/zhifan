@@ -27,8 +27,10 @@ function renderShell(path = '/') {
 }
 
 const PRIMARY_LINKS = [
-  ['开始新学习', '/'],
-  ['目标', '/goals'],
+  ['今天', '/'],
+  ['资料', '/materials'],
+  ['练习', '/practice'],
+  ['笔记', '/notes'],
 ] as const
 
 /**
@@ -81,18 +83,8 @@ function expectPrimaryNav(nav: HTMLElement) {
   expect(nav.querySelector('a[href="/learning"]')).toBeNull()
 }
 
-const UTILITY_LINKS = [
-  ['资料库', '/upload'],
-  ['笔记', '/notes'],
-] as const
-
 function expectSettingsInFooter(sidebar: HTMLElement) {
   const footer = sidebar.querySelector('footer')!
-  for (const [label, href] of UTILITY_LINKS) {
-    const utilityLink = within(footer).getByRole('link', { name: label })
-    expect(utilityLink).toHaveAttribute('href', href)
-    expect(utilityLink).toHaveAttribute('title', label)
-  }
   expect(footer.querySelector('a[href="/settings"]')).not.toBeNull()
   expect(footer).toHaveTextContent('v-test')
 }
@@ -117,11 +109,11 @@ describe('AppShell four-item navigation', () => {
     expectPrimaryNav(desktop)
     expectSettingsInFooter(container.querySelector('aside.shell-sidebar') as HTMLElement)
 
-    // 顶部主 CTA（「开始新学习」）与次级「导入 / 新建」视觉主次分离，且只有一个 + 按钮区
+    // 已选入口用浅色面板，实心主色留给内容区的首要行动。
     const primaryCta = navLink(desktop, '/')
-    const importBtn = within(desktop).getByTestId('sidebar-import-trigger')
-    expect(primaryCta.className).toContain('bg-[var(--primary)]')
-    expect(importBtn.className).toContain('bg-transparent')
+    expect(primaryCta).toHaveClass('bg-[var(--panel-bg)]')
+    expect(primaryCta).not.toHaveClass('bg-[var(--primary)]')
+    expect(within(desktop).queryByTestId('sidebar-import-trigger')).not.toBeInTheDocument()
   })
 
   it('collapses the desktop rail without losing labels, hrefs or the settings entry', () => {
@@ -153,11 +145,6 @@ describe('AppShell four-item navigation', () => {
     expect(closeButton).toHaveFocus()
     const mobileNav = within(dialog).getByRole('navigation')
     expectPrimaryNav(mobileNav)
-    for (const [label, href] of UTILITY_LINKS) {
-      const utilityLink = within(dialog).getByRole('link', { name: label })
-      expect(utilityLink).toHaveAttribute('href', href)
-      expect(mobileNav.contains(utilityLink)).toBe(false)
-    }
     const settings = dialog.querySelector<HTMLAnchorElement>('a[href="/settings"]')
     expect(settings).not.toBeNull()
     expect(mobileNav.contains(settings)).toBe(false)
@@ -170,19 +157,22 @@ describe('AppShell four-item navigation', () => {
   })
 
   it.each([
-    ['/', '开始新学习', 'primary'],
-    ['/threads/t-1', '开始新学习', 'primary'],
+    ['/', '今天', 'primary'],
+    ['/threads/t-1', '今天', 'primary'],
     ['/settings', '设置', 'settings'],
-    ['/learning', '开始新学习', 'primary'],
-    ['/upload', '资料库', 'utility'],
-    ['/notes', '笔记', 'utility'],
-    ['/analysis/doc-1', '开始新学习', 'primary'],
-    ['/read/doc-1/unit-1', '开始新学习', 'primary'],
-    ['/reading/doc-1/unit-1', '开始新学习', 'primary'],
-    ['/recall/doc-1/unit-1', '开始新学习', 'primary'],
-    ['/study/doc-1', '开始新学习', 'primary'],
-    ['/history/doc-1/attempt-1', '开始新学习', 'primary'],
-    ['/weakness', '开始新学习', 'primary'],
+    ['/learning', '今天', 'primary'],
+    ['/upload', '资料', 'primary'],
+    ['/materials', '资料', 'primary'],
+    ['/goals/g-1', '资料', 'primary'],
+    ['/practice', '练习', 'primary'],
+    ['/notes', '笔记', 'primary'],
+    ['/analysis/doc-1', '资料', 'primary'],
+    ['/read/doc-1/unit-1', '资料', 'primary'],
+    ['/reading/doc-1/unit-1', '资料', 'primary'],
+    ['/recall/doc-1/unit-1', '练习', 'primary'],
+    ['/study/doc-1', '练习', 'primary'],
+    ['/history/doc-1/attempt-1', '练习', 'primary'],
+    ['/weakness', '练习', 'primary'],
   ] as const)('marks %s as active under %s', (path, label, kind) => {
     saveCurrentDocumentId('doc-1')
     const { container } = renderShell(path)
@@ -201,13 +191,9 @@ describe('AppShell four-item navigation', () => {
     const currentInSidebar = sidebar.querySelectorAll('a[aria-current="page"]')
     expect(currentInSidebar).toHaveLength(1)
     expect(currentInSidebar[0]?.textContent).toContain(label)
-    if (kind === 'utility') {
-      expect(mainNav.querySelectorAll('a[aria-current="page"]')).toHaveLength(0)
-    } else {
-      const current = mainNav.querySelectorAll('a[aria-current="page"]')
-      expect(current).toHaveLength(1)
-      expect(current[0]?.textContent).toContain(label)
-    }
+    const current = mainNav.querySelectorAll('a[aria-current="page"]')
+    expect(current).toHaveLength(1)
+    expect(current[0]?.textContent).toContain(label)
   })
 
   it('keeps the workbench header/footer and keeps the global top bar visible on /study', () => {
@@ -230,7 +216,7 @@ describe('AppShell four-item navigation', () => {
     expect(nav.querySelector('a[href^="/weakness"]')).toBeNull()
     expect(screen.getByRole('heading', { level: 1 })).toBeInTheDocument()
     expect(within(screen.getByTestId('shell-topbar')).queryAllByRole('heading')).toHaveLength(0)
-    expect(navLink(nav, '/')).toHaveAttribute('aria-current', 'page')
+    expect(navLink(nav, '/practice')).toHaveAttribute('aria-current', 'page')
   })
 })
 
@@ -336,7 +322,7 @@ describe('AppShell workspace persistence', () => {
     const tabId = workspaceStore.getSnapshot().layout.panes.pane_1!.tabs[0]!.tabId
 
     // 切换到首页，工作区隐藏但状态保留。
-    fireEvent.click(screen.getByRole('link', { name: '开始新学习' }))
+    fireEvent.click(screen.getByRole('link', { name: '今天' }))
     expect(screen.getByTestId('workspace-shell')).toHaveAttribute('hidden')
     // Store state lives outside the route: pane + tab survive the navigation.
     expect(workspaceStore.getSnapshot().layout.panes.pane_1!.activeTabId).toBe(tabId)
@@ -502,14 +488,14 @@ describe('Batch 2 Desktop Shell shortcuts, half-screen, blur & unified Icon', ()
     expect(shell).toHaveStyle('--shell-sidebar-width: 48px')
     expect(localStorage.getItem('zhifan.chrome.layout:v1')).toBeNull()
 
-    // Widening back restores expanded 220px sidebar
+    // Widening back restores expanded 212px sidebar
     act(() => {
       Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1200, writable: true })
       window.dispatchEvent(new Event('resize'))
     })
     expect(shell).not.toHaveAttribute('data-half-screen')
     expect(shell).toHaveAttribute('data-sidebar', 'expanded')
-    expect(shell).toHaveStyle('--shell-sidebar-width: 220px')
+    expect(shell).toHaveStyle('--shell-sidebar-width: 212px')
   })
 
   it('tracks window blur/focus via data-window-focused and uses 18px/1.5px unified <Icon /> in shell chrome', () => {

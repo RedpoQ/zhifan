@@ -1,5 +1,5 @@
 /*
- * 本地离线字体栈（零 CDN，严格遵守 Tauri CSP `font-src 'self'`）：
+ * 本地离线字体栈（零 CDN，严格遵守 桌面端 CSP `font-src 'self'`）：
  * 1. `Geist`（@fontsource/geist，SIL OFL 1.1）：负责英文、数字与界面标签（400/500/600/700）。
  * 2. `Geist Mono`（@fontsource/geist-mono，SIL OFL 1.1）：负责代码块、命令行与等宽元数据（400/500）。
  * 3. `Noto Sans SC`（SIL OFL 1.1，许可证见 `assets/fonts/OFL.txt`）：本地打包中文基础回退字体。
@@ -33,6 +33,16 @@
   font-weight: 400;
   font-display: swap;
   src: url('../assets/fonts/noto-sans-sc-chinese-simplified-400-normal.woff2') format('woff2');
+  unicode-range: U+2E80-2EFF, U+3000-303F, U+3400-4DBF, U+4E00-9FFF, U+F900-FAFF,
+    U+FE30-FE4F, U+FF00-FFEF;
+}
+
+@font-face {
+  font-family: 'Noto Sans SC';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url('../assets/fonts/noto-sans-sc-chinese-simplified-500-normal.woff2') format('woff2');
   unicode-range: U+2E80-2EFF, U+3000-303F, U+3400-4DBF, U+4E00-9FFF, U+F900-FAFF,
     U+FE30-FE4F, U+FF00-FFEF;
 }

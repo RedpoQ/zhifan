@@ -1,24 +1,12 @@
-import { useState } from 'react'
-import { Check, CheckCircle2, RotateCcw } from 'lucide-react'
-
 import { AgentProviderSettings } from '@/components/settings/agent-provider/AgentProviderSettings'
 import { BackupsCard } from '@/components/settings/BackupsCard'
+import { GeneralSettings } from '@/components/settings/GeneralSettings'
 import { LocalServiceDiagnostics } from '@/components/settings/LocalServiceDiagnostics'
-import { Button } from '@/components/ui/button'
-import { Icon } from '@/components/ui/icon'
 import { PageHeader } from '@/components/ui/page-header'
 import { SURFACE_SECTION } from '@/components/ui/surface'
 import { CARD_TITLE, SUBSECTION_TITLE } from '@/components/ui/typography'
-import { resetChromeLayout, useChromeLayout } from '@/lib/chrome/layout-preferences'
-import { commandPaletteShortcutLabel } from '@/lib/chrome/shell-layout'
-import {
-  setThemePreference,
-  THEME_OPTIONS,
-  useThemePreference,
-} from '@/lib/chrome/theme-preferences'
 import { useActiveSettingsSection } from '@/lib/chrome/use-settings-section'
 import { navLabelForId } from '@/lib/routes'
-import { cn } from '@/lib/utils'
 import { APP_DISPLAY_VERSION } from '@/lib/version'
 
 const SECTION = 'scroll-mt-24 space-y-6'
@@ -30,139 +18,14 @@ const DESCRIPTION = 'text-sm leading-relaxed text-[var(--secondary)]'
  * 内部 id 与锚点偏移保留，兼容 ?tab= 与 #hash 深链。
  */
 export function SettingsPage() {
-  const [layoutReset, setLayoutReset] = useState(false)
   const activeSection = useActiveSettingsSection()
-  const layout = useChromeLayout()
-  const theme = useThemePreference()
-  const shortcutLabel = commandPaletteShortcutLabel()
+  if (activeSection === 'settings-appearance') {
+    return <div data-testid="settings-page"><GeneralSettings /></div>
+  }
 
   return (
     <div className="space-y-8" data-testid="settings-page">
       <PageHeader title={navLabelForId('settings')} />
-
-      {activeSection === 'settings-appearance' ? (
-        <section id="settings-appearance" aria-labelledby="settings-appearance-heading" className={SECTION}>
-          <h2 id="settings-appearance-heading" className={CARD_TITLE}>通用</h2>
-
-          <div className={`${SURFACE_SECTION} space-y-4 p-6 sm:p-8`}>
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div className="max-w-[65ch] space-y-2">
-                <h3 className={SUBSECTION_TITLE}>工作台布局</h3>
-                <p className={DESCRIPTION}>
-                  侧栏与右侧 AI 教练面板状态保存在本机；在工作台拖动分隔线可调宽，双击恢复默认。
-                </p>
-              </div>
-              <Button
-                variant="secondary"
-                onClick={() => {
-                  resetChromeLayout()
-                  setLayoutReset(true)
-                }}
-              >
-                <Icon icon={RotateCcw} />
-                恢复默认布局
-              </Button>
-            </div>
-
-            <dl className="flex flex-wrap gap-2 pt-1 text-xs">
-              <div className="inline-flex items-center gap-2 rounded-full border border-[var(--border)] bg-[var(--surface-soft)] px-3 py-1">
-                <dt className="text-[var(--muted)]">左侧栏</dt>
-                <dd className="font-medium text-[var(--ink)]">
-                  {layout.sidebarCollapsed ? '已收起' : '已展开'}
-                </dd>
-              </div>
-              <div className="inline-flex items-center gap-2 rounded-full border border-[var(--border)] bg-[var(--surface-soft)] px-3 py-1">
-                <dt className="text-[var(--muted)]">右侧 AI 教练</dt>
-                <dd className="font-medium text-[var(--ink)]">
-                  {layout.agentOpen ? '已打开' : '已关闭'}
-                </dd>
-              </div>
-            </dl>
-
-            {layoutReset ? (
-              <p
-                role="status"
-                data-testid="layout-reset-notice"
-                className="flex items-start gap-2 rounded-control border border-[var(--border)] bg-[var(--success-bg)] px-3 py-2 text-xs leading-relaxed text-[var(--success-text)]"
-              >
-                <Icon icon={CheckCircle2} className="shrink-0" />
-                <span>
-                  已恢复默认布局：侧栏与 AI 教练面板的宽度、折叠与开合都回到默认值。资料、笔记与复习记录不受影响。
-                </span>
-              </p>
-            ) : null}
-          </div>
-
-          <div className={`${SURFACE_SECTION} divide-y divide-[var(--border-soft)] px-6 py-2 text-sm sm:px-8`}>
-            <div className="space-y-4 py-4">
-              <div>
-                <h3 className={SUBSECTION_TITLE}>外观主题</h3>
-                <p className="mt-1 text-xs text-[var(--secondary)]">
-                  选择低对比阅读配色并保存在本机（也可按 {shortcutLabel} 快速切换）。
-                </p>
-              </div>
-              <div
-                role="radiogroup"
-                aria-label="外观主题"
-                className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3"
-              >
-                {THEME_OPTIONS.map((option) => {
-                  const selected = theme === option.id
-                  return (
-                    <button
-                      key={option.id}
-                      type="button"
-                      role="radio"
-                      aria-checked={selected}
-                      data-testid={`theme-option-${option.id}`}
-                      onClick={() => setThemePreference(option.id)}
-                      className={cn(
-                        'flex items-center gap-3 rounded-card border px-3 py-3 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]',
-                        selected
-                          ? 'border-[var(--primary)] bg-[var(--brand-blue-soft)]'
-                          : 'border-[var(--border)] bg-[var(--panel-bg)] hover:border-[var(--border-strong)] hover:bg-[var(--state-hover)]',
-                      )}
-                    >
-                      <span
-                        aria-hidden="true"
-                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-control border border-[var(--border)]"
-                        style={{ backgroundColor: option.swatches.bg }}
-                      >
-                        <span
-                          className="flex h-5 w-5 items-center justify-center rounded-[4px] border border-[var(--border)]"
-                          style={{ backgroundColor: option.swatches.panel }}
-                        >
-                          <span
-                            className="h-2 w-2 rounded-full"
-                            style={{ backgroundColor: option.swatches.accent }}
-                          />
-                        </span>
-                      </span>
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-sm font-medium text-[var(--ink)]">
-                          {option.label}
-                        </span>
-                        <span className="block truncate text-xs text-[var(--secondary)]">
-                          {option.description}
-                        </span>
-                      </span>
-                      {selected ? (
-                        <Icon icon={Check} className="shrink-0 text-[var(--primary)]" />
-                      ) : null}
-                    </button>
-                  )
-                })}
-              </div>
-            </div>
-            <div className="flex flex-wrap items-center justify-between gap-2 py-3 text-xs">
-              <span className="font-medium text-[var(--ink)]">界面语言</span>
-              <p data-testid="interface-language" className="text-[var(--secondary)]">
-                简体中文（当前版本唯一语言）
-              </p>
-            </div>
-          </div>
-        </section>
-      ) : null}
 
       {activeSection === 'settings-learning' ? (
         <section id="settings-learning" aria-labelledby="settings-learning-heading" className={SECTION}>

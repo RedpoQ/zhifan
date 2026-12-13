@@ -17,7 +17,7 @@ type PageHeaderProps = {
  *
  * 之前 h1 有两套规格并存（`text-[1.8rem]` 28.8/600 与 `text-2xl font-bold` 24/700），
  * 说明行高跨页 20/24/28px 三种。这里统一成一套标度：
- * - 标题 `text-3xl`（30px / 600 / 42px），与 `tokens.css` 的 `--text-3xl` 对齐；
+ * - 标题 `text-2xl`（24px / 600 / 32px），与 `tokens.css` 的 `--text-2xl` 对齐；
  * - 说明 `text-sm`（14 / 20px）且行宽上限 3xl 容器，避免长到 80 字符以上。
  *
  * 只负责标题层级与间距，不接管页面内容；计数、分区锚点等放进 `children`。
@@ -27,7 +27,7 @@ export function PageHeader({ title, description, actions, children, className }:
   return (
     <header className={cn('space-y-2 pb-1', className)}>
       <div className="flex flex-wrap items-end justify-between gap-3">
-        <h1 className="text-3xl font-semibold tracking-tight text-balance text-[var(--ink)]">{title}</h1>
+        <h1 className="text-2xl font-semibold tracking-tight text-balance text-[var(--ink)]">{title}</h1>
         {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
       </div>
       {description ? <p className="max-w-3xl text-sm leading-relaxed text-[var(--secondary)]">{description}</p> : null}

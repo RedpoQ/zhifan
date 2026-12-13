@@ -134,7 +134,8 @@
 | 主题 | 裁决结论（按日期） | 依据 |
 | --- | --- | --- |
 | 独立审查触发条件 | 采纳 [REVIEW_POLICY.md](REVIEW_POLICY.md) §2（默认不派，按需触发），同步更新 [AGENTS.md](../AGENTS.md) §Review | [DECISIONS.md](DECISIONS.md) |
-| 一级导航形态 | 采纳单一学习线程入口（「开始新学习」→ `/`），取消四项一级导航硬约束，同步更新 [PRD.md](PRD.md) §5 与 [UX_BASELINE.md](UX_BASELINE.md)；`/` 打开后的内容形态另见 §7.2 | [DECISIONS.md](DECISIONS.md) |
+| 一级导航形态 | 2026-12-13 确认桌面四个入口「今天 / 资料 / 练习 / 笔记」，目标、导入和章节树收进「资料」。见 [PRD.md](PRD.md) §5 与 [UX_BASELINE.md](UX_BASELINE.md) | [DECISIONS.md](DECISIONS.md) |
+| `/` 入口内容形态 | 2026-12-13 确认默认首页为「今天」，学习工作区保留在 `/threads/:threadId` | [PRD.md](PRD.md) §5、[UX_BASELINE.md](UX_BASELINE.md) |
 | 无模型学习的产品地位 | 采纳 `DEF-07` 与 [`ADR-ai-native-single-track`](decisions/ADR-ai-native-single-track.md)：只维护一条 AI 原生学习主线，取消无模型独立学习闭环承诺；确定性能力保留，入口与测试契约收敛在 `#278`（2026-11-30） | [DECISIONS.md](DECISIONS.md) |
 | 交互基准（原 issue `#133` 三栏定版） | 2026-11-29 裁决为 `state:归档候选`：旧三栏方案会推翻已合并的 #237，现行交互以 #216 A2 单视图三态为准 | [DECISIONS.md](DECISIONS.md) 2026-11-29 第 9 条 |
 | 主动教学与长期适配 | 2026-12-08 裁决；产品定义看 [PRODUCT_DEFINITION](PRODUCT_DEFINITION.md)，行为看 [PRD](PRD.md) §3.5，证据语义看 [LEARNING_MODEL_V1](LEARNING_MODEL_V1.md)；实现边界另见 §7.2 | [DECISIONS.md](DECISIONS.md) |
@@ -144,7 +145,6 @@
 
 | 主题 | 双方 | 临时处置 |
 | --- | --- | --- |
-| `/` 入口内容形态 | [PRD.md](PRD.md) §5「主入口直接进入共享学习线程工作区（`/`）」↔ 实现：`/` 是今日学习台，线程工作区在 `/threads/:threadId`（#223 合并后，见 [CURRENT_PRODUCT_SCOPE.md](CURRENT_PRODUCT_SCOPE.md) §3） | 按实现读代码、按 PRD 引用产品承诺；差异正文只在 [UX_BASELINE.md](UX_BASELINE.md) 入口小节，两侧都不当新规范 |
 | 正式 Policy 的最终去留与 Exam/Mastery 是否参与选择 | [正式 Policy 合同](DETERMINISTIC_POLICY_CONTRACT.md) 保留限定路径 | 暂冻结扩展、不接管日常教学；现行正式选择不受模式影响。 |
 | 长期复习的目标身份、评级与开放题自评 | [学习模型](LEARNING_MODEL_V1.md#review-and-retention-boundary) | 保留 FSRS 与现行合同；待真实验证，不预定以整线程或新实体为目标。 |
 | 背景复用授权、跨线程原文、压缩与长期整理 | [学习模型：长期适配](LEARNING_MODEL_V1.md#131-longitudinal-teaching-adaptation-product-semantics-2026-12-08) / [长期记忆专项草案](architecture/LONGTERM_MEMORY_CONTRACT.md) | 先用现有恢复与 M1；新增机制、范围及教学收益待验证。 |

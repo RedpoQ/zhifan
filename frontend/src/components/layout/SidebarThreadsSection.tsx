@@ -22,13 +22,14 @@ import {
   type StudyThreadSummary,
 } from '@/lib/clients/study-threads'
 import { WORKSPACE_PATH, documentSectionReadingPath, studyThreadPath } from '@/lib/routes'
-import { setRecentThreadsForPalette } from '@/lib/chrome/palette-recent-cache'
+import { isDueThread, publishRecentThreads } from '@/lib/chrome/palette-recent-cache'
 import {
   readSidebarMapExpansion,
   writeSidebarMapExpansion,
 } from '@/lib/sidebar-map-preferences'
 import {
   releaseStatePresentation,
+  subscribeUnitReleaseChanged,
   useUnitReleases,
   type BoundUnitReleaseRead,
   type UnitReleaseReads,
@@ -73,12 +74,6 @@ function projectReleaseText(units: LearningUnitResponse[], reads: UnitReleaseRea
     (read) => read.status === 'ready' && read.release.state === 'released',
   ).length
   return `已释放 ${released}/${units.length}`
-}
-
-function isDueThread(thread: StudyThreadSummary | undefined): boolean {
-  if (!thread?.schedule?.dueAt) return false
-  const ts = Date.parse(thread.schedule.dueAt)
-  return !Number.isNaN(ts) && ts <= Date.now()
 }
 
 function isDueUnit(unit: LearningUnitResponse, linkedThread: StudyThreadSummary | undefined): boolean {
@@ -156,13 +151,7 @@ function ThreadsFanout({
 
       setCourses(unitResults)
       setThreads(threadsRes.threads)
-      setRecentThreadsForPalette(
-        threadsRes.threads.map((thread) => ({
-          id: thread.id,
-          title: (thread.title && thread.title.trim()) || thread.problemStatement,
-          subtitle: thread.checkpointSummary ?? undefined,
-        })),
-      )
+      publishRecentThreads(threadsRes.threads)
       setExpandedDocs((prev) => {
         const next = { ...prev }
         for (const c of unitResults) {
@@ -190,6 +179,21 @@ function ThreadsFanout({
       unsubscribe()
     }
   }, [refresh, refreshNonce])
+
+  // 到期数来自章节列表。作答后只重读对应资料，保留独立的线程排期和其余章节。
+  useEffect(() => subscribeUnitReleaseChanged((unitId) => {
+    const course = courses.find((item) => item.units.some((unit) => unit.id === unitId))
+    if (!course) return
+    void getLearningUnits(course.document.id).then(({ units }) => {
+      const updated = units.find((unit) => unit.id === unitId)
+      if (!updated) return
+      setCourses((current) => current.map((item) => item.document.id === course.document.id
+        ? { ...item, units: item.units.map((unit) => unit.id === unitId ? updated : unit) }
+        : item))
+    }).catch(() => {
+      // 刷新失败时保留最近一次读数，不能据此清空待复查提示。
+    })
+  }), [courses])
 
   useEffect(() => {
     if (!confirmingHideUnitId) return
@@ -701,7 +705,7 @@ function ThreadsFanout({
 
         {loaded && !hasAnyItem && (
           <p className="px-2 py-3 text-xs leading-relaxed text-[var(--secondary)]">
-            还没有任何学习内容，点击上方「导入 / 新建」开始学习。
+            还没有任何学习内容，点击上方「导入资料」开始学习。
           </p>
         )}
 

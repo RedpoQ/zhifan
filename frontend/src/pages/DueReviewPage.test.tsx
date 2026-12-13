@@ -1,8 +1,9 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { createDueRecall, submitAnswer } from '@/lib/api'
+import { publishReviewCount, resetPaletteRecentCache, useReviewCount } from '@/lib/chrome/palette-recent-cache'
 import { notifyUnitReleaseChanged } from '@/lib/study-thread/release-badge'
 import { generateDueReviewVariant, getDueReviewTarget, getTodayReviews, type DueReviewTarget } from '@/lib/clients/release'
 import { DueReviewPage } from './DueReviewPage'
@@ -88,6 +89,7 @@ function renderPage() {
 }
 
 beforeEach(() => {
+  resetPaletteRecentCache()
   vi.clearAllMocks()
   getTargetMock.mockImplementation((cardId: string) => Promise.resolve(
     target({ cardId, unitTitle: cardId === 'card-2' ? '第二张卡' : '水的沸点' }),
@@ -121,7 +123,8 @@ describe('DueReviewPage', () => {
     )
     await waitFor(() => expect(screen.getByTestId('due-review-phase')).toHaveAttribute('data-phase', 'feedback'))
     expect(screen.getByTestId('due-review-verdict')).toHaveTextContent('正确')
-    expect(screen.getByTestId('due-review-remaining')).toHaveTextContent('今日待复习 0 项')
+    expect(await screen.findByTestId('due-review-remaining')).toHaveTextContent('本轮剩余 0 张卡')
+    expect(screen.getByText('本轮到期卡已完成')).toBeInTheDocument()
     expect(getQueueMock).toHaveBeenCalledTimes(1)
   })
 
@@ -135,9 +138,74 @@ describe('DueReviewPage', () => {
 
     await waitFor(() => expect(screen.getByTestId('due-review-phase')).toHaveAttribute('data-phase', 'feedback'))
     expect(screen.getByTestId('due-review-verdict')).toHaveTextContent('正确')
-    expect(screen.getByTestId('due-review-queue-error')).toHaveTextContent('作答已保存')
+    expect(await screen.findByTestId('due-review-queue-error')).toHaveTextContent('作答已保存')
     expect(screen.queryByText('提交失败')).not.toBeInTheDocument()
     expect(screen.queryByTestId('due-review-remaining')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '重试读取' }))
+    expect(await screen.findByText('本轮到期卡已完成')).toBeInTheDocument()
+    expect(getQueueMock).toHaveBeenCalledTimes(2)
+    expect(submitMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('retains other review items across a failed queue refresh without resubmitting the answer', async () => {
+    publishReviewCount(2, 1)
+    const { result } = renderHook(useReviewCount)
+    expect(result.current).toBe(3)
+    getQueueMock.mockRejectedValueOnce(new Error('队列不可达')).mockResolvedValueOnce({
+      items: [{ ...target({ cardId: 'card-2', unitTitle: '第二张卡' }), coverage: null }],
+      remainingToday: 1, deferredReason: null,
+    })
+    renderPage()
+    fireEvent.change(await screen.findByLabelText('你的答案'), { target: { value: '正确' } })
+    fireEvent.click(screen.getByRole('button', { name: '提交答案' }))
+    const retry = await screen.findByRole('button', { name: '重试读取' })
+    expect(result.current).toBeNull()
+    fireEvent.click(retry)
+    expect(await screen.findByTestId('due-review-remaining')).toHaveTextContent('本轮剩余 1 张卡')
+    expect(result.current).toBe(2)
+    expect(submitMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('uses the refreshed queue, resets the answer, then distinguishes the daily limit from all work being done', async () => {
+    getQueueMock.mockResolvedValueOnce({
+      items: [{ ...target({ cardId: 'card-2', unitTitle: '第二张卡' }), coverage: null }],
+      remainingToday: 1, deferredReason: null,
+    }).mockResolvedValueOnce({ items: [], remainingToday: 0, deferredReason: 'daily_limit' })
+    const { result } = renderHook(useReviewCount)
+    renderPage()
+    const first = await screen.findByLabelText('你的答案')
+    fireEvent.change(first, { target: { value: '正确' } })
+    fireEvent.keyDown(first, { key: 'Enter', ctrlKey: true, isComposing: true })
+    expect(submitMock).not.toHaveBeenCalled()
+    fireEvent.keyDown(first, { key: 'Enter', ctrlKey: true })
+    const next = await screen.findByRole('link', { name: '下一张' })
+    expect(next).toHaveAttribute('href', '/review/due/card-2')
+    // 从深链进入时还没有完整的首页汇总，不能把到期卡数当作全局总数。
+    expect(result.current).toBeNull()
+    expect(screen.getByTestId('due-review-verdict')).toHaveTextContent('正确')
+    fireEvent.click(next)
+    const second = await screen.findByLabelText('你的答案')
+    expect(second).toHaveValue('')
+    expect(screen.getByRole('heading', { name: '第二张卡' })).toBeInTheDocument()
+    fireEvent.change(second, { target: { value: '错误' } })
+    fireEvent.click(screen.getByRole('button', { name: '提交答案' }))
+    expect(await screen.findByText('已达到今日复习上限')).toBeInTheDocument()
+    expect(screen.queryByText('本轮到期卡已完成')).not.toBeInTheDocument()
+    expect(screen.getByTestId('due-review-remaining')).toHaveTextContent('部分项目已延后')
+    expect(screen.queryByRole('link', { name: '下一张' })).not.toBeInTheDocument()
+    expect(submitMock.mock.calls[1][5]).toMatchObject({ cardId: 'card-2' })
+    fireEvent.click(screen.getByRole('link', { name: '回到今天' }))
+    expect(await screen.findByText('今日学习台')).toBeInTheDocument()
+  })
+
+  it('does not link back to the just answered card when it is still due', async () => {
+    getQueueMock.mockResolvedValue({ items: [{ ...target(), coverage: null }], remainingToday: 1, deferredReason: null })
+    renderPage()
+    fireEvent.change(await screen.findByLabelText('你的答案'), { target: { value: '正确' } })
+    fireEvent.click(screen.getByRole('button', { name: '提交答案' }))
+    expect(await screen.findByText('这张卡仍在复习队列中')).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: '下一张' })).not.toBeInTheDocument()
+    expect(screen.queryByText('本轮到期卡已完成')).not.toBeInTheDocument()
   })
 
   it('uses one idempotency key for rapid repeated clicks', async () => {

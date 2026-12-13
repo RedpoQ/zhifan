@@ -9,6 +9,7 @@ import { SectionReadingPage } from '@/pages/SectionReadingPage'
 import { DueReviewPage } from '@/pages/DueReviewPage'
 import { TodayDeskPage } from '@/pages/TodayDeskPage'
 import { CoachNowPage } from '@/pages/CoachNowPage'
+import { MaterialsPage, PracticePage } from '@/pages/StudyCollections'
 import { UploadPage } from '@/pages/UploadPage'
 import {
   AnalysisPage,
@@ -50,6 +51,8 @@ export function createAppRoutes(): RouteObject[] {
       element: <AppShell />,
       children: [
         { index: true, element: <TodayDeskPage /> },
+        { path: 'materials', element: <MaterialsPage /> },
+        { path: 'practice', element: <PracticePage /> },
         { path: 'goals', element: <GoalsPage /> },
         // 目标详情深链：身份只来自 URL 的 goalId（不是第五个导航项）。
         { path: 'goals/:goalId', element: <GoalsPage /> },

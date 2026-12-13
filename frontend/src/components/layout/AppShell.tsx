@@ -154,6 +154,7 @@ export function AppShell() {
     ? (workspaceState.layout.panes[workspaceState.focusedPaneId] ?? null)
     : null
   const isThreadDetail = pathname.startsWith('/threads/')
+  const collection = ['/', '/materials', '/practice', '/notes'].includes(pathname)
   const isFullWidthPage =
     isStudy || showsWorkspace || isThreadDetail || pathname.startsWith('/analysis') || pathname.startsWith('/weakness')
   const collapsed = layout.sidebarCollapsed || (isHalfScreen && !halfScreenManualExpand)
@@ -324,7 +325,7 @@ export function AppShell() {
   return (
     <div
       ref={shellRef}
-      className="app-shell flex h-dvh overflow-hidden bg-[var(--app-bg)] text-[var(--on-surface)] antialiased"
+      className="app-shell flex h-dvh overflow-hidden bg-[var(--desk-canvas,var(--app-bg))] text-[var(--on-surface)] antialiased"
       data-sidebar={collapsed ? 'collapsed' : 'expanded'}
       data-agent={agentOpen ? 'open' : 'closed'}
       data-study={isStudy}
@@ -367,18 +368,13 @@ export function AppShell() {
                     variant="ghost"
                     aria-label="快速跳转"
                     title={`快速跳转（${commandPaletteShortcutLabel()}）`}
-                    className={
-                      isHalfScreen
-                        ? 'h-8 min-h-8 gap-1 border border-[var(--border)] bg-[var(--surface)] px-2 text-xs text-[var(--secondary)] hover:border-[var(--border-strong)] hover:bg-[var(--state-hover)] hover:text-[var(--ink)]'
-                        : 'h-8 min-h-8 gap-2 border border-[var(--border)] bg-[var(--surface)] px-2 text-xs text-[var(--secondary)] hover:border-[var(--border-strong)] hover:bg-[var(--state-hover)] hover:text-[var(--ink)]'
-                    }
+                    className="h-8 min-h-8 gap-2 px-2 text-xs font-normal text-[var(--secondary)]"
                     onClick={() => setPaletteOpen(true)}
                   >
-                    <Icon icon={Search} className="h-5 w-5" />
-                    {isHalfScreen ? null : <span className="hidden sm:inline">跳转</span>}
+                    <Icon icon={Search} className="size-4" iconClassName="size-4" />
                     <kbd
                       data-testid="command-palette-shortcut"
-                      className="hidden rounded-control border border-[var(--border)] bg-[var(--panel-bg)] px-1 text-xs font-normal text-[var(--outline)] sm:inline"
+                      className="hidden text-xs font-normal text-[var(--secondary)] sm:inline"
                     >
                       {commandPaletteShortcutLabel()}
                     </kbd>
@@ -396,7 +392,9 @@ export function AppShell() {
                 tabIndex={-1}
                 className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto"
               >
-                {isFullWidthPage ? <Outlet /> : <div className="mx-auto w-full max-w-[1360px] px-6 pb-12 pt-8 lg:px-10"><Outlet /></div>}
+                {isFullWidthPage ? <Outlet /> : <div className={collection
+                  ? 'mx-auto w-full max-w-[800px] px-5 pt-3 pb-16 md:px-8'
+                  : 'mx-auto w-full max-w-[1360px] px-6 pb-12 pt-8 lg:px-10'}><Outlet /></div>}
                 <div
                   hidden={!showsWorkspace}
                   className={showsWorkspace ? 'flex min-h-0 min-w-0 flex-1 flex-col' : 'hidden'}

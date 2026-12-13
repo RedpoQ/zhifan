@@ -9,7 +9,7 @@
  * - `CARD_TITLE`：卡片与分区的标题（h2），16px / 600，字号来自 `--text-card-title`；
  * - `SUBSECTION_TITLE`：一张卡内部的小节标题（h3），14px / 600，与控件层正文同档。
  *
- * 页面标题（h1，30px）不在这里：它是 `components/ui/page-header.tsx` 的
+ * 页面标题（h1，24px）不在这里：它是 `components/ui/page-header.tsx` 的
  * `PageHeader`，页面标题的唯一所有者。
  */
 

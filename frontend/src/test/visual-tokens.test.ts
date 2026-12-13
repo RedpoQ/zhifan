@@ -61,7 +61,7 @@ function stripCustomPropertyCalls(text: string): string {
 
 /**
  * Tailwind 内建色板的类名。只认「调色板名 + 可选浓淡档」这一种形状：
- * `text-sm`、`border-2`、任意值写法（`bg-[var(...)]`）都不匹配。
+ * `text-sm`、`border-2`、任意值写法都不匹配。
  * `white` / `black` 没有浓淡档，其余色板必须带 `-50`…`-950` 才断言。
  */
 const PALETTE_UTILITY =
@@ -210,15 +210,22 @@ describe('visual tokens', () => {
     expect(contrast(secondary!, '#FFFFFF')).toBeGreaterThanOrEqual(4.5)
   })
 
-  it('enforces UI_DESIGN_SPEC.md §2–§3 neutral canvas, #181818/#6A6A6A ink, 4px grid, radii, shadows, local fonts, and Icon spec', () => {
+  it('enforces UI_DESIGN_SPEC.md §2–§3 neutral canvas, #14181F/#5B6472 ink, 4px grid, radii, shadows, local fonts, and Icon spec', () => {
     const appBg = cssColor('app-bg')
     const panelBg = cssColor('panel-bg')
     const ink = cssColor('ink')
     const muted = cssColor('muted')
     expect(appBg?.toUpperCase()).toBe('#F8F8F7')
     expect(appBg?.toUpperCase()).not.toBe('#FFFFFF')
-    expect(ink?.toUpperCase()).toBe('#181818')
-    expect(muted?.toUpperCase()).toBe('#6A6A6A')
+    expect(ink?.toUpperCase()).toBe('#14181F')
+    expect(muted?.toUpperCase()).toBe('#5B6472')
+    for (const surface of ['desk-canvas', 'desk-sidebar']) {
+      const bg = cssColor(surface)
+      expect(bg).not.toBeNull()
+      for (const token of ['ink', 'secondary', 'muted']) {
+        expect(contrast(cssColor(token)!, bg!)).toBeGreaterThanOrEqual(4.5)
+      }
+    }
     expect(contrast(ink!, appBg!)).toBeGreaterThanOrEqual(4.5)
     expect(contrast(muted!, appBg!)).toBeGreaterThanOrEqual(4.5)
     expect(contrast(muted!, panelBg!)).toBeGreaterThanOrEqual(4.5)
@@ -250,6 +257,10 @@ describe('visual tokens', () => {
     expect(fontsCss).toContain('@fontsource/geist/')
     expect(fontsCss).toContain('@fontsource/geist-mono/')
     expect(fontsCss).toContain("font-family: 'Noto Sans SC'")
+    const medium = 'noto-sans-sc-chinese-simplified-500-normal.woff2'
+    const mediumRule = fontsCss.split('@font-face').find((rule) => rule.includes(medium))
+    expect(mediumRule).toMatch(/font-weight:\s*500;/)
+    expect(read('assets/fonts/' + medium).slice(0, 4)).toBe('wOF2')
     expect(fontsCss).not.toMatch(/https?:\/\//i)
 
     const iconSource = stripComments(read('components/ui/icon-spec.ts'))
@@ -261,7 +272,7 @@ describe('visual tokens', () => {
 
   it('card titles come from one token and one class', () => {
     const tokens = read('styles/tokens.css')
-    // V5：卡片标题只有一档（16px / 24px），页面标题 30px、控件正文 14px 各在其位。
+    // V5：卡片标题只有一档（16px / 24px），页面标题 24px、控件正文 14px 各在其位。
     expect(tokens).toMatch(/--text-card-title\s*:\s*16px/)
     expect(tokens).toMatch(/--text-card-title--line-height\s*:\s*24px/)
 

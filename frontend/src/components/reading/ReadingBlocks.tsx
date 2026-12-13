@@ -2,6 +2,7 @@ import { AlertCircle, BookOpen, Layers } from 'lucide-react'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardHeader } from '@/components/ui/card'
+import { useReadingFontSize } from '@/lib/chrome/reading-preferences'
 import type { ReadingBody } from '@/lib/api-types'
 
 type ReadingBlocksProps = {
@@ -10,6 +11,7 @@ type ReadingBlocksProps = {
 }
 
 export function ReadingBlocks({ reading, chunkId }: ReadingBlocksProps) {
+  const fontSize = useReadingFontSize()
   const isChunkMissing =
     Boolean(chunkId) && !reading.blocks.some((b) => b.chunkIds.includes(chunkId as string))
 
@@ -91,8 +93,9 @@ export function ReadingBlocks({ reading, chunkId }: ReadingBlocksProps) {
                 {/* Literal untruncated content */}
                 <div className="relative mt-2 min-w-0 max-w-full rounded-lg bg-[var(--surface-soft)]/50 p-4">
                   <pre
-                    className="min-w-0 max-w-full whitespace-pre-wrap break-words break-all font-sans text-[15px] leading-[1.7] text-[var(--ink)]"
-                    style={{ tabSize: 4 }}
+                    className="min-w-0 max-w-full whitespace-pre-wrap break-words break-all font-sans leading-[var(--leading-reading)] text-[var(--ink)]"
+                    data-testid="reading-source-text"
+                    style={{ tabSize: 4, fontSize }}
                   >
                     {block.text}
                   </pre>

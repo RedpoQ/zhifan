@@ -29,25 +29,25 @@ export interface ThemeOption {
 export const THEME_OPTIONS: readonly ThemeOption[] = [
   {
     id: 'paper',
-    label: '暖纸张',
+    label: '纸白',
     description: '默认柔和中性 · 浅色',
-    swatches: { bg: '#F8F8F7', panel: '#FFFFFF', accent: '#1F4B8F' },
+    swatches: { bg: '#F5F6F8', panel: '#FFFFFF', accent: '#2B4C7E' },
   },
   {
     id: 'clean',
-    label: '素雅纯白',
+    label: '纯白',
     description: '清爽通透 · 浅色',
     swatches: { bg: '#FAFAFA', panel: '#FFFFFF', accent: '#1D4ED8' },
   },
   {
     id: 'sage',
-    label: '护眼浅绿',
+    label: '鼠尾草',
     description: '柔和豆沙绿 · 浅色',
     swatches: { bg: '#F1F5F2', panel: '#FAFDFB', accent: '#1D5E44' },
   },
   {
     id: 'ink',
-    label: '夜读深墨',
+    label: '深色',
     description: '低眩光中性 · 深色',
     swatches: { bg: '#141414', panel: '#1C1C1C', accent: '#7AA2F7' },
   },

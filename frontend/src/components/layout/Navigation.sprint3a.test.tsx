@@ -34,7 +34,7 @@ beforeEach(() => {
  * 冻结的 IA 标签与 `pageTitleForPath` 的输出属于 `lib/routes` 的数据合同
  * （不是某个组件的文案）：期望值在这里各写一次。
  */
-const IA_LABELS = ['开始新学习', '目标'] as const
+const IA_LABELS = ['今天', '资料', '练习', '笔记'] as const
 const IA_SETTINGS_LABEL = '设置'
 const TITLES = {
   home: '今日学习台',
@@ -58,9 +58,9 @@ function renderShell(initialPath = '/') {
 }
 
 describe('Simplified study-thread navigation manifest', () => {
-  it('declares the study-thread trigger and the goals entry in PRIMARY_NAV, settings in footer', () => {
+  it('declares the four desktop sections in PRIMARY_NAV, settings in footer', () => {
     expect(PRIMARY_NAV.map((item) => item.label)).toEqual(IA_LABELS)
-    expect(PRIMARY_NAV.map((item) => item.to)).toEqual(['/', '/goals'])
+    expect(PRIMARY_NAV.map((item) => item.to)).toEqual(['/', '/materials', '/practice', '/notes'])
     expect(PRIMARY_NAV.map((item) => item.id)).not.toContain('learning')
     expect(SETTINGS_NAV.label).toBe(IA_SETTINGS_LABEL)
     expect(SETTINGS_NAV.to).toBe('/settings')
@@ -95,16 +95,15 @@ describe('Simplified study-thread navigation manifest', () => {
   })
 
   describe('Desktop expanded: Main navigation composition', () => {
-    it('renders the study-thread and goals entries in nav, keeping legacy routes and settings out', () => {
+    it('renders the four primary entries in nav, keeping legacy routes and settings out', () => {
       renderShell('/')
       // 主（桌面）导航：外壳侧栏里的那个 nav；按结构定位，不靠 aria-label 措辞。
       const nav = document.querySelector('aside.shell-sidebar nav') as HTMLElement
       const links = within(nav).getAllByRole('link')
 
-      expect(links).toHaveLength(2)
+      expect(links).toHaveLength(4)
       expect(nav.querySelector('a[href="/"]')).not.toBeNull()
-      // Issue #159：重定向到首页的旧路由不占导航位；目标保留并补回侧栏入口。
-      expect(nav.querySelector('a[href="/goals"]')).not.toBeNull()
+      expect(nav.querySelector('a[href="/goals"]')).toBeNull()
       expect(nav.querySelector('a[href="/overview"]')).toBeNull()
       expect(nav.querySelector('a[href="/review"]')).toBeNull()
       expect(nav.querySelector('a[href="/learning"]')).toBeNull()
@@ -189,7 +188,7 @@ describe('Simplified study-thread navigation manifest', () => {
       fireEvent.click(document.querySelector('button[aria-controls="navigation-dialog"]') as HTMLElement)
       const mobileNav = screen.getByRole('dialog').querySelector('nav') as HTMLElement
       expect(mobileNav.querySelector('a[href^="/weakness"]')).toBeNull()
-      expect(mobileNav.querySelector('a[href="/"]')).toHaveAttribute('aria-current', 'page')
+      expect(mobileNav.querySelector('a[href="/practice"]')).toHaveAttribute('aria-current', 'page')
     })
   })
 
@@ -207,7 +206,7 @@ describe('Simplified study-thread navigation manifest', () => {
       expect(closeBtn).toHaveFocus()
 
       const mobileNav = within(dialog).getByRole('navigation', { name: '窄屏主导航' })
-      expect(within(mobileNav).getAllByRole('link')).toHaveLength(2)
+      expect(within(mobileNav).getAllByRole('link')).toHaveLength(4)
 
       const settingsLink = within(dialog).getByRole('link', { name: '设置' })
       expect(settingsLink).toHaveAttribute('href', '/settings')
@@ -224,7 +223,7 @@ describe('Simplified study-thread navigation manifest', () => {
       expect(trigger).toHaveFocus()
 
       fireEvent.click(trigger)
-      fireEvent.click(within(dialog).getByRole('link', { name: '开始新学习' }))
+      fireEvent.click(within(dialog).getByRole('link', { name: '今天' }))
       expect(dialog).not.toHaveAttribute('open')
     })
   })

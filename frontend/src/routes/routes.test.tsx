@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { GoalsPage } from '@/pages/GoalsPage'
 import { NotesPage } from '@/pages/NotesPage'
 import { ReadingMapAliasPage } from '@/pages/ReadingMapAliasPage'
+import { MaterialsPage, PracticePage } from '@/pages/StudyCollections'
 import { TodayDeskPage } from '@/pages/TodayDeskPage'
 import { UploadPage } from '@/pages/UploadPage'
 import { createAppRoutes } from '@/routes/index'
@@ -12,7 +13,6 @@ import {
   GOAL_DETAIL_PATH,
   PRIMARY_NAV,
   SETTINGS_NAV,
-  UTILITY_NAV,
   goalDetailPath,
   dueReviewPath,
   goalIdFromPath,
@@ -41,6 +41,8 @@ function elementTypeOf(path: string) {
 describe('navigation routes', () => {
   it.each([
     ['/', TodayDeskPage],
+    ['/materials', MaterialsPage],
+    ['/practice', PracticePage],
     ['/goals', GoalsPage],
     ['/notes', NotesPage],
     ['/upload', UploadPage],
@@ -122,17 +124,18 @@ describe('goal detail deep link /goals/:goalId (C2-GOALDETAIL-01)', () => {
   })
 
   it('keeps the minimal primary nav plus the goals entry, while preserving deep links', () => {
-    expect(PRIMARY_NAV.map((item) => item.id)).toEqual(['threads', 'goals'])
-    expect(PRIMARY_NAV.map((item) => item.to)).toEqual(['/', '/goals'])
-    expect(UTILITY_NAV.map((item) => item.to)).toEqual(['/upload', '/notes'])
+    expect(PRIMARY_NAV.map((item) => item.id)).toEqual(['threads', 'materials', 'practice', 'notes'])
+    expect(PRIMARY_NAV.map((item) => item.to)).toEqual(['/', '/materials', '/practice', '/notes'])
+    expect(primaryNavIdForPath('/weakness')).toBe('practice')
+    expect(primaryNavIdForPath('/upload')).toBe('materials')
     expect(PRIMARY_NAV.map((item) => item.to)).not.toContain(GOAL_DETAIL_PATH)
     expect(SETTINGS_NAV.to).toBe('/settings')
 
     expect(primaryNavIdForPath('/')).toBe('threads')
     expect(primaryNavIdForPath('/threads/t-1')).toBe('threads')
-    expect(primaryNavIdForPath('/goals')).toBe('goals')
+    expect(primaryNavIdForPath('/goals')).toBe('materials')
     // 详情深链与列表同属一个分区，侧栏据此高亮。
-    expect(primaryNavIdForPath('/goals/goal-1')).toBe('goals')
+    expect(primaryNavIdForPath('/goals/goal-1')).toBe('materials')
     expect(pageTitleForPath('/')).toBe('今日学习台')
     expect(pageTitleForPath('/threads')).toBe('学习记录')
     expect(pageTitleForPath('/threads/t-1')).toBe('学习工作台')
