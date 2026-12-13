@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { ArrowUpRight, CornerDownLeft, Search } from "lucide-react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { ArrowUpRight, CornerDownLeft } from "lucide-react";
 import { BrandMark } from "./components/BrandMark";
 import { InteractiveVisualsSection } from "./components/InteractiveVisualsSection";
 import { WorkflowVisual, type StepKey } from "./components/WorkflowVisuals";
@@ -17,35 +17,35 @@ interface StepItem {
 const LEARNING_STEPS: StepItem[] = [
   {
     key: "organize",
-    label: "1. 组织",
-    heading: "把厚资料拆成看得见的知识结构图",
+    label: "组织资料",
+    heading: "导入后直接阅读，需要时再整理成学习单元",
     summary:
-      "导入教材、论文或网页摘录，自动切分学习单元并标出前置依赖与当前停靠点，不再在几十页文档里迷路。",
-    boundary: "本地即时运行 · 不调用模型",
+      "支持导入 PDF、Word、Markdown 或 PPT 资料并立即阅读；想系统推进时，再按章节显式整理出学习单元与前置脉络，随时标出当前停靠点。",
+    boundary: "本地解析与阅读 · 教学组织按需触发",
   },
   {
     key: "understand",
-    label: "2. 理解",
-    heading: "把难懂的机制画成图，与原文锚点并排对照",
+    label: "拆解理解",
+    heading: "把难懂的机制画成图，与原文和笔记并排对照",
     summary:
-      "抽象流程直接可视化呈现，读不懂时随时对照原文段落写下自己的改写笔记；AI 提炼只作参考，不替你假装学会。",
-    boundary: "阅读与笔记零模型依赖 · 难点图解按需唤起",
+      "遇到抽象流程或易混概念，教练可以画成图解帮你看清逻辑；你随时写下自己的改写笔记，AI 候选提炼只作参考，不替你假装学会。",
+    boundary: "阅读与笔记本地可用 · 教练图解按需唤起",
   },
   {
     key: "train",
-    label: "3. 训练",
-    heading: "做一道变式题，让 Agent 精准找出你卡在哪里",
+    label: "主动训练",
+    heading: "合上资料试答，让教练帮你定位卡点",
     summary:
-      "合上原文完成无提示作答，Agent 不只判对错，而是直接定位你漏掉的前提、反例或边界条件，避免盲目重读。",
-    boundary: "按需唤起诊断 · 错因自动归档为薄弱项",
+      "不看原文完成无提示作答或变式练习，教练不只给标准答案，而是帮你找出漏掉的前提、反例或边界条件，避免盲目重读。",
+    boundary: "出题与诊断按需调用模型 · 薄弱项留痕可查",
   },
   {
     key: "review",
-    label: "4. 复习",
+    label: "间隔复习",
     heading: "看得见的掌握进度与间隔复查时间轴",
     summary:
-      "薄弱卡点自动收紧复查间隔，连续通过检验则拉长周期。每天打开工作台，3 分钟过完最值得复查的几项。",
-    boundary: "本地确定性排期 · 离线完全可用",
+      "薄弱项自动收紧复查间隔，连续通过检验则拉长周期。每天打开工作台，用几分钟过完今天最值得复查的内容。",
+    boundary: "本地确定性排期 · 离线照常安排",
   },
 ];
 
@@ -69,8 +69,9 @@ const COMPARISON_ROWS = [
 
 const PRODUCT_FACTS = [
   {
-    title: "数据完全留在你的设备上",
-    detail: "不需要注册账号，也不强制把教材和笔记上传云端；随时以标准 Markdown 导出带走。",
+    title: "资料与记录默认保存在本地",
+    detail:
+      "无需注册账号，教材、笔记与学习历史默认存在你的电脑本地；仅在需要教练讲解、出题或诊断时，才按需请求你自行配置的模型服务。",
   },
   {
     title: "不靠打卡和红点制造焦虑",
@@ -78,32 +79,33 @@ const PRODUCT_FACTS = [
   },
   {
     title: "换天打开，直接接回现场",
-    detail: "自动保留上次读到的段落、未解问题和草稿，不再因为中断几天就得从头理一遍。",
+    detail: "自动保留上次的对话、读到的段落、未解问题和草稿，不再因为中断几天就得从头理一遍。",
   },
 ];
 
 const FAQ_ITEMS = [
   {
-    q: "不配置 API 或断网时还能用吗？",
-    a: "可以。资料导入、阅读批注、个人笔记、学习历史和到期复习排期全部在本地直接运行，不消耗任何模型调用。只有在需要深入拆解难点或做边界追问时，才按需调用模型。",
+    q: "没有教材，或者没配置模型时还能用吗？",
+    a: "没有教材完全可以，直接输入一个问题就能开始学习。如果没有配置可用模型，资料阅读、个人笔记、历史记录与已有内容的复习排期仍可本地运行；教练讲解、出题与诊断则会明确提示配置模型，不会伪造结果。",
   },
   {
     q: "我的学习资料和笔记保存在哪里？",
-    a: "默认保存在你自己的电脑本地，不强制上传云端，也不锁死在某一家模型服务里。",
+    a: "默认保存在你自己的电脑本地，不建账号也不强制上传云端；调用云端模型时只发送当前教学所需上下文，你也可以接入自己信任的网关或本地模型。",
   },
   {
     q: "知返最适合什么样的人？",
-    a: "适合考研、考公、专业课备考的大学生，以及需要系统啃下厚书、论文或技术文档的长期自学者。",
+    a: "适合考研、专业课备考的大学生，以及平时从具体问题出发、或需要啃下教材与技术文档的长期自学者。",
   },
   {
     q: "目前支持哪些平台，什么时候能下载体验？",
-    a: "桌面端（Windows / macOS）正在内测打磨核心体验。你可以先在公开反馈页关注更新进度，或留下你最关心的学习场景。",
+    a: "桌面端（优先 Windows）正在内测打磨核心体验。你可以先在公开反馈页关注更新进度，或留下你最关心的学习场景。",
   },
 ];
 
 export default function App() {
   const [scrolled, setScrolled] = useState(false);
   const [activeStep, setActiveStep] = useState<StepKey>("organize");
+  const stepTabRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 18);
@@ -113,6 +115,19 @@ export default function App() {
   }, []);
 
   const currentStep = LEARNING_STEPS.find((s) => s.key === activeStep) ?? LEARNING_STEPS[0];
+
+  const handleStepKeyDown = (e: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    let nextIndex: number | null = null;
+    if (e.key === "ArrowRight") nextIndex = (index + 1) % LEARNING_STEPS.length;
+    else if (e.key === "ArrowLeft") nextIndex = (index - 1 + LEARNING_STEPS.length) % LEARNING_STEPS.length;
+    else if (e.key === "Home") nextIndex = 0;
+    else if (e.key === "End") nextIndex = LEARNING_STEPS.length - 1;
+    if (nextIndex !== null) {
+      e.preventDefault();
+      setActiveStep(LEARNING_STEPS[nextIndex].key);
+      stepTabRefs.current[nextIndex]?.focus();
+    }
+  };
 
   return (
     <div id="top" className="min-h-dvh flex flex-col">
@@ -140,10 +155,10 @@ export default function App() {
 
           <nav className="hidden md:flex items-center gap-7 text-[14px] font-medium" aria-label="主导航">
             <a href="#workflow" className="nav-link">
-              四步闭环
+              如何学习
             </a>
             <a href="#visuals" className="nav-link">
-              交互图解
+              难点图解
             </a>
             <a href="#difference" className="nav-link">
               有什么不同
@@ -172,17 +187,17 @@ export default function App() {
             <h1
               className="m-0 font-bold tracking-[-0.03em] leading-[1.16] heading-balance"
               style={{
-                fontSize: "clamp(2.1rem, 4.2vw, 3.45rem)",
+                fontSize: "clamp(2.05rem, 4.1vw, 3.35rem)",
                 color: "var(--ink)",
               }}
             >
-              把读过的资料，变成真正会用的东西
+              桌面上的学习教练，提问或带资料都能学
             </h1>
             <p
-              className="mx-auto mt-5 mb-0 max-w-[44em] text-[16px] heading-balance"
+              className="mx-auto mt-5 mb-0 max-w-[46em] text-[16px] heading-balance"
               style={{ color: "var(--ink-secondary)" }}
             >
-              安静的个人桌面学习工具。整理资料、写笔记、不看原文试着讲一遍，到期提醒你复查。
+              不必先准备教材。你可以直接问一个问题，也可以带一份资料，两者进入同一个学习工作台——一起拆解难点、主动试答，并按节奏复查。
             </p>
             <div className="mt-7 flex justify-center">
               <a
@@ -237,9 +252,15 @@ export default function App() {
                     </span>
                   </span>
                 </div>
-                <span className="inline-flex items-center gap-1.5 text-[14px]" style={{ color: "var(--ink-muted)" }}>
-                  <Search className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">搜索资料或笔记</span>
+                <span
+                  className="inline-flex items-center px-2.5 py-0.5 rounded-full border text-[13px] font-medium select-none"
+                  style={{
+                    backgroundColor: "var(--surface-subtle)",
+                    borderColor: "var(--border)",
+                    color: "var(--ink-muted)",
+                  }}
+                >
+                  界面示意
                 </span>
               </div>
 
@@ -256,16 +277,18 @@ export default function App() {
                   </p>
                   <div className="flex items-center justify-between gap-4 pt-3 border-t text-[14px]" style={{ borderColor: "var(--border)" }}>
                     <span className="truncate" style={{ color: "var(--ink-muted)" }}>
-                      输入问题，或拖入 PDF / Markdown 资料
+                      直接问一个问题，或拖入 PDF / Markdown 资料
                     </span>
                     <span
-                      className="inline-flex items-center gap-1.5 px-3 py-1 rounded-[8px] font-medium shrink-0"
+                      aria-hidden="true"
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[8px] border text-[13px] font-medium shrink-0 select-none"
                       style={{
-                        backgroundColor: "var(--primary)",
-                        color: "var(--on-primary)",
+                        backgroundColor: "var(--surface)",
+                        borderColor: "var(--border)",
+                        color: "var(--ink-muted)",
                       }}
                     >
-                      <span>开始</span>
+                      <span>回车开始</span>
                       <CornerDownLeft className="w-3.5 h-3.5" />
                     </span>
                   </div>
@@ -336,28 +359,35 @@ export default function App() {
               className="m-0 font-bold tracking-[-0.025em] leading-[1.24] heading-balance"
               style={{ fontSize: "var(--text-heading)", color: "var(--ink)" }}
             >
-              一件事，四步真正学会
+              一次学习可以这样展开
             </h2>
             <p className="mt-3 mb-0 text-[16px]" style={{ color: "var(--ink-secondary)" }}>
-              学习不必被拆散在五六个软件里。知返围绕「组织、理解、训练、复习」四个动作收拢流程，每一步都能随时停下、随时继续。
+              不必按固定顺序走完四步。你可以从一句提问直接开始理解，也可以导入资料按需整理，或打开软件先过一遍到期复查。
             </p>
           </div>
 
           <div
             role="tablist"
-            aria-label="四步学习流程"
-            className="mt-8 inline-grid grid-cols-4 sm:inline-flex p-1 rounded-[12px] border w-full sm:w-auto"
+            aria-label="学习工作台环节"
+            className="mt-8 grid grid-cols-2 sm:inline-flex p-1 rounded-[12px] border w-full sm:w-auto gap-1 sm:gap-0"
             style={{ backgroundColor: "var(--surface-subtle)", borderColor: "var(--border)" }}
           >
-            {LEARNING_STEPS.map((step) => {
+            {LEARNING_STEPS.map((step, index) => {
               const selected = step.key === activeStep;
               return (
                 <button
                   key={step.key}
+                  ref={(el) => {
+                    stepTabRefs.current[index] = el;
+                  }}
+                  id={`workflow-tab-${step.key}`}
                   type="button"
                   role="tab"
                   aria-selected={selected}
+                  aria-controls={`workflow-panel-${step.key}`}
+                  tabIndex={selected ? 0 : -1}
                   onClick={() => setActiveStep(step.key)}
+                  onKeyDown={(e) => handleStepKeyDown(e, index)}
                   className="min-h-[40px] px-3 sm:px-5 rounded-[8px] text-[14px] font-medium whitespace-nowrap cursor-pointer transition-[background-color,color,box-shadow] duration-150"
                   style={{
                     backgroundColor: selected ? "var(--surface)" : "transparent",
@@ -371,7 +401,12 @@ export default function App() {
             })}
           </div>
 
-          <div className="mt-8 grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
+          <div
+            id={`workflow-panel-${activeStep}`}
+            role="tabpanel"
+            aria-labelledby={`workflow-tab-${activeStep}`}
+            className="mt-8 grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center"
+          >
             <div key={`copy-${activeStep}`} className="panel-enter lg:col-span-5 flex flex-col gap-4">
               <h3 className="m-0 text-[16px] font-semibold" style={{ color: "var(--ink)" }}>
                 {currentStep.heading}
@@ -532,10 +567,10 @@ export default function App() {
 
       <footer className="border-t" style={{ backgroundColor: "var(--surface)", borderColor: "var(--border)" }}>
         <div className="mx-auto max-w-[1040px] px-5 sm:px-7 py-6 flex items-center justify-between gap-6 flex-wrap text-[14px]">
-          <span style={{ color: "var(--ink-muted)" }}>知返 Zhifan · 个人主动学习工作台</span>
+          <span style={{ color: "var(--ink-muted)" }}>知返 Zhifan · 桌面学习教练工作台</span>
           <div className="flex items-center gap-6" style={{ color: "var(--ink-secondary)" }}>
             <a href="#workflow" className="hover:underline">
-              四步闭环
+              如何学习
             </a>
             <a href="#difference" className="hover:underline">
               有什么不同

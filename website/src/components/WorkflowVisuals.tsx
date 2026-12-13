@@ -38,16 +38,16 @@ export function WorkflowVisual({ step }: { step: StepKey }) {
 
             {/* Node 1 */}
             <g>
-              <rect x="8" y="24" width="118" height="56" rx="10" fill="var(--surface)" stroke="var(--border)" strokeWidth="1.2" />
+              <rect x="8" y="24" width="118" height="56" rx="10" fill="var(--surface)" stroke="var(--border-strong)" strokeWidth="1.2" />
               <text x="20" y="47" fill="var(--ink)" fontSize="13" fontWeight="600">01 地址空间</text>
-              <text x="20" y="66" fill="var(--verified)" fontSize="11.5">已验证</text>
+              <text x="20" y="66" fill="var(--verified)" fontSize="12">已验证</text>
             </g>
 
             {/* Node 2 */}
             <g>
-              <rect x="178" y="24" width="134" height="56" rx="10" fill="var(--surface)" stroke="var(--border)" strokeWidth="1.2" />
+              <rect x="178" y="24" width="134" height="56" rx="10" fill="var(--surface)" stroke="var(--border-strong)" strokeWidth="1.2" />
               <text x="190" y="47" fill="var(--ink)" fontSize="13" fontWeight="600">02 TLB 与页表</text>
-              <text x="190" y="66" fill="var(--ink-muted)" fontSize="11.5">前置概念 · 已读</text>
+              <text x="190" y="66" fill="var(--ink-secondary)" fontSize="12">前置概念 · 已读</text>
             </g>
 
             {/* Node 3 (Current active node) */}
@@ -55,23 +55,23 @@ export function WorkflowVisual({ step }: { step: StepKey }) {
               <rect x="364" y="24" width="186" height="56" rx="10" fill="var(--surface)" stroke="var(--primary)" strokeWidth="1.8" />
               <circle cx="378" cy="43" r="3.5" fill="var(--primary)" />
               <text x="388" y="47" fill="var(--ink)" fontSize="13" fontWeight="700">03 缺页异常处理</text>
-              <text x="378" y="66" fill="var(--primary)" fontSize="11.5" fontWeight="500">当前停靠 · 3 条原文摘录</text>
+              <text x="378" y="66" fill="var(--primary)" fontSize="12" fontWeight="500">当前停靠 · 3 条原文摘录</text>
             </g>
 
             {/* Node 4 (Weakness / next) */}
             <g>
-              <rect x="364" y="92" width="186" height="48" rx="10" fill="var(--surface)" stroke="var(--border)" strokeWidth="1.2" />
+              <rect x="364" y="92" width="186" height="48" rx="10" fill="var(--surface)" stroke="var(--border-strong)" strokeWidth="1.2" />
               <circle cx="378" cy="116" r="3.5" fill="var(--accent)" />
               <text x="388" y="120" fill="var(--ink)" fontSize="13" fontWeight="600">04 页面置换与脏页</text>
-              <text x="512" y="120" fill="var(--accent)" fontSize="11.5" fontWeight="500">待补</text>
+              <text x="512" y="120" fill="var(--accent)" fontSize="12" fontWeight="500">待补</text>
             </g>
           </svg>
         </div>
 
         <div className="flex items-center justify-between gap-4 text-[14px]" style={{ color: "var(--ink-muted)" }}>
-          <span>已从 62 页教材自动切分章节并建立来源锚点</span>
+          <span>按章节显式整理学习单元并建立来源锚点</span>
           <span className="shrink-0 font-medium" style={{ color: "var(--verified)" }}>
-            0 次模型调用
+            本地确定性运行
           </span>
         </div>
       </div>
@@ -192,7 +192,7 @@ export function WorkflowVisual({ step }: { step: StepKey }) {
         >
           <div className="flex items-center justify-between gap-3 text-[14px]">
             <span className="font-semibold" style={{ color: "var(--accent)" }}>
-              Agent 定位卡点 · 边界条件漏判
+              教练定位卡点 · 边界条件漏判
             </span>
             <span style={{ color: "var(--ink-muted)" }}>非概念遗忘</span>
           </div>
@@ -200,9 +200,9 @@ export function WorkflowVisual({ step }: { step: StepKey }) {
             页面置换主干答对了，但漏掉了<strong>修改位（Dirty Bit）检查</strong>：若被淘汰页已被修改，必须先写回外存再覆盖。
           </p>
           <div className="pt-2 border-t flex items-center justify-between gap-3 text-[14px]" style={{ borderColor: "var(--border)" }}>
-            <span style={{ color: "var(--ink-muted)" }}>已自动归入薄弱项 · 排入 48 小时强化复查</span>
-            <span className="shrink-0 font-medium" style={{ color: "var(--primary)" }}>
-              补做 1 道边界题
+            <span style={{ color: "var(--ink-muted)" }}>可记为薄弱卡点，按需追练一道边界题</span>
+            <span className="shrink-0 text-[13px] font-medium" style={{ color: "var(--ink-secondary)" }}>
+              教练点评示意
             </span>
           </div>
         </div>

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { ChevronLeft, ChevronRight, RotateCcw } from "lucide-react";
 
 type VisualTab = "gradient" | "lru" | "matrix";
@@ -76,6 +76,7 @@ const QUADRANTS: QuadrantItem[] = [
 
 export function InteractiveVisualsSection() {
   const [tab, setTab] = useState<VisualTab>("gradient");
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   // Demo 1 state: Learning rate eta
   const [eta, setEta] = useState<number>(0.28);
@@ -85,6 +86,19 @@ export function InteractiveVisualsSection() {
 
   // Demo 3 state: Active quadrant
   const [quadrant, setQuadrant] = useState<QuadrantKey>("sn");
+
+  const handleTabKeyDown = (e: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    let nextIndex: number | null = null;
+    if (e.key === "ArrowRight") nextIndex = (index + 1) % VISUAL_TABS.length;
+    else if (e.key === "ArrowLeft") nextIndex = (index - 1 + VISUAL_TABS.length) % VISUAL_TABS.length;
+    else if (e.key === "Home") nextIndex = 0;
+    else if (e.key === "End") nextIndex = VISUAL_TABS.length - 1;
+    if (nextIndex !== null) {
+      e.preventDefault();
+      setTab(VISUAL_TABS[nextIndex].key);
+      tabRefs.current[nextIndex]?.focus();
+    }
+  };
 
   // Compute gradient descent trajectory on L(x) = x^2 starting at x0 = -0.85
   const gd = useMemo(() => {
@@ -102,10 +116,34 @@ export function InteractiveVisualsSection() {
 
     const status =
       eta < 0.14
-        ? { label: "步长过小 · 收敛缓慢", color: "var(--primary)", hint: "方向正确，但每次挪动太小，需要极多轮迭代才能接近谷底。" }
-        : eta <= 0.98
-          ? { label: "步长合适 · 稳步收敛", color: "var(--verified)", hint: "几步之内快速逼近最低点，误差稳定下降。" }
-          : { label: "步长过大 · 震荡发散", color: "var(--accent)", hint: "每一步都跨过最低点冲到对岸更高处，误差越更新越大。" };
+        ? {
+            label: "步长过小 · 收敛缓慢",
+            color: "var(--primary)",
+            hint: "方向正确，但每次挪动太小，需要很多轮迭代才能接近谷底。",
+          }
+        : eta <= 0.505
+          ? {
+              label: "步长合适 · 单调稳步收敛",
+              color: "var(--verified)",
+              hint: "在 0 < η ≤ 0.5 区间内不跨过谷底，误差单调稳定下降（η = 0.5 时一步直达最低点）。",
+            }
+          : eta < 0.995
+            ? {
+                label: "步长偏大 · 过冲震荡但仍收敛",
+                color: "var(--primary)",
+                hint: "在 0.5 < η < 1.0 区间内会跨过谷底在两侧来回弹跳，但振幅逐步缩小，最终仍会收敛。",
+              }
+            : eta <= 1.005
+              ? {
+                  label: "临界值 η = 1.0 · 等幅震荡",
+                  color: "var(--accent)",
+                  hint: "恰好落在稳定临界点：每一步跳到对称高度，既不收敛也不发散。",
+                }
+              : {
+                  label: "步长过大（η > 1.0）· 震荡发散",
+                  color: "var(--accent)",
+                  hint: "超过临界值后每一步都冲到对岸更高处，误差越更新越大，无法收敛。",
+                };
 
     return { pts, status };
   }, [eta]);
@@ -143,7 +181,7 @@ export function InteractiveVisualsSection() {
             看不懂文字？直接画成能动手的图
           </h2>
           <p className="mt-3 mb-0 text-[16px]" style={{ color: "var(--ink-secondary)" }}>
-            面对抽象公式、状态机或易混概念，知返不只输出大段文字，而是生成可拖动、可单步推演的交互图解。下面三个例子可以直接上手试。
+            讲不清的抽象机制或易混边界，教练不只输出大段文字，而是生成可操作的交互图解。下面以三个常见难点为例，你可以直接上手试。
           </p>
         </div>
 
@@ -153,15 +191,22 @@ export function InteractiveVisualsSection() {
           className="inline-grid grid-cols-3 sm:inline-flex p-1 rounded-[12px] border shrink-0"
           style={{ backgroundColor: "var(--surface-subtle)", borderColor: "var(--border)" }}
         >
-          {VISUAL_TABS.map((t) => {
+          {VISUAL_TABS.map((t, index) => {
             const active = tab === t.key;
             return (
               <button
                 key={t.key}
+                ref={(el) => {
+                  tabRefs.current[index] = el;
+                }}
+                id={`visual-tab-${t.key}`}
                 type="button"
                 role="tab"
                 aria-selected={active}
+                aria-controls={`visual-panel-${t.key}`}
+                tabIndex={active ? 0 : -1}
                 onClick={() => setTab(t.key)}
+                onKeyDown={(e) => handleTabKeyDown(e, index)}
                 className="min-h-[38px] px-3 sm:px-4 rounded-[8px] text-[14px] font-medium whitespace-nowrap cursor-pointer transition-[background-color,color,box-shadow] duration-150"
                 style={{
                   backgroundColor: active ? "var(--surface)" : "transparent",
@@ -178,6 +223,9 @@ export function InteractiveVisualsSection() {
 
       {/* Unified fixed-height interactive stage (zero layout jump) */}
       <div
+        id={`visual-panel-${tab}`}
+        role="tabpanel"
+        aria-labelledby={`visual-tab-${tab}`}
         className="mt-8 rounded-[18px] border p-5 sm:p-8 min-h-[396px] flex flex-col justify-between"
         style={{ backgroundColor: "var(--surface)", borderColor: "var(--border)" }}
         aria-live="polite"
@@ -204,12 +252,12 @@ export function InteractiveVisualsSection() {
             >
               <svg viewBox="0 0 560 210" className="w-full h-auto block" role="img" aria-label="梯度下降学习率实时曲线图">
                 {/* Subtle grid lines */}
-                <line x1="40" y1="186" x2="520" y2="186" stroke="var(--border-strong)" strokeWidth="1" />
-                <line x1="280" y1="22" x2="280" y2="186" stroke="var(--border)" strokeWidth="1" strokeDasharray="4 4" />
-                <text x="280" y="202" textAnchor="middle" fill="var(--ink-muted)" fontSize="11.5">最优点 w*</text>
+                <line x1="40" y1="186" x2="520" y2="186" stroke="var(--border-strong)" strokeWidth="1.2" />
+                <line x1="280" y1="22" x2="280" y2="186" stroke="var(--border-strong)" strokeWidth="1" strokeDasharray="4 4" />
+                <text x="280" y="203" textAnchor="middle" fill="var(--ink-secondary)" fontSize="12.5" fontWeight="500">最优点 w*</text>
 
                 {/* Loss parabola */}
-                <path d={curvePath} fill="none" stroke="var(--border-strong)" strokeWidth="2" />
+                <path d={curvePath} fill="none" stroke="var(--ink-muted)" strokeWidth="2" />
 
                 {/* Iteration path */}
                 <path
@@ -253,21 +301,23 @@ export function InteractiveVisualsSection() {
                 />
               </label>
 
-              <div className="flex items-center gap-2 shrink-0">
+              <div className="flex items-center gap-2 flex-wrap shrink-0">
                 {[
                   { label: "太小 0.08", val: 0.08 },
-                  { label: "合适 0.28", val: 0.28 },
-                  { label: "过大 1.06", val: 1.06 },
+                  { label: "稳步 0.28", val: 0.28 },
+                  { label: "过冲 0.86", val: 0.86 },
+                  { label: "临界 1.00", val: 1.0 },
+                  { label: "发散 1.06", val: 1.06 },
                 ].map((preset) => (
                   <button
                     key={preset.label}
                     type="button"
                     onClick={() => setEta(preset.val)}
-                    className="px-3 py-1.5 rounded-[8px] border text-[13px] font-medium cursor-pointer transition-colors duration-150"
+                    className="px-2.5 py-1.5 rounded-[8px] border text-[13px] font-medium cursor-pointer transition-colors duration-150"
                     style={{
                       backgroundColor: Math.abs(eta - preset.val) < 0.015 ? "var(--surface-subtle)" : "transparent",
                       borderColor: Math.abs(eta - preset.val) < 0.015 ? "var(--border-strong)" : "var(--border)",
-                      color: "var(--ink-secondary)",
+                      color: Math.abs(eta - preset.val) < 0.015 ? "var(--ink)" : "var(--ink-secondary)",
                     }}
                   >
                     {preset.label}
@@ -342,7 +392,7 @@ export function InteractiveVisualsSection() {
                       <span className="text-[18px] font-bold" style={{ color: val ? "var(--ink)" : "var(--ink-muted)" }}>
                         {val ?? "空"}
                       </span>
-                      <span className="mt-1 text-[12px]" style={{ color: isNewest ? "var(--primary)" : "var(--ink-muted)" }}>
+                      <span className="mt-1 text-[13px]" style={{ color: isNewest ? "var(--primary)" : "var(--ink-secondary)" }}>
                         {slotIdx === 0 ? "最近访问" : slotIdx === 2 ? "最久未用" : "中间位"}
                       </span>
                     </div>
@@ -355,7 +405,7 @@ export function InteractiveVisualsSection() {
                   className="rounded-[10px] border px-4 py-3 text-center shrink-0"
                   style={{ backgroundColor: "var(--surface)", borderColor: "var(--accent)" }}
                 >
-                  <div className="text-[12px] font-medium" style={{ color: "var(--accent)" }}>
+                  <div className="text-[13px] font-medium" style={{ color: "var(--accent)" }}>
                     本步淘汰
                   </div>
                   <div className="text-[18px] font-bold mt-0.5" style={{ color: "var(--accent)" }}>
