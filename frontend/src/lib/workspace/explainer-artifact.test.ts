@@ -115,4 +115,53 @@ describe('不可渲染的输入', () => {
       reason: 'malformed-document',
     })
   })
+
+  it('第一块与 summary 同文时不再单独给出，正文只出现一次', () => {
+    const summary = '导数描述的是某一点的局部变化率。'
+    const decoded = decodeExplainerArtifact({
+      ...INTERACTIVE,
+      document: {
+        complexity: 'static_card',
+        summaryMarkdown: summary,
+        html: '',
+        fallbackBlocks: [
+          { kind: 'markdown', text: summary },
+          { kind: 'steps', text: '1. 平均变化率\n2. 取极限' },
+        ],
+      },
+    })
+    if (!decoded.ok) throw new Error('unexpected failure')
+    expect(decoded.artifact.fallbackBlocks.map((block) => block.text)).toEqual(['1. 平均变化率\n2. 取极限'])
+    expect(decoded.artifact.summaryMarkdown).toBe(summary)
+  })
+
+  it('只有 summary 一块且同文时，正文仍保留在 summaryMarkdown 里', () => {
+    const summary = '只有一段。'
+    const decoded = decodeExplainerArtifact({
+      ...INTERACTIVE,
+      document: {
+        complexity: 'static_card',
+        summaryMarkdown: summary,
+        html: '',
+        fallbackBlocks: [{ kind: 'markdown', text: summary }],
+      },
+    })
+    if (!decoded.ok) throw new Error('unexpected failure')
+    expect(decoded.artifact.fallbackBlocks).toEqual([])
+    expect(decoded.artifact.summaryMarkdown).toBe(summary)
+  })
+
+  it('与 summary 不同的块仍然保留', () => {
+    const decoded = decodeExplainerArtifact({
+      ...INTERACTIVE,
+      document: {
+        complexity: 'static_card',
+        summaryMarkdown: '正文',
+        html: '',
+        fallbackBlocks: [{ kind: 'markdown', text: '另一段完全不同的说明' }],
+      },
+    })
+    if (!decoded.ok) throw new Error('unexpected failure')
+    expect(decoded.artifact.fallbackBlocks).toHaveLength(1)
+  })
 })

@@ -102,7 +102,12 @@ export function decodeExplainerArtifact(raw: unknown): ExplainerDecodeResult {
 
   const html = text(document.html)
   const summaryMarkdown = text(document.summaryMarkdown)
-  const fallbackBlocks = decodeFallbackBlocks(document.fallbackBlocks)
+  // 服务端把 summary 也写进第一个 block，好让 fallbackBlocks 脱离 iframe 也能独立读；
+  // 两个视图都先渲染 summary 再渲染 blocks，原样收下就会同一段话出现两次。
+  const summaryKey = summaryMarkdown.trim()
+  const fallbackBlocks = decodeFallbackBlocks(document.fallbackBlocks).filter(
+    (block) => !(block.kind === 'markdown' && summaryKey !== '' && block.text === summaryKey),
+  )
   if (!html.trim() && !summaryMarkdown.trim() && fallbackBlocks.length === 0) {
     // 三者都没有 = 真的没有内容可显示；不要渲染一个空 iframe 冒充讲解。
     return { ok: false, reason: 'malformed-document', detail: '这次讲解没有可显示的内容' }
