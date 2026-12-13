@@ -2296,6 +2296,10 @@ print("providers=0 active=NULL")
         }) -TimeoutMs 120000
     Set-Content -Path (Join-Path $stage 'evidence\nomaterial-objective.json') -Value $objective.body -Encoding utf8
     $record.objectiveId = [string](Get-Prop $objective.json 'id')
+    # The thread route answers with the sealed version nested under its own key.
+    if ($record.objectiveId -eq '') {
+      $record.objectiveId = [string](Get-Prop (Get-Prop $objective.json 'objectiveVersion') 'id')
+    }
     Add-Check 'no-material-objective-sealed-on-thread' `
       (($objective.status -eq 201 -or $objective.status -eq 200) -and $record.objectiveId -ne '') `
       "status=$($objective.status) objectiveVersionId=$($record.objectiveId) body_head=$($objective.body.Substring(0, [Math]::Min(140, $objective.body.Length)))"
