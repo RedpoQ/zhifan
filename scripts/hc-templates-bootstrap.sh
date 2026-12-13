@@ -16,7 +16,7 @@ repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 src="$repo_root/herdr/templates"
 dry_run=0
 case "${1:-}" in
-  "") ;;
+  "") [ "$#" -eq 0 ] || { echo "hc-templates: empty argument" >&2; exit 2; } ;;
   --dry-run) dry_run=1 ;;
   *) echo "hc-templates: unknown argument '$1' (only --dry-run exists)" >&2; exit 2 ;;
 esac
@@ -57,6 +57,16 @@ echo "hc-templates: source $src"
 for target in "${targets[@]}"; do
   if [ "$dry_run" = 1 ]; then
     echo "would install into $target"
+    for file in "$src"/*.md; do
+      name="$(basename "$file")"
+      if [ ! -e "$target/$name" ]; then
+        echo "  + $name"
+      elif cmp -s "$file" "$target/$name"; then
+        echo "  = $name"
+      else
+        echo "  ~ $name (would be replaced; the current file is kept as a backup)"
+      fi
+    done
     continue
   fi
   mkdir -p "$target"
@@ -65,11 +75,14 @@ for target in "${targets[@]}"; do
     if cmp -s "$file" "$target/$name"; then
       echo "  = $name"
     elif [ -f "$target/$name" ]; then
-      # Someone edited this one; keep their copy and say so instead of a silent
-      # overwrite that reads like a fresh install.
-      cp "$target/$name" "$target/$name.bak"
+      # Someone edited this one. Keep their copy, and never overwrite an earlier
+      # backup: a second replacement must not erase the first edit.
+      backup="$target/$name.bak"
+      n=1
+      while [ -e "$backup" ]; do backup="$target/$name.bak.$n"; n=$((n + 1)); done
+      cp "$target/$name" "$backup"
       cp "$file" "$target/$name"
-      echo "  ~ $name (replaced; previous kept as $name.bak)"
+      echo "  ~ $name (replaced; previous kept as $(basename "$backup"))"
     else
       cp "$file" "$target/$name"
       echo "  + $name"
