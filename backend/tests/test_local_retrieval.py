@@ -1,7 +1,21 @@
 from pathlib import Path
 
+import pytest
+
 from app.services.local_retrieval import ChunkSearchResult, search_chunks
 from app.storage import get_connection, init_database, insert_chunks, insert_chunks_fts, insert_document
+
+
+_CHINESE_SEARCH_UNAVAILABLE = pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "chunks_fts carries FTS5's default unicode61 tokenizer, so a run of Chinese"
+        " characters is one token and a word inside it cannot match (#759). The fix"
+        " is a trigram index or jieba, plus OR-of-terms; there is no query-construction"
+        " change that reaches these. strict: when the index is fixed these turn XPASS"
+        " and fail, which is the signal to delete this marker."
+    ),
+)
 
 
 def _seed_db(db_path: Path, document_id: str = "doc_001") -> None:
@@ -455,3 +469,108 @@ def test_search_chunks_supports_embedded_double_quotes(tmp_path: Path) -> None:
 
     assert len(results) == 1
     assert results[0].document_id == "doc_quotes"
+
+
+def _seed_chinese_db(db_path: Path, contents: dict[str, list[str]]) -> None:
+    """写入中文资料：键为文档 id，值为该文档的 chunk 正文列表。"""
+    init_database(db_path)
+    timestamp = "2026-06-07T00:00:00+00:00"
+
+    with get_connection(db_path) as conn:
+        for document_id, texts in contents.items():
+            insert_document(
+                conn,
+                id=document_id,
+                title=f"资料 {document_id}",
+                file_name=f"{document_id}.pdf",
+                file_path=f"/tmp/{document_id}.pdf",
+                page_count=len(texts),
+                status="ready",
+                created_at=timestamp,
+                updated_at=timestamp,
+            )
+            chunks = [
+                {
+                    "id": f"{document_id}-chunk-{index:04d}",
+                    "document_id": document_id,
+                    "page_start": index,
+                    "page_end": index,
+                    "section": f"第 {index} 章",
+                    "content": text,
+                    "token_count": 30,
+                    "created_at": timestamp,
+                }
+                for index, text in enumerate(texts, start=1)
+            ]
+            insert_chunks(conn, chunks)
+            insert_chunks_fts(conn, chunks)
+        conn.commit()
+
+
+@_CHINESE_SEARCH_UNAVAILABLE
+def test_search_chunks_finds_chinese_word_inside_a_sentence(tmp_path: Path) -> None:
+    """中文词必须能从一整串连续汉字里被搜到，而不是要求一字不差命中整句。
+
+    chunks_fts 的分词器把连续的汉字切成一个 token，所以「隔离级别」出现在
+    「数据库的事务隔离级别分为四种」中间时，只有真正做子串匹配的索引才命中。
+    """
+    db_path = tmp_path / "data" / "index" / "zhifan.sqlite3"
+    _seed_chinese_db(
+        db_path,
+        {
+            "doc_cn": [
+                "数据库的事务隔离级别分为四种，读未提交是最低的一级，串行化最高。",
+                "索引结构决定了查询计划的选择。",
+            ]
+        },
+    )
+
+    results = search_chunks("隔离级别", db_path=db_path)
+
+    assert len(results) == 1
+    assert results[0].chunk_id == "doc_cn-chunk-0001"
+    assert results[0].document_id == "doc_cn"
+
+
+@_CHINESE_SEARCH_UNAVAILABLE
+def test_search_chunks_chinese_natural_language_question_is_not_always_empty(
+    tmp_path: Path,
+) -> None:
+    """整句中文自然语言提问不再必然空结果，且空结果仍返回空列表而不是抛错。"""
+    db_path = tmp_path / "data" / "index" / "zhifan.sqlite3"
+    _seed_chinese_db(
+        db_path,
+        {
+            "doc_cn": [
+                "数据库的事务隔离级别分为四种，读未提交是最低的一级，串行化最高。",
+            ]
+        },
+    )
+
+    results = search_chunks("读未提交和串行化有什么区别", db_path=db_path)
+
+    assert len(results) >= 1
+    assert all(r.document_id == "doc_cn" for r in results)
+    assert search_chunks("量子纠缠与超弦理论的统一", db_path=db_path) == []
+
+
+@_CHINESE_SEARCH_UNAVAILABLE
+def test_search_chunks_chinese_query_does_not_leak_outside_document_scope(
+    tmp_path: Path,
+) -> None:
+    """同一中文词出现在两份资料里时，document_id 过滤仍然挡住授权范围外的 chunk。"""
+    db_path = tmp_path / "data" / "index" / "zhifan.sqlite3"
+    _seed_chinese_db(
+        db_path,
+        {
+            "doc_scope_in": ["数据库的事务隔离级别分为四种，串行化最高。"],
+            "doc_scope_out": ["并发控制里的隔离级别直接决定可见的中间状态。"],
+        },
+    )
+
+    for document_id in ("doc_scope_in", "doc_scope_out"):
+        results = search_chunks("隔离级别", db_path=db_path, document_id=document_id)
+
+        assert len(results) == 1
+        assert all(r.document_id == document_id for r in results)
+        assert all("隔离级别" in r.content for r in results)
