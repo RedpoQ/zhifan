@@ -48,6 +48,7 @@ from app.services.agent.tools.artifacts import (
     ARTIFACT_SCHEMA_VERSION,
 )
 from app.storage import init_database
+from app.services.agent_store_sqlite import build_store
 from tests.agent_support import default_profile, make_services
 
 ARTIFACT_TOOL = "artifact.create"
@@ -77,7 +78,13 @@ def _stored_rows(db_path: Path) -> list[dict]:
 
 
 class Harness:
-    """A running run plus the real composition, against a real database file."""
+    """A running run plus the real composition, against a real database file.
+
+    ``store`` defaults to the in-memory one, which is what the existing cases
+    need. A case that exercises a handler inserting through the dispatch
+    transaction passes ``build_store(db_path)`` instead: a memory store's
+    transaction has no connection to hand a domain service.
+    """
 
     def __init__(
         self,
@@ -85,17 +92,23 @@ class Harness:
         *,
         catalog: ToolCatalog | None = None,
         tool: str = ARTIFACT_TOOL,
+        store=None,
     ) -> None:
         self.db_path = db_path
         self.tool = tool
         self.services, self.store, self.clock = make_services(
-            db_path=db_path, catalog=catalog
+            db_path=db_path, catalog=catalog, store=store
         )
         self.runs = self.services.runs
         self.dispatcher = self.services.dispatcher
         runtime = FakeRuntime(mode="hang")
+        conversation_id = "conv-artifact"
+        if store is not None:
+            from app.services.agent.conversation_service import ConversationService
+
+            conversation_id = str(ConversationService(self.store).create(title=TITLE).id)
         record = self.runs.create_run(
-            conversation_id="conv-artifact",
+            conversation_id=conversation_id,
             user_input=TITLE,
             runtime_kind=runtime.kind,
             config=default_profile().snapshot(),
@@ -372,6 +385,44 @@ def test_a_card_without_material_records_no_source(db_path: Path) -> None:
 
     view = artifact_service.get_artifact(result.resource_ids[0], db_path=db_path)
     assert view["sources"] == []
+
+
+def test_a_practice_question_without_material_is_bound_to_no_unit(db_path: Path) -> None:
+    """#742: a material-free run can still be given something to practise.
+
+    The coach could not hand out a single question without imported material,
+    which left the material-free path (#724) half-built: the pack existed, the
+    coach could not write one. A question bound to no unit is the honest shape --
+    it is the same ``learning_unit_id IS NULL`` row an objective-backed pack item
+    writes (migration 0285), not a pointer to a document nobody imported.
+    """
+    harness = Harness(db_path, store=build_store(db_path))
+    stem = "导数在一点的几何意义是什么？"
+    command = harness.command(payload={
+        "title": "当场练一题",
+        "blocks": [
+            {"component": "markdown", "props": {"text": "先做这一题"}},
+            {"component": "choice", "props": {"title": "选一个"}},
+        ],
+        "practiceQuestion": {
+            "type": "single_choice",
+            "stem": stem,
+            "options": [
+                {"key": "A", "text": "该点切线的斜率"},
+                {"key": "B", "text": "该点下方的面积"},
+            ],
+            "correctKeys": ["A"],
+        },
+    })
+
+    result = harness.dispatch(command, policy=_material_policy_threadless(harness))
+
+    assert result.status == "applied"
+    with sqlite3.connect(db_path) as conn:
+        rows = conn.execute("select learning_unit_id, stem from questions").fetchall()
+    assert len(rows) == 1
+    assert rows[0][0] is None
+    assert rows[0][1] == stem
 
 
 def _material_policy_threadless(harness: Harness):
