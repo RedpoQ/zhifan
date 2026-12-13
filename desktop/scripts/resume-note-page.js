@@ -66,7 +66,7 @@ async function resumeNotePage(step, fixture) {
     await wait('original route after click', () => pathId() === fixture.threadId)
     const editor = await openNote()
     await wait('exact saved text in visible editor', () => visible(editor) && editor.value === fixture.note)
-    return pathId()
+    return { thread: pathId(), passwordFields: document.querySelectorAll('input[type=password]').length }
   }
   if (step === 'draft') {
     const editor = await openNote()

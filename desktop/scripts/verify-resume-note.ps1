@@ -76,7 +76,8 @@ WHERE d.file_name='resume-note.md' AND t.deleted_at IS NULL
     }
     $resumed = Run-Stage 'homeContinueAndRead' { Invoke-ResumePage 'resume' }
     $after = Run-Stage 'checkRestoredFacts' { Read-LinkedNote }
-    Add-Check 'resume-note-visible-after-restart' ($resumed -ceq $before.thread) "Home Continue thread=$resumed, exact text visible"
+    Add-Check 'resume-note-visible-after-restart' ($resumed.thread -ceq $before.thread) "Home Continue thread=$($resumed.thread), exact text visible"
+    Add-Check 'restart-no-password-field' ([int]$resumed.passwordFields -eq 0) "input[type=password] count=$($resumed.passwordFields)"
     $same = $before.note -ceq $after.note -and $before.document -ceq $after.document -and $before.unit -ceq $after.unit -and $before.revision -eq $after.revision
     Add-Check 'resume-note-same-persisted-facts' $same "document=$($after.document) unit=$($after.unit) note=$($after.note) revision=$($after.revision)"
     Add-Check 'resume-note-no-provider-calls' ($after.providerCalls -eq 0) "provider_calls=$($after.providerCalls)"
