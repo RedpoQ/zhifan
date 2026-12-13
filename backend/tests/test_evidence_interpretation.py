@@ -93,6 +93,7 @@ def test_bound_production_happy_path_and_result_shape(db, event):
     ("revision", "snapshot_material_identity_inconsistent"),
     ("digest", "snapshot_integrity_inconsistent"), ("context_id", "observation_snapshot_identity_inconsistent"),
     ("skip", "non_performance_skip"), ("self_report", "non_performance_self_report"),
+    ("unknown_declared", "non_performance_unknown_declared"),
     ("unknown", "observation_unknown"), ("legacy_context", "observation_unknown"),
     ("no_context", "observation_unknown"), ("no_raw", "raw_submission_missing"),
     ("raw_conflict", "raw_submission_inconsistent"), ("unsealed", "exact_sealed_objective_missing"),

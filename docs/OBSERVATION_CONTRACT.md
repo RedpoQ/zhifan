@@ -7,7 +7,8 @@ verification claims. Activity ≠ Evidence ≠ Verified Progress; unknown ≠ fa
 
 `answer_attempts.observation_context_json` format version 2 carries:
 
-- `observationKind`: `performance`, `skip`, `self_report`, or `unknown`;
+- `observationKind`: `performance`, `skip`, `unknown_declared`, `self_report`, or
+  `unknown`;
 - `instrumentSnapshotId`, the existing immutable instrument identity;
 - `rawSubmission`: original API answer, payload, and explicit action;
 - `deliveredInstrument`, existing bounded delivery facts;
@@ -25,11 +26,18 @@ No new table, column, foreign key, or learner-state model is introduced.
 ## Inputs and projections
 
 Both answer and review-validation APIs accept additive `action`, default `answer`.
+The submit actions name the three honest learner outcomes: `answer` (answered, the
+only one that can carry a performance), `unknown_declared` (the learner states
+they do not know this yet) and `skip` (the learner moves past the item).
+`unknown_declared` and `skip` are distinct persisted facts (`observationKind`
+`unknown_declared` / `skip`) with distinct learner copy; a reader must not
+collapse one into the other, and neither is a failure or a mastery claim.
 
 | Event | Kind | Scorer runs | Performance result | Error-type Weakness |
 | --- | --- | --- | --- | --- |
 | Nonblank text with judgeable criterion | performance | yes | correct / partial / wrong | wrong / partial only |
 | Explicit `action: skip` | skip | no | null | no creation or update |
+| Explicit `action: unknown_declared` | unknown_declared | no | null | no creation or update |
 | Empty / whitespace effective text | rejected (422) | no | absent | no creation or update |
 | Free text such as “我不会” | same as other text | yes | depends on actual criterion | wrong / partial only |
 | Correct answer that used a hint (`hintUsed=true`) | performance | yes | unchanged (correct / partial / wrong / unknown) | **hint dependency** only |
@@ -38,14 +46,22 @@ Both answer and review-validation APIs accept additive `action`, default `answer
 | Structured self-report | reserved kind; no current input route | no current route | null | no current route |
 
 `answerPayload.text`, when present as a string, remains the effective response;
-empty text does not fall back to another transport field. Skip rejects simultaneous
-nonblank answers or nonempty payloads. No keyword classification is used.
-The ordinary UI's existing skip button now sends the structured action and displays
-stored skip metadata. There is no new self-report UX or review skip button.
+empty text does not fall back to another transport field. A declared action carries
+no response: `skip` and `unknown_declared` reject simultaneous nonblank answers or
+nonempty payloads. No keyword classification is used. The ordinary UI's existing
+skip button sends the structured action and displays stored skip metadata. There is
+no self-report UX and no new answer affordance.
 
-Skip and unknown records have empty evaluation, missing points, and error reason.
-They do not create or refresh a WeaknessItem or reopen its ReviewTask. An existing
-WeaknessItem remains a remediation projection of its original evidence.
+A declared action never rates an FSRS card: it adds no `fsrs_review_history` row,
+does not move `due_at`, and does not consume the daily review quota, so a
+declaration can never be read back as a scheduled review or as progress.
+
+Skip and unknown_declared records have empty evaluation, missing points, and error
+reason. They do not create or refresh a WeaknessItem or reopen its ReviewTask. An
+existing WeaknessItem remains a remediation projection of its original evidence.
+The evidence interpreter excludes both declarative kinds with their own reason code
+(`non_performance_skip`, `non_performance_unknown_declared`), so neither counts as
+negative evidence, as a passed observation, or as mastery.
 
 A used hint is its own weakness evidence class, not a performance result: an
 interactive card that reports `hintUsed=true` writes a WeaknessItem whose

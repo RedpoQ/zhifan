@@ -15,7 +15,9 @@ from app.models.answer_submission import (
     EVIDENCE_HINT_DEPENDENCY,
     HINT_DEPENDENCY_ERROR_REASON,
     HINT_DEPENDENCY_MISSING_POINT,
+    SUBMISSION_ACTIONS,
     AnswerIdempotencyConflict,
+    declares_limit,
     submission_fingerprint,
 )
 from app.models.choice_criterion import (
@@ -73,6 +75,7 @@ from app.storage import (
     update_weakness_review_status,
 )
 from app.storage.history import (
+    declared_observation,
     ensure_instrument_snapshot,
     is_self_checked_task,
     learner_observation,
@@ -611,13 +614,13 @@ def submit_answer_in_connection(
         )
     if not isinstance(normalized_user_answer, str):
         raise InvalidObservationSubmission('回答必须是文本。')
-    if action not in {"answer", "skip"}:
+    if action not in SUBMISSION_ACTIONS:
         raise InvalidObservationSubmission("不支持的作答动作。")
-    if action == "answer" and not normalized_user_answer.strip():
+    if not declares_limit(action) and not normalized_user_answer.strip():
         raise InvalidObservationSubmission("答案不能为空；跳过请使用明确的跳过动作。")
-    if action == "skip" and (user_answer.strip() or payload):
-        raise InvalidObservationSubmission("跳过动作不能同时提交答案。")
-    if action == "skip":
+    if declares_limit(action) and (user_answer.strip() or payload):
+        raise InvalidObservationSubmission("跳过或声明不会的动作不能同时提交答案。")
+    if declares_limit(action):
         judgment = JudgmentResult("unknown", [], "")
     elif resolved_choice is not None:
         judgment = resolved_choice.judgment
@@ -722,13 +725,10 @@ def submit_answer_in_connection(
                                               "standardTextAnswerUsed": contract.standard_answer,
                                               "limitations": ["deterministic_text_match_only"]}
     context["provenance"] = provenance
-    context["scorerRan"] = action == "answer"
+    context["scorerRan"] = not declares_limit(action)
     context["performanceResult"] = judgment.result if judgment.result != "unknown" else None
-    if action == "skip":
-        context["observationKind"] = "skip"
-        context["criterionApplicable"] = False
-        context["scorer"] = {"identity": None, "version": None}
-        context["evaluationCriterion"] = "not_applicable"
+    if declares_limit(action):
+        context = declared_observation(context, action)
     elif judgment.result == "unknown":
         context["observationKind"] = "unknown"
         context["criterionApplicable"] = False

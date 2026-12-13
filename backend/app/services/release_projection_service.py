@@ -527,9 +527,17 @@ def _schedule_practice(
 
 
 def _review_priority(projection: _UnitProjection) -> int:
+    """Rank a Unit target inside the daily queue; every returned rank stays queued.
+
+    A released Unit is no longer dropped for good (#760): it is reviewed last and
+    keeps returning on the due date FSRS schedules, so the memory curve can run
+    past the first cross-day pass instead of stopping there.
+    """
     release = projection.release
     if release.is_blind_spot or projection.has_hint_history:
         return 0
+    if release.state == "released":
+        return 3
     passes_needed = (
         release.conditions.required_cross_day_independent_passes
         - release.conditions.cross_day_independent_passes
@@ -580,7 +588,7 @@ def _target_priority(
     """
     if target.kind == fsrs_card_service.TARGET_OBJECTIVE:
         return 0 if (coverage or {}).get("coverageStatus") != "observed" else 2
-    if projection is None or projection.release.state == "released":
+    if projection is None:
         return None
     return _review_priority(projection)
 

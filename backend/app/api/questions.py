@@ -8,6 +8,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field, field_validator
 
+from app.models.answer_submission import SubmissionAction
 from app.models.question_delivery import (
     LearnerTextContractError,
     learner_delivery,
@@ -520,7 +521,7 @@ def get_next_practice_question(learning_unit_id: str) -> NextPracticeQuestionRes
 
 
 class AnswerRequest(BaseModel):
-    action: Literal["answer", "skip"] = "answer"
+    action: SubmissionAction = "answer"
     answer: str | None = None
     answerPayload: dict[str, Any] | None = None
     hintUsed: bool = False

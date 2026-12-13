@@ -179,6 +179,21 @@ it('wraps unknown historical generation labels and history errors without concea
   expect(error.closest('section')).toHaveClass('[overflow-wrap:anywhere]')
 })
 
+it('declaring not knowing yet reads as its own honest record, never as a skip or a pass', async () => {
+  const declared = { ...record, rawAnswer: '', activity: 'unknown_declared' }
+  vi.mocked(api.getLearningRecord).mockResolvedValue(declared)
+  vi.mocked(api.getLearningHistory).mockResolvedValue({ documentId: 'doc', attempts: [declared] })
+  const detail = renderFlow('/history/doc/a')
+  await waitFor(() => expect(statusTexts()).toContainEqual(expect.stringContaining('已声明暂时不会（不表示错误）')))
+  expect(statusTexts().join(' ')).not.toContain('已跳过')
+  expect(detail.container.querySelector('pre')?.textContent).toBe('已声明暂时不会，无回答')
+  detail.unmount()
+  renderFlow('/history/doc')
+  const listed = await screen.findByText(/Revision：.*已声明不会/)
+  expect(listed.textContent).toContain('已声明不会')
+  expect(screen.queryByText(/已跳过/)).not.toBeInTheDocument()
+})
+
 it('explicit skip is unknown, not an error; historical review reuses original task with a new submission', async () => {
   vi.mocked(api.submitRecall).mockResolvedValue({ ...record, rawAnswer: '', activity: 'skip' })
   vi.mocked(api.startRecallReview).mockResolvedValue({ question, reviewTaskId: 'review' })

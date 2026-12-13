@@ -372,7 +372,7 @@ export type AnswerEvaluation = {
 }
 
 export type ObservationMetadata = {
-  observationKind: 'performance' | 'skip' | 'self_report' | 'unknown'
+  observationKind: 'performance' | 'skip' | 'self_report' | 'unknown_declared' | 'unknown'
   instrumentSnapshotId: string
   criterionApplicable: boolean | null
   scorerRan: boolean | null
