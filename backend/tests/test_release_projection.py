@@ -370,6 +370,79 @@ def _dump(db_path):
         return list(conn.iterdump())
 
 
+def _card_due(db_path, card_id="release:u1"):
+    return datetime.fromisoformat(str(fsrs_card_service.get_card(card_id, db_path=db_path)["due_at"]))
+
+
+def _review_history(db_path, card_id="release:u1"):
+    with database.readonly_connection(db_path) as conn:
+        return [
+            dict(row) for row in conn.execute(
+                "SELECT * FROM fsrs_review_history WHERE card_id = ? ORDER BY reviewed_at, id",
+                (card_id,),
+            )
+        ]
+
+
+def _queued_card_ids(db_path, now):
+    return [item.card_id for item in read_today_reviews(db_path=db_path, now=now).items]
+
+
+def test_released_unit_returns_on_every_fsrs_due_date(db_path):
+    """跨日答对后 released 只降频：卡仍按 FSRS 的下一次到期回到每日队列。
+
+    The old contract dropped a released card from the queue for good, so the
+    memory curve stopped at the first cross-day pass and the Unit could never be
+    revisited on day 7 or day 30. The card must come back when FSRS says it is
+    due, with an interval that grows each cycle.
+    """
+    _submit(db_path, DAY_1, "in-session")
+    _submit(db_path, DAY_2, "cross-day", question="variant", card="release:u1")
+    api = TestClient(app)
+    assert api.get("/api/learning-units/u1/release").json()["state"] == "released"
+
+    intervals = []
+    for index, question in enumerate(("another", "duplicate", "variant")):
+        due = _card_due(db_path)
+        assert "release:u1" not in _queued_card_ids(db_path, due - timedelta(minutes=1))
+        assert "release:u1" in _queued_card_ids(db_path, due + timedelta(minutes=1))
+        reviewed = len(_review_history(db_path))
+        answered_at = due + timedelta(minutes=1)
+        _submit(db_path, answered_at, f"cycle-{index}", question=question, card="release:u1")
+        next_due = _card_due(db_path)
+        intervals.append(next_due - answered_at)
+        assert len(_review_history(db_path)) == reviewed + 1
+        assert next_due > answered_at
+        assert api.get("/api/learning-units/u1/release").json()["state"] == "released"
+
+    assert intervals[0] < intervals[1] < intervals[2], intervals
+    assert intervals[2] >= timedelta(days=30), intervals
+
+
+def test_a_released_card_ranks_after_every_card_that_still_needs_a_pass(db_path):
+    """released 只降频：它排在所有还需要跨日通过的目标之后，但仍在队列里。"""
+    _submit(db_path, DAY_1, "in-session")
+    _submit(db_path, DAY_2, "cross-day", question="variant", card="release:u1")
+    card = fsrs_card_service.get_card("release:u1", db_path=db_path)
+    target = fsrs_card_service.review_target(card)
+
+    def projection(release, *, hints=False):
+        return release_projection_service._UnitProjection(release, has_hint_history=hints)
+
+    released = projection(derive_release("u1", [PASS_1, PASS_2], has_fsrs_reviews=True))
+    released_priority = release_projection_service._target_priority(target, None, released)
+    assert released_priority is not None
+    for other in (
+        projection(derive_release("u1", [PASS_1], has_fsrs_reviews=True)),
+        projection(derive_release("u1", [PASS_1, PASS_2, WRONG], has_fsrs_reviews=True)),
+        projection(derive_release("u1", [HINTED_PASS], has_fsrs_reviews=True), hints=True),
+        projection(derive_release("u1", [], has_fsrs_reviews=True)),
+    ):
+        assert released_priority > release_projection_service._target_priority(
+            target, None, other
+        )
+
+
 def test_today_reviews_rank_blind_hint_and_near_release_before_ordinary_due_cards(db_path, monkeypatch):
     with database.connection(db_path) as conn:
         conn.executemany(
@@ -603,25 +676,64 @@ def test_expected_due_at_guard_replays_and_rejects_future_quota_and_stale_contex
     assert _dump(db_path) == after_first
 
 
-def test_released_but_physically_due_card_is_refused_before_any_write(db_path):
+def test_released_but_physically_due_card_is_answerable_without_losing_the_declaration_path(db_path):
+    """released 卡仍可作答；声明跳过时既不写复习历史也不改下次到期。"""
     card = _due_card(db_path)
     _submit(db_path, DAY_1, "initial", question="another")
     _submit(db_path, DAY_3, "cross-day", question="variant", card="release:u1")
     api = TestClient(app)
     assert api.get("/api/learning-units/u1/release").json()["state"] == "released"
     due_at = fsrs_card_service.get_card(card["id"], db_path=db_path)["due_at"]
-    before = _dump(db_path)
+    history = _review_history(db_path, card["id"])
 
-    refused = api.post(
+    skipped = api.post(
         "/api/questions/another/answer",
         json={
-            "answer": "错误", "reviewCardId": card["id"],
-            "expectedReviewDueAt": due_at, "idempotencyKey": "released",
+            "action": "skip", "reviewCardId": card["id"],
+            "expectedReviewDueAt": due_at, "idempotencyKey": "released-skip",
         },
     )
-    assert refused.status_code == 409
-    assert refused.json()["detail"]["code"] == "REVIEW_CARD_MISMATCH"
-    assert _dump(db_path) == before
+    assert skipped.status_code == 200, skipped.text
+    assert skipped.json()["result"] == "unknown"
+    assert _review_history(db_path, card["id"]) == history
+    assert fsrs_card_service.get_card(card["id"], db_path=db_path)["due_at"] == due_at
+
+    answered = api.post(
+        "/api/questions/another/answer",
+        json={
+            "answer": "正确", "reviewCardId": card["id"],
+            "expectedReviewDueAt": due_at, "idempotencyKey": "released-answer",
+        },
+    )
+    assert answered.status_code == 200, answered.text
+    rated = _review_history(db_path, card["id"])
+    assert len(rated) == len(history) + 1
+    assert datetime.fromisoformat(
+        str(fsrs_card_service.get_card(card["id"], db_path=db_path)["due_at"])
+    ) > datetime.fromisoformat(due_at)
+    assert api.get("/api/learning-units/u1/release").json()["state"] == "released"
+
+
+def test_declaring_not_knowing_on_a_due_card_writes_no_fsrs_history(db_path):
+    """一条声明只记录事实：不写复习历史、不改下次到期、不占今日额度。"""
+    card = _due_card(db_path)
+    api = TestClient(app)
+    target = api.get("/api/review/today/due-card").json()
+    history = _review_history(db_path, card["id"])
+
+    declared = api.post(
+        f"/api/questions/{target['question']['id']}/answer",
+        json={
+            "action": "unknown_declared", "reviewCardId": card["id"],
+            "expectedReviewDueAt": target["due_at"], "idempotencyKey": "declared",
+        },
+    )
+    assert declared.status_code == 200, declared.text
+    assert declared.json()["result"] == "unknown"
+    assert declared.json()["observation"]["observationKind"] == "unknown_declared"
+    assert _review_history(db_path, card["id"]) == history
+    assert fsrs_card_service.get_card(card["id"], db_path=db_path)["due_at"] == target["due_at"]
+    assert api.get("/api/review/today").json()["remaining_today"] == 1
 
 
 def test_new_entry_skip_does_not_consume_fsrs_or_daily_quota(db_path):

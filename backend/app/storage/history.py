@@ -20,6 +20,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal, TypedDict
 
+from app.models.answer_submission import DECLARED_OBSERVATION_KIND
 from app.models.learning_unit_status import UNIT_STATUS_ACTIVE
 
 
@@ -338,7 +339,9 @@ def ensure_instrument_snapshot(conn: sqlite3.Connection, question: Any) -> dict[
 
 class ObservationContext(TypedDict):
     formatVersion: int
-    observationKind: Literal["unknown", "performance", "skip", "self_report"]
+    observationKind: Literal[
+        "unknown", "performance", "skip", "self_report", "unknown_declared"
+    ]
     instrumentSnapshotId: str
     legacyReconstruction: bool
     scorer: dict[str, str | int | None]
@@ -390,6 +393,23 @@ def observation_context(snapshot: dict[str, Any], *, legacy: bool, familiar: boo
         "scorerRan": None if legacy else True,
         "performanceResult": None,
         "provenance": "legacy_reconstruction" if legacy else "answer_api",
+    }
+
+
+def declared_observation(context: dict[str, Any], action: str) -> dict[str, Any]:
+    """Record a declared limit instead of a measurement.
+
+    ``skip`` and ``unknown_declared`` are the two honest non-performance
+    actions: no criterion ran, so no performance result, evaluation or scorer
+    identity belongs to this Attempt. They differ only in which limit the
+    learner stated, and neither is a failure or evidence of mastery.
+    """
+    return {
+        **context,
+        "observationKind": DECLARED_OBSERVATION_KIND[action],
+        "criterionApplicable": False,
+        "scorer": {"identity": None, "version": None},
+        "evaluationCriterion": "not_applicable",
     }
 
 
