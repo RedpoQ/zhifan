@@ -478,7 +478,9 @@ body {
     width: 100%;
     text-align: left;
     background: transparent;
-    border: 0;
+    border-width: 0;
+    border-style: solid;
+    border-color: var(--border);
     cursor: pointer;
     transition: background-color 150ms var(--ease-out);
   }

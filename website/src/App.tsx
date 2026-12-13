@@ -240,6 +240,13 @@ export default function App() {
     const isDesktop = window.matchMedia("(min-width: 640px)").matches;
     setAllowAmbientVideo(!prefersReduced && isDesktop);
 
+    if (window.location.hash.length > 1) {
+      const targetId = decodeURIComponent(window.location.hash.slice(1));
+      window.requestAnimationFrame(() => {
+        document.getElementById(targetId)?.scrollIntoView({ behavior: "auto" });
+      });
+    }
+
     const onScroll = () => {
       const y = window.scrollY;
       setScrolled(y > 18);
@@ -558,17 +565,20 @@ export default function App() {
                     <div className="text-[13px] font-semibold mb-2 px-2" style={{ color: "var(--ink-muted)" }}>
                       今日 3 分钟复查
                     </div>
-                    <div className="divide-y border-t" style={{ borderColor: "var(--border)" }}>
+                    <div className="border-t" style={{ borderColor: "var(--border)" }}>
                       <button
                         type="button"
                         onClick={() => jumpToWorkflow("train")}
-                        className="hero-row-btn py-2.5 px-2 rounded-[6px] flex items-center justify-between gap-3"
-                        style={
-                          entryMode === "question"
-                            ? { borderLeft: "2px solid var(--primary)", paddingLeft: "10px" }
-                            : undefined
-                        }
+                        className="hero-row-btn relative py-2.5 px-2.5 flex items-center justify-between gap-3"
+                        style={{ borderBottom: "1px solid var(--border)" }}
                       >
+                        {entryMode === "question" && (
+                          <span
+                            aria-hidden="true"
+                            className="absolute left-0 top-2 bottom-2 w-[2px] rounded-full"
+                            style={{ backgroundColor: "var(--primary)" }}
+                          />
+                        )}
                         <span className="truncate text-[14px]" style={{ color: "var(--ink)" }}>
                           缺页异常与脏页写回条件
                         </span>
@@ -580,7 +590,7 @@ export default function App() {
                       <button
                         type="button"
                         onClick={() => jumpToWorkflow("review")}
-                        className="hero-row-btn py-2.5 px-2 rounded-[6px] flex items-center justify-between gap-3"
+                        className="hero-row-btn relative py-2.5 px-2.5 flex items-center justify-between gap-3"
                       >
                         <span className="truncate text-[14px]" style={{ color: "var(--ink)" }}>
                           多级页表的内存压缩原理
@@ -597,17 +607,20 @@ export default function App() {
                     <div className="text-[13px] font-semibold mb-2 px-2" style={{ color: "var(--ink-muted)" }}>
                       接着上次继续
                     </div>
-                    <div className="divide-y border-t" style={{ borderColor: "var(--border)" }}>
+                    <div className="border-t" style={{ borderColor: "var(--border)" }}>
                       <button
                         type="button"
                         onClick={() => jumpToWorkflow(entryMode === "material" ? "organize" : "understand")}
-                        className="hero-row-btn py-2.5 px-2 rounded-[6px] flex items-center justify-between gap-3"
-                        style={
-                          entryMode === "material"
-                            ? { borderLeft: "2px solid var(--primary)", paddingLeft: "10px" }
-                            : undefined
-                        }
+                        className="hero-row-btn relative py-2.5 px-2.5 flex items-center justify-between gap-3"
+                        style={{ borderBottom: "1px solid var(--border)" }}
                       >
+                        {entryMode === "material" && (
+                          <span
+                            aria-hidden="true"
+                            className="absolute left-0 top-2 bottom-2 w-[2px] rounded-full"
+                            style={{ backgroundColor: "var(--primary)" }}
+                          />
+                        )}
                         <span className="truncate text-[14px]" style={{ color: "var(--ink)" }}>
                           操作系统 · 虚拟内存第 3 节
                         </span>
@@ -619,7 +632,7 @@ export default function App() {
                       <button
                         type="button"
                         onClick={() => jumpToWorkflow("understand")}
-                        className="hero-row-btn py-2.5 px-2 rounded-[6px] flex items-center justify-between gap-3"
+                        className="hero-row-btn relative py-2.5 px-2.5 flex items-center justify-between gap-3"
                       >
                         <span className="truncate text-[14px]" style={{ color: "var(--ink)" }}>
                           实践与认识的辩证关系笔记
