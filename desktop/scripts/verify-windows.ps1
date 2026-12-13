@@ -106,7 +106,7 @@ $Journey = @(
 if ($Journey.Count -eq 0) { $Journey = @('all') }
 $knownJourneys = @(
   'all', 'shell', 'business', 'release', 'parallel',
-  'acceptance', 'resume-note', 'provider', 'explainer', 'practice', 'no-material'
+  'acceptance', 'resume-note', 'provider', 'explainer', 'practice', 'no-material', 'coach'
 )
 if (($Journey -contains 'all') -and $Journey.Count -gt 1) {
   throw "'all' already means every journey; do not list it with another name"
@@ -2199,6 +2199,154 @@ print("providers=0 active=NULL")
 }
 
 # ---------------------------------------------------------------------------
+# Coach: the sidebar conversation is the product's centre, so it gets the same
+# proof every other path has. A run that only "shows text" is not enough: the
+# row, the provider call bound to it and the second turn carrying the first are
+# what make this a coach instead of a one-shot answer box.
+# ---------------------------------------------------------------------------
+
+function Get-ChatMessageCount([string]$ConversationId) {
+  $rows = Invoke-DbQuery "select count(*) as n, sum(length(content)) as chars from messages where conversation_id='$ConversationId'"
+  if ($rows.error -ne '' -or $rows.items.Count -ne 1) { return @{ count = -1; chars = -1 } }
+  return @{ count = [int]$rows.items[0].n; chars = [int]($rows.items[0].chars) }
+}
+
+function Wait-AgentRun([string]$RunId, [int]$TimeoutSeconds) {
+  $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+  $last = $null
+  while ((Get-Date) -lt $deadline) {
+    $last = Invoke-AcceptanceIpc -Id "coach-poll-$([guid]::NewGuid().ToString('N').Substring(0,6))" -Method 'GET' -Path "/api/agent/runs/$RunId"
+    $state = [string](Get-Prop $last.json 'state')
+    if ($state -in @('finished', 'failed', 'cancelled')) { break }
+    Start-Sleep -Milliseconds 700
+  }
+  return $last
+}
+
+function Invoke-CoachJourney {
+  Write-Host ''
+  Write-Host '=== coach: 答疑、定方向、卡住了怎么办 —— 对话本身是不是真的 ==='
+  if ($RuntimeFrom -eq '') {
+    throw 'the coach journey needs a packaged runtime: -RuntimeFrom <installed app>/runtime'
+  }
+  $ctx = @{ Socket = $facts.socket; Session = "$Session-coach"; Proc = $null; Stdout = $null; Stderr = $null; Started = $null }
+  $record = [ordered]@{
+    session = $ctx.Session; runId = ''; conversationId = ''; state = ''
+    replyChars = 0; runRows = 0; calls = 0; turn2RunId = ''; turn2Conversation = ''
+    messages = 0; failureState = ''; failureCode = ''; failureHttp = 0; failureRunRows = 0
+  }
+  $facts['coach'] = $record
+  try {
+    $null = Set-SeededConfig
+    Start-Host $ctx
+    Open-Session $ctx
+    $null = Wait-Page 'return !!document.querySelector("[data-testid=today-quick-start]")' 'the workspace frame'
+    $null = Set-SeededProvider $true
+
+    $capability = $null
+    $deadline = (Get-Date).AddSeconds(90)
+    while ($true) {
+      $capability = Invoke-AcceptanceIpc -Id 'coach-capability' -Method 'GET' -Path '/api/agent/capability'
+      if ([string](Get-Prop $capability.json 'runtime_state') -ne 'assembling' -or (Get-Date) -gt $deadline) { break }
+      Start-Sleep -Milliseconds 500
+    }
+    $cap = $capability.json
+    Add-Check 'coach-runtime-ready' `
+      ([string](Get-Prop $cap 'runtime_state') -eq 'ready') `
+      "runtime_state=[$(Get-Prop $cap 'runtime_state')] reason=[$(Get-Prop $cap 'reason')]"
+
+    # Turn one: the question a stuck learner actually asks. No material, no goal.
+    $first = Invoke-AcceptanceIpc -Id 'coach-run-1' -Method 'POST' -Path '/api/agent/runs' `
+      -Json ([ordered]@{
+          idempotencyKey = "coach-1-$runId"
+          input = '我数学基础一般，想学导数但不知道从哪里开始。先告诉我最少要先会什么，再说第一步做什么。'
+        }) -TimeoutMs 120000
+    Set-Content -Path (Join-Path $stage 'evidence\coach-run-1.json') -Value $first.body -Encoding utf8
+    $record.runId = [string](Get-Prop $first.json 'runId')
+    $record.conversationId = [string](Get-Prop $first.json 'conversationId')
+    $record.state = [string](Get-Prop $first.json 'state')
+    Add-Check 'coach-run-accepted' `
+      ($first.status -eq 202 -and $record.runId -ne '' -and $record.conversationId -ne '') `
+      "status=$($first.status) runId=$($record.runId) state=[$($record.state)] conversation=$($record.conversationId)"
+
+    if ($record.runId -eq '') {
+      Add-Blocked 'coach-run-finished' '没有 run：先看 coach-run-1.json 的 errorCode'
+    } else {
+      $done = Wait-AgentRun $record.runId 240
+      Set-Content -Path (Join-Path $stage 'evidence\coach-run-1-final.json') -Value $done.body -Encoding utf8
+      $record.state = [string](Get-Prop $done.json 'state')
+      $finish = [string](Get-Prop $done.json 'finishReason')
+      $runError = [string](Get-Prop $done.json 'errorMessage')
+      $http = [int](Get-Prop $done.json 'httpStatus')
+      Add-Check 'coach-run-finished' `
+        ($record.state -eq 'finished' -and $runError -eq '') `
+        "state=[$($record.state)] finishReason=[$finish] http=$http error=[$runError]"
+
+      $msgs = Get-ChatMessageCount $record.conversationId
+      $record.messages = $msgs.count
+      $record.replyChars = $msgs.chars
+      Add-Check 'coach-reply-is-model-text' `
+        ($msgs.count -ge 2 -and $msgs.chars -ge 120) `
+        "messages=$($msgs.count) totalChars=$($msgs.chars)（用户一句 + 教练一句，且不是空白占位）"
+
+      $runRows = Invoke-DbQuery "select count(*) as n from agent_runs where id='$($record.runId)' and state='finished'"
+      $record.runRows = if ($runRows.error -ne '' -or $runRows.items.Count -ne 1) { -1 } else { [int]$runRows.items[0].n }
+      Add-Check 'coach-run-row-persisted' ($record.runRows -eq 1) "agent_runs(state=finished) matches=$($record.runRows)"
+
+      $calls = Invoke-DbQuery "select count(*) as n from provider_calls where run_id='$($record.runId)'"
+      $record.calls = if ($calls.error -ne '' -or $calls.items.Count -ne 1) { -1 } else { [int]$calls.items[0].n }
+      Add-Check 'coach-provider-call-bound-to-run' ($record.calls -ge 1) "provider_calls(run_id=$($record.runId))=$($record.calls)"
+
+      # Turn two: a follow-up that only makes sense if the first answer was read.
+      $second = Invoke-AcceptanceIpc -Id 'coach-run-2' -Method 'POST' -Path '/api/agent/runs' `
+        -Json ([ordered]@{
+            idempotencyKey = "coach-2-$runId"
+            conversationId = $record.conversationId
+            input = '先用一句话回答：按你刚才说的第一步，我今天具体做哪一件事？'
+          }) -TimeoutMs 120000
+      Set-Content -Path (Join-Path $stage 'evidence\coach-run-2.json') -Value $second.body -Encoding utf8
+      $record.turn2RunId = [string](Get-Prop $second.json 'runId')
+      $record.turn2Conversation = [string](Get-Prop $second.json 'conversationId')
+      if ($record.turn2RunId -ne '') {
+        $done2 = Wait-AgentRun $record.turn2RunId 240
+        Set-Content -Path (Join-Path $stage 'evidence\coach-run-2-final.json') -Value $done2.body -Encoding utf8
+        $record.turn2State = [string](Get-Prop $done2.json 'state')
+      }
+      $msgs2 = Get-ChatMessageCount $record.conversationId
+      Add-Check 'coach-second-turn-keeps-conversation' `
+        ($record.turn2Conversation -eq $record.conversationId -and $record.turn2State -eq 'finished') `
+        "turn2 conversation=$($record.turn2Conversation) state=[$($record.turn2State)] 期望 conversation=$($record.conversationId)"
+      Add-Check 'coach-second-turn-carries-history' `
+        ($msgs2.count -ge 4 -and $msgs2.count -gt $msgs.count) `
+        "同一会话 messages=$($msgs2.count)（第二轮前 $($msgs.count)）"
+
+      # 没有 provider 时必须失败并点名原因，不能假装答完。
+      $null = Set-SeededProvider $false
+      $cap2 = Invoke-AcceptanceIpc -Id 'coach-capability-empty' -Method 'GET' -Path '/api/agent/capability'
+      $failed = Invoke-AcceptanceIpc -Id 'coach-run-3' -Method 'POST' -Path '/api/agent/runs' `
+        -Json ([ordered]@{ idempotencyKey = "coach-3-$runId"; input = '没有模型时你会怎么回答？' }) -TimeoutMs 120000
+      $record.failureState = [string](Get-Prop $failed.json 'state')
+      $record.failureCode = [string](Get-Prop $failed.json 'errorCode')
+      $record.failureHttp = [int](Get-Prop $failed.json 'httpStatus')
+      $failedRunId = [string](Get-Prop $failed.json 'runId')
+      if ($failedRunId -ne '' -and $record.failureState -notin @('failed', 'cancelled')) {
+        $failedFinal = Wait-AgentRun $failedRunId 180
+        Set-Content -Path (Join-Path $stage 'evidence\coach-run-3-final.json') -Value $failedFinal.body -Encoding utf8
+        $record.failureState = [string](Get-Prop $failedFinal.json 'state')
+        $record.failureCode = [string](Get-Prop $failedFinal.json 'errorCode')
+        $record.failureHttp = [int](Get-Prop $failedFinal.json 'httpStatus')
+      }
+      $noFake = $record.failureState -ne 'finished'
+      $named = ($record.failureCode -ne '' -or $record.failureHttp -ne 0)
+      Add-Check 'coach-refusal-is-not-a-fake-answer' ($noFake -and $named) `
+        "state=[$($record.failureState)] errorCode=[$($record.failureCode)] http=$($record.failureHttp) capabilityState=[$([string](Get-Prop $cap2.json 'runtime_state'))]"
+    }
+  } finally {
+    $null = Stop-Host $ctx 'coach cleanup'
+  }
+}
+
+# ---------------------------------------------------------------------------
 # No material (#718): a topic without a document is a first-class start.
 # ---------------------------------------------------------------------------
 
@@ -2478,6 +2626,7 @@ try {
       'explainer' { Invoke-ExplainerJourney }
       'practice' { Invoke-PracticeJourney }
       'no-material' { Invoke-NoMaterialJourney }
+      'coach' { Invoke-CoachJourney }
     }
   }
   $failed = @($checks | Where-Object { $_.status -ne 'PASS' })
