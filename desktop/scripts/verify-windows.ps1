@@ -2281,9 +2281,12 @@ print("providers=0 active=NULL")
     $artifactRows = Invoke-DbQuery "select count(*) as n from artifacts where id='$($record.artifactId)'"
     $runRows = Invoke-DbQuery 'select count(*) as n from agent_runs'
     $artifactCount = if ($artifactRows.error -eq '' -and $artifactRows.items.Count -eq 1) { [int]$artifactRows.items[0].n } else { -1 }
+    # -1 on a failed read: `[int]$null` is 0, which would let a broken query claim
+    # "no runs were written".
+    $runCount = if ($runRows.error -eq '' -and $runRows.items.Count -eq 1) { [int]$runRows.items[0].n } else { -1 }
     Add-Check 'no-material-explainer-is-one-artifact-no-run' `
-      ($artifactCount -eq 1 -and [int]$runRows.items[0].n -eq 0) `
-      "artifacts_with_that_id=$artifactCount agent_runs=$([int]$runRows.items[0].n)（直接模型调用不写 run）"
+      ($artifactCount -eq 1 -and $runCount -ge 0 -and $runCount -eq 0) `
+      "artifacts_with_that_id=$artifactCount agent_runs=$runCount（直接模型调用不写 run）"
 
     # One definition, sealed on the thread: this is what makes the thread able to
     # practise without any document (#718).
@@ -2327,7 +2330,10 @@ print("providers=0 active=NULL")
     $paneState = 'missing'
     $paneDeadline = (Get-Date).AddSeconds(90)
     while ((Get-Date) -lt $paneDeadline) {
-      $paneState = [string](Eval-Page '(()=>{const t=document.body.innerText||"";if(t.includes("导数的含义"))return "ready";if(t.includes("出错了")||t.includes("无法打开"))return "failed";return "missing"})()')
+      # The sidebar also renders thread titles, so "the title is in the body"
+      # would pass even when the detail page failed to load. Anchor on the page's
+      # own testid (the explainer journey does the same).
+      $paneState = [string](Eval-Page '(()=>{if(document.querySelector("[data-testid=thread-task-overview]"))return "ready";const t=document.body.innerText||"";if(t.includes("出错了")||t.includes("无法打开"))return "failed";return "missing"})()')
       if ($paneState -in @('ready', 'failed')) { break }
       Start-Sleep -Milliseconds 500
     }
