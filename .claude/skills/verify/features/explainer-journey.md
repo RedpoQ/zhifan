@@ -32,7 +32,7 @@
 - `explainer-generated`：`POST /api/artifacts/explainers`（`studyThreadId` + `forceInteractive=false` + `regenerate=false`）返回 200、`status=generated`、`artifactId` 非空，并记录耗时。
 - `explainer-is-model-output`：`provenance=model`——产品自己的归属声明，模型产物与规则降级必须分得开。detail 里同时记 `complexity` / `demoShape` / `demoFallbackReason`。
 - `explainer-artifact-without-run-rows`：`artifacts` 里该 id 恰好一行，`agent_runs` 与 `provider_calls` 都为 0（直接模型调用没有 run）。
-- `explainer-renders-in-page`：把 SPA 就地路由到 `/threads/{threadId}`，等 `[data-testid=workbench-view-status-model]` 的 `data-state=ready`。**取不到该元素时记 `BLOCKED` 而不是失败**，工件已由 API 与数据库断言。
+- `explainer-renders-in-page`：把 SPA 就地路由到 `/threads/{threadId}`，等 `[data-testid=workbench-view-status-model]` 的 `data-state=ready`。**取不到该元素时记 `BLOCKED` 而不是失败**，工件已由 API 与数据库断言。判据（DOM → `absent` / `pending` / `ready` / `failed` 的那一层）不在 `verify-windows.ps1` 里，在 `desktop/scripts/page-probe-criteria.js`；`backend/tests/test_verify_windows_page_probe.py` 用 node 执行同一个文件来守这个分界。
 - `explainer-absence-refuses-by-name`：清空 provider 后 `POST /api/artifacts/explainers`（`learningUnitId` + `regenerate=true`）503、码为 `MODEL_NOT_CONFIGURED`，能力接口的 `reason` 在 `no_profile` / `no_active_provider` / `no_credential` 里，且拒绝体里的 `reason` 与能力接口报的**同一个**。
 - `explainer-refusal-writes-nothing`：被拒绝前后该 `artifactId` 的行数不变。
 
@@ -51,5 +51,5 @@
 - **`cache_hit` 不是拒绝**：同一请求命中缓存时返回 `cache_hit`、完全不需要 provider，那是正确行为。所以拒绝那一步必须带 `regenerate=true`（`desktop/scripts/verify-windows.ps1:1962` 的注释就是这么写的）。
 - **`provider_calls=0` 在这里是断言，不是缺口**：讲解走直接模型调用，没有 agent run，`explainer-artifact-without-run-rows` 要求两张 run 表都为 0。别把它和 `provider` 旅程「问答不记账」那个缺口混为一谈。
 - **装配在后台**：启动后立即读能力接口会拿到 `assembling`，旅程自己轮询到 90 秒上限；手工核对时不要拿第一次响应当结论。
-- **改了页面状态位名字就会 `BLOCKED`**：`explainer-renders-in-page` 依赖 `[data-testid=workbench-view-status-model]` 这一个 testid；改名不会失败，只会降级成 `BLOCKED`，别把它读成「页面渲染通过」。
+- **改了页面状态位名字就会 `BLOCKED`**：`explainer-renders-in-page` 依赖 `[data-testid=workbench-view-status-model]` 这一个 testid；改名不会失败，只会降级成 `BLOCKED`，别把它读成「页面渲染通过」。这个 testid 与四个状态词的映射写在 `desktop/scripts/page-probe-criteria.js`，改它就跑 `backend/tests/test_verify_windows_page_probe.py`（它用 node 执行那个文件，不靠搜字符串）。
 - **一次只跑一个桌面实例**：`provider` / `explainer` / `practice` 共用端口与 stage 命名规则，串行跑。
