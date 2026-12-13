@@ -326,7 +326,8 @@ def test_skip_then_performance_and_old_replay_preserves_current_task():
 
 
 def test_unknown_ordinary_submission_does_not_reopen_validated_task():
-    task, question, weakness, _ = _seed_awaiting_task(suffix='unknown-after-validated', answer='abc', question_type='concept_recall', stem='请说明核心概念')    # Persist an old validation fact; the current open scorer must not recreate it.
+    task, question, weakness, _ = _seed_awaiting_task(suffix='unknown-after-validated', answer='abc', question_type='concept_recall', stem='请说明核心概念')
+    # Persist an old validation fact; the current open scorer must not recreate it.
     with database.get_connection(database.get_default_database_path()) as conn:
         conn.execute("UPDATE review_tasks SET status='validated' WHERE id=?", (task,))
         conn.execute("UPDATE weakness_items SET review_status='validated' WHERE id=?", (weakness,))
