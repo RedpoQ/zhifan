@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { ArrowUpRight, CornerDownLeft, Search } from "lucide-react";
 import { BrandMark } from "./components/BrandMark";
+import { InteractiveVisualsSection } from "./components/InteractiveVisualsSection";
 import { WorkflowVisual, type StepKey } from "./components/WorkflowVisuals";
 
 const FEEDBACK_URL = "https://github.com/RedpoQ/zhifan-feedback";
@@ -140,6 +141,9 @@ export default function App() {
           <nav className="hidden md:flex items-center gap-7 text-[14px] font-medium" aria-label="主导航">
             <a href="#workflow" className="nav-link">
               四步闭环
+            </a>
+            <a href="#visuals" className="nav-link">
+              交互图解
             </a>
             <a href="#difference" className="nav-link">
               有什么不同
@@ -391,6 +395,8 @@ export default function App() {
             </div>
           </div>
         </section>
+
+        <InteractiveVisualsSection />
 
         {/* Section 3: Comparison Table (1px Architectural Grid) */}
         <section
