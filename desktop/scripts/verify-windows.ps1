@@ -2260,6 +2260,19 @@ function Invoke-CoachJourney {
       if ([string](Get-Prop $capability.json 'runtime_state') -ne 'assembling' -or (Get-Date) -gt $deadline) { break }
       Start-Sleep -Milliseconds 500
     }
+    # What the app itself believes it will use — the run tells us what it really
+    # used, and a mismatch between these two is the whole #695 question.
+    $providerList = Invoke-AcceptanceIpc -Id 'coach-provider-list' -Method 'GET' -Path '/api/agent/providers'
+    Set-Content -Path (Join-Path $stage 'evidence\coach-providers.json') -Value $providerList.body -Encoding utf8
+    $listedIds = @()
+    foreach ($item in @(Get-Prop $providerList.json 'providers')) {
+      $listedIds += [string](Get-Prop $item 'id')
+    }
+    $listedActive = [string](Get-Prop $providerList.json 'activeProviderId')
+    Add-Check 'coach-app-lists-the-chosen-provider' `
+      ($listedIds -contains $SeedProviderId -and $listedActive -eq $SeedProviderId) `
+      "providers=[$($listedIds -join ',')] activeProviderId=[$listedActive] 期望 active=$SeedProviderId"
+
     $cap = $capability.json
     Add-Check 'coach-runtime-ready' `
       ([string](Get-Prop $cap 'runtime_state') -eq 'ready') `
