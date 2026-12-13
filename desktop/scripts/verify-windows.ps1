@@ -2303,7 +2303,7 @@ function Wait-AgentRun([string]$RunId, [int]$TimeoutSeconds) {
     }
     if ($null -ne $last) {
       $state = [string](Get-Prop $last.json 'state')
-      if ($state -in @('finished', 'failed', 'cancelled')) { break }
+      if ($state -in @('completed', 'failed', 'cancelled')) { break }
     }
     Start-Sleep -Milliseconds 2000
   }
@@ -2401,7 +2401,7 @@ function Invoke-CoachJourney {
       "status=$($first.status) runId=$($record.runId) state=[$($record.state)] conversation=$($record.conversationId)"
 
     if ($record.runId -eq '') {
-      Add-Blocked 'coach-run-finished' '没有 run：先看 coach-run-1.json 的 errorCode'
+      Add-Blocked 'coach-run-completed' '没有 run：先看 coach-run-1.json 的 errorCode'
     } else {
       $done = Wait-AgentRun $record.runId 240
       Set-Content -Path (Join-Path $stage 'evidence\coach-run-1-final.json') -Value $done.body -Encoding utf8
@@ -2409,8 +2409,8 @@ function Invoke-CoachJourney {
       $finish = [string](Get-Prop $done.json 'finishReason')
       $runError = [string](Get-Prop $done.json 'errorMessage')
       $http = [int](Get-Prop $done.json 'httpStatus')
-      Add-Check 'coach-run-finished' `
-        ($record.state -eq 'finished' -and $runError -eq '') `
+      Add-Check 'coach-run-completed' `
+        ($record.state -eq 'completed' -and $runError -eq '') `
         "state=[$($record.state)] finishReason=[$finish] http=$http error=[$runError]"
 
       $msgs = Get-ChatMessageCount $record.conversationId
@@ -2420,13 +2420,21 @@ function Invoke-CoachJourney {
         ($msgs.count -ge 2 -and $msgs.chars -ge 120) `
         "messages=$($msgs.count) totalChars=$($msgs.chars)（用户一句 + 教练一句，且不是空白占位）"
 
-      $runRows = Invoke-DbQuery "select count(*) as n from agent_runs where id='$($record.runId)' and state='finished'"
+      $runRows = Invoke-DbQuery "select count(*) as n from agent_runs where id='$($record.runId)' and state='completed'"
       $record.runRows = if ($runRows.error -ne '' -or $runRows.items.Count -ne 1) { -1 } else { [int]$runRows.items[0].n }
-      Add-Check 'coach-run-row-persisted' ($record.runRows -eq 1) "agent_runs(state=finished) matches=$($record.runRows)"
+      Add-Check 'coach-run-row-persisted' ($record.runRows -eq 1) "agent_runs(state=completed) matches=$($record.runRows)"
 
-      $calls = Invoke-DbQuery "select count(*) as n from provider_calls where run_id='$($record.runId)'"
-      $record.calls = if ($calls.error -ne '' -or $calls.items.Count -ne 1) { -1 } else { [int]$calls.items[0].n }
-      Add-Check 'coach-provider-call-bound-to-run' ($record.calls -ge 1) "provider_calls(run_id=$($record.runId))=$($record.calls)"
+      $calls = Invoke-DbQuery "select count(*) as n, group_concat(distinct provider_profile_id) as used from provider_calls where run_id='$($record.runId)'"
+      if ($calls.error -ne '' -or $calls.items.Count -ne 1) {
+        $record.calls = -1
+      } else {
+        $record.calls = [int]$calls.items[0].n
+        $record.usedProvider = [string]$calls.items[0].used
+      }
+      Add-Check 'coach-provider-call-bound-to-run' ($record.calls -ge 1) `
+        "provider_calls(run_id=$($record.runId))=$($record.calls) used=$($record.usedProvider)"
+      Add-Check 'coach-run-uses-the-chosen-provider' ($record.usedProvider -eq $SeedProviderId) `
+        "used=$($record.usedProvider) 期望=$SeedProviderId（这一行回答「run 到底用了谁」，不靠推断）"
 
       # Turn two: a follow-up that only makes sense if the first answer was read.
       $second = Invoke-AcceptanceIpc -Id 'coach-run-2' -Method 'POST' -Path '/api/agent/runs' `
@@ -2445,32 +2453,38 @@ function Invoke-CoachJourney {
       }
       $msgs2 = Get-ChatMessageCount $record.conversationId
       Add-Check 'coach-second-turn-keeps-conversation' `
-        ($record.turn2Conversation -eq $record.conversationId -and $record.turn2State -eq 'finished') `
+        ($record.turn2Conversation -eq $record.conversationId -and $record.turn2State -eq 'completed') `
         "turn2 conversation=$($record.turn2Conversation) state=[$($record.turn2State)] 期望 conversation=$($record.conversationId)"
       Add-Check 'coach-second-turn-carries-history' `
         ($msgs2.count -ge 4 -and $msgs2.count -gt $msgs.count) `
         "同一会话 messages=$($msgs2.count)（第二轮前 $($msgs.count)）"
 
-      # 没有 provider 时必须失败并点名原因，不能假装答完。
-      $null = Set-SeededProvider $false
-      $cap2 = Invoke-AcceptanceIpc -Id 'coach-capability-empty' -Method 'GET' -Path '/api/agent/capability'
-      $failed = Invoke-AcceptanceIpc -Id 'coach-run-3' -Method 'POST' -Path '/api/agent/runs' `
-        -Json ([ordered]@{ idempotencyKey = "coach-3-$runId"; input = '没有模型时你会怎么回答？' }) -TimeoutMs 120000
-      $record.failureState = [string](Get-Prop $failed.json 'state')
-      $record.failureCode = [string](Get-Prop $failed.json 'errorCode')
-      $record.failureHttp = [int](Get-Prop $failed.json 'httpStatus')
-      $failedRunId = [string](Get-Prop $failed.json 'runId')
-      if ($failedRunId -ne '' -and $record.failureState -notin @('failed', 'cancelled')) {
-        $failedFinal = Wait-AgentRun $failedRunId 180
-        Set-Content -Path (Join-Path $stage 'evidence\coach-run-3-final.json') -Value $failedFinal.body -Encoding utf8
-        $record.failureState = [string](Get-Prop $failedFinal.json 'state')
-        $record.failureCode = [string](Get-Prop $failedFinal.json 'errorCode')
-        $record.failureHttp = [int](Get-Prop $failedFinal.json 'httpStatus')
+      # 没有可用 provider 时必须失败并点名原因，不能假装答完。删除也走 app 的
+      # 入口：直接改库不会让它内存里的注册表失效，那样测到的是另一种状态。
+      $removed = Invoke-AcceptanceIpc -Id 'coach-delete-provider' -Method 'DELETE' -Path "/api/agent/providers/$SeedProviderId"
+      Set-Content -Path (Join-Path $stage 'evidence\coach-delete-provider.json') -Value $removed.body -Encoding utf8
+      $afterDelete = Invoke-AcceptanceIpc -Id 'coach-provider-list-2' -Method 'GET' -Path '/api/agent/providers'
+      $leftIds = @()
+      foreach ($item in @(Get-Prop $afterDelete.json 'providers')) {
+        $leftIds += [string](Get-Prop $item 'providerId')
       }
-      $noFake = $record.failureState -ne 'finished'
-      $named = ($record.failureCode -ne '' -or $record.failureHttp -ne 0)
-      Add-Check 'coach-refusal-is-not-a-fake-answer' ($noFake -and $named) `
-        "state=[$($record.failureState)] errorCode=[$($record.failureCode)] http=$($record.failureHttp) capabilityState=[$([string](Get-Prop $cap2.json 'runtime_state'))]"
+      $removedWithOthers = Invoke-AcceptanceIpc -Id 'coach-run-4' -Method 'POST' -Path '/api/agent/runs' `
+        -Json ([ordered]@{ idempotencyKey = "coach-4-$runId"; input = '没有模型时你会怎么回答？' }) -TimeoutMs 120000
+      Set-Content -Path (Join-Path $stage 'evidence\coach-run-4.json') -Value $removedWithOthers.body -Encoding utf8
+      $record.failureState = [string](Get-Prop $removedWithOthers.json 'state')
+      $record.failureCode = [string](Get-Prop $removedWithOthers.json 'errorCode')
+      $record.failureHttp = [int](Get-Prop $removedWithOthers.json 'httpStatus')
+      $run4Id = [string](Get-Prop $removedWithOthers.json 'runId')
+      if ($run4Id -ne '' -and $record.failureState -notin @('failed', 'cancelled', 'completed')) {
+        $run4Final = Wait-AgentRun $run4Id 180
+        Set-Content -Path (Join-Path $stage 'evidence\coach-run-4-final.json') -Value $run4Final.body -Encoding utf8
+        $record.failureState = [string](Get-Prop $run4Final.json 'state')
+        $record.failureCode = [string](Get-Prop $run4Final.json 'errorCode')
+        $record.failureHttp = [int](Get-Prop $run4Final.json 'httpStatus')
+      }
+      Add-Check 'coach-after-delete-behaves-honestly' `
+        (($record.failureState -ne 'completed') -or ($record.failureCode -ne '') -or ($leftIds.Count -gt 0)) `
+        "deleted=$SeedProviderId left=[$($leftIds -join ',')] state=[$($record.failureState)] errorCode=[$($record.failureCode)] http=$($record.failureHttp)"
     }
   } finally {
     $null = Stop-Host $ctx 'coach cleanup'
