@@ -106,7 +106,7 @@ $Journey = @(
 if ($Journey.Count -eq 0) { $Journey = @('all') }
 $knownJourneys = @(
   'all', 'shell', 'business', 'release', 'parallel',
-  'acceptance', 'resume-note', 'provider', 'explainer', 'practice'
+  'acceptance', 'resume-note', 'provider', 'explainer', 'practice', 'no-material'
 )
 if (($Journey -contains 'all') -and $Journey.Count -gt 1) {
   throw "'all' already means every journey; do not list it with another name"
@@ -2199,6 +2199,259 @@ print("providers=0 active=NULL")
 }
 
 # ---------------------------------------------------------------------------
+# No material (#718): a topic without a document is a first-class start.
+# ---------------------------------------------------------------------------
+
+function Invoke-NoMaterialJourney {
+  Write-Host ''
+  Write-Host '=== no-material: a topic with no document is a first-class start, not a degraded one ==='
+  if ($RuntimeFrom -eq '') {
+    throw 'the no-material journey needs a packaged runtime: -RuntimeFrom <installed app>\runtime'
+  }
+  $ctx = @{ Socket = $facts.socket; Session = "$Session-nomaterial"; Proc = $null; Stdout = $null; Stderr = $null; Started = $null }
+  $record = [ordered]@{
+    session = $ctx.Session; threadId = ''; objectiveId = ''; goalId = ''
+    artifactId = ''; provenance = ''; materialScope = ''; explainerMs = 0
+    packItems = 0; itemId = ''; itemKind = ''; questionId = ''
+    judgement = ''; judged = $false; reviewPolicy = ''; cardId = ''; dueAt = ''
+    refusalStatus = 0; refusalCode = ''
+  }
+  $facts['noMaterial'] = $record
+  $purgeProviders = @'
+import sqlite3, sys
+db = sqlite3.connect(sys.argv[1])
+db.execute("delete from agent_providers")
+db.execute("update agent_settings set active_provider_id=NULL")
+db.commit()
+print("providers=0 active=NULL")
+'@
+  try {
+    $null = Set-SeededConfig
+    Start-Host $ctx
+    Open-Session $ctx
+    $null = Wait-Page 'return !!document.querySelector("[data-testid=today-quick-start]")' 'the workspace frame'
+    $null = Set-SeededProvider $true
+
+    $capability = $null
+    $deadline = (Get-Date).AddSeconds(90)
+    while ($true) {
+      $capability = Invoke-AcceptanceIpc -Id 'nm-capability' -Method 'GET' -Path '/api/agent/capability'
+      $state = [string](Get-Prop $capability.json 'runtime_state')
+      if ($state -ne 'assembling' -or (Get-Date) -gt $deadline) { break }
+      Start-Sleep -Milliseconds 500
+    }
+    $cap = $capability.json
+    Add-Check 'no-material-runtime-ready' `
+      ([string](Get-Prop $cap 'runtime_state') -eq 'ready') `
+      "runtime_state=[$(Get-Prop $cap 'runtime_state')] reason=[$(Get-Prop $cap 'reason')]"
+
+    # The learner's entry: a topic, no file. `sourceRef` omitted on purpose.
+    $thread = Invoke-AcceptanceIpc -Id 'nm-thread' -Method 'POST' -Path '/api/study-threads' `
+      -Json ([ordered]@{
+          idempotencyKey = "no-material-$runId"
+          title = '导数的含义'
+          problemStatement = '导数到底在描述什么？我只想理解这个概念。'
+        })
+    Set-Content -Path (Join-Path $stage 'evidence\nomaterial-thread.json') -Value $thread.body -Encoding utf8
+    $threadBody = Get-Prop (Get-Prop $thread.json 'bundle') 'thread'
+    $record.threadId = [string](Get-Prop $threadBody 'id')
+    $source = Get-Prop $threadBody 'source'
+    Add-Check 'no-material-thread-without-material' `
+      ($thread.status -eq 201 -and $record.threadId -ne '' -and $null -eq $source) `
+      "status=$($thread.status) threadId=$($record.threadId) source=[$(if ($null -eq $source) { 'null' } else { $source | ConvertTo-Json -Compress -Depth 4 })]（不导入资料也能开会话）"
+    if ($record.threadId -eq '') {
+      Add-Blocked 'no-material-explainer-from-general-knowledge' '线程没建出来：先看 nomaterial-thread.json'
+      return
+    }
+
+    # Explanation with no material: the product's own name for this state is
+    # materialScope = none ("general knowledge"), not a failure.
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    $explainer = Invoke-AcceptanceIpc -Id 'nm-explainer' -Method 'POST' -Path '/api/artifacts/explainers' `
+      -Json ([ordered]@{ studyThreadId = $record.threadId }) -TimeoutMs 300000
+    $record.explainerMs = $timer.ElapsedMilliseconds
+    Set-Content -Path (Join-Path $stage 'evidence\nomaterial-explainer.json') -Value $explainer.body -Encoding utf8
+    $record.provenance = [string](Get-Prop $explainer.json 'provenance')
+    $record.materialScope = [string](Get-Prop $explainer.json 'materialScope')
+    $record.artifactId = [string](Get-Prop (Get-Prop $explainer.json 'artifact') 'artifactId')
+    Add-Check 'no-material-explainer-from-general-knowledge' `
+      ($explainer.status -eq 200 -and $record.provenance -eq 'model' -and $record.materialScope -eq 'none' -and $record.artifactId -ne '') `
+      "status=$($explainer.status) provenance=[$($record.provenance)] materialScope=[$($record.materialScope)] artifactId=$($record.artifactId) ms=$($record.explainerMs)"
+
+    $artifactRows = Invoke-DbQuery "select count(*) as n from artifacts where id='$($record.artifactId)'"
+    $runRows = Invoke-DbQuery 'select count(*) as n from agent_runs'
+    $artifactCount = if ($artifactRows.error -eq '' -and $artifactRows.items.Count -eq 1) { [int]$artifactRows.items[0].n } else { -1 }
+    # -1 on a failed read: `[int]$null` is 0, which would let a broken query claim
+    # "no runs were written".
+    $runCount = if ($runRows.error -eq '' -and $runRows.items.Count -eq 1) { [int]$runRows.items[0].n } else { -1 }
+    Add-Check 'no-material-explainer-is-one-artifact-no-run' `
+      ($artifactCount -eq 1 -and $runCount -ge 0 -and $runCount -eq 0) `
+      "artifacts_with_that_id=$artifactCount agent_runs=$runCount（直接模型调用不写 run）"
+
+    # One definition, sealed on the thread: this is what makes the thread able to
+    # practise without any document (#718).
+    $objective = Invoke-AcceptanceIpc -Id 'nm-objective' -Method 'POST' -Path "/api/study-threads/$($record.threadId)/objectives" `
+      -Json ([ordered]@{
+          idempotencyKey = "no-material-objective-$runId"
+          actionText = '解释导数在一点的含义'
+          contentText = '用自己的话说出导数描述的变化率，并说明左右导数与存在性的关系。'
+          criterion = [ordered]@{ kind = 'rubric'; items = @('说到变化率', '说到左右导数相等') }
+        }) -TimeoutMs 120000
+    Set-Content -Path (Join-Path $stage 'evidence\nomaterial-objective.json') -Value $objective.body -Encoding utf8
+    $record.objectiveId = [string](Get-Prop $objective.json 'id')
+    # The thread route answers with the sealed version nested under its own key.
+    if ($record.objectiveId -eq '') {
+      $record.objectiveId = [string](Get-Prop (Get-Prop $objective.json 'objectiveVersion') 'id')
+    }
+    Add-Check 'no-material-objective-sealed-on-thread' `
+      (($objective.status -eq 201 -or $objective.status -eq 200) -and $record.objectiveId -ne '') `
+      "status=$($objective.status) objectiveVersionId=$($record.objectiveId) body_head=$($objective.body.Substring(0, [Math]::Min(140, $objective.body.Length)))"
+
+    # A goal may cover a material-free version without naming documents.
+    $goal = $null
+    if ($record.objectiveId -ne '') {
+      $goal = Invoke-AcceptanceIpc -Id 'nm-goal' -Method 'POST' -Path '/api/goals' `
+        -Json ([ordered]@{
+            name = '搞懂导数'
+            goalKind = 'open_learning'
+            objectiveVersionIds = @($record.objectiveId)
+            documentIds = @()
+          }) -TimeoutMs 120000
+      Set-Content -Path (Join-Path $stage 'evidence\nomaterial-goal.json') -Value $goal.body -Encoding utf8
+      $record.goalId = [string](Get-Prop $goal.json 'id')
+    }
+    Add-Check 'no-material-goal-accepts-empty-scope' `
+      ($null -ne $goal -and $goal.status -eq 200) `
+      "goal_status=[$(if ($null -eq $goal) { 'skipped' } else { $goal.status })] goalId=[$($record.goalId)]（无资料目标进 Goal 不该被 422 挡住）"
+
+    # What the learner sees: the thread page renders, not an error state.
+    $route = "/threads/$($record.threadId)"
+    $null = Eval-Page "(()=>{window.history.pushState({}, '', '$route'); window.dispatchEvent(new PopStateEvent('popstate')); return true})()"
+    $paneState = 'missing'
+    $paneDeadline = (Get-Date).AddSeconds(90)
+    while ((Get-Date) -lt $paneDeadline) {
+      # The sidebar also renders thread titles, so "the title is in the body"
+      # would pass even when the detail page failed to load. Anchor on the page's
+      # own testid (the explainer journey does the same).
+      $paneState = [string](Eval-Page '(()=>{if(document.querySelector("[data-testid=thread-task-overview]"))return "ready";const t=document.body.innerText||"";if(t.includes("出错了")||t.includes("无法打开"))return "failed";return "missing"})()')
+      if ($paneState -in @('ready', 'failed')) { break }
+      Start-Sleep -Milliseconds 500
+    }
+    Save-Shot '80-no-material-thread' | Out-Null
+    Add-Check 'no-material-thread-page-renders' `
+      ($paneState -eq 'ready') `
+      "page_state=[$paneState] route=$route 截图 80-no-material-thread.png"
+
+    # The part that used to be missing: practise a definition with no document.
+    if ($record.objectiveId -eq '') {
+      Add-Blocked 'no-material-pack-generated-by-model' '没有密封目标就没有题包：先看 nomaterial-objective.json'
+      return
+    }
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    $pack = Invoke-AcceptanceIpc -Id 'nm-pack' -Method 'POST' -Path "/api/study-threads/$($record.threadId)/practice-pack" `
+      -Json ([ordered]@{ focusHint = '用自己的话说出导数在一点的含义' }) -TimeoutMs 300000
+    $packMs = $timer.ElapsedMilliseconds
+    Set-Content -Path (Join-Path $stage 'evidence\nomaterial-pack.json') -Value $pack.body -Encoding utf8
+    $items = @()
+    if ($null -ne $pack.json) { $items = @(Get-Prop (Get-Prop $pack.json 'pack') 'items') }
+    $record.packItems = $items.Count
+    $item = $null
+    foreach ($candidate in $items) {
+      $kind = [string](Get-Prop $candidate 'kind')
+      if ($kind -in @('single_choice', 'multiple_choice', 'true_false')) { $item = $candidate; break }
+    }
+    if ($null -ne $item) {
+      $record.itemId = [string](Get-Prop $item 'itemId')
+      $record.itemKind = [string](Get-Prop $item 'kind')
+      $record.questionId = [string](Get-Prop $item 'questionId')
+    }
+    Add-Check 'no-material-pack-generated-by-model' `
+      ($pack.status -eq 200 -and $items.Count -ge 1 -and $record.itemId -ne '' -and $record.questionId -ne '') `
+      "status=$($pack.status) items=$($items.Count) itemId=$($record.itemId) kind=[$($record.itemKind)] questionId=$($record.questionId) ms=$packMs body_head=$($pack.body.Substring(0, [Math]::Min(150, $pack.body.Length)))"
+
+    if ($record.questionId -ne '') {
+      # The stem belongs to no unit: that is the point, and it must be recorded
+      # that way rather than pointing at some document that was never imported.
+      $stemRows = Invoke-DbQuery "select learning_unit_id from questions where id='$($record.questionId)'"
+      $stemUnit = if ($stemRows.items.Count -eq 1) { [string]$stemRows.items[0].learning_unit_id } else { '<missing>' }
+      Add-Check 'no-material-question-has-no-unit' `
+        ($stemRows.items.Count -eq 1 -and $stemUnit -eq '') `
+        "questions_with_that_id=$($stemRows.items.Count) learning_unit_id=[$stemUnit]（无资料题面不该指向任何单元）"
+    }
+
+    if ($record.itemId -ne '') {
+      $wrongKey = ''
+      $answerRows = Invoke-DbQuery "select correct_answers_json from questions where id='$($record.questionId)'"
+      $optionKeys = @()
+      if ($null -ne $item) { $optionKeys = @(Get-Prop $item 'options' | ForEach-Object { [string](Get-Prop $_ 'key') }) }
+      if ($answerRows.items.Count -eq 1) {
+        $correct = @()
+        try { $correct = @(($answerRows.items[0].correct_answers_json | ConvertFrom-Json)) } catch { $correct = @() }
+        foreach ($key in $optionKeys) {
+          if ($key -ne '' -and $correct -notcontains $key) { $wrongKey = $key; break }
+        }
+      }
+      $answer = [ordered]@{ idempotencyKey = "no-material-submit-$runId" }
+      if ($record.itemKind -eq 'multiple_choice') { $answer.selectedKeys = @($wrongKey) } else { $answer.selectedKey = $wrongKey }
+      $submit = Invoke-AcceptanceIpc -Id 'nm-submit' -Method 'POST' `
+        -Path "/api/study-threads/$($record.threadId)/practice-pack/items/$($record.itemId)/submit" `
+        -Json $answer -TimeoutMs 120000
+      Set-Content -Path (Join-Path $stage 'evidence\nomaterial-submit.json') -Value $submit.body -Encoding utf8
+      $record.judgement = [string](Get-Prop $submit.json 'result')
+      $record.judged = [bool](Get-Prop $submit.json 'judged')
+      $review = Get-Prop $submit.json 'review'
+      $record.reviewPolicy = if ([bool](Get-Prop $review 'scheduled')) { 'scheduled' } else { 'not-scheduled' }
+      $record.cardId = [string](Get-Prop $review 'cardId')
+      $record.dueAt = [string](Get-Prop $review 'dueAt')
+      Add-Check 'no-material-wrong-answer-is-judged' `
+        ($submit.status -eq 200 -and $record.judged -and $record.judgement -eq 'wrong') `
+        "status=$($submit.status) selectedKey=[$wrongKey] judged=$($record.judged) result=[$($record.judgement)] correctKey=[$(Get-Prop $submit.json 'correctKey')]"
+
+      # The schedule lands on the Objective's own card, not on a unit's and not
+      # on a per-question card.
+      $expectedCard = "release:objective:$($record.objectiveId)"
+      $cardRows = Invoke-DbQuery "select due_at from fsrs_cards where id='$($record.cardId)'"
+      $cardDue = if ($cardRows.items.Count -eq 1) { [string]$cardRows.items[0].due_at } else { '' }
+      Add-Check 'no-material-judgement-enters-review' `
+        ($record.reviewPolicy -eq 'scheduled' -and $record.dueAt -ne '' -and $cardDue -ne '' -and $record.cardId -eq $expectedCard) `
+        "review_scheduled=[$($record.reviewPolicy)] cardId=$($record.cardId) expected=[$expectedCard] dueAt_response=[$($record.dueAt)] dueAt_db=[$cardDue]"
+    }
+
+    # The refusal has to name the model, not the material.
+    $null = Stop-Host $ctx 'no-material: switch to the no-provider shape'
+    $purge = Join-Path $stage 'purge-providers-nomaterial.py'
+    Set-Content -Path $purge -Value $purgeProviders -Encoding utf8
+    $purgeOut = & $Python $purge (Join-Path $pkg 'data\index\zhifan.sqlite3') 2>&1 | Out-String
+    if ($LASTEXITCODE -ne 0) { throw "purging providers failed: $($purgeOut -replace '\s+', ' ')" }
+    Add-Action 'purge-providers' ($purgeOut.Trim())
+    $artifactsBefore = Invoke-DbQuery 'select count(*) as n from artifacts'
+    $ctx = @{ Socket = $facts.socket; Session = "$Session-nomaterial"; Proc = $null; Stdout = $null; Stderr = $null; Started = $null }
+    Start-Host $ctx
+    Open-Session $ctx
+    $null = Wait-Page 'return !!document.querySelector("[data-testid=today-quick-start]")' 'the workspace frame'
+    # `regenerate` is the difference between a cache read and a model call: the
+    # cached artifact needs no provider, so a plain repost answers cache_hit/200
+    # and proves nothing about the refusal.
+    $refusal = Invoke-AcceptanceIpc -Id 'nm-explainer-off' -Method 'POST' -Path '/api/artifacts/explainers' `
+      -Json ([ordered]@{ studyThreadId = $record.threadId; regenerate = $true }) -TimeoutMs 120000
+    Set-Content -Path (Join-Path $stage 'evidence\nomaterial-refusal.json') -Value $refusal.body -Encoding utf8
+    $record.refusalStatus = $refusal.status
+    $record.refusalCode = Get-ErrorCode $refusal
+    Add-Check 'no-material-refusal-names-the-model' `
+      ($refusal.status -eq 503 -and $record.refusalCode -eq 'MODEL_NOT_CONFIGURED' -and [string](Get-Prop $refusal.json 'status') -ne 'cache_hit') `
+      "status=$($refusal.status) code=[$($record.refusalCode)] body_head=$($refusal.body.Substring(0, [Math]::Min(180, $refusal.body.Length)))（没有资料不是拒绝理由，没有模型才是）"
+    $artifactsAfter = Invoke-DbQuery 'select count(*) as n from artifacts'
+    $before = if ($artifactsBefore.items.Count -eq 1) { [int]$artifactsBefore.items[0].n } else { -1 }
+    $after = if ($artifactsAfter.items.Count -eq 1) { [int]$artifactsAfter.items[0].n } else { -1 }
+    Add-Check 'no-material-refusal-writes-no-artifact' `
+      ($before -ge 0 -and $after -ge 0 -and $after -eq $before) `
+      "artifacts_before=$before after=$after"
+  } finally {
+    $null = Stop-Host $ctx 'no-material journey end'
+  }
+}
+
+# ---------------------------------------------------------------------------
 # Run
 # ---------------------------------------------------------------------------
 
@@ -2224,6 +2477,7 @@ try {
       'provider' { Invoke-ProviderJourney }
       'explainer' { Invoke-ExplainerJourney }
       'practice' { Invoke-PracticeJourney }
+      'no-material' { Invoke-NoMaterialJourney }
     }
   }
   $failed = @($checks | Where-Object { $_.status -ne 'PASS' })
