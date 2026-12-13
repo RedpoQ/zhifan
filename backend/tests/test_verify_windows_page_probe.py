@@ -46,8 +46,13 @@ def test_the_fixture_title_has_one_source() -> None:
 
 
 def test_a_stuck_pane_says_which_state_it_is_stuck_in() -> None:
-    """The blocked detail carries the state and the wait, not just 'missing'."""
-    assert '"pending: 元素在，但 data-state=[$paneState] 等了 $paneWaited 秒仍没到 ready/failed' in TEXT
+    """The failed check's detail carries the state, the wait and the cause.
+
+    The wording only counts where it is printed. A ``pending`` branch whose text is
+    never consumed proves nothing, so this pins the detail of the call that now
+    reports a stuck pane.
+    """
+    assert "state=[$($paneState)] waited=$($paneWaited)s cause=[$paneCause]" in TEXT
 
 
 def test_only_a_terminal_state_can_pass() -> None:
@@ -72,7 +77,28 @@ def test_a_stuck_explainer_pane_fails_the_check_instead_of_disappearing() -> Non
     assert re.search(
         r"if \(\$paneState -eq 'absent'\) \{\s*Add-Blocked 'explainer-renders-in-page'", TEXT
     ), "the Blocked branch must be limited to an element that is not there"
+    assert TEXT.count("Add-Blocked 'explainer-renders-in-page'") == 1, (
+        "a second Blocked call (an elseif on pending, say) would put a product hang back "
+        "into the lane-gap bucket while both searches above still match"
+    )
     assert re.search(r"Add-Check 'explainer-renders-in-page' \(\$paneState -eq 'ready'\)", TEXT)
+
+
+def test_each_probe_state_comes_straight_from_the_page() -> None:
+    """A normalising step between the page and the decision would fake a terminal state.
+
+    Pinning the comparison alone leaves the assignment free: appending
+    ``-replace 'pending','ready'`` to it makes a stuck probe pass while every other
+    assertion here stays green.
+    """
+    lines = TEXT.splitlines()
+    initialisers = [line for line in lines if line.strip() == "$paneState = 'absent'"]
+    assignments = [line for line in lines if line.lstrip().startswith("$paneState =") and "Eval-Page" in line]
+    assert len(initialisers) == 2, initialisers
+    assert len(assignments) == 2, assignments
+    for line in assignments:
+        assert line.rstrip().endswith(".Trim()"), line
+        assert "-replace" not in line, line
 
 
 def test_no_probe_still_answers_a_bare_missing() -> None:
