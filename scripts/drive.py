@@ -16,6 +16,9 @@ ROOT = Path(__file__).resolve().parents[1]
 FEATURES = ROOT / ".claude" / "skills" / "verify" / "features"
 EVIDENCE = ROOT / ".logs" / "verify-desktop"
 TICK = chr(96)
+PLACEHOLDER_BINARY = "<mygo-automation>"
+PLACEHOLDER_SOCKET = "<MYGO_AUTOMATION>"
+PLACEHOLDER_FFMPEG = "<ffmpeg>"
 FEATURE_METADATA = re.compile(
     r"^\s*-\s*" + re.escape(TICK) + r"(entry_wsl|entry_windows|verify_case)"
     + re.escape(TICK) + r":\s*" + re.escape(TICK) + r"([^\x60]+)"
@@ -83,23 +86,32 @@ def windows_path(path: Path) -> str:
     return result.stdout.strip()
 
 
-def latest_evidence(run_id: str | None) -> Path:
-    if not EVIDENCE.is_dir():
-        raise ValueError(f"no desktop evidence under {EVIDENCE}; run drive launch FEATURE first")
-    candidates = sorted((path for path in EVIDENCE.iterdir() if path.is_dir()), key=lambda path: path.name)
+def latest_evidence(run_id: str | None, example_feature: str) -> Path:
     if run_id:
         target = EVIDENCE / run_id / "evidence"
         if not target.is_dir():
-            raise ValueError(f"no evidence for run {run_id}; inspect {EVIDENCE}")
+            raise ValueError(
+                f"no evidence for run {run_id} under {EVIDENCE}; check the run id, "
+                f"or run drive launch {example_feature} to create one"
+            )
         return target
+    if not EVIDENCE.is_dir():
+        raise ValueError(
+            f"no desktop evidence under {EVIDENCE}; run drive launch {example_feature} first, "
+            "or drive features to list journeys"
+        )
+    candidates = sorted((path for path in EVIDENCE.iterdir() if path.is_dir()), key=lambda path: path.name)
     candidates = [path for path in candidates if (path / "evidence").is_dir()]
     if not candidates:
-        raise ValueError(f"no completed desktop evidence under {EVIDENCE}; run drive launch FEATURE first")
+        raise ValueError(
+            f"no completed desktop evidence under {EVIDENCE}; run drive launch {example_feature} first, "
+            "or drive features to list journeys"
+        )
     return candidates[-1] / "evidence"
 
 
-def state_snapshot(run_id: str | None) -> dict[str, Any]:
-    evidence = latest_evidence(run_id)
+def state_snapshot(run_id: str | None, example_feature: str) -> dict[str, Any]:
+    evidence = latest_evidence(run_id, example_feature)
     checks = json.loads((evidence / "checks.json").read_text(encoding="utf-8"))
     facts_path = evidence / "facts.json"
     counts_path = evidence / "db-counts.json"
@@ -196,12 +208,64 @@ def ffmpeg_command() -> list[str]:
     raise ValueError("desktop recording is supported on Windows through FFmpeg gdigrab")
 
 
+def automation_binary_hint() -> tuple[str, bool]:
+    if is_wsl():
+        return PLACEHOLDER_BINARY, False
+    if os.name == "nt":
+        names = ("mygo-automation.exe", "mygo-automation")
+    else:
+        names = ("mygo-automation",)
+    for name in names:
+        found = shutil.which(name)
+        if found:
+            return found, True
+    return PLACEHOLDER_BINARY, False
+
+
+def ffmpeg_hint() -> tuple[list[str], bool]:
+    if os.name == "nt":
+        for name in ("ffmpeg.exe", "ffmpeg"):
+            found = shutil.which(name)
+            if found:
+                return [found], True
+    return [PLACEHOLDER_FFMPEG], False
+
+
+def shot_commands(binary: str, socket: str | None, destination: str, window: str | None, session: str) -> tuple[list[str], list[str], list[str]]:
+    window_args = ["--window", window] if window else []
+    if os.name == "nt" or is_wsl():
+        return (
+            [binary, "open", "--socket", socket or PLACEHOLDER_SOCKET, "--session", session],
+            [binary, "screenshot", destination, *window_args, "--session", session],
+            [binary, "close", "--session", session],
+        )
+    return (
+        [binary, "open", *(["--socket", socket] if socket else []), "--session", session],
+        [binary, "screenshot", destination, *window_args, "--session", session],
+        [binary, "close", "--session", session],
+    )
+
+
+def record_command(executable: list[str], output: str, duration: int) -> list[str]:
+    return [
+        *executable,
+        "-hide_banner", "-loglevel", "error", "-y",
+        "-f", "gdigrab", "-framerate", "30", "-i", "desktop",
+        "-t", str(duration),
+        "-c:v", "libx264", "-pix_fmt", "yuv420p", output,
+    ]
+
+
 def add_json_flag(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--json", action="store_true", help="print machine-readable JSON")
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(prog="drive", description="Drive and inspect MyGo journeys from the verification Feature Map.")
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="drive",
+        description="Drive and inspect MyGo journeys from the verification Feature Map.",
+        epilog="run drive features to list journeys",
+    )
     commands = parser.add_subparsers(dest="command", required=True)
 
     features = commands.add_parser("features", help="list journeys and validate Feature Map coverage")
@@ -209,29 +273,33 @@ def main() -> int:
     add_json_flag(features)
 
     launch = commands.add_parser("launch", help="run the mapped entry point for one feature")
-    launch.add_argument("feature")
+    launch.add_argument("feature", help="journey name from the Feature Map, for example practice-journey")
     launch.add_argument("--dry-run", action="store_true", help="show the command without launching the app")
     add_json_flag(launch)
 
     shot = commands.add_parser("shot", help="capture the connected MyGo window as PNG")
-    shot.add_argument("name")
+    shot.add_argument("name", help="label for the automation session and the default PNG name")
     shot.add_argument("--socket", help="MYGO_AUTOMATION socket path from the active run facts")
-    shot.add_argument("--window")
-    shot.add_argument("--output", type=Path)
+    shot.add_argument("--window", help="window selector handed straight to mygo-automation screenshot")
+    shot.add_argument("--output", type=Path, help="PNG path; default .logs/verify-desktop/manual/<name>.png")
     shot.add_argument("--dry-run", action="store_true", help="show commands without writing a file")
     add_json_flag(shot)
 
     record = commands.add_parser("record", help="record the Windows desktop with FFmpeg gdigrab")
-    record.add_argument("name")
+    record.add_argument("name", help="label for the default MP4 name")
     record.add_argument("--duration", type=int, default=30, help="recording length in seconds (1–300, default 30)")
-    record.add_argument("--output", type=Path)
+    record.add_argument("--output", type=Path, help="MP4 path; default .logs/verify-desktop/manual/<name>.mp4")
     record.add_argument("--dry-run", action="store_true", help="show the command without writing a file")
     add_json_flag(record)
 
     state = commands.add_parser("state", help="summarize checks, database counts, files and actions from evidence")
-    state.add_argument("run_id", nargs="?")
+    state.add_argument("run_id", nargs="?", help="run id under .logs/verify-desktop; default is the newest run with evidence")
     add_json_flag(state)
+    return parser
 
+
+def main() -> int:
+    parser = build_parser()
     args = parser.parse_args()
     try:
         records = load_features()
@@ -265,23 +333,29 @@ def main() -> int:
         if args.command == "shot":
             destination = args.output or (EVIDENCE / "manual" / f"{args.name}.png")
             session = "drive-" + re.sub(r"[^A-Za-z0-9._-]", "-", args.name)[:48]
+            if args.dry_run:
+                binary, binary_resolved = automation_binary_hint()
+                socket = args.socket or (os.environ.get("MYGO_AUTOMATION") if os.name == "nt" or is_wsl() else None)
+                open_command, capture_command, close_command = shot_commands(binary, socket, str(destination), args.window, session)
+                unresolved = []
+                if not binary_resolved:
+                    unresolved.append("mygo-automation binary")
+                if socket is None:
+                    unresolved.append("socket for --socket or MYGO_AUTOMATION")
+                if os.name == "nt" or is_wsl():
+                    unresolved.append("Windows path for --output")
+                emit({"dry_run": True, "open": open_command, "capture": capture_command, "close": close_command, "output": str(destination), "unresolved": unresolved}, args.json)
+                return 0
+            if os.name == "nt" or is_wsl():
+                socket = args.socket or os.environ.get("MYGO_AUTOMATION")
+                if not socket:
+                    raise ValueError("socket is required; read facts.json from the active run and pass --socket")
+            else:
+                socket = args.socket
             with tempfile.TemporaryDirectory(prefix="drive-", dir=EVIDENCE if EVIDENCE.exists() else ROOT) as temporary:
                 binary = automation_binary(Path(temporary))
-                if os.name == "nt" or is_wsl():
-                    socket = args.socket or os.environ.get("MYGO_AUTOMATION")
-                    if not socket:
-                        raise ValueError("socket is required; read facts.json from the active run and pass --socket")
-                    destination_arg = windows_path(destination)
-                    open_command = [str(binary), "open", "--socket", socket, "--session", session]
-                    capture_command = [str(binary), "screenshot", destination_arg, *( ["--window", args.window] if args.window else [] ), "--session", session]
-                    close_command = [str(binary), "close", "--session", session]
-                else:
-                    open_command = [str(binary), "open", *( ["--socket", args.socket] if args.socket else [] ), "--session", session]
-                    capture_command = [str(binary), "screenshot", str(destination), *( ["--window", args.window] if args.window else [] ), "--session", session]
-                    close_command = [str(binary), "close", "--session", session]
-                if args.dry_run:
-                    emit({"open": open_command, "capture": capture_command, "close": close_command, "output": str(destination)}, args.json)
-                    return 0
+                destination_arg = windows_path(destination) if os.name == "nt" or is_wsl() else str(destination)
+                open_command, capture_command, close_command = shot_commands(str(binary), socket, destination_arg, args.window, session)
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 opened = subprocess.run(open_command, cwd=ROOT / "desktop", capture_output=True, text=True, check=False)
                 if opened.returncode:
@@ -303,13 +377,19 @@ def main() -> int:
         if args.command == "record":
             if not 1 <= args.duration <= 300:
                 raise ValueError("duration must be between 1 and 300 seconds")
-            executable = ffmpeg_command()
             destination = args.output or (EVIDENCE / "manual" / f"{args.name}.mp4")
-            output = windows_path(destination) if os.name == "nt" or is_wsl() else str(destination)
-            command = [*executable, "-hide_banner", "-loglevel", "error", "-y", "-f", "gdigrab", "-framerate", "30", "-i", "desktop", "-t", str(args.duration), "-c:v", "libx264", "-pix_fmt", "yuv420p", output]
             if args.dry_run:
-                emit({"command": command, "output": str(destination), "duration_seconds": args.duration}, args.json)
+                executable, executable_resolved = ffmpeg_hint()
+                unresolved = []
+                if not executable_resolved:
+                    unresolved.append("Windows ffmpeg.exe with gdigrab")
+                if os.name == "nt" or is_wsl():
+                    unresolved.append("Windows path for --output")
+                emit({"dry_run": True, "command": record_command(executable, str(destination), args.duration), "output": str(destination), "duration_seconds": args.duration, "unresolved": unresolved}, args.json)
                 return 0
+            executable = ffmpeg_command()
+            output = windows_path(destination) if os.name == "nt" or is_wsl() else str(destination)
+            command = record_command(executable, output, args.duration)
             destination.parent.mkdir(parents=True, exist_ok=True)
             result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, check=False)
             if result.returncode:
@@ -320,7 +400,7 @@ def main() -> int:
             return 0
 
         if args.command == "state":
-            emit(state_snapshot(args.run_id), args.json)
+            emit(state_snapshot(args.run_id, records[0]["name"]), args.json)
             return 0
     except (OSError, ValueError, json.JSONDecodeError) as exc:
         print(f"drive {args.command}: {exc}", file=sys.stderr)
