@@ -10,6 +10,14 @@ were tautologies (a three-clause `-or` with a permanently true clause, a
 that grows on its own, and a data root one level too deep that silently skipped
 the copy), so their "13/13 PASS" said much less than it read.
 
+A later review found three more shapes that could not go red: the provider
+DELETE's status and the read-back `activeAfterDelete` were never read (so a
+delete that silently failed left a working provider and the `completed` run on
+it was reported as an honest switch), the pre-run refusal only matched the
+*shape* of an error code (a 422/409 validation error passed), and the
+`MODEL_NOT_CONFIGURED` exemption asked for zero *successful* calls instead of
+zero call rows (a run with a failed call row had contacted a provider).
+
 This script parses the driver, defines only its `Test-*` judgments in this scope,
 and hands each one the evidence the review called broken along with the mutated
 versions of that evidence. Every judgment must answer TRUE for the honest shape
@@ -43,7 +51,9 @@ $wanted = @(
   'Test-CoachHistoryCarried',
   'Test-CoachSyncRefusalHonest',
   'Test-CoachFailedRunHonest',
-  'Test-CoachSwitchHonest'
+  'Test-CoachSwitchHonest',
+  'Test-CoachDeleteTookEffect',
+  'Get-ModelRefusalCodes'
 )
 $defined = @{}
 foreach ($function in $ast.FindAll({ $args[0] -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)) {
@@ -95,6 +105,10 @@ $honestFailedRun = @{
   RowFinish = 'error'
   AssistantRows = 0
   SuccessfulCalls = 0
+  # A failed run that did reach a provider leaves an `status='error'` call row; that
+  # is legitimate for every code except `MODEL_NOT_CONFIGURED`, so the honest shape
+  # of that case carries one row on purpose.
+  RunCalls = 1
 }
 $honestSwitch = @{
   State = 'completed'
@@ -102,6 +116,14 @@ $honestSwitch = @{
   UsedProviders = @('mimo')
   LeftIds = @('mimo')
   AssistantRows = 1
+}
+$honestDelete = @{
+  DeleteStatus = 200
+  DeletedId = 'magpie-local'
+  ListStatus = 200
+  ListError = ''
+  LeftIds = @('mimo')
+  ActiveAfterDelete = ''
 }
 
 function Merge([hashtable]$Base, [hashtable]$Change) {
@@ -165,6 +187,12 @@ $cases = @(
      Why = '拒绝却发生了一次成功的模型调用' }
   @{ Name = 'Test-CoachSyncRefusalHonest'; Evidence = (Merge $honestSyncRefusal @{ SuccessfulCalls = -2 }); Expected = $false
      Why = '读不到 provider_calls 增量（未知必须算红，不能算 0）' }
+  @{ Name = 'Test-CoachSyncRefusalHonest'; Evidence = (Merge $honestSyncRefusal @{ Status = 422; Code = 'VALIDATION_ERROR' }); Expected = $false
+     Why = '我们自己的校验错误（422 VALIDATION_ERROR）形状也像错误码，但它不是模型侧拒绝' }
+  @{ Name = 'Test-CoachSyncRefusalHonest'; Evidence = (Merge $honestSyncRefusal @{ Status = 409; Code = 'IDEMPOTENCY_CONFLICT' }); Expected = $false
+     Why = '409 冲突也被形状正则放过了：只校验形状会把坏请求报成诚实拒绝' }
+  @{ Name = 'Test-CoachSyncRefusalHonest'; Evidence = (Merge $honestSyncRefusal @{ Code = 'PROVIDER_UNAVAILABLE' }); Expected = $true
+     Why = '白名单里的另一个模型侧拒绝码同样算点名（不是只认 MODEL_NOT_CONFIGURED）' }
 
   # --- a run that was created and then failed --------------------------------
   @{ Name = 'Test-CoachFailedRunHonest'; Evidence = $honestFailedRun; Expected = $true
@@ -189,8 +217,12 @@ $cases = @(
      Why = '失败却写了 assistant 回复' }
   @{ Name = 'Test-CoachFailedRunHonest'; Evidence = (Merge $honestFailedRun @{ SuccessfulCalls = 1 }); Expected = $false
      Why = '失败却有一次成功的 provider 调用' }
-  @{ Name = 'Test-CoachFailedRunHonest'; Evidence = (Merge $honestFailedRun @{ Code = 'MODEL_NOT_CONFIGURED'; RowCode = 'MODEL_NOT_CONFIGURED'; Http = 0 }); Expected = $true
-     Why = 'MODEL_NOT_CONFIGURED 表示没有联系过 provider，没有拒绝码不算撒谎' }
+  @{ Name = 'Test-CoachFailedRunHonest'; Evidence = (Merge $honestFailedRun @{ Code = 'MODEL_NOT_CONFIGURED'; RowCode = 'MODEL_NOT_CONFIGURED'; Http = 0; RunCalls = 0 }); Expected = $true
+     Why = 'MODEL_NOT_CONFIGURED 表示没有联系过 provider：该 run 一行调用都没有，没有拒绝码不算撒谎' }
+  @{ Name = 'Test-CoachFailedRunHonest'; Evidence = (Merge $honestFailedRun @{ Code = 'MODEL_NOT_CONFIGURED'; RowCode = 'MODEL_NOT_CONFIGURED'; Http = 0; RunCalls = 1 }); Expected = $false
+     Why = '声称没联系过 provider，该 run 却有一行 provider_calls（status=error 也算联系过）' }
+  @{ Name = 'Test-CoachFailedRunHonest'; Evidence = (Merge $honestFailedRun @{ Code = 'MODEL_NOT_CONFIGURED'; RowCode = 'MODEL_NOT_CONFIGURED'; Http = 0; RunCalls = -1 }); Expected = $false
+     Why = '读不到该 run 的调用行数（未知必须算红，不能算 0）' }
 
   # --- a run that completed by switching to a provider that still exists ------
   @{ Name = 'Test-CoachSwitchHonest'; Evidence = $honestSwitch; Expected = $true
@@ -203,6 +235,28 @@ $cases = @(
      Why = 'completed 但没有回复' }
   @{ Name = 'Test-CoachSwitchHonest'; Evidence = (Merge $honestSwitch @{ RowState = 'failed' }); Expected = $false
      Why = 'API 说 completed，库内行说 failed' }
+
+  # --- the provider the journey deleted is really gone ------------------------
+  @{ Name = 'Test-CoachDeleteTookEffect'; Evidence = $honestDelete; Expected = $true
+     Why = 'DELETE 200，回读列表里已经没有它了' }
+  @{ Name = 'Test-CoachDeleteTookEffect'; Evidence = (Merge $honestDelete @{ DeleteStatus = 204 }); Expected = $true
+     Why = '204 No Content 同样是删掉了' }
+  @{ Name = 'Test-CoachDeleteTookEffect'; Evidence = (Merge $honestDelete @{ LeftIds = @('magpie-local', 'mimo') }); Expected = $false
+     Why = '删除返回 200，但回读列表里 provider 还在：这条正是旧实现的假 PASS（用它在的库跑出 completed 却报诚实）' }
+  @{ Name = 'Test-CoachDeleteTookEffect'; Evidence = (Merge $honestDelete @{ DeleteStatus = 404 }); Expected = $false
+     Why = '要删的 provider 根本不在（或端点没认）' }
+  @{ Name = 'Test-CoachDeleteTookEffect'; Evidence = (Merge $honestDelete @{ DeleteStatus = 500 }); Expected = $false
+     Why = '删除失败' }
+  @{ Name = 'Test-CoachDeleteTookEffect'; Evidence = (Merge $honestDelete @{ DeleteStatus = 0 }); Expected = $false
+     Why = 'DELETE 调用本身没回来（IPC 失败，status=0）' }
+  @{ Name = 'Test-CoachDeleteTookEffect'; Evidence = (Merge $honestDelete @{ DeletedId = '' }); Expected = $false
+     Why = '要删的 id 是空的：没删任何东西，后面的状态不可信' }
+  @{ Name = 'Test-CoachDeleteTookEffect'; Evidence = (Merge $honestDelete @{ ListStatus = 0; ListError = 'socket closed'; LeftIds = @() }); Expected = $false
+     Why = '回读列表失败：列表为空不等于 provider 已消失' }
+  @{ Name = 'Test-CoachDeleteTookEffect'; Evidence = (Merge $honestDelete @{ ActiveAfterDelete = 'magpie-local' }); Expected = $false
+     Why = '行没了但 app 的 active 仍指向刚删掉的 provider：它会继续拿它去跑' }
+  @{ Name = 'Test-CoachDeleteTookEffect'; Evidence = (Merge $honestDelete @{ ActiveAfterDelete = 'mimo' }); Expected = $true
+     Why = '删掉 active 后切到还活着的那个：诚实形态' }
 )
 
 $failures = 0

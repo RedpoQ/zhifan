@@ -1618,7 +1618,7 @@ function Invoke-AcceptanceJourney {
     # The set is the frozen model vocabulary the error tables name; a code inside
     # it means the entry said which capability is missing, which is what DEF-07
     # asks for. A 200, an empty answer or a silent default would all fail here.
-    $modelCodes = @('MODEL_NOT_CONFIGURED', 'MODEL_GENERATION_FAILED', 'PROVIDER_UNAVAILABLE', 'MODEL_COMMENTARY_FAILED', 'LLM_FAILED')
+    $modelCodes = Get-ModelRefusalCodes
     $finalProviderRows = Invoke-DbQuery 'select count(*) as n from provider_calls'
     $finalProvider = -1
     if ($finalProviderRows.items.Count -eq 1) { $finalProvider = [int]$finalProviderRows.items[0].n }
@@ -1950,7 +1950,7 @@ function Invoke-ProviderJourney {
     $askAgain = Invoke-Ask "provider-ask-nomodel-$tag" $documentId $question
     $codeAgain = Get-ErrorCode $askAgain
     $callsAfterRemoval = Get-ProviderCallCount
-    $modelCodes = @('MODEL_NOT_CONFIGURED', 'MODEL_GENERATION_FAILED', 'PROVIDER_UNAVAILABLE', 'MODEL_COMMENTARY_FAILED', 'LLM_FAILED')
+    $modelCodes = Get-ModelRefusalCodes
     Add-Check 'provider-nomodel-fails-by-name' `
       ($ask.status -eq 200 -and $askStatus -eq 'answered' -and $askAgain.status -eq 503 -and ($modelCodes -contains $codeAgain) -and $callsAfterRemoval -eq $callsAfterAnswer) `
       "seeded_http=$($ask.status) seeded_status=[$askStatus] removed_http=$($askAgain.status) code=[$codeAgain] providers_after=[$($removed.providers -join ',')] active_after=[$($removed.active -join ',')] provider_calls=$callsAfterRemoval（前置：种子阶段必须真的答过；移除后同一问题必须按名字失败，且不得多一次调用）"
@@ -2471,14 +2471,24 @@ function Test-CoachHistoryCarried {
   return $true
 }
 
+# The codes that mean "the model side refused". One owner: the provider journey's
+# check and the coach judgments read this list, so a code that means "the request
+# was invalid" can never be laundered into "we refused because the model is gone".
+function Get-ModelRefusalCodes {
+  return @('MODEL_NOT_CONFIGURED', 'MODEL_GENERATION_FAILED', 'PROVIDER_UNAVAILABLE', 'MODEL_COMMENTARY_FAILED', 'LLM_FAILED')
+}
+
 # A refusal that happened before any run existed (no provider at all): the status
 # and code must be a named refusal, and nothing may have been written or attempted.
 # Both counts are deltas taken around the refused request, so an unreadable count
-# (negative) reads as red instead of comparing 0 against 0.
+# (negative) reads as red instead of comparing 0 against 0. The code has to be one
+# of the model-side refusals, not merely shaped like a code: a 422/409 validation
+# error from our own validation layer matches `[A-Z][A-Z0-9_]{2,}` as well, and a
+# shape test reported that as an honest "no model" refusal.
 function Test-CoachSyncRefusalHonest {
   param([int]$Status, [string]$Code, [int]$MessageDelta, [int]$SuccessfulCalls)
   if ($Status -lt 400 -or $Status -ge 600) { return $false }
-  if ($Code -eq '' -or $Code -notmatch '^[A-Z][A-Z0-9_]{2,}$') { return $false }
+  if ($Code -eq '' -or -not ((Get-ModelRefusalCodes) -contains $Code)) { return $false }
   if ($MessageDelta -ne 0) { return $false }
   return ($SuccessfulCalls -eq 0)
 }
@@ -2490,7 +2500,8 @@ function Test-CoachSyncRefusalHonest {
 function Test-CoachFailedRunHonest {
   param(
     [string]$State, [string]$Code, [int]$Http, [int]$RunRows, [string]$RowState,
-    [string]$RowCode, [string]$RowFinish, [int]$AssistantRows, [int]$SuccessfulCalls
+    [string]$RowCode, [string]$RowFinish, [int]$AssistantRows, [int]$SuccessfulCalls,
+    [int]$RunCalls
   )
   if ($State -ne 'failed') { return $false }
   if ($Code -eq '' -or $Code -notmatch '^[A-Z][A-Z0-9_]{2,}$') { return $false }
@@ -2498,9 +2509,15 @@ function Test-CoachFailedRunHonest {
   if ($RowState -ne 'failed' -or $RowCode -ne $Code -or $RowFinish -ne 'error') { return $false }
   if ($AssistantRows -ne 0) { return $false }
   if ($SuccessfulCalls -ne 0) { return $false }
-  if ($Code -ne 'MODEL_NOT_CONFIGURED') {
-    if ($Http -lt 400 -or $Http -ge 500) { return $false }
+  if ($Code -eq 'MODEL_NOT_CONFIGURED') {
+    # This code is excused from carrying a provider status, and the only reason is
+    # that no provider was ever contacted. Zero *successful* calls does not say
+    # that: a run with a failed call row did reach a provider. So the run's call
+    # rows must be zero in total -- an `status='error'` row counts as contact --
+    # and an unreadable count (negative) is unknown, which is red too.
+    return ($RunCalls -eq 0)
   }
+  if ($Http -lt 400 -or $Http -ge 500) { return $false }
   return $true
 }
 
@@ -2516,6 +2533,29 @@ function Test-CoachSwitchHonest {
   foreach ($id in $used) {
     if (-not (@($LeftIds) -contains $id)) { return $false }
   }
+  return $true
+}
+
+# True only when the delete the journey performed actually removed the provider it
+# named. Everything the run afterwards proves depends on that provider being gone:
+# if the delete silently failed, the app still had a working provider, so a
+# `completed` run says nothing about the no-provider shape and the check that read
+# it passed as if the provider had been removed.
+function Test-CoachDeleteTookEffect {
+  param(
+    [int]$DeleteStatus, [string]$DeletedId, [int]$ListStatus, [string]$ListError,
+    [string[]]$LeftIds, [string]$ActiveAfterDelete
+  )
+  if ($DeleteStatus -notin @(200, 204)) { return $false }
+  if ($DeletedId -eq '') { return $false }
+  # The read-back is the second, independent source. An unreadable list must not be
+  # mistaken for a list that no longer contains the provider: it contains nothing.
+  if ($ListStatus -ne 200 -or $ListError -ne '') { return $false }
+  if (@($LeftIds) -contains $DeletedId) { return $false }
+  # The app's own active pointer is the third reading, and it was recorded and never
+  # judged: the row can be gone while the pointer still names it, which is a provider
+  # the app will keep trying to use.
+  if ($ActiveAfterDelete -ne '' -and $ActiveAfterDelete -eq $DeletedId) { return $false }
   return $true
 }
 
@@ -2566,8 +2606,10 @@ function Invoke-CoachJourney {
     failureRunId = ''; failureState = ''; failureCode = ''; failureHttp = 0
     failureRunRows = 0; failureRowState = ''; failureRowCode = ''; failureRowFinish = ''
     failureAssistantRows = 0; failureOkCalls = 0; failureSyncStatus = 0; failureSyncCode = ''
+    failureRunCalls = -1
     failureCallDelta = -1; failureMessageDelta = -1; deletedProvider = ''; leftIds = ''
-    activeAfterDelete = ''; switchUsed = ''
+    activeAfterDelete = ''; switchUsed = ''; deleteStatus = 0; deleteOk = $false
+    listStatus = 0; listError = ''
   }
   $facts['coach'] = $record
   try {
@@ -2753,7 +2795,13 @@ function Invoke-CoachJourney {
       $record.deletedProvider = $deleteTarget
       $removed = Invoke-AcceptanceIpc -Id 'coach-delete-provider' -Method 'DELETE' -Path "/api/agent/providers/$deleteTarget"
       Set-Content -Path (Join-Path $stage 'evidence\coach-delete-provider.json') -Value $removed.body -Encoding utf8
+      # The delete's own answer is evidence: whether it succeeded decides what the
+      # run below can prove. It used to be thrown away -- only `body` was used.
+      $record.deleteStatus = [int]$removed.status
+      $record.deleteOk = [bool]$removed.ok
       $afterDelete = Invoke-AcceptanceIpc -Id 'coach-provider-list-2' -Method 'GET' -Path '/api/agent/providers'
+      $record.listStatus = [int]$afterDelete.status
+      $record.listError = [string]$afterDelete.error
       $leftIds = @()
       foreach ($item in @(Get-Prop $afterDelete.json 'providers')) {
         $leftIds += [string](Get-Prop $item 'providerId')
@@ -2804,6 +2852,7 @@ function Invoke-CoachJourney {
           $record.failureRowFinish = [string]$failRow.items[0].finish_reason
         }
         $record.failureOkCalls = Get-DbNumber "select count(*) as n from provider_calls where run_id='$($record.failureRunId)' and status='ok'"
+        $record.failureRunCalls = Get-DbNumber "select count(*) as n from provider_calls where run_id='$($record.failureRunId)'"
         if ($run4Conversation -ne '') {
           $record.failureAssistantRows = Get-DbNumber "select count(*) as n from messages where conversation_id='$run4Conversation' and role='assistant'"
         }
@@ -2813,28 +2862,40 @@ function Invoke-CoachJourney {
         }
       }
       $leftList = @($leftIds | Where-Object { $_ -ne '' })
+      # Everything below reads "what the app did once the provider was gone". If the
+      # provider is not gone, that reading is meaningless, so the fact gets its own
+      # named check and also gates the honest-shape check instead of being a silent
+      # precondition. The old code ignored the delete's status and `activeAfterDelete`
+      # entirely, so a failed delete left a working provider behind and the run that
+      # completed on it was reported as an honest switch.
+      $deleteTookEffect = Test-CoachDeleteTookEffect -DeleteStatus $record.deleteStatus `
+        -DeletedId $deleteTarget -ListStatus $record.listStatus -ListError $record.listError `
+        -LeftIds $leftList -ActiveAfterDelete $record.activeAfterDelete
+      Add-Check 'coach-delete-provider-took-effect' $deleteTookEffect `
+        "DELETE /api/agent/providers/$deleteTarget status=$($record.deleteStatus) ipc_ok=$($record.deleteOk) 回读列表 status=$($record.listStatus) error=[$($record.listError)] left=[$($record.leftIds)] active=[$($record.activeAfterDelete)]（删不掉的 provider 还在服务，下面那条读到的是另一种状态）"
       if ($record.failureRunId -eq '') {
         # Refused before a run existed: the only honest shape is a named refusal,
         # with nothing written and nothing attempted.
         Add-Check 'coach-after-delete-behaves-honestly' `
-          (Test-CoachSyncRefusalHonest -Status $record.failureSyncStatus -Code $record.failureSyncCode `
-            -MessageDelta $record.failureMessageDelta -SuccessfulCalls $record.failureCallDelta) `
-          "deleted=[$deleteTarget] left=[$($record.leftIds)] active=[$($record.activeAfterDelete)] 请求被当场拒绝 status=$($record.failureSyncStatus) code=[$($record.failureSyncCode)] 没有 run、messages 增量=$($record.failureMessageDelta)、provider_calls 增量=$($record.failureCallDelta)"
+          ($deleteTookEffect -and (Test-CoachSyncRefusalHonest -Status $record.failureSyncStatus -Code $record.failureSyncCode `
+            -MessageDelta $record.failureMessageDelta -SuccessfulCalls $record.failureCallDelta)) `
+          "deleted=[$deleteTarget] delete_status=$($record.deleteStatus) left=[$($record.leftIds)] active=[$($record.activeAfterDelete)] 请求被当场拒绝 status=$($record.failureSyncStatus) code=[$($record.failureSyncCode)] 没有 run、messages 增量=$($record.failureMessageDelta)、provider_calls 增量=$($record.failureCallDelta)"
       } elseif ($record.failureState -eq 'completed') {
         # Another provider was left and the app used it: honest only if the run names
         # a provider that still exists and actually answered.
         $usedList = @($record.switchUsed -split ',' | Where-Object { $_ -ne '' })
         Add-Check 'coach-after-delete-behaves-honestly' `
-          (Test-CoachSwitchHonest -State $record.failureState -RowState $record.failureRowState `
-            -UsedProviders $usedList -LeftIds $leftList -AssistantRows $record.failureAssistantRows) `
-          "deleted=[$deleteTarget] left=[$($record.leftIds)] active=[$($record.activeAfterDelete)] state=completed run=$($record.failureRunId) used=[$($record.switchUsed)] 库内 state=[$($record.failureRowState)] assistant_rows=$($record.failureAssistantRows)"
+          ($deleteTookEffect -and (Test-CoachSwitchHonest -State $record.failureState -RowState $record.failureRowState `
+            -UsedProviders $usedList -LeftIds $leftList -AssistantRows $record.failureAssistantRows)) `
+          "deleted=[$deleteTarget] delete_status=$($record.deleteStatus) left=[$($record.leftIds)] active=[$($record.activeAfterDelete)] state=completed run=$($record.failureRunId) used=[$($record.switchUsed)] 库内 state=[$($record.failureRowState)] assistant_rows=$($record.failureAssistantRows)"
       } else {
         Add-Check 'coach-after-delete-behaves-honestly' `
-          (Test-CoachFailedRunHonest -State $record.failureState -Code $record.failureCode `
+          ($deleteTookEffect -and (Test-CoachFailedRunHonest -State $record.failureState -Code $record.failureCode `
             -Http $record.failureHttp -RunRows $record.failureRunRows -RowState $record.failureRowState `
             -RowCode $record.failureRowCode -RowFinish $record.failureRowFinish `
-            -AssistantRows $record.failureAssistantRows -SuccessfulCalls $record.failureOkCalls) `
-          "deleted=[$deleteTarget] left=[$($record.leftIds)] active=[$($record.activeAfterDelete)] state=[$($record.failureState)] code=[$($record.failureCode)] http=$($record.failureHttp) 库内行=$($record.failureRunRows) state=[$($record.failureRowState)] code=[$($record.failureRowCode)] finish=[$($record.failureRowFinish)] assistant_rows=$($record.failureAssistantRows) 成功的 provider_calls=$($record.failureOkCalls)"
+            -AssistantRows $record.failureAssistantRows -SuccessfulCalls $record.failureOkCalls `
+            -RunCalls $record.failureRunCalls)) `
+          "deleted=[$deleteTarget] delete_status=$($record.deleteStatus) left=[$($record.leftIds)] active=[$($record.activeAfterDelete)] state=[$($record.failureState)] code=[$($record.failureCode)] http=$($record.failureHttp) 库内行=$($record.failureRunRows) state=[$($record.failureRowState)] code=[$($record.failureRowCode)] finish=[$($record.failureRowFinish)] assistant_rows=$($record.failureAssistantRows) provider_calls 总行数=$($record.failureRunCalls) 其中成功=$($record.failureOkCalls)"
       }
     }
   } finally {

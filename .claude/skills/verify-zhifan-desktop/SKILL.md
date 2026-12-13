@@ -205,6 +205,7 @@ tasklist.exe | grep -i zhifan-desktop || echo "no host left"
 | --- | --- |
 | `desktop/scripts/verify-windows.ps1` | 唯一的桌面驱动：构建、舞台、启动、全部旅程（shell / business / acceptance / release / parallel / model）、证据、退出码 |
 | `desktop/scripts/verify-windows.sh` | 从 WSL 调 PowerShell 的包装（找 pwsh、转 Windows 路径、分流参数） |
+| `desktop/scripts/falsify-windows-assertions.ps1` | **改了 `verify-windows.ps1` 的判据（`Test-*`）就必须跑它**：按 AST 取出这些纯函数，喂诚实证据（必须 `true`）与变异证据（必须 `false`）；有判据翻不过来、或判据被改名/删除就 exit 1。不需要舞台、宿主与模型 |
 | `desktop/build/mygo-automation.exe` | 客户端本体（由 `go build github.com/egoist/mygo/plugins/automation/cmd/mygo-automation` 产出） |
 | [`features/driver-mapping.md`](features/driver-mapping.md) | 旧 WebDriver 断言到新 `eval`/绑定断言的逐条对照 |
 | `scripts/verify-desktop-cua.py` | 只打印「已替换」并以退出码 2 结束；保留卡片身份与今日队列两条判定函数（移植复习旅程时复用） |
@@ -231,5 +232,13 @@ React 面无元素级覆盖、打包产物与真实模型质量不在本轮。
 ## 11. 维护
 
 功能变化后更新对应功能文件与 `checks.json` 的检查名，用 `/maintain-verification-skill` 做周期性核对。
+改了 `verify-windows.ps1` 里的判据（`Test-*` / `Get-ModelRefusalCodes`）之后，**同一次改动里**就跑一遍变异入口，它红了说明判据没在量它声称的事：
+
+```powershell
+pwsh -NoProfile -ExecutionPolicy Bypass -File <repo>\desktop\scripts\falsify-windows-assertions.ps1
+```
+
+它不在 CI 里（CI 没有 PowerShell），所以这是门禁之外**唯一**能证明“这条判据会红”的入口（规则与实测表见 `docs/DESKTOP_VERIFICATION.md` §18.7）。
+
 PR 门禁**不**跑本 Skill：PR 只跑 `docs/TEST_GATE.md` 的定向门禁。桌面旅程是操作者在 Windows 上的动作，
 nightly 跑什么、排除了什么见 `docs/DESKTOP_VERIFICATION.md` §12。
