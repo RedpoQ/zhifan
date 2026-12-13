@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ArrowUpRight, ArrowDown } from "lucide-react";
+import { ArrowDown, ArrowUpRight, CornerDownLeft, FileText } from "lucide-react";
 import { DemoTabs } from "./components/DemoTabs";
-import { FlashlightQuiz } from "./components/FlashlightLab";
 import { BrandMark } from "./components/BrandMark";
 import { InteractiveVisualsSection } from "./components/InteractiveVisualsSection";
 import { WorkflowVisual, type StepKey } from "./components/WorkflowVisuals";
@@ -9,6 +8,12 @@ import { WorkflowVisual, type StepKey } from "./components/WorkflowVisuals";
 const FEEDBACK_URL = "https://github.com/RedpoQ/zhifan-feedback";
 const NAV_SECTIONS = ["workflow", "visuals", "difference", "faq"] as const;
 type NavSectionId = (typeof NAV_SECTIONS)[number];
+type EntryMode = "question" | "material";
+
+const ENTRY_TABS = [
+  { key: "question", label: "直接提问" },
+  { key: "material", label: "带份资料" },
+] as const;
 
 function Reveal({
   children,
@@ -112,17 +117,25 @@ const COMPARISON_ROWS = [
 
 const PRODUCT_FACTS = [
   {
+    image: "./card-local.webp",
+    alt: "瓷白桌面上摆放着哑光金属方块与一叠空白纸页，象征本地掌控",
     title: "资料与记录默认保存在本地",
     detail:
       "无需注册账号，教材、笔记与学习历史默认存在你的电脑本地；仅在需要教练讲解、出题或诊断时，才按需请求你自行配置的模型服务。",
   },
   {
+    image: "./card-calm.webp",
+    alt: "清晨阳光穿过百叶投在瓷白墙面与一枚深蓝色陶瓷镇纸上，象征安静专注",
     title: "不靠打卡和红点制造焦虑",
-    detail: "没有连续签到天数、没有弹窗催促；打开软件时，只呈现今天最值得复查的几项。",
+    detail:
+      "没有连续签到天数、没有弹窗催促；打开软件时，只呈现今天最值得复查的几项。",
   },
   {
+    image: "./card-resume.webp",
+    alt: "平摊在瓷白桌面上的空白精装书与深蓝色丝带书签，象征随时接回上次现场",
     title: "换天打开，直接接回现场",
-    detail: "自动保留上次的对话、读到的段落、未解问题和草稿，不再因为中断几天就得从头理一遍。",
+    detail:
+      "自动保留上次的对话、读到的段落、未解问题和草稿，不再因为中断几天就得从头理一遍。",
   },
 ];
 
@@ -149,11 +162,16 @@ export default function App() {
   const [scrolled, setScrolled] = useState(false);
   const [scrollProgress, setScrollProgress] = useState(0);
   const [heroParallax, setHeroParallax] = useState(0);
+  const [allowAmbientVideo, setAllowAmbientVideo] = useState(false);
   const [activeNav, setActiveNav] = useState<NavSectionId | null>(null);
+  const [entryMode, setEntryMode] = useState<EntryMode>("question");
   const [activeStep, setActiveStep] = useState<StepKey>("train");
 
   useEffect(() => {
     const prefersReduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const isDesktop = window.matchMedia("(min-width: 640px)").matches;
+    setAllowAmbientVideo(!prefersReduced && isDesktop);
+
     const onScroll = () => {
       const y = window.scrollY;
       setScrolled(y > 18);
@@ -247,7 +265,7 @@ export default function App() {
 
           <a
             href="#beta"
-            className="cta-primary inline-flex items-center gap-1 min-h-[44px] px-3 sm:px-4 rounded-full text-[14px] font-semibold whitespace-nowrap"
+            className="cta-primary inline-flex items-center gap-1 min-h-[44px] px-3.5 sm:px-4 rounded-full text-[14px] font-semibold whitespace-nowrap"
           >
             <span>体验与反馈</span>
             <ArrowDown className="w-4 h-4" />
@@ -257,87 +275,298 @@ export default function App() {
 
       <main className="flex-1">
         {/* Hero */}
-        <section className="intro mx-auto max-w-[1040px] px-3 sm:px-7 pt-7 sm:pt-12 pb-14 sm:pb-20">
+        <section className="intro mx-auto max-w-[1040px] px-4 sm:px-7 pt-9 sm:pt-14 pb-16 sm:pb-24">
           <div className="mx-auto max-w-[900px] text-center">
             <h1
               className="m-0 font-bold tracking-[-0.03em] leading-[1.16] heading-balance"
               style={{
-                fontSize: "clamp(min(8.2vw, 2.25rem), 4.5vw, 3.6rem)",
+                fontSize: "clamp(2.2rem, 4.5vw, 3.6rem)",
                 color: "var(--ink)",
               }}
             >
-              看懂了，合上书还会吗？
+              你的桌面学习教练
             </h1>
             <p
-              className="mx-auto mt-4 mb-0 px-2 max-w-[42em] text-[16px] heading-balance"
+              className="mx-auto mt-5 mb-0 px-2 max-w-[42em] text-[16px] heading-balance"
               style={{ color: "var(--ink-secondary)" }}
             >
-              知返是你的桌面 AI 学习教练，从一个问题或一份教材开始。<br className="hidden sm:inline" />
-              先试答，再找出漏掉的那一步，按节奏安排复习。
+              直接问一个问题，或放进一份资料，都在同一个工作台里。<br className="hidden sm:inline" />
+              帮你讲清卡住的地方，合上书检验是否真懂，再按节奏提醒复习。
             </p>
-            <div className="mt-5 flex flex-wrap justify-center items-center gap-x-6 gap-y-2">
-              <a href="#beta" className="cta-primary inline-flex items-center gap-2 min-h-[44px] px-5 rounded-[12px] font-semibold">
+            <div className="mt-6 flex flex-wrap justify-center items-center gap-x-6 gap-y-2">
+              <a
+                href="#beta"
+                className="cta-primary inline-flex items-center gap-2 min-h-[44px] px-5 rounded-[12px] font-semibold"
+              >
                 体验 Windows 早期版 <ArrowDown size={16} aria-hidden />
               </a>
-              <a href="#workflow" className="inline-flex items-center min-h-[44px] font-medium text-[var(--primary)] hover:underline">看看工作台</a>
+              <a
+                href="#visuals"
+                className="inline-flex items-center gap-1 min-h-[44px] font-medium text-[var(--primary)] hover:underline"
+              >
+                动手试一张难点图解 <ArrowDown size={15} aria-hidden />
+              </a>
             </div>
           </div>
 
+          {/* Atmospheric Flowing Light Canvas + Floating Quiet TodayDesk Window */}
           <div
-            className="intro-stage mt-7 sm:mt-9 relative rounded-[24px] overflow-hidden border p-2 sm:p-8 md:p-10"
+            className="intro-stage mt-9 sm:mt-12 relative rounded-[24px] overflow-hidden border p-3 sm:p-10 md:p-14"
             style={{
               borderColor: "var(--border)",
               boxShadow: "var(--stage-shadow)",
             }}
           >
-            <img
-              src="./studio-wide.webp"
-              srcSet="./studio-small.webp 768w, ./studio-wide.webp 1600w"
-              sizes="(max-width: 640px) 95vw, 984px"
-              fetchPriority="high"
-              alt=""
-              aria-hidden="true"
-              className="hero-wallpaper absolute inset-0 w-full h-full object-cover select-none pointer-events-none"
-              style={{
-                transform: `scale(1.06) translate3d(0, ${(heroParallax * 14).toFixed(1)}px, 0)`,
-              }}
-            />
+            {allowAmbientVideo ? (
+              <video
+                src="./hero-ambient.mp4"
+                poster="./studio-wide.webp"
+                autoPlay
+                loop
+                muted
+                playsInline
+                aria-hidden="true"
+                className="hero-wallpaper absolute inset-0 w-full h-full object-cover select-none pointer-events-none"
+                style={{
+                  transform: `scale(1.06) translate3d(0, ${(heroParallax * 14).toFixed(1)}px, 0)`,
+                }}
+              />
+            ) : (
+              <img
+                src="./studio-wide.webp"
+                srcSet="./studio-small.webp 640w, ./studio-wide.webp 1280w"
+                sizes="(max-width: 640px) 95vw, 984px"
+                fetchPriority="high"
+                alt=""
+                aria-hidden="true"
+                className="hero-wallpaper absolute inset-0 w-full h-full object-cover select-none pointer-events-none"
+                style={{
+                  transform: `scale(1.06) translate3d(0, ${(heroParallax * 14).toFixed(1)}px, 0)`,
+                }}
+              />
+            )}
             <div aria-hidden="true" className="hero-scrim absolute inset-0 pointer-events-none" />
 
             <div
-              id="try" tabIndex={-1}
-              className="hero-window section-anchor relative z-10 mx-auto max-w-[700px] rounded-[16px] border overflow-hidden text-left"
+              className="hero-window relative z-10 mx-auto max-w-[760px] rounded-[16px] border overflow-hidden text-left"
               style={{
                 backgroundColor: "var(--surface)",
                 borderColor: "var(--border)",
                 transform: `translate3d(0, ${(-heroParallax * 6).toFixed(1)}px, 0)`,
               }}
             >
+              {/* Window Top Bar */}
               <div
-                className="flex items-center justify-between px-4 sm:px-5 py-3 border-b text-[14px]"
+                className="flex items-center justify-between gap-3 px-4 sm:px-5 py-2.5 border-b text-[14px]"
                 style={{ borderColor: "var(--border)", backgroundColor: "var(--surface)" }}
               >
-                <div className="flex items-center gap-3">
+                <div className="flex items-center gap-3 min-w-0">
                   <span className="hidden sm:inline-flex items-center gap-1.5" aria-hidden="true">
                     <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: "var(--border-strong)" }} />
                     <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: "var(--border-strong)" }} />
                     <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: "var(--border-strong)" }} />
                   </span>
-                  <span className="inline-flex items-center gap-2">
+                  <span className="inline-flex items-center gap-2 min-w-0">
                     <BrandMark className="w-4 h-4 shrink-0" />
-                    <span className="font-semibold" style={{ color: "var(--ink)" }}>
-                      随堂试答
+                    <span className="font-semibold truncate" style={{ color: "var(--ink)" }}>
+                      今日学习台
                     </span>
                     <span className="hidden sm:inline text-[13px]" style={{ color: "var(--ink-muted)" }}>
-                      · 本地演示
+                      · 界面示意
                     </span>
                   </span>
                 </div>
-                <a href="#visuals" className="inline-flex items-center gap-1 min-h-[44px] -my-2 text-[var(--primary)] hover:underline">
-                  更多图解 <ArrowDown size={14} aria-hidden />
-                </a>
+
+                <DemoTabs
+                  scope="hero-entry"
+                  label="切换工作台入口示意"
+                  items={ENTRY_TABS}
+                  selected={entryMode}
+                  onSelect={setEntryMode}
+                  className="section-tabs hero-entry-tabs inline-flex shrink-0 bg-[var(--surface-subtle)] !p-[3px] !rounded-[10px]"
+                />
               </div>
-              <FlashlightQuiz />
+
+              {/* Window Content */}
+              <div
+                id={`hero-entry-panel-${entryMode}`}
+                role="tabpanel"
+                aria-labelledby={`hero-entry-tab-${entryMode}`}
+                className="p-4 sm:p-7 min-h-[296px] flex flex-col justify-between gap-6"
+              >
+                {entryMode === "question" ? (
+                  <div key="entry-q" className="panel-enter flex flex-col gap-6">
+                    <div
+                      className="rounded-[12px] border p-4 sm:p-5 flex flex-col gap-4"
+                      style={{
+                        backgroundColor: "var(--surface-subtle)",
+                        borderColor: "var(--border)",
+                      }}
+                    >
+                      <p className="m-0 text-[16px]" style={{ color: "var(--ink)" }}>
+                        为什么缺页异常返回后，必须重新执行触发异常的那条指令？
+                      </p>
+                      <div
+                        className="flex items-center justify-between gap-4 pt-3 border-t text-[14px]"
+                        style={{ borderColor: "var(--border)" }}
+                      >
+                        <span className="truncate" style={{ color: "var(--ink-muted)" }}>
+                          直接问一个问题，或拖入 PDF / Markdown 资料
+                        </span>
+                        <span
+                          aria-hidden="true"
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[8px] border text-[13px] font-medium shrink-0 select-none"
+                          style={{
+                            backgroundColor: "var(--surface)",
+                            borderColor: "var(--border)",
+                            color: "var(--ink-muted)",
+                          }}
+                        >
+                          <span>回车开始</span>
+                          <CornerDownLeft className="w-3.5 h-3.5" />
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
+                      <div>
+                        <div className="text-[14px] font-semibold mb-2.5" style={{ color: "var(--ink-muted)" }}>
+                          今日 3 分钟复查
+                        </div>
+                        <div className="divide-y border-t" style={{ borderColor: "var(--border)" }}>
+                          <div className="py-2.5 flex items-baseline justify-between gap-3">
+                            <span className="truncate text-[14px]" style={{ color: "var(--ink)" }}>
+                              缺页异常与脏页写回条件
+                            </span>
+                            <span className="shrink-0 text-[14px] font-medium" style={{ color: "var(--accent)" }}>
+                              待回忆
+                            </span>
+                          </div>
+                          <div className="py-2.5 flex items-baseline justify-between gap-3">
+                            <span className="truncate text-[14px]" style={{ color: "var(--ink)" }}>
+                              多级页表的内存压缩原理
+                            </span>
+                            <span className="shrink-0 text-[14px] font-medium" style={{ color: "var(--verified)" }}>
+                              已验证
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div>
+                        <div className="text-[14px] font-semibold mb-2.5" style={{ color: "var(--ink-muted)" }}>
+                          接着上次继续
+                        </div>
+                        <div className="divide-y border-t" style={{ borderColor: "var(--border)" }}>
+                          <div className="py-2.5 flex items-baseline justify-between gap-3">
+                            <span className="truncate text-[14px]" style={{ color: "var(--ink)" }}>
+                              操作系统 · 虚拟内存第 3 节
+                            </span>
+                            <span className="shrink-0 text-[14px]" style={{ color: "var(--ink-muted)" }}>
+                              昨天
+                            </span>
+                          </div>
+                          <div className="py-2.5 flex items-baseline justify-between gap-3">
+                            <span className="truncate text-[14px]" style={{ color: "var(--ink)" }}>
+                              实践与认识的辩证关系笔记
+                            </span>
+                            <span className="shrink-0 text-[14px]" style={{ color: "var(--ink-muted)" }}>
+                              3 天前
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <div key="entry-m" className="panel-enter flex flex-col gap-6">
+                    <div
+                      className="rounded-[12px] border p-4 sm:p-5 flex flex-col gap-4"
+                      style={{
+                        backgroundColor: "var(--surface-subtle)",
+                        borderColor: "var(--border)",
+                      }}
+                    >
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="inline-flex items-center gap-2.5 min-w-0">
+                          <FileText className="w-5 h-5 shrink-0" style={{ color: "var(--primary)" }} aria-hidden="true" />
+                          <span className="text-[16px] font-medium truncate" style={{ color: "var(--ink)" }}>
+                            深入理解计算机系统 · 第 9 章 虚拟内存.pdf
+                          </span>
+                        </div>
+                        <span className="shrink-0 text-[13px] font-medium" style={{ color: "var(--verified)" }}>
+                          本地解析就绪
+                        </span>
+                      </div>
+                      <div
+                        className="flex items-center justify-between gap-4 pt-3 border-t text-[14px]"
+                        style={{ borderColor: "var(--border)" }}
+                      >
+                        <span className="truncate" style={{ color: "var(--ink-muted)" }}>
+                          导入后可直接阅读原文，需要时再按章节整理学习单元
+                        </span>
+                        <span
+                          aria-hidden="true"
+                          className="shrink-0 text-[13px] font-medium"
+                          style={{ color: "var(--ink-secondary)" }}
+                        >
+                          PDF / Word / MD
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
+                      <div>
+                        <div className="text-[14px] font-semibold mb-2.5" style={{ color: "var(--ink-muted)" }}>
+                          章节脉络（按需整理）
+                        </div>
+                        <div className="divide-y border-t" style={{ borderColor: "var(--border)" }}>
+                          <div className="py-2.5 flex items-baseline justify-between gap-3">
+                            <span className="truncate text-[14px]" style={{ color: "var(--ink)" }}>
+                              01 物理与虚拟寻址
+                            </span>
+                            <span className="shrink-0 text-[14px] font-medium" style={{ color: "var(--verified)" }}>
+                              已验证
+                            </span>
+                          </div>
+                          <div className="py-2.5 flex items-baseline justify-between gap-3">
+                            <span className="truncate text-[14px]" style={{ color: "var(--ink)" }}>
+                              03 缺页异常处理
+                            </span>
+                            <span className="shrink-0 text-[14px] font-medium" style={{ color: "var(--primary)" }}>
+                              学到这里
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div>
+                        <div className="text-[14px] font-semibold mb-2.5" style={{ color: "var(--ink-muted)" }}>
+                          共用同一工作台
+                        </div>
+                        <div className="divide-y border-t" style={{ borderColor: "var(--border)" }}>
+                          <div className="py-2.5 flex items-baseline justify-between gap-3">
+                            <span className="truncate text-[14px]" style={{ color: "var(--ink)" }}>
+                              原文段落锚点与个人改写笔记
+                            </span>
+                            <span className="shrink-0 text-[14px]" style={{ color: "var(--ink-muted)" }}>
+                              随时回链
+                            </span>
+                          </div>
+                          <div className="py-2.5 flex items-baseline justify-between gap-3">
+                            <span className="truncate text-[14px]" style={{ color: "var(--ink)" }}>
+                              与自由提问共享一套复习队列
+                            </span>
+                            <span className="shrink-0 text-[14px]" style={{ color: "var(--ink-muted)" }}>
+                              不割裂
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
             </div>
           </div>
         </section>
@@ -349,171 +578,198 @@ export default function App() {
           style={{ borderColor: "var(--border)" }}
         >
           <Reveal className="mx-auto max-w-[1040px] px-5 sm:px-7 py-16 sm:py-24">
-          <div className="max-w-[660px]">
-            <h2
-              className="m-0 font-bold tracking-[-0.025em] leading-[1.24] heading-balance"
-              style={{ fontSize: "var(--text-heading)", color: "var(--ink)" }}
-            >
-              教练怎样发现你的盲点？
-            </h2>
-            <p className="mt-3 mb-0 text-[16px]" style={{ color: "var(--ink-secondary)" }}>
-              以操作系统课上的「缺页异常」为例，看看一次漏答如何变成下一次复习。
-            </p>
-          </div>
-
-          <DemoTabs
-            scope="workflow"
-            label="学习工作台环节"
-            items={LEARNING_STEPS}
-            selected={activeStep}
-            onSelect={setActiveStep}
-            className="section-tabs mt-8 grid grid-cols-2 sm:inline-flex bg-[var(--surface-subtle)]"
-          />
-
-          <div
-            id={`workflow-panel-${activeStep}`}
-            role="tabpanel"
-            aria-labelledby={`workflow-tab-${activeStep}`}
-            className="mt-8 grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center"
-          >
-            <div key={`copy-${activeStep}`} className="panel-enter lg:col-span-5 flex flex-col gap-4">
-              <h3 className="m-0 text-[16px] font-semibold" style={{ color: "var(--ink)" }}>
-                {currentStep.heading}
-              </h3>
-              <p className="m-0 text-[16px]" style={{ color: "var(--ink-secondary)" }}>
-                {currentStep.summary}
+            <div className="max-w-[660px]">
+              <h2
+                className="m-0 font-bold tracking-[-0.025em] leading-[1.24] heading-balance"
+                style={{ fontSize: "var(--text-heading)", color: "var(--ink)" }}
+              >
+                教练怎样发现你的盲点？
+              </h2>
+              <p className="mt-3 mb-0 text-[16px]" style={{ color: "var(--ink-secondary)" }}>
+                以操作系统课上的「缺页异常」为例，看看一次漏答如何变成下一次复习。你也可以从任意一步切入。
               </p>
-              <div className="pt-3 border-t text-[14px] font-medium" style={{ borderColor: "var(--border)", color: "var(--primary)" }}>
-                {currentStep.boundary}
-              </div>
             </div>
+
+            <DemoTabs
+              scope="workflow"
+              label="学习工作台环节"
+              items={LEARNING_STEPS}
+              selected={activeStep}
+              onSelect={setActiveStep}
+              className="section-tabs mt-8 grid grid-cols-2 sm:inline-flex bg-[var(--surface-subtle)]"
+            />
 
             <div
-              className="lg:col-span-7 min-h-[416px] rounded-[16px] border p-5 sm:p-7 flex flex-col justify-center"
-              style={{ backgroundColor: "var(--surface)", borderColor: "var(--border)" }}
-              aria-live="polite"
+              id={`workflow-panel-${activeStep}`}
+              role="tabpanel"
+              aria-labelledby={`workflow-tab-${activeStep}`}
+              className="mt-8 grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center"
             >
-              <div key={`panel-${activeStep}`} className="panel-enter">
-                <WorkflowVisual step={activeStep} />
+              <div key={`copy-${activeStep}`} className="panel-enter lg:col-span-5 flex flex-col gap-4">
+                <h3 className="m-0 text-[16px] font-semibold" style={{ color: "var(--ink)" }}>
+                  {currentStep.heading}
+                </h3>
+                <p className="m-0 text-[16px]" style={{ color: "var(--ink-secondary)" }}>
+                  {currentStep.summary}
+                </p>
+                <div className="pt-3 border-t text-[14px] font-medium" style={{ borderColor: "var(--border)", color: "var(--primary)" }}>
+                  {currentStep.boundary}
+                </div>
+              </div>
+
+              <div
+                className="lg:col-span-7 min-h-[416px] rounded-[16px] border p-5 sm:p-7 flex flex-col justify-center"
+                style={{ backgroundColor: "var(--surface)", borderColor: "var(--border)" }}
+                aria-live="polite"
+              >
+                <div key={`panel-${activeStep}`} className="panel-enter">
+                  <WorkflowVisual step={activeStep} />
+                </div>
               </div>
             </div>
-          </div>
           </Reveal>
         </section>
 
+        {/* Section 3: Interactive Visuals (Full 3-View Flashlight Lab as Primary Tab) */}
         <div className="section-band border-t" style={{ borderColor: "var(--border)" }}>
           <Reveal>
             <InteractiveVisualsSection />
           </Reveal>
         </div>
 
-        {/* Section 3: Comparison Table (1px Architectural Grid) */}
+        {/* Section 4: Editorial Visual Principle Cards (Flow Porcelain Still-Life Trio) */}
         <section
-          id="difference"
-          className="border-t section-anchor"
+          className="border-t"
           style={{ borderColor: "var(--border)" }}
         >
           <Reveal className="mx-auto max-w-[1040px] px-5 sm:px-7 py-16 sm:py-24">
-          <div className="max-w-[660px]">
-            <h2
-              className="m-0 font-bold tracking-[-0.025em] leading-[1.24] heading-balance"
-              style={{ fontSize: "var(--text-heading)", color: "var(--ink)" }}
-            >
-              为什么不是又一个聊天框或笔记软件
-            </h2>
-            <p className="mt-3 mb-0 text-[16px]" style={{ color: "var(--ink-secondary)" }}>
-              记下来和聊过一遍都只是学习的开始，真正拉开差距的是合上资料后还能不能调出来。
-            </p>
-          </div>
-
-          <div
-            className="mt-9 rounded-[16px] border overflow-hidden"
-            style={{ backgroundColor: "var(--surface)", borderColor: "var(--border)" }}
-          >
-            <div
-              className="hidden md:grid grid-cols-12 gap-6 px-6 py-3.5 border-b text-[14px] font-semibold"
-              style={{ backgroundColor: "var(--surface-subtle)", borderColor: "var(--border)", color: "var(--ink-muted)" }}
-            >
-              <span className="col-span-3">常见方式</span>
-              <span className="col-span-4">容易卡在哪里</span>
-              <span className="col-span-5" style={{ color: "var(--ink)" }}>
-                知返的做法
-              </span>
+            <div className="max-w-[660px]">
+              <h2
+                className="m-0 font-bold tracking-[-0.025em] leading-[1.24] heading-balance"
+                style={{ fontSize: "var(--text-heading)", color: "var(--ink)" }}
+              >
+                安静、克制，留在你自己的电脑上
+              </h2>
+              <p className="mt-3 mb-0 text-[16px]" style={{ color: "var(--ink-secondary)" }}>
+                把注意力还给思考本身，不被账号墙、红点和割裂的上下文打断。
+              </p>
             </div>
-            <ul className="m-0 p-0 list-none divide-y" style={{ borderColor: "var(--border)" }}>
-              {COMPARISON_ROWS.map((row) => (
-                <li key={row.way} className="grid grid-cols-1 md:grid-cols-12 gap-3 md:gap-6 px-5 sm:px-6 py-5 items-baseline">
-                  <div className="md:col-span-3 text-[16px] font-semibold" style={{ color: "var(--ink)" }}>
-                    {row.way}
+
+            <div className="mt-10 grid grid-cols-1 md:grid-cols-3 gap-6">
+              {PRODUCT_FACTS.map((item) => (
+                <article
+                  key={item.title}
+                  className="editorial-card rounded-[16px] border overflow-hidden flex flex-col"
+                  style={{ backgroundColor: "var(--surface)", borderColor: "var(--border)" }}
+                >
+                  <div
+                    className="aspect-[16/10] overflow-hidden border-b"
+                    style={{ backgroundColor: "var(--surface-subtle)", borderColor: "var(--border)" }}
+                  >
+                    <img
+                      src={item.image}
+                      alt={item.alt}
+                      loading="lazy"
+                      className="editorial-card-img w-full h-full object-cover block"
+                    />
                   </div>
-                  <div className="md:col-span-4 text-[16px]" style={{ color: "var(--ink-muted)" }}>
-                    {row.problem}
+                  <div className="p-5 sm:p-6 flex-1 flex flex-col gap-2.5">
+                    <h3 className="m-0 text-[16px] font-semibold" style={{ color: "var(--ink)" }}>
+                      {item.title}
+                    </h3>
+                    <p className="m-0 text-[15px] leading-[1.65]" style={{ color: "var(--ink-secondary)" }}>
+                      {item.detail}
+                    </p>
                   </div>
-                  <div className="md:col-span-5 text-[16px]" style={{ color: "var(--ink)" }}>
-                    {row.zhifan}
-                  </div>
-                </li>
+                </article>
               ))}
-            </ul>
-          </div>
+            </div>
           </Reveal>
         </section>
 
-        {/* Section 4: Three Core Principles */}
+        {/* Section 5: Comparison Table (1px Architectural Grid) */}
         <section
-          className="section-band border-t"
+          id="difference"
+          className="section-band border-t section-anchor"
           style={{ borderColor: "var(--border)" }}
         >
-          <Reveal className="mx-auto max-w-[1040px] px-5 sm:px-7 py-16 sm:py-20">
-          <ul className="m-0 p-0 list-none divide-y" style={{ borderColor: "var(--border)" }}>
-            {PRODUCT_FACTS.map((item) => (
-              <li
-                key={item.title}
-                className="py-7 first:pt-0 last:pb-0 grid grid-cols-1 md:grid-cols-12 gap-3 md:gap-8 items-baseline"
+          <Reveal className="mx-auto max-w-[1040px] px-5 sm:px-7 py-16 sm:py-24">
+            <div className="max-w-[660px]">
+              <h2
+                className="m-0 font-bold tracking-[-0.025em] leading-[1.24] heading-balance"
+                style={{ fontSize: "var(--text-heading)", color: "var(--ink)" }}
               >
-                <h2 className="m-0 md:col-span-4 text-[16px] font-semibold" style={{ color: "var(--ink)" }}>
-                  {item.title}
-                </h2>
-                <p className="m-0 md:col-span-8 text-[16px] max-w-[54ch]" style={{ color: "var(--ink-secondary)" }}>
-                  {item.detail}
-                </p>
-              </li>
-            ))}
-          </ul>
+                为什么不是又一个聊天框或笔记软件
+              </h2>
+              <p className="mt-3 mb-0 text-[16px]" style={{ color: "var(--ink-secondary)" }}>
+                记下来和聊过一遍都只是学习的开始，真正拉开差距的是合上资料后还能不能调出来。
+              </p>
+            </div>
+
+            <div
+              className="mt-9 rounded-[16px] border overflow-hidden"
+              style={{ backgroundColor: "var(--surface)", borderColor: "var(--border)" }}
+            >
+              <div
+                className="hidden md:grid grid-cols-12 gap-6 px-6 py-3.5 border-b text-[14px] font-semibold"
+                style={{ backgroundColor: "var(--surface-subtle)", borderColor: "var(--border)", color: "var(--ink-muted)" }}
+              >
+                <span className="col-span-3">常见方式</span>
+                <span className="col-span-4">容易卡在哪里</span>
+                <span className="col-span-5" style={{ color: "var(--ink)" }}>
+                  知返的做法
+                </span>
+              </div>
+              <ul className="m-0 p-0 list-none divide-y" style={{ borderColor: "var(--border)" }}>
+                {COMPARISON_ROWS.map((row) => (
+                  <li key={row.way} className="grid grid-cols-1 md:grid-cols-12 gap-3 md:gap-6 px-5 sm:px-6 py-5 items-baseline">
+                    <div className="md:col-span-3 text-[16px] font-semibold" style={{ color: "var(--ink)" }}>
+                      {row.way}
+                    </div>
+                    <div className="md:col-span-4 text-[16px]" style={{ color: "var(--ink-muted)" }}>
+                      {row.problem}
+                    </div>
+                    <div className="md:col-span-5 text-[16px]" style={{ color: "var(--ink)" }}>
+                      {row.zhifan}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </div>
           </Reveal>
         </section>
 
-        {/* Section 5: FAQ Static Architectural Grid (zero bounce, immediate scan) */}
+        {/* Section 6: FAQ Static Architectural Grid (zero bounce, immediate scan) */}
         <section
           id="faq"
           className="border-t section-anchor"
           style={{ borderColor: "var(--border)" }}
         >
           <Reveal className="mx-auto max-w-[1040px] px-5 sm:px-7 py-16 sm:py-24">
-          <div className="max-w-[660px]">
-            <h2
-              className="m-0 font-bold tracking-[-0.025em] leading-[1.24] heading-balance"
-              style={{ fontSize: "var(--text-heading)", color: "var(--ink)" }}
-            >
-              常见问题
-            </h2>
-            <p className="mt-3 mb-0 text-[16px]" style={{ color: "var(--ink-secondary)" }}>
-              关于离线可用、数据存放和内测进度的直接回答。
-            </p>
-          </div>
+            <div className="max-w-[660px]">
+              <h2
+                className="m-0 font-bold tracking-[-0.025em] leading-[1.24] heading-balance"
+                style={{ fontSize: "var(--text-heading)", color: "var(--ink)" }}
+              >
+                常见问题
+              </h2>
+              <p className="mt-3 mb-0 text-[16px]" style={{ color: "var(--ink-secondary)" }}>
+                关于离线可用、数据存放和内测进度的直接回答。
+              </p>
+            </div>
 
-          <div className="mt-10 grid grid-cols-1 md:grid-cols-2 gap-x-12 gap-y-9">
-            {FAQ_ITEMS.map((item) => (
-              <div key={item.q} className="pt-5 border-t" style={{ borderColor: "var(--border)" }}>
-                <h3 className="m-0 text-[16px] font-semibold" style={{ color: "var(--ink)" }}>
-                  {item.q}
-                </h3>
-                <p className="mt-2.5 mb-0 text-[16px]" style={{ color: "var(--ink-secondary)" }}>
-                  {item.a}
-                </p>
-              </div>
-            ))}
-          </div>
+            <div className="mt-10 grid grid-cols-1 md:grid-cols-2 gap-x-12 gap-y-9">
+              {FAQ_ITEMS.map((item) => (
+                <div key={item.q} className="pt-5 border-t" style={{ borderColor: "var(--border)" }}>
+                  <h3 className="m-0 text-[16px] font-semibold" style={{ color: "var(--ink)" }}>
+                    {item.q}
+                  </h3>
+                  <p className="mt-2.5 mb-0 text-[16px]" style={{ color: "var(--ink-secondary)" }}>
+                    {item.a}
+                  </p>
+                </div>
+              ))}
+            </div>
           </Reveal>
         </section>
 
@@ -524,27 +780,34 @@ export default function App() {
           style={{ borderColor: "var(--border)" }}
         >
           <Reveal className="mx-auto max-w-[1040px] px-5 sm:px-7 py-16 sm:py-22">
-          <div className="mx-auto max-w-[560px]">
-            <h2
-              className="m-0 font-bold tracking-[-0.025em] leading-[1.24] heading-balance"
-              style={{ fontSize: "var(--text-heading)", color: "var(--ink)" }}
-            >
-              体验知返 Windows 早期版
-            </h2>
-            <p className="mx-auto mt-3 mb-7 text-[16px]" style={{ color: "var(--ink-secondary)" }}>
-              新版正在内测。公开的 v0.1-alpha 为 Windows 64 位便携版，功能与本页演示可能不同。
-            </p>
-            <a
-              href={`${FEEDBACK_URL}/releases/tag/v0.1-alpha`}
-              target="_blank"
-              rel="noreferrer"
-              className="cta-primary inline-flex items-center gap-1.5 min-h-[44px] px-6 rounded-[12px] text-[16px] font-semibold"
-            >
-              <span>查看 Windows 早期版</span>
-              <ArrowUpRight className="w-4 h-4" />
-            </a>
-            <a className="block mx-auto mt-4 w-fit py-2 text-[var(--primary)] hover:underline" href={`${FEEDBACK_URL}/issues`} target="_blank" rel="noreferrer">在 GitHub 反馈问题</a>
-          </div>
+            <div className="mx-auto max-w-[560px]">
+              <h2
+                className="m-0 font-bold tracking-[-0.025em] leading-[1.24] heading-balance"
+                style={{ fontSize: "var(--text-heading)", color: "var(--ink)" }}
+              >
+                体验知返 Windows 早期版
+              </h2>
+              <p className="mx-auto mt-3 mb-7 text-[16px]" style={{ color: "var(--ink-secondary)" }}>
+                新版正在内测。公开的 v0.1-alpha 为 Windows 64 位便携版，功能与本页演示可能不同。
+              </p>
+              <a
+                href={`${FEEDBACK_URL}/releases/tag/v0.1-alpha`}
+                target="_blank"
+                rel="noreferrer"
+                className="cta-primary inline-flex items-center gap-1.5 min-h-[44px] px-6 rounded-[12px] text-[16px] font-semibold"
+              >
+                <span>查看 Windows 早期版</span>
+                <ArrowUpRight className="w-4 h-4" />
+              </a>
+              <a
+                className="block mx-auto mt-4 w-fit py-2 text-[var(--primary)] hover:underline"
+                href={`${FEEDBACK_URL}/issues`}
+                target="_blank"
+                rel="noreferrer"
+              >
+                在 GitHub 反馈问题
+              </a>
+            </div>
           </Reveal>
         </section>
       </main>
@@ -555,6 +818,9 @@ export default function App() {
           <div className="flex items-center gap-6" style={{ color: "var(--ink-secondary)" }}>
             <a href="#workflow" className="hover:underline">
               如何学习
+            </a>
+            <a href="#visuals" className="hover:underline">
+              难点图解
             </a>
             <a href="#difference" className="hover:underline">
               有什么不同

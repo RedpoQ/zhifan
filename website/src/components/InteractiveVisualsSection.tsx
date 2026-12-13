@@ -6,9 +6,9 @@ import { FlashlightLab } from "./FlashlightLab";
 type VisualTab = "light" | "bayes" | "matrix";
 
 const VISUAL_TABS: { key: VisualTab; label: string }[] = [
+  { key: "light", label: "手电筒照墙" },
   { key: "bayes", label: "检测概率" },
   { key: "matrix", label: "同步与异步" },
-  { key: "light", label: "光斑实验" },
 ];
 
 // --- Demo 3: 2x2 Concept Boundary Matrix ---
@@ -81,7 +81,7 @@ function CoachCallout({ text }: { text: string }) {
 }
 
 export function InteractiveVisualsSection() {
-  const [tab, setTab] = useState<VisualTab>("bayes");
+  const [tab, setTab] = useState<VisualTab>("light");
 
   // Demo 2 state: Base rate (1%, 5%, 20%) & test accuracy (95%, 99%)
   const [prevalencePct, setPrevalencePct] = useState<1 | 5 | 20>(1);
@@ -126,10 +126,10 @@ export function InteractiveVisualsSection() {
             className="m-0 font-bold tracking-[-0.025em] leading-[1.24] heading-balance"
             style={{ fontSize: "var(--text-heading)", color: "var(--ink)" }}
           >
-            动手试试这些难点
+            把抽象原理，变成能动手试的图
           </h2>
           <p className="mt-3 mb-0 text-[16px]" style={{ color: "var(--ink-secondary)" }}>
-            试着改一个条件，观察结果，再看看教练怎么解释。
+            遇到一听就绕的概念，教练不只给一段结论，而是陪你调两个条件，用不同视角看清同一件事，再点破最容易想偏的那一步。
           </p>
         </div>
 
