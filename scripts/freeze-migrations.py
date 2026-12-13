@@ -17,6 +17,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 MIGRATIONS = ROOT / "backend" / "app" / "storage" / "migrations"
 BASELINE = ROOT / "backend" / "tests" / "migration_source_freeze.json"
+SCHEMA = ROOT / "backend" / "app" / "storage" / "schema.sql"
 
 
 def main() -> int:
@@ -32,6 +33,11 @@ def main() -> int:
             print(f"  {name}")
         print("add a new migration instead of editing this one")
         return 1
+    schema = hashlib.sha256(SCHEMA.read_bytes()).hexdigest()
+    if data.get("schema") not in (None, schema):
+        print("refusing to re-freeze backend/app/storage/schema.sql: it is released too")
+        return 1
+    data["schema"] = schema
     data["files"] = current
     BASELINE.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     print(f"froze {len(added)} new migration(s): {', '.join(added) or '-'}")

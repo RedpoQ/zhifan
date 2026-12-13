@@ -3,7 +3,8 @@
     "Source freezes for applied schema migrations. A recorded ledger row carries the sha256",
     "of the module bytes, so editing a released migration makes every existing database",
     "refuse to start (LedgerDrift). Regenerate this file only for a migration that is new and",
-    "not yet in any release: python3 scripts/freeze-migrations.py"
+    "not yet in any release: python3 scripts/freeze-migrations.py",
+    "schema.sql is hashed into the same ledger (0001_baseline), so it is frozen here too:"
   ],
   "files": {
     "m0002_activity_observation.py": "20eb09c92c0882b6c9b099a43d5a7fbbe3b65a029547c11f0cbaabb956afec8f",
@@ -43,5 +44,6 @@
     "m0579_study_thread_current_bindings.py": "0d0d9f5dd3c7b46d0e9698e9b32e0f26051069ed20ba83e3b3559c85d171a381",
     "m0580_retained_revision_bindings.py": "ecf12c271c4bb97e383b465c537995c045c7a97e8713fb5bf065e207258b5b44",
     "m0581_provider_call_source.py": "beacf4012ed3d0d96013add8fe3328fc698a364893687d44e11fe6f34c21f1ba"
-  }
+  },
+  "schema": "1b27d7ace480f70d8fdcf7c4bbd7dfb253d85f53fff259338d474f7c78e25ca8"
 }
