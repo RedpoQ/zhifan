@@ -1998,10 +1998,10 @@ print("providers=0 active=NULL")
     } else {
       "pending: 元素在，但 data-state=[$paneState] 等了 $paneWaited 秒仍没到 ready/failed（先查产品与接口是否卡住，而不是改判据）"
     }
-    if ($paneState -in @('ready', 'failed')) {
-      Add-Check 'explainer-renders-in-page' ($paneState -eq 'ready') "route=$route state=[$($paneState)] waited=$($paneWaited)s artifactId=$($record.artifactId)"
-    } else {
+    if ($paneState -eq 'absent') {
       Add-Blocked 'explainer-renders-in-page' "route=$route $paneCause；工件已由 API 与数据库断言，页面渲染另记"
+    } else {
+      Add-Check 'explainer-renders-in-page' ($paneState -eq 'ready') "route=$route state=[$($paneState)] waited=$($paneWaited)s artifactId=$($record.artifactId)"
     }
 
     $null = Stop-Host $ctx 'explainer: switch to the no-provider shape'

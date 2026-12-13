@@ -9,6 +9,7 @@ keep the strictness: only a terminal `ready` passes, whatever the wording.
 """
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 DRIVER = Path(__file__).resolve().parents[2] / "desktop" / "scripts" / "verify-windows.ps1"
@@ -37,7 +38,10 @@ def test_the_fixture_title_has_one_source() -> None:
     assert TEXT.count("导数的含义") == 1, (
         "the fixture title is written more than once; the probe must read $threadTitle"
     )
-    assert "t.includes(\"__THREAD_TITLE__\")" in TEXT
+    assert "t.includes(\"__THREAD_TITLE__\")?\"ready\":\"pending\"" in TEXT, (
+        "the title gate must stay a decision: returning ready on either branch makes "
+        "pending unreachable and the split pointless"
+    )
     assert "$paneProbe.Replace('__THREAD_TITLE__', $threadTitle)" in TEXT
 
 
@@ -47,10 +51,28 @@ def test_a_stuck_pane_says_which_state_it_is_stuck_in() -> None:
 
 
 def test_only_a_terminal_state_can_pass() -> None:
-    """Splitting the wording must not widen what counts as success."""
+    """Splitting the wording must not widen what counts as success.
+
+    Each probe's own condition is pinned: a shared "($paneState -eq 'ready')" is
+    satisfied by whichever line happens to carry it, so one probe could be relaxed
+    to accept ``pending`` while this test stayed green.
+    """
     assert "Add-Check 'explainer-renders-in-page' ($paneState -eq 'ready')" in TEXT
-    assert "Add-Check 'no-material-thread-page-renders'" in TEXT
-    assert "($paneState -eq 'ready')" in TEXT
+    assert (
+        "Add-Check 'no-material-thread-page-renders' `\n      ($paneState -eq 'ready') `" in TEXT
+    )
+
+
+def test_a_stuck_explainer_pane_fails_the_check_instead_of_disappearing() -> None:
+    """Only an absent element is a lane gap; a pane that never settles is a failure.
+
+    Reporting a stuck pane as ``BLOCKED`` reads as "this lane could not run" and is
+    invisible to anyone scanning ``checks.json`` for failures.
+    """
+    assert re.search(
+        r"if \(\$paneState -eq 'absent'\) \{\s*Add-Blocked 'explainer-renders-in-page'", TEXT
+    ), "the Blocked branch must be limited to an element that is not there"
+    assert re.search(r"Add-Check 'explainer-renders-in-page' \(\$paneState -eq 'ready'\)", TEXT)
 
 
 def test_no_probe_still_answers_a_bare_missing() -> None:
