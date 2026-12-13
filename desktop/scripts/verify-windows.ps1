@@ -2290,11 +2290,22 @@ function Get-ChatMessageCount([string]$ConversationId) {
 function Wait-AgentRun([string]$RunId, [int]$TimeoutSeconds) {
   $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
   $last = $null
+  $misses = 0
   while ((Get-Date) -lt $deadline) {
-    $last = Invoke-AcceptanceIpc -Id "coach-poll-$([guid]::NewGuid().ToString('N').Substring(0,6))" -Method 'GET' -Path "/api/agent/runs/$RunId"
-    $state = [string](Get-Prop $last.json 'state')
-    if ($state -in @('finished', 'failed', 'cancelled')) { break }
-    Start-Sleep -Milliseconds 700
+    try {
+      $last = Invoke-AcceptanceIpc -Id "coach-poll" -Method 'GET' -Path "/api/agent/runs/$RunId"
+      $misses = 0
+    } catch {
+      # The automation CLI is a separate process per call: one transient failure
+      # (memory, socket churn) must not decide the journey's verdict.
+      $misses++
+      if ($misses -ge 5) { throw }
+    }
+    if ($null -ne $last) {
+      $state = [string](Get-Prop $last.json 'state')
+      if ($state -in @('finished', 'failed', 'cancelled')) { break }
+    }
+    Start-Sleep -Milliseconds 2000
   }
   return $last
 }
@@ -2362,7 +2373,7 @@ function Invoke-CoachJourney {
     Set-Content -Path (Join-Path $stage 'evidence\coach-providers.json') -Value $providerList.body -Encoding utf8
     $listedIds = @()
     foreach ($item in @(Get-Prop $providerList.json 'providers')) {
-      $listedIds += [string](Get-Prop $item 'id')
+      $listedIds += [string](Get-Prop $item 'providerId')
     }
     $listedActive = [string](Get-Prop $providerList.json 'activeProviderId')
     $expectProvider = if ($SeedDataFrom -ne '') { $listedActive } else { $SeedProviderId }
