@@ -1,10 +1,9 @@
 import { useEffect, useState } from "react";
 import { ArrowUpRight, CornerDownLeft, Search } from "lucide-react";
 import { BrandMark } from "./components/BrandMark";
+import { WorkflowVisual, type StepKey } from "./components/WorkflowVisuals";
 
 const FEEDBACK_URL = "https://github.com/RedpoQ/zhifan-feedback";
-
-type StepKey = "organize" | "understand" | "train" | "review";
 
 interface StepItem {
   key: StepKey;
@@ -18,33 +17,33 @@ const LEARNING_STEPS: StepItem[] = [
   {
     key: "organize",
     label: "1. 组织",
-    heading: "把散落各处的资料和问题，收进同一条线程",
+    heading: "把厚资料拆成看得见的知识结构图",
     summary:
-      "不用先搭复杂的双链或目录树。把 PDF、网页摘录、外部对话片段和卡住的问题丢进同一个学习线程，下次打开直接接回现场。",
+      "导入教材、论文或网页摘录，自动切分学习单元并标出前置依赖与当前停靠点，不再在几十页文档里迷路。",
     boundary: "本地即时运行 · 不调用模型",
   },
   {
     key: "understand",
     label: "2. 理解",
-    heading: "原文、AI 摘录和你自己的笔记，始终分轨",
+    heading: "把难懂的机制画成图，与原文锚点并排对照",
     summary:
-      "读资料时随时对照原文段落做批注。AI 提炼的内容只作为候选参考，只有经你亲手改写确认后，才沉淀为你的正式笔记。",
-    boundary: "阅读与笔记零模型依赖 · 难点拆解按需唤起",
+      "抽象流程直接可视化呈现，读不懂时随时对照原文段落写下自己的改写笔记；AI 提炼只作参考，不替你假装学会。",
+    boundary: "阅读与笔记零模型依赖 · 难点图解按需唤起",
   },
   {
     key: "train",
     label: "3. 训练",
-    heading: "合上原文自己讲一遍，专查漏掉的前提和边界",
+    heading: "做一道变式题，让 Agent 精准找出你卡在哪里",
     summary:
-      "一键隐去参考资料进行无提示回忆。系统重点检查前提条件、反例和易混边界，把「感觉看懂了」和「真的能用」明确分开。",
-    boundary: "按需唤起模型 · 错因自动归档为薄弱项",
+      "合上原文完成无提示作答，Agent 不只判对错，而是直接定位你漏掉的前提、反例或边界条件，避免盲目重读。",
+    boundary: "按需唤起诊断 · 错因自动归档为薄弱项",
   },
   {
     key: "review",
     label: "4. 复习",
-    heading: "不靠打卡刷进度，到期只复查真正卡壳的地方",
+    heading: "看得见的掌握进度与间隔复查时间轴",
     summary:
-      "根据你过去真实的回忆表现安排复查间隔。每天打开工作台，3 分钟过完最值得复查的几项，通过检验才记为掌握证据。",
+      "薄弱卡点自动收紧复查间隔，连续通过检验则拉长周期。每天打开工作台，3 分钟过完最值得复查的几项。",
     boundary: "本地确定性排期 · 离线完全可用",
   },
 ];
@@ -382,134 +381,12 @@ export default function App() {
             </div>
 
             <div
-              className="lg:col-span-7 min-h-[308px] rounded-[16px] border p-5 sm:p-7 flex flex-col justify-center"
+              className="lg:col-span-7 min-h-[416px] rounded-[16px] border p-5 sm:p-7 flex flex-col justify-center"
               style={{ backgroundColor: "var(--surface)", borderColor: "var(--border)" }}
               aria-live="polite"
             >
               <div key={`panel-${activeStep}`} className="panel-enter">
-              {activeStep === "organize" && (
-                <div className="flex flex-col gap-4">
-                  <div className="text-[14px] font-semibold" style={{ color: "var(--ink-muted)" }}>
-                    学习线程 · 操作系统：虚拟内存
-                  </div>
-                  <ul className="m-0 p-0 list-none divide-y border-t" style={{ borderColor: "var(--border)" }}>
-                    <li className="py-3 flex items-baseline justify-between gap-4">
-                      <span className="text-[16px]" style={{ color: "var(--ink)" }}>
-                        教材 PDF · 第 3 节 缺页处理流程
-                      </span>
-                      <span className="shrink-0 text-[14px]" style={{ color: "var(--ink-muted)" }}>
-                        原始资料
-                      </span>
-                    </li>
-                    <li className="py-3 flex items-baseline justify-between gap-4">
-                      <span className="text-[16px]" style={{ color: "var(--ink)" }}>
-                        未解问题：缺页后为什么不能执行下一条指令？
-                      </span>
-                      <span className="shrink-0 text-[14px]" style={{ color: "var(--accent)" }}>
-                        待理解
-                      </span>
-                    </li>
-                    <li className="py-3 flex items-baseline justify-between gap-4">
-                      <span className="text-[16px]" style={{ color: "var(--ink)" }}>
-                        外部对话摘录 · TLB 与多级页表查询开销
-                      </span>
-                      <span className="shrink-0 text-[14px]" style={{ color: "var(--ink-muted)" }}>
-                        已保存来源
-                      </span>
-                    </li>
-                  </ul>
-                </div>
-              )}
-
-              {activeStep === "understand" && (
-                <div className="flex flex-col gap-4">
-                  <div
-                    className="rounded-[10px] p-4 border"
-                    style={{ backgroundColor: "var(--surface-subtle)", borderColor: "var(--border)" }}
-                  >
-                    <div className="text-[14px] font-medium mb-1.5" style={{ color: "var(--ink-muted)" }}>
-                      原文片段 · 第 3 节
-                    </div>
-                    <p className="m-0 text-[16px]" style={{ color: "var(--ink)" }}>
-                      页表项有效位为 0 时，硬件触发缺页异常并陷入内核；操作系统换入页面并更新页表后返回用户态。
-                    </p>
-                  </div>
-                  <div className="rounded-[10px] p-4 border" style={{ borderColor: "var(--border)" }}>
-                    <div className="flex items-center justify-between gap-3 mb-1.5 text-[14px]">
-                      <span className="font-semibold" style={{ color: "var(--verified)" }}>
-                        我确认的笔记
-                      </span>
-                      <span style={{ color: "var(--ink-muted)" }}>已关联原文锚点</span>
-                    </div>
-                    <p className="m-0 text-[16px]" style={{ color: "var(--ink)" }}>
-                      和普通系统调用不同，缺页异常处理完成后必须把 PC 回调并重新执行触发异常的那一条指令。
-                    </p>
-                  </div>
-                </div>
-              )}
-
-              {activeStep === "train" && (
-                <div className="flex flex-col gap-4">
-                  <div
-                    className="rounded-[10px] p-4 border"
-                    style={{ backgroundColor: "var(--surface-subtle)", borderColor: "var(--border)" }}
-                  >
-                    <div className="text-[14px] font-medium mb-1.5" style={{ color: "var(--ink-muted)" }}>
-                      无提示回忆 · 原文已遮蔽
-                    </div>
-                    <p className="m-0 text-[16px]" style={{ color: "var(--ink)" }}>
-                      如果物理内存已经没有空闲页框，缺页处理会多出哪两个关键判断？
-                    </p>
-                  </div>
-                  <div className="divide-y border-t" style={{ borderColor: "var(--border)" }}>
-                    <div className="py-3 flex items-baseline justify-between gap-4">
-                      <span className="text-[16px]" style={{ color: "var(--ink)" }}>
-                        主干流程：使用置换算法选出牺牲页
-                      </span>
-                      <span className="shrink-0 text-[14px] font-medium" style={{ color: "var(--verified)" }}>
-                        答对
-                      </span>
-                    </div>
-                    <div className="py-3 flex items-baseline justify-between gap-4">
-                      <span className="text-[16px]" style={{ color: "var(--ink)" }}>
-                        边界条件：未判断是否修改位（脏页写回）
-                      </span>
-                      <span className="shrink-0 text-[14px] font-medium" style={{ color: "var(--accent)" }}>
-                        记入薄弱项
-                      </span>
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              {activeStep === "review" && (
-                <div className="flex flex-col gap-4">
-                  <div className="flex items-baseline justify-between gap-4 text-[14px]">
-                    <span className="font-semibold" style={{ color: "var(--ink-muted)" }}>
-                      今日到期复查 · 预计 3 分钟
-                    </span>
-                    <span style={{ color: "var(--verified)" }}>本地离线调度</span>
-                  </div>
-                  <ul className="m-0 p-0 list-none divide-y border-t" style={{ borderColor: "var(--border)" }}>
-                    <li className="py-3 flex items-baseline justify-between gap-4">
-                      <span className="text-[16px]" style={{ color: "var(--ink)" }}>
-                        缺页异常后的脏页写回与指令重执行
-                      </span>
-                      <span className="shrink-0 text-[14px] font-medium" style={{ color: "var(--accent)" }}>
-                        48 小时复查
-                      </span>
-                    </li>
-                    <li className="py-3 flex items-baseline justify-between gap-4">
-                      <span className="text-[16px]" style={{ color: "var(--ink)" }}>
-                        多级页表如何压缩常驻内存占用
-                      </span>
-                      <span className="shrink-0 text-[14px]" style={{ color: "var(--verified)" }}>
-                        已通过 · 7 天后
-                      </span>
-                    </li>
-                  </ul>
-                </div>
-              )}
+                <WorkflowVisual step={activeStep} />
               </div>
             </div>
           </div>
