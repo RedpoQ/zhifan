@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # Install this repo's Herdr role templates into the cores this machine runs.
 #
-# Herdr resolves a template by name at `hc run <template> <task>`: files live in
-# `<core home>/.config/herdr-core/templates/<name>.md`, frontmatter has `name`,
-# `description`, `command`, and the body is the role's instructions. A core reads
-# that directory when it starts, so a running core keeps the old list until it is
-# restarted (`hc server restart` parks kept terminals and adopts them again).
+# Herdr resolves a template by name at `hc run <template> <task>`: frontmatter has
+# `name`, `description`, `command`, and the body is the role's instructions.
+#
+# A core re-reads its template directory on every call, so **no restart is
+# needed** and a running core picks new templates up immediately (measured
+# 2026-12-12 on both cores).
 #
 #   bash scripts/hc-templates-bootstrap.sh            # this machine's cores
 #   bash scripts/hc-templates-bootstrap.sh --dry-run  # print the plan
@@ -14,7 +15,12 @@ set -euo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 src="$repo_root/herdr/templates"
 dry_run=0
-[ "${1:-}" = "--dry-run" ] && dry_run=1
+case "${1:-}" in
+  "") ;;
+  --dry-run) dry_run=1 ;;
+  *) echo "hc-templates: unknown argument '$1' (only --dry-run exists)" >&2; exit 2 ;;
+esac
+[ "$#" -le 1 ] || { echo "hc-templates: too many arguments" >&2; exit 2; }
 
 [ -d "$src" ] || { echo "hc-templates: no templates at $src" >&2; exit 1; }
 
@@ -30,12 +36,21 @@ dry_run=0
 # when it was not: the core re-reads the directory on every call).
 targets=()
 targets+=("$HOME/.config/herdr-core/templates")
+win_targets=0
 if [ -d /mnt/c/Users ]; then
   for appdata in /mnt/c/Users/*/AppData/Roaming; do
     # `Default` and `Default User` are Windows' profile templates, not a user's.
     case "$appdata" in */Users/Default*) continue ;; esac
-    [ -d "$appdata" ] && targets+=("$appdata/herdr-core/templates")
+    [ -d "$appdata" ] || continue
+    targets+=("$appdata/herdr-core/templates")
+    win_targets=$((win_targets + 1))
   done
+fi
+if [ -d /mnt/c/Users ] && [ "$win_targets" -eq 0 ]; then
+  # Writing only the WSL copy and exiting 0 would look exactly like success to a
+  # caller while `hc.exe templates` stays empty — the false green this script
+  # exists to remove.
+  echo "hc-templates: no Windows profile found under /mnt/c/Users; the Windows core is NOT covered" >&2
 fi
 
 echo "hc-templates: source $src"
@@ -49,6 +64,12 @@ for target in "${targets[@]}"; do
     name="$(basename "$file")"
     if cmp -s "$file" "$target/$name"; then
       echo "  = $name"
+    elif [ -f "$target/$name" ]; then
+      # Someone edited this one; keep their copy and say so instead of a silent
+      # overwrite that reads like a fresh install.
+      cp "$target/$name" "$target/$name.bak"
+      cp "$file" "$target/$name"
+      echo "  ~ $name (replaced; previous kept as $name.bak)"
     else
       cp "$file" "$target/$name"
       echo "  + $name"
@@ -60,3 +81,4 @@ done
 echo
 echo "check with: hc templates   (Windows core: hc.exe templates)"
 echo "no restart needed: a core reads this directory on every call"
+echo "the script cannot see the cores: confirm with hc templates (Windows: hc.exe templates)"
