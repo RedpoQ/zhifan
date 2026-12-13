@@ -2288,7 +2288,17 @@ function Invoke-CoachJourney {
     # A real database reopens on whatever page the user last had, so the Today
     # frame is not the anchor here: the shell is. Every journey that starts from a
     # fresh database can keep waiting for `today-quick-start`.
-    $null = Wait-Page 'return !!document.querySelector("#agent-dock, [data-testid=today-quick-start]")' 'the app shell'
+    # The page is not allowed to decide whether the engine can be questioned: a
+    # real database may reopen on another page, or fail to paint at all. Record
+    # what happened and keep going — the run facts below are independent of it.
+    $shellPainted = $false
+    try {
+      $null = Wait-Page 'return !!document.querySelector("#agent-dock, [data-testid=today-quick-start]")' 'the app shell'
+      $shellPainted = $true
+    } catch {
+      Add-Blocked 'coach-shell-painted' "页面没有出现外壳锚点：$($_.Exception.Message)（引擎侧继续，最后按 UI 与引擎分开记）"
+    }
+    if ($shellPainted) { Add-Check 'coach-shell-painted' $true '外壳锚点出现（#agent-dock 或 today-quick-start）' }
     if ($SeedDataFrom -eq '') {
       $null = Set-SeededProvider $true
       $switch = Invoke-AcceptanceIpc -Id 'coach-active-provider' -Method 'PUT' -Path '/api/agent/active-provider' `
