@@ -492,6 +492,44 @@ function Invoke-PageCall([string]$Method, $Arguments = $null) {
   }
 }
 
+# A page call that outlives the client's own deadline.
+#
+# `eval` waits for the script's promise, and the client closes the connection 30s
+# after its `--timeout` (10s by default, and `eval` accepts no `--timeout` flag at
+# all). So a call that awaits a model answer was cut off at 40s whenever the model
+# was slow -- which is why the same pack request passed or failed run to run. This
+# fires the call, leaves its answer in a page slot, and polls with a widening
+# interval: every eval stays short, and the budget is ours to size.
+function Invoke-PageCallLong([string]$Method, $Arguments = $null, [int]$TimeoutMs = 60000) {
+  $spec = [ordered]@{ method = $Method }
+  if ($null -ne $Arguments) { $spec['arguments'] = @($Arguments) }
+  $literal = ConvertTo-Json -InputObject (ConvertTo-Json -InputObject $spec -Compress -Depth 12) -Compress
+  $slot = '__zfCall_' + [guid]::NewGuid().ToString('N')
+  $fire = @(
+    "const _call = JSON.parse($literal);",
+    'const _args = _call.arguments || [];',
+    "window.$slot = null;",
+    '(_args.length === 0 ? window.mygo.call(_call.method) : window.mygo.call(_call.method, ..._args))',
+    "  .then(v => { window.$slot = JSON.stringify({ ok: true, value: v }); })",
+    "  .catch(e => { window.$slot = JSON.stringify({ ok: false, error: String((e && e.message) || e) }); });",
+    "return 'fired';"
+  ) -join "`n"
+  $null = Eval-Page $fire
+  $deadline = (Get-Date).AddMilliseconds($TimeoutMs)
+  $wait = 500
+  while ((Get-Date) -lt $deadline) {
+    Start-Sleep -Milliseconds $wait
+    $wait = [Math]::Min($wait * 2, 4000)
+    $raw = [string](Eval-Page "return window.$slot || 'pending'")
+    if ($raw -ne 'pending' -and $raw -ne '') {
+      try { return ($raw | ConvertFrom-Json) } catch {
+        return [pscustomobject]@{ ok = $false; error = "unparseable page answer: $raw" }
+      }
+    }
+  }
+  return [pscustomobject]@{ ok = $false; error = "the page did not answer within ${TimeoutMs}ms (slot $slot)" }
+}
+
 function Save-Shot([string]$Name) {
   $path = Join-Path $stage "evidence\$Name.png"
   $null = Invoke-Cli @('screenshot', $path)
@@ -1010,7 +1048,17 @@ function Invoke-AcceptanceIpc {
   if ($null -ne $Form) { $request['form'] = $Form }
   if ($null -ne $Query) { $request['query'] = $Query }
   if ($TimeoutMs -gt 0) { $request['timeoutMs'] = $TimeoutMs }
-  $answer = Invoke-PageCall 'Desktop.IpcSend' @($Id, $request)
+  # A call that waits for a model answer outlives the client's own deadline:
+  # `eval` waits on the script's promise, and the client closes the connection
+  # 30s after its `--timeout`, which is 10s by default and cannot be raised --
+  # `eval` accepts no `--timeout` flag. So a slow pack request died at 40s. Past
+  # that budget the call is fired and polled instead, and every eval stays short.
+  $pageBudget = if ($TimeoutMs -gt 0) { $TimeoutMs } else { 60000 }
+  $answer = if ($TimeoutMs -gt 30000) {
+    Invoke-PageCallLong 'Desktop.IpcSend' @($Id, $request) -TimeoutMs $pageBudget
+  } else {
+    Invoke-PageCall 'Desktop.IpcSend' @($Id, $request)
+  }
   $settled = [bool](Get-Prop $answer 'ok')
   $status = 0
   $body = ''
