@@ -2285,7 +2285,10 @@ function Invoke-CoachJourney {
     }
     Start-Host $ctx
     Open-Session $ctx
-    $null = Wait-Page 'return !!document.querySelector("[data-testid=today-quick-start]")' 'the workspace frame'
+    # A real database reopens on whatever page the user last had, so the Today
+    # frame is not the anchor here: the shell is. Every journey that starts from a
+    # fresh database can keep waiting for `today-quick-start`.
+    $null = Wait-Page 'return !!document.querySelector("#agent-dock, [data-testid=today-quick-start]")' 'the app shell'
     if ($SeedDataFrom -eq '') {
       $null = Set-SeededProvider $true
       $switch = Invoke-AcceptanceIpc -Id 'coach-active-provider' -Method 'PUT' -Path '/api/agent/active-provider' `
