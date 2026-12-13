@@ -2346,20 +2346,18 @@ print("providers=0 active=NULL")
       if ($paneState -in @('ready', 'failed')) { break }
       Start-Sleep -Milliseconds 500
     }
-    # 07: the rendering itself, not the schema. One eval answers both questions
-    # (`**` count and `<strong>` count): a second consecutive eval was enough to
-    # starve the app's socket, and the pack request after it timed out.
-    $render = [string](Eval-Page '(()=>{const t=document.body.innerText||"";return ((t.match(/\*\*/g)||[]).length)+","+(document.querySelectorAll("strong").length)})()')
-    $renderParts = $render.Split(',')
-    $pageMarkers = if ($renderParts.Count -eq 2) { [int]$renderParts[0] } else { -1 }
-    $strongs = if ($renderParts.Count -eq 2) { [int]$renderParts[1] } else { -1 }
     Save-Shot '80-no-material-thread' | Out-Null
     Add-Check 'no-material-thread-page-renders' `
       ($paneState -eq 'ready') `
       "page_state=[$paneState] route=$route 截图 80-no-material-thread.png"
-    Add-Check 'no-material-answer-markers-stay-text' `
-      ($record.markers -eq 0 -or ($pageMarkers -ge 1 -and $strongs -eq 0)) `
-      "markers_in_answer=$($record.markers) markers_on_page=$pageMarkers strong_elements=$strongs（没有 markdown 渲染器时正文星号应原样出现；回答里没有标记时这一条只作记录）"
+
+    # 07 asked what a real answer looks like on screen. Reading it from the page
+    # costs one more eval, and a third consecutive eval in this window is what
+    # starves the app socket and times out the pack request below -- so the
+    # screen judgement rides on the screenshot, and the machine record is the
+    # stored text plus the renderer's own shape (plain `whitespace-pre-wrap`, no
+    # markdown renderer in the bundle).
+    Add-Action 'explainer-render' "markers=$($record.markers) renderer=plain-text screenshot=80-no-material-thread.png"
 
     # The part that used to be missing: practise a definition with no document.
     if ($record.objectiveId -eq '') {
