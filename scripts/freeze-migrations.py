@@ -21,20 +21,29 @@ BASELINE = ROOT / "backend" / "tests" / "migration_source_freeze.json"
 SCHEMA = ROOT / "backend" / "app" / "storage" / "schema.sql"
 
 
-def _remote_frozen() -> dict[str, str]:
-    """What the other copy of this file already freezes, if there is one.
+def _remote_frozen() -> dict[str, str] | None:
+    """What the other copy of this file already freezes, or None when unreadable.
 
     Deleting an entry from the local baseline makes its migration look new to
     every local check. The remote copy is the only record that does not move
     with this tree, so a name it has already frozen may not be frozen again.
+    None means ``origin/main`` itself could not be read: an empty mapping would
+    say "the other copy freezes nothing", which this run cannot know. A baseline
+    that is simply not on ``origin/main`` yet is a real empty mapping.
     """
+    ref = subprocess.run(
+        ["git", "rev-parse", "--verify", "origin/main"],
+        cwd=ROOT, capture_output=True, text=True, check=False,
+    )
+    if ref.returncode != 0:
+        return None
     completed = subprocess.run(
         ["git", "show", f"origin/main:{BASELINE.relative_to(ROOT).as_posix()}"],
         cwd=ROOT, capture_output=True, text=True, check=False,
     )
     if completed.returncode != 0:
         return {}
-    return (json.loads(completed.stdout).get("files") or {})
+    return json.loads(completed.stdout).get("files") or {}
 
 
 def main() -> int:
@@ -48,6 +57,10 @@ def main() -> int:
     frozen = data["files"]
     current = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(MIGRATIONS.glob("m*.py"))}
     remote_frozen = _remote_frozen()
+    if remote_frozen is None:
+        print("refusing to freeze while origin/main is unreadable:")
+        print("  run git fetch origin main, then run this again")
+        return 1
     already_released = sorted(name for name in current if name not in frozen and name in remote_frozen)
     if already_released:
         print("refusing to freeze bytes that origin/main already froze:")

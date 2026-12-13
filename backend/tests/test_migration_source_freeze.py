@@ -100,14 +100,22 @@ def test_the_baseline_cannot_drop_entries_origin_main_already_freezes() -> None:
 
     It speaks for entries it already carries: dropping one, or re-describing it
     at other bytes, fails here. It cannot speak for this change while the file is
-    still only here — that is what the self digest below covers.
+    still only here — that is what the self digest below covers. A run that
+    cannot read ``origin/main`` itself proves nothing, so it fails instead of
+    skipping; a baseline that is not upstream yet is the pre-merge case and skips.
     """
     import subprocess
 
-    recorded = subprocess.run(
-        ["git", "show", f"origin/main:{RECORDED_BASELINE}"],
-        cwd=ROOT, capture_output=True, text=True, check=False,
+    def git(*args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            ["git", *args], cwd=ROOT, capture_output=True, text=True, check=False
+        )
+
+    assert git("rev-parse", "--verify", "origin/main").returncode == 0, (
+        "origin/main is unreadable, so this comparison proves nothing; "
+        "run git fetch origin main and rerun"
     )
+    recorded = git("show", f"origin/main:{RECORDED_BASELINE}")
     if recorded.returncode != 0:
         import pytest
 
