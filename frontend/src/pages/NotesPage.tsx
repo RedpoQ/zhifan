@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/button'
 import { Icon } from '@/components/ui/icon'
 import { Input } from '@/components/ui/input'
 import { PageHeader } from '@/components/ui/page-header'
-import { SURFACE_SECTION } from '@/components/ui/surface'
+import { SURFACE_GROUP } from '@/components/ui/surface'
 import { CARD_TITLE } from '@/components/ui/typography'
 import { listGoals, type GoalSummary } from '@/lib/clients/goals'
 import {
@@ -271,11 +271,11 @@ export function NotesPage() {
   const hasGoalFilter = goals.status === 'ready' && goals.data.length > 0
 
   return (
-    <div className="mx-auto w-full max-w-4xl space-y-8" data-testid="notes-page">
+    <div className="mx-auto w-full max-w-4xl space-y-6" data-testid="notes-page">
       <PageHeader
         title="笔记"
         actions={
-          <Button variant="primary" onClick={() => void createNewNote()} disabled={creating}>
+          <Button variant="primary" className="h-8 min-h-8 px-3 text-xs font-medium" onClick={() => void createNewNote()} disabled={creating}>
             <Icon icon={Plus} className="h-5 w-5" />
             {creating ? '正在新建…' : '新建笔记'}
           </Button>
@@ -290,15 +290,15 @@ export function NotesPage() {
 
       <div className="space-y-2">
         <NoteSearch onOpen={openHit} />
-        <p data-testid="notes-search-scope-note" className="text-xs text-[var(--muted)]">
+        <p data-testid="notes-search-scope-note" className={goalId || tab === 'recent' ? 'text-xs text-[var(--muted)]' : 'sr-only'}>
           {hasGoalFilter
             ? '搜索覆盖全部笔记，不受页签与目标筛选限制。'
             : '搜索覆盖全部笔记，不受页签限制。'}
         </p>
       </div>
 
-      <section className={`${SURFACE_SECTION} space-y-4 p-6 sm:p-8`}>
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
+      <section className="space-y-3">
+        <div className="sr-only">
           <h2 className={CARD_TITLE}>笔记列表</h2>
           <p
             data-testid="notes-navigation-note"
@@ -308,7 +308,7 @@ export function NotesPage() {
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <div
             className="inline-flex flex-wrap items-center gap-1 rounded-control bg-[var(--surface-soft)] p-1"
             role="group"
@@ -353,22 +353,22 @@ export function NotesPage() {
               </select>
             </label>
           ) : null}
-        </div>
 
-        {notes.status === 'ready' ? (
-          <p
-            className="text-xs text-[var(--secondary)]"
-            data-testid="notes-order-note"
-            data-notes-order-status={tab === 'all' ? 'api_order' : 'recent_first'}
-            data-notes-count={visibleNotes.length}
-            data-notes-window-status={partiallyLoaded ? 'partial' : 'full'}
-          >
-            {tab === 'all'
-              ? `共 ${visibleNotes.length} 篇 · 默认顺序`
-              : `共 ${visibleNotes.length} 篇 · 按更新时间从新到旧`}
-            {partiallyLoaded ? `（只加载了最近 ${loadedCount} 篇，共 ${totalCount} 篇）` : ''}
-          </p>
-        ) : null}
+          {notes.status === 'ready' ? (
+            <p
+              className="ml-auto text-xs text-[var(--secondary)]"
+              data-testid="notes-order-note"
+              data-notes-order-status={tab === 'all' ? 'api_order' : 'recent_first'}
+              data-notes-count={visibleNotes.length}
+              data-notes-window-status={partiallyLoaded ? 'partial' : 'full'}
+            >
+              {tab === 'all'
+                ? `共 ${visibleNotes.length} 篇 · 默认顺序`
+                : `共 ${visibleNotes.length} 篇 · 按更新时间从新到旧`}
+              {partiallyLoaded ? `（只加载了最近 ${loadedCount} 篇，共 ${totalCount} 篇）` : ''}
+            </p>
+          ) : null}
+        </div>
 
         {goals.status === 'error' ? (
           <div role="alert" className="space-y-2 text-sm text-[var(--secondary)]" data-testid="notes-goals-error">
@@ -378,7 +378,7 @@ export function NotesPage() {
           </div>
         ) : null}
 
-        <div className="pt-2">
+        <div className={`${SURFACE_GROUP} px-4 py-1`}>
           {notes.status === 'loading' ? <p role="status" className="text-sm text-[var(--secondary)]">正在读取笔记…</p> : null}
 
           {notes.status === 'error' ? (
@@ -557,7 +557,7 @@ export function NotesPage() {
           </section>
         ) : null}
 
-        <details className={`${SURFACE_SECTION} px-6 py-4`}>
+        <details className="px-1 py-2">
           <summary className="cursor-pointer text-sm font-medium text-[var(--secondary)] hover:text-[var(--ink)]">
             高级：外部学习记录与关联新建
           </summary>

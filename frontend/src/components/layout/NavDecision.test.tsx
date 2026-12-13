@@ -133,16 +133,14 @@ afterEach(() => {
 describe('学习线程极简导航与会话记忆', () => {
   it.each([
     ['/learning', '/', '/'],
-    ['/upload', '/upload', '/'],
+    ['/upload', '/materials', '/'],
     ['/notes', '/notes', '/'],
-    ['/analysis/doc-1', '/', '/'],
+    ['/analysis/doc-1', '/materials', '/'],
     ['/threads/thread-1', '/', '/'],
   ] as const)('在 %s 点击主入口回到 %s', (initialPath, initialActiveHref, expected) => {
     renderShell(initialPath)
     expect(activeSidebarHref()).toBe(initialActiveHref)
-    if (initialActiveHref !== '/') {
-      expect(activeNavHref()).toBeNull()
-    }
+    expect(activeNavHref()).toBe(initialActiveHref)
 
     fireEvent.click(primaryThreadLink())
 
@@ -190,31 +188,25 @@ describe('学习线程极简导航与会话记忆', () => {
     expect(sessionStorage.length).toBe(0)
   })
 
-  it('says which entry produces what: a thread from a question, only material from a file (#155)', () => {
+  it('keeps the rail labels and moves import to materials', () => {
     renderShell('/')
     const sidebar = document.querySelector('aside.shell-sidebar') as HTMLElement
-
-    // 入口不合并（收敛方案 b）：差异写在一句可见的话里，说清各自产出什么。
-    const difference = within(sidebar).getByTestId('sidebar-entry-difference')
-    expect(difference).toBeVisible()
-    expect(difference).toHaveTextContent(/学习/)
-    expect(difference).toHaveTextContent(/资料/)
-
+    expect(within(sidebar).queryByTestId('sidebar-import-trigger')).not.toBeInTheDocument()
     // 折叠轨靠 title 当工具提示：它仍是控件名，不拿长句顶替（导航契约）。
-    expect(within(sidebar).getByRole('link', { name: '开始新学习' })).toHaveAttribute(
+    expect(within(sidebar).getByRole('link', { name: '今天' })).toHaveAttribute(
       'title',
-      '开始新学习',
+      '今天',
     )
-    expect(within(sidebar).getByRole('link', { name: '资料库' })).toHaveAttribute(
+    expect(within(sidebar).getByRole('link', { name: '资料' })).toHaveAttribute(
       'title',
-      '资料库',
+      '资料',
     )
   })
 
   it('hides learning sidebar in settings while preserving settings navigation', () => {
     renderShell('/upload')
-    expect(activeSidebarHref()).toBe('/upload')
-    expect(activeNavHref()).toBeNull()
+    expect(activeSidebarHref()).toBe('/materials')
+    expect(activeNavHref()).toBe('/materials')
 
     fireEvent.click(document.querySelector('aside.shell-sidebar footer a[href="/settings"]') as HTMLElement)
     expect(screen.getByTestId('path').textContent).toBe('/settings')

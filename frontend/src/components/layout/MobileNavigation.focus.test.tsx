@@ -52,7 +52,7 @@ function renderShell(path: string, loader?: () => Promise<null | Response>) {
       { path: '/study/:documentId', element: <h1>工作台</h1> },
       { path: '/', element: <h1>首页</h1>, loader },
       { path: '/learning', element: <h1>工作区</h1>, loader: path.startsWith('/learning') ? undefined : loader },
-      { path: '/upload', element: <h1>资料库正文</h1>, loader },
+      { path: '/materials', element: <h1>资料库正文</h1>, loader },
       { path: '/notes', element: <h1>历史笔记正文</h1>, loader },
       { path: '/review', element: <h1>复习正文</h1>, loader },
       { path: '/analysis/:documentId', element: <h1>学习地图正文</h1>, loader },
@@ -78,12 +78,21 @@ function openNavigation() {
   return { trigger, dialog }
 }
 
-/**
- *  Drawer 里的代表性链接用现有导航：b0cfd3e7 删掉侧栏的「资料库/历史笔记」两个工具入口后，
- *  抽屉只剩一级入口「开始新学习」（`/`）、底部「设置」与章节链接。这些用例考的是
- *  抽屉链接的焦点与取消语义，与跳到哪条路由无关。
- */
-it('mounts and loads the mobile sidebar on each open and removes it on close', async () => {
+function expectMobileDestinations(dialog: HTMLElement) {
+  const navigation = within(dialog).getByRole('navigation', { name: '窄屏主导航' })
+  const links = within(navigation)
+  expect(links.getAllByRole('link')).toHaveLength(4)
+  for (const [label, href] of [
+    ['今天', '/'],
+    ['资料', '/materials'],
+    ['练习', '/practice'],
+    ['笔记', '/notes'],
+  ] as const) {
+    expect(links.getByRole('link', { name: label })).toHaveAttribute('href', href)
+  }
+}
+
+it('mounts the four destinations without reloading home data on every open', () => {
   const documents = vi.spyOn(api, 'getDocuments').mockResolvedValue({ documents: [], total: 0 })
   const threads = vi.spyOn(studyThreads, 'listStudyThreads').mockResolvedValue({ threads: [], nextCursor: null })
   render(<MemoryRouter><MobileNavigation /></MemoryRouter>)
@@ -95,9 +104,9 @@ it('mounts and loads the mobile sidebar on each open and removes it on close', a
 
   const { trigger, dialog } = openNavigation()
   expect(within(dialog).getByRole('button', { name: '关闭导航' })).toHaveFocus()
-  await within(dialog).findByText(/还没有任何学习内容/)
-  expect(documents).toHaveBeenCalledTimes(1)
-  expect(threads).toHaveBeenCalledTimes(1)
+  expectMobileDestinations(dialog)
+  expect(documents).not.toHaveBeenCalled()
+  expect(threads).not.toHaveBeenCalled()
   fireEvent.click(within(dialog).getByRole('button', { name: '关闭导航' }))
   expect(dialog.querySelector('[data-shell-leaf="sidebar"]')).toBeNull()
   expect(trigger).toHaveFocus()
@@ -105,9 +114,9 @@ it('mounts and loads the mobile sidebar on each open and removes it on close', a
   openNavigation()
   fireEvent(dialog, new Event('close')) // A close event queued by the earlier dismissal.
   expect(within(dialog).getByRole('button', { name: '关闭导航' })).toHaveFocus()
-  await within(dialog).findByText(/还没有任何学习内容/)
-  expect(documents).toHaveBeenCalledTimes(2)
-  expect(threads).toHaveBeenCalledTimes(2)
+  expectMobileDestinations(dialog)
+  expect(documents).not.toHaveBeenCalled()
+  expect(threads).not.toHaveBeenCalled()
 
   dialog.close()
   fireEvent(dialog, new Event('close'))
@@ -116,9 +125,9 @@ it('mounts and loads the mobile sidebar on each open and removes it on close', a
 
 describe('mobile navigation focus across route commits', () => {
   it.each([
-    ['/study/legacy-doc', '开始新学习', '/', false, false],
-    ['/learning', '开始新学习', '/study/legacy-doc', true, false],
-    ['/study/legacy-doc', '开始新学习', '/', false, true],
+    ['/study/legacy-doc', '今天', '/', false, false],
+    ['/learning', '今天', '/study/legacy-doc', true, false],
+    ['/study/legacy-doc', '今天', '/', false, true],
   ] as const)('restores focus after deferred navigation from %s via %s', async (from, label, to, redirects, desktopAtCommit) => {
     let complete!: () => void
     const pending = new Promise<void>((resolve) => { complete = resolve })
@@ -194,7 +203,7 @@ describe('mobile navigation focus across route commits', () => {
     expect(within(dialog).getByRole('navigation', { name: '窄屏主导航' })).toBeInTheDocument()
   })
 
-  describe.each(['开始新学习', '资料库', '笔记', '设置'])('%s native link behavior', (label) => {
+  describe.each(['今天', '资料', '练习', '笔记', '设置'])('%s native link behavior', (label) => {
     it.each([
       ['Control-click', { ctrlKey: true }, false],
       ['Meta-click', { metaKey: true }, false],
@@ -249,14 +258,14 @@ describe('mobile navigation focus across route commits', () => {
     const router = renderShell('/notes')
     const { dialog } = openNavigation()
     const notesLink = within(dialog).getByRole('link', { name: '笔记' })
-    const uploadLink = within(dialog).getByRole('link', { name: '资料库' })
+    const uploadLink = within(dialog).getByRole('link', { name: '资料' })
     expect(notesLink).toHaveAttribute('aria-current', 'page')
     expect(uploadLink).toHaveAttribute('aria-current', 'false')
 
     await act(async () => {
       fireEvent.click(uploadLink)
     })
-    expect(router.state.location.pathname).toBe('/upload')
+    expect(router.state.location.pathname).toBe('/materials')
     expect(dialog).not.toHaveAttribute('open')
     expect(navTrigger()).toHaveFocus()
   })

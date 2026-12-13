@@ -1,7 +1,7 @@
 /**
- * 内容面的两个层级（单一所有者）。
+ * 内容面的层级（单一所有者）。
  *
- * 内容卡只有两级，规则写在这里：页面与组件只引用这两个常量，不再各自拼
+ * 内容卡共用两级，规则写在这里：页面与组件只引用这两个常量，不再各自拼
  * `rounded-card border border-[var(--border)] bg-white shadow-card` 这类字面值。
  * 之前的问题正是每个 section 都长成同一个圆角、同一道阴影的重复卡片，读起来像
  * 一套默认 SaaS 卡片。现在靠三组 design token 把主/次分开：
@@ -24,6 +24,10 @@
 /** 主层级：页面分区、整页面板，以及工作区里唯一的那块内容。 */
 export const SURFACE_SECTION =
   'rounded-panel border border-[var(--border)] bg-card shadow-card'
+
+/** 桌面首页与浏览列表沿用主层级底色，使用 12px 圆角与轻分隔线。 */
+export const SURFACE_GROUP =
+  'rounded-card border border-[var(--border-soft)] bg-card shadow-card'
 
 /** 次层级：分区内部的块——工具条、列表条目、提示条、汇总卡。不用阴影。 */
 export const SURFACE_BLOCK =

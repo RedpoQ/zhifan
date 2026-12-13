@@ -196,7 +196,7 @@ describe('Sidebar two-state toggle: fixed expanded width vs 48px icon rail', () 
     expect(await screen.findByRole('navigation', { name: '主导航' })).toBeInTheDocument()
   })
 
-  it('renders no resize separator on the left sidebar and toggles cleanly between 220px and 48px', () => {
+  it('renders no resize separator on the left sidebar and toggles cleanly between 212px and 48px', () => {
     const { container } = renderShell('/overview')
     // Agent 关闭时整壳不再渲染任何拖动分隔线（左栏已收成固定两档）。
     expect(screen.queryAllByRole('separator')).toHaveLength(0)
@@ -208,7 +208,7 @@ describe('Sidebar two-state toggle: fixed expanded width vs 48px icon rail', () 
     expect(cssVar(container, '--shell-sidebar-width')).toBe(`${SHELL_MIN_WIDTHS.sidebar}px`)
 
     const nav = container.querySelector('aside.shell-sidebar nav') as HTMLElement
-    expect(nav.querySelectorAll('a[data-nav-id]')).toHaveLength(2)
+    expect(nav.querySelectorAll('a[data-nav-id]')).toHaveLength(4)
     expect(container.querySelector('aside.shell-sidebar a[href="/settings"]')).not.toBeNull()
 
     fireEvent.click(screen.getByRole('button', { name: '展开侧栏' }))
@@ -216,20 +216,20 @@ describe('Sidebar two-state toggle: fixed expanded width vs 48px icon rail', () 
     expect(cssVar(container, '--shell-sidebar-width')).toBe(`${SIDEBAR_DEFAULT_WIDTH}px`)
   })
 
-  it('gives every collapsed rail icon the same hit box (#169: 导入 / 新建 不再小一圈)', () => {
+  it('gives every collapsed rail icon the same hit box', () => {
     const { container } = renderShell('/overview')
     fireEvent.click(screen.getByRole('button', { name: '收起侧栏' }))
 
     const rail = container.querySelector('aside.shell-sidebar') as HTMLElement
     const navEntry = rail.querySelector('a[data-nav-id="threads"]') as HTMLElement
-    const importTrigger = rail.querySelector('[data-testid="sidebar-import-trigger"]') as HTMLElement
+    const materialsEntry = rail.querySelector('a[data-nav-id="materials"]') as HTMLElement
     const settingsEntry = rail.querySelector('a[href="/settings"]') as HTMLElement
 
     // 三个都是同一个图标轨按钮：冲突消解后的尺寸/内边距 token 必须完全相同。
     const navBox = railBoxTokens(navEntry)
     expect(navBox).toContain('h-9')
     expect(navBox).toContain('w-9')
-    expect(railBoxTokens(importTrigger)).toEqual(navBox)
+    expect(railBoxTokens(materialsEntry)).toEqual(navBox)
     expect(railBoxTokens(settingsEntry)).toEqual(navBox)
   })
 

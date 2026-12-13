@@ -51,8 +51,8 @@ describe('AppShell AgentDock error boundary', () => {
     expect(screen.getByRole('button', { name: '打开教练' })).toBeInTheDocument()
     const sidebar = document.querySelector('aside.shell-sidebar')
     expect(sidebar).not.toBeNull()
-    // 侧栏现在只剩一级入口「开始新学习」（/threads 已是第一项，点它去它的首页 `/`）。
-    fireEvent.click(within(sidebar as HTMLElement).getByRole('link', { name: '开始新学习' }))
+    // 侧栏现在只剩一级入口「今天」（/threads 已是第一项，点它去它的首页 `/`）。
+    fireEvent.click(within(sidebar as HTMLElement).getByRole('link', { name: '今天' }))
     expect(screen.getByRole('heading', { name: '学习线程列表页' })).toBeInTheDocument()
   })
 

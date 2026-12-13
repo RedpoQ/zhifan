@@ -85,6 +85,11 @@ export type UnitReleaseReads = Record<string, BoundUnitReleaseRead>
 
 const releaseListeners = new Set<(unitId: string) => void>()
 
+export function subscribeUnitReleaseChanged(listener: (unitId: string) => void): () => void {
+  releaseListeners.add(listener)
+  return () => { releaseListeners.delete(listener) }
+}
+
 export function notifyUnitReleaseChanged(unitId: string): void {
   for (const listener of releaseListeners) listener(unitId)
 }
@@ -177,10 +182,10 @@ function useReleaseReads(learningUnitIds: readonly string[], readBatch: ReadRele
       startQueued()
     }
 
-    releaseListeners.add(refresh)
+    const unsubscribe = subscribeUnitReleaseChanged(refresh)
     startQueued()
     return () => {
-      releaseListeners.delete(refresh)
+      unsubscribe()
       queued.clear()
       for (const controller of active.values()) controller.abort()
     }

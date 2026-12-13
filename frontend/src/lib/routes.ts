@@ -6,26 +6,9 @@
  * what each one is called, which navigation entry they activate, and what the
  * primary navigation entries are (label + path + icon from one manifest).
  *
- * 一级入口（开始新学习／目标）、底部工具与设置都由 {@link PRIMARY_NAV} /
- * {@link UTILITY_NAV} / {@link SETTINGS_NAV} 提供，Sidebar、MobileNavigation、TopNav
- * 都从这里读，不在组件里各写一份名称或路径。**不新增**「学习」「内容库」「OpenUI」
- * 一级导航。
- *
- * 旧路由处置（Issue #159，产品裁决 2026-11-29）：`/overview` 与 `/review` 在路由层
- * 重定向到 `/`，它们的页面文件和标题都不在这里了；`/analysis`（学习地图）与
- * `/goals`、`/goals/:goalId` 保留。中央工作区 `/learning` 仍可达，但**不归属任何
- * 一级分区**：它由 `lib/chrome/nav-selection.ts` 的 sticky 规则点亮最后访问过的分区，
- * 而不是被硬说成某个分区的子页。弱点 `/weakness` 同样不占用一级导航。
+ * 一级导航、抽屉和命令面板复用同一分区定义。中央工作区沿用上次访问的分区。
  */
-
-import {
-  FolderUp,
-  NotebookPen,
-  Plus,
-  Settings,
-  Target,
-  type LucideIcon,
-} from 'lucide-react'
+import { Book, Clock3, PencilLine, Settings, SquareCheck, type LucideIcon } from 'lucide-react'
 
 /**
  * Paths whose first segment after the prefix is the current document id.
@@ -88,8 +71,8 @@ export function documentSectionReadingPath(documentId: string, sectionKey: strin
   return `/read/${encodeURIComponent(documentId)}?${query.toString()}`
 }
 
-export type PrimaryNavId = 'threads' | 'goals'
-export type NavId = PrimaryNavId | 'upload' | 'notes' | 'settings'
+export type PrimaryNavId = 'threads' | 'materials' | 'practice' | 'notes'
+export type NavId = PrimaryNavId | 'settings'
 
 export type NavItem = {
   id: NavId
@@ -103,23 +86,16 @@ export type NavItem = {
   legacyPrefixes?: readonly string[]
 }
 
-/** 一级导航项：`to` 是学习线程首页。 */
 export type PrimaryNavItem = NavItem & { id: PrimaryNavId }
 
-/**
- * 一级入口：打开即「开始新学习 / 正在做的事」，外加 Issue #159 补回的目标入口。
- * 概览与复习不再占据一级空间（它们重定向到 `/`）。
- */
-export const PRIMARY_NAV: readonly PrimaryNavItem[] = [
-  { id: 'threads', label: '开始新学习', to: '/', icon: Plus, legacyPrefixes: ['/threads'] },
-  // `/goals/:goalId` 与列表同属一个分区：前缀匹配已覆盖详情深链。
-  { id: 'goals', label: '目标', to: GOALS_PATH, icon: Target },
-]
+export const MATERIALS_PATH = '/materials'
+export const PRACTICE_PATH = '/practice'
 
-/** 底部低频工具入口（资料与历史笔记）。 */
-export const UTILITY_NAV: readonly NavItem[] = [
-  { id: 'upload', label: '资料库', to: UPLOAD_PATH, icon: FolderUp },
-  { id: 'notes', label: '笔记', to: '/notes', icon: NotebookPen },
+export const PRIMARY_NAV: readonly PrimaryNavItem[] = [
+  { id: 'threads', label: '今天', to: '/', icon: Clock3, legacyPrefixes: ['/threads', '/review/due', COACH_NOW_PATH] },
+  { id: 'materials', label: '资料', to: MATERIALS_PATH, icon: Book, legacyPrefixes: [UPLOAD_PATH, GOALS_PATH, '/analysis', '/read', '/reading'] },
+  { id: 'practice', label: '练习', to: PRACTICE_PATH, icon: SquareCheck, legacyPrefixes: ['/recall', '/history', '/weakness', '/study'] },
+  { id: 'notes', label: '笔记', to: '/notes', icon: PencilLine },
 ]
 
 /** 设置是全局低频入口，固定在侧栏底部。 */
@@ -139,7 +115,7 @@ export function isNavItemActive(item: NavItem, pathname: string): boolean {
 /**
  * 路径直接归属的一级分区；不归属任何分区时返回 `null`。
  *
- * `/learning`（中央工作区）与资料/阅读/回忆/兼容工作台等旧路由按设计返回
+ * `/learning`（中央工作区）等没有固定归属的路由按设计返回
  * `null`——它们的导航高亮由 sticky 规则决定，见 `lib/chrome/nav-selection.ts`。
  */
 export function primaryNavIdForPath(pathname: string): PrimaryNavId | null {
@@ -190,6 +166,8 @@ export const ROUTE_TITLES = [
   { prefix: '/threads', title: '学习记录' },
   { prefix: '/goals', title: '目标' },
   { prefix: '/learning', title: '工作区' },
+  { prefix: MATERIALS_PATH, title: '资料' },
+  { prefix: PRACTICE_PATH, title: '练习' },
   { prefix: '/upload', title: '资料库' },
   { prefix: '/notes', title: '笔记' },
   { prefix: '/analysis', title: '学习地图' },
@@ -218,7 +196,6 @@ export function pageTitleForPath(pathname: string): string {
 export function navLabelForId(id: NavId): string {
   const found =
     PRIMARY_NAV.find((item) => item.id === id) ??
-    UTILITY_NAV.find((item) => item.id === id) ??
     (SETTINGS_NAV.id === id ? SETTINGS_NAV : undefined)
   return found?.label ?? ''
 }

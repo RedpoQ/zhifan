@@ -110,7 +110,7 @@ describe('CommandPalette', () => {
     const dialog = screen.getByTestId('command-palette')
     const optionsText = within(dialog).getAllByRole('option').map((el) => el.textContent ?? '').join('\n')
 
-    for (const expected of ['今日学习台', '笔记', '目标', '学习地图', '工作区', '资料库', '设置']) {
+    for (const expected of ['今天', '资料', '练习', '笔记', '目标', '学习地图', '工作区', '资料库', '设置']) {
       expect(optionsText).toContain(expected)
     }
     expect(optionsText).not.toMatch(/学习线程|开始新学习 \/ 正在做的事|导入学习资料|设置与模型配置|学习工作区/)

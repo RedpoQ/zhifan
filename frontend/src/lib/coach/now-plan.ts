@@ -87,8 +87,8 @@ function dueReviewActions(facts: NowPlanFacts): NowPlanAction[] {
     title: `复查「${review.unitTitle}」`,
     detail:
       index === 0
-        ? '到期卡先做：这是服务端排出来的复查，不是新内容。'
-        : '还有一张到期卡，接着做完。',
+        ? '这张卡到期了。先凭记忆回答，再核对要点。'
+        : '换一张到期卡，试试还能回忆起多少。',
     minutes: DUE_REVIEW_MINUTES,
     to: dueReviewPath(review.cardId),
   }))
@@ -101,7 +101,7 @@ function todayCheckAction(facts: NowPlanFacts): NowPlanAction | null {
     id: `check:${check.scheduleId}`,
     kind: 'today-check',
     title: `今天的手动复查：${(check.title ?? '').trim() || '未命名复查'}`,
-    detail: '这条复查是你自己排到今天的时间点。',
+    detail: '回到上次的学习记录，试着重新回答。',
     minutes: TODAY_CHECK_MINUTES,
     to: check.threadId ? studyThreadPath(check.threadId) : '/threads',
   }
@@ -109,12 +109,12 @@ function todayCheckAction(facts: NowPlanFacts): NowPlanAction | null {
 
 function continueThreadAction(facts: NowPlanFacts): NowPlanAction | null {
   const thread = facts.threads.find((candidate) => Boolean(candidate.nextAction?.trim()))
-  if (!thread) return null
+  if (!thread?.nextAction) return null
   return {
     id: `thread:${thread.id}`,
     kind: 'continue-thread',
     title: `继续「${threadTitle(thread)}」`,
-    detail: '线程里已经记着下一步，接着做即可。',
+    detail: thread.nextAction.trim(),
     minutes: CONTINUE_THREAD_MINUTES,
     to: studyThreadPath(thread.id),
   }

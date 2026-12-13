@@ -1,5 +1,5 @@
 import type { Ref } from 'react'
-import { Bot } from 'lucide-react'
+import { Sparkle } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import { Icon } from '@/components/ui/icon'
@@ -24,7 +24,7 @@ export function AgentToggle({ buttonRef, className, compact = false }: AgentTogg
   return (
     <Button
       ref={buttonRef}
-      variant={compact ? 'ghost' : 'secondary'}
+      variant="ghost"
       aria-label="打开教练"
       aria-expanded={agentOpen}
       aria-controls="agent-dock"
@@ -33,11 +33,11 @@ export function AgentToggle({ buttonRef, className, compact = false }: AgentTogg
       className={cn(
         compact
           ? 'h-8 min-h-0 w-8 shrink-0 p-0'
-          : 'h-9 min-h-9 shrink-0 gap-1 whitespace-nowrap border-[var(--brand-border)] bg-[var(--brand-blue-soft)] px-3 py-0 text-xs font-medium text-[var(--primary)] hover:border-[var(--primary)] hover:bg-[var(--primary-fixed)] hover:text-[var(--on-primary-fixed)] md:h-8 md:min-h-8',
+          : 'h-8 min-h-8 shrink-0 gap-2 whitespace-nowrap px-3 text-xs font-medium text-[var(--secondary)]',
         className,
       )}
     >
-      <Icon icon={Bot} />
+      <Icon icon={Sparkle} />
       {compact ? null : <span>教练</span>}
     </Button>
   )

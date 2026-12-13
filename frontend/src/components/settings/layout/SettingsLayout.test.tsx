@@ -93,12 +93,14 @@ describe('设置页的独立布局（R1）', () => {
     expect(mains[0]!.className).toContain('overflow-y-auto')
   })
 
-  it('正文限宽 880px 且与左导航左对齐（规范要求 800–1000px）', () => {
+  it('居中通用设置，工具分类保持原有左对齐', () => {
     renderShell('/settings')
     const main = screen.getByRole('main')
     const column = main.firstElementChild as HTMLElement
+    expect(column.className).toContain('max-w-[764px]')
+    expect(column.className).toContain('mx-auto')
+    fireEvent.click(screen.getByRole('link', { name: '关于' }))
     expect(column.className).toContain('max-w-[880px]')
-    // 左对齐而不是居中：宽屏上居中会把正文推到离分类导航很远的地方。
     expect(column.className).not.toContain('mx-auto')
     // 窄屏只剩左右 16px 内边距：不靠固定宽度撑出横向滚动。
     expect(column.className).toContain('px-4')

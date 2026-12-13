@@ -1,5 +1,8 @@
 import { useCallback, useState } from 'react'
 
+import { Search } from 'lucide-react'
+
+import { Icon } from '@/components/ui/icon'
 import { Button } from '@/components/ui/button'
 import { searchNotes, type NoteSearchHit, type NoteSearchMode } from '@/lib/clients/notes'
 
@@ -66,7 +69,7 @@ export function NoteSearch({ onOpen, pageSize = DEFAULT_PAGE_SIZE, search = sear
   return (
     <section data-testid="note-search" className="flex flex-col gap-3">
       <form
-        className="flex flex-wrap items-center gap-2"
+        className="flex min-h-12 items-center gap-2 rounded-control bg-[var(--surface-soft)] px-4 text-[var(--muted)] focus-within:ring-1 focus-within:ring-[var(--ring)]"
         onSubmit={(event) => {
           event.preventDefault()
           const text = query.trim()
@@ -80,6 +83,7 @@ export function NoteSearch({ onOpen, pageSize = DEFAULT_PAGE_SIZE, search = sear
         <label htmlFor="note-search-input" className="sr-only">
           搜索笔记
         </label>
+        <Icon icon={Search} className="size-4" iconClassName="size-4" />
         <input
           id="note-search-input"
           data-testid="note-search-input"
@@ -87,13 +91,13 @@ export function NoteSearch({ onOpen, pageSize = DEFAULT_PAGE_SIZE, search = sear
           value={query}
           onChange={(event) => setQuery(event.target.value)}
           placeholder="搜索笔记标题或正文…"
-          className="min-h-10 min-w-0 flex-1 rounded-control border border-[var(--field-border)] bg-[var(--panel-bg)] px-3 text-sm text-[var(--ink)] placeholder:text-[var(--muted)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+          className="h-10 min-w-0 flex-1 bg-transparent text-sm text-[var(--ink)] placeholder:text-[var(--muted)] outline-none"
         />
         <Button
           type="submit"
           variant="secondary"
           data-testid="note-search-submit"
-          className="min-h-10 px-4 text-xs"
+          className={query || state.status !== 'idle' ? 'min-h-8 px-3 text-xs' : 'sr-only focus:not-sr-only'}
         >
           搜索
         </Button>

@@ -11,6 +11,7 @@ import {
   Palette,
   PanelLeft,
   Search,
+  SquareCheck,
   Settings,
   Sparkles,
   Target,
@@ -35,6 +36,8 @@ import {
 import {
   COACH_NOW_PATH,
   GOALS_PATH,
+  MATERIALS_PATH,
+  PRACTICE_PATH,
   UPLOAD_PATH,
   WORKSPACE_PATH,
   isSettingsPath,
@@ -139,12 +142,20 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
       {
         id: 'nav-threads',
         group: '导航',
-        title: pageTitleForPath('/'),
+        title: navLabelForId('threads'),
         subtitle: '进入问题驱动的学习首页',
         keywords: 'threads thread study xuexi 首页 今日学习台 开始新学习',
         icon: LayoutDashboard,
         navigates: true,
         run: go('/'),
+      },
+      {
+        id: 'nav-materials', group: '导航', title: navLabelForId('materials'),
+        keywords: 'materials ziliao 章节 计划', icon: BookOpen, navigates: true, run: go(MATERIALS_PATH),
+      },
+      {
+        id: 'nav-practice', group: '导航', title: navLabelForId('practice'),
+        keywords: 'practice lianxi 复习 回忆 作答记录', icon: SquareCheck, navigates: true, run: go(PRACTICE_PATH),
       },
       {
         id: 'nav-coach-now',
@@ -169,7 +180,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
       {
         id: 'nav-goals',
         group: '导航',
-        title: navLabelForId('goals'),
+        title: pageTitleForPath(GOALS_PATH),
         subtitle: '管理学习方向与阶段计划',
         keywords: 'goals mubiao 计划',
         icon: Target,
@@ -199,7 +210,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
       {
         id: 'nav-upload',
         group: '导航',
-        title: navLabelForId('upload'),
+        title: pageTitleForPath(UPLOAD_PATH),
         subtitle: '导入与管理 PDF / DOCX / Markdown / PPTX 资料',
         keywords: 'upload ziliao pdf markdown docx pptx 上传 资料库',
         icon: FolderUp,

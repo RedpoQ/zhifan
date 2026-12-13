@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ArrowRight, Clock, FileUp, Loader2, Play, RotateCw } from 'lucide-react'
+import { ArrowRight, ChevronRight, Loader2, Plus, RotateCw, Upload } from 'lucide-react'
 import { Link, useNavigate } from 'react-router-dom'
 
 import { Button } from '@/components/ui/button'
 import { Icon } from '@/components/ui/icon'
 import { PageHeader } from '@/components/ui/page-header'
-import { CARD_TITLE } from '@/components/ui/typography'
+import { SURFACE_GROUP } from '@/components/ui/surface'
+import { cn } from '@/lib/utils'
 import {
   IMPORT_ACCEPT_ATTRIBUTE,
   importMaterialToWorkbench,
@@ -27,6 +28,8 @@ import {
   subscribeStudyThreadsChanged,
   type StudyThreadSummary,
 } from '@/lib/clients/study-threads'
+import { publishRecentThreads, publishReviewCount } from '@/lib/chrome/palette-recent-cache'
+import { buildNowPlan } from '@/lib/coach/now-plan'
 import { scopeLabel } from '@/lib/review/review-facts'
 import { REVIEW_SESSION_STATE_LABELS } from '@/lib/review/review-labels'
 import { WORKSPACE_PATH, dueReviewPath, studyThreadPath } from '@/lib/routes'
@@ -98,12 +101,6 @@ function checkDueLabel(item: TodayCheckItem): string {
   return `${localDateLabel(item.dueAt)} 复习`
 }
 
-const AI_LEARNING_PROMPTS = [
-  'Transformer 自注意力为什么除以 √d_k',
-  '反向传播与链式法则推导',
-  'LoRA 微调原理与低秩分解',
-] as const
-
 function formatRelativeTime(iso: string | undefined): string {
   if (!iso) return ''
   const ts = Date.parse(iso)
@@ -135,7 +132,60 @@ function threadCheckpointLine(thread: StudyThreadSummary): string {
   return '继续上次学习'
 }
 
+const GROUP_TITLE = 'pl-1 text-sm font-semibold text-[var(--secondary)]'
+const DOT = 'mx-0.5 size-1.5 shrink-0 rounded-full bg-[var(--review-dot,var(--warning-text))]'
+const ROW = 'flex min-h-14 w-full min-w-0 items-center gap-3 rounded-control px-2 py-3 text-left text-sm text-[var(--ink)] transition-colors hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]'
+const LIST = 'divide-y divide-[var(--border-soft)] border-t border-[var(--border-soft)]'
+const META = 'text-detail text-[var(--muted)]'
+
+function ReadError({ message, retry, testId }: { message: string; retry: () => void; testId?: string }) {
+  return (
+    <div role="alert" data-testid={testId} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
+      <p className="text-[var(--error-text)]">{message}</p>
+      <Button variant="ghost" onClick={retry}><Icon icon={RotateCw} />重试</Button>
+    </div>
+  )
+}
+
+function CheckList({ items, onOpen, testId }: {
+  items: TodayCheckItem[]
+  onOpen: (item: TodayCheckItem) => void
+  testId: string
+}) {
+  if (!items.length) return null
+  return (
+    <ul data-testid={testId} className={LIST}>
+      {items.map((item) => (
+        <li key={item.scheduleId}>
+          {item.sourceStatus === 'ready' ? (
+            <button
+              type="button"
+              onClick={() => onOpen(item)}
+              title={item.threadId ? '回到来源学习记录' : '在中央工作区打开这次复习'}
+              className={ROW}
+            >
+              {item.dueStatus === 'due' && <span aria-hidden className={DOT} />}
+              <span className="min-w-0 flex-1 font-medium">{scopeLabel(item)}</span>
+              <span data-testid="today-check-status" data-due-status={item.dueStatus} className={META}>
+                {checkDueLabel(item)}
+              </span>
+              <Icon icon={ChevronRight} className="size-4 text-[var(--muted)]" iconClassName="size-3" />
+            </button>
+          ) : (
+            <div data-testid="today-check-unavailable" data-due-status={item.dueStatus}
+              className="flex items-center justify-between gap-3 px-2 py-3 text-sm text-[var(--secondary)]">
+              <span>{scopeLabel(item)}</span>
+              <span className={META}>{checkDueLabel(item)} · 来源已不可用</span>
+            </div>
+          )}
+        </li>
+      ))}
+    </ul>
+  )
+}
+
 export function TodayDeskPage() {
+  const [choice, setChoice] = useState(0)
   const navigate = useNavigate()
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const mountedRef = useRef(true)
@@ -175,7 +225,6 @@ export function TodayDeskPage() {
         // 不承担分页或「哪些算待办」的职责。
         const pending = sessions
           .filter((session) => session.state === 'prepared' || session.state === 'active')
-          .slice(0, MAX_TODAY_REVIEW_ITEMS)
         setReviewState({ status: 'ready', items: pending })
       })
       .catch((reason: unknown) => {
@@ -238,6 +287,7 @@ export function TodayDeskPage() {
     listStudyThreads({ limit: THREAD_FETCH_LIMIT })
       .then((res) => {
         if (cancelled) return
+        publishRecentThreads(res.threads)
         setThreadState({ status: 'ready', items: res.threads })
       })
       .catch((reason: unknown) => {
@@ -273,12 +323,6 @@ export function TodayDeskPage() {
   }, [])
 
   const isBusy = creatingThread || importState !== null
-
-  // 只数后端判为 due 的行。未知日期的排期不算到期的 0，也不因此进这个数。
-  const dueCheckCount =
-    checkState.status === 'ready'
-      ? checkState.items.filter((item) => item.dueStatus === 'due').length
-      : 0
 
   /**
    * 首页是复查的唯一入口（Issue #159：`/review` 已下线）：点一条复查就把这次会话
@@ -383,14 +427,99 @@ export function TodayDeskPage() {
     void handleFileImport(files[0] ?? null)
   }
 
-  return (
-    <div className="@container mx-auto w-full max-w-3xl space-y-6 pt-3 sm:pt-8">
-      <PageHeader
-        title="今日学习台"
-        description="输入想弄懂的 AI 概念、论文片段或代码，或拖入资料生成交互图解与练习题。"
-        className="text-center [&>div]:justify-center [&>p]:mx-auto"
-      />
+  const due = dueState.status === 'ready' ? dueState.reviews.items : []
+  const checks = checkState.status === 'ready' ? checkState.items : []
+  const dueChecks = checks.filter((item) => item.dueStatus === 'due' && item.sourceStatus === 'ready')
+  // 同一会话可能同时出现在到期排期和未结束会话中。保留带排期的入口，再截取会话列表。
+  const scheduledSessions = new Set(dueChecks.map((item) => item.sessionId))
+  const sessions = reviewState.status === 'ready'
+    ? reviewState.items.filter((item) => !scheduledSessions.has(item.id)).slice(0, MAX_TODAY_REVIEW_ITEMS)
+    : []
+  const otherChecks = checks.filter((item) => item.dueStatus !== 'due' || item.sourceStatus !== 'ready')
+  const threads = threadState.status === 'ready' ? threadState.items : []
+  const reviewCount = due.length + dueChecks.length + sessions.length
+  const reviewsReady = [dueState, reviewState, checkState].every((state) => state.status === 'ready')
+  useEffect(() => {
+    publishReviewCount(reviewsReady ? due.length : null, reviewsReady ? reviewCount - due.length : null)
+  }, [reviewsReady, due.length, reviewCount])
 
+  const loading = [dueState, reviewState, checkState, threadState].some((state) => state.status === 'loading')
+  const deferred = dueState.status === 'ready' && dueState.reviews.deferredReason === 'daily_limit'
+  const firstUse = reviewsReady && threadState.status === 'ready' && !threads.length &&
+    !reviewCount && !otherChecks.length && !deferred
+
+  // 与「现在」共用优先级和时间估算。工作区会话必须经 openContent 打开。
+  const plan = buildNowPlan({
+    dueReviews: due,
+    todayChecks: dueChecks.filter((item) => item.threadId),
+    threads,
+  })
+  const reviewStart = { reviewProgress: { current: 1, total: due.length } }
+  const suggestedActions = plan.actions
+    .filter((action) => action.kind !== 'wrap-up' && action.kind !== 'onboarding')
+  const choices = suggestedActions.map((action) => ({
+    title: action.title,
+    detail: action.detail,
+    estimate: `约 ${action.minutes} 分钟`,
+    label: action.kind === 'continue-thread' ? '继续学习' : '开始复习',
+    start: () => { void navigate(action.to, action.kind === 'due-review' ? { state: reviewStart } : {}) },
+  }))
+  const sessionCheck = dueChecks.find((item) => !item.threadId)
+  if (sessionCheck) {
+    choices.push({
+      title: scopeLabel(sessionCheck), detail: '你安排的复习已到期。',
+      estimate: '', label: '开始复习', start: () => openTodayCheck(sessionCheck),
+    })
+  }
+  if (sessions.length) {
+    const session = sessions.find((item) => item.state === 'active') ?? sessions[0]
+    choices.push({
+      title: scopeLabel(session), detail: REVIEW_SESSION_STATE_LABELS[session.state],
+      estimate: '', label: '继续复习', start: () => openReviewSession(session.id),
+    })
+  }
+  if (threads.length && !plan.actions.some((action) => action.kind === 'continue-thread')) {
+    const thread = threads[0]
+    choices.push({
+      title: thread.title || thread.problemStatement, detail: threadCheckpointLine(thread),
+      estimate: '', label: '继续学习', start: () => { void navigate(studyThreadPath(thread.id)) },
+    })
+  }
+  const suggestion = loading ? undefined : choices[choice] ?? choices[0]
+  const suggestedCard = due.find((item) => dueReviewPath(item.cardId) === suggestedActions[choice]?.to)
+  const sourceThread = suggestedCard?.learningUnitId
+    ? threads.find((thread) => thread.sourceRef?.learningUnitId === suggestedCard.learningUnitId)
+    : undefined
+  const today = new Date()
+  const date = `${today.getMonth() + 1} 月 ${today.getDate()} 日 · 周${'日一二三四五六'[today.getDay()]}`
+
+  return (
+    <div className="@container mx-auto w-full max-w-3xl space-y-5 [overflow-wrap:anywhere]">
+      <PageHeader title="今天" actions={<span className={META}>{date}</span>} />
+      {suggestion && (
+        <section aria-label="现在先做" className={`${SURFACE_GROUP} mb-4! space-y-4 p-5 @[560px]:p-6`}>
+          <div className="flex items-center justify-between text-xs leading-5 text-[var(--muted)]">
+            <span>现在先做</span>
+            <span>{suggestion.estimate}</span>
+          </div>
+          <div className="space-y-2">
+            <h2 className="text-xl font-semibold" aria-live="polite">{suggestion.title}</h2>
+            <p className="whitespace-pre-wrap text-sm leading-6 text-[var(--secondary)]">{suggestion.detail}</p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="primary" className="min-h-9 text-[length:var(--text-detail)] font-medium" disabled={isBusy} onClick={suggestion.start}>
+              {suggestion.label}<Icon icon={ArrowRight} className="size-4" iconClassName="size-3.5" />
+            </Button>
+            {choices.length > 1 && (
+              <Button variant="ghost" className="min-h-9 text-[length:var(--text-detail)] font-medium" onClick={() => setChoice((choice + 1) % choices.length)}>换个安排</Button>
+            )}
+            {sourceThread && (
+              <Link to={studyThreadPath(sourceThread.id)} className="ml-auto rounded-control px-3 py-2 text-detail font-medium text-[var(--secondary)] hover:bg-[var(--state-hover)]">回看学习记录</Link>
+            )}
+          </div>
+        </section>
+      )}
+      {firstUse && <h2 className="pt-6 text-xl font-semibold">想先弄懂什么？</h2>}
       <section
         aria-label="快速投入学习"
         data-testid="today-quick-start"
@@ -398,11 +527,7 @@ export function TodayDeskPage() {
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
-        className={`rounded-panel border bg-[var(--panel-bg)] p-5 shadow-panel transition-colors focus-within:border-[var(--primary)] sm:p-6 ${
-          isDragActive
-            ? 'border-dashed border-[var(--primary)] bg-[var(--surface-container-low)]'
-            : 'border-[var(--border-soft)]'
-        }`}
+        className="space-y-2"
       >
         <input
           ref={fileInputRef}
@@ -410,353 +535,154 @@ export function TodayDeskPage() {
           aria-label="拖入或选择资料文件"
           accept={IMPORT_ACCEPT_ATTRIBUTE}
           disabled={isBusy}
-          className="sr-only"
-          onChange={(event) => {
-            void handleFileImport(event.target.files?.[0] ?? null)
-          }}
+          hidden
+          onChange={(event) => void handleFileImport(event.target.files?.[0] ?? null)}
         />
-
-        <form onSubmit={handleTopicSubmit} className="space-y-3.5">
-          <div className="min-w-0">
-            <label htmlFor="today-topic-input" className="sr-only">
-              想学的主题或问题
-            </label>
-            <input
-              ref={topicInputRef}
-              id="today-topic-input"
-              type="text"
-              value={topicInput}
-              disabled={isBusy}
-              onChange={(event) => {
-                setTopicInput(event.target.value)
-                if (quickStartError) setQuickStartError(null)
-              }}
-              placeholder="输入想学的概念、问题或代码，或拖入资料文件…"
-              className="h-12 w-full min-w-0 rounded-card border border-[var(--border)] bg-[var(--surface-soft)]/70 px-4 text-sm text-[var(--ink)] placeholder:text-[var(--muted)] transition-colors focus:bg-[var(--panel-bg)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
-            />
-          </div>
-
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="mr-1 text-xs text-[var(--muted)]">试试：</span>
-            {AI_LEARNING_PROMPTS.map((prompt) => (
-              <button
-                key={prompt}
-                type="button"
-                disabled={isBusy}
-                onClick={() => {
-                  setTopicInput(prompt)
-                  if (quickStartError) setQuickStartError(null)
-                  topicInputRef.current?.focus()
-                }}
-                className="rounded-full border border-[var(--border)] bg-[var(--surface-soft)] px-2.5 py-1 text-xs text-[var(--secondary)] transition-colors hover:border-[var(--primary)]/40 hover:bg-[var(--brand-blue-soft)] hover:text-[var(--primary)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
-              >
-                {prompt}
-              </button>
-            ))}
-          </div>
-
-          <p data-testid="today-quick-start-difference" className="text-xs leading-5 text-[var(--muted)]">
-            输入主题直接开始学习；拖入或选择文件会存入「资料库」。
-          </p>
-
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-            <Button
-              type="button"
-              variant="secondary"
-              disabled={isBusy}
-              className="h-9 min-h-9 whitespace-nowrap text-xs sm:text-sm"
-              onClick={() => fileInputRef.current?.click()}
-            >
-              <Icon
-                icon={importState ? Loader2 : FileUp}
-                className="h-4 w-4"
-                iconClassName={importState ? 'motion-safe:animate-spin' : undefined}
-              />
-              <span>{importState ? '导入中…' : '导入资料'}</span>
+        <form
+          onSubmit={handleTopicSubmit}
+          className={`flex flex-wrap items-center gap-1 rounded-control border py-1 pr-3 pl-4 focus-within:border-[var(--ring)] ${
+            isDragActive ? 'border-dashed border-[var(--primary)] bg-[var(--primary-fixed)]'
+              : 'border-transparent bg-[var(--surface-soft)]'
+          }`}
+        >
+          <Icon icon={Plus} className="size-4 text-[var(--secondary)]" iconClassName="size-4" />
+          <input
+            ref={topicInputRef}
+            aria-label="想学的主题或问题"
+            aria-describedby="quick-start-help"
+            type="text"
+            value={topicInput}
+            disabled={isBusy}
+            onChange={(event) => {
+              setTopicInput(event.target.value)
+              if (quickStartError) setQuickStartError(null)
+            }}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' && event.nativeEvent.isComposing) event.preventDefault()
+            }}
+            placeholder="输入问题，按回车开始新学习"
+            className="h-10 min-w-0 flex-[1_1_12rem] rounded-control bg-transparent px-2 text-sm focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+          />
+          {topicInput.trim() && (
+            <Button type="submit" variant={suggestion ? 'ghost' : 'primary'} disabled={isBusy} className="min-h-9 px-3 text-[length:var(--text-detail)] font-medium">
+              {creatingThread ? '创建中…' : '开始学习'}
             </Button>
-            <Button
-              type="submit"
-              variant="primary"
-              disabled={isBusy || !topicInput.trim()}
-              className="h-9 min-h-9 whitespace-nowrap px-4 text-xs sm:text-sm"
-            >
-              <Icon
-                icon={creatingThread ? Loader2 : Play}
-                className="h-4 w-4"
-                iconClassName={creatingThread ? 'motion-safe:animate-spin' : undefined}
-              />
-              <span>{creatingThread ? '创建中…' : '开始学习'}</span>
-            </Button>
-          </div>
+          )}
+          <Button type="button" variant="ghost" disabled={isBusy} className="min-h-9 gap-2 px-2 text-xs font-medium text-[var(--secondary)]"
+            onClick={() => fileInputRef.current?.click()}>
+            <Icon icon={importState ? Loader2 : Upload} className="size-4" iconClassName={cn('size-3.5', importState && 'motion-safe:animate-spin')} />
+            {importState ? '导入中…' : '导入资料'}
+          </Button>
         </form>
-
-        {importState && (
-          <p role="status" className="mt-3 text-xs text-[var(--secondary)]">
-            {importPhaseLabel(importState.phase, importState.fileName)}
-          </p>
+        <p id="quick-start-help" data-testid="today-quick-start-difference" className={firstUse ? META : 'sr-only'}>
+          输入主题直接开始学习，拖入或选择文件会存入「资料库」。
+        </p>
+        {firstUse && !topicInput && (
+          <Button variant="ghost" className="px-0 text-[length:var(--text-detail)] font-normal" disabled={isBusy} onClick={() => {
+            setTopicInput('为什么注意力分数要除以 √dₖ？')
+            topicInputRef.current?.focus()
+          }}>试试「为什么注意力分数要除以 √dₖ？」</Button>
         )}
-
-        {quickStartError && (
-          <p role="alert" className="mt-3 text-xs text-[var(--error-text)]">
-            {quickStartError}
-          </p>
-        )}
+        {importState && <p role="status" className={META}>{importPhaseLabel(importState.phase, importState.fileName)}</p>}
+        {quickStartError && <p role="alert" className="text-sm text-[var(--error-text)]">{quickStartError}</p>}
       </section>
 
-      <section
-        aria-labelledby="today-review-heading"
-        data-testid="today-review-card"
-        className="flex min-w-0 flex-col space-y-4 rounded-panel border border-[var(--border-soft)] bg-[var(--panel-bg)] p-5 shadow-card sm:p-6"
-      >
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Icon icon={Clock} className="h-5 w-5 text-[var(--primary)]" />
-              <h2 id="today-review-heading" className={CARD_TITLE}>
-                今日 3 分钟复习
-              </h2>
-            </div>
+      {(firstUse || threadState.status !== 'ready' || threads.length > 0) && (
+        <section aria-labelledby="today-continue-heading" data-testid="today-continue-card">
+          <div className="mb-1 flex min-h-10 items-center justify-between gap-3">
+            <h2 id="today-continue-heading" className={firstUse ? 'sr-only' : GROUP_TITLE}>
+              {firstUse ? '学习记录' : '接着上次'}
+            </h2>
+            <Button asChild variant="ghost" className="min-h-8 gap-2 px-3 text-xs font-medium text-[var(--secondary)]">
+              <Link to="/threads">全部记录<Icon icon={ArrowRight} className="size-4" iconClassName="size-3.5" /></Link>
+            </Button>
           </div>
-
-          {reviewState.status === 'ready' && reviewState.items.length > 0 && (
-            <h3 className="text-xs font-medium text-[var(--secondary)]">复习会话</h3>
+          {threadState.status === 'loading' && <p role="status" className={META}>正在读取最近学习…</p>}
+          {threadState.status === 'error' && <ReadError message={threadState.message} retry={retryThreads} />}
+          {threads.length > 0 && (
+            <ul data-testid="today-continue-list" className={LIST}>
+              {threads.slice(0, 3).map((thread) => (
+                <li key={thread.id}>
+                  <Link to={studyThreadPath(thread.id)} className={ROW}>
+                    <span className="min-w-0 flex-1 space-y-1">
+                      <span className="block font-medium">{thread.title || thread.problemStatement}</span>
+                      <span className={`block ${META}`}>{threadCheckpointLine(thread)}</span>
+                    </span>
+                    <span className="shrink-0 text-xs text-[var(--muted)]">{formatRelativeTime(thread.updatedAt || thread.createdAt)}</span>
+                    <Icon icon={ChevronRight} className="size-4 text-[var(--muted)]" iconClassName="size-3" />
+                  </Link>
+                </li>
+              ))}
+            </ul>
           )}
-          {reviewState.status === 'loading' ? (
-            <p role="status" className="text-sm text-[var(--muted)]" data-testid="today-review-loading">正在读取复习安排…</p>
-          ) : reviewState.status === 'error' ? (
-            <div role="alert" data-testid="today-review-error" className="space-y-3 text-sm">
-              <p className="text-[var(--error-text)]">{reviewState.message}</p>
-              <Button type="button" variant="secondary" onClick={retryReviews}>
-                <Icon icon={RotateCw} className="h-5 w-5" />
-                <span>重试</span>
+        </section>
+      )}
+      {!firstUse && (
+        <section aria-labelledby="today-review-heading" data-testid="today-review-card">
+          <div className="mb-1 flex min-h-10 flex-wrap items-center justify-between gap-2">
+            <h2 id="today-review-heading" className={GROUP_TITLE}>
+              今日复习{reviewsReady && reviewCount > 0 ? ` · ${reviewCount} 项` : ''}
+            </h2>
+            {due.length > 1 && (
+              <Button asChild variant="ghost" className="min-h-8 gap-2 px-3 text-xs font-medium text-[var(--secondary)]">
+                <Link to={dueReviewPath(due[0].cardId)} state={reviewStart}>连续复习 {due.length} 张卡<Icon icon={ArrowRight} className="size-4" iconClassName="size-3.5" /></Link>
               </Button>
-            </div>
-          ) : reviewState.items.length === 0 ? (
-            <p className="text-sm text-[var(--secondary)]" data-testid="today-review-empty">今天暂时没有待复习项目。</p>
-          ) : (
-            <ul data-testid="today-review-list" className="divide-y divide-[var(--border-soft)]">
-              {reviewState.items.map((session) => (
-                <li key={session.id} className="py-1 first:pt-0 last:pb-0">
-                  <button
-                    type="button"
-                    onClick={() => openReviewSession(session.id)}
-                    title="在中央工作区打开这次复习"
-                    className="flex w-full items-center justify-between gap-3 rounded-control px-3 py-3 text-left transition-colors hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
-                  >
-                    <span className="min-w-0 flex-1 truncate text-sm font-medium text-[var(--ink)]">
-                      {scopeLabel(session)}
+            )}
+          </div>
+          {[dueState, checkState, reviewState].some((state) => state.status === 'loading') &&
+            <p role="status" className={META}>正在读取复习安排…</p>}
+          {dueState.status === 'error' && <ReadError testId="today-due-error" message={dueState.message} retry={retryDue} />}
+          {checkState.status === 'error' && <ReadError testId="today-check-error" message={checkState.message} retry={retryChecks} />}
+          {reviewState.status === 'error' && <ReadError testId="today-review-error" message={reviewState.message} retry={retryReviews} />}
+          {due.length > 0 && (
+            <ul data-testid="today-due-list" className={LIST}>
+              {due.map((item) => (
+                <li key={item.cardId}>
+                  <Link to={dueReviewPath(item.cardId)} state={reviewStart} className={ROW}>
+                    <span aria-hidden className={DOT} />
+                    <span className="min-w-0 flex-1 space-y-1">
+                      <span className="block font-medium">{item.unitTitle}</span>
+                      {item.coverage ? (
+                        <span data-testid="today-due-coverage" data-coverage={item.coverage.status} className={`block ${META}`}>
+                          {COVERAGE_LABELS[item.coverage.status]}
+                        </span>
+                      ) : <span className={`block ${META}`}>{localDateLabel(item.dueAt)} 到期</span>}
                     </span>
-                    <span className="shrink-0 rounded-full bg-[var(--surface-soft)] px-3 py-1 text-xs text-[var(--secondary)]">
-                      {REVIEW_SESSION_STATE_LABELS[session.state]}
-                    </span>
-                    <Icon icon={ArrowRight} className="shrink-0 text-[var(--secondary)]" />
+                    <span className={META}>到期复查</span>
+                    <Icon icon={ChevronRight} className="size-4 text-[var(--muted)]" iconClassName="size-3" />
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+          <CheckList items={dueChecks} onOpen={openTodayCheck} testId="today-check-list" />
+          {sessions.length > 0 && (
+            <ul data-testid="today-review-list" className={LIST}>
+              {sessions.map((session) => (
+                <li key={session.id}>
+                  <button type="button" className={ROW} onClick={() => openReviewSession(session.id)}
+                    title="在中央工作区打开这次复习">
+                    <span aria-hidden className={DOT} />
+                    <span className="min-w-0 flex-1 font-medium">{scopeLabel(session)}</span>
+                    <span className={META}>{REVIEW_SESSION_STATE_LABELS[session.state]}</span>
+                    <Icon icon={ChevronRight} className="size-4 text-[var(--muted)]" iconClassName="size-3" />
                   </button>
                 </li>
               ))}
             </ul>
           )}
-
-          <div className="space-y-3 border-t border-[var(--border-soft)] pt-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-xs font-medium text-[var(--secondary)]">排期复习</h3>
-              {dueCheckCount > 0 && (
-                <span className="text-xs tabular-nums text-[var(--secondary)]">
-                  {dueCheckCount} 项已到期
-                </span>
-              )}
-            </div>
-            {checkState.status === 'loading' ? (
-              <p role="status" className="text-sm text-[var(--muted)]" data-testid="today-check-loading">
-                正在读取排期复习…
-              </p>
-            ) : checkState.status === 'error' ? (
-              checkState.message === 'API route not found' ? (
-                <p className="text-sm text-[var(--secondary)]" data-testid="today-check-empty">
-                  没有排期复习。
-                </p>
-              ) : (
-                <div role="alert" data-testid="today-check-error" className="space-y-3 text-sm">
-                  <p className="text-[var(--error-text)]">{checkState.message}</p>
-                  <Button type="button" variant="secondary" onClick={retryChecks}>
-                    <Icon icon={RotateCw} className="h-5 w-5" />
-                    <span>重试</span>
-                  </Button>
-                </div>
-              )
-            ) : checkState.items.length === 0 ? (
-              <p className="text-sm text-[var(--secondary)]" data-testid="today-check-empty">
-                没有排期复习。
-              </p>
-            ) : (
-              <ul data-testid="today-check-list" className="divide-y divide-[var(--border-soft)]">
-                {checkState.items.map((item) => (
-                  <li key={item.scheduleId} className="py-1 first:pt-0 last:pb-0">
-                    {item.sourceStatus === 'ready' ? (
-                      <button
-                        type="button"
-                        onClick={() => openTodayCheck(item)}
-                        title={item.threadId ? '回到来源学习记录' : '在中央工作区打开这次复习'}
-                        className="flex w-full items-center justify-between gap-3 rounded-control px-3 py-3 text-left transition-colors hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
-                      >
-                        <span className="min-w-0 flex-1 truncate text-sm font-medium text-[var(--ink)]">
-                          {scopeLabel(item)}
-                        </span>
-                        <span
-                          data-testid="today-check-status"
-                          data-due-status={item.dueStatus}
-                          className="shrink-0 text-xs tabular-nums text-[var(--secondary)]"
-                        >
-                          {checkDueLabel(item)}
-                        </span>
-                        <Icon icon={ArrowRight} className="shrink-0 text-[var(--secondary)]" />
-                      </button>
-                    ) : (
-                      <div
-                        data-testid="today-check-unavailable"
-                        data-due-status={item.dueStatus}
-                        className="flex w-full items-center justify-between gap-3 px-3 py-3 text-sm"
-                      >
-                        <span className="min-w-0 flex-1 truncate text-[var(--secondary)]">
-                          {scopeLabel(item)}
-                        </span>
-                        <span className="shrink-0 text-xs text-[var(--secondary)]">
-                          来源已不可用
-                        </span>
-                      </div>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-
-          {(dueState.status !== 'ready' ||
-            dueState.reviews.items.length > 0 ||
-            dueState.reviews.deferredReason === 'daily_limit' ||
-            (reviewState.status === 'ready' && reviewState.items.length > 0)) && (
-            <div className="space-y-3 border-t border-[var(--border-soft)] pt-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-xs font-medium text-[var(--secondary)]">今日到期卡</h3>
-                {dueState.status === 'ready' && (
-                  <span className="text-xs tabular-nums text-[var(--secondary)]">
-                    今日待复习 {dueState.reviews.remainingToday} 项
-                  </span>
-                )}
-              </div>
-              {dueState.status === 'loading' ? (
-                <p role="status" className="text-sm text-[var(--muted)]" data-testid="today-due-loading">正在读取今日队列…</p>
-              ) : dueState.status === 'error' ? (
-                <div role="alert" data-testid="today-due-error" className="space-y-3 text-sm">
-                  <p className="text-[var(--error-text)]">{dueState.message}</p>
-                  <Button type="button" variant="secondary" onClick={retryDue}>
-                    <Icon icon={RotateCw} className="h-5 w-5" />
-                    重试
-                  </Button>
-                </div>
-              ) : dueState.reviews.items.length === 0 ? (
-                <p className="text-sm text-[var(--secondary)]" data-testid="today-due-empty">今天暂时没有到期卡。</p>
-              ) : (
-                <ul data-testid="today-due-list" className="divide-y divide-[var(--border-soft)]">
-                  {dueState.reviews.items.map((item) => (
-                    <li key={item.cardId} className="py-1 first:pt-0 last:pb-0">
-                      <Link
-                        to={dueReviewPath(item.cardId)}
-                        className="flex w-full items-center justify-between gap-3 rounded-control px-3 py-3 text-left transition-colors hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
-                      >
-                        <span className="min-w-0 flex-1 truncate text-sm font-medium text-[var(--ink)]">
-                          {item.unitTitle}
-                        </span>
-                        {item.coverage !== null && (
-                          <span
-                            data-testid="today-due-coverage"
-                            data-coverage={item.coverage.status}
-                            className="shrink-0 text-xs text-[var(--secondary)]"
-                          >
-                            {COVERAGE_LABELS[item.coverage.status]}
-                          </span>
-                        )}
-                        <Icon icon={ArrowRight} className="shrink-0 text-[var(--primary)]" />
-                      </Link>
-                    </li>
-                  ))}
-                </ul>
-              )}
-              {dueState.status === 'ready' && dueState.reviews.deferredReason === 'daily_limit' && (
-                <p className="text-sm text-[var(--secondary)]">受每日复习上限限制，部分项目已延后。</p>
-              )}
-            </div>
+          {deferred && <p className={META}>受每日复习上限限制，部分项目已延后。</p>}
+          {reviewsReady && !reviewCount && !deferred && (
+            <p data-testid="today-review-empty" className={META}>今天暂时没有待复习项目。</p>
           )}
         </section>
-
-        <section
-          aria-labelledby="today-continue-heading"
-          data-testid="today-continue-card"
-          className="flex min-w-0 flex-col space-y-3"
-        >
-          <div className="flex items-center justify-between gap-2 px-1">
-            <h2 id="today-continue-heading" className={CARD_TITLE}>
-              接着上次继续
-            </h2>
-            <Link
-              to="/threads"
-              className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-[var(--secondary)] transition-colors hover:text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
-            >
-              <span>全部记录</span>
-              <Icon icon={ArrowRight} className="h-3.5 w-3.5" />
-            </Link>
-          </div>
-
-          {threadState.status === 'loading' ? (
-            <div className="rounded-panel border border-[var(--border-soft)] bg-[var(--panel-bg)] p-5 shadow-card">
-              <p role="status" className="text-sm text-[var(--muted)]">正在读取最近学习…</p>
-            </div>
-          ) : threadState.status === 'error' ? (
-            <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-panel border border-[var(--border-soft)] bg-[var(--panel-bg)] p-5 text-sm shadow-card">
-              <p className="text-[var(--error-text)]">{threadState.message}</p>
-              <Button type="button" variant="secondary" onClick={retryThreads}>
-                <Icon icon={RotateCw} className="h-5 w-5" />
-                <span>重试</span>
-              </Button>
-            </div>
-          ) : threadState.items.length === 0 ? (
-            <div className="rounded-panel border border-[var(--border-soft)] bg-[var(--panel-bg)] p-5 shadow-card">
-              <p className="text-sm text-[var(--secondary)]">
-                还没有进行中的学习记录，在上方输入主题或拖入资料即可开始。
-              </p>
-            </div>
-          ) : (
-            <ul
-              data-testid="today-continue-list"
-              className="grid grid-cols-1 gap-3 @[560px]:grid-cols-[repeat(auto-fit,minmax(200px,1fr))]"
-            >
-              {threadState.items.slice(0, 6).map((thread) => {
-                const relTime = formatRelativeTime(thread.updatedAt || thread.createdAt)
-                return (
-                  <li key={thread.id} className="min-w-0">
-                    <Link
-                      to={studyThreadPath(thread.id)}
-                      className="flex h-full flex-col justify-between gap-3 rounded-card border border-[var(--border-soft)] bg-[var(--panel-bg)] p-4 shadow-card transition-[transform,border-color,box-shadow] duration-[var(--duration-micro)] hover:-translate-y-0.5 hover:border-[var(--primary)]/35 hover:shadow-panel focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
-                    >
-                      <div className="min-w-0 space-y-1.5">
-                        <div className="flex items-start justify-between gap-2">
-                          <p className="line-clamp-1 text-sm font-semibold text-[var(--ink)]">
-                            {thread.title || thread.problemStatement}
-                          </p>
-                          <Icon icon={ArrowRight} className="mt-0.5 h-4 w-4 shrink-0 text-[var(--primary)]" />
-                        </div>
-                        <p className="line-clamp-2 text-xs leading-relaxed text-[var(--secondary)]">
-                          {threadCheckpointLine(thread)}
-                        </p>
-                      </div>
-                      {relTime ? (
-                        <p className="text-[11px] tabular-nums text-[var(--muted)]">{relTime}</p>
-                      ) : null}
-                    </Link>
-                  </li>
-                )
-              })}
-            </ul>
-          )}
+      )}
+      {otherChecks.length > 0 && (
+        <section aria-label="其他排期">
+          <h2 className={`${GROUP_TITLE} mb-2`}>其他排期</h2>
+          <CheckList items={otherChecks} onOpen={openTodayCheck} testId="today-other-checks" />
         </section>
+      )}
     </div>
   )
 }

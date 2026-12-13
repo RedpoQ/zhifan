@@ -644,9 +644,9 @@ describe('AppStartupGate workspace frame', () => {
     // 外壳已在：导航、顶栏、内容外框都按正常形态出现。
     expect(screen.getByTestId('desktop-workspace-frame')).toBeInTheDocument()
     expect(screen.getByTestId('workspace-frame-topbar')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: '开始新学习' })).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: '目标' })).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: '资料库' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '今天' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '练习' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '资料' })).toBeInTheDocument()
 
     // 内容区是加载态，不是空态；真正的路由内容还没挂载。
     expect(splashStatus()).toHaveAttribute('aria-busy', 'true')
@@ -666,8 +666,7 @@ describe('AppStartupGate workspace frame', () => {
 
     // 未就绪时不提供可点击的写入口：不是点了没反应，而是明确不可用 + 说明原因。
     expect(screen.queryByRole('button', { name: '导入或新建' })).not.toBeInTheDocument()
-    const importEntry = screen.getByTestId('sidebar-import-trigger')
-    expect(importEntry).toHaveAttribute('aria-disabled', 'true')
+    expect(screen.queryByTestId('sidebar-import-trigger')).not.toBeInTheDocument()
     expect(screen.getByTestId('sidebar-pending-hint')).toHaveTextContent(
       '本地服务启动中，导入与新建暂不可用。',
     )

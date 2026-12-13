@@ -7,6 +7,7 @@ import { SidebarThreadsSection } from '@/components/layout/SidebarThreadsSection
 import type { ReleaseState, UnitRelease } from '@/lib/clients/release'
 import { studyThreadPath } from '@/lib/routes'
 import { SIDEBAR_MAP_EXPANSION_STORAGE_KEY } from '@/lib/sidebar-map-preferences'
+import { notifyUnitReleaseChanged } from '@/lib/study-thread/release-badge'
 
 const {
   getDocumentsMock,
@@ -196,6 +197,20 @@ it('reads documents, threads, units and releases only while expanded', async () 
 })
 
 describe('SidebarThreadsSection ergonomics and hide confirmation', () => {
+  it('refreshes the due count after an answer without reloading the whole sidebar', async () => {
+    renderSection()
+    expect(await screen.findByTestId('sidebar-due-count')).toHaveTextContent('1')
+    getLearningUnitsMock.mockResolvedValueOnce({
+      documentId: DOC.id, units: [{ ...UNIT_1, dueCount: 0 }, UNIT_2], total: 2,
+    })
+    await act(async () => notifyUnitReleaseChanged(UNIT_1.id))
+    expect(screen.queryByTestId('sidebar-due-count')).not.toBeInTheDocument()
+    expect(screen.getByText(UNIT_1.title)).toBeInTheDocument()
+    expect(getLearningUnitsMock).toHaveBeenCalledTimes(2)
+    expect(getDocumentsMock).toHaveBeenCalledTimes(1)
+    expect(listStudyThreadsMock).toHaveBeenCalledTimes(1)
+  })
+
   it('uses >=36px (min-h-9) clickable targets on filter tabs and chapter rows', async () => {
     renderSection()
     await screen.findByText('第一章 向量空间')
@@ -446,7 +461,7 @@ describe('我的学习：区域、筛选与空态术语', () => {
     renderSection()
 
     expect(
-      await screen.findByText('还没有任何学习内容，点击上方「导入 / 新建」开始学习。'),
+      await screen.findByText('还没有任何学习内容，点击上方「导入资料」开始学习。'),
     ).toBeInTheDocument()
     expect(screen.queryByText(/暂无章节/)).toBeNull()
     expect(screen.queryByText(/没有到期需要复查的学习/)).toBeNull()

@@ -39,9 +39,9 @@ describe('DesktopWorkspaceFrame', () => {
     expect(screen.getByTestId('frame-content')).toBeInTheDocument()
 
     // 导航项来自路由形状的所有者（lib/routes），不是这里另写一份。
-    expect(screen.getByRole('link', { name: '开始新学习' })).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: '目标' })).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: '资料库' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '今天' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '练习' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: '资料' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: '笔记' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: '设置' })).toBeInTheDocument()
   })
@@ -62,11 +62,7 @@ describe('DesktopWorkspaceFrame', () => {
     // 框架里没有可点击的按钮：后端未就绪时不该有「点了没反应」的入口。
     expect(screen.queryAllByRole('button')).toHaveLength(0)
 
-    const importEntry = screen.getByTestId('sidebar-import-trigger')
-    expect(importEntry.tagName).not.toBe('BUTTON')
-    expect(importEntry).toHaveAttribute('aria-disabled', 'true')
-    expect(importEntry).toHaveAttribute('title', '本地服务启动中，导入与新建暂不可用')
-
+    expect(screen.queryByTestId('sidebar-import-trigger')).not.toBeInTheDocument()
     expect(screen.getByTestId('sidebar-pending-hint')).toHaveTextContent(
       '本地服务启动中，导入与新建暂不可用。',
     )

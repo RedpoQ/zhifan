@@ -1,0 +1,166 @@
+import { useCallback, useEffect, useState, type ReactNode } from 'react'
+import { ChevronRight, Search, Upload } from 'lucide-react'
+import { Link } from 'react-router-dom'
+
+import { ImportOrCreateModal } from '@/components/layout/ImportOrCreateModal'
+import { SidebarThreadsSection } from '@/components/layout/SidebarThreadsSection'
+import { Button } from '@/components/ui/button'
+import { Icon } from '@/components/ui/icon'
+import { PageHeader } from '@/components/ui/page-header'
+import { SURFACE_GROUP } from '@/components/ui/surface'
+import { getDocuments, getLearningUnits } from '@/lib/api'
+import { listGoals } from '@/lib/clients/goals'
+import { listStudyThreads } from '@/lib/clients/study-threads'
+import { GOALS_PATH, UPLOAD_PATH, goalDetailPath, studyThreadPath } from '@/lib/routes'
+import { getFileTypeLabel } from '@/lib/utils'
+
+const GROUP = `${SURFACE_GROUP} divide-y divide-[var(--border-soft)] overflow-hidden`
+const MORE = 'inline-flex min-h-8 items-center gap-1 rounded-control px-2 text-xs font-medium text-[var(--secondary)] hover:bg-[var(--state-hover)]'
+
+function CollectionRow({ to, title, detail, action }: {
+  to: string; title: string; detail?: string | null; action?: string
+}) {
+  return <Link to={to} className="flex min-h-12 items-center gap-3 px-4 py-3 text-sm hover:bg-[var(--state-hover)] focus-visible:outline-offset-[-2px]">
+    <span className="min-w-0 flex-1 space-y-1">
+      <span className="block truncate font-medium">{title}</span>
+      {detail && <span className="block truncate text-detail text-[var(--muted)]">{detail}</span>}
+    </span>
+    {action ? <span className="rounded-control bg-[var(--surface-soft)] px-3 py-2 text-xs font-medium">{action}</span>
+      : <Icon icon={ChevronRight} className="size-4 text-[var(--muted)]" iconClassName="size-3.5" />}
+  </Link>
+}
+
+type Load<T> = { status: 'pending' } | { status: 'failed' } | { status: 'ready'; data: T }
+
+// 每个分组独立加载。部分资料不可读时仍可进入计划、学习记录或其他练习。
+function Collection<T>({ title, load, actions, children }: {
+  title: string; load: () => Promise<T>; actions?: ReactNode; children: (data: T) => ReactNode
+}) {
+  const [state, setState] = useState<Load<T>>({ status: 'pending' })
+  const [retry, setRetry] = useState(0)
+  useEffect(() => {
+    let current = true
+    load().then((data) => {
+      if (current) setState({ status: 'ready', data })
+    }).catch(() => {
+      if (current) setState({ status: 'failed' })
+    })
+    return () => { current = false }
+  }, [load, retry])
+  return <section aria-label={title} className="space-y-2">
+    <div className="flex min-h-6 flex-wrap items-center justify-between gap-1 pl-1">
+      <h2 className="text-sm font-semibold text-[var(--secondary)]">{title}</h2>
+      {actions}
+    </div>
+    {state.status === 'pending' && <p role="status" className="text-detail text-[var(--muted)]">正在读取…</p>}
+    {state.status === 'failed' && <div role="alert" className="text-detail">暂时无法读取{title}
+      <Button variant="ghost" onClick={() => { setState({ status: 'pending' }); setRetry(retry + 1) }}>重试</Button>
+    </div>}
+    {state.status === 'ready' && children(state.data)}
+  </section>
+}
+
+function CollectionSearch({ label, onSearch }: { label: string; onSearch: (query: string) => void }) {
+  return <label className="flex min-h-12 items-center gap-2 rounded-control bg-[var(--surface-soft)] px-4 text-[var(--muted)] focus-within:ring-1 focus-within:ring-[var(--ring)]">
+    <Icon icon={Search} className="size-4" iconClassName="size-4" />
+    <input type="search" className="h-10 min-w-0 flex-1 bg-transparent text-sm text-[var(--ink)] outline-none" placeholder={label}
+      aria-label={label} onChange={(event) => onSearch(event.target.value.trim().toLowerCase())} />
+  </label>
+}
+
+function Empty({ query, children }: { query: string; children: ReactNode }) {
+  return <p className="px-1 text-detail text-[var(--muted)]">{query ? '没有匹配的结果' : children}</p>
+}
+
+function loadTopics() { return listStudyThreads({ limit: 40 }) }
+
+export function MaterialsPage() {
+  const [query, setQuery] = useState('')
+  const [importOpen, setImportOpen] = useState(false)
+  const [refresh, setRefresh] = useState(0)
+  const [treeOpen, setTreeOpen] = useState(false)
+  return <div className="space-y-6">
+    <PageHeader title="资料" actions={
+      <Button variant="primary" className="h-8 min-h-8 px-3 text-xs font-medium" onClick={() => setImportOpen(true)}>
+        <Icon icon={Upload} className="size-4" iconClassName="size-4" />导入资料
+      </Button>
+    } />
+    <CollectionSearch label="搜索资料、近期自由课题或学习计划" onSearch={setQuery} />
+    <Collection title="文章与教材" load={getDocuments} key={refresh} actions={<div className="flex gap-1">
+      <button type="button" aria-expanded={treeOpen} className={MORE} onClick={() => setTreeOpen(!treeOpen)}>章节树</button>
+      <Link to={UPLOAD_PATH} className={MORE}>管理资料</Link>
+    </div>}>
+      {({ documents }) => {
+        const rows = documents.filter((d) => ((d.title ?? '') + ' ' + d.fileName).toLowerCase().includes(query))
+        return rows.length ? <div className={GROUP}>
+          {rows.map((doc) => <CollectionRow key={doc.id} title={doc.title || doc.fileName}
+            detail={getFileTypeLabel(doc.fileName)} to={doc.status === 'ready' ? '/analysis/' + encodeURIComponent(doc.id) : UPLOAD_PATH} />)}
+        </div> : <Empty query={query}>还没有资料，可以从文件开始。</Empty>
+      }}
+    </Collection>
+    {treeOpen && <div className={`${SURFACE_GROUP} px-4 pb-4`}>
+      <SidebarThreadsSection collapsed={false} refreshNonce={refresh} />
+    </div>}
+    <Collection title="自由课题" load={loadTopics} actions={<Link to="/threads" className={MORE}>全部记录</Link>}>
+      {({ threads }) => {
+        const rows = threads.filter((t) => !t.sourceRef && ((t.title ?? '') + ' ' + t.problemStatement).toLowerCase().includes(query))
+        return rows.length ? <div className={GROUP}>
+          {rows.map((t) => <CollectionRow key={t.id} title={t.title || t.problemStatement}
+            detail={t.nextAction || t.checkpointSummary} to={studyThreadPath(t.id)} />)}
+        </div> : <Empty query={query}>在「今天」输入问题，就能开始一个自由课题。</Empty>
+      }}
+    </Collection>
+    <Collection title="学习计划" load={listGoals} actions={<Link className={MORE} to={GOALS_PATH}>目标与计划</Link>}>
+      {({ goals }) => {
+        const rows = goals.filter((g) => [g.shortName, g.name].join(' ').toLowerCase().includes(query))
+        return rows.length ? <div className={GROUP}>
+          {rows.map((g) => <CollectionRow key={g.id} to={goalDetailPath(g.id)} title={g.shortName || g.name || '未命名目标'} />)}
+        </div> : <Empty query={query}>还没有学习计划。</Empty>
+      }}
+    </Collection>
+    <ImportOrCreateModal open={importOpen} onClose={() => setImportOpen(false)} onImported={() => setRefresh(refresh + 1)} />
+  </div>
+}
+
+function RecallUnits({ documentId }: { documentId: string }) {
+  const load = useCallback(() => getLearningUnits(documentId), [documentId])
+  return <Collection load={load} title="选择回忆章节">{({ units }) => {
+    const available = units.filter((unit) => unit.status !== 'hidden' && unit.status !== 'merged')
+    const id = encodeURIComponent(documentId)
+    return <div className={GROUP}>{available.length
+      ? available.map((unit) => <CollectionRow key={unit.id} title={unit.title} to={`/recall/${id}/${encodeURIComponent(unit.id)}`} />)
+      : <CollectionRow title="前往学习地图组织教学" to={`/analysis/${id}`} />}</div>
+  }}</Collection>
+}
+
+export function PracticePage() {
+  const [query, setQuery] = useState('')
+  const [recall, setRecall] = useState('')
+  return <div className="space-y-6">
+    <PageHeader title="练习" />
+    <Collection title="按资料练习" load={getDocuments} actions={<Link className={MORE} to="/weakness">薄弱点</Link>}>
+      {({ documents }) => {
+        const ready = documents.filter((doc) => doc.status === 'ready')
+        const history = documents.filter((doc) => (doc.title || doc.fileName).toLowerCase().includes(query))
+        return <div className="space-y-6">
+          {ready.length ? <div className={GROUP}>{ready.map((doc) => (
+            <div key={doc.id} className="flex min-h-14 items-center gap-2 px-4 py-3">
+              <Link to={'/study/' + encodeURIComponent(doc.id)} className="min-w-0 flex-1 truncate text-sm font-medium hover:underline">{doc.title || doc.fileName}</Link>
+              <button className={MORE} aria-expanded={recall === doc.id} onClick={() => setRecall(recall === doc.id ? '' : doc.id)}>闭卷回忆</button>
+              <Link className={`${MORE} bg-[var(--surface-soft)]`} to={'/study/' + encodeURIComponent(doc.id)}>开始</Link>
+            </div>
+          ))}</div> : <div className={GROUP}><CollectionRow to="/materials" title="从学习资料开始练习" /></div>}
+          {recall && <RecallUnits key={recall} documentId={recall} />}
+          <CollectionSearch label="按资料搜索作答记录" onSearch={setQuery} />
+          <section className="space-y-2">
+            <h2 className="px-1 text-sm font-semibold text-[var(--secondary)]">作答记录</h2>
+            {history.length ? <div className={GROUP}>
+              {history.map((doc) => <CollectionRow key={doc.id} title={doc.title || doc.fileName}
+                to={'/history/' + encodeURIComponent(doc.id)} />)}
+            </div> : <Empty query={query}>还没有学习资料。</Empty>}
+          </section>
+        </div>
+      }}
+    </Collection>
+  </div>
+}

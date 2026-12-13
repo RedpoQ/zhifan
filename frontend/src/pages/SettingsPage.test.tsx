@@ -17,6 +17,8 @@ import {
   setSidebarWidth,
 } from '@/lib/chrome/layout-preferences'
 import { getCurrentDocumentFromStorage, saveCurrentDocumentId } from '@/lib/document-session'
+import { ReadingBlocks } from '@/components/reading'
+import { setReadingFontSize } from '@/lib/chrome/reading-preferences'
 import { SettingsLayout } from '@/components/settings/layout/SettingsLayout'
 import { SettingsPage } from './SettingsPage'
 
@@ -345,7 +347,7 @@ describe('SettingsPage 信息层级', () => {
   it('把页面标题留在卡片之外，卡片只装分区内容', () => {
     renderPage()
 
-    const heading = screen.getByRole('heading', { level: 1, name: '设置' })
+    const heading = screen.getByRole('heading', { level: 1, name: '通用' })
     expect(heading.closest('.shadow-card')).toBeNull()
     expect(heading.closest('.bg-card')).toBeNull()
   })
@@ -452,7 +454,7 @@ describe('SettingsPage #169 视觉缺陷', () => {
 
     // 缺陷原文：「右侧 AI 教练 已打开 311.61517536751944px」。
     expect(document.body.textContent ?? '').not.toMatch(/\d+\.\d+\s*px/)
-    expect(screen.getByText('已打开')).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: '展开' })).toBeChecked()
     expect(screen.queryByText(/311\.6/)).toBeNull()
   })
 
@@ -460,13 +462,13 @@ describe('SettingsPage #169 视觉缺陷', () => {
     renderPage()
 
     const group = screen.getByRole('radiogroup', { name: '外观主题' })
-    expect(group.className).toContain('grid-cols-3')
+    expect(group.className).toContain('grid-cols-5')
     expect(group.className).not.toContain('flex-wrap')
 
     const cards = within(group).getAllByRole('radio')
     expect(cards).toHaveLength(5)
     // 等宽来自同一个列轨道 + 同一套尺寸类（选中态只允许差别在颜色/边框上）。
-    expect(new Set(cards.map((card) => layoutTokens(card).join(' '))).size).toBe(1)
+    expect(new Set(cards.map((card) => layoutTokens(card.parentElement!).join(' '))).size).toBe(1)
   })
 
   it('界面语言是说明文字，不是长得像下拉的假控件', () => {
@@ -493,9 +495,44 @@ describe('SettingsPage #169 视觉缺陷', () => {
     ]) {
       const { unmount } = renderPage([`/settings?tab=${section}`])
       expect(screen.queryByText(/管理工作台偏好、模型接入与本机数据/), section).toBeNull()
-      const header = screen.getByRole('heading', { level: 1, name: '设置' }).closest('header')
+      const header = screen.getByRole('heading', { level: 1, name: section === 'settings-appearance' ? '通用' : '设置' }).closest('header')
       expect(header?.querySelector('p'), section).toBeNull()
       unmount()
     }
+  })
+})
+
+
+describe('通用设置接通实际偏好', () => {
+  afterEach(() => setReadingFontSize(16))
+
+  it('正文字号立即改变共用的资料阅读渲染器，不改变标题', () => {
+    renderPage()
+    render(<ReadingBlocks chunkId={null} reading={{
+      documentId: 'material', contentRevisionId: 'revision', documentTitle: '资料',
+      status: 'RESOLVED', limitations: [], blocks: [{
+        id: 'body', text: '两段式提交', section: '事务', locationType: 'logical', chunkIds: [], sources: [],
+      }],
+    }} />)
+    const group = screen.getByRole('radiogroup', { name: '正文字号' })
+    const text = screen.getByText('两段式提交')
+    expect(text).toHaveStyle({ fontSize: '16px' })
+    fireEvent.click(within(group).getByRole('radio', { name: '20' }))
+    expect(text).toHaveStyle({ fontSize: '20px' })
+    expect(screen.getByRole('heading', { name: '通用', level: 1 })).not.toHaveStyle({ fontSize: '20px' })
+    expect(window.localStorage.getItem('zhifan.chrome.reading-font-size:v1')).toBe('20')
+  })
+
+  it('教练面板设置复用外壳的开合，与原型未实现的选项区分', () => {
+    renderPage()
+    const coach = screen.getByRole('radiogroup', { name: '教练面板' })
+    expect(within(coach).getByRole('radio', { name: '收起' })).toBeChecked()
+    fireEvent.click(within(coach).getByRole('radio', { name: '展开' }))
+    expect(getChromeLayout().agentOpen).toBe(true)
+    expect(within(coach).queryByRole('radio', { name: '自动' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('switch')).not.toBeInTheDocument()
+    expect(screen.getAllByText('尚未提供')).toHaveLength(2)
+    fireEvent.click(within(coach).getByRole('radio', { name: '收起' }))
+    expect(getChromeLayout().agentOpen).toBe(false)
   })
 })

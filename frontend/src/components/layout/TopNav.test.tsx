@@ -56,12 +56,12 @@ describe('TopNav', () => {
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
   })
 
-  it('is a single compact layer with the same height as before', () => {
+  it('uses a single 48px top bar on the main destinations', () => {
     const { container } = renderTopNav('/notes')
 
     const banner = screen.getByRole('banner')
     expect(container.querySelectorAll('header')).toHaveLength(1)
-    expect(banner.className).toContain('md:h-9')
+    expect(banner.className).toContain('h-12')
     // 中间只剩伸缩空间，用来把动作推到右端（高度与对齐不变）。
     expect(banner.querySelector(':scope > div.flex-1')).not.toBeNull()
   })
