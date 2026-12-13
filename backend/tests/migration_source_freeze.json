@@ -45,5 +45,6 @@
     "m0580_retained_revision_bindings.py": "ecf12c271c4bb97e383b465c537995c045c7a97e8713fb5bf065e207258b5b44",
     "m0581_provider_call_source.py": "beacf4012ed3d0d96013add8fe3328fc698a364893687d44e11fe6f34c21f1ba"
   },
-  "schema": "1b27d7ace480f70d8fdcf7c4bbd7dfb253d85f53fff259338d474f7c78e25ca8"
+  "schema": "1b27d7ace480f70d8fdcf7c4bbd7dfb253d85f53fff259338d474f7c78e25ca8",
+  "digest": "caf8cc9de7b2a25b755db13112fd37899063c74f2fff8cac5a7fdfd1bb6061d3"
 }

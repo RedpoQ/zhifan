@@ -21,6 +21,7 @@ MIGRATIONS = ROOT / "backend" / "app" / "storage" / "migrations"
 SCHEMA = ROOT / "backend" / "app" / "storage" / "schema.sql"
 BASELINE = ROOT / "backend" / "tests" / "migration_source_freeze.json"
 RECORDED_BASELINE = "backend/tests/migration_source_freeze.json"
+SHIPPED_0010_CHECKSUM = "c8138ca900c9204906c2cb174e491904654bbc98ae2f86b8ca9165f03aadf8d7"
 
 
 def frozen() -> dict[str, str]:
@@ -59,6 +60,23 @@ def test_every_migration_is_frozen() -> None:
     )
 
 
+def test_the_restored_migration_matches_the_checksum_users_hold() -> None:
+    """The one literal that ties this tree to installed databases.
+
+    ``SHIPPED_0010_CHECKSUM`` is read out of an installation's
+    ``schema_migrations`` row for ``0010_note_links``. Comparing the file against
+    the baseline proves nothing on its own: both are in this tree. Comparing it
+    against a value that came from a database someone already runs is what makes
+    "existing databases open again" a claim with a test behind it.
+    """
+    live = hashlib.sha256((MIGRATIONS / "m0010_note_links.py").read_bytes()).hexdigest()
+
+    assert live == SHIPPED_0010_CHECKSUM, (
+        "m0010_note_links.py no longer matches the checksum installed databases "
+        f"recorded ({SHIPPED_0010_CHECKSUM}): they will refuse to start."
+    )
+
+
 def test_schema_sql_is_frozen_too() -> None:
     """``schema.sql`` is hashed into the same ledger as ``0001_baseline``.
 
@@ -77,13 +95,13 @@ def test_schema_sql_is_frozen_too() -> None:
     )
 
 
-def test_the_baseline_itself_cannot_be_quietly_rewritten() -> None:
-    """The baseline is a file, so it has to be compared with something outside it.
+def test_the_baseline_cannot_drop_entries_origin_main_already_freezes() -> None:
+    """The self digest covers deletion; this covers rewrites, after the merge.
 
-    Both gates read the same JSON. Deleting one entry and editing the migration
-    it describes makes the file look like a new migration, and both pass. The
-    remote branch is the only copy that does not move when this tree does, so a
-    name it already freezes must still be frozen here at the same bytes.
+    Both gates read the same JSON, so a rewritten entry can satisfy both. The
+    remote copy is the only one that does not move when this tree does. It cannot
+    speak for this change while the file is still only here, which is why the
+    self digest exists and this test is scoped to what the remote already has.
     """
     import subprocess
 
@@ -107,3 +125,22 @@ def test_the_baseline_itself_cannot_be_quietly_rewritten() -> None:
             "the schema.sql freeze entry was rewritten; it may only change with a review "
             "that says so, and never because a database in the wild would refuse to start."
         )
+
+
+def test_the_baseline_records_its_own_content() -> None:
+    """A fixture that guards hashes needs a guard of its own, before any remote helps.
+
+    Deleting one migration's entry makes that file look "new" to both the freeze
+    script and the test above. The self digest makes that deletion visible without
+    waiting for ``origin/main`` to carry a copy.
+    """
+    data = json.loads(BASELINE.read_text(encoding="utf-8"))
+    recorded = data.get("digest")
+    payload = {key: value for key, value in data.items() if key != "digest"}
+    live = hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+    assert recorded, "the freeze baseline has no self digest"
+    assert recorded == live, (
+        "backend/tests/migration_source_freeze.json changed without re-running "
+        "scripts/freeze-migrations.py; entries may only be added for new migrations"
+    )

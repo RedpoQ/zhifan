@@ -39,6 +39,10 @@ def main() -> int:
         return 1
     data["schema"] = schema
     data["files"] = current
+    data.pop("digest", None)
+    data["digest"] = hashlib.sha256(
+        json.dumps(data, sort_keys=True, ensure_ascii=False).encode()
+    ).hexdigest()
     BASELINE.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     print(f"froze {len(added)} new migration(s): {', '.join(added) or '-'}")
     return 0
