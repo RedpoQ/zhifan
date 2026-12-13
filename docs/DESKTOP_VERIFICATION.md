@@ -597,9 +597,9 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File <repo>\desktop\scripts\verify-wind
   -KeepAllProviders
 ```
 
-`-SeedDataFrom` 是**必需项**：不给就直接抛错，不再走「启动后往库里塞 provider」那条被 §18.5 否决的路。快照库还必须有 `agent_settings.active_provider_id`（为空同样抛错），因为整条旅程是围绕「app 自报的 active」展开的。`-KeepAllProviders` 保留快照里全部 provider 时，真实 profile 里那个死掉的 provider 正是 #695 的现场（第 13 条会走到「有 run 且失败」的形态）；不加它会先剪成只剩 active 那一个（多一条 `coach-stage-keeps-one-provider`）。
+`-SeedDataFrom` 是**必需项**：不给就直接抛错，不再走「启动后往库里塞 provider」那条被 §18.5 否决的路。快照库还必须有 `agent_settings.active_provider_id`（为空同样抛错），因为整条旅程是围绕「app 自报的 active」展开的。`-KeepAllProviders` 保留快照里全部 provider 时，真实 profile 里那个死掉的 provider 正是 #695 的现场（`coach-after-delete-behaves-honestly` 会走到「有 run 且失败」的形态）；不加它会先剪成只剩 active 那一个（多一条 `coach-stage-keeps-one-provider`）。
 
-### 18.3 断言（13 条）
+### 18.3 断言（14 条）
 
 | 断言 | 证明什么 |
 | --- | --- |
@@ -615,11 +615,18 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File <repo>\desktop\scripts\verify-wind
 | `coach-run-uses-the-chosen-provider` | run 实际用的 provider（`provider_calls.used`）等于 **app 自报的 active**。不拿默认常量 `magpie-local` 比：真实库里 active 恰好等于那个常量只是巧合 |
 | `coach-second-turn-keeps-conversation` | 第二轮落在同一个 `conversationId` 上并同样 `completed` |
 | `coach-second-turn-carries-history` | **内容级**：第二轮 run 自己记的 `historyMessages=2`、`historyHasOlder=false`，而第一轮是 0（同一计数器在新会话上的对照）；库内 `seq=1` 是**逐字**发出的第一问，`seq=2` 是 ≥120 字的 assistant 回复。只数行数不算——第二轮自己也会追加两行，历史完全没带上时 `2 → 4` 照样成立 |
-| `coach-after-delete-behaves-honestly` | 删掉 **app 自报的那个 active provider** 之后，同一请求按实际形态分别判定（三种里必命中一种）：<br>① 没有 run（当场拒绝）：POST 是 4xx/5xx、错误码非空形如 `MODEL_NOT_CONFIGURED`，且 `messages` 与 `provider_calls` 两张表的总数**都不变**（什么都没写、什么都没试）。<br>② 有 run 且 `state=failed`：错误码非空且形如 `AUTH_INVALID`、`httpStatus` 是 4xx（`MODEL_NOT_CONFIGURED` 除外——它表示根本没联系过 provider，没有拒绝码不算撒谎），**并查库**：`agent_runs` 那一行的 `state` / `error_code` 与 API 报的一致、`finish_reason='error'`，该会话没有 assistant 消息，该 run 没有 `status='ok'` 的 `provider_calls`。<br>③ 有 run 且 `state=completed`（还剩一个活着的 provider）：`provider_calls` 点名的 provider 必须在删除后仍然存在，且确实写了回复。点名被删掉的、或 completed 却没有任何回复，都红 |
+| `coach-delete-provider-took-effect` | DELETE 的**结果本身**是判据：`status` 必须是 200/204、删的 id 非空，回读列表里**不再有它**（回读必须成功——`status=200` 且无 IPC 错误，读不到列表不算「已消失」），且 app 自报的 `activeProviderId` 不能还指着刚删掉的那个（行还在时是这样，行没了而指针还指着它则 app 会继续拿它去跑）。没有这条，删除静默失败时 provider 还在服务，`coach-after-delete-behaves-honestly` 读到的是另一种状态却照样绿 |
+| `coach-after-delete-behaves-honestly` | 前置：`coach-delete-provider-took-effect` 为真（provider 确实没了）。删掉 **app 自报的那个 active provider** 之后，同一请求按实际形态分别判定（三种里必命中一种）：<br>① 没有 run（当场拒绝）：POST 是 4xx/5xx、错误码是**模型侧拒绝白名单**里的一个（`Get-ModelRefusalCodes`：`MODEL_NOT_CONFIGURED` / `MODEL_GENERATION_FAILED` / `PROVIDER_UNAVAILABLE` / `MODEL_COMMENTARY_FAILED` / `LLM_FAILED`；只校验形状会把 422/409 这类校验错误也放过），且 `messages` 与 `provider_calls` 两张表的总数**都不变**（什么都没写、什么都没试）。<br>② 有 run 且 `state=failed`：错误码非空且形如 `AUTH_INVALID`、`httpStatus` 是 4xx，**并查库**：`agent_runs` 那一行的 `state` / `error_code` 与 API 报的一致、`finish_reason='error'`，该会话没有 assistant 消息，该 run 没有 `status='ok'` 的 `provider_calls`。唯一豁免 `httpStatus` 的是 `MODEL_NOT_CONFIGURED`，因为它的意思是**根本没联系过 provider**；所以豁免的条件是该 run 的 `provider_calls` **总行数为 0**——`status='error'` 的行也算联系过，读不到行数（负数）同样算红。<br>③ 有 run 且 `state=completed`（还剩一个活着的 provider）：`provider_calls` 点名的 provider 必须在删除后仍然存在，且确实写了回复。点名被删掉的、或 completed 却没有任何回复，都红 |
 
 给了 `-SeedDataFrom` 时，`coach-stage-keeps-one-provider` 只在**不加** `-KeepAllProviders` 时执行；`coach-active-provider-applied` 已随「启动后塞 provider」那条路一起删除（那条路现在直接抛错，不再藏在检查名后面）。
 
 ### 18.4 本轮运行
+
+```
+run: 20261213-224035-45456   candidate: 6e59f49d   Journey=coach   exit 0   13/13 PASS
+```
+
+这是**第 14 条（`coach-delete-provider-took-effect`）加入之前**最后一次真实运行。再上一次：
 
 ```
 run: 20261213-175010-35368   candidate: d24412c7   Journey=coach   exit 0   13/13 PASS
@@ -630,11 +637,11 @@ turn2            run_e69d51fd…  同一 conversation   messages 2 → 4
 删掉 magpie-local 后   state=failed  AUTH_INVALID  http=401
 ```
 
-**这次运行发生在断言修订之前**（candidate `d24412c7`）。当时的 13/13 里有四条判据是恒真的（三子句 `-or` 的第三句；`failureRunRows` 初始化成 0 后再没赋过值，却被文档当成「失败 run 不写行」的证据；第二轮只比消息条数；快照的数据根算深了一层于是根本不拷），所以它证明的是「链路通、回复来自模型」，**不能**证明这 13 条会在该红的时候红。
+`20261213-175010-35368`（candidate `d24412c7`）发生在断言修订之前。当时的 13/13 里有四条判据是恒真的（三子句 `-or` 的第三句；`failureRunRows` 初始化成 0 后再没赋过值，却被文档当成「失败 run 不写行」的证据；第二轮只比消息条数；快照的数据根算深了一层于是根本不拷），所以它证明的是「链路通、回复来自模型」，**不能**证明这些判据会在该红的时候红。
 
-修订后的判据（本 PR）**尚未重跑**：桌面上用户的 `zhifan-desktop.exe` 在运行，一次只允许一个实例。下次 Windows 验收要重跑并把上面的数字换掉；`failureRunRows` 不再是常量——按数据模型，`state=failed` 的 run 必然有 `agent_runs` 行（`agent_runs.state` 的枚举里就有 `failed`，run 是先插入再启动的），所以那一行记的是查库得到的真实行数（1）以及该行的 `state` / `error_code` / `finish_reason`。
+`20261213-224035-45456`（candidate `6e59f49d`）是判据提成纯函数之后的重跑，13/13 PASS。之后复审又指出三处：删除的 `status` / `ok` 与 `activeAfterDelete` 一次都没被读、`Test-CoachSyncRefusalHonest` 只校验错误码形状、`MODEL_NOT_CONFIGURED` 的豁免只要求「成功的 `provider_calls` 为 0」。三处已修，判据多一条，所以本轮 14 条的完整运行**尚未发生**：桌面上用户的 `zhifan-desktop.exe` 在运行，一次只允许一个实例，由主代理统一重跑并把上面的数字换掉。`failureRunRows` 不再是常量——按数据模型，`state=failed` 的 run 必然有 `agent_runs` 行（`agent_runs.state` 的枚举里就有 `failed`，run 是先插入再启动的），所以那一行记的是查库得到的真实行数（1）以及该行的 `state` / `error_code` / `finish_reason`。
 
-证据目录：`<worktree>/.logs/verify-desktop/20261213-175010-35368/`（`summary.txt`、`evidence/checks.json`、`evidence/facts.json`、截图）。
+证据目录：`<worktree>/.logs/verify-desktop/20261213-224035-45456/`；上一轮同一批文件在 `.logs/verify-desktop/20261213-175010-35368/`（`summary.txt`、`evidence/checks.json`、`evidence/facts.json`、截图）。
 
 ### 18.5 为什么必须用真实库快照，而不是往库里塞 provider
 
@@ -650,11 +657,11 @@ app 的 provider 注册表是**启动时**构建的。启动之后往 `agent_pro
 - 失败码只覆盖到「删掉 active 之后的那一次」。三种形态都有判据，但一次运行只会碰到其中一种（真实 profile 目前落到形态②）。
 - 删除 provider 后 app 的 UI 文案是否把 401 讲清楚，没有断言。断言的是失败事实的**一致性**：API 报的 `state` / 错误码 / `httpStatus`，与库内 `agent_runs` 那一行的 `state` / `error_code` / `finish_reason` 相同，该会话没有 assistant 消息，该 run 没有 `status='ok'` 的 `provider_calls`。
 - **并没有**「失败 run 不写 `agent_runs` 行」这回事：`agent_runs.state` 的枚举里就有 `failed`，run 是先插入再启动的，所以如实失败的 run 必然有行。之前的文本把 `failureRunRows=0`（一个初始化后再没赋过值的字段）当成了「不写行」的证据，那是一个文档错误，不是产品行为。
-- 第 13 条里 401 是**真实结局**，不是旅程想要的结果：它证明的是「失败会如实说」，不是「401 已经被修好」。
+- `coach-after-delete-behaves-honestly` 里 401 是**真实结局**，不是旅程想要的结果：它证明的是「失败会如实说」，不是「401 已经被修好」。
 
-### 18.7 这 13 条断言怎么证明自己能红
+### 18.7 这 14 条断言怎么证明自己能红
 
-一条永远为真的判据不是判据。#752 的复审就是这样发现四条 BLOCKER 的：三子句 `-or`、从不赋值的 `failureRunRows`、只比消息条数的「历史被带上」、数据根深了一层于是根本不拷。修完之后，判据不再写在 `Add-Check` 的行内，而是提成纯函数（`Test-SnapshotDataRoot`、`Test-AppProvidersMatchDatabase`、`Test-CoachHistoryCarried`、`Test-CoachSyncRefusalHonest`、`Test-CoachFailedRunHonest`、`Test-CoachSwitchHonest`）：证据进、true/false 出，自己不做任何读库。
+一条永远为真的判据不是判据。#752 的复审就是这样发现四条 BLOCKER 的：三子句 `-or`、从不赋值的 `failureRunRows`、只比消息条数的「历史被带上」、数据根深了一层于是根本不拷。修完之后，判据不再写在 `Add-Check` 的行内，而是提成纯函数（`Test-SnapshotDataRoot`、`Test-AppProvidersMatchDatabase`、`Test-CoachHistoryCarried`、`Test-CoachSyncRefusalHonest`、`Test-CoachFailedRunHonest`、`Test-CoachSwitchHonest`、`Test-CoachDeleteTookEffect`，以及它们的唯一共享表 `Get-ModelRefusalCodes`）：证据进、true/false 出，自己不做任何读库。
 
 入口（Windows，不需要舞台、不需要宿主、不需要模型）：
 
@@ -662,9 +669,9 @@ app 的 provider 注册表是**启动时**构建的。启动之后往 `agent_pro
 pwsh -NoProfile -File <repo>\desktop\scripts\falsify-windows-assertions.ps1
 ```
 
-它按 AST 解析 `verify-windows.ps1`，只把上面六个 `Test-*` 定义到自己的作用域，然后拿「诚实的证据」和「复审点名的那几种坏证据」各喂一遍：每个判据对诚实证据必须答 `true`，对每一种变异必须答 `false`。任何一个没翻过来就 exit 1 并点名。缺一个判据（改名、删除）也是 exit 1：它证明的判据必须还在。
+它按 AST 解析 `verify-windows.ps1`，只把上面七个 `Test-*`（和 `Get-ModelRefusalCodes`）定义到自己的作用域，然后拿「诚实的证据」和「复审点名的那几种坏证据」各喂一遍：每个判据对诚实证据必须答 `true`，对每一种变异必须答 `false`。任何一个没翻过来就 exit 1 并点名。缺一个判据（改名、删除）也是 exit 1：它证明的判据必须还在。
 
-实测（40 个用例全过）：把判据改回旧逻辑，脚本就会失败——
+实测（55 个用例全过，exit 0）：把判据改回旧逻辑，脚本就会失败——
 
 | 变异（改回旧逻辑） | 变红的用例 |
 | --- | --- |
@@ -674,5 +681,8 @@ pwsh -NoProfile -File <repo>\desktop\scripts\falsify-windows-assertions.ps1
 | 只看库到了 | `Test-SnapshotDataRoot`：两个目录都缺（数据根差一层）、只拷了一个 |
 | 与常量 / 自己比 | `Test-AppProvidersMatchDatabase`：active 不同、库里有 app 没列的 |
 | 不看成功调用 | `Test-CoachFailedRunHonest`：失败却有过成功的 `provider_calls` |
+| 只看错误码形状（不查白名单） | `Test-CoachSyncRefusalHonest`：422 `VALIDATION_ERROR`、409 `IDEMPOTENCY_CONFLICT` 两条（exit 1，2 条翻错） |
+| 豁免只看「成功的调用为 0」（不看总行数） | `Test-CoachFailedRunHonest`：`MODEL_NOT_CONFIGURED` 却有一行 `status='error'` 的调用、以及行数读不到（负数）两条 |
+| 不判断删除结果（判据恒真） | `Test-CoachDeleteTookEffect`：回读列表里 provider 还在、404、500、IPC 没回来、id 为空、回读失败、`activeProviderId` 仍指向它，七条 |
 
 为什么它不在 CI 里自动跑：CI 没有 PowerShell，桌面车道（`desktop/` → `go vet` + 宿主测试 + 交叉构建）也跑不了 `.ps1`，和这些旅程本身一样属于 Windows 上的手动验收（见 `.github/workflows/desktop-nightly.yml` 的排除列表）。所以它是一条**写在文档里、有人跑过并给出结果的入口**，不是一个静默的脚本。
