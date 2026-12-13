@@ -2,11 +2,12 @@
 
 ``chunks_fts`` was created by the frozen baseline with FTS5's default
 ``unicode61`` tokenizer, which makes a run of Chinese characters one token. The
-step drops that table and rebuilds it with ``trigram`` from ``chunks``. A
-rebuild of a search index is the kind of migration that can quietly lose the
-corpus, so this file proves what the rebuild has to keep: every chunk still
-searchable, the same ``chunk_id``/``document_id``/``content`` values, and a
-handler for a database whose ``chunks`` table is empty.
+step drops that table and rebuilds it with ``trigram``, carrying over the rows the
+old index already held rather than re-deriving them from ``chunks``: a rebuild of
+a search index is the kind of migration that can quietly lose the corpus, so this
+file proves what the rebuild has to keep: every indexed chunk still searchable,
+the same ``chunk_id``/``document_id``/``content`` values, and a handler for a
+database whose ``chunks_fts`` table is empty or missing.
 
 It also proves the behaviour the step exists for: a Chinese word inside a run of
 Chinese characters becomes reachable, which it was not before the step.

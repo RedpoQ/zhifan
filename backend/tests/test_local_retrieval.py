@@ -496,8 +496,10 @@ def _seed_chinese_db(db_path: Path, contents: dict[str, list[str]]) -> None:
 def test_search_chunks_finds_chinese_word_inside_a_sentence(tmp_path: Path) -> None:
     """中文词必须能从一整串连续汉字里被搜到，而不是要求一字不差命中整句。
 
-    chunks_fts 的分词器把连续的汉字切成一个 token，所以「隔离级别」出现在
-    「数据库的事务隔离级别分为四种」中间时，只有真正做子串匹配的索引才命中。
+    「隔离级别」是四个汉字，凑不出一个比自身更短的四字窗口，所以它走
+    `content LIKE` 子串路径；这条钉住的是「词出现在句子中间也能搜到」，与索引
+    怎么分词无关。m0759 之前 chunks_fts 用 unicode61，整串连续汉字是一个 token，
+    那时这类查询确实只有子串路径能命中。
     """
     db_path = tmp_path / "data" / "index" / "zhifan.sqlite3"
     _seed_chinese_db(
@@ -573,6 +575,49 @@ def test_search_chunks_finds_a_two_character_chinese_word(tmp_path: Path) -> Non
     )
 
     results = search_chunks("复习", db_path=db_path)
+
+    assert len(results) == 1
+    assert results[0].chunk_id == "doc_cn-chunk-0001"
+    assert results[0].score == 0.0
+
+
+def test_search_chunks_three_character_query_finds_a_word_inside_it(
+    tmp_path: Path,
+) -> None:
+    """三个汉字的查询只生成一个等于自身的四字窗口，必须退到子串路径才能命中词语。"""
+    db_path = tmp_path / "data" / "index" / "zhifan.sqlite3"
+    _seed_chinese_db(
+        db_path,
+        {
+            "doc_cn": [
+                "这个计划需要三天才能跑完。",
+                "索引结构决定了查询路径的选择。",
+            ]
+        },
+    )
+
+    results = search_chunks("计划表", db_path=db_path)
+
+    assert len(results) == 1
+    assert results[0].chunk_id == "doc_cn-chunk-0001"
+
+
+def test_search_chunks_four_character_query_finds_a_word_inside_it(
+    tmp_path: Path,
+) -> None:
+    """四个汉字的查询在语料只有其中两个字时也必须命中，而不是只剩整句短语。"""
+    db_path = tmp_path / "data" / "index" / "zhifan.sqlite3"
+    _seed_chinese_db(
+        db_path,
+        {
+            "doc_cn": [
+                "今日复习的目标是把昨天的错题再做一遍。",
+                "索引结构决定了查询路径的选择。",
+            ]
+        },
+    )
+
+    results = search_chunks("怎么复习", db_path=db_path)
 
     assert len(results) == 1
     assert results[0].chunk_id == "doc_cn-chunk-0001"

@@ -44,6 +44,18 @@ fragments like ``理论的`` while a four-character fragment matched none, and
 are four characters, not the tokenizer minimum.
 """
 
+FUZZY_LIKE_CHARS = 2
+"""The shortest term ``content LIKE`` may be asked for.
+
+A query that is one CJK run of at most ``FUZZY_WINDOW_CHARS`` characters has no
+window shorter than itself, so its MATCH expression carries the whole phrase and
+nothing else: ``怎么复习`` missed every chunk that merely said ``复习``, while the
+two-character ``复习`` found them (#768). Such a query falls back to the substring
+path the way a query below ``MIN_MATCH_CHARS`` already does, and that path scans
+the run plus its two-character windows — FTS5's trigram tokenizer indexes nothing
+below three characters, so a shorter term can only be scanned literally.
+"""
+
 MAX_FUZZY_TERMS = 64
 """How many substring windows one query may carry.
 
@@ -109,7 +121,7 @@ _FTS_SQL = """
     LIMIT ?;
 """
 
-_SUBSTRING_SQL = """
+_SUBSTRING_SQL_TEMPLATE = """
     SELECT
         c.id AS chunk_id,
         c.document_id,
@@ -119,11 +131,53 @@ _SUBSTRING_SQL = """
         c.content,
         0.0 AS score
     FROM chunks AS c
-    WHERE c.content LIKE ? ESCAPE '\\'
+    WHERE ({conditions})
       AND (? IS NULL OR c.document_id = ?)
     ORDER BY c.page_start ASC, c.id ASC
     LIMIT ?;
 """
+
+
+_ONE_LIKE = "c.content LIKE ? ESCAPE '\\'"
+
+
+def _substring_sql(pattern_count: int) -> str:
+    """``_SUBSTRING_SQL_TEMPLATE`` with one ``LIKE`` per pattern, ORed."""
+    conditions = "\n         OR ".join([_ONE_LIKE] * pattern_count)
+    return _SUBSTRING_SQL_TEMPLATE.format(conditions=conditions)
+
+
+def _short_cjk_run(text: str) -> str | None:
+    """The single CJK run ``text`` consists of, when it cannot be windowed.
+
+    ``range(len(run) - FUZZY_WINDOW_CHARS + 1)`` is empty for a three-character
+    run and yields the run itself for a four-character one, so such a query
+    produces no fuzzy term and the window filter leaves the phrase alone.
+    """
+    if len(text) > FUZZY_WINDOW_CHARS:
+        return None
+    runs = _cjk_runs(text)
+    return text if runs == [text] else None
+
+
+def _substring_patterns(text: str) -> list[str] | None:
+    """The ``LIKE`` patterns that answer ``text``, or ``None`` when FTS5 can.
+
+    The first pattern is the text itself, so a chunk holding the whole query is
+    still found; the rest are the two-character windows of a short CJK run (see
+    ``FUZZY_LIKE_CHARS``). Windows shorter than two characters are single
+    characters, which match nearly everything.
+    """
+    if len(text) < MIN_MATCH_CHARS:
+        return [_like_pattern(text)]
+    run = _short_cjk_run(text)
+    if run is None:
+        return None
+    windows = [
+        run[start:start + FUZZY_LIKE_CHARS]
+        for start in range(len(run) - FUZZY_LIKE_CHARS + 1)
+    ]
+    return [_like_pattern(term) for term in dict.fromkeys([run, *windows])]
 
 
 def _build_match_query(query: str) -> str | None:
@@ -132,8 +186,8 @@ def _build_match_query(query: str) -> str | None:
     The expression is the exact phrase of the whole query, plus every
     ``FUZZY_WINDOW_CHARS``-long window of its CJK runs. The exact phrase keeps a
     hit that reproduces the query ranked first, because such a chunk matches the
-    phrase and every window at once; the windows are what let ``隔离级别`` reach a chunk
-    that only contains ``数据库的事务隔离级别分为四种``. English keeps the phrase
+    phrase and every window at once; the windows are what let ``数据库隔离级别有多少种``
+    reach a chunk that only contains ``事务隔离级别分为四种``. English keeps the phrase
     alone: its words are already separate tokens, and windowing them would trade
     precision for recall nobody asked for.
     """
@@ -168,7 +222,8 @@ def search_chunks(
 
     chunks_fts 用 FTS5 的 trigram 分词器（m0759），三个字符以下它索引不到任何东西，
     所以短查询（「复习」「AI」这类最常见的词）走 `content LIKE` 全表扫描，与
-    `note_service.search_notes` 的 `mode` 分流同一个约定。扫描路径没有 bm25，
+    `note_service.search_notes` 的 `mode` 分流同一个约定。三个或四个汉字的查询没有
+    比自己更短的四字窗口可退化，也走这条路（见 `FUZZY_LIKE_CHARS`）。扫描路径没有 bm25，
     每一行的 score 固定为 0.0，顺序按页码与 chunk id 稳定给出。
     """
     text = (query or "").strip()
@@ -185,10 +240,11 @@ def search_chunks(
     if not resolved_db_path.exists():
         return []
 
-    if len(text) < MIN_MATCH_CHARS:
-        sql = _SUBSTRING_SQL
+    patterns = _substring_patterns(text)
+    if patterns is not None:
+        sql = _substring_sql(len(patterns))
         params: tuple[object, ...] = (
-            _like_pattern(text), document_id, document_id, top_k
+            *patterns, document_id, document_id, top_k
         )
     else:
         fts_query = _build_match_query(text)
