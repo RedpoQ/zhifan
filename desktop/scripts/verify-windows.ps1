@@ -2320,6 +2320,28 @@ function Invoke-CoachJourney {
       $record.calls = if ($calls.error -ne '' -or $calls.items.Count -ne 1) { -1 } else { [int]$calls.items[0].n }
       Add-Check 'coach-provider-call-bound-to-run' ($record.calls -ge 1) "provider_calls(run_id=$($record.runId))=$($record.calls)"
 
+      # Bisect: the same question, but naming the provider explicitly. A run that
+      # works here but not above says the default selection, not the credential
+      # delivery, is what picks the wrong provider.
+      $explicit = Invoke-AcceptanceIpc -Id 'coach-run-1b' -Method 'POST' -Path '/api/agent/runs' `
+        -Json ([ordered]@{
+            idempotencyKey = "coach-1b-$runId"
+            profileId = $SeedProviderId
+            input = '一句话说明：导数在一点的含义是什么？'
+          }) -TimeoutMs 120000
+      Set-Content -Path (Join-Path $stage 'evidence\coach-run-1b.json') -Value $explicit.body -Encoding utf8
+      $explicitRunId = [string](Get-Prop $explicit.json 'runId')
+      $explicitState = [string](Get-Prop $explicit.json 'state')
+      $explicitMsg = ''
+      if ($explicitRunId -ne '') {
+        $explicitDone = Wait-AgentRun $explicitRunId 240
+        Set-Content -Path (Join-Path $stage 'evidence\coach-run-1b-final.json') -Value $explicitDone.body -Encoding utf8
+        $explicitState = [string](Get-Prop $explicitDone.json 'state')
+        $explicitMsg = [string](Get-Prop $explicitDone.json 'errorMessage')
+      }
+      Add-Check 'coach-explicit-provider-run' ($explicitState -eq 'finished') `
+        "profileId=$SeedProviderId state=[$explicitState] error=[$($explicitMsg.Substring(0, [Math]::Min(160, $explicitMsg.Length)))]"
+
       # Turn two: a follow-up that only makes sense if the first answer was read.
       $second = Invoke-AcceptanceIpc -Id 'coach-run-2' -Method 'POST' -Path '/api/agent/runs' `
         -Json ([ordered]@{
