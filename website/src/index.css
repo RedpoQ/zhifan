@@ -128,10 +128,23 @@ body {
     background-color: var(--primary-hover);
     transform: translateY(-1px);
   }
+
+  .nav-link {
+    color: var(--ink-secondary);
+    transition: color 150ms var(--ease-out);
+  }
+
+  .nav-link:hover {
+    color: var(--ink);
+  }
 }
 
 .heading-balance {
   text-wrap: balance;
+}
+
+.section-anchor {
+  scroll-margin-top: 84px;
 }
 
 @media (prefers-reduced-motion: reduce) {
