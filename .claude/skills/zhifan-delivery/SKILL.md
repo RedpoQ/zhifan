@@ -33,7 +33,7 @@ scripts/agent-handoff.sh <terminal>          # 终端或 wsl/<terminal>
 只按 `docs/REVIEW_POLICY.md` §2 触发。实现与测试由主代理自己做，只把**审查**交出去——它提供独立视角，
 不分担工作量。2026-11 之前的三段流水线（implementer/tester/reviewer）从未跑通，只有 reviewer 站得住。
 
-用官方模板启动只读审查（模板在 `~/.config/herdr-core/templates/`，见 `scripts/hc-templates-bootstrap.sh`）：
+用官方模板启动只读审查。模板目录按平台不同（Linux/WSL `~/.config/herdr-core/templates`，Windows `%APPDATA%\herdr-core\templates`），装用 `bash scripts/hc-templates-bootstrap.sh`；core 每次调用都重读该目录，**不需要重启**：
 
 ```bash
 hc run --bg --json --name review-<n|短名> --cwd <repo> reviewer "<审查范围与契约>"

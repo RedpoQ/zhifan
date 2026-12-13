@@ -18,13 +18,23 @@ dry_run=0
 
 [ -d "$src" ] || { echo "hc-templates: no templates at $src" >&2; exit 1; }
 
+# Where a core looks for templates is not the same path on both platforms, and
+# the file name is the template name, so the two lists are kept apart on purpose.
+#
+#   native core (Linux/WSL):  ~/.config/herdr-core/templates
+#   Windows core:             %APPDATA%\herdr-core\templates
+#
+# The Windows core resolves its config directory to Roaming AppData, not to
+# `~/.config`; installing into the latter leaves `hc.exe templates` empty with no
+# error at all (measured 2026-12-12, and the reason a restart looked necessary
+# when it was not: the core re-reads the directory on every call).
 targets=()
-# WSL core: native hc reads this machine's home.
 targets+=("$HOME/.config/herdr-core/templates")
-# Windows core: only present when this machine can see the Windows profile.
 if [ -d /mnt/c/Users ]; then
-  for profile in /mnt/c/Users/*/.config; do
-    [ -d "$profile" ] && targets+=("$profile/herdr-core/templates")
+  for appdata in /mnt/c/Users/*/AppData/Roaming; do
+    # `Default` and `Default User` are Windows' profile templates, not a user's.
+    case "$appdata" in */Users/Default*) continue ;; esac
+    [ -d "$appdata" ] && targets+=("$appdata/herdr-core/templates")
   done
 fi
 
@@ -49,4 +59,4 @@ done
 
 echo
 echo "check with: hc templates   (Windows core: hc.exe templates)"
-echo "a core that was already running keeps its old list until: hc server restart"
+echo "no restart needed: a core reads this directory on every call"
