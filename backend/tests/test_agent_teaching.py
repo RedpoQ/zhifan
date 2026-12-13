@@ -10,7 +10,9 @@ from fastapi.testclient import TestClient
 from app.api import agent as agent_api
 from app.services.agent import wiring
 from app.services.agent.fake_runtime import FakeRuntime, text
-from app.services.agent.prompt import build_system_prompt, render_dsh_persona_patch
+from app.services.agent.prompt import (
+    ADAPTIVE_TEACHING_CONTRACT, build_system_prompt, render_dsh_persona_patch,
+)
 from app.services.agent.runtime_adapter import (
     FinishReason, RuntimeConfigSnapshot, RuntimeOutcome, RuntimeStartRequest,
 )
@@ -195,7 +197,7 @@ class NativeDshFake(FakeRuntime):
 
     def start(self, request, callbacks):
         self.persona_patch = render_dsh_persona_patch(
-            build_system_prompt(request, include_artifacts=False)
+            build_system_prompt(include_artifacts=False)
         )
         return super().start(request, callbacks)
 
@@ -230,8 +232,9 @@ def test_native_api_keeps_retrieval_available_for_soft_intent_hints(
     assert route["selected"] is None
     assert set(route["candidates"]) == {skill.value for skill in BUILTIN_SKILLS}
     assert "soft_hint:learner_requested_direct_answer" in route["basis"]
-    assert "retrieval-practice(v1)" in runtime.persona_patch
+    assert "retrieval-practice(v1)" not in runtime.persona_patch
     assert "Ask for unaided recall" not in runtime.persona_patch
+    assert ADAPTIVE_TEACHING_CONTRACT.splitlines()[0] in runtime.persona_patch
 
 
 @pytest.mark.parametrize("requested_mode,learner_request,expected_mode,expected_candidates", [
@@ -280,7 +283,8 @@ def test_native_api_preserves_explicit_mode_and_exit_boundaries(
     assert set(teaching["route"]["candidates"]) == expected_candidates
     assert teaching["route"]["selected"] is None
     if expected_mode is TeachingMode.DIRECT_ANSWER:
-        assert "Put the formal answer in the main assistant response" in runtime.persona_patch
+        assert "直接给足、不再劝阻" in runtime.persona_patch
+        assert "不要只放进卡片或一次工具调用" in runtime.persona_patch
 
 
 def test_independent_practice_requires_a_current_exit_and_full_answer_request() -> None:

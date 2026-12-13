@@ -85,19 +85,42 @@ def test_run_publication_reuses_bodies_and_excludes_non_candidates(tmp_path: Pat
         destination,
     )
 
-    assert selected == ("retrieval-practice",)
-    assert [path.name for path in destination.iterdir()] == ["retrieval-practice.md"]
+    assert selected == ("retrieval-practice", "openui-card-catalog")
+    assert sorted(path.name for path in destination.iterdir()) == [
+        "openui-card-catalog.md", "retrieval-practice.md",
+    ]
     published = (destination / "retrieval-practice.md").read_text(encoding="utf-8")
     assert "name: retrieval-practice" in published
     assert skill_body("retrieval-practice") in published
     assert "learning-diagnosis" not in published
+    catalog = (destination / "openui-card-catalog.md").read_text(encoding="utf-8")
+    assert "交互卡 Catalog v2" in catalog
+
+
+def test_a_run_without_the_card_tool_publishes_no_catalog(tmp_path: Path) -> None:
+    destination = tmp_path / "run-skills"
+
+    assert publish_run_skills(
+        request(["retrieval-practice"], {"retrieval-practice": "1"}),
+        destination, include_artifacts=False,
+    ) == ("retrieval-practice",)
+    assert [path.name for path in destination.iterdir()] == ["retrieval-practice.md"]
 
 
 def test_empty_route_disables_the_model_tool(tmp_path: Path) -> None:
     destination = tmp_path / "run-skills"
-    assert publish_run_skills(request([], {}), destination) == ()
+    assert publish_run_skills(request([], {}), destination, include_artifacts=False) == ()
     overlay = json.loads(run_skill_patch_text(destination, enabled=False))
     assert overlay[1] == {"id": "tool-skill", "disabled": True}
+
+
+def test_the_catalog_alone_keeps_the_model_tool_on(tmp_path: Path) -> None:
+    """A run with no routed skill still needs the skill tool to load the catalog."""
+
+    destination = tmp_path / "run-skills"
+    assert publish_run_skills(request([], {}), destination) == ("openui-card-catalog",)
+    overlay = json.loads(run_skill_patch_text(destination, enabled=True))
+    assert overlay[1] == {"id": "tool-skill", "disabled": False}
 
 
 @pytest.mark.parametrize(
@@ -158,8 +181,8 @@ def test_dsh_publishes_learner_turn_control_with_optional_guidance(tmp_path, wit
     assert "本轮明确要求优先" in persona
     assert "不布置练习" in persona and "不追加追问或下一步建议" in persona
     assert "仅在学员愿意继续时邀请回应" in guided
-    if with_artifacts:
-        assert "不必凑齐" in persona
+    assert ("openui-card-catalog" in persona) is with_artifacts
+    assert ("bindSliderId" in persona) is False
+    assert (plan.home / "skills" / "openui-card-catalog.md").exists() is with_artifacts
     assert "skill" in plan.allowed_model_tools
-    assert ("practiceQuestion" in persona) is with_artifacts
     assert "用户要求练习时" in persona

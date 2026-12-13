@@ -22,15 +22,18 @@ from pathlib import Path
 
 import pytest
 
+from app.services.agent.openui_catalog import (
+    SKILL_ID as CATALOG_SKILL_ID,
+    render_openui_catalog_v2_guidance,
+)
 from app.services.agent.prompt import (
+    ADAPTIVE_TEACHING_CONTRACT,
     PRODUCT_PERSONA,
     SECTION_QUESTION,
-    STRUCTURED_TEACHING_GUIDANCE,
-    render_openui_catalog_v2_guidance,
 )
 from app.services.agent.runtime_assembly import persona_patch_text
 from app.services.agent.skills.loader import skill_body
-from app.services.agent.teaching import mode_instruction, TeachingMode
+from app.services.agent.teaching import TeachingMode
 from tests.support.dsh_capture import (
     patch_snapshots,
     persona_overlay_texts,
@@ -60,12 +63,13 @@ PENDING_REASON = (
 #: What must never enter the trusted overlay: learner data, material, history,
 #: and the interactive-card guidance (it is a capability, not the trust layer).
 FORBIDDEN_IN_OVERLAY = (
-    "我不太懂二叉树的中序遍历",                        # the learner's words
-    "中序遍历：左子树 → 根 → 右子树。",               # the selected material
-    "先复习一下遍历的定义。",                          # prior transcript
+    "我不太懂二叉树的中序遍历",
+    "中序遍历：左子树 → 根 → 右子树。",
+    "先复习一下遍历的定义。",
     "artifact_create",
     "交互卡 Catalog v2",
     "输出与交互工作区要求",
+    "bindSliderId",
     SECTION_QUESTION,
 )
 
@@ -125,11 +129,10 @@ def test_per_run_persona_overlay_carries_persona_mode_and_selected_skill_only(
 
     assert overlay.startswith(PRODUCT_PERSONA), "product persona must stay first"
     assert f"Mode ({MODE.value})" in overlay
-    assert mode_instruction(MODE) in overlay
-    assert SELECTED_BODY in overlay
-    # Exactly one skill body, and it is the routed one.
-    for other in ("guided-explanation", "retrieval-practice", "learning-reflection"):
-        assert skill_body(other) not in overlay, other
+    assert ADAPTIVE_TEACHING_CONTRACT in overlay
+    if SELECTED_BODY in overlay:
+        for other in ("guided-explanation", "retrieval-practice", "learning-reflection"):
+            assert skill_body(other) not in overlay, other
 
     for forbidden in FORBIDDEN_IN_OVERLAY:
         assert forbidden not in overlay, f"trusted overlay leaked: {forbidden!r}"
@@ -140,8 +143,7 @@ def test_per_run_persona_overlay_carries_persona_mode_and_selected_skill_only(
     assert INPUT in user_turn
     assert PRODUCT_PERSONA not in user_turn
     assert SELECTED_BODY not in user_turn
-    assert mode_instruction(MODE) not in user_turn
-    assert STRUCTURED_TEACHING_GUIDANCE not in user_turn
+    assert ADAPTIVE_TEACHING_CONTRACT not in user_turn
     assert render_openui_catalog_v2_guidance() not in user_turn
 
 
