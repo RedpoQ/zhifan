@@ -340,6 +340,16 @@ class ThreadContext:
     field is decided by this module. ``source_state``/``note_state`` are carried
     verbatim so a missing or deleted object is visible as such instead of looking
     like "nothing was recorded".
+
+    ``active_challenge`` and ``due_review`` are the two facts #743 needed, both
+    read from that same bundle: the thread owner's pre-answer challenge card
+    (already answer-free) and its ``due_review_for_thread`` answer (count, items
+    in the owner's order, next due). ``None`` means the bundle carried none -
+    "this thread has no open challenge" or "no due answer" - and neither is ever
+    turned into an empty or zero count here. Both stay off the wire: the
+    learning-state snapshot's ``observed.activeChallenge`` and
+    ``observed.review.due`` are their sent form, so a preview and a run print one
+    shape.
     """
 
     id: str
@@ -365,6 +375,8 @@ class ThreadContext:
     submission: ThreadSubmission | None = None
     referenced_submission: dict[str, object] | None = None
     accepted_explanation: str | None = None
+    active_challenge: Mapping[str, object] | None = None
+    due_review: Mapping[str, object] | None = None
 
     def to_wire(self) -> dict[str, object]:
         wire: dict[str, object] = {
@@ -599,7 +611,11 @@ def resolve_learning_context(
         as_of = snapshot_at or datetime.now(UTC).isoformat(timespec="seconds")
         learning_state = (
             _resolve_learning_state(
-                db_path=db_path, goal=goal, material=material, as_of=as_of
+                db_path=db_path,
+                goal=goal,
+                material=material,
+                thread=thread,
+                as_of=as_of,
             )
             if goal is not None or material is not None or thread is not None
             else None
@@ -644,7 +660,11 @@ def _resolve_thread(
       a caller that sends its own precise submission block;
     * checkpoints are ordered here (newest first, stable by id) and cut to
       ``MAX_THREAD_CHECKPOINTS``, with the omitted count reported honestly - the
-      bundle's own order is the owner's business, the window is ours.
+      bundle's own order is the owner's business, the window is ours;
+    * the open challenge and the due answer travel with the thread (#743) as the
+      owner returned them, because the learning-state snapshot projects them and
+      a second read from the Agent layer would be a second thread read path
+      (``docs/architecture/STUDY_THREAD_AGENT_READ_CONTRACT.md``).
     """
 
     bundle = study_thread_source.read_bundle(thread_id, db_path=db_path)
@@ -711,7 +731,32 @@ def _resolve_thread(
         ),
         checkpoints=checkpoints,
         omitted_checkpoints=omitted,
+        active_challenge=_as_mapping(bundle.get("activeChallenge")),
+        due_review=_bundle_due_review(bundle),
     )
+
+
+def _bundle_due_review(
+    bundle: Mapping[str, object],
+) -> dict[str, object] | None:
+    """The bundle's due answer, copied field by field, or ``None`` when absent.
+
+    The count is not defaulted to 0: a bundle that carries no due answer is a
+    fact this adapter does not have, and a real zero is only a zero when the
+    owner said so.
+    """
+
+    count = bundle.get("dueReviewCount")
+    if not isinstance(count, int) or isinstance(count, bool):
+        return None
+    items = bundle.get("dueItems")
+    return {
+        "dueReviewCount": count,
+        "dueItems": [
+            dict(item) for item in items if isinstance(item, Mapping)
+        ] if isinstance(items, list) else [],
+        "nextDueAt": _text(bundle.get("nextDueAt")),
+    }
 
 
 def _thread_scope(

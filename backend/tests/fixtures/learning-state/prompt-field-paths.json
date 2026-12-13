@@ -1,5 +1,7 @@
 {
   "promptFieldPaths": [
+    "observed.activeChallenge.reason",
+    "observed.activeChallenge.state",
     "observed.activityCompletion.activities",
     "observed.activityCompletion.activitiesWithDuration",
     "observed.activityCompletion.byKind",
