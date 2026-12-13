@@ -63,11 +63,11 @@ def test_every_migration_is_frozen() -> None:
 def test_the_restored_migration_matches_the_checksum_users_hold() -> None:
     """The one literal that ties this tree to installed databases.
 
-    ``SHIPPED_0010_CHECKSUM`` is read out of an installation's
-    ``schema_migrations`` row for ``0010_note_links``. Comparing the file against
-    the baseline proves nothing on its own: both are in this tree. Comparing it
-    against a value that came from a database someone already runs is what makes
-    "existing databases open again" a claim with a test behind it.
+    ``SHIPPED_0010_CHECKSUM`` came from one machine's installed
+    ``schema_migrations`` row for ``0010_note_links`` while the bug was open; this
+    tree cannot re-derive that provenance. What the test does enforce is the
+    value itself: if the file ever moves away from it, a database that already
+    applied the step refuses to start.
     """
     live = hashlib.sha256((MIGRATIONS / "m0010_note_links.py").read_bytes()).hexdigest()
 
@@ -96,12 +96,11 @@ def test_schema_sql_is_frozen_too() -> None:
 
 
 def test_the_baseline_cannot_drop_entries_origin_main_already_freezes() -> None:
-    """The self digest covers deletion; this covers rewrites, after the merge.
+    """The remote copy is the only one that does not move when this tree does.
 
-    Both gates read the same JSON, so a rewritten entry can satisfy both. The
-    remote copy is the only one that does not move when this tree does. It cannot
-    speak for this change while the file is still only here, which is why the
-    self digest exists and this test is scoped to what the remote already has.
+    It speaks for entries it already carries: dropping one, or re-describing it
+    at other bytes, fails here. It cannot speak for this change while the file is
+    still only here — that is what the self digest below covers.
     """
     import subprocess
 
@@ -110,15 +109,26 @@ def test_the_baseline_cannot_drop_entries_origin_main_already_freezes() -> None:
         cwd=ROOT, capture_output=True, text=True, check=False,
     )
     if recorded.returncode != 0:
-        return
+        import pytest
+
+        pytest.skip("origin/main has no baseline yet; this test guards after the merge")
     remote = json.loads(recorded.stdout)
     here = json.loads(BASELINE.read_text(encoding="utf-8"))
     remote_files = remote.get("files") or {}
 
-    missing = sorted(name for name in remote_files if name not in (here.get("files") or {}))
+    here_files = here.get("files") or {}
+    missing = sorted(name for name in remote_files if name not in here_files)
+    rewritten = sorted(
+        name for name, digest in remote_files.items()
+        if name in here_files and here_files[name] != digest
+    )
     assert not missing, (
         f"these frozen migrations were dropped from the baseline: {missing}. "
         "A migration file must not lose its freeze entry."
+    )
+    assert not rewritten, (
+        f"these frozen entries were rewritten: {rewritten}. The bytes already "
+        "shipped to a database cannot be re-described here."
     )
     if remote.get("schema"):
         assert here.get("schema") == remote["schema"], (
@@ -130,9 +140,9 @@ def test_the_baseline_cannot_drop_entries_origin_main_already_freezes() -> None:
 def test_the_baseline_records_its_own_content() -> None:
     """A fixture that guards hashes needs a guard of its own, before any remote helps.
 
-    Deleting one migration's entry makes that file look "new" to both the freeze
-    script and the test above. The self digest makes that deletion visible without
-    waiting for ``origin/main`` to carry a copy.
+    Deleting one migration's entry makes that file look "new" to the freeze
+    script. The self digest makes a hand edit visible without waiting for
+    ``origin/main``; the script checks it too, so re-signing is a deliberate act.
     """
     data = json.loads(BASELINE.read_text(encoding="utf-8"))
     recorded = data.get("digest")
