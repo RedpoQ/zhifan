@@ -156,6 +156,9 @@ export default function App() {
     const onScroll = () => {
       const y = window.scrollY;
       setScrolled(y > 18);
+      if (y < 220) {
+        setActiveNav(null);
+      }
       const maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
       setScrollProgress(Math.min(1, Math.max(0, y / maxScroll)));
       if (!prefersReduced) {

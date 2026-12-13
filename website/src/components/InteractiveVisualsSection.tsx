@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { Sparkles } from "lucide-react";
+import { FlashlightLab } from "./FlashlightLab";
 
 type VisualTab = "light" | "bayes" | "matrix";
 
@@ -82,10 +83,6 @@ export function InteractiveVisualsSection() {
   const [tab, setTab] = useState<VisualTab>("light");
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
-  // Demo 1 state: Flashlight distance (1, 2, 3 m) & power (1x, 2x)
-  const [distance, setDistance] = useState<1 | 2 | 3>(2);
-  const [power, setPower] = useState<1 | 2>(1);
-
   // Demo 2 state: Base rate (1%, 5%, 20%) & test accuracy (95%, 99%)
   const [prevalencePct, setPrevalencePct] = useState<1 | 5 | 20>(1);
   const [accuracyPct, setAccuracyPct] = useState<95 | 99>(99);
@@ -105,34 +102,6 @@ export function InteractiveVisualsSection() {
       tabRefs.current[nextIndex]?.focus();
     }
   };
-
-  // Demo 1 derived values: area = d^2, intensity per tile = power / d^2
-  const light = useMemo(() => {
-    const areaTiles = distance * distance;
-    const relativeIntensity = power / areaTiles;
-    const pct = Math.round(relativeIntensity * 100);
-    const barPct = Math.min(100, Math.round((relativeIntensity / 2) * 100));
-
-    let coachText = "";
-    if (distance === 1) {
-      coachText =
-        power === 1
-          ? "现在手电筒离墙 1 米，光集中在 1 块砖上。试着把距离切到 2 米——直觉常以为亮度只掉一半，看看实际掉成多少。"
-          : "亮度加倍后，1 块砖上得到 200% 光强。再把距离切到 2 米试试，看看加倍的亮度够不够抵消距离翻倍。";
-    } else if (distance === 2) {
-      coachText =
-        power === 1
-          ? "很多人以为距离翻倍，亮度只减半。其实光斑的宽和高同时翻倍，面积变成 4 块砖，同一束光摊给 4 块砖，每块只剩 1/4（25%）。"
-          : "即使把灯泡功率翻倍（200%），距离翻倍后光斑面积变成 4 倍，单格亮度仍只有原来 1 米基准的一半（50%）——距离的影响比直觉大得多。";
-    } else {
-      coachText =
-        power === 1
-          ? "距离拉到 3 倍时，宽和高各扩大 3 倍，光斑摊到 9 块砖上，单格亮度直接跌到 1/9（11%）。这就是平方反比定律的直觉来源。"
-          : "距离变成 3 倍、面积扩大到 9 倍，即便功率翻倍，每块砖也只分到 2/9（22%）。想照亮远处，拉近距离往往比盲目加功率更有效。";
-    }
-
-    return { areaTiles, pct, barPct, coachText };
-  }, [distance, power]);
 
   // Demo 2 derived values: 1000 people population, visualized as 100 dots (1 dot = 10 people)
   const bayes = useMemo(() => {
@@ -223,146 +192,8 @@ export function InteractiveVisualsSection() {
         aria-live="polite"
       >
         {tab === "light" && (
-          <div key="vis-light" className="panel-enter flex flex-col gap-6">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div>
-                <h3 className="m-0 text-[16px] font-semibold" style={{ color: "var(--ink)" }}>
-                  手电筒离墙越远，为什么暗得这么快？
-                </h3>
-                <p className="mt-1 mb-0 text-[14px]" style={{ color: "var(--ink-muted)" }}>
-                  改两个条件：离墙距离和手电亮度，对比左侧光斑面积与右侧单格亮度。
-                </p>
-              </div>
-
-              <div className="flex items-center gap-3 flex-wrap shrink-0">
-                <div className="inline-flex items-center gap-1.5 text-[13px]">
-                  <span style={{ color: "var(--ink-muted)" }}>离墙</span>
-                  {([1, 2, 3] as const).map((d) => (
-                    <button
-                      key={d}
-                      type="button"
-                      onClick={() => setDistance(d)}
-                      className="px-2.5 py-1 rounded-[8px] border font-medium cursor-pointer transition-colors duration-150"
-                      style={{
-                        backgroundColor: distance === d ? "var(--primary)" : "transparent",
-                        borderColor: distance === d ? "var(--primary)" : "var(--border)",
-                        color: distance === d ? "var(--on-primary)" : "var(--ink-secondary)",
-                      }}
-                    >
-                      {d} 米
-                    </button>
-                  ))}
-                </div>
-
-                <div className="inline-flex items-center gap-1.5 text-[13px]">
-                  <span style={{ color: "var(--ink-muted)" }}>亮度</span>
-                  {([1, 2] as const).map((p) => (
-                    <button
-                      key={p}
-                      type="button"
-                      onClick={() => setPower(p)}
-                      className="px-2.5 py-1 rounded-[8px] border font-medium cursor-pointer transition-colors duration-150"
-                      style={{
-                        backgroundColor: power === p ? "var(--surface-subtle)" : "transparent",
-                        borderColor: power === p ? "var(--border-strong)" : "var(--border)",
-                        color: power === p ? "var(--ink)" : "var(--ink-secondary)",
-                      }}
-                    >
-                      {p === 1 ? "标准 1×" : "加倍 2×"}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </div>
-
-            {/* Dual View: Wall Grid (Spatial) + Intensity Readout (Quantitative) */}
-            <div className="grid grid-cols-1 md:grid-cols-12 gap-5 items-stretch">
-              <div
-                className="md:col-span-6 rounded-[12px] border p-5 flex flex-col items-center justify-center gap-3"
-                style={{ backgroundColor: "var(--surface-subtle)", borderColor: "var(--border)" }}
-              >
-                <div className="w-full flex items-center justify-between text-[13px]" style={{ color: "var(--ink-secondary)" }}>
-                  <span>墙面光斑视图（1 格 = 1 块标准瓷砖）</span>
-                  <span className="font-semibold" style={{ color: "var(--ink)" }}>
-                    照亮 {light.areaTiles} 格
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-3 gap-2 w-[186px] h-[186px] p-2 rounded-[10px] border" style={{ backgroundColor: "var(--surface)", borderColor: "var(--border)" }}>
-                  {Array.from({ length: 9 }).map((_, idx) => {
-                    const row = Math.floor(idx / 3);
-                    const col = idx % 3;
-                    const lit = row < distance && col < distance;
-                    const alpha = lit ? Math.min(0.95, 0.16 + (power / light.areaTiles) * 0.45) : 0;
-                    return (
-                      <div
-                        key={idx}
-                        className="rounded-[6px] border flex items-center justify-center text-[13px] font-semibold transition-all duration-300"
-                        style={{
-                          borderColor: lit ? "var(--primary)" : "var(--border)",
-                          backgroundColor: lit ? `color-mix(in srgb, var(--primary) ${Math.round(alpha * 100)}%, var(--surface))` : "var(--surface-subtle)",
-                          color: lit && alpha > 0.45 ? "var(--on-primary)" : lit ? "var(--ink)" : "var(--ink-muted)",
-                        }}
-                      >
-                        {lit ? `${light.pct}%` : ""}
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div
-                className="md:col-span-6 rounded-[12px] border p-5 flex flex-col justify-between gap-4"
-                style={{ backgroundColor: "var(--surface-subtle)", borderColor: "var(--border)" }}
-              >
-                <div className="text-[13px]" style={{ color: "var(--ink-secondary)" }}>
-                  同一束光的分摊结果
-                </div>
-
-                <div className="grid grid-cols-2 gap-4">
-                  <div className="rounded-[10px] border p-3.5" style={{ backgroundColor: "var(--surface)", borderColor: "var(--border)" }}>
-                    <div className="text-[13px]" style={{ color: "var(--ink-muted)" }}>
-                      光斑覆盖面积
-                    </div>
-                    <div className="mt-1 text-[26px] font-bold tracking-[-0.02em]" style={{ color: "var(--ink)" }}>
-                      {light.areaTiles}×
-                    </div>
-                    <div className="text-[13px]" style={{ color: "var(--ink-secondary)" }}>
-                      宽 {distance}× 高 {distance}
-                    </div>
-                  </div>
-
-                  <div className="rounded-[10px] border p-3.5" style={{ backgroundColor: "var(--surface)", borderColor: "var(--border)" }}>
-                    <div className="text-[13px]" style={{ color: "var(--ink-muted)" }}>
-                      单格实际亮度
-                    </div>
-                    <div className="mt-1 text-[26px] font-bold tracking-[-0.02em]" style={{ color: "var(--primary)" }}>
-                      {light.pct}%
-                    </div>
-                    <div className="text-[13px]" style={{ color: "var(--ink-secondary)" }}>
-                      总光量 {power * 100}% ÷ {light.areaTiles} 格
-                    </div>
-                  </div>
-                </div>
-
-                <div>
-                  <div className="flex items-center justify-between text-[13px] mb-1.5" style={{ color: "var(--ink-secondary)" }}>
-                    <span>相对 1 米标准亮度</span>
-                    <span className="font-semibold" style={{ color: "var(--ink)" }}>
-                      {power === 1 ? `1 / ${light.areaTiles}` : `${power} / ${light.areaTiles}`}
-                    </span>
-                  </div>
-                  <div className="h-2.5 w-full rounded-full overflow-hidden" style={{ backgroundColor: "var(--border)" }}>
-                    <div
-                      className="h-full rounded-full transition-all duration-300"
-                      style={{ width: `${Math.max(5, light.barPct)}%`, backgroundColor: "var(--primary)" }}
-                    />
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <CoachCallout text={light.coachText} />
+          <div key="vis-light" className="panel-enter">
+            <FlashlightLab />
           </div>
         )}
 
