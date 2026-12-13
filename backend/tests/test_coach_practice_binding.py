@@ -593,14 +593,20 @@ def test_a_stem_the_text_contract_refuses_writes_nothing(
     assert _count(db_path, "SELECT id FROM artifacts") == 0
 
 
-def test_a_practice_question_needs_the_authorized_learning_material(
+def test_a_practice_question_without_material_is_stored_unbound(
     harness: Harness, db_path: Path
 ) -> None:
-    with pytest.raises(ToolNotAllowed) as refusal:
-        harness.create_card(_practice_payload(), material=False)
+    """#742: no material is no unit to bind, not a refusal.
 
-    assert refusal.value.detail["reason"] == "outside_read_scope"
-    assert _count(db_path, "SELECT id FROM questions") == 0
+    A thread can be started from a topic alone (#724), and refusing here left the
+    coach unable to write the one thing that thread exists to practise. The honest
+    shape is ``learning_unit_id IS NULL`` -- the same row an objective-backed pack
+    item writes (migration 0285) -- never a pointer to a unit the run never saw.
+    """
+    harness.create_card(_practice_payload(), material=False)
+
+    assert _count(db_path, "SELECT id FROM questions") == 1
+    assert _count(db_path, "SELECT id FROM questions WHERE learning_unit_id IS NULL") == 1
 
 
 def test_the_card_needs_exactly_one_submit_component(

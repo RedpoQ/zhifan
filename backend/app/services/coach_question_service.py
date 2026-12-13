@@ -70,7 +70,7 @@ def create_coach_question_in_connection(
     *,
     question_type: str,
     stem: str,
-    learning_unit_id: str,
+    learning_unit_id: str | None,
     content_revision_id: str | None = None,
     options: list[dict[str, str]] | None = None,
     correct_keys: list[str] | None = None,
