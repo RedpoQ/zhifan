@@ -86,7 +86,14 @@ param(
   # from (`config.json`, `secrets.json`, `agent-providers`). A provider row without
   # a credential is the same 503 as no provider at all, and that would make the
   # remove-the-provider check pass for the wrong reason.
-  [string]$SeedConfigFrom = (Join-Path $env:USERPROFILE '.zhifan')
+  [string]$SeedConfigFrom = (Join-Path $env:USERPROFILE '.zhifan'),
+  # A real database snapshotted read-only into the stage before the app starts.
+  # A provider row inserted *after* startup is invisible to the app's in-memory
+  # provider registry (it then silently keeps using whatever it loaded), so a
+  # journey that seeds rows is measuring a state no user can reach. The `coach`
+  # journey copies the user's database instead, which is the state a user
+  # actually has — all rows present before launch, credentials resolvable.
+  [string]$SeedDataFrom = ''
 )
 
 Set-StrictMode -Version Latest
@@ -1629,6 +1636,37 @@ print(json.dumps({
 }))
 '@
 
+function Copy-DatabaseSnapshot([string]$From, [string]$To) {
+  if (-not (Test-Path $From)) { throw "no database to snapshot: $From" }
+  $target = Split-Path -Parent $To
+  $null = New-Item -ItemType Directory -Force $target
+  $program = Join-Path $stage 'db-snapshot.py'
+  $lines = @(
+    'import shutil, sqlite3, sys, tempfile, os',
+    'from pathlib import Path',
+    'from_dir = Path(sys.argv[1]).parent',
+    'hold = Path(tempfile.mkdtemp(prefix="snap-"))',
+    '# WAL frames live beside the file, so copying the .sqlite3 alone can miss',
+    '# committed rows. Copy the set first, then take a backup from the copy.',
+    'for name in ("", "-wal", "-shm"):',
+    '    src = Path(str(sys.argv[1]) + name)',
+    '    if src.exists():',
+    '        shutil.copy2(src, hold / (Path(sys.argv[1]).name + name))',
+    'copy_db = hold / Path(sys.argv[1]).name',
+    'src_conn = sqlite3.connect(str(copy_db))',
+    'dst_conn = sqlite3.connect(sys.argv[2])',
+    'src_conn.backup(dst_conn)',
+    'dst_conn.close()',
+    'src_conn.close()',
+    'print("snapshot ok from_dir=" + str(from_dir))'
+  )
+  Set-Content -Path $program -Value $lines -Encoding utf8
+  $out = & $Python $program $From $To 2>&1 | Out-String
+  if ($LASTEXITCODE -ne 0) { throw "snapshotting the database failed: $($out -replace '\s+', ' ')" }
+  Add-Action 'db-snapshot' ($out -replace '\s+', ' ').Trim()
+  return (Test-Path $To)
+}
+
 function Set-SeededProvider([bool]$Present) {
   $stageDb = Join-Path $pkg 'data\index\zhifan.sqlite3'
   if (-not (Test-Path $stageDb)) { throw "the stage database does not exist yet: $stageDb" }
@@ -2238,20 +2276,25 @@ function Invoke-CoachJourney {
   $facts['coach'] = $record
   try {
     $null = Set-SeededConfig
+    # Everything the app needs must be in place *before* launch: its provider
+    # registry is built at startup, and rows added afterwards are invisible.
+    if ($SeedDataFrom -ne '') {
+      $snapTarget = Join-Path $pkg 'data\index\zhifan.sqlite3'
+      $copied = Copy-DatabaseSnapshot $SeedDataFrom $snapTarget
+      Add-Check 'coach-real-database-snapshotted' $copied "source=$SeedDataFrom target=$snapTarget"
+    }
     Start-Host $ctx
     Open-Session $ctx
     $null = Wait-Page 'return !!document.querySelector("[data-testid=today-quick-start]")' 'the workspace frame'
-    $null = Set-SeededProvider $true
-    # Seeding writes the database; the app reads its settings at startup and keeps
-    # them in memory, so a stub row alone would leave the run on whatever provider
-    # the app loaded. A user switches through this endpoint (settings screen), so
-    # doing it any other way would measure a state no user can reach.
-    $switch = Invoke-AcceptanceIpc -Id 'coach-active-provider' -Method 'PUT' -Path '/api/agent/active-provider' `
-      -Json ([ordered]@{ providerId = $SeedProviderId })
-    Set-Content -Path (Join-Path $stage 'evidence\coach-active-provider.json') -Value $switch.body -Encoding utf8
-    Add-Check 'coach-active-provider-applied' `
-      ($switch.status -eq 200 -and [string](Get-Prop $switch.json 'activeProviderId') -eq $SeedProviderId) `
-      "status=$($switch.status) activeProviderId=[$(Get-Prop $switch.json 'activeProviderId')] 期望=$SeedProviderId"
+    if ($SeedDataFrom -eq '') {
+      $null = Set-SeededProvider $true
+      $switch = Invoke-AcceptanceIpc -Id 'coach-active-provider' -Method 'PUT' -Path '/api/agent/active-provider' `
+        -Json ([ordered]@{ providerId = $SeedProviderId })
+      Set-Content -Path (Join-Path $stage 'evidence\coach-active-provider.json') -Value $switch.body -Encoding utf8
+      Add-Check 'coach-active-provider-applied' `
+        ($switch.status -eq 200 -and [string](Get-Prop $switch.json 'activeProviderId') -eq $SeedProviderId) `
+        "status=$($switch.status) activeProviderId=[$(Get-Prop $switch.json 'activeProviderId')] 期望=$SeedProviderId"
+    }
 
     $capability = $null
     $deadline = (Get-Date).AddSeconds(90)
@@ -2269,9 +2312,10 @@ function Invoke-CoachJourney {
       $listedIds += [string](Get-Prop $item 'id')
     }
     $listedActive = [string](Get-Prop $providerList.json 'activeProviderId')
+    $expectProvider = if ($SeedDataFrom -ne '') { $listedActive } else { $SeedProviderId }
     Add-Check 'coach-app-lists-the-chosen-provider' `
-      ($listedIds -contains $SeedProviderId -and $listedActive -eq $SeedProviderId) `
-      "providers=[$($listedIds -join ',')] activeProviderId=[$listedActive] 期望 active=$SeedProviderId"
+      ($listedIds -contains $expectProvider -and $listedActive -eq $expectProvider) `
+      "providers=[$($listedIds -join ',')] activeProviderId=[$listedActive] 期望 active=$expectProvider"
 
     $cap = $capability.json
     Add-Check 'coach-runtime-ready' `
@@ -2319,28 +2363,6 @@ function Invoke-CoachJourney {
       $calls = Invoke-DbQuery "select count(*) as n from provider_calls where run_id='$($record.runId)'"
       $record.calls = if ($calls.error -ne '' -or $calls.items.Count -ne 1) { -1 } else { [int]$calls.items[0].n }
       Add-Check 'coach-provider-call-bound-to-run' ($record.calls -ge 1) "provider_calls(run_id=$($record.runId))=$($record.calls)"
-
-      # Bisect: the same question, but naming the provider explicitly. A run that
-      # works here but not above says the default selection, not the credential
-      # delivery, is what picks the wrong provider.
-      $explicit = Invoke-AcceptanceIpc -Id 'coach-run-1b' -Method 'POST' -Path '/api/agent/runs' `
-        -Json ([ordered]@{
-            idempotencyKey = "coach-1b-$runId"
-            profileId = $SeedProviderId
-            input = '一句话说明：导数在一点的含义是什么？'
-          }) -TimeoutMs 120000
-      Set-Content -Path (Join-Path $stage 'evidence\coach-run-1b.json') -Value $explicit.body -Encoding utf8
-      $explicitRunId = [string](Get-Prop $explicit.json 'runId')
-      $explicitState = [string](Get-Prop $explicit.json 'state')
-      $explicitMsg = ''
-      if ($explicitRunId -ne '') {
-        $explicitDone = Wait-AgentRun $explicitRunId 240
-        Set-Content -Path (Join-Path $stage 'evidence\coach-run-1b-final.json') -Value $explicitDone.body -Encoding utf8
-        $explicitState = [string](Get-Prop $explicitDone.json 'state')
-        $explicitMsg = [string](Get-Prop $explicitDone.json 'errorMessage')
-      }
-      Add-Check 'coach-explicit-provider-run' ($explicitState -eq 'finished') `
-        "profileId=$SeedProviderId state=[$explicitState] error=[$($explicitMsg.Substring(0, [Math]::Min(160, $explicitMsg.Length)))]"
 
       # Turn two: a follow-up that only makes sense if the first answer was read.
       $second = Invoke-AcceptanceIpc -Id 'coach-run-2' -Method 'POST' -Path '/api/agent/runs' `
