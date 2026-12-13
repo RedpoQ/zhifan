@@ -26,6 +26,21 @@ def test_the_thread_page_probe_reports_absence_apart_from_loading() -> None:
     assert probe in TEXT
 
 
+def test_the_fixture_title_has_one_source() -> None:
+    """A second copy of the title would wait forever for text nobody sends.
+
+    The no-material journey creates its thread with a literal title and the page probe
+    waits for that same title to be painted. Two copies of the string drift silently:
+    the check reports a page stuck in ``pending``, which points the reader at the
+    product instead of at the fixture.
+    """
+    assert TEXT.count("导数的含义") == 1, (
+        "the fixture title is written more than once; the probe must read $threadTitle"
+    )
+    assert "t.includes(\"__THREAD_TITLE__\")" in TEXT
+    assert "$paneProbe.Replace('__THREAD_TITLE__', $threadTitle)" in TEXT
+
+
 def test_a_stuck_pane_says_which_state_it_is_stuck_in() -> None:
     """The blocked detail carries the state and the wait, not just 'missing'."""
     assert '"pending: 元素在，但 data-state=[$paneState] 等了 $paneWaited 秒仍没到 ready/failed' in TEXT

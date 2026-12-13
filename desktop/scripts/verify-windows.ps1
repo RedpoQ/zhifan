@@ -2306,10 +2306,11 @@ print("providers=0 active=NULL")
       "runtime_state=[$(Get-Prop $cap 'runtime_state')] reason=[$(Get-Prop $cap 'reason')]"
 
     # The learner's entry: a topic, no file. `sourceRef` omitted on purpose.
+    $threadTitle = '导数的含义'
     $thread = Invoke-AcceptanceIpc -Id 'nm-thread' -Method 'POST' -Path '/api/study-threads' `
       -Json ([ordered]@{
           idempotencyKey = "no-material-$runId"
-          title = '导数的含义'
+          title = $threadTitle
           problemStatement = '导数到底在描述什么？我只想理解这个概念。'
         })
     Set-Content -Path (Join-Path $stage 'evidence\nomaterial-thread.json') -Value $thread.body -Encoding utf8
@@ -2402,8 +2403,11 @@ print("providers=0 active=NULL")
     while ((Get-Date) -lt $paneDeadline) {
       # The sidebar also renders thread titles, so "the title is in the body"
       # would pass even when the detail page failed to load. Anchor on the page's
-      # own testid (the explainer journey does the same).
-      $paneState = ([string](Eval-Page '(()=>{const page=document.querySelector("[data-testid=thread-task-overview]");if(!page)return "absent";const t=document.body.innerText||"";if(t.includes("出错了")||t.includes("无法打开"))return "failed";return t.includes("导数的含义")?"ready":"pending"})()')).Trim()
+      # own testid (the explainer journey does the same). The title comes from
+      # $threadTitle: a second copy of that string would leave this probe waiting
+      # for a title the fixture no longer uses.
+      $paneProbe = '(()=>{const page=document.querySelector("[data-testid=thread-task-overview]");if(!page)return "absent";const t=document.body.innerText||"";if(t.includes("出错了")||t.includes("无法打开"))return "failed";return t.includes("__THREAD_TITLE__")?"ready":"pending"})()'
+      $paneState = ([string](Eval-Page $paneProbe.Replace('__THREAD_TITLE__', $threadTitle))).Trim()
       if ($paneState -in @('ready', 'failed')) { break }
       Start-Sleep -Milliseconds 500
     }
