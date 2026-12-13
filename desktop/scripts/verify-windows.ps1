@@ -2346,7 +2346,7 @@ print("providers=0 active=NULL")
       # The sidebar also renders thread titles, so "the title is in the body"
       # would pass even when the detail page failed to load. Anchor on the page's
       # own testid (the explainer journey does the same).
-      $paneState = ([string](Eval-Page '(()=>{const page=document.querySelector("[data-testid=thread-task-overview]");if(!page)return "absent";const t=document.body.innerText||"";if(t.includes("出错了")||t.includes("无法打开"))return "failed";return "pending"})()')).Trim()
+      $paneState = ([string](Eval-Page '(()=>{const page=document.querySelector("[data-testid=thread-task-overview]");if(!page)return "absent";const t=document.body.innerText||"";if(t.includes("出错了")||t.includes("无法打开"))return "failed";return t.includes("导数的含义")?"ready":"pending"})()')).Trim()
       if ($paneState -in @('ready', 'failed')) { break }
       Start-Sleep -Milliseconds 500
     }
