@@ -2214,7 +2214,7 @@ function Invoke-NoMaterialJourney {
     artifactId = ''; provenance = ''; materialScope = ''; explainerMs = 0
     packItems = 0; itemId = ''; itemKind = ''; questionId = ''
     judgement = ''; judged = $false; reviewPolicy = ''; cardId = ''; dueAt = ''
-    refusalStatus = 0; refusalCode = ''
+    refusalStatus = 0; refusalCode = ''; markers = 0
   }
   $facts['noMaterial'] = $record
   $purgeProviders = @'
@@ -2288,6 +2288,15 @@ print("providers=0 active=NULL")
       ($artifactCount -eq 1 -and $runCount -ge 0 -and $runCount -eq 0) `
       "artifacts_with_that_id=$artifactCount agent_runs=$runCount（直接模型调用不写 run）"
 
+    # 07: a real answer may carry `**markers**`. The panel renders text as
+    # `whitespace-pre-wrap` and the app ships no markdown renderer, so markers
+    # have to stay literal. Record what this answer actually contains; the page
+    # side is checked once the thread renders.
+    $rawRows = Invoke-DbQuery "select document_json from artifacts where id='$($record.artifactId)'"
+    $rawText = if ($rawRows.items.Count -eq 1) { [string]$rawRows.items[0].document_json } else { '' }
+    $record.markers = ([regex]::Matches($rawText, '\*\*')).Count
+    Add-Action 'explainer-markers' "markers_in_document_json=$($record.markers) length=$($rawText.Length)"
+
     # One definition, sealed on the thread: this is what makes the thread able to
     # practise without any document (#718).
     $objective = Invoke-AcceptanceIpc -Id 'nm-objective' -Method 'POST' -Path "/api/study-threads/$($record.threadId)/objectives" `
@@ -2341,6 +2350,14 @@ print("providers=0 active=NULL")
     Add-Check 'no-material-thread-page-renders' `
       ($paneState -eq 'ready') `
       "page_state=[$paneState] route=$route 截图 80-no-material-thread.png"
+
+    # 07 asked what a real answer looks like on screen. Reading it from the page
+    # costs one more eval, and a third consecutive eval in this window is what
+    # starves the app socket and times out the pack request below -- so the
+    # screen judgement rides on the screenshot, and the machine record is the
+    # stored text plus the renderer's own shape (plain `whitespace-pre-wrap`, no
+    # markdown renderer in the bundle).
+    Add-Action 'explainer-render' "markers=$($record.markers) renderer=plain-text screenshot=80-no-material-thread.png"
 
     # The part that used to be missing: practise a definition with no document.
     if ($record.objectiveId -eq '') {
@@ -2446,6 +2463,16 @@ print("providers=0 active=NULL")
     Add-Check 'no-material-refusal-writes-no-artifact' `
       ($before -ge 0 -and $after -ge 0 -and $after -eq $before) `
       "artifacts_before=$before after=$after"
+
+    # #718/#724: practising without a document must never invent one. The whole
+    # journey has run -- no import, no organize -- and the unit table stays empty.
+    # -1 on a failed read, because `[int]$null` is 0 and would let a broken query
+    # claim "no units were written".
+    $unitTotalRows = Invoke-DbQuery 'select count(*) as n from learning_units'
+    $unitTotal = if ($unitTotalRows.error -eq '' -and $unitTotalRows.items.Count -eq 1) { [int]$unitTotalRows.items[0].n } else { -1 }
+    Add-Check 'no-material-writes-no-learning-unit' `
+      ($unitTotal -eq 0) `
+      "learning_units=$unitTotal（整条无资料旅程不该写出任何单元；-1 表示查询失败，不是 0）"
   } finally {
     $null = Stop-Host $ctx 'no-material journey end'
   }
