@@ -37,6 +37,19 @@ G2 = "G2"
 G6 = "G6"
 G10 = "G10"
 
+G1_REMEDY = (
+    "Storage is the leaf: return the value and let the service compose it, "
+    "or move the shared type into app.models."
+)
+G2_REMEDY = (
+    "Services must not know the wire: raise a domain error and let the API "
+    "map it to a status code."
+)
+G10_REMEDY = (
+    "The API may not reach past the services: ask a service for the data it "
+    "needs."
+)
+
 STORAGE_PACKAGE = "app.storage"
 SERVICES_PACKAGE = "app.services"
 API_PACKAGE = "app.api"
@@ -184,7 +197,7 @@ def _boundary_key(importer: str, target: str, occurrence: int) -> str:
 
 
 def _boundary_violations(
-    root: Path, rule: str, *, importer_package: str, forbidden: str
+    root: Path, rule: str, *, importer_package: str, forbidden: str, remedy: str
 ) -> list[Violation]:
     """Imports that cross one boundary, keyed per import site.
 
@@ -215,7 +228,7 @@ def _boundary_violations(
                 line=line,
                 detail=(
                     f"{importer} imports {target}: "
-                    f"{importer_package} must not depend on {forbidden}"
+                    f"{importer_package} must not depend on {forbidden}. {remedy}"
                 ),
             )
         )
@@ -230,7 +243,11 @@ def _boundary_violations(
 def detect_reverse_dependencies(root: Path) -> list[Violation]:
     """G1: imports of ``app.services`` from ``app/storage``."""
     return _boundary_violations(
-        root, G1, importer_package=STORAGE_PACKAGE, forbidden=SERVICES_PACKAGE
+        root,
+        G1,
+        importer_package=STORAGE_PACKAGE,
+        forbidden=SERVICES_PACKAGE,
+        remedy=G1_REMEDY,
     )
 
 
@@ -242,7 +259,11 @@ def detect_reverse_dependencies(root: Path) -> list[Violation]:
 def detect_service_api_imports(root: Path) -> list[Violation]:
     """G2: imports of ``app.api`` from ``app.services``."""
     return _boundary_violations(
-        root, G2, importer_package=SERVICES_PACKAGE, forbidden=API_PACKAGE
+        root,
+        G2,
+        importer_package=SERVICES_PACKAGE,
+        forbidden=API_PACKAGE,
+        remedy=G2_REMEDY,
     )
 
 
@@ -261,7 +282,11 @@ def detect_api_storage_imports(root: Path) -> list[Violation]:
     invisible here (see ``docs/ARCHITECTURE_GATE.md``).
     """
     return _boundary_violations(
-        root, G10, importer_package=API_PACKAGE, forbidden=STORAGE_PACKAGE
+        root,
+        G10,
+        importer_package=API_PACKAGE,
+        forbidden=STORAGE_PACKAGE,
+        remedy=G10_REMEDY,
     )
 
 
@@ -978,3 +1003,28 @@ def test_g6_does_not_trust_a_lookalike_type_checking_attribute(
     assert [violation.key for violation in detect_import_cycles(root)] == [
         "app.a -> app.b -> app.a"
     ]
+
+
+def test_a_boundary_violation_says_how_to_fix_it(tmp_path: Path) -> None:
+    """W1 acceptance: the message names the remedy, not only the violated rule."""
+    root = _package_tree(
+        tmp_path,
+        {
+            "app/storage/leak.py": "from app.services.x import y\n",
+            "app/services/leak.py": "from app.api.y import z\n",
+            "app/api/leak.py": "from app.storage.z import w\n",
+        },
+    )
+
+    details = {
+        violation.rule: violation.detail
+        for violation in (
+            *detect_reverse_dependencies(root),
+            *detect_service_api_imports(root),
+            *detect_api_storage_imports(root),
+        )
+    }
+
+    assert G1_REMEDY in details[G1]
+    assert G2_REMEDY in details[G2]
+    assert G10_REMEDY in details[G10]
