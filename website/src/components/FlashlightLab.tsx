@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { RotateCcw, Sparkles } from "lucide-react";
+import { ArrowRight, RotateCcw, Sparkles } from "lucide-react";
 import { DemoTabPanel, DemoTabs } from "./DemoTabs";
 
 const VIEWS = [
@@ -117,7 +117,7 @@ function MatchView({ distance, width, matched }: { distance: number; width: numb
   );
 }
 
-export function FlashlightLab() {
+export function FlashlightLab({ onNextDemo }: { onNextDemo?: () => void }) {
   const [distance, setDistance] = useState(START_DISTANCE);
   const [width, setWidth] = useState(START_WIDTH);
   const [view, setView] = useState<View>("front");
@@ -127,13 +127,27 @@ export function FlashlightLab() {
   const widthLabel = width <= 19 ? "偏窄" : width >= 29 ? "偏宽" : "适中";
   const isInitial = distance === START_DISTANCE && width === START_WIDTH;
   const match = Math.abs(ratio - 1) < 0.025;
+  const beyondMinWidthRange = width === MIN_WIDTH && ratio > 1.025;
 
   let coachText = "";
+  let action: { label: string; onClick: () => void } | null = null;
+
   if (isInitial) {
     coachText =
-      "先把距离调到 2 米，再试试收窄光束。能让光斑回到原来的大小吗？";
+      "先把离墙距离调到 2 米，再试着收窄光束——离墙变远之后，还能让光斑回到最初的大小吗？";
+    action = { label: "直接看侧面光路", onClick: () => setView("side") };
   } else if (match) {
     coachText = `你刚刚找到了一组等价组合：离墙 ${short.format(distance)} 米、同时把光束调成「${widthLabel}」，两个变化正好抵消，光斑面积回到最初大小。所以离墙越远，并不一定光斑更大。`;
+    if (view !== "match") {
+      action = { label: "在曲线图上看所有等价解", onClick: () => setView("match") };
+    } else if (onNextDemo) {
+      action = { label: "下一张：检测概率", onClick: onNextDemo };
+    }
+  } else if (beyondMinWidthRange) {
+    coachText = `光束已经收到最窄了。超过 2.4 米后，即使调到最窄也会比最初更大——把离墙距离往回拉近一点，圆点就能落回蓝线上。`;
+    if (view !== "match") {
+      action = { label: "切到「找同样大的光斑」", onClick: () => setView("match") };
+    }
   } else if (view === "match") {
     coachText =
       ratio > 1
@@ -141,10 +155,17 @@ export function FlashlightLab() {
         : `现在圆点落在蓝线下方（面积只有最初的 ${short.format(ratio)} 倍）。试着把光束调宽，或离墙再远一点，让圆点回到蓝线上。`;
   } else if (distance > START_DISTANCE && width === START_WIDTH) {
     coachText = `光束宽窄没变、离墙拉到 ${short.format(distance)} 米时，直径跟着变大 ${short.format(distance)} 倍，但面积按平方放大到了 ${short.format(ratio)} 倍——这就是为什么感觉光一下子散开很多。`;
+    action =
+      view === "front"
+        ? { label: "切到「为什么会变？」看光路", onClick: () => setView("side") }
+        : { label: "切到「找同样大的光斑」", onClick: () => setView("match") };
   } else if (view === "side") {
-    coachText = `看侧面的张开扇形：离墙距离和光束宽窄共同决定墙上的光斑直径。把距离拉远的同时收窄光束，就能得到同样大小的光斑。`;
+    coachText =
+      "看侧面的张开扇形：离墙距离和光束宽窄共同决定墙上的光斑直径。把距离拉远的同时收窄光束，就能得到同样大小的光斑。";
+    action = { label: "去蓝线找等价组合", onClick: () => setView("match") };
   } else {
-    coachText = `当前光斑面积是最初的 ${short.format(ratio)} 倍。切到「为什么会变？」能直接看到光束张开的几何关系，切到「找同样大的光斑」能看到所有等价组合。`;
+    coachText = `当前光斑面积是最初的 ${short.format(ratio)} 倍。切到侧面能看到光束张开的几何关系，切到曲线图能一眼看到所有等价组合。`;
+    action = { label: "切到「为什么会变？」", onClick: () => setView("side") };
   }
 
   return (
@@ -164,7 +185,7 @@ export function FlashlightLab() {
         items={VIEWS}
         selected={view}
         onSelect={setView}
-        className="light-lab-tabs mt-3"
+        className="light-lab-tabs mt-2.5"
       />
 
       <div className="light-lab-body">
@@ -233,7 +254,7 @@ export function FlashlightLab() {
         </div>
       </div>
 
-      <div className="light-lab-result mt-4" aria-live="polite" aria-atomic="true">
+      <div className="light-lab-result mt-3" aria-live="polite" aria-atomic="true">
         <div>
           <span>直径</span>
           <strong>
@@ -252,7 +273,7 @@ export function FlashlightLab() {
       </div>
 
       <div
-        className="mt-4 rounded-[12px] border px-4 py-3.5 flex items-start gap-3"
+        className="mt-3 rounded-[12px] border px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
         style={{
           backgroundColor: "var(--surface-subtle)",
           borderColor: "var(--border)",
@@ -260,20 +281,33 @@ export function FlashlightLab() {
           borderLeftColor: !isInitial && match ? "var(--verified)" : "var(--primary)",
         }}
       >
-        <Sparkles
-          className="w-4 h-4 shrink-0 mt-1"
-          style={{ color: !isInitial && match ? "var(--verified)" : "var(--primary)" }}
-          aria-hidden="true"
-        />
-        <p className="m-0 text-[14px] leading-[1.6]" style={{ color: "var(--ink)" }}>
-          <strong
-            className="font-semibold mr-1.5"
+        <div className="flex items-start gap-2.5 min-w-0">
+          <Sparkles
+            className="w-4 h-4 shrink-0 mt-1"
+            style={{ color: !isInitial && match ? "var(--verified)" : "var(--primary)" }}
+            aria-hidden="true"
+          />
+          <p className="m-0 text-[14px] leading-[1.6]" style={{ color: "var(--ink)" }}>
+            <strong
+              className="font-semibold mr-1.5"
+              style={{ color: !isInitial && match ? "var(--verified)" : "var(--primary)" }}
+            >
+              教练点破
+            </strong>
+            {coachText}
+          </p>
+        </div>
+        {action && (
+          <button
+            type="button"
+            onClick={action.onClick}
+            className="shrink-0 inline-flex items-center gap-1 min-h-[36px] text-[13px] font-semibold cursor-pointer hover:underline bg-transparent border-0 p-0 self-start sm:self-center"
             style={{ color: !isInitial && match ? "var(--verified)" : "var(--primary)" }}
           >
-            教练点破
-          </strong>
-          {coachText}
-        </p>
+            <span>{action.label}</span>
+            <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+          </button>
+        )}
       </div>
 
       <details className="light-lab-note">

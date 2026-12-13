@@ -1,6 +1,57 @@
+import { useState } from "react";
+import { ArrowRight, RotateCcw } from "lucide-react";
+
 export type StepKey = "organize" | "understand" | "train" | "review";
 
-export function WorkflowVisual({ step }: { step: StepKey }) {
+const ORGANIZE_NODES = [
+  {
+    id: "n1",
+    code: "01",
+    title: "地址空间",
+    status: "已验证",
+    tone: "var(--verified)",
+    detail: "已完成闭卷验证 · 为「TLB 与页表」提供基础寻址概念。",
+  },
+  {
+    id: "n2",
+    code: "02",
+    title: "TLB 与页表",
+    status: "前置概念 · 已读",
+    tone: "var(--ink-secondary)",
+    detail: "前置依赖：01 地址空间 · 已读原文，可随时发起回忆检验。",
+  },
+  {
+    id: "n3",
+    code: "03",
+    title: "缺页异常处理",
+    status: "学到这里 · 3 条摘录",
+    tone: "var(--primary)",
+    detail: "当前停靠单元 · 已关联 3 条原文摘录与 1 条改写笔记。",
+  },
+  {
+    id: "n4",
+    code: "04",
+    title: "页面置换与脏页",
+    status: "待复习",
+    tone: "var(--accent)",
+    detail: "上次试答漏掉修改位（Dirty Bit）写回判断 · 已排入今日复习。",
+  },
+] as const;
+
+export function WorkflowVisual({
+  step,
+  onStepChange,
+  highlightFromTrain = false,
+}: {
+  step: StepKey;
+  onStepChange?: (next: StepKey, fromTrain?: boolean) => void;
+  highlightFromTrain?: boolean;
+}) {
+  const [selectedNode, setSelectedNode] = useState<string>("n3");
+  const [revised, setRevised] = useState(false);
+
+  const activeNode = ORGANIZE_NODES.find((n) => n.id === selectedNode) ?? ORGANIZE_NODES[2];
+
   if (step === "organize") {
     return (
       <div className="flex flex-col gap-5">
@@ -8,10 +59,10 @@ export function WorkflowVisual({ step }: { step: StepKey }) {
           <span className="font-semibold" style={{ color: "var(--ink)" }}>
             知识结构图 · 操作系统：虚拟内存
           </span>
-          <span style={{ color: "var(--ink-muted)" }}>4 个单元</span>
+          <span style={{ color: "var(--ink-muted)" }}>点击节点查看单元状态</span>
         </div>
 
-        {/* Clean SVG Knowledge Dependency Graph */}
+        {/* Clean Interactive SVG Knowledge Dependency Graph */}
         <div
           className="hidden sm:block rounded-[12px] border p-4"
           style={{ backgroundColor: "var(--surface-subtle)", borderColor: "var(--border)" }}
@@ -37,30 +88,66 @@ export function WorkflowVisual({ step }: { step: StepKey }) {
             <path d="M243 80 V116 H360" fill="none" stroke="var(--border-strong)" strokeWidth="1.4" strokeDasharray="4 4" markerEnd="url(#wf-arrow)" />
 
             {/* Node 1 */}
-            <g>
-              <rect x="8" y="24" width="118" height="56" rx="10" fill="var(--surface)" stroke="var(--border-strong)" strokeWidth="1.2" />
+            <g className="cursor-pointer" onClick={() => setSelectedNode("n1")}>
+              <rect
+                x="8"
+                y="24"
+                width="118"
+                height="56"
+                rx="10"
+                fill="var(--surface)"
+                stroke={selectedNode === "n1" ? "var(--primary)" : "var(--border-strong)"}
+                strokeWidth={selectedNode === "n1" ? "2" : "1.2"}
+              />
               <text x="20" y="47" fill="var(--ink)" fontSize="13" fontWeight="600">01 地址空间</text>
               <text x="20" y="66" fill="var(--verified)" fontSize="12">已验证</text>
             </g>
 
             {/* Node 2 */}
-            <g>
-              <rect x="178" y="24" width="134" height="56" rx="10" fill="var(--surface)" stroke="var(--border-strong)" strokeWidth="1.2" />
+            <g className="cursor-pointer" onClick={() => setSelectedNode("n2")}>
+              <rect
+                x="178"
+                y="24"
+                width="134"
+                height="56"
+                rx="10"
+                fill="var(--surface)"
+                stroke={selectedNode === "n2" ? "var(--primary)" : "var(--border-strong)"}
+                strokeWidth={selectedNode === "n2" ? "2" : "1.2"}
+              />
               <text x="190" y="47" fill="var(--ink)" fontSize="13" fontWeight="600">02 TLB 与页表</text>
               <text x="190" y="66" fill="var(--ink-secondary)" fontSize="12">前置概念 · 已读</text>
             </g>
 
-            {/* Node 3 (Current active node) */}
-            <g>
-              <rect x="364" y="24" width="186" height="56" rx="10" fill="var(--surface)" stroke="var(--primary)" strokeWidth="1.8" />
+            {/* Node 3 */}
+            <g className="cursor-pointer" onClick={() => setSelectedNode("n3")}>
+              <rect
+                x="364"
+                y="24"
+                width="186"
+                height="56"
+                rx="10"
+                fill="var(--surface)"
+                stroke={selectedNode === "n3" ? "var(--primary)" : "var(--border-strong)"}
+                strokeWidth={selectedNode === "n3" ? "2" : "1.2"}
+              />
               <circle cx="378" cy="43" r="3.5" fill="var(--primary)" />
               <text x="388" y="47" fill="var(--ink)" fontSize="13" fontWeight="700">03 缺页异常处理</text>
               <text x="378" y="66" fill="var(--primary)" fontSize="12" fontWeight="500">学到这里 · 3 条摘录</text>
             </g>
 
-            {/* Node 4 (Weakness / next) */}
-            <g>
-              <rect x="364" y="92" width="186" height="48" rx="10" fill="var(--surface)" stroke="var(--border-strong)" strokeWidth="1.2" />
+            {/* Node 4 */}
+            <g className="cursor-pointer" onClick={() => setSelectedNode("n4")}>
+              <rect
+                x="364"
+                y="92"
+                width="186"
+                height="48"
+                rx="10"
+                fill="var(--surface)"
+                stroke={selectedNode === "n4" ? "var(--accent)" : "var(--border-strong)"}
+                strokeWidth={selectedNode === "n4" ? "2" : "1.2"}
+              />
               <circle cx="378" cy="116" r="3.5" fill="var(--accent)" />
               <text x="388" y="120" fill="var(--ink)" fontSize="13" fontWeight="600">04 页面置换与脏页</text>
               <text x="514" y="120" fill="var(--accent)" fontSize="12" fontWeight="500">待补</text>
@@ -68,23 +155,32 @@ export function WorkflowVisual({ step }: { step: StepKey }) {
           </svg>
         </div>
 
-        <ol className="sm:hidden space-y-3 text-[14px]">
-          {[
-            ["地址空间", "已验证"],
-            ["TLB 与页表", "已读"],
-            ["缺页异常处理", "学到这里 · 3 条摘录"],
-            ["页面置换与脏页", "待复习"],
-          ].map(([title, status], index) => (
-            <li key={title} aria-current={index === 2 ? "step" : undefined}
-              className="flex flex-wrap items-baseline justify-between gap-x-3 rounded-[10px] border p-3 aria-[current=step]:border-[var(--primary)] aria-[current=step]:bg-[var(--surface-subtle)]">
-              <strong>0{index + 1}　{title}</strong>
-              <span className="text-[var(--primary)]">{status}</span>
-            </li>
-          ))}
+        <ol className="sm:hidden m-0 p-0 list-none space-y-2.5 text-[14px]">
+          {ORGANIZE_NODES.map((node) => {
+            const active = node.id === selectedNode;
+            return (
+              <li key={node.id}>
+                <button
+                  type="button"
+                  onClick={() => setSelectedNode(node.id)}
+                  className="w-full min-h-[44px] flex flex-wrap items-baseline justify-between gap-x-3 rounded-[10px] border p-3 text-left cursor-pointer"
+                  style={{
+                    borderColor: active ? "var(--primary)" : "var(--border)",
+                    backgroundColor: active ? "var(--surface-subtle)" : "var(--surface)",
+                  }}
+                >
+                  <strong style={{ color: "var(--ink)" }}>
+                    {node.code}　{node.title}
+                  </strong>
+                  <span style={{ color: node.tone }}>{node.status}</span>
+                </button>
+              </li>
+            );
+          })}
         </ol>
 
-        <div className="flex items-center justify-between gap-4 text-[14px]" style={{ color: "var(--ink-muted)" }}>
-          <span>学完页表，再看缺页处理和页面置换</span>
+        <div className="flex items-center justify-between gap-4 text-[14px]" style={{ color: "var(--ink-secondary)" }}>
+          <span>{activeNode.detail}</span>
           <span className="shrink-0 font-medium" style={{ color: "var(--verified)" }}>
             本机阅读
           </span>
@@ -198,33 +294,78 @@ export function WorkflowVisual({ step }: { step: StepKey }) {
             题目：当物理内存已没有空闲页框时，缺页处理流程会多出哪两个关键判断？
           </p>
           <p className="m-0 pt-2.5 border-t text-[14px]" style={{ borderColor: "var(--border)", color: "var(--ink-secondary)" }}>
-            我的作答：通过 LRU 算法淘汰最久未使用的页面，然后把目标页面载入该物理页框。
+            {revised ? (
+              <>
+                补全后作答：先通过 LRU 算法选中淘汰页，再<strong style={{ color: "var(--ink)" }}>检查其修改位（Dirty Bit），若已修改则先写回外存</strong>，最后载入目标页面。
+              </>
+            ) : (
+              "我的作答：通过 LRU 算法淘汰最久未使用的页面，然后把目标页面载入该物理页框。"
+            )}
           </p>
         </div>
 
-        {/* Diagnostic Agent Pinpoint Card */}
+        {/* Diagnostic Agent Pinpoint Card with interactive revise-and-verify toggle */}
         <div
           className="rounded-[10px] border p-4 flex flex-col gap-2"
           style={{
             backgroundColor: "var(--surface)",
             borderColor: "var(--border)",
             borderLeftWidth: "3px",
-            borderLeftColor: "var(--accent)",
+            borderLeftColor: revised ? "var(--verified)" : "var(--accent)",
           }}
         >
           <div className="flex items-center justify-between gap-3 text-[14px]">
-            <span className="font-semibold" style={{ color: "var(--accent)" }}>
-              你漏掉了一个关键条件
+            <span className="font-semibold" style={{ color: revised ? "var(--verified)" : "var(--accent)" }}>
+              {revised ? "边界补齐 · 教练复核通过" : "你漏掉了一个关键条件"}
+            </span>
+            <span className="text-[13px]" style={{ color: "var(--ink-muted)" }}>
+              教练点评示意
             </span>
           </div>
           <p className="m-0 text-[14px]" style={{ color: "var(--ink)" }}>
-            你答对了页面置换这一步。覆盖之前还要检查<strong>修改位（Dirty Bit）</strong>。如果页面改过，就得先写回外存。
+            {revised ? (
+              <>
+                置换选择和<strong>脏页写回判断</strong>都答全了。这次复核证据已记入学习记录，下次间隔延后至 <strong>4 天后</strong>再检。
+              </>
+            ) : (
+              <>
+                你答对了页面置换这一步。覆盖之前还要检查<strong>修改位（Dirty Bit）</strong>：如果页面被改过，必须先写回外存再覆盖。
+              </>
+            )}
           </p>
-          <div className="pt-2 border-t flex items-center justify-between gap-3 text-[14px]" style={{ borderColor: "var(--border)" }}>
-            <span style={{ color: "var(--ink-muted)" }}>下次练习，先判断是否需要写回。</span>
-            <span className="shrink-0 text-[13px] font-medium" style={{ color: "var(--ink-secondary)" }}>
-              教练点评示意
-            </span>
+          <div
+            className="pt-2.5 border-t flex flex-wrap items-center justify-between gap-3 text-[13px]"
+            style={{ borderColor: "var(--border)" }}
+          >
+            <button
+              type="button"
+              onClick={() => setRevised((v) => !v)}
+              className="inline-flex items-center gap-1.5 min-h-[36px] font-semibold cursor-pointer hover:underline bg-transparent border-0 p-0"
+              style={{ color: revised ? "var(--ink-secondary)" : "var(--primary)" }}
+            >
+              {revised ? (
+                <>
+                  <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>切回漏答态</span>
+                </>
+              ) : (
+                <>
+                  <span>补上「修改位」判断，看复核</span>
+                  <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                </>
+              )}
+            </button>
+            {onStepChange && (
+              <button
+                type="button"
+                onClick={() => onStepChange("review", true)}
+                className="inline-flex items-center gap-1 min-h-[36px] font-medium cursor-pointer hover:underline bg-transparent border-0 p-0"
+                style={{ color: "var(--ink-secondary)" }}
+              >
+                <span>看它如何排进复习队列</span>
+                <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -274,7 +415,19 @@ export function WorkflowVisual({ step }: { step: StepKey }) {
         className="rounded-[12px] border p-4 divide-y"
         style={{ backgroundColor: "var(--surface-subtle)", borderColor: "var(--border)" }}
       >
-        <div className="pb-3 flex items-center justify-between gap-4">
+        <div
+          className="pb-3 flex items-center justify-between gap-4 rounded-[8px] transition-colors"
+          style={
+            highlightFromTrain
+              ? {
+                  backgroundColor: "var(--surface)",
+                  borderLeft: "3px solid var(--accent)",
+                  padding: "10px 12px",
+                  marginBottom: "8px",
+                }
+              : undefined
+          }
+        >
           <div className="flex items-center gap-3 min-w-0">
             <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: "var(--accent)" }} />
             <div className="min-w-0">
@@ -282,7 +435,7 @@ export function WorkflowVisual({ step }: { step: StepKey }) {
                 缺页置换与脏页写回边界
               </div>
               <div className="text-[13px]" style={{ color: "var(--ink-muted)" }}>
-                上次漏答，提前复习
+                {highlightFromTrain ? "来自刚才漏答的「修改位」条件 · 自动提前排期" : "上次漏答，提前复习"}
               </div>
             </div>
           </div>
