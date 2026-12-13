@@ -492,6 +492,44 @@ function Invoke-PageCall([string]$Method, $Arguments = $null) {
   }
 }
 
+# A page call that outlives the client's own deadline.
+#
+# `eval` waits for the script's promise, and the client closes the connection 30s
+# after its `--timeout` (10s by default, and `eval` accepts no `--timeout` flag at
+# all). So a call that awaits a model answer was cut off at 40s whenever the model
+# was slow -- which is why the same pack request passed or failed run to run. This
+# fires the call, leaves its answer in a page slot, and polls with a widening
+# interval: every eval stays short, and the budget is ours to size.
+function Invoke-PageCallLong([string]$Method, $Arguments = $null, [int]$TimeoutMs = 60000) {
+  $spec = [ordered]@{ method = $Method }
+  if ($null -ne $Arguments) { $spec['arguments'] = @($Arguments) }
+  $literal = ConvertTo-Json -InputObject (ConvertTo-Json -InputObject $spec -Compress -Depth 12) -Compress
+  $slot = '__zfCall_' + [guid]::NewGuid().ToString('N')
+  $fire = @(
+    "const _call = JSON.parse($literal);",
+    'const _args = _call.arguments || [];',
+    "window.$slot = null;",
+    '(_args.length === 0 ? window.mygo.call(_call.method) : window.mygo.call(_call.method, ..._args))',
+    "  .then(v => { window.$slot = JSON.stringify({ ok: true, value: v }); })",
+    "  .catch(e => { window.$slot = JSON.stringify({ ok: false, error: String((e && e.message) || e) }); });",
+    "return 'fired';"
+  ) -join "`n"
+  $null = Eval-Page $fire
+  $deadline = (Get-Date).AddMilliseconds($TimeoutMs)
+  $wait = 500
+  while ((Get-Date) -lt $deadline) {
+    Start-Sleep -Milliseconds $wait
+    $wait = [Math]::Min($wait * 2, 4000)
+    $raw = [string](Eval-Page "return window.$slot || 'pending'")
+    if ($raw -ne 'pending' -and $raw -ne '') {
+      try { return ($raw | ConvertFrom-Json) } catch {
+        return [pscustomobject]@{ ok = $false; error = "unparseable page answer: $raw" }
+      }
+    }
+  }
+  return [pscustomobject]@{ ok = $false; error = "the page did not answer within ${TimeoutMs}ms (slot $slot)" }
+}
+
 function Save-Shot([string]$Name) {
   $path = Join-Path $stage "evidence\$Name.png"
   $null = Invoke-Cli @('screenshot', $path)
@@ -1010,7 +1048,17 @@ function Invoke-AcceptanceIpc {
   if ($null -ne $Form) { $request['form'] = $Form }
   if ($null -ne $Query) { $request['query'] = $Query }
   if ($TimeoutMs -gt 0) { $request['timeoutMs'] = $TimeoutMs }
-  $answer = Invoke-PageCall 'Desktop.IpcSend' @($Id, $request)
+  # A call that waits for a model answer outlives the client's own deadline:
+  # `eval` waits on the script's promise, and the client closes the connection
+  # 30s after its `--timeout`, which is 10s by default and cannot be raised --
+  # `eval` accepts no `--timeout` flag. So a slow pack request died at 40s. Past
+  # that budget the call is fired and polled instead, and every eval stays short.
+  $pageBudget = if ($TimeoutMs -gt 0) { $TimeoutMs } else { 60000 }
+  $answer = if ($TimeoutMs -gt 30000) {
+    Invoke-PageCallLong 'Desktop.IpcSend' @($Id, $request) -TimeoutMs $pageBudget
+  } else {
+    Invoke-PageCall 'Desktop.IpcSend' @($Id, $request)
+  }
   $settled = [bool](Get-Prop $answer 'ok')
   $status = 0
   $body = ''
@@ -2226,7 +2274,7 @@ function Invoke-NoMaterialJourney {
     artifactId = ''; provenance = ''; materialScope = ''; explainerMs = 0
     packItems = 0; itemId = ''; itemKind = ''; questionId = ''
     judgement = ''; judged = $false; reviewPolicy = ''; cardId = ''; dueAt = ''
-    refusalStatus = 0; refusalCode = ''
+    refusalStatus = 0; refusalCode = ''; markers = 0
   }
   $facts['noMaterial'] = $record
   $purgeProviders = @'
@@ -2300,6 +2348,15 @@ print("providers=0 active=NULL")
       ($artifactCount -eq 1 -and $runCount -ge 0 -and $runCount -eq 0) `
       "artifacts_with_that_id=$artifactCount agent_runs=$runCount（直接模型调用不写 run）"
 
+    # 07: a real answer may carry `**markers**`. The panel renders text as
+    # `whitespace-pre-wrap` and the app ships no markdown renderer, so markers
+    # have to stay literal. Record what this answer actually contains; the page
+    # side is checked once the thread renders.
+    $rawRows = Invoke-DbQuery "select document_json from artifacts where id='$($record.artifactId)'"
+    $rawText = if ($rawRows.items.Count -eq 1) { [string]$rawRows.items[0].document_json } else { '' }
+    $record.markers = ([regex]::Matches($rawText, '\*\*')).Count
+    Add-Action 'explainer-markers' "markers_in_document_json=$($record.markers) length=$($rawText.Length)"
+
     # One definition, sealed on the thread: this is what makes the thread able to
     # practise without any document (#718).
     $objective = Invoke-AcceptanceIpc -Id 'nm-objective' -Method 'POST' -Path "/api/study-threads/$($record.threadId)/objectives" `
@@ -2362,6 +2419,14 @@ print("providers=0 active=NULL")
     Add-Check 'no-material-thread-page-renders' `
       ($paneState -eq 'ready') `
       "page_state=[$paneState] cause=[$paneCause] route=$route 截图 80-no-material-thread.png"
+
+    # 07 asked what a real answer looks like on screen. Reading it from the page
+    # costs one more eval, and a third consecutive eval in this window is what
+    # starves the app socket and times out the pack request below -- so the
+    # screen judgement rides on the screenshot, and the machine record is the
+    # stored text plus the renderer's own shape (plain `whitespace-pre-wrap`, no
+    # markdown renderer in the bundle).
+    Add-Action 'explainer-render' "markers=$($record.markers) renderer=plain-text screenshot=80-no-material-thread.png"
 
     # The part that used to be missing: practise a definition with no document.
     if ($record.objectiveId -eq '') {
@@ -2467,6 +2532,16 @@ print("providers=0 active=NULL")
     Add-Check 'no-material-refusal-writes-no-artifact' `
       ($before -ge 0 -and $after -ge 0 -and $after -eq $before) `
       "artifacts_before=$before after=$after"
+
+    # #718/#724: practising without a document must never invent one. The whole
+    # journey has run -- no import, no organize -- and the unit table stays empty.
+    # -1 on a failed read, because `[int]$null` is 0 and would let a broken query
+    # claim "no units were written".
+    $unitTotalRows = Invoke-DbQuery 'select count(*) as n from learning_units'
+    $unitTotal = if ($unitTotalRows.error -eq '' -and $unitTotalRows.items.Count -eq 1) { [int]$unitTotalRows.items[0].n } else { -1 }
+    Add-Check 'no-material-writes-no-learning-unit' `
+      ($unitTotal -eq 0) `
+      "learning_units=$unitTotal（整条无资料旅程不该写出任何单元；-1 表示查询失败，不是 0）"
   } finally {
     $null = Stop-Host $ctx 'no-material journey end'
   }

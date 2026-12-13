@@ -235,22 +235,25 @@ def _write_practice_question(
     contract is repeated here (§5); this handler only maps a refusal into the tool
     code the model can act on.
 
-    The question is bound to the run's authorized material: a question stored
-    against a unit this run was not approved for would be usable outside its scope.
+    When the run has authorized material the question is bound to that unit: a
+    question stored against a unit this run was not approved for would be usable
+    outside its scope. A run with no material is the other case, and not a
+    refusal -- a thread can be started from a topic alone (#724), and a coach that
+    cannot write one there hands the learner a thread it cannot practise in. That
+    question is stored unbound (``learning_unit_id IS NULL``), the same shape an
+    objective-backed pack item writes, so it points at no unit rather than at one
+    the run never saw.
     """
     material = context.authorized_material
-    if material is None:
-        raise ToolNotAllowed(
-            "a practice question needs the run's authorized learning material",
-            detail={"reason": "outside_read_scope", "argument": "practiceQuestion"},
-        )
+    unit_id = material.learning_unit_id if material is not None else None
+    revision_id = material.content_revision_id if material is not None else None
     try:
         return coach_question_service.create_coach_question_in_connection(
             context.connection,
             question_type=str(practice_question.get("type") or ""),
             stem=str(practice_question.get("stem") or ""),
-            learning_unit_id=material.learning_unit_id,
-            content_revision_id=material.content_revision_id,
+            learning_unit_id=unit_id,
+            content_revision_id=revision_id,
             options=list(practice_question.get("options") or []),
             correct_keys=list(practice_question.get("correctKeys") or []),
             reference_points=str(practice_question.get("referencePoints") or ""),
