@@ -18,14 +18,14 @@
     "RUF002",
     "RUF003"
   ],
-  "config_sha256": "7e41350a312bab1c3fcaae2807bac06c71578bb7e6ead0871fc46a9c85a1a61a",
+  "config_sha256": "58d7b4895c52c0460c6d590e2ae5d9ac7625f4ccaf6dde6fbb23758d6b55944b",
   "files": {
     "app/api/activities.py": {
       "E501": 5
     },
     "app/api/agent.py": {
       "B008": 1,
-      "E501": 24
+      "E501": 20
     },
     "app/api/agent_drafts.py": {
       "E501": 1
@@ -409,7 +409,7 @@
       "E501": 25
     },
     "app/services/goal_objective_service.py": {
-      "E501": 36,
+      "E501": 34,
       "I001": 1,
       "SIM117": 3
     },
@@ -422,7 +422,7 @@
       "I001": 1
     },
     "app/services/interactive_explainer_service.py": {
-      "E501": 24,
+      "E501": 17,
       "SIM118": 2
     },
     "app/services/learning_loop_projection_service.py": {
@@ -531,7 +531,7 @@
     },
     "app/services/study_thread_coach_review.py": {
       "ARG001": 2,
-      "E501": 12
+      "E501": 10
     },
     "app/services/study_thread_coaching.py": {
       "E501": 2
@@ -543,10 +543,7 @@
       "E501": 2
     },
     "app/services/study_thread_pack_items.py": {
-      "E501": 13
-    },
-    "app/services/study_thread_practice_pack.py": {
-      "E501": 2
+      "E501": 10
     },
     "app/services/study_thread_scope.py": {
       "E501": 3
