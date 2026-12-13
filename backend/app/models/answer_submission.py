@@ -37,13 +37,14 @@ ACTION_ANSWER = "answer"
 ACTION_SKIP = "skip"
 ACTION_UNKNOWN_DECLARED = "unknown_declared"
 SubmissionAction = Literal["answer", "skip", "unknown_declared"]
+DeclaredObservationKind = Literal["skip", "unknown_declared"]
 SUBMISSION_ACTIONS: frozenset[str] = frozenset(
     {ACTION_ANSWER, ACTION_SKIP, ACTION_UNKNOWN_DECLARED}
 )
 DECLARED_SUBMISSION_ACTIONS: frozenset[str] = frozenset(
     {ACTION_SKIP, ACTION_UNKNOWN_DECLARED}
 )
-DECLARED_OBSERVATION_KIND: dict[str, str] = {
+DECLARED_OBSERVATION_KIND: dict[str, DeclaredObservationKind] = {
     ACTION_SKIP: "skip",
     ACTION_UNKNOWN_DECLARED: "unknown_declared",
 }

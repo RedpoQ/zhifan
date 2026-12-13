@@ -396,7 +396,9 @@ def observation_context(snapshot: dict[str, Any], *, legacy: bool, familiar: boo
     }
 
 
-def declared_observation(context: dict[str, Any], action: str) -> dict[str, Any]:
+def declared_observation(
+    context: CapturedObservationContext, action: str
+) -> CapturedObservationContext:
     """Record a declared limit instead of a measurement.
 
     ``skip`` and ``unknown_declared`` are the two honest non-performance
@@ -404,13 +406,12 @@ def declared_observation(context: dict[str, Any], action: str) -> dict[str, Any]
     identity belongs to this Attempt. They differ only in which limit the
     learner stated, and neither is a failure or evidence of mastery.
     """
-    return {
-        **context,
-        "observationKind": DECLARED_OBSERVATION_KIND[action],
-        "criterionApplicable": False,
-        "scorer": {"identity": None, "version": None},
-        "evaluationCriterion": "not_applicable",
-    }
+    declared: CapturedObservationContext = {**context}
+    declared["observationKind"] = DECLARED_OBSERVATION_KIND[action]
+    declared["criterionApplicable"] = False
+    declared["scorer"] = {"identity": None, "version": None}
+    declared["evaluationCriterion"] = "not_applicable"
+    return declared
 
 
 def upgrade_observation_context(context: dict[str, Any]) -> dict[str, Any]:
