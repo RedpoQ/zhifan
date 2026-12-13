@@ -946,6 +946,11 @@ fi
 
 if [ ${#STEP_TIMINGS[@]} -gt 0 ]; then
   printf '== timing\n'
+  if [ "$BACKEND_JOBS" -le 1 ]; then
+    printf '   backend: serial (BACKEND_JOBS=1)\n'
+  else
+    printf '   backend: parallel -n %s --dist loadfile\n' "$BACKEND_JOBS"
+  fi
   printf '   %s\n' "${STEP_TIMINGS[@]}"
 fi
 echo "PASS: mode=$MODE log=$LOG"
