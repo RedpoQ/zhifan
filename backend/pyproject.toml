@@ -47,6 +47,10 @@ ignore = ["RUF001", "RUF002", "RUF003"]
 combine-as-imports = true
 
 [tool.ruff.lint.per-file-ignores]
+# Migrations are immutable: each applied step's ledger row stores the sha256 of
+# the module bytes, so reordering imports here makes every existing database
+# refuse to start (LedgerDrift). The ledger wins; formatting must not touch them.
+"**/app/storage/migrations/*.py" = ["I001"]
 "app/services/agent/learning_context.py" = ["E402", "I001", "PLC0414"]
 "app/services/document_ingestion.py" = ["PLC0414"]
 "app/services/interactive_explainer_service.py" = ["PLC0414"]
