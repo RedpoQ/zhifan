@@ -9,9 +9,15 @@ Extracted from ``learning_context`` when that module outgrew its file-size budge
 * each group is bounded by a stated character count and reports the exact
   ``omitted`` number it could not send.
 
-The ``GoalContext`` / ``MaterialContext`` inputs are read by attribute only, so
-this module takes no runtime dependency on ``learning_context`` and the two
-cannot form an import cycle (G6).
+The two study-thread facts (#743) - the open question and whether a review is due
+- are read from the thread bundle, which is the Agent's one agreed read of that
+owner (`docs/architecture/STUDY_THREAD_AGENT_READ_CONTRACT.md`). The due answer
+there is ``study_thread_due_review.due_review_for_thread``'s, so no calendar and
+no card ordering happens here.
+
+The ``GoalContext`` / ``MaterialContext`` / ``ThreadContext`` inputs are read by
+attribute only, so this module takes no runtime dependency on ``learning_context``
+and the two cannot form an import cycle (G6).
 """
 
 from __future__ import annotations
@@ -29,11 +35,16 @@ from app.services import (
     note_service,
     review_session_service,
 )
+from app.services.agent import thread_submission
 from app.storage import get_readonly_connection
 from app.storage import repositories as storage_repositories
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
-    from app.services.agent.learning_context import GoalContext, MaterialContext
+    from app.services.agent.learning_context import (
+        GoalContext,
+        MaterialContext,
+        ThreadContext,
+    )
 
 #: The snapshot window's item count. It lives with the helpers that default to it
 #: so they carry no dependency on the caller's module; ``MAX_SNAPSHOT_ITEMS`` is
@@ -54,6 +65,12 @@ SNAPSHOT_READ_WINDOW = 200
 #: Explicit "this fact is not provided" state. It is never rendered as 0 or empty.
 NOT_PROVIDED = "not_provided"
 DUE_NOT_PROVIDED_REASON = "owned_by_overview_local_calendar"
+THREAD_DUE_SOURCE = "app.services.study_thread_bundle (due_review_for_thread)"
+ACTIVE_CHALLENGE_SOURCE = (
+    "app.services.study_thread_challenge_projection.challenge_dict"
+)
+MAX_ACTIVE_STEM_CHARS = thread_submission.MAX_SUBMISSION_PROMPT_CHARS
+STEM_TRUNCATION_MARK = thread_submission.PROMPT_TRUNCATION_MARK
 
 
 def bounded_mapping(
@@ -116,14 +133,17 @@ def resolve_learning_state(
     goal: GoalContext | None,
     material: MaterialContext | None,
     as_of: str,
+    thread: ThreadContext | None = None,
 ) -> dict[str, object]:
     """Build a bounded, read-only projection from the existing domain readers.
 
     Ownership notes (docs/ARCHITECTURE_CONTRACT.md §5): this function **projects**
     facts and never decides them. Weaknesses come from the live owner
-    (``weakness_items`` via ``list_current_weakness_items``); whether a review is
-    *due* is decided by the Overview's local-calendar rule, which has no backend
-    owner, so it is explicitly ``not_provided`` here and no date is compared.
+    (``weakness_items`` via ``list_current_weakness_items``); the open challenge
+    and the due answer come from the thread bundle, which carries the challenge
+    owner's pre-answer card and ``due_review_for_thread``'s own answer. A context
+    with no thread states both as ``not_provided``: the backend has no thread's
+    due rule to quote, and the Overview's local-calendar bucket stays its owner.
     """
     now = as_of
     goal_detail = goal_intent_service.get_goal(goal.id, db_path=db_path) if goal else None
@@ -224,9 +244,7 @@ def resolve_learning_state(
     review = {
         "source": "review_session_service.list_schedules/get_session",
         "timestamp": now,
-        # Due-ness is owned by the Overview (local calendar day, ``scheduled``
-        # only). The backend has no such projection, so it is not guessed here.
-        "due": {"state": NOT_PROVIDED, "reason": DUE_NOT_PROVIDED_REASON},
+        "due": thread_due(thread, now=now),
         "windowFull": window_full,
         "lastSelfAssessment": None if latest_assessment is None else {
             "value": latest_assessment["selfAssessment"],
@@ -250,6 +268,7 @@ def resolve_learning_state(
         ], MAX_SNAPSHOT_REVIEW_CHARS - 400, "复习排期"),
     }
     observed["review"] = review
+    observed["activeChallenge"] = active_challenge(thread)
 
     notes_result = note_service.list_notes(db_path=db_path, limit=SNAPSHOT_READ_WINDOW)
     notes: list[dict[str, object]] = []
@@ -315,6 +334,76 @@ def resolve_learning_state(
 
 
 WEAKNESS_SOURCE = "storage.repositories.list_current_weakness_items"
+
+
+def thread_due(thread: ThreadContext | None, *, now: str) -> dict[str, object]:
+    """The thread's due answer, or an explicit ``not_provided`` without a thread.
+
+    ``dueReviewCount`` and ``nextDueAt`` are ``due_review_for_thread``'s own field
+    names, copied as the thread bundle carries them. ``earliestDueAt`` is the
+    first of that owner's ``dueItems``, which arrive ordered by due time - so no
+    date is compared and nothing is re-sorted here. ``nextDueAt`` is that owner's
+    next FSRS card and is a different fact from ``nextScheduledAt``, which the
+    review-session owner schedules.
+    """
+
+    facts = None if thread is None else thread.due_review
+    if facts is None:
+        return {"state": NOT_PROVIDED, "reason": DUE_NOT_PROVIDED_REASON}
+    items = facts.get("dueItems")
+    earliest = items[0] if isinstance(items, list) and items else None
+    return {
+        "source": THREAD_DUE_SOURCE,
+        "timestamp": now,
+        "dueReviewCount": facts.get("dueReviewCount"),
+        "earliestDueAt": (
+            earliest.get("dueAt") if isinstance(earliest, Mapping) else None
+        ),
+        "nextDueAt": facts.get("nextDueAt"),
+    }
+
+
+def active_challenge(thread: ThreadContext | None) -> dict[str, object] | None:
+    """The question the learner is on, or ``None`` when the thread has none.
+
+    The card is the challenge owner's pre-answer projection, so its fields are
+    listed one by one: the prompt, its interaction mode, the declared options and
+    the frozen question id. The correct keys live on the question row and are not
+    copied here, which is what makes the open card safe to send before the
+    learner answers.
+
+    A context without a thread says ``not_provided`` rather than ``None``: "no
+    thread is in scope" and "this thread has no open question" are different
+    facts, and a coach must not read one as the other.
+    """
+
+    if thread is None:
+        return {"state": NOT_PROVIDED, "reason": "requires_study_thread"}
+    card = thread.active_challenge
+    if card is None:
+        return None
+    return {
+        "source": ACTIVE_CHALLENGE_SOURCE,
+        "timestamp": card.get("createdAt"),
+        "challengeId": card.get("id"),
+        "promptId": card.get("promptId"),
+        "reviewSessionId": card.get("reviewSessionId"),
+        "state": card.get("state"),
+        "stem": _bounded_stem(card.get("promptBody")),
+        "interaction": card.get("interaction"),
+        "practiceQuestionId": card.get("practiceQuestionId"),
+        "practiceChoice": card.get("practiceChoice"),
+    }
+
+
+def _bounded_stem(body: object) -> str | None:
+    """The question text as one run may send it, with the cut stated in the text."""
+
+    if not isinstance(body, str):
+        return None
+    if len(body) <= MAX_ACTIVE_STEM_CHARS:
+        return body
+    return body[:MAX_ACTIVE_STEM_CHARS] + STEM_TRUNCATION_MARK
 
 
 @dataclass(frozen=True, slots=True)
@@ -383,8 +472,10 @@ _bounded_mapping = bounded_mapping
 _bounded_records = bounded_records
 
 __all__ = [
+    "ACTIVE_CHALLENGE_SOURCE",
     "DEFAULT_MAX_ITEMS",
     "DUE_NOT_PROVIDED_REASON",
+    "MAX_ACTIVE_STEM_CHARS",
     "MAX_SNAPSHOT_GOAL_CHARS",
     "MAX_SNAPSHOT_ITEMS",
     "MAX_SNAPSHOT_JUDGMENT_CHARS",
@@ -393,10 +484,14 @@ __all__ = [
     "MAX_SNAPSHOT_WEAKNESS_CHARS",
     "NOT_PROVIDED",
     "SNAPSHOT_READ_WINDOW",
+    "STEM_TRUNCATION_MARK",
+    "THREAD_DUE_SOURCE",
     "WEAKNESS_SOURCE",
     "UnitWeaknesses",
+    "active_challenge",
     "bounded_mapping",
     "bounded_records",
     "resolve_learning_state",
+    "thread_due",
     "unit_weaknesses",
 ]

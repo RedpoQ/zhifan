@@ -1,6 +1,6 @@
 # 技术与产品决策记录
 
-更新：2026-11-22（文档治理：仅补阅读规则与一处被追问的旧决定标注；未改写任何历史条目）；2026-11-28 仅补 2026-11-12 条状态追问的裁决结果指针，历史条目正文仍未改写；2026-11-30 追加一条产品主线裁决（`ADR-ai-native-single-track`）；2026-12-04 追加一条存储锁模式裁决（#421 启用 WAL）；同日追加旧路由处置表（#159 收口）；2026-12-05 追加 #159 收口第二段：6 条裸别名路由直接删除（上表对应 6 行处置同步改为已删除）。
+更新：2026-12-13 追加 #743 裁决（到期投影的所有者与线程作用域；当前题取作答前投影）；2026-11-22（文档治理：仅补阅读规则与一处被追问的旧决定标注；未改写任何历史条目）；2026-11-28 仅补 2026-11-12 条状态追问的裁决结果指针，历史条目正文仍未改写；2026-11-30 追加一条产品主线裁决（`ADR-ai-native-single-track`）；2026-12-04 追加一条存储锁模式裁决（#421 启用 WAL）；同日追加旧路由处置表（#159 收口）；2026-12-05 追加 #159 收口第二段：6 条裸别名路由直接删除（上表对应 6 行处置同步改为已删除）。
 
 **怎么读**：本文件是追加式历史，**后条可以取代前条的结论**，但旧条原文不改写（要知道某条是否失效，往下找是否已有新条）。
 更长的技术取舍另见 [decisions/](decisions/)（ADR）；单次实现细节留在 Git commit / PR，不进本文件。
@@ -1669,3 +1669,15 @@ Question 绑到目标版本；换境题/闭卷自查对无资料目标的 409 �
 按 v8 提前实施「今天 / 资料 / 练习 / 笔记」。展开侧栏保留最近在学和底部设置。将目标、导入、章节树移入「资料」，将按资料练习、闭卷回忆、薄弱点和作答记录收进「练习」。已有业务页面和深链继续可用。
 
 首页只读汇总到期卡、手动排期与复习会话。各来源的完成条件保持独立。只有到期卡使用服务端排序连续作答，刷新失败不得重复提交。首页行动复用现有计划，不新增计分或调度规则。约定见 [PRD](PRD.md) §5 和 [UX 基线](UX_BASELINE.md)。
+
+## 2026-12-13 教练看得到「当前未提交的题」与「真实到期」（#743）
+
+[ADR-agent-learning-loop-continuity](decisions/ADR-agent-learning-loop-continuity.md) 第 9 条曾把「到期事实」留成未决：当时后端没有到期投影的所有者，快照因此写死 `review.due = {"state":"not_provided","reason":"owned_by_overview_local_calendar"}`，并要求「谁拥有该投影」先决定。之后 #577/#719 一侧已经有了这个所有者：`study_thread_due_review.due_review_for_thread(conn, thread, now)`，它按线程的 source 单元返回 `dueReviewCount` / `dueItems`（已按到期时间升序）/ `nextDueAt`，并且已经在线程 bundle 里。
+
+决定：
+
+- **到期只按线程投影**。有线程时 `review.due` 给出 `dueReviewCount`、`nextDueAt`（原样透传）与 `earliestDueAt`（取所有者已排好的 `dueItems[0].dueAt`）。Agent 侧不比较日期、不重排、不另算本地日历日；前端 `overview-facts.ts::dueBucketOf` 的「今天到期」分桶仍是它自己的规则。没有线程的上下文（只有目标或资料）保持原来的 `not_provided` 形态，因为它没有可引用的线程所有者。
+- **当前题来自题目所有者的作答前投影**。线程 bundle 的 `activeChallenge`（`study_thread_challenge_projection.challenge_dict`）原样进入 `observed.activeChallenge`：题面、交互模式、声明选项、冻结题号，不含任何正确键；题面按既有 600 字预算截断并带上截断标记。没有未提交题时是 `null`，没有线程时是 `not_provided`——两者不能互相冒充。
+- **读取仍只有一条线程读入口**。两个事实都从 `study_thread_service.get_thread_bundle` 的既有返回里取，经 `ThreadContext` 的非 wire 字段（`activeChallenge` / `dueReview`）交给学习状态投影；不为它新增第二条 Agent 侧线程读表，也不新增缓存或后台投影。
+
+不做/边界：不改 FSRS、不改复习排序、不改前端到期分桶；`nextScheduledAt`（复习会话排期）与 `review.due.nextDueAt`（FSRS 卡片的下一张到期）是两个不同事实，各自由自己的所有者给出。

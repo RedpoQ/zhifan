@@ -54,9 +54,11 @@ get_thread_bundle(thread_id: str, *, db_path: Path | str, checkpoint_limit: int 
 | 有界经过 | `checkpoints[]`（按 `createdAt`、`id` 倒序取最近 4 条；`learnerQuote`/`evidenceQuote`/`checkpointSummary`/`nextAction` 各截断到 240 字） |
 | 有界作答（#355） | `latestSubmission`（题目与作答引用；题面截断到 600 字；`answerText` 保留首尾共 1 200 字并注明中间省略字数；`hints[].body` 最多 3 条各 240 字；`formalJudgement.result/source`） |
 | 已采纳的讲解建议（#355） | 仅普通续学按本线程最新接受回执及仍可读取、同修订的推荐消息引用回读。与用户填写的 `nextAction` 分开；只说明已采纳，不推断待办、派发或完成。显式作答引用或专项点评不附带。 |
+| 当前未提交的题（#743） | `activeChallenge`（题目所有者 `challenge_dict` 的**作答前**投影：`promptId`、`promptBody`、`interaction`、`state`、`practiceQuestionId`、`practiceChoice`；选项集只含 key/text，不含正确键）。进入学习状态快照的 `observed.activeChallenge`，题面按 `MAX_SUBMISSION_PROMPT_CHARS`（600 字）截断并带上截断标记 |
+| 真实到期（#743） | bundle 顶层 `dueReviewCount`/`dueItems`/`nextDueAt`（`study_thread_due_review.due_review_for_thread` 的返回值）。进入 `observed.review.due`：数量与 `nextDueAt` 原样透传，`earliestDueAt` 取所有者已排好序的 `dueItems[0].dueAt`，Agent 侧不比较日期、不重排 |
 | 作用域校验 | `sourceState.source.documentId/learningUnitId`、`thread.noteId` |
 
-`activeChallenge`、排期与线程到期字段来自 bundle；普通线程投影没有把它们作为对应对象直接带入。范围内「最近一次」的自评或提示与用户指定的提交不是同一回事。专项复盘可按提交引用解析真源；详见 [CURRENT_PRODUCT_SCOPE](../CURRENT_PRODUCT_SCOPE.md)。
+`activeChallenge`、排期与线程到期字段来自 bundle。当前题与到期（#743）由 `learning_state_projection` 投影成 `observed.activeChallenge` 与 `observed.review.due`，并在 `ThreadContext` 上以非 wire 字段携带（`activeChallenge`/`dueReview`）：Agent 侧不为此另开线程读表，快照内容是它与前端面板的唯一发送形态。范围内「最近一次」的自评或提示与用户指定的提交不是同一回事。专项复盘可按提交引用解析真源；详见 [CURRENT_PRODUCT_SCOPE](../CURRENT_PRODUCT_SCOPE.md)。
 
 在线程 bundle 中，`latestSubmission` 是唯一自动带入的作答（#355）：普通线程投影带它，作为 `ThreadContext.submission` 进入 run 的非可信上下文，由 `app/services/agent/thread_submission.py` 投影与渲染。接受条件只有一条：属于本线程、`challengeState == "submitted"`、题目与作答引用和正文都存在；否则状态是 `unavailable`（不发任何原文，也不把 240 字的经过引用当成原答）。点评命令（coach review）用 `include_thread_submission=False` 解析，因为它自己发送精确的作答点评段，两段作答不能争同一个「点评依据」角色。
 
