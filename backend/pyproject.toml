@@ -32,6 +32,9 @@ include = ["app*"]
 
 [tool.pytest.ini_options]
 addopts = "-q"
+markers = [
+    "real_migrations: the case builds or upgrades a database and needs the real migration path, not the copied template",
+]
 testpaths = ["tests"]
 tmp_path_retention_count = 1
 tmp_path_retention_policy = "failed"

@@ -117,6 +117,7 @@ def test_startup_marks_historical_zero_chunk_document_failed(db_path: Path, monk
     assert (folder / "source.md").read_bytes() == before[1][folder / "source.md"]
 
 
+@pytest.mark.real_migrations
 def test_startup_converges_legacy_rows_and_keeps_original_bytes(db_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _init_legacy_db(db_path, monkeypatch)
     _layout_document(db_path, document_id="usable", chunk="A committed chunk")

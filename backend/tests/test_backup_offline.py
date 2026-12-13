@@ -316,6 +316,7 @@ def test_restore_rejects_corrupt_missing_and_incompatible_backups_without_touchi
     assert live_marker.exists()
 
 
+@pytest.mark.real_migrations
 def test_restore_upgrades_older_compatible_backup_in_isolation_and_rolls_back_on_swap_failure(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

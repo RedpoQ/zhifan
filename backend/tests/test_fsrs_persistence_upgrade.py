@@ -127,6 +127,7 @@ def _seed_legacy_rows(path: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.real_migrations
 def test_continuous_upgrade_from_a_pre_fsrs_install_keeps_rows_and_constraints(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
