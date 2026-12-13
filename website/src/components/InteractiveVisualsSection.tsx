@@ -1,13 +1,14 @@
-import { useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useMemo, useState } from "react";
 import { Sparkles } from "lucide-react";
+import { DemoTabs } from "./DemoTabs";
 import { FlashlightLab } from "./FlashlightLab";
 
 type VisualTab = "light" | "bayes" | "matrix";
 
 const VISUAL_TABS: { key: VisualTab; label: string }[] = [
-  { key: "light", label: "手电筒照墙" },
-  { key: "bayes", label: "99% 检测一定准？" },
-  { key: "matrix", label: "概念边界矩阵" },
+  { key: "bayes", label: "检测概率" },
+  { key: "matrix", label: "同步与异步" },
+  { key: "light", label: "光斑实验" },
 ];
 
 // --- Demo 3: 2x2 Concept Boundary Matrix ---
@@ -40,20 +41,20 @@ const QUADRANTS: QuadrantItem[] = [
     coachPoint: "最容易答反的一格：线程没卡死（非阻塞），不代表就是异步——只要还在自己反复问，依然属于同步。",
   },
   {
+    key: "ab",
+    title: "异步 + 阻塞",
+    tag: "逻辑可行但浪费",
+    analogy: "买了响笛水壶，却还是搬个板凳坐水壶边干等它响。",
+    example: "发起异步任务后立刻调用 future.get() 原地阻塞等待结果。",
+    coachPoint: "考研与面试高频辨析题：两个维度正交，所以这格逻辑上存在，只是在工程上抵消了异步的优势。",
+  },
+  {
     key: "an",
     title: "异步 + 非阻塞",
     tag: "好了主动通知我",
     analogy: "用响笛水壶烧水，水开了自动鸣笛提醒你去倒水。",
     example: "Linux io_uring / 异步回调：内核搬完数据后再通知用户态。",
     coachPoint: "真正把等待交给系统：既不占着线程干等，也不用自己反复轮询，是高并发系统的主力组合。",
-  },
-  {
-    key: "ab",
-    title: "异步 + 阻塞（反例）",
-    tag: "逻辑可行但浪费",
-    analogy: "买了响笛水壶，却还是搬个板凳坐水壶边干等它响。",
-    example: "发起异步任务后立刻调用 future.get() 原地阻塞等待结果。",
-    coachPoint: "考研与面试高频辨析题：两个维度正交，所以这格逻辑上存在，只是在工程上抵消了异步的优势。",
   },
 ];
 
@@ -80,8 +81,7 @@ function CoachCallout({ text }: { text: string }) {
 }
 
 export function InteractiveVisualsSection() {
-  const [tab, setTab] = useState<VisualTab>("light");
-  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const [tab, setTab] = useState<VisualTab>("bayes");
 
   // Demo 2 state: Base rate (1%, 5%, 20%) & test accuracy (95%, 99%)
   const [prevalencePct, setPrevalencePct] = useState<1 | 5 | 20>(1);
@@ -89,19 +89,6 @@ export function InteractiveVisualsSection() {
 
   // Demo 3 state: Active quadrant
   const [quadrant, setQuadrant] = useState<QuadrantKey>("sn");
-
-  const handleTabKeyDown = (e: KeyboardEvent<HTMLButtonElement>, index: number) => {
-    let nextIndex: number | null = null;
-    if (e.key === "ArrowRight") nextIndex = (index + 1) % VISUAL_TABS.length;
-    else if (e.key === "ArrowLeft") nextIndex = (index - 1 + VISUAL_TABS.length) % VISUAL_TABS.length;
-    else if (e.key === "Home") nextIndex = 0;
-    else if (e.key === "End") nextIndex = VISUAL_TABS.length - 1;
-    if (nextIndex !== null) {
-      e.preventDefault();
-      setTab(VISUAL_TABS[nextIndex].key);
-      tabRefs.current[nextIndex]?.focus();
-    }
-  };
 
   // Demo 2 derived values: 1000 people population, visualized as 100 dots (1 dot = 10 people)
   const bayes = useMemo(() => {
@@ -139,47 +126,21 @@ export function InteractiveVisualsSection() {
             className="m-0 font-bold tracking-[-0.025em] leading-[1.24] heading-balance"
             style={{ fontSize: "var(--text-heading)", color: "var(--ink)" }}
           >
-            把抽象原理，变成能动手试的图
+            动手试试这些难点
           </h2>
           <p className="mt-3 mb-0 text-[16px]" style={{ color: "var(--ink-secondary)" }}>
-            遇到一听就绕的概念，教练不只给一段结论，而是陪你调两个条件，用不同视角看清同一件事，再点破最容易想偏的那一步。
+            试着改一个条件，观察结果，再看看教练怎么解释。
           </p>
         </div>
 
-        <div
-          role="tablist"
-          aria-label="交互图解示例"
-          className="inline-grid grid-cols-3 sm:inline-flex p-1 rounded-[12px] border shrink-0"
-          style={{ backgroundColor: "var(--surface)", borderColor: "var(--border)" }}
-        >
-          {VISUAL_TABS.map((t, index) => {
-            const active = tab === t.key;
-            return (
-              <button
-                key={t.key}
-                ref={(el) => {
-                  tabRefs.current[index] = el;
-                }}
-                id={`visual-tab-${t.key}`}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                aria-controls={`visual-panel-${t.key}`}
-                tabIndex={active ? 0 : -1}
-                onClick={() => setTab(t.key)}
-                onKeyDown={(e) => handleTabKeyDown(e, index)}
-                className="min-h-[38px] px-3 sm:px-4 rounded-[8px] text-[14px] font-medium whitespace-nowrap cursor-pointer transition-[background-color,color,box-shadow] duration-150"
-                style={{
-                  backgroundColor: active ? "var(--surface-subtle)" : "transparent",
-                  color: active ? "var(--ink)" : "var(--ink-secondary)",
-                  boxShadow: active ? "0 1px 2px rgba(0, 0, 0, 0.06)" : "none",
-                }}
-              >
-                {t.label}
-              </button>
-            );
-          })}
-        </div>
+        <DemoTabs
+          scope="visual"
+          label="交互图解示例"
+          items={VISUAL_TABS}
+          selected={tab}
+          onSelect={setTab}
+          className="section-tabs inline-grid grid-cols-3 sm:inline-flex shrink-0 bg-[var(--surface)]"
+        />
       </div>
 
       {/* Unified fixed-height interactive stage */}
@@ -187,7 +148,7 @@ export function InteractiveVisualsSection() {
         id={`visual-panel-${tab}`}
         role="tabpanel"
         aria-labelledby={`visual-tab-${tab}`}
-        className="mt-8 rounded-[18px] border p-5 sm:p-8 min-h-[430px] flex flex-col justify-between"
+        className="mt-6 rounded-[18px] border p-3 sm:p-8 min-h-[430px] flex flex-col justify-between"
         style={{ backgroundColor: "var(--surface)", borderColor: "var(--border)" }}
         aria-live="polite"
       >
@@ -202,10 +163,10 @@ export function InteractiveVisualsSection() {
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div>
                 <h3 className="m-0 text-[16px] font-semibold" style={{ color: "var(--ink)" }}>
-                  99% 准的检测，测出阳性就一定生病吗？
+                  准确率 {accuracyPct}% 的检测，测出阳性意味着什么？
                 </h3>
                 <p className="mt-1 mb-0 text-[14px]" style={{ color: "var(--ink-muted)" }}>
-                  假设给 1000 人做检测。调整真实患病率与检测准确率，看阳性人群的真实构成。
+                  用 1000 人举例。假设对患病者和健康者的判断准确率相同，人数取整。
                 </p>
               </div>
 
@@ -216,8 +177,9 @@ export function InteractiveVisualsSection() {
                     <button
                       key={r}
                       type="button"
+                      aria-pressed={prevalencePct === r}
                       onClick={() => setPrevalencePct(r)}
-                      className="px-2.5 py-1 rounded-[8px] border font-medium cursor-pointer transition-colors duration-150"
+                      className="min-w-[44px] min-h-[40px] px-2 py-1 rounded-[8px] border font-medium cursor-pointer transition-colors duration-150"
                       style={{
                         backgroundColor: prevalencePct === r ? "var(--primary)" : "transparent",
                         borderColor: prevalencePct === r ? "var(--primary)" : "var(--border)",
@@ -235,8 +197,9 @@ export function InteractiveVisualsSection() {
                     <button
                       key={a}
                       type="button"
+                      aria-pressed={accuracyPct === a}
                       onClick={() => setAccuracyPct(a)}
-                      className="px-2.5 py-1 rounded-[8px] border font-medium cursor-pointer transition-colors duration-150"
+                      className="min-w-[44px] min-h-[40px] px-2 py-1 rounded-[8px] border font-medium cursor-pointer transition-colors duration-150"
                       style={{
                         backgroundColor: accuracyPct === a ? "var(--surface-subtle)" : "transparent",
                         borderColor: accuracyPct === a ? "var(--border-strong)" : "var(--border)",
@@ -342,10 +305,10 @@ export function InteractiveVisualsSection() {
           <div key="vis-matrix" className="panel-enter flex flex-col gap-5">
             <div>
               <h3 className="m-0 text-[16px] font-semibold" style={{ color: "var(--ink)" }}>
-                易混概念边界矩阵（点击任意象限，看教练怎么拆开类比）
+                同步和阻塞是一回事吗？
               </h3>
               <p className="mt-1 mb-0 text-[14px]" style={{ color: "var(--ink-muted)" }}>
-                面对专业课里名字很像的概念，拆成两个正交维度并排对照，避免死记硬背。
+                上下对照同步与异步，左右比较阻塞与非阻塞。选一格，看看烧水的例子。
               </p>
             </div>
 
@@ -357,8 +320,9 @@ export function InteractiveVisualsSection() {
                     <button
                       key={q.key}
                       type="button"
+                      aria-pressed={selected}
                       onClick={() => setQuadrant(q.key)}
-                      className="rounded-[12px] border p-4 text-left cursor-pointer transition-[border-color,background-color] duration-150 flex flex-col justify-between gap-2"
+                      className="rounded-[12px] border p-2 sm:p-4 text-left cursor-pointer transition-[border-color,background-color] duration-150 flex flex-col justify-between gap-2"
                       style={{
                         backgroundColor: selected ? "var(--surface-subtle)" : "var(--surface)",
                         borderColor: selected ? "var(--primary)" : "var(--border)",

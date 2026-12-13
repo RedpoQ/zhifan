@@ -8,12 +8,12 @@ export function WorkflowVisual({ step }: { step: StepKey }) {
           <span className="font-semibold" style={{ color: "var(--ink)" }}>
             知识结构图 · 操作系统：虚拟内存
           </span>
-          <span style={{ color: "var(--ink-muted)" }}>4 个单元 · 已标出前置依赖</span>
+          <span style={{ color: "var(--ink-muted)" }}>4 个单元</span>
         </div>
 
         {/* Clean SVG Knowledge Dependency Graph */}
         <div
-          className="rounded-[12px] border p-4"
+          className="hidden sm:block rounded-[12px] border p-4"
           style={{ backgroundColor: "var(--surface-subtle)", borderColor: "var(--border)" }}
         >
           <svg
@@ -55,7 +55,7 @@ export function WorkflowVisual({ step }: { step: StepKey }) {
               <rect x="364" y="24" width="186" height="56" rx="10" fill="var(--surface)" stroke="var(--primary)" strokeWidth="1.8" />
               <circle cx="378" cy="43" r="3.5" fill="var(--primary)" />
               <text x="388" y="47" fill="var(--ink)" fontSize="13" fontWeight="700">03 缺页异常处理</text>
-              <text x="378" y="66" fill="var(--primary)" fontSize="12" fontWeight="500">当前停靠 · 3 条原文摘录</text>
+              <text x="378" y="66" fill="var(--primary)" fontSize="12" fontWeight="500">学到这里 · 3 条摘录</text>
             </g>
 
             {/* Node 4 (Weakness / next) */}
@@ -63,15 +63,30 @@ export function WorkflowVisual({ step }: { step: StepKey }) {
               <rect x="364" y="92" width="186" height="48" rx="10" fill="var(--surface)" stroke="var(--border-strong)" strokeWidth="1.2" />
               <circle cx="378" cy="116" r="3.5" fill="var(--accent)" />
               <text x="388" y="120" fill="var(--ink)" fontSize="13" fontWeight="600">04 页面置换与脏页</text>
-              <text x="512" y="120" fill="var(--accent)" fontSize="12" fontWeight="500">待补</text>
+              <text x="514" y="120" fill="var(--accent)" fontSize="12" fontWeight="500">待补</text>
             </g>
           </svg>
         </div>
 
+        <ol className="sm:hidden space-y-3 text-[14px]">
+          {[
+            ["地址空间", "已验证"],
+            ["TLB 与页表", "已读"],
+            ["缺页异常处理", "学到这里 · 3 条摘录"],
+            ["页面置换与脏页", "待复习"],
+          ].map(([title, status], index) => (
+            <li key={title} aria-current={index === 2 ? "step" : undefined}
+              className="flex flex-wrap items-baseline justify-between gap-x-3 rounded-[10px] border p-3 aria-[current=step]:border-[var(--primary)] aria-[current=step]:bg-[var(--surface-subtle)]">
+              <strong>0{index + 1}　{title}</strong>
+              <span className="text-[var(--primary)]">{status}</span>
+            </li>
+          ))}
+        </ol>
+
         <div className="flex items-center justify-between gap-4 text-[14px]" style={{ color: "var(--ink-muted)" }}>
-          <span>按章节显式整理学习单元并建立来源锚点</span>
+          <span>学完页表，再看缺页处理和页面置换</span>
           <span className="shrink-0 font-medium" style={{ color: "var(--verified)" }}>
-            本地确定性运行
+            本机阅读
           </span>
         </div>
       </div>
@@ -90,7 +105,7 @@ export function WorkflowVisual({ step }: { step: StepKey }) {
 
         {/* Visual Concept Flow Diagram */}
         <div
-          className="rounded-[12px] border p-4"
+          className="hidden sm:block rounded-[12px] border p-4"
           style={{ backgroundColor: "var(--surface-subtle)", borderColor: "var(--border)" }}
         >
           <svg
@@ -142,16 +157,23 @@ export function WorkflowVisual({ step }: { step: StepKey }) {
           </svg>
         </div>
 
+        <ol className="sm:hidden list-decimal list-inside space-y-2 rounded-[12px] bg-[var(--surface-subtle)] p-4 text-[14px]">
+          <li>访问虚拟地址，发现页面不在内存</li>
+          <li>内核将页面调入内存</li>
+          <li>更新页表</li>
+          <li className="font-semibold text-[var(--primary)]">返回并重新执行原指令</li>
+        </ol>
+
         {/* Paired confirmed personal note */}
         <div className="rounded-[10px] border p-4" style={{ borderColor: "var(--border)" }}>
           <div className="flex items-center justify-between gap-3 text-[14px] mb-1">
             <span className="font-semibold" style={{ color: "var(--verified)" }}>
               我确认的笔记
             </span>
-            <span style={{ color: "var(--ink-muted)" }}>区别于 AI 候选提炼</span>
+            <span style={{ color: "var(--ink-muted)" }}>用自己的话复述</span>
           </div>
           <p className="m-0 text-[14px]" style={{ color: "var(--ink-secondary)" }}>
-            与普通系统调用返回下一条指令不同，缺页处理完必须把程序计数器回调，重新执行触发缺页的那一条指令。
+            刚才那条指令还没执行完。把页面调入内存后，要重新执行它，才能完成这次访问。
           </p>
         </div>
       </div>
@@ -192,15 +214,14 @@ export function WorkflowVisual({ step }: { step: StepKey }) {
         >
           <div className="flex items-center justify-between gap-3 text-[14px]">
             <span className="font-semibold" style={{ color: "var(--accent)" }}>
-              教练定位卡点 · 边界条件漏判
+              你漏掉了一个关键条件
             </span>
-            <span style={{ color: "var(--ink-muted)" }}>非概念遗忘</span>
           </div>
           <p className="m-0 text-[14px]" style={{ color: "var(--ink)" }}>
-            页面置换主干答对了，但漏掉了<strong>修改位（Dirty Bit）检查</strong>：若被淘汰页已被修改，必须先写回外存再覆盖。
+            你答对了页面置换这一步。覆盖之前还要检查<strong>修改位（Dirty Bit）</strong>。如果页面改过，就得先写回外存。
           </p>
           <div className="pt-2 border-t flex items-center justify-between gap-3 text-[14px]" style={{ borderColor: "var(--border)" }}>
-            <span style={{ color: "var(--ink-muted)" }}>可记为薄弱卡点，按需追练一道边界题</span>
+            <span style={{ color: "var(--ink-muted)" }}>下次练习，先判断是否需要写回。</span>
             <span className="shrink-0 text-[13px] font-medium" style={{ color: "var(--ink-secondary)" }}>
               教练点评示意
             </span>
@@ -261,7 +282,7 @@ export function WorkflowVisual({ step }: { step: StepKey }) {
                 缺页置换与脏页写回边界
               </div>
               <div className="text-[13px]" style={{ color: "var(--ink-muted)" }}>
-                因上次漏判自动收紧间隔
+                上次漏答，提前复习
               </div>
             </div>
           </div>
