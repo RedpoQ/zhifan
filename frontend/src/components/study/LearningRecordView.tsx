@@ -1,4 +1,5 @@
 import { readingStatusLabel } from '@/lib/reading-status-labels'
+import { declinedActivityCopy } from '@/lib/observation-labels'
 import { verdictWordingOf } from '@/lib/verdict-labels'
 import { useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
@@ -27,6 +28,7 @@ export function LearningRecordView({ initial }: { initial: LearningRecord }) {
   const reviewKey = useRef(crypto.randomUUID())
   const navigate = useNavigate()
   const reference = record.referenceReading
+  const declined = declinedActivityCopy(record.activity)
 
   async function save() {
     if (!choice || busy) return
@@ -53,7 +55,7 @@ export function LearningRecordView({ initial }: { initial: LearningRecord }) {
     data-record-evaluation-status={record.systemEvaluation.result}
     data-record-generation-status={record.generationPath}
   >
-    <p role="status" aria-live="polite" data-record-status-announcement="present">{record.selfAssessment ? '自主核对已保存' : '已提交，等待自主核对'}{record.activity === 'skip' ? ' · 已跳过（不表示错误）' : ''}</p>
+    <p role="status" aria-live="polite" data-record-status-announcement="present">{record.selfAssessment ? '自主核对已保存' : '已提交，等待自主核对'}{declined ? ` · ${declined.status}` : ''}</p>
     <p>{record.generationPath === 'grounded_ai_learning_v1' ? 'AI 生成 · 历史任务' : record.generationPath === 'source_bound_recall_v1' ? '基础回忆 · 历史任务' : `历史任务 · ${record.generationPath}`}</p>
     {record.generationProvenance?.modelId && <p className="break-all text-sm">当时生成：{record.generationProvenance.provider} · {record.generationProvenance.modelId} · {record.generationProvenance.baseUrl} · {record.generationProvenance.generatedAt} · {record.generationProvenance.generationTaskId}</p>}
     <h2 className="text-xl font-semibold">原任务</h2><p>{record.stem}</p>
@@ -64,7 +66,7 @@ export function LearningRecordView({ initial }: { initial: LearningRecord }) {
     <p className="break-all text-sm">Revision：{record.contentRevisionId ?? '未知'} · Snapshot：{record.instrumentSnapshotId ?? '缺失'}</p>
     {record.sourceAttemptId && <Link to={`/history/${record.documentId}/${record.sourceAttemptId}`} className="text-[var(--primary)]">查看此次复习的原记录</Link>}
     <h2 className="text-xl font-semibold">原始回答</h2>
-    <pre className="whitespace-pre-wrap rounded-xl border p-4 font-mono">{record.rawAnswer || (record.activity === 'skip' ? '已明确跳过，无回答' : '原始回答为空')}</pre>
+    <pre className="whitespace-pre-wrap rounded-xl border p-4 font-mono">{record.rawAnswer || (declined ? declined.raw : '原始回答为空')}</pre>
     <p data-evaluation-status={record.systemEvaluation.result}>{verdictWordingOf(record.systemEvaluation.result).recorded}</p>
     <p className="text-sm text-[var(--secondary)]">系统评价与用户自主核对独立保存；自评不表示掌握或系统认证。</p>
     {record.systemEvaluation.scorer?.identity && <p>当时评价方法：{record.systemEvaluation.scorer.identity} {record.systemEvaluation.scorer.version}</p>}

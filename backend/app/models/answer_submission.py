@@ -1,9 +1,19 @@
-"""Stable submission identity and hint evidence shared by answer and release."""
+"""Stable submission identity and hint evidence shared by answer and release.
+
+The submission actions are the three honest learner outcomes. ``answer`` is the
+only action that can carry a performance observation; ``skip`` and
+``unknown_declared`` declare a limit instead. The two declarations stay apart
+because they state different things ("not now" versus "I do not know this
+yet"), and neither is a failure, a measurement, or evidence of mastery.
+``DECLARED_OBSERVATION_KIND`` is the single place that maps a declaration to its
+persisted observation kind; ``answer`` keeps the existing ``performance`` kind,
+so no stored value changes meaning.
+"""
 from __future__ import annotations
 
 import hashlib
 import json
-from typing import Any
+from typing import Any, Literal
 
 #: How a *hint dependency* weakness reads in the weakness list.
 #:
@@ -22,6 +32,27 @@ HINT_DEPENDENCY_ERROR_REASON = "本次作答前查看了提示（hint_used）。
 #: sentence rule in :func:`_evidence_of` instead of being guessed at write time.
 EVIDENCE_FAILED_CRITERION = "failed_criterion"
 EVIDENCE_HINT_DEPENDENCY = "hint_dependency"
+
+ACTION_ANSWER = "answer"
+ACTION_SKIP = "skip"
+ACTION_UNKNOWN_DECLARED = "unknown_declared"
+SubmissionAction = Literal["answer", "skip", "unknown_declared"]
+DeclaredObservationKind = Literal["skip", "unknown_declared"]
+SUBMISSION_ACTIONS: frozenset[str] = frozenset(
+    {ACTION_ANSWER, ACTION_SKIP, ACTION_UNKNOWN_DECLARED}
+)
+DECLARED_SUBMISSION_ACTIONS: frozenset[str] = frozenset(
+    {ACTION_SKIP, ACTION_UNKNOWN_DECLARED}
+)
+DECLARED_OBSERVATION_KIND: dict[str, DeclaredObservationKind] = {
+    ACTION_SKIP: "skip",
+    ACTION_UNKNOWN_DECLARED: "unknown_declared",
+}
+
+
+def declares_limit(action: str) -> bool:
+    """Whether this action states a limit instead of measuring performance."""
+    return action in DECLARED_SUBMISSION_ACTIONS
 
 
 class AnswerIdempotencyConflict(ValueError):
