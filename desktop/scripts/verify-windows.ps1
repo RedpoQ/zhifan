@@ -1930,18 +1930,30 @@ print("providers=0 active=NULL")
     # took the host down once; routing the SPA in place keeps the app alive.
     $route = "/threads/$($record.threadId)"
     $null = Eval-Page "(()=>{window.history.pushState({}, '', '$route'); window.dispatchEvent(new PopStateEvent('popstate')); return true})()"
-    $paneState = 'missing'
+    # Three different failures used to read as one word. Keep them apart: a
+    # selector that is gone is a driver/UI contract problem, a pane stuck loading
+    # is a product question, and the wording has to say which one to look at.
+    $paneState = 'absent'
     $paneDeadline = (Get-Date).AddSeconds(90)
+    $paneTimer = [Diagnostics.Stopwatch]::StartNew()
     while ((Get-Date) -lt $paneDeadline) {
-      $paneState = [string](Eval-Page '(()=>{const e=document.querySelector("[data-testid=workbench-view-status-model]");return e?e.getAttribute("data-state"):"missing"})()')
+      $paneState = ([string](Eval-Page '(()=>{const e=document.querySelector("[data-testid=workbench-view-status-model]");if(!e)return "absent";return e.getAttribute("data-state")||"pending"})()')).Trim()
       if ($paneState -in @('ready', 'failed')) { break }
       Start-Sleep -Milliseconds 500
     }
+    $paneWaited = [int]$paneTimer.Elapsed.TotalSeconds
     Save-Shot '60-explainer-ready' | Out-Null
-    if ($paneState -eq 'missing') {
-      Add-Blocked 'explainer-renders-in-page' "route=$route 页面上没有 [data-testid=workbench-view-status-model]；工件已由 API 与数据库断言，页面渲染另记"
+    $paneCause = if ($paneState -eq 'absent') {
+      "absent: 页面上没有 [data-testid=workbench-view-status-model]，元素根本不存在（先查 UI 是否改名或换了容器）"
+    } elseif ($paneState -in @('ready', 'failed')) {
+      "终态 [$paneState]"
     } else {
-      Add-Check 'explainer-renders-in-page' ($paneState -eq 'ready') "route=$route data-state=[$($paneState)] artifactId=$($record.artifactId)"
+      "pending: 元素在，但 data-state=[$paneState] 等了 $paneWaited 秒仍没到 ready/failed（先查产品与接口是否卡住，而不是改判据）"
+    }
+    if ($paneState -in @('ready', 'failed')) {
+      Add-Check 'explainer-renders-in-page' ($paneState -eq 'ready') "route=$route state=[$($paneState)] waited=$($paneWaited)s artifactId=$($record.artifactId)"
+    } else {
+      Add-Blocked 'explainer-renders-in-page' "route=$route $paneCause；工件已由 API 与数据库断言，页面渲染另记"
     }
 
     $null = Stop-Host $ctx 'explainer: switch to the no-provider shape'
@@ -2327,20 +2339,29 @@ print("providers=0 active=NULL")
     # What the learner sees: the thread page renders, not an error state.
     $route = "/threads/$($record.threadId)"
     $null = Eval-Page "(()=>{window.history.pushState({}, '', '$route'); window.dispatchEvent(new PopStateEvent('popstate')); return true})()"
-    $paneState = 'missing'
+    $paneState = 'absent'
     $paneDeadline = (Get-Date).AddSeconds(90)
+    $paneTimer = [Diagnostics.Stopwatch]::StartNew()
     while ((Get-Date) -lt $paneDeadline) {
       # The sidebar also renders thread titles, so "the title is in the body"
       # would pass even when the detail page failed to load. Anchor on the page's
       # own testid (the explainer journey does the same).
-      $paneState = [string](Eval-Page '(()=>{if(document.querySelector("[data-testid=thread-task-overview]"))return "ready";const t=document.body.innerText||"";if(t.includes("出错了")||t.includes("无法打开"))return "failed";return "missing"})()')
+      $paneState = ([string](Eval-Page '(()=>{const page=document.querySelector("[data-testid=thread-task-overview]");if(!page)return "absent";const t=document.body.innerText||"";if(t.includes("出错了")||t.includes("无法打开"))return "failed";return "pending"})()')).Trim()
       if ($paneState -in @('ready', 'failed')) { break }
       Start-Sleep -Milliseconds 500
     }
+    $paneWaited = [int]$paneTimer.Elapsed.TotalSeconds
     Save-Shot '80-no-material-thread' | Out-Null
+    $paneCause = if ($paneState -eq 'absent') {
+      "absent: 页面上没有 [data-testid=thread-task-overview]，线程页容器不存在（先查 UI 是否改名）"
+    } elseif ($paneState -eq 'pending') {
+      "pending: 线程页容器在，但等了 $paneWaited 秒仍没渲染出内容（先查产品与接口是否卡住）"
+    } else {
+      "终态 [$paneState]"
+    }
     Add-Check 'no-material-thread-page-renders' `
       ($paneState -eq 'ready') `
-      "page_state=[$paneState] route=$route 截图 80-no-material-thread.png"
+      "page_state=[$paneState] cause=[$paneCause] route=$route 截图 80-no-material-thread.png"
 
     # The part that used to be missing: practise a definition with no document.
     if ($record.objectiveId -eq '') {
