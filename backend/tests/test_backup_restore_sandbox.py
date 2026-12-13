@@ -18,6 +18,17 @@ from scripts.verify_backup_restore import restore_artifact_in_sandbox, verify_ro
 
 @pytest.fixture()
 def sandbox_source(tmp_path: Path) -> tuple[Path, Path]:
+    """Build a disposable data root and hand its database to the test *closed*.
+
+    The connection deliberately goes through ``database.connection`` instead of
+    ``with database.get_connection(...)``: ``sqlite3.Connection.__exit__`` commits
+    on the way out but never closes, so the writable handle outlived this fixture.
+    A live handle keeps ``index/zhifan.sqlite3-wal`` and ``index/zhifan.sqlite3-shm``
+    on disk, and the last reference is only dropped by the cyclic collector, so
+    those sidecars disappeared at a moment no test controls. ``_tree_files`` reads
+    the tree byte by byte, so a snapshot taken across that close failed with a
+    vanished ``-shm`` instead of an assertion about the restore.
+    """
     root = tmp_path / "sandbox-source"
     db_path = root / "index" / "zhifan.sqlite3"
     database.init_database(db_path)
@@ -25,7 +36,7 @@ def sandbox_source(tmp_path: Path) -> tuple[Path, Path]:
     doc_dir.mkdir(parents=True)
     file_path = doc_dir / "source.bin"
     file_path.write_bytes(b"sandbox attachment bytes")
-    with database.get_connection(db_path) as conn:
+    with database.connection(db_path) as conn:
         insert_document(
             conn,
             id="doc-roundtrip",
