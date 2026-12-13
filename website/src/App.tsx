@@ -69,16 +69,16 @@ const COMPARISON_ROWS = [
 
 const PRODUCT_FACTS = [
   {
-    title: "资料和笔记留在本机",
-    detail: "导入资料、阅读批注、写笔记、查历史和复习排期都不调用模型，离线也能照常用。",
+    title: "数据完全留在你的设备上",
+    detail: "不需要注册账号，也不强制把教材和笔记上传云端；随时以标准 Markdown 导出带走。",
   },
   {
-    title: "不把看过当成学会",
-    detail: "原文、AI 摘录和你亲手改写的笔记分开存放；合上资料能讲清楚，才算真的掌握。",
+    title: "不靠打卡和红点制造焦虑",
+    detail: "没有连续签到天数、没有弹窗催促；打开软件时，只呈现今天最值得复查的几项。",
   },
   {
-    title: "打开就知道今天做什么",
-    detail: "自动接回上次停下的位置，到期只挑最值得复查的几项，减少重新开始的阻力。",
+    title: "换天打开，直接接回现场",
+    detail: "自动保留上次读到的段落、未解问题和草稿，不再因为中断几天就得从头理一遍。",
   },
 ];
 
@@ -117,9 +117,15 @@ export default function App() {
 
   return (
     <div id="top" className="min-h-dvh flex flex-col">
-      <header className="sticky top-0 z-40 px-4 sm:px-6 pt-3">
+      <header className="sticky top-0 z-40 px-4 sm:px-6 pt-3 pb-2">
         <div
-          className={`mx-auto max-w-[1040px] flex items-center justify-between gap-4 px-4 sm:px-5 py-2.5 rounded-full transition-[background-color,box-shadow,border-color] duration-200 ${
+          aria-hidden="true"
+          className={`header-backdrop pointer-events-none absolute inset-x-0 top-0 h-20 transition-opacity duration-200 ${
+            scrolled ? "opacity-100" : "opacity-0"
+          }`}
+        />
+        <div
+          className={`relative mx-auto max-w-[1040px] flex items-center justify-between gap-4 px-4 sm:px-5 py-2.5 rounded-full transition-[background-color,box-shadow,border-color] duration-200 ${
             scrolled ? "liquid-glass" : "border border-transparent"
           }`}
         >
@@ -171,10 +177,10 @@ export default function App() {
               把读过的资料，变成真正会用的东西
             </h1>
             <p
-              className="mx-auto mt-5 mb-0 max-w-[40em] text-[16px] heading-balance"
+              className="mx-auto mt-5 mb-0 max-w-[44em] text-[16px] heading-balance"
               style={{ color: "var(--ink-secondary)" }}
             >
-              知返是一个安静的桌面学习工具。整理资料、写笔记、不看原文试着讲一遍，到期提醒你复查。
+              安静的个人桌面学习工具。整理资料、写笔记、不看原文试着讲一遍，到期提醒你复查。
             </p>
             <div className="mt-7 flex justify-center">
               <a
@@ -216,10 +222,17 @@ export default function App() {
                 className="flex items-center justify-between px-4 sm:px-5 py-3 border-b text-[14px]"
                 style={{ borderColor: "var(--border)", backgroundColor: "var(--surface)" }}
               >
-                <div className="flex items-center gap-2.5">
-                  <BrandMark className="w-4 h-4 shrink-0" />
-                  <span className="font-semibold" style={{ color: "var(--ink)" }}>
-                    今日学习台
+                <div className="flex items-center gap-3">
+                  <span className="hidden sm:inline-flex items-center gap-1.5" aria-hidden="true">
+                    <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: "var(--border-strong)" }} />
+                    <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: "var(--border-strong)" }} />
+                    <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: "var(--border-strong)" }} />
+                  </span>
+                  <span className="inline-flex items-center gap-2">
+                    <BrandMark className="w-4 h-4 shrink-0" />
+                    <span className="font-semibold" style={{ color: "var(--ink)" }}>
+                      今日学习台
+                    </span>
                   </span>
                 </div>
                 <span className="inline-flex items-center gap-1.5 text-[14px]" style={{ color: "var(--ink-muted)" }}>
@@ -356,8 +369,8 @@ export default function App() {
             })}
           </div>
 
-          <div className="mt-8 grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-start">
-            <div className="lg:col-span-5 flex flex-col gap-4">
+          <div className="mt-8 grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
+            <div key={`copy-${activeStep}`} className="panel-enter lg:col-span-5 flex flex-col gap-4">
               <h3 className="m-0 text-[16px] font-semibold" style={{ color: "var(--ink)" }}>
                 {currentStep.heading}
               </h3>
@@ -370,10 +383,11 @@ export default function App() {
             </div>
 
             <div
-              className="lg:col-span-7 rounded-[16px] border p-5 sm:p-7"
+              className="lg:col-span-7 min-h-[308px] rounded-[16px] border p-5 sm:p-7 flex flex-col justify-center"
               style={{ backgroundColor: "var(--surface)", borderColor: "var(--border)" }}
               aria-live="polite"
             >
+              <div key={`panel-${activeStep}`} className="panel-enter">
               {activeStep === "organize" && (
                 <div className="flex flex-col gap-4">
                   <div className="text-[14px] font-semibold" style={{ color: "var(--ink-muted)" }}>
@@ -497,6 +511,7 @@ export default function App() {
                   </ul>
                 </div>
               )}
+              </div>
             </div>
           </div>
         </section>
@@ -614,11 +629,13 @@ export default function App() {
                         }}
                       />
                     </button>
-                    {isOpen && (
-                      <p className="m-0 pb-5 text-[16px] max-w-[58ch]" style={{ color: "var(--ink-secondary)" }}>
-                        {item.a}
-                      </p>
-                    )}
+                    <div className="faq-panel" data-open={isOpen}>
+                      <div className="faq-panel-inner">
+                        <p className="m-0 pb-5 text-[16px] max-w-[58ch]" style={{ color: "var(--ink-secondary)" }}>
+                          {item.a}
+                        </p>
+                      </div>
+                    </div>
                   </div>
                 );
               })}

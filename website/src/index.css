@@ -23,10 +23,11 @@
   --on-primary: #FFFFFF;
   --accent: #C24A34;
   --verified: #1E5F3A;
-  --glass-bg: rgba(246, 248, 250, 0.86);
-  --glass-border: rgba(255, 255, 255, 0.92);
-  --glass-outer-ring: rgba(22, 26, 31, 0.08);
+  --glass-bg: rgba(246, 248, 250, 0.94);
+  --glass-border: rgba(255, 255, 255, 0.96);
+  --glass-outer-ring: rgba(22, 26, 31, 0.09);
   --glass-shadow: 0 12px 32px -12px rgba(22, 26, 31, 0.14), 0 2px 6px rgba(22, 26, 31, 0.05);
+  --header-fade: linear-gradient(180deg, rgba(246, 248, 250, 0.96) 0%, rgba(246, 248, 250, 0.72) 55%, rgba(246, 248, 250, 0) 100%);
   --stage-shadow: 0 28px 70px -30px rgba(22, 26, 31, 0.16), 0 4px 16px -4px rgba(22, 26, 31, 0.06);
   --window-shadow: 0 28px 64px -18px rgba(22, 26, 31, 0.2), 0 2px 10px rgba(22, 26, 31, 0.06);
   --wallpaper-filter: brightness(1.04) saturate(0.84) blur(2px);
@@ -50,10 +51,11 @@
     --on-primary: #0F141F;
     --accent: #E0705B;
     --verified: #74C998;
-    --glass-bg: rgba(20, 23, 28, 0.88);
+    --glass-bg: rgba(20, 23, 28, 0.94);
     --glass-border: rgba(255, 255, 255, 0.14);
-    --glass-outer-ring: rgba(0, 0, 0, 0.45);
-    --glass-shadow: 0 14px 36px -12px rgba(0, 0, 0, 0.58), 0 2px 8px rgba(0, 0, 0, 0.35);
+    --glass-outer-ring: rgba(0, 0, 0, 0.5);
+    --glass-shadow: 0 14px 36px -12px rgba(0, 0, 0, 0.6), 0 2px 8px rgba(0, 0, 0, 0.38);
+    --header-fade: linear-gradient(180deg, rgba(18, 20, 23, 0.96) 0%, rgba(18, 20, 23, 0.74) 55%, rgba(18, 20, 23, 0) 100%);
     --stage-shadow: 0 32px 80px -24px rgba(0, 0, 0, 0.62), 0 4px 18px -4px rgba(0, 0, 0, 0.4);
     --window-shadow: 0 30px 72px -18px rgba(0, 0, 0, 0.78), 0 0 0 1px rgba(255, 255, 255, 0.06);
     --wallpaper-filter: brightness(0.32) saturate(0.75) blur(3px);
@@ -137,6 +139,39 @@ body {
   .nav-link:hover {
     color: var(--ink);
   }
+
+  .header-backdrop {
+    background: var(--header-fade);
+  }
+
+  .panel-enter {
+    animation: panelFade 190ms var(--ease-out) both;
+  }
+
+  .faq-panel {
+    display: grid;
+    grid-template-rows: 0fr;
+    transition: grid-template-rows 210ms var(--ease-out);
+  }
+
+  .faq-panel[data-open="true"] {
+    grid-template-rows: 1fr;
+  }
+
+  .faq-panel-inner {
+    overflow: hidden;
+  }
+}
+
+@keyframes panelFade {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 .heading-balance {
@@ -153,8 +188,13 @@ body {
   }
 
   .liquid-glass,
-  .cta-primary {
+  .cta-primary,
+  .faq-panel {
     transition: none;
+  }
+
+  .panel-enter {
+    animation: none;
   }
 
   .cta-primary:hover {
