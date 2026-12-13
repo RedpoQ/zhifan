@@ -326,6 +326,45 @@ def record_answer_for_release_in_connection(
         _schedule_practice(conn, unit_id, attempt_id, result, hint_used, occurred_at)
 
 
+def record_objective_practice_in_connection(
+    conn: sqlite3.Connection,
+    attempt_id: str,
+    *,
+    objective_version_id: str,
+    hint_used: bool,
+    replayed: bool,
+) -> None:
+    """Schedule one practice Attempt on an Objective version's own card (#718).
+
+    Why this entry exists: :func:`record_answer_for_release_in_connection`
+    resolves the card from the Question (a Unit, else the version the Question
+    was sealed for). A practice pack for a material-free Objective answers a
+    Question that names neither — it practises the thread's target without
+    claiming to be that version's sealed Instrument — so the submission states
+    the version instead, and this function schedules it under the same identity
+    and rating rules as every other practice path (#577, #393).
+
+    An Attempt that no Question binds to the scope is not in the scope's timeline,
+    so :func:`_starts_scope_window` treats it as opening its own window; the
+    pack's own idempotency receipt is its retry boundary.
+    """
+    card_id = practice_card_id(objective_version_id=objective_version_id)
+    if replayed:
+        if fsrs_repository.get_release_review_card(conn, attempt_id) != card_id:
+            raise AnswerIdempotencyConflict("相同幂等键已用于另一作答场景。")
+        return
+    attempt = get_answer_attempt(conn, attempt_id)
+    _schedule_practice(
+        conn,
+        objective_version_id,
+        attempt_id,
+        attempt["result"],
+        hint_used,
+        _attempt_time(attempt["created_at"]),
+        scope="objective",
+    )
+
+
 def _unit_is_visible(conn: sqlite3.Connection, learning_unit_id: str) -> bool:
     """A Unit target is reviewable only while it is current and not hidden."""
     unit = get_learning_unit(conn, learning_unit_id)
@@ -402,9 +441,18 @@ def _record_card_review(
 def _starts_scope_window(
     conn: sqlite3.Connection, scope: str, scope_id: str, attempt_id: str
 ) -> bool:
+    """Whether this Attempt opens a new review window for its scope.
+
+    An Attempt whose Question names neither a Unit nor a version for this scope
+    (the Objective practice pack, #718) is not on this timeline at all, so it has
+    no neighbours to share a window with: it opens one of its own rather than
+    borrowing another Attempt's.
+    """
     facts = _attempt_facts(conn, (scope_id,), scope=scope)[scope_id]
-    return next(assessment.starts_window for assessment in _assessments(facts)
-                if assessment.attempt.attempt_id == attempt_id)
+    for assessment in _assessments(facts):
+        if assessment.attempt.attempt_id == attempt_id:
+            return assessment.starts_window
+    return True
 
 
 def practice_rating(result: str, hint_used: bool) -> int:

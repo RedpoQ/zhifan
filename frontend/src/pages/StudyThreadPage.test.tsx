@@ -2226,6 +2226,57 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
     expect(sealObjectiveMock).not.toHaveBeenCalled()
   })
 
+  it('无资料的线程密封了能力目标后就有题包入口，题包练的是这个目标版本', async () => {
+    // #718: a source-free thread practises against its sealed Objective version,
+    // so the pack pane must be mounted and read — not replaced by the #303
+    // "bind material first" note that pointed the learner away from it.
+    const bundle = fixtureBundle()
+    bundle.thread.objectiveVersionId = 'ov-saved'
+    getBundleMock.mockResolvedValue(bundle)
+    const objectivePack = {
+      packId: 'practice-pack-objective-1',
+      unitId: null,
+      objectiveVersionId: 'ov-saved',
+      hint: null,
+      items: [
+        {
+          itemId: 'item-objective-1',
+          questionId: 'q-objective-1',
+          kind: 'single_choice' as const,
+          prompt: '函数定义必须同时满足哪一组要求？',
+          options: [
+            { key: 'A', label: '定义域、对应法则、值域' },
+            { key: 'B', label: '只要定义域非空即可' },
+          ],
+        },
+      ],
+    }
+    getPracticePackMock.mockResolvedValue({
+      threadId: bundle.thread.id,
+      unitId: null,
+      objectiveVersionId: 'ov-saved',
+      status: 'ready',
+      pack: objectivePack,
+      submissions: {},
+    })
+
+    renderThread()
+    await openView('巩固测验')
+
+    const practicePane = await screen.findByRole('region', { name: '巩固测验' })
+    expect(
+      await within(practicePane).findByText('函数定义必须同时满足哪一组要求？'),
+    ).toBeInTheDocument()
+    expect(getPracticePackMock).toHaveBeenCalledWith(
+      bundle.thread.id,
+      expect.anything(),
+    )
+    expect(screen.queryByTestId('practice-pack-needs-source')).not.toBeInTheDocument()
+    expect(screen.getByTestId('workbench-view-status-quiz')).toBeInTheDocument()
+    // The objective target is still the one practice entry above the pack.
+    expect(screen.getByTestId('thread-objective-section')).toBeInTheDocument()
+  })
+
   it('URL 里显式写的旧版本优先于线程保存的版本', async () => {
     const bundle = fixtureBundle()
     bundle.thread.objectiveVersionId = 'ov-saved'

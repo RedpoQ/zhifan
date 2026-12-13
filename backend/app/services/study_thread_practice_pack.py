@@ -7,10 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from app.models.question_delivery import LearnerTextContractError
-from app.services import (
-    note_service,
-    question_service,
-)
+from app.services import question_service
 from app.services.study_thread_common import (
     ALREADY_APPLIED,
     APPLIED,
@@ -47,6 +44,14 @@ from app.services.study_thread_pack_submission import (
     submission_facts,
     submission_receipt,
 )
+from app.services.study_thread_pack_target import (
+    MAX_PACK_SOURCE_CHARS,
+    PackTarget,
+    objective_version_is_sealed,
+    pack_target,
+    read_pack_inputs,
+    require_pack_target,
+)
 from app.services.study_thread_receipts import (
     PRACTICE_PACK_RECEIPT_PREFIX,
     fingerprint_payload,
@@ -55,7 +60,6 @@ from app.services.study_thread_receipts import (
     store_receipt,
 )
 from app.services.study_thread_scope import source_status
-from app.storage.repositories import get_learning_unit
 from app.storage.study_thread_repository import (
     find_active_pack_receipt,
     list_practice_pack_submission_receipts,
@@ -63,7 +67,6 @@ from app.storage.study_thread_repository import (
 
 PACK_COMMAND = "generate_structured_practice_pack"
 SUBMIT_ITEM_COMMAND = "submit_practice_pack_item"
-MAX_PACK_SOURCE_CHARS = 6000
 MAX_PACK_NOTE_CHARS = 2200
 
 
@@ -72,29 +75,39 @@ def pack_receipt_key(thread_id: str, fingerprint: str) -> str:
 
 
 def pack_content_fingerprint(
-    *, thread_id: str, unit_id: str, content_revision_id: str
+    *,
+    thread_id: str,
+    unit_id: str | None,
+    content_revision_id: str,
+    objective_version_id: str | None = None,
 ) -> str:
-    """Cache identity: chapter identity + document revision, never the note.
+    """Cache identity: target identity + its revision, never the note.
 
     An ordinary note edit must not invalidate a committed pack (coordinator's
     cache contract); only a document reprocess (new ``contentRevisionId``) or a
-    different chapter changes this key.
+    different chapter changes this key. An Objective pack is keyed by the sealed
+    version instead, so sealing a new version makes a new identity.
+
+    The Objective key joins the payload only when there is one: a Unit pack's
+    payload therefore stays byte-identical to the pre-#718 one, so a receipt that
+    was committed before this change keeps its exact identity and a replay is
+    ``ALREADY_APPLIED``, never ``IDEMPOTENCY_CONFLICT`` (#724 review).
     """
-    return fingerprint_payload(
-        {
-            "op": "structured_practice_pack",
-            "threadId": thread_id,
-            "unitId": unit_id,
-            "contentRevisionId": content_revision_id,
-        }
-    )
+    payload: dict[str, Any] = {
+        "op": "structured_practice_pack",
+        "threadId": thread_id,
+        "unitId": unit_id,
+        "contentRevisionId": content_revision_id,
+    }
+    if objective_version_id is not None:
+        payload["objectiveVersionId"] = objective_version_id
+    return fingerprint_payload(payload)
 
 
 def _pack_regenerate_fingerprint(
     *,
     thread_id: str,
-    unit_id: str,
-    content_revision_id: str,
+    target: PackTarget,
     focus_hint: str | None,
 ) -> str:
     """Retry identity for an explicit ``regenerate=true`` request.
@@ -103,16 +116,21 @@ def _pack_regenerate_fingerprint(
     the same key + same request replays the committed pack (no second model call,
     no second set of questions); the same key with a different hint/chapter is
     ``IDEMPOTENCY_CONFLICT``.
+
+    Like :func:`pack_content_fingerprint`, the Objective key joins the payload
+    only for an Objective target, so a ``regenerate=true`` receipt committed
+    before #718 keeps its identity and replays instead of conflicting.
     """
-    return fingerprint_payload(
-        {
-            "op": "regenerate_structured_practice_pack",
-            "threadId": thread_id,
-            "unitId": unit_id,
-            "contentRevisionId": content_revision_id,
-            "focusHint": focus_hint or "",
-        }
-    )
+    payload: dict[str, Any] = {
+        "op": "regenerate_structured_practice_pack",
+        "threadId": thread_id,
+        "unitId": target.unit_id,
+        "contentRevisionId": target.content_revision_id,
+        "focusHint": focus_hint or "",
+    }
+    if target.objective_version_id is not None:
+        payload["objectiveVersionId"] = target.objective_version_id
+    return fingerprint_payload(payload)
 
 
 def _pack_version_id(*, key: str, request_fingerprint: str) -> str:
@@ -139,97 +157,26 @@ def _pack_version_id(*, key: str, request_fingerprint: str) -> str:
 
 
 def _pack_response(
-    status: str, *, thread_id: str, unit_id: str, pack: Mapping[str, Any]
+    status: str, *, thread_id: str, target: PackTarget, pack: Mapping[str, Any]
 ) -> dict[str, Any]:
     """POST answer shape: ``status`` + the identity the client declares.
 
     The pack goes through :func:`pack_learner_delivery`, the same projection
     ``GET`` uses, so a generate response cannot leak the answer key a read of the
-    same pack withholds (#524 F1).
+    same pack withholds (#524 F1). ``unitId``/``objectiveVersionId`` state which
+    of the two targets this pack belongs to; exactly one of them is set.
     """
     return {
         "status": status,
         "threadId": thread_id,
-        "unitId": unit_id,
+        "unitId": target.unit_id,
+        "objectiveVersionId": target.objective_version_id,
         "pack": pack_learner_delivery(pack),
     }
 
 
-def _thread_unit_text(conn: sqlite3.Connection, unit: sqlite3.Row) -> str:
-    """The unit's own chunk text, bounded for a model prompt (read-only)."""
-    refs = load_json(unit["source_refs_json"], [])
-    ids: list[str] = []
-    if isinstance(refs, list):
-        for ref in refs:
-            if isinstance(ref, Mapping) and ref.get("chunkId") is not None:
-                chunk_id = str(ref["chunkId"])
-                if chunk_id and chunk_id not in ids:
-                    ids.append(chunk_id)
-    if not ids:
-        return ""
-    placeholders = ", ".join("?" for _ in ids)
-    rows = conn.execute(
-        f"SELECT id, content FROM chunks WHERE document_id = ? AND id IN ({placeholders});",
-        (str(unit["document_id"]), *ids),
-    ).fetchall()
-    by_id = {str(row["id"]): str(row["content"] or "") for row in rows}
-    return "\n".join(by_id.get(chunk_id, "") for chunk_id in ids)[
-        :MAX_PACK_SOURCE_CHARS
-    ]
-
-
-def _pack_identity(conn: sqlite3.Connection, thread: sqlite3.Row) -> tuple[str, str]:
-    """``(unit_id, content_revision_id)`` for a thread that may own a pack."""
-    source = load_json(thread["source_json"], None)
-    unit_id = None if source is None else source.get("learningUnitId")
-    if unit_id is None:
-        raise StudyThreadError(
-            "INVALID_STUDY_THREAD_INPUT",
-            "线程还没有绑定资料单元，不能使用结构化题包。",
-            422,
-            details={"detail": "thread_has_no_source_unit"},
-        )
-    status, detail = source_status(conn, source)
-    if status != "ready":
-        raise StudyThreadError(
-            "INVALID_STUDY_THREAD_INPUT",
-            "线程的资料定位已失效，请重新绑定原文后再使用题包。",
-            422,
-            details={"status": status, "detail": detail},
-        )
-    return str(unit_id), str(source.get("contentRevisionId") or "")
-
-
-def read_pack_inputs(
-    conn: sqlite3.Connection, thread: sqlite3.Row
-) -> tuple[str, str, dict[str, Any] | None, str]:
-    """``(unit_id, source_text, note, content_revision_id)`` for generation."""
-    unit_id, revision = _pack_identity(conn, thread)
-    unit = get_learning_unit(conn, unit_id)
-    if unit is None:
-        raise StudyThreadError("RESOURCE_NOT_FOUND", "学习单元不存在。", 404)
-    source_text = _thread_unit_text(conn, unit)
-    note = (
-        None
-        if thread["note_id"] is None
-        else note_service.get_note_in_tx(conn, str(thread["note_id"]))
-    )
-    note_ready = (
-        note is not None
-        and note.get("deletedAt") is None
-        and bool(str(note.get("bodyMarkdown") or "").strip())
-    )
-    if not source_text.strip() and not note_ready:
-        raise StudyThreadError(
-            "INVALID_STUDY_THREAD_INPUT",
-            "该线程没有可用的原文或笔记，无法生成题包。",
-            422,
-        )
-    return unit_id, source_text, note, revision
-
-
 def _find_active_pack(
-    conn: sqlite3.Connection, thread_id: str, unit_id: str, revision: str
+    conn: sqlite3.Connection, thread_id: str, target: PackTarget
 ) -> dict[str, Any] | None:
     """The single active pack version for the resolved scope, or ``None``.
 
@@ -243,14 +190,18 @@ def _find_active_pack(
     are never rewritten.
     """
     fingerprint = pack_content_fingerprint(
-        thread_id=thread_id, unit_id=unit_id, content_revision_id=revision
+        thread_id=thread_id,
+        unit_id=target.unit_id,
+        objective_version_id=target.objective_version_id,
+        content_revision_id=target.content_revision_id,
     )
     row = find_active_pack_receipt(
         conn,
         thread_id=thread_id,
         command=PACK_COMMAND,
-        unit_id=unit_id,
-        content_revision_id=revision,
+        unit_id=target.unit_id or "",
+        objective_version_id=target.objective_version_id or "",
+        content_revision_id=target.content_revision_id,
         legacy_key=pack_receipt_key(thread_id, fingerprint),
         legacy_fingerprint=fingerprint,
     )
@@ -264,15 +215,15 @@ def _find_active_pack(
 
 def _load_current_pack(
     conn: sqlite3.Connection, thread: sqlite3.Row
-) -> dict[str, Any]:
-    """The committed pack for this thread's current chapter/document revision."""
-    unit_id, revision = _pack_identity(conn, thread)
-    pack = _find_active_pack(conn, str(thread["id"]), unit_id, revision)
+) -> tuple[PackTarget, dict[str, Any]]:
+    """``(target, pack)`` for this thread's current chapter revision / version."""
+    target = require_pack_target(conn, thread)
+    pack = _find_active_pack(conn, str(thread["id"]), target)
     if pack is None:
         raise StudyThreadError(
             "RESOURCE_NOT_FOUND", "该线程还没有可用题包，请先生成。", 404
         )
-    return pack
+    return target, pack
 
 
 def generate_structured_practice_pack(
@@ -282,7 +233,9 @@ def generate_structured_practice_pack(
     focus_hint: str | None = None,
     regenerate: bool = False,
     idempotency_key: str | None = None,
-    read_inputs: Callable[..., tuple[str, str, dict[str, Any] | None, str]] = read_pack_inputs,
+    read_inputs: Callable[
+        ..., tuple[PackTarget, str, dict[str, Any] | None]
+    ] = read_pack_inputs,
     generate: Callable[..., dict[str, Any]] = generate_pack_from_model,
 ) -> dict[str, Any]:
     """Generate or read the thread's active structured practice pack.
@@ -290,9 +243,10 @@ def generate_structured_practice_pack(
     Two modes share one append-only receipt log and one active-version rule:
 
     * legacy ``regenerate=false`` (an empty ``{}`` POST included) is
-      content-addressed by ``(thread, unit, document revision)``: the active pack
-      replays without a model call, and an ordinary note edit never invalidates
-      it. Only when no pack is active does it generate the first one.
+      content-addressed by ``(thread, target)`` — a Unit plus its document
+      revision, or a sealed Objective version (#718): the active pack replays
+      without a model call, and an ordinary note edit never invalidates it. Only
+      when no pack is active does it generate the first one.
     * ``regenerate=true`` requires a client ``idempotencyKey`` and appends a new
       pack version, keeping the previous pack's questions and Attempt/FSRS rows
       untouched. A retry with the same key replays the committed pack (no second
@@ -305,6 +259,11 @@ def generate_structured_practice_pack(
 
     ``GET`` (``get_practice_pack``) and pack submission resolve the same active
     version through :func:`_find_active_pack`; GET never generates or writes.
+
+    The scope is rechecked under the write lock, before anything is inserted: a
+    thread whose chapter/revision/version moved during the model call is
+    ``RESOURCE_CHANGED`` (409), and the model inputs snapshotted above are not
+    read again for that check.
     """
     identifier = require_id(thread_id, what="学习线程标识")
     focus = optional_text(
@@ -320,16 +279,18 @@ def generate_structured_practice_pack(
         thread = require_thread(conn, identifier)
         # A cache hit or retry uses the stored source pointer and receipt. Only
         # a miss below opens the chapter text and note body.
-        unit_id, revision = _pack_identity(conn, thread)
+        target = require_pack_target(conn, thread)
         fingerprint = pack_content_fingerprint(
-            thread_id=identifier, unit_id=unit_id, content_revision_id=revision
+            thread_id=identifier,
+            unit_id=target.unit_id,
+            objective_version_id=target.objective_version_id,
+            content_revision_id=target.content_revision_id,
         )
         if regenerating:
             assert key is not None
             request_fingerprint = _pack_regenerate_fingerprint(
                 thread_id=identifier,
-                unit_id=unit_id,
-                content_revision_id=revision,
+                target=target,
                 focus_hint=focus,
             )
             replayed = replay_receipt(conn, key, request_fingerprint)
@@ -337,26 +298,24 @@ def generate_structured_practice_pack(
                 return _pack_response(
                     ALREADY_APPLIED,
                     thread_id=identifier,
-                    unit_id=unit_id,
+                    target=target,
                     pack=replayed["pack"],
                 )
             pack_id = _pack_version_id(
                 key=key, request_fingerprint=request_fingerprint
             )
         else:
-            active = _find_active_pack(conn, identifier, unit_id, revision)
+            active = _find_active_pack(conn, identifier, target)
             if active is not None:
                 return _pack_response(
                     ALREADY_APPLIED,
                     thread_id=identifier,
-                    unit_id=unit_id,
+                    target=target,
                     pack=active,
                 )
             pack_id = f"practice-pack-{fingerprint[:16]}"
 
-        # Only a real miss reads the model inputs (unit text + note body) and
-        # enforces that at least one of them is usable.
-        _, source_text, note, _ = read_inputs(conn, thread)
+        _, source_text, note = read_inputs(conn, thread)
         note_markdown = (
             ""
             if note is None or note.get("deletedAt") is not None
@@ -380,31 +339,36 @@ def generate_structured_practice_pack(
         focus_hint=focus,
         generate=generate,
         validate=lambda raw: normalize_pack(
-            pack_id=pack_id, thread_id=identifier, unit_id=unit_id, raw=raw
+            pack_id=pack_id,
+            thread_id=identifier,
+            unit_id=target.unit_id,
+            objective_version_id=target.objective_version_id,
+            raw=raw,
         ),
         conversation_id=conversation_id,
     )
     questions = pack_to_questions(
-        normalized, unit_id=unit_id, content_revision_id=revision
+        normalized,
+        unit_id=target.unit_id,
+        content_revision_id=target.content_revision_id or None,
     )
     timestamp = now_iso()
 
     with writable_thread_connection(db_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
         thread = require_thread(conn, identifier)
-        # Scope recheck under the write lock: ``_pack_identity`` still rejects a
-        # revision/chapter drift (409) without re-reading the model inputs, which
-        # were already snapshotted for this generation.
-        unit_id_now, revision_now = _pack_identity(conn, thread)
+        target_now = require_pack_target(conn, thread)
         fingerprint_now = pack_content_fingerprint(
-            thread_id=identifier, unit_id=unit_id_now, content_revision_id=revision_now
+            thread_id=identifier,
+            unit_id=target_now.unit_id,
+            objective_version_id=target_now.objective_version_id,
+            content_revision_id=target_now.content_revision_id,
         )
         if regenerating:
             assert key is not None
             request_fingerprint_now = _pack_regenerate_fingerprint(
                 thread_id=identifier,
-                unit_id=unit_id_now,
-                content_revision_id=revision_now,
+                target=target_now,
                 focus_hint=focus,
             )
             if request_fingerprint_now != request_fingerprint:
@@ -418,17 +382,17 @@ def generate_structured_practice_pack(
                 return _pack_response(
                     ALREADY_APPLIED,
                     thread_id=identifier,
-                    unit_id=unit_id_now,
+                    target=target_now,
                     pack=replayed["pack"],
                 )
             receipt_key = key
         else:
-            active = _find_active_pack(conn, identifier, unit_id_now, revision_now)
+            active = _find_active_pack(conn, identifier, target_now)
             if active is not None:
                 return _pack_response(
                     ALREADY_APPLIED,
                     thread_id=identifier,
-                    unit_id=unit_id_now,
+                    target=target_now,
                     pack=active,
                 )
             if fingerprint_now != fingerprint:
@@ -450,8 +414,9 @@ def generate_structured_practice_pack(
         result = {
             "pack": normalized,
             "threadId": identifier,
-            "unitId": unit_id_now,
-            "contentRevisionId": revision_now,
+            "unitId": target_now.unit_id,
+            "objectiveVersionId": target_now.objective_version_id,
+            "contentRevisionId": target_now.content_revision_id,
         }
         store_receipt(
             conn,
@@ -466,7 +431,7 @@ def generate_structured_practice_pack(
     return _pack_response(
         APPLIED,
         thread_id=identifier,
-        unit_id=unit_id_now,
+        target=target_now,
         pack=normalized,
     )
 
@@ -482,45 +447,72 @@ def get_practice_pack(thread_id: str, *, db_path: Path | str) -> dict[str, Any]:
     identifier = require_id(thread_id, what="学习线程标识")
     with readable_thread_connection(db_path) as conn:
         thread = require_thread(conn, identifier)
-        source = load_json(thread["source_json"], None)
-        if source is None or (unit_id := source.get("learningUnitId")) is None:
+        target = pack_target(thread)
+        if target is None:
             return {
                 "threadId": identifier,
                 "unitId": None,
+                "objectiveVersionId": None,
                 "status": "missing",
                 "pack": None,
                 "reason": "thread_has_no_source_unit",
                 "submissions": {},
             }
-        status, detail = source_status(conn, source)
+        if target.objective_version_id is not None:
+            if not objective_version_is_sealed(conn, target.objective_version_id):
+                return {
+                    "threadId": identifier,
+                    "unitId": None,
+                    "objectiveVersionId": target.objective_version_id,
+                    "status": "missing",
+                    "pack": None,
+                    "reason": "objective_version_unavailable",
+                    "submissions": {},
+                }
+            return _pack_read(conn, identifier, target)
+        status, detail = source_status(conn, load_json(thread["source_json"], None))
         if status != "ready":
             return {
                 "threadId": identifier,
-                "unitId": str(unit_id),
+                "unitId": target.unit_id,
+                "objectiveVersionId": None,
                 "status": "missing",
                 "pack": None,
                 "reason": f"source_{status}",
                 "detail": detail,
                 "submissions": {},
             }
-        revision = str(source.get("contentRevisionId") or "")
-        pack = _find_active_pack(conn, identifier, str(unit_id), revision)
-        if pack is None:
-            return {
-                "threadId": identifier,
-                "unitId": str(unit_id),
-                "status": "missing",
-                "pack": None,
-                "reason": "not_generated",
-                "submissions": {},
-            }
+        return _pack_read(conn, identifier, target)
+
+
+def _pack_read(
+    conn: sqlite3.Connection, thread_id: str, target: PackTarget
+) -> dict[str, Any]:
+    """The read answer for a resolved target: a delivered pack or "not generated".
+
+    A sealed Objective target has no document revision to go stale and no chapter
+    text to lose, so its only unusable state is a version that is no longer a
+    sealed row; :func:`get_practice_pack` answers that before reading a pack.
+    """
+    pack = _find_active_pack(conn, thread_id, target)
+    if pack is None:
         return {
-            "threadId": identifier,
-            "unitId": str(unit_id),
-            "status": "ready",
-            "pack": pack_learner_delivery(pack),
-            "submissions": _pack_submissions(conn, identifier, pack),
+            "threadId": thread_id,
+            "unitId": target.unit_id,
+            "objectiveVersionId": target.objective_version_id,
+            "status": "missing",
+            "pack": None,
+            "reason": "not_generated",
+            "submissions": {},
         }
+    return {
+        "threadId": thread_id,
+        "unitId": target.unit_id,
+        "objectiveVersionId": target.objective_version_id,
+        "status": "ready",
+        "pack": pack_learner_delivery(pack),
+        "submissions": _pack_submissions(conn, thread_id, pack),
+    }
 
 
 def _pack_submissions(
@@ -609,7 +601,7 @@ def submit_practice_pack_item(
         if replayed is not None:
             return replayed
         thread = require_thread(conn, identifier)
-        pack = _load_current_pack(conn, thread)
+        target, pack = _load_current_pack(conn, thread)
         item = _find_pack_item(pack, item_identifier)
         if list_practice_pack_submission_receipts(
             conn, thread_id=identifier, item_ids=[item_identifier]
@@ -669,7 +661,8 @@ def submit_practice_pack_item(
             )
             review = schedule_answer_in_tx(
                 conn,
-                unit_id=str(pack["unitId"]),
+                unit_id=target.unit_id,
+                objective_version_id=target.objective_version_id,
                 attempt_id=answer_result.attempt_id,
                 hint_used=hint,
                 replayed=answer_result.replayed,
@@ -677,7 +670,8 @@ def submit_practice_pack_item(
 
         result_payload = submission_receipt(
             item=item,
-            unit_id=str(pack["unitId"]),
+            unit_id=target.unit_id,
+            objective_version_id=target.objective_version_id,
             selected=selected,
             correct=correct,
             answer_text=answer_text,

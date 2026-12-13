@@ -128,7 +128,8 @@ def record_observation_in_tx(
 def schedule_answer_in_tx(
     conn: sqlite3.Connection,
     *,
-    unit_id: str,
+    unit_id: str | None,
+    objective_version_id: str | None,
     attempt_id: str,
     hint_used: bool,
     replayed: bool,
@@ -140,11 +141,34 @@ def schedule_answer_in_tx(
     same card wherever it is answered, and the result/hint -> rating rule (#393)
     is that owner's ``practice_rating``, not a second copy. The card id comes from
     ``release_projection_service.practice_card_id``; this module spells none.
+
+    Two targets, one owner (#718). A Unit pack answers a Question that names that
+    Unit, so the release owner resolves the card from the Question itself. An
+    Objective pack answers a Question that names no Unit *and no version* — it is a
+    practice instrument for the thread's target, not that version's sealed
+    Instrument, so its Attempts stay out of the version's Evidence ledger. The
+    submission therefore states the Objective target it practises, and the release
+    owner schedules that card; the identity and rating rules stay its own.
     """
-    release_projection_service.record_answer_for_release_in_connection(
-        conn, attempt_id, hint_used=hint_used, review_card_id=None, replayed=replayed
+    card_id = release_projection_service.practice_card_id(
+        learning_unit_id=unit_id, objective_version_id=objective_version_id
     )
-    card_id = release_projection_service.practice_card_id(learning_unit_id=unit_id)
+    if objective_version_id is not None:
+        release_projection_service.record_objective_practice_in_connection(
+            conn,
+            attempt_id,
+            objective_version_id=objective_version_id,
+            hint_used=hint_used,
+            replayed=replayed,
+        )
+    else:
+        release_projection_service.record_answer_for_release_in_connection(
+            conn,
+            attempt_id,
+            hint_used=hint_used,
+            review_card_id=None,
+            replayed=replayed,
+        )
     card = fsrs_card_service.get_card_in_connection(conn, card_id)
     if card is None:
         return {"cardId": card_id, "dueAt": None, "state": None, "scheduled": False}
@@ -159,7 +183,8 @@ def schedule_answer_in_tx(
 def submission_receipt(
     *,
     item: Mapping[str, Any],
-    unit_id: str,
+    unit_id: str | None,
+    objective_version_id: str | None,
     selected: list[dict[str, Any]],
     correct: list[dict[str, Any]],
     answer_text: str,
@@ -188,7 +213,10 @@ def submission_receipt(
         "itemId": str(item["itemId"]),
         "questionId": str(item["questionId"]),
         "unitId": unit_id,
-        "cardId": release_projection_service.practice_card_id(learning_unit_id=unit_id),
+        "objectiveVersionId": objective_version_id,
+        "cardId": release_projection_service.practice_card_id(
+            learning_unit_id=unit_id, objective_version_id=objective_version_id
+        ),
         "result": result,
         "selectedKey": "\n".join(str(o["key"]) for o in selected),
         "selectedLabel": "\n".join(str(o["label"]) for o in selected),
