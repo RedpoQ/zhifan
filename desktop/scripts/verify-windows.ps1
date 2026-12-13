@@ -2242,6 +2242,16 @@ function Invoke-CoachJourney {
     Open-Session $ctx
     $null = Wait-Page 'return !!document.querySelector("[data-testid=today-quick-start]")' 'the workspace frame'
     $null = Set-SeededProvider $true
+    # Seeding writes the database; the app reads its settings at startup and keeps
+    # them in memory, so a stub row alone would leave the run on whatever provider
+    # the app loaded. A user switches through this endpoint (settings screen), so
+    # doing it any other way would measure a state no user can reach.
+    $switch = Invoke-AcceptanceIpc -Id 'coach-active-provider' -Method 'PUT' -Path '/api/agent/active-provider' `
+      -Json ([ordered]@{ providerId = $SeedProviderId })
+    Set-Content -Path (Join-Path $stage 'evidence\coach-active-provider.json') -Value $switch.body -Encoding utf8
+    Add-Check 'coach-active-provider-applied' `
+      ($switch.status -eq 200 -and [string](Get-Prop $switch.json 'activeProviderId') -eq $SeedProviderId) `
+      "status=$($switch.status) activeProviderId=[$(Get-Prop $switch.json 'activeProviderId')] 期望=$SeedProviderId"
 
     $capability = $null
     $deadline = (Get-Date).AddSeconds(90)
