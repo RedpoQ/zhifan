@@ -86,7 +86,18 @@ param(
   # from (`config.json`, `secrets.json`, `agent-providers`). A provider row without
   # a credential is the same 503 as no provider at all, and that would make the
   # remove-the-provider check pass for the wrong reason.
-  [string]$SeedConfigFrom = (Join-Path $env:USERPROFILE '.zhifan')
+  [string]$SeedConfigFrom = (Join-Path $env:USERPROFILE '.zhifan'),
+  # A real database snapshotted read-only into the stage before the app starts.
+  # A provider row inserted *after* startup is invisible to the app's in-memory
+  # provider registry (it then silently keeps using whatever it loaded), so a
+  # journey that seeds rows is measuring a state no user can reach. The `coach`
+  # journey copies the user's database instead, which is the state a user
+  # actually has — all rows present before launch, credentials resolvable.
+  [string]$SeedDataFrom = '',
+  # Keep every provider the snapshotted database carries. The state a real
+  # profile has when one of its providers is dead (a stale MiMo key, say) is the
+  # one #695 was filed about, so it must be reachable from a journey.
+  [switch]$KeepAllProviders
 )
 
 Set-StrictMode -Version Latest
@@ -106,7 +117,7 @@ $Journey = @(
 if ($Journey.Count -eq 0) { $Journey = @('all') }
 $knownJourneys = @(
   'all', 'shell', 'business', 'release', 'parallel',
-  'acceptance', 'resume-note', 'provider', 'explainer', 'practice', 'no-material'
+  'acceptance', 'resume-note', 'provider', 'explainer', 'practice', 'no-material', 'coach'
 )
 if (($Journey -contains 'all') -and $Journey.Count -gt 1) {
   throw "'all' already means every journey; do not list it with another name"
@@ -1677,6 +1688,126 @@ print(json.dumps({
 }))
 '@
 
+# Where the data root sits relative to the database file is the app's own rule
+# (`backend/app/storage/data_root.py`: `<data>/index/zhifan.sqlite3` -> `<data>`),
+# and it is imported rather than restated: a second copy of that path rule here is
+# exactly how the snapshot ended up looking for `<data>\index\documents` and
+# copying nothing while reporting success. The staged backend comes first because
+# that is the code the host under test actually runs.
+function Find-DataRootRule {
+  $checkout = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+  $candidates = @(
+    (Join-Path $pkg 'repo\backend\app\storage\data_root.py'),
+    (Join-Path $checkout 'backend\app\storage\data_root.py')
+  )
+  foreach ($candidate in $candidates) {
+    if (Test-Path -LiteralPath $candidate -PathType Leaf) {
+      return (Resolve-Path -LiteralPath $candidate).Path
+    }
+  }
+  throw "cannot find the data-root rule (app\storage\data_root.py) in $($candidates -join ' or '); the snapshot would have to guess where documents live"
+}
+
+# A snapshot is complete when the database arrived *and* every sibling directory
+# the app resolves through that same rule came with it. A missing directory is
+# the signature of a wrong data root, so it is red, not a silent skip.
+function Test-SnapshotDataRoot([bool]$DbCopied, [string[]]$Copied, [string[]]$Missing) {
+  if (-not $DbCopied) { return $false }
+  if (@($Missing).Count -gt 0) { return $false }
+  foreach ($name in @('documents', 'wrong_questions')) {
+    if (-not (@($Copied) -contains $name)) { return $false }
+  }
+  return $true
+}
+
+function Copy-DatabaseSnapshot([string]$From, [string]$To) {
+  if (-not (Test-Path $From)) { throw "no database to snapshot: $From" }
+  $target = Split-Path -Parent $To
+  $null = New-Item -ItemType Directory -Force $target
+  $rule = Find-DataRootRule
+  $program = Join-Path $stage 'db-snapshot.py'
+  $lines = @(
+    'import importlib.util, json, shutil, sqlite3, sys, tempfile',
+    'from pathlib import Path',
+    'spec = importlib.util.spec_from_file_location("zhifan_data_root", sys.argv[3])',
+    'rule = importlib.util.module_from_spec(spec)',
+    'spec.loader.exec_module(rule)',
+    'source = Path(sys.argv[1])',
+    'hold = Path(tempfile.mkdtemp(prefix="snap-"))',
+    '# WAL frames live beside the file, so copying the .sqlite3 alone can miss',
+    '# committed rows. Copy the set first, then take a backup from the copy.',
+    'for name in ("", "-wal", "-shm"):',
+    '    src = Path(str(source) + name)',
+    '    if src.exists():',
+    '        shutil.copy2(src, hold / (source.name + name))',
+    'copy_db = hold / source.name',
+    'src_conn = sqlite3.connect(str(copy_db))',
+    'dst_conn = sqlite3.connect(sys.argv[2])',
+    'src_conn.backup(dst_conn)',
+    'dst_conn.close()',
+    'src_conn.close()',
+    '# Document bodies and the wrong question store are siblings of "index", one',
+    '# level above the database. Copying from the database file parent would copy',
+    '# nothing and still report success.',
+    'source_root = rule.infer_data_dir_from_db_path(source)',
+    'target_root = rule.infer_data_dir_from_db_path(Path(sys.argv[2]))',
+    'report = {"sourceRoot": str(source_root), "targetRoot": str(target_root), "copied": [], "missing": []}',
+    'for name in ("documents", "wrong_questions"):',
+    '    src = source_root / name',
+    '    if not src.is_dir():',
+    '        report["missing"].append(name)',
+    '        continue',
+    '    shutil.copytree(src, target_root / name, dirs_exist_ok=True)',
+    '    report["copied"].append(name)',
+    'print(json.dumps(report))'
+  )
+  Set-Content -Path $program -Value $lines -Encoding utf8
+  $out = & $Python $program $From $To $rule 2>&1 | Out-String
+  if ($LASTEXITCODE -ne 0) { throw "snapshotting the database failed: $($out -replace '\s+', ' ')" }
+  $jsonLine = @($out -split "`r?`n" | Where-Object { $_.Trim() -ne '' }) | Select-Object -Last 1
+  $report = $jsonLine | ConvertFrom-Json
+  Add-Action 'db-snapshot' "from=$From to=$To rule=$rule source_root=$($report.sourceRoot) target_root=$($report.targetRoot)（.sqlite3 + -wal + -shm 先复制再 sqlite3.backup）"
+  # Every directory is recorded either way: copied ones say so, missing ones say
+  # so out loud instead of being skipped by an `if (Test-Path)` that never fires.
+  foreach ($name in @($report.copied)) {
+    Add-Action 'data-root-copy' "$name -> $($report.targetRoot)\\$name（来自 $($report.sourceRoot)\\$name）"
+  }
+  foreach ($name in @($report.missing)) {
+    Add-Action 'data-root-missing' "$name 在 $($report.sourceRoot) 下不存在：app 自己会建这个目录，缺了说明数据根算错了一层"
+  }
+  return [pscustomobject]@{
+    dbCopied   = (Test-Path $To)
+    sourceRoot = [string]$report.sourceRoot
+    targetRoot = [string]$report.targetRoot
+    copied     = @($report.copied)
+    missing    = @($report.missing)
+  }
+}
+
+function Remove-StagedProviders([string]$DbPath, [string]$KeepId) {
+  # The stage copies the user's ~/.zhifan for credentials, and the app's startup
+  # migration turns that config into provider rows. A second, dead-keyed row
+  # makes it harder to read which provider a run actually reached, and this
+  # journey exists to read exactly that. Only the copy is touched.
+  $program = Join-Path $stage 'prune-providers.py'
+  $lines = @(
+    'import sqlite3, sys',
+    'db = sqlite3.connect(sys.argv[1])',
+    'keep = sys.argv[2]',
+    'db.execute("update agent_settings set active_provider_id=?", (keep,))',
+    'db.execute("delete from agent_providers where id <> ?", (keep,))',
+    'db.commit()',
+    'rows = [r[0] for r in db.execute("select id from agent_providers order by id")]',
+    'active = [r[0] for r in db.execute("select active_provider_id from agent_settings")]',
+    'print("kept=" + ",".join(rows) + " active=" + ",".join(str(a) for a in active))'
+  )
+  Set-Content -Path $program -Value $lines -Encoding utf8
+  $out = & $Python $program $DbPath $KeepId 2>&1 | Out-String
+  if ($LASTEXITCODE -ne 0) { throw "pruning the staged providers failed: $($out -replace '\s+', ' ')" }
+  Add-Action 'provider-prune' ($out -replace '\s+', ' ').Trim()
+  return ($out -replace '\s+', ' ').Trim()
+}
+
 function Set-SeededProvider([bool]$Present) {
   $stageDb = Join-Path $pkg 'data\index\zhifan.sqlite3'
   if (-not (Test-Path $stageDb)) { throw "the stage database does not exist yet: $stageDb" }
@@ -2259,6 +2390,459 @@ print("providers=0 active=NULL")
 }
 
 # ---------------------------------------------------------------------------
+# Coach: the sidebar conversation is the product's centre, so it gets the same
+# proof every other path has. A run that only "shows text" is not enough: the
+# row, the provider call bound to it and the second turn carrying the first are
+# what make this a coach instead of a one-shot answer box.
+# ---------------------------------------------------------------------------
+
+# One number out of the database, or -1 when it cannot be read: a missing table or a
+# failed query must read as red (`-1 -eq 0` is false), never as 0.
+function Get-DbNumber([string]$Sql) {
+  $rows = Invoke-DbQuery $Sql
+  if ($rows.error -ne '' -or $rows.items.Count -ne 1) { return -1 }
+  return [int]$rows.items[0].n
+}
+
+function Get-ChatMessageCount([string]$ConversationId) {
+  # `chars` is the whole conversation (the user's turn included); the assistant
+  # columns are the only ones that answer "is this text or a placeholder", so they
+  # are counted separately instead of inferring the reply from the total.
+  $rows = Invoke-DbQuery "select count(*) as n, sum(length(content)) as chars, sum(case when role='assistant' then 1 else 0 end) as assistant, sum(case when role='assistant' then length(trim(content)) else 0 end) as assistant_chars from messages where conversation_id='$ConversationId'"
+  if ($rows.error -ne '' -or $rows.items.Count -ne 1) {
+    return @{ count = -1; chars = -1; assistantRows = -1; assistantChars = -1 }
+  }
+  return @{
+    count = [int]$rows.items[0].n
+    chars = [int]($rows.items[0].chars)
+    assistantRows = [int]($rows.items[0].assistant)
+    assistantChars = [int]($rows.items[0].assistant_chars)
+  }
+}
+
+# The provider rows the stage database itself holds. Read through the same rule the
+# app uses, so "what the app says" has something independent to be compared with.
+function Get-StageProviderFacts {
+  $idRows = Invoke-DbQuery 'select id from agent_providers'
+  $activeRows = Invoke-DbQuery 'select active_provider_id as active from agent_settings'
+  if ($idRows.error -ne '' -or $activeRows.error -ne '') {
+    return @{ ids = @(); active = ''; error = "$($idRows.error) $($activeRows.error)".Trim() }
+  }
+  $ids = @($idRows.items | ForEach-Object { [string]$_.id } | Where-Object { $_ -ne '' })
+  $active = ''
+  if ($activeRows.items.Count -ge 1) { $active = [string]$activeRows.items[0].active }
+  return @{ ids = $ids; active = $active; error = '' }
+}
+
+# The judgments below are pure: evidence in, true/false out, no reads of their own.
+# They live here so `desktop/scripts/falsify-windows-assertions.ps1` can feed each
+# one the evidence the review called broken and require it to go red.
+
+# True only when the app's self-report and the database file agree on both the
+# provider set and the active one. Comparing the app with a constant default (or
+# with itself) is indistinguishable from a tautology.
+function Test-AppProvidersMatchDatabase {
+  param([string[]]$AppIds, [string]$AppActive, [string[]]$DbIds, [string]$DbActive)
+  if ($AppActive -eq '' -or $DbActive -eq '') { return $false }
+  if ($AppActive -ne $DbActive) { return $false }
+  $app = @($AppIds | Where-Object { $_ -ne '' })
+  if ($app.Count -eq 0) { return $false }
+  if (-not ($app -contains $AppActive)) { return $false }
+  return ((($app | Sort-Object) -join ',') -eq ((@($DbIds | Where-Object { $_ -ne '' }) | Sort-Object) -join ','))
+}
+
+# True only when the second turn's own record says it sent the two prior messages
+# and those two are, verbatim, the question that was asked and a real reply. A
+# message count alone passes even when no history was sent at all.
+function Test-CoachHistoryCarried {
+  param(
+    [int]$Turn1Messages, [int]$Turn2Messages, $Turn2HasOlder,
+    [string]$FirstRole, [string]$FirstContent, [string]$Question,
+    [string]$ReplyRole, [int]$ReplyChars
+  )
+  # The first run started the conversation, so it sent no history. If that is not
+  # 0 the counter is not measuring history and the second number means nothing.
+  if ($Turn1Messages -ne 0) { return $false }
+  if ($Turn2Messages -ne 2) { return $false }
+  if ($Turn2HasOlder -ne $false) { return $false }
+  if ($Question -eq '') { return $false }
+  if ($FirstRole -ne 'user' -or $FirstContent -ne $Question) { return $false }
+  if ($ReplyRole -ne 'assistant' -or $ReplyChars -lt 120) { return $false }
+  return $true
+}
+
+# A refusal that happened before any run existed (no provider at all): the status
+# and code must be a named refusal, and nothing may have been written or attempted.
+# Both counts are deltas taken around the refused request, so an unreadable count
+# (negative) reads as red instead of comparing 0 against 0.
+function Test-CoachSyncRefusalHonest {
+  param([int]$Status, [string]$Code, [int]$MessageDelta, [int]$SuccessfulCalls)
+  if ($Status -lt 400 -or $Status -ge 600) { return $false }
+  if ($Code -eq '' -or $Code -notmatch '^[A-Z][A-Z0-9_]{2,}$') { return $false }
+  if ($MessageDelta -ne 0) { return $false }
+  return ($SuccessfulCalls -eq 0)
+}
+
+# A run that was created and then failed: the API's story and the database row must
+# be the same story, and neither an answer nor a successful provider call may exist.
+# `MODEL_NOT_CONFIGURED` is the one code that means nothing was contacted, so only
+# for it is a missing provider status not a lie.
+function Test-CoachFailedRunHonest {
+  param(
+    [string]$State, [string]$Code, [int]$Http, [int]$RunRows, [string]$RowState,
+    [string]$RowCode, [string]$RowFinish, [int]$AssistantRows, [int]$SuccessfulCalls
+  )
+  if ($State -ne 'failed') { return $false }
+  if ($Code -eq '' -or $Code -notmatch '^[A-Z][A-Z0-9_]{2,}$') { return $false }
+  if ($RunRows -ne 1) { return $false }
+  if ($RowState -ne 'failed' -or $RowCode -ne $Code -or $RowFinish -ne 'error') { return $false }
+  if ($AssistantRows -ne 0) { return $false }
+  if ($SuccessfulCalls -ne 0) { return $false }
+  if ($Code -ne 'MODEL_NOT_CONFIGURED') {
+    if ($Http -lt 400 -or $Http -ge 500) { return $false }
+  }
+  return $true
+}
+
+# A run that completed after the active provider was deleted: it must have used a
+# provider that still exists, and it must have produced an answer. Completing while
+# naming the deleted provider is the same lie as failing while saying "completed".
+function Test-CoachSwitchHonest {
+  param([string]$State, [string]$RowState, [string[]]$UsedProviders, [string[]]$LeftIds, [int]$AssistantRows)
+  if ($State -ne 'completed' -or $RowState -ne 'completed') { return $false }
+  if ($AssistantRows -lt 1) { return $false }
+  $used = @($UsedProviders | Where-Object { $_ -ne '' })
+  if ($used.Count -eq 0) { return $false }
+  foreach ($id in $used) {
+    if (-not (@($LeftIds) -contains $id)) { return $false }
+  }
+  return $true
+}
+
+function Wait-AgentRun([string]$RunId, [int]$TimeoutSeconds) {
+  $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+  $last = $null
+  $misses = 0
+  while ((Get-Date) -lt $deadline) {
+    try {
+      $last = Invoke-AcceptanceIpc -Id "coach-poll" -Method 'GET' -Path "/api/agent/runs/$RunId"
+      $misses = 0
+    } catch {
+      # The automation CLI is a separate process per call: one transient failure
+      # (memory, socket churn) must not decide the journey's verdict.
+      $misses++
+      if ($misses -ge 5) { throw }
+    }
+    if ($null -ne $last) {
+      $state = [string](Get-Prop $last.json 'state')
+      if ($state -in @('completed', 'failed', 'cancelled')) { break }
+    }
+    Start-Sleep -Milliseconds 2000
+  }
+  return $last
+}
+
+function Invoke-CoachJourney {
+  Write-Host ''
+  Write-Host '=== coach: 答疑、定方向、卡住了怎么办 —— 对话本身是不是真的 ==='
+  if ($RuntimeFrom -eq '') {
+    throw 'the coach journey needs a packaged runtime: -RuntimeFrom <installed app>/runtime'
+  }
+  # A provider written into the database after launch is invisible to the registry
+  # the app built at startup, so that shape measures a state no user can reach
+  # (docs/DESKTOP_VERIFICATION.md §18.5). It is refused instead of being reported
+  # under the same check names as the real shape.
+  if ($SeedDataFrom -eq '') {
+    throw 'the coach journey needs -SeedDataFrom <installed app>\data\index\zhifan.sqlite3: a provider provisioned after launch is invisible to the startup registry, so these checks would describe a state no user can reach (docs/DESKTOP_VERIFICATION.md §18.5)'
+  }
+  $ctx = @{ Socket = $facts.socket; Session = "$Session-coach"; Proc = $null; Stdout = $null; Stderr = $null; Started = $null }
+  $record = [ordered]@{
+    session = $ctx.Session; runId = ''; conversationId = ''; state = ''
+    replyChars = 0; assistantChars = 0; assistantRows = 0; runRows = 0; calls = 0
+    turn1History = -1; turn2History = -1; turn2HasOlder = $null; turn2State = ''
+    turn2RunId = ''; turn2Conversation = ''; messages = 0
+    historyFirstRole = ''; historyFirstChars = 0; historyReplyChars = 0
+    listedActiveId = ''; dbProviderActive = ''; seedProviderActive = ''
+    failureRunId = ''; failureState = ''; failureCode = ''; failureHttp = 0
+    failureRunRows = 0; failureRowState = ''; failureRowCode = ''; failureRowFinish = ''
+    failureAssistantRows = 0; failureOkCalls = 0; failureSyncStatus = 0; failureSyncCode = ''
+    failureCallDelta = -1; failureMessageDelta = -1; deletedProvider = ''; leftIds = ''
+    activeAfterDelete = ''; switchUsed = ''
+  }
+  $facts['coach'] = $record
+  try {
+    $null = Set-SeededConfig
+    # Everything the app needs must be in place *before* launch: its provider
+    # registry is built at startup, and rows added afterwards are invisible.
+    $snapTarget = Join-Path $pkg 'data\index\zhifan.sqlite3'
+    $snap = Copy-DatabaseSnapshot $SeedDataFrom $snapTarget
+    Add-Check 'coach-real-database-snapshotted' `
+      (Test-SnapshotDataRoot -DbCopied $snap.dbCopied -Copied $snap.copied -Missing $snap.missing) `
+      "source=$SeedDataFrom target=$snapTarget source_root=$($snap.sourceRoot) target_root=$($snap.targetRoot) db=$($snap.dbCopied) copied=[$($snap.copied -join ',')] missing=[$($snap.missing -join ',')]（documents / wrong_questions 必须是 source_root 的子目录：库在 <data>\index 下）"
+    # What the snapshot file says, read before launch. It is both the independent
+    # source the app's self-report is compared with and the provider the run is
+    # expected to reach.
+    $seedFacts = Get-StageProviderFacts
+    if ($seedFacts.error -ne '') { throw "cannot read the provider rows of the snapshot: $($seedFacts.error)" }
+    $record.seedProviderActive = $seedFacts.active
+    if ($seedFacts.active -eq '') {
+      throw "the snapshot database has no active provider ($SeedDataFrom); without one this journey cannot prove a run reached a real model — choose a provider in the app first"
+    }
+    if ($KeepAllProviders) {
+      Add-Action 'provider-prune' 'skipped (-KeepAllProviders)：保留真实库里的全部 provider'
+    } else {
+      $survivors = Remove-StagedProviders $snapTarget $seedFacts.active
+      Add-Check 'coach-stage-keeps-one-provider' ($survivors -like "kept=$($seedFacts.active)*") $survivors
+    }
+    Start-Host $ctx
+    Open-Session $ctx
+    # A real database reopens on whatever page the user last had, so the Today
+    # frame is not the anchor here: the shell is. Every journey that starts from a
+    # fresh database can keep waiting for `today-quick-start`.
+    # The page is not allowed to decide whether the engine can be questioned: a
+    # real database may reopen on another page, or fail to paint at all. Record
+    # what happened and keep going — the run facts below are independent of it.
+    $shellPainted = $false
+    try {
+      $null = Wait-Page 'return !!document.querySelector("#agent-dock, [data-testid=today-quick-start]")' 'the app shell'
+      $shellPainted = $true
+    } catch {
+      Add-Blocked 'coach-shell-painted' "页面没有出现外壳锚点：$($_.Exception.Message)（引擎侧继续，最后按 UI 与引擎分开记）"
+    }
+    if ($shellPainted) { Add-Check 'coach-shell-painted' $true '外壳锚点出现（#agent-dock 或 today-quick-start）' }
+
+    $capability = $null
+    $deadline = (Get-Date).AddSeconds(90)
+    while ($true) {
+      $capability = Invoke-AcceptanceIpc -Id 'coach-capability' -Method 'GET' -Path '/api/agent/capability'
+      if ([string](Get-Prop $capability.json 'runtime_state') -ne 'assembling' -or (Get-Date) -gt $deadline) { break }
+      Start-Sleep -Milliseconds 500
+    }
+    # Two independent readings of the same fact: what the app says it will use, and
+    # what the stage database holds. Comparing the app with a default constant (or
+    # with itself) is a tautology, and that is what this check used to be.
+    $providerList = Invoke-AcceptanceIpc -Id 'coach-provider-list' -Method 'GET' -Path '/api/agent/providers'
+    Set-Content -Path (Join-Path $stage 'evidence\coach-providers.json') -Value $providerList.body -Encoding utf8
+    $listedIds = @()
+    foreach ($item in @(Get-Prop $providerList.json 'providers')) {
+      $listedIds += [string](Get-Prop $item 'providerId')
+    }
+    $listedActive = [string](Get-Prop $providerList.json 'activeProviderId')
+    $record.listedActiveId = $listedActive
+    $liveFacts = Get-StageProviderFacts
+    $record.dbProviderActive = $liveFacts.active
+    Add-Check 'coach-app-lists-the-chosen-provider' `
+      (Test-AppProvidersMatchDatabase -AppIds $listedIds -AppActive $listedActive -DbIds $liveFacts.ids -DbActive $liveFacts.active) `
+      "app: providers=[$($listedIds -join ',')] active=[$listedActive] 库文件: providers=[$($liveFacts.ids -join ',')] active=[$($liveFacts.active)] id 与 active 两处一致才算过"
+
+    $cap = $capability.json
+    Add-Check 'coach-runtime-ready' `
+      ([string](Get-Prop $cap 'runtime_state') -eq 'ready') `
+      "runtime_state=[$(Get-Prop $cap 'runtime_state')] reason=[$(Get-Prop $cap 'reason')]"
+
+    # Turn one: the question a stuck learner actually asks. No material, no goal.
+    $firstInput = '我数学基础一般，想学导数但不知道从哪里开始。先告诉我最少要先会什么，再说第一步做什么。'
+    $first = Invoke-AcceptanceIpc -Id 'coach-run-1' -Method 'POST' -Path '/api/agent/runs' `
+      -Json ([ordered]@{
+          idempotencyKey = "coach-1-$runId"
+          input = $firstInput
+        }) -TimeoutMs 120000
+    Set-Content -Path (Join-Path $stage 'evidence\coach-run-1.json') -Value $first.body -Encoding utf8
+    $record.runId = [string](Get-Prop $first.json 'runId')
+    $record.conversationId = [string](Get-Prop $first.json 'conversationId')
+    $record.state = [string](Get-Prop $first.json 'state')
+    Add-Check 'coach-run-accepted' `
+      ($first.status -eq 202 -and $record.runId -ne '' -and $record.conversationId -ne '') `
+      "status=$($first.status) runId=$($record.runId) state=[$($record.state)] conversation=$($record.conversationId)"
+
+    if ($record.runId -eq '') {
+      Add-Blocked 'coach-run-completed' '没有 run：先看 coach-run-1.json 的 errorCode'
+    } else {
+      $done = Wait-AgentRun $record.runId 240
+      Set-Content -Path (Join-Path $stage 'evidence\coach-run-1-final.json') -Value $done.body -Encoding utf8
+      $record.state = [string](Get-Prop $done.json 'state')
+      $finish = [string](Get-Prop $done.json 'finishReason')
+      $runError = [string](Get-Prop $done.json 'errorMessage')
+      $http = [int](Get-Prop $done.json 'httpStatus')
+      # `0` here is the run's own record of how much history it sent, and a fresh
+      # conversation must send none: it is the control for the turn-two count.
+      $record.turn1History = [int](Get-Prop $done.json 'historyMessages')
+      Add-Check 'coach-run-completed' `
+        ($record.state -eq 'completed' -and $runError -eq '') `
+        "state=[$($record.state)] finishReason=[$finish] http=$http error=[$runError] historyMessages=$($record.turn1History)"
+
+      $msgs = Get-ChatMessageCount $record.conversationId
+      $record.messages = $msgs.count
+      $record.replyChars = $msgs.chars
+      $record.assistantChars = $msgs.assistantChars
+      $record.assistantRows = $msgs.assistantRows
+      Add-Check 'coach-reply-is-model-text' `
+        ($msgs.count -ge 2 -and $msgs.assistantRows -eq 1 -and $msgs.assistantChars -ge 120) `
+        "messages=$($msgs.count) assistant_rows=$($msgs.assistantRows) assistant_chars=$($msgs.assistantChars) 全会话字符=$($msgs.chars)（字符数只算 assistant 那一条，不是整个会话）"
+
+      $record.runRows = Get-DbNumber "select count(*) as n from agent_runs where id='$($record.runId)' and state='completed'"
+      Add-Check 'coach-run-row-persisted' ($record.runRows -eq 1) "agent_runs(state=completed) matches=$($record.runRows)"
+
+      $calls = Invoke-DbQuery "select count(*) as n, group_concat(distinct provider_profile_id) as used from provider_calls where run_id='$($record.runId)'"
+      if ($calls.error -ne '' -or $calls.items.Count -ne 1) {
+        $record.calls = -1
+      } else {
+        $record.calls = [int]$calls.items[0].n
+        $record.usedProvider = [string]$calls.items[0].used
+      }
+      Add-Check 'coach-provider-call-bound-to-run' ($record.calls -ge 1) `
+        "provider_calls(run_id=$($record.runId))=$($record.calls) used=$($record.usedProvider)"
+      Add-Check 'coach-run-uses-the-chosen-provider' `
+        ($record.usedProvider -ne '' -and $record.usedProvider -eq $listedActive) `
+        "used=$($record.usedProvider) app 自报 active=[$listedActive]（不拿默认常量 $SeedProviderId 比：那两值相等只是巧合）"
+
+      # Turn two: a follow-up that only makes sense if the first answer was read.
+      $second = Invoke-AcceptanceIpc -Id 'coach-run-2' -Method 'POST' -Path '/api/agent/runs' `
+        -Json ([ordered]@{
+            idempotencyKey = "coach-2-$runId"
+            conversationId = $record.conversationId
+            input = '先用一句话回答：按你刚才说的第一步，我今天具体做哪一件事？'
+          }) -TimeoutMs 120000
+      Set-Content -Path (Join-Path $stage 'evidence\coach-run-2.json') -Value $second.body -Encoding utf8
+      $record.turn2RunId = [string](Get-Prop $second.json 'runId')
+      $record.turn2Conversation = [string](Get-Prop $second.json 'conversationId')
+      $done2 = $null
+      if ($record.turn2RunId -ne '') {
+        $done2 = Wait-AgentRun $record.turn2RunId 240
+        Set-Content -Path (Join-Path $stage 'evidence\coach-run-2-final.json') -Value $done2.body -Encoding utf8
+        $record.turn2State = [string](Get-Prop $done2.json 'state')
+        # How much history the second request recorded sending, and an untyped read
+        # so a missing field stays $null and reads red instead of false.
+        $record.turn2History = [int](Get-Prop $done2.json 'historyMessages')
+        $record.turn2HasOlder = Get-Prop $done2.json 'historyHasOlder'
+      }
+      Add-Check 'coach-second-turn-keeps-conversation' `
+        ($record.turn2Conversation -eq $record.conversationId -and $record.turn2State -eq 'completed') `
+        "turn2 conversation=$($record.turn2Conversation) state=[$($record.turn2State)] 期望 conversation=$($record.conversationId)"
+      # The history window is read back by content, not counted: the two messages
+      # the second run recorded sending must be, verbatim, the question that was
+      # asked and a real reply. An unwrapped count (2 -> 4 rows) passes even when no
+      # history was sent at all, because the turn appends its own two rows.
+      $turns = Invoke-DbQuery "select seq, role, content from messages where conversation_id='$($record.conversationId)' order by seq"
+      $firstRow = @($turns.items | Where-Object { [int]$_.seq -eq 1 })
+      $replyRow = @($turns.items | Where-Object { [int]$_.seq -eq 2 })
+      $firstRole = ''; $firstContent = ''; $replyRole = ''; $replyChars = -1
+      if ($firstRow.Count -eq 1) {
+        $firstRole = [string]$firstRow[0].role
+        $firstContent = [string]$firstRow[0].content
+      }
+      if ($replyRow.Count -eq 1) {
+        $replyRole = [string]$replyRow[0].role
+        $replyChars = ([string]$replyRow[0].content).Trim().Length
+      }
+      $record.historyFirstRole = $firstRole
+      $record.historyFirstChars = $firstContent.Length
+      $record.historyReplyChars = $replyChars
+      Add-Check 'coach-second-turn-carries-history' `
+        (Test-CoachHistoryCarried -Turn1Messages $record.turn1History -Turn2Messages $record.turn2History `
+          -Turn2HasOlder $record.turn2HasOlder -FirstRole $firstRole -FirstContent $firstContent `
+          -Question $firstInput -ReplyRole $replyRole -ReplyChars $replyChars) `
+        "run#1 historyMessages=$($record.turn1History) run#2 historyMessages=$($record.turn2History) hasOlder=[$($record.turn2HasOlder)]；库里 seq1 role=[$firstRole] 与发出的问题逐字相同=$($firstContent -eq $firstInput) seq2 role=[$replyRole] chars=$replyChars"
+
+      # 没有可用 provider 时必须失败并点名原因，不能假装答完。删除也走 app 的
+      # 入口：直接改库不会让它内存里的注册表失效，那样测到的是另一种状态。
+      # Delete the provider the app itself reported as active. `$SeedProviderId` is
+      # only a default constant and may name nothing in a real database, which is
+      # why deleting it used to leave the run working and the check trivially true.
+      $deleteTarget = $listedActive
+      $record.deletedProvider = $deleteTarget
+      $removed = Invoke-AcceptanceIpc -Id 'coach-delete-provider' -Method 'DELETE' -Path "/api/agent/providers/$deleteTarget"
+      Set-Content -Path (Join-Path $stage 'evidence\coach-delete-provider.json') -Value $removed.body -Encoding utf8
+      $afterDelete = Invoke-AcceptanceIpc -Id 'coach-provider-list-2' -Method 'GET' -Path '/api/agent/providers'
+      $leftIds = @()
+      foreach ($item in @(Get-Prop $afterDelete.json 'providers')) {
+        $leftIds += [string](Get-Prop $item 'providerId')
+      }
+      $record.leftIds = ($leftIds -join ',')
+      $record.activeAfterDelete = [string](Get-Prop $afterDelete.json 'activeProviderId')
+      $callsBefore = Get-ProviderCallCount
+      $messagesBefore = Get-DbNumber 'select count(*) as n from messages'
+      $removedWithOthers = Invoke-AcceptanceIpc -Id 'coach-run-4' -Method 'POST' -Path '/api/agent/runs' `
+        -Json ([ordered]@{ idempotencyKey = "coach-4-$runId"; input = '没有模型时你会怎么回答？' }) -TimeoutMs 120000
+      Set-Content -Path (Join-Path $stage 'evidence\coach-run-4.json') -Value $removedWithOthers.body -Encoding utf8
+      $callsAfter = Get-ProviderCallCount
+      $messagesAfter = Get-DbNumber 'select count(*) as n from messages'
+      $record.failureSyncStatus = [int]$removedWithOthers.status
+      $record.failureSyncCode = Get-ErrorCode $removedWithOthers
+      $record.failureRunId = [string](Get-Prop $removedWithOthers.json 'runId')
+      $record.failureState = [string](Get-Prop $removedWithOthers.json 'state')
+      $record.failureCode = [string](Get-Prop $removedWithOthers.json 'errorCode')
+      $record.failureHttp = [int](Get-Prop $removedWithOthers.json 'httpStatus')
+      $run4Conversation = [string](Get-Prop $removedWithOthers.json 'conversationId')
+      if ($record.failureRunId -ne '' -and $record.failureState -notin @('failed', 'cancelled', 'completed', 'interrupted')) {
+        $run4Final = Wait-AgentRun $record.failureRunId 180
+        Set-Content -Path (Join-Path $stage 'evidence\coach-run-4-final.json') -Value $run4Final.body -Encoding utf8
+        $record.failureState = [string](Get-Prop $run4Final.json 'state')
+        $record.failureCode = [string](Get-Prop $run4Final.json 'errorCode')
+        $record.failureHttp = [int](Get-Prop $run4Final.json 'httpStatus')
+        $run4Conversation = [string](Get-Prop $run4Final.json 'conversationId')
+      }
+      if ($callsBefore -lt 0 -or $callsAfter -lt 0) {
+        $record.failureCallDelta = -2
+      } else {
+        $record.failureCallDelta = $callsAfter - $callsBefore
+      }
+      if ($messagesBefore -lt 0 -or $messagesAfter -lt 0) {
+        $record.failureMessageDelta = -2
+      } else {
+        $record.failureMessageDelta = $messagesAfter - $messagesBefore
+      }
+      if ($record.failureRunId -ne '') {
+        # Every number below is read from the database, so the API's story has to
+        # match a row that exists. `failureRunRows` used to be initialised to 0 and
+        # never written; the document then quoted that 0 as evidence.
+        $record.failureRunRows = Get-DbNumber "select count(*) as n from agent_runs where id='$($record.failureRunId)'"
+        $failRow = Invoke-DbQuery "select state, error_code, finish_reason from agent_runs where id='$($record.failureRunId)'"
+        if ($failRow.error -eq '' -and $failRow.items.Count -eq 1) {
+          $record.failureRowState = [string]$failRow.items[0].state
+          $record.failureRowCode = [string]$failRow.items[0].error_code
+          $record.failureRowFinish = [string]$failRow.items[0].finish_reason
+        }
+        $record.failureOkCalls = Get-DbNumber "select count(*) as n from provider_calls where run_id='$($record.failureRunId)' and status='ok'"
+        if ($run4Conversation -ne '') {
+          $record.failureAssistantRows = Get-DbNumber "select count(*) as n from messages where conversation_id='$run4Conversation' and role='assistant'"
+        }
+        $usedRows = Invoke-DbQuery "select group_concat(distinct provider_profile_id) as used from provider_calls where run_id='$($record.failureRunId)'"
+        if ($usedRows.error -eq '' -and $usedRows.items.Count -eq 1) {
+          $record.switchUsed = [string]$usedRows.items[0].used
+        }
+      }
+      $leftList = @($leftIds | Where-Object { $_ -ne '' })
+      if ($record.failureRunId -eq '') {
+        # Refused before a run existed: the only honest shape is a named refusal,
+        # with nothing written and nothing attempted.
+        Add-Check 'coach-after-delete-behaves-honestly' `
+          (Test-CoachSyncRefusalHonest -Status $record.failureSyncStatus -Code $record.failureSyncCode `
+            -MessageDelta $record.failureMessageDelta -SuccessfulCalls $record.failureCallDelta) `
+          "deleted=[$deleteTarget] left=[$($record.leftIds)] active=[$($record.activeAfterDelete)] 请求被当场拒绝 status=$($record.failureSyncStatus) code=[$($record.failureSyncCode)] 没有 run、messages 增量=$($record.failureMessageDelta)、provider_calls 增量=$($record.failureCallDelta)"
+      } elseif ($record.failureState -eq 'completed') {
+        # Another provider was left and the app used it: honest only if the run names
+        # a provider that still exists and actually answered.
+        $usedList = @($record.switchUsed -split ',' | Where-Object { $_ -ne '' })
+        Add-Check 'coach-after-delete-behaves-honestly' `
+          (Test-CoachSwitchHonest -State $record.failureState -RowState $record.failureRowState `
+            -UsedProviders $usedList -LeftIds $leftList -AssistantRows $record.failureAssistantRows) `
+          "deleted=[$deleteTarget] left=[$($record.leftIds)] active=[$($record.activeAfterDelete)] state=completed run=$($record.failureRunId) used=[$($record.switchUsed)] 库内 state=[$($record.failureRowState)] assistant_rows=$($record.failureAssistantRows)"
+      } else {
+        Add-Check 'coach-after-delete-behaves-honestly' `
+          (Test-CoachFailedRunHonest -State $record.failureState -Code $record.failureCode `
+            -Http $record.failureHttp -RunRows $record.failureRunRows -RowState $record.failureRowState `
+            -RowCode $record.failureRowCode -RowFinish $record.failureRowFinish `
+            -AssistantRows $record.failureAssistantRows -SuccessfulCalls $record.failureOkCalls) `
+          "deleted=[$deleteTarget] left=[$($record.leftIds)] active=[$($record.activeAfterDelete)] state=[$($record.failureState)] code=[$($record.failureCode)] http=$($record.failureHttp) 库内行=$($record.failureRunRows) state=[$($record.failureRowState)] code=[$($record.failureRowCode)] finish=[$($record.failureRowFinish)] assistant_rows=$($record.failureAssistantRows) 成功的 provider_calls=$($record.failureOkCalls)"
+      }
+    }
+  } finally {
+    $null = Stop-Host $ctx 'coach cleanup'
+  }
+}
+
+# ---------------------------------------------------------------------------
 # No material (#718): a topic without a document is a first-class start.
 # ---------------------------------------------------------------------------
 
@@ -2578,6 +3162,7 @@ try {
       'explainer' { Invoke-ExplainerJourney }
       'practice' { Invoke-PracticeJourney }
       'no-material' { Invoke-NoMaterialJourney }
+      'coach' { Invoke-CoachJourney }
     }
   }
   $failed = @($checks | Where-Object { $_.status -ne 'PASS' })
