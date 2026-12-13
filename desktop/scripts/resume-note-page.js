@@ -68,5 +68,26 @@ async function resumeNotePage(step, fixture) {
     await wait('exact saved text in visible editor', () => visible(editor) && editor.value === fixture.note)
     return pathId()
   }
+  if (step === 'draft') {
+    const editor = await openNote()
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(editor, fixture.draft)
+    editor.dispatchEvent(new Event('input', { bubbles: true }))
+    await wait('draft text in editor', () => editor.value === fixture.draft)
+    // The local draft autosaves on a 900ms debounce; wait past it so the caller can close the window.
+    await new Promise((resolve) => setTimeout(resolve, 1500))
+    return { draft: editor.value, status: el('[data-testid="draft-save-status"]')?.title || '' }
+  }
+  if (step === 'resume-draft') {
+    const link = await wait('original thread in Home Continue', () => {
+      return [...document.querySelectorAll('[data-testid="today-continue-list"] a[href]')].find(
+        (a) => visible(a) && a.textContent.trim() && new URL(a.href).pathname === '/threads/' + fixture.threadId,
+      )
+    })
+    link.click()
+    await wait('original route after click', () => pathId() === fixture.threadId)
+    const editor = await openNote()
+    await wait('draft restored in visible editor', () => visible(editor) && editor.value === fixture.draft)
+    return { thread: pathId(), text: editor.value }
+  }
   throw new Error('Unknown resume note step: ' + step)
 }

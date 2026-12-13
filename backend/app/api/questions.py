@@ -281,6 +281,53 @@ class DueReviewQuestionItem(BaseModel):
     difficulty: str | None
 
 
+class DueReviewPreparationItem(BaseModel):
+    """Whether one unit-derived preparation can be offered, and why not.
+
+    ``unavailable_reason`` is a closed set so the client can branch on it, and
+    ``message`` is the sentence to show *before* any request is made. The two
+    travel together: a bare disabled button tells the learner nothing (#719).
+    """
+
+    available: bool
+    unavailable_reason: Literal["NO_MATERIAL_SOURCE"] | None
+    message: str | None
+
+
+class DueReviewPreparation(BaseModel):
+    """The state bits of transfer generation and closed-book self-check.
+
+    Both read the card's LearningUnit text. An Objective target that owns no
+    LearningUnit (#285) therefore has nothing to vary or to check against, and
+    that is a state of the card, not an error of one click: it is answered here,
+    on the read the page already does, instead of as a refusal after the action.
+    """
+
+    variant: DueReviewPreparationItem
+    recall: DueReviewPreparationItem
+
+
+def _preparation(learning_unit_id: str | None) -> DueReviewPreparation:
+    """Derived from the card target only; no read, no model, no write."""
+    if learning_unit_id is not None:
+        offered = DueReviewPreparationItem(
+            available=True, unavailable_reason=None, message=None
+        )
+        return DueReviewPreparation(variant=offered, recall=offered)
+    return DueReviewPreparation(
+        variant=DueReviewPreparationItem(
+            available=False,
+            unavailable_reason="NO_MATERIAL_SOURCE",
+            message="换境题要基于单元原文换一个新情境；这个目标没有资料，所以不提供换境题。",
+        ),
+        recall=DueReviewPreparationItem(
+            available=False,
+            unavailable_reason="NO_MATERIAL_SOURCE",
+            message="闭卷自查要用单元原文做自比对的参考；这个目标没有资料，所以不提供闭卷自查。",
+        ),
+    )
+
+
 class DueReviewTargetResponse(BaseModel):
     """A queued card with one locally judgeable question, or an explicit none.
 
@@ -297,6 +344,7 @@ class DueReviewTargetResponse(BaseModel):
     question: DueReviewQuestionItem | None
     selection_reason: Literal["unseen", "retry", "redo", "transfer"] | None
     no_question_reason: Literal["no_question"] | None
+    preparation: DueReviewPreparation
 
 
 class DueReviewVariantRequest(BaseModel):
@@ -360,6 +408,7 @@ def get_due_review_target(card_id: str) -> DueReviewTargetResponse:
         question=question,
         selection_reason=selection_reason,
         no_question_reason="no_question" if question_row is None else None,
+        preparation=_preparation(card.learning_unit_id),
     )
 
 
@@ -400,6 +449,7 @@ def create_due_review_transfer_question(
         question=_due_review_question_item(result.question),
         selection_reason="transfer",
         no_question_reason=None,
+        preparation=_preparation(card.learning_unit_id),
     )
 
 

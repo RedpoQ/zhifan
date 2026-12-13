@@ -577,6 +577,9 @@ export interface PracticePackItem {
 
 export interface PracticePack {
   packId?: string
+  /** 题包练的目标：学习单元，或（`unitId` 为 null 时）已密封的能力目标版本。 */
+  unitId?: string | null
+  objectiveVersionId?: string | null
   hint?: string | null
   items: PracticePackItem[]
 }
@@ -584,6 +587,8 @@ export interface PracticePack {
 export interface PracticePackResponse {
   threadId: string
   unitId: string | null
+  /** 无资料线程的题包练它密封的能力目标版本；有资料线程为 null。 */
+  objectiveVersionId?: string | null
   status: 'ready' | 'missing' | string
   pack: PracticePack | null
   reason?: string
@@ -608,7 +613,8 @@ export interface SubmitPracticePackItemResult {
   status: 'applied' | 'already_applied' | string
   itemId: string
   questionId: string
-  unitId: string
+  unitId: string | null
+  objectiveVersionId?: string | null
   cardId: string
   result: 'correct' | 'wrong' | 'unknown' | string
   /** 单选/判断的旧写字面量：单键时等于 `selectedKeys` 里的那一个。 */

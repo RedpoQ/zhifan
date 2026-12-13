@@ -763,6 +763,17 @@ def test_prices_round_trip_and_unknown_models_are_rejected(
     assert missing.status_code == 404
 
 
+def test_the_default_window_is_the_last_thirty_days(db_path: Path, tmp_path: Path) -> None:
+    _wire(db_path, tmp_path)
+    client = _client()
+
+    payload = client.get("/api/agent/usage/daily").json()
+
+    start = datetime.fromisoformat(payload["from"])
+    end = datetime.fromisoformat(payload["to"])
+    assert timedelta(days=30) < end - start < timedelta(days=32)
+
+
 def test_daily_and_by_model_reports_separate_unknown_from_zero(
     db_path: Path, tmp_path: Path
 ) -> None:

@@ -39,6 +39,10 @@ function target(overrides: Partial<DueReviewTarget> = {}): DueReviewTarget {
     },
     selectionReason: 'unseen',
     noQuestionReason: null,
+    preparation: {
+      variant: { available: true, unavailableReason: null, message: null },
+      recall: { available: true, unavailableReason: null, message: null },
+    },
     ...overrides,
   }
 }
@@ -191,15 +195,32 @@ describe('DueReviewPage', () => {
         difficulty: null,
       },
       selectionReason: 'unseen',
+      preparation: {
+        variant: {
+          available: false,
+          unavailableReason: 'NO_MATERIAL_SOURCE',
+          message: '换境题要基于单元原文换一个新情境；这个目标没有资料，所以不提供换境题。',
+        },
+        recall: {
+          available: false,
+          unavailableReason: 'NO_MATERIAL_SOURCE',
+          message: '闭卷自查要用单元原文做自比对的参考；这个目标没有资料，所以不提供闭卷自查。',
+        },
+      },
     }))
     submitMock.mockResolvedValue(answerResult())
     getQueueMock.mockResolvedValue({ items: [], remainingToday: 0, deferredReason: null })
     renderPage()
 
     await waitFor(() => expect(screen.getByTestId('due-review-phase')).toHaveAttribute('data-phase', 'answering'))
-    // 无资料目标没有单元，换境题与闭卷自查都需要单元原文，所以都不出现。
+    // 无资料目标没有单元，换境题与闭卷自查都需要单元原文，所以都不出现；
+    // 但理由要先说出来（#719），而不是让读者点一下才收到 409。
     expect(screen.queryByRole('button', { name: '生成换境题' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '闭卷自查' })).not.toBeInTheDocument()
+    const preparation = screen.getByTestId('due-review-preparation')
+    expect(preparation).toHaveAttribute('data-preparation', 'unavailable')
+    expect(preparation).toHaveTextContent('换境题要基于单元原文')
+    expect(preparation).toHaveTextContent('闭卷自查要用单元原文')
     expect(screen.getByText('回忆三个必要条件')).toBeInTheDocument()
 
     fireEvent.change(screen.getByLabelText('你的答案'), { target: { value: '定义域、对应法则、值域' } })

@@ -552,20 +552,25 @@ def find_active_pack_receipt(
     content_revision_id: str,
     legacy_key: str,
     legacy_fingerprint: str,
+    objective_version_id: str = "",
 ) -> sqlite3.Row | None:
-    """Latest pack receipt that is still valid for the current chapter.
+    """Latest pack receipt that is still valid for the current target.
 
     This is a read-only cache primitive. The scope filter runs **before** the
     single-row limit, so a thread with any number of unrelated receipts (other
-    chapters, other revisions) can never push the active pack out of a window.
+    chapters, other revisions, another Objective version) can never push the
+    active pack out of a window.
 
     Two spellings are accepted, and old data stays readable as written:
 
     * receipts written since ``regenerate`` store ``unitId`` + ``contentRevisionId``
-      beside the pack and match on that metadata;
+      beside the pack and match on that metadata; a pack for a sealed Objective
+      version stores ``objectiveVersionId`` instead (#718), and the caller passes
+      the spelling its own target uses (``""`` for the other one, since a missing
+      or null JSON field never equals a string);
     * legacy content-addressed receipts store only ``pack`` and match solely at
       their own unique content key + fingerprint (the fingerprint already covers
-      unit + revision), so a legacy row can never masquerade as another chapter.
+      target + revision), so a legacy row can never masquerade as another chapter.
 
     ``rowid DESC`` is the append-only insert order. ``created_at`` is deliberately
     not used: it is wall-clock time and can go backwards after a clock
@@ -582,6 +587,7 @@ def find_active_pack_receipt(
                json_extract(result_json, '$.unitId') = ?
                AND json_extract(result_json, '$.contentRevisionId') = ?
              )
+             OR json_extract(result_json, '$.objectiveVersionId') = ?
              OR (
                idempotency_key = ?
                AND request_fingerprint = ?
@@ -595,6 +601,7 @@ def find_active_pack_receipt(
             command,
             unit_id,
             content_revision_id,
+            objective_version_id,
             legacy_key,
             legacy_fingerprint,
         ),

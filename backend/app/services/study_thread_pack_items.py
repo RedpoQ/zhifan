@@ -141,7 +141,12 @@ def _short_answer_reference(raw_item: Mapping[str, Any]) -> str:
 
 
 def normalize_pack(
-    *, pack_id: str, thread_id: str, unit_id: str, raw: Mapping[str, Any]
+    *,
+    pack_id: str,
+    thread_id: str,
+    unit_id: str | None,
+    raw: Mapping[str, Any],
+    objective_version_id: str | None = None,
 ) -> dict[str, Any]:
     """Freeze a model pack into the persisted shape with stable ids.
 
@@ -149,6 +154,12 @@ def normalize_pack(
     least one app-judged choice item) and assigns the item/question/card ids
     deterministically from the cache fingerprint so a cache hit returns the same
     pack.
+
+    ``unit_id`` and ``objective_version_id`` are the target the pack practises
+    (#718): a chapter of a document, or a sealed Objective version that names no
+    material. Exactly one of them is set, and both are carried on the frozen
+    pack so a submission names the target it answered without re-resolving the
+    thread.
     """
     hint = raw.get("hint") or ""
     if not isinstance(hint, str):
@@ -197,6 +208,7 @@ def normalize_pack(
         "packId": pack_id,
         "threadId": thread_id,
         "unitId": unit_id,
+        "objectiveVersionId": objective_version_id,
         "hint": hint,
         "items": items,
     }
@@ -227,7 +239,9 @@ def pack_learner_delivery(pack: Mapping[str, Any]) -> dict[str, Any]:
     Built field by field from the table above: identity, ``kind``, the stem, and
     each option's ``key``/``label``. Nothing that answers the item leaves the
     server, including ``item``-level prose — ``noteTakeaway`` states the verdict
-    in words just as ``isCorrect`` does in a boolean. The frozen pack keeps all
+    in words just as ``isCorrect`` does in a boolean. ``objectiveVersionId``
+    belongs to the same identity group as ``unitId`` (#718): it says which target
+    the pack practises and answers nothing. The frozen pack keeps all
     of it, because judging, regeneration and the attempt history read it; only
     the delivered copy loses it. After a submission the client reads the
     solution from the submission receipt (``correctKey`` / ``correctLabel`` /
@@ -238,7 +252,12 @@ def pack_learner_delivery(pack: Mapping[str, Any]) -> dict[str, Any]:
     return {
         "packId": str(pack["packId"]),
         "threadId": str(pack["threadId"]),
-        "unitId": str(pack["unitId"]),
+        "unitId": None if pack.get("unitId") is None else str(pack["unitId"]),
+        "objectiveVersionId": (
+            None
+            if pack.get("objectiveVersionId") is None
+            else str(pack["objectiveVersionId"])
+        ),
         "hint": pack.get("hint"),
         "items": [
             {
@@ -273,7 +292,12 @@ def _pack_item_instrument(item: Mapping[str, Any]) -> ChoiceInstrument | None:
     )
 
 
-def _closed_question(item: Mapping[str, Any], *, unit_id: str, content_revision_id: str):
+def _closed_question(
+    item: Mapping[str, Any],
+    *,
+    unit_id: str | None,
+    content_revision_id: str | None,
+):
     options = [
         {"key": str(o["key"]), "text": str(o["label"])}
         for o in item.get("options") or []
@@ -304,7 +328,10 @@ def _closed_question(item: Mapping[str, Any], *, unit_id: str, content_revision_
 
 
 def _short_answer_question(
-    item: Mapping[str, Any], *, unit_id: str, content_revision_id: str
+    item: Mapping[str, Any],
+    *,
+    unit_id: str | None,
+    content_revision_id: str | None,
 ):
     """One short-answer prompt, stored as the explicitly unjudged question type.
 
@@ -336,7 +363,10 @@ def _short_answer_question(
 
 
 def pack_to_questions(
-    pack: Mapping[str, Any], *, unit_id: str, content_revision_id: str
+    pack: Mapping[str, Any],
+    *,
+    unit_id: str | None,
+    content_revision_id: str | None,
 ) -> list[Any]:
     """Map each pack item to a persisted Question row the answer owner can judge.
 
@@ -344,6 +374,12 @@ def pack_to_questions(
     closed-option standard the answer owner judges against without a model call.
     A short answer keeps its frozen reference as the row's answer and is stored as
     ``open_discussion`` so nothing downstream claims it was judged.
+
+    An Objective pack names no LearningUnit and no document revision: the
+    Question is a practice instrument for the thread's target, not the Objective
+    version's own sealed Instrument (#718). Its Attempt is therefore deliberately
+    *unbound* — the objective's Evidence ledger keeps reading the instruments that
+    version actually declared.
     """
     questions: list[Any] = []
     for item in pack["items"]:

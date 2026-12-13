@@ -140,6 +140,10 @@ describe('release client（B0 只读投影）', () => {
       objective_version_id: null, unit_title: '水的沸点',
       due_at: '2026-01-02T00:00:00Z', question: null,
       selection_reason: null, no_question_reason: 'no_question',
+      preparation: {
+        variant: { available: true, unavailable_reason: null, message: null },
+        recall: { available: true, unavailable_reason: null, message: null },
+      },
     }))
     const target = await getDueReviewTarget('card/1')
     expect(target).toEqual({
@@ -147,6 +151,10 @@ describe('release client（B0 只读投影）', () => {
       objectiveVersionId: null, unitTitle: '水的沸点',
       dueAt: '2026-01-02T00:00:00Z', question: null,
       selectionReason: null, noQuestionReason: 'no_question',
+      preparation: {
+        variant: { available: true, unavailableReason: null, message: null },
+        recall: { available: true, unavailableReason: null, message: null },
+      },
     })
     expect(transport.send).toHaveBeenLastCalledWith({
       method: 'GET', path: '/api/review/today/card%2F1',
