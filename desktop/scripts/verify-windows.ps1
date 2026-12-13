@@ -93,7 +93,11 @@ param(
   # journey that seeds rows is measuring a state no user can reach. The `coach`
   # journey copies the user's database instead, which is the state a user
   # actually has — all rows present before launch, credentials resolvable.
-  [string]$SeedDataFrom = ''
+  [string]$SeedDataFrom = '',
+  # Keep every provider the snapshotted database carries. The state a real
+  # profile has when one of its providers is dead (a stale MiMo key, say) is the
+  # one #695 was filed about, so it must be reachable from a journey.
+  [switch]$KeepAllProviders
 )
 
 Set-StrictMode -Version Latest
@@ -2331,8 +2335,12 @@ function Invoke-CoachJourney {
       $snapTarget = Join-Path $pkg 'data\index\zhifan.sqlite3'
       $copied = Copy-DatabaseSnapshot $SeedDataFrom $snapTarget
       Add-Check 'coach-real-database-snapshotted' $copied "source=$SeedDataFrom target=$snapTarget"
-      $survivors = Remove-StagedProviders $snapTarget $SeedProviderId
-      Add-Check 'coach-stage-keeps-one-provider' ($survivors -like "kept=$SeedProviderId*") $survivors
+      if ($KeepAllProviders) {
+        Add-Action 'provider-prune' 'skipped (-KeepAllProviders)：保留真实库里的全部 provider'
+      } else {
+        $survivors = Remove-StagedProviders $snapTarget $SeedProviderId
+        Add-Check 'coach-stage-keeps-one-provider' ($survivors -like "kept=$SeedProviderId*") $survivors
+      }
     }
     Start-Host $ctx
     Open-Session $ctx
