@@ -221,6 +221,25 @@ class ToolSpec:
 # ---------------------------------------------------------------------------
 
 
+def refuse_argument(
+    field: str, message: str, fix: str, *, rule: str | None = None
+) -> ToolNotAllowed:
+    """The one body a refused argument carries, built in one place (#762).
+
+    ``field`` is the argument path the model has to change, and ``fix`` is the
+    edit that makes the next call legal. Both are stated here rather than at each
+    raise site because a refusal that names neither leaves the model guessing,
+    and guessing is what turned three of seven ``artifact_create`` calls in the
+    ``long`` scenario into the same rejection with no way forward.
+    """
+    return ToolNotAllowed(
+        message,
+        detail=ArgumentRefusal(
+            field=field, message=message, fix=fix, rule=rule
+        ).detail(),
+    )
+
+
 def require_argument(arguments: Mapping[str, object], key: str) -> str:
     """A required, non-blank string argument.
 
@@ -233,9 +252,10 @@ def require_argument(arguments: Mapping[str, object], key: str) -> str:
     """
     value = arguments.get(key)
     if not isinstance(value, str) or not value.strip():
-        raise ToolNotAllowed(
-            f"argument '{key}' is required",
-            detail={"reason": "invalid_arguments", "argument": key},
+        raise refuse_argument(
+            key,
+            f"argument '{key}' is required and must not be blank",
+            f"Pass a non-blank string as '{key}' and retry.",
         )
     return value
 
@@ -249,9 +269,10 @@ def string_argument(arguments: Mapping[str, object], key: str) -> str:
     """
     value = arguments.get(key)
     if not isinstance(value, str):
-        raise ToolNotAllowed(
-            f"argument '{key}' is required",
-            detail={"reason": "invalid_arguments", "argument": key},
+        raise refuse_argument(
+            key,
+            f"argument '{key}' is required and must be a string",
+            f"Pass '{key}' as a JSON string and retry.",
         )
     return value
 
@@ -385,26 +406,32 @@ def _matches_type(value: object, declared: str) -> bool:
 class ArgumentRefusal:
     """One violated constraint: the field at fault, the rule, and the fix.
 
-    The three parts exist because the model has to be able to *correct* the call:
-    ``argument`` is the path it must change (``patch.title``), ``rule`` is the
-    constraint it broke (``maxLength``) and ``next_step`` is the edit. A refusal
-    that only says "invalid arguments" makes the model guess, and guessing is how
-    a stray key turns into a wrong diagnosis of the whole capability.
+    The parts exist because the model has to be able to *correct* the call:
+    ``field`` is the path it must change (``patch.title``), ``rule`` is the
+    constraint it broke (``maxLength``) and ``fix`` is the edit. A refusal that
+    only says "invalid arguments" makes the model guess, and guessing is how a
+    stray key turns into a wrong diagnosis of the whole capability.
+
+    ``rule`` is ``None`` for a handler's own refusal: *non-blank* and a calendar
+    day are rules the declared schema cannot state, so naming a schema keyword
+    there would claim the gate refused a call it never saw.
     """
 
-    argument: str
-    rule: str
+    field: str
     message: str
-    next_step: str
+    fix: str
+    rule: str | None = None
 
     def detail(self) -> dict[str, object]:
-        return {
+        body: dict[str, object] = {
             "reason": "invalid_arguments",
-            "argument": self.argument,
-            "rule": self.rule,
+            "field": self.field,
             "message": self.message,
-            "nextStep": self.next_step,
+            "fix": self.fix,
         }
+        if self.rule is not None:
+            body["rule"] = self.rule
+        return body
 
 
 def _join(path: str, key: str) -> str:
@@ -432,10 +459,10 @@ def _check_value(
         if not _matches_type(value, declared):
             actual = _json_type(value)
             return ArgumentRefusal(
-                field,
-                "type",
-                f"argument '{field}' must be a JSON {declared} (got {actual})",
-                f"Send '{field}' as a JSON {declared} and retry.",
+                field=field,
+                rule="type",
+                message=f"argument '{field}' must be a JSON {declared} (got {actual})",
+                fix=f"Send '{field}' as a JSON {declared} and retry.",
             )
 
     options = schema.get("enum")
@@ -447,10 +474,10 @@ def _check_value(
         ):
             rendered = ", ".join(str(option) for option in allowed)
             return ArgumentRefusal(
-                field,
-                "enum",
-                f"argument '{field}' must be one of: {rendered} (got {value!r})",
-                f"Set '{field}' to one of: {rendered}, then retry.",
+                field=field,
+                rule="enum",
+                message=f"argument '{field}' must be one of: {rendered} (got {value!r})",
+                fix=f"Set '{field}' to one of: {rendered}, then retry.",
             )
 
     if isinstance(value, str):
@@ -458,17 +485,23 @@ def _check_value(
         max_length = schema.get("maxLength")
         if isinstance(min_length, int) and len(value) < min_length:
             return ArgumentRefusal(
-                field,
-                "minLength",
-                f"argument '{field}' is {len(value)} character(s); at least {min_length} required",
-                f"Lengthen '{field}' to at least {min_length} character(s) and retry.",
+                field=field,
+                rule="minLength",
+                message=(
+                    f"argument '{field}' is {len(value)} character(s); "
+                    f"at least {min_length} required"
+                ),
+                fix=f"Lengthen '{field}' to at least {min_length} character(s) and retry.",
             )
         if isinstance(max_length, int) and len(value) > max_length:
             return ArgumentRefusal(
-                field,
-                "maxLength",
-                f"argument '{field}' is {len(value)} character(s); at most {max_length} allowed",
-                f"Shorten '{field}' to at most {max_length} character(s) and retry.",
+                field=field,
+                rule="maxLength",
+                message=(
+                    f"argument '{field}' is {len(value)} character(s); "
+                    f"at most {max_length} allowed"
+                ),
+                fix=f"Shorten '{field}' to at most {max_length} character(s) and retry.",
             )
 
     if isinstance(value, (int, float)) and not isinstance(value, bool):
@@ -476,35 +509,41 @@ def _check_value(
         maximum = schema.get("maximum")
         if isinstance(minimum, (int, float)) and value < minimum:
             return ArgumentRefusal(
-                field,
-                "minimum",
-                f"argument '{field}' must be at least {minimum} (got {value})",
-                f"Raise '{field}' to at least {minimum} and retry.",
+                field=field,
+                rule="minimum",
+                message=f"argument '{field}' must be at least {minimum} (got {value})",
+                fix=f"Raise '{field}' to at least {minimum} and retry.",
             )
         if isinstance(maximum, (int, float)) and value > maximum:
             return ArgumentRefusal(
-                field,
-                "maximum",
-                f"argument '{field}' must be at most {maximum} (got {value})",
-                f"Lower '{field}' to at most {maximum} and retry.",
+                field=field,
+                rule="maximum",
+                message=f"argument '{field}' must be at most {maximum} (got {value})",
+                fix=f"Lower '{field}' to at most {maximum} and retry.",
             )
 
     if isinstance(value, (list, tuple)):
         min_items = schema.get("minItems")
         if isinstance(min_items, int) and len(value) < min_items:
             return ArgumentRefusal(
-                field,
-                "minItems",
-                f"argument '{field}' needs at least {min_items} item(s) (got {len(value)})",
-                f"Pass at least {min_items} item(s) in '{field}' and retry.",
+                field=field,
+                rule="minItems",
+                message=(
+                    f"argument '{field}' needs at least {min_items} item(s) "
+                    f"(got {len(value)})"
+                ),
+                fix=f"Pass at least {min_items} item(s) in '{field}' and retry.",
             )
         max_items = schema.get("maxItems")
         if isinstance(max_items, int) and len(value) > max_items:
             return ArgumentRefusal(
-                field,
-                "maxItems",
-                f"argument '{field}' allows at most {max_items} item(s) (got {len(value)})",
-                f"Pass at most {max_items} item(s) in '{field}' and retry.",
+                field=field,
+                rule="maxItems",
+                message=(
+                    f"argument '{field}' allows at most {max_items} item(s) "
+                    f"(got {len(value)})"
+                ),
+                fix=f"Pass at most {max_items} item(s) in '{field}' and retry.",
             )
         items = schema.get("items")
         if isinstance(items, Mapping):
@@ -520,19 +559,21 @@ def _check_value(
                 if key not in value:
                     name = _join(path, str(key))
                     return ArgumentRefusal(
-                        name,
-                        "required",
-                        f"argument '{name}' is required",
-                        f"Pass '{name}' and retry.",
+                        field=name,
+                        rule="required",
+                        message=f"argument '{name}' is required",
+                        fix=f"Pass '{name}' and retry.",
                     )
         min_properties = schema.get("minProperties")
         if isinstance(min_properties, int) and len(value) < min_properties:
             return ArgumentRefusal(
-                field,
-                "minProperties",
-                f"argument '{field}' needs at least {min_properties} key(s); "
-                f"accepted keys are {_known_keys(schema)}",
-                f"Set at least one of {_known_keys(schema)} in '{field}' and retry.",
+                field=field,
+                rule="minProperties",
+                message=(
+                    f"argument '{field}' needs at least {min_properties} key(s); "
+                    f"accepted keys are {_known_keys(schema)}"
+                ),
+                fix=f"Set at least one of {_known_keys(schema)} in '{field}' and retry.",
             )
         properties = schema.get("properties")
         declared_properties = properties if isinstance(properties, Mapping) else {}
@@ -546,11 +587,13 @@ def _check_value(
                 continue
             if schema.get("additionalProperties") is False:
                 return ArgumentRefusal(
-                    name,
-                    "additionalProperties",
-                    f"argument '{name}' is not part of this tool's schema; "
-                    f"accepted keys are {_known_keys(schema)}",
-                    f"Remove '{name}' and retry: this tool accepts {_known_keys(schema)}.",
+                    field=name,
+                    rule="additionalProperties",
+                    message=(
+                        f"argument '{name}' is not part of this tool's schema; "
+                        f"accepted keys are {_known_keys(schema)}"
+                    ),
+                    fix=f"Remove '{name}' and retry: this tool accepts {_known_keys(schema)}.",
                 )
 
     return None
@@ -568,7 +611,7 @@ def validate_tool_arguments(spec: ToolSpec, arguments: Mapping[str, object]) -> 
     Called at the execution boundary, before the handler and before a one-shot
     grant is spent, and it raises the same ``ToolNotAllowed`` every other
     argument refusal raises — ``reason=invalid_arguments`` plus the field, the
-    rule and the next step the model needs to correct the call. No new error code
+    rule and the fix the model needs to correct the call. No new error code
     and no ``domainCode`` are invented: the frozen domain code set has no code for
     "the argument does not match the schema", and reusing ``NoteError``'s code
     here would claim a domain rule fired when none did.
@@ -589,18 +632,22 @@ def validate_tool_arguments(spec: ToolSpec, arguments: Mapping[str, object]) -> 
 
 @dataclass(frozen=True, slots=True)
 class DomainRefusal:
-    """One domain error class, the reason it keeps on the wire, and the next step.
+    """One domain error class, the reason it keeps on the wire, and the fix.
 
     Stated once here because every transport reports the same refusal: the frozen
     domain ``code`` and message travel untouched (§7.1 rule 5 — no new error code),
     and only the *outer* reason changes from ``internal_error`` to the domain's
-    own name. ``next_step`` is what makes the refusal actionable for the model:
-    a rejection it can correct, rather than a tool it believes is broken.
+    own name. ``fix`` is what makes the refusal actionable for the model: a
+    rejection it can correct, rather than a tool it believes is broken.
+
+    No ``field`` is reported: a domain refusal is about the value the domain
+    judged, not about which argument carried it, and inventing a field name would
+    send the model to edit an argument that was never the problem.
     """
 
     error_type: type[BaseException]
     reason: str
-    next_step: str
+    fix: str
 
 
 #: The domain errors a tool handler may raise. ``NoteError`` / ``ActivityError`` /
@@ -657,7 +704,7 @@ def domain_refusal_detail(exc: BaseException) -> dict[str, object] | None:
     detail: dict[str, object] = {
         "reason": refusal.reason,
         "message": str(exc),
-        "nextStep": refusal.next_step,
+        "fix": refusal.fix,
     }
     code = getattr(exc, "code", None)
     if isinstance(code, str) and code:
