@@ -70,11 +70,11 @@ description: 知返桌面（MyGo 宿主 + WebView2）真实应用验证。需要
 | `provider`（单独选择，不在 `all` 中） | 真实 provider 对导入的资料答一个问题：运行时装配完成、provider 被选、答案来自模型；再清掉 provider，同一请求按名字拒绝 | **是** |
 | `practice`（单独选择，不在 `all` 中） | 真模型为单元出一道题包：每道题都带可判定题面 id，脚本挑第一道封闭题作答（简答题排第一是合法题包）并核对题包项 / 作答行 / 题面表是同一个 id；答错得到 `judged=true` 与 `result=wrong`，并进单元 FSRS 复习卡（`due_at` 有值）；清空 provider 后强制重新生成 → 503 `MODEL_NOT_CONFIGURED` 且不新增作答 | **是** |
 | `explainer`（单独选择，不在 `all` 中） | 教材讲解那一段：导入只产可读资料 → 组织教学出单元 → 开单元工作台 → 请求讲解得到 `provenance=model` 的工件（约 17 秒）→ 页面上该讲解状态位到 `ready`；再清空 provider 并强制 `regenerate`，同一请求 503 `MODEL_NOT_CONFIGURED`，且拒绝不写工件 | **是** |
-| `coach`（单独选择，不在 `all` 中） | 对话本身：启动前把**用户真实库只读快照**进舞台 → 页面外壳画出 → app 自报的 provider 列表含被选的那个 → run 走到 `state=completed` → 回复是模型文本（非占位）→ `agent_runs` 一行、`provider_calls` 一行且绑同一个 `run_id`、`used` 是被选 provider → 同一会话第二轮带上第一轮历史（`messages` 2 → 4）→ 删掉 provider 后同一请求按名字失败 | **是** |
+| `coach`（单独选择，不在 `all` 中） | 对话本身：启动前把**用户真实库只读快照**进舞台（含 `documents` / `wrong_questions`，数据根用后端自己的 `infer_data_dir_from_db_path` 算）→ 页面外壳画出 → app 自报的 provider 集合与 active 和库文件一致 → run 走到 `state=completed` → assistant 那一条 ≥120 字（非占位）→ `agent_runs` 一行、`provider_calls` 一行且绑同一个 `run_id`、`used` 是 app 自报的 active → 第二轮 run 自报 `historyMessages=2` 且那两条逐字是第一问与第一答 → 删掉 active provider 后同一请求按形态如实失败（错误码 + 查库一致 + 无回复 + 无成功的 provider_calls） | **是** |
 
 真调模型的旅程有四个（`provider` / `practice` / `explainer` / `coach`），它们必须同时给 `-RuntimeFrom`（把打包 `runtime` 目录 junction 进舞台，否则装配一定 `no_runtime`）与 provider 种子：`-SeedConfigFrom`（真用户 `.zhifan` 目录，只复制 config.json / secrets.json / agent-providers）、`-SeedProviderDb` + `-SeedProviderId`（只读搬一行 provider 并设为 active，不搬任何学习数据）；暖启动时用 `-SeedProviderId` 现建库。
 
-`coach` 额外要 `-SeedDataFrom <安装版 data/index/zhifan.sqlite3>`：app 的 provider 注册表在**启动时**构建，启动后插进去的行不可见（它会静默继续用旧的那份），所以「启动后往库里塞 provider」测的是一个用户到不了的状态。给 `-KeepAllProviders` 保留快照里全部 provider——真实 profile 里有一个死掉的 provider（过期 MiMo key）正是 #695 的现场，它必须可达。
+`coach` 额外**必须**给 `-SeedDataFrom <安装版 data/index/zhifan.sqlite3>`：app 的 provider 注册表在**启动时**构建，启动后插进去的行不可见（它会静默继续用旧的那份），所以「启动后往库里塞 provider」测的是一个用户到不了的状态——不给这个参数现在直接抛错，不再有一条报同样检查名的旁路。快照库还必须有 `agent_settings.active_provider_id`。给 `-KeepAllProviders` 保留快照里全部 provider——真实 profile 里有一个死掉的 provider（过期 MiMo key）正是 #695 的现场，它必须可达。
 
 ## 3. 三档产物：先分清你验证的是哪一档
 
