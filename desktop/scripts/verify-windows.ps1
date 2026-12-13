@@ -1664,7 +1664,45 @@ function Copy-DatabaseSnapshot([string]$From, [string]$To) {
   $out = & $Python $program $From $To 2>&1 | Out-String
   if ($LASTEXITCODE -ne 0) { throw "snapshotting the database failed: $($out -replace '\s+', ' ')" }
   Add-Action 'db-snapshot' ($out -replace '\s+', ' ').Trim()
+  # The index database is not the whole data root: document bodies and the wrong
+  # question store live beside it, and an app whose rows point at directories it
+  # cannot see is not the state the user runs.
+  $root = Split-Path -Parent $From
+  $targetRoot = Split-Path -Parent $To
+  foreach ($name in @('documents', 'wrong_questions')) {
+    $source = Join-Path $root $name
+    if (Test-Path $source) {
+      $destination = Join-Path $targetRoot $name
+      $null = New-Item -ItemType Directory -Force $destination
+      Copy-Item -Path (Join-Path $source '*') -Destination $destination -Recurse -Force -ErrorAction SilentlyContinue
+      Add-Action 'data-root-copy' "$name -> $destination"
+    }
+  }
   return (Test-Path $To)
+}
+
+function Remove-StagedProviders([string]$DbPath, [string]$KeepId) {
+  # The stage copies the user's ~/.zhifan for credentials, and the app's startup
+  # migration turns that config into provider rows. A second, dead-keyed row
+  # makes it harder to read which provider a run actually reached, and this
+  # journey exists to read exactly that. Only the copy is touched.
+  $program = Join-Path $stage 'prune-providers.py'
+  $lines = @(
+    'import sqlite3, sys',
+    'db = sqlite3.connect(sys.argv[1])',
+    'keep = sys.argv[2]',
+    'db.execute("update agent_settings set active_provider_id=?", (keep,))',
+    'db.execute("delete from agent_providers where id <> ?", (keep,))',
+    'db.commit()',
+    'rows = [r[0] for r in db.execute("select id from agent_providers order by id")]',
+    'active = [r[0] for r in db.execute("select active_provider_id from agent_settings")]',
+    'print("kept=" + ",".join(rows) + " active=" + ",".join(str(a) for a in active))'
+  )
+  Set-Content -Path $program -Value $lines -Encoding utf8
+  $out = & $Python $program $DbPath $KeepId 2>&1 | Out-String
+  if ($LASTEXITCODE -ne 0) { throw "pruning the staged providers failed: $($out -replace '\s+', ' ')" }
+  Add-Action 'provider-prune' ($out -replace '\s+', ' ').Trim()
+  return ($out -replace '\s+', ' ').Trim()
 }
 
 function Set-SeededProvider([bool]$Present) {
@@ -2282,6 +2320,8 @@ function Invoke-CoachJourney {
       $snapTarget = Join-Path $pkg 'data\index\zhifan.sqlite3'
       $copied = Copy-DatabaseSnapshot $SeedDataFrom $snapTarget
       Add-Check 'coach-real-database-snapshotted' $copied "source=$SeedDataFrom target=$snapTarget"
+      $survivors = Remove-StagedProviders $snapTarget $SeedProviderId
+      Add-Check 'coach-stage-keeps-one-provider' ($survivors -like "kept=$SeedProviderId*") $survivors
     }
     Start-Host $ctx
     Open-Session $ctx
