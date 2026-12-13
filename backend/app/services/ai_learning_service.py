@@ -9,8 +9,14 @@ from urllib.parse import urlsplit, urlunsplit
 
 from app.services import model_access, model_budget
 from app.services import question_service as questions
+from app.services.agent.provider_failures import call_failure
 from app.services.document_reading import read_learning_unit
-from app.services.llm_client import LLMClientError, LLMRequestError, LLMResponseError
+from app.services.llm_client import (
+    LLMClientError,
+    LLMRequestError,
+    LLMResponseError,
+    LLMTimeoutError,
+)
 from app.services.question_llm_service import LLMQuestionCandidate, _parse_candidates
 from app.services.recall_service import RecallError, _now, delivery, readonly
 from app.services.retrieval_contract import is_unique_literal_excerpt, source_ref_parts
@@ -151,9 +157,10 @@ def generate_ai_tasks(document_id, unit_id, *, db_path):
             question=prompt, context=context, budget=model_budget.AI_LEARNING_TASKS
         )
     except LLMRequestError as exc:
-        from app.services.llm_client import LLMTimeoutError
-        code = 'PROVIDER_TIMEOUT' if isinstance(exc, LLMTimeoutError) else 'PROVIDER_REQUEST_FAILED'
-        raise RecallError(code, 'AI 请求超时。' if code == 'PROVIDER_TIMEOUT' else 'AI Provider 请求失败。', 502) from exc
+        code, message, status = call_failure(
+            exc, timed_out=isinstance(exc, LLMTimeoutError)
+        )
+        raise RecallError(code, message, status) from exc
     except LLMResponseError as exc:
         raise RecallError('INVALID_MODEL_RESPONSE', 'AI 返回格式无效。', 502) from exc
     except LLMClientError as exc:

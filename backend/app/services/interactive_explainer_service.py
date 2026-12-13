@@ -828,7 +828,7 @@ def _retry_with(client: Any, prompt: str, context: str) -> dict[str, Any]:
         return _generate(client, prompt, context)
     except explainer_model_call.ProviderFailure as exc:
         logger.warning("explainer retry also failed: %r", exc.cause)
-        raise ExplainerError("PROVIDER_REQUEST_FAILED", "AI Provider 请求失败。", 502) from exc.cause
+        raise ExplainerError(*explainer_model_call.failure(exc.cause)) from exc.cause
 
 
 def _call_model(

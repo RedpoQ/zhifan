@@ -53,6 +53,66 @@ AUTH_DELIVERIES = frozenset(
 #: not refused and the endpoint answered; the user's action is to pick a model.
 MODEL_NOT_LISTED_CODE = PROVIDER_ERROR_TO_DOMAIN[ProviderErrorKind.MODEL_NOT_ENTITLED]
 
+CALL_TIMEOUT_CODE = "PROVIDER_TIMEOUT"
+CALL_REQUEST_FAILED_CODE = "PROVIDER_REQUEST_FAILED"
+
+CALL_TIMEOUT_MESSAGE = (
+    "模型请求超过了这次动作的时间预算（超时），没有生成结果；可以直接重试。"
+)
+CALL_UNAVAILABLE_MESSAGE = (
+    "连不上模型 Provider（网络不可达，或对方暂时不可用）：检查网络与服务地址后"
+    "可以直接重试，这次没有生成结果。"
+)
+CALL_REQUEST_FAILED_MESSAGE = "AI Provider 请求失败。"
+
+
+def call_failure(
+    exc: BaseException,
+    *,
+    timed_out: bool,
+    model_id: str | None = None,
+) -> tuple[str, str, int]:
+    """``(code, message, status)`` for a failure of the direct model call.
+
+    A direct call (grounded AI tasks, the explainer) used to answer every client
+    failure with one 502 carrying one sentence, so a refused key read as an
+    outage and the user was sent to check the network (#712). The codes and the
+    copy live here, beside the classification every other surface reads, so a
+    new caller cannot invent a fifth wording for the same cause.
+
+    ``timed_out`` is passed by the caller, which is the only layer that knows the
+    client's own exception hierarchy; everything else is decided by
+    :func:`classify_provider_error`, so a 401 cannot read as an outage here while
+    the run path calls it ``AUTH_INVALID`` (ARCHITECTURE_CONTRACT §5).
+    """
+
+    if timed_out:
+        return (CALL_TIMEOUT_CODE, CALL_TIMEOUT_MESSAGE, 502)
+    status = getattr(exc, "http_status", None)
+    if not isinstance(status, int) or isinstance(status, bool):
+        status = None
+    failure = classify_provider_error(
+        http_status=status, message=str(exc) or None, model_id=model_id
+    )
+    if failure.kind is ProviderErrorKind.AUTH_INVALID:
+        refused = failure.http_status or status or 401
+        return (
+            "AUTH_INVALID",
+            f"模型不可用：Provider 拒绝了这个密钥（HTTP {refused}）；请在设置的"
+            "「AI 与模型」里核对或重新填写 API Key，然后再试一次。",
+            401,
+        )
+    if failure.kind is ProviderErrorKind.MODEL_NOT_ENTITLED:
+        model = f"「{model_id}」" if model_id else "当前模型"
+        return (
+            "MODEL_NOT_ENTITLED",
+            f"模型不可用：这个密钥没有模型{model}的权限；请换一个模型，或确认套餐后再试。",
+            403,
+        )
+    if status is None or status >= 500:
+        return ("PROVIDER_UNAVAILABLE", CALL_UNAVAILABLE_MESSAGE, 502)
+    return (CALL_REQUEST_FAILED_CODE, CALL_REQUEST_FAILED_MESSAGE, 502)
+
 # Message shapes that identify a local configuration problem rather than an
 # outage. Kept as patterns, not equality checks, because the wording belongs to
 # the adapter and changes between releases.
@@ -377,9 +437,15 @@ __all__ = [
     "AUTH_DELIVERY_MISMATCH",
     "AUTH_DELIVERY_MISSING",
     "AUTH_DELIVERY_SENT",
+    "CALL_REQUEST_FAILED_CODE",
+    "CALL_REQUEST_FAILED_MESSAGE",
+    "CALL_TIMEOUT_CODE",
+    "CALL_TIMEOUT_MESSAGE",
+    "CALL_UNAVAILABLE_MESSAGE",
     "MODEL_NOT_LISTED_CODE",
     "ProviderFailure",
     "chat_failure_message",
+    "call_failure",
     "classify_provider_error",
     "endpoint_label",
     "extract_http_status",

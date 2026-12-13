@@ -38,6 +38,7 @@ from pathlib import Path
 
 from app.services.agent.provider_failures import endpoint_label
 from app.services.agent.provider_service import (
+    CREDENTIAL_EMPTY,
     CREDENTIAL_KEYLESS,
     CREDENTIAL_REF_MISMATCH,
     CREDENTIAL_REF_PREFIX,
@@ -97,7 +98,9 @@ class CredentialUnavailable(RuntimeStartError):
     * ``MISSING_CREDENTIAL`` - the reference points at a file that cannot be read;
     * ``CREDENTIAL_TARGET_MISMATCH`` - the saved key belongs to a previous
       ``baseUrl``; re-enter it;
-    * ``CREDENTIAL_REF_MISMATCH`` - the reference does not name this provider.
+    * ``CREDENTIAL_REF_MISMATCH`` - the reference does not name this provider;
+    * ``CREDENTIAL_EMPTY`` - the file holds no key at all, so nothing was ever
+      saved and re-saving is the whole fix.
     """
 
     code = "MODEL_NOT_CONFIGURED"
@@ -114,6 +117,16 @@ def _missing_credential(config: RuntimeConfigSnapshot) -> CredentialUnavailable:
         "in settings before running the Agent",
         provider_code="MISSING_CREDENTIAL",
         reason="no_credential",
+    )
+
+
+def _empty_credential(config: RuntimeConfigSnapshot) -> CredentialUnavailable:
+    return CredentialUnavailable(
+        "empty_credential: the stored credential file for provider "
+        f"'{config.provider_profile_id}' holds no key; save the API key in "
+        "settings before running the Agent",
+        provider_code="MISSING_CREDENTIAL",
+        reason="empty_credential",
     )
 
 
@@ -306,6 +319,8 @@ def resolve_snapshot_credential(
         raise _foreign_credential_ref(config)
     if resolution.status == CREDENTIAL_TARGET_MISMATCH:
         raise _credential_target_changed(config)
+    if resolution.status == CREDENTIAL_EMPTY:
+        raise _empty_credential(config)
     if not resolution.ok:
         if not config.credential_ref:
             raise _endpoint_requires_credential(config)
