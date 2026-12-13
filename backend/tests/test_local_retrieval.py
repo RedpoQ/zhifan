@@ -1,21 +1,7 @@
 from pathlib import Path
 
-import pytest
-
 from app.services.local_retrieval import ChunkSearchResult, search_chunks
 from app.storage import get_connection, init_database, insert_chunks, insert_chunks_fts, insert_document
-
-
-_CHINESE_SEARCH_UNAVAILABLE = pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "chunks_fts carries FTS5's default unicode61 tokenizer, so a run of Chinese"
-        " characters is one token and a word inside it cannot match (#759). The fix"
-        " is a trigram index or jieba, plus OR-of-terms; there is no query-construction"
-        " change that reaches these. strict: when the index is fixed these turn XPASS"
-        " and fail, which is the signal to delete this marker."
-    ),
-)
 
 
 def _seed_db(db_path: Path, document_id: str = "doc_001") -> None:
@@ -507,7 +493,6 @@ def _seed_chinese_db(db_path: Path, contents: dict[str, list[str]]) -> None:
         conn.commit()
 
 
-@_CHINESE_SEARCH_UNAVAILABLE
 def test_search_chunks_finds_chinese_word_inside_a_sentence(tmp_path: Path) -> None:
     """中文词必须能从一整串连续汉字里被搜到，而不是要求一字不差命中整句。
 
@@ -532,7 +517,6 @@ def test_search_chunks_finds_chinese_word_inside_a_sentence(tmp_path: Path) -> N
     assert results[0].document_id == "doc_cn"
 
 
-@_CHINESE_SEARCH_UNAVAILABLE
 def test_search_chunks_chinese_natural_language_question_is_not_always_empty(
     tmp_path: Path,
 ) -> None:
@@ -554,7 +538,6 @@ def test_search_chunks_chinese_natural_language_question_is_not_always_empty(
     assert search_chunks("量子纠缠与超弦理论的统一", db_path=db_path) == []
 
 
-@_CHINESE_SEARCH_UNAVAILABLE
 def test_search_chunks_chinese_query_does_not_leak_outside_document_scope(
     tmp_path: Path,
 ) -> None:
@@ -574,3 +557,43 @@ def test_search_chunks_chinese_query_does_not_leak_outside_document_scope(
         assert len(results) == 1
         assert all(r.document_id == document_id for r in results)
         assert all("隔离级别" in r.content for r in results)
+
+
+def test_search_chunks_finds_a_two_character_chinese_word(tmp_path: Path) -> None:
+    """两个汉字（「复习」这类最常用的词）走子串路径，trigram 索引不到三个字符以下。"""
+    db_path = tmp_path / "data" / "index" / "zhifan.sqlite3"
+    _seed_chinese_db(
+        db_path,
+        {
+            "doc_cn": [
+                "今日复习的目标是把昨天的错题再做一遍。",
+                "索引结构决定了查询计划的选择。",
+            ]
+        },
+    )
+
+    results = search_chunks("复习", db_path=db_path)
+
+    assert len(results) == 1
+    assert results[0].chunk_id == "doc_cn-chunk-0001"
+    assert results[0].score == 0.0
+
+
+def test_search_chunks_short_chinese_word_does_not_leak_outside_document_scope(
+    tmp_path: Path,
+) -> None:
+    """子串路径同样只返回授权范围内的 chunk。"""
+    db_path = tmp_path / "data" / "index" / "zhifan.sqlite3"
+    _seed_chinese_db(
+        db_path,
+        {
+            "doc_scope_in": ["今日复习的目标是把昨天的错题再做一遍。"],
+            "doc_scope_out": ["复习排期由 FSRS 卡片的历史评分决定。"],
+        },
+    )
+
+    results = search_chunks("复习", db_path=db_path, document_id="doc_scope_out")
+
+    assert len(results) == 1
+    assert results[0].document_id == "doc_scope_out"
+    assert search_chunks("复习", db_path=db_path) != []

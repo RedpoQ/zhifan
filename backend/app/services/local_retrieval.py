@@ -27,9 +27,130 @@ class ChunkSearchResult:
     score: float
 
 
-def _build_phrase_query(query: str) -> str:
-    escaped = query.strip().replace('"', '""')
-    return f'"{escaped}"'
+MIN_MATCH_CHARS = 3
+"""The fewest characters an FTS5 ``trigram`` phrase can match.
+
+The tokenizer indexes three-character sequences, so a shorter query indexes
+nothing and reaches the substring path below instead of the index.
+"""
+
+FUZZY_WINDOW_CHARS = 4
+"""How long a fragment has to be before it may stand as a fuzzy term.
+
+Three-character fragments collide with ordinary text: on a 2108-chunk corpus an
+unrelated question ("量子纠缠与超弦理论的统一") matched three chunks through
+fragments like ``理论的`` while a four-character fragment matched none, and
+``学习单元怎么组织`` still reached every chunk holding ``学习单元``. So the windows
+are four characters, not the tokenizer minimum.
+"""
+
+MAX_FUZZY_TERMS = 64
+"""How many substring windows one query may carry.
+
+A long question yields one window per character; the cap keeps the MATCH
+expression bounded while the exact phrase still covers the whole query.
+"""
+
+_CJK_RANGES = (
+    (0x3040, 0x30FF),
+    (0x3400, 0x4DBF),
+    (0x4E00, 0x9FFF),
+    (0xAC00, 0xD7AF),
+    (0xF900, 0xFAFF),
+)
+
+
+def _is_cjk(character: str) -> bool:
+    codepoint = ord(character)
+    return any(low <= codepoint <= high for low, high in _CJK_RANGES)
+
+
+def _cjk_runs(text: str) -> list[str]:
+    """The maximal runs of CJK characters in ``text``, in order."""
+    runs: list[str] = []
+    start: int | None = None
+    for index, character in enumerate(text):
+        if _is_cjk(character):
+            if start is None:
+                start = index
+        elif start is not None:
+            runs.append(text[start:index])
+            start = None
+    if start is not None:
+        runs.append(text[start:])
+    return runs
+
+
+def _quote(term: str) -> str:
+    """One FTS5 phrase, with the embedded-quote escape FTS5 requires."""
+    return '"' + term.replace('"', '""') + '"'
+
+
+def _like_pattern(text: str) -> str:
+    """A ``LIKE`` pattern that matches ``text`` literally."""
+    escaped = text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"%{escaped}%"
+
+
+_FTS_SQL = """
+    SELECT
+        c.id AS chunk_id,
+        c.document_id,
+        c.page_start,
+        c.page_end,
+        c.section,
+        c.content,
+        bm25(chunks_fts) AS score
+    FROM chunks_fts AS fts
+    JOIN chunks AS c ON c.id = fts.chunk_id
+    WHERE chunks_fts MATCH ?
+      AND (? IS NULL OR fts.document_id = ?)
+    ORDER BY score ASC
+    LIMIT ?;
+"""
+
+_SUBSTRING_SQL = """
+    SELECT
+        c.id AS chunk_id,
+        c.document_id,
+        c.page_start,
+        c.page_end,
+        c.section,
+        c.content,
+        0.0 AS score
+    FROM chunks AS c
+    WHERE c.content LIKE ? ESCAPE '\\'
+      AND (? IS NULL OR c.document_id = ?)
+    ORDER BY c.page_start ASC, c.id ASC
+    LIMIT ?;
+"""
+
+
+def _build_match_query(query: str) -> str | None:
+    """Turn a user query into an FTS5 MATCH expression, or ``None`` when empty.
+
+    The expression is the exact phrase of the whole query, plus every
+    ``FUZZY_WINDOW_CHARS``-long window of its CJK runs. The exact phrase keeps a
+    hit that reproduces the query ranked first, because such a chunk matches the
+    phrase and every window at once; the windows are what let ``隔离级别`` reach a chunk
+    that only contains ``数据库的事务隔离级别分为四种``. English keeps the phrase
+    alone: its words are already separate tokens, and windowing them would trade
+    precision for recall nobody asked for.
+    """
+    text = query.strip()
+    if not text:
+        return None
+
+    windows: list[str] = []
+    for run in _cjk_runs(text):
+        windows.extend(
+            run[start:start + FUZZY_WINDOW_CHARS]
+            for start in range(len(run) - FUZZY_WINDOW_CHARS + 1)
+        )
+    distinct = [window for window in dict.fromkeys(windows) if window != text]
+
+    terms = [_quote(text), *map(_quote, distinct[:MAX_FUZZY_TERMS])]
+    return " OR ".join(terms)
 
 
 def search_chunks(
@@ -41,9 +162,17 @@ def search_chunks(
 ) -> list[ChunkSearchResult]:
     """在 chunks_fts 中检索与 query 相关的 chunk 片段。
 
-    使用 bm25(chunks_fts) 评分，分数越小越相关。
+    使用 bm25(chunks_fts) 评分，分数越小越相关。查询被拆成「整句短语 + CJK 四字
+    窗口」的 OR 表达式：整句短语保证复现原句的 chunk 排在最前，四字窗口让一个词能在
+    连续汉字串里命中，也让一句自然语言问题不必原样出现。
+
+    chunks_fts 用 FTS5 的 trigram 分词器（m0759），三个字符以下它索引不到任何东西，
+    所以短查询（「复习」「AI」这类最常见的词）走 `content LIKE` 全表扫描，与
+    `note_service.search_notes` 的 `mode` 分流同一个约定。扫描路径没有 bm25，
+    每一行的 score 固定为 0.0，顺序按页码与 chunk id 稳定给出。
     """
-    if not query or not query.strip():
+    text = (query or "").strip()
+    if not text:
         return []
 
     if top_k <= 0:
@@ -56,42 +185,15 @@ def search_chunks(
     if not resolved_db_path.exists():
         return []
 
-    fts_query = _build_phrase_query(query)
-
-    if document_id is not None:
-        sql = """
-            SELECT
-                c.id AS chunk_id,
-                c.document_id,
-                c.page_start,
-                c.page_end,
-                c.section,
-                c.content,
-                bm25(chunks_fts) AS score
-            FROM chunks_fts AS fts
-            JOIN chunks AS c ON c.id = fts.chunk_id
-            WHERE chunks_fts MATCH ? AND fts.document_id = ?
-            ORDER BY score ASC
-            LIMIT ?;
-        """
-        params: tuple[object, ...] = (fts_query, document_id, top_k)
+    if len(text) < MIN_MATCH_CHARS:
+        sql = _SUBSTRING_SQL
+        params: tuple[object, ...] = (
+            _like_pattern(text), document_id, document_id, top_k
+        )
     else:
-        sql = """
-            SELECT
-                c.id AS chunk_id,
-                c.document_id,
-                c.page_start,
-                c.page_end,
-                c.section,
-                c.content,
-                bm25(chunks_fts) AS score
-            FROM chunks_fts AS fts
-            JOIN chunks AS c ON c.id = fts.chunk_id
-            WHERE chunks_fts MATCH ?
-            ORDER BY score ASC
-            LIMIT ?;
-        """
-        params = (fts_query, top_k)
+        fts_query = _build_match_query(text)
+        sql = _FTS_SQL
+        params = (fts_query, document_id, document_id, top_k)
 
     with storage_connection(resolved_db_path) as connection:
         try:
