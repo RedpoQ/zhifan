@@ -768,10 +768,13 @@ verification_signature() {
   python3 "$EVIDENCE_TOOL" fingerprint "$ROOT" "$BACKEND_JOBS" 2>/dev/null || true
 }
 
+declare -a STEP_TIMINGS=()
+
 step() {
   local label="$1"
   shift
   local stage="$1" signature="" previous=""
+  local started_at=$SECONDS
   case "$stage" in
     docs_checks|backend_full|frontend_full) signature="$(verification_signature)" ;;
   esac
@@ -780,6 +783,7 @@ step() {
     if [ -n "$previous" ]; then
       REUSED_SIGNATURE="$signature"
       printf '== %s\n   -> reused PASS: %s\n' "$label" "$previous" | tee -a "$LOG"
+      STEP_TIMINGS+=("$(printf '%-42s   0s (reused)' "$label")")
       return 0
     fi
   fi
@@ -791,6 +795,7 @@ step() {
     if [ -n "$ci_receipt" ]; then
       printf '== %s\n   -> reused CI PASS for tree %s: %s\n' \
         "$label" "$(short_tree)" "$ci_receipt" | tee -a "$LOG"
+      STEP_TIMINGS+=("$(printf '%-42s   0s (reused CI)' "$label")")
       return 0
     fi
   fi
@@ -798,7 +803,9 @@ step() {
   printf '== %s\n   $ %s\n' "$label" "$*" | tee -a "$LOG"
   "$@" 2>&1 | tee -a "$LOG"
   local status=${PIPESTATUS[0]}
-  printf '   -> exit %s\n' "$status" | tee -a "$LOG"
+  local elapsed=$((SECONDS - started_at))
+  STEP_TIMINGS+=("$(printf '%-42s %4ds' "$label" "$elapsed")")
+  printf '   -> exit %s (%ds)\n' "$status" "$elapsed" | tee -a "$LOG"
   if [ -n "$signature" ] && [ "$(verification_signature)" = "$signature" ]; then
     printf '%s %s\n' "$signature" "$status" > "$LOG.$stage.stamp" || true
   fi
@@ -937,4 +944,8 @@ if [ -n "$REUSED_SIGNATURE" ] && [ "$(verification_signature)" != "$REUSED_SIGNA
   blocked "worktree or toolchain changed after reusing evidence; verify the current candidate again (log: $LOG)"
 fi
 
+if [ ${#STEP_TIMINGS[@]} -gt 0 ]; then
+  printf '== timing\n'
+  printf '   %s\n' "${STEP_TIMINGS[@]}"
+fi
 echo "PASS: mode=$MODE log=$LOG"
