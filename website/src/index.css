@@ -147,20 +147,6 @@ body {
   .panel-enter {
     animation: panelFade 190ms var(--ease-out) both;
   }
-
-  .faq-panel {
-    display: grid;
-    grid-template-rows: 0fr;
-    transition: grid-template-rows 210ms var(--ease-out);
-  }
-
-  .faq-panel[data-open="true"] {
-    grid-template-rows: 1fr;
-  }
-
-  .faq-panel-inner {
-    overflow: hidden;
-  }
 }
 
 @keyframes panelFade {
@@ -188,8 +174,7 @@ body {
   }
 
   .liquid-glass,
-  .cta-primary,
-  .faq-panel {
+  .cta-primary {
     transition: none;
   }
 

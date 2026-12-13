@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ArrowUpRight, ChevronDown, CornerDownLeft, Search } from "lucide-react";
+import { ArrowUpRight, CornerDownLeft, Search } from "lucide-react";
 import { BrandMark } from "./components/BrandMark";
 
 const FEEDBACK_URL = "https://github.com/RedpoQ/zhifan-feedback";
@@ -104,7 +104,6 @@ const FAQ_ITEMS = [
 export default function App() {
   const [scrolled, setScrolled] = useState(false);
   const [activeStep, setActiveStep] = useState<StepKey>("organize");
-  const [openFaq, setOpenFaq] = useState<number | null>(0);
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 18);
@@ -588,58 +587,35 @@ export default function App() {
           </ul>
         </section>
 
-        {/* Section 5: FAQ Accordion */}
+        {/* Section 5: FAQ Static Architectural Grid (zero bounce, immediate scan) */}
         <section
           id="faq"
           className="mx-auto max-w-[1040px] px-5 sm:px-7 py-16 sm:py-24 border-t section-anchor"
           style={{ borderColor: "var(--border)" }}
         >
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-start">
-            <div className="lg:col-span-4">
-              <h2
-                className="m-0 font-bold tracking-[-0.025em] leading-[1.24] heading-balance"
-                style={{ fontSize: "var(--text-heading)", color: "var(--ink)" }}
-              >
-                常见问题
-              </h2>
-              <p className="mt-3 mb-0 text-[16px]" style={{ color: "var(--ink-secondary)" }}>
-                关于离线可用、数据存放和内测进度的直接回答。
-              </p>
-            </div>
+          <div className="max-w-[660px]">
+            <h2
+              className="m-0 font-bold tracking-[-0.025em] leading-[1.24] heading-balance"
+              style={{ fontSize: "var(--text-heading)", color: "var(--ink)" }}
+            >
+              常见问题
+            </h2>
+            <p className="mt-3 mb-0 text-[16px]" style={{ color: "var(--ink-secondary)" }}>
+              关于离线可用、数据存放和内测进度的直接回答。
+            </p>
+          </div>
 
-            <div className="lg:col-span-8 divide-y border-t border-b" style={{ borderColor: "var(--border)" }}>
-              {FAQ_ITEMS.map((item, idx) => {
-                const isOpen = openFaq === idx;
-                return (
-                  <div key={item.q}>
-                    <button
-                      type="button"
-                      aria-expanded={isOpen}
-                      onClick={() => setOpenFaq(isOpen ? null : idx)}
-                      className="w-full py-5 flex items-center justify-between gap-4 text-left cursor-pointer"
-                    >
-                      <span className="text-[16px] font-semibold" style={{ color: "var(--ink)" }}>
-                        {item.q}
-                      </span>
-                      <ChevronDown
-                        className="w-4 h-4 shrink-0 transition-transform duration-200"
-                        style={{
-                          color: "var(--ink-muted)",
-                          transform: isOpen ? "rotate(180deg)" : "rotate(0deg)",
-                        }}
-                      />
-                    </button>
-                    <div className="faq-panel" data-open={isOpen}>
-                      <div className="faq-panel-inner">
-                        <p className="m-0 pb-5 text-[16px] max-w-[58ch]" style={{ color: "var(--ink-secondary)" }}>
-                          {item.a}
-                        </p>
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
+          <div className="mt-10 grid grid-cols-1 md:grid-cols-2 gap-x-12 gap-y-9">
+            {FAQ_ITEMS.map((item) => (
+              <div key={item.q} className="pt-5 border-t" style={{ borderColor: "var(--border)" }}>
+                <h3 className="m-0 text-[16px] font-semibold" style={{ color: "var(--ink)" }}>
+                  {item.q}
+                </h3>
+                <p className="mt-2.5 mb-0 text-[16px]" style={{ color: "var(--ink-secondary)" }}>
+                  {item.a}
+                </p>
+              </div>
+            ))}
           </div>
         </section>
 
