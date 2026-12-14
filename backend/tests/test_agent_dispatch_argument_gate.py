@@ -130,7 +130,7 @@ def _refusal(excinfo: pytest.ExceptionInfo[ToolNotAllowed]) -> dict:
     assert detail["reason"] == "invalid_arguments"
     # No invented code and no fabricated domain refusal: the schema refused.
     assert "domainCode" not in detail
-    assert detail["nextStep"].strip()
+    assert detail["fix"].strip()
     return detail
 
 
@@ -152,7 +152,7 @@ def test_dispatch_refuses_an_extra_key_and_stores_nothing(db_path: Path) -> None
         harness.dispatch(command)
 
     detail = _refusal(excinfo)
-    assert detail["argument"] == "goalIds"
+    assert detail["field"] == "goalIds"
     assert detail["rule"] == "additionalProperties"
     # Nothing was written and nothing is replayable: the refusal came first.
     assert _rows(db_path, "artifacts") == []
@@ -178,7 +178,7 @@ def test_dispatch_refuses_top_k_above_the_maximum_instead_of_clamping(
         harness.dispatch(command)
 
     detail = _refusal(excinfo)
-    assert detail["argument"] == "topK"
+    assert detail["field"] == "topK"
     assert detail["rule"] == "maximum"
     assert harness.receipt("top-k") is None
 
@@ -196,7 +196,7 @@ def test_the_read_entry_refuses_the_same_argument(db_path: Path) -> None:
         )
 
     detail = _refusal(excinfo)
-    assert detail["argument"] == "topK"
+    assert detail["field"] == "topK"
     assert detail["rule"] == "maximum"
 
 
@@ -239,7 +239,7 @@ def test_both_entries_refuse_the_same_input_identically(
 ) -> None:
     """The MCP entry refuses at the transport; this entry must refuse the same way.
 
-    Same input, same ``reason`` / ``argument`` / ``rule`` / ``nextStep``, and the
+    Same input, same ``reason`` / ``field`` / ``rule`` / ``fix``, and the
     same message text -- the model must not be able to tell which door its call
     came through.
     """
@@ -276,7 +276,7 @@ def test_refusal_happens_before_the_grant_is_spent(db_path: Path) -> None:
         harness.dispatch(command)
 
     detail = _refusal(excinfo)
-    assert detail["argument"] == "goalIds"
+    assert detail["field"] == "goalIds"
     # The one-shot confirmation is still usable and nothing was recorded: the
     # refusal happened before step 6 instead of leaving a half-failed write.
     grant = harness.store.get_grant(command.authorization_ref)
@@ -467,10 +467,10 @@ DELETED_HANDLER_CHECKS = (
 
 
 @pytest.mark.parametrize(
-    ("tool", "payload", "argument", "rule"), DELETED_HANDLER_CHECKS
+    ("tool", "payload", "field", "rule"), DELETED_HANDLER_CHECKS
 )
 def test_the_schema_refuses_what_the_deleted_handler_check_used_to(
-    db_path: Path, tool: str, payload: dict, argument: str, rule: str
+    db_path: Path, tool: str, payload: dict, field: str, rule: str
 ) -> None:
     """The execution edge refuses each input exactly once (#503).
 
@@ -488,7 +488,7 @@ def test_the_schema_refuses_what_the_deleted_handler_check_used_to(
         harness.dispatch(harness.command(key="deleted-check", payload=payload))
 
     detail = _refusal(excinfo)
-    assert (detail["argument"], detail["rule"]) == (argument, rule)
+    assert (detail["field"], detail["rule"]) == (field, rule)
     # Nothing was written, nothing is replayable and no grant was spent.
     assert _rows(db_path, "artifacts") == []
     assert _rows(db_path, "notes") == []

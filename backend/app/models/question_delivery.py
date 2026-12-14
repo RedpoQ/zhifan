@@ -36,7 +36,18 @@ class LearnerTextContract:
 
 
 class LearnerTextContractError(ValueError):
-    pass
+    """A persisted question that cannot be shown as it will be judged.
+
+    ``field`` names the *part* of the row that broke the contract (``stem`` or
+    ``answer``), so a caller that speaks to a model can turn it into the argument
+    path at fault (#762). The vocabulary stays contract-level on purpose: this
+    module does not know whether the row came from a tool call, the review queue
+    or an imported pack.
+    """
+
+    def __init__(self, message: str, *, field: str | None = None) -> None:
+        super().__init__(message)
+        self.field = field
 
 
 def _json(value: object, fallback: Any) -> Any:
@@ -130,8 +141,15 @@ def _standard_text_answer(question_row: object) -> str | None:
     return standard_answer
 
 
-def learner_text_contract(question_row: object) -> LearnerTextContract | None:
-    """Build the one contract shared by delivery, ordinary answer and E2."""
+def _contract_and_refusal(
+    question_row: object,
+) -> tuple[LearnerTextContract | None, str | None]:
+    """The contract, or which part of the row cannot carry one.
+
+    The two halves are decided together because they are one decision: a row that
+    fails gets the part at fault, a row that passes gets the contract. Splitting
+    them would leave two copies of the same branch order.
+    """
 
     question_type = str(question_row["type"] or "").strip()
     stem = str(question_row["stem"] or "").strip()
@@ -139,25 +157,31 @@ def learner_text_contract(question_row: object) -> LearnerTextContract | None:
     if isinstance(criterion, dict) and criterion.get('identity') == 'source_bound_recall_v1':
         answer = str(question_row['answer'] or '')
         if stem and answer.strip():
-            return LearnerTextContract(stem=stem, standard_answer=answer)
-        return None
+            return LearnerTextContract(stem=stem, standard_answer=answer), None
+        return None, ("answer" if stem else "stem")
     if question_type == "judgment":
         if not is_self_contained_text_judgment(question_row):
-            return None
+            return None, ("stem" if judgment_proposition(stem) is None else "answer")
     elif not is_independent_text_stem(question_type=question_type, stem=stem):
-        return None
+        return None, "stem"
 
     standard_answer = _standard_text_answer(question_row)
     if standard_answer is None:
-        return None
-    return LearnerTextContract(stem=stem, standard_answer=standard_answer)
+        return None, "answer"
+    return LearnerTextContract(stem=stem, standard_answer=standard_answer), None
+
+
+def learner_text_contract(question_row: object) -> LearnerTextContract | None:
+    """Build the one contract shared by delivery, ordinary answer and E2."""
+
+    return _contract_and_refusal(question_row)[0]
 
 
 def require_learner_text_contract(question_row: object) -> LearnerTextContract:
-    contract = learner_text_contract(question_row)
+    contract, refusal = _contract_and_refusal(question_row)
     if contract is None:
         raise LearnerTextContractError(
-            "检查题的可见题干与标准文本答案无法建立一致契约。"
+            "检查题的可见题干与标准文本答案无法建立一致契约。", field=refusal
         )
     return contract
 
