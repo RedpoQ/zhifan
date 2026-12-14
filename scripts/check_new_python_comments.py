@@ -22,7 +22,25 @@ def git(*args: str) -> str:
 
 
 def changed_python_lines(base: str) -> dict[str, set[int]]:
-    diff = git("diff", "--unified=0", "--no-color", base, "--")
+    """Added lines per changed Python file, read from a diff with fixed prefixes.
+
+    The prefixes are pinned here instead of inherited: ``diff.mnemonicprefix``
+    (set in a developer's global config) prints ``+++ w/`` and ``diff.noprefix``
+    prints ``+++ path``, and a parser that only knows ``+++ b/`` then finds no
+    changed file at all and reports a clean tree. A gate that depends on the
+    reviewer's git configuration is not a gate, so the caller fixes the shape it
+    parses rather than accepting every shape it might be handed.
+    """
+
+    diff = git(
+        "diff",
+        "--unified=0",
+        "--no-color",
+        "--src-prefix=a/",
+        "--dst-prefix=b/",
+        base,
+        "--",
+    )
     changed: dict[str, set[int]] = {}
     current: str | None = None
     line_numbers: set[int] = set()

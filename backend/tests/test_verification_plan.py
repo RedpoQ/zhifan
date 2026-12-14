@@ -668,6 +668,25 @@ def test_the_page_probe_criteria_pin_their_own_regression_test(tmp_path: Path) -
     assert _tests(values, "backend_tests") == ["tests/test_verify_windows_page_probe.py"]
 
 
+def test_the_windows_journey_wrapper_pins_its_own_argument_test(tmp_path: Path) -> None:
+    """Editing the wrapper must run the test that reads its argument shape.
+
+    `tests/test_verify_windows_journey_args.py` is the only guard on the journey
+    and switch argv the wrapper builds. A wrapper-only change used to plan
+    `backend_scope=none`, so the guard was never the thing that failed -- the same
+    shape as #751, one file over.
+    """
+    root, base = _validation_repo(tmp_path)
+    _change(root, "desktop/scripts/verify-windows.sh", "echo plan\n")
+
+    result, values = _plan(root, base)
+
+    assert result.returncode == 0, result.stderr
+    assert values["run_desktop"] == "true"
+    assert values["backend_scope"] == "targeted"
+    assert _tests(values, "backend_tests") == ["tests/test_verify_windows_journey_args.py"]
+
+
 def test_a_desktop_change_that_reads_no_backend_test_stays_off_the_backend_job(
     tmp_path: Path,
 ) -> None:

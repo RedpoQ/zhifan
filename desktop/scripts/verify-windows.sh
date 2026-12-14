@@ -15,21 +15,16 @@
 # stage, a data root and one app process: `business acceptance` imports material
 # and then answers questions on the same database. Anything after the journey
 # names is passed to the driver unchanged.
+#
+# `VERIFY_WINDOWS_DRYRUN=1` only prints the argv it would hand PowerShell; it
+# never starts one. That plan is platform-independent on purpose: the tests that
+# pin the argument shape run on the Linux development and CI hosts, which carry
+# no PowerShell 7, and a plan those hosts cannot produce is a guard that stops
+# running without saying so. A run that actually executes still requires
+# PowerShell, and says so by name when it is missing.
 set -eu
 
 here="$(cd "$(dirname "$0")" && pwd)"
-
-pwsh=""
-for candidate in "$HOME/.local/bin/pwsh.exe" "/mnt/c/Program Files/PowerShell/7/pwsh.exe"; do
-  if [ -x "$candidate" ]; then
-    pwsh="$candidate"
-    break
-  fi
-done
-if [ -z "$pwsh" ]; then
-  echo "verify-windows: PowerShell 7 not found (install it, or set PWSH)" >&2
-  exit 1
-fi
 
 if command -v wslpath >/dev/null 2>&1; then
   script_win="$(wslpath -w "$here/verify-windows.ps1")"
@@ -53,6 +48,18 @@ if [ "${VERIFY_WINDOWS_DRYRUN:-}" = "1" ]; then
   if [ -n "$journeys" ]; then printf '%s\n' -Journey "$journeys"; fi
   for arg in "$@"; do printf '%s\n' "$arg"; done
   exit 0
+fi
+
+pwsh=""
+for candidate in "$HOME/.local/bin/pwsh.exe" "/mnt/c/Program Files/PowerShell/7/pwsh.exe"; do
+  if [ -x "$candidate" ]; then
+    pwsh="$candidate"
+    break
+  fi
+done
+if [ -z "$pwsh" ]; then
+  echo "verify-windows: PowerShell 7 not found (install it, or set PWSH)" >&2
+  exit 1
 fi
 
 if [ -n "$journeys" ]; then
