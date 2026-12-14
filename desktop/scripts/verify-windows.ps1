@@ -453,6 +453,38 @@ function Eval-Page([string]$Script) {
   return $out
 }
 
+# The page probes' criteria live in exactly one place: `page-probe-criteria.js`
+# (DOM -> state word). It is installed on the page once and every poll reads its
+# verdict; `backend/tests/test_verify_windows_page_probe.py` executes the same
+# file with node, so a broken absent/pending/ready/failed split goes red there
+# instead of being decided by "find this string in the file".
+function Install-PageProbes {
+  $source = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'page-probe-criteria.js') -Raw -Encoding utf8
+  $null = Eval-Page "$source`nwindow.__zfPageProbe = PageProbeCriteria;`nreturn 'installed';"
+}
+
+# One probe's verdict, with its settings carried as a JSON literal so a title
+# holding a quote, a brace or a newline cannot break the script (the same reason
+# Invoke-PageCall sends its arguments that way).
+function Read-PageProbe([string]$Probe, $Settings) {
+  $literal = ConvertTo-Json -InputObject (ConvertTo-Json -InputObject $Settings -Compress -Depth 8) -Compress
+  $raw = Eval-Page "return JSON.stringify(window.__zfPageProbe.$Probe(JSON.parse($literal)))"
+  try { return ($raw | ConvertFrom-Json) } catch {
+    throw "the page probe $Probe answered something unreadable: $raw"
+  }
+}
+
+# The only decision left here: a verdict that says ``blocked`` is a lane gap and
+# is recorded as BLOCKED, otherwise its own ``pass`` becomes PASS / FAIL. The
+# criteria are not in these lines.
+function Add-ProbeVerdict($Verdict) {
+  if ($Verdict.blocked) {
+    Add-Blocked $Verdict.check $Verdict.detail
+  } else {
+    Add-Check $Verdict.check ([bool]$Verdict.pass) $Verdict.detail
+  }
+}
+
 function Wait-Page([string]$Script, [string]$What, [int]$TimeoutMs = 60000) {
   $deadline = (Get-Date).AddMilliseconds($TimeoutMs)
   $last = ''
@@ -2111,29 +2143,23 @@ print("providers=0 active=NULL")
     $null = Eval-Page "(()=>{window.history.pushState({}, '', '$route'); window.dispatchEvent(new PopStateEvent('popstate')); return true})()"
     # Three different failures used to read as one word. Keep them apart: a
     # selector that is gone is a driver/UI contract problem, a pane stuck loading
-    # is a product question, and the wording has to say which one to look at.
-    $paneState = 'absent'
-    $paneDeadline = (Get-Date).AddSeconds(90)
+    # is a product question, and the wording has to say which one to look at. The
+    # split itself lives in `page-probe-criteria.js`; this loop only polls it and
+    # writes its verdict into checks.json.
+    Install-PageProbes
     $paneTimer = [Diagnostics.Stopwatch]::StartNew()
-    while ((Get-Date) -lt $paneDeadline) {
-      $paneState = ([string](Eval-Page '(()=>{const e=document.querySelector("[data-testid=workbench-view-status-model]");if(!e)return "absent";return e.getAttribute("data-state")||"pending"})()')).Trim()
-      if ($paneState -in @('ready', 'failed')) { break }
+    $paneDeadline = (Get-Date).AddSeconds(90)
+    while ($true) {
+      $paneVerdict = Read-PageProbe 'explainerPane' ([ordered]@{
+          waitedSeconds = [int]$paneTimer.Elapsed.TotalSeconds
+          route         = $route
+          artifactId    = $record.artifactId
+        })
+      if ($paneVerdict.done -or (Get-Date) -gt $paneDeadline) { break }
       Start-Sleep -Milliseconds 500
     }
-    $paneWaited = [int]$paneTimer.Elapsed.TotalSeconds
     Save-Shot '60-explainer-ready' | Out-Null
-    $paneCause = if ($paneState -eq 'absent') {
-      "absent: 页面上没有 [data-testid=workbench-view-status-model]，元素根本不存在（先查 UI 是否改名或换了容器）"
-    } elseif ($paneState -in @('ready', 'failed')) {
-      "终态 [$paneState]"
-    } else {
-      "pending: 元素在，但 data-state=[$paneState] 等了 $paneWaited 秒仍没到 ready/failed（先查产品与接口是否卡住，而不是改判据）"
-    }
-    if ($paneState -eq 'absent') {
-      Add-Blocked 'explainer-renders-in-page' "route=$route $paneCause；工件已由 API 与数据库断言，页面渲染另记"
-    } else {
-      Add-Check 'explainer-renders-in-page' ($paneState -eq 'ready') "route=$route state=[$($paneState)] waited=$($paneWaited)s cause=[$paneCause] artifactId=$($record.artifactId)"
-    }
+    Add-ProbeVerdict $paneVerdict
 
     $null = Stop-Host $ctx 'explainer: switch to the no-provider shape'
     # Clearing the selection alone is not enough: the legacy migration still
@@ -3040,34 +3066,29 @@ print("providers=0 active=NULL")
       "goal_status=[$(if ($null -eq $goal) { 'skipped' } else { $goal.status })] goalId=[$($record.goalId)]（无资料目标进 Goal 不该被 422 挡住）"
 
     # What the learner sees: the thread page renders, not an error state.
+    #
+    # The sidebar also renders thread titles, so "the title is in the body" would
+    # pass even when the detail page failed to load. Anchor on the page's own
+    # testid (the explainer journey does the same). The title comes from
+    # $threadTitle: a second copy of that string would leave this probe waiting
+    # for a title the fixture no longer uses. The split between absent, pending,
+    # ready and failed lives in `page-probe-criteria.js`.
     $route = "/threads/$($record.threadId)"
     $null = Eval-Page "(()=>{window.history.pushState({}, '', '$route'); window.dispatchEvent(new PopStateEvent('popstate')); return true})()"
-    $paneState = 'absent'
-    $paneDeadline = (Get-Date).AddSeconds(90)
+    Install-PageProbes
     $paneTimer = [Diagnostics.Stopwatch]::StartNew()
-    while ((Get-Date) -lt $paneDeadline) {
-      # The sidebar also renders thread titles, so "the title is in the body"
-      # would pass even when the detail page failed to load. Anchor on the page's
-      # own testid (the explainer journey does the same). The title comes from
-      # $threadTitle: a second copy of that string would leave this probe waiting
-      # for a title the fixture no longer uses.
-      $paneProbe = '(()=>{const page=document.querySelector("[data-testid=thread-task-overview]");if(!page)return "absent";const t=document.body.innerText||"";if(t.includes("出错了")||t.includes("无法打开"))return "failed";return t.includes("__THREAD_TITLE__")?"ready":"pending"})()'
-      $paneState = ([string](Eval-Page $paneProbe.Replace('__THREAD_TITLE__', $threadTitle))).Trim()
-      if ($paneState -in @('ready', 'failed')) { break }
+    $paneDeadline = (Get-Date).AddSeconds(90)
+    while ($true) {
+      $paneVerdict = Read-PageProbe 'threadPage' ([ordered]@{
+          waitedSeconds = [int]$paneTimer.Elapsed.TotalSeconds
+          route         = $route
+          title         = $threadTitle
+        })
+      if ($paneVerdict.done -or (Get-Date) -gt $paneDeadline) { break }
       Start-Sleep -Milliseconds 500
     }
-    $paneWaited = [int]$paneTimer.Elapsed.TotalSeconds
     Save-Shot '80-no-material-thread' | Out-Null
-    $paneCause = if ($paneState -eq 'absent') {
-      "absent: 页面上没有 [data-testid=thread-task-overview]，线程页容器不存在（先查 UI 是否改名）"
-    } elseif ($paneState -eq 'pending') {
-      "pending: 线程页容器在，但等了 $paneWaited 秒仍没渲染出内容（先查产品与接口是否卡住）"
-    } else {
-      "终态 [$paneState]"
-    }
-    Add-Check 'no-material-thread-page-renders' `
-      ($paneState -eq 'ready') `
-      "page_state=[$paneState] cause=[$paneCause] route=$route 截图 80-no-material-thread.png"
+    Add-ProbeVerdict $paneVerdict
 
     # 07 asked what a real answer looks like on screen. Reading it from the page
     # costs one more eval, and a third consecutive eval in this window is what

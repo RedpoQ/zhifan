@@ -580,6 +580,7 @@ def _validation_repo(tmp_path: Path) -> tuple[Path, str]:
             "backend/tests/test_verification_plan.py": "def test_plan():\n    pass\n",
             "backend/tests/test_verify_script.py": "def test_script():\n    pass\n",
             "backend/tests/test_verify_desktop_cua_script.py": "def test_cua():\n    pass\n",
+            "backend/tests/test_verify_windows_page_probe.py": "def test_probe():\n    pass\n",
             "backend/tests/test_verify_skill_check.py": "def test_map():\n    pass\n",
             "backend/tests/test_docs_links_check.py": "def test_links():\n    pass\n",
         },
@@ -636,7 +637,13 @@ def test_build_and_runtime_script_keeps_the_heavy_path(
 
 
 def test_desktop_scripts_select_the_desktop_gate(tmp_path: Path) -> None:
-    """The host's own scripts are a desktop-build change, not validation tooling."""
+    """The host's own scripts keep the desktop gate and gain the test that reads them.
+
+    `desktop/scripts/verify-windows.ps1` is read as text by
+    `tests/test_verify_windows_page_probe.py`. Keeping `backend_scope=none` for a
+    script-only change is how the page-probe criteria lost their guard (#751): the
+    desktop stage builds the host, which never looks at those strings.
+    """
     root, base = _validation_repo(tmp_path)
     _change(root, "desktop/scripts/smoke-windows.ps1", "Write-Output 'smoke'\n")
 
@@ -644,8 +651,35 @@ def test_desktop_scripts_select_the_desktop_gate(tmp_path: Path) -> None:
 
     assert result.returncode == 0, result.stderr
     assert values["run_desktop"] == "true"
-    assert values["backend_scope"] == "none"
+    assert values["backend_scope"] == "targeted"
+    assert _tests(values, "backend_tests") == ["tests/test_verify_windows_page_probe.py"]
     assert values["frontend_scope"] == "none"
+
+
+def test_the_page_probe_criteria_pin_their_own_regression_test(tmp_path: Path) -> None:
+    """The DOM -> state-word mapping is one Javascript file; editing only it must run its guard."""
+    root, base = _validation_repo(tmp_path)
+    _change(root, "desktop/scripts/page-probe-criteria.js", "const A = 1\n")
+
+    result, values = _plan(root, base)
+
+    assert result.returncode == 0, result.stderr
+    assert values["run_desktop"] == "true"
+    assert _tests(values, "backend_tests") == ["tests/test_verify_windows_page_probe.py"]
+
+
+def test_a_desktop_change_that_reads_no_backend_test_stays_off_the_backend_job(
+    tmp_path: Path,
+) -> None:
+    """The pin must stay a pin: the Go host asks none of the probe's questions."""
+    root, base = _validation_repo(tmp_path)
+    _change(root, "desktop/main.go", "package main\n")
+
+    result, values = _plan(root, base)
+
+    assert result.returncode == 0, result.stderr
+    assert values["run_desktop"] == "true"
+    assert values["backend_scope"] == "none"
 
 
 def test_documentation_checker_runs_its_own_tests_with_the_doc_gate(tmp_path: Path) -> None:
