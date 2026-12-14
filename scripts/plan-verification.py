@@ -219,6 +219,7 @@ BACKEND_TESTS_PINNED_TO_FRONTEND = {
 BACKEND_TESTS_PINNED_TO_DESKTOP_SCRIPTS = (
     ("desktop/scripts/*.ps1", ("tests/test_verify_windows_page_probe.py",)),
     ("desktop/scripts/page-probe-criteria.js", ("tests/test_verify_windows_page_probe.py",)),
+    ("desktop/scripts/verify-windows.sh", ("tests/test_verify_windows_journey_args.py",)),
 )
 # Markdown the application ships or a test freezes belongs to the backend surface,
 # not to documentation. A README describes its directory, so it stays
@@ -400,7 +401,8 @@ def _desktop_script_pins(path: str) -> tuple[str, ...]:
     page-probe criteria never runs -- the same shape as #540's G11/G13 collection
     gap. The desktop stage builds the host, which never reads those strings. The
     pattern covers every script in that directory because the pin is one cheap
-    test and a probe that moves to a sibling script must not take its guard away.
+    test and a probe that moves to a sibling script must not take its guard away;
+    a script reached by an exact name is pinned by that name.
     """
     if not path.startswith("desktop/"):
         return ()

@@ -11,6 +11,7 @@ fail on an added comment and pass when the added lines carry no comment.
 """
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import sys
@@ -40,12 +41,15 @@ def _repository(tmp_path: Path) -> Path:
     return root
 
 
-def _policy(root: Path) -> subprocess.CompletedProcess[str]:
+def _policy(
+    root: Path, *, extra_env: dict[str, str] | None = None
+) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [sys.executable, str(root / "scripts" / SCRIPT.name), "--base", "HEAD"],
         capture_output=True,
         text=True,
         check=False,
+        env={**os.environ, **(extra_env or {})},
     )
 
 
@@ -66,6 +70,48 @@ def test_a_docstring_is_not_a_comment(tmp_path: Path) -> None:
     result = _policy(root)
 
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_the_policy_does_not_depend_on_the_developers_git_diff_prefix(tmp_path: Path) -> None:
+    """A global ``diff.mnemonicprefix`` must not turn the gate into a no-op.
+
+    With that setting git prints ``+++ w/app.py`` instead of ``+++ b/app.py``, so
+    a parser that only knows ``b/`` finds no changed file, prints "0 changed
+    Python files" and passes every added comment. The override arrives through
+    the environment, so this fails until the script pins the prefix it parses
+    instead of inheriting whatever the machine's config produces.
+    """
+    root = _repository(tmp_path)
+    (root / "app.py").write_text("value = 1\n# 这是新注释\n", encoding="utf-8")
+
+    result = _policy(
+        root,
+        extra_env={
+            "GIT_CONFIG_COUNT": "1",
+            "GIT_CONFIG_KEY_0": "diff.mnemonicprefix",
+            "GIT_CONFIG_VALUE_0": "true",
+        },
+    )
+
+    assert result.returncode == 1
+    assert "app.py:2" in result.stdout
+
+
+def test_an_external_diff_program_cannot_replace_the_gate(tmp_path: Path) -> None:
+    """A diff driver replaces the whole patch, so the policy must refuse to use one.
+
+    With ``GIT_EXTERNAL_DIFF`` set, git runs that program instead of producing a
+    unified diff, so the parser sees no ``+++ b/`` header and passes a file that
+    does have a new comment. That is the same silent pass as the prefix setting,
+    reached another way.
+    """
+    root = _repository(tmp_path)
+    (root / "app.py").write_text("value = 1\n# 这是新注释\n", encoding="utf-8")
+
+    result = _policy(root, extra_env={"GIT_EXTERNAL_DIFF": "/bin/true"})
+
+    assert result.returncode == 1
+    assert "app.py:2" in result.stdout
 
 
 def test_an_untracked_file_with_a_comment_fails(tmp_path: Path) -> None:
