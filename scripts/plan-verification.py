@@ -401,7 +401,8 @@ def _desktop_script_pins(path: str) -> tuple[str, ...]:
     page-probe criteria never runs -- the same shape as #540's G11/G13 collection
     gap. The desktop stage builds the host, which never reads those strings. The
     pattern covers every script in that directory because the pin is one cheap
-    test and a probe that moves to a sibling script must not take its guard away.
+    test and a probe that moves to a sibling script must not take its guard away;
+    a script reached by an exact name is pinned by that name.
     """
     if not path.startswith("desktop/"):
         return ()

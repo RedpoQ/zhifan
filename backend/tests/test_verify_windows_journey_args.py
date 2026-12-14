@@ -20,10 +20,7 @@ from pathlib import Path
 import pytest
 
 WRAPPER = Path(__file__).resolve().parents[2] / "desktop" / "scripts" / "verify-windows.sh"
-POWER_SHELL_CANDIDATES = (
-    Path.home() / ".local" / "bin" / "pwsh.exe",
-    Path("/mnt/c/Program Files/PowerShell/7/pwsh.exe"),
-)
+WSL_POWER_SHELL = Path("/mnt/c/Program Files/PowerShell/7/pwsh.exe")
 
 
 def plan(*arguments: str, home: Path | None = None) -> list[str]:
@@ -42,11 +39,9 @@ def plan(*arguments: str, home: Path | None = None) -> list[str]:
     return result.stdout.splitlines()
 
 
-def _power_shell_on_this_host() -> Path | None:
-    for candidate in POWER_SHELL_CANDIDATES:
-        if os.access(candidate, os.X_OK):
-            return candidate
-    return None
+def _machine_power_shell() -> Path | None:
+    """The candidate the wrapper still finds when a test points HOME elsewhere."""
+    return WSL_POWER_SHELL if os.access(WSL_POWER_SHELL, os.X_OK) else None
 
 
 def test_one_journey_uses_the_file_shape() -> None:
@@ -103,8 +98,8 @@ def test_the_dry_run_needs_no_power_shell(tmp_path: Path) -> None:
 
 
 @pytest.mark.skipif(
-    _power_shell_on_this_host() is not None,
-    reason="this host provides PowerShell 7, so the missing-environment refusal cannot be observed",
+    _machine_power_shell() is not None,
+    reason="this host provides PowerShell 7 at the machine-wide path, so the missing-environment refusal cannot be observed",
 )
 def test_a_run_that_executes_still_refuses_without_power_shell(tmp_path: Path) -> None:
     """Moving the dry run must not make a real run silently pretend to succeed.

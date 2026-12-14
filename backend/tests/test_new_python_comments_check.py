@@ -97,6 +97,23 @@ def test_the_policy_does_not_depend_on_the_developers_git_diff_prefix(tmp_path: 
     assert "app.py:2" in result.stdout
 
 
+def test_an_external_diff_program_cannot_replace_the_gate(tmp_path: Path) -> None:
+    """A diff driver replaces the whole patch, so the policy must refuse to use one.
+
+    With ``GIT_EXTERNAL_DIFF`` set, git runs that program instead of producing a
+    unified diff, so the parser sees no ``+++ b/`` header and passes a file that
+    does have a new comment. That is the same silent pass as the prefix setting,
+    reached another way.
+    """
+    root = _repository(tmp_path)
+    (root / "app.py").write_text("value = 1\n# 这是新注释\n", encoding="utf-8")
+
+    result = _policy(root, extra_env={"GIT_EXTERNAL_DIFF": "/bin/true"})
+
+    assert result.returncode == 1
+    assert "app.py:2" in result.stdout
+
+
 def test_an_untracked_file_with_a_comment_fails(tmp_path: Path) -> None:
     root = _repository(tmp_path)
     (root / "extra.py").write_text("# 新文件的注释\nvalue = 2\n", encoding="utf-8")

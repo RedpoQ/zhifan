@@ -27,15 +27,20 @@ def changed_python_lines(base: str) -> dict[str, set[int]]:
     The prefixes are pinned here instead of inherited: ``diff.mnemonicprefix``
     (set in a developer's global config) prints ``+++ w/`` and ``diff.noprefix``
     prints ``+++ path``, and a parser that only knows ``+++ b/`` then finds no
-    changed file at all and reports a clean tree. A gate that depends on the
-    reviewer's git configuration is not a gate, so the caller fixes the shape it
-    parses rather than accepting every shape it might be handed.
+    changed file at all and reports a clean tree. An external diff driver
+    replaces the whole patch with its own program's output, which is the same
+    silent pass by another route, so ``--no-ext-diff`` and ``--no-textconv``
+    pin that too. A gate that depends on the reviewer's git configuration is not
+    a gate, so the caller fixes the shape it parses rather than accepting every
+    shape it might be handed.
     """
 
     diff = git(
         "diff",
         "--unified=0",
         "--no-color",
+        "--no-ext-diff",
+        "--no-textconv",
         "--src-prefix=a/",
         "--dst-prefix=b/",
         base,
