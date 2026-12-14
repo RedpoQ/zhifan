@@ -137,7 +137,7 @@ def test_patch_proposal_must_match_the_run_previewed_note_binding() -> None:
             {"noteId": "note-bound", "expectedRevision": 4, "patch": {"title": "t"}},
             {},
         )
-    assert missing.value.detail["argument"] == "noteId"
+    assert missing.value.detail["field"] == "noteId"
 
     # A different note, and a different revision, are both refused.
     with pytest.raises(ToolNotAllowed):

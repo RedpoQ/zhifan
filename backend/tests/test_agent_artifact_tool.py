@@ -581,7 +581,7 @@ def test_an_unsupported_kind_is_refused(db_path: Path) -> None:
     with pytest.raises(ToolNotAllowed) as excinfo:
         harness.dispatch(harness.granted(command))
 
-    assert excinfo.value.detail["argument"] == "kind"
+    assert excinfo.value.detail["field"] == "kind"
     assert _stored_rows(db_path) == []
 
 
@@ -592,7 +592,7 @@ def test_a_missing_title_is_refused(db_path: Path) -> None:
     with pytest.raises(ToolNotAllowed) as excinfo:
         harness.dispatch(harness.granted(command))
 
-    assert excinfo.value.detail["argument"] == "title"
+    assert excinfo.value.detail["field"] == "title"
     assert _stored_rows(db_path) == []
 
 
