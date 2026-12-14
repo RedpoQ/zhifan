@@ -16,11 +16,11 @@ from app.services import activity_service
 from app.services.agent.tools.spec import (
     ToolContext,
     ToolGroup,
-    ToolNotAllowed,
     ToolResult,
     ToolRisk,
     ToolSpec,
     dispatch_key,
+    refuse_argument,
     require_argument,
 )
 
@@ -41,9 +41,10 @@ def _activity_record_external(
     verbatim = require_argument(arguments, "verbatim")
     occurred_at = require_argument(arguments, "occurredAt")
     if not _CALENDAR_DAY.fullmatch(occurred_at):
-        raise ToolNotAllowed(
+        raise refuse_argument(
+            "occurredAt",
             "argument 'occurredAt' must be a calendar day (YYYY-MM-DD)",
-            detail={"reason": "invalid_arguments", "argument": "occurredAt"},
+            "Send 'occurredAt' as YYYY-MM-DD (for example 2026-11-04) and retry.",
         )
     duration = arguments.get("durationMinutes")
     # Declared as an integer with ``minimum: 1`` and enforced by the execution

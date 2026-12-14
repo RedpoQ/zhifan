@@ -392,7 +392,7 @@ GET /api/artifacts/{artifactId}
 ### 7.2 `note.create`
 
 - `title` / `body` 必填，`body` 映射到领域参数 `body_markdown`。
-- `goalIds` → **拒绝**（`invalid_arguments`，`argument=goalIds`，`rule=additionalProperties`）。
+- `goalIds` → **拒绝**（`invalid_arguments`，`field=goalIds`，`rule=additionalProperties`）。
   `create_note` 没有目标关联参数，静默丢弃会让调用方以为关联成功。schema 从 #479 起就不声明
   该键，执行边按 `additionalProperties` 拒绝任何 `goalIds`（空数组同样拒绝）；#503 删掉了 handler
   里的 `_reject_goal_ids`，因为那道 gate 让它在任何入口都收不到输入——规则现在只有 schema 一份。
@@ -401,7 +401,7 @@ GET /api/artifacts/{artifactId}
 ### 7.3 `note.patch`
 
 - `patch` 只接受 `title` / `body` 两个键，其他键 → 拒绝（`invalid_arguments`，
-  `argument=patch.<key>`，`rule=additionalProperties`）。白名单的唯一所有者是声明的 `patch`
+  `field=patch.<key>`，`rule=additionalProperties`）。白名单的唯一所有者是声明的 `patch`
   schema（`additionalProperties: false` + `minProperties: 1`）；#503 删掉了 handler 里的键白名单与
   `patch` / `patch.title` 的类型检查。
 - `expectedRevision` 是正整数：由 schema 的 `"type": "integer", "minimum": 1` 与执行边保证，handler
@@ -426,7 +426,7 @@ GET /api/artifacts/{artifactId}
 - `verbatim` 原样进入 `raw_text`，保留学习者自己的话。
 - `occurredAt` 只接受 `YYYY-MM-DD`；其他格式拒绝（`invalid_arguments`）。**这条留在 handler**：gate
   的 `SCHEMA_KEYWORDS` 没有 `pattern`，而 `occurredAt` 的真伪（该日是否存在）本来就是领域的事。
-  该拒绝的 `detail` 只有 `reason` / `argument`，不带 `rule`——这正是它和 schema 拒绝的区别。
+  该拒绝的 `detail` 只有 `reason` / `field` / `message` / `fix`，不带 `rule`——这正是它和 schema 拒绝的区别。
 - `durationMinutes` 放进领域参数 `parsed`；正整数由 schema 的 `"type": "integer", "minimum": 1`
   与执行边保证，#503 删掉了 handler 里的 `optional_positive_int`。
 - 去重键：`command.idempotency_key` → 领域参数 `dedupe_key`。
@@ -447,6 +447,11 @@ GET /api/artifacts/{artifactId}
   - `argument` 变成精确路径：`patch` → `patch.folderId`；`blocks` → `blocks[0]`；
   - 新增 `rule` / `message` / `nextStep`（gate 独有，handler 的拒绝从不带 `rule`）；
   - 删掉了 `keys`（handler 曾一次性列出所有非法键），改成只报第一个违规键。
+  - #762 把 `argument` / `nextStep` 定名为 `field` / `fix`，并在**每个** handler 拒绝里都补齐：
+    被拒调用必须说出改哪个参数、怎么改，否则模型只能原样重试（`long` 场景 7 次调用被拒 3 次）。
+    嵌套参数的精确路径由工具层拼（`practiceQuestion.stem`）：写入口只说它判的是哪一部分（
+    `LearnerTextContractError.field` / `CoachQuestionRefused.field`），不认工具参数的名字。
+    领域拒绝（`domain_refusal_detail`）只有 `fix`，没有 `field`。
   前端不按这些值分支：`frontend/src/lib/agent/tool-actions.ts` 只按 `error.message` → `error.code`
   → `error.reason` 的顺序取一条可显示文案，`frontend/src` 里没有 `invalid_arguments` / `note_error` /
   `activity_error` 的字面量。消费方只有后端测试。
