@@ -28,6 +28,8 @@ data/index/*
 data/wrong_questions/*
 # Diagnostic artifacts (#545): appended at runtime, never a fact source.
 data/diagnostics/
+# Agent runtime assembly artifacts (convergence patch, per-run homes) are written at runtime.
+data/agent-runtime/
 !data/documents/.gitkeep
 !data/index/.gitkeep
 !data/wrong_questions/.gitkeep

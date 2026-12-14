@@ -122,9 +122,12 @@ export default defineConfig({
     },
   },
   server: {
+    // 桌面宿主按 `desktop/mygo.json` 的 devUrl 探测 `http://127.0.0.1:5173`，固定绑定 IPv4 回环，
+    // 避免 `localhost` 在部分 Linux 上先解析到 `::1` 而让 MyGo 的 30s 探测超时。
+    host: '127.0.0.1',
     port: 5173,
     strictPort: true,
-    // 桌面热开发时窗口跟 Vite 同源说话（localhost:5173），由这里转发到开发后端。
+    // 桌面热开发时窗口跟 Vite 同源说话（127.0.0.1:5173），由这里转发到开发后端。
     // 走代理而不用直连，是为了让 devCsp 保持 ``connect-src 'self'``：开发期不放开网络出口。
     proxy: {
       '/api': 'http://127.0.0.1:8010',
