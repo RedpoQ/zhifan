@@ -40,7 +40,11 @@ if [[ -d "$npm_seed/_cacache" ]]; then
   done
 fi
 
-export UV_CACHE_DIR="$cache/uv" UV_LINK_MODE=copy
+uv_link_mode="copy"
+if [[ "$(stat -f -c %T "$root" 2>/dev/null || true)" == "btrfs" ]]; then
+  uv_link_mode="clone"
+fi
+export UV_CACHE_DIR="$cache/uv" UV_LINK_MODE="$uv_link_mode"
 if [[ ! -x "$root/backend/.venv/bin/python" ]]; then
   "$uv_bin" venv --python "$python_bin" "$root/backend/.venv"
 fi

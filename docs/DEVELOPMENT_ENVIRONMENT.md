@@ -97,10 +97,22 @@ report the checks actually run.
 
 未设置该变量时行为与正式包完全一致（IPC，shell 托管子进程）。
 
-`desktop/scripts/dev.ps1` 额外处理两件本机事实：Go 工具链在 WSL（脚本把仓库映射回
+`desktop/scripts/dev.ps1` 额外处理两件 WSL 下的本机事实：Go 工具链在 WSL（脚本把仓库映射回
 WSL 路径并在那里跑 `go tool mygo dev`），以及开发态必须显式传
 `ZHIFAN_HOST_MODE=dev`（宿主未设置时按发布态启动，会去找内置前端而不是 Vite）。
 重建/重启归属 `mygo dev`，脚本自己不实现第二套生命周期。
+
+在**纯 Linux 主机**（如 Omarchy，已装 GTK 4 与 `webkitgtk-6.0`，`go tool mygo doctor` 通过）下，无需 `dev.ps1` / `pwsh.exe`，可直接本机拉起原生桌面开发窗口：
+
+```bash
+cd desktop && ZHIFAN_HOST_MODE=dev go tool mygo dev
+```
+
+Windows 交叉编译验证同样直接在本机执行：
+
+```bash
+cd desktop && GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -o build/zhifan-desktop.exe .
+```
 
 ### 实测（2026-12-05，WSL 后端 + WSL Vite + Windows 窗口；前端/HMR 与 Python 两行
 仍是当天测得，Go 重建一行取自 `desktop/README.md` 的同机测量）
