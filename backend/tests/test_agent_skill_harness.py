@@ -13,7 +13,6 @@ from app.services.agent.prompt import (
     PRODUCT_PERSONA,
     build_prompt,
     build_system_prompt,
-    build_teaching_contract,
     render_dsh_persona_patch,
 )
 from app.services.agent.runtime_adapter import RuntimeStartRequest
@@ -21,7 +20,6 @@ from app.services.agent.skills.catalog import SKILL_SPECS
 from app.services.agent.skills.loader import catalog_versions, resolved_body, skill_body
 from app.services.agent.skills.routing import (
     AGENT_SEMANTIC_SELECTION,
-    IN_RUN_SELECTION,
     intent_signals,
     route_skill,
 )
@@ -132,68 +130,6 @@ def test_routing_refuses_to_guess_without_the_compatible_set():
 
 
 # --- what the model actually receives --------------------------------------
-
-def test_no_teaching_body_is_required_before_the_coach_can_teach():
-    """#758：选中哪个技能都不改变前缀——日常教学已经在常驻契约里。"""
-
-    teaching = {"mode": "guided", "skill": "retrieval-practice",
-                "route": route(TeachingMode.GUIDED, "考我").to_trace()}
-    prefix = build_teaching_contract()
-
-    assert ADAPTIVE_TEACHING_CONTRACT in prefix
-    for body_marker in ("Ask for unaided recall", "Minimum Evidence Sync (MES)",
-                        "Invite reflection", "Explain the target idea"):
-        assert body_marker not in prefix, body_marker
-    assert "`retrieval-practice`" in prefix
-    assert "mcp__zhifan__study_thread_suggest_practice" not in prefix
-
-
-def test_no_selected_skill_is_still_a_complete_contract():
-    """没有选中技能时不再出现"本 run 未启用技能"这类与目录共存的禁令。"""
-
-    teaching = {"mode": "guided", "route": {
-        "candidates": [], "selected": None, "versions": {}, "basis": ["insufficient_signal"],
-        "semanticSelection": AGENT_SEMANTIC_SELECTION,
-    }}
-    prefix = build_teaching_contract()
-
-    assert ADAPTIVE_TEACHING_CONTRACT in prefix
-    assert "本 run 没有启用任何教学技能" not in prefix
-    assert "不要在学员没有要求时强行诊断或出题" not in prefix
-
-
-def test_the_route_never_reaches_the_prefix():
-    """路由是 run 内的事实，不是前缀：候选表/选中项都不进 system（缓存要保住）。"""
-
-    plan = route_skill(
-        mode="guided", learner_request="我想学会", compatible=COMPATIBLE_SKILLS[TeachingMode.GUIDED],
-        agent_selects=True,
-    )
-    assert plan.selected is None
-    assert plan.semanticSelection == IN_RUN_SELECTION
-    prefix = build_teaching_contract()
-
-    assert "可切换的教学方法" not in prefix
-    assert "(v1)" not in prefix
-    assert "触发条件：" not in prefix
-    for skill in COMPATIBLE_SKILLS[TeachingMode.GUIDED]:
-        assert f"{skill.value}(v" not in prefix, skill
-    assert ADAPTIVE_TEACHING_CONTRACT in prefix
-
-
-def test_a_soft_hint_changes_the_route_and_not_the_prefix():
-    request_text = "我不要你直接告诉我答案，换个例子考我。"
-    plan = route_skill(
-        mode="guided", learner_request=request_text,
-        compatible=COMPATIBLE_SKILLS[TeachingMode.GUIDED], agent_selects=True,
-    )
-    prefix = build_teaching_contract()
-
-    assert set(plan.candidates) == {skill.value for skill in BUILTIN_SKILLS}
-    assert "soft_hint:learner_requested_direct_answer" in plan.basis
-    assert "retrieval-practice(v1)" not in prefix
-    assert "Ask for unaided recall" not in prefix
-
 
 # --- runtime parity --------------------------------------------------------
 

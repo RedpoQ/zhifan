@@ -19,8 +19,8 @@ from app.services.agent.runtime_assembly import (
 )
 from app.services.agent.tools import build_default_catalog
 from app.storage import init_database
-from tests.support.dsh_capture import patch_snapshots, prompt_frames
 from tests.support import runtime_fixtures as fx
+from tests.support.dsh_capture import patch_snapshots, prompt_frames
 
 INPUT = fx.INPUT
 _snapshot = fx.snapshot

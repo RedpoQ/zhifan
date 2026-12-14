@@ -9,7 +9,12 @@ from pathlib import Path
 
 import pytest
 
-from app.services.agent.dsh_launch import DshRuntimeConfig, PatchInventory, RunResources, prepare_launch
+from app.services.agent.dsh_launch import (
+    DshRuntimeConfig,
+    PatchInventory,
+    RunResources,
+    prepare_launch,
+)
 from app.services.agent.learning_profile import (
     MODEL_TOOL_NAMES,
     PLUGIN_ID,

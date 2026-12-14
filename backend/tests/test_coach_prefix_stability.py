@@ -17,8 +17,11 @@ What this file proves, mechanically:
 * ``prompt.py`` carries no source-level restatement of the old "this run enabled
   no teaching skill, so do not diagnose or set an exercise" prohibition;
 * three ``direct_answer`` runs over the real HTTP API, with the deterministic
-  runtime, each finish with a non-empty assistant turn and the same prefix bytes
-  - the pipeline replay of the scenario that used to produce an empty reply.
+  runtime, each finishing with a non-empty assistant turn - the pipeline replay of
+  the scenario that used to produce an empty reply (the prefix-bytes claim is the
+  launch-level case above, not a second reading of a constant);
+* every id the procedure directory names either is published for that run or the
+  prefix states what to do when the tool list cannot offer it.
 
 Not proven here: the provider's cache behaviour (#763), and what a real model
 does with this prefix. The live ``direct_answer`` replay and
@@ -30,7 +33,7 @@ from __future__ import annotations
 
 import hashlib
 import re
-from dataclasses import replace
+import stat
 from pathlib import Path
 
 import pytest
@@ -77,6 +80,7 @@ def _request(
     skill: str | None,
     conversation: tuple[dict[str, str], ...] = (),
     learning_context: dict[str, object] | None = None,
+    tool_policy: ToolPolicySnapshot | None = None,
 ) -> RuntimeStartRequest:
     context: dict[str, object] = {
         "teaching": {
@@ -104,14 +108,13 @@ def _request(
         user_input=user_input,
         context=context,
         conversation=conversation,
+        tool_policy=tool_policy,
     )
 
 
-def _launch_bytes(tmp_path: Path, request: RuntimeStartRequest) -> bytes:
-    """The exact bytes written as this run's system prompt."""
-
+def _launch(tmp_path: Path, request: RuntimeStartRequest):
     assets = materialize_learning_profile(tmp_path / f"profile-{request.run_id}")
-    plan = prepare_launch(
+    return prepare_launch(
         DshRuntimeConfig(
             home_root=tmp_path / "homes",
             profile_root=assets.root,
@@ -120,9 +123,14 @@ def _launch_bytes(tmp_path: Path, request: RuntimeStartRequest) -> bytes:
         request,
         PatchInventory(()),
         (),
-        RunResources(preparation=None, keep_home=False),
+        RunResources(preparation=None, keep_home=True),
     )
-    return (plan.home / "zhifan-teaching.yaml").read_bytes()
+
+
+def _launch_bytes(tmp_path: Path, request: RuntimeStartRequest) -> bytes:
+    """The exact bytes written as this run's system prompt."""
+
+    return (_launch(tmp_path, request).home / "zhifan-teaching.yaml").read_bytes()
 
 
 def test_two_turns_of_one_session_write_the_same_system_bytes(tmp_path: Path) -> None:
@@ -208,16 +216,17 @@ def _direct_answer_runtime() -> FakeRuntime:
 
 
 def test_direct_answer_replays_three_times_without_an_empty_turn(tmp_path: Path) -> None:
-    """#758 验收的剧本回放（管线层）：同一句话连跑三次，每次都有正文回复。
+    """#758 验收的剧本回放（管线层）：三种"直接要答案"的说法，每次都有正文回复。
 
     真实模型的「不再空回复」需要 provider，本 worktree 没有，单列为 NOT RUN。
     这里证明的是管线层不再缺料：前缀里没有任何"先加载技能"的前置，且"答案写进正文"
-    是常驻要求，不是某种 mode 才有的追加说明。
+    是常驻要求，不是某种 mode 才有的追加说明。前缀本身的逐字节相等由
+    ``test_two_turns_of_one_session_write_the_same_system_bytes``（launch 层）覆盖。
     """
 
-    prefixes: list[bytes] = []
+    requests = ("直接告诉我答案，别考我。", "别问了，把答案给我。", "我要答案，不想被考。")
     replies: list[str] = []
-    for index in range(3):
+    for index, learner_input in enumerate(requests):
         runtime = _direct_answer_runtime()
         services, _store, _clock = make_services(
             runtime=runtime,
@@ -229,7 +238,7 @@ def test_direct_answer_replays_three_times_without_an_empty_turn(tmp_path: Path)
         app.include_router(agent_api.router, prefix="/api")
         response = TestClient(app).post(
             "/api/agent/runs",
-            json={"input": "直接告诉我答案，别考我。", "teachingMode": "direct_answer"},
+            json={"input": learner_input, "teachingMode": "direct_answer"},
         )
         assert response.status_code == 202, response.text
         conversation_id = response.json()["conversationId"]
@@ -238,11 +247,9 @@ def test_direct_answer_replays_three_times_without_an_empty_turn(tmp_path: Path)
         assistant = [row for row in history.messages if row["role"] == "assistant"]
         assert assistant, "the run recorded no assistant turn"
         replies.append(assistant[-1]["content"])
-        prefixes.append(build_system_prompt().encode("utf-8"))
         wiring.reset()
 
     assert all(reply.strip() for reply in replies), replies
-    assert len(set(prefixes)) == 1, "the prefix moved between three identical runs"
 
 
 def test_the_answer_belongs_in_the_reply_not_only_in_a_card() -> None:
@@ -252,3 +259,94 @@ def test_the_answer_belongs_in_the_reply_not_only_in_a_card() -> None:
     assert "讲解、答案和反馈一律写在回复正文里" in prefix
     assert "不要只放进卡片或一次工具调用" in prefix
     assert "直接给足、不再劝阻" in prefix
+
+
+def test_the_run_patch_is_private_and_run_scoped(tmp_path: Path) -> None:
+    """0700 的 run home，0600 的补丁文件：学员输入只走数据层，可信层没有它。"""
+
+    request = _request(
+        run_id="run-private",
+        user_input="中序遍历到底是先左还是先根？",
+        mode="guided",
+        candidates=["learning-diagnosis"],
+        skill="learning-diagnosis",
+    )
+    plan = _launch(tmp_path, request)
+    home = plan.home
+    assert home.parent.name == "homes"
+    assert stat.S_IMODE(home.stat().st_mode) == 0o700
+    patch = home / "zhifan-teaching.yaml"
+    assert stat.S_IMODE(patch.stat().st_mode) == 0o600
+    written = patch.read_text(encoding="utf-8")
+    assert request.user_input not in written
+    assert "personaPrefix: |-" in written
+
+
+def test_every_directory_id_names_a_file_this_run_can_load(tmp_path: Path) -> None:
+    """目录与发布同源（#758 复审）：指到的 id 要么真发布了，要么明确按兜底继续。
+
+    ``publish_run_skills`` 只发布路由候选（``candidates ⊆ COMPATIBLE_SKILLS[mode]``），
+    所以 ``direct_answer`` 那种 run 的目录里会有一个加载不到的 id。前缀因此写明
+    "只加载本次工具列表里真正有的那几份，列不出来就按常驻契约继续"，这条兜底与 id
+    必须同时出现 - 否则就是把模型指向一个不存在的文件。
+    """
+
+    card_policy = ToolPolicySnapshot(frozenset({"artifact.create"}), (), "test", "dsh")
+    full_daily = ["learning-diagnosis", "guided-explanation", "retrieval-practice",
+                  "learning-reflection"]
+    no_practice = ["guided-explanation", "learning-reflection"]
+    cases = (
+        ("guided", full_daily, card_policy, True, set()),
+        ("direct_answer", no_practice, card_policy, True, {"retrieval-practice"}),
+        ("direct_answer", no_practice, None, False, {"retrieval-practice"}),
+    )
+    for index, (mode, candidates, policy, with_cards, expected_missing) in enumerate(cases):
+        request = _request(
+            run_id=f"run-directory-{index}",
+            user_input="讲讲这个概念。",
+            mode=mode,
+            candidates=candidates,
+            skill=None,
+            tool_policy=policy,
+        )
+        plan = _launch(tmp_path, request)
+        published = {path.stem for path in (plan.home / "skills").glob("*.md")}
+        assert published == set(candidates) | ({CATALOG_SKILL_ID} if with_cards else set())
+
+        prefix = (plan.home / "zhifan-teaching.yaml").read_text(encoding="utf-8")
+        named = set(re.findall(r"- `([a-z-]+)`：", prefix))
+        missing = named - published
+        assert missing == expected_missing, (mode, sorted(missing))
+        if missing:
+            assert "列不出来就按上面的常驻契约继续" in prefix
+        else:
+            assert named <= published
+
+
+def test_no_daily_skill_body_is_delivered_by_the_prefix(tmp_path: Path) -> None:
+    """四份日常正文都不在前缀里；同样的字节在任何 mode 下都一样。"""
+
+    card_policy = ToolPolicySnapshot(frozenset({"artifact.create"}), (), "test", "dsh")
+    prefixes = {
+        mode: _launch_bytes(tmp_path, _request(
+            run_id=f"run-body-{mode}",
+            user_input="讲讲这个概念。",
+            mode=mode,
+            candidates=list(candidates),
+            skill=None,
+            tool_policy=card_policy,
+        ))
+        for mode, candidates in (
+            ("guided", ["learning-diagnosis", "guided-explanation", "retrieval-practice",
+                        "learning-reflection"]),
+            ("direct_answer", ["guided-explanation", "learning-reflection"]),
+            ("independent_practice", ["retrieval-practice"]),
+        )
+    }
+    unique = set(prefixes.values())
+    assert len(unique) == 1, "the launch bytes differ across modes"
+    text_only = unique.pop().decode("utf-8")
+    for body_marker in ("Ask for unaided recall", "Minimum Evidence Sync (MES)",
+                        "Invite reflection", "Explain the target idea"):
+        assert body_marker not in text_only, body_marker
+    assert ADAPTIVE_TEACHING_CONTRACT.splitlines()[0] in text_only

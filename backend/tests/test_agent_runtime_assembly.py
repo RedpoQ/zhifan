@@ -45,9 +45,11 @@ from fastapi.testclient import TestClient
 
 from app.api import agent as agent_api
 from app.services import secret_store
-from app.services.agent import dsh_runtime as dsh_runtime_module
-from app.services.agent import runtime_assembly as runtime_assembly_module
-from app.services.agent import wiring
+from app.services.agent import (
+    dsh_runtime as dsh_runtime_module,
+    runtime_assembly as runtime_assembly_module,
+    wiring,
+)
 from app.services.agent.dsh_runtime import DshRuntime, DshRuntimeConfig
 from app.services.agent.learning_profile import (
     PLUGIN_ID,

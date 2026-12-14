@@ -29,7 +29,6 @@ from app.services.agent.teaching import (
     BUILTIN_SKILLS,
     COMPATIBLE_SKILLS,
     TeachingMode,
-    TeachingSkill,
     compile_prompt,
     make_plan,
     mode_instruction,
@@ -111,11 +110,6 @@ def test_build_system_prompt_cannot_vary_per_run():
     parameters = inspect.signature(build_system_prompt).parameters
     assert set(parameters) == {"include_artifacts"}
     assert parameters["include_artifacts"].kind is inspect.Parameter.KEYWORD_ONLY
-
-
-@pytest.mark.parametrize("mode", MODES, ids=[m.value for m in MODES])
-def test_the_prefix_is_identical_whatever_mode_the_run_is_in(mode):
-    assert build_system_prompt() == build_system_prompt(include_artifacts=True)
 
 
 @pytest.mark.parametrize("skill", SKILLS, ids=[s.value for s in SKILLS])

@@ -28,7 +28,10 @@ import pytest
 
 from app.services.agent import prompt as prompt_module
 from app.services.agent.prompt import PRODUCT_PERSONA, build_prompt, build_system_prompt
-from app.services.agent.runtime_adapter import RuntimeConfigSnapshot, RuntimeStartRequest
+from app.services.agent.runtime_adapter import (
+    RuntimeConfigSnapshot,
+    RuntimeStartRequest,
+)
 from app.services.agent.teaching import TeachingMode, TeachingSkill
 
 SECTION_TEACHING_CONTRACT = getattr(prompt_module, "SECTION_TEACHING_CONTRACT", None)
