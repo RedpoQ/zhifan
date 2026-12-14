@@ -83,6 +83,7 @@ PROVIDER_SOURCES = frozenset({PROVIDER_SOURCE_USER, PROVIDER_SOURCE_LEGACY_MIGRA
 CREDENTIAL_OK = "ok"
 CREDENTIAL_KEYLESS = "keyless"
 CREDENTIAL_MISSING = "missing"
+CREDENTIAL_EMPTY = "empty"
 CREDENTIAL_REF_MISMATCH = "ref_mismatch"
 CREDENTIAL_TARGET_MISMATCH = "target_mismatch"
 #: Why a save was refused rather than quietly kept: the stored key is bound to
@@ -236,12 +237,14 @@ class ProviderCredentialUnavailable(AgentError):
 class ProviderAuthReadiness:
     """The one answer to "can a run of this provider authenticate?"
 
-    ``credential_configured`` is the row fact (a reference exists) and
-    ``credential_readable`` is whether that reference resolves to a usable
-    secret for the current endpoint. They differ for a corrupt/undecryptable
-    secret file, which is a real gap but must not be reported as "no key was
-    ever saved" - the two need different user action (re-enter vs. check the
-    store).
+    ``credential_configured`` is the row fact (a reference exists **and it holds
+    a value**) and ``credential_readable`` is whether that reference resolves to
+    a usable secret for the current endpoint. They differ for a
+    corrupt/undecryptable secret file, which is a real gap but must not be
+    reported as "no key was ever saved" - the two need different user action
+    (re-enter vs. check the store). A stored value of nothing is the other way
+    round: the reference exists but no key was ever saved, so the user's action
+    is to enter one.
     """
 
     auth_mode: str
@@ -350,7 +353,17 @@ def _auth_mode(config: ProviderConfig) -> str:
 def _readiness(
     config: ProviderConfig, resolution: CredentialResolution
 ) -> ProviderAuthReadiness:
-    configured = bool(config.credential_ref)
+    """The one readiness answer, including "the file holds no key" (#712).
+
+    A stored value of nothing is not a stored credential: reporting it as
+    ``credential_unreadable`` would tell the user their key is broken when in
+    fact one was never saved.
+    """
+
+    configured = bool(config.credential_ref) and resolution.status not in (
+        CREDENTIAL_EMPTY,
+        CREDENTIAL_KEYLESS,
+    )
     if resolution.ok:
         status = AUTH_STATUS_READY
     elif resolution.status == CREDENTIAL_KEYLESS:
@@ -601,7 +614,10 @@ def resolve_authentication(
         )
     if credential_ref != f"{CREDENTIAL_REF_PREFIX}{provider_id}":
         return CredentialResolution(CREDENTIAL_REF_MISMATCH)
-    return credentials.resolve_credential(provider_id, base_url=base_url)
+    resolution = credentials.resolve_credential(provider_id, base_url=base_url)
+    if resolution.status == CREDENTIAL_EMPTY and keyless_allowed:
+        return CredentialResolution(CREDENTIAL_KEYLESS)
+    return resolution
 
 
 # ---------------------------------------------------------------------------
@@ -1085,11 +1101,15 @@ class ProviderConfigService:
         """
 
         try:
-            record = self._load_credential(provider_id)
-        except ProviderInvalid:
+            record = secret_store.load_record(self._secret_path(provider_id))
+        except secret_store.EmptySecret:
+            return CredentialResolution(CREDENTIAL_EMPTY)
+        except (secret_store.SecretStoreError, ProviderInvalid):
             return CredentialResolution(CREDENTIAL_MISSING)
-        if record is None or not record.secret.strip():
+        if record is None:
             return CredentialResolution(CREDENTIAL_MISSING)
+        if not record.secret.strip():
+            return CredentialResolution(CREDENTIAL_EMPTY)
         expected = self._credential_target(
             provider_id, base_url.strip().rstrip("/")
         )

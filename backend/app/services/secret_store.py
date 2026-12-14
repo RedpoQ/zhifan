@@ -39,6 +39,17 @@ class SecretStoreError(RuntimeError):
     """Credential storage failure with a sanitized message."""
 
 
+class EmptySecret(SecretStoreError):
+    """The file is readable and well formed, but it stores no key value.
+
+    This is not the same fact as "the file is missing or corrupt": nothing was
+    ever saved under this reference, so the user's action is to enter a key, not
+    to repair a key that already exists (#712). ``save_secret`` refuses to write
+    this state for that reason; only an import from an older configuration
+    leaves it behind.
+    """
+
+
 @dataclass(frozen=True)
 class StoredSecret:
     secret: str
@@ -79,10 +90,12 @@ def load_record(path: Path) -> StoredSecret | None:
         secret = _dpapi_unprotect(payload.get("ciphertext"))
     elif backend == FILE_BACKEND:
         secret = payload.get("secret")
-        if not isinstance(secret, str) or not secret:
+        if not isinstance(secret, str):
             raise SecretStoreError("credential file is malformed")
     else:
         raise SecretStoreError("credential file has an unknown backend")
+    if not isinstance(secret, str) or not secret.strip():
+        raise EmptySecret("credential file stores no key value")
     return StoredSecret(secret=secret, target=target, backend=backend)
 
 

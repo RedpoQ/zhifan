@@ -272,7 +272,9 @@ def test_bad_candidates_never_persist_or_fallback(mutate, code, tmp_path, monkey
     assert checkpointed_bytes(database.get_default_database_path()) == before
 
 
-@pytest.mark.parametrize('error,code', [(LLMRequestError('private remote body'), 'PROVIDER_REQUEST_FAILED'),
+@pytest.mark.parametrize('error,code', [(LLMRequestError('private remote body'), 'PROVIDER_UNAVAILABLE'),
+                                      (LLMRequestError('HTTP 400：private remote body', http_status=400),
+                                       'PROVIDER_REQUEST_FAILED'),
                                       (LLMTimeoutError('secret url'), 'PROVIDER_TIMEOUT'),
                                       (LLMResponseError('bad'), 'INVALID_MODEL_RESPONSE')])
 def test_provider_errors_are_explicit_and_sanitized(error, code, tmp_path, monkeypatch):

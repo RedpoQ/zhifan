@@ -528,7 +528,7 @@ def test_provider_failure_with_no_cache_writes_no_artifact(
             learning_unit_id=UNIT_ID, db_path=db_path
         )
 
-    assert failed.value.code == "PROVIDER_REQUEST_FAILED"
+    assert failed.value.code == "PROVIDER_UNAVAILABLE"
     assert failed.value.status == 502
     assert _explainer_row_count(db_path) == before
 
@@ -2079,7 +2079,7 @@ def test_both_attempts_failing_surfaces_the_provider_error(monkeypatch) -> None:
             force_interactive=False,
             db_path=Path("unused.sqlite3"),
         )
-    assert excinfo.value.code == "PROVIDER_REQUEST_FAILED"
+    assert excinfo.value.code == "PROVIDER_UNAVAILABLE"
 
 
 def test_an_unreadable_answer_retries_the_contract_with_a_shorter_answer(monkeypatch) -> None:
