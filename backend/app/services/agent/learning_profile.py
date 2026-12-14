@@ -22,6 +22,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
+from app.services.agent import openui_catalog
 from app.services.agent.policy_snapshot import ToolPolicySnapshot
 from app.services.agent.run_credential_delivery import write_private_text
 from app.services.agent.runtime_adapter import RuntimeStartError, RuntimeStartRequest
@@ -232,8 +233,17 @@ def materialize_learning_profile(root: Path) -> LearningProfileAssets:
     return LearningProfileAssets(root.resolve(), plugin.resolve(), skills.resolve(), patch.resolve())
 
 
-def publish_run_skills(request: RuntimeStartRequest, directory: Path) -> tuple[str, ...]:
-    """Publish only the server-routed candidates, preserving their exact versions."""
+def publish_run_skills(
+    request: RuntimeStartRequest, directory: Path, *, include_artifacts: bool = True,
+) -> tuple[str, ...]:
+    """Publish the server-routed candidates, and the on-demand card catalog.
+
+    The catalog is not a teaching method and is not routed: it is the component
+    spec a run loads only when it writes a card (#758). Publishing it here is what
+    lets the L0 prefix carry one directory line instead of the whole spec, and it
+    reuses the ``skill`` tool the model already has, so no new tool, endpoint or
+    prefix rewrite is involved.
+    """
 
     teaching = request.context.get("teaching")
     route = teaching.get("route") if isinstance(teaching, Mapping) else None
@@ -275,6 +285,8 @@ def publish_run_skills(request: RuntimeStartRequest, directory: Path) -> tuple[s
             f"{skill_body(skill_id)}\n"
         )
         write_private_text(directory / f"{spec.id}.md", text)
+    if include_artifacts:
+        selected.append(openui_catalog.publish(directory))
     return tuple(selected)
 
 

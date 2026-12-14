@@ -350,7 +350,7 @@ def test_learning_profile_publishes_only_routed_skills_and_requires_receipt(tmp_
     records = [json.loads(line) for line in prompt_log.read_text(encoding="utf-8").splitlines()]
     persona = next(record for record in records if record["method"] == "launch/patches"
                    and any("personaPrefix" in patch["text"] for patch in record["patches"]))
-    assert any("调用 skill 工具" in patch["text"] for patch in persona["patches"])
+    assert any("用 skill 工具按 id 加载" in patch["text"] for patch in persona["patches"])
     assert not any("activate_skill" in patch["text"] for patch in persona["patches"])
 
 

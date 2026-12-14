@@ -17,10 +17,12 @@ from __future__ import annotations
 
 import pytest
 
+from app.services.agent.openui_catalog import render_openui_catalog_v2_guidance
 from app.services.agent.prompt import (
-    OPENUI_COMPONENT_GUIDANCE,
+    ADAPTIVE_TEACHING_CONTRACT,
+    PROCEDURE_DIRECTORY_HEADER,
     PRODUCT_PERSONA,
-    STRUCTURED_TEACHING_GUIDANCE,
+    build_system_prompt,
     render_prompt,
 )
 from app.services.agent.runtime_assembly import persona_patch_text
@@ -75,30 +77,25 @@ def test_user_prompt_does_not_repeat_the_persona(learning_context) -> None:
     assert "弱点清单" not in prompt
 
 
-def test_openui_guidance_uses_the_v1_catalog_field_names() -> None:
-    """The model must be told the names the frontend catalog actually accepts."""
+def test_the_resident_contract_covers_the_four_daily_teaching_moves() -> None:
+    """#758：诊断、讲解、追问-费曼、练习/直接回答都在常驻契约里，不必先加载技能。"""
 
-    comparison = OPENUI_COMPONENT_GUIDANCE["comparison"]
-    assert '"leftLabel": string' in comparison
-    assert '"rightLabel": string' in comparison
-    assert "leftTitle" not in comparison
-    assert "rightTitle" not in comparison
+    assert 600 <= len(ADAPTIVE_TEACHING_CONTRACT) <= 800, len(ADAPTIVE_TEACHING_CONTRACT)
+    for marker in ("讲解：", "诊断：", "追问与费曼：", "练习："):
+        assert marker in ADAPTIVE_TEACHING_CONTRACT, marker
+    assert "用户当轮的话优先" in ADAPTIVE_TEACHING_CONTRACT
+    assert "同一轮里先后切换" in ADAPTIVE_TEACHING_CONTRACT
+    assert "直接给足、不再劝阻" in ADAPTIVE_TEACHING_CONTRACT
+    assert "不用提问、复述或卡片变相考查" in ADAPTIVE_TEACHING_CONTRACT
+    assert "一次答对不等于掌握" in ADAPTIVE_TEACHING_CONTRACT
+    assert "不输出等级或分数" in ADAPTIVE_TEACHING_CONTRACT
 
-    hint = OPENUI_COMPONENT_GUIDANCE["hint"]
-    assert '"summary": string' in hint
-    assert '"body": string' in hint
-    assert '"title"' not in hint
-    assert '"text"' not in hint
 
-    slider = OPENUI_COMPONENT_GUIDANCE["slider"]
-    assert '"label": string' in slider
-    assert '"value"?: number' in slider
-    # step is required by the catalog, not optional (the old prompt said `step?`).
-    assert '"step": number' in slider
-    assert '"step"?' not in slider
-    assert "initialValue" not in slider
+def test_the_prefix_lists_heavy_procedures_as_a_directory_only() -> None:
+    prefix = build_system_prompt()
 
-    # The rendered guidance is built from the same data, so the UI-facing text
-    # cannot drift from the assertions above.
-    for spec in OPENUI_COMPONENT_GUIDANCE.values():
-        assert spec in STRUCTURED_TEACHING_GUIDANCE
+    assert PROCEDURE_DIRECTORY_HEADER in prefix
+    assert "`retrieval-practice`" in prefix
+    assert "`openui-card-catalog`" in prefix
+    assert render_openui_catalog_v2_guidance() not in prefix
+    assert "bindSliderId" not in prefix
