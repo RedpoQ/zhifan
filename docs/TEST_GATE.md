@@ -88,8 +88,9 @@ flag themselves, so Tier 2 still contains the host stage there.
 | Shared frontend boundary | Full frontend gate. |
 | Frontend and backend | Both selected backend and frontend checks. |
 | Go host (`desktop/`, or the dependency and config files its build reads) | `go vet ./...`, `go test ./...`, and the Windows cross-build (`GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build`), run through `scripts/verify.sh desktop`. |
+| A desktop script or page-probe module a backend test reads (`desktop/scripts/*.ps1`, `desktop/scripts/page-probe-criteria.js`) | The Go host stage above, plus `tests/test_verify_windows_page_probe.py`. That test executes the DOM → state-word criteria with `node`; the host build never reads them, so without the pin a script-only change proves nothing about the probe split (#751). |
 | Release metadata or packaging scripts | Full Tier 2 gate, plus platform acceptance where applicable. |
-| Build or runtime script that is not validation tooling (`scripts/package_windows_portable.ps1`, `scripts/portable_python_runtime.py`, `scripts/dev.ps1`, `scripts/stop_zhifan_dev.ps1`) | Full Tier 2 gate. Anything under `desktop/`, including `desktop/scripts/`, selects the Go host stage. |
+| Build or runtime script that is not validation tooling (`scripts/package_windows_portable.ps1`, `scripts/portable_python_runtime.py`, `scripts/dev.ps1`, `scripts/stop_zhifan_dev.ps1`) | Full Tier 2 gate. Anything under `desktop/`, including `desktop/scripts/`, selects the Go host stage; the scripts two rows up also carry their own backend test. |
 | Unknown, release-wide, or unbounded change | Full Tier 2 gate. |
 
 The verification skills are the two verification maps

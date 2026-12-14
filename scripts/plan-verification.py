@@ -216,6 +216,10 @@ BACKEND_TESTS_PINNED_TO_FRONTEND = {
         "tests/test_openui_catalog_consistency.py",
     ),
 }
+BACKEND_TESTS_PINNED_TO_DESKTOP_SCRIPTS = (
+    ("desktop/scripts/*.ps1", ("tests/test_verify_windows_page_probe.py",)),
+    ("desktop/scripts/page-probe-criteria.js", ("tests/test_verify_windows_page_probe.py",)),
+)
 # Markdown the application ships or a test freezes belongs to the backend surface,
 # not to documentation. A README describes its directory, so it stays
 # documentation wherever it sits.
@@ -385,6 +389,26 @@ def _validation_tests(path: str) -> tuple[str, ...] | None:
         if fnmatchcase(path, tool.pattern):
             return tool.tests
     return None
+
+
+def _desktop_script_pins(path: str) -> tuple[str, ...]:
+    """Backend tests a desktop path owes because one of them reads it as text.
+
+    The same cross-boundary contract as ``BACKEND_TESTS_PINNED_TO_FRONTEND``
+    (#751): without this pin a ``desktop/scripts/*.ps1``-only change plans
+    ``run_desktop=true`` with ``backend_scope=none``, so the test that guards the
+    page-probe criteria never runs -- the same shape as #540's G11/G13 collection
+    gap. The desktop stage builds the host, which never reads those strings. The
+    pattern covers every script in that directory because the pin is one cheap
+    test and a probe that moves to a sibling script must not take its guard away.
+    """
+    if not path.startswith("desktop/"):
+        return ()
+    pinned: list[str] = []
+    for pattern, tests in BACKEND_TESTS_PINNED_TO_DESKTOP_SCRIPTS:
+        if fnmatchcase(path, pattern):
+            pinned.extend(tests)
+    return tuple(pinned)
 
 
 def _backend_full(path: str) -> bool:
@@ -609,6 +633,7 @@ def plan(root: Path, base: str, integrate: bool = False) -> VerificationPlan:
     # frontend file it reads changed.
     for path in changed:
         backend_explicit.update(BACKEND_TESTS_PINNED_TO_FRONTEND.get(path, ()))
+        backend_explicit.update(_desktop_script_pins(path))
 
     backend_scope = "none"
     selected_backend: tuple[str, ...] = ()

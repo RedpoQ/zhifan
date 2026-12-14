@@ -438,7 +438,7 @@ def test_a_domain_refusal_keeps_its_own_reason(
     assert error["reason"] == reason
     assert error["reason"] != "internal_error"
     assert error["message"] == str(raised)
-    assert error["nextStep"].strip()
+    assert error["fix"].strip()
     if domain_code is None:
         assert "domainCode" not in error
     else:
@@ -590,9 +590,9 @@ def test_an_argument_outside_the_declared_schema_never_reaches_the_handler() -> 
 
     error = _argument_refusal(frame)
     assert calls == 0
-    assert error["argument"] == "value"
+    assert error["field"] == "value"
     assert error["rule"] == "minimum"
-    assert error["nextStep"].strip()
+    assert error["fix"].strip()
 
 
 #: One refusal per constraint class, against the real catalog. ``argument`` is the
@@ -655,10 +655,10 @@ def test_the_declared_schema_refuses_an_invalid_call_with_the_field_at_fault(
         )
 
     error = _argument_refusal(frame)
-    assert error["argument"] == field
+    assert error["field"] == field
     assert error["rule"] == rule
     assert field.split(".")[-1] in error["message"]
-    assert error["nextStep"].strip()
+    assert error["fix"].strip()
 
 
 def test_a_dirty_argument_is_not_reported_as_a_scope_violation() -> None:
@@ -700,7 +700,7 @@ def test_a_dirty_argument_is_not_reported_as_a_scope_violation() -> None:
         )
 
     error = _argument_refusal(dirty)
-    assert error["argument"] == "document_id"
+    assert error["field"] == "document_id"
     other = out_of_scope["result"]["structuredContent"]["error"]
     assert other["reason"] == ToolPolicyReason.OUTSIDE_READ_SCOPE.value
 
@@ -733,8 +733,8 @@ def test_an_out_of_range_top_k_is_refused_instead_of_silently_clamped(
         )
 
     error = _argument_refusal(refused)
-    assert error["argument"] == "topK"
-    assert "20" in error["nextStep"]
+    assert error["field"] == "topK"
+    assert "20" in error["fix"]
     assert accepted["result"]["isError"] is False
     payload = json.loads(accepted["result"]["content"][0]["text"])
     assert payload["payload"]["total"] == 1
@@ -764,7 +764,7 @@ def test_an_unwired_tool_is_validated_then_still_reports_its_missing_slice() -> 
             },
         )
 
-    assert _argument_refusal(invalid)["argument"] == "tasks"
+    assert _argument_refusal(invalid)["field"] == "tasks"
     error = valid["result"]["structuredContent"]["error"]
     assert error["reason"] == ToolPolicyReason.UNAVAILABLE.value
     assert error["dependsOn"] == "W5-03"

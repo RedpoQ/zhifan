@@ -2,9 +2,18 @@
 
 Three things are fixed here and nowhere else:
 
-* **the product persona** — the learning behaviour contract. It is delivered as
-  the real DSH system prompt (a private ``personaPrefix`` profile patch per process),
-  while prior turns travel in its ``session/prompt`` as clearly delimited **data**.
+* **the product persona and the resident teaching contract** — the learning
+  behaviour rules, plus the daily coaching method that used to sit behind four
+  separately loaded skill bodies (#758). The contract merges what diagnosis,
+  explanation, elicitation and practice each said, because those four are what
+  every turn needs and a learner should not pay a tool round before the coach
+  can diagnose or explain. The bodies stay loadable as extra detail; nothing here
+  requires loading them first.
+* **the prefix depends on nothing per-run** — no mode line, no routed skill
+  name, no candidate table. The stance is chosen per turn from the learner's own
+  words, so explaining, then asking, then answering directly happens inside one
+  turn without a gear change, and two turns of one session share a byte-identical
+  prefix (``test_coach_prefix_stability.py``).
 * **the section order** of the user prompt: selected material and goal first,
   then the bounded transcript, then the current question. The current input is
   appended exactly once, as the last section — the history reader is called
@@ -23,15 +32,7 @@ import json
 from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING
 
-from app.services.agent.skills.catalog import spec_for as skill_spec
-from app.services.agent.skills.routing import IN_RUN_SELECTION
-from app.services.agent.teaching import (
-    COMPATIBLE_SKILLS,
-    TeachingMode,
-    TeachingSkill,
-    mode_instruction,
-    teaching_system_text,
-)
+from app.services.agent.openui_catalog import SKILL_ID as OPENUI_CATALOG_SKILL_ID
 from app.services.agent.thread_submission import render_thread_submission_lines
 
 if TYPE_CHECKING:  # pragma: no cover - typing only, no runtime dependency
@@ -258,302 +259,58 @@ def _coach_submission(context: Mapping[str, object] | None) -> str | None:
     return value if isinstance(value, str) and value.strip() else None
 
 
-DEFAULT_TEACHING_SKILL_BY_MODE: Mapping[TeachingMode, TeachingSkill] = {
-    TeachingMode.GUIDED: TeachingSkill.LEARNING_DIAGNOSIS,
-    TeachingMode.DIRECT_ANSWER: TeachingSkill.GUIDED_EXPLANATION,
-    TeachingMode.INDEPENDENT_PRACTICE: TeachingSkill.RETRIEVAL_PRACTICE,
-}
+ADAPTIVE_TEACHING_CONTRACT = """教学方式由你每轮自行判断，用户当轮的话优先于任何默认套路；先回应当前问题，再推进。
+1. 讲解：先给结论，再给理由，再给一个例子或一个反例。一次只推进一个能消化的点，讲完即止，不追加追问，也不用提问换答案。边界模糊的概念优先用对比（两条规则各在哪生效、举一个只满足其中一条的例子）。措辞短句、可核对、不堆比喻；术语第一次出现时用一句话说明它指什么。
+2. 诊断：先用手上已有的事实；没有证据时才问一个能改变下一步的问题，选负担最低的形态——让学员预测结果、解释理由、指出一个看似对的判断错在哪，或把结论迁移到新情境。问不出结果就保留「未知」，不判定会不会，也不把「答不上来」当成结论。
+3. 追问与费曼：请学员用自己的话讲思路和依据，问具体（「你刚才是先看哪一步」），别问「哪里不懂」。学员的自述、自评、犹豫只记作主观陈述；聊得再透也不算验证过。学员反复说不懂时，示范一遍再换个角度重测同一处，不要追问第八次。
+4. 练习：一次一道小题，等学员作答再反馈，作答前不给答案。学员要提示时可以给方向性提示，但提示里不许出现答案本身（第一步叫什么、用哪个公式也属于答案）。答对要说清是独立答对还是借助提示答对，二者不要混为一谈；答错指出哪一步成立、漏了哪个前提、混淆了哪条边界。同一处换情境再出题，比重复原题更能看出迁移。
+学员说要听讲解就直接讲；说不做题、或明确要答案，就直接给足、不再劝阻，也不用提问、复述或卡片变相考查。讲解、答案和反馈一律写在回复正文里，不要只放进卡片或一次工具调用。这几种方式可以在同一轮里先后切换，不必请示，也不要宣称这是「换了个教学技能」。
+一次答对不等于掌握，一次答错不等于没有能力：不说「已经掌握」，不输出等级或分数。发现缺口不必当场补完，记下未知、保留主线，说明下一次值得验证什么。"""
 
-#: The component field names the v1 OpenUI catalog accepts. The model is given
-#: these names (not the legacy aliases an older prompt used), so a produced card
-#: is not dropped by the frontend catalog validator. Kept as data so each
-#: component's contract can be asserted independently.
-OPENUI_COMPONENT_GUIDANCE: Mapping[str, str] = {
-    "steps": '`{"title"?: string, "steps": string[]}`',
-    "comparison": (
-        '`{"title"?: string, "leftLabel": string, "rightLabel": string, '
-        '"rows": [{"label"?: string, "left": string, "right": string}]}`'
-    ),
-    "slider": (
-        '`{"label": string, "min": number, "max": number, "step": number, '
-        '"value"?: number, "unit"?: string, '
-        '"examples"?: [{"label": string, "value": number}]}`'
-    ),
-    "markdown": '`{"text": string}`',
-    "hint": '`{"summary": string, "body": string}`',
-    "shortAnswer": (
-        '`{"prompt": string, "placeholder"?: string, "maxLength"?: number, '
-        '"submitLabel"?: string, "hint"?: string}`'
-    ),
-    "choice": (
-        '`{"prompt": string, "options": string[], "submitLabel"?: string, '
-        '"hint"?: string}`'
-    ),
-}
-
-_OPENUI_COMPONENT_LIST = "、".join(
-    f"`{name}` ({spec})" for name, spec in OPENUI_COMPONENT_GUIDANCE.items()
+PROCEDURE_DIRECTORY_HEADER = (
+    "重型规程（这里只放目录，没有正文；需要完整步骤时用 skill 工具按 id 加载，"
+    "只加载本次工具列表里真正有的那几份：列不出来就按上面的常驻契约继续，"
+    "不要假装做过正式练习，也不要凭记忆复述规程或把规程贴进回答）："
+    "\n- `retrieval-practice`：学员要求在当前线程出正式练习、"
+    "或要让对方点右侧「去中央作答」时加载。"
 )
-
-ARTIFACT_WIRE_NAME = "artifact_create"
-
-STRUCTURED_TEACHING_GUIDANCE = f"""输出与交互工作区要求：
-1. 右栏回答尽量短小清晰；可按本轮需要选用以下小节，不必凑齐：
-   - `### 诊断判断`（一句话指出目前已知与未知边界）
-   - `### 关键边界 / 探测`（可直接讲解反例；只在本轮适合验证时提问）
-   - `### 下一步建议`（仅在本轮有用且用户愿意继续时提供）
-2. 当分步或对比用卡片更清楚，或本轮确实需要且用户愿意作答时，调用 `{ARTIFACT_WIRE_NAME}` 工具把交互卡片投放到中央工作区：
-   - `title`: 简短卡片标题；
-   - `blocks`: 组件数组，每个元素为 `{{"id": "el_1", "component": "<类型>", "props": {{...}}}}`；
-   - 支持的 `<类型>`：{_OPENUI_COMPONENT_LIST}。
-   - 在 `guided` 或 `independent_practice` 模式下，不要在卡片或回复里提前泄题答案。
-   - 要让学习者作答并**判对错、进复习**时，同时传 `practiceQuestion`：题面、选项与正确项都存在题面行里，卡片只写一个作答组件（单选题写一个 `choice`，题干与选项由服务端从题面行填入，不要在 `blocks` 里再抄一遍）。
-   - 只想请学习者展开说说、不打算判对错时，`practiceQuestion.type` 传 `open_discussion` 并给出 `referencePoints`；卡片写一个 `shortAnswer`。这类题叫「开放讨论」，**明说不计入复习**。
-3. 当用户提交卡片回答并带回“未使用提示/查看了提示”时，直接做错因解剖：指出哪步成立、漏了哪个前提或混淆了哪条边界，并给出是否需要巩固或迁移的建议。"""
-
-
-# --- #131 引入点（OpenUI Catalog v2） -----------------------------------------
-# 上面 STRUCTURED_TEACHING_GUIDANCE 是 **v1 段**：它的组件字段表已由 #130 对齐到
-# catalog v1（comparison.leftLabel/rightLabel、hint.summary/body、slider.label/step/value），
-# 联调后不再保留 leftTitle/title/initialValue 那套旧别名（旧数据由
-# tools.artifacts.normalize_artifact_arguments 兜底翻译）。这里只在其后**追加** v2 段，
-# 联调时按本注释定位：v2 段 = OPENUI_CATALOG_V2_COMPONENTS +
-# render_openui_catalog_v2_guidance()，二者只被 build_system_prompt 追加使用。
-#
-# 一致性的机械保证在 backend/tests/test_openui_catalog_consistency.py：它直接解析
-# frontend/src/lib/workspace/openui/catalog.ts 的组件名/属性名与本表比对，所以
-# 改前端白名单而忘了改提示词（或反之）会直接变红。
-OPENUI_CATALOG_V2_VERSION = 2
-
-#: Catalog v2 的组件白名单：组件名 → capability 与**精确到属性名**的规格。
-#: 描述里的长度/范围是给模型看的边界说明；执行边界仍在前端 validate.ts。
-OPENUI_CATALOG_V2_COMPONENTS: dict[str, dict[str, object]] = {
-    "markdown": {"capability": "display", "props": {"text": "string<=4000"}},
-    "steps": {
-        "capability": "display",
-        "props": {"title?": "string<=200", "steps": "string[] 1..12 <=800"},
-    },
-    "comparison": {
-        "capability": "display",
-        "props": {
-            "title?": "string<=200",
-            "leftLabel": "string<=120",
-            "rightLabel": "string<=120",
-            "rows": "{label?,left,right}[] 1..12 <=300",
-        },
-    },
-    "slider": {
-        "capability": "local",
-        "props": {
-            "label": "string<=120",
-            "min": "number",
-            "max": "number>min",
-            "step": "number>0",
-            "value?": "number min..max",
-            "unit?": "string<=16",
-            "examples?": "{label,value}[] <=6",
-        },
-    },
-    "hint": {
-        "capability": "local",
-        "props": {"summary": "string<=200", "body": "string<=4000"},
-    },
-    "shortAnswer": {
-        "capability": "submit",
-        "props": {
-            "prompt": "string<=1000",
-            "placeholder?": "string<=200",
-            "maxLength?": "int 1..4000",
-            "submitLabel?": "string<=60",
-            "hint?": "string<=500",
-        },
-    },
-    "choice": {
-        "capability": "submit",
-        "props": {
-            "prompt": "string<=1000",
-            "options": "string[] 2..8 <=200 (unique)",
-            "submitLabel?": "string<=60",
-            "hint?": "string<=500",
-        },
-    },
-    "result": {
-        "capability": "display",
-        "props": {
-            "status": "correct|partial|wrong|unknown",
-            "title": "string<=200",
-            "detail?": "string<=2000",
-        },
-    },
-    "diagram": {
-        "capability": "display",
-        "props": {
-            "title?": "string<=200",
-            "layout?": "flow|tree",
-            "nodes": "records 2..12 {id:string32,label:string80,group?:string24}",
-            "edges?": "records 0..24 {from:node-id,to:node-id,label?:string40}",
-        },
-    },
-    "codeTrace": {
-        "capability": "display",
-        "props": {
-            "title?": "string<=200",
-            "language?": "string<=24",
-            "code": "string<=2000",
-            "steps": "records 1..12 {line:int 1..400 代码行号,note:string300}",
-            "bindSliderId?": "同卡片 slider 的 id",
-        },
-    },
-    "plot": {
-        "capability": "display",
-        "props": {
-            "title?": "string<=200",
-            "xLabel?": "string<=60",
-            "yLabel?": "string<=60",
-            "xMin": "number",
-            "xMax": "number>xMin",
-            "yMin": "number",
-            "yMax": "number>yMin",
-            "seriesLabel?": "string<=60",
-            "points": "records 1..120 {x:number,y:number 在坐标范围内}",
-            "bindSliderId?": "同卡片 slider 的 id（波形就是 x 为时间的退化情形）",
-        },
-    },
-}
-
-#: v2 行为约束。第一条专门挡住“任何概念都套一张图”的模板味：
-#: 纯定义辨析（两条定义哪里不同、这个术语指什么）用 comparison/markdown 足够，
-#: 硬画 diagram 只会把文字塞进框里，反而看不清。
-OPENUI_CATALOG_V2_RULES: tuple[str, ...] = (
-    "只在概念有结构（流程 / 层级 / 因果 / 依赖）、代码逐行执行或数值随参数变化时"
-    "才用 diagram / codeTrace / plot；纯**定义辨析**（例如“这两条定义的区别”“这个术语指什么”）"
-    "优先用 comparison 或 markdown，不要硬画图。",
-    "图形组件只接收结构化数据（节点与边、点坐标、代码行号）；不要生成或解析 SVG、HTML、脚本，"
-    "也不要输出 data URI。后端不生成、不解析 SVG，图形由前端按数据绘制。",
-    "bindSliderId 只能填**同一张卡片里** slider 组件的 id：plot 用它标出横轴当前值，"
-    "codeTrace 用它选择当前步骤（联动值四舍五入后夹到 0..步骤数-1，0 就是第一个步骤）。"
-    "联动值会被夹到该 slider 的 min..max；它只改本地显示，不产生提交。",
-    "数值边界由你给准：slider 的 min<max 且 value 在区间内；plot 的 xMin<xMax、yMin<yMax，"
-    "points 必须落在范围内；codeTrace 的 steps[].line 是 1 起的代码行号且不能超过代码行数。",
-    "v1 旧卡片仍会渲染，但**新建**卡片一律用 v2 组件与属性名；属性名以本表为准，"
-    "与上文 v1 列表冲突时以本表为准。",
+PROCEDURE_ARTIFACT_LINE = (
+    f"\n- `{OPENUI_CATALOG_SKILL_ID}`：要把讲解投放到中央工作区（分步、对比、"
+    "滑动、图形、作答卡）之前加载；属性名以它为准。"
 )
 
 
-def render_openui_catalog_v2_guidance() -> str:
-    """The v2 catalog block appended after the (unchanged) v1 guidance."""
+def render_procedure_directory(*, include_artifacts: bool = True) -> str:
+    """The L0 directory of heavy procedures: ids and one trigger each, no bodies.
 
-    lines = [
-        "## 交互卡 Catalog v2（与前端白名单一致；属性名以本表为准）",
-        '每个 block 的形状仍是 {"id": "el_1", "component": "<类型>", "props": {...}}；'
-        "capability：display 只展示，local 只改本地显示，submit 才可能产生作答记录。",
-        "组件：",
-    ]
-    for name, spec in OPENUI_CATALOG_V2_COMPONENTS.items():
-        props = json.dumps(spec["props"], ensure_ascii=False, separators=(",", ":"))
-        lines.append(f"- `{name}` ({spec['capability']}): {props}")
-    lines.append("约束：")
-    for index, rule in enumerate(OPENUI_CATALOG_V2_RULES, start=1):
-        lines.append(f"{index}. {rule}")
-    return "\n".join(lines)
+    The card catalog is the heaviest procedure and the rarest - only a run that
+    writes a card needs it - so it is published as an on-demand document and this
+    directory line is the only place the prefix names it (#758).
+    """
+
+    body = PROCEDURE_DIRECTORY_HEADER
+    if include_artifacts:
+        body += PROCEDURE_ARTIFACT_LINE
+    return body
 
 
-def _teaching_candidate_note(route: Mapping[str, object] | None) -> str:
-    """Candidate metadata only - ids, versions and one line each, never bodies."""
+def build_teaching_contract(*, include_artifacts: bool = True) -> str:
+    """The resident teaching prefix: adaptive contract plus the procedure directory.
 
-    if route is None or route.get("semanticSelection") != IN_RUN_SELECTION:
-        return ""
-    candidates = route.get("candidates")
-    if not isinstance(candidates, list) or not candidates:
-        return ""
-    versions = route.get("versions")
-    versions = versions if isinstance(versions, Mapping) else {}
-    lines = ["可切换的教学方法（id(版本)：适用方式）："]
-    for skill_id in candidates:
-        try:
-            spec = skill_spec(str(skill_id))
-        except KeyError:  # pragma: no cover - catalog and route are built together
-            continue
-        triggers = ", ".join(spec.applies_when)
-        lines.append(f"- {spec.id}(v{versions.get(spec.id, spec.version)})：{spec.summary} 触发条件：{triggers}")
-    lines.append(
-        "结合当前请求选择一种适合的教学方法，或直接回答。需要采用或切换时，调用 "
-        "skill 工具并传入上表的 id（不要传 version）。"
-    )
-    return "\n\n" + "\n".join(lines)
+    Read-only and run-independent by construction. A caller that has a request
+    passes only what the capability decision decided (``include_artifacts``);
+    the run's mode, route, learner input and history never reach this text, which
+    is what keeps the prefix byte-identical from one turn to the next.
+    """
+
+    directory = render_procedure_directory(include_artifacts=include_artifacts)
+    return f"{ADAPTIVE_TEACHING_CONTRACT}\n\n{directory}"
 
 
-def build_teaching_contract(
-    request: RuntimeStartRequest, *, include_artifacts: bool = True,
-    artifact_tool_name: str = ARTIFACT_WIRE_NAME,
-) -> str:
-    """Compose teaching instructions from the server-selected mode and route."""
-
-    teaching_raw = (
-        request.context.get("teaching")
-        if isinstance(request.context, Mapping)
-        else None
-    )
-    teaching = teaching_raw if isinstance(teaching_raw, Mapping) else {}
-
-    mode_value = str(teaching.get("mode") or TeachingMode.GUIDED.value)
-    try:
-        mode = TeachingMode(mode_value)
-    except ValueError:
-        mode = TeachingMode.GUIDED
-
-    # A recorded route is authoritative: it already applied the mode's compatible
-    # set, the exclusions and the context requirements. Its ``selected: null`` means
-    # "no skill is active for this run", which must not be silently replaced by a
-    # default - activating a method the router declined would be a different run.
-    route = teaching.get("route")
-    route = route if isinstance(route, Mapping) else None
-    skill: TeachingSkill | None
-    if route is not None:
-        selected = route.get("selected")
-        try:
-            skill = TeachingSkill(selected) if isinstance(selected, str) else None
-        except ValueError:
-            skill = None
-        if skill is not None and skill not in COMPATIBLE_SKILLS[mode]:
-            skill = None
-    else:
-        skill_value = str(teaching.get("skill") or DEFAULT_TEACHING_SKILL_BY_MODE[mode].value)
-        try:
-            skill = TeachingSkill(skill_value)
-        except ValueError:
-            skill = DEFAULT_TEACHING_SKILL_BY_MODE[mode]
-        if skill not in COMPATIBLE_SKILLS[mode]:
-            skill = DEFAULT_TEACHING_SKILL_BY_MODE[mode]
-
-    if skill is None:
-        # Mode contract only. The interaction shape still holds; no method is
-        # imposed, and the learner can be asked what they want.
-        contract = (
-            f"Mode ({mode.value}): {mode_instruction(mode)} "
-            "本 run 没有启用任何教学技能：按 mode 交互，不要套用未声明的教学方法，"
-            "也不要在学员没有要求时强行诊断或出题。"
-        )
-    else:
-        contract = teaching_system_text(mode, skill)
-    system = contract + _teaching_candidate_note(route)
-    if not include_artifacts:
-        return system
-    guidance = STRUCTURED_TEACHING_GUIDANCE.replace(
-        f"`{ARTIFACT_WIRE_NAME}`", f"`{artifact_tool_name}`",
-    )
-    return f"{system}\n\n{guidance}\n\n{render_openui_catalog_v2_guidance()}"
-
-
-def build_system_prompt(
-    request: RuntimeStartRequest, *, include_artifacts: bool = True,
-    artifact_tool_name: str = ARTIFACT_WIRE_NAME,
-) -> str:
+def build_system_prompt(*, include_artifacts: bool = True) -> str:
     """Compose trusted persona and teaching text for the runtime's capabilities."""
 
-    teaching = build_teaching_contract(
-        request, include_artifacts=include_artifacts, artifact_tool_name=artifact_tool_name,
-    )
+    teaching = build_teaching_contract(include_artifacts=include_artifacts)
     return f"{PRODUCT_PERSONA}\n\n{teaching}"
 
 
@@ -772,13 +529,10 @@ def _text(value: object) -> str | None:
 
 
 __all__ = [
+    "ADAPTIVE_TEACHING_CONTRACT",
     "DATA_NOTICE",
-    "DEFAULT_TEACHING_SKILL_BY_MODE",
     "NO_CONTEXT_NOTE",
-    "OPENUI_CATALOG_V2_COMPONENTS",
-    "OPENUI_CATALOG_V2_RULES",
-    "OPENUI_CATALOG_V2_VERSION",
-    "OPENUI_COMPONENT_GUIDANCE",
+    "PROCEDURE_DIRECTORY_HEADER",
     "PRODUCT_PERSONA",
     "RECALL_NONE_NOTE",
     "SECTION_GOAL",
@@ -787,14 +541,14 @@ __all__ = [
     "SECTION_QUESTION",
     "SECTION_RECALL",
     "SECTION_THREAD",
-    "STRUCTURED_TEACHING_GUIDANCE",
     "THREAD_NOTICE",
     "build_prompt",
     "build_system_prompt",
+    "build_teaching_contract",
     "context_fingerprint",
     "recall_fingerprint",
     "render_context_sections",
-    "render_openui_catalog_v2_guidance",
+    "render_procedure_directory",
     "render_prompt",
     "render_recall_section",
 ]

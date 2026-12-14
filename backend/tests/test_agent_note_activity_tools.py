@@ -223,7 +223,7 @@ def test_create_still_refuses_goal_ids_from_an_old_prompt(db_path: Path) -> None
 
     assert excinfo.value.code == "MODEL_CAPABILITY_UNSUPPORTED"
     assert excinfo.value.detail["reason"] == "invalid_arguments"
-    assert excinfo.value.detail["argument"] == "goalIds"
+    assert excinfo.value.detail["field"] == "goalIds"
     assert excinfo.value.detail["rule"] == "additionalProperties"
     # Refused, not "created without the link": nothing was written.
     assert _notes(db_path) == []
@@ -245,7 +245,7 @@ def test_create_refuses_goal_ids_even_when_empty(db_path: Path) -> None:
         harness.dispatch(harness.granted(command))
 
     assert excinfo.value.detail["reason"] == "invalid_arguments"
-    assert excinfo.value.detail["argument"] == "goalIds"
+    assert excinfo.value.detail["field"] == "goalIds"
     assert excinfo.value.detail["rule"] == "additionalProperties"
     assert _notes(db_path) == []
 
@@ -326,7 +326,7 @@ def test_patch_refuses_an_unknown_key_and_leaves_the_revision(
     # The schema declares the whitelist (#479), so the gate names the key it
     # refuses. The handler's own whitelist check -- which listed every unknown
     # key at once -- was deleted in #503: the gate had made it unreachable.
-    assert excinfo.value.detail["argument"] == "patch.folderId"
+    assert excinfo.value.detail["field"] == "patch.folderId"
     assert excinfo.value.detail["rule"] == "additionalProperties"
     assert "folderId" in str(excinfo.value)
 
@@ -488,10 +488,11 @@ def test_record_external_refuses_a_non_calendar_day(
     with pytest.raises(ToolNotAllowed) as excinfo:
         harness.dispatch(harness.granted(command))
 
-    assert excinfo.value.detail == {
-        "reason": "invalid_arguments",
-        "argument": "occurredAt",
-    }
+    detail = excinfo.value.detail
+    assert detail["reason"] == "invalid_arguments"
+    assert detail["field"] == "occurredAt"
+    assert detail["fix"].strip()
+    assert "rule" not in detail
     assert _external_records(db_path) == []
 
 

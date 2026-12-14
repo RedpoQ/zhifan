@@ -1,4 +1,4 @@
-"""The teaching harness: catalog, one loaded body, deterministic routing, parity.
+"""The teaching harness: catalog, router, the resident prefix, parity.
 
 These are contract tests, not quality tests. They say what the harness decides and
 what the model is shown; they say nothing about whether the resulting teaching is
@@ -9,9 +9,10 @@ from __future__ import annotations
 import pytest
 
 from app.services.agent.prompt import (
+    ADAPTIVE_TEACHING_CONTRACT,
+    PRODUCT_PERSONA,
     build_prompt,
     build_system_prompt,
-    build_teaching_contract,
     render_dsh_persona_patch,
 )
 from app.services.agent.runtime_adapter import RuntimeStartRequest
@@ -19,7 +20,6 @@ from app.services.agent.skills.catalog import SKILL_SPECS
 from app.services.agent.skills.loader import catalog_versions, resolved_body, skill_body
 from app.services.agent.skills.routing import (
     AGENT_SEMANTIC_SELECTION,
-    IN_RUN_SELECTION,
     intent_signals,
     route_skill,
 )
@@ -131,86 +131,19 @@ def test_routing_refuses_to_guess_without_the_compatible_set():
 
 # --- what the model actually receives --------------------------------------
 
-def test_selected_body_is_loaded_and_other_bodies_are_not():
-    teaching = {"mode": "guided", "skill": "retrieval-practice",
-                "route": route(TeachingMode.GUIDED, "考我").to_trace()}
-    contract = build_teaching_contract(request_with(
-        mode="guided", user_input="考我", teaching=teaching))
-
-    assert "Ask for unaided recall" in contract
-    assert "mcp__zhifan__study_thread_suggest_practice" in contract
-    assert "status=unavailable" in contract
-    assert "Minimum Evidence Sync (MES)" not in contract
-    assert "Invite reflection" not in contract
-
-
-def test_no_skill_active_keeps_the_mode_contract_and_imposes_no_method():
-    teaching = {"mode": "guided", "route": route(TeachingMode.GUIDED, "").to_trace()}
-    assert teaching["route"]["selected"] is not None  # sanity: empty request still probes
-
-    teaching = {"mode": "guided", "route": {
-        "candidates": [], "selected": None, "versions": {}, "basis": ["insufficient_signal"],
-        "semanticSelection": AGENT_SEMANTIC_SELECTION,
-    }}
-    contract = build_teaching_contract(request_with(
-        mode="guided", user_input="嗯", teaching=teaching))
-
-    assert "Mode (guided)" in contract
-    assert "本 run 没有启用任何教学技能" in contract
-    assert "Ask for unaided recall" not in contract
-    assert "可切换的教学方法" not in contract  # no candidates -> no note
-
-
-def test_candidate_note_carries_metadata_only_never_other_bodies():
-    plan = route_skill(
-        mode="guided", learner_request="我想学会", compatible=COMPATIBLE_SKILLS[TeachingMode.GUIDED],
-        agent_selects=True,
-    )
-    assert plan.selected is None
-    assert plan.semanticSelection == IN_RUN_SELECTION
-    teaching = {"mode": "guided", "route": plan.to_trace()}
-    contract = build_teaching_contract(request_with(
-        mode="guided", user_input="我想学会", teaching=teaching))
-
-    assert "可切换的教学方法" in contract
-    assert "skill 工具" in contract
-    assert "触发条件" in contract
-    # Candidate names are available before any body has been loaded.
-    for skill in COMPATIBLE_SKILLS[TeachingMode.GUIDED]:
-        assert skill.value in contract
-    assert "Ask for unaided recall" not in contract
-
-
-def test_native_candidate_note_keeps_soft_hints_from_vetoing_retrieval():
-    request_text = "我不要你直接告诉我答案，换个例子考我。"
-    plan = route_skill(
-        mode="guided", learner_request=request_text,
-        compatible=COMPATIBLE_SKILLS[TeachingMode.GUIDED], agent_selects=True,
-    )
-    contract = build_teaching_contract(request_with(
-        mode="guided", user_input=request_text,
-        teaching={"mode": "guided", "route": plan.to_trace()},
-    ))
-
-    assert set(plan.candidates) == {skill.value for skill in BUILTIN_SKILLS}
-    assert "soft_hint:learner_requested_direct_answer" in plan.basis
-    assert "retrieval-practice(v1)" in contract
-    assert "Ask for unaided recall" not in contract
-
-
 # --- runtime parity --------------------------------------------------------
 
-def test_teaching_contract_stays_out_of_the_user_prompt():
+def test_the_prefix_stays_out_of_the_user_prompt():
     teaching = {"mode": "independent_practice", "skill": "retrieval-practice",
                 "route": route(TeachingMode.INDEPENDENT_PRACTICE, "考我").to_trace()}
     request = request_with(mode="independent_practice", user_input="考我", teaching=teaching)
 
-    system = build_system_prompt(request)
+    system = build_system_prompt()
     user_prompt = build_prompt(request)
-    dsh_patch = render_dsh_persona_patch(build_system_prompt(request, include_artifacts=False))
-    assert "Mode (independent_practice)" in system
-    assert "Mode (independent_practice)" in dsh_patch
-    assert "Mode (independent_practice)" not in user_prompt
+    dsh_patch = render_dsh_persona_patch(build_system_prompt(include_artifacts=False))
+    assert system.startswith(PRODUCT_PERSONA)
+    assert ADAPTIVE_TEACHING_CONTRACT in system
+    assert ADAPTIVE_TEACHING_CONTRACT not in user_prompt
     assert "考我" not in dsh_patch
     assert "artifact_create" not in dsh_patch
     assert "personaPrefix: |-" in dsh_patch
