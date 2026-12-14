@@ -182,7 +182,7 @@ stage_order           gate@1 -> workbench@2 of 3 recorded states
 
 | 档 | 产物 | 怎么来 | 证明了什么 | 边界 |
 | --- | --- | --- | --- | --- |
-| 开发模式 | `go tool mygo dev`（Go 增量重启 + Vite HMR） | `pwsh.exe -File desktop/scripts/dev.ps1` | 前端改动在真实 WebView 里的手感 | 不证明发布路径（`devUrl` 是 HTTP、资源不内嵌） |
+| 开发模式 | `go tool mygo dev`（Go 增量重启 + Vite HMR） | 纯 Linux：`cd desktop && ZHIFAN_HOST_MODE=dev go tool mygo dev`；WSL：`pwsh.exe -File desktop/scripts/dev.ps1` | 前端改动在真实 WebView 里的手感 | 不证明发布路径（`devUrl` 是 HTTP、资源不内嵌） |
 | **未打包构建（默认）** | `desktop/build/zhifan-desktop.exe`（`-tags e2e`） | 驱动自己交叉编译（`go build`，见 `desktop/scripts/verify-windows.ps1`） | 与发布包同一个 host 代码路径、同一条绑定链路、真实 WebView2、可自动化的 socket | 不含 `mygo build` 的内嵌资源、安装器、便携 Python |
 | 打包产物 | `mygo build` 的 `-setup-amd64.exe` + 便携目录 | `go tool mygo build`（M6 范围） | 用户实际拿到的东西 | 本 Skill 不跑这一档 |
 

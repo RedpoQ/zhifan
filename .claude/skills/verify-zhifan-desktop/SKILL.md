@@ -80,13 +80,15 @@ description: 知返桌面（MyGo 宿主 + WebView2）真实应用验证。需要
 
 | 档 | 产物 | 怎么来 | 能证明 | 不能证明 |
 | --- | --- | --- | --- | --- |
-| 开发模式 | `go tool mygo dev`（Go 增量重启 + Vite HMR） | `pwsh.exe -File desktop/scripts/dev.ps1` | 前端改动在真实 WebView 里的手感 | 不证明发布路径（devUrl 是 HTTP，资源不内嵌） |
+| 开发模式 | `go tool mygo dev`（Go 增量重启 + Vite HMR） | 纯 Linux：`cd desktop && ZHIFAN_HOST_MODE=dev go tool mygo dev`；WSL：`pwsh.exe -File desktop/scripts/dev.ps1` | 前端改动在真实 WebView 里的手感 | 不证明发布路径（devUrl 是 HTTP，资源不内嵌） |
 | **未打包构建（本 Skill 默认）** | `desktop/build/zhifan-desktop.exe`（`-tags e2e`，交叉编译） | 驱动自己构建 | 与发布包同一个 host 代码路径、同一条 IPC 链路、真实 WebView2 | 不含 `mygo build` 的内嵌资源、安装器与便携 Python |
 | 打包产物 | `mygo build` 的 `-setup-amd64.exe` + 便携目录 | `go tool mygo build`（M6 负责） | 用户实际拿到的东西 | 本 Skill 不跑这一档 |
 
 未打包档的前端来自 `frontend/dist`（`ZHIFAN_DESKTOP_DIST`），后端来自仓库 `backend/` 的私有副本 + `VERSION.json`。
 
 ## 4. 入口与一次运行
+
+**纯 Linux 主机（非 WSL，无 `pwsh.exe`）边界**：`desktop/scripts/verify-windows.sh` 依赖 Windows 侧 PowerShell 7 与 WebView2，在纯 Linux 主机上不可执行。纯 Linux 下只做本机可证项（`cd desktop && go vet ./... && go build ./...`、`GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build` 交叉编译、本机 `ZHIFAN_HOST_MODE=dev go tool mygo dev` 与 `scripts/verify.sh`）；需要 Windows WebView2 真实窗口旅程时，明确报告需转交 Windows 环境（Win11 VM / 双系统 Windows / CI），**不要反复尝试调用 `pwsh.exe`**。
 
 从 WSL（模块与前端在 WSL，窗口在 Windows）：
 
