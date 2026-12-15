@@ -23,6 +23,7 @@ and the two cannot form an import cycle (G6).
 from __future__ import annotations
 
 import json
+import sqlite3
 from collections.abc import Mapping
 from contextlib import closing
 from dataclasses import dataclass
@@ -415,6 +416,24 @@ class UnitWeaknesses:
     scorer_results: list[dict[str, object]]
 
 
+def weakness_summary(conn: sqlite3.Connection, row: Mapping[str, object]) -> str:
+    """Read-time weakness summary through the choice verdict owner projection."""
+
+    question = storage_repositories.get_question(conn, str(row["question_id"]))
+    points, error_reason = display_verdict_texts(
+        question,
+        missing_points=[row["missing_point"]],
+        error_reason=row["error_reason"],
+    )
+    summary = (
+        (points[0] if points else "")
+        or row["concept"]
+        or error_reason
+        or ""
+    )
+    return str(summary).strip()[:180]
+
+
 def unit_weaknesses(
     *, db_path: Path | str, material: MaterialContext
 ) -> UnitWeaknesses:
@@ -437,21 +456,9 @@ def unit_weaknesses(
         items: list[dict[str, object]] = []
         scorer_results: list[dict[str, object]] = []
         for row in matching:
-            question = storage_repositories.get_question(conn, str(row["question_id"]))
-            points, error_reason = display_verdict_texts(
-                question,
-                missing_points=[row["missing_point"]],
-                error_reason=row["error_reason"],
-            )
-            summary = (
-                (points[0] if points else "")
-                or row["concept"]
-                or error_reason
-                or ""
-            )
             items.append(
                 {
-                    "summary": str(summary).strip()[:180],
+                    "summary": weakness_summary(conn, row),
                     "timestamp": row["created_at"],
                     "source": WEAKNESS_SOURCE,
                 }
@@ -506,4 +513,5 @@ __all__ = [
     "resolve_learning_state",
     "thread_due",
     "unit_weaknesses",
+    "weakness_summary",
 ]

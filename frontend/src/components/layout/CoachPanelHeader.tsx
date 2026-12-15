@@ -48,6 +48,7 @@ export function CoachPanelHeader({
   const boundThreadId = context.selection.studyThreadId
   const currentContext = coachThreadReady(threadId, boundThreadId)
   const preview = currentContext ? context.preview : null
+  const globalScope = currentContext && !boundThreadId && context.selection.scope === 'global'
   const thread = preview?.thread
   const unit = preview?.material?.unitTitle
   const source = thread?.sourceState === 'ready'
@@ -200,7 +201,21 @@ export function CoachPanelHeader({
         data-testid="agent-context-badge"
         className="flex min-w-0 gap-1 whitespace-nowrap border-b border-[var(--border-soft)] bg-[var(--surface)] px-2 py-1 text-xs text-[var(--secondary)] md:px-3"
       >
-        {!inThread && !preview?.material ? (
+        {globalScope ? (
+          <>
+            <span className="shrink-0 font-medium text-[var(--ink)]" data-testid="agent-global-scope">
+              全局学习导航
+            </span>
+            <span aria-hidden="true">{' · '}</span>
+            <span className="min-w-0 truncate">参考全部学习记录（不绑定当前线程）</span>
+            {weakness ? (
+              <>
+                <span aria-hidden="true">{' · '}</span>
+                <span className="min-w-0 truncate" title={weakness}>最近错因 {weakness}</span>
+              </>
+            ) : null}
+          </>
+        ) : !inThread && !preview?.material ? (
           <span className="min-w-0 truncate">当前未关联学习内容</span>
         ) : (
           <>

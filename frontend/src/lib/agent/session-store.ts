@@ -160,6 +160,8 @@ export type AgentContextSelection = {
   documentId: string | null
   learningUnitId: string | null
   studyThreadId?: string | null
+  /** 今天默认的全局学习导航范围：不绑定线程、目标或资料。 */
+  scope?: 'global'
 }
 
 export const EMPTY_CONTEXT_SELECTION: AgentContextSelection = {
@@ -319,6 +321,12 @@ export type AgentSessionStore = {
     conversationId: string | null
     forceRefresh?: boolean
   }): Promise<void>
+  /**
+   * 今天（无线程绑定）默认进入全局学习导航：选择只标记 `scope: 'global'`
+   * 并预览同一份全局事实，不携带旧线程、目标或资料选择。
+   * 已有显式目标/单元选择时保持用户选择不动。
+   */
+  enterGlobalScope(): Promise<void>
   /** 注册发送前置同步钩子（例如在发送前串行保存草稿并刷新线程 stamp）。 */
   setBeforeSendHook(hook: (() => Promise<void>) | null): () => void
   /** 标记线程内的异步 OpenUI 图解通知已读。 */
@@ -452,6 +460,22 @@ type SessionMemory = {
   selection: AgentContextSelection
 }
 
+/**
+ * 进入学习线程前的非线程工作台现场（今天/工作台的对话与工件）。
+ *
+ * 线程有自己的对话与服务端记录；离开线程时不能把线程历史当成今天的历史，
+ * 也不该因此把用户进入线程前的工作台对话一起清掉。这里只保存离开线程后要
+ * 回到的那一份**非线程**现场，线程自己的东西回到线程时由服务端恢复。
+ */
+type WorkingScopeSnapshot = {
+  conversationId: string | null
+  messages: AgentSessionSnapshot['messages']
+  transcriptError: string | null
+  artifactIds: string[]
+  teachingMode: AgentSessionSnapshot['teachingMode']
+  memory: SessionMemory
+}
+
 function readSessionMemory(): SessionMemory {
   const empty: SessionMemory = {
     conversationId: null,
@@ -476,6 +500,7 @@ function readSessionMemory(): SessionMemory {
         documentId: id(nested.documentId),
         learningUnitId: id(nested.learningUnitId),
         ...(id(nested.studyThreadId) ? { studyThreadId: id(nested.studyThreadId) } : {}),
+        ...(nested.scope === 'global' ? { scope: 'global' as const } : {}),
       },
     }
   } catch {
@@ -628,6 +653,8 @@ export function createAgentSessionStore(): AgentSessionStore {
   const listeners = new Set<() => void>()
   const draftListeners = new Set<(text: string) => void>()
   let state: AgentSessionSnapshot = emptySnapshot()
+  /** 进入线程前的非线程现场；只在离开线程时用来回到今天。 */
+  let workingScope: WorkingScopeSnapshot | null = null
   const drafts = new Map<string | null, string>()
   const draftScope = () => state.context.selection.studyThreadId ?? null
   const getDraft = () => drafts.get(draftScope()) ?? ''
@@ -731,22 +758,63 @@ export function createAgentSessionStore(): AgentSessionStore {
    * 判据不同但副作用只有这一份。
    */
   function unbindStudyThread(): void {
-    // 解绑也是一次新的预览代次：在途的那次属于已经离开的线程。
+    // 解绑是一次作用域切换：旧线程的在途预览、发送、恢复、笔记保存都失去了
+    // 归属，代次 +1 后它们晚到也不得写回新上下文（未完成请求晚返回）。
+    generation += 1
+    inFlight?.abort()
+    inFlight = null
+    actionInFlight = null
+    actionOutcomes.clear()
+    stopTracker()
     previewAbort?.abort()
     previewAbort = null
     previewTicket += 1
-    const selection: AgentContextSelection = { ...state.context.selection, studyThreadId: null, submissionRef: undefined }
+    modeChosenInScope = false
+    const releasedSelection: AgentContextSelection = {
+      goalId: null,
+      documentId: null,
+      learningUnitId: null,
+      studyThreadId: null,
+    }
+    const restored = workingScope
+    workingScope = null
     patch({
-      context: {
-        ...state.context,
-        selection,
-        preview: null,
-        loading: false,
-        stale: false,
-      },
+      ...emptySnapshot(state.preferCoachFollowUp),
+      // 会话/对话/工件/运行都属于刚离开的线程：留在今天会把旧线程历史带进
+      // 全局导航。服务端记录不动，回到线程时由 bindStudyThread 恢复。
+      // 进入线程前的工作台对话（若有）回到今天，不是线程历史。
+      conversationId: restored?.conversationId ?? null,
+      messages: restored?.messages ?? [],
+      transcriptError: restored?.transcriptError ?? null,
+      artifactIds: restored?.artifactIds ?? [],
+      teachingMode: restored?.teachingMode ?? resolveTeachingMode({}),
+      context: { ...EMPTY_CONTEXT, selection: releasedSelection },
     })
-    // 会话记忆里的选择也要跟着改：刷新后不该把上一个线程当成本次的上下文。
-    remember(selection)
+    if (restored) {
+      writeSessionMemory({
+        conversationId: restored.memory.conversationId,
+        runId: restored.memory.runId,
+        selection: releasedSelection,
+      })
+    } else {
+      remember(releasedSelection)
+    }
+  }
+
+  /** 全局导航范围的选择规范化：带目标/资料/线程时 `scope` 让位给显式选择。 */
+  function normalizeSelection(selection: AgentContextSelection): AgentContextSelection {
+    if (selection.scope !== 'global') return selection
+    const explicit = Boolean(
+      selection.goalId ||
+        selection.documentId ||
+        selection.learningUnitId ||
+        selection.studyThreadId ||
+        selection.submissionRef,
+    )
+    if (!explicit) return selection
+    const next = { ...selection }
+    delete next.scope
+    return next
   }
 
   function discard(): void {
@@ -857,12 +925,15 @@ export function createAgentSessionStore(): AgentSessionStore {
   async function refreshTranscript(): Promise<void> {
     const conversationId = state.conversationId
     if (!conversationId) return
+    const ticket = generation
+    const stillCurrent = (): boolean =>
+      ticket === generation && state.conversationId === conversationId
     try {
       const [messages, projected] = await Promise.all([
         readAllMessages(conversationId),
         readConversationArtifactIds(conversationId),
       ])
-      if (state.conversationId !== conversationId) return
+      if (!stillCurrent()) return
       patch({
         messages,
         transcriptError: null,
@@ -873,6 +944,7 @@ export function createAgentSessionStore(): AgentSessionStore {
         ),
       })
     } catch (reason) {
+      if (!stillCurrent()) return
       patch({
         transcriptError:
           reason instanceof AgentApiError && reason.code === 'RESOURCE_NOT_FOUND'
@@ -1005,7 +1077,8 @@ export function createAgentSessionStore(): AgentSessionStore {
     }
   }
 
-  async function runPreview(selection: AgentContextSelection): Promise<void> {
+  async function runPreview(rawSelection: AgentContextSelection): Promise<void> {
+    const selection = normalizeSelection(rawSelection)
     previewAbort?.abort()
     const controller = new AbortController()
     previewAbort = controller
@@ -1015,7 +1088,8 @@ export function createAgentSessionStore(): AgentSessionStore {
     const hasSelection = Boolean(
       selection.goalId ||
         (selection.documentId && selection.learningUnitId) ||
-        selection.studyThreadId,
+        selection.studyThreadId ||
+        selection.scope === 'global',
     )
     if (!hasSelection) {
       patch({
@@ -1034,11 +1108,21 @@ export function createAgentSessionStore(): AgentSessionStore {
           documentId: selection.documentId,
           learningUnitId: selection.learningUnitId,
           ...(selection.studyThreadId ? { studyThreadId: selection.studyThreadId } : {}),
+          ...(selection.scope === 'global' ? { scope: selection.scope } : {}),
           ...selection.submissionRef,
         },
         controller.signal,
       )
       if (stale()) return
+      if (!preview || typeof preview !== 'object' || !preview.stamp) {
+        if (selection.scope === 'global') {
+          // 全局事实是始终可用的背景资料：预览读不到时不伪造内容，也不挡发送；
+          // 后端会在发送时解析同一份有界投影。
+          patch({ context: { selection, preview: null, loading: false, error: null, stale: false } })
+          return
+        }
+        throw new Error('读取学习上下文失败：响应格式不正确。')
+      }
       const ref = selection.submissionRef
       const resolved = preview.thread?.referencedSubmission
       if (ref && (
@@ -1069,6 +1153,13 @@ export function createAgentSessionStore(): AgentSessionStore {
 
   function contextPayload(): Record<string, unknown> | undefined {
     const { selection, preview } = state.context
+    if (selection.scope === 'global') {
+      const payload: Record<string, unknown> = { scope: 'global' }
+      for (const [key, value] of Object.entries(preview?.stamp ?? {})) {
+        if (value !== null && value !== undefined) payload[key] = value
+      }
+      return payload
+    }
     if (!preview) return undefined
     const payload: Record<string, unknown> = { ...selection.submissionRef }
     if (selection.goalId) payload.goalId = selection.goalId
@@ -1495,6 +1586,19 @@ export function createAgentSessionStore(): AgentSessionStore {
       if (state.run) return
       // 恢复是异步的：换对话/切线程之后，它的写回属于上一个作用域。
       const ticket = generation
+      if (!state.conversationId) {
+        const remembered = readSessionMemory()
+        if (remembered.selection.studyThreadId) {
+          // A thread-bound selection must never be restored as Today's global
+          // context. Its server rows stay intact for an explicit return to that
+          // thread; the panel starts unbound instead of resurrecting the old one.
+          writeSessionMemory({
+            conversationId: null,
+            runId: null,
+            selection: EMPTY_CONTEXT_SELECTION,
+          })
+        }
+      }
       if (state.conversationId) {
         // Reopened after the panel was closed (or a remount): the server may have
         // finished the run meanwhile. The transcript is the authoritative answer,
@@ -1527,6 +1631,7 @@ export function createAgentSessionStore(): AgentSessionStore {
       if (recovery) return recovery
       recovery = (async () => {
         const memory = readSessionMemory()
+        if (memory.selection.studyThreadId) return
         if (!memory.conversationId) return
         patch({ restoring: true })
         // Load into locals first: a "new conversation" during the restore must be
@@ -1579,7 +1684,12 @@ export function createAgentSessionStore(): AgentSessionStore {
         // previewed again (never replayed from a stored stamp), so a changed or
         // deleted selection surfaces as a visible preview error instead of a
         // silent "no material" turn.
-        if (memory.selection.goalId || memory.selection.learningUnitId || memory.selection.studyThreadId) {
+        if (
+          memory.selection.goalId ||
+          memory.selection.learningUnitId ||
+          memory.selection.studyThreadId ||
+          memory.selection.scope === 'global'
+        ) {
           await runPreview(memory.selection)
           if (ticket !== generation) return
         }
@@ -1676,10 +1786,39 @@ export function createAgentSessionStore(): AgentSessionStore {
       await runPreview(selection)
     },
 
+    async enterGlobalScope() {
+      const { selection, preview, loading, error } = state.context
+      if (selection.studyThreadId) return
+      if (selection.goalId || selection.documentId || selection.learningUnitId) return
+      if (selection.scope === 'global') {
+        if (!preview && !loading && !error) await runPreview(selection)
+        return
+      }
+      await runPreview({
+        goalId: null,
+        documentId: null,
+        learningUnitId: null,
+        scope: 'global',
+      })
+    },
+
     releaseStudyThread(keepStudyThreadId) {
       const bound = state.context.selection.studyThreadId ?? null
-      if (bound === null || bound === keepStudyThreadId) return
-      unbindStudyThread()
+      if (bound !== null && bound !== keepStudyThreadId) {
+        unbindStudyThread()
+        return
+      }
+      if (keepStudyThreadId === null) {
+        // 路由已不在任何线程上：记住的旧线程选择也不能在恢复时复活。
+        const remembered = readSessionMemory()
+        if (remembered.selection.studyThreadId) {
+          writeSessionMemory({
+            conversationId: null,
+            runId: null,
+            selection: EMPTY_CONTEXT_SELECTION,
+          })
+        }
+      }
     },
 
     releaseStudyThreadBinding(studyThreadId) {
@@ -1709,6 +1848,18 @@ export function createAgentSessionStore(): AgentSessionStore {
           await runPreview(state.context.selection)
         }
         return
+      }
+      if (!state.context.selection.studyThreadId) {
+        // 这是进入线程:留下非线程工作台现场的副本，离开线程时回到它而不是
+        // 把线程的对话/工件带到今天，也不清掉进入线程前的全球对话。
+        workingScope = {
+          conversationId: state.conversationId,
+          messages: state.messages,
+          transcriptError: state.transcriptError,
+          artifactIds: [...state.artifactIds],
+          teachingMode: state.teachingMode,
+          memory: readSessionMemory(),
+        }
       }
       generation += 1
       const ticket = generation
@@ -2009,6 +2160,7 @@ export function createAgentSessionStore(): AgentSessionStore {
 
     reset() {
       discard()
+      workingScope = null
       drafts.clear()
       notifyDraft()
       recovery = null

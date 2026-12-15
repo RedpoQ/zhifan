@@ -1370,3 +1370,194 @@ describe('线程绑定：旧库历史卡片与未读图解（#130 × #133 接线
     store.detach('panel-closed')
   })
 })
+
+describe('离开线程与全局学习导航（#795）', () => {
+  const GLOBAL_PREVIEW = {
+    goal: null,
+    material: null,
+    thread: null,
+    learningState: {
+      observed: { scope: { kind: 'global', binding: 'none', label: '全局学习导航' } },
+    },
+    stamp: {
+      snapshotAt: '2026-12-15T00:00:00Z',
+      contextFingerprint: 'global-ctx',
+    },
+  }
+
+  it('leaving a thread drops its binding, history and conversation; Today sends global scope only', async () => {
+    getLearningContext.mockResolvedValue(GLOBAL_PREVIEW as never)
+    listMessages.mockResolvedValue(page([message()]))
+    listConversationArtifacts.mockResolvedValue([artifactRef('thread-art')])
+    const store = createAgentSessionStore()
+    await store.bindStudyThread({ studyThreadId: 'th_52', conversationId: 'conv_1' })
+    expect(store.getSnapshot().conversationId).toBe('conv_1')
+    expect(store.getSnapshot().messages).toHaveLength(1)
+    store.setDraft('线程里的草稿')
+
+    store.releaseStudyThread(null)
+
+    const afterLeave = store.getSnapshot()
+    expect(afterLeave.context.selection.studyThreadId).toBeNull()
+    expect(afterLeave.conversationId).toBeNull()
+    expect(afterLeave.messages).toEqual([])
+    expect(afterLeave.artifactIds).toEqual([])
+    expect(afterLeave.context.preview).toBeNull()
+    expect(localStorage.getItem(AGENT_SESSION_STORAGE_KEY)).toBeNull()
+
+    await store.enterGlobalScope()
+    expect(getLearningContext).toHaveBeenLastCalledWith(
+      expect.objectContaining({ scope: 'global' }),
+      expect.anything(),
+    )
+    createRun.mockResolvedValue(
+      runView({ runId: 'run_global', conversationId: 'conv_global', state: 'running', finishReason: null }),
+    )
+    listMessages.mockResolvedValue({
+      conversationId: 'conv_global',
+      messages: [],
+      nextCursor: 0,
+      hasMore: false,
+    })
+
+    expect(await store.send('下一步学什么')).toBe(true)
+
+    const input = createRun.mock.calls[0]![0]
+    expect(input.conversationId).toBeUndefined()
+    expect(input.context).toMatchObject({
+      scope: 'global',
+      snapshotAt: GLOBAL_PREVIEW.stamp.snapshotAt,
+      contextFingerprint: 'global-ctx',
+    })
+    expect(input.context).not.toHaveProperty('studyThreadId')
+    // 回到 Today 仍保留线程自己的输入草稿，不靠丢草稿来换隔离。
+    expect(store.getDraft()).toBe('')
+    store.detach('panel-closed')
+  })
+
+  it('a remembered thread binding is never restored as Today global context after restart', async () => {
+    localStorage.setItem(
+      AGENT_SESSION_STORAGE_KEY,
+      JSON.stringify({
+        conversationId: 'conv_52',
+        runId: null,
+        selection: {
+          goalId: null,
+          documentId: null,
+          learningUnitId: null,
+          studyThreadId: 'th_52',
+        },
+      }),
+    )
+    listMessages.mockResolvedValue(page([message({ conversationId: 'conv_52' })]))
+    const store = createAgentSessionStore()
+
+    // AgentDock 在 Today 路由上先解绑（路由上没有任何线程），再恢复。
+    store.releaseStudyThread(null)
+    await store.recover()
+
+    expect(listMessages).not.toHaveBeenCalled()
+    expect(localStorage.getItem(AGENT_SESSION_STORAGE_KEY)).toBeNull()
+    const state = store.getSnapshot()
+    expect(state.context.selection.studyThreadId ?? null).toBeNull()
+    expect(state.conversationId).toBeNull()
+    expect(state.messages).toEqual([])
+  })
+
+  it('recover alone also refuses a thread-bound memory instead of loading its conversation', async () => {
+    localStorage.setItem(
+      AGENT_SESSION_STORAGE_KEY,
+      JSON.stringify({
+        conversationId: 'conv_52',
+        runId: null,
+        selection: { goalId: null, documentId: null, learningUnitId: null, studyThreadId: 'th_52' },
+      }),
+    )
+    const store = createAgentSessionStore()
+
+    await store.recover()
+
+    expect(listMessages).not.toHaveBeenCalled()
+    expect(localStorage.getItem(AGENT_SESSION_STORAGE_KEY)).toBeNull()
+    expect(store.getSnapshot().conversationId).toBeNull()
+  })
+
+  it('drops a bind that resolves after the thread was released', async () => {
+    const pending = deferred<MessagePage>()
+    listMessages.mockReturnValueOnce(pending.promise)
+    listConversationArtifacts.mockResolvedValue([artifactRef('late-art')])
+    getLearningContext.mockResolvedValue({ goal: null, material: null, stamp: STAMP })
+    const store = createAgentSessionStore()
+
+    const binding = store.bindStudyThread({ studyThreadId: 'th_52', conversationId: 'conv_52' })
+    await vi.waitFor(() => expect(listMessages).toHaveBeenCalled())
+    store.releaseStudyThread(null)
+    pending.resolve(page([message({ conversationId: 'conv_52' })]))
+
+    await binding
+    const state = store.getSnapshot()
+    expect(state.context.selection.studyThreadId).toBeNull()
+    expect(state.conversationId).toBeNull()
+    expect(state.messages).toEqual([])
+    expect(state.artifactIds).toEqual([])
+  })
+
+  it('drops a send that returns after leaving the thread and never writes its run into Today', async () => {
+    getLearningContext.mockResolvedValue({ goal: null, material: null, stamp: STAMP })
+    listMessages.mockResolvedValue(page([]))
+    const pending = deferred<RunView>()
+    createRun.mockReturnValueOnce(pending.promise)
+    const store = createAgentSessionStore()
+    await store.bindStudyThread({ studyThreadId: 'th_52', conversationId: 'conv_1' })
+
+    const sending = store.send('线程中的问题')
+    expect(store.getSnapshot().sending).toBe(true)
+    store.releaseStudyThread(null)
+    pending.resolve(runView({ runId: 'run_late', conversationId: 'conv_1' }))
+
+    expect(await sending).toBe(false)
+    const state = store.getSnapshot()
+    expect(state.conversationId).toBeNull()
+    expect(state.messages).toEqual([])
+    expect(state.run).toBeNull()
+    expect(state.sending).toBe(false)
+  })
+
+  it('switching threads also drops the old thread send that returns late', async () => {
+    getLearningContext.mockResolvedValue({ goal: null, material: null, stamp: STAMP })
+    listMessages.mockResolvedValue(page([]))
+    const pending = deferred<RunView>()
+    createRun.mockReturnValueOnce(pending.promise)
+    const store = createAgentSessionStore()
+    await store.bindStudyThread({ studyThreadId: 'th_old', conversationId: 'conv_old' })
+
+    const sending = store.send('旧线程的问题')
+    await store.bindStudyThread({ studyThreadId: 'th_new', conversationId: 'conv_new' })
+    pending.resolve(runView({ runId: 'run_old', conversationId: 'conv_old' }))
+
+    expect(await sending).toBe(false)
+    const state = store.getSnapshot()
+    expect(state.context.selection.studyThreadId).toBe('th_new')
+    expect(state.conversationId).toBe('conv_new')
+    expect(state.run).toBeNull()
+  })
+
+  it('explicitly returning to the thread restores its conversation, artifacts and preview', async () => {
+    getLearningContext.mockResolvedValue({ goal: null, material: null, stamp: STAMP })
+    listMessages.mockResolvedValue(page([message({ conversationId: 'conv_52' })]))
+    listConversationArtifacts.mockResolvedValue([artifactRef('thread-art')])
+    const store = createAgentSessionStore()
+    await store.bindStudyThread({ studyThreadId: 'th_52', conversationId: 'conv_52' })
+    store.releaseStudyThread(null)
+    expect(store.getSnapshot().messages).toEqual([])
+    expect(store.getSnapshot().artifactIds).toEqual([])
+
+    await store.bindStudyThread({ studyThreadId: 'th_52', conversationId: 'conv_52' })
+
+    expect(store.getSnapshot().context.selection.studyThreadId).toBe('th_52')
+    expect(store.getSnapshot().conversationId).toBe('conv_52')
+    expect(store.getSnapshot().messages.map((item) => item.content)).toContain('二分查找每次把区间折半。')
+    expect(store.getSnapshot().artifactIds).toContain('thread-art')
+    store.detach('panel-closed')
+  })
+})

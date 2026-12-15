@@ -188,7 +188,11 @@ def render_prompt(
     goal = _mapping(learning_context, "goal") if learning_context else None
     material = _mapping(learning_context, "material") if learning_context else None
     thread = _mapping(learning_context, "thread") if learning_context else None
-    if goal is None and material is None and thread is None:
+    learning_state = (
+        _mapping(learning_context, "learningState") if learning_context else None
+    )
+    has_selection = goal is not None or material is not None or thread is not None
+    if not has_selection and learning_state is None:
         sections.append(NO_CONTEXT_NOTE)
     else:
         sections.append(DATA_NOTICE)

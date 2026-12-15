@@ -258,3 +258,118 @@ it('等待路由线程绑定时也不提供可能写进普通工作台的预设�
   expect(agentSession.getDraft()).toBe('')
   expect(agent.createRun).not.toHaveBeenCalled()
 })
+
+it('today opens in global scope without a left thread history, and returning to the thread restores it', async () => {
+  const THREAD_CONVERSATION = 'conv_52'
+  const GLOBAL_STAMP = { snapshotAt: '2026-12-15T00:00:00Z', contextFingerprint: 'global-ctx' }
+  const threadPreview = {
+    goal: null, material: null,
+    thread: {
+      id: 'th_52', revision: 2, updatedAt: null, conversationId: THREAD_CONVERSATION,
+      title: '5.2 TCP 连接管理', problemStatement: null, checkpointSummary: null, nextAction: null,
+      sourceState: 'absent', source: null, noteId: null, noteState: 'missing', note: null,
+      checkpoints: [], omittedCheckpoints: 0, checkpointLimit: 4,
+    },
+    stamp: { snapshotAt: '2026-12-15T00:00:00Z', threadRevision: 2 },
+  }
+  const threadMessage = {
+    id: 'msg_52', conversationId: THREAD_CONVERSATION, seq: 1, role: 'assistant',
+    content: '5.2 线程的旧回答', refs: [{ kind: 'agent_run', runId: 'run_52', state: 'completed' }],
+    createdAt: '2026-12-15T00:00:00Z',
+  }
+  getLearningContext.mockImplementation(async (selection) => selection.scope === 'global'
+    ? { goal: null, material: null, thread: null, learningState: { observed: { scope: { kind: 'global' } } }, stamp: GLOBAL_STAMP }
+    : threadPreview as never)
+  vi.mocked(agent.listMessages).mockImplementation(async (conversationId) => ({
+    conversationId,
+    messages: conversationId === THREAD_CONVERSATION ? [threadMessage] : [],
+    nextCursor: 1, hasMore: false,
+  }))
+  vi.mocked(agent.listConversationArtifacts).mockImplementation(async (conversationId) =>
+    conversationId === THREAD_CONVERSATION ? [{ artifactId: 'thread-card' }] : [])
+  await agentSession.bindStudyThread({ studyThreadId: 'th_52', conversationId: THREAD_CONVERSATION })
+
+  renderDock('/threads/th_52')
+  act(() => openAgentAndFocus())
+  expect(await screen.findByTestId('agent-artifact-anchor-1')).toHaveAttribute('data-artifact-id', 'thread-card')
+
+  await act(async () => navigateTo('/'))
+  await waitFor(() => expect(boundThreadId()).toBeNull())
+  expect(agentSession.getSnapshot().conversationId).toBeNull()
+  expect(agentSession.getSnapshot().messages).toEqual([])
+  expect(agentSession.getSnapshot().artifactIds).toEqual([])
+  expect(screen.queryByText('5.2 线程的旧回答')).not.toBeInTheDocument()
+  await waitFor(() => expect(
+    screen.getByTestId('agent-context-badge'),
+  ).toHaveTextContent('全局学习导航'))
+  expect(screen.getByTestId('agent-global-scope')).toBeInTheDocument()
+  await waitFor(() => expect(getLearningContext).toHaveBeenCalledWith(
+    expect.objectContaining({ scope: 'global' }), expect.anything(),
+  ))
+
+  vi.mocked(agent.createRun).mockResolvedValue({
+    runId: 'run_global', conversationId: 'conv_global', state: 'completed', runtimeKind: 'dsh',
+    finishReason: 'completed', errorCode: null, errorMessage: null, httpStatus: null,
+    providerCode: null, lastSeq: 0, createdAt: '2026-12-15T00:00:00Z',
+    updatedAt: '2026-12-15T00:00:01Z',
+  } as never)
+  const input = await screen.findByRole('textbox', { name: '给教练的消息' })
+  await waitFor(() => expect(input).toBeEnabled())
+  fireEvent.change(input, { target: { value: '下一步学什么' } })
+  await waitFor(() => expect(screen.getByRole('button', { name: '发送' })).toBeEnabled())
+  fireEvent.click(screen.getByRole('button', { name: '发送' }))
+  await waitFor(() => expect(agent.createRun).toHaveBeenCalledTimes(1))
+  const payload = vi.mocked(agent.createRun).mock.calls[0]![0]
+  expect(payload.conversationId).toBeUndefined()
+  expect(payload.context).toMatchObject({ scope: 'global', ...GLOBAL_STAMP })
+  expect(payload.context).not.toHaveProperty('studyThreadId')
+
+  // 显式回到原线程：恢复该线程原有对话、作品与预览（不是重新绑定到全局）。
+  await act(async () => navigateTo('/threads/th_52'))
+  await act(() => agentSession.bindStudyThread({ studyThreadId: 'th_52', conversationId: THREAD_CONVERSATION }))
+  expect(agentSession.getSnapshot().conversationId).toBe(THREAD_CONVERSATION)
+  expect(agentSession.getSnapshot().messages.map((item) => item.content)).toContain('5.2 线程的旧回答')
+  expect(agentSession.getSnapshot().artifactIds).toContain('thread-card')
+  expect(await screen.findByTestId('agent-artifact-anchor-1')).toHaveAttribute('data-artifact-id', 'thread-card')
+  expect(agent.createRun).toHaveBeenCalledTimes(1)
+})
+
+it('settings unmount releases a thread binding and its history before Today re-enters global scope', async () => {
+  const THREAD_CONVERSATION = 'conv_52_settings'
+  getLearningContext.mockImplementation(async (selection) => selection.scope === 'global'
+    ? { goal: null, material: null, thread: null, learningState: { observed: { scope: { kind: 'global' } } }, stamp: { snapshotAt: '2026-12-15T00:00:00Z', contextFingerprint: 'global-ctx' } }
+    : {
+        goal: null, material: null,
+        thread: {
+          id: 'th_52', revision: 1, updatedAt: null, conversationId: THREAD_CONVERSATION,
+          title: '5.2 TCP', problemStatement: null, checkpointSummary: null, nextAction: null,
+          sourceState: 'absent', source: null, noteId: null, noteState: 'missing', note: null,
+          checkpoints: [], omittedCheckpoints: 0, checkpointLimit: 4,
+        },
+        stamp: { snapshotAt: '2026-12-15T00:00:00Z', threadRevision: 1 },
+      } as never)
+  vi.mocked(agent.listMessages).mockImplementation(async (conversationId) => ({
+    conversationId,
+    messages: conversationId === THREAD_CONVERSATION
+      ? [{ id: 'm52', conversationId, seq: 1, role: 'assistant', content: '线程旧历史', refs: [], createdAt: null }]
+      : [],
+    nextCursor: 1, hasMore: false,
+  }))
+  await agentSession.bindStudyThread({ studyThreadId: 'th_52', conversationId: THREAD_CONVERSATION })
+  renderDock('/threads/th_52')
+  act(() => openAgentAndFocus())
+  expect(await screen.findByText('线程旧历史')).toBeInTheDocument()
+
+  await act(async () => navigateTo('/settings'))
+  await waitFor(() => expect(screen.queryByTestId('agent-panel-header')).not.toBeInTheDocument())
+  expect(boundThreadId()).toBeNull()
+  expect(agentSession.getSnapshot().conversationId).toBeNull()
+  expect(agentSession.getSnapshot().messages).toEqual([])
+  expect(localStorage.getItem(AGENT_SESSION_STORAGE_KEY)).toBeNull()
+
+  await act(async () => navigateTo('/'))
+  await waitFor(() => expect(screen.getByTestId('agent-context-badge')).toHaveTextContent('全局学习导航'))
+  expect(screen.queryByText('线程旧历史')).not.toBeInTheDocument()
+  expect(agentSession.getSnapshot().context.selection.studyThreadId ?? null).toBeNull()
+  expect(agent.createRun).not.toHaveBeenCalled()
+})
