@@ -25,6 +25,8 @@ from app.services.agent.learning_context import (
     ThreadContext,
 )
 from app.services.agent.policy_snapshot import (
+    ATTEMPT_DETAIL_TOOL,
+    ATTEMPT_SEARCH_TOOL,
     THREAD_PRACTICE_TOOL,
     UNIT_READ_TOOL,
     AuthorizedReadScope,
@@ -138,9 +140,12 @@ def test_snapshot_scope_kinds_round_trip_and_catalog_exposure_agrees() -> None:
         )
         assert snapshot.allowed_tools == decisions
         assert snapshot.allowed_tools <= frozenset(catalog.names())
-    assert global_snapshot.allowed_tools == frozenset()
-    assert local_material.allowed_tools == frozenset({UNIT_READ_TOOL})
-    assert local_thread.allowed_tools == frozenset({THREAD_PRACTICE_TOOL})
+    attempt_tools = frozenset({ATTEMPT_SEARCH_TOOL, ATTEMPT_DETAIL_TOOL})
+    assert global_snapshot.allowed_tools == attempt_tools
+    assert local_material.allowed_tools == frozenset({UNIT_READ_TOOL, *attempt_tools})
+    assert local_thread.allowed_tools == frozenset(
+        {THREAD_PRACTICE_TOOL, *attempt_tools}
+    )
     assert none_snapshot.allowed_tools == frozenset()
 
 

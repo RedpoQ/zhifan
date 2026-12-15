@@ -278,8 +278,14 @@ def test_dsh_policy_exposes_only_the_authorized_unit(tmp_path: Path) -> None:
             "arguments": {"documentId": "doc-a", "unitId": "unit-a"},
         })
 
-    assert mcp.policy.allowed_tools == frozenset({"document.read_unit"})
-    assert [tool["name"] for tool in listed["result"]["tools"]] == ["document_read_unit"]
+    assert mcp.policy.allowed_tools == frozenset(
+        {"attempt.detail", "attempt.search", "document.read_unit"}
+    )
+    assert [tool["name"] for tool in listed["result"]["tools"]] == [
+        "attempt_detail",
+        "attempt_search",
+        "document_read_unit",
+    ]
     assert wrong["result"]["isError"] is True
     assert wrong["result"]["structuredContent"]["error"]["reason"] == ToolPolicyReason.OUTSIDE_READ_SCOPE.value
     assert allowed["result"]["isError"] is False
@@ -304,8 +310,12 @@ def test_dsh_policy_publishes_only_the_authorized_thread_practice_tool() -> None
         config = McpRunConfig(Path("unused.sqlite3"), mcp.run_id, mcp.policy, Path("ready.json"))
         restored = McpRunConfig.from_text(config.to_text())
 
-    assert mcp.policy.allowed_tools == frozenset({"study_thread.suggest_practice"})
+    assert mcp.policy.allowed_tools == frozenset(
+        {"attempt.detail", "attempt.search", "study_thread.suggest_practice"}
+    )
     assert [tool["name"] for tool in listed["result"]["tools"]] == [
+        "attempt_detail",
+        "attempt_search",
         "study_thread_suggest_practice",
     ]
     assert restored.policy.authorized_thread_id == "thread-a"
@@ -549,7 +559,9 @@ def test_run_config_round_trip_preserves_policy_and_material(tmp_path: Path) -> 
         config = McpRunConfig(tmp_path / "index.sqlite3", mcp.run_id, mcp.policy, tmp_path / "ready.json")
         restored = McpRunConfig.from_text(config.to_text())
     assert restored.run_id == mcp.run_id
-    assert restored.policy.allowed_tools == frozenset({"document.read_unit"})
+    assert restored.policy.allowed_tools == frozenset(
+        {"attempt.detail", "attempt.search", "document.read_unit"}
+    )
     assert restored.policy.authorized_material == material()
     assert exposed_name("document.read_unit") == "document_read_unit"
 

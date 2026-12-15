@@ -42,6 +42,17 @@ from app.services.agent.tools.spec import (
 #: "legal calls still work" cannot be forgotten.
 VALID_ARGUMENTS: dict[str, dict[str, object]] = {
     "activity.record_external": {"verbatim": "读了 45 分钟", "occurredAt": "2026-11-04"},
+    "attempt.detail": {"attemptId": "attempt-1"},
+    "attempt.search": {
+        "since": "2026-01-01T00:00:00+00:00",
+        "until": "2026-01-02T00:00:00+00:00",
+        "keyword": "二分",
+        "threadId": "thread-1",
+        "documentId": "doc-1",
+        "learningUnitId": "unit-1",
+        "limit": 10,
+        "offset": 0,
+    },
     "artifact.create": {
         "title": "二分查找",
         "blocks": [{"id": "el_1", "component": "hint", "props": {"summary": "s"}}],
