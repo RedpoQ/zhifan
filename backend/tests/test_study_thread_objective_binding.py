@@ -162,7 +162,11 @@ def test_an_older_version_stays_readable_by_its_url_after_rebinding(
     for text in (FROZEN_TEXT, WRONG_TEXT):
         answered = api.post(
             f"/api/questions/{question_id}/answer",
-            json={"answer": text, "idempotencyKey": f"answer-{text[:4]}"},
+            json={
+                "answer": text,
+                "idempotencyKey": f"answer-{text[:4]}",
+                "hintUsed": False,
+            },
         )
         assert answered.status_code == 200, answered.text
     before = api.get(f"/api/objectives/{first_version}/evidence").json()["records"]
