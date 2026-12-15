@@ -38,7 +38,11 @@ from app.services import (
     note_service,
     review_session_service,
 )
-from app.services.agent import recent_attempt_facts, thread_submission
+from app.services.agent import (
+    objective_evidence_projection,
+    recent_attempt_facts,
+    thread_submission,
+)
 from app.services.agent.recent_attempt_facts import AttemptRef
 from app.services.hint_state_projection import review_hint_state
 from app.storage import (
@@ -205,6 +209,16 @@ def resolve_learning_state(
         "source": "goal_progress_service.read_goal_progress; review_session_service; note_service; storage.repositories.list_current_weakness_items",
         "timestamp": now,
     }
+    thread_objective_version_id = (
+        None if thread is None else thread.objective_version_id
+    )
+    observed["objectiveEvidence"] = (
+        objective_evidence_projection.project_objective_evidence(
+            db_path=db_path,
+            objective_version_id=thread_objective_version_id,
+            as_of=now,
+        )
+    )
     if goal is not None:
         observed["activityCompletion"] = (
             progress_facts.get("activityCompletion")
