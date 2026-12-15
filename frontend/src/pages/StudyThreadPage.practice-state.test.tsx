@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -9,7 +9,11 @@ import {
   getLearningContext,
   listMessages,
 } from '@/lib/clients/agent'
-import { getUnitExplanation } from '@/lib/clients/artifacts'
+import {
+  generateUnitExplanation,
+  getUnitExplanation,
+  type UnitExplainerResponse,
+} from '@/lib/clients/artifacts'
 import {
   getObjectiveClaimProfile,
   getObjectiveEvidence,
@@ -163,9 +167,44 @@ function noMaterialBundle(options: { explainerReady: boolean }): StudyThreadBund
   return bundle
 }
 
-function renderThread() {
+/** 生成的讲解响应：#782 的无资料模式，交互 HTML 正文。 */
+function generatedExplainerResponse(summary: string): UnitExplainerResponse {
+  return {
+    status: 'generated',
+    complexity: 'interactive',
+    provenance: 'model',
+    materialScope: 'none',
+    artifact: {
+      artifactId: 'art_generated_782',
+      kind: 'lesson',
+      title: '本节精讲',
+      rendererKind: 'interactive_html',
+      schemaVersion: 1,
+      catalogVersion: 1,
+      raw: '',
+      document: {
+        kind: 'interactive_html',
+        complexity: 'interactive',
+        materialScope: 'none',
+        title: '本节精讲',
+        summaryMarkdown: summary,
+        html: '<!doctype html><html><body><p>dns</p></body></html>',
+        fallbackBlocks: [],
+        provenance: 'model',
+      },
+      sources: [],
+      ephemeral: false,
+      revision: 1,
+      runId: null,
+      createdAt: '2026-01-01T00:00:00+00:00',
+      updatedAt: '2026-01-01T00:00:00+00:00',
+    },
+  } as UnitExplainerResponse
+}
+
+function renderThread(tab: 'explainer' | 'challenge' = 'challenge') {
   return render(
-    <MemoryRouter initialEntries={[`/threads/${THREAD_ID}?tab=challenge`]}>
+    <MemoryRouter initialEntries={[`/threads/${THREAD_ID}?tab=${tab}`]}>
       <Routes>
         <Route path="/threads/:threadId" element={<StudyThreadPage />} />
       </Routes>
@@ -175,6 +214,8 @@ function renderThread() {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  getBundleMock.mockReset()
+  vi.mocked(generateUnitExplanation).mockReset()
   localStorage.clear()
   resetChromeLayout()
   studyThreadDraftStore.resetForTests()
@@ -312,5 +353,70 @@ describe('无资料线程的练习入口（#782）', () => {
     await waitFor(() =>
       expect(threadWorkbenchBridge.getSnapshot().challengePromptBody).toBeNull(),
     )
+  })
+
+  it('生成讲解后刷新 bundle，不重挂载切到巩固测验就能进入普通练习', async () => {
+    let generated = false
+    // 第一次读取（挂载）没有讲解；生成成功后重读才带上 explainerState。
+    getBundleMock.mockImplementation(async () =>
+      noMaterialBundle({ explainerReady: generated }),
+    )
+    vi.mocked(generateUnitExplanation).mockImplementation(async () => {
+      generated = true
+      return generatedExplainerResponse('新生成的讲解')
+    })
+    getPackMock.mockResolvedValue({
+      threadId: THREAD_ID,
+      unitId: null,
+      status: 'missing',
+      pack: null,
+      reason: 'not_generated',
+      submissions: {},
+    })
+
+    renderThread('explainer')
+
+    const generate = await screen.findByRole('button', { name: '生成本节讲解' })
+    const bundleReadsBefore = getBundleMock.mock.calls.length
+    fireEvent.click(generate)
+
+    expect(await screen.findByText('新生成的讲解')).toBeInTheDocument()
+    // 生成成功后页面重读 bundle：explainerState 才会从空变成 ready。
+    await waitFor(() =>
+      expect(getBundleMock.mock.calls.length).toBeGreaterThan(bundleReadsBefore),
+    )
+
+    // 不重挂载，直接切「巩固测验」：题包窗格挂上，不再提示要去能力目标。
+    fireEvent.click(screen.getByTestId('workbench-view-quiz'))
+    expect(
+      await screen.findByRole('button', { name: /生成本节练习/ }),
+    ).toBeInTheDocument()
+    expect(screen.queryByTestId('practice-pack-needs-source')).not.toBeInTheDocument()
+  })
+
+  it('生成后刷新 bundle 失败，不抹掉已生成的讲解', async () => {
+    let bundleReads = 0
+    getBundleMock.mockImplementation(async () => {
+      bundleReads += 1
+      if (bundleReads > 1) throw new Error('刷新线程失败')
+      return noMaterialBundle({ explainerReady: false })
+    })
+    vi.mocked(generateUnitExplanation).mockResolvedValue(
+      generatedExplainerResponse('新生成的讲解'),
+    )
+
+    renderThread('explainer')
+
+    const generate = await screen.findByRole('button', { name: '生成本节讲解' })
+    fireEvent.click(generate)
+
+    // 刷新确实发生了并且失败了：不落入 failExplainer，状态仍是已就绪。
+    await waitFor(() => expect(bundleReads).toBeGreaterThan(1))
+    await waitFor(() => {
+      const explain = paneContentStore.read(THREAD_ID).explain
+      expect(explain.phase).toBe('ready')
+      expect(explain.failure).toBeNull()
+      expect(explain.explainer?.artifact.document.summaryMarkdown).toBe('新生成的讲解')
+    })
   })
 })
