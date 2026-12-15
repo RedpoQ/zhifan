@@ -231,6 +231,7 @@ def test_recent_attempt_carries_question_answer_verdict_hint_time_and_unit(
 def test_verdict_wording_is_projected_at_read_time_without_write_back(
     db_path: Path,
 ) -> None:
+    """A historical multi-select sentence is read as the criterion's wording."""
     units = recall_fixtures.seed_document(db_path, unit_count=1)
     with database.get_connection(db_path) as conn:
         insert_question(
@@ -256,8 +257,6 @@ def test_verdict_wording_is_projected_at_read_time_without_write_back(
         )
         conn.commit()
     submit_answer("q-choice", "不在同一网段", db_path=db_path)
-    # A historical single-choice row stored the multi-select sentence; the
-    # projection must quote it as the criterion's own wording (#796).
     with database.get_connection(db_path) as conn:
         conn.execute(
             "UPDATE answer_attempts SET missing_points_json = ?, error_reason = ?"
@@ -291,6 +290,7 @@ def recall_fixtures_legacy_point() -> str:
 def test_hint_state_keeps_three_ways_and_unknown_never_becomes_false(
     db_path: Path,
 ) -> None:
+    """Three recorded states stay apart; an unrecorded hint is never false."""
     units = recall_fixtures.seed_document(db_path, unit_count=1)
     for qid in ("q-hint-none", "q-hint-shown", "q-hint-unknown"):
         _seed_judgment_question(db_path, units[0], qid, STEM_A)
@@ -313,7 +313,6 @@ def test_hint_state_keeps_three_ways_and_unknown_never_becomes_false(
     assert unknown["hintState"]["reason"] == "value_not_recorded"
     assert unknown["hintState"]["source"] == "workbench"
     assert unknown["hintState"]["scope"]["kind"] == "workbench_attempt"
-    # An unrecorded hint is never carried as a false boolean.
     assert "hintUsed" not in unknown
     assert "hintUsed" not in json.dumps(unknown, ensure_ascii=False)
 
@@ -483,6 +482,7 @@ def test_correct_answer_after_wrong_stays_visible_in_the_same_group(
 def test_practice_pack_group_hint_reaches_later_attempt_and_thread_link(
     db_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """The pack's group-scoped hint reaches a later item, and receipts link the thread."""
     units = recall_fixtures.seed_document(db_path, unit_count=1)
 
     def fake_pack(snapshot, *, focus_hint=None, retry_feedback=None, conversation_id=None):
@@ -504,8 +504,6 @@ def test_practice_pack_group_hint_reaches_later_attempt_and_thread_link(
         hint_used=True,
     )
     assert first_result["hintUsed"] is True
-    # The pack hint is group-scoped: the later item inherits "shown" even though
-    # its own submission passed no hint flag.
     second_result = study_thread_service.submit_practice_pack_item(
         thread["id"],
         second["itemId"],

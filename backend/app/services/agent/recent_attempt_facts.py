@@ -37,11 +37,8 @@ from app.services.answer_service import HINT_ONLY_PROVENANCE
 from app.services.hint_state_projection import answer_attempt_hint_state
 from app.storage import activity_repository, repositories as storage_repositories
 
-#: Question text and the learner's own words are bounded; the cut is stated in
-#: the value and flagged, so a coach never reads an excerpt as the whole text.
 MAX_RECENT_ATTEMPT_STEM_CHARS = 240
 MAX_RECENT_ATTEMPT_ANSWER_CHARS = 240
-#: Recorded context limitations quoted per item (the list is short by design).
 MAX_RECENT_ATTEMPT_LIMITATIONS = 4
 ANSWER_TRUNCATION_MARK = "…（作答已截断）"
 STEM_TRUNCATION_MARK = thread_submission.PROMPT_TRUNCATION_MARK

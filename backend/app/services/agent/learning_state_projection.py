@@ -80,17 +80,10 @@ ACTIVE_CHALLENGE_SOURCE = (
 MAX_ACTIVE_STEM_CHARS = thread_submission.MAX_SUBMISSION_PROMPT_CHARS
 STEM_TRUNCATION_MARK = thread_submission.PROMPT_TRUNCATION_MARK
 RECENT_ATTEMPT_RESULTS = ("correct", "partial", "wrong", "unknown")
-#: One item now carries the question, the learner's own text, the read-time
-#: verdict wording and the three-way hint state, so the character bound is
-#: larger; the item count bound is unchanged and omission is still stated.
 MAX_RECENT_ATTEMPT_CHARS = 6_400
 MAX_RECENT_ATTEMPT_ITEMS = 5
-#: The group-level states a queried snapshot can be in. ``not_provided`` stays
-#: its own shape (see ``resolve_learning_state``): "not queried" is a different
-#: fact from "queried and there are no records".
 RECENT_ATTEMPT_RECORDS = "records"
 RECENT_ATTEMPT_NO_RECORDS = "no_records"
-#: A thread's consecutive wrong answers are surface facts, not a concept claim.
 CONCEPT_ATTRIBUTION_SOURCE = (
     "app.services.agent.learning_state_projection (no concept attribution)"
 )
@@ -410,6 +403,14 @@ def _attempt_group(
     label: str,
     max_items: int,
 ) -> dict[str, object]:
+    """One bounded recent-attempt group with its honest state.
+
+    ``state`` separates a queried group with records (``records``) from a queried
+    group that found none (``no_records``); a group that was never queried keeps
+    the caller's ``not_provided`` shape. ``conceptAttribution`` stays ``unknown``
+    because a run of wrong answers in one thread carries question, stem and unit
+    differences that this projection quotes rather than judges.
+    """
     items.sort(
         key=lambda item: (
             str(item.get("occurredAt") or ""),
@@ -427,9 +428,6 @@ def _attempt_group(
         "count": len(visible_window),
         "countComplete": not full,
         "resultCounts": _result_counts(visible_window),
-        # A run of wrong answers inside one thread keeps its question, stem and
-        # learning-unit differences on each item; what it does *not* carry is a
-        # concept conclusion, because this projection owns none.
         "conceptAttribution": {
             "state": "unknown",
             "reason": SAME_THREAD_WRONG_IS_NOT_SAME_CONCEPT,
