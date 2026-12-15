@@ -563,7 +563,7 @@ def submit_answer_in_connection(
         return None
     # ``hint_used`` participates: a hint-assisted submission is different
     # evidence from an independent one, so it must not replay as the same key.
-    fingerprint = submission_fingerprint(user_answer, payload, action, hint_used is True, review_context)
+    fingerprint = submission_fingerprint(user_answer, payload, action, hint_used, review_context)
     if idempotency_key is not None:
         # Replay is a read of an already-committed fact: it runs before the
         # answerability check so a retry still gets its original result after the

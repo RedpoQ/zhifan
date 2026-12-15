@@ -31,6 +31,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from app.models.choice_criterion import display_verdict_texts
+from app.models.hint_state import hint_state_flag
 from app.services import (
     goal_intent_service,
     goal_progress_service,
@@ -244,6 +245,12 @@ def resolve_learning_state(
         next_scheduled = {"state": NOT_PROVIDED, "reason": "schedule_window_full"}
     else:
         next_scheduled = None
+    last_hint_state = None if latest_answer is None else review_hint_state(
+        latest_answer,
+        session_id=latest_answer.get("sessionId"),
+        prompt_id=latest_answer.get("promptId"),
+        response_id=latest_answer.get("id"),
+    )
     review = {
         "source": "review_session_service.list_schedules/get_session",
         "timestamp": now,
@@ -260,16 +267,11 @@ def resolve_learning_state(
         # separate hint rows and re-reading them here would give this projection a
         # second source for one number.
         "lastAnswerHintUsed": None if latest_answer is None else {
-            "value": bool(latest_answer["hintUsed"]),
+            "value": hint_state_flag(last_hint_state),
             "timestamp": latest_answer.get("occurredAt"),
             "source": "review_session_service.get_session",
         },
-        "lastAnswerHintState": None if latest_answer is None else review_hint_state(
-            latest_answer,
-            session_id=latest_answer.get("sessionId"),
-            prompt_id=latest_answer.get("promptId"),
-            response_id=latest_answer.get("id"),
-        ),
+        "lastAnswerHintState": last_hint_state,
         "nextScheduledAt": next_scheduled,
         "schedules": _bounded_records([
             {**row, "source": "review_session_service.list_schedules", "timestamp": row.get("updatedAt") or row.get("createdAt")}

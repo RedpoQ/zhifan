@@ -39,8 +39,10 @@ from app.services import (
     recall_service,
     review_session_service,
     study_thread_coach_review,
+    study_thread_coaching,
     study_thread_service,
 )
+from app.services.agent import global_learning_state
 from app.services.hint_state_projection import (
     challenge_hint_state,
     openui_card_hint_state,
@@ -58,6 +60,7 @@ from app.storage.repositories import (
     insert_learning_unit,
     insert_question,
 )
+from app.storage.activity_repository import insert_learning_observation
 from app.storage.study_thread_repository import insert_receipt
 from tests.test_study_thread_practice_pack import (
     RAW_PACK,
@@ -705,3 +708,309 @@ def test_api_omitted_hint_used_is_unknown_explicit_false_is_not_recorded_and_tru
         )
         assert response.status_code == 200, response.text
         assert response.json()["hintState"]["state"] == expected[label]
+
+
+def _api_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[TestClient, Path]:
+    data_dir = tmp_path / "data"
+    api_db = data_dir / "index" / "zhifan.sqlite3"
+    monkeypatch.setattr(database, "get_default_data_dir", lambda: data_dir)
+    monkeypatch.setattr(database, "get_default_database_path", lambda: api_db)
+    database.init_database(api_db)
+    return TestClient(app), api_db
+
+
+def test_pack_group_hint_shown_derives_later_api_submission_without_retroactive_change(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, api_db = _api_env(tmp_path, monkeypatch)
+    source = _seed_source(api_db)
+    _fake_pack_generator(monkeypatch)
+
+    def create_and_start(key: str) -> tuple[str, dict]:
+        thread = study_thread_service.create_thread(
+            db_path=api_db,
+            problem_statement=f"题包 {key}",
+            idempotency_key=f"thread-{key}",
+            source=source,
+        )["bundle"]["thread"]
+        generated = client.post(
+            f"/api/study-threads/{thread['id']}/practice-pack", json={}
+        )
+        assert generated.status_code == 200, generated.text
+        return thread["id"], generated.json()["pack"]
+
+    thread_id, pack = create_and_start("forward")
+    first, second = pack["items"][0], pack["items"][1]
+    first_response = client.post(
+        f"/api/study-threads/{thread_id}/practice-pack/items/{first['itemId']}/submit",
+        json={"idempotencyKey": "fwd-1", "selectedKey": "false", "hintUsed": True},
+    )
+    assert first_response.status_code == 200, first_response.text
+    assert first_response.json()["hintState"]["state"] == HINT_STATE_SHOWN
+    second_response = client.post(
+        f"/api/study-threads/{thread_id}/practice-pack/items/{second['itemId']}/submit",
+        json={"idempotencyKey": "fwd-2", "selectedKey": "A"},
+    )
+    assert second_response.status_code == 200, second_response.text
+    assert second_response.json()["hintState"]["state"] == HINT_STATE_SHOWN
+
+    reverse_id, reverse_pack = create_and_start("reverse")
+    first, second = reverse_pack["items"][0], reverse_pack["items"][1]
+    earlier = client.post(
+        f"/api/study-threads/{reverse_id}/practice-pack/items/{first['itemId']}/submit",
+        json={"idempotencyKey": "rev-1", "selectedKey": "false"},
+    )
+    assert earlier.status_code == 200, earlier.text
+    assert earlier.json()["hintState"]["state"] == HINT_STATE_UNKNOWN
+    later = client.post(
+        f"/api/study-threads/{reverse_id}/practice-pack/items/{second['itemId']}/submit",
+        json={"idempotencyKey": "rev-2", "selectedKey": "A", "hintUsed": True},
+    )
+    assert later.status_code == 200, later.text
+    assert later.json()["hintState"]["state"] == HINT_STATE_SHOWN
+    listed = client.get(f"/api/study-threads/{reverse_id}/practice-pack")
+    assert listed.status_code == 200, listed.text
+    stored = listed.json()["submissions"]
+    assert stored[first["itemId"]]["hintState"]["state"] == HINT_STATE_UNKNOWN
+    assert stored[second["itemId"]]["hintState"]["state"] == HINT_STATE_SHOWN
+
+
+def test_idempotency_keys_distinguish_omitted_from_explicit_false(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, api_db = _api_env(tmp_path, monkeypatch)
+    source = _seed_source(api_db)
+    _fake_pack_generator(monkeypatch)
+
+    activity = client.post(
+        "/api/activities",
+        json={
+            "activityKind": "practice",
+            "title": "练习",
+            "resources": [{"kind": "document", "id": "doc-1"}],
+        },
+    ).json()
+    observation_url = f"/api/activities/{activity['id']}/observations"
+    observation_body = {
+        "resourceRef": {"kind": "document", "id": "doc-1"},
+        "sourceType": "app_observed",
+        "method": "manual_answer",
+        "dedupeKey": "hint-omitted-vs-false",
+        "body": "回答",
+    }
+    assert client.post(observation_url, json=observation_body).status_code == 200
+    conflict = client.post(observation_url, json={**observation_body, "hintUsed": False})
+    assert conflict.status_code == 409, conflict.text
+    assert conflict.json()["detail"]["code"] == "IDEMPOTENCY_CONFLICT"
+
+    session = client.post(
+        "/api/review-sessions",
+        json={"scopeKind": "concept", "scope": {"conceptId": "c-key"}},
+    ).json()["session"]
+    client.post(
+        f"/api/review-sessions/{session['id']}/activate",
+        json={"expectedRevision": session["revision"]},
+    )
+    response_url = f"/api/review-sessions/{session['id']}/responses"
+    response_body = {
+        "body": "复习回答",
+        "dedupeKey": "review-omitted-vs-false",
+    }
+    assert client.post(response_url, json=response_body).status_code == 200
+    conflict = client.post(response_url, json={**response_body, "hintUsed": False})
+    assert conflict.status_code == 409, conflict.text
+    assert conflict.json()["detail"]["code"] == "IDEMPOTENCY_CONFLICT"
+
+    with closing(database.get_connection(api_db)) as conn:
+        insert_question(
+            conn,
+            id="q-key-conflict",
+            learning_unit_id="unit-1",
+            type="concept_recall",
+            stem="请写出标准答案。",
+            answer="标准答案",
+            explanation="",
+            source_refs_json="[]",
+            difficulty=None,
+            created_at=T,
+        )
+        conn.commit()
+    answer_body = {"answer": "标准答案", "idempotencyKey": "answer-omitted-vs-false"}
+    assert client.post("/api/questions/q-key-conflict/answer", json=answer_body).status_code == 200
+    conflict = client.post(
+        "/api/questions/q-key-conflict/answer",
+        json={**answer_body, "hintUsed": False},
+    )
+    assert conflict.status_code == 409, conflict.text
+    assert conflict.json()["detail"]["code"] == "IDEMPOTENCY_CONFLICT"
+
+    thread = study_thread_service.create_thread(
+        db_path=api_db,
+        problem_statement="题包冲突",
+        idempotency_key="thread-key-conflict",
+        source=source,
+    )["bundle"]["thread"]
+    generated = client.post(
+        f"/api/study-threads/{thread['id']}/practice-pack", json={}
+    ).json()["pack"]
+    item = generated["items"][0]
+    submit_url = (
+        f"/api/study-threads/{thread['id']}/practice-pack/items/{item['itemId']}/submit"
+    )
+    submit_body = {"idempotencyKey": "pack-omitted-vs-false", "selectedKey": "false"}
+    assert client.post(submit_url, json=submit_body).status_code == 200
+    conflict = client.post(submit_url, json={**submit_body, "hintUsed": False})
+    assert conflict.status_code == 409, conflict.text
+    assert conflict.json()["detail"]["code"] == "IDEMPOTENCY_CONFLICT"
+
+
+def test_short_answer_pack_keeps_hint_state_and_creates_no_hint_weakness(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = _seed_source(db_path)
+    pack_reply = {
+        "hint": "先回想定义。",
+        "items": [
+            {
+                "kind": "single_choice",
+                "prompt": "图 3 的箭头指向哪一边？",
+                "options": [
+                    {"key": "A", "label": "从甲到乙", "isCorrect": True,
+                     "explanation": "原文写甲到乙。"},
+                    {"key": "B", "label": "从乙到甲", "isCorrect": False,
+                     "explanation": "方向相反。"},
+                ],
+            },
+            {
+                "kind": "short_answer",
+                "prompt": "用自己的话说明图 3 的因果链为什么不能颠倒。",
+                "answer": "因为甲先发生，乙是结果。",
+            },
+        ],
+    }
+    monkeypatch.setattr(
+        study_thread_service,
+        "_pack_model_generation",
+        lambda snapshot, *, focus_hint=None, retry_feedback=None, conversation_id=None: json.loads(
+            json.dumps(pack_reply)
+        ),
+    )
+    for key, hint_used, expected in (
+        ("short-omitted", None, HINT_STATE_UNKNOWN),
+        ("short-shown", True, HINT_STATE_SHOWN),
+        ("short-false", False, HINT_STATE_NOT_RECORDED),
+    ):
+        thread = _create_thread(db_path, key=f"thread-{key}", source=source)
+        generated = study_thread_service.generate_structured_practice_pack(
+            thread["id"], db_path=db_path
+        )["pack"]
+        item = next(entry for entry in generated["items"] if entry["kind"] == "short_answer")
+        kwargs = {} if hint_used is None else {"hint_used": hint_used}
+        result = study_thread_service.submit_practice_pack_item(
+            thread["id"],
+            item["itemId"],
+            db_path=db_path,
+            idempotency_key=f"submit-{key}",
+            text="因为甲先发生，乙是结果。",
+            **kwargs,
+        )
+        assert result["hintState"]["state"] == expected
+        assert result["weaknessItemId"] is None
+
+
+def test_legacy_observation_row_projects_unknown_even_when_boolean_is_one(
+    db_path: Path,
+) -> None:
+    activity = activity_service.start_activity(
+        activity_kind="practice",
+        title="旧观察",
+        resources=[{"kind": "document", "id": "doc-1"}],
+        db_path=db_path,
+    )
+    with closing(database.get_connection(db_path)) as conn:
+        insert_learning_observation(
+            conn,
+            id="obs-legacy-openui",
+            activity_id=activity["id"],
+            resource_kind="document",
+            resource_id="doc-1",
+            source_type="app_observed",
+            method="openui_submission",
+            hint_used=True,
+            occurred_at=T,
+            observed_revision=None,
+            body="旧作答",
+            details_json=json.dumps({"componentId": "q1"}),
+            dedupe_key="legacy-openui-obs",
+            request_fingerprint="a" * 64,
+            supersedes_id=None,
+            created_at=T,
+        )
+        conn.commit()
+        row = conn.execute(
+            "SELECT * FROM learning_observations WHERE id = 'obs-legacy-openui'"
+        ).fetchone()
+    observation = activity_service.list_observations(activity["id"], db_path=db_path)[
+        "observations"
+    ][0]
+    assert observation["hintState"]["state"] == HINT_STATE_UNKNOWN
+    assert observation["hintUsed"] is None
+    from app.services.hint_state_projection import openui_card_observation_hint_state
+
+    card_state = openui_card_observation_hint_state(
+        row,
+        artifact_id="art-1",
+        revision=1,
+        component_id="q1",
+        observation_id="obs-legacy-openui",
+    )
+    assert card_state["state"] == HINT_STATE_UNKNOWN
+    assert card_state["source"] == HINT_SOURCE_OPENUI_CARD
+
+
+def test_unknown_hint_state_is_not_collapsed_in_coach_comment_or_global_state(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tests.test_agent_hint_condition import _goal_db, _review, _session
+
+    class RecordingClient:
+        output = "继续补充依据。"
+        sent: dict = {}
+
+        def answer_with_context(self, *, context: str, **_kwargs: object) -> str:
+            self.sent = json.loads(context)
+            return self.output
+
+    client = RecordingClient()
+    monkeypatch.setattr(
+        study_thread_coaching,
+        "require_client",
+        lambda **_kwargs: (client, "fixture"),
+    )
+    unknown_hint = {
+        "state": HINT_STATE_UNKNOWN,
+        "label": "未知",
+        "source": HINT_SOURCE_CHALLENGE,
+        "scope": {"kind": HINT_SCOPE_CHALLENGE_SUBMISSION},
+    }
+    study_thread_coaching.comment_on_response(
+        prompt_body="题面", answer_text="作答", hint_used=unknown_hint
+    )
+    assert client.sent["hintUsed"] is None
+    assert client.sent["hintState"]["state"] == HINT_STATE_UNKNOWN
+
+    db = _goal_db(tmp_path)
+    session = _session(db)
+    review_session_service.record_response(
+        session["id"], body="未提供字段的历史作答。", db_path=db
+    )
+    review = _review(db)
+    assert review["lastAnswerHintState"]["state"] == HINT_STATE_UNKNOWN
+    assert review["lastAnswerHintUsed"]["value"] is None
+    globals_state = global_learning_state.resolve_global_learning_state(
+        db_path=db, as_of="2026-01-02T00:00:00+00:00"
+    )
+    recent = globals_state["observed"]["review"]["recentResponses"]["items"][0]
+    assert recent["hintState"]["state"] == HINT_STATE_UNKNOWN
+    assert recent["hintUsed"] is None
+    assert globals_state["observed"]["review"]["lastAnswerHintUsed"]["value"] is None

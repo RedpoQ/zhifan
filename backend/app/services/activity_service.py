@@ -427,7 +427,7 @@ def record_observation_in_connection(
             "method": how,
             "occurredAt": occurred_at,
             "observedRevision": observed_revision,
-            "hintUsed": bool(hint_used),
+            "hintUsed": hint_used,
             "body": body,
             "details": detail_payload,
             "supersedesId": supersedes_id,

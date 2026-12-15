@@ -136,7 +136,7 @@ export function buildStudyThreadExplainerHtml(
                           : '应用内未记录提示（不等于完全独立）'
                       : sub.hintUsed
                         ? '作答前查看过提示'
-                        : '独立作答 · 未看提示'
+                        : '提示状态未知（旧记录未保存提示字段）'
                   }）</span>
                   ${optionsHtml}
                   ${paragraphs(sub.response.body, '')}

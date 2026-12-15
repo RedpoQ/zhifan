@@ -37,6 +37,15 @@ from app.services.retrieval_contract import DELIVERY_FACTS
 from app.storage.history import learner_observation
 
 
+def hint_fingerprint_fields(hint_used: bool | None) -> dict[str, object]:
+    """Hash fields keeping an omitted hint flag distinct from explicit false."""
+
+    fields: dict[str, object] = {"hintUsed": bool(hint_used)}
+    if hint_used is None:
+        fields["hintProvided"] = False
+    return fields
+
+
 def practice_pack_hint_state(
     receipt: object,
     *,
@@ -221,9 +230,48 @@ def openui_card_hint_state(
         "componentId": component_id,
         "observationId": observation_id,
     }
+    if isinstance(observation, Mapping) and observation.get("hintRecorded") is False:
+        return hint_state_view(
+            HINT_STATE_UNKNOWN,
+            source=HINT_SOURCE_OPENUI_CARD,
+            scope=scope,
+            reason="hint_not_provided",
+        )
     return hint_state_from_record(
         observation,
         key="hintUsed",
+        source=HINT_SOURCE_OPENUI_CARD,
+        scope=scope,
+    )
+
+
+def openui_card_observation_hint_state(
+    row: Any,
+    *,
+    artifact_id: str | None,
+    revision: int | None,
+    component_id: str | None,
+    observation_id: str | None,
+) -> dict[str, Any]:
+    """Project an observation row without turning its unrecorded flag false."""
+
+    recorded = bool(_row_field(row, "hint_recorded"))
+    scope = {
+        "kind": HINT_SCOPE_OPENUI_CARD_SUBMISSION,
+        "artifactId": artifact_id,
+        "revision": revision,
+        "componentId": component_id,
+        "observationId": observation_id,
+    }
+    if not recorded:
+        return hint_state_view(
+            HINT_STATE_UNKNOWN,
+            source=HINT_SOURCE_OPENUI_CARD,
+            scope=scope,
+            reason="hint_not_provided",
+        )
+    return hint_state_from_value(
+        bool(row["hint_used"]),
         source=HINT_SOURCE_OPENUI_CARD,
         scope=scope,
     )
@@ -329,7 +377,9 @@ def review_response_hint_fields(row: Any) -> dict[str, object]:
 __all__ = [
     "attempt_context_hint_state",
     "challenge_hint_state",
+    "hint_fingerprint_fields",
     "hint_obs",
+    "openui_card_observation_hint_state",
     "observation_hint_state",
     "openui_card_hint_state",
     "practice_pack_hint_state",

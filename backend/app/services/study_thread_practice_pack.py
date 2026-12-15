@@ -6,9 +6,13 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
+from app.models.hint_state import HINT_STATE_SHOWN
 from app.models.question_delivery import LearnerTextContractError
 from app.services import question_service
-from app.services.hint_state_projection import practice_pack_hint_state
+from app.services.hint_state_projection import (
+    hint_fingerprint_fields,
+    practice_pack_hint_state,
+)
 from app.services.study_thread_common import (
     ALREADY_APPLIED,
     APPLIED,
@@ -608,6 +612,28 @@ def _find_pack_item(pack: Mapping[str, Any], item_id: str) -> dict[str, Any]:
     raise StudyThreadError("RESOURCE_NOT_FOUND", "题包中没有这道题。", 404)
 
 
+def _pack_group_hint_shown(
+    conn: sqlite3.Connection, thread_id: str, pack: Mapping[str, Any]
+) -> bool:
+    item_ids = [str(item["itemId"]) for item in pack.get("items") or []]
+    pack_id = str(pack.get("packId") or "") or None
+    for row in list_practice_pack_submission_receipts(
+        conn, thread_id=thread_id, item_ids=item_ids
+    ):
+        result = load_json(row["result_json"], None)
+        if not isinstance(result, dict):
+            continue
+        state = practice_pack_hint_state(
+            result,
+            thread_id=thread_id,
+            item_id=str(result.get("itemId") or ""),
+            pack_id=pack_id,
+        )
+        if state["state"] == HINT_STATE_SHOWN:
+            return True
+    return False
+
+
 def submit_practice_pack_item(
     thread_id: str,
     item_id: str,
@@ -653,7 +679,6 @@ def submit_practice_pack_item(
         raise StudyThreadError(
             "INVALID_RESPONSE", "题包题目必须提交所选选项或作答文本。", 422
         )
-    hint = hint_used is True
     fingerprint = fingerprint_payload(
         {
             "op": "submit_practice_pack_item",
@@ -662,7 +687,7 @@ def submit_practice_pack_item(
             "selectedKey": single,
             "selectedKeys": requested_keys,
             "text": answer_text,
-            "hintUsed": hint,
+            **hint_fingerprint_fields(hint_used),
         }
     )
     timestamp = now_iso()
@@ -702,13 +727,17 @@ def submit_practice_pack_item(
                     "INVALID_RESPONSE", "这道题是选择题，不提交作答文本。", 422
                 )
             selected, correct = submission_facts(item, selected_keys=keys)
-
+        effective_hint_used: bool | None = (
+            True if _pack_group_hint_shown(conn, identifier, pack) else hint_used
+        )
+        hint = effective_hint_used is True
         answer_result = submit_pack_answer_in_tx(
             conn,
             item=item,
             selected_keys=tuple(str(option["key"]) for option in selected),
             text=answer_text,
-            hint_used=hint_used if not is_short_answer else False,
+            hint_used=effective_hint_used,
+            sync_weakness=not is_short_answer,
             idempotency_key=key,
             timestamp=timestamp,
         )
@@ -727,7 +756,7 @@ def submit_practice_pack_item(
                 thread_id=identifier,
                 item=item,
                 selected_label=answered_text(item, selected=selected, text=answer_text),
-                hint_used=hint_used,
+                hint_used=effective_hint_used,
                 idempotency_key=key,
                 timestamp=timestamp,
             )
@@ -750,7 +779,7 @@ def submit_practice_pack_item(
             correct=correct,
             answer_text=answer_text,
             result=result,
-            hint_used=hint_used,
+            hint_used=effective_hint_used,
             weakness_item_id=answer_result.weakness_item_id,
             weakness_evidence=answer_result.weakness_evidence,
             observation_id=observation_id,

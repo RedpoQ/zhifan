@@ -79,13 +79,11 @@ export function challengeFacts({ promptBody, submission, feedback }: ChallengeSn
     : null
   const hintState = submission.hintState?.state
   const passLabel =
-    hintState === 'shown' || (!hintState && submission.hintUsed)
+    hintState === 'shown' || (!hintState && submission.hintUsed === true)
       ? '借助提示答对'
-      : hintState === 'unknown'
-        ? '本次通过（提示状态未知）'
-        : hintState === 'not_recorded'
-          ? '本次通过（应用内未记录提示）'
-          : '这道题独立通过'
+      : hintState === 'not_recorded'
+        ? '本次通过（应用内未记录提示）'
+        : '本次通过（提示状态未知）'
   const judgementLabel = resultLabel && judgement?.result === 'correct'
     ? passLabel
     : resultLabel
@@ -105,15 +103,11 @@ export function challengeFacts({ promptBody, submission, feedback }: ChallengeSn
     prompt: promptBody || '题面未随作答提供。',
     answer: submission.response.body,
     hintStatus:
-      hintState === 'shown'
+      hintState === 'shown' || (!hintState && submission.hintUsed === true)
         ? '作答前查看了提示'
         : hintState === 'not_recorded'
           ? '本次未记录使用提示'
-          : hintState === 'unknown'
-            ? '提示状态未知（旧记录未保存提示字段）'
-            : submission.hintUsed
-              ? '作答前查看了提示'
-              : '本次未记录使用提示',
+          : '提示状态未知（旧记录未保存提示字段）',
     hints: submission.hints,
     judgement: judgementLabel ?? '未自动判定',
     judgementReason:

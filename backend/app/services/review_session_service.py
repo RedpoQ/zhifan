@@ -711,7 +711,7 @@ def record_response_in_tx(
             "body": body_value,
             "selfAssessment": assessment,
             "sourceType": source_value,
-            "hintUsed": bool(hint_used),
+            "hintUsed": hint_used,
             "occurredAt": occurred_at,
             "observationId": observation_id,
         }
@@ -1066,7 +1066,7 @@ def record_response(
             "body": body_value,
             "selfAssessment": assessment,
             "sourceType": source_value,
-            "hintUsed": bool(hint_used),
+            "hintUsed": hint_used,
             "occurredAt": occurred_at,
             "observationId": observation_id,
         }

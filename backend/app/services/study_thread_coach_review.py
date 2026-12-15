@@ -50,7 +50,7 @@ from app.services.agent import coach_review
 from app.services.artifact_followup_service import has_linked_openui_response
 from app.services.artifact_service import OPENUI_SUBMISSION_METHOD
 from app.services.hint_state_projection import (
-    openui_card_hint_state,
+    openui_card_observation_hint_state,
     practice_pack_hint_state,
 )
 from app.services.study_thread_challenge_answer import JUDGED_RESULTS
@@ -439,8 +439,8 @@ def _observation_facts(
         if instrument is not None
         else render_options(card_options)
     )
-    hint_state = openui_card_hint_state(
-        {"hintUsed": bool(observation["hint_used"])},
+    hint_state = openui_card_observation_hint_state(
+        observation,
         artifact_id=artifact_id,
         revision=revision,
         component_id=component_id,

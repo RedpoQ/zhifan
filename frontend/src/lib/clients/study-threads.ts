@@ -733,7 +733,7 @@ export function submitPracticePackItem(
   return request<SubmitPracticePackItemResult>({
     method: 'POST',
     path: `/api/study-threads/${encodeURIComponent(threadId)}/practice-pack/items/${encodeURIComponent(itemId)}/submit`,
-    json: input,
+    json: { ...input, hintUsed: input.hintUsed ?? false },
     signal,
   })
 }

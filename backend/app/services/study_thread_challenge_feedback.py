@@ -127,7 +127,7 @@ def model_comment(
     *,
     prompt_body: str,
     answer_text: str,
-    hint_used: bool,
+    hint_used: bool | None | Mapping[str, object],
     conversation_id: str | None = None,
     correction: Mapping[str, object] | None = None,
 ) -> tuple[str, str]:
@@ -429,7 +429,7 @@ def record_challenge_feedback(
             body, model_ref = comment(
                 prompt_body=submission["promptBody"],
                 answer_text=submission["answerText"],
-                hint_used=bool(submission["hintUsed"]),
+                hint_used=submission.get("hintState") or submission.get("hintUsed"),
                 conversation_id=_thread_conversation_id(thread_id, db_path),
                 correction={
                     "consecutiveWrong": consecutive_wrong,
@@ -451,7 +451,7 @@ def record_challenge_feedback(
             body, model_ref = comment(
                 prompt_body=submission["promptBody"],
                 answer_text=submission["answerText"],
-                hint_used=bool(submission["hintUsed"]),
+                hint_used=submission.get("hintState") or submission.get("hintUsed"),
                 conversation_id=_thread_conversation_id(thread_id, db_path),
             )
         try:

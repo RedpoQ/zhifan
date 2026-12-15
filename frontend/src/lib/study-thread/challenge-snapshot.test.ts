@@ -198,7 +198,7 @@ describe('captureChallengeSnapshot (submit receipt)', () => {
       },
     }
     const independent = captureChallengeSnapshot(CHALLENGE, judged)!
-    expect(challengeFacts(independent).judgement).toBe('这道题独立通过')
+    expect(challengeFacts(independent).judgement).toBe('本次通过（提示状态未知）')
     const helped = captureChallengeSnapshot(CHALLENGE, { ...judged, hintUsed: true })!
     expect(challengeFacts(helped).judgement).toBe('借助提示答对')
   })

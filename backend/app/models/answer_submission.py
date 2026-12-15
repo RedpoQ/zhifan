@@ -63,7 +63,7 @@ def submission_fingerprint(
     answer: str,
     answer_payload: dict[str, Any],
     action: str = "answer",
-    hint_used: bool = False,
+    hint_used: bool | None = False,
     review_context: dict[str, Any] | None = None,
 ) -> str:
     """Canonical fingerprint of one answer submission.
@@ -86,7 +86,8 @@ def submission_fingerprint(
             # Omitted when False so every fingerprint committed before hint
             # evidence existed stays byte-identical on replay; a submission that
             # used a hint is a different submission, not a retry.
-            **({"hintUsed": True} if hint_used else {}),
+            **({"hintUsed": True} if hint_used is True else {}),
+            **({"hintProvided": False} if hint_used is None else {}),
             # A due-card submission is scoped to the exact queue snapshot it
             # was built from. Older callers omit this entirely, so their
             # committed fingerprints stay byte-identical. Changing the card or

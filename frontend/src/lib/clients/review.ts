@@ -490,7 +490,7 @@ export function recordReviewResponse(
   signal?: AbortSignal,
 ): Promise<ReviewWriteResult<ReviewResponse, 'response'>> {
   return request('POST', `/api/review-sessions/${encodeURIComponent(sessionId)}/responses`, {
-    json: input,
+    json: { ...input, hintUsed: input.hintUsed ?? false },
     signal,
   })
 }
