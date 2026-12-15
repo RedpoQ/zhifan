@@ -591,6 +591,7 @@ def create_run(request: RunCreateRequest, response: Response) -> RunResponse:
             profile_id=request.profileId,
             learning=learning,
             thread=thread,
+            global_scope=selection.global_scope,
         )
     except AgentError as exc:
         raise _http_error(exc) from exc
