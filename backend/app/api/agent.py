@@ -680,6 +680,7 @@ _STAMP_KEYS = (
     "recalledIds",
     "recallFingerprint",
     "threadRevision",
+    "objectiveVersionId",
     "noteRevision",
     "noteFingerprint",
     "snapshotAt",

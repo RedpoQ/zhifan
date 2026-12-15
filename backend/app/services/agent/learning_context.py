@@ -370,6 +370,7 @@ class ThreadContext:
     note: ThreadNote | None
     checkpoints: tuple[ThreadCheckpoint, ...]
     omitted_checkpoints: int
+    objective_version_id: str | None = None
     #: The thread's most recent saved answer, projected from the bundle's
     #: ``latestSubmission`` (#355). ``None`` is "this thread has no saved answer";
     #: a row that cannot be sent safely is carried as ``unavailable`` instead, so
@@ -387,6 +388,7 @@ class ThreadContext:
             "revision": self.revision,
             "updatedAt": self.updated_at,
             "conversationId": self.conversation_id,
+            "objectiveVersionId": self.objective_version_id,
             "title": self.title,
             "problemStatement": self.problem_statement,
             "checkpointSummary": self.checkpoint_summary,
@@ -471,6 +473,9 @@ class LearningContext:
             # appended" cannot sneak past a preview that showed something else.
             "studyThreadId": None if self.thread is None else self.thread.id,
             "threadRevision": None if self.thread is None else self.thread.revision,
+            "objectiveVersionId": (
+                None if self.thread is None else self.thread.objective_version_id
+            ),
             "noteId": None if self.thread is None else self.thread.note_id,
             "noteRevision": (
                 None
@@ -735,6 +740,7 @@ def _resolve_thread(
     return ThreadContext(
         id=owner_thread_id,
         revision=_int_or_none(revision) or 0,
+        objective_version_id=_text(raw_thread.get("objectiveVersionId")),
         updated_at=_text(raw_thread.get("updatedAt")),
         conversation_id=_text(raw_thread.get("conversationId")),
         title=_text(raw_thread.get("title")),
@@ -1066,6 +1072,7 @@ def _typed_read_errors() -> Iterator[None]:
 _STRICT_STAMP_FIELDS = (
     "snapshotAt",
     "studyThreadId",
+    "objectiveVersionId",
     "noteId",
     "goalId",
     "goalIntentVersionNo",
