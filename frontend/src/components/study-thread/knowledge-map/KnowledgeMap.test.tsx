@@ -29,10 +29,10 @@ function projected(learningUnitId: string, state: ReleaseState, isBlindSpot = fa
   }
 }
 
-function renderDialog() {
+function renderDialog(documentId: string | null = 'project') {
   const onOpenThread = vi.fn()
   const onClose = vi.fn()
-  render(<KnowledgeMapDialog documentId="project" currentUnitId="current" onClose={onClose} onOpenThread={onOpenThread} />)
+  render(<KnowledgeMapDialog documentId={documentId} currentUnitId="current" onClose={onClose} onOpenThread={onOpenThread} />)
   return { onClose, onOpenThread }
 }
 
@@ -78,6 +78,30 @@ describe('project knowledge map', () => {
     expect(screen.getByRole('button', { name: '旧单元，释放状态不可用' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '概念甲，打开基础工作台' })).toBeInTheDocument()
     expect(getLearningUnitRelease).toHaveBeenCalledTimes(4)
+  })
+
+  it('distinguishes unbound document, empty units and load failure instead of release unavailable', async () => {
+    renderDialog(null)
+    expect(screen.getByTestId('knowledge-map-no-document')).toHaveTextContent('当前还没有绑定资料')
+    expect(screen.queryByText(/释放状态不可用/)).not.toBeInTheDocument()
+  })
+
+  it('explains an empty unit list without claiming release status is unavailable', async () => {
+    vi.mocked(getLearningUnits).mockResolvedValue({ documentId: 'project', units: [], total: 0 })
+    renderDialog()
+    expect(await screen.findByTestId('knowledge-map-no-units')).toHaveTextContent(
+      '这份资料还没有可显示的学习单元。',
+    )
+    expect(screen.queryByText(/释放状态不可用/)).not.toBeInTheDocument()
+  })
+
+  it('reports a read failure with retry guidance instead of release unavailable', async () => {
+    vi.mocked(getLearningUnits).mockRejectedValue(new Error('network'))
+    renderDialog()
+    expect(await screen.findByTestId('knowledge-map-load-failed')).toHaveTextContent(
+      '读取学习单元失败，请重试。',
+    )
+    expect(screen.queryByText(/释放状态不可用/)).not.toBeInTheDocument()
   })
 
   it('opens the matching workbench by Enter through the server-side unit open', async () => {

@@ -1458,7 +1458,9 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
     try {
       fireEvent.click(screen.getByRole('button', { name: '导图' }))
       const map = screen.getByRole('dialog', { name: '项目知识导图' })
-      expect(within(map).getByText('释放状态不可用')).toBeInTheDocument()
+      expect(within(map).getByTestId('knowledge-map-no-document')).toHaveTextContent(
+        '当前还没有绑定资料',
+      )
       fireEvent.click(within(map).getByRole('button', { name: '关闭导图' }))
       expect(map).not.toBeInTheDocument()
       expect(viewTab(/坑点笔记/)).toHaveAttribute('aria-selected', 'true')
@@ -2315,7 +2317,7 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
     fireEvent.click(screen.getByTestId('objective-replace'))
 
     // 回到空白的密封表单：线程的指针仍然指向 ov-saved，刷新后会再回到它。
-    expect(await screen.findByLabelText('动作')).toBeInTheDocument()
+    expect(await screen.findByLabelText('你要做什么')).toBeInTheDocument()
     expect(screen.getByTestId('thread-objective-section')).toHaveAttribute(
       'data-objective-version-id',
       '',
