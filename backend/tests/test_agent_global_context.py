@@ -106,8 +106,6 @@ def test_global_preview_carries_learning_facts_without_a_thread_binding(
     assert state["observed"]["threads"]["items"][0]["id"] == "th-52"
     assert state["observed"]["threads"]["items"][0]["title"] == "5.2 TCP 连接管理"
     assert state["observed"]["threads"]["items"][0]["nextAction"] == "继续 5.2"
-    # A thread summary is a fact, not a restored binding: no conversation id
-    # from the thread travels with the global scope.
     assert "conversationId" not in json.dumps(state["observed"]["threads"])
     assert state["user_reported"]["goals"]["items"][0]["name"] == "准备网络期中"
     assert state["observed"]["relatedNotes"]["items"][0]["title"] == "5.2 复盘笔记"

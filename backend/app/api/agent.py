@@ -571,13 +571,10 @@ def create_run(request: RunCreateRequest, response: Response) -> RunResponse:
             # Authorize only the excerpt whose material revision and fingerprint
             # the server verified. The input's selected identifiers alone grant
             # nothing; the run command reads the authorized excerpt from here.
-            # Global scope may arrive without a preview stamp (server resolves
-            # the same bounded projection at send time); a stamped global preview
-            # is verified like any other selection.
-            stamped_global = selection.global_scope and selection.stamp.get(
-                "snapshotAt"
-            ) is not None
-            if not selection.global_scope or stamped_global:
+            requires_stamp_check = not selection.global_scope or (
+                selection.stamp.get("snapshotAt") is not None
+            )
+            if requires_stamp_check:
                 learning_context.require_same_context(selection.stamp, learning)
         except AgentError as exc:
             raise _http_error(exc) from exc
@@ -761,9 +758,6 @@ def _learning_selection(context: Mapping[str, object] | None) -> _LearningSelect
         or stamp.get("contextFingerprint") is not None
     )
     if global_stamped:
-        # A global preview stamp carries snapshotAt + contextFingerprint; a
-        # partial stamp is malformed. An absent stamp is allowed: the server
-        # resolves the same bounded global projection at send time.
         snapshot_at = stamp.get("snapshotAt")
         if snapshot_at is not None and not _is_iso_timestamp(snapshot_at):
             raise _validation_failed(
