@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
@@ -8,6 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.main import app
+from app.models.answer_submission import submission_fingerprint
 from app.services import answer_service, fsrs_card_service, release_projection_service
 from app.services.answer_service import ReleaseReviewCardError
 from app.services.release_projection_service import (
@@ -15,8 +17,12 @@ from app.services.release_projection_service import (
     derive_release,
     read_today_reviews,
 )
-from app.storage import database
-from app.storage.repositories import insert_question
+from app.storage import (
+    database,
+    insert_answer_attempt,
+    insert_answer_attempt_idempotency,
+    insert_question,
+)
 
 DAY_1 = datetime(2026, 1, 1, 12, tzinfo=UTC)
 DAY_2 = datetime(2026, 1, 2, 12, tzinfo=UTC)
@@ -784,3 +790,57 @@ def test_new_entry_hint_replay_recomputes_fingerprint_with_review_context(db_pat
     assert replay.attempt_id == first.attempt_id
     assert replay.weakness_evidence == "hint_dependency"
     assert _dump(db_path) == before
+
+
+def test_release_hint_reads_keep_unknown_legacy_fingerprint_and_same_submission_merge(db_path):
+    merged = _submit(db_path, DAY_1, "merged", hint=True)
+    raw = {"answer": "正确", "answerPayload": {}, "action": "answer"}
+    with database.connection(db_path) as conn:
+        for attempt_id, context, fingerprint in [
+            ("legacy-fingerprint", {"rawSubmission": raw}, submission_fingerprint("正确", {})),
+            ("missing-fingerprint", {"rawSubmission": raw}, None),
+            (
+                "omitted-fingerprint",
+                {"rawSubmission": raw},
+                submission_fingerprint("正确", {}, hint_used=None),
+            ),
+            (
+                "unproven-identity",
+                {"rawSubmission": raw, "hintUsed": False},
+                submission_fingerprint("错误", {}),
+            ),
+            ("known-false", {"rawSubmission": raw, "hintUsed": False}, None),
+        ]:
+            insert_answer_attempt(
+                conn,
+                id=attempt_id,
+                question_id="question",
+                user_answer="正确",
+                result="correct",
+                missing_points_json="[]",
+                error_reason="",
+                source_refs_json="[]",
+                created_at=DAY_2.isoformat(),
+                observation_context_json=json.dumps(context),
+            )
+            if fingerprint is not None:
+                insert_answer_attempt_idempotency(
+                    conn,
+                    question_id="question",
+                    idempotency_key=attempt_id,
+                    request_fingerprint=fingerprint,
+                    attempt_id=attempt_id,
+                    created_at=DAY_2.isoformat(),
+                )
+        conn.commit()
+
+    with database.readonly_connection(db_path) as conn:
+        facts = release_projection_service._attempt_facts(conn, ("u1",))["u1"]
+    hints = {fact.attempt_id: fact.hint_used for fact in facts}
+    assert hints[merged.attempt_id] is True
+    assert hints["legacy-fingerprint"] is False
+    assert hints["missing-fingerprint"] is None
+    assert hints["omitted-fingerprint"] is None
+    assert hints["unproven-identity"] is None
+    assert hints["known-false"] is False
+    assert len(facts) == len(hints)

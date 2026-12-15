@@ -44,6 +44,7 @@ from app.services import (
 )
 from app.services.agent import global_learning_state
 from app.services.hint_state_projection import (
+    answer_attempt_hint_state,
     challenge_hint_state,
     openui_card_hint_state,
     practice_pack_hint_state,
@@ -1014,3 +1015,51 @@ def test_unknown_hint_state_is_not_collapsed_in_coach_comment_or_global_state(
     assert recent["hintState"]["state"] == HINT_STATE_UNKNOWN
     assert recent["hintUsed"] is None
     assert globals_state["observed"]["review"]["lastAnswerHintUsed"]["value"] is None
+
+
+def test_answer_attempt_hint_state_merges_only_proven_same_submission_sources():
+    from app.models.answer_submission import submission_fingerprint
+    from app.models.hint_state import hint_state_flag
+
+    raw = {"answer": "正确", "answerPayload": {}, "action": "answer"}
+    old = submission_fingerprint("正确", {})
+    omitted = submission_fingerprint("正确", {}, hint_used=None)
+    hinted = submission_fingerprint("正确", {}, hint_used=True)
+    other = submission_fingerprint("错误", {})
+
+    def state(context, fingerprint=None, weakness=False):
+        view = answer_attempt_hint_state(
+            context,
+            question_id="q-1",
+            attempt_id="a-1",
+            request_fingerprint=fingerprint,
+            has_hint_dependency=weakness,
+        )
+        return view["state"], hint_state_flag(view)
+
+    assert state({"rawSubmission": raw}) == (HINT_STATE_UNKNOWN, None)
+    assert state({"rawSubmission": raw}, old) == (HINT_STATE_NOT_RECORDED, False)
+    assert state({"rawSubmission": raw}, omitted) == (HINT_STATE_UNKNOWN, None)
+    assert state({"rawSubmission": raw}, hinted) == (HINT_STATE_SHOWN, True)
+    assert state({"rawSubmission": raw, "hintUsed": False}, old) == (
+        HINT_STATE_NOT_RECORDED,
+        False,
+    )
+    assert state(
+        {
+            "rawSubmission": raw,
+            "hintUsed": True,
+            "appDeliveryFacts": {**DELIVERY_FACTS, "assistance": "hint"},
+        },
+        hinted,
+        True,
+    ) == (HINT_STATE_SHOWN, True)
+    assert state({"rawSubmission": raw, "hintUsed": False}, other) == (
+        HINT_STATE_UNKNOWN,
+        None,
+    )
+    assert state({"hintUsed": False}, hinted) == (HINT_STATE_UNKNOWN, None)
+    assert state({"rawSubmission": raw, "hintUsed": False}, None, True) == (
+        HINT_STATE_SHOWN,
+        True,
+    )
