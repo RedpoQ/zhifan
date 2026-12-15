@@ -746,3 +746,39 @@ def test_a_material_thread_keeps_its_chapter_target_and_boundary(
     [snapshot] = snapshots
     assert "图 3 展示因果链" in snapshot["sourceText"]
     assert snapshot["explainer"]["materialScope"] == "material"
+
+
+def test_a_state_only_thread_change_keeps_the_explanation_and_its_pack(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#779 + #782 together: practising must not hide the explanation it uses.
+
+    A challenge start is a state-only thread write, so the thread revision moves
+    while its content does not. The explanation stays current and the committed
+    pack keeps its identity instead of disappearing behind a new revision.
+    """
+
+    thread = _create_thread(db_path)
+    _generate_explanation(db_path, thread["id"], monkeypatch)
+    _pack_generator(monkeypatch)
+    first = study_thread_service.generate_structured_practice_pack(
+        thread["id"], db_path=db_path
+    )["pack"]
+
+    started = study_thread_service.start_challenge(
+        thread["id"],
+        db_path=db_path,
+        idempotency_key="state-only-move",
+        expected_thread_revision=thread["revision"],
+        mode="manual",
+        prompt_body="用你自己的话说明递归解析器做的事。",
+    )
+
+    assert started["thread"]["revision"] > thread["revision"]
+    bundle = study_thread_service.get_thread_bundle(thread["id"], db_path=db_path)
+    assert bundle["explainerState"]["status"] == "ready"
+    replay = study_thread_service.generate_structured_practice_pack(
+        thread["id"], db_path=db_path
+    )
+    assert replay["status"] == "already_applied"
+    assert replay["pack"]["packId"] == first["packId"]
