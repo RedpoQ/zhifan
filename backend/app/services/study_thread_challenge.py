@@ -1,9 +1,9 @@
 """Start and submit one study-thread challenge.
 
 Starting and submitting each own one write transaction for the Review records,
-thread revision, checkpoint, and command receipt they change. A bound question
-uses Answer for its formal judgment. Optional model commentary on a saved answer
-is a separate command owned by ``study_thread_challenge_feedback``.
+thread revision, checkpoint and command receipt they change. A bound question is
+judged by Answer; model commentary on a saved answer is
+``study_thread_challenge_feedback``'s separate command.
 """
 from __future__ import annotations
 
@@ -25,7 +25,9 @@ from app.services.study_thread_challenge_answer import (
     selection_answer_text,
 )
 from app.services.study_thread_challenge_projection import (
+    STRUCTURED_CHALLENGE_ORIGIN_REF,
     challenge_dict,
+    challenge_is_answerable,
     row_field,
     saved_submission,
 )
@@ -159,26 +161,17 @@ def _bound_session_state(
 def _retire_ended_challenge(
     conn: sqlite3.Connection, challenge: sqlite3.Row, *, timestamp: str
 ) -> bool:
-    """Move one challenge whose review session already ended to ``abandoned``.
+    """Move a challenge that can no longer accept an answer to ``abandoned``.
 
-    ``abandoned`` is a terminal state the challenge state machine (m0020) already
-    declares; nothing new is invented here. It is reached once, by the owner of
-    that state machine, at the moment the activity the challenge belonged to can
-    no longer accept an answer. The review session has several closing entry
-    points (the workspace "end activity" button, ``ReviewView``'s ``abandoned``)
-    that do not know about this thread, so the challenge cannot rely on being
-    told: it observes the session, exactly like it does before a submission.
-
-    Without this the thread's single formal slot stayed occupied forever:
-    ``submit_challenge`` refused the dead session, ``start_challenge`` handed the
-    dead challenge back as ``reused``, and an accepted coach recommendation was a
-    permanent ``active_challenge_conflict``.
-
-    Returns whether the challenge moved; ``False`` means its session is still
-    running (or another writer already retired it) and the caller keeps reading
-    the slot as before.
+    Two ways a stored challenge is dead before anyone answers: its review session
+    ended (the workspace's "end activity" never tells this thread), or it is a
+    pre-#782 model challenge whose prompt is whatever string the model returned,
+    a refusal sentence included. Both used to hold the single formal slot forever.
+    Retiring belongs to write paths; reads project a dead challenge as no
+    challenge.
     """
-    if _bound_session_state(conn, challenge) == "active":
+    live_session = _bound_session_state(conn, challenge) == "active"
+    if live_session and challenge_is_answerable(conn, challenge):
         return False
     moved = update_challenge_state(
         conn,
@@ -212,6 +205,15 @@ def _model_prompt(
                 503,
                 details={"reason": exc.reason, "settingsPath": exc.settings_path},
             ) from exc
+        from app.services.study_thread_coaching import ChallengeInsufficientBasis
+
+        if isinstance(exc, ChallengeInsufficientBasis):
+            raise StudyThreadError(
+                "MODEL_GENERATION_FAILED",
+                "模型判断这份记录还不足以出题，请先补充讲解或笔记后再试。",
+                503,
+                details={"reason": "insufficient_basis", "detail": str(exc)},
+            ) from exc
         if isinstance(exc, LLMClientError):
             raise StudyThreadError(
                 "MODEL_GENERATION_FAILED",
@@ -222,10 +224,6 @@ def _model_prompt(
         raise StudyThreadError(
             "MODEL_GENERATION_FAILED", "模型出题失败，可用手动题面继续。", 503
         ) from exc
-    if not isinstance(generated, str) or not generated.strip():
-        raise StudyThreadError(
-            "MODEL_GENERATION_FAILED", "模型没有返回可用题面，可用手动题面继续。", 503
-        )
     return require_text(
         generated,
         code="MODEL_GENERATION_FAILED",
@@ -251,19 +249,16 @@ def start_challenge(
 ) -> dict[str, Any]:
     """Start one challenge in the thread's single formal slot.
 
-    ``allow_active_reuse`` says what an already-open challenge means here. The
-    default (``True``) keeps the historical answer: the caller asked for "a
-    challenge", an open one is it. A caller starting a *specific* challenge (the
-    accepted coach recommendation) passes ``False``: an open challenge without
-    this command's own receipt is a conflict, not something to adopt. The decision
-    happens inside the write transaction **after** the receipt replay, so a retried
-    command always gets its own challenge back — that is what makes a double click
-    idempotent under concurrency.
+    ``allow_active_reuse`` says what an already-open challenge means here: the
+    default (``True``) keeps the historical answer ("the challenge I already
+    have"), while a caller starting a *specific* one (the accepted coach
+    recommendation) passes ``False`` and gets a conflict instead of an adoption.
+    The decision happens inside the write transaction **after** the receipt
+    replay, so a retried command always gets its own challenge back.
 
-    ``internal_receipt_key`` is for ``study_thread_coach_recommendation`` only: a
-    practice acceptance commits under ``coach-recommendation:<id>``, which is the
-    acceptance's identity. The API-facing wrapper in ``study_thread_service`` does
-    not forward it, so a client key cannot reach the reserved namespace.
+    ``internal_receipt_key`` is for ``study_thread_coach_recommendation`` only: the
+    acceptance owns ``coach-recommendation:<id>``, and the API wrapper never
+    forwards it, so a client key cannot reach that namespace.
     """
 
     identifier = require_id(thread_id, what="学习线程标识")
@@ -350,10 +345,8 @@ def start_challenge(
             raise revision_conflict(thread)
         active = find_active_challenge(conn, identifier)
         if active is not None and allow_active_reuse:
-            # Fast path: no model call for "the challenge I already have". A dead
-            # challenge's session ended, so this is not the caller's challenge any
-            # more; fall through and let the write transaction retire it.
-            if _bound_session_state(conn, active) == "active":
+            live_session = _bound_session_state(conn, active) == "active"
+            if live_session and challenge_is_answerable(conn, active):
                 return {
                     "status": REUSED,
                     "challenge": challenge_dict(conn, active),
@@ -424,6 +417,9 @@ def start_challenge(
             interaction="text",
             body=body,
             origin="model" if stored_mode == "model" else "user",
+            origin_ref=(
+                STRUCTURED_CHALLENGE_ORIGIN_REF if stored_mode == "model" else None
+            ),
             timestamp=timestamp,
         )
         target = (
@@ -488,10 +484,9 @@ def _require_bound_question(
 ) -> sqlite3.Row:
     """The stored question this thread may bind, or a stated refusal.
 
-    The binding is a *within-thread* fact: a question from another document or
-    another unit is not this thread's standard, and a thread with no source has
-    no unit to bind against. Both are refused before anything is written, so a
-    client cannot attach a foreign verdict by naming a question id.
+    The binding is a *within-thread* fact: another unit's question is not this
+    thread's standard, and a thread with no source has none. Both are refused
+    before anything is written, so no client attaches a foreign verdict.
     """
 
     source = load_json(thread["source_json"], None)
@@ -597,6 +592,14 @@ def submit_challenge(
             raise StudyThreadError(
                 "INVALID_CHALLENGE_TRANSITION",
                 f"不能从 {challenge['state']} 状态提交回答。",
+                409,
+            )
+        if not challenge_is_answerable(conn, challenge):
+            if _retire_ended_challenge(conn, challenge, timestamp=timestamp):
+                conn.commit()
+            raise StudyThreadError(
+                "INVALID_CHALLENGE_TRANSITION",
+                "这次练习没有可作答的题目，请开始一次新的练习。",
                 409,
             )
         session = review_session_service.get_session_in_tx(

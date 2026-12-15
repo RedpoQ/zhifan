@@ -10,6 +10,19 @@ from app.services import study_thread_coaching
 from app.services.llm_client import LLMResponseError
 
 
+def _question_reply(prompt: str) -> str:
+    """The structured reply a model sends for a new-condition question (#782).
+
+    ``status=question`` is what makes the reply a question at all: the caller
+    persists the prompt only when the model declares it produced one.
+    """
+
+    return json.dumps(
+        {"status": "question", "prompt": prompt, "basis": "explainer"},
+        ensure_ascii=False,
+    )
+
+
 class RecordingClient:
     def __init__(self, output: str) -> None:
         self.output = output
@@ -21,7 +34,7 @@ class RecordingClient:
 
 
 def test_generated_new_condition_uses_only_bounded_thread_fields(monkeypatch) -> None:
-    client = RecordingClient("  换一张图，解释这次观察能支持什么结论。  ")
+    client = RecordingClient(_question_reply("  换一张图，解释这次观察能支持什么结论。  "))
     monkeypatch.setattr(
         study_thread_coaching, "require_client", lambda **_kwargs: (client, "fixture")
     )
@@ -55,7 +68,7 @@ def test_the_new_condition_question_follows_the_thread_conversation(monkeypatch)
     The DSH run path pins the same conversation id, so this shares the run's one
     gateway session instead of opening a second one beside it.
     """
-    client = RecordingClient("换一张图，解释这次观察能支持什么结论。")
+    client = RecordingClient(_question_reply("换一张图，解释这次观察能支持什么结论。"))
     seen = _recording_require_client(monkeypatch, client)
 
     study_thread_coaching.generate_challenge_prompt(
@@ -72,7 +85,7 @@ def test_the_new_condition_question_follows_the_thread_conversation(monkeypatch)
 
 
 def test_a_thread_without_a_conversation_keeps_the_process_wide_session(monkeypatch) -> None:
-    client = RecordingClient("换一张图。")
+    client = RecordingClient(_question_reply("换一张图。"))
     seen = _recording_require_client(monkeypatch, client)
 
     study_thread_coaching.generate_challenge_prompt(

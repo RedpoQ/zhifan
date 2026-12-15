@@ -39,6 +39,7 @@ NO_RUBRIC_JUDGEMENT: dict[str, Any] = {
     "reason": "no_frozen_rubric",
     "capabilityStatus": "unverified",
 }
+STRUCTURED_CHALLENGE_ORIGIN_REF = "practice-question:structured:v1"
 JUDGEMENT_FIELDS: tuple[str, ...] = (
     "result",
     "source",
@@ -58,6 +59,32 @@ def row_field(row: sqlite3.Row, name: str) -> Any:
     return row[name] if name in row.keys() else None
 
 
+def challenge_is_answerable(conn: sqlite3.Connection, row: sqlite3.Row) -> bool:
+    """Whether this challenge really is a question the learner may answer.
+
+    Three shapes say yes: a bound question (a stored Question row is its standard),
+    a manual prompt the learner wrote, and a model prompt whose row states the
+    structured contract it was generated under (#782). A model challenge written
+    by the build that stored whatever non-empty string the model returned has no
+    such marker, so it is not a question: its text is as likely a refusal
+    sentence as a prompt, and showing it as pending is the invented state this
+    answers. Nothing here reads the prompt's prose - a keyword list would make the
+    verdict depend on wording rather than on what the writer declared.
+
+    The marker lives in the review prompt row's existing ``origin_ref`` column
+    (what produced this prompt), so no schema, table or state had to be invented.
+    """
+
+    if row_field(row, "practice_question_id") is not None:
+        return True
+    if str(row["mode"]) != "model":
+        return True
+    prompt = get_prompt(conn, str(row["prompt_id"]))
+    if prompt is None:
+        return False
+    return str(row_field(prompt, "origin_ref") or "") == STRUCTURED_CHALLENGE_ORIGIN_REF
+
+
 def challenge_dict(conn: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any]:
     prompt = get_prompt(conn, str(row["prompt_id"]))
     instrument = instrument_from_metadata(
@@ -74,6 +101,7 @@ def challenge_dict(conn: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any]
         "mode": row["mode"],
         "state": row["state"],
         "targetSource": load_json(row["target_source_json"], None),
+        "answerable": challenge_is_answerable(conn, row),
         # The frozen pre-answer binding: which stored question this challenge
         # exercises and the option set the learner was shown. Options only - the
         # correct keys never leave the server before the answer is saved.
