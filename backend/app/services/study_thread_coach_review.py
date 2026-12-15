@@ -78,10 +78,14 @@ from app.storage.study_thread_repository import list_practice_pack_submission_re
 REASON_THREAD_REVISION_STALE = "thread_revision_stale"
 REASON_SUBMISSION_NOT_IN_THREAD = "submission_not_in_thread"
 
-#: What the coach is asked, in the learner's voice. Deliberately short: the saved
+#: What the coach is asked, in the learner's voice (#709 corrected contract). The
+#: reply names the wrong step and its cause type, then the correction; the saved
 #: facts travel as a data section, and no machine format is asked of the model.
 REVIEW_REQUEST = (
-    "请基于我这次已保存的作答给点评：指出一个可核对的问题，并给出一条可执行的下一步。"
+    "请基于我这次已保存的作答给点评：先指出具体错在哪一步以及错因类型"
+    "（漏了哪个前提、混淆了哪条边界、用错了哪条规则），再给出纠正；"
+    "如果我答错了，再说明下面那道新情境的迁移题在检验什么；"
+    "同一个点连续两次答错时，换一种讲法，不要原样重复上一次的说法。"
 )
 
 #: What the coach is told about a card whose question is an open discussion prompt.
@@ -694,7 +698,10 @@ def _practice_reason(facts: Mapping[str, Any]) -> str:
             "用一次可判定的作答确认这一步。"
         )
     if facts.get("result") == "wrong":
-        return "这次作答没有通过判定。换一道同一单元的标准题，确认刚才那一步是否真的会了。"
+        return (
+            "这次作答没有通过判定。先看上面的错因与纠正，再用这道同一单元的新情境"
+            "迁移题确认刚才那一步是否真的会了。"
+        )
     if facts.get("hintUsed"):
         return "这次用了提示才完成。换一道同一单元的标准题，不借提示再确认一次。"
     return "这次作答已经通过判定。换一道同一单元的标准题，确认这项判断能独立复现。"

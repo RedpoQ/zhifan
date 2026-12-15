@@ -28,6 +28,54 @@ class TeachingSkill(StrEnum):
 BUILTIN_SKILLS: tuple[TeachingSkill, ...] = tuple(TeachingSkill)
 DEFAULT_PERSONA_NAME = "知返"
 
+#: How a wrong answer is corrected (#709). The first wrong answer gets a direct
+#: correction; from the second consecutive wrong answer on, the coach must switch
+#: to a different explanation surface, cycling through these so a repeat is never
+#: a verbatim repeat of the previous approach. The list lives here, in the one
+#: teaching-policy owner: the static prompt contract renders it and the coaching
+#: reply validation checks it against that same tuple.
+CORRECTION_APPROACH_DIRECT = "direct"
+CORRECTION_SWITCH_APPROACHES: tuple[str, ...] = (
+    "contrast",
+    "counterexample",
+    "diagram",
+    "worked_steps",
+)
+CORRECTION_APPROACHES: tuple[str, ...] = (
+    CORRECTION_APPROACH_DIRECT,
+    *CORRECTION_SWITCH_APPROACHES,
+)
+CORRECTION_APPROACH_LABELS: Mapping[str, str] = MappingProxyType({
+    CORRECTION_APPROACH_DIRECT: "直接纠正",
+    "contrast": "对照",
+    "counterexample": "反例",
+    "diagram": "图解",
+    "worked_steps": "分步演示",
+})
+
+
+def correction_approach_for(consecutive_wrong: int) -> str:
+    """The one approach the next correction turn must take.
+
+    ``consecutive_wrong`` counts answered questions from the newest one backwards
+    until the first answer that was not wrong; the current wrong answer is one of
+    them. A first wrong answer is corrected directly; a repeat must change the
+    explanation surface.
+    """
+
+    count = max(int(consecutive_wrong), 1)
+    if count == 1:
+        return CORRECTION_APPROACH_DIRECT
+    return CORRECTION_SWITCH_APPROACHES[
+        (count - 2) % len(CORRECTION_SWITCH_APPROACHES)
+    ]
+
+
+def switch_approach_names() -> str:
+    """The switching approaches' learner-visible names, from the one table."""
+
+    return "、".join(CORRECTION_APPROACH_LABELS[name] for name in CORRECTION_SWITCH_APPROACHES)
+
 # Mode owns the interaction contract. Skill content is only combined where the
 # pair has a coherent learning behavior; invalid pairs fail before prompt creation.
 COMPATIBLE_SKILLS: Mapping[TeachingMode, frozenset[TeachingSkill]] = MappingProxyType({
@@ -164,6 +212,9 @@ def compile_prompt(plan: TeachingPlan) -> TeachingPrompt:
 
 
 __all__ = [
-    "BUILTIN_SKILLS", "COMPATIBLE_SKILLS", "DEFAULT_PERSONA_NAME", "TeachingMode",
-    "TeachingPlan", "TeachingPrompt", "TeachingSkill", "compile_prompt", "make_plan",
+    "BUILTIN_SKILLS", "COMPATIBLE_SKILLS", "CORRECTION_APPROACHES",
+    "CORRECTION_APPROACH_LABELS", "CORRECTION_APPROACH_DIRECT",
+    "CORRECTION_SWITCH_APPROACHES", "DEFAULT_PERSONA_NAME", "TeachingMode",
+    "TeachingPlan", "TeachingPrompt", "TeachingSkill", "compile_prompt",
+    "correction_approach_for", "make_plan", "switch_approach_names",
 ]

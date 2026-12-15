@@ -170,6 +170,42 @@ def _short_answer_reference(raw_item: Mapping[str, Any]) -> str:
     return answer
 
 
+def normalize_transfer_item(
+    raw: Mapping[str, Any], *, item_id: str, question_id: str
+) -> dict[str, Any]:
+    """Freeze one transfer question through the pack's own admission rules (#709).
+
+    A wrong-answer correction offers one new-situation transfer question. It must
+    be judgeable and bindable, so it goes through the same owner as a pack item:
+    the same supported closed kinds (``JUDGED_PACK_KINDS``), the same option-quality
+    rules (``_closed_options``) and the same self-contained stem contract
+    (``is_independent_text_stem``). Only the 2~4 item composition rule of a pack
+    does not apply here - a transfer is one question, not a pack. The ids are
+    assigned by the caller from the saved answer, so a retry names the same row.
+    """
+    if not isinstance(raw, Mapping):
+        raise _composition_error("迁移题必须是一个对象。")
+    kind = raw.get("kind")
+    if kind not in JUDGED_PACK_KINDS:
+        raise _composition_error("迁移题必须是可判定的题型：判断题、单选题或多选题。")
+    prompt = str(raw.get("prompt") or "").strip()[:MAX_PACK_PROMPT_CHARS]
+    if not prompt:
+        raise _composition_error("迁移题缺少题面。")
+    if not is_independent_text_stem(question_type="single_choice", stem=prompt):
+        raise _composition_error(
+            "迁移题面必须自包含，不能包含“请选择/下列/选项/哪一项”等选择措辞。"
+        )
+    options, _ = _closed_options(kind=str(kind), raw_item=raw)
+    return {
+        "itemId": item_id,
+        "questionId": question_id,
+        "kind": str(kind),
+        "prompt": prompt,
+        "options": options,
+        "noteTakeaway": _takeaway(raw),
+    }
+
+
 def normalize_pack(
     *,
     pack_id: str,
@@ -331,6 +367,7 @@ def _closed_question(
     *,
     unit_id: str | None,
     content_revision_id: str | None,
+    generation_path: str = "structured_practice_pack",
 ):
     options = [
         {"key": str(o["key"]), "text": str(o["label"])}
@@ -356,7 +393,7 @@ def _closed_question(
         evaluation={"rubric": "按冻结选项集判题，零模型调用。"},
         difficulty="L2",
         content_revision_id=content_revision_id,
-        generation_path="structured_practice_pack",
+        generation_path=generation_path,
         objective_version_id=None,
     )
 
@@ -401,6 +438,7 @@ def pack_to_questions(
     *,
     unit_id: str | None,
     content_revision_id: str | None,
+    generation_path: str = "structured_practice_pack",
 ) -> list[Any]:
     """Map each pack item to a persisted Question row the answer owner can judge.
 
@@ -426,7 +464,10 @@ def pack_to_questions(
         else:
             questions.append(
                 _closed_question(
-                    item, unit_id=unit_id, content_revision_id=content_revision_id
+                    item,
+                    unit_id=unit_id,
+                    content_revision_id=content_revision_id,
+                    generation_path=generation_path,
                 )
             )
     return questions
