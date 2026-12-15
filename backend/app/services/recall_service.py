@@ -14,6 +14,7 @@ from pathlib import Path
 
 from app.services.answer_service import submit_answer_in_connection
 from app.services.document_reading import read_learning_unit
+from app.services.hint_state_projection import standard_retrieval_hint_state
 from app.services.release_projection_service import (
     read_due_review_card,
     record_due_recall_in_connection,
@@ -203,6 +204,9 @@ def _detail(conn, attempt_id, document_id):
             'selfCheckedAt': checks[-1]['selfCheckedAt'] if checks else None,
             'reviewTaskId': review[0] if review else None,
             'sourceAttemptId': source[0] if source else None, 'limitations': limitations,
+            'hintState': standard_retrieval_hint_state(
+                context, question_id=row['question_id'], attempt_id=attempt_id,
+            ),
             **({'dueRecall': True} if context.get('provenance') == DUE_RECALL_PROVENANCE else {})}
 
 

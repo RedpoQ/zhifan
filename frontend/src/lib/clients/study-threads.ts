@@ -8,6 +8,7 @@
  */
 import type { NoteRecord } from '@/lib/clients/notes'
 import type { ReviewFeedback, ReviewResponse } from '@/lib/clients/review'
+import type { HintStateView } from '@/lib/hint-state'
 import { PRACTICE_PACK_TIMEOUT_MS } from '@/lib/request-timeouts'
 import { getTransport, type TransportRequest, type TransportResponse } from '@/lib/transport'
 
@@ -196,7 +197,8 @@ export type ChallengeSubmission = {
   reviewSessionId: string
   promptId: string
   response: ReviewResponse
-  hintUsed: boolean
+  hintUsed: boolean | null
+  hintState?: HintStateView
   hints: ChallengeSubmissionHint[]
   formalJudgement: FormalJudgement
   /**
@@ -664,6 +666,7 @@ export interface SubmitPracticePackItemResult {
   /** false 表示服务端没有比较这次作答（简答题）。旧回执缺省，视为已判定。 */
   judged?: boolean
   hintUsed: boolean
+  hintState?: HintStateView
   weaknessItemId?: string | null
   weaknessEvidence?: unknown
   observationId?: string | null

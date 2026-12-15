@@ -45,6 +45,7 @@ from app.models.choice_criterion import (
     instrument_metadata,
 )
 from app.services import activity_service, artifact_followup_service
+from app.services.hint_state_projection import openui_card_hint_state
 from app.storage import database as storage_database
 from app.storage.artifact_repository import (
     get_archived_revision,
@@ -424,9 +425,19 @@ def submit_artifact_answer(
         revision=int(expected_revision),
         db_path=db_path,
     )
+    observation = {
+        **write.observation,
+        "hintState": openui_card_hint_state(
+            write.observation,
+            artifact_id=artifact_id,
+            revision=int(expected_revision),
+            component_id=clean_component,
+            observation_id=str(write.observation.get("id") or ""),
+        ),
+    }
     return {
         "status": write.status,
-        "observation": write.observation,
+        "observation": observation,
         "activityId": activity["id"],
         "feedback": feedback,
     }

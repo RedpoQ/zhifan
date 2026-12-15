@@ -1,0 +1,560 @@
+"""Three-way hint state across the six learning surfaces (#797).
+
+The contract distinguishes a displayed hint, an explicit negative record and a
+missing field. These tests pin the pure adapters, the real write/read surfaces
+that expose them, legacy records with no field, and the pack group scope.
+"""
+from __future__ import annotations
+
+import json
+from contextlib import closing
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+
+from app.models.hint_state import (
+    HINT_SCOPE_CHALLENGE_SUBMISSION,
+    HINT_SCOPE_OPENUI_CARD_SUBMISSION,
+    HINT_SCOPE_PRACTICE_PACK_GROUP,
+    HINT_SCOPE_REVIEW_RESPONSE,
+    HINT_SCOPE_STANDARD_RETRIEVAL_DELIVERY,
+    HINT_SCOPE_WORKBENCH_OBSERVATION,
+    HINT_SOURCE_CHALLENGE,
+    HINT_SOURCE_OPENUI_CARD,
+    HINT_SOURCE_PRACTICE_PACK,
+    HINT_SOURCE_REVIEW,
+    HINT_SOURCE_STANDARD_RETRIEVAL,
+    HINT_SOURCE_WORKBENCH,
+    HINT_STATE_NOT_RECORDED,
+    HINT_STATE_SHOWN,
+    HINT_STATE_UNKNOWN,
+)
+from app.services import (
+    activity_service,
+    answer_service,
+    artifact_service,
+    recall_service,
+    review_session_service,
+    study_thread_coach_review,
+    study_thread_service,
+)
+from app.services.hint_state_projection import (
+    challenge_hint_state,
+    openui_card_hint_state,
+    practice_pack_hint_state,
+    review_hint_state,
+    standard_retrieval_hint_state,
+    workbench_hint_state,
+)
+from app.services.agent import thread_submission
+from app.services.retrieval_contract import DELIVERY_FACTS
+from app.storage import database
+from app.storage.repositories import (
+    insert_answer_attempt,
+    insert_document,
+    insert_learning_unit,
+    insert_question,
+)
+from app.storage.study_thread_repository import insert_receipt
+from tests.test_study_thread_practice_pack import (
+    RAW_PACK,
+    _create_thread,
+    _fake_pack_generator,
+    _seed_source,
+)
+
+T = "2026-01-01T00:00:00+00:00"
+
+
+@pytest.fixture()
+def db_path(tmp_path: Path) -> Path:
+    path = tmp_path / "index" / "zhifan.sqlite3"
+    database.init_database(path)
+    return path
+
+
+def _state(value: dict) -> str:
+    return str(value["state"])
+
+
+def test_six_sources_return_three_states_with_source_and_scope() -> None:
+    pack_cases = ({"hintUsed": True}, {"hintUsed": False}, {})
+    challenge_cases = ({"hintUsed": True}, {"hintUsed": False}, {})
+    workbench_cases = ({"hintUsed": True}, {"hintUsed": False}, {})
+    review_cases = ({"hintUsed": True}, {"hintUsed": False}, {})
+    card_cases = ({"hintUsed": True}, {"hintUsed": False}, {})
+    expected = (HINT_STATE_SHOWN, HINT_STATE_NOT_RECORDED, HINT_STATE_UNKNOWN)
+
+    for record, state in zip(pack_cases, expected):
+        view = practice_pack_hint_state(
+            record, thread_id="t-1", item_id="pack-1-item-1", pack_id="pack-1"
+        )
+        assert view["state"] == state
+        assert view["source"] == HINT_SOURCE_PRACTICE_PACK
+        assert view["scope"]["kind"] == HINT_SCOPE_PRACTICE_PACK_GROUP
+        assert view["scope"]["groupScoped"] is True
+        assert view["scope"]["retroactive"] is False
+        assert "not_independence_proof" in view["limitations"]
+
+    for record, state in zip(challenge_cases, expected):
+        view = challenge_hint_state(
+            record,
+            thread_id="t-1",
+            challenge_id="c-1",
+            prompt_id="p-1",
+            response_id="r-1",
+        )
+        assert view["state"] == state
+        assert view["source"] == HINT_SOURCE_CHALLENGE
+        assert view["scope"]["kind"] == HINT_SCOPE_CHALLENGE_SUBMISSION
+
+    retrieval_cases = (
+        ({**DELIVERY_FACTS, "assistance": "hint"}, HINT_STATE_SHOWN),
+        (dict(DELIVERY_FACTS), HINT_STATE_NOT_RECORDED),
+        (None, HINT_STATE_UNKNOWN),
+        ({**DELIVERY_FACTS, "version": "old"}, HINT_STATE_UNKNOWN),
+        ({"version": DELIVERY_FACTS["version"], "scope": DELIVERY_FACTS["scope"],
+          "assistance": "unknown"}, HINT_STATE_UNKNOWN),
+    )
+    for facts, state in retrieval_cases:
+        context = {} if facts is None else {"appDeliveryFacts": facts}
+        view = standard_retrieval_hint_state(
+            context, question_id="q-1", attempt_id="a-1"
+        )
+        assert view["state"] == state
+        assert view["source"] == HINT_SOURCE_STANDARD_RETRIEVAL
+        assert view["scope"]["kind"] == HINT_SCOPE_STANDARD_RETRIEVAL_DELIVERY
+
+    for record, state in zip(workbench_cases, expected):
+        view = workbench_hint_state(
+            record, activity_id="act-1", observation_id="obs-1"
+        )
+        assert view["state"] == state
+        assert view["source"] == HINT_SOURCE_WORKBENCH
+        assert view["scope"]["kind"] == HINT_SCOPE_WORKBENCH_OBSERVATION
+
+    for record, state in zip(review_cases, expected):
+        view = review_hint_state(
+            record, session_id="s-1", prompt_id="p-1", response_id="r-1"
+        )
+        assert view["state"] == state
+        assert view["source"] == HINT_SOURCE_REVIEW
+        assert view["scope"]["kind"] == HINT_SCOPE_REVIEW_RESPONSE
+
+    for record, state in zip(card_cases, expected):
+        view = openui_card_hint_state(
+            record,
+            artifact_id="art-1",
+            revision=1,
+            component_id="q-1",
+            observation_id="obs-1",
+        )
+        assert view["state"] == state
+        assert view["source"] == HINT_SOURCE_OPENUI_CARD
+        assert view["scope"]["kind"] == HINT_SCOPE_OPENUI_CARD_SUBMISSION
+
+    missing_field_views = (
+        practice_pack_hint_state({}, thread_id="t-1", item_id="i-1"),
+        challenge_hint_state({}, thread_id="t-1", challenge_id="c-1", prompt_id="p-1"),
+        workbench_hint_state({}),
+        review_hint_state({}),
+        openui_card_hint_state({}),
+    )
+    assert all(view["state"] == HINT_STATE_UNKNOWN for view in missing_field_views)
+    assert all(view.get("reason") == "field_missing" for view in missing_field_views)
+    missing_facts = standard_retrieval_hint_state({})
+    assert missing_facts["state"] == HINT_STATE_UNKNOWN
+    assert missing_facts["reason"] == "delivery_facts_missing"
+
+
+def test_practice_pack_group_scope_marks_later_submission_not_earlier(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = _seed_source(db_path)
+    thread = _create_thread(db_path, source=source)
+    _fake_pack_generator(monkeypatch)
+    generated = study_thread_service.generate_structured_practice_pack(
+        thread["id"], db_path=db_path
+    )
+    pack = generated["pack"]
+    first, second = pack["items"][0], pack["items"][1]
+
+    earlier = study_thread_service.submit_practice_pack_item(
+        thread["id"],
+        first["itemId"],
+        db_path=db_path,
+        idempotency_key="pack-earlier",
+        selected_key="false",
+    )
+    later = study_thread_service.submit_practice_pack_item(
+        thread["id"],
+        second["itemId"],
+        db_path=db_path,
+        idempotency_key="pack-later",
+        selected_key="A",
+        hint_used=True,
+    )
+
+    assert earlier["hintState"]["state"] == HINT_STATE_NOT_RECORDED
+    assert later["hintState"]["state"] == HINT_STATE_SHOWN
+    assert earlier["hintState"]["source"] == HINT_SOURCE_PRACTICE_PACK
+    assert earlier["hintState"]["scope"]["kind"] == HINT_SCOPE_PRACTICE_PACK_GROUP
+    assert earlier["hintState"]["scope"]["packId"] == pack["packId"]
+    assert later["hintState"]["scope"]["packId"] == pack["packId"]
+    assert later["hintState"]["scope"]["retroactive"] is False
+
+    fetched = study_thread_service.get_practice_pack(thread["id"], db_path=db_path)
+    assert fetched["submissions"][first["itemId"]]["hintState"]["state"] == (
+        HINT_STATE_NOT_RECORDED
+    )
+    assert fetched["submissions"][second["itemId"]]["hintState"]["state"] == (
+        HINT_STATE_SHOWN
+    )
+    for item_id in (first["itemId"], second["itemId"]):
+        assert "per_item_independent_help" not in fetched["submissions"][item_id][
+            "hintState"
+        ]["scope"]
+
+
+def test_legacy_pack_receipt_without_hint_field_stays_unknown_and_is_not_false(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = _seed_source(db_path)
+    thread = _create_thread(db_path, source=source)
+    _fake_pack_generator(monkeypatch)
+    generated = study_thread_service.generate_structured_practice_pack(
+        thread["id"], db_path=db_path
+    )
+    item = generated["pack"]["items"][0]
+    legacy_result = {
+        "status": "applied",
+        "itemId": item["itemId"],
+        "questionId": item["questionId"],
+        "result": "wrong",
+        "selectedKey": "true",
+        "selectedLabel": "正确",
+        "correctKey": "false",
+        "correctLabel": "错误",
+        "correctExplanation": "两个变量是先后关系。",
+        "judged": True,
+        "wrongOrHint": True,
+        "review": None,
+    }
+    with database.get_connection(db_path) as conn:
+        insert_receipt(
+            conn,
+            idempotency_key="legacy-pack-receipt",
+            thread_id=thread["id"],
+            command="submit_practice_pack_item",
+            request_fingerprint="a" * 64,
+            result_json=json.dumps(legacy_result, ensure_ascii=False),
+            created_at=T,
+        )
+        conn.commit()
+
+    fetched = study_thread_service.get_practice_pack(thread["id"], db_path=db_path)
+    stored = fetched["submissions"][item["itemId"]]
+    assert stored["hintState"]["state"] == HINT_STATE_UNKNOWN
+    assert stored["hintState"]["reason"] == "field_missing"
+    assert "hintUsed" not in stored
+
+    plan = study_thread_coach_review.plan_review(
+        thread["id"],
+        thread_revision=thread["revision"],
+        submission_ref={"kind": "practice_pack_item", "itemId": item["itemId"]},
+        recommendation_id="rec-legacy",
+        db_path=db_path,
+    )
+    assert "作答前是否看过提示：未知" in plan.submission_text
+    assert "作答前是否看过提示：否" not in plan.submission_text
+    assert "提示状态：未知" in plan.submission_text
+    assert "来源：practice_pack" in plan.submission_text
+
+
+def test_challenge_snapshot_and_thread_submission_carry_three_way_state(
+    db_path: Path,
+) -> None:
+    thread = study_thread_service.create_thread(
+        db_path=db_path,
+        problem_statement="讲清楚一个知识点",
+        idempotency_key="challenge-thread",
+    )["bundle"]["thread"]
+    challenge = study_thread_service.start_challenge(
+        thread["id"],
+        db_path=db_path,
+        idempotency_key="challenge-start",
+        expected_thread_revision=thread["revision"],
+        mode="manual",
+        prompt_body="用自己的话解释。",
+    )["challenge"]
+    submitted = study_thread_service.submit_challenge(
+        thread["id"],
+        challenge["promptId"],
+        db_path=db_path,
+        idempotency_key="challenge-submit",
+        answer_text="这是我的回答。",
+    )["submission"]
+
+    assert submitted["hintState"]["state"] == HINT_STATE_NOT_RECORDED
+    assert submitted["hintState"]["source"] == HINT_SOURCE_CHALLENGE
+    assert submitted["hintState"]["scope"]["kind"] == HINT_SCOPE_CHALLENGE_SUBMISSION
+    assert submitted["hintUsed"] is False
+
+    raw = {
+        "threadId": thread["id"],
+        "challengeId": submitted["challengeId"],
+        "reviewSessionId": submitted["reviewSessionId"],
+        "promptId": submitted["promptId"],
+        "promptBody": submitted["promptBody"],
+        "answerText": submitted["answerText"],
+        "responseId": submitted["responseId"],
+        "challengeState": "submitted",
+        "formalJudgement": submitted["formalJudgement"],
+        "hints": [],
+    }
+    legacy = thread_submission.project_thread_submission(raw, thread_id=thread["id"])
+    assert legacy is not None
+    assert legacy.hint_state["state"] == HINT_STATE_UNKNOWN
+    assert legacy.hint_used is None
+    rendered = thread_submission.render_thread_submission_lines(
+        {"submission": legacy.to_wire()}
+    )
+    assert any("提示记录状态未知" in line for line in rendered)
+    assert not any("作答前没有查看提示" in line for line in rendered)
+
+    explicit = thread_submission.project_thread_submission(
+        {**raw, "hintUsed": False}, thread_id=thread["id"]
+    )
+    assert explicit is not None
+    assert explicit.hint_state["state"] == HINT_STATE_NOT_RECORDED
+    assert explicit.hint_used is False
+
+
+def test_workbench_observation_and_review_response_expose_three_way_state(
+    db_path: Path,
+) -> None:
+    activity = activity_service.start_activity(
+        activity_kind="practice",
+        title="练习",
+        db_path=db_path,
+    )
+    observation = activity_service.record_observation(
+        activity_id=activity["id"],
+        resource={"kind": "document", "id": "doc-1"},
+        source_type="app_observed",
+        method="manual_answer",
+        dedupe_key="obs-default",
+        body="我的回答",
+        db_path=db_path,
+    ).observation
+    assert observation["hintState"]["state"] == HINT_STATE_NOT_RECORDED
+    assert observation["hintState"]["source"] == HINT_SOURCE_WORKBENCH
+    assert observation["hintState"]["scope"]["kind"] == HINT_SCOPE_WORKBENCH_OBSERVATION
+
+    shown = activity_service.record_observation(
+        activity_id=activity["id"],
+        resource={"kind": "document", "id": "doc-1"},
+        source_type="app_observed",
+        method="manual_answer",
+        dedupe_key="obs-shown",
+        hint_used=True,
+        body="看提示后的回答",
+        db_path=db_path,
+    ).observation
+    assert shown["hintState"]["state"] == HINT_STATE_SHOWN
+
+    created = review_session_service.create_session(
+        scope_kind="concept",
+        scope={"conceptId": "c-1"},
+        db_path=db_path,
+    )["session"]
+    active = review_session_service.activate_session(
+        created["id"], db_path=db_path, expected_revision=created["revision"]
+    )
+    response = review_session_service.record_response(
+        active["id"], body="复习回答", db_path=db_path
+    )["response"]
+    assert response["hintState"]["state"] == HINT_STATE_NOT_RECORDED
+    assert response["hintState"]["source"] == HINT_SOURCE_REVIEW
+    assert response["hintState"]["scope"]["kind"] == HINT_SCOPE_REVIEW_RESPONSE
+
+    hinted = review_session_service.record_response(
+        active["id"], body="看提示后的复习回答", hint_used=True, db_path=db_path
+    )["response"]
+    assert hinted["hintState"]["state"] == HINT_STATE_SHOWN
+
+
+def test_learning_state_projection_carries_review_hint_state(tmp_path: Path) -> None:
+    from tests.test_agent_hint_condition import _answer, _goal_db, _review, _session
+
+    db = _goal_db(tmp_path)
+    session = _session(db)
+    _answer(db, session, body="没看提示作答。", hint_used=False)
+    assert _review(db)["lastAnswerHintState"]["state"] == HINT_STATE_NOT_RECORDED
+
+    _answer(
+        db,
+        session,
+        body="看了提示作答。",
+        hint_used=True,
+        occurred_at="2026-01-01T11:00:00+00:00",
+    )
+    assert _review(db)["lastAnswerHintState"]["state"] == HINT_STATE_SHOWN
+
+
+def test_standard_retrieval_attempt_reads_delivery_facts_and_keeps_legacy_unknown(
+    db_path: Path,
+) -> None:
+    with closing(database.get_connection(db_path)) as conn:
+        insert_document(
+            conn,
+            id="doc-retrieval",
+            title="检索资料",
+            file_name="retrieval.md",
+            file_path="/tmp/retrieval.md",
+            page_count=1,
+            status="ready",
+            created_at=T,
+            updated_at=T,
+        )
+        insert_learning_unit(
+            conn,
+            id="unit-retrieval",
+            document_id="doc-retrieval",
+            title="检索单元",
+            summary="摘要",
+            key_points_json="[]",
+            difficulties_json="[]",
+            source_refs_json="[]",
+            status="active",
+            created_at=T,
+            updated_at=T,
+        )
+        insert_question(
+            conn,
+            id="q-retrieval",
+            learning_unit_id="unit-retrieval",
+            type="concept_recall",
+            stem="请写出要点。",
+            answer="要点",
+            explanation="",
+            source_refs_json="[]",
+            difficulty=None,
+            created_at=T,
+        )
+        hinted_context = {
+            "appDeliveryFacts": {**DELIVERY_FACTS, "assistance": "hint"}
+        }
+        plain_context = {"appDeliveryFacts": dict(DELIVERY_FACTS)}
+        insert_answer_attempt(
+            conn,
+            id="attempt-hinted",
+            question_id="q-retrieval",
+            user_answer="要点",
+            result="correct",
+            missing_points_json="[]",
+            error_reason="",
+            source_refs_json="[]",
+            created_at=T,
+            observation_context_json=json.dumps(hinted_context),
+        )
+        insert_answer_attempt(
+            conn,
+            id="attempt-plain",
+            question_id="q-retrieval",
+            user_answer="要点",
+            result="correct",
+            missing_points_json="[]",
+            error_reason="",
+            source_refs_json="[]",
+            created_at=T,
+            observation_context_json=json.dumps(plain_context),
+        )
+        insert_answer_attempt(
+            conn,
+            id="attempt-legacy",
+            question_id="q-retrieval",
+            user_answer="要点",
+            result="correct",
+            missing_points_json="[]",
+            error_reason="",
+            source_refs_json="[]",
+            created_at=T,
+            observation_context_json=json.dumps({}),
+        )
+        conn.commit()
+
+    hinted = recall_service.get_attempt(
+        "doc-retrieval", "attempt-hinted", db_path=db_path
+    )
+    plain = recall_service.get_attempt("doc-retrieval", "attempt-plain", db_path=db_path)
+    legacy = recall_service.get_attempt(
+        "doc-retrieval", "attempt-legacy", db_path=db_path
+    )
+
+    assert hinted["hintState"]["state"] == HINT_STATE_SHOWN
+    assert hinted["hintState"]["source"] == HINT_SOURCE_STANDARD_RETRIEVAL
+    assert hinted["hintState"]["scope"]["kind"] == (
+        HINT_SCOPE_STANDARD_RETRIEVAL_DELIVERY
+    )
+    assert plain["hintState"]["state"] == HINT_STATE_NOT_RECORDED
+    assert legacy["hintState"]["state"] == HINT_STATE_UNKNOWN
+    assert legacy["hintState"]["reason"] == "delivery_facts_missing"
+
+
+def test_openui_artifact_submission_exposes_card_hint_state(db_path: Path) -> None:
+    artifact = artifact_service.create_artifact(
+        kind="openui",
+        title="交互题卡",
+        document=[
+            {
+                "id": "q1",
+                "component": "shortAnswer",
+                "props": {"prompt": "说明理由"},
+            }
+        ],
+        raw="[]",
+        sources=[],
+        catalog_version=1,
+        schema_version=1,
+        db_path=db_path,
+    )
+    submitted = artifact_service.submit_artifact_answer(
+        artifact_id=artifact["artifactId"],
+        expected_revision=1,
+        component_id="q1",
+        answer={"kind": "short-answer", "text": "我的理由。"},
+        hint_used=True,
+        db_path=db_path,
+    )
+    state = submitted["observation"]["hintState"]
+    assert state["state"] == HINT_STATE_SHOWN
+    assert state["source"] == HINT_SOURCE_OPENUI_CARD
+    assert state["scope"]["kind"] == HINT_SCOPE_OPENUI_CARD_SUBMISSION
+    assert state["scope"]["artifactId"] == artifact["artifactId"]
+
+    plain_artifact = artifact_service.create_artifact(
+        kind="openui",
+        title="另一张交互题卡",
+        document=[
+            {
+                "id": "q1",
+                "component": "shortAnswer",
+                "props": {"prompt": "说明另一条理由"},
+            }
+        ],
+        raw="[]",
+        sources=[],
+        catalog_version=1,
+        schema_version=1,
+        db_path=db_path,
+    )
+    plain = artifact_service.submit_artifact_answer(
+        artifact_id=plain_artifact["artifactId"],
+        expected_revision=1,
+        component_id="q1",
+        answer={"kind": "short-answer", "text": "另一份理由。"},
+        db_path=db_path,
+    )
+    assert plain["observation"]["hintState"]["state"] == HINT_STATE_NOT_RECORDED

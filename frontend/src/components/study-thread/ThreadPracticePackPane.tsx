@@ -97,6 +97,22 @@ function findNextUnansweredItem(
     ?? null
 }
 
+function verdictHintStatusText(verdict: SubmitPracticePackItemResult): string | null {
+  const hintState = verdict.hintState
+  if (hintState) {
+    if (hintState.state === 'shown') {
+      return hintState.scope?.kind === 'practice_pack_group'
+        ? '本组已展示提示，这次提交按提示辅助记录。'
+        : '这次作答用过提示。'
+    }
+    if (hintState.state === 'unknown') {
+      return '本次提示状态未知（旧记录未保存提示字段）。'
+    }
+    return '本次未记录使用提示。'
+  }
+  return verdict.hintUsed ? '这次作答用过提示。' : null
+}
+
 const LEARNING_RECORD_LABELS: Record<string, string> = {
   learning_record: '学习记录',
   open_question: '待解决问题',
@@ -172,8 +188,11 @@ export function ThreadPracticePackPane({
   const itemElements = useRef(new Map<string, HTMLLIElement>())
   const packKey = practicePackKey(pack)
   const hintShown = hintView.packKey === packKey && hintView.shown
+  const resultShowsHint = Object.values(results).some((result) =>
+    result.hintState ? result.hintState.state === 'shown' : result.hintUsed,
+  )
   const hintUsed = packKey !== null && (
-    pane.hintExposedPackKey === packKey || Object.values(results).some((result) => result.hintUsed)
+    pane.hintExposedPackKey === packKey || resultShowsHint
   )
 
   const registerItemElement = useCallback(
@@ -660,7 +679,7 @@ export function ThreadPracticePackPane({
                     {verdict.wrongOrHint && (
                       <div data-testid="practice-next-step" className="space-y-2">
                         <p className="leading-relaxed">
-                          {verdict.hintUsed && '这次作答用过提示。'}
+                          {verdictHintStatusText(verdict)}
                           {hintUsed
                             ? '本组已展示提示，可以换一组再试。'
                             : nextItem

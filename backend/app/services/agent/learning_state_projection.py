@@ -37,6 +37,7 @@ from app.services import (
     review_session_service,
 )
 from app.services.agent import thread_submission
+from app.services.hint_state_projection import review_hint_state
 from app.storage import get_readonly_connection
 from app.storage import repositories as storage_repositories
 
@@ -262,6 +263,12 @@ def resolve_learning_state(
             "timestamp": latest_answer.get("occurredAt"),
             "source": "review_session_service.get_session",
         },
+        "lastAnswerHintState": None if latest_answer is None else review_hint_state(
+            latest_answer,
+            session_id=latest_answer.get("sessionId"),
+            prompt_id=latest_answer.get("promptId"),
+            response_id=latest_answer.get("id"),
+        ),
         "nextScheduledAt": next_scheduled,
         "schedules": _bounded_records([
             {**row, "source": "review_session_service.list_schedules", "timestamp": row.get("updatedAt") or row.get("createdAt")}

@@ -44,6 +44,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from app.services.hint_state_projection import review_hint_state
 from app.services.review_session_errors import ReviewSessionError
 from app.services.review_session_states import select_schedule_states, select_states
 from app.storage import database as storage_database
@@ -354,6 +355,9 @@ def _response_dict(
         "selfAssessmentSource": None if row["self_assessment"] is None else row["source_type"],
         "sourceType": row["source_type"],
         "hintUsed": bool(row["hint_used"]),
+        "hintState": review_hint_state(
+            {"hintUsed": bool(row["hint_used"])}, session_id=str(row["session_id"]),
+            prompt_id=row["prompt_id"], response_id=str(row["id"])),
         "occurredAt": row["occurred_at"],
         "observationId": row["observation_id"],
         "createdAt": row["created_at"],

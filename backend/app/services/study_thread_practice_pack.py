@@ -8,6 +8,7 @@ from typing import Any
 
 from app.models.question_delivery import LearnerTextContractError
 from app.services import question_service
+from app.services.hint_state_projection import practice_pack_hint_state
 from app.services.study_thread_common import (
     ALREADY_APPLIED,
     APPLIED,
@@ -580,12 +581,23 @@ def _pack_submissions(
 ) -> dict[str, dict[str, Any]]:
     item_ids = [str(item["itemId"]) for item in pack.get("items") or []]
     submissions: dict[str, dict[str, Any]] = {}
+    pack_id = str(pack.get("packId") or "") or None
     for row in list_practice_pack_submission_receipts(
         conn, thread_id=thread_id, item_ids=item_ids
     ):
         result = load_json(row["result_json"], None)
         if isinstance(result, dict) and result.get("itemId") in item_ids:
-            submissions[str(result["itemId"])] = result
+            item_id = str(result["itemId"])
+            enriched = {
+                **result,
+                "hintState": practice_pack_hint_state(
+                    result,
+                    thread_id=thread_id,
+                    item_id=item_id,
+                    pack_id=pack_id,
+                ),
+            }
+            submissions[item_id] = enriched
     return submissions
 
 
@@ -730,6 +742,8 @@ def submit_practice_pack_item(
 
         result_payload = submission_receipt(
             item=item,
+            thread_id=identifier,
+            pack_id=str(pack.get("packId") or "") or None,
             unit_id=target.unit_id,
             objective_version_id=target.objective_version_id,
             selected=selected,

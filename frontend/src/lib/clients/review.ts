@@ -1,4 +1,5 @@
 import { createApiError } from '@/lib/api-errors'
+import type { HintStateView } from '@/lib/hint-state'
 import { getTransport, type TransportResponse } from '@/lib/transport'
 
 /**
@@ -96,6 +97,7 @@ export type ReviewResponse = {
   selfAssessmentSource: ReviewSourceType | null
   sourceType: ReviewSourceType
   hintUsed: boolean
+  hintState?: HintStateView | null
   occurredAt: string
   observationId: string | null
   createdAt: string

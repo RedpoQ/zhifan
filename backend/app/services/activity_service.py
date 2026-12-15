@@ -33,6 +33,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from app.services.hint_state_projection import observation_hint_state
 from app.storage import database as storage_database
 from app.storage.activity_repository import (
     find_external_record_by_dedupe_key,
@@ -268,6 +269,7 @@ def _observation_dict(row: sqlite3.Row) -> dict[str, Any]:
         "sourceType": row["source_type"],
         "method": row["method"],
         "hintUsed": bool(row["hint_used"]),
+        **observation_hint_state(row),
         "occurredAt": row["occurred_at"],
         "observedRevision": row["observed_revision"],
         "body": row["body"],
