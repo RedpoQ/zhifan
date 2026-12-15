@@ -53,7 +53,7 @@ def test_generic_selection_prompt_covers_the_three_visual_forms() -> None:
     assert "派生数值" in GENERIC_CONTRACT_PROMPT
 
 
-def test_process_scene_accepts_five_entities_without_widening_legacy_mechanism() -> None:
+def test_process_scene_accepts_five_entities_and_legacy_keeps_its_five_cap() -> None:
     scene = parse_generic_scene(GENERIC_KIND_PROCESS, _scene_of(DNS_MODEL_RESPONSE))
     assert scene["kind"] == GENERIC_KIND_PROCESS
     assert len(scene["entities"]) == 5
@@ -69,8 +69,13 @@ def test_process_scene_accepts_five_entities_without_widening_legacy_mechanism()
         ],
         "states": [{"after": 1, "values": {"client": "等待应答"}}],
     }
+    assert len(parse_mechanism_demo(legacy)["participants"]) == 5
+    too_many = {
+        **legacy,
+        "participants": legacy["participants"] + [{"id": "relay", "name": "中继"}],
+    }
     with pytest.raises(MechanismInvalid):
-        parse_mechanism_demo(legacy)
+        parse_mechanism_demo(too_many)
 
 
 def test_trace_scene_round_trips_through_the_contract() -> None:

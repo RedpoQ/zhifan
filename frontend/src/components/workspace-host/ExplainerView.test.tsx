@@ -82,6 +82,46 @@ describe('讲解标签页', () => {
     expect(screen.queryByTestId('explainer-view-revision-notice')).toBeNull()
   })
 
+  it('交互 iframe 的 srcDoc 隐藏模板头部标题与摘要，外层摘要只显示一份', async () => {
+    const template = `<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<style>.explainer{}</style>
+</head>
+<body>
+<div class="explainer">
+<h1 id="title"></h1>
+<p class="summary" id="summary"></p>
+<button type="button" id="snapshot">记录当前步骤到笔记</button>
+</div>
+<script type="application/json" id="explainer-data">{"shape":"mechanism"}</script>
+</body>
+</html>`
+    getArtifact.mockResolvedValue({
+      ...ARTIFACT,
+      document: {
+        ...ARTIFACT.document,
+        summaryMarkdown: '**重点**：`O(log n)` 收敛。',
+        html: template,
+      },
+    } as never)
+
+    renderView({ kind: 'explainer', id: 'art_html_1', revision: 3 })
+
+    const frame = (await screen.findByTestId('explainer-view-frame')) as HTMLIFrameElement
+    const srcDoc = frame.getAttribute('srcdoc') ?? ''
+    const rule = '.explainer > h1,.explainer > .summary{display:none}'
+    expect(frame.getAttribute('sandbox')).toBe('allow-scripts')
+    expect(srcDoc.indexOf(rule)).toBeGreaterThanOrEqual(0)
+    expect(srcDoc.indexOf(rule)).toBeLessThan(srcDoc.indexOf('</head>'))
+    expect(srcDoc).toContain('id="snapshot"')
+    expect(srcDoc).toContain('id="explainer-data"')
+    expect(srcDoc).toContain('Content-Security-Policy')
+    expect(screen.getAllByTestId('explainer-view-summary')).toHaveLength(1)
+    expect(document.body.textContent ?? '').not.toContain('**')
+  })
+
   it('静态讲解不渲染 iframe，只显示摘要与降级块', async () => {
     getArtifact.mockResolvedValue({
       ...ARTIFACT,
