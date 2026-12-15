@@ -607,6 +607,8 @@ def test_coach_review_asks_for_cause_correction_and_a_bindable_transfer_question
     assert "错在哪一步" in plan.request and "错因类型" in plan.request
     assert "纠正" in plan.request and "迁移题" in plan.request
     assert "连续两次答错" in plan.request
+    assert "下一步" not in plan.request
+    assert "给出一个下一步追问" not in plan.request
 
     transfer_question_id = plan.marker["practiceQuestionId"]
     assert plan.marker["recommendationKind"] == "practice_question"
