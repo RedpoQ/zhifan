@@ -32,8 +32,12 @@ import json
 from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING
 
+from app.services.agent import teaching_decision
 from app.services.agent.openui_catalog import SKILL_ID as OPENUI_CATALOG_SKILL_ID
 from app.services.agent.teaching import switch_approach_names
+from app.services.agent.teaching_decision import (
+    SECTION_TEACHING_DECISION as SECTION_TEACHING_DECISION,
+)
 from app.services.agent.thread_submission import render_thread_submission_lines
 
 if TYPE_CHECKING:  # pragma: no cover - typing only, no runtime dependency
@@ -199,6 +203,10 @@ def render_prompt(
         context_text = render_context_sections(learning_context)
         if context_text:
             sections.append(context_text)
+    decision = teaching_decision.decide_from_learning_context(
+        learning_context, learner_message=user_input
+    )
+    sections.append(teaching_decision.render_teaching_decision(decision))
     # A coach review sends the saved answer it is about, right after the context it
     # belongs to: the review is of *this* submission, not of the thread in general.
     submission_text = (coach_submission or "").strip()
@@ -615,6 +623,7 @@ __all__ = [
     "SECTION_MATERIAL",
     "SECTION_QUESTION",
     "SECTION_RECALL",
+    "SECTION_TEACHING_DECISION",
     "SECTION_THREAD",
     "THREAD_NOTICE",
     "build_prompt",
