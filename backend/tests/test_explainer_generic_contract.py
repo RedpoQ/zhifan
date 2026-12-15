@@ -1,0 +1,515 @@
+"""Contract and formula tests for the generic interactive explainer (#132)."""
+from __future__ import annotations
+
+import copy
+import json
+import shutil
+import subprocess
+
+import pytest
+
+from app.services.explainer_demo_contract import MechanismInvalid, parse_mechanism_demo
+from app.services.explainer_generic_contract import (
+    GENERIC_CONTRACT_PROMPT,
+    GENERIC_KIND_PROCESS,
+    GENERIC_KIND_RELATION,
+    GENERIC_KIND_TRACE,
+    GENERIC_RUNTIME_MARKER,
+    GENERIC_RUNTIME_VERSION,
+    GenericContractError,
+    parse_generic_scene,
+    validate_generic_data,
+)
+from app.services.explainer_generic_formula import (
+    FormulaError,
+    format_coordinate,
+    format_formula_number,
+    parse_formula,
+    relation_curve_path,
+)
+from app.services.explainer_generic_script import GENERIC_EXECUTABLE_SCRIPT
+from tests.explainer_generic_samples import (
+    BINARY_SEARCH_MODEL_RESPONSE,
+    DNS_MODEL_RESPONSE,
+    RELATION_MODEL_RESPONSE,
+)
+
+
+def _scene_of(raw: str) -> dict:
+    return json.loads(raw)["scene"]
+
+
+def _expect(code: str, monkeypatch_scene, kind: str) -> None:
+    with pytest.raises(GenericContractError) as caught:
+        parse_generic_scene(kind, monkeypatch_scene)
+    assert caught.value.code == code
+
+
+def test_generic_selection_prompt_covers_the_three_visual_forms() -> None:
+    for token in ("process", "trace", "relation", "协议", "算法", "函数"):
+        assert token in GENERIC_CONTRACT_PROMPT
+    assert "DNS" in GENERIC_CONTRACT_PROMPT
+    assert "二分查找" in GENERIC_CONTRACT_PROMPT
+    assert "派生数值" in GENERIC_CONTRACT_PROMPT
+
+
+def test_process_scene_accepts_five_entities_without_widening_legacy_mechanism() -> None:
+    scene = parse_generic_scene(GENERIC_KIND_PROCESS, _scene_of(DNS_MODEL_RESPONSE))
+    assert scene["kind"] == GENERIC_KIND_PROCESS
+    assert len(scene["entities"]) == 5
+    assert len(scene["steps"]) == 8
+    assert scene["states"][0]["after"] == 1
+    legacy = {
+        "participants": [
+            {"id": entry["id"], "name": entry["name"]} for entry in scene["entities"]
+        ],
+        "messages": [
+            {"from": step["from"], "to": step["to"], "label": step["label"]}
+            for step in scene["steps"][:2]
+        ],
+        "states": [{"after": 1, "values": {"client": "等待应答"}}],
+    }
+    with pytest.raises(MechanismInvalid):
+        parse_mechanism_demo(legacy)
+
+
+def test_trace_scene_round_trips_through_the_contract() -> None:
+    raw = _scene_of(BINARY_SEARCH_MODEL_RESPONSE)
+    first = parse_generic_scene(GENERIC_KIND_TRACE, raw)
+    second = parse_generic_scene(GENERIC_KIND_TRACE, first)
+    assert first == second
+    assert first["kind"] == GENERIC_KIND_TRACE
+    assert len(first["elements"]) == 7
+    assert first["steps"][0]["pointers"] == {"low": 0, "high": 6, "mid": 3}
+    assert first["steps"][0]["interval"] == [0, 6]
+    assert first["steps"][0]["highlight"] == [3]
+
+
+def test_relation_scene_round_trips_through_the_contract() -> None:
+    raw = _scene_of(RELATION_MODEL_RESPONSE)
+    first = parse_generic_scene(GENERIC_KIND_RELATION, raw)
+    second = parse_generic_scene(GENERIC_KIND_RELATION, first)
+    assert first == second
+    assert first["kind"] == GENERIC_KIND_RELATION
+    assert first["plot"] == {
+        "xVariable": "x",
+        "expression": "a * sin(b * x) + x^2 / 8",
+    }
+    assert [entry["id"] for entry in first["readouts"]] == [
+        "amp",
+        "freq",
+        "peak",
+        "sum",
+    ]
+
+
+def test_unknown_kind_is_refused() -> None:
+    _expect("kind", _scene_of(DNS_MODEL_RESPONSE), "chart")
+
+
+def test_scene_with_a_mismatched_kind_field_is_refused() -> None:
+    scene = copy.deepcopy(_scene_of(DNS_MODEL_RESPONSE))
+    scene["kind"] = "trace"
+    _expect("kind", scene, GENERIC_KIND_PROCESS)
+
+
+@pytest.mark.parametrize(
+    ("mutate", "code"),
+    [
+        (lambda scene: scene.update({"entities": scene["entities"][:1]}), "process:entities"),
+        (
+            lambda scene: scene["entities"].extend(
+                [{"id": f"extra{i}", "name": "额外"} for i in range(4)]
+            ),
+            "process:entities",
+        ),
+        (lambda scene: scene["entities"].append({"id": "client", "name": "重复"}), "process:entities"),
+        (lambda scene: scene["entities"][0].update({"name": "长" * 25}), "process:entities"),
+        (lambda scene: scene["entities"][0].update({"unknown": "x"}), "process:entities"),
+        (lambda scene: scene["steps"][0].update({"to": "ghost"}), "process:steps"),
+        (lambda scene: scene.update({"steps": scene["steps"][:1]}), "process:steps"),
+        (lambda scene: scene["steps"][0].update({"label": "长" * 61}), "process:steps"),
+        (lambda scene: scene["steps"][0].update({"note": "长" * 161}), "process:steps"),
+        (lambda scene: scene["states"][0].update({"after": 9}), "process:states"),
+        (lambda scene: scene["states"][0].update({"after": 0}), "process:states"),
+        (
+            lambda scene: scene["states"][0].update({"values": {"ghost": "x"}}),
+            "process:states",
+        ),
+        (
+            lambda scene: scene["states"][0]["values"].update({"client": "长" * 21}),
+            "process:states",
+        ),
+        (lambda scene: scene.update({"derived": [1, 2]}), "process:scene"),
+        (lambda scene: scene.update({"states": [{"after": 1, "values": {}}]}), "process:states"),
+    ],
+)
+def test_process_scene_rejects_out_of_contract_shapes(mutate, code: str) -> None:
+    scene = copy.deepcopy(_scene_of(DNS_MODEL_RESPONSE))
+    mutate(scene)
+    _expect(code, scene, GENERIC_KIND_PROCESS)
+
+
+@pytest.mark.parametrize(
+    ("mutate", "code"),
+    [
+        (lambda scene: scene.update({"elements": [{"label": "1"}]}), "trace:elements"),
+        (
+            lambda scene: scene.update(
+                {"elements": [{"label": str(i)} for i in range(25)]}
+            ),
+            "trace:elements",
+        ),
+        (lambda scene: scene["elements"][0].update({"value": "1"}), "trace:elements"),
+        (
+            lambda scene: scene["pointers"].append({"id": "low", "label": "重复"}),
+            "trace:pointers",
+        ),
+        (
+            lambda scene: scene["pointers"].extend(
+                [{"id": f"p{i}", "label": "x"} for i in range(3)]
+            ),
+            "trace:pointers",
+        ),
+        (lambda scene: scene["steps"][0]["pointers"].update({"ghost": 1}), "trace:steps"),
+        (lambda scene: scene["steps"][0]["pointers"].update({"mid": 7}), "trace:steps"),
+        (lambda scene: scene["steps"][0]["pointers"].update({"mid": -1}), "trace:steps"),
+        (lambda scene: scene["steps"][0].update({"interval": [5, 2]}), "trace:steps"),
+        (lambda scene: scene["steps"][0].update({"interval": [0, 7]}), "trace:steps"),
+        (lambda scene: scene["steps"][0].update({"highlight": [3, 3]}), "trace:steps"),
+        (lambda scene: scene["steps"][0].update({"highlight": [9]}), "trace:steps"),
+        (lambda scene: scene["steps"][0].update({"derived": "mid=3"}), "trace:steps"),
+        (lambda scene: scene.update({"computed": {"answer": 11}}), "trace:scene"),
+        (lambda scene: scene.update({"steps": scene["steps"][:1]}), "trace:steps"),
+    ],
+)
+def test_trace_scene_rejects_out_of_contract_shapes(mutate, code: str) -> None:
+    scene = copy.deepcopy(_scene_of(BINARY_SEARCH_MODEL_RESPONSE))
+    mutate(scene)
+    _expect(code, scene, GENERIC_KIND_TRACE)
+
+
+@pytest.mark.parametrize(
+    ("mutate", "code"),
+    [
+        (lambda scene: scene.update({"variables": []}), "relation:variables"),
+        (
+            lambda scene: scene["variables"].extend(
+                [{"id": f"c{i}", "label": "p", "min": 0, "max": 1, "step": 0.1, "value": 0} for i in range(3)]
+            ),
+            "relation:variables",
+        ),
+        (lambda scene: scene["variables"][0].update({"id": "A"}), "relation:variables"),
+        (lambda scene: scene["variables"][0].update({"min": 3, "max": -3}), "relation:variables"),
+        (lambda scene: scene["variables"][0].update({"step": 0.001}), "relation:variables"),
+        (lambda scene: scene["variables"][0].update({"step": 50}), "relation:variables"),
+        (lambda scene: scene["variables"][0].update({"value": 99}), "relation:variables"),
+        (lambda scene: scene["variables"][0].update({"value": 1, "derived": 1}), "relation:variables"),
+        (lambda scene: scene["plot"].update({"xVariable": "a"}), "relation:plot"),
+        (lambda scene: scene["plot"].update({"expression": "a * tan(x)"}), "relation:plot"),
+        (lambda scene: scene["plot"].update({"expression": "a * y"}), "relation:plot"),
+        (lambda scene: scene["plot"].update({"expression": "a"}), "relation:plot"),
+        (lambda scene: scene["plot"].update({"expression": "a * x +"}), "relation:plot"),
+        (lambda scene: scene["plot"].update({"expression": "a * x / 0"}), "relation:plot"),
+        (lambda scene: scene["plot"].update({"tangent": "a"}), "relation:plot"),
+        (lambda scene: scene["readouts"][0].update({"expression": "a * ghost"}), "relation:readouts"),
+        (lambda scene: scene["readouts"][0].update({"value": 1.5}), "relation:readouts"),
+        (lambda scene: scene["readouts"][0].update({"expression": "a / (b - 1.2)"}), "relation:readouts"),
+        (
+            lambda scene: scene["readouts"].extend(
+                [
+                    {"id": f"extra{i}", "label": "额外", "expression": "a"}
+                    for i in range(2)
+                ]
+            ),
+            "relation:readouts",
+        ),
+        (lambda scene: scene.update({"domain": {"xMin": 6, "xMax": -6, "yMin": -4, "yMax": 8}}), "relation:domain"),
+        (lambda scene: scene.update({"domain": {"xMin": -6, "xMax": 6, "yMin": -4, "yMax": 5000}}), "relation:domain"),
+        (lambda scene: scene.update({"curve": [1, 2, 3]}), "relation:scene"),
+    ],
+)
+def test_relation_scene_rejects_out_of_contract_shapes(mutate, code: str) -> None:
+    scene = copy.deepcopy(_scene_of(RELATION_MODEL_RESPONSE))
+    mutate(scene)
+    _expect(code, scene, GENERIC_KIND_RELATION)
+
+
+def test_relation_scene_rejects_sqrt_domain_failure_across_samples() -> None:
+    scene = copy.deepcopy(_scene_of(RELATION_MODEL_RESPONSE))
+    scene["plot"]["expression"] = "sqrt(x)"
+    _expect("relation:plot", scene, GENERIC_KIND_RELATION)
+
+
+def test_relation_scene_requires_plot_expression_to_reference_x_variable() -> None:
+    scene = copy.deepcopy(_scene_of(RELATION_MODEL_RESPONSE))
+    scene["variables"] = [
+        {"id": "a", "label": "振幅", "min": -3, "max": 3, "step": 0.1, "value": 1}
+    ]
+    scene["plot"]["expression"] = "a + 1"
+    scene["readouts"] = []
+    _expect("relation:plot", scene, GENERIC_KIND_RELATION)
+
+
+def test_validate_generic_data_accepts_the_canonical_node() -> None:
+    scene = parse_generic_scene(
+        GENERIC_KIND_PROCESS, _scene_of(DNS_MODEL_RESPONSE)
+    )
+    data = {
+        "runtime": GENERIC_RUNTIME_MARKER,
+        "runtimeVersion": GENERIC_RUNTIME_VERSION,
+        "kind": GENERIC_KIND_PROCESS,
+        "title": "DNS 解析过程",
+        "summary": "摘要",
+        "snapshotTemplate": "## {title}\n\n- {label}",
+        "scene": scene,
+    }
+    assert validate_generic_data(data)["kind"] == GENERIC_KIND_PROCESS
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        lambda data: data.update({"runtime": "other"}),
+        lambda data: data.update({"runtimeVersion": 2}),
+        lambda data: data.update({"runtimeVersion": True}),
+        lambda data: data.update({"kind": "chart"}),
+        lambda data: data.update({"title": ""}),
+        lambda data: data.update({"summary": ""}),
+        lambda data: data.update({"snapshotTemplate": ""}),
+        lambda data: data.update({"derived": {"answer": 1}}),
+        lambda data: data.pop("scene"),
+        lambda data: data["scene"].pop("steps"),
+    ],
+)
+def test_validate_generic_data_rejects_tampered_nodes(mutate) -> None:
+    scene = parse_generic_scene(
+        GENERIC_KIND_PROCESS, _scene_of(DNS_MODEL_RESPONSE)
+    )
+    data = {
+        "runtime": GENERIC_RUNTIME_MARKER,
+        "runtimeVersion": GENERIC_RUNTIME_VERSION,
+        "kind": GENERIC_KIND_PROCESS,
+        "title": "DNS 解析过程",
+        "summary": "摘要",
+        "snapshotTemplate": "## {title}",
+        "scene": scene,
+    }
+    mutate(data)
+    with pytest.raises(GenericContractError):
+        validate_generic_data(data)
+
+
+def test_formula_grammar_precedence_and_functions() -> None:
+    cases = [
+        ("2 + 3 * 4", {}, 14.0),
+        ("(2 + 3) * 4", {}, 20.0),
+        ("-x^2", {"x": 3}, -9.0),
+        ("(-x)^2", {"x": 3}, 9.0),
+        ("2^3^2", {}, 512.0),
+        ("2^-1", {}, 0.5),
+        ("sin(0) + cos(0) + sqrt(9) + abs(-2)", {}, 6.0),
+        ("a * x + b", {"a": 2, "b": 1, "x": 4}, 9.0),
+    ]
+    for expression, values, expected in cases:
+        formula = parse_formula(expression, set(values))
+        assert formula.evaluate(values) == pytest.approx(expected)
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        "",
+        ".5",
+        "1..2",
+        "2**3",
+        "x / 0",
+        "sqrt(-1)",
+        "unknown + 1",
+        "tan(1)",
+        "sin()",
+        "sin(1, 2)",
+        "1 +",
+        "x" * 201,
+        "(" * 30 + "1" + ")" * 30,
+    ],
+)
+def test_formula_refuses_bad_syntax_and_unsafe_input(expression: str) -> None:
+    with pytest.raises(FormulaError):
+        parse_formula(expression, {"x"}).evaluate({"x": 2})
+
+
+def test_formula_refuses_unknown_variable_names() -> None:
+    with pytest.raises(FormulaError):
+        parse_formula("x + y", {"x"})
+    with pytest.raises(FormulaError):
+        parse_formula("x + 1", {"x"}).evaluate({})
+
+
+def test_generic_script_contains_no_dynamic_code_execution_or_network_tokens() -> None:
+    script = GENERIC_EXECUTABLE_SCRIPT
+    for token in (
+        "eval(",
+        "new Function",
+        "fetch(",
+        "XMLHttpRequest",
+        "WebSocket",
+        "document.cookie",
+        "localStorage",
+        "import(",
+    ):
+        assert token not in script
+    assert "window.parent.postMessage" in script
+    for message_type in (
+        "zhifan:explainer-snapshot",
+        "zhifan:explainer:snapshot",
+        "zhifan:explainer-height",
+    ):
+        assert message_type in script
+
+
+def _formula_block() -> str:
+    start = GENERIC_EXECUTABLE_SCRIPT.index("// --- generic formula")
+    end = GENERIC_EXECUTABLE_SCRIPT.index("// --- end generic formula ---")
+    return GENERIC_EXECUTABLE_SCRIPT[start:end]
+
+
+def test_formula_block_exists_and_has_no_dynamic_execution() -> None:
+    block = _formula_block()
+    assert "genericFormulaEvaluate" in block
+    assert "genericRelationPath" in block
+    assert "eval(" not in block
+    assert "new Function" not in block
+
+
+def test_formula_js_twin_matches_the_python_owner() -> None:
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node is required to execute the frozen script's formula twin")
+    block = _formula_block()
+    cases = [
+        {"expr": "x^2 + 2*x + 1", "values": {"x": 3}},
+        {"expr": "-x^2", "values": {"x": 3}},
+        {"expr": "(-x)^2", "values": {"x": 3}},
+        {"expr": "2^3^2", "values": {}},
+        {"expr": "2^-1", "values": {}},
+        {"expr": "sqrt(abs(-9)) + cos(0)", "values": {}},
+        {"expr": "a * sin(b * x) + x^2 / 8", "values": {"a": 1.5, "b": 1.2, "x": 2.5}},
+        {"expr": "a / b", "values": {"a": 1, "b": 4}},
+    ]
+    program = (
+        block
+        + "\nvar cases = "
+        + json.dumps(cases)
+        + ";\nconsole.log(JSON.stringify(cases.map(function (item) {"
+        + " return genericFormulaEvaluate(item.expr, item.values); })));\n"
+    )
+    result = subprocess.run(
+        [node, "-e", program], capture_output=True, text=True, timeout=60
+    )
+    assert result.returncode == 0, result.stderr
+    for case, js_value in zip(cases, json.loads(result.stdout)):
+        formula = parse_formula(case["expr"], set(case["values"]))
+        python_value = formula.evaluate(case["values"])
+        assert js_value == pytest.approx(python_value, rel=1e-9, abs=1e-9)
+
+
+def test_formula_error_parity_with_the_js_twin() -> None:
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node is required to execute the frozen script's formula twin")
+    block = _formula_block()
+    error_cases = [
+        "x / 0",
+        "sqrt(-1)",
+        "unknown + 1",
+        ".5",
+        "1..2",
+        "2**3",
+        "sin()",
+        "tan(1)",
+        "(" * 30 + "x" + ")" * 30,
+    ]
+    program = (
+        block
+        + "\nvar cases = "
+        + json.dumps(error_cases)
+        + ";\nconsole.log(JSON.stringify(cases.map(function (text) {"
+        + " return genericFormulaEvaluate(text, {x: 2}); })));\n"
+    )
+    result = subprocess.run(
+        [node, "-e", program], capture_output=True, text=True, timeout=60
+    )
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == [None] * len(error_cases)
+    for expression in error_cases:
+        with pytest.raises(FormulaError):
+            parse_formula(expression, {"x"}).evaluate({"x": 2})
+
+
+def test_formatting_and_path_parity_with_the_js_twin() -> None:
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node is required to execute the frozen script's formula twin")
+    block = _formula_block()
+    numbers = [0, -0.0, 1.234, -1.2, 3, 123.456, 0.005]
+    coords = [0, -0.0, 36, 42.553, -1.25, 720]
+    paths = [
+        {
+            "expression": "a * sin(b * x) + x^2 / 8",
+            "xVariable": "x",
+            "values": {"a": 1.5, "b": 1.2},
+            "domain": {"xMin": -6, "xMax": 6, "yMin": -4, "yMax": 8},
+        },
+        {
+            "expression": "a * x^2",
+            "xVariable": "x",
+            "values": {"a": -0.5},
+            "domain": {"xMin": -3, "xMax": 3, "yMin": -10, "yMax": 10},
+        },
+        {
+            "expression": "1 / x",
+            "xVariable": "x",
+            "values": {},
+            "domain": {"xMin": -2, "xMax": 2, "yMin": -3, "yMax": 3},
+        },
+    ]
+    program = (
+        block
+        + "\nvar numbers = "
+        + json.dumps(numbers)
+        + ";\nvar coords = "
+        + json.dumps(coords)
+        + ";\nvar paths = "
+        + json.dumps(paths)
+        + ";\nconsole.log(JSON.stringify({"
+        + " numbers: numbers.map(genericFormatNumber),"
+        + " coords: coords.map(genericCoord),"
+        + " paths: paths.map(function (item) {"
+        + " return genericRelationPath(item.expression, item.xVariable,"
+        + " item.values, item.domain); })"
+        + "}));\n"
+    )
+    result = subprocess.run(
+        [node, "-e", program], capture_output=True, text=True, timeout=60
+    )
+    assert result.returncode == 0, result.stderr
+    page = json.loads(result.stdout)
+    assert page["numbers"] == [format_formula_number(value) for value in numbers]
+    assert page["coords"] == [format_coordinate(value) for value in coords]
+    assert page["paths"] == [
+        relation_curve_path(
+            item["expression"], item["xVariable"], item["values"], item["domain"]
+        )
+        for item in paths
+    ]
+
+
+def test_generation_prompt_carries_the_selection_contract() -> None:
+    from app.services.explainer_generic_generation import (
+        GENERIC_GENERATION_PROMPT,
+    )
+
+    assert GENERIC_CONTRACT_PROMPT in GENERIC_GENERATION_PROMPT
+    for token in ("process", "trace", "relation", "scene", "title"):
+        assert token in GENERIC_GENERATION_PROMPT
