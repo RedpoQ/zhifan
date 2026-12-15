@@ -636,6 +636,19 @@ def latest_thread_command_receipt(
     ).fetchone()
 
 
+def list_thread_receipt_results(
+    conn: sqlite3.Connection, thread_id: str
+) -> list[sqlite3.Row]:
+    """Committed receipt results for one thread, in append order."""
+    return list(
+        conn.execute(
+            "SELECT command, request_fingerprint, result_json"
+            " FROM study_thread_receipts WHERE thread_id = ? ORDER BY rowid ASC;",
+            (thread_id,),
+        )
+    )
+
+
 def find_receipt(conn: sqlite3.Connection, idempotency_key: str) -> sqlite3.Row | None:
     """The receipt a retry replays, or ``None`` for a first attempt."""
     return conn.execute(
