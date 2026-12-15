@@ -10,6 +10,7 @@ never upgrades that conclusion to a pass of its own.
 """
 from __future__ import annotations
 
+import json
 from contextlib import closing
 from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
@@ -18,6 +19,7 @@ from pathlib import Path
 
 import pytest
 
+from app.models.answer_submission import submission_fingerprint
 from app.services import (
     answer_service,
     evidence_aggregation_service,
@@ -217,9 +219,35 @@ def test_old_unit_cards_project_the_same_fields_after_the_migration(tmp_path):
         ):
             conn.execute(
                 """INSERT INTO answer_attempts (id, question_id, interaction_mode, user_answer,
-                     answer_payload_json, result, missing_points_json, created_at)
-                   VALUES (?, ?, 'choice', '正确', '{}', 'correct', '[]', ?)""",
-                (f"attempt{index}", question_id, created_at),
+                     answer_payload_json, result, missing_points_json, created_at,
+                     observation_context_json)
+                   VALUES (?, ?, 'choice', '正确', '{}', 'correct', '[]', ?, ?)""",
+                (
+                    f"attempt{index}",
+                    question_id,
+                    created_at,
+                    json.dumps(
+                        {
+                            "rawSubmission": {
+                                "answer": "正确",
+                                "answerPayload": {},
+                                "action": "answer",
+                            }
+                        }
+                    ),
+                ),
+            )
+            conn.execute(
+                """INSERT INTO answer_attempt_idempotency
+                   (question_id, idempotency_key, request_fingerprint, attempt_id, created_at)
+                   VALUES (?, ?, ?, ?, ?)""",
+                (
+                    question_id,
+                    f"legacy-{index}",
+                    submission_fingerprint("正确", {}),
+                    f"attempt{index}",
+                    created_at,
+                ),
             )
         conn.execute(
             """INSERT INTO fsrs_cards (id, learning_unit_id, model_version, params_hash,

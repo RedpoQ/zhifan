@@ -844,3 +844,94 @@ def test_release_hint_reads_keep_unknown_legacy_fingerprint_and_same_submission_
     assert hints["unproven-identity"] is None
     assert hints["known-false"] is False
     assert len(facts) == len(hints)
+
+
+def _seed_cross_day_attempts(db_path, context, fingerprint):
+    fsrs_card_service.create_card("u1", db_path=db_path, card_id="release:u1", now=DAY_1)
+    with database.connection(db_path) as conn:
+        for attempt_id, question_id, when in [
+            ("day-1", "question", DAY_1),
+            ("day-2", "variant", DAY_2),
+        ]:
+            insert_answer_attempt(
+                conn,
+                id=attempt_id,
+                question_id=question_id,
+                user_answer="正确",
+                result="correct",
+                missing_points_json="[]",
+                error_reason="",
+                source_refs_json="[]",
+                created_at=when.isoformat(),
+                observation_context_json=json.dumps(context),
+            )
+            if fingerprint is not None:
+                insert_answer_attempt_idempotency(
+                    conn,
+                    question_id=question_id,
+                    idempotency_key=attempt_id,
+                    request_fingerprint=fingerprint,
+                    attempt_id=attempt_id,
+                    created_at=when.isoformat(),
+                )
+        conn.execute(
+            """INSERT INTO release_review_attempts
+               (attempt_id, card_id, counts_toward_daily_limit)
+               VALUES ('day-2', 'release:u1', 1)"""
+        )
+        conn.commit()
+
+
+@pytest.mark.parametrize(
+    ("context", "fingerprint"),
+    [
+        ({"rawSubmission": {"answer": "正确", "answerPayload": {}, "action": "answer"}}, None),
+        (
+            {"rawSubmission": {"answer": "正确", "answerPayload": {}, "action": "answer"}},
+            submission_fingerprint("正确", {}, hint_used=None),
+        ),
+        (
+            {"rawSubmission": {"answer": "正确", "answerPayload": {}, "action": "answer"},
+             "hintUsed": False},
+            submission_fingerprint("错误", {}),
+        ),
+    ],
+    ids=["missing-fingerprint", "omitted-fingerprint", "unproven-identity"],
+)
+def test_unknown_hint_answer_is_not_an_independent_pass_or_release(
+    db_path, context, fingerprint
+):
+    _seed_cross_day_attempts(db_path, context, fingerprint)
+
+    release = release_projection_service.read_unit_release("u1", db_path=db_path)
+
+    assert release.consecutive_independent_passes == 0
+    assert release.conditions.in_session_independent_pass is False
+    assert release.conditions.cross_day_independent_passes == 0
+    assert release.state == "learning"
+
+
+@pytest.mark.parametrize(
+    ("context", "fingerprint"),
+    [
+        (
+            {"rawSubmission": {"answer": "正确", "answerPayload": {}, "action": "answer"}},
+            submission_fingerprint("正确", {}),
+        ),
+        (
+            {"rawSubmission": {"answer": "正确", "answerPayload": {}, "action": "answer"},
+             "hintUsed": False},
+            None,
+        ),
+    ],
+    ids=["legacy-fingerprint", "explicit-false"],
+)
+def test_recorded_not_hinted_answers_still_count_and_release(db_path, context, fingerprint):
+    _seed_cross_day_attempts(db_path, context, fingerprint)
+
+    release = release_projection_service.read_unit_release("u1", db_path=db_path)
+
+    assert release.consecutive_independent_passes == 2
+    assert release.conditions.in_session_independent_pass is True
+    assert release.conditions.cross_day_independent_passes == 1
+    assert release.state == "released"

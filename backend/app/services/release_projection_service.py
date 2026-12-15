@@ -154,7 +154,11 @@ def derive_release(
             review_pass_days.clear()
             passed_in_window = False
             is_blind_spot = True
-        elif attempt.result == "correct" and not attempt.hint_used and not passed_in_window:
+        elif (
+            attempt.result == "correct"
+            and attempt.hint_used is False
+            and not passed_in_window
+        ):
             streak += 1
             passed_in_window = True
             is_blind_spot = False
@@ -279,7 +283,9 @@ def _project_units(conn: sqlite3.Connection, unit_ids: Iterable[str]) -> list[_U
             release=derive_release(
                 unit_id, attempts[unit_id], has_fsrs_reviews=unit_id in reviewed_units
             ),
-            has_hint_history=any(attempt.hint_used for attempt in attempts[unit_id]),
+            has_hint_history=any(
+                attempt.hint_used is True for attempt in attempts[unit_id]
+            ),
         )
         for unit_id in ids
     ]
