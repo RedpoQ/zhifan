@@ -34,7 +34,12 @@ from app.services.agent.tools import (
     build_default_catalog,
 )
 from app.storage import database
-from app.storage.repositories import insert_chunks, insert_chunks_fts, insert_document
+from app.storage.repositories import (
+    insert_chunks,
+    insert_chunks_fts,
+    insert_document,
+    insert_learning_unit,
+)
 from tests.agent_support import default_profile
 
 
@@ -225,7 +230,34 @@ def test_handshake_and_policy_filtered_tool_list(tmp_path: Path) -> None:
     }
 
 
-def test_dsh_policy_exposes_only_the_authorized_unit() -> None:
+def test_dsh_policy_exposes_only_the_authorized_unit(tmp_path: Path) -> None:
+    db_path = _empty_db(tmp_path)
+    timestamp = datetime.now(UTC).isoformat(timespec="seconds")
+    with database.get_connection(db_path) as connection:
+        insert_document(
+            connection,
+            id="doc-a",
+            title="Document A",
+            file_name="document-a.md",
+            file_path=str(tmp_path / "missing-document-a.md"),
+            page_count=1,
+            status="ready",
+            created_at=timestamp,
+            updated_at=timestamp,
+        )
+        insert_learning_unit(
+            connection,
+            id="unit-a",
+            document_id="doc-a",
+            title="Unit A",
+            summary="",
+            key_points_json="[]",
+            difficulties_json="[]",
+            source_refs_json="[]",
+            status="active",
+            created_at=timestamp,
+            updated_at=timestamp,
+        )
     catalog = build_default_catalog()
     selected = tuple(spec.name for spec in catalog.all() if spec.risk is ToolRisk.READ)
     with McpHarness(
@@ -233,6 +265,7 @@ def test_dsh_policy_exposes_only_the_authorized_unit() -> None:
         runtime_kind="dsh",
         selected_tools=selected,
         material=material(),
+        db_path=db_path,
     ) as mcp:
         mcp.initialize()
         listed = mcp.call(2, "tools/list")
@@ -249,8 +282,12 @@ def test_dsh_policy_exposes_only_the_authorized_unit() -> None:
     assert [tool["name"] for tool in listed["result"]["tools"]] == ["document_read_unit"]
     assert wrong["result"]["isError"] is True
     assert wrong["result"]["structuredContent"]["error"]["reason"] == ToolPolicyReason.OUTSIDE_READ_SCOPE.value
+    assert allowed["result"]["isError"] is False
     payload = json.loads(allowed["result"]["content"][0]["text"])
-    assert payload["payload"]["unit"]["excerpt"] == "AUTHORIZED_EXCERPT_A"
+    unit = payload["payload"]["unit"]
+    assert unit["status"] == "UNLOCATABLE"
+    assert unit["segment"] is None
+    assert "AUTHORIZED_EXCERPT_A" not in allowed["result"]["content"][0]["text"]
 
 
 def test_dsh_policy_publishes_only_the_authorized_thread_practice_tool() -> None:

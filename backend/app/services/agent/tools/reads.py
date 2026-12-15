@@ -11,6 +11,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from app.services import document_query_service
+from app.services.agent.learning_context import MAX_MATERIAL_CHARS
 from app.services.agent.policy_snapshot import UNIT_READ_TOOL
 from app.services.agent.tools.spec import (
     ToolContext,
@@ -36,11 +37,27 @@ def _document_list(context: ToolContext, arguments: Mapping[str, object]) -> Too
 
 
 def _document_read_unit(context: ToolContext, arguments: Mapping[str, object]) -> ToolResult:
-    if context.authorized_material is not None:
-        return ToolResult(payload={"unit": context.authorized_material.to_wire()})
+    requested = arguments.get("segment")
+    segment = (
+        requested
+        if isinstance(requested, int) and not isinstance(requested, bool)
+        else 1
+    )
+    material = context.authorized_material
+    if material is not None:
+        unit = document_query_service.read_unit(
+            material.document_id,
+            material.learning_unit_id,
+            segment=segment,
+            char_budget=MAX_MATERIAL_CHARS,
+            db_path=context.db_path,
+        )
+        return ToolResult(payload={"unit": unit})
     unit = document_query_service.read_unit(
         require_argument(arguments, "documentId"),
         require_argument(arguments, "unitId"),
+        segment=segment,
+        char_budget=MAX_MATERIAL_CHARS,
         db_path=context.db_path,
     )
     return ToolResult(payload={"unit": unit})
@@ -117,7 +134,11 @@ SPECS: tuple[ToolSpec, ...] = (
         name=UNIT_READ_TOOL,
         group=ToolGroup.QUERY,
         risk=ToolRisk.READ,
-        description="Read one learning unit. In Native, return its approved excerpt.",
+        description=(
+            "Read one learning unit as an outline plus one segment bounded by the"
+            " material character budget; pass `segment` to read the next one."
+            " Outline entries list every section title in order and exact body ranges."
+        ),
         input_schema={
             "type": "object",
             "additionalProperties": False,
@@ -125,6 +146,7 @@ SPECS: tuple[ToolSpec, ...] = (
             "properties": {
                 "documentId": {"type": "string"},
                 "unitId": {"type": "string"},
+                "segment": {"type": "integer", "minimum": 1},
             },
         },
         handler=_document_read_unit,
