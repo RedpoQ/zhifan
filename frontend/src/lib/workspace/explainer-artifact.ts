@@ -102,6 +102,28 @@ export function dropSummaryDuplicates<T extends { kind: string; text: string }>(
   return blocks.filter((block) => comparableBlockText(block.text) !== summaryKey)
 }
 
+/** 只隐藏 iframe 内模板自带的标题与摘要，控件、图示、数据节点与脚本保持不变。 */
+const FRAME_HIDE_HEAD_STYLE =
+  '<style data-zhifan-frame-hide-head>.explainer > h1,.explainer > .summary{display:none}</style>'
+
+/**
+ * 生成 iframe 嵌入用的 `srcDoc`。
+ *
+ * 交互讲解模板在 iframe 内渲染一份 `<h1 id="title">` + `<p class="summary" id="summary">`，
+ * 外层同时用 `MarkdownText` 渲染同一份标题与 `summaryMarkdown`（模板里是纯文本，
+ * 会露出字面 Markdown 且压平换行）。标题与摘要的唯一展示位是外层 `MarkdownText`，
+ * 所以这里只对嵌入展示的 HTML 在 `</head>` 前注入一条内联样式隐藏 iframe 头部。
+ *
+ * 这是前端表现层的变换：服务器模板字节、CSP meta、脚本与审计哈希都不变，旧缓存
+ * 与新生成的讲解都走同一条路径。空串或没有 `</head>` 的输入原样返回。
+ */
+export function interactiveFrameSrcDoc(html: string): string {
+  if (!html.trim()) return html
+  const headEnd = html.indexOf('</head>')
+  if (headEnd === -1) return html
+  return `${html.slice(0, headEnd)}${FRAME_HIDE_HEAD_STYLE}${html.slice(headEnd)}`
+}
+
 /**
  * 解码一次 artifact 读取。
  *
