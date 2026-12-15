@@ -448,6 +448,116 @@ describe('学习上下文', () => {
     expect(JSON.stringify(context)).not.toContain('二分查找只在有序数组上使用。')
   })
 
+  it('shows the bounded segment outline and unread range that will be sent', async () => {
+    listGoals.mockResolvedValue({
+      goals: [
+        {
+          id: 'goal_1',
+          createdAt: '2026-11-14T00:00:00Z',
+          intentStatus: 'current',
+          name: '学会二分查找',
+          shortName: null,
+          goalKind: 'open_learning',
+          deadline: null,
+          weeklyBudgetMinutes: null,
+          intentVersionNo: 1,
+          lifecycleStatus: 'active',
+          planRevisionNo: null,
+          completionConfirmation: {
+            status: 'unknown',
+            intentVersionId: null,
+            confirmedAt: null,
+          },
+        },
+      ],
+      total: 1,
+    })
+    getLearningUnits.mockResolvedValue({
+      documentId: 'doc_1',
+      total: 1,
+      units: [
+        {
+          id: 'unit_1',
+          documentId: 'doc_1',
+          title: '二分查找',
+          summary: '',
+          keyPoints: [],
+          difficulties: [],
+          sourceRefs: [],
+          status: 'ready',
+        },
+      ],
+    })
+    const excerpt = '当前段正文'
+    getLearningContext.mockResolvedValue({
+      goal: null,
+      material: {
+        documentId: 'doc_1',
+        learningUnitId: 'unit_1',
+        contentRevisionId: 'rev_1',
+        documentTitle: '算法资料',
+        unitTitle: '二分查找',
+        excerpt,
+        charCount: excerpt.length,
+        truncated: true,
+        unitStatus: 'RESOLVED',
+        fingerprint: 'mat',
+        limitChars: 1200,
+        limitations: [],
+        segmentIndex: 1,
+        segmentCount: 3,
+        segmentCharStart: 0,
+        segmentCharEnd: excerpt.length,
+        totalChars: 3600,
+        nextSegment: 2,
+        outline: [
+          { index: 1, section: '第一节', sections: ['第一节'], charCount: 5, charStart: 0, charEnd: 5 },
+          { index: 2, section: '第二节', sections: ['第二节'], charCount: 1200, charStart: 5, charEnd: 1205 },
+          { index: 3, section: '第三节', sections: ['第三节'], charCount: 2395, charStart: 1205, charEnd: 3600 },
+        ],
+      },
+      stamp: {
+        goalId: 'goal_1',
+        contextFingerprint: 'ctx',
+        materialSegmentIndex: 1,
+        materialSegmentCount: 3,
+        materialReadingFingerprint: 'read-fp',
+        snapshotAt: '2026-11-14T00:00:00+00:00',
+      },
+    })
+    renderDock('/read/doc_1/unit_1')
+    await openPanel()
+    fireEvent.click(screen.getByTestId('agent-context-toggle'))
+    const goalSelect = await screen.findByTestId('agent-context-goal')
+    fireEvent.change(goalSelect, { target: { value: 'goal_1' } })
+    await waitFor(() => expect(getLearningContext).toHaveBeenCalled())
+    const unitSelect = await screen.findByTestId('agent-context-unit')
+    await waitFor(() => expect(unitSelect).toBeEnabled())
+    fireEvent.change(unitSelect, { target: { value: 'unit_1' } })
+
+    const preview = await screen.findByTestId('agent-context-preview')
+    expect(preview).toHaveTextContent('第 1/3 段')
+    expect(preview).toHaveTextContent('还有 3595 字未发送')
+    expect(screen.getByTestId('agent-context-unread')).toHaveTextContent('未读范围：第 2–3 段')
+    expect(screen.getByTestId('agent-context-unread')).toHaveTextContent('document.read_unit')
+    expect(screen.getByTestId('agent-context-outline')).toHaveTextContent('第二节')
+    expect(screen.getByTestId('agent-context-outline')).toHaveTextContent('当前段 第 1 段')
+
+    createRun.mockResolvedValue(runView({ state: 'running', finishReason: null }))
+    getRun.mockResolvedValue(runView({ state: 'running', finishReason: null }))
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: '继续' } })
+    fireEvent.click(screen.getByRole('button', { name: '发送' }))
+
+    await waitFor(() => expect(createRun).toHaveBeenCalledTimes(1))
+    expect(createRun.mock.calls[0]![0].context).toMatchObject({
+      documentId: 'doc_1',
+      learningUnitId: 'unit_1',
+      materialSegmentIndex: 1,
+      materialSegmentCount: 3,
+      materialReadingFingerprint: 'read-fp',
+    })
+  })
+
   it('shows every field that is actually sent (goal details, titles, limits)', async () => {
     listGoals.mockResolvedValue({
       goals: [

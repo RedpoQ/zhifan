@@ -21,7 +21,7 @@ from collections.abc import Mapping, Sequence
 from contextlib import closing
 from pathlib import Path
 
-from app.services.document_reading import read_learning_unit
+from app.services import document_reading
 from app.services.local_retrieval import search_chunks
 from app.services.source_traceability import get_chunk_sources
 from app.storage.database import get_readonly_connection
@@ -118,7 +118,7 @@ def read_unit(
     the first.
     """
 
-    reading = read_learning_unit(document_id, unit_id, db_path=db_path)
+    reading = document_reading.read_learning_unit(document_id, unit_id, db_path=db_path)
     return _project_unit_segment(reading, segment=segment, char_budget=char_budget)
 
 

@@ -4,9 +4,10 @@ What this module owns:
 
 * **which** learning context a run has, and how it is resolved. The client sends
   stable ids only (goal id, document id, learning unit id). It never sends text:
-  the material is read here, through the owner of reading
-  (``app.services.document_reading.read_learning_unit``) and the owner of goals
-  (``app.services.goal_intent_service``), so a client cannot inject a
+  the material is read here, through the bounded segment reader
+  (``app.services.document_query_service.read_unit``, which owns segmentation
+  over ``app.services.document_reading.read_learning_unit``) and the owner of
+  goals (``app.services.goal_intent_service``), so a client cannot inject a
   "material" the user did not select.
 * **the preview/send binding**. The preview a user sees and the text a run sends
   must be the same bytes. Every context therefore carries a stamp
@@ -23,10 +24,11 @@ What this module owns:
   ``STALE_CONTEXT``/``REVISION_CONFLICT``. See :func:`require_same_context`.
 * **how much** is sent. The excerpt bound is a stated character budget, not an
   invented token window: this adapter has no measured context limit for the
-  routed model. The material excerpt keeps its head; the study-thread artifact
-  note keeps its head **and** its tail (a draft's conclusion lives at its end)
-  and names the omitted character count in the middle. ``truncated`` says so, and
-  the prompt repeats it.
+  routed model. The material carries one bounded segment plus the outline and
+  unread range that name what was not sent; the study-thread artifact note keeps
+  its head **and** its tail (a draft's conclusion lives at its end) and names the
+  omitted character count in the middle. ``truncated`` says so, and the prompt
+  repeats it.
 * **the study thread** (Study Thread V1). When a run selects ``studyThreadId``
   the thread owner's bundle is read **once**, read-only, through
   ``app.services.agent.study_thread_source``; the projection carries the
@@ -47,7 +49,6 @@ or material).
 
 from __future__ import annotations
 
-import hashlib
 import json
 import sqlite3
 from collections.abc import Iterator, Mapping
@@ -58,7 +59,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from app.services import (
-    document_reading,
+    document_query_service,
+    document_reading as document_reading,
     goal_intent_service,
     note_service,
     review_session_service,
@@ -66,6 +68,20 @@ from app.services import (
 )
 from app.services.agent import prompt as prompt_builder
 from app.services.agent import study_thread_source
+from app.services.agent.material_context import (
+    MATERIAL_STATUSES as MATERIAL_STATUSES,
+)
+from app.services.agent.material_context import (
+    MATERIAL_TRUNCATION_MARK as MATERIAL_TRUNCATION_MARK,
+)
+from app.services.agent.material_context import (
+    MAX_MATERIAL_CHARS as MAX_MATERIAL_CHARS,
+)
+from app.services.agent.material_context import (
+    MaterialContext,
+    MaterialOutlineSegment,
+    fingerprint,
+)
 
 
 from app.services.agent.learning_state_projection import (
@@ -127,10 +143,6 @@ from app.services.study_thread_common import StudyThreadError
 if TYPE_CHECKING:  # pragma: no cover - typing only; the import is local at runtime
     from app.services.agent.recall_projection import RecallProjection
 
-#: Honest character budget for the material excerpt. Not derived from any
-#: provider's context window: the routed model's limit is not known to this
-#: adapter, so the product states its own bound and tells the user it truncated.
-MAX_MATERIAL_CHARS = 1_200
 MAX_GOAL_DESCRIPTION_CHARS = 800
 #: Study thread budgets. The artifact body is one Markdown note: 2 400 characters is
 #: enough to critique a spoken-report draft and small enough to keep the prompt
@@ -156,9 +168,6 @@ MAX_RECALL_CHARS = 600
 #: vocabulary (bundle ``artifactNoteState`` / ``sourceState``) plus ``none``.
 THREAD_NOTE_STATES = frozenset({"ready", "missing", "deleted"})
 THREAD_SOURCE_STATES = frozenset({"none", "ready", "missing", "unlocatable"})
-#: Reading statuses whose text may be sent. ``PAGE_SCOPE`` is page/slide level.
-MATERIAL_STATUSES = frozenset({"RESOLVED", "PAGE_SCOPE"})
-MATERIAL_TRUNCATION_MARK = "…（节选到此为止）"
 GOAL_DESCRIPTION_TRUNCATION_MARK = "…（目标说明已截断）"
 #: The middle of a truncated artifact note: ``{omitted}`` is the exact character
 #: count the model cannot see, so "there is more" is never a vague claim.
@@ -225,39 +234,6 @@ class GoalContext:
             "lifecycleStatus": self.lifecycle_status,
             "description": self.description,
             "descriptionTruncated": self.description_truncated,
-        }
-
-
-@dataclass(frozen=True, slots=True)
-class MaterialContext:
-    """One explicitly selected learning unit, frozen at its content revision."""
-
-    document_id: str
-    learning_unit_id: str
-    content_revision_id: str | None
-    document_title: str
-    unit_title: str
-    excerpt: str
-    char_count: int
-    truncated: bool
-    unit_status: str
-    fingerprint: str = ""
-    limitations: tuple[str, ...] = ()
-
-    def to_wire(self) -> dict[str, object]:
-        return {
-            "documentId": self.document_id,
-            "learningUnitId": self.learning_unit_id,
-            "contentRevisionId": self.content_revision_id,
-            "documentTitle": self.document_title,
-            "unitTitle": self.unit_title,
-            "excerpt": self.excerpt,
-            "charCount": self.char_count,
-            "truncated": self.truncated,
-            "unitStatus": self.unit_status,
-            "fingerprint": self.fingerprint,
-            "limitChars": MAX_MATERIAL_CHARS,
-            "limitations": list(self.limitations),
         }
 
 
@@ -466,6 +442,15 @@ class LearningContext:
             "materialFingerprint": (
                 None if self.material is None else self.material.fingerprint
             ),
+            "materialSegmentIndex": (
+                None if self.material is None else self.material.segment_index
+            ),
+            "materialSegmentCount": (
+                None if self.material is None else self.material.segment_count
+            ),
+            "materialReadingFingerprint": (
+                None if self.material is None else self.material.reading_fingerprint()
+            ),
             # The study thread's own identity: which thread the run continues,
             # which revision of it was previewed, and which artifact revision the
             # bounded excerpt came from. ``noteFingerprint`` is the digest of the
@@ -521,10 +506,6 @@ class LearningContext:
         }
 
 
-def fingerprint(text: str) -> str:
-    """Stable digest of exactly the bytes a preview showed."""
-
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 def note_binding_from_context(
@@ -1080,6 +1061,9 @@ _STRICT_STAMP_FIELDS = (
     "learningUnitId",
     "contentRevisionId",
     "materialFingerprint",
+    "materialSegmentIndex",
+    "materialSegmentCount",
+    "materialReadingFingerprint",
     # The recall set a preview showed (LONGTERM_MEMORY_CONTRACT §5.1). Same table,
     # no second comparison function: what was recalled is part of what the user
     # agreed to send.
@@ -1238,32 +1222,51 @@ def _resolve_material(
     document_id: str, learning_unit_id: str, *, db_path: Path | str
 ) -> MaterialContext:
     try:
-        reading = document_reading.read_learning_unit(
-            document_id, learning_unit_id, db_path=db_path
+        reading = document_query_service.read_unit(
+            document_id,
+            learning_unit_id,
+            db_path=db_path,
+            char_budget=MAX_MATERIAL_CHARS,
+            segment=1,
         )
     except LookupError as exc:
         raise ContextNotFound("选择的学习单元或资料不存在。") from exc
     status = str(reading.get("status") or "UNLOCATABLE")
-    blocks = reading.get("blocks") or []
-    text = "\n\n".join(
-        str(block.get("text") or "")
-        for block in blocks
-        if isinstance(block, Mapping)
-    ).strip()
+    segment = reading.get("segment")
+    text = (
+        str(segment.get("text") or "")
+        if isinstance(segment, Mapping)
+        else ""
+    )
     # ``RESOLVED`` is exact character location; ``PAGE_SCOPE`` (PDF/PPTX) is the
     # page/slide the unit covers, which the reader already annotates with its
     # limitations. Both are usable material - the limitation travels into the
     # prompt and the preview instead of silently blocking the main document
     # formats. ``UNLOCATABLE`` has no trustworthy text and is refused.
-    if status not in MATERIAL_STATUSES or not text:
+    if status not in MATERIAL_STATUSES or not text or not isinstance(segment, Mapping):
         raise ContextUnavailable(
             "选择的学习单元正文暂时无法定位，本次请求没有发送。请改用其他单元或先重新解析资料。",
             detail={"status": status},
         )
-    excerpt = text[:MAX_MATERIAL_CHARS]
-    truncated = len(text) > MAX_MATERIAL_CHARS
-    if truncated:
-        excerpt = excerpt + MATERIAL_TRUNCATION_MARK
+    raw_outline = reading.get("outline") or []
+    outline = tuple(
+        MaterialOutlineSegment.from_wire(item)
+        for item in raw_outline
+        if isinstance(item, Mapping)
+    )
+    segment_index = int(segment.get("index") or 1)
+    segment_count = int(reading.get("segmentCount") or len(outline) or 1)
+    segment_char_start = int(segment.get("charStart") or 0)
+    segment_char_end = int(segment.get("charEnd") or segment_char_start + len(text))
+    next_segment_raw = reading.get("nextSegment")
+    next_segment = (
+        next_segment_raw
+        if isinstance(next_segment_raw, int) and not isinstance(next_segment_raw, bool)
+        else None
+    )
+    total_chars = outline[-1].char_end if outline else segment_char_end
+    excerpt = text
+    truncated = next_segment is not None
     limitations = tuple(
         str(item) for item in (reading.get("limitations") or []) if isinstance(item, str)
     )
@@ -1279,6 +1282,13 @@ def _resolve_material(
         unit_status=status,
         fingerprint=fingerprint(excerpt),
         limitations=limitations,
+        segment_index=segment_index,
+        segment_count=segment_count,
+        segment_char_start=segment_char_start,
+        segment_char_end=segment_char_end,
+        total_chars=total_chars,
+        next_segment=next_segment,
+        outline=outline,
     )
 
 
@@ -1309,6 +1319,7 @@ __all__ = [
     "GoalContext",
     "LearningContext",
     "MaterialContext",
+    "MaterialOutlineSegment",
     "ThreadCheckpoint",
     "ThreadContext",
     "ThreadNote",

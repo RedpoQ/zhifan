@@ -472,11 +472,49 @@ def _material_section(material: Mapping[str, object]) -> str:
         lines.append(f"资料来源标题：{document_title}")
     if unit_title:
         lines.append(f"学习单元：{unit_title}")
+    segment_index = _material_int(material.get("segmentIndex"))
+    segment_count = _material_int(material.get("segmentCount")) or 1
+    segment_start = _material_int(material.get("segmentCharStart")) or 0
+    segment_end = _material_int(material.get("segmentCharEnd"))
+    if segment_end is None:
+        segment_end = _material_int(material.get("charCount")) or 0
+    total_chars = _material_int(material.get("totalChars")) or segment_end
+    next_segment = _material_int(material.get("nextSegment"))
+    multi_segment = segment_count > 1
+    if multi_segment and segment_index is not None:
+        lines.append(
+            f"当前段：第 {segment_index}/{segment_count} 段"
+            f"（字符 {segment_start}–{segment_end}，全文 {total_chars} 字）"
+        )
     lines.append("---")
-    excerpt = _text(material.get("excerpt")) or ""
-    lines.append(excerpt if excerpt else "（该单元没有可用的正文节选）")
+    raw_excerpt = material.get("excerpt")
+    excerpt = raw_excerpt if isinstance(raw_excerpt, str) else ""
+    lines.append(excerpt if excerpt.strip() else "（该单元没有可用的正文节选）")
     lines.append("---")
-    if material.get("truncated"):
+    outline = material.get("outline")
+    if multi_segment and isinstance(outline, (list, tuple)):
+        outline_lines: list[str] = []
+        for entry in outline:
+            if not isinstance(entry, Mapping):
+                continue
+            outline_lines.append(_material_outline_line(entry))
+        if outline_lines:
+            lines.append("资料大纲（每段的段号、字符区间与标题）：")
+            lines.extend(outline_lines)
+    if next_segment is not None and multi_segment:
+        document_id = _text(material.get("documentId")) or ""
+        learning_unit_id = _text(material.get("learningUnitId")) or ""
+        lines.append(
+            f"未读范围：第 {next_segment}–{segment_count} 段，"
+            f"字符 {segment_end}–{total_chars}（还有 {total_chars - segment_end} 字未发送）。"
+        )
+        lines.append(
+            f"下一段：第 {next_segment} 段。需要继续阅读时可用 "
+            f"document.read_unit(segment={next_segment}) 继续读取本单元"
+            f'（调用参数：documentId="{document_id}", unitId="{learning_unit_id}"）；'
+            "不要假装读过全文。"
+        )
+    elif material.get("truncated"):
         limit = material.get("limitChars")
         lines.append(
             f"注意：以上只是该单元的前 {limit} 字节选，后面还有内容你看不到；"
@@ -488,6 +526,31 @@ def _material_section(material: Mapping[str, object]) -> str:
             if isinstance(limitation, str) and limitation.strip():
                 lines.append(f"材料限制：{limitation}")
     return "\n".join(lines)
+
+
+def _material_int(value: object) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value
+
+
+def _material_outline_line(entry: Mapping[str, object]) -> str:
+    index = _material_int(entry.get("index"))
+    start = _material_int(entry.get("charStart"))
+    end = _material_int(entry.get("charEnd"))
+    char_count = _material_int(entry.get("charCount"))
+    raw_sections = entry.get("sections")
+    titles = (
+        [item.strip() for item in raw_sections if isinstance(item, str) and item.strip()]
+        if isinstance(raw_sections, (list, tuple))
+        else []
+    )
+    if not titles:
+        section = _text(entry.get("section"))
+        if section:
+            titles = [section]
+    label = " / ".join(titles) if titles else "（无小节标题）"
+    return f"- 第 {index} 段（字符 {start}–{end}，{char_count} 字）：{label}"
 
 
 def _learning_state_section(state: Mapping[str, object]) -> str:

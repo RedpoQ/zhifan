@@ -893,12 +893,112 @@ def test_material_context_is_bounded_and_carries_its_revision(
     assert str(tmp_path) not in json.dumps(material.to_wire(), ensure_ascii=False)
 
 
+def test_material_segment_preview_send_and_prompt_are_identical_and_drift_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.main import app
+    from tests.test_document_reading import fixed_input, upload_and_units
+
+    root = tmp_path / "data"
+    monkeypatch.setattr(database, "get_default_data_dir", lambda: root)
+    monkeypatch.setattr(
+        database,
+        "get_default_database_path",
+        lambda: root / "index" / "zhifan.sqlite3",
+    )
+    client = TestClient(app)
+    document_id, units = upload_and_units(client, fixed_input(tmp_path, "md"))
+    unit_id = units[0].id
+    db_path = database.get_default_database_path()
+    runtime = FakeRuntime()
+    _wire(runtime=runtime, db_path=db_path)
+
+    preview_response = client.get(
+        "/api/agent/learning-context",
+        params={"documentId": document_id, "learningUnitId": unit_id},
+    )
+    assert preview_response.status_code == 200
+    preview = preview_response.json()
+    material = preview["material"]
+    assert material["segmentIndex"] == 1
+    assert material["segmentCount"] > 1
+    assert material["nextSegment"] == 2
+    assert material["truncated"] is True
+    assert len(material["excerpt"]) <= context_module.MAX_MATERIAL_CHARS
+    assert preview["stamp"]["materialSegmentIndex"] == 1
+    assert preview["stamp"]["materialSegmentCount"] == material["segmentCount"]
+    assert preview["stamp"]["materialReadingFingerprint"]
+    preview_rendered = render_context_sections(
+        {
+            "goal": preview["goal"],
+            "material": preview["material"],
+            "thread": preview.get("thread"),
+            "learningState": preview["learningState"],
+            "recall": preview["recall"],
+        }
+    )
+    assert material["excerpt"] in preview_rendered
+    assert "未读范围：第 2–" in preview_rendered
+    assert "document.read_unit(" in preview_rendered
+
+    created = client.post(
+        "/api/agent/runs",
+        json={
+            "input": "讲一下这一节",
+            "context": {
+                "documentId": document_id,
+                "learningUnitId": unit_id,
+                **preview["stamp"],
+            },
+        },
+    )
+    assert created.status_code == 202, created.text
+    sent = created.json()["learningContext"]
+    assert sent["material"] == material
+    assert sent["stamp"] == preview["stamp"]
+    request = runtime.start_requests[0]
+    assert request.context["learningContext"] == sent
+    assert render_context_sections(request.context["learningContext"]) == preview_rendered
+
+    original_reader = context_module.document_reading.read_learning_unit
+
+    def longer_reading(document_id_arg: str, unit_id_arg: str, *, db_path):
+        reading = original_reader(document_id_arg, unit_id_arg, db_path=db_path)
+        blocks = [dict(block) for block in reading["blocks"]]
+        blocks[-1] = {
+            **blocks[-1],
+            "text": str(blocks[-1]["text"]) + "尾部补充" * 300,
+        }
+        return {**reading, "blocks": blocks}
+
+    monkeypatch.setattr(
+        context_module.document_reading, "read_learning_unit", longer_reading
+    )
+    refused = client.post(
+        "/api/agent/runs",
+        json={
+            "input": "再看一段",
+            "context": {
+                "documentId": document_id,
+                "learningUnitId": unit_id,
+                **preview["stamp"],
+            },
+        },
+    )
+    assert refused.status_code == 409
+    detail = refused.json()["detail"]
+    assert detail["code"] == "STALE_CONTEXT"
+    assert "materialReadingFingerprint" in detail["staleFields"]
+    assert "contextFingerprint" in detail["staleFields"]
+    assert len(runtime.start_requests) == 1
+
+
 def test_page_scope_material_is_usable_and_its_limits_travel_with_it(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """PDF/PPTX units are page-scoped: usable, with the limitation stated."""
 
-    def fake_reading(document_id: str, unit_id: str, *, db_path):  # noqa: ANN001
+    def fake_reading(document_id: str, unit_id: str, *, db_path):
         return {
             "documentId": document_id,
             "learningUnitId": unit_id,
@@ -995,7 +1095,7 @@ def test_snapshot_domain_error_is_typed_by_its_own_code(
 def test_unlocatable_material_is_refused_instead_of_sending_nothing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    def fake_reading(document_id: str, unit_id: str, *, db_path):  # noqa: ANN001
+    def fake_reading(document_id: str, unit_id: str, *, db_path):
         return {
             "documentId": document_id,
             "learningUnitId": unit_id,
