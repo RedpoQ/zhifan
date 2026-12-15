@@ -274,7 +274,7 @@ def _use_client(monkeypatch: pytest.MonkeyPatch, output: str) -> RecordingClient
 
 def test_explanation_request_explains_first_instead_of_chaining_questions() -> None:
     prefix = build_system_prompt()
-    assert "学员要求讲解、解释或说看不懂时，直接先讲清楚，不要把反问连成一串" in prefix
+    assert "学员要求讲解或说看不懂时先讲清，不连续反问" in prefix
 
     request = "请讲解一下掩码位数为什么决定网络地址"
     route = route_skill(
@@ -310,7 +310,7 @@ def test_learner_before_the_first_step_gets_a_demonstrated_first_step() -> None:
     assert "learner_needs_first_step_demo" in route.basis
 
     prefix = build_system_prompt()
-    assert "直接示范第一步并说明理由" in prefix
+    assert "学员说不知从哪开始就示范第一步并说明理由" in prefix
     prompt = compile_prompt(
         make_plan(
             mode=TeachingMode.GUIDED,
@@ -532,8 +532,8 @@ def test_new_question_is_answered_first_while_the_open_challenge_stays_open(
     assert open_challenge["promptId"] in prompt
     assert STEM_1 in prompt
     prefix = build_system_prompt()
-    assert "先回答新问题" in prefix
-    assert "保持未完成状态，不清空、不记为已作答、不替换" in prefix
+    assert "提新问题先答新问题" in prefix
+    assert "没做完的题保持未完成状态，不清空、不记为已作答" in prefix
 
     messages = services.conversations.history_for_prompt(
         str(thread["conversationId"])
