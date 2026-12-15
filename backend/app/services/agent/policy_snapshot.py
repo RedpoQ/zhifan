@@ -158,15 +158,18 @@ class ToolPolicySnapshot:
                 continue
             material = self.authorized_material
             if decision.allowed and arguments is not None:
-                if (
-                    tool_name == UNIT_READ_TOOL
-                    and material is not None
-                    and arguments != {
-                        "documentId": material.document_id,
-                        "unitId": material.learning_unit_id,
-                    }
-                ):
-                    return ToolPolicyDecision(tool_name, False, ToolPolicyReason.OUTSIDE_READ_SCOPE)
+                if tool_name == UNIT_READ_TOOL and material is not None:
+                    allowed_keys = {"documentId", "unitId"}
+                    if "segment" in arguments:
+                        allowed_keys.add("segment")
+                    if set(arguments) != allowed_keys or arguments.get(
+                        "documentId"
+                    ) != material.document_id or arguments.get(
+                        "unitId"
+                    ) != material.learning_unit_id:
+                        return ToolPolicyDecision(
+                            tool_name, False, ToolPolicyReason.OUTSIDE_READ_SCOPE
+                        )
                 if tool_name == THREAD_PRACTICE_TOOL and arguments:
                     return ToolPolicyDecision(tool_name, False, ToolPolicyReason.OUTSIDE_READ_SCOPE)
             return decision

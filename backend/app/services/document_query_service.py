@@ -17,7 +17,7 @@ This module only reads:
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from contextlib import closing
 from pathlib import Path
 
@@ -86,10 +86,174 @@ def list_documents(*, db_path: Path | str) -> list[dict[str, object]]:
     ]
 
 
-def read_unit(document_id: str, unit_id: str, *, db_path: Path | str) -> dict:
-    """Assemble one learning unit's readable body via the owning service."""
+_SEGMENT_JOIN = "\n\n"
 
-    return read_learning_unit(document_id, unit_id, db_path=db_path)
+
+def read_unit(
+    document_id: str,
+    unit_id: str,
+    *,
+    db_path: Path | str,
+    char_budget: int,
+    segment: int = 1,
+) -> dict:
+    """Read one learning unit as an outline plus one bounded segment (#745).
+
+    The unit's readable body stays owned by :func:`read_learning_unit`; this
+    function only decides **how much** of it one answer carries. ``char_budget``
+    is the caller's, not a number invented here: the agent states one character
+    bound for reading material, and the reader must not create a second one.
+
+    The answer keeps the unit's identity and limitations, drops the whole-body
+    ``blocks`` list, and adds ``outline`` (every segment's index, section and
+    size), ``segment`` (one segment's text and where it starts) and
+    ``nextSegment``, so a model can read the unit in bounded steps instead of
+    receiving it whole. ``segment`` is 1-based; asking for a segment the unit
+    does not have raises ``LookupError`` rather than silently repeating the first.
+    """
+
+    reading = read_learning_unit(document_id, unit_id, db_path=db_path)
+    return _project_unit_segment(reading, segment=segment, char_budget=char_budget)
+
+
+def _project_unit_segment(
+    reading: Mapping[str, object], *, char_budget: int, segment: int = 1
+) -> dict:
+    """Present one reading unit as an outline plus one segment at or under budget.
+
+    Segmentation is over the reader's own blocks, in reading order: blocks join
+    while the budget allows and a block longer than the budget is carried in
+    consecutive budget-sized pieces, so no text is dropped and no segment is
+    over the bound. Segment boundaries are contiguous character offsets
+    (``charStart``/``charEnd``), which is what makes a second call answer the
+    next text rather than repeat the first. A unit with no locatable text keeps
+    its ``status`` and ``limitations``, states ``segmentCount == 0`` with a null
+    ``segment``, and never reports a segment it does not have.
+    """
+
+    if char_budget <= 0:
+        raise ValueError("char_budget must be positive")
+    segments = _unit_segments(reading.get("blocks"), char_budget)
+    offset = 0
+    for item in segments:
+        item["charStart"] = offset
+        offset += int(item["charCount"])
+        item["charEnd"] = offset
+    outline = [
+        {
+            "index": item["index"],
+            "section": item["section"],
+            "charCount": item["charCount"],
+            "charStart": item["charStart"],
+            "charEnd": item["charEnd"],
+            "blockIds": item["blockIds"],
+            "numbers": item["numbers"],
+        }
+        for item in segments
+    ]
+    projected = {key: value for key, value in reading.items() if key != "blocks"}
+    if not segments:
+        projected.update(
+            {"segmentCount": 0, "outline": [], "segment": None, "nextSegment": None}
+        )
+        return projected
+    if not 1 <= segment <= len(segments):
+        raise LookupError("该单元没有这一段。")
+    chosen = segments[segment - 1]
+    projected.update(
+        {
+            "segmentCount": len(segments),
+            "outline": outline,
+            "segment": {
+                "index": chosen["index"],
+                "section": chosen["section"],
+                "charCount": chosen["charCount"],
+                "charStart": chosen["charStart"],
+                "charEnd": chosen["charEnd"],
+                "blockIds": chosen["blockIds"],
+                "chunkIds": chosen["chunkIds"],
+                "numbers": chosen["numbers"],
+                "text": chosen["text"],
+            },
+            "nextSegment": segment + 1 if segment < len(segments) else None,
+        }
+    )
+    return projected
+
+
+def _unit_segments(
+    blocks: Sequence[object] | None, char_budget: int
+) -> list[dict[str, object]]:
+    """Slice a unit's blocks into consecutive segments at or under ``char_budget``.
+
+    ``numbers`` carries the page/slide ordinals of the blocks a segment covers, so
+    a page-scoped unit (PDF/PPTX) still says which page the segment is.
+    """
+
+    segments: list[dict[str, object]] = []
+    texts: list[str] = []
+    block_ids: list[str] = []
+    chunk_ids: list[str] = []
+    numbers: list[int] = []
+    section: str | None = None
+    used = 0
+
+    def flush() -> None:
+        nonlocal texts, block_ids, chunk_ids, numbers, section, used
+        if not texts:
+            return
+        text = _SEGMENT_JOIN.join(texts)
+        segments.append(
+            {
+                "index": len(segments) + 1,
+                "section": section,
+                "charCount": len(text),
+                "blockIds": block_ids,
+                "chunkIds": chunk_ids,
+                "numbers": numbers,
+                "text": text,
+            }
+        )
+        texts, block_ids, chunk_ids, numbers, section, used = [], [], [], [], None, 0
+
+    def take(text: str, block: Mapping[str, object]) -> None:
+        nonlocal section, used
+        if texts:
+            used += len(_SEGMENT_JOIN)
+        texts.append(text)
+        used += len(text)
+        if section is None and isinstance(block.get("section"), str):
+            section = str(block["section"])
+        identifier = block.get("id")
+        if isinstance(identifier, str) and identifier not in block_ids:
+            block_ids.append(identifier)
+        for chunk_id in block.get("chunkIds") or ():
+            if isinstance(chunk_id, str) and chunk_id not in chunk_ids:
+                chunk_ids.append(chunk_id)
+        number = block.get("number")
+        if isinstance(number, int) and number not in numbers:
+            numbers.append(number)
+
+    for block in blocks or ():
+        if not isinstance(block, Mapping):
+            continue
+        remaining = str(block.get("text") or "")
+        while remaining:
+            room = char_budget - used - (len(_SEGMENT_JOIN) if texts else 0)
+            if room <= 0:
+                flush()
+                continue
+            if len(remaining) <= room:
+                take(remaining, block)
+                remaining = ""
+            elif not texts:
+                take(remaining[:char_budget], block)
+                remaining = remaining[char_budget:]
+                flush()
+            else:
+                flush()
+    flush()
+    return segments
 
 
 def chunk_sources(
