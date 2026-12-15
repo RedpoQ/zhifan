@@ -15,9 +15,13 @@ import pytest
 from app.models.choice_criterion import (
     CRITERION_IDENTITY,
     EXTRA_ONLY_POINT,
+    MISSING_AND_EXTRA_POINT,
     MISSING_ONLY_POINT,
+    OPTION_MISMATCH_POINT,
+    OPTION_MISMATCH_REASON,
     choice_criterion,
     choice_instrument,
+    display_verdict_texts,
     instrument_from_metadata,
     instrument_metadata,
     judge_choice_selection,
@@ -189,3 +193,69 @@ def test_a_selection_outside_the_declared_options_is_a_caller_defect() -> None:
     for selection in ([], ["Z"], ["A", "Z"]):
         with pytest.raises(ValueError):
             judge_choice_selection(criterion, selection)
+
+
+@pytest.mark.parametrize("question_type", ["single_choice", "judgment"])
+def test_a_wrong_single_select_selection_is_an_option_mismatch(question_type: str) -> None:
+    criterion = choice_criterion(_question(question_type=question_type, correct=["B"]))
+    assert criterion is not None
+
+    verdict = judge_choice_selection(criterion, ["A"])
+
+    assert verdict.result == "wrong"
+    assert verdict.missing_points == (OPTION_MISMATCH_POINT,)
+    assert verdict.error_reason == OPTION_MISMATCH_REASON
+    assert "漏选" not in verdict.missing_points[0]
+    assert "漏选" not in verdict.error_reason
+
+
+def test_multi_select_keeps_missing_extra_and_both_wording() -> None:
+    criterion = choice_criterion(_question())
+    assert criterion is not None
+
+    missing_only = judge_choice_selection(criterion, ["A"])
+    extra_only = judge_choice_selection(criterion, ["A", "B", "C"])
+    both = judge_choice_selection(criterion, ["A", "C"])
+
+    assert missing_only.missing_points == (MISSING_ONLY_POINT,)
+    assert extra_only.missing_points == (EXTRA_ONLY_POINT,)
+    assert both.missing_points == (MISSING_AND_EXTRA_POINT,)
+    assert "漏选" in both.missing_points[0]
+
+
+def test_historical_single_select_text_is_read_as_mismatch_without_rewriting_storage() -> None:
+    single = _question(question_type="single_choice", correct=["B"])
+    multi = _question()
+    legacy_points = [MISSING_AND_EXTRA_POINT]
+    legacy_reason = "所选选项与本题的正确选项集合不一致。"
+
+    points, reason = display_verdict_texts(
+        single, missing_points=legacy_points, error_reason=legacy_reason
+    )
+    assert points == (OPTION_MISMATCH_POINT,)
+    assert reason == OPTION_MISMATCH_REASON
+    assert legacy_points == [MISSING_AND_EXTRA_POINT]
+
+    multi_points, multi_reason = display_verdict_texts(
+        multi, missing_points=legacy_points, error_reason=legacy_reason
+    )
+    assert multi_points == tuple(legacy_points)
+    assert multi_reason == legacy_reason
+
+
+def test_insufficient_evidence_for_historical_choice_text_reports_only_mismatch() -> None:
+    points, reason = display_verdict_texts(
+        None,
+        missing_points=[MISSING_AND_EXTRA_POINT],
+        error_reason="所选选项与本题的正确选项集合不一致。",
+    )
+    assert points == (OPTION_MISMATCH_POINT,)
+    assert reason == OPTION_MISMATCH_REASON
+
+    hint_points, hint_reason = display_verdict_texts(
+        _question(question_type="single_choice", correct=["B"]),
+        missing_points=["这道题是在看过提示后作答的。"],
+        error_reason="作答前使用了提示。",
+    )
+    assert hint_points == ("这道题是在看过提示后作答的。",)
+    assert hint_reason == "作答前使用了提示。"

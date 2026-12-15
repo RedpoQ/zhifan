@@ -38,7 +38,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from app.models.choice_criterion import choice_instrument, instrument_metadata
+from app.models.choice_criterion import (
+    choice_instrument,
+    display_verdict_texts,
+    instrument_metadata,
+)
 from app.models.question_types import counts_toward_review
 from app.services import study_thread_challenge_projection as challenge_projection
 from app.services.agent import coach_review
@@ -81,6 +85,8 @@ REASON_SUBMISSION_NOT_IN_THREAD = "submission_not_in_thread"
 REVIEW_REQUEST = (
     "请基于我这次已保存的作答给点评：先指出具体错在哪一步以及错因类型"
     "（漏了哪个前提、混淆了哪条边界、用错了哪条规则），再给出纠正；"
+    "把已记录的原始作答、系统判定与你的教学归因分开表述，"
+    "不要把判分规则直接说成学习者的认知缺陷；"
     "如果我答错了，再说明下面那道新情境的迁移题在检验什么；"
     "同一个点连续两次答错时，换一种讲法，不要原样重复上一次的说法。"
 )
@@ -529,8 +535,13 @@ def _openui_verdict(
         # ``unknown`` is the answer service's explicit "nothing was measured".
         return None
     missing = load_json(attempt["missing_points_json"], []) or []
-    detail = "；".join(str(item) for item in missing if str(item).strip())
-    error_reason = str(attempt["error_reason"] or "").strip()
+    question = get_question(conn, question_id)
+    points, error_reason = display_verdict_texts(
+        question,
+        missing_points=missing,
+        error_reason=attempt["error_reason"],
+    )
+    detail = "；".join(str(item) for item in points if str(item).strip())
     if not detail and error_reason:
         detail = error_reason
     return {"result": result, "detail": detail, "attemptId": str(attempt["id"])}

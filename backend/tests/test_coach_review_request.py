@@ -608,6 +608,38 @@ def _bound_question(db_path: Path) -> str:
     return "question-coach-card"
 
 
+def _single_choice_question(db_path: Path) -> str:
+    """One single-choice question the card may bind."""
+
+    with database.get_connection(db_path) as conn:
+        conn.execute(
+            "INSERT INTO questions (id, learning_unit_id, type, interaction_mode,"
+            " stem, answer, explanation, options_json, correct_answers_json,"
+            " source_refs_json, difficulty, created_at)"
+            " VALUES (?,?,?,?,?,?,?,?,?,'[]','L2',?)",
+            (
+                "question-coach-single",
+                UNIT_ID,
+                "single_choice",
+                "single_choice",
+                "图 3 中甲导致乙是原因。",
+                "甲导致乙",
+                "箭头从甲指向乙。",
+                json.dumps(
+                    [
+                        {"key": "A", "text": "甲导致乙"},
+                        {"key": "B", "text": "乙导致甲"},
+                    ],
+                    ensure_ascii=False,
+                ),
+                json.dumps(["A"]),
+                TIMESTAMP,
+            ),
+        )
+        conn.commit()
+    return "question-coach-single"
+
+
 def _submit_card(
     db_path: Path,
     artifact: dict,
@@ -780,6 +812,84 @@ def test_openui_observation_with_a_committed_verdict_is_judged(
     # from the next step (it is the one just answered).
     assert "未通过（错误）" in marker["submissionText"]
     assert marker["practiceQuestionId"] != "question-coach-card"
+
+
+def test_historical_single_choice_verdict_text_is_mismatch_and_storage_is_untouched(
+    db_path: Path, services, api: TestClient
+) -> None:
+    """A frozen old Attempt still says "漏选"; the coach projection must not repeat it."""
+
+    thread = _thread(db_path, key="coach-historical-choice")
+    artifact = _artifact(
+        db_path, services, thread, bound=True, question_id=_single_choice_question(db_path)
+    )
+    submitted = _submit_card(
+        db_path, artifact, answer={"kind": "choice", "selectedOptionKeys": ["B"]}
+    )
+    assert submitted["feedback"]["judgement"]["result"] == "wrong"
+    with database.get_connection(db_path) as conn:
+        conn.execute(
+            "UPDATE answer_attempts SET missing_points_json = ?, error_reason = ?"
+            " WHERE question_id = ?",
+            (
+                json.dumps(["漏选了正确选项，并选了不属于正确选项的内容。"], ensure_ascii=False),
+                "所选选项与本题的正确选项集合不一致。",
+                "question-coach-single",
+            ),
+        )
+        conn.commit()
+        before = [
+            dict(row)
+            for row in conn.execute(
+                "SELECT * FROM answer_attempts WHERE question_id = ? ORDER BY rowid",
+                ("question-coach-single",),
+            ).fetchall()
+        ]
+    assert "漏选" in str(before[0]["missing_points_json"])
+
+    response = _review(
+        api,
+        thread,
+        kind="openui_observation",
+        observationId=submitted["observation"]["id"],
+        artifactId=artifact["artifactId"],
+    )
+    assert response.status_code == 202, response.text
+    marker = _marker(services, response.json()["runId"])
+    text = marker["submissionText"]
+    assert "选项不匹配" in text
+    assert "漏选" not in text
+    assert "学习者已提交的作答：" in text
+    assert "系统判定：未通过（错误）" in text
+    assert "教学归因边界：" in text
+
+    with database.get_connection(db_path) as conn:
+        after = [
+            dict(row)
+            for row in conn.execute(
+                "SELECT * FROM answer_attempts WHERE question_id = ? ORDER BY rowid",
+                ("question-coach-single",),
+            ).fetchall()
+        ]
+    assert after == before
+
+
+def test_practice_item_review_separates_raw_answer_verdict_and_attribution(
+    db_path: Path, services, api: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    thread = _thread(db_path, key="coach-pack-boundary")
+    saved = _pack_and_submit(db_path, monkeypatch, thread)
+
+    response = _review(
+        api, thread, kind="practice_pack_item", itemId=saved["itemId"]
+    )
+    assert response.status_code == 202, response.text
+    marker = _marker(services, response.json()["runId"])
+    text = marker["submissionText"]
+    assert "学习者已提交的作答：正确" in text
+    assert "系统判定：未通过（错误）" in text
+    assert "教学归因边界：" in text
+    assert "漏选" not in text
 
 
 def test_openui_observation_from_another_thread_is_refused(

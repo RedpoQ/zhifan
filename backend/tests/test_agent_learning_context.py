@@ -358,6 +358,49 @@ def test_wrong_answer_is_one_weakness_from_the_live_owner(
     assert weaknesses["items"][0]["source"] == "storage.repositories.list_current_weakness_items"
 
 
+def test_historical_single_choice_weakness_summary_is_mismatch_and_not_rewritten(
+    tmp_path: Path, _stub_judge: None
+) -> None:
+    db_path = tmp_path / "t796-history.sqlite3"
+    init_database(db_path)
+    (unit_a, question_a), _ = _seed_two_unit_document(db_path)
+    submit_answer(question_a, "这是一个错误回答", db_path=db_path)
+    with database.get_connection(db_path) as conn:
+        conn.execute(
+            "UPDATE questions SET type = 'judgment', interaction_mode = 'judgment'"
+            " WHERE id = ?",
+            (question_a,),
+        )
+        conn.execute(
+            "UPDATE weakness_items SET missing_point = ?, error_reason = ?"
+            " WHERE question_id = ?",
+            (
+                "漏选了正确选项，并选了不属于正确选项的内容。",
+                "所选选项与本题的正确选项集合不一致。",
+                question_a,
+            ),
+        )
+        conn.commit()
+        before = dict(
+            conn.execute(
+                "SELECT * FROM weakness_items WHERE question_id = ?", (question_a,)
+            ).fetchone()
+        )
+
+    weaknesses = _state_for(db_path, _material("doc-t74", unit_a))["observed"]["weaknesses"]
+    summary = weaknesses["items"][0]["summary"]
+    assert "漏选" not in summary
+    assert "选项不匹配" in summary
+
+    with database.get_connection(db_path) as conn:
+        after = dict(
+            conn.execute(
+                "SELECT * FROM weakness_items WHERE question_id = ?", (question_a,)
+            ).fetchone()
+        )
+    assert after == before
+
+
 def test_unknown_answer_does_not_become_a_weakness(
     tmp_path: Path, _stub_judge: None
 ) -> None:
