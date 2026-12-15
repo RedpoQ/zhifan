@@ -14,10 +14,11 @@ from app.models.answer_submission import (
     EVIDENCE_HINT_DEPENDENCY,
     HINT_DEPENDENCY_MISSING_POINT,
     AnswerIdempotencyConflict,
-    submission_fingerprint,
 )
+from app.models.hint_state import hint_state_flag
 from app.models.learning_unit_status import HIDDEN_UNIT_STATUSES
 from app.services import evidence_aggregation_service, fsrs_card_service
+from app.services.hint_state_projection import answer_attempt_hint_state
 from app.storage import fsrs_repository
 from app.storage.database import readonly_connection
 from app.storage.goal_objective_repository import get_objective_version
@@ -42,7 +43,7 @@ REVIEW_WINDOW = timedelta(minutes=3)
 class AttemptFact:
     occurred_at: datetime
     result: str
-    hint_used: bool = False
+    hint_used: bool | None = False
     question_id: str = ""
     stem: str = ""
     review: bool = False
@@ -153,7 +154,11 @@ def derive_release(
             review_pass_days.clear()
             passed_in_window = False
             is_blind_spot = True
-        elif attempt.result == "correct" and not attempt.hint_used and not passed_in_window:
+        elif (
+            attempt.result == "correct"
+            and attempt.hint_used is False
+            and not passed_in_window
+        ):
             streak += 1
             passed_in_window = True
             is_blind_spot = False
@@ -195,20 +200,15 @@ def _attempt_time(value: str) -> datetime:
     return parsed.replace(tzinfo=UTC) if parsed.tzinfo is None else parsed
 
 
-def _used_hint(row: sqlite3.Row, context: dict[str, Any]) -> bool:
-    if row["has_hint_dependency"]:
-        return True
-    if (context.get("appDeliveryFacts") or {}).get("assistance") == "hint":
-        return True
-    raw = context.get("rawSubmission")
-    if row["request_fingerprint"] is None or not raw:
-        return False
-    # A weakness row can retain an older failure or move to a newer attempt.
-    # The answer owner's fingerprint still records the original hint flag for
-    # this exact submission, including closed-option answers.
-    return row["request_fingerprint"] == submission_fingerprint(
-        raw["answer"], raw["answerPayload"], raw["action"], hint_used=True,
-        review_context=context.get("reviewContext"),
+def _used_hint(row: sqlite3.Row, context: dict[str, Any]) -> bool | None:
+    return hint_state_flag(
+        answer_attempt_hint_state(
+            context,
+            question_id=row["question_id"],
+            attempt_id=row["id"],
+            request_fingerprint=row["request_fingerprint"],
+            has_hint_dependency=bool(row["has_hint_dependency"]),
+        )
     )
 
 
@@ -250,7 +250,9 @@ def _attempt_facts(
             AttemptFact(
                 _attempt_time(row["created_at"]),
                 row["result"],
-                hint_used=row["result"] == "correct" and _used_hint(row, context),
+                hint_used=(
+                    _used_hint(row, context) if row["result"] == "correct" else False
+                ),
                 question_id=row["question_id"],
                 stem=" ".join(stem.split()).casefold(),
                 review=row["review_attempt_id"] is not None,
@@ -281,7 +283,9 @@ def _project_units(conn: sqlite3.Connection, unit_ids: Iterable[str]) -> list[_U
             release=derive_release(
                 unit_id, attempts[unit_id], has_fsrs_reviews=unit_id in reviewed_units
             ),
-            has_hint_history=any(attempt.hint_used for attempt in attempts[unit_id]),
+            has_hint_history=any(
+                attempt.hint_used is True for attempt in attempts[unit_id]
+            ),
         )
         for unit_id in ids
     ]

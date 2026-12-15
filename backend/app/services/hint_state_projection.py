@@ -9,9 +9,10 @@ turned into ``shown`` or ``not_recorded``. Nothing here writes.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any
 
+from app.models.answer_submission import submission_fingerprint
 from app.models.hint_state import (
     HINT_SCOPE_CHALLENGE_SUBMISSION,
     HINT_SCOPE_OPENUI_CARD_SUBMISSION,
@@ -308,6 +309,165 @@ def attempt_context_hint_state(
     )
 
 
+def _merge_hint_views(
+    views: Sequence[Mapping[str, Any]],
+    *,
+    fallback_source: str,
+    fallback_scope: Mapping[str, Any],
+    identity_unproven: bool = False,
+) -> dict[str, Any]:
+    """Merge same-submission views: shown wins, then a recorded false, else unknown."""
+
+    valid = [view for view in views if isinstance(view, Mapping)]
+    shown = [view for view in valid if view.get("state") == HINT_STATE_SHOWN]
+    if shown:
+        return dict(shown[0])
+    if identity_unproven:
+        return hint_state_view(
+            HINT_STATE_UNKNOWN,
+            source=fallback_source,
+            scope=fallback_scope,
+            reason="submission_identity_unproven",
+        )
+    recorded = [view for view in valid if view.get("state") == HINT_STATE_NOT_RECORDED]
+    if recorded:
+        return dict(recorded[0])
+    if valid:
+        return dict(valid[0])
+    return hint_state_view(
+        HINT_STATE_UNKNOWN,
+        source=fallback_source,
+        scope=fallback_scope,
+        reason="field_missing",
+    )
+
+
+def _fingerprint_hint_state(
+    context: object,
+    request_fingerprint: str,
+    *,
+    question_id: str | None,
+    attempt_id: str | None,
+) -> dict[str, Any]:
+    """Decode one Attempt's committed fingerprint against its recorded submission."""
+
+    scope = {
+        "kind": HINT_SCOPE_WORKBENCH_ATTEMPT,
+        "questionId": question_id,
+        "attemptId": attempt_id,
+    }
+    raw = context.get("rawSubmission") if isinstance(context, Mapping) else None
+    if not isinstance(raw, Mapping):
+        return hint_state_view(
+            HINT_STATE_UNKNOWN,
+            source=HINT_SOURCE_WORKBENCH,
+            scope=scope,
+            reason="submission_identity_unproven",
+        )
+    answer = raw.get("answer")
+    answer_payload = raw.get("answerPayload")
+    action = raw.get("action")
+    if (
+        not isinstance(answer, str)
+        or not isinstance(answer_payload, Mapping)
+        or not isinstance(action, str)
+    ):
+        return hint_state_view(
+            HINT_STATE_UNKNOWN,
+            source=HINT_SOURCE_WORKBENCH,
+            scope=scope,
+            reason="submission_identity_unproven",
+        )
+    review_context = context.get("reviewContext")
+    if review_context is not None and not isinstance(review_context, Mapping):
+        return hint_state_view(
+            HINT_STATE_UNKNOWN,
+            source=HINT_SOURCE_WORKBENCH,
+            scope=scope,
+            reason="submission_identity_unproven",
+        )
+    for hint_used, state, reason in (
+        (True, HINT_STATE_SHOWN, None),
+        (False, HINT_STATE_NOT_RECORDED, None),
+        (None, HINT_STATE_UNKNOWN, "hint_not_provided"),
+    ):
+        candidate = submission_fingerprint(
+            answer,
+            dict(answer_payload),
+            action,
+            hint_used=hint_used,
+            review_context=None if review_context is None else dict(review_context),
+        )
+        if request_fingerprint == candidate:
+            return hint_state_view(
+                state, source=HINT_SOURCE_WORKBENCH, scope=scope, reason=reason
+            )
+    return hint_state_view(
+        HINT_STATE_UNKNOWN,
+        source=HINT_SOURCE_WORKBENCH,
+        scope=scope,
+        reason="submission_identity_unproven",
+    )
+
+
+def answer_attempt_hint_state(
+    context: object,
+    *,
+    question_id: str | None,
+    attempt_id: str | None,
+    request_fingerprint: str | None = None,
+    has_hint_dependency: bool = False,
+) -> dict[str, Any]:
+    """Merge every hint source tied to one Answer Attempt's stable identity.
+
+    The Attempt id is the stable submission identity: the caller reads the
+    Attempt context, its same-attempt hint-dependency weakness and its
+    idempotency fingerprint for that one id. A present fingerprint participates
+    only when the owner's canonical hash matches the recorded raw submission;
+    a missing or unmatched fingerprint stays unknown rather than becoming an
+    explicit false. Missing fields stay unknown and only a real boolean records
+    a state.
+    """
+
+    scope = {
+        "kind": HINT_SCOPE_WORKBENCH_ATTEMPT,
+        "questionId": question_id,
+        "attemptId": attempt_id,
+    }
+    views: list[Mapping[str, Any]] = [
+        attempt_context_hint_state(
+            context, question_id=question_id, attempt_id=attempt_id
+        )
+    ]
+    if has_hint_dependency:
+        views.append(
+            hint_state_view(
+                HINT_STATE_SHOWN,
+                source=HINT_SOURCE_WORKBENCH,
+                scope=scope,
+                reason="hint_dependency_weakness",
+            )
+        )
+    identity_unproven = False
+    if isinstance(request_fingerprint, str) and request_fingerprint:
+        fingerprint_view = _fingerprint_hint_state(
+            context,
+            request_fingerprint,
+            question_id=question_id,
+            attempt_id=attempt_id,
+        )
+        if fingerprint_view.get("reason") == "submission_identity_unproven":
+            identity_unproven = True
+        else:
+            views.append(fingerprint_view)
+    return _merge_hint_views(
+        views,
+        fallback_source=HINT_SOURCE_WORKBENCH,
+        fallback_scope=scope,
+        identity_unproven=identity_unproven,
+    )
+
+
 def hint_obs(
     context: Any,
     question_id: str | None,
@@ -375,6 +535,7 @@ def review_response_hint_fields(row: Any) -> dict[str, object]:
 
 
 __all__ = [
+    "answer_attempt_hint_state",
     "attempt_context_hint_state",
     "challenge_hint_state",
     "hint_fingerprint_fields",
