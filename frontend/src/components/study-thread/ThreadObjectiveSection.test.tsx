@@ -136,11 +136,11 @@ function renderSection(overrides: { objectiveVersionId?: string | null } = {}) {
 }
 
 function fillSealForm() {
-  fireEvent.change(screen.getByLabelText('动作'), { target: { value: '回忆并写出' } })
-  fireEvent.change(screen.getByLabelText('目标内容'), {
+  fireEvent.change(screen.getByLabelText('你要做什么'), { target: { value: '回忆并写出' } })
+  fireEvent.change(screen.getByLabelText('要掌握的内容'), {
     target: { value: '函数定义的三个必要条件' },
   })
-  fireEvent.change(screen.getByLabelText('判据文本 1'), { target: { value: FROZEN_TEXT } })
+  fireEvent.change(screen.getByLabelText('完整答案 1'), { target: { value: FROZEN_TEXT } })
 }
 
 beforeEach(() => {
@@ -206,6 +206,17 @@ describe('ThreadObjectiveSection', () => {
     )
   })
 
+  it('空表单只显示普通用户能懂的文案，不暴露工程术语', () => {
+    renderSection()
+    const text = document.body.textContent ?? ''
+    for (const term of ['动作', '目标内容', '判据文本', '密封']) {
+      expect(text).not.toContain(term)
+    }
+    expect(screen.getByLabelText('你要做什么')).toBeInTheDocument()
+    expect(screen.getByLabelText('要掌握的内容')).toBeInTheDocument()
+    expect(screen.getByLabelText('完整答案 1')).toBeInTheDocument()
+  })
+
   it('密封失败后重试沿用同一个幂等键，换了内容才换键', async () => {
     sealObjectiveMock
       .mockRejectedValueOnce(new Error('连接中断'))
@@ -223,7 +234,7 @@ describe('ThreadObjectiveSection', () => {
     )
 
     // 换一段内容就是新的密封意图：不能复用旧键，否则后端会把新定义当成重放。
-    fireEvent.change(screen.getByLabelText('目标内容'), { target: { value: '函数定义的另外两点' } })
+    fireEvent.change(screen.getByLabelText('要掌握的内容'), { target: { value: '函数定义的另外两点' } })
     fireEvent.click(screen.getByTestId('objective-seal'))
     await waitFor(() => expect(sealObjectiveMock).toHaveBeenCalledTimes(3))
     expect(sealObjectiveMock.mock.calls[2][2].idempotencyKey).not.toBe(
@@ -235,12 +246,12 @@ describe('ThreadObjectiveSection', () => {
   it('判据没填完整时不发请求，只报表单原因', async () => {
     renderSection()
 
-    fireEvent.change(screen.getByLabelText('动作'), { target: { value: '回忆并写出' } })
-    fireEvent.change(screen.getByLabelText('目标内容'), { target: { value: '函数定义' } })
+    fireEvent.change(screen.getByLabelText('你要做什么'), { target: { value: '回忆并写出' } })
+    fireEvent.change(screen.getByLabelText('要掌握的内容'), { target: { value: '函数定义' } })
     fireEvent.click(screen.getByTestId('objective-seal'))
 
     expect(await screen.findByTestId('objective-seal-error')).toHaveTextContent(
-      '动作、目标内容与至少一条判据文本都要填写。',
+      '请填好你要做什么、要掌握的内容，以及至少一个完整答案。',
     )
     expect(sealObjectiveMock).not.toHaveBeenCalled()
   })
@@ -443,13 +454,13 @@ describe('ThreadObjectiveSection', () => {
       .mockResolvedValue(sealed())
     renderSection()
 
-    fireEvent.change(screen.getByLabelText('动作'), { target: { value: '回忆并写出' } })
-    fireEvent.change(screen.getByLabelText('目标内容'), {
+    fireEvent.change(screen.getByLabelText('你要做什么'), { target: { value: '回忆并写出' } })
+    fireEvent.change(screen.getByLabelText('要掌握的内容'), {
       target: { value: '函数定义的三个必要条件' },
     })
     // 第 1 行空、第 2 行写判据：请求里它的元素 ID 是 r2。
     fireEvent.click(screen.getByTestId('objective-add-criterion'))
-    fireEvent.change(screen.getByLabelText('判据文本 2'), { target: { value: FROZEN_TEXT } })
+    fireEvent.change(screen.getByLabelText('完整答案 2'), { target: { value: FROZEN_TEXT } })
     fireEvent.click(screen.getByTestId('objective-seal'))
     await screen.findByTestId('objective-seal-error')
     expect(sealObjectiveMock.mock.calls[0][1].criterion.requiredElements).toEqual([
@@ -457,7 +468,7 @@ describe('ThreadObjectiveSection', () => {
     ])
 
     // 删掉空行，同一条判据挪到第 1 行：文本没变，元素 ID 变成 r1，就是新请求。
-    fireEvent.click(screen.getByLabelText('删除判据文本 1'))
+    fireEvent.click(screen.getByLabelText('删除答案 1'))
     fireEvent.click(screen.getByTestId('objective-seal'))
     await waitFor(() => expect(sealObjectiveMock).toHaveBeenCalledTimes(2))
     expect(sealObjectiveMock.mock.calls[1][1].criterion.requiredElements).toEqual([
