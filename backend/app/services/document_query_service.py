@@ -105,11 +105,17 @@ def read_unit(
     bound for reading material, and the reader must not create a second one.
 
     The answer keeps the unit's identity and limitations, drops the whole-body
-    ``blocks`` list, and adds ``outline`` (every segment's index, section and
-    size), ``segment`` (one segment's text and where it starts) and
-    ``nextSegment``, so a model can read the unit in bounded steps instead of
-    receiving it whole. ``segment`` is 1-based; asking for a segment the unit
-    does not have raises ``LookupError`` rather than silently repeating the first.
+    ``blocks`` list, and adds ``outline`` (every segment's index, section titles
+    and character range), ``segment`` (one segment's text and exact range in the
+    unit body) and ``nextSegment``, so a model can read the unit in bounded steps
+    instead of receiving it whole. The unit body is the reader's non-empty block
+    texts joined by ``\\n\\n`` in reading order; segments partition that body, so
+    concatenating their texts reconstructs it without loss or repetition. Character
+    offsets use Python string indices, are inclusive at ``charStart`` and
+    exclusive at ``charEnd``, and each segment's ``sections`` lists every section
+    title its text covers in order. ``segment`` is 1-based; asking for a segment
+    the unit does not have raises ``LookupError`` rather than silently repeating
+    the first.
     """
 
     reading = read_learning_unit(document_id, unit_id, db_path=db_path)
@@ -124,25 +130,21 @@ def _project_unit_segment(
     Segmentation is over the reader's own blocks, in reading order: blocks join
     while the budget allows and a block longer than the budget is carried in
     consecutive budget-sized pieces, so no text is dropped and no segment is
-    over the bound. Segment boundaries are contiguous character offsets
-    (``charStart``/``charEnd``), which is what makes a second call answer the
-    next text rather than repeat the first. A unit with no locatable text keeps
-    its ``status`` and ``limitations``, states ``segmentCount == 0`` with a null
-    ``segment``, and never reports a segment it does not have.
+    over the bound. The complete unit body is partitioned into contiguous slices,
+    including the ``\\n\\n`` separators between blocks; ``charStart``/``charEnd``
+    are exact Python string offsets into that body. A unit with no locatable text
+    keeps its ``status`` and ``limitations``, states ``segmentCount == 0`` with a
+    null ``segment``, and never reports a segment it does not have.
     """
 
     if char_budget <= 0:
         raise ValueError("char_budget must be positive")
     segments = _unit_segments(reading.get("blocks"), char_budget)
-    offset = 0
-    for item in segments:
-        item["charStart"] = offset
-        offset += int(item["charCount"])
-        item["charEnd"] = offset
     outline = [
         {
             "index": item["index"],
             "section": item["section"],
+            "sections": item["sections"],
             "charCount": item["charCount"],
             "charStart": item["charStart"],
             "charEnd": item["charEnd"],
@@ -167,6 +169,7 @@ def _project_unit_segment(
             "segment": {
                 "index": chosen["index"],
                 "section": chosen["section"],
+                "sections": chosen["sections"],
                 "charCount": chosen["charCount"],
                 "charStart": chosen["charStart"],
                 "charEnd": chosen["charEnd"],
@@ -184,76 +187,151 @@ def _project_unit_segment(
 def _unit_segments(
     blocks: Sequence[object] | None, char_budget: int
 ) -> list[dict[str, object]]:
-    """Slice a unit's blocks into consecutive segments at or under ``char_budget``.
+    """Partition the unit body into consecutive segments at or under ``char_budget``.
 
-    ``numbers`` carries the page/slide ordinals of the blocks a segment covers, so
-    a page-scoped unit (PDF/PPTX) still says which page the segment is.
+    The body is the reader's non-empty block texts joined by ``\\n\\n`` in
+    reading order. Every character of that body, including the separators between
+    blocks, belongs to exactly one segment, so ``"".join(segment texts)`` is the
+    complete body and ``charStart``/``charEnd`` are exact body offsets. ``numbers``
+    carries the page/slide ordinals of the blocks a segment covers, and ``sections``
+    keeps every section title encountered in the segment in original order from the
+    blocks' structured heading paths, falling back to their ``section`` field.
     """
 
-    segments: list[dict[str, object]] = []
-    texts: list[str] = []
-    block_ids: list[str] = []
-    chunk_ids: list[str] = []
-    numbers: list[int] = []
-    section: str | None = None
-    used = 0
+    entries: list[tuple[str, Mapping[str, object]]] = []
+    for block in blocks or ():
+        if not isinstance(block, Mapping):
+            continue
+        text = str(block.get("text") or "")
+        if text:
+            entries.append((text, block))
+    if not entries:
+        return []
 
-    def flush() -> None:
-        nonlocal texts, block_ids, chunk_ids, numbers, section, used
-        if not texts:
-            return
-        text = _SEGMENT_JOIN.join(texts)
+    body_parts: list[str] = []
+    spans: list[tuple[int, int, Mapping[str, object]]] = []
+    cursor = 0
+    for index, (text, block) in enumerate(entries):
+        if index:
+            body_parts.append(_SEGMENT_JOIN)
+            cursor += len(_SEGMENT_JOIN)
+        start = cursor
+        body_parts.append(text)
+        cursor += len(text)
+        spans.append((start, cursor, block))
+    body = "".join(body_parts)
+    total = len(body)
+
+    ranges: list[tuple[int, int]] = []
+    position = 0
+    while position < total:
+        limit = min(position + char_budget, total)
+        end = position
+        has_text = False
+        index = 0
+        while index < len(spans) and spans[index][1] <= position:
+            index += 1
+        while end < limit and index < len(spans):
+            span_start, span_end, _block = spans[index]
+            if end < span_start:
+                if span_start > limit:
+                    if has_text:
+                        break
+                    end = limit
+                    break
+                block_length = span_end - span_start
+                if has_text:
+                    end = span_start
+                    if block_length <= limit - span_start:
+                        continue
+                    break
+                end = span_start
+                continue
+            if end < span_end:
+                if span_end - end <= limit - end:
+                    end = span_end
+                    has_text = True
+                    index += 1
+                    continue
+                end = limit
+                has_text = True
+                break
+            index += 1
+        if end == position:
+            end = min(position + char_budget, total)
+        ranges.append((position, end))
+        position = end
+
+    segments: list[dict[str, object]] = []
+    for start, end in ranges:
+        text = body[start:end]
+        block_ids: list[str] = []
+        chunk_ids: list[str] = []
+        numbers: list[int] = []
+        sections: list[str] = []
+        section: str | None = None
+        for span_start, span_end, block in spans:
+            if span_end <= start:
+                continue
+            if span_start >= end:
+                break
+            block_section = block.get("section")
+            if section is None and isinstance(block_section, str):
+                section = block_section
+            for title in _block_section_titles(block):
+                if not sections or sections[-1] != title:
+                    sections.append(title)
+            identifier = block.get("id")
+            if isinstance(identifier, str) and identifier not in block_ids:
+                block_ids.append(identifier)
+            for chunk_id in block.get("chunkIds") or ():
+                if isinstance(chunk_id, str) and chunk_id not in chunk_ids:
+                    chunk_ids.append(chunk_id)
+            number = block.get("number")
+            if isinstance(number, int) and number not in numbers:
+                numbers.append(number)
         segments.append(
             {
                 "index": len(segments) + 1,
                 "section": section,
+                "sections": sections,
                 "charCount": len(text),
+                "charStart": start,
+                "charEnd": end,
                 "blockIds": block_ids,
                 "chunkIds": chunk_ids,
                 "numbers": numbers,
                 "text": text,
             }
         )
-        texts, block_ids, chunk_ids, numbers, section, used = [], [], [], [], None, 0
-
-    def take(text: str, block: Mapping[str, object]) -> None:
-        nonlocal section, used
-        if texts:
-            used += len(_SEGMENT_JOIN)
-        texts.append(text)
-        used += len(text)
-        if section is None and isinstance(block.get("section"), str):
-            section = str(block["section"])
-        identifier = block.get("id")
-        if isinstance(identifier, str) and identifier not in block_ids:
-            block_ids.append(identifier)
-        for chunk_id in block.get("chunkIds") or ():
-            if isinstance(chunk_id, str) and chunk_id not in chunk_ids:
-                chunk_ids.append(chunk_id)
-        number = block.get("number")
-        if isinstance(number, int) and number not in numbers:
-            numbers.append(number)
-
-    for block in blocks or ():
-        if not isinstance(block, Mapping):
-            continue
-        remaining = str(block.get("text") or "")
-        while remaining:
-            room = char_budget - used - (len(_SEGMENT_JOIN) if texts else 0)
-            if room <= 0:
-                flush()
-                continue
-            if len(remaining) <= room:
-                take(remaining, block)
-                remaining = ""
-            elif not texts:
-                take(remaining[:char_budget], block)
-                remaining = remaining[char_budget:]
-                flush()
-            else:
-                flush()
-    flush()
     return segments
+
+
+def _block_section_titles(block: Mapping[str, object]) -> list[str]:
+    """Return the block's structured section titles without reading its body."""
+
+    titles: list[str] = []
+    sources = block.get("sources")
+    if isinstance(sources, Sequence) and not isinstance(sources, (str, bytes)):
+        for source in sources:
+            if not isinstance(source, Mapping):
+                continue
+            heading_path = source.get("headingPath")
+            if (
+                isinstance(heading_path, Sequence)
+                and not isinstance(heading_path, (str, bytes))
+                and heading_path
+            ):
+                leaf = heading_path[-1]
+                if isinstance(leaf, Mapping):
+                    text = leaf.get("text")
+                    if isinstance(text, str) and text:
+                        titles.append(text)
+    if not titles:
+        section = block.get("section")
+        if isinstance(section, str) and section:
+            titles.append(section)
+    return titles
 
 
 def chunk_sources(

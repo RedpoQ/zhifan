@@ -137,6 +137,7 @@ SPECS: tuple[ToolSpec, ...] = (
         description=(
             "Read one learning unit as an outline plus one segment bounded by the"
             " material character budget; pass `segment` to read the next one."
+            " Outline entries list every section title in order and exact body ranges."
         ),
         input_schema={
             "type": "object",
