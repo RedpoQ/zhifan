@@ -86,10 +86,16 @@ export function AgentThreadNotices() {
   const practiceSuggestion = latestPracticeSuggestion(
     snapshot.run?.events ?? [], threadId, bridge.consumedPracticeSuggestion,
   )
+  const persistedPracticeRecommendation = snapshot.messages.some((message) =>
+    message.recommendations?.some(
+      (recommendation) =>
+        recommendation.kind === 'practice_question' && recommendation.threadId === threadId,
+    ),
+  )
   const challengeFactsView = bridge.challengeSnapshot ? challengeFacts(bridge.challengeSnapshot) : null
   return (
     <div className="space-y-2">
-      {!bridge.challengePromptBody && practiceSuggestion ? (
+      {!bridge.challengePromptBody && practiceSuggestion && !persistedPracticeRecommendation ? (
         <div
           role="status"
           data-testid="agent-thread-practice-suggestion"
