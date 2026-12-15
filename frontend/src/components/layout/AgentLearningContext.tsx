@@ -217,15 +217,18 @@ export function LearningContextSection() {
   const selectedGoal = goals?.find((goal) => goal.id === context.selection.goalId) ?? null
   const selectedUnit =
     units.find((unit) => unit.id === context.selection.learningUnitId) ?? null
+  const globalScope = context.selection.scope === 'global' && !isThreadContext
   const summary =
-    context.preview?.goal || context.preview?.material
-      ? [
-          context.preview.goal ? `目标「${context.preview.goal.name}」` : null,
-          context.preview.material ? `单元「${context.preview.material.unitTitle}」` : null,
-        ]
-          .filter(Boolean)
-          .join(' · ')
-      : '不关联目标，也不附加资料'
+    globalScope
+      ? '全局学习导航（参考全部已存学习记录，不绑定当前线程）'
+      : context.preview?.goal || context.preview?.material
+        ? [
+            context.preview.goal ? `目标「${context.preview.goal.name}」` : null,
+            context.preview.material ? `单元「${context.preview.material.unitTitle}」` : null,
+          ]
+            .filter(Boolean)
+            .join(' · ')
+        : '不关联目标，也不附加资料'
 
   if (isThreadContext) {
     if (!context.error && !context.stale) return null

@@ -344,6 +344,8 @@ export type LearningContextSelection = {
   noteId?: string | null
   submissionObservationId?: string
   submissionArtifactId?: string
+  /** Today's unbound global navigation: no goal, material or thread binding. */
+  scope?: 'global'
 }
 
 export type LearningThreadNoteView = {
@@ -704,6 +706,7 @@ export function getLearningContext(
     query.submissionObservationId = selection.submissionObservationId
     query.submissionArtifactId = selection.submissionArtifactId
   }
+  if (selection.scope === 'global') query.scope = 'global'
   return request<LearningContextPreview>('GET', '/api/agent/learning-context', {
     ...(Object.keys(query).length ? { query } : {}),
     signal,
