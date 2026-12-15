@@ -49,7 +49,6 @@ or material).
 
 from __future__ import annotations
 
-import hashlib
 import json
 import sqlite3
 from collections.abc import Iterator, Mapping
@@ -69,6 +68,20 @@ from app.services import (
 )
 from app.services.agent import prompt as prompt_builder
 from app.services.agent import study_thread_source
+from app.services.agent.material_context import (
+    MATERIAL_STATUSES as MATERIAL_STATUSES,
+)
+from app.services.agent.material_context import (
+    MATERIAL_TRUNCATION_MARK as MATERIAL_TRUNCATION_MARK,
+)
+from app.services.agent.material_context import (
+    MAX_MATERIAL_CHARS as MAX_MATERIAL_CHARS,
+)
+from app.services.agent.material_context import (
+    MaterialContext,
+    MaterialOutlineSegment,
+    fingerprint,
+)
 
 
 from app.services.agent.learning_state_projection import (
@@ -130,10 +143,6 @@ from app.services.study_thread_common import StudyThreadError
 if TYPE_CHECKING:  # pragma: no cover - typing only; the import is local at runtime
     from app.services.agent.recall_projection import RecallProjection
 
-#: Honest character budget for the material excerpt. Not derived from any
-#: provider's context window: the routed model's limit is not known to this
-#: adapter, so the product states its own bound and tells the user it truncated.
-MAX_MATERIAL_CHARS = 1_200
 MAX_GOAL_DESCRIPTION_CHARS = 800
 #: Study thread budgets. The artifact body is one Markdown note: 2 400 characters is
 #: enough to critique a spoken-report draft and small enough to keep the prompt
@@ -159,9 +168,6 @@ MAX_RECALL_CHARS = 600
 #: vocabulary (bundle ``artifactNoteState`` / ``sourceState``) plus ``none``.
 THREAD_NOTE_STATES = frozenset({"ready", "missing", "deleted"})
 THREAD_SOURCE_STATES = frozenset({"none", "ready", "missing", "unlocatable"})
-#: Reading statuses whose text may be sent. ``PAGE_SCOPE`` is page/slide level.
-MATERIAL_STATUSES = frozenset({"RESOLVED", "PAGE_SCOPE"})
-MATERIAL_TRUNCATION_MARK = "…（节选到此为止）"
 GOAL_DESCRIPTION_TRUNCATION_MARK = "…（目标说明已截断）"
 #: The middle of a truncated artifact note: ``{omitted}`` is the exact character
 #: count the model cannot see, so "there is more" is never a vague claim.
@@ -229,103 +235,6 @@ class GoalContext:
             "description": self.description,
             "descriptionTruncated": self.description_truncated,
         }
-
-
-@dataclass(frozen=True, slots=True)
-class MaterialOutlineSegment:
-    """One segment declaration in a material outline."""
-
-    index: int
-    section: str | None
-    sections: tuple[str, ...]
-    char_count: int
-    char_start: int
-    char_end: int
-
-    def to_wire(self) -> dict[str, object]:
-        return {
-            "index": self.index,
-            "section": self.section,
-            "sections": list(self.sections),
-            "charCount": self.char_count,
-            "charStart": self.char_start,
-            "charEnd": self.char_end,
-        }
-
-    @classmethod
-    def from_wire(cls, value: Mapping[str, object]) -> MaterialOutlineSegment:
-        raw_sections = value.get("sections")
-        sections = (
-            tuple(str(item) for item in raw_sections if isinstance(item, str))
-            if isinstance(raw_sections, (list, tuple))
-            else ()
-        )
-        section = value.get("section")
-        return cls(
-            index=int(value["index"]),
-            section=section if isinstance(section, str) else None,
-            sections=sections,
-            char_count=int(value["charCount"]),
-            char_start=int(value["charStart"]),
-            char_end=int(value["charEnd"]),
-        )
-
-
-@dataclass(frozen=True, slots=True)
-class MaterialContext:
-    """One explicitly selected learning unit, frozen at its content revision."""
-
-    document_id: str
-    learning_unit_id: str
-    content_revision_id: str | None
-    document_title: str
-    unit_title: str
-    excerpt: str
-    char_count: int
-    truncated: bool
-    unit_status: str
-    fingerprint: str = ""
-    limitations: tuple[str, ...] = ()
-    segment_index: int = 1
-    segment_count: int = 1
-    segment_char_start: int = 0
-    segment_char_end: int = 0
-    total_chars: int = 0
-    next_segment: int | None = None
-    outline: tuple[MaterialOutlineSegment, ...] = ()
-
-    def to_wire(self) -> dict[str, object]:
-        return {
-            "documentId": self.document_id,
-            "learningUnitId": self.learning_unit_id,
-            "contentRevisionId": self.content_revision_id,
-            "documentTitle": self.document_title,
-            "unitTitle": self.unit_title,
-            "excerpt": self.excerpt,
-            "charCount": self.char_count,
-            "truncated": self.truncated,
-            "unitStatus": self.unit_status,
-            "fingerprint": self.fingerprint,
-            "limitChars": MAX_MATERIAL_CHARS,
-            "limitations": list(self.limitations),
-            "segmentIndex": self.segment_index,
-            "segmentCount": self.segment_count,
-            "segmentCharStart": self.segment_char_start,
-            "segmentCharEnd": self.segment_char_end,
-            "totalChars": self.total_chars,
-            "nextSegment": self.next_segment,
-            "outline": [entry.to_wire() for entry in self.outline],
-        }
-
-    def reading_fingerprint(self) -> str:
-        return fingerprint(
-            json.dumps(
-                self.to_wire(),
-                ensure_ascii=False,
-                sort_keys=True,
-                separators=(",", ":"),
-            )
-        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -597,10 +506,6 @@ class LearningContext:
         }
 
 
-def fingerprint(text: str) -> str:
-    """Stable digest of exactly the bytes a preview showed."""
-
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 def note_binding_from_context(

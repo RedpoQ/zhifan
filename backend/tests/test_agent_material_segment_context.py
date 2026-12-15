@@ -15,6 +15,7 @@ from app.services.learning_unit_service import (
     save_learning_units,
 )
 from app.storage import database
+from tests.support.database_bytes import checkpointed_bytes
 
 SECTIONS = 3
 PARAGRAPHS_PER_SECTION = 6
@@ -64,7 +65,7 @@ def test_long_unit_context_is_bounded_segment_one_with_outline_and_unread_range(
     tmp_path: Path,
 ) -> None:
     db_path, document_id, unit_id = _ingest_unit(tmp_path, "long", LONG_SOURCE)
-    before = db_path.read_bytes()
+    before = checkpointed_bytes(db_path)
     context = _resolve(db_path, document_id, unit_id)
     material = context.material
     assert material is not None
@@ -120,7 +121,7 @@ def test_long_unit_context_is_bounded_segment_one_with_outline_and_unread_range(
     assert f'unitId="{material.learning_unit_id}"' in rendered
     assert "不要假装读过全文" in rendered
     assert "第3节第6段：" not in rendered
-    assert db_path.read_bytes() == before
+    assert checkpointed_bytes(db_path) == before
 
 
 def test_short_unit_has_no_fake_unread_range_or_truncation_notice(

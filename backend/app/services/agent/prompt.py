@@ -473,10 +473,12 @@ def _material_section(material: Mapping[str, object]) -> str:
     if unit_title:
         lines.append(f"学习单元：{unit_title}")
     segment_index = _material_int(material.get("segmentIndex"))
-    segment_count = _material_int(material.get("segmentCount"))
-    segment_start = _material_int(material.get("segmentCharStart"))
+    segment_count = _material_int(material.get("segmentCount")) or 1
+    segment_start = _material_int(material.get("segmentCharStart")) or 0
     segment_end = _material_int(material.get("segmentCharEnd"))
-    total_chars = _material_int(material.get("totalChars"))
+    if segment_end is None:
+        segment_end = _material_int(material.get("charCount")) or 0
+    total_chars = _material_int(material.get("totalChars")) or segment_end
     next_segment = _material_int(material.get("nextSegment"))
     multi_segment = segment_count > 1
     if multi_segment and segment_index is not None:
