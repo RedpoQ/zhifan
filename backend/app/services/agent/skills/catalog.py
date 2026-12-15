@@ -38,7 +38,7 @@ SKILL_SPECS: tuple[SkillSpec, ...] = (
     SkillSpec(
         id="learning-diagnosis",
         version="1",
-        summary="先取最小证据判断下一步值不值得探测，缺证据就保持未知。",
+        summary="先取最小证据判断下一步值不值得探测，缺证据就保持未知；不会开头就示范第一步。",
         applies_when=("no_reliable_evidence", "uncertainty_changes_next_action"),
         excludes_when=("learner_requested_direct_answer", "has_reliable_evidence"),
         context_requires=(),
@@ -48,7 +48,7 @@ SKILL_SPECS: tuple[SkillSpec, ...] = (
     SkillSpec(
         id="guided-explanation",
         version="1",
-        summary="用主张+理由+例子讲清一个点，并在可用处停一步等学员接下去。",
+        summary="用主张+理由+例子讲清一个点；要求讲解就先讲解，不连续反问。",
         applies_when=("learner_wants_understanding", "learner_requested_direct_answer"),
         excludes_when=(),
         context_requires=(),
@@ -58,7 +58,7 @@ SKILL_SPECS: tuple[SkillSpec, ...] = (
     SkillSpec(
         id="retrieval-practice",
         version="1",
-        summary="先让学员独立回忆或应用，再给反馈；提示后答对必须与独立答对分开。",
+        summary="先让学员独立回忆或应用，再给反馈；错答给错因与纠正，再错换法，并给可判定的迁移题。",
         applies_when=("learner_wants_check", "has_reliable_evidence"),
         excludes_when=("learner_requested_direct_answer",),
         context_requires=(),
@@ -68,7 +68,7 @@ SKILL_SPECS: tuple[SkillSpec, ...] = (
     SkillSpec(
         id="learning-reflection",
         version="1",
-        summary="让学员说出自己的思路与卡点，把自评当作主观陈述而不是判定。",
+        summary="让学员说出思路与卡点，把自评当作主观陈述；新问题先答，未完成的题保留。",
         applies_when=("learner_self_reports_doubt", "learner_reports_mistake"),
         excludes_when=(),
         context_requires=(),
