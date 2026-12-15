@@ -1,0 +1,371 @@
+"""Bounded, read-only learning-state projection for the global coach scope.
+
+Extracted from ``learning_state_projection`` so that module keeps its G11 file-size
+budget. It **projects** facts owned by existing readers and never decides any of
+them, never writes a row, and reuses the same budgets/bounding helpers as the
+scoped snapshot.
+
+When no goal, material or study thread is selected (Today's global navigation),
+the coach still sees the learner's existing record: active goals and deadlines,
+recent study threads (titles, next actions, source units), recent review answers
+and schedules, recent notes and current weaknesses. Every list is bounded by a
+stated budget and reports its own omission count. The scope is stated in
+``observed.scope``; a thread's open question is explicitly ``not_provided``
+because global scope is not a binding to any thread.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from contextlib import closing
+from pathlib import Path
+
+from app.services import (
+    goal_intent_service,
+    note_service,
+    review_session_service,
+)
+from app.services.agent.learning_state_projection import (
+    MAX_SNAPSHOT_GOAL_CHARS,
+    MAX_SNAPSHOT_ITEMS,
+    MAX_SNAPSHOT_JUDGMENT_CHARS,
+    MAX_SNAPSHOT_NOTES_CHARS,
+    MAX_SNAPSHOT_REVIEW_CHARS,
+    MAX_SNAPSHOT_WEAKNESS_CHARS,
+    NOT_PROVIDED,
+    SNAPSHOT_READ_WINDOW,
+    WEAKNESS_SOURCE,
+    bounded_mapping,
+    bounded_records,
+    thread_due,
+    weakness_summary,
+)
+from app.storage import get_readonly_connection, repositories as storage_repositories
+
+GLOBAL_SCOPE_SOURCE = (
+    "app.services.agent.global_learning_state.resolve_global_learning_state"
+)
+GLOBAL_THREADS_SOURCE = "study_thread_service.list_threads"
+GLOBAL_GOALS_SOURCE = "goal_intent_service.list_goals"
+GLOBAL_ANSWERS_SOURCE = "review_session_service.list_sessions/get_session"
+
+
+def _note_summary(row: Mapping[str, object]) -> str:
+    body = str(row.get("bodyMarkdown") or "")
+    return next(
+        (line.strip(" #\\t") for line in body.splitlines() if line.strip()), ""
+    )[:180]
+
+
+def resolve_global_learning_state(
+    *, db_path: Path | str, as_of: str
+) -> dict[str, object]:
+    """Bounded read-only facts for the global coach scope (no binding).
+
+    Today's global navigation has no selected goal, material or study thread. It
+    still carries the learner's existing record: active goals and their deadlines,
+    recent study threads (titles, next actions, source units), recent review
+    answers and schedules, recent notes and current weaknesses. Each list is
+    bounded by the same stated budgets as the scoped snapshot and reports its own
+    omission count, so a truncated projection is never read as complete.
+
+    The scope is stated inside the snapshot (``observed.scope``) and a thread's
+    open question is explicitly ``not_provided``: global scope is not a binding
+    to any thread, and a coach must not read the thread list as one.
+    """
+
+    from app.services import document_query_service, study_thread_service
+
+    now = as_of
+    goal_rows = goal_intent_service.list_goals(db_path=db_path).get("goals", [])
+    goals: list[dict[str, object]] = []
+    for row in goal_rows:
+        if not isinstance(row, Mapping) or row.get("lifecycleStatus") == "archived":
+            continue
+        goals.append(
+            {
+                "id": row.get("id"),
+                "name": row.get("name"),
+                "shortName": row.get("shortName"),
+                "goalKind": row.get("goalKind"),
+                "deadline": row.get("deadline"),
+                "weeklyBudgetMinutes": row.get("weeklyBudgetMinutes"),
+                "lifecycleStatus": row.get("lifecycleStatus"),
+                "intentVersionNo": row.get("intentVersionNo"),
+                "source": GLOBAL_GOALS_SOURCE,
+                "timestamp": row.get("createdAt") or now,
+            }
+        )
+    user_reported_facts: dict[str, object] = {
+        "source": GLOBAL_GOALS_SOURCE,
+        "timestamp": now,
+        "goals": bounded_records(
+            goals,
+            MAX_SNAPSHOT_GOAL_CHARS - 300,
+            "学习目标",
+            max_items=MAX_SNAPSHOT_ITEMS,
+        ),
+    }
+    system_judged_facts: dict[str, object] = {
+        "source": "goal_progress_service.read_goal_progress (requires selected goal)",
+        "timestamp": now,
+        "evidenceConclusion": {
+            "state": NOT_PROVIDED,
+            "reason": "requires_selected_goal",
+        },
+    }
+
+    thread_page = study_thread_service.list_threads(
+        db_path=db_path, limit=SNAPSHOT_READ_WINDOW
+    )
+    raw_threads = (
+        thread_page.get("threads") if isinstance(thread_page, Mapping) else None
+    )
+    thread_rows = raw_threads if isinstance(raw_threads, list) else []
+    threads: list[dict[str, object]] = []
+    for row in thread_rows:
+        if not isinstance(row, Mapping):
+            continue
+        source_ref = row.get("sourceRef")
+        ref = source_ref if isinstance(source_ref, Mapping) else {}
+        problem = str(row.get("problemStatement") or "")
+        due_count = row.get("dueReviewCount")
+        threads.append(
+            {
+                "id": row.get("id"),
+                "title": row.get("title"),
+                "problemStatement": problem[:200],
+                "problemStatementTruncated": len(problem) > 200,
+                "checkpointSummary": row.get("checkpointSummary"),
+                "nextAction": row.get("nextAction"),
+                "documentId": ref.get("documentId"),
+                "learningUnitId": ref.get("learningUnitId"),
+                "dueReviewCount": (
+                    due_count
+                    if isinstance(due_count, int) and not isinstance(due_count, bool)
+                    else None
+                ),
+                "nextDueAt": row.get("nextDueAt"),
+                "updatedAt": row.get("updatedAt"),
+                "source": GLOBAL_THREADS_SOURCE,
+                "timestamp": row.get("updatedAt") or row.get("createdAt") or now,
+            }
+        )
+    threads_full = len(thread_rows) >= SNAPSHOT_READ_WINDOW or bool(
+        thread_page.get("nextCursor") if isinstance(thread_page, Mapping) else False
+    )
+
+    sessions = review_session_service.list_sessions(
+        db_path=db_path, limit=SNAPSHOT_READ_WINDOW
+    )
+    responses: list[dict[str, object]] = []
+    for session in sessions:
+        detail = review_session_service.get_session(
+            str(session["id"]), db_path=db_path
+        )
+        scope = session.get("scope")
+        scope_map = dict(scope) if isinstance(scope, Mapping) else {}
+        records = detail.get("records")
+        rows = records.get("responses") if isinstance(records, Mapping) else None
+        if not isinstance(rows, list):
+            continue
+        for response in rows:
+            if not isinstance(response, Mapping):
+                continue
+            responses.append(
+                {
+                    "sessionId": session.get("id"),
+                    "scopeKind": session.get("scopeKind"),
+                    "scope": scope_map,
+                    "responseId": response.get("id"),
+                    "selfAssessment": response.get("selfAssessment"),
+                    "hintUsed": bool(response.get("hintUsed")),
+                    "occurredAt": response.get("occurredAt"),
+                    "source": GLOBAL_ANSWERS_SOURCE,
+                    "timestamp": response.get("occurredAt") or now,
+                }
+            )
+    responses.sort(
+        key=lambda row: (
+            str(row.get("occurredAt") or ""),
+            str(row.get("responseId") or ""),
+        ),
+        reverse=True,
+    )
+    latest_assessment = next(
+        (
+            row
+            for row in responses
+            if row.get("selfAssessment") in {"understood", "partial", "unsure"}
+        ),
+        None,
+    )
+    latest_answer = responses[0] if responses else None
+    raw_schedules = review_session_service.list_schedules(
+        db_path=db_path, limit=SNAPSHOT_READ_WINDOW
+    )
+    schedules_full = len(raw_schedules) >= SNAPSHOT_READ_WINDOW
+    next_schedule = next(
+        (
+            row
+            for row in raw_schedules
+            if row.get("state") == "scheduled" and isinstance(row.get("dueAt"), str)
+        ),
+        None,
+    )
+    next_scheduled: object
+    if next_schedule is not None:
+        next_scheduled = {
+            "value": next_schedule["dueAt"],
+            "timestamp": (
+                next_schedule.get("updatedAt") or next_schedule.get("createdAt")
+            ),
+            "source": "review_session_service.list_schedules",
+        }
+    elif schedules_full:
+        next_scheduled = {"state": NOT_PROVIDED, "reason": "schedule_window_full"}
+    else:
+        next_scheduled = None
+    review = {
+        "source": "review_session_service.list_schedules/get_session",
+        "timestamp": now,
+        "due": thread_due(None, now=now),
+        "windowFull": bool(
+            len(sessions) >= SNAPSHOT_READ_WINDOW or schedules_full or threads_full
+        ),
+        "lastSelfAssessment": None
+        if latest_assessment is None
+        else {
+            "value": latest_assessment["selfAssessment"],
+            "timestamp": latest_assessment.get("occurredAt"),
+            "source": GLOBAL_ANSWERS_SOURCE,
+        },
+        "lastAnswerHintUsed": None
+        if latest_answer is None
+        else {
+            "value": bool(latest_answer["hintUsed"]),
+            "timestamp": latest_answer.get("occurredAt"),
+            "source": GLOBAL_ANSWERS_SOURCE,
+        },
+        "nextScheduledAt": next_scheduled,
+        "recentResponses": bounded_records(
+            responses, 350, "近期作答", max_items=3
+        ),
+        "schedules": bounded_records(
+            [
+                {
+                    **row,
+                    "source": "review_session_service.list_schedules",
+                    "timestamp": row.get("updatedAt") or row.get("createdAt"),
+                }
+                for row in raw_schedules
+                if isinstance(row, Mapping)
+            ],
+            150,
+            "复习排期",
+            max_items=2,
+        ),
+    }
+
+    notes_result = note_service.list_notes(db_path=db_path, limit=SNAPSHOT_READ_WINDOW)
+    note_items = notes_result.get("items") or []
+    notes = [
+        {
+            "title": row["title"],
+            "summary": _note_summary(row),
+            "association": "recent",
+            "source": "note_service.list_notes",
+            "timestamp": row.get("updatedAt"),
+        }
+        for row in note_items
+        if isinstance(row, Mapping)
+    ]
+    notes.sort(
+        key=lambda row: (str(row.get("timestamp") or ""), str(row["title"])),
+        reverse=True,
+    )
+
+    documents = document_query_service.list_documents(db_path=db_path)
+    docs_window = documents[:SNAPSHOT_READ_WINDOW]
+    weakness_window_full = len(documents) > len(docs_window)
+    weakness_rows: list[Mapping[str, object]] = []
+    weakness_items: list[dict[str, object]] = []
+    with closing(get_readonly_connection(db_path)) as conn:
+        for document in docs_window:
+            document_id = str(document.get("documentId") or "")
+            if not document_id:
+                continue
+            rows = storage_repositories.list_current_weakness_items(conn, document_id)
+            if len(rows) >= SNAPSHOT_READ_WINDOW:
+                weakness_window_full = True
+            weakness_rows.extend(rows[:SNAPSHOT_READ_WINDOW])
+        weakness_rows.sort(
+            key=lambda row: (str(row["created_at"] or ""), str(row["id"] or "")),
+            reverse=True,
+        )
+        for row in weakness_rows[:SNAPSHOT_READ_WINDOW]:
+            weakness_items.append(
+                {
+                    "summary": weakness_summary(conn, row),
+                    "documentId": row["document_id"],
+                    "learningUnitId": row["learning_unit_id"],
+                    "source": WEAKNESS_SOURCE,
+                    "timestamp": row["created_at"],
+                }
+            )
+
+    observed: dict[str, object] = {
+        "source": GLOBAL_SCOPE_SOURCE,
+        "timestamp": now,
+        "scope": {
+            "kind": "global",
+            "binding": "none",
+            "label": "全局学习导航",
+        },
+        "threads": {
+            "source": GLOBAL_THREADS_SOURCE,
+            "timestamp": now,
+            "windowFull": threads_full,
+            **bounded_records(
+                threads,
+                MAX_SNAPSHOT_NOTES_CHARS - 350,
+                "学习线程",
+                max_items=MAX_SNAPSHOT_ITEMS,
+            ),
+        },
+        "review": bounded_mapping(review, MAX_SNAPSHOT_REVIEW_CHARS, "复习事实"),
+        "activeChallenge": {
+            "state": NOT_PROVIDED,
+            "reason": "requires_study_thread",
+        },
+        "relatedNotes": {
+            "source": "note_service.list_notes",
+            "timestamp": now,
+            "sourceLimitReached": notes_result.get("total", 0) > len(note_items),
+            **bounded_records(
+                notes, MAX_SNAPSHOT_NOTES_CHARS - 250, "笔记"
+            ),
+        },
+        "weaknesses": {
+            "source": WEAKNESS_SOURCE,
+            "timestamp": now,
+            "scope": "all documents (current revisions)",
+            "count": len(weakness_rows),
+            "countComplete": not weakness_window_full,
+            **bounded_records(
+                weakness_items,
+                MAX_SNAPSHOT_WEAKNESS_CHARS - 350,
+                "弱点摘要",
+                max_items=MAX_SNAPSHOT_ITEMS,
+            ),
+        },
+    }
+    return {
+        "user_reported": bounded_mapping(
+            user_reported_facts, MAX_SNAPSHOT_GOAL_CHARS, "目标事实"
+        ),
+        "system_judged": bounded_mapping(
+            system_judged_facts, MAX_SNAPSHOT_JUDGMENT_CHARS, "判分事实"
+        ),
+        "observed": observed,
+    }

@@ -107,6 +107,9 @@ from app.services.agent.learning_state_projection import (
 from app.services.agent.learning_state_projection import (
     resolve_learning_state as _resolve_learning_state,
 )
+from app.services.agent.global_learning_state import (
+    resolve_global_learning_state as _resolve_global_learning_state,
+)
 from app.services.agent.learning_state_projection import (
     unit_weaknesses as unit_weaknesses,
 )
@@ -559,6 +562,7 @@ def resolve_learning_context(
     submission_artifact_id: str | None = None,
     snapshot_at: str | None = None,
     include_thread_submission: bool = True,
+    global_scope: bool = False,
 ) -> LearningContext:
     """Resolve the context from stable ids only (nothing else is accepted).
 
@@ -572,8 +576,27 @@ def resolve_learning_context(
     thread's most recent saved answer travels with it (#355) unless the caller is
     a coach review (``include_thread_submission=False``) that sends its own
     precise submission block and must not have a second one compete with it.
+
+    ``global_scope`` is Today's unbound navigation: no goal, material or thread
+    is selected, and the context carries only the bounded global learning state
+    (``global_learning_state.resolve_global_learning_state``). It cannot be
+    combined with any selection id (409 before any write). The default (False)
+    with no ids keeps the historical "no learning context" answer.
     """
 
+    if global_scope and any(
+        value is not None
+        for value in (
+            goal_id,
+            document_id,
+            learning_unit_id,
+            study_thread_id,
+            note_id,
+            submission_observation_id,
+            submission_artifact_id,
+        )
+    ):
+        raise ContextScopeMismatch("全局学习范围不能同时选择目标、资料或线程。")
     selected = submission_observation_id is not None or submission_artifact_id is not None
     if selected and not (study_thread_id and all(
         value and value.strip() for value in (submission_observation_id, submission_artifact_id)
@@ -609,17 +632,19 @@ def resolve_learning_context(
         ):
             material = _resolve_material(document_id, learning_unit_id, db_path=db_path)
         as_of = snapshot_at or datetime.now(UTC).isoformat(timespec="seconds")
-        learning_state = (
-            _resolve_learning_state(
+        learning_state = None
+        if global_scope:
+            learning_state = _resolve_global_learning_state(
+                db_path=db_path, as_of=as_of
+            )
+        elif goal is not None or material is not None or thread is not None:
+            learning_state = _resolve_learning_state(
                 db_path=db_path,
                 goal=goal,
                 material=material,
                 thread=thread,
                 as_of=as_of,
             )
-            if goal is not None or material is not None or thread is not None
-            else None
-        )
     resolved = LearningContext(
         goal=goal,
         material=material,
