@@ -343,6 +343,7 @@ def render_param_html(
 # cannot read the CSS custom properties, so the same palette is spelled twice.
 _SVG_WIDTH = 720
 _SVG_MARGIN = 84
+_FIVE_LANE_MARGIN = 70
 _MSG_ROW = 58
 _HEADER_TOP = 6
 _HEADER_HEIGHT = 34
@@ -355,12 +356,9 @@ _BORDER = "#e4e2dd"
 
 
 def _lane_x(index: int, count: int) -> int:
-    if count <= 1:  # pragma: no cover - the contract requires 2..5 participants
+    if count <= 1:
         return _SVG_WIDTH // 2
-    # Five lanes still fit the 720-unit viewBox, but the default 84 margin
-    # leaves only a 14px gap between the 124-wide headers. Pull the outer lanes
-    # outward for that one case (21px gaps, 8px side margin); 2..4 stay byte-equal.
-    margin = 70 if count == 5 else _SVG_MARGIN
+    margin = _FIVE_LANE_MARGIN if count == 5 else _SVG_MARGIN
     span = _SVG_WIDTH - 2 * margin
     return margin + round(span * index / (count - 1))
 
