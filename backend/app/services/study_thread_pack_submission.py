@@ -24,6 +24,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from app.services import activity_service, fsrs_card_service, release_projection_service
+from app.services.hint_state_projection import practice_pack_hint_state
 from app.services.study_thread_common import APPLIED, StudyThreadError
 from app.services.study_thread_pack_items import PACK_KIND_SHORT_ANSWER
 
@@ -84,7 +85,7 @@ def record_observation_in_tx(
     thread_id: str,
     item: Mapping[str, Any],
     selected_label: str,
-    hint_used: bool,
+    hint_used: bool | None,
     idempotency_key: str,
     timestamp: str,
 ) -> str | None:
@@ -112,7 +113,7 @@ def record_observation_in_tx(
         method="practice_pack_submission",
         dedupe_key=f"pack:{idempotency_key}",
         occurred_at=timestamp,
-        hint_used=bool(hint_used),
+        hint_used=hint_used,
         body=selected_label,
         details={
             "itemId": str(item["itemId"]),
@@ -203,13 +204,15 @@ def schedule_answer_in_tx(
 def submission_receipt(
     *,
     item: Mapping[str, Any],
+    thread_id: str | None = None,
+    pack_id: str | None = None,
     unit_id: str | None,
     objective_version_id: str | None,
     selected: list[dict[str, Any]],
     correct: list[dict[str, Any]],
     answer_text: str,
     result: str,
-    hint_used: bool,
+    hint_used: bool | None,
     weakness_item_id: str | None,
     weakness_evidence: object,
     observation_id: str | None,
@@ -231,6 +234,7 @@ def submission_receipt(
     return {
         "status": APPLIED,
         "itemId": str(item["itemId"]),
+        "packId": pack_id,
         "questionId": str(item["questionId"]),
         "unitId": unit_id,
         "objectiveVersionId": objective_version_id,
@@ -263,10 +267,17 @@ def submission_receipt(
         "expectedAnswer": str(item["answer"]) if is_short_answer else "",
         "judged": not is_short_answer,
         "hintUsed": hint_used,
+        "hintState": practice_pack_hint_state(
+            {"hintUsed": hint_used},
+            thread_id=thread_id or "",
+            item_id=str(item["itemId"]),
+            pack_id=pack_id,
+        ),
         "weaknessItemId": weakness_item_id,
         "weaknessEvidence": weakness_evidence,
         "observationId": observation_id,
         "noteTakeaway": item.get("noteTakeaway"),
-        "wrongOrHint": (result == "wrong" or hint_used) and not is_short_answer,
+        "wrongOrHint": (result == "wrong" or hint_used is True)
+        and not is_short_answer,
         "review": review,
     }

@@ -76,7 +76,7 @@ class ResponseRequest(BaseModel):
     promptId: str | None = Field(default=None, max_length=200)
     selfAssessment: SelfAssessment | None = None
     sourceType: ResponseSourceType = "user_report"
-    hintUsed: bool = False
+    hintUsed: bool | None = None
     occurredAt: str | None = Field(default=None, max_length=64)
     observationId: str | None = Field(default=None, max_length=200)
     dedupeKey: str | None = Field(default=None, max_length=200)

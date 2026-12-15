@@ -342,6 +342,9 @@ export class ReviewSessionAdapter implements ViewAdapter {
     const text = body.trim()
     if (!session || session.state !== 'active' || !text) return Promise.resolve()
     const promptId = this.state.selectedPromptId
+    const hintUsed = (session.records?.hints ?? []).some(
+      (hint) => hint.promptId === promptId,
+    )
     const dedupeKey = responseDedupeKey({
       sessionId: session.id,
       promptId,
@@ -353,6 +356,7 @@ export class ReviewSessionAdapter implements ViewAdapter {
         body: text,
         promptId: promptId ?? undefined,
         sourceType: 'user_report',
+        hintUsed,
         dedupeKey,
       })
       if (!isCurrent()) return

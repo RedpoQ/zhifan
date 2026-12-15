@@ -655,7 +655,7 @@ def test_historical_response_retry_returns_original_without_new_write(db_path: P
         conn.commit()
     replay = review_session_service.record_response(
         session["id"], body="历史回答", self_assessment="partial", source_type="model_inference",
-        dedupe_key="historic-key", db_path=db_path,
+        dedupe_key="historic-key", hint_used=False, db_path=db_path,
     )
     assert replay["status"] == "already_applied"
     assert replay["response"]["selfAssessmentSource"] == "model_inference"

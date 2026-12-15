@@ -482,9 +482,10 @@ def submit_pack_answer_in_tx(
     item: Mapping[str, Any],
     selected_keys: tuple[str, ...],
     text: str,
-    hint_used: bool,
+    hint_used: bool | None,
     idempotency_key: str,
     timestamp: str,
+    sync_weakness: bool = True,
 ) -> answer_service.AnswerResult | None:
     """Judge one pack item through the answer owner, in the caller's transaction.
 
@@ -530,6 +531,7 @@ def submit_pack_answer_in_tx(
             idempotency_key=f"pack:{idempotency_key}",
             hint_used=hint_used,
             choice_selection=selection,
+            sync_weakness=sync_weakness,
         )
     except answer_service.ChoiceEvidenceRefused as exc:
         raise StudyThreadError(

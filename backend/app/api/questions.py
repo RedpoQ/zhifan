@@ -524,7 +524,7 @@ class AnswerRequest(BaseModel):
     action: SubmissionAction = "answer"
     answer: str | None = None
     answerPayload: dict[str, Any] | None = None
-    hintUsed: bool = False
+    hintUsed: bool | None = None
     reviewCardId: str | None = Field(default=None, min_length=1)
     # New due-card entry only. Absent means an older caller and keeps the old
     # reviewCardId behaviour byte-for-byte; present means this body was built

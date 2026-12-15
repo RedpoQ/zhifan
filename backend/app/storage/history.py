@@ -373,6 +373,7 @@ class CapturedObservationContext(ObservationContext, total=False):
     performanceResult: str | None
     provenance: str
     semanticsReconstruction: bool
+    hintUsed: bool | None
     appDeliveryFacts: Mapping[str, str | None]
     reviewContext: dict[str, Any]
     choiceSelection: ChoiceSelectionContext

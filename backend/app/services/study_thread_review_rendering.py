@@ -18,6 +18,11 @@ import sqlite3
 from collections.abc import Mapping
 from typing import Any
 
+from app.models.hint_state import (
+    HINT_STATE_LABELS,
+    HINT_STATE_UNKNOWN,
+    hint_state_flag,
+)
 from app.services.agent import coach_review
 
 MAX_PROMPT_CHARS = 800
@@ -74,9 +79,10 @@ def render_facts(
     options: str,
     answer: str,
     verdict: str,
-    hint_used: bool,
+    hint_used: bool | None = None,
     review_basis: str,
     card_material: str | None = None,
+    hint_state: Mapping[str, Any] | None = None,
 ) -> str:
     """The saved facts as the data section the prompt carries."""
 
@@ -96,7 +102,23 @@ def render_facts(
         f"学习者已提交的作答：{clip(answer, MAX_ANSWER_CHARS) or '（未保存内容）'}"
     )
     lines.append(f"系统判定：{verdict}")
-    lines.append(f"作答前是否看过提示：{'是' if hint_used else '否'}")
+    state = hint_state.get("state") if isinstance(hint_state, Mapping) else None
+    flag = hint_state_flag(hint_state) if hint_state is not None else hint_used
+    if state == HINT_STATE_UNKNOWN or flag is None:
+        hint_answer = "未知"
+    elif flag:
+        hint_answer = "是"
+    else:
+        hint_answer = "否"
+    lines.append(f"作答前是否看过提示：{hint_answer}")
+    if isinstance(hint_state, Mapping):
+        scope = hint_state.get("scope")
+        kind = scope.get("kind") if isinstance(scope, Mapping) else None
+        label = HINT_STATE_LABELS.get(str(state), "未知")
+        lines.append(
+            f"提示状态：{label}（来源：{hint_state.get('source')}；范围：{kind}；"
+            "应用内记录不能证明外部无辅助，明确未记录不等于完全独立完成）"
+        )
     lines.append(
         "点评基准："
         + {

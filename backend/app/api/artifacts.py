@@ -49,7 +49,7 @@ class ArtifactSubmissionRequest(BaseModel):
     revision: int = Field(ge=1)
     componentId: str = Field(min_length=1, max_length=200)
     answer: dict[str, Any]
-    hintUsed: bool = False
+    hintUsed: bool | None = None
     submittedAt: str | None = Field(default=None, max_length=64)
 
 

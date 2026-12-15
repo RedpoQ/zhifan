@@ -20,6 +20,7 @@ from collections.abc import Mapping
 from contextlib import closing
 from pathlib import Path
 
+from app.models.hint_state import hint_state_flag
 from app.services import (
     goal_intent_service,
     note_service,
@@ -40,6 +41,7 @@ from app.services.agent.learning_state_projection import (
     thread_due,
     weakness_summary,
 )
+from app.services.hint_state_projection import review_hint_state
 from app.storage import get_readonly_connection, repositories as storage_repositories
 
 GLOBAL_SCOPE_SOURCE = (
@@ -48,6 +50,19 @@ GLOBAL_SCOPE_SOURCE = (
 GLOBAL_THREADS_SOURCE = "study_thread_service.list_threads"
 GLOBAL_GOALS_SOURCE = "goal_intent_service.list_goals"
 GLOBAL_ANSWERS_SOURCE = "review_session_service.list_sessions/get_session"
+
+
+def _global_hint_state(view: Mapping[str, object] | None) -> dict[str, object] | None:
+    if not isinstance(view, Mapping):
+        return None
+    scope = view.get("scope")
+    kind = scope.get("kind") if isinstance(scope, Mapping) else None
+    return {
+        "state": view.get("state"),
+        "label": view.get("label"),
+        "source": view.get("source"),
+        "scope": {"kind": kind},
+    }
 
 
 def _note_summary(row: Mapping[str, object]) -> str:
@@ -179,7 +194,15 @@ def resolve_global_learning_state(
                     "scope": scope_map,
                     "responseId": response.get("id"),
                     "selfAssessment": response.get("selfAssessment"),
-                    "hintUsed": bool(response.get("hintUsed")),
+                    "hintUsed": response.get("hintUsed"),
+                    "hintState": _global_hint_state(
+                        review_hint_state(
+                            response,
+                            session_id=str(session.get("id") or ""),
+                            prompt_id=response.get("promptId"),
+                            response_id=response.get("id"),
+                        )
+                    ),
                     "occurredAt": response.get("occurredAt"),
                     "source": GLOBAL_ANSWERS_SOURCE,
                     "timestamp": response.get("occurredAt") or now,
@@ -243,13 +266,16 @@ def resolve_global_learning_state(
         "lastAnswerHintUsed": None
         if latest_answer is None
         else {
-            "value": bool(latest_answer["hintUsed"]),
+            "value": hint_state_flag(latest_answer.get("hintState")),
             "timestamp": latest_answer.get("occurredAt"),
             "source": GLOBAL_ANSWERS_SOURCE,
         },
+        "lastAnswerHintState": _global_hint_state(
+            None if latest_answer is None else latest_answer.get("hintState")
+        ),
         "nextScheduledAt": next_scheduled,
         "recentResponses": bounded_records(
-            responses, 350, "近期作答", max_items=3
+            responses, 600, "近期作答", max_items=3
         ),
         "schedules": bounded_records(
             [
@@ -333,7 +359,9 @@ def resolve_global_learning_state(
                 max_items=MAX_SNAPSHOT_ITEMS,
             ),
         },
-        "review": bounded_mapping(review, MAX_SNAPSHOT_REVIEW_CHARS, "复习事实"),
+        "review": bounded_mapping(
+            review, MAX_SNAPSHOT_REVIEW_CHARS + 400, "复习事实"
+        ),
         "activeChallenge": {
             "state": NOT_PROVIDED,
             "reason": "requires_study_thread",

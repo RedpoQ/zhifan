@@ -27,6 +27,7 @@
     "observed.relatedNotes.timestamp",
     "observed.review.due.reason",
     "observed.review.due.state",
+    "observed.review.lastAnswerHintState",
     "observed.review.lastAnswerHintUsed",
     "observed.review.lastSelfAssessment",
     "observed.review.nextScheduledAt.source",

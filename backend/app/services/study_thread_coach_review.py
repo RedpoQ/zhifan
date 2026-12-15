@@ -43,11 +43,16 @@ from app.models.choice_criterion import (
     display_verdict_texts,
     instrument_metadata,
 )
+from app.models.hint_state import HINT_STATE_SHOWN, hint_state_flag
 from app.models.question_types import counts_toward_review
 from app.services import study_thread_challenge_projection as challenge_projection
 from app.services.agent import coach_review
 from app.services.artifact_followup_service import has_linked_openui_response
 from app.services.artifact_service import OPENUI_SUBMISSION_METHOD
+from app.services.hint_state_projection import (
+    openui_card_observation_hint_state,
+    practice_pack_hint_state,
+)
 from app.services.study_thread_challenge_answer import JUDGED_RESULTS
 from app.services.study_thread_common import (
     StudyThreadError,
@@ -296,6 +301,12 @@ def _practice_item_facts(
         if judged
         else coach_review.BASIS_NOT_JUDGED_BY_DESIGN
     )
+    hint_state = practice_pack_hint_state(
+        payload,
+        thread_id=str(thread["id"]),
+        item_id=item_id,
+        pack_id=str(payload.get("packId") or "") or None,
+    )
     submission_text = render_facts(
         thread=thread,
         source_label="普通题包",
@@ -303,8 +314,9 @@ def _practice_item_facts(
         options=render_options(options),
         answer=answer_text,
         verdict=verdict,
-        hint_used=bool(payload.get("hintUsed")),
+        hint_used=hint_state_flag(hint_state),
         review_basis=review_basis,
+        hint_state=hint_state,
     )
     return {
         "reviewBasis": review_basis,
@@ -313,7 +325,8 @@ def _practice_item_facts(
         "promptExcerpt": excerpt(str(question["stem"] or "")),
         "answerExcerpt": excerpt(answer_text),
         "result": str(payload.get("result") or ""),
-        "hintUsed": bool(payload.get("hintUsed")),
+        "hintUsed": hint_state_flag(hint_state),
+        "hintState": hint_state,
         "artifactTitle": None,
         "componentId": None,
     }
@@ -426,6 +439,13 @@ def _observation_facts(
         if instrument is not None
         else render_options(card_options)
     )
+    hint_state = openui_card_observation_hint_state(
+        observation,
+        artifact_id=artifact_id,
+        revision=revision,
+        component_id=component_id,
+        observation_id=observation_id,
+    )
     submission_text = render_facts(
         thread=None if exact_reference else thread,
         source_label=f"OpenUI 交互内容《{str(artifact['title'] or '').strip()}》",
@@ -446,8 +466,9 @@ def _observation_facts(
                 else "只有观察记录，没有随作答保存的正式判定；点评只能依据作答内容与提示记录。"
             )
         ),
-        hint_used=bool(observation["hint_used"]),
+        hint_used=hint_state_flag(hint_state),
         review_basis=basis,
+        hint_state=hint_state,
     )
     return {
         "reviewBasis": basis,
@@ -456,7 +477,8 @@ def _observation_facts(
         "promptExcerpt": excerpt(prompt_text),
         "answerExcerpt": excerpt(body),
         "result": "" if verdict is None else str(verdict["result"]),
-        "hintUsed": bool(observation["hint_used"]),
+        "hintUsed": hint_state_flag(hint_state),
+        "hintState": hint_state,
         "artifactTitle": str(artifact["title"] or ""),
         "componentId": component_id,
         "observedRevision": revision,
@@ -710,7 +732,7 @@ def _practice_reason(facts: Mapping[str, Any]) -> str:
             "这次作答没有通过判定。先看上面的错因与纠正，再用这道同一单元的新情境"
             "迁移题确认刚才那一步是否真的会了。"
         )
-    if facts.get("hintUsed"):
+    if (facts.get("hintState") or {}).get("state") == HINT_STATE_SHOWN:
         return "这次用了提示才完成。换一道同一单元的标准题，不借提示再确认一次。"
     return "这次作答已经通过判定。换一道同一单元的标准题，确认这项判断能独立复现。"
 

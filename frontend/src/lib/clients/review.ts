@@ -1,4 +1,5 @@
 import { createApiError } from '@/lib/api-errors'
+import type { HintStateView } from '@/lib/hint-state'
 import { getTransport, type TransportResponse } from '@/lib/transport'
 
 /**
@@ -95,7 +96,8 @@ export type ReviewResponse = {
   /** Source actually stored alongside the assessment; null when there is no assessment. */
   selfAssessmentSource: ReviewSourceType | null
   sourceType: ReviewSourceType
-  hintUsed: boolean
+  hintUsed: boolean | null
+  hintState?: HintStateView | null
   occurredAt: string
   observationId: string | null
   createdAt: string
@@ -488,7 +490,7 @@ export function recordReviewResponse(
   signal?: AbortSignal,
 ): Promise<ReviewWriteResult<ReviewResponse, 'response'>> {
   return request('POST', `/api/review-sessions/${encodeURIComponent(sessionId)}/responses`, {
-    json: input,
+    json: { ...input, hintUsed: input.hintUsed ?? false },
     signal,
   })
 }

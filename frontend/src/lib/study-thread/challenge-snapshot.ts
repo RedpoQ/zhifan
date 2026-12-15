@@ -58,6 +58,7 @@ export function snapshotFromSaved(
     promptId: saved.promptId,
     response: saved.response,
     hintUsed: saved.hintUsed,
+    hintState: saved.hintState,
     hints: saved.hints,
     formalJudgement: saved.formalJudgement,
     // 冻结选项集与所选 key 随快照一起走，导出/卡片不需要再看 challenge 行。
@@ -76,8 +77,17 @@ export function challengeFacts({ promptBody, submission, feedback }: ChallengeSn
   const resultLabel = judgement?.source === 'app_judged' && judgement.reason !== 'no_frozen_rubric'
     ? judgedVerdictAnswer(judgement.result)
     : null
+  const hintState = submission.hintState?.state
+  const passLabel =
+    hintState === 'shown' || (!hintState && submission.hintUsed)
+      ? '借助提示答对'
+      : hintState === 'unknown'
+        ? '本次通过（提示状态未知）'
+        : hintState === 'not_recorded'
+          ? '本次通过（应用内未记录提示）'
+          : '这道题独立通过'
   const judgementLabel = resultLabel && judgement?.result === 'correct'
-    ? submission.hintUsed ? '借助提示答对' : '这道题独立通过'
+    ? passLabel
     : resultLabel
   const reasonLabels: Record<string, string> = {
     no_frozen_rubric: '本题没有冻结的判定标准。',
@@ -94,7 +104,16 @@ export function challengeFacts({ promptBody, submission, feedback }: ChallengeSn
   return {
     prompt: promptBody || '题面未随作答提供。',
     answer: submission.response.body,
-    hintStatus: submission.hintUsed ? '作答前查看了提示' : '本次未记录使用提示',
+    hintStatus:
+      hintState === 'shown'
+        ? '作答前查看了提示'
+        : hintState === 'not_recorded'
+          ? '本次未记录使用提示'
+          : hintState === 'unknown'
+            ? '提示状态未知（旧记录未保存提示字段）'
+            : submission.hintUsed
+              ? '作答前查看了提示'
+              : '本次未记录使用提示',
     hints: submission.hints,
     judgement: judgementLabel ?? '未自动判定',
     judgementReason:
