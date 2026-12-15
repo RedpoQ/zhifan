@@ -455,3 +455,148 @@ def attempt_thread_links(
             "sources": sorted({source for _, source in pairs}),
         }
     return links
+
+
+def get_answer_attempt_locator(
+    conn: sqlite3.Connection, attempt_id: str
+) -> dict[str, Any] | None:
+    """The ownership identifiers an Attempt points at, for scope checks."""
+
+    row = conn.execute(
+        """
+        SELECT a.id AS attempt_id,
+               a.question_id AS question_id,
+               q.learning_unit_id AS learning_unit_id,
+               lu.document_id AS document_id,
+               lu.content_revision_id AS content_revision_id,
+               a.result AS result,
+               a.created_at AS occurred_at
+        FROM answer_attempts a
+        LEFT JOIN questions q ON q.id = a.question_id
+        LEFT JOIN learning_units lu ON lu.id = q.learning_unit_id
+        WHERE a.id = ?;
+        """,
+        (attempt_id,),
+    ).fetchone()
+    if row is None:
+        return None
+    return {
+        "attemptId": str(row["attempt_id"]),
+        "questionId": row["question_id"],
+        "learningUnitId": row["learning_unit_id"],
+        "documentId": row["document_id"],
+        "contentRevisionId": row["content_revision_id"],
+        "result": row["result"],
+        "occurredAt": row["occurred_at"],
+    }
+
+
+def _attempt_thread_condition(alias: str) -> str:
+    return f"""(
+        EXISTS (
+            SELECT 1 FROM study_thread_challenges c
+            WHERE c.id = json_extract({alias}.answer_payload_json, '$.challengeId')
+              AND c.thread_id = ?
+        )
+        OR EXISTS (
+            SELECT 1 FROM answer_attempt_idempotency i
+            JOIN study_thread_receipts r
+              ON i.idempotency_key = 'pack:' || r.idempotency_key
+            WHERE i.attempt_id = {alias}.id
+              AND r.thread_id = ?
+              AND json_extract({alias}.answer_payload_json, '$.source')
+                  = 'study_thread_practice_pack'
+              AND json_extract(r.result_json, '$.itemId')
+                  = json_extract({alias}.answer_payload_json, '$.itemId')
+        )
+    )"""
+
+
+def _like_pattern(value: str) -> str:
+    escaped = value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"%{escaped}%"
+
+
+def search_answer_attempt_refs(
+    conn: sqlite3.Connection,
+    *,
+    since: str | None = None,
+    until: str | None = None,
+    keyword: str | None = None,
+    thread_id: str | None = None,
+    document_id: str | None = None,
+    learning_unit_id: str | None = None,
+    content_revision_id: str | None = None,
+    limit: int = 10,
+    offset: int = 0,
+) -> tuple[list[dict[str, Any]], int]:
+    """Read-only Attempt references filtered by the stated history criteria.
+
+    Results are ordered newest first and paged by explicit ``limit``/``offset``;
+    the returned total is computed with the same filters so the caller can tell
+    "last page" from "no records". Only the question stem and the learner's own
+    answer are searched, never the question's standard answer or explanation.
+    """
+
+    clauses: list[str] = []
+    params: list[object] = []
+    if since is not None:
+        clauses.append("a.created_at >= ?")
+        params.append(since)
+    if until is not None:
+        clauses.append("a.created_at <= ?")
+        params.append(until)
+    if keyword is not None:
+        pattern = _like_pattern(keyword)
+        clauses.append(
+            "(q.stem LIKE ? ESCAPE '\\' OR a.user_answer LIKE ? ESCAPE '\\')"
+        )
+        params.extend((pattern, pattern))
+    if thread_id is not None:
+        clauses.append(_attempt_thread_condition("a"))
+        params.extend((thread_id, thread_id))
+    if document_id is not None:
+        clauses.append("lu.document_id = ?")
+        params.append(document_id)
+    if learning_unit_id is not None:
+        clauses.append("q.learning_unit_id = ?")
+        params.append(learning_unit_id)
+    if content_revision_id is not None:
+        clauses.append("lu.content_revision_id = ?")
+        params.append(content_revision_id)
+    where = "" if not clauses else " WHERE " + " AND ".join(clauses)
+    base = """
+        FROM answer_attempts a
+        JOIN questions q ON q.id = a.question_id
+        JOIN learning_units lu ON lu.id = q.learning_unit_id
+    """
+    total = conn.execute(
+        f"SELECT COUNT(*) {base}{where};", tuple(params)
+    ).fetchone()[0]
+    rows = conn.execute(
+        f"""
+        SELECT a.id AS attempt_id,
+               a.question_id AS question_id,
+               lu.document_id AS document_id,
+               q.learning_unit_id AS learning_unit_id,
+               lu.content_revision_id AS content_revision_id,
+               a.result AS result,
+               a.created_at AS occurred_at
+        {base}{where}
+        ORDER BY a.created_at DESC, a.id DESC
+        LIMIT ? OFFSET ?;
+        """,
+        (*params, limit, offset),
+    ).fetchall()
+    return [
+        {
+            "attemptId": str(row["attempt_id"]),
+            "questionId": str(row["question_id"]),
+            "documentId": str(row["document_id"]),
+            "learningUnitId": str(row["learning_unit_id"]),
+            "contentRevisionId": row["content_revision_id"],
+            "result": row["result"],
+            "occurredAt": row["occurred_at"],
+        }
+        for row in rows
+    ], int(total)

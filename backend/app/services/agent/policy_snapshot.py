@@ -18,6 +18,9 @@ DSH_RUNTIME_KIND = "dsh"
 SCOPED_READ_RUNTIME_KINDS = frozenset({NATIVE_RUNTIME_KIND, DSH_RUNTIME_KIND})
 UNIT_READ_TOOL = "document.read_unit"
 THREAD_PRACTICE_TOOL = "study_thread.suggest_practice"
+ATTEMPT_SEARCH_TOOL = "attempt.search"
+ATTEMPT_DETAIL_TOOL = "attempt.detail"
+ATTEMPT_READ_TOOLS = frozenset({ATTEMPT_SEARCH_TOOL, ATTEMPT_DETAIL_TOOL})
 GRANT_FREE_WRITE_TOOL = "artifact.create"
 DSH_NOTE_PROPOSALS = frozenset({"note.create", "note.patch"})
 
@@ -362,6 +365,12 @@ def create_tool_policy_snapshot(
                 return ToolPolicyReason.ALLOWED if material is not None else ToolPolicyReason.OUTSIDE_READ_SCOPE
             if spec.name == THREAD_PRACTICE_TOOL:
                 return ToolPolicyReason.ALLOWED if thread_id is not None else ToolPolicyReason.OUTSIDE_READ_SCOPE
+            if spec.name in ATTEMPT_READ_TOOLS:
+                return (
+                    ToolPolicyReason.ALLOWED
+                    if learning_scope is not LearningScopeKind.NONE
+                    else ToolPolicyReason.OUTSIDE_READ_SCOPE
+                )
             return ToolPolicyReason.OUTSIDE_READ_SCOPE
         return ToolPolicyReason.ALLOWED
 
@@ -384,6 +393,9 @@ def create_tool_policy_snapshot(
 
 
 __all__ = [
+    "ATTEMPT_DETAIL_TOOL",
+    "ATTEMPT_READ_TOOLS",
+    "ATTEMPT_SEARCH_TOOL",
     "THREAD_PRACTICE_TOOL",
     "AuthorizedReadScope",
     "LearningScopeKind",

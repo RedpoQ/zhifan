@@ -60,6 +60,8 @@ def test_read_tools_are_available() -> None:
 
     available = {spec.name for spec in catalog.all() if spec.available}
     assert available == {
+        "attempt.detail",
+        "attempt.search",
         "document.list",
         "document.read_unit",
         "document.chunk_sources",

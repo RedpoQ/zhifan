@@ -635,7 +635,16 @@ def test_real_product_learning_profile_mcp_domain_read():
     bodies = wire_bodies(provider)
     assert settled.state == "completed"
     assert len(bodies) == 2
-    assert all(tool_names(body) == {"skill", "mcp__zhifan__document_read_unit"} for body in bodies)
+    assert all(
+        tool_names(body)
+        == {
+            "skill",
+            "mcp__zhifan__attempt_detail",
+            "mcp__zhifan__attempt_search",
+            "mcp__zhifan__document_read_unit",
+        }
+        for body in bodies
+    )
     assert all("dsh_session_log" not in body and "dsh_plugin_packages" not in body for body in bodies)
     assert not contains(bodies[0], authorized.excerpt)
     assert contains(bodies[1], authorized.excerpt)

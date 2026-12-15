@@ -182,7 +182,7 @@ def test_dsh_run_limits_tools_to_a_verified_unit_and_routes_skills(
     assert sent.tool_policy is not None
     expected = {"artifact.create", "note.create", "note.patch"}
     if with_material:
-        expected.add("document.read_unit")
+        expected.update({"document.read_unit", "attempt.search", "attempt.detail"})
         material = sent.tool_policy.authorized_material
         assert material is not None
         assert (material.document_id, material.learning_unit_id, material.content_revision_id) == (
