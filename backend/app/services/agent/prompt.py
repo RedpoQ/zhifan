@@ -356,6 +356,12 @@ def _thread_section(thread: Mapping[str, object]) -> str:
     )
     next_action = _text(thread.get("nextAction"))
     lines.append(f"下一步：{next_action}" if next_action else "下一步：（线程未单独记录下一步）")
+    objective_version_id = _text(thread.get("objectiveVersionId"))
+    lines.append(
+        f"能力目标版本：{objective_version_id}（线程自身绑定的精确密封版本；旧版本不冒充当前版本）"
+        if objective_version_id
+        else "能力目标版本：（这个线程还没有密封能力目标版本）"
+    )
     if accepted := _text(thread.get("acceptedExplanation")):
         lines.append(f"用户此前采纳的讲解建议（仅作记录，不代表仍待执行）：{accepted}")
     lines.extend(render_thread_submission_lines(thread))
