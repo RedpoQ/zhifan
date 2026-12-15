@@ -234,7 +234,6 @@ def test_historical_single_select_text_is_read_as_mismatch_without_rewriting_sto
     )
     assert points == (OPTION_MISMATCH_POINT,)
     assert reason == OPTION_MISMATCH_REASON
-    # The projection returns new strings; the historical input is untouched.
     assert legacy_points == [MISSING_AND_EXTRA_POINT]
 
     multi_points, multi_reason = display_verdict_texts(
@@ -253,7 +252,6 @@ def test_insufficient_evidence_for_historical_choice_text_reports_only_mismatch(
     assert points == (OPTION_MISMATCH_POINT,)
     assert reason == OPTION_MISMATCH_REASON
 
-    # A non-choice sentence (such as a hint-dependency weakness) is not rewritten.
     hint_points, hint_reason = display_verdict_texts(
         _question(question_type="single_choice", correct=["B"]),
         missing_points=["这道题是在看过提示后作答的。"],

@@ -296,9 +296,6 @@ def test_practice_pack_choice_question_judges_a_different_declared_option_as_wro
     assert response.status_code == 200
     body = response.json()
     assert body["result"] == "wrong"
-    # The typed answer named one declared option on a single-choice question, so
-    # the closed-option owner reports a plain option mismatch - never the
-    # multi-select "missed part of the correct set" wording.
     assert body["missingPoints"] == [OPTION_MISMATCH_POINT]
     assert body["errorReason"] == OPTION_MISMATCH_REASON
     assert "漏选" not in json.dumps(body, ensure_ascii=False)

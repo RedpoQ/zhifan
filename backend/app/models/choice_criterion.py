@@ -17,6 +17,13 @@ of the module:
   an attempt is being made; the verdict names what was missing or extra but does
   not quote which options are correct.
 
+Verdict wording belongs to the question's interaction mode: missing/extra
+sentences describe a multi-select selection, while a single-select question
+(single choice, judgment, evidence tracing) has one correct option and can only
+report ``OPTION_MISMATCH_POINT``. ``CHOICE_VERDICT_TEXTS`` is the closed set of
+sentences this criterion can have stored, so a read projection recognises a
+historical verdict without guessing at prose.
+
 What is *not* here: any mapping from a submission's option *index* back to a
 question key. An index means "the n-th option this client rendered", which the
 server cannot verify; only a selection expressed in the question's own option
@@ -50,12 +57,6 @@ SINGLE_SELECT_TYPES: Final[frozenset[str]] = CLOSED_OPTION_TYPES - {MULTIPLE_CHO
 CRITERION_IDENTITY: Final = "closed_option_set_v1"
 CRITERION_VERSION: Final = 1
 
-#: Verdict texts. They say what this submission did and never quote the correct
-#: options. Missing/extra wording belongs to a multi-select question, where
-#: "missed one correct option" is a real shape of a submission. A single-select
-#: question (single choice, judgment, evidence tracing) has one correct option,
-#: so a wrong selection is only a mismatch - saying "漏选" there would describe a
-#: multi-select rule the question never had.
 MISSING_ONLY_POINT: Final = "漏选了正确选项中的一部分。"
 MISSING_ONLY_REASON: Final = "所选选项未覆盖全部正确选项。"
 EXTRA_ONLY_POINT: Final = "所选选项中包含不属于正确选项的内容。"
@@ -65,8 +66,6 @@ MISSING_AND_EXTRA_REASON: Final = "所选选项与本题的正确选项集合不
 OPTION_MISMATCH_POINT: Final = "选项不匹配。"
 OPTION_MISMATCH_REASON: Final = "选项不匹配。"
 
-#: Every sentence this criterion can have stored. A read projection uses this
-#: closed set to recognise a historical choice verdict without guessing at prose.
 CHOICE_VERDICT_TEXTS: Final[frozenset[str]] = frozenset(
     {
         MISSING_ONLY_POINT,
@@ -362,7 +361,7 @@ def _question_interaction_mode(question_row: object | None) -> str | None:
     if question_row is None:
         return None
     try:
-        raw = question_row["type"]  # type: ignore[index]
+        raw = question_row["type"]
     except (KeyError, IndexError, TypeError):
         return None
     mode = normalize_question_type(str(raw or ""))

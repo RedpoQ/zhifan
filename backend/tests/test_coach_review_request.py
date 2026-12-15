@@ -859,7 +859,6 @@ def test_historical_single_choice_verdict_text_is_mismatch_and_storage_is_untouc
     text = marker["submissionText"]
     assert "选项不匹配" in text
     assert "漏选" not in text
-    # Raw answer, system verdict and teaching attribution are separate lines.
     assert "学习者已提交的作答：" in text
     assert "系统判定：未通过（错误）" in text
     assert "教学归因边界：" in text
