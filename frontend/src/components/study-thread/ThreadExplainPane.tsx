@@ -16,6 +16,7 @@ import { WORKSPACE_PATH } from '@/lib/routes'
 import {
   decodeExplainerArtifact,
   dropSummaryDuplicates,
+  interactiveFrameSrcDoc,
   isDeterministicFallback,
   LEGACY_FALLBACK_NOTICE,
   type ExplainerArtifact,
@@ -127,7 +128,7 @@ function ExplainerArticle({
             ref={iframeRef}
             title={title}
             sandbox="allow-scripts"
-            srcDoc={html}
+            srcDoc={interactiveFrameSrcDoc(html)}
             className="h-[720px] min-h-[720px] w-full rounded-card border border-[var(--border)] bg-[var(--panel-bg)]"
           />
         </div>

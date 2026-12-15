@@ -25,6 +25,7 @@ import type { TabRendererProps } from '@/components/workspace-host/registry'
 import { getArtifact } from '@/lib/clients/artifacts'
 import {
   decodeExplainerArtifact,
+  interactiveFrameSrcDoc,
   isDeterministicFallback,
   LEGACY_FALLBACK_NOTICE,
   type ExplainerArtifact,
@@ -164,7 +165,7 @@ export function ExplainerView({ content, reportTitle }: TabRendererProps) {
         <iframe
           title={artifact.title}
           sandbox="allow-scripts"
-          srcDoc={artifact.html}
+          srcDoc={interactiveFrameSrcDoc(artifact.html)}
           className="mt-3 h-[720px] min-h-[720px] w-full rounded-card border border-[var(--border)] bg-[var(--panel-bg)]"
           data-testid="explainer-view-frame"
         />

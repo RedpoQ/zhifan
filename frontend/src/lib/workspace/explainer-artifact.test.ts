@@ -4,7 +4,7 @@
 
 import { describe, expect, it } from 'vitest'
 
-import { decodeExplainerArtifact } from './explainer-artifact'
+import { decodeExplainerArtifact, interactiveFrameSrcDoc } from './explainer-artifact'
 
 const INTERACTIVE = {
   artifactId: 'art_html_1',
@@ -180,5 +180,51 @@ describe('不可渲染的输入', () => {
     })
     if (!decoded.ok) throw new Error('unexpected failure')
     expect(decoded.artifact.fallbackBlocks).toHaveLength(1)
+  })
+})
+
+const TEMPLATE_HTML = `<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<style>.explainer{color:#111}</style>
+</head>
+<body>
+<div class="explainer">
+<h1 id="title"></h1>
+<p class="summary" id="summary"></p>
+<button type="button" id="snapshot">记录当前步骤到笔记</button>
+</div>
+<script type="application/json" id="explainer-data">{"shape":"mechanism","steps":["a","b"]}</script>
+<script>window.__frozen = true</script>
+</body>
+</html>`
+
+describe('iframe 嵌入的 srcDoc（#788）', () => {
+  it('在 </head> 前注入只隐藏模板头部标题与摘要的样式', () => {
+    const srcDoc = interactiveFrameSrcDoc(TEMPLATE_HTML)
+    const rule = '.explainer > h1,.explainer > .summary{display:none}'
+    expect(srcDoc.split(rule)).toHaveLength(2)
+    expect(srcDoc.indexOf(rule)).toBeLessThan(srcDoc.indexOf('</head>'))
+    expect(srcDoc).not.toContain('<script data-')
+  })
+
+  it('保留原模板的控件、数据节点、脚本与 CSP meta', () => {
+    const srcDoc = interactiveFrameSrcDoc(TEMPLATE_HTML)
+    expect(srcDoc).toContain('id="snapshot"')
+    expect(srcDoc).toContain('id="explainer-data"')
+    expect(srcDoc).toContain('"shape":"mechanism"')
+    expect(srcDoc).toContain('window.__frozen = true')
+    expect(srcDoc).toContain('http-equiv="Content-Security-Policy"')
+    expect(srcDoc).toContain("default-src 'none'")
+    // 注入的样式只多出一条 style 标签。
+    expect(srcDoc.match(/<style/g)).toHaveLength(2)
+  })
+
+  it('空串或没有 </head> 的输入原样返回', () => {
+    expect(interactiveFrameSrcDoc('')).toBe('')
+    const headless = '<html><body><p>旧数据</p></body></html>'
+    expect(interactiveFrameSrcDoc(headless)).toBe(headless)
   })
 })

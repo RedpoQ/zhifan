@@ -318,6 +318,56 @@ describe('ThreadExplainPane 内容状态（#189）', () => {
   })
 })
 
+describe('交互讲解 iframe 头部去重（#788）', () => {
+  const INTERACTIVE_HTML = `<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<style>.explainer{}</style>
+</head>
+<body>
+<div class="explainer">
+<h1 id="title"></h1>
+<p class="summary" id="summary"></p>
+<button type="button" id="snapshot">记录当前步骤到笔记</button>
+</div>
+<script type="application/json" id="explainer-data">{"shape":"mechanism"}</script>
+</body>
+</html>`
+
+  it('iframe 的 srcDoc 隐藏模板头部，外层 Markdown 摘要仍只有一份', async () => {
+    const summary = '**说明**：这条线程没有绑定任何资料，用 `www.example.com` 演示。\n\n第二段。'
+    const response = explainerResponse(summary)
+    response.complexity = 'interactive'
+    response.artifact.document.complexity = 'interactive'
+    response.artifact.document.html = INTERACTIVE_HTML
+    response.artifact.document.fallbackBlocks = [
+      { kind: 'markdown', text: summary },
+      { kind: 'steps', text: '1. 查缓存\n2. 问递归服务器' },
+    ]
+    getExplanationMock.mockResolvedValue(response)
+
+    renderPane()
+
+    const bold = await screen.findByText('说明')
+    expect(bold.tagName).toBe('STRONG')
+    expect(screen.getByText('www.example.com').tagName).toBe('CODE')
+    const frame = document.querySelector('iframe') as HTMLIFrameElement
+    expect(frame.getAttribute('sandbox')).toBe('allow-scripts')
+    const srcDoc = frame.getAttribute('srcdoc') ?? ''
+    const rule = '.explainer > h1,.explainer > .summary{display:none}'
+    expect(srcDoc.indexOf(rule)).toBeGreaterThanOrEqual(0)
+    expect(srcDoc.indexOf(rule)).toBeLessThan(srcDoc.indexOf('</head>'))
+    expect(srcDoc).toContain('id="snapshot"')
+    expect(srcDoc).toContain('id="explainer-data"')
+    // 外层标题与摘要都保留，且同文的首个降级块没有重复显示。
+    expect(screen.getByRole('heading', { name: '本节精讲' })).toBeInTheDocument()
+    expect((document.body.textContent ?? '').split('说明').length).toBe(2)
+    expect(screen.getByText('查缓存')).toBeInTheDocument()
+    expect(document.body.textContent ?? '').not.toContain('**')
+  })
+})
+
 describe('建模理解视图：步进式讲解', () => {
   it('只显示当前讲解块，块末最多一道可重试的本地微题', async () => {
     const response = explainerResponse('本节概述')
