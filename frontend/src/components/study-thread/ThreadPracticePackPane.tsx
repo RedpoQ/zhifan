@@ -625,7 +625,7 @@ export function ThreadPracticePackPane({
                             className="inline-flex items-center gap-1 whitespace-nowrap rounded-control px-2 py-1 text-xs font-medium text-[var(--ink)] hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
                           >
                             <Icon icon={ArrowLeft} className="h-5 w-5" />
-                            回到 1. 建模理解
+                            回到 1. 讲解
                           </button>
                         )}
                         <button

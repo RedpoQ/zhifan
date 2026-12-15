@@ -301,7 +301,7 @@ describe('ThreadPracticePackPane 内容状态（#189）', () => {
     fireEvent.click(screen.getByRole('button', { name: /^能$/ }))
     expect(await screen.findByText('参考答案：不能')).toBeInTheDocument()
     expect(screen.getByTestId('practice-review-receipt')).toHaveTextContent('本次没有复查排期回执。')
-    fireEvent.click(screen.getByRole('button', { name: '回到 1. 建模理解' }))
+    fireEvent.click(screen.getByRole('button', { name: '回到 1. 讲解' }))
     expect(openExplainer).toHaveBeenCalledTimes(1)
   })
 
