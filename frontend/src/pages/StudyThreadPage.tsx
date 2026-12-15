@@ -86,6 +86,16 @@ function formatDueLabel(iso: string | null): string | null {
   ).padStart(2, '0')}`
 }
 
+/**
+ * #782：线程自己的讲解是否已成为普通练习目标。
+ *
+ * `explainerState` 缺省（旧后端、旧 fixture）按「没有讲解」处理：那时仍然只有
+ * 资料单元或已密封能力目标这两条练习路径。
+ */
+function hasExplainerPracticeTarget(bundle: StudyThreadBundle): boolean {
+  return bundle.explainerState?.status === 'ready'
+}
+
 function sourceSummaryLabel(bundle: StudyThreadBundle): string | null {
   const src = bundle.sourceState.source
   if (!src) return null
@@ -697,11 +707,14 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
   const showEmptyDraftCoachHint = emptyDraftCoachHint && !draft.body.trim()
   const learningUnitId = sourceState.source?.learningUnitId ?? null
   /**
-   * 题包练什么：#718 之后有两种目标 —— 有资料线程的单元，和无资料线程里已密封的
-   * 能力目标版本。无资料又没有目标版本时仍然只有上面那一个练习入口（#303）。
+   * 题包练什么：#718 之后是有资料线程的单元，或无资料线程里已密封的能力目标版本。
+   * #782 补上第三个：线程自己的讲解。讲解在就有普通练习入口——不需要用户先上传
+   * 资料，也不需要填写或密封能力目标。
    */
   const hasPracticePackTarget =
-    sourceState.status !== 'none' || Boolean(objectiveVersionId)
+    sourceState.status !== 'none' ||
+    Boolean(objectiveVersionId) ||
+    hasExplainerPracticeTarget(bundle)
   const viewSpec = viewSpecOf(view)
   /**
    * 视图 → 内容相位的对应：视图 1 是讲解、2 是练习、3 是笔记。

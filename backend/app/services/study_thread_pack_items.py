@@ -49,6 +49,7 @@ MAX_PACK_ITEMS = 4
 MAX_PACK_HINT_CHARS = 800
 MAX_PACK_PROMPT_CHARS = 800
 MAX_PACK_OPTION_LABEL_CHARS = 400
+MAX_PACK_OPTION_LABEL_RATIO = 3
 MAX_PACK_EXPLANATION_CHARS = 1200
 MAX_PACK_TAKEAWAY_CHARS = 800
 MAX_PACK_ANSWER_CHARS = 1200
@@ -61,6 +62,31 @@ def _composition_error(message: str) -> StudyThreadError:
 def _takeaway(raw_item: Mapping[str, Any]) -> str | None:
     takeaway = (raw_item.get("noteTakeaway") or "").strip()
     return takeaway[:MAX_PACK_TAKEAWAY_CHARS] or None
+
+
+def _label_lengths_are_balanced(options: list[dict[str, Any]]) -> bool:
+    """Whether the correct option's wording is shaped like its distractors'.
+
+    The #782 option-quality rule says a correct option may not stand out by being
+    far longer or shorter than the statements it competes with: that is a
+    positional tell dressed as content, and the learner reads it instead of the
+    material. The bound is deliberately loose (3x either way) so only an obvious
+    tell is refused, and it is computed on what is actually stored, so truncation
+    can neither create nor hide a violation.
+    """
+
+    correct = [len(str(o["label"])) for o in options if o["isCorrect"]]
+    wrong = [len(str(o["label"])) for o in options if not o["isCorrect"]]
+    if not correct or not wrong:
+        return True
+    mean_wrong = sum(wrong) / len(wrong)
+    if mean_wrong <= 0:
+        return True
+    mean_correct = sum(correct) / len(correct)
+    return (
+        mean_correct <= mean_wrong * MAX_PACK_OPTION_LABEL_RATIO
+        and mean_correct * MAX_PACK_OPTION_LABEL_RATIO >= mean_wrong
+    )
 
 
 def _closed_options(
@@ -122,6 +148,10 @@ def _closed_options(
             raise _composition_error("多选题至少需要两个正确答案。")
         if len(options) - len(correct_keys) < 1:
             raise _composition_error("多选题至少需要一个错误选项。")
+    if not _label_lengths_are_balanced(options):
+        raise _composition_error(
+            "正确选项与干扰项的长度、具体程度应当接近，不能靠长度或措辞暗示答案。"
+        )
     return options, correct_keys
 
 
@@ -147,6 +177,8 @@ def normalize_pack(
     unit_id: str | None,
     raw: Mapping[str, Any],
     objective_version_id: str | None = None,
+    explainer_artifact_id: str | None = None,
+    explainer_revision: int = 0,
 ) -> dict[str, Any]:
     """Freeze a model pack into the persisted shape with stable ids.
 
@@ -209,6 +241,8 @@ def normalize_pack(
         "threadId": thread_id,
         "unitId": unit_id,
         "objectiveVersionId": objective_version_id,
+        "explainerArtifactId": explainer_artifact_id,
+        "explainerRevision": explainer_revision,
         "hint": hint,
         "items": items,
     }

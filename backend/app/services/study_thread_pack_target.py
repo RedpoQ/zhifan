@@ -3,22 +3,32 @@
 Split out of ``study_thread_practice_pack`` because it is a different job from
 running a pack command: this module answers two questions for the command that
 does — *which target does this thread's pack belong to* (a chapter of a document,
-or a sealed Objective version that names no material, #718), and *what source
-text may the model see* for that target. It writes nothing: both readers open no
-transaction of their own and every statement here is a read.
+a sealed Objective version that names no material, #718, or the thread's own
+explainer artifact, #782), and *what source text may the model see* for that
+target. It writes nothing: both readers open no transaction of their own and
+every statement here is a read.
 
 The target names a review scope too; the card identity of that scope stays
 ``release_projection_service.practice_card_id``'s and no module spells one of its
 own (#577).
+
+Ordinary practice without material (#782) is the third branch: a thread that has
+no chapter and no sealed Objective may still practise what its own explainer
+already explained. The explainer is *not* user material, so it travels with its
+``materialScope`` marker and never takes the ``sourceText`` slot — the model is
+told which of the two it is reading. Its identity is the artifact id plus the
+artifact revision, so regenerating the explanation makes a new pack identity
+instead of serving the previous pack's questions.
 """
 from __future__ import annotations
 
 import sqlite3
 from collections.abc import Mapping
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
-from app.services import note_service
+from app.services import interactive_explainer_service, note_service
 from app.services.study_thread_common import (
     StudyThreadError,
     load_json,
@@ -32,6 +42,131 @@ from app.storage.goal_objective_repository import get_objective_version
 from app.storage.repositories import get_learning_unit
 
 MAX_PACK_SOURCE_CHARS = 6000
+MAX_EXPLAINER_SUMMARY_CHARS = 1800
+MAX_EXPLAINER_BLOCK_CHARS = 240
+MAX_EXPLAINER_BLOCKS = 6
+MAX_EXPLAINER_TITLE_CHARS = 200
+
+
+@dataclass(frozen=True)
+class ExplainerContext:
+    """The thread's current explanation, bounded, with its source boundary.
+
+    ``material_scope`` is the explainer owner's own marker (``material``: the
+    explanation was written from the learner's material; ``none``: it was written
+    from general knowledge). It travels with the text so no prompt has to guess,
+    and so a no-material explanation is never described as the learner's material
+    (#782). ``summary`` and ``blocks`` are already bounded for a model prompt.
+    """
+
+    artifact_id: str
+    revision: int
+    material_scope: str
+    title: str
+    summary: str
+    blocks: tuple[str, ...]
+
+    @property
+    def identity(self) -> str:
+        """Pack-target identity: the artifact *and* the revision it was read at."""
+
+        return f"explainer:{self.artifact_id}:r{self.revision}"
+
+    def prompt_payload(self) -> dict[str, Any]:
+        """What a model prompt may read: bounded text + which kind of source it is."""
+
+        return {
+            "source": "explainer",
+            "materialScope": self.material_scope,
+            "title": self.title,
+            "summary": self.summary,
+            "steps": list(self.blocks),
+        }
+
+
+def _bounded_blocks(document: Mapping[str, Any]) -> tuple[str, ...]:
+    """The explanation's own step/block texts, bounded and de-duplicated."""
+
+    blocks: list[str] = []
+    fallback = document.get("fallbackBlocks")
+    if isinstance(fallback, list):
+        for raw in fallback:
+            if not isinstance(raw, Mapping):
+                continue
+            text = str(raw.get("text") or "").strip()[:MAX_EXPLAINER_BLOCK_CHARS]
+            if text and text not in blocks:
+                blocks.append(text)
+            if len(blocks) >= MAX_EXPLAINER_BLOCKS:
+                break
+    return tuple(blocks)
+
+
+def read_explainer_context(
+    *, thread_id: str, db_path: Path | str | None = None
+) -> ExplainerContext | None:
+    """The thread's current explanation as a bounded context, or ``None``.
+
+    One read of the explainer owner's public read entry (never the generator), so
+    this module inherits its cache key and its ``materialScope`` marker instead of
+    re-deriving either. A thread with no explanation yet, or one the explainer
+    owner refuses (a chapter that moved, a row from an older build), simply has
+    no context: practice falls back to whatever target it does have.
+    """
+
+    try:
+        envelope = interactive_explainer_service.get_unit_explanation(
+            study_thread_id=thread_id, db_path=db_path
+        )
+    except (interactive_explainer_service.ExplainerError, sqlite3.Error, ValueError):
+        return None
+    artifact = envelope.get("artifact") if isinstance(envelope, Mapping) else None
+    if not isinstance(artifact, Mapping):
+        return None
+    document = artifact.get("document")
+    if not isinstance(document, Mapping):
+        return None
+    summary = str(document.get("summaryMarkdown") or "").strip()
+    artifact_id = str(artifact.get("artifactId") or "").strip()
+    if not artifact_id or not summary:
+        return None
+    try:
+        revision = int(artifact.get("revision") or 0)
+    except (TypeError, ValueError):
+        return None
+    if revision <= 0:
+        return None
+    scope = str(document.get("materialScope") or "none")
+    return ExplainerContext(
+        artifact_id=artifact_id,
+        revision=revision,
+        material_scope=scope,
+        title=str(document.get("title") or "")[:MAX_EXPLAINER_TITLE_CHARS],
+        summary=summary[:MAX_EXPLAINER_SUMMARY_CHARS],
+        blocks=_bounded_blocks(document),
+    )
+
+
+def _connection_db_path(conn: sqlite3.Connection) -> Path | None:
+    """The database file this read connection is open on, if it is a file at all."""
+
+    try:
+        rows = conn.execute("PRAGMA database_list;").fetchall()
+    except sqlite3.Error:
+        return None
+    for row in rows:
+        if str(row[1]) == "main" and row[2]:
+            return Path(str(row[2]))
+    return None
+
+
+def explainer_context_for_connection(
+    conn: sqlite3.Connection, thread_id: str
+) -> ExplainerContext | None:
+    """The explainer context for a read that only holds a connection."""
+
+    return read_explainer_context(
+        thread_id=thread_id, db_path=_connection_db_path(conn)
+    )
 
 
 @dataclass(frozen=True)
@@ -55,6 +190,7 @@ class PackTarget:
     unit_id: str | None
     objective_version_id: str | None
     content_revision_id: str
+    explainer: ExplainerContext | None = None
 
 
 def _thread_unit_text(conn: sqlite3.Connection, unit: sqlite3.Row) -> str:
@@ -81,13 +217,17 @@ def _thread_unit_text(conn: sqlite3.Connection, unit: sqlite3.Row) -> str:
     ]
 
 
-def pack_target(thread: sqlite3.Row) -> PackTarget | None:
+def pack_target(
+    thread: sqlite3.Row, *, explainer: ExplainerContext | None = None
+) -> PackTarget | None:
     """The target this thread's pack belongs to, or ``None`` when it names none.
 
     A document range is the material journey and wins, so an existing unit-bound
     thread keeps its exact behaviour even after it seals a version. Every other
     thread (no source, or a conversation context) may practise the Objective
-    version it last sealed in this thread (#718).
+    version it last sealed in this thread (#718), and a thread that sealed none
+    practises its own explanation (#782). ``explainer`` is passed in rather than
+    read here because only the caller knows the database the read should use.
     """
     source = load_json(thread["source_json"], None)
     if source_kind(source) == SOURCE_KIND_DOCUMENT:
@@ -98,10 +238,35 @@ def pack_target(thread: sqlite3.Row) -> PackTarget | None:
             content_revision_id=str(material.get("contentRevisionId") or ""),
         )
     version_id = thread["objective_version_id"]
-    if version_id is None:
+    if version_id is not None:
+        return PackTarget(
+            unit_id=None, objective_version_id=str(version_id), content_revision_id=""
+        )
+    if explainer is None:
         return None
     return PackTarget(
-        unit_id=None, objective_version_id=str(version_id), content_revision_id=""
+        unit_id=None,
+        objective_version_id=None,
+        content_revision_id=explainer.identity,
+        explainer=explainer,
+    )
+
+
+def resolve_pack_target(
+    conn: sqlite3.Connection, thread: sqlite3.Row
+) -> PackTarget | None:
+    """The thread's pack target, reading the explainer only when it decides one.
+
+    The material and Objective branches are answered from the thread row, so a
+    thread that already had a target never pays for an explainer read.
+    """
+
+    target = pack_target(thread)
+    if target is not None:
+        return target
+    return pack_target(
+        thread,
+        explainer=explainer_context_for_connection(conn, str(thread["id"])),
     )
 
 
@@ -121,9 +286,10 @@ def require_pack_target(conn: sqlite3.Connection, thread: sqlite3.Row) -> PackTa
 
     The Objective pointer is the thread's own (#153), so the refusal here is the
     pointer's integrity: the version it names must still be one sealed row, or the
-    pack would practise nothing.
+    pack would practise nothing. The explainer branch (#782) has no material to
+    lose: its liveness is the artifact revision the identity names.
     """
-    target = pack_target(thread)
+    target = resolve_pack_target(conn, thread)
     if target is None:
         raise StudyThreadError(
             "INVALID_STUDY_THREAD_INPUT",
@@ -139,6 +305,8 @@ def require_pack_target(conn: sqlite3.Connection, thread: sqlite3.Row) -> PackTa
                 422,
                 details={"detail": "objective_version_unavailable"},
             )
+        return target
+    if target.explainer is not None:
         return target
     status, detail = source_status(conn, load_json(thread["source_json"], None))
     if status != "ready":
@@ -172,9 +340,16 @@ def _objective_version_text(
 def read_pack_inputs(
     conn: sqlite3.Connection, thread: sqlite3.Row
 ) -> tuple[PackTarget, str, dict[str, Any] | None]:
-    """``(target, source_text, note)`` for a real generation miss."""
+    """``(target, source_text, note)`` for a real generation miss.
+
+    ``source_text`` is user material only. The explainer branch deliberately
+    returns an empty string: its own text travels as the boundary-marked
+    ``explainer`` context, not as material the learner uploaded (#782).
+    """
     target = require_pack_target(conn, thread)
-    if target.unit_id is not None:
+    if target.explainer is not None:
+        source_text = ""
+    elif target.unit_id is not None:
         unit = get_learning_unit(conn, target.unit_id)
         if unit is None:
             raise StudyThreadError("RESOURCE_NOT_FOUND", "学习单元不存在。", 404)
@@ -191,7 +366,7 @@ def read_pack_inputs(
         and note.get("deletedAt") is None
         and bool(str(note.get("bodyMarkdown") or "").strip())
     )
-    if not source_text.strip() and not note_ready:
+    if target.explainer is None and not source_text.strip() and not note_ready:
         raise StudyThreadError(
             "INVALID_STUDY_THREAD_INPUT",
             "该线程没有可用的原文或笔记，无法生成题包。",
