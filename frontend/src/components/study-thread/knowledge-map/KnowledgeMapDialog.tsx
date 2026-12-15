@@ -5,7 +5,7 @@ import { getLearningUnits } from '@/lib/api'
 import type { LearningUnitResponse } from '@/lib/api-types'
 import { getLearningUnitRelease, type UnitRelease } from '@/lib/clients/release'
 import { findOrCreateUnitThread } from '@/lib/study-thread/open-unit-thread'
-import { KnowledgeMapCanvas, RELEASE_UNAVAILABLE } from './KnowledgeMapCanvas'
+import { KnowledgeMapCanvas } from './KnowledgeMapCanvas'
 import { layoutKnowledgeMap } from './map-layout'
 
 const RELEASE_READ_CONCURRENCY = 4
@@ -106,16 +106,36 @@ export function KnowledgeMapDialog({ documentId, currentUnitId, onClose, onOpenT
           <h2 id={titleId} className="text-lg font-semibold">项目知识导图</h2>
           <Button variant="ghost" onClick={close}>关闭导图</Button>
         </header>
-        {!documentId || loadFailed ? (
-          <p role="status" className="p-4 text-sm text-[var(--secondary)]">{RELEASE_UNAVAILABLE}</p>
+        {!documentId ? (
+          <p
+            role="status"
+            data-testid="knowledge-map-no-document"
+            className="p-4 text-sm text-[var(--secondary)]"
+          >
+            当前还没有绑定资料，绑定后可以查看项目知识导图。
+          </p>
+        ) : loadFailed ? (
+          <p
+            role="alert"
+            data-testid="knowledge-map-load-failed"
+            className="p-4 text-sm text-[var(--error-text)]"
+          >
+            读取学习单元失败，请重试。
+          </p>
         ) : !units ? (
           <p role="status" className="p-4 text-sm text-[var(--secondary)]">正在读取项目单元…</p>
         ) : !page ? (
-          <p role="status" className="p-4 text-sm text-[var(--secondary)]">项目暂无学习单元 · {RELEASE_UNAVAILABLE}</p>
+          <p
+            role="status"
+            data-testid="knowledge-map-no-units"
+            className="p-4 text-sm text-[var(--secondary)]"
+          >
+            这份资料还没有可显示的学习单元。
+          </p>
         ) : (
           <>
             <p className="px-4 pt-2 text-sm text-[var(--secondary)]">
-              滚轮缩放，拖动画布移动。概念级{RELEASE_UNAVAILABLE}。
+              滚轮缩放，拖动画布移动。节点上显示各单元的学习进度。
             </p>
             <KnowledgeMapCanvas key={pageIndex} page={page} releases={releases} busy={busy} onOpen={openUnit} />
             {pages.length > 1 && (

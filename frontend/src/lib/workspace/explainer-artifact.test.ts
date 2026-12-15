@@ -151,6 +151,23 @@ describe('不可渲染的输入', () => {
     expect(decoded.artifact.summaryMarkdown).toBe(summary)
   })
 
+  it('summary 与首个 fallback 段落只差 Markdown 包装或空白时也只保留一份', () => {
+    const decoded = decodeExplainerArtifact({
+      ...INTERACTIVE,
+      document: {
+        complexity: 'static_card',
+        summaryMarkdown: '**导数** 描述的是 `某一点` 的局部变化率。\n\n第二段。',
+        html: '',
+        fallbackBlocks: [
+          { kind: 'text', text: '  **导数** 描述的是 `某一点` 的局部变化率。\n\n第二段。  ' },
+          { kind: 'steps', text: '1. 平均变化率\n2. 取极限' },
+        ],
+      },
+    })
+    if (!decoded.ok) throw new Error('unexpected failure')
+    expect(decoded.artifact.fallbackBlocks).toEqual([{ kind: 'steps', text: '1. 平均变化率\n2. 取极限' }])
+  })
+
   it('与 summary 不同的块仍然保留', () => {
     const decoded = decodeExplainerArtifact({
       ...INTERACTIVE,

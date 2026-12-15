@@ -9,11 +9,13 @@ import { ThreadSourcePane, type SourceJump } from '@/components/study-thread/Thr
 import { StepCard } from '@/components/workspace-host/openui/local-learning'
 import { Button } from '@/components/ui/button'
 import { Icon } from '@/components/ui/icon'
+import { MarkdownText } from '@/components/ui/markdown-text'
 import { generateUnitExplanation, getArtifact } from '@/lib/clients/artifacts'
 import { listConversationArtifacts, type ConversationArtifactRef } from '@/lib/clients/agent'
 import { WORKSPACE_PATH } from '@/lib/routes'
 import {
   decodeExplainerArtifact,
+  dropSummaryDuplicates,
   isDeterministicFallback,
   LEGACY_FALLBACK_NOTICE,
   type ExplainerArtifact,
@@ -105,6 +107,7 @@ function ExplainerArticle({
 }) {
   const iframeRef = useRef<HTMLIFrameElement | null>(null)
   const isInteractive = complexity === 'interactive' && Boolean(html.trim())
+  const blocks = dropSummaryDuplicates(summaryMarkdown, fallbackBlocks)
 
   return (
     <article className="mx-auto w-full max-w-[68ch] space-y-4">
@@ -157,23 +160,25 @@ function ExplainerArticle({
             {LEGACY_FALLBACK_NOTICE}
           </p>
         )}
-        <div className="mt-3 whitespace-pre-wrap break-words text-sm leading-relaxed text-[var(--ink)]">
-          {summaryMarkdown}
-        </div>
-        {fallbackBlocks.length === 0 && <ReadingMicroBlank text={summaryMarkdown} />}
+        <MarkdownText
+          className="mt-3 space-y-2 break-words text-sm leading-relaxed text-[var(--ink)]"
+          text={summaryMarkdown}
+        />
+        {blocks.length === 0 && <ReadingMicroBlank text={summaryMarkdown} />}
       </div>
 
-      {fallbackBlocks.length > 0 && (
+      {blocks.length > 0 && (
         <div className="border-t border-[var(--border-soft)] pt-3">
-          <StepCard count={fallbackBlocks.length}>
+          <StepCard count={blocks.length}>
             {(index) => {
-              const block = fallbackBlocks[index]
+              const block = blocks[index]
               return (
                 <div key={index} className="rounded-control px-2 py-2">
                   <div className="flex flex-wrap items-start justify-between gap-2 sm:flex-nowrap">
-                    <p className="min-w-0 break-words text-sm leading-relaxed text-[var(--secondary)]">
-                      {block.text}
-                    </p>
+                    <MarkdownText
+                      className="min-w-0 space-y-1 break-words text-sm leading-relaxed text-[var(--secondary)]"
+                      text={block.text}
+                    />
                     <button
                       type="button"
                       onClick={() => onAppendToNote(block.text)}

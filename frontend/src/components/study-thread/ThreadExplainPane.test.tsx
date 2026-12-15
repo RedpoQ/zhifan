@@ -273,6 +273,26 @@ describe('ThreadExplainPane 内容状态（#189）', () => {
     expect(screen.getByText('未绑定资料，讲解基于一般知识，不是来自你的资料。')).toBeInTheDocument()
   })
 
+  it('讲解正文渲染加粗与行内代码，且 summary 与首个降级块同文时只显示一次', async () => {
+    const summary = '**一句话定义**：DNS 把 `www.example.com` 翻译成 IP。'
+    const response = explainerResponse(summary)
+    response.artifact.document.fallbackBlocks = [
+      { kind: 'markdown', text: `  ${summary}  ` },
+      { kind: 'text', text: '另一段要点。' },
+    ]
+    getExplanationMock.mockResolvedValue(response)
+
+    renderPane()
+
+    const bold = await screen.findByText('一句话定义')
+    expect(bold.tagName).toBe('STRONG')
+    const code = screen.getByText('www.example.com')
+    expect(code.tagName).toBe('CODE')
+    expect(document.body.textContent).not.toContain('**')
+    expect((document.body.textContent ?? '').split('一句话定义')).toHaveLength(2)
+    expect(await screen.findByText('另一段要点。')).toBeInTheDocument()
+  })
+
   it('旧版本写入的占位讲解仍可读，并如实标出来源', async () => {
     const legacy = explainerResponse('旧版占位讲解正文')
     legacy.provenance = 'deterministic_fallback'
