@@ -18,12 +18,19 @@ from app.services import activity_service, goal_intent_service, note_service
 from app.services.agent.action_dispatcher import ActionDispatcher
 from app.services.agent.authorization import AuthorizationService
 from app.services.agent.fake_runtime import FakeRuntime
-from app.services.agent.learning_context import MaterialContext
+from app.services.agent.learning_context import MAX_MATERIAL_CHARS, MaterialContext
 from app.services.agent.learning_profile import McpRunConfig
 from app.services.agent.memory_store import MemoryAgentStore
 from app.services.agent.mcp_stdio import McpStdioServer, exposed_name
 from app.services.agent.policy_snapshot import ToolPolicyReason
 from app.services.agent.run_service import RunNotActive, RunService
+from app.services.document_ingestion import ingest_parsed_document
+from app.services.document_reading import read_learning_unit
+from app.services.document_parsers import parse_markdown
+from app.services.learning_unit_service import (
+    generate_learning_units_for_document,
+    save_learning_units,
+)
 from app.services.agent.tools import (
     ToolCatalog,
     ToolContext,
@@ -526,6 +533,89 @@ def _empty_db(tmp_path: Path) -> Path:
     path = tmp_path / "data" / "index" / "zhifan.sqlite3"
     database.init_database(path)
     return path
+
+
+def _seed_segmented_unit(tmp_path: Path) -> tuple[Path, str, str]:
+    data_dir = tmp_path / "data"
+    db_path = data_dir / "index" / "zhifan.sqlite3"
+    database.init_database(db_path)
+    source = "# 分段资料\n\n" + "\n\n".join(
+        f"第{index}段：" + "内容" * 350 for index in range(1, 5)
+    ) + "\n"
+    source_path = tmp_path / "segmented.md"
+    source_path.write_text(source, encoding="utf-8", newline="\n")
+    ingested = ingest_parsed_document(
+        parse_markdown(source_path), source_path, db_path=db_path, data_dir=data_dir
+    )
+    units = generate_learning_units_for_document(ingested.documentId, db_path=db_path)
+    save_learning_units(ingested.documentId, units, db_path=db_path)
+    assert len(units) == 1
+    return db_path, ingested.documentId, units[0].id
+
+
+def test_document_read_unit_returns_segment_two_and_outline_to_the_model_tool_result(
+    tmp_path: Path,
+) -> None:
+    db_path, document_id, unit_id = _seed_segmented_unit(tmp_path)
+    reading = read_learning_unit(document_id, unit_id, db_path=db_path)
+    authorized = replace(
+        material(),
+        document_id=document_id,
+        learning_unit_id=unit_id,
+        content_revision_id=str(reading["contentRevisionId"]),
+        document_title="分段资料",
+        unit_title="分段资料",
+    )
+    catalog = build_default_catalog()
+    with McpHarness(
+        catalog=catalog,
+        runtime_kind="dsh",
+        selected_tools=("document.read_unit",),
+        material=authorized,
+        db_path=db_path,
+    ) as mcp:
+        mcp.initialize()
+        first_frame = mcp.call(
+            2,
+            "tools/call",
+            {
+                "name": "document_read_unit",
+                "arguments": {"documentId": document_id, "unitId": unit_id},
+            },
+        )
+        second_frame = mcp.call(
+            3,
+            "tools/call",
+            {
+                "name": "document_read_unit",
+                "arguments": {
+                    "documentId": document_id,
+                    "unitId": unit_id,
+                    "segment": 2,
+                },
+            },
+        )
+
+    first_result = first_frame["result"]
+    second_result = second_frame["result"]
+    assert first_result["isError"] is False
+    assert second_result["isError"] is False
+    first_text = first_result["content"][0]["text"]
+    second_text = second_result["content"][0]["text"]
+    first_unit = json.loads(first_text)["payload"]["unit"]
+    second_unit = json.loads(second_text)["payload"]["unit"]
+    assert first_unit["segment"]["index"] == 1
+    assert first_unit["nextSegment"] == 2
+    assert len(first_unit["segment"]["text"]) <= MAX_MATERIAL_CHARS
+    assert second_unit["segment"]["index"] == 2
+    assert second_unit["segment"]["charStart"] == first_unit["segment"]["charEnd"]
+    assert second_unit["segment"]["text"] != first_unit["segment"]["text"]
+    assert "第2段：" in second_unit["segment"]["text"]
+    assert second_unit["outline"] == first_unit["outline"]
+    assert len(second_unit["outline"]) == second_unit["segmentCount"]
+    assert second_unit["nextSegment"] == 3
+    assert "第2段：" in second_text
+    assert len(second_unit["segment"]["text"]) <= MAX_MATERIAL_CHARS
 
 
 def test_a_missing_unit_is_reported_as_a_lookup_refusal(tmp_path: Path) -> None:

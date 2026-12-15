@@ -170,7 +170,10 @@ class ToolPolicySnapshot:
 
     @classmethod
     def from_wire(cls, value: object) -> ToolPolicySnapshot:
-        from app.services.agent.learning_context import MaterialContext
+        from app.services.agent.learning_context import (
+            MaterialContext,
+            MaterialOutlineSegment,
+        )
 
         if not isinstance(value, Mapping):
             raise ValueError("tool policy must be an object")
@@ -217,6 +220,17 @@ class ToolPolicySnapshot:
         if material_wire is not None:
             if not isinstance(material_wire, Mapping):
                 raise ValueError("authorized material must be an object")
+            raw_outline = material_wire.get("outline")
+            outline = (
+                tuple(
+                    MaterialOutlineSegment.from_wire(item)
+                    for item in raw_outline
+                    if isinstance(item, Mapping)
+                )
+                if isinstance(raw_outline, (list, tuple))
+                else ()
+            )
+            next_segment = material_wire.get("nextSegment")
             material = MaterialContext(
                 document_id=str(material_wire["documentId"]),
                 learning_unit_id=str(material_wire["learningUnitId"]),
@@ -232,6 +246,17 @@ class ToolPolicySnapshot:
                 unit_status=str(material_wire["unitStatus"]),
                 fingerprint=str(material_wire.get("fingerprint") or ""),
                 limitations=tuple(str(item) for item in material_wire.get("limitations", [])),
+                segment_index=int(material_wire.get("segmentIndex") or 1),
+                segment_count=int(material_wire.get("segmentCount") or 1),
+                segment_char_start=int(material_wire.get("segmentCharStart") or 0),
+                segment_char_end=int(material_wire.get("segmentCharEnd") or 0),
+                total_chars=int(material_wire.get("totalChars") or 0),
+                next_segment=(
+                    next_segment
+                    if isinstance(next_segment, int) and not isinstance(next_segment, bool)
+                    else None
+                ),
+                outline=outline,
             )
         if scope_wire is None:
             learning_scope = (

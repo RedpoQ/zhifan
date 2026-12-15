@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button'
 import { agentSession, type AgentContextSelection } from '@/lib/agent/session-store'
 import { useAgentSession } from '@/lib/agent/use-agent-session'
 import { getLearningUnits } from '@/lib/api'
+import type { LearningMaterialView } from '@/lib/clients/agent'
 import { listGoals } from '@/lib/clients/goals'
 import { useCurrentDocumentId } from '@/lib/use-current-document-id'
 
@@ -151,6 +152,64 @@ function LearningStateView({
  * - 选中后的预览正文就是发送内容（同一服务端解析函数），改动选择立即重新预览，
  *   因此"看到的是旧的、发出去是新的"这条路径被服务端 stamp 一起挡住。
  */
+function MaterialPreview({ material }: { material: LearningMaterialView }) {
+  const segmentIndex = material.segmentIndex ?? 1
+  const segmentCount = material.segmentCount ?? 1
+  const segmentStart = material.segmentCharStart ?? 0
+  const segmentEnd = material.segmentCharEnd ?? material.charCount
+  const totalChars = material.totalChars ?? material.charCount
+  const nextSegment = material.nextSegment ?? null
+  const outline = material.outline ?? []
+  const hasUnread = nextSegment !== null && segmentCount > 1
+  return (
+    <div data-testid="agent-context-preview" className="mt-2 space-y-1">
+      <p className="text-xs text-[var(--secondary)]">
+        将发送「{material.unitTitle}」第 {segmentIndex}/{segmentCount} 段节选：{material.charCount} 字
+        （字符 {segmentStart}–{segmentEnd}，全文 {totalChars} 字）
+        {!hasUnread && material.truncated
+          ? `（只发送前 ${material.limitChars} 字，其余你看不到、模型也看不到）`
+          : ''}
+      </p>
+      <p className="text-xs text-[var(--secondary)]">
+        资料标题：{material.documentTitle || '（读取不到标题）'} · 学习单元：{material.unitTitle}
+      </p>
+      {hasUnread ? (
+        <p data-testid="agent-context-unread" className="text-xs leading-5 text-[var(--secondary)]">
+          未读范围：第 {nextSegment}–{segmentCount} 段，字符 {segmentEnd}–{totalChars}
+          （还有 {totalChars - segmentEnd} 字未发送）。下一段：第 {nextSegment} 段；需要继续阅读时可用
+          document.read_unit(segment={nextSegment}) 继续读取本单元（调用参数：documentId=&quot;{material.documentId}&quot;,
+          unitId=&quot;{material.learningUnitId}&quot;）；不要假装读过全文。
+        </p>
+      ) : null}
+      {segmentCount > 1 && outline.length ? (
+        <ul data-testid="agent-context-outline" className="space-y-0.5 text-xs leading-5 text-[var(--secondary)]">
+          {outline.map((entry) => {
+            const titles = entry.sections.length
+              ? entry.sections.join(' / ')
+              : entry.section || '（无小节标题）'
+            return (
+              <li key={entry.index}>
+                {entry.index === segmentIndex ? '当前段 ' : ''}第 {entry.index} 段（字符 {entry.charStart}–{entry.charEnd}，
+                {entry.charCount} 字）：{titles}
+              </li>
+            )
+          })}
+        </ul>
+      ) : null}
+      <pre className="max-h-40 overflow-auto whitespace-pre-wrap rounded-lg border border-[var(--border)] bg-[var(--panel-bg)] p-2 text-xs leading-5 text-[var(--ink)]">
+        {material.excerpt}
+      </pre>
+      {material.limitations.length ? (
+        <ul data-testid="agent-context-limitations" className="space-y-1 text-xs leading-5 text-[var(--secondary)]">
+          {material.limitations.map((limitation) => (
+            <li key={limitation}>材料限制：{limitation}</li>
+          ))}
+        </ul>
+      ) : null}
+    </div>
+  )
+}
+
 export function LearningContextSection() {
   const { context, run } = useAgentSession()
   // 该 run 自己存下的、真正发出去的上下文（回读，不是重新解析）。
@@ -391,28 +450,7 @@ export function LearningContextSection() {
           ) : null}
         </dl>
       ) : null}
-      {context.preview?.material ? (
-        <div data-testid="agent-context-preview" className="mt-2 space-y-1">
-          <p className="text-xs text-[var(--secondary)]">
-            将发送「{context.preview.material.unitTitle}」的节选：{context.preview.material.charCount} 字
-            {context.preview.material.truncated ? `（只发送前 ${context.preview.material.limitChars} 字，其余你看不到、模型也看不到）` : ''}
-          </p>
-          <p className="text-xs text-[var(--secondary)]">
-            资料标题：{context.preview.material.documentTitle || '（读取不到标题）'} · 学习单元：
-            {context.preview.material.unitTitle}
-          </p>
-          <pre className="max-h-40 overflow-auto whitespace-pre-wrap rounded-lg border border-[var(--border)] bg-[var(--panel-bg)] p-2 text-xs leading-5 text-[var(--ink)]">
-            {context.preview.material.excerpt}
-          </pre>
-          {context.preview.material.limitations.length ? (
-            <ul data-testid="agent-context-limitations" className="space-y-1 text-xs leading-5 text-[var(--secondary)]">
-              {context.preview.material.limitations.map((limitation) => (
-                <li key={limitation}>材料限制：{limitation}</li>
-              ))}
-            </ul>
-          ) : null}
-        </div>
-      ) : null}
+      {context.preview?.material ? <MaterialPreview material={context.preview.material} /> : null}
       {context.preview?.learningState ? (
         <LearningStateView state={context.preview.learningState} status="prepared" />
       ) : null}

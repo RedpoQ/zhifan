@@ -409,6 +409,15 @@ export type LearningGoalView = {
   descriptionTruncated: boolean
 }
 
+export type LearningMaterialOutlineSegmentView = {
+  index: number
+  section: string | null
+  sections: string[]
+  charCount: number
+  charStart: number
+  charEnd: number
+}
+
 export type LearningMaterialView = {
   documentId: string
   learningUnitId: string
@@ -422,6 +431,13 @@ export type LearningMaterialView = {
   fingerprint: string
   limitChars: number
   limitations: string[]
+  segmentIndex?: number
+  segmentCount?: number
+  segmentCharStart?: number
+  segmentCharEnd?: number
+  totalChars?: number
+  nextSegment?: number | null
+  outline?: LearningMaterialOutlineSegmentView[]
 }
 
 export type LearningContextPreview = {
