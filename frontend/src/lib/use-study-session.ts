@@ -499,13 +499,14 @@ export function useStudySession({
     inFlightSubmitRef.current = submitRequestId
     setWeaknessError(null)
 
+    const hintArgs: [undefined, boolean] | [] = showHint ? [undefined, true] : []
     try {
       const result = action === 'skip'
         ? await submitAnswerRequest(
-            currentQuestion.id, '', undefined, 'skip', idempotencyKey, undefined, showHint,
+            currentQuestion.id, '', undefined, 'skip', idempotencyKey, ...hintArgs,
           )
         : await submitAnswerRequest(
-            currentQuestion.id, normalizedAnswer, payload, undefined, idempotencyKey, undefined, showHint,
+            currentQuestion.id, normalizedAnswer, payload, undefined, idempotencyKey, ...hintArgs,
           )
       if (!isCurrentSubmitRequest()) return
       // The intent ends when its result reaches the learner, not when the

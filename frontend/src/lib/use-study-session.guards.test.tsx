@@ -167,7 +167,6 @@ describe('a submit that is still in flight when the unit changes', () => {
     expect(result.current.submitLoading).toBe(true)
     expect(api.submitAnswer).toHaveBeenCalledWith(
       'qa-1', '甲单元的答案', { text: '甲单元的答案' }, undefined, expect.any(String),
-      undefined, false,
     )
 
     act(() => result.current.selectUnit('unit-b'))
