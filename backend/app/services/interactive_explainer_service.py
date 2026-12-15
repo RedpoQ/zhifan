@@ -466,7 +466,7 @@ def _legacy_content_matches(
         receipts = list_thread_receipt_results(conn, str(binding["bindingId"]))
         snapshot = _receipt_thread_snapshot(receipts, revision)
         if snapshot is None:
-            return not receipts
+            return False
         note_id = snapshot.get("noteId")
         revisions = list_note_revisions(conn, str(note_id)) if note_id else []
     generated_at = view.get("updatedAt") or view.get("createdAt")

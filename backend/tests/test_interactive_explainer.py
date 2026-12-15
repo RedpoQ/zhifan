@@ -3061,14 +3061,17 @@ def test_legacy_no_material_row_is_recovered_and_regenerated(
     db_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """An old revision-keyed row recovers read-only when the content still matches."""
+    from app.services import study_thread_service
+
     _insert_thread(db_path)
     legacy = _create_legacy_no_material_row(db_path, revision=1)
-    with database.connection(db_path) as conn:
-        conn.execute(
-            "UPDATE study_threads SET revision = revision + 1,"
-            " checkpoint_summary = ? WHERE id = ?",
-            ("状态更新", THREAD_ID),
-        )
+    study_thread_service.update_thread(
+        THREAD_ID,
+        db_path=db_path,
+        idempotency_key="state-only-recover-1",
+        expected_thread_revision=1,
+        checkpoint_summary="状态更新",
+    )
     _refuse_model(monkeypatch)
 
     read = explainer.get_unit_explanation(
@@ -3097,6 +3100,49 @@ def test_legacy_no_material_row_is_recovered_and_regenerated(
     )
     assert again["artifact"]["artifactId"] == legacy["artifactId"]
     assert again["artifact"]["revision"] == 2
+
+
+def test_legacy_no_material_row_without_receipt_is_not_recovered_after_content_change(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without a receipt snapshot there is no proof the old content is current."""
+    _insert_thread(db_path)
+    legacy = _create_legacy_no_material_row(db_path, revision=1)
+    with database.connection(db_path) as conn:
+        conn.execute(
+            "UPDATE study_threads SET problem_statement = ?, revision = 2 WHERE id = ?",
+            ("子网掩码和 CIDR 前缀长度是什么关系？", THREAD_ID),
+        )
+    _refuse_model(monkeypatch)
+
+    with pytest.raises(explainer.ExplainerError) as excinfo:
+        explainer.get_unit_explanation(study_thread_id=THREAD_ID, db_path=db_path)
+    assert excinfo.value.code == "RESOURCE_NOT_FOUND"
+
+    model = _stub_model(monkeypatch, [NO_MATERIAL_RESPONSE])
+    generated = explainer.get_or_generate_unit_explanation(
+        study_thread_id=THREAD_ID, db_path=db_path
+    )
+    assert generated["status"] == "generated"
+    assert generated["artifact"]["artifactId"] != legacy["artifactId"]
+    assert len(model.calls) == 1
+
+
+def test_legacy_no_material_row_without_receipt_is_not_recovered_even_if_unchanged(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No receipt means the content match cannot be proven, so the old row is refused."""
+    _insert_thread(db_path)
+    _create_legacy_no_material_row(db_path, revision=1)
+    with database.connection(db_path) as conn:
+        conn.execute(
+            "UPDATE study_threads SET revision = 2 WHERE id = ?", (THREAD_ID,)
+        )
+    _refuse_model(monkeypatch)
+
+    with pytest.raises(explainer.ExplainerError) as excinfo:
+        explainer.get_unit_explanation(study_thread_id=THREAD_ID, db_path=db_path)
+    assert excinfo.value.code == "RESOURCE_NOT_FOUND"
 
 
 def test_legacy_no_material_row_is_not_recovered_after_content_change(
