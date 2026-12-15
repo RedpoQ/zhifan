@@ -108,7 +108,7 @@ export function modelGuidance(value: unknown, forExplanation = false): ModelGuid
   return {
     ...guidance,
     detail: guidance.reason === 'no_profile'
-      ? '建模理解需要模型。请在设置的「AI 与模型」中添加模型提供商。'
-      : `建模理解需要模型。${guidance.detail}`,
+      ? '讲解需要模型。请在设置的「AI 与模型」中添加模型提供商。'
+      : `讲解需要模型。${guidance.detail}`,
   }
 }

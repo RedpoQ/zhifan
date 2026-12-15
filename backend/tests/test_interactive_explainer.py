@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import shutil
 import subprocess
 import threading
@@ -1673,7 +1674,7 @@ def _one_participant(demo: dict) -> None:
 
 def _too_many_participants(demo: dict) -> None:
     demo["participants"] += [
-        {"id": f"relay-{index}", "name": f"中继 {index}"} for index in range(3)
+        {"id": f"relay-{index}", "name": f"中继 {index}"} for index in range(4)
     ]
 
 
@@ -1801,7 +1802,7 @@ def test_model_prompts_carry_the_mechanism_example_and_the_judgement() -> None:
         assert "涉及时序" in prompt
         assert "状态迁移" in prompt
         assert "必须用 mechanism" in prompt
-        assert "2..4" in prompt
+        assert "2..5" in prompt
         assert "2..8" in prompt
 
 
@@ -1912,6 +1913,86 @@ def test_mechanism_html_escapes_model_text_and_refuses_markup() -> None:
     assert "&lt;img onerror=alert(2)&gt;" in html
     # JSON 数据节点同样不允许提前闭合 script 元素。
     assert "\\u003cscript" in html
+
+
+DNS_FIVE_PARTICIPANT_DEMO = {
+    "shape": "mechanism",
+    "participants": [
+        {"id": "client", "name": "浏览器/应用中转", "sub": "发起解析请求"},
+        {"id": "resolver", "name": "递归解析器", "sub": "缓存与转发查询"},
+        {"id": "root", "name": "根服务器", "sub": "指向 .com 顶级域"},
+        {"id": "tld", "name": ".com 顶级域", "sub": "返回权威服务器地址"},
+        {"id": "auth", "name": "权威服务器", "sub": "返回最终 A 记录"},
+    ],
+    "messages": [
+        {"from": "client", "to": "resolver", "label": "查询 example.com"},
+        {"from": "resolver", "to": "root", "label": "com 的权威服务器在哪"},
+        {"from": "root", "to": "resolver", "label": "去问 .com 顶级域"},
+        {"from": "resolver", "to": "tld", "label": "example.com 的权威服务器"},
+        {"from": "tld", "to": "resolver", "label": "权威服务器地址"},
+        {"from": "resolver", "to": "auth", "label": "查询 example.com 的 A 记录"},
+        {"from": "auth", "to": "resolver", "label": "A 记录 93.184.216.34"},
+    ],
+    "states": [
+        {"after": 1, "values": {"client": "查询中", "resolver": "待转发"}},
+        {"after": 2, "values": {"resolver": "问根"}},
+        {"after": 5, "values": {"resolver": "问权威"}},
+        {"after": 7, "values": {"client": "拿到地址", "resolver": "缓存结果"}},
+    ],
+    "verdicts": [
+        {"after": 0, "text": "五方各管一段：浏览器发问，递归解析器逐层找人", "tone": "ok"},
+        {"after": 7, "text": "递归解析器替客户端跑完全程，最终带回 A 记录", "tone": "ok"},
+    ],
+}
+
+
+def test_dns_five_participant_mechanism_parses_and_renders_readable_lanes() -> None:
+    data = explainer._parse_model_response(
+        _model_json(_mechanism_response(demo=DNS_FIVE_PARTICIPANT_DEMO))
+    )
+
+    assert data["demoShape"] == explainer.DEMO_SHAPE_MECHANISM
+    assert data["demoFallbackReason"] is None
+    demo = data["demo"]
+    assert [participant["id"] for participant in demo["participants"]] == [
+        "client",
+        "resolver",
+        "root",
+        "tld",
+        "auth",
+    ]
+    assert len(demo["participants"]) == 5
+
+    html = render_mechanism_html(
+        title="DNS 递归解析",
+        summary="## DNS 递归解析\n\n五个参与者逐层查询。",
+        demo=demo,
+        snapshot_template=explainer.SNAPSHOT_TEMPLATE,
+    )
+
+    explainer.validate_interactive_html(html)
+    assert html.count('id="msg-') == 7
+    for participant in demo["participants"]:
+        assert participant["name"] in html
+        assert participant["sub"] in html
+        assert f'id="state-{participant["id"]}"' in html
+    rects = re.findall(r'<rect x="(\d+)"[^>]*width="124"', html)
+    assert len(rects) == 5
+    xs = sorted(int(x) for x in rects)
+    assert xs[0] >= 0 and xs[-1] + 124 <= 720
+    assert all(xs[i + 1] - (xs[i] + 124) >= 20 for i in range(len(xs) - 1))
+
+
+def test_six_participant_mechanism_is_still_rejected() -> None:
+    demo = _copy(DNS_FIVE_PARTICIPANT_DEMO)
+    demo["participants"].append({"id": "cdn", "name": "CDN 节点"})
+
+    data = explainer._parse_model_response(_model_json(_mechanism_response(demo=demo)))
+
+    assert data["demoShape"] == explainer.DEMO_SHAPE_STEPS
+    assert data["demo"] is None
+    assert data["demoFallbackReason"] == "mechanism:participants"
+    assert len(data["steps"]) == 3
 
 
 def test_mechanism_demo_without_steps_still_builds_a_static_fallback(
@@ -2950,3 +3031,249 @@ def test_losing_the_insert_race_keeps_the_explicit_interactive_request(
         result["artifact"]["artifactId"], revision=1, db_path=db_path
     )
     assert archived["document"]["complexity"] == explainer.COMPLEXITY_STATIC
+
+
+def _create_legacy_no_material_row(
+    db_path: Path, *, revision: int = 1, title: str = "旧版讲解"
+) -> dict[str, Any]:
+    document = {
+        "complexity": explainer.COMPLEXITY_STATIC,
+        "materialScope": explainer.MATERIAL_SCOPE_NONE,
+        "summaryMarkdown": f"## {title}\n\n这不是来自你的资料：旧版缓存。",
+        "html": "",
+        "fallbackBlocks": [
+            {
+                "id": "el_summary",
+                "component": "markdown",
+                "props": {"text": "旧版缓存。"},
+            }
+        ],
+        "stateSnapshotTemplate": explainer.SNAPSHOT_TEMPLATE,
+        "provenance": explainer.PROVENANCE_MODEL,
+    }
+    return artifact_service.create_artifact(
+        kind="interactive_html",
+        title=title,
+        document=document,
+        raw=document["summaryMarkdown"],
+        sources=[{"kind": "study_thread", "id": THREAD_ID}],
+        catalog_version=explainer.EXPLAINER_CATALOG_VERSION,
+        schema_version=explainer.EXPLAINER_SCHEMA_VERSION,
+        artifact_id=explainer._legacy_artifact_id(THREAD_ID, revision),
+        db_path=db_path,
+    )
+
+
+def test_no_material_explanation_survives_thread_state_revision_bump(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A challenge or checkpoint state bump must not hide the current explanation."""
+    _insert_thread(db_path)
+    model = _stub_model(monkeypatch, [NO_MATERIAL_RESPONSE])
+
+    first = explainer.get_or_generate_unit_explanation(
+        study_thread_id=THREAD_ID, db_path=db_path
+    )
+    with database.connection(db_path) as conn:
+        conn.execute(
+            "UPDATE study_threads SET revision = revision + 1,"
+            " checkpoint_summary = ?, next_action = ? WHERE id = ?",
+            ("已完成第一题", "继续下一题", THREAD_ID),
+        )
+    before = checkpointed_bytes(db_path)
+
+    read = explainer.get_unit_explanation(
+        study_thread_id=THREAD_ID, db_path=db_path
+    )
+    cached = explainer.get_or_generate_unit_explanation(
+        study_thread_id=THREAD_ID, db_path=db_path
+    )
+
+    assert read["status"] == "cache_hit"
+    assert read["artifact"]["artifactId"] == first["artifact"]["artifactId"]
+    assert cached["status"] == "cache_hit"
+    assert cached["artifact"]["artifactId"] == first["artifact"]["artifactId"]
+    assert len(model.calls) == 1
+    assert checkpointed_bytes(db_path) == before
+
+
+def test_no_material_draft_change_isolates_the_previous_explanation(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Real teaching-content changes get a new identity even without a revision bump."""
+    _insert_thread(db_path)
+    _insert_draft_note(db_path, note_id=DRAFT_NOTE_ID, body=DRAFT_BODY)
+    with database.connection(db_path) as conn:
+        conn.execute(
+            "UPDATE study_threads SET note_id = ? WHERE id = ?",
+            (DRAFT_NOTE_ID, THREAD_ID),
+        )
+    model = _stub_model(monkeypatch, [NO_MATERIAL_RESPONSE, NO_MATERIAL_RESPONSE])
+
+    first = explainer.get_or_generate_unit_explanation(
+        study_thread_id=THREAD_ID, db_path=db_path
+    )
+    with database.connection(db_path) as conn:
+        conn.execute(
+            "INSERT INTO note_revisions (note_id, revision, title, body_markdown,"
+            " idempotency_key, request_fingerprint, created_at)"
+            " VALUES (?, ?, ?, ?, NULL, NULL, ?)",
+            (DRAFT_NOTE_ID, 2, "新草稿", "我的草稿：CIDR 前缀长度是什么？", "t2"),
+        )
+        conn.execute(
+            "UPDATE notes SET current_revision = 2, updated_at = ? WHERE id = ?",
+            ("t2", DRAFT_NOTE_ID),
+        )
+
+    with pytest.raises(explainer.ExplainerError) as excinfo:
+        explainer.get_unit_explanation(study_thread_id=THREAD_ID, db_path=db_path)
+    assert excinfo.value.code == "RESOURCE_NOT_FOUND"
+
+    second = explainer.get_or_generate_unit_explanation(
+        study_thread_id=THREAD_ID, db_path=db_path
+    )
+    assert second["status"] == "generated"
+    assert second["artifact"]["artifactId"] != first["artifact"]["artifactId"]
+    assert len(model.calls) == 2
+    assert "CIDR" in model.calls[1][1]
+
+
+def test_legacy_no_material_row_is_recovered_and_regenerated(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An old revision-keyed row recovers read-only when the content still matches."""
+    from app.services import study_thread_service
+
+    _insert_thread(db_path)
+    legacy = _create_legacy_no_material_row(db_path, revision=1)
+    study_thread_service.update_thread(
+        THREAD_ID,
+        db_path=db_path,
+        idempotency_key="state-only-recover-1",
+        expected_thread_revision=1,
+        checkpoint_summary="状态更新",
+    )
+    _refuse_model(monkeypatch)
+
+    read = explainer.get_unit_explanation(
+        study_thread_id=THREAD_ID, db_path=db_path
+    )
+    cached = explainer.get_or_generate_unit_explanation(
+        study_thread_id=THREAD_ID, db_path=db_path
+    )
+
+    assert read["status"] == "cache_hit"
+    assert read["artifact"]["artifactId"] == legacy["artifactId"]
+    assert cached["status"] == "cache_hit"
+    assert cached["artifact"]["artifactId"] == legacy["artifactId"]
+
+    model = _stub_model(monkeypatch, [NO_MATERIAL_RESPONSE])
+    regenerated = explainer.get_or_generate_unit_explanation(
+        study_thread_id=THREAD_ID, regenerate=True, db_path=db_path
+    )
+    assert regenerated["status"] == "regenerated"
+    assert regenerated["artifact"]["artifactId"] == legacy["artifactId"]
+    assert regenerated["artifact"]["revision"] == 2
+    assert regenerated["artifact"]["document"]["threadContentFingerprint"]
+    assert len(model.calls) == 1
+    again = explainer.get_unit_explanation(
+        study_thread_id=THREAD_ID, db_path=db_path
+    )
+    assert again["artifact"]["artifactId"] == legacy["artifactId"]
+    assert again["artifact"]["revision"] == 2
+
+
+def test_legacy_no_material_row_without_receipt_is_not_recovered_after_content_change(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without a receipt snapshot there is no proof the old content is current."""
+    _insert_thread(db_path)
+    legacy = _create_legacy_no_material_row(db_path, revision=1)
+    with database.connection(db_path) as conn:
+        conn.execute(
+            "UPDATE study_threads SET problem_statement = ?, revision = 2 WHERE id = ?",
+            ("子网掩码和 CIDR 前缀长度是什么关系？", THREAD_ID),
+        )
+    _refuse_model(monkeypatch)
+
+    with pytest.raises(explainer.ExplainerError) as excinfo:
+        explainer.get_unit_explanation(study_thread_id=THREAD_ID, db_path=db_path)
+    assert excinfo.value.code == "RESOURCE_NOT_FOUND"
+
+    model = _stub_model(monkeypatch, [NO_MATERIAL_RESPONSE])
+    generated = explainer.get_or_generate_unit_explanation(
+        study_thread_id=THREAD_ID, db_path=db_path
+    )
+    assert generated["status"] == "generated"
+    assert generated["artifact"]["artifactId"] != legacy["artifactId"]
+    assert len(model.calls) == 1
+
+
+def test_legacy_no_material_row_without_receipt_is_not_recovered_even_if_unchanged(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No receipt means the content match cannot be proven, so the old row is refused."""
+    _insert_thread(db_path)
+    _create_legacy_no_material_row(db_path, revision=1)
+    with database.connection(db_path) as conn:
+        conn.execute(
+            "UPDATE study_threads SET revision = 2 WHERE id = ?", (THREAD_ID,)
+        )
+    _refuse_model(monkeypatch)
+
+    with pytest.raises(explainer.ExplainerError) as excinfo:
+        explainer.get_unit_explanation(study_thread_id=THREAD_ID, db_path=db_path)
+    assert excinfo.value.code == "RESOURCE_NOT_FOUND"
+
+
+def test_legacy_no_material_row_is_not_recovered_after_content_change(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An old cache of replaced teaching content must not masquerade as current."""
+    from app.services import study_thread_service
+
+    _insert_thread(db_path)
+    legacy = _create_legacy_no_material_row(db_path, revision=1)
+    study_thread_service.update_thread(
+        THREAD_ID,
+        db_path=db_path,
+        idempotency_key="rewrite-topic-1",
+        expected_thread_revision=1,
+        problem_statement="子网掩码和 CIDR 前缀长度是什么关系？",
+    )
+    _refuse_model(monkeypatch)
+
+    with pytest.raises(explainer.ExplainerError) as excinfo:
+        explainer.get_unit_explanation(study_thread_id=THREAD_ID, db_path=db_path)
+    assert excinfo.value.code == "RESOURCE_NOT_FOUND"
+
+    model = _stub_model(monkeypatch, [NO_MATERIAL_RESPONSE])
+    generated = explainer.get_or_generate_unit_explanation(
+        study_thread_id=THREAD_ID, db_path=db_path
+    )
+    assert generated["status"] == "generated"
+    assert generated["artifact"]["artifactId"] != legacy["artifactId"]
+    assert len(model.calls) == 1
+
+
+def test_legacy_no_material_row_survives_update_thread_state_change(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A state-only update_thread receipt still proves the old content is current."""
+    from app.services import study_thread_service
+
+    _insert_thread(db_path)
+    legacy = _create_legacy_no_material_row(db_path, revision=1)
+    study_thread_service.update_thread(
+        THREAD_ID,
+        db_path=db_path,
+        idempotency_key="state-only-1",
+        expected_thread_revision=1,
+        checkpoint_summary="已完成第一题",
+    )
+    _refuse_model(monkeypatch)
+
+    read = explainer.get_unit_explanation(study_thread_id=THREAD_ID, db_path=db_path)
+
+    assert read["status"] == "cache_hit"
+    assert read["artifact"]["artifactId"] == legacy["artifactId"]
