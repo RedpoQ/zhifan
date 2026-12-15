@@ -12,10 +12,11 @@ from collections.abc import Mapping
 
 from app.services import document_query_service
 from app.services.agent.learning_context import MAX_MATERIAL_CHARS
-from app.services.agent.policy_snapshot import UNIT_READ_TOOL
+from app.services.agent.policy_snapshot import UNIT_READ_TOOL, ToolPolicyReason
 from app.services.agent.tools.spec import (
     ToolContext,
     ToolGroup,
+    ToolNotAllowed,
     ToolResourceNotFound,
     ToolResult,
     ToolRisk,
@@ -52,6 +53,16 @@ def _document_read_unit(context: ToolContext, arguments: Mapping[str, object]) -
             char_budget=MAX_MATERIAL_CHARS,
             db_path=context.db_path,
         )
+        if (
+            material.content_revision_id
+            and unit.get("segment") is not None
+            and unit.get("contentRevisionId") != material.content_revision_id
+        ):
+            raise ToolNotAllowed(
+                "the authorized learning unit revision changed; "
+                "start a new run to read it",
+                detail={"reason": ToolPolicyReason.OUTSIDE_READ_SCOPE.value},
+            )
         return ToolResult(payload={"unit": unit})
     unit = document_query_service.read_unit(
         require_argument(arguments, "documentId"),
