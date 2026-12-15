@@ -326,9 +326,10 @@ def _weakness_rows(conn: sqlite3.Connection, scope: RecallScope) -> list[RecallR
         unit_title = "" if unit is None else str(unit["title"] or "")
         if repeats:
             kind = KIND_WEAKNESS_RECURRENCE
+            count = counts[_normalize(raw_concept) or _normalize(raw_missing)]
             summary = (
                 f"《{unit_title}》里「{clip_text(concept, 80)}」这个点此前 "
-                f"{counts[_normalize(raw_concept) or _normalize(raw_missing)]} 次都没有答到。"
+                f"{count} 次都没有答到。"
             )
         else:
             kind = KIND_SAME_MATERIAL_EVIDENCE
