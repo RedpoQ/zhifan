@@ -1,0 +1,348 @@
+"""Service wiring tests for the generic interactive explainer (#132 Phase 2)."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from app.services import interactive_explainer_service as explainer
+from app.services import model_access
+from app.services.explainer_demo_contract import DEMO_CAPABILITY_VERSION
+from app.services.explainer_generic_script import GENERIC_EXECUTABLE_SCRIPT
+from app.storage import database, init_database
+from tests.explainer_generic_samples import (
+    BINARY_SEARCH_MODEL_RESPONSE,
+    DNS_MODEL_RESPONSE,
+    RELATION_MODEL_RESPONSE,
+)
+
+DOC_ID = "doc-generic"
+UNIT_ID = "doc-generic-rev1-lu-0001"
+THREAD_ID = "thread-generic"
+
+STEPS_RESPONSE = {
+    "title": "二分查找的边界",
+    "summaryMarkdown": "## 二分查找的边界\n\n取中点比较，按结果缩小范围。",
+    "complexity": "interactive",
+    "steps": [
+        {"label": "取中点", "text": "计算区间中点。", "page": None},
+        {"label": "比较", "text": "目标与中点比较。", "page": None},
+    ],
+}
+
+
+@pytest.fixture()
+def db_path(tmp_path: Path) -> Path:
+    path = tmp_path / "data" / "index" / "zhifan.sqlite3"
+    init_database(path)
+    with database.connection(path) as conn:
+        conn.execute(
+            "INSERT INTO documents (id, title, file_name, file_path, page_count,"
+            " status, created_at, updated_at, current_content_revision_id)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (DOC_ID, "资料", "资料.md", "/tmp/资料.md", 5, "ready", "t", "t", "rev1"),
+        )
+        conn.execute(
+            "INSERT INTO learning_units (id, document_id, title, summary,"
+            " key_points_json, difficulties_json, source_refs_json,"
+            " content_revision_id, status, created_at, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                UNIT_ID,
+                DOC_ID,
+                "DNS 解析与算法执行",
+                "本地解析器逐级询问，每轮比较缩小一半区间。",
+                "[]",
+                "[]",
+                "[]",
+                "rev1",
+                "active",
+                "t",
+                "t",
+            ),
+        )
+    return path
+
+
+def _insert_thread(path: Path, *, thread_id: str = THREAD_ID) -> None:
+    with database.connection(path) as conn:
+        conn.execute(
+            "INSERT INTO study_threads (id, title, problem_statement, checkpoint_summary,"
+            " next_action, revision, source_json, note_id, conversation_id,"
+            " review_session_id, deleted_at, created_at, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                thread_id,
+                "DNS 解析怎么走",
+                "DNS 解析为什么会逐级询问？",
+                None,
+                None,
+                1,
+                None,
+                None,
+                None,
+                None,
+                None,
+                "t",
+                "t",
+            ),
+        )
+
+
+class FakeModel:
+    def __init__(self, responses: list[object]) -> None:
+        self.responses = list(responses)
+        self.calls: list[tuple[str, str]] = []
+
+    def answer_with_context(self, *, question: str, context: str, **kwargs: Any) -> str:
+        self.calls.append((question, context))
+        response = self.responses.pop(0) if self.responses else self.responses[-1]
+        if isinstance(response, BaseException):
+            raise response
+        if isinstance(response, str):
+            return response
+        return json.dumps(response, ensure_ascii=False)
+
+
+def _stub_model(monkeypatch: pytest.MonkeyPatch, responses: list[object]) -> FakeModel:
+    model = FakeModel(responses)
+    monkeypatch.setattr(model_access, "require_client", lambda **_kwargs: (model, "fake"))
+    monkeypatch.setattr(
+        model_access,
+        "resolve",
+        lambda: model_access.ModelAccess(ready=True, client=model, provenance="fake"),
+    )
+    return model
+
+
+def _row_count(path: Path) -> int:
+    with database.readonly_connection(path) as conn:
+        return conn.execute(
+            "SELECT COUNT(*) FROM artifacts WHERE renderer_kind = 'interactive_html'"
+        ).fetchone()[0]
+
+
+def _payload(raw: str, mutate: dict[str, Any] | None = None) -> str:
+    data = json.loads(raw)
+    if mutate is None:
+        return json.dumps(data, ensure_ascii=False)
+    for key, value in mutate.items():
+        target = data
+        parts = key.split(".")
+        for part in parts[:-1]:
+            target = target[int(part)] if isinstance(target, list) else target[part]
+        last = parts[-1]
+        if isinstance(target, list):
+            target[int(last)] = value
+        else:
+            target[last] = value
+    return json.dumps(data, ensure_ascii=False)
+
+
+@pytest.mark.parametrize(
+    ("raw", "shape", "marker"),
+    [
+        (DNS_MODEL_RESPONSE, "process", 'aria-label="协议报文与状态演进"'),
+        (BINARY_SEARCH_MODEL_RESPONSE, "trace", 'id="trace-cell-0"'),
+        (RELATION_MODEL_RESPONSE, "relation", 'id="relation-curve"'),
+    ],
+)
+def test_generic_samples_generate_three_distinct_visual_forms(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch, raw: str, shape: str, marker: str
+) -> None:
+    model = _stub_model(monkeypatch, [raw])
+    result = explainer.get_or_generate_unit_explanation(
+        learning_unit_id=UNIT_ID, db_path=db_path
+    )
+    assert result["status"] == "generated"
+    assert result["complexity"] == "interactive"
+    assert result["demoShape"] == shape
+    assert result["demoFamily"] is None
+    assert result["demoFallbackReason"] is None
+    assert len(model.calls) == 1
+    document = result["artifact"]["document"]
+    assert document["demoShape"] == shape
+    assert document["demoShapeVersion"] == DEMO_CAPABILITY_VERSION
+    assert marker in document["html"]
+    assert GENERIC_EXECUTABLE_SCRIPT in document["html"]
+    explainer.validate_interactive_html(document["html"])
+
+
+def test_generic_row_is_a_cache_hit_and_get_preserves_generic_html_bytes(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    model = _stub_model(monkeypatch, [DNS_MODEL_RESPONSE])
+    first = explainer.get_or_generate_unit_explanation(
+        learning_unit_id=UNIT_ID, db_path=db_path
+    )
+    again = explainer.get_or_generate_unit_explanation(
+        learning_unit_id=UNIT_ID, db_path=db_path
+    )
+    cached = explainer.get_unit_explanation(learning_unit_id=UNIT_ID, db_path=db_path)
+    assert again["status"] == "cache_hit"
+    assert cached["status"] == "cache_hit"
+    assert len(model.calls) == 1
+    first_html = first["artifact"]["document"]["html"]
+    assert again["artifact"]["document"]["html"] == first_html
+    assert cached["artifact"]["document"]["html"] == first_html
+    assert cached["demoShape"] == "process"
+    assert cached["artifact"]["artifactId"] == first["artifact"]["artifactId"]
+
+
+def test_generic_shape_is_part_of_the_cache_key(db_path: Path) -> None:
+    binding = explainer._resolve_binding(
+        learning_unit_id=UNIT_ID, study_thread_id=None, db_path=db_path
+    )
+    keys = {
+        explainer._demo_cache_key(binding, shape)
+        for shape in ("steps", "mechanism", "param", "process", "trace", "relation")
+    }
+    assert len(keys) == 6
+
+
+def test_generic_force_interactive_upgrades_a_row_from_previous_build(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(explainer, "DEMO_CAPABILITY_VERSION", DEMO_CAPABILITY_VERSION - 1)
+    model = _stub_model(monkeypatch, [STEPS_RESPONSE, DNS_MODEL_RESPONSE])
+    first = explainer.get_or_generate_unit_explanation(
+        learning_unit_id=UNIT_ID, db_path=db_path
+    )
+    assert first["demoShape"] == "steps"
+    monkeypatch.setattr(explainer, "DEMO_CAPABILITY_VERSION", DEMO_CAPABILITY_VERSION)
+    upgraded = explainer.get_or_generate_unit_explanation(
+        learning_unit_id=UNIT_ID, force_interactive=True, db_path=db_path
+    )
+    assert len(model.calls) == 2
+    assert upgraded["status"] == "regenerated"
+    assert upgraded["demoShape"] == "process"
+    assert upgraded["artifact"]["artifactId"] == first["artifact"]["artifactId"]
+    assert upgraded["artifact"]["revision"] == 2
+    again = explainer.get_or_generate_unit_explanation(
+        learning_unit_id=UNIT_ID, force_interactive=True, db_path=db_path
+    )
+    assert len(model.calls) == 2
+    assert again["status"] == "cache_hit"
+    assert again["demoShape"] == "process"
+
+
+def test_generic_regenerate_replaces_the_same_artifact_in_place(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    model = _stub_model(monkeypatch, [DNS_MODEL_RESPONSE, BINARY_SEARCH_MODEL_RESPONSE])
+    first = explainer.get_or_generate_unit_explanation(
+        learning_unit_id=UNIT_ID, db_path=db_path
+    )
+    regenerated = explainer.get_or_generate_unit_explanation(
+        learning_unit_id=UNIT_ID, regenerate=True, db_path=db_path
+    )
+    assert len(model.calls) == 2
+    assert regenerated["status"] == "regenerated"
+    assert regenerated["demoShape"] == "trace"
+    assert regenerated["artifact"]["artifactId"] == first["artifact"]["artifactId"]
+    assert regenerated["artifact"]["revision"] == 2
+    assert 'id="trace-cell-0"' in regenerated["artifact"]["document"]["html"]
+
+
+def test_invalid_generic_answer_writes_no_artifact(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    invalid = _payload(
+        DNS_MODEL_RESPONSE,
+        {"scene.entities": [{"id": f"e{index}", "name": "实体"} for index in range(9)]},
+    )
+    model = _stub_model(monkeypatch, [invalid, invalid])
+    with pytest.raises(explainer.ExplainerError) as excinfo:
+        explainer.get_or_generate_unit_explanation(
+            learning_unit_id=UNIT_ID, force_interactive=True, db_path=db_path
+        )
+    assert excinfo.value.code == "INVALID_MODEL_RESPONSE"
+    assert excinfo.value.status == 502
+    assert len(model.calls) == 2
+    assert _row_count(db_path) == 0
+    with pytest.raises(explainer.ExplainerError) as missing:
+        explainer.get_unit_explanation(learning_unit_id=UNIT_ID, db_path=db_path)
+    assert missing.value.code == "RESOURCE_NOT_FOUND"
+
+
+def test_invalid_generic_regenerate_keeps_the_existing_row(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    invalid = _payload(DNS_MODEL_RESPONSE, {"scene.steps": [{"from": "x"}]})
+    model = _stub_model(monkeypatch, [DNS_MODEL_RESPONSE, invalid, invalid])
+    first = explainer.get_or_generate_unit_explanation(
+        learning_unit_id=UNIT_ID, db_path=db_path
+    )
+    with pytest.raises(explainer.ExplainerError) as excinfo:
+        explainer.get_or_generate_unit_explanation(
+            learning_unit_id=UNIT_ID, regenerate=True, db_path=db_path
+        )
+    assert excinfo.value.code == "INVALID_MODEL_RESPONSE"
+    assert len(model.calls) == 3
+    cached = explainer.get_unit_explanation(learning_unit_id=UNIT_ID, db_path=db_path)
+    assert cached["artifact"]["revision"] == first["artifact"]["revision"]
+    assert cached["artifact"]["document"]["html"] == (
+        first["artifact"]["document"]["html"]
+    )
+    assert _row_count(db_path) == 1
+
+
+def test_no_material_generic_generation_drops_invented_anchors(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _insert_thread(db_path)
+    raw = _payload(
+        DNS_MODEL_RESPONSE,
+        {
+            "summaryMarkdown": "## DNS 解析过程\n\n本地解析器逐级询问 [原文 p.3]。",
+            "scene.steps.0.label": "查询 example.com [原文 p.4]",
+        },
+    )
+    model = _stub_model(monkeypatch, [raw])
+    result = explainer.get_or_generate_unit_explanation(
+        study_thread_id=THREAD_ID, db_path=db_path
+    )
+    assert result["status"] == "generated"
+    assert result["materialScope"] == "none"
+    assert result["complexity"] == "interactive"
+    assert result["demoShape"] == "process"
+    document = result["artifact"]["document"]
+    assert document["materialScope"] == "none"
+    assert "[原文 p." not in json.dumps(document, ensure_ascii=False)
+    explainer.validate_interactive_html(document["html"])
+    question, context = model.calls[0]
+    assert "没有绑定任何资料" in question
+    assert "scene" in question
+    assert "process" in question
+    assert "DNS 解析为什么会逐级询问" in context
+
+
+def test_provider_failure_retry_keeps_a_generic_answer_unmarked(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    model = _stub_model(
+        monkeypatch,
+        [explainer.LLMRequestError("HTTP 502：Provider 请求失败。"), DNS_MODEL_RESPONSE],
+    )
+    result = explainer.get_or_generate_unit_explanation(
+        learning_unit_id=UNIT_ID, force_interactive=True, db_path=db_path
+    )
+    assert len(model.calls) == 2
+    assert result["status"] == "generated"
+    assert result["demoShape"] == "process"
+    assert result["demoFallbackReason"] is None
+    assert "scene" not in model.calls[1][0]
+    assert "mechanism" not in model.calls[1][0]
+
+
+def test_generic_prompt_is_carried_and_trimmed_for_the_steps_only_retry() -> None:
+    for prompt in (explainer._MODEL_PROMPT, explainer._NO_MATERIAL_MODEL_PROMPT):
+        assert "scene" in prompt
+        assert "process" in prompt
+        assert "trace" in prompt
+        assert "relation" in prompt
+    assert "scene" not in explainer._STEPS_ONLY_PROMPT
+    assert "scene" not in explainer._STEPS_ONLY_NO_MATERIAL_PROMPT
+    assert "mechanism" not in explainer._STEPS_ONLY_PROMPT
