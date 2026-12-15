@@ -41,6 +41,9 @@ from app.services.explainer_demo_templates import (
     CONTENT_SECURITY_POLICY,
     trusted_style,
 )
+from app.services.explainer_generic_contract import validate_generic_data
+from app.services.explainer_generic_script import GENERIC_EXECUTABLE_SCRIPT
+from app.services.explainer_generic_templates import generic_trusted_style
 
 COMPLEXITY_INTERACTIVE = "interactive"
 COMPLEXITY_STATIC = "static_card"
@@ -180,13 +183,7 @@ class ExplainerHTMLParser(HTMLParser):
             self.styles.append(data)
 
 
-def _validate_executable_script(script: str) -> None:
-    """Positive freeze: the executable script must match the constant byte-for-byte."""
-    if script != EXECUTABLE_SCRIPT:
-        raise ValueError("可执行 script 与固定可信脚本不一致。")
-
-    # Belt-and-suspenders on the frozen script itself: only the parent window,
-    # only the two whitelisted message types.
+def _validate_script_channels(script: str) -> None:
     receivers = [match.group("receiver") for match in _POST_MESSAGE_RE.finditer(script)]
     for receiver in receivers:
         if receiver not in ("window.parent", "parent"):
@@ -199,6 +196,48 @@ def _validate_executable_script(script: str) -> None:
     for message_type in _MESSAGE_TYPE_RE.findall(script):
         if message_type not in allowed_types:
             raise ValueError(f"不支持的 postMessage 类型：{message_type}")
+
+
+def _validate_executable_script(script: str) -> None:
+    """Positive freeze: the executable script must match the constant byte-for-byte."""
+    if script != EXECUTABLE_SCRIPT:
+        raise ValueError("可执行 script 与固定可信脚本不一致。")
+    _validate_script_channels(script)
+
+
+_GENERIC_SCRIPT_FORBIDDEN_TOKENS = (
+    "eval(",
+    "new Function",
+    "fetch(",
+    "XMLHttpRequest",
+    "WebSocket",
+    "document.cookie",
+    "localStorage",
+    "sessionStorage",
+    "import(",
+)
+
+
+def _validate_generic_executable_script(script: str) -> None:
+    if script != GENERIC_EXECUTABLE_SCRIPT:
+        raise ValueError("可执行 script 与固定可信脚本不一致。")
+    _validate_script_channels(script)
+    for token in _GENERIC_SCRIPT_FORBIDDEN_TOKENS:
+        if token in script:
+            raise ValueError(f"通用脚本含禁用内容：{token}")
+
+
+def _validate_generic_data_script(raw: str) -> None:
+    try:
+        data = json.loads(raw)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("explainer-data 必须是合法 JSON。") from exc
+    if not isinstance(data, Mapping):
+        raise ValueError("explainer-data 必须是 JSON 对象。")
+    try:
+        validate_generic_data(data)
+    except ValueError as exc:
+        raise ValueError(f"generic explainer-data 不合法：{exc}") from exc
 
 
 def _validate_data_script(raw: str) -> None:
@@ -223,6 +262,14 @@ def _validate_style(style: str) -> None:
     if style != trusted_style():
         raise ValueError("style 与固定可信样式不一致。")
     # Keep the explicit token denials as belt-and-suspenders documentation.
+    for token in _FORBIDDEN_CSS_TOKENS:
+        if token in style:
+            raise ValueError(f"style 含禁用内容：{token}")
+
+
+def _validate_generic_style(style: str) -> None:
+    if style != generic_trusted_style():
+        raise ValueError("style 与固定可信样式不一致。")
     for token in _FORBIDDEN_CSS_TOKENS:
         if token in style:
             raise ValueError(f"style 含禁用内容：{token}")
@@ -266,8 +313,18 @@ def validate_interactive_html(html: str) -> None:
         raise ValueError("必须且只能有一个可执行 <script> 元素。")
     if len(parser.data_scripts) != 1:
         raise ValueError("必须且只能有一个 explainer-data <script> 元素。")
-    _validate_executable_script(parser.executable_scripts[0])
-    _validate_data_script(parser.data_scripts[0])
+    script = parser.executable_scripts[0]
+    raw_data = parser.data_scripts[0]
+    if script == GENERIC_EXECUTABLE_SCRIPT:
+        _validate_generic_executable_script(script)
+        _validate_generic_data_script(raw_data)
+        if len(parser.styles) != 1:
+            raise ValueError("必须且只能有一个 <style> 元素。")
+        for style in parser.styles:
+            _validate_generic_style(style)
+        return
+    _validate_executable_script(script)
+    _validate_data_script(raw_data)
     for style in parser.styles:
         _validate_style(style)
 
