@@ -281,7 +281,7 @@ function viewTab(name: RegExp | string) {
 }
 
 /** 切到某个中央工作台视图（顺序与文案归 lib/study-thread/workbench-view.ts）。 */
-async function openView(name: '建模理解' | '巩固测验' | '坑点笔记') {
+async function openView(name: '讲解' | '巩固测验' | '坑点笔记') {
   const tab = await screen.findByRole('tab', { name: new RegExp(name) })
   fireEvent.click(tab)
   return tab
@@ -617,7 +617,7 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
     renderThread()
 
     expect(await screen.findByRole('heading', { name: '周五实验报告汇报' })).toBeInTheDocument()
-    expect(viewTab(/建模理解/)).toHaveAttribute('aria-selected', 'true')
+    expect(viewTab(/讲解/)).toHaveAttribute('aria-selected', 'true')
     expect(viewTab(/巩固测验/)).toHaveAttribute('aria-selected', 'false')
     expect(viewTab(/坑点笔记/)).toHaveAttribute('aria-selected', 'false')
 
@@ -765,7 +765,7 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
     await openView('坑点笔记')
     const draftBody = await openNoteEditor()
     expect(draftBody.value).toContain('【演示要点 · 二分查找边界演示】')
-    await openView('建模理解')
+    await openView('讲解')
 
     // 原文对照可展开/收起，展开时讲解仍显示（对照，不是替换）
     const compareToggle = screen.getByRole('button', { name: '原文对照' })
@@ -1006,7 +1006,7 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
     expect(screen.getByTestId('practice-pitfall-candidate-notice')).toHaveTextContent('待确认')
 
     fireEvent.click(within(practicePane).getByTestId('practice-back-to-model'))
-    expect(viewTab(/建模理解/)).toHaveAttribute('aria-selected', 'true')
+    expect(viewTab(/讲解/)).toHaveAttribute('aria-selected', 'true')
     await openView('巩固测验')
     const returnedPane = await screen.findByRole('region', { name: '巩固测验' })
     expect(await within(returnedPane).findByText('参考答案：错误')).toBeInTheDocument()
@@ -1328,7 +1328,7 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
     renderThread()
 
     await screen.findByRole('heading', { name: '周五实验报告汇报' })
-    const modelTab = viewTab(/建模理解/)
+    const modelTab = viewTab(/讲解/)
     const quizTab = viewTab(/巩固测验/)
     const pitfallTab = viewTab(/坑点笔记/)
 
@@ -1336,13 +1336,13 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
     expect(quizTab).toHaveAttribute('aria-selected', 'false')
 
     // 同一时刻只渲染当前视图：另外两个视图的窗格不在 DOM 里。
-    expect(screen.getByRole('region', { name: '建模理解' })).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: '讲解' })).toBeInTheDocument()
     expect(screen.queryByRole('region', { name: '巩固测验' })).not.toBeInTheDocument()
     expect(screen.queryByRole('region', { name: '坑点笔记' })).not.toBeInTheDocument()
 
     fireEvent.click(pitfallTab)
     expect(pitfallTab).toHaveAttribute('aria-selected', 'true')
-    expect(screen.queryByRole('region', { name: '建模理解' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: '讲解' })).not.toBeInTheDocument()
     const draftBody = await openNoteEditor()
     fireEvent.change(draftBody, { target: { value: '切换视图前写下的未保存草稿' } })
 
@@ -1366,7 +1366,7 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
 
     expect(viewTab(/巩固测验/)).toHaveAttribute('aria-selected', 'true')
     expect(screen.getByRole('region', { name: '巩固测验' })).toBeInTheDocument()
-    expect(screen.queryByRole('region', { name: '建模理解' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: '讲解' })).not.toBeInTheDocument()
   })
 
   it('shows 看懂了，测一下这一节 without raw arrow when an explanation is loaded', async () => {
@@ -1478,7 +1478,7 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
     renderThread()
 
     await screen.findByRole('heading', { name: '周五实验报告汇报' })
-    const modelTab = viewTab(/建模理解/)
+    const modelTab = viewTab(/讲解/)
     const quizTab = viewTab(/巩固测验/)
     const pitfallTab = viewTab(/坑点笔记/)
     expect(modelTab).toHaveAttribute('aria-selected', 'true')
@@ -1551,7 +1551,7 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
 
     const heading = await screen.findByRole('heading', { name: '周五实验报告汇报' })
     expect(heading.className).toContain('text-base')
-    expect(viewTab(/建模理解/).className).toContain('min-h-8')
+    expect(viewTab(/讲解/).className).toContain('min-h-8')
 
     const appendButtons = await screen.findAllByRole('button', { name: '记入笔记' })
     expect(appendButtons).toHaveLength(2)
@@ -1584,7 +1584,7 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
     expect(draftBody.className).toContain('placeholder:text-[var(--muted)]')
   })
 
-  it('gives 调整任务 a bordered secondary control and keeps the task overview in 建模理解', async () => {
+  it('gives 调整任务 a bordered secondary control and keeps the task overview in 讲解', async () => {
     getBundleMock.mockResolvedValue(fixtureBundle())
     renderThread()
 
@@ -1777,7 +1777,7 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
     await screen.findByRole('heading', { name: '周五实验报告汇报' })
 
     // 划词产生一条待确认候选（视图 1 的原文对照里，带页码锚点）
-    await openView('建模理解')
+    await openView('讲解')
     fireEvent.click(screen.getByRole('button', { name: '原文对照' }))
     selectText(await screen.findByText(/相关性只衡量变量协同变化/))
     fireEvent.mouseUp(document)
@@ -1839,7 +1839,7 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
     fireEvent.change(second, { target: { value: '３' } })
     fireEvent.click(region.getByRole('button', { name: '核对答案' }))
     expect(region.getByRole('status')).toHaveTextContent('答对了')
-    expect(viewTab(/建模理解/)).toHaveAttribute('aria-selected', 'true')
+    expect(viewTab(/讲解/)).toHaveAttribute('aria-selected', 'true')
     expect(generateExplanationMock).not.toHaveBeenCalled()
     expect(createRunMock).not.toHaveBeenCalled()
     expect(submitPracticePackItemMock).not.toHaveBeenCalled()
@@ -1849,7 +1849,7 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
     expect(updateNoteMock).not.toHaveBeenCalled()
   })
 
-  it('坑点锚点回跳：切回建模理解并展开原文对照 (#216 P4)', async () => {
+  it('坑点锚点回跳：切回讲解并展开原文对照 (#216 P4)', async () => {
     const boundBundle = fixtureBundle()
     boundBundle.sourceState = {
       status: 'ready',
@@ -1897,7 +1897,7 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
     expect(screen.queryByTestId('explainer-source-compare')).not.toBeInTheDocument()
     fireEvent.click(await screen.findByTestId('pitfall-anchor-0'))
 
-    expect(viewTab(/建模理解/)).toHaveAttribute('aria-selected', 'true')
+    expect(viewTab(/讲解/)).toHaveAttribute('aria-selected', 'true')
     expect(await screen.findByTestId('explainer-source-compare')).toBeInTheDocument()
     // 回跳目标就是那个 chunk 锚点
     await screen.findByText('第 2 页的原文')
@@ -2065,11 +2065,11 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
       const explainStatus = await screen.findByTestId('workbench-view-status-model')
       await waitFor(() => expect(explainStatus).toHaveTextContent('已就绪'))
       expect(explainStatus).toHaveAttribute('data-state', 'ready')
-      expect(viewTab(/建模理解/)).toHaveAttribute('aria-describedby', explainStatus.id)
+      expect(viewTab(/讲解/)).toHaveAttribute('aria-describedby', explainStatus.id)
 
       // 笔记正文非空且已保存
       expect(screen.getByTestId('workbench-view-status-pitfall')).toHaveTextContent('已保存')
-      expect(viewTab(/建模理解/)).toHaveAttribute('aria-selected', 'true')
+      expect(viewTab(/讲解/)).toHaveAttribute('aria-selected', 'true')
       expect(viewTab(/巩固测验/)).toHaveAttribute('aria-selected', 'false')
 
       // 没打开过视图 2 时不给一个假的「读取中」；无来源线程没有题包，所以打开后也不给
@@ -2081,7 +2081,7 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
       expect(viewTab(/巩固测验/)).toHaveAttribute('aria-selected', 'true')
     })
 
-    it('切走建模理解时取消缓存读取，迟到的 503 不影响下次读取', async () => {
+    it('切走讲解时取消缓存读取，迟到的 503 不影响下次读取', async () => {
       getBundleMock.mockResolvedValue(fixtureBundle())
       let rejectRead: (error: ModelNotConfiguredError) => void = () => undefined
       getExplanationMock
@@ -2094,9 +2094,9 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
       await openView('坑点笔记')
       expect(signal.aborted).toBe(true)
       await act(async () => rejectRead(new ModelNotConfiguredError('no_profile')))
-      expect(viewTab(/建模理解/)).not.toHaveAccessibleDescription('失败')
+      expect(viewTab(/讲解/)).not.toHaveAccessibleDescription('失败')
 
-      await openView('建模理解')
+      await openView('讲解')
       await waitFor(() => expect(screen.getByTestId('workbench-view-status-model')).toHaveTextContent('已就绪'))
     })
 
@@ -2124,7 +2124,7 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
       )
 
       const failure = await screen.findByTestId('explainer-failure')
-      expect(failure).toHaveTextContent('建模理解需要模型。')
+      expect(failure).toHaveTextContent('讲解需要模型。')
       expect(failure).toHaveTextContent('还没有可用的模型')
       expect(within(failure).getByRole('link', { name: '去设置配置模型' })).toHaveAttribute('href', '/settings?tab=settings-learning')
       expect(screen.getByTestId('workbench-view-status-model')).toHaveTextContent('失败')
@@ -2135,7 +2135,7 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
       await openView(returnView)
       fireEvent.click(screen.getByRole('button', { name: '打开教练' }))
       const dock = screen.getByRole('complementary', { name: 'Agent' })
-      expect(dock).toHaveTextContent('建模理解需要模型。')
+      expect(dock).toHaveTextContent('讲解需要模型。')
       fireEvent.click(within(dock).getByRole('link', { name: '去设置配置模型' }))
 
       getExplanationMock.mockRejectedValue(new ArtifactApiError('RESOURCE_NOT_FOUND', '没有缓存', 404))
@@ -2147,6 +2147,18 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
       await waitFor(() => expect(screen.getByTestId('workbench-view-status-model')).toHaveTextContent('未生成'))
       expect(await within(screen.getByRole('complementary', { name: 'Agent' })).findByRole('textbox')).toBeEnabled()
       expect(screen.queryByTestId('agent-explainer-model-unavailable')).not.toBeInTheDocument()
+    })
+
+    it('讲解被模型阻塞时，非 no_profile 原因也带「讲解需要模型」前缀而不是工程词', async () => {
+      getBundleMock.mockResolvedValue(fixtureBundle())
+      getExplanationMock.mockRejectedValue(new ModelNotConfiguredError('no_active_provider'))
+
+      renderThread()
+
+      const failure = await screen.findByTestId('explainer-failure')
+      expect(failure).toHaveTextContent('讲解需要模型。')
+      expect(failure).toHaveTextContent('已保存多个提供商时不会自动替你选一个')
+      expect(failure).not.toHaveTextContent('建模理解')
     })
 
     it('生成失败后状态词变失败，切走再切回不丢内容、也不重复生成', async () => {
@@ -2167,7 +2179,7 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
 
       // 切到坑点笔记再切回来：内容还在，且没有第二次生成（只允许重新读缓存）。
       await openView('坑点笔记')
-      await openView('建模理解')
+      await openView('讲解')
 
       expect(await screen.findByText('已有讲解')).toBeInTheDocument()
       // 重新读到缓存后，上一次的失败条被清掉：失败是瞬时的，不留在界面上误导。
@@ -2203,7 +2215,7 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
       })
       await openView('坑点笔记')
       expect(screen.getByRole('button', { name: '新建并绑定笔记' })).toBeInTheDocument()
-      await openView('建模理解')
+      await openView('讲解')
       await screen.findByRole('button', { name: '生成本节讲解' })
     })
   })

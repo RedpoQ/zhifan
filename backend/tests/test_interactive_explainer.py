@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import shutil
 import subprocess
 import threading
@@ -1673,7 +1674,7 @@ def _one_participant(demo: dict) -> None:
 
 def _too_many_participants(demo: dict) -> None:
     demo["participants"] += [
-        {"id": f"relay-{index}", "name": f"中继 {index}"} for index in range(3)
+        {"id": f"relay-{index}", "name": f"中继 {index}"} for index in range(4)
     ]
 
 
@@ -1801,7 +1802,7 @@ def test_model_prompts_carry_the_mechanism_example_and_the_judgement() -> None:
         assert "涉及时序" in prompt
         assert "状态迁移" in prompt
         assert "必须用 mechanism" in prompt
-        assert "2..4" in prompt
+        assert "2..5" in prompt
         assert "2..8" in prompt
 
 
@@ -1912,6 +1913,86 @@ def test_mechanism_html_escapes_model_text_and_refuses_markup() -> None:
     assert "&lt;img onerror=alert(2)&gt;" in html
     # JSON 数据节点同样不允许提前闭合 script 元素。
     assert "\\u003cscript" in html
+
+
+DNS_FIVE_PARTICIPANT_DEMO = {
+    "shape": "mechanism",
+    "participants": [
+        {"id": "client", "name": "浏览器/应用中转", "sub": "发起解析请求"},
+        {"id": "resolver", "name": "递归解析器", "sub": "缓存与转发查询"},
+        {"id": "root", "name": "根服务器", "sub": "指向 .com 顶级域"},
+        {"id": "tld", "name": ".com 顶级域", "sub": "返回权威服务器地址"},
+        {"id": "auth", "name": "权威服务器", "sub": "返回最终 A 记录"},
+    ],
+    "messages": [
+        {"from": "client", "to": "resolver", "label": "查询 example.com"},
+        {"from": "resolver", "to": "root", "label": "com 的权威服务器在哪"},
+        {"from": "root", "to": "resolver", "label": "去问 .com 顶级域"},
+        {"from": "resolver", "to": "tld", "label": "example.com 的权威服务器"},
+        {"from": "tld", "to": "resolver", "label": "权威服务器地址"},
+        {"from": "resolver", "to": "auth", "label": "查询 example.com 的 A 记录"},
+        {"from": "auth", "to": "resolver", "label": "A 记录 93.184.216.34"},
+    ],
+    "states": [
+        {"after": 1, "values": {"client": "查询中", "resolver": "待转发"}},
+        {"after": 2, "values": {"resolver": "问根"}},
+        {"after": 5, "values": {"resolver": "问权威"}},
+        {"after": 7, "values": {"client": "拿到地址", "resolver": "缓存结果"}},
+    ],
+    "verdicts": [
+        {"after": 0, "text": "五方各管一段：浏览器发问，递归解析器逐层找人", "tone": "ok"},
+        {"after": 7, "text": "递归解析器替客户端跑完全程，最终带回 A 记录", "tone": "ok"},
+    ],
+}
+
+
+def test_dns_five_participant_mechanism_parses_and_renders_readable_lanes() -> None:
+    data = explainer._parse_model_response(
+        _model_json(_mechanism_response(demo=DNS_FIVE_PARTICIPANT_DEMO))
+    )
+
+    assert data["demoShape"] == explainer.DEMO_SHAPE_MECHANISM
+    assert data["demoFallbackReason"] is None
+    demo = data["demo"]
+    assert [participant["id"] for participant in demo["participants"]] == [
+        "client",
+        "resolver",
+        "root",
+        "tld",
+        "auth",
+    ]
+    assert len(demo["participants"]) == 5
+
+    html = render_mechanism_html(
+        title="DNS 递归解析",
+        summary="## DNS 递归解析\n\n五个参与者逐层查询。",
+        demo=demo,
+        snapshot_template=explainer.SNAPSHOT_TEMPLATE,
+    )
+
+    explainer.validate_interactive_html(html)
+    assert html.count('id="msg-') == 7
+    for participant in demo["participants"]:
+        assert participant["name"] in html
+        assert participant["sub"] in html
+        assert f'id="state-{participant["id"]}"' in html
+    rects = re.findall(r'<rect x="(\d+)"[^>]*width="124"', html)
+    assert len(rects) == 5
+    xs = sorted(int(x) for x in rects)
+    assert xs[0] >= 0 and xs[-1] + 124 <= 720
+    assert all(xs[i + 1] - (xs[i] + 124) >= 20 for i in range(len(xs) - 1))
+
+
+def test_six_participant_mechanism_is_still_rejected() -> None:
+    demo = _copy(DNS_FIVE_PARTICIPANT_DEMO)
+    demo["participants"].append({"id": "cdn", "name": "CDN 节点"})
+
+    data = explainer._parse_model_response(_model_json(_mechanism_response(demo=demo)))
+
+    assert data["demoShape"] == explainer.DEMO_SHAPE_STEPS
+    assert data["demo"] is None
+    assert data["demoFallbackReason"] == "mechanism:participants"
+    assert len(data["steps"]) == 3
 
 
 def test_mechanism_demo_without_steps_still_builds_a_static_fallback(

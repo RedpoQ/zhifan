@@ -49,6 +49,10 @@ description: 知返桌面（MyGo 宿主 + WebView2）真实应用验证。需要
   （原生 `value` setter + `input`/`change` 事件），点按钮是 `element.click()`。这驱动的是真实的 React 处理器，
   但**不是**操作系统的输入注入；按 Tab 焦点顺序、输入法组合过程不在覆盖范围内。
 - 窗口尺寸/位置的改变用 Win32 `SetWindowPos`（用户拖窗口边缘的等价物），再经 `windows` 读回。
+  Linux 原生 dev 窗口没有这一层，`windows` 的 `bounds`/`contentBounds` 只读；需要改尺寸时用宿主自己的
+  窗口配置或重新启动，不要用 `hyprctl`/`wtype`/`ydotool` 等 OS 注入。
+- Linux 原生 dev 窗口（Omarchy：GTK4 + webkitgtk-6.0）走同一套 `mygo-automation` 的 `eval`/`screenshot`，
+  驱动方式见 §4.3。
 
 ## 2. 先选旅程，再动手
 
@@ -88,7 +92,7 @@ description: 知返桌面（MyGo 宿主 + WebView2）真实应用验证。需要
 
 ## 4. 入口与一次运行
 
-**纯 Linux 主机（非 WSL，无 `pwsh.exe`）边界**：`desktop/scripts/verify-windows.sh` 依赖 Windows 侧 PowerShell 7 与 WebView2，在纯 Linux 主机上不可执行。纯 Linux 下只做本机可证项（`cd desktop && go vet ./... && go build ./...`、`GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build` 交叉编译、本机 `ZHIFAN_HOST_MODE=dev go tool mygo dev` 与 `scripts/verify.sh`）；需要 Windows WebView2 真实窗口旅程时，明确报告需转交 Windows 环境（Win11 VM / 双系统 Windows / CI），**不要反复尝试调用 `pwsh.exe`**。
+**纯 Linux 主机（非 WSL，无 `pwsh.exe`）边界**：`desktop/scripts/verify-windows.sh` 依赖 Windows 侧 PowerShell 7 与 WebView2，在纯 Linux 主机上不可执行。纯 Linux 下可做本机可证项：`cd desktop && go vet ./... && go build ./...`、`GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build` 交叉编译、`scripts/verify.sh`，以及**本机原生 dev 窗口**（`cd desktop && ZHIFAN_HOST_MODE=dev go tool mygo dev`；当前 Omarchy 已装 GTK 4.14+ 与 webkitgtk-6.0，真实窗口可用 `mygo-automation` 驱动，步骤与隔离见 §4.3）。需要 Windows WebView2 内核差异、DPAPI、原生对话框与打包安装器旅程时，明确报告需转交 Windows 环境（Win11 VM / 双系统 Windows / CI），**不要反复尝试调用 `pwsh.exe`**，也不要拿 Linux dev 窗口的结果冒充 Windows 发布路径。
 
 从 WSL（模块与前端在 WSL，窗口在 Windows）：
 
@@ -145,6 +149,34 @@ pwsh -ExecutionPolicy Bypass -File desktop/scripts/verify-windows.ps1 -Journey s
 - 页面里的点击/输入是 DOM 事件，不是 OS 输入注入（原因见 §1）。
 - 不许用测试专用端点、内部 setter 或直接写库制造状态；SQLite 只以 `mode=ro` 读。
 
+### 4.3 Linux 原生 dev 自动化与截图
+
+`go tool mygo dev` 在 Linux 上启动的是真实 MyGo 宿主窗口 + 真实 WebKitGTK 页面，`desktop/automation_e2e.go`
+（`//go:build e2e`）挂的 socket 与 `/tmp/mygo-automation` 客户端同样可用。只用于**开发态 UI 与视觉证据**：
+不证明发布包、内嵌资源或 Windows WebView2 行为。
+
+**隔离（不碰用户正在运行的窗口/端口/数据根）：**
+
+- Vite 用独立端口（例如 `18xxx`）与 `--strictPort`：`bash scripts/frontend-node.sh npm run dev -- --port 18xxx --strictPort`。
+  不占用默认 `5173`（`desktop/mygo.json` 的 `devUrl`）、后端 `8010` 或其它共享端口。
+- 宿主用 `ZHIFAN_HOST_MODE=dev`、`VITE_DEV_URL=http://127.0.0.1:18xxx`、
+  `GOFLAGS="-tags=e2e"`、独立 `MYGO_AUTOMATION=<任务目录>/automation.sock`、
+  独立 `ZHIFAN_IPC_DATA_DIR` 与 `XDG_CACHE_HOME`，并加 `-skip-dev-command -background` 避免再起第二个 Vite：
+  `go tool mygo dev -skip-dev-command -background`（`-skip-dev-command` 与 `VITE_DEV_URL` 见 `desktop/config.go`）。
+- 自动化 session 用独立名字（`MYGO_AUTOMATION_SESSION` 或 `--session`），日志、截图、数据根全部放任务自己的
+  `.logs/` 下；结束时关闭自己起的窗口与 Vite，保留截图与日志。
+
+**驱动与截图：**
+
+1. `windows` 确认只有一个自己起的窗口，记下 `bounds`/`contentBounds`；页面窗口的 `snapshot`/`input`/
+   `click x y` 都是 `unsupported`，一律用 `eval` 读 DOM、用 `.click()` 点控件（长脚本可从 stdin 传入）。
+2. 需要看未保存/隔离的静态 HTML 时，可在页面里 `eval` 临时建一个 `sandbox="allow-scripts"` 的 iframe，
+   把可信模板输出写进 `srcdoc`，或用隔离数据根里的副本数据；不改数据库、不用测试专用端点。
+3. `screenshot` 保存 PNG 到任务 `.logs/`，再用**能实际读图的模型** `read` 这张 PNG，写出观察（元素位置、
+   是否重叠/截断、可见文案）；只读 DOM 文本不算视觉验收。
+4. 自动操作不了的控件（例如只能靠指针拖动的滑块）如实标 `NOT RUN` 并写明未验证，不要声称已操作。
+5. 不新增自动化框架/脚本，不使用 `hyprctl`/`wtype`/`ydotool` 等 OS 输入注入。
+
 ## 5. 证据
 
 `run` 打印 `.logs/verify-desktop/<run-id>/evidence/`。每次运行至少保留：
@@ -197,8 +229,9 @@ tasklist.exe | grep -i zhifan-desktop || echo "no host left"
 - **无 OS 输入**：见 §1 最后两条。输入法、Tab 顺序、真实拖拽（`wheel`/`pointer` 对 page 同样 `unsupported`）不在覆盖内。
 - **无 Provider**：模型讲解、教练回复、AI 出题不跑；`provider_calls` 必须为 0。
 - **打包产物**：安装器、便携 Python、`mygo build` 的内嵌资源不在本 Skill 范围。
-- **无显示服务**：Windows 之外没有可驱动的宿主（Linux 缺少 GTK 4.14 / WebKitGTK 6.0），Linux 上这条通道
-  报 `BLOCKED`，不降级成浏览器验证冒充桌面。
+- **Linux 原生窗口边界**：当前 Omarchy（GTK4 + webkitgtk-6.0）可以真实运行 `go tool mygo dev` 并用
+  `mygo-automation` 做 `eval`/`screenshot`（§4.3）；它只覆盖开发态页面与视觉观察，不覆盖 Windows
+  WebView2、发布路径或 OS 级输入。缺少 GTK4/webkitgtk-6.0 或没有显示服务时报 `BLOCKED`，不降级成浏览器验证冒充桌面。
 - **导入格式**：只验证 Markdown；PDF/DOCX/PPTX `NOT RUN`。
 
 ## 8. Helpers
