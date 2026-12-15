@@ -48,9 +48,10 @@ from app.services.study_thread_pack_target import (
     MAX_PACK_SOURCE_CHARS,
     PackTarget,
     objective_version_is_sealed,
-    pack_target,
+    read_explainer_context,
     read_pack_inputs,
     require_pack_target,
+    resolve_pack_target,
 )
 from app.services.study_thread_receipts import (
     PRACTICE_PACK_RECEIPT_PREFIX,
@@ -62,6 +63,7 @@ from app.services.study_thread_receipts import (
 from app.services.study_thread_scope import source_status
 from app.storage.study_thread_repository import (
     find_active_pack_receipt,
+    latest_thread_command_receipt,
     list_practice_pack_submission_receipts,
 )
 
@@ -171,6 +173,12 @@ def _pack_response(
         "threadId": thread_id,
         "unitId": target.unit_id,
         "objectiveVersionId": target.objective_version_id,
+        "explainerArtifactId": (
+            None if target.explainer is None else target.explainer.artifact_id
+        ),
+        "explainerRevision": (
+            None if target.explainer is None else target.explainer.revision
+        ),
         "pack": pack_learner_delivery(pack),
     }
 
@@ -195,6 +203,8 @@ def _find_active_pack(
         objective_version_id=target.objective_version_id,
         content_revision_id=target.content_revision_id,
     )
+    if target.explainer is not None:
+        return _find_active_explainer_pack(conn, thread_id, target)
     row = find_active_pack_receipt(
         conn,
         thread_id=thread_id,
@@ -209,6 +219,30 @@ def _find_active_pack(
         return None
     result = load_json(row["result_json"], None)
     if not isinstance(result, dict) or not isinstance(result.get("pack"), dict):
+        return None
+    return result["pack"]
+
+
+def _find_active_explainer_pack(
+    conn: sqlite3.Connection, thread_id: str, target: PackTarget
+) -> dict[str, Any] | None:
+    """The active pack of the *current* explanation revision (#782).
+
+    An explainer pack names no chapter and no sealed version, so its receipt
+    records neither identity field and the scope query above can never match it.
+    Its identity is the explainer's own: the newest pack receipt of this thread is
+    the active pack only while it was generated from the artifact revision the
+    thread has now. Regenerating the explanation therefore retires the previous
+    pack's questions instead of serving them against a new explanation.
+    """
+
+    row = latest_thread_command_receipt(conn, thread_id, PACK_COMMAND)
+    if row is None:
+        return None
+    result = load_json(row["result_json"], None)
+    if not isinstance(result, dict) or not isinstance(result.get("pack"), dict):
+        return None
+    if str(result.get("contentRevisionId") or "") != target.content_revision_id:
         return None
     return result["pack"]
 
@@ -316,6 +350,9 @@ def generate_structured_practice_pack(
             pack_id = f"practice-pack-{fingerprint[:16]}"
 
         _, source_text, note = read_inputs(conn, thread)
+        explainer = target.explainer or read_explainer_context(
+            thread_id=identifier, db_path=db_path
+        )
         note_markdown = (
             ""
             if note is None or note.get("deletedAt") is not None
@@ -325,6 +362,7 @@ def generate_structured_practice_pack(
             "task": str(thread["problem_statement"] or "")[:1000],
             "sourceText": source_text[:MAX_PACK_SOURCE_CHARS],
             "noteDraft": note_markdown[:MAX_PACK_NOTE_CHARS],
+            "explainer": None if explainer is None else explainer.prompt_payload(),
         }
         # The pack belongs to this thread, so its model calls follow the thread's
         # conversation (#520). Read from the same row snapshot as the inputs; a
@@ -343,6 +381,12 @@ def generate_structured_practice_pack(
             thread_id=identifier,
             unit_id=target.unit_id,
             objective_version_id=target.objective_version_id,
+            explainer_artifact_id=(
+                None if target.explainer is None else target.explainer.artifact_id
+            ),
+            explainer_revision=(
+                0 if target.explainer is None else target.explainer.revision
+            ),
             raw=raw,
         ),
         conversation_id=conversation_id,
@@ -350,7 +394,11 @@ def generate_structured_practice_pack(
     questions = pack_to_questions(
         normalized,
         unit_id=target.unit_id,
-        content_revision_id=target.content_revision_id or None,
+        content_revision_id=(
+            None
+            if target.explainer is not None
+            else (target.content_revision_id or None)
+        ),
     )
     timestamp = now_iso()
 
@@ -447,23 +495,29 @@ def get_practice_pack(thread_id: str, *, db_path: Path | str) -> dict[str, Any]:
     identifier = require_id(thread_id, what="学习线程标识")
     with readable_thread_connection(db_path) as conn:
         thread = require_thread(conn, identifier)
-        target = pack_target(thread)
+        target = resolve_pack_target(conn, thread)
         if target is None:
             return {
                 "threadId": identifier,
                 "unitId": None,
                 "objectiveVersionId": None,
+                "explainerArtifactId": None,
+                "explainerRevision": None,
                 "status": "missing",
                 "pack": None,
                 "reason": "thread_has_no_source_unit",
                 "submissions": {},
             }
+        if target.explainer is not None:
+            return _pack_read(conn, identifier, target)
         if target.objective_version_id is not None:
             if not objective_version_is_sealed(conn, target.objective_version_id):
                 return {
                     "threadId": identifier,
                     "unitId": None,
                     "objectiveVersionId": target.objective_version_id,
+                    "explainerArtifactId": None,
+                    "explainerRevision": None,
                     "status": "missing",
                     "pack": None,
                     "reason": "objective_version_unavailable",
@@ -476,6 +530,8 @@ def get_practice_pack(thread_id: str, *, db_path: Path | str) -> dict[str, Any]:
                 "threadId": identifier,
                 "unitId": target.unit_id,
                 "objectiveVersionId": None,
+                "explainerArtifactId": None,
+                "explainerRevision": None,
                 "status": "missing",
                 "pack": None,
                 "reason": f"source_{status}",
@@ -492,23 +548,27 @@ def _pack_read(
 
     A sealed Objective target has no document revision to go stale and no chapter
     text to lose, so its only unusable state is a version that is no longer a
-    sealed row; :func:`get_practice_pack` answers that before reading a pack.
+    sealed row; :func:`get_practice_pack` answers that before reading a pack. The
+    explainer target's liveness is its own artifact revision (#782), which the
+    active-pack lookup compares.
     """
     pack = _find_active_pack(conn, thread_id, target)
-    if pack is None:
-        return {
-            "threadId": thread_id,
-            "unitId": target.unit_id,
-            "objectiveVersionId": target.objective_version_id,
-            "status": "missing",
-            "pack": None,
-            "reason": "not_generated",
-            "submissions": {},
-        }
-    return {
+    identity = {
         "threadId": thread_id,
         "unitId": target.unit_id,
         "objectiveVersionId": target.objective_version_id,
+        "explainerArtifactId": (
+            None if target.explainer is None else target.explainer.artifact_id
+        ),
+        "explainerRevision": (
+            None if target.explainer is None else target.explainer.revision
+        ),
+    }
+    if pack is None:
+        return {**identity, "status": "missing", "pack": None,
+                "reason": "not_generated", "submissions": {}}
+    return {
+        **identity,
         "status": "ready",
         "pack": pack_learner_delivery(pack),
         "submissions": _pack_submissions(conn, thread_id, pack),

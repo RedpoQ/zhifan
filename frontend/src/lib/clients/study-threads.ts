@@ -112,6 +112,12 @@ export type StudyThreadChallenge = {
   mode: ChallengeMode | string
   state: 'active' | 'submitted' | string
   targetSource: StudyThreadSourceRef | null
+  /**
+   * 这道题是否真的是一个可作答的题目（#782）。旧版本落库的模型题把「资料不足，
+   * 无法出题」这类句子当成了题面，`answerable: false` 表示它不是待作答题；
+   * bundle 也不会把它放进 `activeChallenge`。旧后端没有这个字段，视为可作答。
+   */
+  answerable?: boolean
   /** The stored question this challenge was bound to, or null for free text. */
   practiceQuestionId?: string | null
   /** Options frozen when the challenge started; null when not a choice question. */
@@ -144,6 +150,17 @@ export type StudyThreadBundle = {
   thread: StudyThread
   artifactNoteState: ArtifactNoteState
   sourceState: SourceState
+  /**
+   * 线程自己的讲解（#782）：有它就有普通练习入口，不需要资料单元或密封能力目标。
+   * `status: 'ready'` 时 `artifactId`/`revision` 是题包目标身份的一部分，讲解重新
+   * 生成后旧题包不会被复用。旧后端没有这个字段，读侧按「没有讲解」处理。
+   */
+  explainerState?: {
+    status: 'ready' | string
+    artifactId: string
+    revision: number
+    materialScope: 'material' | 'none' | string
+  } | null
   checkpoints: StudyThreadCheckpoint[]
   activeChallenge: StudyThreadChallenge | null
   /** Newest saved answer; `null` until a challenge is submitted. */
@@ -615,7 +632,12 @@ export interface SubmitPracticePackItemResult {
   questionId: string
   unitId: string | null
   objectiveVersionId?: string | null
-  cardId: string
+  /**
+   * 这次作答落在哪张复习卡上。#782 起**可以是 `null`**：无资料线程用自己的讲解做
+   * 普通练习时没有 release 目标，回执只说「没有排程」（`review.scheduled === false`），
+   * 不发明一张卡。有资料单元或已密封能力目标的题包仍然给出真实卡 id。
+   */
+  cardId: string | null
   result: 'correct' | 'wrong' | 'unknown' | string
   /** 单选/判断的旧写字面量：单键时等于 `selectedKeys` 里的那一个。 */
   selectedKey: string
@@ -648,7 +670,7 @@ export interface SubmitPracticePackItemResult {
   noteTakeaway?: string | null
   wrongOrHint: boolean
   review?: {
-    cardId: string
+    cardId: string | null
     dueAt?: string | null
     state?: string | null
     scheduled: boolean

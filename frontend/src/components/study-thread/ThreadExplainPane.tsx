@@ -356,6 +356,14 @@ export function ThreadExplainPane({
       // 新版本就是本节讲解：回到「本节讲解」，不要停在旧模型上。
       setSelectedArtifactId(null)
       paneContentStore.resolveExplainerGeneration(thread.id, res)
+      // 讲解同时是普通练习目标（#782）：生成后让宿主重读线程 bundle，
+      // `explainerState` 才会从空变成 ready，「巩固测验」才挂题包窗格。
+      // 刷新失败不抹掉已经生成的讲解，保持成功状态。
+      try {
+        await onRefreshThread?.()
+      } catch {
+        // 刷新失败不影响本次生成结果。
+      }
     } catch (reason: unknown) {
       // 失败保留上一次的讲解，重试按钮重复同一个动作。
       paneContentStore.failExplainer(thread.id, reason, retry)

@@ -125,6 +125,24 @@ def record_observation_in_tx(
     return str(write.observation.get("id") or "")
 
 
+def _practice_card_id(
+    *, unit_id: str | None, objective_version_id: str | None
+) -> str | None:
+    """The release card this target owns, or ``None`` for ordinary practice.
+
+    A Unit and a sealed Objective version each own a card (#577, #718). The
+    explainer target (#782) owns none: it is ordinary practice over the thread's
+    own explanation, so it is not mastery evidence and must not invent a release
+    identity an evidence ledger would have to answer for.
+    """
+
+    if unit_id is None and objective_version_id is None:
+        return None
+    return release_projection_service.practice_card_id(
+        learning_unit_id=unit_id, objective_version_id=objective_version_id
+    )
+
+
 def schedule_answer_in_tx(
     conn: sqlite3.Connection,
     *,
@@ -150,9 +168,11 @@ def schedule_answer_in_tx(
     submission therefore states the Objective target it practises, and the release
     owner schedules that card; the identity and rating rules stay its own.
     """
-    card_id = release_projection_service.practice_card_id(
-        learning_unit_id=unit_id, objective_version_id=objective_version_id
+    card_id = _practice_card_id(
+        unit_id=unit_id, objective_version_id=objective_version_id
     )
+    if card_id is None:
+        return {"cardId": None, "dueAt": None, "state": None, "scheduled": False}
     if objective_version_id is not None:
         release_projection_service.record_objective_practice_in_connection(
             conn,
@@ -214,8 +234,8 @@ def submission_receipt(
         "questionId": str(item["questionId"]),
         "unitId": unit_id,
         "objectiveVersionId": objective_version_id,
-        "cardId": release_projection_service.practice_card_id(
-            learning_unit_id=unit_id, objective_version_id=objective_version_id
+        "cardId": _practice_card_id(
+            unit_id=unit_id, objective_version_id=objective_version_id
         ),
         "result": result,
         "selectedKey": "\n".join(str(o["key"]) for o in selected),
