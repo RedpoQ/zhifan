@@ -23,6 +23,7 @@ from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 
+from app.models.choice_criterion import display_verdict_texts
 from app.services import review_task_service
 from app.services.agent.learning_context import (
     MAX_THREAD_QUOTE_CHARS,
@@ -297,13 +298,28 @@ def _weakness_rows(conn: sqlite3.Connection, scope: RecallScope) -> list[RecallR
                 str(previous["id"]),
             ):
                 repeated[concept_key] = row
+    questions: dict[str, object] = {}
     for row in rows:
         unit_id = str(row["learning_unit_id"])
         state, revision = _unit_state(conn, unit_id, str(scope.document_id))
         unit = _unit_row(conn, unit_id, str(scope.document_id))
-        concept = text_value(row["concept"]) or text_value(row["missing_point"]) or ""
-        missing = text_value(row["missing_point"]) or ""
-        concept_key = _normalize(concept) or _normalize(missing)
+        raw_concept = text_value(row["concept"]) or ""
+        raw_missing = text_value(row["missing_point"]) or ""
+        question_id = str(row["question_id"] or "")
+        if question_id not in questions:
+            questions[question_id] = (
+                storage_repositories.get_question(conn, question_id)
+                if question_id
+                else None
+            )
+        points, _ = display_verdict_texts(
+            questions[question_id],
+            missing_points=[raw_missing],
+            error_reason=row["error_reason"],
+        )
+        missing = (points[0] if points else "") or raw_missing
+        concept = raw_concept or missing
+        concept_key = _normalize(raw_concept) or _normalize(raw_missing)
         repeats = counts.get(concept_key, 0) >= 2
         if repeats and repeated.get(concept_key) is not row:
             continue
@@ -312,7 +328,7 @@ def _weakness_rows(conn: sqlite3.Connection, scope: RecallScope) -> list[RecallR
             kind = KIND_WEAKNESS_RECURRENCE
             summary = (
                 f"《{unit_title}》里「{clip_text(concept, 80)}」这个点此前 "
-                f"{counts[_normalize(concept) or _normalize(missing)]} 次都没有答到。"
+                f"{counts[_normalize(raw_concept) or _normalize(raw_missing)]} 次都没有答到。"
             )
         else:
             kind = KIND_SAME_MATERIAL_EVIDENCE

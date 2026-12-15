@@ -95,7 +95,7 @@ def render_facts(
     lines.append(
         f"学习者已提交的作答：{clip(answer, MAX_ANSWER_CHARS) or '（未保存内容）'}"
     )
-    lines.append(f"判定：{verdict}")
+    lines.append(f"系统判定：{verdict}")
     lines.append(f"作答前是否看过提示：{'是' if hint_used else '否'}")
     lines.append(
         "点评基准："
@@ -103,6 +103,10 @@ def render_facts(
             coach_review.BASIS_JUDGED: "已保存的正式判定",
             coach_review.BASIS_NOT_JUDGED_BY_DESIGN: "按题型不判定（本题不计入复习）",
         }.get(review_basis, "只有观察记录，没有正式判定")
+    )
+    lines.append(
+        "教学归因边界：系统判定只记录这次作答与冻结标准的比较结果，"
+        "不是对学习者认知原因的判断；点评提出的错因只能作为待验证的教学假设。"
     )
     return "\n".join(lines)
 

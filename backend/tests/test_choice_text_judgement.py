@@ -27,6 +27,8 @@ from fastapi.testclient import TestClient
 
 from app.main import app
 from app.models.choice_criterion import (
+    OPTION_MISMATCH_POINT,
+    OPTION_MISMATCH_REASON,
     choice_criterion,
     judge_choice_selection,
     judge_typed_option_text,
@@ -294,11 +296,12 @@ def test_practice_pack_choice_question_judges_a_different_declared_option_as_wro
     assert response.status_code == 200
     body = response.json()
     assert body["result"] == "wrong"
-    # The typed answer named one declared option, so the closed-option owner's
-    # own feedback describes it: the correct option was missed and an incorrect
-    # one was named - the same words the practice card receives.
-    assert body["missingPoints"] == ["漏选了正确选项，并选了不属于正确选项的内容。"]
-    assert body["errorReason"] == "所选选项与本题的正确选项集合不一致。"
+    # The typed answer named one declared option on a single-choice question, so
+    # the closed-option owner reports a plain option mismatch - never the
+    # multi-select "missed part of the correct set" wording.
+    assert body["missingPoints"] == [OPTION_MISMATCH_POINT]
+    assert body["errorReason"] == OPTION_MISMATCH_REASON
+    assert "漏选" not in json.dumps(body, ensure_ascii=False)
     assert body["weaknessItemId"]
     cards = _unit_cards(unit_id)
     assert len(cards) == 1
@@ -317,6 +320,33 @@ def test_practice_pack_true_false_item_is_judged_by_its_label_pair() -> None:
 
     assert correct.status_code == 200 and correct.json()["result"] == "correct"
     assert wrong.status_code == 200 and wrong.json()["result"] == "wrong"
+
+
+def test_true_false_pack_wrong_answer_reports_option_mismatch_not_missing() -> None:
+    unit_id, questions = _seed_practice_pack("doc-796-judgment")
+    question_id = questions["true_false-1"]
+
+    response = client.post(
+        f"/api/questions/{question_id}/answer",
+        json={"answer": "错误"},
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["result"] == "wrong"
+    assert body["missingPoints"] == [OPTION_MISMATCH_POINT]
+    assert body["errorReason"] == OPTION_MISMATCH_REASON
+    assert "漏选" not in json.dumps(body, ensure_ascii=False)
+    row = _attempt_row(body["attemptId"])
+    assert json.loads(row["missing_points_json"]) == [OPTION_MISMATCH_POINT]
+    with closing(database.get_connection(_db_path())) as conn:
+        weakness = conn.execute(
+            "SELECT missing_point, error_reason FROM weakness_items WHERE attempt_id = ?",
+            (body["attemptId"],),
+        ).fetchone()
+    assert weakness is not None
+    assert weakness["missing_point"] == OPTION_MISMATCH_POINT
+    assert weakness["error_reason"] == OPTION_MISMATCH_REASON
 
 
 def test_choice_question_that_names_no_option_abstains_with_a_named_reason() -> None:
@@ -436,6 +466,47 @@ def test_multi_select_typed_answer_is_judged_from_one_option_per_line() -> None:
     assert evaluation["interactionMode"] == "text"
     assert evaluation["selectedCount"] == 2 and evaluation["missingCount"] == 0
     assert len(_unit_cards(unit_id)) == 1
+
+
+def test_multi_select_typed_answer_naming_extra_or_both_shapes_is_wrong() -> None:
+    for suffix, answer_text, expected_point in (
+        (
+            "extra",
+            "\n".join(
+                [
+                    "领域层仍能编译并跑测试",
+                    "应用层能自动补上被删掉的适配层代码",
+                    "领域层编译失败，但适配层的测试仍能全部通过",
+                ]
+            ),
+            "所选选项中包含不属于正确选项的内容。",
+        ),
+        (
+            "both",
+            "领域层编译失败，但适配层的测试仍能全部通过",
+            "漏选了正确选项，并选了不属于正确选项的内容。",
+        ),
+    ):
+        unit_id = _seed_unit(f"doc-796-multi-{suffix}")
+        question_id = f"question-796-multi-{suffix}"
+        _insert_choice_question(
+            question_id=question_id,
+            unit_id=unit_id,
+            question_type="multiple_choice",
+            options=MULTI_SELECT_OPTIONS,
+            correct_keys=["A", "C"],
+            stem=MULTI_SELECT_STEM,
+        )
+
+        response = client.post(
+            f"/api/questions/{question_id}/answer",
+            json={"answer": answer_text},
+        )
+
+        assert response.status_code == 200
+        body = response.json()
+        assert body["result"] == "wrong"
+        assert body["missingPoints"] == [expected_point]
 
 
 def test_multi_select_typed_answer_naming_one_of_two_correct_options_is_wrong() -> None:
