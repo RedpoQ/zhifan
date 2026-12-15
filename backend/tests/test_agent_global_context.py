@@ -15,12 +15,21 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.api import agent as agent_api
+from app.models.choice_criterion import (
+    MISSING_AND_EXTRA_POINT,
+    MISSING_AND_EXTRA_REASON,
+    MISSING_ONLY_POINT,
+    MISSING_ONLY_REASON,
+    OPTION_MISMATCH_POINT,
+)
 from app.services import goal_intent_service, note_service, study_thread_service
 from app.services.agent import learning_context, prompt, wiring
 from app.services.agent.fake_runtime import FakeRuntime
 from app.services.agent.learning_context import ContextScopeMismatch
+from app.storage import database
 from app.storage.database import init_database
 from tests.agent_support import default_profile, make_services
+from tests.support import memory_recall_fixtures as recall_fixtures
 from tests.support.database_bytes import checkpointed_bytes
 
 
@@ -271,3 +280,101 @@ def test_global_run_grants_no_thread_or_material_read_scope(tmp_path: Path) -> N
     assert policy.authorized_thread_id is None
     assert "document.read_unit" not in policy.allowed_tools
     assert "study_thread.suggest_practice" not in policy.allowed_tools
+
+
+
+def _seed_weakness(db_path: Path, question_type: str) -> str:
+    units = recall_fixtures.seed_document(db_path, unit_count=1)
+    question_id = f"q-{question_type}"
+    recall_fixtures.add_judgment_questions(
+        db_path, units[0], (question_id,)
+    )
+    seeded = recall_fixtures.Seeded(
+        db_path=db_path, document_id="doc-1", unit_ids=units
+    )
+    recall_fixtures.answer_wrong(seeded, (question_id,))
+    with database.get_connection(db_path) as conn:
+        conn.execute(
+            "UPDATE questions SET type = ?, interaction_mode = ? WHERE id = ?",
+            (question_type, question_type, question_id),
+        )
+        conn.commit()
+    return question_id
+
+
+def test_global_weakness_summary_projects_single_choice_mismatch(
+    tmp_path: Path,
+) -> None:
+    db_path = tmp_path / "learning.sqlite3"
+    init_database(db_path)
+    question_id = _seed_weakness(db_path, "judgment")
+    with database.get_connection(db_path) as conn:
+        conn.execute(
+            "UPDATE weakness_items SET missing_point = ?, error_reason = ?"
+            " WHERE question_id = ?",
+            (MISSING_AND_EXTRA_POINT, MISSING_AND_EXTRA_REASON, question_id),
+        )
+        conn.commit()
+        before = dict(
+            conn.execute(
+                "SELECT * FROM weakness_items WHERE question_id = ?",
+                (question_id,),
+            ).fetchone()
+        )
+    runtime = FakeRuntime()
+    _wire(db_path=db_path, runtime=runtime)
+    client = _client()
+
+    preview = client.get(
+        "/api/agent/learning-context", params={"scope": "global"}
+    ).json()
+    weakness = preview["learningState"]["observed"]["weaknesses"]["items"][0]
+    assert weakness["summary"] == OPTION_MISMATCH_POINT
+    assert "漏选" not in json.dumps(preview, ensure_ascii=False)
+
+    created = client.post(
+        "/api/agent/runs",
+        json={
+            "input": "下一步练什么",
+            "runtimeKind": "fake",
+            "context": {"scope": "global", **preview["stamp"]},
+        },
+    )
+    assert created.status_code == 202, created.text
+    model_input = prompt.build_prompt(runtime.start_requests[0])
+    assert OPTION_MISMATCH_POINT in model_input
+    assert "漏选" not in model_input
+
+    with database.get_connection(db_path) as conn:
+        after = dict(
+            conn.execute(
+                "SELECT * FROM weakness_items WHERE question_id = ?",
+                (question_id,),
+            ).fetchone()
+        )
+    assert after == before
+
+
+def test_global_weakness_summary_keeps_multiple_choice_wording(
+    tmp_path: Path,
+) -> None:
+    db_path = tmp_path / "learning.sqlite3"
+    init_database(db_path)
+    question_id = _seed_weakness(db_path, "multiple_choice")
+    with database.get_connection(db_path) as conn:
+        conn.execute(
+            "UPDATE weakness_items SET missing_point = ?, error_reason = ?"
+            " WHERE question_id = ?",
+            (MISSING_ONLY_POINT, MISSING_ONLY_REASON, question_id),
+        )
+        conn.commit()
+    _wire(db_path=db_path)
+    client = _client()
+
+    preview = client.get(
+        "/api/agent/learning-context", params={"scope": "global"}
+    ).json()
+
+    weakness = preview["learningState"]["observed"]["weaknesses"]["items"][0]
+    assert weakness["summary"] == MISSING_ONLY_POINT
+    assert "漏选" in weakness["summary"]

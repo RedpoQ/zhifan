@@ -38,6 +38,7 @@ from app.services.agent.learning_state_projection import (
     bounded_mapping,
     bounded_records,
     thread_due,
+    weakness_summary,
 )
 from app.storage import get_readonly_connection, repositories as storage_repositories
 
@@ -288,6 +289,7 @@ def resolve_global_learning_state(
     docs_window = documents[:SNAPSHOT_READ_WINDOW]
     weakness_window_full = len(documents) > len(docs_window)
     weakness_rows: list[Mapping[str, object]] = []
+    weakness_items: list[dict[str, object]] = []
     with closing(get_readonly_connection(db_path)) as conn:
         for document in docs_window:
             document_id = str(document.get("documentId") or "")
@@ -297,24 +299,20 @@ def resolve_global_learning_state(
             if len(rows) >= SNAPSHOT_READ_WINDOW:
                 weakness_window_full = True
             weakness_rows.extend(rows[:SNAPSHOT_READ_WINDOW])
-    weakness_rows.sort(
-        key=lambda row: (str(row["created_at"] or ""), str(row["id"] or "")),
-        reverse=True,
-    )
-    weakness_items: list[dict[str, object]] = []
-    for row in weakness_rows[:SNAPSHOT_READ_WINDOW]:
-        summary = (
-            row["missing_point"] or row["concept"] or row["error_reason"] or ""
+        weakness_rows.sort(
+            key=lambda row: (str(row["created_at"] or ""), str(row["id"] or "")),
+            reverse=True,
         )
-        weakness_items.append(
-            {
-                "summary": str(summary).strip()[:180],
-                "documentId": row["document_id"],
-                "learningUnitId": row["learning_unit_id"],
-                "source": WEAKNESS_SOURCE,
-                "timestamp": row["created_at"],
-            }
-        )
+        for row in weakness_rows[:SNAPSHOT_READ_WINDOW]:
+            weakness_items.append(
+                {
+                    "summary": weakness_summary(conn, row),
+                    "documentId": row["document_id"],
+                    "learningUnitId": row["learning_unit_id"],
+                    "source": WEAKNESS_SOURCE,
+                    "timestamp": row["created_at"],
+                }
+            )
 
     observed: dict[str, object] = {
         "source": GLOBAL_SCOPE_SOURCE,
