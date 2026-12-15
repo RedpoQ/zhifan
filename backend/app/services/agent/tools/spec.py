@@ -34,7 +34,11 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from app.services.activity_service import ActivityError
-from app.services.agent.policy_snapshot import ToolPolicyReason
+from app.services.agent.policy_snapshot import (
+    AuthorizedReadScope,
+    LearningScopeKind,
+    ToolPolicyReason,
+)
 from app.services.agent.run_service import AgentError
 from app.services.goal_intent_service import GoalError
 from app.services.note_service import NoteError
@@ -127,6 +131,29 @@ class ToolContext:
     #: never supplies this identity; scoped thread tools may only read it.
     authorized_thread_id: str | None = None
     authorized_thread_revision: int | None = None
+    authorized_learning_scope: LearningScopeKind = LearningScopeKind.NONE
+
+    @property
+    def read_scope(self) -> AuthorizedReadScope:
+        """The one server-built read scope every detail check compares against."""
+
+        material = self.authorized_material
+        kind = self.authorized_learning_scope
+        if kind is LearningScopeKind.NONE and (
+            material is not None or self.authorized_thread_id is not None
+        ):
+            kind = LearningScopeKind.LOCAL
+        return AuthorizedReadScope(
+            kind=kind,
+            document_id=None if material is None else material.document_id,
+            learning_unit_id=None if material is None else material.learning_unit_id,
+            content_revision_id=(
+                None if material is None else material.content_revision_id
+            ),
+            thread_id=self.authorized_thread_id,
+            thread_revision=self.authorized_thread_revision,
+        )
+
     #: The open write transaction the execution owner is running this call in
     #: (``AgentStore.write_transaction``), when there is one. A write whose row
     #: must commit together with its receipt and its announced event inserts
@@ -237,6 +264,41 @@ def refuse_argument(
         detail=ArgumentRefusal(
             field=field, message=message, fix=fix, rule=rule
         ).detail(),
+    )
+
+
+def require_authorized_unit(
+    context: ToolContext,
+    document_id: str,
+    learning_unit_id: str,
+    *,
+    content_revision_id: str | None = None,
+) -> None:
+    """Refuse a unit detail outside the run's frozen read scope."""
+
+    if context.read_scope.allows_unit(
+        document_id, learning_unit_id, content_revision_id=content_revision_id
+    ):
+        return
+    raise ToolNotAllowed(
+        "the requested learning unit is outside this run's authorized read scope",
+        detail={"reason": ToolPolicyReason.OUTSIDE_READ_SCOPE.value},
+    )
+
+
+def require_authorized_thread(
+    context: ToolContext,
+    thread_id: str,
+    *,
+    revision: int | None = None,
+) -> None:
+    """Refuse a thread detail outside the run's frozen read scope."""
+
+    if context.read_scope.allows_thread(thread_id, revision=revision):
+        return
+    raise ToolNotAllowed(
+        "the requested study thread is outside this run's authorized read scope",
+        detail={"reason": ToolPolicyReason.OUTSIDE_READ_SCOPE.value},
     )
 
 

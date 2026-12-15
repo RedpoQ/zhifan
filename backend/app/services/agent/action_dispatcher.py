@@ -634,6 +634,7 @@ class ActionDispatcher:
         context = replace(
             self._context, run_id=run_id, authorized_material=resolved_policy.authorized_material,
             authorized_thread_id=resolved_policy.authorized_thread_id, authorized_thread_revision=resolved_policy.authorized_thread_revision,
+            authorized_learning_scope=resolved_policy.authorized_learning_scope,
         )
         return spec.handler(context, arguments)
 
