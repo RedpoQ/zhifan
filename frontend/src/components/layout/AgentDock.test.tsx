@@ -1014,7 +1014,88 @@ describe('AgentDock 展开聚焦与线程一键追加到草稿 (#141)', () => {
     expect(createRun).toHaveBeenCalledTimes(1)
   })
 
+  it('shows the persisted practice recommendation once instead of the transient banner', async () => {
+    configureModel()
+    mockRunningRun()
+    getLearningContext.mockResolvedValue({
+      goal: null,
+      material: null,
+      thread: {
+        id: 'thread_focus_1', revision: 1, updatedAt: null, conversationId: 'conv_1',
+        title: '测试课题', problemStatement: '理解边界', checkpointSummary: null, nextAction: null,
+        sourceState: 'ready', source: { documentId: 'doc-1', learningUnitId: 'unit-1' },
+        noteId: null, noteState: 'missing', note: null, checkpoints: [],
+        omittedCheckpoints: 0, checkpointLimit: 4,
+      },
+      stamp: { snapshotAt: '2026-11-25T00:00:00Z' },
+    })
+    const suggestion = JSON.stringify({
+      tool: 'study_thread.suggest_practice',
+      payload: {
+        status: 'suggested',
+        threadId: 'thread_focus_1',
+        questionId: 'question-24',
+      },
+    })
+    getRunEvents.mockResolvedValue({
+      runId: 'run_1',
+      events: [
+        {
+          runId: 'run_1', seq: 3, type: 'tool_result', timestamp: '',
+          payload: { tool: 'mcp__zhifan__study_thread_suggest_practice', ok: true, result: suggestion },
+        },
+      ],
+      nextCursor: 3,
+      hasMore: false,
+    })
+    listMessages.mockResolvedValue({
+      conversationId: 'conv_1',
+      messages: [
+        {
+          id: 'msg_assistant_closure',
+          conversationId: 'conv_1',
+          seq: 2,
+          role: 'assistant',
+          content: '先做这道题，再用结果决定下一步。',
+          refs: [{ kind: 'agent_run', runId: 'run_1', state: 'completed' }],
+          createdAt: '2026-11-25T00:00:00Z',
+          recommendations: [
+            {
+              recommendationId: 'practice-suggestion-1',
+              threadId: 'thread_focus_1',
+              threadRevision: 1,
+              kind: 'practice_question',
+              title: '做一道本单元的正式练习',
+              reason: '从当前线程绑定的资料范围选一道可判定的已有题。',
+              status: 'available',
+            },
+          ],
+        },
+      ],
+      nextCursor: 2,
+      hasMore: false,
+    })
+    await agentSession.bindStudyThread({
+      studyThreadId: 'thread_focus_1',
+      conversationId: 'conv_1',
+    })
+    threadWorkbenchBridge.setActiveThread({
+      threadId: 'thread_focus_1',
+      title: '测试课题',
+    })
+
+    renderDock('/threads/thread_focus_1')
+    await openComposer()
+    typeAndSend('换个例子考我')
+    const accept = await screen.findByTestId(
+      'coach-recommendation-accept-practice-suggestion-1',
+    )
+    expect(accept).toBeVisible()
+    expect(screen.queryByTestId('agent-thread-practice-suggestion')).not.toBeInTheDocument()
+  })
+
   it('offers the explicit practice entry only for the current ready thread', async () => {
+
     configureModel()
     getLearningContext.mockResolvedValue({
       goal: null,

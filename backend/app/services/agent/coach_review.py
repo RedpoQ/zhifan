@@ -22,7 +22,9 @@ command; neither is guessed here.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+import hashlib
+import json
+from collections.abc import Iterable, Mapping
 
 from app.services.agent.agent_store import RUN_INPUT_REF_KIND, run_id_from_refs
 
@@ -45,6 +47,13 @@ KIND_EXPLAIN_STEP = "explain_step"
 RECOMMENDATION_KINDS: frozenset[str] = frozenset(
     {KIND_PRACTICE_QUESTION, KIND_EXPLAIN_STEP}
 )
+PRACTICE_SUGGESTION_TOOLS: frozenset[str] = frozenset(
+    {
+        "study_thread.suggest_practice",
+        "mcp__zhifan__study_thread_suggest_practice",
+    }
+)
+PRACTICE_SUGGESTION_TITLE = "做一道本单元的正式练习"
 
 #: Why a review can, cannot yet, or will never quote a verdict.
 #:
@@ -226,6 +235,121 @@ def recommendation_fields(
     }
 
 
+def _event_result_payload(event: object) -> Mapping[str, object] | None:
+    if str(getattr(event, "type", "")) != "tool_result":
+        return None
+    payload = getattr(event, "payload", None)
+    if not isinstance(payload, Mapping):
+        return None
+    if payload.get("tool") not in PRACTICE_SUGGESTION_TOOLS:
+        return None
+    if payload.get("ok") is False:
+        return None
+    result = payload.get("result")
+    decoded: object = result
+    if isinstance(result, str):
+        try:
+            decoded = json.loads(result)
+        except ValueError:
+            return None
+    if not isinstance(decoded, Mapping):
+        return None
+    tool = decoded.get("tool")
+    if tool is not None and tool != "study_thread.suggest_practice":
+        return None
+    inner = decoded.get("payload")
+    if inner is None and "status" in decoded:
+        inner = decoded
+    if not isinstance(inner, Mapping) or inner.get("status") != "suggested":
+        return None
+    return inner
+
+
+def _context_thread(
+    context: Mapping[str, object] | None,
+) -> tuple[str | None, int | None]:
+    if not isinstance(context, Mapping):
+        return None, None
+    learning = context.get("learningContext")
+    if not isinstance(learning, Mapping):
+        return None, None
+    thread = learning.get("thread")
+    if not isinstance(thread, Mapping):
+        return None, None
+    thread_id = _text(thread.get("id"), limit=200)
+    revision = thread.get("revision")
+    if (
+        thread_id is None
+        or isinstance(revision, bool)
+        or not isinstance(revision, int)
+        or revision < 1
+    ):
+        return None, None
+    return thread_id, revision
+
+
+def _suggestion_reason(raw_stem: object) -> str:
+    prefix = "从当前线程绑定的资料范围选一道可判定的已有题"
+    if not isinstance(raw_stem, str) or not raw_stem.strip():
+        return prefix + "，作答后由应用按冻结标准判定。"
+    budget = MAX_REASON_LENGTH - len(prefix) - 2
+    stem = raw_stem.strip()
+    if len(stem) > budget:
+        stem = stem[: budget - 1] + "…"
+    return f"{prefix}：{stem}"
+
+
+def practice_suggestion_ref(
+    *,
+    events: Iterable[object],
+    run_id: str,
+    run_state: str,
+    context: Mapping[str, object] | None,
+) -> dict[str, object] | None:
+    """The adoptable recommendation one completed run's practice tool suggested.
+
+    The tool result is read, never trusted as a write: acceptance still goes
+    through the study-thread owner's own receipt and challenge slot. Only the
+    run's authorized thread can be published, and only after the run completed.
+    """
+
+    if run_state != "completed":
+        return None
+    thread_id, thread_revision = _context_thread(context)
+    if thread_id is None or thread_revision is None:
+        return None
+    chosen: tuple[int, str, Mapping[str, object]] | None = None
+    for index, event in enumerate(events, start=1):
+        suggested = _event_result_payload(event)
+        if suggested is None or str(suggested.get("threadId") or "") != thread_id:
+            continue
+        question_id = _text(suggested.get("questionId"), limit=200)
+        if question_id is None:
+            continue
+        raw_seq = getattr(event, "seq", None)
+        seq = (
+            raw_seq
+            if isinstance(raw_seq, int) and not isinstance(raw_seq, bool)
+            else index
+        )
+        chosen = (seq, question_id, suggested)
+    if chosen is None:
+        return None
+    seq, question_id, suggested = chosen
+    encoded = f"{run_id}:{seq}:{question_id}".encode()
+    digest = hashlib.sha256(encoded).hexdigest()[:24]
+    return {
+        "kind": RECOMMENDATION_REF_KIND,
+        "recommendationId": f"practice-suggestion-{digest}",
+        "threadId": thread_id,
+        "threadRevision": thread_revision,
+        "recommendationKind": KIND_PRACTICE_QUESTION,
+        "title": PRACTICE_SUGGESTION_TITLE,
+        "reason": _suggestion_reason(suggested.get("stem")),
+        "practiceQuestionId": question_id,
+    }
+
+
 __all__ = [
     "BASIS_JUDGED",
     "BASIS_NOT_JUDGED_BY_DESIGN",
@@ -237,6 +361,8 @@ __all__ = [
     "MAX_EXPLAIN_PROMPT_LENGTH",
     "MAX_REASON_LENGTH",
     "MAX_TITLE_LENGTH",
+    "PRACTICE_SUGGESTION_TITLE",
+    "PRACTICE_SUGGESTION_TOOLS",
     "RECOMMENDATION_KINDS",
     "RECOMMENDATION_REF_KIND",
     "REVIEW_BASES",
@@ -246,6 +372,7 @@ __all__ = [
     "SOURCE_PRACTICE_ITEM",
     "coach_review_marker",
     "explain_run_ref",
+    "practice_suggestion_ref",
     "recommendation_fields",
     "recommendation_ref",
     "run_id_from_refs",
