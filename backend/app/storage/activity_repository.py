@@ -18,7 +18,13 @@ Two deliberate boundaries:
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Sequence
 from typing import Any
+
+from app.models.answer_submission import (
+    EVIDENCE_HINT_DEPENDENCY,
+    HINT_DEPENDENCY_MISSING_POINT,
+)
 
 
 def insert_activity(
@@ -353,3 +359,99 @@ def list_legacy_attempt_refs(
         }
         for row in rows
     ]
+
+
+def attempt_support_facts(
+    conn: sqlite3.Connection, attempt_ids: Sequence[str]
+) -> dict[str, dict[str, Any]]:
+    """Read-only hint support facts an Attempt already committed.
+
+    ``requestFingerprint`` is the idempotency mapping's committed fingerprint and
+    ``hasHintDependency`` the same hint-dependency WeaknessItem probe Release
+    reads. Both are quoted, never decided, and no row is written.
+    """
+    ids = [str(item) for item in attempt_ids if item]
+    if not ids:
+        return {}
+    placeholders = ", ".join("?" for _ in ids)
+    rows = conn.execute(
+        f"""SELECT a.id AS attempt_id,
+                   i.request_fingerprint AS request_fingerprint,
+                   EXISTS (
+                       SELECT 1 FROM weakness_items w
+                       WHERE w.attempt_id = a.id
+                         AND (w.evidence_type = ?
+                              OR (w.evidence_type IS NULL AND w.missing_point = ?))
+                   ) AS has_hint_dependency
+            FROM answer_attempts a
+            LEFT JOIN answer_attempt_idempotency i ON i.attempt_id = a.id
+            WHERE a.id IN ({placeholders});
+        """,
+        (EVIDENCE_HINT_DEPENDENCY, HINT_DEPENDENCY_MISSING_POINT, *ids),
+    ).fetchall()
+    return {
+        str(row["attempt_id"]): {
+            "requestFingerprint": row["request_fingerprint"],
+            "hasHintDependency": bool(row["has_hint_dependency"]),
+        }
+        for row in rows
+    }
+
+
+def attempt_thread_links(
+    conn: sqlite3.Connection, attempt_ids: Sequence[str]
+) -> dict[str, dict[str, Any]]:
+    """Read-only study-thread links of Answer Attempts.
+
+    A challenge Attempt names its challenge in the payload the Answer owner wrote
+    with it; a practice-pack Attempt maps to its receipt through the committed
+    idempotency key (``pack:<key>``) and the same item id. Two different threads
+    for one Attempt cannot be proven, so the link stays ``ambiguous`` instead of
+    guessing one.
+    """
+    ids = [str(item) for item in attempt_ids if item]
+    if not ids:
+        return {}
+    placeholders = ", ".join("?" for _ in ids)
+    found: dict[str, list[tuple[str, str]]] = {}
+    challenge_rows = conn.execute(
+        f"""SELECT a.id AS attempt_id, c.thread_id AS thread_id
+            FROM answer_attempts a
+            JOIN study_thread_challenges c
+              ON c.id = json_extract(a.answer_payload_json, '$.challengeId')
+            WHERE a.id IN ({placeholders});
+        """,
+        ids,
+    ).fetchall()
+    for row in challenge_rows:
+        found.setdefault(str(row["attempt_id"]), []).append(
+            (str(row["thread_id"]), "study_thread_challenges")
+        )
+    pack_rows = conn.execute(
+        f"""SELECT i.attempt_id AS attempt_id, r.thread_id AS thread_id
+            FROM answer_attempt_idempotency i
+            JOIN answer_attempts a ON a.id = i.attempt_id
+            JOIN study_thread_receipts r
+              ON i.idempotency_key = 'pack:' || r.idempotency_key
+            WHERE i.attempt_id IN ({placeholders})
+              AND r.thread_id IS NOT NULL
+              AND json_extract(a.answer_payload_json, '$.source')
+                  = 'study_thread_practice_pack'
+              AND json_extract(r.result_json, '$.itemId')
+                  = json_extract(a.answer_payload_json, '$.itemId');
+        """,
+        ids,
+    ).fetchall()
+    for row in pack_rows:
+        found.setdefault(str(row["attempt_id"]), []).append(
+            (str(row["thread_id"]), "study_thread_receipts")
+        )
+    links: dict[str, dict[str, Any]] = {}
+    for attempt_id, pairs in found.items():
+        thread_ids = sorted({thread_id for thread_id, _ in pairs})
+        links[attempt_id] = {
+            "threadId": thread_ids[0] if len(thread_ids) == 1 else None,
+            "ambiguous": len(thread_ids) > 1,
+            "sources": sorted({source for _, source in pairs}),
+        }
+    return links

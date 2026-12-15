@@ -38,7 +38,8 @@ from app.services import (
     note_service,
     review_session_service,
 )
-from app.services.agent import thread_submission
+from app.services.agent import recent_attempt_facts, thread_submission
+from app.services.agent.recent_attempt_facts import AttemptRef
 from app.services.hint_state_projection import review_hint_state
 from app.storage import (
     activity_repository,
@@ -79,8 +80,16 @@ ACTIVE_CHALLENGE_SOURCE = (
 MAX_ACTIVE_STEM_CHARS = thread_submission.MAX_SUBMISSION_PROMPT_CHARS
 STEM_TRUNCATION_MARK = thread_submission.PROMPT_TRUNCATION_MARK
 RECENT_ATTEMPT_RESULTS = ("correct", "partial", "wrong", "unknown")
-MAX_RECENT_ATTEMPT_CHARS = 1200
+MAX_RECENT_ATTEMPT_CHARS = 6_400
 MAX_RECENT_ATTEMPT_ITEMS = 5
+RECENT_ATTEMPT_RECORDS = "records"
+RECENT_ATTEMPT_NO_RECORDS = "no_records"
+CONCEPT_ATTRIBUTION_SOURCE = (
+    "app.services.agent.learning_state_projection (no concept attribution)"
+)
+SAME_THREAD_WRONG_IS_NOT_SAME_CONCEPT = (
+    "thread_consecutive_errors_are_not_same_concept_errors"
+)
 MAX_EXTERNAL_PRACTICE_CHARS = 700
 MAX_EXTERNAL_PRACTICE_ITEMS = 3
 LOCAL_ATTEMPT_SOURCE = "storage.repositories.list_answer_attempts"
@@ -394,6 +403,14 @@ def _attempt_group(
     label: str,
     max_items: int,
 ) -> dict[str, object]:
+    """One bounded recent-attempt group with its honest state.
+
+    ``state`` separates a queried group with records (``records``) from a queried
+    group that found none (``no_records``); a group that was never queried keeps
+    the caller's ``not_provided`` shape. ``conceptAttribution`` stays ``unknown``
+    because a run of wrong answers in one thread carries question, stem and unit
+    differences that this projection quotes rather than judges.
+    """
     items.sort(
         key=lambda item: (
             str(item.get("occurredAt") or ""),
@@ -407,9 +424,16 @@ def _attempt_group(
         "source": source,
         "timestamp": timestamp,
         "scope": scope,
+        "state": RECENT_ATTEMPT_RECORDS if visible_window else RECENT_ATTEMPT_NO_RECORDS,
         "count": len(visible_window),
         "countComplete": not full,
         "resultCounts": _result_counts(visible_window),
+        "conceptAttribution": {
+            "state": "unknown",
+            "reason": SAME_THREAD_WRONG_IS_NOT_SAME_CONCEPT,
+            "source": CONCEPT_ATTRIBUTION_SOURCE,
+            "timestamp": timestamp,
+        },
         **bounded_records(
             visible_window, limit_chars, label, max_items=max_items
         ),
@@ -423,29 +447,33 @@ def recent_unit_attempts(
 
     Reads the same answer owner rows as the weakness projection, so a correct
     answer is no longer invisible simply because it produced no weakness row.
-    The attempt's answer text and the question's standard answer stay out.
+    Each item carries the question, the learner's own text, the read-time
+    verdict wording and the three-way hint state; the question's standard answer
+    is never read here.
     """
-    items: list[dict[str, object]] = []
     with closing(get_readonly_connection(db_path)) as conn:
         unit = storage_repositories.get_learning_unit(conn, learning_unit_id)
         revision = None if unit is None else unit["content_revision_id"]
+        refs: list[AttemptRef] = []
         for question in storage_repositories.list_questions(conn, learning_unit_id):
             for attempt in storage_repositories.list_answer_attempts(
                 conn, str(question["id"])
             ):
-                items.append(
-                    {
-                        "attemptId": str(attempt["id"]),
-                        "questionId": str(attempt["question_id"]),
-                        "documentId": document_id,
-                        "learningUnitId": learning_unit_id,
-                        "contentRevisionId": revision,
-                        "result": str(attempt["result"]),
-                        "occurredAt": attempt["created_at"],
-                        "source": LOCAL_ATTEMPT_SOURCE,
-                        "timestamp": attempt["created_at"],
-                    }
+                refs.append(
+                    AttemptRef(
+                        attempt_id=str(attempt["id"]),
+                        source=LOCAL_ATTEMPT_SOURCE,
+                        question_id=str(attempt["question_id"]),
+                        document_id=document_id,
+                        learning_unit_id=learning_unit_id,
+                        content_revision_id=revision,
+                        result=str(attempt["result"]),
+                        occurred_at=attempt["created_at"],
+                    )
                 )
+        items = recent_attempt_facts.collect_attempt_items(
+            conn, refs=refs, as_of=as_of
+        )
     return _attempt_group(
         items,
         source=LOCAL_ATTEMPT_SOURCE,
@@ -466,19 +494,19 @@ def recent_document_attempts(
     documents_truncated: bool = False,
 ) -> dict[str, object]:
     """Bounded Attempt outcomes across the document window (global scope)."""
-    items: list[dict[str, object]] = []
+    refs: list[AttemptRef] = []
     window_full = documents_truncated
     with closing(get_readonly_connection(db_path)) as conn:
         for document in documents:
             document_id = str(document.get("documentId") or "")
             if not document_id:
                 continue
-            refs = activity_repository.list_legacy_attempt_refs(
+            legacy = activity_repository.list_legacy_attempt_refs(
                 conn, document_id=document_id, limit=SNAPSHOT_READ_WINDOW
             )
-            if len(refs) >= SNAPSHOT_READ_WINDOW:
+            if len(legacy) >= SNAPSHOT_READ_WINDOW:
                 window_full = True
-            for ref in refs:
+            for ref in legacy:
                 observation = ref.get("observationRef")
                 evaluation = ref.get("systemEvaluation")
                 if not isinstance(observation, Mapping) or not isinstance(
@@ -486,19 +514,21 @@ def recent_document_attempts(
                 ):
                     continue
                 occurred = ref.get("occurredAt")
-                items.append(
-                    {
-                        "attemptId": observation.get("attemptId"),
-                        "questionId": observation.get("questionId"),
-                        "documentId": observation.get("documentId"),
-                        "learningUnitId": observation.get("learningUnitId"),
-                        "contentRevisionId": observation.get("contentRevisionId"),
-                        "result": evaluation.get("result"),
-                        "occurredAt": occurred,
-                        "source": GLOBAL_ATTEMPT_SOURCE,
-                        "timestamp": occurred or as_of,
-                    }
+                refs.append(
+                    AttemptRef(
+                        attempt_id=str(observation.get("attemptId") or ""),
+                        source=GLOBAL_ATTEMPT_SOURCE,
+                        question_id=observation.get("questionId"),
+                        document_id=observation.get("documentId"),
+                        learning_unit_id=observation.get("learningUnitId"),
+                        content_revision_id=observation.get("contentRevisionId"),
+                        result=evaluation.get("result"),
+                        occurred_at=occurred,
+                    )
                 )
+        items = recent_attempt_facts.collect_attempt_items(
+            conn, refs=refs, as_of=as_of
+        )
     return _attempt_group(
         items,
         source=GLOBAL_ATTEMPT_SOURCE,
@@ -713,6 +743,7 @@ __all__ = [
     "EXTERNAL_PRACTICE_SOURCE",
     "GLOBAL_ATTEMPT_SOURCE",
     "LOCAL_ATTEMPT_SOURCE",
+    "CONCEPT_ATTRIBUTION_SOURCE",
     "MAX_ACTIVE_STEM_CHARS",
     "MAX_EXTERNAL_PRACTICE_CHARS",
     "MAX_EXTERNAL_PRACTICE_ITEMS",
@@ -725,7 +756,10 @@ __all__ = [
     "MAX_SNAPSHOT_REVIEW_CHARS",
     "MAX_SNAPSHOT_WEAKNESS_CHARS",
     "NOT_PROVIDED",
+    "RECENT_ATTEMPT_NO_RECORDS",
+    "RECENT_ATTEMPT_RECORDS",
     "RECENT_ATTEMPT_RESULTS",
+    "SAME_THREAD_WRONG_IS_NOT_SAME_CONCEPT",
     "SNAPSHOT_READ_WINDOW",
     "STEM_TRUNCATION_MARK",
     "THREAD_DUE_SOURCE",

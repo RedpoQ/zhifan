@@ -324,6 +324,8 @@ def test_open_challenge_never_sends_standard_answer_into_the_model_input(
 def test_selected_unit_projects_both_correct_and_wrong_attempts(
     tmp_path: Path,
 ) -> None:
+    """Both outcomes are visible with the question and the learner's own text; the
+    stored Question answer/explanation columns are not projected (#800)."""
     db_path = tmp_path / "attempts.sqlite3"
     init_database(db_path)
     units = recall_fixtures.seed_document(db_path, unit_count=1)
@@ -357,7 +359,11 @@ def test_selected_unit_projects_both_correct_and_wrong_attempts(
     assert state["observed"]["weaknesses"]["count"] == 1
     scorer_results = state["system_judged"]["scorerResults"]["items"]
     assert [item["result"] for item in scorer_results] == ["wrong"]
-    assert "正确" not in json.dumps(recent, ensure_ascii=False)
+    assert all(
+        "answer" not in item and "explanation" not in item
+        for item in recent["items"]
+    )
+    assert {item["userAnswer"] for item in recent["items"]} == {"正确", "错误"}
 
 
 def test_attempts_without_a_selected_unit_are_not_provided(tmp_path: Path) -> None:
