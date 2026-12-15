@@ -14,6 +14,8 @@
 import { verdictWordingOf } from '@/lib/verdict-labels'
 import type { ReactNode } from 'react'
 
+import { MarkdownText } from '@/components/ui/markdown-text'
+
 import { MicroBlank, StepCard } from './local-learning'
 
 import type { OpenUIAnswer, OpenUILocalAction } from '@/lib/workspace/openui/actions'
@@ -181,53 +183,15 @@ export function OpenUIBlock({ node, state, practice, handlers, documentNodes }: 
 // ---------------------------------------------------------------------------
 
 /**
- * 说明文字：只做段落与 `- ` 列表的结构化，**不解析行内格式、HTML 或链接**。
- * 因此模型写的 `http://…` 只会显示为文本，不会变成可点击链接。
+ * 说明文字：复用共享的只读 Markdown 渲染（段落、列表、行内加粗与行内代码），
+ * **不解析 HTML 或链接**，因此模型写的 `http://…` 只会显示为文本。
  */
 function MarkdownBlock({ node }: { node: OpenUINormalizedNode }) {
   const text = textProp(node, 'text') ?? ''
-  const blocks: ({ kind: 'paragraph'; lines: string[] } | { kind: 'list'; items: string[] })[] = []
-
-  for (const line of text.split(/\r?\n/)) {
-    const bullet = /^\s*[-*]\s+(.*)$/.exec(line)
-    const last = blocks[blocks.length - 1]
-
-    if (bullet) {
-      const item = bullet[1].trim()
-      if (!item) continue
-      if (last && last.kind === 'list') last.items.push(item)
-      else blocks.push({ kind: 'list', items: [item] })
-      continue
-    }
-
-    if (line.trim().length === 0) {
-      if (last && last.kind === 'paragraph') blocks.push({ kind: 'paragraph', lines: [] })
-      continue
-    }
-
-    if (last && last.kind === 'paragraph') last.lines.push(line)
-    else blocks.push({ kind: 'paragraph', lines: [line] })
-  }
 
   return (
     <Block node={node}>
-      <div className="space-y-2 text-sm leading-7 text-[var(--ink)]">
-        {blocks.map((block, index) =>
-          block.kind === 'list' ? (
-            <ul key={index} className="list-disc space-y-1 pl-5">
-              {block.items.map((item, itemIndex) => (
-                <li key={itemIndex} className="break-words">
-                  {item}
-                </li>
-              ))}
-            </ul>
-          ) : block.lines.length > 0 ? (
-            <p key={index} className="whitespace-pre-wrap break-words">
-              {block.lines.join('\n')}
-            </p>
-          ) : null,
-        )}
-      </div>
+      <MarkdownText text={text} />
     </Block>
   )
 }

@@ -86,29 +86,29 @@ function claimConclusion(profile: ObjectiveClaimProfile): {
     return {
       key: 'no_instrument',
       label: '无仪器',
-      detail: `${NO_EXECUTABLE_INSTRUMENT}：这个目标版本没有可执行的仪器，所以没有任何可判定的观测。`,
+      detail: '这个目标版本没有可用的检查方式，所以还没有可判定的结果。',
     }
   }
   if (profile.supported && profile.contested) {
     return {
       key: 'both',
       label: '支持与反对并存',
-      detail: '至少一次作答支持该判据，另一次反对它；两条都是各自的 Attempt，互不覆盖。',
+      detail: '至少一次作答满足要求，另一次没有满足；两次作答都各自保留，互不覆盖。',
     }
   }
   if (profile.supported) {
-    return { key: 'supported', label: '支持', detail: '至少一次作答在冻结判据下满足条件。' }
+    return { key: 'supported', label: '支持', detail: '至少一次作答满足已经写下的要求。' }
   }
   if (profile.contested) {
-    return { key: 'contested', label: '反对', detail: '至少一次作答在冻结判据下不满足条件。' }
+    return { key: 'contested', label: '反对', detail: '至少一次作答没有满足已经写下的要求。' }
   }
   return {
     key: 'unjudgeable',
     label: '不可判',
     detail:
       profile.coverageStatus === 'unobserved'
-        ? '已声明维度尚未被观测：还没有可判定的贡献。'
-        : '这份目标版本没有产出可判定的贡献。',
+        ? '还没有可判断的作答。'
+        : '这个目标版本还没有可判断的作答结果。',
   }
 }
 
@@ -229,7 +229,7 @@ export function ThreadObjectiveSection({
       .map((text, index) => ({ id: `r${index + 1}`, acceptedTexts: [text.trim()] }))
       .filter((element) => element.acceptedTexts[0])
     if (!trimmedAction || !trimmedContent || elements.length === 0) {
-      setSealError({ code: null, message: '动作、目标内容与至少一条判据文本都要填写。' })
+      setSealError({ code: null, message: '请填好你要做什么、要掌握的内容，以及至少一个完整答案。' })
       return
     }
     const signature = JSON.stringify({
@@ -281,7 +281,7 @@ export function ThreadObjectiveSection({
       } catch (reason: unknown) {
         setSealError({
           code: reason instanceof ObjectiveApiError ? reason.code : null,
-          message: describeError(reason, '密封能力目标失败'),
+          message: describeError(reason, '保存能力目标失败'),
         })
       } finally {
         setSealing(false)
@@ -393,8 +393,8 @@ export function ThreadObjectiveSection({
           能力目标
         </h2>
         <p className="text-xs leading-relaxed text-[var(--secondary)]">
-          这条路不需要资料：先写下这次要练成的能力，密封成不可变的目标版本，再用一件只会考
-          该判据的仪器作答。证据只来自真实作答，不来自讲解或模型判断。
+          这条路不需要资料：先写下这次要练成的能力，保存成一个不会自动改变的版本，再按要求
+          作答。判断只来自你的真实作答，不来自讲解或模型判断。
         </p>
       </header>
 
@@ -414,7 +414,7 @@ export function ThreadObjectiveSection({
         <form onSubmit={handleSeal} className="space-y-3">
           <div className="space-y-1">
             <label htmlFor="objective-action" className="block text-xs font-medium text-[var(--secondary)]">
-              动作
+              你要做什么
             </label>
             <input
               id="objective-action"
@@ -426,13 +426,13 @@ export function ThreadObjectiveSection({
               className="w-full rounded-control border border-[var(--field-border)] bg-[var(--paper)] px-3 py-2 text-sm text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
             />
             <p className="text-xs text-[var(--muted)]">
-              动作与判据能否被执行由后端判定：不支持的写法会带着具体理由被拒绝，不会带病落库。
+              如果写法暂时无法检查，系统会说明具体原因，不会保存不合要求的目标。
             </p>
           </div>
 
           <div className="space-y-1">
             <label htmlFor="objective-content" className="block text-xs font-medium text-[var(--secondary)]">
-              目标内容
+              要掌握的内容
             </label>
             <input
               id="objective-content"
@@ -446,7 +446,7 @@ export function ThreadObjectiveSection({
           </div>
 
           <fieldset className="space-y-2">
-            <legend className={`${SUBSECTION_TITLE} pb-1`}>判据文本（每条一个完整答案）</legend>
+            <legend className={`${SUBSECTION_TITLE} pb-1`}>完整答案（每条写一个完整答案）</legend>
             {criterionTexts.map((text, index) => (
               <div key={index} className="flex items-start gap-2">
                 <div className="min-w-0 flex-1">
@@ -454,7 +454,7 @@ export function ThreadObjectiveSection({
                     htmlFor={`objective-criterion-${index + 1}`}
                     className="block text-xs font-medium text-[var(--secondary)]"
                   >
-                    判据文本 {index + 1}
+                    完整答案 {index + 1}
                   </label>
                   <input
                     id={`objective-criterion-${index + 1}`}
@@ -469,7 +469,7 @@ export function ThreadObjectiveSection({
                   type="button"
                   variant="ghost"
                   className="mt-5 h-9 min-h-0 shrink-0 px-2 text-xs"
-                  aria-label={`删除判据文本 ${index + 1}`}
+                  aria-label={`删除答案 ${index + 1}`}
                   onClick={() => removeCriterionText(index)}
                 >
                   删除
@@ -483,12 +483,12 @@ export function ThreadObjectiveSection({
               className="h-8 min-h-0 shrink-0 px-3 text-xs"
               onClick={addCriterionText}
             >
-              再加一条判据
+              再加一个答案
             </Button>
           </fieldset>
 
           <p className="rounded-control bg-[var(--surface-soft)] px-3 py-2 text-xs leading-relaxed text-[var(--secondary)]">
-            作答条件（应用交付条件，不可编辑）：提交前不暴露来源，也不提供辅助。
+            作答时：提交前看不到来源，也没有辅助。
           </p>
 
           {sealError && (
@@ -498,7 +498,7 @@ export function ThreadObjectiveSection({
               data-objective-error-code={sealError.code ?? ''}
               className="text-xs text-[var(--error-text)]"
             >
-              密封失败{sealError.code ? `（${sealError.code}）` : ''}：{sealError.message}
+              没能保存这次能力目标{sealError.code ? `（${sealError.code}）` : ''}：{sealError.message}
             </p>
           )}
 
@@ -510,7 +510,7 @@ export function ThreadObjectiveSection({
               className="h-9 min-h-0 shrink-0 whitespace-nowrap px-4 text-xs"
               disabled={sealing}
             >
-              {sealing ? '密封中…' : '密封能力目标'}
+              {sealing ? '保存中…' : '保存能力目标'}
             </Button>
           </div>
         </form>
@@ -523,7 +523,7 @@ export function ThreadObjectiveSection({
               目标版本 {version.id}
             </p>
             <p>
-              动作「{version.actionText}」· 内容「{version.contentText}」· 判据 {criterionCount} 条
+              练习「{version.actionText}」· 内容「{version.contentText}」· 完整答案 {criterionCount} 条
             </p>
             <p>
               来源：{version.grounding?.sourceMode === 'no_material' ? '无资料（no_material）' : version.grounding?.sourceMode ?? '未知'}
@@ -565,7 +565,7 @@ export function ThreadObjectiveSection({
                 <p className="font-mono text-[11px] text-[var(--error-text)]">{instrument.code}</p>
                 <p className="text-[var(--ink)]">原因：{instrument.reason ?? '后端未给出原因'}</p>
                 <p className="text-[var(--secondary)]">
-                  这个目标版本没有生成任何仪器，也没有写入任何题目：判据不可执行时后端拒绝而不是降级。
+                  这个目标版本没有生成任何题目，也没有写入任何记录：无法检查时会直接说明原因，而不是降低要求。
                 </p>
               </div>
             )}
@@ -588,7 +588,7 @@ export function ThreadObjectiveSection({
                   htmlFor="objective-answer"
                   className="block text-xs font-medium text-[var(--secondary)]"
                 >
-                  你的回答（提交一次就是一条 Attempt）
+                  你的回答（每提交一次记一次作答）
                 </label>
                 <textarea
                   id="objective-answer"
@@ -596,7 +596,7 @@ export function ThreadObjectiveSection({
                   rows={2}
                   value={answerText}
                   onChange={(event) => setAnswerText(event.target.value)}
-                  placeholder="按判据要求的完整答案作答，不要释义。"
+                  placeholder="按上面的完整答案作答，不要只写关键词。"
                   className="w-full rounded-control border border-[var(--field-border)] bg-[var(--paper)] p-2 text-sm text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
                 />
                 {answerError && (
@@ -691,7 +691,7 @@ export function ThreadObjectiveSection({
 
                 {evidence.records.length === 0 ? (
                   <p className="text-xs text-[var(--secondary)]">
-                    这个版本还没有任何作答记录：账本为空是因为没有 Attempt，不是判定失败。
+                    这个版本还没有任何作答记录：还没有提交过答案。
                   </p>
                 ) : (
                   <ul className="space-y-1">
@@ -708,7 +708,7 @@ export function ThreadObjectiveSection({
                         </span>
                         <span className="ml-2 font-mono text-[11px]">{record.attemptId}</span>
                         <span className="block">
-                          判据：{record.criterionResult} · 条件：{record.conditionStatus} · 映射：
+                          结果：{record.criterionResult} · 条件：{record.conditionStatus} · 对应：
                           {record.mappingStatus}
                         </span>
                         {record.reasonCodes.length > 0 && (

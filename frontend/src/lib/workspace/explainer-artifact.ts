@@ -8,7 +8,7 @@
  * 边界：
  * - 不重新校验后端的 HTML 白名单（`validate_interactive_html` 是服务端事实）；
  *   这里只保证“要不要把它放进 iframe 由字段类型决定”，不做第二套合法性判定；
- * - 不做 markdown / HTML 的二次解析：`summaryMarkdown` 只作为纯文本兜底显示；
+ * - 不做 HTML 的二次解析：`summaryMarkdown` 与 fallback 文本交给只读 Markdown 渲染；
  * - 不推断学习结论。讲解是内容，不是掌握度判定。
  */
 
@@ -73,6 +73,36 @@ function decodeFallbackBlocks(value: unknown): { kind: string; text: string }[] 
 }
 
 /**
+ * 只用于判断两个块是不是同一段话：忽略行内 Markdown 标记、列表前缀与多余
+ * 空白，避免同一段正文因为包装或缩进不同而在两个位置各显示一次。
+ */
+function comparableBlockText(value: string): string {
+  return value
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/\r\n/g, '\n')
+    .split('\n')
+    .map((line) => line.replace(/^\s*(?:[-*+]|\d+[.)])\s+/, '').replace(/[ \t]+/g, ' ').trim())
+    .filter(Boolean)
+    .join('\n')
+    .trim()
+}
+
+/**
+ * 去掉与 `summaryMarkdown` 同文的 fallback 块：后端把 summary 也写进第一个
+ * fallback 块，旧缓存里还可能带不同的 Markdown 包装或缩进；两个视图都先显示
+ * summary 再显示 blocks，不去重就会同一段话出现两次。
+ */
+export function dropSummaryDuplicates<T extends { kind: string; text: string }>(
+  summaryMarkdown: string,
+  blocks: T[],
+): T[] {
+  const summaryKey = comparableBlockText(summaryMarkdown)
+  if (!summaryKey) return blocks
+  return blocks.filter((block) => comparableBlockText(block.text) !== summaryKey)
+}
+
+/**
  * 解码一次 artifact 读取。
  *
  * `static_card` 与 `interactive` 走同一条路径：区别只是有没有 `html`。缺少
@@ -104,9 +134,9 @@ export function decodeExplainerArtifact(raw: unknown): ExplainerDecodeResult {
   const summaryMarkdown = text(document.summaryMarkdown)
   // 服务端把 summary 也写进第一个 block，好让 fallbackBlocks 脱离 iframe 也能独立读；
   // 两个视图都先渲染 summary 再渲染 blocks，原样收下就会同一段话出现两次。
-  const summaryKey = summaryMarkdown.trim()
-  const fallbackBlocks = decodeFallbackBlocks(document.fallbackBlocks).filter(
-    (block) => !(block.kind === 'markdown' && summaryKey !== '' && block.text === summaryKey),
+  const fallbackBlocks = dropSummaryDuplicates(
+    summaryMarkdown,
+    decodeFallbackBlocks(document.fallbackBlocks),
   )
   if (!html.trim() && !summaryMarkdown.trim() && fallbackBlocks.length === 0) {
     // 三者都没有 = 真的没有内容可显示；不要渲染一个空 iframe 冒充讲解。
