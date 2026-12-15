@@ -188,6 +188,29 @@ def get_external_learning_record(
     ).fetchone()
 
 
+def list_external_learning_records(
+    conn: sqlite3.Connection, *, limit: int
+) -> list[sqlite3.Row]:
+    """Newest reported external records first, with a caller-owned row window."""
+    return list(
+        conn.execute(
+            """
+            SELECT * FROM external_learning_records
+            ORDER BY reported_at DESC, rowid DESC
+            LIMIT ?;
+            """,
+            (limit,),
+        ).fetchall()
+    )
+
+
+def count_external_learning_records(conn: sqlite3.Connection) -> int:
+    row = conn.execute(
+        "SELECT COUNT(*) FROM external_learning_records;"
+    ).fetchone()
+    return int(row[0]) if row is not None else 0
+
+
 def find_external_record_by_dedupe_key(
     conn: sqlite3.Connection, dedupe_key: str
 ) -> sqlite3.Row | None:

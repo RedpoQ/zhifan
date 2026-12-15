@@ -40,8 +40,11 @@ from app.services import (
 )
 from app.services.agent import thread_submission
 from app.services.hint_state_projection import review_hint_state
-from app.storage import get_readonly_connection
-from app.storage import repositories as storage_repositories
+from app.storage import (
+    activity_repository,
+    get_readonly_connection,
+    repositories as storage_repositories,
+)
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from app.services.agent.learning_context import (
@@ -75,6 +78,16 @@ ACTIVE_CHALLENGE_SOURCE = (
 )
 MAX_ACTIVE_STEM_CHARS = thread_submission.MAX_SUBMISSION_PROMPT_CHARS
 STEM_TRUNCATION_MARK = thread_submission.PROMPT_TRUNCATION_MARK
+RECENT_ATTEMPT_RESULTS = ("correct", "partial", "wrong", "unknown")
+MAX_RECENT_ATTEMPT_CHARS = 1200
+MAX_RECENT_ATTEMPT_ITEMS = 5
+MAX_EXTERNAL_PRACTICE_CHARS = 700
+MAX_EXTERNAL_PRACTICE_ITEMS = 3
+LOCAL_ATTEMPT_SOURCE = "storage.repositories.list_answer_attempts"
+GLOBAL_ATTEMPT_SOURCE = "storage.activity_repository.list_legacy_attempt_refs"
+EXTERNAL_PRACTICE_SOURCE = (
+    "storage.activity_repository.list_external_learning_records"
+)
 
 
 def bounded_mapping(
@@ -329,6 +342,20 @@ def resolve_learning_state(
                 max_items=3,
             ),
         }
+    if material is None:
+        observed["recentAttempts"] = {
+            "source": LOCAL_ATTEMPT_SOURCE,
+            "timestamp": now,
+            "state": NOT_PROVIDED,
+            "reason": "requires_selected_learning_unit",
+        }
+    else:
+        observed["recentAttempts"] = recent_unit_attempts(
+            db_path=db_path,
+            document_id=material.document_id,
+            learning_unit_id=material.learning_unit_id,
+            as_of=now,
+        )
     if scorer_results:
         system_judged_facts["scorerResults"] = _bounded_records(
             scorer_results,
@@ -345,6 +372,186 @@ def resolve_learning_state(
 
 
 WEAKNESS_SOURCE = "storage.repositories.list_current_weakness_items"
+
+
+def _result_counts(items: list[dict[str, object]]) -> dict[str, int]:
+    counts = dict.fromkeys(RECENT_ATTEMPT_RESULTS, 0)
+    for item in items:
+        result = item.get("result")
+        if isinstance(result, str) and result in counts:
+            counts[result] += 1
+    return counts
+
+
+def _attempt_group(
+    items: list[dict[str, object]],
+    *,
+    source: str,
+    timestamp: str,
+    scope: str,
+    window_full: bool,
+    limit_chars: int,
+    label: str,
+    max_items: int,
+) -> dict[str, object]:
+    items.sort(
+        key=lambda item: (
+            str(item.get("occurredAt") or ""),
+            str(item.get("attemptId") or ""),
+        ),
+        reverse=True,
+    )
+    visible_window = items[:SNAPSHOT_READ_WINDOW]
+    full = window_full or len(items) > SNAPSHOT_READ_WINDOW
+    return {
+        "source": source,
+        "timestamp": timestamp,
+        "scope": scope,
+        "count": len(visible_window),
+        "countComplete": not full,
+        "resultCounts": _result_counts(visible_window),
+        **bounded_records(
+            visible_window, limit_chars, label, max_items=max_items
+        ),
+    }
+
+
+def recent_unit_attempts(
+    *, db_path: Path | str, document_id: str, learning_unit_id: str, as_of: str
+) -> dict[str, object]:
+    """Both correct and wrong Attempt outcomes of one selected unit.
+
+    Reads the same answer owner rows as the weakness projection, so a correct
+    answer is no longer invisible simply because it produced no weakness row.
+    The attempt's answer text and the question's standard answer stay out.
+    """
+    items: list[dict[str, object]] = []
+    with closing(get_readonly_connection(db_path)) as conn:
+        unit = storage_repositories.get_learning_unit(conn, learning_unit_id)
+        revision = None if unit is None else unit["content_revision_id"]
+        for question in storage_repositories.list_questions(conn, learning_unit_id):
+            for attempt in storage_repositories.list_answer_attempts(
+                conn, str(question["id"])
+            ):
+                items.append(
+                    {
+                        "attemptId": str(attempt["id"]),
+                        "questionId": str(attempt["question_id"]),
+                        "documentId": document_id,
+                        "learningUnitId": learning_unit_id,
+                        "contentRevisionId": revision,
+                        "result": str(attempt["result"]),
+                        "occurredAt": attempt["created_at"],
+                        "source": LOCAL_ATTEMPT_SOURCE,
+                        "timestamp": attempt["created_at"],
+                    }
+                )
+    return _attempt_group(
+        items,
+        source=LOCAL_ATTEMPT_SOURCE,
+        timestamp=as_of,
+        scope="selected learning unit",
+        window_full=False,
+        limit_chars=MAX_RECENT_ATTEMPT_CHARS,
+        label="近期作答",
+        max_items=MAX_RECENT_ATTEMPT_ITEMS,
+    )
+
+
+def recent_document_attempts(
+    *,
+    db_path: Path | str,
+    documents: list[dict[str, object]],
+    as_of: str,
+    documents_truncated: bool = False,
+) -> dict[str, object]:
+    """Bounded Attempt outcomes across the document window (global scope)."""
+    items: list[dict[str, object]] = []
+    window_full = documents_truncated
+    with closing(get_readonly_connection(db_path)) as conn:
+        for document in documents:
+            document_id = str(document.get("documentId") or "")
+            if not document_id:
+                continue
+            refs = activity_repository.list_legacy_attempt_refs(
+                conn, document_id=document_id, limit=SNAPSHOT_READ_WINDOW
+            )
+            if len(refs) >= SNAPSHOT_READ_WINDOW:
+                window_full = True
+            for ref in refs:
+                observation = ref.get("observationRef")
+                evaluation = ref.get("systemEvaluation")
+                if not isinstance(observation, Mapping) or not isinstance(
+                    evaluation, Mapping
+                ):
+                    continue
+                occurred = ref.get("occurredAt")
+                items.append(
+                    {
+                        "attemptId": observation.get("attemptId"),
+                        "questionId": observation.get("questionId"),
+                        "documentId": observation.get("documentId"),
+                        "learningUnitId": observation.get("learningUnitId"),
+                        "contentRevisionId": observation.get("contentRevisionId"),
+                        "result": evaluation.get("result"),
+                        "occurredAt": occurred,
+                        "source": GLOBAL_ATTEMPT_SOURCE,
+                        "timestamp": occurred or as_of,
+                    }
+                )
+    return _attempt_group(
+        items,
+        source=GLOBAL_ATTEMPT_SOURCE,
+        timestamp=as_of,
+        scope="all documents",
+        window_full=window_full,
+        limit_chars=MAX_RECENT_ATTEMPT_CHARS,
+        label="近期作答",
+        max_items=MAX_RECENT_ATTEMPT_ITEMS,
+    )
+
+
+def external_practice_group(
+    *, db_path: Path | str, as_of: str
+) -> dict[str, object]:
+    """Bounded user-reported external practice, never formal evidence."""
+    with closing(get_readonly_connection(db_path)) as conn:
+        rows = activity_repository.list_external_learning_records(
+            conn, limit=SNAPSHOT_READ_WINDOW
+        )
+        total = activity_repository.count_external_learning_records(conn)
+    items: list[dict[str, object]] = []
+    for row in rows:
+        raw = str(row["raw_text"] or "")
+        items.append(
+            {
+                "recordId": row["id"],
+                "summary": raw[:180],
+                "summaryTruncated": len(raw) > 180,
+                "occurredOn": row["occurred_on"],
+                "reportedAt": row["reported_at"],
+                "platform": row["platform"],
+                "sourceType": "user_report",
+                "verification": "not_verified",
+                "source": EXTERNAL_PRACTICE_SOURCE,
+                "timestamp": row["reported_at"] or row["created_at"] or as_of,
+            }
+        )
+    window_full = total > len(rows)
+    return {
+        "source": EXTERNAL_PRACTICE_SOURCE,
+        "timestamp": as_of,
+        "scope": "external learning records (user reported)",
+        "count": total,
+        "countComplete": not window_full,
+        "windowFull": window_full,
+        **bounded_records(
+            items,
+            MAX_EXTERNAL_PRACTICE_CHARS,
+            "外部实践记录",
+            max_items=MAX_EXTERNAL_PRACTICE_ITEMS,
+        ),
+    }
 
 
 def thread_due(thread: ThreadContext | None, *, now: str) -> dict[str, object]:
@@ -503,7 +710,14 @@ __all__ = [
     "ACTIVE_CHALLENGE_SOURCE",
     "DEFAULT_MAX_ITEMS",
     "DUE_NOT_PROVIDED_REASON",
+    "EXTERNAL_PRACTICE_SOURCE",
+    "GLOBAL_ATTEMPT_SOURCE",
+    "LOCAL_ATTEMPT_SOURCE",
     "MAX_ACTIVE_STEM_CHARS",
+    "MAX_EXTERNAL_PRACTICE_CHARS",
+    "MAX_EXTERNAL_PRACTICE_ITEMS",
+    "MAX_RECENT_ATTEMPT_CHARS",
+    "MAX_RECENT_ATTEMPT_ITEMS",
     "MAX_SNAPSHOT_GOAL_CHARS",
     "MAX_SNAPSHOT_ITEMS",
     "MAX_SNAPSHOT_JUDGMENT_CHARS",
@@ -511,6 +725,7 @@ __all__ = [
     "MAX_SNAPSHOT_REVIEW_CHARS",
     "MAX_SNAPSHOT_WEAKNESS_CHARS",
     "NOT_PROVIDED",
+    "RECENT_ATTEMPT_RESULTS",
     "SNAPSHOT_READ_WINDOW",
     "STEM_TRUNCATION_MARK",
     "THREAD_DUE_SOURCE",
@@ -519,6 +734,9 @@ __all__ = [
     "active_challenge",
     "bounded_mapping",
     "bounded_records",
+    "external_practice_group",
+    "recent_document_attempts",
+    "recent_unit_attempts",
     "resolve_learning_state",
     "thread_due",
     "unit_weaknesses",
