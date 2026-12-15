@@ -105,12 +105,14 @@ def _challenge_shape_example() -> str:
     )
 
 
-class ChallengeInsufficientBasis(LLMResponseError):
+class ChallengeInsufficientBasis(Exception):
     """The model stated it cannot ask a grounded question from this record.
 
-    A distinct type because it is a *finding*, not a transport or format failure:
-    the call worked, the record simply does not support a question yet. Callers
-    map it to the existing generation-failure vocabulary and persist nothing.
+    Deliberately *not* an ``LLMClientError``: nothing failed. The call returned a
+    well-formed structured answer that says the record does not support a
+    question yet, so it must not enter the provider-failure domain (whose closed
+    class list is a gate) and must not be reported as a model failure. Callers map
+    it to the existing generation-failure vocabulary and persist nothing.
     """
 
     def __init__(self, reason: str) -> None:
