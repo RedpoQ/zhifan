@@ -17,7 +17,7 @@ Three demo shapes, one renderer set:
 * ``steps`` — the paging panel: a native range plus a text panel per step. This
   is the shape for pure definitions and two-definition comparisons, and it is
   what every explainer stored before this change looks like.
-* ``mechanism`` — a message/state diagram: 2..4 participants become vertical
+* ``mechanism`` — a message/state diagram: 2..5 participants become vertical
   lifelines, each message becomes an arrow with a label, the slider runs
   ``0..N`` and reveals messages one at a time while the per-participant state
   follows ``states[].after``; ``verdicts`` render as the current judgement. The
@@ -343,6 +343,7 @@ def render_param_html(
 # cannot read the CSS custom properties, so the same palette is spelled twice.
 _SVG_WIDTH = 720
 _SVG_MARGIN = 84
+_FIVE_LANE_MARGIN = 70
 _MSG_ROW = 58
 _HEADER_TOP = 6
 _HEADER_HEIGHT = 34
@@ -355,10 +356,11 @@ _BORDER = "#e4e2dd"
 
 
 def _lane_x(index: int, count: int) -> int:
-    if count <= 1:  # pragma: no cover - the contract requires 2..4 participants
+    if count <= 1:
         return _SVG_WIDTH // 2
-    span = _SVG_WIDTH - 2 * _SVG_MARGIN
-    return _SVG_MARGIN + round(span * index / (count - 1))
+    margin = _FIVE_LANE_MARGIN if count == 5 else _SVG_MARGIN
+    span = _SVG_WIDTH - 2 * margin
+    return margin + round(span * index / (count - 1))
 
 
 def _arrow(from_x: int, to_x: int, y: int) -> str:

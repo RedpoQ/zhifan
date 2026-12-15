@@ -57,7 +57,7 @@ DEMO_CAPABILITY_VERSION = 3
 #: Mechanism bounds. Deliberately small: a diagram the user can follow, and a
 #: template whose geometry is a pure function of the data.
 _MIN_PARTICIPANTS = 2
-_MAX_PARTICIPANTS = 4
+_MAX_PARTICIPANTS = 5
 _MIN_MESSAGES = 2
 _MAX_MESSAGES = 8
 _MAX_STATES = 8
@@ -111,7 +111,7 @@ DEMO_CONTRACT_PROMPT = (
     '{"after": 3, "values": {"client": "ESTABLISHED", "server": "ESTABLISHED"}}],'
     ' "verdicts": [{"after": 0, "text": "握手要同步初始序列号并确认双向可收发", "tone": "ok"}, '
     '{"after": 3, "text": "三步完成，双向通道才可用", "tone": "warn"}]}。'
-    "mechanism 边界：participants 2..4 个（id 用字母、数字、下划线或短横线，<=16 个字符；name<=24；sub<=32）；"
+    "mechanism 边界：participants 2..5 个（id 用字母、数字、下划线或短横线，<=16 个字符；name<=24；sub<=32）；"
     "messages 2..8 条（from/to 必须是参与者 id；label<=60；note<=160）；"
     "states 1..8 条（after 是「前 after 条报文之后」，取 1..报文条数；values 的键必须是参与者 id，值<=20 字）；"
     "verdicts 0..4 条（after 取 0..报文条数，0 是起点说明；text<=240；tone 只能是 ok 或 warn）。"
