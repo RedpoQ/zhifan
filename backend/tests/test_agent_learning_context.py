@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from app.services import goal_intent_service
+from app.services import activity_service, goal_intent_service, goal_progress_service
 from app.services.agent import learning_context, learning_state_projection, prompt
 from app.storage.database import init_database
 
@@ -21,6 +21,44 @@ def _goal_db(tmp_path: Path, *, goal_id: str = "goal-context-test", criteria: st
         completion_criteria=criteria,
     )
     return db_path
+
+
+def test_activity_and_self_report_are_separate_from_formal_evidence(
+    tmp_path: Path,
+) -> None:
+    db_path = _goal_db(tmp_path)
+    activity = activity_service.start_activity(
+        activity_kind="reading",
+        title="阅读资料",
+        goal_ids=["goal-context-test"],
+        db_path=db_path,
+    )
+    activity_service.record_external_learning(
+        raw_text="自评：读懂了，感觉掌握了。",
+        dedupe_key="self-report-separation",
+        occurred_on="2026-01-01",
+        activity_id=activity["id"],
+        db_path=db_path,
+    )
+
+    state = learning_context.resolve_learning_context(
+        db_path=db_path,
+        goal_id="goal-context-test",
+        snapshot_at="2026-01-02T00:00:00+00:00",
+    ).learning_state
+    assert state is not None
+
+    assert state["observed"]["activityCompletion"]["activities"] == 1
+    assert state["system_judged"]["evidenceConclusion"]["status"] == "not_established"
+    assert "activities" not in state["system_judged"]
+    assert "selfReport" not in state["system_judged"]
+
+    progress = goal_progress_service.read_goal_progress(
+        "goal-context-test", db_path=db_path
+    )["progress"]
+    assert progress["selfReport"]["records"] == 1
+    assert progress["selfReport"]["verification"] == "not_verified"
+    assert progress["evidenceConclusion"]["status"] == "not_established"
 
 
 def test_snapshot_separates_evidence_and_preserves_unknown(tmp_path: Path) -> None:

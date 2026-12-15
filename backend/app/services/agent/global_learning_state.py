@@ -38,6 +38,8 @@ from app.services.agent.learning_state_projection import (
     WEAKNESS_SOURCE,
     bounded_mapping,
     bounded_records,
+    external_practice_group,
+    recent_document_attempts,
     thread_due,
     weakness_summary,
 )
@@ -169,6 +171,23 @@ def resolve_global_learning_state(
     threads_full = len(thread_rows) >= SNAPSHOT_READ_WINDOW or bool(
         thread_page.get("nextCursor") if isinstance(thread_page, Mapping) else False
     )
+    thread_due_rows: list[dict[str, object]] = []
+    for row in thread_rows:
+        if not isinstance(row, Mapping):
+            continue
+        due_count = row.get("dueReviewCount")
+        if isinstance(due_count, bool) or not isinstance(due_count, int):
+            continue
+        thread_due_rows.append(
+            {
+                "threadId": row.get("id"),
+                "title": row.get("title"),
+                "dueReviewCount": due_count,
+                "nextDueAt": row.get("nextDueAt"),
+                "source": GLOBAL_THREADS_SOURCE,
+                "timestamp": row.get("updatedAt") or row.get("createdAt") or now,
+            }
+        )
 
     sessions = review_session_service.list_sessions(
         db_path=db_path, limit=SNAPSHOT_READ_WINDOW
@@ -366,6 +385,27 @@ def resolve_global_learning_state(
             "state": NOT_PROVIDED,
             "reason": "requires_study_thread",
         },
+        "reviewPressure": {
+            "source": "study_thread_service.list_threads (due_review_for_thread)",
+            "timestamp": now,
+            "scope": "per-thread due answers; no cross-thread calendar",
+            "windowFull": threads_full,
+            **bounded_records(
+                thread_due_rows,
+                400,
+                "线程复习到期",
+                max_items=3,
+            ),
+        },
+        "recentAttempts": recent_document_attempts(
+            db_path=db_path,
+            documents=docs_window,
+            as_of=now,
+            documents_truncated=len(documents) > len(docs_window),
+        ),
+        "externalPractice": external_practice_group(
+            db_path=db_path, as_of=now
+        ),
         "relatedNotes": {
             "source": "note_service.list_notes",
             "timestamp": now,

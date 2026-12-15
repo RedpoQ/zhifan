@@ -25,8 +25,14 @@ from pathlib import Path
 
 import pytest
 
-from app.services import fsrs_card_service, study_thread_bundle, study_thread_service
-from app.services.agent import learning_context
+from app.services import (
+    fsrs_card_service,
+    note_service,
+    study_thread_bundle,
+    study_thread_service,
+)
+from app.services.agent import learning_context, prompt
+from app.services.answer_service import submit_answer
 from app.services.study_thread_due_review import due_review_for_thread
 from app.storage import (
     database,
@@ -37,6 +43,7 @@ from app.storage import (
 )
 from app.storage.repositories import insert_question
 from app.storage.study_thread_repository import get_thread
+from tests.support import memory_recall_fixtures as recall_fixtures
 
 AS_OF = "2026-01-02T00:00:00+00:00"
 DOCUMENT_ID = "doc-coach-current"
@@ -288,3 +295,139 @@ def test_a_thread_without_an_open_challenge_says_so_instead_of_guessing(
     thread = _thread(db_path, key="coach-current-no-challenge")
 
     assert _state(db_path, thread["id"])["observed"]["activeChallenge"] is None
+
+def test_open_challenge_never_sends_standard_answer_into_the_model_input(
+    db_path: Path,
+) -> None:
+    thread = _thread(db_path, key="coach-current-answer-leak")
+    study_thread_service.start_challenge(
+        thread["id"],
+        db_path=db_path,
+        idempotency_key="coach-current-answer-leak-start",
+        expected_thread_revision=thread["revision"],
+        mode="manual",
+        practice_question_id=QUESTION_ID,
+    )
+
+    context = learning_context.resolve_learning_context(
+        db_path=db_path, study_thread_id=thread["id"], snapshot_at=AS_OF
+    )
+    rendered = prompt.render_prompt(
+        user_input="这题怎么做", learning_context=context._model_view()
+    )
+
+    assert STEM in rendered
+    assert ANSWER_MARKER not in rendered
+    assert ANSWER_MARKER not in json.dumps(context.to_wire(), ensure_ascii=False)
+
+
+def test_selected_unit_projects_both_correct_and_wrong_attempts(
+    tmp_path: Path,
+) -> None:
+    db_path = tmp_path / "attempts.sqlite3"
+    init_database(db_path)
+    units = recall_fixtures.seed_document(db_path, unit_count=1)
+    recall_fixtures.add_judgment_questions(
+        db_path, units[0], ("q-local-correct", "q-local-wrong")
+    )
+    submit_answer("q-local-correct", "正确", db_path=db_path)
+    submit_answer("q-local-wrong", "错误", db_path=db_path)
+
+    context = learning_context.resolve_learning_context(
+        db_path=db_path,
+        document_id="doc-1",
+        learning_unit_id=units[0],
+        snapshot_at=AS_OF,
+    )
+    state = context.learning_state
+    assert state is not None
+    recent = state["observed"]["recentAttempts"]
+    assert recent["resultCounts"] == {
+        "correct": 1,
+        "partial": 0,
+        "wrong": 1,
+        "unknown": 0,
+    }
+    assert {item["result"] for item in recent["items"]} == {"correct", "wrong"}
+    assert len(recent["items"]) == 2 and recent["omitted"] == 0
+    assert {item["learningUnitId"] for item in recent["items"]} == {units[0]}
+    assert all(item["documentId"] == "doc-1" for item in recent["items"])
+    assert all(item["source"] == recent["source"] for item in recent["items"])
+    assert all(item["timestamp"] for item in recent["items"])
+    assert state["observed"]["weaknesses"]["count"] == 1
+    scorer_results = state["system_judged"]["scorerResults"]["items"]
+    assert [item["result"] for item in scorer_results] == ["wrong"]
+    assert "正确" not in json.dumps(recent, ensure_ascii=False)
+
+
+def test_attempts_without_a_selected_unit_are_not_provided(tmp_path: Path) -> None:
+    db_path = tmp_path / "no-unit.sqlite3"
+    init_database(db_path)
+    state = learning_context._resolve_learning_state(
+        db_path=db_path, goal=None, material=None, as_of=AS_OF
+    )
+    assert state["observed"]["recentAttempts"] == {
+        "source": "storage.repositories.list_answer_attempts",
+        "timestamp": AS_OF,
+        "state": "not_provided",
+        "reason": "requires_selected_learning_unit",
+    }
+
+
+def test_thread_local_scene_carries_question_work_and_saved_answer(
+    db_path: Path,
+) -> None:
+    thread = _thread(db_path, key="coach-local-scene")
+    note_service.update_note(
+        thread["noteId"],
+        expected_revision=1,
+        idempotency_key="coach-local-scene-note",
+        body_markdown="作品正文：握手第三步是 ACK。",
+        db_path=db_path,
+    )
+    bundle = study_thread_service.get_thread_bundle(thread["id"], db_path=db_path)
+    started = study_thread_service.start_challenge(
+        thread["id"],
+        db_path=db_path,
+        idempotency_key="coach-local-scene-start",
+        expected_thread_revision=bundle["thread"]["revision"],
+        mode="manual",
+        practice_question_id=QUESTION_ID,
+    )
+
+    open_context = learning_context.resolve_learning_context(
+        db_path=db_path, study_thread_id=thread["id"], snapshot_at=AS_OF
+    )
+    open_state = open_context.learning_state
+    assert open_state is not None
+    active = open_state["observed"]["activeChallenge"]
+    assert active["practiceQuestionId"] == QUESTION_ID
+    open_prompt = prompt.render_prompt(
+        user_input="这题怎么开始", learning_context=open_context._model_view()
+    )
+    assert STEM in open_prompt
+    assert "作品正文：握手第三步是 ACK。" in open_prompt
+    assert ANSWER_MARKER not in open_prompt
+
+    study_thread_service.submit_challenge(
+        thread["id"],
+        started["challenge"]["promptId"],
+        db_path=db_path,
+        idempotency_key="coach-local-scene-submit",
+        selected_option_keys=["A"],
+    )
+    answered = learning_context.resolve_learning_context(
+        db_path=db_path, study_thread_id=thread["id"], snapshot_at=AS_OF
+    )
+    answered_prompt = prompt.render_prompt(
+        user_input="我刚才答和写的作品呢", learning_context=answered._model_view()
+    )
+    assert answered.thread is not None
+    assert answered.thread.submission is not None
+    assert answered.thread.submission.state == "ready"
+    assert "最近一次已保存的作答" in answered_prompt
+    assert STEM in answered_prompt
+    assert "作品正文：握手第三步是 ACK。" in answered_prompt
+    assert ANSWER_MARKER not in answered_prompt
+    recent = answered.learning_state["observed"]["recentAttempts"]
+    assert recent["resultCounts"]["correct"] == 1
