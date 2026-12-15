@@ -46,13 +46,30 @@ from typing import Any
 DEMO_SHAPE_STEPS = "steps"
 DEMO_SHAPE_MECHANISM = "mechanism"
 DEMO_SHAPE_PARAM = "param"
-DEMO_SHAPES = (DEMO_SHAPE_STEPS, DEMO_SHAPE_MECHANISM, DEMO_SHAPE_PARAM)
+DEMO_SHAPE_PROCESS = "process"
+DEMO_SHAPE_TRACE = "trace"
+DEMO_SHAPE_RELATION = "relation"
+DEMO_SHAPES = (
+    DEMO_SHAPE_STEPS,
+    DEMO_SHAPE_MECHANISM,
+    DEMO_SHAPE_PARAM,
+    DEMO_SHAPE_PROCESS,
+    DEMO_SHAPE_TRACE,
+    DEMO_SHAPE_RELATION,
+)
+DEMO_HTML_SHAPES = (
+    DEMO_SHAPE_MECHANISM,
+    DEMO_SHAPE_PARAM,
+    DEMO_SHAPE_PROCESS,
+    DEMO_SHAPE_TRACE,
+    DEMO_SHAPE_RELATION,
+)
 
 #: The shape capabilities a stored row records. A row written by a build that
 #: could only paging (1) or only paging + messages (2) carries no marker, so an
 #: explicit "转为可交互演示" regenerates it once instead of serving the older
 #: shape forever — which is exactly the complaint #456 started from.
-DEMO_CAPABILITY_VERSION = 3
+DEMO_CAPABILITY_VERSION = 4
 
 #: Mechanism bounds. Deliberately small: a diagram the user can follow, and a
 #: template whose geometry is a pure function of the data.
@@ -519,7 +536,7 @@ def validate_demo_fields(
     """
     shape = document.get("demoShape")
     if shape is not None and shape not in DEMO_SHAPES:
-        raise ValueError("demoShape 必须是 steps、mechanism 或 param。")
+        raise ValueError("demoShape 必须是已知的演示形态。")
     family = document.get("demoFamily")
     if family is not None and (family not in FAMILY_PARAM_IDS or shape != DEMO_SHAPE_PARAM):
         raise ValueError("demoFamily 只能随 param 演示出现，且必须是已实现的 family。")
@@ -533,8 +550,6 @@ def validate_demo_fields(
     reason = document.get("demoFallbackReason")
     if reason is not None and (not isinstance(reason, str) or not reason):
         raise ValueError("demoFallbackReason 必须是非空字符串。")
-    if shape in (DEMO_SHAPE_MECHANISM, DEMO_SHAPE_PARAM) and (
-        complexity != "interactive" or not has_html
-    ):
+    if shape in DEMO_HTML_SHAPES and (complexity != "interactive" or not has_html):
         raise ValueError(f"{shape} 演示必须是 interactive 且带 html。")
     return read_demo_fields(document)
