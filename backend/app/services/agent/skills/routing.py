@@ -30,8 +30,6 @@ SIGNAL_MARKERS: Mapping[str, tuple[str, ...]] = {
         "为什么", "怎么理解", "解释", "讲解", "讲一下", "讲给我", "讲清", "原理",
         "区别在哪", "看不懂", "什么意思", "explain", "why does",
     ),
-    # #709 scenario 2: a learner stuck before the first step gets a demonstrated
-    # first step instead of another probe.
     "learner_stuck_on_first_step": (
         "不知道从哪开始", "不知道从哪下手", "不知道第一步",
         "从哪开始", "怎么开始", "不会开始", "不知道如何开始", "第一步是什么",

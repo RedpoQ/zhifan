@@ -31,9 +31,9 @@ from collections.abc import Mapping
 
 from app.services import model_budget
 from app.services.agent.teaching import (
-    CORRECTION_APPROACHES,
-    CORRECTION_APPROACH_LABELS,
     CORRECTION_APPROACH_DIRECT,
+    CORRECTION_APPROACH_LABELS,
+    CORRECTION_APPROACHES,
     correction_approach_for,
 )
 from app.services.llm_client import LLMResponseError
@@ -556,7 +556,8 @@ def _correction_question(
         kinds = "/".join(JUDGED_PACK_KINDS)
         transfer_rule = (
             f"- transfer：一道同知识点、新情境的迁移题，必须可判定：kind 取 {kinds}；"
-            "prompt 自包含；至少两个选项，每个选项给 key/label/isCorrect/explanation。\n"
+            "prompt 自包含；至少两个选项，每个选项给 "
+            "key/label/isCorrect/explanation。\n"
             + _OPTION_QUALITY_RULES
             + "迁移题形态示例（照抄字段名，内容要换）：{\"kind\":\"single_choice\","
             '\"prompt\":\"示例迁移题面\",\"options\":[{\"key\":\"A\",\"label\":\"示例\",'
@@ -565,12 +566,14 @@ def _correction_question(
         )
     else:
         transfer_rule = (
-            "- 本线程没有绑定可判定的资料单元：transfer 必须为 null，不要编造题面 ID。\n"
+            "- 本线程没有绑定可判定的资料单元：transfer 必须为 null，"
+            "不要编造题面 ID。\n"
         )
     return (
-        "请针对这次答错给出结构化纠错，并只返回一个 JSON 对象（不要 Markdown 代码围栏）。要求：\n"
-        "- cause：具体指出错在哪一步，并点出错因类型（漏了哪个前提、混淆了哪条边界、"
-        "用错了哪条规则），不要只说“不对”。\n"
+        "请针对这次答错给出结构化纠错，并只返回一个 JSON 对象（不要 Markdown "
+        "代码围栏）。要求：\n"
+        "- cause：具体指出错在哪一步，并点出错因类型（漏了哪个前提、"
+        "混淆了哪条边界、用错了哪条规则），不要只说“不对”。\n"
         "- correction：给出正确的做法；学员不知道如何开始时直接示范第一步。\n"
         f"{approach_rule}\n"
         f"{transfer_rule}"
@@ -605,7 +608,10 @@ def parse_correction_reply(
         payload = json.loads(cleaned)
     except (TypeError, ValueError) as exc:
         raise _pack_error("模型返回的纠错不是有效 JSON。") from exc
-    if not isinstance(payload, dict) or payload.get("status") != CORRECTION_STATUS_CORRECTION:
+    if (
+        not isinstance(payload, dict)
+        or payload.get("status") != CORRECTION_STATUS_CORRECTION
+    ):
         raise _pack_error("模型没有声明它给出了错因与纠正。")
     cause = payload.get("cause")
     correction = payload.get("correction")

@@ -157,7 +157,9 @@ def _readable_unit(monkeypatch: pytest.MonkeyPatch) -> None:
     answer, verdict and prompt stays real (same seam as test_coach_review_request).
     """
 
-    def fake_reading(document_id: str, unit_id: str, *, db_path):  # noqa: ANN001
+    def fake_reading(
+        document_id: str, unit_id: str, *, db_path: Path | str
+    ) -> dict:
         return {
             "documentId": document_id,
             "learningUnitId": unit_id,
@@ -268,9 +270,6 @@ def _use_client(monkeypatch: pytest.MonkeyPatch, output: str) -> RecordingClient
     return client
 
 
-# ---------------------------------------------------------------------------
-# 1. explain first when asked to explain
-# ---------------------------------------------------------------------------
 
 
 def test_explanation_request_explains_first_instead_of_chaining_questions() -> None:
@@ -297,9 +296,6 @@ def test_explanation_request_explains_first_instead_of_chaining_questions() -> N
     assert request in prompt.user
 
 
-# ---------------------------------------------------------------------------
-# 2. demonstrate the first step when the learner cannot start
-# ---------------------------------------------------------------------------
 
 
 def test_learner_before_the_first_step_gets_a_demonstrated_first_step() -> None:
@@ -325,9 +321,6 @@ def test_learner_before_the_first_step_gets_a_demonstrated_first_step() -> None:
     assert "主动示范第一步" in prompt.system
 
 
-# ---------------------------------------------------------------------------
-# 3 + 6. first wrong answer: cause, correction, bound transfer question, verdict
-# ---------------------------------------------------------------------------
 
 
 def test_first_wrong_answer_stores_cause_correction_and_bound_transfer_question(
@@ -349,7 +342,6 @@ def test_first_wrong_answer_stores_cause_correction_and_bound_transfer_question(
     body = recorded["feedback"]["body"]
     assert body.startswith(f"错因：{CAUSE_TEXT}")
     assert f"纠正：{CORRECTION_TEXT}" in body
-    # What the model was asked: the saved answer, the streak and the required move.
     assert client.sent["consecutiveWrong"] == 1
     assert client.sent["requiredApproach"] == "direct"
     assert client.sent["transferBindable"] is True
@@ -361,7 +353,6 @@ def test_first_wrong_answer_stores_cause_correction_and_bound_transfer_question(
     )
     assert f"迁移题题目标识：{transfer_question_id}" in body
 
-    # Everything is readable from the database, not only from the response dict.
     snapshot = study_thread_service.get_challenge_submission(
         thread["id"], challenge["promptId"], db_path=db_path
     )
@@ -381,8 +372,6 @@ def test_first_wrong_answer_stores_cause_correction_and_bound_transfer_question(
         assert answer_service.is_locally_judgeable_question(stored) is True
         assert transfer_question_id in {row["id"] for row in list_questions(conn, UNIT_ID)}
 
-    # 6. accepting the help: the transfer question binds as a real challenge and
-    # its answer gets a formal verdict from the answer owner.
     started = study_thread_service.start_challenge(
         thread["id"],
         db_path=db_path,
@@ -408,16 +397,12 @@ def test_first_wrong_answer_stores_cause_correction_and_bound_transfer_question(
     assert judged["formalJudgement"]["result"] == "correct"
     assert judged["formalJudgement"]["source"] == "app_judged"
 
-    # History is not rewritten: the original wrong verdict is still the stored one.
     original = study_thread_service.get_challenge_submission(
         thread["id"], challenge["promptId"], db_path=db_path
     )
     assert original["formalJudgement"]["result"] == "wrong"
 
 
-# ---------------------------------------------------------------------------
-# 4. repeated wrong answer switches the explanation approach
-# ---------------------------------------------------------------------------
 
 
 def test_second_consecutive_wrong_answer_switches_the_approach(
@@ -495,9 +480,6 @@ def test_repeat_wrong_refuses_the_same_approach_and_stores_no_fake_feedback(
     assert transfers == 1
 
 
-# ---------------------------------------------------------------------------
-# 5. a new question is answered first, the unfinished challenge stays open
-# ---------------------------------------------------------------------------
 
 
 def test_new_question_is_answered_first_while_the_open_challenge_stays_open(
@@ -543,21 +525,16 @@ def test_new_question_is_answered_first_while_the_open_challenge_stays_open(
     finally:
         wiring.reset()
 
-    # The prompt the coach actually received carries the new question first and
-    # the unfinished challenge's own state, so "保留未完成题目" is grounded in data.
     request = runtime.start_requests[-1]
     prompt = build_prompt(request)
     assert "另外，什么是对数时间？" in prompt
     assert "activeChallenge" in prompt
     assert open_challenge["promptId"] in prompt
     assert STEM_1 in prompt
-    # And the resident contract tells the model to answer the new question first
-    # without clearing or replacing the unfinished item.
     prefix = build_system_prompt()
     assert "先回答新问题" in prefix
     assert "保持未完成状态，不清空、不记为已作答、不替换" in prefix
 
-    # The run committed its reply and the unfinished challenge is still active.
     messages = services.conversations.history_for_prompt(
         str(thread["conversationId"])
     ).messages
@@ -569,9 +546,6 @@ def test_new_question_is_answered_first_while_the_open_challenge_stays_open(
     assert record.id
 
 
-# ---------------------------------------------------------------------------
-# coach review path: cause/correction/transfer request + judgeable candidate
-# ---------------------------------------------------------------------------
 
 RAW_PACK = {
     "hint": "先回想 /24 的块大小。",
@@ -630,8 +604,6 @@ def test_coach_review_asks_for_cause_correction_and_a_bindable_transfer_question
         recommendation_id="recommendation-correction-1",
         db_path=db_path,
     )
-    # The request the coach is actually asked names cause (step + type), correction
-    # and the new-situation transfer question.
     assert "错在哪一步" in plan.request and "错因类型" in plan.request
     assert "纠正" in plan.request and "迁移题" in plan.request
     assert "连续两次答错" in plan.request
@@ -646,7 +618,6 @@ def test_coach_review_asks_for_cause_correction_and_a_bindable_transfer_question
         assert candidate["learning_unit_id"] == UNIT_ID
         assert answer_service.is_locally_judgeable_question(candidate) is True
 
-    # Accepting the recommendation path's question: bind it and get a verdict.
     started = study_thread_service.start_challenge(
         thread["id"],
         db_path=db_path,

@@ -193,7 +193,7 @@ def transfer_question_id_for(response_id: str) -> str:
     appending a second copy of the migration question.
     """
 
-    digest = hashlib.sha256(f"transfer\0{response_id}".encode("utf-8")).hexdigest()
+    digest = hashlib.sha256(f"transfer\0{response_id}".encode()).hexdigest()
     return f"question-transfer-{digest[:16]}"
 
 
@@ -220,7 +220,8 @@ def _correction_payload(body: str, *, transfer_required: bool) -> dict[str, Any]
         value = payload.get(field)
         if not isinstance(value, str) or not value.strip():
             raise _correction_failure()
-    if not isinstance(payload.get("approach"), str) or not str(payload["approach"]).strip():
+    approach = payload.get("approach")
+    if not isinstance(approach, str) or not approach.strip():
         raise _correction_failure()
     transfer = payload.get("transfer")
     if transfer is not None:
@@ -422,10 +423,6 @@ def record_challenge_feedback(
             and str(judgement.get("source") or "") == "app_judged"
         )
         if wrong_answer:
-            # #709: a judged-wrong answer gets cause + correction + one bound
-            # transfer question. The question is committed first, so a retry of
-            # the same answer finds it instead of appending a second copy; the
-            # feedback row itself is still the append-only commentary it was.
             consecutive_wrong = _consecutive_wrong_count(thread_id, db_path)
             transfer_bindable = bool(_source_unit(thread_id, db_path)[0])
             question_id = transfer_question_id_for(str(response_id))

@@ -78,9 +78,6 @@ from app.storage.study_thread_repository import list_practice_pack_submission_re
 REASON_THREAD_REVISION_STALE = "thread_revision_stale"
 REASON_SUBMISSION_NOT_IN_THREAD = "submission_not_in_thread"
 
-#: What the coach is asked, in the learner's voice (#709 corrected contract). The
-#: reply names the wrong step and its cause type, then the correction; the saved
-#: facts travel as a data section, and no machine format is asked of the model.
 REVIEW_REQUEST = (
     "请基于我这次已保存的作答给点评：先指出具体错在哪一步以及错因类型"
     "（漏了哪个前提、混淆了哪条边界、用错了哪条规则），再给出纠正；"

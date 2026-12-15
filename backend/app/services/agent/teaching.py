@@ -28,12 +28,6 @@ class TeachingSkill(StrEnum):
 BUILTIN_SKILLS: tuple[TeachingSkill, ...] = tuple(TeachingSkill)
 DEFAULT_PERSONA_NAME = "知返"
 
-#: How a wrong answer is corrected (#709). The first wrong answer gets a direct
-#: correction; from the second consecutive wrong answer on, the coach must switch
-#: to a different explanation surface, cycling through these so a repeat is never
-#: a verbatim repeat of the previous approach. The list lives here, in the one
-#: teaching-policy owner: the static prompt contract renders it and the coaching
-#: reply validation checks it against that same tuple.
 CORRECTION_APPROACH_DIRECT = "direct"
 CORRECTION_SWITCH_APPROACHES: tuple[str, ...] = (
     "contrast",
@@ -74,7 +68,9 @@ def correction_approach_for(consecutive_wrong: int) -> str:
 def switch_approach_names() -> str:
     """The switching approaches' learner-visible names, from the one table."""
 
-    return "、".join(CORRECTION_APPROACH_LABELS[name] for name in CORRECTION_SWITCH_APPROACHES)
+    return "、".join(
+        CORRECTION_APPROACH_LABELS[name] for name in CORRECTION_SWITCH_APPROACHES
+    )
 
 # Mode owns the interaction contract. Skill content is only combined where the
 # pair has a coherent learning behavior; invalid pairs fail before prompt creation.
