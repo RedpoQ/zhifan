@@ -12,7 +12,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+from fastapi.testclient import TestClient
 
+from app.main import app
 from app.models.hint_state import (
     HINT_SCOPE_CHALLENGE_SUBMISSION,
     HINT_SCOPE_OPENUI_CARD_SUBMISSION,
@@ -186,6 +188,7 @@ def test_practice_pack_group_scope_marks_later_submission_not_earlier(
         db_path=db_path,
         idempotency_key="pack-earlier",
         selected_key="false",
+        hint_used=False,
     )
     later = study_thread_service.submit_practice_pack_item(
         thread["id"],
@@ -348,7 +351,7 @@ def test_workbench_observation_and_review_response_expose_three_way_state(
         body="我的回答",
         db_path=db_path,
     ).observation
-    assert observation["hintState"]["state"] == HINT_STATE_NOT_RECORDED
+    assert observation["hintState"]["state"] == HINT_STATE_UNKNOWN
     assert observation["hintState"]["source"] == HINT_SOURCE_WORKBENCH
     assert observation["hintState"]["scope"]["kind"] == HINT_SCOPE_WORKBENCH_OBSERVATION
 
@@ -373,7 +376,7 @@ def test_workbench_observation_and_review_response_expose_three_way_state(
         created["id"], db_path=db_path, expected_revision=created["revision"]
     )
     response = review_session_service.record_response(
-        active["id"], body="复习回答", db_path=db_path
+        active["id"], body="复习回答", hint_used=False, db_path=db_path
     )["response"]
     assert response["hintState"]["state"] == HINT_STATE_NOT_RECORDED
     assert response["hintState"]["source"] == HINT_SOURCE_REVIEW
@@ -500,7 +503,6 @@ def test_standard_retrieval_attempt_reads_delivery_facts_and_keeps_legacy_unknow
     )
     assert plain["hintState"]["state"] == HINT_STATE_NOT_RECORDED
     assert legacy["hintState"]["state"] == HINT_STATE_UNKNOWN
-    assert legacy["hintState"]["reason"] == "delivery_facts_missing"
 
 
 def test_openui_artifact_submission_exposes_card_hint_state(db_path: Path) -> None:
@@ -557,4 +559,149 @@ def test_openui_artifact_submission_exposes_card_hint_state(db_path: Path) -> No
         answer={"kind": "short-answer", "text": "另一份理由。"},
         db_path=db_path,
     )
-    assert plain["observation"]["hintState"]["state"] == HINT_STATE_NOT_RECORDED
+    assert plain["observation"]["hintState"]["state"] == HINT_STATE_UNKNOWN
+
+
+def test_api_omitted_hint_used_is_unknown_explicit_false_is_not_recorded_and_true_is_shown(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data_dir = tmp_path / "data"
+    api_db = data_dir / "index" / "zhifan.sqlite3"
+    monkeypatch.setattr(database, "get_default_data_dir", lambda: data_dir)
+    monkeypatch.setattr(database, "get_default_database_path", lambda: api_db)
+    database.init_database(api_db)
+    client = TestClient(app)
+    source = _seed_source(api_db)
+    expected = {
+        "omitted": HINT_STATE_UNKNOWN,
+        "false": HINT_STATE_NOT_RECORDED,
+        "true": HINT_STATE_SHOWN,
+    }
+    payloads = {
+        "omitted": {},
+        "false": {"hintUsed": False},
+        "true": {"hintUsed": True},
+    }
+
+    activity = client.post(
+        "/api/activities",
+        json={
+            "activityKind": "practice",
+            "title": "练习",
+            "resources": [{"kind": "document", "id": "doc-1"}],
+        },
+    ).json()
+    for label in expected:
+        response = client.post(
+            f"/api/activities/{activity['id']}/observations",
+            json={
+                "resourceRef": {"kind": "document", "id": "doc-1"},
+                "sourceType": "app_observed",
+                "method": "manual_answer",
+                "dedupeKey": f"activity-{label}",
+                "body": "回答",
+                **payloads[label],
+            },
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["observation"]["hintState"]["state"] == expected[label]
+
+    for label in expected:
+        artifact = artifact_service.create_artifact(
+            kind="openui",
+            title=f"题卡-{label}",
+            document=[
+                {
+                    "id": "q1",
+                    "component": "shortAnswer",
+                    "props": {"prompt": "说明理由"},
+                }
+            ],
+            raw="[]",
+            sources=[],
+            catalog_version=1,
+            schema_version=1,
+            db_path=api_db,
+        )
+        response = client.post(
+            f"/api/artifacts/{artifact['artifactId']}/submissions",
+            json={
+                "revision": 1,
+                "componentId": "q1",
+                "answer": {"kind": "short-answer", "text": "我的理由"},
+                **payloads[label],
+            },
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["observation"]["hintState"]["state"] == expected[label]
+
+    session = client.post(
+        "/api/review-sessions",
+        json={"scopeKind": "concept", "scope": {"conceptId": "c-api"}},
+    ).json()["session"]
+    active = client.post(
+        f"/api/review-sessions/{session['id']}/activate",
+        json={"expectedRevision": session["revision"]},
+    ).json()
+    for label in expected:
+        response = client.post(
+            f"/api/review-sessions/{session['id']}/responses",
+            json={
+                "body": f"复习回答-{label}",
+                "dedupeKey": f"review-{label}",
+                **payloads[label],
+            },
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["response"]["hintState"]["state"] == expected[label]
+
+    with closing(database.get_connection(api_db)) as conn:
+        insert_question(
+            conn,
+            id="q-hint-api",
+            learning_unit_id="unit-1",
+            type="concept_recall",
+            stem="请写出标准答案。",
+            answer="标准答案",
+            explanation="",
+            source_refs_json="[]",
+            difficulty=None,
+            created_at=T,
+        )
+        conn.commit()
+    for label in expected:
+        response = client.post(
+            "/api/questions/q-hint-api/answer",
+            json={"answer": "标准答案", **payloads[label]},
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["observation"]["hintState"]["state"] == expected[label]
+
+    _fake_pack_generator(monkeypatch)
+    for label in expected:
+        thread = study_thread_service.create_thread(
+            db_path=api_db,
+            problem_statement=f"讲清题包提示状态 {label}",
+            idempotency_key=f"thread-hint-api-{label}",
+            source=source,
+        )["bundle"]["thread"]
+        generated = client.post(
+            f"/api/study-threads/{thread['id']}/practice-pack", json={}
+        )
+        assert generated.status_code == 200, generated.text
+        item = next(
+            entry
+            for entry in generated.json()["pack"]["items"]
+            if entry["kind"] == "true_false"
+        )
+        response = client.post(
+            f"/api/study-threads/{thread['id']}/practice-pack/items/"
+            f"{item['itemId']}/submit",
+            json={
+                "idempotencyKey": f"pack-hint-api-{label}",
+                "selectedKey": "false",
+                **payloads[label],
+            },
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["hintState"]["state"] == expected[label]

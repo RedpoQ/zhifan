@@ -214,19 +214,22 @@ def insert_learning_observation(
     request_fingerprint: str,
     supersedes_id: str | None,
     created_at: str,
+    hint_recorded: int = 0,
 ) -> None:
     conn.execute(
         """
         INSERT INTO learning_observations (
           id, activity_id, resource_kind, resource_id, source_type, method,
           hint_used, occurred_at, observed_revision, body, details_json,
-          dedupe_key, request_fingerprint, supersedes_id, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+          dedupe_key, request_fingerprint, supersedes_id, created_at,
+          hint_recorded
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
         """,
         (
             id, activity_id, resource_kind, resource_id, source_type, method,
             1 if hint_used else 0, occurred_at, observed_revision, body,
-            details_json, dedupe_key, request_fingerprint, supersedes_id, created_at,
+            details_json, dedupe_key, request_fingerprint, supersedes_id,
+            created_at, 1 if hint_recorded else 0,
         ),
     )
 

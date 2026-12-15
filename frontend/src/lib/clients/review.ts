@@ -96,7 +96,7 @@ export type ReviewResponse = {
   /** Source actually stored alongside the assessment; null when there is no assessment. */
   selfAssessmentSource: ReviewSourceType | null
   sourceType: ReviewSourceType
-  hintUsed: boolean
+  hintUsed: boolean | null
   hintState?: HintStateView | null
   occurredAt: string
   observationId: string | null

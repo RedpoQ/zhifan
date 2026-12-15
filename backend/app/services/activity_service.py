@@ -268,7 +268,6 @@ def _observation_dict(row: sqlite3.Row) -> dict[str, Any]:
         },
         "sourceType": row["source_type"],
         "method": row["method"],
-        "hintUsed": bool(row["hint_used"]),
         **observation_hint_state(row),
         "occurredAt": row["occurred_at"],
         "observedRevision": row["observed_revision"],
@@ -398,7 +397,7 @@ def record_observation_in_connection(
     dedupe_key: str,
     occurred_at: str | None = None,
     observed_revision: str | None = None,
-    hint_used: bool = False,
+    hint_used: bool | None = None,
     body: str = "",
     details: Mapping[str, Any] | None = None,
     supersedes_id: str | None = None,
@@ -469,7 +468,7 @@ def record_observation_in_connection(
             resource_id=normalized["id"],
             source_type=source,
             method=how,
-            hint_used=bool(hint_used),
+            hint_used=hint_used is True,
             occurred_at=occurred_at or resolved_timestamp,
             observed_revision=None if observed_revision is None else str(observed_revision),
             body=str(body or ""),
@@ -478,6 +477,7 @@ def record_observation_in_connection(
             request_fingerprint=fingerprint,
             supersedes_id=None if supersedes_id is None else str(supersedes_id),
             created_at=resolved_timestamp,
+            hint_recorded=1 if hint_used is not None else 0,
         )
     except sqlite3.IntegrityError as exc:
         raise _translate_integrity_error(exc) from exc
@@ -573,7 +573,7 @@ def record_observation(
     db_path: Path | str,
     occurred_at: str | None = None,
     observed_revision: str | None = None,
-    hint_used: bool = False,
+    hint_used: bool | None = None,
     body: str = "",
     details: Mapping[str, Any] | None = None,
     supersedes_id: str | None = None,

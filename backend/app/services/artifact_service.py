@@ -321,7 +321,7 @@ def submit_artifact_answer(
     expected_revision: int,
     component_id: str,
     answer: Mapping[str, Any],
-    hint_used: bool = False,
+    hint_used: bool | None = None,
     submitted_at: str | None = None,
     db_path: Path | str,
 ) -> dict[str, Any]:
@@ -394,7 +394,7 @@ def submit_artifact_answer(
         dedupe_key=f"openui:{artifact_id}:{expected_revision}:{clean_component}",
         occurred_at=submitted_at,
         observed_revision=str(expected_revision),
-        hint_used=bool(hint_used),
+        hint_used=hint_used,
         body=body_text,
         details={
             "componentId": clean_component,
@@ -420,7 +420,7 @@ def submit_artifact_answer(
         answer_kind=str(answer_kind),
         answer_text=body_text,
         selected_option_keys=selected_keys,
-        hint_used=bool(hint_used),
+        hint_used=hint_used,
         observation_id=str(write.observation.get("id") or ""),
         revision=int(expected_revision),
         db_path=db_path,

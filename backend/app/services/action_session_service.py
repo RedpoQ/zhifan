@@ -145,7 +145,7 @@ def _finish(
         if required_kind == "retrieval_probe":
             answer = submit_answer_in_connection(
                 conn, _question_id(trace["id"]), user_answer,
-                provenance="action_session_execution")
+                provenance="action_session_execution", hint_used=False)
             if answer is None:
                 raise ActionSessionError("session Instrument not found")
             # R1-005 phase 1: the weakness queue is retired, so new evidence

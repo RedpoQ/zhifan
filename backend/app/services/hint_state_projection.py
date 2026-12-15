@@ -18,6 +18,7 @@ from app.models.hint_state import (
     HINT_SCOPE_PRACTICE_PACK_GROUP,
     HINT_SCOPE_REVIEW_RESPONSE,
     HINT_SCOPE_STANDARD_RETRIEVAL_DELIVERY,
+    HINT_SCOPE_WORKBENCH_ATTEMPT,
     HINT_SCOPE_WORKBENCH_OBSERVATION,
     HINT_SOURCE_CHALLENGE,
     HINT_SOURCE_OPENUI_CARD,
@@ -33,6 +34,7 @@ from app.models.hint_state import (
     hint_state_view,
 )
 from app.services.retrieval_contract import DELIVERY_FACTS
+from app.storage.history import learner_observation
 
 
 def practice_pack_hint_state(
@@ -157,6 +159,13 @@ def workbench_hint_state(
         "activityId": activity_id,
         "observationId": observation_id,
     }
+    if isinstance(observation, Mapping) and observation.get("hintRecorded") is False:
+        return hint_state_view(
+            HINT_STATE_UNKNOWN,
+            source=HINT_SOURCE_WORKBENCH,
+            scope=scope,
+            reason="hint_not_provided",
+        )
     return hint_state_from_record(
         observation,
         key="hintUsed",
@@ -180,6 +189,13 @@ def review_hint_state(
         "promptId": prompt_id,
         "responseId": response_id,
     }
+    if isinstance(response, Mapping) and response.get("hintRecorded") is False:
+        return hint_state_view(
+            HINT_STATE_UNKNOWN,
+            source=HINT_SOURCE_REVIEW,
+            scope=scope,
+            reason="hint_not_provided",
+        )
     return hint_state_from_record(
         response,
         key="hintUsed",
@@ -213,28 +229,112 @@ def openui_card_hint_state(
     )
 
 
-def observation_hint_state(row: Any) -> dict[str, object]:
-    """The activity projection field; a database boolean was always recorded."""
+def attempt_context_hint_state(
+    context: object,
+    *,
+    question_id: str | None = None,
+    attempt_id: str | None = None,
+) -> dict[str, Any]:
+    """Project one standard answer Attempt's recorded hint fact or delivery facts."""
 
+    if isinstance(context, Mapping) and "appDeliveryFacts" in context:
+        return standard_retrieval_hint_state(
+            context, question_id=question_id, attempt_id=attempt_id
+        )
+    scope = {
+        "kind": HINT_SCOPE_WORKBENCH_ATTEMPT,
+        "questionId": question_id,
+        "attemptId": attempt_id,
+    }
+    if isinstance(context, Mapping) and "hintUsed" in context:
+        return hint_state_from_value(
+            context["hintUsed"],
+            source=HINT_SOURCE_WORKBENCH,
+            scope=scope,
+        )
+    return hint_state_view(
+        HINT_STATE_UNKNOWN,
+        source=HINT_SOURCE_WORKBENCH,
+        scope=scope,
+        reason="field_missing",
+    )
+
+
+def hint_obs(
+    context: Any,
+    question_id: str | None,
+    attempt_id: str | None,
+) -> dict[str, Any]:
+    """The learner observation allowlist plus the Attempt's three-way hint state."""
+
+    observation = learner_observation(context)
+    observation["hintState"] = attempt_context_hint_state(
+        context, question_id=question_id, attempt_id=attempt_id
+    )
+    return observation
+
+
+def _row_field(row: Any, key: str) -> Any:
+    try:
+        return row[key]
+    except (IndexError, KeyError, TypeError):
+        return None
+
+
+def observation_hint_state(row: Any) -> dict[str, object]:
+    """Project a learning observation row, keeping an omitted flag unknown."""
+
+    recorded = bool(_row_field(row, "hint_recorded"))
+    scope = {
+        "kind": HINT_SCOPE_WORKBENCH_OBSERVATION,
+        "activityId": str(row["activity_id"]),
+        "observationId": str(row["id"]),
+    }
+    if not recorded:
+        return {
+            "hintUsed": None,
+            "hintState": hint_state_view(
+                HINT_STATE_UNKNOWN,
+                source=HINT_SOURCE_WORKBENCH,
+                scope=scope,
+                reason="hint_not_provided",
+            ),
+        }
     return {
+        "hintUsed": bool(row["hint_used"]),
         "hintState": hint_state_from_value(
             bool(row["hint_used"]),
             source=HINT_SOURCE_WORKBENCH,
-            scope={
-                "kind": HINT_SCOPE_WORKBENCH_OBSERVATION,
-                "activityId": str(row["activity_id"]),
-                "observationId": str(row["id"]),
-            },
-        )
+            scope=scope,
+        ),
+    }
+
+
+def review_response_hint_fields(row: Any) -> dict[str, object]:
+    """Project a review response row's boolean plus its three-way state."""
+
+    recorded = bool(_row_field(row, "hint_recorded"))
+    view = review_hint_state(
+        {"hintUsed": bool(row["hint_used"]), "hintRecorded": recorded},
+        session_id=str(row["session_id"]),
+        prompt_id=row["prompt_id"],
+        response_id=str(row["id"]),
+    )
+    return {
+        "hintUsed": bool(row["hint_used"]) if recorded else None,
+        "hintState": view,
     }
 
 
 __all__ = [
+    "attempt_context_hint_state",
     "challenge_hint_state",
+    "hint_obs",
     "observation_hint_state",
     "openui_card_hint_state",
     "practice_pack_hint_state",
     "review_hint_state",
+    "review_response_hint_fields",
     "standard_retrieval_hint_state",
     "workbench_hint_state",
 ]

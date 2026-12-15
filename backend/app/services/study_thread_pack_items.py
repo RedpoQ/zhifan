@@ -482,7 +482,7 @@ def submit_pack_answer_in_tx(
     item: Mapping[str, Any],
     selected_keys: tuple[str, ...],
     text: str,
-    hint_used: bool,
+    hint_used: bool | None,
     idempotency_key: str,
     timestamp: str,
 ) -> answer_service.AnswerResult | None:

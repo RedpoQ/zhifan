@@ -144,7 +144,7 @@ class SubmitPracticePackItemRequest(BaseModel):
     selectedKey: str | None = Field(default=None, max_length=MAX_ID)
     selectedKeys: list[str] | None = Field(default=None, max_length=64)
     text: str | None = Field(default=None, max_length=MAX_ANSWER)
-    hintUsed: bool = False
+    hintUsed: bool | None = None
 
 
 def _call(fn, *args, **kwargs) -> Any:

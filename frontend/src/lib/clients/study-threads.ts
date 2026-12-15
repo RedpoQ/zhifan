@@ -665,7 +665,7 @@ export interface SubmitPracticePackItemResult {
   expectedAnswer?: string
   /** false 表示服务端没有比较这次作答（简答题）。旧回执缺省，视为已判定。 */
   judged?: boolean
-  hintUsed: boolean
+  hintUsed: boolean | null
   hintState?: HintStateView
   weaknessItemId?: string | null
   weaknessEvidence?: unknown

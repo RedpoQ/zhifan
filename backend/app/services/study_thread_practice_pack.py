@@ -617,7 +617,7 @@ def submit_practice_pack_item(
     selected_key: str | None = None,
     selected_keys: list[str] | None = None,
     text: str | None = None,
-    hint_used: bool = False,
+    hint_used: bool | None = None,
 ) -> dict[str, Any]:
     """Submit one pack item and judge it with its own frozen standard.
 
@@ -653,7 +653,7 @@ def submit_practice_pack_item(
         raise StudyThreadError(
             "INVALID_RESPONSE", "题包题目必须提交所选选项或作答文本。", 422
         )
-    hint = bool(hint_used)
+    hint = hint_used is True
     fingerprint = fingerprint_payload(
         {
             "op": "submit_practice_pack_item",
@@ -708,7 +708,7 @@ def submit_practice_pack_item(
             item=item,
             selected_keys=tuple(str(option["key"]) for option in selected),
             text=answer_text,
-            hint_used=hint and not is_short_answer,
+            hint_used=hint_used if not is_short_answer else False,
             idempotency_key=key,
             timestamp=timestamp,
         )
@@ -727,7 +727,7 @@ def submit_practice_pack_item(
                 thread_id=identifier,
                 item=item,
                 selected_label=answered_text(item, selected=selected, text=answer_text),
-                hint_used=hint,
+                hint_used=hint_used,
                 idempotency_key=key,
                 timestamp=timestamp,
             )
@@ -750,7 +750,7 @@ def submit_practice_pack_item(
             correct=correct,
             answer_text=answer_text,
             result=result,
-            hint_used=hint,
+            hint_used=hint_used,
             weakness_item_id=answer_result.weakness_item_id,
             weakness_evidence=answer_result.weakness_evidence,
             observation_id=observation_id,

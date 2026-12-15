@@ -85,7 +85,7 @@ def record_observation_in_tx(
     thread_id: str,
     item: Mapping[str, Any],
     selected_label: str,
-    hint_used: bool,
+    hint_used: bool | None,
     idempotency_key: str,
     timestamp: str,
 ) -> str | None:
@@ -113,7 +113,7 @@ def record_observation_in_tx(
         method="practice_pack_submission",
         dedupe_key=f"pack:{idempotency_key}",
         occurred_at=timestamp,
-        hint_used=bool(hint_used),
+        hint_used=hint_used,
         body=selected_label,
         details={
             "itemId": str(item["itemId"]),
@@ -212,7 +212,7 @@ def submission_receipt(
     correct: list[dict[str, Any]],
     answer_text: str,
     result: str,
-    hint_used: bool,
+    hint_used: bool | None,
     weakness_item_id: str | None,
     weakness_evidence: object,
     observation_id: str | None,
@@ -277,6 +277,7 @@ def submission_receipt(
         "weaknessEvidence": weakness_evidence,
         "observationId": observation_id,
         "noteTakeaway": item.get("noteTakeaway"),
-        "wrongOrHint": (result == "wrong" or hint_used) and not is_short_answer,
+        "wrongOrHint": (result == "wrong" or hint_used is True)
+        and not is_short_answer,
         "review": review,
     }
