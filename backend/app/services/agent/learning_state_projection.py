@@ -29,6 +29,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from app.models.choice_criterion import display_verdict_texts
 from app.services import (
     goal_intent_service,
     goal_progress_service,
@@ -436,7 +437,18 @@ def unit_weaknesses(
         items: list[dict[str, object]] = []
         scorer_results: list[dict[str, object]] = []
         for row in matching:
-            summary = row["missing_point"] or row["concept"] or row["error_reason"] or ""
+            question = storage_repositories.get_question(conn, str(row["question_id"]))
+            points, error_reason = display_verdict_texts(
+                question,
+                missing_points=[row["missing_point"]],
+                error_reason=row["error_reason"],
+            )
+            summary = (
+                (points[0] if points else "")
+                or row["concept"]
+                or error_reason
+                or ""
+            )
             items.append(
                 {
                     "summary": str(summary).strip()[:180],

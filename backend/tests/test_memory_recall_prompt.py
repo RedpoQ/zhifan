@@ -18,6 +18,7 @@ import pytest
 
 from app.services.agent import learning_context, prompt
 from app.services.agent import recall_projection as recall
+from app.storage import database
 from tests.support.memory_recall_fixtures import (
     Seeded,
     add_judgment_questions,
@@ -96,6 +97,49 @@ def test_recall_summary_carries_derivedfrom_and_is_not_evidence(db: Path) -> Non
     # Provenance travels with each line, not in a separate legend.
     assert rendered.count("出处 ") == len(context.recall.candidates)
     assert rendered.count("来源状态 ready") == len(context.recall.candidates)
+
+
+def test_historical_single_choice_weakness_recall_reports_mismatch_not_missing(
+    db: Path,
+) -> None:
+    units = seed_document(db, unit_count=1)
+    seeded = Seeded(db_path=db, document_id="doc-1", unit_ids=units)
+    add_judgment_questions(db, units[0], ("q-history",))
+    answer_wrong(seeded, ("q-history",))
+    with database.get_connection(db) as conn:
+        conn.execute(
+            "UPDATE weakness_items SET missing_point = ?, error_reason = ?"
+            " WHERE question_id = ?",
+            (
+                "漏选了正确选项，并选了不属于正确选项的内容。",
+                "所选选项与本题的正确选项集合不一致。",
+                "q-history",
+            ),
+        )
+        conn.commit()
+        before = dict(
+            conn.execute(
+                "SELECT * FROM weakness_items WHERE question_id = ?", ("q-history",)
+            ).fetchone()
+        )
+
+    context = _context(db, units[0])
+    assert context.recall is not None
+    weakness = next(
+        candidate
+        for candidate in context.recall.candidates
+        if candidate.domain == recall.DOMAIN_WEAKNESS
+    )
+    assert "漏选" not in weakness.summary
+    assert "选项不匹配" in weakness.summary
+
+    with database.get_connection(db) as conn:
+        after = dict(
+            conn.execute(
+                "SELECT * FROM weakness_items WHERE question_id = ?", ("q-history",)
+            ).fetchone()
+        )
+    assert after == before
 
 
 def test_recalled_text_is_data_not_instruction(db: Path) -> None:
