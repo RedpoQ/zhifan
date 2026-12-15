@@ -51,6 +51,41 @@ interface ThreadPracticePackPaneProps {
   onRefreshThread?: () => Promise<void> | void
 }
 
+/**
+ * #782：选择题的显示顺序按题目稳定打乱，正确性只跟选项内容绑定。
+ *
+ * 打乱的目的不是随机感，而是让「正确答案总在第几项」这个位置线索失效。种子是
+ * `itemId` + 选项 `key`，所以同一题包重渲染、重新读取都不会跳位；显示字母是打乱
+ * 后的位置（A/B/C…），提交时发回的是选项自己的 `key` —— 顺序变了，「哪个 key
+ * 正确」没变，所以回执里的对错仍绑在原选项内容上。
+ */
+function stableOptionRank(itemId: string, key: string): number {
+  const seed = `${itemId}:${key}`
+  let hash = 2166136261
+  for (let index = 0; index < seed.length; index += 1) {
+    hash ^= seed.charCodeAt(index)
+    hash = Math.imul(hash, 16777619)
+  }
+  return hash >>> 0
+}
+
+function displayedOptions(
+  item: PracticePackItem,
+): Array<{ key: string; label: string; letter: string }> {
+  const ordered =
+    item.kind === 'true_false'
+      ? item.options
+      : [...item.options].sort(
+          (left, right) =>
+            stableOptionRank(item.itemId, left.key) -
+            stableOptionRank(item.itemId, right.key),
+        )
+  return ordered.map((option, index) => ({
+    ...option,
+    letter: String.fromCharCode(65 + index),
+  }))
+}
+
 function findNextUnansweredItem(
   items: PracticePackItem[],
   results: Record<string, SubmitPracticePackItemResult>,
@@ -454,7 +489,7 @@ export function ThreadPracticePackPane({
                 ) : (
                   <>
                     <div className="grid gap-2 sm:grid-cols-2">
-                      {item.options.map((opt) => {
+                      {displayedOptions(item).map((opt) => {
                         const chosen = verdict
                           ? selectedKeysOf(verdict).includes(opt.key)
                           : (pickedKeys[item.itemId] ?? []).includes(opt.key)
@@ -495,7 +530,7 @@ export function ThreadPracticePackPane({
                           >
                             <span>
                               {item.kind !== 'true_false' && (
-                                <span className="mr-2 font-semibold">{opt.key}.</span>
+                                <span className="mr-2 font-semibold">{opt.letter}.</span>
                               )}
                               {opt.label}
                             </span>
