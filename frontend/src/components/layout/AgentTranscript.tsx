@@ -378,6 +378,8 @@ export function AgentTranscript({ focusToken }: { focusToken: number }) {
               toolActions={toolActions}
               feedback={actionFeedback}
               awaitingConfirmation={snapshot.state === 'awaiting_confirmation'}
+              runState={snapshot.state}
+              eventsComplete={snapshot.eventsComplete}
               onConfirm={(actionId) => void agentSession.confirmToolAction(actionId)}
               onReject={(actionId) => void agentSession.rejectToolAction(actionId)}
             />

@@ -674,3 +674,75 @@ describe('checkpoint 57feef91：结果事件的两个补充形状', () => {
     expect(describeActionFailure(error)).toContain('已经处理过')
   })
 })
+
+describe('运行终态后的草稿、未回执与已提交', () => {
+  it('未确认提议在终态运行上读成未提交草稿，不再读成等你确认', () => {
+    const [draft] = projectToolActions([
+      proposed({ actionId: 'act_1', tool: 'note.patch' }, 1),
+    ])
+    expect(describeActionState(draft!, { runTerminal: true })).toMatchObject({
+      tone: 'info',
+    })
+    expect(describeActionState(draft!, { runTerminal: true }).label).toContain('草稿')
+    expect(describeActionState(draft!, { runTerminal: true }).label).not.toContain('等你确认')
+    expect(describeActionState(draft!).label).toBe('等你确认')
+  })
+
+  it('已确认但无回执：终态时说明没有执行结果，不读成等待改动结果', () => {
+    const [confirmed] = projectToolActions(
+      [proposed({ actionId: 'act_1', tool: 'note.patch' }, 1)],
+      new Map([['act_1', { status: 'confirmed' as const }]]),
+    )
+    const settled = describeActionState(confirmed!, { runTerminal: true })
+    expect(settled.label).toContain('没有拿到执行结果')
+    expect(settled.label).not.toContain('等待改动结果')
+    expect(settled.tone).toBe('info')
+  })
+
+  it('终态但事件还没读全：不把没看到 applied 说成没有执行结果', () => {
+    const [draft] = projectToolActions([proposed({ actionId: 'act_1', tool: 'note.patch' }, 1)])
+    const incompleteDraft = describeActionState(draft!, {
+      runTerminal: true,
+      eventsComplete: false,
+    })
+    expect(incompleteDraft.label).toContain('暂时不能判断')
+    expect(incompleteDraft.label).not.toContain('未提交')
+
+    const [confirmed] = projectToolActions(
+      [proposed({ actionId: 'act_1', tool: 'note.patch' }, 1)],
+      new Map([['act_1', { status: 'confirmed' as const }]]),
+    )
+    const incomplete = describeActionState(confirmed!, {
+      runTerminal: true,
+      eventsComplete: false,
+    })
+    expect(incomplete.label).toContain('暂时不能判断')
+    expect(incomplete.label).not.toContain('没有拿到执行结果')
+    expect(incomplete.tone).toBe('info')
+
+    const [applied] = projectToolActions([
+      proposed({ actionId: 'act_1', tool: 'note.patch' }, 1),
+      result({ actionId: 'act_1', ok: true, status: 'applied' }, 2),
+    ])
+    expect(
+      describeActionState(applied!, { runTerminal: true, eventsComplete: false }).label,
+    ).toBe('改动已完成')
+  })
+
+  it('applied 在终态运行上仍是已提交，不被终态改写', () => {
+    const [applied] = projectToolActions([
+      proposed({ actionId: 'act_1', tool: 'note.patch' }, 1),
+      result({ actionId: 'act_1', ok: true, status: 'applied' }, 2),
+    ])
+    expect(describeActionState(applied!, { runTerminal: true }).label).toBe('改动已完成')
+  })
+
+  it('没有 actionId 的运行时遥测在终态仍只是观测记录，不伪装成动作草稿', () => {
+    const [telemetry] = projectToolActions([
+      proposed({ callId: 'call_1', tool: 'note.patch' }, 1),
+    ])
+    expect(
+      describeActionState(telemetry!, { runTerminal: true }).label,
+    ).toContain('不需要在这里确认')
+  })
+})
