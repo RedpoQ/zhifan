@@ -283,6 +283,50 @@ def probe_connection(
         )
 
 
+def _record_probe_result(
+    *,
+    config: ProviderConfig,
+    started_at: datetime,
+    ended_at: datetime,
+    status: str,
+    usage: Mapping[str, object] | None = None,
+) -> None:
+    """Account for one chat probe the provider actually received."""
+
+    from app.services import model_access
+
+    model_access.record_probe_call(
+        config=config,
+        started_at=started_at,
+        ended_at=ended_at,
+        status=status,
+        usage=usage,
+    )
+
+
+def _probe_usage(response: Any) -> Mapping[str, object] | None:
+    """The measured token counts a probe reply's own usage object carried."""
+
+    try:
+        payload = response.json()
+    except (ValueError, TypeError, AttributeError):
+        return None
+    if not isinstance(payload, Mapping):
+        return None
+    usage = payload.get("usage")
+    if not isinstance(usage, Mapping):
+        return None
+    measured = {
+        str(key): value
+        for key, value in usage.items()
+        if key
+        in {"prompt_tokens", "completion_tokens", "total_tokens"}
+        and type(value) is int
+        and value >= 0
+    }
+    return measured or None
+
+
 def _record_chat_failure(
     *,
     config: ProviderConfig,
@@ -374,13 +418,20 @@ def _chat_probe(
             timeout=CHAT_PROBE.timeout_seconds,
         )
     except httpx.HTTPError as exc:
+        failed_at = clock()
         _record_chat_failure(
             config=config,
             started_at=started_at,
-            ended_at=clock(),
+            ended_at=failed_at,
             reason=type(exc).__name__,
             position=model_call_record.POSITION_REQUEST,
             http_status=None,
+        )
+        _record_probe_result(
+            config=config,
+            started_at=started_at,
+            ended_at=failed_at,
+            status="error",
         )
         failure = classify_provider_error(
             message=None, http_status=None, model_id=config.current_model_id
@@ -397,6 +448,13 @@ def _chat_probe(
     ended_at = clock()
     status = response.status_code
     if status < 400:
+        _record_probe_result(
+            config=config,
+            started_at=started_at,
+            ended_at=ended_at,
+            status="ok",
+            usage=_probe_usage(response),
+        )
         return ChatVerification(
             verified=True,
             http_status=status,
@@ -419,6 +477,12 @@ def _chat_probe(
         reason=failure.domain_code,
         position=model_call_record.POSITION_HTTP,
         http_status=status,
+    )
+    _record_probe_result(
+        config=config,
+        started_at=started_at,
+        ended_at=ended_at,
+        status="error",
     )
     return ChatVerification(
         verified=False,
