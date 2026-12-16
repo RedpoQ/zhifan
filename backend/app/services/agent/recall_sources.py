@@ -594,13 +594,17 @@ def source_ref_exists(
     try:
         with closing(get_readonly_connection(db_path)) as conn:
             if domain == DOMAIN_WEAKNESS:
-                return storage_repositories.get_weakness_item(conn, identifier) is not None
+                row = storage_repositories.get_weakness_item(conn, identifier)
+                return row is not None
             if domain == DOMAIN_ATTEMPT:
-                return storage_repositories.get_answer_attempt(conn, identifier) is not None
+                row = storage_repositories.get_answer_attempt(conn, identifier)
+                return row is not None
             if domain == DOMAIN_REVIEW_TASK:
-                return storage_repositories.get_review_task(conn, identifier) is not None
+                row = storage_repositories.get_review_task(conn, identifier)
+                return row is not None
             if domain == DOMAIN_THREAD:
-                return study_thread_repository.get_thread(conn, identifier) is not None
+                row = study_thread_repository.get_thread(conn, identifier)
+                return row is not None
     except sqlite3.Error as exc:
         raise ContextSourceUnavailable(
             "读取记忆来源失败，本次请求没有发送。",
