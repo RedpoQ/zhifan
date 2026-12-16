@@ -32,16 +32,9 @@ from app.services.explainer_generic_script import GENERIC_EXECUTABLE_SCRIPT_SHA2
 PROVENANCE_MODEL = "model"
 PROVENANCE_FALLBACK = "deterministic_fallback"
 
-#: Scripts written by earlier releases from the same trusted template. A cached
-#: row whose script digest matches one of these can be *projected* to the current
-#: script at the HTTP DTO boundary (read-only, the stored row is untouched).
 TRUSTED_LEGACY_EXECUTABLE_SCRIPT_SHA256 = frozenset(
     {
-        # 0f4a22e4: canonical-only ``zhifan:explainer-snapshot`` script.
         "c0de6c81e7944498621bdc8c0fe258c289dff05e5308100b62991742f0da949a",
-        # Pre-#435 steps-only paging script (no mechanism branch, no shape key).
-        # Its data nodes carry steps and no ``shape``, which the current script
-        # still renders as the paging panel.
         "3e224cdb40877dea36e201d4721f5d01e3099f41b78457362aae51e88b01037f",
     }
 )
@@ -143,7 +136,7 @@ def project_known_script(html: str) -> str:
     try:
         parser.feed(html)
         parser.close()
-    except Exception:  # pragma: no cover - parser is tolerant by design
+    except Exception:
         return ""
     if parser.errors or len(parser.executable_scripts) != 1:
         return ""
@@ -192,8 +185,6 @@ def wire_document(view: Mapping[str, Any]) -> dict[str, Any]:
     demo_family = demo_fields["family"]
     demo_fallback_reason = demo_fields["fallbackReason"]
     if complexity == COMPLEXITY_INTERACTIVE and not html.strip():
-        # The stored interactive HTML was refused by the trusted-script gate (or
-        # was already empty): never serve a DTO that still claims an operable demo.
         complexity = COMPLEXITY_STATIC
         demo_shape = DEMO_SHAPE_STEPS
         demo_family = None

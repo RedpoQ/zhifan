@@ -834,8 +834,6 @@ def _parse_model_response(raw: str) -> dict[str, Any]:
         try:
             parsed = explainer_generic_generation.parse_generic_response(text)
         except GenericContractError as exc:
-            # A malformed scene is one bad form, not a bad explanation: keep the
-            # readable text/demo answer beside it and record why the scene went.
             logger.warning(
                 "explainer generic scene is not renderable (%s); degrading to the text answer",
                 exc.code,
@@ -1071,8 +1069,6 @@ def _store_explainer(
         if is_usable_interactive(existing) and is_degraded_interactive_candidate(
             complexity, demo_shape or DEMO_SHAPE_STEPS, demo_fallback_reason
         ):
-            # A malformed model answer degrades to paging; replacing a working
-            # interactive version with that degradation would lose a usable form.
             logger.warning(
                 "keeping the existing usable explainer after a degraded candidate (%s)",
                 demo_fallback_reason,
