@@ -136,6 +136,80 @@ def test_localized_frontend_change_selects_companion_test(tmp_path: Path) -> Non
     assert values["run_backend"] == "false"
 
 
+def test_contract_identifier_change_selects_tests_outside_the_component(
+    tmp_path: Path,
+) -> None:
+    root, base = _repo(
+        tmp_path,
+        {
+            "frontend/src/components/NotePane.tsx": (
+                "export function NotePane() {\n"
+                "  return <button data-testid=\"old-save\">save</button>\n"
+                "}\n"
+            ),
+            "frontend/src/components/NotePane.test.tsx": "import { NotePane } from './NotePane'\n",
+            "frontend/src/pages/OldSave.test.tsx": "const saveId = 'old-save'\n",
+            "frontend/src/pages/NewSave.test.tsx": "const saveId = 'new-save'\n",
+            "frontend/src/pages/Unrelated.test.tsx": "const other = 'unrelated'\n",
+        },
+    )
+    _change(
+        root,
+        "frontend/src/components/NotePane.tsx",
+        (
+            "export function NotePane() {\n"
+            "  return <button data-testid=\"new-save\">save</button>\n"
+            "}\n"
+        ),
+    )
+
+    result, values = _plan(root, base)
+
+    assert result.returncode == 0, result.stderr
+    assert values["frontend_scope"] == "targeted"
+    assert _tests(values, "frontend_tests") == [
+        "src/components/NotePane.test.tsx",
+        "src/pages/NewSave.test.tsx",
+        "src/pages/OldSave.test.tsx",
+    ]
+
+
+def test_aria_label_and_export_change_select_shared_tests(tmp_path: Path) -> None:
+    root, base = _repo(
+        tmp_path,
+        {
+            "frontend/src/components/SearchBox.tsx": (
+                "export function OldSearchBox() {\n"
+                "  return <input aria-label=\"old search\" />\n"
+                "}\n"
+            ),
+            "frontend/src/components/SearchBox.test.tsx": "import { OldSearchBox } from './SearchBox'\n",
+            "frontend/src/pages/Header.test.tsx": "const label = 'new search'\n",
+            "frontend/src/pages/Nav.test.tsx": "const exported = OldSearchBox\n",
+            "frontend/src/pages/Unrelated.test.tsx": "const other = 'unrelated'\n",
+        },
+    )
+    _change(
+        root,
+        "frontend/src/components/SearchBox.tsx",
+        (
+            "export function NewSearchBox() {\n"
+            "  return <input aria-label=\"new search\" />\n"
+            "}\n"
+        ),
+    )
+
+    result, values = _plan(root, base)
+
+    assert result.returncode == 0, result.stderr
+    assert values["frontend_scope"] == "targeted"
+    assert _tests(values, "frontend_tests") == [
+        "src/components/SearchBox.test.tsx",
+        "src/pages/Header.test.tsx",
+        "src/pages/Nav.test.tsx",
+    ]
+
+
 def test_shared_frontend_change_escalates_to_full_frontend_gate(tmp_path: Path) -> None:
     root, base = _repo(
         tmp_path,
@@ -491,7 +565,16 @@ def test_packaging_script_change_falls_back_to_full_tier_two(tmp_path: Path) -> 
 # scripts/ change that affects the build or the runtime may cost more.
 VALIDATION_TOOL_SELECTIONS = {
     "scripts/check_verify_skill.py": ["tests/test_verify_skill_check.py"],
+    "scripts/drive": [
+        "tests/test_drive_feature_entries.py",
+        "tests/test_drive_preview_and_errors.py",
+    ],
+    "scripts/drive.py": [
+        "tests/test_drive_feature_entries.py",
+        "tests/test_drive_preview_and_errors.py",
+    ],
     "scripts/check_docs_links.py": ["tests/test_docs_links_check.py"],
+    "scripts/check_new_python_comments.py": ["tests/test_new_python_comments_check.py"],
     "scripts/plan-verification.py": [
         "tests/test_verification_plan.py",
         "tests/test_verify_script.py",
@@ -583,6 +666,9 @@ def _validation_repo(tmp_path: Path) -> tuple[Path, str]:
             "backend/tests/test_verify_windows_page_probe.py": "def test_probe():\n    pass\n",
             "backend/tests/test_verify_skill_check.py": "def test_map():\n    pass\n",
             "backend/tests/test_docs_links_check.py": "def test_links():\n    pass\n",
+            "backend/tests/test_new_python_comments_check.py": "def test_comments():\n    pass\n",
+            "backend/tests/test_drive_feature_entries.py": "def test_entries():\n    pass\n",
+            "backend/tests/test_drive_preview_and_errors.py": "def test_preview():\n    pass\n",
         },
     )
 
@@ -918,3 +1004,45 @@ def test_gate_definition_change_still_builds_the_host_when_desktop_changed(
     assert result.returncode == 0, result.stderr
     assert values["fallback"] == "true"
     assert values["run_desktop"] == "true"
+
+def test_deleted_component_contract_identifier_selects_shared_test(tmp_path: Path) -> None:
+    root, base = _repo(
+        tmp_path,
+        {
+            "frontend/src/components/Widget.tsx": (
+                "export function Widget() {\n"
+                "  return <button data-testid=\"widget-save\">save</button>\n"
+                "}\n"
+            ),
+            "frontend/src/pages/Form.test.tsx": "const saveId = 'widget-save'\n",
+        },
+    )
+    (root / "frontend/src/components/Widget.tsx").unlink()
+    _commit(root, "delete Widget component")
+
+    result, values = _plan(root, base)
+
+    assert result.returncode == 0, result.stderr
+    assert values["frontend_scope"] == "targeted"
+    assert _tests(values, "frontend_tests") == ["src/pages/Form.test.tsx"]
+
+
+def test_run_lifecycle_doc_change_pins_its_statechart_test(tmp_path: Path) -> None:
+    root, base = _repo(
+        tmp_path,
+        {
+            "docs/architecture/AGENT_RUN_LIFECYCLE.md": "# 生命周期\n",
+            "backend/tests/test_agent_run_lifecycle_properties.py": (
+                "def test_statechart():\n    pass\n"
+            ),
+        },
+    )
+    _change(root, "docs/architecture/AGENT_RUN_LIFECYCLE.md", "# 生命周期\n\n更新。\n")
+
+    result, values = _plan(root, base)
+
+    assert result.returncode == 0, result.stderr
+    assert values["run_docs"] == "true"
+    assert values["backend_scope"] == "targeted"
+    assert _tests(values, "backend_tests") == ["tests/test_agent_run_lifecycle_properties.py"]
+    assert values["frontend_scope"] == "none"

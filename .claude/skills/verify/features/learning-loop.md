@@ -2,6 +2,8 @@
 
 ## Drive entry
 
+- `entry_linux`: `none`
+- `entry_linux_reason`: `Linux 浏览器旅程 verify-backend-flow.sh 只覆盖导入→建线程→草稿，不含手动判定进复习；无模型闭环的真机断言在 Windows 桌面旅程 business+acceptance。`
 - `entry_wsl`: `bash desktop/scripts/verify-windows.sh business acceptance`
 - `entry_windows`: `pwsh -NoProfile -ExecutionPolicy Bypass -Command desktop/scripts/verify-windows.ps1 -Journey business,acceptance`
 - `verify_case`: `desktop/scripts/verify-windows.ps1#acceptance-practice-manual-verdict`

@@ -1,7 +1,9 @@
 """Architecture Gate G11: file-size budgets (static, no application imports).
 
-A registered file may shrink without a baseline edit, but may not exceed its
-registered line count. An unregistered file may not exceed 800 physical lines.
+A registered file may not exceed its baseline line count, and the baseline must
+match the current physical line count: shrinking or deleting a registered file
+requires tightening or removing its baseline entry in the same change. An
+unregistered file may not exceed 800 physical lines.
 """
 
 from __future__ import annotations
@@ -18,26 +20,26 @@ LINE_LIMIT = 800
 BASELINE_FILE = BASELINE_PATH.with_name("architecture_baseline_g11.json")
 # Frozen intake ceilings: the baseline may shrink, never grow or admit new debt.
 INITIAL_CEILINGS = {
-    "app/api/agent.py": 1367,
-    "app/services/agent/action_dispatcher.py": 1189,
-    "app/services/agent/dsh_runtime.py": 1667,
-    "app/services/agent/learning_context.py": 1358,
-    "app/services/agent/provider_service.py": 1548,
-    "app/services/agent/run_service.py": 811,
-    "app/services/agent_store_sqlite.py": 856,
+    "app/api/agent.py": 1361,
+    "app/services/agent/action_dispatcher.py": 997,
+    "app/services/agent/dsh_runtime.py": 496,
+    "app/services/agent/learning_context.py": 1332,
+    "app/services/agent/provider_service.py": 1491,
+    "app/services/agent/run_service.py": 794,
+    "app/services/agent_store_sqlite.py": 814,
     "app/services/answer_service.py": 1165,
     "app/services/backup_service.py": 1127,
-    "app/services/desktop_config_service.py": 830,
+    "app/services/desktop_config_service.py": 797,
     "app/services/goal_intent_service.py": 1468,
-    "app/services/interactive_explainer_service.py": 1571,
-    "app/services/learning_unit_service.py": 1156,
-    "app/services/note_service.py": 1410,
-    "app/services/question_service.py": 835,
-    "app/services/review_session_service.py": 1618,
-    "app/services/study_thread_service.py": 3423,
-    "app/storage/database.py": 855,
+    "app/services/interactive_explainer_service.py": 1563,
+    "app/services/learning_unit_service.py": 1060,
+    "app/services/note_service.py": 1390,
+    "app/services/question_service.py": 819,
+    "app/services/review_session_service.py": 1616,
+    "app/services/study_thread_service.py": 883,
+    "app/storage/database.py": 854,
     "app/storage/note_repository.py": 842,
-    "app/storage/repositories.py": 951,
+    "app/storage/repositories.py": 884,
 }
 
 
@@ -69,20 +71,29 @@ def detect_file_size(root: Path) -> list[Violation]:
 
 
 def assert_size_budget(root: Path, baseline: dict[str, int]) -> None:
-    """Ratchet registered ceilings; shrinking needs no baseline maintenance."""
+    """Ratchet registered ceilings; stale headroom must be tightened."""
     violations = detect_file_size(root)
     by_path = {violation.path: violation for violation in violations}
     problems: list[str] = []
     for relative, registered in sorted(baseline.items()):
         path = root / relative
         if not path.is_file():
-            continue  # Splitting may delete the old file entirely.
+            problems.append(
+                f"  {relative}: registered ceiling {registered} is stale because the "
+                "file was deleted; remove the entry from architecture_baseline_g11.json"
+            )
+            continue
         current = len(path.read_text(encoding="utf-8").splitlines())
         if current > registered:
             problems.append(
                 f"  {relative}:1 {relative} has {current} lines, registered ceiling "
                 f"is {registered}; split responsibilities into focused modules before "
                 "merging more code"
+            )
+        elif current < registered:
+            problems.append(
+                f"  {relative}: registered ceiling {registered} is above the current "
+                f"{current} lines; tighten architecture_baseline_g11.json to {current}"
             )
     for relative, violation in sorted(by_path.items()):
         if relative not in baseline:
@@ -152,15 +163,34 @@ def test_g11_unregistered_file_at_limit_passes(tmp_path: Path) -> None:
     assert_size_budget(root, {})
 
 
-def test_g11_registered_file_may_shrink_without_baseline_edit(tmp_path: Path) -> None:
+def test_g11_registered_file_at_ceiling_passes(tmp_path: Path) -> None:
     root = _tree(tmp_path)
-    _write(root, "app/registered.py", 50)
+    _write(root, "app/registered.py", 100)
 
     assert_size_budget(root, {"app/registered.py": 100})
 
 
-def test_g11_registered_file_deleted_after_split_passes(tmp_path: Path) -> None:
-    assert_size_budget(_tree(tmp_path), {"app/deleted.py": 100})
+def test_g11_registered_file_below_ceiling_fails_until_baseline_is_tightened(
+    tmp_path: Path,
+) -> None:
+    root = _tree(tmp_path)
+    _write(root, "app/registered.py", 50)
+
+    with pytest.raises(AssertionError) as error:
+        assert_size_budget(root, {"app/registered.py": 100})
+
+    message = str(error.value)
+    assert "registered ceiling 100 is above the current 50 lines" in message
+    assert "tighten architecture_baseline_g11.json to 50" in message
+
+
+def test_g11_deleted_file_still_listed_in_baseline_fails(tmp_path: Path) -> None:
+    with pytest.raises(AssertionError) as error:
+        assert_size_budget(_tree(tmp_path), {"app/deleted.py": 100})
+
+    message = str(error.value)
+    assert "registered ceiling 100 is stale because the file was deleted" in message
+    assert "remove the entry from architecture_baseline_g11.json" in message
 
 
 def test_g11_ignores_files_outside_app(tmp_path: Path) -> None:

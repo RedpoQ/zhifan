@@ -2,9 +2,8 @@
 
 ## Drive entry
 
-- `entry_wsl`: `bash desktop/scripts/verify-windows.sh business`
-- `entry_windows`: `pwsh -NoProfile -File desktop/scripts/verify-windows.ps1 -Journey business`
-- `verify_case`: `desktop/scripts/verify-windows.ps1#import-markdown-through-shell`
+- `entry_linux`: `VERIFY_BROWSER=1 bash scripts/verify-backend-flow.sh`
+- `verify_case`: `.claude/skills/verify/scripts/lib/journey.mjs#import-lands-on-material-map`
 
 用户把本地 PDF、Markdown、PPTX 或 DOCX 导入知返，确认解析结果，并从已保存资料开始学习线程或打开学习单元。
 
@@ -12,7 +11,7 @@
 
 - `F-01-upload-center`：`/upload` 选择单份不超过 10MB 的文件并显示真实解析状态。
 - `F-01-read-only-import`：导入只产生可读资料，进入 `/analysis/:documentId`；不预生成教学单元，也不创建学习线程。
-- `F-01-organize-teaching`：资料已可阅读时显示「资料结构（尚未组织教学）」与显式「组织教学」；点按钮才写单元。
+- `F-01-organize-teaching`：资料已可阅读时显示「资料已可阅读，尚未组织教学」与显式「组织教学」；未组织资料的大纲在 `/materials` 的「章节树」；点按钮才写单元。
 - `F-01-start-study`：已组织教学的单元上有显式「开始学习」，创建或复用该单元的学习线程并进入 `/threads/:threadId`（与自由探索共用同一工作台）；同单元重复点不产生第二个线程。
 - `F-01-open-units`：打开 `/analysis/:documentId` 查看学习单元。
 - `F-01-open-history`：打开 `/history/:documentId` 查看已有学习历史。
@@ -37,9 +36,10 @@ Preconditions:
 - 无 Provider；导入与单元生成不需要模型。
 
 - **打开资料库。** 访问 `/upload`。等待标题「资料库」和 `data-materials-status="empty"`。保存 `01-upload-empty.png` 与 ARIA 快照。
-- **选择文件。** 对 `getByLabel('上传资料文件')` 调用 `setInputFiles(samplePath)`。选择即导入，页面应进入 `/analysis/:documentId`（不是 `/threads/:threadId`）；断言「资料已可阅读，尚未组织教学」、「资料结构（尚未组织教学）」和 `GET /api/study-threads` 仍为 0。保存 `02-material-unorganized.png`。
+- **选择文件。** 对 `getByLabel('上传资料文件')` 调用 `setInputFiles(samplePath)`。选择即导入，页面应进入 `/analysis/:documentId`（不是 `/threads/:threadId`）；断言「资料已可阅读，尚未组织教学」、`data-unit-list-status="unorganized"` 和 `GET /api/study-threads` 仍为 0。保存 `02-material-unorganized.png`。
 - **组织教学。** 点学习地图空态里的「组织教学」，等 `data-unit-list-status="ready"`，并从 `GET /api/documents/:id/learning-units` 读真实单元 id。保存 `03-teaching-organized.png`。
-- **阅读不建线程。** 点单元「阅读完整正文」进入 `/read/:documentId/:unitId`，核对标题后返回学习地图；有第二个单元就以同样方式走一遍。断言 `study_threads` 仍为 0。保存 `04-reading-no-thread.png`。
+- **组织前读大纲。** 进入 `/materials`，点「章节树」展开 `document-outline-<documentId>`，点第一个章节按钮进入 `/read/:documentId?section=...`，核对正文后返回 `/analysis/:documentId`；`study_threads` 仍为 0。
+- **阅读不建线程。** 组织教学后点单元「阅读完整正文」进入 `/read/:documentId/:unitId`，核对标题后返回学习地图；有第二个单元就以同样方式走一遍。断言 `study_threads` 仍为 0。保存 `04-reading-no-thread.png`。
 - **显式开始学习。** 点单元上的「开始学习」，等待 `/threads/:threadId`；用 `GET /api/study-threads/:id` 读 `sourceState.source`，核对 `documentId`/`learningUnitId` 就是刚点的单元，页面标题等于线程标题。保存 `05-workbench-from-explicit-start.png`。
 - **幂等。** 回 `/analysis/:documentId` 再点同一单元的「开始学习」，应回到同一 `threadId`，`study_threads` 仍为 1。保存 `06-same-thread-no-duplicate.png`。
 - **直达后继续。** 直接在工作台写草稿；不再选单元、不再填「我现在卡在哪件事」。需要改来源时用工作台内的「绑定资料」。

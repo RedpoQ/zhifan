@@ -2,13 +2,12 @@
 
 ## Drive entry
 
-- `entry_wsl`: `bash desktop/scripts/verify-windows.sh business`
-- `entry_windows`: `pwsh -NoProfile -File desktop/scripts/verify-windows.ps1 -Journey business`
-- `verify_case`: `desktop/backend_test.go#TestBackendLifecycleReachesTheRealWorker`
+- `entry_linux`: `bash scripts/backend-python.sh tests/ipc_journey_driver.py`
+- `verify_case`: `backend/tests/ipc_journey_driver.py#step_draft`
 
-桌面端不是浏览器：React 调 `invoke('ipc_request')`，宿主侧 `desktop/internal/ipc/bridge.go`
-拉起 `python -u -m app.ipc_worker`，请求与响应是同一条 stdin/stdout 上的 NDJSON 帧，帧后面
-仍是同一个 FastAPI 应用。Rust 只做传输，不改错误分类。本文件覆盖这条链路上「完整学习旅程」
+桌面端不是浏览器：React 经 `window.mygo.call("Desktop.IpcSend", ...)` 进入 Go 宿主，宿主侧
+`desktop/internal/ipc/` 拉起 `python -u -m app.ipc_worker`，请求与响应是同一条 stdin/stdout 上的
+NDJSON 帧，帧后面仍是同一个 FastAPI 应用。Go 宿主只做传输，不改错误分类。本文件覆盖这条链路上「完整学习旅程」
 的真实运行证据：真子进程、真帧、真隔离数据根，不依赖 Windows，也不需要原生窗口。
 
 `backend/tests/test_ipc_worker.py` 已经在真子进程上测协议场景（健康检查、上传、重启恢复线程

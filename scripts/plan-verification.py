@@ -98,8 +98,20 @@ VALIDATION_TOOLS = (
         ("tests/test_verify_skill_check.py",),
     ),
     ValidationTool(
+        "scripts/drive",
+        ("tests/test_drive_feature_entries.py", "tests/test_drive_preview_and_errors.py"),
+    ),
+    ValidationTool(
+        "scripts/drive.py",
+        ("tests/test_drive_feature_entries.py", "tests/test_drive_preview_and_errors.py"),
+    ),
+    ValidationTool(
         "scripts/check_docs_links.py",
         ("tests/test_docs_links_check.py",),
+    ),
+    ValidationTool(
+        "scripts/check_new_python_comments.py",
+        ("tests/test_new_python_comments_check.py",),
     ),
 )
 # Changes to CI execution require a full run of the gate they affect.
@@ -214,6 +226,11 @@ FRONTEND_FULL_EXACT = {
 BACKEND_TESTS_PINNED_TO_FRONTEND = {
     "frontend/src/lib/workspace/openui/catalog.ts": (
         "tests/test_openui_catalog_consistency.py",
+    ),
+}
+BACKEND_TESTS_PINNED_TO_DOCS = {
+    "docs/architecture/AGENT_RUN_LIFECYCLE.md": (
+        "tests/test_agent_run_lifecycle_properties.py",
     ),
 }
 BACKEND_TESTS_PINNED_TO_DESKTOP_SCRIPTS = (
@@ -504,8 +521,146 @@ def _select_backend(
     return "targeted", tuple(sorted(candidates)), None
 
 
+CONTRACT_ATTRIBUTE = re.compile(
+    r"\b(data-testid|aria-label|role)\b\s*(?:=|:)\s*"
+    r"(?:\"([^\"\n]+)\"|'([^'\n]+)'|`([^`\n]+)`|\{\s*(?:\"([^\"\n]+)\"|'([^'\n]+)'|`([^`\n]+)`)\s*\})"
+)
+EXPORT_DECLARATION = re.compile(
+    r"\bexport\s+(?:default\s+)?(?:async\s+)?"
+    r"(?:function|const|let|var|class|interface|type)\s+([A-Za-z_$][0-9A-Za-z_$]*)"
+)
+STANDARD_ROLES = frozenset(
+    {
+        "alert", "alertdialog", "application", "article", "banner", "blockquote",
+        "button", "cell", "checkbox", "code", "columnheader", "combobox",
+        "complementary", "contentinfo", "definition", "dialog", "directory",
+        "document", "feed", "figure", "form", "grid", "gridcell", "group",
+        "heading", "img", "link", "list", "listbox", "listitem", "log", "main",
+        "marquee", "math", "menu", "menubar", "menuitem", "menuitemcheckbox",
+        "menuitemradio", "navigation", "none", "note", "option", "paragraph",
+        "presentation", "progressbar", "radio", "radiogroup", "region", "row",
+        "rowgroup", "rowheader", "scrollbar", "search", "searchbox", "separator",
+        "slider", "spinbutton", "status", "switch", "tab", "table", "tablist",
+        "tabpanel", "term", "textbox", "timer", "toolbar", "tooltip", "tree",
+        "treegrid", "treeitem",
+    }
+)
+
+
+def _changed_contract_identifiers(
+    root: Path, base: str, production: tuple[str, ...]
+) -> dict[str, set[str]]:
+    """Contract identifiers changed in frontend production files.
+
+    Reads added and removed lines of the diff against ``base`` so both the old
+    and new identifier values are available to find companion tests. Exported
+    declaration names on changed lines are included as well. New untracked
+    files contribute all their lines because ``git diff`` does not print them.
+    """
+    paths = tuple(
+        path
+        for path in production
+        if path.startswith("frontend/src/")
+        and path.endswith((".ts", ".tsx"))
+        and not path.endswith((".test.ts", ".test.tsx"))
+    )
+    if not paths:
+        return {}
+    changed: dict[str, list[str]] = {path: [] for path in paths}
+    result = subprocess.run(
+        [
+            "git",
+            "diff",
+            "--unified=0",
+            "--no-color",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--src-prefix=a/",
+            "--dst-prefix=b/",
+            base,
+            "--",
+            *paths,
+        ],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode == 0:
+        current: str | None = None
+        old_path: str | None = None
+        in_hunk = False
+        for line in result.stdout.splitlines():
+            if line.startswith("diff --git "):
+                in_hunk = False
+                current = None
+                old_path = None
+                continue
+            if line.startswith("--- a/"):
+                old_path = line[6:]
+                continue
+            if line.startswith("--- /dev/null"):
+                old_path = None
+                continue
+            if line.startswith("+++ b/"):
+                current = line[6:]
+                continue
+            if line.startswith("+++ /dev/null"):
+                current = old_path if old_path in changed else None
+                continue
+            if line.startswith("@@"):
+                in_hunk = True
+                continue
+            if not in_hunk or current is None or current not in changed:
+                continue
+            if line.startswith("\\ No newline"):
+                continue
+            if line.startswith(("diff --git", "index ", "new file mode", "deleted file mode", "similarity index", "rename from", "rename to")):
+                continue
+            if line.startswith(("+", "-")):
+                changed[current].append(line[1:])
+    untracked = subprocess.run(
+        ["git", "ls-files", "--others", "--exclude-standard", "-z", "--", *paths],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if untracked.returncode == 0:
+        for relative in untracked.stdout.split("\0"):
+            if relative in changed:
+                file_path = root / relative
+                if file_path.is_file():
+                    changed[relative] = file_path.read_text(
+                        encoding="utf-8", errors="ignore"
+                    ).splitlines()
+    identifiers: dict[str, set[str]] = {}
+    for path, lines in changed.items():
+        found: set[str] = set()
+        for line in lines:
+            for match in CONTRACT_ATTRIBUTE.finditer(line):
+                attribute = match.group(1)
+                value = next(
+                    (group for group in match.groups()[1:] if group is not None),
+                    None,
+                )
+                if not value:
+                    continue
+                if attribute == "role" and value in STANDARD_ROLES:
+                    continue
+                found.add(value)
+            for match in EXPORT_DECLARATION.finditer(line):
+                name = match.group(1)
+                if len(name) >= 3:
+                    found.add(name)
+        if found:
+            identifiers[path] = found
+    return identifiers
+
+
 def _select_frontend(
     root: Path,
+    base: str,
     production: tuple[str, ...],
     explicit_tests: set[str],
     integration_only: bool,
@@ -526,6 +681,7 @@ def _select_frontend(
             path: path.read_text(encoding="utf-8", errors="ignore")
             for path in test_files
         }
+        contract_ids = _changed_contract_identifiers(root, base, production)
         for changed in production:
             stem = Path(changed).stem
             if stem in GENERIC_STEMS:
@@ -536,6 +692,12 @@ def _select_frontend(
                 for test_path in test_files
                 if stem in test_path.stem or mention.search(contents[test_path])
             }
+            for identifier in contract_ids.get(changed, set()):
+                matches.update(
+                    _relative(test_path, root, "frontend")
+                    for test_path in test_files
+                    if identifier in contents[test_path]
+                )
             if not matches:
                 return "full", (), f"no frontend regression test matched: {changed}"
             candidates.update(matches)
@@ -635,6 +797,7 @@ def plan(root: Path, base: str, integrate: bool = False) -> VerificationPlan:
     # frontend file it reads changed.
     for path in changed:
         backend_explicit.update(BACKEND_TESTS_PINNED_TO_FRONTEND.get(path, ()))
+        backend_explicit.update(BACKEND_TESTS_PINNED_TO_DOCS.get(path, ()))
         backend_explicit.update(_desktop_script_pins(path))
 
     backend_scope = "none"
@@ -655,6 +818,7 @@ def plan(root: Path, base: str, integrate: bool = False) -> VerificationPlan:
     if frontend_production or frontend_explicit:
         frontend_scope, selected_frontend, reason = _select_frontend(
             root,
+            base,
             tuple(frontend_production),
             frontend_explicit,
             integration and not frontend_production and len(frontend_explicit) == 1,

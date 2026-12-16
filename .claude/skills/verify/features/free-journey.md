@@ -2,9 +2,8 @@
 
 ## Drive entry
 
-- `entry_wsl`: `bash desktop/scripts/verify-windows.sh business`
-- `entry_windows`: `pwsh -NoProfile -File desktop/scripts/verify-windows.ps1 -Journey business`
-- `verify_case`: `desktop/scripts/verify-windows.ps1#free-thread-created`
+- `entry_linux`: `node frontend/scripts/check-free-journey-browser.mjs`
+- `verify_case`: `frontend/scripts/check-free-journey-browser.mjs#no_executable_instrument`
 
 从一句提问开始，不导入资料也能走完一次学习回合：写下能力目标、密封成不可变版本、
 用一件只考该判据的仪器作答、读回证据账本与 claim profile。全程不创建 Document、

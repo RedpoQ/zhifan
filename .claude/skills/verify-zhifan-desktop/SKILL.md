@@ -219,13 +219,10 @@ tasklist.exe | grep -i zhifan-desktop || echo "no host left"
 
 - **React 面无元素级覆盖**：`snapshot`/`input` 对 page 窗口 `unsupported`（§1 官方原文）。本 Skill 的页面断言全是
   `eval` + 绑定，能力上限就是「脚本能看到、能点到的」。
-- **两处真实缺陷由这条通道发现，尚未修**（都不在本 Issue 的可写范围内，证据在
-  [`docs/DESKTOP_VERIFICATION.md`](../../../docs/DESKTOP_VERIFICATION.md) §13）：
-  1. 页面仍走 HTTP 传输（`frontend/src/lib/transport.ts` 依据 `isDesktopMode`，定义在
-     `frontend/src/lib/desktop-api.ts`），MyGo 窗口里每张卡显示
-     「无法连接本地后端服务」，点「开始学习」不跳转；`Desktop.IpcSend` 本身是通的。
-  2. 诊断日志读写不同源：写 `…\<应用名>\logs\desktop\zhifan-desktop.log`（`desktop/main.go` 的 `diag.Init`），
-     读 `…\<应用名>\logs`（`desktop/service_stubs_desktop.go`），所以设置页报 0 个文件、清除返回 0。
+- **页面传输与诊断日志同源（已修，判据保留）**：`#652` 轮发现的两处缺陷（页面走 HTTP、诊断日志读写不同源）
+  已在随后提交修复，回归判据是 `page-reaches-backend`、`diagnostic-log-binding-reads-it`、
+  `diagnostic-log-clear-removes-it`；历史因果与实测在
+  [`docs/DESKTOP_VERIFICATION.md`](../../../docs/DESKTOP_VERIFICATION.md) §13。不要再把这两条写成当前缺口，除非新证据显示回退。
 - **无 OS 输入**：见 §1 最后两条。输入法、Tab 顺序、真实拖拽（`wheel`/`pointer` 对 page 同样 `unsupported`）不在覆盖内。
 - **无 Provider**：模型讲解、教练回复、AI 出题不跑；`provider_calls` 必须为 0。
 - **打包产物**：安装器、便携 Python、`mygo build` 的内嵌资源不在本 Skill 范围。
@@ -261,8 +258,8 @@ tasklist.exe | grep -i zhifan-desktop || echo "no host left"
 ## 10. 报告
 
 每条结论写 `PASS` / `FAIL` / `BLOCKED` / `NOT RUN`，附运行目录、候选 SHA、旅程名、检查清单、未覆盖范围。
-不要用「源码里有」代替「跑过」。桌面特有的缺口必须写明：页面传输未接通、诊断日志读写不同源、
-React 面无元素级覆盖、打包产物与真实模型质量不在本轮。
+不要用「源码里有」代替「跑过」。桌面特有的缺口必须写明：React 面无元素级覆盖、打包产物、
+Linux 原生 dev 窗口不覆盖 Windows WebView2 发布路径、真实模型质量不在本轮。
 
 ## 11. 维护
 

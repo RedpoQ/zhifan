@@ -2,11 +2,13 @@
 
 ## Drive entry
 
+- `entry_linux`: `none`
+- `entry_linux_reason`: `需要 Windows MyGo 桌面 + 打包 runtime + Provider；Linux 浏览器旅程不调用模型（provider_calls=0），见 desktop/scripts/verify-windows.ps1 -Journey provider。`
 - `entry_wsl`: `bash desktop/scripts/verify-windows.sh provider -RuntimeFrom $ZHIFAN_RUNTIME_FROM`
 - `entry_windows`: `pwsh -NoProfile -ExecutionPolicy Bypass -File desktop/scripts/verify-windows.ps1 -Journey provider -RuntimeFrom $env:ZHIFAN_RUNTIME_FROM`
 - `verify_case`: `desktop/scripts/verify-windows.ps1#provider-ask-answered`
 
-`ZHIFAN_RUNTIME_FROM` 指向安装版打包的运行时目录（`<安装位置>\runtime`，里面有 `dsh\node_modules`）。`drive launch provider-journey` 会展开它；没设置就按名字报错，不猜路径。
+`ZHIFAN_RUNTIME_FROM` 指向安装版打包的运行时目录（`<安装位置>\runtime`，里面有 `dsh\node_modules`）。在 WSL/Windows 上 `drive launch provider-journey` 会展开它；没设置就按名字报错，不猜路径。纯 Linux 会在选择入口前报 `BLOCKED` 并给出原因。
 
 一条旅程证明：装了真运行时的舞台 + 真 provider 行 + 真凭据 → 导入一份 Markdown → 对材料提一个**材料里出现过的短语** → 拿到 200 与模型正文（不是兜底文案）→ 删掉 provider 行后同一提问 503 且错误码在冻结词表里、`provider_calls` 不多一条 → 真用户数据根摘要不变。
 
