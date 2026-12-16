@@ -36,7 +36,7 @@ type Reply = { status?: number; body: unknown }
 
 /** 只替身 `fetch`：笔记读接口固定返回 NOTE，复习会话由参数决定；
  * 组织面板（`NoteOrganizer`）读的文件夹/标签/目标给空集合。 */
-function stubApi(review: Reply | (() => Reply)): string[] {
+function stubApi(review: Reply | ((url: string) => Reply)): string[] {
   const urls: string[] = []
   vi.stubGlobal(
     'fetch',
@@ -45,7 +45,7 @@ function stubApi(review: Reply | (() => Reply)): string[] {
       urls.push(url)
       const reply: Reply = url.includes('/api/review-sessions')
         ? typeof review === 'function'
-          ? review()
+          ? review(url)
           : review
         : url.includes('/api/notes/folders')
           ? { body: { items: [], unfiledCount: 0 } }
@@ -165,6 +165,27 @@ describe('笔记的下一步条', () => {
     })
     expect(link).toHaveAttribute('href', '/review')
     // 窗口满员时不得断言“还没有复习任务”：整条只给出可点开的复习入口。
+    expect(nextStepBar()).not.toHaveTextContent(NO_TASK_COPY)
+  })
+
+  it('200 条自述尝试占满窗口时，落在窗口外的进行中复习不会被读成「没有任务」', async () => {
+    // 真实待复习会话更早（后端新会话在前），被 200 条已收尾的自述尝试挤到窗口外。
+    const requested = [session('session-real', NOTE.id, 'prepared')]
+    const attempts = Array.from({ length: 200 }, (_, index) =>
+      session(`attempt-${index}`, NOTE.id, 'completed'),
+    )
+    const newestFirst = [...attempts].reverse().concat(requested)
+    stubApi((url) => {
+      const parsed = new URL(url, 'http://localhost')
+      const limit = Number(parsed.searchParams.get('limit') ?? '50')
+      return { body: { sessions: newestFirst.slice(0, Math.min(limit, 200)) } }
+    })
+    await renderNote()
+
+    const link = await screen.findByRole('link', {
+      name: '复习记录较多，无法确认这条笔记是否已有任务',
+    })
+    expect(link).toHaveAttribute('href', '/review')
     expect(nextStepBar()).not.toHaveTextContent(NO_TASK_COPY)
   })
 

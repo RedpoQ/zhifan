@@ -36,12 +36,14 @@ import {
   requestCoachReview,
 } from '@/lib/clients/agent'
 import type {
+  AgentEvent,
   CoachRecommendation,
   CoachRecommendationStatus,
   CoachReviewBasis,
   LearningContextPreview,
   LearningSelectionView,
   RequestCoachReviewInput,
+  RunState,
   RunView,
   TeachingMode,
 } from '@/lib/clients/agent'
@@ -171,6 +173,76 @@ export type AgentContextSelection = {
 export type AskSelectionResult =
   | { ok: true }
   | { ok: false; message: string }
+
+/** 草稿局部求助的回执：只说明本地这次求助是否已送入隔离的干净对话。 */
+export type AskDraftStepResult = AskSelectionResult
+
+export type AskDraftStepInput = {
+  /** 发起提示的笔记 id：面板只显示属于同一篇笔记的提示状态。 */
+  noteId: string
+  /** 用户选中的那一步（只发这一段，不发整份私有草稿）。 */
+  stepText: string
+  question: string
+}
+
+/**
+ * 草稿局部提示的隔离运行快照（V4 A12）。
+ *
+ * 它与面板当前对话/run **分开**：不写 `conversationId` / `messages` / `sending` /
+ * `error` / `activeReviewBasis`，也不进恢复记忆。服务端为提示新建一条干净对话，
+ * 回复只经这条独立通道回到发起它的笔记面板，所以既不会把旧历史带进提示，
+ * 也不会让提示出现在没有界面入口的孤儿对话里。
+ */
+export type DraftHintSnapshot =
+  | { status: 'idle' }
+  | { status: 'sending'; noteId: string }
+  | {
+      status: 'running'
+      noteId: string
+      runId: string
+      conversationId: string
+      /** 服务端运行状态（事实）；还没到终态。 */
+      runState: RunState
+      /** 等待期间已收到的逐字回复（进度显示，不是最终回复）。 */
+      text: string
+      /** 轮询失败时的可读说明（仍在重试，不等于运行失败）。 */
+      pollError: string | null
+    }
+  | {
+      status: 'reading'
+      noteId: string
+      runId: string
+      conversationId: string
+    }
+  | {
+      status: 'reply'
+      noteId: string
+      runId: string
+      conversationId: string
+      /** 已随终态落盘的教练回复正文（非空）。 */
+      text: string
+    }
+  | {
+      status: 'stopped'
+      noteId: string
+      /**
+       * 发送期就被停止/中止时为 null：客户端请求已经中止，但服务端可能还没
+       * 返回过运行标识。
+       */
+      runId: string | null
+      conversationId: string | null
+      runState: RunState | null
+    }
+  | {
+      status: 'failed'
+      noteId: string
+      /** 创建 run 就失败时为 null（服务端从未建出运行）。 */
+      runId: string | null
+      message: string
+    }
+
+/** 停止隔离提示运行的回执：失败不伪装成已停止。 */
+export type DraftHintStopResult = { ok: true } | { ok: false; message: string }
 
 export const EMPTY_CONTEXT_SELECTION: AgentContextSelection = {
   goalId: null,
@@ -403,6 +475,33 @@ export type AgentSessionStore = {
    */
   askSelection(selection: ReadingSelectionRequest, input: string): Promise<AskSelectionResult>
   /**
+   * 对草稿里选中的一步请求局部提示（V4 A12）。
+   *
+   * 只把 `stepText` 和用户问题写进消息正文，**不携带**当前目标/资料/线程/
+   * 笔记上下文；整份私有草稿不会自动发出。请求走一个干净对话（不带既有
+   * `conversationId`，服务端新建时的历史为空），不接管面板当前对话/线程绑定，
+   * 也不把提示写进被绑定的学习线程；模型不可用时沿用既有的显式失败。
+   *
+   * 回复、错误与停止入口经 {@link subscribeDraftHint} 的独立通道回到面板；
+   * 共享的 `sending` / `error` / `activeReviewBasis` / 当前对话一概不动。
+   */
+  askDraftStep(input: AskDraftStepInput): Promise<AskDraftStepResult>
+  /**
+   * 订阅局部提示的隔离运行状态（与面板运行快照分开的通道）。
+   *
+   * 面板重挂载（例如保存草稿修订）后仍能读到同一次提示的回复/错误，
+   * 不会留下只有服务端知道、界面上没有入口的孤儿 run。
+   */
+  subscribeDraftHint(listener: () => void): () => void
+  /** 隔离提示运行的最近快照；还没发起过时为 `idle`。 */
+  getDraftHint(): DraftHintSnapshot
+  /**
+   * 停止还在生成的隔离提示：只在运行中有效。
+   *
+   * 取消请求没有送达时返回可读失败，不把「点了停止」说成「它已停下」。
+   */
+  stopDraftHint(): Promise<DraftHintStopResult>
+  /**
    * Drop the pending reading selection preview (#832) without sending.
    * Called when the displayed reading, its revision, the selected position or
    * the bound Agent scope changes, so a late preview can neither restore the
@@ -548,6 +647,17 @@ function describeRunError(reason: unknown): string {
     }
   }
   return reason instanceof Error && reason.message ? reason.message : '请求失败，请稍后重试'
+}
+
+/** 从 run 事件里累计已收到的逐字回复（等待期间显示与最终回复投影共用一次实现）。 */
+export function runEventText(events: readonly AgentEvent[]): string {
+  let text = ''
+  for (const event of events) {
+    if (event.type !== 'text_delta') continue
+    const chunk = event.payload.text
+    if (typeof chunk === 'string') text += chunk
+  }
+  return text
 }
 
 type SessionMemory = {
@@ -811,6 +921,44 @@ export function createAgentSessionStore(): AgentSessionStore {
   /** 恢复只能发生一次（StrictMode 双执行不会产生两条 tracker / 两次列表）。 */
   let recovery: Promise<void> | null = null
 
+  /**
+   * 隔离提示的独立状态（V4 A12）：不进 `state`，所以换对话/切线程/关面板的
+   * `emptySnapshot()` 都不会把它抹掉；回复仍能在面板重挂载后看到。
+   */
+  const hintListeners = new Set<() => void>()
+  let hintState: DraftHintSnapshot = { status: 'idle' }
+  let hintTracker: AgentRunTracker | null = null
+  let unsubscribeHintTracker: (() => void) | null = null
+  /** 在途的提示 `POST /agent/runs`：发送期停止时中止客户端请求，不留无入口的等待。 */
+  let hintAbort: AbortController | null = null
+  /** 提示代次：每次发起、停止与 `reset()` 都 +1，迟到的结果不得写回。 */
+  let hintEpoch = 0
+
+  function emitHint(): void {
+    for (const listener of hintListeners) listener()
+  }
+
+  function patchHint(next: DraftHintSnapshot): void {
+    hintState = next
+    emitHint()
+  }
+
+  function stopHintTracker(): void {
+    hintTracker?.stop()
+    unsubscribeHintTracker?.()
+    unsubscribeHintTracker = null
+    hintTracker = null
+  }
+
+  /** 还有一条提示在途（发送中/运行中/取回回复中）：不得再发下一条。 */
+  function hintBlocksNext(): boolean {
+    return (
+      hintState.status === 'sending' ||
+      hintState.status === 'running' ||
+      hintState.status === 'reading'
+    )
+  }
+
   function emit(): void {
     for (const listener of listeners) listener()
   }
@@ -1037,6 +1185,113 @@ export function createAgentSessionStore(): AgentSessionStore {
       }
     })
     next.start()
+  }
+
+  /**
+   * 跟踪一条隔离的草稿提示 run：只写独立的 hint 通道。
+   *
+   * 它不碰 `state`（当前对话/消息/`sending`/`error`/`activeReviewBasis`），
+   * 所以既不会把提示写进面板当前对话，也不会在面板换作用域时丢掉回复。
+   */
+  function adoptHintRun(run: RunView, noteId: string, epoch: number): void {
+    stopHintTracker()
+    let settled = false
+    const next = new AgentRunTracker(AGENT_RUN_SOURCE, run.runId, run)
+    hintTracker = next
+    unsubscribeHintTracker = next.subscribe((snapshot) => {
+      if (epoch !== hintEpoch || settled) return
+      if (!TERMINAL_RUN_STATES.has(snapshot.state)) {
+        patchHint({
+          status: 'running',
+          noteId,
+          runId: run.runId,
+          conversationId: run.conversationId,
+          runState: snapshot.state,
+          text: runEventText(snapshot.events),
+          pollError: snapshot.error,
+        })
+        return
+      }
+      settled = true
+      next.stop()
+      if (snapshot.state === 'cancelled') {
+        patchHint({
+          status: 'stopped',
+          noteId,
+          runId: run.runId,
+          conversationId: run.conversationId,
+          runState: snapshot.state,
+        })
+        return
+      }
+      if (snapshot.state === 'failed' || snapshot.state === 'interrupted') {
+        patchHint({
+          status: 'failed',
+          noteId,
+          runId: run.runId,
+          message:
+            snapshot.run?.errorMessage?.trim() ||
+            (snapshot.state === 'interrupted'
+              ? '这次提示被中断了（超时或服务重启）；可以重新发送。'
+              : '这次提示没有生成成功；可以重新发送。'),
+        })
+        return
+      }
+      // `completed`：回复与终态由服务端同一事务落盘，读回隔离对话的助手消息。
+      patchHint({
+        status: 'reading',
+        noteId,
+        runId: run.runId,
+        conversationId: run.conversationId,
+      })
+      void readHintReply({
+        noteId,
+        runId: run.runId,
+        conversationId: run.conversationId,
+        epoch,
+      })
+    })
+    next.start()
+  }
+
+  async function readHintReply({
+    noteId,
+    runId,
+    conversationId,
+    epoch,
+  }: {
+    noteId: string
+    runId: string
+    conversationId: string
+    epoch: number
+  }): Promise<void> {
+    try {
+      const messages = await readAllMessages(conversationId)
+      if (epoch !== hintEpoch) return
+      const reply =
+        [...messages]
+          .reverse()
+          .find((message) => message.role === 'assistant')
+          ?.content.trim() ?? ''
+      if (!reply) {
+        patchHint({
+          status: 'failed',
+          noteId,
+          runId,
+          message: '这次提示完成了，但没有取到回复内容；可以重新发送。',
+        })
+        return
+      }
+      patchHint({ status: 'reply', noteId, runId, conversationId, text: reply })
+    } catch (reason) {
+      if (epoch !== hintEpoch) return
+      patchHint({
+        status: 'failed',
+        noteId,
+        runId,
+        message: `取回提示回复失败：${describeRunError(reason)}`,
+      })
+    }
   }
 
   async function readConversationArtifactIds(conversationId: string): Promise<string[]> {
@@ -1367,6 +1622,7 @@ export function createAgentSessionStore(): AgentSessionStore {
       selection: ReadingSelectionRequest
       base: AgentContextSelection
     },
+    options?: { omitContext?: boolean },
   ): Promise<boolean> {
     const input = text.trim()
     // 运行中不创建第二条 run：按钮已禁用，这里再挡一次程序化提交。
@@ -1379,6 +1635,7 @@ export function createAgentSessionStore(): AgentSessionStore {
     let controller: AbortController | null = null
     /** 用户已经看见的那份上下文是否还在（钩子可能把选择/预览换掉）。 */
     function contextBlocked(): boolean {
+      if (options?.omitContext) return false
       const { selection, preview } = state.context
       if (state.context.stale) return true
       const wantsContext = Boolean(
@@ -1396,7 +1653,7 @@ export function createAgentSessionStore(): AgentSessionStore {
     let confirmedSelection: AgentContextSelection = state.context.selection
 
     try {
-      if (beforeSendHook) {
+      if (beforeSendHook && !options?.omitContext) {
         await beforeSendHook()
         // 钩子期间面板被关/换了作用域：这一次不算数（不创建 run）。
         if (ticket !== generation || originThread !== draftScope()) return false
@@ -1407,7 +1664,7 @@ export function createAgentSessionStore(): AgentSessionStore {
       }
 
       confirmedSelection = state.context.selection
-      const context = contextPayload()
+      const context = options?.omitContext ? undefined : contextPayload()
       const next = new AbortController()
       controller = next
       inFlight = next
@@ -1425,9 +1682,11 @@ export function createAgentSessionStore(): AgentSessionStore {
       if (ticket !== generation) return false
       patch({ conversationId: run.conversationId, blockedRunId: null })
       const ownsSettleSelection =
+        !options?.omitContext &&
         selectionSettle !== undefined &&
         sameReadingSelection(state.context.selection.selection, selectionSettle.selection)
       if (
+        !options?.omitContext &&
         !ownsSettleSelection &&
         (state.context.selection.submissionRef || state.context.selection.selection)
       ) {
@@ -1445,6 +1704,7 @@ export function createAgentSessionStore(): AgentSessionStore {
       // shows it without a local echo that could drift from the stored rows.
       await refreshTranscript()
       if (
+        !options?.omitContext &&
         selectionSettle &&
         sameReadingSelection(
           state.context.selection.selection,
@@ -2106,6 +2366,109 @@ export function createAgentSessionStore(): AgentSessionStore {
       return { ok: true }
     },
 
+    async askDraftStep({ noteId, stepText, question }) {
+      if (state.sending || runBlocksSending(state.run)) {
+        return {
+          ok: false,
+          message: '教练还在回复上一条：等它完成，或先点“停止”再发送。',
+        }
+      }
+      if (hintBlocksNext()) {
+        return {
+          ok: false,
+          message: '上一条提示还在生成：等它完成，或先点“停止”再发送。',
+        }
+      }
+      const scopeId = noteId.trim()
+      const step = stepText.trim()
+      if (!scopeId) return { ok: false, message: '这篇笔记还没有可用的标识，没有发送求助。' }
+      if (!step) return { ok: false, message: '先选中草稿里的一步。' }
+      const lead =
+        question.trim() ||
+        '只针对我选中的这一步，给我一个下一步思路提示，不要直接给出完整推导。'
+      const messageInput = `${lead}\n\n【选中的一步】\n${step}`
+      const epoch = ++hintEpoch
+      stopHintTracker()
+      const controller = new AbortController()
+      hintAbort = controller
+      patchHint({ status: 'sending', noteId: scopeId })
+      let run: RunView
+      try {
+        // 隔离的提示请求：不传既有 `conversationId`（服务端新建干净对话，历史为空），
+        // 不传任何学习上下文/线程；也不把这次 run 接管成面板当前对话——
+        // 否则既有对话/线程历史会进提示，而提示会写进被绑定的线程并撞掉用户的对话状态。
+        run = await createRun(
+          { input: messageInput, teachingMode: state.teachingMode },
+          controller.signal,
+        )
+      } catch (reason) {
+        if (hintAbort === controller) hintAbort = null
+        if (epoch !== hintEpoch) {
+          return { ok: false, message: '这次求助已停止，没有发送。' }
+        }
+        const message = isCancellation(reason)
+          ? '这次求助已停止，没有发送。'
+          : reason instanceof Error && reason.message.startsWith('请求超时')
+            ? '发送超时：已中止这次请求；服务端可能已经启动了这次提示，但本界面没有拿到运行标识，不会自动重试。'
+            : describeRunError(reason)
+        patchHint({ status: 'failed', noteId: scopeId, runId: null, message })
+        return { ok: false, message }
+      }
+      if (hintAbort === controller) hintAbort = null
+      // 已经被停止或 `reset()` 取消：拿到 runId 也不能把一个没有界面入口的运行
+      // 默默留在服务端，立即按用户取消收尾。
+      if (epoch !== hintEpoch) {
+        void cancelRun(run.runId, 'user').catch(() => {
+          // 取消失败只能留给服务端超时/停止语义；客户端已不再跟踪这条提示。
+        })
+        return { ok: false, message: '这次求助已停止，没有发送。' }
+      }
+      adoptHintRun(run, scopeId, epoch)
+      return { ok: true }
+    },
+
+    subscribeDraftHint(listener) {
+      hintListeners.add(listener)
+      return () => {
+        hintListeners.delete(listener)
+      }
+    },
+
+    getDraftHint() {
+      return hintState
+    },
+
+    async stopDraftHint() {
+      // 发送期：中止在途的 createRun 并记下停止意图（hintEpoch +1），迟到的
+      // 运行即使建出来也会立刻取消，不会留下没有停止入口的孤儿。
+      if (hintState.status === 'sending') {
+        const noteId = hintState.noteId
+        hintEpoch += 1
+        const controller = hintAbort
+        hintAbort = null
+        controller?.abort()
+        patchHint({
+          status: 'stopped',
+          noteId,
+          runId: null,
+          conversationId: null,
+          runState: null,
+        })
+        return { ok: true }
+      }
+      const current = hintTracker
+      if (!current || hintState.status !== 'running') return { ok: true }
+      try {
+        await current.cancel('user')
+        return { ok: true }
+      } catch (reason) {
+        return {
+          ok: false,
+          message: `停止请求没有送达：${describeRunError(reason)}。提示可能还在生成，可以再点一次停止。`,
+        }
+      }
+    },
+
     async enterGlobalScope() {
       const { selection, preview, loading, error } = state.context
       if (selection.studyThreadId) return
@@ -2476,6 +2839,12 @@ export function createAgentSessionStore(): AgentSessionStore {
 
     reset() {
       discard()
+      // 隔离提示也在 reset 时丢掉：不然旧 tracker 会把上一轮测试的回复写回。
+      stopHintTracker()
+      hintAbort?.abort()
+      hintAbort = null
+      hintEpoch += 1
+      if (hintState.status !== 'idle') patchHint({ status: 'idle' })
       workingScope = null
       drafts.clear()
       notifyDraft()

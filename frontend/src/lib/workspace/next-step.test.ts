@@ -165,6 +165,24 @@ describe('noteReviewSteps', () => {
     ).toEqual([])
   })
 
+  it('窗口满员且窗口内只有本笔记已结束的会话时，也不让整条消失', () => {
+    // 自述尝试也是 note 级会话且能占满 200 条窗口：真正进行中的复习可能在窗口外。
+    const steps = noteReviewSteps({
+      noteId: 'note_1',
+      sessions: [
+        session('s_attempt', 'note_1', 'completed'),
+        session('s_other', 'note_2', 'active'),
+      ],
+      truncated: true,
+    })
+
+    expect(steps).toHaveLength(1)
+    expect(steps[0]).toMatchObject({
+      label: '复习记录较多，无法确认这条笔记是否已有任务',
+      to: '/review',
+    })
+  })
+
   it('窗口满员时不断言「没有任务」，只说不知道并链到复习页', () => {
     const steps = noteReviewSteps({
       noteId: 'note_1',

@@ -36,6 +36,7 @@ import { createOperationGate } from '@/lib/single-flight'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 
 import type { TabRendererProps } from '@/components/workspace-host/registry'
+import { NoteDraftWorkPanel } from '@/components/notes/NoteDraftWorkPanel'
 import { NoteExternalSources } from '@/components/notes/NoteExternalSources'
 import { NoteLinks } from '@/components/notes/NoteLinks'
 import { NoteOrganizer } from '@/components/notes/NoteOrganizer'
@@ -57,6 +58,7 @@ import {
   type EditorAdapter,
   type NoteViewAdapter,
 } from '@/lib/notes/editor-adapter'
+import { readDraftStepSelection } from '@/lib/notes/draft-step'
 import type { NoteContentRef } from '@/lib/workspace/content-ref'
 import { openContent } from '@/lib/workspace/open-content'
 import { noteReviewSteps } from '@/lib/workspace/next-step'
@@ -277,6 +279,14 @@ function NoteEditorSurface({ content, active, adapter, reportTitle }: NoteEditor
       ? noteReviewSteps({ noteId: content.id, sessions: reviewSessions, truncated })
       : []
 
+  const readSelectedStep = useCallback(
+    () =>
+      editorRef.current
+        ? readDraftStepSelection(editorRef.current.getValue(), editorRef.current.getSelection())
+        : ({ status: 'none' } as const),
+    [],
+  )
+
   const saveDraft = useCallback(async () => {
     if (view.status !== 'ready') return
     const note = view.note
@@ -437,6 +447,15 @@ function NoteEditorSurface({ content, active, adapter, reportTitle }: NoteEditor
           </p>
         </div>
       )}
+
+      {view.status === 'ready' ? (
+        <NoteDraftWorkPanel
+          key={`${view.note.id}:${view.note.revision}`}
+          noteId={view.note.id}
+          noteRevision={view.note.revision}
+          readSelectedStep={readSelectedStep}
+        />
+      ) : null}
 
       {view.status === 'ready' ? (
         <NoteExternalSources
