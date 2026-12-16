@@ -1,15 +1,21 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { ChevronRight, Search, Upload } from 'lucide-react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 
 import { ImportOrCreateModal } from '@/components/layout/ImportOrCreateModal'
 import { SidebarThreadsSection } from '@/components/layout/SidebarThreadsSection'
+import { TimedSelfTestPanel } from '@/components/study/TimedSelfTestPanel'
 import { Button } from '@/components/ui/button'
 import { Icon } from '@/components/ui/icon'
 import { PageHeader } from '@/components/ui/page-header'
 import { SURFACE_GROUP } from '@/components/ui/surface'
 import { getDocuments, getLearningUnits } from '@/lib/api'
 import { listGoals } from '@/lib/clients/goals'
+import {
+  createSelfTest,
+  newSelfTestIdempotencyKey,
+  startSelfTest,
+} from '@/lib/clients/self-tests'
 import { listStudyThreads } from '@/lib/clients/study-threads'
 import { GOALS_PATH, UPLOAD_PATH, goalDetailPath, studyThreadPath } from '@/lib/routes'
 import { getFileTypeLabel } from '@/lib/utils'
@@ -136,8 +142,47 @@ function RecallUnits({ documentId }: { documentId: string }) {
 export function PracticePage() {
   const [query, setQuery] = useState('')
   const [recall, setRecall] = useState('')
+  const [searchParams, setSearchParams] = useSearchParams()
+  const [creatingId, setCreatingId] = useState<string | null>(null)
+  const [createError, setCreateError] = useState<string | null>(null)
+  const selfTestId = searchParams.get('selfTest')
+
+  async function openSelfTest(documentId: string) {
+    if (creatingId) return
+    setCreatingId(documentId)
+    setCreateError(null)
+    try {
+      const created = await createSelfTest({
+        scopeKind: 'document',
+        scopeId: documentId,
+        durationSeconds: 300,
+        idempotencyKey: newSelfTestIdempotencyKey('self-test-create'),
+      })
+      if (created.status === 'prepared') await startSelfTest(created.id)
+      setSearchParams((current) => {
+        const next = new URLSearchParams(current)
+        next.set('selfTest', created.id)
+        return next
+      })
+    } catch (error) {
+      setCreateError(error instanceof Error && error.message ? error.message : '无法创建定时自测。')
+    } finally {
+      setCreatingId(null)
+    }
+  }
+
+  function closeSelfTest() {
+    setSearchParams((current) => {
+      const next = new URLSearchParams(current)
+      next.delete('selfTest')
+      return next
+    })
+  }
+
   return <div className="space-y-6">
     <PageHeader title="练习" />
+    {createError && <p role="alert" className="text-sm text-[var(--error-text)]">{createError}</p>}
+    {selfTestId && <TimedSelfTestPanel key={selfTestId} selfTestId={selfTestId} onClose={closeSelfTest} />}
     <Collection title="按资料练习" load={getDocuments} actions={<Link className={MORE} to="/weakness">薄弱点</Link>}>
       {({ documents }) => {
         const ready = documents.filter((doc) => doc.status === 'ready')
@@ -147,6 +192,11 @@ export function PracticePage() {
             <div key={doc.id} className="flex min-h-14 items-center gap-2 px-4 py-3">
               <Link to={'/study/' + encodeURIComponent(doc.id)} className="min-w-0 flex-1 truncate text-sm font-medium hover:underline">{doc.title || doc.fileName}</Link>
               <button className={MORE} aria-expanded={recall === doc.id} onClick={() => setRecall(recall === doc.id ? '' : doc.id)}>闭卷回忆</button>
+              <button className={MORE} type="button" disabled={creatingId === doc.id}
+                aria-label={`为 ${doc.title || doc.fileName} 开始定时自测`}
+                onClick={() => void openSelfTest(doc.id)}>
+                {creatingId === doc.id ? '正在创建…' : '定时自测'}
+              </button>
               <Link className={`${MORE} bg-[var(--surface-soft)]`} to={'/study/' + encodeURIComponent(doc.id)}>开始</Link>
             </div>
           ))}</div> : <div className={GROUP}><CollectionRow to="/materials" title="从学习资料开始练习" /></div>}
