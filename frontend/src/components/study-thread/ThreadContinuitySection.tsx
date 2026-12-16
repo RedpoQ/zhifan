@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 
 import { Button } from '@/components/ui/button'
 import {
@@ -30,14 +30,11 @@ export function ThreadContinuitySection({
 }: ThreadContinuitySectionProps) {
   const [question, setQuestion] = useState('')
   const [summary, setSummary] = useState('')
-  const [nextAction, setNextAction] = useState(thread.nextAction ?? '')
+  const [nextActionDraft, setNextActionDraft] = useState<string | null>(null)
   const [busy, setBusy] = useState<BusyAction>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
-
-  useEffect(() => {
-    setNextAction(thread.nextAction ?? '')
-  }, [thread.id, thread.nextAction])
+  const nextAction = nextActionDraft ?? thread.nextAction ?? ''
 
   const activeQuestion = continuity?.activeQuestion ?? null
   const mainlineSummary = continuity?.mainline.checkpointSummary ?? thread.checkpointSummary
@@ -87,9 +84,9 @@ export function ThreadContinuitySection({
         expectedThreadRevision: thread.revision,
         ...(trimmed ? { nextAction: trimmed } : {}),
       })
-      if (result.thread.nextAction) setNextAction(result.thread.nextAction)
       notifyStudyThreadsChanged()
       await onRefreshBundle()
+      setNextActionDraft(result.thread.nextAction ?? null)
       setNotice('已回到主线，下一步已明确。')
     } catch (reason: unknown) {
       setError(errorMessage(reason, '回到主线失败，请重试'))
@@ -117,9 +114,9 @@ export function ThreadContinuitySection({
         ...(trimmedSummary ? { checkpointSummary: trimmedSummary } : {}),
       })
       setSummary('')
-      if (result.thread.nextAction) setNextAction(result.thread.nextAction)
       notifyStudyThreadsChanged()
       await onRefreshBundle()
+      setNextActionDraft(result.thread.nextAction ?? null)
       setNotice(
         result.summarySkipped
           ? '已跳过总结，只记下下一步；之后仍可继续这条学习。'
@@ -176,7 +173,13 @@ export function ThreadContinuitySection({
         </div>
       )}
 
-      <form onSubmit={handleShelve} className="space-y-2">
+      <form
+        onSubmit={(event) => {
+          event.preventDefault()
+          void handleShelve(event)
+        }}
+        className="space-y-2"
+      >
         <label
           htmlFor="continuity-question"
           className="block text-xs font-medium text-[var(--secondary)]"
@@ -237,7 +240,7 @@ export function ThreadContinuitySection({
           data-testid="wrap-up-next-action-input"
           type="text"
           value={nextAction}
-          onChange={(event) => setNextAction(event.target.value)}
+          onChange={(event) => setNextActionDraft(event.target.value)}
           className="h-9 w-full rounded-control border border-[var(--field-border)] bg-[var(--paper)] px-3 text-sm text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
         />
         <div className="flex flex-wrap justify-end gap-2">
