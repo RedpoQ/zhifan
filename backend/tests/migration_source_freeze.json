@@ -49,8 +49,9 @@
     "m0826_direct_call_sources.py": "6faa1f021cee4ffb7533f56b4d9e5b7a454fa16dced8c8b99657d7b2c9d0e5ab",
     "m0853_answer_attempt_reviews.py": "98cd7f6fe997ab79cc890219e2a7d3ecbfc2e6086fe450d493649add901d319f",
     "m0865_memory_recall_controls.py": "f833d9af94858e143e40a982d8aa332e1dd7b539efecbf8e03cab8a5c5b334b4",
-    "m0872_timed_self_tests.py": "0bfbd1268acae42c121a26683ea46ffc2efcc2563ced9ee3d17e710a6bb1cad3"
+    "m0872_timed_self_tests.py": "0bfbd1268acae42c121a26683ea46ffc2efcc2563ced9ee3d17e710a6bb1cad3",
+    "m0876_artifact_revision_append.py": "cf8b9da60de2c8de19d67871234666a1524082b00761ca32015d9621981e1ffe"
   },
   "schema": "1b27d7ace480f70d8fdcf7c4bbd7dfb253d85f53fff259338d474f7c78e25ca8",
-  "digest": "08771df1ebf4d27ecc239f1de7f95776cdbfbafe47cff5536e056b1d263cfcce"
+  "digest": "92288094135a91d77bd7f7407377b399155cbae5fdbd5ed658323445ce6fd229"
 }

@@ -42,15 +42,33 @@ export type OpenUIStateRestore = {
   reason: OpenUIStateInvalidation | null
 }
 
+export type OpenUIIgnoredReason =
+  | 'stale-artifact'
+  | 'stale-revision'
+  | 'state-stale'
+  | 'unknown-component'
+  | 'duplicate-submission'
+  | 'invalid-answer'
+  | 'invalid-local-action'
+
 export type OpenUIInteractionResult = {
   state: OpenUIInteractiveState
   /** 只有首次成功提交才非空；宿主据此决定是否写 Attempt。 */
   submitted: OpenUISubmission | null
   /** 动作被拒绝或重复：状态未变。 */
   ignored: boolean
+  ignoredReason: OpenUIIgnoredReason | null
 }
 
 type ArtifactIdentity = Pick<OpenUIArtifact, 'artifactId' | 'revision'>
+
+export function openUIHistoryStateKey(
+  paneId: string,
+  artifactId: string,
+  revision: number,
+): string {
+  return `openui-history:${paneId}:${artifactId}:r${revision}`
+}
 
 export function createOpenUIState(artifact: ArtifactIdentity): OpenUIInteractiveState {
   return {
@@ -121,13 +139,24 @@ export function applyOpenUIInteraction(
   artifact: OpenUIArtifact,
   now: () => string = () => new Date().toISOString(),
 ): OpenUIInteractionResult {
+  if (interaction.artifactId !== undefined && interaction.artifactId !== artifact.artifactId) {
+    return { state, submitted: null, ignored: true, ignoredReason: 'stale-artifact' }
+  }
+  if (interaction.revision !== undefined && interaction.revision !== artifact.revision) {
+    return { state, submitted: null, ignored: true, ignoredReason: 'stale-revision' }
+  }
   if (!isStateCurrent(state, artifact)) {
-    return { state: createOpenUIState(artifact), submitted: null, ignored: true }
+    return {
+      state: createOpenUIState(artifact),
+      submitted: null,
+      ignored: true,
+      ignoredReason: 'state-stale',
+    }
   }
 
   const node = findDocumentNode(artifact.document, interaction.componentId)
   if (!node || node.component === 'unsupported') {
-    return { state, submitted: null, ignored: true }
+    return { state, submitted: null, ignored: true, ignoredReason: 'unknown-component' }
   }
 
   if (interaction.type === 'submit-answer') {
@@ -135,8 +164,10 @@ export function applyOpenUIInteraction(
   }
 
   const next = applyLocalAction(state, interaction, node, artifact)
-  if (!next) return { state, submitted: null, ignored: true }
-  return { state: next, submitted: null, ignored: false }
+  if (!next) {
+    return { state, submitted: null, ignored: true, ignoredReason: 'invalid-local-action' }
+  }
+  return { state: next, submitted: null, ignored: false, ignoredReason: null }
 }
 
 // ---------------------------------------------------------------------------
@@ -216,11 +247,11 @@ function submitAnswer(
 ): OpenUIInteractionResult {
   // 同一 revision 内每组件只提交一次：重复点击不会产生第二次领域写入。
   if (state.submissions[componentId]) {
-    return { state, submitted: null, ignored: true }
+    return { state, submitted: null, ignored: true, ignoredReason: 'duplicate-submission' }
   }
 
   const normalized = normalizeAnswer(answer, node, artifact)
-  if (!normalized) return { state, submitted: null, ignored: true }
+  if (!normalized) return { state, submitted: null, ignored: true, ignoredReason: 'invalid-answer' }
 
   const hintUsed = Object.keys(state.hintsOpen).length > 0
 
@@ -235,6 +266,7 @@ function submitAnswer(
       ...(hintUsed ? { hintUsed: true } : {}),
     },
     ignored: false,
+    ignoredReason: null,
   }
 }
 

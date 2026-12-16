@@ -11,9 +11,9 @@
 
 import { createWorkspaceContentRegistry, type ViewRegistry } from '@/components/workspace-host/registry'
 
-import { onSubmit, resolveArtifact } from './openui-host'
+import { onSubmit, resolveArtifact, resolveSubmissions } from './openui-host'
 
 /** 壳的唯一注册表实例；`WorkspaceHost` 与 `ContextComposer` 共享同一份。 */
 export const appViewRegistry: ViewRegistry = createWorkspaceContentRegistry({
-  openui: { resolveArtifact, onSubmit },
+  openui: { resolveArtifact, onSubmit, resolveSubmissions },
 })
