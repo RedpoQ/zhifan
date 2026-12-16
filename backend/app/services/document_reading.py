@@ -5,6 +5,7 @@ import json
 import re
 from contextlib import closing
 from pathlib import Path
+from typing import Literal
 
 from app.storage.database import get_readonly_connection
 
@@ -53,6 +54,80 @@ def _validate_block_ranges(content: str, sources: list[dict], start: int, end: i
 #: The one sentence a caller shows when a retained revision cannot be read exactly.
 UNLOCATABLE_LIMITATION = "该修订的来源结构缺失或不匹配，无法可靠读取；未替换为当前版本。"
 
+RevisionContentComparison = Literal["equivalent", "different", "unreadable"]
+
+
+def _revision_sidecar_directory(document_id: str, revision: str, file_path: str) -> Path:
+    if not revision or not re.fullmatch(r"[A-Za-z0-9_-]+", revision):
+        raise ValueError("invalid revision identity")
+    directory = Path(file_path).parent
+    metadata = json.loads((directory / "metadata.json").read_text(encoding="utf-8"))
+    if metadata.get("contentRevisionId") != revision:
+        directory = directory / "revisions" / revision
+        metadata = json.loads((directory / "metadata.json").read_text(encoding="utf-8"))
+    if (
+        metadata.get("documentId") != document_id
+        or metadata.get("contentRevisionId") != revision
+    ):
+        raise ValueError("revision sidecar identity mismatch")
+    return directory
+
+
+def _revision_content_signature(
+    document_id: str, revision: str, file_path: str
+) -> tuple[str, list[tuple[int, str]], list[tuple[int, int, str | None, str, int]]]:
+    directory = _revision_sidecar_directory(document_id, revision, file_path)
+    metadata = json.loads((directory / "metadata.json").read_text(encoding="utf-8"))
+    fingerprint = metadata.get("sourceFingerprint")
+    if not isinstance(fingerprint, str) or not fingerprint:
+        raise ValueError("missing source fingerprint")
+    pages_text = (directory / "pages.jsonl").read_text(encoding="utf-8")
+    pages = [
+        (int(row["pageNumber"]), str(row["text"]))
+        for row in (
+            json.loads(line)
+            for line in pages_text.splitlines()
+            if line.strip()
+        )
+    ]
+    chunks_text = (directory / "chunks.jsonl").read_text(encoding="utf-8")
+    chunks = [
+        (
+            int(row["pageStart"]),
+            int(row["pageEnd"]),
+            row.get("section"),
+            str(row["content"]),
+            int(row["tokenCount"]),
+        )
+        for row in (
+            json.loads(line)
+            for line in chunks_text.splitlines()
+            if line.strip()
+        )
+    ]
+    if not pages or not chunks:
+        raise ValueError("empty revision sidecar")
+    return fingerprint, pages, chunks
+
+
+def compare_revision_contents(
+    document_id: str, left_revision: str, right_revision: str, file_path: str
+) -> RevisionContentComparison:
+    """Classify two revisions by source fingerprint and published reading content.
+
+    Only an exact match of source bytes and canonical page/chunk content counts as
+    ``equivalent``. Missing, legacy or unverified sidecars fail closed as
+    ``unreadable`` instead of guessing equivalence from titles or positions.
+    """
+    if not left_revision or not right_revision:
+        return "unreadable"
+    try:
+        left = _revision_content_signature(document_id, left_revision, file_path)
+        right = _revision_content_signature(document_id, right_revision, file_path)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, IndexError):
+        return "unreadable"
+    return "equivalent" if left == right else "different"
+
 
 def _read_revision_blocks(
     document_id: str,
@@ -75,13 +150,8 @@ def _read_revision_blocks(
 
     if not revision or not re.fullmatch(r"[A-Za-z0-9_-]+", revision):
         raise ValueError("missing revision")
-    directory = Path(file_path).parent
+    directory = _revision_sidecar_directory(document_id, revision, file_path)
     metadata = json.loads((directory / "metadata.json").read_text(encoding="utf-8"))
-    if metadata.get("contentRevisionId") != revision:
-        directory = directory / "revisions" / revision
-        metadata = json.loads((directory / "metadata.json").read_text(encoding="utf-8"))
-    if metadata.get("documentId") != document_id or metadata.get("contentRevisionId") != revision:
-        raise ValueError("revision mismatch")
     title = metadata["title"]
     if not isinstance(title, str):
         raise ValueError("invalid revision title")

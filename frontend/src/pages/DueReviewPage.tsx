@@ -54,6 +54,7 @@ type Phase =
       target: DueReviewTarget
       draft: string
     }
+  | { status: 'view_only'; target: DueReviewTarget }
   | { status: 'no_question'; target: DueReviewTarget }
   | {
       status: 'feedback'
@@ -229,6 +230,10 @@ function DueReviewCard({ cardId }: { cardId: string }) {
     getDueReviewTarget(cardId, controller.signal)
       .then((target) => {
         if (!mountedRef.current || controller.signal.aborted) return
+        if (target.availability === 'view_only') {
+          setPhase({ status: 'view_only', target })
+          return
+        }
         if (target.question === null) {
           setPhase({ status: 'no_question', target })
           return
@@ -356,6 +361,28 @@ function DueReviewCard({ cardId }: { cardId: string }) {
             重试
           </Button>
         </section>
+      ) : phase.status === 'view_only' ? (
+        <section data-testid="due-review-phase" data-phase="view_only" className={`${REVIEW_SURFACE} space-y-3`}>
+          <h2 className={CARD_TITLE}>{phase.target.unitTitle}</h2>
+          <p data-testid="due-review-view-only" className="text-sm text-[var(--secondary)]">
+            资料已重新解析，这张到期任务仅可回看，不能继续作答。
+          </p>
+          {phase.target.recovery && (
+            <p data-testid="due-review-view-only-reason" data-reason={phase.target.recovery.reason}
+              className="text-sm text-[var(--secondary)]">
+              {phase.target.recovery.message}
+            </p>
+          )}
+          {phase.target.recovery?.documentId && phase.target.recovery.learningUnitId && (
+            <Button asChild variant="primary" className="min-h-9 text-[length:var(--text-detail)] font-medium">
+              <Link
+                to={`/read/${encodeURIComponent(phase.target.recovery.documentId)}/${encodeURIComponent(phase.target.recovery.learningUnitId)}`}
+                data-testid="due-review-old-reading">
+                回看旧版章节
+              </Link>
+            </Button>
+          )}
+        </section>
       ) : phase.status === 'no_question' ? (
         <section data-testid="due-review-phase" data-phase="no_question" className={`${REVIEW_SURFACE} space-y-3`}>
           <h2 className={CARD_TITLE}>{phase.target.unitTitle}</h2>
@@ -383,6 +410,12 @@ function DueReviewCard({ cardId }: { cardId: string }) {
         </section>
       ) : (
         <section data-testid="due-review-phase" data-phase={phase.status} className="space-y-5">
+          {phase.target.materialState === 'retained_same_content' && (
+            <p role="status" data-testid="due-review-material-state"
+              className="text-sm text-[var(--secondary)]">
+              资料已重新解析（内容一致），沿用原到期任务，仍可作答。
+            </p>
+          )}
           <div className="space-y-3">
             <div className="flex flex-wrap items-center gap-2 text-xs font-medium leading-5 text-[var(--secondary)]">
               <h2>{phase.target.unitTitle}</h2>

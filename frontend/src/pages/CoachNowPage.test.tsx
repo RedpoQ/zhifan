@@ -37,7 +37,9 @@ const checksMock = vi.mocked(listTodayChecks)
 const threadsMock = vi.mocked(listStudyThreads)
 
 function emptySources() {
-  dueMock.mockResolvedValue({ items: [], remainingToday: 0, deferredReason: null })
+  dueMock.mockResolvedValue({
+    items: [], remainingToday: 0, deferredReason: null, recoverableItems: [],
+  })
   checksMock.mockResolvedValue([])
   threadsMock.mockResolvedValue({ threads: [], nextCursor: null })
 }
@@ -85,10 +87,12 @@ describe('CoachNowPage', () => {
           unitTitle: '图 3',
           dueAt: '2026-12-11T00:00:00+00:00',
           coverage: null,
+          materialState: 'current',
         },
       ],
       remainingToday: 0,
       deferredReason: null,
+      recoverableItems: [],
     })
     checksMock.mockResolvedValue([])
     threadsMock.mockResolvedValue({

@@ -323,7 +323,19 @@ def test_today_due_order_capacity_rollover_and_read_only(db_path, monkeypatch):
     deferred = fsrs_card_service.get_card("release:u2", db_path=db_path)
 
     _submit(db_path, now, "done", question="variant", card="release:u1")
-    assert api.get(url).json() == {"items": [], "remaining_today": 0, "deferred_reason": "daily_limit"}
+    deferred_queue = api.get(url).json()
+    assert deferred_queue["items"] == []
+    assert deferred_queue["remaining_today"] == 0
+    assert deferred_queue["deferred_reason"] == "daily_limit"
+    old_recovery = [
+        item for item in deferred_queue["recoverable"]
+        if item["learning_unit_id"] == "old"
+    ]
+    assert len(old_recovery) == 1
+    assert old_recovery[0]["reason"] == "SOURCE_NOT_READABLE"
+    assert old_recovery[0]["can_read"] is False
+    assert old_recovery[0]["content_revision_id"] == "rev-old"
+    assert old_recovery[0]["document_id"] == "doc"
     remaining = api.get("/api/review/today").json()
     assert [item["card_id"] for item in remaining["items"]] == ["release:u2"]
     assert remaining["remaining_today"] == 1
@@ -507,7 +519,8 @@ def test_today_reviews_rank_blind_hint_and_near_release_before_ordinary_due_card
     response = api.get("/api/review/today")
     assert response.status_code == 200, response.text
     body = response.json()
-    assert set(body) == {"items", "remaining_today", "deferred_reason"}
+    assert set(body) == {"items", "remaining_today", "deferred_reason", "recoverable"}
+    assert body["recoverable"] == []
     assert [item["card_id"] for item in body["items"]] == [
         "release:u2",
         "release:u1",
@@ -518,7 +531,7 @@ def test_today_reviews_rank_blind_hint_and_near_release_before_ordinary_due_card
     assert all(
         set(item) == {
             "card_id", "target_kind", "learning_unit_id", "objective_version_id",
-            "unit_title", "due_at", "coverage",
+            "unit_title", "due_at", "coverage", "material_state",
         }
         for item in body["items"]
     )
@@ -556,7 +569,11 @@ def test_due_card_target_is_read_only_and_prefers_unseen_judgeable_question(db_p
     assert set(body) == {
         "card_id", "target_kind", "learning_unit_id", "objective_version_id", "unit_title",
         "due_at", "question", "selection_reason", "no_question_reason", "preparation",
+        "material_state", "availability", "recovery",
     }
+    assert body["material_state"] == "current"
+    assert body["availability"] == "answerable"
+    assert body["recovery"] is None
     assert body["preparation"] == {
         "variant": {"available": True, "unavailable_reason": None, "message": None},
         "recall": {"available": True, "unavailable_reason": None, "message": None},

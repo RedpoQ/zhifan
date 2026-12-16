@@ -44,6 +44,9 @@ function target(overrides: Partial<DueReviewTarget> = {}): DueReviewTarget {
       variant: { available: true, unavailableReason: null, message: null },
       recall: { available: true, unavailableReason: null, message: null },
     },
+    materialState: 'current',
+    availability: 'answerable',
+    recovery: null,
     ...overrides,
   }
 }
@@ -95,7 +98,7 @@ beforeEach(() => {
     target({ cardId, unitTitle: cardId === 'card-2' ? '第二张卡' : '水的沸点' }),
   ))
   getQueueMock.mockResolvedValue({
-    items: [], remainingToday: 0, deferredReason: null,
+    items: [], remainingToday: 0, deferredReason: null, recoverableItems: [],
   })
   submitMock.mockResolvedValue(answerResult())
 })
@@ -153,7 +156,7 @@ describe('DueReviewPage', () => {
     expect(result.current).toBe(3)
     getQueueMock.mockRejectedValueOnce(new Error('队列不可达')).mockResolvedValueOnce({
       items: [{ ...target({ cardId: 'card-2', unitTitle: '第二张卡' }), coverage: null }],
-      remainingToday: 1, deferredReason: null,
+      remainingToday: 1, deferredReason: null, recoverableItems: [],
     })
     renderPage()
     fireEvent.change(await screen.findByLabelText('你的答案'), { target: { value: '正确' } })
@@ -169,8 +172,10 @@ describe('DueReviewPage', () => {
   it('uses the refreshed queue, resets the answer, then distinguishes the daily limit from all work being done', async () => {
     getQueueMock.mockResolvedValueOnce({
       items: [{ ...target({ cardId: 'card-2', unitTitle: '第二张卡' }), coverage: null }],
-      remainingToday: 1, deferredReason: null,
-    }).mockResolvedValueOnce({ items: [], remainingToday: 0, deferredReason: 'daily_limit' })
+      remainingToday: 1, deferredReason: null, recoverableItems: [],
+    }).mockResolvedValueOnce({
+      items: [], remainingToday: 0, deferredReason: 'daily_limit', recoverableItems: [],
+    })
     const { result } = renderHook(useReviewCount)
     renderPage()
     const first = await screen.findByLabelText('你的答案')
@@ -199,7 +204,10 @@ describe('DueReviewPage', () => {
   })
 
   it('does not link back to the just answered card when it is still due', async () => {
-    getQueueMock.mockResolvedValue({ items: [{ ...target(), coverage: null }], remainingToday: 1, deferredReason: null })
+    getQueueMock.mockResolvedValue({
+      items: [{ ...target(), coverage: null }],
+      remainingToday: 1, deferredReason: null, recoverableItems: [],
+    })
     renderPage()
     fireEvent.change(await screen.findByLabelText('你的答案'), { target: { value: '正确' } })
     fireEvent.click(screen.getByRole('button', { name: '提交答案' }))
@@ -277,7 +285,9 @@ describe('DueReviewPage', () => {
       },
     }))
     submitMock.mockResolvedValue(answerResult())
-    getQueueMock.mockResolvedValue({ items: [], remainingToday: 0, deferredReason: null })
+    getQueueMock.mockResolvedValue({
+      items: [], remainingToday: 0, deferredReason: null, recoverableItems: [],
+    })
     renderPage()
 
     await waitFor(() => expect(screen.getByTestId('due-review-phase')).toHaveAttribute('data-phase', 'answering'))
@@ -382,5 +392,64 @@ describe('DueReviewPage', () => {
     expect(getQueueMock).not.toHaveBeenCalled()
     expect(screen.getByTestId('due-review-phase')).toHaveAttribute('data-phase', 'answering')
     expect(screen.queryByTestId('due-review-verdict')).not.toBeInTheDocument()
+  })
+
+  it('shows a reprocessed card as view_only with a safe link to the retained old reading', async () => {
+    getTargetMock.mockResolvedValueOnce(target({
+      availability: 'view_only',
+      question: null,
+      selectionReason: null,
+      noQuestionReason: null,
+      materialState: 'current',
+      recovery: {
+        reason: 'MATERIAL_CONTENT_CHANGED',
+        message: '资料已重新解析，学习内容已变化；这张到期卡仅可回看旧版章节，不能继续作答。',
+        documentId: 'doc-1',
+        learningUnitId: 'u1',
+        contentRevisionId: 'revision_old',
+      },
+      preparation: {
+        variant: {
+          available: false, unavailableReason: 'SOURCE_SUPERSEDED',
+          message: '资料已重新解析，学习内容已变化；这张到期卡仅可回看旧版章节，不能继续作答。',
+        },
+        recall: {
+          available: false, unavailableReason: 'SOURCE_SUPERSEDED',
+          message: '资料已重新解析，学习内容已变化；这张到期卡仅可回看旧版章节，不能继续作答。',
+        },
+      },
+    }))
+    renderPage()
+
+    await waitFor(() => expect(screen.getByTestId('due-review-phase')).toHaveAttribute('data-phase', 'view_only'))
+    expect(screen.getByTestId('due-review-view-only')).toHaveTextContent('仅可回看')
+    expect(screen.getByTestId('due-review-view-only-reason')).toHaveTextContent('仅可回看旧版章节')
+    expect(screen.getByTestId('due-review-old-reading')).toHaveAttribute('href', '/read/doc-1/u1')
+    expect(screen.queryByTestId('due-review-answer-area')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '提交答案' })).not.toBeInTheDocument()
+    expect(getQueueMock).not.toHaveBeenCalled()
+  })
+
+  it('says a same-content reprocessed card is still answerable while showing the original task', async () => {
+    getTargetMock.mockResolvedValueOnce(target({
+      materialState: 'retained_same_content',
+      availability: 'answerable',
+      preparation: {
+        variant: {
+          available: false, unavailableReason: 'SOURCE_SUPERSEDED',
+          message: '资料已重新解析且内容一致；原到期任务仍可作答。',
+        },
+        recall: {
+          available: false, unavailableReason: 'SOURCE_SUPERSEDED',
+          message: '资料已重新解析且内容一致；原到期任务仍可作答。',
+        },
+      },
+    }))
+    renderPage()
+
+    await waitFor(() => expect(screen.getByTestId('due-review-phase')).toHaveAttribute('data-phase', 'answering'))
+    expect(screen.getByTestId('due-review-material-state')).toHaveTextContent('仍可作答')
+    expect(screen.getByText(target().question?.stem ?? '')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '提交答案' })).toBeEnabled()
   })
 })
