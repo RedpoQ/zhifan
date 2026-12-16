@@ -123,6 +123,9 @@ def test_edit_appends_revision_and_old_events_cannot_pollute_it(api) -> None:
     ]
     assert old_history.json()["submissions"][0]["componentId"] == "q1"
     assert old_history.json()["submissions"][0]["body"] == "旧版作答"
+    observed_revision = old_history.json()["submissions"][0]["observedRevision"]
+    assert isinstance(observed_revision, str)
+    assert observed_revision == "1"
     new_history = client.get(
         f"/api/artifacts/{artifact_id}/submissions", params={"revision": 2}
     )
@@ -217,6 +220,184 @@ def test_edit_and_restore_refuse_bad_revision_structure_and_source_without_write
 
     assert _revision_rows(db_path) == before
     assert _count(db_path, "SELECT COUNT(*) FROM learning_observations;") == 0
+
+
+def test_submission_rejects_forged_component_and_answer_kind_mismatch_without_write(
+    api,
+) -> None:
+    client, db_path = api
+    document = [
+        {"id": "q1", "component": "shortAnswer", "props": {"prompt": "解释边界"}},
+        {
+            "id": "c1",
+            "component": "choice",
+            "props": {"prompt": "选一个", "options": ["甲", "乙"]},
+        },
+    ]
+    artifact_id = _create(db_path, document=document)["artifactId"]
+
+    ghost = client.post(
+        f"/api/artifacts/{artifact_id}/submissions",
+        json={
+            "revision": 1,
+            "componentId": "ghost",
+            "answer": {"kind": "short-answer", "text": "文档里没有这个组件"},
+        },
+    )
+    assert ghost.status_code == 422
+    assert ghost.json()["detail"]["code"] == "INVALID_OBSERVATION"
+
+    short_with_choice = client.post(
+        f"/api/artifacts/{artifact_id}/submissions",
+        json={
+            "revision": 1,
+            "componentId": "q1",
+            "answer": {"kind": "choice", "optionIndices": [0]},
+        },
+    )
+    assert short_with_choice.status_code == 422
+    assert short_with_choice.json()["detail"]["code"] == "INVALID_OBSERVATION"
+
+    choice_with_text = client.post(
+        f"/api/artifacts/{artifact_id}/submissions",
+        json={
+            "revision": 1,
+            "componentId": "c1",
+            "answer": {"kind": "short-answer", "text": "伪造文本"},
+        },
+    )
+    assert choice_with_text.status_code == 422
+    assert choice_with_text.json()["detail"]["code"] == "INVALID_OBSERVATION"
+
+    assert _count(db_path, "SELECT COUNT(*) FROM learning_observations;") == 0
+    assert _count(db_path, "SELECT COUNT(*) FROM learning_activities;") == 0
+    assert _count(db_path, "SELECT COUNT(*) FROM answer_attempts;") == 0
+    assert _count(db_path, "SELECT COUNT(*) FROM weakness_items;") == 0
+
+    valid = client.post(
+        f"/api/artifacts/{artifact_id}/submissions",
+        json={
+            "revision": 1,
+            "componentId": "q1",
+            "answer": {"kind": "short-answer", "text": "真实组件的作答"},
+        },
+    )
+    assert valid.status_code == 200, valid.text
+    assert _count(db_path, "SELECT COUNT(*) FROM learning_observations;") == 1
+
+
+def test_interactive_html_submission_rejects_any_component_without_write(api) -> None:
+    client, db_path = api
+    valid_document = {
+        "complexity": "static_card",
+        "materialScope": "material",
+        "summaryMarkdown": "静态讲解。",
+        "html": "",
+        "fallbackBlocks": [],
+        "stateSnapshotTemplate": "{step}/{total}",
+        "provenance": "model",
+    }
+    artifact = artifact_service.create_artifact(
+        kind="interactive_html",
+        title="讲解",
+        document=valid_document,
+        raw="静态讲解。",
+        sources=[],
+        catalog_version=2,
+        schema_version=1,
+        db_path=db_path,
+    )
+    confused = client.post(
+        f"/api/artifacts/{artifact['artifactId']}/submissions",
+        json={
+            "revision": 1,
+            "componentId": "ghost",
+            "answer": {"kind": "short-answer", "text": "任意组件"},
+        },
+    )
+    assert confused.status_code == 422
+    assert confused.json()["detail"]["code"] == "INVALID_OBSERVATION"
+    assert _count(db_path, "SELECT COUNT(*) FROM learning_observations;") == 0
+    assert _count(db_path, "SELECT COUNT(*) FROM learning_activities;") == 0
+    assert _count(db_path, "SELECT COUNT(*) FROM answer_attempts;") == 0
+    assert _count(db_path, "SELECT COUNT(*) FROM weakness_items;") == 0
+
+
+def test_restore_validates_legacy_document_structure_before_append(api) -> None:
+    client, db_path = api
+    legacy_documents = [
+        [{"id": "x", "component": "spreadsheet", "props": {}}],
+        [
+            {"id": "dup", "component": "shortAnswer", "props": {"prompt": "一"}},
+            {"id": "dup", "component": "shortAnswer", "props": {"prompt": "二"}},
+        ],
+    ]
+    for document in legacy_documents:
+        artifact = _create(db_path, document=document)
+        artifact_id = artifact["artifactId"]
+        before = _revision_rows(db_path)
+        restored = client.post(
+            f"/api/artifacts/{artifact_id}/revisions/1/restore",
+            json={"expectedRevision": 1},
+        )
+        assert restored.status_code == 422, restored.text
+        assert restored.json()["detail"]["code"] == "INVALID_OBSERVATION"
+        assert _revision_rows(db_path) == before
+        assert client.get(f"/api/artifacts/{artifact_id}").json()["revision"] == 1
+
+
+def test_revision_list_rejects_archive_key_like_other_artifact_reads(api) -> None:
+    client, db_path = api
+    artifact_id = _create(db_path)["artifactId"]
+    edited = client.post(
+        f"/api/artifacts/{artifact_id}/revisions",
+        json={"expectedRevision": 1, "document": _document(slider_value=30)},
+    )
+    assert edited.status_code == 200, edited.text
+    assert client.get(f"/api/artifacts/{artifact_id}/revisions").status_code == 200
+
+    archived_key = client.get(f"/api/artifacts/{artifact_id}@1/revisions")
+    assert archived_key.status_code == 404
+    assert archived_key.json()["detail"]["code"] == "RESOURCE_NOT_FOUND"
+
+
+def test_edit_response_keeps_its_own_revision_when_another_writer_advances(
+    api, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, db_path = api
+    artifact_id = _create(db_path)["artifactId"]
+    original_update = artifact_service.update_artifact
+
+    def racing_update(**kwargs):
+        view = original_update(**kwargs)
+        if view["revision"] == 2:
+            original_update(
+                artifact_id=artifact_id,
+                title="并发写入 B",
+                document=_document(slider_value=90, prompt="B 的题面"),
+                raw="[]",
+                expected_revision=2,
+                db_path=db_path,
+            )
+        return view
+
+    monkeypatch.setattr(artifact_service, "update_artifact", racing_update)
+    response = client.post(
+        f"/api/artifacts/{artifact_id}/revisions",
+        json={
+            "expectedRevision": 1,
+            "title": "写入 A",
+            "document": _document(slider_value=30, prompt="A 的题面"),
+        },
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["revision"] == 2
+    assert body["title"] == "写入 A"
+    assert body["document"] == _document(slider_value=30, prompt="A 的题面")
+    current = client.get(f"/api/artifacts/{artifact_id}").json()
+    assert current["revision"] == 3
+    assert current["title"] == "并发写入 B"
 
 
 def test_submission_requires_a_real_submittable_component_of_the_revision(api) -> None:

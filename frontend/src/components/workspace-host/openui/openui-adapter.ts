@@ -200,6 +200,7 @@ export function createOpenUIAdapter(
       // 提交进行中：清掉上一次的错误，失败后再回滚。
       // `recorded` 是本次提交在状态里的那条记录，回滚只认它。
       const recorded: OpenUIAnswer | undefined = result.state.submissions[submission.componentId]
+      const dispatchRequest = requestId
       snapshot = { ...snapshot, submitError: null }
       emit()
 
@@ -209,6 +210,13 @@ export function createOpenUIAdapter(
           const feedback = decodePracticeFeedback(received)
           if (!feedback) return
           if (snapshot.status !== 'ready') return
+          if (dispatchRequest !== requestId) return
+          if (
+            snapshot.artifact.artifactId !== submission.artifactId ||
+            snapshot.artifact.revision !== submission.revision
+          ) {
+            return
+          }
           snapshot = {
             ...snapshot,
             submitFeedback: { componentId: submission.componentId, feedback },
@@ -217,6 +225,13 @@ export function createOpenUIAdapter(
         })
         .catch((reason: unknown) => {
           if (!recorded) return
+          if (snapshot.status !== 'ready') return
+          if (
+            snapshot.artifact.artifactId !== submission.artifactId ||
+            snapshot.artifact.revision !== submission.revision
+          ) {
+            return
+          }
           rollbackSubmission(
             submission.componentId,
             recorded,

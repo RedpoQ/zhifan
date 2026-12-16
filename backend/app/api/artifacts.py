@@ -27,7 +27,12 @@ generic ``GET /api/artifacts/{artifactId}`` below still returns the bare
 rewritten by a read.
 
 The ``artifact.create`` tool handler (W2) remains the producer for
-``openui`` / ``lesson`` artifacts; there is no generic HTTP create/update path.
+``openui`` / ``lesson`` artifacts; there is no generic HTTP create path. A11
+adds same-artifact revision routes here: ``GET/POST /artifacts/{id}/revisions``,
+``POST /artifacts/{id}/revisions/{source}/restore`` and the read-only
+``GET /artifacts/{id}/submissions?revision=N``, all delegating to
+``artifact_revision_service`` (append-only, compare-and-set via
+``expectedRevision``; validation belongs to ``artifact_revision_validation``).
 
 Router registration is owned by W0 (``app/api/router.py``); until that lands the
 router is not reachable through ``app.main:app``. Tests mount it directly.

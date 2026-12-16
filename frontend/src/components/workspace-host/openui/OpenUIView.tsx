@@ -84,7 +84,13 @@ function OpenUIContent({
   const submitFeedback = snapshot.submitFeedback
 
   function submit(componentId: string, answer: OpenUIAnswer) {
-    runtime.dispatch({ type: 'submit-answer', componentId, answer })
+    runtime.dispatch({
+      type: 'submit-answer',
+      componentId,
+      answer,
+      artifactId: artifact.artifactId,
+      revision: artifact.revision,
+    })
   }
 
   return (
@@ -143,7 +149,12 @@ function OpenUIContent({
               practice={practiceChoiceForNode(artifact.document.nodes, artifact.practiceChoice, node)}
               readOnly={readOnly}
               handlers={{
-                local: (action) => runtime.dispatch(action),
+                local: (action) =>
+                  runtime.dispatch({
+                    ...action,
+                    artifactId: artifact.artifactId,
+                    revision: artifact.revision,
+                  }),
                 submit,
               }}
             />

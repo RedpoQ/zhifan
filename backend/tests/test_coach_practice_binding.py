@@ -279,9 +279,11 @@ def test_a_wrong_answer_is_judged_and_enters_review(
     question_id = artifact["practiceQuestionId"]
     assert question_id
 
-    # The wrong option's own text: a closed option set is the whole answer space,
-    # so a typed answer naming one declared option is a verdict, not a guess.
-    submitted = harness.submit(artifact, {"kind": "short-answer", "text": OPTIONS[1]["text"]})
+    # A wrong selection names the declared wrong option key: the closed option
+    # set is the whole answer space, so this is a verdict, not a guess.
+    submitted = harness.submit(
+        artifact, {"kind": "choice", "selectedOptionKeys": ["B"]}
+    )
 
     judgement = submitted["feedback"]["judgement"]
     assert judgement["source"] == "app_judged"
@@ -495,12 +497,28 @@ def test_a_practice_question_observation_with_no_verdict_stays_pending(
     ``pending_judgement`` and the next step still says the step is unconfirmed.
     """
 
-    artifact = harness.create_card(_practice_payload())
-    question_id = artifact["practiceQuestionId"]
+    question_card = harness.create_card(_practice_payload())
+    question_id = question_card["practiceQuestionId"]
     assert question_id
     # A second judged question in the unit, so the practice branch runs and its copy
     # can be compared with the open-discussion branch above.
     harness.create_card(_practice_payload())
+    # A stored card whose submit component is shortAnswer (a legacy/manual shape;
+    # the tool binds single_choice to a choice component). The submitted answer
+    # kind still matches its component, so the service judges the typed text and
+    # reports that the closed option criterion could not evaluate it.
+    artifact = artifact_service.create_artifact(
+        kind="openui",
+        title="二分查找：时间复杂度（文字作答）",
+        document=OPEN_BLOCKS,
+        raw=json.dumps(OPEN_BLOCKS, ensure_ascii=False),
+        sources=[],
+        catalog_version=2,
+        schema_version=1,
+        run_id=harness.run_id,
+        practice_question_id=str(question_id),
+        db_path=db_path,
+    )
     submitted = harness.submit(
         artifact, {"kind": "short-answer", "text": "我不确定，可能是 O(n) 吧。"}
     )

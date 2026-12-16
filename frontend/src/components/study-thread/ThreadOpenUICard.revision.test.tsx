@@ -91,7 +91,7 @@ describe('A11 同图修改与旧修订只读回看', () => {
           observationId: 'obs-r1',
           componentId: 'q1',
           body: '第一版的正式作答',
-          observedRevision: 1,
+          observedRevision: '1',
         },
       ],
     })

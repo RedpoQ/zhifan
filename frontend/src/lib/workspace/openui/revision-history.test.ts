@@ -133,29 +133,45 @@ describe('A11 修订身份与旧事件隔离', () => {
 })
 
 describe('历史作答解码', () => {
-  it('只接受稳定字段并丢掉畸形条目', () => {
+  it('接受线上字符串修订并兼容旧数字，丢掉畸形条目', () => {
     expect(
       decodeArtifactSubmissionHistory({
         artifactId: 'art_1',
         revision: 1,
         submissions: [
           {
-            observationId: 'obs-1',
+            observationId: 'obs-string',
             componentId: 'short',
             body: '旧版正式作答',
             occurredAt: '2026-11-06T01:00:00+00:00',
+            observedRevision: '1',
+          },
+          {
+            observationId: 'obs-number',
+            componentId: 'short',
+            body: '旧客户端数字修订',
+            occurredAt: null,
             observedRevision: 1,
           },
-          { observationId: 'missing-body', componentId: 'short', observedRevision: 1 },
-          { observationId: 'bad-rev', componentId: 'short', body: 'x', observedRevision: '1' },
+          { observationId: 'missing-body', componentId: 'short', observedRevision: '1' },
+          { observationId: 'bad-rev', componentId: 'short', body: 'x', observedRevision: 'abc' },
+          { observationId: 'zero-rev', componentId: 'short', body: 'x', observedRevision: '0' },
+          { observationId: 'float-rev', componentId: 'short', body: 'x', observedRevision: '1.5' },
         ],
       }),
     ).toEqual([
       {
-        observationId: 'obs-1',
+        observationId: 'obs-string',
         componentId: 'short',
         body: '旧版正式作答',
         occurredAt: '2026-11-06T01:00:00+00:00',
+        observedRevision: 1,
+      },
+      {
+        observationId: 'obs-number',
+        componentId: 'short',
+        body: '旧客户端数字修订',
+        occurredAt: null,
         observedRevision: 1,
       },
     ])

@@ -58,7 +58,7 @@ def edit_artifact_revision(
             and isinstance(document, Mapping)
             else json.dumps(document, ensure_ascii=False)
         )
-    artifact_service.update_artifact(
+    updated = artifact_service.update_artifact(
         artifact_id=artifact_id,
         title=title,
         document=document,
@@ -67,7 +67,7 @@ def edit_artifact_revision(
         expected_revision=expected,
         db_path=db_path,
     )
-    return artifact_service.get_artifact_view(artifact_id, db_path=db_path)
+    return artifact_service.project_artifact_view(updated)
 
 
 def restore_artifact_revision(
@@ -82,7 +82,13 @@ def restore_artifact_revision(
     source = artifact_service.get_artifact(
         artifact_id, revision=source_number, db_path=db_path
     )
-    artifact_service.update_artifact(
+    try:
+        validate_revision_document(str(source["kind"]), source["document"])
+    except ValueError as exc:
+        raise ArtifactError(
+            "INVALID_OBSERVATION", f"恢复的修订结构不合法：{exc}", 422
+        ) from exc
+    updated = artifact_service.update_artifact(
         artifact_id=artifact_id,
         title=str(source["title"]),
         document=source["document"],
@@ -91,14 +97,17 @@ def restore_artifact_revision(
         expected_revision=expected,
         db_path=db_path,
     )
-    return artifact_service.get_artifact_view(artifact_id, db_path=db_path)
+    return artifact_service.project_artifact_view(updated)
 
 
 def list_artifact_revisions(
     *, artifact_id: str, db_path: Path | str
 ) -> dict[str, Any]:
+    identifier = artifact_service.readable_identifier(artifact_id)
+    if identifier is None:
+        raise ArtifactError("RESOURCE_NOT_FOUND", "交互内容不存在。", 404)
     with readonly_connection(Path(db_path)) as conn:
-        rows = list_saved_revisions(conn, artifact_id)
+        rows = list_saved_revisions(conn, identifier)
     if not rows:
         raise ArtifactError("RESOURCE_NOT_FOUND", "交互内容不存在。", 404)
     revisions = [
@@ -117,7 +126,7 @@ def list_artifact_revisions(
         for row in sorted(rows, key=lambda row: int(row["revision"]))
     ]
     return {
-        "artifactId": artifact_id,
+        "artifactId": identifier,
         "currentRevision": max(item["revision"] for item in revisions),
         "revisions": revisions,
     }

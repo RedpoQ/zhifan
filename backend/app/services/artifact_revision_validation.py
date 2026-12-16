@@ -63,15 +63,33 @@ def validate_revision_document(kind: str, document: Any) -> None:
 
 
 def submission_component_issue(
-    document: Any, component_id: str, _answer_kind: object = None
+    *,
+    kind: str,
+    document: Any,
+    component_id: str,
+    answer_kind: object = None,
 ) -> str | None:
+    """Why a submission cannot name this component, or ``None`` when it can.
+
+    The submission must name a real, submittable component of the revision it
+    targets: an interactive_html explainer has no component submission surface,
+    and a component id that is not in the stored OpenUI structure never existed.
+    The answer kind must match the component's declared capability.
+    """
+    if kind == "interactive_html":
+        return "交互讲解不接收组件作答。"
+    if kind not in ("openui", "lesson"):
+        return f"不支持提交该工件类型：{kind}"
     components = openui_components(document)
     if components is None:
-        return None
+        return "交互内容不是可识别的组件数组，无法核对应答组件。"
     node = next((item for item in components if item.get("id") == component_id), None)
     if node is None:
-        return None
+        return "组件不在当前修订的交互内容里。"
     component = node.get("component")
-    if str(component) not in SUBMITTABLE_COMPONENT_KINDS:
+    expected_kind = SUBMITTABLE_COMPONENT_KINDS.get(str(component))
+    if expected_kind is None:
         return "该交互组件不是正式作答控件，拖动或调参不会记为作答。"
+    if answer_kind is not None and answer_kind != expected_kind:
+        return "回答类型与组件类型不匹配。"
     return None

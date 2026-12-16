@@ -6,6 +6,7 @@ import { createOpenUIAdapter } from './openui-adapter'
 import { OPENUI_ARTIFACT_SCHEMA_VERSION } from '@/lib/workspace/openui/artifact'
 import { OPENUI_CATALOG_VERSION } from '@/lib/workspace/openui/catalog'
 import type { OpenUISubmission } from '@/lib/workspace/openui/actions'
+import type { OpenUIPracticeFeedback } from '@/lib/workspace/openui/feedback'
 import type { ContentRef } from '@/lib/workspace/content-ref'
 
 const INIT = { paneId: 'pane_1', tabId: 'tab_1' }
@@ -47,7 +48,7 @@ describe('A11 旧修订只读回看与过期事件隔离', () => {
           componentId: 'short',
           body: '旧修订当时的正式作答',
           occurredAt: '2026-11-06T01:00:00+00:00',
-          observedRevision: 1,
+          observedRevision: '1',
         },
         { observationId: 'bad-entry' },
       ],
@@ -139,6 +140,98 @@ describe('A11 旧修订只读回看与过期事件隔离', () => {
       revision: 2,
       componentId: 'short',
     })
+  })
+
+  it('真实 UI 动作携带工件与修订，旧修订动作到达新修订被拒', async () => {
+    let currentRevision = 1
+    const resolveArtifact = vi.fn(async () => artifactInput(currentRevision))
+    const adapter = createOpenUIAdapter(INIT, { resolveArtifact })
+    const dispatch = vi.spyOn(adapter.openui, 'dispatch')
+    const content: ContentRef = { kind: 'openui', id: 'art_1' }
+    render(
+      <OpenUIView content={content} paneId={INIT.paneId} tabId={INIT.tabId} active adapter={adapter} />,
+    )
+    await adapter.load(content)
+    expect(readySnapshot(adapter).artifact.revision).toBe(1)
+
+    fireEvent.change(screen.getByRole('slider', { name: '参数' }), { target: { value: '6' } })
+    expect(readySnapshot(adapter).interactive.sliderValues.slider).toBe(6)
+    const oldAction = dispatch.mock.calls[0][0]
+    expect(oldAction).toMatchObject({
+      type: 'set-slider',
+      componentId: 'slider',
+      artifactId: 'art_1',
+      revision: 1,
+    })
+
+    currentRevision = 2
+    await adapter.load(content)
+    expect(readySnapshot(adapter).artifact.revision).toBe(2)
+    act(() => {
+      adapter.openui.dispatch(oldAction)
+    })
+    expect(readySnapshot(adapter).interactive.sliderValues).toEqual({})
+    expect(readySnapshot(adapter).ignoredInteractions).toBe(1)
+    expect(readySnapshot(adapter).lastIgnoredReason).toBe('stale-revision')
+
+    fireEvent.change(screen.getByRole('slider', { name: '参数' }), { target: { value: '4' } })
+    expect(readySnapshot(adapter).interactive.sliderValues.slider).toBe(4)
+    expect(dispatch.mock.calls.at(-1)?.[0]).toMatchObject({
+      artifactId: 'art_1',
+      revision: 2,
+    })
+  })
+
+  it('旧修订提交回调晚到时不污染新修订反馈', async () => {
+    let currentRevision = 1
+    const resolveArtifact = vi.fn(async () => artifactInput(currentRevision))
+    let settle: (value: OpenUIPracticeFeedback) => void = () => undefined
+    const feedback: OpenUIPracticeFeedback = {
+      observationId: 'obs-old',
+      judgement: {
+        source: 'not_judged',
+        result: 'unknown',
+        attemptId: null,
+        weaknessItemId: null,
+        missingPoints: [],
+        errorReason: '',
+        reason: null,
+      },
+      blindSpot: null,
+      review: null,
+      notes: [],
+      reviewPolicy: 'scheduled',
+    }
+    const onSubmit = vi.fn(
+      () =>
+        new Promise<OpenUIPracticeFeedback>((resolve) => {
+          settle = resolve
+        }),
+    )
+    const adapter = createOpenUIAdapter(INIT, { resolveArtifact, onSubmit })
+    const content: ContentRef = { kind: 'openui', id: 'art_1' }
+    render(
+      <OpenUIView content={content} paneId={INIT.paneId} tabId={INIT.tabId} active adapter={adapter} />,
+    )
+    await adapter.load(content)
+
+    fireEvent.change(screen.getByRole('textbox', { name: '解释参数' }), {
+      target: { value: '旧修订作答' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: '提交回答' }))
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1))
+
+    currentRevision = 2
+    await adapter.load(content)
+    expect(readySnapshot(adapter).artifact.revision).toBe(2)
+
+    await act(async () => {
+      settle(feedback)
+      await Promise.resolve()
+    })
+    expect(readySnapshot(adapter).submitFeedback).toBeNull()
+    expect(screen.queryByTestId('openui-practice-feedback')).not.toBeInTheDocument()
+    expect(screen.getByText('同图修改卡 r2')).toBeInTheDocument()
   })
 
   it('历史读取失败不回滚也不阻断当前只读内容', async () => {
