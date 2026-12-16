@@ -771,6 +771,96 @@ def test_an_artifact_whose_database_and_files_disagree_is_not_verified(
     assert _fingerprint_tree(data_root) == before
 
 
+def test_a_legacy_v1_artifact_without_source_anchor_is_still_verified(
+    install: tuple[Path, Path],
+) -> None:
+    db_path, data_root = install
+    summary = create_backup(db_path=db_path)
+    manifest_path = Path(summary["artifactPath"]) / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    assert manifest["formatVersion"] == service.FORMAT_VERSION >= 2
+    manifest["formatVersion"] = 1
+    manifest.pop("sourceAnchor")
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+    inspected = inspect_backup(summary["snapshotId"], db_path=db_path)
+
+    assert inspected["verified"] is True
+    assert inspected["problems"] == []
+    restored = restore_backup(summary["snapshotId"], confirm=True, db_path=db_path)
+    assert restored["documents"] == 1
+    assert _document_ids(db_path) == ["doc_1"]
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        pytest.param(lambda m: m.pop("sourceAnchor"), id="missing"),
+        pytest.param(lambda m: m.__setitem__("sourceAnchor", None), id="null"),
+        pytest.param(lambda m: m.__setitem__("sourceAnchor", "broken"), id="wrong-type"),
+        pytest.param(lambda m: m.__setitem__("sourceAnchor", {}), id="empty-object"),
+        pytest.param(lambda m: m.__setitem__("sourceAnchor", []), id="empty-list"),
+        pytest.param(
+            lambda m: m.__setitem__(
+                "sourceAnchor", {"documents/doc_1/source.pdf": "not-a-sha256"}
+            ),
+            id="bad-digest",
+        ),
+        pytest.param(
+            lambda m: m.__setitem__(
+                "sourceAnchor", [{"path": "documents/doc_1/source.pdf"}]
+            ),
+            id="entry-missing-sha256",
+        ),
+    ],
+)
+def test_a_new_artifact_with_an_invalid_source_anchor_is_not_verified(
+    install: tuple[Path, Path], mutate,
+) -> None:
+    db_path, data_root = install
+    summary = create_backup(db_path=db_path)
+    manifest_path = Path(summary["artifactPath"]) / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    assert manifest["formatVersion"] == service.FORMAT_VERSION >= 2
+    mutate(manifest)
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+    inspected = inspect_backup(summary["snapshotId"], db_path=db_path)
+
+    assert inspected["verified"] is False
+    assert inspected["problems"]
+    before = _fingerprint_tree(data_root)
+    with pytest.raises(BackupError) as raised:
+        restore_backup(summary["snapshotId"], confirm=True, db_path=db_path)
+    assert (raised.value.code, raised.value.status) == ("BACKUP_UNVERIFIED", 422)
+    assert _fingerprint_tree(data_root) == before
+
+
+def test_an_anchor_claiming_a_missing_archived_source_is_not_verified(
+    install: tuple[Path, Path],
+) -> None:
+    db_path, data_root = install
+    summary = create_backup(db_path=db_path)
+    artifact = Path(summary["artifactPath"])
+    target = "documents/doc_1/source.pdf"
+    (artifact / target).unlink()
+    manifest_path = artifact / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["files"] = [e for e in manifest["files"] if e["path"] != target]
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+    inspected = inspect_backup(summary["snapshotId"], db_path=db_path)
+
+    assert inspected["verified"] is False
+    assert {"code": "BACKUP_DRIFT", "path": target} in inspected["problems"]
+    before = _fingerprint_tree(data_root)
+    with pytest.raises(BackupError) as raised:
+        restore_backup(summary["snapshotId"], confirm=True, db_path=db_path)
+    assert (raised.value.code, raised.value.status) == ("BACKUP_UNVERIFIED", 422)
+    assert {"code": "BACKUP_DRIFT", "path": target} in raised.value.details["problems"]
+    assert _fingerprint_tree(data_root) == before
+
+
 def test_an_artifact_without_a_recorded_data_root_is_not_verified(
     install: tuple[Path, Path],
 ) -> None:

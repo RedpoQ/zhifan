@@ -66,7 +66,7 @@ from pathlib import Path
 from typing import Any
 
 from app.services import os_file_lock
-from app.services.backup_anchor import source_anchor_drift
+from app.services.backup_anchor import source_anchor_problems
 from app.storage import (
     backup_repository as repo,
     database as storage_database,
@@ -76,7 +76,7 @@ from app.storage.database import connection, readonly_connection
 
 LOCK_FILENAME = write_gate.MAINTENANCE_LOCK_NAME
 
-FORMAT_VERSION = 1
+FORMAT_VERSION = 2
 MANIFEST_NAME = "manifest.json"
 DB_RELPATH = Path("index") / "zhifan.sqlite3"
 BACKUPS_DIRNAME = "backups"
@@ -339,7 +339,7 @@ def _copy_resource_tree(
             shutil.copy2(candidate, destination)
 
 
-def _document_sources(
+def document_sources(
     db_file: Path,
     *,
     source_root: Path,
@@ -499,7 +499,7 @@ def create_backup(
         #    changes between these two reads is a torn cross-resource snapshot and
         #    is refused in step 3 instead of being published as if it were one
         #    instant.
-        anchor = _document_sources(database_file, source_root=data_root)
+        anchor = document_sources(database_file, source_root=data_root)
         # 1. A consistent database copy (SQLite online backup, never a file copy).
         repo.copy_database(database_file, staging / DB_RELPATH)
         # 2. The file resources that the database rows reference. Links are
@@ -518,7 +518,7 @@ def create_backup(
                 500,
                 details={"integrity": facts["integrity"]},
             )
-        staged = _document_sources(
+        staged = document_sources(
             staging / DB_RELPATH, source_root=data_root, artifact_root=staging
         )
         rejected_paths = {entry["path"] for entry in rejected}
@@ -762,7 +762,7 @@ def verify_artifact(artifact: Path) -> dict[str, Any]:
     if not isinstance(manifest, dict):
         raise BackupError("BACKUP_INVALID", "备份清单格式不正确。", 422)
     version = manifest.get("formatVersion")
-    if not isinstance(version, int) or version > FORMAT_VERSION:
+    if isinstance(version, bool) or not isinstance(version, int) or not 1 <= version <= FORMAT_VERSION:
         raise BackupError(
             "BACKUP_UNSUPPORTED",
             "该备份版本不受支持。",
@@ -824,7 +824,7 @@ def verify_artifact(artifact: Path) -> dict[str, Any]:
     source_root_value = manifest.get("dataRoot")
     source_root = Path(source_root_value) if isinstance(source_root_value, str) else None
     if source_root is not None:
-        sources = _document_sources(
+        sources = document_sources(
             database_file, source_root=source_root, artifact_root=artifact
         )
         missing_sources = [path for path in sources["missing"] if path not in rejected]
@@ -848,12 +848,12 @@ def verify_artifact(artifact: Path) -> dict[str, Any]:
         ]
         # The anchor is the only fact that ties the database snapshot to the file
         # contents; without it a file from another moment looks like a valid one.
-        problems += [
-            {"code": "BACKUP_DRIFT", "path": path}
-            for path in source_anchor_drift(
-                manifest, artifact, rejected=rejected
-            )
-        ]
+        problems += source_anchor_problems(
+            manifest,
+            artifact,
+            rejected=rejected,
+            required_paths=[p for p in sources["present"] if p not in rejected],
+        )
     else:
         # An artifact written before the manifest recorded its data root cannot be
         # checked against the rows' absolute paths; say so instead of claiming ok.

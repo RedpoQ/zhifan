@@ -4,13 +4,14 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import sqlite3
 import stat
 from pathlib import Path
 from typing import Any
 
 from app import version as app_version
 from app.services import backup_service
-from app.services.backup_anchor import source_anchor_drift
+from app.services.backup_anchor import source_anchor_mismatches
 from app.services.backup_service import BackupError
 from app.storage import backup_repository as backup_repo
 
@@ -358,9 +359,26 @@ def verify_manifest_and_hashes(artifact: Path) -> dict[str, Any]:
         for entry in (manifest.get("rejectedLinks") or [])
         if isinstance(entry, dict)
     }
+    try:
+        sources = backup_service.document_sources(
+            db_file, source_root=Path(manifest["dataRoot"]), artifact_root=artifact
+        )
+    except sqlite3.DatabaseError as exc:
+        raise BackupError("BACKUP_INVALID", f"备份数据库无法读取: {exc}", 422) from exc
     mismatches.extend(
-        f"drifted:{path}"
-        for path in source_anchor_drift(manifest, artifact, rejected=rejected_paths)
+        f"missing:{path}"
+        for path in sources["missing"]
+        if path not in rejected_paths and f"missing:{path}" not in mismatches
+    )
+    mismatches.extend(
+        source_anchor_mismatches(
+            manifest,
+            artifact,
+            rejected=rejected_paths,
+            required_paths=[
+                path for path in sources["present"] if path not in rejected_paths
+            ],
+        )
     )
     if mismatches:
         raise BackupError(

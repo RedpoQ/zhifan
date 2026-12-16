@@ -580,3 +580,126 @@ def test_offline_recovery_restores_previous_documents_and_attachments(
         b"\x00\x01offline-attachment\xff"
     )
     assert not (root / "documents" / "new-doc").exists()
+
+
+def test_legacy_v1_offline_artifact_without_source_anchor_is_still_restorable(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "source"
+    ids = _seed_installation(source)
+    backup_root = tmp_path / "external-backups"
+    snapshot = offline.create_offline_backup(
+        db_path=Path(ids["dbPath"]), backup_root=backup_root
+    )
+    snapshot_id = snapshot["snapshotId"]
+    artifact = Path(snapshot["artifactPath"])
+    manifest_path = artifact / backup_service.MANIFEST_NAME
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    assert manifest["formatVersion"] == backup_service.FORMAT_VERSION >= 2
+    manifest["formatVersion"] = 1
+    manifest.pop("sourceAnchor")
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+    verified = offline.verify_offline_backup(
+        snapshot_id, data_dir=source, backup_root=backup_root
+    )
+    assert verified["verified"] is True
+    target = tmp_path / "target"
+    restored = offline.restore_offline_backup(
+        snapshot_id, confirm=True, data_dir=target, backup_root=backup_root
+    )
+    assert restored["verified"] is True
+    assert (target / backup_service.DB_RELPATH).is_file()
+
+
+def test_offline_restore_refuses_missing_or_malformed_source_anchor(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "source"
+    ids = _seed_installation(source)
+    backup_root = tmp_path / "external-backups"
+    snapshot = offline.create_offline_backup(
+        db_path=Path(ids["dbPath"]), backup_root=backup_root
+    )
+    snapshot_id = snapshot["snapshotId"]
+    artifact = Path(snapshot["artifactPath"])
+    target = tmp_path / "target"
+    _seed_installation(target)
+    before = _state(target)
+
+    def entry_without_sha(manifest: dict) -> None:
+        manifest["sourceAnchor"][0].pop("sha256")
+
+    def entry_with_bad_sha(manifest: dict) -> None:
+        manifest["sourceAnchor"][0]["sha256"] = "not-a-sha256"
+
+    mutations = {
+        "anchor-missing": lambda m: m.pop("sourceAnchor"),
+        "anchor-null": lambda m: m.__setitem__("sourceAnchor", None),
+        "anchor-wrong-type": lambda m: m.__setitem__("sourceAnchor", "broken"),
+        "anchor-empty-object": lambda m: m.__setitem__("sourceAnchor", {}),
+        "anchor-empty-list": lambda m: m.__setitem__("sourceAnchor", []),
+        "anchor-entry-missing-sha": entry_without_sha,
+        "anchor-entry-bad-sha": entry_with_bad_sha,
+    }
+    for name, mutate in mutations.items():
+        root = tmp_path / name
+        root.mkdir()
+        shutil.copytree(artifact, root / snapshot_id)
+        manifest_path = root / snapshot_id / backup_service.MANIFEST_NAME
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        assert manifest["formatVersion"] == backup_service.FORMAT_VERSION >= 2
+        mutate(manifest)
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+        with pytest.raises(backup_service.BackupError) as verify_err:
+            offline.verify_offline_backup(
+                snapshot_id, data_dir=target, backup_root=root
+            )
+        assert verify_err.value.code == "BACKUP_INVALID", name
+        with pytest.raises(backup_service.BackupError) as restore_err:
+            offline.restore_offline_backup(
+                snapshot_id, confirm=True, data_dir=target, backup_root=root
+            )
+        assert restore_err.value.code == "BACKUP_INVALID", name
+        assert _state(target) == before, name
+
+
+def test_offline_restore_refuses_anchor_whose_archived_source_is_missing(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "source"
+    ids = _seed_installation(source)
+    backup_root = tmp_path / "external-backups"
+    snapshot = offline.create_offline_backup(
+        db_path=Path(ids["dbPath"]), backup_root=backup_root
+    )
+    snapshot_id = snapshot["snapshotId"]
+    artifact = Path(snapshot["artifactPath"])
+    root = tmp_path / "missing-anchor-source"
+    root.mkdir()
+    shutil.copytree(artifact, root / snapshot_id)
+    source_relative = ids["sourceRelative"]
+    (root / snapshot_id / source_relative).unlink()
+    manifest_path = root / snapshot_id / backup_service.MANIFEST_NAME
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["files"] = [
+        entry for entry in manifest["files"] if entry["path"] != source_relative
+    ]
+    manifest["fileCount"] = len(manifest["files"])
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+    target = tmp_path / "target"
+    _seed_installation(target)
+    before = _state(target)
+
+    with pytest.raises(backup_service.BackupError) as verify_err:
+        offline.verify_offline_backup(snapshot_id, data_dir=target, backup_root=root)
+    assert verify_err.value.code == "BACKUP_INVALID"
+    assert f"drifted:{source_relative}" in verify_err.value.details["mismatches"]
+    with pytest.raises(backup_service.BackupError) as restore_err:
+        offline.restore_offline_backup(
+            snapshot_id, confirm=True, data_dir=target, backup_root=root
+        )
+    assert restore_err.value.code == "BACKUP_INVALID"
+    assert _state(target) == before
