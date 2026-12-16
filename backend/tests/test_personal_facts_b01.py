@@ -17,6 +17,7 @@ from fastapi.testclient import TestClient
 
 from app.main import app
 from app.services import (
+    activity_service,
     answer_service,
 )
 from app.services.agent import prompt, wiring
@@ -96,16 +97,24 @@ def test_unknown_without_source_and_sourced_goal_note_correction_removal(env) ->
     assert unit_only["prerequisites"]["state"] == "unknown"
 
     goal_id = _create_goal(client)
+    goal_detail = client.get(f"/api/goals/{goal_id}").json()
+    intent_version_id = goal_detail["intent"]["id"]
     goal_preview = _preview(client, goalId=goal_id)
     background = goal_preview["personalFacts"]["background"]
     assert background["state"] == "provided"
     texts = [item["text"] for item in background["items"]]
     assert any("边界正确的二分查找" in text for text in texts)
     for item in background["items"]:
-        assert item["authorization"]["basis"] == "selected_scope_only"
-        assert item["authorization"]["scope"]["goalId"] == goal_id
+        authorization = item["authorization"]
+        assert authorization["basis"] == "scope"
+        assert authorization["scope"]["goalId"] == goal_id
+        assert authorization["inScope"] is True
+        assert authorization["crossScope"] is False
+        assert authorization["crossScopeRequiresExplicitGrant"] is False
+        assert authorization["revocationApplies"] is False
+        assert item["source"]["id"] == intent_version_id
+        assert item["sourceRef"] == f"goal_intent_versions:{intent_version_id}"
         assert item["source"]["owner"] == "goal_intent_service.get_goal"
-        assert item["sourceRef"].startswith("goal_intent_versions:")
 
     created_note = client.post(
         "/api/notes",
@@ -123,6 +132,10 @@ def test_unknown_without_source_and_sourced_goal_note_correction_removal(env) ->
     note_items = note_preview["personalFacts"]["background"]["items"]
     note_fact = next(item for item in note_items if item["kind"] == "linked_note")
     assert note_fact["sourceRef"] == "notes:note-b01"
+    assert note_fact["authorization"]["basis"] == "scope"
+    assert note_fact["authorization"]["inScope"] is True
+    assert note_fact["authorization"]["revocationApplies"] is False
+    assert note_fact["source"]["owner"] == "note_service.list_notes"
     assert "旧理解：右边界要减一" in note_fact["text"]
     assert note_preview["learningState"]["observed"]["relatedNotes"]["items"][0]["noteId"] == "note-b01"
 
@@ -227,6 +240,10 @@ def test_contrary_evidence_revokes_without_resurrection_through_real_endpoints(
     assert contradiction["contradictsRef"] == f"answer_attempts:{old_attempt}"
     assert contradiction["verification"] == "observed_attempt_evidence"
     assert facts["notEvidence"] is True
+    assert contradiction["authorization"]["basis"] == "scope"
+    assert contradiction["authorization"]["inScope"] is True
+    assert contradiction["authorization"]["revocationApplies"] is True
+    assert prior["items"][0]["authorization"]["revocationApplies"] is True
 
     created_run = client.post(
         "/api/agent/runs",
@@ -243,7 +260,26 @@ def test_contrary_evidence_revokes_without_resurrection_through_real_endpoints(
     model_input = prompt.build_prompt(request)
     assert prompt.SECTION_PERSONAL_FACTS in model_input
     assert "修正解释：" in model_input
+    assert "已按当前明确证据更正为" in model_input
+    assert "不再作为当前依据" not in model_input
+    assert "新作答「正确」" in model_input
     assert f"answer_attempts:{new_attempt}" in model_input
+    assert prior["items"][0]["text"].endswith("现已被更新的「正确」结果取代。")
+
+    granted = client.post(
+        "/api/agent/memory/grant",
+        json={**params, "sourceRef": f"answer_attempts:{new_attempt}"},
+    )
+    assert granted.status_code == 200, granted.text
+    granted_fact = next(
+        item
+        for item in _preview(client, **params)["personalFacts"]["counterEvidence"]["items"]
+        if item["sourceRef"] == f"answer_attempts:{new_attempt}"
+    )
+    assert granted_fact["authorization"]["basis"] == "explicit_grant"
+    assert granted_fact["authorization"]["inScope"] is True
+    assert granted_fact["authorization"]["crossScope"] is False
+    assert granted_fact["authorization"]["revocationApplies"] is True
 
     revoke = client.post(
         "/api/agent/memory/revoke",
@@ -333,3 +369,309 @@ def _table_counts(db_path: Path, tables: tuple[str, ...]) -> dict[str, int]:
             table: int(conn.execute(f'SELECT COUNT(*) FROM "{table}"').fetchone()[0])
             for table in tables
         }
+
+
+def test_revoked_thread_never_resurrects_through_global_state_prompt_or_facts(env) -> None:
+    client, db_path, runtime = env
+    unit = seed_document(db_path, document_id="doc-b02", unit_count=1)[0]
+    note = client.post(
+        "/api/notes",
+        json={
+            "noteId": "note-b02",
+            "title": "线程之外的独立笔记",
+            "bodyMarkdown": "线程笔记正文",
+            "idempotencyKey": "note-b02",
+        },
+    )
+    assert note.status_code == 200, note.text
+    created = client.post(
+        "/api/study-threads",
+        json={
+            "idempotencyKey": "thread-b02",
+            "problemStatement": "撤回线程的题干",
+            "title": "会被撤回的线程标题",
+            "sourceRef": {"documentId": "doc-b02", "learningUnitId": unit},
+            "noteId": "note-b02",
+        },
+    )
+    assert created.status_code in (200, 201), created.text
+    thread_id = created.json()["bundle"]["thread"]["id"]
+
+    before = _preview(client, scope="global")
+    state = before["learningState"]["observed"]
+    assert [item["id"] for item in state["threads"]["items"]] == [thread_id]
+    pressure_before = next(
+        item for item in state["reviewPressure"]["items"] if item["threadId"] == thread_id
+    )
+    assert pressure_before["title"] == "会被撤回的线程标题"
+    assert "dueReviewCount" in pressure_before
+
+    revoked = client.post(
+        "/api/agent/memory/revoke",
+        json={"sourceRef": f"study_threads:{thread_id}"},
+    )
+    assert revoked.status_code == 200, revoked.text
+
+    for _ in range(2):
+        after = _preview(client, scope="global")
+        observed = after["learningState"]["observed"]
+        assert observed["threads"]["items"] == []
+        assert observed["reviewPressure"]["items"] == []
+        wire_text = json.dumps(after, ensure_ascii=False)
+        assert "会被撤回的线程标题" not in wire_text
+        assert "撤回线程的题干" not in wire_text
+        assert "线程之外的独立笔记" in wire_text
+        rendered = prompt.render_prompt(
+            user_input="全局再看一下", learning_context=after
+        )
+        assert "会被撤回的线程标题" not in rendered
+        assert thread_id not in json.dumps(observed, ensure_ascii=False)
+
+    run = client.post(
+        "/api/agent/runs",
+        json={
+            "input": "撤回后全局再问",
+            "runtimeKind": "fake",
+            "context": {"scope": "global", **after["stamp"]},
+        },
+    )
+    assert run.status_code == 202, run.text
+    sent = run.json()["learningContext"]
+    assert sent["learningState"]["observed"]["threads"]["items"] == []
+    assert sent["learningState"]["observed"]["reviewPressure"]["items"] == []
+    model_input = prompt.build_prompt(runtime.start_requests[-1])
+    assert "会被撤回的线程标题" not in model_input
+    assert thread_id not in json.dumps(sent["learningState"], ensure_ascii=False)
+
+
+def test_global_facts_report_unknown_authorization_and_real_external_owner(env) -> None:
+    client, db_path, _runtime = env
+    activity_service.record_external_learning(
+        raw_text="自己在外网看了一节课",
+        dedupe_key="b01-external",
+        occurred_on="2026-01-01",
+        db_path=db_path,
+    )
+    created_note = client.post(
+        "/api/notes",
+        json={
+            "noteId": "note-global",
+            "title": "全局笔记",
+            "bodyMarkdown": "只有用户自己知道的内容",
+            "idempotencyKey": "note-global",
+        },
+    )
+    assert created_note.status_code == 200, created_note.text
+
+    facts = _preview(client, scope="global")["personalFacts"]
+    items = facts["background"]["items"]
+    external = next(
+        item for item in items if item["kind"] == "external_practice_report"
+    )
+    assert external["source"]["owner"] == (
+        "storage.activity_repository.list_external_learning_records"
+    )
+    assert external["authorization"]["basis"] == "unknown"
+    assert external["authorization"]["inScope"] is False
+    assert external["authorization"]["crossScope"] is False
+    assert external["authorization"]["revocationApplies"] is False
+    note = next(item for item in items if item["kind"] == "linked_note")
+    assert note["sourceRef"] == "notes:note-global"
+    assert note["authorization"]["basis"] == "unknown"
+    assert note["authorization"]["inScope"] is False
+    assert note["authorization"]["revocationApplies"] is False
+
+
+def test_cross_scope_attempt_is_not_admitted_or_labeled_authorized(env) -> None:
+    client, db_path, _runtime = env
+    units = seed_document(db_path, document_id="doc-b03", unit_count=2)
+    add_judgment_questions(db_path, units[0], ("q-scope-a",))
+    add_judgment_questions(db_path, units[1], ("q-scope-b",))
+    answer_b = client.post(
+        "/api/questions/q-scope-b/answer",
+        json={"answer": "错误", "idempotencyKey": "scope-b-wrong"},
+    )
+    assert answer_b.status_code == 200, answer_b.text
+    attempt_b = str(answer_b.json()["attemptId"])
+    params = {"documentId": "doc-b03", "learningUnitId": units[0]}
+
+    before = _preview(client, **params)
+    assert attempt_b not in json.dumps(before["personalFacts"], ensure_ascii=False)
+    assert all(
+        item["authorization"]["basis"] == "scope"
+        for group in ("background", "prerequisites", "priorJudgments", "counterEvidence", "corrections")
+        for item in before["personalFacts"][group]["items"]
+    )
+
+    granted = client.post(
+        "/api/agent/memory/grant",
+        json={**params, "sourceRef": f"answer_attempts:{attempt_b}"},
+    )
+    assert granted.status_code == 200, granted.text
+    after = _preview(client, **params)
+    encoded = json.dumps(after["personalFacts"], ensure_ascii=False)
+    assert attempt_b not in encoded
+    assert all(
+        item["authorization"]["basis"] != "explicit_grant"
+        for group in ("background", "prerequisites", "priorJudgments", "counterEvidence", "corrections")
+        for item in after["personalFacts"][group]["items"]
+    )
+
+
+def test_all_attempts_revoked_keeps_recent_attempts_consistent(env) -> None:
+    client, db_path, _runtime = env
+    unit = seed_document(db_path, document_id="doc-b04", unit_count=1)[0]
+    add_judgment_questions(db_path, unit, ("q-all-revoked",))
+    params = {"documentId": "doc-b04", "learningUnitId": unit}
+    answered = client.post(
+        "/api/questions/q-all-revoked/answer",
+        json={"answer": "错误", "idempotencyKey": "all-revoked-wrong"},
+    )
+    assert answered.status_code == 200, answered.text
+    attempt_id = str(answered.json()["attemptId"])
+    before = _preview(client, **params)["learningState"]["observed"]["recentAttempts"]
+    assert before["state"] == "records"
+    assert before["count"] == 1
+    assert before["items"][0]["attemptId"] == attempt_id
+
+    revoked = client.post(
+        "/api/agent/memory/revoke",
+        json={"sourceRef": f"answer_attempts:{attempt_id}"},
+    )
+    assert revoked.status_code == 200, revoked.text
+    after = _preview(client, **params)
+    recent = after["learningState"]["observed"]["recentAttempts"]
+    assert recent["state"] == "no_records"
+    assert recent["count"] == 0
+    assert recent["countComplete"] is True
+    assert recent["items"] == []
+    assert recent["omitted"] == 0
+    assert "truncation" not in recent
+    assert attempt_id not in json.dumps(after, ensure_ascii=False)
+    assert after["personalFacts"]["counterEvidence"]["state"] == "unknown"
+    assert after["personalFacts"]["counterEvidence"]["reason"] == "no_observed_attempts"
+
+
+PERSONAL_FACTS_FIELD_PATHS = (
+    Path(__file__).parent / "fixtures" / "learning-state" / "personal-facts-field-paths.json"
+)
+
+
+def _field_paths(value: object, prefix: str = "") -> set[str]:
+    if isinstance(value, dict) and value:
+        paths: set[str] = set()
+        for key, child in value.items():
+            paths |= _field_paths(child, f"{prefix}.{key}" if prefix else key)
+        return paths
+    if isinstance(value, list):
+        if not value:
+            return {prefix + "[]"}
+        paths = set()
+        for child in value:
+            paths |= _field_paths(child, prefix + "[]")
+        return paths
+    return {prefix}
+
+
+def test_personal_facts_prompt_fields_match_the_committed_panel_contract(
+    env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, db_path, _runtime = env
+
+    class _Clock(datetime):
+        current = datetime(2026, 1, 2, 10, 0, 0, tzinfo=UTC)
+
+        @classmethod
+        def now(cls, tz=None):
+            return cls.current if tz is None else cls.current.astimezone(tz)
+
+    monkeypatch.setattr(answer_service, "datetime", _Clock)
+    units = seed_document(db_path, document_id="doc-paths", unit_count=1)
+    add_judgment_questions(db_path, units[0], ("q-path",))
+    goal_id = _create_goal(client)
+    note = client.post(
+        "/api/notes",
+        json={
+            "noteId": "note-paths",
+            "title": "路径笔记",
+            "bodyMarkdown": "摘要行",
+            "idempotencyKey": "note-paths",
+        },
+    )
+    assert note.status_code == 200, note.text
+    linked = client.put("/api/notes/note-paths/goals", json={"goalIds": [goal_id]})
+    assert linked.status_code == 200, linked.text
+    params = {"goalId": goal_id, "documentId": "doc-paths", "learningUnitId": units[0]}
+    _Clock.current = datetime(2026, 1, 2, 10, 0, 0, tzinfo=UTC)
+    wrong = client.post(
+        "/api/questions/q-path/answer",
+        json={"answer": "错误", "idempotencyKey": "paths-wrong"},
+    )
+    assert wrong.status_code == 200, wrong.text
+    _Clock.current = datetime(2026, 1, 2, 10, 0, 5, tzinfo=UTC)
+    correct = client.post(
+        "/api/questions/q-path/answer",
+        json={"answer": "正确", "idempotencyKey": "paths-correct"},
+    )
+    assert correct.status_code == 200, correct.text
+    goal_facts = _preview(client, **params)["personalFacts"]
+
+    created = client.post(
+        "/api/study-threads",
+        json={
+            "idempotencyKey": "thread-paths",
+            "problemStatement": "解释边界",
+            "title": "路径线程",
+            "sourceRef": {"documentId": "doc-paths", "learningUnitId": units[0]},
+        },
+    )
+    assert created.status_code in (200, 201), created.text
+    thread_id = created.json()["bundle"]["thread"]["id"]
+    revision = int(client.get(f"/api/study-threads/{thread_id}").json()["thread"]["revision"])
+    recorded = client.post(
+        f"/api/study-threads/{thread_id}/checkpoints",
+        json={
+            "idempotencyKey": "paths-record",
+            "expectedThreadRevision": revision,
+            "entryKind": "learning_record",
+            "learnerQuote": "学过排序",
+        },
+    )
+    assert recorded.status_code in (200, 201), recorded.text
+    revision = int(client.get(f"/api/study-threads/{thread_id}").json()["thread"]["revision"])
+    corrected = client.post(
+        f"/api/study-threads/{thread_id}/checkpoints",
+        json={
+            "idempotencyKey": "paths-correction",
+            "expectedThreadRevision": revision,
+            "entryKind": "correction",
+            "learnerQuote": "边界改左闭右开",
+            "evidenceQuote": "不变式",
+        },
+    )
+    assert corrected.status_code in (200, 201), corrected.text
+    thread_facts = _preview(client, studyThreadId=thread_id)["personalFacts"]
+
+    paths = sorted(_field_paths(goal_facts) | _field_paths(thread_facts))
+    normalized = sorted(
+        path
+        for path in paths
+        if not (path.endswith("[]") and any(other.startswith(path + ".") for other in paths))
+    )
+    committed = json.loads(PERSONAL_FACTS_FIELD_PATHS.read_text(encoding="utf-8"))
+    assert normalized == committed["personalFactFieldPaths"], (
+        "personal facts prompt fields changed: update the panel and regenerate "
+        f"{PERSONAL_FACTS_FIELD_PATHS.name} deliberately"
+    )
+    # The prompt renders exactly the same JSON field set the panel reads.
+    rendered = prompt.render_personal_facts_section(goal_facts)
+    body = rendered.split("\n", 1)[1]
+    assert prompt.SECTION_PERSONAL_FACTS in rendered
+    assert sorted(_field_paths(json.loads(body))) == sorted(
+        path
+        for path in _field_paths(goal_facts)
+        if not (
+            path.endswith("[]")
+            and any(other.startswith(path + ".") for other in _field_paths(goal_facts))
+        )
+    )

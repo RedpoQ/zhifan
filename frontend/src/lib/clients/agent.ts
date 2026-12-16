@@ -509,6 +509,8 @@ export type PersonalFactItemView = {
   authorization: {
     basis: string
     scope?: Record<string, unknown>
+    inScope?: boolean
+    crossScope?: boolean
     crossScopeRequiresExplicitGrant?: boolean
     revocationApplies?: boolean
   }

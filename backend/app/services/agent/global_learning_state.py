@@ -74,8 +74,21 @@ def _note_summary(row: Mapping[str, object]) -> str:
     )[:180]
 
 
+def _revoked_refs(
+    db_path: Path | str, revoked_refs: frozenset[str] | None
+) -> frozenset[str]:
+    if revoked_refs is not None:
+        return revoked_refs
+    from app.services.agent import memory_control
+
+    return memory_control.read_global_revoked_refs(db_path=db_path)
+
+
 def resolve_global_learning_state(
-    *, db_path: Path | str, as_of: str
+    *,
+    db_path: Path | str,
+    as_of: str,
+    revoked_refs: frozenset[str] | None = None,
 ) -> dict[str, object]:
     """Bounded read-only facts for the global coach scope (no binding).
 
@@ -94,6 +107,7 @@ def resolve_global_learning_state(
     from app.services import document_query_service, study_thread_service
 
     now = as_of
+    revoked = _revoked_refs(db_path, revoked_refs)
     goal_rows = goal_intent_service.list_goals(db_path=db_path).get("goals", [])
     goals: list[dict[str, object]] = []
     for row in goal_rows:
@@ -138,7 +152,17 @@ def resolve_global_learning_state(
     raw_threads = (
         thread_page.get("threads") if isinstance(thread_page, Mapping) else None
     )
-    thread_rows = raw_threads if isinstance(raw_threads, list) else []
+    raw_thread_rows = raw_threads if isinstance(raw_threads, list) else []
+    # Revocation filters the owner's rows once, before every copy of a thread
+    # (threads, reviewPressure and any later projection) is built from them.
+    thread_rows = [
+        row
+        for row in raw_thread_rows
+        if not (
+            isinstance(row, Mapping)
+            and f"study_threads:{row.get('id')}" in revoked
+        )
+    ]
     threads: list[dict[str, object]] = []
     for row in thread_rows:
         if not isinstance(row, Mapping):
@@ -168,7 +192,7 @@ def resolve_global_learning_state(
                 "timestamp": row.get("updatedAt") or row.get("createdAt") or now,
             }
         )
-    threads_full = len(thread_rows) >= SNAPSHOT_READ_WINDOW or bool(
+    threads_full = len(raw_thread_rows) >= SNAPSHOT_READ_WINDOW or bool(
         thread_page.get("nextCursor") if isinstance(thread_page, Mapping) else False
     )
     thread_due_rows: list[dict[str, object]] = []
@@ -325,6 +349,7 @@ def resolve_global_learning_state(
         }
         for row in note_items
         if isinstance(row, Mapping)
+        and f"notes:{row['id']}" not in revoked
     ]
     notes.sort(
         key=lambda row: (str(row.get("timestamp") or ""), str(row["title"])),
@@ -344,7 +369,12 @@ def resolve_global_learning_state(
             rows = storage_repositories.list_current_weakness_items(conn, document_id)
             if len(rows) >= SNAPSHOT_READ_WINDOW:
                 weakness_window_full = True
-            weakness_rows.extend(rows[:SNAPSHOT_READ_WINDOW])
+            allowed = [
+                row
+                for row in rows
+                if f"weakness_items:{row['id']}" not in revoked
+            ]
+            weakness_rows.extend(allowed[:SNAPSHOT_READ_WINDOW])
         weakness_rows.sort(
             key=lambda row: (str(row["created_at"] or ""), str(row["id"] or "")),
             reverse=True,
@@ -404,9 +434,10 @@ def resolve_global_learning_state(
             documents=docs_window,
             as_of=now,
             documents_truncated=len(documents) > len(docs_window),
+            revoked_refs=revoked,
         ),
         "externalPractice": external_practice_group(
-            db_path=db_path, as_of=now
+            db_path=db_path, as_of=now, revoked_refs=revoked
         ),
         "relatedNotes": {
             "source": "note_service.list_notes",

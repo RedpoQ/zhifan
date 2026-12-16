@@ -1,50 +1,55 @@
-import type { PersonalFactGroupView, PersonalFactsView } from '@/lib/clients/agent'
+import type { PersonalFactsView } from '@/lib/clients/agent'
 
-function groupSummary(group: PersonalFactGroupView, label: string): string {
-  if (group.state === 'provided') return `${label}：${group.items.length} 条`
-  if (group.state === 'none') {
-    return `${label}：没有可用记录${group.reason ? `（${group.reason}）` : ''}`
+type FactField = { path: string; value: unknown; parent: Record<string, unknown> | null }
+
+function collectFactFields(
+  value: unknown,
+  path: string,
+  parent: Record<string, unknown> | null,
+  into: FactField[],
+): FactField[] {
+  if (Array.isArray(value)) {
+    if (value.length === 0) {
+      into.push({ path: `${path}[]`, value, parent })
+    } else {
+      for (const child of value) collectFactFields(child, `${path}[]`, parent, into)
+    }
+    return into
   }
-  return `${label}：未知${group.reason ? `（${group.reason}）` : ''}`
+  if (value !== null && typeof value === 'object') {
+    const record = value as Record<string, unknown>
+    const keys = Object.keys(record)
+    if (keys.length === 0) {
+      into.push({ path, value, parent })
+    } else {
+      for (const key of keys) {
+        collectFactFields(record[key], path ? `${path}.${key}` : key, record, into)
+      }
+    }
+    return into
+  }
+  into.push({ path, value, parent })
+  return into
 }
 
-function PersonalFactGroup({
-  label,
-  group,
-}: {
-  label: string
-  group: PersonalFactGroupView
-}) {
-  return (
-    <div data-testid="agent-personal-fact-group" data-group-state={group.state}>
-      <p className="font-medium text-[var(--secondary)]">{groupSummary(group, label)}</p>
-      {group.state === 'provided' ? (
-        <ul className="space-y-1">
-          {group.items.map((item, index) => (
-            <li key={`${item.sourceRef}-${item.kind}-${index}`} data-testid="agent-personal-fact">
-              <p className="text-[var(--ink)]">{item.text}</p>
-              <p className="text-[var(--secondary)]">
-                来源 {item.source.owner} · {item.sourceRef} · 授权 {item.authorization.basis} ·{' '}
-                {item.verification}
-              </p>
-              {item.state === 'superseded' && item.supersededBy ? (
-                <p className="text-[var(--secondary)]">
-                  已被 {item.supersededBy.sourceRef} 取代
-                  {item.supersededBy.reason ? `（${item.supersededBy.reason}）` : ''}
-                </p>
-              ) : null}
-              {item.stance === 'contradicts_prior_judgment' && item.contradictsRef ? (
-                <p className="text-[var(--secondary)]">与 {item.contradictsRef} 相反</p>
-              ) : null}
-            </li>
-          ))}
-        </ul>
-      ) : null}
-      {group.omitted > 0 ? (
-        <p className="text-[var(--secondary)]">另有 {group.omitted} 条未发送。</p>
-      ) : null}
-    </div>
-  )
+function describeFactField(field: FactField): { text: string; provided: boolean } {
+  const { path, value, parent } = field
+  if (value === null || value === undefined) return { text: '未提供', provided: false }
+  if (Array.isArray(value)) {
+    const omitted = typeof parent?.omitted === 'number' ? parent.omitted : 0
+    return omitted > 0
+      ? { text: `未提供（已截断 ${omitted} 条）`, provided: false }
+      : { text: '（空）', provided: true }
+  }
+  if (typeof value === 'object') return { text: '（空）', provided: true }
+  if (typeof value === 'boolean') return { text: value ? '是' : '否', provided: true }
+  const key = path.slice(path.lastIndexOf('.') + 1).replace(/\[\]$/, '')
+  if (key === 'omitted' && typeof value === 'number') {
+    return value > 0
+      ? { text: `已截断 ${value} 条未显示`, provided: false }
+      : { text: '未截断', provided: true }
+  }
+  return { text: String(value), provided: true }
 }
 
 export function PersonalFactsPreview({
@@ -54,13 +59,7 @@ export function PersonalFactsPreview({
   facts: PersonalFactsView
   status: 'prepared' | 'sent'
 }) {
-  const groups = [
-    { label: '用户背景', group: facts.background },
-    { label: '前置学习记录', group: facts.prerequisites },
-    { label: '先前判断', group: facts.priorJudgments },
-    { label: '相反新证据', group: facts.counterEvidence },
-    { label: '用户纠正', group: facts.corrections },
-  ]
+  const fields = collectFactFields(facts, '', null, [])
   return (
     <section
       data-testid={`agent-personal-facts-${status}`}
@@ -71,12 +70,29 @@ export function PersonalFactsPreview({
           ? '准备发送的个性化事实（只读投影，带来源与授权，不是证据）'
           : '本轮实际发送的个性化事实（只读投影，带来源与授权，不是证据）'}
       </p>
-      {groups.map(({ label, group }) => (
-        <PersonalFactGroup key={label} label={label} group={group} />
-      ))}
-      {facts.limitations.length > 0 ? (
-        <p className="text-[var(--secondary)]">限制：{facts.limitations.join('；')}</p>
-      ) : null}
+      <dl className="space-y-1">
+        {fields.map((field, index) => {
+          const described = describeFactField(field)
+          return (
+            <div
+              key={`${field.path}#${index}`}
+              data-field-path={field.path}
+              data-field-provided={described.provided ? 'yes' : 'no'}
+            >
+              <dt className="inline break-all text-[var(--secondary)]">{field.path}：</dt>
+              <dd
+                className={
+                  described.provided
+                    ? 'inline break-all text-[var(--ink)]'
+                    : 'inline break-all text-[var(--secondary)]'
+                }
+              >
+                {described.text}
+              </dd>
+            </div>
+          )
+        })}
+      </dl>
     </section>
   )
 }

@@ -12,14 +12,23 @@ import copy
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+from app.services import goal_intent_service
+from app.services.agent.learning_state_projection import EXTERNAL_PRACTICE_SOURCE
+from app.services.agent.personal_facts_authorization import (
+    FactAuthorizationPolicy,
+    build_policy,
+)
+
+if TYPE_CHECKING:  # pragma: no cover - typing only
+    from app.services.agent.learning_context import LearningContext
 
 FACT_TEXT_LIMIT = 240
 MAX_FACT_ITEMS = 5
 PERSONAL_FACT_SOURCE = (
     "app.services.agent.personal_facts_projection.project_personal_facts"
 )
-AUTH_BASIS = "selected_scope_only"
-
 _RESULT_LABELS = {
     "correct": "正确",
     "partial": "部分正确",
@@ -93,15 +102,6 @@ def _scope(context: object) -> dict[str, object]:
     }
 
 
-def _authorization(scope: Mapping[str, object]) -> dict[str, object]:
-    return {
-        "basis": AUTH_BASIS,
-        "scope": dict(scope),
-        "crossScopeRequiresExplicitGrant": True,
-        "revocationApplies": True,
-    }
-
-
 def _fact(
     *,
     kind: str,
@@ -160,152 +160,6 @@ def _group(
     return provided
 
 
-def _scrub_attempt_group(
-    group: object, revoked_refs: frozenset[str]
-) -> None:
-    if not isinstance(group, dict):
-        return
-    raw_items = group.get("items")
-    if not isinstance(raw_items, list):
-        return
-    kept: list[object] = []
-    removed: list[Mapping[str, object]] = []
-    for item in raw_items:
-        ref = (
-            _source_ref("answer_attempts", str(item.get("attemptId")))
-            if isinstance(item, Mapping) and item.get("attemptId")
-            else None
-        )
-        if ref is not None and ref in revoked_refs:
-            if isinstance(item, Mapping):
-                removed.append(item)
-        else:
-            kept.append(item)
-    if not removed:
-        return
-    group["items"] = kept
-    count = group.get("count")
-    if isinstance(count, int) and not isinstance(count, bool):
-        group["count"] = max(0, count - len(removed))
-    result_counts = group.get("resultCounts")
-    if isinstance(result_counts, dict):
-        for item in removed:
-            result = item.get("result")
-            if isinstance(result, str) and result in result_counts:
-                current = result_counts.get(result)
-                if isinstance(current, int) and not isinstance(current, bool):
-                    result_counts[result] = max(0, current - 1)
-    if not kept and group.get("state") == "records":
-        group["state"] = "no_records"
-
-
-def _scrub_weakness_group(group: object, revoked_refs: frozenset[str]) -> None:
-    if not isinstance(group, dict):
-        return
-    raw_items = group.get("items")
-    if not isinstance(raw_items, list):
-        return
-    kept = [
-        item
-        for item in raw_items
-        if not (
-            isinstance(item, Mapping)
-            and isinstance(item.get("sourceRef"), str)
-            and str(item.get("sourceRef")) in revoked_refs
-        )
-    ]
-    if len(kept) == len(raw_items):
-        return
-    group["items"] = kept
-    count = group.get("count")
-    if isinstance(count, int) and not isinstance(count, bool):
-        group["count"] = max(0, count - (len(raw_items) - len(kept)))
-
-
-def _scrub_related_notes(group: object, revoked_refs: frozenset[str]) -> None:
-    if not isinstance(group, dict):
-        return
-    raw_items = group.get("items")
-    if not isinstance(raw_items, list):
-        return
-    kept = [
-        item
-        for item in raw_items
-        if not (
-            isinstance(item, Mapping)
-            and item.get("noteId")
-            and _source_ref("notes", str(item.get("noteId"))) in revoked_refs
-        )
-    ]
-    if len(kept) != len(raw_items):
-        group["items"] = kept
-
-
-def _scrub_thread_group(group: object, revoked_refs: frozenset[str]) -> None:
-    if not isinstance(group, dict):
-        return
-    raw_items = group.get("items")
-    if not isinstance(raw_items, list):
-        return
-    kept = [
-        item
-        for item in raw_items
-        if not (
-            isinstance(item, Mapping)
-            and item.get("id")
-            and _source_ref("study_threads", str(item.get("id"))) in revoked_refs
-        )
-    ]
-    if len(kept) != len(raw_items):
-        group["items"] = kept
-
-
-def _scrub_scorer_results(
-    state: dict[str, object], revoked_refs: frozenset[str]
-) -> None:
-    system = state.get("system_judged")
-    if not isinstance(system, dict):
-        return
-    scorer = system.get("scorerResults")
-    if not isinstance(scorer, dict):
-        return
-    raw_items = scorer.get("items")
-    if not isinstance(raw_items, list):
-        return
-    kept = [
-        item
-        for item in raw_items
-        if not (
-            isinstance(item, Mapping)
-            and item.get("attemptId")
-            and _source_ref("answer_attempts", str(item.get("attemptId")))
-            in revoked_refs
-        )
-    ]
-    if len(kept) != len(raw_items):
-        scorer["items"] = kept
-
-
-def scrub_revoked_state(
-    learning_state: object, revoked_refs: frozenset[str]
-) -> dict[str, object] | None:
-    """Copy the bounded state and remove revoked rows before it is sent."""
-
-    if not isinstance(learning_state, Mapping):
-        return None
-    state = copy.deepcopy(dict(learning_state))
-    if not revoked_refs:
-        return state
-    observed = state.get("observed")
-    if isinstance(observed, dict):
-        _scrub_attempt_group(observed.get("recentAttempts"), revoked_refs)
-        _scrub_weakness_group(observed.get("weaknesses"), revoked_refs)
-        _scrub_related_notes(observed.get("relatedNotes"), revoked_refs)
-        _scrub_thread_group(observed.get("threads"), revoked_refs)
-    _scrub_scorer_results(state, revoked_refs)
-    return state
-
-
 def _checkpoint_mapping(checkpoint: object) -> dict[str, object]:
     return {
         "id": getattr(checkpoint, "id", None),
@@ -326,54 +180,62 @@ def _checkpoints(context: object) -> list[dict[str, object]]:
     return [_checkpoint_mapping(item) for item in raw]
 
 
+def _goal_intent_version_id(goal: object, db_path: Path | str) -> str | None:
+    detail = goal_intent_service.get_goal(str(getattr(goal, "id", "")), db_path=db_path)
+    intent = detail.get("intent")
+    if not isinstance(intent, Mapping):
+        return None
+    return _text(intent.get("id"))
+
+
 def _background(
     context: object,
     state: Mapping[str, object],
-    authorization: dict[str, object],
+    authorization: FactAuthorizationPolicy,
     revoked_refs: frozenset[str],
+    *,
+    db_path: Path | str,
 ) -> list[dict[str, object]]:
     items: list[dict[str, object]] = []
     goal = getattr(context, "goal", None)
     if goal is not None:
-        goal_id = str(getattr(goal, "id", ""))
-        intent_version = getattr(goal, "intent_version_no", None)
-        version_label = (
-            f"{goal_id}:v{intent_version}" if intent_version is not None else goal_id
-        )
+        intent_version_id = _goal_intent_version_id(goal, db_path)
         user_reported = _mapping(state.get("user_reported"))
         timestamp = _text(user_reported.get("timestamp")) or _now()
         criteria = _text(user_reported.get("completionCriteria"))
-        if criteria is not None:
-            items.append(
-                _fact(
-                    kind="goal_completion_criteria",
-                    text=f"用户声明的完成条件：{criteria}",
-                    source=_source(
-                        "goal_intent_versions",
-                        version_label,
-                        "goal_intent_service.get_goal",
-                        timestamp,
-                    ),
-                    authorization=authorization,
-                    verification="user_declared_goal",
+        if intent_version_id is not None:
+            auth = authorization.for_source("goal_intent_versions", intent_version_id)
+            if criteria is not None:
+                items.append(
+                    _fact(
+                        kind="goal_completion_criteria",
+                        text=f"用户声明的完成条件：{criteria}",
+                        source=_source(
+                            "goal_intent_versions",
+                            intent_version_id,
+                            "goal_intent_service.get_goal",
+                            timestamp,
+                        ),
+                        authorization=auth,
+                        verification="user_declared_goal",
+                    )
                 )
-            )
-        description = _text(getattr(goal, "description", None))
-        if description is not None:
-            items.append(
-                _fact(
-                    kind="goal_description",
-                    text=f"用户填写的目标说明：{description}",
-                    source=_source(
-                        "goal_intent_versions",
-                        version_label,
-                        "goal_intent_service.get_goal",
-                        timestamp,
-                    ),
-                    authorization=authorization,
-                    verification="user_declared_goal",
+            description = _text(getattr(goal, "description", None))
+            if description is not None:
+                items.append(
+                    _fact(
+                        kind="goal_description",
+                        text=f"用户填写的目标说明：{description}",
+                        source=_source(
+                            "goal_intent_versions",
+                            intent_version_id,
+                            "goal_intent_service.get_goal",
+                            timestamp,
+                        ),
+                        authorization=auth,
+                        verification="user_declared_goal",
+                    )
                 )
-            )
     observed = _mapping(state.get("observed"))
     notes = _mapping(observed.get("relatedNotes"))
     for note in _items(notes.get("items")):
@@ -384,13 +246,15 @@ def _background(
             continue
         title = _text(note.get("title")) or "未命名笔记"
         summary = _text(note.get("summary")) or "（无摘要）"
-        timestamp = _text(note.get("timestamp"))
+        note_timestamp = _text(note.get("timestamp"))
         items.append(
             _fact(
                 kind="linked_note",
                 text=f"用户相关笔记「{title}」：{summary}",
-                source=_source("notes", note_id, "note_service.list_notes", timestamp),
-                authorization=authorization,
+                source=_source(
+                    "notes", note_id, "note_service.list_notes", note_timestamp
+                ),
+                authorization=authorization.for_source("notes", note_id),
                 verification="user_authored_note",
             )
         )
@@ -402,7 +266,9 @@ def _background(
         if _source_ref("external_learning_records", record_id) in revoked_refs:
             continue
         summary = _text(row.get("summary")) or "（无摘要）"
-        timestamp = _text(row.get("timestamp")) or _text(row.get("reportedAt"))
+        practice_timestamp = _text(row.get("timestamp")) or _text(
+            row.get("reportedAt")
+        )
         items.append(
             _fact(
                 kind="external_practice_report",
@@ -410,10 +276,12 @@ def _background(
                 source=_source(
                     "external_learning_records",
                     record_id,
-                    "activity_service.list_external_learning_records",
-                    timestamp,
+                    EXTERNAL_PRACTICE_SOURCE,
+                    practice_timestamp,
                 ),
-                authorization=authorization,
+                authorization=authorization.for_source(
+                    "external_learning_records", record_id
+                ),
                 verification="user_report_not_verified",
             )
         )
@@ -424,9 +292,14 @@ def _background(
 
 
 def _prerequisites(
-    context: object, authorization: dict[str, object]
+    context: object,
+    authorization: FactAuthorizationPolicy,
+    *,
+    include_thread_facts: bool,
 ) -> list[dict[str, object]]:
     items: list[dict[str, object]] = []
+    if not include_thread_facts:
+        return items
     for checkpoint in _checkpoints(context):
         if checkpoint.get("entryKind") != "learning_record":
             continue
@@ -451,7 +324,9 @@ def _prerequisites(
                     "study_thread_service.append_checkpoint",
                     timestamp,
                 ),
-                authorization=authorization,
+                authorization=authorization.for_source(
+                    "study_thread_checkpoints", checkpoint_id
+                ),
                 verification="user_confirmed_record_not_mastery",
             )
         )
@@ -459,9 +334,14 @@ def _prerequisites(
 
 
 def _corrections(
-    context: object, authorization: dict[str, object]
+    context: object,
+    authorization: FactAuthorizationPolicy,
+    *,
+    include_thread_facts: bool,
 ) -> list[dict[str, object]]:
     items: list[dict[str, object]] = []
+    if not include_thread_facts:
+        return items
     for checkpoint in _checkpoints(context):
         if checkpoint.get("entryKind") != "correction":
             continue
@@ -489,7 +369,9 @@ def _corrections(
                 "study_thread_service.append_checkpoint",
                 timestamp,
             ),
-            authorization=authorization,
+            authorization=authorization.for_source(
+                "study_thread_checkpoints", checkpoint_id
+            ),
             verification="user_confirmed_correction",
         )
         fact["stance"] = "correction"
@@ -531,7 +413,7 @@ def _result_label(result: object) -> str:
 
 
 def _attempt_source(
-    attempt: Mapping[str, object], authorization: dict[str, object]
+    attempt: Mapping[str, object], authorization: FactAuthorizationPolicy
 ) -> tuple[dict[str, object], dict[str, object]]:
     attempt_id = str(attempt["attemptId"])
     source = _source(
@@ -540,12 +422,12 @@ def _attempt_source(
         "answer_service.submit_answer",
         _text(attempt.get("occurredAt")),
     )
-    return source, authorization
+    return source, authorization.for_source("answer_attempts", attempt_id)
 
 
 def _prior_and_counter(
     attempts: list[dict[str, object]],
-    authorization: dict[str, object],
+    authorization: FactAuthorizationPolicy,
 ) -> tuple[list[dict[str, object]], list[dict[str, object]], bool]:
     by_question: dict[str, list[dict[str, object]]] = {}
     for attempt in attempts:
@@ -574,7 +456,7 @@ def _prior_and_counter(
                         "kind": "superseded_attempt_judgment",
                         "text": _clip(
                             f"题目 {question_id} 先前作答判定为「{old_label}」，"
-                            f"已被更新的「{new_label}」结果取代；旧判断不再作为当前依据。"
+                            f"现已被更新的「{new_label}」结果取代。"
                         ),
                         "source": previous_source,
                         "sourceRef": old_ref,
@@ -633,7 +515,7 @@ def _prior_and_counter(
 
 def _objective_counter(
     state: Mapping[str, object],
-    authorization: dict[str, object],
+    authorization: FactAuthorizationPolicy,
     revoked_refs: frozenset[str],
 ) -> list[dict[str, object]]:
     observed = _mapping(state.get("observed"))
@@ -665,7 +547,9 @@ def _objective_counter(
                 _text(evidence.get("timestamp")),
             ),
             "sourceRef": _source_ref("objective_versions", version_id),
-            "authorization": authorization,
+            "authorization": authorization.for_source(
+                "objective_versions", version_id
+            ),
             "verification": "evidence_projection_not_mastery",
             "timestamp": evidence.get("timestamp"),
         }
@@ -673,26 +557,46 @@ def _objective_counter(
 
 
 def project_personal_facts(
-    context: object,
+    context: LearningContext,
     *,
     learning_state: object,
+    db_path: Path | str,
     revoked_refs: frozenset[str] = frozenset(),
     read_at: str | None = None,
 ) -> dict[str, object]:
     """Build the bounded factual projection; pure read, no row is written."""
     state = learning_state if isinstance(learning_state, Mapping) else {}
     scope = _scope(context)
-    authorization = _authorization(scope)
-    background_items = _background(
-        context, state, authorization, revoked_refs
+    authorization = build_policy(
+        context, db_path=db_path, read_controls=bool(state)
     )
-    prerequisite_items = _prerequisites(context, authorization)
-    correction_items = _corrections(context, authorization)
+    thread = getattr(context, "thread", None)
+    include_thread_facts = not (
+        thread is not None
+        and _source_ref("study_threads", str(getattr(thread, "id", "")))
+        in revoked_refs
+    )
+    background_items = _background(
+        context,
+        state,
+        authorization,
+        revoked_refs,
+        db_path=db_path,
+    )
+    prerequisite_items = _prerequisites(
+        context, authorization, include_thread_facts=include_thread_facts
+    )
+    correction_items = _corrections(
+        context, authorization, include_thread_facts=include_thread_facts
+    )
     attempts, attempts_present = _attempt_items(state, revoked_refs)
     prior_items, counter_items, has_attempts = _prior_and_counter(
         attempts, authorization
     )
-    counter_items.extend(_objective_counter(state, authorization, revoked_refs))
+    if include_thread_facts:
+        counter_items.extend(
+            _objective_counter(state, authorization, revoked_refs)
+        )
     return {
         "source": PERSONAL_FACT_SOURCE,
         "timestamp": read_at or _now(),
@@ -751,7 +655,7 @@ def project_personal_facts(
             empty_reason="no_correction_recorded",
             unknown_reason=(
                 "no_selected_thread"
-                if getattr(context, "thread", None) is None
+                if thread is None
                 else None
             ),
         ),
@@ -759,24 +663,26 @@ def project_personal_facts(
 
 
 def resolve_personal_facts(
-    context: object,
+    context: LearningContext,
     *,
     recall: object,
     db_path: Path | str,
 ) -> tuple[dict[str, object] | None, dict[str, object]]:
-    """Read revocations through A14, scrub state, and project personal facts."""
-    revoked = frozenset()
-    if getattr(context, "learning_state", None) is not None:
+    """Read revocations through A14 and project facts from the owner-cleaned state."""
+    revoked: frozenset[str] = frozenset()
+    raw_state = getattr(context, "learning_state", None)
+    if raw_state is not None:
         from app.services.agent import memory_control
 
         revoked = memory_control.read_global_revoked_refs(db_path=db_path)
-    state = scrub_revoked_state(getattr(context, "learning_state", None), revoked)
+    state = copy.deepcopy(dict(raw_state)) if isinstance(raw_state, Mapping) else None
     read_at = _text(getattr(context, "snapshot_at", None)) or _text(
         getattr(recall, "read_at", None)
     )
     facts = project_personal_facts(
         context,
         learning_state=state,
+        db_path=db_path,
         revoked_refs=revoked,
         read_at=read_at,
     )
@@ -789,5 +695,4 @@ __all__ = [
     "PERSONAL_FACT_SOURCE",
     "project_personal_facts",
     "resolve_personal_facts",
-    "scrub_revoked_state",
 ]

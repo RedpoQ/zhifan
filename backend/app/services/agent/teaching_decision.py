@@ -376,8 +376,8 @@ def render_teaching_decision(decision: TeachingDecision) -> str:
     if performance.revision is not None:
         revision = performance.revision
         lines.append(
-            f"修正解释：此前「{revision.previous_hypothesis}」不再成立；"
-            f"改为：{revision.revised_explanation}"
+            f"修正解释：先前判断「{revision.previous_hypothesis}」"
+            f"已按当前明确证据更正为：{revision.revised_explanation}"
             f"（当前明确证据：{WHITESPACE_JOIN.join(revision.evidence)}；"
             "历史只作线索）"
         )

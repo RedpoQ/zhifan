@@ -510,6 +510,9 @@ def test_new_evidence_revises_old_hypothesis_and_history_stays_a_clue() -> None:
     assert performance.revision.history_role == HISTORY_CLUE_ROLE
     rendered = render_teaching_decision(decision)
     assert "修正解释" in rendered
+    assert "已按当前明确证据更正为" in rendered
+    assert "独立答对了前置题" in rendered
+    assert "不再成立" not in rendered
     assert "历史只作线索" in rendered
 
 

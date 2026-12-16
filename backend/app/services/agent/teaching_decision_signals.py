@@ -344,8 +344,7 @@ def decide_revision(situation: TeachingSituation) -> RevisionDecision | None:
         return None
     evidence = tuple(item.summary for item in contradictions)
     revised = situation.revised_explanation or (
-        f"先前解释「{previous.statement}」不再成立；根据当前明确证据："
-        f"{WHITESPACE_JOIN.join(evidence)}"
+        f"根据当前明确证据：{WHITESPACE_JOIN.join(evidence)}"
     )
     return RevisionDecision(
         previous_hypothesis=previous.statement,
