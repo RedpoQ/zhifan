@@ -75,7 +75,7 @@ function MessageBubble({
     <li
       data-testid="agent-message-assistant"
       data-state={label ?? 'completed'}
-      className="chat-turn-enter group space-y-2.5 px-0.5"
+      className="chat-turn-enter group space-y-2"
     >
       <span className="sr-only">知返</span>
       <MarkdownText
@@ -98,7 +98,7 @@ function MessageBubble({
       ) : null}
       {finished && message.content.trim() ? (
         <div
-          className={`flex flex-wrap items-center gap-0.5 pt-0.5 transition-opacity duration-[var(--duration-micro)] group-hover:opacity-100 focus-within:opacity-100 ${
+          className={`flex flex-wrap items-center gap-1 pt-1 transition-opacity duration-[var(--duration-micro)] group-hover:opacity-100 focus-within:opacity-100 ${
             isLatestAssistant ? 'opacity-80' : 'opacity-0'
           }`}
         >
@@ -191,7 +191,7 @@ function NoteDraftEditor({ note }: { note: AgentNoteDraft }) {
   return (
     <section
       data-testid="agent-note-draft"
-      className="mt-2 space-y-2.5 rounded-panel border border-[var(--border)] bg-[var(--surface)] p-3.5 shadow-card"
+      className="mt-2 space-y-3 rounded-panel border border-[var(--border)] bg-[var(--surface)] p-4 shadow-card"
     >
       <p className="text-detail font-semibold text-[var(--ink)]">保存为笔记（先确认内容）</p>
       <label className="block text-detail text-[var(--secondary)]" htmlFor="agent-note-title">标题</label>
@@ -203,7 +203,7 @@ function NoteDraftEditor({ note }: { note: AgentNoteDraft }) {
           setTitle(event.target.value)
           agentSession.updateNoteDraft({ title: event.target.value })
         }}
-        className="w-full rounded-control border border-[var(--field-border)] bg-[var(--panel-bg)] px-2.5 py-1.5 text-sm text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+        className="w-full rounded-control border border-[var(--field-border)] bg-[var(--panel-bg)] px-3 py-2 text-sm text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
       />
       <label className="block text-detail text-[var(--secondary)]" htmlFor="agent-note-body">正文</label>
       <textarea
@@ -214,7 +214,7 @@ function NoteDraftEditor({ note }: { note: AgentNoteDraft }) {
           setBody(event.target.value)
           agentSession.updateNoteDraft({ body: event.target.value })
         }}
-        className="w-full resize-y rounded-control border border-[var(--field-border)] bg-[var(--panel-bg)] px-2.5 py-1.5 text-sm text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+        className="w-full resize-y rounded-control border border-[var(--field-border)] bg-[var(--panel-bg)] px-3 py-2 text-sm text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
       />
       {message ? (
         <p role="alert" data-testid="agent-note-error" className="text-detail text-[var(--error-text)]">{message}</p>
@@ -287,7 +287,7 @@ function StreamingReply({ text, active }: { text: string; active: boolean }) {
   const displayed = useSmoothStreamText(text, active)
   if (!displayed) return null
   return (
-    <div className="chat-turn-enter min-w-0 px-0.5 text-[var(--ink)]" data-testid="agent-reply">
+    <div className="chat-turn-enter min-w-0 text-[var(--ink)]" data-testid="agent-reply">
       <MarkdownText
         className="space-y-3 break-words text-sm leading-[1.75] text-[var(--ink)]"
         text={displayed}
@@ -427,7 +427,7 @@ export function AgentTranscript({ focusToken }: { focusToken: number }) {
         </ol>
       ) : null}
       {snapshot ? (
-        <div className="space-y-2.5 pt-1">
+        <div className="space-y-3 pt-1">
           {!transcriptHasRun && reply ? (
             <StreamingReply key={snapshot.runId} text={reply} active={canStop} />
           ) : null}
@@ -435,7 +435,7 @@ export function AgentTranscript({ focusToken }: { focusToken: number }) {
             className={
               snapshot.state === 'completed' && transcriptHasRun && !snapshot.error
                 ? 'sr-only'
-                : 'flex flex-wrap items-center justify-between gap-2 px-0.5 py-0.5'
+                : 'flex flex-wrap items-center justify-between gap-2 py-1'
             }
           >
             <p className="flex min-w-0 items-center gap-2 text-detail text-[var(--secondary)]" data-testid="agent-run-state" data-state={snapshot.state}>
@@ -461,7 +461,7 @@ export function AgentTranscript({ focusToken }: { focusToken: number }) {
           {basisNotice ? (
             <p
               data-testid={basisNotice.testId}
-              className="px-0.5 text-detail text-[var(--secondary)]"
+              className="text-detail text-[var(--secondary)]"
             >
               {basisNotice.text}
             </p>
@@ -501,14 +501,14 @@ export function AgentTranscript({ focusToken }: { focusToken: number }) {
             在这里向教练提问、检查草稿或请求出题。简短回复会直接显示在这里，长图解与笔记会在中央工作区打开。
           </p>
           {quickPrompts.length > 0 ? (
-            <div className="flex flex-wrap gap-1.5 pt-1">
+            <div className="flex flex-wrap gap-2 pt-1">
               {quickPrompts.map((item) => (
                 <button
                   key={item.label}
                   type="button"
                   title={item.prompt}
                   onClick={() => agentSession.setDraft(item.prompt)}
-                  className="rounded-control border border-[var(--border)] bg-[var(--panel-bg)] px-2.5 py-1.5 text-left text-xs font-medium text-[var(--ink)] transition-colors duration-[var(--duration-micro)] hover:border-[var(--border-strong)] hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+                  className="rounded-control border border-[var(--border)] bg-[var(--panel-bg)] px-3 py-2 text-left text-xs font-medium text-[var(--ink)] transition-colors duration-[var(--duration-micro)] hover:border-[var(--border-strong)] hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
                 >
                   {item.label}
                 </button>
@@ -524,7 +524,7 @@ export function AgentTranscript({ focusToken }: { focusToken: number }) {
           {blockedRunId ? (
             <Button
               variant="secondary"
-              className="h-8 min-h-0 px-2.5 text-xs"
+              className="h-8 min-h-0 px-3 text-xs"
               data-testid="agent-stop-blocked"
               onClick={() => void agentSession.stopBlockedRun()}
             >
@@ -542,7 +542,7 @@ export function AgentTranscript({ focusToken }: { focusToken: number }) {
         variant="secondary"
         data-testid="agent-scroll-to-bottom"
         onClick={scrollToBottom}
-        className="absolute right-3.5 bottom-3 h-8 min-h-0 rounded-full px-3 text-xs shadow-panel"
+        className="absolute right-4 bottom-3 h-8 min-h-0 rounded-full px-3 text-xs shadow-panel"
       >
         <Icon icon={ArrowDown} className="size-3.5" iconClassName="size-3.5" />
         回到底部

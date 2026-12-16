@@ -88,13 +88,13 @@ function AgentStateArea({
       role={role}
       data-testid={testId}
       data-state={state}
-      className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overflow-x-hidden px-3.5 py-4 text-sm text-[var(--secondary)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+      className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overflow-x-hidden p-4 text-sm text-[var(--secondary)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
     >
       <div className="space-y-3 rounded-panel border border-[var(--border-soft)] bg-[var(--surface)] p-4 break-words">
-        <div className="flex items-start gap-2.5">
+        <div className="flex items-start gap-3">
           <span
             className={cn(
-              'mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-control border',
+              'inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-control border',
               isError
                 ? 'border-[var(--error-border)] bg-[var(--error-bg)] text-[var(--error-text)]'
                 : 'border-[var(--border)] bg-[var(--panel-bg)] text-[var(--secondary)]',
@@ -112,14 +112,14 @@ function AgentStateArea({
             {stateLabel ? (
               <p
                 data-testid="agent-readiness-state"
-                className="inline-flex rounded-full border border-[var(--border)] bg-[var(--panel-bg)] px-2 py-0.5 text-xs font-medium text-[var(--secondary)]"
+                className="inline-flex rounded-full border border-[var(--border)] bg-[var(--panel-bg)] px-2 py-1 text-xs font-medium text-[var(--secondary)]"
               >
                 {stateLabel}
               </p>
             ) : null}
           </div>
         </div>
-        <div className="space-y-2.5 text-detail leading-relaxed text-[var(--secondary)]">
+        <div className="space-y-3 text-detail leading-relaxed text-[var(--secondary)]">
           {children}
         </div>
       </div>

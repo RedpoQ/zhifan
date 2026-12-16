@@ -91,7 +91,7 @@ export function AgentComposer({ focusToken = 0 }: { focusToken?: number }) {
                 type="button"
                 disabled={sending}
                 onClick={() => void agentSession.removeSubmissionRef()}
-                className="rounded-control px-1.5 py-0.5 text-xs text-[var(--secondary)] hover:bg-[var(--state-hover)] hover:text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+                className="rounded-control px-2 py-1 text-xs text-[var(--secondary)] hover:bg-[var(--state-hover)] hover:text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
               >
                 移除作答引用
               </button>
@@ -122,9 +122,9 @@ export function AgentComposer({ focusToken = 0 }: { focusToken?: number }) {
             }}
             rows={3}
             placeholder="向教练提问…"
-            className="block w-full resize-none border-0 bg-transparent px-3.5 pt-3 pb-2 text-sm leading-6 text-[var(--ink)] placeholder:text-[var(--secondary)] focus-visible:outline-none"
+            className="block w-full resize-none border-0 bg-transparent px-4 pt-3 pb-2 text-sm leading-6 text-[var(--ink)] placeholder:text-[var(--secondary)] focus-visible:outline-none"
           />
-          <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 pb-2 pt-1">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-3 pb-2 pt-1">
             <div className="flex min-w-0 items-center gap-2">
               <Kbd className="hidden sm:inline-flex">{formatPlatformShortcut('Enter')}</Kbd>
               {/* 与设计 A 的底栏一致：草稿只在本次工作台会话内保留，不落盘、不跨会话。 */}
@@ -132,12 +132,12 @@ export function AgentComposer({ focusToken = 0 }: { focusToken?: number }) {
                 仅本次工作台会话
               </span>
             </div>
-            <div className="flex shrink-0 items-center gap-1.5">
+            <div className="flex shrink-0 items-center gap-2">
               <Button
                 type="button"
                 variant="secondary"
                 className={cn(
-                  'h-8 min-h-0 px-2.5 text-xs',
+                  'h-8 min-h-0 px-3 text-xs',
                   canStop && 'border-[var(--error-border)] text-[var(--error-text)] hover:bg-[var(--error-bg)]',
                 )}
                 onClick={() => void agentSession.stop()}

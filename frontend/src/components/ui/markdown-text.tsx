@@ -71,7 +71,7 @@ const HEADING_CLASS: Record<HeadingLevel, string> = {
   1: 'mt-4 first:mt-0 text-doc-h1 font-semibold leading-snug text-[var(--ink)]',
   2: 'mt-4 first:mt-0 text-lg font-semibold leading-snug text-[var(--ink)]',
   3: 'mt-3 first:mt-0 text-base font-semibold leading-snug text-[var(--ink)]',
-  4: 'mt-2.5 first:mt-0 text-sm font-semibold text-[var(--ink)]',
+  4: 'mt-3 first:mt-0 text-sm font-semibold text-[var(--ink)]',
   5: 'mt-2 first:mt-0 text-sm font-semibold text-[var(--ink)]',
   6: 'mt-2 first:mt-0 text-sm font-semibold text-[var(--secondary)]',
 }
@@ -708,7 +708,7 @@ function MarkdownCodeBlock({ block }: { block: Extract<MarkdownBlock, { kind: 'c
           type="button"
           onClick={handleCopy}
           aria-label={copied ? '已复制代码' : '复制代码'}
-          className="inline-flex h-6 items-center gap-1 rounded-control px-1.5 text-xs text-[var(--secondary)] transition-colors duration-[var(--duration-micro)] hover:bg-[var(--state-hover)] hover:text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+          className="inline-flex h-6 items-center gap-1 rounded-control px-2 text-xs text-[var(--secondary)] transition-colors duration-[var(--duration-micro)] hover:bg-[var(--state-hover)] hover:text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
         >
           <Icon icon={copied ? Check : Copy} className="size-3.5" iconClassName="size-3.5" />
           <span>{copied ? '已复制' : '复制'}</span>
@@ -819,7 +819,7 @@ export function MarkdownText({
           return (
             <blockquote
               key={index}
-              className="border-l-2 border-[var(--border-strong)] pl-3.5 text-[var(--secondary)]"
+              className="border-l-2 border-[var(--border-strong)] pl-4 text-[var(--secondary)]"
             >
               <p className="whitespace-pre-wrap break-words">
                 {renderInline(block.lines.join('\n'), `quote-${index}`)}
@@ -837,7 +837,7 @@ export function MarkdownText({
           return (
             <ListTag
               key={index}
-              className={block.ordered ? 'list-decimal space-y-1.5 pl-5' : 'list-disc space-y-1.5 pl-5'}
+              className={block.ordered ? 'list-decimal space-y-2 pl-5' : 'list-disc space-y-2 pl-5'}
             >
               {block.items.map((item, itemIndex) => (
                 <li key={itemIndex} className="break-words">

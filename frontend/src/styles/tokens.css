@@ -48,12 +48,18 @@
   --radius-2xl: 16px;
   --radius-3xl: 16px;
 
-  /* ---------- 间距：严格 4px 网格 + 两档留白密度 ---------- */
+  /* ---------- 间距：严格 4px 网格 + 格式塔语义阶梯（内紧外松，含嵌套递进） ---------- */
   --spacing: 0.25rem;
-  --space-reading-padding: 24px;
-  --space-reading-gap: 32px;
-  --space-workbench-padding: 12px;
-  --space-workbench-gap: 16px;
+  --space-tight: 4px;     /* 1: 强绑定微距（图标与文字、动作条相邻按钮） */
+  --space-inline: 8px;    /* 2: 同组元素距（按钮组、列表项、表单标签与输入、气泡纵边距） */
+  --space-stack: 12px;    /* 3: 块内节奏（段落、同轮问答、紧凑工作台内边距） */
+  --space-region: 16px;   /* 4: 共同区域（气泡横边距、面板留白、卡片内边距、字段组距） */
+  --space-group: 24px;    /* 6: 同级区块分离（设置分组、单栏阅读内边距、跨轮额外留白） */
+  --space-section: 32px;  /* 8: 跨区大留白（页面级大分区、阅读底缓冲） */
+  --space-reading-padding: var(--space-group);
+  --space-reading-gap: var(--space-section);
+  --space-workbench-padding: var(--space-stack);
+  --space-workbench-gap: var(--space-region);
   --measure-reading: 68ch;
   --leading-reading: 1.7;
 
