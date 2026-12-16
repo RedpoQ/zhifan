@@ -135,8 +135,7 @@ def iter_run_events(
         page = store.list_events(run_id, after_seq=after_seq, limit=page_size)
         if not page:
             return
-        for event in page:
-            yield event
+        yield from page
         last_seq = page[-1].seq
         if last_seq <= after_seq:
             return
