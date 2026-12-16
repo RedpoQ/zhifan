@@ -50,11 +50,13 @@ class RecordingClient:
     def __init__(self, output: str = "点评：你先讲了定义，建议补一句成立前提。") -> None:
         self.output = output
         self.calls: list[str] = []
+        self.questions: list[str] = []
 
     def answer_with_context(
         self, *, question: str, context: str, **kwargs: object
     ) -> str:  # noqa: ARG002
         self.calls.append(context)
+        self.questions.append(question)
         return self.output
 
 
@@ -296,6 +298,52 @@ def test_model_commentary_attaches_to_the_saved_answer_and_is_retriable(
     assert [item["id"] for item in snapshot["feedbacks"]] == [recorded["feedback"]["id"]]
     assert snapshot["answerText"] == submitted["answerText"]
     assert snapshot["formalJudgement"] == submitted["formalJudgement"]
+
+
+def test_direct_commentary_request_allows_feedback_without_a_next_step(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#744: the real feedback path sends the non-forcing direct prompt.
+
+    The saved answer's direct commentary is a separate model call (not the coach
+    review run). A feedback that ends at one verifiable point has no question or
+    next step and is stored verbatim; the request sent to the model must allow
+    that and must carry the existing stop instruction.
+    """
+    thread = _thread(db_path)
+    challenge = _challenge(
+        db_path,
+        thread,
+        key="challenge-direct-no-next-step",
+        prompt="比较 > 和 >= 的边界",
+        revision=1,
+    )
+    pure_feedback = "你把第二步的边界条件写成了严格大于；原文是大于等于。"
+    study_thread_service.submit_challenge(
+        thread["id"],
+        challenge["promptId"],
+        db_path=db_path,
+        idempotency_key="submit-direct-no-next-step",
+        answer_text="第二步用严格大于即可。",
+    )
+    client = RecordingClient(pure_feedback)
+    monkeypatch.setattr(
+        study_thread_coaching, "require_client", lambda **_kwargs: (client, "fixture")
+    )
+
+    recorded = study_thread_service.record_challenge_feedback(
+        thread["id"], challenge["promptId"], db_path=db_path
+    )
+
+    assert recorded["status"] == "applied"
+    assert recorded["feedback"]["body"] == pure_feedback
+    [question] = client.questions
+    assert "给出一个下一步追问" not in question
+    assert "只指出一个" in question
+    assert "到这里结束" in question
+    assert "不强制" in question
+    assert "讲完就停" in question
+    assert "不要再安排下一步" in question
 
 
 def test_the_commentary_follows_the_thread_conversation(
