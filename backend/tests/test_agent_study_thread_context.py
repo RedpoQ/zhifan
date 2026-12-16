@@ -38,6 +38,7 @@ from app.services.agent.fake_runtime import FakeRuntime
 from app.services.agent.runtime_adapter import RUN_STATE_ORDER, FinishReason, RuntimeOutcome
 from app.storage.database import init_database
 from tests.agent_support import default_profile, make_services
+from tests.support.database_bytes import checkpointed_bytes
 
 CONVERSATION_ID = "conv-thread-1"
 
@@ -826,8 +827,10 @@ def test_run_refuses_a_foreign_conversation_before_writing(
     tmp_path: Path, owner: _ThreadOwner
 ) -> None:
     owner.add(_bundle())
-    services, store, _clock = _wire(db_path=_db(tmp_path))
+    db_path = _db(tmp_path)
+    services, store, _clock = _wire(db_path=db_path)
     foreign = services.conversations.create(title="别的对话")
+    before = checkpointed_bytes(db_path)
     client = _client()
 
     response = client.post(
@@ -852,17 +855,20 @@ def test_run_refuses_a_foreign_conversation_before_writing(
     assert detail["mismatchedFields"] == ["conversationId"]
     assert store.list_runs_in_states(frozenset(RUN_STATE_ORDER)) == []
     assert services.conversations.list_messages(foreign.id).to_wire()["messages"] == []
+    assert checkpointed_bytes(db_path) == before
 
 
 def test_scope_mismatch_on_a_run_creates_nothing(
     tmp_path: Path, owner: _ThreadOwner
 ) -> None:
     owner.add(_bundle())
-    _services, store, _clock = _wire(db_path=_db(tmp_path))
+    db_path = _db(tmp_path)
+    _services, store, _clock = _wire(db_path=db_path)
     client = _client()
     preview = client.get(
         "/api/agent/learning-context", params={"studyThreadId": "thr-1"}
     ).json()
+    before = checkpointed_bytes(db_path)
 
     response = client.post(
         "/api/agent/runs",
@@ -882,6 +888,7 @@ def test_scope_mismatch_on_a_run_creates_nothing(
     assert response.status_code == 409, response.text
     assert response.json()["detail"]["code"] == "REVISION_CONFLICT"
     assert _nothing_written(store)
+    assert checkpointed_bytes(db_path) == before
 
 
 def test_forward_note_drift_on_a_run_sends_the_latest_note(
@@ -931,6 +938,7 @@ def test_stale_preview_on_a_run_creates_nothing(
         "/api/agent/learning-context", params={"studyThreadId": "thr-1"}
     ).json()["stamp"]
     stamp["threadRevision"] = int(stamp["threadRevision"]) + 1
+    before = checkpointed_bytes(db_path)
 
     response = client.post(
         "/api/agent/runs",
@@ -944,6 +952,147 @@ def test_stale_preview_on_a_run_creates_nothing(
     services = wiring.peek_services()
     assert services is not None
     assert services.store.list_runs_in_states(frozenset(RUN_STATE_ORDER)) == []
+    assert checkpointed_bytes(db_path) == before
+
+
+def test_old_selection_preview_stamp_is_refused_after_switching_thread(
+    tmp_path: Path, owner: _ThreadOwner
+) -> None:
+    """A selection preview confirmed under one thread never rides another thread."""
+
+    owner.add(_bundle(thread_id="thr-1"))
+    owner.add(
+        _bundle(
+            thread_id="thr-2",
+            revision=7,
+            conversation_id="conv-thread-2",
+            source_status="none",
+            source={},
+        )
+    )
+    db_path = _db(tmp_path)
+    runtime = FakeRuntime()
+    _services, store, _clock = _wire(db_path=db_path, runtime=runtime)
+    client = _client()
+    selection = {
+        "selectionDocumentId": "doc-1",
+        "selectionLearningUnitId": "unit-1",
+        "selectionContentRevisionId": "rev-1",
+        "selectionBlockId": "b1",
+        "selectionCharStart": 0,
+        "selectionCharEnd": 4,
+        "selectionQuote": "MAT-",
+    }
+    preview = client.get(
+        "/api/agent/learning-context",
+        params={"studyThreadId": "thr-1", **selection},
+    )
+    assert preview.status_code == 200, preview.text
+    preview_body = preview.json()
+    assert preview_body["selection"]["quote"] == "MAT-"
+    before = checkpointed_bytes(db_path)
+
+    switched = client.post(
+        "/api/agent/runs",
+        json={
+            "input": "这里什么意思？",
+            "context": {
+                **preview_body["stamp"],
+                "studyThreadId": "thr-2",
+                "selection": {
+                    "documentId": "doc-1",
+                    "learningUnitId": "unit-1",
+                    "contentRevisionId": "rev-1",
+                    "blockId": "b1",
+                    "charStart": 0,
+                    "charEnd": 4,
+                    "quote": "MAT-",
+                },
+            },
+        },
+    )
+    assert switched.status_code == 409, switched.text
+    detail = switched.json()["detail"]
+    assert detail["code"] == "REVISION_CONFLICT"
+    assert "documentId" in detail["mismatchedFields"]
+    assert runtime.start_requests == []
+    assert _nothing_written(store)
+    assert checkpointed_bytes(db_path) == before
+
+
+def test_selection_from_another_thread_is_refused_by_thread_binding_not_stamp_ids(
+    tmp_path: Path, owner: _ThreadOwner
+) -> None:
+    """A bound thread checks the selection against its own source, not top-level ids."""
+
+    owner.add(_bundle(thread_id="thr-1", conversation_id="conv-thread-1"))
+    owner.add(
+        _bundle(
+            thread_id="thr-2",
+            revision=7,
+            conversation_id="conv-thread-2",
+            source={
+                "documentId": "doc-2",
+                "learningUnitId": "unit-2",
+                "chunkId": "chunk-2",
+                "contentRevisionId": "rev-1",
+            },
+        )
+    )
+    db_path = _db(tmp_path)
+    runtime = FakeRuntime()
+    _services, store, _clock = _wire(db_path=db_path, runtime=runtime)
+    client = _client()
+    selection = {
+        "selectionDocumentId": "doc-1",
+        "selectionLearningUnitId": "unit-1",
+        "selectionContentRevisionId": "rev-1",
+        "selectionBlockId": "b1",
+        "selectionCharStart": 0,
+        "selectionCharEnd": 4,
+        "selectionQuote": "MAT-",
+    }
+    preview = client.get(
+        "/api/agent/learning-context",
+        params={"studyThreadId": "thr-1", **selection},
+    )
+    assert preview.status_code == 200, preview.text
+    preview_body = preview.json()
+    assert preview_body["selection"]["quote"] == "MAT-"
+    before = checkpointed_bytes(db_path)
+
+    context = {
+        key: value
+        for key, value in preview_body["stamp"].items()
+        if key not in {"documentId", "learningUnitId", "contentRevisionId"}
+    }
+    context["studyThreadId"] = "thr-2"
+    context["selection"] = {
+        "documentId": "doc-1",
+        "learningUnitId": "unit-1",
+        "contentRevisionId": "rev-1",
+        "blockId": "b1",
+        "charStart": 0,
+        "charEnd": 4,
+        "quote": "MAT-",
+    }
+    switched = client.post(
+        "/api/agent/runs",
+        json={
+            "input": "这里什么意思？",
+            "context": context,
+        },
+    )
+    assert switched.status_code == 409, switched.text
+    detail = switched.json()["detail"]
+    assert detail["code"] == "REVISION_CONFLICT"
+    assert detail["mismatchedFields"] == [
+        "selection.documentId",
+        "selection.learningUnitId",
+    ]
+    assert runtime.start_requests == []
+    assert _nothing_written(store)
+    assert checkpointed_bytes(db_path) == before
 
 
 def test_same_value_float_revision_is_refused_on_a_run(
@@ -960,6 +1109,7 @@ def test_same_value_float_revision_is_refused_on_a_run(
     ).json()["stamp"]
     stamp["noteRevision"] = 1.0
     stamp["threadRevision"] = 3.0
+    before = checkpointed_bytes(db_path)
 
     response = client.post(
         "/api/agent/runs",
@@ -974,6 +1124,7 @@ def test_same_value_float_revision_is_refused_on_a_run(
     services = wiring.peek_services()
     assert services is not None
     assert services.store.list_runs_in_states(frozenset(RUN_STATE_ORDER)) == []
+    assert checkpointed_bytes(db_path) == before
 
 
 def test_run_without_thread_revision_is_a_validation_error(

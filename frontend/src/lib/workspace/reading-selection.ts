@@ -178,6 +178,37 @@ export function readReadingSelection(
   }
 }
 
+/**
+ * Whether a captured preview still describes the current reading revision and text.
+ *
+ * When the material, unit, revision or block moves on, the old preview is stale:
+ * it must be discarded and the passage selected again before anything is sent.
+ */
+export function isSelectionCurrent(
+  selection: ReadingSelectionPreview,
+  reading: ReadingResponse | null,
+): boolean {
+  if (!reading) return false
+  if (
+    reading.documentId !== selection.documentId ||
+    reading.learningUnitId !== selection.learningUnitId ||
+    reading.contentRevisionId !== selection.contentRevisionId
+  ) {
+    return false
+  }
+  const block = reading.blocks.find((candidate) => candidate.id === selection.blockId)
+  if (!block) return false
+  const text = Array.from(block.text)
+  if (
+    selection.charStart < 0 ||
+    selection.charEnd <= selection.charStart ||
+    selection.charEnd > text.length
+  ) {
+    return false
+  }
+  return text.slice(selection.charStart, selection.charEnd).join('') === selection.quote
+}
+
 /** The framed source line shown in the preview; no invented location text. */
 export function describeSelectionOrigin(selection: ReadingSelectionPreview): string[] {
   const parts: string[] = []
