@@ -2,11 +2,13 @@
 
 ## Drive entry
 
+- `entry_linux`: `none`
+- `entry_linux_reason`: `需要 Windows MyGo 桌面 + 打包 runtime + Provider；Linux 浏览器旅程不调用模型（provider_calls=0），见 desktop/scripts/verify-windows.ps1 -Journey explainer。`
 - `entry_wsl`: `bash desktop/scripts/verify-windows.sh explainer -RuntimeFrom $ZHIFAN_RUNTIME_FROM`
 - `entry_windows`: `pwsh -NoProfile -ExecutionPolicy Bypass -File desktop/scripts/verify-windows.ps1 -Journey explainer -RuntimeFrom $env:ZHIFAN_RUNTIME_FROM`
 - `verify_case`: `desktop/scripts/verify-windows.ps1#explainer-is-model-output`
 
-`ZHIFAN_RUNTIME_FROM` 指向安装版打包的运行时目录（`<安装位置>\runtime`，里面有 `dsh\node_modules`）。`drive launch explainer-journey` 会展开它；没设置就按名字报错，不猜路径。
+`ZHIFAN_RUNTIME_FROM` 指向安装版打包的运行时目录（`<安装位置>\runtime`，里面有 `dsh\node_modules`）。在 WSL/Windows 上 `drive launch explainer-journey` 会展开它；没设置就按名字报错，不猜路径。纯 Linux 会在选择入口前报 `BLOCKED` 并给出原因。
 
 一条旅程证明：真运行时 + 种子 provider → 导入只产可读资料（`learning_units=0`）→ 显式组织教学出单元 → 开单元工作台拿到线程 → 请求讲解得到 `provenance=model` 的工件且页面上状态位到 `ready` → 清空全部 provider 行后强制 `regenerate`，同一请求 503 `MODEL_NOT_CONFIGURED`，拒绝不写工件。
 

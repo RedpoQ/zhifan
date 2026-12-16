@@ -1,32 +1,32 @@
 # 桌面诊断日志：定位与清除
 
-面向用户与支持人员的说明。本文只描述桌面端（Tauri）持久诊断日志的生命周期；
+面向用户与支持人员的说明。本文只描述桌面端（MyGo/Go 宿主）持久诊断日志的生命周期；
 后端内存日志与 HTTP 日志不在此文件范围内。
 
 ## 1. 两条日志，两种用途
 
 | 日志 | 位置 | 保留策略 | 内容 |
 | --- | --- | --- | --- |
-| 最近运行日志 | 只在内存（Rust 环形缓冲） | 最近 200 行，退出即丢失 | 本地服务 stdout/stderr 原文、启动命令与 CWD；**可能含本机路径** |
+| 最近运行日志 | 只在内存（宿主内存缓冲） | 最近 200 行，退出即丢失 | 本地服务 stdout/stderr 原文、启动命令与 CWD；**可能含本机路径** |
 | 磁盘诊断日志 | 系统应用日志目录（见下） | 单文件 512 KiB，最多 1 个当前文件 + 3 个归档（上限 2 MiB） | 只记录固定事件代码（+ 计数/布尔/固定步骤标签）与 UTC 时间戳 |
 
 两条日志都**只在本机**，没有自动上传、没有远端遥测。设置页「运行与诊断 → 本地服务状态与日志」同时展示两者：上半部分是最新 200 行内存日志，下半部分是磁盘日志目录、占用与清除按钮。
 
 ## 2. 目录在哪里
 
-目录由 Tauri 的 `app_log_dir()`（应用日志目录）解析，标识符为 `com.zhifan.desktop`，**不再写到 exe 所在目录**：
+目录由 Go/MyGo 宿主的应用日志目录解析（`desktop/service_stubs_desktop.go` 的 `diagnosticLogDir()` → `mygo.App.Path(mygo.PathLogs)`），**不再写到 exe 所在目录**：
 
 | 平台 | 路径 |
 | --- | --- |
-| Windows | `%LOCALAPPDATA%\com.zhifan.desktop\logs\` |
-| macOS | `~/Library/Logs/com.zhifan.desktop/` |
-| Linux | `$XDG_DATA_HOME/com.zhifan.desktop/logs/`（默认 `~/.local/share/com.zhifan.desktop/logs/`） |
+| Windows | `%APPDATA%\知返\logs\`（具体以设置页显示的绝对路径为准） |
+| macOS | `~/Library/Logs/知返/` |
+| Linux | `$XDG_STATE_HOME/知返/logs/`（默认 `~/.local/state/知返/logs/`） |
 
 文件名 `zhifan-desktop.log`，轮转出的归档为 `zhifan-desktop.log.1` … `zhifan-desktop.log.3`。
 
 最省事的定位方式：打开 设置 → 运行与诊断 → 本地服务状态与日志，「诊断日志文件」一行直接显示**当前机器上的真实绝对路径**，可选中复制。
 
-Windows 手动定位：`Win+R` → 粘贴 `%LOCALAPPDATA%\com.zhifan.desktop\logs` → 回车。
+Windows 手动定位：以设置页「诊断日志文件」一行的真实路径为准。
 
 ## 3. 如何清除
 
@@ -83,7 +83,7 @@ React 已经提交了一次左侧导航 / 顶栏 / 内容外框的渲染。**它
 启动门在 `view.phase === 'initializing'` 时记录。那个条件记录的是「启动门当前觉得自己还在
 初始化」，不是「框架已经出现」，两者在热启动时会分叉：真机热启动实测
 `backend.ready 19:19:03.220` → `workspace_visible 19:19:03.248`，事件比后端就绪**晚** 28 ms。
-根因是 Rust 在 `setup` 里就能记下 `backend.ready`，而渲染进程要等页面加载完才提交首帧；
+根因是旧 Tauri 宿主在 `setup` 里就能记下 `backend.ready`（历史原因），而渲染进程要等页面加载完才提交首帧；
 启动门的阶段条件对这个间隔毫无约束。把记录点挪到框架自己的首次 commit 之后：
 
 - 事件时间戳必然 **≤ 首帧被截图的时间**（截图只可能晚于首帧提交），这正是 #428 验收需要的下界；
@@ -140,7 +140,7 @@ React 已经提交了一次左侧导航 / 顶栏 / 内容外框的渲染。**它
                      （原生窗口）      （框架首帧提交，下界）      （服务可用）      （首屏数据画出来，上界）
 
 热启动：process.start → backend.ready → frontend.workspace_visible → frontend.settled
-                              （Rust setup 内）  （页面加载后的框架首帧）
+                              （旧宿主 setup 内，历史）  （页面加载后的框架首帧）
 ```
 
 - 第二段（`process.start → backend.ready`）与第三段（`process.start → frontend.settled`）
@@ -166,9 +166,9 @@ React 已经提交了一次左侧导航 / 顶栏 / 内容外框的渲染。**它
 | `window.destroyed` | `WindowDestroyed` | 主窗口已销毁 |
 | `process.exit` | `ProcessExit` | 事件循环正在销毁，进程即将退出 |
 
-实测（#485，Tauri 窗口，Windows 真机三次关闭）：`close_requested → app.exit_requested` 52–53 ms、
+历史实测（#485，Tauri 时期窗口，Windows 真机三次关闭）：`close_requested → app.exit_requested` 52–53 ms、
 `→ window.destroyed` 11–18 ms、`→ process.exit` 32–37 ms，3/3 都是四条各一条。这组数字是
-Tauri 宿主上的测量，**换宿主后必须重测**，不能当作 Go 宿主已验证。
+历史 Tauri 宿主上的测量，**换宿主后必须重测**，不能当作 Go 宿主已验证。
 
 **当前状态（#653 记录）**：四个事件的构造函数已经在 `desktop/internal/diag`，但退出链路的接线
 属于 M6（`internal/diag/event.go` 的注释写明 `app.exit_requested` 由 `service.go` 与 M6 接）。

@@ -74,7 +74,9 @@ flag themselves, so Tier 2 still contains the host stage there.
 | Documentation, governance, or non-verification skills only | Documentation checks. No product suite. |
 | CI workflow, backend setup composite action, verifier (`scripts/verify*.sh`), planner, backend and frontend wrappers, `scripts/verification-evidence.py`, runner infrastructure (`scripts/ci/`), `TEST_GATE.md`, or a verification skill | Documentation checks, `tests/test_verification_plan.py`, and `tests/test_verify_script.py`, with architecture gates once. See `--integrate` above for changes to CI execution. |
 | Verification-map checker (`scripts/check_verify_skill.py`) | Documentation checks and `tests/test_verify_skill_check.py`, with architecture gates once. |
-| Documentation gate (`scripts/check_docs_links.py`) | Documentation checks and `tests/test_docs_links_check.py`, with architecture gates once. The tests cover the two citation checks (untracked paths, pinned dependency versions) on a synthetic repository; the link, path and section checks stay covered by the gate itself. |
+| Feature Map driver (`scripts/drive.py`, `scripts/drive`) | Documentation checks, `tests/test_drive_feature_entries.py`, and `tests/test_drive_preview_and_errors.py`, with architecture gates once. |
+| Documentation gate (`scripts/check_docs_links.py`) | Documentation checks and `tests/test_docs_links_check.py`, with architecture gates once. The tests cover the two citation checks (untracked paths, pinned dependency versions) and the retired-host check on a synthetic repository; the link, path and section checks stay covered by the gate itself. |
+| Python comment policy (`scripts/check_new_python_comments.py`) | Documentation checks and `tests/test_new_python_comments_check.py`, with architecture gates once. |
 | Desktop journey driver (`scripts/verify-desktop-cua.py`) | Documentation checks, `tests/test_verification_plan.py`, `tests/test_verify_script.py`, and `tests/test_verify_desktop_cua_script.py`, with architecture gates once. Those tests cover the driver's card-identity and today-queue verdicts only; the ten-step journey still runs on Windows against the portable package, per [`DESKTOP_VERIFICATION.md`](DESKTOP_VERIFICATION.md). |
 | Worktree scripts (`scripts/worktree-*.sh`) | Documentation checks, `tests/test_worktree_audit.py`, and the planner and verifier regression tests, with architecture gates once. |
 | Dev-loop helpers (`scripts/task-brief.sh`, `scripts/pr-body.sh`, or `scripts/agent-handoff.sh`) | Documentation checks and `tests/test_dev_loop_scripts.py`, with architecture gates once. |
@@ -150,7 +152,10 @@ files, also uses the full backend suite.
 ### Frontend targeting
 
 The planner selects companion tests and tests that mention the changed module.
-No match means the full frontend gate.
+It also extracts changed `data-testid`, `aria-label`, non-standard `role`
+literals and exported declaration names from added/removed lines of the diff,
+and adds every frontend test that contains one of those identifiers. No match
+means the full frontend gate.
 
 Full frontend validation is mandatory for shared clients, routes, styles, base UI
 components, test setup, Vite/Vitest/TypeScript configuration, dependency metadata,
@@ -188,9 +193,10 @@ bash scripts/verify.sh full
 `full` contains all of these checks:
 
 1. New-Python-comment policy (`scripts/check_new_python_comments.py`) against
-   `--base`, run once before any backend, frontend, or desktop stage. A comment on
-   a line the diff adds fails the run; the fix is a name, a type, or a test, and
-   public API documentation belongs in a docstring.
+   `--base`, run once before any backend, frontend, or desktop stage. A new comment
+   on an added line in `backend/app/**/*.py` fails the run; the fix is a name, a
+   type, a test, or a docstring. Tests and `scripts/` are out of scope after the
+   2026-12-16 ablation (`docs/DECISIONS.md`).
 2. Documentation whitespace, links, cited paths, section references, and the
    verification map's cited paths and driver coverage.
 3. Ruff debt ratchet over `backend/app` (`scripts/check_ruff_baseline.py`) and a

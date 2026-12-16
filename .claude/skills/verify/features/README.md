@@ -22,7 +22,7 @@
 
 - 在任务 worktree 执行 `VERIFY_BROWSER=1 bash scripts/verify-backend-flow.sh`。
 - 后端 `127.0.0.1:3187`，Vite `127.0.0.1:4173`，使用本次 scratch 数据和 HOME。
-- 浏览器为 ego（默认）驱动，每个阶段一个本次新建并删掉的专用 profile，不读取用户自己的 profile；ego 不可用时才退回 Playwright 新 context。
+- 浏览器：纯 Linux 用 Playwright 无头 Chromium（每次新 context）；有 ego 的 Windows/WSL 机器默认 ego lite，每个阶段新建并删掉专用 profile；`VERIFY_DRIVER=playwright` 固定走 Playwright。
 - 默认样本是一份小型 Markdown；导入后生成真实学习单元。
 - 无 Agent 运行时、Provider 或凭据。Coach 只验证真实不可用状态，不发送付费请求。
 - 一次只运行一个实例；端口冲突时停止并报告 `BLOCKED`，不要结束他人进程。
@@ -43,7 +43,7 @@
 
 ## Drive 元数据
 
-每张功能地图都有 `entry_wsl`、`entry_windows` 和 `verify_case` 字段，供 `scripts/drive.py` 选择平台入口并定位真实断言。运行 `scripts/drive features` 查看索引，`scripts/drive launch <name> --dry-run` 预览启动命令；`scripts/check_verify_skill.py` 会检查入口脚本与断言锚点是否仍存在。
+每张功能地图声明 `entry_linux`（纯 Linux 可执行的仓库命令，或 `none` + `entry_linux_reason`）和对应的 `verify_case`（入口驱动的断言锚点）。`entry_linux` 可执行时，`verify_case` 必须落在同一入口启动的驱动里（`verify-backend-flow.sh` → `.claude/skills/verify/scripts/`；其它入口 → 它直接启动的脚本），且不得再声明 `entry_wsl`/`entry_windows` 或指向 `desktop/`。只有 `entry_linux: none` 的功能才允许成对的 `entry_wsl`/`entry_windows` 与 `desktop/` 锚点；Windows 桌面旅程规则在 `verify-zhifan-desktop`。运行 `scripts/drive features` 查看索引，`scripts/drive launch <name> --dry-run` 预览本机命令（无 Linux 入口时以 `BLOCKED` 报原因）；`scripts/check_verify_skill.py` 校验入口脚本、驱动归属和断言锚点。
 
 ## 功能索引
 
