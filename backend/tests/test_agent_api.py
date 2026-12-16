@@ -98,6 +98,7 @@ def test_learning_context_preview_payload_is_echoed_by_run(tmp_path: Path) -> No
             # The recall projection is part of what the preview showed, so it is
             # part of the bytes the run sends (#487).
             "recall": preview["recall"],
+            "personalFacts": preview["personalFacts"],
         }
     )
 

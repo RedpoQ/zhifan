@@ -318,6 +318,7 @@ def resolve_global_learning_state(
         {
             "title": row["title"],
             "summary": _note_summary(row),
+            "noteId": str(row["id"]),
             "association": "recent",
             "source": "note_service.list_notes",
             "timestamp": row.get("updatedAt"),
@@ -352,6 +353,7 @@ def resolve_global_learning_state(
             weakness_items.append(
                 {
                     "summary": weakness_summary(conn, row),
+                    "sourceRef": f"weakness_items:{row['id']}",
                     "documentId": row["document_id"],
                     "learningUnitId": row["learning_unit_id"],
                     "source": WEAKNESS_SOURCE,

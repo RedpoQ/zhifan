@@ -168,6 +168,29 @@ def read_control_state(scope, *, db_path: Path | str) -> RecallControlState:
     )
 
 
+def read_global_revoked_refs(*, db_path: Path | str) -> frozenset[str]:
+    """Every globally revoked source ref, without needing a run scope.
+
+    Same append-only control owner as :func:`read_control_state`; pure read so
+    other projections (personal facts) can filter revoked rows before sending.
+    """
+
+    try:
+        with closing(get_readonly_connection(db_path)) as conn:
+            rows = repository.list_controls_for_scope(conn, scope_key=GLOBAL_SCOPE)
+    except sqlite3.Error as exc:
+        raise ContextSourceUnavailable(
+            "读取记忆授权记录失败，本次请求没有发送。",
+            detail={
+                "reason": "memory_control_unavailable",
+                "error": type(exc).__name__,
+            },
+        ) from exc
+    return frozenset(
+        str(row["source_ref"]) for row in rows if str(row["action"]) == ACTION_REVOKE
+    )
+
+
 def _source_revoked(source_ref: str, *, db_path: Path | str) -> bool:
     try:
         with closing(get_readonly_connection(db_path)) as conn:
@@ -334,6 +357,7 @@ __all__ = [
     "list_controls",
     "parse_source_ref",
     "read_control_state",
+    "read_global_revoked_refs",
     "revoke_source",
     "scope_key_for_context",
 ]

@@ -84,8 +84,6 @@ from app.services.agent.material_context import (
     MaterialOutlineSegment,
     fingerprint,
 )
-
-
 from app.services.agent.learning_state_projection import (
     DUE_NOT_PROVIDED_REASON as DUE_NOT_PROVIDED_REASON,
 )
@@ -135,7 +133,6 @@ from app.services.agent.thread_submission import (
     ThreadSubmission,
     project_thread_submission,
 )
-
 _bounded_mapping = bounded_mapping
 _bounded_records = bounded_records
 _read_unit_weaknesses = unit_weaknesses
@@ -406,6 +403,7 @@ class LearningContext:
     #: with "recall never ran". It is part of the model view, so the preview
     #: fingerprint covers the exact recall text.
     recall: RecallProjection | None = None
+    personal_facts: dict[str, object] | None = None
     selection: selection_context.VerifiedSelection | None = None
 
     def __bool__(self) -> bool:
@@ -422,6 +420,7 @@ class LearningContext:
             "thread": None if self.thread is None else self.thread.to_wire(),
             "learningState": self.learning_state,
             "recall": None if self.recall is None else self.recall.to_wire(),
+            "personalFacts": self.personal_facts,
             "stamp": {**self.stamp(), "snapshotAt": self.snapshot_at},
         }
 
@@ -512,6 +511,7 @@ class LearningContext:
             "thread": None if self.thread is None else self.thread.to_wire(),
             "learningState": self.learning_state,
             "recall": None if self.recall is None else self.recall.to_wire(),
+            "personalFacts": self.personal_facts,
         }
 
 
@@ -636,12 +636,12 @@ def resolve_learning_context(
     # on this one's public vocabulary: keeping it at module level would close an
     # import cycle (G6), and duplicating the budget constants or the scope check
     # there is exactly the second source of truth #148 forbids.
-    from app.services.agent import recall_projection
-
-    return replace(
-        resolved,
-        recall=recall_projection.recall_prior_records(resolved, db_path=db_path),
+    from app.services.agent import personal_facts_projection, recall_projection
+    recall = recall_projection.recall_prior_records(resolved, db_path=db_path)
+    state, facts = personal_facts_projection.resolve_personal_facts(
+        resolved, recall=recall, db_path=db_path
     )
+    return replace(resolved, learning_state=state, recall=recall, personal_facts=facts)
 
 def _resolve_thread(
     thread_id: str, *, db_path: Path | str, include_submission: bool = True,

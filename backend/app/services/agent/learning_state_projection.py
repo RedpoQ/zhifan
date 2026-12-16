@@ -330,7 +330,13 @@ def resolve_learning_state(
             continue
         body = str(row.get("bodyMarkdown") or "")
         summary = next((line.strip(" #\\t") for line in body.splitlines() if line.strip()), "")[:180]
-        notes.append({"title": row["title"], "summary": summary, "association": "goal" if by_goal else "review_scope", "source": "note_service.list_notes", "timestamp": row.get("updatedAt")})
+        notes.append(
+            {
+                "noteId": str(row["id"]), "title": row["title"], "summary": summary,
+                "association": "goal" if by_goal else "review_scope",
+                "source": "note_service.list_notes", "timestamp": row.get("updatedAt"),
+            }
+        )
     notes.sort(key=lambda row: (str(row.get("timestamp") or ""), str(row["title"])), reverse=True)
     observed["relatedNotes"] = {
         "source": "note_service.list_notes",
@@ -719,6 +725,7 @@ def unit_weaknesses(
             items.append(
                 {
                     "summary": weakness_summary(conn, row),
+                    "sourceRef": f"weakness_items:{row['id']}",
                     "timestamp": row["created_at"],
                     "source": WEAKNESS_SOURCE,
                 }
@@ -730,6 +737,7 @@ def unit_weaknesses(
                 if attempt["id"] == row["attempt_id"]:
                     scorer_results.append(
                         {
+                            "attemptId": attempt["id"],
                             "result": attempt["result"],
                             "timestamp": attempt["created_at"],
                             "source": "storage.repositories.list_answer_attempts",

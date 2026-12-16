@@ -193,6 +193,50 @@ def situation_from_learning_context(
             if summary:
                 kind = _text(item.get("kind")) or "record"
                 history_clues.append(f"{kind}: {summary}")
+    previous_hypothesis: HypothesisFact | None = None
+    current_evidence: list[EvidenceFact] = []
+    personal = _mapping(context, "personalFacts")
+    if personal is not None:
+        prior_group = _mapping(personal, "priorJudgments")
+        counter_group = _mapping(personal, "counterEvidence")
+        counters = _list(counter_group.get("items") if counter_group else None)
+        if prior_group is not None:
+            for item in _list(prior_group.get("items")):
+                if not isinstance(item, Mapping):
+                    continue
+                if item.get("state") != "superseded":
+                    continue
+                old_ref = _text(item.get("sourceRef"))
+                superseded_by = item.get("supersededBy")
+                new_ref = (
+                    _text(superseded_by.get("sourceRef"))
+                    if isinstance(superseded_by, Mapping)
+                    else None
+                )
+                if old_ref is None or new_ref is None:
+                    continue
+                matches = [
+                    counter
+                    for counter in counters
+                    if isinstance(counter, Mapping)
+                    and counter.get("stance") == "contradicts_prior_judgment"
+                    and _text(counter.get("contradictsRef")) == old_ref
+                    and _text(counter.get("sourceRef")) == new_ref
+                ]
+                statement = _text(item.get("text"))
+                if statement is None or not matches:
+                    continue
+                previous_hypothesis = HypothesisFact(statement=statement, key=old_ref)
+                current_evidence = [
+                    EvidenceFact(
+                        summary=_text(counter.get("text")) or "",
+                        source="current_explicit",
+                        stance="contradicts",
+                        key=_text(counter.get("sourceRef")) or new_ref,
+                    )
+                    for counter in matches
+                ]
+                break
     return TeachingSituation(
         learner_message=learner_message,
         goals=tuple(goals),
@@ -202,6 +246,8 @@ def situation_from_learning_context(
         material_topic=material_topic,
         unread_range=unread_range,
         attempts=tuple(attempts),
+        previous_hypothesis=previous_hypothesis,
+        current_evidence=tuple(current_evidence),
         history_clues=tuple(history_clues),
         lesson_topic=material_topic or (_text(thread.get("title")) if thread else None),
         mainline=thread_task or material_topic,

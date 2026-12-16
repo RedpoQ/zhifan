@@ -212,13 +212,13 @@ class LearningContextPayload(BaseModel):
     The preview endpoint returns exactly this shape; the panel shows it before
     sending, so "what the user saw" and "what the model got" cannot drift.
     """
-
     goal: dict[str, object] | None = None
     material: dict[str, object] | None = None
     selection: dict[str, object] | None = None
     thread: dict[str, object] | None = None
     learningState: dict[str, object] | None = None
     recall: dict[str, object] | None = None
+    personalFacts: dict[str, object] | None = None
     stamp: dict[str, object] = Field(default_factory=dict)
 
 
