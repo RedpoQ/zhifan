@@ -16,6 +16,11 @@ import { TERMINAL_RUN_STATES } from './agent'
  * - a page whose first `seq` does not follow the local cursor is discarded and
  *   the cursor is kept, so a truncated page can never silently skip content;
  * - polling stops at the first terminal state and on `stop()`;
+ * - when the run turns terminal the event tail is drained once more before the
+ *   stream closes, because an `applied` receipt can land between the last drain
+ *   and the terminal `getRun` answer (PR #860 W2); `eventsComplete` says whether
+ *   that final drain reached the end without a gap, so callers never turn an
+ *   incomplete stream into "the confirmation produced no result";
  * - a response that arrives after `stop()` is dropped (a stopped observer has no
  *   owner left to show it to, and writing it back would resurrect `running`);
  * - a user cancel unlocks sending immediately (`cancelRequested`) while `state` keeps
@@ -51,6 +56,14 @@ export type RunTrackerSnapshot = {
    * 才恢复（D-05 的另一半）。
    */
   cancelRequested: boolean
+  /**
+   * 终态已经观察到，且事件流已经读到最后一条（无缺口、无失败）。
+   *
+   * 只有它为 true 时，「事件里没有 applied」才可以读成「确认没有带来执行结果」。
+   * 进入终态时总会补拉一次事件：applied 回执可能恰好落在「本轮事件读完」与
+   * 「getRun 看到终态」之间（PR #860 W2）。
+   */
+  eventsComplete: boolean
 }
 
 export type RunTrackerOptions = {
@@ -66,8 +79,17 @@ const DEFAULT_INTERVAL_MS = 500
 const DEFAULT_MAX_INTERVAL_MS = 4000
 const DEFAULT_BACKOFF_FACTOR = 1.8
 const DEFAULT_PAGE_SIZE = 100
+/** 进入终态后补拉剩下的页；500 页（5 万条）远超一次 run 的全部事件。 */
+const TERMINAL_DRAIN_PAGES = 500
 
 type Listener = (snapshot: RunTrackerSnapshot) => void
+
+type DrainOutcome = {
+  /** A page skipped a seq: the local stream has a hole and must be refetched. */
+  gap: boolean
+  /** The loop reached a page with `hasMore: false`, so the tail is read. */
+  complete: boolean
+}
 
 export class AgentRunTracker {
   private readonly source: RunSource
@@ -112,6 +134,7 @@ export class AgentRunTracker {
       error: null,
       needsRefetch: false,
       cancelRequested: false,
+      eventsComplete: false,
     }
   }
 
@@ -160,9 +183,28 @@ export class AgentRunTracker {
     // 用户点了停止之后才发出的取消：`.stop()` 已经先 +1，所以这里拿到的代次是
     // 停止之后的当前值，它的响应可以落地。而在途轮询手里的旧代次一律被丢弃。
     if (epoch !== this.epoch) return
+    const terminal = TERMINAL_RUN_STATES.has(run.state)
+    let eventsComplete = this.snapshot.eventsComplete
+    if (terminal) {
+      eventsComplete = false
+      try {
+        const tail = await this.drainEvents(epoch, TERMINAL_DRAIN_PAGES)
+        if (epoch !== this.epoch) return
+        eventsComplete = tail.complete && !tail.gap
+      } catch {
+        if (epoch !== this.epoch) return
+        // 取消这个事实仍然成立，但事件没读全：不能据此说「没有执行结果」。
+        eventsComplete = false
+      }
+    }
     // 响应只确认，不能反过来锁住输入：还不是终态就继续让输入可用。
-    this.patch({ run, state: run.state, cancelRequested: !TERMINAL_RUN_STATES.has(run.state) })
-    if (TERMINAL_RUN_STATES.has(run.state)) {
+    this.patch({
+      run,
+      state: run.state,
+      eventsComplete,
+      cancelRequested: !terminal,
+    })
+    if (terminal) {
       this.stop()
     }
   }
@@ -175,17 +217,29 @@ export class AgentRunTracker {
     const epoch = this.epoch
     this.inFlight = true
     try {
-      const gap = await this.drainEvents(epoch)
+      const drained = await this.drainEvents(epoch)
       if (epoch !== this.epoch) return this.snapshot
       const run = await this.source.getRun(this.runId)
       if (epoch !== this.epoch) return this.snapshot
+      const terminal = TERMINAL_RUN_STATES.has(run.state)
+      let gap = drained.gap
+      let eventsComplete = false
+      if (terminal) {
+        // 事件读完与看到终态之间（T1,T2] 仍可能有 applied 回执落地：关流之前
+        // 把尾部再读到尾，这样「有 confirmed、无 applied」才是真的事实。
+        const tail = await this.drainEvents(epoch, TERMINAL_DRAIN_PAGES)
+        if (epoch !== this.epoch) return this.snapshot
+        gap = tail.gap
+        eventsComplete = tail.complete && !tail.gap
+      }
       this.patch({
         run,
         state: run.state,
+        eventsComplete,
         ...(gap ? {} : { error: null, needsRefetch: false }),
       })
       this.delayMs = this.initialIntervalMs
-      if (TERMINAL_RUN_STATES.has(run.state)) {
+      if (terminal) {
         this.stop()
       }
       return this.snapshot
@@ -201,16 +255,16 @@ export class AgentRunTracker {
     }
   }
 
-  private async drainEvents(epoch: number): Promise<boolean> {
-    // Loops at most 20 pages per poll so one slow run cannot occupy the client;
+  private async drainEvents(epoch: number, maxPages = 20): Promise<DrainOutcome> {
+    // Loops at most `maxPages` per call so one slow run cannot occupy the client;
     // the cursor is durable, so the next poll simply continues.
-    for (let guard = 0; guard < 20; guard += 1) {
+    for (let guard = 0; guard < maxPages; guard += 1) {
       const page = await this.source.getRunEvents(this.runId, this.snapshot.lastSeq, {
         limit: this.pageSize,
       })
-      if (epoch !== this.epoch) return false
+      if (epoch !== this.epoch) return { gap: false, complete: false }
       if (page.events.length === 0) {
-        return false
+        return { gap: false, complete: true }
       }
       const expected = this.snapshot.lastSeq + 1
       // A gap is the only fatal shape: the page starts after the next expected
@@ -222,14 +276,14 @@ export class AgentRunTracker {
       )
       if (startsTooLate || internallyBroken) {
         this.patch({ needsRefetch: true, error: '事件序号不连续，正在重新拉取' })
-        return true
+        return { gap: true, complete: false }
       }
       this.appendEvents(page.events)
       if (!page.hasMore) {
-        return false
+        return { gap: false, complete: true }
       }
     }
-    return false
+    return { gap: false, complete: false }
   }
 
   private appendEvents(events: AgentEvent[]): void {

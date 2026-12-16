@@ -23,11 +23,18 @@ from app.services.agent.action_recovery import (
     PHASE_UNCONFIRMED,
     RETRY_IDEMPOTENT_REPLAY,
     RETRY_NO_AUTOMATIC_RETRY,
+    iter_run_events,
     project_run_actions,
 )
 from app.services.agent.fake_runtime import FakeRuntime
 from app.services.agent.run_errors import RunNotActive
-from app.services.agent.runtime_adapter import FinishReason, RunHandle, RuntimeOutcome
+from app.services.agent.run_service import RunLimits
+from app.services.agent.runtime_adapter import (
+    EventType,
+    FinishReason,
+    RunHandle,
+    RuntimeOutcome,
+)
 from app.services.agent.runtime_registry import ConfigurableRuntimeProvider
 from app.services.agent.tools import build_default_catalog
 from app.services.agent.usage_service import ProviderProfileRegistry
@@ -346,6 +353,70 @@ def test_read_only_endpoint_projects_without_writing_and_never_leaks_scope(
         assert missing.json()["detail"]["code"] == "RESOURCE_NOT_FOUND"
     finally:
         wiring.reset()
+
+
+def test_projection_reads_past_the_runtime_event_budget(tmp_path: Path) -> None:
+    """A receipt appended after 5000 runtime events is still projected (PR #860 W1).
+
+    The runtime event budget counts only what ``RunEventWriter`` appends, while
+    the dispatcher and ledger append decision and receipt events directly. A run
+    that already spent the budget and then proposes/confirms/applies must not be
+    reported as an unexecuted draft just because the receipt sits past 5001.
+    """
+
+    db_path = tmp_path / "index" / "zhifan.sqlite3"
+    services, store, catalog, clock = _services(db_path)
+    run = _new_run(services)
+
+    budget = RunLimits().max_events
+    filler = budget - store.count_events(run.id)
+    assert filler > 0
+    with store.write_transaction() as txn:
+        for index in range(filler):
+            txn.append_event(
+                run_id=run.id,
+                event_type=EventType.TEXT_DELTA,
+                timestamp=clock(),
+                payload={"text": f"runtime-{index}"},
+            )
+    assert store.count_events(run.id) == budget
+
+    command = _command(run.id, "step-1", TITLE_A)
+    proposal = _propose(services, run.id, command)
+    services.dispatcher.enter_native_wait(run.id)
+    _confirm(services, run, proposal.id)
+    result = _complete(services, run.id, proposal.id, command)
+    assert store.count_events(run.id) > budget + 1
+    assert len(_notes(db_path)) == 1
+
+    app = FastAPI()
+    from app.api import agent_actions
+
+    app.include_router(agent_actions.router, prefix="/api")
+    wiring.configure(services)
+    try:
+        client = TestClient(app)
+        response = client.get(f"/api/agent/runs/{run.id}/actions")
+        assert response.status_code == 200, response.text
+        body = response.json()
+        action = _by_id(body)[proposal.id]
+        assert action["status"] == "applied"
+        assert action["phase"] == PHASE_COMMITTED
+        assert action["committed"] is True
+        assert action["retry"] == RETRY_IDEMPOTENT_REPLAY
+        assert list(action["resourceIds"]) == list(result.resource_ids)
+        assert action["revisions"] == dict(result.revisions)
+    finally:
+        wiring.reset()
+
+    direct = _by_id(
+        project_run_actions(
+            run=services.runs.get_run(run.id),
+            events=iter_run_events(store, run.id),
+            catalog=catalog,
+        )
+    )
+    assert direct[proposal.id]["phase"] == PHASE_COMMITTED
 
 
 def test_a_provider_failure_after_the_first_commit_keeps_only_that_commit(

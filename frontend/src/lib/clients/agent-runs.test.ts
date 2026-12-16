@@ -133,6 +133,71 @@ describe('AgentRunTracker', () => {
     expect(client.getRun.mock.calls.length).toBe(calls)
   })
 
+  // PR #860 W2：applied 回执可能恰好落在「本轮 drain 结束」与「getRun 看到终态」
+  // 之间。看到终态时必须再读一次事件尾部，否则事件集永远停在「有 confirmed、
+  // 无 applied」，把已提交说成没有拿到执行结果。
+  it('drains the event tail again when getRun reports a terminal state', async () => {
+    const client = source()
+    client.getRunEvents
+      .mockResolvedValueOnce({ events: [event(1), event(2)], nextCursor: 2, hasMore: false })
+      .mockResolvedValueOnce({
+        events: [event(1), event(2), event(3)],
+        nextCursor: 3,
+        hasMore: false,
+      })
+    client.getRun.mockResolvedValue(run('completed', 3))
+    const tracker = new AgentRunTracker(client, 'run-1', run('running'))
+
+    const snapshot = await tracker.pollOnce()
+
+    expect(client.getRunEvents).toHaveBeenCalledTimes(2)
+    expect(client.getRunEvents).toHaveBeenLastCalledWith('run-1', 2, { limit: 100 })
+    expect(snapshot.state).toBe('completed')
+    expect(snapshot.events.map((item) => item.seq)).toEqual([1, 2, 3])
+    expect(snapshot.eventsComplete).toBe(true)
+    expect(snapshot.polling).toBe(false)
+  })
+
+  it('keeps the run open until a terminal tail drain succeeds', async () => {
+    const client = source()
+    client.getRunEvents
+      .mockResolvedValueOnce({ events: [event(1), event(2)], nextCursor: 2, hasMore: false })
+      .mockRejectedValueOnce(new Error('事件读取失败'))
+      .mockResolvedValue({
+        events: [event(1), event(2), event(3)],
+        nextCursor: 3,
+        hasMore: false,
+      })
+    client.getRun.mockResolvedValue(run('completed', 3))
+    const tracker = new AgentRunTracker(client, 'run-1', run('running'))
+
+    const failed = await tracker.pollOnce()
+    expect(failed.state).toBe('running')
+    expect(failed.eventsComplete).toBe(false)
+    expect(failed.error).toBe('事件读取失败')
+
+    const settled = await tracker.pollOnce()
+    expect(settled.state).toBe('completed')
+    expect(settled.events.map((item) => item.seq)).toEqual([1, 2, 3])
+    expect(settled.eventsComplete).toBe(true)
+  })
+
+  it('marks a terminal run incomplete when the tail page has a sequence gap', async () => {
+    const client = source()
+    client.getRunEvents
+      .mockResolvedValueOnce({ events: [event(1), event(2)], nextCursor: 2, hasMore: false })
+      .mockResolvedValueOnce({ events: [event(5)], nextCursor: 5, hasMore: false })
+    client.getRun.mockResolvedValue(run('interrupted', 5))
+    const tracker = new AgentRunTracker(client, 'run-1', run('running'))
+
+    const snapshot = await tracker.pollOnce()
+
+    expect(snapshot.state).toBe('interrupted')
+    expect(snapshot.eventsComplete).toBe(false)
+    expect(snapshot.needsRefetch).toBe(true)
+    expect(snapshot.polling).toBe(false)
+  })
+
   it('backs off on failure and resets the delay after a success', async () => {
     const client = source()
     client.getRunEvents.mockRejectedValue(new Error('后端不可用'))

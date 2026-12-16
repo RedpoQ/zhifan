@@ -470,26 +470,44 @@ export function actionsAwaitingConfirmation(views: readonly ToolActionView[]): T
  * 不确定的事（`requestUncertain`）必须说「不确定」，不能说成已完成或已拒绝。
  * 运行已终态时（`runTerminal`），未确认的提议只是未提交草稿，已确认但没有
  * 回执的动作不会自动重试；两者都不能读成「还在等结果」。
+ *
+ * 这些结论都建立在**事件读全**的前提下（`eventsComplete`，缺省按已读全处理）：
+ * 终态刚被观察到时事件流可能还缺最后一段，没读全就不能把「没看到 applied」说成
+ * 「确认没有带来执行结果」（PR #860 W2）。
  */
 export function describeActionState(
   view: ToolActionView,
-  options: { runTerminal?: boolean } = {},
+  options: { runTerminal?: boolean; eventsComplete?: boolean } = {},
 ): {
   label: string
   tone: 'waiting' | 'working' | 'done' | 'failed' | 'declined' | 'info'
 } {
   const runTerminal = options.runTerminal === true
+  const eventsComplete = options.eventsComplete !== false
+  const settledTerminal = runTerminal && eventsComplete
   switch (view.status) {
     case 'proposed':
       // 没有 actionId 的提议来自运行时遥测（callId），不是需要用户在中心确认的提议。
       if (!view.actionId) {
         return { label: '工具调用记录（不需要在这里确认）', tone: 'info' }
       }
-      return runTerminal
+      if (runTerminal && !eventsComplete) {
+        return {
+          label: '运行已结束，但事件记录还没读全：暂时不能判断这条提议有没有执行',
+          tone: 'info',
+        }
+      }
+      return settledTerminal
         ? { label: '提议草稿未提交，不会再执行', tone: 'info' }
         : { label: '等你确认', tone: 'waiting' }
     case 'confirmed':
-      return runTerminal
+      if (runTerminal && !eventsComplete) {
+        return {
+          label: '运行已结束，但事件记录还没读全：暂时不能判断这次确认有没有写入（不会自动重试）',
+          tone: 'info',
+        }
+      }
+      return settledTerminal
         ? { label: '已确认，但没有拿到执行结果（不会自动重试）', tone: 'info' }
         : { label: '已确认，等待改动结果', tone: 'working' }
     case 'rejected':

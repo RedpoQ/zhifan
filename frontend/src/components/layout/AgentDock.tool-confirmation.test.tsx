@@ -462,6 +462,84 @@ describe('不是本次对话的动作', () => {
     expect(screen.queryByTestId('agent-action-interrupted')).toBeNull()
   })
 
+  // PR #860 W2：applied 落在「第一轮事件读完」与「getRun 看到终态」之间时，
+  // 终态补拉事件把它读出来；事件没读全前不把否定结论写成事实。
+  it('终态补拉事件：落在窗口里的 applied 仍显示改动已完成', async () => {
+    const confirmedPage = eventPage([
+      PROPOSAL,
+      { type: 'tool_result', payload: { actionId: 'act_1', tool: 'note.patch', status: 'confirmed' } },
+    ])
+    const appliedPage = eventPage([
+      PROPOSAL,
+      { type: 'tool_result', payload: { actionId: 'act_1', tool: 'note.patch', status: 'confirmed' } },
+      {
+        type: 'tool_result',
+        payload: {
+          actionId: 'act_1',
+          tool: 'note.patch',
+          status: 'applied',
+          resourceIds: ['note_1'],
+          revisions: { note_1: 4 },
+        },
+      },
+    ])
+    getRunEvents.mockImplementation(async (_runId: string, after: number) =>
+      after === 0 ? confirmedPage : appliedPage,
+    )
+    getRun.mockResolvedValue({ ...AWAITING, state: 'completed' })
+    renderDock()
+    await openPanelWithAwaitingRun()
+    await waitFor(
+      () =>
+        expect(screen.getByTestId('agent-run-state')).toHaveAttribute('data-state', 'completed'),
+      { timeout: 4000 },
+    )
+
+    expect(getRunEvents.mock.calls.map((call) => call[1])).toEqual([0, 2])
+    await waitFor(() =>
+      expect(screen.getByTestId('agent-tool-action')).toHaveAttribute('data-status', 'applied'),
+    )
+    expect(screen.getByTestId('agent-action-state')).toHaveTextContent('改动已完成')
+    expect(screen.queryByTestId('agent-action-interrupted')).toBeNull()
+    expect(screen.queryByText(/确认没有带来执行结果/)).toBeNull()
+  })
+
+  it('终态但事件流有缺口：不把未证明的否定结论写成事实', async () => {
+    const confirmedPage = eventPage([
+      PROPOSAL,
+      { type: 'tool_result', payload: { actionId: 'act_1', tool: 'note.patch', status: 'confirmed' } },
+    ])
+    const gapPage = {
+      runId: 'run_1',
+      events: [
+        {
+          runId: 'run_1',
+          seq: 5,
+          type: 'tool_result' as const,
+          timestamp: '2026-11-24T00:00:00Z',
+          payload: { actionId: 'act_1', tool: 'note.patch', status: 'applied' },
+        },
+      ],
+      nextCursor: 5,
+      hasMore: false,
+    }
+    getRunEvents.mockImplementation(async (_runId: string, after: number) =>
+      after === 0 ? confirmedPage : gapPage,
+    )
+    getRun.mockResolvedValue({ ...AWAITING, state: 'interrupted', errorCode: 'RUN_INTERRUPTED' })
+    renderDock()
+    await openPanelWithAwaitingRun()
+    await waitFor(
+      () =>
+        expect(screen.getByTestId('agent-run-state')).toHaveAttribute('data-state', 'interrupted'),
+      { timeout: 4000 },
+    )
+
+    expect(screen.getByTestId('agent-action-state')).not.toHaveTextContent('没有拿到执行结果')
+    expect(screen.getByTestId('agent-action-incomplete')).toHaveTextContent('暂时不能判断')
+    expect(screen.queryByTestId('agent-action-interrupted')).toBeNull()
+  })
+
   it('运行没有待确认动作时不显示动作面板', async () => {
     getRunEvents.mockResolvedValue(eventPage([]))
     getRun.mockResolvedValue({ ...AWAITING, state: 'running' })

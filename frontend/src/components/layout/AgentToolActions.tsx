@@ -88,6 +88,7 @@ export function ToolActionPanel({
   feedback,
   awaitingConfirmation,
   runState,
+  eventsComplete,
   onConfirm,
   onReject,
 }: {
@@ -95,12 +96,20 @@ export function ToolActionPanel({
   feedback: ToolActionFeedback | null
   awaitingConfirmation: boolean
   runState: RunState | null
+  /**
+   * 终态 run 的事件流是否已经读全（来自 run tracker）。
+   *
+   * 没读全时不把「事件里没有 applied」说成「确认没有带来执行结果」：那是否定事实，
+   * 而缺的恰好可能是终态前落地的 applied 回执（PR #860 W2）。
+   */
+  eventsComplete: boolean
   onConfirm: (actionId: string) => void
   onReject: (actionId: string) => void
 }) {
   const working = feedback?.status === 'working' ? feedback.actionId : null
   const nothingToShow = toolActions.length === 0
   const runTerminal = runState !== null && TERMINAL_RUN_STATES.has(runState)
+  const runIncomplete = runTerminal && !eventsComplete
   return (
     <section
       data-testid="agent-tool-actions"
@@ -118,7 +127,7 @@ export function ToolActionPanel({
       ) : (
         <ul className="space-y-3">
           {toolActions.map((action) => {
-            const state = describeActionState(action, { runTerminal })
+            const state = describeActionState(action, { runTerminal, eventsComplete })
             const busy = working === action.actionId
             // 只有「这次对话仍在等确认」才给按钮：运行已经往下走了，再点也只是
             // 让服务端拒一次（RUN_CANCELLED / 已处理），那不是用户需要的动作。
@@ -204,6 +213,13 @@ export function ToolActionPanel({
                       拒绝
                     </Button>
                   </div>
+                ) : action.status === 'proposed' && action.actionId && runIncomplete ? (
+                  <p
+                    data-testid="agent-action-incomplete"
+                    className="leading-5 text-[var(--secondary)]"
+                  >
+                    这次运行已经结束，但事件记录还没读全：暂时不能判断这条提议有没有执行。
+                  </p>
                 ) : action.status === 'proposed' && action.actionId ? (
                   <p
                     data-testid="agent-action-orphan"
@@ -220,7 +236,16 @@ export function ToolActionPanel({
                     这是模型的工具调用记录（没有确认凭据），不在这里处理；需要你确认的改动会单独出现。
                   </p>
                 ) : null}
-                {action.status === 'confirmed' && runTerminal ? (
+                {action.status === 'confirmed' && runTerminal && runIncomplete ? (
+                  <p
+                    data-testid="agent-action-incomplete"
+                    className="leading-5 text-[var(--secondary)]"
+                  >
+                    这次运行已经结束，但事件记录还没读全：暂时不能判断这次确认有没有写入任何内容；
+                    它不会自动重试或重复写入。
+                  </p>
+                ) : null}
+                {action.status === 'confirmed' && runTerminal && !runIncomplete ? (
                   <p
                     data-testid="agent-action-interrupted"
                     className="leading-5 text-[var(--secondary)]"

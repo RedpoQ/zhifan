@@ -12,8 +12,8 @@ from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException
 
-from app.services.agent.action_recovery import project_run_actions
-from app.services.agent.run_service import AgentError, RunLimits
+from app.services.agent.action_recovery import iter_run_events, project_run_actions
+from app.services.agent.run_service import AgentError
 from app.services.agent.wiring import AgentUnavailable, get_services
 
 router = APIRouter(tags=["agent"])
@@ -22,8 +22,6 @@ _ERROR_STATUS: dict[str, int] = {
     "RESOURCE_NOT_FOUND": 404,
     "SOURCE_UNAVAILABLE": 503,
 }
-
-_MAX_EVENTS = RunLimits().max_events + 1
 
 
 def _http_error(exc: AgentError) -> HTTPException:
@@ -45,8 +43,11 @@ def list_run_actions(run_id: str) -> dict[str, object]:
         record = services.runs.get_run(run_id)
     except AgentError as exc:
         raise _http_error(exc) from exc
-    events = services.store.list_events(run_id, after_seq=0, limit=_MAX_EVENTS)
-    return project_run_actions(run=record, events=events, catalog=services.catalog)
+    return project_run_actions(
+        run=record,
+        events=iter_run_events(services.store, run_id),
+        catalog=services.catalog,
+    )
 
 
 __all__ = ["router"]

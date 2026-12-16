@@ -13,6 +13,12 @@ one recovery question for every service-owned proposal in a run:
   durable and a retry with the same idempotency key replays that receipt instead
   of writing a second time.
 
+The conclusion is only valid for the run's complete event stream: ``iter_run_events``
+reads it by ``seq`` past the runtime's ``max_events`` budget, because the
+dispatcher and ledger append decision and receipt events directly and a run can
+therefore end above that budget. Projecting a truncated prefix would drop a
+committed receipt and report the proposal as an unexecuted draft.
+
 A proposal the user confirmed but that never produced a receipt is
 ``unconfirmed``: it is not committed, and it is never retried automatically.
 Rejected and failed proposals are reported as ``declined`` and ``failed`` and
@@ -24,13 +30,15 @@ actions the dispatcher owns, so they are not listed here.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping
 
-from app.services.agent.agent_store import RunRecord, StoredEvent
+from app.services.agent.agent_store import AgentStore, RunRecord, StoredEvent
 from app.services.agent.runtime_adapter import TERMINAL_RUN_STATES, EventType, RunState
 from app.services.agent.tools import ToolCatalog, ToolRisk
 
 PROJECTION_VERSION = "zhifan_run_action_recovery_v1"
+
+EVENT_PAGE_SIZE = 200
 
 PHASE_DRAFT = "draft"
 PHASE_PENDING_CONFIRMATION = "pending_confirmation"
@@ -110,8 +118,33 @@ def _revisions(payload: Mapping[str, object]) -> dict[str, int]:
     }
 
 
+def iter_run_events(
+    store: AgentStore, run_id: str, *, page_size: int = EVENT_PAGE_SIZE
+) -> Iterator[StoredEvent]:
+    """Every persisted event of one run, one bounded page at a time.
+
+    The runtime's ``max_events`` budget is enforced where the model loop writes
+    through ``RunEventWriter``; decision and receipt events go straight to the
+    store and are not counted. Following ``seq`` until the store has no more
+    rows is therefore the only read that cannot lose the ``applied`` receipt at
+    the tail of a long run.
+    """
+
+    after_seq = 0
+    while True:
+        page = store.list_events(run_id, after_seq=after_seq, limit=page_size)
+        if not page:
+            return
+        for event in page:
+            yield event
+        last_seq = page[-1].seq
+        if last_seq <= after_seq:  # pragma: no cover - defensive, seq is monotonic
+            return
+        after_seq = last_seq
+
+
 def _proposals(
-    events: Sequence[StoredEvent],
+    events: Iterable[StoredEvent],
 ) -> tuple[list[dict[str, object]], list[tuple[str, str, Mapping[str, object]]]]:
     drafts: list[dict[str, object]] = []
     by_id: dict[str, dict[str, object]] = {}
@@ -182,10 +215,13 @@ def _retry_policy(tool: object, phase: str, catalog: ToolCatalog | None) -> str:
 def project_run_actions(
     *,
     run: RunRecord,
-    events: Sequence[StoredEvent],
+    events: Iterable[StoredEvent],
     catalog: ToolCatalog | None = None,
 ) -> dict[str, object]:
-    """Project each service-owned action of one run from its durable facts."""
+    """Project each service-owned action of one run from its durable facts.
+
+    ``events`` must be the run's complete event stream (see ``iter_run_events``).
+    """
 
     drafts, results = _proposals(events)
     by_id = {str(draft["actionId"]): draft for draft in drafts}
@@ -218,6 +254,7 @@ def project_run_actions(
 
 
 __all__ = [
+    "EVENT_PAGE_SIZE",
     "PHASE_COMMITTED",
     "PHASE_DECLINED",
     "PHASE_DRAFT",
@@ -228,5 +265,6 @@ __all__ = [
     "RETRY_IDEMPOTENT_REPLAY",
     "RETRY_NO_AUTOMATIC_RETRY",
     "RETRY_SAFE_READ",
+    "iter_run_events",
     "project_run_actions",
 ]
