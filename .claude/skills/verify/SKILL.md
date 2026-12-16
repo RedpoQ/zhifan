@@ -86,7 +86,7 @@ VERIFY_PROFILE=real bash scripts/verify-backend-flow.sh               # 固定 p
 - **ego（仅 Windows/WSL）**：真实 ego lite 浏览器。它跑在 Windows 上，所以证据目录与 `sample.md` 经 `wslpath -w` 转成 UNC 路径；配置内联进任务脚本（ego 不继承 shell 环境），脚本副本留在 logs 的 ego-driver-task-<phase>.mjs，完整输出在 logs 的 ego-driver.log。纯 Linux 没有 `/mnt/c`、`wslpath` 与 `pwsh.exe`，不要强制 `--driver ego`。边界：`goto` 只等 `load`（Vite 的 HMR socket 让 `networkidle` 不收敛）；标题层级用 `h<level>` 等价物；容器内定位只支持 button/link/tab。
 - **ego 版本必须与正在运行的应用一致**：`ego-browser` 通过 `mojo.CitroLabs.egolite.<版本>` 命名管道连到 ego lite 应用，`Application/Current` 只是跟随自动更新的指针。版本不一致时 CLI 只会回一句 `Failed to connect to ego_cli bootstrap`（实测要 30s 才吐），看起来像旅程失败。驱动先读管道名确认正在运行的版本，再用 `Application/<版本>/ego-browser.exe`；对不上时直接 `BLOCKED` 并说明是版本问题（常见原因：刚自动升级但应用没重启）。`VERIFY_EGO_BIN` 仍可覆盖，覆盖值也会先探测连通性。
 - **ego 定位按可访问名**：旅程描述的是「名字」= 可访问名。ego 的 `:text-is` 匹配的是元素文本，像大纲按钮那种 `aria-label="Active recall"` 但正文里还挂着「12 字 · 1 段」的控件会 0 命中（#410）。ego 又不接受选择器列表（逗号判非法），所以容器内定位按 `[aria-label="…"]` → `:text-is("…")` 的顺序探测。新控件请确保有可访问名（`aria-label` 或纯文本子节点）；两者都没有的元素不在可定位范围内。
-- **Playwright（纯 Linux 默认）**：无头 Chromium，每次新建 context。无 ego 的机器或与 CI 对齐时用 `--driver playwright` 或 `VERIFY_DRIVER=playwright`；不带参数时 ego 不可用会自动退到这里，输出会写明「本次 PASS 不代表 ego 路径通过」。没有 profile 概念，`--profile` 对它无效（会打印一行说明）。
+- **Playwright（纯 Linux 默认）**：无头 Chromium，每次新建 context。无 ego 的机器或与 CI 对齐时用 `--driver playwright` 或 `VERIFY_DRIVER=playwright`；不带参数时 ego 不可用会自动退到这里，输出会写明「本次 PASS 不代表 ego 路径通过」。浏览器可执行文件按 `CHROMIUM_BIN` → PATH 常见名（`chromium` / `google-chrome-stable`）→ `~/.cache/ms-playwright` 解析，不下载浏览器。没有 profile 概念，`--profile` 对它无效（会打印一行说明）。
 
 两条路径的断言都是普通抛错，错误信息同时给出期望值与实际值；结果文件名与字段一致，`verify-backend-flow.sh` 的 jq 断言对两者都适用。
 
@@ -125,7 +125,7 @@ VERIFY_PROFILE=real bash scripts/verify-backend-flow.sh               # 固定 p
 稳定入口与操作顺序：
 
 1. `/upload`，确认空状态，使用 `aria-label="上传资料文件"` 选择本次 `sample.md`。
-2. 选择文件后页面进入 `/analysis/:documentId`：导入只产生可读资料，不建学习线程。断言「资料已可阅读，尚未组织教学」与「资料结构（尚未组织教学）」，并核对 `study_threads` 仍为 0；若停在 `/upload` 或直接进了 `/threads/:threadId`，读 `browser.log` 与 `99-failure.png`，不要改回旧的直达流程。
+2. 选择文件后页面进入 `/analysis/:documentId`：导入只产生可读资料，不建学习线程。断言「资料已可阅读，尚未组织教学」与 `data-unit-list-status="unorganized"`，并核对 `study_threads` 仍为 0；若停在 `/upload` 或直接进了 `/threads/:threadId`，读 `browser.log` 与 `99-failure.png`，不要改回旧的直达流程。资料大纲阅读入口在 `/materials` 的「章节树」。
 3. 在学习地图点「组织教学」，等单元列表 `data-unit-list-status="ready"`；再从 `GET /api/documents/:id/learning-units` 读真实单元 id。
 4. 打开一两个单元的「阅读完整正文」再回到学习地图，断言 `study_threads` 没有新增：阅读不是学习动作。
 5. 点单元上的「开始学习」进入 `/threads/:threadId`。用 `GET /api/study-threads/:id` 读取真实 `sourceState.source`，取 `documentId` 与 `learningUnitId`，并核对页面标题等于线程标题。
