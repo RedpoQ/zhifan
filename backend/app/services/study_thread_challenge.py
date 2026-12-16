@@ -16,7 +16,7 @@ from typing import Any
 
 from app.models.choice_criterion import instrument_from_metadata
 from app.services import note_service, review_session_service
-from app.services.review_session_service import ReviewSessionError
+from app.services.review_session_service import SELF_ASSESSMENTS, ReviewSessionError
 from app.services.study_thread_bundle import build_thread_bundle
 from app.services.study_thread_challenge_answer import (
     freeze_practice_instrument_json,
@@ -530,18 +530,20 @@ def submit_challenge(
     idempotency_key: str,
     answer_text: str | None = None,
     note_revision: int | None = None,
-    selected_option_keys: object = None,
+    selected_option_keys: object = None, self_assessment: str | None = None,
 ) -> dict[str, Any]:
     identifier = require_id(thread_id, what="学习线程标识")
     prompt = require_id(prompt_id, what="题目标识")
     key = require_key(idempotency_key)
     answer = optional_text(
-        answer_text,
-        code="INVALID_RESPONSE",
-        message="回答内容不能为空。",
-        max_length=MAX_ANSWER_LENGTH,
-    )
+        answer_text, code="INVALID_RESPONSE", message="回答内容不能为空。",
+        max_length=MAX_ANSWER_LENGTH)
     selected_keys = normalize_selected_keys(selected_option_keys)
+    assessment = optional_text(
+        self_assessment, code="INVALID_SELF_ASSESSMENT",
+        message="自评档位无效。", max_length=40)
+    if assessment is not None and assessment not in SELF_ASSESSMENTS:
+        raise StudyThreadError("INVALID_SELF_ASSESSMENT", "自评档位无效。", 422)
     frozen_note_revision = (
         None
         if note_revision is None
@@ -556,7 +558,7 @@ def submit_challenge(
             "selectedOptionKeys": None
             if selected_keys is None
             else sorted(selected_keys),
-            "noteRevision": frozen_note_revision,
+            "selfAssessment": assessment, "noteRevision": frozen_note_revision,
         }
     )
     timestamp = clock()
@@ -708,7 +710,7 @@ def submit_challenge(
             str(challenge["review_session_id"]),
             body=answer_body,
             prompt_id=prompt,
-            source_type="user_report",
+            source_type="user_report", self_assessment=assessment,
             hint_used=hint_used,
             occurred_at=timestamp,
             timestamp=timestamp,

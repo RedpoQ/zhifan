@@ -316,6 +316,79 @@ describe('ThreadChallengeSection bound practice question', () => {
     await waitFor(() => expect(onHandled).toHaveBeenCalledExactlyOnceWith(7))
   })
 
+  it('saves the chosen self-assessment with the answer, not as a verdict', async () => {
+    submitChallengeMock.mockResolvedValue(boundSubmission())
+    render(<Harness />)
+    const group = screen.getByRole('group', { name: '冻结选项' })
+    fireEvent.click(within(group).getByRole('checkbox', { name: /A\./ }))
+    fireEvent.click(screen.getByRole('radio', { name: '记得' }))
+    fireEvent.click(screen.getByRole('button', { name: '保存本次作答' }))
+
+    await waitFor(() => expect(submitChallengeMock).toHaveBeenCalledTimes(1))
+    expect(submitChallengeMock.mock.calls[0][2]).toMatchObject({
+      selfAssessment: 'understood',
+    })
+  })
+
+  it('shows self-assessment apart from the model commentary and formal verdict', async () => {
+    const base = boundSubmission().submission
+    const modelFeedback = {
+      id: 'feedback-24',
+      responseId: base.response.id,
+      sourceType: 'model_inference' as const,
+      verdict: null,
+      body: '模型要点：先按掩码分块，再判断同网。',
+      modelRef: 'stub-model',
+      producedAt: '2026-11-18T05:02:00Z',
+      createdAt: '2026-11-18T05:02:00Z',
+      mastery: null,
+      capabilityConclusion: null,
+    }
+    const snapshot: ChallengeSnapshot = {
+      promptBody: BOUND_CHALLENGE.promptBody,
+      submission: {
+        ...base,
+        response: {
+          ...base.response,
+          selfAssessment: 'understood',
+          selfAssessmentSource: 'user_report',
+        },
+      },
+      feedback: modelFeedback,
+    }
+    render(<Harness initialSnapshot={snapshot} />)
+
+    expect(await screen.findByTestId('challenge-facts-self-assessment')).toHaveTextContent(
+      '我的自评（用户自报）：记得',
+    )
+    expect(screen.getByText('模型要点：先按掩码分块，再判断同网。')).toBeInTheDocument()
+    expect(screen.getByText('这道题独立通过')).toBeInTheDocument()
+  })
+
+  it('labels a legacy model-inferred self-assessment by its source in the heading', async () => {
+    const base = boundSubmission().submission
+    const snapshot: ChallengeSnapshot = {
+      promptBody: BOUND_CHALLENGE.promptBody,
+      submission: {
+        ...base,
+        response: {
+          ...base.response,
+          selfAssessment: 'partial',
+          selfAssessmentSource: 'model_inference',
+        },
+      },
+      feedback: null,
+    }
+    render(<Harness initialSnapshot={snapshot} />)
+
+    expect(
+      await screen.findByText('其它来源自评（模型推断，仅记录，不是判定）'),
+    ).toBeInTheDocument()
+    expect(screen.getByTestId('challenge-facts-self-assessment')).toHaveTextContent(
+      '其它来源自评（模型推断）：部分记得',
+    )
+  })
+
   it('starts a bound challenge from the unit question list by id only', async () => {
     const candidates: ThreadPracticeQuestionsResponse = {
       threadId: THREAD.id,
