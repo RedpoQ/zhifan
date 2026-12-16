@@ -387,7 +387,10 @@ def test_malformed_scene_in_pure_generic_answer_degrades_to_readable_text(
 ) -> None:
     malformed = _payload(
         DNS_MODEL_RESPONSE,
-        {"scene.entities": [{"id": "only", "name": "只有一个实体"}]},
+        {
+            "complexity": "interactive",
+            "scene.entities": [{"id": "only", "name": "只有一个实体"}],
+        },
     )
     model = _stub_model(monkeypatch, [malformed])
 
@@ -414,7 +417,10 @@ def test_forced_interactive_malformed_scene_without_steps_stays_a_readable_card(
 ) -> None:
     malformed = _payload(
         DNS_MODEL_RESPONSE,
-        {"scene.entities": [{"id": "only", "name": "只有一个实体"}]},
+        {
+            "complexity": "interactive",
+            "scene.entities": [{"id": "only", "name": "只有一个实体"}],
+        },
     )
     model = _stub_model(monkeypatch, [malformed])
 
@@ -431,6 +437,50 @@ def test_forced_interactive_malformed_scene_without_steps_stays_a_readable_card(
     assert document["complexity"] == "static_card"
     assert document["html"] == ""
     assert document["summaryMarkdown"] == json.loads(malformed)["summaryMarkdown"]
+    stored = explainer.get_unit_explanation(learning_unit_id=UNIT_ID, db_path=db_path)
+    assert stored["complexity"] == "static_card"
+    assert stored["artifact"]["document"]["html"] == ""
+
+
+@pytest.mark.parametrize(
+    "steps",
+    ["missing", [], [{"label": "", "text": "", "page": None}]],
+    ids=["missing", "empty", "invalid"],
+)
+@pytest.mark.parametrize("force_interactive", [False, True])
+def test_interactive_answer_with_malformed_scene_and_no_usable_steps_degrades(
+    db_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    steps: object,
+    force_interactive: bool,
+) -> None:
+    data = json.loads(DNS_MODEL_RESPONSE)
+    data["complexity"] = "interactive"
+    data["scene"] = {
+        "kind": "process",
+        "entities": [{"id": "only", "name": "只有一个实体"}],
+        "steps": [],
+    }
+    if steps != "missing":
+        data["steps"] = steps
+    malformed = json.dumps(data, ensure_ascii=False)
+    model = _stub_model(monkeypatch, [malformed])
+
+    result = explainer.get_or_generate_unit_explanation(
+        learning_unit_id=UNIT_ID,
+        force_interactive=force_interactive,
+        db_path=db_path,
+    )
+
+    assert len(model.calls) == 1
+    assert result["status"] == "generated"
+    assert result["complexity"] == "static_card"
+    assert result["demoShape"] == "steps"
+    assert result["demoFallbackReason"] == "scene:process:entities"
+    document = result["artifact"]["document"]
+    assert document["complexity"] == "static_card"
+    assert document["html"] == ""
+    assert document["summaryMarkdown"] == data["summaryMarkdown"]
     stored = explainer.get_unit_explanation(learning_unit_id=UNIT_ID, db_path=db_path)
     assert stored["complexity"] == "static_card"
     assert stored["artifact"]["document"]["html"] == ""

@@ -1346,10 +1346,10 @@ def _generate_and_store(
     demo = data["demo"]
     generic = data.get("generic")
     demo_shape = data["demoShape"]
-    if complexity != COMPLEXITY_INTERACTIVE:
-        # ``static_card`` has no iframe at all, so the row records the steps
-        # shape a reader projects; a mechanism answer never turns into a
-        # half-rendered interactivity claim on a row without html.
+    visual = bool(steps) or demo is not None or generic is not None
+    if not visual or complexity != COMPLEXITY_INTERACTIVE:
+        complexity = complexity if visual else COMPLEXITY_STATIC
+        # static_card rows record the steps shape a reader projects.
         demo_shape = DEMO_SHAPE_STEPS
     demo_fallback_reason = data["demoFallbackReason"]
     provenance = PROVENANCE_MODEL
