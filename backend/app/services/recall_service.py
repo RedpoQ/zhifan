@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
+from app.services.answer_review_service import attempt_review_projection_in_connection
 from app.services.answer_service import submit_answer_in_connection
 from app.services.document_reading import read_learning_unit
 from app.services.hint_state_projection import attempt_context_hint_state
@@ -207,6 +208,7 @@ def _detail(conn, attempt_id, document_id):
             'hintState': attempt_context_hint_state(
                 context, question_id=row['question_id'], attempt_id=attempt_id,
             ),
+            **attempt_review_projection_in_connection(conn, attempt_id),
             **({'dueRecall': True} if context.get('provenance') == DUE_RECALL_PROVENANCE else {})}
 
 
