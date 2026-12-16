@@ -15,14 +15,17 @@ business run is never tied to one request's lifetime.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
-from datetime import datetime
 from typing import Literal
 from urllib.parse import quote
 
 from fastapi import APIRouter, Body, HTTPException, Query, Response
 from pydantic import BaseModel, Field, model_validator
 
+from app.api.agent_context_request import (
+    learning_selection,
+    selection_request_from_query,
+    validation_failed,
+)
 from app.api.agent_drafts import to_provider_draft as _draft
 from app.services import study_thread_coach_recommendation as coach_recommendation
 from app.services.agent import learning_context
@@ -212,6 +215,7 @@ class LearningContextPayload(BaseModel):
 
     goal: dict[str, object] | None = None
     material: dict[str, object] | None = None
+    selection: dict[str, object] | None = None
     thread: dict[str, object] | None = None
     learningState: dict[str, object] | None = None
     recall: dict[str, object] | None = None
@@ -546,14 +550,15 @@ def create_run(request: RunCreateRequest, response: Response) -> RunResponse:
                 "no agent runtime is configured; DSH integration is not authorized yet"
             )
         )
-    selection = _learning_selection(request.context)
+    selection = learning_selection(request.context)
     learning = None
-    if selection.ids or selection.global_scope:
+    if selection.ids or selection.global_scope or selection.selection is not None:
         try:
             learning = learning_context.resolve_learning_context(
                 db_path=services.context.db_path,
                 snapshot_at=str(selection.stamp.get("snapshotAt") or ""),
                 global_scope=selection.global_scope,
+                selection=selection.selection,
                 **selection.ids,
             )
         except AgentError as exc:
@@ -607,6 +612,13 @@ def preview_learning_context(
     studyThreadId: str | None = Query(default=None, min_length=1, max_length=200),
     submissionObservationId: str | None = Query(default=None, min_length=1, max_length=200),
     submissionArtifactId: str | None = Query(default=None, min_length=1, max_length=200),
+    selectionDocumentId: str | None = Query(default=None, max_length=200),
+    selectionLearningUnitId: str | None = Query(default=None, max_length=200),
+    selectionContentRevisionId: str | None = Query(default=None, max_length=200),
+    selectionBlockId: str | None = Query(default=None, max_length=200),
+    selectionCharStart: int | None = Query(default=None, ge=0),
+    selectionCharEnd: int | None = Query(default=None, ge=0),
+    selectionQuote: str | None = Query(default=None),
     scope: str | None = Query(default=None, min_length=1, max_length=20),
 ) -> LearningContextPayload:
     """Read-only preview of exactly what a run with this selection would send.
@@ -626,7 +638,7 @@ def preview_learning_context(
             },
         )
     if scope is not None and scope != "global":
-        raise _validation_failed("scope 只支持 global。")
+        raise validation_failed("scope 只支持 global。")
     global_scope = scope == "global"
     selected_ids = (
         goalId,
@@ -636,8 +648,17 @@ def preview_learning_context(
         submissionObservationId,
         submissionArtifactId,
     )
-    if global_scope and any(value is not None for value in selected_ids):
-        raise _validation_failed("scope=global 不能与其他学习上下文选择同时使用。")
+    selection = selection_request_from_query(
+        document_id=selectionDocumentId,
+        learning_unit_id=selectionLearningUnitId,
+        content_revision_id=selectionContentRevisionId,
+        block_id=selectionBlockId,
+        char_start=selectionCharStart,
+        char_end=selectionCharEnd,
+        quote=selectionQuote,
+    )
+    if global_scope and (any(value is not None for value in selected_ids) or selection is not None):
+        raise validation_failed("scope=global 不能与其他学习上下文选择同时使用。")
     services = _services()
     try:
         context = learning_context.resolve_learning_context(
@@ -648,210 +669,11 @@ def preview_learning_context(
             study_thread_id=studyThreadId,
             submission_observation_id=submissionObservationId, submission_artifact_id=submissionArtifactId,
             global_scope=global_scope,
+            selection=selection,
         )
     except AgentError as exc:
         raise _http_error(exc) from exc
     return LearningContextPayload(**context.to_wire())
-
-
-@dataclass(frozen=True, slots=True)
-class _LearningSelection:
-    """Identifiers plus the stamp a preview returned (never free text)."""
-
-    ids: dict[str, str]
-    stamp: dict[str, object]
-    global_scope: bool = False
-
-
-_CONTEXT_ID_KEYS = (
-    ("goalId", "goal_id"),
-    ("documentId", "document_id"),
-    ("learningUnitId", "learning_unit_id"),
-    ("studyThreadId", "study_thread_id"),
-    ("noteId", "note_id"),
-    ("submissionObservationId", "submission_observation_id"), ("submissionArtifactId", "submission_artifact_id"),
-)
-_STAMP_KEYS = (
-    "goalIntentVersionNo",
-    "contentRevisionId",
-    "materialFingerprint",
-    "materialSegmentIndex",
-    "materialSegmentCount",
-    "materialReadingFingerprint",
-    "contextFingerprint",
-    "submissionFingerprint",
-    "recalledIds",
-    "recallFingerprint",
-    "threadRevision",
-    "objectiveVersionId",
-    "noteRevision",
-    "noteFingerprint",
-    "snapshotAt",
-)
-
-
-def _validation_failed(
-    message: str, details: dict[str, object] | None = None
-) -> HTTPException:
-    detail: dict[str, object] = {"code": "VALIDATION_FAILED", "message": message}
-    if details is not None:
-        detail["details"] = details
-    return HTTPException(status_code=422, detail=detail)
-
-
-def _is_iso_timestamp(value: object) -> bool:
-    if not isinstance(value, str) or not value or len(value) > 64:
-        return False
-    try:
-        datetime.fromisoformat(value)
-    except ValueError:
-        return False
-    return True
-
-
-def _learning_selection(context: Mapping[str, object] | None) -> _LearningSelection:
-    """Accept identifiers + stamp only; reject text smuggled into ``context``.
-
-    A run that selects a goal or a material must echo the stamp the preview
-    returned. Without it there is no preview to be consistent with, so the honest
-    answer is to ask the caller to preview first - never to resolve newer content
-    behind the UI's back.
-    """
-
-    if not isinstance(context, Mapping) or not context:
-        return _LearningSelection(ids={}, stamp={})
-    raw_scope = context.get("scope")
-    if raw_scope is not None and raw_scope != "global":
-        raise _validation_failed("context.scope 只支持 global。")
-    global_scope = raw_scope == "global"
-    ids: dict[str, str] = {}
-    for wire_key, keyword in _CONTEXT_ID_KEYS:
-        value = context.get(wire_key)
-        if value is None:
-            continue
-        if not isinstance(value, str) or not value.strip() or len(value) > 200:
-            raise HTTPException(
-                status_code=422,
-                detail={
-                    "code": "VALIDATION_FAILED",
-                    "message": f"context.{wire_key} 必须是非空标识。",
-                },
-            )
-        ids[keyword] = value.strip()
-    if global_scope and ids:
-        raise _validation_failed(
-            "context.scope=global 不能同时携带目标、资料或线程标识。"
-        )
-    if "document_id" in ids and "learning_unit_id" not in ids:
-        raise HTTPException(
-            status_code=422,
-            detail={
-                "code": "VALIDATION_FAILED",
-                "message": "context.documentId 与 context.learningUnitId 必须成对提供。",
-            },
-        )
-    if context.get("submissionFingerprint") is not None and not ids:
-        raise HTTPException(status_code=422, detail={"code": "VALIDATION_FAILED", "message": "作答引用缺少标识。"})
-    stamp: dict[str, object] = {}
-    for key in _STAMP_KEYS:
-        if key in context:
-            stamp[key] = context.get(key)
-    if "goal_id" in ids:
-        stamp.setdefault("goalId", ids["goal_id"])
-    global_stamped = global_scope and (
-        stamp.get("snapshotAt") is not None
-        or stamp.get("contextFingerprint") is not None
-    )
-    if global_stamped:
-        snapshot_at = stamp.get("snapshotAt")
-        if snapshot_at is not None and not _is_iso_timestamp(snapshot_at):
-            raise _validation_failed(
-                "全局预览凭证的 snapshotAt 不是有效的时间戳。",
-                {"invalidFields": ["snapshotAt"]},
-            )
-        missing = [
-            key
-            for key in ("contextFingerprint", "snapshotAt")
-            if stamp.get(key) is None
-        ]
-        if missing:
-            raise _validation_failed(
-                "全局学习上下文缺少预览凭证，请先查看将要发送的内容再发送。",
-                {"missingFields": missing},
-            )
-    if ids:
-        # A missing credential field is a malformed request (422), not a stale
-        # one (409): ADR-agent-learning-loop-continuity §1.3.5. A present but
-        # unparsable ``snapshotAt`` is the same kind of failure.
-        snapshot_at = stamp.get("snapshotAt")
-        if snapshot_at is not None and not _is_iso_timestamp(snapshot_at):
-            raise HTTPException(
-                status_code=422,
-                detail={
-                    "code": "VALIDATION_FAILED",
-                    "message": "预览凭证的 snapshotAt 不是有效的时间戳，请重新查看将要发送的内容再发送。",
-                    "details": {"invalidFields": ["snapshotAt"]},
-                },
-            )
-        if stamp.get("contextFingerprint") is None or stamp.get("snapshotAt") is None:
-            missing = [key for key in ("contextFingerprint", "snapshotAt") if stamp.get(key) is None]
-            raise HTTPException(
-                status_code=422,
-                detail={
-                    "code": "VALIDATION_FAILED",
-                    "message": "选择的学习上下文缺少预览凭证，请先查看将要发送的内容再发送。",
-                    "details": {"missingFields": missing},
-                },
-            )
-    if "document_id" in ids:
-        stamp.setdefault("documentId", ids["document_id"])
-        stamp.setdefault("learningUnitId", ids["learning_unit_id"])
-        missing = [key for key in ("contentRevisionId", "materialFingerprint") if stamp.get(key) is None]
-        if missing:
-            raise HTTPException(
-                status_code=422,
-                detail={
-                    "code": "VALIDATION_FAILED",
-                    "message": "选择的学习材料缺少预览凭证，请先查看将要发送的内容再发送。",
-                    "details": {"missingFields": missing},
-                },
-            )
-    if "goal_id" in ids and stamp.get("goalIntentVersionNo") is None:
-        raise HTTPException(
-            status_code=422,
-            detail={
-                "code": "VALIDATION_FAILED",
-                "message": "选择的学习目标缺少意图版本，请先查看将要发送的内容再发送。",
-                "details": {"missingFields": ["goalIntentVersionNo"]},
-            },
-        )
-    if "note_id" in ids and "study_thread_id" not in ids:
-        # A note is only a context object *through* its thread (the thread owns
-        # the binding). Accepting it alone would silently ignore it.
-        raise HTTPException(
-            status_code=422,
-            detail={
-                "code": "VALIDATION_FAILED",
-                "message": "context.noteId 只能与 context.studyThreadId 一起使用。",
-                "details": {"invalidFields": ["noteId"]},
-            },
-        )
-    if "study_thread_id" in ids:
-        # A thread preview echoes its revision; without it there is nothing to
-        # prove the user saw this version of the task and its learning history.
-        stamp.setdefault("studyThreadId", ids["study_thread_id"])
-        if ids.get("note_id") is not None:
-            stamp.setdefault("noteId", ids["note_id"])
-        if stamp.get("threadRevision") is None:
-            raise HTTPException(
-                status_code=422,
-                detail={
-                    "code": "VALIDATION_FAILED",
-                    "message": "选择的学习线程缺少预览凭证，请先查看将要发送的内容再发送。",
-                    "details": {"missingFields": ["threadRevision"]},
-                },
-            )
-    return _LearningSelection(ids=ids, stamp=stamp, global_scope=global_scope)
 
 
 def _thread_conversation_id(thread, *, requested: str | None) -> str | None:

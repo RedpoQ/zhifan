@@ -62,7 +62,7 @@ class _ThreadOwner:
         self.bundles[bundle["thread"]["id"]] = bundle
         return bundle
 
-    def __call__(self, thread_id: str, *, db_path: Path | str) -> dict:
+    def __call__(self, thread_id: str, *, db_path: Path | str, now: str | None = None) -> dict:
         self.reads += 1
         bundle = self.bundles.get(thread_id)
         if bundle is None:
@@ -646,7 +646,9 @@ def test_real_thread_owner_feeds_the_preview_and_its_stamp(
 
 
 def test_malformed_bundle_is_refused(tmp_path: Path) -> None:
-    study_thread_source.configure_reader(lambda _thread_id, *, db_path: {"oops": 1})
+    study_thread_source.configure_reader(
+        lambda _thread_id, *, db_path, now=None: {"oops": 1}
+    )
     try:
         with pytest.raises(learning_context.ContextSourceUnavailable):
             _resolve(_db(tmp_path), study_thread_id="thr-1")
@@ -715,6 +717,7 @@ def test_thread_wire_is_json_serializable(tmp_path: Path, owner: _ThreadOwner) -
     assert set(wire) == {
         "goal",
         "material",
+        "selection",
         "thread",
         "learningState",
         "recall",
