@@ -32,12 +32,14 @@ SOURCE = (
 )
 
 
-def _ingest(tmp_path: Path) -> tuple[Path, str, str, dict]:
+def _ingest(
+    tmp_path: Path, source: str = SOURCE
+) -> tuple[Path, str, str, dict]:
     data_dir = tmp_path / "selection-data"
     db_path = data_dir / "index" / "zhifan.sqlite3"
     database.init_database(db_path)
     source_path = tmp_path / "selection.md"
-    source_path.write_text(SOURCE, encoding="utf-8", newline="\n")
+    source_path.write_text(source, encoding="utf-8", newline="\n")
     ingested = ingest_parsed_document(
         parse_markdown(source_path), source_path, db_path=db_path, data_dir=data_dir
     )
@@ -431,3 +433,151 @@ def test_selection_cannot_combine_with_a_different_material_unit(tmp_path: Path)
         "selection.documentId",
         "selection.learningUnitId",
     ]
+
+SOURCE_NON_BMP = (
+    "# 非BMP讲义\n\n"
+    "## 第一节 相关\n\n"
+    "𠀀😀  相关性𠮷不等于因果性  𠮷𠀀后置标记。\n"
+)
+
+
+def test_selection_uses_unicode_code_points_for_non_bmp_offsets_and_prompt(
+    tmp_path: Path,
+) -> None:
+    db_path, doc_id, unit_id, reading = _ingest(tmp_path, SOURCE_NON_BMP)
+    runtime = FakeRuntime()
+    _wire(db_path, runtime)
+    client = _client()
+    block = _block_containing(reading, "相关性𠮷不等于因果性")
+    text = block["text"]
+    quote = "相关性𠮷不等于因果性"
+    start = text.index(quote)
+    end = start + len(quote)
+    utf16_start = len(text[:start].encode("utf-16-le")) // 2
+    utf16_end = utf16_start + len(quote.encode("utf-16-le")) // 2
+    assert (utf16_start, utf16_end) != (start, end)
+    params = {
+        "selectionDocumentId": doc_id,
+        "selectionLearningUnitId": unit_id,
+        "selectionContentRevisionId": reading["contentRevisionId"],
+        "selectionBlockId": block["id"],
+        "selectionCharStart": start,
+        "selectionCharEnd": end,
+        "selectionQuote": quote,
+    }
+
+    accepted = client.get("/api/agent/learning-context", params=params)
+    assert accepted.status_code == 200
+    selection = accepted.json()["selection"]
+    assert selection["quote"] == quote
+    assert selection["charStart"] == start
+    assert selection["charEnd"] == end
+
+    wrong_utf16 = client.get(
+        "/api/agent/learning-context",
+        params={
+            **params,
+            "selectionCharStart": utf16_start,
+            "selectionCharEnd": utf16_end,
+        },
+    )
+    assert wrong_utf16.status_code == 422
+    assert wrong_utf16.json()["detail"]["code"] == "VALIDATION_FAILED"
+
+    untrimmed = client.get(
+        "/api/agent/learning-context",
+        params={
+            **params,
+            "selectionCharStart": start - 1,
+            "selectionCharEnd": end + 1,
+            "selectionQuote": text[start - 1 : end + 1],
+        },
+    )
+    assert untrimmed.status_code == 422
+
+    preview_body = accepted.json()
+    response = client.post(
+        "/api/agent/runs",
+        json={
+            "input": "这里什么意思？",
+            "runtimeKind": "fake",
+            "context": {
+                "selection": {
+                    "documentId": doc_id,
+                    "learningUnitId": unit_id,
+                    "contentRevisionId": reading["contentRevisionId"],
+                    "blockId": block["id"],
+                    "charStart": selection["charStart"],
+                    "charEnd": selection["charEnd"],
+                    "quote": quote,
+                },
+                **preview_body["stamp"],
+            },
+        },
+    )
+
+    assert response.status_code == 202
+    assert response.json()["learningContext"]["selection"] == selection
+    request: RuntimeStartRequest = runtime.start_requests[0]
+    prompt_text = agent_prompt.build_prompt(request)
+    assert quote in prompt_text
+    assert f"字符 {start}–{end}" in prompt_text
+    assert "𠀀后置标记" not in prompt_text
+
+
+def test_selection_limit_counts_unicode_code_points_600_ok_601_refused(
+    tmp_path: Path,
+) -> None:
+    six_hundred = "😀" * learning_context.selection_context.MAX_SELECTION_CHARS
+    six_hundred_one = "𠮷" * (
+        learning_context.selection_context.MAX_SELECTION_CHARS + 1
+    )
+    source = (
+        "# 上限讲义\n\n"
+        "## 第一节 上限\n\n"
+        f"{six_hundred}\n\n"
+        f"{six_hundred_one}\n"
+    )
+    db_path, doc_id, unit_id, reading = _ingest(tmp_path, source)
+    _wire(db_path, FakeRuntime())
+    client = _client()
+    block = _block_containing(reading, six_hundred)
+    over_block = _block_containing(reading, six_hundred_one)
+    base = {
+        "selectionDocumentId": doc_id,
+        "selectionLearningUnitId": unit_id,
+        "selectionContentRevisionId": reading["contentRevisionId"],
+    }
+
+    accepted = client.get(
+        "/api/agent/learning-context",
+        params={
+            **base,
+            "selectionBlockId": block["id"],
+            "selectionCharStart": 0,
+            "selectionCharEnd": learning_context.selection_context.MAX_SELECTION_CHARS,
+            "selectionQuote": six_hundred,
+        },
+    )
+    assert accepted.status_code == 200
+    assert accepted.json()["selection"]["charEnd"] == (
+        learning_context.selection_context.MAX_SELECTION_CHARS
+    )
+
+    refused = client.get(
+        "/api/agent/learning-context",
+        params={
+            **base,
+            "selectionBlockId": over_block["id"],
+            "selectionCharStart": 0,
+            "selectionCharEnd": learning_context.selection_context.MAX_SELECTION_CHARS + 1,
+            "selectionQuote": six_hundred_one,
+        },
+    )
+    assert refused.status_code == 422
+    detail = refused.json()["detail"]
+    assert detail["code"] == "VALIDATION_FAILED"
+    assert detail["limit"] == learning_context.selection_context.MAX_SELECTION_CHARS
+    assert detail["length"] == (
+        learning_context.selection_context.MAX_SELECTION_CHARS + 1
+    )

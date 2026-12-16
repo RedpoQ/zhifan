@@ -44,6 +44,16 @@ function parentElementOf(node: Node | null): Element | null {
   return node.parentElement
 }
 
+/** Count Unicode code points, not DOM UTF-16 code units (emoji / 扩展汉字). */
+function unicodeLength(text: string): number {
+  return Array.from(text).length
+}
+
+/** Convert a DOM UTF-16 offset in `text` to the protocol's code point offset. */
+function unicodeOffset(text: string, utf16Offset: number): number {
+  return unicodeLength(text.slice(0, utf16Offset))
+}
+
 function textOffsetWithin(
   container: HTMLElement,
   node: Node,
@@ -126,20 +136,25 @@ export function readReadingSelection(
   if (startOffset === null || endOffset === null || endOffset <= startOffset) {
     return { status: 'none' }
   }
+  // DOM offsets stay in UTF-16 code units while locating inside the rendered
+  // block; only the wire descriptor below uses Unicode code points.
   const leading = raw.length - raw.trimStart().length
   const trailing = raw.length - raw.trimEnd().length
   const quote = raw.trim()
-  const charStart = startOffset + leading
-  const charEnd = endOffset - trailing
-  if (charEnd <= charStart) return { status: 'none' }
-  if (block.text.slice(charStart, charEnd) !== quote) return { status: 'none' }
-  if (quote.length > READING_SELECTION_MAX_CHARS) {
+  const domStart = startOffset + leading
+  const domEnd = endOffset - trailing
+  if (domEnd <= domStart) return { status: 'none' }
+  if (block.text.slice(domStart, domEnd) !== quote) return { status: 'none' }
+  const quoteLength = unicodeLength(quote)
+  if (quoteLength > READING_SELECTION_MAX_CHARS) {
     return {
       status: 'too-long',
-      length: quote.length,
+      length: quoteLength,
       limit: READING_SELECTION_MAX_CHARS,
     }
   }
+  const charStart = unicodeOffset(block.text, domStart)
+  const charEnd = unicodeOffset(block.text, domEnd)
 
   return {
     status: 'selected',

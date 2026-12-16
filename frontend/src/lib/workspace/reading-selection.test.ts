@@ -186,4 +186,133 @@ describe('reading selection capture', () => {
     selectOffsets(mismatchNode, 0, 4)
     expect(readReadingSelection(mismatched.root, reading())).toEqual({ status: 'none' })
   })
+
+  it('reports code point offsets when non-BMP text precedes, sits inside and follows the quote', () => {
+    const text = '😀相关性𠮷不等于因果性𠀀后置'
+    const { root, pre } = setupReadingDom(text)
+    const textNode = pre.firstChild
+    if (!textNode) throw new Error('missing text')
+    const quote = '相关性𠮷不等于因果性'
+    const utf16Start = text.indexOf(quote)
+    const utf16End = utf16Start + quote.length
+    const readingData = reading()
+    readingData.blocks[0] = { ...readingData.blocks[0]!, text }
+    selectOffsets(textNode, utf16Start, utf16End)
+
+    const outcome = readReadingSelection(root, readingData)
+
+    expect(outcome.status).toBe('selected')
+    if (outcome.status !== 'selected') return
+    const codePointStart = [...text.slice(0, utf16Start)].length
+    const codePointEnd = [...text.slice(0, utf16End)].length
+    expect(codePointStart).toBe(1)
+    expect(codePointEnd).toBe(1 + [...quote].length)
+    expect(outcome.selection).toMatchObject({
+      quote,
+      charStart: codePointStart,
+      charEnd: codePointEnd,
+    })
+  })
+
+  it('trims whitespace around a non-BMP quote in code point offsets', () => {
+    const text = '😀前置 相关性𠮷不等于因果性 后置'
+    const { root, pre } = setupReadingDom(text)
+    const textNode = pre.firstChild
+    if (!textNode) throw new Error('missing text')
+    const quote = '相关性𠮷不等于因果性'
+    const rawStart = text.indexOf(' 相关性')
+    const rawEnd = text.indexOf(' 后置') + 1
+    const readingData = reading()
+    readingData.blocks[0] = { ...readingData.blocks[0]!, text }
+    selectOffsets(textNode, rawStart, rawEnd)
+
+    const outcome = readReadingSelection(root, readingData)
+
+    expect(outcome.status).toBe('selected')
+    if (outcome.status !== 'selected') return
+    const quoteStart = text.indexOf(quote)
+    const quoteEnd = quoteStart + quote.length
+    expect(outcome.selection).toMatchObject({
+      quote,
+      charStart: [...text.slice(0, quoteStart)].length,
+      charEnd: [...text.slice(0, quoteEnd)].length,
+    })
+  })
+
+  it('maps DOM offsets across multiple text nodes to code point offsets', () => {
+    const root = document.createElement('div')
+    root.innerHTML = `
+      <section data-reading-block="block-2">
+        <pre data-testid="reading-source-text"><span>😀前</span><span>相关性</span><span>𠮷不等于因果性后</span></pre>
+      </section>
+    `
+    document.body.appendChild(root)
+    const pre = root.querySelector('[data-testid="reading-source-text"]')
+    if (!(pre instanceof HTMLElement)) throw new Error('missing pre')
+    const spans = pre.querySelectorAll('span')
+    const middle = spans[1]?.firstChild
+    const tail = spans[2]?.firstChild
+    if (!middle || !tail) throw new Error('missing nodes')
+    const blockText = '😀前相关性𠮷不等于因果性后'
+    const readingData = reading()
+    readingData.blocks[0] = { ...readingData.blocks[0]!, text: blockText }
+    const quote = '相关性𠮷不等于因果性'
+    const range = document.createRange()
+    range.setStart(middle, 0)
+    range.setEnd(tail, '𠮷不等于因果性'.length)
+    const selection = window.getSelection()
+    selection?.removeAllRanges()
+    selection?.addRange(range)
+
+    const outcome = readReadingSelection(root, readingData)
+
+    expect(outcome.status).toBe('selected')
+    if (outcome.status !== 'selected') return
+    expect(outcome.selection).toMatchObject({
+      quote,
+      charStart: [...'😀前'].length,
+      charEnd: [...'😀前'].length + [...quote].length,
+    })
+  })
+
+  it('bounds non-BMP selections at 600 code points, allowing 600 and refusing 601', () => {
+    const exact = '😀'.repeat(READING_SELECTION_MAX_CHARS)
+    const allowed = setupReadingDom(exact)
+    const allowedNode = allowed.pre.firstChild
+    if (!allowedNode) throw new Error('missing text')
+    const allowedReading = reading()
+    allowedReading.blocks[0] = {
+      ...allowedReading.blocks[0]!,
+      text: exact,
+    }
+    selectOffsets(allowedNode, 0, exact.length)
+    const accepted = readReadingSelection(allowed.root, allowedReading)
+    expect(accepted.status).toBe('selected')
+    if (accepted.status === 'selected') {
+      expect(accepted.selection).toMatchObject({
+        quote: exact,
+        charStart: 0,
+        charEnd: READING_SELECTION_MAX_CHARS,
+      })
+    }
+
+    window.getSelection()?.removeAllRanges()
+    document.body.innerHTML = ''
+    const over = '𠮷'.repeat(READING_SELECTION_MAX_CHARS + 1)
+    const refused = setupReadingDom(over)
+    const refusedNode = refused.pre.firstChild
+    if (!refusedNode) throw new Error('missing text')
+    const refusedReading = reading()
+    refusedReading.blocks[0] = {
+      ...refusedReading.blocks[0]!,
+      text: over,
+    }
+    selectOffsets(refusedNode, 0, over.length)
+
+    expect(readReadingSelection(refused.root, refusedReading)).toEqual({
+      status: 'too-long',
+      length: READING_SELECTION_MAX_CHARS + 1,
+      limit: READING_SELECTION_MAX_CHARS,
+    })
+  })
 })

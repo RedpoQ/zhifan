@@ -150,4 +150,45 @@ describe('阅读选段预览与确认发送（#831）', () => {
     )
     expect(screen.getByTestId('reading-selection-preview')).toBeInTheDocument()
   })
+
+  it('确认非 BMP 前的选区时把 DOM 码元偏移换算为 Unicode 码点', async () => {
+    const text = '😀相关性不等于因果性'
+    const nonBmpReading: ReadingResponse = {
+      ...READING,
+      blocks: [
+        {
+          ...READING.blocks[0]!,
+          text,
+        },
+      ],
+    }
+    vi.mocked(getLearningUnitReading).mockResolvedValue(nonBmpReading)
+    await renderReading()
+    const pre = document.querySelector('[data-testid="reading-source-text"]')
+    const textNode = pre?.firstChild
+    if (!(pre instanceof HTMLElement) || !textNode) throw new Error('reading body not rendered')
+    const start = text.indexOf('相关性')
+    const range = document.createRange()
+    range.setStart(textNode, start)
+    range.setEnd(textNode, start + '相关性'.length)
+    const selection = window.getSelection()
+    selection?.removeAllRanges()
+    selection?.addRange(range)
+    fireEvent.mouseUp(document)
+
+    expect(await screen.findByTestId('reading-selection-origin')).toHaveTextContent(
+      '字符 1–4',
+    )
+    fireEvent.click(screen.getByRole('button', { name: '确认并问教练' }))
+
+    await waitFor(() => expect(askSelection).toHaveBeenCalledTimes(1))
+    expect(askSelection).toHaveBeenCalledWith(
+      expect.objectContaining({
+        quote: '相关性',
+        charStart: 1,
+        charEnd: 4,
+      }),
+      '这里什么意思？',
+    )
+  })
 })
