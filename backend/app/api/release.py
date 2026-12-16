@@ -4,7 +4,7 @@ from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query
 
-from app.services import release_projection_service as service
+from app.services import release_projection_service as service, study_selection_service
 
 router = APIRouter(tags=["release"])
 MAX_RELEASE_BATCH = 50
@@ -26,6 +26,13 @@ def get_today_reviews(
     limit: int = Query(default=service.DAILY_REVIEW_LIMIT, ge=1, le=service.DAILY_REVIEW_LIMIT),
 ) -> service.TodayReviews:
     return service.read_today_reviews(limit=limit)
+
+
+@router.get("/review/selection")
+def get_study_selection(
+    goal_id: str | None = Query(default=None, alias="goalId", max_length=200),
+):
+    return study_selection_service.read_study_selection(goal_id=goal_id)
 
 
 @router.get(
