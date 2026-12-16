@@ -13,6 +13,7 @@ Covers the owner ruling recorded on #488/#865 and the E8 scenario:
 
 from __future__ import annotations
 
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -25,6 +26,7 @@ from app.services.agent import (
     memory_control,
     prompt,
     recall_projection as recall,
+    recall_sources,
     wiring,
 )
 from app.storage import database
@@ -300,8 +302,22 @@ def test_memory_control_api_lists_grants_and_revokes(db: Path) -> None:
     assert granted.json()["action"] == "grant"
     assert granted.json()["scopeKey"] == listed.json()["scopeKey"]
 
+    repeated_grant = client.post(
+        "/api/agent/memory/grant",
+        json={**params, "sourceRef": source_ref},
+    )
+    assert repeated_grant.status_code == 200
+    assert repeated_grant.json() == granted.json()
+
     after_grant = client.get("/api/agent/memory/controls", params=params)
     assert [item["sourceRef"] for item in after_grant.json()["grants"]] == [source_ref]
+
+    scope = recall_sources.scope_from_context(
+        _resolve(db, document_id="doc-1", unit_id=units[0]), db_path=db
+    )
+    granted_state = memory_control.read_control_state(scope, db_path=db)
+    assert source_ref in granted_state.granted_refs
+    assert source_ref not in granted_state.revoked_refs
 
     revoked = client.post(
         "/api/agent/memory/revoke", json={"sourceRef": source_ref}
@@ -310,9 +326,75 @@ def test_memory_control_api_lists_grants_and_revokes(db: Path) -> None:
     assert revoked.json()["action"] == "revoke"
     assert revoked.json()["scopeKey"] == "*"
 
+    repeated_revoke = client.post(
+        "/api/agent/memory/revoke", json={"sourceRef": source_ref}
+    )
+    assert repeated_revoke.status_code == 200
+    assert repeated_revoke.json() == revoked.json()
+
     after_revoke = client.get("/api/agent/memory/controls", params=params)
     assert [item["sourceRef"] for item in after_revoke.json()["revocations"]] == [
         source_ref
     ]
     assert after_revoke.json()["grants"] == []
+    revoked_state = memory_control.read_control_state(scope, db_path=db)
+    assert source_ref not in revoked_state.granted_refs
+    assert source_ref in revoked_state.revoked_refs
     assert source_ref not in _refs(_resolve(db, document_id="doc-1", unit_id=units[0]))
+    with database.get_connection(db) as conn:
+        assert conn.execute(
+            "SELECT COUNT(*) FROM memory_recall_controls WHERE action = 'grant'"
+        ).fetchone()[0] == 1
+        assert conn.execute(
+            "SELECT COUNT(*) FROM memory_recall_controls WHERE action = 'revoke'"
+        ).fetchone()[0] == 1
+
+
+def test_memory_control_api_maps_scope_storage_error_to_source_unavailable(
+    db: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    units = seed_document(db, unit_count=1)
+    seeded = Seeded(db_path=db, document_id="doc-1", unit_ids=units)
+    add_judgment_questions(db, units[0], ("q-api",), stem=SHARED_STEM)
+    answer_wrong(seeded, ("q-api",))
+    source_ref = f"{recall.DOMAIN_WEAKNESS}:{seeded.weakness_ids['q-api']}"
+
+    services, _store, _clock = make_services(db_path=db)
+    wiring.configure(services)
+    client = _client()
+    resolved = _resolve(db, document_id="doc-1", unit_id=units[0])
+
+    def unavailable(*_args, **_kwargs):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(
+        learning_context, "resolve_learning_context", lambda **_kw: resolved
+    )
+    monkeypatch.setattr(recall_sources, "scope_from_context", unavailable)
+    params = {"documentId": "doc-1", "learningUnitId": units[0]}
+
+    listed = client.get("/api/agent/memory/controls", params=params)
+    assert listed.status_code == 503
+    assert listed.json()["detail"]["code"] == "SOURCE_UNAVAILABLE"
+
+    granted = client.post(
+        "/api/agent/memory/grant",
+        json={**params, "sourceRef": source_ref},
+    )
+    assert granted.status_code == 503
+    assert granted.json()["detail"]["code"] == "SOURCE_UNAVAILABLE"
+
+
+def test_memory_control_rows_reject_update_and_delete(db: Path) -> None:
+    memory_control.revoke_source(source_ref="weakness_items:w-1", db_path=db)
+
+    with database.get_connection(db) as conn:
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute(
+                "UPDATE memory_recall_controls SET created_at = 'changed'"
+            )
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute("DELETE FROM memory_recall_controls")
+        assert conn.execute(
+            "SELECT COUNT(*) FROM memory_recall_controls"
+        ).fetchone()[0] == 1

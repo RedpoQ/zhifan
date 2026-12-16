@@ -19,15 +19,36 @@ def insert_control(
     source_ref: str,
     created_at: str,
 ) -> None:
-    """Insert one event; a repeated identical command is a no-op."""
+    """Insert one event; a repeated identical command is a no-op.
+
+    The append-only BEFORE INSERT trigger raises ABORT on any duplicate, which
+    ``INSERT OR IGNORE`` cannot suppress. The conditional insert skips the row
+    instead, so a repeated command never reaches the trigger and keeps the
+    existing ledger row unchanged.
+    """
 
     conn.execute(
         """
-        INSERT OR IGNORE INTO memory_recall_controls
+        INSERT INTO memory_recall_controls
           (id, action, scope_key, source_ref, created_at)
-        VALUES (?, ?, ?, ?, ?);
+        SELECT ?, ?, ?, ?, ?
+        WHERE NOT EXISTS (
+          SELECT 1 FROM memory_recall_controls
+          WHERE id = ?
+             OR (action = ? AND scope_key = ? AND source_ref = ?)
+        );
         """,
-        (id, action, scope_key, source_ref, created_at),
+        (
+            id,
+            action,
+            scope_key,
+            source_ref,
+            created_at,
+            id,
+            action,
+            scope_key,
+            source_ref,
+        ),
     )
 
 

@@ -6,10 +6,10 @@ thing: the scope columns a rule needs (``documentId``/``learningUnitId``/
 ``unfinished``). Nothing decides whether a row may be *mentioned* - that is
 ``recall_projection.admit``.
 
-Deliberately narrow reads (``docs/architecture/LONGTERM_MEMORY_CONTRACT.md`` §4):
-the run's own document and unit, the run's own thread, and the objective lineage
-its goal proves. No query enumerates documents or users, so a cross-subject
-record cannot be counted, leaked, or even read.
+Bounded reads (``docs/architecture/LONGTERM_MEMORY_CONTRACT.md`` §4): the run's
+own document/unit/thread rows, review tasks of its document, and a snapshot
+window of threads filtered by its objective lineage; out-of-scope rows only
+reach internal admission counters that never reach the wire, never a candidate.
 
 No write exists here and none may be added.
 """
@@ -223,12 +223,12 @@ def read_rows(
 ) -> list[RecallRow]:
     """Every row this run is allowed to *look at*, from the tables that own it.
 
-    Deliberately narrow: the run's own document and unit, its own thread, the
-    objective lineage its goal proves, plus the exact source refs the user
-    explicitly granted for this scope. Nothing enumerates "all threads" or
-    "all documents", which is why an ungranted cross-document record cannot
-    even be counted (R6). Revoked refs are filtered out before admission, as if
-    the user disabled that source; the original row stays with its owner.
+    Bounded reads: the run's own document/unit rows, threads bound to that
+    unit, its document's review tasks, one snapshot window of thread rows
+    admitted only on the run's objective lineage, and the exact source refs
+    granted for this scope. Rows outside that scope are rejected before any
+    candidate is built and only increment internal counters that never reach
+    the wire (R4/R6). Revoked refs are filtered before admission; history stays.
     """
 
     rows: list[RecallRow] = []

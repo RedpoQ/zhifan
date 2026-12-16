@@ -4,10 +4,14 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { LearningContextSection } from './AgentLearningContext'
 import type { AgentContextState } from '@/lib/agent/session-store'
 
+const getMemoryControls = vi.hoisted(() => vi.fn())
+const grantMemorySource = vi.hoisted(() => vi.fn())
 const revokeMemorySource = vi.hoisted(() => vi.fn())
 const setContext = vi.hoisted(() => vi.fn())
 
 vi.mock('@/lib/clients/agent', () => ({
+  getMemoryControls,
+  grantMemorySource,
   revokeMemorySource,
 }))
 vi.mock('@/lib/agent/use-agent-session', () => ({
@@ -62,8 +66,11 @@ let context: AgentContextState = {
 const run: unknown = null
 
 beforeEach(() => {
+  getMemoryControls.mockReset()
+  grantMemorySource.mockReset()
   revokeMemorySource.mockReset()
   setContext.mockReset()
+  getMemoryControls.mockResolvedValue({ scopeKey: 'scope-1', grants: [], revocations: [] })
   setContext.mockResolvedValue(undefined)
 })
 
@@ -137,5 +144,121 @@ describe('Agent 学习上下文里的旧记录投影（A14）', () => {
       expect(revokeMemorySource).toHaveBeenCalledWith('weakness_items:w-1'),
     )
     await waitFor(() => expect(setContext).toHaveBeenCalledWith(context.selection))
+  })
+
+  it('lets the user explicitly grant a source for the exact current scope', async () => {
+    let controls = {
+      scopeKey: 'scope-1',
+      grants: [] as {
+        id: string
+        action: string
+        scopeKey: string
+        sourceRef: string
+        createdAt: string
+      }[],
+      revocations: [],
+    }
+    getMemoryControls.mockImplementation(() => Promise.resolve(controls))
+    grantMemorySource.mockImplementation((input: { sourceRef: string }) => {
+      const item = {
+        id: 'memctl_grant_1',
+        action: 'grant',
+        scopeKey: 'scope-1',
+        sourceRef: input.sourceRef,
+        createdAt: '2026-01-02T00:00:00+00:00',
+      }
+      controls = { ...controls, grants: [item] }
+      return Promise.resolve(item)
+    })
+    context = {
+      selection: { goalId: null, documentId: 'doc-1', learningUnitId: 'unit-1' },
+      preview: {
+        goal: null,
+        material: null,
+        recall: { ...RECALL, state: 'none', candidates: [], recalledIds: [] },
+        stamp: {},
+      },
+      loading: false,
+      error: null,
+      stale: false,
+    }
+
+    render(<LearningContextSection />)
+
+    await waitFor(() =>
+      expect(getMemoryControls).toHaveBeenCalledWith({
+        goalId: null,
+        documentId: 'doc-1',
+        learningUnitId: 'unit-1',
+        studyThreadId: null,
+      }),
+    )
+    expect(screen.getByTestId('agent-memory-scope')).toHaveTextContent('单元 unit-1')
+    expect(screen.getByTestId('agent-recall-none')).toBeInTheDocument()
+    expect(screen.queryByTestId('agent-recall-candidate')).toBeNull()
+    expect(screen.queryByText(/weakness_items:w-9/)).toBeNull()
+
+    fireEvent.change(screen.getByTestId('agent-memory-grant-ref'), {
+      target: { value: ' weakness_items:w-9 ' },
+    })
+    fireEvent.click(screen.getByTestId('agent-memory-grant-submit'))
+
+    await waitFor(() =>
+      expect(grantMemorySource).toHaveBeenCalledWith({
+        goalId: null,
+        documentId: 'doc-1',
+        learningUnitId: 'unit-1',
+        studyThreadId: null,
+        sourceRef: 'weakness_items:w-9',
+      }),
+    )
+    await waitFor(() => expect(setContext).toHaveBeenCalledWith(context.selection))
+    await waitFor(() =>
+      expect(screen.getByTestId('agent-memory-grant-status')).toHaveTextContent(
+        '已按当前范围授权这条背景',
+      ),
+    )
+    await waitFor(() =>
+      expect(screen.getByTestId('agent-memory-grant-item')).toHaveAttribute(
+        'data-source-ref',
+        'weakness_items:w-9',
+      ),
+    )
+  })
+
+  it('distinguishes an already-effective revoke from a preview refresh failure', async () => {
+    revokeMemorySource.mockResolvedValue({
+      id: 'memctl_1',
+      action: 'revoke',
+      scopeKey: '*',
+      sourceRef: 'weakness_items:w-1',
+      createdAt: '2026-01-02T00:00:00+00:00',
+    })
+    setContext.mockRejectedValueOnce(new Error('网络中断'))
+    context = {
+      selection: { goalId: null, documentId: 'doc-1', learningUnitId: 'unit-1' },
+      preview: {
+        goal: null,
+        material: null,
+        recall: RECALL,
+        stamp: {},
+      },
+      loading: false,
+      error: null,
+      stale: false,
+    }
+
+    render(<LearningContextSection />)
+    fireEvent.click(screen.getByTestId('agent-recall-revoke-weakness_items:w-1'))
+
+    await waitFor(() =>
+      expect(revokeMemorySource).toHaveBeenCalledWith('weakness_items:w-1'),
+    )
+    await waitFor(() =>
+      expect(screen.getByTestId('agent-recall-revoke-error')).toHaveTextContent('已停用'),
+    )
+    expect(screen.getByTestId('agent-recall-revoke-error')).not.toHaveTextContent(
+      '停用背景失败',
+    )
   })
 })

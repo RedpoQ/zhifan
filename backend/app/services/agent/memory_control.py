@@ -29,6 +29,7 @@ from contextlib import closing
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from app.services.agent.learning_context import (
     ContextScopeMismatch,
@@ -42,6 +43,9 @@ from app.services.agent.recall_vocabulary import (
     DOMAIN_WEAKNESS,
 )
 from app.storage import get_readonly_connection, memory_control_repository as repository
+
+if TYPE_CHECKING:
+    from app.services.agent.recall_sources import RecallScope
 
 GLOBAL_SCOPE = "*"
 ACTION_GRANT = "grant"
@@ -107,12 +111,27 @@ def canonical_scope_key(scope) -> str:
     )
 
 
+def _scope_from_context(
+    context: LearningContext, *, db_path: Path | str
+) -> RecallScope:
+    from app.services.agent import recall_sources
+
+    try:
+        return recall_sources.scope_from_context(context, db_path=db_path)
+    except sqlite3.Error as exc:
+        raise ContextSourceUnavailable(
+            "读取记忆授权记录失败，本次请求没有发送。",
+            detail={
+                "reason": "memory_control_unavailable",
+                "error": type(exc).__name__,
+            },
+        ) from exc
+
+
 def scope_key_for_context(context: LearningContext, *, db_path: Path | str) -> str:
     """Resolve the run scope through its one owner and serialize it."""
 
-    from app.services.agent import recall_sources
-
-    scope = recall_sources.scope_from_context(context, db_path=db_path)
+    scope = _scope_from_context(context, db_path=db_path)
     if not scope.authorized():
         raise ContextScopeMismatch(
             "当前学习范围什么也没有绑定，不能授权或停用跨范围背景。"
@@ -195,19 +214,17 @@ def _write_control(
                 "error": type(exc).__name__,
             },
         ) from exc
-    row = stored if stored is not None else {
-        "id": event_id,
-        "action": action,
-        "scope_key": scope_key,
-        "source_ref": source_ref,
-        "created_at": created_at,
-    }
+    if stored is None:
+        raise ContextSourceUnavailable(
+            "保存记忆控制记录失败。",
+            detail={"reason": "memory_control_unavailable"},
+        )
     return {
-        "id": str(row["id"]),
-        "action": str(row["action"]),
-        "scopeKey": str(row["scope_key"]),
-        "sourceRef": str(row["source_ref"]),
-        "createdAt": str(row["created_at"]),
+        "id": str(stored["id"]),
+        "action": str(stored["action"]),
+        "scopeKey": str(stored["scope_key"]),
+        "sourceRef": str(stored["source_ref"]),
+        "createdAt": str(stored["created_at"]),
     }
 
 
@@ -263,9 +280,7 @@ def list_controls(
 ) -> dict[str, object]:
     """What is granted for this exact scope and what is disabled globally."""
 
-    from app.services.agent import recall_sources
-
-    scope = recall_sources.scope_from_context(context, db_path=db_path)
+    scope = _scope_from_context(context, db_path=db_path)
     scope_key = canonical_scope_key(scope)
     try:
         with closing(get_readonly_connection(db_path)) as conn:
