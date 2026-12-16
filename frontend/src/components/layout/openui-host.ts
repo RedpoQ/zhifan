@@ -26,7 +26,10 @@ import { decodePracticeFeedback, type OpenUIPracticeFeedback } from '@/lib/works
 export const resolveArtifact: OpenUIHostOptions['resolveArtifact'] = async (
   artifactId,
   revision,
-) => getArtifact(artifactId, undefined, revision)
+) =>
+  revision === undefined
+    ? getArtifact(artifactId)
+    : getArtifact(artifactId, undefined, revision)
 
 export const resolveSubmissions: NonNullable<OpenUIHostOptions['resolveSubmissions']> = async (
   artifactId,
