@@ -34,7 +34,6 @@
 | 桌面端视觉、排版、色彩与控件设计规范（学习者极简版） | [UI_DESIGN_SPEC.md](UI_DESIGN_SPEC.md) | ACTIVE |
 | 详细交互规范 | `docs/ux/` 中的 `DRAFT` 提案（目录见 §5）；当前以 UX_BASELINE 为准 | 提案为 `DRAFT` |
 | 主线实际有什么、哪些没验收 | [CURRENT_PRODUCT_SCOPE.md](CURRENT_PRODUCT_SCOPE.md) | ACTIVE |
-| 离线备份/恢复演练步骤与边界（隔离临时根） | [OFFLINE_RESTORE_DRILL.md](OFFLINE_RESTORE_DRILL.md) | ACTIVE |
 | 模块所有权、依赖方向、事务语义 | [ARCHITECTURE_CONTRACT.md](ARCHITECTURE_CONTRACT.md) | ACTIVE |
 | 架构机检规则、基线、检测边界 | [ARCHITECTURE_GATE.md](ARCHITECTURE_GATE.md) | ACTIVE |
 | 真实应用行为验证（浏览器 / HTTP 传输） | [`.claude/skills/verify/SKILL.md`](../.claude/skills/verify/SKILL.md) 与 [功能地图](../.claude/skills/verify/features/README.md) | ACTIVE |
