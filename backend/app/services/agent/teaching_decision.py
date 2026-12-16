@@ -218,6 +218,16 @@ def decide_from_learning_context(
     )
 
 
+_DEFERS_CHOICE_INTENTS = frozenset(
+    {
+        ImmediateIntent.PAUSE_OR_STOP,
+        ImmediateIntent.DECLINE,
+        ImmediateIntent.NO_PRACTICE,
+        ImmediateIntent.ADVICE_ONLY,
+    }
+)
+
+
 def render_teaching_decision(decision: TeachingDecision) -> str:
     """Render the trusted, deterministic decision block for the prompt."""
 
@@ -251,17 +261,27 @@ def render_teaching_decision(decision: TeachingDecision) -> str:
             f"未读范围：{local.unread_range}（没有读到就说明未知，不要假装读过全文）"
         )
     intervention = decision.intervention
-    if intervention.deferred:
-        lines.append(f"本轮干预：未预设（理由：{intervention.reason}）")
+    defers_choice = (
+        intervention.deferred
+        or decision.control.intent in _DEFERS_CHOICE_INTENTS
+    )
+    if defers_choice:
+        lines.append(
+            "本轮干预：未预设（理由：没有可由结构化事实确认的即时教学方式；"
+            "由模型按【本次问题】中的当前明确要求与已知事实选择）"
+        )
     else:
         lines.append(
             f"本轮干预：{INTERVENTION_LABELS[intervention.intervention]}"
             f"（理由：{intervention.reason}）"
         )
-    allowed = "、".join(
-        INTERVENTION_LABELS[item] for item in intervention.allowed
-    )
-    lines.append(f"可选干预：{allowed}")
+    if decision.control.intent in _DEFERS_CHOICE_INTENTS:
+        lines.append("可选干预：由模型按【本次问题】中的当前明确要求选择。")
+    else:
+        allowed = "、".join(
+            INTERVENTION_LABELS[item] for item in intervention.allowed
+        )
+        lines.append(f"可选干预：{allowed}")
     if decision.question:
         lines.append(f"只问这一个问题（会改变下一步选择）：{decision.question}")
     else:
@@ -316,9 +336,15 @@ def render_teaching_decision(decision: TeachingDecision) -> str:
             "历史只作线索）"
         )
     if decision.control.read_only:
-        lines.append("本轮只读：尊重拒绝、不做题或只要建议，不布置练习、不考查。")
+        lines.append(
+            "本轮只读：本轮不写入学习记录；是否练习、讲解或暂停，"
+            "以【本次问题】中用户的当前明确要求为准。"
+        )
     if decision.control.answer_first:
-        lines.append("本轮先直接给出答案或建议，再按需要解释。")
+        lines.append(
+            "若用户本轮明确要求直接答案或只要建议，则本轮先直接给出答案或建议，"
+            "再按需要解释；否则以【本次问题】中用户的当前明确要求为准。"
+        )
     return "\n".join(lines)
 
 __all__ = [

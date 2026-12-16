@@ -14,12 +14,6 @@ from app.models.hint_state import (
     HINT_STATE_UNKNOWN,
     HINT_STATES,
 )
-from app.services.agent.learner_request import (
-    current_clauses,
-    has_unnegated,
-    search_unnegated,
-)
-from app.services.agent.skills.routing import SIGNAL_MARKERS
 from app.services.agent.teaching import TeachingMode, effective_teaching_mode
 from app.services.agent.teaching_decision_types import (
     BLOCKAGE_MINIMAL_QUESTION,
@@ -106,58 +100,29 @@ def detect_learner_control(
     """
 
     message = learner_message or ""
-    clauses = current_clauses(message)
     matched: list[ImmediateIntent] = []
     direct = effective_teaching_mode(TeachingMode.GUIDED, message)
     if direct is TeachingMode.DIRECT_ANSWER:
         matched.append(ImmediateIntent.DIRECT_ANSWER)
-    clause_patterns = (
-        (_STEP_BY_STEP, ImmediateIntent.STEP_BY_STEP),
-        (_SELF_ATTEMPT_FIRST, ImmediateIntent.SELF_ATTEMPT_FIRST),
-        (_NO_HINTS, ImmediateIntent.NO_HINTS),
-        (_ADVICE_ONLY, ImmediateIntent.ADVICE_ONLY),
-        (_NO_PRACTICE, ImmediateIntent.NO_PRACTICE),
-        (_PAUSE_OR_STOP, ImmediateIntent.PAUSE_OR_STOP),
-        (_DECLINE, ImmediateIntent.DECLINE),
-    )
-    negative_controls = {
-        ImmediateIntent.NO_PRACTICE,
-        ImmediateIntent.PAUSE_OR_STOP,
-        ImmediateIntent.DECLINE,
-        ImmediateIntent.ADVICE_ONLY,
-    }
-    check_markers = SIGNAL_MARKERS["learner_wants_check"]
-    resume_markers = ("继续", "接着", "恢复")
-    for clause in clauses:
-        clause_matched = [
-            intent
-            for pattern, intent in clause_patterns
-            if has_unnegated(pattern, clause)
-        ]
-        asks_for_check = any(marker in clause for marker in check_markers)
-        if asks_for_check and not any(
-            intent in negative_controls for intent in clause_matched
-        ):
-            matched[:] = [
-                intent for intent in matched if intent not in negative_controls
-            ]
-        asks_to_resume = any(marker in clause for marker in resume_markers)
-        if asks_to_resume and ImmediateIntent.PAUSE_OR_STOP not in clause_matched:
-            matched[:] = [
-                intent
-                for intent in matched
-                if intent is not ImmediateIntent.PAUSE_OR_STOP
-            ]
-        for intent in clause_matched:
-            if intent not in matched:
-                matched.append(intent)
-    effective_message = "。".join(clauses)
+    if _STEP_BY_STEP.search(message):
+        matched.append(ImmediateIntent.STEP_BY_STEP)
+    if _SELF_ATTEMPT_FIRST.search(message):
+        matched.append(ImmediateIntent.SELF_ATTEMPT_FIRST)
+    if _NO_HINTS.search(message):
+        matched.append(ImmediateIntent.NO_HINTS)
+    if _ADVICE_ONLY.search(message):
+        matched.append(ImmediateIntent.ADVICE_ONLY)
+    if _NO_PRACTICE.search(message):
+        matched.append(ImmediateIntent.NO_PRACTICE)
+    if _PAUSE_OR_STOP.search(message):
+        matched.append(ImmediateIntent.PAUSE_OR_STOP)
+    if _DECLINE.search(message):
+        matched.append(ImmediateIntent.DECLINE)
     detected_focus = interest_focus
-    interest_match = search_unnegated(_INTEREST_CUE, effective_message)
-    if interest_match is not None:
+    if _INTEREST_CUE.search(message):
         matched.append(ImmediateIntent.EXPLORE_INTEREST)
         if not detected_focus:
-            found = _INTEREST_TOPIC.search(effective_message)
+            found = _INTEREST_TOPIC.search(message)
             if found:
                 detected_focus = found.group(1).strip()
     precedence = (

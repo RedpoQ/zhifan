@@ -9,7 +9,6 @@ from dataclasses import dataclass
 from enum import StrEnum
 from types import MappingProxyType
 
-from app.services.agent.learner_request import current_request, has_unnegated
 from app.services.agent.skills.loader import skill_body
 
 
@@ -141,7 +140,7 @@ _DIRECT_ANSWER_REQUEST = re.compile(
 
 def effective_teaching_mode(requested: TeachingMode, learner_request: str) -> TeachingMode:
     """A current, explicit request can end independent practice."""
-    if has_unnegated(_DIRECT_ANSWER_REQUEST, current_request(learner_request)):
+    if _DIRECT_ANSWER_REQUEST.search(learner_request):
         return TeachingMode.DIRECT_ANSWER
     return requested
 

@@ -8,7 +8,6 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-from app.services.agent.learner_request import current_request
 from app.services.agent.skills.catalog import CATALOG, spec_for
 
 #: Trace values distinguish a deterministic fallback from a pending model choice.
@@ -166,10 +165,7 @@ def route_skill(
         raise ValueError("routing needs the mode's compatible skill set")
     resolved_facts = dict(facts or {})
     text_signals = intent_signals(learner_request)
-    current_signals = intent_signals(current_request(learner_request))
-    signals = (text_signals if agent_selects else current_signals) | fact_signals(
-        resolved_facts
-    )
+    signals = text_signals | fact_signals(resolved_facts)
     if mode == "independent_practice":
         # An explicit exit has already been resolved to direct_answer. A loose
         # keyword inside an independent request cannot remove its only method.

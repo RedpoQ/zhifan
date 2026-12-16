@@ -63,25 +63,25 @@ def _decide_direction(
     }:
         return DirectionDecision(
             state="unclear",
-            next_step="本轮暂停、结束或拒绝指导：不推进学习目标、不布置练习或追加下一步。",
-            basis=("学习者当轮明确要求暂停、结束或拒绝指导。",),
-            uncertainty=("暂停期间不推断学习方向或下一步。",),
+            next_step="按【本次问题】中用户当前原话回应；教学方式由模型根据当前原话判断。",
+            basis=("本轮不写入学习事实；用户当前原话以外的旧要求不作为本轮要求。",),
+            uncertainty=("不从关键词或旧对话推断学习方向或下一步。",),
             question=None,
         )
     if control.read_only:
         return DirectionDecision(
             state="unclear",
-            next_step="本轮只回应讲解或建议：不布置练习、不考查，也不推进练习目标。",
-            basis=("学习者当轮明确不做题或只要建议、讲解。",),
-            uncertainty=("本轮不推断练习方向或下一步行动。",),
+            next_step="按【本次问题】中用户当前原话回应；教学方式由模型根据当前原话判断。",
+            basis=("本轮不写入学习事实；用户当前原话以外的旧要求不作为本轮要求。",),
+            uncertainty=("不从关键词或旧对话推断学习方向或下一步。",),
             question=None,
         )
     if control.intent is ImmediateIntent.DIRECT_ANSWER:
         return DirectionDecision(
             state="unclear",
-            next_step="本轮先直接回答当前问题：不追问，也不安排练习或下一步。",
-            basis=("学习者当轮明确要求直接答案。",),
-            uncertainty=("本轮不追加教学推进或练习方向。",),
+            next_step="按【本次问题】中用户当前原话回应；教学方式由模型根据当前原话判断。",
+            basis=("用户当前原话以外的旧要求不作为本轮要求。",),
+            uncertainty=("不从关键词或旧对话推断学习方向或下一步。",),
             question=None,
         )
     asks_direction = asks_direction_for(situation)
