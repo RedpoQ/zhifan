@@ -6,8 +6,8 @@ commands, its transactions and every checkpoint write belong to
 it — the bundle a context preview and a run both project from — so this module
 is a thin adapter, not a second thread service:
 
-* ``get_thread_bundle(thread_id, *, db_path)`` is the agreed read interface
-  (agreed with the thread-service owner; see
+* ``get_thread_bundle(thread_id, *, db_path, now=None)`` is the agreed read
+  interface (agreed with the thread-service owner; see
   ``docs/architecture/STUDY_THREAD_AGENT_READ_CONTRACT.md``). It is pure: no
   model call, no write, no run.
 * The owner's typed error (``StudyThreadError(code, status)``, the same shape as
@@ -75,15 +75,21 @@ def reset_reader() -> None:
     configure_reader(None)
 
 
-def read_bundle(thread_id: str, *, db_path: Path | str) -> Mapping[str, object]:
-    """Read one thread bundle, mapping every failure onto an ``AgentError``."""
+def read_bundle(
+    thread_id: str, *, db_path: Path | str, now: str | None = None
+) -> Mapping[str, object]:
+    """Read one thread bundle, mapping every failure onto an ``AgentError``.
+
+    ``now`` is the frozen snapshot time the context resolves at, so the owner's
+    due projection is read at that instant instead of the wall clock.
+    """
 
     identifier = str(thread_id or "").strip()
     if not identifier:
         raise ThreadNotFound("没有指定学习线程。")
     reader = _READER or _default_reader
     try:
-        bundle = reader(identifier, db_path=db_path)
+        bundle = reader(identifier, db_path=db_path, now=now)
     except AgentError:
         raise
     except Exception as exc:  # noqa: BLE001 - the owner's codes are normalised below
@@ -96,7 +102,9 @@ def read_bundle(thread_id: str, *, db_path: Path | str) -> Mapping[str, object]:
     return bundle
 
 
-def _default_reader(thread_id: str, *, db_path: Path | str) -> Mapping[str, object]:
+def _default_reader(
+    thread_id: str, *, db_path: Path | str, now: str | None = None
+) -> Mapping[str, object]:
     """Call the thread owner's agreed read function (no write, no model)."""
 
     try:
@@ -115,7 +123,7 @@ def _default_reader(thread_id: str, *, db_path: Path | str) -> Mapping[str, obje
                 "expected": f"{THREAD_MODULE}.{BUNDLE_FUNCTION}",
             },
         )
-    return reader(thread_id, db_path=db_path)
+    return reader(thread_id, db_path=db_path, now=now)
 
 
 def _typed_failure(exc: Exception) -> AgentError:

@@ -1,0 +1,311 @@
+"""Protocol validation for the learning context a run/preview request carries.
+
+Only the wire shape lives here: bounded identifiers, the preview stamp keys the
+server echoes back, and the closed shape of a reading selection descriptor. The
+domain owners (``learning_context`` / ``selection_context``) still decide whether
+the selected goal, material, thread or selection actually exists and matches the
+server's text.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import datetime
+
+from fastapi import HTTPException
+
+
+@dataclass(frozen=True, slots=True)
+class LearningSelection:
+    """Identifiers plus the stamp a preview returned (never free text)."""
+
+    ids: dict[str, str]
+    stamp: dict[str, object]
+    global_scope: bool = False
+    selection: dict[str, object] | None = None
+
+
+_CONTEXT_ID_KEYS = (
+    ("goalId", "goal_id"),
+    ("documentId", "document_id"),
+    ("learningUnitId", "learning_unit_id"),
+    ("studyThreadId", "study_thread_id"),
+    ("noteId", "note_id"),
+    ("submissionObservationId", "submission_observation_id"),
+    ("submissionArtifactId", "submission_artifact_id"),
+)
+_STAMP_KEYS = (
+    "goalIntentVersionNo",
+    "contentRevisionId",
+    "materialFingerprint",
+    "materialSegmentIndex",
+    "materialSegmentCount",
+    "materialReadingFingerprint",
+    "contextFingerprint",
+    "submissionFingerprint",
+    "recalledIds",
+    "recallFingerprint",
+    "threadRevision",
+    "objectiveVersionId",
+    "noteRevision",
+    "noteFingerprint",
+    "selectionFingerprint",
+    "selectionDocumentId",
+    "selectionLearningUnitId",
+    "selectionRevisionId",
+    "selectionBlockId",
+    "snapshotAt",
+)
+SELECTION_KEYS = frozenset(
+    {
+        "documentId",
+        "learningUnitId",
+        "contentRevisionId",
+        "blockId",
+        "charStart",
+        "charEnd",
+        "quote",
+    }
+)
+
+
+def validation_failed(
+    message: str, details: dict[str, object] | None = None
+) -> HTTPException:
+    detail: dict[str, object] = {"code": "VALIDATION_FAILED", "message": message}
+    if details is not None:
+        detail["details"] = details
+    return HTTPException(status_code=422, detail=detail)
+
+
+def is_iso_timestamp(value: object) -> bool:
+    if not isinstance(value, str) or not value or len(value) > 64:
+        return False
+    try:
+        datetime.fromisoformat(value)
+    except ValueError:
+        return False
+    return True
+
+
+def _text_identifier(raw: Mapping[str, object], key: str, label: str) -> str:
+    value = raw.get(key)
+    if not isinstance(value, str) or not value.strip() or len(value) > 200:
+        raise validation_failed(f"{label}.{key} 必须是非空标识。")
+    return value.strip()
+
+
+def _context_selection(context: Mapping[str, object]) -> dict[str, object] | None:
+    raw = context.get("selection")
+    if raw is None:
+        return None
+    if not isinstance(raw, Mapping):
+        raise validation_failed("context.selection 必须是对象。")
+    unknown = sorted(str(key) for key in raw if key not in SELECTION_KEYS)
+    if unknown:
+        raise validation_failed(
+            "context.selection 只接受选段标识与原文，不接受其他字段。",
+            {"invalidFields": [f"selection.{key}" for key in unknown]},
+        )
+    parsed: dict[str, object] = {}
+    for key in ("documentId", "learningUnitId", "contentRevisionId", "blockId"):
+        parsed[key] = _text_identifier(raw, key, "context.selection")
+    quote = raw.get("quote")
+    if not isinstance(quote, str):
+        raise validation_failed("context.selection.quote 必须是文本。")
+    parsed["quote"] = quote
+    for key in ("charStart", "charEnd"):
+        if key in raw:
+            value = raw.get(key)
+            if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+                raise validation_failed(f"context.selection.{key} 必须是非负整数。")
+            parsed[key] = value
+    if ("charStart" in parsed) != ("charEnd" in parsed):
+        raise validation_failed("context.selection 的起止位置必须成对提供。")
+    return parsed
+
+
+def learning_selection(
+    context: Mapping[str, object] | None,
+) -> LearningSelection:
+    """Accept identifiers + stamp (+ one bounded selection descriptor) only."""
+
+    if not isinstance(context, Mapping) or not context:
+        return LearningSelection(ids={}, stamp={})
+    raw_scope = context.get("scope")
+    if raw_scope is not None and raw_scope != "global":
+        raise validation_failed("context.scope 只支持 global。")
+    global_scope = raw_scope == "global"
+    ids: dict[str, str] = {}
+    for wire_key, keyword in _CONTEXT_ID_KEYS:
+        value = context.get(wire_key)
+        if value is None:
+            continue
+        if not isinstance(value, str) or not value.strip() or len(value) > 200:
+            raise validation_failed(f"context.{wire_key} 必须是非空标识。")
+        ids[keyword] = value.strip()
+    selection = _context_selection(context)
+    if global_scope and (ids or selection is not None):
+        raise validation_failed(
+            "context.scope=global 不能同时携带目标、资料、线程或选段。"
+        )
+    if "document_id" in ids and "learning_unit_id" not in ids:
+        raise validation_failed(
+            "context.documentId 与 context.learningUnitId 必须成对提供。"
+        )
+    if context.get("submissionFingerprint") is not None and not ids:
+        raise validation_failed("作答引用缺少标识。")
+    stamp: dict[str, object] = {}
+    for key in _STAMP_KEYS:
+        if key in context:
+            stamp[key] = context.get(key)
+    if "goal_id" in ids:
+        stamp.setdefault("goalId", ids["goal_id"])
+    global_stamped = global_scope and (
+        stamp.get("snapshotAt") is not None
+        or stamp.get("contextFingerprint") is not None
+    )
+    if global_stamped:
+        snapshot_at = stamp.get("snapshotAt")
+        if snapshot_at is not None and not is_iso_timestamp(snapshot_at):
+            raise validation_failed(
+                "全局预览凭证的 snapshotAt 不是有效的时间戳。",
+                {"invalidFields": ["snapshotAt"]},
+            )
+        missing = [
+            key
+            for key in ("contextFingerprint", "snapshotAt")
+            if stamp.get(key) is None
+        ]
+        if missing:
+            raise validation_failed(
+                "全局学习上下文缺少预览凭证，请先查看将要发送的内容再发送。",
+                {"missingFields": missing},
+            )
+    if ids:
+        snapshot_at = stamp.get("snapshotAt")
+        if snapshot_at is not None and not is_iso_timestamp(snapshot_at):
+            raise validation_failed(
+                "预览凭证的 snapshotAt 不是有效的时间戳，"
+                "请重新查看将要发送的内容再发送。",
+                {"invalidFields": ["snapshotAt"]},
+            )
+        if stamp.get("contextFingerprint") is None or stamp.get("snapshotAt") is None:
+            missing = [
+                key
+                for key in ("contextFingerprint", "snapshotAt")
+                if stamp.get(key) is None
+            ]
+            raise validation_failed(
+                "选择的学习上下文缺少预览凭证，请先查看将要发送的内容再发送。",
+                {"missingFields": missing},
+            )
+    if selection is not None:
+        missing = [
+            key
+            for key in ("contextFingerprint", "selectionFingerprint")
+            if stamp.get(key) is None
+        ]
+        if missing:
+            raise validation_failed(
+                "选择的选段缺少预览凭证，请先查看将要发送的内容再发送。",
+                {"missingFields": missing},
+            )
+    if "document_id" in ids:
+        stamp.setdefault("documentId", ids["document_id"])
+        stamp.setdefault("learningUnitId", ids["learning_unit_id"])
+        missing = [
+            key
+            for key in ("contentRevisionId", "materialFingerprint")
+            if stamp.get(key) is None
+        ]
+        if missing:
+            raise validation_failed(
+                "选择的学习材料缺少预览凭证，请先查看将要发送的内容再发送。",
+                {"missingFields": missing},
+            )
+    if "goal_id" in ids and stamp.get("goalIntentVersionNo") is None:
+        raise validation_failed(
+            "选择的学习目标缺少意图版本，请先查看将要发送的内容再发送。",
+            {"missingFields": ["goalIntentVersionNo"]},
+        )
+    if "note_id" in ids and "study_thread_id" not in ids:
+        raise validation_failed(
+            "context.noteId 只能与 context.studyThreadId 一起使用。",
+            {"invalidFields": ["noteId"]},
+        )
+    if "study_thread_id" in ids:
+        stamp.setdefault("studyThreadId", ids["study_thread_id"])
+        if ids.get("note_id") is not None:
+            stamp.setdefault("noteId", ids["note_id"])
+        if stamp.get("threadRevision") is None:
+            raise validation_failed(
+                "选择的学习线程缺少预览凭证，请先查看将要发送的内容再发送。",
+                {"missingFields": ["threadRevision"]},
+            )
+    return LearningSelection(
+        ids=ids, stamp=stamp, global_scope=global_scope, selection=selection
+    )
+
+
+def selection_request_from_query(
+    *,
+    document_id: str | None,
+    learning_unit_id: str | None,
+    content_revision_id: str | None,
+    block_id: str | None,
+    char_start: int | None,
+    char_end: int | None,
+    quote: str | None,
+) -> dict[str, object] | None:
+    """Build the preview selection descriptor from its query parameters."""
+
+    values = {
+        "documentId": document_id,
+        "learningUnitId": learning_unit_id,
+        "contentRevisionId": content_revision_id,
+        "blockId": block_id,
+    }
+    if (
+        all(value is None for value in values.values())
+        and char_start is None
+        and char_end is None
+        and quote is None
+    ):
+        return None
+    missing = [key for key, value in values.items() if value is None]
+    if quote is None:
+        missing.append("quote")
+    if missing:
+        raise validation_failed(
+            "选段预览缺少必要字段。",
+            {"missingFields": missing},
+        )
+    if (char_start is None) != (char_end is None):
+        raise validation_failed("选段预览的起止位置必须成对提供。")
+    if (char_start is not None and char_start < 0) or (
+        char_end is not None and char_end < 0
+    ):
+        raise validation_failed("选段预览的起止位置必须是非负整数。")
+    selection: dict[str, object] = {
+        "documentId": str(document_id),
+        "learningUnitId": str(learning_unit_id),
+        "contentRevisionId": str(content_revision_id),
+        "blockId": str(block_id),
+        "quote": quote,
+    }
+    if char_start is not None and char_end is not None:
+        selection["charStart"] = char_start
+        selection["charEnd"] = char_end
+    return selection
+
+
+__all__ = [
+    "SELECTION_KEYS",
+    "LearningSelection",
+    "is_iso_timestamp",
+    "learning_selection",
+    "selection_request_from_query",
+    "validation_failed",
+]

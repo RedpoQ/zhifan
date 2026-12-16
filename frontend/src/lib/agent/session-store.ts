@@ -71,6 +71,7 @@ import {
   startCoachExplain as requestCoachExplain,
 } from '@/lib/clients/study-threads'
 import { openContent } from '@/lib/workspace/open-content'
+import type { ReadingSelectionRequest } from '@/lib/workspace/reading-selection'
 
 /** 本次构建没有接入 Agent 对话时唯一的一句话（空状态与运行错误共用，文案归 model-guidance）。 */
 export const RUNTIME_UNAVAILABLE_REASON = modelGuidance('no_runtime').detail
@@ -160,9 +161,15 @@ export type AgentContextSelection = {
   documentId: string | null
   learningUnitId: string | null
   studyThreadId?: string | null
+  /** The one reading selection confirmed in the workspace preview (#831). */
+  selection?: ReadingSelectionRequest | null
   /** 今天默认的全局学习导航范围：不绑定线程、目标或资料。 */
   scope?: 'global'
 }
+
+export type AskSelectionResult =
+  | { ok: true }
+  | { ok: false; message: string }
 
 export const EMPTY_CONTEXT_SELECTION: AgentContextSelection = {
   goalId: null,
@@ -313,6 +320,14 @@ export type AgentSessionStore = {
   refreshTranscript(): Promise<void>
   /** 用户改变学习上下文选择：重新预览（同一份解析函数，所见即所发）。 */
   setContext(selection: AgentContextSelection): Promise<void>
+  /**
+   * Send one question with a confirmed reading selection (#831).
+   *
+   * Previews the same selection through the server first (so the verified
+   * fragment and stamp are what the run echoes), then sends the question once.
+   * A refusal leaves the panel message and sends nothing.
+   */
+  askSelection(selection: ReadingSelectionRequest, input: string): Promise<AskSelectionResult>
   quoteSubmission(ref: SubmissionRef & { threadId: string }): Promise<void>
   removeSubmissionRef(): Promise<void>
   /** 绑定到指定学习线程及其专属对话与上下文预览。 */
@@ -524,7 +539,7 @@ function writeSessionMemory(memory: SessionMemory): void {
       JSON.stringify({
         conversationId: memory.conversationId,
         runId: memory.runId,
-        selection: { ...memory.selection, submissionRef: undefined },
+        selection: { ...memory.selection, submissionRef: undefined, selection: undefined },
       }),
     )
   } catch {
@@ -809,7 +824,8 @@ export function createAgentSessionStore(): AgentSessionStore {
         selection.documentId ||
         selection.learningUnitId ||
         selection.studyThreadId ||
-        selection.submissionRef,
+        selection.submissionRef ||
+        selection.selection,
     )
     if (!explicit) return selection
     const next = { ...selection }
@@ -1089,6 +1105,7 @@ export function createAgentSessionStore(): AgentSessionStore {
       selection.goalId ||
         (selection.documentId && selection.learningUnitId) ||
         selection.studyThreadId ||
+        selection.selection ||
         selection.scope === 'global',
     )
     if (!hasSelection) {
@@ -1109,6 +1126,7 @@ export function createAgentSessionStore(): AgentSessionStore {
           learningUnitId: selection.learningUnitId,
           ...(selection.studyThreadId ? { studyThreadId: selection.studyThreadId } : {}),
           ...(selection.scope === 'global' ? { scope: selection.scope } : {}),
+          ...(selection.selection ? { selection: selection.selection } : {}),
           ...selection.submissionRef,
         },
         controller.signal,
@@ -1168,6 +1186,18 @@ export function createAgentSessionStore(): AgentSessionStore {
       payload.learningUnitId = selection.learningUnitId
     }
     if (selection.studyThreadId) payload.studyThreadId = selection.studyThreadId
+    if (selection.selection) {
+      const picked = selection.selection
+      payload.selection = {
+        documentId: picked.documentId,
+        learningUnitId: picked.learningUnitId,
+        contentRevisionId: picked.contentRevisionId,
+        blockId: picked.blockId,
+        charStart: picked.charStart,
+        charEnd: picked.charEnd,
+        quote: picked.quote,
+      }
+    }
     for (const [key, value] of Object.entries(preview.stamp ?? {})) {
       if (value !== null && value !== undefined) payload[key] = value
     }
@@ -1191,7 +1221,8 @@ export function createAgentSessionStore(): AgentSessionStore {
       const wantsContext = Boolean(
         selection.goalId ||
           (selection.documentId && selection.learningUnitId) ||
-          selection.studyThreadId,
+          selection.studyThreadId ||
+          selection.selection,
       )
       return wantsContext && !preview
     }
@@ -1228,8 +1259,12 @@ export function createAgentSessionStore(): AgentSessionStore {
       // 面板已关闭（或整仓重置）：结果一律丢弃，不创建 tracker（W-1）。
       if (ticket !== generation) return false
       patch({ conversationId: run.conversationId, blockedRunId: null })
-      if (state.context.selection.submissionRef) {
-        void runPreview({ ...state.context.selection, submissionRef: undefined })
+      if (state.context.selection.submissionRef || state.context.selection.selection) {
+        void runPreview({
+          ...state.context.selection,
+          submissionRef: undefined,
+          selection: undefined,
+        })
       }
       // 第一条 run 建出对话后，这次会话的即时选择才落到「这个对话」名下：
       // 在这之前没有可归属的作用域，写盘只会变成一个全局默认值。
@@ -1784,6 +1819,27 @@ export function createAgentSessionStore(): AgentSessionStore {
 
     async setContext(selection) {
       await runPreview(selection)
+    },
+
+    async askSelection(selection, input) {
+      if (state.sending || runBlocksSending(state.run)) {
+        return {
+          ok: false,
+          message: '教练还在回复上一条：等它完成，或先点“停止”再发送。',
+        }
+      }
+      const trimmed = input.trim()
+      if (!trimmed) return { ok: false, message: '请输入要问教练的话。' }
+      await runPreview({ ...state.context.selection, selection })
+      if (state.context.error) return { ok: false, message: state.context.error }
+      if (!state.context.preview?.selection) {
+        return { ok: false, message: '未能确认这段选段，请重新选择后再试。' }
+      }
+      const accepted = await sendRun(trimmed)
+      if (!accepted) {
+        return { ok: false, message: state.error ?? '这次提问没有发送，请稍后再试。' }
+      }
+      return { ok: true }
     },
 
     async enterGlobalScope() {

@@ -214,7 +214,7 @@ class _OwnerError(ValueError):
 class _ThreadOwner:
     """Deterministic stand-in for ``study_thread_service.get_thread_bundle``."""
 
-    def __call__(self, thread_id: str, *, db_path: Path | str) -> dict:
+    def __call__(self, thread_id: str, *, db_path: Path | str, now: str | None = None) -> dict:
         if thread_id != THREAD_ID:
             raise _OwnerError("RESOURCE_NOT_FOUND", "学习线程不存在。", 404)
         source = {
