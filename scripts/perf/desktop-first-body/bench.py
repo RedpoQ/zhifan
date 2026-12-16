@@ -853,7 +853,7 @@ def run_stage(
         windows_result = client.run(["windows", "--json"], timeout=15)
         stage_info["windows"] = windows_result.stdout.strip()
         stage_info["windowsExit"] = windows_result.returncode
-        proxy_offset = len(proxy_rows_all)
+        stage_proxy_cursor = 0
         for run_index, group in enumerate(("cold", "warm")):
             marker = now_stamps()
             prompt_json = json.dumps(SESSION_PROMPT, ensure_ascii=False)
@@ -910,9 +910,10 @@ def run_stage(
             )
             write_json(stage / "traces" / f"{group}-final-text.json", final_text)
             ended = now_stamps()
-            proxy_rows = read_jsonl(proxy_log)[proxy_offset:]
+            stage_proxy_rows = read_jsonl(proxy_log)
+            proxy_rows = stage_proxy_rows[stage_proxy_cursor:]
+            stage_proxy_cursor = len(stage_proxy_rows)
             proxy_rows_all.extend(proxy_rows)
-            proxy_offset += len(proxy_rows)
             trace_path.write_text(json.dumps(trace, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
             diagnostics_path = stage / "xdg_config" / "知返" / "logs" / "zhifan-desktop.log"
             diagnostics = parse_diagnostics(diagnostics_path)
