@@ -198,7 +198,7 @@ revision sidecar 构成存储。Windows Desktop 是主要交付形态，当前�
 | 静态资源路径未校验目录归属 | [main.py](../backend/app/main.py) 中 SPA fallback 直接拼接路径；请求级风险尚未复现 | A03 |
 | 主线服务健康探测只判断成功状态 | [宿主](../desktop/service_stubs_worker.go)；PR #69 已有未合并身份校验候选，版本仅作诊断，Windows 验收待收口 | A04 / Issue #11，复用现有候选 |
 | 上传同步解析阻塞异步处理；全量读取后限制大小 | [documents.py](../backend/app/api/documents.py)；未进行慢资料耗时测量 | A05 |
-| 0.1 备份恢复显式禁用 | `POST /api/backups/{snapshot_id}/restore` 与 service 入口以 `BACKUP_RESTORE_DISABLED` 拒绝；并发写入互斥、跨数据根路径重写及 journal/启动恢复尚未验证安全。设置页已接创建、列出与逐项核对（`frontend/src/components/settings/BackupsCard.tsx:18-30,254-256`），但没有恢复控件。 | A06（恢复安全待独立修复与验收） |
+| 应用内备份恢复已打开（#713） | `POST /api/backups/{snapshot_id}/restore` 可用了：显式确认、维护锁与写入互斥、恢复前完整性/版本校验、失败回滚，跨数据根恢复会重写 `documents.file_path`。设置页提供逐行「恢复」+ 二次确认（`frontend/src/components/settings/BackupsCard.tsx`）。离线 CLI 恢复（`backup_offline_service`）仍保留 #837 披露的跨根路径限制；安装版真机 L3 验收未完成。 | 待 Windows 安装版 L3 验收（A15） |
 | 历史列表规模成本 | [list_history](../backend/app/services/recall_service.py) 全量列表逐项读取详情；未做性能测试 | B01 |
 | 启动台已移除；启动失败重试与诊断入口在启动门与设置页 | [AppStartupGate](../frontend/src/components/desktop/AppStartupGate.tsx)、[诊断](../frontend/src/components/settings/LocalServiceDiagnostics.tsx)；Windows 候选验收仍未收口 | A10（已落地，待验收） |
 | 完整真实 AI 与 Windows 候选证据待收口 | 第 3 节的部分通过不能补齐 PRD 全部条件 | A08/A09 |

@@ -2,13 +2,14 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { createRun } from '@/lib/clients/agent'
 import { generateUnitExplanation } from '@/lib/clients/artifacts'
-import { createBackup } from '@/lib/clients/backups'
+import { createBackup, restoreBackup } from '@/lib/clients/backups'
 import { generatePracticePack } from '@/lib/clients/study-threads'
 import { generateLearningUnits, generateQuestions, reprocessDocument } from '@/lib/api'
 import { MODEL_ACTION_BUDGETS } from '@/lib/model-budgets.generated'
 import {
   AGENT_RUN_START_TIMEOUT_MS,
   BACKUP_CREATE_TIMEOUT_MS,
+  BACKUP_RESTORE_TIMEOUT_MS,
   DOCUMENT_REPROCESS_TIMEOUT_MS,
   EXPLAINER_GENERATION_TIMEOUT_MS,
   LEARNING_UNIT_GENERATION_TIMEOUT_MS,
@@ -110,9 +111,9 @@ describe('慢路由的等待上限', () => {
 })
 
 /**
- * #538：三条不调用模型的本地长活（重解析 / 生成学习单元 / 建备份）原先都在吃 60 s
- * 传输兜底——前端先判死，后端还在写。这里钉两件事：调用点真的把窗口发出去了，以及
- * 窗口不低于兜底、备份窗口覆盖「整库复制」所以比另两条大。
+ * #538：不调用模型的本地长活（重解析 / 生成学习单元 / 建备份 / #713 恢复备份）原先都在吃
+ * 60 s 传输兜底——前端先判死，后端还在写。这里钉两件事：调用点真的把窗口发出去了，以及
+ * 窗口不低于兜底、备份/恢复窗口覆盖「整库复制」所以比另两条大。
  */
 describe('非模型长活的等待上限', () => {
   it('重新解析资料带上自己的窗口', async () => {
@@ -132,12 +133,22 @@ describe('非模型长活的等待上限', () => {
     expect(sentTimeout()).toBe(BACKUP_CREATE_TIMEOUT_MS)
   })
 
+  it('恢复备份带上自己的窗口', async () => {
+    // 恢复的响应同样要能解出 snapshotId，并显式确认覆盖当前数据。
+    transport.send.mockResolvedValue(respond({ snapshotId: 'snap-1' }))
+    await restoreBackup('snap-1')
+    expect(sentTimeout()).toBe(BACKUP_RESTORE_TIMEOUT_MS)
+  })
+
   it('三个窗口都不低于 60 s 兜底，备份窗口比另两条大', () => {
     expect(DOCUMENT_REPROCESS_TIMEOUT_MS).toBeGreaterThanOrEqual(HTTP_DEFAULT_TIMEOUT_MS)
     expect(LEARNING_UNIT_GENERATION_TIMEOUT_MS).toBeGreaterThanOrEqual(HTTP_DEFAULT_TIMEOUT_MS)
     expect(BACKUP_CREATE_TIMEOUT_MS).toBeGreaterThanOrEqual(HTTP_DEFAULT_TIMEOUT_MS)
-    // 备份复制的是整个数据根，不是一份资料：窗口必须比另两条都大（#538）。
+    expect(BACKUP_RESTORE_TIMEOUT_MS).toBeGreaterThanOrEqual(HTTP_DEFAULT_TIMEOUT_MS)
+    // 备份/恢复复制的是整个数据根，不是一份资料：窗口必须比另两条都大（#538）。
     expect(BACKUP_CREATE_TIMEOUT_MS).toBeGreaterThan(DOCUMENT_REPROCESS_TIMEOUT_MS)
     expect(BACKUP_CREATE_TIMEOUT_MS).toBeGreaterThan(LEARNING_UNIT_GENERATION_TIMEOUT_MS)
+    expect(BACKUP_RESTORE_TIMEOUT_MS).toBeGreaterThan(DOCUMENT_REPROCESS_TIMEOUT_MS)
+    expect(BACKUP_RESTORE_TIMEOUT_MS).toBeGreaterThan(LEARNING_UNIT_GENERATION_TIMEOUT_MS)
   })
 })

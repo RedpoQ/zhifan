@@ -21,6 +21,12 @@ This module is the one place that signal lives:
   ``connection.commit()`` and the implicit one from ``with connection:`` — read
   the flag before they commit.
 
+A second invariant rides the same connection: a write may not overlap the data
+root's maintenance window (`app/storage/write_gate.py`). The maintenance thread
+owns that gate exclusively; every other writable connection checks it before it
+opens, before a statement starts and before it commits, so a restore cannot
+return success to a write it then overwrites.
+
 Two limits are deliberate, and they are the contract, not an implementation
 shortcut:
 
@@ -42,6 +48,8 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any
+
+from . import write_gate
 
 
 class WriteAbandoned(RuntimeError):
@@ -108,26 +116,55 @@ class WriteGuardedConnection(sqlite3.Connection):
     """A writable connection whose commit honors the call's abandon flag.
 
     Built by ``app/storage/database.py::get_connection`` through
-    ``sqlite3.connect(..., factory=...)``, so it covers both commit channels:
-    an explicit ``connection.commit()`` that services own themselves, and the
+    ``sqlite3.connect(..., factory=...)``, so it covers both commit channels: an
+    explicit ``connection.commit()`` that services own themselves, and the
     implicit commit of ``with connection:``. Everything else is a plain
     ``sqlite3.Connection``.
 
     ``_settled_changes`` is what makes "uncommitted" mean *this* transaction
     rather than the connection's lifetime: a handler that committed one row and
     then reads in a second transaction must not be refused for the row that is
-    already on disk.
+    already on disk. ``_write_gate`` is this connection's maintenance gate; it
+    refuses statements and commits inside a restore window and commits through a
+    connection whose database file a restore has already replaced.
     """
 
     _settled_changes: int
+    _write_gate: write_gate.ConnectionGate | None = None
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self._settled_changes = 0
+        self._write_gate = None
+
+    def bind_write_gate(self, gate: write_gate.ConnectionGate) -> None:
+        self._write_gate = gate
+
+    def execute(self, sql: str, parameters: Any = (), /) -> sqlite3.Cursor:
+        if self._write_gate is not None:
+            self._write_gate.refuse_if_closed()
+        return super().execute(sql, parameters)
+
+    def executemany(self, sql: str, parameters: Any, /) -> sqlite3.Cursor:
+        if self._write_gate is not None:
+            self._write_gate.refuse_if_closed()
+        return super().executemany(sql, parameters)
+
+    def executescript(self, sql_script: str, /) -> sqlite3.Cursor:
+        gate = self._write_gate
+        if gate is None:
+            return super().executescript(sql_script)
+        with write_gate.commit_window(gate):
+            return super().executescript(sql_script)
 
     def commit(self) -> None:
         refuse_abandoned_write(self._uncommitted_rows())
-        super().commit()
+        gate = self._write_gate
+        if gate is not None and self.in_transaction:
+            with write_gate.commit_window(gate):
+                super().commit()
+        else:
+            super().commit()
         self._settled_changes = self.total_changes
 
     def rollback(self) -> None:
@@ -135,13 +172,15 @@ class WriteGuardedConnection(sqlite3.Connection):
         self._settled_changes = self.total_changes
 
     def __exit__(self, exc_type, exc, tb):  # noqa: ANN001 - sqlite3 signature
+        gate = self._write_gate
         try:
             if exc_type is None:
                 refuse_abandoned_write(self._uncommitted_rows())
+                if gate is not None and self.in_transaction:
+                    with write_gate.commit_window(gate):
+                        return super().__exit__(exc_type, exc, tb)
             return super().__exit__(exc_type, exc, tb)
-        except WriteAbandoned:
-            # Roll back here rather than at close: the uncommitted write must
-            # not stay pending for whatever the caller does next.
+        except (WriteAbandoned, write_gate.WriteRefused):
             super().rollback()
             raise
         finally:

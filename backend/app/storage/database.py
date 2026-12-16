@@ -12,7 +12,7 @@ from pathlib import Path
 from queue import Empty, Queue
 from threading import Thread
 
-from . import migrations, wal_conversion, write_scope
+from . import migrations, wal_conversion, write_gate, write_scope
 from .data_root import (
     deduplicate_roots,
     infer_data_dir_from_db_path,
@@ -304,7 +304,9 @@ BUSY_TIMEOUT_SECONDS = 5.0
 def get_connection(db_path: Path | None = None, *, create: bool = True) -> sqlite3.Connection:
     target_path = Path(db_path) if db_path is not None else get_default_database_path()
     database = target_path if create else target_path.resolve().as_uri() + "?mode=rw"
+    gate = write_gate.connection_gate(target_path)
     connection = sqlite3.connect(database, uri=not create, timeout=BUSY_TIMEOUT_SECONDS, factory=write_scope.WriteGuardedConnection)
+    connection.bind_write_gate(gate)
     try:
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA foreign_keys = ON;")
@@ -320,9 +322,8 @@ def get_readonly_connection(db_path: Path | str | None = None, *, immutable: boo
 
     A missing file is an error (``sqlite3.OperationalError``) instead of an
     implicitly created empty database. This function issues no statement at all:
-    a ``mode=ro`` connection must not try the PRAGMAs a writable one is allowed
-    (it inherits the file's journal mode), and the read path's authorizer denies
-    everything except reads.
+    a ``mode=ro`` connection inherits the file's journal mode, and the read path's
+    authorizer denies everything except reads.
 
     ``immutable=True`` is for **artifacts only**: #421 made the live file WAL, so
     ``mode=ro`` needs ``-wal``/``-shm``; never pass it for the live root.
@@ -775,9 +776,8 @@ def _run_migration_step(
     """Recheck the ledger under the write lock, then apply and record a missing step.
 
     The step must not commit (``executescript`` does) - a step that ends the
-    transaction is treated as a failure rather than silently losing atomicity.
-    ``PRAGMA foreign_key_check`` runs before the ledger row is written, so a
-    step that breaks references is rolled back and never recorded as applied.
+    transaction is treated as a failure, and ``PRAGMA foreign_key_check`` runs before
+    the ledger row is written, so a step that breaks references is rolled back.
     """
     connection.execute("BEGIN IMMEDIATE")
     try:

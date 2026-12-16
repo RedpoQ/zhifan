@@ -14,10 +14,17 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel
 
 from app.services import backup_service as service
 
 router = APIRouter(tags=["backups"])
+
+
+class RestoreRequest(BaseModel):
+    """Explicit confirmation to overwrite the live data root with a snapshot."""
+
+    confirm: bool = False
 
 
 def _call(fn, *args, **kwargs) -> Any:
@@ -46,11 +53,6 @@ def inspect_backup(snapshot_id: str):
 
 
 @router.post("/backups/{snapshot_id}/restore")
-def restore_backup(snapshot_id: str):
-    raise HTTPException(
-        status_code=service.RESTORE_DISABLED_STATUS,
-        detail={
-            "code": service.RESTORE_DISABLED_CODE,
-            "message": service.RESTORE_DISABLED_MESSAGE,
-        },
-    )
+def restore_backup(snapshot_id: str, payload: RestoreRequest | None = None):
+    confirm = bool(payload.confirm) if payload is not None else False
+    return _call(service.restore_backup, snapshot_id, confirm=confirm)

@@ -1,15 +1,15 @@
 /**
- * 备份 HTTP client：创建 / 列出 / 查看（只读 + 一个显式写动作）。
+ * 备份 HTTP client：创建 / 列出 / 查看 / 恢复（两个显式写动作 + 两个只读）。
  *
  * 契约来源（后端已注册且已测，`backend/app/api/backups.py`）：
- * - `POST /api/backups` → `create_backup` 的响应（`backup_service.py:561`）
- * - `GET /api/backups` → `list_backups` 的响应（`backup_service.py:625`）
- * - `GET /api/backups/{snapshotId}` → `inspect_backup` 的响应（`backup_service.py:816`）
+ * - `POST /api/backups` → `create_backup` 的响应
+ * - `GET /api/backups` → `list_backups` 的响应
+ * - `GET /api/backups/{snapshotId}` → `inspect_backup` 的响应
+ * - `POST /api/backups/{snapshotId}/restore` → `restore_backup` 的响应（#713 打开）
  *
- * **没有恢复函数，也不应该加**：`POST /api/backups/{id}/restore` 在用户可见边界恒返回
- * `501 BACKUP_RESTORE_DISABLED`（`backup_service.py:101-103`），原因是 A06
- * （`docs/CURRENT_PRODUCT_SCOPE.md:156`：并发互斥、跨数据根重写、journal/启动恢复未验证）。
- * 前端在这一片只做「创建 / 列出 / 查看」，接入恢复要等 A06 收口，不是补一个按钮。
+ * 恢复会覆盖当前数据：请求体必须带 `confirm: true`，组件只在用户点击「确认恢复」后
+ * 才调用 `restoreBackup`，不做后台静默恢复。后端缺确认返回 400 `BACKUP_CONFIRM_REQUIRED`；
+ * 有写入进程时返回 409 `BACKUP_WRITER_ACTIVE`；数据根被别的维护操作占用时 409 `BACKUP_BUSY`。
  *
  * 边界（`docs/ARCHITECTURE_CONTRACT.md` §2.2）：只经 `lib/transport.ts` 的
  * `getTransport()`；页面与组件不 `fetch`，也不 import `lib/api.ts`。
@@ -22,7 +22,7 @@
  * 说话，不按码值分支。加码表属于后端契约变更，会让这份前端投影再次漂移。
  */
 
-import { BACKUP_CREATE_TIMEOUT_MS } from '@/lib/request-timeouts'
+import { BACKUP_CREATE_TIMEOUT_MS, BACKUP_RESTORE_TIMEOUT_MS } from '@/lib/request-timeouts'
 import { getTransport, type TransportResponse } from '@/lib/transport'
 
 /** `problems[]` 的一项：问题码 + 该码携带的事实。 */
@@ -95,6 +95,21 @@ export type BackupDetail = {
   verified: boolean
   problems: BackupProblem[]
   rejectedLinks: BackupRejectedLink[]
+}
+
+/** `POST /api/backups/{snapshotId}/restore` 的响应：刚恢复完成的那个快照。 */
+export type RestoredBackup = {
+  snapshotId: string
+  restoredFrom: string | null
+  /** 恢复后的资料行数。 */
+  documents: number | null
+  schemaVersions: string[]
+  /** 跑完启动迁移后的账本版本。 */
+  migratedTo: string[]
+  /** 跨数据根恢复时按目标数据根重写的 `documents.file_path` 行数。 */
+  rebasedDocumentPaths: number | null
+  verified: boolean
+  problems: BackupProblem[]
 }
 
 /** 领域错误：`code` 是后端码（不认识的也原样保留），`status` 是 HTTP 状态。 */
@@ -288,6 +303,21 @@ function decodeDetail(value: unknown): BackupDetail {
   }
 }
 
+function decodeRestored(value: unknown): RestoredBackup {
+  const record = asRecord(value)
+  if (!record) throw invalidResponse()
+  return {
+    snapshotId: requireSnapshotId(record.snapshotId),
+    restoredFrom: optionalString(record.restoredFrom),
+    documents: optionalCount(record.documents),
+    schemaVersions: stringList(record.schemaVersions),
+    migratedTo: stringList(record.migratedTo),
+    rebasedDocumentPaths: optionalCount(record.rebasedDocumentPaths),
+    verified: record.verified === true,
+    problems: decodeProblemList(record.problems),
+  }
+}
+
 export function backupPath(snapshotId: string): string {
   return `/api/backups/${encodeURIComponent(snapshotId)}`
 }
@@ -315,4 +345,21 @@ export async function getBackup(snapshotId: string): Promise<BackupDetail> {
   const response = await getTransport().send({ method: 'GET', path: backupPath(snapshotId) })
   if (!isSuccess(response.status)) throw readError(response)
   return decodeDetail(parseBody(response))
+}
+
+/**
+ * 从本机备份恢复。**只在用户点击「确认恢复」后调用**：它会覆盖当前学习数据与资料。
+ *
+ * 恢复是独占写动作（后端在数据根持有维护锁并拒绝活跃写入），所以带自己的等待窗口；
+ * 失败不自动重试，由界面显示后端的原因。
+ */
+export async function restoreBackup(snapshotId: string): Promise<RestoredBackup> {
+  const response = await getTransport().send({
+    method: 'POST',
+    path: `${backupPath(snapshotId)}/restore`,
+    json: { confirm: true },
+    timeoutMs: BACKUP_RESTORE_TIMEOUT_MS,
+  })
+  if (!isSuccess(response.status)) throw readError(response)
+  return decodeRestored(parseBody(response))
 }

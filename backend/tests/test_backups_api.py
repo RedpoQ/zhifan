@@ -11,6 +11,8 @@ to keep merges small), so these tests go through the real `app.main:app`.
 from __future__ import annotations
 
 import errno
+import hashlib
+import json
 import shutil
 import sqlite3
 from pathlib import Path
@@ -71,7 +73,7 @@ def test_create_list_and_inspect_through_the_api(
     assert inspected.json()["documents"] == 1
 
 
-def test_restore_is_disabled_with_or_without_confirmation(
+def test_restore_requires_explicit_confirmation_and_restores_when_confirmed(
     client: tuple[TestClient, Path, Path],
 ) -> None:
     api, _db_path, data_root = client
@@ -79,16 +81,24 @@ def test_restore_is_disabled_with_or_without_confirmation(
     source = data_root / "documents" / "doc_1" / "source.pdf"
     source.write_bytes(b"live-v2")
 
-    for payload in ({"confirm": False}, {"confirm": True}):
-        response = api.post(f"/api/backups/{snapshot_id}/restore", json=payload)
-        assert response.status_code == 501, response.text
+    for payload in (None, {"confirm": False}):
+        response = (
+            api.post(f"/api/backups/{snapshot_id}/restore")
+            if payload is None
+            else api.post(f"/api/backups/{snapshot_id}/restore", json=payload)
+        )
+        assert response.status_code == 400, response.text
         detail = response.json()["detail"]
-        assert detail["code"] == "BACKUP_RESTORE_DISABLED"
-        assert "并发写入" in detail["message"]
-        assert "跨数据根路径" in detail["message"]
-        assert "journal/启动恢复" in detail["message"]
-        assert "创建、校验和列出备份" in detail["message"]
+        assert detail["code"] == "BACKUP_CONFIRM_REQUIRED"
+        assert "覆盖当前数据" in detail["message"]
         assert source.read_bytes() == b"live-v2"
+
+    restored = api.post(f"/api/backups/{snapshot_id}/restore", json={"confirm": True})
+    assert restored.status_code == 200, restored.text
+    body = restored.json()
+    assert body["snapshotId"] == snapshot_id
+    assert body["documents"] == 1
+    assert source.read_bytes() == b"v1"
 
 
 def test_unknown_and_invalid_snapshot_ids_are_mapped(
@@ -170,10 +180,10 @@ def test_a_snapshot_with_foreign_key_violations_is_refused(
 
     response = api.post(f"/api/backups/{snapshot_id}/restore", json={"confirm": True})
 
-    assert response.status_code == 501, response.text
+    assert response.status_code == 422, response.text
     detail = response.json()["detail"]
-    assert detail["code"] == "BACKUP_RESTORE_DISABLED"
-    assert "未验证安全" in detail["message"]
+    assert detail["code"] == "BACKUP_FOREIGN_KEYS"
+    assert detail["details"]["violations"] == 1
     assert source.read_bytes() == b"live-now"
 
 
@@ -194,7 +204,7 @@ def test_a_full_disk_is_reported_with_a_code(
     assert response.json()["detail"]["code"] == "BACKUP_NO_SPACE"
 
 
-def test_restore_api_refuses_before_any_file_copy(
+def test_restore_api_refuses_without_confirmation_before_any_file_copy(
     client: tuple[TestClient, Path, Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     api, _db_path, data_root = client
@@ -210,9 +220,128 @@ def test_restore_api_refuses_before_any_file_copy(
 
     monkeypatch.setattr(shutil, "copy2", full)
 
-    response = api.post(f"/api/backups/{snapshot_id}/restore", json={"confirm": True})
+    response = api.post(f"/api/backups/{snapshot_id}/restore", json={"confirm": False})
 
-    assert response.status_code == 501
-    assert response.json()["detail"]["code"] == "BACKUP_RESTORE_DISABLED"
+    assert response.status_code == 400
+    assert response.json()["detail"]["code"] == "BACKUP_CONFIRM_REQUIRED"
     assert calls == 0
     assert source.read_bytes() == b"v2"
+
+
+def test_a_full_disk_during_restore_is_reported_with_a_code(
+    client: tuple[TestClient, Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    api, _db_path, data_root = client
+    snapshot_id = api.post("/api/backups").json()["snapshotId"]
+    source = data_root / "documents" / "doc_1" / "source.pdf"
+    source.write_bytes(b"v2")
+
+    def full(*args, **kwargs):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(shutil, "copy2", full)
+
+    response = api.post(f"/api/backups/{snapshot_id}/restore", json={"confirm": True})
+
+    assert response.status_code == 507
+    assert response.json()["detail"]["code"] == "BACKUP_NO_SPACE"
+    assert source.read_bytes() == b"v2"
+
+
+def test_restore_while_a_writer_holds_the_database_is_refused(
+    client: tuple[TestClient, Path, Path],
+) -> None:
+    api, db_path, data_root = client
+    snapshot_id = api.post("/api/backups").json()["snapshotId"]
+    source = data_root / "documents" / "doc_1" / "source.pdf"
+    source.write_bytes(b"v2")
+
+    writer = sqlite3.connect(f"{db_path.resolve().as_uri()}?mode=rw", uri=True, isolation_level=None)
+    writer.execute("BEGIN IMMEDIATE;")
+    try:
+        response = api.post(f"/api/backups/{snapshot_id}/restore", json={"confirm": True})
+    finally:
+        writer.execute("ROLLBACK;")
+        writer.close()
+
+    assert response.status_code == 409, response.text
+    detail = response.json()["detail"]
+    assert detail["code"] == "BACKUP_WRITER_ACTIVE"
+    assert "写入进程" in detail["message"]
+    assert source.read_bytes() == b"v2"
+
+
+def test_a_snapshot_missing_a_source_file_is_refused_and_changes_nothing(
+    client: tuple[TestClient, Path, Path],
+) -> None:
+    api, db_path, data_root = client
+    source = data_root / "documents" / "doc_1" / "source.pdf"
+    source.unlink()
+    snapshot_id = api.post("/api/backups").json()["snapshotId"]
+    source.write_bytes(b"live-again")
+    before = checkpointed_bytes(db_path)
+
+    response = api.post(f"/api/backups/{snapshot_id}/restore", json={"confirm": True})
+
+    assert response.status_code == 422, response.text
+    detail = response.json()["detail"]
+    assert detail["code"] == "BACKUP_UNVERIFIED"
+    assert {
+        "code": "BACKUP_MISSING_SOURCE",
+        "path": "documents/doc_1/source.pdf",
+    } in detail["details"]["problems"]
+    assert checkpointed_bytes(db_path) == before
+    assert source.read_bytes() == b"live-again"
+
+
+def test_a_drifted_artifact_is_refused_and_changes_nothing(
+    client: tuple[TestClient, Path, Path],
+) -> None:
+    api, db_path, data_root = client
+    snapshot_id = api.post("/api/backups").json()["snapshotId"]
+    artifact = data_root / "backups" / snapshot_id
+    manifest_path = artifact / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    target = "documents/doc_1/source.pdf"
+    payload = b"a-different-moment"
+    (artifact / target).write_bytes(payload)
+    for entry in manifest["files"]:
+        if entry["path"] == target:
+            entry["bytes"] = len(payload)
+            entry["sha256"] = hashlib.sha256(payload).hexdigest()
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    source = data_root / "documents" / "doc_1" / "source.pdf"
+    source.write_bytes(b"live-now")
+    before = checkpointed_bytes(db_path)
+
+    response = api.post(f"/api/backups/{snapshot_id}/restore", json={"confirm": True})
+
+    assert response.status_code == 422, response.text
+    detail = response.json()["detail"]
+    assert detail["code"] == "BACKUP_UNVERIFIED"
+    assert {"code": "BACKUP_DRIFT", "path": target} in detail["details"]["problems"]
+    assert checkpointed_bytes(db_path) == before
+    assert source.read_bytes() == b"live-now"
+
+
+def test_an_artifact_without_a_recorded_data_root_is_refused(
+    client: tuple[TestClient, Path, Path],
+) -> None:
+    api, db_path, data_root = client
+    snapshot_id = api.post("/api/backups").json()["snapshotId"]
+    manifest_path = data_root / "backups" / snapshot_id / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest.pop("dataRoot")
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    source = data_root / "documents" / "doc_1" / "source.pdf"
+    source.write_bytes(b"live-now")
+    before = checkpointed_bytes(db_path)
+
+    response = api.post(f"/api/backups/{snapshot_id}/restore", json={"confirm": True})
+
+    assert response.status_code == 422, response.text
+    detail = response.json()["detail"]
+    assert detail["code"] == "BACKUP_UNVERIFIED"
+    assert {"code": "BACKUP_UNKNOWN_DATA_ROOT"} in detail["details"]["problems"]
+    assert checkpointed_bytes(db_path) == before
+    assert source.read_bytes() == b"live-now"
