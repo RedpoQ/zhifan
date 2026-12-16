@@ -828,14 +828,33 @@ def run_stage(
             "if (!document.querySelector('#agent-dock')?.innerText?.includes('给教练的消息') && visible) visible.click();\n"
             "return JSON.stringify({ready: true, clicked: !!visible});\n"
         )
-        client.eval(open_panel)
-        client.wait_until(
-            "composer-ready",
+        composer_script = (
             "const ta = document.querySelector('#agent-input');\n"
-            "const ready = !!ta && !document.querySelector('[data-testid=agent-runtime-unavailable]') && !document.querySelector('[data-testid=agent-unconfigured]');\n"
-            "return JSON.stringify({ready, hasInput: !!ta});\n",
-            timeout=20,
+            "const loading = document.querySelector('[data-testid=agent-context-loading]');\n"
+            "const blocked = document.querySelector('[data-testid=agent-runtime-unavailable]') || document.querySelector('[data-testid=agent-unconfigured]');\n"
+            "const ready = !!ta && !loading && !blocked;\n"
+            "return JSON.stringify({ready, hasInput: !!ta, loading: !!loading, blocked: !!blocked});\n"
         )
+        composed = False
+        for compose_attempt in range(2):
+            client.eval(open_panel)
+            try:
+                client.wait_until("composer-ready", composer_script, timeout=3)
+                composed = True
+                break
+            except RuntimeError as exc:
+                actions.append(
+                    "composer_retry",
+                    {"pair": pair_index, "attempt": compose_attempt, "error": str(exc)},
+                )
+                client.eval(
+                    "const close = document.querySelector('button[aria-label=\"关闭教练\"]');\n"
+                    "if (close) close.click();\n"
+                    "return JSON.stringify({ready: true, closed: !!close});\n"
+                )
+                time.sleep(0.25)
+        if not composed:
+            raise RuntimeError("agent composer context preview did not settle")
         observer_source = OBSERVER_PATH.read_text(encoding="utf-8")
         install_script = (
             "window.__zhifanFirstBodyAutoInstall = true;\n"
