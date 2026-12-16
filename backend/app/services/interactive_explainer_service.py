@@ -1346,10 +1346,9 @@ def _generate_and_store(
     demo = data["demo"]
     generic = data.get("generic")
     demo_shape = data["demoShape"]
-    visual = bool(steps) or demo is not None or generic is not None
-    if not visual or complexity != COMPLEXITY_INTERACTIVE:
-        complexity = complexity if visual else COMPLEXITY_STATIC
-        # static_card rows record the steps shape a reader projects.
+    renderable = bool(steps) or demo is not None or generic is not None
+    if not renderable or complexity != COMPLEXITY_INTERACTIVE:
+        complexity = complexity if renderable else COMPLEXITY_STATIC
         demo_shape = DEMO_SHAPE_STEPS
     demo_fallback_reason = data["demoFallbackReason"]
     provenance = PROVENANCE_MODEL
