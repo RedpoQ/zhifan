@@ -2,11 +2,13 @@
 
 ## Drive entry
 
+- `entry_linux`: `none`
+- `entry_linux_reason`: `需要 Windows MyGo 桌面 + 打包 runtime + Provider；Linux 浏览器旅程不调用模型（provider_calls=0），见 desktop/scripts/verify-windows.ps1 -Journey practice。`
 - `entry_wsl`: `bash desktop/scripts/verify-windows.sh practice -RuntimeFrom $ZHIFAN_RUNTIME_FROM`
 - `entry_windows`: `pwsh -NoProfile -ExecutionPolicy Bypass -File desktop/scripts/verify-windows.ps1 -Journey practice -RuntimeFrom $env:ZHIFAN_RUNTIME_FROM`
 - `verify_case`: `desktop/scripts/verify-windows.ps1#practice-wrong-answer-is-judged`
 
-`ZHIFAN_RUNTIME_FROM` 指向安装版打包的运行时目录（`<安装位置>\runtime`，里面有 `dsh\node_modules`）。`drive launch practice-journey` 会展开它；没设置就报名字，不猜路径。
+`ZHIFAN_RUNTIME_FROM` 指向安装版打包的运行时目录（`<安装位置>\runtime`，里面有 `dsh\node_modules`）。在 WSL/Windows 上 `drive launch practice-journey` 会展开它；没设置就报名字，不猜路径。纯 Linux 会在选择入口前报 `BLOCKED` 并给出原因。
 
 一条旅程证明：真模型出一道题 → 题面在库里恰好一行且属同一单元 → 答错得到判定（不停在 `pending_judgement`）→ 判定排进复习 → 拿掉 provider 后按名字失败且不写作答记录。
 

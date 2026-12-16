@@ -101,7 +101,7 @@
 | 组件 | 纯展示与交互回调 | 无业务状态 | props | `src/components/`（`layout`/`study`/`reading`/`settings`/`ui`/…） |
 
 前端分层单向：`pages`/`components` → `lib`；`src/lib/*` 中无 `from '@/pages` / `from '@/components'`。页面与组件里没有
-直接 `fetch(`/`invoke(` 调用。
+直接 `fetch(...)` / `window.mygo.call(...)` 调用。
 
 ### 2.3 桌面壳与后端进程
 
@@ -381,16 +381,16 @@ IPC 已存在于静态核对基线；协议唯一来源为 [DESKTOP_IPC_PROTOCOL
 
 | # | 约束 | 当前实现锚点 | 检查方式 |
 | --- | --- | --- | --- |
-| 1 | 页面和组件不直接使用 Tauri invoke | desktop-api.ts 集中动态导入和 invoke；业务走 client | G9 与评审 |
+| 1 | 页面和组件不直接调用宿主绑定 | `desktop-api.ts` 集中经生成的 `desktop-client` 调 `Desktop.*`；业务走 client | G9 与评审 |
 | 2 | Transport 有公共接口 | api.ts → transport.ts::getTransport().send；业务 HTTP fetch 在 sendHttp | 评审与既有门禁 |
-| 3 | Rust 不实现 Python 业务规则 | lib.rs 只负责进程、协议请求关联与限制；worker 转 ASGI | 评审及真实运行 |
+| 3 | Go 宿主不实现 Python 业务规则 | `desktop/`（`internal/ipc`、`internal/worker`、`backend.go`）只负责进程、协议请求关联与限制；worker 转 ASGI | 评审、Go 测试及真实运行 |
 | 4 | Python 核心不依赖传输 | services/storage 不导入 api 或 IPC 类型 | G2 与评审 |
 | 5 | HTTP dev 与正式 IPC 并存 | 浏览器 HTTP，Desktop stdio；正式业务不启动 uvicorn/监听端口 | 两路径验证 |
 | 6 | 权限、生命周期、错误、取消各有 owner | 见下表 | 评审与失败路径验证 |
 
 ### 9.2 新能力接入
 
-后端模型和 Application 入口复用同一合同；前端经 api.ts/Transport。不要让页面判断桌面环境或新增自己的 fetch/invoke。
+后端模型和 Application 入口复用同一合同；前端经 api.ts/Transport。不要让页面判断桌面环境或新增自己的 fetch/`window.mygo.call`。
 desktop-api.ts 的浏览器 /health 探测是既有诊断后备，不能作为复制第二套业务 client 的理由。
 不新增正式 Desktop 业务端口，不改造成由壳注入 HTTP 端口的旧方案。协议帧、大小限制、取消和退出行为继续按冻结 IPC 合同验收。
 
@@ -398,7 +398,7 @@ desktop-api.ts 的浏览器 /health 探测是既有诊断后备，不能作为�
 
 | 语义 | Owner 与边界 |
 | --- | --- |
-| 权限 | Tauri 命令/能力约束与 Python worker/API 校验共同执行各层边界；模型或前端不能授予自身权限 |
-| 生命周期 | Rust 管 Python worker 的启动、ready、停止与退出；Python 不管理父进程 |
+| 权限 | MyGo 宿主绑定/权限约束与 Python worker/API 校验共同执行各层边界；模型或前端不能授予自身权限 |
+| 生命周期 | Go 宿主 `desktop/backend.go` 与 `desktop/internal/worker` 管 Python worker 的启动、ready、停止与退出；Python 不管理父进程 |
 | 错误 | Python/FastAPI 定义业务错误，IPC 透传 status/body，前端映射；协议错误不伪装业务成功 |
-| 取消 | 调用方持有 signal/意图，Transport 透传 IPC cancel；Rust/worker 执行协议取消。领域事务不变量保持不变；不能用超时或仅丢弃结果声称完整业务取消 |
+| 取消 | 调用方持有 signal/意图，Transport 透传 IPC cancel；Go 宿主 `desktop/internal/ipc` 与 worker 执行协议取消。领域事务不变量保持不变；不能用超时或仅丢弃结果声称完整业务取消 |
