@@ -299,6 +299,54 @@ def revision_blocks_are_readable(
     return True
 
 
+def read_revision_material(
+    document_id: str,
+    content_revision_id: str | None,
+    chunk_ids: list[str],
+    *,
+    db_path: Path | str,
+) -> dict:
+    """Read exact blocks of one retained revision for a caller's chunk interval.
+
+    Same fail-closed resolution as unit reading: a missing, unverified or
+    mismatched sidecar answers ``UNLOCATABLE`` with no fallback to the current
+    revision. The chunk interval is still the caller's anchor.
+    """
+    with closing(get_readonly_connection(db_path)) as connection:
+        doc = connection.execute(
+            "SELECT * FROM documents WHERE id = ?", (document_id,)
+        ).fetchone()
+    result = {
+        "documentId": document_id,
+        "contentRevisionId": content_revision_id,
+        "documentTitle": "资料（该修订标题不可定位）",
+        "status": "UNLOCATABLE",
+        "blocks": [],
+        "limitations": [],
+    }
+    if doc is None:
+        result["limitations"] = [UNLOCATABLE_LIMITATION]
+        return result
+    try:
+        title, status, blocks, limitations = _read_revision_blocks(
+            document_id,
+            content_revision_id,
+            chunk_ids,
+            doc["file_path"],
+            db_path,
+        )
+    except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError):
+        result["limitations"] = [UNLOCATABLE_LIMITATION]
+        return result
+    result.update(
+        documentTitle=title,
+        status=status,
+        blocks=blocks,
+        limitations=limitations,
+    )
+    return result
+
+
 def read_learning_unit(document_id: str, unit_id: str, *, db_path: Path | str) -> dict:
     with closing(get_readonly_connection(db_path)) as connection:
         unit = connection.execute("SELECT * FROM learning_units WHERE id = ? AND document_id = ?", (unit_id, document_id)).fetchone()
