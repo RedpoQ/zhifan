@@ -46,6 +46,11 @@ Four checks, all purely static (no imports of app code, no network, no writes):
    is invisible to every other check and drifts on each upgrade. A line that
    records a historical version on purpose ends with ``allow-mygo-version``.
 
+7. **Retired host terms in current-state docs** — the Tauri/Rust shell retired
+   at #653. Current-state documents must not describe it as the active host;
+   lines inside a historical section or carrying a historical qualifier stay
+   allowed, while a stale claim such as ``Tauri invoke`` or ``lib.rs`` fails.
+
 This is the documentation gate in ``docs/TEST_GATE.md``. ``scripts/verify.sh docs``
 runs it locally, and the CI `plan` job runs the same verifier mode.
 
@@ -89,6 +94,17 @@ PATH_CHECKED_DOCS = (
 )
 
 REPO_PREFIXES = ("backend/", "frontend/", "docs/", "scripts/", "design/", "data/")
+
+RETIRED_HOST_DOCS = PATH_CHECKED_DOCS + ("docs/UI_DESIGN_SPEC.md",)
+RETIRED_HOST_PATTERN = re.compile(r"\bTauri\b|\blib\.rs\b|src-tauri|\bRust\b")
+HISTORICAL_MARKER = re.compile(
+    r"历史|归档|退役|迁移|时期|时代|当时|原先|前身|旧|不再|换成|取代|退场|曾|"
+    r"[Hh]istorical|retired|SUPERSEDED|ARCHIVED|[Ll]egacy"
+)
+HISTORICAL_HEADING = re.compile(
+    r"^#{1,6}\s+.*(?:历史|归档|退役|迁移前|[Hh]istorical|SUPERSEDED|ARCHIVED)"
+)
+MARKDOWN_HEADING = re.compile(r"^(#{1,6})\s+")
 
 # The map refers to its own sections as bare "§N"; a renumber that misses one of
 # those references is invisible to the link check. Only check files whose bare
@@ -501,6 +517,45 @@ def check_self_section_refs(root: Path, verbose: bool) -> list[str]:
     return problems
 
 
+def check_retired_host_terms(root: Path, verbose: bool) -> list[str]:
+    """Current-state docs must not describe the retired Tauri/Rust host."""
+    problems: list[str] = []
+    for relative in RETIRED_HOST_DOCS:
+        path = root / relative
+        if not path.is_file():
+            continue
+        skip_level: int | None = None
+        in_fence = False
+        for lineno, line in enumerate(
+            path.read_text(encoding="utf-8", errors="replace").splitlines(), start=1
+        ):
+            if FENCE.match(line):
+                in_fence = not in_fence
+                continue
+            if in_fence:
+                continue
+            heading = MARKDOWN_HEADING.match(line)
+            if heading:
+                level = len(heading.group(1))
+                if skip_level is not None and level <= skip_level:
+                    skip_level = None
+                if skip_level is None and HISTORICAL_HEADING.match(line):
+                    skip_level = level
+                    continue
+            if skip_level is not None:
+                continue
+            match = RETIRED_HOST_PATTERN.search(line)
+            if match and not HISTORICAL_MARKER.search(line):
+                problems.append(
+                    f"{relative}:{lineno}: retired host term '{match.group(0)}' "
+                    "in a current-state document; update the claim or move it under "
+                    "a historical section"
+                )
+                if verbose:
+                    print(f"  ! {relative}:{lineno} -> {match.group(0)}")
+    return problems
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--repo-root", default=".", help="repository root (default: cwd)")
@@ -520,6 +575,7 @@ def main() -> int:
     pin_problems = check_dependency_pins(root, files, args.verbose)
     section_problems = check_self_section_refs(root, args.verbose)
     file_section_problems = check_file_section_refs(root, args.verbose)
+    retired_problems = check_retired_host_terms(root, args.verbose)
     section_docs = file_section_docs(root)
 
     print(f"checked {len(files)} tracked Markdown files in {root}")
@@ -532,6 +588,8 @@ def main() -> int:
           f"({len(SELF_SECTION_DOCS)} document(s))")
     print(f"  file section refs ....... {len(file_section_problems)} problem(s) "
           f"({len(section_docs)} documents)")
+    print(f"  retired host terms ...... {len(retired_problems)} problem(s) "
+          f"({len(RETIRED_HOST_DOCS)} documents)")
 
     all_problems = (
         link_problems
@@ -540,6 +598,7 @@ def main() -> int:
         + pin_problems
         + section_problems
         + file_section_problems
+        + retired_problems
     )
     for problem in all_problems:
         print(f"- {problem}")

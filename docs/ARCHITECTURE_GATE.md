@@ -14,7 +14,7 @@
 | G8 | `sqlite3.connect(` 只能出现在 `app/storage` | 已实现，基线为空 |
 | G9 | 壳接触面唯一：全仓代码（`.ts/.tsx/.js/.jsx/.mjs/.cjs`，含 `*.d.ts`）不得出现 `@tauri-apps*`（含 `import('@tauri-apps/' + x)` 这类运行期拼接），也不得引用 `window.__TAURI__` / `globalThis.__TAURI__`；`frontend/src/lib/desktop-api.ts` 与 `*.d.ts` **都不再例外**；`frontend/package.json` 与 `package-lock.json` 的 `@tauri-apps*` 必须零命中 | 已实现，基线为空 |
 | G10 | `app/api` 不得依赖 `app/storage` | 已实现，14 条登记例外（6 个模块 / 14 个导入点，见 `ARCHITECTURE_CONTRACT.md` §4.1，只许收缩） |
-| G11 | `app/**/*.py` 物理行数预算：未登记文件 ≤800 行；登记文件不得超过 `architecture_baseline_g11.json` 的当前行数上限（20 个文件，只许收缩；拆分后变小或删除无需改基线） | 已实现，20 条历史债务 |
+| G11 | `app/**/*.py` 物理行数预算：未登记文件 ≤800 行；登记文件不得超过 `architecture_baseline_g11.json` 的当前行数上限（20 个文件，只许收缩；文件变小或删除后必须同步收紧/删除基线条目，陈旧空档或条目也失败） | 已实现，20 条历史债务 |
 | G12 | Agent 子进程的显式 `env` 必须由 `app/services/agent/child_env.py` 的 `child_environment()` 生成 | 已实现，无豁免 |
 | G13 | 模型调用的完成预算与超时只能来自 `app/services/model_budget.py` 的登记表：`answer_with_context()` 必须传 `budget=` 且值是登记表行；调用点不得自带 `max_tokens` / `timeout_seconds` 数值；模块级不得声明 `*MAX_TOKENS` 常量 | 已实现，基线为空 |
 | G14 | `app/services/config_dir.CONFIG_DIR` 只能在调用期通过模块读取：不得 `from app.services.config_dir import CONFIG_DIR` 按值绑定，不得在 `config_dir.py` 之外重新声明 `CONFIG_DIR` / `CONFIG_FILE` 模块级名字 | 已实现，无豁免（`backend/tests/test_architecture_gate_config_root.py`） |
@@ -80,7 +80,7 @@ G16 用于 tool handler 不再复制参数形状规则（#515）。G17 用于「
 
 ### G11 检测语义
 
-行数口径为 UTF-8 文本 `splitlines()` 的物理行数，包含空行与注释，范围仅 `backend/app/**/*.py`。未登记文件超过 800 行失败；登记文件以独立基线 `backend/tests/architecture_baseline_g11.json` 中的整数为上限，只许降低或删除，测试中的初始上限快照阻止提高基线或新增文件。文件拆分后变小或删除均通过，不要求同步基线；继续变大必须先把职责拆成聚焦模块，再合并新代码。
+行数口径为 UTF-8 文本 `splitlines()` 的物理行数，包含空行与注释，范围仅 `backend/app/**/*.py`。未登记文件超过 800 行失败；登记文件以独立基线 `backend/tests/architecture_baseline_g11.json` 中的整数为上限，只许降低或删除，测试中的初始上限快照阻止提高基线或新增文件。基线条目必须等于当前物理行数：文件拆分后变小或删除要在同一改动里收紧或删除条目，否则陈旧空档/条目会失败；继续变大必须先把职责拆成聚焦模块，再合并新代码。
 
 ### G12 检测语义
 
