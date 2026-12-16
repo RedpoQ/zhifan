@@ -4,14 +4,15 @@
  * 边界：
  * - 草稿正文仍归 `note_service`（append-only revision），本面板不存第二份正文；
  * - 局部求助只把用户选中的一步交给既有 Agent 会话（`agentSession.askDraftStep`），
- *   不带上整份草稿，也不在打开/保存笔记时自动调用模型；
+ *   不带上整份草稿，也不在打开/保存笔记时自动调用模型；请求走一个隔离的干净对话，
+ *   不接管面板当前对话/线程，回复/错误/停止入口经 `agentSession` 的独立提示通道回到本面板；
  * - 独立尝试/看过提示后的尝试存入既有手动复习会话（`review_session_service`，
  *   scope 为 note）：`sourceType = user_report`，`hintUsed` 区分是否使用过提示；
  *   它不是 `answer_attempts`，不写正式 Evidence、不推进 FSRS 或排期，并立即用既有的
  *   `completed` 关闭语义收尾，不留在「进行中的复习」投影或今日复习窗口里；
  *   需要正式作答时仍走既有的作答所有者。
  */
-import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
 
 import { agentSession } from '@/lib/agent/session-store'
 import {
@@ -148,7 +149,15 @@ export function NoteDraftWorkPanel({
   const [hintPreview, setHintPreview] = useState<HintPreview | null>(null)
   const [hintError, setHintError] = useState<string | null>(null)
   const [hintSending, setHintSending] = useState(false)
-  const [hintSent, setHintSent] = useState(false)
+  const [hintStopping, setHintStopping] = useState(false)
+  const hint = useSyncExternalStore(
+    agentSession.subscribeDraftHint,
+    agentSession.getDraftHint,
+  )
+  // 只展示属于这篇笔记的提示状态：别条笔记发起的隔离运行不在本面板冒充自己的结果。
+  const ownHint = hint.status !== 'idle' && hint.noteId === noteId ? hint : null
+  const hintBusy =
+    hint.status === 'sending' || hint.status === 'running' || hint.status === 'reading'
   const [attemptBody, setAttemptBody] = useState('')
   const [attemptSource, setAttemptSource] = useState<AttemptSource>(() =>
     readHintRequested(noteId) ? 'after_hint' : 'independent',
@@ -220,7 +229,7 @@ export function NoteDraftWorkPanel({
   }, [readSelectedStep])
 
   const sendHint = useCallback(async () => {
-    if (!hintPreview || hintSending) return
+    if (!hintPreview || hintSending || hintBusy) return
     const quote = hintPreview.quote.trim()
     const question = hintPreview.question.trim()
     if (!quote || !question) {
@@ -230,13 +239,12 @@ export function NoteDraftWorkPanel({
     setHintSending(true)
     setHintError(null)
     try {
-      const result = await agentSession.askDraftStep(quote, question)
+      const result = await agentSession.askDraftStep({ noteId, stepText: quote, question })
       if (!result.ok) {
         setHintError(result.message)
         return
       }
       setHintPreview(null)
-      setHintSent(true)
       // 求过提示是已发生的事实：重挂载（保存草稿修订）后默认仍是「看过提示后完成」，
       // 想记成独立完成需要用户显式改选。
       markHintRequested(noteId)
@@ -247,7 +255,21 @@ export function NoteDraftWorkPanel({
     } finally {
       setHintSending(false)
     }
-  }, [hintPreview, hintSending, noteId])
+  }, [hintPreview, hintSending, hintBusy, noteId])
+
+  const stopHint = useCallback(async () => {
+    if (hintStopping) return
+    setHintStopping(true)
+    setHintError(null)
+    try {
+      const result = await agentSession.stopDraftHint()
+      if (!result.ok) setHintError(result.message)
+    } catch (reason) {
+      setHintError(errorMessage(reason, '停止请求没有完成，请再试一次。'))
+    } finally {
+      setHintStopping(false)
+    }
+  }, [hintStopping])
 
   const saveAttempt = useCallback(async () => {
     const body = attemptBody.trim()
@@ -328,9 +350,76 @@ export function NoteDraftWorkPanel({
         </p>
       ) : null}
 
-      {hintSent && !hintPreview ? (
+      {ownHint?.status === 'sending' ? (
+        <p role="status" data-testid="draft-hint-sending">
+          正在把选中的一步发送给教练…
+        </p>
+      ) : null}
+
+      {ownHint &&
+      (ownHint.status === 'running' ||
+        ownHint.status === 'reading' ||
+        ownHint.status === 'reply') ? (
         <p role="status" data-testid="draft-hint-sent">
           求助已发送给教练；这里只发送了选中的一步。之后可以记录自己的尝试（自述）。
+        </p>
+      ) : null}
+
+      {ownHint?.status === 'running' ? (
+        <div
+          data-testid="draft-hint-running"
+          className="space-y-1 rounded-control border border-[var(--border)] bg-[var(--panel-bg)] p-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p role="status">教练正在生成提示…</p>
+            <button
+              type="button"
+              data-testid="draft-hint-stop"
+              onClick={() => void stopHint()}
+              disabled={hintStopping}
+              className="rounded-xl border border-[var(--border)] px-3 py-1.5 font-semibold"
+            >
+              {hintStopping ? '正在停止…' : '停止'}
+            </button>
+          </div>
+          {ownHint.text ? (
+            <p data-testid="draft-hint-text" className="whitespace-pre-wrap">
+              {ownHint.text}
+            </p>
+          ) : null}
+          {ownHint.pollError ? (
+            <p role="status" data-testid="draft-hint-poll-error">
+              暂时读不到提示运行状态：{ownHint.pollError}（仍在重试）
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+
+      {ownHint?.status === 'reading' ? (
+        <p role="status" data-testid="draft-hint-reading">
+          教练已完成，正在取回提示…
+        </p>
+      ) : null}
+
+      {ownHint?.status === 'reply' ? (
+        <div
+          data-testid="draft-hint-reply"
+          className="space-y-1 rounded-control border border-[var(--border)] bg-[var(--panel-bg)] p-3"
+        >
+          <p className="font-semibold text-[var(--ink)]">教练的提示（只针对你选中的这一步）</p>
+          <p className="whitespace-pre-wrap text-[var(--ink)]">{ownHint.text}</p>
+        </div>
+      ) : null}
+
+      {ownHint?.status === 'stopped' ? (
+        <p role="status" data-testid="draft-hint-stopped">
+          这次求助已停止，没有取回提示。
+        </p>
+      ) : null}
+
+      {ownHint?.status === 'failed' ? (
+        <p role="alert" data-testid="draft-hint-run-error" className="text-[var(--error-text)]">
+          {ownHint.message}
         </p>
       ) : null}
 
@@ -366,7 +455,7 @@ export function NoteDraftWorkPanel({
               type="button"
               data-testid="draft-hint-send"
               onClick={() => void sendHint()}
-              disabled={hintSending || !hintPreview.question.trim()}
+              disabled={hintSending || hintBusy || !hintPreview.question.trim()}
               className="rounded-xl bg-[var(--primary)] px-3 py-1.5 font-semibold text-[var(--on-primary)] disabled:opacity-40"
             >
               {hintSending ? '发送中…' : '发送给教练'}

@@ -2,19 +2,41 @@
  * V4 A12 轻量草稿与作品：只对选中一步求提示、保存独立/看过提示的自述尝试、
  * 重开恢复，并证明私有草稿不会自动外发或写正式判定。
  */
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { NoteView } from './NoteView'
 import { listReviewSessions } from '@/lib/clients/review'
+import type { DraftHintSnapshot } from '@/lib/agent/session-store'
 import { createNoteViewAdapter, noteDraftStore } from '@/lib/notes/editor-adapter'
 import type { ContentRef } from '@/lib/workspace/content-ref'
 
-const askDraftStepMock = vi.hoisted(() => vi.fn())
+const agentSessionMock = vi.hoisted(() => {
+  let snapshot: DraftHintSnapshot = { status: 'idle' }
+  const listeners = new Set<() => void>()
+  return {
+    askDraftStep: vi.fn(),
+    stopDraftHint: vi.fn(),
+    subscribeDraftHint(listener: () => void) {
+      listeners.add(listener)
+      return () => {
+        listeners.delete(listener)
+      }
+    },
+    getDraftHint() {
+      return snapshot
+    },
+    setDraftHint(next: DraftHintSnapshot) {
+      snapshot = next
+      for (const listener of listeners) listener()
+    },
+  }
+})
 
-vi.mock('@/lib/agent/session-store', () => ({
-  agentSession: { askDraftStep: askDraftStepMock },
-}))
+vi.mock('@/lib/agent/session-store', () => ({ agentSession: agentSessionMock }))
+
+const askDraftStepMock = agentSessionMock.askDraftStep
+const stopDraftHintMock = agentSessionMock.stopDraftHint
 
 const BODY = [
   '第一步：设 $x>0$',
@@ -55,6 +77,7 @@ type StoredResponse = {
   feedbacks: never[]
   verification: null
   capabilityConclusion: null
+  dedupeKey?: string | null
 }
 type StoredSession = {
   id: string
@@ -64,6 +87,7 @@ type StoredSession = {
   revision: number
   title: string
   responses: StoredResponse[]
+  idempotencyKey?: string | null
 }
 
 function sessionView(session: StoredSession, includeRecords: boolean) {
@@ -94,12 +118,15 @@ function sessionView(session: StoredSession, includeRecords: boolean) {
   }
 }
 
-function stubBackend(initial?: { sessions?: StoredSession[] }) {
+function stubBackend(initial?: { sessions?: StoredSession[]; failCloseAfterApply?: boolean }) {
   const calls: Call[] = []
   const note = { ...NOTE, bodyMarkdown: NOTE_BODY }
   const sessions: StoredSession[] = initial?.sessions ?? []
   let nextSession = sessions.length + 1
   let nextResponse = 1
+  let failNextClose = initial?.failCloseAfterApply === true
+  const sessionKeys = new Map<string, StoredSession>()
+  const responseKeys = new Map<string, StoredResponse>()
 
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input))
@@ -112,6 +139,13 @@ function stubBackend(initial?: { sessions?: StoredSession[] }) {
         status,
         headers: { 'Content-Type': 'application/json' },
       })
+    const revisionConflict = () =>
+      json(
+        { detail: { code: 'REVISION_CONFLICT', message: '复习会话状态已变化，请重新读取。' } },
+        409,
+      )
+    const invalidTransition = (message: string) =>
+      json({ detail: { code: 'INVALID_SESSION_TRANSITION', message } }, 409)
 
     if (path === '/api/notes/folders') return json({ items: [], unfiledCount: 0 })
     if (path === '/api/notes/tags') return json({ items: [] })
@@ -146,6 +180,12 @@ function stubBackend(initial?: { sessions?: StoredSession[] }) {
       return json({ sessions: window.map((session) => sessionView(session, false)) })
     }
     if (path === '/api/review-sessions' && method === 'POST') {
+      // 幂等键重放：同一键直接返回既有会话（可能已经收尾），不建第二条。
+      const key = typeof body?.idempotencyKey === 'string' ? body.idempotencyKey : null
+      const prior = key ? sessionKeys.get(key) : undefined
+      if (prior) {
+        return json({ status: 'already_applied', session: sessionView(prior, true) })
+      }
       const scope = (body?.scope ?? {}) as Record<string, unknown>
       const session: StoredSession = {
         id: `session_${nextSession++}`,
@@ -155,8 +195,10 @@ function stubBackend(initial?: { sessions?: StoredSession[] }) {
         revision: 1,
         title: String(body?.title ?? ''),
         responses: [],
+        idempotencyKey: key,
       }
       sessions.push(session)
+      if (key) sessionKeys.set(key, session)
       return json({ status: 'applied', session: sessionView(session, true) })
     }
     const detail = path.match(/^\/api\/review-sessions\/([^/]+)$/)
@@ -169,6 +211,8 @@ function stubBackend(initial?: { sessions?: StoredSession[] }) {
     if (activate && method === 'POST') {
       const session = sessions.find((item) => item.id === activate[1])
       if (!session) return json({ detail: { code: 'RESOURCE_NOT_FOUND', message: '不存在' } }, 404)
+      if (body?.expectedRevision !== session.revision) return revisionConflict()
+      if (session.state !== 'prepared') return invalidTransition('不能从当前状态开始复习。')
       session.state = 'active'
       session.revision += 1
       return json(sessionView(session, true))
@@ -177,14 +221,30 @@ function stubBackend(initial?: { sessions?: StoredSession[] }) {
     if (close && method === 'POST') {
       const session = sessions.find((item) => item.id === close[1])
       if (!session) return json({ detail: { code: 'RESOURCE_NOT_FOUND', message: '不存在' } }, 404)
-      session.state = body?.state === 'abandoned' ? 'abandoned' : 'completed'
+      // 与后端一致：close 必须带正确 revision，且不是所有状态都能再关一次。
+      if (body?.expectedRevision !== session.revision) return revisionConflict()
+      const target = body?.state === 'abandoned' ? 'abandoned' : 'completed'
+      const allowed = session.state === 'active' ||
+        (session.state === 'prepared' && target === 'abandoned')
+      if (!allowed) return invalidTransition(`不能从 ${session.state} 变为 ${target}。`)
+      session.state = target
       session.revision += 1
+      if (failNextClose) {
+        // 模拟响应丢失：服务端已经收尾，但这一次请求以网络错误结束。
+        failNextClose = false
+        throw new TypeError('Failed to fetch')
+      }
       return json(sessionView(session, true))
     }
     const response = path.match(/^\/api\/review-sessions\/([^/]+)\/responses$/)
     if (response && method === 'POST') {
       const session = sessions.find((item) => item.id === response[1])
       if (!session) return json({ detail: { code: 'RESOURCE_NOT_FOUND', message: '不存在' } }, 404)
+      // 与后端一致：dedupeKey 重放先于状态校验，直接返回已记录的回答。
+      const dedupeKey = typeof body?.dedupeKey === 'string' ? body.dedupeKey : null
+      const prior = dedupeKey ? responseKeys.get(dedupeKey) : undefined
+      if (prior) return json({ status: 'already_applied', response: prior })
+      if (session.state !== 'active') return invalidTransition('只有进行中的复习会话可以记录回答。')
       const stored: StoredResponse = {
         id: `response_${nextResponse++}`,
         sessionId: session.id,
@@ -201,8 +261,10 @@ function stubBackend(initial?: { sessions?: StoredSession[] }) {
         feedbacks: [],
         verification: null,
         capabilityConclusion: null,
+        dedupeKey,
       }
       session.responses.push(stored)
+      if (dedupeKey) responseKeys.set(dedupeKey, stored)
       return json({ status: 'applied', response: stored })
     }
     return json({ detail: { code: 'UNEXPECTED', message: `${method} ${path}` } }, 500)
@@ -222,9 +284,33 @@ async function renderNote() {
   return { view, editor }
 }
 
+async function openHintPreviewForStepTwo() {
+  const rendered = await renderNote()
+  const stepStart = NOTE_BODY.indexOf('第二步')
+  const stepEnd = NOTE_BODY.indexOf('第三步') - 2
+  rendered.editor.setSelectionRange(stepStart, stepEnd)
+  fireEvent.click(screen.getByTestId('draft-hint-start'))
+  await screen.findByTestId('draft-hint-preview')
+  return rendered
+}
+
 beforeEach(() => {
   askDraftStepMock.mockReset()
-  askDraftStepMock.mockResolvedValue({ ok: true })
+  stopDraftHintMock.mockReset()
+  stopDraftHintMock.mockResolvedValue({ ok: true })
+  agentSessionMock.setDraftHint({ status: 'idle' })
+  askDraftStepMock.mockImplementation(async ({ noteId }: { noteId: string }) => {
+    agentSessionMock.setDraftHint({
+      status: 'running',
+      noteId,
+      runId: 'run_hint',
+      conversationId: 'conv_hint',
+      runState: 'running',
+      text: '',
+      pollError: null,
+    })
+    return { ok: true }
+  })
   noteDraftStore.clear(REF)
   localStorage.clear()
 })
@@ -257,8 +343,11 @@ describe('轻量草稿与局部求助', () => {
 
     fireEvent.click(screen.getByTestId('draft-hint-send'))
     await waitFor(() => expect(askDraftStepMock).toHaveBeenCalledTimes(1))
-    expect(askDraftStepMock.mock.calls[0]?.[0]).toBe('第二步：展开 $(x+1)^2 = x^2 + 2x + 1$')
-    expect(askDraftStepMock.mock.calls[0]?.[1]).toContain('提示')
+    expect(askDraftStepMock).toHaveBeenCalledWith({
+      noteId: NOTE.id,
+      stepText: '第二步：展开 $(x+1)^2 = x^2 + 2x + 1$',
+      question: expect.stringContaining('提示'),
+    })
     await screen.findByTestId('draft-hint-sent')
 
     // 选中跨步骤会被明确拒绝，不能悄悄发出去。
@@ -477,5 +566,159 @@ describe('轻量草稿与局部求助', () => {
     fireEvent.click(screen.getByTestId('draft-attempt-save'))
     await screen.findByTestId('draft-attempt-saved')
     expect(sessions[0]?.responses[0]?.hintUsed).toBe(false)
+  })
+
+  it('提示回复回到面板：运行中不能重复确认，终态取回并展示回复', async () => {
+    stubBackend()
+    await openHintPreviewForStepTwo()
+    fireEvent.click(screen.getByTestId('draft-hint-send'))
+    await screen.findByTestId('draft-hint-running')
+    expect(askDraftStepMock).toHaveBeenCalledTimes(1)
+
+    // 运行中再点一次求提示：预览可以打开，但确认发送被阻止，不能再烧一次调用。
+    fireEvent.click(screen.getByTestId('draft-hint-start'))
+    await screen.findByTestId('draft-hint-preview')
+    expect(screen.getByTestId('draft-hint-send')).toBeDisabled()
+    fireEvent.click(screen.getByTestId('draft-hint-send'))
+    expect(askDraftStepMock).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByTestId('draft-hint-cancel'))
+
+    // 终态落盘后的回复真的展示出来，而不是只停在「已发送」。
+    act(() => {
+      agentSessionMock.setDraftHint({
+        status: 'reply',
+        noteId: NOTE.id,
+        runId: 'run_hint',
+        conversationId: 'conv_hint',
+        text: '先看这一步：把 (x+1)^2 展开后比较常数项。',
+      })
+    })
+    const reply = await screen.findByTestId('draft-hint-reply')
+    expect(reply).toHaveTextContent('先看这一步：把 (x+1)^2 展开后比较常数项。')
+    expect(screen.queryByTestId('draft-hint-running')).toBeNull()
+    expect(screen.queryByTestId('draft-hint-stop')).toBeNull()
+  })
+
+  it('提示运行可以停止；停止后显示已停止而不是成功回复', async () => {
+    stubBackend()
+    await openHintPreviewForStepTwo()
+    fireEvent.click(screen.getByTestId('draft-hint-send'))
+    await screen.findByTestId('draft-hint-running')
+
+    fireEvent.click(screen.getByTestId('draft-hint-stop'))
+    await waitFor(() => expect(stopDraftHintMock).toHaveBeenCalledTimes(1))
+    act(() => {
+      agentSessionMock.setDraftHint({
+        status: 'stopped',
+        noteId: NOTE.id,
+        runId: 'run_hint',
+        conversationId: 'conv_hint',
+        runState: 'cancelled',
+      })
+    })
+    expect(await screen.findByTestId('draft-hint-stopped')).toHaveTextContent('已停止')
+    expect(screen.queryByTestId('draft-hint-reply')).toBeNull()
+    expect(screen.queryByTestId('draft-hint-running')).toBeNull()
+  })
+
+  it('停止请求没有送达时不伪装已停止', async () => {
+    stubBackend()
+    await openHintPreviewForStepTwo()
+    fireEvent.click(screen.getByTestId('draft-hint-send'))
+    await screen.findByTestId('draft-hint-running')
+    stopDraftHintMock.mockResolvedValueOnce({
+      ok: false,
+      message: '停止请求没有送达：网络断开。提示可能还在生成，可以再点一次停止。',
+    })
+
+    fireEvent.click(screen.getByTestId('draft-hint-stop'))
+
+    expect(await screen.findByTestId('draft-hint-error')).toHaveTextContent('停止请求没有送达')
+    expect(screen.getByTestId('draft-hint-running')).toBeInTheDocument()
+    expect(screen.queryByTestId('draft-hint-stopped')).toBeNull()
+  })
+
+  it('提示运行失败时显示可读错误，不伪装成功', async () => {
+    stubBackend()
+    await openHintPreviewForStepTwo()
+    fireEvent.click(screen.getByTestId('draft-hint-send'))
+    await screen.findByTestId('draft-hint-running')
+    act(() => {
+      agentSessionMock.setDraftHint({
+        status: 'failed',
+        noteId: NOTE.id,
+        runId: 'run_hint',
+        message: '模型这次没有返回任何内容，这次运行没有完成。',
+      })
+    })
+
+    expect(await screen.findByTestId('draft-hint-run-error')).toHaveTextContent(
+      '模型这次没有返回任何内容',
+    )
+    expect(screen.queryByTestId('draft-hint-reply')).toBeNull()
+    expect(screen.queryByTestId('draft-hint-sent')).toBeNull()
+  })
+
+  it('发起提示被拒时保留预览与可读错误，不进入已发送状态', async () => {
+    stubBackend()
+    askDraftStepMock.mockResolvedValueOnce({
+      ok: false,
+      message: '这次请求没有开始：模型尚未配置。',
+    })
+    await openHintPreviewForStepTwo()
+
+    fireEvent.click(screen.getByTestId('draft-hint-send'))
+
+    expect(await screen.findByTestId('draft-hint-error')).toHaveTextContent(
+      '这次请求没有开始：模型尚未配置。',
+    )
+    expect(screen.getByTestId('draft-hint-preview')).toBeInTheDocument()
+    expect(screen.queryByTestId('draft-hint-sent')).toBeNull()
+  })
+
+  it('别条笔记的提示状态不在本面板冒充自己的回复', async () => {
+    stubBackend()
+    await renderNote()
+
+    act(() => {
+      agentSessionMock.setDraftHint({
+        status: 'reply',
+        noteId: 'note_other',
+        runId: 'run_other',
+        conversationId: 'conv_other',
+        text: '另一篇笔记的提示',
+      })
+    })
+
+    expect(screen.queryByTestId('draft-hint-reply')).toBeNull()
+    expect(screen.queryByTestId('draft-hint-sent')).toBeNull()
+  })
+
+  it('关闭响应丢失后重试同一尝试：幂等重放跳过重复 close，不新建第二条会话', async () => {
+    const { calls, sessions } = stubBackend({ failCloseAfterApply: true })
+    await renderNote()
+
+    fireEvent.change(screen.getByTestId('draft-attempt-body'), {
+      target: { value: '自述尝试：先展开再比较常数项。' },
+    })
+    fireEvent.click(screen.getByTestId('draft-attempt-save'))
+    await screen.findByTestId('draft-attempt-error')
+    // 服务端已经收尾，但这一轮前端只看到失败：仍只建了一条会话与一条回答。
+    expect(sessions).toHaveLength(1)
+    expect(sessions[0]?.state).toBe('completed')
+    expect(sessions[0]?.responses).toHaveLength(1)
+
+    fireEvent.click(screen.getByTestId('draft-attempt-save'))
+    await screen.findByTestId('draft-attempt-saved')
+
+    // 重放时 create 返回已收尾会话，前端不再发第二次 close，也不重复写回答。
+    const closeCalls = calls.filter((call) => call.path.endsWith('/close'))
+    expect(closeCalls).toHaveLength(1)
+    expect(closeCalls[0]?.body).toMatchObject({ expectedRevision: 2, state: 'completed' })
+    expect(sessions).toHaveLength(1)
+    expect(sessions[0]?.responses).toHaveLength(1)
+    expect(sessions[0]?.state).toBe('completed')
+    const activeWindow = await listReviewSessions({ states: ['prepared', 'active'], limit: 20 })
+    expect(activeWindow).toEqual([])
   })
 })
