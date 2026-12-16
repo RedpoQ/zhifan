@@ -29,13 +29,13 @@ export const REVIEW_SESSION_STATE_LABELS: Record<ReviewSessionState, string> = {
 export const REVIEW_SELF_ASSESSMENT_LABELS: Record<ReviewSelfAssessment, string> = {
   understood: '记得（自报）',
   partial: '部分记得（自报）',
-  unsure: '不确定（自报）',
+  unsure: '不确定/还不会（自报）',
 }
 
 export const REVIEW_SELF_ASSESSMENT_TEXT: Record<ReviewSelfAssessment, string> = {
   understood: '记得',
   partial: '部分记得',
-  unsure: '不确定',
+  unsure: '不确定/还不会',
 }
 
 export function reviewSelfAssessmentLabel(

@@ -1,3 +1,4 @@
+import { reviewSelfAssessmentLabel } from '@/lib/review/review-labels'
 import { challengeFacts, type ChallengeSnapshot } from '@/lib/study-thread/challenge-snapshot'
 
 export function ChallengeFactsView({ snapshot }: { snapshot: ChallengeSnapshot }) {
@@ -33,6 +34,18 @@ export function ChallengeFactsView({ snapshot }: { snapshot: ChallengeSnapshot }
             </ul>
           </dd>
         )}
+      </div>
+      <div>
+        <dt className="text-xs font-medium text-[var(--secondary)]">我的自评（仅自我记录，不是判定）</dt>
+        <dd data-testid="challenge-facts-self-assessment">
+          {snapshot.submission.response.selfAssessment === null
+            ? '未记录自评。'
+            : reviewSelfAssessmentLabel(
+                snapshot.submission.response.selfAssessment,
+                snapshot.submission.response.selfAssessmentSource ??
+                  snapshot.submission.response.sourceType,
+              )}
+        </dd>
       </div>
       <div>
         <dt className="text-xs font-medium text-[var(--secondary)]">模型点评（仅供参考，错因推测待确认）</dt>
