@@ -63,8 +63,8 @@ Two baselines live here, and only the second one is current.
 
 - Validation date: `2026-09-15`; commit SHA
   `0247be7a3f4560a6a8cb8eeea746ff9311916cca`;
-- backend `472 passed`, frontend `68 passed`, Rust `10 passed`, lint/build `PASS`,
-  Tauri Linux build `PASS`.
+- backend `472 passed`, frontend `68 passed`, historical Rust `10 passed`, lint/build `PASS`,
+  historical Tauri Linux build `PASS`.
 
 **Current baseline, Go host** (measured `2026-12-09`, `6e2d1d34` + #653):
 

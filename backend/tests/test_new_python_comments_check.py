@@ -35,7 +35,8 @@ def _repository(tmp_path: Path) -> Path:
     _git(root, "init", "-q")
     _git(root, "config", "user.email", "policy@example.com")
     _git(root, "config", "user.name", "policy")
-    (root / "app.py").write_text("value = 1\n", encoding="utf-8")
+    (root / "backend" / "app").mkdir(parents=True)
+    (root / "backend" / "app" / "sample.py").write_text("value = 1\n", encoding="utf-8")
     _git(root, "add", "-A")
     _git(root, "commit", "-qm", "base")
     return root
@@ -55,17 +56,21 @@ def _policy(
 
 def test_an_added_comment_fails_the_policy(tmp_path: Path) -> None:
     root = _repository(tmp_path)
-    (root / "app.py").write_text("value = 1\n# 这是新注释\n", encoding="utf-8")
+    (root / "backend" / "app" / "sample.py").write_text(
+        "value = 1\n# 这是新注释\n", encoding="utf-8"
+    )
 
     result = _policy(root)
 
     assert result.returncode == 1
-    assert "app.py:2" in result.stdout
+    assert "backend/app/sample.py:2" in result.stdout
 
 
 def test_a_docstring_is_not_a_comment(tmp_path: Path) -> None:
     root = _repository(tmp_path)
-    (root / "app.py").write_text('"""说明。"""\nvalue = 1\n', encoding="utf-8")
+    (root / "backend" / "app" / "sample.py").write_text(
+        '"""说明。"""\nvalue = 1\n', encoding="utf-8"
+    )
 
     result = _policy(root)
 
@@ -82,7 +87,9 @@ def test_the_policy_does_not_depend_on_the_developers_git_diff_prefix(tmp_path: 
     instead of inheriting whatever the machine's config produces.
     """
     root = _repository(tmp_path)
-    (root / "app.py").write_text("value = 1\n# 这是新注释\n", encoding="utf-8")
+    (root / "backend" / "app" / "sample.py").write_text(
+        "value = 1\n# 这是新注释\n", encoding="utf-8"
+    )
 
     result = _policy(
         root,
@@ -94,7 +101,7 @@ def test_the_policy_does_not_depend_on_the_developers_git_diff_prefix(tmp_path: 
     )
 
     assert result.returncode == 1
-    assert "app.py:2" in result.stdout
+    assert "backend/app/sample.py:2" in result.stdout
 
 
 def test_an_external_diff_program_cannot_replace_the_gate(tmp_path: Path) -> None:
@@ -106,27 +113,31 @@ def test_an_external_diff_program_cannot_replace_the_gate(tmp_path: Path) -> Non
     reached another way.
     """
     root = _repository(tmp_path)
-    (root / "app.py").write_text("value = 1\n# 这是新注释\n", encoding="utf-8")
+    (root / "backend" / "app" / "sample.py").write_text(
+        "value = 1\n# 这是新注释\n", encoding="utf-8"
+    )
 
     result = _policy(root, extra_env={"GIT_EXTERNAL_DIFF": "/bin/true"})
 
     assert result.returncode == 1
-    assert "app.py:2" in result.stdout
+    assert "backend/app/sample.py:2" in result.stdout
 
 
 def test_an_untracked_file_with_a_comment_fails(tmp_path: Path) -> None:
     root = _repository(tmp_path)
-    (root / "extra.py").write_text("# 新文件的注释\nvalue = 2\n", encoding="utf-8")
+    (root / "backend" / "app" / "extra.py").write_text(
+        "# 新文件的注释\nvalue = 2\n", encoding="utf-8"
+    )
 
     result = _policy(root)
 
     assert result.returncode == 1
-    assert "extra.py:1" in result.stdout
+    assert "backend/app/extra.py:1" in result.stdout
 
 
 def test_shebang_and_licence_headers_are_allowed(tmp_path: Path) -> None:
     root = _repository(tmp_path)
-    (root / "app.py").write_text(
+    (root / "backend" / "app" / "sample.py").write_text(
         "#!/usr/bin/env python3\n# SPDX-License-Identifier: MIT\nvalue = 1\n",
         encoding="utf-8",
     )
@@ -134,3 +145,20 @@ def test_shebang_and_licence_headers_are_allowed(tmp_path: Path) -> None:
     result = _policy(root)
 
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_comments_outside_backend_app_are_allowed(tmp_path: Path) -> None:
+    root = _repository(tmp_path)
+    (root / "backend" / "tests").mkdir(parents=True)
+    (root / "backend" / "tests" / "test_fixture.py").write_text(
+        "# test comment is allowed\nvalue = 1\n", encoding="utf-8"
+    )
+    (root / "scripts").mkdir(exist_ok=True)
+    (root / "scripts" / "helper.py").write_text(
+        "# script comment is allowed\nvalue = 1\n", encoding="utf-8"
+    )
+
+    result = _policy(root)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "Python comment policy: PASS" in result.stdout

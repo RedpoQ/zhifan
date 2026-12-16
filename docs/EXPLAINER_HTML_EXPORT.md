@@ -18,7 +18,7 @@
 | 结构校验 | 宿主的白名单解析器（标签 / 属性 / 样式 / 实体四层），失败即拒绝 |
 | 浏览器构建 | 退化为本地下载（`Blob`），没有壳就没有应用缓存 |
 
-## 2. 为什么不用现成的 shell 插件能力
+## 2. 历史边界：为什么不用旧 Tauri 壳的 shell 插件能力
 
 `tauri-plugin-shell` 已经注册在 `lib.rs`（`tauri_plugin_shell::init()`），但它暴露给渲染进程的
 JS `open` 需要 capabilities 里一条**通用 URL/路径 scope**（比如允许 `https?://.*` 或文件路径），
@@ -95,7 +95,7 @@ Rust 模块，随 #653 退役，行为与拒绝集在 Go 侧由 `internal/previe
 模板侧若要新增标签/属性（例如 `<a>` 或内联 `style`），必须同时改 `explainer_html.rs` 的表，
 并有负向单测证明新面仍然可控。
 
-### 3.1 为什么不把模板搬到 Rust（“Rust 与 TS 共用模板资产”）
+### 3.1 历史方案评估：为什么不把模板搬到 Rust（Tauri 时期）
 
 考虑过两种更强绑定的方案，本次都不采用：
 
@@ -117,17 +117,17 @@ Rust 模块，随 #653 退役，行为与拒绝集在 Go 侧由 `internal/previe
 | 生命周期 | 缓存目录有界（8 个）、无迁移、删了可重建 | 新增一类持久事实：目录布局、配额、备份/恢复、迁移、清理入口 |
 | 用户预期 | 点「打开」= 看一眼；要留档用浏览器「另存为 / 打印成 PDF」 | 会承诺「导出的文件永远在」，但其实与原始数据脱钩 |
 | 隐私 | 生成的 HTML 可能含学习内容，缓存文件仅在本机应用缓存；不自动上传 | 同上，但多一份长期驻留副本 |
-| 复杂度 | Rust 侧约 200 行 + 白名单 | 需要新表/目录所有者、备份口径、AGENTS §6 跨资源一致性规则 |
+| 复杂度 | 旧 Tauri 壳侧约 200 行 + 白名单（历史方案） | 需要新表/目录所有者、备份口径、AGENTS §6 跨资源一致性规则 |
 
 失效边界：如果将来产品需要「交付/归档一份图解给外部」（例如发给老师），那是一次**独立的导出产物**
 设计（用户选择位置、显式命名、可能加密/脱敏），必须重新走跨资源写入与备份合同，不能拿这个缓存目录顶替。
 
 ## 5. 联调点（供页面接线工位）
 
-本 worktree 只交付「Rust + 桌面客户端 + 适配接口」；页面接入由联调工位完成，联调点只有一个函数：
+本 worktree 只交付「Go/MyGo 宿主 + 桌面客户端 + 适配接口」；页面接入由联调工位完成，联调点只有一个函数：
 
 ```ts
-// frontend/src/lib/desktop-api.ts —— 唯一 invoke 出口（G9）
+// frontend/src/lib/desktop-api.ts —— 唯一宿主绑定出口（G9）
 openGeneratedHtmlPreview(html: string): Promise<{ fileName: string; bytes: number }>
 canOpenGeneratedHtmlPreview(): boolean
 class GeneratedHtmlPreviewFailure extends Error { code: GeneratedHtmlPreviewErrorCode }
@@ -264,7 +264,7 @@ Windows 二进制由 WSL 交叉编译（`GOOS=windows GOARCH=amd64 CGO_ENABLED=0
 “使用 C++ 的桌面开发”工作负载（MSVC v143 + Windows SDK），或一台已能跑通
 `src-tauri/scripts/cargo-windows-msvc.ps1` 的 Windows 主机；然后按上面 1–5 步用专用临时数据验证。
 
-#### 6.2.2 实机 smoke 的数据/状态隔离（按代码核实）
+#### 6.2.2 实机 smoke 的数据/状态隔离（Tauri 时期历史核对）
 
 **先纠个错**：旧版本文里写的 `ZHIFAN_DATA_DIR` **不存在**，全仓没有任何读取点（`rg ZHIFAN_DATA_DIR` 只命中
 本文）。真正存在的是 `ZHIFAN_IPC_DATA_DIR`。

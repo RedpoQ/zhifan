@@ -18,8 +18,8 @@
 
 | 项目 | 事实 |
 | --- | --- |
-| Desktop 通信 | Tauri → Rust → stdio NDJSON → Python worker → FastAPI；正式业务不依赖本地 HTTP 监听 |
-| 技术栈 | React + TypeScript + Vite（前端）/ FastAPI + SQLite（后端）/ Tauri 2 + Rust（桌面壳）；Python 版本固定见 `backend/.python-version` |
+| Desktop 通信 | React/`desktop-api.ts` → 生成的 `desktop-client` → `window.mygo.call("Desktop.*")` → Go/MyGo 宿主（`desktop/`）→ stdio NDJSON → Python worker → FastAPI；正式业务不依赖本地 HTTP 监听 |
+| 技术栈 | React + TypeScript + Vite（前端）/ FastAPI + SQLite（后端）/ Go + MyGo（桌面宿主，`desktop/`）；Python 版本固定见 `backend/.python-version` |
 | 浏览器开发 | React 通过同一业务 client 的 HTTP Transport 使用 FastAPI |
 | 本地与模型 | 数据默认本地保存；使用远程模型时会发送该功能所需内容。资料、阅读、笔记、历史与复习调度不调用模型；需要模型的能力在无可用模型时明确失败，keyless Provider 属于合法模型配置（[PRODUCT_DEFINITION](docs/PRODUCT_DEFINITION.md) `DEF-07`） |
 
@@ -47,8 +47,8 @@
 | backend/app/ipc_worker.py | Desktop IPC 到 ASGI 的传输适配 |
 | frontend/src/lib/api.ts | 前端业务函数 |
 | frontend/src/lib/transport.ts | HTTP/IPC 选择与请求传输 |
-| frontend/src/lib/desktop-api.ts | Tauri invoke、IPC 与生命周期边界 |
-| frontend/src-tauri/ | 进程、请求关联与桌面壳 |
+| frontend/src/lib/desktop-api.ts | 宿主绑定适配、IPC 与生命周期边界 |
+| desktop/ | Go/MyGo 宿主：窗口、进程、请求关联与传输边界 |
 | docs/ | 产品、现状、合同与历史 |
 
 ## 数据与反馈
