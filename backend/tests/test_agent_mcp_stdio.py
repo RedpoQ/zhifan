@@ -892,18 +892,18 @@ def test_an_unwired_tool_is_validated_then_still_reports_its_missing_slice() -> 
         invalid = mcp.call(
             2,
             "tools/call",
-            {"name": "plan_propose", "arguments": {"goalId": "goal-a", "tasks": []}},
+            {"name": "review_record_attempt", "arguments": {"reviewScopeId": "scope-1"}},
         )
         valid = mcp.call(
             3,
             "tools/call",
             {
-                "name": "plan_propose",
-                "arguments": {"goalId": "goal-a", "tasks": [{"title": "读第一章"}]},
+                "name": "review_record_attempt",
+                "arguments": {"reviewScopeId": "scope-1", "answer": "因为区间每次折半。"},
             },
         )
 
-    assert _argument_refusal(invalid)["field"] == "tasks"
+    assert _argument_refusal(invalid)["field"] == "answer"
     error = valid["result"]["structuredContent"]["error"]
     assert error["reason"] == ToolPolicyReason.UNAVAILABLE.value
-    assert error["dependsOn"] == "W5-03"
+    assert error["dependsOn"] == "W6-02"

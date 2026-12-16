@@ -644,8 +644,9 @@ def test_the_model_facing_declaration_is_honest() -> None:
 
     # The write tools this slice did not wire are unchanged: still declared,
     # still refusing. ``note.create`` / ``note.patch`` /
-    # ``activity.record_external`` moved out of this list with contracts §7.
-    for name in ("note.link", "goal.create", "plan.apply"):
+    # ``activity.record_external`` moved out with contracts §7, and the three
+    # contracts §9 goal tools moved out with the goal-plan wiring.
+    for name in ("note.link",):
         other = catalog.get(name)
         assert other is not None
         assert other.available is False

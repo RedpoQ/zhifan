@@ -39,6 +39,7 @@ from fastapi import APIRouter
 
 from app.api.activities import router as activities_router
 from app.api.agent import router as agent_router
+from app.api.agent_actions import router as agent_actions_router
 from app.api.agent_usage import router as agent_usage_router
 from app.api.artifacts import router as artifacts_router
 from app.api.coach_reviews import router as coach_reviews_router
@@ -95,6 +96,7 @@ for core_router in (
     recall_router,
     activities_router,
     agent_router,
+    agent_actions_router,
     agent_usage_router,
     notes_router,
     goals_router,
