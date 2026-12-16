@@ -255,10 +255,13 @@
           const frameTwo = { clock: 'page-monotonic', t: performance.now(), epochMs: epochNow() }
           if (!state.first) return
           state.first.frameTwo = frameTwo
+          state.first.frameTwoKind = 'page-raf-proxy-not-os-present'
           record('first-body-frame-two', { frameTwo })
           state.first.complete = true
-          for (const waiter of state.waiters) waiter(state.exportedFirst())
+          const waiters = state.waiters
           state.waiters = []
+          const snapshot = exportedFirst()
+          for (const waiter of waiters) waiter(snapshot)
         })
       })
     }
@@ -381,33 +384,45 @@
 
     function waitForFirstBody(timeoutMs) {
       if (state.first && state.first.complete) {
-        return Promise.resolve(exportedFirst())
+        return Promise.resolve({ ...exportedFirst(), timedOut: false })
       }
       const budget = typeof timeoutMs === 'number' && timeoutMs > 0 ? timeoutMs : 15000
       return new Promise((resolve) => {
         let settled = false
+        let timer = null
+        const onFirst = (value) => finish({ ...value, timedOut: false })
         const finish = (value) => {
           if (settled) return
           settled = true
+          if (timer !== null) clearTimeout(timer)
+          const index = state.waiters.indexOf(onFirst)
+          if (index >= 0) state.waiters.splice(index, 1)
           resolve(value)
         }
-        state.waiters.push((value) => finish({ ...value, timedOut: false }))
-        setTimeout(() => finish(state.first ? { ...exportedFirst(), timedOut: false } : { timedOut: true }), budget)
+        state.waiters.push(onFirst)
+        timer = setTimeout(() => {
+          finish(state.first ? { ...exportedFirst(), timedOut: true } : { timedOut: true })
+        }, budget)
       })
     }
 
     function waitForTerminal(timeoutMs) {
-      if (state.terminal !== null) return Promise.resolve(state.terminal)
+      if (state.terminal !== null) return Promise.resolve({ ...state.terminal, timedOut: false })
       const budget = typeof timeoutMs === 'number' && timeoutMs > 0 ? timeoutMs : 20000
       return new Promise((resolve) => {
         let settled = false
+        let timer = null
+        const onTerminal = (value) => finish({ ...value, timedOut: false })
         const finish = (value) => {
           if (settled) return
           settled = true
+          if (timer !== null) clearTimeout(timer)
+          const index = state.terminalWaiters.indexOf(onTerminal)
+          if (index >= 0) state.terminalWaiters.splice(index, 1)
           resolve(value)
         }
-        state.terminalWaiters.push((value) => finish({ ...value, timedOut: false }))
-        setTimeout(() => finish({ timedOut: true }), budget)
+        state.terminalWaiters.push(onTerminal)
+        timer = setTimeout(() => finish({ timedOut: true }), budget)
       })
     }
 

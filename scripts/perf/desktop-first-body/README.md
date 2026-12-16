@@ -6,7 +6,7 @@
 
 `sample.md` 是固定混合正文：二级标题、段落、表格、行内公式、独立公式、TypeScript 代码块与加粗结论。
 
-- 当前候选的流式回复仍是原样文本渲染（`AgentTranscript` 的 `agent-reply`），所以首字符基线是 Markdown 的 `#`。改为渲染后的标题文本不是这张票的范围；#833 之后要用同一份样本重录首字符。
+- 样本原文以 `# ` 开头；#833 合入后桌面对 `agent-reply` 走 Markdown 渲染，因此当前首字基线的期望值取渲染后的标题文本首字符 `单`（`result.json` 的 `sample.renderedFirstChar`）；原文首字符 `#` 另记在 `sample.firstChar`。同一请求从发送到首次可见正文，而不是在首帧就做最终排版。
 - 文件 SHA-256 记录在每次 `result.json` 的 `sample.sha256` 中；改样本必须更新基线记录。
 - 回放时会在样本前加一个只含空白的独立分片 `PREAMBLE`，用来验证空白不触发首字；它不属于固定正文。
 
@@ -44,6 +44,7 @@ bash scripts/backend-python.sh -m pytest tests/test_desktop_first_body_observer.
 | 配置 / 数据 / 缓存 | 独立 `HOME`、`XDG_CONFIG_HOME`、`XDG_DATA_HOME`、`XDG_CACHE_HOME` 与 `ZHIFAN_IPC_DATA_DIR`；不读写仓库 `data/` 或所有者数据 |
 | 自动化 | 独立 `MYGO_AUTOMATION` Unix socket 与 automation session；`mygo-automation` 只对本次窗口 `eval` / `screenshot` |
 | 后端 | 真实 `desktop/` 宿主拉起真实 `app.ipc_worker`；`ZHIFAN_PYTHON` 指向 `worker_proxy.py`，它只透明转发 NDJSON 并记录边界帧，不伪造响应 |
+| 进程隔离与清理 | 宿主环境注入本舞台唯一 `ZHIFAN_FIRST_BODY_STAGE`，子进程继承隔离 `HOME`；关闭后按 `/proc/<pid>/environ` 中该标记或精确隔离 `HOME` 只清理本舞台进程（含独立进程组的 worker 与 DSH 回放），断言无残留并写 `logs/diagnostics-after-close.json` |
 | 模型 | `replay_dsh.py` 通过 `ZHIFAN_DSH_BIN` 接入真实 DSH runtime 适配器；装配探针复用 `backend/tests/fixtures/stub_dsh.py`，运行期只发固定脚本分片，不访问网关、不读凭据、不产生付费模型调用 |
 | Provider | 通过页面自己的 `Desktop.IpcSend` 调公开 `/api/agent/providers` 建一个 `127.0.0.1:18827` 的 `local_no_key` 记录；本地 18827 只回答 `/models` 探测，不承接模型生成 |
 
@@ -53,10 +54,11 @@ bash scripts/backend-python.sh -m pytest tests/test_desktop_first_body_observer.
 
 `observer.js` 在页面就绪后由 `mygo-automation eval` 注入。它只读 DOM，不接管 `AgentTranscript`、`session-store` 或 IPC：
 
-- 首字 = 正文候选容器（流式 `agent-reply` 或本轮新增的 `agent-message-assistant`）去掉首尾空白后的第一个字符；
+- 首字 = 正文候选容器（流式 `agent-reply` 或本轮新增的 `agent-message-assistant`）去掉首尾空白后的第一个字符；#833 之后是渲染后的可见文本首字符；
 - 工具状态、`agent-run-state` 文案、占位符 `正在等待教练回复…`、纯空白都只记入 `ignored`，不成为首字；
 - 复用旧消息的基线节点不参与本轮；run 必须先从终态进入 active state 才开始判定本轮正文；
-- 发送时间由页面捕获的 `submit` 事件时间（`performance.now()`）给出。
+- 发送时间由页面捕获的 `submit` 事件时间（`performance.now()`）给出；
+- `waitForFirstBody` 在第二个 `requestAnimationFrame` 回调后立即返回（`timedOut: false`），真正超时返回 `timedOut: true` 并保留不完整的 `first`，分析层据此失败，不能把未完成等待伪装成成功。
 
 时钟域规则（L1 机检）：
 
@@ -69,8 +71,10 @@ bash scripts/backend-python.sh -m pytest tests/test_desktop_first_body_observer.
 | 字段 | 端点 | 含义 / 边界 |
 | --- | --- | --- |
 | `sendToDomMs` | 页面 monotonic：submit → 首次正文 DOM 出现 | 发送到首次正文可被 DOM 读到；不含合成器实际呈现 |
-| `sendToFrameTwoMs` | 页面 monotonic：submit → 首个正文后的第二个 rAF | 可见帧代理上界；不等于 OS 合成器 present |
-| `domToFrameOneMs` / `domToFrameTwoMs` | 页面 monotonic | DOM 变化到下一帧 / 再下一帧；`frameTwo` 是保守的已绘制代理 |
+| `sendToFrameTwoMs` | 页面 monotonic：submit → 首个正文后的第二个 rAF | 页面第二次 rAF 回调，是绘制请求代理上界；`frameTwoKind=page-raf-proxy-not-os-present`，不等于 OS 合成器 present |
+| `domToFrameOneMs` / `domToFrameTwoMs` | 页面 monotonic | DOM 变化到下一帧 / 再下一帧；`frameTwo` 是保守的页面代理，不是 OS present |
+| `presentationBoundary` / `measurementBoundaries` | 观测结果元数据 | 明确标出 rAF 代理与 `osCompositorPresent=NOT_MEASURED` |
+| `screenshot` | 同机 wall clock | 记录截图命令开始/结束时刻、相对首字/第二 rAF 的真实滞后；截图发生在第二 rAF 完成后，不是首帧，也不是 OS present |
 | `eventToProxyResponseWallClockMs` | 同机 wall clock：后端首条正文 `text_delta` 落库时间 → worker stdout 写出该响应帧 | 跨进程（worker → 代理），含 worker 调度/序列化；不是单调时钟区间 |
 | `proxyResponseToPageDomWallClockMs` | 同机 wall clock：proxy 交出响应 → 页面 DOM 变更 | 含宿主 IPC 回传、React 更新；跨进程时间戳，毫秒级同机可比 |
 | `eventToFrameTwoWallClockMs` | 同机 wall clock：事件时间 → 第二个 rAF | 汇总上两项 + 页面帧；不能分辨其中的 OS compositor 耗时 |
@@ -83,7 +87,7 @@ bash scripts/backend-python.sh -m pytest tests/test_desktop_first_body_observer.
 ## 不可测 / 不声称
 
 - 冻结的 DSH/MCP 协议没有把握手、MCP 就绪独立写进 `run_events`（`run_timing` 已把 handshake 标为 `no_source`）；本基线不编造 DSH/MCP 内部冷启动毫秒数，只报告宿主/诊断可见的启动分段与首条正文事件。
-- WebKitGTK 页面没有暴露 OS 合成器实际 present 时间；`frameOne/frameTwo` 是页面 rAF 代理，实际屏幕呈现时刻 `NOT RUN`。
+- WebKitGTK 页面没有暴露 OS 合成器实际 present 时间；`frameOne/frameTwo` 是页面 rAF 代理，实际屏幕呈现时刻 `NOT RUN`。截图只能在 `waitForFirstBody` 完成后由 `mygo-automation screenshot` 捕获，因此不是首帧截图；真实捕获时刻与滞后记录在每个 run 的 `screenshot` 字段与 `actions.jsonl`。
 - Windows WebView2 / 打包产物未在本机执行，`NOT RUN`；本基线只代表可见 Linux MyGo 窗口（GTK4 + WebKitGTK 6.0）上的未打包发布构建。
 - 中文输入法、OS 级键盘/指针、真实模型质量不在本票内。
 - 真实模型延迟不在此测量：回放分片时序是受控固定输入，不是质量或延迟结论。
@@ -97,5 +101,6 @@ bash scripts/backend-python.sh -m pytest tests/test_desktop_first_body_observer.
 - `actions.jsonl`：每次构建、自动化调用、发送、首字、终态与退出的时间与结果；
 - `stages/pair-N/traces/{cold,warm}.json`：观察器原始 trace；`*-final-text.json`：终态页面文本；
 - `stages/pair-N/logs/{host.out,host.err,worker-observation.jsonl,replay-dsh.jsonl}`；
-- `stages/pair-N/screenshots/*-first-body.png`：首字后截图；
-- `stages/pair-N/xdg_config/知返/logs/zhifan-desktop.log`：隔离诊断日志（含关闭链路）。
+- `stages/pair-N/screenshots/*-after-frame-two.png`：第二 rAF 完成后捕获的页面截图（不是首帧，详见 `screenshot` 元数据）；
+- `stages/pair-N/xdg_config/知返/logs/zhifan-desktop.log`：隔离诊断日志（含关闭链路）；
+- `stages/pair-N/logs/diagnostics-after-close.json`：关闭后重新解析的诊断日志与清理结果（标记、观测/终止/强杀 PID、剩余残留断言）。

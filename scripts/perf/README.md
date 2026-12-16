@@ -87,9 +87,14 @@ python3 scripts/perf/desktop-first-body/bench.py \
 ```
 
 The evidence (`result.json`, `summary.txt`, `actions.jsonl`, per-stage traces,
-worker boundary frame timings, screenshots and diagnostics) stays under
-`--output`. Definitions, clock-domain rules, what the sample covers, cold/warm
-meaning and unmeasurable links live in
+worker boundary frame timings, post-close diagnostics and screenshots) stays
+under `--output`. After #833 the expected first visible character is the
+rendered Markdown heading text (`sample.renderedFirstChar`), while the raw
+sample character remains `sample.firstChar`; the second rAF is a page proxy,
+not OS compositor present, and screenshots are captured after frame two with
+their real timestamps. Stage cleanup removes only processes marked for that
+isolated stage and asserts none remain. Definitions, clock-domain rules, what
+the sample covers, cold/warm meaning and unmeasurable links live in
 [`desktop-first-body/README.md`](desktop-first-body/README.md). The L1 observer
 check is `backend/tests/test_desktop_first_body_observer.py`, runnable with
 `bash scripts/backend-python.sh -m pytest tests/test_desktop_first_body_observer.py -q`.

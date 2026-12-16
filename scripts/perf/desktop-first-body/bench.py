@@ -13,6 +13,7 @@ import hashlib
 import http.server
 import json
 import os
+import re
 import shlex
 import shutil
 import signal
@@ -39,6 +40,10 @@ STUB_DSH_PATH = REPO_ROOT / "backend" / "tests" / "fixtures" / "stub_dsh.py"
 SESSION_PROMPT = "请按固定样本讲解单调有界定理。"
 PREAMBLE = " \n "
 TERMINAL_STATES = {"completed", "failed", "cancelled", "interrupted"}
+STAGE_MARKER_ENV = "ZHIFAN_FIRST_BODY_STAGE"
+PAGE_CLOCK = "page-monotonic"
+PROXY_CLOCK = "worker-proxy-monotonic"
+FRAME_TWO_KIND = "page-raf-proxy-not-os-present"
 
 
 def now_stamps() -> dict[str, float]:
@@ -66,6 +71,18 @@ def wall_clock_interval_ms(left_epoch_ms: float | None, right_epoch_ms: float | 
     return round(float(right_epoch_ms) - float(left_epoch_ms), 3)
 
 
+def entry_interval_ms(left: object, right: object, clock: str) -> float | None:
+    if not isinstance(left, dict) or not isinstance(right, dict):
+        return None
+    if left.get("clock") != clock or right.get("clock") != clock:
+        return None
+    left_t = left.get("t")
+    right_t = right.get("t")
+    if not isinstance(left_t, (int, float)) or not isinstance(right_t, (int, float)):
+        return None
+    return comparable_interval_ms(clock, float(left_t), clock, float(right_t))
+
+
 def parse_iso_epoch_ms(value: object) -> float | None:
     if not isinstance(value, str) or not value:
         return None
@@ -82,6 +99,19 @@ def parse_iso_epoch_ms(value: object) -> float | None:
 def first_sample_character(sample: str) -> str | None:
     trimmed = sample.lstrip()
     return trimmed[0] if trimmed else None
+
+
+def rendered_first_character(sample: str) -> str | None:
+    trimmed = sample.lstrip()
+    if not trimmed:
+        return None
+    first_line = trimmed.split("\n", 1)[0]
+    heading = re.match(r"^#{1,6}\s+(.*)$", first_line)
+    if heading:
+        text = re.sub(r"\s+#+\s*$", "", heading.group(1)).strip()
+        if text:
+            return text[0]
+    return trimmed[0]
 
 
 def split_sample_chunks(sample: str, chunk_chars: int = 72) -> list[str]:
@@ -148,6 +178,102 @@ class ActionLog:
         with self.lock:
             with self.path.open("a", encoding="utf-8", newline="\n") as handle:
                 handle.write(json.dumps(record, ensure_ascii=False) + "\n")
+
+
+def read_proc_environ(entry: Path) -> list[bytes] | None:
+    try:
+        return (entry / "environ").read_bytes().split(b"\0")
+    except OSError:
+        return None
+
+
+def stage_identity_entries(stage: Path, marker: str) -> tuple[bytes, bytes]:
+    home = (stage.resolve() / "home").as_posix()
+    return (
+        f"{STAGE_MARKER_ENV}={marker}".encode(),
+        f"HOME={home}".encode(),
+    )
+
+
+def stage_process_pids(stage: Path, marker: str, proc_root: Path = Path("/proc")) -> list[int]:
+    if not proc_root.is_dir():
+        return []
+    marker_entry, home_entry = stage_identity_entries(stage, marker)
+    pids: list[int] = []
+    for entry in proc_root.iterdir():
+        if not entry.name.isdigit():
+            continue
+        pid = int(entry.name)
+        if pid == os.getpid():
+            continue
+        environ = read_proc_environ(entry)
+        if environ is None:
+            continue
+        if marker_entry in environ or home_entry in environ:
+            pids.append(pid)
+    return sorted(pids)
+
+
+def signal_stage_pids(
+    stage: Path,
+    marker: str,
+    pids: list[int],
+    sig: int,
+    proc_root: Path = Path("/proc"),
+) -> list[int]:
+    marker_entry, home_entry = stage_identity_entries(stage, marker)
+    signaled: list[int] = []
+    for pid in pids:
+        entry = proc_root / str(pid)
+        environ = read_proc_environ(entry)
+        if environ is None or not (marker_entry in environ or home_entry in environ):
+            continue
+        try:
+            os.kill(pid, sig)
+        except (ProcessLookupError, PermissionError):
+            continue
+        signaled.append(pid)
+    return sorted(set(signaled))
+
+
+def terminate_stage_processes(
+    stage: Path,
+    marker: str,
+    *,
+    grace_seconds: float = 3.0,
+    hard_kill_seconds: float = 2.0,
+    proc_root: Path = Path("/proc"),
+) -> dict[str, object]:
+    initial = stage_process_pids(stage, marker, proc_root)
+    terminated: set[int] = set()
+    killed: set[int] = set()
+    deadline = time.monotonic() + max(0.0, grace_seconds)
+    while True:
+        current = stage_process_pids(stage, marker, proc_root)
+        if not current:
+            break
+        terminated.update(signal_stage_pids(stage, marker, current, signal.SIGTERM, proc_root))
+        if time.monotonic() >= deadline:
+            break
+        time.sleep(0.05)
+    if stage_process_pids(stage, marker, proc_root):
+        hard_deadline = time.monotonic() + max(0.0, hard_kill_seconds)
+        while True:
+            survivors = stage_process_pids(stage, marker, proc_root)
+            if not survivors:
+                break
+            killed.update(signal_stage_pids(stage, marker, survivors, signal.SIGKILL, proc_root))
+            if time.monotonic() >= hard_deadline:
+                break
+            time.sleep(0.05)
+    remaining = stage_process_pids(stage, marker, proc_root)
+    return {
+        "marker": marker,
+        "initialPids": initial,
+        "terminatedPids": sorted(terminated),
+        "killedPids": sorted(killed),
+        "remainingPids": remaining,
+    }
 
 
 class ModelEndpointHandler(http.server.BaseHTTPRequestHandler):
@@ -273,11 +399,14 @@ class AutomationClient:
             time.sleep(0.15)
         raise RuntimeError(f"automation open failed: {last}")
 
-    def screenshot(self, target: Path) -> None:
+    def screenshot(self, target: Path) -> tuple[dict[str, float], dict[str, float]]:
         target.parent.mkdir(parents=True, exist_ok=True)
+        started = now_stamps()
         result = self.run(["screenshot", str(target)], timeout=20)
+        ended = now_stamps()
         if result.returncode != 0:
             raise RuntimeError(f"screenshot failed: {result.stderr.strip()}")
+        return started, ended
 
     def close(self) -> None:
         try:
@@ -500,7 +629,10 @@ def parse_proxy_run(send_epoch_ms: float, window_end_epoch_ms: float, proxy_rows
     run_path = f"/api/agent/runs/{run_id}"
     event_polls: list[dict[str, Any]] = []
     run_polls: list[dict[str, Any]] = []
-    for call in sorted(ordered_calls, key=lambda item: float(item.get("monoMs", 0.0))):
+    for call in sorted(
+        ordered_calls,
+        key=lambda item: float(item["monoMs"]) if isinstance(item.get("monoMs"), (int, float)) else 0.0,
+    ):
         path = call.get("path")
         result = results.get(str(call.get("id")))
         if result is None:
@@ -509,27 +641,38 @@ def parse_proxy_run(send_epoch_ms: float, window_end_epoch_ms: float, proxy_rows
             event_polls.append({"call": call, "result": result})
         elif path == run_path:
             run_polls.append({"call": call, "result": result})
-    def mono(call_or_result: dict[str, Any]) -> float:
-        return float(call_or_result.get("monoMs", 0.0))
+    def mono(call_or_result: dict[str, Any]) -> float | None:
+        value = call_or_result.get("monoMs")
+        if not isinstance(value, (int, float)):
+            return None
+        return float(value)
+    missing_monotonic_rows = 0
+    for entry in event_polls + run_polls:
+        for side in ("call", "result"):
+            if mono(entry[side]) is None:
+                missing_monotonic_rows += 1
     event_intervals: list[float] = []
     for left, right in zip(event_polls, event_polls[1:]):
-        value = comparable_interval_ms("worker-proxy-monotonic", mono(left["call"]), "worker-proxy-monotonic", mono(right["call"]))
+        value = comparable_interval_ms(PROXY_CLOCK, mono(left["call"]), PROXY_CLOCK, mono(right["call"]))
         if value is not None:
             event_intervals.append(value)
     event_response_to_next: list[float] = []
     for left, right in zip(event_polls, event_polls[1:]):
-        value = comparable_interval_ms("worker-proxy-monotonic", mono(left["result"]), "worker-proxy-monotonic", mono(right["call"]))
+        value = comparable_interval_ms(PROXY_CLOCK, mono(left["result"]), PROXY_CLOCK, mono(right["call"]))
         if value is not None:
             event_response_to_next.append(value)
     poll_cycle_intervals: list[float] = []
-    poll_entries = sorted(event_polls + run_polls, key=lambda item: mono(item["call"]))
+    poll_entries = sorted(
+        event_polls + run_polls,
+        key=lambda item: mono(item["call"]) if mono(item["call"]) is not None else 0.0,
+    )
     for left, right in zip(poll_entries, poll_entries[1:]):
-        value = comparable_interval_ms("worker-proxy-monotonic", mono(left["call"]), "worker-proxy-monotonic", mono(right["call"]))
+        value = comparable_interval_ms(PROXY_CLOCK, mono(left["call"]), PROXY_CLOCK, mono(right["call"]))
         if value is not None:
             poll_cycle_intervals.append(value)
     poll_durations: list[float] = []
     for entry in poll_entries:
-        value = comparable_interval_ms("worker-proxy-monotonic", mono(entry["call"]), "worker-proxy-monotonic", mono(entry["result"]))
+        value = comparable_interval_ms(PROXY_CLOCK, mono(entry["call"]), PROXY_CLOCK, mono(entry["result"]))
         if value is not None:
             poll_durations.append(value)
     unique_events: dict[int, dict[str, Any]] = {}
@@ -577,6 +720,7 @@ def parse_proxy_run(send_epoch_ms: float, window_end_epoch_ms: float, proxy_rows
         "eventPollSummary": summarize_values(event_intervals),
         "pollCycleSummary": summarize_values(poll_cycle_intervals),
         "pollDurationSummary": summarize_values(poll_durations),
+        "proxyClockMissingRows": missing_monotonic_rows,
         "firstBodyEvent": first_body_event,
         "firstBodyEventDelivery": {
             "call": next(
@@ -620,7 +764,7 @@ def analyze_run(
     send = trace.get("send")
     first = trace.get("first")
     terminal = trace.get("terminal")
-    expected_char = first_sample_character(sample)
+    expected_char = rendered_first_character(sample)
     result: dict[str, Any] = {
         "group": group,
         "pair": pair_index,
@@ -629,13 +773,41 @@ def analyze_run(
         "traceFirst": first,
         "traceTerminal": terminal,
         "expectedFirstChar": expected_char,
+        "expectedRawFirstChar": first_sample_character(sample),
         "hostDiagnostics": diagnostics,
+        "presentationBoundary": {
+            "frameTwo": FRAME_TWO_KIND,
+            "osCompositorPresent": "NOT_MEASURED",
+        },
     }
     failures: list[str] = []
     if not isinstance(send, dict):
         failures.append("missing page submit timestamp")
+    else:
+        if send.get("clock") != PAGE_CLOCK or not isinstance(send.get("t"), (int, float)):
+            failures.append("page submit clock or t missing")
+        if not isinstance(send.get("epochMs"), (int, float)):
+            failures.append("page submit wall-clock epochMs missing")
     if not isinstance(first, dict):
         failures.append("first visible body was not observed")
+    else:
+        if first.get("clock") != PAGE_CLOCK or not isinstance(first.get("t"), (int, float)):
+            failures.append("first body clock or t missing")
+        if not isinstance(first.get("epochMs"), (int, float)):
+            failures.append("first body wall-clock epochMs missing")
+        if first.get("complete") is not True:
+            failures.append("first body paint frames incomplete")
+        if first.get("frameTwoKind") != FRAME_TWO_KIND:
+            failures.append("second rAF presentation proxy kind missing")
+        for name in ("frameOne", "frameTwo"):
+            frame = first.get(name)
+            if not isinstance(frame, dict):
+                failures.append(f"first body {name} missing")
+                continue
+            if frame.get("clock") != PAGE_CLOCK or not isinstance(frame.get("t"), (int, float)):
+                failures.append(f"first body {name} clock or t missing")
+            if not isinstance(frame.get("epochMs"), (int, float)):
+                failures.append(f"first body {name} wall-clock epochMs missing")
     if not isinstance(terminal, dict):
         failures.append("terminal run state was not observed")
     if isinstance(first, dict) and first.get("char") != expected_char:
@@ -643,21 +815,31 @@ def analyze_run(
     if isinstance(terminal, dict) and terminal.get("state") != "completed":
         failures.append(f"terminal state {terminal.get('state')!r} != completed")
     if isinstance(send, dict) and isinstance(first, dict):
-        send_t = send.get("t")
-        first_t = first.get("t")
-        result["sendToDomMs"] = comparable_interval_ms("page-monotonic", send_t, "page-monotonic", first_t)
         frame_one = first.get("frameOne")
         frame_two = first.get("frameTwo")
-        if isinstance(frame_one, dict):
-            result["sendToFrameOneMs"] = comparable_interval_ms("page-monotonic", send_t, "page-monotonic", frame_one.get("t"))
-            result["domToFrameOneMs"] = comparable_interval_ms("page-monotonic", first_t, "page-monotonic", frame_one.get("t"))
-        if isinstance(frame_two, dict):
-            result["sendToFrameTwoMs"] = comparable_interval_ms("page-monotonic", send_t, "page-monotonic", frame_two.get("t"))
-            result["domToFrameTwoMs"] = comparable_interval_ms("page-monotonic", first_t, "page-monotonic", frame_two.get("t"))
-            result["firstBodyFrameTwoEpochMs"] = frame_two.get("epochMs")
+        result["sendToDomMs"] = entry_interval_ms(send, first, PAGE_CLOCK)
+        result["sendToFrameOneMs"] = entry_interval_ms(send, frame_one, PAGE_CLOCK)
+        result["domToFrameOneMs"] = entry_interval_ms(first, frame_one, PAGE_CLOCK)
+        result["sendToFrameTwoMs"] = entry_interval_ms(send, frame_two, PAGE_CLOCK)
+        result["domToFrameTwoMs"] = entry_interval_ms(first, frame_two, PAGE_CLOCK)
         result["sendEpochMs"] = send.get("epochMs")
         result["firstBodyEpochMs"] = first.get("epochMs")
-        result["sendToFrameTwoWallClockMs"] = wall_clock_interval_ms(send.get("epochMs"), frame_two.get("epochMs") if isinstance(frame_two, dict) else None)
+        if isinstance(frame_two, dict):
+            result["firstBodyFrameTwoEpochMs"] = frame_two.get("epochMs")
+        result["sendToFrameTwoWallClockMs"] = wall_clock_interval_ms(
+            send.get("epochMs"),
+            frame_two.get("epochMs") if isinstance(frame_two, dict) else None,
+        )
+        for metric in (
+            "sendToDomMs",
+            "sendToFrameOneMs",
+            "domToFrameOneMs",
+            "sendToFrameTwoMs",
+            "domToFrameTwoMs",
+            "sendToFrameTwoWallClockMs",
+        ):
+            if not isinstance(result.get(metric), (int, float)):
+                failures.append(f"{metric} unavailable")
     if isinstance(send, dict) and isinstance(send.get("epochMs"), (int, float)):
         proxy = parse_proxy_run(
             float(send["epochMs"]),
@@ -670,20 +852,43 @@ def analyze_run(
         else:
             event_epoch = proxy.get("firstBodyEventEpochMs")
             response_epoch = proxy.get("firstBodyEventResponseEpochMs")
+            if proxy.get("firstBodyEvent") is None:
+                failures.append("no non-whitespace text_delta event delivered")
+            if not isinstance(event_epoch, (int, float)):
+                failures.append("first body event timestamp missing")
+            if not isinstance(response_epoch, (int, float)):
+                failures.append("first body event delivery epoch missing")
             result["eventToProxyResponseWallClockMs"] = wall_clock_interval_ms(event_epoch, response_epoch)
             if isinstance(first, dict):
-                result["proxyResponseToPageDomWallClockMs"] = wall_clock_interval_ms(response_epoch, first.get("epochMs"))
+                result["proxyResponseToPageDomWallClockMs"] = wall_clock_interval_ms(
+                    response_epoch, first.get("epochMs")
+                )
                 frame_two = first.get("frameTwo")
                 if isinstance(frame_two, dict):
-                    result["eventToFrameTwoWallClockMs"] = wall_clock_interval_ms(event_epoch, frame_two.get("epochMs"))
+                    result["eventToFrameTwoWallClockMs"] = wall_clock_interval_ms(
+                        event_epoch, frame_two.get("epochMs")
+                    )
+            for metric in (
+                "eventToProxyResponseWallClockMs",
+                "proxyResponseToPageDomWallClockMs",
+                "eventToFrameTwoWallClockMs",
+            ):
+                if not isinstance(result.get(metric), (int, float)):
+                    failures.append(f"{metric} unavailable")
             delivered = proxy.get("events")
-            if isinstance(delivered, list):
+            if not isinstance(delivered, list):
+                failures.append("proxy delivered events list missing")
+            else:
                 text_events = [
                     item
                     for item in delivered
                     if isinstance(item, dict) and item.get("type") == "text_delta"
                 ]
-                if text_events and all("text" in item for item in text_events):
+                if not text_events:
+                    failures.append("no text_delta events in proxy observation")
+                elif not all(isinstance(item.get("text"), str) for item in text_events):
+                    failures.append("text_delta event missing text in proxy observation")
+                else:
                     concatenated = "".join(str(item.get("text", "")) for item in text_events)
                     expected = PREAMBLE + sample
                     result["replayedTextMatchesSample"] = concatenated == expected
@@ -692,10 +897,20 @@ def analyze_run(
                     ).hexdigest()
                     if not result["replayedTextMatchesSample"]:
                         failures.append("replayed text differs from fixed sample plus preamble")
-            result["pollIntervalsMs"] = proxy.get("eventPollIntervalsMs")
+            poll_intervals = proxy.get("eventPollIntervalsMs")
+            result["pollIntervalsMs"] = poll_intervals if isinstance(poll_intervals, list) else []
             result["pollIntervalMedianMs"] = median_or_none(
-                [float(value) for value in proxy.get("eventPollIntervalsMs", [])]
+                [float(value) for value in result["pollIntervalsMs"] if isinstance(value, (int, float))]
             )
+            if not result["pollIntervalsMs"]:
+                failures.append("proxy event poll intervals missing")
+            if result["pollIntervalMedianMs"] is None:
+                failures.append("poll interval median unavailable")
+            missing_clock_rows = proxy.get("proxyClockMissingRows")
+            if not isinstance(missing_clock_rows, int) or missing_clock_rows > 0:
+                failures.append("proxy rows missing monotonic clock")
+    elif isinstance(send, dict):
+        failures.append("proxy analysis skipped: send wall-clock timestamp unavailable")
     trace_list = trace.get("trace")
     ignored = trace.get("ignored")
     if isinstance(ignored, list):
@@ -731,6 +946,8 @@ def run_stage(
     shim, proxy_log = write_stage_files(stage, spec, port)
     session = f"bench-first-body-p{pair_index}"
     socket_path = stage / "app.sock"
+    stage_marker = f"first-body:{output.resolve()}:pair-{pair_index}"
+    diagnostics_path = stage / "xdg_config" / "知返" / "logs" / "zhifan-desktop.log"
     host_env = {
         "PATH": os.environ.get("PATH", ""),
         "LANG": "C.UTF-8",
@@ -753,6 +970,7 @@ def run_stage(
         "ZHIFAN_DSH_BIN": str(shim),
         "ZHIFAN_OBSERVATION_LOG": str(proxy_log),
         "ZHIFAN_OBSERVATION_BODY_TEXT": "1",
+        STAGE_MARKER_ENV: stage_marker,
     }
     stdout_log = stage / "logs" / "host.out"
     stderr_log = stage / "logs" / "host.err"
@@ -909,17 +1127,60 @@ def run_stage(
             if not isinstance(sent, dict) or not sent.get("ready"):
                 raise RuntimeError(f"send failed: {sent}")
             actions.append("run_sent", {"pair": pair_index, "group": group, "marker": marker, "sent": sent})
+            first_body_started = now_stamps()
             first_body = client.eval(
                 f"const result = await window.__zhifanFirstBody.waitForFirstBody({int(timeout_seconds * 1000)});\n"
                 "return JSON.stringify(result);\n",
                 timeout=timeout_seconds + 5,
             )
-            actions.append("first_body", {"pair": pair_index, "group": group, "result": first_body})
+            first_body_ended = now_stamps()
+            actions.append(
+                "first_body",
+                {
+                    "pair": pair_index,
+                    "group": group,
+                    "waitStarted": first_body_started,
+                    "waitEnded": first_body_ended,
+                    "result": first_body,
+                },
+            )
+            screenshot_info: dict[str, object] | None = None
             if isinstance(first_body, dict) and not first_body.get("timedOut"):
+                screenshot_path = stage / "screenshots" / f"{pair_index}-{group}-after-frame-two.png"
                 try:
-                    client.screenshot(stage / "screenshots" / f"{pair_index}-{group}-first-body.png")
+                    shot_started, shot_ended = client.screenshot(screenshot_path)
+                    frame_two = first_body.get("frameTwo")
+                    screenshot_info = {
+                        "path": str(screenshot_path),
+                        "capturedStarted": shot_started,
+                        "capturedEnded": shot_ended,
+                        "afterFirstBodyWallClockMs": wall_clock_interval_ms(
+                            first_body.get("epochMs"), shot_started["epochMs"]
+                        ),
+                        "afterFrameTwoWallClockMs": wall_clock_interval_ms(
+                            frame_two.get("epochMs") if isinstance(frame_two, dict) else None,
+                            shot_started["epochMs"],
+                        ),
+                        "limitation": (
+                            "mygo-automation page screenshot taken after waitForFirstBody resolved at the "
+                            "second requestAnimationFrame; not the first painted frame and not OS compositor present"
+                        ),
+                    }
+                    actions.append(
+                        "screenshot_timing",
+                        {"pair": pair_index, "group": group, "screenshot": screenshot_info},
+                    )
                 except Exception as exc:
                     actions.append("screenshot_error", {"pair": pair_index, "group": group, "error": str(exc)})
+            else:
+                actions.append(
+                    "screenshot_skipped",
+                    {
+                        "pair": pair_index,
+                        "group": group,
+                        "timedOut": isinstance(first_body, dict) and first_body.get("timedOut"),
+                    },
+                )
             terminal = client.eval(
                 f"const result = await window.__zhifanFirstBody.waitForTerminal({int(timeout_seconds * 1000)});\n"
                 "return JSON.stringify(result);\n",
@@ -941,7 +1202,6 @@ def run_stage(
             stage_proxy_cursor = len(stage_proxy_rows)
             proxy_rows_all.extend(proxy_rows)
             trace_path.write_text(json.dumps(trace, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-            diagnostics_path = stage / "xdg_config" / "知返" / "logs" / "zhifan-desktop.log"
             diagnostics = parse_diagnostics(diagnostics_path)
             run_result = analyze_run(
                 group=group,
@@ -958,6 +1218,12 @@ def run_stage(
             run_result["endedEpochMs"] = ended["epochMs"]
             run_result["tracePath"] = str(trace_path)
             run_result["proxyLogPath"] = str(proxy_log)
+            run_result["firstBodyWait"] = {
+                "started": first_body_started,
+                "ended": first_body_ended,
+                "timedOut": first_body.get("timedOut") if isinstance(first_body, dict) else None,
+            }
+            run_result["screenshot"] = screenshot_info
             runs.append(run_result)
             actions.append(
                 "run_complete",
@@ -968,15 +1234,17 @@ def run_stage(
                     "failures": run_result.get("failures"),
                 },
             )
-        stage_info["diagnostics"] = parse_diagnostics(stage / "xdg_config" / "知返" / "logs" / "zhifan-desktop.log")
     finally:
         try:
             client.eval("window.mygo.window.close(); return JSON.stringify({ready:true});", timeout=4)
         except Exception as exc:
             actions.append("close_eval_error", {"pair": pair_index, "error": str(exc)})
+        close_timed_out = False
         try:
             process.wait(timeout=6)
         except subprocess.TimeoutExpired:
+            close_timed_out = True
+            actions.append("host_close_timeout", {"pair": pair_index, "pid": process.pid})
             try:
                 os.killpg(process.pid, signal.SIGTERM)
             except ProcessLookupError:
@@ -988,11 +1256,33 @@ def run_stage(
                     os.killpg(process.pid, signal.SIGKILL)
                 except ProcessLookupError:
                     pass
-                process.wait(timeout=3)
+                try:
+                    process.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    actions.append("host_wait_timeout", {"pair": pair_index, "pid": process.pid})
         client.close()
+        cleanup = terminate_stage_processes(stage, stage_marker)
+        diagnostics_after_close = parse_diagnostics(diagnostics_path)
         stage_info["exitCode"] = process.returncode
         stage_info["ended"] = now_stamps()
+        stage_info["closeTimedOut"] = close_timed_out
+        stage_info["diagnostics"] = diagnostics_after_close
+        stage_info["cleanup"] = cleanup
+        diagnostics_record = {
+            "pair": pair_index,
+            "stage": str(stage),
+            "processExitCode": process.returncode,
+            "closeTimedOut": close_timed_out,
+            "diagnostics": diagnostics_after_close,
+            "cleanup": cleanup,
+        }
+        write_json(stage / "logs" / "diagnostics-after-close.json", diagnostics_record)
         actions.append("host_exit", {"pair": pair_index, "exitCode": process.returncode, "ended": stage_info["ended"]})
+        actions.append("process_cleanup", {"pair": pair_index, "cleanup": cleanup})
+        if cleanup["remainingPids"]:
+            raise RuntimeError(
+                f"stage pair-{pair_index} left marked processes after close: {cleanup['remainingPids']}"
+            )
     return runs, stage_info
 
 
@@ -1038,7 +1328,7 @@ def render_summary(result: dict[str, object]) -> str:
     lines = [
         f"head={result['environment']['headSha']} tree={result['environment']['headTree']} dirty={result['environment']['dirty']}",
         f"platform={result['environment']['platform']} gtk4={result['environment']['gtk4']} webkitgtk6={result['environment']['webkitgtk6']}",
-        f"sample={result['sample']['path']} sha256={result['sample']['sha256']} firstChar={result['sample']['firstChar']}",
+        f"sample={result['sample']['path']} sha256={result['sample']['sha256']} rawFirstChar={result['sample']['firstChar']} expectedRenderedFirstChar={result['sample']['renderedFirstChar']}",
         f"runs={len(result['runs'])}",
     ]
     for group, group_summary in result["summary"].items():
@@ -1116,9 +1406,16 @@ def main(argv: list[str] | None = None) -> int:
             "path": str(args.sample.resolve()),
             "sha256": hashlib.sha256(sample.encode("utf-8")).hexdigest(),
             "firstChar": first_sample_character(sample),
+            "renderedFirstChar": rendered_first_character(sample),
             "chars": len(sample),
             "preamble": PREAMBLE,
             "chunks": spec["chunks"],
+        },
+        "measurementBoundaries": {
+            "frameTwo": FRAME_TWO_KIND,
+            "osCompositorPresent": "NOT_MEASURED",
+            "screenshot": "captured after second rAF wait completes; not first painted frame",
+            "dshHandshake": "NOT_MEASURED (no independent run_events boundary)",
         },
         "stages": stages,
         "runs": runs,
