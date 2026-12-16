@@ -2,24 +2,31 @@
 
 Projects background, confirmed learning records, superseded attempt judgments,
 opposite new evidence and user corrections with source/authorization. Every item
-is explicitly not formal Evidence or mastery, and revoked rows are scrubbed from
-both the bounded state copy and the facts so summaries cannot resurrect them.
+is explicitly not formal Evidence or mastery. Revocation is filtered before
+projection: the state owners clean the bounded state this module deep-copies,
+the facts drop revoked source refs read through A14, and a revoked parent thread
+drops its checkpoint facts. Dependency read failures leave as typed AgentErrors
+(``ContextSourceUnavailable`` 503), never a bare 500.
 """
 
 from __future__ import annotations
 
 import copy
-from collections.abc import Mapping
+import sqlite3
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from app.services import goal_intent_service
+from app.services.agent.learning_context import ContextSourceUnavailable
 from app.services.agent.learning_state_projection import EXTERNAL_PRACTICE_SOURCE
 from app.services.agent.personal_facts_authorization import (
     FactAuthorizationPolicy,
     build_policy,
 )
+from app.services.agent.run_errors import AgentError
 
 if TYPE_CHECKING:
     from app.services.agent.learning_context import LearningContext
@@ -78,6 +85,29 @@ def _source(
 
 def _source_ref(domain: str, identifier: str) -> str:
     return f"{domain}:{identifier}"
+
+
+@contextmanager
+def _read_errors() -> Iterator[None]:
+    """Map a dependency read failure onto the Agent API's typed 503 error."""
+
+    try:
+        yield
+    except AgentError:
+        raise
+    except goal_intent_service.GoalError as exc:
+        raise ContextSourceUnavailable(
+            "读取个人化事实依赖的记录失败，本次请求没有发送。",
+            detail={"reason": str(getattr(exc, "code", "goal_error"))},
+        ) from exc
+    except sqlite3.Error as exc:
+        raise ContextSourceUnavailable(
+            "读取个人化事实依赖的记录失败（数据库不可用），本次请求没有发送。",
+            detail={
+                "reason": "storage_unavailable",
+                "error": type(exc).__name__,
+            },
+        ) from exc
 
 
 def _scope(context: object) -> dict[str, object]:
@@ -567,22 +597,24 @@ def project_personal_facts(
     """Build the bounded factual projection; pure read, no row is written."""
     state = learning_state if isinstance(learning_state, Mapping) else {}
     scope = _scope(context)
-    authorization = build_policy(
-        context, db_path=db_path, read_controls=bool(state)
-    )
+    with _read_errors():
+        authorization = build_policy(
+            context, db_path=db_path, read_controls=bool(state)
+        )
     thread = getattr(context, "thread", None)
     include_thread_facts = not (
         thread is not None
         and _source_ref("study_threads", str(getattr(thread, "id", "")))
         in revoked_refs
     )
-    background_items = _background(
-        context,
-        state,
-        authorization,
-        revoked_refs,
-        db_path=db_path,
-    )
+    with _read_errors():
+        background_items = _background(
+            context,
+            state,
+            authorization,
+            revoked_refs,
+            db_path=db_path,
+        )
     prerequisite_items = _prerequisites(
         context, authorization, include_thread_facts=include_thread_facts
     )

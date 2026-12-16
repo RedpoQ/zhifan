@@ -16,7 +16,10 @@ from contextlib import closing
 from pathlib import Path
 
 from app.services.agent import recent_attempt_facts
-from app.services.agent.bounded_projection import bounded_records
+from app.services.agent.bounded_projection import (
+    SNAPSHOT_READ_WINDOW,
+    bounded_records,
+)
 from app.services.agent.recent_attempt_facts import AttemptRef
 from app.storage import (
     activity_repository,
@@ -24,7 +27,6 @@ from app.storage import (
     repositories as storage_repositories,
 )
 
-SNAPSHOT_READ_WINDOW = 200
 RECENT_ATTEMPT_RESULTS = ("correct", "partial", "wrong", "unknown")
 MAX_RECENT_ATTEMPT_CHARS = 6_400
 MAX_RECENT_ATTEMPT_ITEMS = 5
@@ -75,7 +77,10 @@ def _attempt_group(
     group that found none (``no_records``); a group that was never queried keeps
     the caller's ``not_provided`` shape. ``conceptAttribution`` stays ``unknown``
     because a run of wrong answers in one thread carries question, stem and unit
-    differences that this projection quotes rather than judges.
+    differences that this projection quotes rather than judges. ``omitted`` counts
+    records cut from the visible snapshot window by the item budget; a read that
+    filled ``SNAPSHOT_READ_WINDOW`` reports ``countComplete: false`` because rows
+    beyond the read window were never read and are not counted in ``omitted``.
     """
     items.sort(
         key=lambda item: (
@@ -85,7 +90,7 @@ def _attempt_group(
         reverse=True,
     )
     visible_window = items[:SNAPSHOT_READ_WINDOW]
-    full = window_full or len(items) > SNAPSHOT_READ_WINDOW
+    window_truncated = window_full or len(items) > SNAPSHOT_READ_WINDOW
     return {
         "source": source,
         "timestamp": timestamp,
@@ -94,7 +99,7 @@ def _attempt_group(
             RECENT_ATTEMPT_RECORDS if visible_window else RECENT_ATTEMPT_NO_RECORDS
         ),
         "count": len(visible_window),
-        "countComplete": not full,
+        "countComplete": not window_truncated,
         "resultCounts": _result_counts(visible_window),
         "conceptAttribution": {
             "state": "unknown",

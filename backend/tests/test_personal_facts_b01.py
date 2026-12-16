@@ -19,8 +19,9 @@ from app.main import app
 from app.services import (
     activity_service,
     answer_service,
+    goal_intent_service,
 )
-from app.services.agent import prompt, wiring
+from app.services.agent import prompt, recall_sources, wiring
 from app.services.agent.fake_runtime import FakeRuntime
 from app.storage import database, init_database
 from tests.agent_support import default_profile, make_services
@@ -132,8 +133,10 @@ def test_unknown_without_source_and_sourced_goal_note_correction_removal(env) ->
     note_items = note_preview["personalFacts"]["background"]["items"]
     note_fact = next(item for item in note_items if item["kind"] == "linked_note")
     assert note_fact["sourceRef"] == "notes:note-b01"
-    assert note_fact["authorization"]["basis"] == "scope"
-    assert note_fact["authorization"]["inScope"] is True
+    assert note_fact["authorization"]["basis"] == "unknown"
+    assert note_fact["authorization"]["inScope"] is False
+    assert note_fact["authorization"]["crossScope"] is True
+    assert note_fact["authorization"]["crossScopeRequiresExplicitGrant"] is True
     assert note_fact["authorization"]["revocationApplies"] is False
     assert note_fact["source"]["owner"] == "note_service.list_notes"
     assert "旧理解：右边界要减一" in note_fact["text"]
@@ -359,8 +362,31 @@ def test_confirmed_correction_and_learning_record_are_sourced_from_checkpoints(e
     corrections = facts["corrections"]
     assert corrections["state"] == "provided"
     assert "应当左闭右开" in corrections["items"][0]["text"]
-    assert corrections["items"][0]["stance"] == "correction"
-    assert corrections["items"][0]["source"]["owner"] == "study_thread_service.append_checkpoint"
+    assert facts["corrections"]["items"][0]["stance"] == "correction"
+    assert facts["corrections"]["items"][0]["source"]["owner"] == "study_thread_service.append_checkpoint"
+    record_fact = prerequisites["items"][0]
+    assert record_fact["authorization"]["basis"] == "scope"
+    assert record_fact["authorization"]["inScope"] is True
+    assert record_fact["authorization"]["revocationApplies"] is True
+    assert facts["corrections"]["items"][0]["authorization"]["revocationApplies"] is True
+    checkpoint_refs = [
+        item["sourceRef"]
+        for group in ("prerequisites", "corrections")
+        for item in facts[group]["items"]
+    ]
+    revoked = client.post(
+        "/api/agent/memory/revoke",
+        json={"sourceRef": f"study_threads:{thread_id}"},
+    )
+    assert revoked.status_code == 200, revoked.text
+    after_revoke = _preview(client, studyThreadId=thread_id)["personalFacts"]
+    assert after_revoke["prerequisites"]["items"] == []
+    assert after_revoke["corrections"]["items"] == []
+    encoded = json.dumps(after_revoke, ensure_ascii=False)
+    assert "以前学过快排的分区" not in encoded
+    assert "应当左闭右开" not in encoded
+    for checkpoint_ref in checkpoint_refs:
+        assert checkpoint_ref not in encoded
 
 
 def _table_counts(db_path: Path, tables: tuple[str, ...]) -> dict[str, int]:
@@ -487,6 +513,12 @@ def test_cross_scope_attempt_is_not_admitted_or_labeled_authorized(env) -> None:
     units = seed_document(db_path, document_id="doc-b03", unit_count=2)
     add_judgment_questions(db_path, units[0], ("q-scope-a",))
     add_judgment_questions(db_path, units[1], ("q-scope-b",))
+    answer_a = client.post(
+        "/api/questions/q-scope-a/answer",
+        json={"answer": "错误", "idempotencyKey": "scope-a-wrong"},
+    )
+    assert answer_a.status_code == 200, answer_a.text
+    attempt_a = str(answer_a.json()["attemptId"])
     answer_b = client.post(
         "/api/questions/q-scope-b/answer",
         json={"answer": "错误", "idempotencyKey": "scope-b-wrong"},
@@ -496,26 +528,184 @@ def test_cross_scope_attempt_is_not_admitted_or_labeled_authorized(env) -> None:
     params = {"documentId": "doc-b03", "learningUnitId": units[0]}
 
     before = _preview(client, **params)
-    assert attempt_b not in json.dumps(before["personalFacts"], ensure_ascii=False)
-    assert all(
-        item["authorization"]["basis"] == "scope"
-        for group in ("background", "prerequisites", "priorJudgments", "counterEvidence", "corrections")
-        for item in before["personalFacts"][group]["items"]
-    )
+    counter = before["personalFacts"]["counterEvidence"]
+    assert counter["state"] == "provided"
+    assert [item["sourceRef"] for item in counter["items"]] == [
+        f"answer_attempts:{attempt_a}"
+    ]
+    in_scope_auth = counter["items"][0]["authorization"]
+    assert in_scope_auth["basis"] == "scope"
+    assert in_scope_auth["inScope"] is True
+    assert in_scope_auth["crossScope"] is False
+    assert in_scope_auth["crossScopeRequiresExplicitGrant"] is False
+    assert in_scope_auth["revocationApplies"] is True
+    assert before["personalFacts"]["priorJudgments"]["state"] == "none"
+    assert attempt_b not in json.dumps(before, ensure_ascii=False)
 
     granted = client.post(
         "/api/agent/memory/grant",
         json={**params, "sourceRef": f"answer_attempts:{attempt_b}"},
     )
     assert granted.status_code == 200, granted.text
-    after = _preview(client, **params)
-    encoded = json.dumps(after["personalFacts"], ensure_ascii=False)
-    assert attempt_b not in encoded
-    assert all(
-        item["authorization"]["basis"] != "explicit_grant"
-        for group in ("background", "prerequisites", "priorJudgments", "counterEvidence", "corrections")
-        for item in after["personalFacts"][group]["items"]
+    after_grant = _preview(client, **params)
+    granted_candidate = next(
+        item
+        for item in after_grant["recall"]["candidates"]
+        if item["ref"]["id"] == attempt_b
     )
+    assert granted_candidate["ref"]["domain"] == "answer_attempts"
+    assert granted_candidate["authorizedBy"] == "explicit_grant"
+    after_counter = after_grant["personalFacts"]["counterEvidence"]
+    assert [item["sourceRef"] for item in after_counter["items"]] == [
+        f"answer_attempts:{attempt_a}"
+    ]
+    assert after_counter["items"][0]["authorization"]["basis"] == "scope"
+    assert after_counter["items"][0]["authorization"]["inScope"] is True
+    assert "explicit_grant" not in json.dumps(
+        after_grant["personalFacts"], ensure_ascii=False
+    )
+
+    granted_in_scope = client.post(
+        "/api/agent/memory/grant",
+        json={**params, "sourceRef": f"answer_attempts:{attempt_a}"},
+    )
+    assert granted_in_scope.status_code == 200, granted_in_scope.text
+    granted_fact = _preview(client, **params)["personalFacts"]["counterEvidence"][
+        "items"
+    ][0]
+    assert granted_fact["sourceRef"] == f"answer_attempts:{attempt_a}"
+    assert granted_fact["authorization"]["basis"] == "explicit_grant"
+    assert granted_fact["authorization"]["inScope"] is True
+    assert granted_fact["authorization"]["crossScope"] is False
+
+    revoke = client.post(
+        "/api/agent/memory/revoke",
+        json={"sourceRef": f"answer_attempts:{attempt_b}"},
+    )
+    assert revoke.status_code == 200, revoke.text
+    after_revoke = _preview(client, **params)
+    assert attempt_b not in json.dumps(after_revoke, ensure_ascii=False)
+    assert all(
+        candidate["ref"]["id"] != attempt_b
+        for candidate in after_revoke["recall"]["candidates"]
+    )
+    sticky = client.post(
+        "/api/agent/memory/grant",
+        json={**params, "sourceRef": f"answer_attempts:{attempt_b}"},
+    )
+    assert sticky.status_code == 409, sticky.text
+
+
+def test_goal_only_note_fact_reports_unknown_cross_scope_until_scope_is_authorized(
+    env,
+) -> None:
+    client, db_path, _runtime = env
+    unit = seed_document(db_path, document_id="doc-b05", unit_count=1)[0]
+    goal_id = _create_goal(client)
+    created_note = client.post(
+        "/api/notes",
+        json={
+            "noteId": "note-b05",
+            "title": "目标笔记",
+            "bodyMarkdown": "目标关联笔记正文",
+            "idempotencyKey": "note-b05",
+        },
+    )
+    assert created_note.status_code == 200, created_note.text
+    linked = client.put("/api/notes/note-b05/goals", json={"goalIds": [goal_id]})
+    assert linked.status_code == 200, linked.text
+
+    goal_only = _preview(client, goalId=goal_id)
+    items = goal_only["personalFacts"]["background"]["items"]
+    note_fact = next(item for item in items if item["kind"] == "linked_note")
+    assert note_fact["authorization"]["basis"] == "unknown"
+    assert note_fact["authorization"]["inScope"] is False
+    assert note_fact["authorization"]["crossScope"] is True
+    assert note_fact["authorization"]["crossScopeRequiresExplicitGrant"] is True
+    goal_fact = next(
+        item for item in items if item["kind"] == "goal_completion_criteria"
+    )
+    assert goal_fact["authorization"]["basis"] == "scope"
+    assert goal_fact["authorization"]["inScope"] is True
+    assert goal_fact["authorization"]["crossScope"] is False
+    assert goal_fact["authorization"]["crossScopeRequiresExplicitGrant"] is False
+
+    scoped = _preview(
+        client, goalId=goal_id, documentId="doc-b05", learningUnitId=unit
+    )
+    scoped_items = scoped["personalFacts"]["background"]["items"]
+    scoped_note = next(item for item in scoped_items if item["kind"] == "linked_note")
+    assert scoped_note["sourceRef"] == "notes:note-b05"
+    assert scoped_note["authorization"]["basis"] == "scope"
+    assert scoped_note["authorization"]["inScope"] is True
+    assert scoped_note["authorization"]["crossScope"] is False
+    assert scoped_note["authorization"]["crossScopeRequiresExplicitGrant"] is False
+
+
+def test_personal_facts_dependency_failures_map_to_typed_503(
+    env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, db_path, _runtime = env
+    _create_goal(client)
+    stamp = _preview(client, goalId="goal-b01")["stamp"]
+    original_get_goal = goal_intent_service.get_goal
+
+    goal_calls: list[str] = []
+
+    def goal_storage_failure(goal_id: str, *, db_path):
+        goal_calls.append(goal_id)
+        if len(goal_calls) >= 3:
+            raise sqlite3.OperationalError("database is locked")
+        return original_get_goal(goal_id, db_path=db_path)
+
+    monkeypatch.setattr(goal_intent_service, "get_goal", goal_storage_failure)
+    locked = client.get("/api/agent/learning-context", params={"goalId": "goal-b01"})
+    assert locked.status_code == 503, locked.text
+    assert locked.json()["detail"]["code"] == "SOURCE_UNAVAILABLE"
+    assert len(goal_calls) == 3
+    monkeypatch.setattr(goal_intent_service, "get_goal", original_get_goal)
+
+    missing_calls: list[str] = []
+
+    def goal_vanished(goal_id: str, *, db_path):
+        missing_calls.append(goal_id)
+        if len(missing_calls) >= 3:
+            raise goal_intent_service.GoalError("RESOURCE_NOT_FOUND", "目标不存在")
+        return original_get_goal(goal_id, db_path=db_path)
+
+    monkeypatch.setattr(goal_intent_service, "get_goal", goal_vanished)
+    missing = client.get("/api/agent/learning-context", params={"goalId": "goal-b01"})
+    assert missing.status_code == 503, missing.text
+    assert missing.json()["detail"]["code"] == "SOURCE_UNAVAILABLE"
+    assert len(missing_calls) == 3
+    missing_calls.clear()
+    run = client.post(
+        "/api/agent/runs",
+        json={
+            "input": "目标消失后再发",
+            "runtimeKind": "fake",
+            "context": stamp,
+        },
+    )
+    assert run.status_code == 503, run.text
+    assert run.json()["detail"]["code"] == "SOURCE_UNAVAILABLE"
+    assert len(missing_calls) == 3
+    monkeypatch.setattr(goal_intent_service, "get_goal", original_get_goal)
+
+    original_scope = recall_sources.scope_from_context
+    scope_calls: list[str] = []
+
+    def scope_storage_failure(context, *, db_path):
+        scope_calls.append(str(getattr(context, "snapshot_at", "")))
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(recall_sources, "scope_from_context", scope_storage_failure)
+    unavailable = client.get(
+        "/api/agent/learning-context", params={"goalId": "goal-b01"}
+    )
+    assert unavailable.status_code == 503, unavailable.text
+    assert unavailable.json()["detail"]["code"] == "SOURCE_UNAVAILABLE"
+    assert len(scope_calls) == 1
 
 
 def test_all_attempts_revoked_keeps_recent_attempts_consistent(env) -> None:

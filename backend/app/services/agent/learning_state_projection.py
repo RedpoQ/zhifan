@@ -43,6 +43,7 @@ from app.services.agent import (
 )
 from app.services.agent.bounded_projection import (
     DEFAULT_MAX_ITEMS,
+    SNAPSHOT_READ_WINDOW,
     bounded_mapping,
     bounded_records,
 )
@@ -79,10 +80,6 @@ MAX_SNAPSHOT_NOTES_CHARS = 2_000
 MAX_SNAPSHOT_REVIEW_CHARS = 1_200
 MAX_SNAPSHOT_WEAKNESS_CHARS = 1_200
 MAX_SNAPSHOT_ITEMS = DEFAULT_MAX_ITEMS
-#: Rows read from an owner whose query has no scope parameter. A read that fills
-#: the window is a lower bound, never "complete" (that is what ``countComplete``
-#: and ``windowFull`` report).
-SNAPSHOT_READ_WINDOW = 200
 #: Explicit "this fact is not provided" state. It is never rendered as 0 or empty.
 NOT_PROVIDED = "not_provided"
 DUE_NOT_PROVIDED_REASON = "owned_by_overview_local_calendar"

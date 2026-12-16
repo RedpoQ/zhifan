@@ -2,7 +2,9 @@
 
 Kept dependency-free so both the scoped ``learning_state_projection`` and its
 attempt projection can use the same honest omission counting without importing
-each other (G11 / G6).
+each other (G11 / G6). ``SNAPSHOT_READ_WINDOW`` is the single read window for
+owner queries with no scope parameter: a read that fills it is a lower bound,
+never "complete" (that is what ``countComplete``/``windowFull`` report).
 """
 
 from __future__ import annotations
@@ -10,6 +12,7 @@ from __future__ import annotations
 import json
 
 DEFAULT_MAX_ITEMS = 5
+SNAPSHOT_READ_WINDOW = 200
 
 
 def bounded_mapping(
@@ -65,4 +68,9 @@ def bounded_records(
     return result
 
 
-__all__ = ["DEFAULT_MAX_ITEMS", "bounded_mapping", "bounded_records"]
+__all__ = [
+    "DEFAULT_MAX_ITEMS",
+    "SNAPSHOT_READ_WINDOW",
+    "bounded_mapping",
+    "bounded_records",
+]
