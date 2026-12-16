@@ -18,19 +18,13 @@ import {
   type SelfTestItem,
   type SelfTestSession,
 } from '@/lib/clients/self-tests'
+import { verdictLabel } from '@/lib/verdict-labels'
 
 type ItemEdit = {
   answer: string
   markedDoubt: boolean
   skipped: boolean
   dirty: boolean
-}
-
-const RESULT_LABELS: Record<string, string> = {
-  correct: '正确',
-  partial: '部分正确',
-  wrong: '错误',
-  unknown: '未判定',
 }
 
 const STATUS_LABELS: Record<string, string> = {
@@ -274,7 +268,7 @@ export function TimedSelfTestPanel({
       {submitted && feedback ? (
         <div className="space-y-4" data-testid="self-test-feedback">
           <p className="text-detail text-[var(--secondary)]">
-            判定统计：正确 {feedback.counts.correct} · 部分正确 {feedback.counts.partial} · 错误 {feedback.counts.wrong} · 未判定 {feedback.counts.unknown}；跳过与未答不计错。
+            判定统计：正确 {feedback.counts.correct} · 部分正确 {feedback.counts.partial} · 错误 {feedback.counts.wrong} · 无法判定 {feedback.counts.unknown}；跳过与未答不计错。
             本次自测不推进复习排期，也不写入正式证据。
           </p>
           <ol className="space-y-3">
@@ -286,7 +280,7 @@ export function TimedSelfTestPanel({
               >
                 <p className="font-medium">
                   {entry.sequence}. {STATUS_LABELS[entry.status]}
-                  {entry.result ? ` · ${RESULT_LABELS[entry.result] ?? entry.result}` : ''}
+                  {entry.result ? ` · ${verdictLabel(entry.result)}` : ''}
                   {entry.markedDoubt ? ' · 已标疑' : ''}
                 </p>
                 {entry.missingPoints.length > 0 && (

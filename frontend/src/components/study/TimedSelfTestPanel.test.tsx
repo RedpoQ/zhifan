@@ -197,7 +197,7 @@ describe('TimedSelfTestPanel', () => {
     }))
 
     const result = await screen.findByTestId('self-test-feedback')
-    expect(result).toHaveTextContent('判定统计：正确 1 · 部分正确 0 · 错误 0 · 未判定 1')
+    expect(result).toHaveTextContent('判定统计：正确 1 · 部分正确 0 · 错误 0 · 无法判定 1')
     expect(result).toHaveTextContent('跳过与未答不计错')
     expect(result).toHaveTextContent('本次自测不推进复习排期，也不写入正式证据。')
     expect(screen.getByTestId('self-test-feedback-q-1')).toHaveTextContent('闭包保存了外层作用域中的变量。')
