@@ -361,6 +361,34 @@ def test_doubt_skip_unanswered_and_idempotent_submit(db_path: Path) -> None:
     assert _snapshot_counts(db_path) == after_submit
 
 
+def test_expired_self_test_freezes_drafts_but_submits_saved_answers(db_path: Path) -> None:
+    created = _create(db_path)
+    test_id = created["id"]
+    service.start_self_test(test_id, db_path=db_path, now=DAY1)
+    items = {item["questionId"]: item["id"] for item in created["items"]}
+    service.update_self_test_item(
+        test_id, items["q1"], db_path=db_path,
+        answer="正确", now=DAY1 + timedelta(seconds=30),
+    )
+    after_deadline = DAY1 + timedelta(seconds=301)
+    with pytest.raises(SelfTestError) as expired:
+        service.update_self_test_item(
+            test_id, items["q2"], db_path=db_path,
+            answer="正确", now=after_deadline,
+        )
+    assert expired.value.code == "SELF_TEST_EXPIRED"
+    assert expired.value.status == 409
+
+    submitted = service.submit_self_test(
+        test_id, db_path=db_path, idempotency_key="late-submit", now=after_deadline,
+    )
+    assert submitted["expired"] is True
+    assert submitted["remainingSeconds"] == 0
+    assert submitted["feedback"]["counts"]["correct"] == 1
+    assert submitted["feedback"]["counts"]["unanswered"] == 3
+    assert _count(db_path, "answer_attempts") == 1
+
+
 def test_item_validation_and_question_snapshot_guard(db_path: Path) -> None:
     created = _create(db_path)
     test_id = created["id"]

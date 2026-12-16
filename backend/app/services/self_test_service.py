@@ -135,8 +135,7 @@ def _json_list(value: object) -> list[Any]:
 def _source_refs(question: object) -> list[dict[str, Any]]:
     return [
         {key: ref.get(key) for key in ("page", "excerpt", "chunkId")}
-        for ref in _json_list(question["source_refs_json"])
-        if isinstance(ref, dict)
+        for ref in _json_list(question["source_refs_json"]) if isinstance(ref, dict)
     ]
 
 
@@ -592,6 +591,11 @@ def update_self_test_item(
             if str(row["status"]) == "submitted":
                 raise SelfTestError(
                     "SELF_TEST_ITEM_LOCKED", "这次自测已经交卷，作答不能再修改。", 409,
+                )
+            deadline = _parse_iso(str(row["deadline_at"]))
+            if resolved_now >= deadline:
+                raise SelfTestError(
+                    "SELF_TEST_EXPIRED", "时间已到，作答已冻结；可交卷。", 409,
                 )
             item = get_self_test_item(conn, self_test_id, item_id)
             if item is None:

@@ -206,6 +206,35 @@ describe('TimedSelfTestPanel', () => {
     expect(screen.queryByLabelText('第 1 题作答')).not.toBeInTheDocument()
   })
 
+  it('freezes edits after the server deadline and submits only already-saved drafts', async () => {
+    const expiredSession = makeSession({
+      remainingSeconds: 0,
+      expired: true,
+      items: [
+        { ...firstItem, draftAnswer: '时限内已保存' },
+        secondItem,
+      ],
+      counts: { total: 2, answered: 1, skipped: 0, unanswered: 1, markedDoubt: 0 },
+    })
+    vi.mocked(getSelfTest).mockResolvedValue(expiredSession)
+    vi.mocked(submitSelfTest).mockResolvedValue(makeSession({ status: 'submitted', feedback }))
+
+    render(<TimedSelfTestPanel selfTestId="st-1" />)
+
+    expect(await screen.findByText(/时间已到；作答修改已冻结/)).toBeInTheDocument()
+    const first = screen.getByTestId('self-test-item-q-1')
+    expect(within(first).getByLabelText('第 1 题作答')).toBeDisabled()
+    expect(within(first).getByRole('button', { name: '标疑' })).toBeDisabled()
+    expect(within(first).getByRole('button', { name: '跳过' })).toBeDisabled()
+    expect(within(first).getByRole('button', { name: '保存本题' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '交卷' })).toBeEnabled()
+
+    fireEvent.click(screen.getByRole('button', { name: '交卷' }))
+    await waitFor(() => expect(submitSelfTest).toHaveBeenCalledTimes(1))
+    expect(updateSelfTestItem).not.toHaveBeenCalled()
+    expect(await screen.findByTestId('self-test-feedback')).toBeInTheDocument()
+  })
+
   it('reopens an active self-test with persisted drafts, skip flag and remaining server time', async () => {
     const reopened = makeSession({
       items: [

@@ -44,6 +44,10 @@ function isAlreadySubmitted(error: unknown): boolean {
   )
 }
 
+function isExpiredError(error: unknown): boolean {
+  return error instanceof SelfTestApiError && error.code === 'SELF_TEST_EXPIRED'
+}
+
 function formatRemaining(seconds: number | null): string {
   if (seconds === null) return '尚未开始'
   const minutes = Math.floor(seconds / 60)
@@ -138,6 +142,10 @@ export function TimedSelfTestPanel({
     const elapsed = Math.max(0, Math.floor((nowMs - fetchedAt) / 1000))
     return Math.max(0, session.remainingSeconds - elapsed)
   }, [session, fetchedAt, nowMs])
+  const timedOut = Boolean(
+    session && session.status === 'active' &&
+    session.startedAt !== null && remaining === 0,
+  )
 
   function setItemEdit(item: SelfTestItem, patch: Partial<Omit<ItemEdit, 'dirty'>>) {
     setEdits((previous) => ({
@@ -169,6 +177,9 @@ export function TimedSelfTestPanel({
         } catch {
           setError(describeError(cause))
         }
+      } else if (isExpiredError(cause)) {
+        setError(describeError(cause))
+        await loadSession().catch(() => undefined)
       } else {
         setError(describeError(cause))
       }
@@ -182,15 +193,22 @@ export function TimedSelfTestPanel({
     setSubmitting(true)
     setError(null)
     try {
-      for (const item of session.items) {
-        const edit = edits[item.id]
-        if (!edit?.dirty) continue
-        const next = await updateSelfTestItem(selfTestId, item.id, {
-          answer: edit.answer,
-          markedDoubt: edit.markedDoubt,
-          skipped: edit.skipped,
-        })
-        applySession(next, [item.id])
+      if (!timedOut) {
+        for (const item of session.items) {
+          const edit = edits[item.id]
+          if (!edit?.dirty) continue
+          try {
+            const next = await updateSelfTestItem(selfTestId, item.id, {
+              answer: edit.answer,
+              markedDoubt: edit.markedDoubt,
+              skipped: edit.skipped,
+            })
+            applySession(next, [item.id])
+          } catch (cause) {
+            if (isExpiredError(cause)) break
+            throw cause
+          }
+        }
       }
       const submitted = await submitSelfTest(selfTestId, {
         idempotencyKey: submitKeyRef.current,
@@ -243,7 +261,11 @@ export function TimedSelfTestPanel({
         <div>
           <h2 className="text-base font-semibold">{session.title ?? '定时自测'}</h2>
           <p className="text-detail text-[var(--secondary)]">
-            {submitted ? '已交卷，以下为既有判定所有者返回的反馈。' : '题目与答案范围已在创建时固定；退出后重开不会重置计时。'}
+            {submitted
+              ? '已交卷，以下为既有判定所有者返回的反馈。'
+              : timedOut
+                ? '时间已到；作答修改已冻结，可以交卷查看结果。'
+                : '题目与答案范围已在创建时固定；退出后重开不会重置计时。'}
           </p>
         </div>
         <div className="flex items-center gap-2 text-sm tabular-nums">
@@ -312,7 +334,7 @@ export function TimedSelfTestPanel({
                     aria-label={`第 ${item.sequence} 题作答`}
                     className="min-h-20 w-full rounded-card border border-[var(--border-soft)] bg-[var(--panel-bg)] p-3 text-sm text-[var(--ink)]"
                     value={edit.answer}
-                    disabled={edit.skipped || busy}
+                    disabled={edit.skipped || busy || timedOut}
                     onChange={(event) => setItemEdit(item, { answer: event.target.value })}
                   />
                   <div className="flex flex-wrap items-center gap-2">
@@ -320,7 +342,7 @@ export function TimedSelfTestPanel({
                       type="button"
                       variant={edit.markedDoubt ? 'secondary' : 'ghost'}
                       aria-pressed={edit.markedDoubt}
-                      disabled={busy}
+                      disabled={busy || timedOut}
                       onClick={() => setItemEdit(item, { markedDoubt: !edit.markedDoubt })}
                     >
                       标疑
@@ -329,7 +351,7 @@ export function TimedSelfTestPanel({
                       type="button"
                       variant={edit.skipped ? 'secondary' : 'ghost'}
                       aria-pressed={edit.skipped}
-                      disabled={busy}
+                      disabled={busy || timedOut}
                       onClick={() => setItemEdit(item, {
                         skipped: !edit.skipped,
                         ...(edit.skipped ? {} : { answer: '' }),
@@ -340,7 +362,7 @@ export function TimedSelfTestPanel({
                     <Button
                       type="button"
                       variant="ghost"
-                      disabled={busy || !edit.dirty}
+                      disabled={busy || timedOut || !edit.dirty}
                       onClick={() => void saveItem(item.id)}
                     >
                       保存本题
@@ -360,7 +382,9 @@ export function TimedSelfTestPanel({
               {submitting ? '正在交卷…' : '交卷'}
             </Button>
             <span className="text-detail text-[var(--secondary)]">
-              交卷会一次性写入已作答题目的正式 Attempt；跳过与未答不记错。
+              {timedOut
+                ? '时间已到，仅按服务端已保存的作答交卷。'
+                : '交卷会一次性写入已作答题目的正式 Attempt；跳过与未答不记错。'}
             </span>
           </div>
         </>
