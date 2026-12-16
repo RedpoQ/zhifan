@@ -217,7 +217,12 @@ function validateProps(
       continue
     }
 
-    const parsed = parseProp(propSpec, value)
+    const parsed = parseProp(propSpec, value, {
+      key,
+      label: spec.label,
+      componentId,
+      diagnostics,
+    })
     if (!parsed.ok) {
       diagnostics.push({
         level: 'error',
@@ -255,7 +260,19 @@ function validateProps(
   return refined.props
 }
 
-function parseProp(spec: OpenUIPropSpec, value: unknown): ParsedProp {
+/** 记录级恢复的上下文：图形记录逐条校验，坏的那条丢弃并告警，不拖垮整块。 */
+type PropRecoveryContext = {
+  key: string
+  label: string
+  componentId: string
+  diagnostics: OpenUIDiagnostic[]
+}
+
+function parseProp(
+  spec: OpenUIPropSpec,
+  value: unknown,
+  recovery?: PropRecoveryContext,
+): ParsedProp {
   switch (spec.kind) {
     case 'text': {
       if (typeof value !== 'string') return { ok: false, message: '必须是文本。' }
@@ -361,11 +378,24 @@ function parseProp(spec: OpenUIPropSpec, value: unknown): ParsedProp {
         }
       }
       const out: OpenUIRecordValue[] = []
-      for (const entry of value) {
-        if (!isRecord(entry)) return { ok: false, message: '每条记录都必须是对象。' }
-        const parsed = parseRecord(spec.fields, entry)
-        if (!parsed.ok) return parsed
+      for (const [index, entry] of value.entries()) {
+        const parsed = isRecord(entry)
+          ? parseRecord(spec.fields, entry)
+          : { ok: false as const, message: '每条记录都必须是对象。' }
+        if (!parsed.ok) {
+          if (!recovery) return parsed
+          recovery.diagnostics.push({
+            level: 'warning',
+            code: 'invalid-prop',
+            message: `组件「${recovery.label}」的属性「${recovery.key}」第 ${index + 1} 条记录不合法（${parsed.message}），已丢弃该条。`,
+            componentId: recovery.componentId,
+          })
+          continue
+        }
         out.push(parsed.value)
+      }
+      if (out.length < spec.minItems) {
+        return { ok: false, message: `有效记录不足 ${spec.minItems} 条。` }
       }
       return { ok: true, value: out }
     }

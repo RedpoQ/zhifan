@@ -23,7 +23,6 @@ from app.services import (
     artifact_service,
     artifact_sources,
     explainer_generic_generation,
-    explainer_generic_script,
     explainer_generic_templates,
     explainer_model_call,
     model_access,
@@ -57,13 +56,21 @@ from app.services.explainer_document import (
     HEIGHT_MESSAGE_TYPE,
     MATERIAL_SCOPE_MATERIAL,
     MATERIAL_SCOPE_NONE,
-    MATERIAL_SCOPES,
     PARENT_SNAPSHOT_MESSAGE_TYPE,
     SNAPSHOT_MESSAGE_TYPE,
-    ExplainerHTMLParser,
     trusted_style,
     validate_explainer_document,
     validate_interactive_html,
+)
+from app.services.explainer_generic_contract import GenericContractError
+from app.services.explainer_projection import (
+    PROVENANCE_FALLBACK,
+    PROVENANCE_MODEL,
+    TRUSTED_LEGACY_EXECUTABLE_SCRIPT_SHA256,
+    is_degraded_interactive_candidate,
+    is_usable_interactive,
+    material_scope_of,
+    wire_document as _wire_document,
 )
 from app.services.llm_client import (
     LLMClientError as LLMClientError,
@@ -128,9 +135,6 @@ def _end_turn(artifact_id: str) -> None:
     if finished is not None:
         finished.set()
 
-
-PROVENANCE_MODEL = "model"
-PROVENANCE_FALLBACK = "deterministic_fallback"
 
 logger = logging.getLogger(__name__)
 
@@ -202,16 +206,6 @@ def _source_refs(text: str | None) -> list[dict[str, Any]]:
 
 def _row_to_dict(row: Any) -> dict[str, Any]:
     return {key: row[key] for key in row.keys()}
-
-
-def material_scope_of(document: Mapping[str, Any] | None) -> str:
-    """The one place that decides whether an explainer used the user's material.
-
-    A row written before this marker existed has no ``materialScope``; every such
-    row was produced from a bound learning unit, so the default is ``material``.
-    """
-    scope = document.get("materialScope") if isinstance(document, Mapping) else None
-    return scope if scope in MATERIAL_SCOPES else MATERIAL_SCOPE_MATERIAL
 
 
 def _thread_draft(conn: Any, thread: Any) -> str:
@@ -627,7 +621,9 @@ def _model_context(unit: Mapping[str, Any], *, db_path: Path | str) -> str:
 
 
 _GENERIC_HINT = (
-    " 若内容适合通用图解形态（三选一）就用它替代上面的 demo 契约："
+    " 两份图解契约都可用时，优先用下面的通用场景契约（流程→process、轨迹→trace、"
+    "曲线→relation，覆盖三类且更宽）；旧 demo 契约（mechanism / param）只作为兼容保留。"
+    "同一主题只选一种受信任形态：纯定义用 steps/文字，不硬画图："
     + explainer_generic_generation.GENERIC_GENERATION_PROMPT
 )
 _MODEL_PROMPT_INTRO = (
@@ -784,6 +780,40 @@ def _parse_demo(raw_demo: Any) -> tuple[dict[str, Any] | None, str, str | None]:
     return demo, shape, reason
 
 
+def _parse_legacy_answer(
+    data: Mapping[str, Any],
+    citations: list[Any],
+    *,
+    fallback_reason: str | None = None,
+) -> dict[str, Any]:
+    """The demo-contract answer, optionally degraded from a malformed generic scene."""
+    title = data.get("title")
+    if not isinstance(title, str) or not title.strip():
+        raise ExplainerError("INVALID_MODEL_RESPONSE", "AI 返回缺少 title。", 502)
+    summary_markdown = data.get("summaryMarkdown")
+    if not isinstance(summary_markdown, str) or not summary_markdown.strip():
+        raise ExplainerError("INVALID_MODEL_RESPONSE", "AI 返回缺少 summaryMarkdown。", 502)
+    complexity = data.get("complexity")
+    if complexity not in COMPLEXITIES and fallback_reason is None:
+        raise ExplainerError("INVALID_MODEL_RESPONSE", "AI 返回的 complexity 无效。", 502)
+    complexity = complexity if complexity in COMPLEXITIES else COMPLEXITY_STATIC
+    demo, demo_shape, demo_fallback_reason = _parse_demo(data.get("demo"))
+    try:
+        steps = _parse_steps(data.get("steps"))
+    except ExplainerError:
+        if demo_shape == DEMO_SHAPE_STEPS and fallback_reason is None:
+            raise
+        steps = []
+    return {
+        "title": title.strip()[: _MAX_TITLE_LENGTH],
+        "summaryMarkdown": summary_markdown.strip()[: _MAX_SUMMARY_LENGTH],
+        "complexity": complexity, "steps": steps,
+        "demo": demo, "demoShape": demo_shape,
+        "demoFallbackReason": demo_fallback_reason or fallback_reason,
+        "citations": citations,
+    }
+
+
 def _parse_model_response(raw: str) -> dict[str, Any]:
     if not isinstance(raw, str) or not raw.strip():
         raise ExplainerError("INVALID_MODEL_RESPONSE", "AI 返回为空。", 502)
@@ -799,6 +829,14 @@ def _parse_model_response(raw: str) -> dict[str, Any]:
     if "scene" in data:
         try:
             parsed = explainer_generic_generation.parse_generic_response(text)
+        except GenericContractError as exc:
+            logger.warning(
+                "explainer generic scene is not renderable (%s); degrading to the text answer",
+                exc.code,
+            )
+            return _parse_legacy_answer(
+                data, citations, fallback_reason=f"scene:{exc.code}"
+            )
         except ValueError as exc:
             raise ExplainerError("INVALID_MODEL_RESPONSE", "AI 返回的通用图解无效。", 502) from exc
         scene = parsed["scene"]
@@ -808,34 +846,7 @@ def _parse_model_response(raw: str) -> dict[str, Any]:
             "demoShape": parsed["kind"], "demoFallbackReason": None,
             "generic": scene, "citations": citations,
         }
-    title = data.get("title")
-    if not isinstance(title, str) or not title.strip():
-        raise ExplainerError("INVALID_MODEL_RESPONSE", "AI 返回缺少 title。", 502)
-    summary_markdown = data.get("summaryMarkdown")
-    if not isinstance(summary_markdown, str) or not summary_markdown.strip():
-        raise ExplainerError("INVALID_MODEL_RESPONSE", "AI 返回缺少 summaryMarkdown。", 502)
-    complexity = data.get("complexity")
-    if complexity not in COMPLEXITIES:
-        raise ExplainerError("INVALID_MODEL_RESPONSE", "AI 返回的 complexity 无效。", 502)
-    demo, demo_shape, demo_fallback_reason = _parse_demo(data.get("demo"))
-    try:
-        steps = _parse_steps(data.get("steps"))
-    except ExplainerError:
-        if demo_shape == DEMO_SHAPE_STEPS:
-            raise
-        # A mechanism or param demo renders from its own data, so it needs no
-        # steps; the static OpenUI fallback is built from that data instead.
-        steps = []
-    return {
-        "title": title.strip()[: _MAX_TITLE_LENGTH],
-        "summaryMarkdown": summary_markdown.strip()[: _MAX_SUMMARY_LENGTH],
-        "complexity": complexity, "steps": steps,
-        "demo": demo, "demoShape": demo_shape,
-        "demoFallbackReason": demo_fallback_reason,
-        # What the answer says it quoted. Verification is the sources owner's
-        # rule, not this parser's: an unusable claim loses the citation only.
-        "citations": citations,
-    }
+    return _parse_legacy_answer(data, citations)
 
 
 def _no_material_context(binding: Mapping[str, Any]) -> str:
@@ -957,7 +968,7 @@ def _call_model(
             data["demoFallbackReason"] = reason
     if no_material:
         data = _strip_material_anchors(data)
-    if force_interactive:
+    if force_interactive and (data["steps"] or data["demo"] or data.get("generic")):
         data["complexity"] = COMPLEXITY_INTERACTIVE
     return data
 
@@ -998,21 +1009,7 @@ _render_interactive_html = render_steps_html
 _EXECUTABLE_SCRIPT = EXECUTABLE_SCRIPT
 _CONTENT_SECURITY_POLICY = CONTENT_SECURITY_POLICY
 _trusted_style = trusted_style
-
-#: Scripts written by earlier releases from the same trusted template. A cached
-#: row whose script digest matches one of these can be *projected* to the current
-#: script at the HTTP DTO boundary (read-only, the stored row is untouched).
-_TRUSTED_LEGACY_EXECUTABLE_SCRIPT_SHA256 = frozenset(
-    {
-        # 0f4a22e4: canonical-only ``zhifan:explainer-snapshot`` script.
-        "c0de6c81e7944498621bdc8c0fe258c289dff05e5308100b62991742f0da949a",
-        # Pre-#435 steps-only paging script (no mechanism branch, no shape key).
-        # Its data nodes carry steps and no ``shape``, which the current script
-        # still renders as the paging panel.
-        "3e224cdb40877dea36e201d4721f5d01e3099f41b78457362aae51e88b01037f",
-    }
-)
-
+_TRUSTED_LEGACY_EXECUTABLE_SCRIPT_SHA256 = TRUSTED_LEGACY_EXECUTABLE_SCRIPT_SHA256
 
 # ---------------------------------------------------------------------------
 # Build + persist
@@ -1065,6 +1062,14 @@ def _store_explainer(
     )
     existing = _try_get_cache(binding, db_path)
     if existing is not None:
+        if is_usable_interactive(existing) and is_degraded_interactive_candidate(
+            demo_shape or DEMO_SHAPE_STEPS, demo_fallback_reason
+        ):
+            logger.warning(
+                "keeping the existing usable explainer after a degraded candidate (%s)",
+                demo_fallback_reason,
+            )
+            return existing, "degraded_kept"
         return _refresh_explainer(
             artifact_id=str(existing["artifactId"]),
             existing=existing,
@@ -1161,131 +1166,6 @@ def _refresh_explainer(
                 return reread
             winner = reread
     raise ExplainerError("REVISION_CONFLICT", "交互内容版本反复变化，请重试。", 409)
-
-
-def _step_texts(steps: Any) -> list[str]:
-    """Readable text for an OpenUI ``steps`` block (strings or step objects)."""
-    if not isinstance(steps, list):
-        return []
-    texts: list[str] = []
-    for item in steps:
-        if isinstance(item, str):
-            text = item
-        elif isinstance(item, Mapping):
-            candidate = item.get("text")
-            if not isinstance(candidate, str) or not candidate.strip():
-                candidate = item.get("label")
-            text = candidate if isinstance(candidate, str) else ""
-        else:
-            text = ""
-        if text.strip():
-            texts.append(text)
-    return texts
-
-
-def _wire_fallback_blocks(blocks: Any) -> list[dict[str, Any]]:
-    """Additive ``kind``/``text`` for the current consumer while keeping the
-    stored OpenUI v2 blocks and their normalized step texts intact."""
-    if not isinstance(blocks, list):
-        return []
-    wire_blocks: list[dict[str, Any]] = []
-    for block in blocks:
-        if not isinstance(block, Mapping):
-            continue
-        props = block.get("props") if isinstance(block.get("props"), Mapping) else {}
-        kind = block.get("kind")
-        if not isinstance(kind, str) or not kind.strip():
-            component = block.get("component")
-            kind = component if isinstance(component, str) and component else "markdown"
-        raw_steps = props.get("steps")
-        if not isinstance(raw_steps, list):
-            raw_steps = block.get("steps")
-        step_texts = _step_texts(raw_steps) if kind == "steps" else []
-        text = block.get("text")
-        if not isinstance(text, str) or not text:
-            props_text = props.get("text")
-            text = props_text if isinstance(props_text, str) else ""
-        if not text and step_texts:
-            text = "\n".join(step_texts)
-        wire_block = dict(block)
-        wire_block["kind"] = kind
-        wire_block["text"] = text
-        if kind == "steps" and step_texts:
-            wire_block["steps"] = step_texts
-        wire_blocks.append(wire_block)
-    return wire_blocks
-
-
-def _project_known_script(html: str) -> str:
-    """Project a cached iframe with a known legacy script to the current script,
-    never rewriting the row; anything else degrades to ``""``."""
-    if not html.strip():
-        return ""
-    parser = ExplainerHTMLParser()
-    try:
-        parser.feed(html)
-        parser.close()
-    except Exception:  # pragma: no cover - parser is tolerant by design
-        return ""
-    if parser.errors or len(parser.executable_scripts) != 1:
-        return ""
-    script = parser.executable_scripts[0]
-    digest = hashlib.sha256(script.encode("utf-8")).hexdigest()
-    if digest == explainer_generic_script.GENERIC_EXECUTABLE_SCRIPT_SHA256:
-        return html
-    if digest == EXECUTABLE_SCRIPT_SHA256:
-        return html
-    if digest not in _TRUSTED_LEGACY_EXECUTABLE_SCRIPT_SHA256:
-        return ""
-    candidate = html.replace(script, _EXECUTABLE_SCRIPT, 1)
-    try:
-        validate_interactive_html(candidate)
-    except ValueError:
-        return ""
-    return candidate
-
-
-def _wire_document(view: Mapping[str, Any]) -> dict[str, Any]:
-    """The explainer document DTO: fills absent fields, adds readable block
-    fields, projects a known legacy script, and never writes the row."""
-    stored = view.get("document")
-    document = dict(stored) if isinstance(stored, Mapping) else {}
-    complexity = document.get("complexity")
-    if complexity not in COMPLEXITIES:
-        complexity = COMPLEXITY_STATIC
-    provenance = document.get("provenance")
-    if not isinstance(provenance, str) or not provenance:
-        provenance = PROVENANCE_MODEL
-    title = document.get("title")
-    if not isinstance(title, str) or not title.strip():
-        artifact_title = view.get("title")
-        title = artifact_title if isinstance(artifact_title, str) else ""
-    kind = document.get("kind")
-    if not isinstance(kind, str) or not kind:
-        kind = "interactive_html"
-    summary_markdown = document.get("summaryMarkdown")
-    if not isinstance(summary_markdown, str):
-        summary_markdown = ""
-    html = document.get("html")
-    if not isinstance(html, str):
-        html = ""
-    html = _project_known_script(html)
-    demo_fields = read_demo_fields(document)
-    demo_shape = demo_fields["shape"] or DEMO_SHAPE_STEPS
-    demo_fallback_reason = demo_fields["fallbackReason"]
-    document.update(
-        {
-            "title": title, "kind": kind,
-            "complexity": complexity, "materialScope": material_scope_of(document),
-            "summaryMarkdown": summary_markdown,
-            "html": html,
-            "fallbackBlocks": _wire_fallback_blocks(document.get("fallbackBlocks")),
-            "provenance": provenance, "demoShape": demo_shape,
-            "demoFamily": demo_fields["family"],
-            "demoFallbackReason": demo_fallback_reason,
-        }
-    )
-    return document
 
 
 def _response(status: str, view: Mapping[str, Any]) -> dict[str, Any]:
@@ -1466,10 +1346,9 @@ def _generate_and_store(
     demo = data["demo"]
     generic = data.get("generic")
     demo_shape = data["demoShape"]
-    if complexity != COMPLEXITY_INTERACTIVE:
-        # ``static_card`` has no iframe at all, so the row records the steps
-        # shape a reader projects; a mechanism answer never turns into a
-        # half-rendered interactivity claim on a row without html.
+    renderable = bool(steps) or demo is not None or generic is not None
+    if not renderable or complexity != COMPLEXITY_INTERACTIVE:
+        complexity = complexity if renderable else COMPLEXITY_STATIC
         demo_shape = DEMO_SHAPE_STEPS
     demo_fallback_reason = data["demoFallbackReason"]
     provenance = PROVENANCE_MODEL

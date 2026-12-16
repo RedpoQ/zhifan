@@ -30,6 +30,7 @@ import {
   LEGACY_FALLBACK_NOTICE,
   type ExplainerArtifact,
 } from '@/lib/workspace/explainer-artifact'
+import { ExplainerDegradedNotice } from './ExplainerDegradedNotice'
 
 type Loaded =
   | { status: 'ready'; artifact: ExplainerArtifact; servedRevisionMismatch: boolean }
@@ -159,6 +160,10 @@ export function ExplainerView({ content, reportTitle }: TabRendererProps) {
             {requestedRevision}。下面是服务端当前的版本；想并排比较可以再打开一次。
           </p>
         ) : null}
+        <ExplainerDegradedNotice
+          reason={artifact.demoFallbackReason}
+          testId="explainer-view-degraded"
+        />
       </header>
 
       {artifact.complexity === 'interactive' ? (
