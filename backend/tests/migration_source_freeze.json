@@ -47,8 +47,9 @@
     "m0759_chunks_fts_trigram.py": "de388adb21411fb3047eb60df8e81b07cdebdde33a5fdb66a9f336f8109fe338",
     "m0797_hint_recorded.py": "84595fc3f1bfe5f5c987423e80dde175f0e386862ab81c48d21cc4f24b1a327f",
     "m0826_direct_call_sources.py": "6faa1f021cee4ffb7533f56b4d9e5b7a454fa16dced8c8b99657d7b2c9d0e5ab",
-    "m0853_answer_attempt_reviews.py": "98cd7f6fe997ab79cc890219e2a7d3ecbfc2e6086fe450d493649add901d319f"
+    "m0853_answer_attempt_reviews.py": "98cd7f6fe997ab79cc890219e2a7d3ecbfc2e6086fe450d493649add901d319f",
+    "m0865_memory_recall_controls.py": "f833d9af94858e143e40a982d8aa332e1dd7b539efecbf8e03cab8a5c5b334b4"
   },
   "schema": "1b27d7ace480f70d8fdcf7c4bbd7dfb253d85f53fff259338d474f7c78e25ca8",
-  "digest": "8f4ab9ea28cc8067906073aba8c8980709a7b93b7863572da902e55d3ecfb634"
+  "digest": "46cae2cbccac49d3896a851b8166a411284181f8ed70841e2496105f579be51b"
 }
