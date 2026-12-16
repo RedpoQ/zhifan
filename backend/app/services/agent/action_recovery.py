@@ -138,7 +138,7 @@ def iter_run_events(
         for event in page:
             yield event
         last_seq = page[-1].seq
-        if last_seq <= after_seq:  # pragma: no cover - defensive, seq is monotonic
+        if last_seq <= after_seq:
             return
         after_seq = last_seq
 
