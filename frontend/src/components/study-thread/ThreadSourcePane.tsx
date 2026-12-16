@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { AlertCircle, BookOpen, Quote } from 'lucide-react'
 
 import {
@@ -14,11 +15,18 @@ import { Button } from '@/components/ui/button'
 import { Icon } from '@/components/ui/icon'
 import { getLearningUnitReading } from '@/lib/api'
 import type { ReadingResponse } from '@/lib/api-types'
-import type { SourceState, StudyThreadSourceRef } from '@/lib/clients/study-threads'
+import {
+  getStudyThreadSourceRecovery,
+  type SourceRecoveryCandidate,
+  type SourceState,
+  type StudyThreadSourceRecovery,
+  type StudyThreadSourceRef,
+} from '@/lib/clients/study-threads'
 
 export type SourceJump = { chunkId: string; request: number }
 
 type ThreadSourcePaneProps = {
+  threadId: string
   sourceState: SourceState
   sourceJump?: SourceJump
   savingSource?: boolean
@@ -45,7 +53,31 @@ function sourceDetailLabel(detail: string | null): string {
   }
 }
 
+function oldReferenceReasonLabel(reason: string | null): string {
+  switch (reason) {
+    case 'source_revision_unrecorded':
+      return '旧引用没有记录内容修订，无法证明它指向哪一版'
+    case 'revision_not_retained':
+      return '旧版正文已不再保留'
+    case 'revision_unreadable':
+      return '旧版来源结构缺失或不匹配'
+    case 'paragraph_unreadable':
+      return '旧段落没有可核验的原文'
+    case 'paragraph_reference_missing':
+      return '原引用没有可读取的段落锚点'
+    case 'document_not_found':
+      return '关联资料已不在资料库中'
+    default:
+      return '旧版正文暂时无法可靠读取'
+  }
+}
+
+function candidateKey(candidate: SourceRecoveryCandidate): string {
+  return `${candidate.learningUnitId}:${candidate.chunkId}`
+}
+
 export function ThreadSourcePane({
+  threadId,
   sourceState,
   sourceJump,
   savingSource = false,
@@ -64,6 +96,52 @@ export function ThreadSourcePane({
   const learningUnitId = boundSource?.learningUnitId
   const chunkId = sourceJump?.chunkId ?? boundSource?.chunkId ?? null
   const [reloadTick, setReloadTick] = useState(0)
+  const [saveError, setSaveError] = useState<string | null>(null)
+  const needsRecovery = sourceState.status === 'missing' || sourceState.status === 'unlocatable'
+  const recoveryKey = [
+    threadId,
+    sourceState.status,
+    sourceState.source?.documentId ?? '',
+    sourceState.source?.learningUnitId ?? '',
+    sourceState.source?.chunkId ?? '',
+    sourceState.source?.contentRevisionId ?? '',
+  ].join(':')
+  const [recoveryState, setRecoveryState] = useState<{
+    key: string
+    data: StudyThreadSourceRecovery | null
+    error: string | null
+  } | null>(null)
+  const [stagedSelection, setStagedSelection] = useState<{
+    key: string
+    candidate: SourceRecoveryCandidate
+  } | null>(null)
+  const recovery = needsRecovery && recoveryState?.key === recoveryKey ? recoveryState.data : null
+  const recoveryError =
+    needsRecovery && recoveryState?.key === recoveryKey ? recoveryState.error : null
+  const recoveryLoading = needsRecovery && recoveryState?.key !== recoveryKey
+  const stagedCandidate =
+    needsRecovery && stagedSelection?.key === recoveryKey ? stagedSelection.candidate : null
+
+  useEffect(() => {
+    if (!needsRecovery) return
+    let cancelled = false
+    getStudyThreadSourceRecovery(threadId)
+      .then((data) => {
+        if (cancelled) return
+        setRecoveryState({ key: recoveryKey, data, error: null })
+      })
+      .catch((reason: unknown) => {
+        if (cancelled) return
+        setRecoveryState({
+          key: recoveryKey,
+          data: null,
+          error: reason instanceof Error ? reason.message : '读取旧版出处失败',
+        })
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [needsRecovery, threadId, recoveryKey])
 
   const handleRetryReading = useCallback(() => {
     setReadingError(null)
@@ -106,8 +184,24 @@ export function ThreadSourcePane({
   const targetIndex = activeReading?.blocks.findIndex((block) => chunkId !== null && block.chunkIds.includes(chunkId)) ?? -1
 
   async function handleConfirmBind(nextSource: StudyThreadSourceRef | null) {
-    await onBindSource(nextSource)
-    setEditingSource(false)
+    setSaveError(null)
+    try {
+      await onBindSource(nextSource)
+      setEditingSource(false)
+      setStagedSelection(null)
+    } catch (reason: unknown) {
+      setSaveError(reason instanceof Error ? reason.message : '更新资料位置失败，原绑定保持不变')
+    }
+  }
+
+  async function handleConfirmCandidate() {
+    if (!stagedCandidate) return
+    await handleConfirmBind({
+      documentId: stagedCandidate.documentId,
+      learningUnitId: stagedCandidate.learningUnitId,
+      chunkId: stagedCandidate.chunkId,
+      contentRevisionId: stagedCandidate.contentRevisionId,
+    })
   }
 
   return (
@@ -144,26 +238,183 @@ export function ThreadSourcePane({
         />
       )}
 
+      {saveError && (
+        <p role="alert" className="text-xs leading-relaxed text-[var(--error-text)]">
+          {saveError}
+        </p>
+      )}
+
       {sourceState.status === 'missing' || sourceState.status === 'unlocatable' ? (
-        <div
-          role="alert"
-          className="space-y-2 border-l-2 border-[var(--warning-border)] bg-[var(--warning-bg)] p-4 text-sm text-[var(--warning-text)]"
-        >
-          <div className="flex items-center gap-2 font-medium">
-            <Icon icon={AlertCircle} />
-            <span>{sourceState.status === 'missing' ? '关联资料已缺失' : '原文段落定位已失效'}</span>
+        <>
+          <div
+            role="alert"
+            className="space-y-2 border-l-2 border-[var(--warning-border)] bg-[var(--warning-bg)] p-4 text-sm text-[var(--warning-text)]"
+          >
+            <div className="flex items-center gap-2 font-medium">
+              <Icon icon={AlertCircle} />
+              <span>{sourceState.status === 'missing' ? '关联资料已缺失' : '原文段落定位已失效'}</span>
+            </div>
+            <p className="text-xs leading-relaxed">{sourceDetailLabel(sourceState.detail)}</p>
+            {!editingSource && (
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() => setEditingSource(true)}
+              >
+                重新选择资料位置
+              </Button>
+            )}
           </div>
-          <p className="text-xs leading-relaxed">{sourceDetailLabel(sourceState.detail)}</p>
-          {!editingSource && (
-            <Button
-              type="button"
-              variant="secondary"
-              onClick={() => setEditingSource(true)}
-            >
-              重新选择资料位置
-            </Button>
+
+          {recoveryLoading && (
+            <p className="text-xs text-[var(--secondary)]" data-testid="source-recovery-loading">
+              正在读取旧版出处与新版内容…
+            </p>
           )}
-        </div>
+          {recoveryError && (
+            <p role="alert" className="text-xs text-[var(--error-text)]">
+              {recoveryError}
+            </p>
+          )}
+          {recovery?.oldReference.status === 'readable' && (
+            <section
+              aria-label="旧版出处"
+              data-testid="source-old-reference"
+              className="space-y-2 rounded-card border border-[var(--border)] bg-[var(--surface)] p-3"
+            >
+              <h3 className="text-xs font-medium text-[var(--secondary)]">旧版出处（保留）</h3>
+              <p className="text-xs text-[var(--secondary)]">
+                {[recovery.oldReference.documentTitle, recovery.oldReference.section]
+                  .filter(Boolean)
+                  .join(' · ') || '旧版资料'}
+                {' · '}
+                修订 {recovery.oldReference.contentRevisionId}
+              </p>
+              <blockquote className="whitespace-pre-line border-l-2 border-[var(--border)] pl-3 text-sm leading-relaxed text-[var(--ink)]">
+                {recovery.oldReference.excerpt}
+              </blockquote>
+              {recovery.oldReference.canOpenOriginal &&
+                recovery.oldReference.documentId &&
+                recovery.oldReference.learningUnitId && (
+                  <Link
+                    to={`/read/${encodeURIComponent(recovery.oldReference.documentId)}/${encodeURIComponent(
+                      recovery.oldReference.learningUnitId,
+                    )}${
+                      recovery.oldReference.chunkId
+                        ? `?chunkId=${encodeURIComponent(recovery.oldReference.chunkId)}`
+                        : ''
+                    }`}
+                    className="inline-flex text-xs font-medium text-[var(--primary)]"
+                  >
+                    查看旧版原文
+                  </Link>
+                )}
+            </section>
+          )}
+          {recovery?.oldReference.status === 'unavailable' && (
+            <p
+              role="status"
+              data-testid="source-old-unavailable"
+              className="text-xs leading-relaxed text-[var(--secondary)]"
+            >
+              旧版出处无法可靠读取：{oldReferenceReasonLabel(recovery.oldReference.reason)}。之前确认的学习经过与笔记仍保留。
+            </p>
+          )}
+          {!editingSource && recovery?.currentVersion?.status === 'unorganized' && (
+            <section
+              aria-label="回到新版"
+              data-testid="source-new-version-unorganized"
+              className="space-y-2 rounded-card border border-[var(--border)] bg-[var(--surface)] p-3"
+            >
+              <h3 className="text-xs font-medium text-[var(--secondary)]">回到新版</h3>
+              <p className="text-xs leading-relaxed text-[var(--secondary)]">
+                资料已有新版本，但当前版本还没有组织学习单元。请先到学习地图组织教学，再回来选择新版内容。
+              </p>
+              {recovery.currentVersion.documentId && (
+                <Link
+                  to={`/analysis/${encodeURIComponent(recovery.currentVersion.documentId)}`}
+                  className="inline-flex text-xs font-medium text-[var(--primary)]"
+                >
+                  前往学习地图
+                </Link>
+              )}
+            </section>
+          )}
+          {!editingSource &&
+            recovery?.currentVersion?.status === 'ready' &&
+            recovery.candidates.length > 0 && (
+              <section
+                aria-label="回到新版"
+                data-testid="source-new-version"
+                className="space-y-2 rounded-card border border-[var(--border)] bg-[var(--surface)] p-3"
+              >
+                <h3 className="text-xs font-medium text-[var(--secondary)]">回到新版</h3>
+                <p className="text-xs leading-relaxed text-[var(--secondary)]">
+                  以下内容来自资料当前版本；只有确认后才会更换这条线程的原文绑定。
+                </p>
+                <label
+                  htmlFor="source-new-version-candidate"
+                  className="block text-xs font-medium text-[var(--secondary)]"
+                >
+                  新版内容
+                </label>
+                <select
+                  id="source-new-version-candidate"
+                  value={stagedCandidate ? candidateKey(stagedCandidate) : ''}
+                  onChange={(event) => {
+                    const next =
+                      recovery.candidates.find(
+                        (candidate) => candidateKey(candidate) === event.target.value,
+                      ) ?? null
+                    setStagedSelection(next ? { key: recoveryKey, candidate: next } : null)
+                  }}
+                  className="w-full rounded-control border border-[var(--field-border)] bg-[var(--panel-bg)] px-3 py-2 text-sm text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+                >
+                  <option value="">请选择新版段落</option>
+                  {recovery.candidates.map((candidate) => (
+                    <option key={candidateKey(candidate)} value={candidateKey(candidate)}>
+                      {candidate.unitTitle}
+                      {candidate.section ? ` · ${candidate.section}` : ''} · P.{candidate.pageStart} ·{' '}
+                      {candidate.excerpt.slice(0, 36)}
+                    </option>
+                  ))}
+                </select>
+                {stagedCandidate && (
+                  <div
+                    data-testid="source-new-version-selection"
+                    className="space-y-2 rounded-card bg-[var(--panel-bg)] p-3"
+                  >
+                    <p className="text-xs text-[var(--secondary)]">
+                      将绑定到：{stagedCandidate.unitTitle}
+                      {stagedCandidate.section ? ` · ${stagedCandidate.section}` : ''} · 修订{' '}
+                      {stagedCandidate.contentRevisionId}
+                    </p>
+                    <p className="whitespace-pre-line text-sm leading-relaxed text-[var(--ink)]">
+                      {stagedCandidate.excerpt}
+                    </p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        disabled={savingSource}
+                        onClick={() => void handleConfirmCandidate()}
+                      >
+                        确认选择新版内容
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        disabled={savingSource}
+                        onClick={() => setStagedSelection(null)}
+                      >
+                        取消
+                      </Button>
+                    </div>
+                  </div>
+                )}
+              </section>
+            )}
+        </>
       ) : sourceState.status === 'none' ? (
         !editingSource && (
           <p className="py-2 text-sm text-[var(--secondary)]">

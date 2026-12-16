@@ -69,6 +69,51 @@ export type SourceState = {
   detail: string | null
 }
 
+export type SourceRecoveryOldReferenceStatus =
+  | 'readable'
+  | 'unavailable'
+  | 'not_applicable'
+
+export type SourceRecoveryOldReference = {
+  status: SourceRecoveryOldReferenceStatus
+  reason: string | null
+  documentId: string | null
+  learningUnitId: string | null
+  chunkId: string | null
+  contentRevisionId: string | null
+  documentTitle: string | null
+  unitTitle: string | null
+  section: string | null
+  excerpt: string | null
+  canOpenOriginal: boolean
+}
+
+export type SourceRecoveryCurrentVersion = {
+  documentId: string
+  contentRevisionId: string | null
+  status: 'ready' | 'unorganized' | 'missing' | string
+  detail: string | null
+}
+
+export type SourceRecoveryCandidate = {
+  documentId: string
+  learningUnitId: string
+  chunkId: string
+  contentRevisionId: string
+  unitTitle: string
+  section: string | null
+  pageStart: number
+  excerpt: string
+}
+
+export type StudyThreadSourceRecovery = {
+  threadId: string
+  source: StudyThreadSourceRef | null
+  oldReference: SourceRecoveryOldReference
+  currentVersion: SourceRecoveryCurrentVersion | null
+  candidates: SourceRecoveryCandidate[]
+}
+
 export type CheckpointEntryKind =
   | 'learning_record'
   | 'open_question'
@@ -472,6 +517,17 @@ export function getStudyThreadBundle(
     path: `/api/study-threads/${encodeURIComponent(threadId)}`,
     ...(Object.keys(query).length ? { query } : {}),
     signal: options.signal,
+  })
+}
+
+export function getStudyThreadSourceRecovery(
+  threadId: string,
+  signal?: AbortSignal,
+): Promise<StudyThreadSourceRecovery> {
+  return request<StudyThreadSourceRecovery>({
+    method: 'GET',
+    path: `/api/study-threads/${encodeURIComponent(threadId)}/source-recovery`,
+    signal,
   })
 }
 

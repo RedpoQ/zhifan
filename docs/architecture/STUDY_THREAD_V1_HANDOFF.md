@@ -62,6 +62,7 @@ flowchart LR
 | `POST /` | `idempotencyKey`、`problemStatement`、可选 `title`、`sourceRef`、`noteId` | `status` 和 `bundle`。支持只输入一句话开启 |
 | `POST /open-unit` | `idempotencyKey`、`problemStatement`、可选 `title`、`sourceRef`（必须是指名一个单元的 `documentId` + `learningUnitId`） | `status` 为 `applied` / `reused` / `already_applied` 加 `bundle`。普通「开始学习」走这条：该单元已有绑定仍为 `ready` 的线程就复用，否则在同一事务里新建线程、作品与对话。创建 201，其余 200 |
 | `GET /{threadId}` | 线程 ID | `bundle`。纯读，可在无模型环境恢复 |
+| `GET /{threadId}/source-recovery` | 线程 ID | 只读：旧引用在保留修订中的出处（不可读时说明原因）与当前修订已组织单元的候选段落；不自动重绑 |
 | `PATCH /{threadId}` | `idempotencyKey`、`expectedThreadRevision` 和修改字段 | 更新课题、作品关联、资料定位或断点。回传线程及版本。排期写入走 Review |
 | `POST /{threadId}/checkpoints` | 幂等键、线程版本、`entryKind`、`learnerQuote`、可选 `source`、`evidenceQuote`、`checkpointSummary`、`nextAction`。追加笔记时另带显式确认和 `expectedNoteRevision` | 追加一条学习经过，回传该条、线程修订及发生变化的 Note。接受用户确认的学习记录、待解问题、订正记录，能力判定由服务端计算 |
 | `POST /{threadId}/objectives` | 幂等键、`actionText`、`contentText`、`criterion`，可选 `condition`（`sources` 必须为空） | 密封一个零素材能力目标版本并记住它：版本、线程的 `objectiveVersionId` 与命令回执在同一个事务里写入，回传 `status` 和 `objectiveVersion`。带资料的目标仍走 `POST /api/objectives`；资料线程在这条入口返回 `409 THREAD_HAS_SOURCE` |
