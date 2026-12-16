@@ -209,7 +209,7 @@ class ConnectionGate:
         _refuse_when_owned_elsewhere(self.key)
 
     def check_before_commit(self) -> None:
-        """Refuse a commit whose database file was replaced since this connection opened.
+        """Refuse a commit whose database file was replaced since the connection opened.
 
         The maintenance probe and the in-process owner check already ran while this
         commit was registered, so only the file identity can still have changed.
