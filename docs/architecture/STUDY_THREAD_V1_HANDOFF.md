@@ -65,11 +65,14 @@ flowchart LR
 | `GET /{threadId}/source-recovery` | 线程 ID | 只读：旧引用在保留修订中的出处（不可读时说明原因）与当前修订已组织单元的候选段落；不自动重绑 |
 | `PATCH /{threadId}` | `idempotencyKey`、`expectedThreadRevision` 和修改字段 | 更新课题、作品关联、资料定位或断点。回传线程及版本。排期写入走 Review |
 | `POST /{threadId}/checkpoints` | 幂等键、线程版本、`entryKind`、`learnerQuote`、可选 `source`、`evidenceQuote`、`checkpointSummary`、`nextAction`。追加笔记时另带显式确认和 `expectedNoteRevision` | 追加一条学习经过，回传该条、线程修订及发生变化的 Note。接受用户确认的学习记录、待解问题、订正记录，能力判定由服务端计算 |
+| `POST /{threadId}/questions` | 幂等键、线程版本、`question` | 搁置一条临时疑问：追加 `open_question` 检查点并快照当前断点/下一步，线程主线字段保持不变，不创建 Goal。回传检查点、线程与 `continuityState`。已有未返回的搁置疑问时返回 `409 ACTIVE_QUESTION_EXISTS` |
+| `POST /{threadId}/return` | 幂等键、线程版本、可选 `nextAction` | 从搁置疑问返回主线：追加 `next_action` 检查点；没有下一步且未显式提供时返回 `422 NEXT_ACTION_REQUIRED`；没有搁置疑问时返回 `409 NO_ACTIVE_QUESTION`。搁置疑问只在返回主线后才从 `activeQuestion` 消失 |
+| `POST /{threadId}/wrap-up` | 幂等键、线程版本、必填 `nextAction`、可选 `checkpointSummary` | 收尾：追加 `next_action` 检查点并更新线程下一步；总结可跳过（`summarySkipped: true`，保留旧断点，`checkpointSummary` 省略、`null`、空串或纯空白同义）；线程保持可重开继续，其他检查点写入与收尾都不隐藏仍未返回的搁置疑问 |
 | `POST /{threadId}/objectives` | 幂等键、`actionText`、`contentText`、`criterion`，可选 `condition`（`sources` 必须为空） | 密封一个零素材能力目标版本并记住它：版本、线程的 `objectiveVersionId` 与命令回执在同一个事务里写入，回传 `status` 和 `objectiveVersion`。带资料的目标仍走 `POST /api/objectives`；资料线程在这条入口返回 `409 THREAD_HAS_SOURCE` |
 | `POST /{threadId}/challenges` | 幂等键、线程版本、`mode`，手动模式提供 `promptBody` | 用户启动后创建或复用 Review 会话及正式题面。回传 `reviewSessionId`、`promptId`、`promptBody`、可选 `targetSource`、`state` 和线程版本。新情境可由模型生成候选，手动模式可直接开始 |
 | `POST /{threadId}/challenges/{promptId}/submit` | 幂等键、`answerText`，基于作品提交时附 `noteRevision` | 返回已保存的作答引用、提示使用事实及其来源、正式判定和更新后的 checkpoint。可选模型点评独立记录，点评失败时仍回传已保存作答 |
 
-`bundle` 包含 `thread`、`artifactNoteState`、`sourceState`、最近的 `checkpoints`、`activeChallenge` 和 `schedule`。`thread.objectiveVersionId` 是这条线程上次密封的能力目标版本（指针，定义仍在 `objective_versions`，题目与作答在 `questions`/`answer_attempts` 里通过题目关联该版本），旧线程为 `null`：不猜归属，旧版本只能按 URL 打开。`artifactNoteState` 可为 `ready`、`missing` 或 `deleted`。`sourceState` 可为 `none`、`ready`、`missing` 或 `unlocatable`。绑定资源可用时带当前对象，失效时仍能读学习经过。`schedule` 为 `null` 或 `{scheduleId, dueAt, state}`。`activeChallenge` 由已存在的 Review 题面和会话状态投影。只有线程不存在时，恢复接口返回 `404 RESOURCE_NOT_FOUND`。
+`bundle` 包含 `thread`、`artifactNoteState`、`sourceState`、最近的 `checkpoints`、`activeChallenge`、`continuityState`（主线断点/下一步与当前搁置疑问投影）和 `schedule`。`thread.objectiveVersionId` 是这条线程上次密封的能力目标版本（指针，定义仍在 `objective_versions`，题目与作答在 `questions`/`answer_attempts` 里通过题目关联该版本），旧线程为 `null`：不猜归属，旧版本只能按 URL 打开。`artifactNoteState` 可为 `ready`、`missing` 或 `deleted`。`sourceState` 可为 `none`、`ready`、`missing` 或 `unlocatable`。绑定资源可用时带当前对象，失效时仍能读学习经过。`schedule` 为 `null` 或 `{scheduleId, dueAt, state}`。`activeChallenge` 由已存在的 Review 题面和会话状态投影。只有线程不存在时，恢复接口返回 `404 RESOURCE_NOT_FOUND`。
 
 沿用 API 现有的结构化错误。旧修订返回 `409 REVISION_CONFLICT` 和当前版本。预览过期返回 `409 STALE_CONTEXT`。同一对话的运行冲突沿用 `CONVERSATION_BUSY`。模型未配置、生成失败和点评失败由发起动作处理。生成失败时，可用手动题面继续。答案保存后，点评可单独重试，重试挂到原作答记录。
 

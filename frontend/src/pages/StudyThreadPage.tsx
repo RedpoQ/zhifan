@@ -9,6 +9,7 @@ import { ReleaseBadge } from '@/components/study-thread/ReleaseBadge'
 import { SelectionToolbar } from '@/components/study-thread/SelectionToolbar'
 import { ThreadPitfallNotesPane } from '@/components/study-thread/ThreadPitfallNotesPane'
 import { ThreadChallengeSection } from '@/components/study-thread/ThreadChallengeSection'
+import { ThreadContinuitySection } from '@/components/study-thread/ThreadContinuitySection'
 import { ThreadExplainPane } from '@/components/study-thread/ThreadExplainPane'
 import { ThreadObjectiveSection } from '@/components/study-thread/ThreadObjectiveSection'
 import type { SourceJump } from '@/components/study-thread/ThreadSourcePane'
@@ -983,6 +984,12 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
                   </p>
                 )}
               </div>
+
+              <ThreadContinuitySection
+                thread={thread}
+                continuity={bundle.continuityState}
+                onRefreshBundle={loadBundle}
+              />
 
               {/* 读完这一节之后自然衔接：直接去视图 2 巩固测验。 */}
               <div className="mx-auto flex w-full max-w-[68ch] justify-end border-t border-[var(--border-soft)] pt-3">
