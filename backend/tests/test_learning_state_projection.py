@@ -218,6 +218,66 @@ def test_review_due_is_the_thread_owners_own_answer(db_path: Path) -> None:
     assert due["source"] == study_thread_bundle.__name__ + " (due_review_for_thread)"
 
 
+def test_a_preview_stamp_survives_a_due_card_becoming_due_before_the_send(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The due projection is frozen at the preview's snapshot, not the wall clock."""
+
+    thread = _thread(db_path, key="due-boundary")
+    _seed_due_cards(db_path)
+    crossing = "2026-01-02T00:00:03+00:00"
+    with database.connection(db_path) as conn:
+        conn.execute(
+            "UPDATE fsrs_cards SET due_at = ? WHERE id = ?", (crossing, NEXT_CARD)
+        )
+    clock = {"now": "2026-01-02T00:00:01+00:00"}
+    monkeypatch.setattr(study_thread_bundle, "now_iso", lambda: clock["now"])
+
+    preview = learning_context.resolve_learning_context(
+        db_path=db_path, study_thread_id=thread["id"], snapshot_at=AS_OF
+    )
+    preview_stamp = preview.stamp()
+    clock["now"] = "2026-01-02T00:00:05+00:00"
+    run = learning_context.resolve_learning_context(
+        db_path=db_path,
+        study_thread_id=thread["id"],
+        snapshot_at=str(preview_stamp["snapshotAt"]),
+    )
+
+    assert run.stamp() == preview_stamp
+    learning_context.require_same_context(preview_stamp, run)
+    due = run.learning_state["observed"]["review"]["due"]
+    assert due["dueReviewCount"] == 1
+    assert due["earliestDueAt"] == PAST_DUE
+    assert due["nextDueAt"] == crossing
+
+
+def test_a_real_due_change_is_still_refused_against_the_preview_stamp(
+    db_path: Path,
+) -> None:
+    thread = _thread(db_path, key="due-real-change")
+    _seed_due_cards(db_path)
+    preview = learning_context.resolve_learning_context(
+        db_path=db_path, study_thread_id=thread["id"], snapshot_at=AS_OF
+    )
+    preview_stamp = preview.stamp()
+    moved = "2026-01-03T00:00:00+00:00"
+    with database.connection(db_path) as conn:
+        conn.execute(
+            "UPDATE fsrs_cards SET due_at = ? WHERE id = ?", (moved, NEXT_CARD)
+        )
+    changed = learning_context.resolve_learning_context(
+        db_path=db_path,
+        study_thread_id=thread["id"],
+        snapshot_at=str(preview_stamp["snapshotAt"]),
+    )
+
+    assert changed.learning_state["observed"]["review"]["due"]["nextDueAt"] == moved
+    with pytest.raises(learning_context.ContextUnavailable) as raised:
+        learning_context.require_same_context(preview_stamp, changed)
+    assert raised.value.detail["staleFields"] == ["contextFingerprint"]
+
+
 def test_review_due_follows_the_owner_instead_of_a_second_calendar(
     db_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
