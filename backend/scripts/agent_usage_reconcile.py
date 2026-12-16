@@ -29,34 +29,35 @@ def _timestamp(value: str | None, *, default: datetime) -> datetime:
     return parsed.astimezone(UTC)
 
 
+def _ledger_payload(payload: Any) -> list[dict[str, Any]]:
+    if isinstance(payload, list):
+        return [dict(item) for item in payload if isinstance(item, dict)]
+    if isinstance(payload, dict):
+        for key in ("attempts", "requests", "rows"):
+            items = payload.get(key)
+            if isinstance(items, list):
+                return [dict(item) for item in items if isinstance(item, dict)]
+        return [dict(payload)]
+    raise ValueError("gateway ledger JSON must be an object or array")
+
+
 def _gateway_records(path: Path | None) -> list[dict[str, Any]] | None:
     if path is None:
         return None
-    text = path.read_text(encoding="utf-8")
-    stripped = text.strip()
+    stripped = path.read_text(encoding="utf-8").strip()
     if not stripped:
         return []
-    if stripped.startswith("["):
-        payload = json.loads(stripped)
-        if not isinstance(payload, list):
-            raise ValueError("gateway ledger JSON must be a list")
-        return [dict(item) for item in payload if isinstance(item, dict)]
-    if stripped.startswith("{"):
-        payload = json.loads(stripped)
-        if isinstance(payload, dict):
-            for key in ("attempts", "requests", "rows"):
-                items = payload.get(key)
-                if isinstance(items, list):
-                    return [dict(item) for item in items if isinstance(item, dict)]
-        return [dict(payload)]
-    records: list[dict[str, Any]] = []
-    for line in stripped.splitlines():
-        if not line.strip():
-            continue
-        item = json.loads(line)
-        if isinstance(item, dict):
-            records.append(dict(item))
-    return records
+    try:
+        return _ledger_payload(json.loads(stripped))
+    except json.JSONDecodeError:
+        records: list[dict[str, Any]] = []
+        for line in stripped.splitlines():
+            if not line.strip():
+                continue
+            item = json.loads(line)
+            if isinstance(item, dict):
+                records.append(dict(item))
+        return records
 
 
 def _print_json(payload: dict[str, Any]) -> None:
