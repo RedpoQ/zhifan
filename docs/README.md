@@ -95,6 +95,7 @@
 | [LONGTERM_MEMORY_CONTRACT.md](architecture/LONGTERM_MEMORY_CONTRACT.md) | `DRAFT` | 三层记忆归属、召回键与拒绝规则、作用域复用点、与 DSH compaction 的优先级与非目标（#148） |
 | [LEARNING_METRICS.md](architecture/LEARNING_METRICS.md) | `DRAFT` | 学习效果指标与开放测试方案（研究提案） |
 | [TEACHING_MODULE_CONTRACT.md](architecture/TEACHING_MODULE_CONTRACT.md) / [LEARNING_VISUAL_EXPLAINER_HANDOFF.md](architecture/LEARNING_VISUAL_EXPLAINER_HANDOFF.md) | `DRAFT` / `ARCHIVED` | 教学模块切片契约 / 图解交接快照 |
+| [AGENT_RUN_LIFECYCLE.md](architecture/AGENT_RUN_LIFECYCLE.md) | `ACTIVE` | Agent run 状态转移图与终态映射（由属性测试与 `runtime_adapter.py` 常量校验） |
 | [GOAL_COMPLETION_CONFIRMATION_PROOF.md](architecture/GOAL_COMPLETION_CONFIRMATION_PROOF.md) | 证据文档 | 目标完成确认迁移的理由与反例 |
 | [R1_EXECUTION_CHARTER.md](architecture/R1_EXECUTION_CHARTER.md) / [R1_BACKLOG.yaml](architecture/R1_BACKLOG.yaml) / [R1_QUALITY_METRICS.md](architecture/R1_QUALITY_METRICS.md) | `ARCHIVED` | R1 批次执行历史、任务状态与测量快照 |
 
