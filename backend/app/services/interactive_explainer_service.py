@@ -803,8 +803,6 @@ def _parse_legacy_answer(
     except ExplainerError:
         if demo_shape == DEMO_SHAPE_STEPS and fallback_reason is None:
             raise
-        # A mechanism or param demo renders from its own data, so it needs no
-        # steps; the static OpenUI fallback is built from that data instead.
         steps = []
     return {
         "title": title.strip()[: _MAX_TITLE_LENGTH],
@@ -812,8 +810,6 @@ def _parse_legacy_answer(
         "complexity": complexity, "steps": steps,
         "demo": demo, "demoShape": demo_shape,
         "demoFallbackReason": demo_fallback_reason or fallback_reason,
-        # What the answer says it quoted. Verification is the sources owner's
-        # rule, not this parser's: an unusable claim loses the citation only.
         "citations": citations,
     }
 
