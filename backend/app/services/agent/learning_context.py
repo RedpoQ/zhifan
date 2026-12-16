@@ -67,6 +67,7 @@ from app.services import (
     study_thread_coach_review,
 )
 from app.services.agent import prompt as prompt_builder
+from app.services.agent import selection_context
 from app.services.agent import study_thread_source
 from app.services.agent.material_context import (
     MATERIAL_STATUSES as MATERIAL_STATUSES,
@@ -404,14 +405,19 @@ class LearningContext:
     #: with "recall never ran". It is part of the model view, so the preview
     #: fingerprint covers the exact recall text.
     recall: RecallProjection | None = None
+    selection: selection_context.VerifiedSelection | None = None
 
     def __bool__(self) -> bool:
-        return self.goal is not None or self.material is not None or self.thread is not None
+        return any(
+            item is not None
+            for item in (self.goal, self.material, self.thread, self.selection)
+        )
 
     def to_wire(self) -> dict[str, object]:
         return {
             "goal": None if self.goal is None else self.goal.to_wire(),
             "material": None if self.material is None else self.material.to_wire(),
+            "selection": None if self.selection is None else self.selection.to_wire(),
             "thread": None if self.thread is None else self.thread.to_wire(),
             "learningState": self.learning_state,
             "recall": None if self.recall is None else self.recall.to_wire(),
@@ -486,6 +492,7 @@ class LearningContext:
                 if self.recall is None
                 else prompt_builder.recall_fingerprint(self.recall.to_wire())
             ),
+            **selection_context.stamp_fields(self.selection),
             "snapshotAt": self.snapshot_at,
         }
         if self.thread and self.thread.referenced_submission:
@@ -500,6 +507,7 @@ class LearningContext:
         return {
             "goal": None if self.goal is None else self.goal.to_wire(),
             "material": None if self.material is None else self.material.to_wire(),
+            "selection": None if self.selection is None else self.selection.to_wire(),
             "thread": None if self.thread is None else self.thread.to_wire(),
             "learningState": self.learning_state,
             "recall": None if self.recall is None else self.recall.to_wire(),
@@ -549,6 +557,7 @@ def resolve_learning_context(
     snapshot_at: str | None = None,
     include_thread_submission: bool = True,
     global_scope: bool = False,
+    selection: Mapping[str, object] | None = None,
 ) -> LearningContext:
     """Resolve the context from stable ids only (nothing else is accepted).
 
@@ -583,6 +592,8 @@ def resolve_learning_context(
         )
     ):
         raise ContextScopeMismatch("全局学习范围不能同时选择目标、资料或线程。")
+    if global_scope and selection is not None:
+        raise ContextScopeMismatch("全局学习范围不能同时选择资料选段。")
     selected = submission_observation_id is not None or submission_artifact_id is not None
     if selected and not (study_thread_id and all(
         value and value.strip() for value in (submission_observation_id, submission_artifact_id)
@@ -617,6 +628,13 @@ def resolve_learning_context(
             and (thread is None or thread.source_state == "ready")
         ):
             material = _resolve_material(document_id, learning_unit_id, db_path=db_path)
+        verified = (
+            None
+            if selection is None
+            else selection_context.resolve_selection(selection, db_path=db_path)
+        )
+        if verified is not None:
+            selection_context.check_selection_scope(verified, thread=thread, material=material)
         as_of = snapshot_at or datetime.now(UTC).isoformat(timespec="seconds")
         learning_state = None
         if global_scope:
@@ -637,7 +655,10 @@ def resolve_learning_context(
         thread=thread,
         learning_state=learning_state,
         snapshot_at=as_of if learning_state is not None else None,
+        selection=verified,
     )
+    if verified is not None and goal is None and material is None and thread is None:
+        return resolved
     # The recall projection is the read-side selector of
     # `docs/architecture/LONGTERM_MEMORY_CONTRACT.md` §4: it runs **after** the
     # context is resolved and **before** anything is rendered, so a preview and a
@@ -1070,6 +1091,11 @@ _STRICT_STAMP_FIELDS = (
     "recalledIds",
     "recallFingerprint",
     "submissionFingerprint",
+    "selectionFingerprint",
+    "selectionDocumentId",
+    "selectionLearningUnitId",
+    "selectionRevisionId",
+    "selectionBlockId",
 )
 #: The thread's own mutable content: the thread owner auto-saves the artifact
 #: note and bumps the thread revision on every checkpoint. Forward-only advances

@@ -715,6 +715,7 @@ def test_thread_wire_is_json_serializable(tmp_path: Path, owner: _ThreadOwner) -
     assert set(wire) == {
         "goal",
         "material",
+        "selection",
         "thread",
         "learningState",
         "recall",
