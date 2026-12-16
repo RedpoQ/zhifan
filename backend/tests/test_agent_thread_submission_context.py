@@ -138,7 +138,7 @@ class _ThreadOwner:
         self.bundles[bundle["thread"]["id"]] = bundle
         return bundle
 
-    def __call__(self, thread_id: str, *, db_path) -> dict:  # noqa: ANN001
+    def __call__(self, thread_id: str, *, db_path, now: str | None = None) -> dict:  # noqa: ANN001
         return self.bundles[thread_id]
 
 

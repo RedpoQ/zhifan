@@ -182,7 +182,9 @@ def get_thread_bundle(
     *,
     db_path: Path | str,
     checkpoint_limit: int = DEFAULT_CHECKPOINT_LIMIT,
+    now: str | None = None,
 ) -> dict[str, Any]:
+    """Read one thread bundle; ``now`` freezes the due projection when supplied."""
     identifier = require_id(thread_id, what="学习线程标识")
     if (
         isinstance(checkpoint_limit, bool)
@@ -195,7 +197,7 @@ def get_thread_bundle(
         row = _get_thread_row(conn, identifier)
         if row is None:
             raise StudyThreadError("RESOURCE_NOT_FOUND", "学习线程不存在。", 404)
-        return build_thread_bundle(conn, row, checkpoint_limit=bounded)
+        return build_thread_bundle(conn, row, checkpoint_limit=bounded, now=now)
 
 
 def _note_title(title: str | None, problem_statement: str) -> str:

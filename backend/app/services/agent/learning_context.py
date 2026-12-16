@@ -570,6 +570,7 @@ def resolve_learning_context(
         value and value.strip() for value in (submission_observation_id, submission_artifact_id)
     )):
         raise InvalidSubmissionSelection("请在当前学习线程中同时选择作答与题卡。")
+    as_of = snapshot_at or datetime.now(UTC).isoformat(timespec="seconds")
     with _typed_read_errors():
         thread = (
             None
@@ -578,6 +579,7 @@ def resolve_learning_context(
                 study_thread_id,
                 db_path=db_path,
                 include_submission=include_thread_submission and not selected,
+                now=as_of,
             )
         )
         if thread is not None and submission_observation_id and submission_artifact_id:
@@ -606,7 +608,6 @@ def resolve_learning_context(
         )
         if verified is not None:
             selection_context.check_selection_scope(verified, thread=thread, material=material)
-        as_of = snapshot_at or datetime.now(UTC).isoformat(timespec="seconds")
         learning_state = None
         if global_scope:
             learning_state = _resolve_global_learning_state(
@@ -645,7 +646,11 @@ def resolve_learning_context(
     )
 
 def _resolve_thread(
-    thread_id: str, *, db_path: Path | str, include_submission: bool = True
+    thread_id: str,
+    *,
+    db_path: Path | str,
+    include_submission: bool = True,
+    now: str | None = None,
 ) -> ThreadContext:
     """Project the thread owner's read-only bundle into what a run may send.
 
@@ -670,7 +675,7 @@ def _resolve_thread(
       (``docs/architecture/STUDY_THREAD_AGENT_READ_CONTRACT.md``).
     """
 
-    bundle = study_thread_source.read_bundle(thread_id, db_path=db_path)
+    bundle = study_thread_source.read_bundle(thread_id, db_path=db_path, now=now)
     raw_thread = _as_mapping(bundle.get("thread")) or {}
     # The owner nests both binding states as ``{status, <object>}``; the object may
     # be absent when the binding is broken, which is why the status is read

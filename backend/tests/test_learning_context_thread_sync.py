@@ -50,7 +50,7 @@ class _ThreadOwner:
         self.bundle: dict | None = None
         self.reads = 0
 
-    def __call__(self, thread_id: str, *, db_path: Path | str) -> dict:
+    def __call__(self, thread_id: str, *, db_path: Path | str, now: str | None = None) -> dict:
         self.reads += 1
         if self.bundle is None or thread_id != self.bundle["thread"]["id"]:
             raise _OwnerError("RESOURCE_NOT_FOUND", "学习线程不存在。", 404)

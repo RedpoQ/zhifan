@@ -63,8 +63,13 @@ def schedule_projection(conn: sqlite3.Connection, thread: sqlite3.Row) -> dict[s
 
 
 def build_thread_bundle(
-    conn: sqlite3.Connection, thread: sqlite3.Row, *, checkpoint_limit: int
+    conn: sqlite3.Connection,
+    thread: sqlite3.Row,
+    *,
+    checkpoint_limit: int,
+    now: str | None = None,
 ) -> dict[str, Any]:
+    """Build one thread bundle; ``now`` freezes the due projection when supplied."""
     # Imported here because recommendation acceptance itself uses the challenge owner.
     from app.services.study_thread_coach_recommendation import latest_accepted_explanation
 
@@ -108,5 +113,5 @@ def build_thread_bundle(
         "latestSubmission": latest_submission(conn, thread),
         "acceptedExplanation": latest_accepted_explanation(conn, thread),
         "schedule": schedule_projection(conn, thread),
-        **(due_review_for_thread(conn, thread, now=now_iso())),
+        **(due_review_for_thread(conn, thread, now=now or now_iso())),
     }
