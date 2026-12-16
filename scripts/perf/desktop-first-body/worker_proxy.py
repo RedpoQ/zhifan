@@ -32,11 +32,18 @@ def summarize_call(message: dict[str, Any]) -> dict[str, object]:
     query = message.get("query")
     query_keys = sorted(str(key) for key in query) if isinstance(query, dict) else []
     body_summary: dict[str, object] = {}
+    input_sha256 = None
+    input_chars = None
     if isinstance(message.get("json"), dict):
-        body_summary["jsonKeys"] = sorted(str(key) for key in message["json"])
+        body = message["json"]
+        body_summary["jsonKeys"] = sorted(str(key) for key in body)
+        input_text = body.get("input")
+        if isinstance(input_text, str):
+            input_sha256 = hashlib.sha256(input_text.encode("utf-8")).hexdigest()
+            input_chars = len(input_text)
     if isinstance(message.get("form"), dict):
         body_summary["formKeys"] = sorted(str(key) for key in message["form"])
-    return {
+    summary: dict[str, object] = {
         "op": "call",
         "id": message.get("id"),
         "method": message.get("method"),
@@ -45,6 +52,10 @@ def summarize_call(message: dict[str, Any]) -> dict[str, object]:
         "timeoutMs": message.get("timeoutMs"),
         "bodySummary": body_summary,
     }
+    if input_sha256 is not None:
+        summary["inputSha256"] = input_sha256
+        summary["inputChars"] = input_chars
+    return summary
 
 
 def parse_body(body: object, encoding: object) -> object:
