@@ -768,11 +768,17 @@ export function normalizeAgentContextSelection(
   return next
 }
 
-/** 作用域身份只取规范化后的目标/资料/线程/引用，不把瞬态选段本身算进去。 */
+/**
+ * 阅读选段预览的作用域身份：按规范化后的目标/资料/线程/引用比较；
+ * 全局导航范围在确认选段时会规范化让位，所以预览身份不拿 `scope` 当切换。
+ */
 export function normalizedSelectionScopeKey(
   selection: AgentContextSelection,
 ): string {
-  return selectionScopeKey(normalizeAgentContextSelection(selection))
+  return selectionScopeKey({
+    ...normalizeAgentContextSelection(selection),
+    scope: undefined,
+  })
 }
 
 export function createAgentSessionStore(): AgentSessionStore {

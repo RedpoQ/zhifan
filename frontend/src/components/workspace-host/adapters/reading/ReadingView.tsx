@@ -20,7 +20,14 @@
  * `registry`，也不是原文渲染器；回答的来源引用点回这里既有的引用跳转锚点。
  */
 
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type RefObject,
+} from 'react'
 
 import { ReadingBlocks, ReadingSkeleton, ReadingSourcePanel } from '@/components/reading'
 import { ReadingContextRow } from './ReadingContextRow'
@@ -70,13 +77,6 @@ type PendingConfirm = {
   previewId: number
 }
 
-function selectionScopeKey(
-  context: AgentContextSelection,
-  selection: ReadingSelectionPayload,
-): string {
-  return normalizedSelectionScopeKey({ ...context, selection })
-}
-
 function selectionDescriptorKey(selection: ReadingSelectionPayload): string {
   return JSON.stringify([
     selection.documentId,
@@ -89,67 +89,55 @@ function selectionDescriptorKey(selection: ReadingSelectionPayload): string {
   ])
 }
 
-function ReadingContent({ adapter }: { adapter: ReadingAdapter }) {
-  const model = adapter.readingModel
-  const snapshot = useSyncExternalStore(model.subscribe, model.getSnapshot, model.getSnapshot)
-  const agentContext = useAgentSession().context.selection
-  const activeReading = snapshot.status === 'ready' ? snapshot.reading : null
-  const scrollRef = useRef<HTMLDivElement | null>(null)
-  const restoredRef = useRef(false)
+type ReadingSelectionPanelProps = {
+  scrollRef: RefObject<HTMLDivElement | null>
+  ready: boolean
+  activeReading: ReadingResponse | null
+  agentContext: AgentContextSelection
+  question: string
+  onQuestionChange: (value: string) => void
+  staleFromHistory: boolean
+  onSelectionHistoryChange: (active: boolean) => void
+}
+
+function ReadingSelectionPanel({
+  scrollRef,
+  ready,
+  activeReading,
+  agentContext,
+  question,
+  onQuestionChange,
+  staleFromHistory,
+  onSelectionHistoryChange,
+}: ReadingSelectionPanelProps) {
+  const scopeKey = normalizedSelectionScopeKey(agentContext)
   const confirmTicketRef = useRef(0)
   const previewSeqRef = useRef(0)
   const selectionSendingRef = useRef(false)
   const pendingSelectionRef = useRef<ReadingSelectionPayload | null>(null)
-  const invalidatedPreviewRef = useRef<number | null>(null)
+  const activeSelectionRef = useRef<ReadingSelectionPayload | null>(null)
+  const mountedRef = useRef(true)
   const [selectionOutcome, setSelectionOutcome] = useState<SelectionPanelOutcome>({
     status: 'none',
   })
-  const [selectionQuestion, setSelectionQuestion] = useState('这里什么意思？')
   const [pendingConfirm, setPendingConfirm] = useState<PendingConfirm | null>(null)
   const [selectionError, setSelectionError] = useState<string | null>(null)
-  const currentScopeKey =
-    selectionOutcome.status === 'selected'
-      ? selectionScopeKey(agentContext, selectionOutcome.selection)
-      : null
-  const previewInvalidated =
-    selectionOutcome.status === 'selected' &&
-    invalidatedPreviewRef.current === selectionOutcome.previewId
   const currentSelection =
     selectionOutcome.status === 'selected' &&
-    !previewInvalidated &&
-    selectionOutcome.scopeKey === currentScopeKey &&
+    selectionOutcome.scopeKey === scopeKey &&
     isSelectionCurrent(selectionOutcome.selection, activeReading)
       ? selectionOutcome
       : null
   const activeSelection = currentSelection?.selection ?? null
-  const staleSelection = selectionOutcome.status === 'selected' && currentSelection === null
+  const localStale = selectionOutcome.status === 'selected' && currentSelection === null
+  const staleSelection =
+    localStale || (selectionOutcome.status === 'none' && staleFromHistory)
   const selectionSending =
     pendingConfirm !== null &&
     currentSelection !== null &&
     pendingConfirm.scopeKey === currentSelection.scopeKey &&
     pendingConfirm.previewId === currentSelection.previewId &&
     pendingConfirm.selectionKey === selectionDescriptorKey(currentSelection.selection)
-  /**
-   * 兄弟单元只用于「上一个 / 下一个单元」。
-   *
-   * 事实来源是既有读接口 `GET /api/documents/{id}/learning-units`（学习地图用的同一个），
-   * 不新增后端、不排序：直接沿用响应顺序。读取失败或还没回来就是 `null`，
-   * 上下文行右侧据此**整块不渲染**。
-   */
-  const [siblingLoad, setSiblingLoad] = useState<{
-    documentId: string
-    units: LearningUnitResponse[] | null
-  } | null>(null)
-  const documentId = snapshot.reading?.documentId ?? null
-
-  // 滚动恢复：正文真正渲染之后再设一次（否则容器高度为 0，位置会被清掉）。
-  useEffect(() => {
-    if (snapshot.status !== 'ready' || restoredRef.current) return
-    const element = scrollRef.current
-    if (!element) return
-    element.scrollTop = model.getScrollTop()
-    restoredRef.current = true
-  }, [model, snapshot.status])
 
   useEffect(() => {
     selectionSendingRef.current = selectionSending
@@ -158,35 +146,41 @@ function ReadingContent({ adapter }: { adapter: ReadingAdapter }) {
   const cancelSelection = useCallback(() => {
     confirmTicketRef.current += 1
     pendingSelectionRef.current = null
+    activeSelectionRef.current = null
     selectionSendingRef.current = false
     setPendingConfirm(null)
     setSelectionOutcome({ status: 'none' })
     setSelectionError(null)
     window.getSelection()?.removeAllRanges()
     agentSession.invalidateSelectionPreview()
-  }, [])
+    onSelectionHistoryChange(false)
+  }, [onSelectionHistoryChange])
 
   // 选区读取：只认正文块内部的选区，滑出或跨段只给提示，不生成可发送选段。
   useEffect(() => {
-    if (snapshot.status !== 'ready' || !activeReading) return
+    if (!ready || !activeReading) return
     function readSelection() {
       const outcome = readReadingSelection(scrollRef.current, activeReading)
       if (outcome.status === 'selected') {
         previewSeqRef.current += 1
         confirmTicketRef.current += 1
         pendingSelectionRef.current = null
+        activeSelectionRef.current = outcome.selection
         selectionSendingRef.current = false
         setPendingConfirm(null)
         setSelectionError(null)
         setSelectionOutcome({
           status: 'selected',
           selection: outcome.selection,
-          scopeKey: selectionScopeKey(agentContext, outcome.selection),
+          scopeKey,
           previewId: previewSeqRef.current,
         })
+        onSelectionHistoryChange(true)
         return
       }
+      activeSelectionRef.current = null
       setSelectionOutcome(outcome)
+      onSelectionHistoryChange(false)
     }
     function onPointerUp(event: MouseEvent) {
       const target = event.target
@@ -210,31 +204,31 @@ function ReadingContent({ adapter }: { adapter: ReadingAdapter }) {
       document.removeEventListener('mouseup', onPointerUp)
       document.removeEventListener('keyup', onKeyUp)
     }
-  }, [snapshot.status, activeReading, agentContext, cancelSelection])
+  }, [
+    ready,
+    activeReading,
+    scopeKey,
+    scrollRef,
+    cancelSelection,
+    onSelectionHistoryChange,
+  ])
 
-  // 资料、修订或绑定线程/范围变了：旧选区预览不能再确认，在途确认也作废。
-  // 记下失效预览身份（不是只在当前作用域比较），切回原作用域也不会复活。
+  // 资料、修订、线程或范围变化会换掉本面板（由父层 key 触发）：
+  // 旧预览连同在途确认一起作废，切回原作用域也不会复活。
   useEffect(() => {
-    if (selectionOutcome.status !== 'selected' || currentSelection !== null) return
-    if (invalidatedPreviewRef.current === selectionOutcome.previewId) return
-    invalidatedPreviewRef.current = selectionOutcome.previewId
-    confirmTicketRef.current += 1
-    pendingSelectionRef.current = null
-    selectionSendingRef.current = false
-    agentSession.invalidateSelectionPreview(selectionOutcome.selection)
-    window.getSelection()?.removeAllRanges()
-  }, [selectionOutcome, currentSelection, activeReading, agentContext])
-
-  useEffect(
-    () => () => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
       const pending = pendingSelectionRef.current
-      if (!pending) return
+      const active = activeSelectionRef.current
       pendingSelectionRef.current = null
+      activeSelectionRef.current = null
+      if (!pending && !active) return
       confirmTicketRef.current += 1
-      agentSession.invalidateSelectionPreview(pending)
-    },
-    [],
-  )
+      window.getSelection()?.removeAllRanges()
+      agentSession.invalidateSelectionPreview(pending ?? active ?? undefined)
+    }
+  }, [])
 
   async function confirmSelection() {
     const current = currentSelection
@@ -249,7 +243,8 @@ function ReadingContent({ adapter }: { adapter: ReadingAdapter }) {
     selectionSendingRef.current = true
     setPendingConfirm(pending)
     setSelectionError(null)
-    const result = await agentSession.askSelection(current.selection, selectionQuestion)
+    const result = await agentSession.askSelection(current.selection, question)
+    if (!mountedRef.current) return
     if (confirmTicketRef.current !== ticket) {
       if (pendingSelectionRef.current === current.selection) {
         pendingSelectionRef.current = null
@@ -271,9 +266,106 @@ function ReadingContent({ adapter }: { adapter: ReadingAdapter }) {
       setSelectionError(result.message)
       return
     }
+    activeSelectionRef.current = null
     window.getSelection()?.removeAllRanges()
     setSelectionOutcome({ status: 'none' })
+    onSelectionHistoryChange(false)
   }
+
+  return (
+    <>
+      {activeSelection ? (
+        <ReadingSelectionPreview
+          selection={activeSelection}
+          question={question}
+          onQuestionChange={onQuestionChange}
+          sending={selectionSending}
+          error={selectionError}
+          onConfirm={() => void confirmSelection()}
+          onCancel={cancelSelection}
+        />
+      ) : null}
+      {selectionOutcome.status === 'too-long' ? (
+        <p
+          role="status"
+          data-testid="reading-selection-notice"
+          className="shrink-0 border-t border-[var(--border)] px-3 py-2 text-xs text-[var(--secondary)]"
+        >
+          选段 {selectionOutcome.length} 字，超过 {READING_SELECTION_MAX_CHARS} 字上限；请缩小选区后再问教练。
+        </p>
+      ) : null}
+      {selectionOutcome.status === 'cross-block' ? (
+        <p
+          role="status"
+          data-testid="reading-selection-notice"
+          className="shrink-0 border-t border-[var(--border)] px-3 py-2 text-xs text-[var(--secondary)]"
+        >
+          请在同一段落内选择原文；跨段落的选区不会发送。
+        </p>
+      ) : null}
+      {selectionOutcome.status === 'unavailable' ? (
+        <p
+          role="status"
+          data-testid="reading-selection-notice"
+          className="shrink-0 border-t border-[var(--border)] px-3 py-2 text-xs text-[var(--secondary)]"
+        >
+          该单元缺少可核对的修订号，无法发送选段。
+        </p>
+      ) : null}
+      {staleSelection ? (
+        <p
+          role="status"
+          data-testid="reading-selection-notice"
+          className="shrink-0 border-t border-[var(--border)] px-3 py-2 text-xs text-[var(--secondary)]"
+        >
+          资料、修订或学习上下文已经切换，旧选区预览已失效；请重新选择原文后再问教练。
+        </p>
+      ) : null}
+    </>
+  )
+}
+
+function ReadingContent({ adapter }: { adapter: ReadingAdapter }) {
+  const model = adapter.readingModel
+  const snapshot = useSyncExternalStore(model.subscribe, model.getSnapshot, model.getSnapshot)
+  const agentContext = useAgentSession().context.selection
+  const activeReading = snapshot.status === 'ready' ? snapshot.reading : null
+  const scrollRef = useRef<HTMLDivElement | null>(null)
+  const restoredRef = useRef(false)
+  const [selectionQuestion, setSelectionQuestion] = useState('这里什么意思？')
+  const [hasSelectionHistory, setHasSelectionHistory] = useState(false)
+  const selectionPanelKey = JSON.stringify([
+    normalizedSelectionScopeKey(agentContext),
+    activeReading
+      ? [
+          activeReading.documentId,
+          activeReading.learningUnitId,
+          activeReading.contentRevisionId,
+          activeReading.blocks.map((block) => [block.id, block.text]),
+        ]
+      : null,
+  ])
+  /**
+   * 兄弟单元只用于「上一个 / 下一个单元」。
+   *
+   * 事实来源是既有读接口 `GET /api/documents/{id}/learning-units`（学习地图用的同一个），
+   * 不新增后端、不排序：直接沿用响应顺序。读取失败或还没回来就是 `null`，
+   * 上下文行右侧据此**整块不渲染**。
+   */
+  const [siblingLoad, setSiblingLoad] = useState<{
+    documentId: string
+    units: LearningUnitResponse[] | null
+  } | null>(null)
+  const documentId = snapshot.reading?.documentId ?? null
+
+  // 滚动恢复：正文真正渲染之后再设一次（否则容器高度为 0，位置会被清掉）。
+  useEffect(() => {
+    if (snapshot.status !== 'ready' || restoredRef.current) return
+    const element = scrollRef.current
+    if (!element) return
+    element.scrollTop = model.getScrollTop()
+    restoredRef.current = true
+  }, [model, snapshot.status])
 
   // 引用跳转：定位到块的 chunk 锚点（jsdom 没有 scrollIntoView 时静默跳过）。
   useEffect(() => {
@@ -363,53 +455,17 @@ function ReadingContent({ adapter }: { adapter: ReadingAdapter }) {
       >
         {body(snapshot, model.setChunkId)}
       </div>
-      {activeSelection ? (
-        <ReadingSelectionPreview
-          selection={activeSelection}
-          question={selectionQuestion}
-          onQuestionChange={setSelectionQuestion}
-          sending={selectionSending}
-          error={selectionError}
-          onConfirm={() => void confirmSelection()}
-          onCancel={cancelSelection}
-        />
-      ) : null}
-      {selectionOutcome.status === 'too-long' ? (
-        <p
-          role="status"
-          data-testid="reading-selection-notice"
-          className="shrink-0 border-t border-[var(--border)] px-3 py-2 text-xs text-[var(--secondary)]"
-        >
-          选段 {selectionOutcome.length} 字，超过 {READING_SELECTION_MAX_CHARS} 字上限；请缩小选区后再问教练。
-        </p>
-      ) : null}
-      {selectionOutcome.status === 'cross-block' ? (
-        <p
-          role="status"
-          data-testid="reading-selection-notice"
-          className="shrink-0 border-t border-[var(--border)] px-3 py-2 text-xs text-[var(--secondary)]"
-        >
-          请在同一段落内选择原文；跨段落的选区不会发送。
-        </p>
-      ) : null}
-      {selectionOutcome.status === 'unavailable' ? (
-        <p
-          role="status"
-          data-testid="reading-selection-notice"
-          className="shrink-0 border-t border-[var(--border)] px-3 py-2 text-xs text-[var(--secondary)]"
-        >
-          该单元缺少可核对的修订号，无法发送选段。
-        </p>
-      ) : null}
-      {staleSelection ? (
-        <p
-          role="status"
-          data-testid="reading-selection-notice"
-          className="shrink-0 border-t border-[var(--border)] px-3 py-2 text-xs text-[var(--secondary)]"
-        >
-          资料、修订或学习上下文已经切换，旧选区预览已失效；请重新选择原文后再问教练。
-        </p>
-      ) : null}
+      <ReadingSelectionPanel
+        key={selectionPanelKey}
+        scrollRef={scrollRef}
+        ready={snapshot.status === 'ready'}
+        activeReading={activeReading}
+        agentContext={agentContext}
+        question={selectionQuestion}
+        onQuestionChange={setSelectionQuestion}
+        staleFromHistory={hasSelectionHistory}
+        onSelectionHistoryChange={setHasSelectionHistory}
+      />
     </div>
   )
 }
