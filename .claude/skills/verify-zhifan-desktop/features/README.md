@@ -66,13 +66,13 @@
 | [F-D04](./mastery-evidence.md) | 掌握评估：能力目标 → 仪器 → 证据账本 | `IMPLEMENTED` | `PARTIAL`：自由学习线程的创建与回读由 `business` 覆盖；能力目标与证据账本 `NOT RUN` |
 | [F-D05](./notes-review.md) | 坑点笔记与今日复习 | `IMPLEMENTED` | `PARTIAL`：笔记建改读、时钟代理的跨天复习与重开后的今日队列 `VERIFIED`；页面级笔记编辑与 FSRS 到期卡 `NOT RUN` |
 | [F-D06](./resume-restart.md) | 断点恢复：重启后从两个入口续学 | `IMPLEMENTED` | `PARTIAL`：窗口几何、资料与线程、今日队列在重启后一致 `VERIFIED`；「从续学入口回到原线程」`NOT RUN` |
-| [F-D07](./desktop-shell.md) | 桌面壳自身：窗口状态、诊断日志、设置页服务状态、图解预览、请求取消、后端生命周期 | `IMPLEMENTED` | `PARTIAL`：窗口/日志/预览/取消/退出检测 `VERIFIED`；worker 退出后 `StartBackend` 不恢复（真实缺陷，见下文） |
+| [F-D07](./desktop-shell.md) | 桌面壳自身：窗口状态、诊断日志、设置页服务状态、图解预览、请求取消、后端生命周期 | `IMPLEMENTED` | `PARTIAL`：窗口/日志/预览/取消/退出检测 `VERIFIED`；worker 退出后的 `StartBackend` 恢复已修，回归判据见下文 |
 
-## 已知缺陷（#660 轮）
+## 已修缺陷（#660 轮，回归判据保留）
 
-| 缺陷 | 证据 | 归属 |
+| 缺陷 | 现状与证据 | 归属 |
 | --- | --- | --- |
-| worker 退出后 `StartBackend` 不恢复：`Start` 只在 `m.session == nil` 时启动，死掉的 session 占着槽位，而 `Snapshot` 已报 `has_child=false` | `acceptance-backend-start-after-exit` 红项；因果与修法在 [`docs/DESKTOP_VERIFICATION.md`](../../../../docs/DESKTOP_VERIFICATION.md) §14 | `desktop/backend.go`，不在 #660 可写范围 |
+| worker 退出后 `StartBackend` 不恢复：`Start` 只在 `m.session == nil` 时启动，死掉的 session 占着槽位，而 `Snapshot` 已报 `has_child=false` | 已修：`desktop/backend.go` 在 `m.session.Done()` 时清槽并重新启动；回归判据 `acceptance-backend-start-after-exit`，历史因果与全量记录在 [`docs/DESKTOP_VERIFICATION.md`](../../../../docs/DESKTOP_VERIFICATION.md) §14/§16 | `desktop/backend.go` |
 
 #652 轮的两处缺陷（页面走 HTTP、诊断日志读写不同源）已修好：本轮 `page-reaches-backend`、
 `diagnostic-log-binding-reads-it`、`diagnostic-log-clear-removes-it` 均 `VERIFIED`，
@@ -86,7 +86,7 @@
 - **真实模型质量**：需要授权与凭据；不给 `VERIFIED`，只给样本与人工评分。
 - **无 OS 输入**：输入法、Tab 顺序、真实指针拖拽不在覆盖内。
 - **PDF/DOCX/PPTX 导入**：本轮只验证 Markdown。
-- **Linux 宿主**：缺少 GTK 4.14 / WebKitGTK 6.0，这条通道在 Linux 上 `BLOCKED`。
+- **Linux 原生窗口**：当前 Omarchy 已装 GTK 4.14+ 与 WebKitGTK 6.0，可按 [`../SKILL.md`](../SKILL.md) §4.3 运行 `go tool mygo dev` 并用 `mygo-automation` 做 `eval`/`screenshot`；只覆盖开发态页面与视觉观察，不覆盖 Windows WebView2、发布路径或 OS 级输入。
 
 ## 证据命名
 

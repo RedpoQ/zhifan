@@ -333,7 +333,7 @@ machine-specific paths, sensitive screenshots, subscription/usage details, or
 temporary execution state. Keep machine-specific development instructions out
 of public documentation.
 
-Do not commit ordinary generated/runtime clutter: `node_modules`, Rust/Tauri
-`target`, `dist`, portable runtime trees, executables/binaries, caches, logs, or
+Do not commit ordinary generated/runtime clutter: `node_modules`, `target`,
+`dist`, portable runtime trees, executables/binaries, caches, logs, or
 temporary files. Generated release artifacts belong to an explicit release
 workflow rather than an ordinary source change.
