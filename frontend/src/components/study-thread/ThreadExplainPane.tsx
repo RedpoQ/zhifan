@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { BookOpen, ExternalLink, RefreshCw, Sparkles, StickyNote } from 'lucide-react'
+import { BookOpen, Cpu, ExternalLink, RefreshCw, StickyNote } from 'lucide-react'
 import { useLocation, useNavigate } from 'react-router-dom'
 
 import { ModelGuidance } from '@/components/model/ModelGuidance'
@@ -428,7 +428,7 @@ export function ThreadExplainPane({
               disabled={generating}
               onClick={() => void handleGenerate({ forceInteractive: true })}
             >
-              <Icon icon={Sparkles} className="h-5 w-5" />
+              <Icon icon={Cpu} className="h-5 w-5" />
               转为可交互演示
             </Button>
           )}
@@ -679,7 +679,7 @@ export function ThreadExplainPane({
                 disabled={generating}
                 onClick={() => void handleGenerate()}
               >
-                <Icon icon={Sparkles} className="h-5 w-5" />
+                <Icon icon={Cpu} className="h-5 w-5" />
                 {generating ? '正在生成讲解…' : '生成本节讲解'}
               </Button>
             )}

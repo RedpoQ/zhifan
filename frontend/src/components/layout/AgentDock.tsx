@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
+import { AlertCircle, Cpu } from 'lucide-react'
 import { Link, useLocation, useMatch } from 'react-router-dom'
 
 import { AgentComposer } from '@/components/layout/AgentComposer'
@@ -8,6 +9,8 @@ import { CoachPanelHeader } from '@/components/layout/CoachPanelHeader'
 import { ModelGuidance } from '@/components/model/ModelGuidance'
 import { ProviderSwitchHint } from '@/components/model/ProviderSwitchHint'
 import { Button } from '@/components/ui/button'
+import { Icon } from '@/components/ui/icon'
+import { Spinner } from '@/components/ui/spinner'
 import { getAgentCapability } from '@/lib/clients/agent'
 import type { AgentCapability } from '@/lib/clients/agent'
 import { agentReadiness, type AgentReadiness } from '@/lib/agent-status'
@@ -77,6 +80,7 @@ function AgentStateArea({
   areaRef?: RefObject<HTMLDivElement | null>
   children?: ReactNode
 }) {
+  const isError = state === 'error'
   return (
     <div
       ref={areaRef}
@@ -84,16 +88,41 @@ function AgentStateArea({
       role={role}
       data-testid={testId}
       data-state={state}
-      className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-4 py-6 text-sm text-[var(--secondary)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+      className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overflow-x-hidden p-4 text-sm text-[var(--secondary)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
     >
-      <p
-        className="font-semibold text-[var(--ink)]"
-        data-testid={stateLabel ? undefined : 'agent-readiness-state'}
-      >
-        {title}
-      </p>
-      {stateLabel ? <p data-testid="agent-readiness-state">{stateLabel}</p> : null}
-      {children}
+      <div className="space-y-3 rounded-panel border border-[var(--border-soft)] bg-[var(--surface)] p-4 break-words">
+        <div className="flex items-start gap-3">
+          <span
+            className={cn(
+              'inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-control border',
+              isError
+                ? 'border-[var(--error-border)] bg-[var(--error-bg)] text-[var(--error-text)]'
+                : 'border-[var(--border)] bg-[var(--panel-bg)] text-[var(--secondary)]',
+            )}
+          >
+            <Icon icon={isError ? AlertCircle : Cpu} className="size-4" iconClassName="size-4" />
+          </span>
+          <div className="min-w-0 flex-1 space-y-1">
+            <p
+              className="text-sm font-semibold leading-5 text-[var(--ink)]"
+              data-testid={stateLabel ? undefined : 'agent-readiness-state'}
+            >
+              {title}
+            </p>
+            {stateLabel ? (
+              <p
+                data-testid="agent-readiness-state"
+                className="inline-flex rounded-full border border-[var(--border)] bg-[var(--panel-bg)] px-2 py-1 text-xs font-medium text-[var(--secondary)]"
+              >
+                {stateLabel}
+              </p>
+            ) : null}
+          </div>
+        </div>
+        <div className="space-y-3 text-detail leading-relaxed text-[var(--secondary)]">
+          {children}
+        </div>
+      </div>
     </div>
   )
 }
@@ -189,9 +218,14 @@ function AgentPanel({
 
   if (readiness.status === 'loading') {
     return (
-      <p role="status" data-state="loading" className="min-h-0 flex-1 overflow-y-auto px-4 py-6 text-sm text-[var(--secondary)]">
-        正在读取模型配置…
-      </p>
+      <div
+        role="status"
+        data-state="loading"
+        className="flex min-h-0 flex-1 items-center gap-2 overflow-y-auto px-4 py-6 text-sm text-[var(--secondary)]"
+      >
+        <Spinner size="sm" />
+        <span>正在读取模型配置…</span>
+      </div>
     )
   }
 
@@ -388,7 +422,7 @@ export function AgentDock({ rail = false, toggleRef }: AgentDockProps) {
         )}
       >
         {agentOpen ? (
-          <div className="motion-panel-enter-right flex min-h-0 flex-1 flex-col">
+          <div className="motion-panel-enter-right flex min-h-0 min-w-0 flex-1 flex-col">
             <CoachPanelHeader threadId={threadId} promptsAvailable={composerReady} />
             {/*
               图解入口不放在消息流里：已保存的工件不依赖模型可用，运行时缺失时

@@ -481,7 +481,7 @@ function ThreadsFanout({
                           className="flex min-h-9 w-full min-w-0 items-center gap-2 rounded-control px-2 py-1 text-left text-xs text-[var(--secondary)] transition-colors hover:bg-[var(--state-hover)] hover:text-[var(--ink)]"
                         >
                           <span className="min-w-0 flex-1 truncate">{section.title}</span>
-                          <span className="shrink-0 text-[10px] text-[var(--secondary)] tabular-nums">
+                          <span className="shrink-0 text-xs text-[var(--secondary)] tabular-nums">
                             {section.charCount} 字 · {section.chunkIds.length} 段
                           </span>
                         </button>

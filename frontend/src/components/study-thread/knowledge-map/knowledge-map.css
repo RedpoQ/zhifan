@@ -14,7 +14,7 @@
 }
 
 .knowledge-map-dialog::backdrop {
-  background: rgb(0 0 0 / 40%);
+  background: color-mix(in srgb, var(--on-surface) 40%, transparent);
 }
 
 .knowledge-map-dialog[open] {

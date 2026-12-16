@@ -434,7 +434,7 @@ export function AppShell() {
               data-testid="agent-dock-backdrop"
               aria-hidden="true"
               onClick={collapseAgent}
-              className="fixed inset-0 z-30 bg-[rgb(20_27_43_/_45%)] backdrop-blur-[1px] md:hidden"
+              className="fixed inset-0 z-30 bg-[var(--on-surface)]/35 md:hidden"
             />
           ) : null}
           <ErrorBoundary fallback={(_error, reset) => (
