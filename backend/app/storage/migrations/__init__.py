@@ -225,6 +225,7 @@ def _load_registry() -> tuple[Migration, ...]:
     from .m0759_chunks_fts_trigram import MIGRATION as chunks_fts_trigram
     from .m0797_hint_recorded import MIGRATION as hint_recorded
     from .m0826_direct_call_sources import MIGRATION as direct_call_sources
+    from .m0853_answer_attempt_reviews import MIGRATION as answer_attempt_reviews
 
     return (
         activity_observation,
@@ -267,6 +268,7 @@ def _load_registry() -> tuple[Migration, ...]:
         chunks_fts_trigram,
         hint_recorded,
         direct_call_sources,
+        answer_attempt_reviews,
     )
 
 
