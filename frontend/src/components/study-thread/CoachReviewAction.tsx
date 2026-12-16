@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { RefreshCw, Sparkles } from 'lucide-react'
+import { Cpu, RefreshCw } from 'lucide-react'
 
 import { ModelGuidance } from '@/components/model/ModelGuidance'
 import { Button } from '@/components/ui/button'
@@ -142,7 +142,7 @@ export function CoachReviewAction({
           onClick={() => void handleRequestReview()}
           className="h-8 min-h-0 px-3 text-xs"
         >
-          <Icon icon={Sparkles} className="h-4 w-4" />
+          <Icon icon={Cpu} className="h-4 w-4" />
           {submitting ? '正在请教练点评…' : '请教练看这次作答'}
         </Button>
         {pendingJudgement && !activeStarted && !activeError ? (

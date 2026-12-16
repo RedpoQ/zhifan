@@ -3,6 +3,7 @@ import { Check } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import { Icon } from '@/components/ui/icon'
+import { Kbd } from '@/components/ui/kbd'
 import { PageHeader } from '@/components/ui/page-header'
 import { SURFACE_GROUP } from '@/components/ui/surface'
 import { resetChromeLayout, setAgentOpen, useChromeLayout } from '@/lib/chrome/layout-preferences'
@@ -55,10 +56,23 @@ function ThemeCards() {
                 ? 'border-[var(--primary)] bg-[var(--brand-blue-soft)] text-[var(--primary)]'
                 : 'border-[var(--border)] bg-[var(--panel-bg)] shadow-sm hover:border-[var(--border-strong)]',
             )}>
-              <span aria-hidden="true" className="block h-[60px] overflow-hidden rounded-[6px] border border-[var(--border-soft)] px-4 pt-3"
-                style={{ backgroundColor: option.swatches.bg }}>
-                <span className="block min-h-12 rounded-t-[6px] px-2.5 pt-1"
-                  style={{ backgroundColor: option.swatches.panel, color: option.swatches.accent }}>
+              <span
+                aria-hidden="true"
+                className="relative block h-[60px] overflow-hidden rounded-[6px] border border-[var(--border-soft)] px-4 pt-3"
+                style={
+                  option.id === 'system'
+                    ? { background: 'linear-gradient(90deg, #F5F6F8 50%, #14181F 50%)' }
+                    : { backgroundColor: option.swatches.bg }
+                }
+              >
+                <span
+                  className="block min-h-12 rounded-t-[6px] px-2.5 pt-1"
+                  style={
+                    option.id === 'system'
+                      ? { background: 'linear-gradient(90deg, #FFFFFF 50%, #1E242E 50%)', color: option.swatches.accent }
+                      : { backgroundColor: option.swatches.panel, color: option.swatches.accent }
+                  }
+                >
                   <strong className="block text-base leading-5">Aa</strong>
                   <span className="mt-1 block h-[3px] w-[90%] bg-current opacity-40" />
                   <span className="mt-1 block h-[3px] w-[58%] bg-current opacity-40" />
@@ -103,7 +117,7 @@ export function GeneralSettings() {
 
       <SettingsGroup title="桌面与阅读">
         <SettingsRow label="正文字号"
-          description={<span style={{ fontSize }} className="leading-[1.5]">从这里接着读，保留原来的位置。</span>}
+          description={<span style={{ fontSize }} className="leading-[1.5]">阅读正文预览：从这里接着读，保留原来的位置。</span>}
           action={<div role="radiogroup" aria-label="正文字号" data-testid="reading-font-size" className={CHOICES}>
             {READING_FONT_SIZES.map((size) => (
               <label key={size} className="relative cursor-pointer">
@@ -128,7 +142,7 @@ export function GeneralSettings() {
             ))}
           </div>} />
         <SettingsRow label="工作台布局" description="拖动分隔线调整宽度，双击可复位。"
-          action={<Button variant="ghost" className="min-h-8 bg-[var(--surface-soft)] px-3 py-1 text-xs"
+          action={<Button variant="secondary" className="h-8 min-h-8 px-3 text-xs"
             onClick={() => { resetChromeLayout(); setLayoutReset(true) }}>
             恢复默认布局
           </Button>} />
@@ -151,16 +165,22 @@ export function GeneralSettings() {
           {SHORTCUTS.map(([label, key]) => (
             <div key={label} className="flex min-h-[45px] flex-wrap items-center justify-between gap-x-3 gap-y-1 px-4 py-2">
               <dt className="text-sm font-medium text-[var(--ink)]">{label}</dt>
-              <dd><kbd className="text-xs text-[var(--secondary)]">{key ? formatPlatformShortcut(key) : 'Esc'}</kbd></dd>
+              <dd><Kbd>{key ? formatPlatformShortcut(key) : 'Esc'}</Kbd></dd>
             </div>
           ))}
         </dl>
       </SettingsGroup>
 
-      <div className="flex flex-wrap justify-between gap-2 px-1 text-detail text-[var(--secondary)]">
-        <span>界面语言</span>
-        <p data-testid="interface-language">简体中文（当前版本唯一语言）</p>
-      </div>
+      <SettingsGroup title="语言">
+        <SettingsRow
+          label="界面语言"
+          action={
+            <p data-testid="interface-language" className="text-detail text-[var(--secondary)]">
+              简体中文（当前版本唯一语言）
+            </p>
+          }
+        />
+      </SettingsGroup>
     </section>
   )
 }

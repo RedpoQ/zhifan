@@ -436,6 +436,98 @@
   animation: motion-fade-in var(--duration-micro) var(--ease-desktop) both;
 }
 
+/* Zero-reflow disclosure / collapse via CSS grid-template-rows */
+.ui-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows var(--duration-exit) var(--ease-exit),
+    opacity var(--duration-exit) var(--ease-exit);
+}
+
+.ui-collapse[data-open="true"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  transition:
+    grid-template-rows var(--duration-panel) var(--ease-desktop),
+    opacity var(--duration-micro) var(--ease-desktop);
+}
+
+.ui-collapse > .ui-collapse-inner {
+  overflow: hidden;
+  min-height: 0;
+}
+
+/* ChatGPT-inspired calm chat motion (respects prefers-reduced-motion via global rule) */
+@keyframes chat-turn-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes chat-dot-breathe {
+  0%, 100% {
+    opacity: 0.35;
+    transform: scale(0.82);
+  }
+  50% {
+    opacity: 0.9;
+    transform: scale(1);
+  }
+}
+
+.chat-turn-enter {
+  animation: chat-turn-in var(--duration-panel) var(--ease-desktop) both;
+}
+
+.chat-thinking-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 9999px;
+  background-color: var(--ink);
+  animation: chat-dot-breathe 1.3s ease-in-out infinite;
+}
+
+@keyframes chat-shimmer {
+  0% {
+    background-position: 100% 0;
+  }
+  100% {
+    background-position: -100% 0;
+  }
+}
+
+.chat-shimmer-text {
+  background: linear-gradient(
+    90deg,
+    var(--secondary) 0%,
+    var(--secondary) 38%,
+    var(--ink) 50%,
+    var(--secondary) 62%,
+    var(--secondary) 100%
+  );
+  background-size: 220% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: chat-shimmer 2.1s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-shimmer-text {
+    background: none;
+    color: var(--secondary);
+    animation: none;
+  }
+}
+
 /* Slim overlay-style desktop scrollbars (4px grid: 8px track) */
 ::-webkit-scrollbar {
   width: 8px;
@@ -447,14 +539,14 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: var(--scrollbar-thumb, rgba(24, 24, 24, 0.16));
+  background: var(--scrollbar-thumb, color-mix(in srgb, var(--ink) 16%, transparent));
   border-radius: 9999px;
   border: 2px solid transparent;
   background-clip: padding-box;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: var(--scrollbar-thumb-hover, rgba(24, 24, 24, 0.28));
+  background: var(--scrollbar-thumb-hover, color-mix(in srgb, var(--ink) 28%, transparent));
   border: 2px solid transparent;
   background-clip: padding-box;
 }
@@ -492,7 +584,7 @@ textarea {
   position: fixed;
   top: 0.5rem;
   left: 0.5rem;
-  z-index: 100;
+  z-index: var(--z-tooltip);
   padding: 0.5rem 1rem;
   border-radius: 0.5rem;
   background: var(--panel-bg);

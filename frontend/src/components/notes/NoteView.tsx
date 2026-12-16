@@ -428,7 +428,7 @@ function NoteEditorSurface({ content, active, adapter, reportTitle }: NoteEditor
           aria-label="笔记正文（Markdown）"
           defaultValue={currentText}
           spellCheck={false}
-          className="min-h-0 flex-1 resize-none border-0 bg-transparent px-4 py-3 font-mono text-sm leading-6 text-[var(--ink)] outline-none"
+          className="min-h-0 flex-1 resize-none border-0 bg-transparent px-4 py-3 font-mono text-sm leading-6 text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--ring)]"
         />
       ) : (
         <div className="flex min-h-0 flex-1 items-center justify-center px-4 py-10 text-center">

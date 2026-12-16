@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { ArrowRight, Clock, Loader2, RefreshCw, Sparkles } from 'lucide-react'
+import { ArrowRight, Clock, Cpu, Loader2, RefreshCw } from 'lucide-react'
 import { Link, useNavigate } from 'react-router-dom'
 
 import { Button } from '@/components/ui/button'
@@ -163,7 +163,7 @@ export function CoachNowPage() {
             className="h-9 min-h-0 shrink-0 whitespace-nowrap px-3 text-xs"
             onClick={openAgentAndFocus}
           >
-            <Icon icon={Sparkles} className="h-5 w-5" />
+            <Icon icon={Cpu} className="h-5 w-5" />
             问教练
           </Button>
         }

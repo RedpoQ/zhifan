@@ -8,7 +8,7 @@ import {
   Lightbulb,
   NotebookPen,
   RefreshCw,
-  Sparkles,
+  Cpu,
   StickyNote,
   XCircle,
 } from 'lucide-react'
@@ -409,7 +409,7 @@ export function ThreadPracticePackPane({
             disabled={generating}
             onClick={() => void handleGenerate()}
           >
-            <Icon icon={Sparkles} className="h-5 w-5" />
+            <Icon icon={Cpu} className="h-5 w-5" />
             {generating ? '正在出题…' : '生成本节练习'}
           </Button>
         </div>
@@ -662,7 +662,7 @@ export function ThreadPracticePackPane({
                           }}
                           className="inline-flex items-center gap-1 whitespace-nowrap rounded-control px-2 py-1 text-xs font-medium text-[var(--primary)] hover:bg-[var(--brand-blue-soft)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
                         >
-                          <Icon icon={Sparkles} className="h-4 w-4" />
+                          <Icon icon={Cpu} className="h-4 w-4" />
                           让教练点破盲区
                         </button>
                       </div>

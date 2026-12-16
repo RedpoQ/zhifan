@@ -519,7 +519,7 @@ export function ThreadObjectiveSection({
       {version && (
         <div className="space-y-4">
           <div className="space-y-2 rounded-control bg-[var(--surface-soft)] p-3 text-xs leading-relaxed text-[var(--secondary)]">
-            <p className="font-mono text-[11px] break-all text-[var(--ink)]" data-testid="objective-version-id">
+            <p className="font-mono text-xs break-all text-[var(--ink)]" data-testid="objective-version-id">
               目标版本 {version.id}
             </p>
             <p>
@@ -562,7 +562,7 @@ export function ThreadObjectiveSection({
                 data-objective-instrument-code={instrument.code}
                 className="space-y-1 border-l-2 border-[var(--error-text)] bg-[var(--surface)] px-3 py-2 text-xs leading-relaxed"
               >
-                <p className="font-mono text-[11px] text-[var(--error-text)]">{instrument.code}</p>
+                <p className="font-mono text-xs text-[var(--error-text)]">{instrument.code}</p>
                 <p className="text-[var(--ink)]">原因：{instrument.reason ?? '后端未给出原因'}</p>
                 <p className="text-[var(--secondary)]">
                   这个目标版本没有生成任何题目，也没有写入任何记录：无法检查时会直接说明原因，而不是降低要求。
@@ -681,7 +681,7 @@ export function ThreadObjectiveSection({
                     <span>
                       <strong className="font-semibold">{conclusion.label}</strong>：{conclusion.detail}
                       {evidence.profile.coverageReasonCodes.length > 0 && (
-                        <span className="block font-mono text-[11px] text-[var(--secondary)]">
+                        <span className="block font-mono text-xs text-[var(--secondary)]">
                           coverageReasonCodes: {evidence.profile.coverageReasonCodes.join(', ')}
                         </span>
                       )}
@@ -706,13 +706,13 @@ export function ThreadObjectiveSection({
                         <span className="font-medium text-[var(--ink)]">
                           {contributionLabel(record.contribution)}
                         </span>
-                        <span className="ml-2 font-mono text-[11px]">{record.attemptId}</span>
+                        <span className="ml-2 font-mono text-xs">{record.attemptId}</span>
                         <span className="block">
                           结果：{record.criterionResult} · 条件：{record.conditionStatus} · 对应：
                           {record.mappingStatus}
                         </span>
                         {record.reasonCodes.length > 0 && (
-                          <span className="block font-mono text-[11px]">
+                          <span className="block font-mono text-xs">
                             reasonCodes: {record.reasonCodes.join(', ')}
                           </span>
                         )}

@@ -124,7 +124,7 @@ export function ProviderModelEditor({
             onChange={(event) => setQuery(event.target.value)}
             placeholder="搜索模型 ID…"
             aria-label="搜索模型"
-            className="w-full bg-transparent text-xs text-[var(--ink)] outline-none"
+            className="w-full bg-transparent text-xs text-[var(--ink)] focus-visible:outline-none"
           />
           {query ? (
             <button
