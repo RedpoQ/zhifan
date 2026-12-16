@@ -385,6 +385,79 @@ def test_memory_control_api_maps_scope_storage_error_to_source_unavailable(
     assert granted.json()["detail"]["code"] == "SOURCE_UNAVAILABLE"
 
 
+@pytest.mark.parametrize(
+    ("domain", "owner", "getter"),
+    [
+        (recall.DOMAIN_WEAKNESS, "storage_repositories", "get_weakness_item"),
+        (recall.DOMAIN_ATTEMPT, "storage_repositories", "get_answer_attempt"),
+        (recall.DOMAIN_REVIEW_TASK, "storage_repositories", "get_review_task"),
+        (recall.DOMAIN_THREAD, "study_thread_repository", "get_thread"),
+    ],
+)
+def test_grant_source_maps_source_existence_storage_error_to_source_unavailable(
+    db: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    domain: str,
+    owner: str,
+    getter: str,
+) -> None:
+    consumer_units = seed_document(db, document_id="doc-2", unit_count=1)
+    context = _resolve(db, document_id="doc-2", unit_id=consumer_units[0])
+
+    module = (
+        recall_sources.storage_repositories
+        if owner == "storage_repositories"
+        else recall_sources.study_thread_repository
+    )
+    original = getattr(module, getter)
+
+    def locked(conn, identifier, *args, **kwargs):
+        if identifier == "missing":
+            raise sqlite3.OperationalError("database is locked")
+        return original(conn, identifier, *args, **kwargs)
+
+    monkeypatch.setattr(module, getter, locked)
+
+    with pytest.raises(learning_context.ContextSourceUnavailable) as raised:
+        memory_control.grant_source(
+            context, source_ref=f"{domain}:missing", db_path=db
+        )
+    assert raised.value.code == "SOURCE_UNAVAILABLE"
+
+
+def test_memory_control_api_maps_grant_existence_storage_error_to_503(
+    db: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source_units = seed_document(db, document_id="doc-1", unit_count=1)
+    consumer_units = seed_document(db, document_id="doc-2", unit_count=1)
+    seeded = Seeded(db_path=db, document_id="doc-1", unit_ids=source_units)
+    add_judgment_questions(db, source_units[0], ("q-api",), stem=SHARED_STEM)
+    answer_wrong(seeded, ("q-api",))
+    source_ref = f"{recall.DOMAIN_WEAKNESS}:{seeded.weakness_ids['q-api']}"
+
+    services, _store, _clock = make_services(db_path=db)
+    wiring.configure(services)
+    client = _client()
+    original = recall_sources.storage_repositories.get_weakness_item
+
+    def locked(conn, identifier):
+        if identifier == seeded.weakness_ids["q-api"]:
+            raise sqlite3.OperationalError("database is locked")
+        return original(conn, identifier)
+
+    monkeypatch.setattr(recall_sources.storage_repositories, "get_weakness_item", locked)
+    granted = client.post(
+        "/api/agent/memory/grant",
+        json={
+            "documentId": "doc-2",
+            "learningUnitId": consumer_units[0],
+            "sourceRef": source_ref,
+        },
+    )
+    assert granted.status_code == 503
+    assert granted.json()["detail"]["code"] == "SOURCE_UNAVAILABLE"
+
+
 def test_memory_control_rows_reject_update_and_delete(db: Path) -> None:
     memory_control.revoke_source(source_ref="weakness_items:w-1", db_path=db)
 

@@ -28,6 +28,7 @@ from app.services import review_task_service
 from app.services.agent.learning_context import (
     MAX_THREAD_QUOTE_CHARS,
     SNAPSHOT_READ_WINDOW,
+    ContextSourceUnavailable,
     LearningContext,
     require_thread_scope,
 )
@@ -584,17 +585,30 @@ def _thread_row(
 def source_ref_exists(
     domain: str, identifier: str, *, db_path: Path | str
 ) -> bool:
-    """Whether one grantable source row exists, read-only through its owner."""
+    """Whether one grantable source row exists, read-only through its owner.
 
-    with closing(get_readonly_connection(db_path)) as conn:
-        if domain == DOMAIN_WEAKNESS:
-            return storage_repositories.get_weakness_item(conn, identifier) is not None
-        if domain == DOMAIN_ATTEMPT:
-            return storage_repositories.get_answer_attempt(conn, identifier) is not None
-        if domain == DOMAIN_REVIEW_TASK:
-            return storage_repositories.get_review_task(conn, identifier) is not None
-        if domain == DOMAIN_THREAD:
-            return study_thread_repository.get_thread(conn, identifier) is not None
+    A storage failure is not "does not exist": it maps onto the same 503
+    contract as every other reader behind the snapshot, never a bare 500.
+    """
+
+    try:
+        with closing(get_readonly_connection(db_path)) as conn:
+            if domain == DOMAIN_WEAKNESS:
+                return storage_repositories.get_weakness_item(conn, identifier) is not None
+            if domain == DOMAIN_ATTEMPT:
+                return storage_repositories.get_answer_attempt(conn, identifier) is not None
+            if domain == DOMAIN_REVIEW_TASK:
+                return storage_repositories.get_review_task(conn, identifier) is not None
+            if domain == DOMAIN_THREAD:
+                return study_thread_repository.get_thread(conn, identifier) is not None
+    except sqlite3.Error as exc:
+        raise ContextSourceUnavailable(
+            "读取记忆来源失败，本次请求没有发送。",
+            detail={
+                "reason": "recall_source_exists_unavailable",
+                "error": type(exc).__name__,
+            },
+        ) from exc
     return False
 
 

@@ -474,6 +474,7 @@ export function LearningContextSection() {
   const [granting, setGranting] = useState(false)
   const [grantError, setGrantError] = useState<string | null>(null)
   const [grantStatus, setGrantStatus] = useState<string | null>(null)
+  const [memoryControlsOpen, setMemoryControlsOpen] = useState(false)
   const [goals, setGoals] = useState<{ id: string; name: string }[] | null>(null)
   const [loaded, setLoaded] = useState(false)
   const documentId = useCurrentDocumentId()
@@ -497,6 +498,7 @@ export function LearningContextSection() {
       setMemoryControls(view)
       setMemoryControlsError(null)
     } catch (reason) {
+      setMemoryControls(null)
       setMemoryControlsError(errorText(reason, '读取记忆授权失败，请稍后重试。'))
     }
   }
@@ -676,7 +678,6 @@ export function LearningContextSection() {
         : '不关联目标，也不附加资料'
 
   if (isThreadContext) {
-    if (!context.error && !context.stale) return null
     return (
       <section data-testid="agent-learning-context" className="shrink-0 border-b border-[var(--border)] px-3 py-2">
         {context.error ? (
@@ -699,6 +700,32 @@ export function LearningContextSection() {
               我确认，用最新内容发送
             </Button>
           </div>
+        ) : null}
+        <button
+          type="button"
+          className="mt-2 flex w-full items-center justify-between text-left text-xs text-[var(--secondary)]"
+          aria-expanded={memoryControlsOpen}
+          data-testid="agent-memory-controls-toggle"
+          onClick={() => setMemoryControlsOpen((value) => !value)}
+        >
+          <span>{memoryControlsOpen ? '收起记忆授权' : '按当前范围显式授权旧记录'}</span>
+          <span aria-hidden="true">{memoryControlsOpen ? '−' : '＋'}</span>
+        </button>
+        {memoryControlsOpen ? (
+          <MemoryControlsPanel
+            boundScope={boundScope}
+            scopeLabel={memoryScopeLabel}
+            controls={memoryControls}
+            controlsError={memoryControlsError}
+            grantSourceRef={grantSourceRef}
+            granting={granting}
+            grantError={grantError}
+            grantStatus={grantStatus}
+            revokingRef={revokingRef}
+            onGrantSourceRefChange={setGrantSourceRef}
+            onGrant={() => void grantRecallSource()}
+            onRevoke={(sourceRef) => void revokeRecallSource(sourceRef)}
+          />
         ) : null}
       </section>
     )

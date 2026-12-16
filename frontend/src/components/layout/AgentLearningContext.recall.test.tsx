@@ -226,6 +226,120 @@ describe('Agent 学习上下文里的旧记录投影（A14）', () => {
     )
   })
 
+  it('clears a stale grant list when refreshing memory controls fails', async () => {
+    const staleGrant = {
+      id: 'memctl_grant_1',
+      action: 'grant',
+      scopeKey: 'scope-1',
+      sourceRef: 'weakness_items:w-9',
+      createdAt: '2026-01-02T00:00:00+00:00',
+    }
+    getMemoryControls
+      .mockResolvedValueOnce({
+        scopeKey: 'scope-1',
+        grants: [staleGrant],
+        revocations: [],
+      })
+      .mockRejectedValueOnce(new Error('读取记忆授权失败'))
+    revokeMemorySource.mockResolvedValue({
+      id: 'memctl_1',
+      action: 'revoke',
+      scopeKey: '*',
+      sourceRef: 'weakness_items:w-1',
+      createdAt: '2026-01-02T00:00:00+00:00',
+    })
+    context = {
+      selection: { goalId: null, documentId: 'doc-1', learningUnitId: 'unit-1' },
+      preview: {
+        goal: null,
+        material: null,
+        recall: RECALL,
+        stamp: {},
+      },
+      loading: false,
+      error: null,
+      stale: false,
+    }
+
+    render(<LearningContextSection />)
+    await waitFor(() =>
+      expect(screen.getByTestId('agent-memory-grant-item')).toHaveAttribute(
+        'data-source-ref',
+        'weakness_items:w-9',
+      ),
+    )
+
+    fireEvent.click(screen.getByTestId('agent-recall-revoke-weakness_items:w-1'))
+
+    await waitFor(() =>
+      expect(screen.getByTestId('agent-memory-controls-error')).toHaveTextContent(
+        '读取记忆授权失败',
+      ),
+    )
+    expect(screen.queryByTestId('agent-memory-grant-item')).toBeNull()
+    expect(screen.getByTestId('agent-memory-controls')).not.toHaveTextContent(
+      'weakness_items:w-9',
+    )
+  })
+
+  it('offers the explicit per-scope grant entry inside a thread scope', async () => {
+    grantMemorySource.mockResolvedValue({
+      id: 'memctl_grant_1',
+      action: 'grant',
+      scopeKey: 'scope-thread',
+      sourceRef: 'study_threads:thr-src',
+      createdAt: '2026-01-02T00:00:00+00:00',
+    })
+    context = {
+      selection: {
+        goalId: null,
+        documentId: 'doc-1',
+        learningUnitId: 'unit-1',
+        studyThreadId: 'thread-1',
+      },
+      preview: {
+        goal: null,
+        material: null,
+        recall: null,
+        stamp: {},
+      },
+      loading: false,
+      error: null,
+      stale: false,
+    }
+
+    render(<LearningContextSection />)
+    await waitFor(() =>
+      expect(getMemoryControls).toHaveBeenCalledWith({
+        goalId: null,
+        documentId: 'doc-1',
+        learningUnitId: 'unit-1',
+        studyThreadId: 'thread-1',
+      }),
+    )
+    expect(screen.queryByTestId('agent-memory-controls')).toBeNull()
+
+    fireEvent.click(screen.getByTestId('agent-memory-controls-toggle'))
+    expect(screen.getByTestId('agent-memory-scope')).toHaveTextContent(
+      '学习线程 thread-1',
+    )
+
+    fireEvent.change(screen.getByTestId('agent-memory-grant-ref'), {
+      target: { value: 'study_threads:thr-src' },
+    })
+    fireEvent.click(screen.getByTestId('agent-memory-grant-submit'))
+
+    await waitFor(() =>
+      expect(grantMemorySource).toHaveBeenCalledWith({
+        goalId: null,
+        documentId: 'doc-1',
+        learningUnitId: 'unit-1',
+        studyThreadId: 'thread-1',
+        sourceRef: 'study_threads:thr-src',
+      }),
+    )
+  })
+
   it('distinguishes an already-effective revoke from a preview refresh failure', async () => {
     revokeMemorySource.mockResolvedValue({
       id: 'memctl_1',
