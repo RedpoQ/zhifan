@@ -97,25 +97,126 @@ def test_get_returns_the_contract_envelope(api: tuple[TestClient, Path]) -> None
     assert body["runId"] == "run_1"
 
 
-def test_pinned_explainer_read_returns_the_saved_envelope(api: tuple[TestClient, Path]) -> None:
+def _explainer_document(summary: str) -> dict:
+    return {
+        "complexity": "static_card",
+        "materialScope": "material",
+        "summaryMarkdown": summary,
+        "html": "",
+        "fallbackBlocks": [
+            {"id": "el_summary", "component": "markdown", "props": {"text": summary}},
+        ],
+        "stateSnapshotTemplate": "{step}/{total}",
+        "provenance": "model",
+    }
+
+
+def test_pinned_explainer_read_returns_projected_revisions(api: tuple[TestClient, Path]) -> None:
     client, db_path = api
     original = artifact_service.create_artifact(
-        kind="interactive_html", title="旧讲解", document={"html": "旧内容"}, raw="旧内容",
-        sources=[{"kind": "study_thread", "id": "thread_a"}],
+        kind="interactive_html", title="旧讲解", document=_explainer_document("旧内容"),
+        raw="旧内容", sources=[{"kind": "study_thread", "id": "thread_a"}],
         catalog_version=2, schema_version=1, db_path=db_path,
     )
     artifact_id = original["artifactId"]
     latest = artifact_service.update_artifact(
-        artifact_id=artifact_id, title="新讲解", document={"html": "新内容"}, raw="新内容",
-        sources=[{"kind": "study_thread", "id": "thread_b"}], db_path=db_path,
+        artifact_id=artifact_id, title="新讲解", document=_explainer_document("新内容"),
+        raw="新内容", sources=[{"kind": "study_thread", "id": "thread_b"}],
+        db_path=db_path,
     )
     path = f"/api/artifacts/{artifact_id}"
-    assert client.get(path, params={"revision": 1}).json() == original
-    assert client.get(path, params={"revision": 2}).json() == latest
-    assert client.get(path).json() == latest
+    first = client.get(path, params={"revision": 1}).json()
+    second = client.get(path, params={"revision": 2}).json()
+    assert first["revision"] == 1 and first["title"] == "旧讲解"
+    assert first["document"]["summaryMarkdown"] == "旧内容"
+    assert first["document"]["fallbackBlocks"][0]["kind"] == "markdown"
+    assert first["document"]["fallbackBlocks"][0]["text"] == "旧内容"
+    assert second["revision"] == 2 and second["title"] == "新讲解"
+    assert second["document"]["summaryMarkdown"] == "新内容"
+    assert second["artifactId"] == artifact_id
+    assert client.get(path).json() == second
     assert client.get(path, params={"revision": 3}).status_code == 404
     assert client.get(path, params={"revision": 0}).status_code == 422
     assert client.get(f"{path}@1").status_code == 404
+    archived = artifact_service.get_artifact(artifact_id, revision=1, db_path=db_path)
+    assert archived["document"] == original["document"]
+
+
+def test_get_projects_stored_openui_fallback_blocks(api: tuple[TestClient, Path]) -> None:
+    client, db_path = api
+    document = {
+        "complexity": "static_card",
+        "materialScope": "material",
+        "summaryMarkdown": "## 摘要\n\n正文。",
+        "html": "",
+        "fallbackBlocks": [
+            {"id": "el_summary", "component": "markdown", "props": {"text": "正文。"}},
+            {
+                "id": "el_steps",
+                "component": "steps",
+                "props": {
+                    "title": "要点",
+                    "steps": [
+                        {"label": "一", "text": "第一步。", "page": None},
+                        {"label": "二", "text": "第二步。", "page": None},
+                    ],
+                },
+            },
+        ],
+        "stateSnapshotTemplate": "{step}/{total}",
+        "provenance": "model",
+    }
+    created = artifact_service.create_artifact(
+        kind="interactive_html", title="旧版讲解", document=document, raw=document["summaryMarkdown"],
+        sources=[], catalog_version=2, schema_version=1, db_path=db_path,
+    )
+
+    body = client.get(f"/api/artifacts/{created['artifactId']}").json()
+
+    doc = body["document"]
+    assert doc["title"] == "旧版讲解"
+    assert doc["kind"] == "interactive_html"
+    assert [(b["kind"], b["text"]) for b in doc["fallbackBlocks"]] == [
+        ("markdown", "正文。"),
+        ("steps", "第一步。\n第二步。"),
+    ]
+    assert doc["fallbackBlocks"][1]["component"] == "steps"
+    stored = artifact_service.get_artifact(created["artifactId"], db_path=db_path)["document"]
+    assert "kind" not in stored["fallbackBlocks"][0]
+    assert "text" not in stored["fallbackBlocks"][0]
+
+
+def test_get_downgrades_untrusted_explainer_html(api: tuple[TestClient, Path]) -> None:
+    client, db_path = api
+    document = {
+        "complexity": "interactive",
+        "materialScope": "material",
+        "summaryMarkdown": "仍可读的摘要。",
+        "html": "<html><body><script>alert(1)</script></body></html>",
+        "fallbackBlocks": [
+            {"id": "el_summary", "component": "markdown", "props": {"text": "仍可读的摘要。"}},
+        ],
+        "stateSnapshotTemplate": "{step}/{total}",
+        "provenance": "model",
+        "demoShape": "param",
+        "demoFamily": "quadratic",
+        "demoShapeVersion": 4,
+    }
+    created = artifact_service.create_artifact(
+        kind="interactive_html", title="不可信讲解", document=document, raw=document["summaryMarkdown"],
+        sources=[], catalog_version=2, schema_version=1, db_path=db_path,
+    )
+
+    body = client.get(f"/api/artifacts/{created['artifactId']}").json()
+
+    doc = body["document"]
+    assert doc["html"] == ""
+    assert doc["complexity"] == "static_card"
+    assert doc["demoShape"] == "steps"
+    assert doc["demoFamily"] is None
+    assert doc["demoFallbackReason"] == "html:untrusted"
+    assert doc["summaryMarkdown"] == "仍可读的摘要。"
+    assert doc["fallbackBlocks"][0]["text"] == "仍可读的摘要。"
 
 
 def test_unknown_id_is_a_404_with_the_frozen_code(api: tuple[TestClient, Path]) -> None:

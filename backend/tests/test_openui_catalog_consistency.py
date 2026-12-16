@@ -174,6 +174,31 @@ def test_v2_component_table_is_json_serializable_and_bounded() -> None:
     assert len(guidance) < 8000
 
 
+def test_both_explainer_owners_name_the_same_three_topic_classes() -> None:
+    from app.services import interactive_explainer_service as explainer
+
+    openui = render_openui_catalog_v2_guidance()
+    explainer_prompt = explainer._MODEL_PROMPT
+    for openui_token, explainer_token in (
+        ("流程 / 依赖用 diagram", "流程→process"),
+        ("执行轨迹用 codeTrace", "轨迹→trace"),
+        ("曲线 / 参数变化用 plot", "曲线→relation"),
+    ):
+        assert openui_token in openui
+        assert explainer_token in explainer_prompt
+
+
+def test_v2_guidance_maps_three_topic_classes_to_trusted_graphics() -> None:
+    guidance = render_openui_catalog_v2_guidance()
+    for token in (
+        "流程 / 依赖用 diagram",
+        "执行轨迹用 codeTrace",
+        "曲线 / 参数变化用 plot",
+        "同一主题不要重复堆多个图形组件",
+    ):
+        assert token in guidance
+
+
 def test_the_system_prefix_names_the_catalog_and_carries_none_of_it() -> None:
     """#758：v1 段删除，v2 只留目录行——前缀不再为“可能画卡”付费。"""
 

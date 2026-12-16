@@ -45,6 +45,7 @@ from app.models.choice_criterion import (
     instrument_metadata,
 )
 from app.services import activity_service, artifact_followup_service
+from app.services.explainer_projection import wire_artifact_view
 from app.services.hint_state_projection import openui_card_hint_state
 from app.storage import database as storage_database
 from app.storage.artifact_repository import (
@@ -313,6 +314,15 @@ def get_artifact(
         message = "交互内容不存在。" if revision is None else f"交互内容的版本 {revision} 不存在。"
         raise ArtifactError("RESOURCE_NOT_FOUND", message, 404)
     return _view(row)
+
+
+def get_artifact_view(
+    artifact_id: str, *, revision: int | None = None, db_path: Path | str
+) -> dict[str, Any]:
+    """GET read projection: explainer rows get the safe document DTO."""
+    return wire_artifact_view(
+        get_artifact(artifact_id, revision=revision, db_path=db_path)
+    )
 
 
 def submit_artifact_answer(

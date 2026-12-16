@@ -249,10 +249,7 @@ def test_generic_regenerate_replaces_the_same_artifact_in_place(
 def test_invalid_generic_answer_writes_no_artifact(
     db_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    invalid = _payload(
-        DNS_MODEL_RESPONSE,
-        {"scene.entities": [{"id": f"e{index}", "name": "实体"} for index in range(9)]},
-    )
+    invalid = _payload(DNS_MODEL_RESPONSE, {"summaryMarkdown": ""})
     model = _stub_model(monkeypatch, [invalid, invalid])
     with pytest.raises(explainer.ExplainerError) as excinfo:
         explainer.get_or_generate_unit_explanation(
@@ -270,7 +267,7 @@ def test_invalid_generic_answer_writes_no_artifact(
 def test_invalid_generic_regenerate_keeps_the_existing_row(
     db_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    invalid = _payload(DNS_MODEL_RESPONSE, {"scene.steps": [{"from": "x"}]})
+    invalid = _payload(DNS_MODEL_RESPONSE, {"summaryMarkdown": ""})
     model = _stub_model(monkeypatch, [DNS_MODEL_RESPONSE, invalid, invalid])
     first = explainer.get_or_generate_unit_explanation(
         learning_unit_id=UNIT_ID, db_path=db_path
@@ -343,6 +340,225 @@ def test_generic_prompt_is_carried_and_trimmed_for_the_steps_only_retry() -> Non
         assert "process" in prompt
         assert "trace" in prompt
         assert "relation" in prompt
+        assert "优先用下面的通用场景契约" in prompt
+        for token in ("流程→process", "轨迹→trace", "曲线→relation"):
+            assert token in prompt
     assert "scene" not in explainer._STEPS_ONLY_PROMPT
     assert "scene" not in explainer._STEPS_ONLY_NO_MATERIAL_PROMPT
     assert "mechanism" not in explainer._STEPS_ONLY_PROMPT
+
+
+def test_malformed_scene_falls_back_to_the_readable_text_answer(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    response = {
+        "title": "DNS 解析的降级说明",
+        "summaryMarkdown": "## DNS 解析\n\n本地解析器逐级询问根、顶级域和权威服务器。",
+        "complexity": "interactive",
+        "steps": [
+            {"label": "问本地解析器", "text": "客户端先问本地解析器。", "page": None},
+            {"label": "逐级转介", "text": "根与顶级域依次返回转介。", "page": None},
+        ],
+        "scene": {
+            "kind": "process",
+            "entities": [{"id": "only", "name": "只有一个实体"}],
+            "steps": [],
+        },
+    }
+    model = _stub_model(monkeypatch, [response])
+
+    result = explainer.get_or_generate_unit_explanation(
+        learning_unit_id=UNIT_ID, db_path=db_path
+    )
+
+    assert len(model.calls) == 1, "a discarded scene must not trigger a model retry"
+    assert result["status"] == "generated"
+    assert result["demoShape"] == "steps"
+    assert result["demoFallbackReason"] == "scene:process:entities"
+    document = result["artifact"]["document"]
+    assert document["complexity"] == "interactive"
+    assert document["summaryMarkdown"] == response["summaryMarkdown"]
+    explainer.validate_interactive_html(document["html"])
+    assert "客户端先问本地解析器。" in json.dumps(document["fallbackBlocks"], ensure_ascii=False)
+
+
+def test_malformed_scene_in_pure_generic_answer_degrades_to_readable_text(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    malformed = _payload(
+        DNS_MODEL_RESPONSE,
+        {
+            "complexity": "interactive",
+            "scene.entities": [{"id": "only", "name": "只有一个实体"}],
+        },
+    )
+    model = _stub_model(monkeypatch, [malformed])
+
+    result = explainer.get_or_generate_unit_explanation(
+        learning_unit_id=UNIT_ID, db_path=db_path
+    )
+
+    assert len(model.calls) == 1, "a discarded scene must degrade without a retry"
+    assert result["status"] == "generated"
+    assert result["complexity"] == "static_card"
+    assert result["demoShape"] == "steps"
+    assert result["demoFallbackReason"] == "scene:process:entities"
+    document = result["artifact"]["document"]
+    assert document["summaryMarkdown"] == json.loads(malformed)["summaryMarkdown"]
+    assert document["html"] == ""
+    stored = explainer.get_unit_explanation(learning_unit_id=UNIT_ID, db_path=db_path)
+    assert stored["status"] == "cache_hit"
+    assert stored["artifact"]["document"]["summaryMarkdown"] == document["summaryMarkdown"]
+    assert stored["demoFallbackReason"] == "scene:process:entities"
+
+
+def test_forced_interactive_malformed_scene_without_steps_stays_a_readable_card(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    malformed = _payload(
+        DNS_MODEL_RESPONSE,
+        {
+            "complexity": "interactive",
+            "scene.entities": [{"id": "only", "name": "只有一个实体"}],
+        },
+    )
+    model = _stub_model(monkeypatch, [malformed])
+
+    result = explainer.get_or_generate_unit_explanation(
+        learning_unit_id=UNIT_ID, force_interactive=True, db_path=db_path
+    )
+
+    assert len(model.calls) == 1
+    assert result["status"] == "generated"
+    assert result["complexity"] == "static_card"
+    assert result["demoShape"] == "steps"
+    assert result["demoFallbackReason"] == "scene:process:entities"
+    document = result["artifact"]["document"]
+    assert document["complexity"] == "static_card"
+    assert document["html"] == ""
+    assert document["summaryMarkdown"] == json.loads(malformed)["summaryMarkdown"]
+    stored = explainer.get_unit_explanation(learning_unit_id=UNIT_ID, db_path=db_path)
+    assert stored["complexity"] == "static_card"
+    assert stored["artifact"]["document"]["html"] == ""
+
+
+@pytest.mark.parametrize(
+    "steps",
+    ["missing", [], [{"label": "", "text": "", "page": None}]],
+    ids=["missing", "empty", "invalid"],
+)
+@pytest.mark.parametrize("force_interactive", [False, True])
+def test_interactive_answer_with_malformed_scene_and_no_usable_steps_degrades(
+    db_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    steps: object,
+    force_interactive: bool,
+) -> None:
+    data = json.loads(DNS_MODEL_RESPONSE)
+    data["complexity"] = "interactive"
+    data["scene"] = {
+        "kind": "process",
+        "entities": [{"id": "only", "name": "只有一个实体"}],
+        "steps": [],
+    }
+    if steps != "missing":
+        data["steps"] = steps
+    malformed = json.dumps(data, ensure_ascii=False)
+    model = _stub_model(monkeypatch, [malformed])
+
+    result = explainer.get_or_generate_unit_explanation(
+        learning_unit_id=UNIT_ID,
+        force_interactive=force_interactive,
+        db_path=db_path,
+    )
+
+    assert len(model.calls) == 1
+    assert result["status"] == "generated"
+    assert result["complexity"] == "static_card"
+    assert result["demoShape"] == "steps"
+    assert result["demoFallbackReason"] == "scene:process:entities"
+    document = result["artifact"]["document"]
+    assert document["complexity"] == "static_card"
+    assert document["html"] == ""
+    assert document["summaryMarkdown"] == data["summaryMarkdown"]
+    stored = explainer.get_unit_explanation(learning_unit_id=UNIT_ID, db_path=db_path)
+    assert stored["complexity"] == "static_card"
+    assert stored["artifact"]["document"]["html"] == ""
+
+
+def test_malformed_generic_regenerate_keeps_the_usable_interactive_version(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    malformed = _payload(
+        DNS_MODEL_RESPONSE,
+        {"scene.entities": [{"id": "only", "name": "只有一个实体"}]},
+    )
+    model = _stub_model(monkeypatch, [DNS_MODEL_RESPONSE, malformed])
+
+    first = explainer.get_or_generate_unit_explanation(
+        learning_unit_id=UNIT_ID, db_path=db_path
+    )
+    assert first["complexity"] == "interactive"
+    before = first["artifact"]["document"]
+
+    second = explainer.get_or_generate_unit_explanation(
+        learning_unit_id=UNIT_ID, regenerate=True, db_path=db_path
+    )
+
+    assert len(model.calls) == 2
+    assert second["status"] == "degraded_kept"
+    assert second["demoShape"] == "process"
+    assert second["demoFallbackReason"] is None
+    assert second["artifact"]["revision"] == first["artifact"]["revision"]
+    document = second["artifact"]["document"]
+    assert document["complexity"] == "interactive"
+    assert document["html"] == before["html"]
+    assert document["demoFallbackReason"] is None
+    stored = explainer.get_unit_explanation(learning_unit_id=UNIT_ID, db_path=db_path)
+    assert stored["artifact"]["revision"] == first["artifact"]["revision"]
+    assert stored["artifact"]["document"]["html"] == before["html"]
+
+
+def test_degraded_regenerate_keeps_the_usable_interactive_version(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    degraded = {
+        "title": "退化成步骤的图解",
+        "summaryMarkdown": "## 退化\n\n仍有可读文字。",
+        "complexity": "interactive",
+        "steps": [
+            {"label": "一", "text": "第一步。", "page": None},
+            {"label": "二", "text": "第二步。", "page": None},
+        ],
+        "demo": {
+            "shape": "mechanism",
+            "participants": [{"id": "only", "name": "只有一方"}],
+            "messages": [],
+            "states": [],
+        },
+    }
+    model = _stub_model(monkeypatch, [DNS_MODEL_RESPONSE, degraded])
+
+    first = explainer.get_or_generate_unit_explanation(
+        learning_unit_id=UNIT_ID, db_path=db_path
+    )
+    before_html = first["artifact"]["document"]["html"]
+    assert first["demoShape"] == "process"
+
+    second = explainer.get_or_generate_unit_explanation(
+        learning_unit_id=UNIT_ID, regenerate=True, db_path=db_path
+    )
+
+    assert len(model.calls) == 2
+    assert second["status"] == "degraded_kept"
+    assert second["demoShape"] == "process"
+    assert second["demoFallbackReason"] is None
+    assert second["artifact"]["revision"] == first["artifact"]["revision"]
+    document = second["artifact"]["document"]
+    assert document["html"] == before_html
+    assert document["demoShape"] == "process"
+    assert document["demoFallbackReason"] is None
+
+    read = explainer.get_unit_explanation(learning_unit_id=UNIT_ID, db_path=db_path)
+    assert read["artifact"]["revision"] == first["artifact"]["revision"]
+    assert read["artifact"]["document"]["html"] == before_html
