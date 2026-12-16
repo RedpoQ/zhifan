@@ -127,7 +127,7 @@ SETTINGS_NAV = 设置 /settings（侧栏底部）
 | --- | --- | --- | --- |
 | 外观与工作区 `settings-appearance` | 主题、布局比例、恢复默认 | 固定浅色；三栏比例/折叠/开合持久化；恢复默认布局 | 有（主题切换明确未接入：`SettingsPage.tsx:84-88`） |
 | 学习与模型 `settings-learning` | ① 服务商 ② 认证 ③ 协议 ④ 模型 ⑤ 连通测试 ⑥ **Agent 运行时** ⑦ 计费/额度 | ①②③④⑤ 已有（`DesktopSettingsCard`、`desktop_config_service.py:50-63`）；⑥ 只读接口存在（`/api/agent/capability`），**设置页未展示**；⑦ 不存在 | 部分（⑥ 缺 UI，⑦ 缺能力） |
-| 数据与备份 `settings-data` | 数据位置、备份、恢复、导出 | 仅文字说明；恢复接口显式禁用（`POST /api/backups/{id}/restore` 返回 `BACKUP_RESTORE_DISABLED`，`docs/CURRENT_PRODUCT_SCOPE.md` §4） | 部分（文案已诚实：`SettingsPage.tsx:132-136`） |
+| 数据与备份 `settings-data` | 数据位置、备份、恢复、导出 | 备份区提供创建/列出/查看与逐行恢复：点「恢复」展开「恢复会覆盖当前数据」确认区，点「确认恢复」才调用 `POST /api/backups/{id}/restore`（`confirm: true`）；不做后台静默恢复，也不做导出（`docs/API_CONTRACT.md`、`docs/DECISIONS.md` 2026-12-12） | 已有实现（`frontend/src/components/settings/BackupsCard.tsx`） |
 | 本地服务与诊断 `settings-service` | 服务状态、刷新、最近日志、启动失败诊断入口 | `LocalServiceDiagnostics` 只读、不轮询、无启停（`frontend/src/components/settings/LocalServiceDiagnostics.tsx:7-8`）；启动失败诊断在启动门 | 有 |
 | 关于 `settings-about` | 版本、当前能力、已知说明 | `APP_DISPLAY_VERSION` + 四条能力清单（`SettingsPage.tsx:147-181`） | 有 |
 

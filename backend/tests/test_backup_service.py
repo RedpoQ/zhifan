@@ -80,11 +80,15 @@ def _ledger_ids(db_path: Path) -> list[str]:
 
 
 def _fingerprint_tree(root: Path) -> dict[str, str]:
-    """Every file under ``root`` and its hash — "the data root did not change"."""
+    """Every file under ``root`` and its hash — "the data root did not change".
+
+    SQLite's ``-shm`` file is a transient shared-memory index rewritten by any
+    read connection, so it is not part of the data that must stay unchanged.
+    """
     return {
         path.relative_to(root).as_posix(): service._sha256_file(path)
         for path in sorted(root.rglob("*"))
-        if path.is_file()
+        if path.is_file() and not path.name.endswith("-shm")
     }
 
 
@@ -313,7 +317,7 @@ def test_inspect_refuses_an_artifact_whose_rows_and_files_disagree(
 
     with pytest.raises(BackupError) as restore_error:
         restore_backup(summary["snapshotId"], confirm=True, db_path=db_path)
-    assert restore_error.value.code == "BACKUP_RESTORE_DISABLED"
+    assert restore_error.value.code == "BACKUP_INCONSISTENT"
 
 
 def test_snapshot_ids_are_validated_before_touching_the_filesystem(
@@ -342,7 +346,6 @@ def test_unknown_snapshot_is_not_found(install: tuple[Path, Path]) -> None:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.skip(reason="0.1 B2 disables restore; retained implementation tests await explicit re-enablement")
 def test_restore_puts_database_and_files_back_together(install: tuple[Path, Path]) -> None:
     db_path, data_root = install
     summary = create_backup(db_path=db_path)
@@ -367,16 +370,20 @@ def test_restore_puts_database_and_files_back_together(install: tuple[Path, Path
 
 
 def test_restore_requires_an_explicit_confirmation(install: tuple[Path, Path]) -> None:
-    db_path, _data_root = install
+    db_path, data_root = install
     summary = create_backup(db_path=db_path)
+    source = data_root / "documents" / "doc_1" / "source.pdf"
+    source.write_bytes(b"live-v2")
+    before = _fingerprint_tree(data_root)
 
     with pytest.raises(BackupError) as raised:
         restore_backup(summary["snapshotId"], db_path=db_path)
 
-    assert (raised.value.code, raised.value.status) == ("BACKUP_RESTORE_DISABLED", 501)
+    assert (raised.value.code, raised.value.status) == ("BACKUP_CONFIRM_REQUIRED", 400)
+    assert _fingerprint_tree(data_root) == before
+    assert source.read_bytes() == b"live-v2"
 
 
-@pytest.mark.skip(reason="0.1 B2 disables restore; retained implementation tests await explicit re-enablement")
 def test_restore_refuses_while_a_previous_restore_is_unfinished(
     install: tuple[Path, Path],
 ) -> None:
@@ -392,7 +399,6 @@ def test_restore_refuses_while_a_previous_restore_is_unfinished(
     assert raised.value.details["pendingDirs"] == [str(leftover)]
 
 
-@pytest.mark.skip(reason="0.1 B2 disables restore; retained implementation tests await explicit re-enablement")
 def test_failed_migration_rolls_the_restore_back(
     install: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -434,7 +440,6 @@ def test_failed_migration_rolls_the_restore_back(
     ] == []
 
 
-@pytest.mark.skip(reason="0.1 B2 disables restore; retained implementation tests await explicit re-enablement")
 def test_restore_can_be_retried_after_a_failed_attempt(
     install: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -485,7 +490,6 @@ def test_read_paths_never_create_a_missing_database(tmp_path: Path) -> None:
     assert not missing.exists()
 
 
-@pytest.mark.skip(reason="0.1 B2 disables restore; retained implementation tests await explicit re-enablement")
 def test_artifacts_survive_a_restore_in_the_listing(install: tuple[Path, Path]) -> None:
     """The restored database predates its own ledger row, so the list reads disk too."""
     db_path, data_root = install
@@ -502,7 +506,6 @@ def test_artifacts_survive_a_restore_in_the_listing(install: tuple[Path, Path]) 
     assert restore_backup(summary["snapshotId"], confirm=True, db_path=db_path)["documents"] == 1
 
 
-@pytest.mark.skip(reason="0.1 B2 disables restore; retained implementation tests await explicit re-enablement")
 def test_restore_works_on_a_fresh_install(tmp_path: Path) -> None:
     """A user copying a backup onto a new machine has no database yet."""
     data_root = tmp_path / "data"
@@ -579,7 +582,6 @@ def _seed_legacy_export(data_root: Path, payload: bytes = b"q1") -> Path:
     return legacy
 
 
-@pytest.mark.skip(reason="0.1 B2 disables restore; retained implementation tests await explicit re-enablement")
 def test_restore_puts_wrong_questions_back_into_a_new_root(tmp_path: Path) -> None:
     """Byte-for-byte: a backup that holds wrong_questions/ must restore it too.
 
@@ -612,7 +614,6 @@ def test_restore_puts_wrong_questions_back_into_a_new_root(tmp_path: Path) -> No
     assert (target_root / "documents" / "doc_1" / "source.pdf").read_bytes() == b"v1"
 
 
-@pytest.mark.skip(reason="0.1 B2 disables restore; retained implementation tests await explicit re-enablement")
 def test_restore_replaces_wrong_questions_instead_of_leaving_the_live_one(
     install: tuple[Path, Path],
 ) -> None:
@@ -626,7 +627,6 @@ def test_restore_replaces_wrong_questions_instead_of_leaving_the_live_one(
     assert (data_root / "wrong_questions" / "export.json").read_bytes() == b"at-backup"
 
 
-@pytest.mark.skip(reason="0.1 B2 disables restore; retained implementation tests await explicit re-enablement")
 def test_failed_restore_rolls_back_every_file_resource_directory(
     install: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -675,10 +675,14 @@ def test_a_missing_source_file_is_not_reported_as_verified(
         inspected["problems"]
     )
 
-    # The restore entry is disabled regardless of snapshot completeness.
-    with pytest.raises(BackupError) as raised:
-        restore_backup(summary["snapshotId"], confirm=True, db_path=db_path)
-    assert (raised.value.code, raised.value.status) == ("BACKUP_RESTORE_DISABLED", 501)
+    # An incomplete snapshot stays restorable: refusing it would lock a user
+    # out of the only backup they have, but the response never calls it verified.
+    restored = restore_backup(summary["snapshotId"], confirm=True, db_path=db_path)
+    assert restored["verified"] is False
+    assert {"code": "BACKUP_MISSING_SOURCE", "path": "documents/doc_1/source.pdf"} in (
+        restored["problems"]
+    )
+    assert _document_ids(db_path) == ["doc_1"]
 
 
 def test_foreign_key_violations_are_not_reported_as_verified(
@@ -779,7 +783,7 @@ def test_an_artifact_without_a_recorded_data_root_is_not_verified(
 def test_a_snapshot_with_foreign_key_violations_is_refused_and_changes_nothing(
     install: tuple[Path, Path],
 ) -> None:
-    """A database with FK violations is still refused at the disabled entry."""
+    """A database with FK violations is refused and leaves the live data alone."""
     db_path, data_root = install
     with sqlite3.connect(db_path) as conn:
         conn.execute(
@@ -797,7 +801,7 @@ def test_a_snapshot_with_foreign_key_violations_is_refused_and_changes_nothing(
     with pytest.raises(BackupError) as raised:
         restore_backup(summary["snapshotId"], confirm=True, db_path=db_path)
 
-    assert (raised.value.code, raised.value.status) == ("BACKUP_RESTORE_DISABLED", 501)
+    assert (raised.value.code, raised.value.status) == ("BACKUP_FOREIGN_KEYS", 422)
     assert _fingerprint_tree(data_root) == before, "nothing under the data root may change"
     assert not [path for path in data_root.iterdir() if path.name.startswith(".restore")]
 
@@ -807,7 +811,6 @@ def test_a_snapshot_with_foreign_key_violations_is_refused_and_changes_nothing(
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.skip(reason="0.1 B2 disables restore; retained implementation tests await explicit re-enablement")
 def test_a_failed_restore_into_a_fresh_root_leaves_nothing_behind(
     install: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -819,8 +822,9 @@ def test_a_failed_restore_into_a_fresh_root_leaves_nothing_behind(
     def _boom(conn):
         raise RuntimeError("injected startup failure")
 
+    real_registered = migrations.registered
     monkeypatch.setattr(migrations, "registered", lambda: (
-        *migrations.registered(),
+        *real_registered(),
         migrations.Migration(version="0011_injected", name="injected", apply=_boom),
     ))
 
@@ -837,7 +841,6 @@ def test_a_failed_restore_into_a_fresh_root_leaves_nothing_behind(
     assert not [path for path in data_root.iterdir() if path.name.startswith(".restore")]
 
 
-@pytest.mark.skip(reason="0.1 B2 disables restore; retained implementation tests await explicit re-enablement")
 def test_a_failed_restore_that_cannot_clean_up_names_the_residue(
     install: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -850,8 +853,9 @@ def test_a_failed_restore_that_cannot_clean_up_names_the_residue(
     def _boom(conn):
         raise RuntimeError("injected startup failure")
 
+    real_registered = migrations.registered
     monkeypatch.setattr(migrations, "registered", lambda: (
-        *migrations.registered(),
+        *real_registered(),
         migrations.Migration(version="0011_injected", name="injected", apply=_boom),
     ))
     real_rmtree = shutil.rmtree
@@ -969,13 +973,14 @@ def test_running_out_of_disk_during_restore_is_a_domain_error(
     with pytest.raises(BackupError) as raised:
         restore_backup(summary["snapshotId"], confirm=True, db_path=db_path)
 
-    assert (raised.value.code, raised.value.status) == ("BACKUP_RESTORE_DISABLED", 501)
-    assert calls == 0, "the disabled gate must reject before touching files"
+    assert (raised.value.code, raised.value.status) == ("BACKUP_NO_SPACE", 507)
+    assert raised.value.details["operation"] == "restore"
+    assert calls >= 1, "the restore reached the staging copy before running out of room"
     assert source.read_bytes() == b"v2", "the live installation is untouched"
-    assert not [path for path in data_root.iterdir() if path.name.startswith(".restore")]
+    assert [path.name for path in data_root.iterdir() if path.name.startswith(".restore")] == []
 
 
-def test_restore_is_disabled_before_database_copy(
+def test_running_out_of_disk_during_the_database_swap_rolls_back(
     install: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     db_path, data_root = install
@@ -984,11 +989,7 @@ def test_restore_is_disabled_before_database_copy(
     source.write_bytes(b"v2")
     real_copy = backup_repo.copy_database
 
-    calls = 0
-
     def full(source_db, target_db):
-        nonlocal calls
-        calls += 1
         if Path(source_db).parent.parent.name.startswith(service.RESTORE_STAGING_PREFIX):
             raise OSError(errno.ENOSPC, "No space left on device")
         return real_copy(source_db, target_db)
@@ -998,12 +999,11 @@ def test_restore_is_disabled_before_database_copy(
     with pytest.raises(BackupError) as raised:
         restore_backup(summary["snapshotId"], confirm=True, db_path=db_path)
 
-    assert (raised.value.code, raised.value.status) == ("BACKUP_RESTORE_DISABLED", 501)
-    assert calls == 0, "the disabled gate must reject before database copy"
-    monkeypatch.undo()
-    assert source.read_bytes() == b"v2"
+    assert (raised.value.code, raised.value.status) == ("BACKUP_NO_SPACE", 507)
+    assert raised.value.details["rolledBack"] is True
+    assert source.read_bytes() == b"v2", "the pre-restore document must come back"
     assert _document_ids(db_path) == ["doc_1"]
-    assert not [path for path in data_root.iterdir() if path.name.startswith(".restore")]
+    assert [path.name for path in data_root.iterdir() if path.name.startswith(".restore")] == []
 
 
 def test_a_non_space_io_error_is_also_a_domain_error(

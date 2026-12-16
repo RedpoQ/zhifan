@@ -96,6 +96,16 @@ export const DOCUMENT_REPROCESS_TIMEOUT_MS = 120_000
 export const LEARNING_UNIT_GENERATION_TIMEOUT_MS = 180_000
 
 /**
+ * `POST /api/backups/{snapshotId}/restore` —— 从本机备份恢复（#713：
+ * `backend/app/services/backup_restore_service.py::restore_backup`）：校验清单与每个
+ * 文件哈希、复制整份数据根到数据目录、重写资料路径并跑启动迁移，规模和创建备份同一量级。
+ *
+ * 数字依据：后端没有上限，与 {@link BACKUP_CREATE_TIMEOUT_MS} 同取 60 s 兜底的 6 倍：
+ * 它同样复制整个数据根（另一方向），且多了哈希校验与迁移，不能吃默认兜底。
+ */
+export const BACKUP_RESTORE_TIMEOUT_MS = 360_000
+
+/**
  * `POST /api/backups` —— 发布一次备份快照（`backend/app/services/backup_service.py::create_backup`）：
  * 把整个数据根（SQLite 库 + 每个资料原文件）逐个 `shutil.copy2` 进 staging，再写清单、
  * 逐文件算 sha256、写 `integrity_check` 结果，最后发布。
