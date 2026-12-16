@@ -192,6 +192,21 @@ export type StudyThreadSavedSubmission = ChallengeSubmission & {
   feedbacks: ReviewFeedback[]
 }
 
+export type StudyThreadContinuityState = {
+  mainline: {
+    checkpointSummary: string | null
+    nextAction: string | null
+  }
+  activeQuestion: {
+    checkpointId: string
+    question: string | null
+    mainlineCheckpointSummary: string | null
+    mainlineNextAction: string | null
+    sequence: number
+    createdAt: string
+  } | null
+}
+
 export type StudyThreadBundle = {
   thread: StudyThread
   artifactNoteState: ArtifactNoteState
@@ -211,6 +226,8 @@ export type StudyThreadBundle = {
   activeChallenge: StudyThreadChallenge | null
   /** Newest saved answer; `null` until a challenge is submitted. */
   latestSubmission: StudyThreadSavedSubmission | null
+  /** Preserved mainline position plus the shelved question, when one is open. */
+  continuityState?: StudyThreadContinuityState
   schedule: StudyThreadScheduleProjection | null
 }
 
@@ -307,6 +324,47 @@ export type AppendCheckpointResult = {
   checkpoint: StudyThreadCheckpoint
   thread: StudyThread
   note: NoteRecord | null
+}
+
+export type ShelveQuestionInput = {
+  idempotencyKey: string
+  expectedThreadRevision: number
+  question: string
+}
+
+export type ShelveQuestionResult = {
+  status: WriteReceiptStatus
+  checkpoint: StudyThreadCheckpoint
+  thread: StudyThread
+  continuityState: StudyThreadContinuityState
+}
+
+export type ReturnToMainlineInput = {
+  idempotencyKey: string
+  expectedThreadRevision: number
+  nextAction?: string | null
+}
+
+export type ReturnToMainlineResult = {
+  status: WriteReceiptStatus
+  checkpoint: StudyThreadCheckpoint
+  thread: StudyThread
+  continuityState: StudyThreadContinuityState
+}
+
+export type WrapUpThreadInput = {
+  idempotencyKey: string
+  expectedThreadRevision: number
+  nextAction: string
+  checkpointSummary?: string | null
+}
+
+export type WrapUpThreadResult = {
+  status: WriteReceiptStatus
+  checkpoint: StudyThreadCheckpoint
+  thread: StudyThread
+  summarySkipped: boolean
+  continuityState: StudyThreadContinuityState
 }
 
 export type StartChallengeInput = {
@@ -552,6 +610,45 @@ export function appendThreadCheckpoint(
   return request<AppendCheckpointResult>({
     method: 'POST',
     path: `/api/study-threads/${encodeURIComponent(threadId)}/checkpoints`,
+    json: input,
+    signal,
+  })
+}
+
+export function shelveThreadQuestion(
+  threadId: string,
+  input: ShelveQuestionInput,
+  signal?: AbortSignal,
+): Promise<ShelveQuestionResult> {
+  return request<ShelveQuestionResult>({
+    method: 'POST',
+    path: `/api/study-threads/${encodeURIComponent(threadId)}/questions`,
+    json: input,
+    signal,
+  })
+}
+
+export function returnThreadToMainline(
+  threadId: string,
+  input: ReturnToMainlineInput,
+  signal?: AbortSignal,
+): Promise<ReturnToMainlineResult> {
+  return request<ReturnToMainlineResult>({
+    method: 'POST',
+    path: `/api/study-threads/${encodeURIComponent(threadId)}/return`,
+    json: input,
+    signal,
+  })
+}
+
+export function wrapUpThread(
+  threadId: string,
+  input: WrapUpThreadInput,
+  signal?: AbortSignal,
+): Promise<WrapUpThreadResult> {
+  return request<WrapUpThreadResult>({
+    method: 'POST',
+    path: `/api/study-threads/${encodeURIComponent(threadId)}/wrap-up`,
     json: input,
     signal,
   })

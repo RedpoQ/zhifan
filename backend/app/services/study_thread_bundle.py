@@ -12,11 +12,19 @@ from app.services.study_thread_challenge_projection import (
 )
 from app.services.study_thread_checkpoints import checkpoint_dict
 from app.services.study_thread_common import load_json, now_iso, thread_dict
+from app.services.study_thread_continuity import (
+    COMMAND_RETURN_TO_MAINLINE,
+    continuity_projection,
+)
 from app.services.study_thread_due_review import due_review_for_thread
 from app.services.study_thread_pack_target import explainer_context_for_connection
 from app.services.study_thread_scope import source_status
 from app.storage.review_session_repository import list_schedules
-from app.storage.study_thread_repository import find_active_challenge, list_checkpoints
+from app.storage.study_thread_repository import (
+    active_open_question,
+    find_active_challenge,
+    list_checkpoints,
+)
 
 
 def _explainer_state(explainer: Any) -> dict[str, Any] | None:
@@ -94,6 +102,9 @@ def build_thread_bundle(
     }
     explainer = explainer_context_for_connection(conn, str(thread["id"]))
     active = _pending_challenge(conn, str(thread["id"]))
+    active_question = active_open_question(
+        conn, str(thread["id"]), closing_command=COMMAND_RETURN_TO_MAINLINE
+    )
 
     return {
         "thread": thread_dict(thread),
@@ -112,6 +123,7 @@ def build_thread_bundle(
         # longer open, but the answer/facts must still restore (and export).
         "latestSubmission": latest_submission(conn, thread),
         "acceptedExplanation": latest_accepted_explanation(conn, thread),
+        "continuityState": continuity_projection(thread, active_question),
         "schedule": schedule_projection(conn, thread),
         **(due_review_for_thread(conn, thread, now=now or now_iso())),
     }

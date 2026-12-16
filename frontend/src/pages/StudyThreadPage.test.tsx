@@ -37,10 +37,13 @@ import {
   getPracticePack,
   getStudyThreadBundle,
   listThreadPracticeQuestions,
+  returnThreadToMainline,
+  shelveThreadQuestion,
   startThreadChallenge,
   StudyThreadApiError,
   submitPracticePackItem,
   submitThreadChallenge,
+  wrapUpThread,
   type StudyThreadBundle,
   type StudyThreadChallenge,
   type StudyThreadCheckpoint,
@@ -62,6 +65,9 @@ vi.mock('@/lib/clients/study-threads', async (importOriginal) => {
     getStudyThreadBundle: vi.fn(),
     listThreadPracticeQuestions: vi.fn(),
     updateStudyThread: vi.fn(),
+    shelveThreadQuestion: vi.fn(),
+    returnThreadToMainline: vi.fn(),
+    wrapUpThread: vi.fn(),
     getPracticePack: vi.fn(),
     generatePracticePack: vi.fn(),
     submitPracticePackItem: vi.fn(),
@@ -162,6 +168,9 @@ const generatePracticePackMock = vi.mocked(generatePracticePack)
 const submitPracticePackItemMock = vi.mocked(submitPracticePackItem)
 const startThreadChallengeMock = vi.mocked(startThreadChallenge)
 const submitThreadChallengeMock = vi.mocked(submitThreadChallenge)
+const shelveQuestionMock = vi.mocked(shelveThreadQuestion)
+const returnToMainlineMock = vi.mocked(returnThreadToMainline)
+const wrapUpThreadMock = vi.mocked(wrapUpThread)
 const getObjectiveVersionMock = vi.mocked(getObjectiveVersion)
 const getObjectiveEvidenceMock = vi.mocked(getObjectiveEvidence)
 const getObjectiveClaimProfileMock = vi.mocked(getObjectiveClaimProfile)
@@ -2335,6 +2344,267 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
       '',
     )
     expect(sealObjectiveMock).not.toHaveBeenCalled()
+  })
+
+  it('保存岔开疑问时保留主线位置，并显示搁置中的疑问与返回点', async () => {
+    const initial = fixtureBundle()
+    initial.thread.checkpointSummary = '讲稿已到图 3'
+    initial.thread.nextAction = '拿图 3 再讲一次'
+    initial.continuityState = {
+      mainline: { checkpointSummary: '讲稿已到图 3', nextAction: '拿图 3 再讲一次' },
+      activeQuestion: null,
+    }
+    const checkpoint: StudyThreadCheckpoint = {
+      id: 'checkpoint-question-1',
+      threadId: initial.thread.id,
+      sequence: 1,
+      entryKind: 'open_question',
+      learnerQuote: 'CDN 为什么先查缓存？',
+      source: null,
+      evidenceQuote: null,
+      checkpointSummary: '讲稿已到图 3',
+      nextAction: '拿图 3 再讲一次',
+      noteId: null,
+      noteRevision: null,
+      reviewSessionId: null,
+      promptId: null,
+      responseId: null,
+      createdAt: '2026-12-16T08:00:00+00:00',
+    }
+    const updated: StudyThreadBundle = {
+      ...initial,
+      thread: { ...initial.thread, revision: initial.thread.revision + 1 },
+      checkpoints: [checkpoint],
+      continuityState: {
+        mainline: { checkpointSummary: '讲稿已到图 3', nextAction: '拿图 3 再讲一次' },
+        activeQuestion: {
+          checkpointId: checkpoint.id,
+          question: checkpoint.learnerQuote,
+          mainlineCheckpointSummary: checkpoint.checkpointSummary,
+          mainlineNextAction: checkpoint.nextAction,
+          sequence: checkpoint.sequence,
+          createdAt: checkpoint.createdAt,
+        },
+      },
+    }
+    getBundleMock.mockResolvedValueOnce(initial).mockResolvedValueOnce(updated)
+    shelveQuestionMock.mockResolvedValue({
+      status: 'applied',
+      checkpoint,
+      thread: updated.thread,
+      continuityState: updated.continuityState!,
+    })
+
+    renderThread()
+    await screen.findByRole('heading', { name: '周五实验报告汇报' })
+    expect(screen.getByTestId('mainline-position')).toHaveTextContent('拿图 3 再讲一次')
+
+    fireEvent.change(screen.getByTestId('shelve-question-input'), {
+      target: { value: 'CDN 为什么先查缓存？' },
+    })
+    fireEvent.click(screen.getByTestId('shelve-question-submit'))
+
+    await waitFor(() =>
+      expect(shelveQuestionMock).toHaveBeenCalledWith(
+        initial.thread.id,
+        expect.objectContaining({
+          expectedThreadRevision: initial.thread.revision,
+          question: 'CDN 为什么先查缓存？',
+        }),
+      ),
+    )
+    const active = await screen.findByTestId('active-question')
+    expect(active).toHaveTextContent('搁置中的疑问：CDN 为什么先查缓存？')
+    expect(active).toHaveTextContent('回到主线后继续：拿图 3 再讲一次')
+    expect(screen.getByTestId('mainline-position')).toHaveTextContent('拿图 3 再讲一次')
+    expect(screen.getByTestId('active-question-return')).toBeInTheDocument()
+  })
+
+  it('回到主线后能读到原下一步，且当前没有搁置疑问', async () => {
+    const initial = fixtureBundle()
+    initial.thread.nextAction = '拿图 3 再讲一次'
+    initial.thread.revision = 4
+    initial.continuityState = {
+      mainline: { checkpointSummary: null, nextAction: '拿图 3 再讲一次' },
+      activeQuestion: {
+        checkpointId: 'checkpoint-question-1',
+        question: 'CDN 为什么先查缓存？',
+        mainlineCheckpointSummary: null,
+        mainlineNextAction: '拿图 3 再讲一次',
+        sequence: 1,
+        createdAt: '2026-12-16T08:00:00+00:00',
+      },
+    }
+    const updated: StudyThreadBundle = {
+      ...initial,
+      thread: { ...initial.thread, revision: 5 },
+      continuityState: {
+        mainline: { checkpointSummary: null, nextAction: '拿图 3 再讲一次' },
+        activeQuestion: null,
+      },
+    }
+    getBundleMock.mockResolvedValueOnce(initial).mockResolvedValueOnce(updated)
+    returnToMainlineMock.mockResolvedValue({
+      status: 'applied',
+      checkpoint: {
+        id: 'checkpoint-return-1',
+        threadId: initial.thread.id,
+        sequence: 2,
+        entryKind: 'next_action',
+        learnerQuote: null,
+        source: null,
+        evidenceQuote: null,
+        checkpointSummary: null,
+        nextAction: '拿图 3 再讲一次',
+        noteId: null,
+        noteRevision: null,
+        reviewSessionId: null,
+        promptId: null,
+        responseId: null,
+        createdAt: '2026-12-16T08:05:00+00:00',
+      },
+      thread: updated.thread,
+      continuityState: updated.continuityState!,
+    })
+
+    renderThread()
+    await screen.findByRole('heading', { name: '周五实验报告汇报' })
+    fireEvent.click(await screen.findByTestId('active-question-return'))
+
+    await waitFor(() =>
+      expect(returnToMainlineMock).toHaveBeenCalledWith(
+        initial.thread.id,
+        expect.objectContaining({
+          expectedThreadRevision: 4,
+          nextAction: '拿图 3 再讲一次',
+        }),
+      ),
+    )
+    await waitFor(() =>
+      expect(screen.queryByTestId('active-question')).not.toBeInTheDocument(),
+    )
+    expect(screen.getByTestId('mainline-position')).toHaveTextContent('拿图 3 再讲一次')
+  })
+
+  it('收尾可以跳过总结，只记下一步且线程仍可继续', async () => {
+    const initial = fixtureBundle()
+    initial.thread.nextAction = '旧下一步'
+    const updated: StudyThreadBundle = {
+      ...initial,
+      thread: { ...initial.thread, revision: initial.thread.revision + 1, nextAction: '明天复述图 3' },
+      continuityState: {
+        mainline: { checkpointSummary: null, nextAction: '明天复述图 3' },
+        activeQuestion: null,
+      },
+    }
+    getBundleMock.mockResolvedValueOnce(initial).mockResolvedValueOnce(updated)
+    wrapUpThreadMock.mockResolvedValue({
+      status: 'applied',
+      checkpoint: {
+        id: 'checkpoint-wrap-1',
+        threadId: initial.thread.id,
+        sequence: 1,
+        entryKind: 'next_action',
+        learnerQuote: null,
+        source: null,
+        evidenceQuote: null,
+        checkpointSummary: null,
+        nextAction: '明天复述图 3',
+        noteId: null,
+        noteRevision: null,
+        reviewSessionId: null,
+        promptId: null,
+        responseId: null,
+        createdAt: '2026-12-16T08:10:00+00:00',
+      },
+      thread: updated.thread,
+      summarySkipped: true,
+      continuityState: updated.continuityState!,
+    })
+
+    renderThread()
+    await screen.findByRole('heading', { name: '周五实验报告汇报' })
+    fireEvent.change(screen.getByTestId('wrap-up-next-action-input'), {
+      target: { value: '明天复述图 3' },
+    })
+    fireEvent.click(screen.getByTestId('wrap-up-skip-summary'))
+
+    await waitFor(() =>
+      expect(wrapUpThreadMock).toHaveBeenCalledWith(
+        initial.thread.id,
+        expect.objectContaining({
+          expectedThreadRevision: initial.thread.revision,
+          nextAction: '明天复述图 3',
+        }),
+      ),
+    )
+    expect(wrapUpThreadMock.mock.calls[0]?.[1]).not.toHaveProperty('checkpointSummary')
+    expect(await screen.findByText(/已跳过总结，只记下下一步/)).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: '周五实验报告汇报' })).toBeInTheDocument()
+    expect(screen.queryByText('找不到这个学习记录')).not.toBeInTheDocument()
+  })
+
+  it('收尾带上可选总结时才发送 checkpointSummary', async () => {
+    const initial = fixtureBundle()
+    initial.thread.nextAction = '旧下一步'
+    const updated: StudyThreadBundle = {
+      ...initial,
+      thread: {
+        ...initial.thread,
+        revision: initial.thread.revision + 1,
+        checkpointSummary: '收尾总结',
+        nextAction: '明天继续',
+      },
+    }
+    getBundleMock.mockResolvedValueOnce(initial).mockResolvedValueOnce(updated)
+    wrapUpThreadMock.mockResolvedValue({
+      status: 'applied',
+      checkpoint: {
+        id: 'checkpoint-wrap-2',
+        threadId: initial.thread.id,
+        sequence: 1,
+        entryKind: 'next_action',
+        learnerQuote: null,
+        source: null,
+        evidenceQuote: null,
+        checkpointSummary: '收尾总结',
+        nextAction: '明天继续',
+        noteId: null,
+        noteRevision: null,
+        reviewSessionId: null,
+        promptId: null,
+        responseId: null,
+        createdAt: '2026-12-16T08:15:00+00:00',
+      },
+      thread: updated.thread,
+      summarySkipped: false,
+      continuityState: {
+        mainline: { checkpointSummary: '收尾总结', nextAction: '明天继续' },
+        activeQuestion: null,
+      },
+    })
+
+    renderThread()
+    await screen.findByRole('heading', { name: '周五实验报告汇报' })
+    fireEvent.change(screen.getByTestId('wrap-up-summary-input'), {
+      target: { value: '收尾总结' },
+    })
+    fireEvent.change(screen.getByTestId('wrap-up-next-action-input'), {
+      target: { value: '明天继续' },
+    })
+    fireEvent.click(screen.getByTestId('wrap-up-submit'))
+
+    await waitFor(() =>
+      expect(wrapUpThreadMock).toHaveBeenCalledWith(
+        initial.thread.id,
+        expect.objectContaining({
+          expectedThreadRevision: initial.thread.revision,
+          nextAction: '明天继续',
+          checkpointSummary: '收尾总结',
+        }),
+      ),
+    )
+    expect(await screen.findByText(/收尾已记录，下一步已明确/)).toBeInTheDocument()
   })
 
 })
