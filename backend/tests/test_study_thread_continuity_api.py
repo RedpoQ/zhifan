@@ -116,6 +116,71 @@ def test_return_without_active_question_is_a_409(api: TestClient) -> None:
     assert response.json()["detail"]["code"] == "NO_ACTIVE_QUESTION"
 
 
+def test_continuity_checks_survive_other_checkpoints_and_blank_summary(
+    api: TestClient,
+) -> None:
+    thread = _create(api)
+    shelved = api.post(
+        f"/api/study-threads/{thread['id']}/questions",
+        json={
+            "idempotencyKey": "shelve-1",
+            "expectedThreadRevision": 1,
+            "question": "第一个疑问",
+        },
+    )
+    assert shelved.status_code == 200, shelved.text
+
+    second = api.post(
+        f"/api/study-threads/{thread['id']}/questions",
+        json={
+            "idempotencyKey": "shelve-2",
+            "expectedThreadRevision": 2,
+            "question": "第二个疑问",
+        },
+    )
+    assert second.status_code == 409
+    assert second.json()["detail"]["code"] == "ACTIVE_QUESTION_EXISTS"
+
+    continued = api.post(
+        f"/api/study-threads/{thread['id']}/checkpoints",
+        json={
+            "idempotencyKey": "continue-1",
+            "expectedThreadRevision": 2,
+            "entryKind": "learning_record",
+            "learnerQuote": "继续讲图 3",
+        },
+    )
+    assert continued.status_code == 200, continued.text
+    bundle = api.get(f"/api/study-threads/{thread['id']}")
+    assert bundle.status_code == 200, bundle.text
+    assert bundle.json()["continuityState"]["activeQuestion"] == (
+        shelved.json()["continuityState"]["activeQuestion"]
+    )
+
+    returned = api.post(
+        f"/api/study-threads/{thread['id']}/return",
+        json={
+            "idempotencyKey": "return-1",
+            "expectedThreadRevision": 3,
+            "nextAction": "回到主线",
+        },
+    )
+    assert returned.status_code == 200, returned.text
+    assert returned.json()["continuityState"]["activeQuestion"] is None
+
+    wrapped = api.post(
+        f"/api/study-threads/{thread['id']}/wrap-up",
+        json={
+            "idempotencyKey": "wrap-1",
+            "expectedThreadRevision": 4,
+            "nextAction": "明天继续",
+            "checkpointSummary": "",
+        },
+    )
+    assert wrapped.status_code == 200, wrapped.text
+    assert wrapped.json()["summarySkipped"] is True
+
+
 def test_wrap_up_requires_an_explicit_next_action(api: TestClient) -> None:
     thread = _create(api)
 

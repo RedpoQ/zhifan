@@ -289,6 +289,160 @@ def test_return_keeps_the_existing_mainline_next_action_when_omitted(
     assert returned["continuityState"]["activeQuestion"] is None
 
 
+def test_a_later_checkpoint_does_not_hide_the_shelved_question(
+    db_path: Path,
+) -> None:
+    thread = _create(db_path)["bundle"]["thread"]
+    _set_mainline(
+        db_path,
+        thread,
+        expected_revision=1,
+        key="mainline-1",
+        summary="主线断点",
+        next_action="主线下一步",
+    )
+    shelved = study_thread_continuity.shelve_question(
+        thread["id"],
+        db_path=db_path,
+        idempotency_key="shelve-1",
+        expected_thread_revision=2,
+        question="岔开的疑问",
+    )
+
+    continued = study_thread_service.append_checkpoint(
+        thread["id"],
+        db_path=db_path,
+        idempotency_key="continue-1",
+        expected_thread_revision=3,
+        entry_kind="learning_record",
+        learner_quote="继续讲图 3",
+    )
+    assert continued["status"] == "applied"
+
+    bundle = study_thread_service.get_thread_bundle(thread["id"], db_path=db_path)
+    assert bundle["continuityState"]["activeQuestion"] == (
+        shelved["continuityState"]["activeQuestion"]
+    )
+
+    returned = study_thread_continuity.return_to_mainline(
+        thread["id"],
+        db_path=db_path,
+        idempotency_key="return-1",
+        expected_thread_revision=4,
+        next_action="回到图 3",
+    )
+    assert returned["status"] == "applied"
+    assert returned["continuityState"]["activeQuestion"] is None
+
+
+def test_wrap_up_keeps_the_shelved_question_reachable(db_path: Path) -> None:
+    thread = _create(db_path)["bundle"]["thread"]
+    _set_mainline(
+        db_path,
+        thread,
+        expected_revision=1,
+        key="mainline-1",
+        summary="主线断点",
+        next_action="主线下一步",
+    )
+    shelved = study_thread_continuity.shelve_question(
+        thread["id"],
+        db_path=db_path,
+        idempotency_key="shelve-1",
+        expected_thread_revision=2,
+        question="岔开的疑问",
+    )
+
+    wrapped = study_thread_continuity.wrap_up_thread(
+        thread["id"],
+        db_path=db_path,
+        idempotency_key="wrap-1",
+        expected_thread_revision=3,
+        next_action="明天继续",
+    )
+    assert wrapped["continuityState"]["activeQuestion"] == (
+        shelved["continuityState"]["activeQuestion"]
+    )
+
+    bundle = study_thread_service.get_thread_bundle(thread["id"], db_path=db_path)
+    assert bundle["continuityState"]["activeQuestion"] == (
+        shelved["continuityState"]["activeQuestion"]
+    )
+
+    returned = study_thread_continuity.return_to_mainline(
+        thread["id"],
+        db_path=db_path,
+        idempotency_key="return-1",
+        expected_thread_revision=4,
+        next_action="回到主线",
+    )
+    assert returned["status"] == "applied"
+    assert returned["continuityState"]["activeQuestion"] is None
+
+
+def test_shelving_refuses_a_second_question_until_the_first_returns(
+    db_path: Path,
+) -> None:
+    thread = _create(db_path)["bundle"]["thread"]
+    shelved = study_thread_continuity.shelve_question(
+        thread["id"],
+        db_path=db_path,
+        idempotency_key="shelve-1",
+        expected_thread_revision=1,
+        question="第一个疑问",
+    )
+    after_first = _counts(
+        db_path,
+        ("study_threads", "study_thread_checkpoints", "study_thread_receipts"),
+    )
+
+    with pytest.raises(study_thread_service.StudyThreadError) as excinfo:
+        study_thread_continuity.shelve_question(
+            thread["id"],
+            db_path=db_path,
+            idempotency_key="shelve-2",
+            expected_thread_revision=2,
+            question="第二个疑问",
+        )
+    assert excinfo.value.code == "ACTIVE_QUESTION_EXISTS"
+    assert excinfo.value.status == 409
+    assert _counts(
+        db_path,
+        ("study_threads", "study_thread_checkpoints", "study_thread_receipts"),
+    ) == after_first
+
+    replay = study_thread_continuity.shelve_question(
+        thread["id"],
+        db_path=db_path,
+        idempotency_key="shelve-1",
+        expected_thread_revision=1,
+        question="第一个疑问",
+    )
+    assert replay["status"] == "already_applied"
+    assert replay["checkpoint"]["id"] == shelved["checkpoint"]["id"]
+    assert _counts(
+        db_path,
+        ("study_threads", "study_thread_checkpoints", "study_thread_receipts"),
+    ) == after_first
+
+    returned = study_thread_continuity.return_to_mainline(
+        thread["id"],
+        db_path=db_path,
+        idempotency_key="return-1",
+        expected_thread_revision=2,
+        next_action="回到主线",
+    )
+    second = study_thread_continuity.shelve_question(
+        thread["id"],
+        db_path=db_path,
+        idempotency_key="shelve-3",
+        expected_thread_revision=returned["thread"]["revision"],
+        question="第二个疑问",
+    )
+    assert second["status"] == "applied"
+    assert second["continuityState"]["activeQuestion"]["question"] == "第二个疑问"
+
+
 def test_wrap_up_can_skip_summary_and_the_thread_still_continues(
     db_path: Path,
 ) -> None:
@@ -354,6 +508,35 @@ def test_wrap_up_can_skip_summary_and_the_thread_still_continues(
         "learning_record",
         "next_action",
     ]
+
+
+@pytest.mark.parametrize("blank", ["", "   "])
+def test_wrap_up_reads_a_blank_summary_as_skipped(
+    db_path: Path, blank: str
+) -> None:
+    thread = _create(db_path)["bundle"]["thread"]
+    _set_mainline(
+        db_path,
+        thread,
+        expected_revision=1,
+        key="mainline-1",
+        summary="旧断点",
+        next_action="旧下一步",
+    )
+
+    wrapped = study_thread_continuity.wrap_up_thread(
+        thread["id"],
+        db_path=db_path,
+        idempotency_key="wrap-blank",
+        expected_thread_revision=2,
+        next_action="明天复述图 3",
+        checkpoint_summary=blank,
+    )
+
+    assert wrapped["summarySkipped"] is True
+    assert wrapped["checkpoint"]["checkpointSummary"] is None
+    assert wrapped["thread"]["checkpointSummary"] == "旧断点"
+    assert wrapped["thread"]["nextAction"] == "明天复述图 3"
 
 
 def test_wrap_up_with_summary_records_it_and_requires_a_next_action(

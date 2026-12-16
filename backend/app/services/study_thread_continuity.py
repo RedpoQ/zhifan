@@ -7,8 +7,11 @@ the mainline position stays where the learner left it, and the checkpoint
 snapshots that position at the moment the question was set aside. Returning and
 wrapping up append an existing ``next_action`` checkpoint, require an explicit
 next step, and leave the thread live so it can always be reopened and continued.
-A wrap-up summary is optional: omitting it records that the summary was skipped
-without clearing the learner's previous breakpoint.
+A shelved question stays active until a return to the mainline commits, so other
+checkpoints recorded meanwhile, a wrap-up included, never hide it or make the
+return path unreachable. A wrap-up summary is optional: omitting it or sending an
+empty string records that the summary was skipped without clearing the learner's
+previous breakpoint.
 """
 from __future__ import annotations
 
@@ -46,7 +49,7 @@ from app.services.study_thread_receipts import (
 from app.services.study_thread_scope import require_source
 from app.storage.study_thread_repository import (
     UNSET,
-    latest_checkpoint,
+    active_open_question,
     update_thread as _update_thread_row,
 )
 
@@ -56,18 +59,18 @@ COMMAND_WRAP_UP_THREAD = "wrap_up_thread"
 
 
 def continuity_projection(
-    thread: sqlite3.Row, latest: sqlite3.Row | None
+    thread: sqlite3.Row, active_question: sqlite3.Row | None
 ) -> dict[str, Any]:
     """Project the preserved mainline position and the shelved question."""
     active = None
-    if latest is not None and latest["entry_kind"] == "open_question":
+    if active_question is not None:
         active = {
-            "checkpointId": latest["id"],
-            "question": latest["learner_quote"],
-            "mainlineCheckpointSummary": latest["checkpoint_summary"],
-            "mainlineNextAction": latest["next_action"],
-            "sequence": int(latest["sequence"]),
-            "createdAt": latest["created_at"],
+            "checkpointId": active_question["id"],
+            "question": active_question["learner_quote"],
+            "mainlineCheckpointSummary": active_question["checkpoint_summary"],
+            "mainlineNextAction": active_question["next_action"],
+            "sequence": int(active_question["sequence"]),
+            "createdAt": active_question["created_at"],
         }
     return {
         "mainline": {
@@ -119,6 +122,17 @@ def shelve_question(
         thread = require_thread(conn, identifier)
         if int(thread["revision"]) != expected:
             raise revision_conflict(thread)
+        if (
+            active_open_question(
+                conn, identifier, closing_command=COMMAND_RETURN_TO_MAINLINE
+            )
+            is not None
+        ):
+            raise StudyThreadError(
+                "ACTIVE_QUESTION_EXISTS",
+                "当前已有一条搁置的疑问，请先回到主线再记录新的疑问。",
+                409,
+            )
         checkpoint = append_checkpoint_in_tx(
             conn,
             thread=thread,
@@ -200,8 +214,10 @@ def return_to_mainline(
         thread = require_thread(conn, identifier)
         if int(thread["revision"]) != expected:
             raise revision_conflict(thread)
-        latest = latest_checkpoint(conn, identifier)
-        if latest is None or latest["entry_kind"] != "open_question":
+        active = active_open_question(
+            conn, identifier, closing_command=COMMAND_RETURN_TO_MAINLINE
+        )
+        if active is None:
             raise StudyThreadError(
                 "NO_ACTIVE_QUESTION",
                 "当前没有搁置的疑问可以返回主线。",
@@ -249,7 +265,7 @@ def return_to_mainline(
             "status": APPLIED,
             "checkpoint": checkpoint_dict(checkpoint),
             "thread": thread_dict(updated_thread),
-            "continuityState": continuity_projection(updated_thread, checkpoint),
+            "continuityState": continuity_projection(updated_thread, None),
         }
         store_receipt(
             conn,
@@ -285,11 +301,15 @@ def wrap_up_thread(
         message="下一步不能为空。",
         max_length=MAX_SUMMARY_LENGTH,
     )
-    summary = optional_text(
-        checkpoint_summary,
-        code="INVALID_STUDY_THREAD_INPUT",
-        message="断点不能为空。",
-        max_length=MAX_SUMMARY_LENGTH,
+    summary = (
+        None
+        if isinstance(checkpoint_summary, str) and not checkpoint_summary.strip()
+        else optional_text(
+            checkpoint_summary,
+            code="INVALID_STUDY_THREAD_INPUT",
+            message="断点不能为空。",
+            max_length=MAX_SUMMARY_LENGTH,
+        )
     )
     fingerprint = fingerprint_payload(
         {
@@ -341,7 +361,12 @@ def wrap_up_thread(
             "checkpoint": checkpoint_dict(checkpoint),
             "thread": thread_dict(updated_thread),
             "summarySkipped": summary is None,
-            "continuityState": continuity_projection(updated_thread, checkpoint),
+            "continuityState": continuity_projection(
+                updated_thread,
+                active_open_question(
+                    conn, identifier, closing_command=COMMAND_RETURN_TO_MAINLINE
+                ),
+            ),
         }
         store_receipt(
             conn,

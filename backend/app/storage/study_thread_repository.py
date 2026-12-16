@@ -395,6 +395,41 @@ def latest_checkpoint(conn: sqlite3.Connection, thread_id: str) -> sqlite3.Row |
     ).fetchone()
 
 
+def active_open_question(
+    conn: sqlite3.Connection, thread_id: str, *, closing_command: str
+) -> sqlite3.Row | None:
+    """The thread's shelved question that has not been taken back to the mainline.
+
+    A shelved question stays the thread's active question until a committed
+    ``return_to_mainline`` command names the checkpoint that closed it. Recording
+    any other checkpoint (an ordinary entry, a challenge result, a wrap-up) leaves
+    it active, because the command receipts are the fact of the return, not which
+    checkpoint happens to be the newest row.
+    """
+    return conn.execute(
+        """
+        SELECT * FROM study_thread_checkpoints
+         WHERE thread_id = ?
+           AND entry_kind = 'open_question'
+           AND sequence > COALESCE((
+             SELECT MAX(returned.sequence)
+               FROM study_thread_receipts AS receipt
+               JOIN study_thread_checkpoints AS returned
+                 ON returned.thread_id = receipt.thread_id
+                AND returned.id = json_extract(
+                      receipt.result_json, '$.checkpoint.id'
+                    )
+              WHERE receipt.thread_id = ?
+                AND receipt.command = ?
+                AND returned.entry_kind = 'next_action'
+           ), 0)
+         ORDER BY sequence DESC
+         LIMIT 1;
+        """,
+        (thread_id, thread_id, closing_command),
+    ).fetchone()
+
+
 # ---------------------------------------------------------------------------
 # study_thread_challenges
 # ---------------------------------------------------------------------------
