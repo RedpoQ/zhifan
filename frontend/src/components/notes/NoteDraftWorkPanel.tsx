@@ -65,7 +65,12 @@ type SaveState =
   | { status: 'idle' }
   | { status: 'saving' }
   | { status: 'saved'; hintUsed: boolean }
+  | { status: 'close_pending'; hintUsed: boolean; message: string }
   | { status: 'error'; message: string }
+
+type AttemptSaveOutcome =
+  | { kind: 'saved' }
+  | { kind: 'close_pending'; message: string }
 
 type AttemptSource = 'independent' | 'after_hint'
 
@@ -73,6 +78,61 @@ type HintPreview = { quote: string; question: string }
 
 function errorMessage(reason: unknown, fallback: string): string {
   return reason instanceof Error && reason.message ? reason.message : fallback
+}
+
+/**
+ * 放弃一条本次刚建出、还没记录回答的尝试会话。
+ *
+ * close 的响应可能丢失或 revision 已变化：读会话事实后再按实际 revision 收尾，
+ * 不让 prepared/active 的草稿尝试会话留在「进行中的复习」里。
+ */
+async function abandonAttemptSession(session: ReviewSession): Promise<boolean> {
+  try {
+    await closeReviewSession(session.id, session.revision, 'abandoned')
+    return true
+  } catch {
+    try {
+      const fresh = await getReviewSession(session.id)
+      if (fresh.state === 'abandoned' || fresh.state === 'completed') return true
+      if (fresh.state !== 'prepared' && fresh.state !== 'active') return true
+      await closeReviewSession(fresh.id, fresh.revision, 'abandoned')
+      return true
+    } catch {
+      return false
+    }
+  }
+}
+
+/**
+ * 用既有完成语义收尾一条已记录回答的自述尝试会话。
+ *
+ * 关闭响应丢失时先读回会话事实（可能其实已 completed）；若还是 active/prepared，
+ * 重试 completed，仍失败则退到 abandoned 收尾，避免已保存的尝试留在进行中复习。
+ */
+async function closeAttemptSession(session: ReviewSession): Promise<boolean> {
+  try {
+    await closeReviewSession(session.id, session.revision, 'completed')
+    return true
+  } catch {
+    try {
+      const fresh = await getReviewSession(session.id)
+      if (fresh.state === 'completed' || fresh.state === 'abandoned') return true
+      if (fresh.state !== 'prepared' && fresh.state !== 'active') return true
+      try {
+        await closeReviewSession(fresh.id, fresh.revision, 'completed')
+        return true
+      } catch {
+        try {
+          await closeReviewSession(fresh.id, fresh.revision, 'abandoned')
+          return true
+        } catch {
+          return false
+        }
+      }
+    } catch {
+      return false
+    }
+  }
 }
 
 function mintDraftAttemptKey(): string {
@@ -241,7 +301,11 @@ export function NoteDraftWorkPanel({
     try {
       const result = await agentSession.askDraftStep({ noteId, stepText: quote, question })
       if (!result.ok) {
-        setHintError(result.message)
+        const current = agentSession.getDraftHint()
+        const reportedOnHint =
+          (current.status === 'stopped' || current.status === 'failed') &&
+          current.noteId === noteId
+        if (!reportedOnHint) setHintError(result.message)
         return
       }
       setHintPreview(null)
@@ -282,40 +346,80 @@ export function NoteDraftWorkPanel({
     const gate = gateRef.current
     if (!gate || save.status === 'saving') return
     setSave({ status: 'saving' })
+    let abandoned = false
     try {
-      await gate.run('draft-attempt-save', intent, async (attemptKey) => {
-        const created = await createReviewSession({
-          scopeKind: 'note',
-          scope: { noteId, noteRevision },
-          title: DRAFT_ATTEMPT_SESSION_TITLE,
-          idempotencyKey: `${attemptKey}:session`,
-        })
-        let session = created.session
-        if (session.state === 'prepared') {
-          session = await activateReviewSession(session.id, session.revision)
-        }
-        if (session.state !== 'active' && session.state !== 'completed') {
-          throw new Error('这次尝试所属的会话已结束，请重新保存为新的尝试。')
-        }
-        // 已完成（上次记录并收尾成功，只是响应没回到本端）时，这一重复调用
-        // 由服务的幂等键直接返回 already_applied，不会写第二条回答。
-        await recordReviewResponse(session.id, {
-          body,
-          sourceType: 'user_report',
-          hintUsed,
-          dedupeKey: `${attemptKey}:response`,
-        })
-        if (session.state === 'active') {
-          // 用既有「完成」语义收尾：自述尝试不是待复习任务，不能留在 active 状态
-          // 进入今日复习/笔记投影，也不能挤占真实待复习会话的窗口。
-          await closeReviewSession(session.id, session.revision, 'completed')
-        }
-      })
+      const outcome = await gate.run(
+        'draft-attempt-save',
+        intent,
+        async (attemptKey): Promise<AttemptSaveOutcome> => {
+          let createdSession: ReviewSession | null = null
+          let responseRecorded = false
+          try {
+            const created = await createReviewSession({
+              scopeKind: 'note',
+              scope: { noteId, noteRevision },
+              title: DRAFT_ATTEMPT_SESSION_TITLE,
+              idempotencyKey: `${attemptKey}:session`,
+            })
+            let session = created.session
+            createdSession = session
+            if (session.state === 'prepared') {
+              session = await activateReviewSession(session.id, session.revision)
+              createdSession = session
+            }
+            // 已完成（上次记录并收尾成功，只是响应没回到本端）：幂等重放直接成功，
+            // 不再写第二条回答，也不再发第二次 close。
+            if (session.state === 'completed') return { kind: 'saved' }
+            if (session.state !== 'active') {
+              throw new Error('这次尝试所属的会话已结束，请重新保存为新的尝试。')
+            }
+            try {
+              await recordReviewResponse(session.id, {
+                body,
+                sourceType: 'user_report',
+                hintUsed,
+                dedupeKey: `${attemptKey}:response`,
+              })
+              responseRecorded = true
+            } catch (reason) {
+              // 回答可能已经落盘但回执丢失：先读会话事实，不把已保存回答当失败，
+              // 也不把 active 会话丢下不管。
+              const fresh = await getReviewSession(session.id).catch(() => null)
+              if (fresh && (fresh.records?.responses.length ?? 0) > 0) {
+                responseRecorded = true
+                session = fresh
+              } else {
+                throw reason
+              }
+            }
+            // 用既有「完成」语义收尾：自述尝试不是待复习任务，不能留在 active 状态
+            // 进入今日复习/笔记投影，也不能挤占真实待复习会话的窗口。
+            const closed = await closeAttemptSession(session)
+            if (!closed) {
+              return { kind: 'close_pending', message: '会话收尾请求没有送达' }
+            }
+            return { kind: 'saved' }
+          } catch (reason) {
+            if (!responseRecorded && createdSession) {
+              abandoned = await abandonAttemptSession(createdSession)
+            }
+            throw reason
+          }
+        },
+      )
+      if (outcome.kind === 'close_pending') {
+        // 保留同一幂等键：再点保存只重放同一会话并补收尾，不重复记录回答。
+        setSave({ status: 'close_pending', hintUsed, message: outcome.message })
+        return
+      }
       gate.retire('draft-attempt-save', intent)
       setSave({ status: 'saved', hintUsed })
       setAttemptBody('')
       setReloadToken((token) => token + 1)
     } catch (reason) {
+      // 已把废弃会话收尾时，下一次重试需要新键重新建一条可保存的会话；
+      // 清理本身没送达时保留原键，让幂等重放先接管同一条会话。
+      if (abandoned) gate.retire('draft-attempt-save', intent)
       setSave({ status: 'error', message: errorMessage(reason, '保存尝试失败，请重试。') })
     }
   }, [attemptBody, attemptSource, noteId, noteRevision, save.status])
@@ -351,9 +455,20 @@ export function NoteDraftWorkPanel({
       ) : null}
 
       {ownHint?.status === 'sending' ? (
-        <p role="status" data-testid="draft-hint-sending">
-          正在把选中的一步发送给教练…
-        </p>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p role="status" data-testid="draft-hint-sending">
+            正在把选中的一步发送给教练…
+          </p>
+          <button
+            type="button"
+            data-testid="draft-hint-stop"
+            onClick={() => void stopHint()}
+            disabled={hintStopping}
+            className="rounded-xl border border-[var(--border)] px-3 py-1.5 font-semibold"
+          >
+            {hintStopping ? '正在停止…' : '停止'}
+          </button>
+        </div>
       ) : null}
 
       {ownHint &&
@@ -576,6 +691,15 @@ export function NoteDraftWorkPanel({
             <p role="status" data-testid="draft-attempt-saved">
               已保存为自述尝试：{save.hintUsed ? '看过提示后完成' : '未看提示独立完成'}；
               不是系统判定，不写正式证据、不推进排期。
+            </p>
+          ) : null}
+          {save.status === 'close_pending' ? (
+            <p
+              role="alert"
+              data-testid="draft-attempt-close-pending"
+              className="text-[var(--error-text)]"
+            >
+              尝试已记录，但会话收尾没有完成：{save.message}。再点一次保存只补收尾，不会重复记录。
             </p>
           ) : null}
           {save.status === 'error' ? (

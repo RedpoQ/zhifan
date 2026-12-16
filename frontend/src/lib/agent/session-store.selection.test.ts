@@ -644,6 +644,7 @@ describe('draft step local hint (V4 A12)', () => {
 
     expect(result).toEqual({ ok: true })
     expect(createRun).toHaveBeenCalledTimes(1)
+    expect(createRun.mock.calls[0]![1]).toBeInstanceOf(AbortSignal)
     const payload = createRun.mock.calls[0]![0]
     expect(payload.input).toBe(
       '这一步为什么要平方？\n\n【选中的一步】\n第二步：展开 $(x+1)^2 = x^2 + 2x + 1$',
@@ -999,6 +1000,111 @@ describe('draft step local hint (V4 A12)', () => {
         message: '这次提示被中断了（超时或服务重启）；可以重新发送。',
       }),
     )
+  })
+
+  it('stops an in-flight send during sending and aborts the client request', async () => {
+    let seenSignal: AbortSignal | undefined
+    createRun.mockImplementationOnce((_input, signal) => {
+      seenSignal = signal
+      return new Promise<RunView>((_resolve, reject) => {
+        signal?.addEventListener('abort', () => {
+          reject(new DOMException('Aborted', 'AbortError'))
+        })
+      })
+    })
+    const store = createAgentSessionStore()
+    const pending = store.askDraftStep({
+      noteId: 'note_1',
+      stepText: '第一步内容',
+      question: '给点提示',
+    })
+    expect(store.getDraftHint()).toEqual({ status: 'sending', noteId: 'note_1' })
+    expect(seenSignal?.aborted).toBe(false)
+
+    expect(await store.stopDraftHint()).toEqual({ ok: true })
+
+    expect(seenSignal?.aborted).toBe(true)
+    expect(store.getDraftHint()).toEqual({
+      status: 'stopped',
+      noteId: 'note_1',
+      runId: null,
+      conversationId: null,
+      runState: null,
+    })
+    expect(await pending).toEqual({
+      ok: false,
+      message: expect.stringContaining('停止'),
+    })
+    expect(createRun).toHaveBeenCalledTimes(1)
+    expect(cancelRun).not.toHaveBeenCalled()
+
+    // 发送期停止后可以重新发起，不被 sending 卡死。
+    createRun.mockResolvedValueOnce(
+      runView({ runId: 'run_after_stop', conversationId: 'conv_after_stop' }),
+    )
+    getRun.mockResolvedValue(
+      runView({
+        runId: 'run_after_stop',
+        conversationId: 'conv_after_stop',
+        state: 'running',
+      }),
+    )
+    expect(
+      await store.askDraftStep({
+        noteId: 'note_1',
+        stepText: '第一步内容',
+        question: '再试一次',
+      }),
+    ).toEqual({ ok: true })
+    store.reset()
+  })
+
+  it('cancels a run that resolves after reset instead of leaving an orphan', async () => {
+    const creating = deferred<RunView>()
+    createRun.mockReturnValueOnce(creating.promise)
+    const store = createAgentSessionStore()
+    const pending = store.askDraftStep({
+      noteId: 'note_1',
+      stepText: '第一步内容',
+      question: '给点提示',
+    })
+    expect(store.getDraftHint()).toEqual({ status: 'sending', noteId: 'note_1' })
+
+    store.reset()
+    expect(store.getDraftHint()).toEqual({ status: 'idle' })
+    creating.resolve(runView({ runId: 'run_orphan', conversationId: 'conv_orphan' }))
+
+    expect(await pending).toEqual({
+      ok: false,
+      message: expect.stringContaining('停止'),
+    })
+    await vi.waitFor(() => expect(cancelRun).toHaveBeenCalledWith('run_orphan', 'user'))
+    expect(store.getDraftHint()).toEqual({ status: 'idle' })
+  })
+
+  it('reports a send timeout as failed with no runId and no automatic retry', async () => {
+    createRun.mockRejectedValueOnce(new Error('请求超时 (40000ms)'))
+    const store = createAgentSessionStore()
+
+    const result = await store.askDraftStep({
+      noteId: 'note_1',
+      stepText: '第一步内容',
+      question: '给点提示',
+    })
+
+    expect(result).toEqual({
+      ok: false,
+      message: expect.stringContaining('发送超时'),
+    })
+    expect(createRun).toHaveBeenCalledTimes(1)
+    expect(cancelRun).not.toHaveBeenCalled()
+    expect(store.getDraftHint()).toEqual({
+      status: 'failed',
+      noteId: 'note_1',
+      runId: null,
+      message: expect.stringContaining('发送超时'),
+    })
+    expect(store.getSnapshot().error).toBeNull()
   })
 
   it('keeps the running state and surfaces a polling timeout while retrying', async () => {

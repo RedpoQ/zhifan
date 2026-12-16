@@ -118,13 +118,22 @@ function sessionView(session: StoredSession, includeRecords: boolean) {
   }
 }
 
-function stubBackend(initial?: { sessions?: StoredSession[]; failCloseAfterApply?: boolean }) {
+function stubBackend(initial?: {
+  sessions?: StoredSession[]
+  failCloseAfterApply?: boolean
+  failActivateBeforeApply?: number
+  failResponseBeforeApply?: number
+  failCloseBeforeApply?: number
+}) {
   const calls: Call[] = []
   const note = { ...NOTE, bodyMarkdown: NOTE_BODY }
   const sessions: StoredSession[] = initial?.sessions ?? []
   let nextSession = sessions.length + 1
   let nextResponse = 1
   let failNextClose = initial?.failCloseAfterApply === true
+  let failActivateRemaining = initial?.failActivateBeforeApply ?? 0
+  let failResponseRemaining = initial?.failResponseBeforeApply ?? 0
+  let failCloseRemaining = initial?.failCloseBeforeApply ?? 0
   const sessionKeys = new Map<string, StoredSession>()
   const responseKeys = new Map<string, StoredResponse>()
 
@@ -211,6 +220,10 @@ function stubBackend(initial?: { sessions?: StoredSession[]; failCloseAfterApply
     if (activate && method === 'POST') {
       const session = sessions.find((item) => item.id === activate[1])
       if (!session) return json({ detail: { code: 'RESOURCE_NOT_FOUND', message: '不存在' } }, 404)
+      if (failActivateRemaining > 0) {
+        failActivateRemaining -= 1
+        return json({ detail: { code: 'INTERNAL_ERROR', message: '开始复习失败。' } }, 500)
+      }
       if (body?.expectedRevision !== session.revision) return revisionConflict()
       if (session.state !== 'prepared') return invalidTransition('不能从当前状态开始复习。')
       session.state = 'active'
@@ -221,6 +234,10 @@ function stubBackend(initial?: { sessions?: StoredSession[]; failCloseAfterApply
     if (close && method === 'POST') {
       const session = sessions.find((item) => item.id === close[1])
       if (!session) return json({ detail: { code: 'RESOURCE_NOT_FOUND', message: '不存在' } }, 404)
+      if (failCloseRemaining > 0) {
+        failCloseRemaining -= 1
+        return json({ detail: { code: 'INTERNAL_ERROR', message: '收尾请求失败。' } }, 500)
+      }
       // 与后端一致：close 必须带正确 revision，且不是所有状态都能再关一次。
       if (body?.expectedRevision !== session.revision) return revisionConflict()
       const target = body?.state === 'abandoned' ? 'abandoned' : 'completed'
@@ -240,6 +257,10 @@ function stubBackend(initial?: { sessions?: StoredSession[]; failCloseAfterApply
     if (response && method === 'POST') {
       const session = sessions.find((item) => item.id === response[1])
       if (!session) return json({ detail: { code: 'RESOURCE_NOT_FOUND', message: '不存在' } }, 404)
+      if (failResponseRemaining > 0) {
+        failResponseRemaining -= 1
+        return json({ detail: { code: 'INTERNAL_ERROR', message: '记录回答失败。' } }, 500)
+      }
       // 与后端一致：dedupeKey 重放先于状态校验，直接返回已记录的回答。
       const dedupeKey = typeof body?.dedupeKey === 'string' ? body.dedupeKey : null
       const prior = dedupeKey ? responseKeys.get(dedupeKey) : undefined
@@ -579,7 +600,6 @@ describe('轻量草稿与局部求助', () => {
     fireEvent.click(screen.getByTestId('draft-hint-start'))
     await screen.findByTestId('draft-hint-preview')
     expect(screen.getByTestId('draft-hint-send')).toBeDisabled()
-    fireEvent.click(screen.getByTestId('draft-hint-send'))
     expect(askDraftStepMock).toHaveBeenCalledTimes(1)
     fireEvent.click(screen.getByTestId('draft-hint-cancel'))
 
@@ -694,7 +714,7 @@ describe('轻量草稿与局部求助', () => {
     expect(screen.queryByTestId('draft-hint-sent')).toBeNull()
   })
 
-  it('关闭响应丢失后重试同一尝试：幂等重放跳过重复 close，不新建第二条会话', async () => {
+  it('关闭响应丢失（服务端已收尾）时认回已保存尝试，不误报保存失败', async () => {
     const { calls, sessions } = stubBackend({ failCloseAfterApply: true })
     await renderNote()
 
@@ -702,23 +722,158 @@ describe('轻量草稿与局部求助', () => {
       target: { value: '自述尝试：先展开再比较常数项。' },
     })
     fireEvent.click(screen.getByTestId('draft-attempt-save'))
-    await screen.findByTestId('draft-attempt-error')
-    // 服务端已经收尾，但这一轮前端只看到失败：仍只建了一条会话与一条回答。
+    await screen.findByTestId('draft-attempt-saved')
+
+    // 服务端已经收尾，只是响应丢失：读回事实后认回保存成功，不误报失败。
+    expect(screen.queryByTestId('draft-attempt-error')).toBeNull()
     expect(sessions).toHaveLength(1)
     expect(sessions[0]?.state).toBe('completed')
     expect(sessions[0]?.responses).toHaveLength(1)
+    const closeCalls = calls.filter((call) => call.path.endsWith('/close'))
+    expect(closeCalls).toHaveLength(1)
+    expect(closeCalls[0]?.body).toMatchObject({ expectedRevision: 2, state: 'completed' })
+    const activeWindow = await listReviewSessions({ states: ['prepared', 'active'], limit: 20 })
+    expect(activeWindow).toEqual([])
+  })
+
+  it('作答已保存但关闭失败时明确区分，不误报丢失；重试只补收尾不重复记录', async () => {
+    const { calls, sessions } = stubBackend({ failCloseBeforeApply: 3 })
+    await renderNote()
+
+    fireEvent.change(screen.getByTestId('draft-attempt-body'), {
+      target: { value: '自述尝试：先展开再比较常数项。' },
+    })
+    fireEvent.click(screen.getByTestId('draft-attempt-save'))
+    const pending = await screen.findByTestId('draft-attempt-close-pending')
+    expect(pending).toHaveTextContent('尝试已记录')
+    expect(screen.queryByTestId('draft-attempt-error')).toBeNull()
+    // 回答已保存、会话还 active：不是「保存失败」，也不会自动写第二条回答。
+    expect(sessions).toHaveLength(1)
+    expect(sessions[0]?.responses).toHaveLength(1)
+    expect(sessions[0]?.state).toBe('active')
 
     fireEvent.click(screen.getByTestId('draft-attempt-save'))
     await screen.findByTestId('draft-attempt-saved')
 
-    // 重放时 create 返回已收尾会话，前端不再发第二次 close，也不重复写回答。
-    const closeCalls = calls.filter((call) => call.path.endsWith('/close'))
-    expect(closeCalls).toHaveLength(1)
-    expect(closeCalls[0]?.body).toMatchObject({ expectedRevision: 2, state: 'completed' })
+    // 同一幂等键重放：还是同一条会话与同一条回答，只把收尾补完。
     expect(sessions).toHaveLength(1)
     expect(sessions[0]?.responses).toHaveLength(1)
     expect(sessions[0]?.state).toBe('completed')
+    const responseWrites = calls.filter((call) => call.path.endsWith('/responses'))
+    expect(responseWrites).toHaveLength(2)
     const activeWindow = await listReviewSessions({ states: ['prepared', 'active'], limit: 20 })
     expect(activeWindow).toEqual([])
+  })
+
+  it('激活失败会放弃已建会话：重挂载后无进行中，改正文再存不重复孤儿', async () => {
+    const { sessions } = stubBackend({ failActivateBeforeApply: 1 })
+    const first = await renderNote()
+
+    fireEvent.change(screen.getByTestId('draft-attempt-body'), {
+      target: { value: '会写失败的尝试' },
+    })
+    fireEvent.click(screen.getByTestId('draft-attempt-save'))
+    await screen.findByTestId('draft-attempt-error')
+    expect(sessions).toHaveLength(1)
+    expect(sessions[0]?.state).toBe('abandoned')
+    expect(sessions[0]?.responses).toHaveLength(0)
+    expect(
+      await listReviewSessions({ states: ['prepared', 'active'], limit: 20 }),
+    ).toEqual([])
+
+    // 重挂载（保存修订 / 重开笔记）后不能遗留 active/prepared 会话。
+    first.view.unmount()
+    await renderNote()
+    expect(
+      await listReviewSessions({ states: ['prepared', 'active'], limit: 20 }),
+    ).toEqual([])
+    expect(
+      sessions.filter((session) => session.state === 'prepared' || session.state === 'active'),
+    ).toEqual([])
+
+    // 改正文再保存：只新建一条完成的会话，旧会话仍是 abandoned。
+    fireEvent.change(screen.getByTestId('draft-attempt-body'), {
+      target: { value: '改过正文后的尝试' },
+    })
+    fireEvent.click(screen.getByTestId('draft-attempt-save'))
+    await screen.findByTestId('draft-attempt-saved')
+    expect(sessions).toHaveLength(2)
+    expect(sessions[0]?.state).toBe('abandoned')
+    expect(sessions[1]?.state).toBe('completed')
+    expect(
+      sessions.filter((session) => session.state === 'prepared' || session.state === 'active'),
+    ).toEqual([])
+  })
+
+  it('记录回答失败会放弃已建 active 会话，不留进行中', async () => {
+    const { sessions } = stubBackend({ failResponseBeforeApply: 1 })
+    await renderNote()
+
+    fireEvent.change(screen.getByTestId('draft-attempt-body'), {
+      target: { value: '记录回答会失败的尝试' },
+    })
+    fireEvent.click(screen.getByTestId('draft-attempt-save'))
+    await screen.findByTestId('draft-attempt-error')
+    expect(sessions).toHaveLength(1)
+    expect(sessions[0]?.state).toBe('abandoned')
+    expect(sessions[0]?.responses).toHaveLength(0)
+    expect(
+      await listReviewSessions({ states: ['prepared', 'active'], limit: 20 }),
+    ).toEqual([])
+  })
+
+  it('发送期有停止入口：停止后中止本次求助，不显示错误也不重复发送', async () => {
+    stubBackend()
+    let resolveAsk!: (result: { ok: true } | { ok: false; message: string }) => void
+    askDraftStepMock.mockImplementationOnce(({ noteId }: { noteId: string }) => {
+      agentSessionMock.setDraftHint({ status: 'sending', noteId })
+      return new Promise((resolve) => {
+        resolveAsk = resolve
+      })
+    })
+    await openHintPreviewForStepTwo()
+    fireEvent.click(screen.getByTestId('draft-hint-send'))
+    await screen.findByTestId('draft-hint-sending')
+    expect(screen.getByTestId('draft-hint-send')).toBeDisabled()
+    expect(screen.getByTestId('draft-hint-stop')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByTestId('draft-hint-stop'))
+    await waitFor(() => expect(stopDraftHintMock).toHaveBeenCalledTimes(1))
+    act(() => {
+      agentSessionMock.setDraftHint({
+        status: 'stopped',
+        noteId: NOTE.id,
+        runId: null,
+        conversationId: null,
+        runState: null,
+      })
+      resolveAsk({ ok: false, message: '这次求助已停止，没有发送。' })
+    })
+
+    expect(await screen.findByTestId('draft-hint-stopped')).toHaveTextContent('已停止')
+    expect(screen.queryByTestId('draft-hint-error')).toBeNull()
+    expect(askDraftStepMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('发送超时/失败后给出明确状态，不自动重试也不重复发送', async () => {
+    stubBackend()
+    const timeoutMessage =
+      '发送超时：已中止这次请求；服务端可能已经启动了这次提示，但本界面没有拿到运行标识，不会自动重试。'
+    askDraftStepMock.mockImplementationOnce(async ({ noteId }: { noteId: string }) => {
+      agentSessionMock.setDraftHint({
+        status: 'failed',
+        noteId,
+        runId: null,
+        message: timeoutMessage,
+      })
+      return { ok: false, message: timeoutMessage }
+    })
+    await openHintPreviewForStepTwo()
+
+    fireEvent.click(screen.getByTestId('draft-hint-send'))
+
+    expect(await screen.findByTestId('draft-hint-run-error')).toHaveTextContent('发送超时')
+    expect(screen.queryByTestId('draft-hint-error')).toBeNull()
+    expect(askDraftStepMock).toHaveBeenCalledTimes(1)
   })
 })

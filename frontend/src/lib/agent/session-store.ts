@@ -225,9 +225,13 @@ export type DraftHintSnapshot =
   | {
       status: 'stopped'
       noteId: string
-      runId: string
-      conversationId: string
-      runState: RunState
+      /**
+       * 发送期就被停止/中止时为 null：客户端请求已经中止，但服务端可能还没
+       * 返回过运行标识。
+       */
+      runId: string | null
+      conversationId: string | null
+      runState: RunState | null
     }
   | {
       status: 'failed'
@@ -925,7 +929,9 @@ export function createAgentSessionStore(): AgentSessionStore {
   let hintState: DraftHintSnapshot = { status: 'idle' }
   let hintTracker: AgentRunTracker | null = null
   let unsubscribeHintTracker: (() => void) | null = null
-  /** 提示代次：每次发起与 `reset()` 都 +1，迟到的结果不得写回。 */
+  /** 在途的提示 `POST /agent/runs`：发送期停止时中止客户端请求，不留无入口的等待。 */
+  let hintAbort: AbortController | null = null
+  /** 提示代次：每次发起、停止与 `reset()` 都 +1，迟到的结果不得写回。 */
   let hintEpoch = 0
 
   function emitHint(): void {
@@ -2383,23 +2389,40 @@ export function createAgentSessionStore(): AgentSessionStore {
       const messageInput = `${lead}\n\n【选中的一步】\n${step}`
       const epoch = ++hintEpoch
       stopHintTracker()
+      const controller = new AbortController()
+      hintAbort = controller
       patchHint({ status: 'sending', noteId: scopeId })
       let run: RunView
       try {
         // 隔离的提示请求：不传既有 `conversationId`（服务端新建干净对话，历史为空），
         // 不传任何学习上下文/线程；也不把这次 run 接管成面板当前对话——
         // 否则既有对话/线程历史会进提示，而提示会写进被绑定的线程并撞掉用户的对话状态。
-        run = await createRun({ input: messageInput, teachingMode: state.teachingMode })
+        run = await createRun(
+          { input: messageInput, teachingMode: state.teachingMode },
+          controller.signal,
+        )
       } catch (reason) {
-        if (epoch !== hintEpoch) return { ok: false, message: '这次求助已被取消，请重新发送。' }
+        if (hintAbort === controller) hintAbort = null
+        if (epoch !== hintEpoch) {
+          return { ok: false, message: '这次求助已停止，没有发送。' }
+        }
         const message = isCancellation(reason)
-          ? '这次求助没有发送，请稍后再试。'
-          : describeRunError(reason)
+          ? '这次求助已停止，没有发送。'
+          : reason instanceof Error && reason.message.startsWith('请求超时')
+            ? '发送超时：已中止这次请求；服务端可能已经启动了这次提示，但本界面没有拿到运行标识，不会自动重试。'
+            : describeRunError(reason)
         patchHint({ status: 'failed', noteId: scopeId, runId: null, message })
         return { ok: false, message }
       }
-      // 已经被 `reset()` 取消：不把一个没有界面入口的运行默默留在服务端。
-      if (epoch !== hintEpoch) return { ok: false, message: '这次求助已被取消，请重新发送。' }
+      if (hintAbort === controller) hintAbort = null
+      // 已经被停止或 `reset()` 取消：拿到 runId 也不能把一个没有界面入口的运行
+      // 默默留在服务端，立即按用户取消收尾。
+      if (epoch !== hintEpoch) {
+        void cancelRun(run.runId, 'user').catch(() => {
+          // 取消失败只能留给服务端超时/停止语义；客户端已不再跟踪这条提示。
+        })
+        return { ok: false, message: '这次求助已停止，没有发送。' }
+      }
       adoptHintRun(run, scopeId, epoch)
       return { ok: true }
     },
@@ -2416,6 +2439,23 @@ export function createAgentSessionStore(): AgentSessionStore {
     },
 
     async stopDraftHint() {
+      // 发送期：中止在途的 createRun 并记下停止意图（hintEpoch +1），迟到的
+      // 运行即使建出来也会立刻取消，不会留下没有停止入口的孤儿。
+      if (hintState.status === 'sending') {
+        const noteId = hintState.noteId
+        hintEpoch += 1
+        const controller = hintAbort
+        hintAbort = null
+        controller?.abort()
+        patchHint({
+          status: 'stopped',
+          noteId,
+          runId: null,
+          conversationId: null,
+          runState: null,
+        })
+        return { ok: true }
+      }
       const current = hintTracker
       if (!current || hintState.status !== 'running') return { ok: true }
       try {
@@ -2801,6 +2841,8 @@ export function createAgentSessionStore(): AgentSessionStore {
       discard()
       // 隔离提示也在 reset 时丢掉：不然旧 tracker 会把上一轮测试的回复写回。
       stopHintTracker()
+      hintAbort?.abort()
+      hintAbort = null
       hintEpoch += 1
       if (hintState.status !== 'idle') patchHint({ status: 'idle' })
       workingScope = null
