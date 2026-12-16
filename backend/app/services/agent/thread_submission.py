@@ -40,6 +40,13 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 
+from app.models.hint_state import (
+    HINT_STATE_NOT_RECORDED,
+    HINT_STATE_SHOWN,
+    hint_state_flag,
+)
+from app.services.hint_state_projection import challenge_hint_state
+
 #: Keep both the learner's setup and conclusion without enlarging chat history.
 MAX_SUBMISSION_CHARS = 1_200
 ANSWER_HEAD_CHARS = 800
@@ -93,7 +100,8 @@ class ThreadSubmission:
     answer_truncated: bool = False
     omitted_chars: int = 0
     submitted_at: str | None = None
-    hint_used: bool = False
+    hint_used: bool | None = None
+    hint_state: dict[str, object] | None = None
     hints: tuple[str, ...] = ()
     hints_omitted: int = 0
     verdict: str | None = None
@@ -114,6 +122,7 @@ class ThreadSubmission:
             "omittedChars": self.omitted_chars,
             "submittedAt": self.submitted_at,
             "hintUsed": self.hint_used,
+            "hintState": self.hint_state,
             "hints": list(self.hints),
             "hintLimit": MAX_SUBMISSION_HINTS,
             "hintsOmitted": self.hints_omitted,
@@ -162,6 +171,14 @@ def project_thread_submission(
         )
     hints, hints_omitted = _hints(raw.get("hints"))
     verdict, verdict_source = _verdict(raw.get("formalJudgement"))
+    hint_state = challenge_hint_state(
+        raw,
+        thread_id=thread_id,
+        challenge_id=challenge_id,
+        prompt_id=prompt_id,
+        response_id=response_id,
+    )
+    hint_used = hint_state_flag(hint_state)
     bounded, truncated, omitted = _bounded_answer(answer)
     return ThreadSubmission(
         state=STATE_READY,
@@ -173,7 +190,8 @@ def project_thread_submission(
         answer_truncated=truncated,
         omitted_chars=omitted,
         submitted_at=_text(raw.get("submittedAt")),
-        hint_used=raw.get("hintUsed") is True,
+        hint_used=hint_used,
+        hint_state=hint_state,
         hints=hints,
         hints_omitted=hints_omitted,
         verdict=verdict,
@@ -225,9 +243,27 @@ def _hint_lines(raw: Mapping[str, object]) -> list[str]:
     before the answer" - that ordering is the answer row's claim, not the list's.
     """
 
-    lines = [
-        "作答前查看过提示。" if raw.get("hintUsed") is True else "作答前没有查看提示。"
-    ]
+    hint_state = raw.get("hintState")
+    state = hint_state.get("state") if isinstance(hint_state, Mapping) else None
+    if state == HINT_STATE_SHOWN:
+        lines = ["作答前查看过提示。"]
+    elif state == HINT_STATE_NOT_RECORDED:
+        lines = ["作答前没有查看提示。"]
+    elif state is not None:
+        lines = [
+            "提示记录状态未知：这条作答没有记录作答前是否查看提示；"
+            "不能当作没有查看提示，也不能证明完全独立完成。"
+        ]
+    else:
+        lines = [
+            "作答前查看过提示。"
+            if raw.get("hintUsed") is True
+            else "作答前没有查看提示。"
+        ]
+    if isinstance(hint_state, Mapping):
+        scope = hint_state.get("scope")
+        kind = scope.get("kind") if isinstance(scope, Mapping) else None
+        lines.append(f"提示状态来源：{hint_state.get('source')}；范围：{kind}")
     hints = [
         item for item in (raw.get("hints") or []) if isinstance(item, str) and item
     ]

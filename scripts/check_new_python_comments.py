@@ -1,3 +1,9 @@
+"""Reject new comments in production Python code under ``backend/app/``.
+
+Tests and scripts may use comments; production modules must express
+constraints in names, types, tests, or docstrings (2026-12-16 ablation).
+"""
+
 from __future__ import annotations
 
 import argparse
@@ -9,6 +15,7 @@ import tokenize
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+POLICY_PREFIX = "backend/app/"
 HUNK_START = re.compile(r"^@@ .*?\+(\d+)(?:,(\d+))? @@")
 
 
@@ -68,7 +75,11 @@ def changed_python_lines(base: str) -> dict[str, set[int]]:
             source = ROOT / path
             if source.is_file():
                 changed[path] = set(range(1, len(source.read_text(encoding="utf-8").splitlines()) + 1))
-    return {path: lines for path, lines in changed.items() if path.endswith(".py") and lines}
+    return {
+        path: lines
+        for path, lines in changed.items()
+        if path.endswith(".py") and path.startswith(POLICY_PREFIX) and lines
+    }
 
 
 def added_comments(path: str, changed_lines: set[int]) -> list[tuple[int, str]]:
@@ -105,7 +116,7 @@ def main() -> int:
         print(f"Python comment policy: FAIL — {exc}", file=sys.stderr)
         return 1
     if violations:
-        print("Python comment policy: FAIL — new comments are not allowed")
+        print("Python comment policy: FAIL — new comments are not allowed in backend/app Python code")
         for path, line, _text in sorted(violations):
             print(
                 f"  {path}:{line}: remove the comment; express the invariant in a name, type, or test. "

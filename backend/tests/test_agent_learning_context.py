@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from app.services import goal_intent_service
+from app.services import activity_service, goal_intent_service, goal_progress_service
 from app.services.agent import learning_context, learning_state_projection, prompt
 from app.storage.database import init_database
 
@@ -21,6 +21,44 @@ def _goal_db(tmp_path: Path, *, goal_id: str = "goal-context-test", criteria: st
         completion_criteria=criteria,
     )
     return db_path
+
+
+def test_activity_and_self_report_are_separate_from_formal_evidence(
+    tmp_path: Path,
+) -> None:
+    db_path = _goal_db(tmp_path)
+    activity = activity_service.start_activity(
+        activity_kind="reading",
+        title="阅读资料",
+        goal_ids=["goal-context-test"],
+        db_path=db_path,
+    )
+    activity_service.record_external_learning(
+        raw_text="自评：读懂了，感觉掌握了。",
+        dedupe_key="self-report-separation",
+        occurred_on="2026-01-01",
+        activity_id=activity["id"],
+        db_path=db_path,
+    )
+
+    state = learning_context.resolve_learning_context(
+        db_path=db_path,
+        goal_id="goal-context-test",
+        snapshot_at="2026-01-02T00:00:00+00:00",
+    ).learning_state
+    assert state is not None
+
+    assert state["observed"]["activityCompletion"]["activities"] == 1
+    assert state["system_judged"]["evidenceConclusion"]["status"] == "not_established"
+    assert "activities" not in state["system_judged"]
+    assert "selfReport" not in state["system_judged"]
+
+    progress = goal_progress_service.read_goal_progress(
+        "goal-context-test", db_path=db_path
+    )["progress"]
+    assert progress["selfReport"]["records"] == 1
+    assert progress["selfReport"]["verification"] == "not_verified"
+    assert progress["evidenceConclusion"]["status"] == "not_established"
 
 
 def test_snapshot_separates_evidence_and_preserves_unknown(tmp_path: Path) -> None:
@@ -160,18 +198,17 @@ def test_context_wire_state_is_json_serializable_and_additive() -> None:
     )
     wire = context.to_wire()
 
-    # ``thread`` is additive (Study Thread V1) and ``recall`` is additive
-    # (long-term memory, #487): a context with neither carries ``None`` there, so
-    # an old client keeps working.
     assert set(wire) == {
         "goal",
         "material",
+        "selection",
         "thread",
         "learningState",
         "recall",
         "stamp",
     }
     assert wire["thread"] is None
+    assert wire["selection"] is None
     assert set(wire["learningState"]) == {"user_reported", "system_judged", "observed"}
     assert wire["stamp"]["snapshotAt"] == context.snapshot_at
     json.dumps(wire, ensure_ascii=False)
@@ -356,6 +393,49 @@ def test_wrong_answer_is_one_weakness_from_the_live_owner(
     assert weaknesses["omitted"] == 0
     assert weaknesses["source"] == "storage.repositories.list_current_weakness_items"
     assert weaknesses["items"][0]["source"] == "storage.repositories.list_current_weakness_items"
+
+
+def test_historical_single_choice_weakness_summary_is_mismatch_and_not_rewritten(
+    tmp_path: Path, _stub_judge: None
+) -> None:
+    db_path = tmp_path / "t796-history.sqlite3"
+    init_database(db_path)
+    (unit_a, question_a), _ = _seed_two_unit_document(db_path)
+    submit_answer(question_a, "这是一个错误回答", db_path=db_path)
+    with database.get_connection(db_path) as conn:
+        conn.execute(
+            "UPDATE questions SET type = 'judgment', interaction_mode = 'judgment'"
+            " WHERE id = ?",
+            (question_a,),
+        )
+        conn.execute(
+            "UPDATE weakness_items SET missing_point = ?, error_reason = ?"
+            " WHERE question_id = ?",
+            (
+                "漏选了正确选项，并选了不属于正确选项的内容。",
+                "所选选项与本题的正确选项集合不一致。",
+                question_a,
+            ),
+        )
+        conn.commit()
+        before = dict(
+            conn.execute(
+                "SELECT * FROM weakness_items WHERE question_id = ?", (question_a,)
+            ).fetchone()
+        )
+
+    weaknesses = _state_for(db_path, _material("doc-t74", unit_a))["observed"]["weaknesses"]
+    summary = weaknesses["items"][0]["summary"]
+    assert "漏选" not in summary
+    assert "选项不匹配" in summary
+
+    with database.get_connection(db_path) as conn:
+        after = dict(
+            conn.execute(
+                "SELECT * FROM weakness_items WHERE question_id = ?", (question_a,)
+            ).fetchone()
+        )
+    assert after == before
 
 
 def test_unknown_answer_does_not_become_a_weakness(

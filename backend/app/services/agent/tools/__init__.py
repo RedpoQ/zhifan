@@ -26,6 +26,8 @@ from app.services.agent.tools.spec import (
     ToolSpec,
     WriteTarget,
     domain_refusal_detail,
+    require_authorized_thread,
+    require_authorized_unit,
     validate_tool_arguments,
 )
 
@@ -46,5 +48,7 @@ __all__ = [
     "WriteTarget",
     "build_default_catalog",
     "domain_refusal_detail",
+    "require_authorized_thread",
+    "require_authorized_unit",
     "validate_tool_arguments",
 ]

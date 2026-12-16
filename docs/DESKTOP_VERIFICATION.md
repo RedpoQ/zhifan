@@ -319,8 +319,11 @@ Windows venv Python 3.12.10；无 Provider；候选 `6e2d1d34`（工作树有未
 - **打包产物**：安装器、便携运行时、`mygo build` 的内嵌资源不在本 Skill 范围。
 - **无 Provider**：模型讲解、教练回复、AI 出题不跑，`provider_calls` 必须为 0。
 - **导入格式**：只验证 Markdown；PDF/DOCX/PPTX `NOT RUN`。
-- **只有 Windows 能跑**：Linux 缺少 GTK 4.14 / WebKitGTK 6.0，没有可驱动的宿主；该环境报 `BLOCKED`，
-  不降级成浏览器验证冒充桌面。
+- **Windows 发布路径与 Linux 开发窗口分开**：当前 Omarchy Linux 已装 GTK4 与 `webkitgtk-6.0`，
+  `cd desktop && ZHIFAN_HOST_MODE=dev go tool mygo dev` 可启动本机原生 MyGo 窗口，并用
+  `mygo-automation` 做 `eval`/`screenshot`（开发态视觉与观测，不证明发布路径）。Windows WebView2
+  内核差异、DPAPI、原生对话框、便携包/安装器与既有 Windows 旅程仍需 Windows 验收（§11、§12）。
+  缺少 GTK4/`webkitgtk-6.0` 或显示服务时才标 `BLOCKED`，不降级成浏览器验证冒充桌面。
 - **页面级业务旅程未移植**：`material` / `free` / `practice` / `review` / `restart-continue` 五条旧旅程
   共 120 项断言当前 `NOT RUN`，原因与逐条对照见
   [断言映射](../.claude/skills/verify-zhifan-desktop/features/driver-mapping.md) §4。
@@ -366,7 +369,7 @@ Windows venv Python 3.12.10；无 Provider；候选 `6e2d1d34`（工作树有未
 
 | 不跑 | 原因 |
 | --- | --- |
-| `shell` / `business` / `release` / `parallel` | 需要 Windows 宿主与 WebView2（§3）；Linux runner 没有可驱动的宿主，跑了只会每晚报 `BLOCKED` |
+| `shell` / `business` / `release` / `parallel` | 需要 Windows 交互桌面与 WebView2（§3）；现有 Linux CI runner 不跑真实桌面窗口，不能拿开发窗口替代 Windows 发布路径证据 |
 | 任何需要 Provider 的路径、`run_coach_evals.py --run` | 有成本且不可重复 |
 | 旧 `restart-continue-journey` 等五条页面级旅程 | 已随通道退役删除；替代与缺口见 §10.2 |
 | 探索性通道 | 当前不存在（§7） |
@@ -439,7 +442,10 @@ MyGo 宿主里没有 `__TAURI__`，于是页面走 `httpTransport`，请求发�
 修法：两处引用同一个目录常量。判据是 `shell` 旅程的 `diagnostic-log-binding-reads-it` 与
 `diagnostic-log-clear-removes-it`。
 
-## 14. #660 轮发现的真实缺陷：worker 退出后 `StartBackend` 不恢复
+## 14. #660 轮发现的真实缺陷：worker 退出后 `StartBackend` 不恢复（已修）
+
+> 已修：`desktop/backend.go` 在 `m.session.Done()` 时清槽并重新启动；回归判据为 `acceptance-backend-start-after-exit`，
+> 最新全量记录见 §16。下文保留 #660 轮的测量与因果，不改写历史。
 
 测量（`acceptance` 旅程，`acceptance-backend-start-after-exit`，本轮唯一红项）：
 

@@ -1,30 +1,41 @@
-"""A trip that needs the packaged runtime says so, and expands it when it is set.
+"""Feature Map entries launch on the host and keep desktop entries separate.
 
-`practice-journey` cannot run without `-RuntimeFrom <installed app>\\runtime`: the
-assembly probe would report a fresh install missing its runtime, and the model
-request would fail during assembly instead of showing "no provider" — the shape of
-the #704 bug that stayed green while the real path was broken. The path is
-machine-specific, so the map names a variable instead of a hard-coded directory.
-
-These tests drive `scripts/drive.py` as the caller does: an unset variable is
-reported by name, a set one is expanded into the command that would run.
+The browser Feature Map used to point every feature at the Windows desktop
+`verify-windows.ps1` journey, so `drive launch` on a pure Linux host handed back
+a PowerShell command instead of the browser or IPC driver that exists here.
+These tests pin the entry contract: Linux entries are runnable on Linux, a
+desktop-only feature is explicitly `entry_linux: none` with its reason, and the
+Windows/WSL selection still expands the runtime variable for desktop journeys.
 """
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import subprocess
 import sys
 from pathlib import Path
+from types import ModuleType
 
 DRIVE = Path(__file__).resolve().parents[2] / "scripts" / "drive.py"
 RUNTIME = r"C:\Users\someone\AppData\Local\Programs\知返\runtime"
 
 
-def run_drive(*arguments: str, runtime: str | None = None) -> subprocess.CompletedProcess[str]:
-    environment = {key: value for key, value in os.environ.items() if key != "ZHIFAN_RUNTIME_FROM"}
-    if runtime is not None:
-        environment["ZHIFAN_RUNTIME_FROM"] = runtime
+def load_drive() -> ModuleType:
+    spec = importlib.util.spec_from_file_location("drive_under_test", DRIVE)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def run_drive(*arguments: str) -> subprocess.CompletedProcess[str]:
+    environment = {
+        key: value
+        for key, value in os.environ.items()
+        if key not in {"ZHIFAN_RUNTIME_FROM", "WSL_DISTRO_NAME", "WSL_INTEROP"}
+    }
     return subprocess.run(
         [sys.executable, str(DRIVE), *arguments],
         capture_output=True,
@@ -41,19 +52,83 @@ def test_every_feature_map_passes_the_index_check() -> None:
     assert json.loads(result.stdout)["ok"] is True
 
 
-def test_an_unset_variable_is_reported_by_name() -> None:
+def test_linux_launch_selects_the_browser_journey() -> None:
+    result = run_drive("launch", "material-import", "--dry-run", "--json")
+
+    assert result.returncode == 0, result.stderr
+    payload = json.loads(result.stdout)
+    assert payload["platform"] == "linux"
+    assert payload["command"][:3] == ["VERIFY_BROWSER=1", "bash", "scripts/verify-backend-flow.sh"]
+    assert payload["verify_case"].endswith("#import-lands-on-material-map")
+
+
+def test_wrapped_frontend_entry_stays_in_the_frontend_directory() -> None:
+    result = run_drive("launch", "ui-sweep", "--dry-run", "--json")
+
+    assert result.returncode == 0, result.stderr
+    payload = json.loads(result.stdout)
+    assert payload["command"] == ["bash", "scripts/frontend-node.sh", "node", "scripts/sweep-controls.mjs"]
+    assert payload["verify_case"] == "frontend/scripts/sweep-controls.mjs#ROUTE_MANIFEST"
+
+
+def test_desktop_only_feature_is_blocked_on_linux_by_name() -> None:
     result = run_drive("launch", "practice-journey", "--dry-run")
 
     assert result.returncode == 2
-    assert "ZHIFAN_RUNTIME_FROM" in result.stderr
+    assert "BLOCKED" in result.stderr
+    assert "practice-journey" in result.stderr
+    assert "Windows MyGo" in result.stderr
+    assert "desktop entry" in result.stderr
 
 
-def test_a_set_variable_reaches_the_command() -> None:
-    result = run_drive("launch", "practice-journey", "--dry-run", "--json", runtime=RUNTIME)
+def test_every_runnable_linux_entry_avoids_the_desktop_suite() -> None:
+    records = load_drive().load_features()
 
-    assert result.returncode == 0, result.stderr
-    command = json.loads(result.stdout)["command"]
-    assert command[command.index("-RuntimeFrom") + 1] == RUNTIME
+    for record in records:
+        entry = record["entry_linux"]
+        if entry != "none":
+            assert "desktop/" not in entry, record["name"]
+
+
+def test_wsl_selects_the_desktop_wrapper_and_reports_the_missing_runtime(
+    monkeypatch,
+) -> None:
+    drive = load_drive()
+    record = next(item for item in drive.load_features() if item["name"] == "practice-journey")
+
+    entry = drive.select_entry(record, "wsl")
+    assert "desktop/scripts/verify-windows.sh" in entry
+
+    monkeypatch.delenv("ZHIFAN_RUNTIME_FROM", raising=False)
+    _parts, missing = drive.expand_command(entry)
+    assert missing == ["ZHIFAN_RUNTIME_FROM"]
+
+    monkeypatch.setenv("ZHIFAN_RUNTIME_FROM", RUNTIME)
+    parts, missing = drive.expand_command(entry)
+    assert missing == []
+    assert RUNTIME in parts
+
+
+def test_windows_selects_powershell_and_expands_powershell_env(monkeypatch) -> None:
+    drive = load_drive()
+    record = next(item for item in drive.load_features() if item["name"] == "practice-journey")
+
+    entry = drive.select_entry(record, "windows")
+    assert "desktop/scripts/verify-windows.ps1" in entry
+
+    monkeypatch.setenv("ZHIFAN_RUNTIME_FROM", RUNTIME)
+    parts, missing = drive.expand_command(entry)
+    assert missing == []
+    assert RUNTIME in parts
+
+
+def test_env_prefix_is_split_into_the_child_environment() -> None:
+    env, executable = load_drive().split_env_prefix(
+        ["VERIFY_BROWSER=1", "bash", "scripts/verify-backend-flow.sh"]
+    )
+
+    assert env["VERIFY_BROWSER"] == "1"
+    assert executable == ["bash", "scripts/verify-backend-flow.sh"]
 
 
 def test_the_variable_does_not_block_reading_evidence() -> None:
@@ -61,4 +136,4 @@ def test_the_variable_does_not_block_reading_evidence() -> None:
 
     assert result.returncode == 0, result.stderr
     names = {item["name"] for item in json.loads(result.stdout)}
-    assert "practice-journey" in names
+    assert {"practice-journey", "material-import", "learning-evidence"} <= names

@@ -15,9 +15,11 @@ Omarchy Linux is the primary development environment for:
 - backend development;
 - frontend development;
 - tests; and
-- desktop host validation: `go vet`, `go test`, and the Windows cross-build of
-  `desktop/` (the Go host's window needs GTK 4 and WebKitGTK 6.0, which this machine
-  does not install; a window run is a Windows action).
+- desktop host validation: `go vet`, `go test`, the Windows cross-build of
+  `desktop/`, and the native Linux development window (`go tool mygo doctor`
+  passes; GTK4 and `webkitgtk-6.0` are installed). Windows is still required for
+  WebView2 kernel behavior, DPAPI/native dialogs and packaged/portable release
+  acceptance; a Linux development window does not prove that release path.
 
 ### Current Verified Linux Baseline
 
@@ -61,8 +63,8 @@ Two baselines live here, and only the second one is current.
 
 - Validation date: `2026-09-15`; commit SHA
   `0247be7a3f4560a6a8cb8eeea746ff9311916cca`;
-- backend `472 passed`, frontend `68 passed`, Rust `10 passed`, lint/build `PASS`,
-  Tauri Linux build `PASS`.
+- backend `472 passed`, frontend `68 passed`, historical Rust `10 passed`, lint/build `PASS`,
+  historical Tauri Linux build `PASS`.
 
 **Current baseline, Go host** (measured `2026-12-09`, `6e2d1d34` + #653):
 

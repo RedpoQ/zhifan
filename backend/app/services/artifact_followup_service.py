@@ -70,7 +70,7 @@ def record_practice_followup(
     answer_kind: str,
     answer_text: str,
     selected_option_keys: tuple[str, ...] | None,
-    hint_used: bool,
+    hint_used: bool | None,
     observation_id: str,
     revision: int,
     db_path: Any,

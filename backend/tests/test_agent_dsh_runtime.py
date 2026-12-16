@@ -423,7 +423,11 @@ def test_learning_profile_writes_per_run_mcp_config_and_allows_its_tool(tmp_path
     home = homes / "run-profile"
     config = json.loads((home / MCP_CONFIG_FILENAME).read_text(encoding="utf-8"))
     assert config["runId"] == "run-profile"
-    assert config["policy"]["allowedTools"] == ["document.read_unit"]
+    assert config["policy"]["allowedTools"] == [
+        "attempt.detail",
+        "attempt.search",
+        "document.read_unit",
+    ]
     assert config["policy"]["authorizedMaterial"]["excerpt"] == "AUTHORIZED_EXCERPT_A"
     assert "@deepseek-ai/dsh-mcp-client" in (home / "zhifan-mcp.patch.json").read_text(encoding="utf-8")
 

@@ -60,6 +60,7 @@ export function ReadingBlocks({ reading, chunkId }: ReadingBlocksProps) {
             return (
               <section
                 key={block.id}
+                data-reading-block={block.id}
                 className={`min-w-0 scroll-mt-6 rounded-xl border p-4 transition-colors ${
                   isTargeted
                     ? 'border-primary/50 bg-primary/[0.02] ring-1 ring-primary/20'

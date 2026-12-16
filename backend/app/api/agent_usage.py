@@ -16,6 +16,7 @@ from datetime import UTC, datetime, timedelta
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
+from app.services.agent.direct_usage import CALL_SOURCES
 from app.services.agent.wiring import AgentServices, AgentUnavailable, get_services
 
 router = APIRouter(tags=["agent"])
@@ -28,6 +29,9 @@ class UsageReportResponse(BaseModel):
     from_: str = Field(alias="from")
     to: str
     includeNonRun: bool
+    source: str | None = None
+    bySource: dict[str, dict[str, object]] = Field(default_factory=dict)
+    probe: dict[str, object] = Field(default_factory=dict)
     buckets: list[dict[str, object]]
     totals: dict[str, object]
     model_config = {"populate_by_name": True}
@@ -55,10 +59,11 @@ def get_daily_usage(
     start: str | None = Query(default=None, alias="from"),
     end: str | None = Query(default=None, alias="to"),
     include_non_run: bool = Query(default=False, alias="includeNonRun"),
+    source: str | None = Query(default=None),
 ) -> UsageReportResponse:
     """Token/cost totals per UTC day; unknown stays null, never 0."""
 
-    return _usage_report("day", start, end, include_non_run)
+    return _usage_report("day", start, end, include_non_run, source)
 
 
 @router.get("/agent/usage/by-model", response_model=UsageReportResponse)
@@ -66,10 +71,11 @@ def get_usage_by_model(
     start: str | None = Query(default=None, alias="from"),
     end: str | None = Query(default=None, alias="to"),
     include_non_run: bool = Query(default=False, alias="includeNonRun"),
+    source: str | None = Query(default=None),
 ) -> UsageReportResponse:
     """Token/cost totals per (provider, model)."""
 
-    return _usage_report("model", start, end, include_non_run)
+    return _usage_report("model", start, end, include_non_run, source)
 
 
 def _parse_timestamp(value: str | None, *, default: datetime) -> datetime:
@@ -100,7 +106,16 @@ def _usage_report(
     start: str | None,
     end: str | None,
     include_non_run: bool = False,
+    source: str | None = None,
 ) -> UsageReportResponse:
+    if source is not None and source not in CALL_SOURCES:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "VALIDATION_FAILED",
+                "message": f"unknown usage source: {source}",
+            },
+        )
     now = datetime.now(UTC)
     window_start = now - timedelta(days=DEFAULT_USAGE_WINDOW_DAYS)
     since = _parse_timestamp(start, default=window_start)
@@ -114,6 +129,10 @@ def _usage_report(
             },
         )
     report = _services().usage.report(
-        since=since, until=until, group_by=group_by, include_non_run=include_non_run
+        since=since,
+        until=until,
+        group_by=group_by,
+        include_non_run=include_non_run,
+        source=source,
     )
     return UsageReportResponse.model_validate(report)

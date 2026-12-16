@@ -541,6 +541,7 @@ export function ThreadExplainPane({
             原文对照保留页码/出处定位；讲解在下方继续显示，两者不互相替换。
           </p>
           <ThreadSourcePane
+            threadId={thread.id}
             sourceState={sourceState}
             sourceJump={sourceJump}
             defaultEditingSource={openSourceForBinding}

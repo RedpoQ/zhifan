@@ -8,6 +8,7 @@
  */
 import type { NoteRecord } from '@/lib/clients/notes'
 import type { ReviewFeedback, ReviewResponse } from '@/lib/clients/review'
+import type { HintStateView } from '@/lib/hint-state'
 import { PRACTICE_PACK_TIMEOUT_MS } from '@/lib/request-timeouts'
 import { getTransport, type TransportRequest, type TransportResponse } from '@/lib/transport'
 
@@ -66,6 +67,51 @@ export type SourceState = {
   status: SourceStateStatus
   source: StudyThreadSourceRef | null
   detail: string | null
+}
+
+export type SourceRecoveryOldReferenceStatus =
+  | 'readable'
+  | 'unavailable'
+  | 'not_applicable'
+
+export type SourceRecoveryOldReference = {
+  status: SourceRecoveryOldReferenceStatus
+  reason: string | null
+  documentId: string | null
+  learningUnitId: string | null
+  chunkId: string | null
+  contentRevisionId: string | null
+  documentTitle: string | null
+  unitTitle: string | null
+  section: string | null
+  excerpt: string | null
+  canOpenOriginal: boolean
+}
+
+export type SourceRecoveryCurrentVersion = {
+  documentId: string
+  contentRevisionId: string | null
+  status: 'ready' | 'unorganized' | 'missing' | string
+  detail: string | null
+}
+
+export type SourceRecoveryCandidate = {
+  documentId: string
+  learningUnitId: string
+  chunkId: string
+  contentRevisionId: string
+  unitTitle: string
+  section: string | null
+  pageStart: number
+  excerpt: string
+}
+
+export type StudyThreadSourceRecovery = {
+  threadId: string
+  source: StudyThreadSourceRef | null
+  oldReference: SourceRecoveryOldReference
+  currentVersion: SourceRecoveryCurrentVersion | null
+  candidates: SourceRecoveryCandidate[]
 }
 
 export type CheckpointEntryKind =
@@ -196,7 +242,8 @@ export type ChallengeSubmission = {
   reviewSessionId: string
   promptId: string
   response: ReviewResponse
-  hintUsed: boolean
+  hintUsed: boolean | null
+  hintState?: HintStateView
   hints: ChallengeSubmissionHint[]
   formalJudgement: FormalJudgement
   /**
@@ -473,6 +520,17 @@ export function getStudyThreadBundle(
   })
 }
 
+export function getStudyThreadSourceRecovery(
+  threadId: string,
+  signal?: AbortSignal,
+): Promise<StudyThreadSourceRecovery> {
+  return request<StudyThreadSourceRecovery>({
+    method: 'GET',
+    path: `/api/study-threads/${encodeURIComponent(threadId)}/source-recovery`,
+    signal,
+  })
+}
+
 export function updateStudyThread(
   threadId: string,
   input: UpdateStudyThreadInput,
@@ -663,7 +721,8 @@ export interface SubmitPracticePackItemResult {
   expectedAnswer?: string
   /** false 表示服务端没有比较这次作答（简答题）。旧回执缺省，视为已判定。 */
   judged?: boolean
-  hintUsed: boolean
+  hintUsed: boolean | null
+  hintState?: HintStateView
   weaknessItemId?: string | null
   weaknessEvidence?: unknown
   observationId?: string | null
@@ -730,7 +789,7 @@ export function submitPracticePackItem(
   return request<SubmitPracticePackItemResult>({
     method: 'POST',
     path: `/api/study-threads/${encodeURIComponent(threadId)}/practice-pack/items/${encodeURIComponent(itemId)}/submit`,
-    json: input,
+    json: { ...input, hintUsed: input.hintUsed ?? false },
     signal,
   })
 }

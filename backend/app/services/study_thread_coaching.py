@@ -29,6 +29,7 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping
 
+from app.models.hint_state import hint_state_flag
 from app.services import model_budget
 from app.services.agent.teaching import (
     CORRECTION_APPROACH_DIRECT,
@@ -464,11 +465,22 @@ def generate_challenge_prompt(
     return parse_challenge_reply(reply)
 
 
+def _hint_context_fields(
+    hint_used: bool | None | Mapping[str, object],
+) -> dict[str, object]:
+    if isinstance(hint_used, Mapping):
+        return {
+            "hintUsed": hint_state_flag(hint_used),
+            "hintState": dict(hint_used),
+        }
+    return {"hintUsed": hint_used}
+
+
 def comment_on_response(
     *,
     prompt_body: str,
     answer_text: str,
-    hint_used: bool,
+    hint_used: bool | None | Mapping[str, object],
     conversation_id: str | None = None,
     correction: Mapping[str, object] | None = None,
 ) -> tuple[str, str]:
@@ -509,7 +521,7 @@ def comment_on_response(
         {
             "prompt": prompt_body[:2000],
             "answer": answer_text[:3600],
-            "hintUsed": hint_used,
+            **_hint_context_fields(hint_used),
         },
         ensure_ascii=False,
     )
@@ -685,7 +697,7 @@ def _comment_on_wrong_answer(
     provider: str,
     prompt_body: str,
     answer_text: str,
-    hint_used: bool,
+    hint_used: bool | None | Mapping[str, object],
     correction: Mapping[str, object],
 ) -> tuple[str, str]:
     consecutive_wrong = max(int(correction.get("consecutiveWrong") or 1), 1)
@@ -697,7 +709,7 @@ def _comment_on_wrong_answer(
         {
             "prompt": prompt_body[:2000],
             "answer": answer_text[:3600],
-            "hintUsed": hint_used,
+            **_hint_context_fields(hint_used),
             "consecutiveWrong": consecutive_wrong,
             "requiredApproach": expected_approach,
             "transferBindable": transfer_bindable,

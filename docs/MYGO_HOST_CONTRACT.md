@@ -260,7 +260,7 @@ $ grep -n "tauri::command" -A2 frontend/src-tauri/src/lib.rs | grep -c "tauri::c
 | # | 问题 | 为什么必须裁决 | 建议 |
 | --- | --- | --- | --- |
 | F1 | 窗口几何是否必须**跨版本保留**（含读 v1 无版本标签文件）？ | 决定 E1 要不要写等价实现：保留 = 需要 monitor/DPI/工作区全套；不保留 = 只需「重开时尺寸合理」。用户能感知 | 保留「尺寸 + 最大化」，放弃跨屏精确落点与 v1 文件读取；升版本时一次性重置几何可接受 |
-| F2 | Linux / macOS 是否进入**发布**矩阵？ | 现状：Linux 只是验证通道（WSLg + WebKitWebDriver，`DESKTOP_VERIFICATION.md §3`），Windows 是发布目标，macOS 未验证。若 Linux 要发布，A9（进程组）、C5（日志目录）、C3（OS 打开）都要有 Linux 实现与真机验收 | 发布矩阵仍只有 Windows；Linux 保持「可构建 + 可验证」档，不作为发布承诺 |
+| F2 | Linux / macOS 是否进入**发布**矩阵？ | 现状：Windows 是发布目标；Linux 已可本机原生 dev 验证（`go tool mygo dev` + `mygo-automation`，`DEVELOPMENT_ENVIRONMENT.md`；历史 Windows-first 验证见 `DESKTOP_VERIFICATION.md §3`），macOS 未验证。若 Linux 要发布，A9（进程组）、C5（日志目录）、C3（OS 打开）都要有 Linux 实现与真机验收 | 发布矩阵仍只有 Windows；Linux 保持「可构建 + 原生 dev 可验证」档，不作为发布承诺 |
 | F3 | 用户可见的诊断日志目录是否保持 `com.zhifan.desktop` 标识？ | `DIAGNOSTIC_LOGS.md §2` 已把三个平台的绝对路径写给用户与支持人员；改标识 = 已发布的支持说明失效 | 保持标识不变（`%LOCALAPPDATA%\com.zhifan.desktop\logs`），即使宿主改名 |
 
 ### 3.7 本文件已定下的技术选择（不推给用户）

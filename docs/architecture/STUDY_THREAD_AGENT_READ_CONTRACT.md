@@ -11,8 +11,11 @@
 - 唯一允许调用的函数：
 
 ```python
-get_thread_bundle(thread_id: str, *, db_path: Path | str, checkpoint_limit: int = 20) -> Mapping[str, object]
+get_thread_bundle(thread_id: str, *, db_path: Path | str, checkpoint_limit: int = 20, now: str | None = None) -> Mapping[str, object]
 ```
+
+`now` 冻结 bundle 里的到期投影（`dueReviewCount`/`dueItems`/`nextDueAt`）：预览与 run 都传入同一
+`snapshotAt`，同一快照的两次解析逐字节一致；不传时由线程所有者取当前时间。
 
 纯读：不写库、不调用模型、不创建对话或 run、不改线程修订。Agent 侧不缓存、不重试、不修补。
 `app.services.study_thread_service` 由 `study_thread_source` **惰性导入**（线程服务未合并时，
@@ -25,7 +28,7 @@ get_thread_bundle(thread_id: str, *, db_path: Path | str, checkpoint_limit: int 
   "thread": {
     "id", "title", "problemStatement", "revision", "updatedAt", "createdAt",
     "checkpointSummary", "nextAction", "sourceRef", "noteId",
-    "conversationId", "reviewSessionId",
+    "conversationId", "reviewSessionId", "objectiveVersionId",
   },
   "artifactNoteState": {"status": "ready" | "missing" | "deleted",
                         "note": {id, title, bodyMarkdown, revision, updatedAt, ...} | None},
@@ -49,7 +52,8 @@ get_thread_bundle(thread_id: str, *, db_path: Path | str, checkpoint_limit: int 
 
 | 用途 | 字段 |
 | --- | --- |
-| 预览与 run stamp | `thread.revision`、`thread.conversationId`、`artifactNoteState.note.revision`、`checkpoints[].learnerQuote/evidenceQuote` 的指纹 |
+| 预览与 run stamp | `thread.revision`、`thread.conversationId`、`thread.objectiveVersionId`、`artifactNoteState.note.revision`、`checkpoints[].learnerQuote/evidenceQuote` 的指纹 |
+| 精确版本证据（#801） | `thread.objectiveVersionId`：线程自身持久化的精确密封版本指针。`resolve_learning_state` 复用 `evidence_aggregation_service.read_claim_profile` 投影为 `observed.objectiveEvidence`，无显式 Goal 也按该精确版本读取；支持与反证可并存，旧版本只按自身精确 id 读取，不冒充当前版本。没有绑定时明确 `not_provided`，指针无法读取时明确 `missing` |
 | 有界作品 | `artifactNoteState.status` + 作品正文（Agent 仍通过 `note_service.get_note` 读**当前**修订，`include_deleted=True`） |
 | 有界经过 | `checkpoints[]`（按 `createdAt`、`id` 倒序取最近 4 条；`learnerQuote`/`evidenceQuote`/`checkpointSummary`/`nextAction` 各截断到 240 字） |
 | 有界作答（#355） | `latestSubmission`（题目与作答引用；题面截断到 600 字；`answerText` 保留首尾共 1 200 字并注明中间省略字数；`hints[].body` 最多 3 条各 240 字；`formalJudgement.result/source`） |

@@ -15,8 +15,9 @@ MyGo 宿主下这些仍由 Go 外壳提供（`desktop/main.go`、`desktop/servic
   空/超限/外来文档按名拒绝（#660，`acceptance-preview-*`）。
 - `F-D07-cancel`（`VERIFIED`）：未结束的 `ipcSend` 被 `ipcCancel` 撤回后，页面收到 `IPC_CANCELLED`（#660，
   `acceptance-cancel-*`）。
-- `F-D07-backend-lifecycle`（`PARTIAL`）：worker 退出后页面收到 `BACKEND_EXITED`，`StopBackend`+`StartBackend`
-  能恢复；`StartBackend` 单独不恢复是真实缺陷（[`docs/DESKTOP_VERIFICATION.md`](../../../../docs/DESKTOP_VERIFICATION.md) §14）。
+- `F-D07-backend-lifecycle`（`IMPLEMENTED`）：worker 退出后页面收到 `BACKEND_EXITED`；`StartBackend` 在
+  `m.session.Done()` 后清槽并重新拉起（`desktop/backend.go`），回归判据是 `acceptance-backend-start-after-exit`
+  与 `acceptance-backend-restart-healthy`（历史缺陷见 [`docs/DESKTOP_VERIFICATION.md`](../../../../docs/DESKTOP_VERIFICATION.md) §14）。
 - `F-D07-focus-attenuation`（`VERIFIED`）：窗口失焦（`data-window-focused="false"`）只把壳层（侧栏 / 顶栏 `opacity=0.78`）衰减，正文区保持 `opacity=1`，恢复聚焦还原。
 - `F-D07-tray`：系统托盘 —— **不适用**（已核实 `desktop/main.go` 未创建托盘图标与菜单：没有 `NewTray`）。
 
@@ -77,6 +78,8 @@ bash desktop/scripts/verify-windows.sh shell
 | `acceptance-backend-exit-observed` | 杀 worker → `status=stopped`、`has_child=false`、业务调用 `BACKEND_EXITED` | 三项都成立 |
 | `acceptance-backend-start-after-exit` | `StartBackend` 自己就能把后端拉起来 | **红**：答「后端已在运行（pid …）」，25 s 后仍 `stopped`（§14） |
 | `acceptance-backend-restart-healthy` | `StopBackend` → `StartBackend` 回到 `running+healthy`，新 pid，业务 200 | 成立（pid `29496→648`） |
+
+上表是 #660 轮实测快照；`acceptance-backend-start-after-exit` 的缺陷随后已修（`desktop/backend.go`），最新全量记录见 `docs/DESKTOP_VERIFICATION.md` §16。
 
 ## Gotchas
 

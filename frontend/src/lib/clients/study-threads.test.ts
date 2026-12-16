@@ -19,6 +19,7 @@ import {
   selectedKeysOf,
   startThreadChallenge,
   StudyThreadApiError,
+  submitPracticePackItem,
   submitThreadChallenge,
   updateStudyThread,
   type StudyThreadBundle,
@@ -363,5 +364,34 @@ describe('practice-pack receipt keys after W4', () => {
 
     expect(selectedKeysOf(legacyShort)).toEqual([])
     expect(correctKeysOf(legacyShort)).toEqual([])
+  })
+})
+
+describe('practice pack submit payload', () => {
+  it('sends explicit hintUsed false when not provided and true when shown', async () => {
+    sendMock.mockResolvedValue({
+      status: 200,
+      contentType: 'application/json',
+      text: JSON.stringify({ status: 'applied', itemId: 'item-1', hintUsed: false }),
+    })
+    await submitPracticePackItem('t1', 'item-1', {
+      idempotencyKey: 'k-1',
+      selectedKey: 'A',
+    })
+    expect(sendMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        json: { idempotencyKey: 'k-1', selectedKey: 'A', hintUsed: false },
+      }),
+    )
+    await submitPracticePackItem('t1', 'item-1', {
+      idempotencyKey: 'k-2',
+      selectedKey: 'A',
+      hintUsed: true,
+    })
+    expect(sendMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        json: { idempotencyKey: 'k-2', selectedKey: 'A', hintUsed: true },
+      }),
+    )
   })
 })

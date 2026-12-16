@@ -14,6 +14,7 @@ from app.models.choice_criterion import (
 from app.models.question_delivery import learner_text_contract
 from app.models.question_types import normalize_question_type
 from app.services import note_service, review_session_service
+from app.services.hint_state_projection import challenge_hint_state
 from app.services.study_thread_challenge_answer import JUDGED_RESULTS
 from app.services.study_thread_common import (
     StudyThreadError,
@@ -27,10 +28,8 @@ from app.storage.repositories import get_answer_attempt, list_questions
 from app.storage.review_session_repository import get_prompt, list_hints
 from app.storage.study_thread_repository import (
     find_challenge_by_prompt,
-    list_challenges,
-)
-from app.storage.study_thread_repository import (
     get_thread as _get_thread_row,
+    list_challenges,
 )
 
 NO_RUBRIC_JUDGEMENT: dict[str, Any] = {
@@ -183,6 +182,13 @@ def saved_submission(
     ]
     interaction = None if prompt is None else prompt["interaction"]
     judgement = _judgement_for(challenge)
+    hint_state = challenge_hint_state(
+        response,
+        thread_id=str(thread["id"]),
+        challenge_id=str(challenge["id"]),
+        prompt_id=prompt_id,
+        response_id=str(response["id"]),
+    )
     # 选项集与所选 key 都取自「冻结绑定 + 同一条作答」：页面事实、OpenUI 卡片和
     # 单页 HTML 导出读同一份投影，不在任何一侧重新推导选项。
     frozen_choice = instrument_from_metadata(
@@ -200,7 +206,8 @@ def saved_submission(
         "response": response,
         "answerText": response["body"],
         "responseId": response["id"],
-        "hintUsed": bool(response["hintUsed"]),
+        "hintUsed": response.get("hintUsed", None),
+        "hintState": hint_state,
         "hints": hints,
         "formalJudgement": judgement,
         "practiceChoice": (

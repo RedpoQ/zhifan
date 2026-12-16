@@ -2,7 +2,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ModelNotConfiguredError } from '@/lib/api-errors'
 
-import { ArtifactApiError, artifactPath, getArtifact, getUnitExplanation } from './artifacts'
+import {
+  ArtifactApiError,
+  artifactPath,
+  getArtifact,
+  getUnitExplanation,
+  submitArtifactAnswer,
+} from './artifacts'
 
 const transport = vi.hoisted(() => ({
   send: vi.fn(),
@@ -153,5 +159,40 @@ describe('artifact client', () => {
   it('artifactPath 对 id 做百分号编码', () => {
     expect(artifactPath('art_1')).toBe('/api/artifacts/art_1')
     expect(artifactPath('art/1')).toBe('/api/artifacts/art%2F1')
+  })
+})
+
+describe('artifact submission hint payload', () => {
+  it('sends explicit hintUsed booleans', async () => {
+    transport.send.mockResolvedValue({
+      status: 200,
+      contentType: 'application/json',
+      text: JSON.stringify({ status: 'applied', observation: {}, activityId: 'a', feedback: {} }),
+    })
+    await submitArtifactAnswer({
+      artifactId: 'art_1',
+      revision: 1,
+      componentId: 'q1',
+      answer: { kind: 'short-answer', text: '答' },
+      submittedAt: '2026-11-16T12:00:00Z',
+    })
+    expect(transport.send).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        json: expect.objectContaining({ hintUsed: false }),
+      }),
+    )
+    await submitArtifactAnswer({
+      artifactId: 'art_1',
+      revision: 1,
+      componentId: 'q1',
+      answer: { kind: 'short-answer', text: '答' },
+      hintUsed: true,
+      submittedAt: '2026-11-16T12:00:00Z',
+    })
+    expect(transport.send).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        json: expect.objectContaining({ hintUsed: true }),
+      }),
+    )
   })
 })

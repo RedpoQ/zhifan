@@ -44,8 +44,10 @@
     "m0579_study_thread_current_bindings.py": "0d0d9f5dd3c7b46d0e9698e9b32e0f26051069ed20ba83e3b3559c85d171a381",
     "m0580_retained_revision_bindings.py": "ecf12c271c4bb97e383b465c537995c045c7a97e8713fb5bf065e207258b5b44",
     "m0581_provider_call_source.py": "beacf4012ed3d0d96013add8fe3328fc698a364893687d44e11fe6f34c21f1ba",
-    "m0759_chunks_fts_trigram.py": "de388adb21411fb3047eb60df8e81b07cdebdde33a5fdb66a9f336f8109fe338"
+    "m0759_chunks_fts_trigram.py": "de388adb21411fb3047eb60df8e81b07cdebdde33a5fdb66a9f336f8109fe338",
+    "m0797_hint_recorded.py": "84595fc3f1bfe5f5c987423e80dde175f0e386862ab81c48d21cc4f24b1a327f",
+    "m0826_direct_call_sources.py": "6faa1f021cee4ffb7533f56b4d9e5b7a454fa16dced8c8b99657d7b2c9d0e5ab"
   },
   "schema": "1b27d7ace480f70d8fdcf7c4bbd7dfb253d85f53fff259338d474f7c78e25ca8",
-  "digest": "309689594c3d8280ac5f2fd08e224453285a761fa8d5c2338dc474f361969863"
+  "digest": "63ead46157d94772eb96b621cc234ee6b5fa44053c4869a317d6bb8f9a9ebead"
 }

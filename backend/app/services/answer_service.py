@@ -52,9 +52,11 @@ from app.services.frozen_retrieval import (
     frozen_retrieval_criterion,
     retrieval_evaluation,
 )
+from app.services.hint_state_projection import hint_obs
 from app.services.release_projection_service import (
     ReleaseReviewCardError,
     record_answer_for_release_in_connection,
+    retained_allowed,
 )
 from app.services.retrieval_contract import DELIVERY_FACTS, evaluate_text
 from app.services.weakness_write_service import (
@@ -78,7 +80,6 @@ from app.storage.history import (
     declared_observation,
     ensure_instrument_snapshot,
     is_self_checked_task,
-    learner_observation,
     observation_context,
     require_answerable_question,
 )
@@ -434,7 +435,7 @@ def _replay_answer_attempt(
     idempotency_key: str,
     fingerprint: str,
     sync_weakness: bool,
-    hint_used: bool = False,
+    hint_used: bool | None = False,
     review_context: dict[str, Any] | None = None,
 ) -> AnswerResult | None:
     """The original result for an already-committed key, or ``None`` if unused.
@@ -486,7 +487,7 @@ def _replay_answer_attempt(
         error_reason=str(existing["error_reason"] or ""),
         weakness_item_id=weakness_item_id,
         evaluation=evaluation if isinstance(evaluation, dict) else {},
-        observation=learner_observation(context),
+        observation=hint_obs(context, question_id, str(existing["attempt_id"])),
         replayed=True,
         weakness_evidence=weakness_evidence,
     )
@@ -523,7 +524,7 @@ def submit_answer_in_connection(
     action: str = "answer",
     provenance: str = "answer_api",
     idempotency_key: str | None = None,
-    hint_used: bool = False,
+    hint_used: bool | None = False,
     choice_selection: ChoiceSelection | None = None,
     review_context: dict[str, Any] | None = None,
     review_preflight: ReviewCardPreflight | None = None,
@@ -587,9 +588,9 @@ def submit_answer_in_connection(
             expected_due_at=review_preflight.expected_due_at, now=review_preflight.now,
         ):
             raise ReleaseReviewCardError("这张到期卡当前不能作答这道题。")
-    require_answerable_question(conn, question_id)
+    allow_retained = retained_allowed(conn, question_row, review_preflight)
+    require_answerable_question(conn, question_id, allow_retained=allow_retained)
     learning_unit_row = get_learning_unit(conn, question_row["learning_unit_id"])
-
     interaction_mode = str(question_row["interaction_mode"] or "text")
     contract = require_learner_text_contract(question_row)
     recall = is_self_checked_task(question_row)
@@ -630,7 +631,6 @@ def submit_answer_in_connection(
             answer_payload=payload,
             question_row=question_row,
         )
-
     resolved_timestamp = timestamp or datetime.now(UTC).isoformat(timespec="seconds")
     resolved_attempt_id = attempt_id or f"attempt-{uuid.uuid4().hex[:12]}"
     source_refs = _json_loads(question_row["source_refs_json"], [])
@@ -639,7 +639,6 @@ def submit_answer_in_connection(
         question_evaluation = _json_loads(question_row["evaluation_json"], {})
         if isinstance(question_evaluation, dict) and question_evaluation.get("rubric"):
             evaluation["rubric"] = question_evaluation["rubric"]
-
     snapshot = ensure_instrument_snapshot(conn, question_row)
     # Prior legacy records do not prove the old delivery. A captured submission
     # on this exact immutable instrument supports only same-instrument familiarity.
@@ -650,6 +649,7 @@ def submit_answer_in_connection(
         for row in prior_contexts
     )
     context = observation_context(snapshot, legacy=False, familiar=familiar)
+    context["hintUsed"] = hint_used
     context["deliveredInstrument"] = _delivered_instrument(
         contract=contract,
         resolved_choice=resolved_choice,
@@ -660,12 +660,9 @@ def submit_answer_in_connection(
     task = snapshot_criterion.get("retrievalTask") if isinstance(snapshot_criterion, dict) else None
     if isinstance(task, dict) and task.get("prompt") == contract.stem:
         facts = dict(DELIVERY_FACTS)
-        if hint_used:
-            # A hint-assisted submission did not happen under the frozen
-            # condition, so the delivery facts must say so. Leaving "none" here
-            # would let a hinted success be read as independent support; the
-            # interpreter then marks the condition mismatched and the record stays
-            # unjudgeable instead of becoming Evidence.
+        if hint_used is None:
+            facts["assistance"] = "unknown"
+        elif hint_used:
             facts["assistance"] = "hint"
         context["appDeliveryFacts"] = facts
     context["rawSubmission"] = {"answer": user_answer, "answerPayload": payload, "action": action}
@@ -764,6 +761,7 @@ def submit_answer_in_connection(
         source_refs_json=json.dumps(source_refs, ensure_ascii=False),
         created_at=resolved_timestamp,
         observation_context_json=json.dumps(context, ensure_ascii=False),
+        allow_retained=allow_retained,
     )
     if idempotency_key is not None:
         # Same transaction as the Attempt: if this insert fails (duplicate key,
@@ -812,7 +810,7 @@ def submit_answer_in_connection(
         error_reason=judgment.error_reason,
         weakness_item_id=weakness_item_id,
         evaluation=evaluation,
-        observation=learner_observation(context),
+        observation=hint_obs(context, question_id, resolved_attempt_id),
         weakness_evidence=weakness_evidence,
     )
 
@@ -1012,7 +1010,7 @@ def record_hint_only_evidence(
                         missing_points=[],
                         error_reason="",
                         weakness_item_id=str(weakness["id"]) if weakness is not None else None,
-                        observation=learner_observation(context),
+                        observation=hint_obs(context, question_id, str(prior["attempt_id"])),
                         replayed=True,
                         weakness_evidence=_evidence_of(weakness) if weakness is not None else None,
                     )
@@ -1035,6 +1033,7 @@ def record_hint_only_evidence(
                     "criterionApplicable": False,
                     "scorerRan": False,
                     "performanceResult": None,
+                    "hintUsed": True,
                     "provenance": f"{source}_hint_evidence_only",
                 }
             )
@@ -1082,7 +1081,7 @@ def record_hint_only_evidence(
         missing_points=[],
         error_reason="",
         weakness_item_id=hint_write.weakness_item_id if hint_write is not None else None,
-        observation=learner_observation(context),
+        observation=hint_obs(context, question_id, attempt_id),
         weakness_evidence=hint_write.evidence if hint_write is not None else None,
     )
 
@@ -1106,7 +1105,7 @@ def submit_answer(
     answer_payload: dict[str, Any] | None = None,
     action: str = "answer",
     idempotency_key: str | None = None,
-    hint_used: bool = False,
+    hint_used: bool | None = False,
     choice_selection: ChoiceSelection | None = None,
     review_card_id: str | None = None,
     expected_review_due_at: str | None = None,
@@ -1155,7 +1154,8 @@ def submit_answer(
                 conn.commit()
                 return result
             record_answer_for_release_in_connection(
-                conn, result.attempt_id, hint_used=hint_used, review_card_id=review_card_id,
+                conn, result.attempt_id, hint_used=hint_used is True,
+                review_card_id=review_card_id,
                 replayed=result.replayed,
             )
             conn.commit()

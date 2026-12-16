@@ -428,6 +428,7 @@ export function TodayDeskPage() {
   }
 
   const due = dueState.status === 'ready' ? dueState.reviews.items : []
+  const recoverable = dueState.status === 'ready' ? dueState.reviews.recoverableItems : []
   const checks = checkState.status === 'ready' ? checkState.items : []
   const dueChecks = checks.filter((item) => item.dueStatus === 'due' && item.sourceStatus === 'ready')
   // 同一会话可能同时出现在到期排期和未结束会话中。保留带排期的入口，再截取会话列表。
@@ -446,7 +447,7 @@ export function TodayDeskPage() {
   const loading = [dueState, reviewState, checkState, threadState].some((state) => state.status === 'loading')
   const deferred = dueState.status === 'ready' && dueState.reviews.deferredReason === 'daily_limit'
   const firstUse = reviewsReady && threadState.status === 'ready' && !threads.length &&
-    !reviewCount && !otherChecks.length && !deferred
+    !reviewCount && !recoverable.length && !otherChecks.length && !deferred
 
   // 与「现在」共用优先级和时间估算。工作区会话必须经 openContent 打开。
   const plan = buildNowPlan({
@@ -638,7 +639,8 @@ export function TodayDeskPage() {
             <ul data-testid="today-due-list" className={LIST}>
               {due.map((item) => (
                 <li key={item.cardId}>
-                  <Link to={dueReviewPath(item.cardId)} state={reviewStart} className={ROW}>
+                  <Link to={dueReviewPath(item.cardId)} state={reviewStart} className={ROW}
+                    data-material-state={item.materialState}>
                     <span aria-hidden className={DOT} />
                     <span className="min-w-0 flex-1 space-y-1">
                       <span className="block font-medium">{item.unitTitle}</span>
@@ -646,7 +648,12 @@ export function TodayDeskPage() {
                         <span data-testid="today-due-coverage" data-coverage={item.coverage.status} className={`block ${META}`}>
                           {COVERAGE_LABELS[item.coverage.status]}
                         </span>
-                      ) : <span className={`block ${META}`}>{localDateLabel(item.dueAt)} 到期</span>}
+                      ) : (
+                        <span className={`block ${META}`}>
+                          {localDateLabel(item.dueAt)} 到期
+                          {item.materialState === 'retained_same_content' && ' · 资料已重新解析（内容一致），仍可作答'}
+                        </span>
+                      )}
                     </span>
                     <span className={META}>到期复查</span>
                     <Icon icon={ChevronRight} className="size-4 text-[var(--muted)]" iconClassName="size-3" />
@@ -656,6 +663,42 @@ export function TodayDeskPage() {
             </ul>
           )}
           <CheckList items={dueChecks} onOpen={openTodayCheck} testId="today-check-list" />
+          {recoverable.length > 0 && (
+            <div className="space-y-1 pt-2">
+              <h3 className={META}>资料重新解析后仅可回看</h3>
+              <ul data-testid="today-recoverable-list" className={LIST}>
+                {recoverable.map((item) => {
+                  const readingPath = item.canRead && item.documentId && item.learningUnitId
+                    ? `/read/${encodeURIComponent(item.documentId)}/${encodeURIComponent(item.learningUnitId)}`
+                    : null
+                  const statusLabel = item.canRead ? '仅可回看' : '不可回看'
+                  const body = (
+                    <>
+                      <span className="min-w-0 flex-1 space-y-1">
+                        <span className="block font-medium">{item.unitTitle}</span>
+                        <span className={`block ${META}`}>{item.message}</span>
+                      </span>
+                      <span data-testid="today-recoverable-status" data-reason={item.reason} className={META}>
+                        {statusLabel}
+                      </span>
+                      {readingPath && (
+                        <Icon icon={ChevronRight} className="size-4 text-[var(--muted)]" iconClassName="size-3" />
+                      )}
+                    </>
+                  )
+                  return (
+                    <li key={item.cardId} data-testid="today-recoverable-item" data-card-id={item.cardId}>
+                      {readingPath ? (
+                        <Link to={readingPath} className={ROW} title="回看旧版章节">{body}</Link>
+                      ) : (
+                        <div className={`${ROW} hover:bg-transparent`}>{body}</div>
+                      )}
+                    </li>
+                  )
+                })}
+              </ul>
+            </div>
+          )}
           {sessions.length > 0 && (
             <ul data-testid="today-review-list" className={LIST}>
               {sessions.map((session) => (
@@ -672,7 +715,7 @@ export function TodayDeskPage() {
             </ul>
           )}
           {deferred && <p className={META}>受每日复习上限限制，部分项目已延后。</p>}
-          {reviewsReady && !reviewCount && !deferred && (
+          {reviewsReady && !reviewCount && !recoverable.length && !deferred && (
             <p data-testid="today-review-empty" className={META}>今天暂时没有待复习项目。</p>
           )}
         </section>

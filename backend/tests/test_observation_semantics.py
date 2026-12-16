@@ -162,7 +162,7 @@ def test_performance_and_safe_metadata():
     assert body['result'] == 'correct'
     assert body['observation']['performanceResult'] == 'correct'
     assert body['observation']['criterionApplicable'] is True
-    assert set(body['observation']) == {'observationKind', 'instrumentSnapshotId', 'criterionApplicable', 'scorerRan', 'performanceResult', 'provenance', 'legacyReconstruction'}
+    assert set(body['observation']) == {'observationKind', 'instrumentSnapshotId', 'criterionApplicable', 'scorerRan', 'performanceResult', 'provenance', 'legacyReconstruction', 'hintState'}
     assert 'rubric' not in body['evaluation'] and 'expectedAnswers' not in body['evaluation']
 
 

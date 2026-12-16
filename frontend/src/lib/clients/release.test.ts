@@ -119,16 +119,19 @@ describe('release client（B0 只读投影）', () => {
       items: [{
         card_id: 'card-1', target_kind: 'unit', learning_unit_id: 'u1',
         objective_version_id: null, unit_title: '水的沸点',
-        due_at: '2026-01-02T00:00:00Z', coverage: null,
+        due_at: '2026-01-02T00:00:00Z', coverage: null, material_state: 'current',
       }],
       remaining_today: 1,
       deferred_reason: 'daily_limit',
+      recoverable: [],
     }))
     const reviews = await getTodayReviews({ limit: 5 })
     expect(reviews.items[0].unitTitle).toBe('水的沸点')
     expect(reviews.items[0]).toMatchObject({
       targetKind: 'unit', learningUnitId: 'u1', objectiveVersionId: null, coverage: null,
+      materialState: 'current',
     })
+    expect(reviews.recoverableItems).toEqual([])
     expect(reviews.remainingToday).toBe(1)
     expect(reviews.deferredReason).toBe('daily_limit')
     expect(transport.send).toHaveBeenCalledWith({
@@ -144,6 +147,7 @@ describe('release client（B0 只读投影）', () => {
         variant: { available: true, unavailable_reason: null, message: null },
         recall: { available: true, unavailable_reason: null, message: null },
       },
+      material_state: 'current', availability: 'answerable', recovery: null,
     }))
     const target = await getDueReviewTarget('card/1')
     expect(target).toEqual({
@@ -155,6 +159,7 @@ describe('release client（B0 只读投影）', () => {
         variant: { available: true, unavailableReason: null, message: null },
         recall: { available: true, unavailableReason: null, message: null },
       },
+      materialState: 'current', availability: 'answerable', recovery: null,
     })
     expect(transport.send).toHaveBeenLastCalledWith({
       method: 'GET', path: '/api/review/today/card%2F1',
@@ -173,9 +178,11 @@ describe('release client（B0 只读投影）', () => {
           coverageReasonCodes: ['material_set_source_revision_stale'],
           requiredDimensions: null,
         },
+        material_state: 'current',
       }],
       remaining_today: 1,
       deferred_reason: null,
+      recoverable: [],
     }))
     const reviews = await getTodayReviews({ limit: 5 })
     expect(reviews.items[0]).toMatchObject({
@@ -196,11 +203,63 @@ describe('release client（B0 只读投影）', () => {
         objective_version_id: null, unit_title: '水的沸点',
         due_at: '2026-01-02T00:00:00Z',
         coverage: { coverageStatus: 'passed', coverageReasonCodes: [] },
+        material_state: 'current',
       }],
       remaining_today: 1,
       deferred_reason: null,
+      recoverable: [],
     }))
     await expect(getTodayReviews({ limit: 5 })).rejects.toThrow(/coverageStatus/)
+  })
+
+  it('解码仅可回看的旧版到期项与到期卡的 view_only 恢复信息', async () => {
+    transport.send.mockResolvedValueOnce(respond(200, {
+      items: [],
+      remaining_today: 0,
+      deferred_reason: null,
+      recoverable: [{
+        card_id: 'card-old', target_kind: 'unit', learning_unit_id: 'u1',
+        objective_version_id: null, unit_title: '旧版章节',
+        due_at: '2026-01-02T00:00:00Z', document_id: 'doc-1',
+        content_revision_id: 'revision_old', can_read: true,
+        reason: 'MATERIAL_CONTENT_CHANGED',
+        message: '资料已重新解析，学习内容已变化；这张到期卡仅可回看旧版章节，不能继续作答。',
+      }],
+    }))
+    const reviews = await getTodayReviews({ limit: 5 })
+    expect(reviews.recoverableItems).toEqual([{
+      cardId: 'card-old', targetKind: 'unit', learningUnitId: 'u1',
+      objectiveVersionId: null, unitTitle: '旧版章节',
+      dueAt: '2026-01-02T00:00:00Z', documentId: 'doc-1',
+      contentRevisionId: 'revision_old', canRead: true,
+      reason: 'MATERIAL_CONTENT_CHANGED',
+      message: '资料已重新解析，学习内容已变化；这张到期卡仅可回看旧版章节，不能继续作答。',
+    }])
+
+    transport.send.mockResolvedValueOnce(respond(200, {
+      card_id: 'card-old', target_kind: 'unit', learning_unit_id: 'u1',
+      objective_version_id: null, unit_title: '旧版章节',
+      due_at: '2026-01-02T00:00:00Z', question: null,
+      selection_reason: null, no_question_reason: null,
+      preparation: {
+        variant: { available: false, unavailable_reason: 'SOURCE_SUPERSEDED', message: '仅可回看' },
+        recall: { available: false, unavailable_reason: 'SOURCE_SUPERSEDED', message: '仅可回看' },
+      },
+      material_state: 'current', availability: 'view_only',
+      recovery: {
+        reason: 'MATERIAL_CONTENT_CHANGED', message: '仅可回看',
+        document_id: 'doc-1', learning_unit_id: 'u1', content_revision_id: 'revision_old',
+        can_read: true,
+      },
+    }))
+    const target = await getDueReviewTarget('card-old')
+    expect(target.availability).toBe('view_only')
+    expect(target.recovery).toEqual({
+      reason: 'MATERIAL_CONTENT_CHANGED', message: '仅可回看',
+      documentId: 'doc-1', learningUnitId: 'u1', contentRevisionId: 'revision_old',
+      canRead: true,
+    })
+    expect(target.preparation.variant.unavailableReason).toBe('SOURCE_SUPERSEDED')
   })
 
   it('404 是可识别的「单元/线程不在了」，其它状态码保留后端文案', async () => {

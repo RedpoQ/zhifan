@@ -219,3 +219,24 @@ describe('review client', () => {
     expect(error).toMatchObject({ code: null, status: 422, message: '新的失败原因' })
   })
 })
+
+it('sends explicit hintUsed false when the caller does not provide a hint flag', async () => {
+  transport.send.mockResolvedValueOnce(
+    respond(200, {
+      status: 'applied',
+      response: {
+        id: 'response-1', sessionId: 'review-session-1', promptId: 'prompt-1',
+        body: '我的回答', selfAssessment: null, selfAssessmentSource: null,
+        sourceType: 'user_report', hintUsed: false, occurredAt: '2026-11-05T10:03:00+00:00',
+        observationId: null, createdAt: '2026-11-05T10:03:00+00:00', feedbacks: [],
+        verification: null, capabilityConclusion: null,
+      },
+    }),
+  )
+  await recordReviewResponse('review-session-1', { body: '我的回答', promptId: 'prompt-1' })
+  expect(transport.send).toHaveBeenCalledWith({
+    method: 'POST',
+    path: '/api/review-sessions/review-session-1/responses',
+    json: { body: '我的回答', promptId: 'prompt-1', hintUsed: false },
+  })
+})

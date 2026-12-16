@@ -18,7 +18,13 @@ Two deliberate boundaries:
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Sequence
 from typing import Any
+
+from app.models.answer_submission import (
+    EVIDENCE_HINT_DEPENDENCY,
+    HINT_DEPENDENCY_MISSING_POINT,
+)
 
 
 def insert_activity(
@@ -188,6 +194,29 @@ def get_external_learning_record(
     ).fetchone()
 
 
+def list_external_learning_records(
+    conn: sqlite3.Connection, *, limit: int
+) -> list[sqlite3.Row]:
+    """Newest reported external records first, with a caller-owned row window."""
+    return list(
+        conn.execute(
+            """
+            SELECT * FROM external_learning_records
+            ORDER BY reported_at DESC, rowid DESC
+            LIMIT ?;
+            """,
+            (limit,),
+        ).fetchall()
+    )
+
+
+def count_external_learning_records(conn: sqlite3.Connection) -> int:
+    row = conn.execute(
+        "SELECT COUNT(*) FROM external_learning_records;"
+    ).fetchone()
+    return int(row[0]) if row is not None else 0
+
+
 def find_external_record_by_dedupe_key(
     conn: sqlite3.Connection, dedupe_key: str
 ) -> sqlite3.Row | None:
@@ -214,19 +243,22 @@ def insert_learning_observation(
     request_fingerprint: str,
     supersedes_id: str | None,
     created_at: str,
+    hint_recorded: int = 0,
 ) -> None:
     conn.execute(
         """
         INSERT INTO learning_observations (
           id, activity_id, resource_kind, resource_id, source_type, method,
           hint_used, occurred_at, observed_revision, body, details_json,
-          dedupe_key, request_fingerprint, supersedes_id, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+          dedupe_key, request_fingerprint, supersedes_id, created_at,
+          hint_recorded
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
         """,
         (
             id, activity_id, resource_kind, resource_id, source_type, method,
             1 if hint_used else 0, occurred_at, observed_revision, body,
-            details_json, dedupe_key, request_fingerprint, supersedes_id, created_at,
+            details_json, dedupe_key, request_fingerprint, supersedes_id,
+            created_at, 1 if hint_recorded else 0,
         ),
     )
 
@@ -327,3 +359,244 @@ def list_legacy_attempt_refs(
         }
         for row in rows
     ]
+
+
+def attempt_support_facts(
+    conn: sqlite3.Connection, attempt_ids: Sequence[str]
+) -> dict[str, dict[str, Any]]:
+    """Read-only hint support facts an Attempt already committed.
+
+    ``requestFingerprint`` is the idempotency mapping's committed fingerprint and
+    ``hasHintDependency`` the same hint-dependency WeaknessItem probe Release
+    reads. Both are quoted, never decided, and no row is written.
+    """
+    ids = [str(item) for item in attempt_ids if item]
+    if not ids:
+        return {}
+    placeholders = ", ".join("?" for _ in ids)
+    rows = conn.execute(
+        f"""SELECT a.id AS attempt_id,
+                   i.request_fingerprint AS request_fingerprint,
+                   EXISTS (
+                       SELECT 1 FROM weakness_items w
+                       WHERE w.attempt_id = a.id
+                         AND (w.evidence_type = ?
+                              OR (w.evidence_type IS NULL AND w.missing_point = ?))
+                   ) AS has_hint_dependency
+            FROM answer_attempts a
+            LEFT JOIN answer_attempt_idempotency i ON i.attempt_id = a.id
+            WHERE a.id IN ({placeholders});
+        """,
+        (EVIDENCE_HINT_DEPENDENCY, HINT_DEPENDENCY_MISSING_POINT, *ids),
+    ).fetchall()
+    return {
+        str(row["attempt_id"]): {
+            "requestFingerprint": row["request_fingerprint"],
+            "hasHintDependency": bool(row["has_hint_dependency"]),
+        }
+        for row in rows
+    }
+
+
+def attempt_thread_links(
+    conn: sqlite3.Connection, attempt_ids: Sequence[str]
+) -> dict[str, dict[str, Any]]:
+    """Read-only study-thread links of Answer Attempts.
+
+    A challenge Attempt names its challenge in the payload the Answer owner wrote
+    with it; a practice-pack Attempt maps to its receipt through the committed
+    idempotency key (``pack:<key>``) and the same item id. Two different threads
+    for one Attempt cannot be proven, so the link stays ``ambiguous`` instead of
+    guessing one.
+    """
+    ids = [str(item) for item in attempt_ids if item]
+    if not ids:
+        return {}
+    placeholders = ", ".join("?" for _ in ids)
+    found: dict[str, list[tuple[str, str]]] = {}
+    challenge_rows = conn.execute(
+        f"""SELECT a.id AS attempt_id, c.thread_id AS thread_id
+            FROM answer_attempts a
+            JOIN study_thread_challenges c
+              ON c.id = json_extract(a.answer_payload_json, '$.challengeId')
+            WHERE a.id IN ({placeholders});
+        """,
+        ids,
+    ).fetchall()
+    for row in challenge_rows:
+        found.setdefault(str(row["attempt_id"]), []).append(
+            (str(row["thread_id"]), "study_thread_challenges")
+        )
+    pack_rows = conn.execute(
+        f"""SELECT i.attempt_id AS attempt_id, r.thread_id AS thread_id
+            FROM answer_attempt_idempotency i
+            JOIN answer_attempts a ON a.id = i.attempt_id
+            JOIN study_thread_receipts r
+              ON i.idempotency_key = 'pack:' || r.idempotency_key
+            WHERE i.attempt_id IN ({placeholders})
+              AND r.thread_id IS NOT NULL
+              AND json_extract(a.answer_payload_json, '$.source')
+                  = 'study_thread_practice_pack'
+              AND json_extract(r.result_json, '$.itemId')
+                  = json_extract(a.answer_payload_json, '$.itemId');
+        """,
+        ids,
+    ).fetchall()
+    for row in pack_rows:
+        found.setdefault(str(row["attempt_id"]), []).append(
+            (str(row["thread_id"]), "study_thread_receipts")
+        )
+    links: dict[str, dict[str, Any]] = {}
+    for attempt_id, pairs in found.items():
+        thread_ids = sorted({thread_id for thread_id, _ in pairs})
+        links[attempt_id] = {
+            "threadId": thread_ids[0] if len(thread_ids) == 1 else None,
+            "ambiguous": len(thread_ids) > 1,
+            "sources": sorted({source for _, source in pairs}),
+        }
+    return links
+
+
+def get_answer_attempt_locator(
+    conn: sqlite3.Connection, attempt_id: str
+) -> dict[str, Any] | None:
+    """The ownership identifiers an Attempt points at, for scope checks."""
+
+    row = conn.execute(
+        """
+        SELECT a.id AS attempt_id,
+               a.question_id AS question_id,
+               q.learning_unit_id AS learning_unit_id,
+               lu.document_id AS document_id,
+               lu.content_revision_id AS content_revision_id,
+               a.result AS result,
+               a.created_at AS occurred_at
+        FROM answer_attempts a
+        LEFT JOIN questions q ON q.id = a.question_id
+        LEFT JOIN learning_units lu ON lu.id = q.learning_unit_id
+        WHERE a.id = ?;
+        """,
+        (attempt_id,),
+    ).fetchone()
+    if row is None:
+        return None
+    return {
+        "attemptId": str(row["attempt_id"]),
+        "questionId": row["question_id"],
+        "learningUnitId": row["learning_unit_id"],
+        "documentId": row["document_id"],
+        "contentRevisionId": row["content_revision_id"],
+        "result": row["result"],
+        "occurredAt": row["occurred_at"],
+    }
+
+
+def _attempt_thread_condition(alias: str) -> str:
+    return f"""(
+        EXISTS (
+            SELECT 1 FROM study_thread_challenges c
+            WHERE c.id = json_extract({alias}.answer_payload_json, '$.challengeId')
+              AND c.thread_id = ?
+        )
+        OR EXISTS (
+            SELECT 1 FROM answer_attempt_idempotency i
+            JOIN study_thread_receipts r
+              ON i.idempotency_key = 'pack:' || r.idempotency_key
+            WHERE i.attempt_id = {alias}.id
+              AND r.thread_id = ?
+              AND json_extract({alias}.answer_payload_json, '$.source')
+                  = 'study_thread_practice_pack'
+              AND json_extract(r.result_json, '$.itemId')
+                  = json_extract({alias}.answer_payload_json, '$.itemId')
+        )
+    )"""
+
+
+def _like_pattern(value: str) -> str:
+    escaped = value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"%{escaped}%"
+
+
+def search_answer_attempt_refs(
+    conn: sqlite3.Connection,
+    *,
+    since: str | None = None,
+    until: str | None = None,
+    keyword: str | None = None,
+    thread_id: str | None = None,
+    document_id: str | None = None,
+    learning_unit_id: str | None = None,
+    content_revision_id: str | None = None,
+    limit: int = 10,
+    offset: int = 0,
+) -> tuple[list[dict[str, Any]], int]:
+    """Read-only Attempt references filtered by the stated history criteria.
+
+    Results are ordered newest first and paged by explicit ``limit``/``offset``;
+    the returned total is computed with the same filters so the caller can tell
+    "last page" from "no records". Only the question stem and the learner's own
+    answer are searched, never the question's standard answer or explanation.
+    """
+
+    clauses: list[str] = []
+    params: list[object] = []
+    if since is not None:
+        clauses.append("a.created_at >= ?")
+        params.append(since)
+    if until is not None:
+        clauses.append("a.created_at <= ?")
+        params.append(until)
+    if keyword is not None:
+        pattern = _like_pattern(keyword)
+        clauses.append(
+            "(q.stem LIKE ? ESCAPE '\\' OR a.user_answer LIKE ? ESCAPE '\\')"
+        )
+        params.extend((pattern, pattern))
+    if thread_id is not None:
+        clauses.append(_attempt_thread_condition("a"))
+        params.extend((thread_id, thread_id))
+    if document_id is not None:
+        clauses.append("lu.document_id = ?")
+        params.append(document_id)
+    if learning_unit_id is not None:
+        clauses.append("q.learning_unit_id = ?")
+        params.append(learning_unit_id)
+    if content_revision_id is not None:
+        clauses.append("lu.content_revision_id = ?")
+        params.append(content_revision_id)
+    where = "" if not clauses else " WHERE " + " AND ".join(clauses)
+    base = """
+        FROM answer_attempts a
+        JOIN questions q ON q.id = a.question_id
+        JOIN learning_units lu ON lu.id = q.learning_unit_id
+    """
+    total = conn.execute(
+        f"SELECT COUNT(*) {base}{where};", tuple(params)
+    ).fetchone()[0]
+    rows = conn.execute(
+        f"""
+        SELECT a.id AS attempt_id,
+               a.question_id AS question_id,
+               lu.document_id AS document_id,
+               q.learning_unit_id AS learning_unit_id,
+               lu.content_revision_id AS content_revision_id,
+               a.result AS result,
+               a.created_at AS occurred_at
+        {base}{where}
+        ORDER BY a.created_at DESC, a.id DESC
+        LIMIT ? OFFSET ?;
+        """,
+        (*params, limit, offset),
+    ).fetchall()
+    return [
+        {
+            "attemptId": str(row["attempt_id"]),
+            "questionId": str(row["question_id"]),
+            "documentId": str(row["document_id"]),
+            "learningUnitId": str(row["learning_unit_id"]),
+            "contentRevisionId": row["content_revision_id"],
+            "result": row["result"],
+            "occurredAt": row["occurred_at"],
+        }
+        for row in rows
+    ], int(total)

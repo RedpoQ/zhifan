@@ -547,6 +547,7 @@ describe('ReviewView 作答闭环', () => {
       promptId: 'prompt-1',
       body: ANSWER.body,
       sourceType: 'user_report',
+      hintUsed: false,
     })
     expect(
       (requests('POST', '/responses')[0].json as { dedupeKey: string }).dedupeKey,

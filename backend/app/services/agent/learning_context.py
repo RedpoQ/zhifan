@@ -4,9 +4,10 @@ What this module owns:
 
 * **which** learning context a run has, and how it is resolved. The client sends
   stable ids only (goal id, document id, learning unit id). It never sends text:
-  the material is read here, through the owner of reading
-  (``app.services.document_reading.read_learning_unit``) and the owner of goals
-  (``app.services.goal_intent_service``), so a client cannot inject a
+  the material is read here, through the bounded segment reader
+  (``app.services.document_query_service.read_unit``, which owns segmentation
+  over ``app.services.document_reading.read_learning_unit``) and the owner of
+  goals (``app.services.goal_intent_service``), so a client cannot inject a
   "material" the user did not select.
 * **the preview/send binding**. The preview a user sees and the text a run sends
   must be the same bytes. Every context therefore carries a stamp
@@ -23,10 +24,11 @@ What this module owns:
   ``STALE_CONTEXT``/``REVISION_CONFLICT``. See :func:`require_same_context`.
 * **how much** is sent. The excerpt bound is a stated character budget, not an
   invented token window: this adapter has no measured context limit for the
-  routed model. The material excerpt keeps its head; the study-thread artifact
-  note keeps its head **and** its tail (a draft's conclusion lives at its end)
-  and names the omitted character count in the middle. ``truncated`` says so, and
-  the prompt repeats it.
+  routed model. The material carries one bounded segment plus the outline and
+  unread range that name what was not sent; the study-thread artifact note keeps
+  its head **and** its tail (a draft's conclusion lives at its end) and names the
+  omitted character count in the middle. ``truncated`` says so, and the prompt
+  repeats it.
 * **the study thread** (Study Thread V1). When a run selects ``studyThreadId``
   the thread owner's bundle is read **once**, read-only, through
   ``app.services.agent.study_thread_source``; the projection carries the
@@ -47,7 +49,6 @@ or material).
 
 from __future__ import annotations
 
-import hashlib
 import json
 import sqlite3
 from collections.abc import Iterator, Mapping
@@ -58,14 +59,31 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from app.services import (
-    document_reading,
+    document_query_service,
+    document_reading as document_reading,
     goal_intent_service,
     note_service,
     review_session_service,
     study_thread_coach_review,
 )
 from app.services.agent import prompt as prompt_builder
+from app.services.agent import selection_context
+from app.services.agent.context_stamp import note_binding_from_context
 from app.services.agent import study_thread_source
+from app.services.agent.material_context import (
+    MATERIAL_STATUSES as MATERIAL_STATUSES,
+)
+from app.services.agent.material_context import (
+    MATERIAL_TRUNCATION_MARK as MATERIAL_TRUNCATION_MARK,
+)
+from app.services.agent.material_context import (
+    MAX_MATERIAL_CHARS as MAX_MATERIAL_CHARS,
+)
+from app.services.agent.material_context import (
+    MaterialContext,
+    MaterialOutlineSegment,
+    fingerprint,
+)
 
 
 from app.services.agent.learning_state_projection import (
@@ -107,6 +125,9 @@ from app.services.agent.learning_state_projection import (
 from app.services.agent.learning_state_projection import (
     resolve_learning_state as _resolve_learning_state,
 )
+from app.services.agent.global_learning_state import (
+    resolve_global_learning_state as _resolve_global_learning_state,
+)
 from app.services.agent.learning_state_projection import (
     unit_weaknesses as unit_weaknesses,
 )
@@ -124,10 +145,6 @@ from app.services.study_thread_common import StudyThreadError
 if TYPE_CHECKING:  # pragma: no cover - typing only; the import is local at runtime
     from app.services.agent.recall_projection import RecallProjection
 
-#: Honest character budget for the material excerpt. Not derived from any
-#: provider's context window: the routed model's limit is not known to this
-#: adapter, so the product states its own bound and tells the user it truncated.
-MAX_MATERIAL_CHARS = 1_200
 MAX_GOAL_DESCRIPTION_CHARS = 800
 #: Study thread budgets. The artifact body is one Markdown note: 2 400 characters is
 #: enough to critique a spoken-report draft and small enough to keep the prompt
@@ -153,9 +170,6 @@ MAX_RECALL_CHARS = 600
 #: vocabulary (bundle ``artifactNoteState`` / ``sourceState``) plus ``none``.
 THREAD_NOTE_STATES = frozenset({"ready", "missing", "deleted"})
 THREAD_SOURCE_STATES = frozenset({"none", "ready", "missing", "unlocatable"})
-#: Reading statuses whose text may be sent. ``PAGE_SCOPE`` is page/slide level.
-MATERIAL_STATUSES = frozenset({"RESOLVED", "PAGE_SCOPE"})
-MATERIAL_TRUNCATION_MARK = "…（节选到此为止）"
 GOAL_DESCRIPTION_TRUNCATION_MARK = "…（目标说明已截断）"
 #: The middle of a truncated artifact note: ``{omitted}`` is the exact character
 #: count the model cannot see, so "there is more" is never a vague claim.
@@ -222,39 +236,6 @@ class GoalContext:
             "lifecycleStatus": self.lifecycle_status,
             "description": self.description,
             "descriptionTruncated": self.description_truncated,
-        }
-
-
-@dataclass(frozen=True, slots=True)
-class MaterialContext:
-    """One explicitly selected learning unit, frozen at its content revision."""
-
-    document_id: str
-    learning_unit_id: str
-    content_revision_id: str | None
-    document_title: str
-    unit_title: str
-    excerpt: str
-    char_count: int
-    truncated: bool
-    unit_status: str
-    fingerprint: str = ""
-    limitations: tuple[str, ...] = ()
-
-    def to_wire(self) -> dict[str, object]:
-        return {
-            "documentId": self.document_id,
-            "learningUnitId": self.learning_unit_id,
-            "contentRevisionId": self.content_revision_id,
-            "documentTitle": self.document_title,
-            "unitTitle": self.unit_title,
-            "excerpt": self.excerpt,
-            "charCount": self.char_count,
-            "truncated": self.truncated,
-            "unitStatus": self.unit_status,
-            "fingerprint": self.fingerprint,
-            "limitChars": MAX_MATERIAL_CHARS,
-            "limitations": list(self.limitations),
         }
 
 
@@ -367,6 +348,7 @@ class ThreadContext:
     note: ThreadNote | None
     checkpoints: tuple[ThreadCheckpoint, ...]
     omitted_checkpoints: int
+    objective_version_id: str | None = None
     #: The thread's most recent saved answer, projected from the bundle's
     #: ``latestSubmission`` (#355). ``None`` is "this thread has no saved answer";
     #: a row that cannot be sent safely is carried as ``unavailable`` instead, so
@@ -384,6 +366,7 @@ class ThreadContext:
             "revision": self.revision,
             "updatedAt": self.updated_at,
             "conversationId": self.conversation_id,
+            "objectiveVersionId": self.objective_version_id,
             "title": self.title,
             "problemStatement": self.problem_statement,
             "checkpointSummary": self.checkpoint_summary,
@@ -423,14 +406,19 @@ class LearningContext:
     #: with "recall never ran". It is part of the model view, so the preview
     #: fingerprint covers the exact recall text.
     recall: RecallProjection | None = None
+    selection: selection_context.VerifiedSelection | None = None
 
     def __bool__(self) -> bool:
-        return self.goal is not None or self.material is not None or self.thread is not None
+        return any(
+            item is not None
+            for item in (self.goal, self.material, self.thread, self.selection)
+        )
 
     def to_wire(self) -> dict[str, object]:
         return {
             "goal": None if self.goal is None else self.goal.to_wire(),
             "material": None if self.material is None else self.material.to_wire(),
+            "selection": None if self.selection is None else self.selection.to_wire(),
             "thread": None if self.thread is None else self.thread.to_wire(),
             "learningState": self.learning_state,
             "recall": None if self.recall is None else self.recall.to_wire(),
@@ -461,6 +449,15 @@ class LearningContext:
             "materialFingerprint": (
                 None if self.material is None else self.material.fingerprint
             ),
+            "materialSegmentIndex": (
+                None if self.material is None else self.material.segment_index
+            ),
+            "materialSegmentCount": (
+                None if self.material is None else self.material.segment_count
+            ),
+            "materialReadingFingerprint": (
+                None if self.material is None else self.material.reading_fingerprint()
+            ),
             # The study thread's own identity: which thread the run continues,
             # which revision of it was previewed, and which artifact revision the
             # bounded excerpt came from. ``noteFingerprint`` is the digest of the
@@ -468,6 +465,9 @@ class LearningContext:
             # appended" cannot sneak past a preview that showed something else.
             "studyThreadId": None if self.thread is None else self.thread.id,
             "threadRevision": None if self.thread is None else self.thread.revision,
+            "objectiveVersionId": (
+                None if self.thread is None else self.thread.objective_version_id
+            ),
             "noteId": None if self.thread is None else self.thread.note_id,
             "noteRevision": (
                 None
@@ -493,6 +493,7 @@ class LearningContext:
                 if self.recall is None
                 else prompt_builder.recall_fingerprint(self.recall.to_wire())
             ),
+            **selection_context.stamp_fields(self.selection),
             "snapshotAt": self.snapshot_at,
         }
         if self.thread and self.thread.referenced_submission:
@@ -507,44 +508,11 @@ class LearningContext:
         return {
             "goal": None if self.goal is None else self.goal.to_wire(),
             "material": None if self.material is None else self.material.to_wire(),
+            "selection": None if self.selection is None else self.selection.to_wire(),
             "thread": None if self.thread is None else self.thread.to_wire(),
             "learningState": self.learning_state,
             "recall": None if self.recall is None else self.recall.to_wire(),
         }
-
-
-def fingerprint(text: str) -> str:
-    """Stable digest of exactly the bytes a preview showed."""
-
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
-
-
-def note_binding_from_context(
-    context: Mapping[str, object] | None,
-) -> tuple[str, int] | None:
-    """The server-verified ``(noteId, noteRevision)`` pair a run was sent with.
-
-    Reads only the frozen ``learningContext.stamp`` the run API wrote after
-    ``require_same_context``: the pair comes from the thread owner's binding, so
-    neither model arguments nor a client-supplied stamp can widen it. Returns
-    ``None`` when the run has no usable (live, versioned) note binding.
-    """
-
-    if not isinstance(context, Mapping):
-        return None
-    learning = context.get("learningContext")
-    if not isinstance(learning, Mapping):
-        return None
-    stamp = learning.get("stamp")
-    if not isinstance(stamp, Mapping):
-        return None
-    note_id = stamp.get("noteId")
-    revision = stamp.get("noteRevision")
-    if not isinstance(note_id, str) or not note_id.strip() or len(note_id) > 200:
-        return None
-    if isinstance(revision, bool) or not isinstance(revision, int) or revision < 1:
-        return None
-    return note_id.strip(), revision
 
 
 def resolve_learning_context(
@@ -559,6 +527,8 @@ def resolve_learning_context(
     submission_artifact_id: str | None = None,
     snapshot_at: str | None = None,
     include_thread_submission: bool = True,
+    global_scope: bool = False,
+    selection: Mapping[str, object] | None = None,
 ) -> LearningContext:
     """Resolve the context from stable ids only (nothing else is accepted).
 
@@ -572,20 +542,41 @@ def resolve_learning_context(
     thread's most recent saved answer travels with it (#355) unless the caller is
     a coach review (``include_thread_submission=False``) that sends its own
     precise submission block and must not have a second one compete with it.
+
+    ``global_scope`` is Today's unbound navigation: no goal, material or thread
+    is selected, and the context carries only the bounded global learning state
+    (``global_learning_state.resolve_global_learning_state``). It cannot be
+    combined with any selection id (409 before any write). The default (False)
+    with no ids keeps the historical "no learning context" answer.
     """
 
+    if global_scope and any(
+        value is not None
+        for value in (
+            goal_id,
+            document_id,
+            learning_unit_id,
+            study_thread_id,
+            note_id,
+            submission_observation_id,
+            submission_artifact_id,
+        )
+    ):
+        raise ContextScopeMismatch("全局学习范围不能同时选择目标、资料或线程。")
+    if global_scope and selection is not None:
+        raise ContextScopeMismatch("全局学习范围不能同时选择资料选段。")
     selected = submission_observation_id is not None or submission_artifact_id is not None
     if selected and not (study_thread_id and all(
         value and value.strip() for value in (submission_observation_id, submission_artifact_id)
     )):
         raise InvalidSubmissionSelection("请在当前学习线程中同时选择作答与题卡。")
+    as_of = snapshot_at or datetime.now(UTC).isoformat(timespec="seconds")
     with _typed_read_errors():
         thread = (
             None
             if study_thread_id is None
             else _resolve_thread(
-                study_thread_id,
-                db_path=db_path,
+                study_thread_id, db_path=db_path, now=as_of,
                 include_submission=include_thread_submission and not selected,
             )
         )
@@ -608,25 +599,36 @@ def resolve_learning_context(
             and (thread is None or thread.source_state == "ready")
         ):
             material = _resolve_material(document_id, learning_unit_id, db_path=db_path)
-        as_of = snapshot_at or datetime.now(UTC).isoformat(timespec="seconds")
-        learning_state = (
-            _resolve_learning_state(
+        verified = (
+            None
+            if selection is None
+            else selection_context.resolve_selection(selection, db_path=db_path)
+        )
+        if verified is not None:
+            selection_context.check_selection_scope(verified, thread=thread, material=material)
+        learning_state = None
+        if global_scope:
+            learning_state = _resolve_global_learning_state(
+                db_path=db_path, as_of=as_of
+            )
+        elif goal is not None or material is not None or thread is not None:
+            learning_state = _resolve_learning_state(
                 db_path=db_path,
                 goal=goal,
                 material=material,
                 thread=thread,
                 as_of=as_of,
             )
-            if goal is not None or material is not None or thread is not None
-            else None
-        )
     resolved = LearningContext(
         goal=goal,
         material=material,
         thread=thread,
         learning_state=learning_state,
         snapshot_at=as_of if learning_state is not None else None,
+        selection=verified,
     )
+    if verified is not None and goal is None and material is None and thread is None:
+        return resolved
     # The recall projection is the read-side selector of
     # `docs/architecture/LONGTERM_MEMORY_CONTRACT.md` §4: it runs **after** the
     # context is resolved and **before** anything is rendered, so a preview and a
@@ -642,7 +644,8 @@ def resolve_learning_context(
     )
 
 def _resolve_thread(
-    thread_id: str, *, db_path: Path | str, include_submission: bool = True
+    thread_id: str, *, db_path: Path | str, include_submission: bool = True,
+    now: str | None = None,
 ) -> ThreadContext:
     """Project the thread owner's read-only bundle into what a run may send.
 
@@ -667,7 +670,7 @@ def _resolve_thread(
       (``docs/architecture/STUDY_THREAD_AGENT_READ_CONTRACT.md``).
     """
 
-    bundle = study_thread_source.read_bundle(thread_id, db_path=db_path)
+    bundle = study_thread_source.read_bundle(thread_id, db_path=db_path, now=now)
     raw_thread = _as_mapping(bundle.get("thread")) or {}
     # The owner nests both binding states as ``{status, <object>}``; the object may
     # be absent when the binding is broken, which is why the status is read
@@ -710,6 +713,7 @@ def _resolve_thread(
     return ThreadContext(
         id=owner_thread_id,
         revision=_int_or_none(revision) or 0,
+        objective_version_id=_text(raw_thread.get("objectiveVersionId")),
         updated_at=_text(raw_thread.get("updatedAt")),
         conversation_id=_text(raw_thread.get("conversationId")),
         title=_text(raw_thread.get("title")),
@@ -1041,6 +1045,7 @@ def _typed_read_errors() -> Iterator[None]:
 _STRICT_STAMP_FIELDS = (
     "snapshotAt",
     "studyThreadId",
+    "objectiveVersionId",
     "noteId",
     "goalId",
     "goalIntentVersionNo",
@@ -1048,12 +1053,20 @@ _STRICT_STAMP_FIELDS = (
     "learningUnitId",
     "contentRevisionId",
     "materialFingerprint",
+    "materialSegmentIndex",
+    "materialSegmentCount",
+    "materialReadingFingerprint",
     # The recall set a preview showed (LONGTERM_MEMORY_CONTRACT §5.1). Same table,
     # no second comparison function: what was recalled is part of what the user
     # agreed to send.
     "recalledIds",
     "recallFingerprint",
     "submissionFingerprint",
+    "selectionFingerprint",
+    "selectionDocumentId",
+    "selectionLearningUnitId",
+    "selectionRevisionId",
+    "selectionBlockId",
 )
 #: The thread's own mutable content: the thread owner auto-saves the artifact
 #: note and bumps the thread revision on every checkpoint. Forward-only advances
@@ -1206,32 +1219,51 @@ def _resolve_material(
     document_id: str, learning_unit_id: str, *, db_path: Path | str
 ) -> MaterialContext:
     try:
-        reading = document_reading.read_learning_unit(
-            document_id, learning_unit_id, db_path=db_path
+        reading = document_query_service.read_unit(
+            document_id,
+            learning_unit_id,
+            db_path=db_path,
+            char_budget=MAX_MATERIAL_CHARS,
+            segment=1,
         )
     except LookupError as exc:
         raise ContextNotFound("选择的学习单元或资料不存在。") from exc
     status = str(reading.get("status") or "UNLOCATABLE")
-    blocks = reading.get("blocks") or []
-    text = "\n\n".join(
-        str(block.get("text") or "")
-        for block in blocks
-        if isinstance(block, Mapping)
-    ).strip()
+    segment = reading.get("segment")
+    text = (
+        str(segment.get("text") or "")
+        if isinstance(segment, Mapping)
+        else ""
+    )
     # ``RESOLVED`` is exact character location; ``PAGE_SCOPE`` (PDF/PPTX) is the
     # page/slide the unit covers, which the reader already annotates with its
     # limitations. Both are usable material - the limitation travels into the
     # prompt and the preview instead of silently blocking the main document
     # formats. ``UNLOCATABLE`` has no trustworthy text and is refused.
-    if status not in MATERIAL_STATUSES or not text:
+    if status not in MATERIAL_STATUSES or not text or not isinstance(segment, Mapping):
         raise ContextUnavailable(
             "选择的学习单元正文暂时无法定位，本次请求没有发送。请改用其他单元或先重新解析资料。",
             detail={"status": status},
         )
-    excerpt = text[:MAX_MATERIAL_CHARS]
-    truncated = len(text) > MAX_MATERIAL_CHARS
-    if truncated:
-        excerpt = excerpt + MATERIAL_TRUNCATION_MARK
+    raw_outline = reading.get("outline") or []
+    outline = tuple(
+        MaterialOutlineSegment.from_wire(item)
+        for item in raw_outline
+        if isinstance(item, Mapping)
+    )
+    segment_index = int(segment.get("index") or 1)
+    segment_count = int(reading.get("segmentCount") or len(outline) or 1)
+    segment_char_start = int(segment.get("charStart") or 0)
+    segment_char_end = int(segment.get("charEnd") or segment_char_start + len(text))
+    next_segment_raw = reading.get("nextSegment")
+    next_segment = (
+        next_segment_raw
+        if isinstance(next_segment_raw, int) and not isinstance(next_segment_raw, bool)
+        else None
+    )
+    total_chars = outline[-1].char_end if outline else segment_char_end
+    excerpt = text
+    truncated = next_segment is not None
     limitations = tuple(
         str(item) for item in (reading.get("limitations") or []) if isinstance(item, str)
     )
@@ -1247,6 +1279,13 @@ def _resolve_material(
         unit_status=status,
         fingerprint=fingerprint(excerpt),
         limitations=limitations,
+        segment_index=segment_index,
+        segment_count=segment_count,
+        segment_char_start=segment_char_start,
+        segment_char_end=segment_char_end,
+        total_chars=total_chars,
+        next_segment=next_segment,
+        outline=outline,
     )
 
 
@@ -1277,6 +1316,7 @@ __all__ = [
     "GoalContext",
     "LearningContext",
     "MaterialContext",
+    "MaterialOutlineSegment",
     "ThreadCheckpoint",
     "ThreadContext",
     "ThreadNote",

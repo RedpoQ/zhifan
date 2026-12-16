@@ -145,7 +145,7 @@ describe('TodayDeskPage (S1 + S2)', () => {
     listReviewSessionsMock.mockResolvedValue([])
     listTodayChecksMock.mockResolvedValue([])
     getTodayReviewsMock.mockResolvedValue({
-      items: [], remainingToday: 0, deferredReason: null,
+      items: [], remainingToday: 0, deferredReason: null, recoverableItems: [],
     })
     listStudyThreadsMock.mockResolvedValue({ threads: [], nextCursor: null })
     // 允许"立即拆章"的一侧：这些用例描述的是前端一步进入第 1 章的能力。
@@ -370,11 +370,12 @@ describe('TodayDeskPage (S1 + S2)', () => {
         {
           cardId: 'card-1', targetKind: 'unit', learningUnitId: 'u1',
           objectiveVersionId: null, unitTitle: '水的沸点',
-          dueAt: '2026-01-02T00:00:00Z', coverage: null,
+          dueAt: '2026-01-02T00:00:00Z', coverage: null, materialState: 'current',
         },
       ],
       remainingToday: 1,
       deferredReason: 'daily_limit',
+      recoverableItems: [],
     })
 
     renderTodayDesk()
@@ -410,8 +411,9 @@ describe('TodayDeskPage (S1 + S2)', () => {
       items: ['card:3', 'card:4'].map((cardId) => ({
         cardId, targetKind: 'unit', learningUnitId: cardId, objectiveVersionId: null,
         unitTitle: '复习 ' + cardId, dueAt: '2026-01-02T00:00:00Z', coverage: null,
+        materialState: 'current',
       })),
-      remainingToday: 2, deferredReason: null,
+      remainingToday: 2, deferredReason: null, recoverableItems: [],
     })
     renderTodayDesk()
 
@@ -450,16 +452,18 @@ describe('TodayDeskPage (S1 + S2)', () => {
           objectiveVersionId: 'ov-1', unitTitle: '回忆三个必要条件',
           dueAt: '2026-01-02T00:00:00Z',
           coverage: { status: 'unknown', reasonCodes: ['material_set_source_revision_stale'] },
+          materialState: 'current',
         },
         {
           cardId: 'release:objective:ov-2', targetKind: 'objective', learningUnitId: null,
           objectiveVersionId: 'ov-2', unitTitle: '写出定义域',
           dueAt: '2026-01-02T00:00:00Z',
           coverage: { status: 'observed', reasonCodes: [] },
+          materialState: 'current',
         },
       ],
       remainingToday: 2,
-      deferredReason: null,
+      deferredReason: null, recoverableItems: [],
     })
 
     renderTodayDesk()
@@ -675,5 +679,72 @@ describe('TodayDeskPage (S1 + S2)', () => {
     expect(await screen.findByText('想先弄懂什么？')).toBeInTheDocument()
     expect(listTodayChecksMock).toHaveBeenCalledTimes(2)
     expect(getTodayReviewsMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows a reprocessed due card as view-only recovery with a link to the retained reading', async () => {
+    getTodayReviewsMock.mockResolvedValue({
+      items: [],
+      remainingToday: 0,
+      deferredReason: null,
+      recoverableItems: [{
+        cardId: 'card-old', targetKind: 'unit', learningUnitId: 'u1',
+        objectiveVersionId: null, unitTitle: '旧版章节',
+        dueAt: '2026-01-02T00:00:00Z', documentId: 'doc-1',
+        contentRevisionId: 'revision_old', canRead: true,
+        reason: 'MATERIAL_CONTENT_CHANGED',
+        message: '资料已重新解析，学习内容已变化；这张到期卡仅可回看旧版章节，不能继续作答。',
+      }],
+    })
+    renderTodayDesk()
+
+    const recoverable = await screen.findByTestId('today-recoverable-list')
+    const row = within(recoverable).getByTestId('today-recoverable-item')
+    expect(within(row).getByRole('link')).toHaveAttribute('href', '/read/doc-1/u1')
+    expect(within(row).getByTestId('today-recoverable-status')).toHaveTextContent('仅可回看')
+    expect(within(row).getByText('旧版章节')).toBeInTheDocument()
+    expect(within(row).getByText(/仅可回看旧版章节/)).toBeInTheDocument()
+    expect(screen.queryByTestId('today-review-empty')).not.toBeInTheDocument()
+  })
+
+  it('keeps a same-content reprocessed due card answerable and says why it remains', async () => {
+    getTodayReviewsMock.mockResolvedValue({
+      items: [{
+        cardId: 'card-1', targetKind: 'unit', learningUnitId: 'u1',
+        objectiveVersionId: null, unitTitle: '水的沸点',
+        dueAt: '2026-01-02T00:00:00Z', coverage: null,
+        materialState: 'retained_same_content',
+      }],
+      remainingToday: 1,
+      deferredReason: null,
+      recoverableItems: [],
+    })
+    renderTodayDesk()
+
+    const dueList = await screen.findByTestId('today-due-list')
+    const link = within(dueList).getByRole('link')
+    expect(link).toHaveAttribute('href', '/review/due/card-1')
+    expect(link).toHaveAttribute('data-material-state', 'retained_same_content')
+    expect(link).toHaveTextContent('资料已重新解析（内容一致），仍可作答')
+  })
+
+  it('keeps an unreadable retained card explicit without rendering a dead reading link', async () => {
+    getTodayReviewsMock.mockResolvedValue({
+      items: [],
+      remainingToday: 0,
+      deferredReason: null,
+      recoverableItems: [{
+        cardId: 'card-old', targetKind: 'unit', learningUnitId: 'u1',
+        objectiveVersionId: null, unitTitle: '旧版章节',
+        dueAt: '2026-01-02T00:00:00Z', documentId: 'doc-1',
+        contentRevisionId: 'revision_old', canRead: false,
+        reason: 'SOURCE_NOT_READABLE',
+        message: '资料已重新解析，旧版正文已不可读；这张到期卡保留记录，但无法作答或回看。',
+      }],
+    })
+    renderTodayDesk()
+
+    const row = await screen.findByTestId('today-recoverable-item')
+    expect(within(row).queryByRole('link')).not.toBeInTheDocument()
+    expect(within(row).getByTestId('today-recoverable-status')).toHaveTextContent('不可回看')
   })
 })

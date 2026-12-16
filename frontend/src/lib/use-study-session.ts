@@ -500,9 +500,17 @@ export function useStudySession({
     setWeaknessError(null)
 
     try {
-      const result = action === 'skip'
-        ? await submitAnswerRequest(currentQuestion.id, '', undefined, 'skip', idempotencyKey)
-        : await submitAnswerRequest(currentQuestion.id, normalizedAnswer, payload, undefined, idempotencyKey)
+      const result = showHint
+        ? action === 'skip'
+          ? await submitAnswerRequest(
+              currentQuestion.id, '', undefined, 'skip', idempotencyKey, undefined, true,
+            )
+          : await submitAnswerRequest(
+              currentQuestion.id, normalizedAnswer, payload, undefined, idempotencyKey, undefined, true,
+            )
+        : action === 'skip'
+          ? await submitAnswerRequest(currentQuestion.id, '', undefined, 'skip', idempotencyKey)
+          : await submitAnswerRequest(currentQuestion.id, normalizedAnswer, payload, undefined, idempotencyKey)
       if (!isCurrentSubmitRequest()) return
       // The intent ends when its result reaches the learner, not when the
       // response arrives. A superseded submission returns above: it never

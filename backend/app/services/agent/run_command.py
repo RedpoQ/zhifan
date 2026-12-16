@@ -67,6 +67,7 @@ def start_conversation_run(
     profile_id: str | None = None,
     learning: LearningContext | None = None,
     thread: ThreadContext | None = None,
+    global_scope: bool = False,
     extra_context: Mapping[str, object] | None = None,
     user_refs: Sequence[Mapping[str, object]] = (),
     unique_ref: MessageRefKey | None = None,
@@ -171,6 +172,7 @@ def start_conversation_run(
         authorized_material=_authorized_material(learning),
         authorized_thread_id=None if thread is None else thread.id,
         authorized_thread_revision=None if thread is None else thread.revision,
+        authorized_global_scope=global_scope,
         user_message=user_message,
         unique_ref=unique_ref,
     )
