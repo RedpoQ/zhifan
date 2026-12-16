@@ -1,16 +1,23 @@
 /**
- * 只读 Markdown 文本渲染：标题、段落、列表、表格、代码块与行内加粗/行内代码。
+ * 只读 Markdown 文本渲染：标题、段落、列表、表格、代码块、行内加粗/行内代码
+ * 与本地安全数学公式。
  *
  * 安全约定与 OpenUI `MarkdownBlock` 一致：全部经 React 文本节点渲染，没有
- * `dangerouslySetInnerHTML`，不解析 HTML、链接或数学公式，也不新增解析依赖。
+ * `dangerouslySetInnerHTML`，不解析 HTML、链接或外部数学排版依赖，也不发起网络请求。
  * 因此模型写的 `http://…`、`<script>` 只会显示为文本，不会执行或变成可点击链接。
  *
- * 解析器要逐片接收流式输出：未闭合的代码围栏、表格、列表或行内标记只按现有
+ * 数学公式只接受 `$…$`、`$$…$$`、`\(…\)`、`\[…\]` 内可由本地解析器确认安全的子集；
+ * 未闭合、货币符号或解析失败的公式原样保留原文，代码块与行内代码里的符号保持不变。
+ *
+ * 解析器要逐片接收流式输出：未闭合的代码围栏、表格、列表、行内标记或公式只按现有
  * 文本降级显示，不丢弃任何已到达的字符；代码块只插入高亮 span，不改变原字符，
  * 复制出来的缩进与换行与输入一致。
  */
 
 import type { ReactNode } from 'react'
+
+import { parseMathFormula, type MathNode } from './math-formula'
+import { MathFormula } from './math-formula-view'
 
 type HeadingLevel = 1 | 2 | 3 | 4 | 5 | 6
 type TextAlign = 'left' | 'center' | 'right'
@@ -20,6 +27,7 @@ type MarkdownBlock =
   | { kind: 'paragraph'; lines: string[] }
   | { kind: 'list'; ordered: boolean; items: string[] }
   | { kind: 'code'; language: string; code: string }
+  | { kind: 'math'; source: string; node: MathNode }
   | {
       kind: 'table'
       header: string[]
@@ -47,8 +55,11 @@ const HEADING_PATTERN = /^\s{0,3}(#{1,6})\s+(.+?)\s*$/
 const FENCE_OPEN_PATTERN = /^\s{0,3}(`{3,}|~{3,})([^`]*)$/
 const FENCE_CLOSE_PATTERN = /^\s{0,3}(`{3,}|~{3,})\s*$/
 const TABLE_DELIMITER_CELL_PATTERN = /^:?-{3,}:?$/
-const INLINE_PATTERN = /\*\*([^*\n]+)\*\*|`([^`\n]+)`/g
 const HEADING_LEVELS: readonly HeadingLevel[] = [1, 2, 3, 4, 5, 6]
+const MATH_BLOCK_DELIMITERS: readonly { open: string; close: string }[] = [
+  { open: '$$', close: '$$' },
+  { open: '\\[', close: '\\]' },
+]
 
 const HEADING_CLASS: Record<HeadingLevel, string> = {
   1: 'text-doc-h1 font-semibold text-[var(--ink)]',
@@ -230,6 +241,50 @@ function isTableDelimiterRow(cells: string[]): boolean {
   return cells.length > 0 && cells.every((cell) => TABLE_DELIMITER_CELL_PATTERN.test(cell))
 }
 
+interface MathBlockMatch {
+  lines: string[]
+  source: string
+  node: MathNode | null
+  nextIndex: number
+}
+
+function mathBlockAt(lines: string[], index: number): MathBlockMatch | null {
+  const line = lines[index]
+  const trimmedStart = line.trimStart()
+  for (const { open, close } of MATH_BLOCK_DELIMITERS) {
+    if (!trimmedStart.startsWith(open)) continue
+    const afterOpen = trimmedStart.slice(open.length)
+    const trimmedRest = afterOpen.trimEnd()
+    if (trimmedRest.endsWith(close)) {
+      const source = trimmedRest.slice(0, trimmedRest.length - close.length)
+      if (!source.trim() || source.includes(close)) return null
+      return { lines: [line], source, node: parseMathFormula(source), nextIndex: index + 1 }
+    }
+    if (afterOpen.includes(close)) return null
+    let closingIndex = -1
+    for (let candidate = index + 1; candidate < lines.length; candidate += 1) {
+      if (lines[candidate].trimEnd().endsWith(close)) {
+        closingIndex = candidate
+        break
+      }
+    }
+    if (closingIndex === -1) return null
+    const closingLine = lines[closingIndex].trimEnd()
+    const beforeClose = closingLine.slice(0, closingLine.length - close.length)
+    const source = [afterOpen, ...lines.slice(index + 1, closingIndex), beforeClose]
+      .join('\n')
+      .trim()
+    if (!source) return null
+    return {
+      lines: lines.slice(index, closingIndex + 1),
+      source,
+      node: parseMathFormula(source),
+      nextIndex: closingIndex + 1,
+    }
+  }
+  return null
+}
+
 function parseBlocks(text: string): MarkdownBlock[] {
   const blocks: MarkdownBlock[] = []
   const lines = text.split(/\r?\n/)
@@ -265,6 +320,18 @@ function parseBlocks(text: string): MarkdownBlock[] {
         index += 1
       }
       blocks.push({ kind: 'code', language, code: codeLines.join('\n') })
+      continue
+    }
+
+    const mathBlock = mathBlockAt(lines, index)
+    if (mathBlock) {
+      flushParagraph()
+      if (mathBlock.node) {
+        blocks.push({ kind: 'math', source: mathBlock.source, node: mathBlock.node })
+      } else {
+        blocks.push({ kind: 'paragraph', lines: mathBlock.lines })
+      }
+      index = mathBlock.nextIndex
       continue
     }
 
@@ -423,32 +490,146 @@ function tokenizeCode(code: string, profile: LanguageProfile): SyntaxToken[] {
   return tokens
 }
 
+type InlineMathMatch =
+  | { kind: 'math'; node: MathNode; source: string; nextIndex: number }
+  | { kind: 'invalid'; literal: string; nextIndex: number }
+
+function findUnescapedClosing(text: string, from: number, delimiter: string): number {
+  let index = from
+  while (index < text.length) {
+    if (text.startsWith(delimiter, index)) return index
+    const char = text[index]
+    if (char === '\n') return -1
+    if (char === '\\') {
+      index += 2
+      continue
+    }
+    index += 1
+  }
+  return -1
+}
+
+function readInlineMath(text: string, index: number): InlineMathMatch | null {
+  const configurations: readonly { open: string; close: string; singleDollar: boolean }[] = [
+    { open: '$$', close: '$$', singleDollar: false },
+    { open: '\\(', close: '\\)', singleDollar: false },
+    { open: '\\[', close: '\\]', singleDollar: false },
+    { open: '$', close: '$', singleDollar: true },
+  ]
+  for (const config of configurations) {
+    if (!text.startsWith(config.open, index)) continue
+    if (config.singleDollar && text.startsWith('$$', index)) continue
+    const contentStart = index + config.open.length
+    const contentEnd = findUnescapedClosing(text, contentStart, config.close)
+    if (contentEnd === -1) return null
+    const content = text.slice(contentStart, contentEnd)
+    if (!content.trim()) return null
+    if (config.singleDollar) {
+      const firstChar = text[contentStart]
+      const lastChar = text[contentEnd - 1]
+      const charAfter = text[contentEnd + 1]
+      if (firstChar === undefined || lastChar === undefined) return null
+      if (/\s/.test(firstChar) || /\s/.test(lastChar)) return null
+      if (charAfter !== undefined && /[0-9]/.test(charAfter)) return null
+    }
+    const nextIndex = contentEnd + config.close.length
+    const node = parseMathFormula(content)
+    if (!node) {
+      return { kind: 'invalid', literal: text.slice(index, nextIndex), nextIndex }
+    }
+    return { kind: 'math', node, source: content, nextIndex }
+  }
+  return null
+}
+
+function findCodeSpanEnd(text: string, start: number): number {
+  let index = start + 1
+  while (index < text.length) {
+    const char = text[index]
+    if (char === '\n') return -1
+    if (char === '`') return index
+    index += 1
+  }
+  return -1
+}
+
+function findStrongEnd(text: string, start: number): number {
+  const end = text.indexOf('**', start)
+  if (end === -1) return -1
+  const content = text.slice(start, end)
+  if (content.length === 0 || content.includes('*') || content.includes('\n')) return -1
+  return end
+}
+
 function renderInline(text: string, keyPrefix: string): ReactNode[] {
   const nodes: ReactNode[] = []
-  const pattern = new RegExp(INLINE_PATTERN.source, 'g')
-  let lastIndex = 0
-  let match: RegExpExecArray | null
-  while ((match = pattern.exec(text)) !== null) {
-    if (match.index > lastIndex) nodes.push(text.slice(lastIndex, match.index))
-    if (match[1] !== undefined) {
-      nodes.push(
-        <strong key={`${keyPrefix}-strong-${match.index}`} className="font-semibold">
-          {renderInline(match[1], `${keyPrefix}-strong-${match.index}`)}
-        </strong>,
-      )
-    } else if (match[2] !== undefined) {
-      nodes.push(
-        <code
-          key={`${keyPrefix}-code-${match.index}`}
-          className="rounded bg-[var(--surface-soft)] px-1 py-0.5 font-mono text-[0.92em] text-[var(--ink)]"
-        >
-          {match[2]}
-        </code>,
-      )
-    }
-    lastIndex = match.index + match[0].length
+  const pushText = (value: string) => {
+    if (!value) return
+    const last = nodes[nodes.length - 1]
+    if (typeof last === 'string') nodes[nodes.length - 1] = last + value
+    else nodes.push(value)
   }
-  if (lastIndex < text.length) nodes.push(text.slice(lastIndex))
+  let index = 0
+  let plainStart = 0
+  const flushPlain = (end: number) => {
+    if (end > plainStart) pushText(text.slice(plainStart, end))
+    plainStart = end
+  }
+  while (index < text.length) {
+    const char = text[index]
+    if (char === '`') {
+      const close = findCodeSpanEnd(text, index)
+      if (close !== -1) {
+        flushPlain(index)
+        nodes.push(
+          <code
+            key={`${keyPrefix}-code-${index}`}
+            className="rounded bg-[var(--surface-soft)] px-1 py-0.5 font-mono text-[0.92em] text-[var(--ink)]"
+          >
+            {text.slice(index + 1, close)}
+          </code>,
+        )
+        index = close + 1
+        plainStart = index
+        continue
+      }
+    }
+    if (text.startsWith('**', index)) {
+      const close = findStrongEnd(text, index + 2)
+      if (close !== -1) {
+        flushPlain(index)
+        nodes.push(
+          <strong key={`${keyPrefix}-strong-${index}`} className="font-semibold">
+            {renderInline(text.slice(index + 2, close), `${keyPrefix}-strong-${index}`)}
+          </strong>,
+        )
+        index = close + 2
+        plainStart = index
+        continue
+      }
+    }
+    const math = readInlineMath(text, index)
+    if (math) {
+      flushPlain(index)
+      if (math.kind === 'math') {
+        nodes.push(
+          <MathFormula
+            key={`${keyPrefix}-math-${index}`}
+            node={math.node}
+            source={math.source}
+            display={false}
+          />,
+        )
+      } else {
+        pushText(math.literal)
+      }
+      index = math.nextIndex
+      plainStart = index
+      continue
+    }
+    index += 1
+  }
+  flushPlain(text.length)
   return nodes
 }
 
@@ -555,6 +736,9 @@ export function MarkdownText({
         if (block.kind === 'heading') return renderHeading(block, index)
         if (block.kind === 'code') return renderCodeBlock(block, index)
         if (block.kind === 'table') return renderTable(block, index)
+        if (block.kind === 'math') {
+          return <MathFormula key={index} node={block.node} source={block.source} display />
+        }
         if (block.kind === 'list') {
           const ListTag = block.ordered ? 'ol' : 'ul'
           return (
