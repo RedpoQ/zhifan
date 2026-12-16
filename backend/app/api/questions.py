@@ -357,6 +357,7 @@ class DueReviewRecovery(BaseModel):
     document_id: str | None
     learning_unit_id: str | None
     content_revision_id: str | None
+    can_read: bool
 
 
 class DueReviewTargetResponse(BaseModel):
@@ -409,12 +410,7 @@ def _due_review_question_item(row: object) -> DueReviewQuestionItem:
 def get_due_review_target(card_id: str) -> DueReviewTargetResponse:
     card = release_projection_service.read_due_review_card(card_id)
     if card is None:
-        queue = release_projection_service.read_today_reviews(
-            limit=release_projection_service.DAILY_REVIEW_LIMIT
-        )
-        recovery = next(
-            (item for item in queue.recoverable if item.card_id == card_id), None
-        )
+        recovery = release_projection_service.read_recoverable_review_card(card_id)
         if recovery is not None:
             return DueReviewTargetResponse(
                 card_id=recovery.card_id,
@@ -437,6 +433,7 @@ def get_due_review_target(card_id: str) -> DueReviewTargetResponse:
                     document_id=recovery.document_id,
                     learning_unit_id=recovery.learning_unit_id,
                     content_revision_id=recovery.content_revision_id,
+                    can_read=recovery.can_read,
                 ),
             )
         raise HTTPException(

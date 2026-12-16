@@ -92,6 +92,7 @@ export type DueReviewRecovery = {
   documentId: string | null
   learningUnitId: string | null
   contentRevisionId: string | null
+  canRead: boolean
 }
 
 export type DueReviewSelectionReason = 'unseen' | 'retry' | 'redo' | 'transfer'
@@ -342,6 +343,7 @@ function decodeDueReviewRecovery(input: unknown, path: string): DueReviewRecover
     documentId: readNullableString(row, 'document_id', path),
     learningUnitId: readNullableString(row, 'learning_unit_id', path),
     contentRevisionId: readNullableString(row, 'content_revision_id', path),
+    canRead: readBoolean(row, 'can_read', path),
   }
 }
 

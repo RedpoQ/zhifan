@@ -365,7 +365,9 @@ function DueReviewCard({ cardId }: { cardId: string }) {
         <section data-testid="due-review-phase" data-phase="view_only" className={`${REVIEW_SURFACE} space-y-3`}>
           <h2 className={CARD_TITLE}>{phase.target.unitTitle}</h2>
           <p data-testid="due-review-view-only" className="text-sm text-[var(--secondary)]">
-            资料已重新解析，这张到期任务仅可回看，不能继续作答。
+            {phase.target.recovery && !phase.target.recovery.canRead
+              ? '资料已重新解析，这张到期任务保留记录，但无法作答或回看。'
+              : '资料已重新解析，这张到期任务仅可回看，不能继续作答。'}
           </p>
           {phase.target.recovery && (
             <p data-testid="due-review-view-only-reason" data-reason={phase.target.recovery.reason}
@@ -373,7 +375,7 @@ function DueReviewCard({ cardId }: { cardId: string }) {
               {phase.target.recovery.message}
             </p>
           )}
-          {phase.target.recovery?.documentId && phase.target.recovery.learningUnitId && (
+          {phase.target.recovery?.canRead && phase.target.recovery.documentId && phase.target.recovery.learningUnitId && (
             <Button asChild variant="primary" className="min-h-9 text-[length:var(--text-detail)] font-medium">
               <Link
                 to={`/read/${encodeURIComponent(phase.target.recovery.documentId)}/${encodeURIComponent(phase.target.recovery.learningUnitId)}`}

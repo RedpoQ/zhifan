@@ -407,6 +407,7 @@ describe('DueReviewPage', () => {
         documentId: 'doc-1',
         learningUnitId: 'u1',
         contentRevisionId: 'revision_old',
+        canRead: true,
       },
       preparation: {
         variant: {
@@ -428,6 +429,43 @@ describe('DueReviewPage', () => {
     expect(screen.queryByTestId('due-review-answer-area')).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '提交答案' })).not.toBeInTheDocument()
     expect(getQueueMock).not.toHaveBeenCalled()
+  })
+
+  it('keeps an unreadable retained card explicit and renders no dead reading link', async () => {
+    getTargetMock.mockResolvedValueOnce(target({
+      availability: 'view_only',
+      question: null,
+      selectionReason: null,
+      noQuestionReason: null,
+      materialState: 'current',
+      recovery: {
+        reason: 'SOURCE_NOT_READABLE',
+        message: '资料已重新解析，旧版正文已不可读；这张到期卡保留记录，但无法作答或回看。',
+        documentId: 'doc-1',
+        learningUnitId: 'u1',
+        contentRevisionId: 'revision_old',
+        canRead: false,
+      },
+      preparation: {
+        variant: {
+          available: false, unavailableReason: 'SOURCE_SUPERSEDED',
+          message: '资料已重新解析，旧版正文已不可读；这张到期卡保留记录，但无法作答或回看。',
+        },
+        recall: {
+          available: false, unavailableReason: 'SOURCE_SUPERSEDED',
+          message: '资料已重新解析，旧版正文已不可读；这张到期卡保留记录，但无法作答或回看。',
+        },
+      },
+    }))
+    renderPage()
+
+    await waitFor(() => expect(screen.getByTestId('due-review-phase')).toHaveAttribute('data-phase', 'view_only'))
+    expect(screen.getByTestId('due-review-view-only')).toHaveTextContent('无法作答或回看')
+    expect(screen.getByTestId('due-review-view-only')).not.toHaveTextContent('仅可回看')
+    expect(screen.getByTestId('due-review-view-only-reason')).toHaveTextContent('无法作答或回看')
+    expect(screen.queryByTestId('due-review-old-reading')).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: '回看旧版章节' })).not.toBeInTheDocument()
+    expect(screen.queryByTestId('due-review-answer-area')).not.toBeInTheDocument()
   })
 
   it('says a same-content reprocessed card is still answerable while showing the original task', async () => {

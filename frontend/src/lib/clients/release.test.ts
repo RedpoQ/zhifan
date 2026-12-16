@@ -249,6 +249,7 @@ describe('release client（B0 只读投影）', () => {
       recovery: {
         reason: 'MATERIAL_CONTENT_CHANGED', message: '仅可回看',
         document_id: 'doc-1', learning_unit_id: 'u1', content_revision_id: 'revision_old',
+        can_read: true,
       },
     }))
     const target = await getDueReviewTarget('card-old')
@@ -256,6 +257,7 @@ describe('release client（B0 只读投影）', () => {
     expect(target.recovery).toEqual({
       reason: 'MATERIAL_CONTENT_CHANGED', message: '仅可回看',
       documentId: 'doc-1', learningUnitId: 'u1', contentRevisionId: 'revision_old',
+      canRead: true,
     })
     expect(target.preparation.variant.unavailableReason).toBe('SOURCE_SUPERSEDED')
   })
