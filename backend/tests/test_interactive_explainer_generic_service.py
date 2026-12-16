@@ -409,6 +409,66 @@ def test_malformed_scene_in_pure_generic_answer_degrades_to_readable_text(
     assert stored["demoFallbackReason"] == "scene:process:entities"
 
 
+def test_forced_interactive_malformed_scene_without_steps_stays_a_readable_card(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    malformed = _payload(
+        DNS_MODEL_RESPONSE,
+        {"scene.entities": [{"id": "only", "name": "只有一个实体"}]},
+    )
+    model = _stub_model(monkeypatch, [malformed])
+
+    result = explainer.get_or_generate_unit_explanation(
+        learning_unit_id=UNIT_ID, force_interactive=True, db_path=db_path
+    )
+
+    assert len(model.calls) == 1
+    assert result["status"] == "generated"
+    assert result["complexity"] == "static_card"
+    assert result["demoShape"] == "steps"
+    assert result["demoFallbackReason"] == "scene:process:entities"
+    document = result["artifact"]["document"]
+    assert document["complexity"] == "static_card"
+    assert document["html"] == ""
+    assert document["summaryMarkdown"] == json.loads(malformed)["summaryMarkdown"]
+    stored = explainer.get_unit_explanation(learning_unit_id=UNIT_ID, db_path=db_path)
+    assert stored["complexity"] == "static_card"
+    assert stored["artifact"]["document"]["html"] == ""
+
+
+def test_malformed_generic_regenerate_keeps_the_usable_interactive_version(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    malformed = _payload(
+        DNS_MODEL_RESPONSE,
+        {"scene.entities": [{"id": "only", "name": "只有一个实体"}]},
+    )
+    model = _stub_model(monkeypatch, [DNS_MODEL_RESPONSE, malformed])
+
+    first = explainer.get_or_generate_unit_explanation(
+        learning_unit_id=UNIT_ID, db_path=db_path
+    )
+    assert first["complexity"] == "interactive"
+    before = first["artifact"]["document"]
+
+    second = explainer.get_or_generate_unit_explanation(
+        learning_unit_id=UNIT_ID, regenerate=True, db_path=db_path
+    )
+
+    assert len(model.calls) == 2
+    assert second["status"] == "degraded_kept"
+    assert second["demoShape"] == "process"
+    assert second["demoFallbackReason"] is None
+    assert second["artifact"]["revision"] == first["artifact"]["revision"]
+    document = second["artifact"]["document"]
+    assert document["complexity"] == "interactive"
+    assert document["html"] == before["html"]
+    assert document["demoFallbackReason"] is None
+    stored = explainer.get_unit_explanation(learning_unit_id=UNIT_ID, db_path=db_path)
+    assert stored["artifact"]["revision"] == first["artifact"]["revision"]
+    assert stored["artifact"]["document"]["html"] == before["html"]
+
+
 def test_degraded_regenerate_keeps_the_usable_interactive_version(
     db_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

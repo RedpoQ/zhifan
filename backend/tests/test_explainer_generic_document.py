@@ -286,6 +286,21 @@ def test_legacy_mechanism_and_param_documents_still_pass_the_same_gate() -> None
         explainer_document.validate_explainer_document(document)
 
 
+def test_legacy_document_without_style_is_refused() -> None:
+    html = render_steps_html(
+        title="二分查找",
+        summary="取中点比较",
+        steps=[{"label": "取中点", "text": "计算中点。", "page": None}],
+        snapshot_template=SNAPSHOT_TEMPLATE,
+    )
+    without_style = html.replace(
+        f"<style>{explainer_document.trusted_style()}</style>", "", 1
+    )
+    assert "<style>" not in without_style
+    with pytest.raises(ValueError, match="必须且只能有一个 <style> 元素"):
+        explainer_document.validate_interactive_html(without_style)
+
+
 def test_legacy_script_and_style_freezes_are_not_relaxed() -> None:
     html = render_steps_html(
         title="二分查找",

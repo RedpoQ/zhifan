@@ -64,14 +64,10 @@ def is_usable_interactive(view: Mapping[str, Any]) -> bool:
 
 
 def is_degraded_interactive_candidate(
-    complexity: str, demo_shape: str, demo_fallback_reason: str | None
+    demo_shape: str, demo_fallback_reason: str | None
 ) -> bool:
-    """A model answer that asked for an interactive form but could not render it."""
-    return (
-        complexity == COMPLEXITY_INTERACTIVE
-        and demo_shape == DEMO_SHAPE_STEPS
-        and bool(demo_fallback_reason)
-    )
+    """A model answer that degraded instead of rendering the form it tried."""
+    return demo_shape == DEMO_SHAPE_STEPS and bool(demo_fallback_reason)
 
 
 def _step_texts(steps: Any) -> list[str]:

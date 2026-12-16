@@ -968,7 +968,7 @@ def _call_model(
             data["demoFallbackReason"] = reason
     if no_material:
         data = _strip_material_anchors(data)
-    if force_interactive:
+    if force_interactive and (data["steps"] or data["demo"] or data.get("generic")):
         data["complexity"] = COMPLEXITY_INTERACTIVE
     return data
 
@@ -1063,7 +1063,7 @@ def _store_explainer(
     existing = _try_get_cache(binding, db_path)
     if existing is not None:
         if is_usable_interactive(existing) and is_degraded_interactive_candidate(
-            complexity, demo_shape or DEMO_SHAPE_STEPS, demo_fallback_reason
+            demo_shape or DEMO_SHAPE_STEPS, demo_fallback_reason
         ):
             logger.warning(
                 "keeping the existing usable explainer after a degraded candidate (%s)",
