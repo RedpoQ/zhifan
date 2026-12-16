@@ -381,6 +381,7 @@ function MemoryControlsPanel({
         </label>
         <input
           id="agent-memory-grant-ref"
+          type="search"
           data-testid="agent-memory-grant-ref"
           value={grantSourceRef}
           onChange={(event) => onGrantSourceRefChange(event.target.value)}
