@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 
 import { MarkdownText } from './markdown-text'
@@ -335,5 +335,26 @@ describe('MarkdownText', () => {
     expect(container.textContent).toContain('$$\n\\int_0^1 x^2 dx')
     expect(screen.queryByTestId('math-inline')).not.toBeInTheDocument()
     expect(screen.queryByTestId('math-block')).not.toBeInTheDocument()
+  })
+
+  it('renders blockquotes, italic spans, horizontal rules, and code block copy header', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.assign(navigator, { clipboard: { writeText } })
+
+    const { container } = render(
+      <MarkdownText
+        text={'> 原子性：*要么全做*，要么全不做。\n\n---\n\n```python\nprint("ok")\n```'}
+      />,
+    )
+
+    const quote = container.querySelector('blockquote')
+    expect(quote).not.toBeNull()
+    expect(quote?.textContent).toContain('原子性：要么全做，要么全不做。')
+    expect(container.querySelector('em')?.textContent).toBe('要么全做')
+    expect(container.querySelector('hr')).not.toBeNull()
+
+    const copyButton = screen.getByRole('button', { name: '复制代码' })
+    fireEvent.click(copyButton)
+    expect(writeText).toHaveBeenCalledWith('print("ok")')
   })
 })

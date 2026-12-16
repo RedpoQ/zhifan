@@ -13,7 +13,7 @@
  *   教练会话），本组件只负责意图与文案。
  */
 import { useState } from 'react'
-import { AlertCircle, Check, FileText, RotateCcw, Sparkles, Trash2, X } from 'lucide-react'
+import { AlertCircle, Check, Cpu, FileText, RotateCcw, Trash2, X } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import { Icon } from '@/components/ui/icon'
@@ -216,7 +216,7 @@ export function ThreadPitfallNotesPane({
                 data-testid="pitfall-quiz-me"
                 onClick={onQuizMe}
               >
-                <Icon icon={Sparkles} className="h-4 w-4" />
+                <Icon icon={Cpu} className="h-4 w-4" />
                 按我的笔记考我
               </Button>
             </>

@@ -92,7 +92,7 @@ export function SourceBar({
       {statusText.length > 0 ? (
         <span
           data-testid="source-bar-status"
-          className="rounded-control border border-[var(--border)] px-1.5 py-0.5 text-[11px] text-[var(--ink)]"
+          className="rounded-control border border-[var(--border)] px-1.5 py-0.5 text-xs text-[var(--ink)]"
         >
           {statusText}
         </span>
@@ -106,7 +106,7 @@ export function SourceBar({
           回到原文
         </Link>
       ) : null}
-      <span data-testid="source-bar-static" className="text-[11px] text-[var(--secondary)]">
+      <span data-testid="source-bar-static" className="text-xs text-[var(--secondary)]">
         {reason}
       </span>
       {actions ? <span className="ml-auto">{actions}</span> : null}

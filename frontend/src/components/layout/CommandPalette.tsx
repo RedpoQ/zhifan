@@ -13,7 +13,7 @@ import {
   Search,
   SquareCheck,
   Settings,
-  Sparkles,
+  Cpu,
   Target,
   X,
   type LucideIcon,
@@ -433,7 +433,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
         <div className="max-h-80 overflow-y-auto p-2">
           {filtered.length === 0 ? (
             <div className="flex flex-col items-center justify-center gap-2 py-8 text-center">
-              <Icon icon={Sparkles} className="text-[var(--secondary)]" />
+              <Icon icon={Cpu} className="text-[var(--secondary)]" />
               <p className="text-sm text-[var(--secondary)]">没有找到匹配的入口</p>
             </div>
           ) : (

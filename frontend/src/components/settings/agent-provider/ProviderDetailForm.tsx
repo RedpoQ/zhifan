@@ -499,7 +499,7 @@ export function ProviderDetailForm({
           <label htmlFor={`${fieldId}-api-key`} className="mb-1 block text-xs font-medium text-[var(--ink)]">
             API 密钥
           </label>
-          <div className="flex items-center gap-2">
+          <div className="relative flex items-center">
             <input
               id={`${fieldId}-api-key`}
               name="zhifan-provider-api-key"
@@ -512,16 +512,16 @@ export function ProviderDetailForm({
                   ? `已保存 ${provider.credentialMasked ?? '密钥'}，留空表示不修改`
                   : `输入 ${values.name || '服务商'} API 密钥`
               }
-              className={CONTROL}
+              className={`${CONTROL} pr-10`}
             />
             <button
               type="button"
               onClick={() => setShowKey((prev) => !prev)}
               aria-label={showKey ? '隐藏密钥' : '显示密钥'}
               title={showKey ? '隐藏密钥' : '显示密钥'}
-              className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-control border border-[var(--border)] bg-[var(--panel-bg)] text-[var(--secondary)] transition-colors hover:bg-[var(--state-hover)] hover:text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
+              className="absolute right-1.5 inline-flex h-7 w-7 items-center justify-center rounded-control text-[var(--secondary)] transition-colors hover:bg-[var(--state-hover)] hover:text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
             >
-              <Icon icon={showKey ? EyeOff : Eye} />
+              <Icon icon={showKey ? EyeOff : Eye} className="size-4" iconClassName="size-4" />
             </button>
           </div>
           {provider?.credentialConfigured ? (

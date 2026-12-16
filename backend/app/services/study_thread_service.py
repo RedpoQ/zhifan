@@ -855,7 +855,7 @@ def submit_challenge(
     idempotency_key: str,
     answer_text: str | None = None,
     note_revision: int | None = None,
-    selected_option_keys: object = None,
+    selected_option_keys: object = None, self_assessment: str | None = None,
 ) -> dict[str, Any]:
     return challenge_service.submit_challenge(
         thread_id,
@@ -864,7 +864,7 @@ def submit_challenge(
         idempotency_key=idempotency_key,
         answer_text=answer_text,
         note_revision=note_revision,
-        selected_option_keys=selected_option_keys,
+        selected_option_keys=selected_option_keys, self_assessment=self_assessment,
         clock=_now,
     )
 

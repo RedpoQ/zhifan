@@ -15,7 +15,7 @@ import {
   RefreshCcw,
   RotateCcw,
   SkipForward,
-  Sparkles,
+  Cpu,
 } from 'lucide-react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 
@@ -697,7 +697,7 @@ function StudyWorkbenchContent() {
 
                         <textarea
                           id="study-answer"
-                          className="min-h-[200px] w-full rounded-lg border border-[var(--border-strong)] bg-[var(--panel-bg)] p-5 text-sm text-[var(--ink)] outline-none transition-[border-color,box-shadow] duration-[var(--duration-micro)] focus:border-[var(--primary)] focus:ring-2 focus:ring-[var(--primary)]/20"
+                          className="min-h-[200px] w-full rounded-control border border-[var(--border-strong)] bg-[var(--panel-bg)] p-5 text-sm text-[var(--ink)] transition-[border-color,box-shadow] duration-[var(--duration-micro)] focus-visible:border-[var(--primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
                           value={answerDraft}
                           disabled={nextQuestionLoading}
                           onChange={(event) => {
@@ -852,7 +852,7 @@ function StudyWorkbenchContent() {
                   {submittedWeakness ? (
                     <div className="rounded-lg border border-[var(--error-border)] bg-[var(--review-bg)] p-3">
                       <div className="mb-2 flex items-center gap-2 text-[var(--error-text)]">
-                        <Sparkles className="h-4 w-4" />
+                        <Cpu className="h-4 w-4" />
                         <span className="text-xs font-bold">
                           {submittedWeakness.concept || '未掌握内容'}
                         </span>

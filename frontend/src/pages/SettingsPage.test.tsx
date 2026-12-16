@@ -486,16 +486,23 @@ describe('SettingsPage #169 视觉缺陷', () => {
   })
 
   it('五个分类不再共用一句副标题', () => {
+    const headingBySection = {
+      'settings-appearance': '通用',
+      'settings-learning': 'AI 与模型',
+      'settings-data': '数据与备份',
+      'settings-service': '运行与诊断',
+      'settings-about': '关于',
+    } as const
     for (const section of [
       'settings-appearance',
       'settings-learning',
       'settings-data',
       'settings-service',
       'settings-about',
-    ]) {
+    ] as const) {
       const { unmount } = renderPage([`/settings?tab=${section}`])
       expect(screen.queryByText(/管理工作台偏好、模型接入与本机数据/), section).toBeNull()
-      const header = screen.getByRole('heading', { level: 1, name: section === 'settings-appearance' ? '通用' : '设置' }).closest('header')
+      const header = screen.getByRole('heading', { level: 1, name: headingBySection[section] }).closest('header')
       expect(header?.querySelector('p'), section).toBeNull()
       unmount()
     }

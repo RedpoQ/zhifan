@@ -11,6 +11,7 @@ import {
   recordReviewHint,
   scheduleReviewNextCheck,
   type ReviewHint,
+  type ReviewSelfAssessment,
 } from '@/lib/clients/review'
 import {
   isStudyThreadCode,
@@ -24,6 +25,7 @@ import {
   type ThreadPracticeQuestion,
 } from '@/lib/clients/study-threads'
 import { captureChallengeSnapshot, isModelFeedback, matchesChallenge, type ChallengeSnapshot } from '@/lib/study-thread/challenge-snapshot'
+import { REVIEW_SELF_ASSESSMENT_TEXT } from '@/lib/review/review-labels'
 import type { CentralPracticeRequest } from '@/lib/study-thread/thread-workbench-bridge'
 
 type ThreadChallengeSectionProps = {
@@ -94,6 +96,10 @@ export function ThreadChallengeSection({
   const hintError = hint.status === 'error' ? hint.message : null
 
   const [answerDraft, setAnswerDraft] = useState({ promptId: null as string | null, text: '' })
+  const [assessmentDraft, setAssessmentDraft] = useState({
+    promptId: null as string | null,
+    value: '' as ReviewSelfAssessment | '',
+  })
   const [selectedOptions, setSelectedOptions] = useState({
     promptId: null as string | null,
     keys: [] as string[],
@@ -117,6 +123,8 @@ export function ThreadChallengeSection({
   const activeReviewSessionId = openChallenge?.reviewSessionId ?? null
   const activePromptId = openChallenge?.promptId ?? null
   const answerText = answerDraft.promptId === activePromptId ? answerDraft.text : ''
+  const selfAssessment =
+    assessmentDraft.promptId === activePromptId ? assessmentDraft.value : ''
   const practiceChoice = openChallenge?.practiceChoice ?? null
   const selectedKeys =
     practiceChoice && selectedOptions.promptId === activePromptId ? selectedOptions.keys : []
@@ -169,6 +177,7 @@ export function ThreadChallengeSection({
         setManualPrompt('')
         setManualModeOpen(false)
         setAnswerDraft({ promptId: null, text: '' })
+        setAssessmentDraft({ promptId: null, value: '' })
         setSelectedOptions({ promptId: null, keys: [] })
         setSubmit({ status: 'idle' })
         setHint({ status: 'idle' })
@@ -248,6 +257,7 @@ export function ThreadChallengeSection({
         setBoundPickerOpen(false)
         setPracticeCandidates(null)
         setAnswerDraft({ promptId: null, text: '' })
+        setAssessmentDraft({ promptId: null, value: '' })
         setSelectedOptions({ promptId: null, keys: [] })
         setSubmit({ status: 'idle' })
         setHint({ status: 'idle' })
@@ -324,7 +334,7 @@ export function ThreadChallengeSection({
     if (!openChallenge || !canSubmitAnswer || submitting || hintLoading) return
     const { promptId } = openChallenge
     const answer = requiresSelection ? { selectedOptionKeys: [...selectedKeys].sort() } : { answerText: answerText.trim() }
-    const intent = JSON.stringify([thread.id, promptId, answer])
+    const intent = JSON.stringify([thread.id, promptId, answer, selfAssessment])
     return operations.run('submit-challenge-flow', intent, async () => {
       setSubmit({ status: 'pending' })
       try {
@@ -334,6 +344,7 @@ export function ThreadChallengeSection({
           submitThreadChallenge(thread.id, promptId, {
             idempotencyKey,
             ...answer,
+            ...(selfAssessment ? { selfAssessment } : {}),
             ...(committedRevision ? { noteRevision: committedRevision } : {}),
           }),
         )
@@ -342,6 +353,7 @@ export function ThreadChallengeSection({
           throw new Error('作答回执与本题不匹配，请重新读取后确认。')
         }
         setSelectedOptions({ promptId: null, keys: [] })
+        setAssessmentDraft({ promptId: null, value: '' })
         setFeedbackRequest({ status: 'idle' })
         setSnapshot(saved)
         await onRefreshBundle()
@@ -634,6 +646,31 @@ export function ThreadChallengeSection({
                 />
               </>
             )}
+            <fieldset className="space-y-1 text-xs" data-testid="challenge-self-assessment">
+              <legend className="text-xs font-medium text-[var(--secondary)]">
+                自评（可选，只记录你自己的判断）
+              </legend>
+              <p className="text-[var(--muted)]">
+                自评与 AI 要点反馈分开保存；它不是正式判定，也不推进排期。
+              </p>
+              <div className="flex flex-wrap gap-3">
+                {(Object.keys(REVIEW_SELF_ASSESSMENT_TEXT) as ReviewSelfAssessment[]).map((value) => (
+                  <label key={value} className="inline-flex items-center gap-1">
+                    <input
+                      type="radio"
+                      name={`challenge-self-${openChallenge.promptId}`}
+                      value={value}
+                      checked={selfAssessment === value}
+                      disabled={submitting || hintLoading}
+                      onChange={() =>
+                        setAssessmentDraft({ promptId: activePromptId, value })
+                      }
+                    />
+                    {REVIEW_SELF_ASSESSMENT_TEXT[value]}
+                  </label>
+                ))}
+              </div>
+            </fieldset>
             {submitError && (
               <p role="alert" className="text-xs text-[var(--error-text)]">
                 {submitError}

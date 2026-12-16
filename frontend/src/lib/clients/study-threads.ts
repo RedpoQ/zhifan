@@ -7,7 +7,7 @@
  * `docs/architecture/study-thread-bundle.example.json`.
  */
 import type { NoteRecord } from '@/lib/clients/notes'
-import type { ReviewFeedback, ReviewResponse } from '@/lib/clients/review'
+import type { ReviewFeedback, ReviewResponse, ReviewSelfAssessment } from '@/lib/clients/review'
 import type { HintStateView } from '@/lib/hint-state'
 import { PRACTICE_PACK_TIMEOUT_MS } from '@/lib/request-timeouts'
 import { getTransport, type TransportRequest, type TransportResponse } from '@/lib/transport'
@@ -390,6 +390,8 @@ export type SubmitChallengeInput = {
   noteRevision?: number | null
   /** Declared option keys of a bound choice question; never an index. */
   selectedOptionKeys?: string[] | null
+  /** Learner self-report, stored apart from model feedback and any formal verdict. */
+  selfAssessment?: ReviewSelfAssessment | null
 }
 
 /** One stored standard a thread may bind, as the server exposes it. */

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowDown, Square } from 'lucide-react'
+import { ArrowDown, BookmarkPlus, Bot, Check, Copy, FilePlus2, Square } from 'lucide-react'
 import { useMatch, useNavigate } from 'react-router-dom'
 
 import { AgentThreadNotices } from '@/components/layout/AgentThreadNotices'
@@ -9,6 +9,7 @@ import { ToolActionPanel } from '@/components/layout/AgentToolActions'
 import { Button } from '@/components/ui/button'
 import { Icon } from '@/components/ui/icon'
 import { MarkdownText } from '@/components/ui/markdown-text'
+import { Spinner } from '@/components/ui/spinner'
 import {
   agentSession,
   isFinishedMessage,
@@ -16,21 +17,27 @@ import {
   type AgentMessage,
   type AgentNoteDraft,
 } from '@/lib/agent/session-store'
+import { suggestedPrompts } from '@/lib/agent/suggested-prompts'
 import { useAgentSession } from '@/lib/agent/use-agent-session'
 import { TERMINAL_RUN_STATES, type CoachReviewBasis, type RunState } from '@/lib/clients/agent'
 import { WORKSPACE_PATH } from '@/lib/routes'
 import { useThreadWorkbenchBridge } from '@/lib/study-thread/thread-workbench-bridge'
+import { useSmoothStreamText } from '@/lib/use-smooth-stream-text'
 import { useStreamingAutoscroll } from '@/lib/use-streaming-autoscroll'
 import { openContent } from '@/lib/workspace/open-content'
 
 /** 当前对话的一条消息；助手消息按 run 的真实终态标注，不冒充完成。 */
 function MessageBubble({
   message,
+  isFirst,
+  isLatestAssistant,
   routeThreadId,
   onSaveNote,
   onCaptureCheckpoint,
 }: {
   message: AgentMessage
+  isFirst: boolean
+  isLatestAssistant: boolean
   routeThreadId: string | null
   onSaveNote: (message: AgentMessage) => void
   onCaptureCheckpoint?: ((quote: string) => void) | null
@@ -38,45 +45,91 @@ function MessageBubble({
   const label = messageStateLabel(message)
   const isAssistant = message.role === 'assistant'
   const finished = isFinishedMessage(message)
+  const [copied, setCopied] = useState(false)
+
+  function handleCopy() {
+    const text = message.content.trim()
+    if (!text) return
+    void navigator.clipboard?.writeText(text).then(() => {
+      setCopied(true)
+      window.setTimeout(() => setCopied(false), 1600)
+    })
+  }
+
+  if (!isAssistant) {
+    return (
+      <li
+        data-testid="agent-message-user"
+        data-state="user"
+        className={`chat-turn-enter flex justify-end ${isFirst ? '' : 'pt-4'}`}
+      >
+        <span className="sr-only">我</span>
+        <div className="w-fit max-w-[82%] rounded-[20px] bg-[var(--surface-soft)] px-4 py-2 text-sm leading-6 text-[var(--ink)]">
+          <p className="whitespace-pre-wrap break-words">{message.content}</p>
+        </div>
+      </li>
+    )
+  }
+
   return (
     <li
-      data-testid={`agent-message-${message.role}`}
-      data-state={isAssistant ? label ?? 'completed' : 'user'}
-      className="space-y-1"
+      data-testid="agent-message-assistant"
+      data-state={label ?? 'completed'}
+      className="chat-turn-enter group space-y-2"
     >
-      <p className="text-xs text-[var(--secondary)]">{isAssistant ? '知返' : '我'}</p>
-      {isAssistant ? (
-        <MarkdownText
-          className="space-y-2 break-words text-sm leading-6 text-[var(--ink)]"
-          text={message.content}
-        />
-      ) : (
-        <p className="whitespace-pre-wrap leading-6 text-[var(--ink)]">{message.content}</p>
-      )}
+      <span className="sr-only">知返</span>
+      <MarkdownText
+        className="space-y-3 break-words text-sm leading-[1.75] text-[var(--ink)]"
+        text={message.content}
+      />
       {label ? (
-        <p data-testid="agent-message-incomplete" className="text-xs text-[var(--secondary)]">
+        <p
+          data-testid="agent-message-incomplete"
+          className="text-detail text-[var(--secondary)]"
+        >
           {label}：这条回复没有完整生成，内容仅供参考。
         </p>
       ) : null}
-      {isAssistant && finished && message.recommendations?.length ? (
+      {finished && message.recommendations?.length ? (
         <CoachRecommendations
           recommendations={message.recommendations}
           routeThreadId={routeThreadId}
         />
       ) : null}
-      {isAssistant && finished && message.content.trim() ? (
-        <div className="flex flex-wrap gap-1">
-          <Button variant="ghost" className="h-8 min-h-0 px-2 text-xs" onClick={() => onSaveNote(message)}>
+      {finished && message.content.trim() ? (
+        <div
+          className={`flex flex-wrap items-center gap-1 pt-1 transition-opacity duration-[var(--duration-micro)] group-hover:opacity-100 focus-within:opacity-100 ${
+            isLatestAssistant ? 'opacity-80' : 'opacity-0'
+          }`}
+        >
+          <Button
+            type="button"
+            variant="ghost"
+            className="h-7 min-h-0 gap-1 px-2 text-xs font-normal text-[var(--secondary)] hover:text-[var(--ink)]"
+            onClick={handleCopy}
+          >
+            <Icon icon={copied ? Check : Copy} className="size-3.5" iconClassName="size-3.5" />
+            {copied ? '已复制' : '复制'}
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            className="h-7 min-h-0 gap-1 px-2 text-xs font-normal text-[var(--secondary)] hover:text-[var(--ink)]"
+            onClick={() => onSaveNote(message)}
+          >
+            <Icon icon={BookmarkPlus} className="size-3.5" iconClassName="size-3.5" />
             保存为笔记…
           </Button>
           {/* 线程里把教练原话一键追加到当前草稿，保留在既有草稿存储中。 */}
           {onCaptureCheckpoint ? (
             <Button
+              type="button"
               variant="ghost"
-              className="h-8 min-h-0 px-2 text-xs"
+              className="h-7 min-h-0 gap-1 px-2 text-xs font-normal text-[var(--secondary)] hover:text-[var(--ink)]"
               data-testid="agent-append-to-draft"
               onClick={() => onCaptureCheckpoint(message.content.trim())}
             >
+              <Icon icon={FilePlus2} className="size-3.5" iconClassName="size-3.5" />
               追加到草稿
             </Button>
           ) : null}
@@ -138,10 +191,10 @@ function NoteDraftEditor({ note }: { note: AgentNoteDraft }) {
   return (
     <section
       data-testid="agent-note-draft"
-      className="mt-2 space-y-2 rounded-card border border-[var(--border)] bg-[var(--surface-soft)] p-3"
+      className="mt-2 space-y-3 rounded-panel border border-[var(--border)] bg-[var(--surface)] p-4 shadow-card"
     >
-      <p className="text-xs font-semibold text-[var(--ink)]">保存为笔记（先确认内容）</p>
-      <label className="block text-xs text-[var(--secondary)]" htmlFor="agent-note-title">标题</label>
+      <p className="text-detail font-semibold text-[var(--ink)]">保存为笔记（先确认内容）</p>
+      <label className="block text-detail text-[var(--secondary)]" htmlFor="agent-note-title">标题</label>
       <input
         id="agent-note-title"
         ref={titleRef}
@@ -150,9 +203,9 @@ function NoteDraftEditor({ note }: { note: AgentNoteDraft }) {
           setTitle(event.target.value)
           agentSession.updateNoteDraft({ title: event.target.value })
         }}
-        className="w-full rounded-control border border-[var(--border)] bg-[var(--panel-bg)] px-2 py-1 text-sm text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+        className="w-full rounded-control border border-[var(--field-border)] bg-[var(--panel-bg)] px-3 py-2 text-sm text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
       />
-      <label className="block text-xs text-[var(--secondary)]" htmlFor="agent-note-body">正文</label>
+      <label className="block text-detail text-[var(--secondary)]" htmlFor="agent-note-body">正文</label>
       <textarea
         id="agent-note-body"
         value={body}
@@ -161,10 +214,10 @@ function NoteDraftEditor({ note }: { note: AgentNoteDraft }) {
           setBody(event.target.value)
           agentSession.updateNoteDraft({ body: event.target.value })
         }}
-        className="w-full resize-y rounded-control border border-[var(--border)] bg-[var(--panel-bg)] px-2 py-1 text-sm text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+        className="w-full resize-y rounded-control border border-[var(--field-border)] bg-[var(--panel-bg)] px-3 py-2 text-sm text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
       />
       {message ? (
-        <p role="alert" data-testid="agent-note-error" className="text-xs text-[var(--secondary)]">{message}</p>
+        <p role="alert" data-testid="agent-note-error" className="text-detail text-[var(--error-text)]">{message}</p>
       ) : null}
       <div className="flex flex-wrap items-center gap-2">
         <Button
@@ -202,12 +255,6 @@ const RUN_STATE_LABELS: Record<RunState, string> = {
 }
 
 /**
- * 还能再出现正文的两态。其余状态已经结束（或改由确认面板接手），再说「正在等待」
- * 就和上面那行状态自相矛盾（#174）。
- */
-const REPLY_PENDING_STATES: ReadonlySet<RunState> = new Set<RunState>(['queued', 'running'])
-
-/**
  * 点评基准的短提示。
  *
  * `pending_judgement` 是「本该判定但还没拿到」，所以可以提醒还在等；
@@ -235,6 +282,20 @@ function reviewBasisNotice(
   }
 }
 
+/** 单独按 runId 挂载的流式正文：每轮新对话从 0 字顺滑显现，不受上一轮长度残留影响。 */
+function StreamingReply({ text, active }: { text: string; active: boolean }) {
+  const displayed = useSmoothStreamText(text, active)
+  if (!displayed) return null
+  return (
+    <div className="chat-turn-enter min-w-0 text-[var(--ink)]" data-testid="agent-reply">
+      <MarkdownText
+        className="space-y-3 break-words text-sm leading-[1.75] text-[var(--ink)]"
+        text={displayed}
+      />
+    </div>
+  )
+}
+
 /**
  * 消息、实时回复与笔记区。
  *
@@ -258,6 +319,7 @@ export function AgentTranscript({ focusToken }: { focusToken: number }) {
     note,
     error,
     blockedRunId,
+    teachingMode,
   } = useAgentSession()
   const routeThreadId = useMatch('/threads/:threadId')?.params.threadId ?? null
   // 与线程提醒共用同一条「选中的线程 / 中央所在线程」对齐规则。
@@ -278,6 +340,9 @@ export function AgentTranscript({ focusToken }: { focusToken: number }) {
     })
     .join('')
 
+  // 终态判据与服务端常量同源（`TERMINAL_RUN_STATES`），不再另写一份枚举。
+  const canStop = Boolean(snapshot && !TERMINAL_RUN_STATES.has(snapshot.state))
+
   const { autoScrollPaused, handleScroll, scrollToBottom } = useStreamingAutoscroll({
     containerRef: scrollContainerRef,
     endRef: replyEndRef,
@@ -293,9 +358,6 @@ export function AgentTranscript({ focusToken }: { focusToken: number }) {
     }
   }, [focusToken])
 
-  // 终态判据与服务端常量同源（`TERMINAL_RUN_STATES`），不再另写一份枚举。
-  const canStop = Boolean(snapshot && !TERMINAL_RUN_STATES.has(snapshot.state))
-
   // Once the durable transcript contains this run's reply, the streamed copy is a
   // duplicate: the stored message is the fact.
   const runId = snapshot?.runId
@@ -310,32 +372,51 @@ export function AgentTranscript({ focusToken }: { focusToken: number }) {
       ),
   )
 
+  const quickPrompts = suggestedPrompts(teachingMode, inThread).slice(0, 3)
+  let latestAssistantId: string | null = null
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    if (messages[i].role === 'assistant') {
+      latestAssistantId = messages[i].id
+      break
+    }
+  }
+
   return (
     <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
     <div
       ref={scrollContainerRef}
       onScroll={handleScroll}
       data-testid="agent-messages"
-      className="min-h-0 min-w-0 flex-1 space-y-3 overflow-y-auto overflow-x-hidden px-3 py-3 text-sm"
+      className="min-h-0 min-w-0 flex-1 space-y-3 overflow-y-auto overflow-x-hidden px-4 pt-4 pb-6 text-sm"
     >
-      <p className="text-xs text-[var(--secondary)]" data-testid="agent-conversation-state">
+      <p
+        className={messages.length > 0 ? 'sr-only' : 'text-xs text-[var(--secondary)]'}
+        data-testid="agent-conversation-state"
+      >
         {conversationId && (!inThread || messages.length)
           ? '已恢复这次对话，可以接着问。'
           : '还没有对话，发送后开始。'}
       </p>
       <AgentThreadNotices />
       {restoring ? (
-        <p className="text-xs text-[var(--secondary)]">正在读取之前的对话…</p>
+        <div className="flex items-center gap-2 text-detail text-[var(--secondary)]">
+          <Spinner size="sm" />
+          <span>正在读取之前的对话…</span>
+        </div>
       ) : null}
       {transcriptError ? (
-        <p role="status" className="text-xs leading-5 text-[var(--secondary)]">{transcriptError}</p>
+        <p role="status" className="rounded-control border border-[var(--border)] bg-[var(--surface-soft)] px-3 py-2 text-detail text-[var(--secondary)]">
+          {transcriptError}
+        </p>
       ) : null}
       {messages.length ? (
         <ol className="space-y-3" data-testid="agent-transcript">
-          {messages.map((message) => (
+          {messages.map((message, index) => (
             <MessageBubble
               key={message.id}
               message={message}
+              isFirst={index === 0}
+              isLatestAssistant={message.id === latestAssistantId}
               routeThreadId={routeThreadId}
               onSaveNote={(item) => agentSession.openNoteDraft(item)}
               onCaptureCheckpoint={
@@ -346,11 +427,23 @@ export function AgentTranscript({ focusToken }: { focusToken: number }) {
         </ol>
       ) : null}
       {snapshot ? (
-        <>
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-xs text-[var(--secondary)]" data-testid="agent-run-state" data-state={snapshot.state}>
-              {RUN_STATE_LABELS[snapshot.state] ?? '处理中…'}
-              {snapshot.error ? ` · ${snapshot.error}` : ''}
+        <div className="space-y-3 pt-1">
+          {!transcriptHasRun && reply ? (
+            <StreamingReply key={snapshot.runId} text={reply} active={canStop} />
+          ) : null}
+          <div
+            className={
+              snapshot.state === 'completed' && transcriptHasRun && !snapshot.error
+                ? 'sr-only'
+                : 'flex flex-wrap items-center justify-between gap-2 py-1'
+            }
+          >
+            <p className="flex min-w-0 items-center gap-2 text-detail text-[var(--secondary)]" data-testid="agent-run-state" data-state={snapshot.state}>
+              {canStop ? <span className="chat-thinking-dot shrink-0" aria-hidden="true" /> : null}
+              <span className={canStop ? 'chat-shimmer-text min-w-0 truncate' : 'min-w-0 truncate'}>
+                {RUN_STATE_LABELS[snapshot.state] ?? '处理中…'}
+                {snapshot.error ? ` · ${snapshot.error}` : ''}
+              </span>
             </p>
             {canStop ? (
               <Button
@@ -358,9 +451,9 @@ export function AgentTranscript({ focusToken }: { focusToken: number }) {
                 variant="ghost"
                 data-testid="agent-stop-streaming"
                 onClick={() => void agentSession.stop()}
-                className="h-8 min-h-0 px-2 text-xs text-[var(--error-text)] hover:bg-[var(--error-bg)]"
+                className="h-7 min-h-0 shrink-0 gap-1 px-2 text-xs font-normal text-[var(--secondary)] hover:bg-[var(--error-bg)] hover:text-[var(--error-text)]"
               >
-                <Icon icon={Square} className="h-5 w-5" iconClassName="fill-current" />
+                <Icon icon={Square} className="size-3" iconClassName="size-3 fill-current" />
                 停止生成
               </Button>
             ) : null}
@@ -368,7 +461,7 @@ export function AgentTranscript({ focusToken }: { focusToken: number }) {
           {basisNotice ? (
             <p
               data-testid={basisNotice.testId}
-              className="text-xs text-[var(--secondary)]"
+              className="text-detail text-[var(--secondary)]"
             >
               {basisNotice.text}
             </p>
@@ -384,43 +477,54 @@ export function AgentTranscript({ focusToken }: { focusToken: number }) {
               onReject={(actionId) => void agentSession.rejectToolAction(actionId)}
             />
           ) : null}
-          {!transcriptHasRun && (reply || REPLY_PENDING_STATES.has(snapshot.state)) ? (
-            <div className="min-w-0 text-[var(--ink)]" data-testid="agent-reply">
-              {reply ? (
-                <MarkdownText
-                  className="space-y-2 break-words text-sm leading-6 text-[var(--ink)]"
-                  text={reply}
-                />
-              ) : (
-                <p className="leading-6">正在等待教练回复…</p>
-              )}
-            </div>
-          ) : null}
           {snapshot.run?.errorMessage ? (
-            <p data-testid="agent-run-error" className="text-xs leading-5 text-[var(--secondary)]">
+            <p data-testid="agent-run-error" className="rounded-control border border-[var(--error-border)] bg-[var(--error-bg)] px-3 py-2 text-detail text-[var(--error-text)]">
               {snapshot.run.errorMessage}
             </p>
           ) : null}
           {snapshot.run?.historyOmitted || snapshot.run?.historyHasOlder ? (
-            <p data-testid="agent-history-budget" className="text-xs leading-5 text-[var(--secondary)]">
+            <p data-testid="agent-history-budget" className="text-detail text-[var(--secondary)]">
               这次只发送了最近 {snapshot.run?.historyMessages ?? 0} 条消息；
               更早的 {snapshot.run?.historyOmitted ?? 0} 条以上没有发送。
             </p>
           ) : null}
-        </>
+        </div>
       ) : messages.length === 0 ? (
-        <p data-testid="agent-empty-guidance" className="break-words text-xs leading-relaxed text-[var(--secondary)]">
-          在这里向教练提问、检查草稿或请求出题。简短回复会直接显示在这里，长图解与笔记会在中央工作区打开。
-        </p>
+        <div className="space-y-3 rounded-panel border border-[var(--border-soft)] bg-[var(--surface)] p-4">
+          <div className="flex items-center gap-2">
+            <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-control border border-[var(--border)] bg-[var(--panel-bg)] text-[var(--secondary)]">
+              <Icon icon={Bot} className="size-4" iconClassName="size-4" />
+            </span>
+            <span className="text-sm font-semibold text-[var(--ink)]">开始和教练对话</span>
+          </div>
+          <p data-testid="agent-empty-guidance" className="break-words text-detail leading-relaxed text-[var(--secondary)]">
+            在这里向教练提问、检查草稿或请求出题。简短回复会直接显示在这里，长图解与笔记会在中央工作区打开。
+          </p>
+          {quickPrompts.length > 0 ? (
+            <div className="flex flex-wrap gap-2 pt-1">
+              {quickPrompts.map((item) => (
+                <button
+                  key={item.label}
+                  type="button"
+                  title={item.prompt}
+                  onClick={() => agentSession.setDraft(item.prompt)}
+                  className="rounded-control border border-[var(--border)] bg-[var(--panel-bg)] px-3 py-2 text-left text-xs font-medium text-[var(--ink)] transition-colors duration-[var(--duration-micro)] hover:border-[var(--border-strong)] hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          ) : null}
+        </div>
       ) : null}
       {note ? <NoteDraftEditor key={note.runId} note={note} /> : null}
       {error ? (
-        <div role="alert" className="space-y-2 rounded-card border border-[var(--border)] bg-[var(--surface-soft)] p-2 text-[var(--secondary)]">
+        <div role="alert" className="space-y-2 rounded-card border border-[var(--error-border)] bg-[var(--error-bg)] p-3 text-detail text-[var(--error-text)]">
           <p>{error}</p>
           {blockedRunId ? (
             <Button
               variant="secondary"
-              className="h-8 min-h-0 px-2 text-xs"
+              className="h-8 min-h-0 px-3 text-xs"
               data-testid="agent-stop-blocked"
               onClick={() => void agentSession.stopBlockedRun()}
             >
@@ -438,9 +542,9 @@ export function AgentTranscript({ focusToken }: { focusToken: number }) {
         variant="secondary"
         data-testid="agent-scroll-to-bottom"
         onClick={scrollToBottom}
-        className="absolute right-3 bottom-3 h-8 min-h-0 px-3 text-xs shadow-card"
+        className="absolute right-4 bottom-3 h-8 min-h-0 rounded-full px-3 text-xs shadow-panel"
       >
-        <Icon icon={ArrowDown} className="h-5 w-5" />
+        <Icon icon={ArrowDown} className="size-3.5" iconClassName="size-3.5" />
         回到底部
       </Button>
     ) : null}

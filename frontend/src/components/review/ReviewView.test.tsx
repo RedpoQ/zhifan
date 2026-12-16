@@ -681,6 +681,101 @@ describe('ReviewView 作答闭环', () => {
     adapter.release()
   })
 
+  it('自评随作答单列保存，回看时与模型反馈分开', async () => {
+    const adapter = await mountUnanswered()
+    const user = userEvent.setup()
+    const answered = {
+      ...ANSWER,
+      selfAssessment: 'partial' as const,
+      selfAssessmentSource: 'user_report' as const,
+    }
+    const modelFeedback = {
+      id: 'feedback-model-1',
+      responseId: ANSWER.id,
+      sourceType: 'model_inference' as const,
+      verdict: null,
+      body: 'AI 要点：还要说明随机访问与插入代价。',
+      modelRef: 'stub-model',
+      producedAt: '2026-11-05T10:08:00+00:00',
+      createdAt: '2026-11-05T10:08:00+00:00',
+      mastery: null,
+      capabilityConclusion: null,
+    }
+    transport.send
+      .mockResolvedValueOnce(respond(200, { status: 'applied', response: answered }))
+      .mockResolvedValueOnce(
+        respond(
+          200,
+          session({
+            revision: 4,
+            records: {
+              prompts: [PROMPT],
+              hints: [],
+              responses: [{ ...answered, feedbacks: [modelFeedback] }],
+              teachingSegments: [],
+            },
+          }),
+        ),
+      )
+      .mockResolvedValueOnce(respond(200, suggestionBody()))
+
+    await user.type(screen.getByTestId('review-answer-input'), ANSWER.body)
+    await user.click(screen.getByRole('radio', { name: '部分记得' }))
+    await user.click(screen.getByRole('button', { name: '保存这条作答' }))
+
+    await waitFor(() => expect(requests('POST', '/responses')).toHaveLength(1))
+    expect(requests('POST', '/responses')[0].json).toMatchObject({
+      body: ANSWER.body,
+      selfAssessment: 'partial',
+      sourceType: 'user_report',
+    })
+    expect(await screen.findByTestId('review-self-assessment')).toHaveTextContent(
+      '我的自评（用户自报）：部分记得',
+    )
+    expect(screen.getByTestId('review-feedback')).toHaveTextContent('AI 要点')
+    expect(screen.getByTestId('review-feedback')).toHaveTextContent('模型反馈')
+    adapter.release()
+  })
+
+  it('撤回本轮保留原记录，并说明不写正式证据也不排期', async () => {
+    const adapter = await mountUnanswered()
+    const user = userEvent.setup()
+    transport.send
+      .mockResolvedValueOnce(
+        respond(
+          200,
+          session({
+            state: 'abandoned',
+            revision: 4,
+            endedAt: '2026-11-05T10:10:00+00:00',
+            records: {
+              prompts: [PROMPT],
+              hints: [],
+              responses: [ANSWER],
+              teachingSegments: [],
+            },
+          }),
+        ),
+      )
+      .mockResolvedValueOnce(respond(200, suggestionBody()))
+
+    await user.click(screen.getByRole('button', { name: '撤回本次复习（保留原记录）' }))
+
+    await waitFor(() => expect(requests('POST', '/close')).toHaveLength(1))
+    expect(requests('POST', '/close')[0].json).toEqual({
+      expectedRevision: 3,
+      state: 'abandoned',
+    })
+    expect(await screen.findByTestId('review-abandoned-notice')).toHaveTextContent(
+      '不写入正式证据',
+    )
+    expect(screen.getByTestId('review-responses')).toHaveTextContent(ANSWER.body)
+    expect(
+      screen.queryByRole('button', { name: '撤回本次复习（保留原记录）' }),
+    ).toBeNull()
+    adapter.release()
+  })
+
   it('结束这一轮走真实收尾，并把结束后的会话读回来', async () => {
     const adapter = await mountUnanswered()
     const user = userEvent.setup()

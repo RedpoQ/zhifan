@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { ArrowRight, Calendar, SlidersHorizontal, Sparkles } from 'lucide-react'
+import { ArrowRight, Calendar, Cpu, SlidersHorizontal } from 'lucide-react'
 
 import { useTopNavSlot } from '@/components/layout/TopNavSlotContext'
 
@@ -795,7 +795,7 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
             className="h-8 min-h-8 shrink-0 whitespace-nowrap px-3 text-xs"
             onClick={() => openAgentAndFocus()}
           >
-            <Icon icon={Sparkles} className="h-4 w-4" />
+            <Icon icon={Cpu} className="h-4 w-4" />
             教练
           </Button>
         )}

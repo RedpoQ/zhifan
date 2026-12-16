@@ -4,7 +4,7 @@ import {
   ArrowLeft,
   BrainCircuit,
   History,
-  Sparkles,
+  Cpu,
   ExternalLink,
 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
@@ -88,7 +88,7 @@ export function ReadingNav({ documentId, unitId, reading }: ReadingNavProps) {
           {documentId && unitId && (
             <Button variant="primary" asChild className="gap-1.5 font-medium shadow-sm">
               <Link to={`/recall/${documentId}/${unitId}?mode=ai`}>
-                <Sparkles className="h-4 w-4 text-[var(--primary)]" />
+                <Cpu className="h-4 w-4 text-[var(--primary)]" />
                 AI 学习任务
               </Link>
             </Button>

@@ -149,6 +149,7 @@ class SubmitChallengeRequest(BaseModel):
     # Keys of the stored question's declared options. The server re-checks them
     # against the frozen binding; an index or client text is never a selection.
     selectedOptionKeys: list[str] | None = Field(default=None, max_length=64)
+    selfAssessment: str | None = Field(default=None, max_length=40)
 
 
 class GeneratePracticePackRequest(BaseModel):
@@ -427,6 +428,7 @@ def submit_study_thread_challenge(
         answer_text=body.answerText,
         note_revision=body.noteRevision,
         selected_option_keys=body.selectedOptionKeys,
+        self_assessment=body.selfAssessment,
     )
 
 
