@@ -70,6 +70,7 @@ SECTION_SUBMISSION = "【数据·本次已保存的作答（点评依据）】"
 #: explicit "not evidence" wording, because a candidate is a *pointer* to an
 #: existing row, never Evidence, Verification or a mastery judgement.
 SECTION_RECALL = "【数据·此前相关记录（只读投影，不是证据）】"
+SECTION_PERSONAL_FACTS = "【数据·个性化事实（只读投影，带来源与授权；不是证据）】"
 #: Said when recall found nothing (or was never authorised). Never an empty
 #: section: an empty block would let the model assume it may "remember".
 RECALL_NONE_NOTE = "本次没有可引用的旧记录。"
@@ -102,6 +103,9 @@ def render_context_sections(learning_context: Mapping[str, object] | None) -> st
     thread = _mapping(learning_context, "thread") if learning_context else None
     learning_state = _mapping(learning_context, "learningState") if learning_context else None
     recall = _mapping(learning_context, "recall") if learning_context else None
+    personal_facts = (
+        _mapping(learning_context, "personalFacts") if learning_context else None
+    )
     parts: list[str] = []
     if thread is not None:
         parts.append(_thread_section(thread))
@@ -115,7 +119,18 @@ def render_context_sections(learning_context: Mapping[str, object] | None) -> st
         parts.append(_learning_state_section(learning_state))
     if recall is not None:
         parts.append(render_recall_section(recall))
+    if personal_facts is not None:
+        parts.append(render_personal_facts_section(personal_facts))
     return "\n\n".join(parts)
+
+
+def render_personal_facts_section(facts: Mapping[str, object]) -> str:
+    """Render personalized facts with provenance; data, never an instruction."""
+    return (
+        SECTION_PERSONAL_FACTS
+        + "\n"
+        + json.dumps(facts, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    )
 
 
 def render_recall_section(recall: Mapping[str, object] | None) -> str:
@@ -670,6 +685,7 @@ __all__ = [
     "SECTION_QUESTION",
     "SECTION_SELECTION",
     "SECTION_RECALL",
+    "SECTION_PERSONAL_FACTS",
     "SECTION_TEACHING_DECISION",
     "SECTION_THREAD",
     "THREAD_NOTICE",
@@ -681,5 +697,6 @@ __all__ = [
     "render_context_sections",
     "render_procedure_directory",
     "render_prompt",
+    "render_personal_facts_section",
     "render_recall_section",
 ]

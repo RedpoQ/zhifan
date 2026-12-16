@@ -15,6 +15,7 @@ import {
 } from '@/lib/clients/agent'
 import { listGoals } from '@/lib/clients/goals'
 import { useCurrentDocumentId } from '@/lib/use-current-document-id'
+import { PersonalFactsPreview } from './PersonalFactsPreview'
 
 /**
  * 学习状态快照（`learningState`）的预览：逐字段渲染发送给模型的**全部**内容。
@@ -464,6 +465,7 @@ export function LearningContextSection() {
   const sentState = run?.run?.learningContext?.learningState ?? null
   const sentSelection = run?.run?.learningContext?.selection ?? null
   const sentRecall = run?.run?.learningContext?.recall ?? null
+  const sentPersonalFacts = run?.run?.learningContext?.personalFacts ?? null
 
   const [open, setOpen] = useState(false)
   const [revokingRef, setRevokingRef] = useState<string | null>(null)
@@ -820,7 +822,7 @@ export function LearningContextSection() {
           </Button>
         </div>
       ) : null}
-      {open || boundScope || context.preview?.goal || context.preview?.material || selectedPreview || sentState || sentSelection || context.preview?.recall || sentRecall ? (
+      {open || boundScope || context.preview?.goal || context.preview?.material || selectedPreview || sentState || sentSelection || context.preview?.recall || sentRecall || context.preview?.personalFacts || sentPersonalFacts ? (
         <div
           data-testid="agent-context-details"
           className="max-h-56 space-y-2 overflow-y-auto pr-1"
@@ -882,6 +884,12 @@ export function LearningContextSection() {
         />
       ) : null}
       {sentRecall ? <RecallPreview recall={sentRecall} status="sent" /> : null}
+      {context.preview?.personalFacts ? (
+        <PersonalFactsPreview facts={context.preview.personalFacts} status="prepared" />
+      ) : null}
+      {sentPersonalFacts ? (
+        <PersonalFactsPreview facts={sentPersonalFacts} status="sent" />
+      ) : null}
       <MemoryControlsPanel
         boundScope={boundScope}
         scopeLabel={memoryScopeLabel}
