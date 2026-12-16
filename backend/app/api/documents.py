@@ -612,6 +612,7 @@ async def ask_document(
             started_at=started,
             status="error",
             source="document_ask",
+            usage=model_access.response_usage(llm_client),
         )
         raise
     if result.status in ("answered", "llm_failed"):
@@ -620,6 +621,7 @@ async def ask_document(
             started_at=started,
             status="ok" if result.status == "answered" else "error",
             source="document_ask",
+            usage=model_access.response_usage(llm_client),
         )
 
     if result.status == "llm_failed":
