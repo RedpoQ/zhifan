@@ -341,11 +341,11 @@ def insert_answer_attempt(
     interaction_mode: str = "text",
     answer_payload_json: str = "{}",
     evaluation_json: str = "{}",
-    observation_context_json: str | None = None,
+    observation_context_json: str | None = None, allow_retained: bool = False,
 ) -> None:
     _reserve_write(conn)
     from .history import require_answerable_question
-    question = require_answerable_question(conn, question_id)
+    question = require_answerable_question(conn, question_id, allow_retained)
     if observation_context_json is None:
         snapshot = ensure_instrument_snapshot(conn, question)
         observation_context_json = json.dumps(observation_context(snapshot, legacy=True))

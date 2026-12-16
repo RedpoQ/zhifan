@@ -56,6 +56,7 @@ from app.services.hint_state_projection import hint_obs
 from app.services.release_projection_service import (
     ReleaseReviewCardError,
     record_answer_for_release_in_connection,
+    retained_allowed,
 )
 from app.services.retrieval_contract import DELIVERY_FACTS, evaluate_text
 from app.services.weakness_write_service import (
@@ -587,9 +588,9 @@ def submit_answer_in_connection(
             expected_due_at=review_preflight.expected_due_at, now=review_preflight.now,
         ):
             raise ReleaseReviewCardError("这张到期卡当前不能作答这道题。")
-    require_answerable_question(conn, question_id)
+    allow_retained = retained_allowed(conn, question_row, review_preflight)
+    require_answerable_question(conn, question_id, allow_retained=allow_retained)
     learning_unit_row = get_learning_unit(conn, question_row["learning_unit_id"])
-
     interaction_mode = str(question_row["interaction_mode"] or "text")
     contract = require_learner_text_contract(question_row)
     recall = is_self_checked_task(question_row)
@@ -630,7 +631,6 @@ def submit_answer_in_connection(
             answer_payload=payload,
             question_row=question_row,
         )
-
     resolved_timestamp = timestamp or datetime.now(UTC).isoformat(timespec="seconds")
     resolved_attempt_id = attempt_id or f"attempt-{uuid.uuid4().hex[:12]}"
     source_refs = _json_loads(question_row["source_refs_json"], [])
@@ -639,7 +639,6 @@ def submit_answer_in_connection(
         question_evaluation = _json_loads(question_row["evaluation_json"], {})
         if isinstance(question_evaluation, dict) and question_evaluation.get("rubric"):
             evaluation["rubric"] = question_evaluation["rubric"]
-
     snapshot = ensure_instrument_snapshot(conn, question_row)
     # Prior legacy records do not prove the old delivery. A captured submission
     # on this exact immutable instrument supports only same-instrument familiarity.
@@ -762,6 +761,7 @@ def submit_answer_in_connection(
         source_refs_json=json.dumps(source_refs, ensure_ascii=False),
         created_at=resolved_timestamp,
         observation_context_json=json.dumps(context, ensure_ascii=False),
+        allow_retained=allow_retained,
     )
     if idempotency_key is not None:
         # Same transaction as the Attempt: if this insert fails (duplicate key,

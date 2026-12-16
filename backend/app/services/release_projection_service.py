@@ -5,7 +5,7 @@ import json
 import sqlite3
 from collections import defaultdict
 from collections.abc import Iterable, Iterator, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
@@ -19,10 +19,22 @@ from app.models.hint_state import hint_state_flag
 from app.models.learning_unit_status import HIDDEN_UNIT_STATUSES
 from app.services import evidence_aggregation_service, fsrs_card_service
 from app.services.hint_state_projection import answer_attempt_hint_state
+from app.services.review_recovery import (
+    ComparisonCache,
+    RecoverableReview,
+    RecoveryReason as RecoveryReason,
+    read_due_review_card as read_due_review_card,
+    read_recoverable_review_card as read_recoverable_review_card,
+    read_today_reviews as read_today_reviews,
+    recoverable_review,
+    retained_allowed as retained_allowed,
+    reviewed_targets_today,
+    unit_review_state,
+    unit_revision_is_current,
+)
 from app.storage import fsrs_repository
 from app.storage.database import readonly_connection
 from app.storage.goal_objective_repository import get_objective_version
-from app.storage.history import is_current_unit
 from app.storage.repositories import (
     get_answer_attempt,
     get_learning_unit,
@@ -32,6 +44,7 @@ from app.storage.repositories import (
 from app.storage.study_thread_repository import get_thread
 
 ReleaseState = Literal["not_started", "learning", "consolidating", "released"]
+ReviewMaterialState = Literal["current", "retained_same_content"]
 REQUIRED_CROSS_DAY_PASSES = 1
 MIN_RELEASE_DELAY = timedelta(days=1)
 DAILY_REVIEW_LIMIT = 5
@@ -95,6 +108,7 @@ class DueReview:
     unit_title: str
     due_at: str
     coverage: dict[str, Any] | None
+    material_state: ReviewMaterialState = "current"
 
 
 @dataclass(frozen=True)
@@ -102,6 +116,7 @@ class TodayReviews:
     items: list[DueReview]
     remaining_today: int
     deferred_reason: Literal["daily_limit"] | None
+    recoverable: list[RecoverableReview] = field(default_factory=list)
 
 
 class ReleaseReviewCardError(ValueError):
@@ -171,7 +186,6 @@ def derive_release(
                 and occurred_at - initial_pass_at >= MIN_RELEASE_DELAY
             ):
                 review_pass_days.add(occurred_at.date())
-
     cross_day_passes = len(review_pass_days)
     state: ReleaseState = "not_started"
     if cross_day_passes >= REQUIRED_CROSS_DAY_PASSES:
@@ -180,7 +194,6 @@ def derive_release(
         state = "consolidating"
     elif attempts or has_fsrs_reviews:
         state = "learning"
-
     return UnitRelease(
         learning_unit_id=learning_unit_id,
         state=state,
@@ -304,7 +317,6 @@ def record_answer_for_release_in_connection(
         if fsrs_repository.get_release_review_card(conn, attempt_id) != review_card_id:
             raise AnswerIdempotencyConflict("相同幂等键已用于另一作答场景。")
         return
-
     attempt = get_answer_attempt(conn, attempt_id)
     result = attempt["result"]
     if review_card_id is None and result == "unknown":
@@ -326,7 +338,7 @@ def record_answer_for_release_in_connection(
                 hint_used, occurred_at, scope="objective",
             )
         return
-    if _unit_is_visible(conn, unit_id):
+    if unit_review_state(conn, unit_id, resolve_readability=False).answerable:
         _schedule_practice(conn, unit_id, attempt_id, result, hint_used, occurred_at)
 
 
@@ -369,16 +381,6 @@ def record_objective_practice_in_connection(
     )
 
 
-def _unit_is_visible(conn: sqlite3.Connection, learning_unit_id: str) -> bool:
-    """A Unit target is reviewable only while it is current and not hidden."""
-    unit = get_learning_unit(conn, learning_unit_id)
-    return (
-        unit is not None
-        and unit["status"] not in HIDDEN_UNIT_STATUSES
-        and is_current_unit(conn, learning_unit_id)
-    )
-
-
 def _rate_answered_card(
     conn: sqlite3.Connection,
     attempt_id: str,
@@ -404,9 +406,9 @@ def _rate_answered_card(
         objective_version_id=question["objective_version_id"],
     ):
         raise ReleaseReviewCardError("复查卡片与当前题目不匹配。")
-    if target.kind == fsrs_card_service.TARGET_UNIT and not _unit_is_visible(
-        conn, str(target.learning_unit_id)
-    ):
+    if target.kind == fsrs_card_service.TARGET_UNIT and not unit_review_state(
+        conn, str(target.learning_unit_id), resolve_readability=False
+    ).answerable:
         raise ReleaseReviewCardError("复查卡片与当前题目不匹配。")
     scope_id = str(
         target.objective_version_id
@@ -597,106 +599,114 @@ def _target_priority(
     return _review_priority(projection)
 
 
-def _select_today_reviews(
-    conn: sqlite3.Connection,
-    *,
-    limit: int,
-    now: datetime,
+RankedDueSlot = tuple[
+    int, str, str, sqlite3.Row, fsrs_card_service.ReviewTarget,
+    dict[str, Any] | None, bool,
+]
+
+
+def _ranked_due_slots(
+    conn: sqlite3.Connection, *, current: datetime, reviewed: set[str]
+) -> list[RankedDueSlot]:
+    """Rank due targets before any sidecar content is compared or parsed."""
+    slots: list[tuple[sqlite3.Row, fsrs_card_service.ReviewTarget, bool]] = []
+    seen: set[str] = set()
+    for card in fsrs_repository.list_due_cards(conn, current.isoformat()):
+        target = fsrs_card_service.review_target(card)
+        unit_target = target.kind == fsrs_card_service.TARGET_UNIT
+        if target.key in reviewed or target.key in seen:
+            continue
+        if unit_target and (
+            card["unit_status"] is None or card["unit_status"] in HIDDEN_UNIT_STATUSES
+        ):
+            continue
+        seen.add(target.key)
+        slots.append((card, target, bool(unit_target and card["unit_current"])))
+    unit_ids = [
+        str(t.learning_unit_id)
+        for _c, t, _ in slots
+        if t.kind == fsrs_card_service.TARGET_UNIT
+    ]
+    projections = {
+        p.release.learning_unit_id: p for p in _project_units(conn, unit_ids)
+    }
+    ranked = []
+    for card, target, unit_current in slots:
+        coverage = _target_coverage(conn, target)
+        projection = (
+            projections.get(str(target.learning_unit_id))
+            if target.kind == fsrs_card_service.TARGET_UNIT else None
+        )
+        priority = _target_priority(target, coverage, projection)
+        if priority is None:
+            continue
+        ranked.append(
+            (priority, card["due_at"], card["id"], card, target, coverage, unit_current)
+        )
+    ranked.sort(key=lambda item: (item[0], item[1], item[2]))
+    return ranked
+
+
+def select_today_reviews_in_connection(
+    conn: sqlite3.Connection, *, limit: int, now: datetime
 ) -> TodayReviews:
     """The single read-only ranked queue shared by the API and the write guard."""
     current = now.astimezone(UTC)
-    midnight = current.replace(hour=0, minute=0, second=0, microsecond=0)
-    reviewed = fsrs_repository.reviewed_release_targets_since(
-        conn, midnight.isoformat(), current.isoformat()
-    )
-    cards_by_target: dict[str, tuple[sqlite3.Row, fsrs_card_service.ReviewTarget]] = {}
-    for card in fsrs_repository.list_due_cards(conn, current.isoformat()):
-        target = fsrs_card_service.review_target(card)
-        if target.key in reviewed:
-            continue
-        if target.kind == fsrs_card_service.TARGET_UNIT and (
-            not card["unit_current"] or card["unit_status"] in HIDDEN_UNIT_STATUSES
-        ):
-            continue
-        cards_by_target.setdefault(target.key, (card, target))
-    unit_ids = [
-        str(target.learning_unit_id)
-        for _card, target in cards_by_target.values()
-        if target.kind == fsrs_card_service.TARGET_UNIT
-    ]
-    projections = {
-        projection.release.learning_unit_id: projection
-        for projection in _project_units(conn, unit_ids)
-    }
+    reviewed = reviewed_targets_today(conn, current)
+    comparison_cache: ComparisonCache = {}
     ranked: list[tuple[int, str, str, DueReview]] = []
-    for card, target in cards_by_target.values():
-        coverage = _target_coverage(conn, target)
-        priority = _target_priority(
-            target, coverage,
-            projections.get(str(target.learning_unit_id))
-            if target.kind == fsrs_card_service.TARGET_UNIT else None,
-        )
-        if priority is None:
-            continue
-        ranked.append((priority, card["due_at"], card["id"], DueReview(
-            card_id=card["id"],
-            target_kind=target.kind,
+    recoverable_slots: list[tuple[str, str, str, str]] = []
+    slots = _ranked_due_slots(conn, current=current, reviewed=reviewed)
+    for priority, due_at, card_id, card, target, coverage, unit_current in slots:
+        material_state: ReviewMaterialState = "current"
+        if target.kind == fsrs_card_service.TARGET_UNIT and not unit_current:
+            unit_id = str(target.learning_unit_id)
+            state = unit_review_state(
+                conn, unit_id, comparison_cache=comparison_cache,
+                resolve_readability=False,
+            )
+            if not state.answerable and not state.view_only:
+                continue
+            if state.view_only:
+                recoverable_slots.append(
+                    (due_at, card_id, unit_id, str(card["unit_title"] or ""))
+                )
+                continue
+            material_state = "retained_same_content"
+        ranked.append((priority, due_at, card_id, DueReview(
+            card_id=card_id, target_kind=target.kind,
             learning_unit_id=target.learning_unit_id,
             objective_version_id=target.objective_version_id,
             unit_title=str(card["unit_title"] or "") or _target_title(conn, target),
-            due_at=card["due_at"],
-            coverage=coverage,
+            due_at=due_at, coverage=coverage, material_state=material_state,
         )))
-    ranked.sort(key=lambda item: (item[0], item[1], item[2]))
     capacity = max(0, min(limit, DAILY_REVIEW_LIMIT) - len(reviewed))
     items = [item[3] for item in ranked[:capacity]]
-    return TodayReviews(items, len(items), "daily_limit" if len(ranked) > capacity else None)
+    recoverable_slots.sort(key=lambda item: (item[0], item[1]))
+    recoverable = [
+        recoverable_review(
+            conn, card_id=card_id, unit_id=unit_id, unit_title=unit_title,
+            due_at=due_at,
+            state=unit_review_state(conn, unit_id, comparison_cache=comparison_cache),
+        )
+        for due_at, card_id, unit_id, unit_title in recoverable_slots[
+            : max(0, min(limit, DAILY_REVIEW_LIMIT))
+        ]
+    ]
+    return TodayReviews(
+        items, len(items), "daily_limit" if len(ranked) > capacity else None, recoverable
+    )
 
 
-def read_today_reviews(
-    *,
-    limit: int = DAILY_REVIEW_LIMIT,
-    db_path: Path | str | None = None,
-    now: datetime | None = None,
-) -> TodayReviews:
-    """Leave deferred cards due for a future ranked queue."""
-    current = datetime.now(UTC) if now is None else now
-    with readonly_connection(db_path) as conn:
-        conn.execute("BEGIN")
-        return _select_today_reviews(conn, limit=limit, now=current)
-
-
-def read_due_review_card(
-    card_id: str,
-    *,
-    db_path: Path | str | None = None,
-    now: datetime | None = None,
-) -> DueReview | None:
-    """Read one card from today's limited queue without writing anything."""
-    current = datetime.now(UTC) if now is None else now
-    with readonly_connection(db_path) as conn:
-        conn.execute("BEGIN")
-        today = _select_today_reviews(conn, limit=DAILY_REVIEW_LIMIT, now=current)
-    return next((item for item in today.items if item.card_id == card_id), None)
+_select_today_reviews = select_today_reviews_in_connection
 
 
 def review_card_eligible_in_connection(
-    conn: sqlite3.Connection,
-    card_id: str,
-    question_learning_unit_id: str | None,
-    *,
-    expected_due_at: str,
-    question_objective_version_id: str | None = None,
-    now: datetime | None = None,
+    conn: sqlite3.Connection, card_id: str, question_learning_unit_id: str | None,
+    *, expected_due_at: str, question_objective_version_id: str | None = None,
+    now: datetime | None = None, require_current_material: bool = False,
 ) -> bool:
-    """Check a new-entry submission against the same limited queue as the read.
-
-    Both the target read and this write guard call :func:`_select_today_reviews`,
-    so due time, visibility, release state, coverage ranking and the daily quota
-    have one owner. The client's expected due_at must still match the card: a card
-    that moved after the GET is stale and cannot be answered with the old context.
-    The Question must belong to the card's review target, whatever target kind it is.
-    """
+    """Check a new-entry submission against the same limited queue as the read."""
     card = fsrs_repository.get_card(conn, card_id)
     if card is None or str(card["due_at"]) != expected_due_at:
         return False
@@ -706,14 +716,20 @@ def review_card_eligible_in_connection(
         objective_version_id=question_objective_version_id,
     ):
         return False
-    if target.kind == fsrs_card_service.TARGET_UNIT and not _unit_is_visible(
-        conn, str(target.learning_unit_id)
-    ):
-        return False
-    current = datetime.now(UTC) if now is None else now
+    if target.kind == fsrs_card_service.TARGET_UNIT:
+        unit_id = str(target.learning_unit_id)
+        if not unit_review_state(
+            conn, unit_id, resolve_readability=False
+        ).answerable:
+            return False
+        if require_current_material and not unit_revision_is_current(conn, unit_id):
+            return False
+    current = (datetime.now(UTC) if now is None else now).astimezone(UTC)
     return any(
         item.card_id == card_id
-        for item in _select_today_reviews(conn, limit=DAILY_REVIEW_LIMIT, now=current).items
+        for item in select_today_reviews_in_connection(
+            conn, limit=DAILY_REVIEW_LIMIT, now=current
+        ).items
     )
 
 

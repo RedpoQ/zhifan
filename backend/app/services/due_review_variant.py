@@ -70,7 +70,7 @@ def _normalized_stem(stem: str) -> str:
 
 
 def _saved_variant(conn: Any, card: DueReview) -> Any | None:
-    if card.learning_unit_id is None:
+    if card.learning_unit_id is None or card.material_state != "current":
         # A transfer question is generated from one unit's current material. An
         # Objective target that names no unit has no unit grounding to vary, so it
         # never has a saved variant either.
@@ -105,6 +105,7 @@ def read_saved_due_review_variant(conn: Any, card: DueReview) -> Any | None:
         expected_due_at=card.due_at,
         question_objective_version_id=card.objective_version_id,
         now=datetime.now(UTC),
+        require_current_material=True,
     ):
         return None
     return row
@@ -166,6 +167,10 @@ def create_due_review_variant(
     card = _require_card(card_id, expected_due_at, db_path)
     if card.learning_unit_id is None:
         raise ReleaseReviewCardError("无资料目标的复习卡不支持换境题生成。")
+    if card.material_state != "current":
+        raise ReleaseReviewCardError(
+            "资料已重新解析且内容一致；保留修订不支持换境题，请回到当前版本。"
+        )
     with readonly_connection(db_path) as conn:
         conn.execute("BEGIN")
         saved = read_saved_due_review_variant(conn, card)
@@ -208,6 +213,7 @@ def create_due_review_variant(
                 expected_due_at=expected_due_at,
                 question_objective_version_id=card.objective_version_id,
                 now=datetime.now(UTC),
+                require_current_material=True,
             ):
                 raise ReleaseReviewCardError("复查卡片或到期时间已变化。")
             if saved is not None:
