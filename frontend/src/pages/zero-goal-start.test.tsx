@@ -171,7 +171,9 @@ beforeEach(() => {
   listThreadsMock.mockResolvedValue({ threads: [], nextCursor: null })
   listReviewsMock.mockResolvedValue([])
   listChecksMock.mockResolvedValue([])
-  getTodayReviewsMock.mockResolvedValue({ items: [], remainingToday: 0, deferredReason: null })
+  getTodayReviewsMock.mockResolvedValue({
+    items: [], remainingToday: 0, deferredReason: null, recoverableItems: [],
+  })
   getReviewSessionMock.mockRejectedValue(new Error('本次路径不读复习会话'))
   getUnitsPolicyMock.mockResolvedValue({ onDemand: true })
   uploadDocumentMock.mockReset()
