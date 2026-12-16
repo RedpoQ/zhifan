@@ -95,12 +95,16 @@ TIMESTAMP = "2026-01-01T00:00:00+00:00"
 BASE_TOOLS = frozenset({GRANT_FREE_WRITE_TOOL, "note.create", "note.patch"})
 ATTEMPT_TOOLS = frozenset({ATTEMPT_SEARCH_TOOL, ATTEMPT_DETAIL_TOOL})
 UNWIRED = {
-    "goal.create": "W5-01",
-    "plan.propose": "W5-03",
-    "plan.apply": "W5-03",
     "note.link": "W4-04",
     "review.record_attempt": "W6-02",
 }
+#: Wired writes the DSH read-only boundary still excludes (A03 · #829).
+DSH_EXCLUDED_WRITES = (
+    "activity.record_external",
+    "goal.create",
+    "plan.propose",
+    "plan.apply",
+)
 SCOPE_SPECS: dict[str, tuple[frozenset[str], LearningScopeKind, frozenset[str]]] = {
     "none": (BASE_TOOLS, LearningScopeKind.NONE, frozenset()),
     "global": (
@@ -209,9 +213,11 @@ def test_full_catalog_dsh_baseline_identity_and_reasons(scope: str) -> None:
         assert decision.reason is ToolPolicyReason.UNAVAILABLE
         assert decision.depends_on == depends_on
 
-    activity = decisions["activity.record_external"]
-    assert activity.allowed is False
-    assert activity.reason is ToolPolicyReason.NOT_SELECTED
+    for name in DSH_EXCLUDED_WRITES:
+        decision = decisions[name]
+        assert decision.allowed is False
+        assert decision.reason is ToolPolicyReason.NOT_SELECTED
+        assert decision.depends_on is None
 
     for read_tool in ("document.list", "document.chunk_sources", "document.search",
                       "review.queue", "review.task", UNIT_READ_TOOL, THREAD_PRACTICE_TOOL,
