@@ -551,3 +551,48 @@ describe('global scope selection recovery (#832)', () => {
     await expectNextSendCarriesGlobal(store)
   })
 })
+
+describe('draft step local hint (V4 A12)', () => {
+  it('sends only the selected step and question, never the draft or its context', async () => {
+    getLearningContext.mockResolvedValue(contextPreview('ctx-draft'))
+    createRun.mockResolvedValue(runView({ runId: 'run_hint', conversationId: 'conv_hint' }))
+    const store = createAgentSessionStore()
+    await store.setContext({ goalId: 'goal_1', documentId: null, learningUnitId: null })
+
+    const result = await store.askDraftStep(
+      '第二步：展开 $(x+1)^2 = x^2 + 2x + 1$',
+      '这一步为什么要平方？',
+    )
+
+    expect(result).toEqual({ ok: true })
+    expect(createRun).toHaveBeenCalledTimes(1)
+    const payload = createRun.mock.calls[0]![0]
+    expect(payload.input).toContain('第二步：展开 $(x+1)^2 = x^2 + 2x + 1$')
+    expect(payload.input).toContain('这一步为什么要平方？')
+    expect(payload.input).not.toContain('第一步：设 $x>0$')
+    expect(payload.input).not.toContain('第三步：比较系数')
+    expect(payload.context).toBeUndefined()
+    expect(JSON.stringify(payload)).not.toContain('草稿全文')
+    expect(store.getSnapshot().conversationId).toBe('conv_hint')
+  })
+
+  it('refuses an empty step without creating a run', async () => {
+    const store = createAgentSessionStore()
+
+    const result = await store.askDraftStep('   ', '给点提示')
+
+    expect(result).toEqual({ ok: false, message: '先选中草稿里的一步。' })
+    expect(createRun).not.toHaveBeenCalled()
+  })
+
+  it('surfaces the run error when the hint request cannot be accepted', async () => {
+    createRun.mockRejectedValueOnce(new Error('模型未配置'))
+    const store = createAgentSessionStore()
+
+    const result = await store.askDraftStep('第一步内容', '给点提示')
+
+    expect(result.ok).toBe(false)
+    expect(createRun).toHaveBeenCalledTimes(1)
+    expect(store.getSnapshot().error).toContain('模型未配置')
+  })
+})

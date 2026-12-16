@@ -172,6 +172,9 @@ export type AskSelectionResult =
   | { ok: true }
   | { ok: false; message: string }
 
+/** 草稿局部求助的回执：只说明本地这次求助是否已送入当前对话。 */
+export type AskDraftStepResult = AskSelectionResult
+
 export const EMPTY_CONTEXT_SELECTION: AgentContextSelection = {
   goalId: null,
   documentId: null,
@@ -402,6 +405,14 @@ export type AgentSessionStore = {
    * whose object or scope changed before its preview resolves is never sent.
    */
   askSelection(selection: ReadingSelectionRequest, input: string): Promise<AskSelectionResult>
+  /**
+   * 对草稿里选中的一步请求局部提示（V4 A12）。
+   *
+   * 只把 `stepText` 和用户问题写进消息正文，**不携带**当前目标/资料/线程/
+   * 笔记上下文；整份私有草稿不会自动发出。仍复用同一个 Agent run 所有者与
+   * 对话投影，模型不可用时沿用既有的显式失败。
+   */
+  askDraftStep(stepText: string, question: string): Promise<AskDraftStepResult>
   /**
    * Drop the pending reading selection preview (#832) without sending.
    * Called when the displayed reading, its revision, the selected position or
@@ -1367,6 +1378,7 @@ export function createAgentSessionStore(): AgentSessionStore {
       selection: ReadingSelectionRequest
       base: AgentContextSelection
     },
+    options?: { omitContext?: boolean },
   ): Promise<boolean> {
     const input = text.trim()
     // 运行中不创建第二条 run：按钮已禁用，这里再挡一次程序化提交。
@@ -1379,6 +1391,7 @@ export function createAgentSessionStore(): AgentSessionStore {
     let controller: AbortController | null = null
     /** 用户已经看见的那份上下文是否还在（钩子可能把选择/预览换掉）。 */
     function contextBlocked(): boolean {
+      if (options?.omitContext) return false
       const { selection, preview } = state.context
       if (state.context.stale) return true
       const wantsContext = Boolean(
@@ -1396,7 +1409,7 @@ export function createAgentSessionStore(): AgentSessionStore {
     let confirmedSelection: AgentContextSelection = state.context.selection
 
     try {
-      if (beforeSendHook) {
+      if (beforeSendHook && !options?.omitContext) {
         await beforeSendHook()
         // 钩子期间面板被关/换了作用域：这一次不算数（不创建 run）。
         if (ticket !== generation || originThread !== draftScope()) return false
@@ -1407,7 +1420,7 @@ export function createAgentSessionStore(): AgentSessionStore {
       }
 
       confirmedSelection = state.context.selection
-      const context = contextPayload()
+      const context = options?.omitContext ? undefined : contextPayload()
       const next = new AbortController()
       controller = next
       inFlight = next
@@ -1425,9 +1438,11 @@ export function createAgentSessionStore(): AgentSessionStore {
       if (ticket !== generation) return false
       patch({ conversationId: run.conversationId, blockedRunId: null })
       const ownsSettleSelection =
+        !options?.omitContext &&
         selectionSettle !== undefined &&
         sameReadingSelection(state.context.selection.selection, selectionSettle.selection)
       if (
+        !options?.omitContext &&
         !ownsSettleSelection &&
         (state.context.selection.submissionRef || state.context.selection.selection)
       ) {
@@ -1445,6 +1460,7 @@ export function createAgentSessionStore(): AgentSessionStore {
       // shows it without a local echo that could drift from the stored rows.
       await refreshTranscript()
       if (
+        !options?.omitContext &&
         selectionSettle &&
         sameReadingSelection(
           state.context.selection.selection,
@@ -2102,6 +2118,27 @@ export function createAgentSessionStore(): AgentSessionStore {
           state.error ?? state.context.error ?? '这次提问没有发送，请稍后再试。'
         await releaseAttemptedSelection(selection, priorBase)
         return { ok: false, message }
+      }
+      return { ok: true }
+    },
+
+    async askDraftStep(stepText, question) {
+      if (state.sending || runBlocksSending(state.run)) {
+        return {
+          ok: false,
+          message: '教练还在回复上一条：等它完成，或先点“停止”再发送。',
+        }
+      }
+      const step = stepText.trim()
+      if (!step) return { ok: false, message: '先选中草稿里的一步。' }
+      const lead = question.trim() || '只针对我选中的这一步，给我一个下一步思路提示，不要直接给出完整推导。'
+      const input = `${lead}\n\n【选中的一步】\n${step}`
+      const accepted = await sendRun(input, undefined, { omitContext: true })
+      if (!accepted) {
+        return {
+          ok: false,
+          message: state.error ?? '这次求助没有发送，请稍后再试。',
+        }
       }
       return { ok: true }
     },

@@ -1,0 +1,334 @@
+/**
+ * V4 A12 轻量草稿与作品：只对选中一步求提示、保存独立/看过提示的自述尝试、
+ * 重开恢复，并证明私有草稿不会自动外发或写正式判定。
+ */
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { NoteView } from './NoteView'
+import { createNoteViewAdapter, noteDraftStore } from '@/lib/notes/editor-adapter'
+import type { ContentRef } from '@/lib/workspace/content-ref'
+
+const askDraftStepMock = vi.hoisted(() => vi.fn())
+
+vi.mock('@/lib/agent/session-store', () => ({
+  agentSession: { askDraftStep: askDraftStepMock },
+}))
+
+const BODY = [
+  '第一步：设 $x>0$',
+  '',
+  '第二步：展开 $(x+1)^2 = x^2 + 2x + 1$',
+  '',
+  '第三步：比较系数',
+].join('\n')
+
+const NOTE_BODY = BODY
+
+const NOTE = {
+  id: 'note-draft-1',
+  title: '草稿与推导',
+  bodyMarkdown: NOTE_BODY,
+  revision: 1,
+  createdAt: '2026-12-16T08:00:00+00:00',
+  updatedAt: '2026-12-16T08:00:00+00:00',
+  deletedAt: null,
+}
+
+const REF: ContentRef = { kind: 'note', id: NOTE.id, revision: NOTE.revision }
+
+type Call = { method: string; path: string; body: Record<string, unknown> | null }
+type StoredResponse = {
+  id: string
+  sessionId: string
+  promptId: string | null
+  body: string
+  selfAssessment: null
+  selfAssessmentSource: null
+  sourceType: string
+  hintUsed: boolean
+  hintState: null
+  occurredAt: string
+  observationId: null
+  createdAt: string
+  feedbacks: never[]
+  verification: null
+  capabilityConclusion: null
+}
+type StoredSession = {
+  id: string
+  noteId: string
+  noteRevision: number
+  state: 'prepared' | 'active' | 'completed' | 'abandoned'
+  revision: number
+  title: string
+  responses: StoredResponse[]
+}
+
+function sessionView(session: StoredSession, includeRecords: boolean) {
+  const summary = {
+    id: session.id,
+    scopeKind: 'note',
+    scope: { noteId: session.noteId, noteRevision: session.noteRevision },
+    state: session.state,
+    revision: session.revision,
+    activityId: null,
+    title: session.title,
+    createdAt: '2026-12-16T08:01:00+00:00',
+    updatedAt: '2026-12-16T08:02:00+00:00',
+    startedAt: session.state === 'prepared' ? null : '2026-12-16T08:01:30+00:00',
+    endedAt: null,
+    mastery: null,
+    capabilityConclusion: null,
+  }
+  if (!includeRecords) return summary
+  return {
+    ...summary,
+    records: {
+      prompts: [],
+      hints: [],
+      responses: session.responses,
+      teachingSegments: [],
+    },
+  }
+}
+
+function stubBackend(initial?: { sessions?: StoredSession[] }) {
+  const calls: Call[] = []
+  const note = { ...NOTE, bodyMarkdown: NOTE_BODY }
+  const sessions: StoredSession[] = initial?.sessions ?? []
+  let nextSession = sessions.length + 1
+  let nextResponse = 1
+
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input))
+    const path = url.pathname
+    const method = (init?.method ?? 'GET').toUpperCase()
+    const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : null
+    calls.push({ method, path, body })
+    const json = (payload: unknown, status = 200) =>
+      new Response(JSON.stringify(payload), {
+        status,
+        headers: { 'Content-Type': 'application/json' },
+      })
+
+    if (path === '/api/notes/folders') return json({ items: [], unfiledCount: 0 })
+    if (path === '/api/notes/tags') return json({ items: [] })
+    if (path === '/api/goals') return json({ goals: [], total: 0 })
+    if (path.endsWith('/links')) return json({ items: [], total: 0, revision: 1 })
+    if (path.endsWith('/backlinks')) return json({ items: [], total: 0 })
+
+    if (path === `/api/notes/${NOTE.id}` && method === 'GET') return json(note)
+    if (path === `/api/notes/${NOTE.id}` && method === 'PUT') {
+      if (body?.expectedRevision !== note.revision) {
+        return json(
+          { detail: { code: 'REVISION_CONFLICT', message: '笔记已在别处更新。' } },
+          409,
+        )
+      }
+      note.revision += 1
+      note.bodyMarkdown = String(body?.bodyMarkdown ?? note.bodyMarkdown)
+      if (typeof body?.title === 'string') note.title = body.title
+      return json({ status: 'applied', note })
+    }
+
+    if (path === '/api/review-sessions' && method === 'GET') {
+      return json({ sessions: sessions.map((session) => sessionView(session, false)) })
+    }
+    if (path === '/api/review-sessions' && method === 'POST') {
+      const scope = (body?.scope ?? {}) as Record<string, unknown>
+      const session: StoredSession = {
+        id: `session_${nextSession++}`,
+        noteId: String(scope.noteId ?? ''),
+        noteRevision: Number(scope.noteRevision ?? 1),
+        state: 'prepared',
+        revision: 1,
+        title: String(body?.title ?? ''),
+        responses: [],
+      }
+      sessions.push(session)
+      return json({ status: 'applied', session: sessionView(session, true) })
+    }
+    const detail = path.match(/^\/api\/review-sessions\/([^/]+)$/)
+    if (detail && method === 'GET') {
+      const session = sessions.find((item) => item.id === detail[1])
+      if (!session) return json({ detail: { code: 'RESOURCE_NOT_FOUND', message: '不存在' } }, 404)
+      return json(sessionView(session, true))
+    }
+    const activate = path.match(/^\/api\/review-sessions\/([^/]+)\/activate$/)
+    if (activate && method === 'POST') {
+      const session = sessions.find((item) => item.id === activate[1])
+      if (!session) return json({ detail: { code: 'RESOURCE_NOT_FOUND', message: '不存在' } }, 404)
+      session.state = 'active'
+      session.revision += 1
+      return json(sessionView(session, true))
+    }
+    const response = path.match(/^\/api\/review-sessions\/([^/]+)\/responses$/)
+    if (response && method === 'POST') {
+      const session = sessions.find((item) => item.id === response[1])
+      if (!session) return json({ detail: { code: 'RESOURCE_NOT_FOUND', message: '不存在' } }, 404)
+      const stored: StoredResponse = {
+        id: `response_${nextResponse++}`,
+        sessionId: session.id,
+        promptId: null,
+        body: String(body?.body ?? ''),
+        selfAssessment: null,
+        selfAssessmentSource: null,
+        sourceType: String(body?.sourceType ?? 'user_report'),
+        hintUsed: body?.hintUsed === true,
+        hintState: null,
+        occurredAt: '2026-12-16T08:03:00+00:00',
+        observationId: null,
+        createdAt: '2026-12-16T08:03:00+00:00',
+        feedbacks: [],
+        verification: null,
+        capabilityConclusion: null,
+      }
+      session.responses.push(stored)
+      return json({ status: 'applied', response: stored })
+    }
+    return json({ detail: { code: 'UNEXPECTED', message: `${method} ${path}` } }, 500)
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  return { calls, note, sessions }
+}
+
+async function renderNote() {
+  const adapter = createNoteViewAdapter({ paneId: 'pane_1', tabId: 'tab_1' })
+  await adapter.load(REF)
+  const view = render(
+    <NoteView content={REF} paneId="pane_1" tabId="tab_1" active adapter={adapter} />,
+  )
+  const editor = (await screen.findByTestId('note-editor')) as HTMLTextAreaElement
+  await waitFor(() => expect(editor).toHaveAttribute('data-editor-ready', 'true'))
+  return { view, editor }
+}
+
+beforeEach(() => {
+  askDraftStepMock.mockReset()
+  askDraftStepMock.mockResolvedValue({ ok: true })
+  noteDraftStore.clear(REF)
+  localStorage.clear()
+})
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
+
+describe('轻量草稿与局部求助', () => {
+  it('选一步求提示只发送该步；保存看过提示的自述尝试；重开草稿恢复', async () => {
+    const { calls, sessions } = stubBackend()
+    const first = await renderNote()
+
+    // 打开草稿不会自动调用模型或发送任何 Agent 请求。
+    expect(askDraftStepMock).not.toHaveBeenCalled()
+    expect(calls.some((call) => call.path.startsWith('/api/agent'))).toBe(false)
+
+    const stepStart = NOTE_BODY.indexOf('第二步')
+    const stepEnd = NOTE_BODY.indexOf('第三步') - 2
+    const editor = first.editor
+    editor.setSelectionRange(stepStart, stepEnd)
+    fireEvent.click(screen.getByTestId('draft-hint-start'))
+
+    const quote = await screen.findByTestId('draft-hint-quote')
+    expect(quote).toHaveTextContent('第二步：展开 $(x+1)^2 = x^2 + 2x + 1$')
+    expect(quote).not.toHaveTextContent('第一步')
+    expect(quote).not.toHaveTextContent('第三步')
+
+    fireEvent.click(screen.getByTestId('draft-hint-send'))
+    await waitFor(() => expect(askDraftStepMock).toHaveBeenCalledTimes(1))
+    expect(askDraftStepMock.mock.calls[0]?.[0]).toBe('第二步：展开 $(x+1)^2 = x^2 + 2x + 1$')
+    expect(askDraftStepMock.mock.calls[0]?.[1]).toContain('提示')
+    await screen.findByTestId('draft-hint-sent')
+
+    // 选中跨步骤会被明确拒绝，不能悄悄发出去。
+    editor.setSelectionRange(0, NOTE_BODY.length)
+    fireEvent.click(screen.getByTestId('draft-hint-start'))
+    expect(await screen.findByTestId('draft-hint-error')).toHaveTextContent('跨了多个步骤')
+    expect(askDraftStepMock).toHaveBeenCalledTimes(1)
+
+    // 求过提示后默认记录为「看过提示后完成」，仍可改回独立完成。
+    expect(screen.getByTestId('draft-attempt-source-after-hint')).toBeChecked()
+    fireEvent.change(screen.getByTestId('draft-attempt-body'), {
+      target: { value: '我自己的完整推导：先把两边展开再比较常数项。' },
+    })
+    fireEvent.click(screen.getByTestId('draft-attempt-save'))
+
+    await screen.findByTestId('draft-attempt-saved')
+    const savedSession = sessions[0]
+    expect(savedSession?.noteId).toBe(NOTE.id)
+    expect(savedSession?.noteRevision).toBe(1)
+    const savedResponse = savedSession?.responses[0]
+    expect(savedResponse?.sourceType).toBe('user_report')
+    expect(savedResponse?.hintUsed).toBe(true)
+    expect(savedResponse?.verification).toBeNull()
+    const item = await screen.findByTestId('draft-attempt-item')
+    expect(item).toHaveTextContent('看过提示后完成')
+    expect(item).toHaveTextContent('不是系统判定')
+    expect(item).toHaveAttribute('data-source-type', 'user_report')
+    expect(item).toHaveAttribute('data-hint-used', 'true')
+    expect(calls.some((call) => call.path.startsWith('/api/questions'))).toBe(false)
+    expect(calls.some((call) => call.path.startsWith('/api/agent'))).toBe(false)
+
+    // 保存草稿修订并重开：正文与修订来自既有 note owner，历史修订不被覆盖。
+    fireEvent.input(editor, {
+      target: { value: `${NOTE_BODY}\n\n第四步：代入 $x=1$ 验证。` },
+    })
+    fireEvent.click(screen.getByTestId('note-save'))
+    await waitFor(() => expect(screen.getByTestId('note-status')).toHaveTextContent('revision 2'))
+    const put = calls.find((call) => call.method === 'PUT' && call.path === `/api/notes/${NOTE.id}`)
+    expect(put?.body?.expectedRevision).toBe(1)
+    expect(String(put?.body?.bodyMarkdown)).toContain('第四步：代入 $x=1$ 验证。')
+
+    first.view.unmount()
+    noteDraftStore.clear(REF)
+    await renderNote()
+    expect(await screen.findByTestId('note-meta')).toHaveTextContent('revision 2')
+    const reopenedEditor = (await screen.findByTestId('note-editor')) as HTMLTextAreaElement
+    expect(reopenedEditor.value).toContain('第四步：代入 $x=1$ 验证。')
+    const reopenedItem = await screen.findByTestId('draft-attempt-item')
+    expect(reopenedItem).toHaveTextContent('看过提示后完成')
+    expect(askDraftStepMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('未看提示的独立尝试以自述来源保存，且不触发模型调用', async () => {
+    const { calls } = stubBackend()
+    await renderNote()
+
+    fireEvent.change(screen.getByTestId('draft-attempt-body'), {
+      target: { value: '独立推导：先设 $x>0$，再两边平方。' },
+    })
+    expect(screen.getByTestId('draft-attempt-source-independent')).toBeChecked()
+    fireEvent.click(screen.getByTestId('draft-attempt-save'))
+
+    await screen.findByTestId('draft-attempt-saved')
+    expect(askDraftStepMock).not.toHaveBeenCalled()
+    const item = await screen.findByTestId('draft-attempt-item')
+    expect(item).toHaveAttribute('data-hint-used', 'false')
+    expect(item).toHaveTextContent('未看提示独立完成')
+    const sessionPost = calls.find(
+      (call) => call.method === 'POST' && call.path === '/api/review-sessions',
+    )
+    expect(sessionPost?.body?.title).toBe('草稿与作品尝试')
+    expect(sessionPost?.body?.scope).toMatchObject({ noteId: NOTE.id, noteRevision: 1 })
+    const responsePost = calls.find((call) => call.path.endsWith('/responses'))
+    expect(responsePost?.body?.sourceType).toBe('user_report')
+    expect(responsePost?.body?.hintUsed).toBe(false)
+  })
+
+  it('保存草稿公式与步骤修订不会向 Agent 或正式作答接口发送请求', async () => {
+    const { calls } = stubBackend()
+    const { editor } = await renderNote()
+    const nextBody = `${BODY}\n\n第四步：验算 $2x = 2$。`
+    fireEvent.input(editor, { target: { value: nextBody } })
+    fireEvent.click(screen.getByTestId('note-save'))
+
+    await waitFor(() => expect(screen.getByTestId('note-status')).toHaveTextContent('revision 2'))
+    expect(askDraftStepMock).not.toHaveBeenCalled()
+    expect(calls.every((call) => !call.path.startsWith('/api/agent'))).toBe(true)
+    expect(calls.every((call) => !call.path.startsWith('/api/questions'))).toBe(true)
+    expect(calls.every((call) => call.path !== '/api/review-sessions' || call.method === 'GET')).toBe(true)
+    const savedText = within(screen.getByTestId('note-view')).getByTestId('note-editor') as HTMLTextAreaElement
+    expect(savedText.value).toBe(nextBody)
+  })
+})
