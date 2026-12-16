@@ -66,6 +66,7 @@ from pathlib import Path
 from typing import Any
 
 from app.services import os_file_lock
+from app.services.backup_anchor import source_anchor_drift
 from app.storage import (
     backup_repository as repo,
     database as storage_database,
@@ -847,14 +848,12 @@ def verify_artifact(artifact: Path) -> dict[str, Any]:
         ]
         # The anchor is the only fact that ties the database snapshot to the file
         # contents; without it a file from another moment looks like a valid one.
-        anchor = manifest.get("sourceAnchor") or {}
-        if isinstance(anchor, dict):
-            for path, digest in sorted(anchor.items()):
-                if path in rejected:
-                    continue
-                candidate = artifact / str(path)
-                if candidate.is_file() and _sha256_file(candidate) != digest:
-                    problems.append({"code": "BACKUP_DRIFT", "path": str(path)})
+        problems += [
+            {"code": "BACKUP_DRIFT", "path": path}
+            for path in source_anchor_drift(
+                manifest, artifact, rejected=rejected
+            )
+        ]
     else:
         # An artifact written before the manifest recorded its data root cannot be
         # checked against the rows' absolute paths; say so instead of claiming ok.

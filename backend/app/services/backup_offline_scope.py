@@ -10,6 +10,7 @@ from typing import Any
 
 from app import version as app_version
 from app.services import backup_service
+from app.services.backup_anchor import source_anchor_drift
 from app.services.backup_service import BackupError
 from app.storage import backup_repository as backup_repo
 
@@ -352,6 +353,15 @@ def verify_manifest_and_hashes(artifact: Path) -> dict[str, Any]:
                 for name in filenames:
                     actual_paths.add((current_path / name).relative_to(artifact).as_posix())
     mismatches.extend(f"unlisted:{rel}" for rel in sorted(actual_paths - listed_paths))
+    rejected_paths = {
+        str(entry.get("path"))
+        for entry in (manifest.get("rejectedLinks") or [])
+        if isinstance(entry, dict)
+    }
+    mismatches.extend(
+        f"drifted:{path}"
+        for path in source_anchor_drift(manifest, artifact, rejected=rejected_paths)
+    )
     if mismatches:
         raise BackupError(
             "BACKUP_INVALID",
