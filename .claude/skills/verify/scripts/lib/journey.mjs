@@ -183,7 +183,7 @@ async function runPrimary(driver) {
   const documentId = decodeURIComponent(new URL(await driver.url()).pathname.split('/').pop() ?? '')
   await driver.assertTrue(Boolean(documentId), '导入后落在带资料 id 的地址上', { expected: '/analysis/<documentId>', actual: await driver.url() })
   await driver.assertVisible(TARGET.role('heading', '资料已可阅读，尚未组织教学'))
-  await driver.assertPageText('资料结构（尚未组织教学）', { exact: false })
+  await driver.assertVisible(TARGET.css('[data-unit-list-status="unorganized"]'))
   await driver.assertEqual(await threadCount(driver), 0, '导入资料后创建的 study_threads 行数')
   await driver.action('import-lands-on-material-map', { documentId, threads: 0 })
   await driver.proof('02-material-unorganized')
@@ -210,6 +210,10 @@ async function runPrimary(driver) {
     expected: '至少 8 个字符',
     actual: JSON.stringify(sectionReading.blocks ?? []),
   })
+  // v8 moved the document outline into Materials → 「章节树」.
+  await driver.goto(`${uiUrl}/materials`)
+  await driver.click(TARGET.role('button', '章节树'))
+  await driver.assertVisible(TARGET.css(`[data-testid="document-outline-${documentId}"]`), { timeout: 15_000 })
   await driver.click(
     TARGET.inside(`[data-testid="document-outline-${documentId}"]`, 'button', outlineSection.title),
   )

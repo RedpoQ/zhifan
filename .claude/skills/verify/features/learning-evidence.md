@@ -2,9 +2,8 @@
 
 ## Drive entry
 
-- `entry_wsl`: `bash desktop/scripts/verify-windows.sh acceptance`
-- `entry_windows`: `pwsh -NoProfile -File desktop/scripts/verify-windows.ps1 -Journey acceptance`
-- `verify_case`: `desktop/scripts/verify-windows.ps1#acceptance-note-create-edit-readback`
+- `entry_linux`: `none`
+- `entry_linux_reason`: `尚无覆盖学习历史/证据投影的已提交 Linux 浏览器驱动；默认浏览器旅程只覆盖导入、线程、草稿与教练/现在，本表全部场景仍为 NOT RUN。`
 
 用户回看已保存答案、冻结参考、自检与薄弱点，并在目标进度中区分活动、任务、自报和证据结论。
 

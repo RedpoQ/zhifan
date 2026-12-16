@@ -9,7 +9,7 @@
 
 ## 1. 核对边界
 
-2026-11-06 首轮：读取 GitHub 主线目录、路由、Transport、Rust 生命周期、Python worker、配置/凭据与既有合同，核对当时 454 条主线可达提交与开放 PR。
+2026-11-06 首轮（当时宿主为 Tauri/Rust，属历史记录）：读取 GitHub 主线目录、路由、Transport、Python worker、配置/凭据与既有合同，核对当时 454 条主线可达提交与开放 PR。
 2026-11-22 复核：在 `cb714061` 上重新核对路由表与导航入口、`app/services`/`app/storage`/`app/api` 模块与迁移清单、Agent 与工件链路、API 层写入点与既有合同；**未运行应用、真实模型、数据库迁移、桌面包或 Windows 验收**。
 
 IMPLEMENTED 表示源码存在；INTEGRATED 表示正式调用链静态接通；两者均不等于本轮运行通过。
@@ -18,9 +18,9 @@ IMPLEMENTED 表示源码存在；INTEGRATED 表示正式调用链静态接通；
 ## 2. 当前架构事实
 
 - 浏览器开发：React → `src/lib/api.ts` → `transport.ts` 的 HTTP 分支 → FastAPI。
-- 正式 Desktop 业务：React → api/Transport → `desktop-api.ts` → Tauri/Rust → stdio NDJSON → Python worker → ASGITransport → FastAPI。
+- 正式 Desktop 业务：React → api/Transport → `desktop-api.ts` → 生成的 `desktop-client` → `window.mygo.call("Desktop.*")` → Go/MyGo 宿主（`desktop/`）→ stdio NDJSON → Python worker → ASGITransport → FastAPI。
 - 正式桌面业务不依赖 uvicorn 或固定业务 TCP 端口；Vite、HTTP 开发与验收端口属于各自环境。
-- Rust 负责进程、请求关联和协议传输；业务与 SQLite/文件仍由 Python 核心处理。
+- Go/MyGo 宿主（`desktop/main.go`、`desktop/backend.go`、`desktop/internal/ipc`、`desktop/internal/worker`）负责进程、请求关联和协议传输；业务与 SQLite/文件仍由 Python 核心处理。
 - 配置与凭据分开；Windows 凭据使用 DPAPI，其他平台为受限权限独立文件，不声称等价加密。普通配置不保存明文 Key。
 - Transport 已有 signal/timeout 和 IPC cancel 路径；页面是否传 signal、后端取消后的业务原子性仍需逐用例核验。
 
@@ -32,7 +32,7 @@ IMPLEMENTED 表示源码存在；INTEGRATED 表示正式调用链静态接通；
 
 | 路径 | 已有实现 | 尚未满足或未验证 |
 | --- | --- | --- |
-| 资料到学习线 | React 经 [Transport](../frontend/src/lib/transport.ts) 走浏览器 HTTP 或 Tauri IPC；桌面的 Rust 启动 Python worker，[worker](../backend/app/ipc_worker.py) 经进程内 ASGI 调同一 FastAPI 应用，业务仍由同一领域服务与 SQLite 持有。资料可先阅读、再组织单元；问题也可直接开学习线。Goal/Objective 不等于单元、线程或卡片。 | 局部源码核对不是重跑打包或整条真实学习旅程。 |
+| 资料到学习线 | React 经 [Transport](../frontend/src/lib/transport.ts) 走浏览器 HTTP 或 MyGo IPC；桌面的 Go 宿主（`desktop/backend.go`）启动 Python worker，[worker](../backend/app/ipc_worker.py) 经进程内 ASGI 调同一 FastAPI 应用，业务仍由同一领域服务与 SQLite 持有。资料可先阅读、再组织单元；问题也可直接开学习线。Goal/Objective 不等于单元、线程或卡片。 | 局部源码核对不是重跑打包或整条真实学习旅程。 |
 | 教练与现场 | [run](../backend/app/services/agent/run_command.py) 装配近期对话和有界的领域上下文；[DSH](../backend/app/services/agent/dsh_launch.py) 按 run 发布允许的产品 Skills 和 MCP 工具，运行回执与领域提交分开。题包、互动讲解、挑战点评等仍有专用模型调用；共用对话身份不等于同一事实投影。 | 普通教练的线程上下文已带本题当前未提交的题（作答前投影，无正确键）与本线程真实到期（#743），未直接投影的是用户另指的挑战与提交；受限 `document.read_unit` 仅返回授权摘录。挑战点评仍要求追问，专项复盘按可绑题预选建议；未证明只改提示词就足够。 |
 | 工件、作答与失败 | [OpenUI 提交](../backend/app/services/artifact_service.py) 按工件、修订、组件记录观察，再委托已有判定/复查所有者；卡片与新绑定题面可同事务落库。桌面取消守卫约束未提交写入，不撤销已提交事实；模型点评失败不抹去已存回答。结构化图与可交互讲解并存，后者部分例子有 [确定性计算](../backend/app/services/explainer_param_demo.py)。 | 展示、草稿和本地联动不等于正式作答；没有通用任意仿真或 AI 开放题正式判定验收。 |
 | 证据、正式 Policy、复习 | [解释器](../backend/app/services/evidence_interpretation_service.py) 有界解释冻结的 `retrieval_access` 表现；正式 Policy 有内部投影与 Action Session 消费，不是课堂调度器。FSRS 复用 Unit／ObjectiveVersion 卡；[release queue](../backend/app/services/release_projection_service.py) 的每日选择保留已 released 的单元目标，只把它排在最后（答对拉长间隔、不取消到期）；声明跳过／暂时不会不写复习历史也不改到期。 | 持续保持仍按既有 FSRS-7 参数与 0.9 目标留存排期（#760 用例实测：跨日释出后 66 → 214 → 655 天递增），不是「3／7／30 天」这套数字；无资料正式路径仍受冻结文本标准与来源条件限制，不等于已交付免逐字、通用自由探索复习。开放讨论只记观察；评分映射、开放自评和长期复习身份未验证。 |
@@ -87,7 +87,7 @@ IMPLEMENTED 表示源码存在；INTEGRATED 表示正式调用链静态接通；
 
 ### 6.1 架构与存储
 
-Tauri 2 / React + 本地 Python FastAPI / uvicorn；SQLite、FTS5、原文件和
+Go/MyGo 宿主（`desktop/`）+ React + 本地 Python FastAPI（开发/浏览器用 uvicorn，桌面经 worker ASGI）；SQLite、FTS5、原文件和
 revision sidecar 构成存储。Windows Desktop 是主要交付形态，当前无账号或云同步。
 当前组合适合单用户工作台；本轮没有性能、Windows 包体或运行可靠性的新增测量。
 
@@ -183,7 +183,7 @@ revision sidecar 构成存储。Windows Desktop 是主要交付形态，当前�
 | [PR #55](https://github.com/RedpoQ/zhifan-learning/pull/55) | 最终提示合同修复报告 83 项 focused 测试；此前 Prompt 的真实 DeepSeek 四格式批次 11/12 候选准入，PDF 空白不一致引用被拒绝 | 最终 Prompt 的新一轮真实 Provider 已验收，或 12 题逐题人工语义质量通过 |
 | [PR #67](https://github.com/RedpoQ/zhifan-learning/pull/67) | 候选 `911107bf00ccd475c03b0c5926dbc6b15f19e2bf`：前端 329、后端 1270 等历史检查及 Linux 浏览器记录 | 当前主分支已重新执行全套，或真实 AI 与完整 Windows 发布 gate 通过 |
 | [PR #68](https://github.com/RedpoQ/zhifan-learning/pull/68) | Windows 候选 `88885f0fee98e20a17f48855e7127e242d2f6650`：Sprint 3A 原生验收 33 PASS，覆盖焦点/窄屏修复、剩余验收项、冒烟及退出释放端口 | 四格式 AI/no-Key 全业务、旧库迁移或 v0.2-alpha 整体发布通过 |
-| [草稿 PR #69](https://github.com/RedpoQ/zhifan-learning/pull/69) | 未合并候选 `82e05a0a980f7fba661346a9f7003175180c5383`：后端身份校验，报告 Linux Rust 19 项测试及 Tauri 构建通过；版本仅作诊断 | main 已包含修复，或 Windows 原生验收已收口；本轮未重跑 |
+| [草稿 PR #69](https://github.com/RedpoQ/zhifan-learning/pull/69) | 未合并候选 `82e05a0a980f7fba661346a9f7003175180c5383`：后端身份校验，报告 Linux Rust 19 项测试及 Tauri 构建通过（Tauri 时期历史记录）；版本仅作诊断 | main 已包含修复，或 Windows 原生验收已收口；本轮未重跑 |
 
 | 2026-12-01 DOM 收尾（本条为本轮实跑） | 基线 `a3a1f450`：`VERIFY_BROWSER=1 bash scripts/verify-backend-flow.sh` 退出码 0，十张证据图覆盖「上传落到学习地图 → threads=0 → 组织教学 → 读两章后仍 0 → 显式开始学习 → 同一单元回同一线程 → 草稿保存与刷新恢复 → 教练无 Provider 边界 → 列表重开」；`frontend/scripts/check-free-journey-browser.mjs` 8/8 PASS，增量 `documents +0 / learning_units +0 / provider_calls +0 / study_threads +1`，答对与答错各得 `supporting` 与 `counter`；全量前端单测 1931 例、后端 3585 例在本轮 CI 与本地各自通过；Windows portable 包由 `ba28dc13` 构建（669,670,938 B，sha256 `04E74CDF…5C27`），真实启动后端 ready、退出码 0 | 只跑了 Markdown 样本；PDF/DOCX/PPTX 导入 NOT RUN；真实付费模型 NOT RUN（`provider_calls` 增量 0）；包落后 main 一个合并 |
 

@@ -95,6 +95,7 @@
 | [LONGTERM_MEMORY_CONTRACT.md](architecture/LONGTERM_MEMORY_CONTRACT.md) | `DRAFT` | 三层记忆归属、召回键与拒绝规则、作用域复用点、与 DSH compaction 的优先级与非目标（#148） |
 | [LEARNING_METRICS.md](architecture/LEARNING_METRICS.md) | `DRAFT` | 学习效果指标与开放测试方案（研究提案） |
 | [TEACHING_MODULE_CONTRACT.md](architecture/TEACHING_MODULE_CONTRACT.md) / [LEARNING_VISUAL_EXPLAINER_HANDOFF.md](architecture/LEARNING_VISUAL_EXPLAINER_HANDOFF.md) | `DRAFT` / `ARCHIVED` | 教学模块切片契约 / 图解交接快照 |
+| [AGENT_RUN_LIFECYCLE.md](architecture/AGENT_RUN_LIFECYCLE.md) | `ACTIVE` | Agent run 状态转移图与终态映射（由属性测试与 `runtime_adapter.py` 常量校验） |
 | [GOAL_COMPLETION_CONFIRMATION_PROOF.md](architecture/GOAL_COMPLETION_CONFIRMATION_PROOF.md) | 证据文档 | 目标完成确认迁移的理由与反例 |
 | [R1_EXECUTION_CHARTER.md](architecture/R1_EXECUTION_CHARTER.md) / [R1_BACKLOG.yaml](architecture/R1_BACKLOG.yaml) / [R1_QUALITY_METRICS.md](architecture/R1_QUALITY_METRICS.md) | `ARCHIVED` | R1 批次执行历史、任务状态与测量快照 |
 
@@ -124,7 +125,9 @@
   `.claude/skills/verify-zhifan-desktop/`（桌面）。每份查三件事：反引号包裹的仓内路径是否存在、
   `scripts/*.mjs`（桌面还有 `scripts/drive/*.mjs`）驱动是否被 `SKILL.md` 引用、`.agents/skills/<name>/SKILL.md`
   这个 Pi 指针是否存在并指向真实存在的 `.claude` 文档；桌面地图另查 `features/*.md` 的状态词是否取自固定词表
-  （`IMPLEMENTED` / `VERIFIED` / `PARTIAL` / `NOT RUN` / `BLOCKED`）。失败信息点名文件、行号与路径或词。
+  （`IMPLEMENTED` / `VERIFIED` / `PARTIAL` / `NOT RUN` / `BLOCKED`）；浏览器地图另查每张地图的 `entry_linux`
+  （可执行命令或 `none` + `entry_linux_reason`）、入口脚本归属与 `verify_case` 锚点是否在同套件驱动里。
+  失败信息点名文件、行号与路径或词。
   `--root verify` 只查一份。同为 `verify.sh docs` 的一部分。
 - 结构规则与机检门禁仍是 [ARCHITECTURE_GATE](ARCHITECTURE_GATE.md) 与 [TEST_GATE](TEST_GATE.md)，本文件不新增放行标准。
 
