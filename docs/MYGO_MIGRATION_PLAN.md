@@ -165,10 +165,10 @@ M0 契约 ──┬─→ M1 骨架 ──→ M2 IPC ──→ M3 生命周期 �
 
 | 风险 | 影响 | 缓解 | 停止条件 |
 | --- | --- | --- | --- |
-| MyGo 为 beta，接口变动 | 返工 | 锁 `v1.0.0-beta.6` 或原型提交伪版本；升级单独 PR | 两个里程碑内被同一接口破坏 |
+| MyGo 为 beta，接口变动 | 返工 | 锁 `desktop/go.mod` 的 pin（计划编制时为 `v1.0.0-beta.6`；当前以 `desktop/go.mod` 为准）；升级单独 PR | 两个里程碑内被同一接口破坏 |
 | 无进程监护原语 | M3 自研 | `x/sys/windows` JobObject + `Setpgid`；原型已证明 worker spawn 可用 | M3 超过 12h 仍无法保证无孤儿进程 |
 | React 页面只能 `eval` | 自动化覆盖率下降 | 如实标注覆盖边界；关键断言走业务 API + 页面断言组合 | 无法复现任一 P0 场景 |
-| Linux GTK 4.14/WebKitGTK 6.0 缺失 | Linux 验收不可得 | 只做 worker-only 与构建验证，标 `BLOCKED` | 目标平台若包含 Linux 则必须在此停下请示 |
+| Linux GTK 4.14/WebKitGTK 6.0 缺失（历史风险） | Linux 验收不可得 | 只做 worker-only 与构建验证，标 `BLOCKED`；当前 Omarchy 已装 GTK4 4.24.2 + webkitgtk-6.0 2.54.3，开发窗口可用（`DEVELOPMENT_ENVIRONMENT.md`） | 目标平台若包含 Linux 则必须在此停下请示 |
 | 真实模型额度 | M7 L3 不可得 | 先用 L2 受控接线，L3 待额度 | 额度不足则范围外，报请裁决 |
 
 ## 11. 预算

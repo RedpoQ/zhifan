@@ -64,22 +64,15 @@ It writes the client, starts Vite, waits for `devUrl`, builds the development ap
 The rebuild keeps the previous build running when it fails to compile, and the
 windows come back where they were.
 
-Where those numbers come from, since it matters: **the Go toolchain lives in WSL
-and the desktop window is Windows-only here.** `go tool mygo doctor` reports GTK 4
-and WebKitGTK 6.0 missing, and installing them needs an administrator password, so
-`dev.ps1` on this machine gets as far as
-
-```
-○ Building 知返 Dev
-✓ Built 知返 Dev  673ms
-app │ zhifan-desktop: event loop: cannot load libgtk-4.so.1 … (install GTK 4.14 or later: libgtk-4-1 on Debian/Ubuntu)
-```
-
-The measurements are the same `mygo dev` v1.0.0-beta.6 loop with a Windows Go
-toolchain, over a staged copy of `desktop/`, with Vite in WSL and the automation
-socket driven by `mygo-automation`. On a machine with the two libraries — `sudo
-apt-get install libgtk-4-1 libwebkitgtk-6.0-4` — the same `dev.ps1` runs the loop
-unchanged and opens its own GTK window through WSLg.
+Where those numbers come from, since it matters: the 2026-12-05 probe ran the
+`mygo dev` loop with a Windows Go toolchain, over a staged copy of `desktop/`,
+with Vite in WSL and the automation socket driven by `mygo-automation`; it is
+historical provenance, not a claim about this Linux host. **On the current
+Omarchy Linux host (GTK 4 and `webkitgtk-6.0` installed, `go tool mygo doctor`
+passes) `cd desktop && ZHIFAN_HOST_MODE=dev go tool mygo dev` opens a native
+GTK/WebKitGTK window directly** and `mygo-automation` drives its page with
+`eval`/`screenshot`. Windows WebView2, DPAPI/native dialogs and packaged release
+acceptance remain Windows-only and are not proven by a Linux development window.
 
 A note for anyone driving the development app with `mygo-automation`: a rebuilt
 build starts while the previous one still holds the socket, so it logs
@@ -133,9 +126,10 @@ git diff --exit-code -- frontend/src/lib/desktop-client/mygo.ts
 ```
 
 The client imports `bind` from `mygo-runtime`, which `frontend/package.json`
-depends on at the exact version the CLI is pinned to
-(`"mygo-runtime": "1.0.0-beta.6"`: no `^`, because the generated file and the
-runtime are one pair). `index.ts` imports `isMyGo` from the same package. The
+depends on at the exact version the CLI is pinned to (currently
+`"mygo-runtime": "1.0.0-beta.11"` in `desktop/go.mod` / `frontend/package.json`:
+no `^`, because the generated file and the runtime are one pair). `index.ts`
+imports `isMyGo` from the same package. The
 local shim this milestone used to carry, `desktop-client/runtime.ts`, is gone:
 `mygo-runtime` is a dependency now, so a copy of its surface would be a second
 description of the same thing that could drift.
