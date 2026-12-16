@@ -468,19 +468,30 @@ export function actionsAwaitingConfirmation(views: readonly ToolActionView[]): T
  *
  * 措辞原则：说的是「你的笔记/学习记录会怎样」，不是「action 状态机现在在哪」。
  * 不确定的事（`requestUncertain`）必须说「不确定」，不能说成已完成或已拒绝。
+ * 运行已终态时（`runTerminal`），未确认的提议只是未提交草稿，已确认但没有
+ * 回执的动作不会自动重试；两者都不能读成「还在等结果」。
  */
-export function describeActionState(view: ToolActionView): {
+export function describeActionState(
+  view: ToolActionView,
+  options: { runTerminal?: boolean } = {},
+): {
   label: string
   tone: 'waiting' | 'working' | 'done' | 'failed' | 'declined' | 'info'
 } {
+  const runTerminal = options.runTerminal === true
   switch (view.status) {
     case 'proposed':
       // 没有 actionId 的提议来自运行时遥测（callId），不是需要用户在中心确认的提议。
-      return view.actionId
-        ? { label: '等你确认', tone: 'waiting' }
-        : { label: '工具调用记录（不需要在这里确认）', tone: 'info' }
+      if (!view.actionId) {
+        return { label: '工具调用记录（不需要在这里确认）', tone: 'info' }
+      }
+      return runTerminal
+        ? { label: '提议草稿未提交，不会再执行', tone: 'info' }
+        : { label: '等你确认', tone: 'waiting' }
     case 'confirmed':
-      return { label: '已确认，等待改动结果', tone: 'working' }
+      return runTerminal
+        ? { label: '已确认，但没有拿到执行结果（不会自动重试）', tone: 'info' }
+        : { label: '已确认，等待改动结果', tone: 'working' }
     case 'rejected':
       return { label: '已拒绝，这次不会改动内容', tone: 'declined' }
     case 'applied':

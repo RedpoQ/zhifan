@@ -405,6 +405,61 @@ describe('不是本次对话的动作', () => {
     expect(screen.queryByTestId('agent-action-confirm')).toBeNull()
     expect(screen.queryByTestId('agent-action-reject')).toBeNull()
     expect(screen.getByTestId('agent-action-orphan')).toHaveTextContent('不会再执行')
+    expect(screen.getByTestId('agent-action-orphan')).toHaveTextContent('草稿')
+    expect(screen.getByTestId('agent-action-orphan')).toHaveTextContent('没有写入任何内容')
+    expect(screen.getByTestId('agent-action-state')).toHaveTextContent('草稿')
+  })
+
+  it('已确认但没有执行回执的终态运行：说明没有执行结果且不会自动重试', async () => {
+    getRunEvents.mockResolvedValue(
+      eventPage([
+        PROPOSAL,
+        { type: 'tool_result', payload: { actionId: 'act_1', tool: 'note.patch', status: 'confirmed' } },
+      ]),
+    )
+    getRun.mockResolvedValue({ ...AWAITING, state: 'interrupted', errorCode: 'RUN_INTERRUPTED' })
+    renderDock()
+    await openPanelWithAwaitingRun()
+    await waitFor(
+      () =>
+        expect(screen.getByTestId('agent-run-state')).toHaveAttribute('data-state', 'interrupted'),
+      { timeout: 4000 },
+    )
+
+    expect(screen.getByTestId('agent-action-state')).toHaveTextContent('没有拿到执行结果')
+    expect(screen.getByTestId('agent-action-state')).not.toHaveTextContent('等待改动结果')
+    expect(screen.getByTestId('agent-action-interrupted')).toHaveTextContent('不会自动重试')
+    expect(screen.queryByTestId('agent-action-confirm')).toBeNull()
+  })
+
+  it('已提交的 applied 在终态运行上仍显示改动已完成，不显示中断说明', async () => {
+    getRunEvents.mockResolvedValue(
+      eventPage([
+        PROPOSAL,
+        {
+          type: 'tool_result',
+          payload: {
+            actionId: 'act_1',
+            tool: 'note.patch',
+            status: 'applied',
+            resourceIds: ['note_1'],
+            revisions: { note_1: 4 },
+          },
+        },
+      ]),
+    )
+    getRun.mockResolvedValue({ ...AWAITING, state: 'completed' })
+    renderDock()
+    await openPanelWithAwaitingRun()
+    await waitFor(
+      () =>
+        expect(screen.getByTestId('agent-run-state')).toHaveAttribute('data-state', 'completed'),
+      { timeout: 4000 },
+    )
+
+    expect(screen.getByTestId('agent-tool-action')).toHaveAttribute('data-status', 'applied')
+    expect(screen.getByTestId('agent-action-state')).toHaveTextContent('改动已完成')
+    expect(screen.queryByTestId('agent-action-interrupted')).toBeNull()
   })
 
   it('运行没有待确认动作时不显示动作面板', async () => {
