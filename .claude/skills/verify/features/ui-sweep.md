@@ -2,8 +2,7 @@
 
 ## Drive entry
 
-- `entry_wsl`: `bash scripts/frontend-node.sh node frontend/scripts/sweep-controls.mjs`
-- `entry_windows`: `node frontend/scripts/sweep-controls.mjs`
+- `entry_linux`: `bash scripts/frontend-node.sh node scripts/sweep-controls.mjs`
 - `verify_case`: `frontend/scripts/sweep-controls.mjs#ROUTE_MANIFEST`
 
 现有验证是旅程驱动的：每条旅程走一条主路径、点大约十个控件。这个巡检是补集——

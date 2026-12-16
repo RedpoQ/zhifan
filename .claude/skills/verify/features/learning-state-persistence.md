@@ -2,9 +2,8 @@
 
 ## Drive entry
 
-- `entry_wsl`: `bash desktop/scripts/verify-windows.sh business`
-- `entry_windows`: `pwsh -NoProfile -File desktop/scripts/verify-windows.ps1 -Journey business`
-- `verify_case`: `desktop/scripts/verify-windows.ps1#restart-keeps-documents-and-thread`
+- `entry_linux`: `VERIFY_BROWSER=1 bash scripts/verify-backend-flow.sh`
+- `verify_case`: `.claude/skills/verify/scripts/lib/journey.mjs#draft-restored-after-restart`
 
 用户保存线程草稿、线程目标/下一步、工作区布局和学习记录后，刷新或重新进入应用，仍能读到同一状态；失败与冲突必须可见。
 

@@ -439,7 +439,10 @@ MyGo 宿主里没有 `__TAURI__`，于是页面走 `httpTransport`，请求发�
 修法：两处引用同一个目录常量。判据是 `shell` 旅程的 `diagnostic-log-binding-reads-it` 与
 `diagnostic-log-clear-removes-it`。
 
-## 14. #660 轮发现的真实缺陷：worker 退出后 `StartBackend` 不恢复
+## 14. #660 轮发现的真实缺陷：worker 退出后 `StartBackend` 不恢复（已修）
+
+> 已修：`desktop/backend.go` 在 `m.session.Done()` 时清槽并重新启动；回归判据为 `acceptance-backend-start-after-exit`，
+> 最新全量记录见 §16。下文保留 #660 轮的测量与因果，不改写历史。
 
 测量（`acceptance` 旅程，`acceptance-backend-start-after-exit`，本轮唯一红项）：
 

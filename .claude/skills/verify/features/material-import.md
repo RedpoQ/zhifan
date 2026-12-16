@@ -2,9 +2,8 @@
 
 ## Drive entry
 
-- `entry_wsl`: `bash desktop/scripts/verify-windows.sh business`
-- `entry_windows`: `pwsh -NoProfile -File desktop/scripts/verify-windows.ps1 -Journey business`
-- `verify_case`: `desktop/scripts/verify-windows.ps1#import-markdown-through-shell`
+- `entry_linux`: `VERIFY_BROWSER=1 bash scripts/verify-backend-flow.sh`
+- `verify_case`: `.claude/skills/verify/scripts/lib/journey.mjs#import-lands-on-material-map`
 
 用户把本地 PDF、Markdown、PPTX 或 DOCX 导入知返，确认解析结果，并从已保存资料开始学习线程或打开学习单元。
 

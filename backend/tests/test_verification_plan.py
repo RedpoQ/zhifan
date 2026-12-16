@@ -491,6 +491,14 @@ def test_packaging_script_change_falls_back_to_full_tier_two(tmp_path: Path) -> 
 # scripts/ change that affects the build or the runtime may cost more.
 VALIDATION_TOOL_SELECTIONS = {
     "scripts/check_verify_skill.py": ["tests/test_verify_skill_check.py"],
+    "scripts/drive": [
+        "tests/test_drive_feature_entries.py",
+        "tests/test_drive_preview_and_errors.py",
+    ],
+    "scripts/drive.py": [
+        "tests/test_drive_feature_entries.py",
+        "tests/test_drive_preview_and_errors.py",
+    ],
     "scripts/check_docs_links.py": ["tests/test_docs_links_check.py"],
     "scripts/plan-verification.py": [
         "tests/test_verification_plan.py",
@@ -583,6 +591,8 @@ def _validation_repo(tmp_path: Path) -> tuple[Path, str]:
             "backend/tests/test_verify_windows_page_probe.py": "def test_probe():\n    pass\n",
             "backend/tests/test_verify_skill_check.py": "def test_map():\n    pass\n",
             "backend/tests/test_docs_links_check.py": "def test_links():\n    pass\n",
+            "backend/tests/test_drive_feature_entries.py": "def test_entries():\n    pass\n",
+            "backend/tests/test_drive_preview_and_errors.py": "def test_preview():\n    pass\n",
         },
     )
 

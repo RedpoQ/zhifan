@@ -124,7 +124,9 @@
   `.claude/skills/verify-zhifan-desktop/`（桌面）。每份查三件事：反引号包裹的仓内路径是否存在、
   `scripts/*.mjs`（桌面还有 `scripts/drive/*.mjs`）驱动是否被 `SKILL.md` 引用、`.agents/skills/<name>/SKILL.md`
   这个 Pi 指针是否存在并指向真实存在的 `.claude` 文档；桌面地图另查 `features/*.md` 的状态词是否取自固定词表
-  （`IMPLEMENTED` / `VERIFIED` / `PARTIAL` / `NOT RUN` / `BLOCKED`）。失败信息点名文件、行号与路径或词。
+  （`IMPLEMENTED` / `VERIFIED` / `PARTIAL` / `NOT RUN` / `BLOCKED`）；浏览器地图另查每张地图的 `entry_linux`
+  （可执行命令或 `none` + `entry_linux_reason`）、入口脚本归属与 `verify_case` 锚点是否在同套件驱动里。
+  失败信息点名文件、行号与路径或词。
   `--root verify` 只查一份。同为 `verify.sh docs` 的一部分。
 - 结构规则与机检门禁仍是 [ARCHITECTURE_GATE](ARCHITECTURE_GATE.md) 与 [TEST_GATE](TEST_GATE.md)，本文件不新增放行标准。
 
