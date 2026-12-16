@@ -57,7 +57,6 @@ export function ReadingView(props: TabRendererProps) {
 
 type SelectionPanelOutcome =
   | Exclude<ReadingSelectionOutcome, { status: 'selected' }>
-  | { status: 'stale' }
   | {
       status: 'selected'
       selection: ReadingSelectionPayload
@@ -101,6 +100,7 @@ function ReadingContent({ adapter }: { adapter: ReadingAdapter }) {
   const previewSeqRef = useRef(0)
   const selectionSendingRef = useRef(false)
   const pendingSelectionRef = useRef<ReadingSelectionPayload | null>(null)
+  const invalidatedPreviewRef = useRef<number | null>(null)
   const [selectionOutcome, setSelectionOutcome] = useState<SelectionPanelOutcome>({
     status: 'none',
   })
@@ -111,14 +111,18 @@ function ReadingContent({ adapter }: { adapter: ReadingAdapter }) {
     selectionOutcome.status === 'selected'
       ? selectionScopeKey(agentContext, selectionOutcome.selection)
       : null
+  const previewInvalidated =
+    selectionOutcome.status === 'selected' &&
+    invalidatedPreviewRef.current === selectionOutcome.previewId
   const currentSelection =
     selectionOutcome.status === 'selected' &&
+    !previewInvalidated &&
     selectionOutcome.scopeKey === currentScopeKey &&
     isSelectionCurrent(selectionOutcome.selection, activeReading)
       ? selectionOutcome
       : null
   const activeSelection = currentSelection?.selection ?? null
-  const staleSelection = selectionOutcome.status === 'stale'
+  const staleSelection = selectionOutcome.status === 'selected' && currentSelection === null
   const selectionSending =
     pendingConfirm !== null &&
     currentSelection !== null &&
@@ -209,14 +213,14 @@ function ReadingContent({ adapter }: { adapter: ReadingAdapter }) {
   }, [snapshot.status, activeReading, agentContext, cancelSelection])
 
   // 资料、修订或绑定线程/范围变了：旧选区预览不能再确认，在途确认也作废。
-  // 一次性预览一旦失效就转成 stale 提示，切回原作用域也不会复活。
+  // 记下失效预览身份（不是只在当前作用域比较），切回原作用域也不会复活。
   useEffect(() => {
     if (selectionOutcome.status !== 'selected' || currentSelection !== null) return
+    if (invalidatedPreviewRef.current === selectionOutcome.previewId) return
+    invalidatedPreviewRef.current = selectionOutcome.previewId
     confirmTicketRef.current += 1
     pendingSelectionRef.current = null
     selectionSendingRef.current = false
-    setPendingConfirm(null)
-    setSelectionOutcome({ status: 'stale' })
     agentSession.invalidateSelectionPreview(selectionOutcome.selection)
     window.getSelection()?.removeAllRanges()
   }, [selectionOutcome, currentSelection, activeReading, agentContext])
