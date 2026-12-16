@@ -57,6 +57,33 @@ def _decide_direction(
     control: LearnerControl,
     blockage_question: str | None,
 ) -> DirectionDecision:
+    if control.intent in {
+        ImmediateIntent.PAUSE_OR_STOP,
+        ImmediateIntent.DECLINE,
+    }:
+        return DirectionDecision(
+            state="unclear",
+            next_step="按【本次问题】中用户当前原话回应；教学方式由模型根据当前原话判断。",
+            basis=("本轮不写入学习事实；用户当前原话以外的旧要求不作为本轮要求。",),
+            uncertainty=("不从关键词或旧对话推断学习方向或下一步。",),
+            question=None,
+        )
+    if control.read_only:
+        return DirectionDecision(
+            state="unclear",
+            next_step="按【本次问题】中用户当前原话回应；教学方式由模型根据当前原话判断。",
+            basis=("本轮不写入学习事实；用户当前原话以外的旧要求不作为本轮要求。",),
+            uncertainty=("不从关键词或旧对话推断学习方向或下一步。",),
+            question=None,
+        )
+    if control.intent is ImmediateIntent.DIRECT_ANSWER:
+        return DirectionDecision(
+            state="unclear",
+            next_step="按【本次问题】中用户当前原话回应；教学方式由模型根据当前原话判断。",
+            basis=("用户当前原话以外的旧要求不作为本轮要求。",),
+            uncertainty=("不从关键词或旧对话推断学习方向或下一步。",),
+            question=None,
+        )
     asks_direction = asks_direction_for(situation)
     allow_question = (
         asks_direction
@@ -79,11 +106,19 @@ def _decide_direction(
             basis.append(f"已有保存的目标《{chosen.name}》")
             state = "clear" if len(situation.goals) == 1 else "unclear"
         if situation.current_practice:
-            next_step += f"：{situation.current_practice[0]}"
-            basis.append(f"当前实践记录：{situation.current_practice[0]}")
+            basis.append(
+                f"当前实践记录：{situation.current_practice[0]}（与目标的关联未确认）"
+            )
+            uncertainty.append(
+                "当前实践与已保存目标的关系没有明确事实，不假定二者互相服务"
+            )
         elif situation.thread_task:
-            next_step += f"：{situation.thread_task}"
-            basis.append(f"当前线程任务：{situation.thread_task}")
+            basis.append(
+                f"当前线程任务：{situation.thread_task}（与目标的关联未确认）"
+            )
+            uncertainty.append(
+                "当前线程任务与已保存目标的关系没有明确事实，不假定二者互相服务"
+            )
         else:
             next_step += "，从一个最小可验证的小问题开始"
             basis.append("没有可用的当前实践记录，先选最小一步")
@@ -289,12 +324,12 @@ def _allowed_interventions(control: LearnerControl) -> tuple[Intervention, ...]:
 
 
 def _decide_intervention(
-    situation: TeachingSituation,
     control: LearnerControl,
     blockage: BlockageDecision,
     interest: InterestRoute | None,
 ) -> InterventionDecision:
     allowed = _allowed_interventions(control)
+    deferred = False
     if control.intent in {ImmediateIntent.PAUSE_OR_STOP, ImmediateIntent.DECLINE}:
         primary = Intervention.NO_INTERVENTION
         reason = "学习者明确暂停、结束或拒绝本轮指导"
@@ -323,12 +358,13 @@ def _decide_intervention(
     elif interest is not None:
         primary = Intervention.EXPLANATION
         reason = f"顺着兴趣「{interest.exploring}」探索，同时保留返回主线线索"
-    elif situation.unread_range:
-        primary = Intervention.EXPLANATION
-        reason = "当前只看到部分材料，答案须限定在已读范围并说明未读范围"
     else:
-        primary = Intervention.EXPLANATION
-        reason = "默认先回应与讲解，保持干预方式可选"
+        primary = Intervention.NO_INTERVENTION
+        reason = (
+            "没有明确的即时控制或受阻事实；不预设教学方式，"
+            "由模型按本轮请求与已知事实选择"
+        )
+        deferred = True
     if primary not in allowed:
         primary = allowed[0]
     return InterventionDecision(
@@ -340,6 +376,7 @@ def _decide_intervention(
             primary in {Intervention.HINT, Intervention.INDEPENDENT_ATTEMPT}
             and not control.answer_first
         ),
+        deferred=deferred,
     )
 
 def decide_teaching(situation: TeachingSituation) -> TeachingDecision:
@@ -386,7 +423,7 @@ def decide_teaching(situation: TeachingSituation) -> TeachingDecision:
         interest=interest,
     )
     intervention = _decide_intervention(
-        situation, control, performance.blockage, interest
+        control, performance.blockage, interest
     )
     has_local = bool(
         situation.thread_task or situation.material_topic or situation.attempts
