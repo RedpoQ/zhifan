@@ -313,13 +313,13 @@ def validate_interactive_html(html: str) -> None:
         raise ValueError("必须且只能有一个可执行 <script> 元素。")
     if len(parser.data_scripts) != 1:
         raise ValueError("必须且只能有一个 explainer-data <script> 元素。")
+    if len(parser.styles) != 1:
+        raise ValueError("必须且只能有一个 <style> 元素。")
     script = parser.executable_scripts[0]
     raw_data = parser.data_scripts[0]
     if script == GENERIC_EXECUTABLE_SCRIPT:
         _validate_generic_executable_script(script)
         _validate_generic_data_script(raw_data)
-        if len(parser.styles) != 1:
-            raise ValueError("必须且只能有一个 <style> 元素。")
         for style in parser.styles:
             _validate_generic_style(style)
         return

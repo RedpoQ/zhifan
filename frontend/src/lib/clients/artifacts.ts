@@ -38,6 +38,8 @@ export interface UnitExplainerDocument {
   html: string
   fallbackBlocks: Array<{ kind: string; text: string }>
   provenance: string
+  /** 生成时把请求的演示形态降级为文字/步骤的稳定原因；正常渲染时为空。 */
+  demoFallbackReason?: string | null
 }
 
 export interface UnitExplainerResponse {

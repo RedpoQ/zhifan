@@ -24,6 +24,8 @@ export type ExplainerArtifact = {
   summaryMarkdown: string
   fallbackBlocks: { kind: string; text: string }[]
   provenance: string
+  /** 请求的演示形态没能渲染时服务端记录的原因；没有降级则为 `null`。 */
+  demoFallbackReason: string | null
 }
 
 /**
@@ -60,14 +62,29 @@ function text(value: unknown): string {
   return typeof value === 'string' ? value : ''
 }
 
+function stepTexts(value: unknown): string[] {
+  if (!Array.isArray(value)) return []
+  const texts: string[] = []
+  for (const item of value) {
+    const candidate = isRecord(item)
+      ? text(item.text).trim() || text(item.label).trim()
+      : text(item).trim()
+    if (candidate) texts.push(candidate)
+  }
+  return texts
+}
+
 function decodeFallbackBlocks(value: unknown): { kind: string; text: string }[] {
   if (!Array.isArray(value)) return []
   const blocks: { kind: string; text: string }[] = []
   for (const entry of value) {
     if (!isRecord(entry)) continue
-    const blockText = text(entry.text).trim()
+    const props = isRecord(entry.props) ? entry.props : {}
+    const kind = text(entry.kind).trim() || text(entry.component).trim() || 'text'
+    const steps = kind === 'steps' ? stepTexts(props.steps ?? entry.steps) : []
+    const blockText = (text(entry.text) || text(props.text) || steps.join('\n')).trim()
     if (!blockText) continue
-    blocks.push({ kind: text(entry.kind) || 'text', text: blockText })
+    blocks.push({ kind, text: blockText })
   }
   return blocks
 }
@@ -154,6 +171,7 @@ export function decodeExplainerArtifact(raw: unknown): ExplainerDecodeResult {
 
   const html = text(document.html)
   const summaryMarkdown = text(document.summaryMarkdown)
+  const demoFallbackReason = text(document.demoFallbackReason).trim() || null
   // 服务端把 summary 也写进第一个 block，好让 fallbackBlocks 脱离 iframe 也能独立读；
   // 两个视图都先渲染 summary 再渲染 blocks，原样收下就会同一段话出现两次。
   const fallbackBlocks = dropSummaryDuplicates(
@@ -183,6 +201,7 @@ export function decodeExplainerArtifact(raw: unknown): ExplainerDecodeResult {
       summaryMarkdown,
       fallbackBlocks,
       provenance: text(document.provenance),
+      demoFallbackReason,
     },
   }
 }

@@ -77,6 +77,21 @@ describe('可渲染的讲解', () => {
     expect(decoded.artifact.html).toBe('')
   })
 
+  it('保留服务端记录的演示降级原因，缺失时为 null', () => {
+    const degraded = decodeExplainerArtifact({
+      ...STATIC,
+      document: { ...STATIC.document, demoFallbackReason: 'mechanism:participants' },
+    })
+    expect(degraded.ok).toBe(true)
+    if (!degraded.ok) throw new Error(degraded.detail)
+    expect(degraded.artifact.demoFallbackReason).toBe('mechanism:participants')
+
+    const clean = decodeExplainerArtifact(STATIC)
+    expect(clean.ok).toBe(true)
+    if (!clean.ok) throw new Error(clean.detail)
+    expect(clean.artifact.demoFallbackReason).toBeNull()
+  })
+
   it('标题缺失时给通用标签，不用内部 id 顶替可见文字', () => {
     const decoded = decodeExplainerArtifact({ ...STATIC, title: '' })
     expect(decoded.ok).toBe(true)
@@ -166,6 +181,36 @@ describe('不可渲染的输入', () => {
     })
     if (!decoded.ok) throw new Error('unexpected failure')
     expect(decoded.artifact.fallbackBlocks).toEqual([{ kind: 'steps', text: '1. 平均变化率\n2. 取极限' }])
+  })
+
+  it('读取服务端存储的 OpenUI v2 fallbackBlocks 形状', () => {
+    const decoded = decodeExplainerArtifact({
+      ...INTERACTIVE,
+      document: {
+        ...INTERACTIVE.document,
+        complexity: 'static_card',
+        html: '',
+        summaryMarkdown: '正文。',
+        fallbackBlocks: [
+          { id: 'el_summary', component: 'markdown', props: { text: '正文。' } },
+          {
+            id: 'el_steps',
+            component: 'steps',
+            props: {
+              title: '要点',
+              steps: [
+                { label: '一', text: '第一步。' },
+                { label: '二', text: '第二步。' },
+              ],
+            },
+          },
+        ],
+      },
+    })
+    if (!decoded.ok) throw new Error(decoded.detail)
+    expect(decoded.artifact.fallbackBlocks).toEqual([
+      { kind: 'steps', text: '第一步。\n第二步。' },
+    ])
   })
 
   it('与 summary 不同的块仍然保留', () => {

@@ -4,7 +4,15 @@ import { Button } from '@/components/ui/button'
 import { agentSession, type AgentContextSelection } from '@/lib/agent/session-store'
 import { useAgentSession } from '@/lib/agent/use-agent-session'
 import { getLearningUnits } from '@/lib/api'
-import type { LearningMaterialView, LearningSelectionView } from '@/lib/clients/agent'
+import {
+  getMemoryControls,
+  grantMemorySource,
+  revokeMemorySource,
+  type LearningMaterialView,
+  type LearningSelectionView,
+  type MemoryControlsView,
+  type RecallProjectionView,
+} from '@/lib/clients/agent'
 import { listGoals } from '@/lib/clients/goals'
 import { useCurrentDocumentId } from '@/lib/use-current-document-id'
 
@@ -238,17 +246,312 @@ function SelectionPreview({
   )
 }
 
+function RecallPreview({
+  recall,
+  status,
+  onRevoke,
+  revokingRef,
+  revokeError,
+}: {
+  recall: RecallProjectionView
+  status: 'prepared' | 'sent'
+  onRevoke?: (sourceRef: string) => void
+  revokingRef?: string | null
+  revokeError?: string | null
+}) {
+  const rows = Array.isArray(recall.candidates) ? recall.candidates : []
+  return (
+    <section
+      data-testid={`agent-recall-${status}`}
+      data-recall-state={recall.state}
+      className="mt-2 space-y-1 rounded-lg border border-[var(--border)] bg-[var(--panel-bg)] p-2 text-xs leading-5"
+    >
+      <p className="font-medium text-[var(--secondary)]">
+        {status === 'prepared' ? '准备附带的相关旧记录（只读投影，不是证据）' : '本轮实际附带的相关旧记录（只读投影，不是证据）'}
+      </p>
+      {recall.state === 'unavailable' ? (
+        <p data-testid="agent-recall-unavailable" className="text-[var(--secondary)]">
+          当前学习范围没有授权召回旧记录。
+        </p>
+      ) : null}
+      {recall.state === 'none' || (recall.state !== 'unavailable' && rows.length === 0) ? (
+        <p data-testid="agent-recall-none" className="text-[var(--secondary)]">
+          本次没有可引用的旧记录。
+        </p>
+      ) : null}
+      {rows.length > 0 ? (
+        <ol className="space-y-1">
+          {rows.map((row, index) => {
+            const ref = `${row.ref.domain}:${row.ref.id}`
+            return (
+              <li key={ref} data-testid="agent-recall-candidate" data-source-ref={ref}>
+                <p className="text-[var(--ink)]">
+                  {index + 1}. [{row.kind}] {row.summary}
+                </p>
+                <p className="text-[var(--secondary)]">
+                  出处 {ref} · 发生于 {row.occurredOn ?? '时间未知'} · 来源状态{' '}
+                  {row.provenance?.sourceState ?? 'ready'}
+                  {row.authorizedBy === 'explicit_grant' ? ' · 已按当前范围显式授权' : ''}
+                </p>
+                {status === 'prepared' && onRevoke ? (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    className="mt-1 h-6 min-h-0 px-2 text-xs"
+                    data-testid={`agent-recall-revoke-${ref}`}
+                    onClick={() => onRevoke(ref)}
+                    disabled={revokingRef === ref}
+                  >
+                    {revokingRef === ref ? '正在停用…' : '停用这条背景'}
+                  </Button>
+                ) : null}
+              </li>
+            )
+          })}
+        </ol>
+      ) : null}
+      {recall.omitted > 0 ? (
+        <p className="text-[var(--secondary)]">
+          另有 {recall.omitted} 条旧记录因本次预算没有发送。
+        </p>
+      ) : null}
+      {recall.superseded > 0 ? (
+        <p className="text-[var(--secondary)]">
+          另有 {recall.superseded} 条旧记录的来源已经失效，本次没有引用。
+        </p>
+      ) : null}
+      {revokeError ? (
+        <p role="status" data-testid="agent-recall-revoke-error" className="text-[var(--secondary)]">
+          {revokeError}
+        </p>
+      ) : null}
+    </section>
+  )
+}
+
+function errorText(reason: unknown, fallback: string): string {
+  const message = reason instanceof Error ? reason.message.trim() : ''
+  return message || fallback
+}
+
+function MemoryControlsPanel({
+  boundScope,
+  scopeLabel,
+  controls,
+  controlsError,
+  grantSourceRef,
+  granting,
+  grantError,
+  grantStatus,
+  revokingRef,
+  onGrantSourceRefChange,
+  onGrant,
+  onRevoke,
+}: {
+  boundScope: boolean
+  scopeLabel: string
+  controls: MemoryControlsView | null
+  controlsError: string | null
+  grantSourceRef: string
+  granting: boolean
+  grantError: string | null
+  grantStatus: string | null
+  revokingRef: string | null
+  onGrantSourceRefChange: (value: string) => void
+  onGrant: () => void
+  onRevoke: (sourceRef: string) => void
+}) {
+  return (
+    <section
+      data-testid="agent-memory-controls"
+      className="mt-2 space-y-1 rounded-lg border border-[var(--border)] bg-[var(--panel-bg)] p-2 text-xs leading-5"
+    >
+      <p className="font-medium text-[var(--secondary)]">按当前范围显式授权旧记录</p>
+      <p data-testid="agent-memory-scope" className="text-[var(--secondary)]">
+        授权只对当前范围生效：{scopeLabel}。不会继承到其他线程或范围，也不会发送原文；停用是全局的，之后未来召回不再使用且不能重新授权。
+      </p>
+      {!boundScope ? (
+        <p data-testid="agent-memory-scope-unbound" className="text-[var(--secondary)]">
+          先选择目标、资料单元或学习线程，才能按范围授权。
+        </p>
+      ) : null}
+      <div className="flex flex-wrap items-center gap-2">
+        <label className="sr-only" htmlFor="agent-memory-grant-ref">
+          要授权的来源引用
+        </label>
+        <input
+          id="agent-memory-grant-ref"
+          type="search"
+          data-testid="agent-memory-grant-ref"
+          value={grantSourceRef}
+          onChange={(event) => onGrantSourceRefChange(event.target.value)}
+          disabled={!boundScope || granting}
+          placeholder="weakness_items:w-1"
+          className="min-w-0 flex-1 rounded-lg border border-[var(--border)] bg-[var(--panel-bg)] px-2 py-1 text-xs text-[var(--ink)] disabled:opacity-50"
+        />
+        <Button
+          type="button"
+          variant="secondary"
+          className="h-7 min-h-0 px-2 text-xs"
+          data-testid="agent-memory-grant-submit"
+          onClick={onGrant}
+          disabled={!boundScope || granting || !grantSourceRef.trim()}
+        >
+          {granting ? '正在授权…' : '按当前范围授权'}
+        </Button>
+      </div>
+      <p className="text-[var(--secondary)]">
+        引用格式为「表:id」，只接受已有学习记录（如 weakness_items:… / answer_attempts:… / review_tasks:… / study_threads:…）。
+      </p>
+      {grantStatus ? (
+        <p role="status" data-testid="agent-memory-grant-status" className="text-[var(--secondary)]">
+          {grantStatus}
+        </p>
+      ) : null}
+      {grantError ? (
+        <p role="status" data-testid="agent-memory-grant-error" className="text-[var(--secondary)]">
+          {grantError}
+        </p>
+      ) : null}
+      {controlsError ? (
+        <p role="status" data-testid="agent-memory-controls-error" className="text-[var(--secondary)]">
+          {controlsError}
+        </p>
+      ) : null}
+      {controls ? (
+        <div data-testid="agent-memory-controls-list" className="space-y-1">
+          <p data-testid="agent-memory-grants-summary" className="text-[var(--secondary)]">
+            当前范围已授权：{controls.grants.length ? `${controls.grants.length} 条` : '暂无'}
+          </p>
+          {controls.grants.length ? (
+            <ul className="space-y-1">
+              {controls.grants.map((item) => (
+                <li
+                  key={item.id}
+                  data-testid="agent-memory-grant-item"
+                  data-source-ref={item.sourceRef}
+                  className="flex flex-wrap items-center justify-between gap-2"
+                >
+                  <span className="break-all text-[var(--ink)]">{item.sourceRef}</span>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    className="h-6 min-h-0 px-2 text-xs"
+                    data-testid={`agent-memory-revoke-${item.sourceRef}`}
+                    onClick={() => onRevoke(item.sourceRef)}
+                    disabled={revokingRef === item.sourceRef}
+                  >
+                    {revokingRef === item.sourceRef ? '正在停用…' : '停用（全局）'}
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+          {controls.revocations.length ? (
+            <p data-testid="agent-memory-revocations" className="break-all text-[var(--secondary)]">
+              已全局停用（不会再被召回）：{controls.revocations.map((item) => item.sourceRef).join('、')}
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+    </section>
+  )
+}
+
 export function LearningContextSection() {
   const { context, run } = useAgentSession()
   // 该 run 自己存下的、真正发出去的上下文（回读，不是重新解析）。
   const sentState = run?.run?.learningContext?.learningState ?? null
   const sentSelection = run?.run?.learningContext?.selection ?? null
+  const sentRecall = run?.run?.learningContext?.recall ?? null
+
   const [open, setOpen] = useState(false)
+  const [revokingRef, setRevokingRef] = useState<string | null>(null)
+  const [revokeError, setRevokeError] = useState<string | null>(null)
+  const [memoryControls, setMemoryControls] = useState<MemoryControlsView | null>(null)
+  const [memoryControlsError, setMemoryControlsError] = useState<string | null>(null)
+  const [grantSourceRef, setGrantSourceRef] = useState('')
+  const [granting, setGranting] = useState(false)
+  const [grantError, setGrantError] = useState<string | null>(null)
+  const [grantStatus, setGrantStatus] = useState<string | null>(null)
+  const [memoryControlsOpen, setMemoryControlsOpen] = useState(false)
   const [goals, setGoals] = useState<{ id: string; name: string }[] | null>(null)
   const [loaded, setLoaded] = useState(false)
   const documentId = useCurrentDocumentId()
   const [units, setUnits] = useState<{ id: string; title: string }[]>([])
   const isThreadContext = Boolean(context.selection.studyThreadId)
+  const boundScope = Boolean(
+    context.selection.goalId ||
+      (context.selection.documentId && context.selection.learningUnitId) ||
+      context.selection.studyThreadId,
+  )
+
+  async function refreshMemoryControls(): Promise<void> {
+    if (!boundScope) return
+    try {
+      const view = await getMemoryControls({
+        goalId: context.selection.goalId,
+        documentId: context.selection.documentId,
+        learningUnitId: context.selection.learningUnitId,
+        studyThreadId: context.selection.studyThreadId ?? null,
+      })
+      setMemoryControls(view)
+      setMemoryControlsError(null)
+    } catch (reason) {
+      setMemoryControls(null)
+      setMemoryControlsError(errorText(reason, '读取记忆授权失败，请稍后重试。'))
+    }
+  }
+
+  async function revokeRecallSource(sourceRef: string) {
+    setRevokingRef(sourceRef)
+    setRevokeError(null)
+    setGrantStatus(null)
+    try {
+      await revokeMemorySource(sourceRef)
+    } catch (reason) {
+      setRevokeError(errorText(reason, '停用背景失败，请稍后重试。'))
+      setRevokingRef(null)
+      return
+    }
+    try {
+      await agentSession.setContext(context.selection)
+    } catch {
+      setRevokeError('这条背景已停用（未来召回不再使用），但刷新预览失败，请稍后重试。')
+    }
+    await refreshMemoryControls()
+    setRevokingRef(null)
+  }
+
+  async function grantRecallSource() {
+    const sourceRef = grantSourceRef.trim()
+    if (!sourceRef || granting || !boundScope) return
+    setGranting(true)
+    setGrantError(null)
+    setGrantStatus(null)
+    try {
+      await grantMemorySource({
+        goalId: context.selection.goalId,
+        documentId: context.selection.documentId,
+        learningUnitId: context.selection.learningUnitId,
+        studyThreadId: context.selection.studyThreadId ?? null,
+        sourceRef,
+      })
+    } catch (reason) {
+      setGrantError(errorText(reason, '授权背景失败，请稍后重试。'))
+      setGranting(false)
+      return
+    }
+    setGrantSourceRef('')
+    try {
+      await agentSession.setContext(context.selection)
+      setGrantStatus('已按当前范围授权这条背景。')
+    } catch {
+      setGrantStatus('已按当前范围授权这条背景，但刷新预览失败，请稍后重试。')
+    }
+    await refreshMemoryControls()
+    setGranting(false)
+  }
 
   function loadGoals(): void {
     listGoals()
@@ -277,9 +580,43 @@ export function LearningContextSection() {
     }
   }, [open, documentId])
 
+  useEffect(() => {
+    if (!boundScope) return
+    let cancelled = false
+    getMemoryControls({
+      goalId: context.selection.goalId,
+      documentId: context.selection.documentId,
+      learningUnitId: context.selection.learningUnitId,
+      studyThreadId: context.selection.studyThreadId ?? null,
+    })
+      .then((view) => {
+        if (!cancelled) {
+          setMemoryControls(view)
+          setMemoryControlsError(null)
+        }
+      })
+      .catch((reason: unknown) => {
+        if (!cancelled) {
+          setMemoryControls(null)
+          setMemoryControlsError(errorText(reason, '读取记忆授权失败，请稍后重试。'))
+        }
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [
+    boundScope,
+    context.selection.goalId,
+    context.selection.documentId,
+    context.selection.learningUnitId,
+    context.selection.studyThreadId,
+  ])
+
   function change(patchValue: Partial<AgentContextSelection>) {
     // A unit always belongs to the document open right now; the id is part of the
     // selection so the preview and the run agree on which document it is.
+    setGrantStatus(null)
+    setGrantError(null)
     const next: AgentContextSelection = { ...context.selection, ...patchValue }
     if ('learningUnitId' in patchValue) {
       next.documentId = patchValue.learningUnitId ? documentId : null
@@ -309,6 +646,22 @@ export function LearningContextSection() {
   const previewGoal = context.preview?.goal ?? null
   const previewMaterial = context.preview?.material ?? null
   const selectedPreview = context.preview?.selection ?? null
+  const scopeLabelParts = [
+    previewGoal?.name
+      ? `目标「${previewGoal.name}」`
+      : context.selection.goalId
+        ? `目标 ${context.selection.goalId}`
+        : null,
+    previewMaterial?.unitTitle
+      ? `单元「${previewMaterial.unitTitle}」`
+      : context.selection.documentId && context.selection.learningUnitId
+        ? `单元 ${context.selection.learningUnitId}`
+        : null,
+    context.selection.studyThreadId ? `学习线程 ${context.selection.studyThreadId}` : null,
+  ].filter(Boolean)
+  const memoryScopeLabel = scopeLabelParts.length
+    ? scopeLabelParts.join(' · ')
+    : '尚未绑定目标、资料单元或学习线程'
   const summary =
     globalScope
       ? '全局学习导航（参考全部已存学习记录，不绑定当前线程）'
@@ -325,7 +678,6 @@ export function LearningContextSection() {
         : '不关联目标，也不附加资料'
 
   if (isThreadContext) {
-    if (!context.error && !context.stale) return null
     return (
       <section data-testid="agent-learning-context" className="shrink-0 border-b border-[var(--border)] px-3 py-2">
         {context.error ? (
@@ -348,6 +700,32 @@ export function LearningContextSection() {
               我确认，用最新内容发送
             </Button>
           </div>
+        ) : null}
+        <button
+          type="button"
+          className="mt-2 flex w-full items-center justify-between text-left text-xs text-[var(--secondary)]"
+          aria-expanded={memoryControlsOpen}
+          data-testid="agent-memory-controls-toggle"
+          onClick={() => setMemoryControlsOpen((value) => !value)}
+        >
+          <span>{memoryControlsOpen ? '收起记忆授权' : '按当前范围显式授权旧记录'}</span>
+          <span aria-hidden="true">{memoryControlsOpen ? '−' : '＋'}</span>
+        </button>
+        {memoryControlsOpen ? (
+          <MemoryControlsPanel
+            boundScope={boundScope}
+            scopeLabel={memoryScopeLabel}
+            controls={memoryControls}
+            controlsError={memoryControlsError}
+            grantSourceRef={grantSourceRef}
+            granting={granting}
+            grantError={grantError}
+            grantStatus={grantStatus}
+            revokingRef={revokingRef}
+            onGrantSourceRefChange={setGrantSourceRef}
+            onGrant={() => void grantRecallSource()}
+            onRevoke={(sourceRef) => void revokeRecallSource(sourceRef)}
+          />
         ) : null}
       </section>
     )
@@ -442,7 +820,7 @@ export function LearningContextSection() {
           </Button>
         </div>
       ) : null}
-      {context.preview?.goal || context.preview?.material || selectedPreview || sentState || sentSelection ? (
+      {open || boundScope || context.preview?.goal || context.preview?.material || selectedPreview || sentState || sentSelection || context.preview?.recall || sentRecall ? (
         <div
           data-testid="agent-context-details"
           className="max-h-56 space-y-2 overflow-y-auto pr-1"
@@ -494,6 +872,30 @@ export function LearningContextSection() {
       {sentState && run ? (
         <LearningStateView state={sentState} status="sent" runId={run.runId} />
       ) : null}
+      {context.preview?.recall ? (
+        <RecallPreview
+          recall={context.preview.recall}
+          status="prepared"
+          onRevoke={(sourceRef) => void revokeRecallSource(sourceRef)}
+          revokingRef={revokingRef}
+          revokeError={revokeError}
+        />
+      ) : null}
+      {sentRecall ? <RecallPreview recall={sentRecall} status="sent" /> : null}
+      <MemoryControlsPanel
+        boundScope={boundScope}
+        scopeLabel={memoryScopeLabel}
+        controls={boundScope ? memoryControls : null}
+        controlsError={boundScope ? memoryControlsError : null}
+        grantSourceRef={grantSourceRef}
+        granting={granting}
+        grantError={boundScope ? grantError : null}
+        grantStatus={boundScope ? grantStatus : null}
+        revokingRef={revokingRef}
+        onGrantSourceRefChange={setGrantSourceRef}
+        onGrant={() => void grantRecallSource()}
+        onRevoke={(sourceRef) => void revokeRecallSource(sourceRef)}
+      />
         </div>
       ) : null}
     </section>
