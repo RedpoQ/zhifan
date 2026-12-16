@@ -68,6 +68,7 @@ from app.services import (
 )
 from app.services.agent import prompt as prompt_builder
 from app.services.agent import selection_context
+from app.services.agent.context_stamp import note_binding_from_context
 from app.services.agent import study_thread_source
 from app.services.agent.material_context import (
     MATERIAL_STATUSES as MATERIAL_STATUSES,
@@ -512,36 +513,6 @@ class LearningContext:
             "learningState": self.learning_state,
             "recall": None if self.recall is None else self.recall.to_wire(),
         }
-
-
-
-
-def note_binding_from_context(
-    context: Mapping[str, object] | None,
-) -> tuple[str, int] | None:
-    """The server-verified ``(noteId, noteRevision)`` pair a run was sent with.
-
-    Reads only the frozen ``learningContext.stamp`` the run API wrote after
-    ``require_same_context``: the pair comes from the thread owner's binding, so
-    neither model arguments nor a client-supplied stamp can widen it. Returns
-    ``None`` when the run has no usable (live, versioned) note binding.
-    """
-
-    if not isinstance(context, Mapping):
-        return None
-    learning = context.get("learningContext")
-    if not isinstance(learning, Mapping):
-        return None
-    stamp = learning.get("stamp")
-    if not isinstance(stamp, Mapping):
-        return None
-    note_id = stamp.get("noteId")
-    revision = stamp.get("noteRevision")
-    if not isinstance(note_id, str) or not note_id.strip() or len(note_id) > 200:
-        return None
-    if isinstance(revision, bool) or not isinstance(revision, int) or revision < 1:
-        return None
-    return note_id.strip(), revision
 
 
 def resolve_learning_context(
