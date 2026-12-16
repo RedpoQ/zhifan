@@ -316,6 +316,19 @@ describe('ThreadExplainPane 内容状态（#189）', () => {
     expect(await screen.findByText('正式讲解')).toBeInTheDocument()
     expect(screen.queryByTestId('explainer-legacy-fallback')).not.toBeInTheDocument()
   })
+
+  it('演示被降级时在正文给出提示，不伪装成正常演示', async () => {
+    const degraded = explainerResponse('降级后的可读正文')
+    degraded.artifact.document.demoFallbackReason = 'param:family'
+    getExplanationMock.mockResolvedValue(degraded)
+
+    renderPane()
+
+    expect(await screen.findByText('降级后的可读正文')).toBeInTheDocument()
+    const notice = screen.getByTestId('explainer-degraded')
+    expect(notice).toHaveTextContent('已降级为可读内容')
+    expect(notice).toHaveAttribute('data-degraded-reason', 'param:family')
+  })
 })
 
 describe('交互讲解 iframe 头部去重（#788）', () => {

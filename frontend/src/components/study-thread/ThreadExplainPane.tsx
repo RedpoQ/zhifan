@@ -10,6 +10,7 @@ import { StepCard } from '@/components/workspace-host/openui/local-learning'
 import { Button } from '@/components/ui/button'
 import { Icon } from '@/components/ui/icon'
 import { MarkdownText } from '@/components/ui/markdown-text'
+import { ExplainerDegradedNotice } from '@/components/workspace-host/ExplainerDegradedNotice'
 import { generateUnitExplanation, getArtifact } from '@/lib/clients/artifacts'
 import { listConversationArtifacts, type ConversationArtifactRef } from '@/lib/clients/agent'
 import { WORKSPACE_PATH } from '@/lib/routes'
@@ -92,6 +93,7 @@ function ExplainerArticle({
   fallbackBlocks,
   provenance,
   noMaterial,
+  demoFallbackReason = null,
   onAppendToNote,
   generating = false,
 }: {
@@ -103,6 +105,7 @@ function ExplainerArticle({
   /** 服务端记录的生成来源；只有认得出的占位来源会被标出来。 */
   provenance: string
   noMaterial: boolean
+  demoFallbackReason?: string | null
   onAppendToNote: (text: string) => void
   generating?: boolean
 }) {
@@ -161,6 +164,10 @@ function ExplainerArticle({
             {LEGACY_FALLBACK_NOTICE}
           </p>
         )}
+        <ExplainerDegradedNotice
+          reason={demoFallbackReason}
+          testId="explainer-degraded"
+        />
         <MarkdownText
           className="mt-3 space-y-2 break-words text-sm leading-relaxed text-[var(--ink)]"
           text={summaryMarkdown}
@@ -643,6 +650,7 @@ export function ThreadExplainPane({
             summaryMarkdown={selectedState.artifact.summaryMarkdown}
             fallbackBlocks={selectedState.artifact.fallbackBlocks}
             provenance={selectedState.artifact.provenance}
+            demoFallbackReason={selectedState.artifact.demoFallbackReason}
             noMaterial={false}
             onAppendToNote={onAppendToNote}
           />
@@ -710,6 +718,7 @@ export function ThreadExplainPane({
           summaryMarkdown={doc.summaryMarkdown}
           fallbackBlocks={doc.fallbackBlocks}
           provenance={doc.provenance}
+          demoFallbackReason={doc.demoFallbackReason ?? null}
           noMaterial={noMaterial}
           onAppendToNote={onAppendToNote}
           generating={generating}
