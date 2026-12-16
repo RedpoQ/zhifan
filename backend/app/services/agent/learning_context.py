@@ -576,10 +576,8 @@ def resolve_learning_context(
             None
             if study_thread_id is None
             else _resolve_thread(
-                study_thread_id,
-                db_path=db_path,
+                study_thread_id, db_path=db_path, now=as_of,
                 include_submission=include_thread_submission and not selected,
-                now=as_of,
             )
         )
         if thread is not None and submission_observation_id and submission_artifact_id:
@@ -646,10 +644,7 @@ def resolve_learning_context(
     )
 
 def _resolve_thread(
-    thread_id: str,
-    *,
-    db_path: Path | str,
-    include_submission: bool = True,
+    thread_id: str, *, db_path: Path | str, include_submission: bool = True,
     now: str | None = None,
 ) -> ThreadContext:
     """Project the thread owner's read-only bundle into what a run may send.

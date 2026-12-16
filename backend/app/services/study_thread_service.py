@@ -181,10 +181,8 @@ def get_thread_bundle(
     thread_id: str,
     *,
     db_path: Path | str,
-    checkpoint_limit: int = DEFAULT_CHECKPOINT_LIMIT,
-    now: str | None = None,
+    checkpoint_limit: int = DEFAULT_CHECKPOINT_LIMIT, now: str | None = None,
 ) -> dict[str, Any]:
-    """Read one thread bundle; ``now`` freezes the due projection when supplied."""
     identifier = require_id(thread_id, what="学习线程标识")
     if (
         isinstance(checkpoint_limit, bool)
