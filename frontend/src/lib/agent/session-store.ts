@@ -172,7 +172,7 @@ export type AskSelectionResult =
   | { ok: true }
   | { ok: false; message: string }
 
-/** 草稿局部求助的回执：只说明本地这次求助是否已送入当前对话。 */
+/** 草稿局部求助的回执：只说明本地这次求助是否已送入隔离的干净对话。 */
 export type AskDraftStepResult = AskSelectionResult
 
 export const EMPTY_CONTEXT_SELECTION: AgentContextSelection = {
@@ -409,8 +409,9 @@ export type AgentSessionStore = {
    * 对草稿里选中的一步请求局部提示（V4 A12）。
    *
    * 只把 `stepText` 和用户问题写进消息正文，**不携带**当前目标/资料/线程/
-   * 笔记上下文；整份私有草稿不会自动发出。仍复用同一个 Agent run 所有者与
-   * 对话投影，模型不可用时沿用既有的显式失败。
+   * 笔记上下文；整份私有草稿不会自动发出。请求走一个干净对话（不带既有
+   * `conversationId`，服务端新建时的历史为空），不接管面板当前对话/线程绑定，
+   * 也不把提示写进被绑定的学习线程；模型不可用时沿用既有的显式失败。
    */
   askDraftStep(stepText: string, question: string): Promise<AskDraftStepResult>
   /**
@@ -2133,14 +2134,23 @@ export function createAgentSessionStore(): AgentSessionStore {
       if (!step) return { ok: false, message: '先选中草稿里的一步。' }
       const lead = question.trim() || '只针对我选中的这一步，给我一个下一步思路提示，不要直接给出完整推导。'
       const input = `${lead}\n\n【选中的一步】\n${step}`
-      const accepted = await sendRun(input, undefined, { omitContext: true })
-      if (!accepted) {
-        return {
-          ok: false,
-          message: state.error ?? '这次求助没有发送，请稍后再试。',
-        }
+      const ticket = generation
+      patch({ sending: true, error: null, activeReviewBasis: null })
+      try {
+        // 隔离的提示请求：不传既有 `conversationId`（服务端新建干净对话，历史为空），
+        // 不传任何学习上下文/线程；也不把这次 run 接管成面板当前对话——
+        // 否则既有对话/线程历史会进提示，而提示会写进被绑定的线程并撞掉用户的对话状态。
+        await createRun({ input, teachingMode: state.teachingMode })
+        return { ok: true }
+      } catch (reason) {
+        const message = isCancellation(reason)
+          ? '这次求助没有发送，请稍后再试。'
+          : describeRunError(reason)
+        if (ticket === generation) patch({ error: message })
+        return { ok: false, message }
+      } finally {
+        if (ticket === generation) patch({ sending: false })
       }
-      return { ok: true }
     },
 
     async enterGlobalScope() {

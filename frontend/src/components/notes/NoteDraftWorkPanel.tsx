@@ -7,7 +7,8 @@
  *   不带上整份草稿，也不在打开/保存笔记时自动调用模型；
  * - 独立尝试/看过提示后的尝试存入既有手动复习会话（`review_session_service`，
  *   scope 为 note）：`sourceType = user_report`，`hintUsed` 区分是否使用过提示；
- *   它不是 `answer_attempts`，不写正式 Evidence、不推进 FSRS 或排期；
+ *   它不是 `answer_attempts`，不写正式 Evidence、不推进 FSRS 或排期，并立即用既有的
+ *   `completed` 关闭语义收尾，不留在「进行中的复习」投影或今日复习窗口里；
  *   需要正式作答时仍走既有的作答所有者。
  */
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
@@ -15,6 +16,7 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { agentSession } from '@/lib/agent/session-store'
 import {
   activateReviewSession,
+  closeReviewSession,
   createReviewSession,
   getReviewSession,
   listReviewSessions,
@@ -25,6 +27,13 @@ import { draftStepSelectionError, type DraftStepSelectionOutcome } from '@/lib/n
 import { createOperationGate } from '@/lib/single-flight'
 
 export const DRAFT_ATTEMPT_SESSION_TITLE = '草稿与作品尝试'
+
+/** 复习会话列表的接口上限（`limit` 最大 200）：达到它就说明窗口可能被截断。 */
+const REVIEW_LIST_LIMIT = 200
+/** 同一篇笔记最多展开的尝试会话数；超过时只列最近这些，并说明可能还有更早的。 */
+const MAX_ATTEMPT_SESSIONS = 10
+/** 「这篇笔记本轮/此前求过提示」的本地事实：重挂载后不能把看过提示的尝试默认成独立完成。 */
+const HINT_REQUESTED_STORAGE_PREFIX = 'zhifan.draft-hint-requested:v1:'
 
 const DEFAULT_HINT_QUESTION =
   '只针对我选中的这一步，给我一个下一步思路提示，不要直接给出完整推导。'
@@ -41,7 +50,14 @@ type AttemptView = {
 
 type AttemptsLoad =
   | { status: 'loading' }
-  | { status: 'ready'; items: AttemptView[] }
+  | {
+      status: 'ready'
+      items: AttemptView[]
+      /** 窗口满员（响应条数达到 `limit`）：不能断言「没有更早的尝试」。 */
+      windowTruncated: boolean
+      /** 本笔记匹配的会话超过展开上限：列表只含最近这些。 */
+      truncated: boolean
+    }
   | { status: 'error'; message: string }
 
 type SaveState =
@@ -64,6 +80,24 @@ function mintDraftAttemptKey(): string {
     return `draft-attempt-${cryptoApi.randomUUID()}`
   }
   return `draft-attempt-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
+}
+
+function readHintRequested(noteId: string): boolean {
+  try {
+    return (
+      globalThis.localStorage?.getItem(`${HINT_REQUESTED_STORAGE_PREFIX}${noteId}`) === 'true'
+    )
+  } catch {
+    return false
+  }
+}
+
+function markHintRequested(noteId: string): void {
+  try {
+    globalThis.localStorage?.setItem(`${HINT_REQUESTED_STORAGE_PREFIX}${noteId}`, 'true')
+  } catch {
+    // 存储不可用时，这次挂载仍保持 after_hint 默认；不假装已经持久化。
+  }
 }
 
 function isDraftAttemptSession(session: ReviewSession, noteId: string): boolean {
@@ -116,7 +150,11 @@ export function NoteDraftWorkPanel({
   const [hintSending, setHintSending] = useState(false)
   const [hintSent, setHintSent] = useState(false)
   const [attemptBody, setAttemptBody] = useState('')
-  const [attemptSource, setAttemptSource] = useState<AttemptSource>('independent')
+  const [attemptSource, setAttemptSource] = useState<AttemptSource>(() =>
+    readHintRequested(noteId) ? 'after_hint' : 'independent',
+  )
+  // 用户显式改过来源后，异步读回的历史尝试不得再把默认值覆盖回去。
+  const sourceChosenRef = useRef(false)
   const [attemptsLoad, setAttemptsLoad] = useState<AttemptsLoad>({ status: 'loading' })
   const [reloadToken, setReloadToken] = useState(0)
   const [save, setSave] = useState<SaveState>({ status: 'idle' })
@@ -127,11 +165,11 @@ export function NoteDraftWorkPanel({
     let cancelled = false
     void (async () => {
       try {
-        const listed = await listReviewSessions({ scopeKind: 'note', limit: 200 })
+        const listed = await listReviewSessions({ scopeKind: 'note', limit: REVIEW_LIST_LIMIT })
         const sessions = Array.isArray(listed) ? listed : []
-        const matching = sessions
-          .filter((session) => isDraftAttemptSession(session, noteId))
-          .slice(0, 10)
+        const windowTruncated = sessions.length >= REVIEW_LIST_LIMIT
+        const forNote = sessions.filter((session) => isDraftAttemptSession(session, noteId))
+        const matching = forNote.slice(0, MAX_ATTEMPT_SESSIONS)
         const detailed = await Promise.all(
           matching.map(async (session) => {
             const detail = await getReviewSession(session.id)
@@ -144,7 +182,17 @@ export function NoteDraftWorkPanel({
           if (Number.isFinite(delta) && delta !== 0) return delta
           return right.id.localeCompare(left.id)
         })
-        setAttemptsLoad({ status: 'ready', items })
+        setAttemptsLoad({
+          status: 'ready',
+          items,
+          windowTruncated,
+          truncated: forNote.length > MAX_ATTEMPT_SESSIONS,
+        })
+        // 已保存的尝试里有看过提示的记录：默认来源不能再说成「独立完成」。
+        if (!sourceChosenRef.current && items.some((item) => item.hintUsed === true)) {
+          markHintRequested(noteId)
+          setAttemptSource('after_hint')
+        }
       } catch (reason) {
         if (!cancelled) {
           setAttemptsLoad({
@@ -189,13 +237,17 @@ export function NoteDraftWorkPanel({
       }
       setHintPreview(null)
       setHintSent(true)
+      // 求过提示是已发生的事实：重挂载（保存草稿修订）后默认仍是「看过提示后完成」，
+      // 想记成独立完成需要用户显式改选。
+      markHintRequested(noteId)
+      sourceChosenRef.current = false
       setAttemptSource('after_hint')
     } catch (reason) {
       setHintError(errorMessage(reason, '这次求助没有发送，请稍后再试。'))
     } finally {
       setHintSending(false)
     }
-  }, [hintPreview, hintSending])
+  }, [hintPreview, hintSending, noteId])
 
   const saveAttempt = useCallback(async () => {
     const body = attemptBody.trim()
@@ -220,15 +272,22 @@ export function NoteDraftWorkPanel({
         if (session.state === 'prepared') {
           session = await activateReviewSession(session.id, session.revision)
         }
-        if (session.state !== 'active') {
+        if (session.state !== 'active' && session.state !== 'completed') {
           throw new Error('这次尝试所属的会话已结束，请重新保存为新的尝试。')
         }
+        // 已完成（上次记录并收尾成功，只是响应没回到本端）时，这一重复调用
+        // 由服务的幂等键直接返回 already_applied，不会写第二条回答。
         await recordReviewResponse(session.id, {
           body,
           sourceType: 'user_report',
           hintUsed,
           dedupeKey: `${attemptKey}:response`,
         })
+        if (session.state === 'active') {
+          // 用既有「完成」语义收尾：自述尝试不是待复习任务，不能留在 active 状态
+          // 进入今日复习/笔记投影，也不能挤占真实待复习会话的窗口。
+          await closeReviewSession(session.id, session.revision, 'completed')
+        }
       })
       gate.retire('draft-attempt-save', intent)
       setSave({ status: 'saved', hintUsed })
@@ -240,6 +299,8 @@ export function NoteDraftWorkPanel({
   }, [attemptBody, attemptSource, noteId, noteRevision, save.status])
 
   const attempts = attemptsLoad.status === 'ready' ? attemptsLoad.items : []
+  const attemptsMayHaveOlder =
+    attemptsLoad.status === 'ready' && (attemptsLoad.windowTruncated || attemptsLoad.truncated)
 
   return (
     <section
@@ -335,7 +396,13 @@ export function NoteDraftWorkPanel({
           </p>
         ) : null}
         {attemptsLoad.status === 'ready' && attempts.length === 0 ? (
-          <p data-testid="draft-attempt-empty">还没有保存的尝试。</p>
+          attemptsLoad.windowTruncated ? (
+            <p data-testid="draft-attempt-unknown">
+              复习记录较多，无法确认这篇笔记是否已有更早的尝试；不把窗口里没有当成没有保存过。
+            </p>
+          ) : (
+            <p data-testid="draft-attempt-empty">还没有保存的尝试。</p>
+          )
         ) : null}
         {attempts.length > 0 ? (
           <ul data-testid="draft-attempt-list" className="space-y-2">
@@ -355,6 +422,13 @@ export function NoteDraftWorkPanel({
               </li>
             ))}
           </ul>
+        ) : null}
+        {attempts.length > 0 && attemptsMayHaveOlder ? (
+          <p data-testid="draft-attempt-more">
+            {attemptsLoad.status === 'ready' && attemptsLoad.truncated
+              ? `只列出最近 ${MAX_ATTEMPT_SESSIONS} 条尝试，可能还有更早的记录。`
+              : '只列出本次读取到的尝试，可能还有更早的记录。'}
+          </p>
         ) : null}
       </div>
 
@@ -378,7 +452,10 @@ export function NoteDraftWorkPanel({
               name={radioName}
               data-testid="draft-attempt-source-independent"
               checked={attemptSource === 'independent'}
-              onChange={() => setAttemptSource('independent')}
+              onChange={() => {
+                sourceChosenRef.current = true
+                setAttemptSource('independent')
+              }}
             />
             未看提示，独立完成
           </label>
@@ -388,7 +465,10 @@ export function NoteDraftWorkPanel({
               name={radioName}
               data-testid="draft-attempt-source-after-hint"
               checked={attemptSource === 'after_hint'}
-              onChange={() => setAttemptSource('after_hint')}
+              onChange={() => {
+                sourceChosenRef.current = true
+                setAttemptSource('after_hint')
+              }}
             />
             看过提示后完成
           </label>

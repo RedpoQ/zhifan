@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { createAgentSessionStore } from '@/lib/agent/session-store'
+import { AGENT_SESSION_STORAGE_KEY, createAgentSessionStore } from '@/lib/agent/session-store'
 import * as agent from '@/lib/clients/agent'
 import { AgentApiError } from '@/lib/clients/agent'
 import type { LearningContextPreview, MessagePage, RunView } from '@/lib/clients/agent'
@@ -113,7 +113,11 @@ function runView(overrides: Partial<RunView> = {}): RunView {
   }
 }
 
-const page = (messages: never[], hasMore = false, nextCursor = 0): MessagePage => ({
+const page = (
+  messages: MessagePage['messages'],
+  hasMore = false,
+  nextCursor = 0,
+): MessagePage => ({
   conversationId: 'conv_1',
   messages,
   nextCursor,
@@ -553,11 +557,44 @@ describe('global scope selection recovery (#832)', () => {
 })
 
 describe('draft step local hint (V4 A12)', () => {
-  it('sends only the selected step and question, never the draft or its context', async () => {
+  it('sends only the selected step and question into an isolated clean conversation', async () => {
+    // 预置已有对话与历史内容：提示请求不能把它们带进模型请求。
+    localStorage.setItem(
+      AGENT_SESSION_STORAGE_KEY,
+      JSON.stringify({
+        conversationId: 'conv_existing',
+        runId: null,
+        selection: { goalId: 'goal_1', documentId: null, learningUnitId: null },
+      }),
+    )
+    listMessages.mockResolvedValue(
+      page([
+        {
+          id: 'msg_1',
+          conversationId: 'conv_existing',
+          seq: 1,
+          role: 'user',
+          content: '草稿全文：第一步：设 $x>0$；第三步：比较系数',
+          refs: [],
+          createdAt: '2026-12-16T00:00:00Z',
+        },
+        {
+          id: 'msg_2',
+          conversationId: 'conv_existing',
+          seq: 2,
+          role: 'assistant',
+          content: '线程里的旧结论：先展开再比较常数项',
+          refs: [],
+          createdAt: '2026-12-16T00:00:01Z',
+        },
+      ]),
+    )
     getLearningContext.mockResolvedValue(contextPreview('ctx-draft'))
     createRun.mockResolvedValue(runView({ runId: 'run_hint', conversationId: 'conv_hint' }))
     const store = createAgentSessionStore()
-    await store.setContext({ goalId: 'goal_1', documentId: null, learningUnitId: null })
+    await store.recover()
+    expect(store.getSnapshot().conversationId).toBe('conv_existing')
+    expect(store.getSnapshot().messages).toHaveLength(2)
 
     const result = await store.askDraftStep(
       '第二步：展开 $(x+1)^2 = x^2 + 2x + 1$',
@@ -567,13 +604,69 @@ describe('draft step local hint (V4 A12)', () => {
     expect(result).toEqual({ ok: true })
     expect(createRun).toHaveBeenCalledTimes(1)
     const payload = createRun.mock.calls[0]![0]
-    expect(payload.input).toContain('第二步：展开 $(x+1)^2 = x^2 + 2x + 1$')
-    expect(payload.input).toContain('这一步为什么要平方？')
-    expect(payload.input).not.toContain('第一步：设 $x>0$')
-    expect(payload.input).not.toContain('第三步：比较系数')
+    expect(payload.input).toBe(
+      '这一步为什么要平方？\n\n【选中的一步】\n第二步：展开 $(x+1)^2 = x^2 + 2x + 1$',
+    )
+    // 干净隔离：无既有 conversationId、无学习上下文、无历史。
+    expect(payload.conversationId).toBeUndefined()
     expect(payload.context).toBeUndefined()
-    expect(JSON.stringify(payload)).not.toContain('草稿全文')
-    expect(store.getSnapshot().conversationId).toBe('conv_hint')
+    expect(Object.keys(payload).sort()).toEqual(['input', 'teachingMode'])
+    const serialized = JSON.stringify(payload)
+    expect(serialized).not.toContain('草稿全文')
+    expect(serialized).not.toContain('线程里的旧结论')
+    expect(serialized).not.toContain('第一步')
+    expect(serialized).not.toContain('第三步')
+    // 面板当前对话与消息不被这次提示接管，也不写回既有对话。
+    const state = store.getSnapshot()
+    expect(state.conversationId).toBe('conv_existing')
+    expect(state.messages).toHaveLength(2)
+    expect(state.sending).toBe(false)
+    expect(state.error).toBeNull()
+    expect(listMessages).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not send a bound study thread history or write into the bound thread', async () => {
+    getLearningContext.mockResolvedValue(contextPreview('ctx-thread'))
+    listMessages.mockResolvedValue(
+      page([
+        {
+          id: 'msg_t1',
+          conversationId: 'conv_thread',
+          seq: 1,
+          role: 'user',
+          content: '线程里的旧问题：为什么平方？',
+          refs: [],
+          createdAt: '2026-12-16T00:00:00Z',
+        },
+      ]),
+    )
+    createRun.mockResolvedValue(runView({ runId: 'run_hint', conversationId: 'conv_hint' }))
+    const store = createAgentSessionStore()
+    await store.bindStudyThread({ studyThreadId: 'th_1', conversationId: 'conv_thread' })
+    expect(store.getSnapshot().conversationId).toBe('conv_thread')
+
+    const result = await store.askDraftStep('选中一步：比较常数项', '给点提示')
+
+    expect(result).toEqual({ ok: true })
+    const payload = createRun.mock.calls[0]![0]
+    expect(payload.conversationId).toBeUndefined()
+    expect(payload.context).toBeUndefined()
+    expect(JSON.stringify(payload)).not.toContain('为什么平方')
+    expect(JSON.stringify(payload)).not.toContain('th_1')
+    const afterHint = store.getSnapshot()
+    expect(afterHint.conversationId).toBe('conv_thread')
+    expect(afterHint.context.selection.studyThreadId).toBe('th_1')
+    expect(afterHint.messages).toHaveLength(1)
+
+    // 正常线程发送仍用线程自己的对话与上下文，不退化。
+    createRun.mockResolvedValue(
+      runView({ runId: 'run_thread', conversationId: 'conv_thread' }),
+    )
+    expect(await store.send('继续线程里的问题')).toBe(true)
+    const threadPayload = createRun.mock.calls[1]![0]
+    expect(threadPayload.conversationId).toBe('conv_thread')
+    expect(threadPayload.context).toMatchObject({ studyThreadId: 'th_1' })
+    store.detach('panel-closed')
   })
 
   it('refuses an empty step without creating a run', async () => {

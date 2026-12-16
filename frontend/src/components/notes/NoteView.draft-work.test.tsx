@@ -6,6 +6,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { NoteView } from './NoteView'
+import { listReviewSessions } from '@/lib/clients/review'
 import { createNoteViewAdapter, noteDraftStore } from '@/lib/notes/editor-adapter'
 import type { ContentRef } from '@/lib/workspace/content-ref'
 
@@ -133,7 +134,16 @@ function stubBackend(initial?: { sessions?: StoredSession[] }) {
     }
 
     if (path === '/api/review-sessions' && method === 'GET') {
-      return json({ sessions: sessions.map((session) => sessionView(session, false)) })
+      const statesParam = url.searchParams.get('states')
+      const states = statesParam ? statesParam.split(',') : null
+      const limitParam = url.searchParams.get('limit')
+      const limit = limitParam ? Number(limitParam) : null
+      // 与后端排序一致：新会话在前；states 在窗口之前筛选。
+      const filtered = [...sessions]
+        .reverse()
+        .filter((session) => !states || states.includes(session.state))
+      const window = limit !== null ? filtered.slice(0, limit) : filtered
+      return json({ sessions: window.map((session) => sessionView(session, false)) })
     }
     if (path === '/api/review-sessions' && method === 'POST') {
       const scope = (body?.scope ?? {}) as Record<string, unknown>
@@ -160,6 +170,14 @@ function stubBackend(initial?: { sessions?: StoredSession[] }) {
       const session = sessions.find((item) => item.id === activate[1])
       if (!session) return json({ detail: { code: 'RESOURCE_NOT_FOUND', message: '不存在' } }, 404)
       session.state = 'active'
+      session.revision += 1
+      return json(sessionView(session, true))
+    }
+    const close = path.match(/^\/api\/review-sessions\/([^/]+)\/close$/)
+    if (close && method === 'POST') {
+      const session = sessions.find((item) => item.id === close[1])
+      if (!session) return json({ detail: { code: 'RESOURCE_NOT_FOUND', message: '不存在' } }, 404)
+      session.state = body?.state === 'abandoned' ? 'abandoned' : 'completed'
       session.revision += 1
       return json(sessionView(session, true))
     }
@@ -234,6 +252,8 @@ describe('轻量草稿与局部求助', () => {
     expect(quote).toHaveTextContent('第二步：展开 $(x+1)^2 = x^2 + 2x + 1$')
     expect(quote).not.toHaveTextContent('第一步')
     expect(quote).not.toHaveTextContent('第三步')
+    // 确认预览门：进入预览但还未确认发送前，不得调用 Agent client。
+    expect(askDraftStepMock).not.toHaveBeenCalled()
 
     fireEvent.click(screen.getByTestId('draft-hint-send'))
     await waitFor(() => expect(askDraftStepMock).toHaveBeenCalledTimes(1))
@@ -288,6 +308,8 @@ describe('轻量草稿与局部求助', () => {
     expect(reopenedEditor.value).toContain('第四步：代入 $x=1$ 验证。')
     const reopenedItem = await screen.findByTestId('draft-attempt-item')
     expect(reopenedItem).toHaveTextContent('看过提示后完成')
+    // 保存修订导致面板重挂载：求过提示的事实保留，默认不退回「独立完成」。
+    expect(screen.getByTestId('draft-attempt-source-after-hint')).toBeChecked()
     expect(askDraftStepMock).toHaveBeenCalledTimes(1)
   })
 
@@ -330,5 +352,130 @@ describe('轻量草稿与局部求助', () => {
     expect(calls.every((call) => call.path !== '/api/review-sessions' || call.method === 'GET')).toBe(true)
     const savedText = within(screen.getByTestId('note-view')).getByTestId('note-editor') as HTMLTextAreaElement
     expect(savedText.value).toBe(nextBody)
+  })
+
+  it('保存自述尝试后用既有完成语义收尾，今日窗口与笔记投影都不增加', async () => {
+    const realSession: StoredSession = {
+      id: 'session_real',
+      noteId: NOTE.id,
+      noteRevision: 1,
+      state: 'active',
+      revision: 2,
+      title: '正式复习',
+      responses: [],
+    }
+    const { calls, sessions } = stubBackend({ sessions: [realSession] })
+    const first = await renderNote()
+
+    fireEvent.change(screen.getByTestId('draft-attempt-body'), {
+      target: { value: '自述尝试：先展开再比较常数项。' },
+    })
+    fireEvent.click(screen.getByTestId('draft-attempt-save'))
+    await screen.findByTestId('draft-attempt-saved')
+
+    const attempt = sessions.find((session) => session.id !== 'session_real')
+    expect(attempt?.state).toBe('completed')
+    const closeCall = calls.find((call) => call.path.endsWith('/close'))
+    expect(closeCall?.body?.state).toBe('completed')
+
+    // 与 TodayDeskPage 相同的窗口查询：自述尝试不占位，真实待复习仍在。
+    const activeWindow = await listReviewSessions({ states: ['prepared', 'active'], limit: 20 })
+    expect(activeWindow.map((session) => session.id)).toEqual(['session_real'])
+
+    // 重新打开笔记：笔记「进行中的复习」计数仍是 1，不把尝试算成待复习。
+    first.view.unmount()
+    await renderNote()
+    expect(
+      await screen.findByRole('button', { name: '有 1 个进行中的复习' }),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '有 2 个进行中的复习' })).toBeNull()
+    expect(await screen.findByTestId('draft-attempt-item')).toHaveTextContent(
+      '自述尝试：先展开再比较常数项。',
+    )
+  })
+
+  it('复习会话窗口满且没有本笔记尝试时不断言没有保存的尝试', async () => {
+    const otherSessions: StoredSession[] = Array.from({ length: 200 }, (_, index) => ({
+      id: `session_other_${index}`,
+      noteId: 'note_other',
+      noteRevision: 1,
+      state: 'completed',
+      revision: 2,
+      title: '别的笔记尝试',
+      responses: [],
+    }))
+    stubBackend({ sessions: otherSessions })
+    await renderNote()
+
+    expect(await screen.findByTestId('draft-attempt-unknown')).toHaveTextContent(
+      '无法确认这篇笔记是否已有更早的尝试',
+    )
+    expect(screen.queryByTestId('draft-attempt-empty')).toBeNull()
+  })
+
+  it('同一笔记超过 10 个尝试时只列最近 10 条并说明可能更早', async () => {
+    const attempts: StoredSession[] = Array.from({ length: 12 }, (_, index) => ({
+      id: `session_attempt_${index}`,
+      noteId: NOTE.id,
+      noteRevision: 1,
+      state: 'completed',
+      revision: 3,
+      title: '草稿与作品尝试',
+      responses: [
+        {
+          id: `response_${index}`,
+          sessionId: `session_attempt_${index}`,
+          promptId: null,
+          body: `第 ${index} 次自述尝试`,
+          selfAssessment: null,
+          selfAssessmentSource: null,
+          sourceType: 'user_report',
+          hintUsed: index % 2 === 0,
+          hintState: null,
+          occurredAt: `2026-12-16T08:${String(index).padStart(2, '0')}:00+00:00`,
+          observationId: null,
+          createdAt: `2026-12-16T08:${String(index).padStart(2, '0')}:00+00:00`,
+          feedbacks: [],
+          verification: null,
+          capabilityConclusion: null,
+        },
+      ],
+    }))
+    stubBackend({ sessions: attempts })
+    await renderNote()
+
+    const items = await screen.findAllByTestId('draft-attempt-item')
+    expect(items).toHaveLength(10)
+    expect(await screen.findByTestId('draft-attempt-more')).toHaveTextContent(
+      '只列出最近 10 条尝试，可能还有更早的记录。',
+    )
+    expect(screen.queryByTestId('draft-attempt-empty')).toBeNull()
+  })
+
+  it('求过提示后重挂载仍默认看过提示后完成，改选独立需显式确认', async () => {
+    const { sessions } = stubBackend()
+    const first = await renderNote()
+    const stepStart = NOTE_BODY.indexOf('第二步')
+    const stepEnd = NOTE_BODY.indexOf('第三步') - 2
+    first.editor.setSelectionRange(stepStart, stepEnd)
+    fireEvent.click(screen.getByTestId('draft-hint-start'))
+    await screen.findByTestId('draft-hint-preview')
+    expect(askDraftStepMock).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByTestId('draft-hint-send'))
+    await screen.findByTestId('draft-hint-sent')
+    expect(screen.getByTestId('draft-attempt-source-after-hint')).toBeChecked()
+
+    first.view.unmount()
+    await renderNote()
+    expect(screen.getByTestId('draft-attempt-source-after-hint')).toBeChecked()
+    expect(screen.getByTestId('draft-attempt-source-independent')).not.toBeChecked()
+
+    fireEvent.click(screen.getByTestId('draft-attempt-source-independent'))
+    fireEvent.change(screen.getByTestId('draft-attempt-body'), {
+      target: { value: '其实没看提示，自己独立完成的。' },
+    })
+    fireEvent.click(screen.getByTestId('draft-attempt-save'))
+    await screen.findByTestId('draft-attempt-saved')
+    expect(sessions[0]?.responses[0]?.hintUsed).toBe(false)
   })
 })

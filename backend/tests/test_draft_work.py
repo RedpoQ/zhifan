@@ -266,3 +266,83 @@ def test_independent_attempt_is_distinct_from_hint_assisted_one(
     ):
         assert counts[table] == 0, table
     assert evidence_interpretation_service.read_evidence_ledger(db_path=db_path) == []
+
+
+def test_draft_attempt_closes_so_it_never_poses_as_an_in_progress_review(
+    api: TestClient,
+) -> None:
+    """保存自述尝试后用既有「完成」语义收尾，不占今日复习窗口，历史仍可查。"""
+
+    created_note = api.post(
+        "/api/notes",
+        json={
+            "title": "收尾自述尝试草稿",
+            "bodyMarkdown": DRAFT_BODY,
+            "idempotencyKey": "draft-close-create",
+            "noteId": "note-a12-close",
+        },
+    )
+    assert created_note.status_code == 200, created_note.text
+
+    real = api.post(
+        "/api/review-sessions",
+        json={
+            "scopeKind": "note",
+            "scope": {"noteId": "note-a12-close", "noteRevision": 1},
+            "title": "正式复习",
+        },
+    ).json()["session"]
+    activated_real = api.post(
+        f"/api/review-sessions/{real['id']}/activate",
+        json={"expectedRevision": real["revision"]},
+    )
+    assert activated_real.status_code == 200, activated_real.text
+
+    attempt = api.post(
+        "/api/review-sessions",
+        json={
+            "scopeKind": "note",
+            "scope": {"noteId": "note-a12-close", "noteRevision": 1},
+            "title": "草稿与作品尝试",
+            "idempotencyKey": "draft-attempt-close-session",
+        },
+    ).json()["session"]
+    activated = api.post(
+        f"/api/review-sessions/{attempt['id']}/activate",
+        json={"expectedRevision": attempt["revision"]},
+    )
+    assert activated.status_code == 200, activated.text
+    activated_session = activated.json()
+
+    recorded = api.post(
+        f"/api/review-sessions/{attempt['id']}/responses",
+        json={
+            "body": "自述尝试：先展开再比较常数项。",
+            "sourceType": "user_report",
+            "hintUsed": False,
+            "dedupeKey": "draft-attempt-close-response",
+        },
+    )
+    assert recorded.status_code == 200, recorded.text
+
+    closed = api.post(
+        f"/api/review-sessions/{attempt['id']}/close",
+        json={"expectedRevision": activated_session["revision"], "state": "completed"},
+    )
+    assert closed.status_code == 200, closed.text
+    assert closed.json()["state"] == "completed"
+
+    # 今日复习窗口（只问 prepared/active）里只剩真实待复习会话。
+    active_window = api.get(
+        "/api/review-sessions",
+        params={"scopeKind": "note", "states": "prepared,active", "limit": 20},
+    ).json()["sessions"]
+    assert [session["id"] for session in active_window] == [real["id"]]
+
+    # 关闭的尝试仍保留自述回答可查，且不写正式判定。
+    readback = api.get(f"/api/review-sessions/{attempt['id']}").json()
+    assert readback["state"] == "completed"
+    assert readback["records"]["responses"][0]["body"] == "自述尝试：先展开再比较常数项。"
+    assert readback["records"]["responses"][0]["sourceType"] == "user_report"
+    assert readback["mastery"] is None
+    assert api.get("/api/review-schedules").json()["schedules"] == []
