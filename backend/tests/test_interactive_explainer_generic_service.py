@@ -249,10 +249,7 @@ def test_generic_regenerate_replaces_the_same_artifact_in_place(
 def test_invalid_generic_answer_writes_no_artifact(
     db_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    invalid = _payload(
-        DNS_MODEL_RESPONSE,
-        {"scene.entities": [{"id": f"e{index}", "name": "实体"} for index in range(9)]},
-    )
+    invalid = _payload(DNS_MODEL_RESPONSE, {"summaryMarkdown": ""})
     model = _stub_model(monkeypatch, [invalid, invalid])
     with pytest.raises(explainer.ExplainerError) as excinfo:
         explainer.get_or_generate_unit_explanation(
@@ -270,7 +267,7 @@ def test_invalid_generic_answer_writes_no_artifact(
 def test_invalid_generic_regenerate_keeps_the_existing_row(
     db_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    invalid = _payload(DNS_MODEL_RESPONSE, {"scene.steps": [{"from": "x"}]})
+    invalid = _payload(DNS_MODEL_RESPONSE, {"summaryMarkdown": ""})
     model = _stub_model(monkeypatch, [DNS_MODEL_RESPONSE, invalid, invalid])
     first = explainer.get_or_generate_unit_explanation(
         learning_unit_id=UNIT_ID, db_path=db_path
@@ -383,6 +380,33 @@ def test_malformed_scene_falls_back_to_the_readable_text_answer(
     assert document["summaryMarkdown"] == response["summaryMarkdown"]
     explainer.validate_interactive_html(document["html"])
     assert "客户端先问本地解析器。" in json.dumps(document["fallbackBlocks"], ensure_ascii=False)
+
+
+def test_malformed_scene_in_pure_generic_answer_degrades_to_readable_text(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    malformed = _payload(
+        DNS_MODEL_RESPONSE,
+        {"scene.entities": [{"id": "only", "name": "只有一个实体"}]},
+    )
+    model = _stub_model(monkeypatch, [malformed])
+
+    result = explainer.get_or_generate_unit_explanation(
+        learning_unit_id=UNIT_ID, db_path=db_path
+    )
+
+    assert len(model.calls) == 1, "a discarded scene must degrade without a retry"
+    assert result["status"] == "generated"
+    assert result["complexity"] == "static_card"
+    assert result["demoShape"] == "steps"
+    assert result["demoFallbackReason"] == "scene:process:entities"
+    document = result["artifact"]["document"]
+    assert document["summaryMarkdown"] == json.loads(malformed)["summaryMarkdown"]
+    assert document["html"] == ""
+    stored = explainer.get_unit_explanation(learning_unit_id=UNIT_ID, db_path=db_path)
+    assert stored["status"] == "cache_hit"
+    assert stored["artifact"]["document"]["summaryMarkdown"] == document["summaryMarkdown"]
+    assert stored["demoFallbackReason"] == "scene:process:entities"
 
 
 def test_degraded_regenerate_keeps_the_usable_interactive_version(

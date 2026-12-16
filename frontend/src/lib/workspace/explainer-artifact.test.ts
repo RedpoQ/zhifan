@@ -183,6 +183,36 @@ describe('不可渲染的输入', () => {
     expect(decoded.artifact.fallbackBlocks).toEqual([{ kind: 'steps', text: '1. 平均变化率\n2. 取极限' }])
   })
 
+  it('读取服务端存储的 OpenUI v2 fallbackBlocks 形状', () => {
+    const decoded = decodeExplainerArtifact({
+      ...INTERACTIVE,
+      document: {
+        ...INTERACTIVE.document,
+        complexity: 'static_card',
+        html: '',
+        summaryMarkdown: '正文。',
+        fallbackBlocks: [
+          { id: 'el_summary', component: 'markdown', props: { text: '正文。' } },
+          {
+            id: 'el_steps',
+            component: 'steps',
+            props: {
+              title: '要点',
+              steps: [
+                { label: '一', text: '第一步。' },
+                { label: '二', text: '第二步。' },
+              ],
+            },
+          },
+        ],
+      },
+    })
+    if (!decoded.ok) throw new Error(decoded.detail)
+    expect(decoded.artifact.fallbackBlocks).toEqual([
+      { kind: 'steps', text: '第一步。\n第二步。' },
+    ])
+  })
+
   it('与 summary 不同的块仍然保留', () => {
     const decoded = decodeExplainerArtifact({
       ...INTERACTIVE,

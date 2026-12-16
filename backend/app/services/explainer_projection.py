@@ -60,7 +60,7 @@ def is_usable_interactive(view: Mapping[str, Any]) -> bool:
     if read_demo_fields(document)["fallbackReason"] is not None:
         return False
     html = document.get("html")
-    return isinstance(html, str) and bool(html.strip())
+    return isinstance(html, str) and bool(project_known_script(html).strip())
 
 
 def is_degraded_interactive_candidate(
@@ -142,13 +142,12 @@ def project_known_script(html: str) -> str:
         return ""
     script = parser.executable_scripts[0]
     digest = hashlib.sha256(script.encode("utf-8")).hexdigest()
-    if digest == GENERIC_EXECUTABLE_SCRIPT_SHA256:
-        return html
-    if digest == EXECUTABLE_SCRIPT_SHA256:
-        return html
-    if digest not in TRUSTED_LEGACY_EXECUTABLE_SCRIPT_SHA256:
+    if digest in (GENERIC_EXECUTABLE_SCRIPT_SHA256, EXECUTABLE_SCRIPT_SHA256):
+        candidate = html
+    elif digest in TRUSTED_LEGACY_EXECUTABLE_SCRIPT_SHA256:
+        candidate = html.replace(script, EXECUTABLE_SCRIPT, 1)
+    else:
         return ""
-    candidate = html.replace(script, EXECUTABLE_SCRIPT, 1)
     try:
         validate_interactive_html(candidate)
     except ValueError:
@@ -205,6 +204,15 @@ def wire_document(view: Mapping[str, Any]) -> dict[str, Any]:
     return document
 
 
+def wire_artifact_view(view: Mapping[str, Any]) -> dict[str, Any]:
+    """The generic artifact GET DTO for an explainer row: apply the same safe
+    document projection as the explainer routes; other kinds pass unchanged."""
+    artifact = dict(view)
+    if artifact.get("kind") == "interactive_html":
+        artifact["document"] = wire_document(view)
+    return artifact
+
+
 __all__ = [
     "PROVENANCE_FALLBACK",
     "PROVENANCE_MODEL",
@@ -213,6 +221,7 @@ __all__ = [
     "is_usable_interactive",
     "material_scope_of",
     "project_known_script",
+    "wire_artifact_view",
     "wire_document",
     "wire_fallback_blocks",
 ]

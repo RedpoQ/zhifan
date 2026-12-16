@@ -219,6 +219,32 @@ describe('讲解标签页', () => {
     expect(screen.getByTestId('explainer-view-blocks')).not.toHaveTextContent('收敛')
   })
 
+  it('服务端存储形状的 fallbackBlocks 也显示，不丢要点块', async () => {
+    getArtifact.mockResolvedValue({
+      ...ARTIFACT,
+      document: {
+        ...ARTIFACT.document,
+        complexity: 'static_card',
+        html: '',
+        summaryMarkdown: '静态摘要',
+        fallbackBlocks: [
+          {
+            id: 'el_steps',
+            component: 'steps',
+            props: { title: '要点', steps: ['第一步。', '第二步。'] },
+          },
+        ],
+      },
+    } as never)
+
+    renderView({ kind: 'explainer', id: 'art_html_1', revision: 3 })
+
+    const blocks = await screen.findByTestId('explainer-view-blocks')
+    expect(blocks).toHaveTextContent('第一步。')
+    expect(blocks).toHaveTextContent('第二步。')
+    expect(screen.queryByTestId('explainer-view-frame')).toBeNull()
+  })
+
   it('旧版本写入的占位讲解标出来源，正式讲解不标', async () => {
     getArtifact.mockResolvedValue({
       ...ARTIFACT,

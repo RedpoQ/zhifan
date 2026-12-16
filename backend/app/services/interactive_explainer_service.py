@@ -786,8 +786,7 @@ def _parse_legacy_answer(
     *,
     fallback_reason: str | None = None,
 ) -> dict[str, Any]:
-    """The demo-contract answer, with an optional degrade reason from a
-    malformed generic scene that was discarded in favour of this readable text."""
+    """The demo-contract answer, optionally degraded from a malformed generic scene."""
     title = data.get("title")
     if not isinstance(title, str) or not title.strip():
         raise ExplainerError("INVALID_MODEL_RESPONSE", "AI 返回缺少 title。", 502)
@@ -795,13 +794,14 @@ def _parse_legacy_answer(
     if not isinstance(summary_markdown, str) or not summary_markdown.strip():
         raise ExplainerError("INVALID_MODEL_RESPONSE", "AI 返回缺少 summaryMarkdown。", 502)
     complexity = data.get("complexity")
-    if complexity not in COMPLEXITIES:
+    if complexity not in COMPLEXITIES and fallback_reason is None:
         raise ExplainerError("INVALID_MODEL_RESPONSE", "AI 返回的 complexity 无效。", 502)
+    complexity = complexity if complexity in COMPLEXITIES else COMPLEXITY_STATIC
     demo, demo_shape, demo_fallback_reason = _parse_demo(data.get("demo"))
     try:
         steps = _parse_steps(data.get("steps"))
     except ExplainerError:
-        if demo_shape == DEMO_SHAPE_STEPS:
+        if demo_shape == DEMO_SHAPE_STEPS and fallback_reason is None:
             raise
         # A mechanism or param demo renders from its own data, so it needs no
         # steps; the static OpenUI fallback is built from that data instead.

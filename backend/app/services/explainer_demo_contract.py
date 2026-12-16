@@ -463,6 +463,8 @@ def parse_demo(raw_demo: Any) -> tuple[dict[str, Any] | None, str, str | None]:
     that names one of the generic scene kinds (or anything else) in the demo
     slot is recorded as ``demo:unknown-shape`` rather than silently stepping.
     """
+    if raw_demo is not None and not isinstance(raw_demo, Mapping):
+        return None, DEMO_SHAPE_STEPS, "demo:unknown-shape"
     shape = raw_demo.get("shape") if isinstance(raw_demo, Mapping) else None
     if shape == DEMO_SHAPE_MECHANISM:
         try:

@@ -885,6 +885,112 @@ def test_get_projects_a_known_legacy_script_without_writing(
     assert stored["html"] == legacy_html
 
 
+def test_generic_artifact_get_projects_a_known_legacy_script(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _refuse_model(monkeypatch)
+    artifact_id = explainer._cache_artifact_id(
+        {"id": UNIT_ID, "content_revision_id": "rev1"}
+    )
+    legacy_html = _legacy_interactive_html()
+    legacy_document = {
+        "complexity": "interactive",
+        "summaryMarkdown": "## 旧版交互讲解\n\n带步骤的旧缓存。",
+        "html": legacy_html,
+        "fallbackBlocks": [
+            {"id": "el_summary", "component": "markdown", "props": {"text": "旧版摘要"}},
+            {
+                "id": "el_steps",
+                "component": "steps",
+                "props": {
+                    "title": "要点",
+                    "steps": [
+                        {"label": "一", "text": "第一步。", "page": None},
+                        {"label": "二", "text": "第二步。", "page": None},
+                    ],
+                },
+            },
+        ],
+        "stateSnapshotTemplate": explainer.SNAPSHOT_TEMPLATE,
+        "provenance": "model",
+    }
+    artifact_service.create_artifact(
+        kind="interactive_html",
+        title="旧版交互讲解",
+        document=legacy_document,
+        raw=legacy_document["summaryMarkdown"],
+        sources=[],
+        catalog_version=explainer.EXPLAINER_CATALOG_VERSION,
+        schema_version=explainer.EXPLAINER_SCHEMA_VERSION,
+        artifact_id=artifact_id,
+        db_path=db_path,
+    )
+    client = _api_client(db_path, monkeypatch)
+
+    response = client.get(f"/api/artifacts/{artifact_id}")
+
+    assert response.status_code == 200, response.text
+    document = response.json()["document"]
+    assert document["html"] != legacy_html
+    assert explainer._EXECUTABLE_SCRIPT in document["html"]
+    assert OLD_EXECUTABLE_SCRIPT not in document["html"]
+    explainer.validate_interactive_html(document["html"])
+    assert [(block["kind"], block["text"]) for block in document["fallbackBlocks"]] == [
+        ("markdown", "旧版摘要"),
+        ("steps", "第一步。\n第二步。"),
+    ]
+    stored = artifact_service.get_artifact(artifact_id, db_path=db_path)["document"]
+    assert stored["html"] == legacy_html
+    assert "kind" not in stored["fallbackBlocks"][0]
+
+
+def test_untrusted_existing_row_is_not_kept_as_usable(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    artifact_id = explainer._cache_artifact_id(
+        {"id": UNIT_ID, "content_revision_id": "rev1"}
+    )
+    untrusted_html = _trusted_html().replace(
+        explainer._EXECUTABLE_SCRIPT,
+        "(function(){window.parent.postMessage({type:'zhifan:explainer-snapshot'},'*');})();",
+    )
+    artifact_service.create_artifact(
+        kind="interactive_html",
+        title="不可信旧讲解",
+        document={
+            "complexity": "interactive",
+            "materialScope": "material",
+            "summaryMarkdown": "## 旧摘要\n\n旧内容。",
+            "html": untrusted_html,
+            "fallbackBlocks": [],
+            "stateSnapshotTemplate": explainer.SNAPSHOT_TEMPLATE,
+            "provenance": "model",
+        },
+        raw="旧内容",
+        sources=[],
+        catalog_version=explainer.EXPLAINER_CATALOG_VERSION,
+        schema_version=explainer.EXPLAINER_SCHEMA_VERSION,
+        artifact_id=artifact_id,
+        db_path=db_path,
+    )
+    degraded = _mechanism_response(demo=_mutated_demo(_one_participant))
+    model = _stub_model(monkeypatch, [degraded])
+
+    result = explainer.get_or_generate_unit_explanation(
+        learning_unit_id=UNIT_ID, regenerate=True, db_path=db_path
+    )
+
+    assert len(model.calls) == 1
+    assert result["status"] == "regenerated"
+    assert result["artifact"]["revision"] == 2
+    assert result["demoShape"] == "steps"
+    assert result["demoFallbackReason"].startswith("mechanism:")
+    document = result["artifact"]["document"]
+    assert document["summaryMarkdown"] == degraded["summaryMarkdown"]
+    assert explainer._EXECUTABLE_SCRIPT in document["html"]
+    explainer.validate_interactive_html(document["html"])
+
+
 def test_unknown_interactive_html_degrades_to_static() -> None:
     """An unverifiable script is never served; the summary stays readable."""
     unknown_html = _trusted_html().replace(
@@ -934,6 +1040,63 @@ def test_untrusted_html_downgrades_the_dto_complexity_and_demo_fields() -> None:
     assert document["demoFamily"] is None
     assert document["demoFallbackReason"] == "html:untrusted"
     assert document["summaryMarkdown"] == "## 未知脚本\n\n静态摘要。"
+
+
+@pytest.mark.parametrize(
+    "corrupt",
+    [
+        pytest.param(
+            lambda html: html.replace(
+                'http-equiv="Content-Security-Policy"',
+                'http-equiv="Content-Security-Policy-broken"',
+                1,
+            ),
+            id="meta",
+        ),
+        pytest.param(
+            lambda html: html.replace(
+                'id="explainer-data">', 'id="explainer-data">broken', 1
+            ),
+            id="data",
+        ),
+        pytest.param(
+            lambda html: html.replace("<style>", "<style>body{color:red}", 1),
+            id="style",
+        ),
+    ],
+)
+def test_known_script_with_broken_document_structure_is_degraded(corrupt) -> None:
+    trusted = _trusted_html()
+    broken = corrupt(trusted)
+    assert broken != trusted
+    view = {
+        "title": "损坏的讲解",
+        "document": {
+            "complexity": "interactive",
+            "summaryMarkdown": "仍可读的摘要。",
+            "html": broken,
+            "fallbackBlocks": [],
+            "provenance": "model",
+        },
+    }
+    assert explainer.is_usable_interactive(
+        {
+            "document": {
+                "complexity": "interactive",
+                "html": trusted,
+                "fallbackBlocks": [],
+                "provenance": "model",
+            }
+        }
+    )
+    assert not explainer.is_usable_interactive(view)
+
+    document = explainer._wire_document(view)
+
+    assert document["html"] == ""
+    assert document["complexity"] == "static_card"
+    assert document["demoFallbackReason"] == "html:untrusted"
+    assert document["summaryMarkdown"] == "仍可读的摘要。"
 
 
 def _trusted_html() -> str:
@@ -1763,6 +1926,22 @@ def test_demo_shape_outside_the_demo_contract_is_recorded_not_silent(shape: str)
         {"label": "二", "text": "第二步。", "page": None},
     ])
     response["demo"] = {"shape": shape}
+
+    data = explainer._parse_model_response(_model_json(response))
+
+    assert data["demoShape"] == explainer.DEMO_SHAPE_STEPS
+    assert data["demo"] is None
+    assert data["demoFallbackReason"] == "demo:unknown-shape"
+    assert len(data["steps"]) == 2
+
+
+@pytest.mark.parametrize("demo", ["mechanism", [], 7])
+def test_non_object_demo_is_recorded_as_unknown_shape(demo) -> None:
+    response = _mechanism_response(steps=[
+        {"label": "一", "text": "第一步。", "page": None},
+        {"label": "二", "text": "第二步。", "page": None},
+    ])
+    response["demo"] = demo
 
     data = explainer._parse_model_response(_model_json(response))
 
