@@ -70,6 +70,9 @@ from app.services.agent.recall_sources import (
     text_value,
 )
 from app.services.agent.recall_vocabulary import (
+    AUTHORIZED_BY_EXPLICIT_GRANT,
+    AUTHORIZED_BY_SCOPE,
+    AUTHORIZED_BY_UNKNOWN,
     DOMAIN_ATTEMPT,
     DOMAIN_REVIEW_TASK,
     DOMAIN_THREAD,
@@ -229,7 +232,7 @@ class RecallCandidate:
     read_at: str
     source_state: str
     verbatim_allowed: bool = False
-    authorized_by: str = "scope"
+    authorized_by: str = AUTHORIZED_BY_SCOPE
 
     def ref(self) -> str:
         return f"{self.domain}:{self.id}"
@@ -460,11 +463,16 @@ def _candidate(
         source_state=row.source_state,
         # M2 (#488) owns verbatim read-back; nothing here may carry user text.
         verbatim_allowed=False,
-        authorized_by="explicit_grant" if granted else "scope",
+        authorized_by=(
+            AUTHORIZED_BY_EXPLICIT_GRANT if granted else AUTHORIZED_BY_SCOPE
+        ),
     )
 
 
 __all__ = [
+    "AUTHORIZED_BY_EXPLICIT_GRANT",
+    "AUTHORIZED_BY_SCOPE",
+    "AUTHORIZED_BY_UNKNOWN",
     "DOMAIN_ATTEMPT",
     "DOMAIN_REVIEW_TASK",
     "DOMAIN_THREAD",

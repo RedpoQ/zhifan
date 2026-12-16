@@ -935,6 +935,7 @@ def test_material_segment_preview_send_and_prompt_are_identical_and_drift_is_ref
             "thread": preview.get("thread"),
             "learningState": preview["learningState"],
             "recall": preview["recall"],
+            "personalFacts": preview["personalFacts"],
         }
     )
     assert material["excerpt"] in preview_rendered

@@ -722,6 +722,7 @@ def test_thread_wire_is_json_serializable(tmp_path: Path, owner: _ThreadOwner) -
         "thread",
         "learningState",
         "recall",
+        "personalFacts",
         "stamp",
     }
     json.dumps(wire, ensure_ascii=False)

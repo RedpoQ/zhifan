@@ -494,6 +494,63 @@ export type RecallProjectionView = {
   budget: { items: number; chars: number }
 }
 
+export type PersonalFactSourceView = {
+  domain: string
+  id: string
+  owner: string
+  timestamp?: string | null
+}
+
+export type PersonalFactItemView = {
+  kind: string
+  text: string
+  source: PersonalFactSourceView
+  sourceRef: string
+  authorization: {
+    basis: string
+    scope?: Record<string, unknown>
+    inScope?: boolean
+    crossScope?: boolean
+    crossScopeRequiresExplicitGrant?: boolean
+    revocationApplies?: boolean
+  }
+  verification: string
+  state?: string
+  stance?: string
+  contradictsRef?: string
+  supersededBy?: {
+    sourceRef: string
+    result?: string
+    occurredAt?: string | null
+    reason?: string
+  }
+  timestamp?: string | null
+}
+
+export type PersonalFactGroupView = {
+  state: 'provided' | 'unknown' | 'none' | string
+  reason: string | null
+  items: PersonalFactItemView[]
+  omitted: number
+  limitItems?: number
+  limitCharsPerItem?: number
+  qualification?: string
+}
+
+export type PersonalFactsView = {
+  source: string
+  timestamp: string
+  scope: Record<string, unknown>
+  readOnly: boolean
+  notEvidence: boolean
+  limitations: string[]
+  background: PersonalFactGroupView
+  prerequisites: PersonalFactGroupView
+  priorJudgments: PersonalFactGroupView
+  counterEvidence: PersonalFactGroupView
+  corrections: PersonalFactGroupView
+}
+
 export type LearningContextPreview = {
   goal: LearningGoalView | null
   material: LearningMaterialView | null
@@ -508,6 +565,8 @@ export type LearningContextPreview = {
   learningState?: Record<string, unknown> | null
   /** The bounded prior-record projection actually sent to the model. */
   recall?: RecallProjectionView | null
+  /** B01 personalized facts projected from existing owners (read-only, not evidence). */
+  personalFacts?: PersonalFactsView | null
   /** Includes `snapshotAt`: required when sending (missing → 422, stale → 409). */
   stamp: Record<string, string | number | null>
 }

@@ -29,6 +29,10 @@ STATE_RECALLED = "recalled"
 STATE_NONE = "none"
 STATE_UNAVAILABLE = "unavailable"
 
+AUTHORIZED_BY_SCOPE = "scope"
+AUTHORIZED_BY_EXPLICIT_GRANT = "explicit_grant"
+AUTHORIZED_BY_UNKNOWN = "unknown"
+
 #: The recall keys (§4.3). K2 is a within-unit fact (the same normalized concept
 #: twice), so it annotates an already K1-matched row instead of matching alone.
 KEY_SAME_UNIT = "K1"
@@ -89,6 +93,9 @@ OWNER_THREAD = "study_thread_repository.find_threads_for_unit/list_threads"
 
 
 __all__ = [
+    "AUTHORIZED_BY_EXPLICIT_GRANT",
+    "AUTHORIZED_BY_SCOPE",
+    "AUTHORIZED_BY_UNKNOWN",
     "DOMAIN_ATTEMPT",
     "DOMAIN_REVIEW_TASK",
     "DOMAIN_THREAD",
