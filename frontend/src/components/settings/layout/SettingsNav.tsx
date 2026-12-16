@@ -1,10 +1,10 @@
 import {
   Activity,
   ArrowLeft,
+  Cpu,
   Database,
   Info,
   SlidersHorizontal,
-  Sparkles,
   type LucideIcon,
 } from 'lucide-react'
 import { Link } from 'react-router-dom'
@@ -16,7 +16,7 @@ import { cn } from '@/lib/utils'
 
 const SECTION_ICONS: Record<SettingsSectionId, LucideIcon> = {
   'settings-appearance': SlidersHorizontal,
-  'settings-learning': Sparkles,
+  'settings-learning': Cpu,
   'settings-data': Database,
   'settings-service': Activity,
   'settings-about': Info,

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { FileUp, Plus, Search } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
+import { Disclosure } from '@/components/ui/collapse'
 import { Icon } from '@/components/ui/icon'
 import { SURFACE_SECTION } from '@/components/ui/surface'
 import { SUBSECTION_TITLE } from '@/components/ui/typography'
@@ -625,7 +626,7 @@ export function AgentProviderSettings({ className, onChanged }: AgentProviderSet
                   onChange={(event) => setVendorQuery(event.target.value)}
                   placeholder="搜索服务商…"
                   aria-label="搜索服务商"
-                  className="w-full bg-transparent text-xs text-[var(--ink)] outline-none"
+                  className="w-full bg-transparent text-xs text-[var(--ink)] focus-visible:outline-none"
                 />
               </div>
               <button
@@ -645,7 +646,7 @@ export function AgentProviderSettings({ className, onChanged }: AgentProviderSet
                 if (items.length === 0) return null
                 return (
                   <div key={grp} className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-[11px] font-medium text-[var(--outline)]">{grp}</span>
+                    <span className="text-xs font-medium text-[var(--secondary)]">{grp}</span>
                     {items.map((item) => {
                       const active = !creatingCustom && selectedEntry?.key === item.key
                       const isDefault =
@@ -756,39 +757,46 @@ export function AgentProviderSettings({ className, onChanged }: AgentProviderSet
 
       {/* 低干扰高级折叠区：费用、用量与配置文件导入 */}
       <div className={`${SURFACE_SECTION} mt-4 divide-y divide-[var(--border-soft)]`}>
-        <details className="px-6 py-4">
-          <summary className={`cursor-pointer ${SUBSECTION_TITLE}`}>费用与单价</summary>
-          <div className="mt-3 border-t border-[var(--border-soft)] pt-3">
-            <ProviderPriceEditor
-              key={selectedEntry?.provider?.providerId ?? 'none'}
-              provider={selectedEntry?.provider ?? undefined}
-            />
-          </div>
-        </details>
+        <Disclosure
+          title="费用与单价"
+          className="px-6 py-4"
+          summaryClassName={SUBSECTION_TITLE}
+          contentClassName="mt-3 border-t border-[var(--border-soft)] pt-3"
+        >
+          <ProviderPriceEditor
+            key={selectedEntry?.provider?.providerId ?? 'none'}
+            provider={selectedEntry?.provider ?? undefined}
+          />
+        </Disclosure>
 
-        <details className="px-6 py-4">
-          <summary className={`cursor-pointer ${SUBSECTION_TITLE}`}>最近 7 天用量</summary>
-          <div className="mt-3 border-t border-[var(--border-soft)] pt-3">
-            <ProviderUsagePanel />
-          </div>
-        </details>
+        <Disclosure
+          title="最近 7 天用量"
+          className="px-6 py-4"
+          summaryClassName={SUBSECTION_TITLE}
+          contentClassName="mt-3 border-t border-[var(--border-soft)] pt-3"
+        >
+          <ProviderUsagePanel />
+        </Disclosure>
 
-        <details className="px-6 py-4" data-testid="provider-advanced-import">
-          <summary className={`cursor-pointer ${SUBSECTION_TITLE}`}>高级：从配置文件批量导入</summary>
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border-soft)] pt-3">
-            <p className="text-sm text-[var(--secondary)]">
-              如果你已有兼容格式的模型配置文件，可在此批量导入服务商与模型列表，不会覆盖已有配置。
-            </p>
-            <Button
-              type="button"
-              variant="secondary"
-              onClick={() => setDialog({ kind: 'import' })}
-            >
-              <Icon icon={FileUp} />
-              从文件批量导入
-            </Button>
-          </div>
-        </details>
+        <Disclosure
+          title="高级：从配置文件批量导入"
+          data-testid="provider-advanced-import"
+          className="px-6 py-4"
+          summaryClassName={SUBSECTION_TITLE}
+          contentClassName="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border-soft)] pt-3"
+        >
+          <p className="text-sm text-[var(--secondary)]">
+            如果你已有兼容格式的模型配置文件，可在此批量导入服务商与模型列表，不会覆盖已有配置。
+          </p>
+          <Button
+            type="button"
+            variant="secondary"
+            onClick={() => setDialog({ kind: 'import' })}
+          >
+            <Icon icon={FileUp} />
+            从文件批量导入
+          </Button>
+        </Disclosure>
       </div>
 
       {dialog?.kind === 'import' ? (
