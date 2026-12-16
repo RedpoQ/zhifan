@@ -136,6 +136,80 @@ def test_localized_frontend_change_selects_companion_test(tmp_path: Path) -> Non
     assert values["run_backend"] == "false"
 
 
+def test_contract_identifier_change_selects_tests_outside_the_component(
+    tmp_path: Path,
+) -> None:
+    root, base = _repo(
+        tmp_path,
+        {
+            "frontend/src/components/NotePane.tsx": (
+                "export function NotePane() {\n"
+                "  return <button data-testid=\"old-save\">save</button>\n"
+                "}\n"
+            ),
+            "frontend/src/components/NotePane.test.tsx": "import { NotePane } from './NotePane'\n",
+            "frontend/src/pages/OldSave.test.tsx": "const saveId = 'old-save'\n",
+            "frontend/src/pages/NewSave.test.tsx": "const saveId = 'new-save'\n",
+            "frontend/src/pages/Unrelated.test.tsx": "const other = 'unrelated'\n",
+        },
+    )
+    _change(
+        root,
+        "frontend/src/components/NotePane.tsx",
+        (
+            "export function NotePane() {\n"
+            "  return <button data-testid=\"new-save\">save</button>\n"
+            "}\n"
+        ),
+    )
+
+    result, values = _plan(root, base)
+
+    assert result.returncode == 0, result.stderr
+    assert values["frontend_scope"] == "targeted"
+    assert _tests(values, "frontend_tests") == [
+        "src/components/NotePane.test.tsx",
+        "src/pages/NewSave.test.tsx",
+        "src/pages/OldSave.test.tsx",
+    ]
+
+
+def test_aria_label_and_export_change_select_shared_tests(tmp_path: Path) -> None:
+    root, base = _repo(
+        tmp_path,
+        {
+            "frontend/src/components/SearchBox.tsx": (
+                "export function OldSearchBox() {\n"
+                "  return <input aria-label=\"old search\" />\n"
+                "}\n"
+            ),
+            "frontend/src/components/SearchBox.test.tsx": "import { OldSearchBox } from './SearchBox'\n",
+            "frontend/src/pages/Header.test.tsx": "const label = 'new search'\n",
+            "frontend/src/pages/Nav.test.tsx": "const exported = OldSearchBox\n",
+            "frontend/src/pages/Unrelated.test.tsx": "const other = 'unrelated'\n",
+        },
+    )
+    _change(
+        root,
+        "frontend/src/components/SearchBox.tsx",
+        (
+            "export function NewSearchBox() {\n"
+            "  return <input aria-label=\"new search\" />\n"
+            "}\n"
+        ),
+    )
+
+    result, values = _plan(root, base)
+
+    assert result.returncode == 0, result.stderr
+    assert values["frontend_scope"] == "targeted"
+    assert _tests(values, "frontend_tests") == [
+        "src/components/SearchBox.test.tsx",
+        "src/pages/Header.test.tsx",
+        "src/pages/Nav.test.tsx",
+    ]
+
+
 def test_shared_frontend_change_escalates_to_full_frontend_gate(tmp_path: Path) -> None:
     root, base = _repo(
         tmp_path,
@@ -500,6 +574,7 @@ VALIDATION_TOOL_SELECTIONS = {
         "tests/test_drive_preview_and_errors.py",
     ],
     "scripts/check_docs_links.py": ["tests/test_docs_links_check.py"],
+    "scripts/check_new_python_comments.py": ["tests/test_new_python_comments_check.py"],
     "scripts/plan-verification.py": [
         "tests/test_verification_plan.py",
         "tests/test_verify_script.py",
@@ -591,6 +666,7 @@ def _validation_repo(tmp_path: Path) -> tuple[Path, str]:
             "backend/tests/test_verify_windows_page_probe.py": "def test_probe():\n    pass\n",
             "backend/tests/test_verify_skill_check.py": "def test_map():\n    pass\n",
             "backend/tests/test_docs_links_check.py": "def test_links():\n    pass\n",
+            "backend/tests/test_new_python_comments_check.py": "def test_comments():\n    pass\n",
             "backend/tests/test_drive_feature_entries.py": "def test_entries():\n    pass\n",
             "backend/tests/test_drive_preview_and_errors.py": "def test_preview():\n    pass\n",
         },
