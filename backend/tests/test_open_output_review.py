@@ -58,6 +58,8 @@ def _counts(db_path: Path) -> dict[str, int]:
         "review_schedules",
         "review_session_responses",
         "review_response_feedback",
+        "learning_observations",
+        "review_tasks",
     )
     with database.readonly_connection(db_path) as conn:
         return {
@@ -417,8 +419,15 @@ def test_skip_and_declared_not_knowing_stay_unknown_and_never_advance_review(
         "fsrs_review_history",
         "release_review_attempts",
         "review_schedules",
+        "learning_observations",
+        "review_tasks",
     ):
         assert after[table] == before[table], table
     ledger = evidence_interpretation_service.read_evidence_ledger(db_path=db_path)
     assert all(item["contribution"] != "supporting" for item in ledger)
+    # 跳过/未知声明既不是错误（counter），也不是待判（unjudgeable）：合同要求
+    # 非表现类解读固定 excluded，且不进入任何正式证据。
+    assert [item["observationStatus"] for item in ledger] == ["skip", "unknown_declared"]
+    assert [item["contribution"] for item in ledger] == ["excluded", "excluded"]
+    assert [item["criterionResult"] for item in ledger] == ["unjudgeable", "unjudgeable"]
     assert review_session_service.list_sessions(db_path=db_path) == []

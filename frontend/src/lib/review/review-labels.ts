@@ -38,14 +38,23 @@ export const REVIEW_SELF_ASSESSMENT_TEXT: Record<ReviewSelfAssessment, string> =
   unsure: '不确定/还不会',
 }
 
+function selfAssessmentSourcePhrase(source: ReviewSourceType): string {
+  return source === 'model_inference' ? '模型推断' : '应用记录'
+}
+
 export function reviewSelfAssessmentLabel(
   assessment: ReviewSelfAssessment,
   source: ReviewSourceType,
 ): string {
   const value = REVIEW_SELF_ASSESSMENT_TEXT[assessment]
   if (source === 'user_report') return `我的自评（用户自报）：${value}`
-  const label = source === 'model_inference' ? '模型推断' : '应用记录'
-  return `其它来源自评（${label}）：${value}`
+  return `其它来源自评（${selfAssessmentSourcePhrase(source)}）：${value}`
+}
+
+/** 卡片标题与 `reviewSelfAssessmentLabel` 的来源措辞保持一致。 */
+export function reviewSelfAssessmentHeading(source: ReviewSourceType): string {
+  if (source === 'user_report') return '我的自评（仅自我记录，不是判定）'
+  return `其它来源自评（${selfAssessmentSourcePhrase(source)}，仅记录，不是判定）`
 }
 
 export const REVIEW_FEEDBACK_SOURCE_LABELS: Record<ReviewFeedbackSource, string> = {

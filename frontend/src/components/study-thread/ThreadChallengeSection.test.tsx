@@ -365,6 +365,30 @@ describe('ThreadChallengeSection bound practice question', () => {
     expect(screen.getByText('这道题独立通过')).toBeInTheDocument()
   })
 
+  it('labels a legacy model-inferred self-assessment by its source in the heading', async () => {
+    const base = boundSubmission().submission
+    const snapshot: ChallengeSnapshot = {
+      promptBody: BOUND_CHALLENGE.promptBody,
+      submission: {
+        ...base,
+        response: {
+          ...base.response,
+          selfAssessment: 'partial',
+          selfAssessmentSource: 'model_inference',
+        },
+      },
+      feedback: null,
+    }
+    render(<Harness initialSnapshot={snapshot} />)
+
+    expect(
+      await screen.findByText('其它来源自评（模型推断，仅记录，不是判定）'),
+    ).toBeInTheDocument()
+    expect(screen.getByTestId('challenge-facts-self-assessment')).toHaveTextContent(
+      '其它来源自评（模型推断）：部分记得',
+    )
+  })
+
   it('starts a bound challenge from the unit question list by id only', async () => {
     const candidates: ThreadPracticeQuestionsResponse = {
       threadId: THREAD.id,
