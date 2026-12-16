@@ -14,8 +14,10 @@
  * 复制出来的缩进与换行与输入一致。
  */
 
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
+import { Check, Copy } from 'lucide-react'
 
+import { Icon } from './icon'
 import { parseMathFormula, type MathNode } from './math-formula'
 import { MathFormula } from './math-formula-view'
 
@@ -25,6 +27,8 @@ type TextAlign = 'left' | 'center' | 'right'
 type MarkdownBlock =
   | { kind: 'heading'; level: HeadingLevel; text: string }
   | { kind: 'paragraph'; lines: string[] }
+  | { kind: 'blockquote'; lines: string[] }
+  | { kind: 'hr' }
   | { kind: 'list'; ordered: boolean; items: string[] }
   | { kind: 'code'; language: string; code: string }
   | { kind: 'math'; source: string; node: MathNode }
@@ -51,6 +55,8 @@ interface LanguageProfile {
 
 const BULLET_PATTERN = /^\s*[-*]\s+(.*)$/
 const ORDERED_PATTERN = /^\s*\d+[.)]\s+(.*)$/
+const BLOCKQUOTE_PATTERN = /^\s{0,3}>\s?(.*)$/
+const HR_PATTERN = /^\s{0,3}(?:[-]{3,}|[*]{3,}|[_]{3,})\s*$/
 const HEADING_PATTERN = /^\s{0,3}(#{1,6})\s+(.+?)\s*$/
 const FENCE_OPEN_PATTERN = /^\s{0,3}(`{3,}|~{3,})([^`]*)$/
 const FENCE_CLOSE_PATTERN = /^\s{0,3}(`{3,}|~{3,})\s*$/
@@ -62,12 +68,12 @@ const MATH_BLOCK_DELIMITERS: readonly { open: string; close: string }[] = [
 ]
 
 const HEADING_CLASS: Record<HeadingLevel, string> = {
-  1: 'text-doc-h1 font-semibold text-[var(--ink)]',
-  2: 'text-lg font-semibold text-[var(--ink)]',
-  3: 'text-base font-semibold text-[var(--ink)]',
-  4: 'text-sm font-semibold text-[var(--ink)]',
-  5: 'text-sm font-semibold text-[var(--ink)]',
-  6: 'text-sm font-semibold text-[var(--secondary)]',
+  1: 'mt-4 first:mt-0 text-doc-h1 font-semibold leading-snug text-[var(--ink)]',
+  2: 'mt-4 first:mt-0 text-lg font-semibold leading-snug text-[var(--ink)]',
+  3: 'mt-3 first:mt-0 text-base font-semibold leading-snug text-[var(--ink)]',
+  4: 'mt-2.5 first:mt-0 text-sm font-semibold text-[var(--ink)]',
+  5: 'mt-2 first:mt-0 text-sm font-semibold text-[var(--ink)]',
+  6: 'mt-2 first:mt-0 text-sm font-semibold text-[var(--secondary)]',
 }
 
 const TEXT_ALIGN_CLASS: Record<TextAlign, string> = {
@@ -364,6 +370,27 @@ function parseBlocks(text: string): MarkdownBlock[] {
       }
     }
 
+    if (HR_PATTERN.test(line)) {
+      flushParagraph()
+      blocks.push({ kind: 'hr' })
+      index += 1
+      continue
+    }
+
+    const quote = BLOCKQUOTE_PATTERN.exec(line)
+    if (quote) {
+      flushParagraph()
+      const quoteLines: string[] = []
+      while (index < lines.length) {
+        const match = BLOCKQUOTE_PATTERN.exec(lines[index])
+        if (!match) break
+        quoteLines.push(match[1] ?? '')
+        index += 1
+      }
+      if (quoteLines.length > 0) blocks.push({ kind: 'blockquote', lines: quoteLines })
+      continue
+    }
+
     const heading = parseHeading(line)
     if (heading) {
       flushParagraph()
@@ -561,6 +588,21 @@ function findStrongEnd(text: string, start: number): number {
   return end
 }
 
+function findItalicEnd(text: string, start: number): number {
+  const end = text.indexOf('*', start)
+  if (end === -1) return -1
+  const content = text.slice(start, end)
+  if (
+    content.length === 0 ||
+    content.startsWith(' ') ||
+    content.endsWith(' ') ||
+    content.includes('\n')
+  ) {
+    return -1
+  }
+  return end
+}
+
 function renderInline(text: string, keyPrefix: string): ReactNode[] {
   const nodes: ReactNode[] = []
   const pushText = (value: string) => {
@@ -608,6 +650,20 @@ function renderInline(text: string, keyPrefix: string): ReactNode[] {
         continue
       }
     }
+    if (char === '*' && text[index + 1] !== '*') {
+      const close = findItalicEnd(text, index + 1)
+      if (close !== -1) {
+        flushPlain(index)
+        nodes.push(
+          <em key={`${keyPrefix}-em-${index}`} className="italic">
+            {renderInline(text.slice(index + 1, close), `${keyPrefix}-em-${index}`)}
+          </em>,
+        )
+        index = close + 1
+        plainStart = index
+        continue
+      }
+    }
     const math = readInlineMath(text, index)
     if (math) {
       flushPlain(index)
@@ -633,13 +689,31 @@ function renderInline(text: string, keyPrefix: string): ReactNode[] {
   return nodes
 }
 
-function renderCodeBlock(block: Extract<MarkdownBlock, { kind: 'code' }>, key: number): ReactNode {
+function MarkdownCodeBlock({ block }: { block: Extract<MarkdownBlock, { kind: 'code' }> }) {
+  const [copied, setCopied] = useState(false)
   const tokens = tokenizeCode(block.code, languageProfile(block.language))
+
+  function handleCopy() {
+    void navigator.clipboard?.writeText(block.code).then(() => {
+      setCopied(true)
+      window.setTimeout(() => setCopied(false), 1600)
+    })
+  }
+
   return (
-    <div
-      key={key}
-      className="min-w-0 max-w-full overflow-hidden rounded-card bg-[var(--surface-soft)]"
-    >
+    <div className="min-w-0 max-w-full overflow-hidden rounded-card border border-[var(--border-soft)] bg-[var(--surface-soft)]">
+      <div className="flex h-8 items-center justify-between gap-2 border-b border-[var(--border-soft)] px-3 text-xs text-[var(--secondary)]">
+        <span className="truncate font-mono">{block.language || 'code'}</span>
+        <button
+          type="button"
+          onClick={handleCopy}
+          aria-label={copied ? '已复制代码' : '复制代码'}
+          className="inline-flex h-6 items-center gap-1 rounded-control px-1.5 text-xs text-[var(--secondary)] transition-colors duration-[var(--duration-micro)] hover:bg-[var(--state-hover)] hover:text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+        >
+          <Icon icon={copied ? Check : Copy} className="size-3.5" iconClassName="size-3.5" />
+          <span>{copied ? '已复制' : '复制'}</span>
+        </button>
+      </div>
       <pre
         className="overflow-x-auto p-3 font-mono text-xs leading-6 text-[var(--ink)] [tab-size:4]"
         data-testid="markdown-code-block"
@@ -658,6 +732,10 @@ function renderCodeBlock(block: Extract<MarkdownBlock, { kind: 'code' }>, key: n
       </pre>
     </div>
   )
+}
+
+function renderCodeBlock(block: Extract<MarkdownBlock, { kind: 'code' }>, key: number): ReactNode {
+  return <MarkdownCodeBlock key={key} block={block} />
 }
 
 function renderTable(block: Extract<MarkdownBlock, { kind: 'table' }>, key: number): ReactNode {
@@ -734,6 +812,21 @@ export function MarkdownText({
     <div className={`min-w-0 break-words ${className}`}>
       {blocks.map((block, index) => {
         if (block.kind === 'heading') return renderHeading(block, index)
+        if (block.kind === 'hr') {
+          return <hr key={index} className="my-2 border-0 border-t border-[var(--border-soft)]" />
+        }
+        if (block.kind === 'blockquote') {
+          return (
+            <blockquote
+              key={index}
+              className="border-l-2 border-[var(--border-strong)] pl-3.5 text-[var(--secondary)]"
+            >
+              <p className="whitespace-pre-wrap break-words">
+                {renderInline(block.lines.join('\n'), `quote-${index}`)}
+              </p>
+            </blockquote>
+          )
+        }
         if (block.kind === 'code') return renderCodeBlock(block, index)
         if (block.kind === 'table') return renderTable(block, index)
         if (block.kind === 'math') {
@@ -744,7 +837,7 @@ export function MarkdownText({
           return (
             <ListTag
               key={index}
-              className={block.ordered ? 'list-decimal space-y-1 pl-5' : 'list-disc space-y-1 pl-5'}
+              className={block.ordered ? 'list-decimal space-y-1.5 pl-5' : 'list-disc space-y-1.5 pl-5'}
             >
               {block.items.map((item, itemIndex) => (
                 <li key={itemIndex} className="break-words">

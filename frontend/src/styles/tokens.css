@@ -85,8 +85,20 @@
   --shadow-panel: 0 12px 32px rgba(20, 32, 54, 0.08);
   --shadow-sm: var(--shadow-card);
 
-  /* ---------- 动效标度（120–200ms ease-out） ---------- */
+  /* ---------- 动效标度（110–180ms，退场快于进场） ---------- */
+  --duration-exit: 110ms;
   --duration-micro: 140ms;
   --duration-panel: 180ms;
   --ease-desktop: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-exit: cubic-bezier(0.4, 0, 1, 1);
+
+  /* ---------- 层级阶梯（z-index 单一来源） ---------- */
+  --z-base: 0;
+  --z-sticky: 20;
+  --z-header: 30;
+  --z-dock: 40;
+  --z-modal: 50;
+  --z-popover: 60;
+  --z-toast: 70;
+  --z-tooltip: 80;
 }

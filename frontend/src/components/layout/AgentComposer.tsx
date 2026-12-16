@@ -6,8 +6,11 @@ import { AgentTranscript } from '@/components/layout/AgentTranscript'
 import { LearningContextSection } from '@/components/layout/AgentLearningContext'
 import { Button } from '@/components/ui/button'
 import { Icon } from '@/components/ui/icon'
+import { Kbd } from '@/components/ui/kbd'
+import { Spinner } from '@/components/ui/spinner'
 import { agentSession } from '@/lib/agent/session-store'
 import { coachThreadReady, useAgentSession } from '@/lib/agent/use-agent-session'
+import { formatPlatformShortcut } from '@/lib/chrome/shell-layout'
 import { runBlocksSending, runHasNotFinished } from '@/lib/clients/agent-runs'
 import { cn } from '@/lib/utils'
 
@@ -68,79 +71,95 @@ export function AgentComposer({ focusToken = 0 }: { focusToken?: number }) {
       <LearningContextSection />
       <AgentTranscript focusToken={focusToken} />
       <form
-        className="shrink-0 space-y-2 border-t border-[var(--border)] p-3"
+        className="shrink-0 space-y-2 border-t border-[var(--border-soft)] bg-[var(--panel-bg)] p-3"
         onSubmit={(event) => {
           event.preventDefault()
           void submit()
         }}
       >
-        {context.selection.submissionRef && (
-          <div className="flex flex-wrap items-start gap-2 rounded-lg border border-[var(--border)] p-2 text-xs">
-            <details className="min-w-0 flex-1">
-              <summary className="cursor-pointer">本条消息引用的作答</summary>
-              <p className="mt-1 max-h-44 overflow-auto whitespace-pre-wrap break-words">
-                {context.preview?.thread?.referencedSubmission?.text ??
-                  (context.loading ? '正在读取原作答…' : '原作答暂不可用。')}
-              </p>
-            </details>
-            <button type="button" disabled={sending} onClick={() => void agentSession.removeSubmissionRef()}>
-              移除作答引用
-            </button>
-          </div>
-        )}
-        <label className="sr-only" htmlFor="agent-input">给教练的消息</label>
-        <textarea
-          id="agent-input"
-          ref={inputRef}
-          value={awaitingThread ? '' : draft}
-          disabled={awaitingThread}
-          aria-keyshortcuts="Control+Enter Meta+Enter"
-          onChange={(event) => {
-            agentSession.setDraft(event.target.value)
-          }}
-          onKeyDown={(event) => {
-            if (
-              event.key === 'Enter' &&
-              (event.ctrlKey || event.metaKey) &&
-              !event.nativeEvent.isComposing &&
-              event.nativeEvent.keyCode !== 229
-            ) {
-              event.preventDefault()
-              if (canSend) {
-                void submit()
+        <div className="overflow-hidden rounded-panel border border-[var(--field-border)] bg-[var(--panel-bg)] shadow-card transition-[border-color,box-shadow] duration-[var(--duration-micro)] ease-[var(--ease-desktop)] focus-within:border-[var(--primary)] focus-within:ring-2 focus-within:ring-[var(--ring)]/20">
+          {context.selection.submissionRef && (
+            <div className="flex flex-wrap items-start gap-2 border-b border-[var(--border-soft)] bg-[var(--surface)] px-3 py-2 text-xs">
+              <details className="min-w-0 flex-1">
+                <summary className="cursor-pointer font-medium text-[var(--ink)]">本条消息引用的作答</summary>
+                <p className="mt-1 max-h-44 overflow-auto whitespace-pre-wrap break-words text-[var(--secondary)]">
+                  {context.preview?.thread?.referencedSubmission?.text ??
+                    (context.loading ? '正在读取原作答…' : '原作答暂不可用。')}
+                </p>
+              </details>
+              <button
+                type="button"
+                disabled={sending}
+                onClick={() => void agentSession.removeSubmissionRef()}
+                className="rounded-control px-1.5 py-0.5 text-xs text-[var(--secondary)] hover:bg-[var(--state-hover)] hover:text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+              >
+                移除作答引用
+              </button>
+            </div>
+          )}
+          <label className="sr-only" htmlFor="agent-input">给教练的消息</label>
+          <textarea
+            id="agent-input"
+            ref={inputRef}
+            value={awaitingThread ? '' : draft}
+            disabled={awaitingThread}
+            aria-keyshortcuts="Control+Enter Meta+Enter"
+            onChange={(event) => {
+              agentSession.setDraft(event.target.value)
+            }}
+            onKeyDown={(event) => {
+              if (
+                event.key === 'Enter' &&
+                (event.ctrlKey || event.metaKey) &&
+                !event.nativeEvent.isComposing &&
+                event.nativeEvent.keyCode !== 229
+              ) {
+                event.preventDefault()
+                if (canSend) {
+                  void submit()
+                }
               }
-            }
-          }}
-          rows={3}
-          placeholder="向教练提问…"
-          className="w-full resize-none rounded-card border border-[var(--field-border)] bg-[var(--panel-bg)] px-3 py-2 text-sm text-[var(--ink)] placeholder:text-[var(--secondary)] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--ring)]"
-        />
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            variant="primary"
-            type="submit"
-            className="px-3"
-            disabled={!canSend}
-          >
-            <Icon icon={Send} />{sending ? '发送中…' : '发送'}
-          </Button>
-          <Button
-            type="button"
-            variant="secondary"
-            className={cn(
-              'px-3',
-              canStop && 'border-[var(--error-border)] text-[var(--error-text)] hover:bg-[var(--error-bg)]',
-            )}
-            onClick={() => void agentSession.stop()}
-            disabled={!canStop}
-          >
-            <Icon icon={Square} iconClassName="fill-current" />停止
-          </Button>
-          {/* 与设计 A 的底栏一致：草稿只在本次工作台会话内保留，不落盘、不跨会话。 */}
-          <span className="ml-auto text-xs text-[var(--secondary)]" data-testid="agent-session-note">仅本次工作台会话</span>
+            }}
+            rows={3}
+            placeholder="向教练提问…"
+            className="block w-full resize-none border-0 bg-transparent px-3.5 pt-3 pb-2 text-sm leading-6 text-[var(--ink)] placeholder:text-[var(--secondary)] focus-visible:outline-none"
+          />
+          <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 pb-2 pt-1">
+            <div className="flex min-w-0 items-center gap-2">
+              <Kbd className="hidden sm:inline-flex">{formatPlatformShortcut('Enter')}</Kbd>
+              {/* 与设计 A 的底栏一致：草稿只在本次工作台会话内保留，不落盘、不跨会话。 */}
+              <span className="truncate text-xs text-[var(--secondary)]" data-testid="agent-session-note">
+                仅本次工作台会话
+              </span>
+            </div>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <Button
+                type="button"
+                variant="secondary"
+                className={cn(
+                  'h-8 min-h-0 px-2.5 text-xs',
+                  canStop && 'border-[var(--error-border)] text-[var(--error-text)] hover:bg-[var(--error-bg)]',
+                )}
+                onClick={() => void agentSession.stop()}
+                disabled={!canStop}
+              >
+                <Icon icon={Square} className="size-3.5" iconClassName="size-3.5 fill-current" />
+                停止
+              </Button>
+              <Button
+                variant="primary"
+                type="submit"
+                className="h-8 min-h-0 px-3 text-xs"
+                disabled={!canSend}
+              >
+                {sending ? <Spinner size="sm" /> : <Icon icon={Send} className="size-3.5" iconClassName="size-3.5" />}
+                {sending ? '发送中…' : '发送'}
+              </Button>
+            </div>
+          </div>
         </div>
         {runNotFinished ? (
-          <p role="status" data-testid="agent-run-active-notice" className="text-xs leading-5 text-[var(--secondary)]">
+          <p role="status" data-testid="agent-run-active-notice" className="text-detail leading-5 text-[var(--secondary)]">
             {stopRequested
               ? '已经请求停止这一条：现在可以继续输入，它的真实结果仍以服务端为准。'
               : snapshot?.state === 'awaiting_confirmation'
@@ -149,7 +168,7 @@ export function AgentComposer({ focusToken = 0 }: { focusToken?: number }) {
           </p>
         ) : null}
         {context.stale ? (
-          <p role="status" data-testid="agent-send-blocked" className="text-xs leading-5 text-[var(--secondary)]">
+          <p role="status" data-testid="agent-send-blocked" className="text-detail leading-5 text-[var(--secondary)]">
             学习上下文已更新：先在上方确认，再发送。
           </p>
         ) : null}

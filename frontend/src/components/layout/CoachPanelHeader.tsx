@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Ellipsis, X } from 'lucide-react'
+import { Bot, Ellipsis, X } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import { Icon } from '@/components/ui/icon'
@@ -75,14 +75,17 @@ export function CoachPanelHeader({
   }
 
   return (
-    <header data-testid="agent-panel-header" className="relative z-10 shrink-0">
-      <div className="flex h-9 items-center gap-1 border-b border-[var(--border)] px-2 md:px-3">
+    <header data-testid="agent-panel-header" className="relative z-10 min-w-0 shrink-0">
+      <div className="flex h-11 items-center gap-1.5 border-b border-[var(--border)] bg-[var(--panel-bg)] px-3">
+        <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-control bg-[var(--surface-soft)] text-[var(--ink)]">
+          <Icon icon={Bot} className="size-4" iconClassName="size-4" />
+        </span>
         <p className="min-w-0 flex-1 truncate text-sm font-semibold text-[var(--ink)]">教练</p>
         {promptsAvailable && currentContext && boundThreadId && thread?.sourceState === 'ready' ? (
           <Button
             type="button"
             variant="secondary"
-            className="h-8 min-h-0 shrink-0 px-2 text-xs"
+            className="h-8 min-h-0 shrink-0 px-2.5 text-xs"
             data-testid="coach-start-practice"
             title="用这条线程所属单元已存的标准题检验；由服务端判定。模型出题不产生正式判定。"
             disabled={sending || context.loading || context.stale || Boolean(context.error) || Boolean(run && !TERMINAL_RUN_STATES.has(run.state))}
@@ -119,15 +122,15 @@ export function CoachPanelHeader({
           <summary
             ref={menuButtonRef}
             aria-label="教练菜单"
-            className="flex h-8 w-8 cursor-pointer list-none items-center justify-center rounded-control text-[var(--secondary)] hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)] [&::-webkit-details-marker]:hidden"
+            className="flex h-8 w-8 cursor-pointer list-none items-center justify-center rounded-control bg-transparent text-[var(--secondary)] transition-colors duration-[var(--duration-micro)] hover:bg-[var(--state-hover)] hover:text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)] [&::-webkit-details-marker]:hidden"
           >
             <Icon icon={Ellipsis} />
           </summary>
-          <div className="absolute right-0 top-full z-20 max-h-[70vh] w-64 overflow-y-auto rounded-control border border-[var(--border)] bg-[var(--panel-bg)] p-1 shadow-panel">
+          <div className="motion-popover-enter absolute right-0 top-full z-[var(--z-popover)] mt-1 max-h-[70vh] w-68 overflow-y-auto rounded-card border border-[var(--border)] bg-[var(--panel-bg)] p-1.5 shadow-panel">
             <Button
               type="button"
               variant="ghost"
-              className="h-auto w-full flex-col items-start gap-1 whitespace-normal px-2 py-1.5 text-left text-xs"
+              className="h-auto min-h-8 w-full flex-col items-start gap-0.5 whitespace-normal px-2.5 py-2 text-left text-detail font-medium"
               disabled={clearDisabled}
               onClick={() => {
                 if (inThread) agentSession.clearThreadConversation()
@@ -136,18 +139,20 @@ export function CoachPanelHeader({
               }}
             >
               清空本轮对话
-              {inThread ? <span className="text-[var(--secondary)]">仅清空面板显示，教练仍会参考线程历史</span> : null}
+              {inThread ? <span className="text-xs font-normal text-[var(--secondary)]">仅清空面板显示，教练仍会参考线程历史</span> : null}
             </Button>
             <Button
               type="button"
               role="switch"
               aria-checked={preferCoachFollowUp}
               variant="ghost"
-              className="w-full justify-between px-2 text-xs"
+              className="min-h-8 w-full justify-between px-2.5 py-2 text-detail font-medium"
               onClick={() => agentSession.setPreferCoachFollowUp(!preferCoachFollowUp)}
             >
               长期追问偏好
-              <span aria-hidden="true" className="text-[var(--secondary)]">{preferCoachFollowUp ? '开' : '关'}</span>
+              <span aria-hidden="true" className="rounded-full bg-[var(--surface-soft)] px-2 py-0.5 text-xs text-[var(--secondary)]">
+                {preferCoachFollowUp ? '开' : '关'}
+              </span>
             </Button>
             {promptsAvailable && currentContext ? (
               <div
@@ -155,10 +160,10 @@ export function CoachPanelHeader({
                 aria-label="预设问题"
                 aria-describedby="agent-preset-hint"
                 data-testid="agent-suggested-prompts"
-                className="mt-1 space-y-0.5 border-t border-[var(--border-soft)] pt-1"
+                className="mt-1.5 space-y-1 border-t border-[var(--border-soft)] pt-1.5"
               >
-                <p className="px-2 pt-1 text-xs font-semibold text-[var(--ink)]">预设问题</p>
-                <p id="agent-preset-hint" className="px-2 pb-1 text-xs leading-4 text-[var(--secondary)]">
+                <p className="px-2.5 pt-1 text-detail font-semibold text-[var(--ink)]">预设问题</p>
+                <p id="agent-preset-hint" className="px-2.5 pb-1 text-detail leading-snug text-[var(--secondary)]">
                   {draftEmpty
                     ? '点一句只会填进输入框，不会改变教练的讲法。'
                     : '输入框里已经有内容：先清空，才能套用预设问题。'}
@@ -170,7 +175,7 @@ export function CoachPanelHeader({
                     variant="ghost"
                     disabled={!draftEmpty}
                     title={prompt.prompt}
-                    className="h-auto w-full flex-col items-start gap-0.5 whitespace-normal px-2 py-1.5 text-left"
+                    className="h-auto min-h-0 w-full flex-col items-start gap-0.5 whitespace-normal px-2.5 py-2 text-left"
                     onClick={() => {
                       if (!coachThreadReady(threadId, agentSession.getSnapshot().context.selection.studyThreadId)
                         || agentSession.getDraft().trim()) return
@@ -178,8 +183,8 @@ export function CoachPanelHeader({
                       closeMenu()
                     }}
                   >
-                    <span className="text-xs font-medium text-[var(--ink)]">{prompt.label}</span>
-                    <span className="text-xs leading-4 text-[var(--secondary)]">{prompt.prompt}</span>
+                    <span className="text-detail font-medium text-[var(--ink)]">{prompt.label}</span>
+                    <span className="text-xs leading-snug font-normal text-[var(--secondary)]">{prompt.prompt}</span>
                   </Button>
                 ))}
               </div>
@@ -191,26 +196,28 @@ export function CoachPanelHeader({
           variant="ghost"
           aria-label="关闭教练"
           title={`关闭教练（${formatPlatformShortcut('\\')} / Esc）`}
-          className="h-8 min-h-0 w-8 shrink-0 p-0"
+          className="h-8 min-h-0 w-8 shrink-0 p-0 text-[var(--secondary)] hover:text-[var(--ink)]"
           onClick={() => setAgentOpen(false)}
         >
           <Icon icon={X} />
         </Button>
       </div>
-      <p
+      <div
         data-testid="agent-context-badge"
-        className="flex min-w-0 gap-1 whitespace-nowrap border-b border-[var(--border-soft)] bg-[var(--surface)] px-2 py-1 text-xs text-[var(--secondary)] md:px-3"
+        className="flex min-w-0 items-center gap-1.5 overflow-hidden border-b border-[var(--border-soft)] bg-[var(--surface)] px-3 py-1.5 text-xs text-[var(--secondary)]"
       >
         {globalScope ? (
           <>
-            <span className="shrink-0 font-medium text-[var(--ink)]" data-testid="agent-global-scope">
+            <span
+              className="shrink-0 rounded-full border border-[var(--border)] bg-[var(--panel-bg)] px-2 py-0.5 font-medium text-[var(--ink)]"
+              data-testid="agent-global-scope"
+            >
               全局学习导航
             </span>
-            <span aria-hidden="true">{' · '}</span>
             <span className="min-w-0 truncate">参考全部学习记录（不绑定当前线程）</span>
             {weakness ? (
               <>
-                <span aria-hidden="true">{' · '}</span>
+                <span aria-hidden="true" className="shrink-0">{' · '}</span>
                 <span className="min-w-0 truncate" title={weakness}>最近错因 {weakness}</span>
               </>
             ) : null}
@@ -219,14 +226,14 @@ export function CoachPanelHeader({
           <span className="min-w-0 truncate">当前未关联学习内容</span>
         ) : (
           <>
-            <span className="min-w-0 truncate" title={unit}>{unit ?? '未关联学习单元'}</span>
-            <span aria-hidden="true">{' · '}</span>
+            <span className="min-w-0 truncate font-medium text-[var(--ink)]" title={unit}>{unit ?? '未关联学习单元'}</span>
+            <span aria-hidden="true" className="shrink-0">{' · '}</span>
             <span className="shrink-0">{source}</span>
-            <span aria-hidden="true">{' · '}</span>
+            <span aria-hidden="true" className="shrink-0">{' · '}</span>
             <span className="min-w-0 truncate" title={weakness ?? undefined}>{weakness ? `最近错因 ${weakness}` : '暂无错因'}</span>
           </>
         )}
-      </p>
+      </div>
     </header>
   )
 }

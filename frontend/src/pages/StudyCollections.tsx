@@ -63,7 +63,7 @@ function Collection<T>({ title, load, actions, children }: {
 function CollectionSearch({ label, onSearch }: { label: string; onSearch: (query: string) => void }) {
   return <label className="flex min-h-12 items-center gap-2 rounded-control bg-[var(--surface-soft)] px-4 text-[var(--muted)] focus-within:ring-1 focus-within:ring-[var(--ring)]">
     <Icon icon={Search} className="size-4" iconClassName="size-4" />
-    <input type="search" className="h-10 min-w-0 flex-1 bg-transparent text-sm text-[var(--ink)] outline-none" placeholder={label}
+    <input type="search" className="h-10 min-w-0 flex-1 bg-transparent text-sm text-[var(--ink)] focus-visible:outline-none" placeholder={label}
       aria-label={label} onChange={(event) => onSearch(event.target.value.trim().toLowerCase())} />
   </label>
 }

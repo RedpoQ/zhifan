@@ -129,7 +129,7 @@ describe('SettingsPage provider section', () => {
   it('renders the self-contained Agent Provider block under AI 与模型', async () => {
     renderPage()
 
-    expect(screen.getByRole('heading', { name: '设置' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: 'AI 与模型' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'AI 与模型' })).toBeInTheDocument()
     // 分类导航是链接 + aria-current（S1 把 5 个横标签搬成左竖导航，内部 id 不变）。
     const nav = screen.getByRole('navigation', { name: '设置分类' })
