@@ -49,6 +49,7 @@ MAX_CALL_PAGE = 200
 USAGE_SOURCE_PROVIDER = "provider"
 USAGE_SOURCE_UNKNOWN = "unknown"
 COST_SOURCE_ESTIMATED = "estimated"
+AGENT_RUN_CALL_SOURCE = "agent_run"
 
 # ``provider_calls.status`` answers "did this provider call succeed?"; a run's
 # terminal state answers "how did the run end?". They are different concepts, so
@@ -403,6 +404,27 @@ def _sum_faithfully(reports: Sequence[Mapping[str, int]], key: str) -> int | Non
     return sum(values)
 
 
+def summarize_usage_events(events: Sequence[object]) -> dict[str, object]:
+    """The single owned aggregation of usage reports carried by run events."""
+
+    reports = _token_dicts(events)
+    prompt = _sum_faithfully(reports, "prompt")
+    completion = _sum_faithfully(reports, "completion")
+    total = _sum_faithfully(reports, "total")
+    usage_source = (
+        USAGE_SOURCE_PROVIDER
+        if any(value is not None for value in (prompt, completion, total))
+        else USAGE_SOURCE_UNKNOWN
+    )
+    return {
+        "reports": len(reports),
+        "promptTokens": prompt,
+        "completionTokens": completion,
+        "totalTokens": total,
+        "usageSource": usage_source,
+    }
+
+
 AGGREGATE_GROUPS = frozenset({"day", "model"})
 
 
@@ -512,7 +534,7 @@ class UsageService:
         started_at: datetime,
         ended_at: datetime | None = None,
         status: str = "ok",
-        source: str = "agent_run",
+        source: str = AGENT_RUN_CALL_SOURCE,
     ) -> ProviderCallRecord:
         """Record one model call, whether or not a run made it.
 
@@ -581,15 +603,11 @@ class UsageService:
             # Idempotent per run: a second terminal callback or a retried
             # reconcile must not append a second row for the same run.
             return existing[0]
-        reports = _token_dicts(events)
-        prompt = _sum_faithfully(reports, "prompt")
-        completion = _sum_faithfully(reports, "completion")
-        total = _sum_faithfully(reports, "total")
-        usage_source = (
-            USAGE_SOURCE_PROVIDER
-            if any(value is not None for value in (prompt, completion, total))
-            else USAGE_SOURCE_UNKNOWN
-        )
+        summary = summarize_usage_events(events)
+        prompt = summary["promptTokens"]
+        completion = summary["completionTokens"]
+        total = summary["totalTokens"]
+        usage_source = summary["usageSource"]
         model_id = config.model_id if config is not None else "unknown"
         provider_id = (
             config.provider_profile_id if config is not None else "unknown"
@@ -706,6 +724,7 @@ class UsageService:
 
 
 __all__ = [
+    "AGENT_RUN_CALL_SOURCE",
     "AGGREGATE_GROUPS",
     "CALL_STATUS_BY_RUN_STATE",
     "CAPABILITY_VALUES",
@@ -723,4 +742,5 @@ __all__ = [
     "UsageService",
     "call_status_for_run_state",
     "estimate_cost",
+    "summarize_usage_events",
 ]
