@@ -581,3 +581,230 @@ def test_selection_limit_counts_unicode_code_points_600_ok_601_refused(
     assert detail["length"] == (
         learning_context.selection_context.MAX_SELECTION_CHARS + 1
     )
+
+
+def test_preview_then_revision_change_refuses_send_and_never_reaches_runtime(
+    tmp_path: Path, monkeypatch
+) -> None:
+    db_path, doc_id, unit_id, reading = _ingest(tmp_path)
+    runtime = FakeRuntime()
+    _wire(db_path, runtime)
+    client = _client()
+    params, block, _ = _query(db_path, doc_id, unit_id, reading)
+    preview = client.get("/api/agent/learning-context", params=params)
+    assert preview.status_code == 200
+    preview_body = preview.json()
+    selection = preview_body["selection"]
+    descriptor = {
+        "documentId": selection["documentId"],
+        "learningUnitId": selection["learningUnitId"],
+        "contentRevisionId": selection["contentRevisionId"],
+        "blockId": selection["blockId"],
+        "charStart": selection["charStart"],
+        "charEnd": selection["charEnd"],
+        "quote": selection["quote"],
+    }
+
+    revised = {
+        **reading,
+        "contentRevisionId": "rev_revised",
+        "blocks": [
+            {
+                **block,
+                "text": block["text"].replace("相关性不等于因果性", "修订后的相关性不等于因果性"),
+            }
+        ],
+    }
+    monkeypatch.setattr(
+        document_reading,
+        "read_learning_unit",
+        lambda *args, **kwargs: revised,
+    )
+
+    rejected = client.post(
+        "/api/agent/runs",
+        json={
+            "input": "这里什么意思？",
+            "runtimeKind": "fake",
+            "context": {"selection": descriptor, **preview_body["stamp"]},
+        },
+    )
+    assert rejected.status_code == 409
+    assert rejected.json()["detail"]["code"] == "STALE_CONTEXT"
+    assert runtime.start_requests == []
+
+    stale_preview = client.get("/api/agent/learning-context", params=params)
+    assert stale_preview.status_code == 409
+    assert stale_preview.json()["detail"]["code"] == "STALE_CONTEXT"
+
+
+
+def _other_document(tmp_path: Path, db_path: Path) -> tuple[str, str, dict, dict]:
+    other_source = tmp_path / "other.md"
+    other_source.write_text(
+        "# 另一份资料\n\n## 甲节\n\n乙段的独有标记：第二份资料的论证。\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    other = ingest_parsed_document(
+        parse_markdown(other_source),
+        other_source,
+        db_path=db_path,
+        data_dir=tmp_path / "selection-data",
+    )
+    other_units = generate_learning_units_for_document(other.documentId, db_path=db_path)
+    save_learning_units(other.documentId, other_units, db_path=db_path)
+    unit_id = other_units[0].id
+    reading = document_reading.read_learning_unit(
+        other.documentId, unit_id, db_path=db_path
+    )
+    block = _block_containing(reading, "乙段的独有标记")
+    quote = "乙段的独有标记"
+    start = block["text"].index(quote)
+    params = {
+        "selectionDocumentId": other.documentId,
+        "selectionLearningUnitId": unit_id,
+        "selectionContentRevisionId": reading["contentRevisionId"],
+        "selectionBlockId": block["id"],
+        "selectionCharStart": start,
+        "selectionCharEnd": start + len(quote),
+        "selectionQuote": quote,
+    }
+    return other.documentId, unit_id, reading, params
+
+
+def test_old_selection_cannot_ride_a_switched_global_or_material_context(
+    tmp_path: Path,
+) -> None:
+    db_path, doc_id, unit_id, reading = _ingest(tmp_path)
+    runtime = FakeRuntime()
+    _wire(db_path, runtime)
+    client = _client()
+    params, _, _ = _query(db_path, doc_id, unit_id, reading)
+    preview_a = client.get("/api/agent/learning-context", params=params)
+    assert preview_a.status_code == 200
+    preview_a_body = preview_a.json()
+    selection_a = preview_a_body["selection"]
+    descriptor_a = {
+        "documentId": selection_a["documentId"],
+        "learningUnitId": selection_a["learningUnitId"],
+        "contentRevisionId": selection_a["contentRevisionId"],
+        "blockId": selection_a["blockId"],
+        "charStart": selection_a["charStart"],
+        "charEnd": selection_a["charEnd"],
+        "quote": selection_a["quote"],
+    }
+    quote_a = descriptor_a["quote"]
+
+    other_doc_id, other_unit_id, _, params_b = _other_document(tmp_path, db_path)
+    preview_b = client.get(
+        "/api/agent/learning-context",
+        params={
+            "documentId": other_doc_id,
+            "learningUnitId": other_unit_id,
+            **params_b,
+        },
+    )
+    assert preview_b.status_code == 200
+    preview_b_body = preview_b.json()
+    assert preview_b_body["material"] is not None
+
+    global_preview = client.get("/api/agent/learning-context", params={"scope": "global"})
+    assert global_preview.status_code == 200
+    global_stamp = global_preview.json()["stamp"]
+
+    old_in_global = client.post(
+        "/api/agent/runs",
+        json={
+            "input": "这里什么意思？",
+            "runtimeKind": "fake",
+            "context": {"scope": "global", "selection": descriptor_a, **global_stamp},
+        },
+    )
+    assert old_in_global.status_code == 422
+    assert old_in_global.json()["detail"]["code"] == "VALIDATION_FAILED"
+    assert runtime.start_requests == []
+
+    old_in_material_b = client.post(
+        "/api/agent/runs",
+        json={
+            "input": "这里什么意思？",
+            "runtimeKind": "fake",
+            "context": {
+                **preview_b_body["stamp"],
+                "documentId": other_doc_id,
+                "learningUnitId": other_unit_id,
+                "selection": descriptor_a,
+            },
+        },
+    )
+    assert old_in_material_b.status_code == 409
+    assert old_in_material_b.json()["detail"]["code"] == "REVISION_CONFLICT"
+    assert "selection.documentId" in old_in_material_b.json()["detail"]["mismatchedFields"]
+    assert runtime.start_requests == []
+
+    plain_global = client.post(
+        "/api/agent/runs",
+        json={
+            "input": "这里什么意思？",
+            "runtimeKind": "fake",
+            "context": {"scope": "global", **global_stamp},
+        },
+    )
+    assert plain_global.status_code == 202
+    global_prompt = agent_prompt.build_prompt(runtime.start_requests[-1])
+    assert quote_a not in global_prompt
+
+
+def test_reconfirmed_selection_b_sends_only_b(tmp_path: Path) -> None:
+    db_path, doc_id, unit_id, reading = _ingest(tmp_path)
+    runtime = FakeRuntime()
+    _wire(db_path, runtime)
+    client = _client()
+    params_a, _, _ = _query(db_path, doc_id, unit_id, reading)
+    quote_a = client.get("/api/agent/learning-context", params=params_a).json()["selection"][
+        "quote"
+    ]
+
+    other_doc_id, other_unit_id, _, params_b = _other_document(tmp_path, db_path)
+    preview_b = client.get(
+        "/api/agent/learning-context",
+        params={
+            "documentId": other_doc_id,
+            "learningUnitId": other_unit_id,
+            **params_b,
+        },
+    )
+    assert preview_b.status_code == 200
+    preview_b_body = preview_b.json()
+    assert preview_b_body["material"] is not None
+    selection_b = preview_b_body["selection"]
+    descriptor_b = {
+        "documentId": selection_b["documentId"],
+        "learningUnitId": selection_b["learningUnitId"],
+        "contentRevisionId": selection_b["contentRevisionId"],
+        "blockId": selection_b["blockId"],
+        "charStart": selection_b["charStart"],
+        "charEnd": selection_b["charEnd"],
+        "quote": selection_b["quote"],
+    }
+
+    confirmed_b = client.post(
+        "/api/agent/runs",
+        json={
+            "input": "这里什么意思？",
+            "runtimeKind": "fake",
+            "context": {
+                **preview_b_body["stamp"],
+                "documentId": other_doc_id,
+                "learningUnitId": other_unit_id,
+                "selection": descriptor_b,
+            },
+        },
+    )
+    assert confirmed_b.status_code == 202
+    prompt_b = agent_prompt.build_prompt(runtime.start_requests[-1])
+    assert descriptor_b["quote"] in prompt_b
+    assert quote_a not in prompt_b
+    assert other_doc_id == descriptor_b["documentId"]
+    assert other_unit_id == descriptor_b["learningUnitId"]

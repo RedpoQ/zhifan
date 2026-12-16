@@ -4,6 +4,7 @@ import type { ReadingResponse } from '@/lib/api-types'
 import {
   READING_SELECTION_MAX_CHARS,
   describeSelectionOrigin,
+  isSelectionCurrent,
   readReadingSelection,
 } from './reading-selection'
 
@@ -61,6 +62,72 @@ function selectOffsets(node: Node, start: number, end: number) {
 beforeEach(() => {
   window.getSelection()?.removeAllRanges()
   document.body.innerHTML = ''
+})
+
+describe('selection preview currency', () => {
+  it('accepts only the exact reading revision, block and quoted text', () => {
+    const readingData = reading()
+    const selection = {
+      documentId: 'doc_1',
+      learningUnitId: 'unit_1',
+      contentRevisionId: 'rev_a',
+      blockId: 'block-2',
+      charStart: 0,
+      charEnd: 4,
+      quote: '相关性不',
+      documentTitle: '推理讲义',
+      unitTitle: '第三节 相关性',
+      section: '第一节 相关性',
+      pageNumber: 3,
+      chunkIds: ['chunk-1'],
+    }
+
+    expect(isSelectionCurrent(selection, readingData)).toBe(true)
+    expect(isSelectionCurrent(selection, null)).toBe(false)
+    expect(
+      isSelectionCurrent(selection, reading({ contentRevisionId: 'rev_b' })),
+    ).toBe(false)
+    expect(
+      isSelectionCurrent(selection, reading({ documentId: 'doc_2' })),
+    ).toBe(false)
+    expect(
+      isSelectionCurrent({ ...selection, quote: '相关性等于' }, readingData),
+    ).toBe(false)
+    expect(
+      isSelectionCurrent({ ...selection, blockId: 'block-missing' }, readingData),
+    ).toBe(false)
+  })
+
+  it('counts Unicode code points for non-BMP text', () => {
+    const nonBmp = '😀相关性不等于因果性'
+    const readingData = reading({
+      blocks: [
+        {
+          ...reading().blocks[0]!,
+          text: nonBmp,
+        },
+      ],
+    })
+    const selection = {
+      documentId: 'doc_1',
+      learningUnitId: 'unit_1',
+      contentRevisionId: 'rev_a',
+      blockId: 'block-2',
+      charStart: 1,
+      charEnd: 4,
+      quote: '相关性',
+      documentTitle: '推理讲义',
+      unitTitle: '第三节 相关性',
+      section: '第一节 相关性',
+      pageNumber: 3,
+      chunkIds: ['chunk-1'],
+    }
+
+    expect(isSelectionCurrent(selection, readingData)).toBe(true)
+    expect(
+      isSelectionCurrent({ ...selection, charStart: 2, charEnd: 5 }, readingData),
+    ).toBe(false)
+  })
 })
 
 describe('reading selection capture', () => {

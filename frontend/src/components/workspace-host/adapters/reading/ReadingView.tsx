@@ -20,7 +20,7 @@
  * `registry`，也不是原文渲染器；回答的来源引用点回这里既有的引用跳转锚点。
  */
 
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 
 import { ReadingBlocks, ReadingSkeleton, ReadingSourcePanel } from '@/components/reading'
 import { ReadingContextRow } from './ReadingContextRow'
@@ -32,11 +32,14 @@ import type { TabRendererProps } from '../../registry'
 import { isReadingAdapter, type ReadingAdapter } from './reading-adapter'
 import { getLearningUnits } from '@/lib/api'
 import type { LearningUnitResponse, ReadingResponse } from '@/lib/api-types'
-import { agentSession } from '@/lib/agent/session-store'
+import { agentSession, type AgentContextSelection } from '@/lib/agent/session-store'
+import { useAgentSession } from '@/lib/agent/use-agent-session'
 import {
+  isSelectionCurrent,
   readReadingSelection,
   READING_SELECTION_MAX_CHARS,
   type ReadingSelectionOutcome,
+  type ReadingSelectionPreview as ReadingSelectionPayload,
 } from '@/lib/workspace/reading-selection'
 import { openContent } from '@/lib/workspace/open-content'
 import { readingSiblingSteps } from '@/lib/workspace/next-step'
@@ -48,17 +51,75 @@ export function ReadingView(props: TabRendererProps) {
   return <ReadingContent adapter={props.adapter} />
 }
 
+type SelectionPanelOutcome =
+  | Exclude<ReadingSelectionOutcome, { status: 'selected' }>
+  | {
+      status: 'selected'
+      selection: ReadingSelectionPayload
+      scopeKey: string
+      previewId: number
+    }
+
+type PendingConfirm = {
+  scopeKey: string
+  selectionKey: string
+  previewId: number
+}
+
+function selectionScopeKey(selection: AgentContextSelection): string {
+  return JSON.stringify([
+    selection.goalId ?? null,
+    selection.documentId ?? null,
+    selection.learningUnitId ?? null,
+    selection.studyThreadId ?? null,
+    selection.scope ?? null,
+  ])
+}
+
+function selectionDescriptorKey(selection: ReadingSelectionPayload): string {
+  return JSON.stringify([
+    selection.documentId,
+    selection.learningUnitId,
+    selection.contentRevisionId,
+    selection.blockId,
+    selection.charStart,
+    selection.charEnd,
+    selection.quote,
+  ])
+}
+
 function ReadingContent({ adapter }: { adapter: ReadingAdapter }) {
   const model = adapter.readingModel
   const snapshot = useSyncExternalStore(model.subscribe, model.getSnapshot, model.getSnapshot)
+  const agentContext = useAgentSession().context.selection
+  const scopeKey = selectionScopeKey(agentContext)
+  const activeReading = snapshot.status === 'ready' ? snapshot.reading : null
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const restoredRef = useRef(false)
-  const [selectionOutcome, setSelectionOutcome] = useState<ReadingSelectionOutcome>({
+  const confirmTicketRef = useRef(0)
+  const previewSeqRef = useRef(0)
+  const selectionSendingRef = useRef(false)
+  const pendingSelectionRef = useRef<ReadingSelectionPayload | null>(null)
+  const [selectionOutcome, setSelectionOutcome] = useState<SelectionPanelOutcome>({
     status: 'none',
   })
   const [selectionQuestion, setSelectionQuestion] = useState('这里什么意思？')
-  const [selectionSending, setSelectionSending] = useState(false)
+  const [pendingConfirm, setPendingConfirm] = useState<PendingConfirm | null>(null)
   const [selectionError, setSelectionError] = useState<string | null>(null)
+  const currentSelection =
+    selectionOutcome.status === 'selected' &&
+    selectionOutcome.scopeKey === scopeKey &&
+    isSelectionCurrent(selectionOutcome.selection, activeReading)
+      ? selectionOutcome
+      : null
+  const activeSelection = currentSelection?.selection ?? null
+  const staleSelection = selectionOutcome.status === 'selected' && currentSelection === null
+  const selectionSending =
+    pendingConfirm !== null &&
+    currentSelection !== null &&
+    pendingConfirm.scopeKey === scopeKey &&
+    pendingConfirm.previewId === currentSelection.previewId &&
+    pendingConfirm.selectionKey === selectionDescriptorKey(currentSelection.selection)
   /**
    * 兄弟单元只用于「上一个 / 下一个单元」。
    *
@@ -81,13 +142,37 @@ function ReadingContent({ adapter }: { adapter: ReadingAdapter }) {
     restoredRef.current = true
   }, [model, snapshot.status])
 
+  useEffect(() => {
+    selectionSendingRef.current = selectionSending
+  }, [selectionSending])
+
+  const cancelSelection = useCallback(() => {
+    confirmTicketRef.current += 1
+    pendingSelectionRef.current = null
+    setPendingConfirm(null)
+    setSelectionOutcome({ status: 'none' })
+    setSelectionError(null)
+    window.getSelection()?.removeAllRanges()
+    agentSession.invalidateSelectionPreview()
+  }, [])
+
   // 选区读取：只认正文块内部的选区，滑出或跨段只给提示，不生成可发送选段。
   useEffect(() => {
-    if (snapshot.status !== 'ready' || !snapshot.reading) return
-    const readingData = snapshot.reading
+    if (snapshot.status !== 'ready' || !activeReading) return
     function readSelection() {
-      const outcome = readReadingSelection(scrollRef.current, readingData)
-      if (outcome.status === 'selected') setSelectionError(null)
+      const outcome = readReadingSelection(scrollRef.current, activeReading)
+      if (outcome.status === 'selected') {
+        previewSeqRef.current += 1
+        pendingSelectionRef.current = null
+        setSelectionError(null)
+        setSelectionOutcome({
+          status: 'selected',
+          selection: outcome.selection,
+          scopeKey,
+          previewId: previewSeqRef.current,
+        })
+        return
+      }
       setSelectionOutcome(outcome)
     }
     function onPointerUp(event: MouseEvent) {
@@ -98,8 +183,8 @@ function ReadingContent({ adapter }: { adapter: ReadingAdapter }) {
     }
     function onKeyUp(event: KeyboardEvent) {
       if (event.key === 'Escape') {
-        setSelectionOutcome({ status: 'none' })
-        window.getSelection()?.removeAllRanges()
+        if (selectionSendingRef.current) return
+        cancelSelection()
         return
       }
       if (event.key === 'Shift' || event.key.startsWith('Arrow')) {
@@ -112,27 +197,48 @@ function ReadingContent({ adapter }: { adapter: ReadingAdapter }) {
       document.removeEventListener('mouseup', onPointerUp)
       document.removeEventListener('keyup', onKeyUp)
     }
-  }, [snapshot.status, snapshot.reading])
+  }, [snapshot.status, activeReading, scopeKey, cancelSelection])
+
+  // 资料、修订或绑定线程/范围变了：旧选区预览不能再确认，在途确认也作废。
+  useEffect(() => {
+    if (selectionOutcome.status !== 'selected' || currentSelection !== null) return
+    confirmTicketRef.current += 1
+    agentSession.invalidateSelectionPreview(selectionOutcome.selection)
+    window.getSelection()?.removeAllRanges()
+  }, [selectionOutcome, currentSelection, scopeKey, activeReading])
+
+  useEffect(
+    () => () => {
+      const pending = pendingSelectionRef.current
+      if (!pending) return
+      pendingSelectionRef.current = null
+      confirmTicketRef.current += 1
+      agentSession.invalidateSelectionPreview(pending)
+    },
+    [],
+  )
 
   async function confirmSelection() {
-    const outcome = selectionOutcome
-    if (outcome.status !== 'selected' || selectionSending) return
-    setSelectionSending(true)
+    const current = currentSelection
+    if (!current || selectionSending) return
+    const ticket = ++confirmTicketRef.current
+    pendingSelectionRef.current = current.selection
+    setPendingConfirm({
+      scopeKey,
+      previewId: current.previewId,
+      selectionKey: selectionDescriptorKey(current.selection),
+    })
     setSelectionError(null)
-    const result = await agentSession.askSelection(outcome.selection, selectionQuestion)
-    setSelectionSending(false)
+    const result = await agentSession.askSelection(current.selection, selectionQuestion)
+    if (confirmTicketRef.current !== ticket) return
+    pendingSelectionRef.current = null
+    setPendingConfirm(null)
     if (!result.ok) {
       setSelectionError(result.message)
       return
     }
     window.getSelection()?.removeAllRanges()
     setSelectionOutcome({ status: 'none' })
-  }
-
-  function cancelSelection() {
-    setSelectionOutcome({ status: 'none' })
-    setSelectionError(null)
-    window.getSelection()?.removeAllRanges()
   }
 
   // 引用跳转：定位到块的 chunk 锚点（jsdom 没有 scrollIntoView 时静默跳过）。
@@ -223,9 +329,9 @@ function ReadingContent({ adapter }: { adapter: ReadingAdapter }) {
       >
         {body(snapshot, model.setChunkId)}
       </div>
-      {selectionOutcome.status === 'selected' ? (
+      {activeSelection ? (
         <ReadingSelectionPreview
-          selection={selectionOutcome.selection}
+          selection={activeSelection}
           question={selectionQuestion}
           onQuestionChange={setSelectionQuestion}
           sending={selectionSending}
@@ -259,6 +365,15 @@ function ReadingContent({ adapter }: { adapter: ReadingAdapter }) {
           className="shrink-0 border-t border-[var(--border)] px-3 py-2 text-xs text-[var(--secondary)]"
         >
           该单元缺少可核对的修订号，无法发送选段。
+        </p>
+      ) : null}
+      {staleSelection ? (
+        <p
+          role="status"
+          data-testid="reading-selection-notice"
+          className="shrink-0 border-t border-[var(--border)] px-3 py-2 text-xs text-[var(--secondary)]"
+        >
+          资料、修订或学习上下文已经切换，旧选区预览已失效；请重新选择原文后再问教练。
         </p>
       ) : null}
     </div>

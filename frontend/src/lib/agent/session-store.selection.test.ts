@@ -66,6 +66,35 @@ function previewWithSelection(): LearningContextPreview {
   }
 }
 
+function contextPreview(contextFingerprint: string): LearningContextPreview {
+  return {
+    goal: null,
+    material: null,
+    selection: null,
+    thread: null,
+    learningState: null,
+    stamp: {
+      contextFingerprint,
+      snapshotAt: '2026-12-16T00:00:00Z',
+      selectionFingerprint: null,
+      selectionDocumentId: null,
+      selectionLearningUnitId: null,
+      selectionRevisionId: null,
+      selectionBlockId: null,
+    },
+  }
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (reason?: unknown) => void
+  const promise = new Promise<T>((onResolve, onReject) => {
+    resolve = onResolve
+    reject = onReject
+  })
+  return { promise, resolve, reject }
+}
+
 function runView(overrides: Partial<RunView> = {}): RunView {
   return {
     runId: 'run_1',
@@ -165,5 +194,161 @@ describe('reading selection -> agent run context (#831)', () => {
     expect(result.ok).toBe(false)
     expect(getLearningContext).not.toHaveBeenCalled()
     expect(createRun).not.toHaveBeenCalled()
+  })
+})
+
+describe('stale preview invalidation (#832)', () => {
+  it('never sends a selection preview that lands after its context was invalidated', async () => {
+    const latePreview = deferred<LearningContextPreview>()
+    getLearningContext.mockReturnValue(latePreview.promise)
+    const store = createAgentSessionStore()
+
+    const asking = store.askSelection(SELECTION, '这里什么意思？')
+    await vi.waitFor(() => expect(getLearningContext).toHaveBeenCalledTimes(1))
+
+    store.invalidateSelectionPreview()
+    latePreview.resolve(previewWithSelection())
+
+    const result = await asking
+    expect(result.ok).toBe(false)
+    expect(result.ok ? '' : result.message).toContain('没有发送')
+    expect(createRun).not.toHaveBeenCalled()
+    const state = store.getSnapshot()
+    expect(state.context.selection.selection).toBeUndefined()
+    expect(state.context.preview?.selection ?? null).toBeNull()
+
+    createRun.mockResolvedValue(runView())
+    expect(await store.send('下一个问题')).toBe(true)
+    expect(createRun.mock.calls[0]![0].context).toBeUndefined()
+  })
+
+  it('drops a refused selection so the next ordinary message does not carry it', async () => {
+    getLearningContext.mockResolvedValue(previewWithSelection())
+    createRun.mockRejectedValueOnce(new Error('网络中断'))
+    const store = createAgentSessionStore()
+
+    const result = await store.askSelection(SELECTION, '这里什么意思？')
+
+    expect(result.ok).toBe(false)
+    expect(createRun).toHaveBeenCalledTimes(1)
+    expect(createRun.mock.calls[0]![0].context).toMatchObject({ selection: SELECTION })
+    const afterFailure = store.getSnapshot()
+    expect(afterFailure.context.selection.selection).toBeUndefined()
+    expect(afterFailure.context.preview?.selection ?? null).toBeNull()
+
+    createRun.mockResolvedValue(runView({ runId: 'run_2' }))
+    expect(await store.send('下一问')).toBe(true)
+    const nextInput = createRun.mock.calls[1]![0]
+    expect(nextInput.context).toBeUndefined()
+    expect(JSON.stringify(nextInput.context ?? {})).not.toContain(SELECTION.quote)
+  })
+
+  it('does not let a stale re-preview mark a newly selected context stale', async () => {
+    const staleRepreview = deferred<LearningContextPreview>()
+    let goalOneCalls = 0
+    getLearningContext.mockImplementation((selection) => {
+      if (selection.goalId === 'goal_1') {
+        goalOneCalls += 1
+        return goalOneCalls === 1
+          ? Promise.resolve(contextPreview('ctx-goal-1'))
+          : staleRepreview.promise
+      }
+      return Promise.resolve(contextPreview('ctx-goal-2'))
+    })
+    createRun.mockRejectedValueOnce(
+      new AgentApiError('stale', 'STALE_CONTEXT', 409, null),
+    )
+    const store = createAgentSessionStore()
+    await store.setContext({ goalId: 'goal_1', documentId: null, learningUnitId: null })
+
+    const sending = store.send('解释一下')
+    await vi.waitFor(() => expect(goalOneCalls).toBe(2))
+    await store.setContext({ goalId: 'goal_2', documentId: null, learningUnitId: null })
+    staleRepreview.resolve(contextPreview('ctx-goal-1'))
+
+    expect(await sending).toBe(false)
+    const state = store.getSnapshot()
+    expect(state.context.selection.goalId).toBe('goal_2')
+    expect(state.context.stale).toBe(false)
+    expect(state.context.preview?.stamp.contextFingerprint).toBe('ctx-goal-2')
+  })
+
+  it('does not restore a superseded context preview that arrives late', async () => {
+    const first = deferred<LearningContextPreview>()
+    const second = deferred<LearningContextPreview>()
+    getLearningContext.mockImplementation((selection) =>
+      selection.goalId === 'goal_1' ? first.promise : second.promise,
+    )
+    const store = createAgentSessionStore()
+
+    const firstSwitch = store.setContext({ goalId: 'goal_1', documentId: null, learningUnitId: null })
+    const secondSwitch = store.setContext({ goalId: 'goal_2', documentId: null, learningUnitId: null })
+    second.resolve(contextPreview('ctx-goal-2'))
+    await secondSwitch
+    first.resolve(contextPreview('ctx-goal-1'))
+    await firstSwitch
+
+    const state = store.getSnapshot()
+    expect(state.context.selection.goalId).toBe('goal_2')
+    expect(state.context.preview?.stamp.contextFingerprint).toBe('ctx-goal-2')
+    expect(createRun).not.toHaveBeenCalled()
+  })
+
+  it('clears a stale selection after a 409 STALE_CONTEXT refusal and never auto-sends', async () => {
+    getLearningContext
+      .mockResolvedValueOnce(previewWithSelection())
+      .mockRejectedValueOnce(new AgentApiError('stale', 'STALE_CONTEXT', 409, null))
+    createRun.mockRejectedValueOnce(
+      new AgentApiError('stale', 'STALE_CONTEXT', 409, null),
+    )
+    const store = createAgentSessionStore()
+
+    const result = await store.askSelection(SELECTION, '这里什么意思？')
+
+    expect(result.ok).toBe(false)
+    expect(result.ok ? '' : result.message).toContain('没有发送')
+    expect(createRun).toHaveBeenCalledTimes(1)
+    const state = store.getSnapshot()
+    expect(state.context.selection.selection).toBeUndefined()
+    expect(state.context.preview?.selection ?? null).toBeNull()
+    expect(state.context.stale).toBe(false)
+    await Promise.resolve()
+    expect(createRun).toHaveBeenCalledTimes(1)
+
+    createRun.mockResolvedValue(runView())
+    expect(await store.send('下一问')).toBe(true)
+    expect(createRun.mock.calls[1]![0].context).toBeUndefined()
+  })
+
+  it('switching context during a selection preview never carries the old selection forward', async () => {
+    const previewingSelection = deferred<LearningContextPreview>()
+    const goalPreview = deferred<LearningContextPreview>()
+    getLearningContext.mockImplementation((selection) =>
+      selection.selection ? previewingSelection.promise : goalPreview.promise,
+    )
+    const store = createAgentSessionStore()
+
+    const asking = store.askSelection(SELECTION, '这里什么意思？')
+    await vi.waitFor(() => expect(getLearningContext).toHaveBeenCalledTimes(1))
+    expect(store.getSnapshot().context.selection.selection).toEqual(SELECTION)
+
+    const switching = store.setContext({
+      ...store.getSnapshot().context.selection,
+      goalId: 'goal_2',
+    })
+    await vi.waitFor(() => expect(getLearningContext).toHaveBeenCalledTimes(2))
+    const secondQuery = getLearningContext.mock.calls[1]![0]
+    expect(secondQuery.selection).toBeUndefined()
+    goalPreview.resolve(contextPreview('ctx-goal-2'))
+    await switching
+    previewingSelection.resolve(previewWithSelection())
+
+    const result = await asking
+    expect(result.ok).toBe(false)
+    expect(createRun).not.toHaveBeenCalled()
+    const state = store.getSnapshot()
+    expect(state.context.selection.goalId).toBe('goal_2')
+    expect(state.context.selection.selection).toBeUndefined()
+    expect(state.context.preview?.selection ?? null).toBeNull()
   })
 })

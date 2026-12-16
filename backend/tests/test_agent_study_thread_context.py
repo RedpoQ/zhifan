@@ -946,6 +946,69 @@ def test_stale_preview_on_a_run_creates_nothing(
     assert services.store.list_runs_in_states(frozenset(RUN_STATE_ORDER)) == []
 
 
+def test_old_selection_preview_stamp_is_refused_after_switching_thread(
+    tmp_path: Path, owner: _ThreadOwner
+) -> None:
+    """A selection preview confirmed under one thread never rides another thread."""
+
+    owner.add(_bundle(thread_id="thr-1"))
+    owner.add(
+        _bundle(
+            thread_id="thr-2",
+            revision=7,
+            conversation_id="conv-thread-2",
+            source_status="none",
+            source={},
+        )
+    )
+    db_path = _db(tmp_path)
+    runtime = FakeRuntime()
+    _services, store, _clock = _wire(db_path=db_path, runtime=runtime)
+    client = _client()
+    selection = {
+        "selectionDocumentId": "doc-1",
+        "selectionLearningUnitId": "unit-1",
+        "selectionContentRevisionId": "rev-1",
+        "selectionBlockId": "b1",
+        "selectionCharStart": 0,
+        "selectionCharEnd": 4,
+        "selectionQuote": "MAT-",
+    }
+    preview = client.get(
+        "/api/agent/learning-context",
+        params={"studyThreadId": "thr-1", **selection},
+    )
+    assert preview.status_code == 200, preview.text
+    preview_body = preview.json()
+    assert preview_body["selection"]["quote"] == "MAT-"
+
+    switched = client.post(
+        "/api/agent/runs",
+        json={
+            "input": "这里什么意思？",
+            "context": {
+                **preview_body["stamp"],
+                "studyThreadId": "thr-2",
+                "selection": {
+                    "documentId": "doc-1",
+                    "learningUnitId": "unit-1",
+                    "contentRevisionId": "rev-1",
+                    "blockId": "b1",
+                    "charStart": 0,
+                    "charEnd": 4,
+                    "quote": "MAT-",
+                },
+            },
+        },
+    )
+    assert switched.status_code == 409, switched.text
+    detail = switched.json()["detail"]
+    assert detail["code"] == "REVISION_CONFLICT"
+    assert "documentId" in detail["mismatchedFields"]
+    assert runtime.start_requests == []
+    assert _nothing_written(store)
+
+
 def test_same_value_float_revision_is_refused_on_a_run(
     tmp_path: Path, owner: _ThreadOwner
 ) -> None:
