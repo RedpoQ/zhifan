@@ -98,3 +98,14 @@ the sample covers, cold/warm meaning and unmeasurable links live in
 [`desktop-first-body/README.md`](desktop-first-body/README.md). The L1 observer
 check is `backend/tests/test_desktop_first_body_observer.py`, runnable with
 `bash scripts/backend-python.sh -m pytest tests/test_desktop_first_body_observer.py -q`.
+
+The joint #835 measurement extends that baseline in the same directory:
+`desktop-first-body/joint_bench.py` replays the #827 sample plus the #834
+`MATH_MIXED_SAMPLE` in one visible window on reserved port `18835`, aligns page,
+worker-proxy and DSH replay rows to one request, and reports first-body wait,
+poll call duration, poll wait interval, event-to-paint stages, scroll
+displacement, formula re-typesetting and an incremental paint sequence. It
+reuses the #827 isolated stage, controlled replay and cleanup helpers and keeps
+raw per-run arrays plus evidence burst screenshots. L1 checks:
+`bash scripts/backend-python.sh -m pytest tests/test_desktop_joint_measurement.py -q`.
+Definitions and boundaries are in `desktop-first-body/README.md`.

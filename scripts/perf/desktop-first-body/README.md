@@ -104,3 +104,43 @@ bash scripts/backend-python.sh -m pytest tests/test_desktop_first_body_observer.
 - `stages/pair-N/screenshots/*-after-frame-two.png`：第二 rAF 完成后捕获的页面截图（不是首帧，详见 `screenshot` 元数据）；
 - `stages/pair-N/xdg_config/知返/logs/zhifan-desktop.log`：隔离诊断日志（含关闭链路）；
 - `stages/pair-N/logs/diagnostics-after-close.json`：关闭后重新解析的诊断日志与清理结果（标记、观测/终止/强杀 PID、剩余残留断言）。
+
+## 联合联测：首字等待、轮询间隔与排版抖动（#835）
+
+`joint_bench.py` 复用本目录的 `bench.py`、`replay_dsh.py`、`worker_proxy.py`、`observer.js` 与隔离舞台，在同一个桌面可见窗口里用同一混合回答做冷、热与证据三组回放，并把页面、worker 代理与 DSH 回放对齐到同一请求。
+
+- 固定样本：`sample.md`（#827）后接 `frontend/src/components/ui/math-rendering.samples.ts` 的 `MATH_MIXED_SAMPLE`（#834，脚本按源码提取，不复制样本正文）。两个分量与联合样本的 SHA-256 写入 `result.json` 的 `sample`。
+- 隔离与回放：沿用 #827 的临时 `HOME`、数据根、Unix socket、发布态 `-tags e2e` 宿主与受控 DSH 回放；本次使用保留端口 `18835`，不访问真实模型、凭据或所有者窗口。
+- 复跑：
+
+```bash
+python3 scripts/perf/desktop-first-body/joint_bench.py \
+  --pairs 3 \
+  --output .logs/perf/desktop-joint/<run-id>
+```
+
+`--pairs` 每组启动一个新的可见窗口，窗口内依次回放 `cold`、`warm`、`evidence` 三次同一请求；`--skip-build` 复用同一输出目录里已有的宿主二进制，仍需磁盘上已有同树 `frontend/dist`。默认端口 `18835` 必须空闲。
+
+同一请求对齐与分开统计：
+
+| 维度 | 证据来源与口径 |
+| --- | --- |
+| 请求对齐 | 页面 `armed.requestId/promptSha256`、worker 代理 `POST /api/agent/runs` 的 `inputSha256`、runId 与事件轮询路径、DSH 回放的 prompt/chunk/turn-end 行都必须在同一窗口内一一对应；任一不符判该 run 失败 |
+| 轮询耗时 vs 等待间隔 | worker 代理单调时钟 `worker-proxy-monotonic`：`pollCallDurationsMs` 是单次 `/events` 请求的 call→result；`pollWaitIntervalsMs` 是 result→下一次 call；`eventPollIntervalsMs` 是 call→call 全周期。500 ms 只是代码默认定时器值，报告写实测分布 |
+| 首字与绘制 | 页面单调时钟 `page-monotonic` 的 `sendToDomMs`、`domToFrameOneMs`、`domToFrameTwoMs`；跨进程只用同机 wall clock 的 `stagesWallClockMs`（页面提交→worker 创建→回放 prompt→首条正文分片→后端事件时间→代理交付→页面 DOM→第二 rAF）；跨时钟域不相减 |
+| 滚动位移 | `joint_observer.js` 逐 rAF 记录 `agent-messages` 的 `scrollTop/scrollHeight/clientHeight/distanceFromBottom` 与滚动事件；分析输出净位移、总变差、最大帧跳变、≥32 px 跳变列表、方向反转次数及跳变是否邻近公式事件/终态 |
+| 公式重复排版 | 只扫描当前回答容器（流式 `agent-reply` 或本轮新增助手消息）里的 `math-inline` / `math-block` 节点，MutationObserver + rAF 记录 added/removed/source-changed/height-changed；同一 `data-math-source` 再次作为新 DOM 节点出现记为 `retypeset`，若此前已移除则同时记为 `flicker`，按终端状态分为流式阶段与终态切换阶段 |
+| 增量绘制序列 | 逐 rAF 快照中的 `bodyChars/bodyTrimmedChars/scroll/math/runState` 变化序列，含帧间隔分布、最大帧间隔、首个正文附近快照与终态后的帧数 |
+| 截图 | `cold`/`warm` 在第二 rAF 后与终态后截图；`evidence` 组从发送后约每 160 ms 取图直到终态后 0.25 s，并映射每张图相对发送/首字的时间、最近快照与邻近公式/滚动事件 |
+
+报告字段与原始分布：
+
+- `result.json`：`runs[]` 保留逐 run 全部原始数组（轮询间隔、耗时、等待、滚动跳变、公式事件、截图映射、请求各阶段 wall-clock 区间、失败列表），`summary` 按 `cold`/`warm`/`evidence` 给出 count/min/median/max 与 `values` 原始值；`isolation` 记录仓库 `data/` 指纹与端口释放。
+- `distributions.tsv`：逐 run 标量指标、轮询数组与滚动跳变的扁平原值。
+- `stages/pair-N/traces/{cold,warm,evidence}-joint.json`：未聚合的 rAF 快照、滚动事件、公式事件；`stages/pair-N/screenshots/`：对应截图；`logs/`：worker 代理、DSH 回放、宿主 stderr 与关闭后诊断/清理记录。
+
+边界：与 #827 相同的页面 rAF 代理不是 OS 合成器 present；跨进程区间是同机 wall clock 上界，含进程调度；DSH/MCP 握手没有独立 `run_events` 边界；滚动是共享对话容器绝对位移，cold 从空对话开始而 warm/evidence 含之前回答；同一帧内 0 ms 间隔的公式卸载/重挂不等于人眼可见闪烁；实时录屏、Windows WebView2 与打包产物为 `NOT RUN`。L1 机检：
+
+```bash
+bash scripts/backend-python.sh -m pytest tests/test_desktop_joint_measurement.py -q
+```
