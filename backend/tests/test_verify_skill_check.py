@@ -454,3 +454,21 @@ def test_runnable_linux_entry_rejects_a_duplicate_desktop_pair(tmp_path: Path) -
     assert (
         "entry_linux is runnable, so entry_wsl/entry_windows must not duplicate a desktop entry"
     ) in result.stdout
+
+def test_browser_verify_case_must_name_a_journey_driver(tmp_path: Path) -> None:
+    root = _skill_root(
+        tmp_path,
+        skill_md="驱动见 `.claude/skills/verify/scripts/drive-browser.mjs`。\n",
+        feature_fields=_fields(
+            "VERIFY_BROWSER=1 bash scripts/verify-backend-flow.sh",
+            ("verify_case", ".claude/skills/verify/scripts/lib/other.mjs#driver"),
+        ),
+    )
+    _write(root, ".claude/skills/verify/scripts/lib/other.mjs", "// driver\n")
+
+    result = _run(root)
+
+    assert result.returncode == 1, result.stdout
+    assert (
+        "verify_case source .claude/skills/verify/scripts/lib/other.mjs is not a browser journey driver"
+    ) in result.stdout

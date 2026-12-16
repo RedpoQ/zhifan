@@ -321,7 +321,12 @@ COMMAND_WRAPPERS = {
     "scripts/frontend-node.sh": "frontend",
 }
 BROWSER_JOURNEY_SCRIPT = "scripts/verify-backend-flow.sh"
-BROWSER_JOURNEY_SUITE = ".claude/skills/verify/scripts/"
+BROWSER_JOURNEY_DRIVERS = frozenset(
+    {
+        ".claude/skills/verify/scripts/drive-browser.mjs",
+        ".claude/skills/verify/scripts/lib/journey.mjs",
+    }
+)
 
 
 def _entry_scripts(root: Path, tokens: list[str]) -> tuple[list[str], list[str]]:
@@ -434,9 +439,9 @@ def check_feature_entries(root: Path, skill: SkillRoot, verbose: bool) -> tuple[
                 source = _check_case(root, case, rel, problems)
                 if source and scripts:
                     if BROWSER_JOURNEY_SCRIPT in scripts:
-                        if not source.startswith(BROWSER_JOURNEY_SUITE):
+                        if source not in BROWSER_JOURNEY_DRIVERS:
                             problems.append(
-                                f"{rel}: verify_case source {source} is not in the browser journey driver suite {BROWSER_JOURNEY_SUITE}"
+                                f"{rel}: verify_case source {source} is not a browser journey driver ({', '.join(sorted(BROWSER_JOURNEY_DRIVERS))})"
                             )
                     else:
                         drivers = [s for s in scripts if s not in COMMAND_WRAPPERS]

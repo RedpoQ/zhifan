@@ -196,6 +196,7 @@ def assert_trace_invariants(
         assert len(terminal_events) == 1
         assert events[-1].type == EventType.TERMINAL
         assert record.finish_reason in {reason.value for reason in FinishReason}
+        assert FINISH_REASON_TO_STATE[FinishReason(str(record.finish_reason))] == state
     else:
         assert terminal_events == []
     if previous_event_count is not None and previous in TERMINAL_RUN_STATES:
@@ -345,5 +346,5 @@ def test_run_lifecycle_statechart_matches_runtime_contract() -> None:
     assert _documented_edges(text) == expected_edges
     for state in RunState:
         assert f"`{state.value}`" in text
-    for reason, state in FINISH_REASON_TO_STATE.items():
-        assert f"| `{reason.value}` | `{state.value}` |" in text
+    rows = dict(re.findall(r"^\| `([^`]+)` \| `([^`]+)` \|$", text, re.MULTILINE))
+    assert rows == {reason.value: state.value for reason, state in FINISH_REASON_TO_STATE.items()}

@@ -228,6 +228,11 @@ BACKEND_TESTS_PINNED_TO_FRONTEND = {
         "tests/test_openui_catalog_consistency.py",
     ),
 }
+BACKEND_TESTS_PINNED_TO_DOCS = {
+    "docs/architecture/AGENT_RUN_LIFECYCLE.md": (
+        "tests/test_agent_run_lifecycle_properties.py",
+    ),
+}
 BACKEND_TESTS_PINNED_TO_DESKTOP_SCRIPTS = (
     ("desktop/scripts/*.ps1", ("tests/test_verify_windows_page_probe.py",)),
     ("desktop/scripts/page-probe-criteria.js", ("tests/test_verify_windows_page_probe.py",)),
@@ -583,13 +588,34 @@ def _changed_contract_identifiers(
     )
     if result.returncode == 0:
         current: str | None = None
+        old_path: str | None = None
+        in_hunk = False
         for line in result.stdout.splitlines():
+            if line.startswith("diff --git "):
+                in_hunk = False
+                current = None
+                old_path = None
+                continue
+            if line.startswith("--- a/"):
+                old_path = line[6:]
+                continue
+            if line.startswith("--- /dev/null"):
+                old_path = None
+                continue
             if line.startswith("+++ b/"):
                 current = line[6:]
                 continue
-            if line.startswith("--- a/") or current not in changed:
+            if line.startswith("+++ /dev/null"):
+                current = old_path if old_path in changed else None
                 continue
-            if line.startswith(("+++", "---")):
+            if line.startswith("@@"):
+                in_hunk = True
+                continue
+            if not in_hunk or current is None or current not in changed:
+                continue
+            if line.startswith("\\ No newline"):
+                continue
+            if line.startswith(("diff --git", "index ", "new file mode", "deleted file mode", "similarity index", "rename from", "rename to")):
                 continue
             if line.startswith(("+", "-")):
                 changed[current].append(line[1:])
@@ -771,6 +797,7 @@ def plan(root: Path, base: str, integrate: bool = False) -> VerificationPlan:
     # frontend file it reads changed.
     for path in changed:
         backend_explicit.update(BACKEND_TESTS_PINNED_TO_FRONTEND.get(path, ()))
+        backend_explicit.update(BACKEND_TESTS_PINNED_TO_DOCS.get(path, ()))
         backend_explicit.update(_desktop_script_pins(path))
 
     backend_scope = "none"

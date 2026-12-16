@@ -1004,3 +1004,45 @@ def test_gate_definition_change_still_builds_the_host_when_desktop_changed(
     assert result.returncode == 0, result.stderr
     assert values["fallback"] == "true"
     assert values["run_desktop"] == "true"
+
+def test_deleted_component_contract_identifier_selects_shared_test(tmp_path: Path) -> None:
+    root, base = _repo(
+        tmp_path,
+        {
+            "frontend/src/components/Widget.tsx": (
+                "export function Widget() {\n"
+                "  return <button data-testid=\"widget-save\">save</button>\n"
+                "}\n"
+            ),
+            "frontend/src/pages/Form.test.tsx": "const saveId = 'widget-save'\n",
+        },
+    )
+    (root / "frontend/src/components/Widget.tsx").unlink()
+    _commit(root, "delete Widget component")
+
+    result, values = _plan(root, base)
+
+    assert result.returncode == 0, result.stderr
+    assert values["frontend_scope"] == "targeted"
+    assert _tests(values, "frontend_tests") == ["src/pages/Form.test.tsx"]
+
+
+def test_run_lifecycle_doc_change_pins_its_statechart_test(tmp_path: Path) -> None:
+    root, base = _repo(
+        tmp_path,
+        {
+            "docs/architecture/AGENT_RUN_LIFECYCLE.md": "# 生命周期\n",
+            "backend/tests/test_agent_run_lifecycle_properties.py": (
+                "def test_statechart():\n    pass\n"
+            ),
+        },
+    )
+    _change(root, "docs/architecture/AGENT_RUN_LIFECYCLE.md", "# 生命周期\n\n更新。\n")
+
+    result, values = _plan(root, base)
+
+    assert result.returncode == 0, result.stderr
+    assert values["run_docs"] == "true"
+    assert values["backend_scope"] == "targeted"
+    assert _tests(values, "backend_tests") == ["tests/test_agent_run_lifecycle_properties.py"]
+    assert values["frontend_scope"] == "none"

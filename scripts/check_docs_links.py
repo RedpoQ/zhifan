@@ -98,7 +98,7 @@ REPO_PREFIXES = ("backend/", "frontend/", "docs/", "scripts/", "design/", "data/
 RETIRED_HOST_DOCS = PATH_CHECKED_DOCS + ("docs/UI_DESIGN_SPEC.md",)
 RETIRED_HOST_PATTERN = re.compile(r"\bTauri\b|\blib\.rs\b|src-tauri|\bRust\b")
 HISTORICAL_MARKER = re.compile(
-    r"历史|归档|退役|迁移|时期|时代|当时|原先|前身|旧|不再|换成|取代|退场|曾|"
+    r"历史|归档|退役|迁移|时期|时代|当时|原先|前身|旧宿主|旧壳|旧版|不再|换成|取代|退场|曾用|曾经|"
     r"[Hh]istorical|retired|SUPERSEDED|ARCHIVED|[Ll]egacy"
 )
 HISTORICAL_HEADING = re.compile(
@@ -525,15 +525,9 @@ def check_retired_host_terms(root: Path, verbose: bool) -> list[str]:
         if not path.is_file():
             continue
         skip_level: int | None = None
-        in_fence = False
         for lineno, line in enumerate(
             path.read_text(encoding="utf-8", errors="replace").splitlines(), start=1
         ):
-            if FENCE.match(line):
-                in_fence = not in_fence
-                continue
-            if in_fence:
-                continue
             heading = MARKDOWN_HEADING.match(line)
             if heading:
                 level = len(heading.group(1))
