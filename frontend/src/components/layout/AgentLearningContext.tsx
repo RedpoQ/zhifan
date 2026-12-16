@@ -4,7 +4,12 @@ import { Button } from '@/components/ui/button'
 import { agentSession, type AgentContextSelection } from '@/lib/agent/session-store'
 import { useAgentSession } from '@/lib/agent/use-agent-session'
 import { getLearningUnits } from '@/lib/api'
-import type { LearningMaterialView, LearningSelectionView } from '@/lib/clients/agent'
+import {
+  revokeMemorySource,
+  type LearningMaterialView,
+  type LearningSelectionView,
+  type RecallProjectionView,
+} from '@/lib/clients/agent'
 import { listGoals } from '@/lib/clients/goals'
 import { useCurrentDocumentId } from '@/lib/use-current-document-id'
 
@@ -238,12 +243,113 @@ function SelectionPreview({
   )
 }
 
+function RecallPreview({
+  recall,
+  status,
+  onRevoke,
+  revokingRef,
+  revokeError,
+}: {
+  recall: RecallProjectionView
+  status: 'prepared' | 'sent'
+  onRevoke?: (sourceRef: string) => void
+  revokingRef?: string | null
+  revokeError?: string | null
+}) {
+  const rows = Array.isArray(recall.candidates) ? recall.candidates : []
+  return (
+    <section
+      data-testid={`agent-recall-${status}`}
+      data-recall-state={recall.state}
+      className="mt-2 space-y-1 rounded-lg border border-[var(--border)] bg-[var(--panel-bg)] p-2 text-xs leading-5"
+    >
+      <p className="font-medium text-[var(--secondary)]">
+        {status === 'prepared' ? '准备附带的相关旧记录（只读投影，不是证据）' : '本轮实际附带的相关旧记录（只读投影，不是证据）'}
+      </p>
+      {recall.state === 'unavailable' ? (
+        <p data-testid="agent-recall-unavailable" className="text-[var(--secondary)]">
+          当前学习范围没有授权召回旧记录。
+        </p>
+      ) : null}
+      {recall.state === 'none' || (recall.state !== 'unavailable' && rows.length === 0) ? (
+        <p data-testid="agent-recall-none" className="text-[var(--secondary)]">
+          本次没有可引用的旧记录。
+        </p>
+      ) : null}
+      {rows.length > 0 ? (
+        <ol className="space-y-1">
+          {rows.map((row, index) => {
+            const ref = `${row.ref.domain}:${row.ref.id}`
+            return (
+              <li key={ref} data-testid="agent-recall-candidate" data-source-ref={ref}>
+                <p className="text-[var(--ink)]">
+                  {index + 1}. [{row.kind}] {row.summary}
+                </p>
+                <p className="text-[var(--secondary)]">
+                  出处 {ref} · 发生于 {row.occurredOn ?? '时间未知'} · 来源状态{' '}
+                  {row.provenance?.sourceState ?? 'ready'}
+                  {row.authorizedBy === 'explicit_grant' ? ' · 已按当前范围显式授权' : ''}
+                </p>
+                {status === 'prepared' && onRevoke ? (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    className="mt-1 h-6 min-h-0 px-2 text-xs"
+                    data-testid={`agent-recall-revoke-${ref}`}
+                    onClick={() => onRevoke(ref)}
+                    disabled={revokingRef === ref}
+                  >
+                    {revokingRef === ref ? '正在停用…' : '停用这条背景'}
+                  </Button>
+                ) : null}
+              </li>
+            )
+          })}
+        </ol>
+      ) : null}
+      {recall.omitted > 0 ? (
+        <p className="text-[var(--secondary)]">
+          另有 {recall.omitted} 条旧记录因本次预算没有发送。
+        </p>
+      ) : null}
+      {recall.superseded > 0 ? (
+        <p className="text-[var(--secondary)]">
+          另有 {recall.superseded} 条旧记录的来源已经失效，本次没有引用。
+        </p>
+      ) : null}
+      {revokeError ? (
+        <p role="status" data-testid="agent-recall-revoke-error" className="text-[var(--secondary)]">
+          {revokeError}
+        </p>
+      ) : null}
+    </section>
+  )
+}
+
 export function LearningContextSection() {
   const { context, run } = useAgentSession()
   // 该 run 自己存下的、真正发出去的上下文（回读，不是重新解析）。
   const sentState = run?.run?.learningContext?.learningState ?? null
   const sentSelection = run?.run?.learningContext?.selection ?? null
+  const sentRecall = run?.run?.learningContext?.recall ?? null
+
+  async function revokeRecallSource(sourceRef: string) {
+    setRevokingRef(sourceRef)
+    setRevokeError(null)
+    try {
+      await revokeMemorySource(sourceRef)
+      await agentSession.setContext(context.selection)
+    } catch (reason) {
+      setRevokeError(
+        reason instanceof Error && reason.message ? reason.message : '停用背景失败，请稍后重试。',
+      )
+    } finally {
+      setRevokingRef(null)
+    }
+  }
   const [open, setOpen] = useState(false)
+  const [revokingRef, setRevokingRef] = useState<string | null>(null)
+  const [revokeError, setRevokeError] = useState<string | null>(null)
   const [goals, setGoals] = useState<{ id: string; name: string }[] | null>(null)
   const [loaded, setLoaded] = useState(false)
   const documentId = useCurrentDocumentId()
@@ -442,7 +548,7 @@ export function LearningContextSection() {
           </Button>
         </div>
       ) : null}
-      {context.preview?.goal || context.preview?.material || selectedPreview || sentState || sentSelection ? (
+      {context.preview?.goal || context.preview?.material || selectedPreview || sentState || sentSelection || context.preview?.recall || sentRecall ? (
         <div
           data-testid="agent-context-details"
           className="max-h-56 space-y-2 overflow-y-auto pr-1"
@@ -494,6 +600,16 @@ export function LearningContextSection() {
       {sentState && run ? (
         <LearningStateView state={sentState} status="sent" runId={run.runId} />
       ) : null}
+      {context.preview?.recall ? (
+        <RecallPreview
+          recall={context.preview.recall}
+          status="prepared"
+          onRevoke={(sourceRef) => void revokeRecallSource(sourceRef)}
+          revokingRef={revokingRef}
+          revokeError={revokeError}
+        />
+      ) : null}
+      {sentRecall ? <RecallPreview recall={sentRecall} status="sent" /> : null}
         </div>
       ) : null}
     </section>

@@ -50,9 +50,9 @@ from app.services.agent.recall_vocabulary import (
 from app.storage import (
     get_readonly_connection,
     goal_objective_repository,
+    repositories as storage_repositories,
     study_thread_repository,
 )
-from app.storage import repositories as storage_repositories
 
 
 def text_value(value: object) -> str | None:
@@ -214,13 +214,21 @@ class RecallRow:
 
 
 def read_rows(
-    context: LearningContext, scope: RecallScope, *, db_path: Path | str
+    context: LearningContext,
+    scope: RecallScope,
+    *,
+    db_path: Path | str,
+    granted_refs: frozenset[str] = frozenset(),
+    revoked_refs: frozenset[str] = frozenset(),
 ) -> list[RecallRow]:
     """Every row this run is allowed to *look at*, from the tables that own it.
 
-    Deliberately narrow: the run's own document and unit, its own thread, and the
-    objective lineage its goal proves. Nothing enumerates "all threads" or "all
-    documents", which is why a cross-document record cannot even be counted (R6).
+    Deliberately narrow: the run's own document and unit, its own thread, the
+    objective lineage its goal proves, plus the exact source refs the user
+    explicitly granted for this scope. Nothing enumerates "all threads" or
+    "all documents", which is why an ungranted cross-document record cannot
+    even be counted (R6). Revoked refs are filtered out before admission, as if
+    the user disabled that source; the original row stays with its owner.
     """
 
     rows: list[RecallRow] = []
@@ -233,7 +241,19 @@ def read_rows(
             rows.extend(_lineage_thread_rows(conn, scope, seen=scope.study_thread_id))
         if scope.document_id:
             rows.extend(_review_task_rows(conn, scope, db_path=db_path))
-    return rows
+        seen = {f"{row.domain}:{row.id}" for row in rows}
+        extra = sorted(
+            ref
+            for ref in granted_refs
+            if ref not in revoked_refs and ref not in seen
+        )
+        if extra:
+            rows.extend(_granted_rows(conn, extra))
+    return [
+        row
+        for row in rows
+        if f"{row.domain}:{row.id}" not in revoked_refs
+    ]
 
 
 def _unit_row(conn: sqlite3.Connection, unit_id: str, document_id: str):
@@ -561,6 +581,206 @@ def _thread_row(
 
 
 
+def source_ref_exists(
+    domain: str, identifier: str, *, db_path: Path | str
+) -> bool:
+    """Whether one grantable source row exists, read-only through its owner."""
+
+    with closing(get_readonly_connection(db_path)) as conn:
+        if domain == DOMAIN_WEAKNESS:
+            return storage_repositories.get_weakness_item(conn, identifier) is not None
+        if domain == DOMAIN_ATTEMPT:
+            return storage_repositories.get_answer_attempt(conn, identifier) is not None
+        if domain == DOMAIN_REVIEW_TASK:
+            return storage_repositories.get_review_task(conn, identifier) is not None
+        if domain == DOMAIN_THREAD:
+            return study_thread_repository.get_thread(conn, identifier) is not None
+    return False
+
+
+def _granted_rows(
+    conn: sqlite3.Connection, refs: list[str]
+) -> list[RecallRow]:
+    """Project only the exact rows the user granted for this run scope."""
+
+    result: list[RecallRow] = []
+    for ref in refs:
+        domain, separator, identifier = ref.partition(":")
+        if not separator or not domain or not identifier:
+            continue
+        row = _granted_row(conn, domain, identifier)
+        if row is not None:
+            result.append(row)
+    return result
+
+
+def _granted_row(
+    conn: sqlite3.Connection, domain: str, identifier: str
+) -> RecallRow | None:
+    if domain == DOMAIN_WEAKNESS:
+        row = storage_repositories.get_weakness_item(conn, identifier)
+        if row is None:
+            return None
+        document_id = str(row["document_id"])
+        unit_id = str(row["learning_unit_id"])
+        state, revision = _unit_state(conn, unit_id, document_id)
+        unit = _unit_row(conn, unit_id, document_id)
+        question_id = str(row["question_id"] or "")
+        question = (
+            storage_repositories.get_question(conn, question_id)
+            if question_id
+            else None
+        )
+        raw_concept = text_value(row["concept"]) or ""
+        raw_missing = text_value(row["missing_point"]) or ""
+        points, _ = display_verdict_texts(
+            question, missing_points=[raw_missing], error_reason=row["error_reason"]
+        )
+        missing = (points[0] if points else "") or raw_missing
+        concept = raw_concept or missing
+        unit_title = "" if unit is None else str(unit["title"] or "")
+        summary = (
+            f"《{unit_title}》里「{clip_text(concept, 80)}」此前有一次作答没答到："
+            f"{clip_text(missing, 100)}"
+        )
+        return RecallRow(
+            kind=KIND_SAME_MATERIAL_EVIDENCE,
+            domain=DOMAIN_WEAKNESS,
+            id=str(row["id"]),
+            scope={
+                "documentId": document_id,
+                "learningUnitId": unit_id,
+                "contentRevisionId": revision,
+                "unfinished": False,
+            },
+            occurred_on=text_value(row["created_at"]),
+            summary=clip_text(summary, MAX_THREAD_QUOTE_CHARS),
+            owner=OWNER_WEAKNESS,
+            source_state=state,
+        )
+    if domain == DOMAIN_ATTEMPT:
+        attempt = storage_repositories.get_answer_attempt(conn, identifier)
+        if attempt is None:
+            return None
+        question = storage_repositories.get_question(conn, str(attempt["question_id"]))
+        if question is None:
+            return None
+        unit_id = str(question["learning_unit_id"])
+        unit = storage_repositories.get_learning_unit(conn, unit_id)
+        if unit is None:
+            return None
+        document_id = str(unit["document_id"])
+        state, revision = _unit_state(conn, unit_id, document_id)
+        unit_title = str(unit["title"] or "")
+        return RecallRow(
+            kind=KIND_SAME_MATERIAL_EVIDENCE,
+            domain=DOMAIN_ATTEMPT,
+            id=str(attempt["id"]),
+            scope={
+                "documentId": document_id,
+                "learningUnitId": unit_id,
+                "contentRevisionId": revision,
+                "unfinished": False,
+            },
+            occurred_on=text_value(attempt["created_at"]),
+            summary=clip_text(
+                f"《{unit_title}》中的一道题此前作答结果为 {attempt['result']}，"
+                "原文没有发送。",
+                MAX_THREAD_QUOTE_CHARS,
+            ),
+            owner=OWNER_ATTEMPT,
+            source_state=state,
+        )
+    if domain == DOMAIN_REVIEW_TASK:
+        task = storage_repositories.get_review_task(conn, identifier)
+        if task is None or str(task["status"]) == review_task_service.VALIDATED:
+            return None
+        document_id = str(task["document_id"])
+        unit_id = str(task["learning_unit_id"])
+        state, revision = _unit_state(conn, unit_id, document_id)
+        unit = _unit_row(conn, unit_id, document_id)
+        question = storage_repositories.get_question(conn, str(task["question_id"]))
+        objective_version_id = (
+            None if question is None else text_value(question["objective_version_id"])
+        )
+        objective_id: str | None = None
+        family: str | None = None
+        if objective_version_id is not None:
+            version = goal_objective_repository.get_objective_version(
+                conn, objective_version_id
+            )
+            if version is not None:
+                objective_id = str(version["objective_id"])
+                family = str(version["construct_family"])
+        unit_title = "" if unit is None else str(unit["title"] or "")
+        return RecallRow(
+            kind=KIND_PENDING_ACTION,
+            domain=DOMAIN_REVIEW_TASK,
+            id=str(task["id"]),
+            scope={
+                "documentId": document_id,
+                "learningUnitId": unit_id,
+                "contentRevisionId": revision,
+                "objectiveId": objective_id,
+                "objectiveVersionId": objective_version_id,
+                "unfinished": True,
+            },
+            occurred_on=text_value(task["created_at"]),
+            summary=clip_text(
+                f"《{unit_title}》还有一条未完成的复习动作"
+                f"（{task['status']}），此前没有做完。",
+                MAX_THREAD_QUOTE_CHARS,
+            ),
+            owner=OWNER_REVIEW_TASK,
+            construct_family=family,
+            source_state=state,
+        )
+    if domain == DOMAIN_THREAD:
+        row = study_thread_repository.get_thread(conn, identifier)
+        if row is None:
+            return None
+        next_action = text_value(row["next_action"])
+        if next_action is None:
+            return None
+        source = decode_source_json(row["source_json"])
+        if source and source.get("documentId") and source.get("learningUnitId"):
+            state, revision = _unit_state(
+                conn, str(source["learningUnitId"]), str(source["documentId"])
+            )
+        else:
+            state, revision = SOURCE_STATE_READY, None
+        objective_version_id = text_value(row["objective_version_id"])
+        version = (
+            None
+            if objective_version_id is None
+            else goal_objective_repository.get_objective_version(
+                conn, objective_version_id
+            )
+        )
+        return _thread_row(
+            thread_id=str(row["id"]),
+            scope={
+                "documentId": None if not source else source.get("documentId"),
+                "learningUnitId": None if not source else source.get("learningUnitId"),
+                "contentRevisionId": revision,
+                "objectiveId": (
+                    None if version is None else str(version["objective_id"])
+                ),
+                "objectiveVersionId": objective_version_id,
+                "studyThreadId": str(row["id"]),
+                "unfinished": True,
+            },
+            next_action=next_action,
+            occurred_on=text_value(row["updated_at"]),
+            state=state,
+            construct_family=(
+                None if version is None else str(version["construct_family"])
+            ),
+            version_no=None if version is None else int_value(version["version_no"]),
+        )
+    return None
+
+
 __all__ = [
     "RecallRow",
     "RecallScope",
@@ -569,5 +789,6 @@ __all__ = [
     "int_value",
     "read_rows",
     "scope_from_context",
+    "source_ref_exists",
     "text_value",
 ]
