@@ -79,8 +79,6 @@ def _resolve_goal(
     db_path: Path | str | None, goal_id: str | None, today: date
 ) -> tuple[dict[str, Any] | None, list[str]]:
     if goal_id is not None:
-        # A missing goal_id is the goal owner's 404, never a known selection:
-        # the sibling goals/release routes answer missing resources the same way.
         goal = goal_intent_service.get_goal(goal_id, db_path=db_path)
         return _goal_summary(goal, today, source="requested_goal"), []
     listing = goal_intent_service.list_goals(db_path=db_path)
