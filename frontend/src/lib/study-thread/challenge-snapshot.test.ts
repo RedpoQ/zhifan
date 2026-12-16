@@ -204,6 +204,46 @@ describe('captureChallengeSnapshot (submit receipt)', () => {
   })
 })
 
+describe('challengeFacts 提示三态', () => {
+  it('明确未记录与未知都不声称完全独立通过', () => {
+    const judged = {
+      result: 'correct',
+      source: 'app_judged',
+      reason: null,
+      capabilityStatus: 'verified',
+    }
+    const notRecorded = snapshotFromSaved(
+      saved({
+        hintUsed: false,
+        hintState: {
+          state: 'not_recorded',
+          source: 'challenge',
+          scope: { kind: 'challenge_submission' },
+        },
+        formalJudgement: judged,
+      }),
+    )!
+    const recordedFacts = challengeFacts(notRecorded)
+    expect(recordedFacts.hintStatus).toBe('本次未记录使用提示')
+    expect(recordedFacts.judgement).toBe('本次通过（应用内未记录提示）')
+
+    const unknown = snapshotFromSaved(
+      saved({
+        hintUsed: null,
+        hintState: {
+          state: 'unknown',
+          source: 'challenge',
+          scope: { kind: 'challenge_submission' },
+        },
+        formalJudgement: judged,
+      }),
+    )!
+    const unknownFacts = challengeFacts(unknown)
+    expect(unknownFacts.hintStatus).toBe('提示状态未知（旧记录未保存提示字段）')
+    expect(unknownFacts.judgement).toBe('本次通过（提示状态未知）')
+  })
+})
+
 describe('isModelFeedback', () => {
   it('rejects user-reported commentary and commentary on another answer', () => {
     const submission: ChallengeSubmission = {

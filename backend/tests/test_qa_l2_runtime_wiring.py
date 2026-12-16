@@ -2,12 +2,15 @@
 
 from pathlib import Path
 
+from app.services.agent.openui_catalog import (
+    SKILL_ID as CATALOG_SKILL_ID,
+    render_openui_catalog_v2_guidance,
+)
 from app.services.agent.prompt import (
+    PROCEDURE_DIRECTORY_HEADER,
     PRODUCT_PERSONA,
-    STRUCTURED_TEACHING_GUIDANCE,
     build_prompt,
     build_teaching_contract,
-    render_openui_catalog_v2_guidance,
 )
 from app.services.agent.runtime_assembly import (
     CONVERGENCE_DISABLED_MODULES,
@@ -16,8 +19,8 @@ from app.services.agent.runtime_assembly import (
 )
 from app.services.agent.tools import build_default_catalog
 from app.storage import init_database
-from tests.support.dsh_capture import patch_snapshots, prompt_frames
 from tests.support import runtime_fixtures as fx
+from tests.support.dsh_capture import patch_snapshots, prompt_frames
 
 INPUT = fx.INPUT
 _snapshot = fx.snapshot
@@ -47,7 +50,7 @@ def test_dsh_user_turn_excludes_the_trusted_teaching_contract(tmp_path: Path) ->
     sent_prompt = blocks[0]["text"]
 
     expected = _expected_request(record, config, catalog)
-    contract = build_teaching_contract(expected)
+    contract = build_teaching_contract()
     data_prompt = build_prompt(expected)
     assert sent_prompt == data_prompt
     assert contract not in sent_prompt
@@ -75,9 +78,8 @@ def test_static_dsh_patch_only_supplies_the_product_persona(tmp_path: Path) -> N
     assert "\n".join(body) == PRODUCT_PERSONA
 
     for fragment in (
-        "Mode (guided)",
-        "Skill (learning-diagnosis)",
-        STRUCTURED_TEACHING_GUIDANCE.splitlines()[0],
+        PROCEDURE_DIRECTORY_HEADER.splitlines()[0],
+        f"`{CATALOG_SKILL_ID}`",
         render_openui_catalog_v2_guidance().splitlines()[0],
     ):
         assert fragment not in PRODUCT_PERSONA

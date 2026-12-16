@@ -6,9 +6,11 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import time
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from typing import Protocol, runtime_checkable
 
@@ -199,6 +201,7 @@ class DeepSeekClient:
         stream: bool | None = None,
         response_format: str | None = None,
         conversation_id: str | None = None,
+        on_settled: Callable[..., None] | None = None,
     ) -> None:
         if not api_key or not api_key.strip():
             raise LLMConfigurationError("DeepSeek API Key 不能为空。")
@@ -224,6 +227,7 @@ class DeepSeekClient:
         #: What the provider said about its last reply (model ids, finish reason,
         #: usage); ``None`` before an attempt runs or after one fails to reply.
         self.last_response_metadata: dict | None = None
+        self._on_settled: Callable[..., None] | None = on_settled
 
     # ------------------------------------------------------------------
     # answer_with_context
@@ -253,7 +257,7 @@ class DeepSeekClient:
         started_at = datetime.now(UTC)
         started = time.monotonic()
         try:
-            return self._attempt(question=question, context=context, budget=budget)
+            result = self._attempt(question=question, context=context, budget=budget)
         except LLMClientError as exc:
             metadata = self.last_response_metadata or {}
             model_call_record.record_failure(
@@ -270,7 +274,31 @@ class DeepSeekClient:
                 usage=metadata.get("tokenUsage"),
                 http_status=getattr(exc, "http_status", None),
             )
+            self._notify_settled(budget, started_at, "error")
             raise
+        except Exception:
+            self._notify_settled(budget, started_at, "error")
+            raise
+        self._notify_settled(budget, started_at, "ok")
+        return result
+
+    def _notify_settled(
+        self, budget: Budget, started_at: datetime, status: str
+    ) -> None:
+        """Report one settled attempt; accounting never breaks the model call."""
+
+        if self._on_settled is None:
+            return
+        metadata = self.last_response_metadata
+        usage = metadata.get("tokenUsage") if isinstance(metadata, dict) else None
+        with contextlib.suppress(Exception):
+            self._on_settled(
+                action=budget.action,
+                usage=usage if isinstance(usage, Mapping) else None,
+                started_at=started_at,
+                ended_at=datetime.now(UTC),
+                status=status,
+            )
 
     def _attempt(
         self,

@@ -2,15 +2,15 @@
 
 What this file proves, and what it does **not**:
 
-* the v2 component/prop table the model is told about is byte-derived from
-  ``backend/app/services/agent/prompt.py``, and it is compared here against the
-  real frontend whitelist ``frontend/src/lib/workspace/openui/catalog.ts`` — add
-  a component or rename a prop on one side and this test fails;
-* the v1 guidance section is still delivered verbatim before the v2 section (it
-  is #130's job to align its property names, so this file must not rewrite it);
-* the v2 section is actually appended to the system prompt the native runtime
-  sends (captured at the HTTP boundary in ``test_agent_native_runtime.py``), and
-  the rule "纯定义辨析不要硬画图" is part of that text;
+* the v2 component/prop table the model is told about lives in
+  ``backend/app/services/agent/openui_catalog.py`` — the single on-demand
+  document, not the L0 prefix (#758) — and it is compared here against the real
+  frontend whitelist ``frontend/src/lib/workspace/openui/catalog.ts``: add a
+  component or rename a prop on one side and this test fails;
+* the catalog is a **document**, published into the run's skill directory so the
+  model loads it as a tool result when it writes a card, and the L0 prefix names
+  it in one directory line without carrying the spec;
+* the rule "纯定义辨析不要硬画图" is part of that document;
 * the runtime never reads ``.agents/skills/**`` from disk: the desktop package
   ships only ``backend/``, and the DSH convergence patch disables its skill /
   instruction loaders. Nothing here claims a real model follows the prompt —
@@ -21,17 +21,17 @@ from __future__ import annotations
 
 import json
 import re
-import types
 from pathlib import Path
 
-from app.services.agent import prompt as prompt_module
-from app.services.agent.prompt import (
+from app.services.agent import openui_catalog, prompt as prompt_module
+from app.services.agent.openui_catalog import (
     OPENUI_CATALOG_V2_COMPONENTS,
     OPENUI_CATALOG_V2_RULES,
-    STRUCTURED_TEACHING_GUIDANCE,
-    build_system_prompt,
+    SKILL_ID,
+    publish,
     render_openui_catalog_v2_guidance,
 )
+from app.services.agent.prompt import build_system_prompt
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CATALOG_TS = REPO_ROOT / "frontend" / "src" / "lib" / "workspace" / "openui" / "catalog.ts"
@@ -139,13 +139,19 @@ def test_v2_component_and_prop_tables_match_the_frontend_whitelist() -> None:
         )
 
 
-def test_v1_section_is_kept_before_the_v2_section() -> None:
-    # #130 负责对齐 v1 段的属性名；这里只保证引入点是“追加”，不是“重写”。
-    assert STRUCTURED_TEACHING_GUIDANCE.startswith("输出与交互工作区要求：")
-    assert "artifact_create" in STRUCTURED_TEACHING_GUIDANCE
+def test_the_catalog_document_is_published_where_the_model_loads_it(tmp_path: Path) -> None:
+    """按需加载的入口是 skill 工具：文档必须落到这次 run 的私有 skill 目录里。"""
+
+    skill_id = publish(tmp_path)
+    assert skill_id == SKILL_ID
+    document = (tmp_path / f"{SKILL_ID}.md").read_text(encoding="utf-8")
+    assert document.startswith(f"---\nname: {SKILL_ID}\n")
+    assert openui_catalog.SKILL_SUMMARY in document
     guidance = render_openui_catalog_v2_guidance()
+    assert guidance in document
     assert guidance.index("Catalog v2") >= 0
     assert "bindSliderId" in guidance
+    assert (tmp_path.stat().st_mode & 0o077) == 0
 
 
 def test_v2_guidance_contains_the_no_forced_diagram_rule() -> None:
@@ -168,13 +174,22 @@ def test_v2_component_table_is_json_serializable_and_bounded() -> None:
     assert len(guidance) < 8000
 
 
-def test_system_prompt_appends_the_v2_section_for_the_native_runtime() -> None:
-    request = types.SimpleNamespace(context={}, user_input="教我二分查找")
-    system = build_system_prompt(request)  # type: ignore[arg-type]
+def test_the_system_prefix_names_the_catalog_and_carries_none_of_it() -> None:
+    """#758：v1 段删除，v2 只留目录行——前缀不再为“可能画卡”付费。"""
 
-    assert render_openui_catalog_v2_guidance() in system
-    assert system.index(STRUCTURED_TEACHING_GUIDANCE) < system.index("Catalog v2")
-    assert "artifact_create" in system
+    system = build_system_prompt()
+    guidance = render_openui_catalog_v2_guidance()
+
+    assert guidance not in system
+    for component in OPENUI_CATALOG_V2_COMPONENTS:
+        assert f"`{component}` (" not in system, component
+    assert "bindSliderId" not in system
+    assert "输出与交互工作区要求" not in system
+    assert "Catalog v2" not in system
+    assert "artifact_create" not in system
+    assert f"`{SKILL_ID}`" in system
+    assert "中央工作区" in system
+    assert f"`{SKILL_ID}`" not in build_system_prompt(include_artifacts=False)
 
 
 def test_runtime_never_reads_skill_files_from_disk() -> None:

@@ -22,11 +22,14 @@ from pydantic import BaseModel, Field
 
 from app.api.objectives import INVALID_OBJECTIVE
 from app.models.schemas import CreateObjectiveRequest
-from app.services import study_thread_challenge as challenge
-from app.services import study_thread_challenge_projection as challenge_projection
-from app.services import study_thread_objective
-from app.services import study_thread_practice_pack as practice_pack
-from app.services import study_thread_service as service
+from app.services import (
+    study_thread_challenge as challenge,
+    study_thread_challenge_projection as challenge_projection,
+    study_thread_objective,
+    study_thread_practice_pack as practice_pack,
+    study_thread_service as service,
+    study_thread_source_recovery as source_recovery,
+)
 
 router = APIRouter(tags=["study-threads"])
 
@@ -144,7 +147,7 @@ class SubmitPracticePackItemRequest(BaseModel):
     selectedKey: str | None = Field(default=None, max_length=MAX_ID)
     selectedKeys: list[str] | None = Field(default=None, max_length=64)
     text: str | None = Field(default=None, max_length=MAX_ANSWER)
-    hintUsed: bool = False
+    hintUsed: bool | None = None
 
 
 def _call(fn, *args, **kwargs) -> Any:
@@ -206,6 +209,11 @@ def get_study_thread(
         thread_id,
         checkpoint_limit=checkpoint_limit,
     )
+
+
+@router.get("/study-threads/{thread_id}/source-recovery")
+def get_study_thread_source_recovery(thread_id: str):
+    return _call(source_recovery.read_source_recovery, thread_id)
 
 
 @router.patch("/study-threads/{thread_id}")

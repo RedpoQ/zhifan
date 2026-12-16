@@ -49,7 +49,7 @@ class ObservationRequest(BaseModel):
     dedupeKey: str = Field(min_length=1, max_length=200)
     occurredAt: str | None = Field(default=None, max_length=64)
     observedRevision: str | None = Field(default=None, max_length=200)
-    hintUsed: bool = False
+    hintUsed: bool | None = None
     body: str = ""
     details: dict[str, Any] = Field(default_factory=dict)
     supersedesId: str | None = Field(default=None, max_length=200)

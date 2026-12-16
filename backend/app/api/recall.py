@@ -4,6 +4,7 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
+from app.models.answer_submission import SubmissionAction
 from app.services import recall_service as service
 from app.services.answer_service import InvalidObservationSubmission
 from app.storage import database
@@ -25,7 +26,7 @@ class DueRecallSnapshot(DueRecallRequest):
 
 class RecallAnswerRequest(KeyRequest):
     answer: str = ''
-    action: Literal['answer', 'skip'] = 'answer'
+    action: SubmissionAction = 'answer'
     reviewTaskId: str | None = None
     dueReview: DueRecallSnapshot | None = None
 

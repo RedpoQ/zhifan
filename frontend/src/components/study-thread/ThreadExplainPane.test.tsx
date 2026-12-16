@@ -273,6 +273,26 @@ describe('ThreadExplainPane 内容状态（#189）', () => {
     expect(screen.getByText('未绑定资料，讲解基于一般知识，不是来自你的资料。')).toBeInTheDocument()
   })
 
+  it('讲解正文渲染加粗与行内代码，且 summary 与首个降级块同文时只显示一次', async () => {
+    const summary = '**一句话定义**：DNS 把 `www.example.com` 翻译成 IP。'
+    const response = explainerResponse(summary)
+    response.artifact.document.fallbackBlocks = [
+      { kind: 'markdown', text: `  ${summary}  ` },
+      { kind: 'text', text: '另一段要点。' },
+    ]
+    getExplanationMock.mockResolvedValue(response)
+
+    renderPane()
+
+    const bold = await screen.findByText('一句话定义')
+    expect(bold.tagName).toBe('STRONG')
+    const code = screen.getByText('www.example.com')
+    expect(code.tagName).toBe('CODE')
+    expect(document.body.textContent).not.toContain('**')
+    expect((document.body.textContent ?? '').split('一句话定义')).toHaveLength(2)
+    expect(await screen.findByText('另一段要点。')).toBeInTheDocument()
+  })
+
   it('旧版本写入的占位讲解仍可读，并如实标出来源', async () => {
     const legacy = explainerResponse('旧版占位讲解正文')
     legacy.provenance = 'deterministic_fallback'
@@ -295,6 +315,56 @@ describe('ThreadExplainPane 内容状态（#189）', () => {
 
     expect(await screen.findByText('正式讲解')).toBeInTheDocument()
     expect(screen.queryByTestId('explainer-legacy-fallback')).not.toBeInTheDocument()
+  })
+})
+
+describe('交互讲解 iframe 头部去重（#788）', () => {
+  const INTERACTIVE_HTML = `<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<style>.explainer{}</style>
+</head>
+<body>
+<div class="explainer">
+<h1 id="title"></h1>
+<p class="summary" id="summary"></p>
+<button type="button" id="snapshot">记录当前步骤到笔记</button>
+</div>
+<script type="application/json" id="explainer-data">{"shape":"mechanism"}</script>
+</body>
+</html>`
+
+  it('iframe 的 srcDoc 隐藏模板头部，外层 Markdown 摘要仍只有一份', async () => {
+    const summary = '**说明**：这条线程没有绑定任何资料，用 `www.example.com` 演示。\n\n第二段。'
+    const response = explainerResponse(summary)
+    response.complexity = 'interactive'
+    response.artifact.document.complexity = 'interactive'
+    response.artifact.document.html = INTERACTIVE_HTML
+    response.artifact.document.fallbackBlocks = [
+      { kind: 'markdown', text: summary },
+      { kind: 'steps', text: '1. 查缓存\n2. 问递归服务器' },
+    ]
+    getExplanationMock.mockResolvedValue(response)
+
+    renderPane()
+
+    const bold = await screen.findByText('说明')
+    expect(bold.tagName).toBe('STRONG')
+    expect(screen.getByText('www.example.com').tagName).toBe('CODE')
+    const frame = document.querySelector('iframe') as HTMLIFrameElement
+    expect(frame.getAttribute('sandbox')).toBe('allow-scripts')
+    const srcDoc = frame.getAttribute('srcdoc') ?? ''
+    const rule = '.explainer > h1,.explainer > .summary{display:none}'
+    expect(srcDoc.indexOf(rule)).toBeGreaterThanOrEqual(0)
+    expect(srcDoc.indexOf(rule)).toBeLessThan(srcDoc.indexOf('</head>'))
+    expect(srcDoc).toContain('id="snapshot"')
+    expect(srcDoc).toContain('id="explainer-data"')
+    // 外层标题与摘要都保留，且同文的首个降级块没有重复显示。
+    expect(screen.getByRole('heading', { name: '本节精讲' })).toBeInTheDocument()
+    expect((document.body.textContent ?? '').split('说明').length).toBe(2)
+    expect(screen.getByText('查缓存')).toBeInTheDocument()
+    expect(document.body.textContent ?? '').not.toContain('**')
   })
 })
 

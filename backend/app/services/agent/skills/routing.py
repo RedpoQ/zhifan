@@ -27,8 +27,12 @@ SIGNAL_MARKERS: Mapping[str, tuple[str, ...]] = {
         "考我", "测我", "测一下", "检查我", "出题", "练习一下", "让我试", "quiz me", "test me",
     ),
     "learner_wants_understanding": (
-        "为什么", "怎么理解", "解释", "讲清", "原理", "区别在哪", "看不懂", "什么意思",
-        "explain", "why does",
+        "为什么", "怎么理解", "解释", "讲解", "讲一下", "讲给我", "讲清", "原理",
+        "区别在哪", "看不懂", "什么意思", "explain", "why does",
+    ),
+    "learner_stuck_on_first_step": (
+        "不知道从哪开始", "不知道从哪下手", "不知道第一步",
+        "从哪开始", "怎么开始", "不会开始", "不知道如何开始", "第一步是什么",
     ),
     "learner_self_reports_doubt": (
         "不确定", "没把握", "拿不准", "我猜", "我全靠猜", "不知道对不对",
@@ -135,6 +139,8 @@ def _select(mode: str, signals: frozenset[str], facts: Mapping[str, object],
         return pick("retrieval-practice", "existing_evidence_allows_check")
     if "learner_wants_understanding" in signals:
         return pick("guided-explanation", "learner_requested_explanation")
+    if "learner_stuck_on_first_step" in signals:
+        return pick("guided-explanation", "learner_needs_first_step_demo")
     if "no_reliable_evidence" in signals or not signals:
         return pick("learning-diagnosis", "no_reliable_evidence_for_this_target")
     return None, ["insufficient_signal"]

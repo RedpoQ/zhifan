@@ -45,9 +45,11 @@ from fastapi.testclient import TestClient
 
 from app.api import agent as agent_api
 from app.services import secret_store
-from app.services.agent import dsh_runtime as dsh_runtime_module
-from app.services.agent import runtime_assembly as runtime_assembly_module
-from app.services.agent import wiring
+from app.services.agent import (
+    dsh_runtime as dsh_runtime_module,
+    runtime_assembly as runtime_assembly_module,
+    wiring,
+)
 from app.services.agent.dsh_runtime import DshRuntime, DshRuntimeConfig
 from app.services.agent.learning_profile import (
     PLUGIN_ID,
@@ -632,7 +634,7 @@ def test_dsh_start_uses_prepared_patch_and_child_only_env(
     patch = patch_args[1]
     persona = patch_args[2].read_text(encoding="utf-8")
     assert "personaPrefix: |-" in persona
-    assert "Mode (guided)" in persona
+    assert "教学方式由你每轮自行判断" in persona
     assert "artifact_create" not in persona
     assert patch.is_file()
     assert SECRET not in " ".join(process.args), "argv must never carry the secret"

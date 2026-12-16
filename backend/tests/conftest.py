@@ -37,6 +37,8 @@ from __future__ import annotations
 
 import importlib
 import os
+import sqlite3
+import tempfile
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
@@ -57,6 +59,80 @@ _REAL_DATA_ROOT = _REAL_REPO_ROOT / "data"
 _REAL_CONFIG_ROOT = Path(config_dir.CONFIG_DIR)
 _DATA_BASELINE = fingerprint(_REAL_DATA_ROOT)
 _CONFIG_BASELINE = fingerprint(_REAL_CONFIG_ROOT)
+
+_ORIGINAL_INIT_DATABASE = database.init_database
+_TEMPLATE_DB: Path | None = None
+_REAL_MIGRATION_MODULES = frozenset(
+    {
+        "test_answer_attempt_idempotency",
+        "test_backup_offline",
+        "test_backup_service",
+        "test_database_wal_conversion",
+        "test_document_recovery",
+        "test_external_record_source_fields",
+        "test_fsrs_persistence_upgrade",
+        "test_goal_completion_confirmations",
+        "test_note_external_sources",
+    }
+)
+_REAL_MIGRATIONS = False
+
+
+def pytest_runtest_setup(item) -> None:
+    global _REAL_MIGRATIONS
+    module = Path(str(getattr(item, "path", getattr(item, "fspath", "")))).stem
+    _REAL_MIGRATIONS = (
+        item.get_closest_marker("real_migrations") is not None
+        or module in _REAL_MIGRATION_MODULES
+    )
+
+
+def _init_database_from_template(db_path=None, *args, **kwargs):
+    """Build the schema once per session, then copy it for each test.
+
+    ``init_database`` replays the baseline DDL and all 38 migrations every time it
+    is called, and 158 test modules call it once per case. A case that only needs
+    a usable database pays that ~80ms again every time, which is about a third of
+    the whole backend run.
+
+    The copy goes through SQLite's backup API rather than ``shutil.copyfile``: a
+    database written in WAL mode leaves its newest pages in the ``-wal`` sidecar,
+    and copying only the main file produces a file SQLite reports as malformed.
+
+    A case marked ``real_migrations`` keeps the real path: replaying migrations
+    is exactly what it asserts, so a copy would make it pass for the wrong reason. The replacement is bound at import, not inside a fixture: a test
+    module does ``from app.storage import init_database`` while it is being
+    imported, which is before any fixture runs, so patching later left every
+    module holding the original function and changed nothing.
+    """
+    global _TEMPLATE_DB
+    current = os.environ.get("PYTEST_CURRENT_TEST", "").lower()
+    if _REAL_MIGRATIONS or db_path is None or "migration" in current or "layer_propert" in current:
+        return _ORIGINAL_INIT_DATABASE(db_path, *args, **kwargs)
+    target = Path(db_path)
+    if target.exists():
+        return _ORIGINAL_INIT_DATABASE(db_path, *args, **kwargs)
+    if _TEMPLATE_DB is None or not _TEMPLATE_DB.exists():
+        template_root = Path(database.get_default_data_dir())
+        template_root.mkdir(parents=True, exist_ok=True)
+        scratch_root = Path(tempfile.mkdtemp(dir=template_root))
+        template = scratch_root / "template.sqlite3"
+        _ORIGINAL_INIT_DATABASE(template)
+        _TEMPLATE_DB = template
+    target.parent.mkdir(parents=True, exist_ok=True)
+    database.ensure_storage_dirs(database.infer_data_dir_from_db_path(target))
+    source = sqlite3.connect(f"file:{_TEMPLATE_DB}?mode=ro", uri=True)
+    copy = sqlite3.connect(str(target))
+    try:
+        source.backup(copy)
+    finally:
+        copy.close()
+        source.close()
+    return target
+
+database.init_database = _init_database_from_template
+_storage_module = importlib.import_module("app.storage")
+_storage_module.init_database = _init_database_from_template
 
 @pytest.fixture(scope="session", autouse=True)
 def test_data_isolation():

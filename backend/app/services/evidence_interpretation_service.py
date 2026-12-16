@@ -15,6 +15,13 @@ from app.services.retrieval_contract import (
 from app.storage.database import get_readonly_connection
 
 
+NON_PERFORMANCE_REASON = {
+    "skip": "non_performance_skip",
+    "self_report": "non_performance_self_report",
+    "unknown_declared": "non_performance_unknown_declared",
+}
+
+
 def _json(value: Any, expected: type) -> Any:
     try:
         parsed = json.loads(value)
@@ -57,7 +64,7 @@ def interpret_attempt(*, objective: dict | None, question: dict, attempt: dict) 
         context and type(context.get("formatVersion")) is int and context["formatVersion"] == 2
         and context.get("legacyReconstruction") is False
     ) else "unknown"
-    if not isinstance(kind, str) or kind not in {"performance", "skip", "self_report"}:
+    if not isinstance(kind, str) or kind not in {"performance", *NON_PERFORMANCE_REASON}:
         kind = "unknown"
     output = {
         "attemptId": attempt["id"], "objectiveVersionId": target_id,
@@ -160,7 +167,7 @@ def interpret_attempt(*, objective: dict | None, question: dict, attempt: dict) 
     if context.get("instrumentSnapshotId") != snapshot["id"]:
         return stop("observation_snapshot_identity_inconsistent")
     if kind != "performance":
-        return stop({"skip": "non_performance_skip", "self_report": "non_performance_self_report"}.get(kind, "observation_unknown"))
+        return stop(NON_PERFORMANCE_REASON.get(kind, "observation_unknown"))
     raw = context.get("rawSubmission")
     if not isinstance(raw, dict):
         return stop("raw_submission_missing")

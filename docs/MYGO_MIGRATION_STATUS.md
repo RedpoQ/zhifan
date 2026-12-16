@@ -111,7 +111,7 @@ Windows 真机上一轮完整验证 **27/27 通过、`host_exit 0`**；业务验
 4. **NSIS 安装包仍然只装壳**：它的 `P` 证据在 `5a908c1f` 上重做（装/启动/关闭/卸载 exit 0），但装完的目录里没有后端与 DSH；完整分发件是便携包（上一节已通过）。这沿用 Tauri 时代的分发形态（`bundle.resources` 为空）。
 5. **`.portable-python` 只有单元测试**：`worker.findPython` 顺序被 2 个测试钉住，但便携包端到端未跑。
 6. **M8 对照未做**：Tauri 已删除，事后只能与历史数据比，结论要标清来源。
-7. **Linux 桌面运行时 `BLOCKED`**：本机无 GTK 4.14 / WebKitGTK 6.0；用户裁决 v1 只做 Windows。
+7. **Linux 桌面运行时（历史记录 `BLOCKED`，现状已变化）**：迁移当时本机无 GTK 4.14 / WebKitGTK 6.0，记录为 `BLOCKED`，用户裁决 v1 只做 Windows 发布。当前 Omarchy 已装 GTK4 4.24.2 / `webkitgtk-6.0` 2.54.3，`go tool mygo doctor` 通过，本机原生 `go tool mygo dev` 开发窗口与 `mygo-automation` 可用（`docs/DEVELOPMENT_ENVIRONMENT.md`、`desktop/README.md`）；Windows 发布与既有 Windows 验收记录不变。
 
 ## 门禁与回退
 

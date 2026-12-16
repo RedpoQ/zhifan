@@ -28,7 +28,10 @@ import pytest
 
 from app.services.agent import prompt as prompt_module
 from app.services.agent.prompt import PRODUCT_PERSONA, build_prompt, build_system_prompt
-from app.services.agent.runtime_adapter import RuntimeConfigSnapshot, RuntimeStartRequest
+from app.services.agent.runtime_adapter import (
+    RuntimeConfigSnapshot,
+    RuntimeStartRequest,
+)
 from app.services.agent.teaching import TeachingMode, TeachingSkill
 
 SECTION_TEACHING_CONTRACT = getattr(prompt_module, "SECTION_TEACHING_CONTRACT", None)
@@ -53,6 +56,13 @@ SKIP_REASON = (
 
 MODE = TeachingMode.GUIDED
 SKILL = TeachingSkill.LEARNING_DIAGNOSIS
+
+_MOVE_KEYS = {
+    "讲解：": "Explanation",
+    "诊断：": "Diagnosis",
+    "追问与费曼：": "Elicitation",
+    "练习：": "Practice",
+}
 
 
 def default_request(*, mode: TeachingMode = MODE, skill: TeachingSkill = SKILL) -> RuntimeStartRequest:
@@ -84,8 +94,8 @@ def teaching_contract_text(request: RuntimeStartRequest) -> str:
     """
 
     if BUILD_TEACHING_CONTRACT is not None:
-        return BUILD_TEACHING_CONTRACT(request)
-    native = build_system_prompt(request)
+        return BUILD_TEACHING_CONTRACT()
+    native = build_system_prompt()
     assert native.startswith(PRODUCT_PERSONA)
     return native[len(PRODUCT_PERSONA):].lstrip("\n")
 
@@ -93,7 +103,7 @@ def teaching_contract_text(request: RuntimeStartRequest) -> str:
 def parity_report(request: RuntimeStartRequest) -> dict:
     """One report, two verdicts: 'is the contract identical in both channels?'"""
 
-    native = build_system_prompt(request)
+    native = build_system_prompt()
     contract = teaching_contract_text(request)
     report: dict = {
         "supportsUserTurnTeaching": SUPPORTS_USER_TURN_TEACHING,
@@ -107,10 +117,11 @@ def parity_report(request: RuntimeStartRequest) -> dict:
 
     checks["nativeHasPersona"] = native.startswith(PRODUCT_PERSONA)
     checks["nativeContainsContract"] = contract in native
-    checks["contractHasMode"] = f"Mode ({MODE.value})" in contract
-    checks["contractHasSkill"] = f"Skill ({SKILL.value})" in contract
-    checks["contractHasStructuredGuidance"] = "输出与交互工作区要求" in contract
-    checks["contractHasOpenUICatalog"] = "交互卡 Catalog v2" in contract
+    for move in ("讲解：", "诊断：", "追问与费曼：", "练习："):
+        checks[f"contractHas{_MOVE_KEYS[move]}"] = move in contract
+    checks["contractHasProcedureDirectory"] = "- `retrieval-practice`" in contract
+    checks["contractExcludesSkillBodies"] = "Ask for unaided recall" not in contract
+    checks["contractExcludesCatalogSpec"] = "交互卡 Catalog v2" not in contract
     for name, value in checks.items():
         if not value:
             failures.append(f"{name} is False")
@@ -147,9 +158,10 @@ def parity_report(request: RuntimeStartRequest) -> dict:
 
 def test_native_system_prompt_carries_the_teaching_contract() -> None:
     report = parity_report(default_request())
-    for name in ("nativeHasPersona", "nativeContainsContract", "contractHasMode",
-                 "contractHasSkill", "contractHasStructuredGuidance",
-                 "contractHasOpenUICatalog"):
+    for name in ("nativeHasPersona", "nativeContainsContract", "contractHasExplanation",
+                 "contractHasDiagnosis", "contractHasElicitation", "contractHasPractice",
+                 "contractHasProcedureDirectory", "contractExcludesSkillBodies",
+                 "contractExcludesCatalogSpec"):
         assert report["checks"][name] is True, name
     assert report["contractChars"] > 500
 
@@ -174,7 +186,7 @@ def test_contract_composer_is_the_single_owner_when_present() -> None:
 
     request = default_request()
     contract = teaching_contract_text(request)
-    native = build_system_prompt(request)
+    native = build_system_prompt()
 
     if BUILD_TEACHING_CONTRACT is None:
         assert contract in native
@@ -182,7 +194,7 @@ def test_contract_composer_is_the_single_owner_when_present() -> None:
         assert native == f"{PRODUCT_PERSONA}\n\n{contract}"
         # The artifact-card guidance is an append, never a second teaching copy.
         if "include_artifacts" in inspect.signature(BUILD_TEACHING_CONTRACT).parameters:
-            without_artifacts = BUILD_TEACHING_CONTRACT(request, include_artifacts=False)
+            without_artifacts = BUILD_TEACHING_CONTRACT(include_artifacts=False)
             assert without_artifacts == contract or contract.startswith(without_artifacts)
 
     # The data turn never repeats trusted text, in either protocol.
@@ -202,9 +214,9 @@ def test_contract_composer_is_the_single_owner_when_present() -> None:
                  in inspect.signature(build_system_prompt).parameters)
     if not trustable:  # pragma: no cover - intermediate build without the flag
         pytest.skip("此版本没有 include_artifacts 开关，无法分离可信层")
-    patch = render_patch(build_system_prompt(request, include_artifacts=False))
+    patch = render_patch(build_system_prompt(include_artifacts=False))
     body = "\n".join(line[6:] for line in patch.splitlines() if line.startswith("      "))
-    expected = BUILD_TEACHING_CONTRACT(request, include_artifacts=False)
+    expected = BUILD_TEACHING_CONTRACT(include_artifacts=False)
     assert PRODUCT_PERSONA in body
     assert expected in body
     # The card guidance stays out of the trusted overlay: it is a capability, not

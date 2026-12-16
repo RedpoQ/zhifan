@@ -8,6 +8,7 @@ import { useAgentThreadScope } from '@/components/layout/use-agent-thread-scope'
 import { ToolActionPanel } from '@/components/layout/AgentToolActions'
 import { Button } from '@/components/ui/button'
 import { Icon } from '@/components/ui/icon'
+import { MarkdownText } from '@/components/ui/markdown-text'
 import {
   agentSession,
   isFinishedMessage,
@@ -44,7 +45,14 @@ function MessageBubble({
       className="space-y-1"
     >
       <p className="text-xs text-[var(--secondary)]">{isAssistant ? '知返' : '我'}</p>
-      <p className="whitespace-pre-wrap leading-6 text-[var(--ink)]">{message.content}</p>
+      {isAssistant ? (
+        <MarkdownText
+          className="space-y-2 break-words text-sm leading-6 text-[var(--ink)]"
+          text={message.content}
+        />
+      ) : (
+        <p className="whitespace-pre-wrap leading-6 text-[var(--ink)]">{message.content}</p>
+      )}
       {label ? (
         <p data-testid="agent-message-incomplete" className="text-xs text-[var(--secondary)]">
           {label}：这条回复没有完整生成，内容仅供参考。
@@ -375,9 +383,16 @@ export function AgentTranscript({ focusToken }: { focusToken: number }) {
             />
           ) : null}
           {!transcriptHasRun && (reply || REPLY_PENDING_STATES.has(snapshot.state)) ? (
-            <p className="whitespace-pre-wrap leading-6 text-[var(--ink)]" data-testid="agent-reply">
-              {reply || '正在等待教练回复…'}
-            </p>
+            <div className="min-w-0 text-[var(--ink)]" data-testid="agent-reply">
+              {reply ? (
+                <MarkdownText
+                  className="space-y-2 break-words text-sm leading-6 text-[var(--ink)]"
+                  text={reply}
+                />
+              ) : (
+                <p className="leading-6">正在等待教练回复…</p>
+              )}
+            </div>
           ) : null}
           {snapshot.run?.errorMessage ? (
             <p data-testid="agent-run-error" className="text-xs leading-5 text-[var(--secondary)]">

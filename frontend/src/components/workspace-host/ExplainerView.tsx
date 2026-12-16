@@ -20,10 +20,12 @@
 
 import { useEffect, useState } from 'react'
 
+import { MarkdownText } from '@/components/ui/markdown-text'
 import type { TabRendererProps } from '@/components/workspace-host/registry'
 import { getArtifact } from '@/lib/clients/artifacts'
 import {
   decodeExplainerArtifact,
+  interactiveFrameSrcDoc,
   isDeterministicFallback,
   LEGACY_FALLBACK_NOTICE,
   type ExplainerArtifact,
@@ -163,18 +165,18 @@ export function ExplainerView({ content, reportTitle }: TabRendererProps) {
         <iframe
           title={artifact.title}
           sandbox="allow-scripts"
-          srcDoc={artifact.html}
+          srcDoc={interactiveFrameSrcDoc(artifact.html)}
           className="mt-3 h-[720px] min-h-[720px] w-full rounded-card border border-[var(--border)] bg-[var(--panel-bg)]"
           data-testid="explainer-view-frame"
         />
       ) : null}
 
       {artifact.summaryMarkdown ? (
-        <div
-          data-testid="explainer-view-summary"
-          className="mt-3 whitespace-pre-wrap text-sm leading-relaxed text-[var(--ink)]"
-        >
-          {artifact.summaryMarkdown}
+        <div data-testid="explainer-view-summary" className="mt-3">
+          <MarkdownText
+            className="space-y-2 break-words text-sm leading-relaxed text-[var(--ink)]"
+            text={artifact.summaryMarkdown}
+          />
         </div>
       ) : null}
 
@@ -184,7 +186,12 @@ export function ExplainerView({ content, reportTitle }: TabRendererProps) {
           className="mt-3 space-y-1.5 text-sm leading-relaxed text-[var(--ink)]"
         >
           {artifact.fallbackBlocks.map((block, index) => (
-            <li key={`${block.kind}#${index}`}>{block.text}</li>
+            <li key={`${block.kind}#${index}`}>
+              <MarkdownText
+                className="space-y-1 break-words text-sm leading-relaxed text-[var(--ink)]"
+                text={block.text}
+              />
+            </li>
           ))}
         </ul>
       ) : null}

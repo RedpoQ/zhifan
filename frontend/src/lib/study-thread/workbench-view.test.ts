@@ -31,7 +31,7 @@ beforeEach(() => {
 describe('workbench view store（视图顺序与快捷键的唯一所有者）', () => {
   it('三个视图按 1/2/3 编号，可见标题带序号', () => {
     expect(WORKBENCH_VIEWS.map((spec) => viewTitle(spec))).toEqual([
-      '1. 建模理解',
+      '1. 讲解',
       '2. 巩固测验',
       '3. 坑点笔记',
     ])

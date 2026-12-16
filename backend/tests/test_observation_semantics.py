@@ -162,7 +162,7 @@ def test_performance_and_safe_metadata():
     assert body['result'] == 'correct'
     assert body['observation']['performanceResult'] == 'correct'
     assert body['observation']['criterionApplicable'] is True
-    assert set(body['observation']) == {'observationKind', 'instrumentSnapshotId', 'criterionApplicable', 'scorerRan', 'performanceResult', 'provenance', 'legacyReconstruction'}
+    assert set(body['observation']) == {'observationKind', 'instrumentSnapshotId', 'criterionApplicable', 'scorerRan', 'performanceResult', 'provenance', 'legacyReconstruction', 'hintState'}
     assert 'rubric' not in body['evaluation'] and 'expectedAnswers' not in body['evaluation']
 
 
@@ -233,6 +233,75 @@ def test_skip_unanswered_question_does_not_create_weakness():
     assert body['weaknessItemId'] is None
     with database.get_connection(database.get_default_database_path()) as conn:
         assert conn.execute('SELECT COUNT(*) FROM weakness_items').fetchone()[0] == 0
+
+
+def _counts():
+    with database.get_connection(database.get_default_database_path()) as conn:
+        return {
+            table: conn.execute(f'SELECT COUNT(*) FROM {table}').fetchone()[0]
+            for table in ('weakness_items', 'fsrs_cards', 'fsrs_review_history',
+                          'release_review_attempts')
+        }
+
+
+def test_declaring_not_knowing_is_a_distinct_honest_observation():
+    """声明不会是一种诚实结果，既不是答题也不是失败，更不冒充掌握。"""
+    _, question = _seed_unanswered_question(suffix='declared')
+    before = _counts()
+    response = client.post(
+        f'/api/questions/{question}/answer', json={'action': 'unknown_declared'}
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body['result'] == 'unknown'
+    assert body['observation']['observationKind'] == 'unknown_declared'
+    assert body['observation']['scorerRan'] is False
+    assert body['observation']['criterionApplicable'] is False
+    assert body['observation']['performanceResult'] is None
+    assert body['weaknessItemId'] is None
+    context = _context(body['attemptId'])
+    assert context['rawSubmission']['action'] == 'unknown_declared'
+    assert context['evaluationCriterion'] == 'not_applicable'
+    assert _counts() == before
+
+
+def test_declared_and_skipped_records_read_with_their_own_activity():
+    """声明不会与跳过各自保留自己的动作与语义，可区分且都不算掌握。"""
+    declarations = {}
+    for suffix, action in (('declared-record', 'unknown_declared'), ('skipped-record', 'skip')):
+        document, question = _seed_unanswered_question(suffix=suffix)
+        attempt = client.post(
+            f'/api/questions/{question}/answer', json={'action': action}
+        ).json()['attemptId']
+        record = client.get(f'/api/documents/{document}/history/{attempt}')
+        assert record.status_code == 200, record.text
+        declarations[action] = record.json()
+    declared, skipped = declarations['unknown_declared'], declarations['skip']
+    assert (declared['activity'], declared['observationKind']) == ('unknown_declared', 'unknown_declared')
+    assert (skipped['activity'], skipped['observationKind']) == ('skip', 'skip')
+    assert declared['observationKind'] != skipped['observationKind']
+    for record in (declared, skipped):
+        assert record['systemEvaluation']['result'] == 'unknown'
+        assert record['systemEvaluation']['scorerRan'] is False
+        assert record['rawAnswer'] == ''
+
+
+def test_declared_action_carries_no_answer_and_its_own_fingerprint():
+    """一条声明不自带回答，并与同一题上的作答/跳过是不同提交。"""
+    _, question = _seed_unanswered_question(suffix='declared-payload')
+    for body in ({'action': 'unknown_declared', 'answer': '文本'},
+                 {'action': 'unknown_declared', 'answerPayload': {'text': ''}}):
+        assert client.post(f'/api/questions/{question}/answer', json=body).status_code == 422
+    key = 'declared-vs-answered'
+    declared = client.post(
+        f'/api/questions/{question}/answer', json={'action': 'unknown_declared', 'idempotencyKey': key}
+    )
+    assert declared.status_code == 200, declared.text
+    answered = client.post(
+        f'/api/questions/{question}/answer', json={'answer': '正确', 'idempotencyKey': key}
+    )
+    assert answered.status_code == 409
+    assert answered.json()['detail']['code'] == 'IDEMPOTENCY_CONFLICT'
 
 
 def test_skip_then_performance_and_old_replay_preserves_current_task():

@@ -17,6 +17,13 @@ of the module:
   an attempt is being made; the verdict names what was missing or extra but does
   not quote which options are correct.
 
+Verdict wording belongs to the question's interaction mode: missing/extra
+sentences describe a multi-select selection, while a single-select question
+(single choice, judgment, evidence tracing) has one correct option and can only
+report ``OPTION_MISMATCH_POINT``. ``CHOICE_VERDICT_TEXTS`` is the closed set of
+sentences this criterion can have stored, so a read projection recognises a
+historical verdict without guessing at prose.
+
 What is *not* here: any mapping from a submission's option *index* back to a
 question key. An index means "the n-th option this client rendered", which the
 server cannot verify; only a selection expressed in the question's own option
@@ -50,14 +57,27 @@ SINGLE_SELECT_TYPES: Final[frozenset[str]] = CLOSED_OPTION_TYPES - {MULTIPLE_CHO
 CRITERION_IDENTITY: Final = "closed_option_set_v1"
 CRITERION_VERSION: Final = 1
 
-#: Verdict texts. They say what this submission did and never quote the correct
-#: options: a failure is "you missed some" / "you added some", not the answer.
 MISSING_ONLY_POINT: Final = "漏选了正确选项中的一部分。"
 MISSING_ONLY_REASON: Final = "所选选项未覆盖全部正确选项。"
 EXTRA_ONLY_POINT: Final = "所选选项中包含不属于正确选项的内容。"
 EXTRA_ONLY_REASON: Final = "所选选项与本题的正确选项集合不一致。"
 MISSING_AND_EXTRA_POINT: Final = "漏选了正确选项，并选了不属于正确选项的内容。"
 MISSING_AND_EXTRA_REASON: Final = "所选选项与本题的正确选项集合不一致。"
+OPTION_MISMATCH_POINT: Final = "选项不匹配。"
+OPTION_MISMATCH_REASON: Final = "选项不匹配。"
+
+CHOICE_VERDICT_TEXTS: Final[frozenset[str]] = frozenset(
+    {
+        MISSING_ONLY_POINT,
+        MISSING_ONLY_REASON,
+        EXTRA_ONLY_POINT,
+        EXTRA_ONLY_REASON,
+        MISSING_AND_EXTRA_POINT,
+        MISSING_AND_EXTRA_REASON,
+        OPTION_MISMATCH_POINT,
+        OPTION_MISMATCH_REASON,
+    }
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -321,7 +341,9 @@ def judge_choice_selection(
     }
     if not missing and not extra:
         return ChoiceVerdict(result="correct", missing_points=(), error_reason="", evaluation=evaluation)
-    if missing and extra:
+    if not criterion.instrument.allows_multiple:
+        point, reason = OPTION_MISMATCH_POINT, OPTION_MISMATCH_REASON
+    elif missing and extra:
         point, reason = MISSING_AND_EXTRA_POINT, MISSING_AND_EXTRA_REASON
     elif missing:
         point, reason = MISSING_ONLY_POINT, MISSING_ONLY_REASON
@@ -332,6 +354,59 @@ def judge_choice_selection(
         missing_points=(point,),
         error_reason=reason,
         evaluation=evaluation,
+    )
+
+
+def _question_interaction_mode(question_row: object | None) -> str | None:
+    if question_row is None:
+        return None
+    try:
+        raw = question_row["type"]
+    except (KeyError, IndexError, TypeError):
+        return None
+    mode = normalize_question_type(str(raw or ""))
+    return mode or None
+
+
+def display_verdict_texts(
+    question_row: object | None,
+    *,
+    missing_points: object = (),
+    error_reason: object = "",
+) -> tuple[tuple[str, ...], str]:
+    """Read-time wording a coach may see for a stored verdict, never written back.
+
+    Historical single-choice and judgment rows stored the multi-select sentence
+    ("漏选了..."), so quoting the Attempt or WeaknessItem verbatim would tell the
+    coach a rule the question never had. Those stored rows stay frozen; only this
+    view is corrected. A multi-select record keeps its own missing/extra wording.
+    When the question row is gone or unreadable and the stored text is one of the
+    criterion's own sentences, the evidence cannot settle the mode, so the only
+    claim left is ``OPTION_MISMATCH_POINT``/``OPTION_MISMATCH_REASON``.
+    """
+
+    if isinstance(missing_points, str):
+        points = [missing_points.strip()] if missing_points.strip() else []
+    else:
+        points = []
+        for item in missing_points or ():
+            if item is None:
+                continue
+            text = str(item).strip()
+            if text:
+                points.append(text)
+    reason = str(error_reason or "").strip()
+    if not points and not reason:
+        return (), ""
+    mode = _question_interaction_mode(question_row)
+    if mode is not None and mode not in CLOSED_OPTION_TYPES:
+        return tuple(points), reason
+    if not any(text in CHOICE_VERDICT_TEXTS for text in (*points, reason)):
+        return tuple(points), reason
+    if mode == MULTIPLE_CHOICE:
+        return tuple(points), reason
+    return ((OPTION_MISMATCH_POINT,) if points else ()), (
+        OPTION_MISMATCH_REASON if reason else ""
     )
 
 

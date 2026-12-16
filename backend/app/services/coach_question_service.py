@@ -65,12 +65,26 @@ COACH_QUESTION_TYPES = (
 COACH_QUESTION_GENERATION_PATH = "coach_card_v1"
 
 
+class CoachQuestionRefused(ValueError):
+    """A coach question this owner refused, naming the argument at fault.
+
+    ``field`` is the *card argument* the caller has to change (``referencePoints``,
+    ``options``, ...), so the tool layer can report the path the model sent
+    (``practiceQuestion.referencePoints``) instead of leaving it to guess which
+    part of a nested object was wrong (#762). The message stays the domain's own.
+    """
+
+    def __init__(self, message: str, *, field: str) -> None:
+        super().__init__(message)
+        self.field = field
+
+
 def create_coach_question_in_connection(
     conn: sqlite3.Connection,
     *,
     question_type: str,
     stem: str,
-    learning_unit_id: str,
+    learning_unit_id: str | None,
     content_revision_id: str | None = None,
     options: list[dict[str, str]] | None = None,
     correct_keys: list[str] | None = None,
@@ -97,9 +111,10 @@ def create_coach_question_in_connection(
     GeneratedQuestion, save_questions_in_connection = _question_owner()
     normalized_type = normalize_question_type(question_type)
     if normalized_type not in COACH_QUESTION_TYPES:
-        raise ValueError(
+        raise CoachQuestionRefused(
             "coach questions must be a closed-option practice question or an "
-            "open discussion prompt"
+            "open discussion prompt",
+            field="type",
         )
     declared_options = list(options or [])
     declared_keys = list(correct_keys or [])
@@ -107,12 +122,16 @@ def create_coach_question_in_connection(
     open_discussion = normalized_type == OPEN_DISCUSSION
     if open_discussion:
         if not reference:
-            raise ValueError("an open discussion question needs its reference points")
+            raise CoachQuestionRefused(
+                "an open discussion question needs its reference points",
+                field="referencePoints",
+            )
         answer = reference
     else:
         if len(declared_options) < 2 or not declared_keys:
-            raise ValueError(
-                "a practice question needs declared options and the correct keys"
+            raise CoachQuestionRefused(
+                "a practice question needs declared options and the correct keys",
+                field="options",
             )
         texts = {
             str(option.get("key") or "").strip(): str(option.get("text") or "").strip()
@@ -120,7 +139,9 @@ def create_coach_question_in_connection(
         }
         missing = [key for key in declared_keys if not texts.get(key)]
         if missing:
-            raise ValueError("every correct key must name a declared option")
+            raise CoachQuestionRefused(
+                "every correct key must name a declared option", field="correctKeys"
+            )
         answer = "\n".join(texts[key] for key in declared_keys)
 
     question = GeneratedQuestion(
@@ -150,7 +171,8 @@ def create_coach_question_in_connection(
         from app.services.answer_service import is_locally_judgeable_question
 
         if not is_locally_judgeable_question(stored):
-            raise ValueError(
-                "the coach question has no criterion, so it could never be judged"
+            raise CoachQuestionRefused(
+                "the coach question has no criterion, so it could never be judged",
+                field="options",
             )
     return stored

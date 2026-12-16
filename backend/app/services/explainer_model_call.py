@@ -17,7 +17,13 @@ from collections.abc import Callable, Mapping
 from typing import Any
 
 from app.services import model_budget
-from app.services.llm_client import LLMClientError, LLMRequestError, LLMResponseError
+from app.services.agent.provider_failures import call_failure
+from app.services.llm_client import (
+    LLMClientError,
+    LLMRequestError,
+    LLMResponseError,
+    LLMTimeoutError,
+)
 
 
 class ProviderFailure(Exception):
@@ -26,6 +32,20 @@ class ProviderFailure(Exception):
     def __init__(self, cause: BaseException) -> None:
         super().__init__(str(cause))
         self.cause = cause
+
+
+def failure(cause: BaseException) -> tuple[str, str, int]:
+    """``(code, message, status)`` for an explainer call that failed.
+
+    A request-stage failure is named by its cause (a refused key is not an
+    outage); anything else keeps the sentence the explainer already reported,
+    because a reply that arrived and could not be parsed is not a provider
+    problem (#712).
+    """
+
+    if isinstance(cause, LLMRequestError):
+        return call_failure(cause, timed_out=isinstance(cause, LLMTimeoutError))
+    return ("PROVIDER_REQUEST_FAILED", "AI Provider 请求失败。", 502)
 
 
 def reply_note(client: Any) -> str:

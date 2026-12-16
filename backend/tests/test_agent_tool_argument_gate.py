@@ -42,6 +42,17 @@ from app.services.agent.tools.spec import (
 #: "legal calls still work" cannot be forgotten.
 VALID_ARGUMENTS: dict[str, dict[str, object]] = {
     "activity.record_external": {"verbatim": "读了 45 分钟", "occurredAt": "2026-11-04"},
+    "attempt.detail": {"attemptId": "attempt-1"},
+    "attempt.search": {
+        "since": "2026-01-01T00:00:00+00:00",
+        "until": "2026-01-02T00:00:00+00:00",
+        "keyword": "二分",
+        "threadId": "thread-1",
+        "documentId": "doc-1",
+        "learningUnitId": "unit-1",
+        "limit": 10,
+        "offset": 0,
+    },
     "artifact.create": {
         "title": "二分查找",
         "blocks": [{"id": "el_1", "component": "hint", "props": {"summary": "s"}}],
@@ -113,13 +124,13 @@ def _refusal(spec: ToolSpec, arguments: Mapping[str, object]) -> ArgumentRefusal
     assert error.code == "MODEL_CAPABILITY_UNSUPPORTED"
     # No fabricated domain code: nothing in the domain refused this call.
     assert "domainCode" not in detail
-    assert detail["nextStep"].strip()
+    assert detail["fix"].strip()
     assert detail["message"] in str(error)
     return ArgumentRefusal(
-        argument=str(detail["argument"]),
-        rule=str(detail["rule"]),
+        field=str(detail["field"]),
         message=str(detail["message"]),
-        next_step=str(detail["nextStep"]),
+        fix=str(detail["fix"]),
+        rule=str(detail["rule"]),
     )
 
 
@@ -158,7 +169,7 @@ def test_a_tool_that_takes_no_argument_refuses_every_key() -> None:
         validate_tool_arguments(spec, {})
         refusal = _refusal(spec, {"queueId": "q"})
         assert refusal.rule == "additionalProperties"
-        assert refusal.argument == "queueId"
+        assert refusal.field == "queueId"
 
 
 # ---------------------------------------------------------------------------
@@ -283,10 +294,10 @@ def test_a_declared_constraint_is_refused_with_the_field_at_fault(
 ) -> None:
     catalog = build_default_catalog()
     refusal = _refusal(_spec(catalog, tool), arguments)
-    assert (refusal.argument, refusal.rule) == (field, rule)
+    assert (refusal.field, refusal.rule) == (field, rule)
     # The model reads the message and the next step, so both must name the field.
     assert field.split(".")[-1].split("[")[0] in refusal.message
-    assert field in refusal.next_step
+    assert field in refusal.fix
 
 
 def test_a_boolean_is_not_an_integer() -> None:
@@ -294,13 +305,13 @@ def test_a_boolean_is_not_an_integer() -> None:
 
     catalog = build_default_catalog()
     refusal = _refusal(_spec(catalog, "document.search"), {"query": "x", "topK": True})
-    assert (refusal.argument, refusal.rule) == ("topK", "type")
+    assert (refusal.field, refusal.rule) == ("topK", "type")
 
 
 def test_only_the_first_violation_is_reported() -> None:
     catalog = build_default_catalog()
     refusal = _refusal(_spec(catalog, "document.search"), {"query": 5, "topK": 1000})
-    assert refusal.argument == "query"
+    assert refusal.field == "query"
 
 
 # ---------------------------------------------------------------------------

@@ -136,6 +136,80 @@ def test_localized_frontend_change_selects_companion_test(tmp_path: Path) -> Non
     assert values["run_backend"] == "false"
 
 
+def test_contract_identifier_change_selects_tests_outside_the_component(
+    tmp_path: Path,
+) -> None:
+    root, base = _repo(
+        tmp_path,
+        {
+            "frontend/src/components/NotePane.tsx": (
+                "export function NotePane() {\n"
+                "  return <button data-testid=\"old-save\">save</button>\n"
+                "}\n"
+            ),
+            "frontend/src/components/NotePane.test.tsx": "import { NotePane } from './NotePane'\n",
+            "frontend/src/pages/OldSave.test.tsx": "const saveId = 'old-save'\n",
+            "frontend/src/pages/NewSave.test.tsx": "const saveId = 'new-save'\n",
+            "frontend/src/pages/Unrelated.test.tsx": "const other = 'unrelated'\n",
+        },
+    )
+    _change(
+        root,
+        "frontend/src/components/NotePane.tsx",
+        (
+            "export function NotePane() {\n"
+            "  return <button data-testid=\"new-save\">save</button>\n"
+            "}\n"
+        ),
+    )
+
+    result, values = _plan(root, base)
+
+    assert result.returncode == 0, result.stderr
+    assert values["frontend_scope"] == "targeted"
+    assert _tests(values, "frontend_tests") == [
+        "src/components/NotePane.test.tsx",
+        "src/pages/NewSave.test.tsx",
+        "src/pages/OldSave.test.tsx",
+    ]
+
+
+def test_aria_label_and_export_change_select_shared_tests(tmp_path: Path) -> None:
+    root, base = _repo(
+        tmp_path,
+        {
+            "frontend/src/components/SearchBox.tsx": (
+                "export function OldSearchBox() {\n"
+                "  return <input aria-label=\"old search\" />\n"
+                "}\n"
+            ),
+            "frontend/src/components/SearchBox.test.tsx": "import { OldSearchBox } from './SearchBox'\n",
+            "frontend/src/pages/Header.test.tsx": "const label = 'new search'\n",
+            "frontend/src/pages/Nav.test.tsx": "const exported = OldSearchBox\n",
+            "frontend/src/pages/Unrelated.test.tsx": "const other = 'unrelated'\n",
+        },
+    )
+    _change(
+        root,
+        "frontend/src/components/SearchBox.tsx",
+        (
+            "export function NewSearchBox() {\n"
+            "  return <input aria-label=\"new search\" />\n"
+            "}\n"
+        ),
+    )
+
+    result, values = _plan(root, base)
+
+    assert result.returncode == 0, result.stderr
+    assert values["frontend_scope"] == "targeted"
+    assert _tests(values, "frontend_tests") == [
+        "src/components/SearchBox.test.tsx",
+        "src/pages/Header.test.tsx",
+        "src/pages/Nav.test.tsx",
+    ]
+
+
 def test_shared_frontend_change_escalates_to_full_frontend_gate(tmp_path: Path) -> None:
     root, base = _repo(
         tmp_path,
@@ -491,7 +565,16 @@ def test_packaging_script_change_falls_back_to_full_tier_two(tmp_path: Path) -> 
 # scripts/ change that affects the build or the runtime may cost more.
 VALIDATION_TOOL_SELECTIONS = {
     "scripts/check_verify_skill.py": ["tests/test_verify_skill_check.py"],
+    "scripts/drive": [
+        "tests/test_drive_feature_entries.py",
+        "tests/test_drive_preview_and_errors.py",
+    ],
+    "scripts/drive.py": [
+        "tests/test_drive_feature_entries.py",
+        "tests/test_drive_preview_and_errors.py",
+    ],
     "scripts/check_docs_links.py": ["tests/test_docs_links_check.py"],
+    "scripts/check_new_python_comments.py": ["tests/test_new_python_comments_check.py"],
     "scripts/plan-verification.py": [
         "tests/test_verification_plan.py",
         "tests/test_verify_script.py",
@@ -580,8 +663,12 @@ def _validation_repo(tmp_path: Path) -> tuple[Path, str]:
             "backend/tests/test_verification_plan.py": "def test_plan():\n    pass\n",
             "backend/tests/test_verify_script.py": "def test_script():\n    pass\n",
             "backend/tests/test_verify_desktop_cua_script.py": "def test_cua():\n    pass\n",
+            "backend/tests/test_verify_windows_page_probe.py": "def test_probe():\n    pass\n",
             "backend/tests/test_verify_skill_check.py": "def test_map():\n    pass\n",
             "backend/tests/test_docs_links_check.py": "def test_links():\n    pass\n",
+            "backend/tests/test_new_python_comments_check.py": "def test_comments():\n    pass\n",
+            "backend/tests/test_drive_feature_entries.py": "def test_entries():\n    pass\n",
+            "backend/tests/test_drive_preview_and_errors.py": "def test_preview():\n    pass\n",
         },
     )
 
@@ -636,7 +723,13 @@ def test_build_and_runtime_script_keeps_the_heavy_path(
 
 
 def test_desktop_scripts_select_the_desktop_gate(tmp_path: Path) -> None:
-    """The host's own scripts are a desktop-build change, not validation tooling."""
+    """The host's own scripts keep the desktop gate and gain the test that reads them.
+
+    `desktop/scripts/verify-windows.ps1` is read as text by
+    `tests/test_verify_windows_page_probe.py`. Keeping `backend_scope=none` for a
+    script-only change is how the page-probe criteria lost their guard (#751): the
+    desktop stage builds the host, which never looks at those strings.
+    """
     root, base = _validation_repo(tmp_path)
     _change(root, "desktop/scripts/smoke-windows.ps1", "Write-Output 'smoke'\n")
 
@@ -644,8 +737,54 @@ def test_desktop_scripts_select_the_desktop_gate(tmp_path: Path) -> None:
 
     assert result.returncode == 0, result.stderr
     assert values["run_desktop"] == "true"
-    assert values["backend_scope"] == "none"
+    assert values["backend_scope"] == "targeted"
+    assert _tests(values, "backend_tests") == ["tests/test_verify_windows_page_probe.py"]
     assert values["frontend_scope"] == "none"
+
+
+def test_the_page_probe_criteria_pin_their_own_regression_test(tmp_path: Path) -> None:
+    """The DOM -> state-word mapping is one Javascript file; editing only it must run its guard."""
+    root, base = _validation_repo(tmp_path)
+    _change(root, "desktop/scripts/page-probe-criteria.js", "const A = 1\n")
+
+    result, values = _plan(root, base)
+
+    assert result.returncode == 0, result.stderr
+    assert values["run_desktop"] == "true"
+    assert _tests(values, "backend_tests") == ["tests/test_verify_windows_page_probe.py"]
+
+
+def test_the_windows_journey_wrapper_pins_its_own_argument_test(tmp_path: Path) -> None:
+    """Editing the wrapper must run the test that reads its argument shape.
+
+    `tests/test_verify_windows_journey_args.py` is the only guard on the journey
+    and switch argv the wrapper builds. A wrapper-only change used to plan
+    `backend_scope=none`, so the guard was never the thing that failed -- the same
+    shape as #751, one file over.
+    """
+    root, base = _validation_repo(tmp_path)
+    _change(root, "desktop/scripts/verify-windows.sh", "echo plan\n")
+
+    result, values = _plan(root, base)
+
+    assert result.returncode == 0, result.stderr
+    assert values["run_desktop"] == "true"
+    assert values["backend_scope"] == "targeted"
+    assert _tests(values, "backend_tests") == ["tests/test_verify_windows_journey_args.py"]
+
+
+def test_a_desktop_change_that_reads_no_backend_test_stays_off_the_backend_job(
+    tmp_path: Path,
+) -> None:
+    """The pin must stay a pin: the Go host asks none of the probe's questions."""
+    root, base = _validation_repo(tmp_path)
+    _change(root, "desktop/main.go", "package main\n")
+
+    result, values = _plan(root, base)
+
+    assert result.returncode == 0, result.stderr
+    assert values["run_desktop"] == "true"
+    assert values["backend_scope"] == "none"
 
 
 def test_documentation_checker_runs_its_own_tests_with_the_doc_gate(tmp_path: Path) -> None:
@@ -865,3 +1004,45 @@ def test_gate_definition_change_still_builds_the_host_when_desktop_changed(
     assert result.returncode == 0, result.stderr
     assert values["fallback"] == "true"
     assert values["run_desktop"] == "true"
+
+def test_deleted_component_contract_identifier_selects_shared_test(tmp_path: Path) -> None:
+    root, base = _repo(
+        tmp_path,
+        {
+            "frontend/src/components/Widget.tsx": (
+                "export function Widget() {\n"
+                "  return <button data-testid=\"widget-save\">save</button>\n"
+                "}\n"
+            ),
+            "frontend/src/pages/Form.test.tsx": "const saveId = 'widget-save'\n",
+        },
+    )
+    (root / "frontend/src/components/Widget.tsx").unlink()
+    _commit(root, "delete Widget component")
+
+    result, values = _plan(root, base)
+
+    assert result.returncode == 0, result.stderr
+    assert values["frontend_scope"] == "targeted"
+    assert _tests(values, "frontend_tests") == ["src/pages/Form.test.tsx"]
+
+
+def test_run_lifecycle_doc_change_pins_its_statechart_test(tmp_path: Path) -> None:
+    root, base = _repo(
+        tmp_path,
+        {
+            "docs/architecture/AGENT_RUN_LIFECYCLE.md": "# 生命周期\n",
+            "backend/tests/test_agent_run_lifecycle_properties.py": (
+                "def test_statechart():\n    pass\n"
+            ),
+        },
+    )
+    _change(root, "docs/architecture/AGENT_RUN_LIFECYCLE.md", "# 生命周期\n\n更新。\n")
+
+    result, values = _plan(root, base)
+
+    assert result.returncode == 0, result.stderr
+    assert values["run_docs"] == "true"
+    assert values["backend_scope"] == "targeted"
+    assert _tests(values, "backend_tests") == ["tests/test_agent_run_lifecycle_properties.py"]
+    assert values["frontend_scope"] == "none"

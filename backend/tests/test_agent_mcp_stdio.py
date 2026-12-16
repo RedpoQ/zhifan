@@ -18,12 +18,19 @@ from app.services import activity_service, goal_intent_service, note_service
 from app.services.agent.action_dispatcher import ActionDispatcher
 from app.services.agent.authorization import AuthorizationService
 from app.services.agent.fake_runtime import FakeRuntime
-from app.services.agent.learning_context import MaterialContext
+from app.services.agent.learning_context import MAX_MATERIAL_CHARS, MaterialContext
 from app.services.agent.learning_profile import McpRunConfig
 from app.services.agent.memory_store import MemoryAgentStore
 from app.services.agent.mcp_stdio import McpStdioServer, exposed_name
 from app.services.agent.policy_snapshot import ToolPolicyReason
 from app.services.agent.run_service import RunNotActive, RunService
+from app.services.document_ingestion import ingest_parsed_document
+from app.services.document_reading import read_learning_unit
+from app.services.document_parsers import parse_markdown
+from app.services.learning_unit_service import (
+    generate_learning_units_for_document,
+    save_learning_units,
+)
 from app.services.agent.tools import (
     ToolCatalog,
     ToolContext,
@@ -34,7 +41,12 @@ from app.services.agent.tools import (
     build_default_catalog,
 )
 from app.storage import database
-from app.storage.repositories import insert_chunks, insert_chunks_fts, insert_document
+from app.storage.repositories import (
+    insert_chunks,
+    insert_chunks_fts,
+    insert_document,
+    insert_learning_unit,
+)
 from tests.agent_support import default_profile
 
 
@@ -225,7 +237,34 @@ def test_handshake_and_policy_filtered_tool_list(tmp_path: Path) -> None:
     }
 
 
-def test_dsh_policy_exposes_only_the_authorized_unit() -> None:
+def test_dsh_policy_exposes_only_the_authorized_unit(tmp_path: Path) -> None:
+    db_path = _empty_db(tmp_path)
+    timestamp = datetime.now(UTC).isoformat(timespec="seconds")
+    with database.get_connection(db_path) as connection:
+        insert_document(
+            connection,
+            id="doc-a",
+            title="Document A",
+            file_name="document-a.md",
+            file_path=str(tmp_path / "missing-document-a.md"),
+            page_count=1,
+            status="ready",
+            created_at=timestamp,
+            updated_at=timestamp,
+        )
+        insert_learning_unit(
+            connection,
+            id="unit-a",
+            document_id="doc-a",
+            title="Unit A",
+            summary="",
+            key_points_json="[]",
+            difficulties_json="[]",
+            source_refs_json="[]",
+            status="active",
+            created_at=timestamp,
+            updated_at=timestamp,
+        )
     catalog = build_default_catalog()
     selected = tuple(spec.name for spec in catalog.all() if spec.risk is ToolRisk.READ)
     with McpHarness(
@@ -233,6 +272,7 @@ def test_dsh_policy_exposes_only_the_authorized_unit() -> None:
         runtime_kind="dsh",
         selected_tools=selected,
         material=material(),
+        db_path=db_path,
     ) as mcp:
         mcp.initialize()
         listed = mcp.call(2, "tools/list")
@@ -245,12 +285,22 @@ def test_dsh_policy_exposes_only_the_authorized_unit() -> None:
             "arguments": {"documentId": "doc-a", "unitId": "unit-a"},
         })
 
-    assert mcp.policy.allowed_tools == frozenset({"document.read_unit"})
-    assert [tool["name"] for tool in listed["result"]["tools"]] == ["document_read_unit"]
+    assert mcp.policy.allowed_tools == frozenset(
+        {"attempt.detail", "attempt.search", "document.read_unit"}
+    )
+    assert [tool["name"] for tool in listed["result"]["tools"]] == [
+        "attempt_detail",
+        "attempt_search",
+        "document_read_unit",
+    ]
     assert wrong["result"]["isError"] is True
     assert wrong["result"]["structuredContent"]["error"]["reason"] == ToolPolicyReason.OUTSIDE_READ_SCOPE.value
+    assert allowed["result"]["isError"] is False
     payload = json.loads(allowed["result"]["content"][0]["text"])
-    assert payload["payload"]["unit"]["excerpt"] == "AUTHORIZED_EXCERPT_A"
+    unit = payload["payload"]["unit"]
+    assert unit["status"] == "UNLOCATABLE"
+    assert unit["segment"] is None
+    assert "AUTHORIZED_EXCERPT_A" not in allowed["result"]["content"][0]["text"]
 
 
 def test_dsh_policy_publishes_only_the_authorized_thread_practice_tool() -> None:
@@ -267,8 +317,12 @@ def test_dsh_policy_publishes_only_the_authorized_thread_practice_tool() -> None
         config = McpRunConfig(Path("unused.sqlite3"), mcp.run_id, mcp.policy, Path("ready.json"))
         restored = McpRunConfig.from_text(config.to_text())
 
-    assert mcp.policy.allowed_tools == frozenset({"study_thread.suggest_practice"})
+    assert mcp.policy.allowed_tools == frozenset(
+        {"attempt.detail", "attempt.search", "study_thread.suggest_practice"}
+    )
     assert [tool["name"] for tool in listed["result"]["tools"]] == [
+        "attempt_detail",
+        "attempt_search",
         "study_thread_suggest_practice",
     ]
     assert restored.policy.authorized_thread_id == "thread-a"
@@ -438,7 +492,7 @@ def test_a_domain_refusal_keeps_its_own_reason(
     assert error["reason"] == reason
     assert error["reason"] != "internal_error"
     assert error["message"] == str(raised)
-    assert error["nextStep"].strip()
+    assert error["fix"].strip()
     if domain_code is None:
         assert "domainCode" not in error
     else:
@@ -481,6 +535,89 @@ def _empty_db(tmp_path: Path) -> Path:
     return path
 
 
+def _seed_segmented_unit(tmp_path: Path) -> tuple[Path, str, str]:
+    data_dir = tmp_path / "data"
+    db_path = data_dir / "index" / "zhifan.sqlite3"
+    database.init_database(db_path)
+    source = "# 分段资料\n\n" + "\n\n".join(
+        f"第{index}段：" + "内容" * 350 for index in range(1, 5)
+    ) + "\n"
+    source_path = tmp_path / "segmented.md"
+    source_path.write_text(source, encoding="utf-8", newline="\n")
+    ingested = ingest_parsed_document(
+        parse_markdown(source_path), source_path, db_path=db_path, data_dir=data_dir
+    )
+    units = generate_learning_units_for_document(ingested.documentId, db_path=db_path)
+    save_learning_units(ingested.documentId, units, db_path=db_path)
+    assert len(units) == 1
+    return db_path, ingested.documentId, units[0].id
+
+
+def test_document_read_unit_returns_segment_two_and_outline_to_the_model_tool_result(
+    tmp_path: Path,
+) -> None:
+    db_path, document_id, unit_id = _seed_segmented_unit(tmp_path)
+    reading = read_learning_unit(document_id, unit_id, db_path=db_path)
+    authorized = replace(
+        material(),
+        document_id=document_id,
+        learning_unit_id=unit_id,
+        content_revision_id=str(reading["contentRevisionId"]),
+        document_title="分段资料",
+        unit_title="分段资料",
+    )
+    catalog = build_default_catalog()
+    with McpHarness(
+        catalog=catalog,
+        runtime_kind="dsh",
+        selected_tools=("document.read_unit",),
+        material=authorized,
+        db_path=db_path,
+    ) as mcp:
+        mcp.initialize()
+        first_frame = mcp.call(
+            2,
+            "tools/call",
+            {
+                "name": "document_read_unit",
+                "arguments": {"documentId": document_id, "unitId": unit_id},
+            },
+        )
+        second_frame = mcp.call(
+            3,
+            "tools/call",
+            {
+                "name": "document_read_unit",
+                "arguments": {
+                    "documentId": document_id,
+                    "unitId": unit_id,
+                    "segment": 2,
+                },
+            },
+        )
+
+    first_result = first_frame["result"]
+    second_result = second_frame["result"]
+    assert first_result["isError"] is False
+    assert second_result["isError"] is False
+    first_text = first_result["content"][0]["text"]
+    second_text = second_result["content"][0]["text"]
+    first_unit = json.loads(first_text)["payload"]["unit"]
+    second_unit = json.loads(second_text)["payload"]["unit"]
+    assert first_unit["segment"]["index"] == 1
+    assert first_unit["nextSegment"] == 2
+    assert len(first_unit["segment"]["text"]) <= MAX_MATERIAL_CHARS
+    assert second_unit["segment"]["index"] == 2
+    assert second_unit["segment"]["charStart"] == first_unit["segment"]["charEnd"]
+    assert second_unit["segment"]["text"] != first_unit["segment"]["text"]
+    assert "第2段：" in second_unit["segment"]["text"]
+    assert second_unit["outline"] == first_unit["outline"]
+    assert len(second_unit["outline"]) == second_unit["segmentCount"]
+    assert second_unit["nextSegment"] == 3
+    assert "第2段：" in second_text
+    assert len(second_unit["segment"]["text"]) <= MAX_MATERIAL_CHARS
+
+
 def test_a_missing_unit_is_reported_as_a_lookup_refusal(tmp_path: Path) -> None:
     """The real ``document.read_unit`` path: an unknown unit is not a crash."""
 
@@ -512,7 +649,9 @@ def test_run_config_round_trip_preserves_policy_and_material(tmp_path: Path) -> 
         config = McpRunConfig(tmp_path / "index.sqlite3", mcp.run_id, mcp.policy, tmp_path / "ready.json")
         restored = McpRunConfig.from_text(config.to_text())
     assert restored.run_id == mcp.run_id
-    assert restored.policy.allowed_tools == frozenset({"document.read_unit"})
+    assert restored.policy.allowed_tools == frozenset(
+        {"attempt.detail", "attempt.search", "document.read_unit"}
+    )
     assert restored.policy.authorized_material == material()
     assert exposed_name("document.read_unit") == "document_read_unit"
 
@@ -590,9 +729,9 @@ def test_an_argument_outside_the_declared_schema_never_reaches_the_handler() -> 
 
     error = _argument_refusal(frame)
     assert calls == 0
-    assert error["argument"] == "value"
+    assert error["field"] == "value"
     assert error["rule"] == "minimum"
-    assert error["nextStep"].strip()
+    assert error["fix"].strip()
 
 
 #: One refusal per constraint class, against the real catalog. ``argument`` is the
@@ -655,10 +794,10 @@ def test_the_declared_schema_refuses_an_invalid_call_with_the_field_at_fault(
         )
 
     error = _argument_refusal(frame)
-    assert error["argument"] == field
+    assert error["field"] == field
     assert error["rule"] == rule
     assert field.split(".")[-1] in error["message"]
-    assert error["nextStep"].strip()
+    assert error["fix"].strip()
 
 
 def test_a_dirty_argument_is_not_reported_as_a_scope_violation() -> None:
@@ -700,7 +839,7 @@ def test_a_dirty_argument_is_not_reported_as_a_scope_violation() -> None:
         )
 
     error = _argument_refusal(dirty)
-    assert error["argument"] == "document_id"
+    assert error["field"] == "document_id"
     other = out_of_scope["result"]["structuredContent"]["error"]
     assert other["reason"] == ToolPolicyReason.OUTSIDE_READ_SCOPE.value
 
@@ -733,8 +872,8 @@ def test_an_out_of_range_top_k_is_refused_instead_of_silently_clamped(
         )
 
     error = _argument_refusal(refused)
-    assert error["argument"] == "topK"
-    assert "20" in error["nextStep"]
+    assert error["field"] == "topK"
+    assert "20" in error["fix"]
     assert accepted["result"]["isError"] is False
     payload = json.loads(accepted["result"]["content"][0]["text"])
     assert payload["payload"]["total"] == 1
@@ -764,7 +903,7 @@ def test_an_unwired_tool_is_validated_then_still_reports_its_missing_slice() -> 
             },
         )
 
-    assert _argument_refusal(invalid)["argument"] == "tasks"
+    assert _argument_refusal(invalid)["field"] == "tasks"
     error = valid["result"]["structuredContent"]["error"]
     assert error["reason"] == ToolPolicyReason.UNAVAILABLE.value
     assert error["dependsOn"] == "W5-03"

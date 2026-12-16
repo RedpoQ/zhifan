@@ -49,6 +49,10 @@ description: 知返桌面（MyGo 宿主 + WebView2）真实应用验证。需要
   （原生 `value` setter + `input`/`change` 事件），点按钮是 `element.click()`。这驱动的是真实的 React 处理器，
   但**不是**操作系统的输入注入；按 Tab 焦点顺序、输入法组合过程不在覆盖范围内。
 - 窗口尺寸/位置的改变用 Win32 `SetWindowPos`（用户拖窗口边缘的等价物），再经 `windows` 读回。
+  Linux 原生 dev 窗口没有这一层，`windows` 的 `bounds`/`contentBounds` 只读；需要改尺寸时用宿主自己的
+  窗口配置或重新启动，不要用 `hyprctl`/`wtype`/`ydotool` 等 OS 注入。
+- Linux 原生 dev 窗口（Omarchy：GTK4 + webkitgtk-6.0）走同一套 `mygo-automation` 的 `eval`/`screenshot`，
+  驱动方式见 §4.3。
 
 ## 2. 先选旅程，再动手
 
@@ -70,20 +74,25 @@ description: 知返桌面（MyGo 宿主 + WebView2）真实应用验证。需要
 | `provider`（单独选择，不在 `all` 中） | 真实 provider 对导入的资料答一个问题：运行时装配完成、provider 被选、答案来自模型；再清掉 provider，同一请求按名字拒绝 | **是** |
 | `practice`（单独选择，不在 `all` 中） | 真模型为单元出一道题包：每道题都带可判定题面 id，脚本挑第一道封闭题作答（简答题排第一是合法题包）并核对题包项 / 作答行 / 题面表是同一个 id；答错得到 `judged=true` 与 `result=wrong`，并进单元 FSRS 复习卡（`due_at` 有值）；清空 provider 后强制重新生成 → 503 `MODEL_NOT_CONFIGURED` 且不新增作答 | **是** |
 | `explainer`（单独选择，不在 `all` 中） | 教材讲解那一段：导入只产可读资料 → 组织教学出单元 → 开单元工作台 → 请求讲解得到 `provenance=model` 的工件（约 17 秒）→ 页面上该讲解状态位到 `ready`；再清空 provider 并强制 `regenerate`，同一请求 503 `MODEL_NOT_CONFIGURED`，且拒绝不写工件 | **是** |
+| `coach`（单独选择，不在 `all` 中） | 对话本身：启动前把**用户真实库只读快照**进舞台（含 `documents` / `wrong_questions`，数据根用后端自己的 `infer_data_dir_from_db_path` 算）→ 页面外壳画出 → app 自报的 provider 集合与 active 和库文件一致 → run 走到 `state=completed` → assistant 那一条 ≥120 字（非占位）→ `agent_runs` 一行、`provider_calls` 一行且绑同一个 `run_id`、`used` 是 app 自报的 active → 第二轮 run 自报 `historyMessages=2` 且那两条逐字是第一问与第一答 → 删掉 active provider 后同一请求按形态如实失败（错误码 + 查库一致 + 无回复 + 无成功的 provider_calls） | **是** |
 
-真调模型的旅程有三个（`provider` / `practice` / `explainer`），它们必须同时给 `-RuntimeFrom`（把打包 `runtime` 目录 junction 进舞台，否则装配一定 `no_runtime`）与 provider 种子：`-SeedConfigFrom`（真用户 `.zhifan` 目录，只复制 config.json / secrets.json / agent-providers）、`-SeedProviderDb` + `-SeedProviderId`（只读搬一行 provider 并设为 active，不搬任何学习数据）；暖启动时用 `-SeedProviderId` 现建库。
+真调模型的旅程有四个（`provider` / `practice` / `explainer` / `coach`），它们必须同时给 `-RuntimeFrom`（把打包 `runtime` 目录 junction 进舞台，否则装配一定 `no_runtime`）与 provider 种子：`-SeedConfigFrom`（真用户 `.zhifan` 目录，只复制 config.json / secrets.json / agent-providers）、`-SeedProviderDb` + `-SeedProviderId`（只读搬一行 provider 并设为 active，不搬任何学习数据）；暖启动时用 `-SeedProviderId` 现建库。
+
+`coach` 额外**必须**给 `-SeedDataFrom <安装版 data/index/zhifan.sqlite3>`：app 的 provider 注册表在**启动时**构建，启动后插进去的行不可见（它会静默继续用旧的那份），所以「启动后往库里塞 provider」测的是一个用户到不了的状态——不给这个参数现在直接抛错，不再有一条报同样检查名的旁路。快照库还必须有 `agent_settings.active_provider_id`。给 `-KeepAllProviders` 保留快照里全部 provider——真实 profile 里有一个死掉的 provider（过期 MiMo key）正是 #695 的现场，它必须可达。
 
 ## 3. 三档产物：先分清你验证的是哪一档
 
 | 档 | 产物 | 怎么来 | 能证明 | 不能证明 |
 | --- | --- | --- | --- | --- |
-| 开发模式 | `go tool mygo dev`（Go 增量重启 + Vite HMR） | `pwsh.exe -File desktop/scripts/dev.ps1` | 前端改动在真实 WebView 里的手感 | 不证明发布路径（devUrl 是 HTTP，资源不内嵌） |
+| 开发模式 | `go tool mygo dev`（Go 增量重启 + Vite HMR） | 纯 Linux：`cd desktop && ZHIFAN_HOST_MODE=dev go tool mygo dev`；WSL：`pwsh.exe -File desktop/scripts/dev.ps1` | 前端改动在真实 WebView 里的手感 | 不证明发布路径（devUrl 是 HTTP，资源不内嵌） |
 | **未打包构建（本 Skill 默认）** | `desktop/build/zhifan-desktop.exe`（`-tags e2e`，交叉编译） | 驱动自己构建 | 与发布包同一个 host 代码路径、同一条 IPC 链路、真实 WebView2 | 不含 `mygo build` 的内嵌资源、安装器与便携 Python |
 | 打包产物 | `mygo build` 的 `-setup-amd64.exe` + 便携目录 | `go tool mygo build`（M6 负责） | 用户实际拿到的东西 | 本 Skill 不跑这一档 |
 
 未打包档的前端来自 `frontend/dist`（`ZHIFAN_DESKTOP_DIST`），后端来自仓库 `backend/` 的私有副本 + `VERSION.json`。
 
 ## 4. 入口与一次运行
+
+**纯 Linux 主机（非 WSL，无 `pwsh.exe`）边界**：`desktop/scripts/verify-windows.sh` 依赖 Windows 侧 PowerShell 7 与 WebView2，在纯 Linux 主机上不可执行。纯 Linux 下可做本机可证项：`cd desktop && go vet ./... && go build ./...`、`GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build` 交叉编译、`scripts/verify.sh`，以及**本机原生 dev 窗口**（`cd desktop && ZHIFAN_HOST_MODE=dev go tool mygo dev`；当前 Omarchy 已装 GTK 4.14+ 与 webkitgtk-6.0，真实窗口可用 `mygo-automation` 驱动，步骤与隔离见 §4.3）。需要 Windows WebView2 内核差异、DPAPI、原生对话框与打包安装器旅程时，明确报告需转交 Windows 环境（Win11 VM / 双系统 Windows / CI），**不要反复尝试调用 `pwsh.exe`**，也不要拿 Linux dev 窗口的结果冒充 Windows 发布路径。
 
 从 WSL（模块与前端在 WSL，窗口在 Windows）：
 
@@ -140,6 +149,34 @@ pwsh -ExecutionPolicy Bypass -File desktop/scripts/verify-windows.ps1 -Journey s
 - 页面里的点击/输入是 DOM 事件，不是 OS 输入注入（原因见 §1）。
 - 不许用测试专用端点、内部 setter 或直接写库制造状态；SQLite 只以 `mode=ro` 读。
 
+### 4.3 Linux 原生 dev 自动化与截图
+
+`go tool mygo dev` 在 Linux 上启动的是真实 MyGo 宿主窗口 + 真实 WebKitGTK 页面，`desktop/automation_e2e.go`
+（`//go:build e2e`）挂的 socket 与 `/tmp/mygo-automation` 客户端同样可用。只用于**开发态 UI 与视觉证据**：
+不证明发布包、内嵌资源或 Windows WebView2 行为。
+
+**隔离（不碰用户正在运行的窗口/端口/数据根）：**
+
+- Vite 用独立端口（例如 `18xxx`）与 `--strictPort`：`bash scripts/frontend-node.sh npm run dev -- --port 18xxx --strictPort`。
+  不占用默认 `5173`（`desktop/mygo.json` 的 `devUrl`）、后端 `8010` 或其它共享端口。
+- 宿主用 `ZHIFAN_HOST_MODE=dev`、`VITE_DEV_URL=http://127.0.0.1:18xxx`、
+  `GOFLAGS="-tags=e2e"`、独立 `MYGO_AUTOMATION=<任务目录>/automation.sock`、
+  独立 `ZHIFAN_IPC_DATA_DIR` 与 `XDG_CACHE_HOME`，并加 `-skip-dev-command -background` 避免再起第二个 Vite：
+  `go tool mygo dev -skip-dev-command -background`（`-skip-dev-command` 与 `VITE_DEV_URL` 见 `desktop/config.go`）。
+- 自动化 session 用独立名字（`MYGO_AUTOMATION_SESSION` 或 `--session`），日志、截图、数据根全部放任务自己的
+  `.logs/` 下；结束时关闭自己起的窗口与 Vite，保留截图与日志。
+
+**驱动与截图：**
+
+1. `windows` 确认只有一个自己起的窗口，记下 `bounds`/`contentBounds`；页面窗口的 `snapshot`/`input`/
+   `click x y` 都是 `unsupported`，一律用 `eval` 读 DOM、用 `.click()` 点控件（长脚本可从 stdin 传入）。
+2. 需要看未保存/隔离的静态 HTML 时，可在页面里 `eval` 临时建一个 `sandbox="allow-scripts"` 的 iframe，
+   把可信模板输出写进 `srcdoc`，或用隔离数据根里的副本数据；不改数据库、不用测试专用端点。
+3. `screenshot` 保存 PNG 到任务 `.logs/`，再用**能实际读图的模型** `read` 这张 PNG，写出观察（元素位置、
+   是否重叠/截断、可见文案）；只读 DOM 文本不算视觉验收。
+4. 自动操作不了的控件（例如只能靠指针拖动的滑块）如实标 `NOT RUN` 并写明未验证，不要声称已操作。
+5. 不新增自动化框架/脚本，不使用 `hyprctl`/`wtype`/`ydotool` 等 OS 输入注入。
+
 ## 5. 证据
 
 `run` 打印 `.logs/verify-desktop/<run-id>/evidence/`。每次运行至少保留：
@@ -182,18 +219,16 @@ tasklist.exe | grep -i zhifan-desktop || echo "no host left"
 
 - **React 面无元素级覆盖**：`snapshot`/`input` 对 page 窗口 `unsupported`（§1 官方原文）。本 Skill 的页面断言全是
   `eval` + 绑定，能力上限就是「脚本能看到、能点到的」。
-- **两处真实缺陷由这条通道发现，尚未修**（都不在本 Issue 的可写范围内，证据在
-  [`docs/DESKTOP_VERIFICATION.md`](../../../docs/DESKTOP_VERIFICATION.md) §13）：
-  1. 页面仍走 HTTP 传输（`frontend/src/lib/transport.ts` 依据 `isDesktopMode`，定义在
-     `frontend/src/lib/desktop-api.ts`），MyGo 窗口里每张卡显示
-     「无法连接本地后端服务」，点「开始学习」不跳转；`Desktop.IpcSend` 本身是通的。
-  2. 诊断日志读写不同源：写 `…\<应用名>\logs\desktop\zhifan-desktop.log`（`desktop/main.go` 的 `diag.Init`），
-     读 `…\<应用名>\logs`（`desktop/service_stubs_desktop.go`），所以设置页报 0 个文件、清除返回 0。
+- **页面传输与诊断日志同源（已修，判据保留）**：`#652` 轮发现的两处缺陷（页面走 HTTP、诊断日志读写不同源）
+  已在随后提交修复，回归判据是 `page-reaches-backend`、`diagnostic-log-binding-reads-it`、
+  `diagnostic-log-clear-removes-it`；历史因果与实测在
+  [`docs/DESKTOP_VERIFICATION.md`](../../../docs/DESKTOP_VERIFICATION.md) §13。不要再把这两条写成当前缺口，除非新证据显示回退。
 - **无 OS 输入**：见 §1 最后两条。输入法、Tab 顺序、真实拖拽（`wheel`/`pointer` 对 page 同样 `unsupported`）不在覆盖内。
 - **无 Provider**：模型讲解、教练回复、AI 出题不跑；`provider_calls` 必须为 0。
 - **打包产物**：安装器、便携 Python、`mygo build` 的内嵌资源不在本 Skill 范围。
-- **无显示服务**：Windows 之外没有可驱动的宿主（Linux 缺少 GTK 4.14 / WebKitGTK 6.0），Linux 上这条通道
-  报 `BLOCKED`，不降级成浏览器验证冒充桌面。
+- **Linux 原生窗口边界**：当前 Omarchy（GTK4 + webkitgtk-6.0）可以真实运行 `go tool mygo dev` 并用
+  `mygo-automation` 做 `eval`/`screenshot`（§4.3）；它只覆盖开发态页面与视觉观察，不覆盖 Windows
+  WebView2、发布路径或 OS 级输入。缺少 GTK4/webkitgtk-6.0 或没有显示服务时报 `BLOCKED`，不降级成浏览器验证冒充桌面。
 - **导入格式**：只验证 Markdown；PDF/DOCX/PPTX `NOT RUN`。
 
 ## 8. Helpers
@@ -202,6 +237,7 @@ tasklist.exe | grep -i zhifan-desktop || echo "no host left"
 | --- | --- |
 | `desktop/scripts/verify-windows.ps1` | 唯一的桌面驱动：构建、舞台、启动、全部旅程（shell / business / acceptance / release / parallel / model）、证据、退出码 |
 | `desktop/scripts/verify-windows.sh` | 从 WSL 调 PowerShell 的包装（找 pwsh、转 Windows 路径、分流参数） |
+| `desktop/scripts/falsify-windows-assertions.ps1` | **改了 `verify-windows.ps1` 的判据（`Test-*`）就必须跑它**：按 AST 取出这些纯函数，喂诚实证据（必须 `true`）与变异证据（必须 `false`）；有判据翻不过来、或判据被改名/删除就 exit 1。不需要舞台、宿主与模型 |
 | `desktop/build/mygo-automation.exe` | 客户端本体（由 `go build github.com/egoist/mygo/plugins/automation/cmd/mygo-automation` 产出） |
 | [`features/driver-mapping.md`](features/driver-mapping.md) | 旧 WebDriver 断言到新 `eval`/绑定断言的逐条对照 |
 | `scripts/verify-desktop-cua.py` | 只打印「已替换」并以退出码 2 结束；保留卡片身份与今日队列两条判定函数（移植复习旅程时复用） |
@@ -222,11 +258,19 @@ tasklist.exe | grep -i zhifan-desktop || echo "no host left"
 ## 10. 报告
 
 每条结论写 `PASS` / `FAIL` / `BLOCKED` / `NOT RUN`，附运行目录、候选 SHA、旅程名、检查清单、未覆盖范围。
-不要用「源码里有」代替「跑过」。桌面特有的缺口必须写明：页面传输未接通、诊断日志读写不同源、
-React 面无元素级覆盖、打包产物与真实模型质量不在本轮。
+不要用「源码里有」代替「跑过」。桌面特有的缺口必须写明：React 面无元素级覆盖、打包产物、
+Linux 原生 dev 窗口不覆盖 Windows WebView2 发布路径、真实模型质量不在本轮。
 
 ## 11. 维护
 
 功能变化后更新对应功能文件与 `checks.json` 的检查名，用 `/maintain-verification-skill` 做周期性核对。
+改了 `verify-windows.ps1` 里的判据（`Test-*` / `Get-ModelRefusalCodes`）之后，**同一次改动里**就跑一遍变异入口，它红了说明判据没在量它声称的事：
+
+```powershell
+pwsh -NoProfile -ExecutionPolicy Bypass -File <repo>\desktop\scripts\falsify-windows-assertions.ps1
+```
+
+它不在 CI 里（CI 没有 PowerShell），所以这是门禁之外**唯一**能证明“这条判据会红”的入口（规则与实测表见 `docs/DESKTOP_VERIFICATION.md` §18.7）。
+
 PR 门禁**不**跑本 Skill：PR 只跑 `docs/TEST_GATE.md` 的定向门禁。桌面旅程是操作者在 Windows 上的动作，
 nightly 跑什么、排除了什么见 `docs/DESKTOP_VERIFICATION.md` §12。

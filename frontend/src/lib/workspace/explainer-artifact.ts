@@ -8,7 +8,7 @@
  * 边界：
  * - 不重新校验后端的 HTML 白名单（`validate_interactive_html` 是服务端事实）；
  *   这里只保证“要不要把它放进 iframe 由字段类型决定”，不做第二套合法性判定；
- * - 不做 markdown / HTML 的二次解析：`summaryMarkdown` 只作为纯文本兜底显示；
+ * - 不做 HTML 的二次解析：`summaryMarkdown` 与 fallback 文本交给只读 Markdown 渲染；
  * - 不推断学习结论。讲解是内容，不是掌握度判定。
  */
 
@@ -73,6 +73,58 @@ function decodeFallbackBlocks(value: unknown): { kind: string; text: string }[] 
 }
 
 /**
+ * 只用于判断两个块是不是同一段话：忽略行内 Markdown 标记、列表前缀与多余
+ * 空白，避免同一段正文因为包装或缩进不同而在两个位置各显示一次。
+ */
+function comparableBlockText(value: string): string {
+  return value
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/\r\n/g, '\n')
+    .split('\n')
+    .map((line) => line.replace(/^\s*(?:[-*+]|\d+[.)])\s+/, '').replace(/[ \t]+/g, ' ').trim())
+    .filter(Boolean)
+    .join('\n')
+    .trim()
+}
+
+/**
+ * 去掉与 `summaryMarkdown` 同文的 fallback 块：后端把 summary 也写进第一个
+ * fallback 块，旧缓存里还可能带不同的 Markdown 包装或缩进；两个视图都先显示
+ * summary 再显示 blocks，不去重就会同一段话出现两次。
+ */
+export function dropSummaryDuplicates<T extends { kind: string; text: string }>(
+  summaryMarkdown: string,
+  blocks: T[],
+): T[] {
+  const summaryKey = comparableBlockText(summaryMarkdown)
+  if (!summaryKey) return blocks
+  return blocks.filter((block) => comparableBlockText(block.text) !== summaryKey)
+}
+
+/** 只隐藏 iframe 内模板自带的标题与摘要，控件、图示、数据节点与脚本保持不变。 */
+const FRAME_HIDE_HEAD_STYLE =
+  '<style data-zhifan-frame-hide-head>.explainer > h1,.explainer > .summary{display:none}</style>'
+
+/**
+ * 生成 iframe 嵌入用的 `srcDoc`。
+ *
+ * 交互讲解模板在 iframe 内渲染一份 `<h1 id="title">` + `<p class="summary" id="summary">`，
+ * 外层同时用 `MarkdownText` 渲染同一份标题与 `summaryMarkdown`（模板里是纯文本，
+ * 会露出字面 Markdown 且压平换行）。标题与摘要的唯一展示位是外层 `MarkdownText`，
+ * 所以这里只对嵌入展示的 HTML 在 `</head>` 前注入一条内联样式隐藏 iframe 头部。
+ *
+ * 这是前端表现层的变换：服务器模板字节、CSP meta、脚本与审计哈希都不变，旧缓存
+ * 与新生成的讲解都走同一条路径。空串或没有 `</head>` 的输入原样返回。
+ */
+export function interactiveFrameSrcDoc(html: string): string {
+  if (!html.trim()) return html
+  const headEnd = html.indexOf('</head>')
+  if (headEnd === -1) return html
+  return `${html.slice(0, headEnd)}${FRAME_HIDE_HEAD_STYLE}${html.slice(headEnd)}`
+}
+
+/**
  * 解码一次 artifact 读取。
  *
  * `static_card` 与 `interactive` 走同一条路径：区别只是有没有 `html`。缺少
@@ -102,7 +154,12 @@ export function decodeExplainerArtifact(raw: unknown): ExplainerDecodeResult {
 
   const html = text(document.html)
   const summaryMarkdown = text(document.summaryMarkdown)
-  const fallbackBlocks = decodeFallbackBlocks(document.fallbackBlocks)
+  // 服务端把 summary 也写进第一个 block，好让 fallbackBlocks 脱离 iframe 也能独立读；
+  // 两个视图都先渲染 summary 再渲染 blocks，原样收下就会同一段话出现两次。
+  const fallbackBlocks = dropSummaryDuplicates(
+    summaryMarkdown,
+    decodeFallbackBlocks(document.fallbackBlocks),
+  )
   if (!html.trim() && !summaryMarkdown.trim() && fallbackBlocks.length === 0) {
     // 三者都没有 = 真的没有内容可显示；不要渲染一个空 iframe 冒充讲解。
     return { ok: false, reason: 'malformed-document', detail: '这次讲解没有可显示的内容' }

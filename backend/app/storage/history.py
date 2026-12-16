@@ -20,6 +20,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal, TypedDict
 
+from app.models.answer_submission import DECLARED_OBSERVATION_KIND
 from app.models.learning_unit_status import UNIT_STATUS_ACTIVE
 
 
@@ -36,24 +37,30 @@ def require_revision(conn: sqlite3.Connection, document_id: str, expected: str) 
         raise SupersededScopeError()
 
 
-def require_unit_in_current_revision(conn: sqlite3.Connection, unit_id: str) -> sqlite3.Row | None:
+def require_unit_in_current_revision(
+    conn: sqlite3.Connection, unit_id: str, *, allow_retained: bool = False
+) -> sqlite3.Row | None:
     row = conn.execute("SELECT * FROM learning_units WHERE id = ?", (unit_id,)).fetchone()
-    if row is not None:
+    if row is not None and not allow_retained:
         require_revision(conn, row["document_id"], row["content_revision_id"])
     return row
 
 
-def require_current_unit(conn: sqlite3.Connection, unit_id: str) -> sqlite3.Row | None:
-    row = require_unit_in_current_revision(conn, unit_id)
+def require_current_unit(
+    conn: sqlite3.Connection, unit_id: str, *, allow_retained: bool = False
+) -> sqlite3.Row | None:
+    row = require_unit_in_current_revision(conn, unit_id, allow_retained=allow_retained)
     if row is not None and row["status"] != UNIT_STATUS_ACTIVE:
         raise SupersededScopeError("学习章节已不可用，请返回当前资料。")
     return row
 
 
-def require_current_question(conn: sqlite3.Connection, question_id: str) -> sqlite3.Row | None:
+def require_current_question(
+    conn: sqlite3.Connection, question_id: str, *, allow_retained: bool = False
+) -> sqlite3.Row | None:
     row = conn.execute("SELECT * FROM questions WHERE id = ?", (question_id,)).fetchone()
     if row is not None:
-        require_current_unit(conn, row["learning_unit_id"])
+        require_current_unit(conn, row["learning_unit_id"], allow_retained=allow_retained)
     return row
 
 
@@ -74,7 +81,9 @@ def current_unit_if_bound(
     return None if unit_id is None else require_current_unit(conn, unit_id)
 
 
-def require_answerable_question(conn: sqlite3.Connection, question_id: str) -> sqlite3.Row | None:
+def require_answerable_question(
+    conn: sqlite3.Connection, question_id: str, allow_retained: bool = False
+) -> sqlite3.Row | None:
     question = conn.execute('SELECT * FROM questions WHERE id = ?', (question_id,)).fetchone()
     if question is not None and is_self_checked_task(question):
         snapshot = _validate_instrument_snapshot(conn, question, _json(question['instrument_snapshot_json'], {}))
@@ -85,7 +94,7 @@ def require_answerable_question(conn: sqlite3.Connection, question_id: str) -> s
                 or reference.get('learningUnitId') != snapshot.get('learningUnitId')):
             raise ValueError('frozen recall reference unavailable')
         return question
-    return require_current_question(conn, question_id)
+    return require_current_question(conn, question_id, allow_retained=allow_retained)
 
 
 def is_current_unit(conn: sqlite3.Connection, unit_id: str) -> bool:
@@ -338,7 +347,9 @@ def ensure_instrument_snapshot(conn: sqlite3.Connection, question: Any) -> dict[
 
 class ObservationContext(TypedDict):
     formatVersion: int
-    observationKind: Literal["unknown", "performance", "skip", "self_report"]
+    observationKind: Literal[
+        "unknown", "performance", "skip", "self_report", "unknown_declared"
+    ]
     instrumentSnapshotId: str
     legacyReconstruction: bool
     scorer: dict[str, str | int | None]
@@ -370,6 +381,7 @@ class CapturedObservationContext(ObservationContext, total=False):
     performanceResult: str | None
     provenance: str
     semanticsReconstruction: bool
+    hintUsed: bool | None
     appDeliveryFacts: Mapping[str, str | None]
     reviewContext: dict[str, Any]
     choiceSelection: ChoiceSelectionContext
@@ -391,6 +403,24 @@ def observation_context(snapshot: dict[str, Any], *, legacy: bool, familiar: boo
         "performanceResult": None,
         "provenance": "legacy_reconstruction" if legacy else "answer_api",
     }
+
+
+def declared_observation(
+    context: CapturedObservationContext, action: str
+) -> CapturedObservationContext:
+    """Record a declared limit instead of a measurement.
+
+    ``skip`` and ``unknown_declared`` are the two honest non-performance
+    actions: no criterion ran, so no performance result, evaluation or scorer
+    identity belongs to this Attempt. They differ only in which limit the
+    learner stated, and neither is a failure or evidence of mastery.
+    """
+    declared: CapturedObservationContext = {**context}
+    declared["observationKind"] = DECLARED_OBSERVATION_KIND[action]
+    declared["criterionApplicable"] = False
+    declared["scorer"] = {"identity": None, "version": None}
+    declared["evaluationCriterion"] = "not_applicable"
+    return declared
 
 
 def upgrade_observation_context(context: dict[str, Any]) -> dict[str, Any]:

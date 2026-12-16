@@ -350,7 +350,7 @@ def test_learning_profile_publishes_only_routed_skills_and_requires_receipt(tmp_
     records = [json.loads(line) for line in prompt_log.read_text(encoding="utf-8").splitlines()]
     persona = next(record for record in records if record["method"] == "launch/patches"
                    and any("personaPrefix" in patch["text"] for patch in record["patches"]))
-    assert any("调用 skill 工具" in patch["text"] for patch in persona["patches"])
+    assert any("用 skill 工具按 id 加载" in patch["text"] for patch in persona["patches"])
     assert not any("activate_skill" in patch["text"] for patch in persona["patches"])
 
 
@@ -423,7 +423,11 @@ def test_learning_profile_writes_per_run_mcp_config_and_allows_its_tool(tmp_path
     home = homes / "run-profile"
     config = json.loads((home / MCP_CONFIG_FILENAME).read_text(encoding="utf-8"))
     assert config["runId"] == "run-profile"
-    assert config["policy"]["allowedTools"] == ["document.read_unit"]
+    assert config["policy"]["allowedTools"] == [
+        "attempt.detail",
+        "attempt.search",
+        "document.read_unit",
+    ]
     assert config["policy"]["authorizedMaterial"]["excerpt"] == "AUTHORIZED_EXCERPT_A"
     assert "@deepseek-ai/dsh-mcp-client" in (home / "zhifan-mcp.patch.json").read_text(encoding="utf-8")
 

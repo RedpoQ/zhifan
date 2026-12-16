@@ -46,18 +46,35 @@ from typing import Any
 DEMO_SHAPE_STEPS = "steps"
 DEMO_SHAPE_MECHANISM = "mechanism"
 DEMO_SHAPE_PARAM = "param"
-DEMO_SHAPES = (DEMO_SHAPE_STEPS, DEMO_SHAPE_MECHANISM, DEMO_SHAPE_PARAM)
+DEMO_SHAPE_PROCESS = "process"
+DEMO_SHAPE_TRACE = "trace"
+DEMO_SHAPE_RELATION = "relation"
+DEMO_SHAPES = (
+    DEMO_SHAPE_STEPS,
+    DEMO_SHAPE_MECHANISM,
+    DEMO_SHAPE_PARAM,
+    DEMO_SHAPE_PROCESS,
+    DEMO_SHAPE_TRACE,
+    DEMO_SHAPE_RELATION,
+)
+DEMO_HTML_SHAPES = (
+    DEMO_SHAPE_MECHANISM,
+    DEMO_SHAPE_PARAM,
+    DEMO_SHAPE_PROCESS,
+    DEMO_SHAPE_TRACE,
+    DEMO_SHAPE_RELATION,
+)
 
 #: The shape capabilities a stored row records. A row written by a build that
 #: could only paging (1) or only paging + messages (2) carries no marker, so an
 #: explicit "转为可交互演示" regenerates it once instead of serving the older
 #: shape forever — which is exactly the complaint #456 started from.
-DEMO_CAPABILITY_VERSION = 3
+DEMO_CAPABILITY_VERSION = 4
 
 #: Mechanism bounds. Deliberately small: a diagram the user can follow, and a
 #: template whose geometry is a pure function of the data.
 _MIN_PARTICIPANTS = 2
-_MAX_PARTICIPANTS = 4
+_MAX_PARTICIPANTS = 5
 _MIN_MESSAGES = 2
 _MAX_MESSAGES = 8
 _MAX_STATES = 8
@@ -111,7 +128,7 @@ DEMO_CONTRACT_PROMPT = (
     '{"after": 3, "values": {"client": "ESTABLISHED", "server": "ESTABLISHED"}}],'
     ' "verdicts": [{"after": 0, "text": "握手要同步初始序列号并确认双向可收发", "tone": "ok"}, '
     '{"after": 3, "text": "三步完成，双向通道才可用", "tone": "warn"}]}。'
-    "mechanism 边界：participants 2..4 个（id 用字母、数字、下划线或短横线，<=16 个字符；name<=24；sub<=32）；"
+    "mechanism 边界：participants 2..5 个（id 用字母、数字、下划线或短横线，<=16 个字符；name<=24；sub<=32）；"
     "messages 2..8 条（from/to 必须是参与者 id；label<=60；note<=160）；"
     "states 1..8 条（after 是「前 after 条报文之后」，取 1..报文条数；values 的键必须是参与者 id，值<=20 字）；"
     "verdicts 0..4 条（after 取 0..报文条数，0 是起点说明；text<=240；tone 只能是 ok 或 warn）。"
@@ -519,7 +536,7 @@ def validate_demo_fields(
     """
     shape = document.get("demoShape")
     if shape is not None and shape not in DEMO_SHAPES:
-        raise ValueError("demoShape 必须是 steps、mechanism 或 param。")
+        raise ValueError("demoShape 必须是已知的演示形态。")
     family = document.get("demoFamily")
     if family is not None and (family not in FAMILY_PARAM_IDS or shape != DEMO_SHAPE_PARAM):
         raise ValueError("demoFamily 只能随 param 演示出现，且必须是已实现的 family。")
@@ -533,8 +550,6 @@ def validate_demo_fields(
     reason = document.get("demoFallbackReason")
     if reason is not None and (not isinstance(reason, str) or not reason):
         raise ValueError("demoFallbackReason 必须是非空字符串。")
-    if shape in (DEMO_SHAPE_MECHANISM, DEMO_SHAPE_PARAM) and (
-        complexity != "interactive" or not has_html
-    ):
+    if shape in DEMO_HTML_SHAPES and (complexity != "interactive" or not has_html):
         raise ValueError(f"{shape} 演示必须是 interactive 且带 html。")
     return read_demo_fields(document)

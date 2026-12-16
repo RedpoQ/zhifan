@@ -3,8 +3,9 @@
 
 Two maps exist and both are checked: the browser map (``verify``) and the
 desktop map (``verify-zhifan-desktop``). Each is one *skill root* with its own
-document, feature files, drivers and Agent-Skills pointer. Three static checks
-run per root, plus one more for the desktop map. No app imports, no network, no
+document, feature files, drivers and Agent-Skills pointer. Three shared static
+checks run per root; the desktop map adds the status vocabulary, and the
+browser map adds its Feature Map entry contract. No app imports, no network, no
 writes:
 
 1. **Cited repository paths.** A backticked token in ``SKILL.md`` or
@@ -29,6 +30,14 @@ writes:
    status (``DONE``, ``OK``, ``PASS``) makes the map unreadable for anything that
    keys on it, and the nightly batch reads those statuses to decide what is
    already covered.
+
+5. **Browser Map entries** (``verify`` map only). Every feature declares
+   ``entry_linux``: either a repository command that runs on pure Linux, or
+   ``none`` with ``entry_linux_reason``. A runnable Linux entry must not point
+   at a desktop script, and its ``verify_case`` anchor must live in the driver
+   that entry launches (the shared browser journey suite or the named driver).
+   A feature with no Linux entry may keep the paired desktop ``entry_wsl`` /
+   ``entry_windows`` plus a ``desktop/`` anchor; it cannot mix the two.
 
 Evidence artifacts, routes, UI labels and shell commands are not repository
 paths; see :func:`_is_candidate`, which requires a path separator plus a known
@@ -301,10 +310,93 @@ def check_status_words(
 
 TICK = chr(96)
 FEATURE_METADATA = re.compile(
-    r"^\s*-\s*" + re.escape(TICK) + r"(entry_wsl|entry_windows|verify_case)"
+    r"^\s*-\s*" + re.escape(TICK) + r"(entry_linux|entry_linux_reason|entry_wsl|entry_windows|verify_case)"
     + re.escape(TICK) + r":\s*" + re.escape(TICK) + r"([^\x60]+)"
     + re.escape(TICK) + r"\s*$"
 )
+
+SCRIPT_SUFFIXES = frozenset({".mjs", ".py", ".sh", ".ps1"})
+COMMAND_WRAPPERS = {
+    "scripts/backend-python.sh": "backend",
+    "scripts/frontend-node.sh": "frontend",
+}
+BROWSER_JOURNEY_SCRIPT = "scripts/verify-backend-flow.sh"
+BROWSER_JOURNEY_DRIVERS = frozenset(
+    {
+        ".claude/skills/verify/scripts/drive-browser.mjs",
+        ".claude/skills/verify/scripts/lib/journey.mjs",
+    }
+)
+
+
+def _entry_scripts(root: Path, tokens: list[str]) -> tuple[list[str], list[str]]:
+    """Resolve the scripts a Feature Map entry command launches.
+
+    Wrapper scripts (``scripts/frontend-node.sh`` and ``scripts/backend-python.sh``)
+    change cwd before exec, so a script argument after them resolves under the
+    frontend/backend directory instead of the repository root. Unknown script-like
+    tokens are returned as missing so a renamed entry script cannot hide behind
+    an existing wrapper.
+    """
+    cwd = Path(".")
+    resolved: list[str] = []
+    missing: list[str] = []
+    for token in tokens:
+        if token in {"bash", "sh", "node", "pwsh", "pwsh.exe", "python", "python3"}:
+            continue
+        if token.startswith("-"):
+            continue
+        if "=" in token and "/" not in token.split("=", 1)[0] and Path(token).suffix not in SCRIPT_SUFFIXES:
+            continue
+        normalized = token.replace("\\", "/")
+        found: str | None = None
+        bases = (cwd, Path(".")) if cwd != Path(".") else (Path("."),)
+        for base in bases:
+            candidate = (base / normalized) if base != Path(".") else Path(normalized)
+            if (root / candidate).is_file():
+                found = candidate.as_posix()
+                break
+        if found is None:
+            if "/" in normalized or Path(normalized).suffix in SCRIPT_SUFFIXES:
+                missing.append(token)
+            continue
+        resolved.append(found)
+        cwd = Path(COMMAND_WRAPPERS.get(found, "."))
+    return resolved, missing
+
+
+def _check_case(root: Path, case: str, rel: str, problems: list[str]) -> str | None:
+    if "#" not in case:
+        problems.append(f"{rel}: verify_case must be path#case-name")
+        return None
+    case_path, marker = case.split("#", 1)
+    source = root / case_path
+    if not source.is_file():
+        problems.append(f"{rel}: verify_case source missing -> {case_path}")
+        return None
+    if not marker:
+        problems.append(f"{rel}: verify_case marker is empty")
+        return None
+    if marker not in source.read_text(encoding="utf-8", errors="replace"):
+        problems.append(f"{rel}: verify_case marker missing -> {marker}")
+        return None
+    return case_path
+
+
+def _validate_entry_command(
+    root: Path, rel: str, field: str, command: str, problems: list[str]
+) -> list[str]:
+    try:
+        tokens = shlex.split(command)
+    except ValueError as exc:
+        problems.append(f"{rel}: invalid {field} command: {exc}")
+        return []
+    scripts, missing = _entry_scripts(root, tokens)
+    for token in missing:
+        problems.append(f"{rel}: {field} script missing -> {token}")
+    if not scripts:
+        problems.append(f"{rel}: {field} names no repository script")
+    return scripts
 
 
 def check_feature_entries(root: Path, skill: SkillRoot, verbose: bool) -> tuple[list[str], int]:
@@ -324,30 +416,59 @@ def check_feature_entries(root: Path, skill: SkillRoot, verbose: bool) -> tuple[
             if key in fields:
                 problems.append(f"{rel}:{lineno}: duplicate {key} entry")
             fields[key] = value
-        for key in ("entry_wsl", "entry_windows", "verify_case"):
-            if not fields.get(key):
-                problems.append(f"{rel}: missing required Feature Map field {key}")
-        for key in ("entry_wsl", "entry_windows"):
-            if key not in fields:
-                continue
-            try:
-                command = shlex.split(fields[key])
-            except ValueError as exc:
-                problems.append(f"{rel}: invalid {key} command: {exc}")
-                continue
-            scripts = [part for part in command if Path(part).suffix in {".sh", ".ps1", ".mjs"}]
-            if not scripts or any(not (root / script).is_file() for script in scripts):
-                problems.append(f"{rel}: {key} must name an existing launch script")
-        case = fields.get("verify_case", "")
-        if "#" not in case:
-            problems.append(f"{rel}: verify_case must be path#case-name")
+        if "entry_linux" not in fields:
+            problems.append(f"{rel}: missing required Feature Map field entry_linux")
+            continue
+        entry_linux = fields["entry_linux"]
+        desktop_fields = [key for key in ("entry_wsl", "entry_windows") if key in fields]
+        if entry_linux != "none":
+            if desktop_fields:
+                problems.append(
+                    f"{rel}: entry_linux is runnable, so entry_wsl/entry_windows must not duplicate a desktop entry"
+                )
+            scripts = _validate_entry_command(root, rel, "entry_linux", entry_linux, problems)
+            for script in scripts:
+                if script.startswith("desktop/") or script.endswith(".ps1"):
+                    problems.append(
+                        f"{rel}: entry_linux must run on Linux; desktop script belongs to verify-zhifan-desktop -> {script}"
+                    )
+            case = fields.get("verify_case")
+            if not case:
+                problems.append(f"{rel}: missing required Feature Map field verify_case")
+            else:
+                source = _check_case(root, case, rel, problems)
+                if source and scripts:
+                    if BROWSER_JOURNEY_SCRIPT in scripts:
+                        if source not in BROWSER_JOURNEY_DRIVERS:
+                            problems.append(
+                                f"{rel}: verify_case source {source} is not a browser journey driver ({', '.join(sorted(BROWSER_JOURNEY_DRIVERS))})"
+                            )
+                    else:
+                        drivers = [s for s in scripts if s not in COMMAND_WRAPPERS]
+                        if not drivers or source not in drivers:
+                            problems.append(
+                                f"{rel}: verify_case source {source} does not match entry_linux driver ({', '.join(drivers) or 'none'})"
+                            )
         else:
-            case_path, marker = case.split("#", 1)
-            source = root / case_path
-            if not source.is_file():
-                problems.append(f"{rel}: verify_case source missing -> {case_path}")
-            elif marker not in source.read_text(encoding="utf-8", errors="replace"):
-                problems.append(f"{rel}: verify_case marker missing -> {marker}")
+            if not fields.get("entry_linux_reason"):
+                problems.append(f"{rel}: entry_linux is none but entry_linux_reason is missing")
+            if desktop_fields:
+                for key in ("entry_wsl", "entry_windows"):
+                    if key not in fields:
+                        problems.append(f"{rel}: missing required Feature Map field {key}")
+                for key in desktop_fields:
+                    _validate_entry_command(root, rel, key, fields[key], problems)
+                case = fields.get("verify_case")
+                if not case:
+                    problems.append(f"{rel}: missing required Feature Map field verify_case")
+                else:
+                    source = _check_case(root, case, rel, problems)
+                    if source and not source.startswith("desktop/"):
+                        problems.append(
+                            f"{rel}: desktop verify_case source must be under desktop/ -> {source}"
+                        )
+            elif "verify_case" in fields:
+                _check_case(root, fields["verify_case"], rel, problems)
         if verbose:
             print(f"  {'✓' if not any(rel in problem for problem in problems) else '!'} {rel}")
     return problems, len(paths)

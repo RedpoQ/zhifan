@@ -44,6 +44,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from app.services.hint_state_projection import review_response_hint_fields
 from app.services.review_session_errors import ReviewSessionError
 from app.services.review_session_states import select_schedule_states, select_states
 from app.storage import database as storage_database
@@ -353,7 +354,7 @@ def _response_dict(
         "selfAssessment": row["self_assessment"],
         "selfAssessmentSource": None if row["self_assessment"] is None else row["source_type"],
         "sourceType": row["source_type"],
-        "hintUsed": bool(row["hint_used"]),
+        **review_response_hint_fields(row),
         "occurredAt": row["occurred_at"],
         "observationId": row["observation_id"],
         "createdAt": row["created_at"],
@@ -679,7 +680,7 @@ def record_response_in_tx(
     prompt_id: str | None = None,
     self_assessment: str | None = None,
     source_type: str = "user_report",
-    hint_used: bool = False,
+    hint_used: bool | None = None,
     occurred_at: str | None = None,
     observation_id: str | None = None,
     dedupe_key: str | None = None,
@@ -710,7 +711,7 @@ def record_response_in_tx(
             "body": body_value,
             "selfAssessment": assessment,
             "sourceType": source_value,
-            "hintUsed": bool(hint_used),
+            "hintUsed": hint_used,
             "occurredAt": occurred_at,
             "observationId": observation_id,
         }
@@ -738,12 +739,13 @@ def record_response_in_tx(
         body=body_value,
         self_assessment=assessment,
         source_type=source_value,
-        hint_used=1 if hint_used else 0,
+        hint_used=1 if hint_used is True else 0,
         occurred_at=occurred_at or timestamp or _now(),
         observation_id=observation_id,
         dedupe_key=key,
         request_fingerprint=fingerprint,
         created_at=timestamp or _now(),
+        hint_recorded=1 if hint_used is not None else 0,
     )
     return _response_dict(_r(find_response_by_dedupe_key(conn, key), "response"))
 
@@ -1031,7 +1033,7 @@ def record_response(
     prompt_id: str | None = None,
     self_assessment: str | None = None,
     source_type: str = "user_report",
-    hint_used: bool = False,
+    hint_used: bool | None = None,
     occurred_at: str | None = None,
     observation_id: str | None = None,
     dedupe_key: str | None = None,
@@ -1064,7 +1066,7 @@ def record_response(
             "body": body_value,
             "selfAssessment": assessment,
             "sourceType": source_value,
-            "hintUsed": bool(hint_used),
+            "hintUsed": hint_used,
             "occurredAt": occurred_at,
             "observationId": observation_id,
         }

@@ -320,19 +320,20 @@ def insert_response(
     dedupe_key: str,
     request_fingerprint: str,
     created_at: str,
+    hint_recorded: int = 0,
 ) -> None:
     conn.execute(
         """
         INSERT INTO review_session_responses (
           id, session_id, prompt_id, body, self_assessment, source_type,
           hint_used, occurred_at, observation_id, dedupe_key,
-          request_fingerprint, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+          request_fingerprint, created_at, hint_recorded
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
         """,
         (
             id, session_id, prompt_id, body, self_assessment, source_type,
             hint_used, occurred_at, observation_id, dedupe_key,
-            request_fingerprint, created_at,
+            request_fingerprint, created_at, 1 if hint_recorded else 0,
         ),
     )
 

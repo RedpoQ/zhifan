@@ -381,19 +381,16 @@ def prepare_launch(
     os.chmod(home, 0o700)
 
     policy = request.tool_policy
+    include_artifacts = bool(
+        config.profile_root is not None
+        and policy is not None
+        and GRANT_FREE_WRITE_TOOL in policy.allowed_tools
+    )
     persona = home / "zhifan-teaching.yaml"
     write_private_text(
         persona,
         render_dsh_persona_patch(
-            build_system_prompt(
-                request,
-                include_artifacts=(
-                    config.profile_root is not None
-                    and policy is not None
-                    and GRANT_FREE_WRITE_TOOL in policy.allowed_tools
-                ),
-                artifact_tool_name=mcp_public_tool_name(GRANT_FREE_WRITE_TOOL),
-            )
+            build_system_prompt(include_artifacts=include_artifacts)
         ),
     )
     resolved_patches = (*resolved_patches, persona)
@@ -405,7 +402,9 @@ def prepare_launch(
         skills = home / "skills"
         # A reused run id must not retain candidates from an older route.
         shutil.rmtree(skills, ignore_errors=True)
-        allowed_skills = publish_run_skills(request, skills)
+        allowed_skills = publish_run_skills(
+            request, skills, include_artifacts=include_artifacts
+        )
         profile_run_patch = home / "zhifan-learning-profile-run.json"
         write_private_text(
             profile_run_patch,

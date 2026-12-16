@@ -8,6 +8,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field, field_validator
 
+from app.models.answer_submission import SubmissionAction
 from app.models.question_delivery import (
     LearnerTextContractError,
     learner_delivery,
@@ -290,7 +291,7 @@ class DueReviewPreparationItem(BaseModel):
     """
 
     available: bool
-    unavailable_reason: Literal["NO_MATERIAL_SOURCE"] | None
+    unavailable_reason: Literal["NO_MATERIAL_SOURCE", "SOURCE_SUPERSEDED"] | None
     message: str | None
 
 
@@ -307,8 +308,30 @@ class DueReviewPreparation(BaseModel):
     recall: DueReviewPreparationItem
 
 
-def _preparation(learning_unit_id: str | None) -> DueReviewPreparation:
+def _unavailable_preparation(
+    reason: Literal["NO_MATERIAL_SOURCE", "SOURCE_SUPERSEDED"], message: str
+) -> DueReviewPreparation:
+    return DueReviewPreparation(
+        variant=DueReviewPreparationItem(
+            available=False, unavailable_reason=reason, message=message,
+        ),
+        recall=DueReviewPreparationItem(
+            available=False, unavailable_reason=reason, message=message,
+        ),
+    )
+
+
+def _preparation(
+    learning_unit_id: str | None,
+    *,
+    material_state: Literal["current", "retained_same_content"] = "current",
+) -> DueReviewPreparation:
     """Derived from the card target only; no read, no model, no write."""
+    if material_state == "retained_same_content":
+        return _unavailable_preparation(
+            "SOURCE_SUPERSEDED",
+            "资料已重新解析且内容一致；原到期任务仍可作答，换境题与闭卷自查请回到当前版本。",
+        )
     if learning_unit_id is not None:
         offered = DueReviewPreparationItem(
             available=True, unavailable_reason=None, message=None
@@ -328,6 +351,15 @@ def _preparation(learning_unit_id: str | None) -> DueReviewPreparation:
     )
 
 
+class DueReviewRecovery(BaseModel):
+    reason: release_projection_service.RecoveryReason
+    message: str
+    document_id: str | None
+    learning_unit_id: str | None
+    content_revision_id: str | None
+    can_read: bool
+
+
 class DueReviewTargetResponse(BaseModel):
     """A queued card with one locally judgeable question, or an explicit none.
 
@@ -345,6 +377,9 @@ class DueReviewTargetResponse(BaseModel):
     selection_reason: Literal["unseen", "retry", "redo", "transfer"] | None
     no_question_reason: Literal["no_question"] | None
     preparation: DueReviewPreparation
+    material_state: Literal["current", "retained_same_content"]
+    availability: Literal["answerable", "view_only"]
+    recovery: DueReviewRecovery | None
 
 
 class DueReviewVariantRequest(BaseModel):
@@ -375,6 +410,32 @@ def _due_review_question_item(row: object) -> DueReviewQuestionItem:
 def get_due_review_target(card_id: str) -> DueReviewTargetResponse:
     card = release_projection_service.read_due_review_card(card_id)
     if card is None:
+        recovery = release_projection_service.read_recoverable_review_card(card_id)
+        if recovery is not None:
+            return DueReviewTargetResponse(
+                card_id=recovery.card_id,
+                target_kind=recovery.target_kind,
+                learning_unit_id=recovery.learning_unit_id,
+                objective_version_id=recovery.objective_version_id,
+                unit_title=recovery.unit_title,
+                due_at=recovery.due_at,
+                question=None,
+                selection_reason=None,
+                no_question_reason=None,
+                preparation=_unavailable_preparation(
+                    "SOURCE_SUPERSEDED", recovery.message
+                ),
+                material_state="current",
+                availability="view_only",
+                recovery=DueReviewRecovery(
+                    reason=recovery.reason,
+                    message=recovery.message,
+                    document_id=recovery.document_id,
+                    learning_unit_id=recovery.learning_unit_id,
+                    content_revision_id=recovery.content_revision_id,
+                    can_read=recovery.can_read,
+                ),
+            )
         raise HTTPException(
             status_code=404,
             detail={
@@ -408,7 +469,12 @@ def get_due_review_target(card_id: str) -> DueReviewTargetResponse:
         question=question,
         selection_reason=selection_reason,
         no_question_reason="no_question" if question_row is None else None,
-        preparation=_preparation(card.learning_unit_id),
+        preparation=_preparation(
+            card.learning_unit_id, material_state=card.material_state
+        ),
+        material_state=card.material_state,
+        availability="answerable",
+        recovery=None,
     )
 
 
@@ -449,7 +515,12 @@ def create_due_review_transfer_question(
         question=_due_review_question_item(result.question),
         selection_reason="transfer",
         no_question_reason=None,
-        preparation=_preparation(card.learning_unit_id),
+        preparation=_preparation(
+            card.learning_unit_id, material_state=card.material_state
+        ),
+        material_state=card.material_state,
+        availability="answerable",
+        recovery=None,
     )
 
 
@@ -520,10 +591,10 @@ def get_next_practice_question(learning_unit_id: str) -> NextPracticeQuestionRes
 
 
 class AnswerRequest(BaseModel):
-    action: Literal["answer", "skip"] = "answer"
+    action: SubmissionAction = "answer"
     answer: str | None = None
     answerPayload: dict[str, Any] | None = None
-    hintUsed: bool = False
+    hintUsed: bool | None = None
     reviewCardId: str | None = Field(default=None, min_length=1)
     # New due-card entry only. Absent means an older caller and keeps the old
     # reviewCardId behaviour byte-for-byte; present means this body was built

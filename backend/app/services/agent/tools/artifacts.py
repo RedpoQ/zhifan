@@ -42,10 +42,10 @@ from app.services.agent.tools.spec import (
     CommittedEvent,
     ToolContext,
     ToolGroup,
-    ToolNotAllowed,
     ToolResult,
     ToolRisk,
     ToolSpec,
+    refuse_argument,
     require_argument,
 )
 
@@ -200,15 +200,19 @@ def _artifact_practice_question(arguments: Mapping[str, object]) -> str | None:
     if value is None:
         return None
     if not isinstance(value, str) or not value.strip():
-        raise ToolNotAllowed(
+        raise refuse_argument(
+            "questionId",
             "argument 'questionId' must be a non-empty string",
-            detail={"reason": "invalid_arguments", "argument": "questionId"},
+            "Pass the id of a stored practice question as 'questionId' and retry, "
+            "or omit 'questionId' to write no binding.",
         )
     identifier = value.strip()
     if len(identifier) > artifact_service.MAX_IDENTIFIER_LENGTH:
-        raise ToolNotAllowed(
+        raise refuse_argument(
+            "questionId",
             "argument 'questionId' is too long",
-            detail={"reason": "invalid_arguments", "argument": "questionId"},
+            "Pass a 'questionId' of at most "
+            f"{artifact_service.MAX_IDENTIFIER_LENGTH} characters and retry.",
         )
     return identifier
 
@@ -223,6 +227,66 @@ _PRACTICE_SUBMIT_COMPONENT: Mapping[str, str] = {
 }
 
 
+_PRACTICE_QUESTION_FIX: Mapping[str, str] = {
+    "type": (
+        "Set 'practiceQuestion.type' to single_choice, multiple_choice or "
+        "open_discussion and retry."
+    ),
+    "stem": (
+        "Rewrite 'practiceQuestion.stem' as a self-contained question: drop option "
+        "language (选择 / 哪一项 / 下列 / 选项) and dangling openers (它 / 该 / 上述), "
+        "put the choices in 'practiceQuestion.options' instead, then retry."
+    ),
+    "referencePoints": (
+        "Pass 'practiceQuestion.referencePoints' with the reference answer for the "
+        "open discussion prompt and retry."
+    ),
+    "options": (
+        "Pass at least two 'practiceQuestion.options' whose text differs from one "
+        "another, each text being the answer itself (not a bare 'A', 'true' or a "
+        "chunk id), then retry."
+    ),
+    "correctKeys": (
+        "Make every 'practiceQuestion.correctKeys' entry name a key declared in "
+        "'practiceQuestion.options' and retry."
+    ),
+}
+
+
+def _practice_question_refusal(
+    practice_question: Mapping[str, object], exc: BaseException
+) -> tuple[str, str]:
+    """The argument path this refusal is about, and the edit that fixes it.
+
+    ``_PRACTICE_QUESTION_FIX`` is keyed by the argument *inside*
+    ``practiceQuestion`` that a refusal is about, and states the edit that makes
+    the call legal once for both refusal sources - the write owner (naming the
+    argument it refused) and the learner-text contract (naming the part of the row
+    it refused) - because neither of them knows the path the model actually sent.
+    A refusal that names no argument is a call the model can only retry unchanged
+    (#762).
+
+    The ``answer`` part is the one that needs resolving: it is the option text of
+    a choice question and the reference answer of an open discussion prompt, so it
+    maps to whichever of those arguments carries it.
+    """
+
+    part = getattr(exc, "field", None)
+    if part == "answer":
+        open_discussion = (
+            normalize_question_type(str(practice_question.get("type") or ""))
+            == OPEN_DISCUSSION
+        )
+        part = "referencePoints" if open_discussion else "options"
+    if not isinstance(part, str) or part not in _PRACTICE_QUESTION_FIX:
+        return (
+            "practiceQuestion",
+            "Simplify 'practiceQuestion' to a single choice or open discussion "
+            "question with a declared answer, then retry.",
+        )
+    return f"practiceQuestion.{part}", _PRACTICE_QUESTION_FIX[part]
+
+
 def _write_practice_question(
     context: ToolContext, practice_question: Mapping[str, object]
 ):
@@ -235,34 +299,34 @@ def _write_practice_question(
     contract is repeated here (§5); this handler only maps a refusal into the tool
     code the model can act on.
 
-    The question is bound to the run's authorized material: a question stored
-    against a unit this run was not approved for would be usable outside its scope.
+    When the run has authorized material the question is bound to that unit: a
+    question stored against a unit this run was not approved for would be usable
+    outside its scope. A run with no material is the other case, and not a
+    refusal -- a thread can be started from a topic alone (#724), and a coach that
+    cannot write one there hands the learner a thread it cannot practise in. That
+    question is stored unbound (``learning_unit_id IS NULL``), the same shape an
+    objective-backed pack item writes, so it points at no unit rather than at one
+    the run never saw.
     """
     material = context.authorized_material
-    if material is None:
-        raise ToolNotAllowed(
-            "a practice question needs the run's authorized learning material",
-            detail={"reason": "outside_read_scope", "argument": "practiceQuestion"},
-        )
+    unit_id = material.learning_unit_id if material is not None else None
+    revision_id = material.content_revision_id if material is not None else None
     try:
         return coach_question_service.create_coach_question_in_connection(
             context.connection,
             question_type=str(practice_question.get("type") or ""),
             stem=str(practice_question.get("stem") or ""),
-            learning_unit_id=material.learning_unit_id,
-            content_revision_id=material.content_revision_id,
+            learning_unit_id=unit_id,
+            content_revision_id=revision_id,
             options=list(practice_question.get("options") or []),
             correct_keys=list(practice_question.get("correctKeys") or []),
             reference_points=str(practice_question.get("referencePoints") or ""),
             explanation=str(practice_question.get("explanation") or ""),
         )
     except (LearnerTextContractError, ValueError) as exc:
-        raise ToolNotAllowed(
-            f"artifact.create refused the practice question: {exc}",
-            detail={
-                "reason": "invalid_arguments",
-                "argument": "practiceQuestion",
-            },
+        field, fix = _practice_question_refusal(practice_question, exc)
+        raise refuse_argument(
+            field, f"artifact.create refused '{field}': {exc}", fix
         ) from exc
 
 
@@ -283,9 +347,11 @@ def _bind_practice_component(
     question_type = normalize_question_type(str(question_row["type"]))
     component = _PRACTICE_SUBMIT_COMPONENT.get(question_type)
     if component is None:  # pragma: no cover - the write above refuses other types
-        raise ToolNotAllowed(
+        raise refuse_argument(
+            "practiceQuestion.type",
             f"a card cannot present a '{question_type}' question",
-            detail={"reason": "invalid_arguments", "argument": "practiceQuestion"},
+            "Use a single_choice, multiple_choice or open_discussion "
+            "question and retry.",
         )
     matches = [
         index
@@ -293,19 +359,23 @@ def _bind_practice_component(
         if isinstance(entry, Mapping) and entry.get("component") == component
     ]
     if len(matches) != 1:
-        raise ToolNotAllowed(
+        raise refuse_argument(
+            "blocks",
             f"a card for this question needs exactly one '{component}' block "
             f"(got {len(matches)})",
-            detail={"reason": "invalid_arguments", "argument": "blocks"},
+            f"Put exactly one '{component}' block in 'blocks' (the question owns "
+            f"its prompt and options) and retry.",
         )
 
     props: dict[str, object] = {"prompt": str(question_row["stem"] or "").strip()}
     if component == "choice":
         instrument = choice_instrument(question_row)
         if instrument is None:  # pragma: no cover - the write above refuses these
-            raise ToolNotAllowed(
+            raise refuse_argument(
+                "practiceQuestion.options",
                 "this question has no closed option set to present",
-                detail={"reason": "invalid_arguments", "argument": "practiceQuestion"},
+                "Pass at least two 'practiceQuestion.options' with distinct text and "
+                "the keys of the correct ones in 'correctKeys', then retry.",
             )
         props["options"] = [option.text for option in instrument.options]
 
@@ -362,9 +432,11 @@ def _artifact_create(
             # A card either creates the question it asks or binds one that exists.
             # Both at once would leave "which text was judged" ambiguous, and the
             # two arguments cannot be made mutually exclusive in the schema.
-            raise ToolNotAllowed(
+            raise refuse_argument(
+                "practiceQuestion",
                 "pass either 'practiceQuestion' or 'questionId', not both",
-                detail={"reason": "invalid_arguments", "argument": "practiceQuestion"},
+                "Pass 'practiceQuestion' to write a new question, or 'questionId' "
+                "to bind a stored one - never both - then retry.",
             )
         stored_question = _write_practice_question(
             context, practice_question if isinstance(practice_question, Mapping) else {}
@@ -396,9 +468,11 @@ def _artifact_create(
         # The service refuses a document that cannot be stored. That is still the
         # model's argument being unusable, not a new domain failure: the frozen
         # code set has no "bad payload" code, so the existing tool code is used.
-        raise ToolNotAllowed(
+        raise refuse_argument(
+            "arguments",
             f"artifact.create rejected the arguments: {exc}",
-            detail={"reason": "invalid_arguments", "tool": "artifact.create"},
+            "Fix 'title' (non-blank), 'blocks' (an array) and, if sent, 'kind' and "
+            "'ephemeral' so the card can be stored, then retry: nothing was written.",
         ) from exc
 
     return _stored_view_result(view)

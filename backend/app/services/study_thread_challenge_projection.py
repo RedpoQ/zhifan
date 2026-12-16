@@ -14,6 +14,7 @@ from app.models.choice_criterion import (
 from app.models.question_delivery import learner_text_contract
 from app.models.question_types import normalize_question_type
 from app.services import note_service, review_session_service
+from app.services.hint_state_projection import challenge_hint_state
 from app.services.study_thread_challenge_answer import JUDGED_RESULTS
 from app.services.study_thread_common import (
     StudyThreadError,
@@ -27,10 +28,8 @@ from app.storage.repositories import get_answer_attempt, list_questions
 from app.storage.review_session_repository import get_prompt, list_hints
 from app.storage.study_thread_repository import (
     find_challenge_by_prompt,
-    list_challenges,
-)
-from app.storage.study_thread_repository import (
     get_thread as _get_thread_row,
+    list_challenges,
 )
 
 NO_RUBRIC_JUDGEMENT: dict[str, Any] = {
@@ -39,6 +38,7 @@ NO_RUBRIC_JUDGEMENT: dict[str, Any] = {
     "reason": "no_frozen_rubric",
     "capabilityStatus": "unverified",
 }
+STRUCTURED_CHALLENGE_ORIGIN_REF = "practice-question:structured:v1"
 JUDGEMENT_FIELDS: tuple[str, ...] = (
     "result",
     "source",
@@ -58,6 +58,32 @@ def row_field(row: sqlite3.Row, name: str) -> Any:
     return row[name] if name in row.keys() else None
 
 
+def challenge_is_answerable(conn: sqlite3.Connection, row: sqlite3.Row) -> bool:
+    """Whether this challenge really is a question the learner may answer.
+
+    Three shapes say yes: a bound question (a stored Question row is its standard),
+    a manual prompt the learner wrote, and a model prompt whose row states the
+    structured contract it was generated under (#782). A model challenge written
+    by the build that stored whatever non-empty string the model returned has no
+    such marker, so it is not a question: its text is as likely a refusal
+    sentence as a prompt, and showing it as pending is the invented state this
+    answers. Nothing here reads the prompt's prose - a keyword list would make the
+    verdict depend on wording rather than on what the writer declared.
+
+    The marker lives in the review prompt row's existing ``origin_ref`` column
+    (what produced this prompt), so no schema, table or state had to be invented.
+    """
+
+    if row_field(row, "practice_question_id") is not None:
+        return True
+    if str(row["mode"]) != "model":
+        return True
+    prompt = get_prompt(conn, str(row["prompt_id"]))
+    if prompt is None:
+        return False
+    return str(row_field(prompt, "origin_ref") or "") == STRUCTURED_CHALLENGE_ORIGIN_REF
+
+
 def challenge_dict(conn: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any]:
     prompt = get_prompt(conn, str(row["prompt_id"]))
     instrument = instrument_from_metadata(
@@ -74,6 +100,7 @@ def challenge_dict(conn: sqlite3.Connection, row: sqlite3.Row) -> dict[str, Any]
         "mode": row["mode"],
         "state": row["state"],
         "targetSource": load_json(row["target_source_json"], None),
+        "answerable": challenge_is_answerable(conn, row),
         # The frozen pre-answer binding: which stored question this challenge
         # exercises and the option set the learner was shown. Options only - the
         # correct keys never leave the server before the answer is saved.
@@ -155,6 +182,13 @@ def saved_submission(
     ]
     interaction = None if prompt is None else prompt["interaction"]
     judgement = _judgement_for(challenge)
+    hint_state = challenge_hint_state(
+        response,
+        thread_id=str(thread["id"]),
+        challenge_id=str(challenge["id"]),
+        prompt_id=prompt_id,
+        response_id=str(response["id"]),
+    )
     # 选项集与所选 key 都取自「冻结绑定 + 同一条作答」：页面事实、OpenUI 卡片和
     # 单页 HTML 导出读同一份投影，不在任何一侧重新推导选项。
     frozen_choice = instrument_from_metadata(
@@ -172,7 +206,8 @@ def saved_submission(
         "response": response,
         "answerText": response["body"],
         "responseId": response["id"],
-        "hintUsed": bool(response["hintUsed"]),
+        "hintUsed": response.get("hintUsed", None),
+        "hintState": hint_state,
         "hints": hints,
         "formalJudgement": judgement,
         "practiceChoice": (

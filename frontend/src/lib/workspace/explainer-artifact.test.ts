@@ -4,7 +4,7 @@
 
 import { describe, expect, it } from 'vitest'
 
-import { decodeExplainerArtifact } from './explainer-artifact'
+import { decodeExplainerArtifact, interactiveFrameSrcDoc } from './explainer-artifact'
 
 const INTERACTIVE = {
   artifactId: 'art_html_1',
@@ -114,5 +114,117 @@ describe('不可渲染的输入', () => {
       ok: false,
       reason: 'malformed-document',
     })
+  })
+
+  it('第一块与 summary 同文时不再单独给出，正文只出现一次', () => {
+    const summary = '导数描述的是某一点的局部变化率。'
+    const decoded = decodeExplainerArtifact({
+      ...INTERACTIVE,
+      document: {
+        complexity: 'static_card',
+        summaryMarkdown: summary,
+        html: '',
+        fallbackBlocks: [
+          { kind: 'markdown', text: summary },
+          { kind: 'steps', text: '1. 平均变化率\n2. 取极限' },
+        ],
+      },
+    })
+    if (!decoded.ok) throw new Error('unexpected failure')
+    expect(decoded.artifact.fallbackBlocks.map((block) => block.text)).toEqual(['1. 平均变化率\n2. 取极限'])
+    expect(decoded.artifact.summaryMarkdown).toBe(summary)
+  })
+
+  it('只有 summary 一块且同文时，正文仍保留在 summaryMarkdown 里', () => {
+    const summary = '只有一段。'
+    const decoded = decodeExplainerArtifact({
+      ...INTERACTIVE,
+      document: {
+        complexity: 'static_card',
+        summaryMarkdown: summary,
+        html: '',
+        fallbackBlocks: [{ kind: 'markdown', text: summary }],
+      },
+    })
+    if (!decoded.ok) throw new Error('unexpected failure')
+    expect(decoded.artifact.fallbackBlocks).toEqual([])
+    expect(decoded.artifact.summaryMarkdown).toBe(summary)
+  })
+
+  it('summary 与首个 fallback 段落只差 Markdown 包装或空白时也只保留一份', () => {
+    const decoded = decodeExplainerArtifact({
+      ...INTERACTIVE,
+      document: {
+        complexity: 'static_card',
+        summaryMarkdown: '**导数** 描述的是 `某一点` 的局部变化率。\n\n第二段。',
+        html: '',
+        fallbackBlocks: [
+          { kind: 'text', text: '  **导数** 描述的是 `某一点` 的局部变化率。\n\n第二段。  ' },
+          { kind: 'steps', text: '1. 平均变化率\n2. 取极限' },
+        ],
+      },
+    })
+    if (!decoded.ok) throw new Error('unexpected failure')
+    expect(decoded.artifact.fallbackBlocks).toEqual([{ kind: 'steps', text: '1. 平均变化率\n2. 取极限' }])
+  })
+
+  it('与 summary 不同的块仍然保留', () => {
+    const decoded = decodeExplainerArtifact({
+      ...INTERACTIVE,
+      document: {
+        complexity: 'static_card',
+        summaryMarkdown: '正文',
+        html: '',
+        fallbackBlocks: [{ kind: 'markdown', text: '另一段完全不同的说明' }],
+      },
+    })
+    if (!decoded.ok) throw new Error('unexpected failure')
+    expect(decoded.artifact.fallbackBlocks).toHaveLength(1)
+  })
+})
+
+const TEMPLATE_HTML = `<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<style>.explainer{color:#111}</style>
+</head>
+<body>
+<div class="explainer">
+<h1 id="title"></h1>
+<p class="summary" id="summary"></p>
+<button type="button" id="snapshot">记录当前步骤到笔记</button>
+</div>
+<script type="application/json" id="explainer-data">{"shape":"mechanism","steps":["a","b"]}</script>
+<script>window.__frozen = true</script>
+</body>
+</html>`
+
+describe('iframe 嵌入的 srcDoc（#788）', () => {
+  it('在 </head> 前注入只隐藏模板头部标题与摘要的样式', () => {
+    const srcDoc = interactiveFrameSrcDoc(TEMPLATE_HTML)
+    const rule = '.explainer > h1,.explainer > .summary{display:none}'
+    expect(srcDoc.split(rule)).toHaveLength(2)
+    expect(srcDoc.indexOf(rule)).toBeLessThan(srcDoc.indexOf('</head>'))
+    expect(srcDoc).not.toContain('<script data-')
+  })
+
+  it('保留原模板的控件、数据节点、脚本与 CSP meta', () => {
+    const srcDoc = interactiveFrameSrcDoc(TEMPLATE_HTML)
+    expect(srcDoc).toContain('id="snapshot"')
+    expect(srcDoc).toContain('id="explainer-data"')
+    expect(srcDoc).toContain('"shape":"mechanism"')
+    expect(srcDoc).toContain('window.__frozen = true')
+    expect(srcDoc).toContain('http-equiv="Content-Security-Policy"')
+    expect(srcDoc).toContain("default-src 'none'")
+    // 注入的样式只多出一条 style 标签。
+    expect(srcDoc.match(/<style/g)).toHaveLength(2)
+  })
+
+  it('空串或没有 </head> 的输入原样返回', () => {
+    expect(interactiveFrameSrcDoc('')).toBe('')
+    const headless = '<html><body><p>旧数据</p></body></html>'
+    expect(interactiveFrameSrcDoc(headless)).toBe(headless)
   })
 })

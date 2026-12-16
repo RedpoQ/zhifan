@@ -1,7 +1,7 @@
 /**
  * 中央学习工作台的**视图状态唯一所有者**（#216 A2）。
  *
- * 一个学习线程同一时刻只有一个视图：`1. 建模理解` / `2. 巩固测验` / `3. 坑点笔记`。
+ * 一个学习线程同一时刻只有一个视图：`1. 讲解` / `2. 巩固测验` / `3. 坑点笔记`。
  * 顺序、编号、可见文案与快捷键都在这里定义，页面不再各写一份。
  *
  * 边界（`docs/ARCHITECTURE_CONTRACT.md` §2.2「页面」「组件」「lib」）：
@@ -26,7 +26,7 @@ export type WorkbenchViewSpec = {
 
 /** 视图顺序的唯一定义。改顺序/改名只改这里。 */
 export const WORKBENCH_VIEWS: readonly WorkbenchViewSpec[] = [
-  { id: 'model', position: 1, label: '建模理解' },
+  { id: 'model', position: 1, label: '讲解' },
   { id: 'quiz', position: 2, label: '巩固测验' },
   { id: 'pitfall', position: 3, label: '坑点笔记' },
 ]
@@ -39,7 +39,7 @@ function isWorkbenchViewId(value: unknown): value is WorkbenchViewId {
   return value === 'model' || value === 'quiz' || value === 'pitfall'
 }
 
-/** 视图的可见标题（含序号），例如 `1. 建模理解`。 */
+/** 视图的可见标题（含序号），例如 `1. 讲解`。 */
 export function viewTitle(spec: WorkbenchViewSpec): string {
   return `${spec.position}. ${spec.label}`
 }

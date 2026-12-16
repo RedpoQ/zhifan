@@ -2,6 +2,8 @@
 
 ## Drive entry
 
+- `entry_linux`: `none`
+- `entry_linux_reason`: `已存题包/简答题/到期卡的浏览器驱动尚未提交；Linux 上没有覆盖本表全部要点的已提交驱动，部分场景仍为 NOT RUN。`
 - `entry_wsl`: `bash desktop/scripts/verify-windows.sh acceptance`
 - `entry_windows`: `pwsh -NoProfile -File desktop/scripts/verify-windows.ps1 -Journey acceptance`
 - `verify_case`: `desktop/scripts/verify-windows.ps1#acceptance-practice-manual-verdict`

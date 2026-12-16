@@ -5,6 +5,14 @@ it owns nothing the challenge row owns: it never rewrites the answer, the verdic
 or the thread. It is deduped by response id, so one saved answer carries at most
 one model commentary.
 
+When the saved answer was judged *wrong*, the commentary is the #709 correction:
+the model's structured cause + correction + approach + transfer question is
+rendered into the same append-only feedback row, and the transfer question is
+written once as a judgeable Question through the pack and Question owners (its
+id is derived from the saved answer, so a retry converges on the same row).
+Nothing about the earlier answer, verdict or feedback is rewritten, and the
+response also names the stored transfer question id.
+
 The commentary is this thread's answer, so its model call follows the thread's
 conversation (#520): the thread id the command already holds is resolved to that
 conversation here, rather than an API parameter restating an identity the caller
@@ -21,19 +29,27 @@ being handed a second generation or an unmapped server error.
 from __future__ import annotations
 
 import hashlib
+import json
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
 from app.services import os_file_lock, review_session_service
 from app.services.review_session_service import ReviewSessionError
-from app.services.study_thread_challenge_projection import get_challenge_submission
+from app.services.study_thread_challenge_projection import (
+    get_challenge_submission,
+    saved_submission,
+)
 from app.services.study_thread_common import (
     ALREADY_APPLIED,
     StudyThreadError,
+    load_json,
     readable_thread_connection,
     require_thread,
+    writable_thread_connection,
 )
+from app.storage.repositories import get_question
+from app.storage.study_thread_repository import list_challenges
 
 #: One lock file per answer, beside the database that owns the answer. The claim is
 #: an exclusive OS lock on that file, so it excludes the other threads of this
@@ -111,19 +127,28 @@ def model_comment(
     *,
     prompt_body: str,
     answer_text: str,
-    hint_used: bool,
+    hint_used: bool | None | Mapping[str, object],
     conversation_id: str | None = None,
+    correction: Mapping[str, object] | None = None,
 ) -> tuple[str, str]:
-    """One commentary generation, in the answer's own conversation (#520)."""
+    """One commentary generation, in the answer's own conversation (#520).
+
+    ``correction`` is passed only for a judged-wrong answer (#709): the model
+    then returns the structured cause/correction/approach/transfer payload
+    instead of the brief prose commentary.
+    """
     try:
         from app.services import study_thread_coaching as coaching
 
-        body, model_ref = coaching.comment_on_response(
-            prompt_body=prompt_body,
-            answer_text=answer_text,
-            hint_used=hint_used,
-            conversation_id=conversation_id,
-        )
+        kwargs: dict[str, Any] = {
+            "prompt_body": prompt_body,
+            "answer_text": answer_text,
+            "hint_used": hint_used,
+            "conversation_id": conversation_id,
+        }
+        if correction is not None:
+            kwargs["correction"] = correction
+        body, model_ref = coaching.comment_on_response(**kwargs)
     except ImportError as exc:  # pragma: no cover - owned by another slice
         raise StudyThreadError(
             "MODEL_COMMENTARY_FAILED", "模型点评暂不可用，已保存的作答不受影响。", 503
@@ -160,6 +185,171 @@ def model_comment(
     return body.strip(), model_ref.strip()
 
 
+def transfer_question_id_for(response_id: str) -> str:
+    """The stable Question id of the transfer question written for one answer.
+
+    Derived from the saved answer, not from wall-clock time or a random uuid: a
+    retry of the same feedback converges on the same Question row instead of
+    appending a second copy of the migration question.
+    """
+
+    digest = hashlib.sha256(f"transfer\0{response_id}".encode()).hexdigest()
+    return f"question-transfer-{digest[:16]}"
+
+
+def _correction_failure() -> StudyThreadError:
+    return StudyThreadError(
+        "MODEL_COMMENTARY_FAILED",
+        "模型没有返回可用的错因与纠正，已保存的作答不受影响。",
+        503,
+    )
+
+
+def _correction_payload(body: str, *, transfer_required: bool) -> dict[str, Any]:
+    """Parse the structured correction a judged-wrong answer's feedback carries."""
+
+    try:
+        payload = json.loads(body)
+    except (TypeError, ValueError) as exc:
+        raise _correction_failure() from exc
+    if not isinstance(payload, dict):
+        raise _correction_failure()
+    if payload.get("status") != "correction":
+        raise _correction_failure()
+    for field in ("cause", "correction"):
+        value = payload.get(field)
+        if not isinstance(value, str) or not value.strip():
+            raise _correction_failure()
+    approach = payload.get("approach")
+    if not isinstance(approach, str) or not approach.strip():
+        raise _correction_failure()
+    transfer = payload.get("transfer")
+    if transfer is not None:
+        if (
+            not isinstance(transfer, Mapping)
+            or not isinstance(transfer.get("prompt"), str)
+            or not str(transfer["prompt"]).strip()
+            or not isinstance(transfer.get("questionId"), str)
+            or not str(transfer["questionId"]).strip()
+        ):
+            raise _correction_failure()
+    elif transfer_required:
+        raise _correction_failure()
+    return payload
+
+
+def _consecutive_wrong_count(thread_id: str, db_path: Path | str) -> int:
+    """How many answered questions in a row, newest first, were judged wrong.
+
+    Read-only through the challenge projection's own snapshot: an unanswered or
+    retired challenge is not an answer and does not break the streak; the first
+    answered question that was not ``wrong`` does.
+    """
+
+    with readable_thread_connection(db_path) as conn:
+        thread = require_thread(conn, thread_id)
+        count = 0
+        for challenge in list_challenges(conn, thread_id):
+            snapshot = saved_submission(conn, thread, challenge)
+            if snapshot is None:
+                continue
+            judgement = snapshot.get("formalJudgement") or {}
+            if str(judgement.get("result") or "") != "wrong":
+                break
+            if str(judgement.get("source") or "") != "app_judged":
+                break
+            count += 1
+        return count
+
+
+def _source_unit(thread_id: str, db_path: Path | str) -> tuple[str | None, str | None]:
+    """The ready source unit this thread may bind a Question to, or ``None``."""
+
+    with readable_thread_connection(db_path) as conn:
+        thread = require_thread(conn, thread_id)
+        source = load_json(thread["source_json"], None)
+        if not isinstance(source, Mapping):
+            return None, None
+        unit_id = source.get("learningUnitId")
+        if not unit_id:
+            return None, None
+        from app.services.study_thread_scope import source_status
+
+        status, _detail = source_status(conn, source)
+        if status != "ready":
+            return None, None
+        revision = source.get("contentRevisionId")
+        return str(unit_id), (str(revision) if revision else None)
+
+
+def _persist_transfer_question(
+    thread_id: str,
+    transfer: Mapping[str, Any],
+    *,
+    db_path: Path | str,
+) -> str:
+    """Write the transfer question through the pack + Question owners (#709).
+
+    Not a second question path: the normalized transfer item goes through
+    ``pack_to_questions`` and ``question_service.save_questions_in_connection``,
+    the same admission/freezing owner every practice-pack question uses. The
+    row is keyed by the deterministic id derived from the saved answer, so a
+    retry finds the committed row instead of inserting a second one.
+    """
+
+    from app.models.question_delivery import LearnerTextContractError
+    from app.services import question_service
+    from app.services.study_thread_pack_items import pack_to_questions
+
+    question_id = str(transfer["questionId"])
+    unit_id, content_revision_id = _source_unit(thread_id, db_path)
+    questions = pack_to_questions(
+        {"items": [dict(transfer)]},
+        unit_id=unit_id,
+        content_revision_id=content_revision_id,
+        generation_path="study_thread_transfer_correction_v1",
+    )
+    with writable_thread_connection(db_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        if get_question(conn, question_id) is None:
+            try:
+                question_service.save_questions_in_connection(conn, questions)
+            except (LearnerTextContractError, ValueError) as exc:
+                raise StudyThreadError(
+                    "MODEL_COMMENTARY_FAILED",
+                    "模型返回的迁移题面不符合题面要求，已保存的作答不受影响。",
+                    503,
+                ) from exc
+        conn.commit()
+    return question_id
+
+
+def _existing_transfer_question(
+    response_id: str, db_path: Path | str
+) -> str | None:
+    """The stored transfer question of this answer, when one was committed."""
+
+    question_id = transfer_question_id_for(response_id)
+    with readable_thread_connection(db_path) as conn:
+        if get_question(conn, question_id) is None:
+            return None
+    return question_id
+
+
+def _applied_result(
+    status: str,
+    feedback: Mapping[str, Any],
+    *,
+    response_id: str,
+    db_path: Path | str,
+) -> dict[str, Any]:
+    result: dict[str, Any] = {"status": status, "feedback": feedback}
+    transfer_question_id = _existing_transfer_question(response_id, db_path)
+    if transfer_question_id is not None:
+        result["transferQuestionId"] = transfer_question_id
+    return result
+
+
 def record_challenge_feedback(
     thread_id: str,
     prompt_id: str,
@@ -193,7 +383,12 @@ def record_challenge_feedback(
 
     recorded = _recorded_feedback(submission)
     if recorded is not None:
-        return {"status": ALREADY_APPLIED, "feedback": recorded}
+        return _applied_result(
+            ALREADY_APPLIED,
+            recorded,
+            response_id=str(response_id),
+            db_path=db_path,
+        )
 
     claim = _claim_feedback(db_path, str(response_id))
     if claim is None:
@@ -216,13 +411,49 @@ def record_challenge_feedback(
         submission = get_challenge_submission(thread_id, prompt_id, db_path=db_path)
         recorded = _recorded_feedback(submission)
         if recorded is not None:
-            return {"status": ALREADY_APPLIED, "feedback": recorded}
-        body, model_ref = comment(
-            prompt_body=submission["promptBody"],
-            answer_text=submission["answerText"],
-            hint_used=bool(submission["hintUsed"]),
-            conversation_id=_thread_conversation_id(thread_id, db_path),
+            return _applied_result(
+                ALREADY_APPLIED,
+                recorded,
+                response_id=str(response_id),
+                db_path=db_path,
+            )
+        judgement = submission.get("formalJudgement") or {}
+        wrong_answer = (
+            str(judgement.get("result") or "") == "wrong"
+            and str(judgement.get("source") or "") == "app_judged"
         )
+        if wrong_answer:
+            consecutive_wrong = _consecutive_wrong_count(thread_id, db_path)
+            transfer_bindable = bool(_source_unit(thread_id, db_path)[0])
+            question_id = transfer_question_id_for(str(response_id))
+            body, model_ref = comment(
+                prompt_body=submission["promptBody"],
+                answer_text=submission["answerText"],
+                hint_used=submission.get("hintState") or submission.get("hintUsed"),
+                conversation_id=_thread_conversation_id(thread_id, db_path),
+                correction={
+                    "consecutiveWrong": consecutive_wrong,
+                    "transferBindable": transfer_bindable,
+                    "itemId": f"{question_id}-item",
+                    "questionId": question_id,
+                },
+            )
+            payload = _correction_payload(
+                body, transfer_required=transfer_bindable
+            )
+            transfer = payload.get("transfer")
+            if isinstance(transfer, Mapping):
+                _persist_transfer_question(thread_id, transfer, db_path=db_path)
+            from app.services import study_thread_coaching as coaching
+
+            body = coaching.render_correction_body(payload)
+        else:
+            body, model_ref = comment(
+                prompt_body=submission["promptBody"],
+                answer_text=submission["answerText"],
+                hint_used=submission.get("hintState") or submission.get("hintUsed"),
+                conversation_id=_thread_conversation_id(thread_id, db_path),
+            )
         try:
             recorded = review_session_service.record_feedback(
                 str(response_id),
@@ -242,6 +473,11 @@ def record_challenge_feedback(
             # carried the same way - the owner's code, message and status, and no
             # details the owner never produced.
             raise StudyThreadError(exc.code, str(exc), exc.status) from exc
-        return {"status": recorded["status"], "feedback": recorded["feedback"]}
+        return _applied_result(
+            recorded["status"],
+            recorded["feedback"],
+            response_id=str(response_id),
+            db_path=db_path,
+        )
     finally:
         claim.release()

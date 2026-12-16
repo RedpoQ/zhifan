@@ -46,7 +46,8 @@ hc read review-<n|短名>
 
 **看不到它真的在审（只有回声、空屏、报错或压根没起来）就停，报 `BLOCKED`——不许自己单干却宣称审查已完成。**
 
-WSL 调 Windows Core 用 `hc.exe --on wsl run ...`；`--on` 只属于 `run`/`exec`/`file`，
+纯 Linux 主机下 Herdr 全在本机运行，直接用 `hc run` / `hc read` / `hc wait <terminal>`（无 `hc.exe` 或 `wsl/` 前缀）。
+WSL 调 Windows Core 时才用 `hc.exe --on wsl run ...`；`--on` 只属于 `run`/`exec`/`file`，
 `hc.exe --on wsl read` 是 usage error（另一个机器的终端用 `hc ls --all` 里的 `machine/t7` 地址）。
 
 派工消息里给四样：审查范围（分支/commit + `.logs/` 里 diff 或快照路径）、行为合同、已真实执行的命令与结果

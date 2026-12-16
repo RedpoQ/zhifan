@@ -51,6 +51,41 @@ interface ThreadPracticePackPaneProps {
   onRefreshThread?: () => Promise<void> | void
 }
 
+/**
+ * #782：选择题的显示顺序按题目稳定打乱，正确性只跟选项内容绑定。
+ *
+ * 打乱的目的不是随机感，而是让「正确答案总在第几项」这个位置线索失效。种子是
+ * `itemId` + 选项 `key`，所以同一题包重渲染、重新读取都不会跳位；显示字母是打乱
+ * 后的位置（A/B/C…），提交时发回的是选项自己的 `key` —— 顺序变了，「哪个 key
+ * 正确」没变，所以回执里的对错仍绑在原选项内容上。
+ */
+function stableOptionRank(itemId: string, key: string): number {
+  const seed = `${itemId}:${key}`
+  let hash = 2166136261
+  for (let index = 0; index < seed.length; index += 1) {
+    hash ^= seed.charCodeAt(index)
+    hash = Math.imul(hash, 16777619)
+  }
+  return hash >>> 0
+}
+
+function displayedOptions(
+  item: PracticePackItem,
+): Array<{ key: string; label: string; letter: string }> {
+  const ordered =
+    item.kind === 'true_false'
+      ? item.options
+      : [...item.options].sort(
+          (left, right) =>
+            stableOptionRank(item.itemId, left.key) -
+            stableOptionRank(item.itemId, right.key),
+        )
+  return ordered.map((option, index) => ({
+    ...option,
+    letter: String.fromCharCode(65 + index),
+  }))
+}
+
 function findNextUnansweredItem(
   items: PracticePackItem[],
   results: Record<string, SubmitPracticePackItemResult>,
@@ -60,6 +95,22 @@ function findNextUnansweredItem(
   return items.slice(currentIndex + 1).find(unanswered)
     ?? items.slice(0, currentIndex).find(unanswered)
     ?? null
+}
+
+function verdictHintStatusText(verdict: SubmitPracticePackItemResult): string | null {
+  const hintState = verdict.hintState
+  if (hintState) {
+    if (hintState.state === 'shown') {
+      return hintState.scope?.kind === 'practice_pack_group'
+        ? '本组已展示提示，这次提交按提示辅助记录。'
+        : '这次作答用过提示。'
+    }
+    if (hintState.state === 'unknown') {
+      return '本次提示状态未知（旧记录未保存提示字段）。'
+    }
+    return '本次未记录使用提示。'
+  }
+  return verdict.hintUsed ? '这次作答用过提示。' : null
 }
 
 const LEARNING_RECORD_LABELS: Record<string, string> = {
@@ -137,8 +188,11 @@ export function ThreadPracticePackPane({
   const itemElements = useRef(new Map<string, HTMLLIElement>())
   const packKey = practicePackKey(pack)
   const hintShown = hintView.packKey === packKey && hintView.shown
+  const resultShowsHint = Object.values(results).some((result) =>
+    result.hintState ? result.hintState.state === 'shown' : result.hintUsed,
+  )
   const hintUsed = packKey !== null && (
-    pane.hintExposedPackKey === packKey || Object.values(results).some((result) => result.hintUsed)
+    pane.hintExposedPackKey === packKey || resultShowsHint
   )
 
   const registerItemElement = useCallback(
@@ -454,7 +508,7 @@ export function ThreadPracticePackPane({
                 ) : (
                   <>
                     <div className="grid gap-2 sm:grid-cols-2">
-                      {item.options.map((opt) => {
+                      {displayedOptions(item).map((opt) => {
                         const chosen = verdict
                           ? selectedKeysOf(verdict).includes(opt.key)
                           : (pickedKeys[item.itemId] ?? []).includes(opt.key)
@@ -495,7 +549,7 @@ export function ThreadPracticePackPane({
                           >
                             <span>
                               {item.kind !== 'true_false' && (
-                                <span className="mr-2 font-semibold">{opt.key}.</span>
+                                <span className="mr-2 font-semibold">{opt.letter}.</span>
                               )}
                               {opt.label}
                             </span>
@@ -590,7 +644,7 @@ export function ThreadPracticePackPane({
                             className="inline-flex items-center gap-1 whitespace-nowrap rounded-control px-2 py-1 text-xs font-medium text-[var(--ink)] hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
                           >
                             <Icon icon={ArrowLeft} className="h-5 w-5" />
-                            回到 1. 建模理解
+                            回到 1. 讲解
                           </button>
                         )}
                         <button
@@ -625,7 +679,7 @@ export function ThreadPracticePackPane({
                     {verdict.wrongOrHint && (
                       <div data-testid="practice-next-step" className="space-y-2">
                         <p className="leading-relaxed">
-                          {verdict.hintUsed && '这次作答用过提示。'}
+                          {verdictHintStatusText(verdict)}
                           {hintUsed
                             ? '本组已展示提示，可以换一组再试。'
                             : nextItem

@@ -8,6 +8,7 @@
  */
 import type { NoteRecord } from '@/lib/clients/notes'
 import type { ReviewFeedback, ReviewResponse } from '@/lib/clients/review'
+import type { HintStateView } from '@/lib/hint-state'
 import { PRACTICE_PACK_TIMEOUT_MS } from '@/lib/request-timeouts'
 import { getTransport, type TransportRequest, type TransportResponse } from '@/lib/transport'
 
@@ -68,6 +69,51 @@ export type SourceState = {
   detail: string | null
 }
 
+export type SourceRecoveryOldReferenceStatus =
+  | 'readable'
+  | 'unavailable'
+  | 'not_applicable'
+
+export type SourceRecoveryOldReference = {
+  status: SourceRecoveryOldReferenceStatus
+  reason: string | null
+  documentId: string | null
+  learningUnitId: string | null
+  chunkId: string | null
+  contentRevisionId: string | null
+  documentTitle: string | null
+  unitTitle: string | null
+  section: string | null
+  excerpt: string | null
+  canOpenOriginal: boolean
+}
+
+export type SourceRecoveryCurrentVersion = {
+  documentId: string
+  contentRevisionId: string | null
+  status: 'ready' | 'unorganized' | 'missing' | string
+  detail: string | null
+}
+
+export type SourceRecoveryCandidate = {
+  documentId: string
+  learningUnitId: string
+  chunkId: string
+  contentRevisionId: string
+  unitTitle: string
+  section: string | null
+  pageStart: number
+  excerpt: string
+}
+
+export type StudyThreadSourceRecovery = {
+  threadId: string
+  source: StudyThreadSourceRef | null
+  oldReference: SourceRecoveryOldReference
+  currentVersion: SourceRecoveryCurrentVersion | null
+  candidates: SourceRecoveryCandidate[]
+}
+
 export type CheckpointEntryKind =
   | 'learning_record'
   | 'open_question'
@@ -112,6 +158,12 @@ export type StudyThreadChallenge = {
   mode: ChallengeMode | string
   state: 'active' | 'submitted' | string
   targetSource: StudyThreadSourceRef | null
+  /**
+   * 这道题是否真的是一个可作答的题目（#782）。旧版本落库的模型题把「资料不足，
+   * 无法出题」这类句子当成了题面，`answerable: false` 表示它不是待作答题；
+   * bundle 也不会把它放进 `activeChallenge`。旧后端没有这个字段，视为可作答。
+   */
+  answerable?: boolean
   /** The stored question this challenge was bound to, or null for free text. */
   practiceQuestionId?: string | null
   /** Options frozen when the challenge started; null when not a choice question. */
@@ -144,6 +196,17 @@ export type StudyThreadBundle = {
   thread: StudyThread
   artifactNoteState: ArtifactNoteState
   sourceState: SourceState
+  /**
+   * 线程自己的讲解（#782）：有它就有普通练习入口，不需要资料单元或密封能力目标。
+   * `status: 'ready'` 时 `artifactId`/`revision` 是题包目标身份的一部分，讲解重新
+   * 生成后旧题包不会被复用。旧后端没有这个字段，读侧按「没有讲解」处理。
+   */
+  explainerState?: {
+    status: 'ready' | string
+    artifactId: string
+    revision: number
+    materialScope: 'material' | 'none' | string
+  } | null
   checkpoints: StudyThreadCheckpoint[]
   activeChallenge: StudyThreadChallenge | null
   /** Newest saved answer; `null` until a challenge is submitted. */
@@ -179,7 +242,8 @@ export type ChallengeSubmission = {
   reviewSessionId: string
   promptId: string
   response: ReviewResponse
-  hintUsed: boolean
+  hintUsed: boolean | null
+  hintState?: HintStateView
   hints: ChallengeSubmissionHint[]
   formalJudgement: FormalJudgement
   /**
@@ -456,6 +520,17 @@ export function getStudyThreadBundle(
   })
 }
 
+export function getStudyThreadSourceRecovery(
+  threadId: string,
+  signal?: AbortSignal,
+): Promise<StudyThreadSourceRecovery> {
+  return request<StudyThreadSourceRecovery>({
+    method: 'GET',
+    path: `/api/study-threads/${encodeURIComponent(threadId)}/source-recovery`,
+    signal,
+  })
+}
+
 export function updateStudyThread(
   threadId: string,
   input: UpdateStudyThreadInput,
@@ -615,7 +690,12 @@ export interface SubmitPracticePackItemResult {
   questionId: string
   unitId: string | null
   objectiveVersionId?: string | null
-  cardId: string
+  /**
+   * 这次作答落在哪张复习卡上。#782 起**可以是 `null`**：无资料线程用自己的讲解做
+   * 普通练习时没有 release 目标，回执只说「没有排程」（`review.scheduled === false`），
+   * 不发明一张卡。有资料单元或已密封能力目标的题包仍然给出真实卡 id。
+   */
+  cardId: string | null
   result: 'correct' | 'wrong' | 'unknown' | string
   /** 单选/判断的旧写字面量：单键时等于 `selectedKeys` 里的那一个。 */
   selectedKey: string
@@ -641,14 +721,15 @@ export interface SubmitPracticePackItemResult {
   expectedAnswer?: string
   /** false 表示服务端没有比较这次作答（简答题）。旧回执缺省，视为已判定。 */
   judged?: boolean
-  hintUsed: boolean
+  hintUsed: boolean | null
+  hintState?: HintStateView
   weaknessItemId?: string | null
   weaknessEvidence?: unknown
   observationId?: string | null
   noteTakeaway?: string | null
   wrongOrHint: boolean
   review?: {
-    cardId: string
+    cardId: string | null
     dueAt?: string | null
     state?: string | null
     scheduled: boolean
@@ -708,7 +789,7 @@ export function submitPracticePackItem(
   return request<SubmitPracticePackItemResult>({
     method: 'POST',
     path: `/api/study-threads/${encodeURIComponent(threadId)}/practice-pack/items/${encodeURIComponent(itemId)}/submit`,
-    json: input,
+    json: { ...input, hintUsed: input.hintUsed ?? false },
     signal,
   })
 }

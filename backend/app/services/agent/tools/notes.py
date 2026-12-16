@@ -117,14 +117,25 @@ def _note_patch_plan(
         if binding is None:
             raise ToolNotAllowed(
                 "note.patch needs a study-thread note binding verified for this run",
-                detail={"reason": "invalid_arguments", "argument": "noteId"},
+                detail={
+                    "reason": "invalid_arguments",
+                    "field": "noteId",
+                    "fix": (
+                        "Pass the 'noteId' of the note this run's study thread is "
+                        "bound to, then retry: nothing was written."
+                    ),
+                },
             )
         if (note_id, expected) != binding:
             raise ToolNotAllowed(
                 "note.patch may only edit the note and revision this run was previewed with",
                 detail={
                     "reason": "invalid_arguments",
-                    "argument": "noteId",
+                    "field": "noteId",
+                    "fix": (
+                        f"Pass 'noteId' = {binding[0]} with "
+                        f"'expectedRevision' = {binding[1]}, then retry."
+                    ),
                     "boundNoteId": binding[0],
                     "boundRevision": binding[1],
                 },

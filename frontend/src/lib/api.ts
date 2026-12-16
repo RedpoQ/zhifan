@@ -565,6 +565,7 @@ export async function submitAnswer(
   idempotencyKey?: string,
   /** Due-card entry only: the GET snapshot this submission was built from. */
   dueReview?: { cardId: string; dueAt: string },
+  hintUsed = false,
 ): Promise<AnswerSubmitResponse> {
   const response = await getTransport().send({
     method: 'POST',
@@ -577,6 +578,7 @@ export async function submitAnswer(
       ...(dueReview
         ? { reviewCardId: dueReview.cardId, expectedReviewDueAt: dueReview.dueAt }
         : {}),
+      hintUsed,
     },
   })
 

@@ -7,14 +7,48 @@ from typing import Any
 from app.services import note_service
 from app.services.study_thread_challenge_projection import (
     challenge_dict,
+    challenge_is_answerable,
     latest_submission,
 )
 from app.services.study_thread_checkpoints import checkpoint_dict
 from app.services.study_thread_common import load_json, now_iso, thread_dict
 from app.services.study_thread_due_review import due_review_for_thread
+from app.services.study_thread_pack_target import explainer_context_for_connection
 from app.services.study_thread_scope import source_status
 from app.storage.review_session_repository import list_schedules
 from app.storage.study_thread_repository import find_active_challenge, list_checkpoints
+
+
+def _explainer_state(explainer: Any) -> dict[str, Any] | None:
+    """The thread's explanation as a practice target, or ``None`` (#782).
+
+    Ordinary practice is entry-able from an explanation alone, so the bundle
+    states its identity and its source boundary: the same facts the pack command
+    resolves, so "can this thread practise?" has one answer on both sides.
+    """
+
+    if explainer is None:
+        return None
+    return {
+        "status": "ready",
+        "artifactId": explainer.artifact_id,
+        "revision": explainer.revision,
+        "materialScope": explainer.material_scope,
+    }
+
+
+def _pending_challenge(conn: sqlite3.Connection, thread_id: str) -> sqlite3.Row | None:
+    """The thread's open challenge when it is a real question, else ``None`` (#782).
+
+    A challenge whose prompt is not a question is not a pending question: an old
+    model challenge stored whatever string the model returned, a refusal included.
+    Reads withhold it; the next write that looks at the slot retires it.
+    """
+
+    active = find_active_challenge(conn, thread_id)
+    if active is None or challenge_is_answerable(conn, active):
+        return active
+    return None
 
 
 def schedule_projection(conn: sqlite3.Connection, thread: sqlite3.Row) -> dict[str, Any] | None:
@@ -29,8 +63,13 @@ def schedule_projection(conn: sqlite3.Connection, thread: sqlite3.Row) -> dict[s
 
 
 def build_thread_bundle(
-    conn: sqlite3.Connection, thread: sqlite3.Row, *, checkpoint_limit: int
+    conn: sqlite3.Connection,
+    thread: sqlite3.Row,
+    *,
+    checkpoint_limit: int,
+    now: str | None = None,
 ) -> dict[str, Any]:
+    """Build one thread bundle; ``now`` freezes the due projection when supplied."""
     # Imported here because recommendation acceptance itself uses the challenge owner.
     from app.services.study_thread_coach_recommendation import latest_accepted_explanation
 
@@ -53,24 +92,26 @@ def build_thread_bundle(
         "source": source,
         "detail": source_detail,
     }
+    explainer = explainer_context_for_connection(conn, str(thread["id"]))
+    active = _pending_challenge(conn, str(thread["id"]))
 
     return {
         "thread": thread_dict(thread),
         "artifactNoteState": artifact_state,
         "sourceState": source_state,
+        "explainerState": _explainer_state(explainer),
+        "explainerContext": (
+            None if explainer is None else explainer.prompt_payload()
+        ),
         "checkpoints": [
             checkpoint_dict(row)
             for row in list_checkpoints(conn, str(thread["id"]), limit=checkpoint_limit)
         ],
-        "activeChallenge": (
-            None
-            if (active := find_active_challenge(conn, str(thread["id"]))) is None
-            else challenge_dict(conn, active)
-        ),
+        "activeChallenge": None if active is None else challenge_dict(conn, active),
         # Kept separate from ``activeChallenge``: after submission the prompt is no
         # longer open, but the answer/facts must still restore (and export).
         "latestSubmission": latest_submission(conn, thread),
         "acceptedExplanation": latest_accepted_explanation(conn, thread),
         "schedule": schedule_projection(conn, thread),
-        **(due_review_for_thread(conn, thread, now=now_iso())),
+        **(due_review_for_thread(conn, thread, now=now or now_iso())),
     }

@@ -107,11 +107,13 @@ def test_question_led_journey_reaches_evidence_without_material(
 
     # 4. One correct and one incorrect answer to the same Instrument.
     correct = api.post(
-        f"/api/questions/{question['id']}/answer", json={"answer": FROZEN_TEXT}
+        f"/api/questions/{question['id']}/answer",
+        json={"answer": FROZEN_TEXT, "hintUsed": False},
     )
     assert correct.status_code == 200, correct.text
     wrong = api.post(
-        f"/api/questions/{question['id']}/answer", json={"answer": WRONG_TEXT}
+        f"/api/questions/{question['id']}/answer",
+        json={"answer": WRONG_TEXT, "hintUsed": False},
     )
     assert wrong.status_code == 200, wrong.text
     assert wrong.json()["attemptId"] != correct.json()["attemptId"]

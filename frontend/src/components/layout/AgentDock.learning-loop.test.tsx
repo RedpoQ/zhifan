@@ -229,6 +229,68 @@ describe('恢复的对话', () => {
     expect(screen.getByTestId('agent-conversation-state')).toHaveTextContent('已恢复这次对话')
   })
 
+  it('renders restored assistant markdown while leaving the user original untouched', async () => {
+    localStorage.setItem(
+      AGENT_SESSION_STORAGE_KEY,
+      JSON.stringify({ conversationId: CONVERSATION, runId: 'run_1' }),
+    )
+    const originalQuestion = '# 原文不是标题\n<script>alert(1)</script>'
+    const markdownReply =
+      '## 讲解\n\n| 名称 | 值 |\n| --- | --- |\n| 甲 | 1 |\n\n```python\ndef f():\n    return 1\n```'
+    mockTranscript([
+      { ...question, content: originalQuestion },
+      { ...reply, content: markdownReply },
+    ])
+    getRun.mockResolvedValue(runView())
+    renderDock()
+    await openPanel()
+
+    const transcript = await screen.findByTestId('agent-transcript')
+    const userRow = within(transcript).getByTestId('agent-message-user')
+    expect(userRow.textContent).toContain(originalQuestion)
+    expect(within(userRow).queryByRole('heading')).not.toBeInTheDocument()
+    expect(userRow.querySelector('script')).toBeNull()
+
+    const assistantRow = within(transcript).getByTestId('agent-message-assistant')
+    expect(within(assistantRow).getByRole('heading', { level: 2, name: '讲解' })).toBeInTheDocument()
+    expect(within(assistantRow).getByRole('table')).toBeInTheDocument()
+    expect(within(assistantRow).getByTestId('markdown-code-block').textContent).toBe(
+      'def f():\n    return 1',
+    )
+  })
+
+  it('renders restored assistant formulas while keeping code and currency literal', async () => {
+    localStorage.setItem(
+      AGENT_SESSION_STORAGE_KEY,
+      JSON.stringify({ conversationId: CONVERSATION, runId: 'run_1' }),
+    )
+    const mathReply =
+      '结论 $a^2 + b^2 = c^2$\n\n$$\n\\frac{1}{2}\n$$\n\n单价 $12.50：\n\n```python\nprice = "$12.50"\n```'
+    mockTranscript([
+      { ...question, content: '用公式解释' },
+      { ...reply, content: mathReply },
+    ])
+    getRun.mockResolvedValue(runView())
+    renderDock()
+    await openPanel()
+
+    const transcript = await screen.findByTestId('agent-transcript')
+    const assistantRow = within(transcript).getByTestId('agent-message-assistant')
+    expect(within(assistantRow).getByTestId('math-inline')).toHaveAttribute(
+      'data-math-source',
+      'a^2 + b^2 = c^2',
+    )
+    expect(within(assistantRow).getByTestId('math-block')).toHaveAttribute(
+      'data-math-source',
+      '\\frac{1}{2}',
+    )
+    expect(within(assistantRow).getByTestId('math-fraction').textContent).toBe('12')
+    expect(assistantRow.textContent).toContain('单价 $12.50：')
+    expect(within(assistantRow).getByTestId('markdown-code-block').textContent).toBe(
+      'price = "$12.50"',
+    )
+  })
+
   it('marks an unfinished reply instead of presenting it as a finished answer', async () => {
     localStorage.setItem(AGENT_SESSION_STORAGE_KEY, JSON.stringify({ conversationId: CONVERSATION }))
     mockTranscript([
@@ -327,6 +389,101 @@ describe('运行中的流式回复', () => {
     // The element exists from the first frame; wait for the streamed page.
     await waitFor(() =>
       expect(screen.getByTestId('agent-reply')).toHaveTextContent('正在逐字回答'),
+    )
+  })
+
+  it('renders markdown structure while a reply is still streaming and keeps stop available', async () => {
+    const userRow = { ...question, refs: [{ kind: 'agent_run_input', runId: 'run_1' }] }
+    mockTranscript([userRow])
+    createRun.mockResolvedValue(runView({ state: 'running', finishReason: null }))
+    getRun.mockResolvedValue(runView({ state: 'running', finishReason: null }))
+    getRunEvents.mockResolvedValue({
+      runId: 'run_1',
+      events: [
+        {
+          runId: 'run_1',
+          seq: 1,
+          type: 'text_delta',
+          timestamp: '2026-11-14T00:00:01Z',
+          payload: { text: '# 标题\n\n```python\nprint(1)' },
+        },
+      ],
+      nextCursor: 1,
+      hasMore: false,
+    })
+    renderDock()
+    await openPanel()
+
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: '解释一下' } })
+    fireEvent.click(screen.getByRole('button', { name: '发送' }))
+
+    const streamed = await screen.findByTestId('agent-reply')
+    await waitFor(() =>
+      expect(within(streamed).getByRole('heading', { level: 1, name: '标题' })).toBeInTheDocument(),
+    )
+    expect(within(streamed).getByTestId('markdown-code-block').textContent).toBe('print(1)')
+    expect(screen.getByTestId('agent-stop-streaming')).toBeVisible()
+
+    cancelRun.mockResolvedValue(runView({ runId: 'run_1', state: 'cancelled' }))
+    fireEvent.click(screen.getByTestId('agent-stop-streaming'))
+    await waitFor(() =>
+      expect(screen.getByTestId('agent-run-state')).toHaveAttribute('data-state', 'cancelled'),
+    )
+    const afterStop = screen.getByTestId('agent-reply')
+    expect(within(afterStop).getByRole('heading', { level: 1, name: '标题' })).toBeInTheDocument()
+    expect(afterStop).toHaveTextContent('print(1)')
+  })
+
+  it('renders a streamed formula once its delimiters arrive and keeps stop available', async () => {
+    const userRow = { ...question, refs: [{ kind: 'agent_run_input', runId: 'run_1' }] }
+    mockTranscript([userRow])
+    createRun.mockResolvedValue(runView({ state: 'running', finishReason: null }))
+    getRun.mockResolvedValue(runView({ state: 'running', finishReason: null }))
+    getRunEvents.mockResolvedValue({
+      runId: 'run_1',
+      events: [
+        {
+          runId: 'run_1',
+          seq: 1,
+          type: 'text_delta',
+          timestamp: '2026-11-14T00:00:01Z',
+          payload: { text: '结论 $a^2' },
+        },
+        {
+          runId: 'run_1',
+          seq: 2,
+          type: 'text_delta',
+          timestamp: '2026-11-14T00:00:02Z',
+          payload: { text: ' + b^2 = c^2$，且 $x^{2$ 保持原文。' },
+        },
+      ],
+      nextCursor: 2,
+      hasMore: false,
+    })
+    renderDock()
+    await openPanel()
+
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: '解释一下' } })
+    fireEvent.click(screen.getByRole('button', { name: '发送' }))
+
+    const streamed = await screen.findByTestId('agent-reply')
+    await waitFor(() =>
+      expect(within(streamed).getByTestId('math-inline')).toHaveAttribute(
+        'data-math-source',
+        'a^2 + b^2 = c^2',
+      ),
+    )
+    expect(streamed.textContent).toContain('$x^{2$ 保持原文。')
+    expect(screen.getByTestId('agent-stop-streaming')).toBeVisible()
+
+    cancelRun.mockResolvedValue(runView({ runId: 'run_1', state: 'cancelled' }))
+    fireEvent.click(screen.getByTestId('agent-stop-streaming'))
+    await waitFor(() =>
+      expect(screen.getByTestId('agent-run-state')).toHaveAttribute('data-state', 'cancelled'),
+    )
+    expect(within(screen.getByTestId('agent-reply')).getByTestId('math-inline')).toHaveAttribute(
+      'data-math-source',
+      'a^2 + b^2 = c^2',
     )
   })
 
@@ -446,6 +603,116 @@ describe('学习上下文', () => {
       contextFingerprint: 'ctx',
     })
     expect(JSON.stringify(context)).not.toContain('二分查找只在有序数组上使用。')
+  })
+
+  it('shows the bounded segment outline and unread range that will be sent', async () => {
+    listGoals.mockResolvedValue({
+      goals: [
+        {
+          id: 'goal_1',
+          createdAt: '2026-11-14T00:00:00Z',
+          intentStatus: 'current',
+          name: '学会二分查找',
+          shortName: null,
+          goalKind: 'open_learning',
+          deadline: null,
+          weeklyBudgetMinutes: null,
+          intentVersionNo: 1,
+          lifecycleStatus: 'active',
+          planRevisionNo: null,
+          completionConfirmation: {
+            status: 'unknown',
+            intentVersionId: null,
+            confirmedAt: null,
+          },
+        },
+      ],
+      total: 1,
+    })
+    getLearningUnits.mockResolvedValue({
+      documentId: 'doc_1',
+      total: 1,
+      units: [
+        {
+          id: 'unit_1',
+          documentId: 'doc_1',
+          title: '二分查找',
+          summary: '',
+          keyPoints: [],
+          difficulties: [],
+          sourceRefs: [],
+          status: 'ready',
+        },
+      ],
+    })
+    const excerpt = '当前段正文'
+    getLearningContext.mockResolvedValue({
+      goal: null,
+      material: {
+        documentId: 'doc_1',
+        learningUnitId: 'unit_1',
+        contentRevisionId: 'rev_1',
+        documentTitle: '算法资料',
+        unitTitle: '二分查找',
+        excerpt,
+        charCount: excerpt.length,
+        truncated: true,
+        unitStatus: 'RESOLVED',
+        fingerprint: 'mat',
+        limitChars: 1200,
+        limitations: [],
+        segmentIndex: 1,
+        segmentCount: 3,
+        segmentCharStart: 0,
+        segmentCharEnd: excerpt.length,
+        totalChars: 3600,
+        nextSegment: 2,
+        outline: [
+          { index: 1, section: '第一节', sections: ['第一节'], charCount: 5, charStart: 0, charEnd: 5 },
+          { index: 2, section: '第二节', sections: ['第二节'], charCount: 1200, charStart: 5, charEnd: 1205 },
+          { index: 3, section: '第三节', sections: ['第三节'], charCount: 2395, charStart: 1205, charEnd: 3600 },
+        ],
+      },
+      stamp: {
+        goalId: 'goal_1',
+        contextFingerprint: 'ctx',
+        materialSegmentIndex: 1,
+        materialSegmentCount: 3,
+        materialReadingFingerprint: 'read-fp',
+        snapshotAt: '2026-11-14T00:00:00+00:00',
+      },
+    })
+    renderDock('/read/doc_1/unit_1')
+    await openPanel()
+    fireEvent.click(screen.getByTestId('agent-context-toggle'))
+    const goalSelect = await screen.findByTestId('agent-context-goal')
+    fireEvent.change(goalSelect, { target: { value: 'goal_1' } })
+    await waitFor(() => expect(getLearningContext).toHaveBeenCalled())
+    const unitSelect = await screen.findByTestId('agent-context-unit')
+    await waitFor(() => expect(unitSelect).toBeEnabled())
+    fireEvent.change(unitSelect, { target: { value: 'unit_1' } })
+
+    const preview = await screen.findByTestId('agent-context-preview')
+    expect(preview).toHaveTextContent('第 1/3 段')
+    expect(preview).toHaveTextContent('还有 3595 字未发送')
+    expect(screen.getByTestId('agent-context-unread')).toHaveTextContent('未读范围：第 2–3 段')
+    expect(screen.getByTestId('agent-context-unread')).toHaveTextContent('document.read_unit')
+    expect(screen.getByTestId('agent-context-outline')).toHaveTextContent('第二节')
+    expect(screen.getByTestId('agent-context-outline')).toHaveTextContent('当前段 第 1 段')
+
+    createRun.mockResolvedValue(runView({ state: 'running', finishReason: null }))
+    getRun.mockResolvedValue(runView({ state: 'running', finishReason: null }))
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: '继续' } })
+    fireEvent.click(screen.getByRole('button', { name: '发送' }))
+
+    await waitFor(() => expect(createRun).toHaveBeenCalledTimes(1))
+    expect(createRun.mock.calls[0]![0].context).toMatchObject({
+      documentId: 'doc_1',
+      learningUnitId: 'unit_1',
+      materialSegmentIndex: 1,
+      materialSegmentCount: 3,
+      materialReadingFingerprint: 'read-fp',
+    })
   })
 
   it('shows every field that is actually sent (goal details, titles, limits)', async () => {

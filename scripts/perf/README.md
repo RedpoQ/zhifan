@@ -68,3 +68,44 @@ node scripts/perf/bench-frontend.mjs --url http://127.0.0.1:18072/ --port 19272 
 ```
 
 The JSON records first contentful paint, the shell's first DOM appearance, HTTP API request counts, last response completion, and long tasks. Capture ends after a 500 ms observed period without API activity. Keep the backend kind and data fixture in the comparison. These measurements describe the browser over HTTP. Windows desktop input readiness, WebView2 rendering, desktop IPC timing, and cold-start tracing require separate evidence.
+
+## Desktop first visible body
+
+`desktop-first-body/bench.py` records the desktop first-visible-body baseline
+on a visible Linux MyGo window with an isolated temporary HOME, data root and
+automation socket. It builds the unmodified release host and runs the real
+Python IPC worker behind a transparent observation proxy; a scripted DSH
+runtime replay emits the fixed mixed heading/table/formula/code sample from
+`desktop-first-body/sample.md`. No paid model, gateway, credential or user data
+is touched. Port `18827` is the reserved loopback endpoint for the keyless
+provider row and must be free.
+
+```bash
+python3 scripts/perf/desktop-first-body/bench.py \
+  --pairs 3 \
+  --output .logs/perf/desktop-first-body/<run-id>
+```
+
+The evidence (`result.json`, `summary.txt`, `actions.jsonl`, per-stage traces,
+worker boundary frame timings, post-close diagnostics and screenshots) stays
+under `--output`. After #833 the expected first visible character is the
+rendered Markdown heading text (`sample.renderedFirstChar`), while the raw
+sample character remains `sample.firstChar`; the second rAF is a page proxy,
+not OS compositor present, and screenshots are captured after frame two with
+their real timestamps. Stage cleanup removes only processes marked for that
+isolated stage and asserts none remain. Definitions, clock-domain rules, what
+the sample covers, cold/warm meaning and unmeasurable links live in
+[`desktop-first-body/README.md`](desktop-first-body/README.md). The L1 observer
+check is `backend/tests/test_desktop_first_body_observer.py`, runnable with
+`bash scripts/backend-python.sh -m pytest tests/test_desktop_first_body_observer.py -q`.
+
+The joint #835 measurement extends that baseline in the same directory:
+`desktop-first-body/joint_bench.py` replays the #827 sample plus the #834
+`MATH_MIXED_SAMPLE` in one visible window on reserved port `18835`, aligns page,
+worker-proxy and DSH replay rows to one request, and reports first-body wait,
+poll call duration, poll wait interval, event-to-paint stages, scroll
+displacement, formula re-typesetting and an incremental paint sequence. It
+reuses the #827 isolated stage, controlled replay and cleanup helpers and keeps
+raw per-run arrays plus evidence burst screenshots. L1 checks:
+`bash scripts/backend-python.sh -m pytest tests/test_desktop_joint_measurement.py -q`.
+Definitions and boundaries are in `desktop-first-body/README.md`.

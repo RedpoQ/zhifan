@@ -182,7 +182,7 @@ stage_order           gate@1 -> workbench@2 of 3 recorded states
 
 | 档 | 产物 | 怎么来 | 证明了什么 | 边界 |
 | --- | --- | --- | --- | --- |
-| 开发模式 | `go tool mygo dev`（Go 增量重启 + Vite HMR） | `pwsh.exe -File desktop/scripts/dev.ps1` | 前端改动在真实 WebView 里的手感 | 不证明发布路径（`devUrl` 是 HTTP、资源不内嵌） |
+| 开发模式 | `go tool mygo dev`（Go 增量重启 + Vite HMR） | 纯 Linux：`cd desktop && ZHIFAN_HOST_MODE=dev go tool mygo dev`；WSL：`pwsh.exe -File desktop/scripts/dev.ps1` | 前端改动在真实 WebView 里的手感 | 不证明发布路径（`devUrl` 是 HTTP、资源不内嵌） |
 | **未打包构建（默认）** | `desktop/build/zhifan-desktop.exe`（`-tags e2e`） | 驱动自己交叉编译（`go build`，见 `desktop/scripts/verify-windows.ps1`） | 与发布包同一个 host 代码路径、同一条绑定链路、真实 WebView2、可自动化的 socket | 不含 `mygo build` 的内嵌资源、安装器、便携 Python |
 | 打包产物 | `mygo build` 的 `-setup-amd64.exe` + 便携目录 | `go tool mygo build`（M6 范围） | 用户实际拿到的东西 | 本 Skill 不跑这一档 |
 
@@ -319,8 +319,11 @@ Windows venv Python 3.12.10；无 Provider；候选 `6e2d1d34`（工作树有未
 - **打包产物**：安装器、便携运行时、`mygo build` 的内嵌资源不在本 Skill 范围。
 - **无 Provider**：模型讲解、教练回复、AI 出题不跑，`provider_calls` 必须为 0。
 - **导入格式**：只验证 Markdown；PDF/DOCX/PPTX `NOT RUN`。
-- **只有 Windows 能跑**：Linux 缺少 GTK 4.14 / WebKitGTK 6.0，没有可驱动的宿主；该环境报 `BLOCKED`，
-  不降级成浏览器验证冒充桌面。
+- **Windows 发布路径与 Linux 开发窗口分开**：当前 Omarchy Linux 已装 GTK4 与 `webkitgtk-6.0`，
+  `cd desktop && ZHIFAN_HOST_MODE=dev go tool mygo dev` 可启动本机原生 MyGo 窗口，并用
+  `mygo-automation` 做 `eval`/`screenshot`（开发态视觉与观测，不证明发布路径）。Windows WebView2
+  内核差异、DPAPI、原生对话框、便携包/安装器与既有 Windows 旅程仍需 Windows 验收（§11、§12）。
+  缺少 GTK4/`webkitgtk-6.0` 或显示服务时才标 `BLOCKED`，不降级成浏览器验证冒充桌面。
 - **页面级业务旅程未移植**：`material` / `free` / `practice` / `review` / `restart-continue` 五条旧旅程
   共 120 项断言当前 `NOT RUN`，原因与逐条对照见
   [断言映射](../.claude/skills/verify-zhifan-desktop/features/driver-mapping.md) §4。
@@ -366,7 +369,7 @@ Windows venv Python 3.12.10；无 Provider；候选 `6e2d1d34`（工作树有未
 
 | 不跑 | 原因 |
 | --- | --- |
-| `shell` / `business` / `release` / `parallel` | 需要 Windows 宿主与 WebView2（§3）；Linux runner 没有可驱动的宿主，跑了只会每晚报 `BLOCKED` |
+| `shell` / `business` / `release` / `parallel` | 需要 Windows 交互桌面与 WebView2（§3）；现有 Linux CI runner 不跑真实桌面窗口，不能拿开发窗口替代 Windows 发布路径证据 |
 | 任何需要 Provider 的路径、`run_coach_evals.py --run` | 有成本且不可重复 |
 | 旧 `restart-continue-journey` 等五条页面级旅程 | 已随通道退役删除；替代与缺口见 §10.2 |
 | 探索性通道 | 当前不存在（§7） |
@@ -439,7 +442,10 @@ MyGo 宿主里没有 `__TAURI__`，于是页面走 `httpTransport`，请求发�
 修法：两处引用同一个目录常量。判据是 `shell` 旅程的 `diagnostic-log-binding-reads-it` 与
 `diagnostic-log-clear-removes-it`。
 
-## 14. #660 轮发现的真实缺陷：worker 退出后 `StartBackend` 不恢复
+## 14. #660 轮发现的真实缺陷：worker 退出后 `StartBackend` 不恢复（已修）
+
+> 已修：`desktop/backend.go` 在 `m.session.Done()` 时清槽并重新启动；回归判据为 `acceptance-backend-start-after-exit`，
+> 最新全量记录见 §16。下文保留 #660 轮的测量与因果，不改写历史。
 
 测量（`acceptance` 旅程，`acceptance-backend-start-after-exit`，本轮唯一红项）：
 
@@ -578,3 +584,111 @@ pwsh -NoProfile -ExecutionPolicy Bypass -File <repo>\desktop\scripts\verify-wind
 ### 17.6 与 `.logs` 里那份驱动的关系
 
 本轮之前，同样的「真 provider + 真回复」是在一个未版本化的驱动里跑出来的。现在这套开关与断言在 `desktop/scripts/verify-windows.ps1` 里，**版本化的是这一份**；`-Journey provider` 与 `-Journey acceptance` 共用同一套舞台、宿主、IPC、数据库回查助手。未版本化的那份不再需要维护。
+
+## 18. 教练对话旅程（`-Journey coach`，2026-12-13）
+
+### 18.1 为什么单独一条旅程
+
+`acceptance` 里有一条 `acceptance-coach-two-turn-context`，它只证明「两轮对话能带上上下文」。它**不**证明：回复来自模型（而不是占位文案）、run 与 provider 调用真的落库、app 报出的 active provider 与 run 实际用的是同一个。
+
+这三件事是「侧边栏 Agent 到底能不能用」的全部内容，而在此之前一条证据都没有。
+
+### 18.2 怎么跑
+
+```powershell
+pwsh -NoProfile -ExecutionPolicy Bypass -File <repo>\desktop\scripts\verify-windows.ps1 `
+  -Journey coach `
+  -RuntimeFrom "C:\Users\<you>\AppData\Local\Programs\知返\runtime" `
+  -SeedDataFrom "C:\Users\<you>\AppData\Roaming\zhifan\data\index\zhifan.sqlite3" `
+  -KeepAllProviders
+```
+
+`-SeedDataFrom` 是**必需项**：不给就直接抛错，不再走「启动后往库里塞 provider」那条被 §18.5 否决的路。快照库还必须有 `agent_settings.active_provider_id`（为空同样抛错），因为整条旅程是围绕「app 自报的 active」展开的。`-KeepAllProviders` 保留快照里全部 provider 时，真实 profile 里那个死掉的 provider 正是 #695 的现场（`coach-after-delete-behaves-honestly` 会走到「有 run 且失败」的形态）；不加它会先剪成只剩 active 那一个（多一条 `coach-stage-keeps-one-provider`）。
+
+### 18.3 断言（14 条）
+
+| 断言 | 证明什么 |
+| --- | --- |
+| `coach-real-database-snapshotted` | 真实库在**启动前**被只读快照进舞台（含 `-wal` / `-shm`，用 `sqlite3.backup` 而不是文件复制）；**数据根按后端自己的规则算**——直接 import 舞台里那份 `backend/app/storage/data_root.py` 的 `infer_data_dir_from_db_path`（`<data>/index/zhifan.sqlite3` → `<data>`），`documents` 与 `wrong_questions` 必须从 `source_root` 拷到目标数据根的同一相对位置。每个目录都有记录：拷了记 `data-root-copy`，缺了记 `data-root-missing` 并让本条变红（旧实现按 `index` 这一层找，两个都找不到，于是整段静默跳过） |
+| `coach-shell-painted` | 页面画出外壳锚点（`#agent-dock` 或 `today-quick-start`）。真实库会重开到用户上次的页面，所以锚点是外壳不是 Today 页 |
+| `coach-app-lists-the-chosen-provider` | app **自报**的 provider 列表与 active（`/api/agent/providers`）与**舞台库文件**（`agent_providers` / `agent_settings.active_provider_id`）逐项一致：集合相同、active 相同、active 非空且在自己列表里。两处都读、互相比——旧实现拿 app 自报的 active 当期望值，等于自己跟自己比 |
+| `coach-runtime-ready` | `runtime_state=ready` |
+| `coach-run-accepted` | run 被接受（202）并给出 `runId` / `conversationId` |
+| `coach-run-completed` | 走到终态 `completed`，`finishReason=completed`；同时记下这一轮自报的 `historyMessages`（新会话应为 0，是第 12 条的对照） |
+| `coach-reply-is-model-text` | 同一会话至少 2 条消息、其中 assistant 恰好 1 条且去空白后 ≥120 字符（一个 run 只写一条 assistant：`ConversationService.build_from_run` 在 `settle_run` 里写，文本为空就不写）。字符数**只算 assistant 那一条**（`replyChars` 是整个会话的字符总数，用户那句也在里面，不能拿它当「回复长度」） |
+| `coach-run-row-persisted` | `agent_runs(state=completed)` 恰好 1 行 |
+| `coach-provider-call-bound-to-run` | `provider_calls(run_id=…)` 恰好 1 行，并记下 `used` |
+| `coach-run-uses-the-chosen-provider` | run 实际用的 provider（`provider_calls.used`）等于 **app 自报的 active**。不拿默认常量 `magpie-local` 比：真实库里 active 恰好等于那个常量只是巧合 |
+| `coach-second-turn-keeps-conversation` | 第二轮落在同一个 `conversationId` 上并同样 `completed` |
+| `coach-second-turn-carries-history` | **内容级**：第二轮 run 自己记的 `historyMessages=2`、`historyHasOlder=false`，而第一轮是 0（同一计数器在新会话上的对照）；库内 `seq=1` 是**逐字**发出的第一问，`seq=2` 是 ≥120 字的 assistant 回复。只数行数不算——第二轮自己也会追加两行，历史完全没带上时 `2 → 4` 照样成立 |
+| `coach-delete-provider-took-effect` | DELETE 的**结果本身**是判据：`status` 必须是 200/204、删的 id 非空，回读列表里**不再有它**（回读必须成功——`status=200` 且无 IPC 错误，读不到列表不算「已消失」），且 app 自报的 `activeProviderId` 不能还指着刚删掉的那个（行还在时是这样，行没了而指针还指着它则 app 会继续拿它去跑）。没有这条，删除静默失败时 provider 还在服务，`coach-after-delete-behaves-honestly` 读到的是另一种状态却照样绿 |
+| `coach-after-delete-behaves-honestly` | 前置：`coach-delete-provider-took-effect` 为真（provider 确实没了）。删掉 **app 自报的那个 active provider** 之后，同一请求按实际形态分别判定（三种里必命中一种）：<br>① 没有 run（当场拒绝）：POST 是 4xx/5xx、错误码是**模型侧拒绝白名单**里的一个（`Get-ModelRefusalCodes`：`MODEL_NOT_CONFIGURED` / `MODEL_GENERATION_FAILED` / `PROVIDER_UNAVAILABLE` / `MODEL_COMMENTARY_FAILED` / `LLM_FAILED`；只校验形状会把 422/409 这类校验错误也放过），且 `messages` 与 `provider_calls` 两张表的总数**都不变**（什么都没写、什么都没试）。<br>② 有 run 且 `state=failed`：错误码非空且形如 `AUTH_INVALID`、`httpStatus` 是 4xx，**并查库**：`agent_runs` 那一行的 `state` / `error_code` 与 API 报的一致、`finish_reason='error'`，该会话没有 assistant 消息，该 run 没有 `status='ok'` 的 `provider_calls`。唯一豁免 `httpStatus` 的是 `MODEL_NOT_CONFIGURED`，因为它的意思是**根本没联系过 provider**；所以豁免的条件是该 run 的 `provider_calls` **总行数为 0**——`status='error'` 的行也算联系过，读不到行数（负数）同样算红。<br>③ 有 run 且 `state=completed`（还剩一个活着的 provider）：`provider_calls` 点名的 provider 必须在删除后仍然存在，且确实写了回复。点名被删掉的、或 completed 却没有任何回复，都红 |
+
+给了 `-SeedDataFrom` 时，`coach-stage-keeps-one-provider` 只在**不加** `-KeepAllProviders` 时执行；`coach-active-provider-applied` 已随「启动后塞 provider」那条路一起删除（那条路现在直接抛错，不再藏在检查名后面）。
+
+### 18.4 本轮运行
+
+```
+run: 20261213-224035-45456   candidate: 6e59f49d   Journey=coach   exit 0   13/13 PASS
+```
+
+这是**第 14 条（`coach-delete-provider-took-effect`）加入之前**最后一次真实运行。再上一次：
+
+```
+run: 20261213-175010-35368   candidate: d24412c7   Journey=coach   exit 0   13/13 PASS
+runId            run_d2d0da719e2648b78355506f21adef51
+conversationId   conv_ee712f0d1b5f4e17bfc6f219d09b3cdd
+replyChars       755      runRows 1      provider_calls 1（used=magpie-local）
+turn2            run_e69d51fd…  同一 conversation   messages 2 → 4
+删掉 magpie-local 后   state=failed  AUTH_INVALID  http=401
+```
+
+`20261213-175010-35368`（candidate `d24412c7`）发生在断言修订之前。当时的 13/13 里有四条判据是恒真的（三子句 `-or` 的第三句；`failureRunRows` 初始化成 0 后再没赋过值，却被文档当成「失败 run 不写行」的证据；第二轮只比消息条数；快照的数据根算深了一层于是根本不拷），所以它证明的是「链路通、回复来自模型」，**不能**证明这些判据会在该红的时候红。
+
+`20261213-224035-45456`（candidate `6e59f49d`）是判据提成纯函数之后的重跑，13/13 PASS。之后复审又指出三处：删除的 `status` / `ok` 与 `activeAfterDelete` 一次都没被读、`Test-CoachSyncRefusalHonest` 只校验错误码形状、`MODEL_NOT_CONFIGURED` 的豁免只要求「成功的 `provider_calls` 为 0」。三处已修，判据多一条，所以本轮 14 条的完整运行**尚未发生**：桌面上用户的 `zhifan-desktop.exe` 在运行，一次只允许一个实例，由主代理统一重跑并把上面的数字换掉。`failureRunRows` 不再是常量——按数据模型，`state=failed` 的 run 必然有 `agent_runs` 行（`agent_runs.state` 的枚举里就有 `failed`，run 是先插入再启动的），所以那一行记的是查库得到的真实行数（1）以及该行的 `state` / `error_code` / `finish_reason`。
+
+证据目录：`<worktree>/.logs/verify-desktop/20261213-224035-45456/`；上一轮同一批文件在 `.logs/verify-desktop/20261213-175010-35368/`（`summary.txt`、`evidence/checks.json`、`evidence/facts.json`、截图）。
+
+### 18.5 为什么必须用真实库快照，而不是往库里塞 provider
+
+app 的 provider 注册表是**启动时**构建的。启动之后往 `agent_providers` 里插一行，app 看不见，它会静默继续用启动时加载的那一份——于是旅程测的是一个用户到不了的状态，断言却照样绿。本节之前的几次尝试正是这么失败的：塞 provider、删 provider 都在启动后做，得到的 401 与产品行为无关（见 `docs/DESKTOP_VERIFICATION.md` 的既有教训与 #695 的复核）。
+
+现在的做法是：把用户真实库在**启动前**只读快照进舞台（拷贝 `.sqlite3` + `-wal` + `-shm` 到临时目录，再用 `sqlite3.backup` 取一致快照），`-KeepAllProviders` 保留全部 provider——「真实 profile 里有一个死掉的 provider」正是 #695 的现场，它必须可达。这条现在是**强制**的：`-SeedDataFrom` 缺失直接抛错，不再有一条「反正也报同一批检查」的旁路。
+
+### 18.6 它没有证明什么
+
+- 只跑两轮、一个问题。长对话、上下文压缩、多轮后的历史窗口未验。
+- **没有验流式**：断言的是终态与落库，不是逐字推送的时序。
+- 没有验失败恢复：模型超时、限流、中途断网。
+- 失败码只覆盖到「删掉 active 之后的那一次」。三种形态都有判据，但一次运行只会碰到其中一种（真实 profile 目前落到形态②）。
+- 删除 provider 后 app 的 UI 文案是否把 401 讲清楚，没有断言。断言的是失败事实的**一致性**：API 报的 `state` / 错误码 / `httpStatus`，与库内 `agent_runs` 那一行的 `state` / `error_code` / `finish_reason` 相同，该会话没有 assistant 消息，该 run 没有 `status='ok'` 的 `provider_calls`。
+- **并没有**「失败 run 不写 `agent_runs` 行」这回事：`agent_runs.state` 的枚举里就有 `failed`，run 是先插入再启动的，所以如实失败的 run 必然有行。之前的文本把 `failureRunRows=0`（一个初始化后再没赋过值的字段）当成了「不写行」的证据，那是一个文档错误，不是产品行为。
+- `coach-after-delete-behaves-honestly` 里 401 是**真实结局**，不是旅程想要的结果：它证明的是「失败会如实说」，不是「401 已经被修好」。
+
+### 18.7 这 14 条断言怎么证明自己能红
+
+一条永远为真的判据不是判据。#752 的复审就是这样发现四条 BLOCKER 的：三子句 `-or`、从不赋值的 `failureRunRows`、只比消息条数的「历史被带上」、数据根深了一层于是根本不拷。修完之后，判据不再写在 `Add-Check` 的行内，而是提成纯函数（`Test-SnapshotDataRoot`、`Test-AppProvidersMatchDatabase`、`Test-CoachHistoryCarried`、`Test-CoachSyncRefusalHonest`、`Test-CoachFailedRunHonest`、`Test-CoachSwitchHonest`、`Test-CoachDeleteTookEffect`，以及它们的唯一共享表 `Get-ModelRefusalCodes`）：证据进、true/false 出，自己不做任何读库。
+
+入口（Windows，不需要舞台、不需要宿主、不需要模型）：
+
+```powershell
+pwsh -NoProfile -File <repo>\desktop\scripts\falsify-windows-assertions.ps1
+```
+
+它按 AST 解析 `verify-windows.ps1`，只把上面七个 `Test-*`（和 `Get-ModelRefusalCodes`）定义到自己的作用域，然后拿「诚实的证据」和「复审点名的那几种坏证据」各喂一遍：每个判据对诚实证据必须答 `true`，对每一种变异必须答 `false`。任何一个没翻过来就 exit 1 并点名。缺一个判据（改名、删除）也是 exit 1：它证明的判据必须还在。
+
+实测（55 个用例全过，exit 0）：把判据改回旧逻辑，脚本就会失败——
+
+| 变异（改回旧逻辑） | 变红的用例 |
+| --- | --- |
+| 不再要求 `state=failed` | `Test-CoachFailedRunHonest`：`state=completed` 那条 |
+| `failureRunRows` 不参与判定 | `Test-CoachFailedRunHonest`：查库找不到行那条 |
+| 历史只比条数 | `Test-CoachHistoryCarried`：没带历史、第一条不是原问、回复是占位、窗口被截断四条 |
+| 只看库到了 | `Test-SnapshotDataRoot`：两个目录都缺（数据根差一层）、只拷了一个 |
+| 与常量 / 自己比 | `Test-AppProvidersMatchDatabase`：active 不同、库里有 app 没列的 |
+| 不看成功调用 | `Test-CoachFailedRunHonest`：失败却有过成功的 `provider_calls` |
+| 只看错误码形状（不查白名单） | `Test-CoachSyncRefusalHonest`：422 `VALIDATION_ERROR`、409 `IDEMPOTENCY_CONFLICT` 两条（exit 1，2 条翻错） |
+| 豁免只看「成功的调用为 0」（不看总行数） | `Test-CoachFailedRunHonest`：`MODEL_NOT_CONFIGURED` 却有一行 `status='error'` 的调用、以及行数读不到（负数）两条 |
+| 不判断删除结果（判据恒真） | `Test-CoachDeleteTookEffect`：回读列表里 provider 还在、404、500、IPC 没回来、id 为空、回读失败、`activeProviderId` 仍指向它，七条 |
+
+为什么它不在 CI 里自动跑：CI 没有 PowerShell，桌面车道（`desktop/` → `go vet` + 宿主测试 + 交叉构建）也跑不了 `.ps1`，和这些旅程本身一样属于 Windows 上的手动验收（见 `.github/workflows/desktop-nightly.yml` 的排除列表）。所以它是一条**写在文档里、有人跑过并给出结果的入口**，不是一个静默的脚本。

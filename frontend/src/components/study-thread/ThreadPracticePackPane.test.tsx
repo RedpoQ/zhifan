@@ -301,7 +301,7 @@ describe('ThreadPracticePackPane 内容状态（#189）', () => {
     fireEvent.click(screen.getByRole('button', { name: /^能$/ }))
     expect(await screen.findByText('参考答案：不能')).toBeInTheDocument()
     expect(screen.getByTestId('practice-review-receipt')).toHaveTextContent('本次没有复查排期回执。')
-    fireEvent.click(screen.getByRole('button', { name: '回到 1. 建模理解' }))
+    fireEvent.click(screen.getByRole('button', { name: '回到 1. 讲解' }))
     expect(openExplainer).toHaveBeenCalledTimes(1)
   })
 
@@ -660,5 +660,100 @@ describe('ThreadPracticePackPane 题型扩展（W4）', () => {
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
     expect(screen.queryAllByRole('button', { name: /提交/ })).toHaveLength(0)
     expect(submitItemMock).not.toHaveBeenCalled()
+  })
+})
+
+describe('ThreadPracticePackPane 提示三态与整组作用域（#797）', () => {
+  function receipt(
+    itemId: string,
+    questionId: string,
+    hintState: {
+      state: 'shown' | 'not_recorded' | 'unknown'
+      source: string
+      scope: { kind: string; packId?: string; groupScoped?: boolean }
+    },
+  ) {
+    return {
+      status: 'applied',
+      itemId,
+      questionId,
+      unitId: 'unit-1',
+      cardId: 'card-1',
+      result: 'wrong',
+      selectedKey: 'A',
+      selectedLabel: '能',
+      selectedKeys: ['A'],
+      selectedLabels: ['能'],
+      correctKey: 'B',
+      correctLabel: '不能',
+      correctKeys: ['B'],
+      correctLabels: ['不能'],
+      correctExplanation: '相关性不排除混杂因素。',
+      answerText: '',
+      expectedAnswer: '',
+      judged: true,
+      hintUsed: hintState.state === 'shown',
+      hintState,
+      wrongOrHint: true,
+      review: null,
+    }
+  }
+
+  it('同组展示提示只影响之后提交，不倒推更早作答，也不推断每题分别求助', async () => {
+    getPackMock.mockResolvedValue(readResponse(twoItemPack('先想清楚因果方向')))
+    submitItemMock.mockImplementation(async (_threadId, itemId, input) => {
+      const state = input.hintUsed ? 'shown' : 'not_recorded'
+      return receipt(itemId, itemId === 'item-1' ? 'q-1' : 'q-2', {
+        state,
+        source: 'practice_pack',
+        scope: { kind: 'practice_pack_group', packId: 'pack-2', groupScoped: true },
+      })
+    })
+
+    renderPane()
+    fireEvent.click(await screen.findByRole('button', { name: /^能$/ }))
+    await waitFor(() => expect(submitItemMock).toHaveBeenCalledTimes(1))
+    expect(submitItemMock.mock.calls[0][2]).toMatchObject({ hintUsed: false })
+    expect(await screen.findByText(/本次未记录使用提示。/)).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: '查看提示' }))
+    fireEvent.click(screen.getByRole('button', { name: /相关一定来自因果/ }))
+    await waitFor(() => expect(submitItemMock).toHaveBeenCalledTimes(2))
+    expect(submitItemMock.mock.calls[1][2]).toMatchObject({ hintUsed: true })
+    expect(
+      await screen.findByText(/本组已展示提示，这次提交按提示辅助记录。/),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/这次作答用过提示。/)).not.toBeInTheDocument()
+    expect(screen.getByText(/本次未记录使用提示。/)).toBeInTheDocument()
+  })
+
+  it('旧回执缺少提示字段时显示未知，不当作已记录未看提示', async () => {
+    getPackMock.mockResolvedValue({
+      ...readResponse(twoItemPack()),
+      submissions: {
+        'item-1': receipt('item-1', 'q-1', {
+          state: 'unknown',
+          source: 'practice_pack',
+          scope: { kind: 'practice_pack_group', packId: 'pack-2', groupScoped: true },
+        }),
+      },
+    })
+    submitItemMock.mockResolvedValue(
+      receipt('item-2', 'q-2', {
+        state: 'not_recorded',
+        source: 'practice_pack',
+        scope: { kind: 'practice_pack_group', packId: 'pack-2', groupScoped: true },
+      }),
+    )
+
+    renderPane()
+
+    expect(
+      await screen.findByText(/本次提示状态未知（旧记录未保存提示字段）。/),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/本次未记录使用提示。/)).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /观察到的相关不等于因果/ }))
+    await waitFor(() => expect(submitItemMock).toHaveBeenCalledTimes(1))
+    expect(submitItemMock.mock.calls[0][2]).toMatchObject({ hintUsed: false })
   })
 })

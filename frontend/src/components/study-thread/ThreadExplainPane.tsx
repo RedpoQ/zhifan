@@ -9,11 +9,14 @@ import { ThreadSourcePane, type SourceJump } from '@/components/study-thread/Thr
 import { StepCard } from '@/components/workspace-host/openui/local-learning'
 import { Button } from '@/components/ui/button'
 import { Icon } from '@/components/ui/icon'
+import { MarkdownText } from '@/components/ui/markdown-text'
 import { generateUnitExplanation, getArtifact } from '@/lib/clients/artifacts'
 import { listConversationArtifacts, type ConversationArtifactRef } from '@/lib/clients/agent'
 import { WORKSPACE_PATH } from '@/lib/routes'
 import {
   decodeExplainerArtifact,
+  dropSummaryDuplicates,
+  interactiveFrameSrcDoc,
   isDeterministicFallback,
   LEGACY_FALLBACK_NOTICE,
   type ExplainerArtifact,
@@ -105,6 +108,7 @@ function ExplainerArticle({
 }) {
   const iframeRef = useRef<HTMLIFrameElement | null>(null)
   const isInteractive = complexity === 'interactive' && Boolean(html.trim())
+  const blocks = dropSummaryDuplicates(summaryMarkdown, fallbackBlocks)
 
   return (
     <article className="mx-auto w-full max-w-[68ch] space-y-4">
@@ -124,7 +128,7 @@ function ExplainerArticle({
             ref={iframeRef}
             title={title}
             sandbox="allow-scripts"
-            srcDoc={html}
+            srcDoc={interactiveFrameSrcDoc(html)}
             className="h-[720px] min-h-[720px] w-full rounded-card border border-[var(--border)] bg-[var(--panel-bg)]"
           />
         </div>
@@ -157,23 +161,25 @@ function ExplainerArticle({
             {LEGACY_FALLBACK_NOTICE}
           </p>
         )}
-        <div className="mt-3 whitespace-pre-wrap break-words text-sm leading-relaxed text-[var(--ink)]">
-          {summaryMarkdown}
-        </div>
-        {fallbackBlocks.length === 0 && <ReadingMicroBlank text={summaryMarkdown} />}
+        <MarkdownText
+          className="mt-3 space-y-2 break-words text-sm leading-relaxed text-[var(--ink)]"
+          text={summaryMarkdown}
+        />
+        {blocks.length === 0 && <ReadingMicroBlank text={summaryMarkdown} />}
       </div>
 
-      {fallbackBlocks.length > 0 && (
+      {blocks.length > 0 && (
         <div className="border-t border-[var(--border-soft)] pt-3">
-          <StepCard count={fallbackBlocks.length}>
+          <StepCard count={blocks.length}>
             {(index) => {
-              const block = fallbackBlocks[index]
+              const block = blocks[index]
               return (
                 <div key={index} className="rounded-control px-2 py-2">
                   <div className="flex flex-wrap items-start justify-between gap-2 sm:flex-nowrap">
-                    <p className="min-w-0 break-words text-sm leading-relaxed text-[var(--secondary)]">
-                      {block.text}
-                    </p>
+                    <MarkdownText
+                      className="min-w-0 space-y-1 break-words text-sm leading-relaxed text-[var(--secondary)]"
+                      text={block.text}
+                    />
                     <button
                       type="button"
                       onClick={() => onAppendToNote(block.text)}
@@ -351,6 +357,14 @@ export function ThreadExplainPane({
       // 新版本就是本节讲解：回到「本节讲解」，不要停在旧模型上。
       setSelectedArtifactId(null)
       paneContentStore.resolveExplainerGeneration(thread.id, res)
+      // 讲解同时是普通练习目标（#782）：生成后让宿主重读线程 bundle，
+      // `explainerState` 才会从空变成 ready，「巩固测验」才挂题包窗格。
+      // 刷新失败不抹掉已经生成的讲解，保持成功状态。
+      try {
+        await onRefreshThread?.()
+      } catch {
+        // 刷新失败不影响本次生成结果。
+      }
     } catch (reason: unknown) {
       // 失败保留上一次的讲解，重试按钮重复同一个动作。
       paneContentStore.failExplainer(thread.id, reason, retry)
@@ -527,6 +541,7 @@ export function ThreadExplainPane({
             原文对照保留页码/出处定位；讲解在下方继续显示，两者不互相替换。
           </p>
           <ThreadSourcePane
+            threadId={thread.id}
             sourceState={sourceState}
             sourceJump={sourceJump}
             defaultEditingSource={openSourceForBinding}

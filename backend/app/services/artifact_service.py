@@ -45,6 +45,7 @@ from app.models.choice_criterion import (
     instrument_metadata,
 )
 from app.services import activity_service, artifact_followup_service
+from app.services.hint_state_projection import openui_card_hint_state
 from app.storage import database as storage_database
 from app.storage.artifact_repository import (
     get_archived_revision,
@@ -320,7 +321,7 @@ def submit_artifact_answer(
     expected_revision: int,
     component_id: str,
     answer: Mapping[str, Any],
-    hint_used: bool = False,
+    hint_used: bool | None = None,
     submitted_at: str | None = None,
     db_path: Path | str,
 ) -> dict[str, Any]:
@@ -393,7 +394,7 @@ def submit_artifact_answer(
         dedupe_key=f"openui:{artifact_id}:{expected_revision}:{clean_component}",
         occurred_at=submitted_at,
         observed_revision=str(expected_revision),
-        hint_used=bool(hint_used),
+        hint_used=hint_used,
         body=body_text,
         details={
             "componentId": clean_component,
@@ -419,14 +420,24 @@ def submit_artifact_answer(
         answer_kind=str(answer_kind),
         answer_text=body_text,
         selected_option_keys=selected_keys,
-        hint_used=bool(hint_used),
+        hint_used=hint_used,
         observation_id=str(write.observation.get("id") or ""),
         revision=int(expected_revision),
         db_path=db_path,
     )
+    observation = {
+        **write.observation,
+        "hintState": openui_card_hint_state(
+            write.observation,
+            artifact_id=artifact_id,
+            revision=int(expected_revision),
+            component_id=clean_component,
+            observation_id=str(write.observation.get("id") or ""),
+        ),
+    }
     return {
         "status": write.status,
-        "observation": write.observation,
+        "observation": observation,
         "activityId": activity["id"],
         "feedback": feedback,
     }

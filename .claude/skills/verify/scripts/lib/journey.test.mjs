@@ -35,6 +35,7 @@ import path from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
+import { resolveChromiumExecutable } from './chromium.mjs'
 import {
   MODEL_NOT_CONFIGURED_REFUSAL,
   classifyApiResponse,
@@ -644,4 +645,45 @@ describe('#529 失败证据保留累计缺口', () => {
     assert.ok(written.has('browser-console.json'))
     assert.ok(!written.has('02-material-unorganized.screenshot.capture-failure.json'), '缺口文件由 proof() 写，runSession 不重写')
   })
+})
+
+// --- locally installed Chromium resolution --------------------------------
+
+it('resolveChromiumExecutable prefers CHROMIUM_BIN without probing PATH', () => {
+  const calls = []
+  const result = resolveChromiumExecutable({
+    env: { CHROMIUM_BIN: '/custom/chrome', PATH: '/usr/bin', HOME: '/home/x' },
+    exists: (candidate) => {
+      calls.push(candidate)
+      return false
+    },
+    readdir: () => [],
+  })
+  assert.equal(result, '/custom/chrome')
+  assert.deepEqual(calls, [])
+})
+
+it('resolveChromiumExecutable finds a PATH browser or the Playwright headless shell', () => {
+  const fromPath = resolveChromiumExecutable({
+    env: { PATH: '/usr/bin:/bin', HOME: '/home/x' },
+    exists: (candidate) => candidate === '/usr/bin/google-chrome-stable',
+    readdir: () => [],
+  })
+  assert.equal(fromPath, '/usr/bin/google-chrome-stable')
+
+  const cache = '/home/x/.cache/ms-playwright'
+  const headless = `${cache}/chromium_headless_shell-1248/chrome-headless-shell-linux64/chrome-headless-shell`
+  const fromCache = resolveChromiumExecutable({
+    env: { PATH: '/usr/bin', HOME: '/home/x' },
+    exists: (candidate) => candidate === cache || candidate === headless,
+    readdir: () => ['chromium_headless_shell-1248'],
+  })
+  assert.equal(fromCache, headless)
+
+  const missing = resolveChromiumExecutable({
+    env: { PATH: '', HOME: '/home/x' },
+    exists: () => false,
+    readdir: () => [],
+  })
+  assert.equal(missing, null)
 })

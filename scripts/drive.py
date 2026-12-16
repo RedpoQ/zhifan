@@ -20,10 +20,67 @@ PLACEHOLDER_BINARY = "<mygo-automation>"
 PLACEHOLDER_SOCKET = "<MYGO_AUTOMATION>"
 PLACEHOLDER_FFMPEG = "<ffmpeg>"
 FEATURE_METADATA = re.compile(
-    r"^\s*-\s*" + re.escape(TICK) + r"(entry_wsl|entry_windows|verify_case)"
+    r"^\s*-\s*" + re.escape(TICK)
+    + r"(entry_linux|entry_linux_reason|entry_wsl|entry_windows|verify_case)"
     + re.escape(TICK) + r":\s*" + re.escape(TICK) + r"([^\x60]+)"
     + re.escape(TICK) + r"\s*$"
 )
+FEATURE_FIELDS = (
+    "entry_linux",
+    "entry_linux_reason",
+    "entry_wsl",
+    "entry_windows",
+    "verify_case",
+)
+ENTRY_FIELDS = ("entry_linux", "entry_wsl", "entry_windows")
+SCRIPT_SUFFIXES = frozenset({".mjs", ".py", ".sh", ".ps1"})
+WRAPPER_CWD = {
+    "scripts/backend-python.sh": "backend",
+    "scripts/frontend-node.sh": "frontend",
+}
+ENV_TOKEN = re.compile(r"\$(?:env:)?([A-Za-z_][A-Za-z0-9_]*)")
+
+
+def _entry_scripts(command: str) -> tuple[list[str], list[str]]:
+    """Scripts a Feature Map command launches, plus missing script-like tokens."""
+    try:
+        tokens = shlex.split(command)
+    except ValueError as exc:
+        raise ValueError(f"invalid command: {exc}") from exc
+    cwd = Path(".")
+    scripts: list[str] = []
+    missing: list[str] = []
+    for token in tokens:
+        if token in {"bash", "sh", "node", "pwsh", "pwsh.exe", "python", "python3"}:
+            continue
+        if token.startswith("-"):
+            continue
+        if "=" in token and "/" not in token.split("=", 1)[0] and Path(token).suffix not in SCRIPT_SUFFIXES:
+            continue
+        normalized = token.replace("\\", "/")
+        found: str | None = None
+        bases = (cwd, Path(".")) if cwd != Path(".") else (Path("."),)
+        for base in bases:
+            candidate = (base / normalized) if base != Path(".") else Path(normalized)
+            if (ROOT / candidate).is_file():
+                found = candidate.as_posix()
+                break
+        if found is None:
+            if "/" in normalized or Path(normalized).suffix in SCRIPT_SUFFIXES:
+                missing.append(token)
+            continue
+        scripts.append(found)
+        cwd = Path(WRAPPER_CWD.get(found, "."))
+    return scripts, missing
+
+
+def _validate_case(path: Path, case: str) -> None:
+    if "#" not in case:
+        raise ValueError(f"{path.name}: verify_case must be path#case-name")
+    case_path, marker = case.split("#", 1)
+    source = ROOT / case_path
+    if not source.is_file() or not marker or marker not in source.read_text(encoding="utf-8", errors="replace"):
+        raise ValueError(f"{path.name}: verify_case source or marker is missing: {case}")
 
 
 def load_features() -> list[dict[str, Any]]:
@@ -32,31 +89,40 @@ def load_features() -> list[dict[str, Any]]:
         if path.name == "README.md":
             continue
         text = path.read_text(encoding="utf-8")
-        fields = {}
+        fields: dict[str, str] = {}
         for line in text.splitlines():
             match = FEATURE_METADATA.match(line)
             if match:
                 fields[match.group(1)] = match.group(2)
-        missing = [key for key in ("entry_wsl", "entry_windows", "verify_case") if not fields.get(key)]
-        if missing:
-            raise ValueError(f"{path.name}: missing Feature Map fields: {', '.join(missing)}")
-        entries = {
-            key: [os.path.expandvars(part) for part in shlex.split(fields[key])]
-            for key in ("entry_wsl", "entry_windows")
-        }
-        for key, command in entries.items():
-            scripts = [part for part in command if Path(part).suffix in {".sh", ".ps1", ".mjs"}]
-            if not scripts or any(not (ROOT / script).is_file() for script in scripts):
-                raise ValueError(f"{path.name}: {key} must name an existing launch script")
-        case = fields["verify_case"]
-        if "#" not in case:
-            raise ValueError(f"{path.name}: verify_case must be path#case-name")
-        case_path, marker = case.split("#", 1)
-        source = ROOT / case_path
-        if not source.is_file() or marker not in source.read_text(encoding="utf-8", errors="replace"):
-            raise ValueError(f"{path.name}: verify_case source or marker is missing: {case}")
+        if not fields.get("entry_linux"):
+            raise ValueError(f"{path.name}: missing Feature Map field entry_linux")
+        desktop = [key for key in ("entry_wsl", "entry_windows") if fields.get(key)]
+        if fields["entry_linux"] == "none":
+            if not fields.get("entry_linux_reason"):
+                raise ValueError(f"{path.name}: entry_linux is none but entry_linux_reason is missing")
+            if desktop and len(desktop) != 2:
+                raise ValueError(f"{path.name}: entry_wsl and entry_windows must be declared together")
+        else:
+            if desktop:
+                raise ValueError(f"{path.name}: entry_linux is runnable, so entry_wsl/entry_windows must not duplicate it")
+        if (fields["entry_linux"] != "none" or desktop) and not fields.get("verify_case"):
+            raise ValueError(f"{path.name}: missing required Feature Map field verify_case")
+        for key in ENTRY_FIELDS:
+            if fields.get(key) and fields[key] != "none":
+                scripts, missing = _entry_scripts(fields[key])
+                if missing or not scripts:
+                    raise ValueError(
+                        f"{path.name}: {key} must name existing launch scripts: "
+                        + (", ".join(missing) if missing else "<none>")
+                    )
+        if fields.get("verify_case"):
+            _validate_case(path, fields["verify_case"])
         title = next((line[2:].strip() for line in text.splitlines() if line.startswith("# ")), path.stem)
-        records.append({"name": path.stem, "title": title, **entries, "verify_case": case})
+        record: dict[str, Any] = {"name": path.stem, "title": title}
+        for key in FEATURE_FIELDS:
+            if fields.get(key):
+                record[key] = fields[key]
+        records.append(record)
     names = [record["name"] for record in records]
     if not records:
         raise ValueError(f"no feature maps found under {FEATURES}")
@@ -65,12 +131,74 @@ def load_features() -> list[dict[str, Any]]:
     return records
 
 
+def platform_kind() -> str:
+    if os.name == "nt":
+        return "windows"
+    if is_wsl():
+        return "wsl"
+    return "linux"
+
+
+def select_entry(record: dict[str, Any], platform: str) -> str:
+    if platform == "linux":
+        entry = record.get("entry_linux")
+        if entry and entry != "none":
+            return entry
+        reason = record.get("entry_linux_reason") or "no entry_linux declared"
+        desktop = record.get("entry_windows") or record.get("entry_wsl")
+        hint = f"; desktop entry: {desktop}" if desktop else ""
+        raise ValueError(f"BLOCKED: {record['name']} has no Linux entry: {reason}{hint}")
+    if platform == "wsl":
+        entry = record.get("entry_wsl") or (
+            record.get("entry_linux") if record.get("entry_linux") != "none" else None
+        )
+        if entry:
+            return entry
+        raise ValueError(f"BLOCKED: {record['name']} has no WSL entry")
+    if platform == "windows":
+        entry = record.get("entry_windows")
+        if entry:
+            return entry
+        raise ValueError(f"BLOCKED: {record['name']} has no Windows entry")
+    raise ValueError(f"unknown platform {platform!r}")
+
+
+def expand_command(entry: str) -> tuple[list[str], list[str]]:
+    """Split an entry command and expand variables, returning any unset names."""
+    missing: list[str] = []
+
+    def replace(match: re.Match[str]) -> str:
+        name = match.group(1)
+        value = os.environ.get(name)
+        if value is None:
+            missing.append(name)
+            return match.group(0)
+        return value
+
+    tokens = [ENV_TOKEN.sub(replace, part) for part in shlex.split(entry)]
+    return tokens, sorted(set(missing))
+
+
+def split_env_prefix(parts: list[str]) -> tuple[dict[str, str], list[str]]:
+    env = dict(os.environ)
+    index = 0
+    while index < len(parts) and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", parts[index]):
+        key, value = parts[index].split("=", 1)
+        env[key] = value
+        index += 1
+    return env, parts[index:]
+
+
 def emit(value: Any, as_json: bool) -> None:
     if as_json or not isinstance(value, list):
         print(json.dumps(value, ensure_ascii=False, indent=2))
         return
     for item in value:
-        print(f"{item['name']}: {item['title']}\n  verify_case: {item['verify_case']}")
+        print(
+            f"{item['name']}: {item['title']}\n"
+            f"  entry_linux: {item['entry_linux']}\n"
+            f"  verify_case: {item.get('verify_case', '<none>')}"
+        )
 
 
 def is_wsl() -> bool:
@@ -263,7 +391,7 @@ def add_json_flag(parser: argparse.ArgumentParser) -> None:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="drive",
-        description="Drive and inspect MyGo journeys from the verification Feature Map.",
+        description="Launch a verification Feature Map entry on this host and inspect MyGo desktop evidence.",
         epilog="run drive features to list journeys",
     )
     commands = parser.add_subparsers(dest="command", required=True)
@@ -305,7 +433,7 @@ def main() -> int:
         records = load_features()
         if args.command == "features":
             if args.check:
-                emit({"ok": True, "features": len(records), "fields": ["entry_wsl", "entry_windows", "verify_case"]}, args.json)
+                emit({"ok": True, "features": len(records), "fields": list(FEATURE_FIELDS)}, args.json)
             else:
                 emit(records, args.json)
             return 0
@@ -314,20 +442,43 @@ def main() -> int:
             match = next((item for item in records if item["name"] == args.feature), None)
             if match is None:
                 raise ValueError(f"unknown feature {args.feature!r}; run drive features to list journeys")
-            command = match["entry_windows"] if os.name == "nt" else match["entry_wsl"]
-            unset = [part for part in command if "$" in part]
+            platform = platform_kind()
+            entry = select_entry(match, platform)
+            command, unset = expand_command(entry)
             if unset:
                 raise ValueError(
                     f"{args.feature} needs an environment variable that is not set: "
                     + ", ".join(unset)
                 )
             if args.dry_run:
-                emit({"feature": args.feature, "verify_case": match["verify_case"], "command": command}, args.json)
+                emit(
+                    {
+                        "feature": args.feature,
+                        "platform": platform,
+                        "entry": entry,
+                        "verify_case": match.get("verify_case"),
+                        "command": command,
+                    },
+                    args.json,
+                )
                 return 0
+            env, executable = split_env_prefix(command)
+            if not executable:
+                raise ValueError(f"{args.feature} entry command is empty")
             if not args.json:
-                return subprocess.run(command, cwd=ROOT, check=False).returncode
-            result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, check=False)
-            emit({"feature": args.feature, "verify_case": match["verify_case"], "exit_code": result.returncode, "stdout_tail": result.stdout[-4000:], "stderr_tail": result.stderr[-2000:]}, True)
+                return subprocess.run(executable, cwd=ROOT, env=env, check=False).returncode
+            result = subprocess.run(executable, cwd=ROOT, env=env, capture_output=True, text=True, check=False)
+            emit(
+                {
+                    "feature": args.feature,
+                    "platform": platform,
+                    "verify_case": match.get("verify_case"),
+                    "exit_code": result.returncode,
+                    "stdout_tail": result.stdout[-4000:],
+                    "stderr_tail": result.stderr[-2000:],
+                },
+                True,
+            )
             return result.returncode
 
         if args.command == "shot":
@@ -400,7 +551,11 @@ def main() -> int:
             return 0
 
         if args.command == "state":
-            emit(state_snapshot(args.run_id, records[0]["name"]), args.json)
+            desktop_feature = next(
+                (record["name"] for record in records if record.get("entry_windows") or record.get("entry_wsl")),
+                records[0]["name"],
+            )
+            emit(state_snapshot(args.run_id, desktop_feature), args.json)
             return 0
     except (OSError, ValueError, json.JSONDecodeError) as exc:
         print(f"drive {args.command}: {exc}", file=sys.stderr)
