@@ -18,21 +18,21 @@ from pathlib import Path
 from typing import Any
 
 from app.models.answer_submission import AnswerIdempotencyConflict
-from app.models.question_delivery import (
-    LearnerTextContractError,
-    learner_delivery,
-    learner_delivery_stem,
-)
-from app.models.question_types import normalize_question_type
-from app.services.answer_review_service import attempt_review_projection_in_connection
+from app.models.question_delivery import LearnerTextContractError
 from app.services.answer_service import (
     is_locally_judgeable_question,
     submit_answer_in_connection,
 )
+from app.services.self_test_projection import (
+    delivery_item,
+    feedback_item,
+    has_answer_draft,
+    item_counts,
+    json_object,
+)
 from app.storage import (
     connection,
     database as storage_database,
-    get_answer_attempt,
     get_document,
     get_question,
     get_readonly_connection,
@@ -108,35 +108,6 @@ def _fingerprint(payload: Any) -> str:
         payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")
     )
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
-
-
-def _json_object(value: object) -> dict[str, Any]:
-    if isinstance(value, dict):
-        return value
-    if not value:
-        return {}
-    try:
-        parsed = json.loads(str(value))
-    except (json.JSONDecodeError, TypeError, ValueError):
-        return {}
-    return parsed if isinstance(parsed, dict) else {}
-
-
-def _json_list(value: object) -> list[Any]:
-    if not value:
-        return []
-    try:
-        parsed = json.loads(str(value))
-    except (json.JSONDecodeError, TypeError, ValueError):
-        return []
-    return parsed if isinstance(parsed, list) else []
-
-
-def _source_refs(question: object) -> list[dict[str, Any]]:
-    return [
-        {key: ref.get(key) for key in ("page", "excerpt", "chunkId")}
-        for ref in _json_list(question["source_refs_json"]) if isinstance(ref, dict)
-    ]
 
 
 def _question_fingerprint(question: object) -> str:
@@ -225,90 +196,11 @@ def _candidate_questions(
 
 def _delivery_item(item: sqlite3.Row, question: sqlite3.Row) -> dict[str, Any]:
     try:
-        interaction_mode, options = learner_delivery(question)
-        stem = learner_delivery_stem(question)
+        return delivery_item(item, question)
     except LearnerTextContractError as exc:
         raise SelfTestError(
             "SELF_TEST_ITEM_UNAVAILABLE", "自测中的题目无法按学习者可读形式展示。", 409,
         ) from exc
-    return {
-        "id": str(item["id"]),
-        "sequence": int(item["sequence"]),
-        "questionId": str(item["question_id"]),
-        "type": normalize_question_type(question["type"]),
-        "interactionMode": interaction_mode,
-        "stem": stem,
-        "options": [
-            {"key": str(option.get("key") or ""), "text": str(option.get("text") or "")}
-            for option in options
-        ],
-        "difficulty": question["difficulty"],
-        "draftAnswer": str(item["draft_answer"] or ""),
-        "draftAnswerPayload": _json_object(item["draft_answer_payload_json"]),
-        "markedDoubt": bool(item["marked_doubt"]),
-        "skipped": bool(item["skipped"]),
-    }
-
-
-def _item_counts(items: list[dict[str, Any]]) -> dict[str, int]:
-    answered = sum(
-        1 for item in items
-        if not item["skipped"] and item["draftAnswer"].strip()
-    )
-    skipped = sum(1 for item in items if item["skipped"])
-    return {
-        "total": len(items),
-        "answered": answered,
-        "skipped": skipped,
-        "unanswered": len(items) - answered - skipped,
-        "markedDoubt": sum(1 for item in items if item["markedDoubt"]),
-    }
-
-
-def _feedback_item(
-    conn: sqlite3.Connection, item: sqlite3.Row, question: sqlite3.Row
-) -> dict[str, Any]:
-    if item["skipped"]:
-        status = "skipped"
-    elif str(item["draft_answer"] or "").strip():
-        status = "answered"
-    else:
-        status = "unanswered"
-    attempt = (
-        get_answer_attempt(conn, str(item["attempt_id"]))
-        if item["attempt_id"] is not None else None
-    )
-    result = str(attempt["result"]) if attempt is not None else None
-    missing_points = (
-        _json_list(attempt["missing_points_json"]) if attempt is not None else []
-    )
-    evaluation = _json_object(attempt["evaluation_json"]) if attempt is not None else {}
-    review = None
-    if attempt is not None:
-        review = attempt_review_projection_in_connection(
-            conn, str(attempt["id"])
-        ).get("latestReview")
-    return {
-        "itemId": str(item["id"]),
-        "questionId": str(item["question_id"]),
-        "sequence": int(item["sequence"]),
-        "status": status,
-        "result": result,
-        "attemptId": str(attempt["id"]) if attempt is not None else None,
-        "markedDoubt": bool(item["marked_doubt"]),
-        "skipped": bool(item["skipped"]),
-        "missingPoints": [str(point) for point in missing_points],
-        "errorReason": (
-            str(attempt["error_reason"] or "") if attempt is not None else ""
-        ),
-        "evaluation": {
-            key: value for key, value in evaluation.items()
-            if key in {"interactionMode", "matchRatio"}
-        },
-        "explanation": str(question["explanation"] or ""),
-        "sourceRefs": _source_refs(question),
-        "review": review,
-    }
 
 
 def _session_view(
@@ -349,7 +241,7 @@ def _session_view(
         "expired": expired,
         "revision": int(row["revision"]),
         "items": delivery_items,
-        "counts": _item_counts(delivery_items),
+        "counts": item_counts(delivery_items),
     }
     if str(row["status"]) == "submitted":
         feedback_items: list[dict[str, Any]] = []
@@ -366,7 +258,7 @@ def _session_view(
         }
         for item in item_rows:
             question = question_rows[str(item["id"])]
-            entry = _feedback_item(conn, item, question)
+            entry = feedback_item(conn, item, question)
             feedback_items.append(entry)
             if entry["markedDoubt"]:
                 counts["markedDoubt"] += 1
@@ -397,7 +289,7 @@ def _submission_fingerprint(items: list[sqlite3.Row]) -> str:
             "itemId": str(item["id"]),
             "questionId": str(item["question_id"]),
             "answer": str(item["draft_answer"] or ""),
-            "answerPayload": _json_object(item["draft_answer_payload_json"]),
+            "answerPayload": json_object(item["draft_answer_payload_json"]),
             "markedDoubt": bool(item["marked_doubt"]),
             "skipped": bool(item["skipped"]),
         }
@@ -602,7 +494,7 @@ def update_self_test_item(
                 raise SelfTestError("SELF_TEST_ITEM_NOT_FOUND", "自测题目不存在。", 404)
 
             new_answer = str(item["draft_answer"] or "")
-            new_payload = _json_object(item["draft_answer_payload_json"])
+            new_payload = json_object(item["draft_answer_payload_json"])
             new_skipped = bool(item["skipped"])
             new_doubt = bool(item["marked_doubt"])
 
@@ -724,12 +616,12 @@ def submit_self_test(
                 item_id = str(item["id"])
                 question_id = str(item["question_id"])
                 draft = str(item["draft_answer"] or "")
-                payload = _json_object(item["draft_answer_payload_json"])
+                payload = json_object(item["draft_answer_payload_json"])
                 if item["skipped"]:
                     action = "skip"
                     user_answer = ""
                     answer_payload: dict[str, Any] = {}
-                elif draft.strip():
+                elif has_answer_draft(draft, payload):
                     action = "answer"
                     user_answer = draft
                     answer_payload = payload

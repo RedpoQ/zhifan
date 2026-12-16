@@ -446,7 +446,17 @@ def test_api_pre_submit_has_no_answer_leak_and_submit_replays(api: TestClient, d
     assert reopened.status_code == 200, reopened.text
     assert reopened.json()["startedAt"] == started.json()["startedAt"]
     assert reopened.json()["deadlineAt"] == started.json()["deadlineAt"]
-    assert reopened.json()["remainingSeconds"] <= 300
+    # Remaining time is derived from the persisted deadline and the server clock,
+    # never from a client-supplied counter: it stays inside the 300s duration and
+    # matches deadline - serverNow to within the second of truncation.
+    reopened_body = reopened.json()
+    deadline_delta = int((
+        datetime.fromisoformat(reopened_body["deadlineAt"])
+        - datetime.fromisoformat(reopened_body["serverNow"])
+    ).total_seconds())
+    assert 0 < reopened_body["remainingSeconds"] <= 300
+    assert deadline_delta == 299 or deadline_delta == 300
+    assert reopened_body["remainingSeconds"] in (deadline_delta, deadline_delta - 1)
 
     item_id = body["items"][0]["id"]
     saved = api.put(
@@ -501,6 +511,99 @@ def test_api_pre_submit_has_no_answer_leak_and_submit_replays(api: TestClient, d
     assert reopened_after.status_code == 200
     assert reopened_after.json()["status"] == "submitted"
     assert reopened_after.json()["feedback"]["counts"]["skipped"] == 1
+
+
+def test_payload_only_draft_is_submitted_as_an_answer(api: TestClient, db_path: Path) -> None:
+    created = api.post(
+        "/api/self-tests",
+        json={
+            "scopeKind": "document",
+            "scopeId": "doc",
+            "durationSeconds": 300,
+            "idempotencyKey": "payload-create",
+        },
+    )
+    assert created.status_code == 200, created.text
+    body = created.json()
+    test_id = body["id"]
+    started = api.post(f"/api/self-tests/{test_id}/start")
+    assert started.status_code == 200, started.text
+
+    payload_item = body["items"][0]["id"]
+    saved = api.put(
+        f"/api/self-tests/{test_id}/items/{payload_item}",
+        json={"answerPayload": {"text": "正确"}},
+    )
+    assert saved.status_code == 200, saved.text
+    saved_item = saved.json()["items"][0]
+    assert saved_item["draftAnswer"] == ""
+    assert saved_item["draftAnswerPayload"] == {"text": "正确"}
+    assert saved.json()["counts"]["answered"] == 1
+
+    # The Answer owner reads the answer text from answerPayload["text"], so a
+    # draft saved with only that payload is submitted (action=answer) instead of
+    # being silently counted unanswered and dropped.
+    submitted = api.post(
+        f"/api/self-tests/{test_id}/submit", json={"idempotencyKey": "payload-submit"}
+    )
+    assert submitted.status_code == 200, submitted.text
+    feedback = submitted.json()["feedback"]
+    assert feedback["counts"]["answered"] == 1
+    assert feedback["counts"]["correct"] == 1
+    assert feedback["counts"]["unanswered"] == 3
+    first = feedback["items"][0]
+    assert first["status"] == "answered"
+    assert first["result"] == "correct"
+    assert first["attemptId"]
+    assert feedback["schedulingAdvanced"] is False
+    assert feedback["formalEvidenceWritten"] is False
+    assert _count(db_path, "answer_attempts") == 1
+    for table in (
+        "weakness_items", "fsrs_cards", "fsrs_review_history", "release_review_attempts",
+    ):
+        assert _count(db_path, table) == 0
+
+
+def test_payload_draft_without_answer_text_is_refused_not_dropped(
+    api: TestClient, db_path: Path
+) -> None:
+    created = api.post(
+        "/api/self-tests",
+        json={
+            "scopeKind": "document",
+            "scopeId": "doc",
+            "durationSeconds": 300,
+            "idempotencyKey": "payload-bad-create",
+        },
+    )
+    assert created.status_code == 200, created.text
+    body = created.json()
+    test_id = body["id"]
+    started = api.post(f"/api/self-tests/{test_id}/start")
+    assert started.status_code == 200, started.text
+
+    item_id = body["items"][0]["id"]
+    saved = api.put(
+        f"/api/self-tests/{test_id}/items/{item_id}",
+        json={"answerPayload": {"optionIndex": 0}},
+    )
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["counts"]["answered"] == 1
+
+    # A saved payload that carries no answer text cannot be judged: submit
+    # refuses it explicitly (422 from the Answer owner mapped to 409) and rolls
+    # the whole submission back with the draft intact.
+    before = _snapshot_counts(db_path)
+    refused = api.post(
+        f"/api/self-tests/{test_id}/submit", json={"idempotencyKey": "payload-bad-submit"}
+    )
+    assert refused.status_code == 409
+    assert refused.json()["detail"]["code"] == "SELF_TEST_QUESTION_UNAVAILABLE"
+    assert _snapshot_counts(db_path) == before
+    reread = api.get(f"/api/self-tests/{test_id}")
+    assert reread.status_code == 200
+    assert reread.json()["status"] == "active"
+    assert reread.json()["items"][0]["draftAnswerPayload"] == {"optionIndex": 0}
 
 
 def test_self_test_errors_map_to_documented_statuses(api: TestClient, db_path: Path) -> None:
