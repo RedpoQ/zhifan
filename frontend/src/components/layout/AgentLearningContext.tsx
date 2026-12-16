@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button'
 import { agentSession, type AgentContextSelection } from '@/lib/agent/session-store'
 import { useAgentSession } from '@/lib/agent/use-agent-session'
 import { getLearningUnits } from '@/lib/api'
-import type { LearningMaterialView } from '@/lib/clients/agent'
+import type { LearningMaterialView, LearningSelectionView } from '@/lib/clients/agent'
 import { listGoals } from '@/lib/clients/goals'
 import { useCurrentDocumentId } from '@/lib/use-current-document-id'
 
@@ -210,10 +210,39 @@ function MaterialPreview({ material }: { material: LearningMaterialView }) {
   )
 }
 
+function SelectionPreview({
+  selection,
+  status,
+}: {
+  selection: LearningSelectionView
+  status: 'prepared' | 'sent'
+}) {
+  return (
+    <div
+      data-testid={`agent-context-selection-${status}`}
+      className="mt-2 space-y-1 rounded-lg border border-[var(--border)] bg-[var(--panel-bg)] p-2 text-xs leading-5"
+    >
+      <p className="text-[var(--secondary)]">
+        {status === 'prepared' ? '准备发送的选段' : '本轮实际发送的选段'}
+      </p>
+      <p className="break-words text-[var(--secondary)]">
+        {selection.documentTitle || '（未知资料）'} · {selection.unitTitle || '（未知单元）'} · 修订{' '}
+        {selection.contentRevisionId ?? '未知'} · 段落 {selection.blockId}
+        {selection.pageNumber !== null ? ` · 第 ${selection.pageNumber} 页` : ''} · 字符{' '}
+        {selection.charStart}–{selection.charEnd}
+      </p>
+      <blockquote className="max-h-32 overflow-auto whitespace-pre-wrap break-words rounded border border-[var(--border)] bg-[var(--surface-soft)] p-2 text-[var(--ink)]">
+        {selection.quote}
+      </blockquote>
+    </div>
+  )
+}
+
 export function LearningContextSection() {
   const { context, run } = useAgentSession()
   // 该 run 自己存下的、真正发出去的上下文（回读，不是重新解析）。
   const sentState = run?.run?.learningContext?.learningState ?? null
+  const sentSelection = run?.run?.learningContext?.selection ?? null
   const [open, setOpen] = useState(false)
   const [goals, setGoals] = useState<{ id: string; name: string }[] | null>(null)
   const [loaded, setLoaded] = useState(false)
@@ -277,13 +306,19 @@ export function LearningContextSection() {
   const selectedUnit =
     units.find((unit) => unit.id === context.selection.learningUnitId) ?? null
   const globalScope = context.selection.scope === 'global' && !isThreadContext
+  const previewGoal = context.preview?.goal ?? null
+  const previewMaterial = context.preview?.material ?? null
+  const selectedPreview = context.preview?.selection ?? null
   const summary =
     globalScope
       ? '全局学习导航（参考全部已存学习记录，不绑定当前线程）'
-      : context.preview?.goal || context.preview?.material
+      : previewGoal || previewMaterial || selectedPreview
         ? [
-            context.preview.goal ? `目标「${context.preview.goal.name}」` : null,
-            context.preview.material ? `单元「${context.preview.material.unitTitle}」` : null,
+            previewGoal ? `目标「${previewGoal.name}」` : null,
+            previewMaterial ? `单元「${previewMaterial.unitTitle}」` : null,
+            selectedPreview
+              ? `选段「${selectedPreview.unitTitle}」修订 ${selectedPreview.contentRevisionId ?? '未知'} · ${selectedPreview.quote.length} 字`
+              : null,
           ]
             .filter(Boolean)
             .join(' · ')
@@ -407,7 +442,7 @@ export function LearningContextSection() {
           </Button>
         </div>
       ) : null}
-      {context.preview?.goal || context.preview?.material || sentState ? (
+      {context.preview?.goal || context.preview?.material || selectedPreview || sentState || sentSelection ? (
         <div
           data-testid="agent-context-details"
           className="max-h-56 space-y-2 overflow-y-auto pr-1"
@@ -451,6 +486,8 @@ export function LearningContextSection() {
         </dl>
       ) : null}
       {context.preview?.material ? <MaterialPreview material={context.preview.material} /> : null}
+      {selectedPreview ? <SelectionPreview selection={selectedPreview} status="prepared" /> : null}
+      {sentSelection ? <SelectionPreview selection={sentSelection} status="sent" /> : null}
       {context.preview?.learningState ? (
         <LearningStateView state={context.preview.learningState} status="prepared" />
       ) : null}

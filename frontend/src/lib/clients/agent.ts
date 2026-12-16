@@ -1,4 +1,5 @@
 import { AGENT_ERROR_CODES, createApiError } from '@/lib/api-errors'
+import type { ReadingSelectionRequest } from '@/lib/workspace/reading-selection'
 import type { AgentCapability } from '@/lib/api-types'
 import { AGENT_RUN_START_TIMEOUT_MS } from '@/lib/request-timeouts'
 import { getTransport, type TransportResponse } from '@/lib/transport'
@@ -344,6 +345,8 @@ export type LearningContextSelection = {
   noteId?: string | null
   submissionObservationId?: string
   submissionArtifactId?: string
+  /** The one reading selection confirmed in the workspace preview (#831). */
+  selection?: ReadingSelectionRequest | null
   /** Today's unbound global navigation: no goal, material or thread binding. */
   scope?: 'global'
 }
@@ -440,9 +443,27 @@ export type LearningMaterialView = {
   outline?: LearningMaterialOutlineSegmentView[]
 }
 
+export type LearningSelectionView = {
+  documentId: string
+  learningUnitId: string
+  contentRevisionId: string | null
+  documentTitle: string
+  unitTitle: string
+  blockId: string
+  chunkIds: string[]
+  pageNumber: number | null
+  locationType?: string | null
+  section: string | null
+  charStart: number
+  charEnd: number
+  quote: string
+  fingerprint: string
+}
+
 export type LearningContextPreview = {
   goal: LearningGoalView | null
   material: LearningMaterialView | null
+  selection?: LearningSelectionView | null
   thread?: LearningThreadContextView | null
   /**
    * The bounded learning-state snapshot exactly as the prompt carries it. Every
@@ -721,6 +742,16 @@ export function getLearningContext(
   if (selection.submissionObservationId && selection.submissionArtifactId) {
     query.submissionObservationId = selection.submissionObservationId
     query.submissionArtifactId = selection.submissionArtifactId
+  }
+  if (selection.selection) {
+    const picked = selection.selection
+    query.selectionDocumentId = picked.documentId
+    query.selectionLearningUnitId = picked.learningUnitId
+    query.selectionContentRevisionId = picked.contentRevisionId
+    query.selectionBlockId = picked.blockId
+    query.selectionCharStart = String(picked.charStart)
+    query.selectionCharEnd = String(picked.charEnd)
+    query.selectionQuote = picked.quote
   }
   if (selection.scope === 'global') query.scope = 'global'
   return request<LearningContextPreview>('GET', '/api/agent/learning-context', {
