@@ -179,3 +179,70 @@ def test_missing_manifest_does_not_fail_the_check(tmp_path: Path) -> None:
     _commit_all(root)
 
     assert "mygo v1.0.0-beta.6 !=" not in _run(root).stdout
+
+
+def test_retired_host_term_in_current_doc_is_named(tmp_path: Path) -> None:
+    root = _repo(tmp_path)
+    _write(
+        root,
+        "docs/CURRENT_PRODUCT_SCOPE.md",
+        "# 当前实现\n\n- 桌面壳由 Rust 负责进程。\n",
+    )
+    _commit_all(root)
+
+    result = _run(root)
+
+    assert result.returncode == 1, result.stdout
+    assert (
+        "docs/CURRENT_PRODUCT_SCOPE.md:3: retired host term 'Rust' in a current-state document"
+    ) in result.stdout
+
+
+def test_historical_section_and_qualifier_keep_retired_host_terms(tmp_path: Path) -> None:
+    root = _repo(tmp_path)
+    _write(
+        root,
+        "docs/CURRENT_PRODUCT_SCOPE.md",
+        (
+            "# 当前实现\n\n"
+            "## 9. 历史候选\n\n"
+            "Tauri 时期的方案保留为历史记录。\n\n"
+            "## 2. 当前架构\n\n"
+            "Tauri 退役后由 Go/MyGo 宿主接管。\n"
+        ),
+    )
+    _commit_all(root)
+
+    result = _run(root)
+
+    assert "retired host terms ...... 0 problem(s)" in result.stdout
+    assert "retired host term '" not in result.stdout
+
+def test_retired_host_term_in_a_current_doc_code_fence_is_named(tmp_path: Path) -> None:
+    root = _repo(tmp_path)
+    _write(
+        root,
+        "docs/CURRENT_PRODUCT_SCOPE.md",
+        "# 当前实现\n\n```bash\ncd frontend/src-tauri && cargo test\n```\n",
+    )
+    _commit_all(root)
+
+    result = _run(root)
+
+    assert result.returncode == 1, result.stdout
+    assert "retired host term 'src-tauri'" in result.stdout
+
+
+def test_single_old_character_does_not_excuse_a_current_host_claim(tmp_path: Path) -> None:
+    root = _repo(tmp_path)
+    _write(
+        root,
+        "docs/CURRENT_PRODUCT_SCOPE.md",
+        "# 当前实现\n\n桌面壳仍由 Rust 实现，旧接口不变。\n",
+    )
+    _commit_all(root)
+
+    result = _run(root)
+
+    assert result.returncode == 1, result.stdout
+    assert "retired host term 'Rust'" in result.stdout

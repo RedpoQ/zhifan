@@ -34,6 +34,7 @@ import { access, appendFile, mkdir, readFile, readdir, writeFile } from 'node:fs
 import { createRequire } from 'node:module'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { resolveChromiumExecutable } from './lib/chromium.mjs'
 import { allowHiddenFromEnv, egoWindowVerdict, probeEgoWindow } from './lib/ego-window.mjs'
 import { classifyApiResponse, isRecordedApiStatus, llmEnabledFromEnv, runSession } from './lib/journey.mjs'
 
@@ -575,7 +576,12 @@ async function runPlaywrightDriver() {
   const actionLog = path.join(evidence, phase === 'primary' ? 'browser-actions.jsonl' : 'browser-actions-restart.jsonl')
   await writeFile(actionLog, '')
 
-  const browser = await chromium.launch({ headless: true })
+  const executablePath = resolveChromiumExecutable()
+  if (executablePath) console.log(`[drive-browser] playwright executable=${executablePath}`)
+  const browser = await chromium.launch({
+    headless: true,
+    ...(executablePath ? { executablePath } : {}),
+  })
   const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } })
   const page = await context.newPage()
   const pageErrors = []

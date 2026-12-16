@@ -2,9 +2,8 @@
 
 ## Drive entry
 
-- `entry_wsl`: `bash desktop/scripts/verify-windows.sh acceptance`
-- `entry_windows`: `pwsh -NoProfile -File desktop/scripts/verify-windows.ps1 -Journey acceptance`
-- `verify_case`: `desktop/scripts/verify-windows.ps1#acceptance-coach-two-turn-context`
+- `entry_linux`: `VERIFY_BROWSER=1 bash scripts/verify-backend-flow.sh`
+- `verify_case`: `.claude/skills/verify/scripts/lib/journey.mjs#coach-now-start-returns-thread`
 
 用户围绕一个学习线程查看资料、写作品草稿、请求教练反馈，并在讲解、笔记、练习分栏间切换。真实教练回复与模型生成依赖可用 Provider。
 
