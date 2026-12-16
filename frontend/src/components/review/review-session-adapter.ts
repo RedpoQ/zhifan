@@ -26,6 +26,7 @@ import {
   getReviewSession,
   recordReviewResponse,
   type ReviewNextSuggestion,
+  type ReviewSelfAssessment,
   type ReviewSession,
 } from '@/lib/clients/review'
 import { responseDedupeKey, reviewWriteFailure } from '@/lib/review/review-facts'
@@ -337,7 +338,10 @@ export class ReviewSessionAdapter implements ViewAdapter {
    * 同一次提交重试只会拿到 `already_applied`，不会多出一条回答。
    * 写入成功后清空草稿并回读，界面上的回答永远是服务端记录的那条。
    */
-  submitAnswer(body: string): Promise<void> {
+  submitAnswer(
+    body: string,
+    selfAssessment: ReviewSelfAssessment | null = null,
+  ): Promise<void> {
     const session = this.readySession()
     const text = body.trim()
     if (!session || session.state !== 'active' || !text) return Promise.resolve()
@@ -349,7 +353,7 @@ export class ReviewSessionAdapter implements ViewAdapter {
       sessionId: session.id,
       promptId,
       body: text,
-      selfAssessment: null,
+      selfAssessment,
     })
     return this.runWrite(dedupeKey, async (isCurrent) => {
       await recordReviewResponse(session.id, {
@@ -358,6 +362,7 @@ export class ReviewSessionAdapter implements ViewAdapter {
         sourceType: 'user_report',
         hintUsed,
         dedupeKey,
+        ...(selfAssessment === null ? {} : { selfAssessment }),
       })
       if (!isCurrent()) return
       if (this.state.draft.trim() === text) this.setState({ draft: '' })

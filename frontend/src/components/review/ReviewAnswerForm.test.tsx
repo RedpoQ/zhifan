@@ -109,6 +109,18 @@ describe('ReviewAnswerForm', () => {
     expect(onSubmit).toHaveBeenCalledWith('填空1：O(1)')
   })
 
+  it('自评是可选的自我记录，选中后与作答一起提交', async () => {
+    const user = userEvent.setup()
+    const onSubmit = vi.fn()
+    render(<Harness question={prompt()} onSubmit={onSubmit} />)
+
+    await user.type(screen.getByTestId('review-answer-input'), '讲了内存模型。')
+    await user.click(screen.getByRole('radio', { name: '部分记得' }))
+    await user.click(screen.getByRole('button', { name: '保存这条作答' }))
+
+    expect(onSubmit).toHaveBeenCalledWith('讲了内存模型。', 'partial')
+  })
+
   it('code 题明确后端不执行代码，正文照原样提交', async () => {
     const user = userEvent.setup()
     const onSubmit = vi.fn()

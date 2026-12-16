@@ -15,7 +15,8 @@
 import { useState } from 'react'
 
 import { Button } from '@/components/ui/button'
-import type { ReviewPrompt } from '@/lib/clients/review'
+import type { ReviewPrompt, ReviewSelfAssessment } from '@/lib/clients/review'
+import { REVIEW_SELF_ASSESSMENT_TEXT } from '@/lib/review/review-labels'
 import {
   answerDraftFor,
   composeAnswer,
@@ -34,11 +35,12 @@ export function ReviewAnswerForm({
   draft: string
   pending: boolean
   onDraftChange: (value: string) => void
-  onSubmit: (body: string) => void
+  onSubmit: (body: string, selfAssessment?: ReviewSelfAssessment) => void
 }) {
   const shape = questionShapeFor(prompt.interaction, prompt.body)
   const [answers, setAnswers] = useState(() => answerDraftFor(shape))
   const [reason, setReason] = useState<string | null>(null)
+  const [assessment, setAssessment] = useState<ReviewSelfAssessment | ''>('')
 
   function submit() {
     const composed = composeAnswer(shape, { ...answers, text: draft })
@@ -47,7 +49,8 @@ export function ReviewAnswerForm({
       return
     }
     setReason(null)
-    onSubmit(composed.body)
+    if (assessment === '') onSubmit(composed.body)
+    else onSubmit(composed.body, assessment)
   }
 
   const freeText = 'freeText' in shape ? shape.freeText : false
@@ -151,6 +154,28 @@ export function ReviewAnswerForm({
           题目正文里没有可解析的空位或选项，所以这里只收文字答案。
         </p>
       ) : null}
+
+      <fieldset className="space-y-1 text-xs" data-testid="review-answer-self-assessment">
+        <legend className="font-medium">自评（可选，只记录你自己的判断）</legend>
+        <p className="text-muted-foreground">
+          自评与 AI 要点反馈分开保存；它不是客观判定，也不推进复习排期。
+        </p>
+        <div className="flex flex-wrap gap-3">
+          {(Object.keys(REVIEW_SELF_ASSESSMENT_TEXT) as ReviewSelfAssessment[]).map((value) => (
+            <label key={value} className="inline-flex items-center gap-1">
+              <input
+                type="radio"
+                name={`review-self-${prompt.id}`}
+                value={value}
+                checked={assessment === value}
+                onChange={() => setAssessment(value)}
+                data-testid="review-self-assessment-option"
+              />
+              {REVIEW_SELF_ASSESSMENT_TEXT[value]}
+            </label>
+          ))}
+        </div>
+      </fieldset>
 
       {reason === null ? null : (
         <p role="alert" className="text-xs text-[var(--error-text)]" data-testid="review-answer-reason">

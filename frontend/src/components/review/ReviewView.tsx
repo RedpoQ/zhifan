@@ -24,6 +24,7 @@ import {
   type ReviewNextSuggestion,
   type ReviewPrompt,
   type ReviewResponse,
+  type ReviewSelfAssessment,
   type ReviewSession,
   type ReviewTeachingSegment,
 } from '@/lib/clients/review'
@@ -128,7 +129,9 @@ function PromptList({
               <section data-testid="review-responses">
                 <h3 className="font-medium">我的回答（{promptResponses.length}）</h3>
                 {promptResponses.length === 0 ? (
-                  <p className="text-muted-foreground">还没有保存的回答。</p>
+                  <p className="text-muted-foreground">
+                    还没有保存的回答。跳过时保持未作答；不写正式证据，也不推进排期。
+                  </p>
                 ) : (
                   <ul className="space-y-2">
                     {promptResponses.map((response) => (
@@ -347,9 +350,14 @@ export function ReviewView({ adapter }: { adapter: ReviewSessionAdapter }) {
             )}
           </div>
         ) : null}
-        {session.state === 'completed' || session.state === 'abandoned' ? (
+        {session.state === 'completed' ? (
           <p className="rounded border border-border bg-muted px-2 py-1 text-xs" data-testid="review-completion-notice">
             {REVIEW_COMPLETION_NOTICE}
+          </p>
+        ) : null}
+        {session.state === 'abandoned' ? (
+          <p className="rounded border border-border bg-muted px-2 py-1 text-xs" data-testid="review-abandoned-notice">
+            这次复习已撤回或放弃；原始记录仍可回看，不写入正式证据，也不推进排期。
           </p>
         ) : null}
       </header>
@@ -379,7 +387,9 @@ export function ReviewView({ adapter }: { adapter: ReviewSessionAdapter }) {
           draft={draft}
           pending={write.pending}
           onDraftChange={onDraftChange}
-          onSubmit={(body) => void adapter.submitAnswer(body)}
+          onSubmit={(body: string, selfAssessment?: ReviewSelfAssessment) =>
+            void adapter.submitAnswer(body, selfAssessment ?? null)
+          }
         />
       ) : null}
 
@@ -393,8 +403,16 @@ export function ReviewView({ adapter }: { adapter: ReviewSessionAdapter }) {
           >
             结束这一轮复习
           </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            onClick={() => void adapter.endSession('abandoned')}
+            disabled={write.pending}
+          >
+            撤回本次复习（保留原记录）
+          </Button>
           <span className="text-xs text-muted-foreground">
-            结束只表示这次活动结束；它不等于已经掌握。
+            结束只表示这次活动结束；它不等于已经掌握。撤回会保留原始回答，也不写正式证据。
           </span>
         </div>
       ) : null}
