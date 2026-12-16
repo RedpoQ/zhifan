@@ -160,4 +160,5 @@ def review_card_allows_question_in_connection(
         expected_due_at=expected_due_at,
         question_objective_version_id=question["objective_version_id"],
         now=datetime.now(UTC) if now is None else now,
+        require_current_material=is_due_review_variant_question(question),
     )

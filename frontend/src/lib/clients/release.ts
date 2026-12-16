@@ -61,9 +61,38 @@ export type TodayReviews = {
     dueAt: string
     /** 只有 Objective 目标有覆盖结论；学习单元目标为 null。 */
     coverage: ReviewCoverage | null
+    materialState: MaterialState
   }[]
   remainingToday: number
   deferredReason: 'daily_limit' | null
+  recoverableItems: RecoverableReview[]
+}
+
+export type MaterialState = 'current' | 'retained_same_content'
+
+export type RecoveryReason = 'MATERIAL_CONTENT_CHANGED' | 'SOURCE_NOT_READABLE'
+
+export type RecoverableReview = {
+  cardId: string
+  targetKind: ReviewTargetKind
+  learningUnitId: string | null
+  objectiveVersionId: string | null
+  unitTitle: string
+  dueAt: string
+  documentId: string | null
+  contentRevisionId: string | null
+  canRead: boolean
+  reason: RecoveryReason
+  message: string
+}
+
+export type DueReviewRecovery = {
+  reason: RecoveryReason
+  message: string
+  documentId: string | null
+  learningUnitId: string | null
+  contentRevisionId: string | null
+  canRead: boolean
 }
 
 export type DueReviewSelectionReason = 'unseen' | 'retry' | 'redo' | 'transfer'
@@ -71,7 +100,7 @@ export type DueReviewSelectionReason = 'unseen' | 'retry' | 'redo' | 'transfer'
 /** 一项依赖单元原文的准备能力：能不能用，不能用的原因是闭集，文案随状态一起来。 */
 export type DueReviewPreparationItem = {
   available: boolean
-  unavailableReason: 'NO_MATERIAL_SOURCE' | null
+  unavailableReason: 'NO_MATERIAL_SOURCE' | 'SOURCE_SUPERSEDED' | null
   message: string | null
 }
 
@@ -100,6 +129,9 @@ export type DueReviewTarget = {
   selectionReason: DueReviewSelectionReason | null
   noQuestionReason: 'no_question' | null
   preparation: DueReviewPreparation
+  materialState: MaterialState
+  availability: 'answerable' | 'view_only'
+  recovery: DueReviewRecovery | null
 }
 
 /** 释放投影不存在（单元已不在资料里）。 */
@@ -232,7 +264,9 @@ function decodePreparationItem(input: unknown, path: string): DueReviewPreparati
   const row = readObject(input, path)
   return {
     available: readBoolean(row, 'available', path),
-    unavailableReason: readNullableLiteral(row, 'unavailable_reason', ['NO_MATERIAL_SOURCE'], path),
+    unavailableReason: readNullableLiteral(
+      row, 'unavailable_reason', ['NO_MATERIAL_SOURCE', 'SOURCE_SUPERSEDED'], path,
+    ),
     message: readNullableString(row, 'message', path),
   }
 }
@@ -269,11 +303,57 @@ function decodeCoverage(input: unknown, path: string): ReviewCoverage | null {
   }
 }
 
+function decodeMaterialState(source: Record<string, unknown>, path: string): MaterialState {
+  const value = readString(source, 'material_state', path)
+  if (value === 'current' || value === 'retained_same_content') return value
+  throw parseFailure(`${path}.material_state`)
+}
+
+function decodeRecoveryReason(source: Record<string, unknown>, path: string): RecoveryReason {
+  const value = readNullableLiteral(
+    source, 'reason', ['MATERIAL_CONTENT_CHANGED', 'SOURCE_NOT_READABLE'], path,
+  )
+  if (value === null) throw parseFailure(`${path}.reason`)
+  return value
+}
+
+function decodeRecoverableReview(input: unknown, path: string): RecoverableReview {
+  const row = readObject(input, path)
+  return {
+    cardId: readString(row, 'card_id', path),
+    targetKind: readTargetKind(row, path),
+    learningUnitId: readNullableString(row, 'learning_unit_id', path),
+    objectiveVersionId: readNullableString(row, 'objective_version_id', path),
+    unitTitle: readString(row, 'unit_title', path),
+    dueAt: readString(row, 'due_at', path),
+    documentId: readNullableString(row, 'document_id', path),
+    contentRevisionId: readNullableString(row, 'content_revision_id', path),
+    canRead: readBoolean(row, 'can_read', path),
+    reason: decodeRecoveryReason(row, path),
+    message: readString(row, 'message', path),
+  }
+}
+
+function decodeDueReviewRecovery(input: unknown, path: string): DueReviewRecovery | null {
+  if (input === null) return null
+  const row = readObject(input, path)
+  return {
+    reason: decodeRecoveryReason(row, path),
+    message: readString(row, 'message', path),
+    documentId: readNullableString(row, 'document_id', path),
+    learningUnitId: readNullableString(row, 'learning_unit_id', path),
+    contentRevisionId: readNullableString(row, 'content_revision_id', path),
+    canRead: readBoolean(row, 'can_read', path),
+  }
+}
+
 function decodeTodayReviews(input: unknown): TodayReviews {
   const path = '今日复查'
   const root = readObject(input, path)
   const items = root.items
   if (!Array.isArray(items)) throw parseFailure(`${path}.items`)
+  const recoverable = root.recoverable
+  if (!Array.isArray(recoverable)) throw parseFailure(`${path}.recoverable`)
   const deferredReason = readNullableLiteral(
     root, 'deferred_reason', ['daily_limit'], path,
   )
@@ -293,10 +373,14 @@ function decodeTodayReviews(input: unknown): TodayReviews {
         unitTitle: readString(row, 'unit_title', itemPath),
         dueAt: readString(row, 'due_at', itemPath),
         coverage: decodeCoverage(row.coverage ?? null, `${itemPath}.coverage`),
+        materialState: decodeMaterialState(row, itemPath),
       }
     }),
     remainingToday,
     deferredReason,
+    recoverableItems: recoverable.map((item: unknown, index: number) =>
+      decodeRecoverableReview(item, `${path}.recoverable[${index}]`),
+    ),
   }
 }
 
@@ -342,6 +426,15 @@ function decodeDueReviewTarget(input: unknown): DueReviewTarget {
       root, 'no_question_reason', ['no_question'], path,
     ),
     preparation: decodePreparation(root.preparation, `${path}.preparation`),
+    materialState: decodeMaterialState(root, path),
+    availability: (() => {
+      const value = readNullableLiteral(
+        root, 'availability', ['answerable', 'view_only'], path,
+      )
+      if (value === null) throw parseFailure(`${path}.availability`)
+      return value
+    })(),
+    recovery: decodeDueReviewRecovery(root.recovery ?? null, `${path}.recovery`),
   }
 }
 
