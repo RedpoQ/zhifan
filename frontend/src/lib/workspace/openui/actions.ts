@@ -45,7 +45,13 @@ export type OpenUISubmitAction = {
   answer: OpenUIAnswer
 }
 
-export type OpenUIInteraction = OpenUILocalAction | OpenUISubmitAction
+/** 交互事件来自哪张卡片的哪个修订；缺省表示当前视图自己的事件。 */
+export type OpenUIInteractionMeta = {
+  artifactId?: string
+  revision?: number
+}
+
+export type OpenUIInteraction = (OpenUILocalAction | OpenUISubmitAction) & OpenUIInteractionMeta
 
 /** 提交事实：带上 artifact 身份与 revision，宿主据此判断是否仍然有效。 */
 export type OpenUISubmission = {

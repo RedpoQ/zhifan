@@ -37,8 +37,9 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
+from app.services import artifact_revision_service as revisions
 from app.services import artifact_service as service
 from app.services import interactive_explainer_service as explainer
 
@@ -58,6 +59,21 @@ class ExplainerGenerateRequest(BaseModel):
     studyThreadId: str | None = Field(default=None, max_length=200)
     forceInteractive: bool = False
     regenerate: bool = False
+
+
+class RevisionEditRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    expectedRevision: int = Field(ge=1)
+    document: Any
+    title: str | None = Field(default=None, max_length=200)
+    raw: str | None = None
+
+
+class RevisionRestoreRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    expectedRevision: int = Field(ge=1)
 
 
 def _call(fn, *args, **kwargs) -> Any:
@@ -125,4 +141,44 @@ def submit_artifact_answer(artifact_id: str, body: ArtifactSubmissionRequest):
         answer=body.answer,
         hint_used=body.hintUsed,
         submitted_at=body.submittedAt,
+    )
+
+
+@router.get("/artifacts/{artifact_id}/revisions")
+def list_artifact_revisions(artifact_id: str):
+    return _call(revisions.list_artifact_revisions, artifact_id=artifact_id)
+
+
+@router.post("/artifacts/{artifact_id}/revisions")
+def edit_artifact_revision(artifact_id: str, body: RevisionEditRequest):
+    return _call(
+        revisions.edit_artifact_revision,
+        artifact_id=artifact_id,
+        expected_revision=body.expectedRevision,
+        document=body.document,
+        title=body.title,
+        raw=body.raw,
+    )
+
+
+@router.post("/artifacts/{artifact_id}/revisions/{source_revision}/restore")
+def restore_artifact_revision(
+    artifact_id: str, source_revision: int, body: RevisionRestoreRequest
+):
+    return _call(
+        revisions.restore_artifact_revision,
+        artifact_id=artifact_id,
+        source_revision=source_revision,
+        expected_revision=body.expectedRevision,
+    )
+
+
+@router.get("/artifacts/{artifact_id}/submissions")
+def list_artifact_submissions(
+    artifact_id: str, revision: int = Query(ge=1)
+):
+    return _call(
+        revisions.list_artifact_submissions,
+        artifact_id=artifact_id,
+        revision=revision,
     )

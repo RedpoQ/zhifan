@@ -25,7 +25,7 @@ export type ReadingContentRef = {
   contentRevisionId?: string
 }
 export type LessonContentRef = { kind: 'lesson'; id: string }
-export type OpenUiContentRef = { kind: 'openui'; id: string }
+export type OpenUiContentRef = { kind: 'openui'; id: string; revision?: number }
 export type PracticeContentRef = { kind: 'practice'; id: string }
 export type ReviewContentRef = { kind: 'review'; id: string }
 export type ExternalContentRef = { kind: 'external'; id: string }
@@ -133,8 +133,9 @@ export function isContentRef(value: unknown): value is ContentRef {
       return isStableId(value.id) && isOptionalString(value.contentRevisionId)
     case 'reading':
       return isStableId(value.documentId) && isStableId(value.unitId) && isOptionalString(value.contentRevisionId)
-    case 'lesson':
     case 'openui':
+      return isStableId(value.id) && isOptionalRevision(value.revision)
+    case 'lesson':
     case 'practice':
     case 'review':
     case 'external':
@@ -186,6 +187,10 @@ export function contentRefIdentity(ref: TabContent): string {
       return JSON.stringify(['reading', ref.documentId, ref.unitId])
     case 'explainer':
       return JSON.stringify(['explainer', ref.id, ref.revision ?? null])
+    case 'openui':
+      return ref.revision === undefined
+        ? JSON.stringify(['openui', ref.id])
+        : JSON.stringify(['openui', ref.id, ref.revision])
     default:
       return JSON.stringify([ref.kind, ref.id])
   }
@@ -201,6 +206,7 @@ export function contentRefVersion(ref: TabContent): string {
     case 'reading':
       return ref.contentRevisionId ?? ''
     case 'explainer':
+    case 'openui':
       return ref.revision === undefined ? '' : String(ref.revision)
     default:
       return ''

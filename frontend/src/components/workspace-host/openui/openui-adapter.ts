@@ -31,11 +31,14 @@ import {
   decodePracticeFeedback,
   type OpenUIPracticeFeedback,
 } from '@/lib/workspace/openui/feedback'
+import { decodeArtifactSubmissionHistory, type ArtifactHistorySubmission } from '@/lib/workspace/openui/history'
 import type { OpenUIDiagnostic } from '@/lib/workspace/openui/validate'
 
 export type OpenUIHostOptions = {
   /** 取得 artifact 的原始输入（不可信）。宿主负责鉴权与来源。 */
-  resolveArtifact: (artifactId: string) => Promise<unknown>
+  resolveArtifact: (artifactId: string, revision?: number) => Promise<unknown>
+  /** 读取指定修订的正式作答历史（只读回看用）；不传则视图不展示历史。 */
+  resolveSubmissions?: (artifactId: string, revision: number) => Promise<unknown>
   /**
    * 提交回调：由宿主交给领域服务；不在这里写 Attempt。
    *
@@ -54,6 +57,8 @@ export type OpenUISubmitFeedback = {
   feedback: OpenUIPracticeFeedback
 }
 
+export type OpenUIHistoryStatus = 'idle' | 'loading' | 'ready' | 'failed'
+
 export type OpenUISnapshot =
   | { status: 'idle' }
   | { status: 'loading' }
@@ -64,6 +69,12 @@ export type OpenUISnapshot =
       diagnostics: OpenUIDiagnostic[]
       submitError: string | null
       submitFeedback: OpenUISubmitFeedback | null
+      readOnly: boolean
+      historyStatus: OpenUIHistoryStatus
+      historySubmissions: ArtifactHistorySubmission[]
+      historyError: string | null
+      ignoredInteractions: number
+      lastIgnoredReason: string | null
     }
   /** 版本不认识：保留原始文本，只读降级。 */
   | { status: 'incompatible'; message: string; raw: string; title: string | null }
@@ -97,6 +108,16 @@ export function createOpenUIAdapter(
 
   function emit() {
     for (const listener of [...listeners]) listener()
+  }
+
+  function recordIgnored(reason: string) {
+    if (snapshot.status !== 'ready') return
+    snapshot = {
+      ...snapshot,
+      ignoredInteractions: snapshot.ignoredInteractions + 1,
+      lastIgnoredReason: reason,
+    }
+    emit()
   }
 
   /**
@@ -158,8 +179,15 @@ export function createOpenUIAdapter(
     },
     dispatch(interaction) {
       if (snapshot.status !== 'ready') return
+      if (snapshot.readOnly) {
+        recordIgnored('read-only')
+        return
+      }
       const result = applyOpenUIInteraction(snapshot.interactive, interaction, snapshot.artifact, now)
-      if (result.ignored && !result.submitted) return
+      if (result.ignored && !result.submitted) {
+        recordIgnored(result.ignoredReason ?? 'ignored')
+        return
+      }
 
       snapshot = { ...snapshot, interactive: result.state }
       emit()
@@ -222,7 +250,7 @@ export function createOpenUIAdapter(
 
       let raw: unknown
       try {
-        raw = await options.resolveArtifact(ref.id)
+        raw = await options.resolveArtifact(ref.id, ref.revision)
       } catch (reason) {
         if (currentRequest !== requestId) return
         snapshot = {
@@ -261,6 +289,8 @@ export function createOpenUIAdapter(
       }
 
       const restored = restoreFor(decoded.artifact)
+      const readOnly = typeof ref.revision === 'number'
+      const loadHistory = readOnly && Boolean(options.resolveSubmissions)
       snapshot = {
         status: 'ready',
         artifact: decoded.artifact,
@@ -268,8 +298,45 @@ export function createOpenUIAdapter(
         diagnostics: [...decoded.diagnostics, ...restored.diagnostics],
         submitError: null,
         submitFeedback: restored.submitFeedback,
+        readOnly,
+        historyStatus: loadHistory ? 'loading' : 'idle',
+        historySubmissions: [],
+        historyError: null,
+        ignoredInteractions: 0,
+        lastIgnoredReason: null,
       }
       emit()
+      if (!loadHistory) return
+      void Promise.resolve()
+        .then(() => options.resolveSubmissions?.(ref.id, decoded.artifact.revision))
+        .then((rawHistory) => {
+          if (currentRequest !== requestId) return
+          if (snapshot.status !== 'ready') return
+          const submissions = decodeArtifactSubmissionHistory(rawHistory)
+          snapshot = submissions
+            ? { ...snapshot, historyStatus: 'ready', historySubmissions: submissions, historyError: null }
+            : {
+                ...snapshot,
+                historyStatus: 'failed',
+                historySubmissions: [],
+                historyError: '历史作答格式无法读取。',
+              }
+          emit()
+        })
+        .catch((reason: unknown) => {
+          if (currentRequest !== requestId) return
+          if (snapshot.status !== 'ready') return
+          snapshot = {
+            ...snapshot,
+            historyStatus: 'failed',
+            historySubmissions: [],
+            historyError:
+              reason instanceof Error && reason.message
+                ? reason.message
+                : '读取历史作答失败。',
+          }
+          emit()
+        })
     },
 
     readContext(): ViewTarget | null {
@@ -277,7 +344,9 @@ export function createOpenUIAdapter(
       return {
         paneId: init.paneId,
         tabId: init.tabId,
-        resource: { kind: 'openui', id: snapshot.artifact.artifactId },
+        resource: snapshot.readOnly
+          ? { kind: 'openui', id: snapshot.artifact.artifactId, revision: snapshot.artifact.revision }
+          : { kind: 'openui', id: snapshot.artifact.artifactId },
       }
     },
 

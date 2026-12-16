@@ -107,6 +107,7 @@ export type WorkspaceContentRegistryOptions = {
   openui: {
     resolveArtifact: OpenUIHostOptions['resolveArtifact']
     onSubmit?: OpenUIHostOptions['onSubmit']
+    resolveSubmissions?: OpenUIHostOptions['resolveSubmissions']
   }
 }
 
