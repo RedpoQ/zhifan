@@ -37,6 +37,8 @@ import json
 import os
 import sys
 import time
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 MODE = os.environ.get("FAKE_DSH_MODE", "ok")
@@ -78,6 +80,187 @@ def event(event_type: str, seq: int, data: dict) -> None:
 
 def status(value: str) -> None:
     notify("session.status", {"sessionId": SESSION, "status": value})
+
+
+def gateway_post(url: str, session_id: str) -> tuple[int | None, dict]:
+    payload = {
+        "model": os.environ.get("STUB_DSH_GATEWAY_MODEL", "fixture-model"),
+        "messages": [{"role": "user", "content": "fixture gateway replay"}],
+        "tools": [
+            {
+                "type": "function",
+                "function": {
+                    "name": "document_list",
+                    "parameters": {"type": "object", "properties": {}},
+                },
+            }
+        ],
+        "stream": False,
+    }
+    request = urllib.request.Request(
+        url,
+        data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+        headers={
+            "Content-Type": "application/json",
+            "X-Magpie-Session": session_id,
+            "x-opencode-session": session_id,
+        },
+        method="POST",
+    )
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    try:
+        with opener.open(request, timeout=15) as response:
+            body = json.loads(response.read().decode("utf-8"))
+            return int(response.status), body if isinstance(body, dict) else {}
+    except urllib.error.HTTPError as exc:
+        try:
+            body = json.loads(exc.read().decode("utf-8"))
+        except (ValueError, OSError):
+            body = {}
+        return int(exc.code), body if isinstance(body, dict) else {}
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+        return None, {}
+
+
+def emit_gateway_turn(session_id: str) -> None:
+    seq = 1
+
+    def emit(event_type: str, data: dict) -> None:
+        nonlocal seq
+        event(event_type, seq, data)
+        seq += 1
+
+    url = os.environ.get("STUB_DSH_GATEWAY_URL", "")
+    retries = int(os.environ.get("STUB_DSH_GATEWAY_RETRIES", "1"))
+    max_steps = int(os.environ.get("STUB_DSH_GATEWAY_MAX_STEPS", "4"))
+    emit("turn/start", {"turn": 1})
+    if not url:
+        emit(
+            "turn/end",
+            {
+                "turn": 1,
+                "reason": {
+                    "kind": "error",
+                    "error": {
+                        "code": "PROVIDER_UNAVAILABLE",
+                        "message": "gateway URL missing",
+                    },
+                },
+            },
+        )
+        return
+    for step in range(1, max_steps + 1):
+        emit("step/start", {"turn": 1, "step": step})
+        status_code: int | None = None
+        body: dict = {}
+        for _attempt in range(retries + 1):
+            status_code, body = gateway_post(url, session_id)
+            if status_code is not None and 200 <= status_code < 300:
+                break
+        if status_code is None or not 200 <= status_code < 300:
+            emit(
+                "turn/end",
+                {
+                    "turn": 1,
+                    "reason": {
+                        "kind": "error",
+                        "error": {
+                            "code": "PROVIDER_UNAVAILABLE",
+                            "message": f"gateway HTTP {status_code}",
+                        },
+                    },
+                },
+            )
+            return
+        choices = body.get("choices")
+        first_choice = choices[0] if isinstance(choices, list) and choices else {}
+        message = first_choice.get("message") if isinstance(first_choice, dict) else {}
+        if not isinstance(message, dict):
+            message = {}
+        content = message.get("content")
+        blocks: list[dict] = []
+        if isinstance(content, str) and content:
+            blocks = [{"type": "text", "text": content}]
+        message_payload: dict[str, object] = {
+            "turn": 1,
+            "step": step,
+            "message": {"role": "assistant", "content": blocks},
+        }
+        usage = body.get("usage")
+        if isinstance(usage, dict):
+            measured: dict[str, int] = {}
+            for source_key, target_key in (
+                ("prompt_tokens", "inputTokens"),
+                ("completion_tokens", "outputTokens"),
+                ("total_tokens", "totalTokens"),
+            ):
+                value = usage.get(source_key)
+                if (
+                    isinstance(value, int)
+                    and not isinstance(value, bool)
+                    and value >= 0
+                ):
+                    measured[target_key] = value
+            if measured:
+                message_payload["usage"] = measured
+        emit("assistant/message", message_payload)
+        tool_calls = message.get("tool_calls")
+        if isinstance(tool_calls, list) and tool_calls:
+            for call in tool_calls:
+                if not isinstance(call, dict):
+                    continue
+                call_id = str(call.get("id") or f"call-{step}")
+                raw_function = call.get("function")
+                function = raw_function if isinstance(raw_function, dict) else {}
+                name = str(function.get("name") or "document_list")
+                raw_arguments = function.get("arguments")
+                arguments = (
+                    raw_arguments
+                    if isinstance(raw_arguments, str)
+                    else json.dumps(raw_arguments or {}, ensure_ascii=False)
+                )
+                emit(
+                    "tool/call",
+                    {
+                        "turn": 1,
+                        "step": step,
+                        "callId": call_id,
+                        "name": name,
+                        "arguments": arguments,
+                    },
+                )
+                emit(
+                    "tool/result",
+                    {
+                        "turn": 1,
+                        "step": step,
+                        "message": {
+                            "id": f"tool-{step}-{call_id}",
+                            "role": "tool",
+                            "toolCallId": call_id,
+                            "content": [{"type": "text", "text": "{}"}],
+                            "isError": False,
+                        },
+                    },
+                )
+            emit("step/end", {"turn": 1, "step": step})
+            continue
+        emit("step/end", {"turn": 1, "step": step})
+        emit("turn/end", {"turn": 1, "reason": {"kind": "completed"}})
+        return
+    emit(
+        "turn/end",
+        {
+            "turn": 1,
+            "reason": {
+                "kind": "error",
+                "error": {
+                    "code": "PROVIDER_UNAVAILABLE",
+                    "message": "gateway replay exceeded step budget",
+                },
+            },
+        },
+    )
 
 
 def emit_turn(with_deltas: bool = True) -> None:
@@ -342,7 +525,10 @@ def main(argv: list[str]) -> int:
                 # Stay alive and never report idle: the test must cancel us.
                 while True:
                     time.sleep(0.2)
-            emit_turn(with_deltas=MODE != "message_only")
+            if MODE == "gateway_replay":
+                emit_gateway_turn(SESSION)
+            else:
+                emit_turn(with_deltas=MODE != "message_only")
             status("idle")
             continue
         if method == "session/wait":

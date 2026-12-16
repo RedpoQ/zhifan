@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import json
 import threading
+from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
@@ -83,6 +84,61 @@ def _default_reply() -> dict[str, Any]:
     }
 
 
+def failure_reply(
+    status: int = 503, message: str = "upstream unavailable"
+) -> dict[str, Any]:
+    """A scripted gateway failure status, recorded as one HTTP attempt."""
+
+    return {"__status": status, "body": {"error": {"message": message}}}
+
+
+def missing_usage_reply(text: str = DEFAULT_REPLY_TEXT) -> dict[str, Any]:
+    """A successful reply that omits the usage block."""
+
+    reply = text_reply(text)
+    reply.pop("usage", None)
+    return reply
+
+
+def reply_with_usage(
+    text: str,
+    *,
+    prompt_tokens: int,
+    completion_tokens: int,
+    total_tokens: int,
+) -> dict[str, Any]:
+    """A text reply whose usage counts are chosen by the caller."""
+
+    reply = text_reply(text)
+    reply["usage"] = {
+        "prompt_tokens": prompt_tokens,
+        "completion_tokens": completion_tokens,
+        "total_tokens": total_tokens,
+    }
+    return reply
+
+
+def _usage_from_body(
+    body: Any,
+) -> tuple[bool | None, int | None, int | None, int | None]:
+    if not isinstance(body, dict):
+        return False, None, None, None
+    usage = body.get("usage")
+    if not isinstance(usage, dict):
+        return False, None, None, None
+    values: list[int | None] = []
+    for key in ("prompt_tokens", "completion_tokens", "total_tokens"):
+        value = usage.get(key)
+        measured = (
+            value if isinstance(value, int) and not isinstance(value, bool) else None
+        )
+        values.append(measured)
+    prompt, completion, total = values
+    if any(value is not None for value in values):
+        return True, prompt, completion, total
+    return False, None, None, None
+
+
 class ProviderCapture:
     """The recorded wire traffic of one fixture server."""
 
@@ -93,13 +149,26 @@ class ProviderCapture:
         #: Optional ordered script; each entry answers one chat completion. When
         #: exhausted the last entry repeats (the run then settles on it).
         self.script: list[dict[str, Any]] = []
+        self.attempts: list[dict[str, Any]] = []
 
-    def next_reply(self) -> dict[str, Any]:
+    def next_response(self) -> tuple[int, dict[str, Any]]:
         if self.script:
             index = min(len([r for r in self.requests if r["path"].endswith("/chat/completions")]) - 1,
                         len(self.script) - 1)
-            return self.script[max(index, 0)]
-        return self.reply
+            entry = self.script[max(index, 0)]
+            if isinstance(entry, dict) and "__status" in entry:
+                body = entry.get("body")
+                return int(entry["__status"]), body if isinstance(body, dict) else {}
+            return 200, entry
+        return 200, self.reply
+
+    def next_reply(self) -> dict[str, Any]:
+        return self.next_response()[1]
+
+    def ledger(self) -> list[dict[str, Any]]:
+        """The recorded HTTP attempts, one entry per real wire attempt."""
+
+        return [dict(item) for item in self.attempts]
 
     def authorizations(self) -> list[str]:
         """One entry per recorded request: ``<absent>`` / ``<expected>`` / ``<other>``."""
@@ -158,6 +227,27 @@ class _Handler(BaseHTTPRequestHandler):
         self.capture.requests.append(entry)
         return entry
 
+    def _record_attempt(self, status: int, response_body: Any) -> None:
+        has_usage, prompt, completion, total = _usage_from_body(response_body)
+        if not 200 <= status < 300:
+            has_usage, prompt, completion, total = None, None, None, None
+        session = (
+            self.headers.get("X-Magpie-Session")
+            or self.headers.get("x-opencode-session")
+        )
+        self.capture.attempts.append(
+            {
+                "startedAt": datetime.now(UTC).isoformat(),
+                "path": self.path,
+                "status": status,
+                "session": session,
+                "hasUsage": has_usage,
+                "promptTokens": prompt,
+                "completionTokens": completion,
+                "totalTokens": total,
+            }
+        )
+
     def _send(self, status: int, payload_body: dict[str, Any]) -> None:
         payload = json.dumps(payload_body, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
@@ -176,8 +266,12 @@ class _Handler(BaseHTTPRequestHandler):
         self._record(body)
         refused = self._authorization_status()
         if refused is not None:
-            return self._send(refused, {"error": {"message": "invalid api key"}})
-        self._send(200, self.capture.next_reply())
+            response_body = {"error": {"message": "invalid api key"}}
+            self._record_attempt(refused, response_body)
+            return self._send(refused, response_body)
+        status, response_body = self.capture.next_response()
+        self._record_attempt(status, response_body)
+        self._send(status, response_body)
 
     def do_GET(self) -> None:  # noqa: N802 - http.server API
         self._record(None)
@@ -235,6 +329,6 @@ __all__ = [
     "AUTHORIZATION_ABSENT",
     "AUTHORIZATION_EXPECTED",
     "AUTHORIZATION_OTHER",
-    "DEFAULT_REPLY_TEXT", "FakeOpenAIProvider", "ProviderCapture", "text_reply",
-    "tool_call_reply",
+    "DEFAULT_REPLY_TEXT", "FakeOpenAIProvider", "ProviderCapture", "failure_reply",
+    "missing_usage_reply", "reply_with_usage", "text_reply", "tool_call_reply",
 ]
