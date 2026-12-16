@@ -460,6 +460,40 @@ export type LearningSelectionView = {
   fingerprint: string
 }
 
+export type RecallRefView = {
+  domain: string
+  id: string
+  versionNo: number | null
+}
+
+export type RecallCandidateView = {
+  kind: string
+  ref: RecallRefView
+  matchedKeys: string[]
+  scope: Record<string, unknown>
+  occurredOn: string | null
+  summary: string
+  provenance: {
+    owner: string
+    readAt: string
+    sourceState: string
+  }
+  verbatimAllowed: boolean
+  /** `scope` for the run's own keys, `explicit_grant` for a granted source. */
+  authorizedBy?: string
+}
+
+export type RecallProjectionView = {
+  state: 'recalled' | 'none' | 'unavailable' | string
+  candidates: RecallCandidateView[]
+  recalledIds: string[]
+  omitted: number
+  omittedChars: number
+  superseded: number
+  readAt: string
+  budget: { items: number; chars: number }
+}
+
 export type LearningContextPreview = {
   goal: LearningGoalView | null
   material: LearningMaterialView | null
@@ -472,8 +506,31 @@ export type LearningContextPreview = {
    * displayed as 0.
    */
   learningState?: Record<string, unknown> | null
+  /** The bounded prior-record projection actually sent to the model. */
+  recall?: RecallProjectionView | null
   /** Includes `snapshotAt`: required when sending (missing → 422, stale → 409). */
   stamp: Record<string, string | number | null>
+}
+
+export type MemoryControlItem = {
+  id: string
+  action: string
+  scopeKey: string
+  sourceRef: string
+  createdAt: string
+}
+
+export type MemoryControlsView = {
+  scopeKey: string
+  grants: MemoryControlItem[]
+  revocations: MemoryControlItem[]
+}
+
+export type MemoryControlContext = {
+  goalId?: string | null
+  documentId?: string | null
+  learningUnitId?: string | null
+  studyThreadId?: string | null
 }
 
 export class AgentApiError extends Error {
@@ -756,6 +813,57 @@ export function getLearningContext(
   if (selection.scope === 'global') query.scope = 'global'
   return request<LearningContextPreview>('GET', '/api/agent/learning-context', {
     ...(Object.keys(query).length ? { query } : {}),
+    signal,
+  })
+}
+
+function memoryScopeQuery(selection: MemoryControlContext): Record<string, string> {
+  const query: Record<string, string> = {}
+  if (selection.goalId) query.goalId = selection.goalId
+  if (selection.documentId && selection.learningUnitId) {
+    query.documentId = selection.documentId
+    query.learningUnitId = selection.learningUnitId
+  }
+  if (selection.studyThreadId) query.studyThreadId = selection.studyThreadId
+  return query
+}
+
+/** Explicit per-scope memory controls (grants + global revocations). */
+export function getMemoryControls(
+  selection: MemoryControlContext,
+  signal?: AbortSignal,
+): Promise<MemoryControlsView> {
+  const query = memoryScopeQuery(selection)
+  return request<MemoryControlsView>('GET', '/api/agent/memory/controls', {
+    ...(Object.keys(query).length ? { query } : {}),
+    signal,
+  })
+}
+
+/** Grant one existing source ref for this exact resolved scope only. */
+export function grantMemorySource(
+  input: MemoryControlContext & { sourceRef: string },
+  signal?: AbortSignal,
+): Promise<MemoryControlItem> {
+  return request<MemoryControlItem>('POST', '/api/agent/memory/grant', {
+    json: {
+      ...(input.goalId ? { goalId: input.goalId } : {}),
+      ...(input.documentId ? { documentId: input.documentId } : {}),
+      ...(input.learningUnitId ? { learningUnitId: input.learningUnitId } : {}),
+      ...(input.studyThreadId ? { studyThreadId: input.studyThreadId } : {}),
+      sourceRef: input.sourceRef,
+    },
+    signal,
+  })
+}
+
+/** Revoke one source ref globally; history stays, future recall stops. */
+export function revokeMemorySource(
+  sourceRef: string,
+  signal?: AbortSignal,
+): Promise<MemoryControlItem> {
+  return request<MemoryControlItem>('POST', '/api/agent/memory/revoke', {
+    json: { sourceRef },
     signal,
   })
 }

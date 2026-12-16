@@ -54,6 +54,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
+from app.services.agent import memory_control
 from app.services.agent.learning_context import (
     MAX_RECALL_CHARS,
     MAX_RECALL_ITEMS,
@@ -149,6 +150,7 @@ def admit(
     run_scope: RecallScope,
     construct_family: str | None = None,
     source_state: str = SOURCE_STATE_READY,
+    explicitly_granted: bool = False,
 ) -> str:
     """One rule chain: ``""`` when admitted, else the rule that refused it.
 
@@ -163,24 +165,35 @@ def admit(
     if domain not in RECALL_SOURCE_DOMAINS:
         return RULE_NOT_A_SOURCE
     keys = matched_keys(candidate_scope, run_scope)
-    if domain == DOMAIN_THREAD:
-        same_thread = run_scope.study_thread_id is not None and (
-            text_value(candidate_scope.get("studyThreadId"))
-            == run_scope.study_thread_id
-        )
-        if not same_thread and not keys:
-            return RULE_UNAUTHORIZED
-    if not keys:
-        other_document = text_value(candidate_scope.get("documentId")) != run_scope.document_id
-        other_family = (
-            construct_family is not None
-            and bool(run_scope.construct_families)
-            and construct_family not in run_scope.construct_families
-        )
-        return RULE_CROSS_SUBJECT if (other_document or other_family) else RULE_SCOPE
+    if not explicitly_granted:
+        if domain == DOMAIN_THREAD:
+            same_thread = run_scope.study_thread_id is not None and (
+                text_value(candidate_scope.get("studyThreadId"))
+                == run_scope.study_thread_id
+            )
+            if not same_thread and not keys:
+                return RULE_UNAUTHORIZED
+        if not keys:
+            other_document = (
+                text_value(candidate_scope.get("documentId")) != run_scope.document_id
+            )
+            other_family = (
+                construct_family is not None
+                and bool(run_scope.construct_families)
+                and construct_family not in run_scope.construct_families
+            )
+            return (
+                RULE_CROSS_SUBJECT
+                if (other_document or other_family)
+                else RULE_SCOPE
+            )
     if source_state != SOURCE_STATE_READY:
         return RULE_STALE
-    if kind == KIND_PENDING_ACTION and KEY_SAME_ACTION not in keys:
+    if (
+        kind == KIND_PENDING_ACTION
+        and not explicitly_granted
+        and KEY_SAME_ACTION not in keys
+    ):
         # "An unfinished action" only counts as a recall key when it is *this*
         # run's action: the same task id alone is not a reason to interrupt.
         return RULE_SCOPE
@@ -216,6 +229,7 @@ class RecallCandidate:
     read_at: str
     source_state: str
     verbatim_allowed: bool = False
+    authorized_by: str = "scope"
 
     def ref(self) -> str:
         return f"{self.domain}:{self.id}"
@@ -238,6 +252,7 @@ class RecallCandidate:
                 "sourceState": self.source_state,
             },
             "verbatimAllowed": self.verbatim_allowed,
+            "authorizedBy": self.authorized_by,
         }
 
 
@@ -266,7 +281,6 @@ class RecallProjection:
             "omitted": self.omitted_count,
             "omittedChars": self.omitted_chars,
             "superseded": self.superseded_count,
-            "rejections": dict(self.rejections or {}),
             "readAt": self.read_at,
             "budget": {"items": self.budget_items, "chars": self.budget_chars},
         }
@@ -290,7 +304,7 @@ def recall_prior_records(
     stamp = read_at or context.snapshot_at or _now()
     items_budget = MAX_RECALL_ITEMS if budget_items is None else budget_items
     chars_budget = MAX_RECALL_CHARS if budget_chars is None else budget_chars
-    rejections = {rule: 0 for rule in RECALL_RULES}
+    rejections = dict.fromkeys(RECALL_RULES, 0)
     try:
         scope = scope_from_context(context, db_path=db_path)
     except sqlite3.Error as exc:
@@ -309,8 +323,16 @@ def recall_prior_records(
             budget_items=items_budget,
             budget_chars=chars_budget,
         )
+    controls = memory_control.read_control_state(scope, db_path=db_path)
+    granted = controls.granted_refs
     try:
-        rows = read_rows(context, scope, db_path=db_path)
+        rows = read_rows(
+            context,
+            scope,
+            db_path=db_path,
+            granted_refs=granted,
+            revoked_refs=controls.revoked_refs,
+        )
     except sqlite3.Error as exc:
         # §4.6: a reader that fails is not a reader that found nothing.
         raise ContextSourceUnavailable(
@@ -320,6 +342,7 @@ def recall_prior_records(
     admitted: list[RecallCandidate] = []
     superseded = 0
     for row in rows:
+        granted_row = f"{row.domain}:{row.id}" in granted
         rule = admit(
             row.kind,
             row.domain,
@@ -327,6 +350,7 @@ def recall_prior_records(
             run_scope=scope,
             construct_family=row.construct_family,
             source_state=row.source_state,
+            explicitly_granted=granted_row,
         )
         if rule:
             rejections[rule] += 1
@@ -335,7 +359,7 @@ def recall_prior_records(
                 # replaced by a different record the user did not ask about.
                 superseded += 1
             continue
-        admitted.append(_candidate(row, scope, stamp))
+        admitted.append(_candidate(row, scope, stamp, granted=granted_row))
     ordered = sorted(admitted, key=_order_key)
     kept, omitted, omitted_chars = _apply_budget(ordered, items_budget, chars_budget)
     return RecallProjection(
@@ -402,7 +426,9 @@ def _apply_budget(
 
 
 
-def _candidate(row: RecallRow, scope: RecallScope, read_at: str) -> RecallCandidate:
+def _candidate(
+    row: RecallRow, scope: RecallScope, read_at: str, *, granted: bool = False
+) -> RecallCandidate:
     """Build the wire-faithful candidate. Only admitted (in-scope) rows get here.
 
     This is where R4 is enforced structurally: a refused row never reaches this
@@ -413,7 +439,7 @@ def _candidate(row: RecallRow, scope: RecallScope, read_at: str) -> RecallCandid
     """
 
     keys = matched_keys(row.scope, scope)
-    if not keys:
+    if not keys and not granted:
         raise ContextScopeMismatch(
             "此前的学习记录不属于当前学习范围，本次请求没有发送。",
             detail={"recallRule": RULE_EXISTENCE},
@@ -434,6 +460,7 @@ def _candidate(row: RecallRow, scope: RecallScope, read_at: str) -> RecallCandid
         source_state=row.source_state,
         # M2 (#488) owns verbatim read-back; nothing here may carry user text.
         verbatim_allowed=False,
+        authorized_by="explicit_grant" if granted else "scope",
     )
 
 
