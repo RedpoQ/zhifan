@@ -343,6 +343,88 @@ def test_generic_prompt_is_carried_and_trimmed_for_the_steps_only_retry() -> Non
         assert "process" in prompt
         assert "trace" in prompt
         assert "relation" in prompt
+        assert "优先用下面的通用场景契约" in prompt
+        for token in ("流程→process", "轨迹→trace", "曲线→relation"):
+            assert token in prompt
     assert "scene" not in explainer._STEPS_ONLY_PROMPT
     assert "scene" not in explainer._STEPS_ONLY_NO_MATERIAL_PROMPT
     assert "mechanism" not in explainer._STEPS_ONLY_PROMPT
+
+
+def test_malformed_scene_falls_back_to_the_readable_text_answer(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    response = {
+        "title": "DNS 解析的降级说明",
+        "summaryMarkdown": "## DNS 解析\n\n本地解析器逐级询问根、顶级域和权威服务器。",
+        "complexity": "interactive",
+        "steps": [
+            {"label": "问本地解析器", "text": "客户端先问本地解析器。", "page": None},
+            {"label": "逐级转介", "text": "根与顶级域依次返回转介。", "page": None},
+        ],
+        "scene": {
+            "kind": "process",
+            "entities": [{"id": "only", "name": "只有一个实体"}],
+            "steps": [],
+        },
+    }
+    model = _stub_model(monkeypatch, [response])
+
+    result = explainer.get_or_generate_unit_explanation(
+        learning_unit_id=UNIT_ID, db_path=db_path
+    )
+
+    assert len(model.calls) == 1, "a discarded scene must not trigger a model retry"
+    assert result["status"] == "generated"
+    assert result["demoShape"] == "steps"
+    assert result["demoFallbackReason"] == "scene:process:entities"
+    document = result["artifact"]["document"]
+    assert document["complexity"] == "interactive"
+    assert document["summaryMarkdown"] == response["summaryMarkdown"]
+    explainer.validate_interactive_html(document["html"])
+    assert "客户端先问本地解析器。" in json.dumps(document["fallbackBlocks"], ensure_ascii=False)
+
+
+def test_degraded_regenerate_keeps_the_usable_interactive_version(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    degraded = {
+        "title": "退化成步骤的图解",
+        "summaryMarkdown": "## 退化\n\n仍有可读文字。",
+        "complexity": "interactive",
+        "steps": [
+            {"label": "一", "text": "第一步。", "page": None},
+            {"label": "二", "text": "第二步。", "page": None},
+        ],
+        "demo": {
+            "shape": "mechanism",
+            "participants": [{"id": "only", "name": "只有一方"}],
+            "messages": [],
+            "states": [],
+        },
+    }
+    model = _stub_model(monkeypatch, [DNS_MODEL_RESPONSE, degraded])
+
+    first = explainer.get_or_generate_unit_explanation(
+        learning_unit_id=UNIT_ID, db_path=db_path
+    )
+    before_html = first["artifact"]["document"]["html"]
+    assert first["demoShape"] == "process"
+
+    second = explainer.get_or_generate_unit_explanation(
+        learning_unit_id=UNIT_ID, regenerate=True, db_path=db_path
+    )
+
+    assert len(model.calls) == 2
+    assert second["status"] == "degraded_kept"
+    assert second["demoShape"] == "process"
+    assert second["demoFallbackReason"] is None
+    assert second["artifact"]["revision"] == first["artifact"]["revision"]
+    document = second["artifact"]["document"]
+    assert document["html"] == before_html
+    assert document["demoShape"] == "process"
+    assert document["demoFallbackReason"] is None
+
+    read = explainer.get_unit_explanation(learning_unit_id=UNIT_ID, db_path=db_path)
+    assert read["artifact"]["revision"] == first["artifact"]["revision"]
+    assert read["artifact"]["document"]["html"] == before_html

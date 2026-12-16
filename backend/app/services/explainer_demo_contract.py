@@ -459,7 +459,9 @@ def parse_demo(raw_demo: Any) -> tuple[dict[str, Any] | None, str, str | None]:
     explainer stored before #435 is, so an older model answer keeps working. A
     ``mechanism`` or ``param`` answer the template cannot draw **degrades** to
     steps with a reason instead of failing the user's request; only a response
-    with no usable steps at all stays an ``INVALID_MODEL_RESPONSE``.
+    with no usable steps at all stays an ``INVALID_MODEL_RESPONSE``. A shape
+    that names one of the generic scene kinds (or anything else) in the demo
+    slot is recorded as ``demo:unknown-shape`` rather than silently stepping.
     """
     shape = raw_demo.get("shape") if isinstance(raw_demo, Mapping) else None
     if shape == DEMO_SHAPE_MECHANISM:
@@ -472,7 +474,9 @@ def parse_demo(raw_demo: Any) -> tuple[dict[str, Any] | None, str, str | None]:
             return parse_param_demo(raw_demo), DEMO_SHAPE_PARAM, None
         except ParamInvalid as exc:
             return None, DEMO_SHAPE_STEPS, f"param:{exc.code}"
-    return None, DEMO_SHAPE_STEPS, None
+    if shape is None or shape == DEMO_SHAPE_STEPS:
+        return None, DEMO_SHAPE_STEPS, None
+    return None, DEMO_SHAPE_STEPS, "demo:unknown-shape"
 
 
 def validate_data_demo(data: Mapping[str, Any]) -> None:

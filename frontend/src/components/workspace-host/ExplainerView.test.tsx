@@ -122,6 +122,27 @@ describe('讲解标签页', () => {
     expect(document.body.textContent ?? '').not.toContain('**')
   })
 
+  it('演示被降级时给出可读提示，不把降级内容当成正常演示', async () => {
+    getArtifact.mockResolvedValue({
+      ...ARTIFACT,
+      revision: 1,
+      document: {
+        ...ARTIFACT.document,
+        complexity: 'static_card',
+        html: '',
+        fallbackBlocks: [{ kind: 'steps', text: '第一步' }],
+        demoFallbackReason: 'mechanism:participants',
+      },
+    } as never)
+
+    renderView({ kind: 'explainer', id: 'art_html_1', revision: 1 })
+
+    const notice = await screen.findByTestId('explainer-view-degraded')
+    expect(notice).toHaveTextContent('已降级为可读内容')
+    expect(notice).toHaveAttribute('data-degraded-reason', 'mechanism:participants')
+    expect(screen.queryByTestId('explainer-view-frame')).toBeNull()
+  })
+
   it('静态讲解不渲染 iframe，只显示摘要与降级块', async () => {
     getArtifact.mockResolvedValue({
       ...ARTIFACT,

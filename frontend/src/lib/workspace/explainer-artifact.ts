@@ -24,6 +24,8 @@ export type ExplainerArtifact = {
   summaryMarkdown: string
   fallbackBlocks: { kind: string; text: string }[]
   provenance: string
+  /** 请求的演示形态没能渲染时服务端记录的原因；没有降级则为 `null`。 */
+  demoFallbackReason: string | null
 }
 
 /**
@@ -154,6 +156,7 @@ export function decodeExplainerArtifact(raw: unknown): ExplainerDecodeResult {
 
   const html = text(document.html)
   const summaryMarkdown = text(document.summaryMarkdown)
+  const demoFallbackReason = text(document.demoFallbackReason).trim() || null
   // 服务端把 summary 也写进第一个 block，好让 fallbackBlocks 脱离 iframe 也能独立读；
   // 两个视图都先渲染 summary 再渲染 blocks，原样收下就会同一段话出现两次。
   const fallbackBlocks = dropSummaryDuplicates(
@@ -183,6 +186,7 @@ export function decodeExplainerArtifact(raw: unknown): ExplainerDecodeResult {
       summaryMarkdown,
       fallbackBlocks,
       provenance: text(document.provenance),
+      demoFallbackReason,
     },
   }
 }

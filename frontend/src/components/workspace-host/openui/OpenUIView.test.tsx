@@ -499,6 +499,80 @@ describe('Catalog v2 图形与联动', () => {
     fetchSpy.mockRestore()
   })
 
+  it('单条坏记录被丢弃并告警，文字与三类图形照常渲染', async () => {
+    await mountReady(
+      artifactInput({
+        document: {
+          components: [
+            { id: 'intro', component: 'markdown', props: { text: '说明仍然可读' } },
+            {
+              id: 'graph',
+              component: 'diagram',
+              props: {
+                nodes: [{ id: 'a', label: '准备' }, { id: 'b' }, { id: 'c', label: '完成' }],
+                edges: [{ from: 'a', to: 'c' }, { from: 'a' }],
+              },
+            },
+            {
+              id: 'trace',
+              component: 'codeTrace',
+              props: {
+                code: 'x = 1\ny = 2',
+                steps: [
+                  { line: 1, note: '第一步' },
+                  { line: 'two', note: '坏行号' },
+                  { line: 2, note: '第二步' },
+                ],
+              },
+            },
+            {
+              id: 'curve',
+              component: 'plot',
+              props: {
+                xMin: 0,
+                xMax: 10,
+                yMin: 0,
+                yMax: 10,
+                points: [{ x: 1, y: 2 }, { x: 'bad', y: 3 }, { x: 5, y: 6 }],
+              },
+            },
+          ],
+        },
+      }),
+    )
+
+    expect(screen.getByText('说明仍然可读')).toBeInTheDocument()
+    expect(screen.getByTestId('openui-diagram')).toBeInTheDocument()
+    expect(screen.getByTestId('openui-codetrace-step-0')).toHaveTextContent('第 1 行')
+    expect(screen.getByTestId('openui-codetrace-step-1')).toHaveTextContent('第 2 行')
+    expect(screen.queryByText('坏行号')).toBeNull()
+    expect(screen.getByTestId('openui-plot')).toBeInTheDocument()
+    expect(screen.getByText(/4 处内容已降级或忽略/)).toBeInTheDocument()
+    expect(screen.getAllByText(/已丢弃该条/)).toHaveLength(4)
+  })
+
+  it('图形记录全部无效时整块丢弃并告警，不画空图冒充可操作', async () => {
+    await mountReady(
+      artifactInput({
+        document: {
+          components: [
+            { id: 'intro', component: 'markdown', props: { text: '说明仍然可读' } },
+            {
+              id: 'curve',
+              component: 'plot',
+              props: { xMin: 0, xMax: 10, yMin: 0, yMax: 10, points: [{ x: 'bad', y: 2 }] },
+            },
+          ],
+        },
+      }),
+    )
+
+    expect(screen.getByText('说明仍然可读')).toBeInTheDocument()
+    expect(screen.queryByTestId('openui-plot')).toBeNull()
+    expect(screen.getByText(/2 处内容已降级或忽略/)).toBeInTheDocument()
+    expect(screen.getByText(/有效记录不足 1 条/)).toBeInTheDocument()
+  })
+
   it('v1 旧卡片（catalogVersion 1）仍按同一套白名单渲染', async () => {
     await mountReady(artifactInput({ catalogVersion: 1 }))
 

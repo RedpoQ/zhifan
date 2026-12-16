@@ -907,6 +907,35 @@ def test_unknown_interactive_html_degrades_to_static() -> None:
     assert document["summaryMarkdown"] == "## 未知脚本\n\n静态摘要。"
 
 
+def test_untrusted_html_downgrades_the_dto_complexity_and_demo_fields() -> None:
+    """被拒的脚本不能只清空 html，却仍在 DTO 里声称可操作的解释演示。"""
+    unknown_html = _trusted_html().replace(
+        explainer._EXECUTABLE_SCRIPT,
+        "(function(){window.parent.postMessage({type:'zhifan:explainer-snapshot'},'*');})();",
+    )
+    document = explainer._wire_document(
+        {
+            "title": "未知脚本",
+            "document": {
+                "complexity": "interactive",
+                "summaryMarkdown": "## 未知脚本\n\n静态摘要。",
+                "html": unknown_html,
+                "fallbackBlocks": [],
+                "demoShape": "param",
+                "demoFamily": "quadratic",
+                "provenance": "model",
+            },
+        }
+    )
+
+    assert document["html"] == ""
+    assert document["complexity"] == "static_card"
+    assert document["demoShape"] == "steps"
+    assert document["demoFamily"] is None
+    assert document["demoFallbackReason"] == "html:untrusted"
+    assert document["summaryMarkdown"] == "## 未知脚本\n\n静态摘要。"
+
+
 def _trusted_html() -> str:
     return explainer._render_interactive_html(
         title="二分查找",
@@ -1724,6 +1753,23 @@ INVALID_MECHANISM_MUTATIONS = [
     pytest.param(_verdict_after_out_of_range, id="verdict-after-out-of-range"),
     pytest.param(_too_many_verdicts, id="too-many-verdicts"),
 ]
+
+
+@pytest.mark.parametrize("shape", ["process", "trace", "relation", "typo"])
+def test_demo_shape_outside_the_demo_contract_is_recorded_not_silent(shape: str) -> None:
+    """把通用场景类名或错字写进 demo.shape 时，不能无告警地当 steps。"""
+    response = _mechanism_response(steps=[
+        {"label": "一", "text": "第一步。", "page": None},
+        {"label": "二", "text": "第二步。", "page": None},
+    ])
+    response["demo"] = {"shape": shape}
+
+    data = explainer._parse_model_response(_model_json(response))
+
+    assert data["demoShape"] == explainer.DEMO_SHAPE_STEPS
+    assert data["demo"] is None
+    assert data["demoFallbackReason"] == "demo:unknown-shape"
+    assert len(data["steps"]) == 2
 
 
 def test_mechanism_demo_is_parsed_within_the_bounded_contract() -> None:

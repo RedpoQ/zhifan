@@ -77,6 +77,21 @@ describe('可渲染的讲解', () => {
     expect(decoded.artifact.html).toBe('')
   })
 
+  it('保留服务端记录的演示降级原因，缺失时为 null', () => {
+    const degraded = decodeExplainerArtifact({
+      ...STATIC,
+      document: { ...STATIC.document, demoFallbackReason: 'mechanism:participants' },
+    })
+    expect(degraded.ok).toBe(true)
+    if (!degraded.ok) throw new Error(degraded.detail)
+    expect(degraded.artifact.demoFallbackReason).toBe('mechanism:participants')
+
+    const clean = decodeExplainerArtifact(STATIC)
+    expect(clean.ok).toBe(true)
+    if (!clean.ok) throw new Error(clean.detail)
+    expect(clean.artifact.demoFallbackReason).toBeNull()
+  })
+
   it('标题缺失时给通用标签，不用内部 id 顶替可见文字', () => {
     const decoded = decodeExplainerArtifact({ ...STATIC, title: '' })
     expect(decoded.ok).toBe(true)

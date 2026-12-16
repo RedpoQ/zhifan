@@ -129,6 +129,12 @@ OPENUI_CATALOG_V2_RULES: tuple[str, ...] = (
     "才用 diagram / codeTrace / plot；纯**定义辨析**"
     "（例如“这两条定义的区别”“这个术语指什么”）"
     "优先用 comparison 或 markdown，不要硬画图。",
+    (
+        "只选一种主形态，三类主题与图形一一对应：流程 / 依赖用 diagram，"
+        "执行轨迹用 codeTrace，曲线 / 参数变化用 plot；"
+        "同一主题不要重复堆多个图形组件，需要联动时用同一张卡片里的 "
+        "slider + bindSliderId。"
+    ),
     "图形组件只接收结构化数据（节点与边、点坐标、代码行号）；"
     "不要生成或解析 SVG、HTML、脚本，也不要输出 data URI。"
     "后端不生成、不解析 SVG，图形由前端按数据绘制。",

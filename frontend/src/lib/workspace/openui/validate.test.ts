@@ -306,6 +306,92 @@ describe('Catalog v2 图形组件与联动', () => {
     ).toBe(3)
   })
 
+  it('坏的记录按条丢弃并告警，文字与三类图形共存', () => {
+    const result = validateOpenUIDocument({
+      components: [
+        { id: 'intro', component: 'markdown', props: { text: '说明仍然可读' } },
+        {
+          id: 'graph',
+          component: 'diagram',
+          props: {
+            nodes: [{ id: 'a', label: '准备' }, { id: 'b' }, { id: 'c', label: '完成' }],
+            edges: [{ from: 'a', to: 'c' }, { from: 'a' }],
+          },
+        },
+        {
+          id: 'trace',
+          component: 'codeTrace',
+          props: {
+            code: 'a\nb',
+            steps: [
+              { line: 1, note: '第一步' },
+              { line: 'two', note: '坏行号' },
+              { line: 2 },
+              { line: 2, note: '第二步' },
+            ],
+          },
+        },
+        {
+          id: 'curve',
+          component: 'plot',
+          props: {
+            xMin: 0,
+            xMax: 10,
+            yMin: 0,
+            yMax: 10,
+            points: [{ x: 1, y: 2 }, { x: 'bad', y: 3 }, { x: 5, y: 6 }],
+          },
+        },
+      ],
+    })
+
+    expect(result.ok).toBe(true)
+    if (!result.ok) throw new Error(result.message)
+    expect(result.document.nodes.map((node) => node.id)).toEqual(['intro', 'graph', 'trace', 'curve'])
+    const graph = result.document.nodes[1]
+    const trace = result.document.nodes[2]
+    const curve = result.document.nodes[3]
+    if (isDegradedNode(graph) || isDegradedNode(trace) || isDegradedNode(curve)) {
+      throw new Error('expected normalized nodes')
+    }
+    expect(graph.props.nodes).toHaveLength(2)
+    expect(graph.props.edges).toHaveLength(1)
+    expect(trace.props.steps).toEqual([
+      { line: 1, note: '第一步' },
+      { line: 2, note: '第二步' },
+    ])
+    expect(curve.props.points).toEqual([{ x: 1, y: 2 }, { x: 5, y: 6 }])
+
+    const warnings = result.diagnostics.filter((diagnostic) => diagnostic.level === 'warning')
+    // diagram: 1 个坏节点 + 1 条坏边；codeTrace: 1 个坏行号 + 1 个缺 note；plot: 1 个坏坐标。
+    expect(warnings).toHaveLength(5)
+    expect(warnings.every((diagnostic) => diagnostic.code === 'invalid-prop')).toBe(true)
+    expect(warnings.every((diagnostic) => diagnostic.message.includes('已丢弃该条'))).toBe(true)
+  })
+
+  it('有效记录不足时整块丢弃并给出可读原因，不伪造空图形', () => {
+    const result = validateOpenUIDocument({
+      components: [
+        { id: 'intro', component: 'markdown', props: { text: '说明仍然可读' } },
+        {
+          id: 'curve',
+          component: 'plot',
+          props: { xMin: 0, xMax: 10, yMin: 0, yMax: 10, points: [{ x: 'bad', y: 2 }] },
+        },
+      ],
+    })
+
+    expect(result.ok).toBe(true)
+    if (!result.ok) throw new Error(result.message)
+    expect(result.document.nodes.map((node) => node.id)).toEqual(['intro'])
+    expect(result.diagnostics).toContainEqual(
+      expect.objectContaining({ level: 'error', code: 'invalid-prop', componentId: 'curve' }),
+    )
+    expect(
+      result.diagnostics.some((diagnostic) => diagnostic.message.includes('有效记录不足 1 条')),
+    ).toBe(true)
+  })
+
   it('全部记录无效时整块丢弃（而不是画一张空图）', () => {
     const input = {
       components: [
