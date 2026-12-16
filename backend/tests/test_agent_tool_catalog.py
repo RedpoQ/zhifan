@@ -76,6 +76,10 @@ def test_read_tools_are_available() -> None:
         "note.create",
         "note.patch",
         "activity.record_external",
+        # Contracts §9 goal tools; covered by tests/test_goal_plan_tools.py.
+        "goal.create",
+        "plan.propose",
+        "plan.apply",
     }
 
 
@@ -86,8 +90,6 @@ def test_write_tools_are_declared_but_unavailable_with_their_dependency() -> Non
         # §7.4: links are derived from the body by one writer, so this stays a
         # declaration even though the note tools around it are wired.
         ("note.link", "W4-04"),
-        ("goal.create", "W5-01"),
-        ("plan.apply", "W5-03"),
         ("review.record_attempt", "W6-02"),
     ):
         spec = catalog.get(name)

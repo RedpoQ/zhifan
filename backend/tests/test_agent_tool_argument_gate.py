@@ -74,7 +74,7 @@ VALID_ARGUMENTS: dict[str, dict[str, object]] = {
         "expectedRevision": 1,
         "patch": {"title": "新标题", "body": "新正文"},
     },
-    "plan.apply": {"goalId": "goal-a", "proposalId": "plan_revision_a", "expectedRevision": 1},
+    "plan.apply": {"goalId": "goal-a", "proposalId": "plan_revision_a"},
     "plan.propose": {
         "goalId": "goal-a",
         "tasks": [
@@ -239,6 +239,23 @@ CONSTRAINT_REFUSALS = (
         "offset",
         "additionalProperties",
         id="additional-properties",
+    ),
+    pytest.param(
+        "goal.create", {"intent": "通过考试"}, "title", "required", id="goal-title-required"
+    ),
+    pytest.param(
+        "goal.create",
+        {"title": "期末", "intent": "通过考试", "kind": "habit"},
+        "kind",
+        "enum",
+        id="goal-kind-enum",
+    ),
+    pytest.param(
+        "plan.apply",
+        {"goalId": "goal-a", "proposalId": "plan_revision_a", "expectedRevision": 1},
+        "expectedRevision",
+        "additionalProperties",
+        id="plan-apply-no-expected-revision",
     ),
     pytest.param(
         "plan.propose", {"goalId": "goal-a", "tasks": []}, "tasks", "minItems",
