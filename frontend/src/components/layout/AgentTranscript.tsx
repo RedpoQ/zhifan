@@ -14,6 +14,7 @@ import {
   agentSession,
   isFinishedMessage,
   messageStateLabel,
+  runEventText,
   type AgentMessage,
   type AgentNoteDraft,
 } from '@/lib/agent/session-store'
@@ -332,13 +333,7 @@ export function AgentTranscript({ focusToken }: { focusToken: number }) {
   const basisNotice = reviewBasisNotice(activeReviewBasis)
 
   const events = snapshot?.events ?? []
-  const reply = events
-    .filter((event) => event.type === 'text_delta')
-    .map((event) => {
-      const text = event.payload.text
-      return typeof text === 'string' ? text : ''
-    })
-    .join('')
+  const reply = runEventText(events)
 
   // 终态判据与服务端常量同源（`TERMINAL_RUN_STATES`），不再另写一份枚举。
   const canStop = Boolean(snapshot && !TERMINAL_RUN_STATES.has(snapshot.state))

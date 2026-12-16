@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { createAgentSessionStore } from '@/lib/agent/session-store'
+import { AGENT_SESSION_STORAGE_KEY, createAgentSessionStore } from '@/lib/agent/session-store'
 import * as agent from '@/lib/clients/agent'
 import { AgentApiError } from '@/lib/clients/agent'
 import type { LearningContextPreview, MessagePage, RunView } from '@/lib/clients/agent'
@@ -14,6 +14,7 @@ vi.mock('@/lib/clients/agent', async (importOriginal) => {
     getLearningContext: vi.fn(),
     getRun: vi.fn(),
     getRunEvents: vi.fn(),
+    cancelRun: vi.fn(),
     listMessages: vi.fn(),
     listConversationArtifacts: vi.fn(),
   }
@@ -23,6 +24,7 @@ const createRun = vi.mocked(agent.createRun)
 const getLearningContext = vi.mocked(agent.getLearningContext)
 const getRun = vi.mocked(agent.getRun)
 const getRunEvents = vi.mocked(agent.getRunEvents)
+const cancelRun = vi.mocked(agent.cancelRun)
 const listMessages = vi.mocked(agent.listMessages)
 const listConversationArtifacts = vi.mocked(agent.listConversationArtifacts)
 
@@ -113,7 +115,11 @@ function runView(overrides: Partial<RunView> = {}): RunView {
   }
 }
 
-const page = (messages: never[], hasMore = false, nextCursor = 0): MessagePage => ({
+const page = (
+  messages: MessagePage['messages'],
+  hasMore = false,
+  nextCursor = 0,
+): MessagePage => ({
   conversationId: 'conv_1',
   messages,
   nextCursor,
@@ -127,6 +133,7 @@ beforeEach(() => {
   listConversationArtifacts.mockResolvedValue([])
   getRun.mockResolvedValue(runView({ state: 'completed', finishReason: 'completed' }))
   getRunEvents.mockResolvedValue({ runId: 'run_1', events: [], nextCursor: 0, hasMore: false })
+  cancelRun.mockResolvedValue(runView({ state: 'cancelled', finishReason: 'cancelled' }))
 })
 
 describe('reading selection -> agent run context (#831)', () => {
@@ -549,5 +556,581 @@ describe('global scope selection recovery (#832)', () => {
     expect(state.context.preview?.stamp.contextFingerprint).toBe('global-ctx')
     expect(createRun).not.toHaveBeenCalled()
     await expectNextSendCarriesGlobal(store)
+  })
+})
+
+describe('draft step local hint (V4 A12)', () => {
+  it('sends only the selected step and question into an isolated clean conversation', async () => {
+    // 预置已有对话与历史内容：提示请求不能把它们带进模型请求。
+    localStorage.setItem(
+      AGENT_SESSION_STORAGE_KEY,
+      JSON.stringify({
+        conversationId: 'conv_existing',
+        runId: null,
+        selection: { goalId: 'goal_1', documentId: null, learningUnitId: null },
+      }),
+    )
+    listMessages.mockImplementation(async (conversationId: string) => {
+      if (conversationId === 'conv_hint') {
+        return page([
+          {
+            id: 'msg_h_intro',
+            conversationId: 'conv_hint',
+            seq: 1,
+            role: 'user',
+            content: '这一步为什么要平方？',
+            refs: [],
+            createdAt: '2026-12-16T00:00:00Z',
+          },
+          {
+            id: 'msg_h_reply',
+            conversationId: 'conv_hint',
+            seq: 2,
+            role: 'assistant',
+            content: '先看这一步：把左边展开后比较常数项。',
+            refs: [],
+            createdAt: '2026-12-16T00:00:01Z',
+          },
+        ])
+      }
+      return page([
+        {
+          id: 'msg_1',
+          conversationId: 'conv_existing',
+          seq: 1,
+          role: 'user',
+          content: '草稿全文：第一步：设 $x>0$；第三步：比较系数',
+          refs: [],
+          createdAt: '2026-12-16T00:00:00Z',
+        },
+        {
+          id: 'msg_2',
+          conversationId: 'conv_existing',
+          seq: 2,
+          role: 'assistant',
+          content: '线程里的旧结论：先展开再比较常数项',
+          refs: [],
+          createdAt: '2026-12-16T00:00:01Z',
+        },
+      ])
+    })
+    getLearningContext.mockResolvedValue(contextPreview('ctx-draft'))
+    createRun.mockResolvedValue(runView({ runId: 'run_hint', conversationId: 'conv_hint' }))
+    getRun.mockImplementation(async (runId: string) =>
+      runId === 'run_hint'
+        ? runView({
+            runId: 'run_hint',
+            conversationId: 'conv_hint',
+            state: 'completed',
+            finishReason: 'completed',
+          })
+        : runView(),
+    )
+    const store = createAgentSessionStore()
+    await store.recover()
+    expect(store.getSnapshot().conversationId).toBe('conv_existing')
+    expect(store.getSnapshot().messages).toHaveLength(2)
+    const before = store.getSnapshot()
+    let mainNotifications = 0
+    store.subscribe(() => {
+      mainNotifications += 1
+    })
+
+    const result = await store.askDraftStep({
+      noteId: 'note_1',
+      stepText: '第二步：展开 $(x+1)^2 = x^2 + 2x + 1$',
+      question: '这一步为什么要平方？',
+    })
+
+    expect(result).toEqual({ ok: true })
+    expect(createRun).toHaveBeenCalledTimes(1)
+    expect(createRun.mock.calls[0]![1]).toBeInstanceOf(AbortSignal)
+    const payload = createRun.mock.calls[0]![0]
+    expect(payload.input).toBe(
+      '这一步为什么要平方？\n\n【选中的一步】\n第二步：展开 $(x+1)^2 = x^2 + 2x + 1$',
+    )
+    // 干净隔离：无既有 conversationId、无学习上下文、无历史。
+    expect(payload.conversationId).toBeUndefined()
+    expect(payload.context).toBeUndefined()
+    expect(Object.keys(payload).sort()).toEqual(['input', 'teachingMode'])
+    const serialized = JSON.stringify(payload)
+    expect(serialized).not.toContain('草稿全文')
+    expect(serialized).not.toContain('线程里的旧结论')
+    expect(serialized).not.toContain('第一步')
+    expect(serialized).not.toContain('第三步')
+    // 回复真的经独立通道回到界面：读的是隔离对话里随终态落盘的助手消息。
+    await vi.waitFor(() =>
+      expect(store.getDraftHint()).toEqual({
+        status: 'reply',
+        noteId: 'note_1',
+        runId: 'run_hint',
+        conversationId: 'conv_hint',
+        text: '先看这一步：把左边展开后比较常数项。',
+      }),
+    )
+    // 面板当前对话/消息/error/activeReviewBasis 全部一个字段都没被动过。
+    expect(store.getSnapshot()).toBe(before)
+    expect(mainNotifications).toBe(0)
+    const existingReads = listMessages.mock.calls.filter(
+      ([conversationId]) => conversationId === 'conv_existing',
+    )
+    expect(existingReads).toHaveLength(1)
+  })
+
+  it('does not send a bound study thread history or write into the bound thread', async () => {
+    getLearningContext.mockResolvedValue(contextPreview('ctx-thread'))
+    listMessages.mockImplementation(async (conversationId: string) => {
+      if (conversationId === 'conv_hint') {
+        return page([
+          {
+            id: 'msg_h_reply',
+            conversationId: 'conv_hint',
+            seq: 2,
+            role: 'assistant',
+            content: '提示：先比较常数项。',
+            refs: [],
+            createdAt: '2026-12-16T00:00:01Z',
+          },
+        ])
+      }
+      return page([
+        {
+          id: 'msg_t1',
+          conversationId: 'conv_thread',
+          seq: 1,
+          role: 'user',
+          content: '线程里的旧问题：为什么平方？',
+          refs: [],
+          createdAt: '2026-12-16T00:00:00Z',
+        },
+      ])
+    })
+    createRun.mockResolvedValue(runView({ runId: 'run_hint', conversationId: 'conv_hint' }))
+    getRun.mockImplementation(async (runId: string) =>
+      runId === 'run_hint'
+        ? runView({
+            runId: 'run_hint',
+            conversationId: 'conv_hint',
+            state: 'completed',
+            finishReason: 'completed',
+          })
+        : runView(),
+    )
+    const store = createAgentSessionStore()
+    await store.bindStudyThread({ studyThreadId: 'th_1', conversationId: 'conv_thread' })
+    expect(store.getSnapshot().conversationId).toBe('conv_thread')
+
+    const result = await store.askDraftStep({
+      noteId: 'note_1',
+      stepText: '选中一步：比较常数项',
+      question: '给点提示',
+    })
+
+    expect(result).toEqual({ ok: true })
+    const payload = createRun.mock.calls[0]![0]
+    expect(payload.conversationId).toBeUndefined()
+    expect(payload.context).toBeUndefined()
+    expect(JSON.stringify(payload)).not.toContain('为什么平方')
+    expect(JSON.stringify(payload)).not.toContain('th_1')
+    const afterHint = store.getSnapshot()
+    expect(afterHint.conversationId).toBe('conv_thread')
+    expect(afterHint.context.selection.studyThreadId).toBe('th_1')
+    expect(afterHint.messages).toHaveLength(1)
+    await vi.waitFor(() =>
+      expect(store.getDraftHint()).toEqual({
+        status: 'reply',
+        noteId: 'note_1',
+        runId: 'run_hint',
+        conversationId: 'conv_hint',
+        text: '提示：先比较常数项。',
+      }),
+    )
+
+    // 正常线程发送仍用线程自己的对话与上下文，不退化。
+    createRun.mockResolvedValue(
+      runView({ runId: 'run_thread', conversationId: 'conv_thread' }),
+    )
+    expect(await store.send('继续线程里的问题')).toBe(true)
+    const threadPayload = createRun.mock.calls[1]![0]
+    expect(threadPayload.conversationId).toBe('conv_thread')
+    expect(threadPayload.context).toMatchObject({ studyThreadId: 'th_1' })
+    store.detach('panel-closed')
+  })
+
+  it('refuses an empty step without creating a run', async () => {
+    const store = createAgentSessionStore()
+
+    const result = await store.askDraftStep({
+      noteId: 'note_1',
+      stepText: '   ',
+      question: '给点提示',
+    })
+
+    expect(result).toEqual({ ok: false, message: '先选中草稿里的一步。' })
+    expect(createRun).not.toHaveBeenCalled()
+    expect(store.getDraftHint()).toEqual({ status: 'idle' })
+  })
+
+  it('surfaces the run error on the hint channel without touching the panel error', async () => {
+    createRun.mockRejectedValueOnce(new Error('模型未配置'))
+    const store = createAgentSessionStore()
+    const before = store.getSnapshot()
+
+    const result = await store.askDraftStep({
+      noteId: 'note_1',
+      stepText: '第一步内容',
+      question: '给点提示',
+    })
+
+    expect(result.ok).toBe(false)
+    expect(result).toEqual({ ok: false, message: expect.stringContaining('模型未配置') })
+    expect(createRun).toHaveBeenCalledTimes(1)
+    // 共享面板的 error 与运行快照不被隔离提示改写。
+    expect(store.getSnapshot()).toBe(before)
+    expect(store.getSnapshot().error).toBeNull()
+    expect(store.getDraftHint()).toEqual({
+      status: 'failed',
+      noteId: 'note_1',
+      runId: null,
+      message: expect.stringContaining('模型未配置'),
+    })
+  })
+
+  it('blocks a second hint until the isolated run reaches a terminal state', async () => {
+    const creating = deferred<RunView>()
+    createRun.mockRejectedValueOnce(new Error('前一次失败'))
+    const store = createAgentSessionStore()
+    expect(await store.send('先发一条会失败的')).toBe(false)
+    expect(store.getSnapshot().error).toContain('前一次失败')
+
+    createRun.mockReturnValueOnce(creating.promise)
+    const pending = store.askDraftStep({
+      noteId: 'note_1',
+      stepText: '第一步内容',
+      question: '给点提示',
+    })
+    expect(store.getDraftHint()).toEqual({ status: 'sending', noteId: 'note_1' })
+    // 创建 run 在途：重复确认被挡，且共享的 sending/error 保持原样。
+    const duplicate = await store.askDraftStep({
+      noteId: 'note_1',
+      stepText: '第一步内容',
+      question: '给点提示',
+    })
+    expect(duplicate.ok).toBe(false)
+    expect(duplicate).toEqual({
+      ok: false,
+      message: expect.stringContaining('上一条提示还在生成'),
+    })
+    expect(store.getDraftHint().status).toBe('sending')
+    expect(store.getSnapshot().sending).toBe(false)
+    expect(store.getSnapshot().error).toContain('前一次失败')
+
+    getRun.mockResolvedValue(
+      runView({ runId: 'run_hint_1', conversationId: 'conv_hint_1', state: 'running' }),
+    )
+    creating.resolve(
+      runView({ runId: 'run_hint_1', conversationId: 'conv_hint_1', state: 'running' }),
+    )
+    expect(await pending).toEqual({ ok: true })
+    expect(store.getDraftHint()).toMatchObject({
+      status: 'running',
+      noteId: 'note_1',
+      runId: 'run_hint_1',
+    })
+    // 运行中：仍然挡住，直到终态/停止。
+    const again = await store.askDraftStep({
+      noteId: 'note_1',
+      stepText: '第一步内容',
+      question: '给点提示',
+    })
+    expect(again).toEqual({
+      ok: false,
+      message: expect.stringContaining('上一条提示还在生成'),
+    })
+    expect(createRun).toHaveBeenCalledTimes(2)
+    expect(store.getSnapshot().error).toContain('前一次失败')
+    store.reset()
+  })
+
+  it('stops a running hint run and reports the terminal cancelled state', async () => {
+    getRun.mockResolvedValue(
+      runView({ runId: 'run_hint_2', conversationId: 'conv_hint_2', state: 'running' }),
+    )
+    createRun.mockResolvedValue(
+      runView({ runId: 'run_hint_2', conversationId: 'conv_hint_2', state: 'running' }),
+    )
+    cancelRun.mockResolvedValue(
+      runView({
+        runId: 'run_hint_2',
+        conversationId: 'conv_hint_2',
+        state: 'cancelled',
+        finishReason: 'cancelled',
+      }),
+    )
+    const store = createAgentSessionStore()
+    expect(
+      await store.askDraftStep({
+        noteId: 'note_1',
+        stepText: '第一步内容',
+        question: '给点提示',
+      }),
+    ).toEqual({ ok: true })
+    await vi.waitFor(() => expect(store.getDraftHint().status).toBe('running'))
+
+    expect(await store.stopDraftHint()).toEqual({ ok: true })
+
+    expect(cancelRun).toHaveBeenCalledWith('run_hint_2', 'user')
+    expect(store.getDraftHint()).toMatchObject({
+      status: 'stopped',
+      noteId: 'note_1',
+      runId: 'run_hint_2',
+      runState: 'cancelled',
+    })
+    expect(store.getSnapshot().error).toBeNull()
+    // 停止后可以重新发起提示（不会被当成“仍在运行”永久挡住）。
+    createRun.mockResolvedValueOnce(
+      runView({ runId: 'run_hint_3', conversationId: 'conv_hint_3', state: 'running' }),
+    )
+    const retry = store.askDraftStep({
+      noteId: 'note_1',
+      stepText: '第一步内容',
+      question: '给点提示',
+    })
+    getRun.mockResolvedValue(
+      runView({ runId: 'run_hint_3', conversationId: 'conv_hint_3', state: 'running' }),
+    )
+    expect(await retry).toEqual({ ok: true })
+    store.reset()
+  })
+
+  it('reports a failed isolated run instead of faking a reply', async () => {
+    createRun.mockResolvedValue(
+      runView({ runId: 'run_hint_4', conversationId: 'conv_hint_4', state: 'running' }),
+    )
+    getRun.mockResolvedValue(
+      runView({
+        runId: 'run_hint_4',
+        conversationId: 'conv_hint_4',
+        state: 'failed',
+        finishReason: 'error',
+        errorCode: 'EMPTY_RESPONSE',
+        errorMessage: '模型这次没有返回任何内容，这次运行没有完成。',
+      }),
+    )
+    const store = createAgentSessionStore()
+    expect(
+      await store.askDraftStep({
+        noteId: 'note_1',
+        stepText: '第一步内容',
+        question: '给点提示',
+      }),
+    ).toEqual({ ok: true })
+
+    await vi.waitFor(() =>
+      expect(store.getDraftHint()).toEqual({
+        status: 'failed',
+        noteId: 'note_1',
+        runId: 'run_hint_4',
+        message: '模型这次没有返回任何内容，这次运行没有完成。',
+      }),
+    )
+    expect(store.getSnapshot().error).toBeNull()
+  })
+
+  it('fails honestly when the completed run left no assistant reply to read back', async () => {
+    createRun.mockResolvedValue(
+      runView({ runId: 'run_hint_5', conversationId: 'conv_hint_5', state: 'running' }),
+    )
+    getRun.mockResolvedValue(
+      runView({
+        runId: 'run_hint_5',
+        conversationId: 'conv_hint_5',
+        state: 'completed',
+        finishReason: 'completed',
+      }),
+    )
+    listMessages.mockResolvedValue(page([]))
+    const store = createAgentSessionStore()
+    expect(
+      await store.askDraftStep({
+        noteId: 'note_1',
+        stepText: '第一步内容',
+        question: '给点提示',
+      }),
+    ).toEqual({ ok: true })
+
+    await vi.waitFor(() =>
+      expect(store.getDraftHint()).toEqual({
+        status: 'failed',
+        noteId: 'note_1',
+        runId: 'run_hint_5',
+        message: '这次提示完成了，但没有取到回复内容；可以重新发送。',
+      }),
+    )
+  })
+
+  it('reports an interrupted (timeout/restart) run as failed, not as a reply', async () => {
+    createRun.mockResolvedValue(
+      runView({ runId: 'run_hint_6', conversationId: 'conv_hint_6', state: 'running' }),
+    )
+    getRun.mockResolvedValue(
+      runView({
+        runId: 'run_hint_6',
+        conversationId: 'conv_hint_6',
+        state: 'interrupted',
+        finishReason: 'interrupted',
+        errorCode: 'RUN_INTERRUPTED',
+        errorMessage: null,
+      }),
+    )
+    const store = createAgentSessionStore()
+    expect(
+      await store.askDraftStep({
+        noteId: 'note_1',
+        stepText: '第一步内容',
+        question: '给点提示',
+      }),
+    ).toEqual({ ok: true })
+
+    await vi.waitFor(() =>
+      expect(store.getDraftHint()).toEqual({
+        status: 'failed',
+        noteId: 'note_1',
+        runId: 'run_hint_6',
+        message: '这次提示被中断了（超时或服务重启）；可以重新发送。',
+      }),
+    )
+  })
+
+  it('stops an in-flight send during sending and aborts the client request', async () => {
+    let seenSignal: AbortSignal | undefined
+    createRun.mockImplementationOnce((_input, signal) => {
+      seenSignal = signal
+      return new Promise<RunView>((_resolve, reject) => {
+        signal?.addEventListener('abort', () => {
+          reject(new DOMException('Aborted', 'AbortError'))
+        })
+      })
+    })
+    const store = createAgentSessionStore()
+    const pending = store.askDraftStep({
+      noteId: 'note_1',
+      stepText: '第一步内容',
+      question: '给点提示',
+    })
+    expect(store.getDraftHint()).toEqual({ status: 'sending', noteId: 'note_1' })
+    expect(seenSignal?.aborted).toBe(false)
+
+    expect(await store.stopDraftHint()).toEqual({ ok: true })
+
+    expect(seenSignal?.aborted).toBe(true)
+    expect(store.getDraftHint()).toEqual({
+      status: 'stopped',
+      noteId: 'note_1',
+      runId: null,
+      conversationId: null,
+      runState: null,
+    })
+    expect(await pending).toEqual({
+      ok: false,
+      message: expect.stringContaining('停止'),
+    })
+    expect(createRun).toHaveBeenCalledTimes(1)
+    expect(cancelRun).not.toHaveBeenCalled()
+
+    // 发送期停止后可以重新发起，不被 sending 卡死。
+    createRun.mockResolvedValueOnce(
+      runView({ runId: 'run_after_stop', conversationId: 'conv_after_stop' }),
+    )
+    getRun.mockResolvedValue(
+      runView({
+        runId: 'run_after_stop',
+        conversationId: 'conv_after_stop',
+        state: 'running',
+      }),
+    )
+    expect(
+      await store.askDraftStep({
+        noteId: 'note_1',
+        stepText: '第一步内容',
+        question: '再试一次',
+      }),
+    ).toEqual({ ok: true })
+    store.reset()
+  })
+
+  it('cancels a run that resolves after reset instead of leaving an orphan', async () => {
+    const creating = deferred<RunView>()
+    createRun.mockReturnValueOnce(creating.promise)
+    const store = createAgentSessionStore()
+    const pending = store.askDraftStep({
+      noteId: 'note_1',
+      stepText: '第一步内容',
+      question: '给点提示',
+    })
+    expect(store.getDraftHint()).toEqual({ status: 'sending', noteId: 'note_1' })
+
+    store.reset()
+    expect(store.getDraftHint()).toEqual({ status: 'idle' })
+    creating.resolve(runView({ runId: 'run_orphan', conversationId: 'conv_orphan' }))
+
+    expect(await pending).toEqual({
+      ok: false,
+      message: expect.stringContaining('停止'),
+    })
+    await vi.waitFor(() => expect(cancelRun).toHaveBeenCalledWith('run_orphan', 'user'))
+    expect(store.getDraftHint()).toEqual({ status: 'idle' })
+  })
+
+  it('reports a send timeout as failed with no runId and no automatic retry', async () => {
+    createRun.mockRejectedValueOnce(new Error('请求超时 (40000ms)'))
+    const store = createAgentSessionStore()
+
+    const result = await store.askDraftStep({
+      noteId: 'note_1',
+      stepText: '第一步内容',
+      question: '给点提示',
+    })
+
+    expect(result).toEqual({
+      ok: false,
+      message: expect.stringContaining('发送超时'),
+    })
+    expect(createRun).toHaveBeenCalledTimes(1)
+    expect(cancelRun).not.toHaveBeenCalled()
+    expect(store.getDraftHint()).toEqual({
+      status: 'failed',
+      noteId: 'note_1',
+      runId: null,
+      message: expect.stringContaining('发送超时'),
+    })
+    expect(store.getSnapshot().error).toBeNull()
+  })
+
+  it('keeps the running state and surfaces a polling timeout while retrying', async () => {
+    createRun.mockResolvedValue(
+      runView({ runId: 'run_hint_7', conversationId: 'conv_hint_7', state: 'running' }),
+    )
+    getRun.mockRejectedValueOnce(new Error('请求超时 (1000ms)'))
+    getRun.mockResolvedValue(
+      runView({ runId: 'run_hint_7', conversationId: 'conv_hint_7', state: 'running' }),
+    )
+    const store = createAgentSessionStore()
+    expect(
+      await store.askDraftStep({
+        noteId: 'note_1',
+        stepText: '第一步内容',
+        question: '给点提示',
+      }),
+    ).toEqual({ ok: true })
+
+    await vi.waitFor(() => {
+      const hint = store.getDraftHint()
+      expect(hint.status).toBe('running')
+      if (hint.status === 'running') {
+        expect(hint.pollError).toContain('请求超时')
+      }
+    })
+    store.reset()
   })
 })

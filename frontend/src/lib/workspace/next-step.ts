@@ -89,7 +89,11 @@ export function readingSiblingSteps(input: {
  *   + 同一个复习页链接（陈述的是「不知道」，不是「没有」，且仍给出真实可执行的一步）；
  * - 有 `prepared`/`active` 会话 → 一条「有 N 个进行中的复习」，打开第一条
  *   （顺序沿用接口返回顺序，不排序、不猜哪条更该做）；
- * - 只有已结束（`completed`/`abandoned`）→ 没有可执行动作，整条不渲染。
+ * - 窗口完整、只有已结束（`completed`/`abandoned`）→ 没有可执行动作，整条不渲染。
+ *
+ * 窗口满员时即使窗口内已看到本笔记的已结束会话，也不能因此断言「没有进行中的」：
+ * 自述尝试也是 note 级会话且会占满 200 条窗口，真正待复习的会话可能落在窗口外。
+ * 所以「无进行中」这一分支与「无会话」分支共用同一个截断保护，不会整条消失。
  *
  * `sessions` 为 `null` 表示还没加载到或加载失败：返回空数组，**不显示 0**。
  */
@@ -111,19 +115,13 @@ export function noteReviewSteps(input: {
       session.scope.noteId === noteId,
   )
 
-  if (forNote.length === 0) {
+  if (forNote.length === 0 && !truncated) {
     return [
-      truncated
-        ? {
-            id: 'note-review:window-truncated',
-            label: '复习记录较多，无法确认这条笔记是否已有任务',
-            to: '/review',
-          }
-        : {
-            id: 'note-review:start',
-            label: '这条笔记还没有复习任务',
-            to: '/review',
-          },
+      {
+        id: 'note-review:start',
+        label: '这条笔记还没有复习任务',
+        to: '/review',
+      },
     ]
   }
 
@@ -131,7 +129,18 @@ export function noteReviewSteps(input: {
     (session) => session.state === 'prepared' || session.state === 'active',
   )
   const session = inProgress[0]
-  if (!session) return []
+  if (!session) {
+    // 窗口可能被截断时看不到全部 note 级会话：进行中的复习可能落在窗口外，
+    // 不能因为「窗口里没有」就让整条消失、把学习者读成「这条笔记没有任务」。
+    if (!truncated) return []
+    return [
+      {
+        id: 'note-review:window-truncated',
+        label: '复习记录较多，无法确认这条笔记是否已有任务',
+        to: '/review',
+      },
+    ]
+  }
 
   return [
     {
