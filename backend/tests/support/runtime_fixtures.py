@@ -227,17 +227,21 @@ def dsh_logs(tmp_path: Path) -> tuple[Path, Path]:
 
 def dsh_runtime(
     tmp_path: Path, *, prompt_log: Path, call_log: Path,
+    extra_env: dict[str, str] | None = None,
 ) -> tuple[DshRuntime, tuple[Path, Path]]:
     patches = dsh_patches(tmp_path / "runtime")
+    environment = {
+        "STUB_DSH_PROMPT_LOG": str(prompt_log),
+        "STUB_DSH_CALL_LOG": str(call_log),
+        "FAKE_DSH_MODE": "ok",
+    }
+    if extra_env:
+        environment.update(extra_env)
     runtime = DshRuntime(DshRuntimeConfig(
         home_root=(tmp_path / "homes").resolve(),
         dsh_bin=write_stub_binary(tmp_path),
         patches=patches,
-        env={
-            "STUB_DSH_PROMPT_LOG": str(prompt_log),
-            "STUB_DSH_CALL_LOG": str(call_log),
-            "FAKE_DSH_MODE": "ok",
-        },
+        env=environment,
         initialize_timeout_seconds=10.0,
         request_timeout_seconds=10.0,
         shutdown_timeout_seconds=1.0,

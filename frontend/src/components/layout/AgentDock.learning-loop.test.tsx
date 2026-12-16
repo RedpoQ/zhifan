@@ -229,6 +229,36 @@ describe('恢复的对话', () => {
     expect(screen.getByTestId('agent-conversation-state')).toHaveTextContent('已恢复这次对话')
   })
 
+  it('renders restored assistant markdown while leaving the user original untouched', async () => {
+    localStorage.setItem(
+      AGENT_SESSION_STORAGE_KEY,
+      JSON.stringify({ conversationId: CONVERSATION, runId: 'run_1' }),
+    )
+    const originalQuestion = '# 原文不是标题\n<script>alert(1)</script>'
+    const markdownReply =
+      '## 讲解\n\n| 名称 | 值 |\n| --- | --- |\n| 甲 | 1 |\n\n```python\ndef f():\n    return 1\n```'
+    mockTranscript([
+      { ...question, content: originalQuestion },
+      { ...reply, content: markdownReply },
+    ])
+    getRun.mockResolvedValue(runView())
+    renderDock()
+    await openPanel()
+
+    const transcript = await screen.findByTestId('agent-transcript')
+    const userRow = within(transcript).getByTestId('agent-message-user')
+    expect(userRow.textContent).toContain(originalQuestion)
+    expect(within(userRow).queryByRole('heading')).not.toBeInTheDocument()
+    expect(userRow.querySelector('script')).toBeNull()
+
+    const assistantRow = within(transcript).getByTestId('agent-message-assistant')
+    expect(within(assistantRow).getByRole('heading', { level: 2, name: '讲解' })).toBeInTheDocument()
+    expect(within(assistantRow).getByRole('table')).toBeInTheDocument()
+    expect(within(assistantRow).getByTestId('markdown-code-block').textContent).toBe(
+      'def f():\n    return 1',
+    )
+  })
+
   it('marks an unfinished reply instead of presenting it as a finished answer', async () => {
     localStorage.setItem(AGENT_SESSION_STORAGE_KEY, JSON.stringify({ conversationId: CONVERSATION }))
     mockTranscript([
@@ -328,6 +358,48 @@ describe('运行中的流式回复', () => {
     await waitFor(() =>
       expect(screen.getByTestId('agent-reply')).toHaveTextContent('正在逐字回答'),
     )
+  })
+
+  it('renders markdown structure while a reply is still streaming and keeps stop available', async () => {
+    const userRow = { ...question, refs: [{ kind: 'agent_run_input', runId: 'run_1' }] }
+    mockTranscript([userRow])
+    createRun.mockResolvedValue(runView({ state: 'running', finishReason: null }))
+    getRun.mockResolvedValue(runView({ state: 'running', finishReason: null }))
+    getRunEvents.mockResolvedValue({
+      runId: 'run_1',
+      events: [
+        {
+          runId: 'run_1',
+          seq: 1,
+          type: 'text_delta',
+          timestamp: '2026-11-14T00:00:01Z',
+          payload: { text: '# 标题\n\n```python\nprint(1)' },
+        },
+      ],
+      nextCursor: 1,
+      hasMore: false,
+    })
+    renderDock()
+    await openPanel()
+
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: '解释一下' } })
+    fireEvent.click(screen.getByRole('button', { name: '发送' }))
+
+    const streamed = await screen.findByTestId('agent-reply')
+    await waitFor(() =>
+      expect(within(streamed).getByRole('heading', { level: 1, name: '标题' })).toBeInTheDocument(),
+    )
+    expect(within(streamed).getByTestId('markdown-code-block').textContent).toBe('print(1)')
+    expect(screen.getByTestId('agent-stop-streaming')).toBeVisible()
+
+    cancelRun.mockResolvedValue(runView({ runId: 'run_1', state: 'cancelled' }))
+    fireEvent.click(screen.getByTestId('agent-stop-streaming'))
+    await waitFor(() =>
+      expect(screen.getByTestId('agent-run-state')).toHaveAttribute('data-state', 'cancelled'),
+    )
+    const afterStop = screen.getByTestId('agent-reply')
+    expect(within(afterStop).getByRole('heading', { level: 1, name: '标题' })).toBeInTheDocument()
+    expect(afterStop).toHaveTextContent('print(1)')
   })
 
   it('does not show the stream twice once the reply is a stored message', async () => {
