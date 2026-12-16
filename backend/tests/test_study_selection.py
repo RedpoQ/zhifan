@@ -132,6 +132,14 @@ def _set_due_at(db_path: Path, card_id: str, due_at: datetime) -> None:
         )
 
 
+def _retire_unit_revision(db_path: Path, unit_id: str) -> None:
+    with database.connection(db_path) as conn:
+        conn.execute(
+            "UPDATE learning_units SET content_revision_id = 'rev-old' WHERE id = ?",
+            (unit_id,),
+        )
+
+
 def _create_exam_goal(client: TestClient, deadline: str) -> str:
     response = client.post(
         "/api/goals",
@@ -437,6 +445,87 @@ def test_interruption_threshold_boundary(db_path, overdue_days, expected_mode):
 
     assert selection["basis"]["oldest_overdue_days"] == overdue_days
     assert selection["mode"] == expected_mode
+
+
+@pytest.mark.parametrize(
+    ("now", "due_at"),
+    [
+        (datetime(2026, 2, 15, 9, tzinfo=UTC), datetime(2026, 2, 1, 23, tzinfo=UTC)),
+        (
+            datetime(2026, 2, 15, 9, tzinfo=timezone(timedelta(hours=8))),
+            datetime(2026, 2, 1, 23, tzinfo=timezone(timedelta(hours=8))),
+        ),
+    ],
+)
+def test_backlog_uses_local_calendar_days_not_whole_24h_elapsed(
+    db_path, now, due_at
+):
+    _due_card(db_path, "weak", now - timedelta(days=20))
+    _set_due_at(db_path, "release:weak", due_at)
+
+    selection = study_selection_service.read_study_selection(db_path=db_path, now=now)
+
+    assert selection["basis"]["oldest_overdue_days"] == 14
+    assert selection["mode"] == "backlog_recovery"
+    assert "interruption_backlog_recovery" in selection["reason_codes"]
+
+
+def test_view_only_old_card_does_not_claim_backlog_recovery_without_due_items(db_path):
+    api = TestClient(app)
+    goal_id = _create_exam_goal(api, "2026-03-01")
+    _due_card(db_path, "weak", NOW0 - timedelta(days=20))
+    _set_due_at(db_path, "release:weak", NOW0 - timedelta(days=20))
+    _retire_unit_revision(db_path, "weak")
+
+    selection = study_selection_service.read_study_selection(
+        db_path=db_path, now=NOW0, goal_id=goal_id
+    )
+
+    assert selection["basis"]["due_count"] == 0
+    assert selection["basis"]["recoverable_count"] == 1
+    assert selection["basis"]["oldest_overdue_days"] is None
+    assert selection["mode"] == "steady_state"
+    assert selection["choice"] is None
+    assert "interruption_backlog_recovery" not in selection["reason_codes"]
+    assert "no_due_candidates" in selection["reason_codes"]
+
+
+def test_backlog_reads_only_the_answerable_due_set_behind_view_only_cards(db_path):
+    api = TestClient(app)
+    goal_id = _create_exam_goal(api, "2026-03-01")
+    _due_card(db_path, "weak", NOW0 - timedelta(days=20))
+    _set_due_at(db_path, "release:weak", NOW0 - timedelta(days=20))
+    _retire_unit_revision(db_path, "weak")
+    _due_card(db_path, "stable", NOW0 - timedelta(days=3))
+    _set_due_at(db_path, "release:stable", NOW0 - timedelta(days=3))
+
+    selection = study_selection_service.read_study_selection(
+        db_path=db_path, now=NOW0, goal_id=goal_id
+    )
+
+    assert selection["basis"]["due_count"] == 1
+    assert selection["basis"]["recoverable_count"] == 1
+    assert selection["basis"]["oldest_overdue_days"] == 3
+    assert selection["mode"] == "steady_state"
+    assert selection["choice"] == "training"
+    assert [item["card_id"] for item in selection["items"]] == ["release:stable"]
+    assert "interruption_backlog_recovery" not in selection["reason_codes"]
+
+
+def test_answerable_backlog_still_recovers_with_view_only_card_present(db_path):
+    _due_card(db_path, "weak", NOW0 - timedelta(days=20))
+    _set_due_at(db_path, "release:weak", NOW0 - timedelta(days=20))
+    _retire_unit_revision(db_path, "weak")
+    _due_card(db_path, "stable", NOW0 - timedelta(days=14))
+    _set_due_at(db_path, "release:stable", NOW0 - timedelta(days=14))
+
+    selection = study_selection_service.read_study_selection(db_path=db_path, now=NOW0)
+
+    assert selection["basis"]["due_count"] == 1
+    assert selection["basis"]["oldest_overdue_days"] == 14
+    assert selection["mode"] == "backlog_recovery"
+    assert selection["choice"] == "training"
+    assert "interruption_backlog_recovery" in selection["reason_codes"]
 
 
 def test_missing_goal_id_returns_404_instead_of_a_known_choice(db_path):

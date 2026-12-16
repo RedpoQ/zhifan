@@ -39,11 +39,12 @@ LIMITATIONS = (
 
 
 def _oldest_overdue_days(
-    oldest_due: datetime | None, current: datetime
+    oldest_due: datetime | None, local_now: datetime
 ) -> int | None:
-    if oldest_due is None or oldest_due > current:
+    if oldest_due is None or oldest_due > local_now:
         return None
-    return (current - oldest_due).days
+    local_due = oldest_due.astimezone(local_now.tzinfo)
+    return (local_now.date() - local_due.date()).days
 
 
 def _local_moment(now: datetime | None) -> datetime:
@@ -179,7 +180,7 @@ def read_study_selection(
     oldest_due = release_projection_service.read_oldest_due_at(
         db_path=db_path, now=current
     )
-    oldest = _oldest_overdue_days(oldest_due, current)
+    oldest = _oldest_overdue_days(oldest_due, local_now)
     interrupted = oldest is not None and oldest >= INTERRUPTION_DAYS
     days_to_deadline = None if goal is None else goal.get("days_to_deadline")
     active_goal = goal is not None and goal.get("lifecycle_status") == "active"
