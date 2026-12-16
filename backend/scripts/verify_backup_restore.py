@@ -105,6 +105,37 @@ def _sample_facts(db_path: Path) -> dict[str, str]:
         return backup_repo.table_row_digests(conn)
 
 
+def _document_rows(db_path: Path, *, data_root: Path) -> list[tuple[Any, ...]]:
+    """Document rows with ``file_path`` expressed relative to their data root.
+
+    A cross-root restore legitimately rewrites the absolute path column, so the
+    identity check compares every other column plus the path *inside* the root.
+    """
+    with readonly_connection(db_path) as conn:
+        rows = conn.execute("SELECT * FROM documents ORDER BY id;").fetchall()
+    columns = list(rows[0].keys()) if rows else []
+    index = columns.index("file_path") if "file_path" in columns else None
+    normalized: list[tuple[Any, ...]] = []
+    for row in rows:
+        values = list(row)
+        if index is not None:
+            raw = Path(str(values[index]))
+            try:
+                values[index] = raw.resolve().relative_to(data_root.resolve()).as_posix()
+            except (OSError, ValueError):
+                pass
+        normalized.append(tuple(values))
+    return normalized
+
+
+def _document_paths_inside(db_path: Path, *, data_root: Path) -> list[str]:
+    with readonly_connection(db_path) as conn:
+        return [
+            str(row[0])
+            for row in conn.execute("SELECT file_path FROM documents ORDER BY id;").fetchall()
+        ]
+
+
 def _file_hashes(root: Path) -> dict[str, str]:
     inventory = backup_offline_service.inventory_data_root(root)
     return {entry["path"]: entry["sha256"] for entry in inventory["includedFiles"]}
@@ -141,6 +172,7 @@ def verify_round_trip(data_root: Path, *, destination: Path | None = None) -> di
     source_ledger = _migration_ledger(source_db)
     source_counts = _schema_counts(source_db)
     source_samples = _sample_facts(source_db)
+    source_documents = _document_rows(source_db, data_root=source_root)
     source_files = _file_hashes(source_root)
     backup = backup_service.create_backup(db_path=source_db)
     artifact = Path(backup["artifactPath"])
@@ -172,8 +204,26 @@ def verify_round_trip(data_root: Path, *, destination: Path | None = None) -> di
                f"{len(source_counts)} tables match")
 
         restored_samples = _sample_facts(target_db)
-        record("sampled notes/documents/review facts", restored_samples == source_samples,
-               f"{len(source_samples)} populated or present tables match")
+        other_tables_match = {
+            name: digest for name, digest in restored_samples.items() if name != "documents"
+        } == {
+            name: digest for name, digest in source_samples.items() if name != "documents"
+        }
+        record(
+            "sampled notes/documents/review facts",
+            other_tables_match
+            and _document_rows(target_db, data_root=target_root) == source_documents,
+            f"{len(source_samples)} populated or present tables match",
+        )
+        restored_document_paths = _document_paths_inside(target_db, data_root=target_root)
+        record(
+            "document paths rebased to the restored root",
+            all(
+                Path(raw).resolve().is_relative_to(target_root.resolve())
+                for raw in restored_document_paths
+            ),
+            f"{len(restored_document_paths)} document rows name files under the target root",
+        )
 
         restored_files = _file_hashes(target_root)
         record("file resource counts + hashes", restored_files == source_files,

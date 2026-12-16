@@ -2,12 +2,11 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { BackupsCard } from '@/components/settings/BackupsCard'
-import * as client from '@/lib/clients/backups'
-import { BACKUP_CREATE_TIMEOUT_MS } from '@/lib/request-timeouts'
+import { BACKUP_CREATE_TIMEOUT_MS, BACKUP_RESTORE_TIMEOUT_MS } from '@/lib/request-timeouts'
 
 /**
- * 备份区（设置页「数据与备份」）的行为合同：创建 / 列出 / 查看三个动作，
- * **没有恢复入口**。
+ * 备份区（设置页「数据与备份」）的行为合同：创建 / 列出 / 查看，以及
+ * **必须显式确认、绝不静默执行**的恢复（#713）。
  *
  * 这里只替换最外层 Transport，**不 mock client**：组件 + 真实 client 解码 +
  * 假响应体一起受测，所以「client 不再映射后端字段」这类漂移会让下面的列表/详情
@@ -67,6 +66,17 @@ const detailResponse = {
   rejectedLinks: [],
 }
 
+const restoredResponse = {
+  snapshotId: SNAPSHOT,
+  restoredFrom: ARTIFACT,
+  documents: 2,
+  schemaVersions: ['0001_baseline', '0011_backups'],
+  migratedTo: ['0001_baseline', '0011_backups'],
+  rebasedDocumentPaths: 2,
+  verified: true,
+  problems: [],
+}
+
 function respond(status: number, body: unknown) {
   return {
     status,
@@ -95,11 +105,11 @@ beforeEach(() => {
   transport.send.mockReset()
 })
 
-describe('备份区：不自动动作，也没有恢复入口', () => {
-  it('挂载时不发任何请求（不自动备份、不自动读取）', () => {
+describe('备份区：不自动动作，恢复必须显式确认', () => {
+  it('挂载时不发任何请求（不自动备份、不自动读取、不自动恢复）', () => {
     renderCard()
 
-    // `useEffect` 里创建备份 = 禁止：挂载后没有发出一条请求。
+    // `useEffect` 里创建/恢复备份 = 禁止：挂载后没有发出一条请求。
     expect(transport.send).not.toHaveBeenCalled()
 
     expect(createButton()).toHaveTextContent('创建备份')
@@ -107,35 +117,137 @@ describe('备份区：不自动动作，也没有恢复入口', () => {
     expect(screen.getByTestId('backups-not-read')).toHaveTextContent('还没有读取备份列表')
   })
 
-  it('三个动作都在，恢复与导出在界面上不可达（501 路径没有 UI）', async () => {
-    // 先走完创建 → 列出 → 查看，证明"全部成功"之后也没有恢复控件。
-    transport.send
-      .mockResolvedValueOnce(respond(200, createdResponse))
-      .mockResolvedValueOnce(listResponse([listEntry]))
-      .mockResolvedValueOnce(respond(200, detailResponse))
+  it('点「恢复」只展开确认区，不确认就不发恢复请求', async () => {
+    transport.send.mockResolvedValueOnce(listResponse([listEntry]))
 
     renderCard()
-    fireEvent.click(createButton())
-    await screen.findByTestId('backups-created')
-    fireEvent.click(await screen.findByRole('button', { name: `查看备份 ${SNAPSHOT}` }))
-    await screen.findByTestId('backup-detail')
+    fireEvent.click(listButton())
+    await screen.findByTestId('backups-list-entries')
+    expect(transport.send).toHaveBeenCalledTimes(1)
 
-    const card = screen.getByTestId('backups-card')
+    fireEvent.click(screen.getByRole('button', { name: `恢复备份 ${SNAPSHOT}` }))
 
-    // 后端 `POST /api/backups/{id}/restore` 恒返回 501 BACKUP_RESTORE_DISABLED；
-    // 这里证明前端没有那条路径：没有恢复/导出控件，也没有把 501 变成提示。
-    expect(within(card).queryByRole('button', { name: /恢复|导出/ })).toBeNull()
-    expect(within(card).queryByRole('link', { name: /恢复|导出/ })).toBeNull()
-    expect(within(card).queryByText(/BACKUP_RESTORE_DISABLED/)).toBeNull()
-    expect(within(card).queryByText(/可以恢复|恢复备份|一键备份/)).toBeNull()
-    // 也没有任何请求打到 restore 路径。
+    const confirmGroup = await screen.findByTestId(`backups-restore-confirm-${SNAPSHOT}`)
+    expect(confirmGroup).toHaveTextContent('恢复会覆盖当前数据')
+    expect(confirmGroup).toHaveTextContent('备份之后新增或修改的内容会丢失')
+    // 展开确认区不发任何请求，也没有后台静默恢复。
+    expect(transport.send).toHaveBeenCalledTimes(1)
     expect(transport.send).not.toHaveBeenCalledWith(
       expect.objectContaining({ path: expect.stringContaining('/restore') }),
     )
-    // client 侧同样没有恢复函数（`backups.test.ts` 固定了导出面）。
-    expect(Object.keys(client)).not.toContain('restoreBackup')
-    // 说明文字如实说"没有恢复"，而不是暗示可以恢复。
-    expect(screen.getByTestId('backups-restore-disabled')).toHaveTextContent('恢复还没有接入')
+
+    fireEvent.click(screen.getByTestId('backups-restore-cancel'))
+    expect(screen.queryByTestId(`backups-restore-confirm-${SNAPSHOT}`)).toBeNull()
+    expect(transport.send).toHaveBeenCalledTimes(1)
+  })
+
+  it('确认后才发恢复请求：带 confirm:true 与恢复窗口，成功后显示结果并刷新列表', async () => {
+    transport.send
+      .mockResolvedValueOnce(listResponse([listEntry]))
+      .mockResolvedValueOnce(respond(200, restoredResponse))
+      .mockResolvedValueOnce(listResponse([listEntry]))
+
+    renderCard()
+    fireEvent.click(listButton())
+    await screen.findByTestId('backups-list-entries')
+    fireEvent.click(screen.getByRole('button', { name: `恢复备份 ${SNAPSHOT}` }))
+    await screen.findByTestId(`backups-restore-confirm-${SNAPSHOT}`)
+
+    fireEvent.click(screen.getByTestId('backups-restore-confirm'))
+
+    const notice = await screen.findByTestId('backups-restored')
+    expect(notice).toHaveTextContent(`已从备份 ${SNAPSHOT} 恢复`)
+    expect(notice).toHaveTextContent('2 份资料')
+    expect(transport.send).toHaveBeenNthCalledWith(2, {
+      method: 'POST',
+      path: `/api/backups/${SNAPSHOT}/restore`,
+      json: { confirm: true },
+      timeoutMs: BACKUP_RESTORE_TIMEOUT_MS,
+    })
+    expect(transport.send).toHaveBeenNthCalledWith(3, { method: 'GET', path: '/api/backups' })
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('恢复中禁用按钮并如实显示状态，不做假进度', async () => {
+    let finishRestore: (value: ReturnType<typeof respond>) => void = () => {}
+    transport.send
+      .mockResolvedValueOnce(listResponse([listEntry]))
+      .mockReturnValueOnce(
+        new Promise<ReturnType<typeof respond>>((resolve) => {
+          finishRestore = resolve
+        }),
+      )
+      .mockResolvedValueOnce(listResponse([listEntry]))
+
+    renderCard()
+    fireEvent.click(listButton())
+    await screen.findByTestId('backups-list-entries')
+    fireEvent.click(screen.getByRole('button', { name: `恢复备份 ${SNAPSHOT}` }))
+    await screen.findByTestId(`backups-restore-confirm-${SNAPSHOT}`)
+
+    fireEvent.click(screen.getByTestId('backups-restore-confirm'))
+
+    expect(screen.getByTestId('backups-restoring')).toHaveTextContent('正在恢复')
+    expect(screen.getByTestId('backups-restore-confirm')).toBeDisabled()
+    expect(createButton()).toBeDisabled()
+    fireEvent.click(screen.getByTestId('backups-restore-confirm'))
+    fireEvent.click(createButton())
+    // 进行中不允许并发第二次写动作。
+    expect(transport.send).toHaveBeenCalledTimes(2)
+
+    await act(async () => {
+      finishRestore(respond(200, restoredResponse))
+      await Promise.resolve()
+    })
+
+    expect(await screen.findByTestId('backups-restored')).toBeInTheDocument()
+    expect(createButton()).not.toBeDisabled()
+  })
+
+  it('恢复失败：显示后端原因，不谎报成功；重试重放同一次恢复', async () => {
+    transport.send
+      .mockResolvedValueOnce(listResponse([listEntry]))
+      .mockResolvedValueOnce(
+        respond(409, {
+          detail: {
+            code: 'BACKUP_WRITER_ACTIVE',
+            message: '检测到写入进程仍在运行，请先停止全部写入进程后再执行离线备份或恢复。',
+          },
+        }),
+      )
+      .mockResolvedValueOnce(respond(200, restoredResponse))
+      .mockResolvedValueOnce(listResponse([listEntry]))
+
+    renderCard()
+    fireEvent.click(listButton())
+    await screen.findByTestId('backups-list-entries')
+    fireEvent.click(screen.getByRole('button', { name: `恢复备份 ${SNAPSHOT}` }))
+    await screen.findByTestId(`backups-restore-confirm-${SNAPSHOT}`)
+    fireEvent.click(screen.getByTestId('backups-restore-confirm'))
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('没有恢复备份')
+    expect(alert).toHaveTextContent('检测到写入进程仍在运行')
+    expect(screen.queryByTestId('backups-restored')).toBeNull()
+
+    fireEvent.click(screen.getByTestId('backups-retry'))
+
+    await screen.findByTestId('backups-restored')
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(transport.send).toHaveBeenNthCalledWith(3, {
+      method: 'POST',
+      path: `/api/backups/${SNAPSHOT}/restore`,
+      json: { confirm: true },
+      timeoutMs: BACKUP_RESTORE_TIMEOUT_MS,
+    })
+  })
+
+  it('说明文字如实说清恢复会覆盖当前数据，且不是后台静默恢复', () => {
+    renderCard()
+
+    expect(screen.getByTestId('backups-restore-note')).toHaveTextContent('覆盖当前学习数据与资料')
+    expect(screen.getByTestId('backups-restore-note')).toHaveTextContent('确认恢复')
+    expect(screen.queryByText(/BACKUP_RESTORE_DISABLED/)).toBeNull()
   })
 })
 
@@ -317,7 +429,7 @@ describe('查看详情：只展示非敏感事实', () => {
     expect(within(detail).getByText(ARTIFACT)).toBeInTheDocument()
   })
 
-  it('核对未通过时列出问题码，仍然没有恢复入口', async () => {
+  it('核对未通过时列出问题码，详情区不混入恢复动作', async () => {
     transport.send
       .mockResolvedValueOnce(listResponse([listEntry]))
       .mockResolvedValueOnce(

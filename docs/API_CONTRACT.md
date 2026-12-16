@@ -300,14 +300,14 @@ ReviewTask V1 只支持 `review_learning_unit`。状态只允许
 
 ---
 
-### `/api/backups`（创建 / 列出 / 查看；恢复恒 501）
+### `/api/backups`（创建 / 列出 / 查看 / 恢复）
 
 用途：
 
 - `POST /api/backups`：创建一致性备份。请求体为空；先 staging、校验后再原子命名，最后才写账本行，失败会清理已命名产物。
 - `GET /api/backups`：只读列出磁盘上的备份，并标注账本状态（`inLedger`）与目录是否还在（`artifactPresent`）；不修复、不补记录。
 - `GET /api/backups/{snapshotId}`：只读逐项核对一个备份（清单、每个文件哈希、`integrity_check`、行 ↔ 目录一致性）。
-- `POST /api/backups/{snapshotId}/restore`：**恒返回 501 `BACKUP_RESTORE_DISABLED`**，不读也不写任何数据，不校验 `snapshotId` 就先拒绝。
+- `POST /api/backups/{snapshotId}/restore`：用指定快照恢复当前数据根（#713 打开）。请求体必须带 `{"confirm": true}`；缺失或 `false` 返回 `400 BACKUP_CONFIRM_REQUIRED`，不改动任何文件或数据库。恢复是独占写动作：有活跃写入进程时返回 `409 BACKUP_WRITER_ACTIVE`，另一个备份/恢复正持有数据根锁时返回 `409 BACKUP_BUSY`；恢复前校验清单、全部哈希、`integrity_check`、行 ↔ 目录一致性、外键与迁移版本，核对有任何问题（`verified=false`：`BACKUP_MISSING_SOURCE` / `BACKUP_UNCOVERED_PATH` / `BACKUP_DRIFT` / `BACKUP_UNKNOWN_DATA_ROOT` / `BACKUP_FOREIGN_KEYS`）返回 `422`（`BACKUP_UNVERIFIED`，外键为 `BACKUP_FOREIGN_KEYS`）且数据根不变；恢复中途失败会回滚到恢复前状态（`500 BACKUP_RESTORE_FAILED` / `507 BACKUP_NO_SPACE`，回滚未完成时 `details` 带 `problems` 与 `residue`）。恢复窗口内普通写入被明确拒绝（`409 BACKUP_MAINTENANCE_ACTIVE`）；恢复前打开的可写连接对已被替换的数据库提交也被拒绝（`409 DATABASE_REPLACED`），不存在「写入返回成功但被恢复覆盖」。恢复后 `documents.file_path` 按目标数据根重写，因此旧源目录删除或移走仍可读取资料与附件。
 
 创建成功响应（示例）：
 
@@ -349,17 +349,35 @@ ReviewTask V1 只支持 `review_learning_unit`。状态只允许
 
 查看成功响应额外带 `verified`、`documents`、`schemaVersions`、`problems`、`rejectedLinks`；`verified` 只有在清单、全部哈希与一致性检查都通过时才为 `true`，核对失败不会改写备份本身。
 
+恢复成功响应（示例）：
+
+```json
+{
+  "snapshotId": "backup_20261115T101500_ab12cd34",
+  "restoredFrom": "<数据根>/backups/backup_20261115T101500_ab12cd34",
+  "documents": 2,
+  "schemaVersions": ["0001_baseline", "0011_backups"],
+  "migratedTo": ["0001_baseline", "0011_backups"],
+  "rebasedDocumentPaths": 2,
+  "verified": true,
+  "problems": []
+}
+```
+
+`rebasedDocumentPaths` 是按目标数据根重写的 `documents.file_path` 行数；`problems` 是快照本身的核对问题，成功恢复时恒为空（核对有问题的快照会在改动前以 `422 BACKUP_UNVERIFIED` 被拒绝）。
+
 失败响应（`detail` 形如 `{"code": ..., "message": ..., "details": ...}`）：
 
 - 创建：`409 SOURCE_UNAVAILABLE`（数据库不存在）、`409 BACKUP_DRIFT`（备份期间原文件变化）、`500 BACKUP_FAILED`、`500 BACKUP_IO_ERROR`、`507 BACKUP_NO_SPACE`
 - 查看：`422 INVALID_BACKUP_ID`、`404 BACKUP_NOT_FOUND`、`422 BACKUP_INVALID`、`422 BACKUP_UNSUPPORTED`、`422 BACKUP_INCONSISTENT`
-- 恢复（任何 id）：`501 BACKUP_RESTORE_DISABLED`
+- 恢复：`400 BACKUP_CONFIRM_REQUIRED`（未显式确认）、`422 INVALID_BACKUP_ID`、`404 BACKUP_NOT_FOUND`、`422 BACKUP_INVALID` / `BACKUP_UNSUPPORTED` / `BACKUP_INCONSISTENT` / `BACKUP_UNVERIFIED` / `BACKUP_FOREIGN_KEYS` / `BACKUP_VERSION_INCOMPATIBLE`、`409 BACKUP_RESTORE_PENDING` / `BACKUP_WRITER_ACTIVE` / `BACKUP_BUSY`、`500 BACKUP_RESTORE_FAILED` / `BACKUP_IO_ERROR`、`507 BACKUP_NO_SPACE`
+- 其它写接口（如 `POST /api/notes` 等）：恢复窗口内被拒绝 `409 BACKUP_MAINTENANCE_ACTIVE`；恢复前打开的可写连接在数据库文件被恢复替换后提交被拒绝 `409 DATABASE_REPLACED`（两者都不是成功响应，也不会被恢复静默覆盖）
 
 ```json
 {
   "detail": {
-    "code": "BACKUP_RESTORE_DISABLED",
-    "message": "0.1 暂不提供备份恢复：并发写入互斥、跨数据根路径重写和 journal/启动恢复尚未验证安全。现在仅支持创建、校验和列出备份。"
+    "code": "BACKUP_CONFIRM_REQUIRED",
+    "message": "恢复会覆盖当前数据，需要显式确认。"
   }
 }
 ```

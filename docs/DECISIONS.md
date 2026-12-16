@@ -796,6 +796,23 @@ AnswerAttempt 判定的规则法不变，基础主动回忆（无 Key 合法能�
 失效边界：本决定只接前端编排，不改快照格式、后端 workspace API 或布局参数的既有语义；`localStorage` 所有权不变
 （仍只归 `document-session.ts`）。
 
+## 2026-12-12：打开应用内备份恢复（#713 Owner 裁决）
+
+决定：`POST /api/backups/{snapshotId}/restore` 从 `BACKUP_RESTORE_DISABLED`（501）改为可用；恢复实现归
+`app/services/backup_restore_service.py`，`backup_service.restore_backup` 是入口。恢复必须满足：
+
+- **显式确认**：请求体 `{"confirm": true}`，缺失或 false 返回 `400 BACKUP_CONFIRM_REQUIRED`，不碰任何文件；设置页逐行「恢复」先展开「恢复会覆盖当前数据」确认区，再点「确认恢复」才发请求。
+- **独占**：恢复持有数据根维护锁（`backup_service.maintenance_lock`，线上与离线共用同一把锁/同一个错误码），并探测活跃 SQLite 写入（`409 BACKUP_WRITER_ACTIVE` / `409 BACKUP_BUSY`）；窗口内通过 `app/storage/write_gate.py` 拒绝普通写入（`409 BACKUP_MAINTENANCE_ACTIVE`），恢复前打开的可写连接对已替换数据库的提交也被拒绝（`409 DATABASE_REPLACED`），不会出现返回成功但被恢复覆盖的写入。
+- **先校验再动**：清单、全部哈希、`integrity_check`、行 ↔ 目录一致性、外键、迁移版本（未知更高版本 `422 BACKUP_VERSION_INCOMPATIBLE`）都在改动数据根之前完成；核对有任何问题（`verified=false`，含 `BACKUP_DRIFT` / `BACKUP_UNKNOWN_DATA_ROOT` / `BACKUP_MISSING_SOURCE`）以 `422 BACKUP_UNVERIFIED` 拒绝且数据根不变；恢复中途失败按 `ROLLBACK.json` 回滚到恢复前状态，回滚不完时报告 `problems`/`residue`。
+- **跨数据根可用**：恢复前在 staging 副本中按备份清单的 `dataRoot` → 目标数据根重写 `documents.file_path`（唯一允许的路径写入：`backup_repository.update_document_file_path`），旧源数据根删除或移走后资料正文/附件/笔记/复习排期仍可读。
+- **异步/后台不做**：恢复只在显式 API 调用或离线 CLI 里发生，不在读路径、启动路径或后台任务里自动执行。
+
+依据：issue #713 的 Owner 评论（2026-12-12）「把这功能打开」；`docs/API_CONTRACT.md` 的 `/api/backups` 小节；
+`docs/ARCHITECTURE_CONTRACT.md` §6（读取路径不写库、跨资源写入先 staging 后原子发布）。
+
+失效边界：不改备份格式、`backup_offline_scope` 的既有裁决或离线 CLI 的恢复语义（#837 披露的离线跨根路径限制仍在）；
+不提供云备份/跨设备同步。L3 安装版真机验收待 Windows 舞台执行（`docs/CURRENT_PRODUCT_SCOPE.md` §8）。
+
 ## 2026-11-15：备份入口只开放创建 / 列出 / 查看，恢复仍禁用
 
 决定：设置页「数据与备份」接 `POST /api/backups`、`GET /api/backups`、`GET /api/backups/{id}`（创建、列出、逐项核对）；

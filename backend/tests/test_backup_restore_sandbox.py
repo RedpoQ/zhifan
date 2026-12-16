@@ -77,7 +77,7 @@ def test_sandbox_round_trip_checks_database_facts_and_files(sandbox_source) -> N
     report = verify_round_trip(root)
 
     assert report["status"] == "PASS"
-    assert [item["status"] for item in report["checks"]] == ["PASS"] * 6
+    assert [item["status"] for item in report["checks"]] == ["PASS"] * 7
     assert not Path(report["destination"]).exists(), "temporary restored sandbox must be cleaned"
 
 
@@ -239,7 +239,7 @@ def test_service_restore_refuses_untrusted_paths_without_creating_artifacts(
     def stop_before_restore(_artifact: Path):
         raise backup_service.BackupError("TEST_STOP", "stop before any file operation")
 
-    monkeypatch.setattr(backup_service, "_verify_artifact", stop_before_restore)
+    monkeypatch.setattr(backup_service, "verify_artifact", stop_before_restore)
     with pytest.raises(backup_service.BackupError) as raised:
         backup_service._restore_backup_for_sandbox(
             snapshot_id,

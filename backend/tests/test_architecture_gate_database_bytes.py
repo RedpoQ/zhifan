@@ -77,7 +77,6 @@ RAW_BYTE_COMPARISONS: dict[str, int] = {
     "test_agent_study_thread_context.py": 2,
     "test_artifact_service.py": 2,
     "test_artifacts_api.py": 2,
-    "test_backup_restore_disabled.py": 1,
     "test_backup_service.py": 2,
     "test_document_query_service.py": 2,
     "test_goal_completion_confirmations.py": 6,

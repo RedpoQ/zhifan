@@ -8,24 +8,25 @@ import {
   createBackup,
   getBackup,
   listBackups,
+  restoreBackup,
   type BackupDetail,
   type BackupList,
   type BackupListEntry,
   type CreatedBackup,
+  type RestoredBackup,
 } from '@/lib/clients/backups'
 
 /**
- * 设置页「数据与备份」里的备份区：创建 / 列出 / 查看本机备份。
+ * 设置页「数据与备份」里的备份区：创建 / 列出 / 查看 / 恢复本机备份。
  *
- * 产品边界（用户 2026-11-15 拍板，`.logs/impl-backup/DECISION_TABLE.md` §2.1、§5 第 1 条）：
- * **接，但只接创建 / 列出 / 查看**。`POST /api/backups/{id}/restore` 在用户可见边界恒返回
- * `501 BACKUP_RESTORE_DISABLED`，所以这里既没有恢复控件，也不写「可以恢复」这类提示；
- * 同理不做导出。
+ * 产品边界：#713 Owner 裁决（2026-12-12）打开恢复入口，但恢复会覆盖当前数据，所以
+ * **必须由用户显式确认**：每行的「恢复」只展开确认区（文案写明「恢复会覆盖当前数据」），
+ * 点击「确认恢复」才发请求；不做后台静默恢复，也不自动重试。离线 CLI 恢复不在这里。
  *
  * 四条行为约定（改动时一起看）：
- * - **不自动发请求**：挂载时不创建、也不读取备份；请求只由按钮触发（`useEffect` 里创建备份是禁止的）。
+ * - **不自动发请求**：挂载时不创建、不读取、不恢复；请求只由按钮触发。
  * - **失败不是空态**：后端不可用或非 2xx 时给一条可读错误 + 「重试」，绝不显示「还没有备份」。
- * - **状态如实**：创建中禁用按钮并改文案，不做进度条假动画。
+ * - **状态如实**：创建/恢复中禁用按钮并改文案，不做进度条假动画。
  * - **只展示非敏感事实**：时间、格式版本、文件数、总字节、校验结论、核对发现的问题；
  *   不回显任何凭据。绝对路径只用于让用户找到备份目录。
  *
@@ -35,7 +36,7 @@ import {
 const DESCRIPTION = 'mt-2 text-sm leading-7 text-[var(--secondary)]'
 const FACT_LABEL = 'text-[var(--secondary)]'
 
-type BusyAction = 'create' | 'list' | 'detail'
+type BusyAction = 'create' | 'list' | 'detail' | 'restore'
 
 type Failure = {
   message: string
@@ -48,6 +49,7 @@ const ERROR_TITLE: Record<BusyAction, string> = {
   create: '没有创建备份',
   list: '没有读到备份列表',
   detail: '没有读到备份详情',
+  restore: '没有恢复备份',
 }
 
 /** 千分位只影响显示；数值本身用后端返回的整数，不在这里换算单位。 */
@@ -84,6 +86,8 @@ export function BackupsCard() {
   const [created, setCreated] = useState<CreatedBackup | null>(null)
   const [list, setList] = useState<BackupList | null>(null)
   const [detail, setDetail] = useState<BackupDetail | null>(null)
+  const [confirming, setConfirming] = useState<string | null>(null)
+  const [restored, setRestored] = useState<RestoredBackup | null>(null)
 
   async function handleCreate() {
     if (busy !== null) return
@@ -136,15 +140,44 @@ export function BackupsCard() {
     }
   }
 
+  async function handleRestore(snapshotId: string) {
+    if (busy !== null) return
+    setBusy('restore')
+    setError(null)
+    try {
+      const result = await restoreBackup(snapshotId)
+      setRestored(result)
+      setConfirming(null)
+      setDetail(null)
+      // 恢复后账本来自恢复的数据库：重新读一次，列表是服务端事实。
+      try {
+        setList(await listBackups())
+      } catch (listError) {
+        setError({ message: describeFailure(listError), action: 'list' })
+      }
+    } catch (restoreError) {
+      setError({
+        message: describeFailure(restoreError),
+        action: 'restore',
+        snapshotId,
+      })
+    } finally {
+      setBusy(null)
+    }
+  }
+
   function handleRetry() {
     if (error === null) return
     if (error.action === 'create') void handleCreate()
     else if (error.action === 'list') void handleList()
-    else if (error.snapshotId !== undefined) void handleDetail(error.snapshotId)
+    else if (error.action === 'restore' && error.snapshotId !== undefined) {
+      void handleRestore(error.snapshotId)
+    } else if (error.snapshotId !== undefined) void handleDetail(error.snapshotId)
   }
 
   const creating = busy === 'create'
   const readingList = busy === 'list'
+  const restoring = busy === 'restore'
 
   return (
     <section
@@ -156,7 +189,7 @@ export function BackupsCard() {
         <div>
           <h3 className={SUBSECTION_TITLE}>备份</h3>
           <p className={DESCRIPTION}>
-            将学习数据与已导入资料原件一起复制到本机备份目录；仅保存在本地，不会自动清理。只有点击「创建备份」时才会写入。
+            将学习数据与已导入资料原件一起复制到本机备份目录；仅保存在本地，不会自动清理。只有点击「创建备份」或确认「恢复」时才会写入。
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -233,7 +266,12 @@ export function BackupsCard() {
               key={entry.snapshotId}
               entry={entry}
               disabled={busy !== null}
+              confirming={confirming === entry.snapshotId}
+              restoring={restoring}
               onInspect={() => void handleDetail(entry.snapshotId)}
+              onAskRestore={() => setConfirming(entry.snapshotId)}
+              onCancelRestore={() => setConfirming(null)}
+              onConfirmRestore={() => void handleRestore(entry.snapshotId)}
             />
           ))}
         </ul>
@@ -247,8 +285,32 @@ export function BackupsCard() {
         </p>
       ) : null}
 
-      <p className="mt-3 text-xs leading-6 text-[var(--secondary)]" data-testid="backups-restore-disabled">
-        恢复还没有接入：目前仅支持创建、查看和核对本机备份，暂不提供在应用内直接恢复。
+      {restoring ? (
+        <p role="status" data-testid="backups-restoring" className="mt-3 text-sm text-[var(--secondary)]">
+          正在恢复，请勿关闭窗口或改动数据…
+        </p>
+      ) : null}
+
+      {restored ? (
+        <div
+          role="status"
+          data-testid="backups-restored"
+          className={`${SURFACE_BLOCK} mt-3 px-4 py-3 text-sm text-[var(--secondary)]`}
+        >
+          <p className="font-medium text-[var(--ink)]">已从备份 {restored.snapshotId} 恢复</p>
+          <p className="mt-1">
+            {formatCount(restored.documents)} 份资料，当前学习数据与资料已回到这份备份的状态。
+          </p>
+          {restored.verified ? null : (
+            <p className="mt-1">
+              这份备份在核对中发现了 {formatCount(restored.problems.length)} 项异常。
+            </p>
+          )}
+        </div>
+      ) : null}
+
+      <p className="mt-3 text-xs leading-6 text-[var(--secondary)]" data-testid="backups-restore-note">
+        恢复会用选中的备份覆盖当前学习数据与资料，备份之后新增或修改的内容会丢失；只有在你点击「确认恢复」后才会执行。
       </p>
     </section>
   )
@@ -257,11 +319,21 @@ export function BackupsCard() {
 function BackupRow({
   entry,
   disabled,
+  confirming,
+  restoring,
   onInspect,
+  onAskRestore,
+  onCancelRestore,
+  onConfirmRestore,
 }: {
   entry: BackupListEntry
   disabled: boolean
+  confirming: boolean
+  restoring: boolean
   onInspect: () => void
+  onAskRestore: () => void
+  onCancelRestore: () => void
+  onConfirmRestore: () => void
 }) {
   return (
     <li className="flex flex-wrap items-start justify-between gap-3 py-3">
@@ -292,14 +364,55 @@ function BackupRow({
           </p>
         )}
       </div>
-      <Button
-        variant="ghost"
-        onClick={onInspect}
-        disabled={disabled}
-        aria-label={`查看备份 ${entry.snapshotId}`}
-      >
-        查看
-      </Button>
+      <div className="flex flex-wrap gap-2">
+        <Button
+          variant="ghost"
+          onClick={onInspect}
+          disabled={disabled}
+          aria-label={`查看备份 ${entry.snapshotId}`}
+        >
+          查看
+        </Button>
+        <Button
+          variant="ghost"
+          onClick={onAskRestore}
+          disabled={disabled}
+          aria-label={`恢复备份 ${entry.snapshotId}`}
+          data-testid={`backups-restore-${entry.snapshotId}`}
+        >
+          {restoring && confirming ? '正在恢复…' : '恢复'}
+        </Button>
+      </div>
+      {confirming ? (
+        <div
+          role="group"
+          aria-label={`确认恢复 ${entry.snapshotId}`}
+          data-testid={`backups-restore-confirm-${entry.snapshotId}`}
+          className={`${SURFACE_BLOCK} mt-2 w-full px-4 py-3 text-sm text-[var(--secondary)]`}
+        >
+          <p className="text-[var(--ink)]">
+            恢复会覆盖当前数据：学习数据与资料会被这份备份替换，备份之后新增或修改的内容会丢失，且不能撤销。
+          </p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <Button
+              variant="primary"
+              onClick={onConfirmRestore}
+              disabled={disabled}
+              aria-busy={restoring}
+              data-testid="backups-restore-confirm"
+            >
+              {restoring ? '正在恢复…' : '确认恢复'}
+            </Button>
+            <Button
+              onClick={onCancelRestore}
+              disabled={disabled}
+              data-testid="backups-restore-cancel"
+            >
+              取消
+            </Button>
+          </div>
+        </div>
+      ) : null}
     </li>
   )
 }

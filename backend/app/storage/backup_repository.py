@@ -175,6 +175,28 @@ def document_ids(conn: sqlite3.Connection) -> list[str]:
     return [str(row[0]) for row in rows]
 
 
+def document_file_paths(conn: sqlite3.Connection) -> list[tuple[str, str]]:
+    """Every document row's id and stored source path, ordered by id."""
+    rows = conn.execute("SELECT id, file_path FROM documents ORDER BY id;").fetchall()
+    return [(str(row[0]), str(row[1])) for row in rows]
+
+
+def update_document_file_path(
+    conn: sqlite3.Connection, *, document_id: str, file_path: str
+) -> None:
+    """Point one document row at its source file under the restored data root.
+
+    This is the only DML against ``documents`` owned by backup/restore: the
+    restore path rebases the absolute paths recorded against the backup's data
+    root (``app.services.backup_restore_service``). It never changes any other
+    document column.
+    """
+    conn.execute(
+        "UPDATE documents SET file_path = ? WHERE id = ?;",
+        (file_path, document_id),
+    )
+
+
 def insert_backup(
     conn: sqlite3.Connection,
     *,

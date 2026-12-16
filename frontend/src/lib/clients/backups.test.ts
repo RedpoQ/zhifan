@@ -1,8 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { BACKUP_CREATE_TIMEOUT_MS } from '@/lib/request-timeouts'
+import { BACKUP_CREATE_TIMEOUT_MS, BACKUP_RESTORE_TIMEOUT_MS } from '@/lib/request-timeouts'
 import * as client from './backups'
-import { BackupApiError, backupPath, createBackup, getBackup, listBackups } from './backups'
+import {
+  BackupApiError,
+  backupPath,
+  createBackup,
+  getBackup,
+  listBackups,
+  restoreBackup,
+} from './backups'
 
 /**
  * 备份 client 的线上形状（`backend/app/api/backups.py` → `backup_service.py`）。
@@ -227,16 +234,79 @@ describe('备份 client', () => {
     })
   })
 
-  it('客户端没有恢复入口：501 那条路径在前端不可达', () => {
-    // `POST /api/backups/{id}/restore` 恒返回 501 BACKUP_RESTORE_DISABLED。
-    // 加回一个 `restoreBackup()` 会让这条断言红：恢复要等 A06 收口，不是补个函数。
-    expect(Object.keys(client)).not.toContain('restoreBackup')
+  it('POST 恢复：带 confirm:true 与恢复窗口，解码恢复结果', async () => {
+    transport.send.mockResolvedValueOnce(
+      respond(200, {
+        snapshotId: 'backup_20261115T101500_ab12cd34',
+        restoredFrom: '/data/backups/backup_20261115T101500_ab12cd34',
+        documents: 2,
+        schemaVersions: ['0001_baseline', '0011_backups'],
+        migratedTo: ['0001_baseline', '0011_backups'],
+        rebasedDocumentPaths: 2,
+        verified: true,
+        problems: [],
+      }),
+    )
+
+    const restored = await restoreBackup('backup_20261115T101500_ab12cd34')
+
+    expect(transport.send).toHaveBeenCalledWith({
+      method: 'POST',
+      path: '/api/backups/backup_20261115T101500_ab12cd34/restore',
+      json: { confirm: true },
+      timeoutMs: BACKUP_RESTORE_TIMEOUT_MS,
+    })
+    expect(restored).toEqual({
+      snapshotId: 'backup_20261115T101500_ab12cd34',
+      restoredFrom: '/data/backups/backup_20261115T101500_ab12cd34',
+      documents: 2,
+      schemaVersions: ['0001_baseline', '0011_backups'],
+      migratedTo: ['0001_baseline', '0011_backups'],
+      rebasedDocumentPaths: 2,
+      verified: true,
+      problems: [],
+    })
+  })
+
+  it('恢复被拒绝时保留后端码与状态（确认缺失 / 写入进行中）', async () => {
+    transport.send.mockResolvedValueOnce(
+      respond(409, {
+        detail: {
+          code: 'BACKUP_WRITER_ACTIVE',
+          message: '检测到写入进程仍在运行，请先停止全部写入进程后再执行离线备份或恢复。',
+        },
+      }),
+    )
+
+    const failure = await restoreBackup('backup_20261115T101500_ab12cd34').catch(
+      (error) => error,
+    )
+
+    expect(failure).toBeInstanceOf(BackupApiError)
+    expect(failure).toMatchObject({
+      status: 409,
+      code: 'BACKUP_WRITER_ACTIVE',
+      message: '检测到写入进程仍在运行，请先停止全部写入进程后再执行离线备份或恢复。',
+    })
+  })
+
+  it('恢复响应缺少身份字段时报格式错误，而不是渲染一行「未知」', async () => {
+    transport.send.mockResolvedValueOnce(respond(200, { documents: 2 }))
+
+    await expect(restoreBackup('backup_20261115T101500_ab12cd34')).rejects.toMatchObject({
+      name: 'BackupApiError',
+      message: '备份响应格式不正确。',
+    })
+  })
+
+  it('client 导出面包含恢复函数', () => {
     expect(Object.keys(client).sort()).toEqual([
       'BackupApiError',
       'backupPath',
       'createBackup',
       'getBackup',
       'listBackups',
+      'restoreBackup',
     ])
   })
 

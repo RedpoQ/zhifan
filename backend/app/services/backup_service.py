@@ -1,9 +1,8 @@
 """Consistent backup and restore of the SQLite database plus its file resources.
-
-Contract: `docs/ARCHITECTURE_CONTRACT.md` §6, implementation plan §5.6. The 0.1
-`restore_backup` entry point is disabled: the implementation below is unreachable
-through it, and its verified file/database round-trip runs only in the sandbox CLI at
-`backend/scripts/verify_backup_restore.py`.
+Contract: `docs/ARCHITECTURE_CONTRACT.md` §6, implementation plan §5.6. Creation,
+listing and inspection live here; the restore entry point is implemented in
+`app/services/backup_restore_service.py` (owner of the write path) and reached
+through `restore_backup` below.
 
 A Zhifan installation is *two* stores — `index/zhifan.sqlite3` and the sidecar files
 under `documents/<document_id>/` (plus the legacy `wrong_questions/` export directory)
@@ -15,39 +14,38 @@ contract's "staging → atomic rename → then commit the row, cleaning the arti
   `os.replace` to the final name → insert the ledger row; a failed insert removes the
   published directory, so `backups` never names a missing one.
 * **restore**: verify the artifact (manifest, every hash, `integrity_check`,
-  documents↔directories) → stage it next to the data root → rename every live
-  file-resource directory aside and the staged ones in → commit the database with
-  SQLite's backup API → run startup migrations. Any failure in that window puts the
-  previous database and directories back before re-raising, including when there was
-  nothing there before (`existedBefore` in `ROLLBACK.json`).
+  documents↔directories, schema version and foreign keys) → stage it next to the
+  data root → rename every live file-resource directory aside and the staged ones
+  in → commit the database with SQLite's backup API → rewrite `documents.file_path`
+  for the target data root → run startup migrations. Any failure in that window puts
+  the previous database and directories back before re-raising, including when there
+  was nothing there before (`existedBefore` in `ROLLBACK.json`).
 
-The snapshot covers `FILE_RESOURCE_DIRS` only, and a symlink or Windows junction
-inside them is **refused rather than followed** — following one would copy a foreign
-file into the backup; each refused entry is named in the manifest (`rejectedLinks`)
-instead of disappearing. `consistent` describes the captured snapshot as a whole
-(row↔directory set, every original file present, every path inside it captured);
-`verified` is false whenever any problem was found, so a caller cannot mistake "the
-manifest hashes match" for "this snapshot is usable". A restore is
-refused when the snapshot cannot be trusted as a whole — manifest or database hash
-mismatch, `integrity_check` not ok, `documentRowsMatchDirs` false (restoring would
-spread a row/directory mismatch), or a non-empty `PRAGMA foreign_key_check`
-(`BACKUP_FOREIGN_KEYS`: publishing a database that disagrees with itself would replace a
-working installation with a broken one). Creation refuses that mismatch as well
-(`BACKUP_INCONSISTENT`). An incomplete snapshot — a missing original file, or a path no
-captured directory covers — is reported through `verified: false` and `problems` and
-stays restorable: refusing it would lock a user out of the only backup they have.
+The snapshot covers `FILE_RESOURCE_DIRS` only; a symlink or Windows junction inside
+them is **refused rather than followed** and named in `rejectedLinks`. `consistent`
+describes the captured snapshot as a whole, and `verified` is false whenever any
+problem was found. A restore refuses any snapshot with a reported problem
+(`BACKUP_UNVERIFIED`) as well as one that cannot be trusted as a whole: manifest or
+database hash mismatch, `integrity_check` not ok, `documentRowsMatchDirs` false or a
+non-empty `PRAGMA foreign_key_check` (`BACKUP_FOREIGN_KEYS`). Creation refuses a
+row/directory mismatch too (`BACKUP_INCONSISTENT`); an incomplete snapshot (missing
+original file, uncovered path) is still created and only reported through
+`verified: false` and `problems`.
 
 Disk failures are domain errors: `ENOSPC`/`EDQUOT` becomes `BACKUP_NO_SPACE` (HTTP
-507) and any other filesystem `OSError` becomes `BACKUP_IO_ERROR`, so the API never
-answers a bare 500 without a code. Boundaries: no domain row is rewritten (no attempt,
-revision, sealed version or document identity); reads are read-only and never write,
-migrate or repair; nothing runs on a GET path. Known limits, stated plainly: a crash
-*between* the renames leaves a `.<ts>.restore-previous` directory behind, and the next
-restore refuses to run (`BACKUP_RESTORE_PENDING`) rather than guessing which half is
-current; that directory's `ROLLBACK.json` names exactly what to put back — one shape,
-built by `build_rollback_record`, so both restore paths act on each other's record and
-anything else is refused instead of interpreted. Writers are not stopped during a
-restore: the caller owns that, and a write inside the swap window is lost.
+507) and any other filesystem `OSError` becomes `BACKUP_IO_ERROR`. Boundaries: no
+domain row is rewritten (no attempt, revision, sealed version or document identity);
+reads are read-only and never write, migrate or repair; nothing runs on a GET path.
+Known limits: a crash *between* the renames leaves a `.<ts>.restore-previous`
+directory behind, and the next restore refuses to run (`BACKUP_RESTORE_PENDING`)
+rather than guessing which half is current; that directory's `ROLLBACK.json` names
+exactly what to put back — one shape, built by `build_rollback_record`, so both
+restore paths act on each other's record and anything else is refused instead of
+interpreted. A restore refuses while a live writer holds the database
+(`BACKUP_WRITER_ACTIVE`) or another maintenance operation holds the data-root lock
+(`BACKUP_BUSY`). `app/storage/write_gate.py` keeps ordinary writes out of that window:
+a write that would overlap it is refused (`409 BACKUP_MAINTENANCE_ACTIVE`), or its
+post-swap connection is refused (`DATABASE_REPLACED`) — never success then lost.
 """
 
 from __future__ import annotations
@@ -58,16 +56,24 @@ import json
 import os
 import re
 import shutil
+import sqlite3
 import stat
-import tempfile
 import uuid
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from app.storage import backup_repository as repo, database as storage_database
+from app.services import os_file_lock
+from app.storage import (
+    backup_repository as repo,
+    database as storage_database,
+    write_gate,
+)
 from app.storage.database import connection, readonly_connection
+
+LOCK_FILENAME = write_gate.MAINTENANCE_LOCK_NAME
 
 FORMAT_VERSION = 1
 MANIFEST_NAME = "manifest.json"
@@ -87,13 +93,6 @@ ROLLBACK_FORMAT_VERSION = 1
 SPACE_ERRORS = frozenset({errno.ENOSPC, errno.EDQUOT})
 #: How many foreign-key rows a refusal quotes before truncating.
 FK_SAMPLE_LIMIT = 20
-
-RESTORE_DISABLED_CODE = "BACKUP_RESTORE_DISABLED"
-RESTORE_DISABLED_STATUS = 501
-RESTORE_DISABLED_MESSAGE = (
-    "0.1 暂不提供备份恢复：并发写入互斥、跨数据根路径重写和 journal/启动恢复"
-    "尚未验证安全。现在仅支持创建、校验和列出备份。"
-)
 
 _SNAPSHOT_ID = re.compile(r"^[A-Za-z0-9_-]{1,120}$")
 
@@ -130,39 +129,14 @@ def default_db_path() -> Path:
 # ---------------------------------------------------------------------------
 
 
-def _resolve(db_path: Path | str | None) -> tuple[Path, Path]:
+def resolve_paths(db_path: Path | str | None) -> tuple[Path, Path]:
     """Return ``(database_path, data_root)`` for this call."""
     resolved = Path(db_path) if db_path is not None else default_db_path()
     return resolved, storage_database.infer_data_dir_from_db_path(resolved)
 
 
-def _backup_root(data_root: Path, backup_root: Path | str | None) -> Path:
+def backup_root_path(data_root: Path, backup_root: Path | str | None) -> Path:
     return Path(backup_root) if backup_root is not None else data_root / BACKUPS_DIRNAME
-
-
-def _sandbox_path_is_allowed(path: Path | str) -> bool:
-    candidate = Path(path)
-    if not candidate.is_absolute() or ".." in candidate.parts:
-        return False
-    resolved = candidate.resolve()
-    temporary_root = Path(tempfile.gettempdir()).resolve()
-    evidence_root = Path(__file__).resolve().parents[3] / ".logs" / "backup-verify"
-    allowed_roots = (temporary_root, evidence_root.resolve())
-    return any(resolved != root and resolved.is_relative_to(root) for root in allowed_roots)
-
-
-def _require_sandbox_restore_paths(
-    *, db_path: Path | str | None, backup_root: Path | str | None
-) -> None:
-    database_file, data_root = _resolve(db_path)
-    source_root = _backup_root(data_root, backup_root)
-    if not _sandbox_path_is_allowed(database_file) or not _sandbox_path_is_allowed(source_root):
-        raise BackupError(
-            "BACKUP_RESTORE_REFUSED",
-            "沙箱恢复只允许在系统临时目录或备份验证沙箱内执行。",
-            403,
-            details={"databasePath": str(database_file), "backupRoot": str(source_root)},
-        )
 
 
 def _now() -> str:
@@ -174,7 +148,7 @@ def _new_snapshot_id(now: datetime | None = None) -> str:
     return f"backup_{stamp}_{uuid.uuid4().hex[:8]}"
 
 
-def _require_snapshot_id(value: object) -> str:
+def require_snapshot_id(value: object) -> str:
     text = str(value or "")
     if not _SNAPSHOT_ID.match(text):
         raise BackupError("INVALID_BACKUP_ID", "备份标识不合法。", 422)
@@ -203,7 +177,7 @@ def _sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def _write_json(path: Path, payload: Mapping[str, Any]) -> None:
+def write_json(path: Path, payload: Mapping[str, Any]) -> None:
     path.write_text(
         json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
         encoding="utf-8",
@@ -407,7 +381,7 @@ def _document_sources(
     }
 
 
-def _as_disk_error(exc: OSError, *, operation: str) -> BackupError:
+def as_disk_error(exc: OSError, *, operation: str) -> BackupError:
     """Turn a filesystem failure into a domain error that carries a code."""
     if exc.errno in SPACE_ERRORS:
         return BackupError(
@@ -424,7 +398,60 @@ def _as_disk_error(exc: OSError, *, operation: str) -> BackupError:
     )
 
 
-def _database_facts(db_file: Path, *, immutable: bool = False) -> dict[str, Any]:
+@contextmanager
+def maintenance_lock(
+    data_root: Path, db_path: Path, *, allow_corrupt_target: bool = False
+) -> Iterator[None]:
+    """Hold the data root exclusively and verify no live SQLite writer is active.
+
+    The online restore, the offline backup and the offline restore all take this
+    one lock, so a second maintenance operation anywhere is refused with
+    ``BACKUP_BUSY``. Inside the lock the database is probed with an immediate
+    write transaction; a live writer turns it into ``BACKUP_WRITER_ACTIVE``.
+    """
+    data_root.mkdir(parents=True, exist_ok=True)
+    lock_path = data_root / LOCK_FILENAME
+    try:
+        claim = os_file_lock.ExclusiveFileLock.acquire(lock_path)
+    except os_file_lock.FileLockBusy as exc:
+        raise BackupError(
+            "BACKUP_BUSY", "已有离线备份或恢复操作正在进行，请稍后重试。",
+            409, details={"lockPath": str(lock_path)},
+        ) from exc
+    except OSError as exc:
+        raise as_disk_error(exc, operation="acquire_lock") from exc
+    try:
+        with write_gate.exclusive_maintenance(lock_path):
+            try:
+                writable = repo.probe_write_lock(db_path)
+            except sqlite3.DatabaseError as exc:
+                lowered = str(exc).lower()
+                if allow_corrupt_target and (
+                    "not a database" in lowered
+                    or "malformed" in lowered
+                    or "corrupt" in lowered
+                ):
+                    writable = True
+                else:
+                    raise BackupError(
+                        "BACKUP_INVALID",
+                        f"目标数据库无法打开或已损坏: {exc}",
+                        422,
+                        details={"dbPath": str(db_path)},
+                    ) from exc
+            if not writable:
+                raise BackupError(
+                    "BACKUP_WRITER_ACTIVE",
+                    "检测到写入进程仍在运行，请先停止全部写入进程后再执行离线备份或恢复。",
+                    409,
+                    details={"dbPath": str(db_path)},
+                )
+            yield
+    finally:
+        claim.release()
+
+
+def database_facts(db_file: Path, *, immutable: bool = False) -> dict[str, Any]:
     with readonly_connection(db_file, immutable=immutable) as conn:
         integrity = repo.integrity_check(conn)
         violations = repo.foreign_key_violations(conn)
@@ -450,13 +477,13 @@ def create_backup(
     backup_root: Path | str | None = None,
 ) -> dict[str, Any]:
     """Publish a consistent snapshot of the database and its file resources."""
-    database_file, data_root = _resolve(db_path)
+    database_file, data_root = resolve_paths(db_path)
     if not database_file.is_file():
         raise BackupError(
             "SOURCE_UNAVAILABLE", "数据库不存在，无法备份。", 409,
             details={"databasePath": str(database_file)},
         )
-    root = _backup_root(data_root, backup_root)
+    root = backup_root_path(data_root, backup_root)
     root.mkdir(parents=True, exist_ok=True)
 
     snapshot_id = _new_snapshot_id()
@@ -482,7 +509,7 @@ def create_backup(
             if source.is_dir():
                 _copy_resource_tree(source, staging / directory, rejected, root=data_root)
         # 3. Verify the staged copy and describe it before publishing.
-        facts = _database_facts(staging / DB_RELPATH, immutable=True)
+        facts = database_facts(staging / DB_RELPATH, immutable=True)
         if facts["integrity"] != "ok":
             raise BackupError(
                 "BACKUP_FAILED",
@@ -573,13 +600,13 @@ def create_backup(
             "consistency": consistency,
             "problems": problems,
         }
-        _write_json(staging / MANIFEST_NAME, manifest)
+        write_json(staging / MANIFEST_NAME, manifest)
         manifest_bytes = (staging / MANIFEST_NAME).read_bytes()
         # 4. Atomic publish on the same filesystem.
         os.replace(staging, published)
     except OSError as exc:
         shutil.rmtree(staging, ignore_errors=True)
-        raise _as_disk_error(exc, operation="backup") from exc
+        raise as_disk_error(exc, operation="backup") from exc
     except BaseException:
         shutil.rmtree(staging, ignore_errors=True)
         raise
@@ -632,8 +659,8 @@ def list_backups(
     and can still be restored, so they are listed with ``inLedger: false``
     instead of silently disappearing. Nothing is repaired or re-recorded here.
     """
-    database_file, data_root = _resolve(db_path)
-    root = _backup_root(data_root, backup_root)
+    database_file, data_root = resolve_paths(db_path)
+    root = backup_root_path(data_root, backup_root)
     rows = _ledger_rows(database_file)
 
     backups: list[dict[str, Any]] = []
@@ -701,14 +728,14 @@ def _read_manifest(artifact: Path) -> dict[str, Any] | None:
 # ---------------------------------------------------------------------------
 
 
-def _artifact_dir(
+def artifact_dir(
     snapshot_id: str,
     *,
     database_file: Path,
     data_root: Path,
     backup_root: Path | str | None,
 ) -> Path:
-    root = _backup_root(data_root, backup_root)
+    root = backup_root_path(data_root, backup_root)
     row = _ledger_rows(database_file).get(snapshot_id)
     candidate = Path(row["artifact_path"]) if row is not None else root / snapshot_id
     if not candidate.is_dir():
@@ -721,7 +748,7 @@ def _artifact_dir(
     return candidate
 
 
-def _verify_artifact(artifact: Path) -> dict[str, Any]:
+def verify_artifact(artifact: Path) -> dict[str, Any]:
     """Full verification: manifest shape, every hash, integrity, references."""
     manifest_path = artifact / MANIFEST_NAME
     if not manifest_path.is_file():
@@ -769,7 +796,7 @@ def _verify_artifact(artifact: Path) -> dict[str, Any]:
             details={"mismatches": mismatches[:20], "mismatchCount": len(mismatches)},
         )
 
-    facts = _database_facts(database_file, immutable=True)
+    facts = database_facts(database_file, immutable=True)
     if facts["integrity"] != "ok":
         raise BackupError(
             "BACKUP_INVALID", "备份数据库未通过完整性检查。", 422,
@@ -854,15 +881,15 @@ def inspect_backup(
     backup_root: Path | str | None = None,
 ) -> dict[str, Any]:
     """Verify an artifact without touching the live installation (read-only)."""
-    identifier = _require_snapshot_id(snapshot_id)
-    database_file, data_root = _resolve(db_path)
-    artifact = _artifact_dir(
+    identifier = require_snapshot_id(snapshot_id)
+    database_file, data_root = resolve_paths(db_path)
+    artifact = artifact_dir(
         identifier,
         database_file=database_file,
         data_root=data_root,
         backup_root=backup_root,
     )
-    verified = _verify_artifact(artifact)
+    verified = verify_artifact(artifact)
     manifest = verified["manifest"]
     return {
         "snapshotId": identifier,
@@ -880,18 +907,6 @@ def inspect_backup(
     }
 
 
-# ---------------------------------------------------------------------------
-# Restore
-# ---------------------------------------------------------------------------
-
-
-def _pending_restore(data_root: Path) -> list[Path]:
-    return sorted(
-        path for path in data_root.iterdir()
-        if path.is_dir() and path.name.startswith(RESTORE_PREVIOUS_PREFIX)
-    )
-
-
 def restore_backup(
     snapshot_id: str,
     *,
@@ -899,11 +914,11 @@ def restore_backup(
     db_path: Path | str | None = None,
     backup_root: Path | str | None = None,
 ) -> dict[str, Any]:
-    """Public restore entry point; unavailable in 0.1."""
-    raise BackupError(
-        RESTORE_DISABLED_CODE,
-        RESTORE_DISABLED_MESSAGE,
-        RESTORE_DISABLED_STATUS,
+    """Restore a published backup into the data root that owns ``db_path``."""
+    from app.services import backup_restore_service
+
+    return backup_restore_service.restore_backup(
+        snapshot_id, confirm=confirm, db_path=db_path, backup_root=backup_root
     )
 
 
@@ -914,207 +929,12 @@ def _restore_backup_for_sandbox(
     db_path: Path | str | None = None,
     backup_root: Path | str | None = None,
 ) -> dict[str, Any]:
-    """Restore only when both roots are confirmed disposable sandboxes.
+    """Retained sandbox entry: restore only inside a disposable temporary root."""
+    from app.services import backup_restore_service
 
-    This service-layer check is authoritative; the CLI repeats it as an
-    additional preflight before making its destination directory.
-    """
-    _require_sandbox_restore_paths(db_path=db_path, backup_root=backup_root)
-    identifier = _require_snapshot_id(snapshot_id)
-    if not confirm:
-        raise BackupError(
-            "INVALID_RESTORE_REQUEST",
-            "恢复会替换当前数据，需要显式确认。",
-            422,
-        )
-    database_file, data_root = _resolve(db_path)
-    artifact = _artifact_dir(
-        identifier,
-        database_file=database_file,
-        data_root=data_root,
-        backup_root=backup_root,
+    return backup_restore_service.restore_backup_in_sandbox(
+        snapshot_id, confirm=confirm, db_path=db_path, backup_root=backup_root
     )
-    verified = _verify_artifact(artifact)
-
-    # A snapshot whose database fails its own referential integrity is damaged,
-    # not merely incomplete: publishing it would replace a working installation
-    # with an internally broken one. Missing original files are different — they
-    # are reported (`verified: false`) and still restorable, because refusing them
-    # would lock a user out of the only backup they have.
-    violations = verified["databaseFacts"]["foreignKeyViolations"]
-    if violations:
-        raise BackupError(
-            "BACKUP_FOREIGN_KEYS",
-            "备份数据库存在外键引用违规，已拒绝恢复，当前数据未被改动。",
-            422,
-            details={
-                "violations": violations,
-                "samples": verified["databaseFacts"]["foreignKeyViolationSamples"],
-                "sampleLimit": FK_SAMPLE_LIMIT,
-            },
-        )
-
-    pending = _pending_restore(data_root)
-    if pending:
-        # A previous restore died between its two renames. Refuse to guess.
-        raise BackupError(
-            "BACKUP_RESTORE_PENDING",
-            "上一次恢复未完成，请先按 ROLLBACK.json 处理残留目录。",
-            409,
-            details={"pendingDirs": [str(path) for path in pending]},
-        )
-
-    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S")
-    staging = data_root / f"{RESTORE_STAGING_PREFIX}{stamp}"
-    previous = data_root / f"{RESTORE_PREVIOUS_PREFIX}{stamp}"
-    # What was actually here before this call, in the shared record shape: a failed
-    # restore has to put back exactly this, including "nothing" (the previous version
-    # only restored what `previous/` held, so a failed restore into an empty root left
-    # a fresh database and documents/ behind while reporting a rollback).
-    db_relpath = DB_RELPATH.as_posix()
-    rollback_record = build_rollback_record(
-        snapshot_id=identifier, data_root=data_root, database_file=database_file
-    )
-    existed_before = rollback_record["existedBefore"]
-    try:
-        # 1. Stage the artifact next to the data root (same filesystem).
-        (staging / "index").mkdir(parents=True)
-        shutil.copy2(artifact / DB_RELPATH, staging / DB_RELPATH)
-        for directory in FILE_RESOURCE_DIRS:
-            if (artifact / directory).is_dir():
-                shutil.copytree(artifact / directory, staging / directory)
-        # 2. Keep a consistent copy of what is live now, plus what to put back.
-        (previous / "index").mkdir(parents=True)
-        if database_file.is_file():
-            repo.copy_database(database_file, previous / DB_RELPATH)
-        # The same record, so the offline recovery path reads exactly what this path
-        # wrote: the database by its relative path, the directories by name.
-        _write_json(previous / ROLLBACK_NAME, rollback_record)
-    except OSError as exc:
-        shutil.rmtree(staging, ignore_errors=True)
-        shutil.rmtree(previous, ignore_errors=True)
-        raise _as_disk_error(exc, operation="restore") from exc
-    except BaseException:
-        shutil.rmtree(staging, ignore_errors=True)
-        shutil.rmtree(previous, ignore_errors=True)
-        raise
-
-    try:
-        # 3. Publish the files first: rename aside, rename in (both atomic).
-        for directory in FILE_RESOURCE_DIRS:
-            live = data_root / directory
-            staged = staging / directory
-            if live.exists():
-                os.replace(live, previous / directory)
-            if staged.is_dir():
-                os.replace(staged, live)
-        # 4. Then commit the database, atomically for SQLite.
-        if database_file.is_file():
-            repo.copy_database(staging / DB_RELPATH, database_file)
-        else:
-            database_file.parent.mkdir(parents=True, exist_ok=True)
-            os.replace(staging / DB_RELPATH, database_file)
-        # 5. Migrate the restored database forward (startup-time work, not a GET).
-        storage_database.init_database(database_file)
-    except BaseException as exc:
-        problems = _rollback(
-            database_file=database_file,
-            data_root=data_root,
-            previous=previous,
-            existed_before=existed_before,
-        )
-        if problems:
-            residue = [
-                str(path)
-                for path, key in (
-                    (database_file, db_relpath),
-                    *((data_root / directory, directory) for directory in FILE_RESOURCE_DIRS),
-                )
-                if path.exists() and not existed_before.get(key, True)
-            ]
-            raise BackupError(
-                "BACKUP_RESTORE_FAILED",
-                "恢复失败且自动回滚未完成，请按 ROLLBACK.json 手动恢复。",
-                500,
-                details={
-                    "problems": problems,
-                    "previousDir": str(previous),
-                    "residue": residue,
-                },
-            ) from exc
-        # The rollback succeeded: the pre-restore copy is no longer needed, and
-        # leaving it would trip the pending-restore guard on the next attempt.
-        shutil.rmtree(previous, ignore_errors=True)
-        if not existed_before.get(db_relpath, True) and not database_file.exists():
-            try:
-                database_file.parent.rmdir()
-            except OSError:
-                pass
-        if isinstance(exc, OSError) and exc.errno in SPACE_ERRORS:
-            raise BackupError(
-                "BACKUP_NO_SPACE",
-                "磁盘空间不足，恢复已中止并回滚到恢复前的状态。",
-                507,
-                details={"operation": "restore", "errno": exc.errno, "rolledBack": True},
-            ) from exc
-        raise BackupError(
-            "BACKUP_RESTORE_FAILED",
-            "恢复失败，已回滚到恢复前的状态。",
-            500,
-            details={"cause": f"{type(exc).__name__}: {exc}", "rolledBack": True},
-        ) from exc
-    finally:
-        shutil.rmtree(staging, ignore_errors=True)
-
-    shutil.rmtree(previous, ignore_errors=True)
-    return {
-        "snapshotId": identifier,
-        "restoredFrom": str(artifact),
-        "documents": verified["consistency"]["documents"],
-        "schemaVersions": verified["databaseFacts"]["schemaVersions"],
-        "migratedTo": _database_facts(database_file)["schemaVersions"],
-        "verified": verified["verified"],
-        "problems": verified["problems"],
-    }
-
-
-def _rollback(
-    *,
-    database_file: Path,
-    data_root: Path,
-    previous: Path,
-    existed_before: Mapping[str, bool],
-) -> list[str]:
-    """Put the previous state back, including "nothing was here"; report failures.
-
-    Restoring only what `previous/` holds is not enough: when the live database
-    or a resource directory did not exist before the attempt, the half-restored
-    one has to be removed, otherwise the installation is neither the old state
-    nor the new one.
-    """
-    problems: list[str] = []
-    db_relpath = DB_RELPATH.as_posix()
-    previous_db = previous / DB_RELPATH
-    try:
-        if previous_db.is_file():
-            repo.copy_database(previous_db, database_file)
-        elif not existed_before.get(db_relpath, True) and database_file.is_file():
-            database_file.unlink()
-    except Exception as exc:  # noqa: BLE001 - reported, not swallowed
-        problems.append(f"database rollback failed: {type(exc).__name__}: {exc}")
-    for directory in FILE_RESOURCE_DIRS:
-        previous_dir = previous / directory
-        live = data_root / directory
-        try:
-            if previous_dir.is_dir():
-                if live.exists():
-                    os.replace(live, previous / f"{directory}.failed")
-                os.replace(previous_dir, live)
-            elif not existed_before.get(directory, True) and live.exists():
-                shutil.rmtree(live)
-        except OSError as exc:
-            problems.append(f"{directory} rollback failed: {type(exc).__name__}: {exc}")
-    return problems
 
 
 __all__ = [

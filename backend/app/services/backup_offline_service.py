@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from app.services import backup_offline_scope as scope_mod
-from app.services import backup_service, os_file_lock
+from app.services import backup_service
 from app.services.backup_offline_scope import (
     DEFAULT_EXCLUDED_CATEGORIES,
     inventory_data_root,
@@ -27,7 +27,7 @@ from app.storage import database as storage_database
 from app.storage import migrations
 
 _SNAPSHOT_ID_RE = re.compile(r"^backup_\d{8}T\d{6}_[0-9a-f]{8}$")
-_LOCK_FILENAME = ".zhifan-backup.lock"
+_LOCK_FILENAME = backup_service.LOCK_FILENAME
 _ROLLBACK_FILENAME = backup_service.ROLLBACK_NAME
 
 __all__ = ["DEFAULT_EXCLUDED_CATEGORIES", "create_offline_backup", "inventory_data_root",
@@ -104,60 +104,16 @@ def _write_json(path: Path, payload: Any) -> None:
 def offline_maintenance_lock(
     data_root: Path, db_path: Path, *, allow_corrupt_target: bool = False
 ) -> Iterator[None]:
-    """Acquire an exclusive data-root lock and verify no live SQLite writer is active."""
-    data_root.mkdir(parents=True, exist_ok=True)
-    with _data_root_lock(data_root / _LOCK_FILENAME):
-        try:
-            writable = backup_repo.probe_write_lock(db_path)
-        except sqlite3.DatabaseError as exc:
-            lowered = str(exc).lower()
-            if allow_corrupt_target and (
-                "not a database" in lowered or "malformed" in lowered or "corrupt" in lowered
-            ):
-                writable = True
-            else:
-                raise BackupError(
-                    "BACKUP_INVALID",
-                    f"目标数据库无法打开或已损坏: {exc}",
-                    422,
-                    details={"dbPath": str(db_path)},
-                ) from exc
-        if not writable:
-            raise BackupError(
-                "BACKUP_WRITER_ACTIVE",
-                "检测到写入进程仍在运行，请先停止全部写入进程后再执行离线备份或恢复。",
-                409,
-                details={"dbPath": str(db_path)},
-            )
-        yield
+    """Acquire the shared data-root lock and verify no live SQLite writer is active.
 
-
-def _busy_error(lock_path: Path) -> BackupError:
-    return BackupError("BACKUP_BUSY", "已有离线备份或恢复操作正在进行，请稍后重试。",
-                       409, details={"lockPath": str(lock_path)})
-
-
-@contextmanager
-def _data_root_lock(lock_path: Path) -> Iterator[None]:
-    """Hold the data root exclusively; a second operation gets BACKUP_BUSY.
-
-    The exclusion itself is ``app.services.os_file_lock``: an OS lock owned by an open
-    handle, dropped by the kernel when the holder dies, so a crashed backup never leaves
-    the data root locked. It used to be implemented here; the per-answer claim in
-    ``study_thread_challenge_feedback`` needs the same primitive across processes, and
-    two copies of it would be two answers to one rule. What stays local is the backup
-    error vocabulary: a conflict is ``BACKUP_BUSY`` with the lock path.
+    The rule and its primitives live in ``backup_service.maintenance_lock`` (the
+    data root has one maintenance lock); this name is the offline path's entry to
+    the same context, kept so existing offline callers and drills are unchanged.
     """
-    try:
-        claim = os_file_lock.ExclusiveFileLock.acquire(lock_path)
-    except os_file_lock.FileLockBusy as exc:
-        raise _busy_error(lock_path) from exc
-    except OSError as exc:
-        raise _map_io_error(exc, "acquire_lock") from exc
-    try:
+    with backup_service.maintenance_lock(
+        data_root, db_path, allow_corrupt_target=allow_corrupt_target
+    ):
         yield
-    finally:
-        claim.release()
 
 
 def create_offline_backup(

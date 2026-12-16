@@ -26,6 +26,7 @@ WRITE_OWNERS = {
     "documents": (
         ("app.storage.repositories", "insert_document", "insert"),
         ("app.services.document_ingestion", "replace_document_content", "update"),
+        ("app.storage.backup_repository", "update_document_file_path", "update"),
         ("app.storage.database", "_migrate_existing_database", "update"),
     ),
     "learning_units": (
