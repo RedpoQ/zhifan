@@ -10,6 +10,9 @@ vi.mock('@/lib/transport', () => ({
 import {
   appendThreadCheckpoint,
   correctKeysOf,
+  returnThreadToMainline,
+  shelveThreadQuestion,
+  wrapUpThread,
   createStudyThread,
   getStudyThreadBundle,
   getThreadChallengeSubmission,
@@ -237,6 +240,57 @@ describe('study-threads client', () => {
       expect.objectContaining({
         method: 'POST',
         path: '/api/study-threads/t1/checkpoints',
+      }),
+    )
+
+    await shelveThreadQuestion('t1', {
+      idempotencyKey: 'k-question',
+      expectedThreadRevision: 3,
+      question: '岔开的疑问',
+    })
+    expect(sendMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        method: 'POST',
+        path: '/api/study-threads/t1/questions',
+        json: {
+          idempotencyKey: 'k-question',
+          expectedThreadRevision: 3,
+          question: '岔开的疑问',
+        },
+      }),
+    )
+
+    await returnThreadToMainline('t1', {
+      idempotencyKey: 'k-return',
+      expectedThreadRevision: 4,
+      nextAction: '回主线下一步',
+    })
+    expect(sendMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        method: 'POST',
+        path: '/api/study-threads/t1/return',
+        json: {
+          idempotencyKey: 'k-return',
+          expectedThreadRevision: 4,
+          nextAction: '回主线下一步',
+        },
+      }),
+    )
+
+    await wrapUpThread('t1', {
+      idempotencyKey: 'k-wrap',
+      expectedThreadRevision: 5,
+      nextAction: '收尾下一步',
+    })
+    expect(sendMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        method: 'POST',
+        path: '/api/study-threads/t1/wrap-up',
+        json: {
+          idempotencyKey: 'k-wrap',
+          expectedThreadRevision: 5,
+          nextAction: '收尾下一步',
+        },
       }),
     )
 

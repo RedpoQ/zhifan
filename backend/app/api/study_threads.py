@@ -25,6 +25,7 @@ from app.models.schemas import CreateObjectiveRequest
 from app.services import (
     study_thread_challenge as challenge,
     study_thread_challenge_projection as challenge_projection,
+    study_thread_continuity as continuity,
     study_thread_objective,
     study_thread_practice_pack as practice_pack,
     study_thread_service as service,
@@ -96,6 +97,25 @@ class AppendCheckpointRequest(BaseModel):
     checkpointSummary: str | None = Field(default=None, max_length=MAX_SUMMARY)
     nextAction: str | None = Field(default=None, max_length=MAX_SUMMARY)
     note: CheckpointNoteRequest | None = None
+
+
+class ShelveQuestionRequest(BaseModel):
+    idempotencyKey: str = Field(min_length=1, max_length=MAX_ID)
+    expectedThreadRevision: int = Field(ge=1)
+    question: str = Field(min_length=1, max_length=MAX_QUOTE)
+
+
+class ReturnToMainlineRequest(BaseModel):
+    idempotencyKey: str = Field(min_length=1, max_length=MAX_ID)
+    expectedThreadRevision: int = Field(ge=1)
+    nextAction: str | None = Field(default=None, max_length=MAX_SUMMARY)
+
+
+class WrapUpThreadRequest(BaseModel):
+    idempotencyKey: str = Field(min_length=1, max_length=MAX_ID)
+    expectedThreadRevision: int = Field(ge=1)
+    nextAction: str = Field(min_length=1, max_length=MAX_SUMMARY)
+    checkpointSummary: str | None = Field(default=None, max_length=MAX_SUMMARY)
 
 
 class SealThreadObjectiveRequest(CreateObjectiveRequest):
@@ -318,6 +338,42 @@ def append_study_thread_checkpoint(thread_id: str, body: AppendCheckpointRequest
         evidence_quote=body.evidenceQuote,
         note=note,
         **kwargs,
+    )
+
+
+@router.post("/study-threads/{thread_id}/questions")
+def shelve_study_thread_question(thread_id: str, body: ShelveQuestionRequest):
+    return _call(
+        continuity.shelve_question,
+        thread_id,
+        idempotency_key=body.idempotencyKey,
+        expected_thread_revision=body.expectedThreadRevision,
+        question=body.question,
+    )
+
+
+@router.post("/study-threads/{thread_id}/return")
+def return_study_thread_to_mainline(
+    thread_id: str, body: ReturnToMainlineRequest
+):
+    return _call(
+        continuity.return_to_mainline,
+        thread_id,
+        idempotency_key=body.idempotencyKey,
+        expected_thread_revision=body.expectedThreadRevision,
+        next_action=body.nextAction,
+    )
+
+
+@router.post("/study-threads/{thread_id}/wrap-up")
+def wrap_up_study_thread(thread_id: str, body: WrapUpThreadRequest):
+    return _call(
+        continuity.wrap_up_thread,
+        thread_id,
+        idempotency_key=body.idempotencyKey,
+        expected_thread_revision=body.expectedThreadRevision,
+        next_action=body.nextAction,
+        checkpoint_summary=body.checkpointSummary,
     )
 
 
