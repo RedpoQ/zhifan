@@ -20,7 +20,8 @@ def db_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 @pytest.fixture()
-def api(_db_path: Path) -> TestClient:
+def api(db_path: Path) -> TestClient:
+    assert db_path.exists()
     application = FastAPI()
     application.include_router(router, prefix="/api")
     return TestClient(application)
