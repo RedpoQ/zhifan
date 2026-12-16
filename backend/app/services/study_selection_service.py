@@ -38,27 +38,23 @@ LIMITATIONS = (
 )
 
 
-def _instant(value: object) -> datetime | None:
-    if not isinstance(value, str) or not value.strip():
+def _oldest_overdue_days(
+    oldest_due: datetime | None, current: datetime
+) -> int | None:
+    if oldest_due is None or oldest_due > current:
         return None
-    try:
-        parsed = datetime.fromisoformat(value.strip())
-    except ValueError:
-        return None
-    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
+    return (current - oldest_due).days
 
 
-def _oldest_overdue_days(items: list[Any], current: datetime) -> int | None:
-    ages: list[int] = []
-    for item in items:
-        due = _instant(getattr(item, "due_at", None))
-        if due is not None and due <= current:
-            ages.append((current - due).days)
-    return max(ages) if ages else None
+def _local_moment(now: datetime | None) -> datetime:
+    """The caller's local instant; an offset-free instant is UTC, as elsewhere."""
+    if now is None:
+        return datetime.now().astimezone()
+    return now if now.tzinfo is not None else now.replace(tzinfo=UTC)
 
 
 def _goal_summary(
-    goal: dict[str, Any], current: datetime, *, source: str
+    goal: dict[str, Any], today: date, *, source: str
 ) -> dict[str, Any]:
     intent = goal.get("intent") if isinstance(goal.get("intent"), dict) else {}
     kind = intent.get("goalKind", goal.get("goalKind"))
@@ -66,7 +62,7 @@ def _goal_summary(
     days: int | None = None
     if isinstance(deadline, str) and deadline.strip():
         try:
-            days = (date.fromisoformat(deadline) - current.date()).days
+            days = (date.fromisoformat(deadline) - today).days
         except ValueError:
             days = None
     return {
@@ -80,14 +76,13 @@ def _goal_summary(
 
 
 def _resolve_goal(
-    db_path: Path | str | None, goal_id: str | None, current: datetime
+    db_path: Path | str | None, goal_id: str | None, today: date
 ) -> tuple[dict[str, Any] | None, list[str]]:
     if goal_id is not None:
-        try:
-            goal = goal_intent_service.get_goal(goal_id, db_path=db_path)
-        except goal_intent_service.GoalError:
-            return None, ["goal_unavailable"]
-        return _goal_summary(goal, current, source="requested_goal"), []
+        # A missing goal_id is the goal owner's 404, never a known selection:
+        # the sibling goals/release routes answer missing resources the same way.
+        goal = goal_intent_service.get_goal(goal_id, db_path=db_path)
+        return _goal_summary(goal, today, source="requested_goal"), []
     listing = goal_intent_service.list_goals(db_path=db_path)
     candidates = [
         goal
@@ -95,12 +90,12 @@ def _resolve_goal(
         if goal.get("lifecycleStatus") == "active" and goal.get("deadline")
     ]
     if len(candidates) == 1:
-        return _goal_summary(candidates[0], current, source="single_active_goal"), []
+        return _goal_summary(candidates[0], today, source="single_active_goal"), []
     if len(candidates) > 1:
         exams = [goal for goal in candidates if goal.get("goalKind") == "exam"]
         if len(exams) == 1:
             return (
-                _goal_summary(exams[0], current, source="single_active_exam_goal"),
+                _goal_summary(exams[0], today, source="single_active_exam_goal"),
                 [],
             )
         return None, ["goal_context_ambiguous"]
@@ -149,7 +144,9 @@ def read_study_selection(
     by the review domain. Reordering only moves the chosen activity kind to the
     front of that already limited queue; the backlog stays where it is.
     """
-    current = (datetime.now(UTC) if now is None else now).astimezone(UTC)
+    local_now = _local_moment(now)
+    current = local_now.astimezone(UTC)
+    today = local_now.date()
     resolved_limit = (
         release_projection_service.DAILY_REVIEW_LIMIT if limit is None else limit
     )
@@ -160,7 +157,7 @@ def read_study_selection(
     if now is not None:
         queue_kwargs["now"] = current
     queue = release_projection_service.read_today_reviews(**queue_kwargs)
-    goal, goal_reasons = _resolve_goal(db_path, goal_id, current)
+    goal, goal_reasons = _resolve_goal(db_path, goal_id, today)
     unit_ids = list(
         dict.fromkeys(
             item.learning_unit_id
@@ -181,7 +178,10 @@ def read_study_selection(
     reasons = list(goal_reasons)
     if goal is not None and goal.get("lifecycle_status") != "active":
         reasons.append("goal_background_inactive")
-    oldest = _oldest_overdue_days(queue.items, current)
+    oldest_due = release_projection_service.read_oldest_due_at(
+        db_path=db_path, now=current
+    )
+    oldest = _oldest_overdue_days(oldest_due, current)
     interrupted = oldest is not None and oldest >= INTERRUPTION_DAYS
     days_to_deadline = None if goal is None else goal.get("days_to_deadline")
     active_goal = goal is not None and goal.get("lifecycle_status") == "active"

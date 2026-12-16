@@ -701,6 +701,17 @@ def select_today_reviews_in_connection(
 _select_today_reviews = select_today_reviews_in_connection
 
 
+def read_oldest_due_at(*, db_path: Path | str | None = None,
+                       now: datetime | None = None) -> datetime | None:
+    """Oldest due instant over the whole due set, before the daily cap truncates."""
+    current = (datetime.now(UTC) if now is None else now).astimezone(UTC)
+    with readonly_connection(db_path) as conn:
+        conn.execute("BEGIN")
+        slots = _ranked_due_slots(
+            conn, current=current, reviewed=reviewed_targets_today(conn, current))
+    return min((_attempt_time(slot[1]) for slot in slots), default=None)
+
+
 def review_card_eligible_in_connection(
     conn: sqlite3.Connection, card_id: str, question_learning_unit_id: str | None,
     *, expected_due_at: str, question_objective_version_id: str | None = None,

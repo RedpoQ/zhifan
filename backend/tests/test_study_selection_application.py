@@ -9,6 +9,7 @@ from tests.test_review_identity_objective import (
     material_bound_objective,
     objective_card,
 )
+from tests.test_study_selection import _assert_no_weight_keys
 
 WHEN = datetime(2026, 3, 1, 9, tzinfo=UTC)
 
@@ -33,3 +34,4 @@ def test_exam_selection_prefers_application_when_the_objective_target_is_due(db)
     assert selection["items"][0]["activity_kind"] == "application"
     assert selection["items"][0]["card_id"] == card_id
     assert "objective_target_application" in selection["items"][0]["reason_codes"]
+    _assert_no_weight_keys(selection)

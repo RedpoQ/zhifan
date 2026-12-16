@@ -9,7 +9,7 @@ history, and a revoked background does not resurrect.
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from functools import partial
 from pathlib import Path
 
@@ -20,6 +20,7 @@ from app.main import app
 from app.services import (
     answer_service,
     fsrs_card_service,
+    goal_intent_service,
     release_projection_service,
     study_selection_service,
 )
@@ -123,6 +124,14 @@ def _released_stable(db_path: Path, now: datetime) -> None:
     )
 
 
+def _set_due_at(db_path: Path, card_id: str, due_at: datetime) -> None:
+    with database.connection(db_path) as conn:
+        conn.execute(
+            "UPDATE fsrs_cards SET due_at = ? WHERE id = ?",
+            (due_at.isoformat(), card_id),
+        )
+
+
 def _create_exam_goal(client: TestClient, deadline: str) -> str:
     response = client.post(
         "/api/goals",
@@ -187,6 +196,8 @@ def test_selection_differs_before_exam_and_after_two_week_interruption(db_path):
     assert interrupted["basis"]["oldest_overdue_days"] >= 14
     assert interrupted["items"][0]["activity_kind"] == "retention"
     assert exam["choice"] != interrupted["choice"]
+    _assert_no_weight_keys(exam)
+    _assert_no_weight_keys(interrupted)
 
 
 def test_selection_reuses_daily_limit_and_leaves_backlog_uncleared(
@@ -287,8 +298,9 @@ def test_declared_skip_or_unknown_does_not_advance_history(
     assert after["choice"] == selection["choice"]
 
 
-def test_paused_goal_background_stops_driving_selection_and_does_not_resurrect(
-    db_path,
+@pytest.mark.parametrize("inactive_status", ["archived", "paused", "completed"])
+def test_inactive_goal_background_stops_driving_selection_and_does_not_resurrect(
+    db_path, inactive_status
 ):
     api = TestClient(app)
     goal_id = _create_exam_goal(api, "2026-02-04")
@@ -298,8 +310,10 @@ def test_paused_goal_background_stops_driving_selection_and_does_not_resurrect(
     )
     assert active["mode"] == "exam_sprint"
 
-    archived = api.post(f"/api/goals/{goal_id}/lifecycle", json={"status": "archived"})
-    assert archived.status_code == 200, archived.text
+    changed = api.post(
+        f"/api/goals/{goal_id}/lifecycle", json={"status": inactive_status}
+    )
+    assert changed.status_code == 200, changed.text
 
     after = study_selection_service.read_study_selection(
         db_path=db_path, now=NOW0, goal_id=goal_id
@@ -307,7 +321,7 @@ def test_paused_goal_background_stops_driving_selection_and_does_not_resurrect(
     assert after["mode"] != "exam_sprint"
     assert "exam_deadline_imminent" not in after["reason_codes"]
     assert "goal_background_inactive" in after["reason_codes"]
-    assert after["basis"]["goal"]["lifecycle_status"] == "archived"
+    assert after["basis"]["goal"]["lifecycle_status"] == inactive_status
     again = study_selection_service.read_study_selection(
         db_path=db_path, now=NOW0, goal_id=goal_id
     )
@@ -359,3 +373,168 @@ def test_review_selection_endpoint_reads_real_owners(db_path):
     assert body["choice"] == "training"
     assert body["basis"]["goal"]["goal_id"] == goal_id
     assert [item["card_id"] for item in body["items"]] == ["release:weak"]
+
+
+def test_backlog_detection_reads_the_untruncated_due_set_behind_the_daily_limit(
+    db_path,
+):
+    _released_stable(db_path, NOW0)
+    _set_due_at(db_path, "release:stable", NOW0 - timedelta(days=15))
+    for unit in ("weak", "extra1", "extra2", "extra3", "extra4"):
+        _due_card(db_path, unit, NOW0 - timedelta(days=1))
+        _set_due_at(db_path, f"release:{unit}", NOW0 - timedelta(hours=1))
+    before = _dump(db_path)
+
+    selection = study_selection_service.read_study_selection(db_path=db_path, now=NOW0)
+
+    assert _dump(db_path) == before
+    assert selection["basis"]["oldest_overdue_days"] == 15
+    assert selection["mode"] == "backlog_recovery"
+    assert "interruption_backlog_recovery" in selection["reason_codes"]
+    assert len(selection["items"]) == release_projection_service.DAILY_REVIEW_LIMIT
+    assert "release:stable" not in [item["card_id"] for item in selection["items"]]
+    assert selection["basis"]["deferred_reason"] == "daily_limit"
+    assert selection["basis"]["backlog_deferred"] is True
+    assert "backlog_deferred_daily_limit" in selection["reason_codes"]
+    _assert_no_weight_keys(selection)
+    with database.readonly_connection(db_path) as conn:
+        still_due = conn.execute(
+            "SELECT COUNT(*) AS n FROM fsrs_cards WHERE due_at IS NOT NULL"
+        ).fetchone()["n"]
+    assert still_due == 6
+
+
+def test_short_interruption_and_no_backlog_stay_steady_state(db_path):
+    for unit in ("weak", "extra1", "extra2", "extra3", "extra4"):
+        _due_card(db_path, unit, NOW0 - timedelta(days=1))
+        _set_due_at(db_path, f"release:{unit}", NOW0 - timedelta(hours=1))
+    _due_card(db_path, "stable", NOW0 - timedelta(days=1))
+    _set_due_at(db_path, "release:stable", NOW0 - timedelta(days=13))
+
+    short = study_selection_service.read_study_selection(db_path=db_path, now=NOW0)
+
+    assert short["basis"]["oldest_overdue_days"] == 13
+    assert short["mode"] == "steady_state"
+    assert "interruption_backlog_recovery" not in short["reason_codes"]
+
+    _set_due_at(db_path, "release:stable", NOW0 - timedelta(hours=1))
+    none_due_long = study_selection_service.read_study_selection(
+        db_path=db_path, now=NOW0
+    )
+    assert none_due_long["basis"]["oldest_overdue_days"] == 0
+    assert none_due_long["mode"] == "steady_state"
+
+
+@pytest.mark.parametrize(
+    ("overdue_days", "expected_mode"),
+    [(13, "steady_state"), (14, "backlog_recovery")],
+)
+def test_interruption_threshold_boundary(db_path, overdue_days, expected_mode):
+    _due_card(db_path, "weak", NOW0 - timedelta(days=1))
+    _set_due_at(db_path, "release:weak", NOW0 - timedelta(days=overdue_days))
+
+    selection = study_selection_service.read_study_selection(db_path=db_path, now=NOW0)
+
+    assert selection["basis"]["oldest_overdue_days"] == overdue_days
+    assert selection["mode"] == expected_mode
+
+
+def test_missing_goal_id_returns_404_instead_of_a_known_choice(db_path):
+    api = TestClient(app)
+    _due_card(db_path, "weak", NOW0 - timedelta(days=2))
+
+    response = api.get("/api/review/selection", params={"goalId": "goal_missing"})
+
+    assert response.status_code == 404, response.text
+    assert response.json()["detail"]["code"] == "RESOURCE_NOT_FOUND"
+    assert "choice" not in response.json()
+    with pytest.raises(goal_intent_service.GoalError) as raised:
+        study_selection_service.read_study_selection(
+            db_path=db_path, now=NOW0, goal_id="goal_missing"
+        )
+    assert raised.value.status == 404
+
+
+def test_selection_without_goal_id_uses_due_basis_only(db_path):
+    _due_card(db_path, "weak", NOW0 - timedelta(days=2))
+
+    selection = study_selection_service.read_study_selection(db_path=db_path, now=NOW0)
+
+    assert selection["status"] == "known"
+    assert selection["mode"] == "steady_state"
+    assert selection["choice"] == "training"
+    assert selection["basis"]["goal"] is None
+
+
+@pytest.mark.parametrize(
+    ("now", "deadline", "expected_days", "expected_mode"),
+    [
+        (
+            datetime(2026, 2, 1, 7, tzinfo=timezone(timedelta(hours=8))),
+            "2026-02-08",
+            7,
+            "exam_sprint",
+        ),
+        (
+            datetime(2026, 2, 1, 7, tzinfo=timezone(timedelta(hours=8))),
+            "2026-02-09",
+            8,
+            "steady_state",
+        ),
+        (
+            datetime(2026, 2, 1, 23, tzinfo=timezone(timedelta(hours=-5))),
+            "2026-02-08",
+            7,
+            "exam_sprint",
+        ),
+        (
+            datetime(2026, 2, 1, 7, tzinfo=timezone(timedelta(hours=8))),
+            "2026-02-01",
+            0,
+            "exam_sprint",
+        ),
+        (
+            datetime(2026, 2, 1, 7, tzinfo=timezone(timedelta(hours=8))),
+            "2026-01-31",
+            -1,
+            "steady_state",
+        ),
+    ],
+)
+def test_deadline_days_use_the_local_calendar_day(
+    db_path, now, deadline, expected_days, expected_mode
+):
+    api = TestClient(app)
+    goal_id = _create_exam_goal(api, deadline)
+
+    selection = study_selection_service.read_study_selection(
+        db_path=db_path, now=now, goal_id=goal_id
+    )
+
+    assert selection["basis"]["goal"]["days_to_deadline"] == expected_days
+    assert selection["mode"] == expected_mode
+    assert ("exam_deadline_imminent" in selection["reason_codes"]) is (
+        expected_mode == "exam_sprint"
+    )
+
+
+def test_expired_deadline_and_backlog_are_distinct_modes(db_path):
+    api = TestClient(app)
+    goal_id = _create_exam_goal(api, "2026-01-31")
+    _due_card(db_path, "weak", NOW0 - timedelta(days=1))
+    _set_due_at(db_path, "release:weak", NOW0 - timedelta(hours=1))
+
+    expired = study_selection_service.read_study_selection(
+        db_path=db_path, now=NOW0, goal_id=goal_id
+    )
+
+    assert expired["basis"]["goal"]["days_to_deadline"] == -1
+    assert expired["mode"] == "steady_state"
+    assert "exam_deadline_imminent" not in expired["reason_codes"]
+
+    _set_due_at(db_path, "release:weak", NOW0 - timedelta(days=14))
+    backlog = study_selection_service.read_study_selection(
+        db_path=db_path, now=NOW0, goal_id=goal_id
+    )
+    assert backlog["mode"] == "backlog_recovery"
+    assert "exam_deadline_imminent" not in backlog["reason_codes"]
