@@ -7,7 +7,7 @@
   "app/services/agent/run_service.py": 794,
   "app/services/agent_store_sqlite.py": 814,
   "app/services/answer_service.py": 1165,
-  "app/services/backup_service.py": 953,
+  "app/services/backup_service.py": 947,
   "app/services/desktop_config_service.py": 797,
   "app/services/goal_intent_service.py": 1468,
   "app/services/interactive_explainer_service.py": 1563,
