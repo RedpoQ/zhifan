@@ -746,6 +746,35 @@ function isNotesCode(reason: unknown, code: string): boolean {
   return reason instanceof NotesApiError && reason.code === code
 }
 
+/**
+ * 全局导航范围的选择规范化：带目标/资料/线程/提交或选段时 `scope` 让位给
+ * 显式选择；纯全局范围保留 `scope`。预览、发送与界面作用域校验共用这一条。
+ */
+export function normalizeAgentContextSelection(
+  selection: AgentContextSelection,
+): AgentContextSelection {
+  if (selection.scope !== 'global') return selection
+  const explicit = Boolean(
+    selection.goalId ||
+      selection.documentId ||
+      selection.learningUnitId ||
+      selection.studyThreadId ||
+      selection.submissionRef ||
+      selection.selection,
+  )
+  if (!explicit) return selection
+  const next = { ...selection }
+  delete next.scope
+  return next
+}
+
+/** 作用域身份只取规范化后的目标/资料/线程/引用，不把瞬态选段本身算进去。 */
+export function normalizedSelectionScopeKey(
+  selection: AgentContextSelection,
+): string {
+  return selectionScopeKey(normalizeAgentContextSelection(selection))
+}
+
 export function createAgentSessionStore(): AgentSessionStore {
   const listeners = new Set<() => void>()
   const draftListeners = new Set<(text: string) => void>()
@@ -896,23 +925,6 @@ export function createAgentSessionStore(): AgentSessionStore {
     } else {
       remember(releasedSelection)
     }
-  }
-
-  /** 全局导航范围的选择规范化：带目标/资料/线程时 `scope` 让位给显式选择。 */
-  function normalizeSelection(selection: AgentContextSelection): AgentContextSelection {
-    if (selection.scope !== 'global') return selection
-    const explicit = Boolean(
-      selection.goalId ||
-        selection.documentId ||
-        selection.learningUnitId ||
-        selection.studyThreadId ||
-        selection.submissionRef ||
-        selection.selection,
-    )
-    if (!explicit) return selection
-    const next = { ...selection }
-    delete next.scope
-    return next
   }
 
   function discard(): void {
@@ -1204,7 +1216,7 @@ export function createAgentSessionStore(): AgentSessionStore {
   }
 
   async function runPreview(rawSelection: AgentContextSelection): Promise<void> {
-    const selection = normalizeSelection(rawSelection)
+    const selection = normalizeAgentContextSelection(rawSelection)
     previewAbort?.abort()
     const controller = new AbortController()
     previewAbort = controller
@@ -2008,12 +2020,15 @@ export function createAgentSessionStore(): AgentSessionStore {
       }
       const trimmed = input.trim()
       if (!trimmed) return { ok: false, message: '请输入要问教练的话。' }
-      const base = stripReadingSelection(state.context.selection)
-      const ticket = { generation, scope: selectionScopeKey(base) }
-      await runPreview({ ...base, selection })
+      const base = normalizeAgentContextSelection(stripReadingSelection(state.context.selection))
+      const expected = normalizeAgentContextSelection({ ...base, selection })
+      const ticket = { generation, scope: selectionScopeKey(expected) }
+      await runPreview(expected)
       const sameBase =
         generation === ticket.generation &&
-        selectionScopeKey(stripReadingSelection(state.context.selection)) === ticket.scope
+        selectionScopeKey(
+          normalizeAgentContextSelection(stripReadingSelection(state.context.selection)),
+        ) === ticket.scope
       if (
         !sameBase ||
         !sameReadingSelection(state.context.selection.selection, selection)

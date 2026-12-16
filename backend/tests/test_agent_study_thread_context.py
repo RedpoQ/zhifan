@@ -1009,6 +1009,79 @@ def test_old_selection_preview_stamp_is_refused_after_switching_thread(
     assert _nothing_written(store)
 
 
+def test_selection_from_another_thread_is_refused_by_thread_binding_not_stamp_ids(
+    tmp_path: Path, owner: _ThreadOwner
+) -> None:
+    """A bound thread checks the selection against its own source, not top-level ids."""
+
+    owner.add(_bundle(thread_id="thr-1", conversation_id="conv-thread-1"))
+    owner.add(
+        _bundle(
+            thread_id="thr-2",
+            revision=7,
+            conversation_id="conv-thread-2",
+            source={
+                "documentId": "doc-2",
+                "learningUnitId": "unit-2",
+                "chunkId": "chunk-2",
+                "contentRevisionId": "rev-1",
+            },
+        )
+    )
+    db_path = _db(tmp_path)
+    runtime = FakeRuntime()
+    _services, store, _clock = _wire(db_path=db_path, runtime=runtime)
+    client = _client()
+    selection = {
+        "selectionDocumentId": "doc-1",
+        "selectionLearningUnitId": "unit-1",
+        "selectionContentRevisionId": "rev-1",
+        "selectionBlockId": "b1",
+        "selectionCharStart": 0,
+        "selectionCharEnd": 4,
+        "selectionQuote": "MAT-",
+    }
+    preview = client.get(
+        "/api/agent/learning-context",
+        params={"studyThreadId": "thr-1", **selection},
+    )
+    assert preview.status_code == 200, preview.text
+    preview_body = preview.json()
+    assert preview_body["selection"]["quote"] == "MAT-"
+
+    context = {
+        key: value
+        for key, value in preview_body["stamp"].items()
+        if key not in {"documentId", "learningUnitId", "contentRevisionId"}
+    }
+    context["studyThreadId"] = "thr-2"
+    context["selection"] = {
+        "documentId": "doc-1",
+        "learningUnitId": "unit-1",
+        "contentRevisionId": "rev-1",
+        "blockId": "b1",
+        "charStart": 0,
+        "charEnd": 4,
+        "quote": "MAT-",
+    }
+    switched = client.post(
+        "/api/agent/runs",
+        json={
+            "input": "这里什么意思？",
+            "context": context,
+        },
+    )
+    assert switched.status_code == 409, switched.text
+    detail = switched.json()["detail"]
+    assert detail["code"] == "REVISION_CONFLICT"
+    assert detail["mismatchedFields"] == [
+        "selection.documentId",
+        "selection.learningUnitId",
+    ]
+    assert runtime.start_requests == []
+    assert _nothing_written(store)
+
+
 def test_same_value_float_revision_is_refused_on_a_run(
     tmp_path: Path, owner: _ThreadOwner
 ) -> None:

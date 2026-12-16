@@ -32,7 +32,11 @@ import type { TabRendererProps } from '../../registry'
 import { isReadingAdapter, type ReadingAdapter } from './reading-adapter'
 import { getLearningUnits } from '@/lib/api'
 import type { LearningUnitResponse, ReadingResponse } from '@/lib/api-types'
-import { agentSession, type AgentContextSelection } from '@/lib/agent/session-store'
+import {
+  agentSession,
+  normalizedSelectionScopeKey,
+  type AgentContextSelection,
+} from '@/lib/agent/session-store'
 import { useAgentSession } from '@/lib/agent/use-agent-session'
 import {
   isSelectionCurrent,
@@ -53,6 +57,7 @@ export function ReadingView(props: TabRendererProps) {
 
 type SelectionPanelOutcome =
   | Exclude<ReadingSelectionOutcome, { status: 'selected' }>
+  | { status: 'stale' }
   | {
       status: 'selected'
       selection: ReadingSelectionPayload
@@ -66,14 +71,11 @@ type PendingConfirm = {
   previewId: number
 }
 
-function selectionScopeKey(selection: AgentContextSelection): string {
-  return JSON.stringify([
-    selection.goalId ?? null,
-    selection.documentId ?? null,
-    selection.learningUnitId ?? null,
-    selection.studyThreadId ?? null,
-    selection.scope ?? null,
-  ])
+function selectionScopeKey(
+  context: AgentContextSelection,
+  selection: ReadingSelectionPayload,
+): string {
+  return normalizedSelectionScopeKey({ ...context, selection })
 }
 
 function selectionDescriptorKey(selection: ReadingSelectionPayload): string {
@@ -92,7 +94,6 @@ function ReadingContent({ adapter }: { adapter: ReadingAdapter }) {
   const model = adapter.readingModel
   const snapshot = useSyncExternalStore(model.subscribe, model.getSnapshot, model.getSnapshot)
   const agentContext = useAgentSession().context.selection
-  const scopeKey = selectionScopeKey(agentContext)
   const activeReading = snapshot.status === 'ready' ? snapshot.reading : null
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const restoredRef = useRef(false)
@@ -106,18 +107,22 @@ function ReadingContent({ adapter }: { adapter: ReadingAdapter }) {
   const [selectionQuestion, setSelectionQuestion] = useState('这里什么意思？')
   const [pendingConfirm, setPendingConfirm] = useState<PendingConfirm | null>(null)
   const [selectionError, setSelectionError] = useState<string | null>(null)
+  const currentScopeKey =
+    selectionOutcome.status === 'selected'
+      ? selectionScopeKey(agentContext, selectionOutcome.selection)
+      : null
   const currentSelection =
     selectionOutcome.status === 'selected' &&
-    selectionOutcome.scopeKey === scopeKey &&
+    selectionOutcome.scopeKey === currentScopeKey &&
     isSelectionCurrent(selectionOutcome.selection, activeReading)
       ? selectionOutcome
       : null
   const activeSelection = currentSelection?.selection ?? null
-  const staleSelection = selectionOutcome.status === 'selected' && currentSelection === null
+  const staleSelection = selectionOutcome.status === 'stale'
   const selectionSending =
     pendingConfirm !== null &&
     currentSelection !== null &&
-    pendingConfirm.scopeKey === scopeKey &&
+    pendingConfirm.scopeKey === currentSelection.scopeKey &&
     pendingConfirm.previewId === currentSelection.previewId &&
     pendingConfirm.selectionKey === selectionDescriptorKey(currentSelection.selection)
   /**
@@ -149,6 +154,7 @@ function ReadingContent({ adapter }: { adapter: ReadingAdapter }) {
   const cancelSelection = useCallback(() => {
     confirmTicketRef.current += 1
     pendingSelectionRef.current = null
+    selectionSendingRef.current = false
     setPendingConfirm(null)
     setSelectionOutcome({ status: 'none' })
     setSelectionError(null)
@@ -163,12 +169,15 @@ function ReadingContent({ adapter }: { adapter: ReadingAdapter }) {
       const outcome = readReadingSelection(scrollRef.current, activeReading)
       if (outcome.status === 'selected') {
         previewSeqRef.current += 1
+        confirmTicketRef.current += 1
         pendingSelectionRef.current = null
+        selectionSendingRef.current = false
+        setPendingConfirm(null)
         setSelectionError(null)
         setSelectionOutcome({
           status: 'selected',
           selection: outcome.selection,
-          scopeKey,
+          scopeKey: selectionScopeKey(agentContext, outcome.selection),
           previewId: previewSeqRef.current,
         })
         return
@@ -197,15 +206,20 @@ function ReadingContent({ adapter }: { adapter: ReadingAdapter }) {
       document.removeEventListener('mouseup', onPointerUp)
       document.removeEventListener('keyup', onKeyUp)
     }
-  }, [snapshot.status, activeReading, scopeKey, cancelSelection])
+  }, [snapshot.status, activeReading, agentContext, cancelSelection])
 
   // 资料、修订或绑定线程/范围变了：旧选区预览不能再确认，在途确认也作废。
+  // 一次性预览一旦失效就转成 stale 提示，切回原作用域也不会复活。
   useEffect(() => {
     if (selectionOutcome.status !== 'selected' || currentSelection !== null) return
     confirmTicketRef.current += 1
+    pendingSelectionRef.current = null
+    selectionSendingRef.current = false
+    setPendingConfirm(null)
+    setSelectionOutcome({ status: 'stale' })
     agentSession.invalidateSelectionPreview(selectionOutcome.selection)
     window.getSelection()?.removeAllRanges()
-  }, [selectionOutcome, currentSelection, scopeKey, activeReading])
+  }, [selectionOutcome, currentSelection, activeReading, agentContext])
 
   useEffect(
     () => () => {
@@ -222,16 +236,32 @@ function ReadingContent({ adapter }: { adapter: ReadingAdapter }) {
     const current = currentSelection
     if (!current || selectionSending) return
     const ticket = ++confirmTicketRef.current
-    pendingSelectionRef.current = current.selection
-    setPendingConfirm({
-      scopeKey,
+    const pending: PendingConfirm = {
+      scopeKey: current.scopeKey,
       previewId: current.previewId,
       selectionKey: selectionDescriptorKey(current.selection),
-    })
+    }
+    pendingSelectionRef.current = current.selection
+    selectionSendingRef.current = true
+    setPendingConfirm(pending)
     setSelectionError(null)
     const result = await agentSession.askSelection(current.selection, selectionQuestion)
-    if (confirmTicketRef.current !== ticket) return
+    if (confirmTicketRef.current !== ticket) {
+      if (pendingSelectionRef.current === current.selection) {
+        pendingSelectionRef.current = null
+      }
+      setPendingConfirm((previous) =>
+        previous &&
+        previous.scopeKey === pending.scopeKey &&
+        previous.previewId === pending.previewId &&
+        previous.selectionKey === pending.selectionKey
+          ? null
+          : previous,
+      )
+      return
+    }
     pendingSelectionRef.current = null
+    selectionSendingRef.current = false
     setPendingConfirm(null)
     if (!result.ok) {
       setSelectionError(result.message)

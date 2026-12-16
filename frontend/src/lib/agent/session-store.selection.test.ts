@@ -186,6 +186,37 @@ describe('reading selection -> agent run context (#831)', () => {
     expect(createRun).not.toHaveBeenCalled()
   })
 
+  it('confirms a selection from global scope without treating normalization as a switch', async () => {
+    getLearningContext.mockImplementation((input) =>
+      input.selection
+        ? Promise.resolve(previewWithSelection())
+        : Promise.resolve(contextPreview('global-ctx')),
+    )
+    createRun.mockResolvedValue(runView())
+    const store = createAgentSessionStore()
+    await store.enterGlobalScope()
+    expect(store.getSnapshot().context.selection.scope).toBe('global')
+
+    const result = await store.askSelection(SELECTION, '这里什么意思？')
+
+    expect(result).toEqual({ ok: true })
+    expect(createRun).toHaveBeenCalledTimes(1)
+    const input = createRun.mock.calls[0]![0]
+    expect(input.input).toBe('这里什么意思？')
+    expect(input.context).toMatchObject({ selection: SELECTION })
+    expect(getLearningContext).toHaveBeenLastCalledWith(
+      expect.objectContaining({ selection: SELECTION }),
+      expect.any(AbortSignal),
+    )
+    expect(getLearningContext).not.toHaveBeenLastCalledWith(
+      expect.objectContaining({ selection: SELECTION, scope: 'global' }),
+      expect.any(AbortSignal),
+    )
+    const state = store.getSnapshot()
+    expect(state.context.stale).toBe(false)
+    expect(state.context.selection.selection).toBeUndefined()
+  })
+
   it('does not send an empty question', async () => {
     const store = createAgentSessionStore()
 
@@ -220,6 +251,28 @@ describe('stale preview invalidation (#832)', () => {
     createRun.mockResolvedValue(runView())
     expect(await store.send('下一个问题')).toBe(true)
     expect(createRun.mock.calls[0]![0].context).toBeUndefined()
+  })
+
+  it('after a failed selection, re-preview and switching back never restore the old passage', async () => {
+    getLearningContext.mockImplementation((input) =>
+      input.selection
+        ? Promise.resolve(previewWithSelection())
+        : Promise.resolve(contextPreview(String(input.goalId ?? 'plain'))),
+    )
+    createRun.mockRejectedValueOnce(new Error('网络中断'))
+    const store = createAgentSessionStore()
+
+    const failed = await store.askSelection(SELECTION, '这里什么意思？')
+    expect(failed.ok).toBe(false)
+    expect(store.getSnapshot().context.selection.selection).toBeUndefined()
+
+    await store.setContext({ goalId: 'goal_1', documentId: null, learningUnitId: null })
+    expect(store.getSnapshot().context.selection.selection).toBeUndefined()
+    await store.setContext({ goalId: null, documentId: null, learningUnitId: null })
+    const afterSwitchBack = store.getSnapshot()
+    expect(afterSwitchBack.context.selection.selection).toBeUndefined()
+    expect(afterSwitchBack.context.preview?.selection ?? null).toBeNull()
+    expect(createRun).toHaveBeenCalledTimes(1)
   })
 
   it('drops a refused selection so the next ordinary message does not carry it', async () => {

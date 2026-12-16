@@ -23,9 +23,13 @@ vi.mock('@/lib/clients/documents', () => ({ askDocument: vi.fn() }))
 vi.mock('@/lib/agent/use-agent-session', () => ({
   useAgentSession: () => ({ context: { selection: agentState.selection } }),
 }))
-vi.mock('@/lib/agent/session-store', () => ({
-  agentSession: { askSelection: vi.fn(), invalidateSelectionPreview: vi.fn() },
-}))
+vi.mock('@/lib/agent/session-store', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/agent/session-store')>()
+  return {
+    ...actual,
+    agentSession: { askSelection: vi.fn(), invalidateSelectionPreview: vi.fn() },
+  }
+})
 
 const askSelection = vi.mocked(agentSession.askSelection)
 const invalidateSelectionPreview = vi.mocked(agentSession.invalidateSelectionPreview)
@@ -356,6 +360,93 @@ describe('选区预览过期与切换（#832）', () => {
       '新的问法',
     )
     await waitFor(() => expect(screen.queryByTestId('reading-selection-preview')).toBeNull())
+  })
+
+  it('切走再切回不复活一次性预览，也不卡在发送中；新选段恢复按钮与 Escape', async () => {
+    const oldConfirm = deferred<AskResult>()
+    askSelection.mockImplementationOnce(() => oldConfirm.promise)
+    const { rerender } = await renderReadingWithRerender()
+    selectQuote(document)
+    await screen.findByTestId('reading-selection-preview')
+    fireEvent.change(screen.getByTestId('reading-selection-question'), {
+      target: { value: '切走再回来还问这个' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: '确认并问教练' }))
+    await waitFor(() => expect(askSelection).toHaveBeenCalledTimes(1))
+    expect(screen.getByRole('button', { name: '发送中…' })).toBeDisabled()
+
+    agentState.selection = {
+      goalId: null,
+      documentId: null,
+      learningUnitId: null,
+      studyThreadId: 'th_2',
+    }
+    rerender()
+    expect(await screen.findByTestId('reading-selection-notice')).toHaveTextContent(
+      '旧选区预览已失效',
+    )
+    expect(screen.queryByTestId('reading-selection-preview')).toBeNull()
+
+    agentState.selection = { goalId: null, documentId: null, learningUnitId: null }
+    rerender()
+    expect(screen.queryByTestId('reading-selection-preview')).toBeNull()
+    expect(screen.getByTestId('reading-selection-notice')).toHaveTextContent(
+      '旧选区预览已失效',
+    )
+
+    await act(async () => {
+      oldConfirm.resolve({ ok: false, message: '旧错误' })
+    })
+    expect(screen.queryByTestId('reading-selection-error')).toBeNull()
+    expect(screen.queryByTestId('reading-selection-preview')).toBeNull()
+
+    selectQuote(document)
+    expect(await screen.findByTestId('reading-selection-preview')).toBeInTheDocument()
+    expect(screen.getByTestId('reading-selection-question')).toHaveValue(
+      '切走再回来还问这个',
+    )
+    const confirmButton = screen.getByRole('button', { name: '确认并问教练' })
+    expect(confirmButton).toBeEnabled()
+    expect(screen.getByRole('button', { name: '取消' })).toBeEnabled()
+
+    fireEvent.keyUp(document, { key: 'Escape' })
+    await waitFor(() =>
+      expect(screen.queryByTestId('reading-selection-preview')).toBeNull(),
+    )
+  })
+
+  it('全局范围确认选段时作用域规范化不误失效，仍正常发送', async () => {
+    agentState.selection = {
+      goalId: null,
+      documentId: null,
+      learningUnitId: null,
+      scope: 'global',
+    }
+    const pending = deferred<AskResult>()
+    askSelection.mockImplementationOnce(() => pending.promise)
+    const { rerender } = await renderReadingWithRerender()
+    selectQuote(document)
+    await screen.findByTestId('reading-selection-preview')
+    fireEvent.change(screen.getByTestId('reading-selection-question'), {
+      target: { value: '全局范围里问这一段' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: '确认并问教练' }))
+    await waitFor(() => expect(askSelection).toHaveBeenCalledTimes(1))
+
+    // Ask stores normalize global+selection by dropping `scope` while in flight.
+    agentState.selection = { goalId: null, documentId: null, learningUnitId: null }
+    rerender()
+
+    expect(screen.queryByTestId('reading-selection-notice')).toBeNull()
+    expect(screen.getByRole('button', { name: '发送中…' })).toBeDisabled()
+    expect(invalidateSelectionPreview).not.toHaveBeenCalled()
+
+    await act(async () => {
+      pending.resolve({ ok: true })
+    })
+    await waitFor(() =>
+      expect(screen.queryByTestId('reading-selection-preview')).toBeNull(),
+    )
   })
 
   it('取消、失败后重试可继续，未发送的问法草稿不丢', async () => {

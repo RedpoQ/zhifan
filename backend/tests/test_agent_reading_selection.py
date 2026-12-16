@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 from fastapi import FastAPI
@@ -11,7 +12,7 @@ from app.api import agent as agent_api
 from app.services import document_reading
 from app.services.agent import learning_context, prompt as agent_prompt, wiring
 from app.services.agent.fake_runtime import FakeRuntime
-from app.services.agent.runtime_adapter import RuntimeStartRequest
+from app.services.agent.runtime_adapter import RUN_STATE_ORDER, RuntimeStartRequest
 from app.services.document_ingestion import ingest_parsed_document
 from app.services.document_parsers import parse_markdown
 from app.services.learning_unit_service import (
@@ -588,7 +589,7 @@ def test_preview_then_revision_change_refuses_send_and_never_reaches_runtime(
 ) -> None:
     db_path, doc_id, unit_id, reading = _ingest(tmp_path)
     runtime = FakeRuntime()
-    _wire(db_path, runtime)
+    _services, store, _clock = _wire(db_path, runtime)
     client = _client()
     params, block, _ = _query(db_path, doc_id, unit_id, reading)
     preview = client.get("/api/agent/learning-context", params=params)
@@ -621,6 +622,7 @@ def test_preview_then_revision_change_refuses_send_and_never_reaches_runtime(
         lambda *args, **kwargs: revised,
     )
 
+    before = checkpointed_bytes(db_path)
     rejected = client.post(
         "/api/agent/runs",
         json={
@@ -632,10 +634,104 @@ def test_preview_then_revision_change_refuses_send_and_never_reaches_runtime(
     assert rejected.status_code == 409
     assert rejected.json()["detail"]["code"] == "STALE_CONTEXT"
     assert runtime.start_requests == []
+    assert store.list_runs_in_states(frozenset(RUN_STATE_ORDER)) == []
+    assert store._conversations == {}
+    assert checkpointed_bytes(db_path) == before
 
     stale_preview = client.get("/api/agent/learning-context", params=params)
     assert stale_preview.status_code == 409
     assert stale_preview.json()["detail"]["code"] == "STALE_CONTEXT"
+    assert runtime.start_requests == []
+    assert store.list_runs_in_states(frozenset(RUN_STATE_ORDER)) == []
+    assert store._conversations == {}
+    assert checkpointed_bytes(db_path) == before
+
+
+def test_failed_selection_repreview_and_switch_back_do_not_revive_old_passage(
+    tmp_path: Path, monkeypatch
+) -> None:
+    db_path, doc_id, unit_id, reading = _ingest(tmp_path)
+    runtime = FakeRuntime()
+    _services, store, _clock = _wire(db_path, runtime)
+    client = _client()
+    params_old, block, _ = _query(db_path, doc_id, unit_id, reading)
+    old_preview = client.get("/api/agent/learning-context", params=params_old)
+    assert old_preview.status_code == 200
+    old_body = old_preview.json()
+    old_selection = old_body["selection"]
+    old_descriptor = {
+        "documentId": old_selection["documentId"],
+        "learningUnitId": old_selection["learningUnitId"],
+        "contentRevisionId": old_selection["contentRevisionId"],
+        "blockId": old_selection["blockId"],
+        "charStart": old_selection["charStart"],
+        "charEnd": old_selection["charEnd"],
+        "quote": old_selection["quote"],
+    }
+    old_quote = old_descriptor["quote"]
+
+    new_quote = "完全改写的新判断"
+    revised_text = block["text"].replace(old_quote, new_quote)
+    revised = {
+        **reading,
+        "contentRevisionId": "rev_revised",
+        "blocks": [{**block, "text": revised_text}],
+    }
+    monkeypatch.setattr(
+        document_reading,
+        "read_learning_unit",
+        lambda *args, **kwargs: revised,
+    )
+    before = checkpointed_bytes(db_path)
+    rejected = client.post(
+        "/api/agent/runs",
+        json={
+            "input": "这里什么意思？",
+            "runtimeKind": "fake",
+            "context": {"selection": old_descriptor, **old_body["stamp"]},
+        },
+    )
+    assert rejected.status_code == 409
+    assert rejected.json()["detail"]["code"] == "STALE_CONTEXT"
+    assert runtime.start_requests == []
+    assert store.list_runs_in_states(frozenset(RUN_STATE_ORDER)) == []
+    assert store._conversations == {}
+    assert checkpointed_bytes(db_path) == before
+
+    old_repreview = client.get("/api/agent/learning-context", params=params_old)
+    assert old_repreview.status_code == 409
+    assert old_repreview.json()["detail"]["code"] == "STALE_CONTEXT"
+    assert old_quote not in old_repreview.text
+
+    new_start = revised_text.index(new_quote)
+    fresh = client.get(
+        "/api/agent/learning-context",
+        params={
+            **params_old,
+            "selectionContentRevisionId": "rev_revised",
+            "selectionCharStart": new_start,
+            "selectionCharEnd": new_start + len(new_quote),
+            "selectionQuote": new_quote,
+        },
+    )
+    assert fresh.status_code == 200
+    fresh_body = fresh.json()
+    assert fresh_body["selection"]["quote"] == new_quote
+    assert fresh_body["stamp"]["selectionRevisionId"] == "rev_revised"
+    assert old_quote not in json.dumps(fresh_body, ensure_ascii=False)
+
+    plain = client.get(
+        "/api/agent/learning-context",
+        params={"documentId": doc_id, "learningUnitId": unit_id},
+    )
+    assert plain.status_code == 200
+    plain_body = plain.json()
+    assert plain_body["selection"] is None
+    assert old_quote not in json.dumps(plain_body, ensure_ascii=False)
+    assert runtime.start_requests == []
+    assert store.list_runs_in_states(frozenset(RUN_STATE_ORDER)) == []
+    assert store._conversations == {}
+    assert checkpointed_bytes(db_path) == before
 
 
 
