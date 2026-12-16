@@ -230,6 +230,79 @@ describe('MarkdownText', () => {
     expect(formulas[2].querySelector('sub')?.textContent).toBe('1')
   })
 
+  it('treats ungrouped superscript and subscript arguments as a single TeX token', () => {
+    const cases: {
+      source: string
+      tag: 'sup' | 'sub'
+      script: string
+      text: string
+    }[] = [
+      { source: 'x^12', tag: 'sup', script: '1', text: 'x12' },
+      { source: 'x_12', tag: 'sub', script: '1', text: 'x12' },
+      { source: 'x^1 2', tag: 'sup', script: '1', text: 'x12' },
+      { source: 'x_1 2', tag: 'sub', script: '1', text: 'x12' },
+      { source: 'x^{12}', tag: 'sup', script: '12', text: 'x12' },
+      { source: 'x_{12}', tag: 'sub', script: '12', text: 'x12' },
+      { source: 'x^ab', tag: 'sup', script: 'a', text: 'xab' },
+      { source: 'x_ab', tag: 'sub', script: 'a', text: 'xab' },
+      { source: 'x^{ab}', tag: 'sup', script: 'ab', text: 'xab' },
+      { source: 'x^\\alpha', tag: 'sup', script: 'α', text: 'xα' },
+      { source: 'x_\\pi', tag: 'sub', script: 'π', text: 'xπ' },
+      { source: 'x^\\frac{1}{2}', tag: 'sup', script: '12', text: 'x12' },
+      { source: 'x^\\sqrt{2}', tag: 'sup', script: '√2', text: 'x√2' },
+      { source: '\\sqrt{x^12}', tag: 'sup', script: '1', text: '√x12' },
+      { source: '\\sqrt[3]{x_12}', tag: 'sub', script: '1', text: '3√x12' },
+      { source: 'x^{\\sqrt{y_12}}', tag: 'sub', script: '1', text: 'x√y12' },
+    ]
+
+    for (const item of cases) {
+      const { unmount } = render(<MarkdownText text={`$${item.source}$`} />)
+      const formula = screen.getByTestId('math-inline')
+      expect(formula).toHaveAttribute('data-math-source', item.source)
+      expect(formula.textContent).toBe(item.text)
+      expect(formula.querySelector(item.tag)?.textContent).toBe(item.script)
+      unmount()
+    }
+  })
+
+  it('keeps currency and code verbatim around single-token script sources', () => {
+    const { container, rerender } = render(
+      <MarkdownText text={'价格 $12.50，两本 $25.00；跨度 $5-$10。'} />,
+    )
+    expect(container.textContent).toBe('价格 $12.50，两本 $25.00；跨度 $5-$10。')
+    expect(screen.queryByTestId('math-inline')).not.toBeInTheDocument()
+
+    rerender(<MarkdownText text={'行内 `$x^12$` 与 $x^12$'} />)
+    expect(screen.getByText('$x^12$').tagName).toBe('CODE')
+    const formulas = screen.getAllByTestId('math-inline')
+    expect(formulas).toHaveLength(1)
+    expect(formulas[0]).toHaveAttribute('data-math-source', 'x^12')
+    expect(formulas[0].querySelector('sup')?.textContent).toBe('1')
+
+    rerender(<MarkdownText text={'```latex\n$x_12$\n```'} />)
+    expect(screen.getByTestId('markdown-code-block').textContent).toBe('$x_12$')
+    expect(screen.queryByTestId('math-inline')).not.toBeInTheDocument()
+  })
+
+  it('falls back to the complete raw formula when a script argument is unsupported or malformed', () => {
+    const raws = [
+      '$x^\\unknown 2$',
+      '$x^{12$',
+      '$\\sqrt{x^12$',
+      '$x^2 + \\begin{matrix}1\\end{matrix}$',
+    ]
+
+    for (const raw of raws) {
+      const text = `前文 ${raw} 后文`
+      const { container, unmount } = render(<MarkdownText text={text} />)
+      expect(container.textContent).toBe(text)
+      expect(
+        container.querySelector('[data-testid="math-inline"], [data-testid="math-block"]'),
+      ).toBeNull()
+      unmount()
+    }
+  })
+
   it('renders the committed mixed sample without HTML injection or network requests', () => {
     const fetchMock = vi.fn()
     vi.stubGlobal('fetch', fetchMock)

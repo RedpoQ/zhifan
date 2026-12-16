@@ -332,13 +332,31 @@ class MathParser {
   private parseScriptArgument(): MathNode {
     if (this.atEnd()) throw new Error('missing script argument')
     const char = this.source[this.position]
-    if (char === '}' || char === ']' || char === '&') throw new Error('missing script argument')
+    if (char === '}' || char === ']' || char === '&' || char === '^' || char === '_') {
+      throw new Error('missing script argument')
+    }
     if (char === '{') {
       const body = this.parseArgument()
       return body
     }
     if (char === '\\') return this.parseCommand()
-    return this.parseCharacterAtom()
+    return this.parseSingleScriptCharacter()
+  }
+
+  private parseSingleScriptCharacter(): MathNode {
+    const char = this.source[this.position]
+    if (char === undefined) throw new Error('missing script argument')
+    this.position += 1
+    if (DIGIT.test(char)) return { kind: 'number', text: char }
+    if (ASCII_LETTER.test(char) || GREEK_CHAR.test(char)) return { kind: 'identifier', text: char }
+    return this.parseSymbolCharacter(char)
+  }
+
+  private parseSymbolCharacter(char: string): MathNode {
+    if (char === "'") return { kind: 'symbol', text: '′' }
+    if (char === '-') return { kind: 'symbol', text: '−' }
+    if (ASCII_SYMBOLS.has(char)) return { kind: 'symbol', text: char }
+    return { kind: 'upright', text: char }
   }
 
   private parseArgument(): MathNode {
@@ -398,10 +416,7 @@ class MathParser {
       return { kind: 'identifier', text: char }
     }
     this.position += 1
-    if (char === "'") return { kind: 'symbol', text: '′' }
-    if (char === '-') return { kind: 'symbol', text: '−' }
-    if (ASCII_SYMBOLS.has(char)) return { kind: 'symbol', text: char }
-    return { kind: 'upright', text: char }
+    return this.parseSymbolCharacter(char)
   }
 
   private isDigitAt(index: number): boolean {
