@@ -38,10 +38,27 @@ def test_offline_restore_drill_passes_all_l1_and_l2_checks(tmp_path: Path) -> No
         "snapshot_ledger_row_not_inside_own_artifact",
         "document_file_path_not_rewritten_across_roots",
     }
-    assert boundaries["document_file_path_not_rewritten_across_roots"]["observed"] is True
+    cross_root = boundaries["document_file_path_not_rewritten_across_roots"]
+    assert cross_root["observed"] is True
+    assert cross_root["readStatusWithSourcePresent"] == "RESOLVED"
+    assert cross_root["readStatusWithSourceRootIsolated"] == "UNLOCATABLE"
     l2 = report["scenarios"][-1]
-    assert l2["evidence"]["manifestFiles"]
-    assert l2["evidence"]["reopened"]["fsrsReviews"][0]["rating"] == 3
+    evidence = l2["evidence"]
+    assert evidence["manifestFiles"]
+    assert evidence["reopened"]["fsrsReviews"][0]["rating"] == 3
+    assert evidence["fileIntegrity"]["manifestFilesMatched"] is True
+    assert evidence["fileIntegrity"]["targetAttachmentMatchesSourceAndManifest"] is True
+    assert evidence["sourceAvailability"]["readStatusWithSourcePresent"] == "RESOLVED"
+    assert evidence["sourceAvailability"]["resolvedPathInsideSourceRoot"] is True
+    assert evidence["independentRead"]["sourceRootPresentDuringRead"] is False
+    assert evidence["independentRead"]["readStatusWithSourceRootIsolated"] == "UNLOCATABLE"
+    assert evidence["independentRead"]["blocksWithSourceRootIsolated"] == 0
+    assert evidence["independentRead"]["readableFromTargetRoot"] is False
+    check_names = [check["name"] for check in l2["checks"]]
+    assert any(
+        "isolated reports UNLOCATABLE, not readable" in name for name in check_names
+    )
+    assert "reopened destination reads the same learning unit body" not in check_names
     assert report["elapsedSeconds"] >= 0
     assert report["notRun"]
     assert not any(evidence_root.iterdir()), "temporary drill workdirs must be removed"
@@ -79,6 +96,26 @@ def test_drill_cli_writes_report_and_returns_zero(tmp_path: Path) -> None:
 def test_drill_refuses_a_data_named_evidence_root(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="disposable log directory"):
         drill.run_drill(evidence_root=tmp_path / "data")
+
+
+def test_drill_report_keeps_cross_root_limitation_out_of_readable_pass(
+    tmp_path: Path,
+) -> None:
+    report = drill.run_drill(evidence_root=tmp_path / "evidence")
+    l2 = report["scenarios"][-1]
+    independent = l2["evidence"]["independentRead"]
+
+    assert independent["readStatusWithSourceRootIsolated"] == "UNLOCATABLE"
+    assert independent["readableFromTargetRoot"] is False
+    assert independent["sourceRootPresentDuringRead"] is False
+    assert "not counted as readable PASS" in independent["note"]
+    isolated_check = next(
+        check
+        for check in l2["checks"]
+        if "isolated reports UNLOCATABLE, not readable" in check["name"]
+    )
+    assert isolated_check["status"] == "PASS"
+    assert "status=UNLOCATABLE" in isolated_check["detail"]
 
 
 def test_snapshot_ignores_lock_file_and_sees_restore_residue(tmp_path: Path) -> None:

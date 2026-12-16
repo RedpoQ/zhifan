@@ -54,7 +54,9 @@ bash scripts/verify.sh changed --base <base>
 
 演练通过 [`backend/scripts/backup_cli.py`](../backend/scripts/backup_cli.py) 的离线命令执行 `inventory → backup → inspect → verify → restore`，把隔离源库恢复到另一个全新的临时根，并重新读取：
 
-- 资料与附件：文档目录、原始文件、`metadata.json`、`pages.jsonl`、`chunks.jsonl`、合成附件与错误导出文件按清单逐项散列比对；重开能读取同一学习单元正文。
+- 资料与附件（文件完整性）：文档目录、原始文件、`metadata.json`、`pages.jsonl`、`chunks.jsonl`、合成附件与错误导出文件按清单逐项散列比对；源根被隔离时目标附件仍可从目标根读取且散列与源文件、清单一致。
+- 旧源可用：原源根存在时，对恢复库执行 `document_reading.read_learning_unit` 返回 `RESOLVED`，且解析到的文件路径仍在源根内；这只证明旧源可用，不证明目标根可独立读取。
+- 独立读取：演练把本场景创建的源根目录临时改名隔离（用 `try/finally` 保证改名复原，并复核源根快照不变），再对恢复库执行同一读取：实际返回 `UNLOCATABLE` 且 `blocks` 为空。该结果作为已知能力限制单独报告，**不**计为可读 PASS。
 - 笔记：最新正文与修订号恢复，列表读取数量一致。
 - 作答历史：`recall_service.list_history` 返回同一作答记录。
 - 复习历史与排期：历史 `review_tasks` 与 FSRS 卡片、评分历史恢复。
@@ -72,7 +74,7 @@ bash scripts/verify.sh changed --base <base>
 
 - 默认排除项不进入备份，也不可恢复：API key、`secrets.json`、`.env`、`agent-providers`、日志、临时文件、SQLite 瞬态边车；这些项在产物和目标根中都缺失。
 - 快照自己的 `backups` 账本行在复制数据库之后才写入源库，因此不在该快照产物内；恢复出的数据库回到备份前账本计数。
-- `documents.file_path` 仍是源根的绝对路径，跨根恢复不重写该列；原根仍存在时重开读取正常，删除或搬走原根后需要另行处理路径。这属于 #713 尚未裁决的跨根能力边界，本票不修改生产实现。
+- `documents.file_path` 仍是源根的绝对路径，跨根恢复不重写该列。原根存在时对恢复库的重开读取会沿该绝对路径读取源根文件，只说明旧源可用；把演练创建的源根临时改名隔离后，同一读取返回 `UNLOCATABLE`。目标文件本身（含合成附件）完整且散列与清单一致，但当前实现无法在缺少源根时定位恢复出的内容；演练把这一限制与文件完整性、旧源可用分开报告，不把 `UNLOCATABLE` 计为可读 PASS。这属于 #713 尚未裁决的跨根能力边界，本票不修改生产实现。
 - 源库中指向数据根之外的 `documents.file_path` 会被记入清单 `consistency.foreignPaths` 且 `consistent=false`，但当前离线备份仍会发布、恢复仍会接受该路径，演练把它记录为边界而非安全保证。
 - 应用内在线恢复接口仍然显式禁用；本演练不调用、不放行。
 - 只在 Linux 隔离临时目录用 CLI 与服务演练；真实 Windows 换机、真实桌面窗口重开、真实用户数据的换机流程为 `NOT RUN`。

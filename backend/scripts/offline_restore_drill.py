@@ -1085,12 +1085,28 @@ def _l2_cli_cross_root_restore(workdir: Path) -> dict[str, Any]:
         documents == source_documents and len(documents) == 1,
         f"documents={len(documents)}",
     )
+    with database.readonly_connection(dest_db) as conn:
+        restored_path = str(
+            conn.execute(
+                "SELECT file_path FROM documents WHERE id = ?",
+                (ids["documentId"],),
+            ).fetchone()[0]
+        )
+    path_points_to_source = Path(restored_path).resolve() == ids["sourceFile"].resolve()
+    path_inside_source_root = Path(restored_path).resolve().is_relative_to(source.resolve())
     _check(
         checks,
-        "reopened destination reads the same learning unit body",
+        "restored source file path still names the original absolute path",
+        path_points_to_source,
+        f"restoredPath={restored_path}",
+    )
+    _check(
+        checks,
+        "destination read resolves while original source root is present (reads through source path)",
         reopened_destination_reading == reopened_source_reading
-        and reopened_destination_reading.get("status") == "RESOLVED",
-        f"status={reopened_destination_reading.get('status')} blocks={len(reopened_destination_reading.get('blocks', []))}",
+        and reopened_destination_reading.get("status") == "RESOLVED"
+        and path_inside_source_root,
+        f"status={reopened_destination_reading.get('status')} resolvedPath={restored_path}",
     )
     note = note_service.get_note(ids["noteId"], db_path=dest_db)
     notes = note_service.list_notes(db_path=dest_db)
@@ -1129,35 +1145,114 @@ def _l2_cli_cross_root_restore(workdir: Path) -> dict[str, Any]:
         and reviews[0].get("attempt_id") == ids["attemptId"],
         f"reviews={len(reviews)}",
     )
-    with database.readonly_connection(dest_db) as conn:
-        restored_path = str(
-            conn.execute(
-                "SELECT file_path FROM documents WHERE id = ?",
-                (ids["documentId"],),
-            ).fetchone()[0]
+    attachment_relative = Path(ids["attachmentPath"]).resolve().relative_to(source.resolve())
+    source_attachment_sha256 = _sha256_file(ids["attachmentPath"])
+    isolated_source = case / "source-isolated-for-read"
+    source.rename(isolated_source)
+    try:
+        source_present_during_isolated_read = source.exists()
+        target_attachment = destination / attachment_relative
+        target_attachment_sha256 = (
+            _sha256_file(target_attachment) if target_attachment.is_file() else None
         )
-    path_points_to_source = Path(restored_path).resolve() == ids["sourceFile"].resolve()
+        independent_reading = document_reading.read_learning_unit(
+            ids["documentId"], ids["learningUnitId"], db_path=dest_db
+        )
+    finally:
+        isolated_source.rename(source)
+    source_after_isolation_cycle = _snapshot(source)
+    independent_status = independent_reading.get("status")
+    independent_blocks = independent_reading.get("blocks", [])
+    target_attachment_manifest_sha256 = archived.get(attachment_relative.as_posix())
+    attachment_matches = (
+        target_attachment_sha256 is not None
+        and target_attachment_sha256 == source_attachment_sha256
+        and target_attachment_sha256 == target_attachment_manifest_sha256
+    )
     _check(
         checks,
-        "restored source file path still names the original absolute path",
-        path_points_to_source,
-        f"restoredPath={restored_path}",
+        "source root was absent during isolated read and restored afterwards",
+        source_present_during_isolated_read is False
+        and source.is_dir()
+        and not isolated_source.exists()
+        and source_after_isolation_cycle == source_after_backup,
+        f"presentDuringRead={source_present_during_isolated_read} restored={source.is_dir()}",
+    )
+    _check(
+        checks,
+        "target attachment reads from destination root and matches source and manifest hashes",
+        attachment_matches,
+        f"targetSha256={target_attachment_sha256} sourceSha256={source_attachment_sha256}",
+    )
+    _check(
+        checks,
+        "destination read with original source root isolated reports UNLOCATABLE, not readable",
+        independent_status == "UNLOCATABLE"
+        and independent_blocks == []
+        and independent_reading.get("status") != "RESOLVED",
+        f"status={independent_status} blocks={len(independent_blocks)}",
     )
     boundaries.append(
         {
             "id": "document_file_path_not_rewritten_across_roots",
-            "observed": path_points_to_source,
+            "observed": path_points_to_source and independent_status == "UNLOCATABLE",
             "detail": (
                 "Offline restore to a different root copies documents and sidecars, but does "
-                "not rewrite documents.file_path. Reopening with the original root present "
-                "works; deleting or moving the original path would break source reads until "
-                "the path is updated. This is the known cross-root limitation."
+                "not rewrite documents.file_path. With the original source root present, a "
+                "read against the restored database resolves by reading the source root "
+                "absolute path, so it is evidence of old-source availability only, not of "
+                "target readability. With the drill-created source root temporarily renamed "
+                "away, read_learning_unit reports UNLOCATABLE and no blocks; this is the "
+                "known cross-root limitation and is counted as a limitation, not a readable "
+                "PASS. Target files themselves remain intact and hash-verified at the "
+                "destination root."
             ),
             "restoredPath": restored_path,
             "sourcePath": str(ids["sourceFile"]),
             "destinationRoot": str(destination),
+            "readStatusWithSourcePresent": reopened_destination_reading.get("status"),
+            "readStatusWithSourceRootIsolated": independent_status,
         }
     )
+    file_integrity = {
+        "manifestFilesMatched": (
+            {
+                key: value
+                for key, value in destination_snapshot["files"].items()
+                if not key.startswith("index/")
+            }
+            == archived
+        ),
+        "targetAttachmentRelativePath": attachment_relative.as_posix(),
+        "targetAttachmentSha256": target_attachment_sha256,
+        "sourceAttachmentSha256": source_attachment_sha256,
+        "manifestAttachmentSha256": target_attachment_manifest_sha256,
+        "targetAttachmentMatchesSourceAndManifest": attachment_matches,
+    }
+    source_availability = {
+        "sourceRoot": str(source),
+        "readStatusWithSourcePresent": reopened_destination_reading.get("status"),
+        "blocksWithSourcePresent": len(reopened_destination_reading.get("blocks", [])),
+        "resolvedPath": restored_path,
+        "resolvedPathInsideSourceRoot": path_inside_source_root,
+        "note": (
+            "Reads with the original source root present resolve through the source "
+            "absolute path; this proves old-source availability, not target readability."
+        ),
+    }
+    independent_read = {
+        "sourceRootPresentDuringRead": source_present_during_isolated_read,
+        "readStatusWithSourceRootIsolated": independent_status,
+        "blocksWithSourceRootIsolated": len(independent_blocks),
+        "limitations": independent_reading.get("limitations", []),
+        "readableFromTargetRoot": independent_status == "RESOLVED",
+        "note": (
+            "With the drill-created source root temporarily renamed and restored in a "
+            "finally block, the restored database reports UNLOCATABLE because "
+            "documents.file_path still names the source root. UNLOCATABLE is not counted "
+            "as readable PASS."
+        ),
+    }
     return _scenario(
         "l2_cli_cross_root_restore",
         checks,
@@ -1175,6 +1270,9 @@ def _l2_cli_cross_root_restore(workdir: Path) -> dict[str, Any]:
                 "reviewTasks": [task.id for task in tasks],
                 "fsrsReviews": reviews,
             },
+            "fileIntegrity": file_integrity,
+            "sourceAvailability": source_availability,
+            "independentRead": independent_read,
         },
         boundaries,
     )
