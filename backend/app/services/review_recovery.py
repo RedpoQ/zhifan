@@ -140,6 +140,29 @@ def unit_review_state(
     return UnitReviewState(False, True, can_read, reason)
 
 
+DueSlotDisposition = Literal[
+    "current", "retained_same_content", "recoverable", "skip"
+]
+
+
+def classify_due_slot(
+    conn: sqlite3.Connection,
+    target: fsrs_card_service.ReviewTarget,
+    unit_current: bool,
+    comparison_cache: ComparisonCache | None = None,
+) -> DueSlotDisposition:
+    """The daily queue's single rule for one ranked due slot."""
+    if target.kind != fsrs_card_service.TARGET_UNIT or unit_current:
+        return "current"
+    state = unit_review_state(
+        conn, str(target.learning_unit_id),
+        comparison_cache=comparison_cache, resolve_readability=False,
+    )
+    if state.view_only:
+        return "recoverable"
+    return "retained_same_content" if state.answerable else "skip"
+
+
 def unit_revision_is_equivalent(
     conn: sqlite3.Connection, learning_unit_id: str
 ) -> bool:

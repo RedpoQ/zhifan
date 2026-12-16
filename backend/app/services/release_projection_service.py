@@ -23,6 +23,7 @@ from app.services.review_recovery import (
     ComparisonCache,
     RecoverableReview,
     RecoveryReason as RecoveryReason,
+    classify_due_slot,
     read_due_review_card as read_due_review_card,
     read_recoverable_review_card as read_recoverable_review_card,
     read_today_reviews as read_today_reviews,
@@ -658,21 +659,14 @@ def select_today_reviews_in_connection(
     recoverable_slots: list[tuple[str, str, str, str]] = []
     slots = _ranked_due_slots(conn, current=current, reviewed=reviewed)
     for priority, due_at, card_id, card, target, coverage, unit_current in slots:
-        material_state: ReviewMaterialState = "current"
-        if target.kind == fsrs_card_service.TARGET_UNIT and not unit_current:
-            unit_id = str(target.learning_unit_id)
-            state = unit_review_state(
-                conn, unit_id, comparison_cache=comparison_cache,
-                resolve_readability=False,
-            )
-            if not state.answerable and not state.view_only:
-                continue
-            if state.view_only:
-                recoverable_slots.append(
-                    (due_at, card_id, unit_id, str(card["unit_title"] or ""))
-                )
-                continue
-            material_state = "retained_same_content"
+        material_state = classify_due_slot(
+            conn, target, unit_current, comparison_cache)
+        if material_state == "recoverable":
+            recoverable_slots.append((due_at, card_id, str(target.learning_unit_id),
+                                      str(card["unit_title"] or "")))
+            continue
+        if material_state == "skip":
+            continue
         ranked.append((priority, due_at, card_id, DueReview(
             card_id=card_id, target_kind=target.kind,
             learning_unit_id=target.learning_unit_id,
@@ -699,6 +693,23 @@ def select_today_reviews_in_connection(
 
 
 _select_today_reviews = select_today_reviews_in_connection
+
+
+def read_oldest_due_at(*, db_path: Path | str | None = None,
+                       now: datetime | None = None) -> datetime | None:
+    """Oldest due instant over today's answerable due set, before the daily cap."""
+    current = (datetime.now(UTC) if now is None else now).astimezone(UTC)
+    with readonly_connection(db_path) as conn:
+        conn.execute("BEGIN")
+        reviewed = reviewed_targets_today(conn, current)
+        slots = _ranked_due_slots(conn, current=current, reviewed=reviewed)
+        cache: ComparisonCache = {}
+        due = [
+            _attempt_time(slot[1]) for slot in slots
+            if classify_due_slot(conn, slot[4], slot[6], cache)
+            in ("current", "retained_same_content")
+        ]
+    return min(due, default=None)
 
 
 def review_card_eligible_in_connection(
