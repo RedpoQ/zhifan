@@ -1,3 +1,9 @@
+from .answer_review_repository import (
+    get_answer_attempt_derived_state,
+    get_answer_attempt_review_by_key,
+    insert_answer_attempt_review,
+    list_answer_attempt_reviews,
+)
 from .database import (
     connection,
     ensure_storage_dirs,
@@ -13,6 +19,7 @@ from .repositories import (
     delete_questions_by_learning_unit,
     find_review_task_for_weakness,
     find_weakness_item_for_question,
+    get_answer_attempt,
     get_answer_attempt_idempotency,
     get_document,
     get_latest_review_validation_feedback,
@@ -51,12 +58,17 @@ from .repositories import (
 )
 
 __all__ = [
+    "get_answer_attempt_derived_state",
+    "get_answer_attempt_review_by_key",
+    "insert_answer_attempt_review",
+    "list_answer_attempt_reviews",
     "connection",
     "delete_learning_units_by_document",
     "delete_questions_by_learning_unit",
     "ensure_storage_dirs",
     "find_review_task_for_weakness",
     "find_weakness_item_for_question",
+    "get_answer_attempt",
     "get_answer_attempt_idempotency",
     "get_connection",
     "get_default_data_dir",

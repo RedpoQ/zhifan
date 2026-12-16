@@ -36,6 +36,11 @@ from app.models.question_delivery import (
     is_self_contained_text_judgment,
     require_learner_text_contract,
 )
+from app.services.answer_review_service import (
+    append_attempt_review as append_attempt_review,
+    attempt_review_projection_in_connection as attempt_review_projection_in_connection,
+    get_attempt_review_projection as get_attempt_review_projection,
+)
 from app.services.closed_choice_text import (
     NO_CLOSED_OPTION_SET,
     abstains_by_name,
@@ -188,7 +193,6 @@ def _judge_answer(
             error_reason="用户表示不知道或未作答。",
             evaluation={"interactionMode": "text", "matchedAnswers": []},
         )
-
     if user == standard:
         return JudgmentResult(
             result="correct",
@@ -201,13 +205,11 @@ def _judge_answer(
                 "matchRatio": 1.0,
             },
         )
-
     key_phrases = [
         s.strip()
         for s in re.split(r"[，。；、\n]+", standard)
         if len(s.strip()) > 3
     ]
-
     if not key_phrases:
         if short_standard_is_judgeable:
             return JudgmentResult(
@@ -227,7 +229,6 @@ def _judge_answer(
             error_reason="无法基于当前标准答案进行有效判定。",
             evaluation={"interactionMode": "text", "matchedAnswers": []},
         )
-
     matched = []
     unmatched = []
     for phrase in key_phrases:
@@ -244,7 +245,6 @@ def _judge_answer(
         "expectedAnswers": key_phrases,
         "matchRatio": match_ratio,
     }
-
     if match_ratio >= 0.5:
         return JudgmentResult("correct", [], "", evaluation)
 
