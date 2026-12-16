@@ -38,6 +38,7 @@ from app.services.agent.fake_runtime import FakeRuntime
 from app.services.agent.runtime_adapter import RUN_STATE_ORDER, FinishReason, RuntimeOutcome
 from app.storage.database import init_database
 from tests.agent_support import default_profile, make_services
+from tests.support.database_bytes import checkpointed_bytes
 
 CONVERSATION_ID = "conv-thread-1"
 
@@ -826,8 +827,10 @@ def test_run_refuses_a_foreign_conversation_before_writing(
     tmp_path: Path, owner: _ThreadOwner
 ) -> None:
     owner.add(_bundle())
-    services, store, _clock = _wire(db_path=_db(tmp_path))
+    db_path = _db(tmp_path)
+    services, store, _clock = _wire(db_path=db_path)
     foreign = services.conversations.create(title="别的对话")
+    before = checkpointed_bytes(db_path)
     client = _client()
 
     response = client.post(
@@ -852,17 +855,20 @@ def test_run_refuses_a_foreign_conversation_before_writing(
     assert detail["mismatchedFields"] == ["conversationId"]
     assert store.list_runs_in_states(frozenset(RUN_STATE_ORDER)) == []
     assert services.conversations.list_messages(foreign.id).to_wire()["messages"] == []
+    assert checkpointed_bytes(db_path) == before
 
 
 def test_scope_mismatch_on_a_run_creates_nothing(
     tmp_path: Path, owner: _ThreadOwner
 ) -> None:
     owner.add(_bundle())
-    _services, store, _clock = _wire(db_path=_db(tmp_path))
+    db_path = _db(tmp_path)
+    _services, store, _clock = _wire(db_path=db_path)
     client = _client()
     preview = client.get(
         "/api/agent/learning-context", params={"studyThreadId": "thr-1"}
     ).json()
+    before = checkpointed_bytes(db_path)
 
     response = client.post(
         "/api/agent/runs",
@@ -882,6 +888,7 @@ def test_scope_mismatch_on_a_run_creates_nothing(
     assert response.status_code == 409, response.text
     assert response.json()["detail"]["code"] == "REVISION_CONFLICT"
     assert _nothing_written(store)
+    assert checkpointed_bytes(db_path) == before
 
 
 def test_forward_note_drift_on_a_run_sends_the_latest_note(
@@ -931,6 +938,7 @@ def test_stale_preview_on_a_run_creates_nothing(
         "/api/agent/learning-context", params={"studyThreadId": "thr-1"}
     ).json()["stamp"]
     stamp["threadRevision"] = int(stamp["threadRevision"]) + 1
+    before = checkpointed_bytes(db_path)
 
     response = client.post(
         "/api/agent/runs",
@@ -944,6 +952,7 @@ def test_stale_preview_on_a_run_creates_nothing(
     services = wiring.peek_services()
     assert services is not None
     assert services.store.list_runs_in_states(frozenset(RUN_STATE_ORDER)) == []
+    assert checkpointed_bytes(db_path) == before
 
 
 def test_old_selection_preview_stamp_is_refused_after_switching_thread(
@@ -981,6 +990,7 @@ def test_old_selection_preview_stamp_is_refused_after_switching_thread(
     assert preview.status_code == 200, preview.text
     preview_body = preview.json()
     assert preview_body["selection"]["quote"] == "MAT-"
+    before = checkpointed_bytes(db_path)
 
     switched = client.post(
         "/api/agent/runs",
@@ -1007,6 +1017,7 @@ def test_old_selection_preview_stamp_is_refused_after_switching_thread(
     assert "documentId" in detail["mismatchedFields"]
     assert runtime.start_requests == []
     assert _nothing_written(store)
+    assert checkpointed_bytes(db_path) == before
 
 
 def test_selection_from_another_thread_is_refused_by_thread_binding_not_stamp_ids(
@@ -1048,6 +1059,7 @@ def test_selection_from_another_thread_is_refused_by_thread_binding_not_stamp_id
     assert preview.status_code == 200, preview.text
     preview_body = preview.json()
     assert preview_body["selection"]["quote"] == "MAT-"
+    before = checkpointed_bytes(db_path)
 
     context = {
         key: value
@@ -1080,6 +1092,7 @@ def test_selection_from_another_thread_is_refused_by_thread_binding_not_stamp_id
     ]
     assert runtime.start_requests == []
     assert _nothing_written(store)
+    assert checkpointed_bytes(db_path) == before
 
 
 def test_same_value_float_revision_is_refused_on_a_run(
@@ -1096,6 +1109,7 @@ def test_same_value_float_revision_is_refused_on_a_run(
     ).json()["stamp"]
     stamp["noteRevision"] = 1.0
     stamp["threadRevision"] = 3.0
+    before = checkpointed_bytes(db_path)
 
     response = client.post(
         "/api/agent/runs",
@@ -1110,6 +1124,7 @@ def test_same_value_float_revision_is_refused_on_a_run(
     services = wiring.peek_services()
     assert services is not None
     assert services.store.list_runs_in_states(frozenset(RUN_STATE_ORDER)) == []
+    assert checkpointed_bytes(db_path) == before
 
 
 def test_run_without_thread_revision_is_a_validation_error(

@@ -801,6 +801,8 @@ export function createAgentSessionStore(): AgentSessionStore {
   let previewAbort: AbortController | null = null
   /** 预览代次：新的选择/解绑都 +1，迟到的预览不得写回旧选择。 */
   let previewTicket = 0
+  /** 一次性选段预览之前的作用域（保留 `scope: 'global'`），清理时只回滚本次选段。 */
+  let selectionPreviewBase: AgentContextSelection | null = null
   /**
    * 丢弃代次：`detach('panel-closed')` 与 `reset()` 会 +1，之后任何在途
    * `createRun` 的结果都不得生效（W-1：关闭面板不留下没有 owner 的 tracker）。
@@ -962,15 +964,19 @@ export function createAgentSessionStore(): AgentSessionStore {
    */
   async function releaseAttemptedSelection(
     selection: ReadingSelectionRequest,
+    baseOverride?: AgentContextSelection,
   ): Promise<void> {
     const ownsSelection = sameReadingSelection(state.context.selection.selection, selection)
     const ownsPreview = selectionPreviewMatches(state.context.preview?.selection, selection)
     if (!ownsSelection && !ownsPreview) return
-    const base = stripReadingSelection(state.context.selection)
+    const base = stripReadingSelection(
+      baseOverride ?? selectionPreviewBase ?? state.context.selection,
+    )
     if (hasPersistentContext(base)) {
       await runPreview(base)
       return
     }
+    selectionPreviewBase = null
     patch({
       context: {
         selection: base,
@@ -1221,8 +1227,16 @@ export function createAgentSessionStore(): AgentSessionStore {
     }
   }
 
-  async function runPreview(rawSelection: AgentContextSelection): Promise<void> {
+  async function runPreview(
+    rawSelection: AgentContextSelection,
+    baseForSelection?: AgentContextSelection,
+  ): Promise<void> {
     const selection = normalizeAgentContextSelection(rawSelection)
+    if (selection.selection) {
+      if (baseForSelection) selectionPreviewBase = stripReadingSelection(baseForSelection)
+    } else {
+      selectionPreviewBase = null
+    }
     previewAbort?.abort()
     const controller = new AbortController()
     previewAbort = controller
@@ -1347,7 +1361,13 @@ export function createAgentSessionStore(): AgentSessionStore {
     return payload
   }
 
-  async function sendRun(text: string): Promise<boolean> {
+  async function sendRun(
+    text: string,
+    selectionSettle?: {
+      selection: ReadingSelectionRequest
+      base: AgentContextSelection
+    },
+  ): Promise<boolean> {
     const input = text.trim()
     // 运行中不创建第二条 run：按钮已禁用，这里再挡一次程序化提交。
     // 例外只有一条：用户已经点过“停止”（`cancelRequested`）→ 输入立刻可用，不等取消
@@ -1404,7 +1424,13 @@ export function createAgentSessionStore(): AgentSessionStore {
       // 面板已关闭（或整仓重置）：结果一律丢弃，不创建 tracker（W-1）。
       if (ticket !== generation) return false
       patch({ conversationId: run.conversationId, blockedRunId: null })
-      if (state.context.selection.submissionRef || state.context.selection.selection) {
+      const ownsSettleSelection =
+        selectionSettle !== undefined &&
+        sameReadingSelection(state.context.selection.selection, selectionSettle.selection)
+      if (
+        !ownsSettleSelection &&
+        (state.context.selection.submissionRef || state.context.selection.selection)
+      ) {
         void runPreview({
           ...stripReadingSelection(state.context.selection),
           submissionRef: undefined,
@@ -1418,6 +1444,18 @@ export function createAgentSessionStore(): AgentSessionStore {
       // The user message is durable on the server; refresh so the transcript
       // shows it without a local echo that could drift from the stored rows.
       await refreshTranscript()
+      if (
+        selectionSettle &&
+        sameReadingSelection(
+          state.context.selection.selection,
+          selectionSettle.selection,
+        )
+      ) {
+        await runPreview({
+          ...stripReadingSelection(selectionSettle.base),
+          submissionRef: undefined,
+        })
+      }
       return true
     } catch (reason) {
       if (ticket !== generation) return false
@@ -2001,11 +2039,14 @@ export function createAgentSessionStore(): AgentSessionStore {
       previewTicket += 1
       previewAbort?.abort()
       previewAbort = null
-      const base = stripReadingSelection(state.context.selection)
+      const base = stripReadingSelection(
+        selectionPreviewBase ?? state.context.selection,
+      )
       if (hasPersistentContext(base)) {
         void runPreview(base)
         return
       }
+      selectionPreviewBase = null
       patch({
         context: {
           selection: base,
@@ -2026,10 +2067,11 @@ export function createAgentSessionStore(): AgentSessionStore {
       }
       const trimmed = input.trim()
       if (!trimmed) return { ok: false, message: '请输入要问教练的话。' }
-      const base = normalizeAgentContextSelection(stripReadingSelection(state.context.selection))
+      const priorBase = stripReadingSelection(state.context.selection)
+      const base = normalizeAgentContextSelection(priorBase)
       const expected = normalizeAgentContextSelection({ ...base, selection })
       const ticket = { generation, scope: selectionScopeKey(expected) }
-      await runPreview(expected)
+      await runPreview(expected, priorBase)
       const sameBase =
         generation === ticket.generation &&
         selectionScopeKey(
@@ -2039,7 +2081,7 @@ export function createAgentSessionStore(): AgentSessionStore {
         !sameBase ||
         !sameReadingSelection(state.context.selection.selection, selection)
       ) {
-        await releaseAttemptedSelection(selection)
+        await releaseAttemptedSelection(selection, priorBase)
         return {
           ok: false,
           message: '学习上下文或资料已经切换，这段选段没有发送；请重新选择后再确认。',
@@ -2047,18 +2089,18 @@ export function createAgentSessionStore(): AgentSessionStore {
       }
       if (state.context.error) {
         const message = state.context.error
-        await releaseAttemptedSelection(selection)
+        await releaseAttemptedSelection(selection, priorBase)
         return { ok: false, message }
       }
       if (!selectionPreviewMatches(state.context.preview?.selection, selection)) {
-        await releaseAttemptedSelection(selection)
+        await releaseAttemptedSelection(selection, priorBase)
         return { ok: false, message: '未能确认这段选段，请重新选择后再试。' }
       }
-      const accepted = await sendRun(trimmed)
+      const accepted = await sendRun(trimmed, { selection, base: priorBase })
       if (!accepted) {
         const message =
           state.error ?? state.context.error ?? '这次提问没有发送，请稍后再试。'
-        await releaseAttemptedSelection(selection)
+        await releaseAttemptedSelection(selection, priorBase)
         return { ok: false, message }
       }
       return { ok: true }

@@ -204,11 +204,11 @@ describe('reading selection -> agent run context (#831)', () => {
     const input = createRun.mock.calls[0]![0]
     expect(input.input).toBe('这里什么意思？')
     expect(input.context).toMatchObject({ selection: SELECTION })
-    expect(getLearningContext).toHaveBeenLastCalledWith(
+    expect(getLearningContext).toHaveBeenCalledWith(
       expect.objectContaining({ selection: SELECTION }),
       expect.any(AbortSignal),
     )
-    expect(getLearningContext).not.toHaveBeenLastCalledWith(
+    expect(getLearningContext).not.toHaveBeenCalledWith(
       expect.objectContaining({ selection: SELECTION, scope: 'global' }),
       expect.any(AbortSignal),
     )
@@ -403,5 +403,151 @@ describe('stale preview invalidation (#832)', () => {
     expect(state.context.selection.goalId).toBe('goal_2')
     expect(state.context.selection.selection).toBeUndefined()
     expect(state.context.preview?.selection ?? null).toBeNull()
+  })
+})
+
+describe('global scope selection recovery (#832)', () => {
+  function mockGlobalAwarePreview(): void {
+    getLearningContext.mockImplementation((input) => {
+      if (input.selection) return Promise.resolve(previewWithSelection())
+      if (input.scope === 'global') return Promise.resolve(contextPreview('global-ctx'))
+      if (input.goalId === 'goal_1') return Promise.resolve(contextPreview('ctx-goal-1'))
+      return Promise.resolve(contextPreview('plain'))
+    })
+  }
+
+  const completedRun = () =>
+    runView({ state: 'completed', finishReason: 'completed' })
+
+  async function expectNextSendCarriesGlobal(store: ReturnType<typeof createAgentSessionStore>) {
+    createRun.mockReset()
+    createRun.mockResolvedValueOnce(completedRun())
+    expect(await store.send('下一问')).toBe(true)
+    const input = createRun.mock.calls[0]![0]
+    expect(input.context).toMatchObject({
+      scope: 'global',
+      contextFingerprint: 'global-ctx',
+    })
+    expect(JSON.stringify(input.context)).not.toContain(SELECTION.quote)
+  }
+
+  it('keeps global scope and a valid preview after a confirmed selection succeeds', async () => {
+    createRun.mockReset()
+    mockGlobalAwarePreview()
+    createRun.mockResolvedValueOnce(completedRun())
+    const store = createAgentSessionStore()
+    await store.enterGlobalScope()
+    expect(store.getSnapshot().context.preview?.stamp.contextFingerprint).toBe(
+      'global-ctx',
+    )
+
+    const result = await store.askSelection(SELECTION, '这里什么意思？')
+
+    expect(result).toEqual({ ok: true })
+    const state = store.getSnapshot()
+    expect(state.context.selection.scope).toBe('global')
+    expect(state.context.selection.selection).toBeUndefined()
+    expect(state.context.preview?.stamp.contextFingerprint).toBe('global-ctx')
+    expect(state.context.preview?.selection ?? null).toBeNull()
+    expect(createRun.mock.calls[0]![0].context).toMatchObject({ selection: SELECTION })
+
+    await expectNextSendCarriesGlobal(store)
+  })
+
+  it.each([
+    [
+      '409 STALE_CONTEXT',
+      new AgentApiError('stale', 'STALE_CONTEXT', 409, null),
+    ],
+    [
+      '503 unavailable',
+      new AgentApiError('服务暂时不可用', 'SOURCE_UNAVAILABLE', 503, null),
+    ],
+    ['network failure', new Error('网络中断')],
+  ])(
+    'restores global scope and preview after %s so the next send still carries global',
+    async (_label, error) => {
+      createRun.mockReset()
+      mockGlobalAwarePreview()
+      createRun.mockRejectedValueOnce(error)
+      const store = createAgentSessionStore()
+      await store.enterGlobalScope()
+
+      const result = await store.askSelection(SELECTION, '这里什么意思？')
+
+      expect(result.ok).toBe(false)
+      expect(createRun).toHaveBeenCalledTimes(1)
+      const state = store.getSnapshot()
+      expect(state.context.selection.scope).toBe('global')
+      expect(state.context.selection.selection).toBeUndefined()
+      expect(state.context.preview?.stamp.contextFingerprint).toBe('global-ctx')
+      expect(state.context.preview?.selection ?? null).toBeNull()
+
+      await expectNextSendCarriesGlobal(store)
+    },
+  )
+
+  it('keeps local goal cleanup separate from global scope recovery', async () => {
+    createRun.mockReset()
+    mockGlobalAwarePreview()
+    const store = createAgentSessionStore()
+    await store.setContext({ goalId: 'goal_1', documentId: null, learningUnitId: null })
+    expect(store.getSnapshot().context.preview?.stamp.contextFingerprint).toBe(
+      'ctx-goal-1',
+    )
+    createRun.mockRejectedValueOnce(new Error('网络中断'))
+
+    const result = await store.askSelection(SELECTION, '这里什么意思？')
+
+    expect(result.ok).toBe(false)
+    const state = store.getSnapshot()
+    expect(state.context.selection.goalId).toBe('goal_1')
+    expect(state.context.selection.scope).toBeUndefined()
+    expect(state.context.selection.selection).toBeUndefined()
+    expect(state.context.preview?.stamp.contextFingerprint).toBe('ctx-goal-1')
+    expect(state.context.preview?.selection ?? null).toBeNull()
+
+    createRun.mockReset()
+    createRun.mockResolvedValueOnce(completedRun())
+    expect(await store.send('下一问')).toBe(true)
+    const input = createRun.mock.calls[0]![0]
+    expect(input.context).toMatchObject({
+      goalId: 'goal_1',
+      contextFingerprint: 'ctx-goal-1',
+    })
+    expect(JSON.stringify(input.context)).not.toContain(SELECTION.quote)
+    expect((input.context as Record<string, unknown>).scope).toBeUndefined()
+  })
+
+  it('does not drop global scope when an in-flight selection preview is cancelled', async () => {
+    createRun.mockReset()
+    const pendingSelection = deferred<LearningContextPreview>()
+    getLearningContext.mockImplementation((input) => {
+      if (input.selection) return pendingSelection.promise
+      return Promise.resolve(contextPreview('global-ctx'))
+    })
+    createRun.mockResolvedValue(completedRun())
+    const store = createAgentSessionStore()
+    await store.enterGlobalScope()
+
+    const asking = store.askSelection(SELECTION, '这里什么意思？')
+    await vi.waitFor(() => expect(getLearningContext).toHaveBeenCalledTimes(2))
+    expect(store.getSnapshot().context.selection.selection).toEqual(SELECTION)
+
+    store.invalidateSelectionPreview()
+    await vi.waitFor(() =>
+      expect(store.getSnapshot().context.preview?.stamp.contextFingerprint).toBe(
+        'global-ctx',
+      ),
+    )
+    pendingSelection.resolve(previewWithSelection())
+    await asking
+
+    const state = store.getSnapshot()
+    expect(state.context.selection.scope).toBe('global')
+    expect(state.context.selection.selection).toBeUndefined()
+    expect(state.context.preview?.stamp.contextFingerprint).toBe('global-ctx')
+    expect(createRun).not.toHaveBeenCalled()
+    await expectNextSendCarriesGlobal(store)
   })
 })
