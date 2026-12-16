@@ -1,5 +1,4 @@
 """Consistent backup and restore of the SQLite database plus its file resources.
-
 Contract: `docs/ARCHITECTURE_CONTRACT.md` §6, implementation plan §5.6. Creation,
 listing and inspection live here; the restore entry point is implemented in
 `app/services/backup_restore_service.py` (owner of the write path) and reached
@@ -22,36 +21,31 @@ contract's "staging → atomic rename → then commit the row, cleaning the arti
   the previous database and directories back before re-raising, including when there
   was nothing there before (`existedBefore` in `ROLLBACK.json`).
 
-The snapshot covers `FILE_RESOURCE_DIRS` only, and a symlink or Windows junction
-inside them is **refused rather than followed** — following one would copy a foreign
-file into the backup; each refused entry is named in the manifest (`rejectedLinks`)
-instead of disappearing. `consistent` describes the captured snapshot as a whole
-(row↔directory set, every original file present, every path inside it captured);
-`verified` is false whenever any problem was found, so a caller cannot mistake "the
-manifest hashes match" for "this snapshot is usable". A restore is
-refused when the snapshot cannot be trusted as a whole — manifest or database hash
-mismatch, `integrity_check` not ok, `documentRowsMatchDirs` false (restoring would
-spread a row/directory mismatch), or a non-empty `PRAGMA foreign_key_check`
-(`BACKUP_FOREIGN_KEYS`: publishing a database that disagrees with itself would replace a
-working installation with a broken one). Creation refuses that mismatch as well
-(`BACKUP_INCONSISTENT`). An incomplete snapshot — a missing original file, or a path no
-captured directory covers — is reported through `verified: false` and `problems` and
-stays restorable: refusing it would lock a user out of the only backup they have.
+The snapshot covers `FILE_RESOURCE_DIRS` only; a symlink or Windows junction inside
+them is **refused rather than followed** and named in `rejectedLinks`. `consistent`
+describes the captured snapshot as a whole, and `verified` is false whenever any
+problem was found. A restore refuses any snapshot with a reported problem
+(`BACKUP_UNVERIFIED`) as well as one that cannot be trusted as a whole: manifest or
+database hash mismatch, `integrity_check` not ok, `documentRowsMatchDirs` false or a
+non-empty `PRAGMA foreign_key_check` (`BACKUP_FOREIGN_KEYS`). Creation refuses a
+row/directory mismatch too (`BACKUP_INCONSISTENT`); an incomplete snapshot (missing
+original file, uncovered path) is still created and only reported through
+`verified: false` and `problems`.
 
 Disk failures are domain errors: `ENOSPC`/`EDQUOT` becomes `BACKUP_NO_SPACE` (HTTP
-507) and any other filesystem `OSError` becomes `BACKUP_IO_ERROR`, so the API never
-answers a bare 500 without a code. Boundaries: no domain row is rewritten (no attempt,
-revision, sealed version or document identity); reads are read-only and never write,
-migrate or repair; nothing runs on a GET path. Known limits, stated plainly: a crash
-*between* the renames leaves a `.<ts>.restore-previous` directory behind, and the next
-restore refuses to run (`BACKUP_RESTORE_PENDING`) rather than guessing which half is
-current; that directory's `ROLLBACK.json` names exactly what to put back — one shape,
-built by `build_rollback_record`, so both restore paths act on each other's record and
-anything else is refused instead of interpreted. A restore refuses while a live
-writer holds the database (`BACKUP_WRITER_ACTIVE`) or another maintenance operation
-holds the data-root lock (`BACKUP_BUSY`); a writer that starts inside the swap window
-still loses its write, because the exclusion is an explicit lock, not a pause of the
-whole application.
+507) and any other filesystem `OSError` becomes `BACKUP_IO_ERROR`. Boundaries: no
+domain row is rewritten (no attempt, revision, sealed version or document identity);
+reads are read-only and never write, migrate or repair; nothing runs on a GET path.
+Known limits: a crash *between* the renames leaves a `.<ts>.restore-previous`
+directory behind, and the next restore refuses to run (`BACKUP_RESTORE_PENDING`)
+rather than guessing which half is current; that directory's `ROLLBACK.json` names
+exactly what to put back — one shape, built by `build_rollback_record`, so both
+restore paths act on each other's record and anything else is refused instead of
+interpreted. A restore refuses while a live writer holds the database
+(`BACKUP_WRITER_ACTIVE`) or another maintenance operation holds the data-root lock
+(`BACKUP_BUSY`). `app/storage/write_gate.py` keeps ordinary writes out of that window:
+a write that would overlap it is refused (`409 BACKUP_MAINTENANCE_ACTIVE`), or its
+post-swap connection is refused (`DATABASE_REPLACED`) — never success then lost.
 """
 
 from __future__ import annotations
@@ -72,10 +66,14 @@ from pathlib import Path
 from typing import Any
 
 from app.services import os_file_lock
-from app.storage import backup_repository as repo, database as storage_database
+from app.storage import (
+    backup_repository as repo,
+    database as storage_database,
+    write_gate,
+)
 from app.storage.database import connection, readonly_connection
 
-LOCK_FILENAME = ".zhifan-backup.lock"
+LOCK_FILENAME = write_gate.MAINTENANCE_LOCK_NAME
 
 FORMAT_VERSION = 1
 MANIFEST_NAME = "manifest.json"
@@ -408,9 +406,8 @@ def maintenance_lock(
 
     The online restore, the offline backup and the offline restore all take this
     one lock, so a second maintenance operation anywhere is refused with
-    ``BACKUP_BUSY`` while another process holds it. Inside the lock the database
-    is probed with an immediate write transaction; a live writer turns the
-    operation into ``BACKUP_WRITER_ACTIVE`` instead of copying under it.
+    ``BACKUP_BUSY``. Inside the lock the database is probed with an immediate
+    write transaction; a live writer turns it into ``BACKUP_WRITER_ACTIVE``.
     """
     data_root.mkdir(parents=True, exist_ok=True)
     lock_path = data_root / LOCK_FILENAME
@@ -424,29 +421,32 @@ def maintenance_lock(
     except OSError as exc:
         raise as_disk_error(exc, operation="acquire_lock") from exc
     try:
-        try:
-            writable = repo.probe_write_lock(db_path)
-        except sqlite3.DatabaseError as exc:
-            lowered = str(exc).lower()
-            if allow_corrupt_target and (
-                "not a database" in lowered or "malformed" in lowered or "corrupt" in lowered
-            ):
-                writable = True
-            else:
+        with write_gate.exclusive_maintenance(lock_path):
+            try:
+                writable = repo.probe_write_lock(db_path)
+            except sqlite3.DatabaseError as exc:
+                lowered = str(exc).lower()
+                if allow_corrupt_target and (
+                    "not a database" in lowered
+                    or "malformed" in lowered
+                    or "corrupt" in lowered
+                ):
+                    writable = True
+                else:
+                    raise BackupError(
+                        "BACKUP_INVALID",
+                        f"目标数据库无法打开或已损坏: {exc}",
+                        422,
+                        details={"dbPath": str(db_path)},
+                    ) from exc
+            if not writable:
                 raise BackupError(
-                    "BACKUP_INVALID",
-                    f"目标数据库无法打开或已损坏: {exc}",
-                    422,
+                    "BACKUP_WRITER_ACTIVE",
+                    "检测到写入进程仍在运行，请先停止全部写入进程后再执行离线备份或恢复。",
+                    409,
                     details={"dbPath": str(db_path)},
-                ) from exc
-        if not writable:
-            raise BackupError(
-                "BACKUP_WRITER_ACTIVE",
-                "检测到写入进程仍在运行，请先停止全部写入进程后再执行离线备份或恢复。",
-                409,
-                details={"dbPath": str(db_path)},
-            )
-        yield
+                )
+            yield
     finally:
         claim.release()
 

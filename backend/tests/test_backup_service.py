@@ -675,13 +675,14 @@ def test_a_missing_source_file_is_not_reported_as_verified(
         inspected["problems"]
     )
 
-    # An incomplete snapshot stays restorable: refusing it would lock a user
-    # out of the only backup they have, but the response never calls it verified.
-    restored = restore_backup(summary["snapshotId"], confirm=True, db_path=db_path)
-    assert restored["verified"] is False
+    before = _fingerprint_tree(data_root)
+    with pytest.raises(BackupError) as raised:
+        restore_backup(summary["snapshotId"], confirm=True, db_path=db_path)
+    assert (raised.value.code, raised.value.status) == ("BACKUP_UNVERIFIED", 422)
     assert {"code": "BACKUP_MISSING_SOURCE", "path": "documents/doc_1/source.pdf"} in (
-        restored["problems"]
+        raised.value.details["problems"]
     )
+    assert _fingerprint_tree(data_root) == before
     assert _document_ids(db_path) == ["doc_1"]
 
 
@@ -742,7 +743,7 @@ def test_an_artifact_whose_database_and_files_disagree_is_not_verified(
     hashes in sync is invisible to that check. The `sourceAnchor` recorded before
     the database snapshot is what catches it.
     """
-    db_path, _data_root = install
+    db_path, data_root = install
     summary = create_backup(db_path=db_path)
     artifact = Path(summary["artifactPath"])
     manifest_path = artifact / "manifest.json"
@@ -762,12 +763,19 @@ def test_an_artifact_whose_database_and_files_disagree_is_not_verified(
     assert inspected["verified"] is False
     assert {"code": "BACKUP_DRIFT", "path": target} in inspected["problems"]
 
+    before = _fingerprint_tree(data_root)
+    with pytest.raises(BackupError) as raised:
+        restore_backup(summary["snapshotId"], confirm=True, db_path=db_path)
+    assert (raised.value.code, raised.value.status) == ("BACKUP_UNVERIFIED", 422)
+    assert {"code": "BACKUP_DRIFT", "path": target} in raised.value.details["problems"]
+    assert _fingerprint_tree(data_root) == before
+
 
 def test_an_artifact_without_a_recorded_data_root_is_not_verified(
     install: tuple[Path, Path],
 ) -> None:
     """Without `dataRoot` the rows' absolute paths cannot be checked at all."""
-    db_path, _data_root = install
+    db_path, data_root = install
     summary = create_backup(db_path=db_path)
     manifest_path = Path(summary["artifactPath"]) / "manifest.json"
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -778,6 +786,13 @@ def test_an_artifact_without_a_recorded_data_root_is_not_verified(
 
     assert inspected["verified"] is False
     assert {"code": "BACKUP_UNKNOWN_DATA_ROOT"} in inspected["problems"]
+
+    before = _fingerprint_tree(data_root)
+    with pytest.raises(BackupError) as raised:
+        restore_backup(summary["snapshotId"], confirm=True, db_path=db_path)
+    assert (raised.value.code, raised.value.status) == ("BACKUP_UNVERIFIED", 422)
+    assert {"code": "BACKUP_UNKNOWN_DATA_ROOT"} in raised.value.details["problems"]
+    assert _fingerprint_tree(data_root) == before
 
 
 def test_a_snapshot_with_foreign_key_violations_is_refused_and_changes_nothing(

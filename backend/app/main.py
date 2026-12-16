@@ -20,6 +20,7 @@ from app.storage.database import (
     init_database,
 )
 from app.storage.history import SupersededScopeError
+from app.storage.write_gate import WriteRefused
 from app.version import get_version
 
 logger = logging.getLogger(__name__)
@@ -67,6 +68,17 @@ async def model_unavailable_handler(request, exc: ModelUnavailable):
     service supplies the facts, this handler supplies the transport.
     """
     return JSONResponse(status_code=503, content={"detail": exc.body()})
+
+
+@app.exception_handler(WriteRefused)
+async def write_refused_handler(_request, exc: WriteRefused):
+    """A write refused inside a restore window or after the database was replaced.
+
+    The gate lives in ``app/storage/write_gate.py`` and refuses before a statement
+    or commit can be answered with success, so every API route gets the same
+    code + message shape instead of a bare 500.
+    """
+    return JSONResponse(status_code=exc.status, content={"detail": exc.body()})
 
 
 app.include_router(api_router)

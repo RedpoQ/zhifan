@@ -9,9 +9,10 @@ Order of operations, and why:
 
 1. **Refuse before touching anything** — confirmation required, snapshot id valid,
    artifact verified (manifest shape, every hash, `integrity_check`,
-   documents↔directories, no foreign-key violations), schema versions known to this
-   program, no pending `.restore-previous-*` residue. Every refusal here leaves the
-   data root byte-for-byte unchanged.
+   documents↔directories, no foreign-key violations, and no reported problem at all:
+   an unverified snapshot is refused 422 `BACKUP_UNVERIFIED`), schema versions known
+   to this program, no pending `.restore-previous-*` residue. Every refusal here
+   leaves the data root byte-for-byte unchanged.
 2. **Take the shared maintenance lock** (`backup_service.maintenance_lock`): the data
    root is held exclusively for the swap and the database is probed with an immediate
    write transaction, so a running writer answers `BACKUP_WRITER_ACTIVE` (409) and a
@@ -323,6 +324,16 @@ def _restore(
             },
         )
     _require_compatible_versions(verified)
+    if not verified["verified"]:
+        raise BackupError(
+            "BACKUP_UNVERIFIED",
+            "备份未通过完整性核对，已拒绝恢复，当前数据未被改动。",
+            422,
+            details={
+                "problems": verified["problems"],
+                "problemCount": len(verified["problems"]),
+            },
+        )
 
     pending = _pending_restore(data_root)
     if pending:

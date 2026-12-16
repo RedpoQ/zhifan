@@ -97,7 +97,6 @@ def test_backup_replay_creates_a_new_snapshot_but_never_a_duplicate_row(
     assert len(ids) == len(set(ids))
 
 
-@pytest.mark.skip(reason="0.1 B2 disables restore; retained implementation tests await explicit re-enablement")
 def test_restoring_the_same_snapshot_twice_is_idempotent(tmp_path: Path) -> None:
     data_root = tmp_path / "data"
     db_path = data_root / "index" / "zhifan.sqlite3"
@@ -248,6 +247,13 @@ IDENTITY_TABLES = (
 
 def _seed_history(db_path: Path) -> dict[str, str]:
     """A small but real chain of old facts, created through the public services."""
+    data_root = db_path.parent.parent
+    for document_id in ("d1", "d2"):
+        document_dir = data_root / "documents" / document_id
+        document_dir.mkdir(parents=True, exist_ok=True)
+        (document_dir / "notes.md").write_text(
+            f"资料 {document_id} 原文，需要完整历史保存。", encoding="utf-8"
+        )
     objective_version = objective(db_path)
     goal_version = goal(db_path, objective_version)
     with database.get_connection(db_path) as conn:
@@ -310,7 +316,6 @@ def _seed_history(db_path: Path) -> dict[str, str]:
     }
 
 
-@pytest.mark.skip(reason="0.1 B2 disables restore; retained implementation tests await explicit re-enablement")
 def test_restore_preserves_old_identities_and_sealed_versions(goal_db: Path) -> None:
     data_root = goal_db.parent.parent
     identities = _seed_history(goal_db)
@@ -363,7 +368,6 @@ def test_restore_preserves_old_identities_and_sealed_versions(goal_db: Path) -> 
     assert not (data_root / "documents" / "d3").exists()
 
 
-@pytest.mark.skip(reason="0.1 B2 disables restore; retained implementation tests await explicit re-enablement")
 def test_restore_keeps_the_document_directory_set_equal_to_the_rows(goal_db: Path) -> None:
     """The cross-resource invariant a backup/restore must not break."""
     _seed_history(goal_db)
@@ -379,16 +383,11 @@ def test_restore_keeps_the_document_directory_set_equal_to_the_rows(goal_db: Pat
     manifest = json.loads(
         (Path(snapshot["artifactPath"]) / "manifest.json").read_text(encoding="utf-8")
     )
-    # The invariant this test is about: rows and directories agree, which is what
-    # lets a restore run at all. This fixture seeds document rows whose original
-    # file was never written, so the snapshot is honestly not `consistent` as a
-    # whole — that part is pinned in test_backup_service.py.
+    # The invariant this test is about: rows and directories agree, and every row's
+    # original file was captured, which is what lets a verified restore run at all.
     assert manifest["consistency"]["documentRowsMatchDirs"] is True
     assert manifest["consistency"]["missingDocumentDirs"] == []
     assert manifest["consistency"]["orphanDocumentDirs"] == []
-    assert manifest["consistency"]["consistent"] is False
-    assert manifest["consistency"]["missingSourceFiles"] == [
-        "documents/d1/notes.md",
-        "documents/d2/notes.md",
-    ]
+    assert manifest["consistency"]["consistent"] is True
+    assert manifest["consistency"]["missingSourceFiles"] == []
     assert backup_service.FORMAT_VERSION == manifest["formatVersion"]

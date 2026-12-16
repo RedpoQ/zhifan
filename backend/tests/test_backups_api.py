@@ -11,6 +11,8 @@ to keep merges small), so these tests go through the real `app.main:app`.
 from __future__ import annotations
 
 import errno
+import hashlib
+import json
 import shutil
 import sqlite3
 from pathlib import Path
@@ -267,3 +269,79 @@ def test_restore_while_a_writer_holds_the_database_is_refused(
     assert detail["code"] == "BACKUP_WRITER_ACTIVE"
     assert "写入进程" in detail["message"]
     assert source.read_bytes() == b"v2"
+
+
+def test_a_snapshot_missing_a_source_file_is_refused_and_changes_nothing(
+    client: tuple[TestClient, Path, Path],
+) -> None:
+    api, db_path, data_root = client
+    source = data_root / "documents" / "doc_1" / "source.pdf"
+    source.unlink()
+    snapshot_id = api.post("/api/backups").json()["snapshotId"]
+    source.write_bytes(b"live-again")
+    before = checkpointed_bytes(db_path)
+
+    response = api.post(f"/api/backups/{snapshot_id}/restore", json={"confirm": True})
+
+    assert response.status_code == 422, response.text
+    detail = response.json()["detail"]
+    assert detail["code"] == "BACKUP_UNVERIFIED"
+    assert {
+        "code": "BACKUP_MISSING_SOURCE",
+        "path": "documents/doc_1/source.pdf",
+    } in detail["details"]["problems"]
+    assert checkpointed_bytes(db_path) == before
+    assert source.read_bytes() == b"live-again"
+
+
+def test_a_drifted_artifact_is_refused_and_changes_nothing(
+    client: tuple[TestClient, Path, Path],
+) -> None:
+    api, db_path, data_root = client
+    snapshot_id = api.post("/api/backups").json()["snapshotId"]
+    artifact = data_root / "backups" / snapshot_id
+    manifest_path = artifact / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    target = "documents/doc_1/source.pdf"
+    payload = b"a-different-moment"
+    (artifact / target).write_bytes(payload)
+    for entry in manifest["files"]:
+        if entry["path"] == target:
+            entry["bytes"] = len(payload)
+            entry["sha256"] = hashlib.sha256(payload).hexdigest()
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    source = data_root / "documents" / "doc_1" / "source.pdf"
+    source.write_bytes(b"live-now")
+    before = checkpointed_bytes(db_path)
+
+    response = api.post(f"/api/backups/{snapshot_id}/restore", json={"confirm": True})
+
+    assert response.status_code == 422, response.text
+    detail = response.json()["detail"]
+    assert detail["code"] == "BACKUP_UNVERIFIED"
+    assert {"code": "BACKUP_DRIFT", "path": target} in detail["details"]["problems"]
+    assert checkpointed_bytes(db_path) == before
+    assert source.read_bytes() == b"live-now"
+
+
+def test_an_artifact_without_a_recorded_data_root_is_refused(
+    client: tuple[TestClient, Path, Path],
+) -> None:
+    api, db_path, data_root = client
+    snapshot_id = api.post("/api/backups").json()["snapshotId"]
+    manifest_path = data_root / "backups" / snapshot_id / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest.pop("dataRoot")
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    source = data_root / "documents" / "doc_1" / "source.pdf"
+    source.write_bytes(b"live-now")
+    before = checkpointed_bytes(db_path)
+
+    response = api.post(f"/api/backups/{snapshot_id}/restore", json={"confirm": True})
+
+    assert response.status_code == 422, response.text
+    detail = response.json()["detail"]
+    assert detail["code"] == "BACKUP_UNVERIFIED"
+    assert {"code": "BACKUP_UNKNOWN_DATA_ROOT"} in detail["details"]["problems"]
+    assert checkpointed_bytes(db_path) == before
+    assert source.read_bytes() == b"live-now"
