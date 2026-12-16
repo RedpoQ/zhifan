@@ -186,7 +186,6 @@ export class AgentRunTracker {
     const terminal = TERMINAL_RUN_STATES.has(run.state)
     let eventsComplete = this.snapshot.eventsComplete
     if (terminal) {
-      eventsComplete = false
       try {
         const tail = await this.drainEvents(epoch, TERMINAL_DRAIN_PAGES)
         if (epoch !== this.epoch) return
