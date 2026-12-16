@@ -86,7 +86,7 @@
 - **真实模型质量**：需要授权与凭据；不给 `VERIFIED`，只给样本与人工评分。
 - **无 OS 输入**：输入法、Tab 顺序、真实指针拖拽不在覆盖内。
 - **PDF/DOCX/PPTX 导入**：本轮只验证 Markdown。
-- **Linux 宿主**：缺少 GTK 4.14 / WebKitGTK 6.0，这条通道在 Linux 上 `BLOCKED`。
+- **Linux 宿主**：当前 Omarchy 已装 GTK4 4.24.2 / `webkitgtk-6.0` 2.54.3，`go tool mygo dev` 可开本机原生窗口并用 `mygo-automation` 做 `eval`/`screenshot`（见 [`../SKILL.md`](../SKILL.md) §4.3）；它只覆盖开发态窗口与视觉观测，不覆盖 Windows WebView2、发布路径或 OS 级输入。缺少 GTK4/`webkitgtk-6.0` 或显示服务时才标 `BLOCKED`，不降级成浏览器验证冒充桌面。
 
 ## 证据命名
 
