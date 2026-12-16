@@ -26,9 +26,11 @@ def _question_reply(prompt: str) -> str:
 class RecordingClient:
     def __init__(self, output: str) -> None:
         self.output = output
+        self.question = ""
         self.sent: dict = {}
 
     def answer_with_context(self, *, question: str, context: str, **kwargs) -> str:
+        self.question = question
         self.sent = json.loads(context)
         return self.output
 
@@ -106,6 +108,37 @@ def test_commentary_returns_attributed_text_and_rejects_blank_reply(monkeypatch)
     client.output = "  "
     with pytest.raises(LLMResponseError):
         study_thread_coaching.comment_on_response(**params)
+
+
+def test_commentary_prompt_allows_feedback_without_a_next_step_and_honors_stop(
+    monkeypatch,
+) -> None:
+    """#744: the direct commentary request is the behavior contract itself.
+
+    A review may stop at one verifiable point; it must not force the model to
+    append a follow-up question, and an explicit learner stop is respected. The
+    reply shape is plain prose, so a comment without any question or next step
+    must be accepted as-is.
+    """
+    client = RecordingClient("你把第二步的边界条件写成了严格大于；原文是大于等于。")
+    monkeypatch.setattr(
+        study_thread_coaching, "require_client", lambda **_kwargs: (client, "fixture")
+    )
+
+    body, provider = study_thread_coaching.comment_on_response(
+        prompt_body="比较 > 和 >= 的边界",
+        answer_text="第二步用严格大于即可。",
+        hint_used=False,
+    )
+
+    assert (body, provider) == (client.output, "fixture")
+    assert "给出一个下一步追问" not in client.question
+    assert "只指出一个" in client.question
+    assert "到这里结束" in client.question
+    assert "不强制" in client.question
+    assert "讲完就停" in client.question
+    assert "不要再安排下一步" in client.question
+    assert "不宣告掌握或通过" in client.question
 
 
 # 真实模型（opencode-go/deepseek-v4.1-flash，2026-12-04）会按自己的习惯返回
