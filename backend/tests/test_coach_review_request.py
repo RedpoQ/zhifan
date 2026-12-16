@@ -674,6 +674,7 @@ def test_openui_observation_of_an_open_discussion_question_is_not_judged_by_desi
         thread,
         bound=True,
         question_id=_open_discussion_question(db_path),
+        document=[{"id": "q1", "component": "shortAnswer", "props": {"prompt": "因果方向"}}],
     )
     submitted = _submit_card(
         db_path, artifact, answer={"kind": "short-answer", "text": "因为箭头指向乙。"}
@@ -705,7 +706,13 @@ def test_openui_observation_without_a_verdict_is_pending_judgement(
     db_path: Path, services, api: TestClient
 ) -> None:
     thread = _thread(db_path)
-    artifact = _artifact(db_path, services, thread, bound=False)
+    artifact = _artifact(
+        db_path,
+        services,
+        thread,
+        bound=False,
+        document=[{"id": "q1", "component": "shortAnswer", "props": {"prompt": "因果方向"}}],
+    )
     submitted = _submit_card(db_path, artifact, hint_used=True)
     observation_id = submitted["observation"]["id"]
 
@@ -897,7 +904,13 @@ def test_openui_observation_from_another_thread_is_refused(
 ) -> None:
     thread = _thread(db_path, key="coach-thread-a")
     other = _thread(db_path, key="coach-thread-b")
-    artifact = _artifact(db_path, services, thread, bound=False)
+    artifact = _artifact(
+        db_path,
+        services,
+        thread,
+        bound=False,
+        document=[{"id": "q1", "component": "shortAnswer", "props": {"prompt": "因果方向"}}],
+    )
     submitted = _submit_card(db_path, artifact)
 
     response = _review(
@@ -1236,7 +1249,13 @@ def test_ordinary_reference_requires_linked_openui_receipt(
     from app.services import artifact_followup_service
 
     thread = _thread(db_path, with_source=False)
-    card = _artifact(db_path, services, thread, bound=False)
+    card = _artifact(
+        db_path,
+        services,
+        thread,
+        bound=False,
+        document=[{"id": "q1", "component": "shortAnswer", "props": {"prompt": "因果方向"}}],
+    )
     monkeypatch.setattr(artifact_followup_service, "record_practice_followup", lambda **_: {})
     observed = _submit_card(db_path, card)["observation"]["id"]
     assert _count(db_path, "SELECT COUNT(*) FROM review_session_responses") == 0

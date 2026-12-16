@@ -120,7 +120,10 @@ def _create_card(
     view = artifact_service.create_artifact(
         kind="openui",
         title=title,
-        document=[{"id": "q1", "component": "shortAnswer", "props": {"prompt": "解释边界"}}],
+        document=[
+            {"id": "q1", "component": "shortAnswer", "props": {"prompt": "解释边界"}},
+            {"id": "q2", "component": "shortAnswer", "props": {"prompt": "解释另一处边界"}},
+        ],
         raw="[]",
         sources=[],
         catalog_version=1,
@@ -349,7 +352,7 @@ def test_a_bare_option_index_is_not_judged(client_and_db) -> None:
     """An index alone names nothing the server rendered - and no invention."""
     client, db_path = client_and_db
     question_id = _seed_question(db_path)
-    artifact_id = _create_card(db_path, practice_question_id=question_id)
+    artifact_id = _choice_card(db_path, question_id, ["正确", "错误"])
 
     response = client.post(
         f"/api/artifacts/{artifact_id}/submissions",
@@ -446,7 +449,7 @@ def test_a_bare_option_index_with_a_hint_still_records_hint_evidence(client_and_
     """
     client, db_path = client_and_db
     question_id = _seed_question(db_path)
-    artifact_id = _create_card(db_path, practice_question_id=question_id)
+    artifact_id = _choice_card(db_path, question_id, ["正确", "错误"])
 
     response = client.post(
         f"/api/artifacts/{artifact_id}/submissions",

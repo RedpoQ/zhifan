@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from 'react'
 
-import { onSubmit, resolveArtifact } from '@/components/layout/openui-host'
+import { onSubmit, resolveArtifact, resolveSubmissions } from '@/components/layout/openui-host'
 import { Button } from '@/components/ui/button'
 import { agentSession } from '@/lib/agent/session-store'
 import { openAgentAndFocus } from '@/lib/chrome/layout-preferences'
@@ -21,9 +21,12 @@ import {
   workspaceStore,
   type WorkspaceStore,
 } from '@/lib/workspace/workspace-store'
+import { openUIHistoryStateKey } from '@/lib/workspace/openui/state'
 
 export type ThreadOpenUICardProps = {
   artifactId: string
+  /** 指定修订时进入只读回看；省略则跟随 artifact 当前修订。 */
+  revision?: number
   threadId?: string
   threadRevision?: number
   onRefreshThread?: () => Promise<void> | void
@@ -44,6 +47,7 @@ function stableJson(value: unknown): string | null {
 
 export function ThreadOpenUICard({
   artifactId,
+  revision: pinnedRevision,
   threadId,
   threadRevision,
   onRefreshThread,
@@ -67,8 +71,14 @@ export function ThreadOpenUICard({
     onRefreshThread ??
     (threadId && bridge.threadId === threadId ? bridge.onRefreshBundle ?? undefined : undefined)
   const paneId = threadId ? `thread:${threadId}` : 'thread-center'
-  const tabId = `openui-${artifactId}`
-  const viewKey = viewStateKey(paneId, tabId)
+  const tabId =
+    pinnedRevision === undefined
+      ? `openui-${artifactId}`
+      : `openui-${artifactId}@r${pinnedRevision}`
+  const viewKey =
+    pinnedRevision === undefined
+      ? viewStateKey(paneId, tabId)
+      : openUIHistoryStateKey(paneId, artifactId, pinnedRevision)
 
   const adapter = useMemo(
     () =>
@@ -76,9 +86,13 @@ export function ThreadOpenUICard({
         { paneId, tabId },
         localArtifact
           ? { resolveArtifact: async () => localArtifact }
-          : { resolveArtifact, onSubmit },
+          : {
+              resolveArtifact,
+              onSubmit,
+              ...(typeof pinnedRevision === 'number' ? { resolveSubmissions } : {}),
+            },
       ),
-    [localArtifact, paneId, tabId],
+    [localArtifact, paneId, pinnedRevision, tabId],
   )
 
   const schedulePersistRef = useRef(onSchedulePersist)
@@ -96,7 +110,21 @@ export function ThreadOpenUICard({
     let prevSubmissionCount = 0
     let hadSubmitFeedback = false
 
+    const rememberRevisionState = (value: unknown) => {
+      if (typeof value !== 'object' || value === null || Array.isArray(value)) return
+      const record = value as { artifactRevision?: unknown; interactive?: unknown }
+      if (typeof record.artifactRevision !== 'number') return
+      if (typeof record.interactive !== 'object' || record.interactive === null) return
+      const stateArtifactId = (record.interactive as { artifactId?: unknown }).artifactId
+      if (stateArtifactId !== artifactId) return
+      const historyKey = openUIHistoryStateKey(paneId, artifactId, record.artifactRevision)
+      if (store.getViewState(historyKey) === undefined) {
+        store.setViewState(historyKey, value)
+      }
+    }
+
     const saved = store.getViewState(viewKey)
+    rememberRevisionState(saved)
     let lastAppliedSavedJson = stableJson(saved)
     if (saved !== undefined) {
       applyingRemoteState = true
@@ -145,6 +173,12 @@ export function ThreadOpenUICard({
       lastAppliedSavedJson = serializedJson
 
       store.setViewState(viewKey, serialized)
+      if (pinnedRevision === undefined) {
+        store.setViewState(
+          openUIHistoryStateKey(paneId, artifactId, snap.artifact.revision),
+          serialized,
+        )
+      }
       if (submittedNow) {
         void flushPersistRef.current()
       } else {
@@ -161,6 +195,7 @@ export function ThreadOpenUICard({
       const nextSavedJson = stableJson(nextSaved)
       if (nextSavedJson === null || nextSavedJson === lastAppliedSavedJson) return
       lastAppliedSavedJson = nextSavedJson
+      rememberRevisionState(nextSaved)
       applyingRemoteState = true
       try {
         adapter.restoreState?.(nextSaved)
@@ -170,7 +205,11 @@ export function ThreadOpenUICard({
       syncBaselineFromSnapshot()
     })
 
-    void adapter.load({ kind: 'openui', id: artifactId })
+    void adapter.load({
+      kind: 'openui',
+      id: artifactId,
+      ...(pinnedRevision === undefined ? {} : { revision: pinnedRevision }),
+    })
 
     return () => {
       unsubscribeStore()
@@ -179,11 +218,20 @@ export function ThreadOpenUICard({
         const finalState = adapter.serializeState?.() ?? null
         if (finalState !== null) {
           store.setViewState(viewKey, finalState)
+          if (pinnedRevision === undefined) {
+            const snap = adapter.openui?.getSnapshot()
+            if (snap?.status === 'ready') {
+              store.setViewState(
+                openUIHistoryStateKey(paneId, artifactId, snap.artifact.revision),
+                finalState,
+              )
+            }
+          }
           schedulePersistRef.current()
         }
       }
     }
-  }, [adapter, artifactId, store, viewKey])
+  }, [adapter, artifactId, paneId, pinnedRevision, store, viewKey])
 
   // release() 留在最后的 effect cleanup：保证先写回 view state 再释放适配器。
   useEffect(() => {
@@ -243,7 +291,11 @@ export function ThreadOpenUICard({
 
   return (
     <OpenUIView
-      content={{ kind: 'openui', id: artifactId }}
+      content={{
+        kind: 'openui',
+        id: artifactId,
+        ...(pinnedRevision === undefined ? {} : { revision: pinnedRevision }),
+      }}
       paneId={paneId}
       tabId={tabId}
       active

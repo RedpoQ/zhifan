@@ -99,6 +99,27 @@ def get_archived_revision(
     return row
 
 
+def list_saved_revisions(
+    conn: sqlite3.Connection, artifact_id: str
+) -> list[dict[str, Any]]:
+    prefix = f"{artifact_id}@"
+    rows = conn.execute(
+        f"""
+        SELECT {', '.join(_COLUMNS)} FROM artifacts
+        WHERE id = ? OR substr(id, 1, ?) = ?
+        ORDER BY revision ASC, id ASC;
+        """,
+        (artifact_id, len(prefix), prefix),
+    ).fetchall()
+    views: list[dict[str, Any]] = []
+    for row in rows:
+        item = dict(row)
+        if "@" in str(item["id"]):
+            item["id"] = artifact_id
+        views.append(item)
+    return views
+
+
 def refresh_explainer(
     conn: sqlite3.Connection,
     *,

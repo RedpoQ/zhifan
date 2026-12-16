@@ -11,9 +11,9 @@ What this module owns:
   the frontend decoder decides from those two numbers whether it can render the
   document at all (§6.2);
 * the ``revision``. It starts at 1 and the only update is
-  :func:`update_artifact`, which archives the previous interactive explainer
-  envelope and advances the current revision atomically. ``openui`` /
-  ``lesson`` stay write-once.
+  :func:`update_artifact`, which archives the previous envelope and advances the
+  current revision atomically. Edits and append-only restores for every stored
+  kind go through :mod:`app.services.artifact_revision_service`.
 
 What it does **not** own: the component tree. ``document`` is opaque here — it is
 stored verbatim and read back byte-identical; validity, whitelisting and
@@ -45,6 +45,7 @@ from app.models.choice_criterion import (
     instrument_metadata,
 )
 from app.services import activity_service, artifact_followup_service
+from app.services.artifact_revision_validation import submission_component_issue
 from app.services.explainer_projection import wire_artifact_view
 from app.services.hint_state_projection import openui_card_hint_state
 from app.storage import database as storage_database
@@ -235,7 +236,7 @@ def update_artifact(
     them, so the loser reads the winner's revision inside its own transaction
     and gets the 409 instead of overwriting it.
     """
-    identifier = _readable_identifier(artifact_id)
+    identifier = readable_identifier(artifact_id)
     document_json = _serialize_document(document)
     artifact_raw = _require_raw(raw)
     artifact_title = _require_title(title) if title is not None else None
@@ -249,8 +250,8 @@ def update_artifact(
         existing = _get_artifact_row(conn, identifier) if identifier else None
         if existing is None:
             raise ArtifactError("RESOURCE_NOT_FOUND", "交互内容不存在。", 404)
-        if existing["renderer_kind"] != "interactive_html":
-            raise ValueError("update_artifact 只能刷新 interactive_html 缓存。")
+        if existing["renderer_kind"] not in RENDERER_KINDS.values():
+            raise ValueError("update_artifact 只接受已登记的工件类型。")
         if expected is not None and int(existing["revision"]) != expected:
             raise _revision_conflict(expected, int(existing["revision"]))
         try:
@@ -304,7 +305,7 @@ def get_artifact(
     artifact_id: str, *, revision: int | None = None, db_path: Path | str
 ) -> ArtifactView:
     """Read the current artifact or an exact saved revision."""
-    identifier = _readable_identifier(artifact_id)
+    identifier = readable_identifier(artifact_id)
     with readonly_connection(Path(db_path)) as conn:
         conn.execute("BEGIN")
         row = None if identifier is None else _get_artifact_row(conn, identifier)
@@ -320,9 +321,18 @@ def get_artifact_view(
     artifact_id: str, *, revision: int | None = None, db_path: Path | str
 ) -> dict[str, Any]:
     """GET read projection: explainer rows get the safe document DTO."""
-    return wire_artifact_view(
+    return project_artifact_view(
         get_artifact(artifact_id, revision=revision, db_path=db_path)
     )
+
+
+def project_artifact_view(view: Mapping[str, Any]) -> dict[str, Any]:
+    """Project an already-read artifact view through the same GET DTO.
+
+    Callers that just wrote a revision use this instead of re-reading the row,
+    so a concurrent writer cannot change what their 200 response describes.
+    """
+    return wire_artifact_view(view)
 
 
 def submit_artifact_answer(
@@ -346,6 +356,14 @@ def submit_artifact_answer(
         raise ArtifactError("INVALID_OBSERVATION", "组件标识不能为空。", 422)
 
     answer_kind = answer.get("kind") if isinstance(answer, Mapping) else None
+    component_issue = submission_component_issue(
+        kind=str(artifact["kind"]),
+        document=artifact["document"],
+        component_id=clean_component,
+        answer_kind=answer_kind,
+    )
+    if component_issue is not None:
+        raise ArtifactError("INVALID_OBSERVATION", component_issue, 422)
     selected_keys: tuple[str, ...] | None = None
     if answer_kind == "short-answer":
         raw_answer = answer.get("text")
@@ -695,8 +713,13 @@ def _serialize_sources(sources: object) -> str:
         raise ValueError("sources 无法序列化为 JSON。") from exc
 
 
-def _readable_identifier(value: object) -> str | None:
-    """A stored id is ``art_<hex>``; anything else cannot match a row."""
+def readable_identifier(value: object) -> str | None:
+    """A stored id is ``art_<hex>``; anything else cannot match a row.
+
+    Shared by every artifact read/write entry so a path like ``<id>@1`` (an
+    archive key, not a public id) is rejected uniformly instead of matching a
+    saved row on one endpoint only.
+    """
     if not isinstance(value, str):
         return None
     identifier = value.strip()

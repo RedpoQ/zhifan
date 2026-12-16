@@ -11,7 +11,7 @@
  * 组件不各自 new 一套。
  */
 
-import { getArtifact, submitArtifactAnswer } from '@/lib/clients/artifacts'
+import { getArtifact, listArtifactSubmissions, submitArtifactAnswer } from '@/lib/clients/artifacts'
 import type { OpenUIHostOptions } from '@/components/workspace-host/openui'
 import { decodePracticeFeedback, type OpenUIPracticeFeedback } from '@/lib/workspace/openui/feedback'
 
@@ -23,8 +23,18 @@ import { decodePracticeFeedback, type OpenUIPracticeFeedback } from '@/lib/works
  * `RESOURCE_NOT_FOUND`）照原样抛出，`OpenUIView` 会显示可读的失败态，
  * 不返回示例 artifact 冒充真实内容。
  */
-export const resolveArtifact: OpenUIHostOptions['resolveArtifact'] = async (artifactId) =>
-  getArtifact(artifactId)
+export const resolveArtifact: OpenUIHostOptions['resolveArtifact'] = async (
+  artifactId,
+  revision,
+) =>
+  revision === undefined
+    ? getArtifact(artifactId)
+    : getArtifact(artifactId, undefined, revision)
+
+export const resolveSubmissions: NonNullable<OpenUIHostOptions['resolveSubmissions']> = async (
+  artifactId,
+  revision,
+) => listArtifactSubmissions(artifactId, revision)
 
 /**
  * 提交作答：写入 `POST /api/artifacts/{artifactId}/submissions`（`app_observed`），

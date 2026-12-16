@@ -228,6 +228,7 @@ def _load_registry() -> tuple[Migration, ...]:
     from .m0853_answer_attempt_reviews import MIGRATION as answer_attempt_reviews
     from .m0865_memory_recall_controls import MIGRATION as memory_recall_controls
     from .m0872_timed_self_tests import MIGRATION as timed_self_tests
+    from .m0876_artifact_revision_append import MIGRATION as artifact_revision_append
 
     return (
         activity_observation,
@@ -273,6 +274,7 @@ def _load_registry() -> tuple[Migration, ...]:
         answer_attempt_reviews,
         memory_recall_controls,
         timed_self_tests,
+        artifact_revision_append,
     )
 
 

@@ -78,13 +78,19 @@ function OpenUIContent({
     )
   }
 
-  const { artifact, interactive } = snapshot
+  const { artifact, interactive, readOnly } = snapshot
   // 降级（未知组件/忽略属性）与丢弃（属性非法）都要说明，否则用户只会看到“少了一块”。
   const notable = snapshot.diagnostics
   const submitFeedback = snapshot.submitFeedback
 
   function submit(componentId: string, answer: OpenUIAnswer) {
-    runtime.dispatch({ type: 'submit-answer', componentId, answer })
+    runtime.dispatch({
+      type: 'submit-answer',
+      componentId,
+      answer,
+      artifactId: artifact.artifactId,
+      revision: artifact.revision,
+    })
   }
 
   return (
@@ -108,6 +114,26 @@ function OpenUIContent({
       </header>
 
       <div className="min-h-0 flex-1 space-y-3 overflow-auto p-3">
+        {readOnly ? (
+          <p
+            role="status"
+            data-testid="openui-readonly-banner"
+            className="rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] p-2 text-sm text-[var(--secondary)]"
+          >
+            正在只读回看修订 {artifact.revision}；不会生成新修订或记录正式作答。
+          </p>
+        ) : null}
+        {readOnly ? <RevisionHistoryPanel snapshot={snapshot} /> : null}
+        {snapshot.ignoredInteractions > 0 ? (
+          <p
+            role="status"
+            data-testid="openui-ignored-events"
+            className="rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] p-2 text-xs text-[var(--secondary)]"
+          >
+            已忽略 {snapshot.ignoredInteractions} 次过期或无效交互
+            {snapshot.lastIgnoredReason ? `（${ignoredReasonLabel(snapshot.lastIgnoredReason)}）` : ''}。
+          </p>
+        ) : null}
         {snapshot.submitError ? (
           <p role="alert" className="rounded-xl border border-[var(--border)] bg-[var(--surface-soft)] p-2 text-sm text-[var(--secondary)]">
             {snapshot.submitError}
@@ -121,8 +147,14 @@ function OpenUIContent({
               state={interactive}
               documentNodes={artifact.document.nodes}
               practice={practiceChoiceForNode(artifact.document.nodes, artifact.practiceChoice, node)}
+              readOnly={readOnly}
               handlers={{
-                local: (action) => runtime.dispatch(action),
+                local: (action) =>
+                  runtime.dispatch({
+                    ...action,
+                    artifactId: artifact.artifactId,
+                    revision: artifact.revision,
+                  }),
                 submit,
               }}
             />
@@ -152,6 +184,82 @@ function OpenUIContent({
         ) : null}
       </div>
     </div>
+  )
+}
+
+function ignoredReasonLabel(reason: string): string {
+  switch (reason) {
+    case 'read-only':
+      return '旧修订只读'
+    case 'stale-artifact':
+      return '来自其它工件'
+    case 'stale-revision':
+      return '来自旧修订'
+    case 'state-stale':
+      return '状态属于旧修订'
+    case 'duplicate-submission':
+      return '重复提交'
+    case 'invalid-answer':
+    case 'invalid-local-action':
+      return '结构或取值不合法'
+    case 'unknown-component':
+      return '组件不在当前修订'
+    default:
+      return '已拒绝'
+  }
+}
+
+function RevisionHistoryPanel({
+  snapshot,
+}: {
+  snapshot: Extract<OpenUISnapshot, { status: 'ready' }>
+}) {
+  return (
+    <section
+      data-testid="openui-history"
+      aria-label={`修订 ${snapshot.artifact.revision} 的已记录作答`}
+      className="rounded-xl border border-[var(--border)] bg-[var(--panel-bg)] p-3 text-sm"
+    >
+      <h3 className="font-semibold text-[var(--ink)]">
+        修订 {snapshot.artifact.revision} 的已记录作答（只读）
+      </h3>
+      {snapshot.historyStatus === 'loading' ? (
+        <p role="status" data-testid="openui-history-loading" className="mt-1 text-xs text-[var(--secondary)]">
+          正在读取历史作答…
+        </p>
+      ) : null}
+      {snapshot.historyStatus === 'idle' ? (
+        <p data-testid="openui-history-unavailable" className="mt-1 text-xs text-[var(--secondary)]">
+          此视图未接入历史作答读取。
+        </p>
+      ) : null}
+      {snapshot.historyStatus === 'failed' ? (
+        <p role="alert" data-testid="openui-history-error" className="mt-1 text-xs text-[var(--error-text)]">
+          {snapshot.historyError ?? '读取历史作答失败。'}
+        </p>
+      ) : null}
+      {snapshot.historyStatus === 'ready' && snapshot.historySubmissions.length === 0 ? (
+        <p data-testid="openui-history-empty" className="mt-1 text-xs text-[var(--secondary)]">
+          这个修订没有已记录的正式作答。
+        </p>
+      ) : null}
+      {snapshot.historyStatus === 'ready' && snapshot.historySubmissions.length > 0 ? (
+        <ul className="mt-2 space-y-1">
+          {snapshot.historySubmissions.map((submission) => (
+            <li
+              key={submission.observationId}
+              data-testid="openui-history-submission"
+              data-component-id={submission.componentId}
+              data-observed-revision={submission.observedRevision}
+              className="rounded-lg bg-[var(--surface-soft)] px-2 py-1 text-xs text-[var(--secondary)]"
+            >
+              <span className="font-medium text-[var(--ink)]">{submission.componentId}</span>
+              <span> · {submission.body || '（空作答）'}</span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </section>
   )
 }
 
