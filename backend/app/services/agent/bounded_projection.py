@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import json
 
-#: The snapshot window's item count.
 DEFAULT_MAX_ITEMS = 5
 
 
@@ -59,8 +58,6 @@ def bounded_records(
         "items": visible,
         "limitChars": limit,
         "chars": used,
-        # ``omitted`` is always a number: 0 is a real "nothing was cut", and a
-        # missing value is never read as 0. ``truncation`` exists only when cut.
         "omitted": omitted,
     }
     if omitted:

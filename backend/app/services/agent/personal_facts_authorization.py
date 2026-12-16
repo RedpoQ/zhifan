@@ -20,7 +20,7 @@ from app.services.agent.recall_vocabulary import (
     AUTHORIZED_BY_UNKNOWN,
 )
 
-if TYPE_CHECKING:  # pragma: no cover - typing only
+if TYPE_CHECKING:
     from app.services.agent.learning_context import LearningContext
 
 
@@ -49,8 +49,6 @@ class FactAuthorizationPolicy:
             return self.has_material
         if domain == "objective_versions":
             return self.has_thread
-        # User-reported external practice has no scope binding; no other domain
-        # is claimed in scope here.
         return False
 
     def for_source(self, domain: str, identifier: str) -> dict[str, object]:

@@ -73,7 +73,6 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
         ThreadContext,
     )
 
-#: ``MAX_SNAPSHOT_ITEMS`` is ``DEFAULT_MAX_ITEMS``, so there is one definition.
 MAX_SNAPSHOT_GOAL_CHARS = 1_000
 MAX_SNAPSHOT_JUDGMENT_CHARS = 1_000
 MAX_SNAPSHOT_NOTES_CHARS = 2_000
@@ -567,7 +566,6 @@ def unit_weaknesses(
     )
 
 
-# Re-exported from ``bounded_projection`` so existing callers keep one import.
 _bounded_mapping = bounded_mapping
 _bounded_records = bounded_records
 

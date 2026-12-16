@@ -29,7 +29,6 @@ STATE_RECALLED = "recalled"
 STATE_NONE = "none"
 STATE_UNAVAILABLE = "unavailable"
 
-#: Authorization vocabulary shared with personalized facts (A14 §5.2/§5.3).
 AUTHORIZED_BY_SCOPE = "scope"
 AUTHORIZED_BY_EXPLICIT_GRANT = "explicit_grant"
 AUTHORIZED_BY_UNKNOWN = "unknown"

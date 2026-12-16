@@ -21,7 +21,7 @@ from app.services.agent.personal_facts_authorization import (
     build_policy,
 )
 
-if TYPE_CHECKING:  # pragma: no cover - typing only
+if TYPE_CHECKING:
     from app.services.agent.learning_context import LearningContext
 
 FACT_TEXT_LIMIT = 240

@@ -153,8 +153,6 @@ def resolve_global_learning_state(
         thread_page.get("threads") if isinstance(thread_page, Mapping) else None
     )
     raw_thread_rows = raw_threads if isinstance(raw_threads, list) else []
-    # Revocation filters the owner's rows once, before every copy of a thread
-    # (threads, reviewPressure and any later projection) is built from them.
     thread_rows = [
         row
         for row in raw_thread_rows
