@@ -9,8 +9,6 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
-#: First manifest format version where ``sourceAnchor`` is mandatory. Version 1
-#: artifacts predate the field and stay readable without it.
 ANCHOR_REQUIRED_FROM_VERSION = 2
 _SHA256 = re.compile(r"^[0-9a-fA-F]{64}$")
 
