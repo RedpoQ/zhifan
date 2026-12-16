@@ -582,38 +582,24 @@ def _thread_row(
 
 
 
-def source_ref_exists(
-    domain: str, identifier: str, *, db_path: Path | str
-) -> bool:
-    """Whether one grantable source row exists, read-only through its owner.
-
-    A storage failure is not "does not exist": it maps onto the same 503
-    contract as every other reader behind the snapshot, never a bare 500.
-    """
+def source_ref_exists(domain: str, identifier: str, *, db_path: Path | str) -> bool:
+    """Whether one grantable source row exists, read-only through its owner."""
 
     try:
         with closing(get_readonly_connection(db_path)) as conn:
-            if domain == DOMAIN_WEAKNESS:
-                row = storage_repositories.get_weakness_item(conn, identifier)
-                return row is not None
-            if domain == DOMAIN_ATTEMPT:
-                row = storage_repositories.get_answer_attempt(conn, identifier)
-                return row is not None
-            if domain == DOMAIN_REVIEW_TASK:
-                row = storage_repositories.get_review_task(conn, identifier)
-                return row is not None
-            if domain == DOMAIN_THREAD:
-                row = study_thread_repository.get_thread(conn, identifier)
-                return row is not None
+            readers = {
+                DOMAIN_WEAKNESS: storage_repositories.get_weakness_item,
+                DOMAIN_ATTEMPT: storage_repositories.get_answer_attempt,
+                DOMAIN_REVIEW_TASK: storage_repositories.get_review_task,
+                DOMAIN_THREAD: study_thread_repository.get_thread,
+            }
+            reader = readers.get(domain)
+            return False if reader is None else reader(conn, identifier) is not None
     except sqlite3.Error as exc:
         raise ContextSourceUnavailable(
             "读取记忆来源失败，本次请求没有发送。",
-            detail={
-                "reason": "recall_source_exists_unavailable",
-                "error": type(exc).__name__,
-            },
+            detail={"reason": "source_exists_failed", "error": type(exc).__name__},
         ) from exc
-    return False
 
 
 def _granted_rows(
