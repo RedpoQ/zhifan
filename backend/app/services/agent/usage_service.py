@@ -25,6 +25,11 @@ from typing import Protocol
 from uuid import uuid4
 
 from app.services.agent.agent_store import AgentStore, ProviderCallRecord
+from app.services.agent.direct_usage import (
+    AGENT_RUN_CALL_SOURCE,
+    CALL_SOURCES,
+    PROBE_CALL_SOURCE,
+)
 from app.services.agent.run_service import AgentError
 from app.services.agent.runtime_adapter import RunState, RuntimeConfigSnapshot
 
@@ -49,7 +54,6 @@ MAX_CALL_PAGE = 200
 USAGE_SOURCE_PROVIDER = "provider"
 USAGE_SOURCE_UNKNOWN = "unknown"
 COST_SOURCE_ESTIMATED = "estimated"
-AGENT_RUN_CALL_SOURCE = "agent_run"
 
 # ``provider_calls.status`` answers "did this provider call succeed?"; a run's
 # terminal state answers "how did the run end?". They are different concepts, so
@@ -542,6 +546,8 @@ class UsageService:
         the model directly). ``source`` says which kind it was, so grouping never
         has to infer it from which column is null.
         """
+        if source not in CALL_SOURCES:
+            raise ValueError(f"unknown provider call source: {source}")
         prompt = completion = total = None
         usage_source = USAGE_SOURCE_UNKNOWN
         if isinstance(usage, Mapping):
@@ -669,22 +675,35 @@ class UsageService:
         until: datetime,
         group_by: str = "day",
         include_non_run: bool = False,
+        source: str | None = None,
     ) -> dict[str, object]:
         """Aggregate every call in ``[since, until)`` by day or by model.
 
         The aggregation rules are the same object as :meth:`summary`: grouping
         must not turn "not measured" into 0 or a partial sum into a total, and
         "no price configured" must stay distinguishable from a real 0 cost.
+        ``source`` narrows the window to one ledger source; otherwise the
+        default reports Agent-run calls only and ``include_non_run`` adds every
+        direct call. Each selected source is also totalled on its own, so the
+        probe stays a separate column instead of hiding inside direct totals.
         """
 
         if group_by not in AGGREGATE_GROUPS:
             raise ValueError(f"unsupported usage grouping: {group_by}")
+        if source is not None and source not in CALL_SOURCES:
+            raise ValueError(f"unsupported usage source: {source}")
         every_call = self._store.list_provider_calls_between(since=since, until=until)
-        calls = [
-            call
-            for call in every_call
-            if include_non_run or call.source == "agent_run"
-        ]
+        if source is not None:
+            calls = [call for call in every_call if call.source == source]
+        else:
+            calls = [
+                call
+                for call in every_call
+                if include_non_run or call.source == AGENT_RUN_CALL_SOURCE
+            ]
+        by_source: dict[str, list[ProviderCallRecord]] = {}
+        for call in calls:
+            by_source.setdefault(call.source, []).append(call)
         grouped: dict[tuple[str, ...], list[ProviderCallRecord]] = {}
         for call in calls:
             grouped.setdefault(_group_key(call, group_by), []).append(call)
@@ -706,6 +725,11 @@ class UsageService:
             "from": since.isoformat(),
             "to": until.isoformat(),
             "includeNonRun": include_non_run,
+            "source": source,
+            "bySource": {
+                name: _totals(items) for name, items in sorted(by_source.items())
+            },
+            "probe": _totals(by_source.get(PROBE_CALL_SOURCE, ())),
             "buckets": buckets,
             "totals": _totals(calls),
         }

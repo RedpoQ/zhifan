@@ -232,6 +232,7 @@ class InterventionDecision:
     reason: str
     answer_first: bool
     withhold_answer: bool
+    deferred: bool = False
 
 
 @dataclass(frozen=True, slots=True)

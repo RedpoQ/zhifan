@@ -25,12 +25,19 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { ReadingBlocks, ReadingSkeleton, ReadingSourcePanel } from '@/components/reading'
 import { ReadingContextRow } from './ReadingContextRow'
 import { ReadingQaPanel } from './ReadingQaPanel'
+import { ReadingSelectionPreview } from './ReadingSelectionPreview'
 import type { SourceSegment } from '../../SourceBar'
 import { MissingResourceView } from '../../MissingResourceView'
 import type { TabRendererProps } from '../../registry'
 import { isReadingAdapter, type ReadingAdapter } from './reading-adapter'
 import { getLearningUnits } from '@/lib/api'
 import type { LearningUnitResponse, ReadingResponse } from '@/lib/api-types'
+import { agentSession } from '@/lib/agent/session-store'
+import {
+  readReadingSelection,
+  READING_SELECTION_MAX_CHARS,
+  type ReadingSelectionOutcome,
+} from '@/lib/workspace/reading-selection'
 import { openContent } from '@/lib/workspace/open-content'
 import { readingSiblingSteps } from '@/lib/workspace/next-step'
 
@@ -46,6 +53,12 @@ function ReadingContent({ adapter }: { adapter: ReadingAdapter }) {
   const snapshot = useSyncExternalStore(model.subscribe, model.getSnapshot, model.getSnapshot)
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const restoredRef = useRef(false)
+  const [selectionOutcome, setSelectionOutcome] = useState<ReadingSelectionOutcome>({
+    status: 'none',
+  })
+  const [selectionQuestion, setSelectionQuestion] = useState('这里什么意思？')
+  const [selectionSending, setSelectionSending] = useState(false)
+  const [selectionError, setSelectionError] = useState<string | null>(null)
   /**
    * 兄弟单元只用于「上一个 / 下一个单元」。
    *
@@ -67,6 +80,60 @@ function ReadingContent({ adapter }: { adapter: ReadingAdapter }) {
     element.scrollTop = model.getScrollTop()
     restoredRef.current = true
   }, [model, snapshot.status])
+
+  // 选区读取：只认正文块内部的选区，滑出或跨段只给提示，不生成可发送选段。
+  useEffect(() => {
+    if (snapshot.status !== 'ready' || !snapshot.reading) return
+    const readingData = snapshot.reading
+    function readSelection() {
+      const outcome = readReadingSelection(scrollRef.current, readingData)
+      if (outcome.status === 'selected') setSelectionError(null)
+      setSelectionOutcome(outcome)
+    }
+    function onPointerUp(event: MouseEvent) {
+      const target = event.target
+      const element = target instanceof Element ? target : null
+      if (element?.closest('[data-reading-selection-preview]')) return
+      window.setTimeout(readSelection, 0)
+    }
+    function onKeyUp(event: KeyboardEvent) {
+      if (event.key === 'Escape') {
+        setSelectionOutcome({ status: 'none' })
+        window.getSelection()?.removeAllRanges()
+        return
+      }
+      if (event.key === 'Shift' || event.key.startsWith('Arrow')) {
+        window.setTimeout(readSelection, 0)
+      }
+    }
+    document.addEventListener('mouseup', onPointerUp)
+    document.addEventListener('keyup', onKeyUp)
+    return () => {
+      document.removeEventListener('mouseup', onPointerUp)
+      document.removeEventListener('keyup', onKeyUp)
+    }
+  }, [snapshot.status, snapshot.reading])
+
+  async function confirmSelection() {
+    const outcome = selectionOutcome
+    if (outcome.status !== 'selected' || selectionSending) return
+    setSelectionSending(true)
+    setSelectionError(null)
+    const result = await agentSession.askSelection(outcome.selection, selectionQuestion)
+    setSelectionSending(false)
+    if (!result.ok) {
+      setSelectionError(result.message)
+      return
+    }
+    window.getSelection()?.removeAllRanges()
+    setSelectionOutcome({ status: 'none' })
+  }
+
+  function cancelSelection() {
+    setSelectionOutcome({ status: 'none' })
+    setSelectionError(null)
+    window.getSelection()?.removeAllRanges()
+  }
 
   // 引用跳转：定位到块的 chunk 锚点（jsdom 没有 scrollIntoView 时静默跳过）。
   useEffect(() => {
@@ -156,6 +223,44 @@ function ReadingContent({ adapter }: { adapter: ReadingAdapter }) {
       >
         {body(snapshot, model.setChunkId)}
       </div>
+      {selectionOutcome.status === 'selected' ? (
+        <ReadingSelectionPreview
+          selection={selectionOutcome.selection}
+          question={selectionQuestion}
+          onQuestionChange={setSelectionQuestion}
+          sending={selectionSending}
+          error={selectionError}
+          onConfirm={() => void confirmSelection()}
+          onCancel={cancelSelection}
+        />
+      ) : null}
+      {selectionOutcome.status === 'too-long' ? (
+        <p
+          role="status"
+          data-testid="reading-selection-notice"
+          className="shrink-0 border-t border-[var(--border)] px-3 py-2 text-xs text-[var(--secondary)]"
+        >
+          选段 {selectionOutcome.length} 字，超过 {READING_SELECTION_MAX_CHARS} 字上限；请缩小选区后再问教练。
+        </p>
+      ) : null}
+      {selectionOutcome.status === 'cross-block' ? (
+        <p
+          role="status"
+          data-testid="reading-selection-notice"
+          className="shrink-0 border-t border-[var(--border)] px-3 py-2 text-xs text-[var(--secondary)]"
+        >
+          请在同一段落内选择原文；跨段落的选区不会发送。
+        </p>
+      ) : null}
+      {selectionOutcome.status === 'unavailable' ? (
+        <p
+          role="status"
+          data-testid="reading-selection-notice"
+          className="shrink-0 border-t border-[var(--border)] px-3 py-2 text-xs text-[var(--secondary)]"
+        >
+          该单元缺少可核对的修订号，无法发送选段。
+        </p>
+      ) : null}
     </div>
   )
 }

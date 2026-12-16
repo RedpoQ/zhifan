@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 import contextlib
@@ -10,8 +11,13 @@ from datetime import datetime
 
 from app.services.agent import settings_service as agent_settings
 from app.services.agent import wiring
+from app.services.agent.direct_usage import (
+    DOCUMENT_ASK_CALL_SOURCE,
+    PROBE_CALL_SOURCE,
+    source_for_action,
+)
 from app.services.agent.runtime_adapter import RuntimeConfigSnapshot
-from app.services.agent.provider_service import CREDENTIAL_KEYLESS
+from app.services.agent.provider_service import CREDENTIAL_KEYLESS, ProviderConfig
 from app.services.agent.run_credential_delivery import KEYLESS_AUTH_PLACEHOLDER
 from app.services.llm_client import DeepSeekClient, LLMClient
 
@@ -105,6 +111,15 @@ def resolve(
             api_key = KEYLESS_AUTH_PLACEHOLDER
         if not api_key:
             return _unavailable(agent_settings.REASON_NO_CREDENTIAL)
+        snapshot = RuntimeConfigSnapshot(
+            provider_profile_id=selected.id,
+            provider=selected.name,
+            model_id=selected.current_model_id,
+            base_url=selected.base_url,
+            credential_ref=selected.credential_ref or "",
+            protocol=getattr(selected, "protocol", "openai-compatible"),
+            keyless_allowed=auth.status == CREDENTIAL_KEYLESS,
+        )
         return ModelAccess(
             ready=True,
             client=DeepSeekClient(
@@ -113,18 +128,11 @@ def resolve(
                 model=selected.current_model_id,
                 stream=False,
                 conversation_id=conversation_id,
+                on_settled=_settled_recorder(snapshot),
             ),
             provenance=selected.id,
             model_id=selected.current_model_id,
-            snapshot=RuntimeConfigSnapshot(
-                provider_profile_id=selected.id,
-                provider=selected.name,
-                model_id=selected.current_model_id,
-                base_url=selected.base_url,
-                credential_ref=selected.credential_ref or "",
-                protocol=getattr(selected, "protocol", "openai-compatible"),
-                keyless_allowed=auth.status == CREDENTIAL_KEYLESS,
-            ),
+            snapshot=snapshot,
         )
     except Exception as exc:  # noqa: BLE001 - an availability read must not 500
         logger.debug("model access could not read provider configuration: %s", type(exc).__name__)
@@ -171,6 +179,101 @@ def require_access(conversation_id: str | None = None) -> ModelAccess:
     return access
 
 
+def _settled_recorder(snapshot: RuntimeConfigSnapshot):
+    """One direct attempt recorder bound to the configuration it actually used."""
+
+    def record(
+        *,
+        action: str,
+        usage: Mapping[str, object] | None,
+        started_at: datetime,
+        ended_at: datetime,
+        status: str,
+    ) -> None:
+        source = source_for_action(action)
+        if source is None or source == DOCUMENT_ASK_CALL_SOURCE:
+            return
+        record_snapshot_call(
+            snapshot=snapshot,
+            source=source,
+            usage=usage,
+            started_at=started_at,
+            ended_at=ended_at,
+            status=status,
+        )
+
+    return record
+
+
+def response_usage(client: object) -> Mapping[str, object] | None:
+    """The measured token counts the client's last reply carried, if any."""
+
+    metadata = getattr(client, "last_response_metadata", None)
+    if not isinstance(metadata, Mapping):
+        return None
+    usage = metadata.get("tokenUsage")
+    return usage if isinstance(usage, Mapping) and usage else None
+
+
+def record_snapshot_call(
+    *,
+    snapshot: RuntimeConfigSnapshot,
+    source: str,
+    started_at: datetime,
+    status: str,
+    ended_at: datetime | None = None,
+    usage: Mapping[str, object] | None = None,
+) -> None:
+    """Write one settled direct call through the one accounting owner.
+
+    The row shape, cost estimate and honesty rules stay in
+    :mod:`app.services.agent.usage_service`; this function only resolves the
+    services and hands over the snapshot that call actually used.
+    """
+
+    services = wiring.peek_services()
+    if services is None:
+        logger.debug("model call not recorded: agent services are not assembled")
+        return
+    with contextlib.suppress(Exception):
+        services.usage.record_call(
+            run_id=None,
+            config=snapshot,
+            usage=usage,
+            started_at=started_at,
+            ended_at=ended_at,
+            status=status,
+            source=source,
+        )
+
+
+def record_probe_call(
+    *,
+    config: ProviderConfig,
+    started_at: datetime,
+    ended_at: datetime,
+    status: str,
+    usage: Mapping[str, object] | None = None,
+) -> None:
+    """Record the one chat request a connection probe actually sent."""
+
+    record_snapshot_call(
+        snapshot=RuntimeConfigSnapshot(
+            provider_profile_id=config.id,
+            provider=config.name,
+            model_id=config.current_model_id,
+            base_url=config.base_url,
+            credential_ref=config.credential_ref or "",
+            protocol=getattr(config, "protocol", "openai-compatible"),
+        ),
+        source=PROBE_CALL_SOURCE,
+        usage=usage,
+        started_at=started_at,
+        ended_at=ended_at,
+        status=status,
+    )
+
+
 def record_call(
     *,
     access: ModelAccess,
@@ -178,6 +281,7 @@ def record_call(
     status: str,
     source: str,
     ended_at: datetime | None = None,
+    usage: Mapping[str, object] | None = None,
 ) -> None:
     """Hand one settled model call to the accounting owner.
 
@@ -189,20 +293,14 @@ def record_call(
 
     if access.snapshot is None:
         return
-    services = wiring.peek_services()
-    if services is None:
-        logger.debug("model call not recorded: agent services are not assembled")
-        return
-    with contextlib.suppress(Exception):
-        services.usage.record_call(
-            run_id=None,
-            config=access.snapshot,
-            usage=None,
-            started_at=started_at,
-            ended_at=ended_at,
-            status=status,
-            source=source,
-        )
+    record_snapshot_call(
+        snapshot=access.snapshot,
+        source=source,
+        usage=usage,
+        started_at=started_at,
+        ended_at=ended_at,
+        status=status,
+    )
 
 
 def client_if_available() -> LLMClient | None:
@@ -220,7 +318,10 @@ __all__ = [
     "ModelUnavailable",
     "client_if_available",
     "record_call",
+    "record_probe_call",
+    "record_snapshot_call",
     "require_access",
     "require_client",
     "resolve",
+    "response_usage",
 ]

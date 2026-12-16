@@ -259,6 +259,38 @@ describe('恢复的对话', () => {
     )
   })
 
+  it('renders restored assistant formulas while keeping code and currency literal', async () => {
+    localStorage.setItem(
+      AGENT_SESSION_STORAGE_KEY,
+      JSON.stringify({ conversationId: CONVERSATION, runId: 'run_1' }),
+    )
+    const mathReply =
+      '结论 $a^2 + b^2 = c^2$\n\n$$\n\\frac{1}{2}\n$$\n\n单价 $12.50：\n\n```python\nprice = "$12.50"\n```'
+    mockTranscript([
+      { ...question, content: '用公式解释' },
+      { ...reply, content: mathReply },
+    ])
+    getRun.mockResolvedValue(runView())
+    renderDock()
+    await openPanel()
+
+    const transcript = await screen.findByTestId('agent-transcript')
+    const assistantRow = within(transcript).getByTestId('agent-message-assistant')
+    expect(within(assistantRow).getByTestId('math-inline')).toHaveAttribute(
+      'data-math-source',
+      'a^2 + b^2 = c^2',
+    )
+    expect(within(assistantRow).getByTestId('math-block')).toHaveAttribute(
+      'data-math-source',
+      '\\frac{1}{2}',
+    )
+    expect(within(assistantRow).getByTestId('math-fraction').textContent).toBe('12')
+    expect(assistantRow.textContent).toContain('单价 $12.50：')
+    expect(within(assistantRow).getByTestId('markdown-code-block').textContent).toBe(
+      'price = "$12.50"',
+    )
+  })
+
   it('marks an unfinished reply instead of presenting it as a finished answer', async () => {
     localStorage.setItem(AGENT_SESSION_STORAGE_KEY, JSON.stringify({ conversationId: CONVERSATION }))
     mockTranscript([
@@ -400,6 +432,59 @@ describe('运行中的流式回复', () => {
     const afterStop = screen.getByTestId('agent-reply')
     expect(within(afterStop).getByRole('heading', { level: 1, name: '标题' })).toBeInTheDocument()
     expect(afterStop).toHaveTextContent('print(1)')
+  })
+
+  it('renders a streamed formula once its delimiters arrive and keeps stop available', async () => {
+    const userRow = { ...question, refs: [{ kind: 'agent_run_input', runId: 'run_1' }] }
+    mockTranscript([userRow])
+    createRun.mockResolvedValue(runView({ state: 'running', finishReason: null }))
+    getRun.mockResolvedValue(runView({ state: 'running', finishReason: null }))
+    getRunEvents.mockResolvedValue({
+      runId: 'run_1',
+      events: [
+        {
+          runId: 'run_1',
+          seq: 1,
+          type: 'text_delta',
+          timestamp: '2026-11-14T00:00:01Z',
+          payload: { text: '结论 $a^2' },
+        },
+        {
+          runId: 'run_1',
+          seq: 2,
+          type: 'text_delta',
+          timestamp: '2026-11-14T00:00:02Z',
+          payload: { text: ' + b^2 = c^2$，且 $x^{2$ 保持原文。' },
+        },
+      ],
+      nextCursor: 2,
+      hasMore: false,
+    })
+    renderDock()
+    await openPanel()
+
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: '解释一下' } })
+    fireEvent.click(screen.getByRole('button', { name: '发送' }))
+
+    const streamed = await screen.findByTestId('agent-reply')
+    await waitFor(() =>
+      expect(within(streamed).getByTestId('math-inline')).toHaveAttribute(
+        'data-math-source',
+        'a^2 + b^2 = c^2',
+      ),
+    )
+    expect(streamed.textContent).toContain('$x^{2$ 保持原文。')
+    expect(screen.getByTestId('agent-stop-streaming')).toBeVisible()
+
+    cancelRun.mockResolvedValue(runView({ runId: 'run_1', state: 'cancelled' }))
+    fireEvent.click(screen.getByTestId('agent-stop-streaming'))
+    await waitFor(() =>
+      expect(screen.getByTestId('agent-run-state')).toHaveAttribute('data-state', 'cancelled'),
+    )
+    expect(within(screen.getByTestId('agent-reply')).getByTestId('math-inline')).toHaveAttribute(
+      'data-math-source',
+      'a^2 + b^2 = c^2',
+    )
   })
 
   it('does not show the stream twice once the reply is a stored message', async () => {

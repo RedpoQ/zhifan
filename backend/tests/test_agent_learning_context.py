@@ -198,18 +198,17 @@ def test_context_wire_state_is_json_serializable_and_additive() -> None:
     )
     wire = context.to_wire()
 
-    # ``thread`` is additive (Study Thread V1) and ``recall`` is additive
-    # (long-term memory, #487): a context with neither carries ``None`` there, so
-    # an old client keeps working.
     assert set(wire) == {
         "goal",
         "material",
+        "selection",
         "thread",
         "learningState",
         "recall",
         "stamp",
     }
     assert wire["thread"] is None
+    assert wire["selection"] is None
     assert set(wire["learningState"]) == {"user_reported", "system_judged", "observed"}
     assert wire["stamp"]["snapshotAt"] == context.snapshot_at
     json.dumps(wire, ensure_ascii=False)

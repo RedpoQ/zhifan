@@ -11,8 +11,11 @@
 - 唯一允许调用的函数：
 
 ```python
-get_thread_bundle(thread_id: str, *, db_path: Path | str, checkpoint_limit: int = 20) -> Mapping[str, object]
+get_thread_bundle(thread_id: str, *, db_path: Path | str, checkpoint_limit: int = 20, now: str | None = None) -> Mapping[str, object]
 ```
+
+`now` 冻结 bundle 里的到期投影（`dueReviewCount`/`dueItems`/`nextDueAt`）：预览与 run 都传入同一
+`snapshotAt`，同一快照的两次解析逐字节一致；不传时由线程所有者取当前时间。
 
 纯读：不写库、不调用模型、不创建对话或 run、不改线程修订。Agent 侧不缓存、不重试、不修补。
 `app.services.study_thread_service` 由 `study_thread_source` **惰性导入**（线程服务未合并时，
