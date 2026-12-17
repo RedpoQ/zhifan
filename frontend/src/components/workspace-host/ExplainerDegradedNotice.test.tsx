@@ -19,6 +19,7 @@ describe('ExplainerDegradedNotice（#884）', () => {
       ['scene:relation:variables', '参数关系图示未通过校验'],
       ['scene:process:entities', '流程时序图示未通过校验'],
       ['scene:trace:pointers', '步骤追踪图示未通过校验'],
+      ['scene:vector:domain', '二维向量图示未通过校验'],
       ['scene:kind', '交互图示未通过校验'],
       ['param:family', '参数交互演示未能完整生成'],
       ['mechanism:participants', '机制交互图示未能完整生成'],
