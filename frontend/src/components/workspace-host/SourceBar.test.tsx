@@ -116,6 +116,16 @@ describe('SourceBar', () => {
     expect(screen.getByTestId('source-bar-status')).toHaveTextContent(STATUS)
   })
 
+  it('长来源字段完整换行而不是被截断', () => {
+    const longScope = `范围：resource_section（contentRevisionId=${'revision-'.repeat(12)}）`
+    render(<SourceBar segments={[{ key: 'scope', text: longScope, testId: 'long-scope' }]} />)
+
+    const segment = screen.getByTestId('long-scope')
+    expect(segment).toHaveTextContent(longScope)
+    expect(segment.className).not.toContain('truncate')
+    expect(segment.className).toContain('break-words')
+  })
+
   it('没有任何真实字段时整条不渲染', () => {
     const { container } = render(<SourceBar segments={[{ key: 'document', text: '' }]} />)
     expect(container).toBeEmptyDOMElement()

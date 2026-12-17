@@ -53,6 +53,21 @@ describe('theme preferences', () => {
     expect(document.documentElement).toHaveAttribute('data-theme', 'ink')
   })
 
+  it('renders theme preview swatches without an inner frame border', () => {
+    render(
+      <MemoryRouter initialEntries={['/settings']}>
+        <SettingsPage />
+      </MemoryRouter>,
+    )
+
+    for (const id of ['paper', 'sage', 'ink', 'system']) {
+      const radio = screen.getByTestId(`theme-option-${id}`)
+      const preview = radio.closest('label')?.querySelector('span[aria-hidden="true"]')
+      expect(preview).not.toBeNull()
+      expect(preview?.className).not.toMatch(/(^|\s)border(\s|$)/)
+    }
+  })
+
   it('renders interactive theme selector in SettingsPage and switches theme', () => {
     render(
       <MemoryRouter initialEntries={['/settings']}>

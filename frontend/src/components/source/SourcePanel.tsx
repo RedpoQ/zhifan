@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import { SourceCard } from '@/components/source/SourceCard'
 import { Button } from '@/components/ui/button'
-import { SURFACE_BLOCK, SURFACE_SECTION } from '@/components/ui/surface'
+import { SURFACE_BLOCK } from '@/components/ui/surface'
 import { ArrowUpRight, FileText } from 'lucide-react'
 import type { SourceResponse } from '@/lib/api-types'
 
@@ -38,7 +38,7 @@ export function SourcePanel({
   const relatedSource = sources[0]
 
   return (
-    <aside className={`${SURFACE_SECTION} min-w-0 w-full p-5 @[920px]:sticky @[920px]:top-24`}>
+    <aside className="min-w-0 w-full p-5 @[920px]:sticky @[920px]:top-24">
       <div className="flex items-center justify-between border-b border-[var(--border)] pb-4">
         <p className="text-base font-semibold text-[var(--ink)]">{title}</p>
       </div>

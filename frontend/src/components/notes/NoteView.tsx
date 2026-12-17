@@ -388,7 +388,7 @@ function NoteEditorSurface({ content, active, adapter, reportTitle }: NoteEditor
       data-active={active ? 'true' : 'false'}
       data-adapter={noteAdapter ? 'note' : 'missing'}
       aria-busy={view.status === 'loading' || save.status === 'saving'}
-      className="flex h-full min-h-0 flex-col bg-[var(--panel-bg)]"
+      className="flex min-h-full flex-col bg-[var(--panel-bg)]"
     >
       <header className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--border)] px-4 py-3">
         <div className="min-w-0">
@@ -459,7 +459,7 @@ function NoteEditorSurface({ content, active, adapter, reportTitle }: NoteEditor
           aria-label="笔记正文（Markdown）"
           defaultValue={currentText}
           spellCheck={false}
-          className="min-h-0 flex-1 resize-none border-0 bg-transparent px-4 py-3 font-mono text-sm leading-6 text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--ring)]"
+          className="min-h-64 flex-1 resize-none border-0 bg-transparent px-4 py-3 font-mono text-sm leading-6 text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--ring)]"
         />
       ) : (
         <div className="flex min-h-0 flex-1 items-center justify-center px-4 py-10 text-center">

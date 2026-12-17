@@ -251,6 +251,18 @@ describe('ReadingBlocks component', () => {
     expect(document.getElementById('chunk-chunk-c')).toHaveClass('scroll-mt-24')
   })
 
+  it('renders blocks as flat sections without nested bordered cards', () => {
+    const view = render(<ReadingBlocks reading={mockReading} chunkId="chunk-a" />)
+    expect(screen.getByRole('article').className).not.toMatch(/(^|\s)border(\s|$)/)
+    const blocks = view.container.querySelectorAll('[data-reading-block]')
+    expect(blocks).toHaveLength(mockReading.blocks.length)
+    for (const block of blocks) {
+      expect(block.className).not.toMatch(/(^|\s)border(\s|$)/)
+    }
+    const targeted = view.container.querySelector('[data-reading-block="blk-1"]')
+    expect(targeted?.className).toContain('bg-[var(--primary-fixed)]/50')
+  })
+
   it('renders alert when chunkId does not belong to any block', () => {
     render(<ReadingBlocks reading={mockReading} chunkId="unknown-chunk" />)
     expect(screen.getByRole('alert')).toHaveTextContent(COPY.unlocatableAlert)
@@ -272,7 +284,9 @@ describe('ReadingSourcePanel component', () => {
     render(<ReadingSourcePanel reading={mockReading} />)
     const panel = screen.getByRole('complementary')
     expect(panel).toHaveTextContent(COPY.panelTitle)
+    expect(panel.className).not.toMatch(/(^|\s)border(\s|$)/)
     const cards = screen.getAllByRole('article')
+    for (const card of cards) expect(card.className).not.toMatch(/(^|\s)border(\s|$)/)
     expect(cards).toHaveLength(2)
     // 定位标签由唯一入口 `sourceLabel` 产出：测试调用同一个入口，不复制措辞。
     expect(cards[0]).toHaveTextContent(sourceLabel(mockReading.blocks[0]!.sources[0]!))
