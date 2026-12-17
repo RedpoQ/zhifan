@@ -44,6 +44,7 @@ class DueReviewItem(BaseModel):
 
     cardId: str
     questionId: str | None = None
+    practiceQuestionId: str | None = None
     learningUnitId: str
     state: str
     dueAt: str | None = None

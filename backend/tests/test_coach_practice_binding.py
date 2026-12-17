@@ -27,7 +27,12 @@ from pathlib import Path
 
 import pytest
 
-from app.services import artifact_service, study_thread_service
+from app.services import (
+    artifact_service,
+    fsrs_card_service,
+    study_thread_due_review,
+    study_thread_service,
+)
 from app.services.agent.action_dispatcher import WriteCommand
 from app.services.agent.fake_runtime import FakeRuntime
 from app.services.agent.learning_context import MaterialContext
@@ -35,7 +40,7 @@ from app.services.agent.policy_snapshot import create_tool_policy_snapshot
 from app.services.agent.tools import ToolNotAllowed
 from app.services.agent_store_sqlite import build_store
 from app.services.study_thread_coach_review import plan_review
-from app.storage import database, init_database
+from app.storage import database, fsrs_repository, init_database
 from tests.agent_support import default_profile, make_services
 
 ARTIFACT_TOOL = "artifact.create"
@@ -304,6 +309,182 @@ def test_a_wrong_answer_is_judged_and_enters_review(
     assert plan.marker["practiceQuestionId"] != question_id  # the answered one is excluded
 
 
+def test_the_due_review_read_names_the_same_question_and_due_date(
+    harness: Harness, db_path: Path
+) -> None:
+    artifact = harness.create_card(_practice_payload())
+    question_id = artifact["practiceQuestionId"]
+    submitted = harness.submit(
+        artifact, {"kind": "choice", "selectedOptionKeys": ["B"]}
+    )
+    attempt_id = submitted["feedback"]["judgement"]["attemptId"]
+    attempt = _rows(
+        db_path, "SELECT question_id FROM answer_attempts WHERE id = ?;" , (attempt_id,)
+    )[0]
+    card = _rows(
+        db_path,
+        "SELECT card_id FROM fsrs_review_history WHERE attempt_id = ?;",
+        (attempt_id,),
+    )[0]
+    due_at = _rows(
+        db_path, "SELECT due_at FROM fsrs_cards WHERE id = ?;", (card["card_id"],)
+    )[0]["due_at"]
+    future = "2999-01-01T00:00:00+00:00"
+
+    bundle = study_thread_service.get_thread_bundle(
+        str(harness.thread["id"]), db_path=db_path, now=future
+    )
+    item = bundle["dueItems"][0]
+    assert bundle["dueReviewCount"] == 1
+    assert item["cardId"] == card["card_id"]
+    assert item["dueAt"] == due_at and item["dueAt"] is not None
+    assert item["practiceQuestionId"] == question_id
+    assert artifact["practiceQuestionId"] == attempt["question_id"]
+    assert item["practiceQuestionId"] == attempt["question_id"]
+
+
+
+def test_a_legacy_due_card_without_a_bound_question_stays_readable(
+    harness: Harness, db_path: Path
+) -> None:
+    fsrs_card_service.create_card(
+        UNIT_ID, db_path=db_path, card_id="legacy-due-card"
+    )
+
+    bundle = study_thread_service.get_thread_bundle(
+        str(harness.thread["id"]),
+        db_path=db_path,
+        now="2999-01-01T00:00:00+00:00",
+    )
+    item = next(
+        row for row in bundle["dueItems"] if row["cardId"] == "legacy-due-card"
+    )
+    assert item["practiceQuestionId"] is None
+    assert item["questionId"] is None
+    assert item["dueAt"] is None
+
+
+def test_a_locked_review_history_read_fails_instead_of_faking_a_null_question(
+    harness: Harness, db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fsrs_card_service.create_card(
+        UNIT_ID, db_path=db_path, card_id="legacy-due-card"
+    )
+
+    def locked(*_args, **_kwargs):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(fsrs_repository, "latest_attempt_question_ids", locked)
+    with pytest.raises(sqlite3.OperationalError, match="database is locked"):
+        study_thread_service.get_thread_bundle(
+            str(harness.thread["id"]),
+            db_path=db_path,
+            now="2999-01-01T00:00:00+00:00",
+        )
+
+
+def test_a_missing_fsrs_cards_column_fails_instead_of_returning_an_empty_queue() -> None:
+    class _MissingColumnConnection:
+        def execute(self, *_args, **_kwargs):
+            raise sqlite3.OperationalError("no such column: due_at")
+
+    with pytest.raises(sqlite3.OperationalError, match="no such column: due_at"):
+        study_thread_due_review.due_review_batch(
+            _MissingColumnConnection(), ["unit-518"]
+        )
+
+
+def test_latest_attempt_question_ids_does_not_swallow_operational_errors() -> None:
+    class _LockedConnection:
+        def execute(self, *_args, **_kwargs):
+            raise sqlite3.OperationalError("database is locked")
+
+    with pytest.raises(sqlite3.OperationalError, match="database is locked"):
+        fsrs_repository.latest_attempt_question_ids(
+            _LockedConnection(), ["card-518"]
+        )
+
+
+def test_a_pre_0577_snapshot_without_the_attempt_column_stays_readable(
+    harness: Harness, db_path: Path, tmp_path: Path
+) -> None:
+    artifact = harness.create_card(_practice_payload())
+    harness.submit(artifact, {"kind": "choice", "selectedOptionKeys": ["B"]})
+
+    snapshot = tmp_path / "pre-0577.sqlite3"
+    with sqlite3.connect(db_path) as source, sqlite3.connect(snapshot) as target:
+        source.backup(target)
+        target.execute("DROP INDEX IF EXISTS idx_fsrs_review_history_attempt;")
+        for trigger in (
+            "fsrs_review_history_no_replace",
+            "fsrs_review_history_no_update",
+            "fsrs_review_history_no_delete",
+        ):
+            target.execute(f"DROP TRIGGER IF EXISTS {trigger};")
+        target.execute("ALTER TABLE fsrs_review_history DROP COLUMN attempt_id;")
+        target.commit()
+        columns = {
+            row[1]
+            for row in target.execute("PRAGMA table_info(fsrs_review_history);")
+        }
+    assert "attempt_id" not in columns
+
+    bundle = study_thread_service.get_thread_bundle(
+        str(harness.thread["id"]),
+        db_path=snapshot,
+        now="2999-01-01T00:00:00+00:00",
+    )
+    assert bundle["dueReviewCount"] == 1
+    assert bundle["dueItems"][0]["practiceQuestionId"] is None
+
+
+def test_a_missing_review_history_table_stays_readable(
+    harness: Harness, db_path: Path, tmp_path: Path
+) -> None:
+    artifact = harness.create_card(_practice_payload())
+    harness.submit(artifact, {"kind": "choice", "selectedOptionKeys": ["B"]})
+
+    snapshot = tmp_path / "no-review-history.sqlite3"
+    with sqlite3.connect(db_path) as source, sqlite3.connect(snapshot) as target:
+        source.backup(target)
+        target.execute("DROP TABLE fsrs_review_history;")
+        target.commit()
+        tables = {
+            row[0]
+            for row in target.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table';"
+            )
+        }
+    assert "fsrs_review_history" not in tables
+
+    bundle = study_thread_service.get_thread_bundle(
+        str(harness.thread["id"]),
+        db_path=snapshot,
+        now="2999-01-01T00:00:00+00:00",
+    )
+    assert bundle["dueReviewCount"] == 1
+    assert bundle["dueItems"][0]["practiceQuestionId"] is None
+
+
+def test_latest_attempt_question_ids_keeps_the_newest_rating() -> None:
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    conn.executescript(
+        "CREATE TABLE fsrs_review_history ("
+        "id INTEGER PRIMARY KEY, card_id TEXT, attempt_id TEXT, reviewed_at TEXT);"
+        "CREATE TABLE answer_attempts (id TEXT PRIMARY KEY, question_id TEXT);"
+        "INSERT INTO answer_attempts (id, question_id) VALUES"
+        " ('attempt-old', 'question-old'), ('attempt-new', 'question-new');"
+        "INSERT INTO fsrs_review_history (id, card_id, attempt_id, reviewed_at) VALUES"
+        " (1, 'card-518', 'attempt-old', '2026-01-01T00:00:00+00:00'),"
+        " (2, 'card-518', 'attempt-new', '2026-01-02T00:00:00+00:00');"
+    )
+
+    assert fsrs_repository.latest_attempt_question_ids(conn, ["card-518"]) == {
+        "card-518": "question-new"
+    }
+
+
 def test_a_coach_multiple_choice_card_is_judged_by_its_declared_key_set(
     harness: Harness, db_path: Path
 ) -> None:
@@ -564,6 +745,13 @@ def test_an_open_discussion_card_never_schedules_even_with_a_hint(
     # spot on a prompt that measures nothing, and it schedules nothing.
     assert _rows(db_path, "SELECT * FROM weakness_items") == []
     assert _rows(db_path, "SELECT * FROM review_schedules") == []
+    bundle = study_thread_service.get_thread_bundle(
+        str(harness.thread["id"]),
+        db_path=db_path,
+        now="2999-01-01T00:00:00+00:00",
+    )
+    assert bundle["dueReviewCount"] == 0
+    assert bundle["dueItems"] == []
 
 
 # ---------------------------------------------------------------------------

@@ -14,6 +14,17 @@ from app.services.study_thread_common import (
     readable_thread_connection,
     require_id,
 )
+from app.storage import fsrs_repository
+
+
+def _is_missing_attempt_link(exc: sqlite3.OperationalError) -> bool:
+    """Only the pre-0577 snapshot shape: ``fsrs_review_history`` lacks ``attempt_id``.
+
+    That one additive column arrived in 0577. Any other missing column is a real
+    error, not evidence that no Attempt rated the card.
+    """
+    text = str(exc).lower()
+    return "no such column" in text and "attempt_id" in text
 
 
 def _pack_question_id_from_card(card_id: object) -> str | None:
@@ -38,9 +49,9 @@ def due_review_batch(
 ) -> dict[str, dict[str, Any]]:
     """Read-only batch of due FSRS cards, keyed by learning unit id.
 
-    Uses the caller's connection for two batched queries, with no per-unit
-    reads. Each requested unit has ``dueReviewCount``, ``dueItems`` and
-    ``nextDueAt`` even when no cards are due.
+    Uses the caller's connection for batched queries, with no per-unit reads.
+    Each requested unit has ``dueReviewCount``, ``dueItems`` and ``nextDueAt``
+    even when no cards are due.
     """
     requested = [str(unit_id) for unit_id in unit_ids if unit_id]
     base = {
@@ -70,14 +81,24 @@ def due_review_batch(
         if is_migration_gap(exc):
             return base
         raise
+    try:
+        practice_question_ids = fsrs_repository.latest_attempt_question_ids(
+            conn, (str(row["id"]) for row in rows)
+        )
+    except sqlite3.OperationalError as exc:
+        if not (_is_missing_attempt_link(exc) or is_migration_gap(exc)):
+            raise
+        practice_question_ids = {}
     for row in rows:
         unit_id = str(row["learning_unit_id"])
+        card_id = str(row["id"])
         base.setdefault(
             unit_id, {"dueReviewCount": 0, "dueItems": [], "nextDueAt": None}
         )["dueItems"].append(
             {
-                "cardId": str(row["id"]),
+                "cardId": card_id,
                 "questionId": _pack_question_id_from_card(row["id"]),
+                "practiceQuestionId": practice_question_ids.get(card_id),
                 "learningUnitId": unit_id,
                 "state": str(row["state"]),
                 "dueAt": row["due_at"],

@@ -786,6 +786,7 @@ def test_list_route_carries_due_review_fields(client: TestClient) -> None:
     assert set(due_a["dueItems"][0]) == {
         "cardId",
         "questionId",
+        "practiceQuestionId",
         "learningUnitId",
         "state",
         "dueAt",

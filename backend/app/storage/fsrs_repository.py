@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Iterable
 from typing import Any
 
 #: 0577's record of a merged card id; written by the migration, read only here.
@@ -173,6 +174,39 @@ def reviewed_release_targets_since(
             (day_start, now),
         )
     }
+
+
+def latest_attempt_question_ids(
+    conn: sqlite3.Connection, card_ids: Iterable[str]
+) -> dict[str, str]:
+    """The stored question of the latest Attempt that rated each card, read-only.
+
+    A card schedules a review target, not one question, so this names the question
+    whose judged Attempt last moved the card. A card with no rated Attempt is
+    absent from the answer, never invented or reported as an error. Errors are
+    not swallowed here: a pre-0577 snapshot without ``attempt_id`` raises the
+    sqlite error, and the caller that reads snapshots decides its fallback.
+    """
+    ids = sorted({str(card_id) for card_id in card_ids if card_id})
+    if not ids:
+        return {}
+    placeholders = ", ".join("?" for _ in ids)
+    rows = conn.execute(
+        f"""SELECT h.card_id, a.question_id
+            FROM fsrs_review_history h
+            JOIN answer_attempts a ON a.id = h.attempt_id
+            WHERE h.card_id IN ({placeholders})
+            ORDER BY h.card_id ASC, h.reviewed_at DESC, h.id DESC;""",
+        ids,
+    ).fetchall()
+    latest: dict[str, str] = {}
+    for row in rows:
+        card_id = str(row["card_id"])
+        question_id = row["question_id"]
+        if card_id in latest or question_id is None:
+            continue
+        latest[card_id] = str(question_id)
+    return latest
 
 
 def list_reviews(conn: sqlite3.Connection, card_id: str) -> list[sqlite3.Row]:
