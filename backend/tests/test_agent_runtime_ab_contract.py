@@ -398,13 +398,14 @@ def _start(
     selected_tools: tuple[str, ...],
     base_url: str,
     input_text: str = "请开始",
+    config=None,
 ):
     conversation = services.conversations.create(title="contract")
     record = services.runs.create_run(
         conversation_id=conversation.id,
         user_input=input_text,
         runtime_kind=adapter.kind,
-        config=_snapshot(base_url),
+        config=config if config is not None else _snapshot(base_url),
         context=context,
         run_id=run_id,
         selected_tools=selected_tools,
@@ -484,7 +485,15 @@ def test_out_of_scope_tool_never_reaches_the_handler(tmp_path: Path, kind: str) 
                 _close(adapter, record.id)
             sent_tools = provider.requests[0]["body"].get("tools", [])
             surface = {tool["function"]["name"] for tool in sent_tools}
-            assert settled.state == "completed"
+            declared = {
+                str(decision["tool"])
+                for decision in record.config["toolPolicy"]["decisions"]
+                if decision["allowed"]
+            }
+            assert declared == {
+                name for name in catalog.names()
+                if name.replace(".", "_") in surface
+            }
             results = [
                 event
                 for event in _events(store, record.id)
@@ -502,6 +511,9 @@ def test_out_of_scope_tool_never_reaches_the_handler(tmp_path: Path, kind: str) 
             )
     assert "document_list" not in surface
     assert "artifact_create" in surface
+    # Both runtimes settle the same way on an out-of-scope tool call.
+    assert settled.state == "failed"
+    assert settled.error_code == "TOOL_NOT_ALLOWED"
     for event in _events(store, record.id):
         if event.type == EventType.TOOL_RESULT:
             assert not (
@@ -779,6 +791,12 @@ def test_confirmation_suspends_then_resumes_and_commits_once(
             (TITLE, BODY)
         ]
         assert store.get_action(action_id).status == "applied"
+        if kind == "native" and provider is not None:
+            usage_events = [
+                event for event in _events(store, run_id)
+                if event.type == EventType.USAGE
+            ]
+            assert len(usage_events) == len(provider.requests) == 2
     finally:
         _close(adapter, run_id)
         if provider is not None:
@@ -825,29 +843,53 @@ def test_cancel_before_confirmation_commits_nothing(tmp_path: Path, kind: str) -
 
 
 @pytest.mark.parametrize("kind", ["dsh", "native"])
-def test_cancel_during_answer_leaves_no_partial_commit(
+def test_cancel_during_answer_leaves_no_late_events_or_writes(
     tmp_path: Path, kind: str
 ) -> None:
     db_path = tmp_path / "index" / "zhifan.sqlite3"
     services, store, catalog, _clock = _services(db_path)
     context = _teaching_context()
+    provider: ScriptedProvider | None = None
     if kind == "native":
-        with ScriptedProvider([{"hang_after": "半句答案", "wait": 10}]) as provider:
-            adapter = _native_runtime(services, catalog)
-            record = _start(
-                services,
-                run_id="run-hang-native",
-                adapter=adapter,
-                context=context,
-                selected_tools=(),
-                base_url=provider.base_url,
-            )
-            try:
-                time.sleep(0.3)
-                services.runs.cancel(record.id, reason="user")
-                settled = _wait_terminal(services, record.id, timeout=5.0)
-            finally:
-                _close(adapter, record.id)
+        # A real tool surface is advertised, and the follow-up provider step
+        # would write a note if a cancelled runtime ever issued it: the
+        # no-tool-result and no-note assertions can now fail.
+        provider = ScriptedProvider(
+            [
+                {"hang_after": "半句答案", "wait": 10},
+                {
+                    "tool": "note_create",
+                    "arguments": {"title": TITLE, "body": BODY},
+                    "call_id": "call-late",
+                },
+                {"text": "迟到的完成。"},
+            ]
+        ).__enter__()
+        adapter = _native_runtime(services, catalog)
+        record = _start(
+            services,
+            run_id="run-hang-native",
+            adapter=adapter,
+            context=context,
+            selected_tools=("note.create", "note.patch"),
+            base_url=provider.base_url,
+        )
+        try:
+            # Text deltas are buffered until the run settles, so the provider
+            # request is the observable proof that the stream is in flight.
+            deadline = time.monotonic() + 5.0
+            while time.monotonic() < deadline and not provider.requests:
+                time.sleep(0.02)
+            assert provider.requests
+            time.sleep(0.2)
+            sent_tools = provider.requests[0]["body"].get("tools", [])
+            assert "note_create" in {
+                tool["function"]["name"] for tool in sent_tools
+            }
+            services.runs.cancel(record.id, reason="user")
+            settled = _wait_terminal(services, record.id, timeout=5.0)
+        finally:
+            _close(adapter, record.id)
     else:
         adapter = _dsh_runtime(tmp_path, mode="hang")
         record = _start(
@@ -855,7 +897,7 @@ def test_cancel_during_answer_leaves_no_partial_commit(
             run_id="run-hang-dsh",
             adapter=adapter,
             context=context,
-            selected_tools=(),
+            selected_tools=("note.create", "note.patch"),
             base_url="https://api.example.invalid/v1",
         )
         try:
@@ -869,6 +911,69 @@ def test_cancel_during_answer_leaves_no_partial_commit(
     events = _events(store, record.id)
     assert len([e for e in events if e.type == EventType.TERMINAL]) == 1
     assert not any(e.type == EventType.TOOL_RESULT for e in events)
+    assert not any(e.type == EventType.TOOL_PROPOSED for e in events)
+    # The transcript may hold the streamed partial text, but the run service
+    # commits it labelled with the real terminal state - never as a completed
+    # answer.
+    messages = services.conversations.list_messages(record.conversation_id).messages
+    assistant = [message for message in messages if message.role == "assistant"]
+    run_refs = [
+        ref
+        for message in assistant
+        for ref in message.refs
+        if ref.get("kind") == "agent_run"
+    ]
+    assert all(ref.get("state") == "cancelled" for ref in run_refs)
+    if kind == "native":
+        assert [message.content for message in assistant] == ["半句答案"]
+    # Nothing is written and no event arrives after the terminal transition.
+    seqs_before = [(event.seq, str(event.type)) for event in events]
+    message_count_before = len(messages)
+    time.sleep(0.4)
+    assert [
+        (event.seq, str(event.type))
+        for event in _events(store, record.id)
+    ] == seqs_before
+    assert (
+        len(services.conversations.list_messages(record.conversation_id).messages)
+        == message_count_before
+    )
+    assert _notes(db_path) == []
+    if provider is not None:
+        assert len(provider.requests) == 1
+        provider.__exit__(None, None, None)
+
+
+def test_native_keyless_provider_sends_the_keyless_marker(tmp_path: Path) -> None:
+    db_path = tmp_path / "index" / "zhifan.sqlite3"
+    services, _store, catalog, _clock = _services(db_path)
+    with ScriptedProvider([{"text": "完成。"}]) as provider:
+        adapter = _native_runtime(services, catalog)
+        config = default_profile(
+            base_url=provider.base_url,
+            protocol="openai-compatible",
+            credential_ref=None,
+            keyless_allowed=True,
+        ).snapshot()
+        record = _start(
+            services,
+            run_id="run-keyless-native",
+            adapter=adapter,
+            context=_teaching_context(),
+            selected_tools=(),
+            base_url=provider.base_url,
+            config=config,
+        )
+        try:
+            settled = _wait_terminal(services, record.id)
+        finally:
+            _close(adapter, record.id)
+        headers = {
+            name.lower(): value
+            for name, value in provider.requests[0]["headers"].items()
+        }
+        assert settled.state == "completed"
+        assert headers.get("authorization") == "none"
 
 
 def test_native_runtime_assembly_is_opt_in(
@@ -881,3 +986,22 @@ def test_native_runtime_assembly_is_opt_in(
     monkeypatch.setenv("ZHIFAN_AGENT_RUNTIME", "native")
     assert register_persisted_runtime(services, data_dir=tmp_path / "data") is True
     assert services.runtimes.kinds() == ("native",)
+
+
+def test_dsh_runtime_stays_the_default_without_the_opt_in_env(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.services.agent import runtime_assembly
+
+    db_path = tmp_path / "index" / "zhifan.sqlite3"
+    services, _store, _catalog, _clock = _services(db_path)
+    monkeypatch.delenv(runtime_assembly.AGENT_RUNTIME_ENV, raising=False)
+    # With no DSH launch vector the assembly must report no runtime instead of
+    # quietly selecting the in-process native adapter.
+    monkeypatch.setattr(
+        runtime_assembly, "resolve_dsh_launch", lambda explicit=None: ()
+    )
+    assert runtime_assembly.register_persisted_runtime(
+        services, data_dir=tmp_path / "data"
+    ) is False
+    assert services.runtimes.kinds() == ()

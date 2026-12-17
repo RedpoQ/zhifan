@@ -381,7 +381,7 @@ def create_tool_policy_snapshot(
     def reason_for(spec: ToolSpec) -> ToolPolicyReason:
         if not spec.available:
             return ToolPolicyReason.UNAVAILABLE
-        if runtime_kind == DSH_RUNTIME_KIND and spec.risk != "read" and not is_dsh_write_tool(spec):
+        if runtime_kind in SCOPED_READ_RUNTIME_KINDS and spec.risk != "read" and not is_dsh_write_tool(spec):
             return ToolPolicyReason.NOT_SELECTED
         if spec.name not in selected:
             return ToolPolicyReason.NOT_SELECTED

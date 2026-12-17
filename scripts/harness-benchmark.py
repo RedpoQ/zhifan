@@ -191,6 +191,11 @@ class Scenario:
             "toolCalls": self.tool_calls,
             "facts": self.facts,
             "failedSteps": self.failed(),
+            "totalSeconds": (
+                round(self.ended_at - self.started_at, 2)
+                if self.started_at and self.ended_at
+                else None
+            ),
         }
 
 
@@ -1231,6 +1236,7 @@ def _comparison_cells(results: list[dict[str, Any]]) -> dict[str, Any]:
             "failedSteps": entry.get("failedSteps", []),
             "coachRequests": coach.get("requests"),
             "coachTotalSeconds": coach_seconds,
+            "totalSeconds": entry.get("totalSeconds"),
             "cacheHitRate": coach.get("cacheHitRate"),
             "toolCalls": tools.get("calls"),
             "toolOk": tools.get("ok"),
@@ -1269,7 +1275,7 @@ def _ab_markdown(args, comparison: dict[str, Any], out: Path) -> str:
         "- 三个指标本驱动不采集，明确写 NOT RUN，不用其它平台的数字代替："
         + "、".join(f"`{key}`" for key in comparison["notMeasured"]),
         "",
-        "| 场景 | 运行时 | 状态 | 教练请求 | 教练总耗时(s) | 缓存命中 | 工具成功 | 总耗时 | TTFT | 内存 | 包体积 |",
+        "| 场景 | 运行时 | 状态 | 教练请求 | 教练总耗时(s) | 缓存命中 | 工具成功 | 总耗时(s) | TTFT | 内存 | 包体积 |",
         "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
     for scenario in comparison["scenarios"]:
@@ -1284,8 +1290,13 @@ def _ab_markdown(args, comparison: dict[str, Any], out: Path) -> str:
                 f"{_cell(cell['coachRequests'])} | {_cell(cell['coachTotalSeconds'])} | "
                 f"{'—' if cache is None else f'{cache * 100:.1f}%'} | "
                 f"{'—' if success is None else f'{success * 100:.1f}%'} | "
-                f"{_cell(cell['coachTotalSeconds'])} | NOT RUN | NOT RUN | NOT RUN |"
+                f"{_cell(cell['totalSeconds'])} | NOT RUN | NOT RUN | NOT RUN |"
             )
+    lines += [
+        "",
+        "- 「总耗时」是该场景从开始到结束的实测秒数（`totalSeconds`），"
+        "「教练总耗时」只累加 `coach*` 步骤的请求耗时，两者口径不同。",
+    ]
     lines += ["", "## 未采集项原因", ""]
     for key, reason in comparison["notMeasured"].items():
         lines.append(f"- `{key}`：{reason}")

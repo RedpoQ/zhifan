@@ -11,14 +11,15 @@
   `ToolCatalog` 与 `provider_headers`；不新增依赖、不改业务层、前端、领域服务、
   SQLite schema、DSH 适配路径与 `model_budget.py`。
 - 两个运行时通过同一套确定性契约测试（`backend/tests/test_agent_runtime_ab_contract.py`）：
-  越界工具不执行、未提交题的标准答案不进模型输入、确认挂起后恢复只提交一次、
-  取消前不提交且取消中不留下半句答案的提交。
+  越界工具调用终态一致（`failed` / `TOOL_NOT_ALLOWED`）且不执行、未提交题的标准答案不进模型输入、
+  确认挂起后恢复只提交一次、取消前不提交；取消后不再产生事件或写入，取消时已流出的半句回复由
+  `RunService` 提交为带 `state=cancelled` 标记的 assistant 消息（不冒充已完成回复）。
 - `scripts/harness-benchmark.py` 增加 `--runtime dsh|native` 与 `--ab`：同一个
   Benchmark 入口顺序跑两个运行时并写 `comparison.md`/`comparison.json`。
 
 ## 已跑证据（Linux 主机）
 
-- 目标测试：`backend/tests/test_agent_runtime_ab_contract.py`，11 passed。
+- 目标测试：`backend/tests/test_agent_runtime_ab_contract.py`，13 passed。
 - 改动文件名与落点：`backend/app/services/agent/native_runtime.py`（进程内运行时）、
   `backend/app/services/agent/runtime_assembly.py`（显式环境变量开关，默认不变）、
   `backend/tests/fixtures/fake_dsh_runtime.py`（确定性测试桩新增 MCP 调用桥）、

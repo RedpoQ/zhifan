@@ -25,7 +25,6 @@ from app.services.agent.policy_snapshot import (
     GRANT_FREE_WRITE_TOOL,
     NATIVE_RUNTIME_KIND,
     ToolPolicySnapshot,
-    is_dsh_write_tool,
 )
 from app.services.agent.prompt import build_prompt, build_system_prompt
 from app.services.agent.provider_failures import (
@@ -51,9 +50,7 @@ from app.services.agent.runtime_adapter import (
 from app.services.agent.tools import (
     ToolCatalog,
     ToolContext,
-    ToolNotAllowed,
     ToolResult,
-    ToolRisk,
     ToolSpec,
     validate_tool_arguments,
 )
@@ -92,8 +89,6 @@ def _tool_definitions(
     by_name: dict[str, ToolSpec] = {}
     for spec in catalog.all():
         if spec.name not in policy.allowed_tools or not spec.available:
-            continue
-        if spec.risk is not ToolRisk.READ and not is_dsh_write_tool(spec):
             continue
         wire_name = _wire_name(spec.name)
         by_name[wire_name] = spec
@@ -305,6 +300,7 @@ class NativePythonRuntime:
             session_id=request.conversation_id,
             session_fallback=f"{DEFAULT_SESSION_PREFIX}{request.run_id}",
             api_key=secret,
+            keyless=secret is None,
         )
         policy = request.tool_policy
         include_artifacts = bool(
@@ -317,7 +313,6 @@ class NativePythonRuntime:
         ]
         tools_payload, tools_by_name = _tool_definitions(self._catalog, policy)
         tools_enabled = bool(tools_payload)
-        emitted_artifact = False
 
         def emit_text(text: str) -> None:
             if text:
@@ -331,17 +326,7 @@ class NativePythonRuntime:
             *,
             allow_tokens: bool = True,
         ) -> None:
-            nonlocal emitted_artifact
             if failure is not None:
-                if emitted_artifact:
-                    fallback = "已在中央工作区打开交互学习卡片。请完成作答后继续。"
-                    emit_text(fallback)
-                    self._finish_session(
-                        session, callbacks,
-                        RuntimeOutcome(finish_reason=FinishReason.COMPLETED,
-                                       final_response=fallback),
-                    )
-                    return
                 self._finish_session(
                     session, callbacks,
                     RuntimeOutcome(finish_reason=FinishReason.ERROR,
@@ -355,9 +340,6 @@ class NativePythonRuntime:
                     RuntimeEventDraft(type=EventType.USAGE, payload=usage)
                 )
             final_text = completion["text"].strip()
-            if not final_text and emitted_artifact:
-                final_text = "已在中央工作区打开交互学习卡片。请完成作答后继续。"
-                emit_text(final_text)
             reason = (
                 FinishReason.MAX_TOKENS
                 if allow_tokens
@@ -399,6 +381,13 @@ class NativePythonRuntime:
                     assert completion is not None
                     tool_calls = completion["tool_calls"]
                     if tool_calls and tools_enabled:
+                        usage = completion["usage"]
+                        if usage is not None:
+                            callbacks.on_event(
+                                RuntimeEventDraft(
+                                    type=EventType.USAGE, payload=usage
+                                )
+                            )
                         messages.append({
                             "role": "assistant",
                             "content": completion["text"],
@@ -412,12 +401,15 @@ class NativePythonRuntime:
                         for idx, call in enumerate(tool_calls, start=1):
                             if session.cancelled.is_set():
                                 return
-                            tool_msg, created = self._execute_tool_call(
-                                call, idx, request, tools_by_name, callbacks, session
+                            tool_msg, fatal = self._execute_tool_call(
+                                call, idx, request, tools_by_name, callbacks,
+                                session,
                             )
+                            if fatal is not None:
+                                self._finish_session(session, callbacks, fatal)
+                                return
                             if tool_msg is None:
                                 return
-                            emitted_artifact = emitted_artifact or created
                             messages.append(tool_msg)
                         continue
                     settle_text(completion, None)
@@ -579,6 +571,58 @@ class NativePythonRuntime:
             None,
         )
 
+    def _reject_tool_call(
+        self,
+        *,
+        call_id: str,
+        tool: str,
+        error: str,
+        callbacks: RuntimeCallbacks,
+        detail: Mapping[str, object] | None = None,
+    ) -> tuple[dict[str, object] | None, RuntimeOutcome | None]:
+        err_payload: dict[str, object] = {"error": error}
+        if detail is not None:
+            err_payload["data"] = dict(detail)
+        err_text = json.dumps(err_payload, ensure_ascii=False)
+        callbacks.on_event(
+            RuntimeEventDraft(
+                type=EventType.TOOL_RESULT,
+                payload={"callId": call_id, "tool": tool,
+                         "ok": False, "result": err_text},
+            )
+        )
+        return None, RuntimeOutcome(
+            finish_reason=FinishReason.ERROR,
+            error_code="TOOL_NOT_ALLOWED",
+            error_message=(
+                "the native runtime called a tool outside the run's"
+                " authorized tool surface"
+            ),
+        )
+
+    def _tool_error_result(
+        self,
+        *,
+        call_id: str,
+        tool: str,
+        exc: Exception,
+        callbacks: RuntimeCallbacks,
+    ) -> tuple[dict[str, object] | None, RuntimeOutcome | None]:
+        detail = getattr(exc, "detail", None)
+        err_payload: dict[str, object] = {"error": str(exc)}
+        if isinstance(detail, Mapping):
+            err_payload["data"] = dict(detail)
+        err_text = json.dumps(err_payload, ensure_ascii=False)
+        callbacks.on_event(
+            RuntimeEventDraft(
+                type=EventType.TOOL_RESULT,
+                payload={"callId": call_id, "tool": tool,
+                         "ok": False, "result": err_text},
+            )
+        )
+        return {"role": "tool", "tool_call_id": call_id,
+                "content": err_text}, None
+
     def _execute_tool_call(
         self,
         raw_call: Mapping[str, str],
@@ -587,24 +631,18 @@ class NativePythonRuntime:
         tools_by_name: Mapping[str, ToolSpec],
         callbacks: RuntimeCallbacks,
         session: _NativeSession,
-    ) -> tuple[dict[str, object] | None, bool]:
+    ) -> tuple[dict[str, object] | None, RuntimeOutcome | None]:
         call_id, reusable_call_id = _call_identity(raw_call, call_index)
         fn_name = str(raw_call.get("name") or "")
         raw_args = raw_call.get("arguments") or "{}"
         spec = tools_by_name.get(fn_name)
         if spec is None:
-            result_json = json.dumps(
-                {"error": f"tool '{fn_name}' is not allowed"}, ensure_ascii=False
+            return self._reject_tool_call(
+                call_id=call_id,
+                tool=fn_name,
+                error=f"tool '{fn_name}' is not allowed",
+                callbacks=callbacks,
             )
-            callbacks.on_event(
-                RuntimeEventDraft(
-                    type=EventType.TOOL_RESULT,
-                    payload={"callId": call_id, "tool": fn_name,
-                             "ok": False, "result": result_json},
-                )
-            )
-            return {"role": "tool", "tool_call_id": call_id,
-                    "content": result_json}, False
         try:
             if isinstance(raw_args, Mapping):
                 arguments: dict[str, object] = dict(raw_args)
@@ -615,24 +653,35 @@ class NativePythonRuntime:
                 arguments = dict(parsed)
             else:
                 raise ValueError("tool arguments must be a JSON object")
-            policy = request.tool_policy
-            if policy is None:
-                raise ToolNotAllowed(
-                    "Tool call is outside this run's authorized scope."
-                )
-            decision = policy.decision_for(spec.name, arguments=arguments)
-            if not decision.allowed:
-                raise ToolNotAllowed(
-                    "Tool call is outside this run's authorized scope.",
-                    detail={"reason": str(decision.reason), "tool": spec.name},
-                )
-            callbacks.on_event(
-                RuntimeEventDraft(
-                    type=EventType.TOOL_PROPOSED,
-                    payload={"callId": call_id, "tool": spec.name,
-                             "arguments": arguments},
-                )
+        except Exception as exc:
+            return self._tool_error_result(
+                call_id=call_id, tool=spec.name, exc=exc, callbacks=callbacks
             )
+        policy = request.tool_policy
+        if policy is None:
+            return self._reject_tool_call(
+                call_id=call_id,
+                tool=spec.name,
+                error="Tool call is outside this run's authorized scope.",
+                callbacks=callbacks,
+            )
+        decision = policy.decision_for(spec.name, arguments=arguments)
+        if not decision.allowed:
+            return self._reject_tool_call(
+                call_id=call_id,
+                tool=spec.name,
+                error="Tool call is outside this run's authorized scope.",
+                detail={"reason": str(decision.reason), "tool": spec.name},
+                callbacks=callbacks,
+            )
+        callbacks.on_event(
+            RuntimeEventDraft(
+                type=EventType.TOOL_PROPOSED,
+                payload={"callId": call_id, "tool": spec.name,
+                         "arguments": arguments},
+            )
+        )
+        try:
             validate_tool_arguments(spec, arguments)
             idempotency_key = _idempotency_key(request.run_id, reusable_call_id)
             if spec.native_proposal:
@@ -646,7 +695,7 @@ class NativePythonRuntime:
                     should_stop=session.cancelled.is_set,
                 )
                 if result is None:
-                    return None, False
+                    return None, None
                 rejected = result.payload.get("status") == "rejected"
                 payload_text = _tool_result_text(spec, result)
                 callbacks.on_event(
@@ -659,7 +708,7 @@ class NativePythonRuntime:
                     )
                 )
                 return {"role": "tool", "tool_call_id": call_id,
-                        "content": payload_text}, False
+                        "content": payload_text}, None
             created_artifact = False
             if spec.name == GRANT_FREE_WRITE_TOOL:
                 result = self._dispatcher.execute_artifact(
@@ -693,25 +742,12 @@ class NativePythonRuntime:
                             payload=dict(event.payload),
                         )
                     )
-                    if event.event_type == EventType.ARTIFACT_READY:
-                        created_artifact = True
             return {"role": "tool", "tool_call_id": call_id,
-                    "content": payload_text}, created_artifact
+                    "content": payload_text}, None
         except Exception as exc:
-            detail = getattr(exc, "detail", None)
-            err_payload: dict[str, object] = {"error": str(exc)}
-            if isinstance(detail, Mapping):
-                err_payload["data"] = dict(detail)
-            err_text = json.dumps(err_payload, ensure_ascii=False)
-            callbacks.on_event(
-                RuntimeEventDraft(
-                    type=EventType.TOOL_RESULT,
-                    payload={"callId": call_id, "tool": spec.name,
-                             "ok": False, "result": err_text},
-                )
+            return self._tool_error_result(
+                call_id=call_id, tool=spec.name, exc=exc, callbacks=callbacks
             )
-            return {"role": "tool", "tool_call_id": call_id,
-                    "content": err_text}, False
 
 
 def _tool_result_text(spec: ToolSpec, result: ToolResult) -> str:
