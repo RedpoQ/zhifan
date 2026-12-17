@@ -4,6 +4,7 @@ import { Calendar, CheckCircle2, HelpCircle, Lightbulb, RefreshCw } from 'lucide
 
 import { Button } from '@/components/ui/button'
 import { Icon } from '@/components/ui/icon'
+import { formatPlatformShortcut } from '@/lib/chrome/shell-layout'
 import { ChallengeFactsView } from './ChallengeFactsView'
 import { CARD_TITLE } from '@/components/ui/typography'
 import {
@@ -451,8 +452,9 @@ export function ThreadChallengeSection({
             </Button>
             <Button
               type="button"
-              variant="ghost"
+              variant="secondary"
               disabled={starting}
+              aria-expanded={showManualForm}
               onClick={() => setManualModeOpen((prev) => !prev)}
             >
               手动出题继续
@@ -571,13 +573,14 @@ export function ThreadChallengeSection({
             <div className="flex flex-wrap items-center gap-2">
               <Button
                 type="button"
-                variant="ghost"
+                variant="secondary"
+                className="min-h-9 px-3 text-xs"
                 disabled={hintLoading || submitting}
                 onClick={() => {
                   void handleRevealHint()
                 }}
               >
-                <Icon icon={Lightbulb} className="h-5 w-5" />
+                <Icon icon={Lightbulb} className="size-4" iconClassName="size-4" />
                 {hintLoading ? '记录提示…' : hints.length > 0 ? '再看一条提示' : '查看提示（会记入记录）'}
               </Button>
             </div>
@@ -640,35 +643,59 @@ export function ThreadChallengeSection({
                   id="challenge-answer-input"
                   rows={3}
                   value={answerText}
+                  onKeyDown={(event) => {
+                    if (
+                      event.key === 'Enter' &&
+                      (event.ctrlKey || event.metaKey) &&
+                      !event.nativeEvent.isComposing &&
+                      canSubmitAnswer &&
+                      !submitting &&
+                      !hintLoading
+                    ) {
+                      event.preventDefault()
+                      void handleSubmit()
+                    }
+                  }}
                   onChange={(event) => setAnswerDraft({ promptId: activePromptId, text: event.target.value })}
                   placeholder="脱离刚才的讲解，用你自己的话作答…"
                   className="w-full rounded-control border border-[var(--field-border)] bg-[var(--paper)] p-3 text-sm text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
                 />
               </>
             )}
-            <fieldset className="space-y-1 text-xs" data-testid="challenge-self-assessment">
+            <fieldset className="space-y-2 text-xs" data-testid="challenge-self-assessment">
               <legend className="text-xs font-medium text-[var(--secondary)]">
                 自评（可选，只记录你自己的判断）
               </legend>
               <p className="text-[var(--muted)]">
                 自评与 AI 要点反馈分开保存；它不是正式判定，也不推进排期。
               </p>
-              <div className="flex flex-wrap gap-3">
-                {(Object.keys(REVIEW_SELF_ASSESSMENT_TEXT) as ReviewSelfAssessment[]).map((value) => (
-                  <label key={value} className="inline-flex items-center gap-1">
-                    <input
-                      type="radio"
-                      name={`challenge-self-${openChallenge.promptId}`}
-                      value={value}
-                      checked={selfAssessment === value}
-                      disabled={submitting || hintLoading}
-                      onChange={() =>
-                        setAssessmentDraft({ promptId: activePromptId, value })
-                      }
-                    />
-                    {REVIEW_SELF_ASSESSMENT_TEXT[value]}
-                  </label>
-                ))}
+              <div className="flex flex-wrap gap-2">
+                {(Object.keys(REVIEW_SELF_ASSESSMENT_TEXT) as ReviewSelfAssessment[]).map((value) => {
+                  const selected = selfAssessment === value
+                  return (
+                    <label
+                      key={value}
+                      className={`inline-flex min-h-9 cursor-pointer items-center gap-2 rounded-control border px-3 py-1.5 text-xs font-medium transition-colors ${
+                        selected
+                          ? 'border-[var(--primary)] bg-[var(--brand-blue-soft)] text-[var(--ink)]'
+                          : 'border-[var(--border)] bg-[var(--paper)] text-[var(--secondary)] hover:bg-[var(--state-hover)]'
+                      }`}
+                    >
+                      <input
+                        type="radio"
+                        name={`challenge-self-${openChallenge.promptId}`}
+                        value={value}
+                        checked={selected}
+                        disabled={submitting || hintLoading}
+                        onChange={() =>
+                          setAssessmentDraft({ promptId: activePromptId, value })
+                        }
+                        className="focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+                      />
+                      {REVIEW_SELF_ASSESSMENT_TEXT[value]}
+                    </label>
+                  )
+                })}
               </div>
             </fieldset>
             {submitError && (
@@ -676,10 +703,14 @@ export function ThreadChallengeSection({
                 {submitError}
               </p>
             )}
-            <div className="flex justify-end">
+            <div className="flex flex-wrap items-center justify-end gap-3 pt-1">
+              {!practiceChoice && (
+                <kbd className="text-xs text-[var(--muted)]">{formatPlatformShortcut('Enter')}</kbd>
+              )}
               <Button
                 type="button"
                 variant={isPrimaryFocus ? 'primary' : 'default'}
+                className="min-h-9"
                 disabled={submitting || hintLoading || !canSubmitAnswer}
                 onClick={() => {
                   void handleSubmit()
@@ -693,28 +724,36 @@ export function ThreadChallengeSection({
       )}
 
       {snapshot && (
-        <div className="space-y-3 rounded-card bg-[var(--surface)] p-4 text-sm">
+        <div className="space-y-3 rounded-card border border-[var(--border-soft)] bg-[var(--surface)] p-4 text-sm">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2 font-medium text-[var(--ink)]" role="status">
-              <Icon icon={CheckCircle2} className="h-5 w-5 text-[var(--success-text)]" />
+            <div className="flex items-center gap-2 font-medium text-[var(--ink)]" role="status" aria-live="polite">
+              <Icon icon={CheckCircle2} className="size-5 text-[var(--success-text)]" />
               <span>作答已保存</span>
             </div>
-            <Button type="button" variant="ghost" onClick={() => onOpenExplainer(snapshot.submission.response.id)}>
+            <Button
+              type="button"
+              variant="secondary"
+              className="min-h-8 px-3 text-xs"
+              onClick={() => onOpenExplainer(snapshot.submission.response.id)}
+            >
               在中央查看校验图解
             </Button>
           </div>
           <ChallengeFactsView snapshot={snapshot} />
-          {!feedback && (
-            <Button
-              type="button"
-              variant="secondary"
-              disabled={feedbackLoading}
-              onClick={() => void handleRequestFeedback()}
-            >
-              <Icon icon={RefreshCw} className="h-5 w-5" />
-              {feedbackLoading ? '请求点评中…' : feedbackError ? '重试模型点评' : '生成 AI 点评'}
-            </Button>
-          )}
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            {!feedback && (
+              <Button
+                type="button"
+                variant="secondary"
+                className="min-h-9"
+                disabled={feedbackLoading}
+                onClick={() => void handleRequestFeedback()}
+              >
+                <Icon icon={RefreshCw} className="size-4" iconClassName="size-4" />
+                {feedbackLoading ? '请求点评中…' : feedbackError ? '重试模型点评' : '生成 AI 点评'}
+              </Button>
+            )}
+          </div>
           {feedbackError && (
             <p role="alert" className="text-xs text-[var(--error-text)]">{feedbackError}</p>
           )}
@@ -722,12 +761,16 @@ export function ThreadChallengeSection({
       )}
 
       {(thread.reviewSessionId || submission || activeChallenge) && (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-soft)] pt-3 text-xs text-[var(--secondary)]">
-          <span>复查排期：</span>
+        <div className="flex flex-wrap items-center gap-2.5 border-t border-[var(--border-soft)] pt-3 text-xs text-[var(--secondary)]">
+          <span className="inline-flex items-center gap-1.5 font-medium text-[var(--secondary)]">
+            <Icon icon={Calendar} className="size-3.5" iconClassName="size-3.5" />
+            复查排期：
+          </span>
           <div className="flex flex-wrap gap-2">
             <Button
               type="button"
-              variant="ghost"
+              variant="secondary"
+              className="min-h-8 px-3 text-xs"
               disabled={scheduling}
               onClick={() => {
                 void handleSchedule(1)
@@ -737,7 +780,8 @@ export function ThreadChallengeSection({
             </Button>
             <Button
               type="button"
-              variant="ghost"
+              variant="secondary"
+              className="min-h-8 px-3 text-xs"
               disabled={scheduling}
               onClick={() => {
                 void handleSchedule(3)

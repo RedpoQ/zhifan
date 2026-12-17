@@ -99,4 +99,22 @@ describe('PracticePage timed self-test entry', () => {
     expect(await screen.findByTestId('self-test-search')).toHaveTextContent('st-9')
     expect(await screen.findByText(/自测题目内容/)).toBeInTheDocument()
   })
+
+  it('shows dual-path empty guidance and hides search when no documents exist', async () => {
+    vi.mocked(getDocuments).mockResolvedValue({
+      documents: [],
+      total: 0,
+    })
+
+    render(
+      <MemoryRouter initialEntries={['/practice']}>
+        <PracticePage />
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByTestId('practice-empty-guide')).toBeInTheDocument()
+    expect(screen.getByText('从学习资料开始练习')).toBeInTheDocument()
+    expect(screen.getByText('回到「今天」直接提问开始')).toBeInTheDocument()
+    expect(screen.queryByPlaceholderText('按资料搜索作答记录')).not.toBeInTheDocument()
+  })
 })

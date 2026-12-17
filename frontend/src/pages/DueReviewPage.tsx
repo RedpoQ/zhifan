@@ -1,6 +1,6 @@
 /** 今日学习台的一张到期卡：读目标 → 作答 → 反馈，三个互斥相位。 */
 import { useEffect, useRef, useState } from 'react'
-import { ArrowLeft, ArrowRight, RotateCw } from 'lucide-react'
+import { AlertTriangle, ArrowLeft, ArrowRight, CheckCircle2, Info, RotateCw, XCircle } from 'lucide-react'
 import { createPortal } from 'react-dom'
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 
@@ -37,6 +37,28 @@ const SELECTION_LABELS: Record<DueReviewSelectionReason, string> = {
   retry: '补做未通过的题',
   redo: '重做已有题（不视为新情景）',
   transfer: '换境题',
+}
+
+const VERDICT_TONE: Record<
+  AnswerSubmitResponse['result'],
+  { icon: typeof CheckCircle2; className: string }
+> = {
+  correct: {
+    icon: CheckCircle2,
+    className: 'border-[var(--success-border)] bg-[var(--success-bg)] text-[var(--success-text)]',
+  },
+  partial: {
+    icon: AlertTriangle,
+    className: 'border-[var(--warning-border)] bg-[var(--warning-bg)] text-[var(--warning-text)]',
+  },
+  wrong: {
+    icon: XCircle,
+    className: 'border-[var(--error-border)] bg-[var(--error-bg)] text-[var(--error-text)]',
+  },
+  unknown: {
+    icon: Info,
+    className: 'border-[var(--border)] bg-[var(--surface-soft)] text-[var(--ink)]',
+  },
 }
 
 type Preparation = 'variant' | 'recall'
@@ -334,9 +356,16 @@ function DueReviewCard({ cardId }: { cardId: string }) {
         </Link>, topNav,
       )}
       <div className="flex min-h-8 items-center gap-3 text-xs text-[var(--secondary)]">
-        <h1>{pageTitleForPath('/review/due/')}</h1>
-        {progress && <span className="tabular-nums">{current} / {progress.total}</span>}
-        <div className="h-1 flex-1 overflow-hidden rounded-full bg-[var(--surface-soft)]">
+        <h1 className="font-medium text-[var(--ink)]">{pageTitleForPath('/review/due/')}</h1>
+        {progress && <span className="tabular-nums font-medium">{current} / {progress.total}</span>}
+        <div
+          role={progress ? 'progressbar' : undefined}
+          aria-label={progress ? '本轮复习进度' : undefined}
+          aria-valuemin={progress ? 0 : undefined}
+          aria-valuemax={progress ? progress.total : undefined}
+          aria-valuenow={progress ? current - (phase.status === 'feedback' ? 0 : 1) : undefined}
+          className="h-1.5 flex-1 overflow-hidden rounded-full bg-[var(--surface-soft)]"
+        >
           {progress && <div className="h-full bg-[var(--primary)]"
             style={{ width: `${(current - (phase.status === 'feedback' ? 0 : 1)) / progress.total * 100}%` }} />}
         </div>
@@ -395,33 +424,60 @@ function DueReviewCard({ cardId }: { cardId: string }) {
           </p>
         </section>
       ) : phase.status === 'feedback' ? (
-        <section data-testid="due-review-phase" data-phase="feedback" className={`${REVIEW_SURFACE} space-y-3`}>
-          <h2 className={CARD_TITLE}>{phase.target.unitTitle}</h2>
-          <p data-testid="due-review-verdict" className="text-sm font-medium text-[var(--ink)]">
-            {REVIEW_FEEDBACK_VERDICT_LABELS[phase.result.result]}
-          </p>
-          {phase.result.missingPoints.length > 0 && (
-            <ul className="list-disc space-y-1 pl-5 text-sm text-[var(--secondary)]">
-              {phase.result.missingPoints.map((point) => <li key={point}>{point}</li>)}
-            </ul>
-          )}
-          {phase.result.explanation && (
-            <p className="text-sm text-[var(--secondary)]">{phase.result.explanation}</p>
-          )}
-          <ReviewContinuation cardId={phase.target.cardId} current={current} />
-        </section>
+        (() => {
+          const tone = VERDICT_TONE[phase.result.result]
+          return (
+            <section data-testid="due-review-phase" data-phase="feedback" className={`${REVIEW_SURFACE} space-y-4`}>
+              <div className="space-y-2.5">
+                <h2 className={CARD_TITLE}>{phase.target.unitTitle}</h2>
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className={`flex items-center gap-2 rounded-control border-l-2 px-3 py-2.5 text-sm font-medium ${tone.className}`}
+                >
+                  <Icon icon={tone.icon} className="size-4 shrink-0" iconClassName="size-4" />
+                  <p data-testid="due-review-verdict">
+                    {REVIEW_FEEDBACK_VERDICT_LABELS[phase.result.result]}
+                  </p>
+                </div>
+              </div>
+              {phase.result.missingPoints.length > 0 && (
+                <div className="space-y-1.5 rounded-control border border-[var(--border-soft)] bg-[var(--panel-bg)] p-3">
+                  <p className="text-xs font-medium text-[var(--secondary)]">遗漏要点</p>
+                  <ul className="list-disc space-y-1 pl-5 text-sm text-[var(--ink)]">
+                    {phase.result.missingPoints.map((point) => <li key={point}>{point}</li>)}
+                  </ul>
+                </div>
+              )}
+              {phase.result.explanation && (
+                <div className="space-y-1 rounded-control border border-[var(--border-soft)] bg-[var(--panel-bg)] p-3">
+                  <p className="text-xs font-medium text-[var(--secondary)]">解析说明</p>
+                  <p className="text-sm leading-relaxed text-[var(--secondary)]">{phase.result.explanation}</p>
+                </div>
+              )}
+              <ReviewContinuation cardId={phase.target.cardId} current={current} />
+            </section>
+          )
+        })()
       ) : (
         <section data-testid="due-review-phase" data-phase={phase.status} className="space-y-5">
           {phase.target.materialState === 'retained_same_content' && (
             <p role="status" data-testid="due-review-material-state"
-              className="text-sm text-[var(--secondary)]">
+              className="rounded-control border-l-2 border-[var(--border)] bg-[var(--surface-soft)] px-3 py-2 text-sm text-[var(--secondary)]">
               资料已重新解析（内容一致），沿用原到期任务，仍可作答。
             </p>
           )}
           <div className="space-y-3">
             <div className="flex flex-wrap items-center gap-2 text-xs font-medium leading-5 text-[var(--secondary)]">
+              <span className="rounded-control bg-[var(--surface-soft)] px-2 py-0.5 text-[var(--ink)]">
+                到期复习
+              </span>
               <h2>{phase.target.unitTitle}</h2>
-              {phase.target.selectionReason && <><span aria-hidden>·</span><span>{SELECTION_LABELS[phase.target.selectionReason]}</span></>}
+              {phase.target.selectionReason && (
+                <span className="rounded-control border border-[var(--border-soft)] bg-[var(--panel-bg)] px-2 py-0.5 text-[var(--secondary)]">
+                  {SELECTION_LABELS[phase.target.selectionReason]}
+                </span>
+              )}
             </div>
             <p className="whitespace-pre-wrap text-xl font-semibold leading-7 text-[var(--ink)]">
               {phase.target.question?.stem}
