@@ -66,10 +66,15 @@ class LLMResponseError(LLMClientError):
     """
 
     def __init__(
-        self, message: str, *, position: str = model_call_record.POSITION_RESPONSE
+        self,
+        message: str,
+        *,
+        position: str = model_call_record.POSITION_RESPONSE,
+        rule: str | None = None,
     ) -> None:
         super().__init__(message)
         self.position = position
+        self.rule = rule
 
 
 # ---------------------------------------------------------------------------
@@ -315,6 +320,7 @@ class DeepSeekClient:
                 elapsed_ms=int((time.monotonic() - started) * 1000),
                 reason=type(exc).__name__,
                 position=getattr(exc, "position", model_call_record.UNKNOWN),
+                rule=getattr(exc, "rule", None),
                 finish_reason=metadata.get("finishReason"),
                 usage=metadata.get("tokenUsage"),
                 http_status=getattr(exc, "http_status", None),
@@ -343,6 +349,7 @@ class DeepSeekClient:
             elapsed_ms=max(0, int((ended_at - started_at).total_seconds() * 1000)),
             reason=type(error).__name__,
             position=getattr(error, "position", model_call_record.UNKNOWN),
+            rule=getattr(error, "rule", None),
             finish_reason=metadata.get("finishReason"),
             usage=metadata.get("tokenUsage"),
         )

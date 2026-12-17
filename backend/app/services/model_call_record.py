@@ -130,6 +130,7 @@ RECORD_KEYS = (
     "total_tokens",
     "reason",
     "position",
+    "rule",
 )
 
 #: What a reader found, as one closed value. There is no "unknown" state: a
@@ -254,6 +255,70 @@ POSITIONS = frozenset(
     }
 )
 
+RULE_REPLY_EMPTY = "reply.empty"
+RULE_REPLY_TOO_LONG = "reply.too_long"
+RULE_CORRECTION_EMPTY = "correction.empty"
+RULE_CORRECTION_NOT_JSON = "correction.not_json"
+RULE_CORRECTION_STATUS_INVALID = "correction.status_invalid"
+RULE_CORRECTION_CAUSE_INVALID = "correction.cause_invalid"
+RULE_CORRECTION_TEXT_INVALID = "correction.text_invalid"
+RULE_CORRECTION_APPROACH_INVALID = "correction.approach_invalid"
+RULE_CORRECTION_APPROACH_MISMATCH = "correction.approach_mismatch"
+RULE_TRANSFER_MISSING = "transfer.missing"
+RULE_TRANSFER_UNEXPECTED = "transfer.unexpected"
+RULE_TRANSFER_NOT_OBJECT = "transfer.not_object"
+RULE_TRANSFER_INVALID = "transfer.invalid"
+RULE_TRANSFER_SHAPE_INVALID = "transfer.shape_invalid"
+RULE_TRANSFER_KIND_INVALID = "transfer.kind_invalid"
+RULE_TRANSFER_PROMPT_MISSING = "transfer.prompt_missing"
+RULE_TRANSFER_STEM_NOT_INDEPENDENT = "transfer.stem_not_independent"
+RULE_TRANSFER_OPTION_MISSING_FIELD = "transfer.option_missing_field"
+RULE_TRANSFER_OPTION_KEY_DUPLICATE = "transfer.option_key_duplicate"
+RULE_TRANSFER_OPTION_LABEL_DUPLICATE = "transfer.option_label_duplicate"
+RULE_TRANSFER_TOO_FEW_OPTIONS = "transfer.too_few_options"
+RULE_TRANSFER_TRUE_FALSE_KEYS = "transfer.true_false_keys"
+RULE_TRANSFER_TRUE_FALSE_CORRECT_COUNT = "transfer.true_false_correct_count"
+RULE_TRANSFER_SINGLE_CHOICE_CORRECT_COUNT = "transfer.single_choice_correct_count"
+RULE_TRANSFER_MULTIPLE_CHOICE_CORRECT_COUNT = "transfer.multiple_choice_correct_count"
+RULE_TRANSFER_MULTIPLE_CHOICE_NO_WRONG_OPTION = (
+    "transfer.multiple_choice_no_wrong_option"
+)
+RULE_TRANSFER_LABELS_UNBALANCED = "transfer.labels_unbalanced"
+RULE_TRANSFER_QUESTION_CONTRACT = "transfer.question_contract"
+
+RULES = frozenset(
+    {
+        RULE_REPLY_EMPTY,
+        RULE_REPLY_TOO_LONG,
+        RULE_CORRECTION_EMPTY,
+        RULE_CORRECTION_NOT_JSON,
+        RULE_CORRECTION_STATUS_INVALID,
+        RULE_CORRECTION_CAUSE_INVALID,
+        RULE_CORRECTION_TEXT_INVALID,
+        RULE_CORRECTION_APPROACH_INVALID,
+        RULE_CORRECTION_APPROACH_MISMATCH,
+        RULE_TRANSFER_MISSING,
+        RULE_TRANSFER_UNEXPECTED,
+        RULE_TRANSFER_NOT_OBJECT,
+        RULE_TRANSFER_INVALID,
+        RULE_TRANSFER_SHAPE_INVALID,
+        RULE_TRANSFER_KIND_INVALID,
+        RULE_TRANSFER_PROMPT_MISSING,
+        RULE_TRANSFER_STEM_NOT_INDEPENDENT,
+        RULE_TRANSFER_OPTION_MISSING_FIELD,
+        RULE_TRANSFER_OPTION_KEY_DUPLICATE,
+        RULE_TRANSFER_OPTION_LABEL_DUPLICATE,
+        RULE_TRANSFER_TOO_FEW_OPTIONS,
+        RULE_TRANSFER_TRUE_FALSE_KEYS,
+        RULE_TRANSFER_TRUE_FALSE_CORRECT_COUNT,
+        RULE_TRANSFER_SINGLE_CHOICE_CORRECT_COUNT,
+        RULE_TRANSFER_MULTIPLE_CHOICE_CORRECT_COUNT,
+        RULE_TRANSFER_MULTIPLE_CHOICE_NO_WRONG_OPTION,
+        RULE_TRANSFER_LABELS_UNBALANCED,
+        RULE_TRANSFER_QUESTION_CONTRACT,
+    }
+)
+
 
 # ---------------------------------------------------------------------------
 # Renderers — the only ways a value reaches the line
@@ -359,6 +424,7 @@ def failure_record(
     elapsed_ms: int,
     reason: str,
     position: str,
+    rule: str | None = None,
     finish_reason: str | None = None,
     usage: dict[str, int] | None = None,
     http_status: int | None = None,
@@ -391,6 +457,7 @@ def failure_record(
         "total_tokens": _count(tokens.get("total_tokens")),
         "reason": _safe_value(reason, allowed=REASONS),
         "position": _safe_value(position, allowed=POSITIONS),
+        "rule": _safe_value(rule, allowed=RULES),
     }
     # KeyError here is the intended failure mode of adding a key to
     # ``RECORD_KEYS`` without rendering it above; the other direction is silent
@@ -463,6 +530,7 @@ def record_failure(
     elapsed_ms: int,
     reason: str,
     position: str,
+    rule: str | None = None,
     finish_reason: str | None = None,
     usage: dict[str, int] | None = None,
     http_status: int | None = None,
@@ -478,6 +546,7 @@ def record_failure(
         elapsed_ms=elapsed_ms,
         reason=reason,
         position=position,
+        rule=rule,
         finish_reason=finish_reason,
         usage=usage,
         http_status=http_status,
@@ -623,6 +692,35 @@ __all__ = [
     "REASONS",
     "REPLY_REJECTION_POSITIONS",
     "RECORD_KEYS",
+    "RULES",
+    "RULE_CORRECTION_APPROACH_INVALID",
+    "RULE_CORRECTION_APPROACH_MISMATCH",
+    "RULE_CORRECTION_CAUSE_INVALID",
+    "RULE_CORRECTION_EMPTY",
+    "RULE_CORRECTION_NOT_JSON",
+    "RULE_CORRECTION_STATUS_INVALID",
+    "RULE_CORRECTION_TEXT_INVALID",
+    "RULE_REPLY_EMPTY",
+    "RULE_REPLY_TOO_LONG",
+    "RULE_TRANSFER_INVALID",
+    "RULE_TRANSFER_KIND_INVALID",
+    "RULE_TRANSFER_LABELS_UNBALANCED",
+    "RULE_TRANSFER_MISSING",
+    "RULE_TRANSFER_MULTIPLE_CHOICE_CORRECT_COUNT",
+    "RULE_TRANSFER_MULTIPLE_CHOICE_NO_WRONG_OPTION",
+    "RULE_TRANSFER_NOT_OBJECT",
+    "RULE_TRANSFER_OPTION_KEY_DUPLICATE",
+    "RULE_TRANSFER_OPTION_LABEL_DUPLICATE",
+    "RULE_TRANSFER_OPTION_MISSING_FIELD",
+    "RULE_TRANSFER_PROMPT_MISSING",
+    "RULE_TRANSFER_QUESTION_CONTRACT",
+    "RULE_TRANSFER_SHAPE_INVALID",
+    "RULE_TRANSFER_SINGLE_CHOICE_CORRECT_COUNT",
+    "RULE_TRANSFER_STEM_NOT_INDEPENDENT",
+    "RULE_TRANSFER_TOO_FEW_OPTIONS",
+    "RULE_TRANSFER_TRUE_FALSE_CORRECT_COUNT",
+    "RULE_TRANSFER_TRUE_FALSE_KEYS",
+    "RULE_TRANSFER_UNEXPECTED",
     "STATE_CORRUPT",
     "STATE_EMPTY",
     "STATE_NO_SOURCE",

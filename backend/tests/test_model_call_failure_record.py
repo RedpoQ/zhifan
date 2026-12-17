@@ -450,7 +450,7 @@ def test_no_field_can_end_the_line() -> None:
     """The rule is one renderer, so every field is covered at once."""
 
     poison = 'x\ny="quoted value"'
-    for field in ("entry", "model_id", "reason", "position"):
+    for field in ("entry", "model_id", "reason", "position", "rule"):
         line = _line(**{field: poison})
         assert len(line.splitlines()) == 1, field
         value = _fields(line)[field]
@@ -494,6 +494,20 @@ def test_configured_model_id_domain_rejects_a_provider_secret() -> None:
     assert _fields(_line(finish_reason=FAKE_PROVIDER_SECRET))["finish_reason"] == (
         model_call_record.OUT_OF_DOMAIN
     )
+
+
+def test_rule_domain_is_closed_and_prints_allowed_code() -> None:
+    """A rejection rule is one code from the single owner's closed set."""
+
+    allowed = model_call_record.RULE_CORRECTION_APPROACH_MISMATCH
+    assert allowed in model_call_record.RULES
+    assert _fields(_line(rule=allowed))["rule"] == allowed
+    assert _fields(_line(rule="sk-abc123def456"))["rule"] == (
+        model_call_record.OUT_OF_DOMAIN
+    )
+    assert _fields(_line())["rule"] == model_call_record.UNKNOWN
+    for rule in model_call_record.RULES:
+        assert _fields(_line(rule=rule))["rule"] == rule
 
 
 def test_allowed_entry_and_position_still_print() -> None:
