@@ -71,9 +71,14 @@ def due_review_batch(
         if is_migration_gap(exc):
             return base
         raise
-    practice_question_ids = fsrs_repository.latest_attempt_question_ids(
-        conn, (str(row["id"]) for row in rows)
-    )
+    try:
+        practice_question_ids = fsrs_repository.latest_attempt_question_ids(
+            conn, (str(row["id"]) for row in rows)
+        )
+    except sqlite3.OperationalError as exc:
+        if not is_migration_gap(exc):
+            raise
+        practice_question_ids = {}
     for row in rows:
         unit_id = str(row["learning_unit_id"])
         card_id = str(row["id"])

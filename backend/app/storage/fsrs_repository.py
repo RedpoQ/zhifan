@@ -190,17 +190,14 @@ def latest_attempt_question_ids(
     if not ids:
         return {}
     placeholders = ", ".join("?" for _ in ids)
-    try:
-        rows = conn.execute(
-            f"""SELECT h.card_id, a.question_id
-                FROM fsrs_review_history h
-                JOIN answer_attempts a ON a.id = h.attempt_id
-                WHERE h.card_id IN ({placeholders})
-                ORDER BY h.card_id ASC, h.reviewed_at DESC, h.id DESC;""",
-            ids,
-        ).fetchall()
-    except sqlite3.OperationalError:
-        return {}
+    rows = conn.execute(
+        f"""SELECT h.card_id, a.question_id
+            FROM fsrs_review_history h
+            JOIN answer_attempts a ON a.id = h.attempt_id
+            WHERE h.card_id IN ({placeholders})
+            ORDER BY h.card_id ASC, h.reviewed_at DESC, h.id DESC;""",
+        ids,
+    ).fetchall()
     latest: dict[str, str] = {}
     for row in rows:
         card_id = str(row["card_id"])
