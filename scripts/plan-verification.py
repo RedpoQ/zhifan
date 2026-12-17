@@ -114,6 +114,10 @@ VALIDATION_TOOLS = (
         ("tests/test_new_python_comments_check.py",),
     ),
     ValidationTool(
+        "scripts/tighten_g11_baseline.py",
+        ("tests/test_architecture_gate_file_size.py",),
+    ),
+    ValidationTool(
         ".githooks/*",
         ("tests/test_new_python_comments_check.py", "tests/test_pre_commit_hook.py"),
     ),

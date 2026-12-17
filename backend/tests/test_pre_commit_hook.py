@@ -43,7 +43,7 @@ def _hook_repository(tmp_path: Path) -> Path:
     _git(root, "config", "core.hooksPath", ".githooks")
     (root / "backend" / "app" / "sample.py").write_text("value = 1\n", encoding="utf-8")
     _git(root, "add", "-A")
-    _git(root, "commit", "-qm", "base")
+    _commit(root, "base")
     return root
 
 
