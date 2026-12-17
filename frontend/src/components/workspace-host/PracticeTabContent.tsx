@@ -4,7 +4,7 @@ import { ThreadChallengeSection } from '@/components/study-thread/ThreadChalleng
 import { ThreadPracticePackPane } from '@/components/study-thread/ThreadPracticePackPane'
 import type { TabRendererProps } from '@/components/workspace-host/registry'
 import { getStudyThreadBundle, type StudyThreadBundle } from '@/lib/clients/study-threads'
-import { snapshotFromSaved, type ChallengeSnapshot } from '@/lib/study-thread/challenge-snapshot'
+import { snapshotFromSaved, visibleChallengeSnapshot, type ChallengeSnapshot } from '@/lib/study-thread/challenge-snapshot'
 import { studyThreadDraftStore } from '@/lib/study-thread/draft-persistence'
 import { openContent } from '@/lib/workspace/open-content'
 
@@ -25,7 +25,10 @@ export function PracticeTabContent({ content, reportTitle }: TabRendererProps) {
       if (!mountedRef.current) return
       setBundle(next)
       if (next.latestSubmission) {
-        const persisted = snapshotFromSaved(next.latestSubmission)
+        const persisted = visibleChallengeSnapshot(
+          snapshotFromSaved(next.latestSubmission),
+          next.activeChallenge,
+        )
         if (persisted) setChallengeSnapshot(persisted)
       }
       reportTitle?.(next.thread.title ? `练习 · ${next.thread.title}` : '练习')
