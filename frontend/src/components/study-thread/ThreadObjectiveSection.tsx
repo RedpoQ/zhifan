@@ -393,8 +393,7 @@ export function ThreadObjectiveSection({
           能力目标
         </h2>
         <p className="text-xs leading-relaxed text-[var(--secondary)]">
-          这条路不需要资料：先写下这次要练成的能力，保存成一个不会自动改变的版本，再按要求
-          作答。判断只来自你的真实作答，不来自讲解或模型判断。
+          这条路不需要资料：先写下这次要练成的能力，保存成一个不会自动改变的版本，再按要求作答。判断只来自你的真实作答，不来自讲解或模型判断。
         </p>
       </header>
 
@@ -416,7 +415,7 @@ export function ThreadObjectiveSection({
           data-testid="objective-create-disclosure"
           className="group rounded-control border border-[var(--border-soft)] bg-[var(--surface)]"
         >
-          <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2.5 text-xs font-medium text-[var(--ink)] select-none hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)] [&::-webkit-details-marker]:hidden">
+          <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2 text-xs font-medium text-[var(--ink)] select-none hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)] [&::-webkit-details-marker]:hidden">
             <span>设定自定义能力目标（可选，需要自建判定标准时展开）</span>
             <Icon
               icon={ChevronDown}
@@ -424,7 +423,7 @@ export function ThreadObjectiveSection({
               iconClassName="size-4"
             />
           </summary>
-          <form onSubmit={handleSeal} className="space-y-3 border-t border-[var(--border-soft)] p-3.5">
+          <form onSubmit={handleSeal} className="space-y-3 border-t border-[var(--border-soft)] p-4">
           <div className="space-y-1">
             <label htmlFor="objective-action" className="block text-xs font-medium text-[var(--secondary)]">
               你要做什么
@@ -478,15 +477,17 @@ export function ThreadObjectiveSection({
                     className="w-full rounded-control border border-[var(--field-border)] bg-[var(--paper)] px-3 py-2 text-sm text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
                   />
                 </div>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  className="mt-5 h-9 min-h-0 shrink-0 px-2 text-xs"
-                  aria-label={`删除答案 ${index + 1}`}
-                  onClick={() => removeCriterionText(index)}
-                >
-                  删除
-                </Button>
+                {criterionTexts.length > 1 && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    className="mt-5 h-9 min-h-0 shrink-0 px-2 text-xs"
+                    aria-label={`删除答案 ${index + 1}`}
+                    onClick={() => removeCriterionText(index)}
+                  >
+                    删除
+                  </Button>
+                )}
               </div>
             ))}
             <Button
@@ -690,7 +691,7 @@ export function ThreadObjectiveSection({
                             ? XCircle
                             : CircleHelp
                       }
-                      className="mt-0.5 h-4 w-4 shrink-0 text-[var(--secondary)]"
+                      className="mt-1 h-4 w-4 shrink-0 text-[var(--secondary)]"
                     />
                     <span>
                       <strong className="font-semibold">{conclusion.label}</strong>：{conclusion.detail}

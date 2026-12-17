@@ -305,7 +305,7 @@ describe('ThreadPracticePackPane 内容状态（#189）', () => {
     expect(openExplainer).toHaveBeenCalledTimes(1)
   })
 
-  it('答错且未看提示时，可聚焦到下一道未作答的题，先前的作答保留', async () => {
+  it('答错且未看提示时，可切到下一道未作答的题，先前的作答保留', async () => {
     getPackMock.mockResolvedValue(readResponse(twoItemPack()))
     submitItemMock.mockResolvedValue(wrongItem1())
 
@@ -317,14 +317,16 @@ describe('ThreadPracticePackPane 内容状态（#189）', () => {
     expect(nextStep).toHaveTextContent('上面的解释可以对照着看')
     expect(screen.queryByRole('button', { name: '换一组练习继续' })).not.toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: '接着练下一题' }))
+    fireEvent.click(screen.getByRole('button', { name: '下一题' }))
 
     expect(screen.getByText('哪种说法更稳妥？').closest('li')).toHaveFocus()
-    // 上一题的回执与解释仍在，下一题仍是未作答、可点
+    expect(screen.getByRole('button', { name: /观察到的相关不等于因果/ })).toBeEnabled()
+
+    // 切回第 1 题，先前的回执与解释仍在
+    fireEvent.click(screen.getByRole('button', { name: '跳到第 1 题（需复盘）' }))
     expect(screen.getByText('参考答案：不能')).toBeInTheDocument()
     expect(screen.getByTestId('practice-review-receipt')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /观察到的相关不等于因果/ })).toBeEnabled()
-    expect(screen.getByRole('button', { name: '接着练下一题' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '下一题' })).toBeInTheDocument()
   })
 
   it('没有可独立重做的题时，复用换一组练习，失败保留旧题包', async () => {
@@ -339,7 +341,7 @@ describe('ThreadPracticePackPane 内容状态（#189）', () => {
 
     const nextStep = screen.getByTestId('practice-next-step')
     expect(nextStep).toHaveTextContent('这次作答用过提示')
-    expect(screen.queryByRole('button', { name: '接着练下一题' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '下一题' })).not.toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: '换一组练习继续' }))
 
@@ -359,8 +361,12 @@ describe('ThreadPracticePackPane 内容状态（#189）', () => {
     submitItemMock.mockResolvedValue({ ...wrongItem1(true), itemId: 'item-2', questionId: 'q-2' })
     renderPane()
 
+    await screen.findByText('哪种说法更稳妥？')
+    fireEvent.click(screen.getByRole('button', { name: '跳到第 1 题（需复盘）' }))
     expect(await screen.findByTestId('practice-next-step')).toHaveTextContent('这次作答用过提示')
-    expect(screen.queryByRole('button', { name: '接着练下一题' })).toBeNull()
+    expect(screen.queryByRole('button', { name: '下一题' })).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: '跳到第 2 题（未作答）' }))
     fireEvent.click(screen.getByRole('button', { name: /观察到的相关不等于因果/ }))
     expect(submitItemMock).toHaveBeenCalledWith(THREAD_ID, 'item-2', expect.objectContaining({ hintUsed: true }))
   })
@@ -375,7 +381,7 @@ describe('ThreadPracticePackPane 内容状态（#189）', () => {
 
     const nextStep = screen.getByTestId('practice-next-step')
     expect(nextStep).toHaveTextContent('本组题目已全部作答')
-    expect(screen.queryByRole('button', { name: '接着练下一题' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '下一题' })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: '换一组练习继续' })).toBeEnabled()
   })
 
@@ -480,7 +486,9 @@ describe('ThreadPracticePackPane 题型扩展（W4）', () => {
 
     renderPane()
     expect(await screen.findByText('图 3 里哪些关系有原文依据？')).toBeInTheDocument()
-    expect(screen.getByText('多选')).toBeInTheDocument()
+    expect(screen.getByText('（可多选）')).toBeInTheDocument()
+    expect(screen.getByTestId('mc-checkbox-A')).toBeInTheDocument()
+    expect(screen.queryByText('多选')).not.toBeInTheDocument()
 
     const submit = screen.getByRole('button', { name: '提交答案' })
     expect(submit).toBeDisabled()
@@ -524,14 +532,16 @@ describe('ThreadPracticePackPane 题型扩展（W4）', () => {
     })
 
     renderPane()
+    await screen.findByText('图 3 里哪些关系有原文依据？')
+    fireEvent.click(screen.getByRole('button', { name: '跳到第 2 题（未作答）' }))
     const textarea = await screen.findByTestId('practice-answer-text-item-sa')
-    expect(screen.getByText('简答')).toBeInTheDocument()
+    expect(screen.queryByText('简答')).not.toBeInTheDocument()
 
-    const submit = screen.getByRole('button', { name: '提交作答' })
+    const submit = screen.getByRole('button', { name: '提交答案' })
     expect(submit).toBeDisabled()
 
     fireEvent.change(textarea, { target: { value: '因为甲先发生，乙是结果' } })
-    fireEvent.click(screen.getByRole('button', { name: '提交作答' }))
+    fireEvent.click(screen.getByRole('button', { name: '提交答案' }))
 
     await waitFor(() => expect(submitItemMock).toHaveBeenCalledTimes(1))
     expect(submitItemMock).toHaveBeenCalledWith(
@@ -599,12 +609,14 @@ describe('ThreadPracticePackPane 题型扩展（W4）', () => {
     renderPane()
 
     // 1. 简答题：服务端只存档、不判定，回执必须是中性呈现。
+    await screen.findByText('图 3 里哪些关系有原文依据？')
+    fireEvent.click(screen.getByRole('button', { name: '跳到第 2 题（未作答）' }))
     const textarea = await screen.findByTestId('practice-answer-text-item-sa')
     fireEvent.change(textarea, { target: { value: '因为甲先发生，乙是结果' } })
-    fireEvent.click(screen.getByRole('button', { name: '提交作答' }))
+    fireEvent.click(screen.getByRole('button', { name: '提交答案' }))
     await waitFor(() => expect(submitItemMock).toHaveBeenCalledTimes(1))
 
-    const [unjudgedBanner] = screen.getAllByTestId('practice-verdict-banner')
+    const unjudgedBanner = screen.getByTestId('practice-verdict-banner')
     expect(unjudgedBanner).toHaveAttribute('data-tone', 'unjudged')
     // 中性回执：既没有警告色（--warning-*），也没有错误色（--error-*），更没有判错的红色叉号。
     // 图标按真实渲染出的 svg 类名断言（lucide 0.554 里 XCircle 输出 `lucide-circle-x`）。
@@ -614,15 +626,12 @@ describe('ThreadPracticePackPane 题型扩展（W4）', () => {
     expect(unjudgedBanner.querySelector('svg.lucide-notebook-pen')).not.toBeNull()
 
     // 2. 多选判错：失败标记必须还在，不能被中性回执改造误伤。
+    fireEvent.click(screen.getByRole('button', { name: '跳到第 1 题（未作答）' }))
     fireEvent.click(screen.getByRole('button', { name: /甲先于乙/ }))
     fireEvent.click(screen.getByRole('button', { name: '提交答案' }))
     await waitFor(() => expect(submitItemMock).toHaveBeenCalledTimes(2))
 
-    // 题包顺序是多选在前、简答在后，所以回执顺序是「判错 → 未判定」。
-    await waitFor(() =>
-      expect(screen.getAllByTestId('practice-verdict-banner')).toHaveLength(2),
-    )
-    const [wrongBanner] = screen.getAllByTestId('practice-verdict-banner')
+    const wrongBanner = await screen.findByTestId('practice-verdict-banner')
     expect(wrongBanner).toHaveAttribute('data-tone', 'wrong')
     expect(wrongBanner.className).toContain('warning')
     expect(wrongBanner.querySelector('svg.lucide-circle-x')).not.toBeNull()
@@ -717,6 +726,7 @@ describe('ThreadPracticePackPane 提示三态与整组作用域（#797）', () =
     expect(await screen.findByText(/本次未记录使用提示。/)).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: '查看提示' }))
+    fireEvent.click(screen.getByRole('button', { name: '跳到第 2 题（未作答）' }))
     fireEvent.click(screen.getByRole('button', { name: /相关一定来自因果/ }))
     await waitFor(() => expect(submitItemMock).toHaveBeenCalledTimes(2))
     expect(submitItemMock.mock.calls[1][2]).toMatchObject({ hintUsed: true })
@@ -724,6 +734,8 @@ describe('ThreadPracticePackPane 提示三态与整组作用域（#797）', () =
       await screen.findByText(/本组已展示提示，这次提交按提示辅助记录。/),
     ).toBeInTheDocument()
     expect(screen.queryByText(/这次作答用过提示。/)).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: '跳到第 1 题（需复盘）' }))
     expect(screen.getByText(/本次未记录使用提示。/)).toBeInTheDocument()
   })
 
@@ -748,10 +760,14 @@ describe('ThreadPracticePackPane 提示三态与整组作用域（#797）', () =
 
     renderPane()
 
+    await screen.findByText('哪种说法更稳妥？')
+    fireEvent.click(screen.getByRole('button', { name: '跳到第 1 题（需复盘）' }))
     expect(
       await screen.findByText(/本次提示状态未知（旧记录未保存提示字段）。/),
     ).toBeInTheDocument()
     expect(screen.queryByText(/本次未记录使用提示。/)).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: '跳到第 2 题（未作答）' }))
     fireEvent.click(screen.getByRole('button', { name: /观察到的相关不等于因果/ }))
     await waitFor(() => expect(submitItemMock).toHaveBeenCalledTimes(1))
     expect(submitItemMock.mock.calls[0][2]).toMatchObject({ hintUsed: false })
@@ -851,6 +867,7 @@ describe('ThreadPracticePackPane 题号导航、进度与简答提交（#893）'
       expect.objectContaining({ text: '甲先发生' }),
     )
 
+    fireEvent.click(await screen.findByRole('button', { name: '下一题' }))
     const second = await screen.findByTestId('practice-answer-text-item-sa-2')
     fireEvent.change(second, { target: { value: '乙是结果' } })
     fireEvent.keyDown(second, { key: 'Enter', metaKey: true })
@@ -878,7 +895,7 @@ describe('ThreadPracticePackPane 题号导航、进度与简答提交（#893）'
     })
 
     renderPane()
-    await screen.findByText('哪种说法更稳妥？')
+    await screen.findByText('相关性能否直接推出因果？')
 
     const wrongNav = screen.getByRole('button', { name: '跳到第 1 题（需复盘）' })
     expect(wrongNav.className).toContain('warning')
@@ -890,14 +907,103 @@ describe('ThreadPracticePackPane 题号导航、进度与简答提交（#893）'
     expect(pendingNav.querySelector('svg.lucide-notebook-pen')).not.toBeNull()
     expect(pendingNav.querySelector('svg.lucide-circle-x')).toBeNull()
 
-    const pendingBanner = screen
-      .getAllByTestId('practice-verdict-banner')
-      .find((node) => node.getAttribute('data-tone') === 'unjudged')
-    expect(pendingBanner).toBeTruthy()
-    expect(pendingBanner?.textContent).toContain('已记录作答')
-    expect(pendingBanner?.textContent).toContain('待判断')
-    expect(pendingBanner?.className).not.toContain('warning')
+    fireEvent.click(pendingNav)
+    const pendingBanner = await screen.findByTestId('practice-verdict-banner')
+    expect(pendingBanner).toHaveAttribute('data-tone', 'unjudged')
+    expect(pendingBanner.textContent).toContain('已记录作答')
+    expect(pendingBanner.textContent).toContain('待判断')
+    expect(pendingBanner.className).not.toContain('warning')
     expect(screen.queryByText('需复盘', { exact: false, selector: '[data-testid="practice-verdict-banner"]' })).toBeNull()
+  })
+
+  it('单题聚焦步进隐藏多余题型徽章，答对后原地看反馈并一键下一题', async () => {
+    getPackMock.mockResolvedValue(readResponse(twoItemPack()))
+    submitItemMock.mockResolvedValue({
+      status: 'applied',
+      itemId: 'item-1',
+      questionId: 'q-1',
+      unitId: 'unit-1',
+      cardId: 'card-1',
+      result: 'correct',
+      selectedKey: 'B',
+      selectedLabel: '不能',
+      selectedKeys: ['B'],
+      selectedLabels: ['不能'],
+      correctKey: 'B',
+      correctLabel: '不能',
+      correctKeys: ['B'],
+      correctLabels: ['不能'],
+      correctExplanation: '相关不等于因果。',
+      answerText: '',
+      expectedAnswer: '',
+      judged: true,
+      hintUsed: false,
+      wrongOrHint: false,
+      review: null,
+    })
+
+    renderPane()
+    expect(await screen.findByText('相关性能否直接推出因果？')).toBeInTheDocument()
+    // 单题聚焦：第 2 题此时不在瀑布流里同时摊开，且不显示多余题型胶囊。
+    expect(screen.queryByText('哪种说法更稳妥？')).not.toBeInTheDocument()
+    expect(screen.queryByText('判断')).not.toBeInTheDocument()
+    expect(screen.queryByText('单选')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '跳到第 1 题（未作答）' })).toHaveAttribute('aria-current', 'step')
+
+    fireEvent.click(screen.getByRole('button', { name: /^不能$/ }))
+    expect(await screen.findByText('回答正确')).toBeInTheDocument()
+    // 原地保留当前题反馈
+    expect(screen.getByText('相关性能否直接推出因果？')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: '下一题' }))
+    expect(await screen.findByText('哪种说法更稳妥？')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '跳到第 2 题（未作答）' })).toHaveAttribute('aria-current', 'step')
+  })
+
+  it('学习记录默认折叠，展开显示对/错状态、题干摘要与时间，不再显示孤立挑战结果', async () => {
+    getPackMock.mockResolvedValue({
+      ...readResponse(twoItemPack()),
+      submissions: { 'item-1': wrongItem1() },
+    })
+
+    render(
+      <MemoryRouter>
+        <ThreadPracticePackPane
+          threadId={THREAD_ID}
+          checkpoints={[
+            {
+              id: 'cp-1',
+              threadId: THREAD_ID,
+              sequence: 1,
+              entryKind: 'challenge_result',
+              learnerQuote: '能',
+              source: null,
+              evidenceQuote: null,
+              checkpointSummary: null,
+              nextAction: null,
+              noteId: null,
+              noteRevision: null,
+              reviewSessionId: null,
+              promptId: 'q-1',
+              responseId: null,
+              createdAt: '2026-12-17T08:30:00Z',
+            },
+          ]}
+          onAppendToNote={vi.fn()}
+        />
+      </MemoryRouter>,
+    )
+
+    await screen.findByText('哪种说法更稳妥？')
+    const details = screen.getByTestId('practice-learning-records')
+    expect(details).not.toHaveAttribute('open')
+    expect(details).toHaveTextContent('学习记录（1 条）')
+    expect(details).not.toHaveTextContent('挑战结果')
+
+    const item = screen.getByTestId('practice-learning-record-item')
+    expect(item).toHaveTextContent('待补')
+    expect(item).toHaveTextContent('相关性能否直接推出因果？')
+    expect(item.querySelector('time')).toHaveAttribute('dateTime', '2026-12-17T08:30:00Z')
   })
 })
 
