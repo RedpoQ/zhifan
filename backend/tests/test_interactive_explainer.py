@@ -1240,7 +1240,10 @@ def test_demo_steps_runtime_replies_to_snapshot_requests_and_keeps_click_emit() 
             {"data": {"type": "zhifan:explainer:request-snapshot", "requestId": "req-1"}},
             {"data": {"type": "zhifan:explainer:request-snapshot", "requestId": ""}},
             {
-                "data": {"type": "zhifan:explainer:request-snapshot"},
+                "data": {
+                    "type": "zhifan:explainer:request-snapshot",
+                    "requestId": "req-other",
+                },
                 "source": "other",
             },
             {"data": {"type": "zhifan:explainer:request-snapshot", "requestId": 5}},
@@ -1252,9 +1255,8 @@ def test_demo_steps_runtime_replies_to_snapshot_requests_and_keeps_click_emit() 
         for entry in messages
         if entry["message"].get("requestId") is not None
     ]
-    assert len(replies) == 1
+    assert [entry["requestId"] for entry in replies] == ["req-1"]
     assert replies[0]["type"] == "zhifan:explainer:snapshot"
-    assert replies[0]["requestId"] == "req-1"
     assert "取中点" in replies[0]["summary"]
     assert replies[0]["snapshot"]["markdown"] == replies[0]["summary"]
     types = [entry["message"]["type"] for entry in messages]
@@ -2184,11 +2186,38 @@ def test_demo_shape_is_part_of_the_cache_key(db_path: Path) -> None:
 
 
 def test_pre_mechanism_cached_rows_stay_inside_the_trusted_script_set() -> None:
-    """上一版只能翻页的脚本仍是「已知旧脚本」，否则旧缓存读完就变成静态。"""
-    assert (
-        PAGING_ONLY_SCRIPT_SHA256
-        in explainer._TRUSTED_LEGACY_EXECUTABLE_SCRIPT_SHA256
+    """The real 3e224cdb paging-only bytes (pre-#435 cache) are accepted and
+    projected; forged bytes derived from them still degrade to html:untrusted."""
+    legacy_script = _legacy_fixture("paging_only_script_3e224cdb.js")
+    digest = hashlib.sha256(legacy_script.encode("utf-8")).hexdigest()
+    assert digest == PAGING_ONLY_SCRIPT_SHA256
+    assert digest in explainer._TRUSTED_LEGACY_EXECUTABLE_SCRIPT_SHA256
+
+    html = _trusted_html()
+    legacy_html = html.replace(explainer._EXECUTABLE_SCRIPT, legacy_script, 1)
+    assert legacy_html != html
+    stored = {
+        "document": {
+            "complexity": "interactive",
+            "summaryMarkdown": "## 旧版翻页讲解\n\n旧缓存 [原文 p.3]。",
+            "html": legacy_html,
+            "fallbackBlocks": [],
+            "stateSnapshotTemplate": explainer.SNAPSHOT_TEMPLATE,
+        }
+    }
+    wired = explainer._wire_document(stored)
+    assert wired["complexity"] == "interactive"
+    assert wired["demoFallbackReason"] is None
+    assert wired["html"] == html
+
+    forged_html = html.replace(
+        explainer._EXECUTABLE_SCRIPT, legacy_script + "\n// forged", 1
     )
+    degraded = explainer._wire_document(
+        {"document": {**stored["document"], "html": forged_html}}
+    )
+    assert degraded["complexity"] == "static_card"
+    assert degraded["demoFallbackReason"] == "html:untrusted"
 
 
 def test_previous_steps_runtime_bytes_stay_projected_for_cached_rows() -> None:

@@ -63,10 +63,6 @@ MATERIAL_SCOPES = (MATERIAL_SCOPE_MATERIAL, MATERIAL_SCOPE_NONE)
 
 SNAPSHOT_MESSAGE_TYPE = "zhifan:explainer-snapshot"
 HEIGHT_MESSAGE_TYPE = "zhifan:explainer-height"
-#: Additive channel for the current parent window: it listens for
-#: ``zhifan:explainer:snapshot`` and appends ``summary`` to the note. The frozen
-#: script emits it only from its own button click, so a parent that also appends
-#: immediately does not receive an unsolicited duplicate.
 PARENT_SNAPSHOT_MESSAGE_TYPE = "zhifan:explainer:snapshot"
 PARENT_SNAPSHOT_REQUEST_TYPE = "zhifan:explainer:request-snapshot"
 

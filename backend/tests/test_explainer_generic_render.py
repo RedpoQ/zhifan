@@ -449,7 +449,10 @@ def test_generic_runtime_replies_to_parent_snapshot_requests_with_request_id() -
             {"data": {"type": "zhifan:explainer:request-snapshot", "requestId": "req-1"}},
             {"data": {"type": "zhifan:explainer:request-snapshot", "requestId": ""}},
             {
-                "data": {"type": "zhifan:explainer:request-snapshot"},
+                "data": {
+                    "type": "zhifan:explainer:request-snapshot",
+                    "requestId": "req-other",
+                },
                 "source": "other",
             },
             {"data": {"type": "zhifan:explainer:request-snapshot", "requestId": 7}},
@@ -461,10 +464,9 @@ def test_generic_runtime_replies_to_parent_snapshot_requests_with_request_id() -
         for entry in page["messages"]
         if entry["message"].get("requestId") is not None
     ]
-    assert len(replies) == 1
+    assert [entry["requestId"] for entry in replies] == ["req-1"]
     reply = replies[0]
     assert reply["type"] == "zhifan:explainer:snapshot"
-    assert reply["requestId"] == "req-1"
     assert "DNS 解析过程" in reply["summary"]
     assert reply["snapshot"]["markdown"] == reply["summary"]
     types = _message_types(page)

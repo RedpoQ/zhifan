@@ -631,6 +631,31 @@ def test_relation_slider_bounds_align_max_when_value_is_on_the_low_grid() -> Non
     assert 0 <= variable["value"] <= variable["max"] <= 1
 
 
+def test_relation_slider_bounds_expand_outward_when_no_aligned_grid_fits() -> None:
+    """step > (high - low) / 2 leaves only one grid point inside [min, max]
+    around value; expanding outward keeps the whole requested range and the
+    value on the step grid instead of snapping the initial value."""
+    scene = {
+        "variables": [
+            {"id": "p", "label": "相位", "min": 0, "max": 1, "step": 0.6, "value": 0.5}
+        ],
+        "plot": {
+            "xVariable": "t",
+            "expression": "sin(t + p)",
+        },
+        "readouts": [{"id": "phi", "label": "初相", "expression": "p"}],
+        "domain": {"xMin": -6, "xMax": 6, "yMin": -2, "yMax": 2},
+    }
+    variable = parse_generic_scene("relation", scene)["variables"][0]
+    assert variable["min"] == pytest.approx(-0.1)
+    assert variable["max"] == pytest.approx(1.1)
+    steps_from_min = (variable["value"] - variable["min"]) / variable["step"]
+    steps_to_max = (variable["max"] - variable["value"]) / variable["step"]
+    assert abs(steps_from_min - round(steps_from_min)) < 1e-9
+    assert abs(steps_to_max - round(steps_to_max)) < 1e-9
+    assert variable["min"] <= 0 and variable["max"] >= 1
+
+
 def test_relation_optional_labels_and_units_are_validated() -> None:
     scene = copy.deepcopy(_scene_of(RELATION_MODEL_RESPONSE))
     scene["variables"][0].update({"unit": "m"})
