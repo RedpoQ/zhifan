@@ -653,13 +653,19 @@ export function ThreadPracticePackPane({
                               {opt.label}
                             </span>
                             {verdict && correctOpt && (
-                              <span className="inline-flex shrink-0 items-center gap-1 text-xs font-medium">
+                              <span
+                                aria-hidden="true"
+                                className="inline-flex shrink-0 items-center gap-1 text-xs font-medium"
+                              >
                                 <Icon icon={CheckCircle2} className="size-3.5" iconClassName="size-3.5" />
                                 正确
                               </span>
                             )}
                             {verdict && !correctOpt && chosen && (
-                              <span className="inline-flex shrink-0 items-center gap-1 text-xs font-medium">
+                              <span
+                                aria-hidden="true"
+                                className="inline-flex shrink-0 items-center gap-1 text-xs font-medium"
+                              >
                                 <Icon icon={XCircle} className="size-3.5" iconClassName="size-3.5" />
                                 已选
                               </span>
