@@ -164,13 +164,15 @@ function ExplainerArticle({
       <div className="group relative mx-auto w-full max-w-[68ch] rounded-card py-1">
         <div className="flex items-start justify-between gap-2">
           <h3 className="text-base font-semibold text-[var(--ink)]">{title}</h3>
-          <button
-            type="button"
-            onClick={() => onAppendToNote(`【${title}】\n${summaryMarkdown}`)}
-            className="inline-flex min-h-11 shrink-0 items-center whitespace-nowrap rounded-control px-3 py-1 text-xs font-medium text-[var(--secondary)] transition-colors hover:bg-[var(--state-hover)] hover:text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)] sm:min-h-8"
-          >
-            记入笔记
-          </button>
+          {!isInteractive && (
+            <button
+              type="button"
+              onClick={() => onAppendToNote(`【${title}】\n${summaryMarkdown}`)}
+              className="inline-flex min-h-11 shrink-0 items-center whitespace-nowrap rounded-control px-3 py-1 text-xs font-medium text-[var(--secondary)] transition-colors hover:bg-[var(--state-hover)] hover:text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)] sm:min-h-8"
+            >
+              记入笔记
+            </button>
+          )}
         </div>
         {noMaterial && (
           <p
@@ -206,19 +208,10 @@ function ExplainerArticle({
               const block = blocks[index]
               return (
                 <div key={index} className="rounded-control px-2 py-2">
-                  <div className="flex flex-wrap items-start justify-between gap-2 sm:flex-nowrap">
-                    <MarkdownText
-                      className="min-w-0 space-y-1 break-words text-sm leading-relaxed text-[var(--secondary)]"
-                      text={block.text}
-                    />
-                    <button
-                      type="button"
-                      onClick={() => onAppendToNote(block.text)}
-                      className="inline-flex min-h-11 shrink-0 items-center whitespace-nowrap rounded-control px-3 py-1 text-xs font-medium text-[var(--secondary)] transition-colors hover:bg-[var(--state-hover)] hover:text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)] sm:min-h-8"
-                    >
-                      记入笔记
-                    </button>
-                  </div>
+                  <MarkdownText
+                    className="min-w-0 space-y-1 break-words text-sm leading-relaxed text-[var(--secondary)]"
+                    text={block.text}
+                  />
                   <ReadingMicroBlank text={block.text} />
                 </div>
               )
@@ -497,6 +490,9 @@ export function ThreadExplainPane({
   // 已生成的讲解以返回的标记为准（用户刚绑上资料时，缓存里仍是旧的无资料讲解）；
   // 还没生成时，用线程当前是否绑定资料判断。
   const noMaterial = doc ? doc.materialScope === 'none' : !hasMaterial
+  const showSourceToggle = hasMaterial || sourceOpen
+  const showTopToolbar =
+    showSourceToggle || (!sourceOpen && (Boolean(doc) || activeInteractive))
 
   return (
     <div
@@ -504,92 +500,69 @@ export function ThreadExplainPane({
         activeInteractive ? 'max-w-[56rem]' : 'max-w-[68ch]'
       }`}
     >
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-soft)] pb-2">
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            type="button"
-            variant={sourceOpen ? 'secondary' : 'ghost'}
-            aria-expanded={sourceOpen}
-            className="h-8 min-h-0 shrink-0 whitespace-nowrap px-3 text-xs"
-            onClick={() => {
-              if (sourceOpen) {
-                onSourceOpenChange(false)
-                setOpenSourceForBinding(false)
-              } else {
-                onSourceOpenChange(true)
-              }
-            }}
-          >
-            <Icon icon={BookOpen} className="h-5 w-5" />
-            {sourceOpen ? '收起原文对照' : '原文对照'}
-          </Button>
-          {/* 原文对照展开时讲解仍在下面：对照，而不是切换掉讲解。 */}
-          {!sourceOpen && doc && !isInteractive && (
+      {showTopToolbar && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-soft)] pb-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {showSourceToggle && (
+              <Button
+                type="button"
+                variant={sourceOpen ? 'secondary' : 'ghost'}
+                aria-expanded={sourceOpen}
+                className="h-8 min-h-0 shrink-0 whitespace-nowrap px-3 text-xs"
+                onClick={() => {
+                  if (sourceOpen) {
+                    onSourceOpenChange(false)
+                    setOpenSourceForBinding(false)
+                  } else {
+                    onSourceOpenChange(true)
+                  }
+                }}
+              >
+                <Icon icon={BookOpen} className="h-5 w-5" />
+                {sourceOpen ? '收起原文对照' : '原文对照'}
+              </Button>
+            )}
+            {/* 原文对照展开时讲解仍在下面：对照，而不是切换掉讲解。 */}
+            {!sourceOpen && doc && !isInteractive && (
+              <Button
+                type="button"
+                variant="ghost"
+                className="h-8 min-h-0 shrink-0 whitespace-nowrap px-3 text-xs"
+                disabled={generating}
+                onClick={() => void handleGenerate({ forceInteractive: true })}
+              >
+                <Icon icon={Cpu} className="h-5 w-5" />
+                转为可交互演示
+              </Button>
+            )}
+            {!sourceOpen && doc && (
+              <Button
+                type="button"
+                variant="ghost"
+                className="h-8 min-h-0 shrink-0 whitespace-nowrap px-3 text-xs"
+                disabled={generating}
+                onClick={() => void handleGenerate({ regenerate: true })}
+              >
+                <Icon icon={RefreshCw} className="h-5 w-5" />
+                重新生成
+              </Button>
+            )}
+          </div>
+          {!sourceOpen && activeInteractive && (
             <Button
               type="button"
               variant="ghost"
               className="h-8 min-h-0 shrink-0 whitespace-nowrap px-3 text-xs"
-              disabled={generating}
-              onClick={() => void handleGenerate({ forceInteractive: true })}
+              disabled={activeSnapshotNotice === 'requesting'}
+              aria-busy={activeSnapshotNotice === 'requesting'}
+              onClick={handleSnapshotToNote}
             >
-              <Icon icon={Cpu} className="h-5 w-5" />
-              转为可交互演示
-            </Button>
-          )}
-          {!sourceOpen && doc && (
-            <Button
-              type="button"
-              variant="ghost"
-              className="h-8 min-h-0 shrink-0 whitespace-nowrap px-3 text-xs"
-              disabled={generating}
-              onClick={() => void handleGenerate({ regenerate: true })}
-            >
-              <Icon icon={RefreshCw} className="h-5 w-5" />
-              重新生成
-            </Button>
-          )}
-          {/*
-            讲解是一个**独立内容**：在工作区作为自己的标签打开（可并排看两个版本、
-            可单独关掉），而不是只能活在线程的这个视图里。重新生成会得到新版本，
-            旧版本标签不被覆盖，所以这里把版本也带上。
-          */}
-          {!sourceOpen && explainer && (
-            <Button
-              type="button"
-              variant="ghost"
-              className="h-8 min-h-0 shrink-0 whitespace-nowrap px-3 text-xs"
-              data-testid="explainer-open-in-workspace"
-              onClick={() => {
-                const artifact = explainer.artifact
-                openContent({
-                  kind: 'explainer',
-                  id: artifact.artifactId,
-                  ...(typeof artifact.revision === 'number'
-                    ? { revision: artifact.revision }
-                    : {}),
-                })
-                if (location.pathname !== WORKSPACE_PATH) navigate(WORKSPACE_PATH)
-              }}
-            >
-              <Icon icon={ExternalLink} className="h-5 w-5" />
-              在工作区单独打开
+              <Icon icon={StickyNote} className="h-5 w-5" />
+              {activeSnapshotNotice === 'requesting' ? '正在读取演示状态…' : '演示状态记入笔记'}
             </Button>
           )}
         </div>
-        {!sourceOpen && activeInteractive && (
-          <Button
-            type="button"
-            variant="ghost"
-            className="h-8 min-h-0 shrink-0 whitespace-nowrap px-3 text-xs"
-            disabled={activeSnapshotNotice === 'requesting'}
-            aria-busy={activeSnapshotNotice === 'requesting'}
-            onClick={handleSnapshotToNote}
-          >
-            <Icon icon={StickyNote} className="h-5 w-5" />
-            {activeSnapshotNotice === 'requesting' ? '正在读取演示状态…' : '演示状态记入笔记'}
-          </Button>
-        )}
-      </div>
+      )}
 
       {!sourceOpen &&
         (activeSnapshotNotice === 'saved' ||
@@ -606,12 +579,12 @@ export function ThreadExplainPane({
               ? '已将当前演示状态记入笔记。'
               : activeSnapshotNotice === 'write-failed'
                 ? '已读取演示状态，但当前笔记尚未就绪，未能写入笔记；请打开笔记确认后再试。'
-                : '当前演示未返回实时状态，未写入笔记；请直接点击演示卡底部的「记录当前步骤/参数到笔记」，或使用正文右侧的「记入笔记」。'}
+                : '当前演示未返回实时状态，未写入笔记；请直接点击演示卡底部的「记录当前步骤/参数到笔记」。'}
           </p>
         )}
 
       {!sourceOpen && !modelBlocked && (
-        <div className="flex flex-wrap items-center gap-1.5" data-testid="explain-coach-quick-actions">
+        <div className="flex flex-wrap items-center gap-2" data-testid="explain-coach-quick-actions">
           <span className="mr-1 text-xs text-[var(--muted)]">问教练：</span>
           {[
             { label: '换种直觉讲', prompt: `关于「${thread.title || thread.problemStatement}」，能换一个更直观的例子或类比再讲一遍吗？` },
@@ -625,7 +598,7 @@ export function ThreadExplainPane({
                 agentSession.setDraft(item.prompt)
                 openAgentAndFocus()
               }}
-              className="rounded-full border border-[var(--border)] bg-[var(--surface-soft)] px-2.5 py-1 text-xs text-[var(--secondary)] transition-colors hover:border-[var(--primary)]/40 hover:bg-[var(--brand-blue-soft)] hover:text-[var(--primary)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+              className="rounded-full border border-[var(--border)] bg-[var(--surface-soft)] px-3 py-1 text-xs text-[var(--secondary)] transition-colors hover:border-[var(--primary)]/40 hover:bg-[var(--brand-blue-soft)] hover:text-[var(--primary)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
             >
               {item.label}
             </button>
@@ -856,6 +829,30 @@ export function ThreadExplainPane({
           onRegenerate={() => void handleGenerate({ regenerate: true })}
           generating={generating}
         />
+      )}
+      {!sourceOpen && explainer && (
+        <div className="mx-auto flex w-full max-w-[68ch] justify-end pt-1">
+          <Button
+            type="button"
+            variant="ghost"
+            className="h-8 min-h-0 shrink-0 whitespace-nowrap px-2 text-xs text-[var(--muted)] hover:text-[var(--ink)]"
+            data-testid="explainer-open-in-workspace"
+            onClick={() => {
+              const artifact = explainer.artifact
+              openContent({
+                kind: 'explainer',
+                id: artifact.artifactId,
+                ...(typeof artifact.revision === 'number'
+                  ? { revision: artifact.revision }
+                  : {}),
+              })
+              if (location.pathname !== WORKSPACE_PATH) navigate(WORKSPACE_PATH)
+            }}
+          >
+            <Icon icon={ExternalLink} className="size-4" iconClassName="size-4" />
+            在工作区单独打开
+          </Button>
+        </div>
       )}
     </div>
   )

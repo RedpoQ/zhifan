@@ -426,7 +426,7 @@ function NoteEditorSurface({ content, active, adapter, reportTitle }: NoteEditor
       {view.status === 'ready' ? (
         <SourceBar
           label="笔记来源"
-          notLinkableReason="这篇笔记独立保存，暂未关联资料阅读位置。"
+          notLinkableReason="这篇笔记独立保存，暂未关联资料阅读位置"
           segments={[
             { key: 'source', text: '独立笔记（未关联资料）' },
             {
@@ -572,7 +572,7 @@ function StatusLine({ load, save, dirty, onRetry, onDiscard }: StatusLineProps) 
         data-testid="note-save-error"
         className="border-b border-[var(--border)] bg-[var(--surface-soft)] px-4 py-2 text-xs text-[var(--secondary)]"
       >
-        保存失败：{save.message}。草稿仍在本地，可重试。
+        保存失败：{save.message.replace(/[。]+$/, '')}。草稿仍在本地，可重试。
       </div>
     )
   }

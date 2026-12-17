@@ -520,10 +520,32 @@ describe('建模理解视图：原文对照、68ch 与多模型胶囊（#216 S2�
     expect(await screen.findByText('本节讲解')).toBeInTheDocument()
   })
 
-  it('原文对照可展开/收起，正文保持 68ch 阅读宽度', async () => {
-    getExplanationMock.mockResolvedValue(explainerResponse('本节讲解'))
+  it('原文对照在绑定资料时可展开/收起，未绑定时隐藏且正文保持 68ch 阅读宽度', async () => {
+    getExplanationMock.mockResolvedValue({
+      ...explainerResponse('本节讲解'),
+      artifact: {
+        ...explainerResponse('本节讲解').artifact,
+        document: {
+          ...explainerResponse('本节讲解').artifact.document,
+          fallbackBlocks: [{ kind: 'bullet', text: '要点一' }],
+        },
+      },
+    } as UnitExplainerResponse)
 
-    renderPane()
+    const { unmount } = renderPane(false)
+    expect(await screen.findByText('本节讲解')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '原文对照' })).not.toBeInTheDocument()
+    // 标题与正文步骤的「记入笔记」收拢为一处
+    expect(screen.getAllByRole('button', { name: '记入笔记' })).toHaveLength(1)
+    // 「在工作区单独打开」移至次级底部位置，位于正文之后
+    const openWorkspaceBtn = screen.getByTestId('explainer-open-in-workspace')
+    const articleEl = screen.getByText('本节讲解').closest('article')!
+    expect(
+      Boolean(articleEl.compareDocumentPosition(openWorkspaceBtn) & Node.DOCUMENT_POSITION_FOLLOWING),
+    ).toBe(true)
+    unmount()
+
+    renderPane(true)
 
     expect(await screen.findByText('本节讲解')).toBeInTheDocument()
     const toggle = screen.getByRole('button', { name: '原文对照' })
@@ -956,7 +978,7 @@ describe('讲解面板 UI/UX 修复（#884）：动态高度、降级前置、�
     getExplanationMock.mockResolvedValue(interactiveResponse('交互讲解摘要'))
 
     // recreateAppendCallback=true 模拟工作区 LessonTabContent 每次渲染传入新回调引用的场景。
-    renderPane(false, onAppendToNote, true)
+    renderPane(true, onAppendToNote, true)
 
     const frame = (await screen.findByTestId('explainer-frame')) as HTMLIFrameElement
     const { fakeWin, postMessage } = attachFakeWindow(frame)

@@ -81,6 +81,7 @@ describe('笔记来源条', () => {
 
     const bar = await screen.findByTestId('source-bar')
     expect(bar).toHaveTextContent(COPY.noRelatedMaterial)
+    expect(bar.textContent).not.toContain('。。')
     expect(bar).not.toHaveTextContent('领域模型')
     expect(bar).not.toHaveTextContent('外键')
     expect(screen.getByTestId('note-view')).toHaveAttribute('data-note-revision', '3')

@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+  NOTE_QUIZ_BUBBLE_DISPLAY,
   PITFALL_ANCHOR_PREFIX,
   appendPitfallEntry,
+  displayUserAgentMessage,
   noteQuizPrompt,
   parsePitfallEntries,
   pitfallAnchorLine,
@@ -62,10 +64,13 @@ describe('pitfall-notes（坑点笔记正文的唯一解析规则）', () => {
     expect(afterRemove).not.toContain('出处：')
   })
 
-  it('「按我的笔记考我」带上笔记正文并要求先不给答案', () => {
+  it('「按我的笔记考我」带上笔记正文并要求先不给答案，展示文案隐藏工程模板', () => {
     const prompt = noteQuizPrompt('- 相关性不等于因果性')
     expect(prompt).toContain('相关性不等于因果性')
     expect(prompt).toContain('挑出 3 处')
     expect(prompt).toContain('先不要给答案')
+
+    expect(displayUserAgentMessage(prompt)).toBe(NOTE_QUIZ_BUBBLE_DISPLAY)
+    expect(displayUserAgentMessage('为什么相关性不能推因果？')).toBe('为什么相关性不能推因果？')
   })
 })

@@ -114,10 +114,20 @@ describe('ThreadPitfallNotesPane（视图 3：坑点笔记）', () => {
     expect(handlers.onDismissCandidate).toHaveBeenCalledWith('pitfall-candidate-1')
   })
 
-  it('扁平笔记流按条目渲染，锚点可回跳、悬停动作可加入复查或删除', () => {
+  it('编辑器优先置顶，条目操作默认折叠且展开后动作直接可见', () => {
     const handlers = renderPane({
       body: ['- 相关性不等于因果性', '  出处：原文第 3 页 · 段落 chunk-7', '', '第二段理解'].join('\n'),
     })
+
+    // 不在输入框上方重复展示纯文本镜像
+    expect(screen.queryByText(/已识别条目/)).not.toBeInTheDocument()
+
+    const disclosure = screen.getByTestId('pitfall-entries-disclosure')
+    expect(disclosure).not.toHaveAttribute('open')
+    const editor = screen.getByLabelText('坑点笔记正文')
+    expect(
+      Boolean(editor.compareDocumentPosition(disclosure) & Node.DOCUMENT_POSITION_FOLLOWING),
+    ).toBe(true)
 
     const flow = screen.getByTestId('pitfall-entry-flow')
     expect(within(flow).getAllByRole('listitem')).toHaveLength(2)
@@ -133,11 +143,9 @@ describe('ThreadPitfallNotesPane（视图 3：坑点笔记）', () => {
 
     // 没有锚点的条目不给一个假「回到原文」
     expect(screen.queryByTestId('pitfall-anchor-1')).not.toBeInTheDocument()
-    // 悬停才显隐：默认是透明，不是隐藏（键盘聚焦时也能出现）
+    // 展开后条目操作直接可见，不再藏在 opacity-0 里
     const actionBar = screen.getByTestId('pitfall-add-review-0').parentElement!
-    expect(actionBar.className).toContain('opacity-0')
-    expect(actionBar.className).toContain('group-hover:opacity-100')
-    expect(actionBar.className).toContain('focus-within:opacity-100')
+    expect(actionBar.className).not.toContain('opacity-0')
   })
 
   it('自由输入始终可见（就是这份笔记的正文），输入即静默保存', () => {

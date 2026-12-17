@@ -33,6 +33,7 @@ import { useAgentSession } from '@/lib/agent/use-agent-session'
 import { TERMINAL_RUN_STATES, type CoachReviewBasis, type RunState } from '@/lib/clients/agent'
 import { runBlocksSending } from '@/lib/clients/agent-runs'
 import { WORKSPACE_PATH } from '@/lib/routes'
+import { displayUserAgentMessage } from '@/lib/study-thread/pitfall-notes'
 import {
   threadWorkbenchBridge,
   useThreadWorkbenchBridge,
@@ -245,7 +246,7 @@ function MessageBubble({
       >
         <span className="sr-only">我</span>
         <div className="w-fit max-w-[82%] rounded-[20px] bg-[var(--surface-soft)] px-4 py-2 text-sm leading-6 text-[var(--ink)]">
-          <p className="whitespace-pre-wrap break-words">{message.content}</p>
+          <p className="whitespace-pre-wrap break-words">{displayUserAgentMessage(message.content)}</p>
         </div>
       </li>
     )

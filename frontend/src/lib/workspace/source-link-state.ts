@@ -30,10 +30,11 @@ export function sourceBarLinkState(input: {
 }): { linkable: boolean; reason: string } {
   const target = (input.to ?? '').trim()
   const linkable = target.length > 0 && input.inRouter
+  const notLinkableText = (input.notLinkableReason ?? '').trim().replace(/[。]+$/, '')
   const reason = linkable
     ? LINK_REASON
     : target.length > 0
       ? `仅陈述来源，不可点击：${NO_ROUTER_REASON}。`
-      : `仅陈述来源，不可点击：${(input.notLinkableReason ?? '').trim() || DEFAULT_NOT_LINKABLE}。`
+      : `仅陈述来源，不可点击：${notLinkableText || DEFAULT_NOT_LINKABLE}。`
   return { linkable, reason }
 }

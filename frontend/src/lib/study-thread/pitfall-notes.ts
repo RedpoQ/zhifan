@@ -109,16 +109,28 @@ export function removePitfallEntry(markdown: string, entryId: string): string {
  * 明确只依据用户笔记、要求逐条指出漏洞并反向出题。带笔记正文是必要的：模型读的
  * 必须是用户已经保存的这段文字，而不是它自己猜的主题。
  */
+const NOTE_QUIZ_PROMPT_HEADER = [
+  '下面是我这份学习笔记的正文。请只依据它来考我：',
+  '',
+  '1. 先挑出 3 处最可能是我没想清楚的地方（说得越具体越好，指出我漏了哪个条件或边界）；',
+  '2. 再针对每一处反向出一道小题考我，题目要能答错；',
+  '3. 先不要给答案，等我答完再判。',
+  '',
+  '我的笔记正文：',
+].join('\n')
+
+export const NOTE_QUIZ_BUBBLE_DISPLAY = '请根据我刚写的坑点笔记出几道易错题考我'
+
 export function noteQuizPrompt(markdown: string): string {
-  return [
-    '下面是我这份学习笔记的正文。请只依据它来考我：',
-    '',
-    '1. 先挑出 3 处最可能是我没想清楚的地方（说得越具体越好，指出我漏了哪个条件或边界）；',
-    '2. 再针对每一处反向出一道小题考我，题目要能答错；',
-    '3. 先不要给答案，等我答完再判。',
-    '',
-    '我的笔记正文：',
-    '',
-    markdown.trim(),
-  ].join('\n')
+  return `${NOTE_QUIZ_PROMPT_HEADER}\n\n${markdown.trim()}`
+}
+
+/**
+ * 用户聊天气泡的显示文案：隐藏工程 Prompt 模板，保留原始文本用于真实发送与落库。
+ */
+export function displayUserAgentMessage(content: string): string {
+  if (content.startsWith(NOTE_QUIZ_PROMPT_HEADER)) {
+    return NOTE_QUIZ_BUBBLE_DISPLAY
+  }
+  return content
 }

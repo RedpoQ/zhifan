@@ -13,7 +13,7 @@
  *   教练会话），本组件只负责意图与文案。
  */
 import { useState } from 'react'
-import { AlertCircle, Check, Cpu, FileText, RotateCcw, Trash2, X } from 'lucide-react'
+import { AlertCircle, Check, ChevronDown, Cpu, FileText, RotateCcw, Trash2, X } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import { Icon } from '@/components/ui/icon'
@@ -258,70 +258,8 @@ export function ThreadPitfallNotesPane({
 
       {ready ? (
         <div className="flex min-h-0 flex-1 flex-col gap-3">
-          {entries.length > 0 && (
-            <div className="space-y-1">
-              <p className="text-xs font-medium text-[var(--secondary)]">
-                已识别条目（{entries.length}）
-              </p>
-              <ul
-                aria-label="坑点流"
-                className="divide-y divide-[var(--border-soft)] rounded-card border border-[var(--border-soft)] bg-[var(--surface)]"
-                data-testid="pitfall-entry-flow"
-              >
-                {entries.map((entry) => {
-                  const location = entry.anchor ? anchorLabel(entry.anchor) : null
-                  return (
-                    <li
-                      key={entry.id}
-                      data-testid={`pitfall-entry-${entry.id}`}
-                      className="group flex flex-wrap items-center gap-2 px-3 py-2"
-                    >
-                      <div className="min-w-0 flex-1">
-                        <p className="line-clamp-1 text-xs text-[var(--ink)]">
-                          {entry.text}
-                        </p>
-                        {entry.anchor && location && (
-                          <button
-                            type="button"
-                            data-testid={`pitfall-anchor-${entry.id}`}
-                            onClick={() => onOpenAnchor(entry.anchor!)}
-                            className="mt-1 min-h-8 rounded-control px-1 text-xs text-[var(--secondary)] underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
-                          >
-                            回到原文（{location}）
-                          </button>
-                        )}
-                      </div>
-                      <span className="ml-auto flex shrink-0 items-center gap-1 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100">
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          className="h-8 min-h-0 px-2 text-xs"
-                          data-testid={`pitfall-add-review-${entry.id}`}
-                          onClick={() => onAddToReview(entry.text)}
-                        >
-                          <Icon icon={RotateCcw} className="h-4 w-4" />
-                          加入复查
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          className="h-8 min-h-0 px-2 text-xs"
-                          data-testid={`pitfall-remove-${entry.id}`}
-                          onClick={() => onRemoveEntry(entry.id)}
-                        >
-                          <Icon icon={Trash2} className="h-4 w-4" />
-                          删除
-                        </Button>
-                      </span>
-                    </li>
-                  )
-                })}
-              </ul>
-            </div>
-          )}
-
-          {/* 自由输入：Markdown，静默自动保存。始终可见——它是这份笔记的正文本身。 */}
-          <div className="flex min-h-0 flex-1 flex-col gap-2 pt-1">
+          {/* 自由输入：Markdown，静默自动保存。始终置顶——它是这份笔记的正文本身。 */}
+          <div className="flex min-h-0 flex-1 flex-col gap-2">
             <label
               htmlFor="artifact-note-body"
               className="text-xs font-medium text-[var(--secondary)]"
@@ -385,7 +323,80 @@ export function ThreadPitfallNotesPane({
             </div>
           )}
 
-          <div className="mt-auto flex items-center justify-end border-t border-[var(--border-soft)] pt-2 text-xs tabular-nums text-[var(--muted)]">
+          {entries.length > 0 && (
+            <details
+              data-testid="pitfall-entries-disclosure"
+              className="group rounded-control border border-[var(--border-soft)] bg-[var(--surface)]"
+            >
+              <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2 text-xs text-[var(--secondary)] select-none hover:bg-[var(--state-hover)] hover:text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)] [&::-webkit-details-marker]:hidden">
+                <span className="font-medium">逐条操作（{entries.length} 条）</span>
+                <span className="flex items-center gap-2 text-[var(--muted)]">
+                  <span>回跳原文 · 加入复查 · 删除</span>
+                  <Icon
+                    icon={ChevronDown}
+                    className="size-4 shrink-0 transition-transform duration-[var(--duration-micro)] group-open:rotate-180"
+                    iconClassName="size-4"
+                  />
+                </span>
+              </summary>
+              <ul
+                aria-label="坑点流"
+                className="divide-y divide-[var(--border-soft)] border-t border-[var(--border-soft)]"
+                data-testid="pitfall-entry-flow"
+              >
+                {entries.map((entry) => {
+                  const location = entry.anchor ? anchorLabel(entry.anchor) : null
+                  return (
+                    <li
+                      key={entry.id}
+                      data-testid={`pitfall-entry-${entry.id}`}
+                      className="flex flex-wrap items-center gap-2 px-3 py-2"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <p className="line-clamp-1 text-xs text-[var(--ink)]">
+                          {entry.text}
+                        </p>
+                        {entry.anchor && location && (
+                          <button
+                            type="button"
+                            data-testid={`pitfall-anchor-${entry.id}`}
+                            onClick={() => onOpenAnchor(entry.anchor!)}
+                            className="mt-1 min-h-8 rounded-control px-1 text-xs text-[var(--secondary)] underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+                          >
+                            回到原文（{location}）
+                          </button>
+                        )}
+                      </div>
+                      <span className="ml-auto flex shrink-0 items-center gap-1">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          className="h-8 min-h-0 px-2 text-xs"
+                          data-testid={`pitfall-add-review-${entry.id}`}
+                          onClick={() => onAddToReview(entry.text)}
+                        >
+                          <Icon icon={RotateCcw} className="h-4 w-4" />
+                          加入复查
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          className="h-8 min-h-0 px-2 text-xs"
+                          data-testid={`pitfall-remove-${entry.id}`}
+                          onClick={() => onRemoveEntry(entry.id)}
+                        >
+                          <Icon icon={Trash2} className="h-4 w-4" />
+                          删除
+                        </Button>
+                      </span>
+                    </li>
+                  )
+                })}
+              </ul>
+            </details>
+          )}
+
+          <div className="flex items-center justify-end border-t border-[var(--border-soft)] pt-2 text-xs tabular-nums text-[var(--muted)]">
             <span>{draft.body.trim().length} 字 · {entries.length} 条</span>
           </div>
         </div>

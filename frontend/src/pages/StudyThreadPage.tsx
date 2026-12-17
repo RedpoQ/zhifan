@@ -1018,19 +1018,11 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
             <>
               {/*
                 视图 2：巩固测验（低摩擦结构化题包 + 深度挑战）。
-                无来源线程（`sourceRef: null`，自由探索入口）先走能力目标：#288 P2 的
-                目标 → 仪器 → 证据全在这一个工作台里，不开第二个页面。
+                首屏优先聚焦当前巩固题包与挑战；无来源且尚未生成讲解时，才在下方折叠条提供自定义自测标准入口。
               */}
-              {sourceState.status === 'none' && (
-                <ThreadObjectiveSection
-                  threadId={thread.id}
-                  objectiveVersionId={objectiveVersionId}
-                  onObjectiveVersionChange={setObjectiveVersionId}
-                />
-              )}
               {hasPracticePackTarget ? (
                 // #718: a thread without material still practises — against the
-                // Objective version it sealed above, whose card is
+                // Objective version it sealed below, whose card is
                 // `release:objective:<version>`.
                 <ThreadPracticePackPane
                   threadId={thread.id}
@@ -1052,14 +1044,14 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
                 />
               ) : (
                 // #303: a thread with neither a source unit nor a sealed
-                // objective has one practice entry, the capability goal above.
+                // objective has one practice entry, the custom criterion below.
                 // Showing the pack offered a second entry that always explained
                 // itself away with `thread_has_no_source_unit`.
                 <p
                   data-testid="practice-pack-needs-source"
                   className="rounded-control bg-[var(--surface-soft)] px-3 py-2 text-xs leading-relaxed text-[var(--secondary)]"
                 >
-                  当前学习尚未绑定资料，练习请使用上方的能力目标。
+                  当前学习尚未绑定资料或生成讲解：可先在「1. 讲解」生成本节讲解，或在下方展开「自定义自测标准（可选）」自建练习。
                 </p>
               )}
               {pitfallNotice && (
@@ -1093,6 +1085,13 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
                   }}
                 />
               </div>
+              {sourceState.status === 'none' && (
+                <ThreadObjectiveSection
+                  threadId={thread.id}
+                  objectiveVersionId={objectiveVersionId}
+                  onObjectiveVersionChange={setObjectiveVersionId}
+                />
+              )}
             </>
           )}
 

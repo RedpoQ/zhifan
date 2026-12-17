@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { ChevronRight, Search, Upload } from 'lucide-react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 
 import { ImportOrCreateModal } from '@/components/layout/ImportOrCreateModal'
 import { SidebarThreadsSection } from '@/components/layout/SidebarThreadsSection'
@@ -10,38 +10,82 @@ import { Icon } from '@/components/ui/icon'
 import { PageHeader } from '@/components/ui/page-header'
 import { SURFACE_GROUP } from '@/components/ui/surface'
 import { getDocuments, getLearningUnits } from '@/lib/api'
+import { publishReviewCount } from '@/lib/chrome/palette-recent-cache'
 import { listGoals } from '@/lib/clients/goals'
+import { getTodayReviews, type TodayReviews } from '@/lib/clients/release'
+import {
+  listReviewSessions,
+  listTodayChecks,
+  type ReviewSession,
+  type TodayCheckItem,
+} from '@/lib/clients/review'
 import {
   createSelfTest,
   newSelfTestIdempotencyKey,
   startSelfTest,
 } from '@/lib/clients/self-tests'
 import { listStudyThreads } from '@/lib/clients/study-threads'
-import { getTodayReviews } from '@/lib/clients/release'
+import { scopeLabel } from '@/lib/review/review-facts'
+import { REVIEW_SESSION_STATE_LABELS } from '@/lib/review/review-labels'
+import {
+  TODAY_CHECK_FETCH_LIMIT,
+  TODAY_REVIEW_PREVIEW_LIMIT,
+  TODAY_REVIEW_STATES,
+  TODAY_SESSION_FETCH_LIMIT,
+  buildTodayReviewQueue,
+  type TodayReviewQueue,
+} from '@/lib/review/today-queue'
 import {
   GOALS_PATH,
   UPLOAD_PATH,
+  WORKSPACE_PATH,
   dueReviewPath,
   goalDetailPath,
   studyThreadPath,
   studyThreadQuizPath,
 } from '@/lib/routes'
+import { openContent } from '@/lib/workspace/open-content'
 import { getFileTypeLabel } from '@/lib/utils'
 
 const GROUP = `${SURFACE_GROUP} divide-y divide-[var(--border-soft)] overflow-hidden`
 const MORE = 'inline-flex min-h-8 items-center gap-1 rounded-control px-2 text-xs font-medium text-[var(--secondary)] hover:bg-[var(--state-hover)]'
 
+const ROW_CLASS =
+  'flex min-h-12 w-full items-center gap-3 px-4 py-3 text-left text-sm hover:bg-[var(--state-hover)] focus-visible:outline-offset-[-2px]'
+
+function CollectionRowContent({ title, detail, action }: {
+  title: string; detail?: string | null; action?: string
+}) {
+  return (
+    <>
+      <span className="min-w-0 flex-1 space-y-1">
+        <span className="block truncate font-medium">{title}</span>
+        {detail && <span className="block truncate text-detail text-[var(--muted)]">{detail}</span>}
+      </span>
+      {action ? <span className="rounded-control bg-[var(--surface-soft)] px-3 py-2 text-xs font-medium">{action}</span>
+        : <Icon icon={ChevronRight} className="size-4 text-[var(--muted)]" iconClassName="size-3.5" />}
+    </>
+  )
+}
+
 function CollectionRow({ to, title, detail, action, state }: {
   to: string; title: string; detail?: string | null; action?: string; state?: unknown
 }) {
-  return <Link to={to} state={state} className="flex min-h-12 items-center gap-3 px-4 py-3 text-sm hover:bg-[var(--state-hover)] focus-visible:outline-offset-[-2px]">
-    <span className="min-w-0 flex-1 space-y-1">
-      <span className="block truncate font-medium">{title}</span>
-      {detail && <span className="block truncate text-detail text-[var(--muted)]">{detail}</span>}
-    </span>
-    {action ? <span className="rounded-control bg-[var(--surface-soft)] px-3 py-2 text-xs font-medium">{action}</span>
-      : <Icon icon={ChevronRight} className="size-4 text-[var(--muted)]" iconClassName="size-3.5" />}
-  </Link>
+  return (
+    <Link to={to} state={state} className={ROW_CLASS}>
+      <CollectionRowContent title={title} detail={detail} action={action} />
+    </Link>
+  )
+}
+
+function CollectionActionRow({ title, detail, action, onClick }: {
+  title: string; detail?: string | null; action?: string; onClick: () => void
+}) {
+  return (
+    <button type="button" onClick={onClick} className={ROW_CLASS}>
+      <CollectionRowContent title={title} detail={detail} action={action} />
+    </button>
+  )
 }
 
 type Load<T> = { status: 'pending' } | { status: 'failed' } | { status: 'ready'; data: T }
@@ -89,8 +133,55 @@ function Empty({ query, children }: { query: string; children: ReactNode }) {
 function loadTopics() { return listStudyThreads({ limit: 40 }) }
 
 /** 练习页首屏只预览几条：完整队列仍在「今天」与到期复习页。 */
-const PRACTICE_PREVIEW_LIMIT = 5
-function loadDueReviews() { return getTodayReviews({ limit: PRACTICE_PREVIEW_LIMIT }) }
+const PRACTICE_PREVIEW_LIMIT = TODAY_REVIEW_PREVIEW_LIMIT
+const EMPTY_TODAY_REVIEWS: TodayReviews = {
+  items: [],
+  remainingToday: 0,
+  deferredReason: null,
+  recoverableItems: [],
+}
+
+type PracticeDueReviewsData = {
+  queue: TodayReviewQueue
+  dueCardsFailed: boolean
+  otherReviewsFailed: boolean
+}
+
+async function loadDueReviews(): Promise<PracticeDueReviewsData> {
+  const [dueRes, checkRes, sessionRes] = await Promise.allSettled([
+    getTodayReviews({ limit: PRACTICE_PREVIEW_LIMIT }),
+    listTodayChecks({ limit: TODAY_CHECK_FETCH_LIMIT }),
+    listReviewSessions({ states: TODAY_REVIEW_STATES, limit: TODAY_SESSION_FETCH_LIMIT }),
+  ])
+  if (
+    dueRes.status === 'rejected' &&
+    checkRes.status === 'rejected' &&
+    sessionRes.status === 'rejected'
+  ) {
+    throw dueRes.reason
+  }
+  const dueReviews = dueRes.status === 'fulfilled' ? dueRes.value : EMPTY_TODAY_REVIEWS
+  const checks: TodayCheckItem[] = checkRes.status === 'fulfilled' ? checkRes.value : []
+  const sessions: ReviewSession[] = sessionRes.status === 'fulfilled' ? sessionRes.value : []
+  const queue = buildTodayReviewQueue({
+    dueReviews,
+    checks,
+    sessions,
+    previewLimit: PRACTICE_PREVIEW_LIMIT,
+  })
+  const allReady =
+    dueRes.status === 'fulfilled' &&
+    checkRes.status === 'fulfilled' &&
+    sessionRes.status === 'fulfilled'
+  if (allReady) {
+    publishReviewCount(queue.dueCards.length, queue.otherCount)
+  }
+  return {
+    queue,
+    dueCardsFailed: dueRes.status === 'rejected',
+    otherReviewsFailed: checkRes.status === 'rejected' || sessionRes.status === 'rejected',
+  }
+}
 function loadQuizThreads() { return listStudyThreads({ limit: PRACTICE_PREVIEW_LIMIT }) }
 
 export function MaterialsPage() {
@@ -153,12 +244,18 @@ function RecallUnits({ documentId }: { documentId: string }) {
 }
 
 export function PracticePage() {
+  const navigate = useNavigate()
   const [query, setQuery] = useState('')
   const [recall, setRecall] = useState('')
   const [searchParams, setSearchParams] = useSearchParams()
   const [creatingId, setCreatingId] = useState<string | null>(null)
   const [createError, setCreateError] = useState<string | null>(null)
   const selfTestId = searchParams.get('selfTest')
+
+  function openReviewSession(sessionId: string) {
+    openContent({ kind: 'review', id: sessionId })
+    void navigate(WORKSPACE_PATH)
+  }
 
   async function openSelfTest(documentId: string) {
     if (creatingId) return
@@ -197,14 +294,48 @@ export function PracticePage() {
     {createError && <p role="alert" className="text-sm text-[var(--error-text)]">{createError}</p>}
     {selfTestId && <TimedSelfTestPanel key={selfTestId} selfTestId={selfTestId} onClose={closeSelfTest} />}
     <Collection title="今日到期复习" load={loadDueReviews}>
-      {({ items, deferredReason }) => {
-        const reviewStart = { reviewProgress: { current: 1, total: items.length } }
+      {({ queue, dueCardsFailed, otherReviewsFailed }) => {
+        const { dueCards, dueChecks, unscheduledSessions, deferredReason, totalCount } = queue
+        const reviewStart = { reviewProgress: { current: 1, total: dueCards.length } }
         return <div className="space-y-2" data-testid="practice-due-reviews">
-          {items.length ? <div className={GROUP}>
-            {items.map((item, index) => <CollectionRow key={item.cardId} to={dueReviewPath(item.cardId)} state={reviewStart}
+          {totalCount > 0 ? <div className={GROUP}>
+            {dueCards.map((item, index) => <CollectionRow key={item.cardId} to={dueReviewPath(item.cardId)} state={reviewStart}
               title={item.unitTitle} detail="到期复查：先凭记忆回答，再核对要点"
-              action={index === 0 ? (items.length > 1 ? `连续复习 ${items.length} 张` : '开始复习') : undefined} />)}
-          </div> : <Empty query="">今天没有到期复习，可以做一次巩固测验或按资料练习。</Empty>}
+              action={index === 0 ? (dueCards.length > 1 ? `连续复习 ${dueCards.length} 张` : '开始复习') : undefined} />)}
+            {dueChecks.map((item) => item.threadId ? (
+              <CollectionRow
+                key={`check-${item.scheduleId}`}
+                to={studyThreadPath(item.threadId)}
+                title={scopeLabel(item)}
+                detail="你安排的复习已到期"
+                action="开始复习"
+              />
+            ) : item.sessionId ? (
+              <CollectionActionRow
+                key={`check-${item.scheduleId}`}
+                title={scopeLabel(item)}
+                detail="你安排的复习已到期"
+                action="开始复习"
+                onClick={() => openReviewSession(item.sessionId!)}
+              />
+            ) : null)}
+            {unscheduledSessions.map((session) => (
+              <CollectionActionRow
+                key={`session-${session.id}`}
+                title={scopeLabel(session)}
+                detail={REVIEW_SESSION_STATE_LABELS[session.state]}
+                action="继续复习"
+                onClick={() => openReviewSession(session.id)}
+              />
+            ))}
+          </div> : !dueCardsFailed && !otherReviewsFailed ? (
+            <Empty query="">今天没有到期复习，可以做一次巩固测验或按资料练习。</Empty>
+          ) : (
+            <p role="alert" className="px-1 text-detail text-[var(--muted)]">部分到期复习安排暂时无法读取。</p>
+          )}
+          {(dueCardsFailed || otherReviewsFailed) && totalCount > 0 && (
+            <p role="status" className="px-1 text-detail text-[var(--muted)]">部分复习安排暂时无法读取，仅显示已加载项目。</p>
+          )}
           {deferredReason === 'daily_limit' && <p className="px-1 text-detail text-[var(--muted)]">受每日复习上限限制，部分项目已延后。</p>}
         </div>
       }}

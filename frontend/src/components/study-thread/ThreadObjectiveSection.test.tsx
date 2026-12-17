@@ -212,6 +212,9 @@ describe('ThreadObjectiveSection', () => {
     for (const term of ['动作', '目标内容', '判据文本', '密封']) {
       expect(text).not.toContain(term)
     }
+    expect(text).toContain('自定义自测标准（可选）')
+    expect(text).not.toContain('保存成一个不会自动改变的版本')
+    expect(screen.getByTestId('objective-create-disclosure')).not.toHaveAttribute('open')
     expect(text).toContain('再按要求作答')
     expect(text).not.toContain('再按要求 作答')
     expect(screen.getByLabelText('你要做什么')).toBeInTheDocument()

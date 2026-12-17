@@ -32,18 +32,20 @@ import { publishRecentThreads, publishReviewCount } from '@/lib/chrome/palette-r
 import { buildNowPlan } from '@/lib/coach/now-plan'
 import { scopeLabel } from '@/lib/review/review-facts'
 import { REVIEW_SESSION_STATE_LABELS } from '@/lib/review/review-labels'
+import {
+  TODAY_CHECK_FETCH_LIMIT,
+  TODAY_REVIEW_PREVIEW_LIMIT,
+  TODAY_REVIEW_STATES,
+  TODAY_SESSION_FETCH_LIMIT,
+  buildTodayReviewQueue,
+} from '@/lib/review/today-queue'
 import { WORKSPACE_PATH, dueReviewPath, studyThreadPath } from '@/lib/routes'
 import { openContent } from '@/lib/workspace/open-content'
 
-const MAX_TODAY_REVIEW_ITEMS = 5
-const REVIEW_FETCH_LIMIT = 20
+const MAX_TODAY_REVIEW_ITEMS = TODAY_REVIEW_PREVIEW_LIMIT
+const REVIEW_FETCH_LIMIT = TODAY_SESSION_FETCH_LIMIT
 /** 手动排期投影的窗口；服务端先按 scheduled 筛再截断，不看已处理的行。 */
-const TODAY_CHECK_LIMIT = 10
-/**
- * 首页只要「还没结束」的会话。这个选择必须交给服务端：`limit` 是窗口，
- * 在客户端筛「prepared/active」会让更旧的待办被更新的已结束会话挤出窗口。
- */
-const TODAY_REVIEW_STATES = ['prepared', 'active'] as const
+const TODAY_CHECK_LIMIT = TODAY_CHECK_FETCH_LIMIT
 const THREAD_FETCH_LIMIT = 8
 
 type AsyncListState<T> =
@@ -427,22 +429,26 @@ export function TodayDeskPage() {
     void handleFileImport(files[0] ?? null)
   }
 
-  const due = dueState.status === 'ready' ? dueState.reviews.items : []
-  const recoverable = dueState.status === 'ready' ? dueState.reviews.recoverableItems : []
-  const checks = checkState.status === 'ready' ? checkState.items : []
-  const dueChecks = checks.filter((item) => item.dueStatus === 'due' && item.sourceStatus === 'ready')
-  // 同一会话可能同时出现在到期排期和未结束会话中。保留带排期的入口，再截取会话列表。
-  const scheduledSessions = new Set(dueChecks.map((item) => item.sessionId))
-  const sessions = reviewState.status === 'ready'
-    ? reviewState.items.filter((item) => !scheduledSessions.has(item.id)).slice(0, MAX_TODAY_REVIEW_ITEMS)
-    : []
-  const otherChecks = checks.filter((item) => item.dueStatus !== 'due' || item.sourceStatus !== 'ready')
+  const queue = buildTodayReviewQueue({
+    dueReviews:
+      dueState.status === 'ready'
+        ? dueState.reviews
+        : { items: [], remainingToday: 0, deferredReason: null, recoverableItems: [] },
+    checks: checkState.status === 'ready' ? checkState.items : [],
+    sessions: reviewState.status === 'ready' ? reviewState.items : [],
+    previewLimit: MAX_TODAY_REVIEW_ITEMS,
+  })
+  const due = queue.dueCards
+  const recoverable = queue.recoverableCards
+  const dueChecks = queue.dueChecks
+  const sessions = queue.unscheduledSessions
+  const otherChecks = queue.otherChecks
   const threads = threadState.status === 'ready' ? threadState.items : []
-  const reviewCount = due.length + dueChecks.length + sessions.length
+  const reviewCount = queue.totalCount
   const reviewsReady = [dueState, reviewState, checkState].every((state) => state.status === 'ready')
   useEffect(() => {
-    publishReviewCount(reviewsReady ? due.length : null, reviewsReady ? reviewCount - due.length : null)
-  }, [reviewsReady, due.length, reviewCount])
+    publishReviewCount(reviewsReady ? due.length : null, reviewsReady ? queue.otherCount : null)
+  }, [reviewsReady, due.length, queue.otherCount])
 
   const loading = [dueState, reviewState, checkState, threadState].some((state) => state.status === 'loading')
   const deferred = dueState.status === 'ready' && dueState.reviews.deferredReason === 'daily_limit'

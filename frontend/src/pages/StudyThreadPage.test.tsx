@@ -1264,8 +1264,8 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
     const bindBtn = screen.getByRole('button', { name: '去绑定资料' })
     expect(bindBtn.className).not.toContain('bg-[var(--primary)]')
 
-    // 无资料时「原文对照」仍可用：它是绑定资料的次要入口，而不是被隐藏。
-    expect(screen.getByRole('button', { name: '原文对照' })).toBeInTheDocument()
+    // 未绑定资料时隐藏「原文对照」，提供「去绑定资料」次按钮，避免点开空框。
+    expect(screen.queryByRole('button', { name: '原文对照' })).not.toBeInTheDocument()
     expect(screen.getByTestId('explainer-no-material')).toHaveTextContent('一般知识')
 
     fireEvent.click(bindBtn)
@@ -1753,7 +1753,7 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
     expect(viewTab(/讲解/).className).toContain('min-h-8')
 
     const appendButtons = await screen.findAllByRole('button', { name: '记入笔记' })
-    expect(appendButtons).toHaveLength(2)
+    expect(appendButtons).toHaveLength(1)
     for (const btn of appendButtons) {
       expect(btn.className).not.toContain('opacity-0')
       expect(btn.className).toContain('min-h-11')
@@ -2221,6 +2221,29 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
     const sent = JSON.stringify(createRunMock.mock.calls[0])
     expect(sent).toContain('相关性不等于因果性')
     expect(sent).toContain('先不要给答案')
+
+    const sentInput = (createRunMock.mock.calls[0]![0] as { input: string }).input
+    listMessagesMock.mockResolvedValue({
+      conversationId: 'conversation-9b445780b0374f639c082018923a681f',
+      messages: [
+        {
+          id: 'msg-quiz-1',
+          seq: 1,
+          conversationId: 'conversation-9b445780b0374f639c082018923a681f',
+          role: 'user',
+          content: sentInput,
+          createdAt: '2026-11-25T00:00:00Z',
+          refs: [],
+        },
+      ],
+      hasMore: false,
+      nextCursor: 1,
+    })
+    await agentSession.refreshTranscript()
+    const userBubble = await screen.findByTestId('agent-message-user')
+    expect(userBubble).toHaveTextContent('请根据我刚写的坑点笔记出几道易错题考我')
+    expect(userBubble).not.toHaveTextContent('先挑出 3 处')
+    expect(userBubble).not.toHaveTextContent('我的笔记正文')
   })
 
   // #189：三个视图的标签必须反映内容状态，而不只是「当前选中」。
@@ -2330,7 +2353,11 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
       expect(within(failure).getByRole('link', { name: '去设置配置模型' })).toHaveAttribute('href', '/settings?tab=settings-learning')
       expect(screen.getByTestId('workbench-view-status-model')).toHaveTextContent('失败')
       expect(screen.queryByRole('button', { name: '生成本节讲解' })).not.toBeInTheDocument()
-      expect(screen.getByRole('button', { name: '原文对照' })).toBeEnabled()
+      if (returnView === '巩固测验') {
+        expect(screen.getByRole('button', { name: '原文对照' })).toBeEnabled()
+      } else {
+        expect(screen.queryByRole('button', { name: '原文对照' })).not.toBeInTheDocument()
+      }
       expect(generateExplanationMock).not.toHaveBeenCalled()
 
       await openView(returnView)
@@ -2488,8 +2515,14 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
     )
     expect(screen.queryByTestId('practice-pack-needs-source')).not.toBeInTheDocument()
     expect(screen.getByTestId('workbench-view-status-quiz')).toBeInTheDocument()
-    // The objective target is still the one practice entry above the pack.
-    expect(screen.getByTestId('thread-objective-section')).toBeInTheDocument()
+    // 巩固练习优先呈现，自定义自测标准收在巩固练习与挑战下方。
+    const objectiveSection = screen.getByTestId('thread-objective-section')
+    expect(objectiveSection).toBeInTheDocument()
+    expect(
+      Boolean(
+        practicePane.compareDocumentPosition(objectiveSection) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ),
+    ).toBe(true)
   })
 
   it('URL 里显式写的旧版本优先于线程保存的版本', async () => {

@@ -185,7 +185,7 @@ export function ThreadObjectiveSection({
         if (seq !== versionSeqRef.current) return
         setVersion(null)
         setEvidence({ status: 'idle' })
-        setVersionError(describeError(reason, '读取能力目标失败'))
+        setVersionError(describeError(reason, '读取自测标准失败'))
       }
     },
     [readEvidence],
@@ -281,7 +281,7 @@ export function ThreadObjectiveSection({
       } catch (reason: unknown) {
         setSealError({
           code: reason instanceof ObjectiveApiError ? reason.code : null,
-          message: describeError(reason, '保存能力目标失败'),
+          message: describeError(reason, '保存自测标准失败'),
         })
       } finally {
         setSealing(false)
@@ -379,23 +379,31 @@ export function ThreadObjectiveSection({
    */
   const resolvingVersion = Boolean(objectiveVersionId) && !version && !versionError
 
+  const hasActiveContent = Boolean(version || versionError || resolvingVersion)
+
   return (
     <section
-      aria-label="能力目标"
+      aria-label="自定义自测标准"
       data-testid="thread-objective-section"
       data-thread-id={threadId}
       data-objective-version-id={version?.id ?? ''}
-      className="mx-auto w-full max-w-[68ch] space-y-4 rounded-card border border-[var(--border-soft)] bg-[var(--paper)] p-4"
+      className={
+        hasActiveContent
+          ? 'mx-auto w-full max-w-[68ch] space-y-4 rounded-card border border-[var(--border-soft)] bg-[var(--paper)] p-4'
+          : 'mx-auto w-full max-w-[68ch]'
+      }
     >
-      <header className="space-y-1">
-        <h2 className={`flex items-center gap-2 ${CARD_TITLE}`}>
-          <Icon icon={Target} className="h-5 w-5 text-[var(--secondary)]" />
-          能力目标
-        </h2>
-        <p className="text-xs leading-relaxed text-[var(--secondary)]">
-          这条路不需要资料：先写下这次要练成的能力，保存成一个不会自动改变的版本，再按要求作答。判断只来自你的真实作答，不来自讲解或模型判断。
-        </p>
-      </header>
+      {hasActiveContent && (
+        <header className="space-y-1">
+          <h2 className={`flex items-center gap-2 ${CARD_TITLE}`}>
+            <Icon icon={Target} className="h-5 w-5 text-[var(--secondary)]" />
+            自定义自测标准
+          </h2>
+          <p className="text-xs leading-relaxed text-[var(--secondary)]">
+            按你设定的知识点和标准答案出题自测，判分只依据你的真实作答。
+          </p>
+        </header>
+      )}
 
       {versionError && (
         <p role="alert" data-testid="objective-load-error" className="text-xs text-[var(--error-text)]">
@@ -405,7 +413,7 @@ export function ThreadObjectiveSection({
 
       {!version && !versionError && resolvingVersion && (
         <p data-testid="objective-loading" className="text-xs text-[var(--secondary)]">
-          正在读取这条线程上次的能力目标…
+          正在读取这条线程上次的自测标准…
         </p>
       )}
 
@@ -415,8 +423,11 @@ export function ThreadObjectiveSection({
           data-testid="objective-create-disclosure"
           className="group rounded-control border border-[var(--border-soft)] bg-[var(--surface)]"
         >
-          <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2 text-xs font-medium text-[var(--ink)] select-none hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)] [&::-webkit-details-marker]:hidden">
-            <span>设定自定义能力目标（可选，需要自建判定标准时展开）</span>
+          <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2 text-xs font-medium text-[var(--secondary)] select-none hover:bg-[var(--state-hover)] hover:text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)] [&::-webkit-details-marker]:hidden">
+            <span className="flex items-center gap-2">
+              <Icon icon={Target} className="size-4 shrink-0 text-[var(--secondary)]" iconClassName="size-4" />
+              <span>自定义自测标准（可选）</span>
+            </span>
             <Icon
               icon={ChevronDown}
               className="size-4 shrink-0 text-[var(--secondary)] transition-transform duration-[var(--duration-micro)] group-open:rotate-180"
@@ -424,6 +435,9 @@ export function ThreadObjectiveSection({
             />
           </summary>
           <form onSubmit={handleSeal} className="space-y-3 border-t border-[var(--border-soft)] p-4">
+          <p className="text-xs leading-relaxed text-[var(--secondary)]">
+            无需资料也能自测：写下要掌握的内容和完整答案，保存后即可出题，再按要求作答。
+          </p>
           <div className="space-y-1">
             <label htmlFor="objective-action" className="block text-xs font-medium text-[var(--secondary)]">
               你要做什么
@@ -512,7 +526,7 @@ export function ThreadObjectiveSection({
               data-objective-error-code={sealError.code ?? ''}
               className="text-xs text-[var(--error-text)]"
             >
-              没能保存这次能力目标{sealError.code ? `（${sealError.code}）` : ''}：{sealError.message}
+              没能保存这次自测标准{sealError.code ? `（${sealError.code}）` : ''}：{sealError.message}
             </p>
           )}
 
@@ -524,7 +538,7 @@ export function ThreadObjectiveSection({
               className="h-9 min-h-0 shrink-0 whitespace-nowrap px-4 text-xs"
               disabled={sealing}
             >
-              {sealing ? '保存中…' : '保存能力目标'}
+              {sealing ? '保存中…' : '保存自测标准'}
             </Button>
           </div>
           </form>
@@ -551,7 +565,7 @@ export function ThreadObjectiveSection({
               className="h-7 min-h-0 px-2 text-xs"
               onClick={handleReplaceObjective}
             >
-              换一个能力目标
+              换一个标准
             </Button>
           </div>
 

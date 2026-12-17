@@ -198,7 +198,6 @@ const SPACING_ALLOWED_GROUPS: Array<{ reason: string; files: Record<string, numb
       'components/reading/ReadingUnlocatableAlert.tsx': 2,
       'components/study-thread/ChallengeFactsView.tsx': 11,
       'components/study-thread/CoachReviewAction.tsx': 1,
-      'components/study-thread/ThreadExplainPane.tsx': 2,
       'components/study-thread/knowledge-map/KnowledgeMapCanvas.tsx': 8,
       'components/study/TimedSelfTestPanel.tsx': 10,
       'components/workspace-host/ContextComposer.tsx': 1,

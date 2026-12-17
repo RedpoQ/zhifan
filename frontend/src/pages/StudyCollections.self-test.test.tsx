@@ -1,9 +1,11 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, useSearchParams } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { getDocuments } from '@/lib/api'
+import { resetPaletteRecentCache, useReviewCount } from '@/lib/chrome/palette-recent-cache'
 import { getTodayReviews, type TodayReviews } from '@/lib/clients/release'
+import { listReviewSessions, listTodayChecks, type ReviewSession, type TodayCheckItem } from '@/lib/clients/review'
 import { listStudyThreads, type StudyThreadSummary } from '@/lib/clients/study-threads'
 import {
   createSelfTest,
@@ -22,6 +24,11 @@ vi.mock('@/lib/api', async (importOriginal) => {
 vi.mock('@/lib/clients/release', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/clients/release')>()
   return { ...actual, getTodayReviews: vi.fn() }
+})
+
+vi.mock('@/lib/clients/review', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/clients/review')>()
+  return { ...actual, listTodayChecks: vi.fn(), listReviewSessions: vi.fn() }
 })
 
 vi.mock('@/lib/clients/study-threads', async (importOriginal) => {
@@ -84,6 +91,7 @@ const activeSession: SelfTestSession = {
 describe('PracticePage timed self-test entry', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    resetPaletteRecentCache()
     vi.mocked(getDocuments).mockResolvedValue({
       documents: [{
         id: 'doc-1',
@@ -96,6 +104,8 @@ describe('PracticePage timed self-test entry', () => {
     vi.mocked(startSelfTest).mockResolvedValue({ id: 'st-9', status: 'active' } as SelfTestSession)
     vi.mocked(getSelfTest).mockResolvedValue(activeSession)
     vi.mocked(getTodayReviews).mockResolvedValue(emptyToday)
+    vi.mocked(listTodayChecks).mockResolvedValue([])
+    vi.mocked(listReviewSessions).mockResolvedValue([])
     vi.mocked(listStudyThreads).mockResolvedValue({ threads: [], nextCursor: null })
   })
 
@@ -117,7 +127,7 @@ describe('PracticePage timed self-test entry', () => {
       idempotencyKey: expect.stringMatching(/^self-test-create-/),
     }))
     await waitFor(() => expect(startSelfTest).toHaveBeenCalledWith('st-9'))
-    expect(await screen.findByTestId('self-test-search')).toHaveTextContent('st-9')
+    await waitFor(() => expect(screen.getByTestId('self-test-search')).toHaveTextContent('st-9'))
     expect(await screen.findByText(/自测题目内容/)).toBeInTheDocument()
   })
 
@@ -171,6 +181,7 @@ describe('PracticePage timed self-test entry', () => {
   })
 
   it('says plainly when nothing is due instead of hiding the section', async () => {
+    const { result } = renderHook(useReviewCount)
     render(
       <MemoryRouter initialEntries={['/practice']}>
         <PracticePage />
@@ -179,5 +190,49 @@ describe('PracticePage timed self-test entry', () => {
 
     expect(await screen.findByText('今天没有到期复习，可以做一次巩固测验或按资料练习。')).toBeInTheDocument()
     expect(screen.getByRole('region', { name: '巩固测验' })).toBeInTheDocument()
+    await waitFor(() => expect(result.current).toBe(0))
+  })
+
+  it('unifies due checks and open review sessions with the sidebar Today badge count', async () => {
+    const check: TodayCheckItem = {
+      scheduleId: 'sched-1',
+      sessionId: 'sess-1',
+      state: 'scheduled',
+      revision: 1,
+      dueAt: '2026-12-17T00:00:00Z',
+      dueStatus: 'due',
+      sourceStatus: 'ready',
+      threadId: 'thread-due-1',
+      title: '红黑树旋转条件',
+      scopeKind: 'concept',
+      scope: { conceptId: 'concept-1', label: '红黑树旋转条件' },
+      sessionState: 'prepared',
+      mastery: null,
+      capabilityConclusion: null,
+    }
+    const duplicateSession: ReviewSession = {
+      id: 'sess-1',
+      title: '红黑树旋转条件',
+      scopeKind: 'concept',
+      scope: { conceptId: 'concept-1', label: '红黑树旋转条件' },
+      state: 'prepared',
+      revision: 1,
+      createdAt: '2026-12-17T00:00:00Z',
+      updatedAt: '2026-12-17T00:00:00Z',
+    } as ReviewSession
+    vi.mocked(listTodayChecks).mockResolvedValue([check])
+    vi.mocked(listReviewSessions).mockResolvedValue([duplicateSession])
+    const { result } = renderHook(useReviewCount)
+
+    render(
+      <MemoryRouter initialEntries={['/practice']}>
+        <PracticePage />
+      </MemoryRouter>,
+    )
+
+    const due = await screen.findByTestId('practice-due-reviews')
+    expect(within(due).getByRole('link', { name: /红黑树旋转条件/ })).toHaveAttribute('href', '/threads/thread-due-1')
+    expect(screen.queryByText('今天没有到期复习，可以做一次巩固测验或按资料练习。')).not.toBeInTheDocument()
+    await waitFor(() => expect(result.current).toBe(1))
   })
 })
