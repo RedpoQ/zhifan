@@ -622,7 +622,7 @@ def _model_context(unit: Mapping[str, Any], *, db_path: Path | str) -> str:
 
 _GENERIC_HINT = (
     " 两份图解契约都可用时，优先用下面的通用场景契约（流程→process、轨迹→trace、"
-    "曲线→relation，覆盖三类且更宽）；旧 demo 契约（mechanism / param）只作为兼容保留。"
+    "曲线→relation、向量→vector；旧 demo 契约（mechanism / param）兼容保留。"
     "同一主题只选一种受信任形态：纯定义用 steps/文字，不硬画图："
     + explainer_generic_generation.GENERIC_GENERATION_PROMPT
 )
@@ -647,7 +647,7 @@ _ANSWER_RULES = (
     "complexity：涉及计算/算法/参数/边界变化用 interactive，"
     "纯定义/概念辨析用 static_card。"
     "steps：1..8 条步进或要点；label 简短，text 是讲解，page 是来源页码（无则 null）。"
-    "演示里的 label/note 同样用中文，只写步骤、交互与状态本身，不要写解释性段落。summaryMarkdown 只能描述实际会渲染的内容，不得声称存在演示里没有的滑块、动画播放、多条曲线、图例、交点标注或侧边独立面板。"
+    "演示里的 label/note 同样用中文，只写步骤、交互与状态本身，不要写解释性段落。summaryMarkdown 只能描述实际会渲染的内容，不得声称存在演示里没有的滑块、动画播放、多条曲线、图例、交点标注或侧边独立面板。图解数据实际声明了多条曲线、图例、交点、process modes 或 vector 时才可以描述它们；没有时间动画或拖拽时不得声称有动画或拖拽。"
 )
 _MODEL_PROMPT = _MODEL_PROMPT_INTRO + _RESPONSE_SHAPE + _ANSWER_RULES
 

@@ -80,7 +80,7 @@ _ALLOWED_TAGS = {
 }
 
 _GLOBAL_ATTRS = {
-    "id", "class", "role", "title", "aria-label", "aria-live", "lang",
+    "id", "class", "role", "title", "aria-label", "aria-live", "aria-pressed", "lang",
 }
 
 #: Presentation attributes are allowed instead of a ``style`` attribute: the

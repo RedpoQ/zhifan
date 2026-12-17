@@ -468,3 +468,29 @@ def test_previous_style_bytes_stay_accepted_for_generic_rows() -> None:
                 legacy_style, legacy_style + "body{background:red}", 1
             )
         )
+
+
+def test_885_runtime_bytes_stay_accepted_for_cached_rows() -> None:
+    """Rows cached before #886 carry the real 240856d0 bytes; validation and
+    the read projection keep them interactive instead of degrading them."""
+    legacy_script = _legacy_fixture("generic_script_240856d0.js")
+    digest = hashlib.sha256(legacy_script.encode("utf-8")).hexdigest()
+    assert digest == "240856d04e854a40d3a50436700e0e1c8b4b1aec6dcd7a65657c03cb808055b1"
+    assert digest in explainer_document.GENERIC_EXECUTABLE_SCRIPT_LEGACY_SHA256
+    document = _relation_document()
+    legacy_html = document["html"].replace(
+        GENERIC_EXECUTABLE_SCRIPT, legacy_script, 1
+    )
+    assert legacy_html != document["html"]
+    legacy_document = {**document, "html": legacy_html}
+    explainer_document.validate_explainer_document(legacy_document)
+    assert explainer_projection.project_known_script(legacy_html) == legacy_html
+    wired = explainer_projection.wire_document({"document": legacy_document})
+    assert wired["complexity"] == "interactive"
+    assert wired["html"] == legacy_html
+    forged_html = document["html"].replace(
+        GENERIC_EXECUTABLE_SCRIPT, legacy_script + "\n// forged", 1
+    )
+    with pytest.raises(ValueError, match="固定可信脚本"):
+        explainer_document.validate_interactive_html(forged_html)
+    assert explainer_projection.project_known_script(forged_html) == ""
