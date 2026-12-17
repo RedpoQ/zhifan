@@ -287,16 +287,25 @@ export function CoachRecommendations({
             data-testid={`coach-recommendation-${rec.recommendationId}`}
             data-recommendation-kind={rec.kind}
             data-recommendation-status={rec.status}
-            className="space-y-2 rounded-card border border-[var(--brand-border)] bg-[var(--brand-blue-soft)] p-3 text-xs"
+            className={
+              rec.status === 'expired'
+                ? 'space-y-2 rounded-card border border-[var(--border)] bg-[var(--surface)] p-3 text-xs opacity-80'
+                : 'space-y-2 rounded-card border border-[var(--brand-border)] bg-[var(--brand-blue-soft)] p-3 text-xs'
+            }
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="font-semibold text-[var(--ink)]">{rec.title}</p>
+              <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                <span className="shrink-0 rounded-control border border-[var(--border)] bg-[var(--panel-bg)] px-2 py-0.5 text-xs font-medium text-[var(--secondary)]">
+                  {rec.kind === 'practice_question' ? '针对练习' : '分步解释'}
+                </span>
+                <p className="font-semibold text-[var(--ink)]">{rec.title}</p>
+              </div>
               {rec.status === 'accepted' ? (
-                <span className="rounded-control bg-[var(--panel-bg)] px-2 py-1 text-xs font-medium text-[var(--secondary)]">
+                <span className="rounded-control border border-[var(--border)] bg-[var(--panel-bg)] px-2 py-0.5 text-xs font-medium text-[var(--secondary)]">
                   {explainAlreadyStarted(rec) ? '已发起' : '已采纳'}
                 </span>
               ) : rec.status === 'expired' ? (
-                <span className="rounded-control bg-[var(--panel-bg)] px-2 py-1 text-xs font-medium text-[var(--secondary)]">
+                <span className="rounded-control border border-[var(--border)] bg-[var(--panel-bg)] px-2 py-0.5 text-xs font-medium text-[var(--secondary)]">
                   已过期
                 </span>
               ) : null}

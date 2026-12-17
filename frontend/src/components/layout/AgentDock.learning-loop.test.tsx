@@ -229,6 +229,55 @@ describe('恢复的对话', () => {
     expect(screen.getByTestId('agent-conversation-state')).toHaveTextContent('已恢复这次对话')
   })
 
+  it('keeps assistant actions visible without hover and isolates transcript scrolling', async () => {
+    localStorage.setItem(
+      AGENT_SESSION_STORAGE_KEY,
+      JSON.stringify({ conversationId: CONVERSATION, runId: 'run_1' }),
+    )
+    mockTranscript([
+      question,
+      {
+        ...reply,
+        id: 'msg_old',
+        seq: 2,
+        content: '较早的一条回复',
+        refs: [{ kind: 'agent_run', runId: 'run_old', state: 'completed' }],
+      },
+      { ...reply, id: 'msg_new', seq: 3, content: '最新的一条回复' },
+    ])
+    getRun.mockResolvedValue(runView())
+    renderDock()
+    await openPanel()
+
+    const transcript = await screen.findByTestId('agent-transcript')
+    const rows = within(transcript).getAllByTestId('agent-message-assistant')
+    expect(rows).toHaveLength(2)
+    const actionBar = (row: HTMLElement): HTMLElement => {
+      const bar = within(row).getByRole('button', { name: '复制' }).parentElement
+      if (!(bar instanceof HTMLElement)) throw new Error('message action bar missing')
+      return bar
+    }
+    const older = actionBar(rows[0]!)
+    expect(older.className).toContain('opacity-80')
+    expect(older.className).not.toContain('opacity-0')
+    const latest = actionBar(rows[1]!)
+    expect(latest.className).toContain('opacity-100')
+    expect(latest.className).not.toContain('opacity-0')
+    expect(screen.getByTestId('agent-messages').className).toContain('overscroll-contain')
+  })
+
+  it('explains empty-conversation quick prompts and fills the draft from one', async () => {
+    mockTranscript([])
+    renderDock()
+    await openPanel()
+
+    const messages = screen.getByTestId('agent-messages')
+    expect(within(messages).getByText('点一项填入输入框，可修改后再发：')).toBeInTheDocument()
+    expect(messages.className).toContain('overscroll-contain')
+    fireEvent.click(within(messages).getByRole('button', { name: '先诊再讲' }))
+    expect(agentSession.getDraft()).toBe('先出一道小问题诊断我对当前内容的理解，再按我的回答讲解。')
+  })
+
   it('renders restored assistant markdown while leaving the user original untouched', async () => {
     localStorage.setItem(
       AGENT_SESSION_STORAGE_KEY,
