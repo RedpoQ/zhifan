@@ -1,7 +1,7 @@
 import { ArrowUpRight } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
-import { SURFACE_BLOCK } from '@/components/ui/surface'
+import { SURFACE_FLAT } from '@/components/ui/surface'
 import type { SourceResponse } from '@/lib/api-types'
 
 type SourceCardProps = {
@@ -13,7 +13,7 @@ type SourceCardProps = {
 
 export function SourceCard({ index, source, locationLabel, hideOpen = false }: SourceCardProps) {
   return (
-    <article className={`${SURFACE_BLOCK} p-5`}>
+    <article className={`${SURFACE_FLAT} p-5`}>
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-center gap-3">
           <span className="inline-flex h-8 min-w-8 items-center justify-center rounded-lg bg-[var(--primary)] px-2 text-sm font-semibold text-[var(--on-primary)]">
@@ -32,7 +32,7 @@ export function SourceCard({ index, source, locationLabel, hideOpen = false }: S
           <p className="text-sm text-[var(--secondary)]">{source.section}</p>
         ) : null}
         <p className="text-sm font-medium text-[var(--primary-dark)]">原文片段</p>
-        <p className="whitespace-pre-wrap break-words rounded-card bg-[var(--surface-soft)] px-4 py-4 text-sm leading-7 text-[var(--secondary)]">
+        <p className={`whitespace-pre-wrap break-words ${SURFACE_FLAT} px-4 py-4 text-sm leading-7 text-[var(--secondary)]`}>
           {source.excerpt}
         </p>
       </div>

@@ -117,6 +117,17 @@ beforeEach(() => {
 })
 
 describe('Learning Map content truthfulness', () => {
+  it('keeps detail-panel inner sections flat instead of stacking bordered cards', async () => {
+    renderLearningMap(learningUnit())
+    await waitFor(() => expect(detailPanel()).not.toBeNull())
+
+    const sections = detailPanel()!.querySelectorAll('[data-detail-section]')
+    expect(sections).toHaveLength(2)
+    for (const section of sections) {
+      expect(section.className).not.toMatch(/(^|\s)border(\s|$)/)
+    }
+  })
+
   it('explains that reprocess rebuilds current content while retaining learning history', async () => {
     const user = userEvent.setup()
     vi.mocked(api.reprocessDocument).mockResolvedValue({

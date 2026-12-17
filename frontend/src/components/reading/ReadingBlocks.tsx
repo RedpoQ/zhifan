@@ -17,7 +17,7 @@ export function ReadingBlocks({ reading, chunkId }: ReadingBlocksProps) {
 
   return (
     <article
-      className="min-w-0 space-y-5 rounded-2xl border border-[var(--border)] bg-[var(--panel-bg)] p-6 shadow-sm"
+      className="min-w-0 space-y-5"
       data-reading-body-status="loaded"
       data-reading-block-count={reading.blocks.length}
     >
@@ -61,10 +61,8 @@ export function ReadingBlocks({ reading, chunkId }: ReadingBlocksProps) {
               <section
                 key={block.id}
                 data-reading-block={block.id}
-                className={`min-w-0 scroll-mt-6 rounded-xl border p-4 transition-colors ${
-                  isTargeted
-                    ? 'border-primary/50 bg-primary/[0.02] ring-1 ring-primary/20'
-                    : 'border-border/60 bg-card hover:border-border'
+                className={`min-w-0 scroll-mt-6 rounded-xl p-4 transition-colors ${
+                  isTargeted ? 'bg-[var(--primary-fixed)]/50' : 'bg-transparent'
                 }`}
               >
                 {/* Chunk anchor targets */}

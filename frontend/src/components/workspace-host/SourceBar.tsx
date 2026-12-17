@@ -82,7 +82,7 @@ export function SourceBar({
             {index > 0 ? <span aria-hidden="true">·&nbsp;</span> : null}
             <span
               data-testid={segment.testId}
-              className={index === 0 ? 'truncate font-medium text-[var(--ink)]' : 'truncate'}
+              className={index === 0 ? 'min-w-0 break-words font-medium text-[var(--ink)]' : 'min-w-0 break-words'}
             >
               {segment.text}
             </span>

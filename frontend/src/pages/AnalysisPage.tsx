@@ -1250,7 +1250,7 @@ function DetailPanel({  item,
             />
           </section>
 
-          <section className="rounded-lg border border-[var(--border-soft)] bg-[var(--surface-soft)] p-3">
+          <section className="rounded-lg bg-[var(--surface-soft)] p-3" data-detail-section="supplement">
             <details
               data-supplement-status={item.unit.difficulties?.length > 0 ? 'present' : 'empty'}
               data-supplement-count={item.unit.difficulties?.length ?? 0}
@@ -1270,7 +1270,7 @@ function DetailPanel({  item,
             </details>
           </section>
 
-          <section className="rounded-lg border border-[var(--border-soft)] bg-[var(--panel-bg)] p-3">
+          <section className="rounded-lg bg-[var(--surface-soft)] p-3" data-detail-section="mistakes">
             <details
               data-mistakes-status={
                 weaknessState === 'loading'
