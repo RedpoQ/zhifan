@@ -29,12 +29,17 @@ being handed a second generation or an unmapped server error.
 from __future__ import annotations
 
 import hashlib
-import json
 from collections.abc import Callable, Mapping
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from app.services import os_file_lock, review_session_service
+from app.services import (
+    model_budget,
+    model_call_record,
+    os_file_lock,
+    review_session_service,
+)
 from app.services.review_session_service import ReviewSessionError
 from app.services.study_thread_challenge_projection import (
     get_challenge_submission,
@@ -59,6 +64,19 @@ from app.storage.study_thread_repository import list_challenges
 #: lock. A duplicate that still reaches the write is refused by the feedback row's
 #: own unique ``dedupe_key`` and mapped to 409.
 _CLAIM_DIRNAME = ".feedback-claims"
+
+REASON_FEEDBACK_IN_FLIGHT = "feedback_in_flight"
+REASON_COMMENTARY_REPLY_REJECTED = "commentary_reply_rejected"
+REASON_COMMENTARY_REPLY_EMPTY = "commentary_reply_empty"
+REASON_COMMENTARY_MODEL_REF_MISSING = "commentary_model_ref_missing"
+COMMENTARY_FAILURE_REASONS = frozenset(
+    {
+        REASON_FEEDBACK_IN_FLIGHT,
+        REASON_COMMENTARY_REPLY_REJECTED,
+        REASON_COMMENTARY_REPLY_EMPTY,
+        REASON_COMMENTARY_MODEL_REF_MISSING,
+    }
+)
 
 
 def _claim_path(db_path: Path | str, response_id: str) -> Path:
@@ -123,6 +141,47 @@ def _thread_conversation_id(thread_id: str, db_path: Path | str) -> str | None:
     return str(value) if value else None
 
 
+def _reply_rejection_error(error: object) -> StudyThreadError:
+    position = getattr(error, "position", None)
+    subject = (
+        "错因与纠正"
+        if position in model_call_record.CORRECTION_REPLY_POSITIONS
+        else "点评"
+    )
+    return StudyThreadError(
+        "MODEL_COMMENTARY_FAILED",
+        f"模型返回的{subject}未通过校验，没有保存；已保存的作答不受影响，可稍后重试。",
+        503,
+        details={
+            "reason": REASON_COMMENTARY_REPLY_REJECTED,
+            "rule": str(error),
+            "position": position,
+        },
+    )
+
+
+def _record_post_call_rejection(call: object, *, error: object) -> None:
+    client = getattr(call, "client", None)
+    recorder = getattr(client, "record_reply_rejection", None)
+    if call is not None and callable(recorder):
+        recorder(budget=call.budget, started_at=call.started_at, error=error)
+        return
+    ended_at = datetime.now(UTC)
+    started_at = getattr(call, "started_at", None) or ended_at
+    budget = getattr(call, "budget", None) or model_budget.RESPONSE_COMMENTARY
+    model_call_record.record_failure(
+        entry=budget.action,
+        model_id=None,
+        known_model_ids=frozenset(),
+        started_at=started_at,
+        ended_at=ended_at,
+        elapsed_ms=max(0, int((ended_at - started_at).total_seconds() * 1000)),
+        reason=type(error).__name__,
+        position=getattr(error, "position", model_call_record.UNKNOWN),
+        rule=getattr(error, "rule", None),
+    )
+
+
 def model_comment(
     *,
     prompt_body: str,
@@ -137,9 +196,12 @@ def model_comment(
     then returns the structured cause/correction/approach/transfer payload
     instead of the brief prose commentary.
     """
+    call = None
+    coaching = None
     try:
-        from app.services import study_thread_coaching as coaching
+        from app.services import study_thread_coaching as coaching_module
 
+        coaching = coaching_module
         kwargs: dict[str, Any] = {
             "prompt_body": prompt_body,
             "answer_text": answer_text,
@@ -148,13 +210,15 @@ def model_comment(
         }
         if correction is not None:
             kwargs["correction"] = correction
-        body, model_ref = coaching.comment_on_response(**kwargs)
+        result = coaching.comment_on_response(**kwargs)
+        body, model_ref = result
+        call = getattr(result, "call", None)
     except ImportError as exc:  # pragma: no cover - owned by another slice
         raise StudyThreadError(
             "MODEL_COMMENTARY_FAILED", "模型点评暂不可用，已保存的作答不受影响。", 503
         ) from exc
     except Exception as exc:  # noqa: BLE001 - map the owner's failure vocabulary
-        from app.services.llm_client import LLMClientError
+        from app.services.llm_client import LLMClientError, LLMResponseError
         from app.services.model_access import ModelUnavailable
 
         if isinstance(exc, ModelUnavailable):
@@ -164,25 +228,42 @@ def model_comment(
                 503,
                 details={"reason": exc.reason, "settingsPath": exc.settings_path},
             ) from exc
+        position = getattr(exc, "position", None)
+        if (
+            isinstance(exc, LLMResponseError)
+            and position in model_call_record.REPLY_REJECTION_POSITIONS
+        ):
+            raise _reply_rejection_error(exc) from exc
         if isinstance(exc, LLMClientError):
+            details: dict[str, Any] = {"reason": type(exc).__name__}
+            if position:
+                details["position"] = position
             raise StudyThreadError(
                 "MODEL_COMMENTARY_FAILED",
-                "模型点评失败，已保存的作答不受影响。",
+                "模型点评失败，已保存的作答不受影响，可稍后重试。",
                 503,
-                details={"reason": type(exc).__name__},
+                details=details,
             ) from exc
         raise StudyThreadError(
-            "MODEL_COMMENTARY_FAILED", "模型点评失败，已保存的作答不受影响。", 503
+            "MODEL_COMMENTARY_FAILED",
+            "模型点评失败，已保存的作答不受影响，可稍后重试。",
+            503,
         ) from exc
     if not isinstance(body, str) or not body.strip():
         raise StudyThreadError(
-            "MODEL_COMMENTARY_FAILED", "模型没有返回可用点评，已保存的作答不受影响。", 503
+            "MODEL_COMMENTARY_FAILED",
+            "模型没有返回可用点评，已保存的作答不受影响，可稍后重试。",
+            503,
+            details={"reason": REASON_COMMENTARY_REPLY_EMPTY},
         )
     if not isinstance(model_ref, str) or not model_ref.strip():
         raise StudyThreadError(
-            "MODEL_COMMENTARY_FAILED", "模型点评缺少来源标识，已保存的作答不受影响。", 503
+            "MODEL_COMMENTARY_FAILED",
+            "模型点评缺少来源标识，已保存的作答不受影响。",
+            503,
+            details={"reason": REASON_COMMENTARY_MODEL_REF_MISSING},
         )
-    return body.strip(), model_ref.strip()
+    return coaching.CommentaryResult(body.strip(), model_ref.strip(), call)
 
 
 def transfer_question_id_for(response_id: str) -> str:
@@ -195,47 +276,6 @@ def transfer_question_id_for(response_id: str) -> str:
 
     digest = hashlib.sha256(f"transfer\0{response_id}".encode()).hexdigest()
     return f"question-transfer-{digest[:16]}"
-
-
-def _correction_failure() -> StudyThreadError:
-    return StudyThreadError(
-        "MODEL_COMMENTARY_FAILED",
-        "模型没有返回可用的错因与纠正，已保存的作答不受影响。",
-        503,
-    )
-
-
-def _correction_payload(body: str, *, transfer_required: bool) -> dict[str, Any]:
-    """Parse the structured correction a judged-wrong answer's feedback carries."""
-
-    try:
-        payload = json.loads(body)
-    except (TypeError, ValueError) as exc:
-        raise _correction_failure() from exc
-    if not isinstance(payload, dict):
-        raise _correction_failure()
-    if payload.get("status") != "correction":
-        raise _correction_failure()
-    for field in ("cause", "correction"):
-        value = payload.get(field)
-        if not isinstance(value, str) or not value.strip():
-            raise _correction_failure()
-    approach = payload.get("approach")
-    if not isinstance(approach, str) or not approach.strip():
-        raise _correction_failure()
-    transfer = payload.get("transfer")
-    if transfer is not None:
-        if (
-            not isinstance(transfer, Mapping)
-            or not isinstance(transfer.get("prompt"), str)
-            or not str(transfer["prompt"]).strip()
-            or not isinstance(transfer.get("questionId"), str)
-            or not str(transfer["questionId"]).strip()
-        ):
-            raise _correction_failure()
-    elif transfer_required:
-        raise _correction_failure()
-    return payload
 
 
 def _consecutive_wrong_count(thread_id: str, db_path: Path | str) -> int:
@@ -287,6 +327,7 @@ def _persist_transfer_question(
     transfer: Mapping[str, Any],
     *,
     db_path: Path | str,
+    call: object = None,
 ) -> str:
     """Write the transfer question through the pack + Question owners (#709).
 
@@ -315,11 +356,15 @@ def _persist_transfer_question(
             try:
                 question_service.save_questions_in_connection(conn, questions)
             except (LearnerTextContractError, ValueError) as exc:
-                raise StudyThreadError(
-                    "MODEL_COMMENTARY_FAILED",
-                    "模型返回的迁移题面不符合题面要求，已保存的作答不受影响。",
-                    503,
-                ) from exc
+                from app.services.llm_client import LLMResponseError
+
+                error = LLMResponseError(
+                    "模型返回的迁移题面不符合题面要求，已保存的作答不受影响，可稍后重试。",
+                    position=model_call_record.POSITION_CORRECTION_TRANSFER,
+                    rule=model_call_record.RULE_TRANSFER_QUESTION_CONTRACT,
+                )
+                _record_post_call_rejection(call, error=error)
+                raise _reply_rejection_error(error) from exc
         conn.commit()
     return question_id
 
@@ -400,7 +445,7 @@ def record_challenge_feedback(
             "这条作答的点评正在生成，请稍候再读取。",
             409,
             details={
-                "reason": "feedback_in_flight",
+                "reason": REASON_FEEDBACK_IN_FLIGHT,
                 "threadId": thread_id,
                 "promptId": prompt_id,
             },
@@ -426,7 +471,7 @@ def record_challenge_feedback(
             consecutive_wrong = _consecutive_wrong_count(thread_id, db_path)
             transfer_bindable = bool(_source_unit(thread_id, db_path)[0])
             question_id = transfer_question_id_for(str(response_id))
-            body, model_ref = comment(
+            result = comment(
                 prompt_body=submission["promptBody"],
                 answer_text=submission["answerText"],
                 hint_used=submission.get("hintState") or submission.get("hintUsed"),
@@ -438,15 +483,24 @@ def record_challenge_feedback(
                     "questionId": question_id,
                 },
             )
-            payload = _correction_payload(
-                body, transfer_required=transfer_bindable
-            )
+            body, model_ref = result
+            call = getattr(result, "call", None)
+            from app.services import study_thread_correction as correction
+            from app.services.llm_client import LLMResponseError
+
+            try:
+                payload = correction.parse_correction_payload(
+                    body, transfer_required=transfer_bindable
+                )
+            except LLMResponseError as exc:
+                _record_post_call_rejection(call, error=exc)
+                raise _reply_rejection_error(exc) from exc
             transfer = payload.get("transfer")
             if isinstance(transfer, Mapping):
-                _persist_transfer_question(thread_id, transfer, db_path=db_path)
-            from app.services import study_thread_coaching as coaching
-
-            body = coaching.render_correction_body(payload)
+                _persist_transfer_question(
+                    thread_id, transfer, db_path=db_path, call=call
+                )
+            body = correction.render_correction_body(payload)
         else:
             body, model_ref = comment(
                 prompt_body=submission["promptBody"],

@@ -18,9 +18,11 @@ from app.services import (
     explainer_model_call,
     interactive_explainer_service,
     model_access,
+    model_call_record,
     study_thread_challenge_feedback,
     study_thread_coaching,
     study_thread_pack_generation,
+    study_thread_service,
 )
 from app.services.agent import wiring
 from app.services.agent.direct_prefix import DIRECT_SYSTEM_PREFIX, direct_system_prefix
@@ -29,7 +31,11 @@ from app.services.agent.provider_service import ProviderDraft, ProviderModel
 from app.services.agent.wiring import build_services
 from app.services.agent_store_sqlite import build_store
 from app.storage import database
-from tests.support.fake_openai_provider import FakeOpenAIProvider, text_reply
+from tests.support.fake_openai_provider import (
+    FakeOpenAIProvider,
+    reply_with_usage,
+    text_reply,
+)
 
 GATEWAY_MODEL = "fixture-model"
 CONVERSATION = "conv-763"
@@ -255,6 +261,269 @@ def test_direct_paths_without_a_model_stay_503_and_write_nothing(tmp_path: Path)
         assert conn.execute("SELECT COUNT(*) FROM provider_calls").fetchone()[0] == 0
 
 
+def _seed_correction_source(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[Path, str, str]:
+    data_dir = tmp_path / "data"
+    monkeypatch.setattr(database, "get_default_data_dir", lambda: data_dir)
+    db_path = data_dir / "index" / "zhifan.sqlite3"
+    database.init_database(db_path)
+    stamp = "2026-01-01T00:00:00+00:00"
+    document_id = "doc-918"
+    unit_id = "doc-918-unit-001"
+    question_id = "question-918"
+    with database.get_connection(db_path) as conn:
+        conn.execute(
+            "INSERT INTO documents (id, title, file_name, file_path, page_count,"
+            " status, created_at, updated_at, current_content_revision_id)"
+            " VALUES (?,?,?,?,1,'ready',?,?,?)",
+            (document_id, "子网", "subnet.md", "/tmp/subnet.md", stamp, stamp, "rev-1"),
+        )
+        conn.execute(
+            "INSERT INTO learning_units (id, document_id, title, summary,"
+            " key_points_json, difficulties_json, source_refs_json,"
+            " content_revision_id, status, created_at, updated_at)"
+            " VALUES (?,?,?,?,'[]','[]','[]','rev-1','active',?,?)",
+            (unit_id, document_id, "子网划分", "摘要", stamp, stamp),
+        )
+        conn.execute(
+            "INSERT INTO questions (id, learning_unit_id, type, interaction_mode,"
+            " stem, answer, explanation, options_json, correct_answers_json,"
+            " source_refs_json, difficulty, created_at)"
+            " VALUES (?,?,?,?,?,?,?,?,?,'[]','L2',?)",
+            (
+                question_id,
+                unit_id,
+                "single_choice",
+                "single_choice",
+                "主机 192.168.1.70 使用 /24 掩码时，网络地址是？",
+                "192.168.1.0",
+                "按块大小找起点。",
+                json.dumps(
+                    [
+                        {"key": "A", "text": "192.168.1.0"},
+                        {"key": "B", "text": "192.168.1.64"},
+                    ],
+                    ensure_ascii=False,
+                ),
+                json.dumps(["A"]),
+                stamp,
+            ),
+        )
+        conn.commit()
+    return db_path, unit_id, question_id
+
+
+def _start_wrong_answer(
+    db_path: Path, *, unit_id: str, question_id: str
+) -> tuple[str, str, dict]:
+    thread = study_thread_service.create_thread(
+        db_path=db_path,
+        problem_statement="学会算网络地址",
+        idempotency_key="create-918",
+        source={"documentId": "doc-918", "learningUnitId": unit_id},
+    )["bundle"]["thread"]
+    challenge = study_thread_service.start_challenge(
+        thread["id"],
+        db_path=db_path,
+        idempotency_key="start-918",
+        expected_thread_revision=int(thread["revision"]),
+        mode="manual",
+        practice_question_id=question_id,
+    )["challenge"]
+    submitted = study_thread_service.submit_challenge(
+        thread["id"],
+        challenge["promptId"],
+        db_path=db_path,
+        idempotency_key="submit-918",
+        selected_option_keys=["B"],
+    )["submission"]
+    assert submitted["formalJudgement"]["result"] == "wrong"
+    return thread["id"], challenge["promptId"], submitted
+
+
+def test_correction_rejection_keeps_transport_row_and_writes_diagnostic(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db_path, unit_id, question_id = _seed_correction_source(tmp_path, monkeypatch)
+    bad_correction = json.dumps(
+        {
+            "status": "correction",
+            "cause": "漏了掩码块大小。",
+            "correction": "先算块大小 256。",
+            "approach": "contrast",
+            "transfer": None,
+        },
+        ensure_ascii=False,
+    )
+    script = [
+        reply_with_usage(
+            bad_correction, prompt_tokens=12, completion_tokens=5, total_tokens=17
+        )
+    ]
+    with FakeOpenAIProvider(script=script) as gateway:
+        services = _wire(db_path, tmp_path, gateway.base_url)
+        thread_id, prompt_id, submitted = _start_wrong_answer(
+            db_path, unit_id=unit_id, question_id=question_id
+        )
+
+        with pytest.raises(study_thread_service.StudyThreadError) as excinfo:
+            study_thread_service.record_challenge_feedback(
+                thread_id, prompt_id, db_path=db_path
+            )
+
+        assert excinfo.value.code == "MODEL_COMMENTARY_FAILED"
+        assert excinfo.value.details["reason"] == "commentary_reply_rejected"
+        assert excinfo.value.details["position"] == (
+            model_call_record.POSITION_CORRECTION_APPROACH
+        )
+        assert "直接纠正" in excinfo.value.details["rule"]
+        assert "未通过校验" in str(excinfo.value)
+        assert "可稍后重试" in str(excinfo.value)
+        rows = _rows(services, "response_commentary")
+        assert len(rows) == 1
+        row = rows[0]
+        assert (row.status, row.usage_source) == ("ok", "provider")
+        assert (row.prompt_tokens, row.completion_tokens, row.total_tokens) == (12, 5, 17)
+        snapshot = study_thread_service.get_challenge_submission(
+            thread_id, prompt_id, db_path=db_path
+        )
+        assert snapshot["answerText"] == submitted["answerText"]
+        assert snapshot["responseId"] == submitted["responseId"]
+        assert snapshot["feedbacks"] == []
+    diagnostic = model_call_record.read_failure_records()
+    assert diagnostic.state == model_call_record.STATE_OK
+    assert len(diagnostic.records) == 1
+    record = diagnostic.records[0]
+    assert record["status"] == "error"
+    assert record["entry"] == "response_commentary"
+    assert record["reason"] == "LLMResponseError"
+    assert record["position"] == model_call_record.POSITION_CORRECTION_APPROACH
+    assert record["rule"] == model_call_record.RULE_CORRECTION_APPROACH_MISMATCH
+    assert record["finish_reason"] == "stop"
+    assert record["total_tokens"] == "17"
+    assert bad_correction not in model_call_record.failure_log_path().read_text(
+        encoding="utf-8"
+    )
+
+
+def test_transfer_contract_failure_writes_diagnostic_with_its_rule(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db_path, unit_id, question_id = _seed_correction_source(tmp_path, monkeypatch)
+    opaque_transfer = json.dumps(
+        {
+            "status": "correction",
+            "cause": "漏了掩码块大小。",
+            "correction": "先算块大小 256。",
+            "approach": "direct",
+            "transfer": {
+                "kind": "single_choice",
+                "prompt": "三边为 5、6、7 时，它是什么三角形？",
+                "options": [
+                    {
+                        "key": "A",
+                        "label": "A",
+                        "isCorrect": True,
+                        "explanation": "选项文字不能只是字母。",
+                    },
+                    {
+                        "key": "B",
+                        "label": "B",
+                        "isCorrect": False,
+                        "explanation": "干扰项也不能只是字母。",
+                    },
+                ],
+            },
+        },
+        ensure_ascii=False,
+    )
+    script = [
+        reply_with_usage(
+            opaque_transfer, prompt_tokens=9, completion_tokens=4, total_tokens=13
+        )
+    ]
+    with FakeOpenAIProvider(script=script) as gateway:
+        services = _wire(db_path, tmp_path, gateway.base_url)
+        thread_id, prompt_id, submitted = _start_wrong_answer(
+            db_path, unit_id=unit_id, question_id=question_id
+        )
+
+        with pytest.raises(study_thread_service.StudyThreadError) as excinfo:
+            study_thread_service.record_challenge_feedback(
+                thread_id, prompt_id, db_path=db_path
+            )
+
+        assert excinfo.value.code == "MODEL_COMMENTARY_FAILED"
+        assert excinfo.value.details["reason"] == "commentary_reply_rejected"
+        assert excinfo.value.details["position"] == (
+            model_call_record.POSITION_CORRECTION_TRANSFER
+        )
+        assert "迁移题面" in excinfo.value.details["rule"]
+        rows = _rows(services, "response_commentary")
+        assert len(rows) == 1 and rows[0].status == "ok"
+        snapshot = study_thread_service.get_challenge_submission(
+            thread_id, prompt_id, db_path=db_path
+        )
+        assert snapshot["responseId"] == submitted["responseId"]
+        assert snapshot["feedbacks"] == []
+    diagnostic = model_call_record.read_failure_records()
+    assert diagnostic.state == model_call_record.STATE_OK
+    assert len(diagnostic.records) == 1
+    record = diagnostic.records[0]
+    assert record["status"] == "error"
+    assert record["entry"] == "response_commentary"
+    assert record["reason"] == "LLMResponseError"
+    assert record["position"] == model_call_record.POSITION_CORRECTION_TRANSFER
+    assert record["rule"] == model_call_record.RULE_TRANSFER_QUESTION_CONTRACT
+    assert record["finish_reason"] == "stop"
+    assert record["total_tokens"] == "13"
+    assert opaque_transfer not in model_call_record.failure_log_path().read_text(
+        encoding="utf-8"
+    )
+
+
+def test_correction_payload_rejection_writes_diagnostic_with_its_rule(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db_path, unit_id, question_id = _seed_correction_source(tmp_path, monkeypatch)
+    thread_id, prompt_id, submitted = _start_wrong_answer(
+        db_path, unit_id=unit_id, question_id=question_id
+    )
+
+    with pytest.raises(study_thread_service.StudyThreadError) as excinfo:
+        study_thread_challenge_feedback.record_challenge_feedback(
+            thread_id,
+            prompt_id,
+            db_path=db_path,
+            comment=lambda **_: ("not json", "fixture-model"),
+        )
+
+    assert excinfo.value.code == "MODEL_COMMENTARY_FAILED"
+    assert excinfo.value.details["reason"] == "commentary_reply_rejected"
+    assert excinfo.value.details["position"] == (
+        model_call_record.POSITION_CORRECTION_REPLY
+    )
+    assert "不是有效 JSON" in excinfo.value.details["rule"]
+    diagnostic = model_call_record.read_failure_records()
+    assert diagnostic.state == model_call_record.STATE_OK
+    assert len(diagnostic.records) == 1
+    record = diagnostic.records[0]
+    assert record["status"] == "error"
+    assert record["entry"] == "response_commentary"
+    assert record["reason"] == "LLMResponseError"
+    assert record["position"] == model_call_record.POSITION_CORRECTION_REPLY
+    assert record["rule"] == model_call_record.RULE_CORRECTION_NOT_JSON
+    assert "not json" not in model_call_record.failure_log_path().read_text(
+        encoding="utf-8"
+    )
+    snapshot = study_thread_service.get_challenge_submission(
+        thread_id, prompt_id, db_path=db_path
+    )
+    assert snapshot["responseId"] == submitted["responseId"]
+    assert snapshot["feedbacks"] == []
+
+
 def test_provider_cached_token_aliases_have_one_reader() -> None:
     """Both direct and run accounting call the same alias table (review warning)."""
     from app.services.llm_client import cached_tokens_from_usage
@@ -269,3 +538,13 @@ def test_provider_cached_token_aliases_have_one_reader() -> None:
         assert cached_tokens_from_usage(usage) == 5
     assert cached_tokens_from_usage({"prompt_tokens": 5}) is None
     assert cached_tokens_from_usage({"cached_tokens": True}) is None
+
+
+def test_commentary_failure_reasons_are_registered_constants() -> None:
+    reasons = study_thread_challenge_feedback.COMMENTARY_FAILURE_REASONS
+    assert study_thread_challenge_feedback.REASON_FEEDBACK_IN_FLIGHT in reasons
+    assert study_thread_challenge_feedback.REASON_COMMENTARY_REPLY_REJECTED in reasons
+    assert study_thread_challenge_feedback.REASON_COMMENTARY_REPLY_EMPTY in reasons
+    assert (
+        study_thread_challenge_feedback.REASON_COMMENTARY_MODEL_REF_MISSING in reasons
+    )

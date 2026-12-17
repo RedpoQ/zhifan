@@ -721,6 +721,30 @@ describe('ThreadChallengeSection 错因、纠正与迁移题（#709）', () => {
     expect(screen.getAllByText(/192\.168\.2\.0/).length).toBeGreaterThan(0)
   })
 
+  it('shows the correction validation rejection with a retry and keeps the saved answer', async () => {
+    submitChallengeMock.mockResolvedValue(wrongBoundSubmission())
+    const message = '模型返回的错因与纠正未通过校验，没有保存；已保存的作答不受影响，可稍后重试。'
+    feedbackMock.mockRejectedValue(
+      new StudyThreadApiError(message, 'MODEL_COMMENTARY_FAILED', 503),
+    )
+    const probe: SnapshotProbe = { current: null }
+    render(<Harness onSnapshot={(next) => { probe.current = next }} />)
+
+    fireEvent.click(within(screen.getByRole('group', { name: '冻结选项' })).getByRole('checkbox', { name: /A\./ }))
+    fireEvent.click(screen.getByRole('button', { name: '保存本次作答' }))
+    expect(await screen.findByText('作答已保存')).toBeInTheDocument()
+    const saved = probe.current
+
+    fireEvent.click(screen.getByRole('button', { name: '生成错因与纠正' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(message)
+    expect(screen.getByRole('button', { name: '重试错因与纠正' })).toBeEnabled()
+    expect(probe.current?.feedback).toBeNull()
+    expect(probe.current?.submission.response.feedbacks).toHaveLength(0)
+    expect(probe.current?.submission.response.body).toBe(saved?.submission.response.body)
+    expect(screen.queryByTestId('challenge-correction')).not.toBeInTheDocument()
+    expect(screen.getByTestId('challenge-facts-judgement')).toHaveAttribute('data-tone', 'wrong')
+  })
+
   it('keeps the saved history when a feedback request is refused', async () => {
     submitChallengeMock.mockResolvedValue(wrongBoundSubmission())
     feedbackMock.mockRejectedValue(

@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from app.services import study_thread_coaching
+from app.services import model_call_record, study_thread_coaching
 from app.services.llm_client import LLMResponseError
 
 
@@ -494,3 +494,174 @@ def test_pack_generation_asks_for_its_own_budget(monkeypatch) -> None:
     assert seen.get("budget") is model_budget.PRACTICE_PACK
     assert model_budget.PRACTICE_PACK.max_tokens >= 4000
     assert model_budget.PRACTICE_PACK.timeout_seconds >= 120
+
+
+CORRECTION_CONTEXT = {
+    "consecutiveWrong": 1,
+    "transferBindable": True,
+    "itemId": "question-transfer-demo-item",
+    "questionId": "question-transfer-demo",
+}
+
+
+def _correction_transfer_reply(prompt: str) -> str:
+    return json.dumps(
+        {
+            "status": "correction",
+            "cause": "把最长的边当成了直角边。",
+            "correction": "先确认 10 是斜边，再验证 6² + 8² = 10²。",
+            "approach": "direct",
+            "transfer": {
+                "kind": "single_choice",
+                "prompt": prompt,
+                "options": [
+                    {
+                        "key": "A",
+                        "label": "锐角三角形",
+                        "isCorrect": True,
+                        "explanation": "7² < 5² + 6²，最大角是锐角。",
+                    },
+                    {
+                        "key": "B",
+                        "label": "直角三角形",
+                        "isCorrect": False,
+                        "explanation": "7² ≠ 5² + 6²，不满足勾股定理。",
+                    },
+                ],
+            },
+        },
+        ensure_ascii=False,
+    )
+
+
+def test_correction_prompt_states_the_transfer_admission_rules(monkeypatch) -> None:
+    client = RecordingClient(_correction_transfer_reply("三边为 5、6、7 时，判断它是什么三角形。"))
+    monkeypatch.setattr(
+        study_thread_coaching, "require_client", lambda **_kwargs: (client, "fixture")
+    )
+
+    body, provider = study_thread_coaching.comment_on_response(
+        prompt_body="三边为 6、8、10 的三角形是什么形状？",
+        answer_text="直角三角形。",
+        hint_used=False,
+        correction=CORRECTION_CONTEXT,
+    )
+
+    assert provider == "fixture"
+    assert json.loads(body)["transfer"]["questionId"] == "question-transfer-demo"
+    assert "请选择/下列/选项/哪一项" in client.question
+    assert "选项 key 用 A/B/C/D" in client.question
+    assert client.question.count("且恰好一个 isCorrect=true") == 2
+    assert "至少两个 isCorrect=true" in client.question
+    assert "不超过 600 字" in client.question
+    assert "不超过 900 字" in client.question
+
+
+def test_banned_transfer_stem_is_rejected_with_its_own_position(monkeypatch) -> None:
+    banned = "三边为 5、6、7，下列关于它形状的选项正确的是："
+    client = RecordingClient(_correction_transfer_reply(banned))
+    monkeypatch.setattr(
+        study_thread_coaching, "require_client", lambda **_kwargs: (client, "fixture")
+    )
+
+    with pytest.raises(LLMResponseError) as excinfo:
+        study_thread_coaching.comment_on_response(
+            prompt_body="三边为 6、8、10 的三角形是什么形状？",
+            answer_text="直角三角形。",
+            hint_used=False,
+            correction=CORRECTION_CONTEXT,
+        )
+
+    assert excinfo.value.position == model_call_record.POSITION_CORRECTION_TRANSFER
+    assert excinfo.value.rule == model_call_record.RULE_TRANSFER_STEM_NOT_INDEPENDENT
+    assert "自包含" in str(excinfo.value)
+
+
+def test_correction_rejections_carry_their_stop_position(monkeypatch) -> None:
+    cases = [
+        (
+            {"status": "correction", "cause": "", "correction": "x", "approach": "direct", "transfer": None},
+            model_call_record.POSITION_CORRECTION_CAUSE,
+            model_call_record.RULE_CORRECTION_CAUSE_INVALID,
+        ),
+        (
+            {"status": "correction", "cause": "x", "correction": "x", "approach": "contrast", "transfer": None},
+            model_call_record.POSITION_CORRECTION_APPROACH,
+            model_call_record.RULE_CORRECTION_APPROACH_MISMATCH,
+        ),
+        (
+            {"status": "correction", "cause": "x", "correction": "x", "approach": "direct", "transfer": None},
+            model_call_record.POSITION_CORRECTION_TRANSFER,
+            model_call_record.RULE_TRANSFER_MISSING,
+        ),
+    ]
+    for payload, position, rule in cases:
+        client = RecordingClient(json.dumps(payload, ensure_ascii=False))
+        monkeypatch.setattr(
+            study_thread_coaching,
+            "require_client",
+            lambda **_kwargs: (client, "fixture"),
+        )
+        with pytest.raises(LLMResponseError) as excinfo:
+            study_thread_coaching.comment_on_response(
+                prompt_body="三边为 6、8、10 的三角形是什么形状？",
+                answer_text="直角三角形。",
+                hint_used=False,
+                correction=CORRECTION_CONTEXT,
+            )
+        assert excinfo.value.position == position
+        assert excinfo.value.rule == rule
+
+
+def test_transfer_admission_rules_are_distinguishable(monkeypatch) -> None:
+    two_correct = {
+        "status": "correction",
+        "cause": "漏了前提。",
+        "correction": "先确认前提。",
+        "approach": "direct",
+        "transfer": {
+            "kind": "single_choice",
+            "prompt": "三边为 5、6、7 时，它是什么三角形？",
+            "options": [
+                {"key": "A", "label": "锐角三角形", "isCorrect": True, "explanation": "5²+6²>7²。"},
+                {"key": "B", "label": "直角三角形", "isCorrect": True, "explanation": "错误标注。"},
+            ],
+        },
+    }
+    duplicate_key = {
+        "status": "correction",
+        "cause": "漏了前提。",
+        "correction": "先确认前提。",
+        "approach": "direct",
+        "transfer": {
+            "kind": "single_choice",
+            "prompt": "三边为 5、6、7 时，它是什么三角形？",
+            "options": [
+                {"key": "A", "label": "锐角三角形", "isCorrect": True, "explanation": "5²+6²>7²。"},
+                {"key": "A", "label": "直角三角形", "isCorrect": False, "explanation": "重复的 key。"},
+            ],
+        },
+    }
+    cases = [
+        (two_correct, model_call_record.RULE_TRANSFER_SINGLE_CHOICE_CORRECT_COUNT),
+        (duplicate_key, model_call_record.RULE_TRANSFER_OPTION_KEY_DUPLICATE),
+    ]
+    seen = set()
+    for payload, rule in cases:
+        client = RecordingClient(json.dumps(payload, ensure_ascii=False))
+        monkeypatch.setattr(
+            study_thread_coaching,
+            "require_client",
+            lambda **_kwargs: (client, "fixture"),
+        )
+        with pytest.raises(LLMResponseError) as excinfo:
+            study_thread_coaching.comment_on_response(
+                prompt_body="三边为 6、8、10 的三角形是什么形状？",
+                answer_text="直角三角形。",
+                hint_used=False,
+                correction=CORRECTION_CONTEXT,
+            )
+        assert excinfo.value.position == model_call_record.POSITION_CORRECTION_TRANSFER
+        assert excinfo.value.rule == rule
+        seen.add(excinfo.value.rule)
+    assert len(seen) == 2

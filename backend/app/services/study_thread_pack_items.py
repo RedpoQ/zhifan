@@ -22,7 +22,7 @@ from app.models.question_delivery import (
     LearnerTextContractError,
     is_independent_text_stem,
 )
-from app.services import answer_service, question_service
+from app.services import answer_service, model_call_record, question_service
 from app.services.study_thread_common import StudyThreadError
 
 PACK_KIND_TRUE_FALSE = "true_false"
@@ -55,8 +55,13 @@ MAX_PACK_TAKEAWAY_CHARS = 800
 MAX_PACK_ANSWER_CHARS = 1200
 
 
-def _composition_error(message: str) -> StudyThreadError:
-    return StudyThreadError("MODEL_GENERATION_FAILED", message, 503)
+def _composition_error(
+    message: str, rule: str | None = None
+) -> StudyThreadError:
+    details = {"ruleCode": rule} if rule else None
+    return StudyThreadError(
+        "MODEL_GENERATION_FAILED", message, 503, details=details
+    )
 
 
 def _takeaway(raw_item: Mapping[str, Any]) -> str | None:
@@ -114,16 +119,25 @@ def _closed_options(
         ]
         is_correct = bool(raw_option.get("isCorrect"))
         if not key or not label or not explanation:
-            raise _composition_error("题包选项缺少 key/label/explanation。")
+            raise _composition_error(
+                "题包选项缺少 key/label/explanation。",
+                model_call_record.RULE_TRANSFER_OPTION_MISSING_FIELD,
+            )
         if key in seen_keys:
-            raise _composition_error("题包选项 key 不能重复。")
+            raise _composition_error(
+                "题包选项 key 不能重复。",
+                model_call_record.RULE_TRANSFER_OPTION_KEY_DUPLICATE,
+            )
         seen_keys.add(key)
         if is_correct:
             correct_keys.append(key)
         if kind == PACK_KIND_TRUE_FALSE:
             label = PACK_TRUE_LABEL if key == "true" else PACK_FALSE_LABEL
         if label in seen_labels:
-            raise _composition_error("题包选项 label 不能重复。")
+            raise _composition_error(
+                "题包选项 label 不能重复。",
+                model_call_record.RULE_TRANSFER_OPTION_LABEL_DUPLICATE,
+            )
         seen_labels.add(label)
         options.append(
             {
@@ -134,23 +148,42 @@ def _closed_options(
             }
         )
     if len(options) < 2:
-        raise _composition_error("题包题目至少需要两个选项。")
+        raise _composition_error(
+            "题包题目至少需要两个选项。",
+            model_call_record.RULE_TRANSFER_TOO_FEW_OPTIONS,
+        )
     if kind == PACK_KIND_TRUE_FALSE:
         if set(seen_keys) != {"true", "false"}:
-            raise _composition_error("判断题的选项 key 必须是 true/false。")
+            raise _composition_error(
+                "判断题的选项 key 必须是 true/false。",
+                model_call_record.RULE_TRANSFER_TRUE_FALSE_KEYS,
+            )
         if len(correct_keys) != 1:
-            raise _composition_error("判断题必须恰好有一个正确答案。")
+            raise _composition_error(
+                "判断题必须恰好有一个正确答案。",
+                model_call_record.RULE_TRANSFER_TRUE_FALSE_CORRECT_COUNT,
+            )
     elif kind == PACK_KIND_SINGLE_CHOICE:
         if len(correct_keys) != 1:
-            raise _composition_error("单选题必须恰好有一个正确答案。")
+            raise _composition_error(
+                "单选题必须恰好有一个正确答案。",
+                model_call_record.RULE_TRANSFER_SINGLE_CHOICE_CORRECT_COUNT,
+            )
     else:
         if len(correct_keys) < 2:
-            raise _composition_error("多选题至少需要两个正确答案。")
+            raise _composition_error(
+                "多选题至少需要两个正确答案。",
+                model_call_record.RULE_TRANSFER_MULTIPLE_CHOICE_CORRECT_COUNT,
+            )
         if len(options) - len(correct_keys) < 1:
-            raise _composition_error("多选题至少需要一个错误选项。")
+            raise _composition_error(
+                "多选题至少需要一个错误选项。",
+                model_call_record.RULE_TRANSFER_MULTIPLE_CHOICE_NO_WRONG_OPTION,
+            )
     if not _label_lengths_are_balanced(options):
         raise _composition_error(
-            "正确选项与干扰项的长度、具体程度应当接近，不能靠长度或措辞暗示答案。"
+            "正确选项与干扰项的长度、具体程度应当接近，不能靠长度或措辞暗示答案。",
+            model_call_record.RULE_TRANSFER_LABELS_UNBALANCED,
         )
     return options, correct_keys
 
@@ -184,16 +217,26 @@ def normalize_transfer_item(
     assigned by the caller from the saved answer, so a retry names the same row.
     """
     if not isinstance(raw, Mapping):
-        raise _composition_error("迁移题必须是一个对象。")
+        raise _composition_error(
+            "迁移题必须是一个对象。",
+            model_call_record.RULE_TRANSFER_NOT_OBJECT,
+        )
     kind = raw.get("kind")
     if kind not in JUDGED_PACK_KINDS:
-        raise _composition_error("迁移题必须是可判定的题型：判断题、单选题或多选题。")
+        raise _composition_error(
+            "迁移题必须是可判定的题型：判断题、单选题或多选题。",
+            model_call_record.RULE_TRANSFER_KIND_INVALID,
+        )
     prompt = str(raw.get("prompt") or "").strip()[:MAX_PACK_PROMPT_CHARS]
     if not prompt:
-        raise _composition_error("迁移题缺少题面。")
+        raise _composition_error(
+            "迁移题缺少题面。",
+            model_call_record.RULE_TRANSFER_PROMPT_MISSING,
+        )
     if not is_independent_text_stem(question_type="single_choice", stem=prompt):
         raise _composition_error(
-            "迁移题面必须自包含，不能包含“请选择/下列/选项/哪一项”等选择措辞。"
+            "迁移题面必须自包含，不能包含“请选择/下列/选项/哪一项”等选择措辞。",
+            model_call_record.RULE_TRANSFER_STEM_NOT_INDEPENDENT,
         )
     options, _ = _closed_options(kind=str(kind), raw_item=raw)
     return {
