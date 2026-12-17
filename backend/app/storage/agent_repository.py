@@ -512,19 +512,22 @@ def insert_provider_call(
     cost_currency: str | None,
     price_version: str | None,
     source: str = "agent_run",
+    cached_tokens: int | None = None,
 ) -> None:
     conn.execute(
         """
         INSERT INTO provider_calls (
           id, run_id, provider_profile_id, provider, model_id, started_at,
           ended_at, status, prompt_tokens, completion_tokens, total_tokens,
-          usage_source, cost_estimate, cost_currency, price_version, source
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+          usage_source, cost_estimate, cost_currency, price_version, source,
+          cached_tokens
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
         """,
         (
             id, run_id, provider_profile_id, provider, model_id, started_at,
             ended_at, status, prompt_tokens, completion_tokens, total_tokens,
             usage_source, cost_estimate, cost_currency, price_version, source,
+            cached_tokens,
         ),
     )
 

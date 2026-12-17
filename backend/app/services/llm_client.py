@@ -87,6 +87,7 @@ class LLMClient(Protocol):
         question: str,
         context: str,
         budget: Budget,
+        system: str | None = None,
     ) -> str:
         """基于上下文回答问题，返回回答文本。
 
@@ -116,7 +117,9 @@ class NotConfiguredLLMClient:
         question: str,
         context: str,
         budget: Budget,
+        system: str | None = None,
     ) -> str:
+        _ = system
         raise LLMClientError(
             "LLM 未配置。请在设置中填写 DeepSeek API Key 后重试。"
         )
@@ -185,6 +188,40 @@ def _sanitize_payload_for_debug(payload: dict) -> str:
     return "\n".join(lines)
 
 
+def _cached_tokens(usage: Mapping[str, object]) -> int | None:
+    """The cached prompt tokens this reply reported, or ``None`` if unmeasured."""
+
+    details = usage.get("prompt_tokens_details")
+    nested = details.get("cached_tokens") if isinstance(details, Mapping) else None
+    for candidate in (
+        usage.get("cached_tokens"),
+        usage.get("prompt_cache_hit_tokens"),
+        usage.get("cache_read_input_tokens"),
+        nested,
+    ):
+        if type(candidate) is int and candidate >= 0:
+            return candidate
+    return None
+
+
+def _token_usage(raw: object) -> dict[str, int] | None:
+    """The measured token counts the provider reported, normalized."""
+
+    if not isinstance(raw, dict):
+        return None
+    measured = {
+        key: value
+        for key, value in raw.items()
+        if key in {"prompt_tokens", "completion_tokens", "total_tokens"}
+        and type(value) is int
+        and value >= 0
+    }
+    cached = _cached_tokens(raw)
+    if cached is not None:
+        measured["cached_tokens"] = cached
+    return measured
+
+
 class DeepSeekClient:
     """DeepSeek API 客户端，实现 LLMClient Protocol。"""
 
@@ -239,6 +276,7 @@ class DeepSeekClient:
         question: str,
         context: str,
         budget: Budget,
+        system: str | None = None,
     ) -> str:
         """基于上下文调用 DeepSeek API 回答问题。
 
@@ -257,7 +295,9 @@ class DeepSeekClient:
         started_at = datetime.now(UTC)
         started = time.monotonic()
         try:
-            result = self._attempt(question=question, context=context, budget=budget)
+            result = self._attempt(
+                question=question, context=context, budget=budget, system=system
+            )
         except LLMClientError as exc:
             metadata = self.last_response_metadata or {}
             model_call_record.record_failure(
@@ -306,6 +346,7 @@ class DeepSeekClient:
         question: str,
         context: str,
         budget: Budget,
+        system: str | None = None,
     ) -> str:
         """One prepared request, sent and parsed; raises the client's own errors."""
         url = f"{self._base_url}/chat/completions"
@@ -328,7 +369,7 @@ class DeepSeekClient:
         payload: dict = {
             "model": self._model,
             "messages": [
-                {"role": "system", "content": _SYSTEM_MESSAGE},
+                {"role": "system", "content": system or _SYSTEM_MESSAGE},
                 {
                     "role": "user",
                     "content": _USER_TEMPLATE.format(
@@ -421,9 +462,7 @@ class DeepSeekClient:
             # the completion budget instead of rejected (#522).
             "finishReason": choices[0].get("finish_reason")
             if isinstance(choices[0].get("finish_reason"), str) else None,
-            "tokenUsage": {key: value for key, value in data.get("usage", {}).items()
-                           if key in {"prompt_tokens", "completion_tokens", "total_tokens"}
-                           and type(value) is int and value >= 0} if isinstance(data.get("usage"), dict) else None,
+            "tokenUsage": _token_usage(data.get("usage")),
         }
         content = message.get("content")
         if not isinstance(content, str) or not content.strip():

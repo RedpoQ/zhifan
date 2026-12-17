@@ -17,6 +17,7 @@ from collections.abc import Callable, Mapping
 from typing import Any
 
 from app.services import model_budget
+from app.services.agent.direct_prefix import direct_system_prefix
 from app.services.agent.provider_failures import call_failure
 from app.services.llm_client import (
     LLMClientError,
@@ -84,6 +85,7 @@ def generate(
             question=prompt,
             context=context,
             budget=model_budget.EXPLAINER,
+            system=direct_system_prefix(),
         )
     except (LLMRequestError, LLMResponseError, LLMClientError) as exc:
         raise ProviderFailure(exc) from exc
