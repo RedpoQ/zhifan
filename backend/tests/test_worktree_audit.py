@@ -494,3 +494,50 @@ def test_local_merge_that_was_never_pushed_is_still_the_base(audit_repo: Path) -
     output = _audit(audit_repo)
     assert "base:       main" in output
     assert str(merged) in _deletable_block(output)
+
+
+def test_the_supported_worktree_install_enables_the_repo_hooks(audit_repo: Path) -> None:
+    """The commit hook only fires when core.hooksPath points at .githooks.
+
+    Six commits in December 2026 removed comments the policy rejects one commit
+    later, because the hook was never enabled by the path that creates worktrees:
+    every clone relied on a manual `git config core.hooksPath .githooks` line in
+    docs/TEST_GATE.md. The installer now sets it for the whole clone, so this test
+    runs the real installer with only the package managers stubbed.
+    """
+    scripts = audit_repo / "scripts"
+    scripts.mkdir()
+    for name in ("worktree-install.sh",):
+        (scripts / name).write_bytes((REPO_ROOT / "scripts" / name).read_bytes())
+    (scripts / "backend-python.sh").write_text("exit 0\n", encoding="utf-8")
+    (scripts / "frontend-node.sh").write_text("printf '%s\\n' \"$(pwd)/.npm-cache\"\n", encoding="utf-8")
+    (audit_repo / "backend").mkdir()
+    (audit_repo / "backend" / ".python-version").write_text("3.12.0\n", encoding="utf-8")
+    (audit_repo / "frontend").mkdir()
+
+    bin_dir = audit_repo.parent / "bin"
+    bin_dir.mkdir()
+    uv = bin_dir / "uv"
+    uv.write_text(
+        "#!/usr/bin/env bash\n"
+        "case \"$1\" in\n"
+        "  python) printf '%s\\n' /usr/bin/python3 ;;\n"
+        "  cache) printf '%s\\n' \"$(pwd)/.uv-cache\" ;;\n"
+        "  venv) mkdir -p \"$4/bin\"; : > \"$4/bin/python\"; chmod +x \"$4/bin/python\" ;;\n"
+        "  pip) exit 0 ;;\n"
+        "esac\n",
+        encoding="utf-8",
+    )
+    uv.chmod(0o755)
+
+    result = subprocess.run(
+        ["bash", str(scripts / "worktree-install.sh"), str(audit_repo)],
+        cwd=audit_repo,
+        check=False,
+        capture_output=True,
+        text=True,
+        env={**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"},
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert _git(audit_repo, "config", "--get", "core.hooksPath") == ".githooks"

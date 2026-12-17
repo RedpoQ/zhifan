@@ -63,6 +63,7 @@ Skill 正文只在 `.claude/skills/` 一处维护。Pi 从 `.agents/skills/` 发
 | 规则 | 执行者 |
 | --- | --- |
 | 面向学习者的下发投影不得用 `**` 展开（#524 `noteTakeaway` 就是展开带下去的） | `backend/tests/test_architecture_gate_learner_projection.py` |
+| `backend/app` 新增注释在提交时就拦下，不靠 `verify.sh` 事后回退（#795、#864、#880 共 6 次） | `.githooks/pre-commit`（`scripts/worktree-install.sh` 自动设 `core.hooksPath`）+ `scripts/check_new_python_comments.py --staged` |
 | 架构机检必须被 `scripts/verify.sh` 收集，漏收即失败（#540 前 G11/G13 在定向轨道不执行） | `backend/tests/test_architecture_gate_collection.py` |
 | 模型调用的预算与超时只能来自 `model_budget.py` 登记表（#527） | `backend/tests/test_model_budget_gate.py` |
 | 合并证据必须绑定当前候选 head：审查 `reviewed_sha` == `headRefOid`、结论 PASS、CI 归属该 head 且 success、被审提交仍在候选里（#588） | `scripts/pr-merge-gate.sh` + `backend/tests/test_pr_merge_gate.py` |
