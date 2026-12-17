@@ -61,38 +61,43 @@ export function PersonalFactsPreview({
 }) {
   const fields = collectFactFields(facts, '', null, [])
   return (
-    <section
+    <details
       data-testid={`agent-personal-facts-${status}`}
-      className="mt-2 space-y-2 rounded-lg border border-[var(--border)] bg-[var(--panel-bg)] p-2 text-xs leading-5"
+      className="mt-2 rounded-lg border border-[var(--border)] bg-[var(--panel-bg)] p-2 text-xs leading-5"
     >
-      <p className="font-medium text-[var(--secondary)]">
-        {status === 'prepared'
-          ? '准备发送的个性化事实（只读投影，带来源与授权，不是证据）'
-          : '本轮实际发送的个性化事实（只读投影，带来源与授权，不是证据）'}
-      </p>
-      <dl className="space-y-1">
-        {fields.map((field, index) => {
-          const described = describeFactField(field)
-          return (
-            <div
-              key={`${field.path}#${index}`}
-              data-field-path={field.path}
-              data-field-provided={described.provided ? 'yes' : 'no'}
-            >
-              <dt className="inline break-all text-[var(--secondary)]">{field.path}：</dt>
-              <dd
-                className={
-                  described.provided
-                    ? 'inline break-all text-[var(--ink)]'
-                    : 'inline break-all text-[var(--secondary)]'
-                }
+      <summary className="cursor-pointer select-none text-[var(--secondary)] hover:text-[var(--ink)]">
+        {status === 'prepared' ? '查看即将参考的背景详情' : '查看本轮实际参考的背景详情'}
+      </summary>
+      <div className="mt-2 space-y-2 border-t border-[var(--border-soft)] pt-2">
+        <p className="font-medium text-[var(--secondary)]">
+          {status === 'prepared'
+            ? '准备发送的个性化事实（只读投影，带来源与授权，不是证据）'
+            : '本轮实际发送的个性化事实（只读投影，带来源与授权，不是证据）'}
+        </p>
+        <dl className="space-y-1">
+          {fields.map((field, index) => {
+            const described = describeFactField(field)
+            return (
+              <div
+                key={`${field.path}#${index}`}
+                data-field-path={field.path}
+                data-field-provided={described.provided ? 'yes' : 'no'}
               >
-                {described.text}
-              </dd>
-            </div>
-          )
-        })}
-      </dl>
-    </section>
+                <dt className="inline break-all text-[var(--secondary)]">{field.path}：</dt>
+                <dd
+                  className={
+                    described.provided
+                      ? 'inline break-all text-[var(--ink)]'
+                      : 'inline break-all text-[var(--secondary)]'
+                  }
+                >
+                  {described.text}
+                </dd>
+              </div>
+            )
+          })}
+        </dl>
+      </div>
+    </details>
   )
 }

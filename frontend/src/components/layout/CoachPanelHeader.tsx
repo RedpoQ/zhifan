@@ -96,7 +96,6 @@ export function CoachPanelHeader({
         ) : null}
         <details
           ref={menuRef}
-          className="relative"
           onBlur={(event) => {
             if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false
           }}
@@ -126,7 +125,10 @@ export function CoachPanelHeader({
           >
             <Icon icon={Ellipsis} />
           </summary>
-          <div className="motion-popover-enter absolute right-0 top-full z-[var(--z-popover)] mt-1 max-h-[70vh] w-68 overflow-y-auto rounded-card border border-[var(--border)] bg-[var(--panel-bg)] p-2 shadow-panel">
+          <div
+            data-testid="agent-menu-popover"
+            className="motion-popover-enter absolute right-3 top-11 z-[var(--z-popover)] mt-1 max-h-[70vh] w-[min(17rem,calc(100%-1.5rem))] max-w-[calc(100vw-2rem)] overflow-y-auto rounded-card border border-[var(--border)] bg-[var(--panel-bg)] p-2 shadow-panel"
+          >
             <Button
               type="button"
               variant="ghost"
@@ -151,7 +153,7 @@ export function CoachPanelHeader({
               className="h-auto min-h-8 w-full items-start justify-between gap-2 whitespace-normal px-3 py-2 text-left text-detail font-medium"
               onClick={() => agentSession.setPreferCoachFollowUp(!preferCoachFollowUp)}
             >
-              <span className="flex flex-col gap-0.5">
+              <span className="flex flex-col gap-1">
                 <span>长期追问偏好</span>
                 <span id="agent-followup-hint" className="text-xs font-normal text-[var(--secondary)]">
                   开启后，教练会在回答后主动追问检验理解

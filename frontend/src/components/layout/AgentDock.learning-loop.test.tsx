@@ -471,10 +471,11 @@ describe('运行中的流式回复', () => {
       expect(within(streamed).getByRole('heading', { level: 1, name: '标题' })).toBeInTheDocument(),
     )
     expect(within(streamed).getByTestId('markdown-code-block').textContent).toBe('print(1)')
-    expect(screen.getByTestId('agent-stop-streaming')).toBeVisible()
+    expect(screen.queryByTestId('agent-stop-streaming')).toBeNull()
+    expect(screen.getByTestId('agent-stop-button')).toBeVisible()
 
     cancelRun.mockResolvedValue(runView({ runId: 'run_1', state: 'cancelled' }))
-    fireEvent.click(screen.getByTestId('agent-stop-streaming'))
+    fireEvent.click(screen.getByTestId('agent-stop-button'))
     await waitFor(() =>
       expect(screen.getByTestId('agent-run-state')).toHaveAttribute('data-state', 'cancelled'),
     )
@@ -523,10 +524,11 @@ describe('运行中的流式回复', () => {
       ),
     )
     expect(streamed.textContent).toContain('$x^{2$ 保持原文。')
-    expect(screen.getByTestId('agent-stop-streaming')).toBeVisible()
+    expect(screen.queryByTestId('agent-stop-streaming')).toBeNull()
+    expect(screen.getByTestId('agent-stop-button')).toBeVisible()
 
     cancelRun.mockResolvedValue(runView({ runId: 'run_1', state: 'cancelled' }))
-    fireEvent.click(screen.getByTestId('agent-stop-streaming'))
+    fireEvent.click(screen.getByTestId('agent-stop-button'))
     await waitFor(() =>
       expect(screen.getByTestId('agent-run-state')).toHaveAttribute('data-state', 'cancelled'),
     )
@@ -1044,6 +1046,8 @@ describe('保存为笔记', () => {
     fireEvent.click(await screen.findByRole('button', { name: '保存为笔记…' }))
 
     const editor = await screen.findByTestId('agent-note-draft')
+    expect(editor).toHaveAttribute('role', 'dialog')
+    expect(editor).toHaveAttribute('aria-modal', 'true')
     expect((within(editor).getByLabelText('标题') as HTMLInputElement).value).toContain(
       '学会二分查找',
     )
@@ -1060,6 +1064,7 @@ describe('保存为笔记', () => {
     })
     await waitFor(() => expect(setNoteGoals).toHaveBeenCalledWith('note-from-run-run_1', ['goal_1']))
     expect(await screen.findByTestId('agent-note-state')).toHaveTextContent('已保存到笔记')
+    expect(screen.getByTestId('agent-note-saved-toast')).toBeVisible()
     expect(screen.getByTestId('agent-note-open')).toBeInTheDocument()
   })
 

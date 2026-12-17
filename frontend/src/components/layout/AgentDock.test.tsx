@@ -439,13 +439,13 @@ describe('AgentDock single active run', () => {
     typeAndSend('第一个问题')
     await waitFor(() => expect(getRun).toHaveBeenCalled())
 
-    // 运行中：给出明确提示并禁用发送，不静默丢弃前一个 run。
+    // 运行中：给出明确提示并用单一「停止」按钮替代「发送」，不静默丢弃前一个 run。
     expect(screen.getByTestId('agent-run-active-notice')).toBeInTheDocument()
     fireEvent.change(agentInput(), { target: { value: QUESTION } })
-    const submit = sendButton()
-    expect(submit).toBeDisabled()
+    expect(screen.queryByRole('button', { name: '发送' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '停止' })).toBeEnabled()
 
-    // 绕过 disabled 的程序化提交同样被挡住。
+    // 绕过按钮切换的程序化提交同样被挡住。
     fireEvent.submit(agentInput().closest('form')!)
     await wait(50)
 
@@ -509,8 +509,8 @@ describe('AgentDock single active run', () => {
     expect(screen.getByTestId('agent-run-state')).toHaveAttribute('data-state', 'running')
     expect(screen.getByTestId('agent-run-state')).not.toHaveTextContent('已停止本轮回复')
     expect(screen.getByTestId('agent-run-active-notice')).toHaveTextContent('已经请求停止')
-    // 停止键不重复给：已经请求过了。
-    expect(screen.getByRole('button', { name: '停止' })).toBeDisabled()
+    // 停止键不重复给：已经请求过停止后原位切回「发送」。
+    expect(screen.queryByRole('button', { name: '停止' })).not.toBeInTheDocument()
 
     await act(async () => {
       releaseCancel(runView('run_1', 'cancelled'))
@@ -1221,18 +1221,28 @@ describe('AgentDock keyboard submit, stop clarity, and wrapping (#162)', () => {
     await waitFor(() => expect(createRun).toHaveBeenCalledTimes(1))
   })
 
-  it('uses bordered secondary styling with a solid square icon for 停止 and wraps empty guidance cleanly', async () => {
+  it('hides 停止 when idle, swaps 发送 to a single bordered 停止 button while running, and wraps empty guidance cleanly', async () => {
     configureModel()
+    mockRunningRun('run_stop_style')
     renderDock()
-    await openComposer()
+    const textarea = await openComposer()
 
-    const stopBtn = screen.getByRole('button', { name: '停止' })
-    expect(stopBtn).toBeDisabled()
-    expect(stopBtn.className).toContain('border-[var(--border)]')
-    expect(stopBtn.querySelector('svg')?.getAttribute('class') ?? '').toContain('fill-current')
+    // 空闲态不占坑显示置灰的停止按钮，只展示发送按钮。
+    expect(screen.queryByRole('button', { name: '停止' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '发送' })).toBeInTheDocument()
 
     const guidance = screen.getByTestId('agent-empty-guidance')
     expect(guidance.className).toContain('break-words')
+
+    // 生成中时原位切换为单一停止按钮，顶部流式条不再出现第二个停止按钮。
+    fireEvent.change(textarea, { target: { value: QUESTION } })
+    fireEvent.click(screen.getByRole('button', { name: '发送' }))
+    const stopBtn = await screen.findByTestId('agent-stop-button')
+    expect(stopBtn).toBeEnabled()
+    expect(stopBtn.className).toContain('border-[var(--error-border)]')
+    expect(stopBtn.querySelector('svg')?.getAttribute('class') ?? '').toContain('fill-current')
+    expect(screen.queryByRole('button', { name: '发送' })).not.toBeInTheDocument()
+    expect(screen.queryByTestId('agent-stop-streaming')).not.toBeInTheDocument()
   })
 
   it('uses learner-facing copy for thread context and suggested prompts without internal terms', async () => {
@@ -1263,7 +1273,7 @@ describe('AgentDock keyboard submit, stop clarity, and wrapping (#162)', () => {
     expect((agentInput() as HTMLTextAreaElement).value).not.toMatch(/artifact\.create|OpenUI/)
   })
 
-  it('pauses auto-scroll on upward scroll and provides 停止生成 + 回到底部', async () => {
+  it('pauses auto-scroll on upward scroll and provides single 停止 + 回到底部', async () => {
     configureModel()
     mockRunningRun('run_stream_controls')
     cancelRun.mockResolvedValueOnce(runView('run_stream_controls', 'cancelled'))
@@ -1273,8 +1283,9 @@ describe('AgentDock keyboard submit, stop clarity, and wrapping (#162)', () => {
     fireEvent.change(textarea, { target: { value: QUESTION } })
     fireEvent.click(screen.getByRole('button', { name: '发送' }))
 
-    const stopInline = await screen.findByTestId('agent-stop-streaming')
-    expect(stopInline).toHaveTextContent('停止生成')
+    const stopButton = await screen.findByTestId('agent-stop-button')
+    expect(stopButton).toHaveTextContent('停止')
+    expect(screen.queryByTestId('agent-stop-streaming')).not.toBeInTheDocument()
 
     const messages = screen.getByTestId('agent-messages')
     let scrollTopValue = 200
@@ -1296,7 +1307,84 @@ describe('AgentDock keyboard submit, stop clarity, and wrapping (#162)', () => {
     expect(messages.scrollTop).toBe(1000)
     await waitFor(() => expect(screen.queryByTestId('agent-scroll-to-bottom')).not.toBeInTheDocument())
 
-    fireEvent.click(stopInline)
+    fireEvent.click(stopButton)
     await waitFor(() => expect(cancelRun).toHaveBeenCalledWith('run_stream_controls', 'user'))
+  })
+
+  it('anchors the header menu within the panel bounds, hides internal skill JSON cards, keeps bubble actions single-row, and supports A/B quick replies', async () => {
+    configureModel()
+    createRun.mockResolvedValue(runView('run_skill', 'running'))
+    getRun.mockResolvedValue(runView('run_skill', 'completed'))
+    getRunEvents.mockResolvedValue({
+      runId: 'run_skill',
+      events: [
+        {
+          runId: 'run_skill',
+          seq: 1,
+          type: 'tool_proposed',
+          timestamp: '2026-11-25T00:00:00Z',
+          payload: {
+            callId: 'call_skill_1',
+            tool: 'skill',
+            arguments: { name: 'guided-explanation' },
+          },
+        },
+        {
+          runId: 'run_skill',
+          seq: 2,
+          type: 'tool_result',
+          timestamp: '2026-11-25T00:00:00Z',
+          payload: { callId: 'call_skill_1', tool: 'skill', ok: true },
+        },
+      ],
+      nextCursor: 2,
+      hasMore: false,
+    })
+    listMessages.mockResolvedValue({
+      conversationId: 'conv_1',
+      messages: [
+        {
+          id: 'msg_ab',
+          conversationId: 'conv_1',
+          seq: 1,
+          role: 'assistant',
+          content: '先确认一下你的直觉：\n\nA. 左闭右开区间\nB. 左闭右闭区间',
+          refs: [{ kind: 'agent_run', runId: 'run_skill', state: 'completed' }],
+          createdAt: '2026-11-25T00:00:00Z',
+        },
+      ],
+      nextCursor: 1,
+      hasMore: false,
+    })
+    renderDock()
+    await openComposer()
+
+    // P0-2: 菜单对齐面板右边界并限制在面板宽度内，不向左裁切。
+    const details = openMenu()
+    const popover = within(details).getByTestId('agent-menu-popover')
+    expect(popover.className).toContain('right-3')
+    expect(popover.className).toContain('w-[min(17rem,calc(100%-1.5rem))]')
+    fireEvent.keyDown(popover, { key: 'Escape' })
+
+    // P0-4: 内部 skill 调度事件静默隐藏，不渲染原始 JSON 调试卡。
+    typeAndSend('讲一下二分边界')
+    await waitFor(() => expect(getRun).toHaveBeenCalled())
+    expect(screen.queryByTestId('agent-tool-actions')).not.toBeInTheDocument()
+    expect(screen.queryByText(/guided-explanation/)).not.toBeInTheDocument()
+
+    // P1-7: 气泡操作栏单行紧凑展示。
+    const actionsBar = await screen.findByTestId('agent-message-actions')
+    expect(actionsBar.className).toContain('flex-nowrap')
+    expect(within(actionsBar).getByRole('button', { name: '保存为笔记…' })).toHaveTextContent('存笔记')
+
+    // P0-6: A/B 追问出现快捷作答芯片，点选后可补充理由并发送。
+    const quickReply = await screen.findByTestId('coach-followup-options')
+    fireEvent.click(within(quickReply).getByTestId('coach-followup-option-A'))
+    const reasonInput = within(quickReply).getByLabelText('补充选择 A 的理由')
+    fireEvent.change(reasonInput, { target: { value: '循环不变量更清晰' } })
+    fireEvent.click(within(quickReply).getByTestId('coach-followup-submit'))
+
+    await waitFor(() => expect(createRun).toHaveBeenCalledTimes(2))
+    expect(createRun.mock.calls[1]![0].input).toBe('我选 A，理由：循环不变量更清晰')
   })
 })

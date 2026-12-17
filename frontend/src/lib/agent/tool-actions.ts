@@ -463,6 +463,21 @@ export function actionsAwaitingConfirmation(views: readonly ToolActionView[]): T
   return views.filter((view) => view.status === 'proposed' && Boolean(view.actionId))
 }
 
+const USER_DATA_TOOL_PREFIXES = ['note.', 'goal.', 'plan.', 'review.', 'artifact.', 'activity.']
+
+/**
+ * 面向学习者展示的工具动作过滤：
+ * - 带服务端 `actionId` 的确认提议始终展示；
+ * - 无 `actionId` 的运行时遥测中，只展示会改动用户学习数据的动作（笔记、目标、计划、复习、卡片、记录），
+ *   静默隐藏内部 `skill` 调度或只读/辅助工具调用，避免向学习者暴露原始 JSON 调试卡。
+ */
+export function isLearnerVisibleToolAction(view: ToolActionView): boolean {
+  if (view.actionId) return true
+  if (!view.tool) return false
+  const normalized = view.tool.trim().toLowerCase()
+  return USER_DATA_TOOL_PREFIXES.some((prefix) => normalized.startsWith(prefix))
+}
+
 /**
  * 状态 → 学习语言的一句话。
  *

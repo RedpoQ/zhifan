@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
-import { ArrowDown, BookmarkPlus, Bot, Check, Copy, FilePlus2, Square } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { ArrowDown, BookmarkPlus, Bot, Check, CheckCircle2, Copy, FilePlus2, HelpCircle, Send } from 'lucide-react'
 import { useLocation, useMatch, useNavigate } from 'react-router-dom'
 
 import { AgentConversationArtifacts } from '@/components/layout/AgentConversationArtifacts'
@@ -8,9 +9,15 @@ import { CoachRecommendations } from '@/components/layout/CoachRecommendations'
 import { useAgentThreadScope } from '@/components/layout/use-agent-thread-scope'
 import { ToolActionPanel } from '@/components/layout/AgentToolActions'
 import { Button } from '@/components/ui/button'
+import { Dialog } from '@/components/ui/dialog'
 import { Icon } from '@/components/ui/icon'
 import { MarkdownText } from '@/components/ui/markdown-text'
 import { Spinner } from '@/components/ui/spinner'
+import {
+  extractCoachFollowUpOptions,
+  formatFollowUpReply,
+  type CoachFollowUpOption,
+} from '@/lib/agent/follow-up-options'
 import {
   agentSession,
   isFinishedMessage,
@@ -21,8 +28,10 @@ import {
 } from '@/lib/agent/session-store'
 import { collectAgentArtifacts } from '@/lib/agent/conversation-artifacts'
 import { suggestedPrompts } from '@/lib/agent/suggested-prompts'
+import { isLearnerVisibleToolAction } from '@/lib/agent/tool-actions'
 import { useAgentSession } from '@/lib/agent/use-agent-session'
 import { TERMINAL_RUN_STATES, type CoachReviewBasis, type RunState } from '@/lib/clients/agent'
+import { runBlocksSending } from '@/lib/clients/agent-runs'
 import { WORKSPACE_PATH } from '@/lib/routes'
 import {
   threadWorkbenchBridge,
@@ -32,26 +41,177 @@ import { useSmoothStreamText } from '@/lib/use-smooth-stream-text'
 import { useStreamingAutoscroll } from '@/lib/use-streaming-autoscroll'
 import { openContent } from '@/lib/workspace/open-content'
 
+/** 教练追问快捷作答条：识别 A/B/C/D 选项后支持点选、补充理由并一键发送或填入输入框。 */
+function CoachFollowUpQuickReply({
+  options,
+  disabled,
+  onSend,
+  onFillDraft,
+}: {
+  options: CoachFollowUpOption[]
+  disabled: boolean
+  onSend: (text: string) => void
+  onFillDraft: (text: string) => void
+}) {
+  const [selectedKey, setSelectedKey] = useState<string | null>(null)
+  const [reason, setReason] = useState('')
+  const reasonInputRef = useRef<HTMLInputElement | null>(null)
+
+  useEffect(() => {
+    if (selectedKey) {
+      reasonInputRef.current?.focus()
+    }
+  }, [selectedKey])
+
+  function handleConfirmSend() {
+    if (!selectedKey || disabled) return
+    const payload = formatFollowUpReply(selectedKey, reason)
+    setSelectedKey(null)
+    setReason('')
+    onSend(payload)
+  }
+
+  function handleFillDraft() {
+    if (!selectedKey) return
+    const payload = formatFollowUpReply(selectedKey, reason)
+    setSelectedKey(null)
+    setReason('')
+    onFillDraft(payload)
+  }
+
+  return (
+    <div
+      data-testid="coach-followup-options"
+      className="space-y-2 rounded-card border border-[var(--border-soft)] bg-[var(--surface)] p-3"
+    >
+      <p className="text-xs font-medium text-[var(--secondary)]">快捷作答</p>
+      <div className="flex flex-wrap items-center gap-2">
+        {options.map((option) => {
+          const active = selectedKey === option.key
+          return (
+            <button
+              key={option.key}
+              type="button"
+              disabled={disabled}
+              title={option.text}
+              aria-pressed={active}
+              data-testid={`coach-followup-option-${option.key}`}
+              onClick={() => setSelectedKey(active ? null : option.key)}
+              className={
+                active
+                  ? 'inline-flex max-w-full items-center gap-1 rounded-control border border-[var(--primary)] bg-[var(--brand-blue-soft)] px-2 py-1 text-left text-xs font-medium text-[var(--primary)] transition-colors duration-[var(--duration-micro)] focus-visible:outline-2 focus-visible:outline-[var(--ring)] disabled:opacity-50'
+                  : 'inline-flex max-w-full items-center gap-1 rounded-control border border-[var(--border)] bg-[var(--panel-bg)] px-2 py-1 text-left text-xs font-medium text-[var(--ink)] transition-colors duration-[var(--duration-micro)] hover:border-[var(--border-strong)] hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)] disabled:opacity-50'
+              }
+            >
+              <span className="shrink-0 font-semibold">选 {option.key}</span>
+              <span className="truncate font-normal text-[var(--secondary)]">{option.shortLabel}</span>
+            </button>
+          )
+        })}
+        <button
+          type="button"
+          disabled={disabled}
+          data-testid="coach-followup-hint"
+          onClick={() => onSend('我不确定，请给我一点提示，不要直接给答案。')}
+          className="inline-flex items-center gap-1 rounded-control border border-[var(--border)] bg-[var(--panel-bg)] px-2 py-1 text-xs font-normal text-[var(--secondary)] transition-colors duration-[var(--duration-micro)] hover:border-[var(--border-strong)] hover:bg-[var(--state-hover)] hover:text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)] disabled:opacity-50"
+        >
+          <Icon icon={HelpCircle} className="size-3.5" iconClassName="size-3.5" />
+          不确定，给我提示
+        </button>
+      </div>
+      {selectedKey ? (
+        <div
+          data-testid="coach-followup-reason-bar"
+          className="space-y-2 border-t border-[var(--border-soft)] pt-2"
+        >
+          <input
+            ref={reasonInputRef}
+            type="text"
+            value={reason}
+            disabled={disabled}
+            aria-label={`补充选择 ${selectedKey} 的理由`}
+            placeholder={`已选 ${selectedKey}，可补充理由（选填）…`}
+            onChange={(event) => setReason(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+                event.preventDefault()
+                handleConfirmSend()
+              } else if (event.key === 'Escape') {
+                event.stopPropagation()
+                setSelectedKey(null)
+              }
+            }}
+            className="w-full rounded-control border border-[var(--field-border)] bg-[var(--panel-bg)] px-3 py-2 text-xs text-[var(--ink)] placeholder:text-[var(--secondary)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+          />
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              variant="primary"
+              data-testid="coach-followup-submit"
+              disabled={disabled}
+              className="h-8 min-h-0 px-3 text-xs"
+              onClick={handleConfirmSend}
+            >
+              <Icon icon={Send} className="size-3.5" iconClassName="size-3.5" />
+              发送「选 {selectedKey}」
+            </Button>
+            <Button
+              type="button"
+              variant="secondary"
+              data-testid="coach-followup-fill"
+              className="h-8 min-h-0 px-3 text-xs"
+              onClick={handleFillDraft}
+            >
+              填入输入框
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              className="h-8 min-h-0 px-2 text-xs"
+              onClick={() => {
+                setSelectedKey(null)
+                setReason('')
+              }}
+            >
+              取消
+            </Button>
+          </div>
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
 /** 当前对话的一条消息；助手消息按 run 的真实终态标注，不冒充完成。 */
 function MessageBubble({
   message,
   isFirst,
   isLatestAssistant,
+  canQuickReply,
   routeThreadId,
   onSaveNote,
+  onQuickSend,
+  onFillDraft,
   onCaptureCheckpoint,
 }: {
   message: AgentMessage
   isFirst: boolean
   isLatestAssistant: boolean
+  canQuickReply: boolean
   routeThreadId: string | null
   onSaveNote: (message: AgentMessage) => void
+  onQuickSend: (text: string) => void
+  onFillDraft: (text: string) => void
   onCaptureCheckpoint?: ((quote: string) => void) | null
 }) {
   const label = messageStateLabel(message)
   const isAssistant = message.role === 'assistant'
   const finished = isFinishedMessage(message)
   const [copied, setCopied] = useState(false)
+  const followUpOptions = useMemo(
+    () => (isAssistant && isLatestAssistant && finished ? extractCoachFollowUpOptions(message.content) : []),
+    [finished, isAssistant, isLatestAssistant, message.content],
+  )
 
   function handleCopy() {
     const text = message.content.trim()
@@ -102,16 +262,26 @@ function MessageBubble({
           routeThreadId={routeThreadId}
         />
       ) : null}
+      {followUpOptions.length > 0 ? (
+        <CoachFollowUpQuickReply
+          key={message.id}
+          options={followUpOptions}
+          disabled={!canQuickReply}
+          onSend={onQuickSend}
+          onFillDraft={onFillDraft}
+        />
+      ) : null}
       {finished && message.content.trim() ? (
         <div
-          className={`flex flex-wrap items-center gap-1 pt-1 transition-opacity duration-[var(--duration-micro)] group-hover:opacity-100 focus-within:opacity-100 ${
+          data-testid="agent-message-actions"
+          className={`flex flex-nowrap items-center gap-1 overflow-x-auto pt-1 transition-opacity duration-[var(--duration-micro)] group-hover:opacity-100 focus-within:opacity-100 ${
             isLatestAssistant ? 'opacity-100' : 'opacity-80'
           }`}
         >
           <Button
             type="button"
             variant="ghost"
-            className="h-7 min-h-0 gap-1 px-2 text-xs font-normal text-[var(--secondary)] hover:text-[var(--ink)]"
+            className="h-7 min-h-0 shrink-0 gap-1 whitespace-nowrap px-2 text-xs font-normal text-[var(--secondary)] hover:text-[var(--ink)]"
             onClick={handleCopy}
           >
             <Icon icon={copied ? Check : Copy} className="size-3.5" iconClassName="size-3.5" />
@@ -120,18 +290,20 @@ function MessageBubble({
           <Button
             type="button"
             variant="ghost"
-            className="h-7 min-h-0 gap-1 px-2 text-xs font-normal text-[var(--secondary)] hover:text-[var(--ink)]"
+            aria-label="保存为笔记…"
+            title="保存为笔记…"
+            className="h-7 min-h-0 shrink-0 gap-1 whitespace-nowrap px-2 text-xs font-normal text-[var(--secondary)] hover:text-[var(--ink)]"
             onClick={() => onSaveNote(message)}
           >
             <Icon icon={BookmarkPlus} className="size-3.5" iconClassName="size-3.5" />
-            保存为笔记…
+            存笔记
           </Button>
           {/* 线程里把教练原话一键追加到当前草稿，保留在既有草稿存储中。 */}
           {onCaptureCheckpoint ? (
             <Button
               type="button"
               variant="ghost"
-              className="h-7 min-h-0 gap-1 px-2 text-xs font-normal text-[var(--secondary)] hover:text-[var(--ink)]"
+              className="h-7 min-h-0 shrink-0 gap-1 whitespace-nowrap px-2 text-xs font-normal text-[var(--secondary)] hover:text-[var(--ink)]"
               data-testid="agent-append-to-draft"
               onClick={() => onCaptureCheckpoint(message.content.trim())}
             >
@@ -145,26 +317,11 @@ function MessageBubble({
   )
 }
 
-/** 保存笔记：预览 → 编辑 → 确认。写入走既有笔记 owner（幂等 noteId）。 */
+/** 保存笔记：宽弹窗预览 → 编辑 → 确认。写入走既有笔记 owner（幂等 noteId）。 */
 function NoteDraftEditor({ note }: { note: AgentNoteDraft }) {
   const navigate = useNavigate()
-  // Initialised from the draft; the parent keys this component by run id, so a
-  // different reply gets a fresh editor without an effect resetting state.
   const [title, setTitle] = useState(note.title)
   const [body, setBody] = useState(note.body)
-  const titleRef = useRef<HTMLInputElement | null>(null)
-
-  useEffect(() => {
-    // The draft opens at the bottom of a scrollable panel; without this the user
-    // (and any script) sees the editor cut off below the fold. Scroll it into the
-    // visible area and put the cursor where editing starts.
-    // `scrollIntoView` is not implemented by every DOM host (jsdom in tests);
-    // the focus call is the part that must not be skipped.
-    if (typeof titleRef.current?.scrollIntoView === 'function') {
-      titleRef.current.scrollIntoView({ block: 'nearest' })
-    }
-    titleRef.current?.focus()
-  }, [])
 
   // 保存态是唯一事实（`AgentNoteSaveState`）：文案与可点性都从它派生，
   // 不再用「有没有笔记 id」兼任「已保存」与「待重试」两件事（D-04）。
@@ -191,62 +348,102 @@ function NoteDraftEditor({ note }: { note: AgentNoteDraft }) {
   function openSavedNote() {
     if (!storedNote || storedNote.revision === null) return
     openContent({ kind: 'note', id: storedNote.id, revision: storedNote.revision })
+    agentSession.closeNoteDraft()
     navigate(WORKSPACE_PATH)
   }
 
-  return (
-    <section
+  function handleOpenChange(open: boolean) {
+    if (!open && save.status !== 'saving') {
+      agentSession.closeNoteDraft()
+    }
+  }
+
+  return createPortal(
+    <Dialog
+      open
+      onOpenChange={handleOpenChange}
+      title="保存为笔记"
+      description="确认或微调标题与正文后保存，保存后可直接打开继续编辑。"
+      className="max-w-xl"
       data-testid="agent-note-draft"
-      className="mt-2 space-y-3 rounded-panel border border-[var(--border)] bg-[var(--surface)] p-4 shadow-card"
-    >
-      <p className="text-detail font-semibold text-[var(--ink)]">保存为笔记（先确认内容）</p>
-      <label className="block text-detail text-[var(--secondary)]" htmlFor="agent-note-title">标题</label>
-      <input
-        id="agent-note-title"
-        ref={titleRef}
-        value={title}
-        onChange={(event) => {
-          setTitle(event.target.value)
-          agentSession.updateNoteDraft({ title: event.target.value })
-        }}
-        className="w-full rounded-control border border-[var(--field-border)] bg-[var(--panel-bg)] px-3 py-2 text-sm text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
-      />
-      <label className="block text-detail text-[var(--secondary)]" htmlFor="agent-note-body">正文</label>
-      <textarea
-        id="agent-note-body"
-        value={body}
-        rows={8}
-        onChange={(event) => {
-          setBody(event.target.value)
-          agentSession.updateNoteDraft({ body: event.target.value })
-        }}
-        className="w-full resize-y rounded-control border border-[var(--field-border)] bg-[var(--panel-bg)] px-3 py-2 text-sm text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
-      />
-      {message ? (
-        <p role="alert" data-testid="agent-note-error" className="text-detail text-[var(--error-text)]">{message}</p>
-      ) : null}
-      <div className="flex flex-wrap items-center gap-2">
-        <Button
-          variant="primary"
-          onClick={() => void agentSession.saveNote()}
-          // 只有「保存中」与「全部完成」不可点；关联待重试、内容冲突、失败都可以再点一次。
-          disabled={save.status === 'saving' || save.status === 'saved'}
-        >
-          {buttonLabel}
-        </Button>
-        {storedNote ? (
-          <Button variant="secondary" onClick={openSavedNote} data-testid="agent-note-open">
-            在中央工作区打开
+      footer={
+        <>
+          <span data-testid="agent-note-state" className="mr-auto text-xs text-[var(--secondary)]">
+            {stateLabel}
+          </span>
+          <Button
+            type="button"
+            variant="ghost"
+            onClick={() => agentSession.closeNoteDraft()}
+            disabled={save.status === 'saving'}
+          >
+            {save.status === 'saved' ? '关闭' : '取消'}
           </Button>
+          {storedNote ? (
+            <Button type="button" variant="secondary" onClick={openSavedNote} data-testid="agent-note-open">
+              打开笔记
+            </Button>
+          ) : null}
+          <Button
+            type="button"
+            variant="primary"
+            onClick={() => void agentSession.saveNote()}
+            // 只有「保存中」与「全部完成」不可点；关联待重试、内容冲突、失败都可以再点一次。
+            disabled={save.status === 'saving' || save.status === 'saved'}
+          >
+            {buttonLabel}
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-4">
+        <div className="space-y-2">
+          <label className="block text-detail font-medium text-[var(--ink)]" htmlFor="agent-note-title">
+            标题
+          </label>
+          <input
+            id="agent-note-title"
+            value={title}
+            onChange={(event) => {
+              setTitle(event.target.value)
+              agentSession.updateNoteDraft({ title: event.target.value })
+            }}
+            className="w-full rounded-control border border-[var(--field-border)] bg-[var(--panel-bg)] px-3 py-2 text-sm text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+          />
+        </div>
+        <div className="space-y-2">
+          <label className="block text-detail font-medium text-[var(--ink)]" htmlFor="agent-note-body">
+            正文
+          </label>
+          <textarea
+            id="agent-note-body"
+            value={body}
+            rows={10}
+            onChange={(event) => {
+              setBody(event.target.value)
+              agentSession.updateNoteDraft({ body: event.target.value })
+            }}
+            className="w-full resize-y rounded-control border border-[var(--field-border)] bg-[var(--panel-bg)] px-3 py-2 text-sm leading-6 text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+          />
+        </div>
+        {save.status === 'saved' ? (
+          <div
+            role="status"
+            data-testid="agent-note-saved-toast"
+            className="flex items-center gap-2 rounded-control border border-[var(--brand-border)] bg-[var(--brand-blue-soft)] px-3 py-2 text-detail text-[var(--ink)]"
+          >
+            <Icon icon={CheckCircle2} className="size-4 shrink-0 text-[var(--primary)]" iconClassName="size-4" />
+            <span>已保存到笔记，点击下方「打开笔记」即可直接前往编辑。</span>
+          </div>
         ) : null}
-        <Button variant="ghost" onClick={() => agentSession.closeNoteDraft()} disabled={save.status === 'saving'}>
-          取消
-        </Button>
-        <span data-testid="agent-note-state" className="ml-auto text-xs text-[var(--secondary)]">
-          {stateLabel}
-        </span>
+        {message ? (
+          <p role="alert" data-testid="agent-note-error" className="text-detail text-[var(--error-text)]">
+            {message}
+          </p>
+        ) : null}
       </div>
-    </section>
+    </Dialog>,
+    document.body,
   )
 }
 
@@ -319,6 +516,8 @@ export function AgentTranscript({ focusToken }: { focusToken: number }) {
     restoring,
     conversationId,
     run: snapshot,
+    sending,
+    context,
     activeReviewBasis,
     toolActions,
     actionFeedback,
@@ -357,6 +556,14 @@ export function AgentTranscript({ focusToken }: { focusToken: number }) {
 
   // 终态判据与服务端常量同源（`TERMINAL_RUN_STATES`），不再另写一份枚举。
   const canStop = Boolean(snapshot && !TERMINAL_RUN_STATES.has(snapshot.state))
+  const canQuickReply = !(
+    sending ||
+    runBlocksSending(snapshot) ||
+    context.loading ||
+    context.stale ||
+    Boolean(context.error)
+  )
+  const visibleToolActions = toolActions.filter(isLearnerVisibleToolAction)
 
   const { autoScrollPaused, handleScroll, scrollToBottom } = useStreamingAutoscroll({
     containerRef: scrollContainerRef,
@@ -432,8 +639,16 @@ export function AgentTranscript({ focusToken }: { focusToken: number }) {
               message={message}
               isFirst={index === 0}
               isLatestAssistant={message.id === latestAssistantId}
+              canQuickReply={canQuickReply}
               routeThreadId={routeThreadId}
               onSaveNote={(item) => agentSession.openNoteDraft(item)}
+              onQuickSend={(text) => {
+                void agentSession.send(text)
+              }}
+              onFillDraft={(text) => {
+                agentSession.setDraft(text)
+                document.getElementById('agent-input')?.focus()
+              }}
               onCaptureCheckpoint={
                 inThread && activeThreadMatches ? bridge.onCaptureCheckpoint : null
               }
@@ -460,18 +675,6 @@ export function AgentTranscript({ focusToken }: { focusToken: number }) {
                 {snapshot.error ? ` · ${snapshot.error}` : ''}
               </span>
             </p>
-            {canStop ? (
-              <Button
-                type="button"
-                variant="ghost"
-                data-testid="agent-stop-streaming"
-                onClick={() => void agentSession.stop()}
-                className="h-7 min-h-0 shrink-0 gap-1 px-2 text-xs font-normal text-[var(--secondary)] hover:bg-[var(--error-bg)] hover:text-[var(--error-text)]"
-              >
-                <Icon icon={Square} className="size-3" iconClassName="size-3 fill-current" />
-                停止生成
-              </Button>
-            ) : null}
           </div>
           {basisNotice ? (
             <p
@@ -481,9 +684,9 @@ export function AgentTranscript({ focusToken }: { focusToken: number }) {
               {basisNotice.text}
             </p>
           ) : null}
-          {snapshot.state === 'awaiting_confirmation' || toolActions.length > 0 ? (
+          {snapshot.state === 'awaiting_confirmation' || visibleToolActions.length > 0 ? (
             <ToolActionPanel
-              toolActions={toolActions}
+              toolActions={visibleToolActions}
               feedback={actionFeedback}
               awaitingConfirmation={snapshot.state === 'awaiting_confirmation'}
               runState={snapshot.state}

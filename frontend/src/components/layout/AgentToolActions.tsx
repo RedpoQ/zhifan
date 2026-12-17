@@ -6,6 +6,7 @@ import type { ToolActionFeedback } from '@/lib/agent/session-store'
 import {
   describeActionState,
   describeTool,
+  isLearnerVisibleToolAction,
   type ToolActionPreview,
   type ToolActionView,
 } from '@/lib/agent/tool-actions'
@@ -109,8 +110,10 @@ export function ToolActionPanel({
   onConfirm: (actionId: string) => void
   onReject: (actionId: string) => void
 }) {
+  const visibleActions = toolActions.filter(isLearnerVisibleToolAction)
+  if (!awaitingConfirmation && visibleActions.length === 0) return null
   const working = feedback?.status === 'working' ? feedback.actionId : null
-  const nothingToShow = toolActions.length === 0
+  const nothingToShow = visibleActions.length === 0
   const runTerminal = runState !== null && TERMINAL_RUN_STATES.has(runState)
   const runIncomplete = runTerminal && !eventsComplete
   return (
@@ -120,11 +123,11 @@ export function ToolActionPanel({
       aria-label={awaitingConfirmation ? '等待确认的改动' : '这次对话里的内容改动'}
       className={
         awaitingConfirmation
-          ? 'space-y-2.5 rounded-card border border-[var(--warning-border)] bg-[var(--warning-bg)] p-3 text-xs'
-          : 'space-y-2.5 rounded-card border border-[var(--brand-border)] bg-[var(--brand-blue-soft)] p-3 text-xs'
+          ? 'space-y-3 rounded-card border border-[var(--warning-border)] bg-[var(--warning-bg)] p-3 text-xs'
+          : 'space-y-3 rounded-card border border-[var(--brand-border)] bg-[var(--brand-blue-soft)] p-3 text-xs'
       }
     >
-      <p className="flex items-center gap-1.5 font-semibold text-[var(--ink)]">
+      <p className="flex items-center gap-2 font-semibold text-[var(--ink)]">
         <Icon
           icon={awaitingConfirmation ? ShieldAlert : CheckCircle2}
           className={
@@ -142,7 +145,7 @@ export function ToolActionPanel({
         </p>
       ) : (
         <ul className="space-y-3">
-          {toolActions.map((action) => {
+          {visibleActions.map((action) => {
             const state = describeActionState(action, { runTerminal, eventsComplete })
             const busy = working === action.actionId
             // 只有「这次对话仍在等确认」才给按钮：运行已经往下走了，再点也只是
@@ -160,7 +163,7 @@ export function ToolActionPanel({
                 data-call-id={action.callId ?? undefined}
                 className="space-y-1 border-t border-[var(--border-soft)] pt-2 first:border-t-0 first:pt-0"
               >
-                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="font-medium text-[var(--ink)]" title={action.tool ?? undefined}>
                     {describeTool(action.tool)}
                   </p>
@@ -169,8 +172,8 @@ export function ToolActionPanel({
                     data-tone={state.tone}
                     className={
                       state.tone === 'failed'
-                        ? 'rounded-control border border-[var(--error-border)] bg-[var(--error-bg)] px-2 py-0.5 font-medium text-[var(--error-text)]'
-                        : 'rounded-control border border-[var(--border)] bg-[var(--panel-bg)] px-2 py-0.5 font-medium text-[var(--secondary)]'
+                        ? 'rounded-control border border-[var(--error-border)] bg-[var(--error-bg)] px-2 py-1 font-medium text-[var(--error-text)]'
+                        : 'rounded-control border border-[var(--border)] bg-[var(--panel-bg)] px-2 py-1 font-medium text-[var(--secondary)]'
                     }
                   >
                     {state.label}

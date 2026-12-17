@@ -367,7 +367,7 @@ function MemoryControlsPanel({
       data-testid="agent-memory-controls"
       className="mt-2 space-y-1 rounded-lg border border-[var(--border)] bg-[var(--panel-bg)] p-2 text-xs leading-5"
     >
-      <p className="font-medium text-[var(--secondary)]">按当前范围显式授权旧记录</p>
+      <p className="font-medium text-[var(--secondary)]">参考的历史范围</p>
       <p data-testid="agent-memory-scope" className="text-[var(--secondary)]">
         授权只对当前范围生效：{scopeLabel}。不会继承到其他线程或范围，也不会发送原文；停用是全局的，之后未来召回不再使用且不能重新授权。
       </p>
@@ -705,12 +705,12 @@ export function LearningContextSection() {
         ) : null}
         <button
           type="button"
-          className="mt-2 flex w-full items-center justify-between text-left text-xs text-[var(--secondary)]"
+          className="flex w-full items-center justify-between text-left text-xs text-[var(--secondary)] transition-colors duration-[var(--duration-micro)] hover:text-[var(--ink)]"
           aria-expanded={memoryControlsOpen}
           data-testid="agent-memory-controls-toggle"
           onClick={() => setMemoryControlsOpen((value) => !value)}
         >
-          <span>{memoryControlsOpen ? '收起记忆授权' : '按当前范围显式授权旧记录'}</span>
+          <span>{memoryControlsOpen ? '收起历史范围' : '参考的历史范围'}</span>
           <span aria-hidden="true">{memoryControlsOpen ? '−' : '＋'}</span>
         </button>
         {memoryControlsOpen ? (
@@ -822,7 +822,7 @@ export function LearningContextSection() {
           </Button>
         </div>
       ) : null}
-      {open || boundScope || context.preview?.goal || context.preview?.material || selectedPreview || sentState || sentSelection || context.preview?.recall || sentRecall || context.preview?.personalFacts || sentPersonalFacts ? (
+      {open || boundScope || context.preview?.goal || context.preview?.material || selectedPreview || sentState || sentSelection || context.preview?.recall || sentRecall ? (
         <div
           data-testid="agent-context-details"
           className="max-h-56 space-y-2 overflow-y-auto pr-1"

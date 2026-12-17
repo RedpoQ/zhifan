@@ -819,11 +819,38 @@ function noteIdForRun(runId: string): string {
   return `note-from-run-${runId}`
 }
 
+const NOTE_TITLE_GREETING_PREFIX_RE =
+  /^(?:你好|您好|好的|好呀|当然|没问题|明白|收到|很乐意|可以|我们来|我来帮你|下面(?:我们)?(?:来看|是|为你)|以下(?:是|为))[，,。！!：:\s]*/
+
+function cleanNoteTitleLine(content: string): string {
+  const lines = content
+    .split(/\r?\n/)
+    .map((line) =>
+      line
+        .replace(/^\s*(?:#{1,6}\s+|>\s+|[-*+]\s+|\d+[.)、]\s+)/, '')
+        .replace(/\*\*(.+?)\*\*/g, '$1')
+        .replace(/__(.+?)__/g, '$1')
+        .replace(/`([^`]+)`/g, '$1')
+        .trim(),
+    )
+    .filter(Boolean)
+
+  for (const line of lines) {
+    const stripped = line.replace(NOTE_TITLE_GREETING_PREFIX_RE, '').trim()
+    if (stripped) {
+      return stripped.length > 28 ? `${stripped.slice(0, 28)}…` : stripped
+    }
+  }
+  const fallback = lines[0] ?? ''
+  return fallback.length > 28 ? `${fallback.slice(0, 28)}…` : fallback
+}
+
 function defaultNoteTitle(message: AgentMessage, goalName: string | null, unitTitle: string | null): string {
-  const topic = goalName || unitTitle || 'Agent 对话'
-  const firstLine = message.content.trim().split('\n')[0] ?? ''
-  const hint = firstLine.length > 24 ? `${firstLine.slice(0, 24)}…` : firstLine
-  return hint ? `学习笔记：${topic} · ${hint}` : `学习笔记：${topic}`
+  const topic = goalName || unitTitle
+  const hint = cleanNoteTitleLine(message.content)
+  if (topic && hint) return `${topic} · ${hint}`
+  if (topic) return `学习笔记：${topic}`
+  return hint || '学习笔记'
 }
 
 function defaultNoteBody(message: AgentMessage): { body: string; goalId: string | null } {
@@ -832,24 +859,15 @@ function defaultNoteBody(message: AgentMessage): { body: string; goalId: string 
   const goalName = typeof ref.goalName === 'string' ? ref.goalName : null
   const documentTitle = typeof ref.documentTitle === 'string' ? ref.documentTitle : null
   const unitTitle = typeof ref.unitTitle === 'string' ? ref.unitTitle : null
-  const revision = typeof ref.contentRevisionId === 'string' ? ref.contentRevisionId : null
-  const runId = typeof ref.runId === 'string' ? ref.runId : null
-  const documentId = typeof ref.documentId === 'string' ? ref.documentId : null
-  const unitId = typeof ref.learningUnitId === 'string' ? ref.learningUnitId : null
   const source: string[] = []
-  if (unitTitle) source.push(`学习单元「${unitTitle}」`)
   if (documentTitle) source.push(`资料「${documentTitle}」`)
-  // Readable titles plus the stable ids/version: the note stays traceable even if
-  // a title is later renamed.
-  if (unitId) source.push(`学习单元ID ${unitId}`)
-  if (documentId) source.push(`资料ID ${documentId}`)
-  if (revision) source.push(`内容修订 ${revision}`)
-  if (runId) source.push(`对话运行 ${runId}`)
-  const footer: string[] = ['---']
+  if (unitTitle) source.push(`学习单元「${unitTitle}」`)
+  const footer: string[] = []
   if (source.length) footer.push(`来源：${source.join(' · ')}`)
   if (goalName) footer.push(`学习目标：${goalName}`)
-  footer.push('由 Agent 对话生成；保存前我已确认内容。')
-  return { body: `${message.content.trim()}\n\n${footer.join('\n')}\n`, goalId }
+  const trimmed = message.content.trim()
+  if (!footer.length) return { body: `${trimmed}\n`, goalId }
+  return { body: `${trimmed}\n\n---\n${footer.join('\n')}\n`, goalId }
 }
 
 function isNotesCode(reason: unknown, code: string): boolean {
