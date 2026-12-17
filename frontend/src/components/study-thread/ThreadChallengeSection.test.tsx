@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -171,12 +171,25 @@ function savedBoundSubmission(): StudyThreadSavedSubmission {
   }
 }
 
-function Harness({ initialSnapshot = null }: { initialSnapshot?: ChallengeSnapshot | null }) {
+type SnapshotProbe = { current: ChallengeSnapshot | null }
+
+function Harness({
+  initialSnapshot = null,
+  activeChallenge,
+  onSnapshot,
+}: {
+  initialSnapshot?: ChallengeSnapshot | null
+  activeChallenge?: StudyThreadChallenge | null
+  onSnapshot?: (snapshot: ChallengeSnapshot | null) => void
+}) {
   const [snapshot, setSnapshot] = useState<ChallengeSnapshot | null>(initialSnapshot)
+  useEffect(() => {
+    onSnapshot?.(snapshot)
+  }, [onSnapshot, snapshot])
   return (
     <ThreadChallengeSection
       thread={THREAD}
-      activeChallenge={initialSnapshot ? null : BOUND_CHALLENGE}
+      activeChallenge={activeChallenge !== undefined ? activeChallenge : initialSnapshot ? null : BOUND_CHALLENGE}
       schedule={null}
       onFlushDraftSave={async () => null}
       onRefreshBundle={async () => {}}
@@ -668,16 +681,31 @@ describe('ThreadChallengeSection 错因、纠正与迁移题（#709）', () => {
     feedbackMock.mockRejectedValue(
       new StudyThreadApiError('还没有可用的模型，请先在设置中配置。', 'MODEL_NOT_CONFIGURED', 503),
     )
-    render(<Harness />)
+    const probe: SnapshotProbe = { current: null }
+    render(<Harness onSnapshot={(next) => { probe.current = next }} />)
 
     fireEvent.click(within(screen.getByRole('group', { name: '冻结选项' })).getByRole('checkbox', { name: /A\./ }))
     fireEvent.click(screen.getByRole('button', { name: '保存本次作答' }))
     expect(await screen.findByText('作答已保存')).toBeInTheDocument()
+    const saved = probe.current
+    expect(saved).not.toBeNull()
+    expect(saved?.feedback).toBeNull()
+    expect(saved?.submission.response.feedbacks).toHaveLength(0)
 
     fireEvent.click(screen.getByRole('button', { name: '生成错因与纠正' }))
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent('还没有可用的模型，请先在设置中配置。')
+    expect(feedbackMock).toHaveBeenCalledTimes(1)
+    expect(probe.current).toBe(saved)
+    expect(probe.current?.feedback).toBeNull()
+    expect(probe.current?.submission.response.feedbacks).toHaveLength(0)
+    expect(probe.current?.submission.response.body).toBe(saved?.submission.response.body)
+    const commentary = screen.getByText('模型点评（仅供参考，错因推测待确认）').parentElement
+    expect(commentary).toHaveTextContent('暂无模型点评。')
+    expect(commentary).not.toHaveTextContent('错因：')
+    expect(commentary).not.toHaveTextContent('纠正：')
     expect(screen.queryByTestId('challenge-correction')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('challenge-correction-cause')).not.toBeInTheDocument()
     expect(screen.queryByTestId('challenge-transfer-start')).not.toBeInTheDocument()
     expect(screen.getByTestId('challenge-facts-judgement')).toHaveAttribute('data-tone', 'wrong')
     expect(screen.getAllByText(/192\.168\.2\.0/).length).toBeGreaterThan(0)
@@ -688,16 +716,60 @@ describe('ThreadChallengeSection 错因、纠正与迁移题（#709）', () => {
     feedbackMock.mockRejectedValue(
       new StudyThreadApiError('这条作答的点评正在生成，请稍候再读取。', 'IDEMPOTENCY_CONFLICT', 409),
     )
-    render(<Harness />)
+    const probe: SnapshotProbe = { current: null }
+    render(<Harness onSnapshot={(next) => { probe.current = next }} />)
 
     fireEvent.click(within(screen.getByRole('group', { name: '冻结选项' })).getByRole('checkbox', { name: /A\./ }))
     fireEvent.click(screen.getByRole('button', { name: '保存本次作答' }))
     expect(await screen.findByText('作答已保存')).toBeInTheDocument()
+    const saved = probe.current
+    expect(saved?.feedback).toBeNull()
 
     fireEvent.click(screen.getByRole('button', { name: '生成错因与纠正' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('这条作答的点评正在生成，请稍候再读取。')
+    expect(probe.current).toBe(saved)
+    expect(probe.current?.feedback).toBeNull()
+    expect(probe.current?.submission.response.feedbacks).toHaveLength(0)
+    expect(probe.current?.submission.response.body).toBe(saved?.submission.response.body)
+    expect(screen.getByText('模型点评（仅供参考，错因推测待确认）').parentElement).toHaveTextContent(
+      '暂无模型点评。',
+    )
     expect(screen.queryByTestId('challenge-correction')).not.toBeInTheDocument()
     expect(screen.getByTestId('challenge-facts-judgement')).toHaveTextContent('答错')
     expect(screen.getAllByText(/192\.168\.1\.0/).length).toBeGreaterThan(0)
+  })
+
+  it('keeps an existing correction and the saved answer when a new submission is refused with a conflict', async () => {
+    const existing = wrongCorrectionSnapshot()
+    submitChallengeMock.mockRejectedValue(
+      new StudyThreadApiError('这条作答与已有记录冲突，未重复判定。', 'IDEMPOTENCY_CONFLICT', 409),
+    )
+    const probe: SnapshotProbe = { current: null }
+    render(<Harness initialSnapshot={existing} activeChallenge={TRANSFER_CHALLENGE} onSnapshot={(next) => { probe.current = next }} />)
+
+    expect(await screen.findByTestId('challenge-correction')).toHaveTextContent(
+      '错因：把 /24 的块大小当成 256，漏了主机位边界。',
+    )
+    expect(probe.current).toBe(existing)
+
+    const options = screen.getByRole('group', { name: '冻结选项' })
+    fireEvent.click(within(options).getByRole('radio', { name: /A\./ }))
+    fireEvent.click(screen.getByRole('button', { name: '保存本次作答' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('这条作答与已有记录冲突，未重复判定。')
+    expect(probe.current).toBe(existing)
+    expect(probe.current?.feedback).toBe(existing.feedback)
+    expect(probe.current?.submission.response.feedbacks).toHaveLength(0)
+    expect(probe.current?.submission.response.body).toBe(existing.submission.response.body)
+    expect(screen.getByTestId('challenge-correction')).toHaveTextContent(
+      '错因：把 /24 的块大小当成 256，漏了主机位边界。',
+    )
+    expect(screen.getByTestId('challenge-correction')).toHaveTextContent(
+      '纠正：先算块大小 2^(32-24)=256，再从 0 起分段。',
+    )
+    expect(screen.getByTestId('challenge-transfer-prompt')).toHaveTextContent(TRANSFER_PROMPT)
+    expect(screen.queryByText('模型点评（仅供参考，错因推测待确认）')).not.toBeInTheDocument()
+    expect(screen.getByTestId('challenge-facts-judgement')).toHaveTextContent('答错')
+    expect(screen.getAllByText(/192\.168\.2\.0/).length).toBeGreaterThan(0)
   })
 })
