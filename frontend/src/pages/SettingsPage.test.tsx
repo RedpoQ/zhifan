@@ -471,18 +471,13 @@ describe('SettingsPage #169 视觉缺陷', () => {
     expect(new Set(cards.map((card) => layoutTokens(card.parentElement!).join(' '))).size).toBe(1)
   })
 
-  it('界面语言是说明文字，不是长得像下拉的假控件', () => {
+  it('通用设置不展示无实际可配项的占位条目 (P2-4)', () => {
     renderPage()
 
-    const language = screen.getByTestId('interface-language')
-    expect(language.textContent).toContain('简体中文')
-    expect(language.tagName).toBe('P')
-    // 没有可点的控件形态：无按钮/下拉，也没有边框胶囊。
-    expect(within(language).queryAllByRole('button')).toHaveLength(0)
-    expect(within(language).queryAllByRole('combobox')).toHaveLength(0)
-    expect(screen.queryByRole('combobox', { name: /界面语言/ })).toBeNull()
-    expect(language.className).not.toContain('border')
-    expect(language.className).not.toContain('rounded-full')
+    expect(screen.queryByTestId('interface-language')).toBeNull()
+    expect(screen.queryByText('尚未提供')).toBeNull()
+    expect(screen.queryByText(/当前版本唯一语言/)).toBeNull()
+    expect(screen.queryByText('启动时回到上次位置')).toBeNull()
   })
 
   it('五个分类不再共用一句副标题', () => {
@@ -538,7 +533,7 @@ describe('通用设置接通实际偏好', () => {
     expect(getChromeLayout().agentOpen).toBe(true)
     expect(within(coach).queryByRole('radio', { name: '自动' })).not.toBeInTheDocument()
     expect(screen.queryByRole('switch')).not.toBeInTheDocument()
-    expect(screen.getAllByText('尚未提供')).toHaveLength(2)
+    expect(screen.queryByText('尚未提供')).not.toBeInTheDocument()
     fireEvent.click(within(coach).getByRole('radio', { name: '收起' }))
     expect(getChromeLayout().agentOpen).toBe(false)
   })

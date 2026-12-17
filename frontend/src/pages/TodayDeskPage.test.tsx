@@ -499,6 +499,24 @@ describe('TodayDeskPage (S1 + S2)', () => {
   })
 
   it('shows recent threads with last checkpoint summary and refreshes on thread changes', async () => {
+    // 有一条到期复习占住「现在先做」，最近线程因此完整留在「接着上次」列表里。
+    getTodayReviewsMock.mockResolvedValue({
+      items: [
+        {
+          cardId: 'card-1',
+          targetKind: 'unit',
+          learningUnitId: 'lu-1',
+          objectiveVersionId: null,
+          unitTitle: '到期复查卡片',
+          dueAt: '2026-11-28T00:00:00Z',
+          coverage: null,
+          materialState: 'current',
+        },
+      ],
+      remainingToday: 1,
+      deferredReason: null,
+      recoverableItems: [],
+    })
     listStudyThreadsMock
       .mockResolvedValueOnce({
         threads: [
@@ -555,6 +573,55 @@ describe('TodayDeskPage (S1 + S2)', () => {
     })
 
     await waitFor(() => expect(screen.getByTestId('today-continue-list')).toHaveTextContent('新学习线程'))
+  })
+
+  it('excludes the thread already featured in "现在先做" from "接着上次" (P1-5)', async () => {
+    listStudyThreadsMock.mockResolvedValue({
+      threads: [
+        {
+          id: 't-1',
+          title: '线性代数 · 特征值',
+          problemStatement: '特征值几何意义',
+          checkpointSummary: '已区分相似矩阵',
+          nextAction: '补做一道反例验证',
+          revision: 2,
+          sourceRef: null,
+          noteId: 'n-1',
+          conversationId: null,
+          reviewSessionId: null,
+          objectiveVersionId: null,
+          createdAt: '2026-11-28T00:00:00Z',
+          updatedAt: '2026-11-28T02:00:00Z',
+          schedule: null,
+        },
+        {
+          id: 't-2',
+          title: '概率论 · 贝叶斯定理',
+          problemStatement: '条件概率直觉',
+          checkpointSummary: '完成基础推导',
+          nextAction: null,
+          revision: 1,
+          sourceRef: null,
+          noteId: 'n-2',
+          conversationId: null,
+          reviewSessionId: null,
+          objectiveVersionId: null,
+          createdAt: '2026-11-28T00:00:00Z',
+          updatedAt: '2026-11-28T01:00:00Z',
+          schedule: null,
+        },
+      ],
+      nextCursor: null,
+    })
+
+    renderTodayDesk()
+
+    const hero = await screen.findByRole('region', { name: '现在先做' })
+    expect(hero).toHaveTextContent('线性代数 · 特征值')
+
+    const continueList = await screen.findByTestId('today-continue-list')
+    expect(continueList).not.toHaveTextContent('线性代数 · 特征值')
+    expect(continueList).toHaveTextContent('概率论 · 贝叶斯定理')
   })
 
   it('distinguishes load errors from empty states and supports retry on both cards', async () => {

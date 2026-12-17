@@ -60,6 +60,11 @@ export function studyThreadPath(threadId: string): string {
   return `${THREADS_PATH}/${encodeURIComponent(threadId)}`
 }
 
+/** 线程工作台直接落到「巩固测验」视图：`?tab=challenge` 是线程页认识的深链取值。 */
+export function studyThreadQuizPath(threadId: string): string {
+  return `${studyThreadPath(threadId)}?tab=challenge`
+}
+
 /**
  * 资料结构区间的正文路径：`/read/<documentId>?section=<锚点>`。
  *

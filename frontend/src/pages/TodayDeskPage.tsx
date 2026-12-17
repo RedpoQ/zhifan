@@ -133,7 +133,7 @@ function threadCheckpointLine(thread: StudyThreadSummary): string {
 }
 
 const GROUP_TITLE = 'pl-1 text-sm font-semibold text-[var(--secondary)]'
-const DOT = 'mx-0.5 size-1.5 shrink-0 rounded-full bg-[var(--review-dot,var(--warning-text))]'
+const DOT = 'mx-1 size-1.5 shrink-0 rounded-full bg-[var(--review-dot,var(--warning-text))]'
 const ROW = 'flex min-h-14 w-full min-w-0 items-center gap-3 rounded-control px-2 py-3 text-left text-sm text-[var(--ink)] transition-colors hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]'
 const LIST = 'divide-y divide-[var(--border-soft)] border-t border-[var(--border-soft)]'
 const META = 'text-detail text-[var(--muted)]'
@@ -458,11 +458,20 @@ export function TodayDeskPage() {
   const reviewStart = { reviewProgress: { current: 1, total: due.length } }
   const suggestedActions = plan.actions
     .filter((action) => action.kind !== 'wrap-up' && action.kind !== 'onboarding')
-  const choices = suggestedActions.map((action) => ({
+  const threadIdByPath = new Map(threads.map((thread) => [studyThreadPath(thread.id), thread.id]))
+  const choices: {
+    title: string
+    detail: string
+    estimate: string
+    label: string
+    threadId?: string
+    start: () => void
+  }[] = suggestedActions.map((action) => ({
     title: action.title,
     detail: action.detail,
     estimate: `约 ${action.minutes} 分钟`,
     label: action.kind === 'continue-thread' ? '继续学习' : '开始复习',
+    threadId: threadIdByPath.get(action.to),
     start: () => { void navigate(action.to, action.kind === 'due-review' ? { state: reviewStart } : {}) },
   }))
   const sessionCheck = dueChecks.find((item) => !item.threadId)
@@ -483,10 +492,12 @@ export function TodayDeskPage() {
     const thread = threads[0]
     choices.push({
       title: thread.title || thread.problemStatement, detail: threadCheckpointLine(thread),
-      estimate: '', label: '继续学习', start: () => { void navigate(studyThreadPath(thread.id)) },
+      estimate: '', label: '继续学习', threadId: thread.id, start: () => { void navigate(studyThreadPath(thread.id)) },
     })
   }
   const suggestion = loading ? undefined : choices[choice] ?? choices[0]
+  // 「现在先做」已经指向的线程不在「接着上次」里再列一遍。
+  const continueThreads = threads.filter((thread) => thread.id !== suggestion?.threadId).slice(0, 3)
   const suggestedCard = due.find((item) => dueReviewPath(item.cardId) === suggestedActions[choice]?.to)
   const sourceThread = suggestedCard?.learningUnitId
     ? threads.find((thread) => thread.sourceRef?.learningUnitId === suggestedCard.learningUnitId)
@@ -588,7 +599,7 @@ export function TodayDeskPage() {
         {quickStartError && <p role="alert" className="text-sm text-[var(--error-text)]">{quickStartError}</p>}
       </section>
 
-      {(firstUse || threadState.status !== 'ready' || threads.length > 0) && (
+      {(firstUse || threadState.status !== 'ready' || continueThreads.length > 0) && (
         <section aria-labelledby="today-continue-heading" data-testid="today-continue-card">
           <div className="mb-1 flex min-h-10 items-center justify-between gap-3">
             <h2 id="today-continue-heading" className={firstUse ? 'sr-only' : GROUP_TITLE}>
@@ -600,9 +611,9 @@ export function TodayDeskPage() {
           </div>
           {threadState.status === 'loading' && <p role="status" className={META}>正在读取最近学习…</p>}
           {threadState.status === 'error' && <ReadError message={threadState.message} retry={retryThreads} />}
-          {threads.length > 0 && (
+          {continueThreads.length > 0 && (
             <ul data-testid="today-continue-list" className={LIST}>
-              {threads.slice(0, 3).map((thread) => (
+              {continueThreads.map((thread) => (
                 <li key={thread.id}>
                   <Link to={studyThreadPath(thread.id)} className={ROW}>
                     <span className="min-w-0 flex-1 space-y-1">

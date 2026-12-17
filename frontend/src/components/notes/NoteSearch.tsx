@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { Search } from 'lucide-react'
 
@@ -29,6 +29,7 @@ type SearchState =
   | { status: 'error'; message: string }
 
 const DEFAULT_PAGE_SIZE = 10
+const SEARCH_DEBOUNCE_MS = 200
 
 function messageOf(error: unknown): string {
   if (error instanceof Error && error.message) return error.message
@@ -38,12 +39,24 @@ function messageOf(error: unknown): string {
 export function NoteSearch({ onOpen, pageSize = DEFAULT_PAGE_SIZE, search = searchNotes }: NoteSearchProps) {
   const [query, setQuery] = useState('')
   const [state, setState] = useState<SearchState>({ status: 'idle' })
+  const debounceTimerRef = useRef<number | null>(null)
+  const requestSeqRef = useRef(0)
+
+  const clearDebounce = useCallback(() => {
+    if (debounceTimerRef.current !== null) {
+      window.clearTimeout(debounceTimerRef.current)
+      debounceTimerRef.current = null
+    }
+  }, [])
 
   const run = useCallback(
     async (text: string, offset: number) => {
+      clearDebounce()
+      const seq = ++requestSeqRef.current
       setState({ status: 'loading' })
       try {
         const result = await search({ query: text, limit: pageSize, offset })
+        if (requestSeqRef.current !== seq) return
         setState({
           status: 'ready',
           query: text,
@@ -54,11 +67,29 @@ export function NoteSearch({ onOpen, pageSize = DEFAULT_PAGE_SIZE, search = sear
           mode: result.mode,
         })
       } catch (error) {
+        if (requestSeqRef.current !== seq) return
         setState({ status: 'error', message: messageOf(error) })
       }
     },
-    [pageSize, search],
+    [clearDebounce, pageSize, search],
   )
+
+  useEffect(() => clearDebounce, [clearDebounce])
+
+  function handleQueryChange(nextValue: string) {
+    setQuery(nextValue)
+    clearDebounce()
+    const trimmed = nextValue.trim()
+    if (!trimmed) {
+      requestSeqRef.current += 1
+      setState((current) => (current.status === 'idle' ? current : { status: 'idle' }))
+      return
+    }
+    debounceTimerRef.current = window.setTimeout(() => {
+      debounceTimerRef.current = null
+      void run(trimmed, 0)
+    }, SEARCH_DEBOUNCE_MS)
+  }
 
   const ready = state.status === 'ready' ? state : null
   const pageStart = ready ? ready.offset + 1 : 0
@@ -72,8 +103,10 @@ export function NoteSearch({ onOpen, pageSize = DEFAULT_PAGE_SIZE, search = sear
         className="flex min-h-12 items-center gap-2 rounded-control bg-[var(--surface-soft)] px-4 text-[var(--muted)] focus-within:ring-1 focus-within:ring-[var(--ring)]"
         onSubmit={(event) => {
           event.preventDefault()
+          clearDebounce()
           const text = query.trim()
           if (!text) {
+            requestSeqRef.current += 1
             setState({ status: 'idle' })
             return
           }
@@ -89,7 +122,7 @@ export function NoteSearch({ onOpen, pageSize = DEFAULT_PAGE_SIZE, search = sear
           data-testid="note-search-input"
           type="search"
           value={query}
-          onChange={(event) => setQuery(event.target.value)}
+          onChange={(event) => handleQueryChange(event.target.value)}
           placeholder="搜索笔记标题或正文…"
           className="h-10 min-w-0 flex-1 bg-transparent text-sm text-[var(--ink)] placeholder:text-[var(--muted)] focus-visible:outline-none"
         />
@@ -105,7 +138,7 @@ export function NoteSearch({ onOpen, pageSize = DEFAULT_PAGE_SIZE, search = sear
 
       {state.status === 'idle' ? (
         <p data-testid="note-search-idle" className="sr-only">
-          输入关键词后回车开始搜索。
+          输入关键词即可实时搜索笔记。
         </p>
       ) : null}
 

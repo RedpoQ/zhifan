@@ -4,6 +4,7 @@ import { Link, useNavigate } from 'react-router-dom'
 
 import { ExternalLearningForm } from '@/components/goals/ExternalLearningForm'
 import { NoteSearch } from '@/components/notes/NoteSearch'
+import { reportTabTitle } from '@/components/workspace-host/tab-titles'
 import { Button } from '@/components/ui/button'
 import { Icon } from '@/components/ui/icon'
 import { Input } from '@/components/ui/input'
@@ -99,7 +100,12 @@ export function NotesPage() {
     let cancelled = false
     listNotes({ limit: LIST_LIMIT })
       .then((result) => {
-        if (!cancelled) setNotes({ status: 'ready', data: { items: result.items, total: result.total } })
+        if (!cancelled) {
+          for (const item of result.items) {
+            reportTabTitle({ kind: 'note', id: item.id, revision: item.revision }, item.title || '未命名笔记')
+          }
+          setNotes({ status: 'ready', data: { items: result.items, total: result.total } })
+        }
       })
       .catch((reason: unknown) => {
         if (!cancelled) setNotes({ status: 'error', message: describeError(reason) })
@@ -264,6 +270,9 @@ export function NotesPage() {
   }, [notes, state.layout.panes])
 
   const openNoteIds = new Set(openNoteEntries.map((entry) => entry.id))
+  const visibleNoteIds = new Set(visibleNotes.map((note) => note.id))
+  // 列表里已经标出「已在工作区打开」的笔记不在下方重复展示，只补列未出现在当前列表里的打开标签。
+  const extraOpenNoteEntries = openNoteEntries.filter((entry) => !visibleNoteIds.has(entry.id))
 
   const loadedCount = notes.status === 'ready' ? notes.data.items.length : 0
   const totalCount = notes.status === 'ready' ? notes.data.total : 0
@@ -526,8 +535,8 @@ export function NotesPage() {
         </div>
       </section>
 
-      <div className={openNoteEntries.length > 0 ? 'space-y-6 border-t border-[var(--border-soft)] pt-6' : 'space-y-6'}>
-        {openNoteEntries.length > 0 ? (
+      <div className={extraOpenNoteEntries.length > 0 ? 'space-y-6 border-t border-[var(--border-soft)] pt-6' : 'space-y-6'}>
+        {extraOpenNoteEntries.length > 0 ? (
           <section
             className="space-y-3"
             data-testid="notes-open-tabs"
@@ -543,7 +552,7 @@ export function NotesPage() {
               </Link>
             </div>
             <ul className="flex flex-wrap gap-2 text-xs">
-              {openNoteEntries.map((entry) => (
+              {extraOpenNoteEntries.map((entry) => (
                 <li
                   key={entry.id}
                   title={`笔记 · ${entry.id}`}

@@ -1,8 +1,10 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, useSearchParams } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { getDocuments } from '@/lib/api'
+import { getTodayReviews, type TodayReviews } from '@/lib/clients/release'
+import { listStudyThreads, type StudyThreadSummary } from '@/lib/clients/study-threads'
 import {
   createSelfTest,
   getSelfTest,
@@ -16,6 +18,23 @@ vi.mock('@/lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/api')>()
   return { ...actual, getDocuments: vi.fn() }
 })
+
+vi.mock('@/lib/clients/release', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/clients/release')>()
+  return { ...actual, getTodayReviews: vi.fn() }
+})
+
+vi.mock('@/lib/clients/study-threads', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/clients/study-threads')>()
+  return { ...actual, listStudyThreads: vi.fn() }
+})
+
+const emptyToday: TodayReviews = {
+  items: [],
+  remainingToday: 0,
+  deferredReason: null,
+  recoverableItems: [],
+}
 
 vi.mock('@/lib/clients/self-tests', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/clients/self-tests')>()
@@ -76,6 +95,8 @@ describe('PracticePage timed self-test entry', () => {
     vi.mocked(createSelfTest).mockResolvedValue({ id: 'st-9', status: 'prepared' } as SelfTestSession)
     vi.mocked(startSelfTest).mockResolvedValue({ id: 'st-9', status: 'active' } as SelfTestSession)
     vi.mocked(getSelfTest).mockResolvedValue(activeSession)
+    vi.mocked(getTodayReviews).mockResolvedValue(emptyToday)
+    vi.mocked(listStudyThreads).mockResolvedValue({ threads: [], nextCursor: null })
   })
 
   it('creates and starts a document self-test from the ready document row, then opens the panel', async () => {
@@ -100,7 +121,7 @@ describe('PracticePage timed self-test entry', () => {
     expect(await screen.findByText(/自测题目内容/)).toBeInTheDocument()
   })
 
-  it('shows dual-path empty guidance and hides search when no documents exist', async () => {
+  it('shows the material guide and hides search when no documents exist', async () => {
     vi.mocked(getDocuments).mockResolvedValue({
       documents: [],
       total: 0,
@@ -114,7 +135,49 @@ describe('PracticePage timed self-test entry', () => {
 
     expect(await screen.findByTestId('practice-empty-guide')).toBeInTheDocument()
     expect(screen.getByText('从学习资料开始练习')).toBeInTheDocument()
-    expect(screen.getByText('回到「今天」直接提问开始')).toBeInTheDocument()
+    expect(screen.queryByText('回到「今天」直接提问开始')).not.toBeInTheDocument()
     expect(screen.queryByPlaceholderText('按资料搜索作答记录')).not.toBeInTheDocument()
+  })
+
+  it('puts due reviews and recent-thread quizzes on the first screen', async () => {
+    vi.mocked(getTodayReviews).mockResolvedValue({
+      ...emptyToday,
+      items: [
+        { cardId: 'card-1', targetKind: 'unit', learningUnitId: 'lu-1', objectiveVersionId: null, unitTitle: '二分查找边界', dueAt: '2026-12-17T00:00:00Z', coverage: null, materialState: 'current' },
+        { cardId: 'card-2', targetKind: 'unit', learningUnitId: 'lu-2', objectiveVersionId: null, unitTitle: '快速排序分区', dueAt: '2026-12-17T00:00:00Z', coverage: null, materialState: 'current' },
+      ],
+    })
+    vi.mocked(listStudyThreads).mockResolvedValue({
+      threads: [{ id: 'thread-1', title: '注意力缩放', problemStatement: '为什么除以根号 d', nextAction: '做一次巩固测验' } as StudyThreadSummary],
+      nextCursor: null,
+    })
+
+    render(
+      <MemoryRouter initialEntries={['/practice']}>
+        <PracticePage />
+      </MemoryRouter>,
+    )
+
+    const due = await screen.findByTestId('practice-due-reviews')
+    const dueLinks = within(due).getAllByRole('link')
+    expect(dueLinks[0]).toHaveAttribute('href', '/review/due/card-1')
+    expect(dueLinks[0]).toHaveTextContent('连续复习 2 张')
+    expect(dueLinks[1]).toHaveTextContent('快速排序分区')
+
+    const quiz = await screen.findByTestId('practice-quiz-threads')
+    const quizLink = within(quiz).getByRole('link', { name: /注意力缩放/ })
+    expect(quizLink).toHaveAttribute('href', '/threads/thread-1?tab=challenge')
+    expect(quizLink).toHaveTextContent('做测验')
+  })
+
+  it('says plainly when nothing is due instead of hiding the section', async () => {
+    render(
+      <MemoryRouter initialEntries={['/practice']}>
+        <PracticePage />
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByText('今天没有到期复习，可以做一次巩固测验或按资料练习。')).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: '巩固测验' })).toBeInTheDocument()
   })
 })

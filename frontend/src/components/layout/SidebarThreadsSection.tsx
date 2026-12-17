@@ -42,6 +42,11 @@ export type SidebarThreadsSectionProps = {
   collapsed: boolean
   onNavigate?: () => void
   refreshNonce?: number
+  /**
+   * 是否列出不挂在资料章节下的自由提问。资料页另有「自由课题」分组，
+   * 那里的章节树只展示已导入资料的章节结构，不再重复列同一条线程。
+   */
+  showStandalone?: boolean
 }
 
 type ChapterFilter = 'all' | 'due'
@@ -92,6 +97,7 @@ export function SidebarThreadsSection({ collapsed, ...props }: SidebarThreadsSec
 function ThreadsFanout({
   onNavigate,
   refreshNonce = 0,
+  showStandalone = true,
 }: Omit<SidebarThreadsSectionProps, 'collapsed'>) {
   const navigate = useNavigate()
   const location = useLocation()
@@ -229,12 +235,13 @@ function ThreadsFanout({
   )
 
   const standaloneThreads = useMemo(() => {
+    if (!showStandalone) return []
     const mappedUnitIds = new Set<string>()
     for (const c of courses) {
       for (const u of c.units) mappedUnitIds.add(u.id)
     }
     return threads.filter((t) => !t.sourceRef?.learningUnitId || !mappedUnitIds.has(t.sourceRef.learningUnitId))
-  }, [courses, threads])
+  }, [courses, showStandalone, threads])
 
   const hasAnyItem =
     courses.some((c) => c.units.length > 0 || c.sections.length > 0) ||

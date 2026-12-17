@@ -4,7 +4,7 @@
  * 数据走真实 client + transport（`fetch` 用替身），因此查询参数是实际形状。
  * 重点断言：空结果不是错误、请求失败不被伪装成“没有匹配”、短查询明确说明走了子串路径。
  */
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 
 import { NoteSearch } from './NoteSearch'
@@ -205,4 +205,35 @@ it('空白查询回到未搜索状态，不发请求', async () => {
 
   expect(screen.getByTestId('note-search-idle')).toBeInTheDocument()
   expect(calls).toHaveLength(0)
+})
+
+it('输入关键词 200ms 后自动实时搜索，不必按回车，清空后回到初始态 (P2-3)', async () => {
+  vi.useFakeTimers()
+  try {
+    const calls = stubApi(() => ({
+      body: { items: [hit('note-1')], total: 1, limit: 10, offset: 0, mode: 'fts' },
+    }))
+    render(<NoteSearch />)
+
+    fireEvent.change(screen.getByTestId('note-search-input'), { target: { value: '区' } })
+    await vi.advanceTimersByTimeAsync(100)
+    expect(calls).toHaveLength(0)
+
+    fireEvent.change(screen.getByTestId('note-search-input'), { target: { value: QUERY } })
+    await vi.advanceTimersByTimeAsync(199)
+    expect(calls).toHaveLength(0)
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1)
+    })
+    expect(calls).toHaveLength(1)
+    expect(calls[0].url.searchParams.get('q')).toBe(QUERY)
+    expect(screen.getByTestId('note-search-results')).toHaveTextContent(HIT_TITLE)
+
+    fireEvent.change(screen.getByTestId('note-search-input'), { target: { value: '' } })
+    expect(screen.getByTestId('note-search-idle')).toBeInTheDocument()
+    expect(screen.queryByTestId('note-search-results')).toBeNull()
+  } finally {
+    vi.useRealTimers()
+  }
 })

@@ -531,4 +531,38 @@ describe('我的学习：区域、筛选与空态术语', () => {
     expect(mapLink).toHaveAttribute('href', '/analysis/doc-1')
     expect(docBtn.contains(mapLink)).toBe(false)
   })
+
+  it('omits standalone free-topic threads when showStandalone is false (P1-5)', async () => {
+    listStudyThreadsMock.mockResolvedValue({
+      threads: [
+        {
+          id: 'thread-free',
+          title: '独立提问：为什么行列式等于体积缩放',
+          problemStatement: '行列式几何含义',
+          checkpointSummary: null,
+          nextAction: null,
+          revision: 1,
+          sourceRef: null,
+          noteId: null,
+          conversationId: null,
+          reviewSessionId: null,
+          objectiveVersionId: null,
+          createdAt: '2026-01-01T00:00:00Z',
+          updatedAt: '2026-01-01T00:00:00Z',
+          schedule: null,
+        },
+      ],
+      nextCursor: null,
+    })
+
+    render(
+      <MemoryRouter initialEntries={['/materials']}>
+        <SidebarThreadsSection collapsed={false} showStandalone={false} />
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByRole('button', { name: /^(待复查)?第一章 向量空间/ })).toBeInTheDocument()
+    expect(screen.queryByText('自由提问与片段')).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /独立提问：为什么行列式/ })).not.toBeInTheDocument()
+  })
 })

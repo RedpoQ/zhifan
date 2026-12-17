@@ -328,16 +328,21 @@ describe('NotesPage', () => {
 // 认得出的标题，内部 id 只允许出现在 title 属性这类非主视线位置。
 // ---------------------------------------------------------------------------
 describe('NotesPage navigation and titles', () => {
-  it('names the notes that are already open in the workspace instead of showing internal ids', async () => {
+  it('names open workspace notes without duplicating notes already tagged in the list (P2-3)', async () => {
     readyNotes([note({ id: 'note_1', title: '二分查找要点' })], 1)
     workspaceStore.openTab({ kind: 'note', id: 'note_1', revision: 4 })
     workspaceStore.openTab({ kind: 'note', id: 'note_not_loaded', revision: 1 })
 
     renderNotes()
 
+    // 已在主列表显示的 note_1 用行内「已在工作区打开」标示，不再在下方「工作区中已打开」重复展示。
+    const list = await screen.findByTestId('notes-list')
+    expect(list).toHaveTextContent('二分查找要点')
+    expect(list).toHaveTextContent('已在工作区打开')
+
     const open = await screen.findByTestId('notes-open-tabs')
-    expect(open).toHaveTextContent('二分查找要点')
-    // 标题还没加载到时说明「还没加载」，不把 id 摆到主视线里。
+    expect(open).not.toHaveTextContent('二分查找要点')
+    // 标题还没加载到且不在主列表里的标签留在下方，说明「还没加载」，不把 id 摆到主视线里。
     expect(open).toHaveTextContent('标题尚未加载')
     expect(open.textContent ?? '').not.toContain('note_not_loaded')
     // id 只放在 title 属性里（调试/悬停位置）。

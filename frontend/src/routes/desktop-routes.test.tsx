@@ -90,7 +90,9 @@ describe('浏览器：B11 后备路由表不变', () => {
 
     // 命中的是应用路由表里的懒加载页：它的骨架屏文案只出现在 `LazyRoute` 的
     // fallback 里，桌面入口不会渲染它。
-    expect(await screen.findByText('正在加载页面…')).toBeInTheDocument()
+    const fallback = await screen.findByTestId('route-fallback')
+    expect(fallback).toHaveTextContent('正在加载页面…')
+    expect(fallback.querySelectorAll('.motion-safe\\:animate-pulse').length).toBeGreaterThanOrEqual(4)
     expect(screen.queryByTestId('desktop-startup-gate')).toBeNull()
   })
 })

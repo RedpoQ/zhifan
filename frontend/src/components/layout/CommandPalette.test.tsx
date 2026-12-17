@@ -9,6 +9,7 @@ import {
   resetPaletteRecentCache,
   setRecentThreadsForPalette,
 } from '@/lib/chrome/palette-recent-cache'
+import { reportTabTitle, resetTabTitles } from '@/components/workspace-host/tab-titles'
 import { workspaceStore } from '@/lib/workspace/workspace-store'
 
 vi.mock('@/lib/version', () => ({ APP_DISPLAY_VERSION: 'v-test' }))
@@ -34,6 +35,7 @@ beforeEach(() => {
   resetChromeLayout()
   resetRememberedSection()
   resetPaletteRecentCache()
+  resetTabTitles()
   workspaceStore.reset()
 })
 
@@ -104,16 +106,42 @@ describe('CommandPalette', () => {
     expect(screen.getByTestId('current-path')).toHaveTextContent(/^\/coach\/now$/)
   })
 
-  it('uses unified destination names from routes.ts without 学习线程 jargon', () => {
+  it('uses unified destination names from routes.ts without duplicate 资料库 or 学习线程 jargon', () => {
+    renderApp('/')
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
+    const dialog = screen.getByTestId('command-palette')
+    const options = within(dialog).getAllByRole('option')
+    const optionsText = options.map((el) => el.textContent ?? '').join('\n')
+
+    for (const expected of ['今天', '资料', '练习', '笔记', '目标', '学习地图', '工作区', '设置']) {
+      expect(optionsText).toContain(expected)
+    }
+    expect(options.some((el) => el.textContent?.includes('资料库'))).toBe(false)
+    expect(optionsText).not.toMatch(/学习线程|开始新学习 \/ 正在做的事|导入学习资料|设置与模型配置|学习工作区/)
+
+    // 搜索「资料库」仍可定位到唯一的「资料」入口。
+    fireEvent.change(within(dialog).getByLabelText('搜索命令或页面'), { target: { value: '资料库' } })
+    const matched = within(dialog).getAllByRole('option')
+    expect(matched).toHaveLength(1)
+    expect(matched[0]).toHaveTextContent('资料')
+  })
+
+  it('shows real note titles for workspace tabs instead of internal note IDs (P1-7)', () => {
+    const loadedRef = { kind: 'note' as const, id: 'note-121095b', revision: 1 }
+    const pendingRef = { kind: 'note' as const, id: 'note-999999z', revision: 1 }
+    workspaceStore.openTab(loadedRef)
+    workspaceStore.openTab(pendingRef)
+    reportTabTitle(loadedRef, '二分查找边界归纳')
+
     renderApp('/')
     fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
     const dialog = screen.getByTestId('command-palette')
     const optionsText = within(dialog).getAllByRole('option').map((el) => el.textContent ?? '').join('\n')
 
-    for (const expected of ['今天', '资料', '练习', '笔记', '目标', '学习地图', '工作区', '资料库', '设置']) {
-      expect(optionsText).toContain(expected)
-    }
-    expect(optionsText).not.toMatch(/学习线程|开始新学习 \/ 正在做的事|导入学习资料|设置与模型配置|学习工作区/)
+    expect(optionsText).toContain('笔记 · 二分查找边界归纳')
+    expect(optionsText).toContain('标题尚未加载的笔记')
+    expect(optionsText).not.toContain('note-121095b')
+    expect(optionsText).not.toContain('note-999999z')
   })
 
   it('ignores Ctrl/Cmd+K while a modal dialog is open and resumes after it closes', () => {

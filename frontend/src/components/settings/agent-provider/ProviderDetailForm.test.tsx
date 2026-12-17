@@ -361,7 +361,7 @@ describe('ProviderDetailForm 地址变更与启用归属', () => {
       />,
     )
     expect(screen.getByTestId('detail-active-context')).toHaveTextContent(
-      '当前启用：教练、出题与 OpenUI 都走这个服务商',
+      '当前启用：教练、出题与交互演示都走这个服务商',
     )
     // 已经是默认：按钮回到单纯的保存，不重复写一遍选择。
     expect(screen.getByRole('button', { name: '保存配置' })).toBeInTheDocument()

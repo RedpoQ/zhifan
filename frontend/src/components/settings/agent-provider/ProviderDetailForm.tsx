@@ -424,8 +424,8 @@ export function ProviderDetailForm({
               className="text-xs leading-relaxed text-[var(--secondary)]"
             >
               {isActiveProvider
-                ? '当前启用：教练、出题与 OpenUI 都走这个服务商。'
-                : `当前启用的是「${activeProviderName ?? '另一个服务商'}」：教练、出题与 OpenUI 走它。点左下方「启用并保存」会把默认服务商改成这个。`}
+                ? '当前启用：教练、出题与交互演示都走这个服务商。'
+                : `当前启用的是「${activeProviderName ?? '另一个服务商'}」：教练、出题与交互演示走它。点左下方「启用并保存」会把默认服务商改成这个。`}
             </p>
           ) : null}
           {provider && !isActiveProvider ? (

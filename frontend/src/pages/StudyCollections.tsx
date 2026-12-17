@@ -17,16 +17,24 @@ import {
   startSelfTest,
 } from '@/lib/clients/self-tests'
 import { listStudyThreads } from '@/lib/clients/study-threads'
-import { GOALS_PATH, UPLOAD_PATH, goalDetailPath, studyThreadPath } from '@/lib/routes'
+import { getTodayReviews } from '@/lib/clients/release'
+import {
+  GOALS_PATH,
+  UPLOAD_PATH,
+  dueReviewPath,
+  goalDetailPath,
+  studyThreadPath,
+  studyThreadQuizPath,
+} from '@/lib/routes'
 import { getFileTypeLabel } from '@/lib/utils'
 
 const GROUP = `${SURFACE_GROUP} divide-y divide-[var(--border-soft)] overflow-hidden`
 const MORE = 'inline-flex min-h-8 items-center gap-1 rounded-control px-2 text-xs font-medium text-[var(--secondary)] hover:bg-[var(--state-hover)]'
 
-function CollectionRow({ to, title, detail, action }: {
-  to: string; title: string; detail?: string | null; action?: string
+function CollectionRow({ to, title, detail, action, state }: {
+  to: string; title: string; detail?: string | null; action?: string; state?: unknown
 }) {
-  return <Link to={to} className="flex min-h-12 items-center gap-3 px-4 py-3 text-sm hover:bg-[var(--state-hover)] focus-visible:outline-offset-[-2px]">
+  return <Link to={to} state={state} className="flex min-h-12 items-center gap-3 px-4 py-3 text-sm hover:bg-[var(--state-hover)] focus-visible:outline-offset-[-2px]">
     <span className="min-w-0 flex-1 space-y-1">
       <span className="block truncate font-medium">{title}</span>
       {detail && <span className="block truncate text-detail text-[var(--muted)]">{detail}</span>}
@@ -80,6 +88,11 @@ function Empty({ query, children }: { query: string; children: ReactNode }) {
 
 function loadTopics() { return listStudyThreads({ limit: 40 }) }
 
+/** 练习页首屏只预览几条：完整队列仍在「今天」与到期复习页。 */
+const PRACTICE_PREVIEW_LIMIT = 5
+function loadDueReviews() { return getTodayReviews({ limit: PRACTICE_PREVIEW_LIMIT }) }
+function loadQuizThreads() { return listStudyThreads({ limit: PRACTICE_PREVIEW_LIMIT }) }
+
 export function MaterialsPage() {
   const [query, setQuery] = useState('')
   const [importOpen, setImportOpen] = useState(false)
@@ -105,7 +118,7 @@ export function MaterialsPage() {
       }}
     </Collection>
     {treeOpen && <div className={`${SURFACE_GROUP} px-4 pb-4`}>
-      <SidebarThreadsSection collapsed={false} refreshNonce={refresh} />
+      <SidebarThreadsSection collapsed={false} refreshNonce={refresh} showStandalone={false} />
     </div>}
     <Collection title="自由课题" load={loadTopics} actions={<Link to="/threads" className={MORE}>全部记录</Link>}>
       {({ threads }) => {
@@ -183,6 +196,25 @@ export function PracticePage() {
     <PageHeader title="练习" />
     {createError && <p role="alert" className="text-sm text-[var(--error-text)]">{createError}</p>}
     {selfTestId && <TimedSelfTestPanel key={selfTestId} selfTestId={selfTestId} onClose={closeSelfTest} />}
+    <Collection title="今日到期复习" load={loadDueReviews}>
+      {({ items, deferredReason }) => {
+        const reviewStart = { reviewProgress: { current: 1, total: items.length } }
+        return <div className="space-y-2" data-testid="practice-due-reviews">
+          {items.length ? <div className={GROUP}>
+            {items.map((item, index) => <CollectionRow key={item.cardId} to={dueReviewPath(item.cardId)} state={reviewStart}
+              title={item.unitTitle} detail="到期复查：先凭记忆回答，再核对要点"
+              action={index === 0 ? (items.length > 1 ? `连续复习 ${items.length} 张` : '开始复习') : undefined} />)}
+          </div> : <Empty query="">今天没有到期复习，可以做一次巩固测验或按资料练习。</Empty>}
+          {deferredReason === 'daily_limit' && <p className="px-1 text-detail text-[var(--muted)]">受每日复习上限限制，部分项目已延后。</p>}
+        </div>
+      }}
+    </Collection>
+    <Collection title="巩固测验" load={loadQuizThreads} actions={<Link to="/threads" className={MORE}>全部记录</Link>}>
+      {({ threads }) => threads.length ? <div className={GROUP} data-testid="practice-quiz-threads">
+        {threads.map((t) => <CollectionRow key={t.id} to={studyThreadQuizPath(t.id)} title={t.title || t.problemStatement}
+          detail={t.nextAction || t.checkpointSummary} action="做测验" />)}
+      </div> : <Empty query="">在「今天」输入问题开始学习后，这里会出现对应的巩固测验。</Empty>}
+    </Collection>
     <Collection
       title="按资料练习"
       load={getDocuments}
@@ -202,7 +234,7 @@ export function PracticePage() {
           {ready.length ? <div className={GROUP}>{ready.map((doc) => (
             <div key={doc.id} className="flex min-h-14 flex-wrap items-center gap-2 px-4 py-3">
               <Link to={'/study/' + encodeURIComponent(doc.id)} className="min-w-[10rem] flex-1 truncate text-sm font-medium hover:underline">{doc.title || doc.fileName}</Link>
-              <div className="flex flex-wrap items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   className={`${MORE} border border-[var(--border-soft)]`}
@@ -234,11 +266,6 @@ export function PracticePage() {
                 to="/materials"
                 title="从学习资料开始练习"
                 detail="导入 PDF、Markdown 或文档后，可进行章节练习、闭卷回忆和定时自测"
-              />
-              <CollectionRow
-                to="/"
-                title="回到「今天」直接提问开始"
-                detail="无需先上传资料，在学习线程里也能直接进行独立检验与复查排期"
               />
             </div>
           )}

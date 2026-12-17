@@ -4,7 +4,6 @@ import {
   Bot,
   Clock,
   FileText,
-  FolderUp,
   LayoutDashboard,
   Map,
   NotebookPen,
@@ -38,7 +37,6 @@ import {
   GOALS_PATH,
   MATERIALS_PATH,
   PRACTICE_PATH,
-  UPLOAD_PATH,
   WORKSPACE_PATH,
   isSettingsPath,
   navLabelForId,
@@ -46,6 +44,8 @@ import {
   studyThreadPath,
 } from '@/lib/routes'
 import { useRecentThreadsForPalette } from '@/lib/chrome/palette-recent-cache'
+import { NOTE_TITLE_PENDING } from '@/components/workspace-host/TabStrip'
+import { tabTitleFor, useTabTitlesVersion } from '@/components/workspace-host/tab-titles'
 import { contentKindLabel, isUnresolvedContent } from '@/lib/workspace/content-ref'
 import { useWorkspaceState, workspaceStore } from '@/lib/workspace/workspace-store'
 import { useSlidingIndicator } from '@/lib/use-sliding-indicator'
@@ -113,6 +113,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
   const { agentOpen, sidebarCollapsed } = useChromeLayout()
   const activeTheme = useThemePreference()
   const workspace = useWorkspaceState(workspaceStore)
+  const tabTitlesVersion = useTabTitlesVersion()
   const recentThreads = useRecentThreadsForPalette()
   const [query, setQuery] = useState('')
   const [activeIndex, setActiveIndex] = useState(0)
@@ -134,6 +135,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
   }, [])
 
   const items = useMemo<CommandItem[]>(() => {
+    void tabTitlesVersion
     const go = (to: string) => () => {
       navigate(to)
       onClose()
@@ -151,8 +153,14 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
         run: go('/'),
       },
       {
-        id: 'nav-materials', group: '导航', title: navLabelForId('materials'),
-        keywords: 'materials ziliao 章节 计划', icon: BookOpen, navigates: true, run: go(MATERIALS_PATH),
+        id: 'nav-materials',
+        group: '导航',
+        title: navLabelForId('materials'),
+        subtitle: '导入与管理资料、章节与学习计划',
+        keywords: 'materials ziliao upload pdf markdown docx pptx 章节 计划 上传 资料库 导入',
+        icon: BookOpen,
+        navigates: true,
+        run: go(MATERIALS_PATH),
       },
       {
         id: 'nav-practice', group: '导航', title: navLabelForId('practice'),
@@ -209,16 +217,6 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
         run: go(WORKSPACE_PATH),
       },
       {
-        id: 'nav-upload',
-        group: '导航',
-        title: pageTitleForPath(UPLOAD_PATH),
-        subtitle: '导入与管理 PDF / DOCX / Markdown / PPTX 资料',
-        keywords: 'upload ziliao pdf markdown docx pptx 上传 资料库',
-        icon: FolderUp,
-        navigates: true,
-        run: go(UPLOAD_PATH),
-      },
-      {
         id: 'nav-settings',
         group: '导航',
         title: navLabelForId('settings'),
@@ -234,13 +232,19 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
     const openTabItems: CommandItem[] = Object.values(workspace.layout.panes).flatMap((pane) =>
       pane.tabs.map((tab) => {
         const label = contentKindLabel(tab.content.kind)
+        const knownTitle = tabTitleFor(tab.content)
+        const displayTitle = knownTitle
+          ? `${label} · ${knownTitle}`
+          : tab.content.kind === 'note'
+            ? NOTE_TITLE_PENDING
+            : label
         const idHint = !isUnresolvedContent(tab.content) && 'id' in tab.content ? tab.content.id : ''
         return {
           id: `tab-${tab.tabId}`,
           group: '工作区标签',
-          title: `${label}${idHint ? ` · ${idHint.slice(0, 12)}` : ''}`,
+          title: displayTitle,
           subtitle: '切换到工作区中的该标签',
-          keywords: `${label} ${idHint} tab`,
+          keywords: `${label} ${knownTitle ?? ''} ${idHint} tab`,
           icon: FileText,
           navigates: true,
           run: () => {
@@ -321,7 +325,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
     }))
 
     return [...openTabItems, ...recentThreadItems, ...navItems, ...actionItems]
-  }, [activeTheme, agentOpen, navigate, onClose, recentThreads, settingsMode, sidebarCollapsed, workspace.layout.panes])
+  }, [activeTheme, agentOpen, navigate, onClose, recentThreads, settingsMode, sidebarCollapsed, tabTitlesVersion, workspace.layout.panes])
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -507,7 +511,7 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
 
         <div className="flex items-center justify-between border-t border-[var(--border)] bg-[var(--surface-soft)] px-4 py-2 text-xs text-[var(--secondary)]">
           <span>↑↓ 选择 · Enter 确认 · Esc 关闭</span>
-          <kbd className="rounded-control border border-[var(--border)] bg-[var(--panel-bg)] px-2 py-0.5 text-xs text-[var(--secondary)]">
+          <kbd className="rounded-control border border-[var(--border)] bg-[var(--panel-bg)] px-2 py-1 text-xs text-[var(--secondary)]">
             {commandPaletteShortcutLabel()}
           </kbd>
         </div>

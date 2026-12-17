@@ -66,7 +66,7 @@ function ThemeCards() {
                 }
               >
                 <span
-                  className="block min-h-12 rounded-t-[6px] px-2.5 pt-1"
+                  className="block min-h-12 rounded-t-[6px] px-2 pt-1"
                   style={
                     option.id === 'system'
                       ? { background: 'linear-gradient(90deg, #FFFFFF 50%, #1E242E 50%)', color: option.swatches.accent }
@@ -89,8 +89,6 @@ function ThemeCards() {
     </div>
   )
 }
-
-const NOT_AVAILABLE = <span className="text-detail text-[var(--secondary)]">尚未提供</span>
 
 const SHORTCUTS = [
   ['查找与跳转', 'K'],
@@ -127,9 +125,6 @@ export function GeneralSettings() {
               </label>
             ))}
           </div>} />
-        <SettingsRow label="启动时回到上次位置"
-          description="从「今天」打开；可由最近学习回到原来的任务。"
-          action={<span className="text-detail text-[var(--secondary)]">从「今天」开始</span>} />
         <SettingsRow label="教练面板"
           description="设置工作台的教练面板开合，保存在本机。"
           action={<div role="radiogroup" aria-label="教练面板" className={CHOICES}>
@@ -154,12 +149,6 @@ export function GeneralSettings() {
         ) : null}
       </SettingsGroup>
 
-      <SettingsGroup title="学习偏好">
-        <SettingsRow label="专注计时" description="当前版本不包含专注计时。" action={NOT_AVAILABLE} />
-        <SettingsRow label="提醒整理长对话" description="当前版本不会主动提示整理对话。"
-          action={NOT_AVAILABLE} />
-      </SettingsGroup>
-
       <SettingsGroup title="快捷键">
         <dl className="divide-y divide-[var(--border-soft)]">
           {SHORTCUTS.map(([label, key]) => (
@@ -169,17 +158,6 @@ export function GeneralSettings() {
             </div>
           ))}
         </dl>
-      </SettingsGroup>
-
-      <SettingsGroup title="语言">
-        <SettingsRow
-          label="界面语言"
-          action={
-            <p data-testid="interface-language" className="text-detail text-[var(--secondary)]">
-              简体中文（当前版本唯一语言）
-            </p>
-          }
-        />
       </SettingsGroup>
     </section>
   )
