@@ -30,6 +30,7 @@ import pytest
 from app.services import (
     artifact_service,
     fsrs_card_service,
+    study_thread_due_review,
     study_thread_service,
 )
 from app.services.agent.action_dispatcher import WriteCommand
@@ -379,6 +380,17 @@ def test_a_locked_review_history_read_fails_instead_of_faking_a_null_question(
             str(harness.thread["id"]),
             db_path=db_path,
             now="2999-01-01T00:00:00+00:00",
+        )
+
+
+def test_a_missing_fsrs_cards_column_fails_instead_of_returning_an_empty_queue() -> None:
+    class _MissingColumnConnection:
+        def execute(self, *_args, **_kwargs):
+            raise sqlite3.OperationalError("no such column: due_at")
+
+    with pytest.raises(sqlite3.OperationalError, match="no such column: due_at"):
+        study_thread_due_review.due_review_batch(
+            _MissingColumnConnection(), ["unit-518"]
         )
 
 

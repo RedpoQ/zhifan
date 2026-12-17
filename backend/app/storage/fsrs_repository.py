@@ -183,8 +183,9 @@ def latest_attempt_question_ids(
 
     A card schedules a review target, not one question, so this names the question
     whose judged Attempt last moved the card. A card with no rated Attempt is
-    absent from the answer, never invented or reported as an error, and a snapshot
-    without the Attempt link stays readable.
+    absent from the answer, never invented or reported as an error. Errors are
+    not swallowed here: a pre-0577 snapshot without ``attempt_id`` raises the
+    sqlite error, and the caller that reads snapshots decides its fallback.
     """
     ids = sorted({str(card_id) for card_id in card_ids if card_id})
     if not ids:

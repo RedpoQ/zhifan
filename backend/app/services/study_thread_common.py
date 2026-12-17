@@ -48,18 +48,8 @@ def now_iso() -> str:
 
 
 def is_migration_gap(exc: sqlite3.Error) -> bool:
-    """Schema older than this code, or a database never migrated at all.
-
-    A missing table, a missing column (an additive step such as 0577 not yet run)
-    or an unopened file is a migration gap. Anything else - a lock, a corrupt
-    file - stays a real ``sqlite3`` error.
-    """
     text = str(exc).lower()
-    return (
-        "no such table" in text
-        or "no such column" in text
-        or "unable to open database file" in text
-    )
+    return "no such table" in text or "unable to open database file" in text
 
 
 @contextmanager

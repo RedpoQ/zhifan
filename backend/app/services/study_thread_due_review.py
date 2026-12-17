@@ -17,6 +17,16 @@ from app.services.study_thread_common import (
 from app.storage import fsrs_repository
 
 
+def _is_missing_attempt_link(exc: sqlite3.OperationalError) -> bool:
+    """Only the pre-0577 snapshot shape: ``fsrs_review_history`` lacks ``attempt_id``.
+
+    That one additive column arrived in 0577. Any other missing column is a real
+    error, not evidence that no Attempt rated the card.
+    """
+    text = str(exc).lower()
+    return "no such column" in text and "attempt_id" in text
+
+
 def _pack_question_id_from_card(card_id: object) -> str | None:
     """Read-only compatibility for card ids a pre-#577 build wrote.
 
@@ -76,7 +86,7 @@ def due_review_batch(
             conn, (str(row["id"]) for row in rows)
         )
     except sqlite3.OperationalError as exc:
-        if not is_migration_gap(exc):
+        if not _is_missing_attempt_link(exc):
             raise
         practice_question_ids = {}
     for row in rows:
