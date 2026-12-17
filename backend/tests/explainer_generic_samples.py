@@ -165,3 +165,221 @@ MODEL_RESPONSES = (
 )
 
 SAMPLE_SCENES = (_DNS_SCENE, _BINARY_SEARCH_SCENE, _RELATION_SCENE)
+
+_SUPPLY_DEMAND_SCENE = {
+    "kind": "relation",
+    "variables": [
+        {
+            "id": "a",
+            "label": "需求强度",
+            "min": 6,
+            "max": 14,
+            "step": 0.5,
+            "value": 10,
+        },
+        {
+            "id": "c",
+            "label": "供给成本",
+            "min": 0,
+            "max": 6,
+            "step": 0.5,
+            "value": 2,
+        },
+    ],
+    "plot": {
+        "xVariable": "p",
+        "xLabel": "价格 P",
+        "yLabel": "数量 Q",
+        "expression": "a - p",
+        "id": "main",
+        "label": "需求",
+    },
+    "series": [{"id": "supply", "label": "供给", "expression": "c + p"}],
+    "keypoints": [{"id": "eq", "label": "均衡点", "curves": ["main", "supply"]}],
+    "readouts": [
+        {"id": "demand0", "label": "需求截距", "expression": "a"},
+    ],
+    "domain": {"xMin": 0, "xMax": 14, "yMin": 0, "yMax": 14},
+}
+
+_VECTOR_SCENE = {
+    "kind": "vector",
+    "variables": [
+        {
+            "id": "vx",
+            "label": "x 分量",
+            "min": -5,
+            "max": 5,
+            "step": 0.5,
+            "value": 3,
+        },
+        {
+            "id": "vy",
+            "label": "y 分量",
+            "min": -5,
+            "max": 5,
+            "step": 0.5,
+            "value": 4,
+        },
+    ],
+    "vector": {"xVariable": "vx", "yVariable": "vy", "angleUnit": "deg"},
+    "domain": {"xMin": -6, "xMax": 6, "yMin": -6, "yMax": 6},
+}
+
+_PROCESS_MODES_SCENE = {
+    "kind": "process",
+    "entities": [
+        {"id": "left", "name": "users 左表"},
+        {"id": "right", "name": "orders 右表"},
+        {"id": "out", "name": "结果集"},
+    ],
+    "modes": [
+        {
+            "label": "INNER JOIN",
+            "steps": [
+                {
+                    "from": "left",
+                    "to": "right",
+                    "label": "按 user_id 匹配",
+                    "note": "只保留匹配上的行",
+                },
+                {
+                    "from": "right",
+                    "to": "out",
+                    "label": "输出匹配行",
+                    "note": "Alice 与 Bob 各匹配一单",
+                },
+            ],
+            "states": [{"after": 2, "values": {"out": "2 行"}}],
+        },
+        {
+            "label": "LEFT JOIN",
+            "steps": [
+                {
+                    "from": "left",
+                    "to": "right",
+                    "label": "按 user_id 匹配",
+                    "note": "保留左表全部行",
+                },
+                {
+                    "from": "right",
+                    "to": "out",
+                    "label": "补 NULL 输出",
+                    "note": "Carol 没有订单",
+                },
+            ],
+            "states": [{"after": 1, "values": {"left": "保留 3 行"}}],
+        },
+        {
+            "label": "RIGHT JOIN",
+            "steps": [
+                {
+                    "from": "right",
+                    "to": "left",
+                    "label": "按 user_id 匹配",
+                    "note": "保留右表全部行",
+                },
+                {
+                    "from": "left",
+                    "to": "out",
+                    "label": "补 NULL 输出",
+                    "note": "孤立订单也保留",
+                },
+            ],
+            "states": [{"after": 2, "values": {"out": "3 行"}}],
+        },
+    ],
+}
+
+_QUICKSORT_TRACE_SCENE = {
+    "kind": "trace",
+    "elements": [{"label": str(value)} for value in (4, 2, 7, 1)],
+    "pointers": [
+        {"id": "i", "label": "i"},
+        {"id": "j", "label": "j"},
+    ],
+    "steps": [
+        {
+            "label": "初始化",
+            "note": "基准 4，i=0，j=3",
+            "pointers": {"i": 0, "j": 3},
+            "interval": [0, 3],
+            "highlight": [0],
+            "array": ["4", "2", "7", "1"],
+        },
+        {
+            "label": "右指针找到 1",
+            "note": "1 < 4，交换 i 与 j",
+            "pointers": {"i": 0, "j": 3},
+            "interval": [0, 3],
+            "highlight": [3],
+            "swap": [0, 3],
+        },
+        {
+            "label": "交换完成",
+            "note": "数组变为 1,2,7,4，i 右移",
+            "pointers": {"i": 1, "j": 3},
+            "interval": [1, 3],
+            "highlight": [1],
+            "array": ["1", "2", "7", "4"],
+        },
+        {
+            "label": "基准归位",
+            "note": "数组变为 1,2,4,7",
+            "pointers": {"i": 2, "j": 2},
+            "interval": [2, 3],
+            "highlight": [2],
+            "swap": [2, 3],
+        },
+    ],
+}
+
+SUPPLY_DEMAND_MODEL_RESPONSE = json.dumps(
+    {
+        "title": "供需均衡",
+        "summaryMarkdown": "## 供需均衡\n\n拖动需求强度，观察需求曲线与均衡点移动。",
+        "scene": _SUPPLY_DEMAND_SCENE,
+    },
+    ensure_ascii=False,
+)
+
+VECTOR_MODEL_RESPONSE = json.dumps(
+    {
+        "title": "平面向量",
+        "summaryMarkdown": "## 平面向量\n\n拖动两个分量滑块，观察箭头、模长与夹角。",
+        "scene": _VECTOR_SCENE,
+    },
+    ensure_ascii=False,
+)
+
+PROCESS_MODES_MODEL_RESPONSE = json.dumps(
+    {
+        "title": "SQL JOIN 模式",
+        "summaryMarkdown": "## SQL JOIN\n\n切换 INNER/LEFT/RIGHT JOIN 查看保留行的差异。",
+        "scene": _PROCESS_MODES_SCENE,
+    },
+    ensure_ascii=False,
+)
+
+TRACE_ARRAY_MODEL_RESPONSE = json.dumps(
+    {
+        "title": "快速排序分区",
+        "summaryMarkdown": "## 快速排序\n\n每一步真实交换数组元素并移动指针。",
+        "scene": _QUICKSORT_TRACE_SCENE,
+    },
+    ensure_ascii=False,
+)
+
+EXTENDED_MODEL_RESPONSES = (
+    SUPPLY_DEMAND_MODEL_RESPONSE,
+    VECTOR_MODEL_RESPONSE,
+    PROCESS_MODES_MODEL_RESPONSE,
+    TRACE_ARRAY_MODEL_RESPONSE,
+)
+
+EXTENDED_SAMPLE_SCENES = (
+    _SUPPLY_DEMAND_SCENE,
+    _VECTOR_SCENE,
+    _PROCESS_MODES_SCENE,
+    _QUICKSORT_TRACE_SCENE,
+)
