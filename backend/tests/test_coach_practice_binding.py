@@ -438,6 +438,34 @@ def test_a_pre_0577_snapshot_without_the_attempt_column_stays_readable(
     assert bundle["dueItems"][0]["practiceQuestionId"] is None
 
 
+def test_a_missing_review_history_table_stays_readable(
+    harness: Harness, db_path: Path, tmp_path: Path
+) -> None:
+    artifact = harness.create_card(_practice_payload())
+    harness.submit(artifact, {"kind": "choice", "selectedOptionKeys": ["B"]})
+
+    snapshot = tmp_path / "no-review-history.sqlite3"
+    with sqlite3.connect(db_path) as source, sqlite3.connect(snapshot) as target:
+        source.backup(target)
+        target.execute("DROP TABLE fsrs_review_history;")
+        target.commit()
+        tables = {
+            row[0]
+            for row in target.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table';"
+            )
+        }
+    assert "fsrs_review_history" not in tables
+
+    bundle = study_thread_service.get_thread_bundle(
+        str(harness.thread["id"]),
+        db_path=snapshot,
+        now="2999-01-01T00:00:00+00:00",
+    )
+    assert bundle["dueReviewCount"] == 1
+    assert bundle["dueItems"][0]["practiceQuestionId"] is None
+
+
 def test_latest_attempt_question_ids_keeps_the_newest_rating() -> None:
     conn = sqlite3.connect(":memory:")
     conn.row_factory = sqlite3.Row

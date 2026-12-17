@@ -86,7 +86,7 @@ def due_review_batch(
             conn, (str(row["id"]) for row in rows)
         )
     except sqlite3.OperationalError as exc:
-        if not _is_missing_attempt_link(exc):
+        if not (_is_missing_attempt_link(exc) or is_migration_gap(exc)):
             raise
         practice_question_ids = {}
     for row in rows:
