@@ -113,24 +113,19 @@ EXECUTABLE_SCRIPT = """(function () {
     return Boolean(target.isContentEditable);
   }
 
-  function emitSnapshot(values) {
+  function emitSnapshot(values, requestId) {
     var markdown = fill(data.snapshotTemplate, values);
-    var snapshot = {
-      step: values.step,
-      total: values.total,
-      label: values.label,
-      text: values.text,
-      page: values.page,
-      markdown: markdown
-    };
+    var snapshot = { step: values.step, total: values.total, label: values.label,
+      text: values.text, page: values.page, markdown: markdown };
+    if (typeof requestId === "string") {
+      window.parent.postMessage({ type: "zhifan:explainer:snapshot",
+        summary: markdown, snapshot: snapshot, requestId: requestId }, "*");
+      return;
+    }
     window.parent.postMessage(
-      { type: "zhifan:explainer-snapshot", snapshot: snapshot },
-      "*"
-    );
-    window.parent.postMessage(
-      { type: "zhifan:explainer:snapshot", summary: markdown, snapshot: snapshot },
-      "*"
-    );
+      { type: "zhifan:explainer-snapshot", snapshot: snapshot }, "*");
+    window.parent.postMessage({ type: "zhifan:explainer:snapshot",
+      summary: markdown, snapshot: snapshot }, "*");
   }
 
   var currentSnapshot = function () { return null; };
@@ -491,6 +486,15 @@ EXECUTABLE_SCRIPT = """(function () {
   document.getElementById("snapshot").addEventListener("click", function () {
     var values = currentSnapshot();
     if (values) { emitSnapshot(values); }
+  });
+
+  window.addEventListener("message", function (event) {
+    var message = event ? event.data : null;
+    if (!message || message.type !== "zhifan:explainer:request-snapshot") { return; }
+    if (typeof message.requestId !== "string" || !message.requestId) { return; }
+    if (event.source !== window.parent) { return; }
+    var values = currentSnapshot();
+    if (values) { emitSnapshot(values, message.requestId); }
   });
 
   window.addEventListener("load", reportHeight);

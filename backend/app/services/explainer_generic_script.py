@@ -1,19 +1,14 @@
 """The frozen runtime of the generic interactive explainer (#132).
 
-Every byte of browser JavaScript the generic iframe runs is this constant. It
-reads the declarative ``explainer-data`` JSON node and draws whichever generic
-visualization the node declares: ``process`` moves a sequence diagram one message
-at a time, ``trace`` moves algorithm pointers over an array, ``relation``
-recomputes a curve and readouts from sliders. It never writes markup, never
-loads a resource and never executes an expression supplied as code.
-
-The ``generic formula`` sentinel block is the browser twin of
-:mod:`app.services.explainer_generic_formula`: the parity test extracts it
-verbatim and runs it under Node against the Python owner, so the first paint
-(rendered in Python) and every later frame (evaluated here) cannot disagree.
-The parent-window channels are the same three the legacy frozen script uses.
-A desktop build still needs one ``script-src`` hash for this constant and one
-``style-src`` hash for the generic style block.
+Every byte of browser JavaScript the generic iframe runs is this constant: it
+reads the declarative ``explainer-data`` JSON node and draws the declared
+``process`` / ``trace`` / ``relation`` visualization without writing markup,
+loading resources or executing expressions supplied as code. The
+``generic formula`` block is the Node-parity twin of
+:mod:`app.services.explainer_generic_formula`. Parent channels are the legacy
+three plus the inbound ``zhifan:explainer:request-snapshot`` request (the reply
+carries the caller's ``requestId``). A desktop build needs one ``script-src``
+hash for this constant and one ``style-src`` hash for the generic style block.
 """
 from __future__ import annotations
 
@@ -427,24 +422,19 @@ GENERIC_EXECUTABLE_SCRIPT = """(function () {
     };
   }
 
-  function emitSnapshot(values) {
+  function emitSnapshot(values, requestId) {
     var markdown = fill(data.snapshotTemplate, values);
-    var snapshot = {
-      step: values.step,
-      total: values.total,
-      label: values.label,
-      text: values.text,
-      page: values.page,
-      markdown: markdown
-    };
+    var snapshot = { step: values.step, total: values.total, label: values.label,
+      text: values.text, page: values.page, markdown: markdown };
+    if (typeof requestId === "string") {
+      window.parent.postMessage({ type: "zhifan:explainer:snapshot",
+        summary: markdown, snapshot: snapshot, requestId: requestId }, "*");
+      return;
+    }
     window.parent.postMessage(
-      { type: "zhifan:explainer-snapshot", snapshot: snapshot },
-      "*"
-    );
-    window.parent.postMessage(
-      { type: "zhifan:explainer:snapshot", summary: markdown, snapshot: snapshot },
-      "*"
-    );
+      { type: "zhifan:explainer-snapshot", snapshot: snapshot }, "*");
+    window.parent.postMessage({ type: "zhifan:explainer:snapshot",
+      summary: markdown, snapshot: snapshot }, "*");
   }
 
   var currentSnapshot = function () { return null; };
@@ -783,6 +773,15 @@ GENERIC_EXECUTABLE_SCRIPT = """(function () {
       if (values) { emitSnapshot(values); }
     });
   }
+
+  window.addEventListener("message", function (event) {
+    var message = event ? event.data : null;
+    if (!message || message.type !== "zhifan:explainer:request-snapshot") { return; }
+    if (typeof message.requestId !== "string" || !message.requestId) { return; }
+    if (event.source !== window.parent) { return; }
+    var values = currentSnapshot();
+    if (values) { emitSnapshot(values, message.requestId); }
+  });
 
   window.addEventListener("load", reportHeight);
   window.addEventListener("resize", reportHeight);

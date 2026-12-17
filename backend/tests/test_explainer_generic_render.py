@@ -329,6 +329,15 @@ const context = {
 };
 vm.createContext(context);
 vm.runInContext(payload.script, context);
+for (const item of payload.inbound || []) {
+  const event = {
+    data: item.data,
+    source: item.source === "other" ? { postMessage() {} } : window.parent
+  };
+  for (const handler of windowListeners["message"] || []) {
+    handler.call(window, event);
+  }
+}
 function snapshot(ids) {
   const out = {};
   for (const id of ids) {
@@ -377,6 +386,7 @@ def _run_runtime(
     capture_after: list[str],
     interactions: list[dict],
     script: str = GENERIC_EXECUTABLE_SCRIPT,
+    inbound: list[dict] | None = None,
 ) -> dict:
     node = shutil.which("node")
     if node is None:
@@ -385,6 +395,7 @@ def _run_runtime(
     payload["capture"] = capture
     payload["captureAfter"] = capture_after
     payload["interactions"] = interactions
+    payload["inbound"] = inbound or []
     result = subprocess.run(
         [node, "-e", _RUNTIME_HARNESS],
         input=json.dumps(payload),
@@ -425,6 +436,41 @@ def test_process_runtime_moves_slider_and_emits_snapshot() -> None:
         if entry["message"]["type"] == "zhifan:explainer:snapshot"
     ]
     assert "DNS 解析过程" in snapshot_messages[0]["summary"]
+
+
+def test_generic_runtime_replies_to_parent_snapshot_requests_with_request_id() -> None:
+    process_html = _documents()[0]["html"]
+    page = _run_runtime(
+        process_html,
+        capture=[],
+        capture_after=[],
+        interactions=[],
+        inbound=[
+            {"data": {"type": "zhifan:explainer:request-snapshot", "requestId": "req-1"}},
+            {"data": {"type": "zhifan:explainer:request-snapshot", "requestId": ""}},
+            {
+                "data": {"type": "zhifan:explainer:request-snapshot"},
+                "source": "other",
+            },
+            {"data": {"type": "zhifan:explainer:request-snapshot", "requestId": 7}},
+            {"data": {"type": "zhifan:other", "requestId": "req-x"}},
+        ],
+    )
+    replies = [
+        entry["message"]
+        for entry in page["messages"]
+        if entry["message"].get("requestId") is not None
+    ]
+    assert len(replies) == 1
+    reply = replies[0]
+    assert reply["type"] == "zhifan:explainer:snapshot"
+    assert reply["requestId"] == "req-1"
+    assert "DNS 解析过程" in reply["summary"]
+    assert reply["snapshot"]["markdown"] == reply["summary"]
+    types = _message_types(page)
+    assert types.count("zhifan:explainer-snapshot") == 1
+    assert types.count("zhifan:explainer:snapshot") == 2
+    assert types.count("zhifan:explainer-height") == 1
 
 
 def test_trace_runtime_moves_pointers_interval_and_highlight() -> None:
@@ -507,6 +553,7 @@ def test_generic_runtime_touches_only_parent_messages() -> None:
     assert message_types <= {
         "zhifan:explainer-snapshot",
         "zhifan:explainer:snapshot",
+        "zhifan:explainer:request-snapshot",
         "zhifan:explainer-height",
     }
 
@@ -599,6 +646,12 @@ def test_process_uses_generic_wording_panel_first_compact_and_short_svg_labels()
     assert page["after"]["step-label"]["text"] == "1 / 10"
     assert "disabled" not in page["after"]["step-prev"]["attributes"]
     assert "disabled" not in page["after"]["step-next"]["attributes"]
+
+
+def test_process_initial_state_copy_matches_between_python_template_and_script() -> None:
+    from app.services import explainer_generic_templates as templates
+
+    assert f'"{templates._PROCESS_INITIAL_TEXT}"' in GENERIC_EXECUTABLE_SCRIPT
 
 
 def test_process_controls_keyboard_and_reset_work_without_hijacking_inputs() -> None:

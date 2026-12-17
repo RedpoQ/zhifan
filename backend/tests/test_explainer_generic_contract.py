@@ -370,6 +370,7 @@ def test_generic_script_contains_no_dynamic_code_execution_or_network_tokens() -
     for message_type in (
         "zhifan:explainer-snapshot",
         "zhifan:explainer:snapshot",
+        "zhifan:explainer:request-snapshot",
         "zhifan:explainer-height",
     ):
         assert message_type in script
@@ -608,6 +609,26 @@ def test_relation_slider_bounds_align_to_step_grid_so_initial_value_never_drifts
     assert parsed["plot"]["yLabel"] == "位移 y"
     assert variable["unit"] == "rad"
     assert parsed["readouts"][0]["unit"] == "rad"
+
+
+def test_relation_slider_bounds_align_max_when_value_is_on_the_low_grid() -> None:
+    scene = {
+        "variables": [
+            {"id": "p", "label": "相位", "min": 0, "max": 1, "step": 0.3, "value": 0.6}
+        ],
+        "plot": {
+            "xVariable": "t",
+            "expression": "sin(t + p)",
+        },
+        "readouts": [{"id": "phi", "label": "初相", "expression": "p"}],
+        "domain": {"xMin": -6, "xMax": 6, "yMin": -2, "yMax": 2},
+    }
+    variable = parse_generic_scene("relation", scene)["variables"][0]
+    assert variable["min"] == 0
+    assert variable["max"] == 0.9
+    steps = (variable["max"] - variable["value"]) / variable["step"]
+    assert abs(steps - round(steps)) < 1e-9
+    assert 0 <= variable["value"] <= variable["max"] <= 1
 
 
 def test_relation_optional_labels_and_units_are_validated() -> None:

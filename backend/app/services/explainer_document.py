@@ -19,8 +19,8 @@ tests assert that the obvious dangerous input is refused, never that evasion
 fails.
 
 The parent-window message types live here because the only reader that cares is
-the frozen script full match: a cached row may send exactly these three, all to
-``window.parent``.
+the frozen script full match: a cached row may send exactly these three to
+``window.parent`` and may listen for the one snapshot request below.
 """
 from __future__ import annotations
 
@@ -68,6 +68,7 @@ HEIGHT_MESSAGE_TYPE = "zhifan:explainer-height"
 #: script emits it only from its own button click, so a parent that also appends
 #: immediately does not receive an unsolicited duplicate.
 PARENT_SNAPSHOT_MESSAGE_TYPE = "zhifan:explainer:snapshot"
+PARENT_SNAPSHOT_REQUEST_TYPE = "zhifan:explainer:request-snapshot"
 
 # ---------------------------------------------------------------------------
 # Strict static validation (positive allowlist + frozen script full match)
@@ -199,6 +200,7 @@ def _validate_script_channels(script: str) -> None:
     allowed_types = (
         SNAPSHOT_MESSAGE_TYPE,
         PARENT_SNAPSHOT_MESSAGE_TYPE,
+        PARENT_SNAPSHOT_REQUEST_TYPE,
         HEIGHT_MESSAGE_TYPE,
     )
     for message_type in _MESSAGE_TYPE_RE.findall(script):

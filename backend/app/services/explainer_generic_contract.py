@@ -401,12 +401,15 @@ def _align_slider_bounds(
     low: float, high: float, step: float, value: float
 ) -> tuple[float, float]:
     offset = (value - low) / step
-    if abs(offset - round(offset)) <= 1e-9:
+    span = (high - value) / step
+    offset_aligned = abs(offset - round(offset)) <= 1e-9
+    span_aligned = abs(span - round(span)) <= 1e-9
+    if offset_aligned and span_aligned:
         return low, high
-    below = math.floor((value - low) / step + 1e-9)
-    above = math.floor((high - value) / step + 1e-9)
-    aligned_low = round(value - below * step, 10)
-    aligned_high = round(value + above * step, 10)
+    below = math.floor(offset + 1e-9)
+    above = math.floor(span + 1e-9)
+    aligned_low = low if offset_aligned else round(value - below * step, 10)
+    aligned_high = high if span_aligned else round(value + above * step, 10)
     if (
         aligned_low < aligned_high
         and aligned_high - aligned_low >= step - 1e-9

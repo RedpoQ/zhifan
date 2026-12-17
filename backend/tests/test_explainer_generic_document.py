@@ -1,12 +1,14 @@
 """Document-gate, compatibility and generation-seam tests for #132."""
 from __future__ import annotations
 
+import hashlib
 import json
 import re
+from pathlib import Path
 
 import pytest
 
-from app.services import explainer_document, explainer_generic_generation
+from app.services import explainer_document, explainer_generic_generation, explainer_projection
 from app.services import model_budget
 from app.services.explainer_demo_contract import (
     parse_mechanism_demo,
@@ -394,12 +396,75 @@ def test_generation_parser_accepts_fenced_json_and_refuses_bad_answers() -> None
 
 
 
-def test_previous_generic_runtime_stays_known_for_cached_rows() -> None:
-    from app.services.explainer_generic_script import (
-        GENERIC_EXECUTABLE_SCRIPT_LEGACY_SHA256,
-    )
+_EXPLAINER_FIXTURES = Path(__file__).resolve().parent / "fixtures" / "explainer"
+_LEGACY_GENERIC_SCRIPT_SHA256 = (
+    "9ba9acafdd237f8a15ab84091e8472796e79f7c09df0c54ae40ad4a56b6c8514"
+)
+_LEGACY_STYLE_SHA256 = (
+    "8672b2a587ddeb91abf5389e5de2e334ac9383a743aa6087cdba2ee05361581e"
+)
 
-    assert (
-        "9ba9acafdd237f8a15ab84091e8472796e79f7c09df0c54ae40ad4a56b6c8514"
-        in GENERIC_EXECUTABLE_SCRIPT_LEGACY_SHA256
+
+def _legacy_fixture(name: str) -> str:
+    return (_EXPLAINER_FIXTURES / name).read_text(encoding="utf-8")
+
+
+def test_previous_generic_runtime_bytes_stay_accepted_for_cached_rows() -> None:
+    """Cached rows carry the real 9ba9acaf script bytes; validation and the
+    read projection must accept those exact bytes instead of degrading them."""
+    legacy_script = _legacy_fixture("generic_script_9ba9acaf.js")
+    digest = hashlib.sha256(legacy_script.encode("utf-8")).hexdigest()
+    assert digest == _LEGACY_GENERIC_SCRIPT_SHA256
+    assert digest in explainer_document.GENERIC_EXECUTABLE_SCRIPT_LEGACY_SHA256
+
+    document = _relation_document()
+    legacy_html = document["html"].replace(
+        GENERIC_EXECUTABLE_SCRIPT, legacy_script, 1
     )
+    assert legacy_html != document["html"]
+    legacy_document = {**document, "html": legacy_html}
+    explainer_document.validate_explainer_document(legacy_document)
+
+    # The cache read path keeps the legacy row interactive and unchanged.
+    assert explainer_projection.project_known_script(legacy_html) == legacy_html
+    wired = explainer_projection.wire_document({"document": legacy_document})
+    assert wired["complexity"] == "interactive"
+    assert wired["demoFallbackReason"] is None
+    assert wired["html"] == legacy_html
+
+    # Forged bytes beyond the known legacy digest are still refused and degrade.
+    forged_html = document["html"].replace(
+        GENERIC_EXECUTABLE_SCRIPT, legacy_script + "\n// forged", 1
+    )
+    with pytest.raises(ValueError, match="固定可信脚本"):
+        explainer_document.validate_interactive_html(forged_html)
+    assert explainer_projection.project_known_script(forged_html) == ""
+    degraded = explainer_projection.wire_document(
+        {"document": {**document, "html": forged_html}}
+    )
+    assert degraded["complexity"] == "static_card"
+    assert degraded["demoFallbackReason"] == "html:untrusted"
+
+
+def test_previous_style_bytes_stay_accepted_for_generic_rows() -> None:
+    """Real 8672b2a5 style bytes from the previous release still pass; altered
+    style bytes are still refused."""
+    legacy_style = _legacy_fixture("style_8672b2a5.css")
+    digest = hashlib.sha256(legacy_style.encode("utf-8")).hexdigest()
+    assert digest == _LEGACY_STYLE_SHA256
+    assert digest == explainer_document.TRUSTED_STYLE_PREVIOUS_SHA256
+
+    document = _relation_document()
+    legacy_html = document["html"].replace(
+        f"<style>{generic_trusted_style()}</style>",
+        f"<style>{legacy_style}</style>",
+        1,
+    )
+    assert legacy_html != document["html"]
+    explainer_document.validate_explainer_document({**document, "html": legacy_html})
+    with pytest.raises(ValueError, match="固定可信样式"):
+        explainer_document.validate_interactive_html(
+            legacy_html.replace(
+                legacy_style, legacy_style + "body{background:red}", 1
+            )
+        )

@@ -18,6 +18,7 @@ Two layers are exercised here:
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import re
@@ -33,6 +34,7 @@ import pytest
 from tests.support.database_bytes import checkpointed_bytes
 
 from app.services import artifact_service
+from app.services import explainer_document
 from app.services import interactive_explainer_service as explainer
 from app.services import model_access
 from app.services import model_budget
@@ -164,6 +166,14 @@ OLD_EXECUTABLE_SCRIPT = """(function () {
 """
 
 OLD_EXECUTABLE_SCRIPT_SHA256 = "c0de6c81e7944498621bdc8c0fe258c289dff05e5308100b62991742f0da949a"
+
+#: Exact frozen legacy bytes (copied from base 842bfd98) used to prove cached rows
+#: still pass the trust gate and projection instead of trusting hand-typed hashes.
+_EXPLAINER_FIXTURES = Path(__file__).resolve().parent / "fixtures" / "explainer"
+
+
+def _legacy_fixture(name: str) -> str:
+    return (_EXPLAINER_FIXTURES / name).read_text(encoding="utf-8")
 
 
 @pytest.fixture()
@@ -838,8 +848,6 @@ def test_get_projects_a_known_legacy_script_without_writing(
     db_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A 0f4a22e4 cache gets the new snapshot channel with 0 model/0 writes."""
-    import hashlib
-
     assert hashlib.sha256(OLD_EXECUTABLE_SCRIPT.encode()).hexdigest() == (
         OLD_EXECUTABLE_SCRIPT_SHA256
     )
@@ -1115,17 +1123,144 @@ def test_validate_interactive_html_accepts_the_trusted_template() -> None:
     explainer.validate_interactive_html(_trusted_html())
 
 
-def test_frozen_script_exposes_the_additive_parent_snapshot_channel() -> None:
-    """The current parent listener gets a real snapshot, never an async reply."""
+def test_frozen_script_replies_to_parent_snapshot_requests_with_request_id() -> None:
+    """The parent (#884) asks with request-snapshot; the script replies with a real
+    snapshot and echoes its requestId. No unsolicited reply: only valid parent
+    requests get an answer."""
     explainer.validate_interactive_html(_trusted_html())
     script = explainer._EXECUTABLE_SCRIPT
     assert explainer.PARENT_SNAPSHOT_MESSAGE_TYPE in script
-    assert "summary: markdown" in script
-    # No request listener: a parent that already appended synchronously must not
-    # receive a second append from an old-style request.
-    assert "request-snapshot" not in script
-    assert "addEventListener(\"message\"" not in script
-    assert "addEventListener('message'" not in script
+    assert "zhifan:explainer:request-snapshot" in script
+    assert 'addEventListener("message"' in script
+    assert "event.source !== window.parent" in script
+    assert "if (values) { emitSnapshot(values, message.requestId); }" in script
+
+
+_DEMO_RUNTIME_HARNESS = """
+const fs = require("fs");
+const vm = require("vm");
+const payload = JSON.parse(fs.readFileSync(0, "utf8"));
+const elements = {};
+function makeElement(id) {
+  let tagName = "DIV";
+  if (id === "step") { tagName = "INPUT"; }
+  else if (id.indexOf("step-") === 0) { tagName = "BUTTON"; }
+  return {
+    id: id, tagName: tagName, textContent: "", disabled: false,
+    value: payload.values[id] || "", attributes: {}, listeners: {},
+    setAttribute(key, value) { this.attributes[key] = String(value); },
+    removeAttribute(key) { delete this.attributes[key]; },
+    addEventListener(type, handler) {
+      (this.listeners[type] = this.listeners[type] || []).push(handler);
+    },
+    trigger(type) {
+      for (const handler of this.listeners[type] || []) {
+        handler.call(this, { target: this });
+      }
+    }
+  };
+}
+for (const id of payload.ids) { elements[id] = makeElement(id); }
+elements["explainer-data"].textContent = payload.dataText;
+const messages = [];
+const windowListeners = {};
+const window = {
+  parent: { postMessage(message, origin) { messages.push({ message, origin }); } },
+  addEventListener(type, handler) {
+    (windowListeners[type] = windowListeners[type] || []).push(handler);
+  }
+};
+const document = {
+  getElementById(id) {
+    if (!Object.prototype.hasOwnProperty.call(elements, id)) {
+      throw new Error("missing element " + id);
+    }
+    return elements[id];
+  },
+  body: { scrollHeight: 480 }
+};
+const context = {
+  document, window, console, JSON, Math, Object, Number, String, Array,
+  isFinite, Boolean
+};
+vm.createContext(context);
+vm.runInContext(payload.script, context);
+for (const item of payload.inbound) {
+  const event = {
+    data: item.data,
+    source: item.source === "other" ? { postMessage() {} } : window.parent
+  };
+  for (const handler of windowListeners["message"] || []) {
+    handler.call(window, event);
+  }
+}
+elements["snapshot"].trigger("click");
+console.log(JSON.stringify({ messages }));
+"""
+
+
+def _run_demo_runtime(html: str, inbound: list[dict]) -> list[dict]:
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node is required to execute the frozen explainer runtime")
+    data_match = re.search(
+        r'<script type="application/json" id="explainer-data">(.*?)</script>',
+        html,
+        re.DOTALL,
+    )
+    assert data_match is not None
+    values: dict[str, str] = {}
+    for tag in re.findall(r"<input\b[^>]*>", html, re.DOTALL):
+        id_match = re.search(r'id="([^"]+)"', tag)
+        value_match = re.search(r'value="([^"]+)"', tag)
+        if id_match and value_match:
+            values[id_match.group(1)] = value_match.group(1)
+    payload = {
+        "ids": sorted(set(re.findall(r'id="([^"]+)"', html))),
+        "values": values,
+        "dataText": data_match.group(1),
+        "script": explainer._EXECUTABLE_SCRIPT,
+        "inbound": inbound,
+    }
+    result = subprocess.run(
+        [node, "-e", _DEMO_RUNTIME_HARNESS],
+        input=json.dumps(payload),
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout)["messages"]
+
+
+def test_demo_steps_runtime_replies_to_snapshot_requests_and_keeps_click_emit() -> None:
+    messages = _run_demo_runtime(
+        _trusted_html(),
+        [
+            {"data": {"type": "zhifan:explainer:request-snapshot", "requestId": "req-1"}},
+            {"data": {"type": "zhifan:explainer:request-snapshot", "requestId": ""}},
+            {
+                "data": {"type": "zhifan:explainer:request-snapshot"},
+                "source": "other",
+            },
+            {"data": {"type": "zhifan:explainer:request-snapshot", "requestId": 5}},
+            {"data": {"type": "zhifan:other", "requestId": "req-x"}},
+        ],
+    )
+    replies = [
+        entry["message"]
+        for entry in messages
+        if entry["message"].get("requestId") is not None
+    ]
+    assert len(replies) == 1
+    assert replies[0]["type"] == "zhifan:explainer:snapshot"
+    assert replies[0]["requestId"] == "req-1"
+    assert "取中点" in replies[0]["summary"]
+    assert replies[0]["snapshot"]["markdown"] == replies[0]["summary"]
+    types = [entry["message"]["type"] for entry in messages]
+    assert types.count("zhifan:explainer-snapshot") == 1
+    assert types.count("zhifan:explainer:snapshot") == 2
+    assert types.count("zhifan:explainer-height") >= 1
 
 
 def test_validate_interactive_html_rejects_external_resources() -> None:
@@ -1184,23 +1319,22 @@ def test_generated_html_carries_a_deny_by_default_csp() -> None:
     explainer.validate_interactive_html(html)
 
 
-def test_the_audited_inline_hashes_still_describe_the_current_template_bytes() -> None:
-    """审计过的内联哈希必须等于这份模板的字节：否则真机 iframe 空白。
+def test_the_pinned_inline_hashes_still_describe_the_current_template_bytes() -> None:
+    """钉住的哈希必须等于当前模板字节：否则真机 iframe 空白。
 
     iframe 的 HTML 是后端**运行时**给的，不在前端打包产物里，任何宿主都推算不出
     它的 ``'sha256-…'``。这两个值原本由人写进
     ``frontend/src-tauri/tauri.conf.json``（Tauri 的窗口 CSP），Tauri 退役后宿主级
     CSP 没有载体（MyGo 1.0.0-beta.6 不提供 CSP 配置，见 PR 记录的缺口），所以这里
-    钉住的是**审计过的字节本身**：``_EXECUTABLE_SCRIPT`` / ``_trusted_style()`` 一改，
-    本测试立刻变红，逼着重算并重跑真机验证。
+    只把**当前冻结字节**钉住防漂移：``_EXECUTABLE_SCRIPT`` / ``_trusted_style()`` 一改，
+    本测试立刻变红，逼着重算并重跑真机验证。本断言本身不证明字节经过审计。
     """
     import base64
-    import hashlib
 
-    #: 真机验收审计过的那一对（``.logs/ux-v4-wire-20261119``）；#885 更新 steps
-    #: 模板字节后重算，新字节的真机复核在 PR 中标记为 NOT RUN。
-    audited = {
-        "script": "xYHRQObqDrvQKRaVbg205UKvgE1PuAbd+XVvE9pbAHs=",
+    #: 当前字节的 pin。上一对曾在真机验收（``.logs/ux-v4-wire-20261119``）验证；
+    #: #885 之后（含本修复轮）的字节只在此固定，真机/桌面复核仍为 NOT RUN。
+    pinned = {
+        "script": "uo9yn9XRddzPep00/dYvcRsq8JRJk1mGTm5DSENx+mE=",
         "style": "tpAdv8YMC1EQA34nt1RUaUL8wdyDssL4ZnbAuwgAy58=",
     }
 
@@ -1208,8 +1342,8 @@ def test_the_audited_inline_hashes_still_describe_the_current_template_bytes() -
         digest = hashlib.sha256(text.encode("utf-8")).digest()
         return base64.b64encode(digest).decode()
 
-    assert b64(explainer._EXECUTABLE_SCRIPT) == audited["script"]
-    assert b64(explainer._trusted_style()) == audited["style"]
+    assert b64(explainer._EXECUTABLE_SCRIPT) == pinned["script"]
+    assert b64(explainer._trusted_style()) == pinned["style"]
 
 
 def test_validate_interactive_html_requires_the_trusted_csp_meta() -> None:
@@ -2057,11 +2191,63 @@ def test_pre_mechanism_cached_rows_stay_inside_the_trusted_script_set() -> None:
     )
 
 
-def test_previous_legacy_script_stays_known_after_the_steps_template_refresh() -> None:
-    assert (
-        "722c6c4de458b98e60c6f5c1bf7460018e3f7ba21abe997aa9e1aeef87ca52b8"
-        in explainer._TRUSTED_LEGACY_EXECUTABLE_SCRIPT_SHA256
+def test_previous_steps_runtime_bytes_stay_projected_for_cached_rows() -> None:
+    """The 722c6c4d steps bytes from the previous release are real bytes that a
+    cached row still projects instead of degrading to html:untrusted."""
+    legacy_script = _legacy_fixture("demo_script_722c6c4d.js")
+    digest = hashlib.sha256(legacy_script.encode("utf-8")).hexdigest()
+    assert digest == "722c6c4de458b98e60c6f5c1bf7460018e3f7ba21abe997aa9e1aeef87ca52b8"
+    assert digest in explainer._TRUSTED_LEGACY_EXECUTABLE_SCRIPT_SHA256
+
+    html = _trusted_html()
+    legacy_html = html.replace(explainer._EXECUTABLE_SCRIPT, legacy_script, 1)
+    assert legacy_html != html
+    stored = {
+        "document": {
+            "complexity": "interactive",
+            "summaryMarkdown": "## 旧版交互讲解\n\n旧缓存 [原文 p.3]。",
+            "html": legacy_html,
+            "fallbackBlocks": [],
+            "stateSnapshotTemplate": explainer.SNAPSHOT_TEMPLATE,
+        }
+    }
+    wired = explainer._wire_document(stored)
+    assert wired["complexity"] == "interactive"
+    assert wired["demoFallbackReason"] is None
+    assert wired["html"] == html
+
+    forged_html = html.replace(
+        explainer._EXECUTABLE_SCRIPT, legacy_script + "\n// forged", 1
     )
+    degraded = explainer._wire_document(
+        {"document": {**stored["document"], "html": forged_html}}
+    )
+    assert degraded["complexity"] == "static_card"
+    assert degraded["demoFallbackReason"] == "html:untrusted"
+
+
+def test_previous_style_bytes_stay_accepted_for_cached_rows() -> None:
+    """The 8672b2a5 style bytes are real previous bytes: cached HTML still passes
+    the trusted style gate; altered style bytes are still refused."""
+    legacy_style = _legacy_fixture("style_8672b2a5.css")
+    digest = hashlib.sha256(legacy_style.encode("utf-8")).hexdigest()
+    assert digest == "8672b2a587ddeb91abf5389e5de2e334ac9383a743aa6087cdba2ee05361581e"
+    assert digest == explainer_document.TRUSTED_STYLE_PREVIOUS_SHA256
+
+    html = _trusted_html()
+    legacy_style_html = html.replace(
+        f"<style>{explainer.trusted_style()}</style>",
+        f"<style>{legacy_style}</style>",
+        1,
+    )
+    assert legacy_style_html != html
+    explainer.validate_interactive_html(legacy_style_html)
+    with pytest.raises(ValueError, match="固定可信样式"):
+        explainer.validate_interactive_html(
+            legacy_style_html.replace(
+                legacy_style, legacy_style + "body{background:red}", 1
+            )
+        )
 
 
 def test_generation_persists_a_mechanism_demo_with_a_matching_message_count(
