@@ -448,19 +448,22 @@ export function ThreadPracticePackPane({
                   {pack.items.map((entry, navIndex) => {
                     const entryVerdict = results[entry.itemId]
                     const entryCorrect = entryVerdict?.result === 'correct'
-                    const entryUnjudged = entryVerdict?.judged === false
+                    const entryPendingJudgement =
+                      Boolean(entryVerdict) &&
+                      (entryVerdict?.judged === false ||
+                        (entryVerdict?.result !== 'correct' && entryVerdict?.result !== 'wrong'))
                     const statusText = !entryVerdict
                       ? '未作答'
                       : entryCorrect
                         ? '回答正确'
-                        : entryUnjudged
-                          ? '已存档'
+                        : entryPendingJudgement
+                          ? '待判断'
                           : '需复盘'
                     const chipClass = !entryVerdict
                       ? 'border-[var(--border)] bg-[var(--panel-bg)] text-[var(--secondary)] hover:bg-[var(--state-hover)]'
                       : entryCorrect
                         ? 'border-[var(--success-border)] bg-[var(--success-bg)] text-[var(--success-text)]'
-                        : entryUnjudged
+                        : entryPendingJudgement
                           ? 'border-[var(--border)] bg-[var(--surface-soft)] text-[var(--ink)]'
                           : 'border-[var(--warning-border)] bg-[var(--warning-bg)] text-[var(--warning-text)]'
                     return (
@@ -474,7 +477,13 @@ export function ThreadPracticePackPane({
                         <span>{navIndex + 1}</span>
                         {entryVerdict && (
                           <Icon
-                            icon={entryCorrect ? CheckCircle2 : entryUnjudged ? NotebookPen : XCircle}
+                            icon={
+                              entryCorrect
+                                ? CheckCircle2
+                                : entryPendingJudgement
+                                  ? NotebookPen
+                                  : XCircle
+                            }
                             className="size-3.5"
                             iconClassName="size-3.5"
                           />
@@ -503,13 +512,13 @@ export function ThreadPracticePackPane({
             const isCorrect = verdict?.result === 'correct'
             // 简答题：服务端只存档、不比较（回执 `judged: false`），不能显示成判错。
             const isUnjudged = verdict?.judged === false
-            // 未判定是中性的存档回执：中性色 + 存档图标，不用判错的叉号与警告色。
-            const verdictTone = isCorrect ? 'correct' : isUnjudged ? 'unjudged' : 'wrong'
-            const verdictGlyph = isCorrect ? CheckCircle2 : isUnjudged ? NotebookPen : XCircle
             const isPendingJudgement =
               Boolean(verdict) &&
               (isUnjudged ||
                 (verdict?.result !== 'correct' && verdict?.result !== 'wrong'))
+            // 未判定是中性的存档回执：中性色 + 存档图标，不用判错的叉号与警告色。
+            const verdictTone = isCorrect ? 'correct' : isPendingJudgement ? 'unjudged' : 'wrong'
+            const verdictGlyph = isCorrect ? CheckCircle2 : isPendingJudgement ? NotebookPen : XCircle
             const showCoachReview =
               typeof effectiveRevision === 'number' &&
               Boolean(verdict && (verdict.wrongOrHint || verdict.result === 'wrong' || isPendingJudgement))
@@ -686,7 +695,7 @@ export function ThreadPracticePackPane({
                     className={`space-y-2 border-l-2 p-3 text-xs ${
                       isCorrect
                         ? 'border-[var(--success-border)] bg-[var(--success-bg)] text-[var(--success-text)]'
-                        : isUnjudged
+                        : isPendingJudgement
                           ? 'border-[var(--border)] bg-[var(--surface-soft)] text-[var(--ink)]'
                           : 'border-[var(--warning-border)] bg-[var(--warning-bg)] text-[var(--warning-text)]'
                     }`}
