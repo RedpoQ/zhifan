@@ -768,7 +768,7 @@ export function messageStateLabel(message: AgentMessage): string | null {
 /** 一条消息里可能出现的卡片引用种类（兼容旧消息形状）。 */
 const ARTIFACT_REF_KINDS = new Set(['artifact', 'openui'])
 
-function artifactIdFromRef(ref: Record<string, unknown>): string | null {
+export function artifactIdFromRef(ref: Record<string, unknown>): string | null {
   if (typeof ref.artifactId === 'string' && ref.artifactId.trim()) {
     return ref.artifactId.trim()
   }
