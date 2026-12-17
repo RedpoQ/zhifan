@@ -159,4 +159,14 @@ describe('CommandPalette', () => {
     fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
     expect(screen.getByTestId('command-palette')).toBeInTheDocument()
   })
+
+  it('clips top focus ring cleanly to panel top corners', () => {
+    renderApp('/')
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
+    const dialog = screen.getByTestId('command-palette')
+    const searchBar = within(dialog).getByTestId('command-palette-search-bar')
+
+    expect(dialog.className).toContain('overflow-hidden')
+    expect(searchBar.className).toContain('rounded-t-[calc(var(--radius-panel)-1px)]')
+  })
 })

@@ -93,15 +93,15 @@ describe('设置页的独立布局（R1）', () => {
     expect(mains[0]!.className).toContain('overflow-y-auto')
   })
 
-  it('居中通用设置，工具分类保持原有左对齐', () => {
+  it('五个设置分类统一居中 820px 容器，切换 Tab 不左右跳动', () => {
     renderShell('/settings')
     const main = screen.getByRole('main')
     const column = main.firstElementChild as HTMLElement
-    expect(column.className).toContain('max-w-[764px]')
-    expect(column.className).toContain('mx-auto')
-    fireEvent.click(screen.getByRole('link', { name: '关于' }))
-    expect(column.className).toContain('max-w-[880px]')
-    expect(column.className).not.toContain('mx-auto')
+    for (const label of ['通用', 'AI 与模型', '数据与备份', '运行与诊断', '关于']) {
+      fireEvent.click(screen.getByRole('link', { name: label }))
+      expect(column.className).toContain('max-w-[820px]')
+      expect(column.className).toContain('mx-auto')
+    }
     // 窄屏只剩左右 16px 内边距：不靠固定宽度撑出横向滚动。
     expect(column.className).toContain('px-4')
   })

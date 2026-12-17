@@ -379,9 +379,8 @@ describe('ThreadChallengeSection bound practice question', () => {
     }
     render(<Harness initialSnapshot={snapshot} />)
 
-    expect(await screen.findByTestId('challenge-facts-self-assessment')).toHaveTextContent(
-      '我的自评（用户自报）：记得',
-    )
+    expect(screen.getByText('我的自评（仅自我记录，不是判定）')).toBeInTheDocument()
+    expect(await screen.findByTestId('challenge-facts-self-assessment')).toHaveTextContent(/^记得$/)
     expect(screen.getByText('模型要点：先按掩码分块，再判断同网。')).toBeInTheDocument()
     expect(screen.getByText('这道题独立通过')).toBeInTheDocument()
   })
@@ -814,5 +813,52 @@ describe('ThreadChallengeSection 错因、纠正与迁移题（#709）', () => {
     expect(screen.queryByText('模型点评（仅供参考，错因推测待确认）')).not.toBeInTheDocument()
     expect(screen.getByTestId('challenge-facts-judgement')).toHaveTextContent('答错')
     expect(screen.getAllByText(/192\.168\.2\.0/).length).toBeGreaterThan(0)
+  })
+
+  it('keeps a lightweight reroll button visible while a challenge is open before submitting', async () => {
+    const onRefreshBundle = vi.fn().mockResolvedValue(undefined)
+    startChallengeMock.mockResolvedValue({
+      status: 'applied',
+      challenge: {
+        ...BOUND_CHALLENGE,
+        promptId: 'prompt-reroll-2',
+        promptBody: '新生成的演练题面',
+      },
+      thread: THREAD,
+    })
+
+    render(
+      <ThreadChallengeSection
+        thread={THREAD}
+        activeChallenge={{
+          ...BOUND_CHALLENGE,
+          promptId: 'prompt-open-1',
+          promptBody: '当前演练题面',
+          mode: 'new_condition',
+          practiceQuestionId: null,
+          practiceChoice: null,
+        }}
+        schedule={null}
+        onFlushDraftSave={vi.fn().mockResolvedValue(null)}
+        onRefreshBundle={onRefreshBundle}
+        snapshot={null}
+        setSnapshot={vi.fn()}
+        onOpenExplainer={vi.fn()}
+      />,
+    )
+
+    const reroll = screen.getByTestId('challenge-reroll-button')
+    expect(reroll).toHaveTextContent('换一题')
+    fireEvent.click(reroll)
+
+    await waitFor(() => expect(startChallengeMock).toHaveBeenCalledTimes(1))
+    expect(startChallengeMock).toHaveBeenCalledWith(
+      THREAD.id,
+      expect.objectContaining({
+        expectedThreadRevision: THREAD.revision,
+        mode: 'new_condition',
+      }),
+    )
+    expect(onRefreshBundle).toHaveBeenCalledTimes(1)
   })
 })

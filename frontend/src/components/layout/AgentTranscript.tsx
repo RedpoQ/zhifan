@@ -47,20 +47,31 @@ function CoachFollowUpQuickReply({
   disabled,
   onSend,
   onFillDraft,
+  onExpandReason,
 }: {
   options: CoachFollowUpOption[]
   disabled: boolean
   onSend: (text: string) => void
   onFillDraft: (text: string) => void
+  onExpandReason?: () => void
 }) {
   const [selectedKey, setSelectedKey] = useState<string | null>(null)
   const [reason, setReason] = useState('')
+  const reasonBarRef = useRef<HTMLDivElement | null>(null)
   const reasonInputRef = useRef<HTMLInputElement | null>(null)
+  const onExpandReasonRef = useRef(onExpandReason)
 
   useEffect(() => {
-    if (selectedKey) {
-      reasonInputRef.current?.focus()
+    onExpandReasonRef.current = onExpandReason
+  }, [onExpandReason])
+
+  useEffect(() => {
+    if (!selectedKey) return
+    reasonInputRef.current?.focus({ preventScroll: true })
+    if (typeof reasonBarRef.current?.scrollIntoView === 'function') {
+      reasonBarRef.current.scrollIntoView({ block: 'nearest' })
     }
+    onExpandReasonRef.current?.()
   }, [selectedKey])
 
   function handleConfirmSend() {
@@ -121,6 +132,7 @@ function CoachFollowUpQuickReply({
       </div>
       {selectedKey ? (
         <div
+          ref={reasonBarRef}
           data-testid="coach-followup-reason-bar"
           className="space-y-2 border-t border-[var(--border-soft)] pt-2"
         >
@@ -153,7 +165,7 @@ function CoachFollowUpQuickReply({
               onClick={handleConfirmSend}
             >
               <Icon icon={Send} className="size-3.5" iconClassName="size-3.5" />
-              发送「选 {selectedKey}」
+              <span>{`发送「选 ${selectedKey.trim()}」`}</span>
             </Button>
             <Button
               type="button"
@@ -192,6 +204,7 @@ function MessageBubble({
   onSaveNote,
   onQuickSend,
   onFillDraft,
+  onExpandQuickReply,
   onCaptureCheckpoint,
 }: {
   message: AgentMessage
@@ -202,6 +215,7 @@ function MessageBubble({
   onSaveNote: (message: AgentMessage) => void
   onQuickSend: (text: string) => void
   onFillDraft: (text: string) => void
+  onExpandQuickReply?: () => void
   onCaptureCheckpoint?: ((quote: string) => void) | null
 }) {
   const label = messageStateLabel(message)
@@ -269,6 +283,7 @@ function MessageBubble({
           disabled={!canQuickReply}
           onSend={onQuickSend}
           onFillDraft={onFillDraft}
+          onExpandReason={onExpandQuickReply}
         />
       ) : null}
       {finished && message.content.trim() ? (
@@ -649,6 +664,7 @@ export function AgentTranscript({ focusToken }: { focusToken: number }) {
                 agentSession.setDraft(text)
                 document.getElementById('agent-input')?.focus()
               }}
+              onExpandQuickReply={scrollToBottom}
               onCaptureCheckpoint={
                 inThread && activeThreadMatches ? bridge.onCaptureCheckpoint : null
               }

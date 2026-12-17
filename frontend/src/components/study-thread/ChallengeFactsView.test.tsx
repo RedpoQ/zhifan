@@ -160,3 +160,52 @@ describe('ChallengeFactsView 错因、纠正与迁移题（#709）', () => {
     expect(screen.queryByTestId('challenge-transfer-start')).not.toBeInTheDocument()
   })
 })
+
+describe('ChallengeFactsView 模型点评 Markdown 与自评去重', () => {
+  it('renders model feedback with MarkdownText instead of raw asterisks or backticks', () => {
+    const base = snapshot(judgement('correct'))
+    const withFeedback: ChallengeSnapshot = {
+      ...base,
+      feedback: {
+        id: 'feedback-md',
+        responseId: 'response-1',
+        sourceType: 'model_inference',
+        verdict: null,
+        body: '你的核心思路**非常准确**，正确使用了 `mid = l + (r - l) / 2` 防止溢出。',
+        modelRef: 'stub-model',
+        producedAt: '2026-11-18T05:02:00Z',
+        createdAt: '2026-11-18T05:02:00Z',
+        mastery: null,
+        capabilityConclusion: null,
+      },
+    }
+
+    render(<ChallengeFactsView snapshot={withFeedback} />)
+
+    const feedback = screen.getByTestId('challenge-facts-feedback')
+    expect(feedback.querySelector('strong')).toHaveTextContent('非常准确')
+    expect(feedback.querySelector('code')).toHaveTextContent('mid = l + (r - l) / 2')
+    expect(feedback.textContent).not.toContain('**')
+    expect(feedback.textContent).not.toContain('`')
+  })
+
+  it('shows only the self-assessment value when heading already labels user self-report', () => {
+    const base = snapshot(judgement('correct'))
+    const withSelfAssessment: ChallengeSnapshot = {
+      ...base,
+      submission: {
+        ...base.submission,
+        response: {
+          ...base.submission.response,
+          selfAssessment: 'understood',
+          selfAssessmentSource: 'user_report',
+        },
+      },
+    }
+
+    render(<ChallengeFactsView snapshot={withSelfAssessment} />)
+
+    expect(screen.getByText('我的自评（仅自我记录，不是判定）')).toBeInTheDocument()
+    expect(screen.getByTestId('challenge-facts-self-assessment')).toHaveTextContent(/^记得$/)
+  })
+})

@@ -266,7 +266,7 @@ describe('SettingsPage', () => {
     renderPage(['/settings?tab=settings-about'])
     const about = document.getElementById('settings-about')!
     expect(about.className).not.toMatch(/grid-cols-3/)
-    expect(about.closest('main > div')).toHaveClass('max-w-[880px]')
+    expect(about.closest('main > div')).toHaveClass('mx-auto', 'max-w-[820px]')
   })
 
   it('removes engineering jargon on appearance/about and keeps local-first copy concise', () => {

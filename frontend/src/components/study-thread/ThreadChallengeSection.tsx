@@ -167,7 +167,7 @@ export function ThreadChallengeSection({
       setManualModeOpen(true)
       return
     }
-    const intent = JSON.stringify([thread.id, thread.revision, mode, mode === 'manual' ? manualPrompt.trim() : null])
+    const intent = JSON.stringify([thread.id, thread.revision, activePromptId, mode, mode === 'manual' ? manualPrompt.trim() : null])
     return operations.run('challenge', intent, async (idempotencyKey) => {
       setStart({ status: 'pending' })
       try {
@@ -596,7 +596,22 @@ export function ThreadChallengeSection({
                     ? '模型出题'
                     : '手动题面'}
             </span>
-            <span>{hints.length > 0 ? `已记录提示（${hints.length}）` : '尚未使用提示'}</span>
+            <div className="flex flex-wrap items-center gap-2">
+              <span>{hints.length > 0 ? `已记录提示（${hints.length}）` : '尚未使用提示'}</span>
+              <Button
+                type="button"
+                variant="ghost"
+                data-testid="challenge-reroll-button"
+                className="h-7 min-h-0 px-2 text-xs text-[var(--secondary)] hover:text-[var(--ink)]"
+                disabled={starting || submitting || hintLoading}
+                onClick={() => {
+                  void handleStart(openChallenge.mode === 'new_condition' ? 'new_condition' : 'model')
+                }}
+              >
+                <Icon icon={RefreshCw} className="size-3.5" iconClassName="size-3.5" />
+                {starting ? '换题中…' : '换一题'}
+              </Button>
+            </div>
           </div>
 
           <p className="text-sm font-medium leading-relaxed text-[var(--ink)]">

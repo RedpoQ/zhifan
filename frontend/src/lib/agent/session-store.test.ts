@@ -512,6 +512,30 @@ describe('保存笔记', () => {
     })
   })
 
+  it('skips model disclaimer prefix when deriving default note title', () => {
+    const store = createAgentSessionStore()
+
+    store.openNoteDraft({
+      id: 'msg-disclaimer-multiline',
+      seq: 1,
+      role: 'assistant',
+      content: '这是一道来自一般知识的自拟题，并非来自你上传的资料。\n\n**红黑树的五条性质与旋转平衡**',
+      refs: [{ kind: 'agent_run', runId: 'run_d1', state: 'completed' }],
+      createdAt: null,
+    })
+    expect(store.getSnapshot().note?.title).toBe('红黑树的五条性质与旋转平衡')
+
+    store.openNoteDraft({
+      id: 'msg-disclaimer-inline',
+      seq: 2,
+      role: 'assistant',
+      content: '好的，这是一道来自一般知识的自拟题，并非来自你上传的资料。请判断二分查找中 `mid` 的写法。',
+      refs: [{ kind: 'agent_run', runId: 'run_d2', state: 'completed' }],
+      createdAt: null,
+    })
+    expect(store.getSnapshot().note?.title).toBe('请判断二分查找中 mid 的写法。')
+  })
+
   it('retries only the goal link when the note was saved but the link failed', async () => {
     createNote.mockResolvedValue({
       status: 'applied',

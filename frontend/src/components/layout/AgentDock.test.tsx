@@ -1377,12 +1377,21 @@ describe('AgentDock keyboard submit, stop clarity, and wrapping (#162)', () => {
     expect(actionsBar.className).toContain('flex-nowrap')
     expect(within(actionsBar).getByRole('button', { name: '保存为笔记…' })).toHaveTextContent('存笔记')
 
-    // P0-6: A/B 追问出现快捷作答芯片，点选后可补充理由并发送。
+    // 底部工具条在 320px 窄栏下不折行，左侧提示区可截断。
+    const sessionNote = screen.getByTestId('agent-session-note')
+    expect(sessionNote.parentElement?.className).toContain('min-w-0')
+    expect(sessionNote.parentElement?.className).toContain('flex-1')
+    expect(sessionNote.parentElement?.className).toContain('overflow-hidden')
+    expect(sessionNote.parentElement?.parentElement?.className).toContain('flex-nowrap')
+
+    // P0-6: A/B 追问出现快捷作答芯片，点选后可补充理由并发送；按钮文案无多余空格。
     const quickReply = await screen.findByTestId('coach-followup-options')
     fireEvent.click(within(quickReply).getByTestId('coach-followup-option-A'))
+    const submitBtn = within(quickReply).getByTestId('coach-followup-submit')
+    expect(submitBtn.textContent).toBe('发送「选 A」')
     const reasonInput = within(quickReply).getByLabelText('补充选择 A 的理由')
     fireEvent.change(reasonInput, { target: { value: '循环不变量更清晰' } })
-    fireEvent.click(within(quickReply).getByTestId('coach-followup-submit'))
+    fireEvent.click(submitBtn)
 
     await waitFor(() => expect(createRun).toHaveBeenCalledTimes(2))
     expect(createRun.mock.calls[1]![0].input).toBe('我选 A，理由：循环不变量更清晰')

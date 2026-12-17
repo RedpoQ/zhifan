@@ -4,6 +4,7 @@ import { FileUp, Plus, Search } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Disclosure } from '@/components/ui/collapse'
 import { Icon } from '@/components/ui/icon'
+import { Select } from '@/components/ui/select'
 import { SURFACE_SECTION } from '@/components/ui/surface'
 import { SUBSECTION_TITLE } from '@/components/ui/typography'
 import { getAgentCapability, listAgentProviders, setAgentActiveProvider } from '@/lib/api'
@@ -581,35 +582,37 @@ export function AgentProviderSettings({ className, onChanged }: AgentProviderSet
           <div className="flex flex-wrap items-center gap-2 border-b border-[var(--border-soft)] bg-[var(--surface)] p-3 lg:hidden">
             <label className="flex min-w-0 flex-1 items-center gap-2 text-xs font-medium">
               <span className="shrink-0 text-[var(--secondary)]">选择服务商</span>
-              <select
-                aria-label="选择模型服务商"
-                value={creatingCustom ? '__custom__' : (selectedEntry?.key ?? '')}
-                onChange={(event) => {
-                  const val = event.target.value
-                  if (val === '__custom__') {
-                    setCreatingCustom(true)
-                  } else {
-                    requestSelection(val)
-                  }
-                }}
-                className="min-h-9 min-w-0 flex-1 rounded-control border border-[var(--field-border)] bg-[var(--panel-bg)] px-3 text-xs text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
-              >
-                {VENDOR_GROUP_ORDER.map((grp) => {
-                  const items = catalogEntries.filter((item) => item.group === grp)
-                  if (items.length === 0) return null
-                  return (
-                    <optgroup key={grp} label={grp}>
-                      {items.map((item) => (
-                        <option key={item.key} value={item.key}>
-                          {item.name}
-                          {item.provider?.providerId === resolvedActiveProviderId ? ' (默认)' : ''}
-                        </option>
-                      ))}
-                    </optgroup>
-                  )
-                })}
-                <option value="__custom__">+ 自定义服务商</option>
-              </select>
+              <div className="min-w-0 flex-1">
+                <Select
+                  aria-label="选择模型服务商"
+                  value={creatingCustom ? '__custom__' : (selectedEntry?.key ?? '')}
+                  onChange={(event) => {
+                    const val = event.target.value
+                    if (val === '__custom__') {
+                      setCreatingCustom(true)
+                    } else {
+                      requestSelection(val)
+                    }
+                  }}
+                  className="text-xs leading-5"
+                >
+                  {VENDOR_GROUP_ORDER.map((grp) => {
+                    const items = catalogEntries.filter((item) => item.group === grp)
+                    if (items.length === 0) return null
+                    return (
+                      <optgroup key={grp} label={grp}>
+                        {items.map((item) => (
+                          <option key={item.key} value={item.key}>
+                            {item.name}
+                            {item.provider?.providerId === resolvedActiveProviderId ? ' (默认)' : ''}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )
+                  })}
+                  <option value="__custom__">+ 自定义服务商</option>
+                </Select>
+              </div>
             </label>
           </div>
 

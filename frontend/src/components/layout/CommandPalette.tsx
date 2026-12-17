@@ -411,7 +411,10 @@ function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
         onKeyDown={onKeyDown}
         className="motion-dialog-enter w-full max-w-lg overflow-hidden rounded-panel border border-[var(--border)] bg-[var(--panel-bg)] shadow-panel"
       >
-        <div className="flex items-center gap-2 border-b border-[var(--border)] bg-[var(--surface)] px-4 py-3 focus-within:ring-2 focus-within:ring-inset focus-within:ring-[var(--ring)]">
+        <div
+          data-testid="command-palette-search-bar"
+          className="flex items-center gap-2 rounded-t-[calc(var(--radius-panel)-1px)] border-b border-[var(--border)] bg-[var(--surface)] px-4 py-3 focus-within:ring-2 focus-within:ring-inset focus-within:ring-[var(--ring)]"
+        >
           <Icon icon={Search} className="text-[var(--secondary)]" />
           <input
             ref={inputRef}

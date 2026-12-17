@@ -124,9 +124,9 @@ export function AgentComposer({ focusToken = 0 }: { focusToken?: number }) {
             placeholder="向教练提问…"
             className="block w-full resize-none border-0 bg-transparent px-4 pt-3 pb-2 text-sm leading-6 text-[var(--ink)] placeholder:text-[var(--secondary)] focus-visible:outline-none"
           />
-          <div className="flex flex-wrap items-center justify-between gap-2 px-3 pb-2 pt-1">
-            <div className="flex min-w-0 items-center gap-2">
-              <Kbd className="hidden sm:inline-flex">{formatPlatformShortcut('Enter')}</Kbd>
+          <div className="flex flex-nowrap items-center justify-between gap-2 px-3 pb-2 pt-1">
+            <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
+              <Kbd className="hidden shrink-0 sm:inline-flex">{formatPlatformShortcut('Enter')}</Kbd>
               {/* 与设计 A 的底栏一致：草稿只在本次工作台会话内保留，不落盘、不跨会话。 */}
               <span className="truncate text-xs text-[var(--secondary)]" data-testid="agent-session-note">
                 仅本次工作台会话

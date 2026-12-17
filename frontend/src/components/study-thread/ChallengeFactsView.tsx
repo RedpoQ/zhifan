@@ -2,7 +2,9 @@ import { AlertTriangle, CheckCircle2, Info, XCircle } from 'lucide-react'
 
 import { Icon } from '@/components/ui/icon'
 import { Button } from '@/components/ui/button'
+import { MarkdownText } from '@/components/ui/markdown-text'
 import {
+  REVIEW_SELF_ASSESSMENT_TEXT,
   reviewSelfAssessmentHeading,
   reviewSelfAssessmentLabel,
 } from '@/lib/review/review-labels'
@@ -53,6 +55,8 @@ export function ChallengeFactsView({
   const judgementTone = judgementToneOf(snapshot)
   const correction = facts.correction
   const transfer = correction?.transfer ?? null
+  const selfAssessmentSource =
+    snapshot.submission.response.selfAssessmentSource ?? snapshot.submission.response.sourceType
 
   return (
     <dl className="space-y-3 break-words text-sm text-[var(--ink)]">
@@ -106,19 +110,17 @@ export function ChallengeFactsView({
         </div>
         <div className="rounded-control border border-[var(--border-soft)] bg-[var(--panel-bg)] px-3 py-2.5">
           <dt className="text-xs font-medium text-[var(--secondary)]">
-            {reviewSelfAssessmentHeading(
-              snapshot.submission.response.selfAssessmentSource ??
-                snapshot.submission.response.sourceType,
-            )}
+            {reviewSelfAssessmentHeading(selfAssessmentSource)}
           </dt>
           <dd data-testid="challenge-facts-self-assessment" className="mt-1 text-xs leading-relaxed text-[var(--ink)]">
             {snapshot.submission.response.selfAssessment === null
               ? '未记录自评。'
-              : reviewSelfAssessmentLabel(
-                  snapshot.submission.response.selfAssessment,
-                  snapshot.submission.response.selfAssessmentSource ??
-                    snapshot.submission.response.sourceType,
-                )}
+              : selfAssessmentSource === 'user_report'
+                ? REVIEW_SELF_ASSESSMENT_TEXT[snapshot.submission.response.selfAssessment]
+                : reviewSelfAssessmentLabel(
+                    snapshot.submission.response.selfAssessment,
+                    selfAssessmentSource,
+                  )}
           </dd>
         </div>
       </div>
@@ -174,8 +176,15 @@ export function ChallengeFactsView({
       ) : (
         <div className="rounded-control border border-[var(--border-soft)] bg-[var(--panel-bg)] px-3 py-2.5">
           <dt className="text-xs font-medium text-[var(--secondary)]">模型点评（仅供参考，错因推测待确认）</dt>
-          <dd className="mt-1 whitespace-pre-wrap text-xs leading-relaxed text-[var(--secondary)]">
-            {facts.feedback ?? '暂无模型点评。'}
+          <dd data-testid="challenge-facts-feedback" className="mt-1 text-xs leading-relaxed text-[var(--secondary)]">
+            {facts.feedback ? (
+              <MarkdownText
+                text={facts.feedback}
+                className="space-y-2 break-words text-xs leading-relaxed text-[var(--secondary)]"
+              />
+            ) : (
+              '暂无模型点评。'
+            )}
           </dd>
         </div>
       )}

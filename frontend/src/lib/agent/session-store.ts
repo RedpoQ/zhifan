@@ -822,6 +822,22 @@ function noteIdForRun(runId: string): string {
 const NOTE_TITLE_GREETING_PREFIX_RE =
   /^(?:你好|您好|好的|好呀|当然|没问题|明白|收到|很乐意|可以|我们来|我来帮你|下面(?:我们)?(?:来看|是|为你)|以下(?:是|为))[，,。！!：:\s]*/
 
+const NOTE_TITLE_DISCLAIMER_SENTENCE_RE =
+  /^(?:[（(]\s*)?(?:(?:注|说明|提示|注意)[：:\s]*)?(?:这是(?:一道|一个|一份)?(?:来自|基于)?(?:一般|通用|常识)知识的[^。！？!\n]*|[^。！？!\n]*(?:并非|不是|不)来自(?:你|用户)?(?:上传的)?(?:资料|文档|材料)[^。！？!\n]*|[^。！？!\n]*未在(?:你|用户)?(?:上传的)?(?:资料|文档|材料)中找到[^。！？!\n]*)(?:[。！？!][）)]?|[）)]|$)\s*/
+
+function stripNoteTitlePrefixes(line: string): string {
+  let current = line.trim()
+  while (current) {
+    const next = current
+      .replace(NOTE_TITLE_DISCLAIMER_SENTENCE_RE, '')
+      .replace(NOTE_TITLE_GREETING_PREFIX_RE, '')
+      .trim()
+    if (next === current) break
+    current = next
+  }
+  return current
+}
+
 function cleanNoteTitleLine(content: string): string {
   const lines = content
     .split(/\r?\n/)
@@ -836,7 +852,7 @@ function cleanNoteTitleLine(content: string): string {
     .filter(Boolean)
 
   for (const line of lines) {
-    const stripped = line.replace(NOTE_TITLE_GREETING_PREFIX_RE, '').trim()
+    const stripped = stripNoteTitlePrefixes(line)
     if (stripped) {
       return stripped.length > 28 ? `${stripped.slice(0, 28)}…` : stripped
     }
