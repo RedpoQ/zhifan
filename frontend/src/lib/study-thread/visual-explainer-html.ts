@@ -3,6 +3,7 @@ import type { ReviewFeedback } from '@/lib/clients/review'
 import type { ChallengeSubmission, StudyThreadBundle } from '@/lib/clients/study-threads'
 
 import { isModelFeedback } from './challenge-snapshot'
+import { parseChallengeCorrection } from './challenge-correction'
 
 export type VisualExplainerChallengeSnapshot = {
   promptBody: string | null
@@ -95,6 +96,7 @@ export function buildStudyThreadExplainerHtml(
     sub && challenge?.feedback && isModelFeedback(sub, challenge.feedback)
       ? challenge.feedback
       : null
+  const correction = fb ? parseChallengeCorrection(fb.body) : null
   // 绑定题的标准选项集与所选 key 都来自同一份保存下来的快照（`submission`），
   // 所以单页导出与中央校验区展示的选项不会各说各话。
   const choice = sub?.practiceChoice ?? null
@@ -148,7 +150,16 @@ export function buildStudyThreadExplainerHtml(
                       ? '未判定（无冻结评分标准 · unverified）'
                       : `${judgedVerdictAnswer(sub.formalJudgement.result) ?? '未自动判定'}`,
                   )}</p>
-                  ${fb ? `<p><strong>模型点评：</strong>${escapeHtml(fb.body)}</p>` : '<p class="muted">暂无模型点评。</p>'}
+                  ${
+                    fb
+                      ? correction
+                        ? `<p><strong>错因：</strong>${escapeHtml(correction.cause)}</p>
+                    <p><strong>纠正：</strong>${escapeHtml(correction.correction)}</p>
+                    ${correction.approach ? `<p><strong>换一种讲法：</strong>${escapeHtml(correction.approach)}</p>` : ''}
+                    ${correction.transfer ? `<p><strong>迁移题：</strong>${escapeHtml(correction.transfer.prompt)}</p>` : ''}`
+                        : `<p><strong>模型点评：</strong>${escapeHtml(fb.body)}</p>`
+                      : '<p class="muted">暂无模型点评。</p>'
+                  }
                 </div>
               </div>`
             : '<p class="muted">本题尚未提交独立作答。</p>'
