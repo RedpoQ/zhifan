@@ -1086,3 +1086,170 @@ describe('ThreadPracticePackPane 判定徽章不污染可访问名称（#905）'
     expect(screen.queryByRole('button', { name: /错误正确/ })).toBeNull()
   })
 })
+
+describe('ThreadPracticePackPane 微反馈与草稿恢复（P0-2b / P2）', () => {
+  function mixedFourPack(): PracticePack {
+    return {
+      packId: 'pack-p2',
+      hint: null,
+      items: [
+        {
+          itemId: 'item-sc',
+          questionId: 'q-sc',
+          kind: 'single_choice',
+          prompt: '单选题干',
+          options: [
+            { key: 'A', label: '单选甲' },
+            { key: 'B', label: '单选乙' },
+          ],
+        },
+        {
+          itemId: 'item-mc',
+          questionId: 'q-mc',
+          kind: 'multiple_choice',
+          prompt: '多选题干',
+          options: [
+            { key: 'A', label: '多选甲' },
+            { key: 'B', label: '多选乙' },
+          ],
+        },
+        {
+          itemId: 'item-sa',
+          questionId: 'q-sa',
+          kind: 'short_answer',
+          prompt: '简答题干',
+          options: [],
+        },
+      ],
+    }
+  }
+
+  it('生成等待期提示 20–40 秒预期，多选方形复选框与单选圆形区分，记入笔记变为已记入 ✓ 并跨挂载保留草稿', async () => {
+    let resolveGenerate!: (value: ReturnType<typeof generateResponse>) => void
+    getPackMock.mockResolvedValue(readResponse(null))
+    generatePackMock.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveGenerate = resolve
+        }),
+    )
+    submitItemMock.mockResolvedValue({
+      status: 'applied',
+      itemId: 'item-sc',
+      questionId: 'q-sc',
+      unitId: null,
+      cardId: null,
+      result: 'correct',
+      selectedKey: 'A',
+      selectedLabel: '单选甲',
+      selectedKeys: ['A'],
+      selectedLabels: ['单选甲'],
+      correctKey: 'A',
+      correctLabel: '单选甲',
+      correctKeys: ['A'],
+      correctLabels: ['单选甲'],
+      correctExplanation: '单选解析。',
+      answerText: '',
+      expectedAnswer: '',
+      judged: true,
+      hintUsed: false,
+      wrongOrHint: false,
+      noteTakeaway: '记住单选要点',
+      review: null,
+    })
+
+    const onAppendToNote = vi.fn().mockReturnValue(true)
+    const first = render(
+      <MemoryRouter>
+        <ThreadPracticePackPane
+          threadId={THREAD_ID}
+          checkpoints={[]}
+          onAppendToNote={onAppendToNote}
+        />
+      </MemoryRouter>,
+    )
+
+    fireEvent.click(await screen.findByRole('button', { name: '生成本节练习' }))
+    expect(await screen.findByTestId('practice-generating')).toHaveTextContent(
+      /正在出题，通常需要 20–40 秒/,
+    )
+
+    const generatedPack = mixedFourPack()
+    resolveGenerate(generateResponse(generatedPack))
+
+    await screen.findByText('单选题干')
+    const radio = screen.getByTestId('sc-radio-A')
+    expect(radio.className).toContain('rounded-full')
+
+    fireEvent.click(screen.getByRole('button', { name: /单选甲/ }))
+    const noteBtn = await screen.findByRole('button', { name: '记入笔记' })
+    fireEvent.click(noteBtn)
+    expect(onAppendToNote).toHaveBeenCalledTimes(1)
+    const notedBtn = await screen.findByRole('button', { name: '已记入 ✓' })
+    expect(notedBtn).toBeDisabled()
+
+    fireEvent.click(screen.getByRole('button', { name: '下一题' }))
+    await screen.findByText('多选题干')
+    const checkbox = screen.getByTestId('mc-checkbox-A')
+    expect(checkbox.className).toContain('rounded-[3px]')
+    expect(checkbox.className).not.toContain('rounded-sm')
+    expect(checkbox.className).not.toContain('rounded-full')
+    fireEvent.click(screen.getByRole('button', { name: /多选甲/ }))
+
+    fireEvent.click(screen.getByRole('button', { name: '跳到第 3 题（未作答）' }))
+    const textarea = await screen.findByTestId('practice-answer-text-item-sa')
+    fireEvent.change(textarea, { target: { value: '切页前的简答草稿' } })
+
+    first.unmount()
+
+    getPackMock.mockResolvedValue({
+      ...readResponse(generatedPack),
+      submissions: {
+        'item-sc': {
+          status: 'applied',
+          itemId: 'item-sc',
+          questionId: 'q-sc',
+          unitId: null,
+          cardId: null,
+          result: 'correct',
+          selectedKey: 'A',
+          selectedLabel: '单选甲',
+          selectedKeys: ['A'],
+          selectedLabels: ['单选甲'],
+          correctKey: 'A',
+          correctLabel: '单选甲',
+          correctKeys: ['A'],
+          correctLabels: ['单选甲'],
+          correctExplanation: '单选解析。',
+          answerText: '',
+          expectedAnswer: '',
+          judged: true,
+          hintUsed: false,
+          wrongOrHint: false,
+          noteTakeaway: '记住单选要点',
+          review: null,
+        },
+      },
+    })
+
+    render(
+      <MemoryRouter>
+        <ThreadPracticePackPane
+          threadId={THREAD_ID}
+          checkpoints={[]}
+          onAppendToNote={onAppendToNote}
+        />
+      </MemoryRouter>,
+    )
+
+    // Restores directly to the first unanswered question (item-mc) with draft pick preserved.
+    await screen.findByText('多选题干')
+    expect(screen.getByRole('button', { name: /多选甲/ })).toHaveAttribute('aria-pressed', 'true')
+
+    fireEvent.click(screen.getByRole('button', { name: '跳到第 3 题（未作答）' }))
+    expect(await screen.findByTestId('practice-answer-text-item-sa')).toHaveValue('切页前的简答草稿')
+
+    fireEvent.click(screen.getByRole('button', { name: '跳到第 1 题（回答正确）' }))
+    expect(await screen.findByRole('button', { name: '已记入 ✓' })).toBeDisabled()
+  })
+})

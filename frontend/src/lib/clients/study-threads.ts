@@ -222,6 +222,7 @@ export type StudyThreadBundle = {
     revision: number
     materialScope: 'material' | 'none' | string
   } | null
+  hasPracticePack?: boolean
   checkpoints: StudyThreadCheckpoint[]
   activeChallenge: StudyThreadChallenge | null
   /** Newest saved answer; `null` until a challenge is submitted. */

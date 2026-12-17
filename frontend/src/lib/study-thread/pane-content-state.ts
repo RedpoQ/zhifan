@@ -81,6 +81,9 @@ export type PracticePaneState = {
    * 而丢失，只有成功换成另一组题才清掉（出题失败保留旧题包时不清）。
    */
   hintExposedPackKey: string | null
+  draftPicks: Record<string, string[]>
+  draftTexts: Record<string, string>
+  notedItems: Record<string, boolean>
   /** 出题/读题的失败。 */
   failure: PaneContentFailure | null
   /** 单题作答的失败；与内容相位无关，内容仍可继续作答。 */
@@ -202,6 +205,9 @@ const EMPTY_PRACTICE: PracticePaneState = Object.freeze({
   pack: null,
   submissions: Object.freeze({}) as Record<string, SubmitPracticePackItemResult>,
   hintExposedPackKey: null,
+  draftPicks: Object.freeze({}) as Record<string, string[]>,
+  draftTexts: Object.freeze({}) as Record<string, string>,
+  notedItems: Object.freeze({}) as Record<string, boolean>,
   failure: null,
   submitFailure: null,
 })
@@ -356,6 +362,9 @@ export const paneContentStore = {
       // 同题包重读不能抹掉本次已提交、但旧读取快照里还没有的判定。
       submissions: samePack ? { ...submissions, ...current.submissions } : { ...submissions },
       hintExposedPackKey: samePack ? current.hintExposedPackKey : null,
+      draftPicks: samePack ? current.draftPicks : {},
+      draftTexts: samePack ? current.draftTexts : {},
+      notedItems: samePack ? current.notedItems : {},
       failure: null,
     })
   },
@@ -374,6 +383,9 @@ export const paneContentStore = {
       // 换了一组题，上一组的作答判定与提示暴露不再适用；同一组保留。
       submissions: samePack ? current.submissions : {},
       hintExposedPackKey: samePack ? current.hintExposedPackKey : null,
+      draftPicks: samePack ? current.draftPicks : {},
+      draftTexts: samePack ? current.draftTexts : {},
+      notedItems: samePack ? current.notedItems : {},
       failure: null,
     })
   },
@@ -384,6 +396,33 @@ export const paneContentStore = {
     const packKey = practicePackKey(current.pack)
     if (!packKey || current.hintExposedPackKey === packKey) return
     patchPractice(threadId, { hintExposedPackKey: packKey })
+  },
+
+  togglePracticeDraftPick(threadId: string, itemId: string, key: string): void {
+    const current = read(threadId).practice
+    const keys = current.draftPicks[itemId] ?? []
+    const nextKeys = keys.includes(key)
+      ? keys.filter((value) => value !== key)
+      : [...keys, key]
+    patchPractice(threadId, {
+      draftPicks: { ...current.draftPicks, [itemId]: nextKeys },
+    })
+  },
+
+  setPracticeDraftText(threadId: string, itemId: string, text: string): void {
+    const current = read(threadId).practice
+    if ((current.draftTexts[itemId] ?? '') === text) return
+    patchPractice(threadId, {
+      draftTexts: { ...current.draftTexts, [itemId]: text },
+    })
+  },
+
+  markPracticeItemNoted(threadId: string, itemId: string): void {
+    const current = read(threadId).practice
+    if (current.notedItems[itemId]) return
+    patchPractice(threadId, {
+      notedItems: { ...current.notedItems, [itemId]: true },
+    })
   },
 
   failPractice(threadId: string, error: unknown, retry: PaneRetryAction | null = null): void {

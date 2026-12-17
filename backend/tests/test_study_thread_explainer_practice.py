@@ -782,3 +782,132 @@ def test_a_state_only_thread_change_keeps_the_explanation_and_its_pack(
     )
     assert replay["status"] == "already_applied"
     assert replay["pack"]["packId"] == first["packId"]
+
+
+def test_no_material_four_item_pack_submits_all_kinds_and_restores_after_note_edit(
+    db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """P0-1 / P0-2b: taking notes after Q1/Q2 must not block Q3/Q4 or hide the pack."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from app.api.study_threads import router
+    from app.services import note_service
+
+    monkeypatch.setattr(database, "get_default_database_path", lambda: db_path)
+    four_item_pack = {
+        "hint": "先回想 DNS 的分层查询。",
+        "items": [
+            *BALANCED_PACK["items"],
+            {
+                "kind": "multiple_choice",
+                "prompt": "DNS 解析过程会涉及哪些服务器？",
+                "options": [
+                    {
+                        "key": "A",
+                        "label": "根域名服务器",
+                        "isCorrect": True,
+                        "explanation": "递归查询会从根服务器开始。",
+                    },
+                    {
+                        "key": "B",
+                        "label": "权威域名服务器",
+                        "isCorrect": True,
+                        "explanation": "最终由权威服务器给出映射。",
+                    },
+                    {
+                        "key": "C",
+                        "label": "本地打印机驱动",
+                        "isCorrect": False,
+                        "explanation": "打印机驱动不参与域名解析。",
+                    },
+                ],
+            },
+            {
+                "kind": "short_answer",
+                "prompt": "用一句话说明缓存 TTL 的作用。",
+                "answer": "在 TTL 时间内复用解析结果，减少重复向上级服务器查询。",
+            },
+        ],
+    }
+
+    thread = _create_thread(db_path, key="thread-4-kinds")
+    _generate_explanation(db_path, thread["id"], monkeypatch)
+    _pack_generator(monkeypatch, pack=four_item_pack)
+
+    app = FastAPI()
+    app.include_router(router, prefix="/api")
+    api = TestClient(app)
+
+    generated = api.post(f"/api/study-threads/{thread['id']}/practice-pack", json={})
+    assert generated.status_code == 200, generated.text
+    items = generated.json()["pack"]["items"]
+    assert [item["kind"] for item in items] == [
+        "true_false",
+        "single_choice",
+        "multiple_choice",
+        "short_answer",
+    ]
+
+    first = api.post(
+        f"/api/study-threads/{thread['id']}/practice-pack/items/{items[0]['itemId']}/submit",
+        json={"idempotencyKey": "p0-tf", "selectedKeys": ["true"]},
+    )
+    assert first.status_code == 200, first.text
+    assert first.json()["result"] == "correct"
+
+    second = api.post(
+        f"/api/study-threads/{thread['id']}/practice-pack/items/{items[1]['itemId']}/submit",
+        json={"idempotencyKey": "p0-sc", "selectedKeys": ["A"]},
+    )
+    assert second.status_code == 200, second.text
+    assert second.json()["result"] == "correct"
+
+    # Simulates clicking 「记入笔记」 in the UI, which mutates notes.body_markdown
+    # and shifts the no-material explainer's draft content fingerprint.
+    note = note_service.get_note(thread["noteId"], db_path=db_path)
+    note_service.update_note(
+        thread["noteId"],
+        expected_revision=note["revision"],
+        body_markdown="【练习复盘】递归解析器逐级查询。",
+        idempotency_key="note-append-after-q2",
+        db_path=db_path,
+    )
+
+    third = api.post(
+        f"/api/study-threads/{thread['id']}/practice-pack/items/{items[2]['itemId']}/submit",
+        json={"idempotencyKey": "p0-mc", "selectedKeys": ["A", "B"]},
+    )
+    assert third.status_code == 200, third.text
+    assert third.json()["result"] == "correct"
+
+    fourth = api.post(
+        f"/api/study-threads/{thread['id']}/practice-pack/items/{items[3]['itemId']}/submit",
+        json={"idempotencyKey": "p0-sa", "text": "在有效期内直接复用已解析的 IP。"},
+    )
+    assert fourth.status_code == 200, fourth.text
+    assert fourth.json()["judged"] is False
+
+    read_back = api.get(f"/api/study-threads/{thread['id']}/practice-pack")
+    assert read_back.status_code == 200, read_back.text
+    payload = read_back.json()
+    assert payload["status"] == "ready"
+    assert len(payload["pack"]["items"]) == 4
+    assert set(payload["submissions"]) == {item["itemId"] for item in items}
+
+    bundle_resp = api.get(f"/api/study-threads/{thread['id']}")
+    assert bundle_resp.status_code == 200, bundle_resp.text
+    assert bundle_resp.json()["hasPracticePack"] is True
+
+    replayed = api.post(f"/api/study-threads/{thread['id']}/practice-pack", json={})
+    assert replayed.status_code == 200, replayed.text
+    assert replayed.json()["status"] == "already_applied"
+    assert replayed.json()["pack"]["packId"] == generated.json()["pack"]["packId"]
+
+    regenerated = api.post(
+        f"/api/study-threads/{thread['id']}/practice-pack",
+        json={"regenerate": True, "idempotencyKey": "regen-after-note"},
+    )
+    assert regenerated.status_code == 200, regenerated.text
+    assert regenerated.json()["status"] == "applied"
+    assert regenerated.json()["pack"]["packId"] != generated.json()["pack"]["packId"]

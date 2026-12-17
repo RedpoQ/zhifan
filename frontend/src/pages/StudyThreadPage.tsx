@@ -421,14 +421,19 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
   useEffect(() => {
     if (!threadId) return
     const deepLink = deepLinkViewOf(explicitTab)
-    if (deepLink) workbenchViewStore.setView(threadId, deepLink)
-  }, [threadId, explicitTab])
+    if (deepLink) selectView(deepLink)
+  }, [threadId, explicitTab, selectView])
 
   // 桥接请求（AgentDock / 工作区）翻译成视图；映射只有一份。
   useEffect(() => {
+    let lastTab = threadWorkbenchBridge.getTabForThread(threadId)
     return threadWorkbenchBridge.subscribe(() => {
-      const next = viewForCentralTab(threadWorkbenchBridge.getTabForThread(threadId))
-      if (next) workbenchViewStore.setView(threadId, next)
+      const tab = threadWorkbenchBridge.getTabForThread(threadId)
+      if (tab !== lastTab) {
+        lastTab = tab
+        const next = viewForCentralTab(tab)
+        if (next) workbenchViewStore.setView(threadId, next)
+      }
       const bridgeSnapshot = threadWorkbenchBridge.getSnapshot()
       const request = bridgeSnapshot.practiceRequest
       if (request?.threadId === threadId) {
@@ -721,7 +726,9 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
   const hasPracticePackTarget =
     sourceState.status !== 'none' ||
     Boolean(objectiveVersionId) ||
-    hasExplainerPracticeTarget(bundle)
+    hasExplainerPracticeTarget(bundle) ||
+    Boolean(bundle.hasPracticePack) ||
+    paneContent.practice.pack !== null
   const viewSpec = viewSpecOf(view)
   /**
    * 视图 → 内容相位的对应：视图 1 是讲解、2 是练习、3 是笔记。

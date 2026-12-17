@@ -208,7 +208,7 @@ def _find_active_pack(
         objective_version_id=target.objective_version_id,
         content_revision_id=target.content_revision_id,
     )
-    if target.explainer is not None:
+    if target.is_explainer:
         return _find_active_explainer_pack(conn, thread_id, target)
     row = find_active_pack_receipt(
         conn,
@@ -401,7 +401,7 @@ def generate_structured_practice_pack(
         unit_id=target.unit_id,
         content_revision_id=(
             None
-            if target.explainer is not None
+            if target.is_explainer
             else (target.content_revision_id or None)
         ),
     )
@@ -513,7 +513,7 @@ def get_practice_pack(thread_id: str, *, db_path: Path | str) -> dict[str, Any]:
                 "reason": "thread_has_no_source_unit",
                 "submissions": {},
             }
-        if target.explainer is not None:
+        if target.is_explainer:
             return _pack_read(conn, identifier, target)
         if target.objective_version_id is not None:
             if not objective_version_is_sealed(conn, target.objective_version_id):

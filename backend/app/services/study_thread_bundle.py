@@ -17,7 +17,10 @@ from app.services.study_thread_continuity import (
     continuity_projection,
 )
 from app.services.study_thread_due_review import due_review_for_thread
-from app.services.study_thread_pack_target import explainer_context_for_connection
+from app.services.study_thread_pack_target import (
+    committed_explainer_pack_receipt,
+    explainer_context_for_connection,
+)
 from app.services.study_thread_scope import source_status
 from app.storage.review_session_repository import list_schedules
 from app.storage.study_thread_repository import (
@@ -101,6 +104,10 @@ def build_thread_bundle(
         "detail": source_detail,
     }
     explainer = explainer_context_for_connection(conn, str(thread["id"]))
+    has_practice_pack = (
+        explainer is not None
+        or committed_explainer_pack_receipt(conn, thread) is not None
+    )
     active = _pending_challenge(conn, str(thread["id"]))
     active_question = active_open_question(
         conn, str(thread["id"]), closing_command=COMMAND_RETURN_TO_MAINLINE
@@ -111,6 +118,7 @@ def build_thread_bundle(
         "artifactNoteState": artifact_state,
         "sourceState": source_state,
         "explainerState": _explainer_state(explainer),
+        "hasPracticePack": has_practice_pack,
         "explainerContext": (
             None if explainer is None else explainer.prompt_payload()
         ),

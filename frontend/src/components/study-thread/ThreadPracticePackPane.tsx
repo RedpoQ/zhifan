@@ -45,7 +45,7 @@ interface ThreadPracticePackPaneProps {
   threadId: string
   threadRevision?: number
   checkpoints: StudyThreadCheckpoint[]
-  onAppendToNote: (text: string) => void
+  onAppendToNote: (text: string) => boolean | void
   onSubmitted?: (payload: {
     item: PracticePackItem
     result: SubmitPracticePackItemResult
@@ -266,10 +266,9 @@ export function ThreadPracticePackPane({
     itemId: null,
   })
   const [submittingItemId, setSubmittingItemId] = useState<string | null>(null)
-  // 多选的勾选与简答的草稿是本地 UI 状态：提交前它们不属于任何已存事实，
-  // 提交后判定以服务端回执为准。
-  const [pickedKeys, setPickedKeys] = useState<Record<string, string[]>>({})
-  const [answerTexts, setAnswerTexts] = useState<Record<string, string>>({})
+  const pickedKeys = pane.draftPicks
+  const answerTexts = pane.draftTexts
+  const notedItems = pane.notedItems
   // 单题聚焦容器：切换题号时把键盘焦点移入当前题卡，不改动任何已保存的作答。
   const activeItemRef = useRef<HTMLLIElement | null>(null)
   const packKey = practicePackKey(pack)
@@ -384,15 +383,7 @@ export function ThreadPracticePackPane({
   }
 
   function togglePick(itemId: string, key: string) {
-    setPickedKeys((current) => {
-      const keys = current[itemId] ?? []
-      return {
-        ...current,
-        [itemId]: keys.includes(key)
-          ? keys.filter((value) => value !== key)
-          : [...keys, key],
-      }
-    })
+    paneContentStore.togglePracticeDraftPick(threadId, itemId, key)
   }
 
   return (
@@ -495,6 +486,15 @@ export function ThreadPracticePackPane({
             <Icon icon={Cpu} className="h-5 w-5" />
             {generating ? '正在出题…' : '生成本节练习'}
           </Button>
+          {generating && (
+            <p
+              role="status"
+              data-testid="practice-generating"
+              className="border-l-2 border-[var(--primary)] bg-[var(--surface)] px-3 py-2 text-xs leading-relaxed text-[var(--secondary)]"
+            >
+              正在出题，通常需要 20–40 秒，请稍候…
+            </p>
+          )}
         </div>
       ) : (
         <div className="space-y-4">
@@ -527,6 +527,7 @@ export function ThreadPracticePackPane({
               Boolean(verdict && (verdict.wrongOrHint || verdict.result === 'wrong' || isPendingJudgement))
             const isSubmitting = submittingItemId === activeItem.itemId
             const nextItem = verdict ? findNextUnansweredItem(pack.items, results, activeIdx) : null
+            const isNoted = Boolean(notedItems[activeItem.itemId])
             return (
               <>
                 <div
@@ -610,7 +611,7 @@ export function ThreadPracticePackPane({
                     data-testid="practice-regenerating"
                     className="border-l-2 border-[var(--primary)] bg-[var(--surface)] px-3 py-2 text-xs leading-relaxed text-[var(--secondary)]"
                   >
-                    正在生成新的题组，当前题目保留到新题组返回。
+                    正在生成新的题组（通常需要 20–40 秒），当前题目保留到新题组返回。
                   </p>
                 )}
                 <ol className="list-none">
@@ -670,10 +671,11 @@ export function ThreadPracticePackPane({
                             }
                           }}
                           onChange={(event) =>
-                            setAnswerTexts((current) => ({
-                              ...current,
-                              [activeItem.itemId]: event.target.value,
-                            }))
+                            paneContentStore.setPracticeDraftText(
+                              threadId,
+                              activeItem.itemId,
+                              event.target.value,
+                            )
                           }
                           rows={4}
                           className="w-full rounded-control border border-[var(--field-border)] bg-[var(--surface)] px-3 py-2 text-sm text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
@@ -756,10 +758,21 @@ export function ThreadPracticePackPane({
                                     <span
                                       aria-hidden="true"
                                       data-testid={`mc-checkbox-${opt.key}`}
-                                      className={`inline-flex size-4 shrink-0 items-center justify-center rounded-sm border transition-colors ${checkboxClass}`}
+                                      className={`inline-flex size-4 shrink-0 items-center justify-center rounded-[3px] border transition-colors ${checkboxClass}`}
                                     >
                                       {(chosen || (verdict && correctOpt)) && (
                                         <Check className="size-3" strokeWidth={2.5} />
+                                      )}
+                                    </span>
+                                  )}
+                                  {activeItem.kind === 'single_choice' && (
+                                    <span
+                                      aria-hidden="true"
+                                      data-testid={`sc-radio-${opt.key}`}
+                                      className={`inline-flex size-4 shrink-0 items-center justify-center rounded-full border transition-colors ${checkboxClass}`}
+                                    >
+                                      {(chosen || (verdict && correctOpt)) && (
+                                        <span className="size-1.5 rounded-full bg-[var(--on-primary)]" />
                                       )}
                                     </span>
                                   )}
@@ -845,15 +858,26 @@ export function ThreadPracticePackPane({
                           </span>
                           <button
                             type="button"
-                            onClick={() =>
-                              onAppendToNote(
+                            disabled={isNoted}
+                            data-testid={`practice-append-note-${activeItem.itemId}`}
+                            data-noted={isNoted ? 'true' : 'false'}
+                            onClick={() => {
+                              if (isNoted) return
+                              const appended = onAppendToNote(
                                 `【练习复盘】${activeItem.prompt}\n要点：${verdict.noteTakeaway || verdict.correctExplanation}`,
                               )
-                            }
-                            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-control px-2 py-1 text-xs font-medium text-[var(--ink)] hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+                              if (appended !== false) {
+                                paneContentStore.markPracticeItemNoted(threadId, activeItem.itemId)
+                              }
+                            }}
+                            className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-control px-2 py-1 text-xs font-medium focus-visible:outline-2 focus-visible:outline-[var(--ring)] ${
+                              isNoted
+                                ? 'text-[var(--success-text)]'
+                                : 'text-[var(--ink)] hover:bg-[var(--state-hover)]'
+                            }`}
                           >
-                            <Icon icon={StickyNote} className="h-5 w-5" />
-                            记入笔记
+                            <Icon icon={isNoted ? Check : StickyNote} className="h-5 w-5" />
+                            {isNoted ? '已记入 ✓' : '记入笔记'}
                           </button>
                         </div>
                         <p className="leading-relaxed">{verdict.correctExplanation}</p>

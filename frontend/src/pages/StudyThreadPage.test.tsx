@@ -2799,4 +2799,120 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
     expect(await screen.findByText(/收尾已记录，下一步已明确/)).toBeInTheDocument()
   })
 
+  it('keeps ?tab=challenge on 2. 巩固测验 even when 3. 坑点笔记 was previously remembered in view store and bridge', async () => {
+    const bundle = fixtureBundle()
+    bundle.hasPracticePack = true
+    let resolveBundle!: (value: StudyThreadBundle) => void
+    getBundleMock.mockImplementation(
+      () =>
+        new Promise<StudyThreadBundle>((resolve) => {
+          resolveBundle = resolve
+        }),
+    )
+    getPracticePackMock.mockResolvedValue({
+      threadId: bundle.thread.id,
+      unitId: null,
+      status: 'ready',
+      pack: {
+        packId: 'pack-p0-2a',
+        hint: null,
+        items: [
+          {
+            itemId: 'item-1',
+            questionId: 'q-1',
+            kind: 'true_false',
+            prompt: '复现跳回测验标签页的题目',
+            options: [
+              { key: 'true', label: '正确' },
+              { key: 'false', label: '错误' },
+            ],
+          },
+        ],
+      },
+      submissions: {},
+    })
+
+    // Simulate leaving the thread from 3. 坑点笔记 (both localStorage and bridge remember it).
+    workbenchViewStore.setView(bundle.thread.id, 'pitfall')
+    threadWorkbenchBridge.switchTab(bundle.thread.id, 'draft')
+
+    renderThread(bundle.thread.id, '?tab=challenge')
+    resolveBundle(bundle)
+
+    await screen.findByRole('heading', { name: '周五实验报告汇报' })
+    await waitFor(() => expect(viewTab(/巩固测验/)).toHaveAttribute('aria-selected', 'true'))
+    expect(viewTab(/坑点笔记/)).toHaveAttribute('aria-selected', 'false')
+    expect(await screen.findByText('复现跳回测验标签页的题目')).toBeInTheDocument()
+  })
+
+  it('mounts and restores persisted practice pack on return even when explainerState became null after note edits', async () => {
+    const bundle = fixtureBundle()
+    bundle.explainerState = null
+    bundle.hasPracticePack = true
+    getBundleMock.mockResolvedValue(bundle)
+    getPracticePackMock.mockResolvedValue({
+      threadId: bundle.thread.id,
+      unitId: null,
+      status: 'ready',
+      pack: {
+        packId: 'pack-restored-4',
+        hint: null,
+        items: [
+          {
+            itemId: 'item-1',
+            questionId: 'q-1',
+            kind: 'true_false',
+            prompt: '第 1 题',
+            options: [
+              { key: 'true', label: '正确' },
+              { key: 'false', label: '错误' },
+            ],
+          },
+          {
+            itemId: 'item-2',
+            questionId: 'q-2',
+            kind: 'multiple_choice',
+            prompt: '第 2 题多选',
+            options: [
+              { key: 'A', label: '选项 A' },
+              { key: 'B', label: '选项 B' },
+            ],
+          },
+        ],
+      },
+      submissions: {
+        'item-1': {
+          status: 'applied',
+          itemId: 'item-1',
+          questionId: 'q-1',
+          unitId: null,
+          cardId: null,
+          result: 'correct',
+          selectedKey: 'true',
+          selectedLabel: '正确',
+          selectedKeys: ['true'],
+          selectedLabels: ['正确'],
+          correctKey: 'true',
+          correctLabel: '正确',
+          correctKeys: ['true'],
+          correctLabels: ['正确'],
+          correctExplanation: '正确解析',
+          answerText: '',
+          expectedAnswer: '',
+          judged: true,
+          hintUsed: false,
+          wrongOrHint: false,
+          review: null,
+        },
+      },
+    })
+
+    renderThread(bundle.thread.id, '?tab=challenge')
+
+    expect(await screen.findByText('进度：1 / 2 题已作答')).toBeInTheDocument()
+    expect(screen.getByText('第 2 题多选')).toBeInTheDocument()
+    expect(screen.queryByTestId('practice-pack-needs-source')).not.toBeInTheDocument()
+    expect(getPracticePackMock).toHaveBeenCalledWith(bundle.thread.id, expect.any(AbortSignal))
+  })
+
 })

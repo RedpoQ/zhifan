@@ -28,7 +28,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from app.services import interactive_explainer_service, note_service
+from app.services import artifact_service, interactive_explainer_service, note_service
 from app.services.study_thread_common import (
     StudyThreadError,
     load_json,
@@ -40,6 +40,7 @@ from app.services.study_thread_scope import (
 )
 from app.storage.goal_objective_repository import get_objective_version
 from app.storage.repositories import get_learning_unit
+from app.storage.study_thread_repository import latest_thread_command_receipt
 
 MAX_PACK_SOURCE_CHARS = 6000
 MAX_EXPLAINER_SUMMARY_CHARS = 1800
@@ -101,25 +102,9 @@ def _bounded_blocks(document: Mapping[str, Any]) -> tuple[str, ...]:
     return tuple(blocks)
 
 
-def read_explainer_context(
-    *, thread_id: str, db_path: Path | str | None = None
+def _explainer_context_from_artifact(
+    artifact: Mapping[str, Any] | None,
 ) -> ExplainerContext | None:
-    """The thread's current explanation as a bounded context, or ``None``.
-
-    One read of the explainer owner's public read entry (never the generator), so
-    this module inherits its cache key and its ``materialScope`` marker instead of
-    re-deriving either. A thread with no explanation yet, or one the explainer
-    owner refuses (a chapter that moved, a row from an older build), simply has
-    no context: practice falls back to whatever target it does have.
-    """
-
-    try:
-        envelope = interactive_explainer_service.get_unit_explanation(
-            study_thread_id=thread_id, db_path=db_path
-        )
-    except (interactive_explainer_service.ExplainerError, sqlite3.Error, ValueError):
-        return None
-    artifact = envelope.get("artifact") if isinstance(envelope, Mapping) else None
     if not isinstance(artifact, Mapping):
         return None
     document = artifact.get("document")
@@ -144,6 +129,47 @@ def read_explainer_context(
         summary=summary[:MAX_EXPLAINER_SUMMARY_CHARS],
         blocks=_bounded_blocks(document),
     )
+
+
+def read_explainer_context(
+    *, thread_id: str, db_path: Path | str | None = None
+) -> ExplainerContext | None:
+    """The thread's current explanation as a bounded context, or ``None``.
+
+    One read of the explainer owner's public read entry (never the generator), so
+    this module inherits its cache key and its ``materialScope`` marker instead of
+    re-deriving either. A thread with no explanation yet, or one the explainer
+    owner refuses (a chapter that moved, a row from an older build), simply has
+    no context: practice falls back to whatever target it does have.
+    """
+
+    try:
+        envelope = interactive_explainer_service.get_unit_explanation(
+            study_thread_id=thread_id, db_path=db_path
+        )
+    except (interactive_explainer_service.ExplainerError, sqlite3.Error, ValueError):
+        return None
+    artifact = envelope.get("artifact") if isinstance(envelope, Mapping) else None
+    return _explainer_context_from_artifact(artifact)
+
+
+def read_explainer_artifact(
+    *,
+    artifact_id: str,
+    revision: int | None = None,
+    db_path: Path | str | None = None,
+) -> ExplainerContext | None:
+    """Read an explainer artifact directly by id when its draft fingerprint moved."""
+
+    if db_path is None or not artifact_id.strip():
+        return None
+    try:
+        artifact = artifact_service.get_artifact_view(
+            artifact_id, revision=revision, db_path=db_path
+        )
+    except (artifact_service.ArtifactError, sqlite3.Error, ValueError):
+        return None
+    return _explainer_context_from_artifact(artifact)
 
 
 def _connection_db_path(conn: sqlite3.Connection) -> Path | None:
@@ -191,6 +217,12 @@ class PackTarget:
     objective_version_id: str | None
     content_revision_id: str
     explainer: ExplainerContext | None = None
+
+    @property
+    def is_explainer(self) -> bool:
+        return self.explainer is not None or self.content_revision_id.startswith(
+            "explainer:"
+        )
 
 
 def _thread_unit_text(conn: sqlite3.Connection, unit: sqlite3.Row) -> str:
@@ -252,6 +284,53 @@ def pack_target(
     )
 
 
+def committed_explainer_pack_receipt(
+    conn: sqlite3.Connection, thread: sqlite3.Row
+) -> tuple[PackTarget, dict[str, Any]] | None:
+    """Recover an already-committed explainer pack after a draft-hash shift."""
+
+    source = load_json(thread["source_json"], None)
+    if source_kind(source) == SOURCE_KIND_DOCUMENT:
+        return None
+    if thread["objective_version_id"] is not None:
+        return None
+    row = latest_thread_command_receipt(
+        conn, str(thread["id"]), "generate_structured_practice_pack"
+    )
+    if row is None:
+        return None
+    result = load_json(row["result_json"], None)
+    if not isinstance(result, dict) or not isinstance(result.get("pack"), dict):
+        return None
+    if result.get("unitId") is not None or result.get("objectiveVersionId") is not None:
+        return None
+    pack = result["pack"]
+    content_revision_id = str(result.get("contentRevisionId") or "")
+    artifact_id = str(pack.get("explainerArtifactId") or "").strip()
+    if not content_revision_id.startswith("explainer:") and not artifact_id:
+        return None
+    raw_revision = pack.get("explainerRevision")
+    try:
+        revision = int(raw_revision) if raw_revision is not None else None
+    except (TypeError, ValueError):
+        revision = None
+    explainer = read_explainer_artifact(
+        artifact_id=artifact_id,
+        revision=revision if revision and revision > 0 else None,
+        db_path=_connection_db_path(conn),
+    )
+    resolved_revision = content_revision_id or (
+        "" if explainer is None else explainer.identity
+    )
+    target = PackTarget(
+        unit_id=None,
+        objective_version_id=None,
+        content_revision_id=resolved_revision,
+        explainer=explainer,
+    )
+    return target, pack
+
+
 def resolve_pack_target(
     conn: sqlite3.Connection, thread: sqlite3.Row
 ) -> PackTarget | None:
@@ -264,10 +343,11 @@ def resolve_pack_target(
     target = pack_target(thread)
     if target is not None:
         return target
-    return pack_target(
-        thread,
-        explainer=explainer_context_for_connection(conn, str(thread["id"])),
-    )
+    explainer = explainer_context_for_connection(conn, str(thread["id"]))
+    if explainer is not None:
+        return pack_target(thread, explainer=explainer)
+    committed = committed_explainer_pack_receipt(conn, thread)
+    return None if committed is None else committed[0]
 
 
 def objective_version_is_sealed(
@@ -306,7 +386,7 @@ def require_pack_target(conn: sqlite3.Connection, thread: sqlite3.Row) -> PackTa
                 details={"detail": "objective_version_unavailable"},
             )
         return target
-    if target.explainer is not None:
+    if target.is_explainer:
         return target
     status, detail = source_status(conn, load_json(thread["source_json"], None))
     if status != "ready":
@@ -347,7 +427,7 @@ def read_pack_inputs(
     ``explainer`` context, not as material the learner uploaded (#782).
     """
     target = require_pack_target(conn, thread)
-    if target.explainer is not None:
+    if target.is_explainer:
         source_text = ""
     elif target.unit_id is not None:
         unit = get_learning_unit(conn, target.unit_id)
@@ -366,7 +446,7 @@ def read_pack_inputs(
         and note.get("deletedAt") is None
         and bool(str(note.get("bodyMarkdown") or "").strip())
     )
-    if target.explainer is None and not source_text.strip() and not note_ready:
+    if not target.is_explainer and not source_text.strip() and not note_ready:
         raise StudyThreadError(
             "INVALID_STUDY_THREAD_INPUT",
             "该线程没有可用的原文或笔记，无法生成题包。",
