@@ -490,4 +490,32 @@ describe('DueReviewPage', () => {
     expect(screen.getByText(target().question?.stem ?? '')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '提交答案' })).toBeEnabled()
   })
+
+  it('进度条暴露本轮复习进度 ARIA，作答与反馈相位反映不同进度', async () => {
+    render(
+      <MemoryRouter
+        initialEntries={[{
+          pathname: '/review/due/card-1',
+          state: { reviewProgress: { current: 2, total: 4 } },
+        }]}
+      >
+        <Routes>
+          <Route path="/review/due/:cardId" element={<DueReviewPage />} />
+          <Route path="/" element={<p>今日学习台</p>} />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    await waitFor(() => expect(screen.getByTestId('due-review-phase')).toHaveAttribute('data-phase', 'answering'))
+    const progressbar = screen.getByRole('progressbar', { name: '本轮复习进度' })
+    expect(progressbar).toHaveAttribute('aria-valuemin', '0')
+    expect(progressbar).toHaveAttribute('aria-valuemax', '4')
+    expect(progressbar).toHaveAttribute('aria-valuenow', '1')
+    expect(screen.getByText('2 / 4')).toBeInTheDocument()
+
+    fireEvent.change(screen.getByLabelText('你的答案'), { target: { value: '正确' } })
+    fireEvent.click(screen.getByRole('button', { name: '提交答案' }))
+    await waitFor(() => expect(screen.getByTestId('due-review-phase')).toHaveAttribute('data-phase', 'feedback'))
+    expect(screen.getByRole('progressbar', { name: '本轮复习进度' })).toHaveAttribute('aria-valuenow', '2')
+  })
 })

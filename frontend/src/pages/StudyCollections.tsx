@@ -183,32 +183,78 @@ export function PracticePage() {
     <PageHeader title="练习" />
     {createError && <p role="alert" className="text-sm text-[var(--error-text)]">{createError}</p>}
     {selfTestId && <TimedSelfTestPanel key={selfTestId} selfTestId={selfTestId} onClose={closeSelfTest} />}
-    <Collection title="按资料练习" load={getDocuments} actions={<Link className={MORE} to="/weakness">薄弱点</Link>}>
+    <Collection
+      title="按资料练习"
+      load={getDocuments}
+      actions={
+        <Link
+          className="inline-flex min-h-8 items-center gap-1 rounded-control border border-[var(--border-soft)] bg-[var(--panel-bg)] px-3 text-xs font-medium text-[var(--ink)] hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+          to="/weakness"
+        >
+          薄弱点
+        </Link>
+      }
+    >
       {({ documents }) => {
         const ready = documents.filter((doc) => doc.status === 'ready')
         const history = documents.filter((doc) => (doc.title || doc.fileName).toLowerCase().includes(query))
         return <div className="space-y-6">
           {ready.length ? <div className={GROUP}>{ready.map((doc) => (
-            <div key={doc.id} className="flex min-h-14 items-center gap-2 px-4 py-3">
-              <Link to={'/study/' + encodeURIComponent(doc.id)} className="min-w-0 flex-1 truncate text-sm font-medium hover:underline">{doc.title || doc.fileName}</Link>
-              <button className={MORE} aria-expanded={recall === doc.id} onClick={() => setRecall(recall === doc.id ? '' : doc.id)}>闭卷回忆</button>
-              <button className={MORE} type="button" disabled={creatingId === doc.id}
-                aria-label={`为 ${doc.title || doc.fileName} 开始定时自测`}
-                onClick={() => void openSelfTest(doc.id)}>
-                {creatingId === doc.id ? '正在创建…' : '定时自测'}
-              </button>
-              <Link className={`${MORE} bg-[var(--surface-soft)]`} to={'/study/' + encodeURIComponent(doc.id)}>开始</Link>
+            <div key={doc.id} className="flex min-h-14 flex-wrap items-center gap-2 px-4 py-3">
+              <Link to={'/study/' + encodeURIComponent(doc.id)} className="min-w-[10rem] flex-1 truncate text-sm font-medium hover:underline">{doc.title || doc.fileName}</Link>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  className={`${MORE} border border-[var(--border-soft)]`}
+                  aria-expanded={recall === doc.id}
+                  onClick={() => setRecall(recall === doc.id ? '' : doc.id)}
+                >
+                  闭卷回忆
+                </button>
+                <button
+                  className={`${MORE} border border-[var(--border-soft)]`}
+                  type="button"
+                  disabled={creatingId === doc.id}
+                  aria-label={`为 ${doc.title || doc.fileName} 开始定时自测`}
+                  onClick={() => void openSelfTest(doc.id)}
+                >
+                  {creatingId === doc.id ? '正在创建…' : '定时自测'}
+                </button>
+                <Link
+                  className="inline-flex min-h-8 items-center rounded-control bg-[var(--primary)] px-3 text-xs font-medium text-[var(--primary-fg)] hover:opacity-90 focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+                  to={'/study/' + encodeURIComponent(doc.id)}
+                >
+                  开始练习
+                </Link>
+              </div>
             </div>
-          ))}</div> : <div className={GROUP}><CollectionRow to="/materials" title="从学习资料开始练习" /></div>}
+          ))}</div> : (
+            <div className={GROUP} data-testid="practice-empty-guide">
+              <CollectionRow
+                to="/materials"
+                title="从学习资料开始练习"
+                detail="导入 PDF、Markdown 或文档后，可进行章节练习、闭卷回忆和定时自测"
+              />
+              <CollectionRow
+                to="/"
+                title="回到「今天」直接提问开始"
+                detail="无需先上传资料，在学习线程里也能直接进行独立检验与复查排期"
+              />
+            </div>
+          )}
           {recall && <RecallUnits key={recall} documentId={recall} />}
-          <CollectionSearch label="按资料搜索作答记录" onSearch={setQuery} />
-          <section className="space-y-2">
-            <h2 className="px-1 text-sm font-semibold text-[var(--secondary)]">作答记录</h2>
-            {history.length ? <div className={GROUP}>
-              {history.map((doc) => <CollectionRow key={doc.id} title={doc.title || doc.fileName}
-                to={'/history/' + encodeURIComponent(doc.id)} />)}
-            </div> : <Empty query={query}>还没有学习资料。</Empty>}
-          </section>
+          {documents.length > 0 && (
+            <>
+              <CollectionSearch label="按资料搜索作答记录" onSearch={setQuery} />
+              <section className="space-y-2">
+                <h2 className="px-1 text-sm font-semibold text-[var(--secondary)]">作答记录</h2>
+                {history.length ? <div className={GROUP}>
+                  {history.map((doc) => <CollectionRow key={doc.id} title={doc.title || doc.fileName}
+                    to={'/history/' + encodeURIComponent(doc.id)} />)}
+                </div> : <Empty query={query}>还没有作答记录。</Empty>}
+              </section>
+            </>
+          )}
         </div>
       }}
     </Collection>

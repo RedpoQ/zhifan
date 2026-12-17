@@ -6,8 +6,10 @@
  * 只展示既有 Answer owner 返回的判定与解释，不推进 FSRS 或排期。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { AlertTriangle, CheckCircle2, Clock, Flag, Info, SkipForward, XCircle } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
+import { Icon } from '@/components/ui/icon'
 import {
   getSelfTest,
   newSelfTestIdempotencyKey,
@@ -80,6 +82,16 @@ export function TimedSelfTestPanel({
   const [fetchedAt, setFetchedAt] = useState(0)
   const [nowMs, setNowMs] = useState(() => Date.now())
   const submitKeyRef = useRef(newSelfTestIdempotencyKey('self-test-submit'))
+  const itemRefs = useRef(new Map<string, HTMLLIElement>())
+
+  function scrollToItem(itemId: string) {
+    const element = itemRefs.current.get(itemId)
+    if (!element) return
+    element.focus({ preventScroll: true })
+    if (typeof element.scrollIntoView === 'function') {
+      element.scrollIntoView({ block: 'center' })
+    }
+  }
 
   const applySession = useCallback(
     (next: SelfTestSession, forceIds: readonly string[] = []) => {
@@ -270,69 +282,158 @@ export function TimedSelfTestPanel({
         </div>
         <div className="flex items-center gap-2 text-sm tabular-nums">
           {!submitted && (
-            <span data-testid="self-test-timer" aria-live="off">
+            <span
+              data-testid="self-test-timer"
+              aria-live="off"
+              className={`inline-flex min-h-8 items-center gap-1.5 rounded-control border px-2.5 text-xs font-medium ${
+                remaining === 0
+                  ? 'border-[var(--error-border)] bg-[var(--error-bg)] text-[var(--error-text)]'
+                  : remaining !== null && remaining <= 60
+                    ? 'border-[var(--warning-border)] bg-[var(--warning-bg)] text-[var(--warning-text)]'
+                    : 'border-[var(--border-soft)] bg-[var(--surface-soft)] text-[var(--ink)]'
+              }`}
+            >
+              <Icon icon={Clock} className="size-3.5" iconClassName="size-3.5" />
               剩余 {formatRemaining(remaining)}
               {remaining === 0 ? '（已超时）' : ''}
             </span>
           )}
           {onClose && (
-            <Button type="button" variant="ghost" onClick={onClose}>返回练习</Button>
+            <Button type="button" variant="secondary" className="min-h-8 px-3 text-xs" onClick={onClose}>返回练习</Button>
           )}
         </div>
       </header>
 
       {error && <p role="alert" className="text-sm text-[var(--error-text)]">{error}</p>}
 
-      <p data-testid="self-test-counts" className="text-detail text-[var(--secondary)]">
+      <p data-testid="self-test-counts" className="text-detail tabular-nums text-[var(--secondary)]">
         共 {progress.total} 题 · 已答 {progress.answered} · 跳过 {progress.skipped} · 未答 {progress.unanswered} · 标疑 {progress.markedDoubt}
       </p>
 
       {submitted && feedback ? (
         <div className="space-y-4" data-testid="self-test-feedback">
-          <p className="text-detail text-[var(--secondary)]">
+          <div
+            role="status"
+            aria-live="polite"
+            className="rounded-control border border-[var(--border-soft)] bg-[var(--surface)] px-3 py-2.5 text-detail text-[var(--secondary)]"
+          >
             判定统计：正确 {feedback.counts.correct} · 部分正确 {feedback.counts.partial} · 错误 {feedback.counts.wrong} · 无法判定 {feedback.counts.unknown}；跳过与未答不计错。
             本次自测不推进复习排期，也不写入正式证据。
-          </p>
+          </div>
           <ol className="space-y-3">
-            {feedback.items.map((entry) => (
-              <li
-                key={entry.itemId}
-                data-testid={`self-test-feedback-${entry.questionId}`}
-                className="space-y-1 border-t border-[var(--border-soft)] pt-3 text-sm"
-              >
-                <p className="font-medium">
-                  {entry.sequence}. {STATUS_LABELS[entry.status]}
-                  {entry.result ? ` · ${verdictLabel(entry.result)}` : ''}
-                  {entry.markedDoubt ? ' · 已标疑' : ''}
-                </p>
-                {entry.missingPoints.length > 0 && (
-                  <p className="text-detail text-[var(--secondary)]">
-                    遗漏要点：{entry.missingPoints.join('；')}
+            {feedback.items.map((entry) => {
+              const verdictIcon =
+                entry.result === 'correct'
+                  ? CheckCircle2
+                  : entry.result === 'partial'
+                    ? AlertTriangle
+                    : entry.result === 'wrong'
+                      ? XCircle
+                      : Info
+              const verdictBorder =
+                entry.result === 'correct'
+                  ? 'border-l-[var(--success-border)]'
+                  : entry.result === 'partial'
+                    ? 'border-l-[var(--warning-border)]'
+                    : entry.result === 'wrong'
+                      ? 'border-l-[var(--error-border)]'
+                      : 'border-l-[var(--border)]'
+              return (
+                <li
+                  key={entry.itemId}
+                  data-testid={`self-test-feedback-${entry.questionId}`}
+                  className={`space-y-2 rounded-control border border-[var(--border-soft)] border-l-2 bg-[var(--panel-bg)] p-3 text-sm ${verdictBorder}`}
+                >
+                  <p className="flex flex-wrap items-center gap-1.5 font-medium text-[var(--ink)]">
+                    <Icon icon={verdictIcon} className="size-4 shrink-0" iconClassName="size-4" />
+                    <span>
+                      {entry.sequence}. {STATUS_LABELS[entry.status]}
+                      {entry.result ? ` · ${verdictLabel(entry.result)}` : ''}
+                      {entry.markedDoubt ? ' · 已标疑' : ''}
+                    </span>
                   </p>
-                )}
-                {entry.explanation && (
-                  <p className="text-detail text-[var(--secondary)]">{entry.explanation}</p>
-                )}
-              </li>
-            ))}
+                  {entry.missingPoints.length > 0 && (
+                    <p className="text-detail text-[var(--secondary)]">
+                      遗漏要点：{entry.missingPoints.join('；')}
+                    </p>
+                  )}
+                  {entry.explanation && (
+                    <p className="text-detail leading-relaxed text-[var(--secondary)]">{entry.explanation}</p>
+                  )}
+                </li>
+              )
+            })}
           </ol>
         </div>
       ) : (
         <>
+          <nav aria-label="自测题号导航" className="flex flex-wrap gap-1.5">
+            {session.items.map((item) => {
+              const edit = edits[item.id] ?? editFromItem(item)
+              const answered = !edit.skipped && edit.answer.trim().length > 0
+              const stateLabel = edit.skipped
+                ? '已跳过'
+                : answered
+                  ? '已作答'
+                  : '未作答'
+              const chipClass = edit.markedDoubt
+                ? 'border-[var(--warning-border)] bg-[var(--warning-bg)] text-[var(--warning-text)]'
+                : edit.skipped
+                  ? 'border-[var(--border)] bg-[var(--surface-soft)] text-[var(--muted)]'
+                  : answered
+                    ? 'border-[var(--primary)] bg-[var(--brand-blue-soft)] text-[var(--ink)]'
+                    : 'border-[var(--border)] bg-[var(--panel-bg)] text-[var(--secondary)] hover:bg-[var(--state-hover)]'
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  aria-label={`跳到第 ${item.sequence} 题（${stateLabel}${edit.markedDoubt ? '，已标疑' : ''}）`}
+                  onClick={() => scrollToItem(item.id)}
+                  className={`inline-flex min-h-7 items-center gap-1 rounded-control border px-2 text-xs font-medium tabular-nums transition-colors focus-visible:outline-2 focus-visible:outline-[var(--ring)] ${chipClass}`}
+                >
+                  <span>{item.sequence}</span>
+                  {edit.markedDoubt && <Icon icon={Flag} className="size-3" iconClassName="size-3" />}
+                  {!edit.markedDoubt && edit.skipped && <Icon icon={SkipForward} className="size-3" iconClassName="size-3" />}
+                </button>
+              )
+            })}
+          </nav>
           <ol className="space-y-4">
             {session.items.map((item) => {
               const edit = edits[item.id] ?? editFromItem(item)
               const busy = savingId === item.id || submitting
+              const answered = !edit.skipped && edit.answer.trim().length > 0
               return (
                 <li
                   key={item.id}
+                  ref={(el) => {
+                    if (el) itemRefs.current.set(item.id, el)
+                    else itemRefs.current.delete(item.id)
+                  }}
+                  tabIndex={-1}
                   data-testid={`self-test-item-${item.questionId}`}
-                  className="space-y-2 border-t border-[var(--border-soft)] pt-3"
+                  className="space-y-2.5 rounded-control border border-[var(--border-soft)] bg-[var(--surface)] p-3.5 focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
                 >
-                  <p className="text-sm font-medium">{item.sequence}. {item.stem}</p>
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <p className="text-sm font-medium leading-relaxed text-[var(--ink)]">
+                      {item.sequence}. {item.stem}
+                    </p>
+                    <div className="flex shrink-0 flex-wrap items-center gap-1.5 text-xs">
+                      {edit.markedDoubt && (
+                        <span className="inline-flex items-center gap-1 rounded-control border border-[var(--warning-border)] bg-[var(--warning-bg)] px-2 py-0.5 text-[var(--warning-text)]">
+                          <Icon icon={Flag} className="size-3" iconClassName="size-3" />
+                          已标疑
+                        </span>
+                      )}
+                      <span className="rounded-control bg-[var(--surface-soft)] px-2 py-0.5 text-[var(--secondary)]">
+                        {edit.skipped ? '已跳过' : edit.dirty ? '未保存改动' : answered ? '已保存' : '未作答'}
+                      </span>
+                    </div>
+                  </div>
                   <textarea
                     aria-label={`第 ${item.sequence} 题作答`}
-                    className="min-h-20 w-full rounded-card border border-[var(--border-soft)] bg-[var(--panel-bg)] p-3 text-sm text-[var(--ink)]"
+                    placeholder={edit.skipped ? '本题已标记为跳过' : '输入你的答案…'}
+                    className="min-h-20 w-full rounded-card border border-[var(--border-soft)] bg-[var(--panel-bg)] p-3 text-sm text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
                     value={edit.answer}
                     disabled={edit.skipped || busy || timedOut}
                     onChange={(event) => setItemEdit(item, { answer: event.target.value })}
@@ -342,6 +443,7 @@ export function TimedSelfTestPanel({
                       type="button"
                       variant={edit.markedDoubt ? 'secondary' : 'ghost'}
                       aria-pressed={edit.markedDoubt}
+                      className="min-h-8 px-3 text-xs"
                       disabled={busy || timedOut}
                       onClick={() => setItemEdit(item, { markedDoubt: !edit.markedDoubt })}
                     >
@@ -351,6 +453,7 @@ export function TimedSelfTestPanel({
                       type="button"
                       variant={edit.skipped ? 'secondary' : 'ghost'}
                       aria-pressed={edit.skipped}
+                      className="min-h-8 px-3 text-xs"
                       disabled={busy || timedOut}
                       onClick={() => setItemEdit(item, {
                         skipped: !edit.skipped,
@@ -361,7 +464,8 @@ export function TimedSelfTestPanel({
                     </Button>
                     <Button
                       type="button"
-                      variant="ghost"
+                      variant={edit.dirty ? 'secondary' : 'ghost'}
+                      className="min-h-8 px-3 text-xs"
                       disabled={busy || timedOut || !edit.dirty}
                       onClick={() => void saveItem(item.id)}
                     >
