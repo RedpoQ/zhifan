@@ -424,6 +424,8 @@ export type SubmitChallengeResult = {
 export type RequestFeedbackResult = {
   status: WriteReceiptStatus
   feedback: ReviewFeedback
+  /** The stored transfer question of a wrong-answer correction, when one was written. */
+  transferQuestionId?: string
 }
 
 export class StudyThreadApiError extends Error {

@@ -126,6 +126,27 @@ describe('snapshotFromSaved', () => {
     expect(challengeFacts(snapshot!).feedback).toBe('最新点评')
   })
 
+  it('derives the persisted correction and transfer question after a reload', () => {
+    const body = [
+      '错因：漏了主机位边界。',
+      '纠正：先算块大小再分段。',
+      '迁移题（同知识点、新情境，作答后自动判定）：换成 /26 判断同网。',
+      '迁移题题目标识：question-transfer-abc',
+    ].join('\n')
+    const snapshot = snapshotFromSaved(
+      saved({
+        feedbacks: [feedback({ id: 'feedback-correction', responseId: 'response-1', body })],
+      }),
+    )
+    expect(snapshot).not.toBeNull()
+    expect(challengeFacts(snapshot!).correction).toEqual({
+      cause: '漏了主机位边界。',
+      correction: '先算块大小再分段。',
+      approach: null,
+      transfer: { prompt: '换成 /26 判断同网。', questionId: 'question-transfer-abc' },
+    })
+  })
+
   it('refuses a snapshot whose answer does not match its own identity', () => {
     expect(snapshotFromSaved(saved({ response: response({ id: 'response-9' }) }))).toBeNull()
     expect(snapshotFromSaved(saved({ response: response({ promptId: 'prompt-other' }) }))).toBeNull()

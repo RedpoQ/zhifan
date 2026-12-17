@@ -141,6 +141,26 @@ describe('buildStudyThreadExplainerHtml with a saved answer snapshot', () => {
     expect(html).toContain('未判定（无冻结评分标准 · unverified）')
   })
 
+  it('renders cause, correction and transfer prompt for a wrong-answer correction', () => {
+    const snapshot = subnetSnapshot()
+    const html = buildStudyThreadExplainerHtml(sampleBundle(), {
+      ...snapshot,
+      feedback: {
+        ...snapshot.feedback!,
+        body: [
+          '错因：漏了主机位边界。',
+          '纠正：先算块大小再分段。',
+          '迁移题（同知识点、新情境，作答后自动判定）：换成 /26 判断同网。',
+          '迁移题题目标识：question-transfer-abc',
+        ].join('\n'),
+      },
+    })
+    expect(html).toContain('<strong>错因：</strong>漏了主机位边界。')
+    expect(html).toContain('<strong>纠正：</strong>先算块大小再分段。')
+    expect(html).toContain('<strong>迁移题：</strong>换成 /26 判断同网。')
+    expect(html).not.toContain('question-transfer-abc')
+  })
+
   it('never exports commentary that belongs to another saved answer', () => {
     const snapshot = subnetSnapshot()
     const html = buildStudyThreadExplainerHtml(sampleBundle(), {

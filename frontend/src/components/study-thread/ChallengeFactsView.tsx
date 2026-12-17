@@ -1,6 +1,7 @@
 import { AlertTriangle, CheckCircle2, Info, XCircle } from 'lucide-react'
 
 import { Icon } from '@/components/ui/icon'
+import { Button } from '@/components/ui/button'
 import {
   reviewSelfAssessmentHeading,
   reviewSelfAssessmentLabel,
@@ -39,9 +40,19 @@ function judgementToneOf(snapshot: ChallengeSnapshot) {
   }
 }
 
-export function ChallengeFactsView({ snapshot }: { snapshot: ChallengeSnapshot }) {
+export function ChallengeFactsView({
+  snapshot,
+  onStartTransfer,
+  transferStarting = false,
+}: {
+  snapshot: ChallengeSnapshot
+  onStartTransfer?: (questionId: string) => void
+  transferStarting?: boolean
+}) {
   const facts = challengeFacts(snapshot)
   const judgementTone = judgementToneOf(snapshot)
+  const correction = facts.correction
+  const transfer = correction?.transfer ?? null
 
   return (
     <dl className="space-y-3 break-words text-sm text-[var(--ink)]">
@@ -112,12 +123,62 @@ export function ChallengeFactsView({ snapshot }: { snapshot: ChallengeSnapshot }
         </div>
       </div>
 
-      <div className="rounded-control border border-[var(--border-soft)] bg-[var(--panel-bg)] px-3 py-2.5">
-        <dt className="text-xs font-medium text-[var(--secondary)]">模型点评（仅供参考，错因推测待确认）</dt>
-        <dd className="mt-1 whitespace-pre-wrap text-xs leading-relaxed text-[var(--secondary)]">
-          {facts.feedback ?? '暂无模型点评。'}
-        </dd>
-      </div>
+      {correction ? (
+        <div
+          data-testid="challenge-correction"
+          className="space-y-2 rounded-control border-l-2 border-[var(--brand-border)] bg-[var(--brand-blue-soft)] px-3 py-2.5 text-xs leading-relaxed text-[var(--ink)]"
+        >
+          <dt className="font-medium">错因与纠正</dt>
+          <dd className="space-y-1.5">
+            <p data-testid="challenge-correction-cause" className="whitespace-pre-wrap">
+              <span className="font-medium">错因：</span>
+              {correction.cause}
+            </p>
+            <p data-testid="challenge-correction-fix" className="whitespace-pre-wrap">
+              <span className="font-medium">纠正：</span>
+              {correction.correction}
+            </p>
+            {correction.approach && (
+              <p data-testid="challenge-correction-approach" className="whitespace-pre-wrap">
+                换一种讲法：{correction.approach}
+              </p>
+            )}
+          </dd>
+          {transfer && (
+            <dd
+              data-testid="challenge-correction-transfer"
+              className="space-y-2 border-t border-current/15 pt-2"
+            >
+              <p className="font-medium">迁移题（同知识点、新情境，作答后自动判定）</p>
+              <p
+                data-testid="challenge-transfer-prompt"
+                className="whitespace-pre-wrap text-sm leading-relaxed"
+              >
+                {transfer.prompt}
+              </p>
+              {onStartTransfer && (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  className="min-h-8 px-3 text-xs"
+                  data-testid="challenge-transfer-start"
+                  disabled={transferStarting}
+                  onClick={() => onStartTransfer(transfer.questionId)}
+                >
+                  {transferStarting ? '正在准备迁移题…' : '做这道迁移题'}
+                </Button>
+              )}
+            </dd>
+          )}
+        </div>
+      ) : (
+        <div className="rounded-control border border-[var(--border-soft)] bg-[var(--panel-bg)] px-3 py-2.5">
+          <dt className="text-xs font-medium text-[var(--secondary)]">模型点评（仅供参考，错因推测待确认）</dt>
+          <dd className="mt-1 whitespace-pre-wrap text-xs leading-relaxed text-[var(--secondary)]">
+            {facts.feedback ?? '暂无模型点评。'}
+          </dd>
+        </div>
+      )}
     </dl>
   )
 }
