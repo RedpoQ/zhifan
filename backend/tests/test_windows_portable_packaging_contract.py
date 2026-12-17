@@ -113,6 +113,30 @@ def test_the_retired_rust_build_leaves_no_trace_in_the_packaging_script() -> Non
     assert re.search(r"git .*checkout", source) is None
 
 
+def _exit_code_gate_after_check(lines: list[str], index: int) -> list[str]:
+    """Return the statements that follow a `--check-vc-runtime` invocation."""
+    following = [line.strip() for line in lines[index + 1 :] if line.strip()]
+    problems: list[str] = []
+    if not following:
+        return ["no statement after the check call"]
+    gate = following[0]
+    if not gate.startswith("if ($LASTEXITCODE -ne 0)"):
+        problems.append(f"no exit-code gate after {lines[index].strip()!r}: {gate!r}")
+    block = " ".join(following[:2])
+    if not re.search(r"\bthrow\b", block):
+        problems.append(f"gate does not throw after {lines[index].strip()!r}")
+    return problems
+
+
+def _vc_runtime_gate_problems(source: str) -> list[str]:
+    lines = source.splitlines()
+    problems: list[str] = []
+    for index, line in enumerate(lines):
+        if "--check-vc-runtime" in line:
+            problems.extend(_exit_code_gate_after_check(lines, index))
+    return problems
+
+
 def test_packaging_stages_vc_runtime_dlls_and_fails_closed() -> None:
     source = _source()
 
@@ -128,3 +152,32 @@ def test_packaging_stages_vc_runtime_dlls_and_fails_closed() -> None:
     assert "portable_python_runtime.py" in installer
     assert "--check-vc-runtime $PortablePython" in installer
     assert "--check-vc-runtime (Join-Path $dist 'backend\\portable-python')" in installer
+
+    # Every `--check-vc-runtime` call must be followed by a fail-closed
+    # "exit code != 0 -> throw" gate, so a broken layout stops the package
+    # instead of shipping. Counted so a stripped call cannot pass by omission.
+    assert source.count("--check-vc-runtime") == 1
+    assert installer.count("--check-vc-runtime") == 3
+    assert _vc_runtime_gate_problems(source) == []
+    assert _vc_runtime_gate_problems(installer) == []
+
+
+def test_vc_runtime_gate_check_rejects_missing_or_throwless_gates() -> None:
+    call = "& $python $checker --check-vc-runtime $runtime"
+
+    assert _vc_runtime_gate_problems(
+        f"{call}\nif ($LASTEXITCODE -ne 0) {{ throw 'broken' }}"
+    ) == []
+    assert _vc_runtime_gate_problems(
+        f"{call}\nif ($LASTEXITCODE -ne 0) {{\n    throw 'broken'\n}}"
+    ) == []
+    assert _vc_runtime_gate_problems(call) != []
+    assert _vc_runtime_gate_problems(
+        f"{call}\nWrite-Host 'no gate'"
+    ) != []
+    assert _vc_runtime_gate_problems(
+        f"{call}\nif ($LASTEXITCODE -ne 0) {{ Write-Host 'ignored' }}"
+    ) != []
+    assert _vc_runtime_gate_problems(
+        f"{call}\nif ($LASTEXITCODE -eq 0) {{ throw 'inverted' }}"
+    ) != []

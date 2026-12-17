@@ -34,6 +34,7 @@ import argparse
 import os
 import re
 import shutil
+import struct
 import sys
 from pathlib import Path
 from typing import NamedTuple
@@ -75,9 +76,20 @@ VC_RUNTIME_SOURCE_GUIDANCE = (
     "Pass --vc-runtime-dir <dir> (or -VcRuntimeDir to "
     "scripts/package_windows_portable.ps1) pointing at the x64 "
     "Microsoft.VC143.CRT folder of the Visual Studio 2019/2022 redistributable "
-    "(or an extracted msvc-runtime wheel), or install the x64 VC++ "
+    "(or an extracted x64 msvc-runtime wheel), or install the x64 VC++ "
     "redistributable on the build machine."
 )
+
+VC_RUNTIME_REQUIRED_MACHINE = 0x8664
+
+_PE_MACHINE_NAMES = {
+    0x014C: "x86 (I386)",
+    0x01C0: "ARM",
+    0x01C4: "ARMNT",
+    0x0200: "IA64",
+    0xAA64: "ARM64",
+    0x8664: "AMD64",
+}
 
 SKIP_DIR_NAMES = {
     "__pycache__",
@@ -631,6 +643,49 @@ def missing_vc_runtime_dlls(directory: Path) -> tuple[str, ...]:
     )
 
 
+def pe_machine(path: Path) -> int | None:
+    """Return the COFF Machine field of a PE image, or None if unreadable."""
+    try:
+        with path.open("rb") as handle:
+            dos_header = handle.read(64)
+            if len(dos_header) < 64 or dos_header[:2] != b"MZ":
+                return None
+            pe_offset = struct.unpack_from("<I", dos_header, 0x3C)[0]
+            handle.seek(pe_offset)
+            pe_header = handle.read(6)
+    except OSError:
+        return None
+    if len(pe_header) < 6 or pe_header[:4] != b"PE\0\0":
+        return None
+    return struct.unpack_from("<H", pe_header, 4)[0]
+
+
+def vc_runtime_architecture_problems(directory: Path) -> tuple[str, ...]:
+    present = _dll_lookup(directory)
+    problems: list[str] = []
+    for name in VC_RUNTIME_DLLS:
+        entry = present.get(name.casefold())
+        if entry is None:
+            continue
+        machine = pe_machine(entry)
+        if machine is None:
+            problems.append(f"{name} is not a valid PE image")
+        elif machine != VC_RUNTIME_REQUIRED_MACHINE:
+            label = _PE_MACHINE_NAMES.get(machine, f"machine 0x{machine:04X}")
+            problems.append(
+                f"{name} targets {label}, expected AMD64 (0x8664)"
+            )
+    return tuple(problems)
+
+
+def _vc_runtime_problems(directory: Path) -> tuple[str, ...]:
+    problems = [
+        f"missing {name}" for name in missing_vc_runtime_dlls(directory)
+    ]
+    problems.extend(vc_runtime_architecture_problems(directory))
+    return tuple(problems)
+
+
 def _windows_vc_redist_candidates() -> tuple[Path, ...]:
     if os.name != "nt":
         return ()
@@ -662,46 +717,47 @@ def resolve_vc_runtime_source(
     *, base_python_dir: Path, vc_runtime_dir: Path | None = None
 ) -> Path:
     if vc_runtime_dir is not None:
-        missing = missing_vc_runtime_dlls(vc_runtime_dir)
-        if missing:
+        problems = _vc_runtime_problems(vc_runtime_dir)
+        if problems:
             raise RuntimeError(
-                f"VC++ runtime directory {vc_runtime_dir} is missing required "
-                f"DLLs: {', '.join(missing)}. {VC_RUNTIME_SOURCE_GUIDANCE}"
+                f"VC++ runtime directory {vc_runtime_dir} is unusable: "
+                f"{'; '.join(problems)}. {VC_RUNTIME_SOURCE_GUIDANCE}"
             )
         return vc_runtime_dir.resolve()
 
     candidates = (base_python_dir, *_windows_vc_redist_candidates())
+    rejected: list[str] = []
     for candidate in candidates:
-        if not missing_vc_runtime_dlls(candidate):
+        problems = _vc_runtime_problems(candidate)
+        if not problems:
             return candidate.resolve()
-    tried = ", ".join(str(candidate) for candidate in candidates)
+        rejected.append(f"{candidate} ({'; '.join(problems)})")
+    searched = ", ".join(rejected) if rejected else "none"
     raise RuntimeError(
-        "No directory with the complete VC++ runtime DLL set was found "
-        f"(required: {', '.join(VC_RUNTIME_DLLS)}; searched: {tried}). "
+        "No directory with the complete x64 VC++ runtime DLL set was found "
+        f"(required: {', '.join(VC_RUNTIME_DLLS)}; searched: {searched}). "
         f"{VC_RUNTIME_SOURCE_GUIDANCE}"
     )
 
 
 def stage_vc_runtime_dlls(source_dir: Path, destination_dir: Path) -> None:
-    present = _dll_lookup(source_dir)
-    missing = tuple(
-        name for name in VC_RUNTIME_DLLS if name.casefold() not in present
-    )
-    if missing:
+    problems = _vc_runtime_problems(source_dir)
+    if problems:
         raise RuntimeError(
-            f"VC++ runtime directory {source_dir} is missing required DLLs: "
-            f"{', '.join(missing)}. {VC_RUNTIME_SOURCE_GUIDANCE}"
+            f"VC++ runtime directory {source_dir} is unusable: "
+            f"{'; '.join(problems)}. {VC_RUNTIME_SOURCE_GUIDANCE}"
         )
+    present = _dll_lookup(source_dir)
     for name in VC_RUNTIME_DLLS:
         shutil.copy2(present[name.casefold()], destination_dir / name)
 
 
 def verify_vc_runtime_layout(directory: Path) -> None:
-    missing = missing_vc_runtime_dlls(directory)
-    if missing:
+    problems = _vc_runtime_problems(directory)
+    if problems:
         raise RuntimeError(
-            f"portable Python runtime at {directory} is missing required VC++ "
-            f"runtime DLLs: {', '.join(missing)}. {VC_RUNTIME_SOURCE_GUIDANCE}"
+            f"portable Python runtime at {directory} fails the VC++ runtime "
+            f"check: {'; '.join(problems)}. {VC_RUNTIME_SOURCE_GUIDANCE}"
         )
 
 

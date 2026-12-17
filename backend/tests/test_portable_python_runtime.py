@@ -24,10 +24,30 @@ def _write(path: Path, content: str = "") -> None:
     path.write_text(content, encoding="utf-8", newline="\n")
 
 
-def _write_vc_runtime(directory: Path) -> Path:
+def _write_bytes(path: Path, content: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(content)
+
+
+def _pe_image(machine: int, payload: bytes = b"") -> bytes:
+    """Smallest byte string that parses as a PE image with ``machine``."""
+    pe_offset = 0x40
+    image = bytearray(pe_offset)
+    image[:2] = b"MZ"
+    image[0x3C:0x40] = pe_offset.to_bytes(4, "little")
+    image += b"PE\x00\x00"
+    image += machine.to_bytes(2, "little")
+    image += b"\x00" * 18
+    return bytes(image) + payload
+
+
+def _write_vc_runtime(directory: Path, machine: int = 0x8664) -> Path:
     builder = _load_script("portable_python_runtime")
     for name in builder.VC_RUNTIME_DLLS:
-        _write(directory / name, f"{name}\n")
+        _write_bytes(
+            directory / name,
+            _pe_image(machine, f"{name}:{machine:04x}".encode("ascii")),
+        )
     return directory
 
 
@@ -290,7 +310,10 @@ def test_build_portable_python_runtime_stages_vc_runtime_dlls(
     )
     vc_runtime = tmp_path / "Microsoft.VC143.CRT"
     for name in builder.VC_RUNTIME_DLLS:
-        _write(vc_runtime / name.upper(), f"redist:{name}\n")
+        _write_bytes(
+            vc_runtime / name.upper(),
+            _pe_image(0x8664, f"redist:{name}".encode("ascii")),
+        )
 
     builder.build_portable_python_runtime(
         base_python_dir=base_python,
@@ -303,8 +326,11 @@ def test_build_portable_python_runtime_stages_vc_runtime_dlls(
     for name in builder.VC_RUNTIME_DLLS:
         staged = destination / name
         assert staged.is_file(), name
-        assert staged.read_text(encoding="utf-8") == f"redist:{name}\n"
+        assert staged.read_bytes() == _pe_image(
+            0x8664, f"redist:{name}".encode("ascii")
+        )
     assert builder.missing_vc_runtime_dlls(destination) == ()
+    assert builder.vc_runtime_architecture_problems(destination) == ()
     assert builder.missing_vc_runtime_dlls(destination / "DLLs")
 
 
@@ -408,3 +434,130 @@ def test_vc_runtime_check_cli_reports_missing_dlls(tmp_path: Path) -> None:
     assert failed.returncode == 1
     assert "msvcp140.dll" in failed.stderr
     assert "--vc-runtime-dir" in failed.stderr
+
+
+def test_vc_runtime_check_cli_reports_wrong_architecture(tmp_path: Path) -> None:
+    script = Path(__file__).resolve().parents[2] / "scripts" / "portable_python_runtime.py"
+    runtime_dir = _write_vc_runtime(tmp_path / "portable-python", machine=0xAA64)
+
+    failed = subprocess.run(
+        [sys.executable, str(script), "--check-vc-runtime", str(runtime_dir)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert failed.returncode == 1
+    assert "ARM64" in failed.stderr
+    assert "expected AMD64 (0x8664)" in failed.stderr
+    assert "--vc-runtime-dir" in failed.stderr
+
+
+def test_explicit_vc_runtime_dir_rejects_x86_and_arm64_dlls(
+    tmp_path: Path,
+) -> None:
+    builder = _load_script("portable_python_runtime")
+    base_python = tmp_path / "base-python"
+    site_packages = tmp_path / "site-packages"
+    _stage_base_python(base_python)
+    _write(site_packages / "pymupdf" / "__init__.py", "kept\n")
+    _write_record(
+        site_packages / "pymupdf-1.27.2.3.dist-info", ("pymupdf/__init__.py",)
+    )
+
+    for machine, label in ((0x014C, "x86 (I386)"), (0xAA64, "ARM64")):
+        vc_runtime = _write_vc_runtime(
+            tmp_path / f"vc-runtime-{machine:04x}", machine=machine
+        )
+        destination = tmp_path / f"portable-python-{machine:04x}"
+
+        with pytest.raises(RuntimeError) as error:
+            builder.build_portable_python_runtime(
+                base_python_dir=base_python,
+                source_site_packages_dir=site_packages,
+                destination_dir=destination,
+                vc_runtime_dir=vc_runtime,
+            )
+
+        message = str(error.value)
+        assert label in message
+        assert "expected AMD64 (0x8664)" in message
+        assert "msvcp140.dll" in message
+        assert not destination.exists()
+
+
+def test_stage_vc_runtime_dlls_rejects_wrong_architecture(
+    tmp_path: Path,
+) -> None:
+    builder = _load_script("portable_python_runtime")
+    vc_runtime = _write_vc_runtime(tmp_path / "vc-runtime")
+    for name in builder.VC_RUNTIME_DLLS:
+        if name == "msvcp140.dll":
+            _write_bytes(vc_runtime / name, _pe_image(0x014C, b"x86"))
+    destination = tmp_path / "portable-python"
+    destination.mkdir()
+
+    with pytest.raises(RuntimeError) as error:
+        builder.stage_vc_runtime_dlls(vc_runtime, destination)
+
+    message = str(error.value)
+    assert "msvcp140.dll targets x86 (I386), expected AMD64 (0x8664)" in message
+    assert list(destination.iterdir()) == []
+
+
+def test_non_pe_vc_runtime_dll_fails_closed(tmp_path: Path) -> None:
+    builder = _load_script("portable_python_runtime")
+    runtime_dir = _write_vc_runtime(tmp_path / "portable-python")
+    _write_bytes(runtime_dir / "concrt140.dll", b"not a pe image\n")
+
+    with pytest.raises(RuntimeError) as error:
+        builder.verify_vc_runtime_layout(runtime_dir)
+
+    message = str(error.value)
+    assert "concrt140.dll is not a valid PE image" in message
+    assert "--vc-runtime-dir" in message
+
+
+def test_pe_machine_reads_amd64_and_rejects_truncated_images(
+    tmp_path: Path,
+) -> None:
+    builder = _load_script("portable_python_runtime")
+    good = tmp_path / "good.dll"
+    _write_bytes(good, _pe_image(0x8664))
+    assert builder.pe_machine(good) == 0x8664
+
+    for name, content in (
+        ("empty.dll", b""),
+        ("short-dos.dll", b"MZ"),
+        ("bad-signature.dll", _pe_image(0x8664)[:0x40] + b"NE\x00\x00"),
+        ("no-pe-header.dll", _pe_image(0x8664)[:0x40]),
+    ):
+        path = tmp_path / name
+        _write_bytes(path, content)
+        assert builder.pe_machine(path) is None, name
+
+
+def test_directory_candidates_with_wrong_architecture_are_skipped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    builder = _load_script("portable_python_runtime")
+    monkeypatch.setattr(builder, "_windows_vc_redist_candidates", lambda: ())
+    base_python = tmp_path / "base-python"
+    _write_vc_runtime(base_python, machine=0xAA64)
+    site_packages = tmp_path / "site-packages"
+    destination = tmp_path / "portable-python"
+    _write(site_packages / "pymupdf" / "__init__.py", "kept\n")
+    _write_record(
+        site_packages / "pymupdf-1.27.2.3.dist-info", ("pymupdf/__init__.py",)
+    )
+
+    with pytest.raises(RuntimeError) as error:
+        builder.build_portable_python_runtime(
+            base_python_dir=base_python,
+            source_site_packages_dir=site_packages,
+            destination_dir=destination,
+        )
+
+    message = str(error.value)
+    assert "ARM64" in message
+    assert "expected AMD64 (0x8664)" in message
+    assert not destination.exists()
