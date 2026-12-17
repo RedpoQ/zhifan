@@ -211,8 +211,52 @@ describe('project knowledge map', () => {
     expect(screen.getByRole('button', { name: '定位当前单元' })).toBeInTheDocument()
 
     const filterBtn = await screen.findByRole('button', { name: /仅看盲区（1）/ })
+    const blindBtn = screen.getByRole('button', { name: '盲区单元，◐ 学习中 · 盲区' })
+    const currentBranch = currentBtn.closest('.knowledge-map-branch')
+    const blindBranch = blindBtn.closest('.knowledge-map-branch')
+    expect(currentBranch).not.toHaveAttribute('data-dimmed')
+    expect(blindBranch).not.toHaveAttribute('data-dimmed')
     expect(filterBtn).toHaveAttribute('aria-pressed', 'false')
     fireEvent.click(filterBtn)
     expect(filterBtn).toHaveAttribute('aria-pressed', 'true')
+    expect(currentBranch).toHaveAttribute('data-dimmed', 'true')
+    expect(blindBranch).not.toHaveAttribute('data-dimmed')
+  })
+
+  it('keeps the blind-spot filter visible and closable when a page has no blind spots', async () => {
+    const units = [unit('p1', '第一页', Array.from({ length: MAP_NODE_LIMIT - 1 }, (_, index) => '概念 ' + index)), unit('p2', '第二页')]
+    vi.mocked(getLearningUnits).mockResolvedValue({ documentId: 'project', units, total: units.length })
+    vi.mocked(getLearningUnitRelease).mockImplementation(async (id) => projected(id, 'learning', id === 'p1'))
+    renderDialog()
+
+    const filterBtn = await screen.findByRole('button', { name: /仅看盲区（1）/ })
+    fireEvent.click(filterBtn)
+    expect(filterBtn).toHaveAttribute('aria-pressed', 'true')
+
+    fireEvent.click(screen.getByRole('button', { name: '下一页' }))
+    const keptBtn = await screen.findByRole('button', { name: /仅看盲区（0）/ })
+    expect(keptBtn).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: '第二页，◐ 学习中' }).closest('.knowledge-map-branch')).toHaveAttribute('data-dimmed', 'true')
+
+    fireEvent.click(keptBtn)
+    expect(screen.queryByRole('button', { name: /仅看盲区/ })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '第二页，◐ 学习中' }).closest('.knowledge-map-branch')).not.toHaveAttribute('data-dimmed')
+  })
+
+  it('recenters the canvas on the current unit when 定位当前单元 is clicked', () => {
+    const units = [unit('first', '第一单元'), unit('current', '当前单元')]
+    render(<KnowledgeMapCanvas page={layoutKnowledgeMap(units)[0]} releases={new Map()} currentUnitId="current" busy={false} onOpen={vi.fn()} />)
+    const canvas = screen.getByRole('group', { name: '知识导图画布' })
+    const transform = () => canvas.firstElementChild?.getAttribute('transform')
+    Object.assign(canvas, { setPointerCapture: vi.fn() })
+    fireEvent.pointerDown(canvas, { pointerId: 1, button: 0, clientX: 5, clientY: 5 })
+    fireEvent.pointerMove(canvas, { pointerId: 1, clientX: 5, clientY: -800 })
+    fireEvent.pointerUp(canvas, { pointerId: 1, clientX: 5, clientY: -800 })
+    const panned = transform()
+    expect(panned).not.toBe('translate(216 130) scale(1)')
+
+    fireEvent.click(screen.getByRole('button', { name: '定位当前单元' }))
+    expect(transform()).not.toBe(panned)
+    expect(transform()).toBe('translate(216 130) scale(1)')
   })
 })

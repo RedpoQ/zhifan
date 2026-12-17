@@ -89,6 +89,7 @@ export function CommandPalette({ open, onOpenChange }: CommandPaletteProps) {
   useEffect(() => {
     function onGlobalKeyDown(event: globalThis.KeyboardEvent) {
       if (event.isComposing) return
+      if (document.querySelector('dialog[open]')) return
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault()
         onOpenChangeRef.current(!openRef.current)

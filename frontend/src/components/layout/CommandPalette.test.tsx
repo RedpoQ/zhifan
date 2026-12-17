@@ -115,4 +115,20 @@ describe('CommandPalette', () => {
     }
     expect(optionsText).not.toMatch(/学习线程|开始新学习 \/ 正在做的事|导入学习资料|设置与模型配置|学习工作区/)
   })
+
+  it('ignores Ctrl/Cmd+K while a modal dialog is open and resumes after it closes', () => {
+    renderApp('/')
+    const host = document.createElement('dialog')
+    host.setAttribute('open', '')
+    document.body.appendChild(host)
+
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
+    expect(screen.queryByTestId('command-palette')).not.toBeInTheDocument()
+    fireEvent.keyDown(window, { key: 'k', metaKey: true })
+    expect(screen.queryByTestId('command-palette')).not.toBeInTheDocument()
+
+    host.remove()
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
+    expect(screen.getByTestId('command-palette')).toBeInTheDocument()
+  })
 })

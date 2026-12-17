@@ -132,7 +132,7 @@ export function KnowledgeMapDialog({ documentId, currentUnitId, onClose, onOpenT
                 共 {units.length} 个单元
               </span>
             )}
-            {pageBlindSpotCount > 0 && (
+            {(onlyBlindSpots || pageBlindSpotCount > 0) && (
               <Button
                 type="button"
                 variant={onlyBlindSpots ? 'primary' : 'secondary'}
