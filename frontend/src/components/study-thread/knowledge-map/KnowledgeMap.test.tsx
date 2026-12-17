@@ -192,4 +192,27 @@ describe('project knowledge map', () => {
     fireEvent.click(within(canvas).getByRole('button', { name: /目标单元/ }))
     expect(onOpen).toHaveBeenCalledWith(target)
   })
+
+  it('marks the current unit, offers blind-spot filter toggle, and retries after load failure', async () => {
+    const units = [unit('current', '当前单元', ['核心概念']), unit('blind', '盲区单元')]
+    vi.mocked(getLearningUnits)
+      .mockRejectedValueOnce(new Error('network'))
+      .mockResolvedValueOnce({ documentId: 'project', units, total: units.length })
+    vi.mocked(getLearningUnitRelease)
+      .mockResolvedValueOnce(projected('current', 'learning'))
+      .mockResolvedValueOnce(projected('blind', 'learning', true))
+
+    renderDialog()
+    expect(await screen.findByTestId('knowledge-map-load-failed')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '重试读取' }))
+
+    const currentBtn = await screen.findByRole('button', { name: '当前单元，◐ 学习中' })
+    expect(currentBtn).toHaveAttribute('aria-current', 'location')
+    expect(screen.getByRole('button', { name: '定位当前单元' })).toBeInTheDocument()
+
+    const filterBtn = await screen.findByRole('button', { name: /仅看盲区（1）/ })
+    expect(filterBtn).toHaveAttribute('aria-pressed', 'false')
+    fireEvent.click(filterBtn)
+    expect(filterBtn).toHaveAttribute('aria-pressed', 'true')
+  })
 })
