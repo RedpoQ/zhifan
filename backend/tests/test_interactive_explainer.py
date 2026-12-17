@@ -1197,10 +1197,11 @@ def test_the_audited_inline_hashes_still_describe_the_current_template_bytes() -
     import base64
     import hashlib
 
-    #: 真机验收审计过的那一对（``.logs/ux-v4-wire-20261119``）。
+    #: 真机验收审计过的那一对（``.logs/ux-v4-wire-20261119``）；#885 更新 steps
+    #: 模板字节后重算，新字节的真机复核在 PR 中标记为 NOT RUN。
     audited = {
-        "script": "cixsTeRYuY5gxvXBv3RgAY4/e6Iavpl6qeGu74fKUrg=",
-        "style": "hnKypYfd65Gr9TieXeLjNKyTg6dDqmCHzbou4FNhWB4=",
+        "script": "xYHRQObqDrvQKRaVbg205UKvgE1PuAbd+XVvE9pbAHs=",
+        "style": "tpAdv8YMC1EQA34nt1RUaUL8wdyDssL4ZnbAuwgAy58=",
     }
 
     def b64(text: str) -> str:
@@ -2052,6 +2053,13 @@ def test_pre_mechanism_cached_rows_stay_inside_the_trusted_script_set() -> None:
     """上一版只能翻页的脚本仍是「已知旧脚本」，否则旧缓存读完就变成静态。"""
     assert (
         PAGING_ONLY_SCRIPT_SHA256
+        in explainer._TRUSTED_LEGACY_EXECUTABLE_SCRIPT_SHA256
+    )
+
+
+def test_previous_legacy_script_stays_known_after_the_steps_template_refresh() -> None:
+    assert (
+        "722c6c4de458b98e60c6f5c1bf7460018e3f7ba21abe997aa9e1aeef87ca52b8"
         in explainer._TRUSTED_LEGACY_EXECUTABLE_SCRIPT_SHA256
     )
 

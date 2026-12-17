@@ -27,7 +27,10 @@ from app.services.explainer_document import (
     ExplainerHTMLParser,
     validate_interactive_html,
 )
-from app.services.explainer_generic_script import GENERIC_EXECUTABLE_SCRIPT_SHA256
+from app.services.explainer_generic_script import (
+    GENERIC_EXECUTABLE_SCRIPT_LEGACY_SHA256,
+    GENERIC_EXECUTABLE_SCRIPT_SHA256,
+)
 
 PROVENANCE_MODEL = "model"
 PROVENANCE_FALLBACK = "deterministic_fallback"
@@ -36,6 +39,7 @@ TRUSTED_LEGACY_EXECUTABLE_SCRIPT_SHA256 = frozenset(
     {
         "c0de6c81e7944498621bdc8c0fe258c289dff05e5308100b62991742f0da949a",
         "3e224cdb40877dea36e201d4721f5d01e3099f41b78457362aae51e88b01037f",
+        "722c6c4de458b98e60c6f5c1bf7460018e3f7ba21abe997aa9e1aeef87ca52b8",
     }
 )
 
@@ -138,7 +142,11 @@ def project_known_script(html: str) -> str:
         return ""
     script = parser.executable_scripts[0]
     digest = hashlib.sha256(script.encode("utf-8")).hexdigest()
-    if digest in (GENERIC_EXECUTABLE_SCRIPT_SHA256, EXECUTABLE_SCRIPT_SHA256):
+    known_generic = (
+        digest in (GENERIC_EXECUTABLE_SCRIPT_SHA256, EXECUTABLE_SCRIPT_SHA256)
+        or digest in GENERIC_EXECUTABLE_SCRIPT_LEGACY_SHA256
+    )
+    if known_generic:
         candidate = html
     elif digest in TRUSTED_LEGACY_EXECUTABLE_SCRIPT_SHA256:
         candidate = html.replace(script, EXECUTABLE_SCRIPT, 1)

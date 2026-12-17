@@ -392,3 +392,14 @@ def test_generation_parser_accepts_fenced_json_and_refuses_bad_answers() -> None
         with pytest.raises(ValueError):
             parse_generic_response(bad)
 
+
+
+def test_previous_generic_runtime_stays_known_for_cached_rows() -> None:
+    from app.services.explainer_generic_script import (
+        GENERIC_EXECUTABLE_SCRIPT_LEGACY_SHA256,
+    )
+
+    assert (
+        "9ba9acafdd237f8a15ab84091e8472796e79f7c09df0c54ae40ad4a56b6c8514"
+        in GENERIC_EXECUTABLE_SCRIPT_LEGACY_SHA256
+    )

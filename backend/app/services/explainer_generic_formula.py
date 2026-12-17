@@ -290,43 +290,137 @@ def format_coordinate(value: float) -> str:
     return f"{rounded:.1f}"
 
 
+def _nice_axis_step(span: float) -> float:
+    """The 1/2/5 × 10ⁿ tick step the param demo uses for its readable axes."""
+    if span <= 0:
+        return 1.0
+    raw = span / 8.0
+    magnitude = 10.0 ** math.floor(math.log10(raw))
+    for multiplier in (1.0, 2.0, 5.0, 10.0):
+        if raw <= multiplier * magnitude:
+            return multiplier * magnitude
+    return 10.0 * magnitude
+
+
+def relation_axis_ticks(low: float, high: float) -> list[float]:
+    """Readable numeric ticks for a relation axis, owned once for the template."""
+    step = _nice_axis_step(high - low)
+    first = math.ceil(low / step) * step
+    ticks: list[float] = []
+    value = first
+    while value <= high + 1e-9 and len(ticks) < 40:
+        ticks.append(0.0 if abs(value) < 1e-9 else value)
+        value += step
+    return ticks
+
+
 def relation_curve_path(
     expression: str,
     x_variable: str,
     values: Mapping[str, float],
     domain: Mapping[str, float],
 ) -> str:
-    """The SVG path of ``expression`` over the domain, clipped to the plot box."""
+    """The SVG path of ``expression`` over the domain, clipped to the plot box.
+
+    Out-of-range segments are cut at the plot boundary by interpolation instead
+    of being pinned to the top/bottom edge, so an overflowing curve never draws a
+    horizontal false line.
+    """
     allowed = set(values) | {x_variable}
     try:
         formula = parse_formula(expression, allowed)
     except FormulaError:
         return ""
+    x_min = float(domain["xMin"])
+    x_max = float(domain["xMax"])
+    y_min = float(domain["yMin"])
+    y_max = float(domain["yMax"])
     plot_width = RELATION_WIDTH - RELATION_PAD * 2
     plot_height = RELATION_HEIGHT - RELATION_PAD * 2
+
+    def pixel_x(value: float) -> float:
+        return RELATION_PAD + (value - x_min) / (x_max - x_min) * plot_width
+
+    def pixel_y(value: float) -> float:
+        return RELATION_PAD + (y_max - value) / (y_max - y_min) * plot_height
+
+    def inside(value: float) -> bool:
+        return y_min <= value <= y_max
+
+    def point(prefix: str, x_value: float, y_value: float) -> str:
+        return (
+            prefix
+            + format_coordinate(pixel_x(x_value))
+            + ","
+            + format_coordinate(pixel_y(y_value))
+        )
+
     parts: list[str] = []
     in_segment = False
+    prev_x: float | None = None
+    prev_y: float | None = None
     for index in range(RELATION_SAMPLES + 1):
         ratio = index / RELATION_SAMPLES
-        x = domain["xMin"] + (domain["xMax"] - domain["xMin"]) * ratio
+        x = x_min + (x_max - x_min) * ratio
         scope = {**values, x_variable: x}
         try:
             y = formula.evaluate(scope)
         except FormulaError:
+            prev_x = None
+            prev_y = None
             in_segment = False
             continue
-        pixel_y = (
-            RELATION_PAD
-            + (domain["yMax"] - y) / (domain["yMax"] - domain["yMin"]) * plot_height
-        )
-        pixel_y = min(max(pixel_y, RELATION_PAD), RELATION_HEIGHT - RELATION_PAD)
-        pixel_x = (
-            RELATION_PAD
-            + (x - domain["xMin"]) / (domain["xMax"] - domain["xMin"]) * plot_width
-        )
-        prefix = "L " if in_segment else "M "
-        parts.append(
-            prefix + format_coordinate(pixel_x) + "," + format_coordinate(pixel_y)
-        )
-        in_segment = True
+        if prev_x is None or prev_y is None:
+            if inside(y):
+                parts.append(point("M ", x, y))
+                in_segment = True
+            else:
+                in_segment = False
+        elif inside(prev_y):
+            if inside(y):
+                parts.append(point("L " if in_segment else "M ", x, y))
+                in_segment = True
+            else:
+                boundary = y_max if y > y_max else y_min
+                crossing = (boundary - prev_y) / (y - prev_y)
+                parts.append(
+                    point("L ", prev_x + crossing * (x - prev_x), boundary)
+                )
+                in_segment = False
+        elif inside(y):
+            boundary = y_max if prev_y > y_max else y_min
+            crossing = (boundary - prev_y) / (y - prev_y)
+            entry_x = prev_x + crossing * (x - prev_x)
+            parts.append(point("M ", entry_x, boundary))
+            if crossing < 1.0:
+                parts.append(point("L ", x, y))
+            in_segment = True
+        else:
+            if (prev_y > y_max and y < y_min) or (
+                prev_y < y_min and y > y_max
+            ):
+                entry_crossing = (y_max - prev_y) / (y - prev_y)
+                exit_crossing = (y_min - prev_y) / (y - prev_y)
+                if entry_crossing > exit_crossing:
+                    entry_crossing, exit_crossing = exit_crossing, entry_crossing
+                entry_x = prev_x + entry_crossing * (x - prev_x)
+                exit_x = prev_x + exit_crossing * (x - prev_x)
+                parts.append(
+                    point(
+                        "M ",
+                        entry_x,
+                        y_max if prev_y > y_max else y_min,
+                    )
+                )
+                if exit_crossing > entry_crossing:
+                    parts.append(
+                        point(
+                            "L ",
+                            exit_x,
+                            y_max if y > y_max else y_min,
+                        )
+                    )
+            in_segment = False
+        prev_x = x
+        prev_y = y
     return " ".join(parts)

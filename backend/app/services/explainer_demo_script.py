@@ -87,11 +87,30 @@ EXECUTABLE_SCRIPT = """(function () {
   }
   // --- end param math ---
 
+  var lastReportedHeight = 0;
+
   function reportHeight() {
+    var measured = document.body.scrollHeight;
+    if (!measured || measured === lastReportedHeight) { return; }
+    lastReportedHeight = measured;
     window.parent.postMessage(
-      { type: "zhifan:explainer-height", height: document.body.scrollHeight },
+      { type: "zhifan:explainer-height", height: measured },
       "*"
     );
+  }
+
+  function setStepButton(button, disabled) {
+    if (!button) { return; }
+    button.disabled = disabled;
+    if (disabled) { button.setAttribute("disabled", ""); }
+    else { button.removeAttribute("disabled"); }
+  }
+
+  function isTypingTarget(target) {
+    if (!target) { return false; }
+    var tag = target.tagName ? String(target.tagName).toLowerCase() : "";
+    if (tag === "input" || tag === "textarea" || tag === "select") { return true; }
+    return Boolean(target.isContentEditable);
   }
 
   function emitSnapshot(values) {
@@ -405,14 +424,27 @@ EXECUTABLE_SCRIPT = """(function () {
     var panelTitle = document.getElementById("panel-title");
     var panelText = document.getElementById("panel-text");
     var panelPage = document.getElementById("panel-page");
-
+    var stepPrev = document.getElementById("step-prev");
+    var stepNext = document.getElementById("step-next");
+    var stepReset = document.getElementById("step-reset");
+    var stepTo = function (nextValue) {
+      var clamped = Math.max(1, Math.min(data.steps.length, nextValue));
+      if (clamped === Number(slider.value)) { return; }
+      slider.value = String(clamped);
+      renderSteps();
+    };
     var renderSteps = function () {
-      var index = Number(slider.value) - 1;
+      var stepValue = Number(slider.value);
+      var index = stepValue - 1;
       var step = data.steps[index];
-      stepLabel.textContent = (index + 1) + " / " + data.steps.length;
+      stepLabel.textContent = stepValue + " / " + data.steps.length;
       panelTitle.textContent = step.label;
       panelText.textContent = step.text;
       panelPage.textContent = step.page === null ? "" : "原文 p." + step.page;
+      setStepButton(stepPrev, stepValue <= 1);
+      setStepButton(stepNext, stepValue >= data.steps.length);
+      setStepButton(stepReset, stepValue <= 1);
+      reportHeight();
     };
 
     currentSnapshot = function () {
@@ -428,6 +460,30 @@ EXECUTABLE_SCRIPT = """(function () {
       };
     };
 
+    if (stepPrev) {
+      stepPrev.addEventListener("click", function () {
+        stepTo(Number(slider.value) - 1);
+      });
+    }
+    if (stepNext) {
+      stepNext.addEventListener("click", function () {
+        stepTo(Number(slider.value) + 1);
+      });
+    }
+    if (stepReset) {
+      stepReset.addEventListener("click", function () { stepTo(1); });
+    }
+    window.addEventListener("keydown", function (event) {
+      if (!event || event.metaKey || event.ctrlKey || event.altKey) { return; }
+      if (event.target === slider || isTypingTarget(event.target)) { return; }
+      if (event.key === "ArrowLeft") {
+        if (event.preventDefault) { event.preventDefault(); }
+        stepTo(Number(slider.value) - 1);
+      } else if (event.key === "ArrowRight") {
+        if (event.preventDefault) { event.preventDefault(); }
+        stepTo(Number(slider.value) + 1);
+      }
+    });
     slider.addEventListener("input", renderSteps);
     renderSteps();
   }

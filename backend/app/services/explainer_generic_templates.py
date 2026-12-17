@@ -49,6 +49,7 @@ from app.services.explainer_generic_formula import (
     format_coordinate,
     format_formula_number,
     parse_formula,
+    relation_axis_ticks,
     relation_curve_path,
 )
 from app.services.explainer_generic_script import GENERIC_EXECUTABLE_SCRIPT
@@ -62,7 +63,11 @@ _SOFT = "#eff6ff"
 _BAND = "#dbeafe"
 _BAND_STROKE = "#93c5fd"
 _BORDER = "#e4e2dd"
+_AXIS = "#94a3b8"
 _PAPER = "#ffffff"
+_TRACE_POINTER_COLORS = ("#1d4ed8", "#b45309", "#15803d", "#7c3aed")
+_PROCESS_INITIAL_TEXT = "初始状态：点击「下一步」或拖动进度条逐步查看状态演进。"
+_PROCESS_SVG_LABEL_LENGTH = 14
 
 
 def generic_trusted_style() -> str:
@@ -133,26 +138,33 @@ PROCESS_SHELL = """<!DOCTYPE html>
 <style>__STYLE__</style>
 </head>
 <body>
-<div class="explainer">
+<div class="explainer density-compact">
 <h1 id="title"></h1>
 <p class="summary" id="summary"></p>
 <div class="controls">
+<div class="btn-group">
+<button type="button" class="step-btn" id="step-prev" disabled>上一步</button>
+<button type="button" class="step-btn" id="step-next">下一步</button>
+<button type="button" class="step-btn" id="step-reset" disabled>重置</button>
+</div>
 <input type="range" id="step" min="0" max="__MAX__" step="1"
-value="0" aria-label="报文进度">
+value="0" aria-label="步骤进度">
 <span class="step-label" id="step-label">__STEP_LABEL__</span>
 </div>
-<svg class="flow" viewBox="0 0 720 __HEIGHT__" width="720"
-height="__HEIGHT__" role="img" aria-label="协议报文与状态演进">
-__SVG__
-</svg>
-<div class="panel">
+<div class="panel" aria-live="polite">
 <h2 id="panel-title">__PANEL_TITLE__</h2>
 <p id="panel-text">__PANEL_TEXT__</p>
 <ul class="states">
 __STATES__
 </ul>
 </div>
+<svg class="flow" viewBox="0 0 720 __HEIGHT__" width="720"
+height="__HEIGHT__" role="img" aria-label="角色交互与状态演进">
+__SVG__
+</svg>
+<div class="actions">
 <button type="button" id="snapshot">记录当前步骤到笔记</button>
+</div>
 </div>
 <script type="application/json" id="explainer-data">__DATA__</script>
 <script>__EXECUTABLE_SCRIPT__</script>
@@ -173,19 +185,29 @@ TRACE_SHELL = """<!DOCTYPE html>
 <h1 id="title"></h1>
 <p class="summary" id="summary"></p>
 <div class="controls">
+<div class="btn-group">
+<button type="button" class="step-btn" id="step-prev" disabled>上一步</button>
+<button type="button" class="step-btn" id="step-next">下一步</button>
+<button type="button" class="step-btn" id="step-reset" disabled>重置</button>
+</div>
 <input type="range" id="step" min="1" max="__MAX__" step="1"
 value="1" aria-label="执行步骤">
 <span class="step-label" id="step-label">__STEP_LABEL__</span>
 </div>
-<svg class="flow" viewBox="0 0 720 148" width="720" height="148"
+<svg class="flow" viewBox="0 0 720 188" width="720" height="188"
 role="img" aria-label="算法执行过程与指针区间">
 __SVG__
 </svg>
-<div class="panel">
+<div class="panel" aria-live="polite">
 <h2 id="panel-title">__PANEL_TITLE__</h2>
 <p id="panel-text">__PANEL_TEXT__</p>
+<div class="trace-pointers" id="trace-pointers" aria-label="当前活跃指针">
+__POINTER_BADGES__
 </div>
+</div>
+<div class="actions">
 <button type="button" id="snapshot">记录当前步骤到笔记</button>
+</div>
 </div>
 <script type="application/json" id="explainer-data">__DATA__</script>
 <script>__EXECUTABLE_SCRIPT__</script>
@@ -210,13 +232,16 @@ height="__HEIGHT__" role="img" aria-label="变量关系与函数图像">
 __SVG__
 </svg>
 __SLIDERS__
-<div class="panel">
+<div class="panel" aria-live="polite">
 <h2>读数</h2>
 <ul class="states">
 __READOUTS__
 </ul>
 </div>
+<div class="actions">
+<button type="button" id="reset-vars">恢复默认</button>
 <button type="button" id="snapshot">记录当前参数到笔记</button>
+</div>
 </div>
 <script type="application/json" id="explainer-data">__DATA__</script>
 <script>__EXECUTABLE_SCRIPT__</script>
@@ -229,13 +254,16 @@ _PROCESS_MARGIN = 84
 _PROCESS_MARGIN_WIDE = 70
 _PROCESS_HEADER_TOP = 6
 _PROCESS_HEADER_HEIGHT = 34
-_PROCESS_LIFELINE_TOP = 74
-_PROCESS_ROW = 58
+_PROCESS_LIFELINE_TOP = 64
+_PROCESS_ROW = 54
 _TRACE_WIDTH = 720
 _TRACE_MARGIN = 36
-_TRACE_CELL_TOP = 52
+_TRACE_CELL_TOP = 98
 _TRACE_CELL_HEIGHT = 46
-_TRACE_INDEX_Y = 114
+_TRACE_INTERVAL_Y = 94
+_TRACE_INDEX_Y = 160
+_TRACE_POINTER_BASE_Y = 72
+_TRACE_POINTER_TIER_STEP = 22
 
 
 def _lane_x(index: int, count: int, margin: int) -> int:
@@ -262,6 +290,13 @@ def _process_arrow(from_x: int, to_x: int, y: int) -> str:
         f'<polygon points="{to_x},{y} {body_end},{y - 5} {body_end},{y + 5}" '
         f'fill="{_ACCENT}"></polygon>'
     )
+
+
+def _process_svg_label(value: str) -> str:
+    text = str(value)
+    if len(text) <= _PROCESS_SVG_LABEL_LENGTH:
+        return _text(text)
+    return _text(text[: _PROCESS_SVG_LABEL_LENGTH - 1] + "…")
 
 
 def _process_svg(scene: Mapping[str, Any]) -> tuple[str, int]:
@@ -313,14 +348,8 @@ def _process_svg(scene: Mapping[str, Any]) -> tuple[str, int]:
             anchor = "middle"
         parts.append(
             f'<text x="{label_x}" y="{y - 10}" font-size="12" fill="{_INK}" '
-            f'text-anchor="{anchor}">{_text(step["label"])}</text>'
+            f'text-anchor="{anchor}">{_process_svg_label(step["label"])}</text>'
         )
-        note = step.get("note")
-        if note:
-            parts.append(
-                f'<text x="{label_x}" y="{y + 18}" font-size="11" '
-                f'fill="{_MUTED}" text-anchor="{anchor}">{_text(note)}</text>'
-            )
         parts.append("</g>")
     return "\n".join(parts), height
 
@@ -355,7 +384,7 @@ def render_process_html(
         "__SVG__": svg,
         "__STATES__": _process_states(validated),
         "__PANEL_TITLE__": "起点",
-        "__PANEL_TEXT__": "尚未发出任何报文。",
+        "__PANEL_TEXT__": _PROCESS_INITIAL_TEXT,
         "__STEP_LABEL__": f"0 / {len(validated['steps'])}",
     }
     return _fill_shell(PROCESS_SHELL, replacements=replacements, data=data)
@@ -363,6 +392,10 @@ def render_process_html(
 
 def _trace_cell_geometry(count: int) -> float:
     return (_TRACE_WIDTH - 2 * _TRACE_MARGIN) / count
+
+
+def _trace_pointer_offset(tier: int) -> int:
+    return max(6, _TRACE_POINTER_BASE_Y - tier * _TRACE_POINTER_TIER_STEP)
 
 
 def _trace_svg(scene: Mapping[str, Any]) -> str:
@@ -379,7 +412,8 @@ def _trace_svg(scene: Mapping[str, Any]) -> str:
         parts.append(
             f'<g id="trace-interval-group" visibility="visible">'
             f'<rect id="trace-interval" '
-            f'x="{format_coordinate(_TRACE_MARGIN + low * slot + 1)}" y="48" '
+            f'x="{format_coordinate(_TRACE_MARGIN + low * slot + 1)}" '
+            f'y="{_TRACE_INTERVAL_Y}" '
             f'width="{format_coordinate((high - low + 1) * slot - 2)}" '
             f'height="54" rx="8" fill="{_BAND}" stroke="{_BAND_STROKE}">'
             f"</rect></g>"
@@ -387,8 +421,9 @@ def _trace_svg(scene: Mapping[str, Any]) -> str:
     else:
         parts.append(
             f'<g id="trace-interval-group" visibility="hidden">'
-            f'<rect id="trace-interval" x="0" y="48" width="0" height="54" '
-            f'rx="8" fill="{_BAND}" stroke="{_BAND_STROKE}"></rect></g>'
+            f'<rect id="trace-interval" x="0" y="{_TRACE_INTERVAL_Y}" '
+            f'width="0" height="54" rx="8" fill="{_BAND}" '
+            f'stroke="{_BAND_STROKE}"></rect></g>'
         )
     for index, element in enumerate(elements):
         center = _TRACE_MARGIN + (index + 0.5) * slot
@@ -410,24 +445,54 @@ def _trace_svg(scene: Mapping[str, Any]) -> str:
             f'{index}</text>'
         )
     pointer_values = first.get("pointers", {})
-    for pointer in pointers:
+    tiers: dict[int, int] = {}
+    for index, pointer in enumerate(pointers):
+        color = _TRACE_POINTER_COLORS[index % len(_TRACE_POINTER_COLORS)]
         position = pointer_values.get(pointer["id"])
         if position is None:
-            transform = "translate(0,12)"
+            transform = f"translate(0,{_TRACE_POINTER_BASE_Y})"
             visibility = "hidden"
         else:
+            tier = tiers.get(position, 0)
+            tiers[position] = tier + 1
             center = _TRACE_MARGIN + (position + 0.5) * slot
-            transform = f"translate({format_coordinate(center - 7)},12)"
+            transform = (
+                f"translate({format_coordinate(center - 7)},"
+                f"{_trace_pointer_offset(tier)})"
+            )
             visibility = "visible"
         parts.append(
             f'<g id="trace-pointer-{_text(pointer["id"])}" '
             f'visibility="{visibility}" transform="{transform}">'
-            f'<polygon points="0,40 7,24 14,40" fill="{_ACCENT}"></polygon>'
-            f'<text x="7" y="10" font-size="11" fill="{_INK}" '
-            f'text-anchor="middle">{_text(pointer["label"])}</text>'
+            f'<polygon points="3,14 7,20 11,14" fill="{color}"></polygon>'
+            f'<text x="7" y="11" font-size="11" font-weight="600" '
+            f'fill="{color}" text-anchor="middle">'
+            f'{_text(pointer["label"])}</text>'
             f"</g>"
         )
     return "\n".join(parts)
+
+
+def _trace_pointer_badges(scene: Mapping[str, Any]) -> str:
+    elements = scene["elements"]
+    pointer_values = scene["steps"][0].get("pointers", {})
+    badges: list[str] = []
+    for pointer in scene["pointers"]:
+        pointer_id = _text(pointer["id"])
+        label = _text(pointer["label"])
+        position = pointer_values.get(pointer["id"])
+        if position is None:
+            badges.append(
+                f'<span class="trace-badge" id="trace-badge-{pointer_id}" '
+                f'data-active="false">{label} = —</span>'
+            )
+        else:
+            badges.append(
+                f'<span class="trace-badge" id="trace-badge-{pointer_id}" '
+                f'data-active="true">{label} = {position}'
+                f'（{_text(elements[position]["label"])}）</span>'
+            )
+    return "\n".join(badges)
 
 
 def render_trace_html(
@@ -451,6 +516,7 @@ def render_trace_html(
         "__SVG__": _trace_svg(validated),
         "__PANEL_TITLE__": _text(first["label"]),
         "__PANEL_TEXT__": _text(first.get("note", "")),
+        "__POINTER_BADGES__": _trace_pointer_badges(validated),
         "__STEP_LABEL__": f"1 / {len(validated['steps'])}",
     }
     return _fill_shell(TRACE_SHELL, replacements=replacements, data=data)
@@ -480,32 +546,58 @@ def _relation_svg(scene: Mapping[str, Any], values: Mapping[str, float]) -> str:
     )
     plot_width = RELATION_WIDTH - RELATION_PAD * 2
     plot_height = RELATION_HEIGHT - RELATION_PAD * 2
+    x_min, x_max = domain["xMin"], domain["xMax"]
+    y_min, y_max = domain["yMin"], domain["yMax"]
+    bottom = RELATION_PAD + plot_height
+    right = RELATION_PAD + plot_width
+
+    def pixel_x(value: float) -> float:
+        return RELATION_PAD + (value - x_min) / (x_max - x_min) * plot_width
+
+    def pixel_y(value: float) -> float:
+        return RELATION_PAD + (y_max - value) / (y_max - y_min) * plot_height
+
     parts = [
         f'<rect x="{RELATION_PAD}" y="{RELATION_PAD}" width="{plot_width}" '
         f'height="{plot_height}" rx="8" fill="{_PAPER}" '
         f'stroke="{_BORDER}"></rect>'
     ]
-    for ratio in (0.25, 0.5, 0.75):
-        x = RELATION_PAD + plot_width * ratio
-        y = RELATION_PAD + plot_height * ratio
+    for tick in relation_axis_ticks(x_min, x_max):
+        x = format_coordinate(pixel_x(tick))
+        zero = abs(tick) < 1e-9
+        stroke = _AXIS if zero else _BORDER
+        width = "1.5" if zero else "1"
+        dash = "" if zero else ' stroke-dasharray="3 3"'
         parts.append(
-            f'<line x1="{format_coordinate(x)}" y1="{RELATION_PAD}" '
-            f'x2="{format_coordinate(x)}" y2="{RELATION_PAD + plot_height}" '
-            f'stroke="{_BORDER}" stroke-width="1" stroke-dasharray="3 3"></line>'
-            f'<line x1="{RELATION_PAD}" y1="{format_coordinate(y)}" '
-            f'x2="{RELATION_PAD + plot_width}" y2="{format_coordinate(y)}" '
-            f'stroke="{_BORDER}" stroke-width="1" stroke-dasharray="3 3"></line>'
+            f'<line x1="{x}" y1="{RELATION_PAD}" x2="{x}" y2="{bottom}" '
+            f'stroke="{stroke}" stroke-width="{width}"{dash}></line>'
+            f'<text x="{x}" y="{bottom + 16}" font-size="11" fill="{_MUTED}" '
+            f'text-anchor="middle">{format_formula_number(tick)}</text>'
+        )
+    for tick in relation_axis_ticks(y_min, y_max):
+        y = format_coordinate(pixel_y(tick))
+        zero = abs(tick) < 1e-9
+        stroke = _AXIS if zero else _BORDER
+        width = "1.5" if zero else "1"
+        dash = "" if zero else ' stroke-dasharray="3 3"'
+        parts.append(
+            f'<line x1="{RELATION_PAD}" y1="{y}" x2="{right}" y2="{y}" '
+            f'stroke="{stroke}" stroke-width="{width}"{dash}></line>'
+            f'<text x="{RELATION_PAD - 8}" y="{format_coordinate(pixel_y(tick) + 4)}" '
+            f'font-size="11" fill="{_MUTED}" text-anchor="end">'
+            f'{format_formula_number(tick)}</text>'
         )
     parts.append(
         f'<path id="relation-curve" d="{_text(curve)}" fill="none" '
         f'stroke="{_ACCENT}" stroke-width="2"></path>'
     )
+    x_label = _text(plot.get("xLabel") or plot["xVariable"])
+    y_label = _text(plot.get("yLabel") or "y")
     parts.append(
-        f'<text x="{RELATION_PAD + plot_width + 8}" y="{RELATION_PAD + 12}" '
-        f'font-size="12" fill="{_MUTED}">y</text>'
-        f'<text x="{RELATION_PAD + plot_width + 8}" '
-        f'y="{RELATION_PAD + plot_height}" font-size="12" '
-        f'fill="{_MUTED}">x</text>'
+        f'<text x="{RELATION_PAD}" y="{RELATION_PAD - 12}" font-size="12" '
+        f'font-weight="600" fill="{_INK}">{y_label}</text>'
+        f'<text x="{right}" y="{bottom + 34}" font-size="12" '
+        f'font-weight="600" fill="{_INK}" text-anchor="end">{x_label}</text>'
     )
     return "\n".join(parts)
 
@@ -515,6 +607,11 @@ def _relation_sliders(scene: Mapping[str, Any]) -> str:
     for variable in scene["variables"]:
         variable_id = _text(variable["id"])
         label = _text(variable["label"])
+        unit = variable.get("unit")
+        unit_suffix = f" {_text(unit)}" if unit else ""
+        min_text = format_formula_number(variable["min"])
+        max_text = format_formula_number(variable["max"])
+        default_text = format_formula_number(variable["value"])
         rows.append(
             '<div class="controls">'
             f'<span class="step-label">{label}</span>'
@@ -525,7 +622,10 @@ def _relation_sliders(scene: Mapping[str, Any]) -> str:
             f'value="{_compact_number(variable["value"])}" '
             f'aria-label="参数 {label}">'
             f'<span class="step-label" id="var-value-{variable_id}">'
-            f'{format_formula_number(variable["value"])}</span>'
+            f'{default_text}{unit_suffix}</span>'
+            f'<span class="range-hint" id="var-range-{variable_id}">'
+            f'范围 [{min_text} .. {max_text}]{unit_suffix} · '
+            f'默认 {default_text}{unit_suffix}</span>'
             "</div>"
         )
     return "\n".join(rows)
@@ -538,9 +638,12 @@ def _relation_readouts(
     rows: list[str] = []
     for readout in scene["readouts"]:
         initial = _relation_readout_text(readout, variable_ids, values)
+        unit = readout.get("unit")
+        unit_suffix = f" {_text(unit)}" if unit and initial != "—" else ""
         rows.append(
             f'<li><strong>{_text(readout["label"])}</strong>'
-            f'<span id="readout-{_text(readout["id"])}">{initial}</span></li>'
+            f'<span id="readout-{_text(readout["id"])}">'
+            f'{initial}{unit_suffix}</span></li>'
         )
     return "\n".join(rows)
 

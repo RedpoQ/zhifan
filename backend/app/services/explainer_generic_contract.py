@@ -116,6 +116,19 @@ def _text(value: Any, limit: int, code: str) -> str:
     return text
 
 
+def _optional_text(value: Any, limit: int, code: str) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise GenericContractError(code)
+    text = value.strip()
+    if not text:
+        return None
+    if len(text) > limit:
+        raise GenericContractError(code)
+    return text
+
+
 def _number(value: Any, code: str) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise GenericContractError(code)
@@ -384,6 +397,27 @@ def _parse_trace(scene: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def _align_slider_bounds(
+    low: float, high: float, step: float, value: float
+) -> tuple[float, float]:
+    offset = (value - low) / step
+    if abs(offset - round(offset)) <= 1e-9:
+        return low, high
+    below = math.floor((value - low) / step + 1e-9)
+    above = math.floor((high - value) / step + 1e-9)
+    aligned_low = round(value - below * step, 10)
+    aligned_high = round(value + above * step, 10)
+    if (
+        aligned_low < aligned_high
+        and aligned_high - aligned_low >= step - 1e-9
+        and aligned_low <= value <= aligned_high
+    ):
+        return aligned_low, aligned_high
+    below = math.ceil((value - low) / step - 1e-9)
+    above = math.ceil((high - value) / step - 1e-9)
+    return round(value - below * step, 10), round(value + above * step, 10)
+
+
 def _parse_relation_variables(scene: Mapping[str, Any]) -> list[dict[str, Any]]:
     raw = scene.get("variables")
     if not isinstance(raw, list) or not (
@@ -397,7 +431,7 @@ def _parse_relation_variables(scene: Mapping[str, Any]) -> list[dict[str, Any]]:
         _check_keys(
             item,
             frozenset({"id", "label", "min", "max", "step", "value"}),
-            frozenset(),
+            frozenset({"unit"}),
             "relation:variables",
         )
         variable_id = item.get("id")
@@ -419,16 +453,19 @@ def _parse_relation_variables(scene: Mapping[str, Any]) -> list[dict[str, Any]]:
             raise GenericContractError("relation:variables")
         if not (low <= value <= high):
             raise GenericContractError("relation:variables")
-        variables.append(
-            {
-                "id": variable_id,
-                "label": label,
-                "min": low,
-                "max": high,
-                "step": step,
-                "value": value,
-            }
-        )
+        low, high = _align_slider_bounds(low, high, step, value)
+        entry: dict[str, Any] = {
+            "id": variable_id,
+            "label": label,
+            "min": low,
+            "max": high,
+            "step": step,
+            "value": value,
+        }
+        unit = _optional_text(item.get("unit"), 8, "relation:variables")
+        if unit:
+            entry["unit"] = unit
+        variables.append(entry)
     return variables
 
 
@@ -459,7 +496,7 @@ def _parse_relation_plot(
     _check_keys(
         raw,
         frozenset({"xVariable", "expression"}),
-        frozenset(),
+        frozenset({"xLabel", "yLabel"}),
         "relation:plot",
     )
     x_variable = raw.get("xVariable")
@@ -476,7 +513,17 @@ def _parse_relation_plot(
         raise GenericContractError("relation:plot") from exc
     if x_variable not in formula.names:
         raise GenericContractError("relation:plot")
-    return {"xVariable": x_variable, "expression": formula.expression}
+    plot: dict[str, str] = {
+        "xVariable": x_variable,
+        "expression": formula.expression,
+    }
+    x_label = _optional_text(raw.get("xLabel"), 16, "relation:plot")
+    if x_label:
+        plot["xLabel"] = x_label
+    y_label = _optional_text(raw.get("yLabel"), 16, "relation:plot")
+    if y_label:
+        plot["yLabel"] = y_label
+    return plot
 
 
 def _parse_relation_readouts(
@@ -496,7 +543,7 @@ def _parse_relation_readouts(
         _check_keys(
             item,
             frozenset({"id", "label", "expression"}),
-            frozenset(),
+            frozenset({"unit"}),
             "relation:readouts",
         )
         readout_id = item.get("id")
@@ -515,9 +562,15 @@ def _parse_relation_readouts(
             formula.evaluate(initial_values)
         except FormulaError as exc:
             raise GenericContractError("relation:readouts") from exc
-        readouts.append(
-            {"id": readout_id, "label": label, "expression": formula.expression}
-        )
+        entry: dict[str, str] = {
+            "id": readout_id,
+            "label": label,
+            "expression": formula.expression,
+        }
+        unit = _optional_text(item.get("unit"), 8, "relation:readouts")
+        if unit:
+            entry["unit"] = unit
+        readouts.append(entry)
     return readouts
 
 
@@ -611,11 +664,15 @@ def validate_generic_data(data: Any) -> dict[str, Any]:
 
 GENERIC_CONTRACT_PROMPT = (
     "按学习目标选择可视化形态（scene.kind 三选一），不要按知识点套固定模板："
-    "内容是协议、时序、请求与应答或状态迁移（例如 DNS 解析、TCP 握手）→ process；"
-    "内容是算法或程序的逐步执行过程（例如二分查找的指针与区间演进）→ trace；"
-    "内容是多变量/函数关系，读者拖参数后曲线和读数一起变（例如 a*sin(b*x)）→ relation。"
+    "内容是多角色交互、时序流程、协议（例如 DNS 解析、TCP 握手）、"
+    "SQL/事务或缓存状态迁移→ process；"
+    "内容是算法或程序的逐步执行过程（例如二分查找、排序指针与区间演进）→ trace；"
+    "内容是单条 y=f(x) 函数关系，读者拖参数后曲线和读数一起变"
+    "（例如 a*sin(b*x)）→ relation。"
     "回答只给声明式 JSON，不要写 HTML/CSS/JS，"
     "不要给任何派生数值（曲线、读数、根、顶点都由运行时算）。"
+    "诚实边界：summaryMarkdown 只能描述 scene 里真实声明的滑块变量、步骤、角色与图形，"
+    "严禁声称存在未声明的滑块、动画播放、多条曲线、图例、交点标注或侧边独立面板。"
     "process 示例（5 个实体也可以）："
     '{"kind": "process", "entities": ['
     '{"id": "client", "name": "客户端", "sub": "发起查询"}, '
@@ -628,7 +685,7 @@ GENERIC_CONTRACT_PROMPT = (
     '"states": [{"after": 1, "values": {"client": "等待应答"}}]}。'
     "process 边界：entities 2..8 个（id 字母/数字/下划线/短横线，<=16；"
     "name<=24；sub<=32）；steps 2..12 条（from/to 必须是实体 id；"
-    "label<=60；note<=160）；states 可选 0..12 条（after 取 1..报文条数；"
+    "label<=60；note<=160）；states 可选 0..12 条（after 取 1..步骤条数；"
     "values 的键必须是实体 id；值<=20）。"
     "trace 示例（二分查找）："
     '{"kind": "trace", "elements": [{"label": "1"}, {"label": "3"}, '
@@ -642,22 +699,28 @@ GENERIC_CONTRACT_PROMPT = (
     "pointers 0..4 个（id 小写字母开头，<=8；label<=8）；"
     "steps 2..16 条（label<=40；note<=160；"
     "pointers 的键必须是已声明指针，值为 0..元素数-1 或 null；"
-    "interval 为 [lo, hi] 且 0<=lo<=hi<元素数；highlight 为不重复下标列表）。"
+    "interval 为 [lo, hi] 且 0<=lo<=hi<元素数；highlight 为不重复下标列表；"
+    "每步 note 描述的状态必须与该步 pointers/highlight 同步）。"
     "relation 示例（二元函数）："
     '{"kind": "relation", "variables": ['
     '{"id": "a", "label": "振幅", "min": -3, "max": 3, '
     '"step": 0.1, "value": 1.5}, '
     '{"id": "b", "label": "频率", "min": 0.2, "max": 3, '
     '"step": 0.1, "value": 1.2}], '
-    '"plot": {"xVariable": "x", "expression": "a * sin(b * x) + x^2 / 8"}, '
+    '"plot": {"xVariable": "x", "xLabel": "x", "yLabel": "y", '
+    '"expression": "a * sin(b * x) + x^2 / 8"}, '
     '"readouts": [{"id": "amp", "label": "振幅", "expression": "a"}], '
     '"domain": {"xMin": -6, "xMax": 6, "yMin": -4, "yMax": 8}}。'
-    "relation 边界：variables 1..3 个（id 小写字母开头，<=6；"
-    "label<=8；min<max 且 max-min>=step；step 在 0.01..100；"
-    "value 在 [min,max]；数值绝对值<=1000）；"
-    "plot.xVariable 是公式里的横轴自由变量，不能与变量 id 重名；"
-    "expression 只能用已声明变量、xVariable、数字、+ - * / ^、括号与 "
+    "relation 边界：仅支持单条曲线；variables 1..3 个（id 小写字母开头，<=6；"
+    "label<=8；可选 unit<=8；min<max 且 max-min>=step；step 在 0.01..100；"
+    "value 在 [min,max] 且 (value-min)/step 建议为整数，"
+    "否则契约会把范围对齐到 value 所在网格；"
+    "数值绝对值<=1000）；"
+    "plot.xVariable 是公式里的横轴自由变量，不能与变量 id 重名，"
+    "可选 xLabel/yLabel<=16；"
+    "expression 只能用已声明变量、xVariable、数字、+ - * / ^、"
+    "括号与 "
     "sin/cos/sqrt/abs；readouts 可选 0..4 条（id 小写字母开头，<=8；"
-    "label<=16；expression 只能用已声明变量）；"
+    "label<=16；可选 unit<=8；expression 只能用已声明变量）；"
     "domain 的 xMin<xMax、yMin<yMax 且绝对值<=1000；初始取值下整条曲线必须有限。"
 )
