@@ -88,7 +88,7 @@ function AgentStateArea({
       role={role}
       data-testid={testId}
       data-state={state}
-      className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overflow-x-hidden p-4 text-sm text-[var(--secondary)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+      className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overflow-x-hidden overscroll-contain p-4 text-sm text-[var(--secondary)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
     >
       <div className="space-y-3 rounded-panel border border-[var(--border-soft)] bg-[var(--surface)] p-4 break-words">
         <div className="flex items-start gap-3">

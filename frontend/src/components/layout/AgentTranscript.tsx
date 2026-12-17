@@ -100,7 +100,7 @@ function MessageBubble({
       {finished && message.content.trim() ? (
         <div
           className={`flex flex-wrap items-center gap-1 pt-1 transition-opacity duration-[var(--duration-micro)] group-hover:opacity-100 focus-within:opacity-100 ${
-            isLatestAssistant ? 'opacity-80' : 'opacity-0'
+            isLatestAssistant ? 'opacity-100' : 'opacity-80'
           }`}
         >
           <Button
@@ -382,7 +382,7 @@ export function AgentTranscript({ focusToken }: { focusToken: number }) {
       ref={scrollContainerRef}
       onScroll={handleScroll}
       data-testid="agent-messages"
-      className="min-h-0 min-w-0 flex-1 space-y-3 overflow-y-auto overflow-x-hidden px-4 pt-4 pb-6 text-sm"
+      className="min-h-0 min-w-0 flex-1 space-y-3 overflow-y-auto overflow-x-hidden overscroll-contain px-4 pt-4 pb-6 text-sm"
     >
       <p
         className={messages.length > 0 ? 'sr-only' : 'text-xs text-[var(--secondary)]'}
@@ -496,18 +496,21 @@ export function AgentTranscript({ focusToken }: { focusToken: number }) {
             在这里向教练提问、检查草稿或请求出题。简短回复会直接显示在这里，长图解与笔记会在中央工作区打开。
           </p>
           {quickPrompts.length > 0 ? (
-            <div className="flex flex-wrap gap-2 pt-1">
-              {quickPrompts.map((item) => (
-                <button
-                  key={item.label}
-                  type="button"
-                  title={item.prompt}
-                  onClick={() => agentSession.setDraft(item.prompt)}
-                  className="rounded-control border border-[var(--border)] bg-[var(--panel-bg)] px-3 py-2 text-left text-xs font-medium text-[var(--ink)] transition-colors duration-[var(--duration-micro)] hover:border-[var(--border-strong)] hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
-                >
-                  {item.label}
-                </button>
-              ))}
+            <div className="space-y-2 pt-1">
+              <p className="text-xs text-[var(--secondary)]">点一项填入输入框，可修改后再发：</p>
+              <div className="flex flex-wrap gap-2">
+                {quickPrompts.map((item) => (
+                  <button
+                    key={item.label}
+                    type="button"
+                    title={item.prompt}
+                    onClick={() => agentSession.setDraft(item.prompt)}
+                    className="rounded-control border border-[var(--border)] bg-[var(--panel-bg)] px-3 py-2 text-left text-xs font-medium text-[var(--ink)] transition-colors duration-[var(--duration-micro)] hover:border-[var(--border-strong)] hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
             </div>
           ) : null}
         </div>
