@@ -11,6 +11,7 @@ import { createPortal } from 'react-dom'
 import {
   AlertTriangle,
   BookOpenText,
+  ChevronDown,
   FileText,
   Layers,
   ListChecks,
@@ -909,11 +910,8 @@ function PathUnitRow({
         </div>
       </button>
 
-      <div className="col-span-2 flex flex-wrap items-center justify-between gap-2 pt-1">
-        <OpenUnitInWorkspace unit={item.unit} />
-      </div>
       <div className="col-span-2 border-t border-[var(--border-soft)] pt-3">
-        <UnitActions unit={item.unit} place="row" />
+        <UnitActions unit={item.unit} place="row" includeWorkspaceOpen />
       </div>
       </Card>
     </article>
@@ -923,9 +921,11 @@ function PathUnitRow({
 function UnitActions({
   unit,
   place,
+  includeWorkspaceOpen = false,
 }: {
   unit: LearningUnitResponse
   place: UnitActionsPlace
+  includeWorkspaceOpen?: boolean
 }) {
   return (
     <nav
@@ -933,23 +933,43 @@ function UnitActions({
       data-unit-actions-status="present"
       data-unit-id={unit.id}
       data-unit-actions-place={place}
-      className="flex flex-wrap items-center gap-3 text-sm"
+      className="flex flex-wrap items-center gap-2 text-sm"
       onClick={(event) => event.stopPropagation()}
     >
       <StartUnitStudy unit={unit} place={place} />
       <Button variant="secondary" asChild>
         <Link to={`/read/${unit.documentId}/${unit.id}`}>阅读完整正文</Link>
       </Button>
-      <StartUnitReview unit={unit} />
-      <Button asChild variant="ghost">
-        <Link to={`/recall/${unit.documentId}/${unit.id}`}>直接主动回忆</Link>
-      </Button>
-      <Link
-        className="py-2 text-[var(--primary)] hover:underline"
-        to={`/recall/${unit.documentId}/${unit.id}?mode=ai`}
+      <details
+        data-testid={`unit-more-actions-${place}`}
+        className="group relative"
+        onKeyDown={(event) => {
+          if (event.key === 'Escape' && event.currentTarget.open) {
+            event.stopPropagation()
+            event.currentTarget.open = false
+          }
+        }}
       >
-        AI 学习任务（可选）
-      </Link>
+        <summary
+          className="inline-flex h-9 min-h-9 cursor-pointer list-none items-center gap-1 rounded-control border border-[var(--border)] bg-[var(--panel-bg)] px-3 text-xs font-medium text-[var(--secondary)] select-none hover:bg-[var(--state-hover)] hover:text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] [&::-webkit-details-marker]:hidden"
+        >
+          更多方式
+          <ChevronDown className="h-3.5 w-3.5 transition-transform duration-[var(--duration-micro)] group-open:rotate-180" />
+        </summary>
+        <div className="mt-2 flex flex-col items-start gap-2 rounded-card border border-[var(--border)] bg-[var(--panel-bg)] p-2.5 shadow-card sm:absolute sm:left-0 sm:top-full sm:z-20 sm:mt-1.5 sm:min-w-52">
+          {includeWorkspaceOpen ? <OpenUnitInWorkspace unit={unit} /> : null}
+          <StartUnitReview unit={unit} />
+          <Button asChild variant="ghost" className="h-8 min-h-8 w-full justify-start px-2.5 text-xs">
+            <Link to={`/recall/${unit.documentId}/${unit.id}`}>直接主动回忆</Link>
+          </Button>
+          <Link
+            className="inline-flex h-8 min-h-8 w-full items-center px-2.5 text-xs font-medium text-[var(--primary)] hover:underline focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+            to={`/recall/${unit.documentId}/${unit.id}?mode=ai`}
+          >
+            AI 学习任务（可选）
+          </Link>
+        </div>
+      </details>
     </nav>
   )
 }
