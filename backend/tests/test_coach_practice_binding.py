@@ -23,11 +23,17 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
-from app.services import artifact_service, study_thread_service
+from app.services import (
+    artifact_service,
+    fsrs_card_service,
+    release_projection_service,
+    study_thread_service,
+)
 from app.services.agent.action_dispatcher import WriteCommand
 from app.services.agent.fake_runtime import FakeRuntime
 from app.services.agent.learning_context import MaterialContext
@@ -304,6 +310,66 @@ def test_a_wrong_answer_is_judged_and_enters_review(
     assert plan.marker["practiceQuestionId"] != question_id  # the answered one is excluded
 
 
+def test_the_due_review_read_names_the_same_question_and_due_date(
+    harness: Harness, db_path: Path
+) -> None:
+    artifact = harness.create_card(_practice_payload())
+    question_id = artifact["practiceQuestionId"]
+    submitted = harness.submit(
+        artifact, {"kind": "choice", "selectedOptionKeys": ["B"]}
+    )
+    attempt_id = submitted["feedback"]["judgement"]["attemptId"]
+    attempt = _rows(
+        db_path, "SELECT question_id FROM answer_attempts WHERE id = ?;" , (attempt_id,)
+    )[0]
+    card = _rows(
+        db_path,
+        "SELECT card_id FROM fsrs_review_history WHERE attempt_id = ?;",
+        (attempt_id,),
+    )[0]
+    due_at = _rows(
+        db_path, "SELECT due_at FROM fsrs_cards WHERE id = ?;", (card["card_id"],)
+    )[0]["due_at"]
+    future = "2999-01-01T00:00:00+00:00"
+
+    bundle = study_thread_service.get_thread_bundle(
+        str(harness.thread["id"]), db_path=db_path, now=future
+    )
+    item = bundle["dueItems"][0]
+    assert bundle["dueReviewCount"] == 1
+    assert item["cardId"] == card["card_id"]
+    assert item["dueAt"] == due_at and item["dueAt"] is not None
+    assert item["practiceQuestionId"] == question_id
+    assert artifact["practiceQuestionId"] == attempt["question_id"]
+    assert item["practiceQuestionId"] == attempt["question_id"]
+
+    today = release_projection_service.read_today_reviews(
+        db_path=db_path, now=datetime(2999, 1, 1, tzinfo=UTC)
+    )
+    queued = next(q for q in today.items if q.card_id == card["card_id"])
+    assert queued.practice_question_id == question_id
+
+
+def test_a_legacy_due_card_without_a_bound_question_stays_readable(
+    harness: Harness, db_path: Path
+) -> None:
+    fsrs_card_service.create_card(
+        UNIT_ID, db_path=db_path, card_id="legacy-due-card"
+    )
+
+    bundle = study_thread_service.get_thread_bundle(
+        str(harness.thread["id"]),
+        db_path=db_path,
+        now="2999-01-01T00:00:00+00:00",
+    )
+    item = next(
+        row for row in bundle["dueItems"] if row["cardId"] == "legacy-due-card"
+    )
+    assert item["practiceQuestionId"] is None
+    assert item["questionId"] is None
+    assert item["dueAt"] is None
+
+
 def test_a_coach_multiple_choice_card_is_judged_by_its_declared_key_set(
     harness: Harness, db_path: Path
 ) -> None:
@@ -564,6 +630,13 @@ def test_an_open_discussion_card_never_schedules_even_with_a_hint(
     # spot on a prompt that measures nothing, and it schedules nothing.
     assert _rows(db_path, "SELECT * FROM weakness_items") == []
     assert _rows(db_path, "SELECT * FROM review_schedules") == []
+    bundle = study_thread_service.get_thread_bundle(
+        str(harness.thread["id"]),
+        db_path=db_path,
+        now="2999-01-01T00:00:00+00:00",
+    )
+    assert bundle["dueReviewCount"] == 0
+    assert bundle["dueItems"] == []
 
 
 # ---------------------------------------------------------------------------

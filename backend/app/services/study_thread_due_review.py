@@ -14,6 +14,7 @@ from app.services.study_thread_common import (
     readable_thread_connection,
     require_id,
 )
+from app.storage import fsrs_repository
 
 
 def _pack_question_id_from_card(card_id: object) -> str | None:
@@ -70,14 +71,19 @@ def due_review_batch(
         if is_migration_gap(exc):
             return base
         raise
+    practice_question_ids = fsrs_repository.latest_attempt_question_ids(
+        conn, (str(row["id"]) for row in rows)
+    )
     for row in rows:
         unit_id = str(row["learning_unit_id"])
+        card_id = str(row["id"])
         base.setdefault(
             unit_id, {"dueReviewCount": 0, "dueItems": [], "nextDueAt": None}
         )["dueItems"].append(
             {
-                "cardId": str(row["id"]),
+                "cardId": card_id,
                 "questionId": _pack_question_id_from_card(row["id"]),
+                "practiceQuestionId": practice_question_ids.get(card_id),
                 "learningUnitId": unit_id,
                 "state": str(row["state"]),
                 "dueAt": row["due_at"],

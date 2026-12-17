@@ -532,6 +532,7 @@ def test_today_reviews_rank_blind_hint_and_near_release_before_ordinary_due_card
         set(item) == {
             "card_id", "target_kind", "learning_unit_id", "objective_version_id",
             "unit_title", "due_at", "coverage", "material_state",
+            "practice_question_id",
         }
         for item in body["items"]
     )

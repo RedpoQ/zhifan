@@ -5,7 +5,7 @@ import json
 import sqlite3
 from collections import defaultdict
 from collections.abc import Iterable, Iterator, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
@@ -110,6 +110,7 @@ class DueReview:
     due_at: str
     coverage: dict[str, Any] | None
     material_state: ReviewMaterialState = "current"
+    practice_question_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -676,6 +677,16 @@ def select_today_reviews_in_connection(
         )))
     capacity = max(0, min(limit, DAILY_REVIEW_LIMIT) - len(reviewed))
     items = [item[3] for item in ranked[:capacity]]
+    practice_question_ids = fsrs_repository.latest_attempt_question_ids(
+        conn, (item.card_id for item in items)
+    )
+    items = [
+        replace(
+            item,
+            practice_question_id=practice_question_ids.get(item.card_id),
+        )
+        for item in items
+    ]
     recoverable_slots.sort(key=lambda item: (item[0], item[1]))
     recoverable = [
         recoverable_review(
