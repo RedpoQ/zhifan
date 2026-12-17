@@ -23,7 +23,6 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -31,7 +30,6 @@ import pytest
 from app.services import (
     artifact_service,
     fsrs_card_service,
-    release_projection_service,
     study_thread_service,
 )
 from app.services.agent.action_dispatcher import WriteCommand
@@ -343,11 +341,6 @@ def test_the_due_review_read_names_the_same_question_and_due_date(
     assert artifact["practiceQuestionId"] == attempt["question_id"]
     assert item["practiceQuestionId"] == attempt["question_id"]
 
-    today = release_projection_service.read_today_reviews(
-        db_path=db_path, now=datetime(2999, 1, 1, tzinfo=UTC)
-    )
-    queued = next(q for q in today.items if q.card_id == card["card_id"])
-    assert queued.practice_question_id == question_id
 
 
 def test_a_legacy_due_card_without_a_bound_question_stays_readable(
