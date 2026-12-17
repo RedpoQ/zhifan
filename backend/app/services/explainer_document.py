@@ -19,11 +19,12 @@ tests assert that the obvious dangerous input is refused, never that evasion
 fails.
 
 The parent-window message types live here because the only reader that cares is
-the frozen script full match: a cached row may send exactly these three, all to
-``window.parent``.
+the frozen script full match: a cached row may send exactly these three to
+``window.parent`` and may listen for the one snapshot request below.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from collections.abc import Mapping
@@ -39,10 +40,14 @@ from app.services.explainer_demo_contract import (
 from app.services.explainer_demo_script import EXECUTABLE_SCRIPT
 from app.services.explainer_demo_templates import (
     CONTENT_SECURITY_POLICY,
+    TRUSTED_STYLE_PREVIOUS_SHA256,
     trusted_style,
 )
 from app.services.explainer_generic_contract import validate_generic_data
-from app.services.explainer_generic_script import GENERIC_EXECUTABLE_SCRIPT
+from app.services.explainer_generic_script import (
+    GENERIC_EXECUTABLE_SCRIPT,
+    GENERIC_EXECUTABLE_SCRIPT_LEGACY_SHA256,
+)
 from app.services.explainer_generic_templates import generic_trusted_style
 
 COMPLEXITY_INTERACTIVE = "interactive"
@@ -58,11 +63,8 @@ MATERIAL_SCOPES = (MATERIAL_SCOPE_MATERIAL, MATERIAL_SCOPE_NONE)
 
 SNAPSHOT_MESSAGE_TYPE = "zhifan:explainer-snapshot"
 HEIGHT_MESSAGE_TYPE = "zhifan:explainer-height"
-#: Additive channel for the current parent window: it listens for
-#: ``zhifan:explainer:snapshot`` and appends ``summary`` to the note. The frozen
-#: script emits it only from its own button click, so a parent that also appends
-#: immediately does not receive an unsolicited duplicate.
 PARENT_SNAPSHOT_MESSAGE_TYPE = "zhifan:explainer:snapshot"
+PARENT_SNAPSHOT_REQUEST_TYPE = "zhifan:explainer:request-snapshot"
 
 # ---------------------------------------------------------------------------
 # Strict static validation (positive allowlist + frozen script full match)
@@ -77,14 +79,17 @@ _ALLOWED_TAGS = {
     "svg", "g", "line", "rect", "polygon", "path", "text",
 }
 
-_GLOBAL_ATTRS = {"id", "class", "role", "title", "aria-label", "lang"}
+_GLOBAL_ATTRS = {
+    "id", "class", "role", "title", "aria-label", "aria-live", "lang",
+}
 
 #: Presentation attributes are allowed instead of a ``style`` attribute: the
 #: style block is frozen, and the generator computes every coordinate.
 _TAG_ATTRS: dict[str, set[str]] = {
     "meta": {"charset", "name", "content", "http-equiv"},
     "input": {"type", "min", "max", "step", "value"},
-    "button": {"type"},
+    "button": {"type", "disabled"},
+    "span": {"data-active"},
     "script": {"type"},
     "svg": {"viewbox", "width", "height"},
     "g": {"data-after", "visibility", "transform"},
@@ -191,6 +196,7 @@ def _validate_script_channels(script: str) -> None:
     allowed_types = (
         SNAPSHOT_MESSAGE_TYPE,
         PARENT_SNAPSHOT_MESSAGE_TYPE,
+        PARENT_SNAPSHOT_REQUEST_TYPE,
         HEIGHT_MESSAGE_TYPE,
     )
     for message_type in _MESSAGE_TYPE_RE.findall(script):
@@ -220,7 +226,9 @@ _GENERIC_SCRIPT_FORBIDDEN_TOKENS = (
 
 def _validate_generic_executable_script(script: str) -> None:
     if script != GENERIC_EXECUTABLE_SCRIPT:
-        raise ValueError("可执行 script 与固定可信脚本不一致。")
+        digest = hashlib.sha256(script.encode("utf-8")).hexdigest()
+        if digest not in GENERIC_EXECUTABLE_SCRIPT_LEGACY_SHA256:
+            raise ValueError("可执行 script 与固定可信脚本不一致。")
     _validate_script_channels(script)
     for token in _GENERIC_SCRIPT_FORBIDDEN_TOKENS:
         if token in script:
@@ -257,9 +265,16 @@ def _validate_data_script(raw: str) -> None:
         raise ValueError("explainer-data 缺少 title 或 steps。")
 
 
+def _is_known_style(style: str, current: str) -> bool:
+    if style == current:
+        return True
+    digest = hashlib.sha256(style.encode("utf-8")).hexdigest()
+    return digest == TRUSTED_STYLE_PREVIOUS_SHA256
+
+
 def _validate_style(style: str) -> None:
     """Positive freeze: the style block must match the trusted template exactly."""
-    if style != trusted_style():
+    if not _is_known_style(style, trusted_style()):
         raise ValueError("style 与固定可信样式不一致。")
     # Keep the explicit token denials as belt-and-suspenders documentation.
     for token in _FORBIDDEN_CSS_TOKENS:
@@ -268,7 +283,7 @@ def _validate_style(style: str) -> None:
 
 
 def _validate_generic_style(style: str) -> None:
-    if style != generic_trusted_style():
+    if not _is_known_style(style, generic_trusted_style()):
         raise ValueError("style 与固定可信样式不一致。")
     for token in _FORBIDDEN_CSS_TOKENS:
         if token in style:
@@ -317,7 +332,11 @@ def validate_interactive_html(html: str) -> None:
         raise ValueError("必须且只能有一个 <style> 元素。")
     script = parser.executable_scripts[0]
     raw_data = parser.data_scripts[0]
-    if script == GENERIC_EXECUTABLE_SCRIPT:
+    script_digest = hashlib.sha256(script.encode("utf-8")).hexdigest()
+    if (
+        script == GENERIC_EXECUTABLE_SCRIPT
+        or script_digest in GENERIC_EXECUTABLE_SCRIPT_LEGACY_SHA256
+    ):
         _validate_generic_executable_script(script)
         _validate_generic_data_script(raw_data)
         for style in parser.styles:

@@ -51,7 +51,7 @@ def test_three_samples_are_accepted_interactive_html_documents() -> None:
 
 def test_three_samples_render_three_distinct_visual_forms() -> None:
     process, trace, relation = [document["html"] for document in _documents()]
-    assert 'aria-label="协议报文与状态演进"' in process
+    assert 'aria-label="角色交互与状态演进"' in process
     assert 'id="msg-1"' in process
     assert 'id="state-client"' in process
     assert 'id="trace-cell-' not in process
@@ -163,8 +163,11 @@ def test_process_html_escapes_model_text_and_data_node() -> None:
     assert "<script>alert(1)</script>" not in html
     assert "<img src=x" not in html
     assert "&lt;b&gt;x&lt;/b&gt;" in html
-    assert "&lt;/script&gt;&lt;img src=x&gt;" in html
-    assert "a &lt; b &amp; c &gt; d" in html
+    assert "&lt;/script&gt;&lt;img…" in html
+    assert "a &lt; b &amp; c &gt; d" not in html
+    svg = html[html.index("<svg") : html.index("</svg>")]
+    assert "a &lt; b &amp; c &gt; d" not in svg
+    assert "a < b & c > d" not in html
     data_text = _DATA_NODE_RE.search(html).group(1)
     for raw_character in ("<", ">", "&"):
         assert raw_character not in data_text
@@ -251,7 +254,7 @@ def test_relation_html_renders_python_computed_initial_readouts() -> None:
     assert 'id="var-value-a">1.5<' in html
 
 
-def _runtime_payload(html: str) -> dict:
+def _runtime_payload(html: str, script: str = GENERIC_EXECUTABLE_SCRIPT) -> dict:
     match = _DATA_NODE_RE.search(html)
     assert match is not None
     data_text = match.group(1)
@@ -267,7 +270,7 @@ def _runtime_payload(html: str) -> dict:
         "ids": ids,
         "values": values,
         "dataText": data_text,
-        "script": GENERIC_EXECUTABLE_SCRIPT,
+        "script": script,
     }
 
 
@@ -277,9 +280,14 @@ const vm = require("vm");
 const payload = JSON.parse(fs.readFileSync(0, "utf8"));
 const elements = {};
 function makeElement(id) {
+  let tagName = "DIV";
+  if (id === "step" || id.indexOf("var-") === 0) { tagName = "INPUT"; }
+  else if (id.indexOf("step-") === 0) { tagName = "BUTTON"; }
   return {
     id: id,
+    tagName: tagName,
     textContent: "",
+    disabled: false,
     value: payload.values[id] || "",
     attributes: {},
     listeners: {},
@@ -298,11 +306,14 @@ function makeElement(id) {
 for (const id of payload.ids) { elements[id] = makeElement(id); }
 elements["explainer-data"].textContent = payload.dataText;
 const messages = [];
+const windowListeners = {};
 const window = {
   parent: {
     postMessage(message, origin) { messages.push({ message, origin }); }
   },
-  addEventListener() {}
+  addEventListener(type, handler) {
+    (windowListeners[type] = windowListeners[type] || []).push(handler);
+  }
 };
 const document = {
   getElementById(id) {
@@ -318,6 +329,15 @@ const context = {
 };
 vm.createContext(context);
 vm.runInContext(payload.script, context);
+for (const item of payload.inbound || []) {
+  const event = {
+    data: item.data,
+    source: item.source === "other" ? { postMessage() {} } : window.parent
+  };
+  for (const handler of windowListeners["message"] || []) {
+    handler.call(window, event);
+  }
+}
 function snapshot(ids) {
   const out = {};
   for (const id of ids) {
@@ -331,6 +351,21 @@ function snapshot(ids) {
 }
 const before = snapshot(payload.capture);
 const interactions = payload.interactions.map(function (step) {
+  if (step.event === "keydown") {
+    const target = step.targetId ? elements[step.targetId] : (step.id ? elements[step.id] : null);
+    const event = {
+      key: step.key,
+      target: target,
+      metaKey: false,
+      ctrlKey: false,
+      altKey: false,
+      defaultPrevented: false,
+      preventDefault() { this.defaultPrevented = true; }
+    };
+    const handlers = windowListeners["keydown"] || [];
+    for (const handler of handlers) { handler.call(window, event); }
+    return { key: step.key, defaultPrevented: event.defaultPrevented };
+  }
   const element = elements[step.id];
   if (step.value !== undefined) { element.value = step.value; }
   element.trigger(step.event);
@@ -350,14 +385,17 @@ def _run_runtime(
     capture: list[str],
     capture_after: list[str],
     interactions: list[dict],
+    script: str = GENERIC_EXECUTABLE_SCRIPT,
+    inbound: list[dict] | None = None,
 ) -> dict:
     node = shutil.which("node")
     if node is None:
         pytest.skip("Node is required to execute the frozen generic runtime")
-    payload = _runtime_payload(html)
+    payload = _runtime_payload(html, script)
     payload["capture"] = capture
     payload["captureAfter"] = capture_after
     payload["interactions"] = interactions
+    payload["inbound"] = inbound or []
     result = subprocess.run(
         [node, "-e", _RUNTIME_HARNESS],
         input=json.dumps(payload),
@@ -398,6 +436,43 @@ def test_process_runtime_moves_slider_and_emits_snapshot() -> None:
         if entry["message"]["type"] == "zhifan:explainer:snapshot"
     ]
     assert "DNS 解析过程" in snapshot_messages[0]["summary"]
+
+
+def test_generic_runtime_replies_to_parent_snapshot_requests_with_request_id() -> None:
+    process_html = _documents()[0]["html"]
+    page = _run_runtime(
+        process_html,
+        capture=[],
+        capture_after=[],
+        interactions=[],
+        inbound=[
+            {"data": {"type": "zhifan:explainer:request-snapshot", "requestId": "req-1"}},
+            {"data": {"type": "zhifan:explainer:request-snapshot", "requestId": ""}},
+            {
+                "data": {
+                    "type": "zhifan:explainer:request-snapshot",
+                    "requestId": "req-other",
+                },
+                "source": "other",
+            },
+            {"data": {"type": "zhifan:explainer:request-snapshot", "requestId": 7}},
+            {"data": {"type": "zhifan:other", "requestId": "req-x"}},
+        ],
+    )
+    replies = [
+        entry["message"]
+        for entry in page["messages"]
+        if entry["message"].get("requestId") is not None
+    ]
+    assert [entry["requestId"] for entry in replies] == ["req-1"]
+    reply = replies[0]
+    assert reply["type"] == "zhifan:explainer:snapshot"
+    assert "DNS 解析过程" in reply["summary"]
+    assert reply["snapshot"]["markdown"] == reply["summary"]
+    types = _message_types(page)
+    assert types.count("zhifan:explainer-snapshot") == 1
+    assert types.count("zhifan:explainer:snapshot") == 2
+    assert types.count("zhifan:explainer-height") == 1
 
 
 def test_trace_runtime_moves_pointers_interval_and_highlight() -> None:
@@ -480,6 +555,7 @@ def test_generic_runtime_touches_only_parent_messages() -> None:
     assert message_types <= {
         "zhifan:explainer-snapshot",
         "zhifan:explainer:snapshot",
+        "zhifan:explainer:request-snapshot",
         "zhifan:explainer-height",
     }
 
@@ -500,3 +576,405 @@ def test_process_scene_without_states_still_renders() -> None:
     html = render_generic_html(title="无状态", summary="摘要", scene=scene)
     explainer_document.validate_interactive_html(html)
     assert 'id="msg-1"' in html
+
+
+def _svg_markup(html: str) -> str:
+    return html[html.index("<svg") : html.index("</svg>")]
+
+
+def _path_coords(path: str) -> list[tuple[float, float]]:
+    return [
+        tuple(float(value) for value in token.split(","))
+        for token in re.findall(r"-?\d+(?:\.\d+)?,-?\d+(?:\.\d+)?", path)
+    ]
+
+
+def test_process_uses_generic_wording_panel_first_compact_and_short_svg_labels() -> None:
+    long_label = "写入缓存并重置 TTL=60s，同时返回 v=108"
+    long_note = "一次 MISS 换来接下来一段时间的 HIT；" * 4
+    scene = {
+        "kind": "process",
+        "entities": [
+            {"id": "app", "name": "应用服务"},
+            {"id": "cache", "name": "Redis 缓存"},
+            {"id": "db", "name": "主数据库"},
+            {"id": "mq", "name": "延迟队列"},
+        ],
+        "steps": [
+            {"from": "app", "to": "cache", "label": long_label, "note": long_note}
+        ]
+        + [
+            {"from": "cache", "to": "db", "label": f"步骤 {index}", "note": f"状态变化 {index}"}
+            for index in range(2, 11)
+        ],
+        "states": [
+            {"after": 1, "values": {"app": "写请求", "cache": "旧值", "db": "写入中", "mq": "待投递"}}
+        ],
+    }
+    html = render_generic_html(title="缓存失效", summary="四角色十步流程", scene=scene)
+    explainer_document.validate_interactive_html(html)
+    assert "报文" not in html
+    assert "协议报文" not in html
+    assert 'aria-label="步骤进度"' in html
+    assert 'aria-label="角色交互与状态演进"' in html
+    assert 'class="explainer density-compact"' in html
+    assert html.index('class="panel"') < html.index('<svg class="flow"')
+    assert 'aria-live="polite"' in html
+    assert ":focus-visible" in html
+    assert 'id="step-prev"' in html
+    assert 'id="step-next"' in html
+    assert 'id="step-reset"' in html
+    assert 'id="step-prev" disabled' in html
+    assert 'id="step-reset" disabled' in html
+    svg = _svg_markup(html)
+    assert long_note not in svg
+    assert long_label not in svg
+    assert long_label[:13] + "…" in svg
+    data = json.loads(_DATA_NODE_RE.search(html).group(1))
+    assert data["scene"]["steps"][0]["label"] == long_label
+    assert data["scene"]["steps"][0]["note"] == long_note
+    page = _run_runtime(
+        html,
+        capture=["panel-title", "panel-text", "step-label", "step-prev", "step-reset"],
+        capture_after=["panel-title", "panel-text", "step-label", "step-prev", "step-next"],
+        interactions=[{"id": "step-next", "event": "click"}, {"id": "step", "value": "1", "event": "input"}],
+    )
+    assert page["before"]["panel-title"]["text"] == "起点"
+    assert "报文" not in page["before"]["panel-text"]["text"]
+    assert "初始状态" in page["before"]["panel-text"]["text"]
+    assert "disabled" in page["before"]["step-prev"]["attributes"]
+    assert page["after"]["panel-title"]["text"] == long_label
+    assert page["after"]["panel-text"]["text"] == long_note
+    assert page["after"]["step-label"]["text"] == "1 / 10"
+    assert "disabled" not in page["after"]["step-prev"]["attributes"]
+    assert "disabled" not in page["after"]["step-next"]["attributes"]
+
+
+def test_process_initial_state_copy_matches_between_python_template_and_script() -> None:
+    from app.services import explainer_generic_templates as templates
+
+    assert f'"{templates._PROCESS_INITIAL_TEXT}"' in GENERIC_EXECUTABLE_SCRIPT
+
+
+def test_process_controls_keyboard_and_reset_work_without_hijacking_inputs() -> None:
+    html = _documents()[0]["html"]
+    page = _run_runtime(
+        html,
+        capture=["step-label", "panel-title", "step-prev", "step-next", "step-reset"],
+        capture_after=["step-label", "panel-title", "step-prev", "step-next", "step-reset"],
+        interactions=[
+            {"id": "step-next", "event": "click"},
+            {"event": "keydown", "key": "ArrowRight", "targetId": "title"},
+            {"id": "step-prev", "event": "click"},
+        ],
+    )
+    assert page["after"]["step-label"]["text"] == "1 / 8"
+    assert page["after"]["panel-title"]["text"] == "查询 example.com"
+    assert "disabled" not in page["after"]["step-prev"]["attributes"]
+    assert "disabled" not in page["after"]["step-next"]["attributes"]
+    keyed = _run_runtime(
+        html,
+        capture=["step-label", "step-prev", "step-next"],
+        capture_after=["step-label", "step-prev", "step-next"],
+        interactions=[{"event": "keydown", "key": "ArrowRight", "targetId": "title"}],
+    )
+    assert keyed["before"]["step-label"]["text"] == "0 / 8"
+    assert keyed["after"]["step-label"]["text"] == "1 / 8"
+    assert "disabled" not in keyed["after"]["step-prev"]["attributes"]
+    skipped = _run_runtime(
+        html,
+        capture=["step-label"],
+        capture_after=["step-label"],
+        interactions=[{"event": "keydown", "key": "ArrowRight", "targetId": "step"}],
+    )
+    assert skipped["after"]["step-label"]["text"] == "0 / 8"
+    reset = _run_runtime(
+        html,
+        capture=["step-label", "step-prev", "step-reset"],
+        capture_after=["step-label", "step-prev", "step-reset"],
+        interactions=[
+            {"event": "keydown", "key": "ArrowRight", "targetId": "title"},
+            {"id": "step-reset", "event": "click"},
+        ],
+    )
+    assert reset["after"]["step-label"]["text"] == "0 / 8"
+    assert "disabled" in reset["after"]["step-prev"]["attributes"]
+    assert "disabled" in reset["after"]["step-reset"]["attributes"]
+
+
+def test_trace_stacks_colocated_pointers_with_distinct_colors_and_badges() -> None:
+    scene = {
+        "kind": "trace",
+        "elements": [{"label": "5"}, {"label": "2"}, {"label": "8"}, {"label": "1"}],
+        "pointers": [
+            {"id": "l", "label": "l"},
+            {"id": "hole", "label": "坑位"},
+            {"id": "r", "label": "r"},
+            {"id": "q", "label": "q"},
+        ],
+        "steps": [
+            {
+                "label": "初始化",
+                "note": "l 与坑位同在 0",
+                "pointers": {"l": 0, "hole": 0, "r": 3},
+                "interval": [0, 3],
+                "highlight": [0],
+            },
+            {
+                "label": "右指针扫描",
+                "note": "找到小于基准的值",
+                "pointers": {"l": 0, "hole": 0, "r": 1},
+                "interval": [0, 3],
+                "highlight": [1],
+            },
+        ],
+    }
+    html = render_generic_html(title="快速排序", summary="双指针分区", scene=scene)
+    explainer_document.validate_interactive_html(html)
+    assert "aria-live=\"polite\"" in html
+    assert ":focus-visible" in html
+    svg = _svg_markup(html)
+    l_match = re.search(r'id="trace-pointer-l"[^>]*transform="translate\(([^)]+)\)"', svg)
+    hole_match = re.search(r'id="trace-pointer-hole"[^>]*transform="translate\(([^)]+)\)"', svg)
+    assert l_match and hole_match
+    l_x, l_y = (float(value) for value in l_match.group(1).split(","))
+    hole_x, hole_y = (float(value) for value in hole_match.group(1).split(","))
+    assert abs(l_x - hole_x) < 0.2
+    assert abs(l_y - hole_y) >= 20.0
+    assert 'fill="#1d4ed8"' in svg
+    assert 'fill="#b45309"' in svg
+    assert 'id="trace-badge-l"' in html
+    assert 'id="trace-badge-hole"' in html
+    assert 'id="trace-badge-q"' in html
+    page = _run_runtime(
+        html,
+        capture=[
+            "trace-pointer-l",
+            "trace-pointer-hole",
+            "trace-badge-l",
+            "trace-badge-hole",
+            "trace-badge-q",
+            "panel-title",
+            "panel-text",
+            "step-label",
+        ],
+        capture_after=[
+            "trace-pointer-l",
+            "trace-pointer-hole",
+            "trace-badge-r",
+            "trace-badge-q",
+            "panel-title",
+            "panel-text",
+            "step-label",
+        ],
+        interactions=[{"id": "step-next", "event": "click"}],
+    )
+    assert (
+        page["before"]["trace-pointer-l"]["attributes"]["transform"]
+        != page["before"]["trace-pointer-hole"]["attributes"]["transform"]
+    )
+    assert "l = 0（5）" in page["before"]["trace-badge-l"]["text"]
+    assert "坑位 = 0（5）" in page["before"]["trace-badge-hole"]["text"]
+    assert page["before"]["trace-badge-q"]["attributes"]["data-active"] == "false"
+    assert "q = —" in page["before"]["trace-badge-q"]["text"]
+    assert page["after"]["panel-title"]["text"] == "右指针扫描"
+    assert page["after"]["panel-text"]["text"] == "找到小于基准的值"
+    assert page["after"]["step-label"]["text"] == "2 / 2"
+    assert "r = 1（2）" in page["after"]["trace-badge-r"]["text"]
+    assert page["after"]["trace-badge-q"]["attributes"]["data-active"] == "false"
+    assert (
+        page["after"]["trace-pointer-l"]["attributes"]["transform"]
+        != page["after"]["trace-pointer-hole"]["attributes"]["transform"]
+    )
+    keyed = _run_runtime(
+        html,
+        capture=["step-label"],
+        capture_after=["step-label"],
+        interactions=[
+            {"event": "keydown", "key": "ArrowRight", "targetId": "title"},
+            {"id": "step-reset", "event": "click"},
+        ],
+    )
+    assert keyed["after"]["step-label"]["text"] == "1 / 2"
+    moved = _run_runtime(
+        html,
+        capture=["step-label"],
+        capture_after=["step-label"],
+        interactions=[{"event": "keydown", "key": "ArrowRight", "targetId": "title"}],
+    )
+    assert moved["before"]["step-label"]["text"] == "1 / 2"
+    assert moved["after"]["step-label"]["text"] == "2 / 2"
+
+
+def test_relation_renders_ticks_zero_axes_labels_units_and_resets_defaults() -> None:
+    scene = {
+        "kind": "relation",
+        "variables": [
+            {"id": "a", "label": "系数 a", "min": -2, "max": 2, "step": 0.5, "value": 1, "unit": "m"}
+        ],
+        "plot": {"xVariable": "t", "xLabel": "时间 t (s)", "yLabel": "位置 y (m)", "expression": "a * t^2"},
+        "readouts": [{"id": "val", "label": "当前系数", "expression": "a", "unit": "m"}],
+        "domain": {"xMin": -4, "xMax": 4, "yMin": -2, "yMax": 6},
+    }
+    html = render_generic_html(title="运动关系", summary="单变量曲线", scene=scene)
+    explainer_document.validate_interactive_html(html)
+    assert "时间 t (s)" in html
+    assert "位置 y (m)" in html
+    assert 'id="reset-vars"' in html
+    assert 'aria-live="polite"' in html
+    assert ":focus-visible" in html
+    assert 'stroke="#94a3b8"' in html
+    assert "范围 [-2 .. 2] m · 默认 1 m" in html
+    assert 'id="var-value-a">1 m<' in html
+    tag = re.search(r'<input[^>]*id="var-a"[^>]*>', html).group(0)
+    assert 'min="-2"' in tag
+    assert 'max="2"' in tag
+    assert 'step="0.5"' in tag
+    assert 'value="1"' in tag
+    page = _run_runtime(
+        html,
+        capture=["var-value-a", "readout-val", "relation-curve"],
+        capture_after=["var-value-a", "readout-val", "relation-curve"],
+        interactions=[
+            {"id": "var-a", "value": "2", "event": "input"},
+            {"id": "reset-vars", "event": "click"},
+        ],
+    )
+    assert page["before"]["var-value-a"]["text"] == "1 m"
+    assert page["before"]["readout-val"]["text"] == "1 m"
+    assert page["after"]["var-value-a"]["text"] == "1 m"
+    assert page["after"]["readout-val"]["text"] == "1 m"
+    assert (
+        page["before"]["relation-curve"]["attributes"]["d"]
+        == page["after"]["relation-curve"]["attributes"]["d"]
+    )
+    changed = _run_runtime(
+        html,
+        capture=["var-value-a", "readout-val"],
+        capture_after=["var-value-a", "readout-val"],
+        interactions=[{"id": "var-a", "value": "2", "event": "input"}],
+    )
+    assert changed["after"]["var-value-a"]["text"] == "2 m"
+    assert changed["after"]["readout-val"]["text"] == "2 m"
+
+
+def test_relation_phase_slider_aligns_bounds_and_never_drifts_to_minus_zero_point_zero_four() -> None:
+    scene = {
+        "kind": "relation",
+        "variables": [
+            {"id": "p", "label": "初相 φ", "min": -3.14, "max": 3.14, "step": 0.1, "value": 0}
+        ],
+        "plot": {"xVariable": "x", "expression": "sin(x + p)"},
+        "readouts": [{"id": "phase", "label": "平移量 φ", "expression": "p"}],
+        "domain": {"xMin": -6, "xMax": 6, "yMin": -2, "yMax": 2},
+    }
+    html = render_generic_html(title="正弦", summary="相位", scene=scene)
+    explainer_document.validate_interactive_html(html)
+    tag = re.search(r'<input[^>]*id="var-p"[^>]*>', html).group(0)
+    assert 'min="-3.1"' in tag
+    assert 'max="3.1"' in tag
+    assert 'step="0.1"' in tag
+    assert 'value="0"' in tag
+    assert "范围 [-3.1 .. 3.1] · 默认 0" in html
+    assert 'id="var-value-p">0<' in html
+    assert "-0.04" not in html
+    page = _run_runtime(
+        html,
+        capture=["var-value-p", "readout-phase"],
+        capture_after=["var-value-p", "readout-phase"],
+        interactions=[{"id": "var-p", "value": "0", "event": "input"}],
+    )
+    assert page["after"]["var-value-p"]["text"] == "0"
+    assert page["after"]["readout-phase"]["text"] == "0"
+
+
+def test_relation_curve_html_clips_out_of_range_without_flat_top_line() -> None:
+    scene = {
+        "kind": "relation",
+        "variables": [
+            {"id": "a", "label": "二次项", "min": 1, "max": 3, "step": 0.5, "value": 1}
+        ],
+        "plot": {"xVariable": "x", "expression": "a * x^2"},
+        "readouts": [{"id": "v", "label": "值", "expression": "a"}],
+        "domain": {"xMin": -8, "xMax": 8, "yMin": -8, "yMax": 8},
+    }
+    html = render_generic_html(title="抛物线", summary="越界裁剪", scene=scene)
+    explainer_document.validate_interactive_html(html)
+    match = re.search(r'id="relation-curve" d="([^"]+)"', html)
+    assert match is not None
+    coords = _path_coords(match.group(1))
+    assert coords
+    assert all(48.0 <= point[1] <= 312.0 for point in coords)
+    top_edge = [point for point in coords if abs(point[1] - 48.0) < 0.05]
+    assert len(top_edge) <= 2
+    assert match.group(1).count("L ") < 60
+
+
+def test_steps_fallback_shell_exposes_controls_keyboard_live_region_and_reset() -> None:
+    from app.services.explainer_demo_script import EXECUTABLE_SCRIPT
+    from app.services.explainer_demo_templates import (
+        SNAPSHOT_TEMPLATE,
+        render_steps_html,
+    )
+
+    html = render_steps_html(
+        title="降级分步讲解",
+        summary="按步阅读",
+        steps=[
+            {"label": "第 1 步", "text": "起点说明", "page": None},
+            {"label": "第 2 步", "text": "第二步说明", "page": 2},
+        ],
+        snapshot_template=SNAPSHOT_TEMPLATE,
+    )
+    explainer_document.validate_interactive_html(html)
+    assert 'id="step-prev"' in html
+    assert 'id="step-next"' in html
+    assert 'id="step-reset"' in html
+    assert 'aria-live="polite"' in html
+    assert ":focus-visible" in html
+    page = _run_runtime(
+        html,
+        script=EXECUTABLE_SCRIPT,
+        capture=["step-label", "panel-title", "panel-text", "step-prev", "step-next", "step-reset"],
+        capture_after=["step-label", "panel-title", "panel-text", "step-prev", "step-next", "step-reset"],
+        interactions=[{"id": "step-next", "event": "click"}],
+    )
+    assert page["before"]["step-label"]["text"] == "1 / 2"
+    assert page["before"]["panel-title"]["text"] == "第 1 步"
+    assert "disabled" in page["before"]["step-prev"]["attributes"]
+    assert "disabled" in page["before"]["step-reset"]["attributes"]
+    assert page["after"]["step-label"]["text"] == "2 / 2"
+    assert page["after"]["panel-title"]["text"] == "第 2 步"
+    assert page["after"]["panel-text"]["text"] == "第二步说明"
+    assert "disabled" in page["after"]["step-next"]["attributes"]
+    assert "disabled" not in page["after"]["step-prev"]["attributes"]
+    assert "disabled" not in page["after"]["step-reset"]["attributes"]
+    keyed = _run_runtime(
+        html,
+        script=EXECUTABLE_SCRIPT,
+        capture=["step-label"],
+        capture_after=["step-label"],
+        interactions=[{"event": "keydown", "key": "ArrowRight", "targetId": "title"}],
+    )
+    assert keyed["after"]["step-label"]["text"] == "2 / 2"
+    skipped = _run_runtime(
+        html,
+        script=EXECUTABLE_SCRIPT,
+        capture=["step-label"],
+        capture_after=["step-label"],
+        interactions=[{"event": "keydown", "key": "ArrowRight", "targetId": "step"}],
+    )
+    assert skipped["after"]["step-label"]["text"] == "1 / 2"
+    reset = _run_runtime(
+        html,
+        script=EXECUTABLE_SCRIPT,
+        capture=["step-label", "step-prev", "step-reset"],
+        capture_after=["step-label", "step-prev", "step-reset"],
+        interactions=[
+            {"id": "step-next", "event": "click"},
+            {"id": "step-reset", "event": "click"},
+        ],
+    )
+    assert reset["after"]["step-label"]["text"] == "1 / 2"
+    assert "disabled" in reset["after"]["step-prev"]["attributes"]
+    assert "disabled" in reset["after"]["step-reset"]["attributes"]

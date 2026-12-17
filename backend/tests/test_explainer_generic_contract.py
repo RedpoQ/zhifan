@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 import shutil
 import subprocess
 
@@ -25,6 +26,7 @@ from app.services.explainer_generic_formula import (
     format_coordinate,
     format_formula_number,
     parse_formula,
+    relation_axis_ticks,
     relation_curve_path,
 )
 from app.services.explainer_generic_script import GENERIC_EXECUTABLE_SCRIPT
@@ -368,6 +370,7 @@ def test_generic_script_contains_no_dynamic_code_execution_or_network_tokens() -
     for message_type in (
         "zhifan:explainer-snapshot",
         "zhifan:explainer:snapshot",
+        "zhifan:explainer:request-snapshot",
         "zhifan:explainer-height",
     ):
         assert message_type in script
@@ -478,6 +481,18 @@ def test_formatting_and_path_parity_with_the_js_twin() -> None:
             "values": {},
             "domain": {"xMin": -2, "xMax": 2, "yMin": -3, "yMax": 3},
         },
+        {
+            "expression": "x^2",
+            "xVariable": "x",
+            "values": {},
+            "domain": {"xMin": -5, "xMax": 5, "yMin": -2, "yMax": 10},
+        },
+        {
+            "expression": "sin(x)",
+            "xVariable": "x",
+            "values": {},
+            "domain": {"xMin": -6, "xMax": 6, "yMin": -0.5, "yMax": 0.5},
+        },
     ]
     program = (
         block
@@ -518,3 +533,144 @@ def test_generation_prompt_carries_the_selection_contract() -> None:
     assert GENERIC_CONTRACT_PROMPT in GENERIC_GENERATION_PROMPT
     for token in ("process", "trace", "relation", "scene", "title"):
         assert token in GENERIC_GENERATION_PROMPT
+    assert "诚实边界" in GENERIC_GENERATION_PROMPT
+    assert "严禁声称存在未声明的滑块、动画播放、多条曲线" in GENERIC_GENERATION_PROMPT
+    assert "报文条数" not in GENERIC_GENERATION_PROMPT
+    assert "SQL/事务或缓存状态迁移" in GENERIC_GENERATION_PROMPT
+
+
+def test_relation_curve_clips_out_of_range_without_flat_top_line() -> None:
+    path = relation_curve_path(
+        "x^2", "x", {}, {"xMin": -8.0, "xMax": 8.0, "yMin": -8.0, "yMax": 8.0}
+    )
+    coords = [
+        tuple(float(value) for value in token.split(","))
+        for token in re.findall(r"-?\d+(?:\.\d+)?,-?\d+(?:\.\d+)?", path)
+    ]
+    assert coords
+    assert all(48.0 <= py <= 312.0 for _px, py in coords)
+    top_edge = [point for point in coords if abs(point[1] - 48.0) < 0.05]
+    assert len(top_edge) <= 2
+    assert len(coords) < 60
+    path = relation_curve_path(
+        "1 / x", "x", {}, {"xMin": -2.0, "xMax": 2.0, "yMin": -3.0, "yMax": 3.0}
+    )
+    coords = [
+        tuple(float(value) for value in token.split(","))
+        for token in re.findall(r"-?\d+(?:\.\d+)?,-?\d+(?:\.\d+)?", path)
+    ]
+    assert coords
+    assert all(48.0 <= py <= 312.0 for _px, py in coords)
+
+
+def test_relation_axis_ticks_share_the_param_demo_tick_rules() -> None:
+    from app.services import explainer_param_demo as param_demo
+
+    for low, high in ((-8.0, 8.0), (0.2, 3.0), (-6.5, 6.5), (0.0, 1.0), (2.0, 20.0)):
+        expected = param_demo._ticks(
+            low, high, param_demo._nice_step(high - low)
+        )
+        assert relation_axis_ticks(low, high) == expected
+
+
+def test_relation_slider_bounds_align_to_step_grid_so_initial_value_never_drifts() -> None:
+    scene = {
+        "variables": [
+            {
+                "id": "p",
+                "label": "相位",
+                "min": -3.14,
+                "max": 3.14,
+                "step": 0.1,
+                "value": 0,
+                "unit": "rad",
+            }
+        ],
+        "plot": {
+            "xVariable": "t",
+            "xLabel": "时间 t",
+            "yLabel": "位移 y",
+            "expression": "sin(t + p)",
+        },
+        "readouts": [
+            {"id": "phi", "label": "初相", "expression": "p", "unit": "rad"}
+        ],
+        "domain": {"xMin": -6, "xMax": 6, "yMin": -2, "yMax": 2},
+    }
+    parsed = parse_generic_scene("relation", scene)
+    variable = parsed["variables"][0]
+    assert variable["value"] == 0.0
+    assert variable["min"] == -3.1
+    assert variable["max"] == 3.1
+    steps = (variable["value"] - variable["min"]) / variable["step"]
+    assert abs(steps - round(steps)) < 1e-9
+    assert parse_generic_scene("relation", parsed) == parsed
+    assert parsed["plot"]["xLabel"] == "时间 t"
+    assert parsed["plot"]["yLabel"] == "位移 y"
+    assert variable["unit"] == "rad"
+    assert parsed["readouts"][0]["unit"] == "rad"
+
+
+def test_relation_slider_bounds_align_max_when_value_is_on_the_low_grid() -> None:
+    scene = {
+        "variables": [
+            {"id": "p", "label": "相位", "min": 0, "max": 1, "step": 0.3, "value": 0.6}
+        ],
+        "plot": {
+            "xVariable": "t",
+            "expression": "sin(t + p)",
+        },
+        "readouts": [{"id": "phi", "label": "初相", "expression": "p"}],
+        "domain": {"xMin": -6, "xMax": 6, "yMin": -2, "yMax": 2},
+    }
+    variable = parse_generic_scene("relation", scene)["variables"][0]
+    assert variable["min"] == 0
+    assert variable["max"] == 0.9
+    steps = (variable["max"] - variable["value"]) / variable["step"]
+    assert abs(steps - round(steps)) < 1e-9
+    assert 0 <= variable["value"] <= variable["max"] <= 1
+
+
+def test_relation_slider_bounds_expand_outward_when_no_aligned_grid_fits() -> None:
+    """step > (high - low) / 2 leaves only one grid point inside [min, max]
+    around value; expanding outward keeps the whole requested range and the
+    value on the step grid instead of snapping the initial value."""
+    scene = {
+        "variables": [
+            {"id": "p", "label": "相位", "min": 0, "max": 1, "step": 0.6, "value": 0.5}
+        ],
+        "plot": {
+            "xVariable": "t",
+            "expression": "sin(t + p)",
+        },
+        "readouts": [{"id": "phi", "label": "初相", "expression": "p"}],
+        "domain": {"xMin": -6, "xMax": 6, "yMin": -2, "yMax": 2},
+    }
+    variable = parse_generic_scene("relation", scene)["variables"][0]
+    assert variable["min"] == pytest.approx(-0.1)
+    assert variable["max"] == pytest.approx(1.1)
+    steps_from_min = (variable["value"] - variable["min"]) / variable["step"]
+    steps_to_max = (variable["max"] - variable["value"]) / variable["step"]
+    assert abs(steps_from_min - round(steps_from_min)) < 1e-9
+    assert abs(steps_to_max - round(steps_to_max)) < 1e-9
+    assert variable["min"] <= 0 and variable["max"] >= 1
+
+
+def test_relation_optional_labels_and_units_are_validated() -> None:
+    scene = copy.deepcopy(_scene_of(RELATION_MODEL_RESPONSE))
+    scene["variables"][0].update({"unit": "m"})
+    scene["plot"].update({"xLabel": "时间", "yLabel": "位移"})
+    scene["readouts"][0].update({"unit": "s"})
+    parsed = parse_generic_scene("relation", scene)
+    assert parsed["variables"][0]["unit"] == "m"
+    assert parsed["plot"]["xLabel"] == "时间"
+    assert parsed["readouts"][0]["unit"] == "s"
+    invalid = copy.deepcopy(_scene_of(RELATION_MODEL_RESPONSE))
+    invalid["variables"][0].update({"unit": 1})
+    _expect("relation:variables", invalid, GENERIC_KIND_RELATION)
+    invalid = copy.deepcopy(_scene_of(RELATION_MODEL_RESPONSE))
+    invalid["plot"].update({"xLabel": "x" * 17})
+    _expect("relation:plot", invalid, GENERIC_KIND_RELATION)
+    invalid = copy.deepcopy(_scene_of(RELATION_MODEL_RESPONSE))
+    invalid["readouts"][0].update({"unit": "m" * 9})
+    _expect("relation:readouts", invalid, GENERIC_KIND_RELATION)

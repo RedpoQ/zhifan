@@ -144,7 +144,7 @@ def _payload(raw: str, mutate: dict[str, Any] | None = None) -> str:
 @pytest.mark.parametrize(
     ("raw", "shape", "marker"),
     [
-        (DNS_MODEL_RESPONSE, "process", 'aria-label="协议报文与状态演进"'),
+        (DNS_MODEL_RESPONSE, "process", 'aria-label="角色交互与状态演进"'),
         (BINARY_SEARCH_MODEL_RESPONSE, "trace", 'id="trace-cell-0"'),
         (RELATION_MODEL_RESPONSE, "relation", 'id="relation-curve"'),
     ],
@@ -343,9 +343,21 @@ def test_generic_prompt_is_carried_and_trimmed_for_the_steps_only_retry() -> Non
         assert "优先用下面的通用场景契约" in prompt
         for token in ("流程→process", "轨迹→trace", "曲线→relation"):
             assert token in prompt
+        assert "只写报文与状态本身" not in prompt
+        assert "after 取 1..步骤条数" in prompt
+    assert "summaryMarkdown 只能描述实际会渲染的内容" in explainer._MODEL_PROMPT
+    assert "不得声称存在演示里没有的滑块" in explainer._MODEL_PROMPT
+    assert "summaryMarkdown 只能描述演示实际提供的滑块、动画、曲线、图例、交点或面板" in (
+        explainer._NO_MATERIAL_MODEL_PROMPT
+    )
+    for token in ("滑块", "动画播放", "多条曲线", "图例", "交点标注", "侧边独立面板"):
+        assert token in explainer._MODEL_PROMPT
+    for prompt in (explainer._SHORT_MODEL_PROMPT, explainer._SHORT_NO_MATERIAL_MODEL_PROMPT):
+        assert "不得承诺演示没有的滑块、动画或曲线" in prompt
     assert "scene" not in explainer._STEPS_ONLY_PROMPT
     assert "scene" not in explainer._STEPS_ONLY_NO_MATERIAL_PROMPT
     assert "mechanism" not in explainer._STEPS_ONLY_PROMPT
+    assert "summaryMarkdown 只能描述实际会渲染的内容" in explainer._STEPS_ONLY_PROMPT
 
 
 def test_malformed_scene_falls_back_to_the_readable_text_answer(

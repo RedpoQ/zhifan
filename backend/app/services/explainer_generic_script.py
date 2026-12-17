@@ -1,19 +1,14 @@
 """The frozen runtime of the generic interactive explainer (#132).
 
-Every byte of browser JavaScript the generic iframe runs is this constant. It
-reads the declarative ``explainer-data`` JSON node and draws whichever generic
-visualization the node declares: ``process`` moves a sequence diagram one message
-at a time, ``trace`` moves algorithm pointers over an array, ``relation``
-recomputes a curve and readouts from sliders. It never writes markup, never
-loads a resource and never executes an expression supplied as code.
-
-The ``generic formula`` sentinel block is the browser twin of
-:mod:`app.services.explainer_generic_formula`: the parity test extracts it
-verbatim and runs it under Node against the Python owner, so the first paint
-(rendered in Python) and every later frame (evaluated here) cannot disagree.
-The parent-window channels are the same three the legacy frozen script uses.
-A desktop build still needs one ``script-src`` hash for this constant and one
-``style-src`` hash for the generic style block.
+Every byte of browser JavaScript the generic iframe runs is this constant: it
+reads the declarative ``explainer-data`` JSON node and draws the declared
+``process`` / ``trace`` / ``relation`` visualization without writing markup,
+loading resources or executing expressions supplied as code. The
+``generic formula`` block is the Node-parity twin of
+:mod:`app.services.explainer_generic_formula`. Parent channels are the legacy
+three plus the inbound ``zhifan:explainer:request-snapshot`` request (the reply
+carries the caller's ``requestId``). A desktop build needs one ``script-src``
+hash for this constant and one ``style-src`` hash for the generic style block.
 """
 from __future__ import annotations
 
@@ -283,12 +278,24 @@ GENERIC_EXECUTABLE_SCRIPT = """(function () {
     var samples = 96;
     var plotWidth = width - pad * 2;
     var plotHeight = height - pad * 2;
+    var xMin = domain.xMin;
+    var xMax = domain.xMax;
+    var yMin = domain.yMin;
+    var yMax = domain.yMax;
+    function toX(value) { return pad + (value - xMin) / (xMax - xMin) * plotWidth; }
+    function toY(value) { return pad + (yMax - value) / (yMax - yMin) * plotHeight; }
+    function inside(value) { return value >= yMin && value <= yMax; }
+    function point(prefix, xValue, yValue) {
+      return prefix + genericCoord(toX(xValue)) + "," + genericCoord(toY(yValue));
+    }
     var parts = [];
     var inSegment = false;
+    var prevX = null;
+    var prevY = null;
     var index;
     var key;
     for (index = 0; index <= samples; index += 1) {
-      var x = domain.xMin + (domain.xMax - domain.xMin) * index / samples;
+      var x = xMin + (xMax - xMin) * index / samples;
       var scope = {};
       for (key in values) {
         if (Object.prototype.hasOwnProperty.call(values, key)) {
@@ -298,49 +305,136 @@ GENERIC_EXECUTABLE_SCRIPT = """(function () {
       scope[xVariable] = x;
       var y = genericFormulaEvaluate(expression, scope);
       if (y === null) {
+        prevX = null;
+        prevY = null;
         inSegment = false;
         continue;
       }
-      var pixelY =
-        pad + (domain.yMax - y) / (domain.yMax - domain.yMin) * plotHeight;
-      if (pixelY < pad) { pixelY = pad; }
-      if (pixelY > height - pad) { pixelY = height - pad; }
-      var pixelX =
-        pad + (x - domain.xMin) / (domain.xMax - domain.xMin) * plotWidth;
-      parts.push(
-        (inSegment ? "L " : "M ") + genericCoord(pixelX) + "," + genericCoord(pixelY)
-      );
-      inSegment = true;
+      if (prevX === null || prevY === null) {
+        if (inside(y)) {
+          parts.push(point("M ", x, y));
+          inSegment = true;
+        } else {
+          inSegment = false;
+        }
+      } else if (inside(prevY)) {
+        if (inside(y)) {
+          parts.push(point(inSegment ? "L " : "M ", x, y));
+          inSegment = true;
+        } else {
+          var boundary = y > yMax ? yMax : yMin;
+          var crossing = (boundary - prevY) / (y - prevY);
+          parts.push(point("L ", prevX + crossing * (x - prevX), boundary));
+          inSegment = false;
+        }
+      } else if (inside(y)) {
+        var entryBoundary = prevY > yMax ? yMax : yMin;
+        var entryCrossing = (entryBoundary - prevY) / (y - prevY);
+        var entryX = prevX + entryCrossing * (x - prevX);
+        parts.push(point("M ", entryX, entryBoundary));
+        if (entryCrossing < 1) {
+          parts.push(point("L ", x, y));
+        }
+        inSegment = true;
+      } else {
+        if ((prevY > yMax && y < yMin) || (prevY < yMin && y > yMax)) {
+          var entryT = (yMax - prevY) / (y - prevY);
+          var exitT = (yMin - prevY) / (y - prevY);
+          if (entryT > exitT) {
+            var swap = entryT;
+            entryT = exitT;
+            exitT = swap;
+          }
+          var startX = prevX + entryT * (x - prevX);
+          var endX = prevX + exitT * (x - prevX);
+          parts.push(point("M ", startX, prevY > yMax ? yMax : yMin));
+          if (exitT > entryT) {
+            parts.push(point("L ", endX, y > yMax ? yMax : yMin));
+          }
+        }
+        inSegment = false;
+      }
+      prevX = x;
+      prevY = y;
     }
     return parts.join(" ");
   }
   // --- end generic formula ---
 
+  var lastReportedHeight = 0;
   function reportHeight() {
+    var measured = document.body.scrollHeight;
+    if (!measured || measured === lastReportedHeight) { return; }
+    lastReportedHeight = measured;
     window.parent.postMessage(
-      { type: "zhifan:explainer-height", height: document.body.scrollHeight },
+      { type: "zhifan:explainer-height", height: measured },
       "*"
     );
   }
 
-  function emitSnapshot(values) {
-    var markdown = fill(data.snapshotTemplate, values);
-    var snapshot = {
-      step: values.step,
-      total: values.total,
-      label: values.label,
-      text: values.text,
-      page: values.page,
-      markdown: markdown
+  function setDisabled(button, disabled) {
+    if (!button) { return; }
+    button.disabled = disabled;
+    if (disabled) { button.setAttribute("disabled", ""); }
+    else { button.removeAttribute("disabled"); }
+  }
+  function isTypingTarget(target) {
+    if (!target) { return false; }
+    var tag = target.tagName ? String(target.tagName).toLowerCase() : "";
+    if (tag === "input" || tag === "textarea" || tag === "select") { return true; }
+    return Boolean(target.isContentEditable);
+  }
+  function bindStepControls(slider, minValue, maxValue, render) {
+    var prevButton = document.getElementById("step-prev");
+    var nextButton = document.getElementById("step-next");
+    var resetButton = document.getElementById("step-reset");
+    function moveTo(nextValue) {
+      var clamped = Math.max(minValue, Math.min(maxValue, nextValue));
+      if (clamped === Number(slider.value)) { return; }
+      slider.value = String(clamped);
+      render();
+    }
+    function stepBy(delta) {
+      return function () { moveTo(Number(slider.value) + delta); };
+    }
+    if (prevButton) { prevButton.addEventListener("click", stepBy(-1)); }
+    if (nextButton) { nextButton.addEventListener("click", stepBy(1)); }
+    if (resetButton) {
+      resetButton.addEventListener("click", function () { moveTo(minValue); });
+    }
+    if (typeof window.addEventListener === "function") {
+      window.addEventListener("keydown", function (event) {
+        if (!event || event.metaKey || event.ctrlKey || event.altKey) { return; }
+        if (event.target === slider || isTypingTarget(event.target)) { return; }
+        if (event.key === "ArrowLeft") {
+          if (event.preventDefault) { event.preventDefault(); }
+          moveTo(Number(slider.value) - 1);
+        } else if (event.key === "ArrowRight") {
+          if (event.preventDefault) { event.preventDefault(); }
+          moveTo(Number(slider.value) + 1);
+        }
+      });
+    }
+    return function (currentValue) {
+      setDisabled(prevButton, currentValue <= minValue);
+      setDisabled(nextButton, currentValue >= maxValue);
+      setDisabled(resetButton, currentValue <= minValue);
     };
+  }
+
+  function emitSnapshot(values, requestId) {
+    var markdown = fill(data.snapshotTemplate, values);
+    var snapshot = { step: values.step, total: values.total, label: values.label,
+      text: values.text, page: values.page, markdown: markdown };
+    if (typeof requestId === "string") {
+      window.parent.postMessage({ type: "zhifan:explainer:snapshot",
+        summary: markdown, snapshot: snapshot, requestId: requestId }, "*");
+      return;
+    }
     window.parent.postMessage(
-      { type: "zhifan:explainer-snapshot", snapshot: snapshot },
-      "*"
-    );
-    window.parent.postMessage(
-      { type: "zhifan:explainer:snapshot", summary: markdown, snapshot: snapshot },
-      "*"
-    );
+      { type: "zhifan:explainer-snapshot", snapshot: snapshot }, "*");
+    window.parent.postMessage({ type: "zhifan:explainer:snapshot",
+      summary: markdown, snapshot: snapshot }, "*");
   }
 
   var currentSnapshot = function () { return null; };
@@ -364,7 +458,6 @@ GENERIC_EXECUTABLE_SCRIPT = """(function () {
       processStateNodes[processEntity.id] =
         document.getElementById("state-" + processEntity.id);
     }
-
     function processStateAt(step) {
       var values = {};
       var entry;
@@ -404,14 +497,20 @@ GENERIC_EXECUTABLE_SCRIPT = """(function () {
       processLabel.textContent = step + " / " + processSteps.length;
       if (step === 0) {
         processPanelTitle.textContent = "起点";
-        processPanelText.textContent = "尚未发出任何报文。";
+        processPanelText.textContent =
+          "初始状态：点击「下一步」或拖动进度条逐步查看状态演进。";
       } else {
         var current = processSteps[step - 1];
         processPanelTitle.textContent = current.label;
         processPanelText.textContent =
           current.note || (current.from + " → " + current.to);
       }
+      syncProcessButtons(step);
+      reportHeight();
     };
+    var syncProcessButtons = bindStepControls(
+      processSlider, 0, processSteps.length, processRender
+    );
 
     currentSnapshot = function () {
       var step = Number(processSlider.value);
@@ -426,7 +525,7 @@ GENERIC_EXECUTABLE_SCRIPT = """(function () {
       }
       var label = step === 0 ? "起点" : processSteps[step - 1].label;
       var text = parts.join("｜");
-      if (step === 0) { text = "尚未发出任何报文。｜" + text; }
+      if (step === 0) { text = "初始状态｜" + text; }
       return {
         title: data.title,
         step: step,
@@ -481,27 +580,50 @@ GENERIC_EXECUTABLE_SCRIPT = """(function () {
         if (cellText) { cellText.setAttribute("fill", active ? "#ffffff" : "#18181b"); }
       }
       var pointerValues = step.pointers || {};
+      var tiersByPos = {};
       for (cursor = 0; cursor < tracePointers.length; cursor += 1) {
         pointer = tracePointers[cursor];
         group = document.getElementById("trace-pointer-" + pointer.id);
-        if (!group) { continue; }
+        var badge = document.getElementById("trace-badge-" + pointer.id);
         position = pointerValues[pointer.id];
         if (position === null || position === undefined) {
-          group.setAttribute("visibility", "hidden");
+          if (group) { group.setAttribute("visibility", "hidden"); }
+          if (badge) {
+            badge.textContent = pointer.label + " = —";
+            badge.setAttribute("data-active", "false");
+          }
         } else {
-          group.setAttribute(
-            "transform",
-            "translate(" +
-              genericCoord(36 + position * traceSlot + traceSlot / 2 - 7) +
-              ",12)"
-          );
-          group.setAttribute("visibility", "visible");
+          var positionKey = String(position);
+          var tier = tiersByPos[positionKey] || 0;
+          tiersByPos[positionKey] = tier + 1;
+          var yOffset = Math.max(6, 72 - tier * 22);
+          if (group) {
+            group.setAttribute(
+              "transform",
+              "translate(" +
+                genericCoord(36 + position * traceSlot + traceSlot / 2 - 7) +
+                "," + yOffset + ")"
+            );
+            group.setAttribute("visibility", "visible");
+          }
+          if (badge) {
+            var element = traceElements[position];
+            var elementLabel = element ? element.label : "";
+            badge.textContent =
+              pointer.label + " = " + position + "（" + elementLabel + "）";
+            badge.setAttribute("data-active", "true");
+          }
         }
       }
       tracePanelTitle.textContent = step.label;
       tracePanelText.textContent = step.note || "";
       traceLabel.textContent = (stepIndex + 1) + " / " + traceSteps.length;
+      syncTraceButtons(stepIndex + 1);
+      reportHeight();
     };
+    var syncTraceButtons = bindStepControls(
+      traceSlider, 1, traceSteps.length, traceRender
+    );
 
     currentSnapshot = function () {
       var stepIndex = Number(traceSlider.value) - 1;
@@ -539,7 +661,6 @@ GENERIC_EXECUTABLE_SCRIPT = """(function () {
     var relationReadouts = relationScene.readouts || [];
     var relationDomain = relationScene.domain;
     var relationPlot = relationScene.plot;
-
     function relationValues() {
       var values = {};
       var cursor;
@@ -552,7 +673,6 @@ GENERIC_EXECUTABLE_SCRIPT = """(function () {
       }
       return values;
     }
-
     var relationRender = function () {
       var values = relationValues();
       var cursor;
@@ -562,8 +682,9 @@ GENERIC_EXECUTABLE_SCRIPT = """(function () {
       var curve = document.getElementById("relation-curve");
       for (cursor = 0; cursor < relationVariables.length; cursor += 1) {
         variable = relationVariables[cursor];
+        var varUnit = variable.unit ? " " + variable.unit : "";
         document.getElementById("var-value-" + variable.id).textContent =
-          genericFormatNumber(values[variable.id]);
+          genericFormatNumber(values[variable.id]) + varUnit;
       }
       if (curve) {
         curve.setAttribute(
@@ -579,9 +700,11 @@ GENERIC_EXECUTABLE_SCRIPT = """(function () {
       for (cursor = 0; cursor < relationReadouts.length; cursor += 1) {
         readout = relationReadouts[cursor];
         result = genericFormulaEvaluate(readout.expression, values);
+        var readoutUnit = readout.unit ? " " + readout.unit : "";
         document.getElementById("readout-" + readout.id).textContent =
-          result === null ? "—" : genericFormatNumber(result);
+          result === null ? "—" : (genericFormatNumber(result) + readoutUnit);
       }
+      reportHeight();
     };
 
     currentSnapshot = function () {
@@ -594,13 +717,19 @@ GENERIC_EXECUTABLE_SCRIPT = """(function () {
       var result;
       for (cursor = 0; cursor < relationVariables.length; cursor += 1) {
         variable = relationVariables[cursor];
-        pairs.push(variable.label + "=" + genericFormatNumber(values[variable.id]));
+        var varUnit = variable.unit ? " " + variable.unit : "";
+        pairs.push(
+          variable.label + "=" +
+            genericFormatNumber(values[variable.id]) + varUnit
+        );
       }
       for (cursor = 0; cursor < relationReadouts.length; cursor += 1) {
         readout = relationReadouts[cursor];
         result = genericFormulaEvaluate(readout.expression, values);
+        var readoutUnit = readout.unit ? " " + readout.unit : "";
         parts.push(
-          readout.label + " " + (result === null ? "—" : genericFormatNumber(result))
+          readout.label + " " +
+            (result === null ? "—" : (genericFormatNumber(result) + readoutUnit))
         );
       }
       var text = pairs.join(", ");
@@ -621,6 +750,19 @@ GENERIC_EXECUTABLE_SCRIPT = """(function () {
         .getElementById("var-" + relationVariables[relationCursor].id)
         .addEventListener("input", relationRender);
     }
+    var resetVarsButton = document.getElementById("reset-vars");
+    if (resetVarsButton) {
+      resetVarsButton.addEventListener("click", function () {
+        var resetIndex;
+        for (resetIndex = 0; resetIndex < relationVariables.length;
+          resetIndex += 1) {
+          document.getElementById(
+            "var-" + relationVariables[resetIndex].id
+          ).value = String(relationVariables[resetIndex].value);
+        }
+        relationRender();
+      });
+    }
     relationRender();
   }
 
@@ -632,6 +774,15 @@ GENERIC_EXECUTABLE_SCRIPT = """(function () {
     });
   }
 
+  window.addEventListener("message", function (event) {
+    var message = event ? event.data : null;
+    if (!message || message.type !== "zhifan:explainer:request-snapshot") { return; }
+    if (typeof message.requestId !== "string" || !message.requestId) { return; }
+    if (event.source !== window.parent) { return; }
+    var values = currentSnapshot();
+    if (values) { emitSnapshot(values, message.requestId); }
+  });
+
   window.addEventListener("load", reportHeight);
   window.addEventListener("resize", reportHeight);
   reportHeight();
@@ -641,3 +792,7 @@ GENERIC_EXECUTABLE_SCRIPT = """(function () {
 GENERIC_EXECUTABLE_SCRIPT_SHA256 = hashlib.sha256(
     GENERIC_EXECUTABLE_SCRIPT.encode("utf-8")
 ).hexdigest()
+
+GENERIC_EXECUTABLE_SCRIPT_LEGACY_SHA256 = frozenset(
+    {"9ba9acafdd237f8a15ab84091e8472796e79f7c09df0c54ae40ad4a56b6c8514"}
+)

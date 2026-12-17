@@ -119,7 +119,7 @@ body{background:var(--v2-bg);color:var(--v2-ink);font-family:-apple-system,Blink
 .explainer{max-width:760px;margin:0 auto;background:var(--v2-paper);border:1px solid var(--v2-border);border-radius:12px;padding:24px}
 h1{font-size:20px;margin:0 0 8px}
 .summary{color:var(--v2-muted);margin:0 0 20px}
-.controls{display:flex;align-items:center;gap:12px;margin:16px 0}
+.controls{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin:16px 0}
 input[type=range]{flex:1;accent-color:var(--v2-accent)}
 .step-label{min-width:56px;text-align:right;color:var(--v2-muted);font-variant-numeric:tabular-nums}
 .panel{border:1px solid var(--v2-border);border-radius:8px;background:var(--v2-accent-soft);padding:14px 16px;margin-bottom:16px}
@@ -135,6 +135,31 @@ input[type=range]{flex:1;accent-color:var(--v2-accent)}
 .flow text{font-family:inherit}
 button{border:1px solid var(--v2-border);background:var(--v2-paper);color:var(--v2-ink);border-radius:8px;padding:8px 14px;cursor:pointer}
 button:hover{border-color:var(--v2-accent);color:var(--v2-accent)}
+button:disabled{opacity:0.45;cursor:not-allowed}
+button:focus-visible,input[type=range]:focus-visible{
+  outline:2px solid var(--v2-accent);outline-offset:2px
+}
+.btn-group{display:inline-flex;align-items:center;gap:6px;flex-shrink:0}
+.step-btn{padding:4px 10px;font-size:12px;line-height:1.4}
+.actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:8px}
+.range-hint{font-size:11px;color:var(--v2-muted);font-variant-numeric:tabular-nums}
+.trace-pointers{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;font-size:12px}
+.trace-pointers:empty{display:none}
+.trace-badge{display:inline-flex;align-items:center;gap:4px;padding:2px 8px;
+  border-radius:999px;background:var(--v2-paper);
+  border:1px solid var(--v2-border);font-variant-numeric:tabular-nums}
+.trace-badge[data-active=false]{display:none}
+.density-compact{padding:16px}
+.density-compact .controls{margin:8px 0}
+.density-compact .panel{padding:10px 12px;margin-bottom:10px}
+.density-compact .flow{margin-bottom:10px}
+.density-compact .panel ul.states{
+  display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:4px 10px
+}
+.density-compact .panel ul.states li{
+  padding:2px 6px;border-radius:6px;background:var(--v2-paper);
+  border:1px solid var(--v2-border)
+}
 """
 
 
@@ -154,6 +179,9 @@ def trusted_style() -> str:
 
 #: The exact style bytes a CSP ``style-src`` hash must allow for the iframe.
 TRUSTED_STYLE_SHA256 = hashlib.sha256(trusted_style().encode("utf-8")).hexdigest()
+TRUSTED_STYLE_PREVIOUS_SHA256 = (
+    "8672b2a587ddeb91abf5389e5de2e334ac9383a743aa6087cdba2ee05361581e"
+)
 
 
 #: The paging shell. Byte-stable since #391: every explainer stored before #435
@@ -171,15 +199,22 @@ STEPS_SHELL = """<!DOCTYPE html>
 <h1 id="title"></h1>
 <p class="summary" id="summary"></p>
 <div class="controls">
+<div class="btn-group">
+<button type="button" class="step-btn" id="step-prev" disabled>上一步</button>
+<button type="button" class="step-btn" id="step-next">下一步</button>
+<button type="button" class="step-btn" id="step-reset" disabled>重置</button>
+</div>
 <input type="range" id="step" min="1" max="__MAX__" step="1" value="1" aria-label="步骤">
 <span class="step-label" id="step-label">1 / __MAX__</span>
 </div>
-<div class="panel">
+<div class="panel" aria-live="polite">
 <h2 id="panel-title"></h2>
 <p id="panel-text"></p>
 <span class="page" id="panel-page"></span>
 </div>
+<div class="actions">
 <button type="button" id="snapshot">记录当前步骤到笔记</button>
+</div>
 </div>
 <script type="application/json" id="explainer-data">__DATA__</script>
 <script>__EXECUTABLE_SCRIPT__</script>
