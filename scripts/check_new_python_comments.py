@@ -17,6 +17,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 POLICY_PREFIX = "backend/app/"
 HUNK_START = re.compile(r"^@@ .*?\+(\d+)(?:,(\d+))? @@")
+QUOTE_PATH_OFF = ("-c", "core.quotePath=false")
 DIFF_SHAPE = (
     "--unified=0",
     "--no-color",
@@ -50,7 +51,7 @@ def changed_python_lines(base: str) -> dict[str, set[int]]:
     shape it might be handed.
     """
 
-    changed = parse_added_lines(git("diff", *DIFF_SHAPE, base, "--"))
+    changed = parse_added_lines(git(*QUOTE_PATH_OFF, "diff", *DIFF_SHAPE, base, "--"))
     untracked = git(
         "ls-files", "--others", "--exclude-standard", "-z", "--", "*.py"
     )
@@ -89,7 +90,9 @@ def _policy_lines(changed: dict[str, set[int]]) -> dict[str, set[int]]:
 
 def staged_python_lines() -> dict[str, set[int]]:
     """Added lines in the index, which is the content the next commit stores."""
-    return _policy_lines(parse_added_lines(git("diff", "--cached", *DIFF_SHAPE, "--")))
+    return _policy_lines(
+        parse_added_lines(git(*QUOTE_PATH_OFF, "diff", "--cached", *DIFF_SHAPE, "--"))
+    )
 
 
 def staged_source(path: str) -> str:

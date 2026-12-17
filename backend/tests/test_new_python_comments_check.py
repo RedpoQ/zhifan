@@ -244,3 +244,32 @@ def test_pre_commit_hook_allows_a_commit_with_a_docstring(tmp_path: Path) -> Non
 
     assert result.returncode == 0, result.stdout + result.stderr
     assert _git(root, "log", "-1", "--pretty=%s").strip() == "document the helper"
+
+
+def test_staged_mode_judges_the_index_not_the_working_tree(tmp_path: Path) -> None:
+    """A clean working tree must not excuse a comment already in the index."""
+    root = _repository(tmp_path)
+    (root / "backend" / "app" / "sample.py").write_text(
+        "value = 1\n# 暂存后从工作区删掉的注释\n", encoding="utf-8"
+    )
+    _git(root, "add", "-A")
+    (root / "backend" / "app" / "sample.py").write_text("value = 1\n", encoding="utf-8")
+
+    result = _policy(root, arguments=("--staged",))
+
+    assert result.returncode == 1
+    assert "backend/app/sample.py:2" in result.stdout
+
+
+def test_a_non_ascii_path_cannot_hide_a_staged_comment(tmp_path: Path) -> None:
+    """core.quotePath quotes the +++ header, so a path filter would drop the file."""
+    root = _repository(tmp_path)
+    (root / "backend" / "app" / "讲解服务.py").write_text(
+        "value = 1\n# 新注释\n", encoding="utf-8"
+    )
+    _git(root, "add", "-A")
+
+    result = _policy(root, arguments=("--staged",))
+
+    assert result.returncode == 1
+    assert "backend/app/讲解服务.py:2" in result.stdout
