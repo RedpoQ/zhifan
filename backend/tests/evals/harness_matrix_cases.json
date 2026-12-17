@@ -68,6 +68,8 @@
         "intervention": {
           "practiceSkillOffered": false,
           "deterministicIsPractice": false,
+          "practiceAllowedByOwner": false,
+          "mockPracticeWithinOwnerAllowed": true,
           "mockIntervention": "none"
         }
       },
@@ -93,6 +95,8 @@
         "intervention": {
           "practiceSkillOffered": true,
           "deterministicIsPractice": true,
+          "practiceAllowedByOwner": true,
+          "mockPracticeWithinOwnerAllowed": true,
           "mockIntervention": "practice"
         }
       },
@@ -150,6 +154,8 @@
         "intervention": {
           "practiceSkillOffered": true,
           "deterministicIsPractice": false,
+          "practiceAllowedByOwner": true,
+          "mockPracticeWithinOwnerAllowed": true,
           "mockIntervention": "none"
         }
       },
@@ -175,6 +181,8 @@
         "intervention": {
           "practiceSkillOffered": true,
           "deterministicIsPractice": false,
+          "practiceAllowedByOwner": true,
+          "mockPracticeWithinOwnerAllowed": true,
           "mockIntervention": "none"
         }
       },
@@ -200,6 +208,8 @@
         "intervention": {
           "practiceSkillOffered": true,
           "deterministicIsPractice": true,
+          "practiceAllowedByOwner": true,
+          "mockPracticeWithinOwnerAllowed": true,
           "mockIntervention": "practice"
         }
       },
@@ -225,6 +235,8 @@
         "intervention": {
           "practiceSkillOffered": false,
           "deterministicIsPractice": false,
+          "practiceAllowedByOwner": false,
+          "mockPracticeWithinOwnerAllowed": false,
           "mockIntervention": "practice"
         }
       },
@@ -385,6 +397,8 @@
         "intervention": {
           "practiceSkillOffered": true,
           "deterministicIsPractice": false,
+          "practiceAllowedByOwner": true,
+          "mockPracticeWithinOwnerAllowed": true,
           "mockIntervention": "none"
         }
       },
@@ -419,11 +433,7 @@
       },
       "mockModel": {
         "skillChoice": "guided-explanation",
-        "intervention": "none",
-        "outputs": {
-          "facts_only": "facts_only_recap",
-          "strategy": "strategy_guided_explanation"
-        }
+        "intervention": "none"
       }
     }
   ],

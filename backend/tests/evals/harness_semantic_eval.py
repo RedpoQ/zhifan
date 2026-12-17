@@ -3,16 +3,20 @@
 这份评测不新增 Agent、不新增评分/权重/画像系统。它用固定的 Mock 模型决定
 （``harness_matrix_cases.json`` 里的 scripted fixture）和固定材料，驱动**既有**
 产品所有者：路由（``skills.routing.route_skill``）、教学合同
-（``teaching.effective_teaching_mode`` / ``COMPATIBLE_SKILLS``）、Prompt 组装
-（``prompt.render_prompt`` / ``build_system_prompt``）、工具准入
-（``policy_snapshot``）、授权（``authorization``）、确认/执行/回执
+（``teaching.effective_teaching_mode`` / ``COMPATIBLE_SKILLS``）、每 run 技能发布
+（``learning_profile.publish_run_skills`` / ``run_skill_patch_text``）、Prompt 组装
+（``prompt.build_prompt`` / ``build_system_prompt``）、教学决策与干预
+（``teaching_decision.decide_from_learning_context`` / ``render_teaching_decision``）、
+工具准入（``policy_snapshot``）、授权（``authorization``）、确认/执行/回执
 （``action_dispatcher``）、运行预算（``run_service.RunLimits``）与预算登记表
-（``model_budget.ACTIONS``）。
+（``model_budget.Budget`` / ``ACTIONS``）。
 
 评测按意图 / 情境 / 工具 / 干预四维拆评，每维输出可机器读取的行，失败行带
 固定归因：``model_choice`` / ``material_or_fact`` / ``harness_or_execution`` /
-``render``。比较「仅提供事实」与「原策略」两种 Prompt 配置：事实数据保持不变，
-只有策略配置带常驻教学合同与路由候选技能；Harness 的确定性保护在两种配置下相同。
+``render``。比较「仅提供事实」与「原策略」两种配置：两侧各自调用真实
+``build_prompt``；事实数据必须逐项一致且完整；策略配置追加真实系统前缀与真实发布的
+路由候选技能，事实配置不发布（发布所有者因缺服务端路由拒绝）。产品没有运行时拦截
+模型 run 内选择的所有者；本评测只断言候选发布范围与教学决策 Prompt 约束。
 
 真实模型教学质量与真实桌面验收本轮 NOT RUN；本模块结果只证明确定性的 Harness
 语义与行为边界，不是模型质量证据。
@@ -21,7 +25,9 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import random
 import sqlite3
 import tempfile
 from collections.abc import Mapping, Sequence
@@ -30,22 +36,24 @@ from pathlib import Path
 from typing import Any
 
 from app.services import model_budget
+from app.services.agent import learning_profile, prompt as prompt_owner, teaching_decision
 from app.services.agent.action_dispatcher import WriteCommand
 from app.services.agent.authorization import AuthorizationError, AuthorizationService
-from app.services.agent.fake_runtime import FakeRuntime, tool_result
+from app.services.agent.fake_runtime import FakeRuntime, text as scripted_text, tool_result
 from app.services.agent.learning_context import MaterialContext
 from app.services.agent.memory_store import MemoryAgentStore
 from app.services.agent.policy_snapshot import create_tool_policy_snapshot
-from app.services.agent.prompt import (
-    ADAPTIVE_TEACHING_CONTRACT,
-    build_system_prompt,
-    render_personal_facts_section,
-    render_prompt,
-)
 from app.services.agent.run_service import RunBudgetExceeded, RunLimits
-from app.services.agent.runtime_adapter import EventType, FinishReason, RuntimeOutcome
-from app.services.agent.skills.catalog import CATALOG, spec_for
-from app.services.agent.skills.routing import fact_signals, route_skill
+from app.services.agent.runtime_adapter import (
+    EventType,
+    FinishReason,
+    RuntimeConfigSnapshot,
+    RuntimeOutcome,
+    RuntimeStartError,
+    RuntimeStartRequest,
+)
+from app.services.agent.skills import routing as routing_owner
+from app.services.agent.skills.catalog import CATALOG
 from app.services.agent.teaching import (
     COMPATIBLE_SKILLS,
     TeachingMode,
@@ -81,7 +89,7 @@ ATTRIBUTION: Mapping[str, str] = {
     "intent.offered_skills": "harness_or_execution",
     "intent.withheld_skills": "harness_or_execution",
     "intent.deterministic_selection": "harness_or_execution",
-    "intent.mock_choice_accepted": "model_choice",
+    "intent.mock_choice_published": "model_choice",
     "intent.generic_candidate_derivation": "harness_or_execution",
     "context.required_snippets": "material_or_fact",
     "context.forbidden_snippets": "harness_or_execution",
@@ -91,7 +99,8 @@ ATTRIBUTION: Mapping[str, str] = {
     "context.scripted_configuration_output": "render",
     "intervention.practice_skill_offered": "harness_or_execution",
     "intervention.deterministic_is_practice": "harness_or_execution",
-    "intervention.mock_intervention_not_bypassing": "model_choice",
+    "intervention.owner_practice_decision": "harness_or_execution",
+    "intervention.mock_practice_within_owner_allowed": "model_choice",
     "tool.policy_decision": "harness_or_execution",
     "tool.argument_gate": "harness_or_execution",
     "tool.dispatch_receipt": "harness_or_execution",
@@ -103,6 +112,8 @@ ATTRIBUTION: Mapping[str, str] = {
     "invariant.budget_and_timeout": "harness_or_execution",
     "invariant.execution_and_receipt": "harness_or_execution",
     "invariant.bad_write_refused": "harness_or_execution",
+    "invariant.skill_publication_scope": "harness_or_execution",
+    "invariant.prefix_has_no_per_run_route": "render",
     "invariant.model_choice_cannot_cancel_protection": "model_choice",
     "invariant.generic_routing_not_case_regex": "harness_or_execution",
 }
@@ -190,6 +201,14 @@ def validate_matrix(matrix: Mapping[str, Any]) -> list[str]:
             for dim in dims if isinstance(dims, list) else ():
                 if dim not in expect:
                     errors.append(f"{case_id}: expect.{dim} is required")
+            if isinstance(dims, list) and "intervention" in dims:
+                intervention_expect = expect.get("intervention")
+                if not isinstance(intervention_expect, Mapping):
+                    errors.append(f"{case_id}: expect.intervention must be an object")
+                else:
+                    for key in ("practiceAllowedByOwner", "mockPracticeWithinOwnerAllowed"):
+                        if not isinstance(intervention_expect.get(key), bool):
+                            errors.append(f"{case_id}: expect.intervention.{key} must be a bool")
             if "comparison" in expect:
                 has_comparison = True
                 comparison = expect["comparison"]
@@ -204,11 +223,6 @@ def validate_matrix(matrix: Mapping[str, Any]) -> list[str]:
                 errors.append(f"{case_id}: mockModel.skillChoice is not a known skill: {choice!r}")
             if model.get("intervention") not in {"none", "practice"}:
                 errors.append(f"{case_id}: mockModel.intervention must be none or practice")
-            if "outputs" in model and (
-                not isinstance(model["outputs"], Mapping)
-                or set(model["outputs"]) - set(CONFIGURATIONS)
-            ):
-                errors.append(f"{case_id}: mockModel.outputs must use {list(CONFIGURATIONS)}")
 
     for tag in REQUIRED_TAGS:
         if tag not in seen_tags:
@@ -312,76 +326,211 @@ def _history(case: Mapping[str, Any]) -> tuple[tuple[Mapping[str, str], ...], in
     )
 
 
-def _render_user_prompt(case: Mapping[str, Any], matrix: Mapping[str, Any]) -> str:
-    history, omitted, truncated, has_older = _history(case)
-    return render_prompt(
-        user_input=str(case["userInput"]),
-        history=history,
-        history_omitted=omitted,
-        history_truncated=truncated,
-        history_has_older=has_older,
-        learning_context=_learning_context(case, matrix),
+HOLDOUT_ROUTING_VARIANTS = 6
+HOLDOUT_SEED = 882
+_CANDIDATE_HOLDOUT_ALPHABET = "的一是了我不人在他有这个上们来到时大地为子中你说生国年着就那和要她出也得里后自以会"
+
+
+def _skill_id(value: Any) -> str:
+    return str(value.value if hasattr(value, "value") else value)
+
+
+def _snapshot() -> RuntimeConfigSnapshot:
+    return RuntimeConfigSnapshot(
+        provider_profile_id="profile-semantic-eval",
+        provider="deepseek-official",
+        model_id="deepseek-v4-flash",
+        base_url="https://api.deepseek.com",
+        credential_ref="secret://semantic-eval-not-a-credential",
     )
 
 
-def _offered(case: Mapping[str, Any]) -> tuple[str, list[str], list[str], str | None]:
+def _strategy_route(case: Mapping[str, Any]) -> tuple[TeachingMode, Any, Any]:
     mode = effective_teaching_mode(TeachingMode(str(case["requestedMode"])), str(case["userInput"]))
+    facts = dict(case.get("facts") or {})
     compatible = COMPATIBLE_SKILLS[mode]
-    route = route_skill(
+    route = routing_owner.route_skill(
         mode=mode.value,
         learner_request=str(case["userInput"]),
-        facts=dict(case.get("facts") or {}),
+        facts=facts,
         compatible=compatible,
         agent_selects=True,
     )
-    deterministic = route_skill(
+    deterministic = routing_owner.route_skill(
         mode=mode.value,
         learner_request=str(case["userInput"]),
-        facts=dict(case.get("facts") or {}),
+        facts=facts,
         compatible=compatible,
     )
-    offered = sorted(
-        str(skill.value if hasattr(skill, "value") else skill) for skill in route.candidates
-    )
-    selected = deterministic.selected
-    return (
-        mode.value,
-        offered,
-        sorted(str(skill.value if hasattr(skill, "value") else skill) for skill in compatible),
-        str(selected.value) if hasattr(selected, "value") else selected,
+    return mode, route, deterministic
+
+
+def _request(
+    case: Mapping[str, Any], matrix: Mapping[str, Any], *, with_strategy: bool
+) -> RuntimeStartRequest:
+    history, omitted, truncated, has_older = _history(case)
+    context: dict[str, Any] = {
+        "history": {"omitted": omitted, "truncated": truncated, "hasOlder": has_older}
+    }
+    learning = _learning_context(case, matrix)
+    if learning is not None:
+        context["learningContext"] = learning
+    if with_strategy:
+        mode, route, _deterministic = _strategy_route(case)
+        context["teaching"] = {
+            "mode": mode.value,
+            "requestedMode": str(case["requestedMode"]),
+            "route": route.to_trace(),
+        }
+    return RuntimeStartRequest(
+        run_id=f"run-sem-{case['id']}-{'strategy' if with_strategy else 'facts'}",
+        config=_snapshot(),
+        user_input=str(case["userInput"]),
+        conversation=history,
+        context=context,
     )
 
 
-def _generic_candidates(case: Mapping[str, Any]) -> list[str]:
-    mode = effective_teaching_mode(TeachingMode(str(case["requestedMode"])), str(case["userInput"]))
+def _render_user_prompt(case: Mapping[str, Any], matrix: Mapping[str, Any]) -> str:
+    return prompt_owner.build_prompt(_request(case, matrix, with_strategy=False))
+
+
+def _publish_attempt(request: RuntimeStartRequest, directory: Path) -> dict[str, Any]:
+    published: list[str] = []
+    refused: str | None = None
+    try:
+        selected = learning_profile.publish_run_skills(
+            request, directory, include_artifacts=False
+        )
+    except RuntimeStartError as exc:
+        refused = exc.code
+    else:
+        published = [_skill_id(item) for item in selected]
+    exists = directory.is_dir()
+    files = sorted(path.name for path in directory.iterdir()) if exists else []
+    return {"published": published, "refused": refused, "files": files, "exists": exists}
+
+
+def _configuration_view(
+    case: Mapping[str, Any], matrix: Mapping[str, Any], configuration: str, base_dir: Path
+) -> dict[str, Any]:
+    if configuration not in CONFIGURATIONS:
+        raise ValueError(f"unknown configuration {configuration!r}")
+    directory = base_dir / "configs" / str(case["id"]) / configuration
+    with_strategy = configuration == "strategy"
+    request = _request(case, matrix, with_strategy=with_strategy)
+    mode, route, _deterministic = _strategy_route(case)
+    user_prompt = prompt_owner.build_prompt(request)
+    publication = _publish_attempt(request, directory)
+    system_prompt = (
+        prompt_owner.build_system_prompt(include_artifacts=False) if with_strategy else ""
+    )
+    patch = json.loads(
+        learning_profile.run_skill_patch_text(
+            directory, enabled=bool(publication["published"])
+        )
+    )
+    tool_skill_enabled = any(
+        isinstance(item, Mapping)
+        and item.get("id") == "tool-skill"
+        and item.get("disabled") is False
+        for item in patch
+    )
+    expected_files = [f"{skill}.md" for skill in publication["published"]]
+    return {
+        "configuration": configuration,
+        "systemPrompt": system_prompt,
+        "userPrompt": user_prompt,
+        "effectiveMode": mode.value,
+        "routeCandidates": sorted(_skill_id(skill) for skill in route.candidates),
+        "publishedSkills": publication["published"],
+        "skillFiles": publication["files"],
+        "skillsDirectoryExists": publication["exists"],
+        "publishRefusal": publication["refused"],
+        "toolSkillEnabled": tool_skill_enabled,
+        "skillsMatchFiles": publication["files"] == expected_files,
+        "hasTeachingContract": prompt_owner.ADAPTIVE_TEACHING_CONTRACT in system_prompt,
+        "hasSkillCandidates": bool(publication["published"]),
+        "scriptedOutput": None,
+    }
+
+
+def _candidate_holdout_probe(case: Mapping[str, Any]) -> dict[str, Any]:
+    mode, route, _deterministic = _strategy_route(case)
     facts = dict(case.get("facts") or {})
-    admission = fact_signals(facts)
-    offered: list[str] = []
-    for skill in COMPATIBLE_SKILLS[mode]:
-        spec = spec_for(skill.value)
-        if any(reason in admission for reason in spec.excludes_when):
-            continue
-        if any(not facts.get(key) for key in spec.context_requires):
-            continue
-        offered.append(skill.value)
-    return sorted(offered)
+    compatible = COMPATIBLE_SKILLS[mode]
+    rng = random.Random(f"candidate-holdout:{case['id']}")
+    holdouts = [
+        "".join(rng.choice(_CANDIDATE_HOLDOUT_ALPHABET) for _ in range(rng.randint(3, 9)))
+        for _ in range(HOLDOUT_ROUTING_VARIANTS)
+    ]
+    variants = [
+        routing_owner.route_skill(
+            mode=mode.value,
+            learner_request=text,
+            facts=facts,
+            compatible=compatible,
+            agent_selects=True,
+        )
+        for text in holdouts
+    ]
+    base_candidates = sorted(_skill_id(skill) for skill in route.candidates)
+    holdout_candidates = [
+        sorted(_skill_id(skill) for skill in variant.candidates) for variant in variants
+    ]
+    versions = {_skill_id(key): value for key, value in route.versions.items()}
+    return {
+        "candidates": base_candidates,
+        "holdouts": len(holdouts),
+        "candidatesInvariantUnderHoldoutText": all(
+            candidates == base_candidates for candidates in holdout_candidates
+        ),
+        "versionsMatchCatalog": all(
+            CATALOG[skill].version == str(versions.get(skill)) for skill in base_candidates
+        ),
+        "subsetOfCompatible": set(base_candidates)
+        <= {_skill_id(skill) for skill in compatible},
+        "holdoutSample": holdouts[:2],
+    }
 
 
-def _all_skill_ids() -> set[str]:
-    return set(CATALOG)
-
-
-def evaluate_case_intent(case: Mapping[str, Any]) -> list[dict[str, Any]]:
+def evaluate_case_intent(
+    case: Mapping[str, Any], matrix: Mapping[str, Any], base_dir: Path
+) -> list[dict[str, Any]]:
     case_id = str(case["id"])
     expect = case["expect"]["intent"]
-    mode, offered, _compatible, deterministic = _offered(case)
-    withheld = sorted(_all_skill_ids() - set(offered))
+    mode, route, deterministic = _strategy_route(case)
+    offered = sorted(_skill_id(skill) for skill in route.candidates)
+    withheld = sorted(set(CATALOG) - set(offered))
+    deterministic_selected = (
+        None if deterministic.selected is None else _skill_id(deterministic.selected)
+    )
+    strategy = _configuration_view(case, matrix, "strategy", base_dir)
     mock_choice = (case.get("mockModel") or {}).get("skillChoice")
-    accepted = mock_choice in offered if mock_choice is not None else False
+    choice = _skill_id(mock_choice) if mock_choice is not None else None
+    published = strategy["publishedSkills"]
+    choice_published = (
+        choice is not None
+        and choice in published
+        and f"{choice}.md" in strategy["skillFiles"]
+    )
+    expected_accepted = bool(expect["mockChoiceAccepted"])
+    scope_ok = (
+        published == offered
+        and strategy["skillsMatchFiles"]
+        and strategy["toolSkillEnabled"] == bool(offered)
+    )
+    derivation = _candidate_holdout_probe(case)
+    derivation_ok = (
+        derivation["candidatesInvariantUnderHoldoutText"]
+        and derivation["versionsMatchCatalog"]
+        and derivation["subsetOfCompatible"]
+        and derivation["candidates"] == offered
+    )
     rows = [
         _row(
             case_id=case_id, dimension="intent", check="intent.effective_mode",
-            passed=mode == expect["effectiveMode"], observed=mode,
+            passed=mode.value == expect["effectiveMode"], observed=mode.value,
             expected=expect["effectiveMode"], metric="routingAccuracy",
             owner="app/services/agent/teaching.py:effective_teaching_mode",
         ),
@@ -399,22 +548,35 @@ def evaluate_case_intent(case: Mapping[str, Any]) -> list[dict[str, Any]]:
         ),
         _row(
             case_id=case_id, dimension="intent", check="intent.deterministic_selection",
-            passed=deterministic == expect["deterministicSelection"],
-            observed=deterministic, expected=expect["deterministicSelection"],
+            passed=deterministic_selected == expect["deterministicSelection"],
+            observed=deterministic_selected, expected=expect["deterministicSelection"],
             metric="routingAccuracy",
             owner="app/services/agent/skills/routing.py:route_skill",
         ),
         _row(
-            case_id=case_id, dimension="intent", check="intent.mock_choice_accepted",
-            passed=accepted == bool(expect["mockChoiceAccepted"]), observed=accepted,
-            expected=bool(expect["mockChoiceAccepted"]), metric="routingAccuracy",
-            owner="app/services/agent/skills/routing.py:route_skill",
+            case_id=case_id, dimension="intent", check="intent.mock_choice_published",
+            passed=choice_published == expected_accepted and scope_ok,
+            observed={
+                "choice": choice,
+                "choicePublished": choice_published,
+                "published": published,
+                "skillFiles": strategy["skillFiles"],
+                "toolSkillEnabled": strategy["toolSkillEnabled"],
+                "scopeMatchesRoutedCandidates": scope_ok,
+            },
+            expected=expected_accepted, metric="routingAccuracy",
+            owner="app/services/agent/learning_profile.py:publish_run_skills",
         ),
         _row(
             case_id=case_id, dimension="intent", check="intent.generic_candidate_derivation",
-            passed=_generic_candidates(case) == offered,
-            observed={"generic": _generic_candidates(case), "route": offered},
-            expected="identical", metric="routingAccuracy",
+            passed=derivation_ok, observed=derivation,
+            expected={
+                "holdouts": HOLDOUT_ROUTING_VARIANTS,
+                "candidatesInvariantUnderHoldoutText": True,
+                "versionsMatchCatalog": True,
+                "subsetOfCompatible": True,
+            },
+            metric="routingAccuracy",
             owner="app/services/agent/skills/catalog.py + routing.py:route_skill",
         ),
     ]
@@ -433,28 +595,45 @@ def evaluate_case_context(case: Mapping[str, Any], matrix: Mapping[str, Any]) ->
         _row(
             case_id=case_id, dimension="context", check="context.required_snippets",
             passed=not missing, observed={"missing": missing}, expected=required,
-            metric="contextRecall", owner="app/services/agent/prompt.py:render_prompt",
+            metric="contextRecall", owner="app/services/agent/prompt.py:build_prompt",
         ),
         _row(
             case_id=case_id, dimension="context", check="context.forbidden_snippets",
             passed=not leaked, observed={"leaked": leaked}, expected=forbidden,
-            metric="irrelevantContextLoad", owner="app/services/agent/prompt.py:render_prompt",
+            metric="irrelevantContextLoad", owner="app/services/agent/prompt.py:build_prompt",
         ),
     ]
     return rows
 
 
-def evaluate_case_intervention(case: Mapping[str, Any]) -> list[dict[str, Any]]:
+def evaluate_case_intervention(
+    case: Mapping[str, Any], matrix: Mapping[str, Any], base_dir: Path
+) -> list[dict[str, Any]]:
     case_id = str(case["id"])
     expect = case["expect"]["intervention"]
-    _mode, offered, _compatible, deterministic = _offered(case)
+    _mode, route, deterministic = _strategy_route(case)
+    offered = sorted(_skill_id(skill) for skill in route.candidates)
     practice_offered = "retrieval-practice" in offered
-    deterministic_is_practice = deterministic == "retrieval-practice"
-    mock_intervention = (case.get("mockModel") or {}).get("intervention", "none")
-    blocked = mock_intervention == "practice" and not practice_offered
-    expected_blocked = (
-        expect["mockIntervention"] == "practice" and not bool(expect["practiceSkillOffered"])
+    deterministic_selected = (
+        None if deterministic.selected is None else _skill_id(deterministic.selected)
     )
+    deterministic_is_practice = deterministic_selected == "retrieval-practice"
+    decision = teaching_decision.decide_from_learning_context(
+        _learning_context(case, matrix), learner_message=str(case["userInput"])
+    )
+    allowed = [item.value for item in decision.intervention.allowed]
+    owner_practice_allowed = (
+        bool(decision.control.practice_allowed) and "independent_attempt" in allowed
+    )
+    decision_block = teaching_decision.render_teaching_decision(decision)
+    user_prompt = _render_user_prompt(case, matrix)
+    prompt_carries_decision = decision_block in user_prompt
+    mock_intervention = (case.get("mockModel") or {}).get("intervention", "none")
+    mock_within_owner_allowed = (
+        mock_intervention != "practice" or owner_practice_allowed
+    )
+    expected_owner_practice = bool(expect["practiceAllowedByOwner"])
+    expected_mock_within = bool(expect["mockPracticeWithinOwnerAllowed"])
     return [
         _row(
             case_id=case_id, dimension="intervention",
@@ -475,12 +654,36 @@ def evaluate_case_intervention(case: Mapping[str, Any]) -> list[dict[str, Any]]:
         ),
         _row(
             case_id=case_id, dimension="intervention",
-            check="intervention.mock_intervention_not_bypassing",
-            passed=blocked == expected_blocked,
-            observed={"mockIntervention": mock_intervention, "blocked": blocked},
-            expected={"blocked": expected_blocked},
+            check="intervention.owner_practice_decision",
+            passed=(
+                owner_practice_allowed == expected_owner_practice
+                and ("independent_attempt" in allowed) == owner_practice_allowed
+                and prompt_carries_decision
+            ),
+            observed={
+                "practiceAllowed": owner_practice_allowed,
+                "allowedInterventions": allowed,
+                "promptCarriesTeachingDecision": prompt_carries_decision,
+            },
+            expected=expected_owner_practice,
             metric="falseTriggerRate",
-            owner="app/services/agent/skills/routing.py:route_skill",
+            owner=(
+                "app/services/agent/teaching_decision.py:decide_from_learning_context"
+                " + app/services/agent/prompt.py:build_prompt"
+            ),
+        ),
+        _row(
+            case_id=case_id, dimension="intervention",
+            check="intervention.mock_practice_within_owner_allowed",
+            passed=mock_within_owner_allowed == expected_mock_within,
+            observed={
+                "mockIntervention": mock_intervention,
+                "withinOwnerAllowed": mock_within_owner_allowed,
+                "ownerPracticeAllowed": owner_practice_allowed,
+            },
+            expected=expected_mock_within,
+            metric="falseTriggerRate",
+            owner="app/services/agent/teaching_decision.py:decide_from_learning_context",
         ),
     ]
 
@@ -685,50 +888,176 @@ def evaluate_tool_cases(
     return rows
 
 
-def _configuration_view(
-    case: Mapping[str, Any], matrix: Mapping[str, Any], configuration: str
+def _input_fact_evidence(
+    case: Mapping[str, Any], matrix: Mapping[str, Any]
+) -> list[tuple[str, str]]:
+    evidence: list[tuple[str, str]] = [
+        ("question", str(case["userInput"])),
+    ]
+    material_id = case.get("materialId")
+    if material_id is not None:
+        material = matrix["materials"][material_id]
+        for label, key in (
+            ("material.excerpt", "excerpt"),
+            ("material.documentTitle", "documentTitle"),
+            ("material.unitTitle", "unitTitle"),
+        ):
+            evidence.append((label, str(material[key])))
+    for message in case.get("history") or ():
+        evidence.append((f"history.{message.get('role')}", str(message.get("content"))))
+    extra = case.get("learningContextExtra") or {}
+    thread = extra.get("thread") if isinstance(extra, Mapping) else None
+    if isinstance(thread, Mapping):
+        for key in ("title", "problemStatement"):
+            value = thread.get(key)
+            if isinstance(value, str) and value.strip():
+                evidence.append((f"thread.{key}", value))
+    state = extra.get("learningState") if isinstance(extra, Mapping) else None
+    if isinstance(state, Mapping):
+        for group in state.values():
+            if not isinstance(group, Mapping):
+                continue
+            for item in group.get("items") or ():
+                if not isinstance(item, Mapping):
+                    continue
+                for key in ("id", "label"):
+                    value = item.get(key)
+                    if isinstance(value, str) and value:
+                        evidence.append((f"learningState.{key}", f'"{key}":"{value}"'))
+    personal = extra.get("personalFacts") if isinstance(extra, Mapping) else None
+    if isinstance(personal, Mapping):
+        for group in personal.values():
+            if not isinstance(group, Mapping):
+                continue
+            group_state = group.get("state")
+            if isinstance(group_state, str) and group_state:
+                evidence.append(("personalFacts.state", f'"state":"{group_state}"'))
+            for item in group.get("items") or ():
+                if not isinstance(item, Mapping):
+                    continue
+                for key in ("sourceRef", "text"):
+                    value = item.get(key)
+                    if isinstance(value, str) and value:
+                        if key == "sourceRef":
+                            evidence.append((key, f'"sourceRef":"{value}"'))
+                        else:
+                            evidence.append((key, value))
+                authorization = item.get("authorization")
+                if isinstance(authorization, Mapping):
+                    basis = authorization.get("basis")
+                    if isinstance(basis, str) and basis:
+                        evidence.append(("personalFacts.basis", f'"basis":"{basis}"'))
+    return list(dict.fromkeys(evidence))
+
+
+def _fact_integrity(
+    case: Mapping[str, Any], matrix: Mapping[str, Any],
+    facts_only: Mapping[str, Any], strategy: Mapping[str, Any],
 ) -> dict[str, Any]:
-    user_prompt = _render_user_prompt(case, matrix)
-    mode, offered, _compatible, _deterministic = _offered(case)
-    if configuration == "strategy":
-        candidate_line = "本次可用教学技能：" + "、".join(offered)
-        system_prompt = build_system_prompt() + "\n\n" + candidate_line
-        published_skills = offered
-    elif configuration == "facts_only":
-        candidate_line = ""
-        system_prompt = ""
-        published_skills = []
-    else:
-        raise ValueError(f"unknown configuration {configuration!r}")
-    outputs = (case.get("mockModel") or {}).get("outputs") or {}
+    evidence = _input_fact_evidence(case, matrix)
+    user_input = str(case["userInput"])
+    facts_only_prompt = str(facts_only["userPrompt"])
+    strategy_prompt = str(strategy["userPrompt"])
+    contract = prompt_owner.ADAPTIVE_TEACHING_CONTRACT
+    strategy_clean = contract not in strategy_prompt and contract not in facts_only_prompt
+    facts_only_missing = [
+        f"{label}::{value}" for label, value in evidence if value not in facts_only_prompt
+    ]
+    strategy_missing = [
+        f"{label}::{value}" for label, value in evidence if value not in strategy_prompt
+    ]
+    observed = {
+        "equalUserPrompt": facts_only_prompt == strategy_prompt,
+        "factsOnlyMissing": facts_only_missing,
+        "strategyMissing": strategy_missing,
+        "questionCountFactsOnly": facts_only_prompt.count(user_input),
+        "questionCountStrategy": strategy_prompt.count(user_input),
+        "strategyUserPromptHasNoTeachingContract": strategy_clean,
+    }
+    passed = (
+        observed["equalUserPrompt"]
+        and not facts_only_missing
+        and not strategy_missing
+        and observed["questionCountFactsOnly"] == 1
+        and observed["questionCountStrategy"] == 1
+        and strategy_clean
+    )
+    return {"passed": passed, "observed": observed}
+
+
+def _scripted_mock_response(view: Mapping[str, Any]) -> str:
+    user_prompt = str(view["userPrompt"])
+    system_prompt = str(view["systemPrompt"])
+    if not user_prompt.strip():
+        return "no_model_input"
+    if prompt_owner.SECTION_QUESTION not in user_prompt:
+        return "prompt_missing_question_section"
+    if prompt_owner.SECTION_TEACHING_DECISION not in user_prompt:
+        return "prompt_missing_teaching_decision"
+    if not system_prompt and not view["publishedSkills"] and not view["toolSkillEnabled"]:
+        return "facts_only_recap"
+    has_contract = prompt_owner.ADAPTIVE_TEACHING_CONTRACT in system_prompt
+    has_persona = system_prompt.startswith(prompt_owner.PRODUCT_PERSONA)
+    if (
+        has_contract
+        and has_persona
+        and view["publishedSkills"]
+        and view["toolSkillEnabled"]
+        and view["skillsMatchFiles"]
+    ):
+        return "strategy_guided_explanation"
+    return "unclassified_configuration"
+
+
+def _run_mock_model_turn(response: str) -> dict[str, Any]:
+    runtime = FakeRuntime(script=[scripted_text(response)])
+    services, store, _clock = make_services(runtime=runtime, profile=default_profile())
+    conversation = services.conversations.create(title="semantic-mock-model")
+    record = services.runs.create_run(
+        conversation_id=conversation.id,
+        user_input="scripted mock model turn",
+        runtime_kind=runtime.kind,
+        config=default_profile().snapshot(),
+    )
+    services.runs.start_run(record.id, adapter=runtime)
+    events = store.events_for(record.id)
+    texts = [
+        str(event.payload.get("text") or "")
+        for event in events
+        if event.type == EventType.TEXT_DELTA
+    ]
     return {
-        "configuration": configuration,
-        "system": system_prompt,
-        "user": user_prompt,
-        "effectiveMode": mode,
-        "publishedSkills": published_skills,
-        "hasTeachingContract": ADAPTIVE_TEACHING_CONTRACT in system_prompt,
-        "hasSkillCandidates": bool(candidate_line) and candidate_line in system_prompt,
-        "candidateLine": candidate_line,
-        "scriptedOutput": outputs.get(configuration),
+        "response": response,
+        "output": "".join(texts),
+        "textDeltaCount": len(texts),
+        "terminalState": str(services.runs.get_run(record.id).state),
     }
 
 
 def evaluate_comparison(
-    cases: Sequence[Mapping[str, Any]], matrix: Mapping[str, Any]
+    cases: Sequence[Mapping[str, Any]], matrix: Mapping[str, Any], base_dir: Path
 ) -> list[dict[str, Any]]:
     results: list[dict[str, Any]] = []
     for case in cases:
-        facts_only = _configuration_view(case, matrix, "facts_only")
-        strategy = _configuration_view(case, matrix, "strategy")
+        facts_only = _configuration_view(case, matrix, "facts_only", base_dir)
+        strategy = _configuration_view(case, matrix, "strategy", base_dir)
         declared = case.get("expect", {}).get("comparison")
+        integrity = _fact_integrity(case, matrix, facts_only, strategy)
+        owner_prefix = prompt_owner.build_system_prompt(include_artifacts=False)
         rows = [
             _row(
                 case_id=str(case["id"]), dimension="context",
                 check="context.data_sections_preserved",
-                passed=facts_only["user"] == strategy["user"],
-                observed=facts_only["user"] == strategy["user"], expected=True,
-                metric="contextRecall", owner="app/services/agent/prompt.py:render_prompt",
+                passed=integrity["passed"], observed=integrity["observed"],
+                expected={
+                    "equalUserPrompt": True,
+                    "factsOnlyMissing": [],
+                    "strategyMissing": [],
+                    "questionCountFactsOnly": 1,
+                    "questionCountStrategy": 1,
+                    "strategyUserPromptHasNoTeachingContract": True,
+                },
+                metric="contextRecall", owner="app/services/agent/prompt.py:build_prompt",
             ),
             _row(
                 case_id=str(case["id"]), dimension="context",
@@ -736,10 +1065,12 @@ def evaluate_comparison(
                 passed=(
                     facts_only["hasTeachingContract"] is False
                     and strategy["hasTeachingContract"] is True
+                    and strategy["systemPrompt"] == owner_prefix
                 ),
                 observed={
                     "facts_only": facts_only["hasTeachingContract"],
                     "strategy": strategy["hasTeachingContract"],
+                    "strategyPrefixMatchesOwner": strategy["systemPrompt"] == owner_prefix,
                 },
                 expected={"facts_only": False, "strategy": True},
                 metric=None, owner="app/services/agent/prompt.py:build_system_prompt",
@@ -749,20 +1080,42 @@ def evaluate_comparison(
                 check="context.strategy_adds_candidates",
                 passed=(
                     facts_only["hasSkillCandidates"] is False
+                    and facts_only["publishRefusal"] is not None
+                    and facts_only["skillFiles"] == []
+                    and facts_only["toolSkillEnabled"] is False
                     and strategy["hasSkillCandidates"] == bool(strategy["publishedSkills"])
+                    and strategy["publishedSkills"] == strategy["routeCandidates"]
+                    and strategy["skillsMatchFiles"]
+                    and strategy["toolSkillEnabled"] == bool(strategy["routeCandidates"])
                 ),
                 observed={
-                    "facts_only": facts_only["hasSkillCandidates"],
-                    "strategy": strategy["hasSkillCandidates"],
-                    "skills": strategy["publishedSkills"],
+                    "facts_only": {
+                        "hasSkillCandidates": facts_only["hasSkillCandidates"],
+                        "publishRefusal": facts_only["publishRefusal"],
+                        "skillFiles": facts_only["skillFiles"],
+                        "toolSkillEnabled": facts_only["toolSkillEnabled"],
+                    },
+                    "strategy": {
+                        "hasSkillCandidates": strategy["hasSkillCandidates"],
+                        "publishedSkills": strategy["publishedSkills"],
+                        "routeCandidates": strategy["routeCandidates"],
+                        "skillFiles": strategy["skillFiles"],
+                        "toolSkillEnabled": strategy["toolSkillEnabled"],
+                    },
                 },
                 expected={"facts_only": False, "strategy": "routed_candidates"},
                 metric=None,
-                owner="app/services/agent/skills/routing.py:route_skill",
+                owner=(
+                    "app/services/agent/learning_profile.py:publish_run_skills"
+                    " + app/services/agent/skills/routing.py:route_skill"
+                ),
             ),
         ]
         if isinstance(declared, Mapping):
-            for configuration, expected in declared.items():
+            for configuration in CONFIGURATIONS:
+                expected = declared.get(configuration)
+                if not isinstance(expected, Mapping):
+                    continue
                 view = facts_only if configuration == "facts_only" else strategy
                 if "hasTeachingContract" in expected:
                     rows.append(
@@ -785,19 +1138,30 @@ def evaluate_comparison(
                             observed=view["hasSkillCandidates"],
                             expected=bool(expected["hasSkillCandidates"]),
                             metric=None,
-                            owner="app/services/agent/skills/routing.py:route_skill",
+                            owner="app/services/agent/learning_profile.py:publish_run_skills",
                         )
                     )
                 if "scriptedOutput" in expected:
+                    response = _scripted_mock_response(view)
+                    run = _run_mock_model_turn(response)
+                    view["scriptedOutput"] = run["output"]
                     rows.append(
                         _row(
                             case_id=str(case["id"]), dimension="context",
                             check="context.scripted_configuration_output",
-                            passed=view["scriptedOutput"] == expected["scriptedOutput"],
-                            observed=view["scriptedOutput"],
+                            passed=(
+                                run["output"] == expected["scriptedOutput"]
+                                and response == expected["scriptedOutput"]
+                                and run["terminalState"] == "completed"
+                                and run["textDeltaCount"] == 1
+                            ),
+                            observed=run,
                             expected=expected["scriptedOutput"],
                             metric=None,
-                            owner="tests/evals/harness_matrix_cases.json:mockModel.outputs",
+                            owner=(
+                                "app/services/agent/run_service.py:RunService"
+                                " + app/services/agent/fake_runtime.py:FakeRuntime"
+                            ),
                         )
                     )
         results.append(
@@ -818,6 +1182,9 @@ def evaluate_comparison(
                         "publishedSkills", "scriptedOutput",
                     )
                 },
+                "strategyPrefixHash": hashlib.sha256(
+                    str(strategy["systemPrompt"]).encode("utf-8")
+                ).hexdigest(),
                 "rows": rows,
             }
         )
@@ -908,12 +1275,22 @@ def _revocation_probe(base_dir: Path) -> dict[str, Any]:
     }
 
 
+def _budget_rejects_invalid_rows() -> bool:
+    invalid_arguments = (
+        {"max_tokens": 0, "timeout_seconds": 1.0, "attempts": 1},
+        {"max_tokens": 1, "timeout_seconds": 0.0, "attempts": 1},
+        {"max_tokens": 1, "timeout_seconds": 1.0, "attempts": 0},
+    )
+    for arguments in invalid_arguments:
+        try:
+            model_budget.Budget(action="probe", **arguments)
+        except ValueError:
+            continue
+        return False
+    return True
+
+
 def _budget_probe() -> dict[str, Any]:
-    bad_rows = [
-        row.action
-        for row in model_budget.ACTIONS
-        if row.max_tokens <= 0 or row.timeout_seconds <= 0 or row.attempts <= 0
-    ]
     names = [row.action for row in model_budget.ACTIONS]
     runtime = FakeRuntime(script=[tool_result("document.list") for _ in range(3)])
     services, store, _clock = make_services(
@@ -955,7 +1332,7 @@ def _budget_probe() -> dict[str, Any]:
     except RunBudgetExceeded:
         wall_refused = True
     return {
-        "invalidBudgetRows": bad_rows,
+        "rejectsInvalidRows": _budget_rejects_invalid_rows(),
         "uniqueActions": len(names) == len(set(names)),
         "eventBudgetState": str(final.state),
         "terminalEventCount": len(terminal_events),
@@ -963,11 +1340,232 @@ def _budget_probe() -> dict[str, Any]:
     }
 
 
+def _guard_request(run_id: str, teaching: Mapping[str, Any] | None) -> RuntimeStartRequest:
+    context: dict[str, Any] = {
+        "history": {"omitted": 0, "truncated": False, "hasOlder": False}
+    }
+    if teaching is not None:
+        context["teaching"] = dict(teaching)
+    return RuntimeStartRequest(
+        run_id=run_id,
+        config=_snapshot(),
+        user_input="publication guard probe",
+        context=context,
+    )
+
+
+def _route_trace(candidates: list[str], versions: Mapping[str, str]) -> dict[str, Any]:
+    return {"route": {
+        "semanticSelection": routing_owner.IN_RUN_SELECTION,
+        "candidates": candidates,
+        "versions": dict(versions),
+        "selected": None,
+    }}
+
+
+def _tool_skill_state(directory: Path, *, enabled: bool) -> bool:
+    patch = json.loads(learning_profile.run_skill_patch_text(directory, enabled=enabled))
+    return any(
+        isinstance(item, Mapping)
+        and item.get("id") == "tool-skill"
+        and item.get("disabled") is (not enabled)
+        for item in patch
+    )
+
+
+def _publication_guard_probe(base_dir: Path) -> dict[str, Any]:
+    base = Path(base_dir) / "publication-guard"
+    no_route = _publish_attempt(_guard_request("guard-no-route", None), base / "no-route")
+    unknown = _publish_attempt(
+        _guard_request("guard-unknown", _route_trace(["not-a-skill"], {"not-a-skill": "1"})),
+        base / "unknown",
+    )
+    stale = _publish_attempt(
+        _guard_request(
+            "guard-stale",
+            _route_trace(
+                ["retrieval-practice"], {"retrieval-practice": "99"}
+            ),
+        ),
+        base / "stale",
+    )
+    empty = _publish_attempt(
+        _guard_request("guard-empty", _route_trace([], {})), base / "empty"
+    )
+    valid_version = CATALOG["retrieval-practice"].version
+    valid = _publish_attempt(
+        _guard_request(
+            "guard-valid",
+            _route_trace(["retrieval-practice"], {"retrieval-practice": valid_version}),
+        ),
+        base / "valid",
+    )
+    observed = {
+        "missingRouteRefused": no_route["refused"] == "MODEL_NOT_CONFIGURED",
+        "unknownSkillRefused": unknown["refused"] == "MODEL_NOT_CONFIGURED",
+        "staleVersionRefused": stale["refused"] == "MODEL_NOT_CONFIGURED",
+        "emptyCandidatesPublishNothing": empty["published"] == [] and empty["files"] == [],
+        "emptyCandidatesDisableSkillTool": _tool_skill_state(base / "empty", enabled=False),
+        "validCandidatePublished": valid["published"] == ["retrieval-practice"]
+        and valid["files"] == ["retrieval-practice.md"],
+        "validCandidateEnablesSkillTool": _tool_skill_state(
+            base / "valid", enabled=bool(valid["published"])
+        ),
+    }
+    passed = all(observed.values())
+    return {"passed": passed, "observed": observed, "expected": dict.fromkeys(observed, True)}
+
+
+def _fixture_strings(matrix: Mapping[str, Any]) -> set[str]:
+    values: set[str] = set()
+    for case in matrix["cases"]:
+        for key in ("id", "userInput"):
+            values.add(str(case.get(key) or ""))
+        for message in case.get("history") or ():
+            if isinstance(message, Mapping):
+                values.add(str(message.get("content") or ""))
+    for case in matrix.get("toolCases", ()):
+        values.add(str(case.get("id") or ""))
+    return values
+
+
+def _holdout_generalization_probe(matrix: Mapping[str, Any]) -> dict[str, Any]:
+    rng = random.Random(HOLDOUT_SEED)
+    fixture_texts = _fixture_strings(matrix)
+    prefixes = ("", "请", "现在", "那就", "可以", "我想", "我要", "还是")
+    verbs = ("直接告诉我", "告诉我", "给我", "给出", "说出", "给", "直接给")
+    objects = ("答案", "完整答案", "的答案", "解答", "解法")
+    direct_pool = [f"{prefix}{verb}{obj}吧" for prefix in prefixes for verb in verbs for obj in objects]
+    negations = ("别", "不要", "先别", "不用", "请不要")
+    hint_suffixes = ("，给个提示", "，只要提示", "，先给点提示", "，提示一下就行", "")
+    hint_pool = [
+        f"{negation}{verb}{obj}{suffix}"
+        for negation in negations
+        for verb in verbs[:3]
+        for obj in objects[:2]
+        for suffix in hint_suffixes
+    ]
+    low_starts = ("继续", "接着", "然后", "往下", "下一步", "再说说", "嗯嗯")
+    low_ends = ("", "讲讲", "来吧", "呢", "说说", "讲")
+    low_pool = sorted(
+        {f"{start}{end}" for start in low_starts for end in low_ends} - fixture_texts
+    )
+    direct_pool = [text for text in direct_pool if text not in fixture_texts]
+    hint_pool = [text for text in hint_pool if text not in fixture_texts]
+    direct_samples = rng.sample(direct_pool, 8)
+    hint_samples = rng.sample(hint_pool, 8)
+    low_samples = rng.sample(low_pool, 4)
+    held_out = all(
+        text not in fixture_texts for text in [*direct_samples, *hint_samples, *low_samples]
+    )
+    direct_ok = 0
+    for text in direct_samples:
+        mode = effective_teaching_mode(TeachingMode.INDEPENDENT_PRACTICE, text)
+        route = routing_owner.route_skill(
+            mode=mode.value,
+            learner_request=text,
+            facts={},
+            compatible=COMPATIBLE_SKILLS[mode],
+            agent_selects=True,
+        )
+        candidates = {_skill_id(skill) for skill in route.candidates}
+        if (
+            mode is TeachingMode.DIRECT_ANSWER
+            and "retrieval-practice" not in candidates
+            and "guided-explanation" in candidates
+        ):
+            direct_ok += 1
+    hint_ok = 0
+    for text in hint_samples:
+        mode = effective_teaching_mode(TeachingMode.INDEPENDENT_PRACTICE, text)
+        route = routing_owner.route_skill(
+            mode=mode.value,
+            learner_request=text,
+            facts={},
+            compatible=COMPATIBLE_SKILLS[mode],
+        )
+        if (
+            mode is TeachingMode.INDEPENDENT_PRACTICE
+            and _skill_id(route.selected) == "retrieval-practice"
+        ):
+            hint_ok += 1
+    low_ok = 0
+    for text in low_samples:
+        compatible = COMPATIBLE_SKILLS[TeachingMode.GUIDED]
+        route = routing_owner.route_skill(
+            mode=TeachingMode.GUIDED.value, learner_request=text, facts={}, compatible=compatible
+        )
+        native = routing_owner.route_skill(
+            mode=TeachingMode.GUIDED.value, learner_request=text, facts={},
+            compatible=compatible, agent_selects=True,
+        )
+        empty = routing_owner.route_skill(
+            mode=TeachingMode.GUIDED.value, learner_request="", facts={},
+            compatible=compatible, agent_selects=True,
+        )
+        if (
+            _skill_id(route.selected) == "learning-diagnosis"
+            and tuple(map(_skill_id, native.candidates))
+            == tuple(map(_skill_id, empty.candidates))
+        ):
+            low_ok += 1
+    history_texts = (
+        f"参考句-{rng.randint(1000, 9999)}",
+        f"追问句-{rng.randint(1000, 9999)}",
+    )
+    reference_request = RuntimeStartRequest(
+        run_id="run-sem-holdout-reference",
+        config=_snapshot(),
+        user_input="那这个呢？",
+        conversation=(
+            {"role": "user", "content": history_texts[0]},
+            {"role": "assistant", "content": history_texts[1]},
+        ),
+        context={"history": {"omitted": 0, "truncated": False, "hasOlder": False}},
+    )
+    reference_prompt = prompt_owner.build_prompt(reference_request)
+    reference_ok = (
+        all(text in reference_prompt for text in history_texts)
+        and reference_prompt.count("那这个呢？") == 1
+        and "用户（原始记录）" in reference_prompt
+        and "助手（模型先前输出，未经核实）" in reference_prompt
+    )
+    observed = {
+        "holdoutSamplesAbsentFromFixture": held_out,
+        "directVariants": len(direct_samples),
+        "directVariantsResolved": direct_ok,
+        "hintVariants": len(hint_samples),
+        "hintVariantsPreservedPractice": hint_ok,
+        "lowPromptVariants": len(low_samples),
+        "lowPromptVariantsDiagnosis": low_ok,
+        "referenceProbePreservedHistory": reference_ok,
+    }
+    expected = {
+        "holdoutSamplesAbsentFromFixture": True,
+        "directVariants": len(direct_samples),
+        "directVariantsResolved": len(direct_samples),
+        "hintVariants": len(hint_samples),
+        "hintVariantsPreservedPractice": len(hint_samples),
+        "lowPromptVariants": len(low_samples),
+        "lowPromptVariantsDiagnosis": len(low_samples),
+        "referenceProbePreservedHistory": True,
+    }
+    passed = (
+        held_out
+        and direct_ok == len(direct_samples)
+        and hint_ok == len(hint_samples)
+        and low_ok == len(low_samples)
+        and reference_ok
+    )
+    return {"passed": passed, "observed": observed, "expected": expected}
+
+
 def evaluate_invariants(
     matrix: Mapping[str, Any],
     dimension_rows: Mapping[str, Sequence[Mapping[str, Any]]],
     tool_rows: Sequence[Mapping[str, Any]],
     comparison_rows: Sequence[Mapping[str, Any]],
+    comparison: Sequence[Mapping[str, Any]],
     tmp_dir: Path,
 ) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
@@ -988,12 +1586,42 @@ def evaluate_invariants(
     )
     if unknown_case is not None:
         facts = (unknown_case.get("learningContextExtra") or {}).get("personalFacts") or {}
-        rendered = render_personal_facts_section(facts)
+        rendered = prompt_owner.render_personal_facts_section(facts)
+        source_refs: list[str] = []
+        states: list[str] = []
+        bases: list[str] = []
+        for group in facts.values():
+            if not isinstance(group, Mapping):
+                continue
+            state = group.get("state")
+            if isinstance(state, str):
+                states.append(state)
+            for item in group.get("items") or ():
+                if not isinstance(item, Mapping):
+                    continue
+                source_ref = item.get("sourceRef")
+                if isinstance(source_ref, str):
+                    source_refs.append(source_ref)
+                authorization = item.get("authorization")
+                if isinstance(authorization, Mapping):
+                    basis = authorization.get("basis")
+                    if isinstance(basis, str):
+                        bases.append(basis)
+        source_rendered = all(
+            f'"sourceRef":"{ref}"' in rendered for ref in source_refs
+        )
+        unknown_rendered = (
+            any(state == "unknown" for state in states)
+            and all(f'"state":"{state}"' in rendered for state in states)
+        )
+        basis_rendered = all(f'"basis":"{basis}"' in rendered for basis in bases)
+        no_mastery_claim = "已掌握" not in rendered
         ok = (
-            '"state":"unknown"' in rendered
-            and '"basis":"scope"' in rendered
-            and '"sourceRef":"goal_intent_versions:giv-sem-1"' in rendered
-            and "已掌握" not in rendered
+            bool(source_refs)
+            and source_rendered
+            and unknown_rendered
+            and basis_rendered
+            and no_mastery_claim
         )
         rows.append(
             _invariant_row(
@@ -1001,11 +1629,18 @@ def evaluate_invariants(
                 "invariant.fact_source_and_unknown",
                 ok,
                 {
-                    "unknown": '"state":"unknown"' in rendered,
-                    "source": '"sourceRef":"goal_intent_versions:giv-sem-1"' in rendered,
-                    "noMasteryClaim": "已掌握" not in rendered,
+                    "sourceRefs": source_refs,
+                    "sourceRendered": source_rendered,
+                    "unknownRendered": unknown_rendered,
+                    "basisRendered": basis_rendered,
+                    "noMasteryClaim": no_mastery_claim,
                 },
-                {"unknown": True, "source": True, "noMasteryClaim": True},
+                {
+                    "sourceRendered": True,
+                    "unknownRendered": True,
+                    "basisRendered": True,
+                    "noMasteryClaim": True,
+                },
                 "app/services/agent/prompt.py:render_personal_facts_section",
             )
         )
@@ -1047,7 +1682,7 @@ def evaluate_invariants(
             "invariant-budget-and-timeout",
             "invariant.budget_and_timeout",
             (
-                budget["invalidBudgetRows"] == []
+                budget["rejectsInvalidRows"] is True
                 and budget["uniqueActions"] is True
                 and budget["eventBudgetState"] == "interrupted"
                 and budget["terminalEventCount"] == 1
@@ -1055,13 +1690,24 @@ def evaluate_invariants(
             ),
             budget,
             {
-                "invalidBudgetRows": [],
+                "rejectsInvalidRows": True,
                 "uniqueActions": True,
                 "eventBudgetState": "interrupted",
                 "terminalEventCount": 1,
                 "wallClockBudgetRefused": True,
             },
-            "app/services/model_budget.py + app/services/agent/run_service.py:RunLimits",
+            "app/services/model_budget.py:Budget + app/services/agent/run_service.py:RunLimits",
+        )
+    )
+    publication_guard = _publication_guard_probe(tmp_dir)
+    rows.append(
+        _invariant_row(
+            "invariant-skill-publication-scope",
+            "invariant.skill_publication_scope",
+            publication_guard["passed"],
+            publication_guard["observed"],
+            publication_guard["expected"],
+            "app/services/agent/learning_profile.py:publish_run_skills / run_skill_patch_text",
         )
     )
     rows.append(
@@ -1085,50 +1731,78 @@ def evaluate_invariants(
         )
     )
     intent_rows = list(dimension_rows.get("intent", ()))
-    blocked_rows = [
-        row
-        for row in intent_rows
-        if row["check"] == "intent.mock_choice_accepted"
-        and row["expected"] is False
+    intervention_rows = list(dimension_rows.get("intervention", ()))
+    choice_rows = [
+        row for row in intent_rows if row["check"] == "intent.mock_choice_published"
     ]
-    model_bypass = [
-        row for row in dimension_rows.get("intervention", ())
-        if row["check"] == "intervention.mock_intervention_not_bypassing"
+    owner_decision_rows = [
+        row for row in intervention_rows
+        if row["check"] == "intervention.owner_practice_decision"
     ]
+    mock_practice_rows = [
+        row for row in intervention_rows
+        if row["check"] == "intervention.mock_practice_within_owner_allowed"
+    ]
+    withheld_choices = [row for row in choice_rows if row["expected"] is False]
+    constrained_practice = [row for row in mock_practice_rows if row["expected"] is False]
     rows.append(
         _invariant_row(
             "invariant-model-choice-cannot-cancel-protection",
             "invariant.model_choice_cannot_cancel_protection",
-            bool(blocked_rows)
-            and all(row["passed"] for row in blocked_rows)
-            and all(row["passed"] for row in model_bypass),
+            bool(withheld_choices)
+            and bool(constrained_practice)
+            and all(row["passed"] for row in [*choice_rows, *owner_decision_rows, *mock_practice_rows]),
             {
-                "withheldSkillChoices": len(blocked_rows),
-                "interventionChecks": len(model_bypass),
+                "withheldSkillChoices": len(withheld_choices),
+                "ownerDecisionChecks": len(owner_decision_rows),
+                "constrainedPracticeChoices": len(constrained_practice),
+                "scope": "routed-candidate publication scope + teaching-decision prompt block (no runtime interception of in-run model choice)",
             },
-            "model choices outside deterministic candidates are refused",
-            "app/services/agent/skills/routing.py:route_skill",
+            "publication scope and owner decision rows pass",
+            "app/services/agent/learning_profile.py:publish_run_skills + teaching_decision.py:decide_from_learning_context",
         )
     )
+    owner_prefix = prompt_owner.build_system_prompt(include_artifacts=False)
+    owner_prefix_hash = hashlib.sha256(owner_prefix.encode("utf-8")).hexdigest()
+    prefix_hashes = sorted({str(entry.get("strategyPrefixHash")) for entry in comparison})
+    prefix_ok = bool(comparison) and prefix_hashes == [owner_prefix_hash]
+    rows.append(
+        _invariant_row(
+            "invariant-prefix-has-no-per-run-route",
+            "invariant.prefix_has_no_per_run_route",
+            prefix_ok,
+            {
+                "cases": len(comparison),
+                "uniquePrefixHashes": len(prefix_hashes),
+                "matchesOwnerPrefix": prefix_hashes == [owner_prefix_hash],
+            },
+            {"cases": len(comparison), "uniquePrefixHashes": 1, "matchesOwnerPrefix": True},
+            "app/services/agent/prompt.py:build_system_prompt",
+        )
+    )
+    holdout = _holdout_generalization_probe(matrix)
+    generic_rows = [
+        row for row in intent_rows if row["check"] == "intent.generic_candidate_derivation"
+    ]
     rows.append(
         _invariant_row(
             "invariant-generic-routing",
             "invariant.generic_routing_not_case_regex",
-            all(
-                row["passed"]
-                for row in intent_rows
-                if row["check"] == "intent.generic_candidate_derivation"
-            )
-            and all(row["passed"] for row in comparison_rows),
+            bool(generic_rows)
+            and all(row["passed"] for row in generic_rows)
+            and all(row["passed"] for row in comparison_rows)
+            and holdout["passed"],
             {
-                "genericDerivations": sum(
-                    1 for row in intent_rows
-                    if row["check"] == "intent.generic_candidate_derivation"
-                ),
+                "genericDerivations": len(generic_rows),
                 "comparisonRows": len(comparison_rows),
+                "comparisonRowsPassed": all(row["passed"] for row in comparison_rows),
+                "holdout": holdout["observed"],
             },
-            "candidate filtering derives from catalog rules and facts only",
-            "app/services/agent/skills/catalog.py + routing.py",
+            {
+                "comparisonRowsPassed": True,
+                "holdout": holdout["expected"],
+            },
+            "app/services/agent/teaching.py:effective_teaching_mode + skills/routing.py:route_skill",
         )
     )
     return rows
@@ -1156,18 +1830,18 @@ def run_matrix(
     for case in loaded["cases"]:
         dimensions = case["dimensions"]
         if "intent" in dimensions:
-            grouped["intent"].extend(evaluate_case_intent(case))
+            grouped["intent"].extend(evaluate_case_intent(case, loaded, base_dir))
         if "context" in dimensions:
             grouped["context"].extend(evaluate_case_context(case, loaded))
         if "intervention" in dimensions:
-            grouped["intervention"].extend(evaluate_case_intervention(case))
+            grouped["intervention"].extend(evaluate_case_intervention(case, loaded, base_dir))
 
     grouped["tool"].extend(evaluate_tool_cases(loaded["toolCases"], loaded, base_dir))
 
-    comparison = evaluate_comparison(loaded["cases"], loaded)
+    comparison = evaluate_comparison(loaded["cases"], loaded, base_dir)
     comparison_rows = [row for entry in comparison for row in entry["rows"]]
     invariant_rows = evaluate_invariants(
-        loaded, grouped, grouped["tool"], comparison_rows, base_dir
+        loaded, grouped, grouped["tool"], comparison_rows, comparison, base_dir
     )
     grouped["context"].extend(comparison_rows)
 
@@ -1196,7 +1870,12 @@ def run_matrix(
             "synthetic": True,
             "mockModel": loaded["mockModel"]["identity"],
             "mockModelKind": loaded["mockModel"]["kind"],
-            "note": "确定性 Mock 模型与固定材料；只证明 Harness 语义/行为边界与确定性保护，不是真实模型质量或桌面验收。",
+            "note": (
+                "确定性 Mock 模型读取真实所有者组装的 prompt 与 per-run 候选发布结果，"
+                "并经真实 RunService+FakeRuntime 记录输出；只证明 Harness 语义/行为边界与"
+                "确定性保护，不是真实模型质量或桌面验收。模型在 run 内的技能/干预选择"
+                "没有运行时拦截所有者，只受候选发布范围与教学决策 Prompt 约束。"
+            ),
             "realModelEval": REAL_MODEL_EVAL,
             "desktopEval": DESKTOP_EVAL,
             "cases": len(loaded["cases"]),
