@@ -1,6 +1,8 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from 'react'
+import { Crosshair, Minus, Plus, RotateCcw } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
+import { Icon } from '@/components/ui/icon'
 import type { LearningUnitResponse } from '@/lib/api-types'
 import type { UnitRelease } from '@/lib/clients/release'
 import { releaseStatePresentation } from '@/lib/study-thread/release-badge'
@@ -29,14 +31,27 @@ function zoom(camera: Camera, anchor: Point, factor: number, minimum: number): C
   return { scale, x: anchor.x + (camera.x - anchor.x) * ratio, y: anchor.y + (camera.y - anchor.y) * ratio }
 }
 
-function MapNodeButton({ node, releases, busy, onOpen, onFocus }: {
+function accentToneOf(node: MapNode, release: UnitRelease | null | undefined): string | null {
+  if (node.kind === 'difficulty') return 'difficulty'
+  if (node.kind !== 'unit') return null
+  if (release?.isBlindSpot) return 'blind_spot'
+  if (release?.state === 'released') return 'released'
+  if (release?.state === 'learning' || release?.state === 'consolidating') return 'active'
+  return 'not_started'
+}
+
+function MapNodeButton({ node, releases, currentUnitId, busy, onOpen, onFocus }: {
   node: MapNode
   releases: Releases
+  currentUnitId?: string | null
   busy: boolean
   onOpen: (unit: LearningUnitResponse) => void
   onFocus: (node: MapNode) => void
 }) {
   const release = releases.get(node.unit.id)
+  const isCurrent = node.kind === 'unit' && Boolean(currentUnitId) && node.unit.id === currentUnitId
+  const isBlindSpot = node.kind === 'unit' && Boolean(release?.isBlindSpot)
+  const accentTone = accentToneOf(node, release)
   let status = ''
   if (node.kind === 'unit') {
     status = release
@@ -47,8 +62,12 @@ function MapNodeButton({ node, releases, busy, onOpen, onFocus }: {
   return (
     <g
       className="knowledge-map-node"
+      data-kind={node.kind}
+      data-current={isCurrent ? 'true' : undefined}
+      data-blind-spot={isBlindSpot ? 'true' : undefined}
       role="button"
       tabIndex={0}
+      aria-current={isCurrent ? 'location' : undefined}
       aria-disabled={busy || undefined}
       aria-label={status ? `${node.label}，${status}` : `${node.label}，打开${node.unit.title}工作台`}
       transform={`translate(${node.x} ${node.y})`}
@@ -60,38 +79,70 @@ function MapNodeButton({ node, releases, busy, onOpen, onFocus }: {
       }}
       onFocus={(event) => { if (event.currentTarget.matches(':focus-visible')) onFocus(node) }}
     >
-      <rect width={node.width} height={node.height} rx={8} vectorEffect="non-scaling-stroke" />
-      <text x={16} y={22} aria-hidden="true">
+      <rect className="knowledge-map-card" width={node.width} height={node.height} rx={8} vectorEffect="non-scaling-stroke" />
+      {accentTone && (
+        <rect
+          className="knowledge-map-accent"
+          data-tone={accentTone}
+          x={1}
+          y={6}
+          width={4}
+          height={Math.max(12, node.height - 12)}
+          rx={2}
+        />
+      )}
+      <text className="knowledge-map-title" x={16} y={22} aria-hidden="true">
         {node.lines.map((line, index) => <tspan key={index} x={16} dy={index ? 20 : 0}>{line}</tspan>)}
       </text>
       {status && <text className="knowledge-map-status" x={16} y={node.height - 12} aria-hidden="true">{status}</text>}
+      {isCurrent && (
+        <text className="knowledge-map-current-tag" x={node.width - 12} y={node.height - 12} textAnchor="end" aria-hidden="true">
+          当前
+        </text>
+      )}
     </g>
   )
 }
 
-const MapBranches = memo(function MapBranches({ page, releases, busy, onOpen, onFocus }: {
+const MapBranches = memo(function MapBranches({ page, releases, currentUnitId, onlyBlindSpots, busy, onOpen, onFocus }: {
   page: MapPage
   releases: Releases
+  currentUnitId?: string | null
+  onlyBlindSpots?: boolean
   busy: boolean
   onOpen: (unit: LearningUnitResponse) => void
   onFocus: (node: MapNode) => void
 }) {
-  return page.branches.map(({ parent, children }) => (
-    <g key={parent.id}>
-      {children.map((child) => {
-        const startY = parent.y + parent.height / 2
-        const endY = child.y + child.height / 2
-        return <path key={child.id} d={`M ${parent.width} ${startY} H ${parent.width + 32} V ${endY} H ${child.x}`} />
-      })}
-      <MapNodeButton node={parent} {...{ releases, busy, onOpen, onFocus }} />
-      {children.map((child) => <MapNodeButton key={child.id} node={child} {...{ releases, busy, onOpen, onFocus }} />)}
-    </g>
-  ))
+  return page.branches.map(({ parent, children }) => {
+    const release = releases.get(parent.unit.id)
+    const isCurrentBranch = Boolean(currentUnitId) && parent.unit.id === currentUnitId
+    const dimmed = Boolean(onlyBlindSpots && !release?.isBlindSpot)
+    return (
+      <g
+        key={parent.id}
+        className="knowledge-map-branch"
+        data-current-branch={isCurrentBranch ? 'true' : undefined}
+        data-dimmed={dimmed ? 'true' : undefined}
+      >
+        {children.map((child) => {
+          const startY = parent.y + parent.height / 2
+          const endY = child.y + child.height / 2
+          return <path key={child.id} d={`M ${parent.width} ${startY} H ${parent.width + 32} V ${endY} H ${child.x}`} />
+        })}
+        <MapNodeButton node={parent} {...{ releases, currentUnitId, busy, onOpen, onFocus }} />
+        {children.map((child) => (
+          <MapNodeButton key={child.id} node={child} {...{ releases, currentUnitId, busy, onOpen, onFocus }} />
+        ))}
+      </g>
+    )
+  })
 })
 
-export function KnowledgeMapCanvas({ page, releases, busy, onOpen }: {
+export function KnowledgeMapCanvas({ page, releases, currentUnitId, onlyBlindSpots, busy, onOpen }: {
   page: MapPage
   releases: Releases
+  currentUnitId?: string | null
+  onlyBlindSpots?: boolean
   busy: boolean
   onOpen: (unit: LearningUnitResponse) => void
 }) {
@@ -102,6 +153,12 @@ export function KnowledgeMapCanvas({ page, releases, busy, onOpen }: {
   const initial = fit(size, page)
   const view = camera ?? initial
   const minimum = initial.scale
+  const zoomPercent = Math.round(view.scale * 100)
+
+  const currentNode = useMemo(
+    () => (currentUnitId ? page.branches.find(({ parent }) => parent.unit.id === currentUnitId)?.parent ?? null : null),
+    [currentUnitId, page.branches],
+  )
 
   useLayoutEffect(() => {
     const element = svg.current
@@ -174,16 +231,85 @@ export function KnowledgeMapCanvas({ page, releases, busy, onOpen }: {
 
   return (
     <>
-      <div className="flex flex-wrap gap-2 px-4 py-2">
-        <Button variant="ghost" aria-label="放大导图" onClick={() => changeZoom(1.25)}>＋</Button>
-        <Button variant="ghost" aria-label="缩小导图" onClick={() => changeZoom(1 / 1.25)}>－</Button>
-        <Button variant="ghost" onClick={() => setCamera(null)}>居中并重置</Button>
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-soft)] bg-[var(--surface)] px-4 py-2">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Button
+            type="button"
+            variant="secondary"
+            className="min-h-8 px-2.5 text-xs"
+            aria-label="放大导图"
+            onClick={() => changeZoom(1.25)}
+          >
+            <Icon icon={Plus} className="size-3.5" iconClassName="size-3.5" />
+          </Button>
+          <span
+            data-testid="knowledge-map-zoom-level"
+            className="min-w-12 text-center text-xs font-medium tabular-nums text-[var(--secondary)]"
+          >
+            {zoomPercent}%
+          </span>
+          <Button
+            type="button"
+            variant="secondary"
+            className="min-h-8 px-2.5 text-xs"
+            aria-label="缩小导图"
+            onClick={() => changeZoom(1 / 1.25)}
+          >
+            <Icon icon={Minus} className="size-3.5" iconClassName="size-3.5" />
+          </Button>
+          <Button
+            type="button"
+            variant="secondary"
+            className="min-h-8 px-2.5 text-xs"
+            onClick={() => setCamera(null)}
+          >
+            <Icon icon={RotateCcw} className="size-3.5" iconClassName="size-3.5" />
+            居中并重置
+          </Button>
+          {currentNode && (
+            <Button
+              type="button"
+              variant="secondary"
+              className="min-h-8 px-2.5 text-xs"
+              onClick={() => revealNode(currentNode)}
+            >
+              <Icon icon={Crosshair} className="size-3.5" iconClassName="size-3.5" />
+              定位当前单元
+            </Button>
+          )}
+        </div>
+        <div className="flex flex-wrap items-center gap-3 text-xs text-[var(--secondary)]" aria-label="状态图例">
+          <span className="inline-flex items-center gap-1.5">
+            <span className="size-2.5 rounded-full bg-[var(--primary)]" aria-hidden="true" />
+            当前/学习中
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="size-2.5 rounded-full bg-[var(--success-text)]" aria-hidden="true" />
+            已释放
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="size-2.5 rounded-full bg-[var(--warning-text)]" aria-hidden="true" />
+            盲区/难点
+          </span>
+        </div>
       </div>
       <svg
         ref={svg}
         role="group"
         aria-label="知识导图画布"
         className="knowledge-map-canvas"
+        onKeyDown={(event) => {
+          if (event.key === '+' || event.key === '=') {
+            event.preventDefault()
+            changeZoom(1.25)
+          } else if (event.key === '-') {
+            event.preventDefault()
+            changeZoom(1 / 1.25)
+          } else if (event.key === '0') {
+            event.preventDefault()
+            setCamera(null)
+          }
+        }}
         onPointerDown={startDrag}
         onPointerMove={moveDrag}
         onPointerUp={endDrag}
@@ -191,7 +317,15 @@ export function KnowledgeMapCanvas({ page, releases, busy, onOpen }: {
         onLostPointerCapture={endDrag}
       >
         <g transform={`translate(${view.x} ${view.y}) scale(${view.scale})`}>
-          <MapBranches page={page} releases={releases} busy={busy} onOpen={onOpen} onFocus={revealNode} />
+          <MapBranches
+            page={page}
+            releases={releases}
+            currentUnitId={currentUnitId}
+            onlyBlindSpots={onlyBlindSpots}
+            busy={busy}
+            onOpen={onOpen}
+            onFocus={revealNode}
+          />
         </g>
       </svg>
     </>
