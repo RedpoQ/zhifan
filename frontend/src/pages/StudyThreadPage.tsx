@@ -261,11 +261,12 @@ function StudyThreadWorkspace({ threadId }: { threadId: string }) {
   }, [selectView])
 
   const appendToNote = useCallback(
-    (snippet: string) => {
-      if (!bundle || !activeNoteId || !snippet.trim()) return
+    (snippet: string): boolean => {
+      if (!bundle || !activeNoteId || !snippet.trim()) return false
       const current = draft.body ?? ''
       const nextBody = current.trim() ? `${current.trimEnd()}\n\n${snippet.trim()}` : snippet.trim()
       studyThreadDraftStore.edit(bundle.thread.id, activeNoteId, { body: nextBody })
+      return true
     },
     [activeNoteId, bundle, draft.body],
   )

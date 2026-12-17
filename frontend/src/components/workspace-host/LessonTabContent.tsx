@@ -63,15 +63,19 @@ export function LessonTabContent({ content, reportTitle }: TabRendererProps) {
     await loadBundle()
   }
 
-  function handleAppendToNote(text: string) {
-    if (!bundle || bundle.artifactNoteState.status !== 'ready') return
-    const note = bundle.artifactNoteState.note
-    studyThreadDraftStore.hydrateFromServer(bundle.thread.id, note)
-    const snap = studyThreadDraftStore.getSnapshot(note.id)
-    const base = snap?.body ?? note.bodyMarkdown
-    const nextBody = base.trim() ? `${base.trimEnd()}\n\n${text}` : text
-    studyThreadDraftStore.edit(bundle.thread.id, note.id, { body: nextBody })
-  }
+  const handleAppendToNote = useCallback(
+    (text: string): boolean => {
+      if (!bundle || bundle.artifactNoteState.status !== 'ready' || !text.trim()) return false
+      const note = bundle.artifactNoteState.note
+      studyThreadDraftStore.hydrateFromServer(bundle.thread.id, note)
+      const snap = studyThreadDraftStore.getSnapshot(note.id)
+      const base = snap?.body ?? note.bodyMarkdown
+      const nextBody = base.trim() ? `${base.trimEnd()}\n\n${text.trim()}` : text.trim()
+      studyThreadDraftStore.edit(bundle.thread.id, note.id, { body: nextBody })
+      return true
+    },
+    [bundle],
+  )
 
   function handleExplainExcerpt(payload: { excerpt: string; sourceTitle: string }) {
     void agentSession.send(`请结合「${payload.sourceTitle}」解释这段内容：\n${payload.excerpt}`)

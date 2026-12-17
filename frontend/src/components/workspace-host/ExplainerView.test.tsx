@@ -1,16 +1,23 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { ExplainerView } from './ExplainerView'
+import {
+  EXPLAINER_FRAME_DEFAULT_HEIGHT,
+  EXPLAINER_FRAME_MAX_HEIGHT,
+  EXPLAINER_FRAME_MIN_HEIGHT,
+} from './explainer-frame-protocol'
 import * as artifacts from '@/lib/clients/artifacts'
+import { paneContentStore } from '@/lib/study-thread/pane-content-state'
 import type { ContentRef } from '@/lib/workspace/content-ref'
 
 vi.mock('@/lib/clients/artifacts', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/clients/artifacts')>()
-  return { ...actual, getArtifact: vi.fn() }
+  return { ...actual, getArtifact: vi.fn(), generateUnitExplanation: vi.fn() }
 })
 
 const getArtifact = vi.mocked(artifacts.getArtifact)
+const generateUnitExplanation = vi.mocked(artifacts.generateUnitExplanation)
 
 const ARTIFACT = {
   artifactId: 'art_html_1',
@@ -51,7 +58,9 @@ function renderView(content: ContentRef, onTitle = vi.fn()) {
 }
 
 beforeEach(() => {
+  paneContentStore.resetForTests()
   getArtifact.mockReset()
+  generateUnitExplanation.mockReset()
   getArtifact.mockResolvedValue(ARTIFACT as never)
 })
 
@@ -267,5 +276,233 @@ describe('讲解标签页', () => {
 
     await screen.findByTestId('explainer-view')
     expect(screen.queryByTestId('explainer-view-provenance')).toBeNull()
+  })
+})
+
+describe('讲解标签页：动态高度、降级前置与容器自适应（#884）', () => {
+  function attachFakeWindow(frame: HTMLIFrameElement) {
+    const fakeWin = { postMessage: vi.fn() } as unknown as Window
+    Object.defineProperty(frame, 'contentWindow', {
+      configurable: true,
+      get: () => fakeWin,
+    })
+    return fakeWin
+  }
+
+  function dispatchFrameMessage(data: unknown, source: MessageEventSource | null, origin = 'null') {
+    act(() => {
+      window.dispatchEvent(new MessageEvent('message', { data, source, origin }))
+    })
+  }
+
+  it('消费来自当前沙箱 iframe（不透明 null origin）的 zhifan:explainer-height 并动态调整高度，忽略错误来源与畸形消息', async () => {
+    const { unmount } = renderView({ kind: 'explainer', id: 'art_html_1', revision: 3 })
+
+    const frame = (await screen.findByTestId('explainer-view-frame')) as HTMLIFrameElement
+    const fakeWin = attachFakeWindow(frame)
+    const otherWin = { postMessage: vi.fn() } as unknown as Window
+
+    // 默认高度不再写死 720px。
+    expect(frame.className).not.toContain('h-[720px]')
+    expect(frame.className).not.toContain('min-h-[720px]')
+    expect(frame.style.height).toBe(`${EXPLAINER_FRAME_DEFAULT_HEIGHT}px`)
+
+    // 合法消息（sandbox iframe 的不透明 origin === 'null'）更新高度。
+    dispatchFrameMessage({ type: 'zhifan:explainer-height', height: 540 }, fakeWin, 'null')
+    expect(frame.style.height).toBe('540px')
+    expect(frame).toHaveAttribute('data-frame-clamped', 'false')
+
+    // 其他窗口或空 source 的消息必须被忽略。
+    dispatchFrameMessage({ type: 'zhifan:explainer-height', height: 900 }, otherWin, 'null')
+    dispatchFrameMessage({ type: 'zhifan:explainer-height', height: 900 }, null, 'null')
+    expect(frame.style.height).toBe('540px')
+
+    // 畸形 payload 必须被忽略。
+    for (const bad of [
+      null,
+      'height',
+      { type: 'other', height: 800 },
+      { type: 'zhifan:explainer-height', height: '800' },
+      { type: 'zhifan:explainer-height', height: 0 },
+      { type: 'zhifan:explainer-height', height: -50 },
+      { type: 'zhifan:explainer-height', height: Number.NaN },
+      { type: 'zhifan:explainer-height', height: Number.POSITIVE_INFINITY },
+    ]) {
+      dispatchFrameMessage(bad, fakeWin, 'null')
+    }
+    expect(frame.style.height).toBe('540px')
+
+    // 低于下限钳制到最小高度，高于上限钳制到最大高度并标记超限。
+    dispatchFrameMessage({ type: 'zhifan:explainer-height', height: 80 }, fakeWin, 'null')
+    expect(frame.style.height).toBe(`${EXPLAINER_FRAME_MIN_HEIGHT}px`)
+    expect(frame).toHaveAttribute('data-frame-clamped', 'false')
+
+    dispatchFrameMessage({ type: 'zhifan:explainer-height', height: 2400 }, fakeWin, 'null')
+    expect(frame.style.height).toBe(`${EXPLAINER_FRAME_MAX_HEIGHT}px`)
+    expect(frame).toHaveAttribute('data-frame-clamped', 'true')
+
+    // 卸载时清理 message 监听。
+    const removeSpy = vi.spyOn(window, 'removeEventListener')
+    unmount()
+    expect(removeSpy).toHaveBeenCalledWith('message', expect.any(Function))
+    removeSpy.mockRestore()
+  })
+
+  it('切换不同修订/讲解时复位 iframe 高度，交互容器宽屏加宽且摘要保持 68ch', async () => {
+    const { rerender } = renderView({ kind: 'explainer', id: 'art_html_1', revision: 3 })
+    const frame = (await screen.findByTestId('explainer-view-frame')) as HTMLIFrameElement
+    const fakeWin = attachFakeWindow(frame)
+
+    dispatchFrameMessage({ type: 'zhifan:explainer-height', height: 960 }, fakeWin, 'null')
+    expect(frame.style.height).toBe('960px')
+
+    // 容器允许在桌面宽屏加宽（max-w-[56rem]），摘要保持 68ch 可读宽度。
+    const summary = screen.getByTestId('explainer-view-summary')
+    expect(summary.className).toContain('max-w-[68ch]')
+    expect(summary.parentElement?.className).toContain('max-w-[56rem]')
+    expect(summary.parentElement?.className).toContain('w-full')
+    expect(summary.parentElement?.className).toContain('min-w-0')
+
+    getArtifact.mockResolvedValue({
+      ...ARTIFACT,
+      artifactId: 'art_html_2',
+      revision: 1,
+      document: {
+        ...ARTIFACT.document,
+        html: '<html><body><p>短内容演示</p></body></html>',
+      },
+    } as never)
+
+    rerender(
+      <ExplainerView
+        content={{ kind: 'explainer', id: 'art_html_2', revision: 1 }}
+        paneId="pane_1"
+        tabId="tab_1"
+        active
+        adapter={null}
+        reportTitle={vi.fn()}
+      />,
+    )
+
+    await waitFor(() =>
+      expect(screen.getByTestId('explainer-view')).toHaveAttribute('data-artifact-id', 'art_html_2'),
+    )
+    const nextFrame = screen.getByTestId('explainer-view-frame') as HTMLIFrameElement
+    expect(nextFrame.style.height).toBe(`${EXPLAINER_FRAME_DEFAULT_HEIGHT}px`)
+  })
+
+  it('降级演示把降级提示前置到 iframe 上方，给出可读原因并在摘要前提示控件差异', async () => {
+    getArtifact.mockResolvedValue({
+      ...ARTIFACT,
+      revision: 1,
+      document: {
+        ...ARTIFACT.document,
+        complexity: 'interactive',
+        html: '<html><body><p>分步文字卡</p></body></html>',
+        summaryMarkdown: '在下面的参数图里拖动 x、y 两个滑块观察变化。',
+        demoFallbackReason: 'scene:relation:plot',
+      },
+    } as never)
+
+    renderView({ kind: 'explainer', id: 'art_html_1', revision: 1 })
+
+    const notice = await screen.findByTestId('explainer-view-degraded')
+    const frame = screen.getByTestId('explainer-view-frame')
+    expect(notice).toHaveTextContent('二维图示未生成')
+    expect(notice).toHaveTextContent('已降级为可读内容')
+    expect(notice).toHaveAttribute('data-degraded-reason', 'scene:relation:plot')
+    // 降级提示在 DOM 中位于 iframe 之前。
+    expect(
+      notice.compareDocumentPosition(frame) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+
+    const summaryHint = screen.getByTestId('explainer-view-summary-degraded-hint')
+    expect(summaryHint).toHaveTextContent('以当前界面实际可见控件为准')
+    // 没有线程/章节来源时不展示无效的重新生成按钮。
+    expect(screen.queryByTestId('explainer-view-degraded-regenerate')).toBeNull()
+  })
+
+  it('降级演示携带服务端线程来源时，工作区标签页提供「重新生成演示」入口并原地更新版本与 paneContentStore', async () => {
+    const onTitle = vi.fn()
+    getArtifact.mockResolvedValue({
+      ...ARTIFACT,
+      revision: 1,
+      sources: [{ kind: 'study_thread', id: 'th_workspace_1' }],
+      document: {
+        ...ARTIFACT.document,
+        complexity: 'interactive',
+        html: '<html><body><p>降级步骤卡</p></body></html>',
+        summaryMarkdown: '降级前摘要',
+        demoFallbackReason: 'scene:relation:plot',
+      },
+    } as never)
+
+    generateUnitExplanation.mockResolvedValue({
+      status: 'generated',
+      complexity: 'interactive',
+      provenance: 'model',
+      artifact: {
+        ...ARTIFACT,
+        kind: 'lesson',
+        rendererKind: 'interactive_html',
+        title: '重新生成后的二维图示',
+        revision: 2,
+        sources: [{ kind: 'study_thread', id: 'th_workspace_1' }],
+        document: {
+          ...ARTIFACT.document,
+          title: '重新生成后的二维图示',
+          complexity: 'interactive',
+          html: '<html><body><p>完整参数图</p></body></html>',
+          summaryMarkdown: '重新生成后的完整摘要',
+          demoFallbackReason: null,
+        },
+      },
+    } as never)
+
+    renderView({ kind: 'explainer', id: 'art_html_1', revision: 1 }, onTitle)
+
+    const regenBtn = await screen.findByTestId('explainer-view-degraded-regenerate')
+    expect(regenBtn.closest('[role="status"]')).toBeNull()
+    fireEvent.click(regenBtn)
+
+    await waitFor(() =>
+      expect(screen.getByTestId('explainer-view-summary')).toHaveTextContent(
+        '重新生成后的完整摘要',
+      ),
+    )
+    expect(generateUnitExplanation).toHaveBeenCalledWith({
+      studyThreadId: 'th_workspace_1',
+      regenerate: true,
+    })
+    expect(screen.getByTestId('explainer-view-meta')).toHaveTextContent('版本 2')
+    expect(screen.queryByTestId('explainer-view-degraded')).toBeNull()
+    expect(onTitle).toHaveBeenLastCalledWith('重新生成后的二维图示')
+    expect(paneContentStore.read('th_workspace_1').explain.phase).toBe('ready')
+  })
+
+  it('工作区降级重新生成失败时保留已有内容并展示清晰告警', async () => {
+    getArtifact.mockResolvedValue({
+      ...ARTIFACT,
+      revision: 1,
+      sources: [{ kind: 'learning_unit', id: 'lu_workspace_1' }],
+      document: {
+        ...ARTIFACT.document,
+        summaryMarkdown: '降级前保留内容',
+        demoFallbackReason: 'param:family',
+      },
+    } as never)
+    generateUnitExplanation.mockRejectedValue(new Error('network timeout'))
+
+    renderView({ kind: 'explainer', id: 'art_html_1', revision: 1 })
+
+    fireEvent.click(await screen.findByTestId('explainer-view-degraded-regenerate'))
+
+    const alert = await screen.findByTestId('explainer-view-regenerate-error')
+    expect(alert).toHaveTextContent('重新生成讲解失败，已有内容已保留，可重试。')
+    expect(generateUnitExplanation).toHaveBeenCalledWith({
+      learningUnitId: 'lu_workspace_1',
+      regenerate: true,
+    })
+    expect(screen.getByTestId('explainer-view-summary')).toHaveTextContent('降级前保留内容')
   })
 })

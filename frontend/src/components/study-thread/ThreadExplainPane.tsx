@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { BookOpen, Cpu, ExternalLink, RefreshCw, StickyNote } from 'lucide-react'
 import { useLocation, useNavigate } from 'react-router-dom'
 
@@ -10,14 +10,23 @@ import { StepCard } from '@/components/workspace-host/openui/local-learning'
 import { Button } from '@/components/ui/button'
 import { Icon } from '@/components/ui/icon'
 import { MarkdownText } from '@/components/ui/markdown-text'
-import { ExplainerDegradedNotice } from '@/components/workspace-host/ExplainerDegradedNotice'
+import {
+  ExplainerDegradedNotice,
+  ExplainerSummaryDegradedHint,
+} from '@/components/workspace-host/ExplainerDegradedNotice'
+import { ExplainerSandboxFrame } from '@/components/workspace-host/ExplainerSandboxFrame'
+import {
+  EXPLAINER_SNAPSHOT_REQUEST_TYPE,
+  EXPLAINER_SNAPSHOT_TIMEOUT_MS,
+  isMessageFromFrame,
+  parseExplainerSnapshotMessage,
+} from '@/components/workspace-host/explainer-frame-protocol'
 import { generateUnitExplanation, getArtifact } from '@/lib/clients/artifacts'
 import { listConversationArtifacts, type ConversationArtifactRef } from '@/lib/clients/agent'
 import { WORKSPACE_PATH } from '@/lib/routes'
 import {
   decodeExplainerArtifact,
   dropSummaryDuplicates,
-  interactiveFrameSrcDoc,
   isDeterministicFallback,
   LEGACY_FALLBACK_NOTICE,
   type ExplainerArtifact,
@@ -51,7 +60,8 @@ interface ThreadExplainPaneProps {
   sourceState: SourceState
   showModelBlocker?: boolean
   onBindSource: (sourceRef: StudyThreadSourceRef | null) => Promise<void>
-  onAppendToNote: (text: string) => void
+  /** 追加文本到当前线程笔记；返回 `false` 表示当前笔记未就绪、未能实际写入。 */
+  onAppendToNote: (text: string) => boolean | void
   onExplainExcerpt?: (payload: {
     excerpt: string
     sourceTitle: string
@@ -95,6 +105,8 @@ function ExplainerArticle({
   noMaterial,
   demoFallbackReason = null,
   onAppendToNote,
+  onRegenerate,
+  iframeRef,
   generating = false,
 }: {
   title: string
@@ -107,17 +119,25 @@ function ExplainerArticle({
   noMaterial: boolean
   demoFallbackReason?: string | null
   onAppendToNote: (text: string) => void
+  onRegenerate?: () => void
+  iframeRef?: RefObject<HTMLIFrameElement | null>
   generating?: boolean
 }) {
-  const iframeRef = useRef<HTMLIFrameElement | null>(null)
   const isInteractive = complexity === 'interactive' && Boolean(html.trim())
   const blocks = dropSummaryDuplicates(summaryMarkdown, fallbackBlocks)
 
   return (
-    <article className="mx-auto w-full max-w-[68ch] space-y-4">
+    <article
+      className={
+        isInteractive
+          ? 'mx-auto w-full min-w-0 max-w-[56rem] space-y-4'
+          : 'mx-auto w-full max-w-[68ch] space-y-4'
+      }
+    >
       {generating && (
         <p
           role="status"
+          aria-live="polite"
           data-testid="explainer-regenerating"
           className="border-l-2 border-[var(--primary)] bg-[var(--surface)] px-3 py-2 text-xs leading-relaxed text-[var(--secondary)]"
         >
@@ -125,19 +145,23 @@ function ExplainerArticle({
         </p>
       )}
 
+      <ExplainerDegradedNotice
+        reason={demoFallbackReason}
+        testId="explainer-degraded"
+        onRegenerate={onRegenerate}
+        regenerating={generating}
+      />
+
       {isInteractive && (
-        <div className="w-full">
-          <iframe
-            ref={iframeRef}
-            title={title}
-            sandbox="allow-scripts"
-            srcDoc={interactiveFrameSrcDoc(html)}
-            className="h-[720px] min-h-[720px] w-full rounded-card border border-[var(--border)] bg-[var(--panel-bg)]"
-          />
-        </div>
+        <ExplainerSandboxFrame
+          ref={iframeRef}
+          title={title}
+          html={html}
+          testId="explainer-frame"
+        />
       )}
 
-      <div className="group relative rounded-card py-1">
+      <div className="group relative mx-auto w-full max-w-[68ch] rounded-card py-1">
         <div className="flex items-start justify-between gap-2">
           <h3 className="text-base font-semibold text-[var(--ink)]">{title}</h3>
           <button
@@ -164,9 +188,9 @@ function ExplainerArticle({
             {LEGACY_FALLBACK_NOTICE}
           </p>
         )}
-        <ExplainerDegradedNotice
+        <ExplainerSummaryDegradedHint
           reason={demoFallbackReason}
-          testId="explainer-degraded"
+          testId="explainer-summary-degraded-hint"
         />
         <MarkdownText
           className="mt-3 space-y-2 break-words text-sm leading-relaxed text-[var(--ink)]"
@@ -176,7 +200,7 @@ function ExplainerArticle({
       </div>
 
       {blocks.length > 0 && (
-        <div className="border-t border-[var(--border-soft)] pt-3">
+        <div className="mx-auto w-full max-w-[68ch] border-t border-[var(--border-soft)] pt-3">
           <StepCard count={blocks.length}>
             {(index) => {
               const block = blocks[index]
@@ -288,16 +312,17 @@ export function ThreadExplainPane({
   const conversationRefs =
     refsState && refsState.conversationId === thread.conversationId ? refsState.refs : []
 
-  useEffect(() => {
-    function handleMessage(event: MessageEvent) {
-      const data = event.data as { type?: string; summary?: string } | null
-      if (!data || data.type !== 'zhifan:explainer:snapshot') return
-      if (typeof data.summary === 'string' && data.summary.trim()) {
-        onAppendToNote(data.summary.trim())
-      }
-    }
-    window.addEventListener('message', handleMessage)
-    return () => window.removeEventListener('message', handleMessage)
+  const activeIframeRef = useRef<HTMLIFrameElement | null>(null)
+  const onAppendToNoteRef = useRef(onAppendToNote)
+  const pendingSnapshotRef = useRef<{ requestId: string; timer: number } | null>(null)
+  const snapshotSeqRef = useRef(0)
+  const [snapshotNotice, setSnapshotNotice] = useState<{
+    key: string
+    kind: 'requesting' | 'saved' | 'unavailable' | 'write-failed'
+  } | null>(null)
+
+  useLayoutEffect(() => {
+    onAppendToNoteRef.current = onAppendToNote
   }, [onAppendToNote])
 
   const doc = explainer?.artifact.document
@@ -310,6 +335,54 @@ export function ThreadExplainPane({
   )
   const activeModelId = selectedArtifactId ?? currentModelId
   const showingSelected = Boolean(selectedArtifactId && selectedArtifactId !== currentModelId)
+  const selectedState =
+    selectedRead && selectedRead.key === selectedArtifactId ? selectedRead.read : null
+  const isInteractive = Boolean(doc && doc.complexity === 'interactive' && doc.html.trim())
+  const activeInteractive = showingSelected
+    ? Boolean(
+        selectedState?.status === 'ready' &&
+          selectedState.artifact.complexity === 'interactive' &&
+          selectedState.artifact.html.trim(),
+      )
+    : isInteractive
+  const activeFrameKey = showingSelected
+    ? selectedState?.status === 'ready'
+      ? `selected:${selectedState.artifact.artifactId}@${selectedState.artifact.revision}:${activeInteractive ? 'i' : 's'}`
+      : 'selected:none'
+    : doc
+      ? `current:${currentModelId ?? thread.id}@${explainer?.artifact.revision ?? 0}:${activeInteractive ? 'i' : 's'}`
+      : 'current:none'
+  const activeSnapshotNotice =
+    snapshotNotice && snapshotNotice.key === activeFrameKey ? snapshotNotice.kind : null
+
+  useLayoutEffect(() => {
+    function handleMessage(event: MessageEvent) {
+      if (!isMessageFromFrame(event, activeIframeRef.current)) return
+      const parsed = parseExplainerSnapshotMessage(event.data)
+      if (!parsed) return
+      const pending = pendingSnapshotRef.current
+      if (parsed.requestId !== null) {
+        // 带 requestId 的响应必须匹配当前在途请求，忽略超时或已被覆盖的旧消息。
+        if (!pending || pending.requestId !== parsed.requestId) return
+      }
+      if (pending) {
+        window.clearTimeout(pending.timer)
+        pendingSnapshotRef.current = null
+      }
+      const written = onAppendToNoteRef.current(parsed.summary) !== false
+      setSnapshotNotice({ key: activeFrameKey, kind: written ? 'saved' : 'write-failed' })
+    }
+    window.addEventListener('message', handleMessage)
+    return () => {
+      window.removeEventListener('message', handleMessage)
+      if (pendingSnapshotRef.current) {
+        window.clearTimeout(pendingSnapshotRef.current.timer)
+        pendingSnapshotRef.current = null
+      }
+      // 切换模型/iframe 时清除上一模型的提示与在途 requesting，避免 A→B→A 复现旧状态或永久禁用按钮。
+      setSnapshotNotice((prev) => (prev && prev.key === activeFrameKey ? null : prev))
+    }
+  }, [activeFrameKey])
 
   // 选中的工件（右栏入口或胶囊选中）：只有它是真实存在的 artifact 时才去读；
   // 读失败说清楚。渲染器按 `kind` 分派：`openui` 交 OpenUI，其余交讲解解码器。
@@ -379,8 +452,38 @@ export function ThreadExplainPane({
   }
 
   function handleSnapshotToNote() {
-    if (!doc) return
-    onAppendToNote(`【演示要点 · ${doc.title}】\n${doc.summaryMarkdown.slice(0, 200)}`)
+    if (!activeInteractive) return
+    if (pendingSnapshotRef.current) {
+      window.clearTimeout(pendingSnapshotRef.current.timer)
+      pendingSnapshotRef.current = null
+    }
+    const frameWindow = activeIframeRef.current?.contentWindow ?? null
+    if (!frameWindow) {
+      setSnapshotNotice({ key: activeFrameKey, kind: 'unavailable' })
+      return
+    }
+    snapshotSeqRef.current += 1
+    const requestId = `explainer-snapshot-${snapshotSeqRef.current}`
+    const keyAtRequest = activeFrameKey
+    const timer = window.setTimeout(() => {
+      if (pendingSnapshotRef.current?.requestId !== requestId) return
+      pendingSnapshotRef.current = null
+      setSnapshotNotice({ key: keyAtRequest, kind: 'unavailable' })
+    }, EXPLAINER_SNAPSHOT_TIMEOUT_MS)
+    pendingSnapshotRef.current = { requestId, timer }
+    setSnapshotNotice({ key: keyAtRequest, kind: 'requesting' })
+    try {
+      // 沙箱 iframe 为不透明来源（origin === 'null'），目标 origin 必须使用 '*'，
+      // 返回消息时通过 `event.source === iframe.contentWindow` 与 `requestId` 校验来源与新鲜度。
+      frameWindow.postMessage(
+        { type: EXPLAINER_SNAPSHOT_REQUEST_TYPE, requestId },
+        '*',
+      )
+    } catch {
+      window.clearTimeout(timer)
+      pendingSnapshotRef.current = null
+      setSnapshotNotice({ key: keyAtRequest, kind: 'unavailable' })
+    }
   }
 
   async function handleSourceBound(nextRef: StudyThreadSourceRef | null) {
@@ -391,15 +494,16 @@ export function ThreadExplainPane({
     }
   }
 
-  const isInteractive = Boolean(doc && doc.complexity === 'interactive' && doc.html.trim())
   // 已生成的讲解以返回的标记为准（用户刚绑上资料时，缓存里仍是旧的无资料讲解）；
   // 还没生成时，用线程当前是否绑定资料判断。
   const noMaterial = doc ? doc.materialScope === 'none' : !hasMaterial
-  const selectedState =
-    selectedRead && selectedRead.key === selectedArtifactId ? selectedRead.read : null
 
   return (
-    <div className="mx-auto w-full max-w-[68ch] space-y-4">
+    <div
+      className={`mx-auto w-full min-w-0 space-y-4 ${
+        activeInteractive ? 'max-w-[56rem]' : 'max-w-[68ch]'
+      }`}
+    >
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-soft)] pb-2">
         <div className="flex flex-wrap items-center gap-2">
           <Button
@@ -472,18 +576,39 @@ export function ThreadExplainPane({
             </Button>
           )}
         </div>
-        {!sourceOpen && isInteractive && (
+        {!sourceOpen && activeInteractive && (
           <Button
             type="button"
             variant="ghost"
             className="h-8 min-h-0 shrink-0 whitespace-nowrap px-3 text-xs"
+            disabled={activeSnapshotNotice === 'requesting'}
+            aria-busy={activeSnapshotNotice === 'requesting'}
             onClick={handleSnapshotToNote}
           >
             <Icon icon={StickyNote} className="h-5 w-5" />
-            演示状态记入笔记
+            {activeSnapshotNotice === 'requesting' ? '正在读取演示状态…' : '演示状态记入笔记'}
           </Button>
         )}
       </div>
+
+      {!sourceOpen &&
+        (activeSnapshotNotice === 'saved' ||
+          activeSnapshotNotice === 'unavailable' ||
+          activeSnapshotNotice === 'write-failed') && (
+          <p
+            role="status"
+            aria-live="polite"
+            data-testid="explainer-snapshot-notice"
+            data-snapshot-state={activeSnapshotNotice}
+            className="border-l-2 border-[var(--border-strong)] bg-[var(--surface)] px-3 py-2 text-xs leading-relaxed text-[var(--secondary)]"
+          >
+            {activeSnapshotNotice === 'saved'
+              ? '已将当前演示状态记入笔记。'
+              : activeSnapshotNotice === 'write-failed'
+                ? '已读取演示状态，但当前笔记尚未就绪，未能写入笔记；请打开笔记确认后再试。'
+                : '当前演示未返回实时状态，未写入笔记；请直接点击演示卡底部的「记录当前步骤/参数到笔记」，或使用正文右侧的「记入笔记」。'}
+          </p>
+        )}
 
       {!sourceOpen && (
         <div className="flex flex-wrap items-center gap-1.5" data-testid="explain-coach-quick-actions">
@@ -652,6 +777,7 @@ export function ThreadExplainPane({
             provenance={selectedState.artifact.provenance}
             demoFallbackReason={selectedState.artifact.demoFallbackReason}
             noMaterial={false}
+            iframeRef={activeIframeRef}
             onAppendToNote={onAppendToNote}
           />
         )
@@ -720,7 +846,9 @@ export function ThreadExplainPane({
           provenance={doc.provenance}
           demoFallbackReason={doc.demoFallbackReason ?? null}
           noMaterial={noMaterial}
+          iframeRef={activeIframeRef}
           onAppendToNote={onAppendToNote}
+          onRegenerate={() => void handleGenerate({ regenerate: true })}
           generating={generating}
         />
       )}
