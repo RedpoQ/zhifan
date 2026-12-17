@@ -4,6 +4,7 @@ param(
     [string]$ReleaseRoot = "",
     [string]$PythonPath = "",
     [string]$DshRuntimeRoot = "",
+    [string]$VcRuntimeDir = "",
     [switch]$SkipBuild,
     [switch]$Release
 )
@@ -452,10 +453,16 @@ if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($pythonPrefix)) {
 $sourceSitePackagesDir = Join-Path $pythonPrefix.Trim() "Lib\site-packages"
 Assert-PathExists -Path $sourceSitePackagesDir -Message "site-packages directory not found: $sourceSitePackagesDir"
 
-& $PythonPath $builderScript `
-    --base-python-dir $basePythonDir `
-    --source-site-packages-dir $sourceSitePackagesDir `
-    --destination-dir $stagingPortablePython
+$runtimeBuilderArgs = @(
+    "--base-python-dir", $basePythonDir,
+    "--source-site-packages-dir", $sourceSitePackagesDir,
+    "--destination-dir", $stagingPortablePython
+)
+if (-not [string]::IsNullOrWhiteSpace($VcRuntimeDir)) {
+    Assert-PathExists -Path $VcRuntimeDir -Message "VC runtime directory not found: $VcRuntimeDir"
+    $runtimeBuilderArgs += @("--vc-runtime-dir", $VcRuntimeDir)
+}
+& $PythonPath $builderScript @runtimeBuilderArgs
 if ($LASTEXITCODE -ne 0) {
     throw "portable python runtime build failed"
 }
@@ -504,6 +511,10 @@ Ensure-Directory -Path (Join-Path $stagingData "wrong_questions")
 Write-Step "Validating staged portable layout"
 Assert-PathExists -Path (Join-Path $stagingBackend "app\main.py") -Message "portable backend app is missing"
 Assert-PathExists -Path (Join-Path $stagingPortablePython "python.exe") -Message "portable python runtime is missing"
+& $PythonPath $builderScript --check-vc-runtime $stagingPortablePython
+if ($LASTEXITCODE -ne 0) {
+    throw "portable python runtime is missing required VC++ runtime DLLs"
+}
 Assert-PathExists -Path (Join-Path $stagingDir "VERSION.json") -Message "portable VERSION.json is missing"
 Assert-PathExists -Path (Join-Path $stagingDir "zhifan-desktop.exe") -Message "portable desktop executable is missing"
 # The Go host serves its frontend from disk (`dist` beside the binary) instead of

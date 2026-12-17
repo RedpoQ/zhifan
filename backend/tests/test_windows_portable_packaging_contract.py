@@ -111,3 +111,20 @@ def test_the_retired_rust_build_leaves_no_trace_in_the_packaging_script() -> Non
     # tracked file any more.
     assert "git restore" not in source
     assert re.search(r"git .*checkout", source) is None
+
+
+def test_packaging_stages_vc_runtime_dlls_and_fails_closed() -> None:
+    source = _source()
+
+    # The C++ runtime DLLs come from a build-time source the packager resolves,
+    # never from git. The staged layout is asserted before the zip is written.
+    assert "[string]$VcRuntimeDir" in source
+    assert '"--vc-runtime-dir", $VcRuntimeDir' in source
+    assert "--check-vc-runtime $stagingPortablePython" in source
+
+    installer = (
+        ROOT / "desktop" / "scripts" / "package-installer.ps1"
+    ).read_text(encoding="utf-8")
+    assert "portable_python_runtime.py" in installer
+    assert "--check-vc-runtime $PortablePython" in installer
+    assert "--check-vc-runtime (Join-Path $dist 'backend\\portable-python')" in installer

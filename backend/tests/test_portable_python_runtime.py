@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib.util
+import subprocess
 from pathlib import Path
 import sys
 from types import ModuleType
@@ -23,12 +24,20 @@ def _write(path: Path, content: str = "") -> None:
     path.write_text(content, encoding="utf-8", newline="\n")
 
 
+def _write_vc_runtime(directory: Path) -> Path:
+    builder = _load_script("portable_python_runtime")
+    for name in builder.VC_RUNTIME_DLLS:
+        _write(directory / name, f"{name}\n")
+    return directory
+
+
 def test_build_portable_python_runtime_excludes_editable_metadata(tmp_path: Path) -> None:
     builder = _load_script("portable_python_runtime")
 
     base_python = tmp_path / "base-python"
     site_packages = tmp_path / "site-packages"
     destination = tmp_path / "portable-python"
+    vc_runtime = _write_vc_runtime(tmp_path / "vc-runtime")
 
     for name in (
         "python.exe",
@@ -58,6 +67,7 @@ def test_build_portable_python_runtime_excludes_editable_metadata(tmp_path: Path
         base_python_dir=base_python,
         source_site_packages_dir=site_packages,
         destination_dir=destination,
+        vc_runtime_dir=vc_runtime,
     )
 
     assert (destination / "python.exe").exists()
@@ -129,6 +139,7 @@ def test_build_portable_python_runtime_prunes_distributions_outside_the_closure(
     site_packages = tmp_path / "site-packages"
     destination = tmp_path / "portable-python"
     _stage_base_python(base_python)
+    vc_runtime = _write_vc_runtime(tmp_path / "vc-runtime")
 
     _write(site_packages / "pymupdf" / "__init__.py", "kept\n")
     _write_record(
@@ -143,6 +154,7 @@ def test_build_portable_python_runtime_prunes_distributions_outside_the_closure(
         base_python_dir=base_python,
         source_site_packages_dir=site_packages,
         destination_dir=destination,
+        vc_runtime_dir=vc_runtime,
     )
 
     staged = destination / "Lib" / "site-packages"
@@ -218,6 +230,7 @@ def test_empty_group_table_restores_the_whole_site_packages(
     site_packages = tmp_path / "site-packages"
     destination = tmp_path / "portable-python"
     _stage_base_python(base_python)
+    vc_runtime = _write_vc_runtime(tmp_path / "vc-runtime")
     _write(site_packages / "scipy" / "__init__.py", "")
     _write_record(site_packages / "scipy-1.18.1.dist-info", ("scipy/__init__.py",))
     _write(site_packages / "~otebook" / "notebook.py", "")
@@ -226,6 +239,7 @@ def test_empty_group_table_restores_the_whole_site_packages(
         base_python_dir=base_python,
         source_site_packages_dir=site_packages,
         destination_dir=destination,
+        vc_runtime_dir=vc_runtime,
     )
 
     staged = destination / "Lib" / "site-packages"
@@ -259,3 +273,138 @@ def _runtime_distributions(pyproject_text: str) -> set[str]:
         assert match is not None, requirement
         names.add(re.sub(r"[-_.]+", "-", match.group(0)).lower())
     return names
+
+
+def test_build_portable_python_runtime_stages_vc_runtime_dlls(
+    tmp_path: Path,
+) -> None:
+    builder = _load_script("portable_python_runtime")
+    base_python = tmp_path / "base-python"
+    site_packages = tmp_path / "site-packages"
+    destination = tmp_path / "portable-python"
+    _stage_base_python(base_python)
+    _write(base_python / "msvcp140.dll", "stale from base python\n")
+    _write(site_packages / "pymupdf" / "__init__.py", "kept\n")
+    _write_record(
+        site_packages / "pymupdf-1.27.2.3.dist-info", ("pymupdf/__init__.py",)
+    )
+    vc_runtime = tmp_path / "Microsoft.VC143.CRT"
+    for name in builder.VC_RUNTIME_DLLS:
+        _write(vc_runtime / name.upper(), f"redist:{name}\n")
+
+    builder.build_portable_python_runtime(
+        base_python_dir=base_python,
+        source_site_packages_dir=site_packages,
+        destination_dir=destination,
+        vc_runtime_dir=vc_runtime,
+    )
+
+    assert "msvcp140.dll" in builder.VC_RUNTIME_DLLS
+    for name in builder.VC_RUNTIME_DLLS:
+        staged = destination / name
+        assert staged.is_file(), name
+        assert staged.read_text(encoding="utf-8") == f"redist:{name}\n"
+    assert builder.missing_vc_runtime_dlls(destination) == ()
+    assert builder.missing_vc_runtime_dlls(destination / "DLLs")
+
+
+def test_build_portable_python_runtime_fails_closed_without_vc_runtime(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    builder = _load_script("portable_python_runtime")
+    monkeypatch.setattr(builder, "_windows_vc_redist_candidates", lambda: ())
+    base_python = tmp_path / "base-python"
+    site_packages = tmp_path / "site-packages"
+    destination = tmp_path / "portable-python"
+    _stage_base_python(base_python)
+    _write(site_packages / "pymupdf" / "__init__.py", "kept\n")
+    _write_record(
+        site_packages / "pymupdf-1.27.2.3.dist-info", ("pymupdf/__init__.py",)
+    )
+
+    with pytest.raises(RuntimeError) as error:
+        builder.build_portable_python_runtime(
+            base_python_dir=base_python,
+            source_site_packages_dir=site_packages,
+            destination_dir=destination,
+        )
+
+    message = str(error.value)
+    assert "msvcp140.dll" in message
+    assert "--vc-runtime-dir" in message
+    assert not destination.exists()
+
+
+def test_explicit_vc_runtime_dir_missing_a_dll_fails_closed(
+    tmp_path: Path,
+) -> None:
+    builder = _load_script("portable_python_runtime")
+    base_python = tmp_path / "base-python"
+    site_packages = tmp_path / "site-packages"
+    destination = tmp_path / "portable-python"
+    _stage_base_python(base_python)
+    _write(site_packages / "pymupdf" / "__init__.py", "kept\n")
+    _write_record(
+        site_packages / "pymupdf-1.27.2.3.dist-info", ("pymupdf/__init__.py",)
+    )
+    vc_runtime = _write_vc_runtime(tmp_path / "vc-runtime")
+    (vc_runtime / "msvcp140_atomic_wait.dll").unlink()
+
+    with pytest.raises(RuntimeError) as error:
+        builder.build_portable_python_runtime(
+            base_python_dir=base_python,
+            source_site_packages_dir=site_packages,
+            destination_dir=destination,
+            vc_runtime_dir=vc_runtime,
+        )
+
+    assert "msvcp140_atomic_wait.dll" in str(error.value)
+    assert not destination.exists()
+
+
+def test_vc_runtime_dlls_accepts_a_complete_base_python_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    builder = _load_script("portable_python_runtime")
+    monkeypatch.setattr(builder, "_windows_vc_redist_candidates", lambda: ())
+    base_python = tmp_path / "base-python"
+    site_packages = tmp_path / "site-packages"
+    destination = tmp_path / "portable-python"
+    _stage_base_python(base_python)
+    _write_vc_runtime(base_python)
+    _write(site_packages / "pymupdf" / "__init__.py", "kept\n")
+    _write_record(
+        site_packages / "pymupdf-1.27.2.3.dist-info", ("pymupdf/__init__.py",)
+    )
+
+    builder.build_portable_python_runtime(
+        base_python_dir=base_python,
+        source_site_packages_dir=site_packages,
+        destination_dir=destination,
+    )
+
+    assert builder.missing_vc_runtime_dlls(destination) == ()
+
+
+def test_vc_runtime_check_cli_reports_missing_dlls(tmp_path: Path) -> None:
+    script = Path(__file__).resolve().parents[2] / "scripts" / "portable_python_runtime.py"
+    runtime_dir = _write_vc_runtime(tmp_path / "portable-python")
+
+    ok = subprocess.run(
+        [sys.executable, str(script), "--check-vc-runtime", str(runtime_dir)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert ok.returncode == 0, ok.stderr
+
+    (runtime_dir / "msvcp140.dll").unlink()
+    failed = subprocess.run(
+        [sys.executable, str(script), "--check-vc-runtime", str(runtime_dir)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert failed.returncode == 1
+    assert "msvcp140.dll" in failed.stderr
+    assert "--vc-runtime-dir" in failed.stderr
