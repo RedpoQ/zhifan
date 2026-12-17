@@ -9,6 +9,8 @@ blocked() {
 
 [[ $# -le 1 ]] || blocked "usage: bash scripts/worktree-install.sh [worktree]"
 root="$(git -C "${1:-.}" rev-parse --show-toplevel)"
+# 钩子目录属于仓库共享配置，一次设置覆盖所有 worktree；只在这里装，别处不重复。
+git -C "$root" config core.hooksPath .githooks
 for dependency_dir in backend/.venv frontend/node_modules; do
   [[ ! -L "$root/$dependency_dir" ]] || blocked "$root/$dependency_dir is a symlink; detach it before installing"
 done

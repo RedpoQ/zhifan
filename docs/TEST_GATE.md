@@ -77,6 +77,7 @@ flag themselves, so Tier 2 still contains the host stage there.
 | Feature Map driver (`scripts/drive.py`, `scripts/drive`) | Documentation checks, `tests/test_drive_feature_entries.py`, and `tests/test_drive_preview_and_errors.py`, with architecture gates once. |
 | Documentation gate (`scripts/check_docs_links.py`) | Documentation checks and `tests/test_docs_links_check.py`, with architecture gates once. The tests cover the two citation checks (untracked paths, pinned dependency versions) and the retired-host check on a synthetic repository; the link, path and section checks stay covered by the gate itself. |
 | Python comment policy (`scripts/check_new_python_comments.py`) | Documentation checks and `tests/test_new_python_comments_check.py`, with architecture gates once. |
+| Commit hook (`.githooks/pre-commit`) | Documentation checks and `tests/test_new_python_comments_check.py`, with architecture gates once. |
 | Desktop journey driver (`scripts/verify-desktop-cua.py`) | Documentation checks, `tests/test_verification_plan.py`, `tests/test_verify_script.py`, and `tests/test_verify_desktop_cua_script.py`, with architecture gates once. Those tests cover the driver's card-identity and today-queue verdicts only; the ten-step journey still runs on Windows against the portable package, per [`DESKTOP_VERIFICATION.md`](DESKTOP_VERIFICATION.md). |
 | Worktree scripts (`scripts/worktree-*.sh`) | Documentation checks, `tests/test_worktree_audit.py`, and the planner and verifier regression tests, with architecture gates once. |
 | Dev-loop helpers (`scripts/task-brief.sh`, `scripts/pr-body.sh`, or `scripts/agent-handoff.sh`) | Documentation checks and `tests/test_dev_loop_scripts.py`, with architecture gates once. |
@@ -336,14 +337,23 @@ scenarios to the pull-request plan.
 
 ## Pre-commit lint gate
 
-`.githooks/pre-commit` blocks a commit that adds **new** import-order (I001)
-violations to a file that was clean at `HEAD`. Enable it once per clone:
+`.githooks/pre-commit` stops two classes of mistake at commit time instead of at
+`verify.sh`, after the work is already committed:
+
+- a new comment on an added line in `backend/app/**/*.py`, judged from the staged
+  index with `scripts/check_new_python_comments.py --staged` (the fix is a name, a
+  type, a test, or a docstring);
+- new import-order (I001) violations added to a file that was clean at `HEAD`.
+
+`scripts/worktree-install.sh` runs `git config core.hooksPath .githooks` for the
+whole clone, so every worktree created through `scripts/worktree-new.sh` has both
+checks active. A plain clone enables it once:
 
 ```bash
 git config core.hooksPath .githooks
 ```
 
-It is a ratchet, not a wall: a file that already carries I001 debt can still be
+The I001 check is a ratchet, not a wall: a file that already carries I001 debt can still be
 committed while carrying the same debt, so pre-existing violations never block
 unrelated work. New files are held to zero. The hook compares the staged blob
 for the proposed commit with the blob at `HEAD`; unstaged working-tree edits do not affect the result.

@@ -17,6 +17,14 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 POLICY_PREFIX = "backend/app/"
 HUNK_START = re.compile(r"^@@ .*?\+(\d+)(?:,(\d+))? @@")
+DIFF_SHAPE = (
+    "--unified=0",
+    "--no-color",
+    "--no-ext-diff",
+    "--no-textconv",
+    "--src-prefix=a/",
+    "--dst-prefix=b/",
+)
 
 
 def git(*args: str) -> str:
@@ -42,17 +50,19 @@ def changed_python_lines(base: str) -> dict[str, set[int]]:
     shape it might be handed.
     """
 
-    diff = git(
-        "diff",
-        "--unified=0",
-        "--no-color",
-        "--no-ext-diff",
-        "--no-textconv",
-        "--src-prefix=a/",
-        "--dst-prefix=b/",
-        base,
-        "--",
+    changed = parse_added_lines(git("diff", *DIFF_SHAPE, base, "--"))
+    untracked = git(
+        "ls-files", "--others", "--exclude-standard", "-z", "--", "*.py"
     )
+    for path in untracked.split("\0"):
+        if path.endswith(".py"):
+            source = ROOT / path
+            if source.is_file():
+                changed[path] = set(range(1, len(source.read_text(encoding="utf-8").splitlines()) + 1))
+    return _policy_lines(changed)
+
+
+def parse_added_lines(diff: str) -> dict[str, set[int]]:
     changed: dict[str, set[int]] = {}
     current: str | None = None
     line_numbers: set[int] = set()
@@ -66,15 +76,10 @@ def changed_python_lines(base: str) -> dict[str, set[int]]:
                 start = int(match.group(1))
                 count = int(match.group(2) or "1")
                 line_numbers.update(range(start, start + count))
+    return changed
 
-    untracked = git(
-        "ls-files", "--others", "--exclude-standard", "-z", "--", "*.py"
-    )
-    for path in untracked.split("\0"):
-        if path.endswith(".py"):
-            source = ROOT / path
-            if source.is_file():
-                changed[path] = set(range(1, len(source.read_text(encoding="utf-8").splitlines()) + 1))
+
+def _policy_lines(changed: dict[str, set[int]]) -> dict[str, set[int]]:
     return {
         path: lines
         for path, lines in changed.items()
@@ -82,10 +87,21 @@ def changed_python_lines(base: str) -> dict[str, set[int]]:
     }
 
 
-def added_comments(path: str, changed_lines: set[int]) -> list[tuple[int, str]]:
-    source_path = ROOT / path
-    with tokenize.open(source_path) as handle:
-        source = handle.read()
+def staged_python_lines() -> dict[str, set[int]]:
+    """Added lines in the index, which is the content the next commit stores."""
+    return _policy_lines(parse_added_lines(git("diff", "--cached", *DIFF_SHAPE, "--")))
+
+
+def staged_source(path: str) -> str:
+    return git("show", f":{path}")
+
+
+def added_comments(
+    path: str, changed_lines: set[int], source: str | None = None
+) -> list[tuple[int, str]]:
+    if source is None:
+        with tokenize.open(ROOT / path) as handle:
+            source = handle.read()
     comments: list[tuple[int, str]] = []
     for token in tokenize.tokenize(io.BytesIO(source.encode("utf-8")).readline):
         if token.type != tokenize.COMMENT or token.start[0] not in changed_lines:
@@ -103,14 +119,25 @@ def added_comments(path: str, changed_lines: set[int]) -> list[tuple[int, str]]:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--base", default="origin/main")
+    parser.add_argument(
+        "--staged",
+        action="store_true",
+        help="judge the staged index against HEAD instead of a base revision",
+    )
+    parser.add_argument("--quiet", action="store_true", help="print nothing when passing")
     args = parser.parse_args()
     try:
-        git("rev-parse", "--verify", args.base)
-        changed = changed_python_lines(args.base)
+        if args.staged:
+            changed = staged_python_lines()
+            staged = {path: staged_source(path) for path in changed}
+        else:
+            git("rev-parse", "--verify", args.base)
+            changed = changed_python_lines(args.base)
+            staged = {}
         violations = [
             (path, line, text)
             for path, lines in changed.items()
-            for line, text in added_comments(path, lines)
+            for line, text in added_comments(path, lines, staged.get(path))
         ]
     except (RuntimeError, OSError, tokenize.TokenError, IndentationError) as exc:
         print(f"Python comment policy: FAIL — {exc}", file=sys.stderr)
@@ -123,7 +150,8 @@ def main() -> int:
                 "Use a docstring for public API documentation."
             )
         return 1
-    print(f"Python comment policy: PASS — {len(changed)} changed Python files; no new comments")
+    if not args.quiet:
+        print(f"Python comment policy: PASS — {len(changed)} changed Python files; no new comments")
     return 0
 
 

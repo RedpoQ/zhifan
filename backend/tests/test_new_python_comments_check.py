@@ -18,6 +18,7 @@ import sys
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "check_new_python_comments.py"
+HOOK = Path(__file__).resolve().parents[2] / ".githooks" / "pre-commit"
 
 
 def _git(root: Path, *arguments: str) -> str:
@@ -43,10 +44,13 @@ def _repository(tmp_path: Path) -> Path:
 
 
 def _policy(
-    root: Path, *, extra_env: dict[str, str] | None = None
+    root: Path,
+    *,
+    extra_env: dict[str, str] | None = None,
+    arguments: tuple[str, ...] = ("--base", "HEAD"),
 ) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        [sys.executable, str(root / "scripts" / SCRIPT.name), "--base", "HEAD"],
+        [sys.executable, str(root / "scripts" / SCRIPT.name), *arguments],
         capture_output=True,
         text=True,
         check=False,
@@ -162,3 +166,81 @@ def test_comments_outside_backend_app_are_allowed(tmp_path: Path) -> None:
 
     assert result.returncode == 0, result.stdout + result.stderr
     assert "Python comment policy: PASS" in result.stdout
+
+
+def test_staged_mode_rejects_a_comment_the_next_commit_would_store(tmp_path: Path) -> None:
+    """The policy used to wait for verify.sh, after the work was committed.
+
+    Six commits between 2026-12-16 and 2026-12-17 removed added comments the
+    policy rejected (04970896, dcccd741, 0fbc9834, 5b3cf30b, c45eb227, 734ce4a9).
+    The hook has to judge the staged index, so the same mistake fails at commit.
+    """
+    root = _repository(tmp_path)
+    (root / "backend" / "app" / "sample.py").write_text(
+        "value = 1\n# 这是新注释\n", encoding="utf-8"
+    )
+    _git(root, "add", "-A")
+
+    result = _policy(root, arguments=("--staged",))
+
+    assert result.returncode == 1
+    assert "backend/app/sample.py:2" in result.stdout
+
+
+def test_staged_mode_ignores_unstaged_comments(tmp_path: Path) -> None:
+    root = _repository(tmp_path)
+    (root / "backend" / "app" / "sample.py").write_text(
+        "value = 1\n# 只看暂存区\n", encoding="utf-8"
+    )
+
+    result = _policy(root, arguments=("--staged",))
+
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def _hook_repository(tmp_path: Path) -> Path:
+    root = _repository(tmp_path)
+    (root / ".githooks").mkdir()
+    shutil.copy(HOOK, root / ".githooks" / "pre-commit")
+    (root / ".githooks" / "pre-commit").chmod(0o755)
+    _git(root, "config", "core.hooksPath", ".githooks")
+    return root
+
+
+def _commit_all(root: Path, message: str) -> subprocess.CompletedProcess[str]:
+    _git(root, "add", "-A")
+    return subprocess.run(
+        ["git", "-C", str(root), "commit", "-qm", message],
+        capture_output=True,
+        text=True,
+        check=False,
+        env={**os.environ, "SKIP_LINT": "0"},
+    )
+
+
+def test_pre_commit_hook_blocks_a_commit_that_adds_a_comment(tmp_path: Path) -> None:
+    root = _hook_repository(tmp_path)
+    before = _git(root, "rev-parse", "HEAD")
+    (root / "backend" / "app" / "sample.py").write_text(
+        "value = 1\n# 提交时就该被拦下\n", encoding="utf-8"
+    )
+
+    result = _commit_all(root, "add a comment")
+
+    assert result.returncode != 0
+    assert "backend/app/sample.py:2" in result.stdout + result.stderr
+    assert _git(root, "rev-parse", "HEAD") == before
+    assert _git(root, "log", "-1", "--pretty=%s").strip() != "add a comment"
+
+
+def test_pre_commit_hook_allows_a_commit_with_a_docstring(tmp_path: Path) -> None:
+    root = _hook_repository(tmp_path)
+    (root / "backend" / "app" / "sample.py").write_text(
+        'value = 1\n\n\ndef explain() -> str:\n    """说明。"""\n    return "x"\n',
+        encoding="utf-8",
+    )
+
+    result = _commit_all(root, "document the helper")
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert _git(root, "log", "-1", "--pretty=%s").strip() == "document the helper"

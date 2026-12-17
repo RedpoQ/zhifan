@@ -113,6 +113,7 @@ VALIDATION_TOOLS = (
         "scripts/check_new_python_comments.py",
         ("tests/test_new_python_comments_check.py",),
     ),
+    ValidationTool(".githooks/*", ("tests/test_new_python_comments_check.py",)),
 )
 # Changes to CI execution require a full run of the gate they affect.
 CI_GATE_FILES = {
