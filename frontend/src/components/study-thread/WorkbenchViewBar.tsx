@@ -83,7 +83,7 @@ export function WorkbenchViewBar({
               title={`${viewTitle(spec)}（${shortcut}）${status ? ` · ${status.text}` : ''}`}
               data-testid={`workbench-view-${spec.id}`}
               onClick={() => onSelect(spec.id)}
-              className={`relative z-10 inline-flex min-h-8 shrink-0 items-center whitespace-nowrap rounded-control px-2.5 text-xs transition-colors focus-visible:outline-2 focus-visible:outline-[var(--ring)] @[720px]:px-3 ${
+              className={`relative z-10 inline-flex min-h-8 shrink-0 items-center whitespace-nowrap rounded-control px-2 text-xs transition-colors focus-visible:outline-2 focus-visible:outline-[var(--ring)] @[720px]:px-3 ${
                 selected
                   ? `${ready ? 'bg-transparent' : 'bg-[var(--panel-bg)]'} font-medium text-[var(--ink)]`
                   : 'text-[var(--secondary)] hover:bg-[var(--state-hover)]'
@@ -92,7 +92,7 @@ export function WorkbenchViewBar({
               {statusDotClass ? (
                 <span
                   aria-hidden="true"
-                  className={`mr-1.5 size-1.5 shrink-0 rounded-full ${statusDotClass}`}
+                  className={`mr-1 size-1.5 shrink-0 rounded-full ${statusDotClass}`}
                 />
               ) : null}
               <span>{viewTitle(spec)}</span>
@@ -116,12 +116,14 @@ export function WorkbenchViewBar({
         type="button"
         variant="secondary"
         aria-haspopup="dialog"
+        aria-label="导图"
+        title="项目知识导图"
         onClick={onOpenMap}
         data-testid="workbench-view-map"
-        className="h-8 min-h-8 shrink-0 gap-1 whitespace-nowrap px-2.5 text-xs @[720px]:px-3"
+        className="h-8 min-h-8 shrink-0 gap-1 whitespace-nowrap px-2 text-xs @[720px]:px-3"
       >
         <Icon icon={GitBranch} className="size-3.5" iconClassName="size-3.5" />
-        导图
+        <span className="hidden @[520px]:inline">导图</span>
       </Button>
     </div>
   )

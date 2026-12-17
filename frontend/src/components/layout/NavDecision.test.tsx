@@ -136,7 +136,7 @@ describe('学习线程极简导航与会话记忆', () => {
     ['/upload', '/materials', '/'],
     ['/notes', '/notes', '/'],
     ['/analysis/doc-1', '/materials', '/'],
-    ['/threads/thread-1', '/', '/'],
+    ['/threads/thread-1', null, '/'],
   ] as const)('在 %s 点击主入口回到 %s', (initialPath, initialActiveHref, expected) => {
     renderShell(initialPath)
     expect(activeSidebarHref()).toBe(initialActiveHref)

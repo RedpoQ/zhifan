@@ -3,7 +3,9 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   ArrowLeft,
   ArrowRight,
+  Check,
   CheckCircle2,
+  ChevronDown,
   HelpCircle,
   Lightbulb,
   NotebookPen,
@@ -119,7 +121,86 @@ const LEARNING_RECORD_LABELS: Record<string, string> = {
   open_question: '待解决问题',
   correction: '修正',
   next_action: '下一步',
-  challenge_result: '挑战结果',
+  challenge_result: '已作答',
+}
+
+function formatCheckpointTime(iso: string): string {
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return iso
+  const now = new Date()
+  const hh = String(date.getHours()).padStart(2, '0')
+  const mm = String(date.getMinutes()).padStart(2, '0')
+  const sameDay =
+    date.getFullYear() === now.getFullYear() &&
+    date.getMonth() === now.getMonth() &&
+    date.getDate() === now.getDate()
+  if (sameDay) return `今天 ${hh}:${mm}`
+  const month = String(date.getMonth() + 1).padStart(2, '0')
+  const day = String(date.getDate()).padStart(2, '0')
+  return `${month}-${day} ${hh}:${mm}`
+}
+
+function summarizeCheckpoint(
+  checkpoint: StudyThreadCheckpoint,
+  pack: PracticePack | null,
+  results: Record<string, SubmitPracticePackItemResult>,
+): {
+  statusLabel: string
+  statusTone: 'correct' | 'wrong' | 'neutral'
+  summary: string
+  timeText: string
+} {
+  const matchedItem = pack?.items.find(
+    (entry) =>
+      (checkpoint.promptId &&
+        (entry.questionId === checkpoint.promptId || entry.itemId === checkpoint.promptId)) ||
+      (checkpoint.learnerQuote &&
+        (results[entry.itemId]?.selectedLabel === checkpoint.learnerQuote ||
+          results[entry.itemId]?.answerText === checkpoint.learnerQuote)),
+  )
+  const matchedResult = matchedItem ? results[matchedItem.itemId] : undefined
+
+  let statusLabel = LEARNING_RECORD_LABELS[checkpoint.entryKind] ?? checkpoint.entryKind
+  let statusTone: 'correct' | 'wrong' | 'neutral' = 'neutral'
+  if (matchedResult) {
+    if (matchedResult.result === 'correct') {
+      statusLabel = '答对'
+      statusTone = 'correct'
+    } else if (matchedResult.result === 'wrong') {
+      statusLabel = '待补'
+      statusTone = 'wrong'
+    } else {
+      statusLabel = '已作答'
+      statusTone = 'neutral'
+    }
+  } else if (checkpoint.entryKind === 'challenge_result') {
+    const raw = checkpoint.checkpointSummary ?? ''
+    if (raw.includes('通过') || raw.includes('答对') || raw.includes('正确')) {
+      statusLabel = '答对'
+      statusTone = 'correct'
+    } else if (raw.includes('错') || raw.includes('未通过') || raw.includes('待补')) {
+      statusLabel = '待补'
+      statusTone = 'wrong'
+    } else {
+      statusLabel = '已作答'
+      statusTone = 'neutral'
+    }
+  }
+
+  const summary =
+    matchedItem?.prompt ||
+    checkpoint.checkpointSummary ||
+    checkpoint.learnerQuote ||
+    checkpoint.evidenceQuote ||
+    checkpoint.nextAction ||
+    '已保存记录'
+
+  return {
+    statusLabel,
+    statusTone,
+    summary,
+    timeText: formatCheckpointTime(checkpoint.createdAt),
+  }
 }
 
 /**
@@ -180,13 +261,17 @@ export function ThreadPracticePackPane({
     packKey: null,
     shown: false,
   })
+  const [activeView, setActiveView] = useState<{ packKey: string | null; itemId: string | null }>({
+    packKey: null,
+    itemId: null,
+  })
   const [submittingItemId, setSubmittingItemId] = useState<string | null>(null)
   // 多选的勾选与简答的草稿是本地 UI 状态：提交前它们不属于任何已存事实，
   // 提交后判定以服务端回执为准。
   const [pickedKeys, setPickedKeys] = useState<Record<string, string[]>>({})
   const [answerTexts, setAnswerTexts] = useState<Record<string, string>>({})
-  // 聚焦只是把视点和键盘焦点移到目标题，不改动任何已保存的作答。
-  const itemElements = useRef(new Map<string, HTMLLIElement>())
+  // 单题聚焦容器：切换题号时把键盘焦点移入当前题卡，不改动任何已保存的作答。
+  const activeItemRef = useRef<HTMLLIElement | null>(null)
   const packKey = practicePackKey(pack)
   const hintShown = hintView.packKey === packKey && hintView.shown
   const resultShowsHint = Object.values(results).some((result) =>
@@ -196,20 +281,13 @@ export function ThreadPracticePackPane({
     pane.hintExposedPackKey === packKey || resultShowsHint
   )
 
-  const registerItemElement = useCallback(
-    (itemId: string, element: HTMLLIElement | null) => {
-      if (element) itemElements.current.set(itemId, element)
-      else itemElements.current.delete(itemId)
-    },
-    [],
-  )
-
   function handleFocusItem(itemId: string) {
-    const element = itemElements.current.get(itemId)
+    setActiveView({ packKey, itemId })
+    const element = activeItemRef.current
     if (!element) return
     element.focus({ preventScroll: true })
     if (typeof element.scrollIntoView === 'function') {
-      element.scrollIntoView({ block: 'center' })
+      element.scrollIntoView({ block: 'nearest' })
     }
   }
 
@@ -269,7 +347,9 @@ export function ThreadPracticePackPane({
             : {},
         )
         paneContentStore.resolvePracticeGeneration(threadId, res.pack)
-        setHintView({ packKey: practicePackKey(res.pack), shown: false })
+        const nextPackKey = practicePackKey(res.pack)
+        setHintView({ packKey: nextPackKey, shown: false })
+        setActiveView({ packKey: nextPackKey, itemId: res.pack?.items[0]?.itemId ?? null })
       } catch (reason: unknown) {
         // 失败保留上一组题；重试按钮再发起一次同样的出题。
         paneContentStore.failPractice(threadId, reason, 'generate')
@@ -284,6 +364,7 @@ export function ThreadPracticePackPane({
     if (submittingItemId || results[item.itemId]) return
     const intent = JSON.stringify([threadId, packKey, item.itemId, answer, hintUsed])
     return operations.run('practice-answer', intent, async (idempotencyKey) => {
+      setActiveView({ packKey, itemId: item.itemId })
       setSubmittingItemId(item.itemId)
       paneContentStore.clearPracticeSubmissionFailure(threadId)
       try {
@@ -421,94 +502,16 @@ export function ThreadPracticePackPane({
             const totalItems = pack.items.length
             const answeredCount = pack.items.filter((entry) => Boolean(results[entry.itemId])).length
             const percent = totalItems > 0 ? Math.round((answeredCount / totalItems) * 100) : 0
-            return (
-              <div
-                data-testid="practice-progress-bar"
-                className="space-y-2 rounded-control border border-[var(--border-soft)] bg-[var(--surface)] px-3 py-2.5"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <span className="font-medium text-[var(--ink)] tabular-nums">
-                    进度：{answeredCount} / {totalItems} 题已作答
-                  </span>
-                  <div
-                    role="progressbar"
-                    aria-label="本组练习完成进度"
-                    aria-valuemin={0}
-                    aria-valuemax={totalItems}
-                    aria-valuenow={answeredCount}
-                    className="h-1.5 w-28 overflow-hidden rounded-full bg-[var(--surface-soft)]"
-                  >
-                    <div
-                      className="h-full bg-[var(--primary)]"
-                      style={{ width: `${percent}%` }}
-                    />
-                  </div>
-                </div>
-                <nav aria-label="题号导航" className="flex flex-wrap gap-1.5">
-                  {pack.items.map((entry, navIndex) => {
-                    const entryVerdict = results[entry.itemId]
-                    const entryCorrect = entryVerdict?.result === 'correct'
-                    const entryPendingJudgement =
-                      Boolean(entryVerdict) &&
-                      (entryVerdict?.judged === false ||
-                        (entryVerdict?.result !== 'correct' && entryVerdict?.result !== 'wrong'))
-                    const statusText = !entryVerdict
-                      ? '未作答'
-                      : entryCorrect
-                        ? '回答正确'
-                        : entryPendingJudgement
-                          ? '待判断'
-                          : '需复盘'
-                    const chipClass = !entryVerdict
-                      ? 'border-[var(--border)] bg-[var(--panel-bg)] text-[var(--secondary)] hover:bg-[var(--state-hover)]'
-                      : entryCorrect
-                        ? 'border-[var(--success-border)] bg-[var(--success-bg)] text-[var(--success-text)]'
-                        : entryPendingJudgement
-                          ? 'border-[var(--border)] bg-[var(--surface-soft)] text-[var(--ink)]'
-                          : 'border-[var(--warning-border)] bg-[var(--warning-bg)] text-[var(--warning-text)]'
-                    return (
-                      <button
-                        key={entry.itemId}
-                        type="button"
-                        aria-label={`跳到第 ${navIndex + 1} 题（${statusText}）`}
-                        onClick={() => handleFocusItem(entry.itemId)}
-                        className={`inline-flex min-h-7 items-center gap-1 rounded-control border px-2 text-xs font-medium tabular-nums transition-colors focus-visible:outline-2 focus-visible:outline-[var(--ring)] ${chipClass}`}
-                      >
-                        <span>{navIndex + 1}</span>
-                        {entryVerdict && (
-                          <Icon
-                            icon={
-                              entryCorrect
-                                ? CheckCircle2
-                                : entryPendingJudgement
-                                  ? NotebookPen
-                                  : XCircle
-                            }
-                            className="size-3.5"
-                            iconClassName="size-3.5"
-                          />
-                        )}
-                      </button>
-                    )
-                  })}
-                </nav>
-              </div>
-            )
-          })()}
-          {generating && (
-            <p
-              role="status"
-              data-testid="practice-regenerating"
-              className="border-l-2 border-[var(--primary)] bg-[var(--surface)] px-3 py-2 text-xs leading-relaxed text-[var(--secondary)]"
-            >
-              正在生成新的题组，当前题目保留到新题组返回。
-            </p>
-          )}
-          <ol className="divide-y divide-[var(--border-soft)]">
-          {pack.items.map((item, idx) => {
-            const verdict = results[item.itemId]
+            const activeItem =
+              (activeView.packKey === packKey && activeView.itemId
+                ? pack.items.find((entry) => entry.itemId === activeView.itemId)
+                : undefined) ??
+              pack.items.find((entry) => !results[entry.itemId]) ??
+              pack.items[0]
+            const activeIdx = pack.items.findIndex((entry) => entry.itemId === activeItem.itemId)
+            const verdict = results[activeItem.itemId]
             // null = 已存题包里出现了本界面不支持的 kind，下面给显式说明而不是空卡。
-            const kindLabel = kindLabelOf(item.kind)
+            const kindLabel = kindLabelOf(activeItem.kind)
             const isCorrect = verdict?.result === 'correct'
             // 简答题：服务端只存档、不比较（回执 `judged: false`），不能显示成判错。
             const isUnjudged = verdict?.judged === false
@@ -522,332 +525,506 @@ export function ThreadPracticePackPane({
             const showCoachReview =
               typeof effectiveRevision === 'number' &&
               Boolean(verdict && (verdict.wrongOrHint || verdict.result === 'wrong' || isPendingJudgement))
-            const isSubmitting = submittingItemId === item.itemId
-            const nextItem = verdict ? findNextUnansweredItem(pack.items, results, idx) : null
+            const isSubmitting = submittingItemId === activeItem.itemId
+            const nextItem = verdict ? findNextUnansweredItem(pack.items, results, activeIdx) : null
             return (
-              <li
-                key={item.itemId}
-                ref={(element) => registerItemElement(item.itemId, element)}
-                tabIndex={-1}
-                className="space-y-3 py-4 first:pt-0 last:pb-0 focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <p className="text-sm font-medium text-[var(--ink)]">
-                    <span className="mr-2 text-xs font-semibold tabular-nums text-[var(--primary)]">
-                      {idx + 1}.
+              <>
+                <div
+                  data-testid="practice-progress-bar"
+                  className="space-y-2 rounded-control border border-[var(--border-soft)] bg-[var(--surface)] px-3 py-2"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="font-medium text-[var(--ink)] tabular-nums">
+                      进度：{answeredCount} / {totalItems} 题已作答
                     </span>
-                    {item.prompt}
-                  </p>
-                  <span className="shrink-0 whitespace-nowrap rounded-control bg-[var(--surface-soft)] px-2 py-1 text-xs text-[var(--secondary)]">
-                    {kindLabel ?? '未知题型'}
-                  </span>
-                </div>
-
-                {kindLabel === null ? (
-                  <p
-                    data-testid="practice-unsupported-kind"
-                    className="border-l-2 border-[var(--warning-border)] bg-[var(--warning-bg)] px-3 py-2 text-xs leading-relaxed text-[var(--warning-text)]"
-                  >
-                    这道题的题型（{item.kind}）还不在界面支持范围内，所以没有作答控件。本组其它题目照常作答，也可以换一组练习。
-                  </p>
-                ) : item.kind === 'short_answer' ? (
-                  <div className="space-y-2">
-                    <textarea
-                      aria-label={`第 ${idx + 1} 题作答`}
-                      data-testid={`practice-answer-text-${item.itemId}`}
-                      value={verdict?.answerText ?? answerTexts[item.itemId] ?? ''}
-                      readOnly={Boolean(verdict)}
-                      placeholder="用自己的话写出关键要点…"
-                      onKeyDown={(event) => {
-                        if (
-                          !verdict &&
-                          !isSubmitting &&
-                          event.key === 'Enter' &&
-                          (event.ctrlKey || event.metaKey) &&
-                          !event.nativeEvent.isComposing
-                        ) {
-                          const trimmed = (answerTexts[item.itemId] ?? '').trim()
-                          if (trimmed.length > 0) {
-                            event.preventDefault()
-                            void handleSubmitAnswer(item, { text: trimmed })
-                          }
-                        }
-                      }}
-                      onChange={(event) =>
-                        setAnswerTexts((current) => ({
-                          ...current,
-                          [item.itemId]: event.target.value,
-                        }))
-                      }
-                      rows={4}
-                      className="w-full rounded-control border border-[var(--field-border)] bg-[var(--surface)] px-3 py-2 text-sm text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
-                    />
-                    {!verdict && (
-                      <div className="flex flex-wrap items-center gap-2.5">
-                        <Button
-                          type="button"
-                          variant="secondary"
-                          className="h-8 min-h-0 shrink-0 whitespace-nowrap px-3 text-xs"
-                          disabled={
-                            isSubmitting ||
-                            (answerTexts[item.itemId] ?? '').trim().length === 0
-                          }
-                          onClick={() =>
-                            void handleSubmitAnswer(item, {
-                              text: (answerTexts[item.itemId] ?? '').trim(),
-                            })
-                          }
-                        >
-                          {isSubmitting ? '正在保存…' : '提交作答'}
-                        </Button>
-                        <kbd className="text-xs text-[var(--muted)]">{formatPlatformShortcut('Enter')}</kbd>
-                      </div>
-                    )}
-                  </div>
-                ) : (
-                  <>
-                    <div className="grid gap-2 sm:grid-cols-2">
-                      {displayedOptions(item).map((opt) => {
-                        const chosen = verdict
-                          ? selectedKeysOf(verdict).includes(opt.key)
-                          : (pickedKeys[item.itemId] ?? []).includes(opt.key)
-                        const correctOpt = verdict
-                          ? correctKeysOf(verdict).includes(opt.key)
-                          : false
-                        let pillClass =
-                          'border-[var(--field-border)] bg-[var(--surface)] text-[var(--ink)] hover:bg-[var(--state-hover)]'
-                        if (verdict) {
-                          if (correctOpt) {
-                            pillClass =
-                              'border-[var(--success-border)] bg-[var(--success-bg)] font-semibold text-[var(--success-text)]'
-                          } else if (verdict.result !== 'correct' && chosen) {
-                            pillClass =
-                              'border-[var(--error-border)] bg-[var(--error-bg)] text-[var(--error-text)]'
-                          } else {
-                            pillClass =
-                              'border-[var(--border)] bg-[var(--panel-bg)] text-[var(--secondary)] opacity-75'
-                          }
-                        } else if (chosen) {
-                          pillClass =
-                            'border-[var(--primary)] bg-[var(--surface-soft)] text-[var(--ink)]'
-                        }
-                        return (
-                          <button
-                            key={opt.key}
-                            type="button"
-                            aria-pressed={item.kind === 'multiple_choice' ? chosen : undefined}
-                            disabled={Boolean(verdict) || isSubmitting}
-                            onClick={() =>
-                              item.kind === 'multiple_choice'
-                                ? togglePick(item.itemId, opt.key)
-                                : void handleSubmitAnswer(item, {
-                                    selectedKeys: [opt.key],
-                                  })
-                            }
-                            className={`flex min-h-10 items-center justify-between gap-2 rounded-control border px-3 py-2 text-left text-sm transition-colors focus-visible:outline-2 focus-visible:outline-[var(--ring)] ${pillClass}`}
-                          >
-                            <span>
-                              {item.kind !== 'true_false' && (
-                                <span className="mr-2 font-semibold">{opt.letter}.</span>
-                              )}
-                              {opt.label}
-                            </span>
-                            {verdict && correctOpt && (
-                              <span
-                                aria-hidden="true"
-                                className="inline-flex shrink-0 items-center gap-1 text-xs font-medium"
-                              >
-                                <Icon icon={CheckCircle2} className="size-3.5" iconClassName="size-3.5" />
-                                正确
-                              </span>
-                            )}
-                            {verdict && !correctOpt && chosen && (
-                              <span
-                                aria-hidden="true"
-                                className="inline-flex shrink-0 items-center gap-1 text-xs font-medium"
-                              >
-                                <Icon icon={XCircle} className="size-3.5" iconClassName="size-3.5" />
-                                已选
-                              </span>
-                            )}
-                          </button>
-                        )
-                      })}
-                    </div>
-                    {item.kind === 'multiple_choice' && !verdict && (
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        className="h-8 min-h-0 shrink-0 whitespace-nowrap px-3 text-xs"
-                        disabled={
-                          isSubmitting || (pickedKeys[item.itemId] ?? []).length === 0
-                        }
-                        onClick={() =>
-                          void handleSubmitAnswer(item, {
-                            selectedKeys: pickedKeys[item.itemId] ?? [],
-                          })
-                        }
-                      >
-                        {isSubmitting ? '正在提交…' : '提交答案'}
-                      </Button>
-                    )}
-                  </>
-                )}
-
-                {verdict && (
-                  <div
-                    data-testid="practice-verdict-banner"
-                    data-tone={verdictTone}
-                    className={`space-y-2 border-l-2 p-3 text-xs ${
-                      isCorrect
-                        ? 'border-[var(--success-border)] bg-[var(--success-bg)] text-[var(--success-text)]'
-                        : isPendingJudgement
-                          ? 'border-[var(--border)] bg-[var(--surface-soft)] text-[var(--ink)]'
-                          : 'border-[var(--warning-border)] bg-[var(--warning-bg)] text-[var(--warning-text)]'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="inline-flex items-center gap-1 font-semibold">
-                        <Icon icon={verdictGlyph} className="h-5 w-5" />
-                        {isCorrect
-                          ? '回答正确'
-                          : isUnjudged
-                            ? '参考要点'
-                            : isPendingJudgement
-                              ? '已记录作答'
-                              : `参考答案：${verdict.correctLabel}`}
-                        {isPendingJudgement ? (
-                          <span
-                            data-testid="practice-feedback-pending-judgement"
-                            className="ml-1 rounded-control border border-[var(--border)] bg-[var(--panel-bg)] px-2 py-0.5 text-xs font-medium text-[var(--ink)]"
-                          >
-                            {isUnjudged ? '未自动判定' : '待判断'}
-                          </span>
-                        ) : null}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onAppendToNote(
-                            `【练习复盘】${item.prompt}\n要点：${verdict.noteTakeaway || verdict.correctExplanation}`,
-                          )
-                        }
-                        className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-control px-2 py-1 text-xs font-medium text-[var(--ink)] hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
-                      >
-                        <Icon icon={StickyNote} className="h-5 w-5" />
-                        记入笔记
-                      </button>
-                    </div>
-                    <p className="leading-relaxed">{verdict.correctExplanation}</p>
-                    {isUnjudged && (
-                      <p data-testid="practice-not-judged" className="leading-relaxed">
-                        这道题只保存你的作答，没有自动判定；对照参考要点自己确认。
-                      </p>
-                    )}
-                    {verdict.wrongOrHint && (
-                      <p data-testid="practice-review-receipt" className="leading-relaxed">
-                        {verdict.review?.scheduled
-                          ? '已按服务端回执排入下次复查。'
-                          : '本次没有复查排期回执。'}
-                      </p>
-                    )}
-                    {verdict.wrongOrHint && (
-                      <div className="flex flex-wrap items-center gap-2">
-                        {onOpenExplainer && (
-                          <button
-                            type="button"
-                            data-testid="practice-back-to-model"
-                            onClick={onOpenExplainer}
-                            className="inline-flex items-center gap-1 whitespace-nowrap rounded-control px-2 py-1 text-xs font-medium text-[var(--ink)] hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
-                          >
-                            <Icon icon={ArrowLeft} className="h-5 w-5" />
-                            回到 1. 讲解
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          data-testid="practice-ask-coach"
-                          onClick={() => {
-                            agentSession.setDraft(
-                              `这道题我卡住了：「${item.prompt}」。${
-                                isPendingJudgement
-                                  ? '请帮我看看我的作答思路哪里需要补充。'
-                                  : `参考答案是「${verdict.correctLabel}」，请帮我点破可能的直觉盲区。`
-                              }`,
-                            )
-                            openAgentAndFocus()
-                          }}
-                          className="inline-flex items-center gap-1 whitespace-nowrap rounded-control px-2 py-1 text-xs font-medium text-[var(--primary)] hover:bg-[var(--brand-blue-soft)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
-                        >
-                          <Icon icon={Cpu} className="h-4 w-4" />
-                          让教练点破盲区
-                        </button>
-                      </div>
-                    )}
-                    {showCoachReview && typeof effectiveRevision === 'number' && (
-                      <CoachReviewAction
-                        threadId={threadId}
-                        threadRevision={effectiveRevision}
-                        submissionRef={{ kind: 'practice_pack_item', itemId: item.itemId }}
-                        pendingJudgement={isPendingJudgement}
-                        onRefreshThread={effectiveRefresh}
+                    <div
+                      role="progressbar"
+                      aria-label="本组练习完成进度"
+                      aria-valuemin={0}
+                      aria-valuemax={totalItems}
+                      aria-valuenow={answeredCount}
+                      className="h-2 w-28 overflow-hidden rounded-full bg-[var(--surface-soft)]"
+                    >
+                      <div
+                        className="h-full bg-[var(--primary)]"
+                        style={{ width: `${percent}%` }}
                       />
+                    </div>
+                  </div>
+                  <nav aria-label="题号导航" className="flex flex-wrap gap-2">
+                    {pack.items.map((entry, navIndex) => {
+                      const entryVerdict = results[entry.itemId]
+                      const isCurrent = entry.itemId === activeItem.itemId
+                      const entryCorrect = entryVerdict?.result === 'correct'
+                      const entryPendingJudgement =
+                        Boolean(entryVerdict) &&
+                        (entryVerdict?.judged === false ||
+                          (entryVerdict?.result !== 'correct' && entryVerdict?.result !== 'wrong'))
+                      const statusText = !entryVerdict
+                        ? '未作答'
+                        : entryCorrect
+                          ? '回答正确'
+                          : entryPendingJudgement
+                            ? '待判断'
+                            : '需复盘'
+                      const chipClass = !entryVerdict
+                        ? isCurrent
+                          ? 'border-[var(--primary)] bg-[var(--brand-blue-soft)] text-[var(--primary)]'
+                          : 'border-[var(--border)] bg-[var(--panel-bg)] text-[var(--secondary)] hover:bg-[var(--state-hover)]'
+                        : entryCorrect
+                          ? 'border-[var(--success-border)] bg-[var(--success-bg)] text-[var(--success-text)]'
+                          : entryPendingJudgement
+                            ? 'border-[var(--border)] bg-[var(--surface-soft)] text-[var(--ink)]'
+                            : 'border-[var(--warning-border)] bg-[var(--warning-bg)] text-[var(--warning-text)]'
+                      return (
+                        <button
+                          key={entry.itemId}
+                          type="button"
+                          aria-current={isCurrent ? 'step' : undefined}
+                          aria-label={`跳到第 ${navIndex + 1} 题（${statusText}）`}
+                          onClick={() => handleFocusItem(entry.itemId)}
+                          className={`inline-flex min-h-7 items-center gap-1 rounded-control border px-2 text-xs font-medium tabular-nums transition-colors focus-visible:outline-2 focus-visible:outline-[var(--ring)] ${chipClass} ${isCurrent ? 'ring-2 ring-[var(--ring)]' : ''}`}
+                        >
+                          <span>{navIndex + 1}</span>
+                          {entryVerdict && (
+                            <Icon
+                              icon={
+                                entryCorrect
+                                  ? CheckCircle2
+                                  : entryPendingJudgement
+                                    ? NotebookPen
+                                    : XCircle
+                              }
+                              className="size-3.5"
+                              iconClassName="size-3.5"
+                            />
+                          )}
+                        </button>
+                      )
+                    })}
+                  </nav>
+                </div>
+                {generating && (
+                  <p
+                    role="status"
+                    data-testid="practice-regenerating"
+                    className="border-l-2 border-[var(--primary)] bg-[var(--surface)] px-3 py-2 text-xs leading-relaxed text-[var(--secondary)]"
+                  >
+                    正在生成新的题组，当前题目保留到新题组返回。
+                  </p>
+                )}
+                <ol className="list-none">
+                  <li
+                    ref={activeItemRef}
+                    tabIndex={-1}
+                    data-testid="practice-active-item"
+                    className="space-y-3 rounded-card border border-[var(--border-soft)] bg-[var(--paper)] p-4 focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <p className="text-sm font-medium leading-relaxed text-[var(--ink)]">
+                        <span className="mr-2 text-xs font-semibold tabular-nums text-[var(--primary)]">
+                          {activeIdx + 1}.
+                        </span>
+                        {activeItem.prompt}
+                        {activeItem.kind === 'multiple_choice' && (
+                          <span className="ml-1 text-xs font-normal text-[var(--secondary)]">
+                            （可多选）
+                          </span>
+                        )}
+                      </p>
+                      {kindLabel === null && (
+                        <span className="shrink-0 whitespace-nowrap rounded-control bg-[var(--surface-soft)] px-2 py-1 text-xs text-[var(--secondary)]">
+                          未知题型
+                        </span>
+                      )}
+                    </div>
+
+                    {kindLabel === null ? (
+                      <p
+                        data-testid="practice-unsupported-kind"
+                        className="border-l-2 border-[var(--warning-border)] bg-[var(--warning-bg)] px-3 py-2 text-xs leading-relaxed text-[var(--warning-text)]"
+                      >
+                        这道题的题型（{activeItem.kind}）还不在界面支持范围内，所以没有作答控件。本组其它题目照常作答，也可以换一组练习。
+                      </p>
+                    ) : activeItem.kind === 'short_answer' ? (
+                      <div className="space-y-2">
+                        <textarea
+                          aria-label={`第 ${activeIdx + 1} 题作答`}
+                          data-testid={`practice-answer-text-${activeItem.itemId}`}
+                          value={verdict?.answerText ?? answerTexts[activeItem.itemId] ?? ''}
+                          readOnly={Boolean(verdict)}
+                          placeholder="用自己的话写出关键要点…"
+                          onKeyDown={(event) => {
+                            if (
+                              !verdict &&
+                              !isSubmitting &&
+                              event.key === 'Enter' &&
+                              (event.ctrlKey || event.metaKey) &&
+                              !event.nativeEvent.isComposing
+                            ) {
+                              const trimmed = (answerTexts[activeItem.itemId] ?? '').trim()
+                              if (trimmed.length > 0) {
+                                event.preventDefault()
+                                void handleSubmitAnswer(activeItem, { text: trimmed })
+                              }
+                            }
+                          }}
+                          onChange={(event) =>
+                            setAnswerTexts((current) => ({
+                              ...current,
+                              [activeItem.itemId]: event.target.value,
+                            }))
+                          }
+                          rows={4}
+                          className="w-full rounded-control border border-[var(--field-border)] bg-[var(--surface)] px-3 py-2 text-sm text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+                        />
+                        {!verdict && (
+                          <div className="flex flex-wrap items-center gap-2">
+                            <Button
+                              type="button"
+                              variant="secondary"
+                              className="h-8 min-h-0 shrink-0 whitespace-nowrap px-3 text-xs"
+                              disabled={
+                                isSubmitting ||
+                                (answerTexts[activeItem.itemId] ?? '').trim().length === 0
+                              }
+                              onClick={() =>
+                                void handleSubmitAnswer(activeItem, {
+                                  text: (answerTexts[activeItem.itemId] ?? '').trim(),
+                                })
+                              }
+                            >
+                              {isSubmitting ? '正在提交…' : '提交答案'}
+                            </Button>
+                            <kbd className="text-xs text-[var(--muted)]">{formatPlatformShortcut('Enter')}</kbd>
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      <>
+                        <div className="grid gap-2 sm:grid-cols-2">
+                          {displayedOptions(activeItem).map((opt) => {
+                            const chosen = verdict
+                              ? selectedKeysOf(verdict).includes(opt.key)
+                              : (pickedKeys[activeItem.itemId] ?? []).includes(opt.key)
+                            const correctOpt = verdict
+                              ? correctKeysOf(verdict).includes(opt.key)
+                              : false
+                            let pillClass =
+                              'border-[var(--field-border)] bg-[var(--surface)] text-[var(--ink)] hover:bg-[var(--state-hover)]'
+                            if (verdict) {
+                              if (correctOpt) {
+                                pillClass =
+                                  'border-[var(--success-border)] bg-[var(--success-bg)] font-semibold text-[var(--success-text)]'
+                              } else if (verdict.result !== 'correct' && chosen) {
+                                pillClass =
+                                  'border-[var(--error-border)] bg-[var(--error-bg)] text-[var(--error-text)]'
+                              } else {
+                                pillClass =
+                                  'border-[var(--border)] bg-[var(--panel-bg)] text-[var(--secondary)] opacity-75'
+                              }
+                            } else if (chosen) {
+                              pillClass =
+                                'border-[var(--primary)] bg-[var(--surface-soft)] text-[var(--ink)]'
+                            }
+                            const checkboxClass = verdict
+                              ? correctOpt
+                                ? 'border-[var(--success-border)] bg-[var(--success-text)] text-[var(--on-primary)]'
+                                : chosen
+                                  ? 'border-[var(--error-border)] bg-[var(--error-text)] text-[var(--on-primary)]'
+                                  : 'border-[var(--border)] bg-[var(--panel-bg)]'
+                              : chosen
+                                ? 'border-[var(--primary)] bg-[var(--primary)] text-[var(--on-primary)]'
+                                : 'border-[var(--field-border)] bg-[var(--paper)]'
+                            return (
+                              <button
+                                key={opt.key}
+                                type="button"
+                                aria-pressed={activeItem.kind === 'multiple_choice' ? chosen : undefined}
+                                disabled={Boolean(verdict) || isSubmitting}
+                                onClick={() =>
+                                  activeItem.kind === 'multiple_choice'
+                                    ? togglePick(activeItem.itemId, opt.key)
+                                    : void handleSubmitAnswer(activeItem, {
+                                        selectedKeys: [opt.key],
+                                      })
+                                }
+                                className={`flex min-h-10 items-center justify-between gap-2 rounded-control border px-3 py-2 text-left text-sm transition-colors focus-visible:outline-2 focus-visible:outline-[var(--ring)] ${pillClass}`}
+                              >
+                                <span className="inline-flex items-center gap-2">
+                                  {activeItem.kind === 'multiple_choice' && (
+                                    <span
+                                      aria-hidden="true"
+                                      data-testid={`mc-checkbox-${opt.key}`}
+                                      className={`inline-flex size-4 shrink-0 items-center justify-center rounded-sm border transition-colors ${checkboxClass}`}
+                                    >
+                                      {(chosen || (verdict && correctOpt)) && (
+                                        <Check className="size-3" strokeWidth={2.5} />
+                                      )}
+                                    </span>
+                                  )}
+                                  <span>
+                                    {activeItem.kind !== 'true_false' && (
+                                      <span className="mr-2 font-semibold">{opt.letter}.</span>
+                                    )}
+                                    {opt.label}
+                                  </span>
+                                </span>
+                                {verdict && correctOpt && (
+                                  <span
+                                    aria-hidden="true"
+                                    className="inline-flex shrink-0 items-center gap-1 text-xs font-medium"
+                                  >
+                                    <Icon icon={CheckCircle2} className="size-3.5" iconClassName="size-3.5" />
+                                    正确
+                                  </span>
+                                )}
+                                {verdict && !correctOpt && chosen && (
+                                  <span
+                                    aria-hidden="true"
+                                    className="inline-flex shrink-0 items-center gap-1 text-xs font-medium"
+                                  >
+                                    <Icon icon={XCircle} className="size-3.5" iconClassName="size-3.5" />
+                                    已选
+                                  </span>
+                                )}
+                              </button>
+                            )
+                          })}
+                        </div>
+                        {activeItem.kind === 'multiple_choice' && !verdict && (
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            className="h-8 min-h-0 shrink-0 whitespace-nowrap px-3 text-xs"
+                            disabled={
+                              isSubmitting || (pickedKeys[activeItem.itemId] ?? []).length === 0
+                            }
+                            onClick={() =>
+                              void handleSubmitAnswer(activeItem, {
+                                selectedKeys: pickedKeys[activeItem.itemId] ?? [],
+                              })
+                            }
+                          >
+                            {isSubmitting ? '正在提交…' : '提交答案'}
+                          </Button>
+                        )}
+                      </>
                     )}
-                    {verdict.wrongOrHint && (
-                      <div data-testid="practice-next-step" className="space-y-2">
-                        <p className="leading-relaxed">
-                          {verdictHintStatusText(verdict)}
-                          {hintUsed
-                            ? '本组已展示提示，可以换一组再试。'
-                            : nextItem
-                              ? '上面的解释可以对照着看。本组还有题目没作答，接着判断。'
-                              : '本组题目已全部作答。换一组练习继续。'}
-                        </p>
-                        {!hintUsed && nextItem ? (
+
+                    {verdict && (
+                      <div
+                        data-testid="practice-verdict-banner"
+                        data-tone={verdictTone}
+                        className={`space-y-2 border-l-2 p-3 text-xs ${
+                          isCorrect
+                            ? 'border-[var(--success-border)] bg-[var(--success-bg)] text-[var(--success-text)]'
+                            : isPendingJudgement
+                              ? 'border-[var(--border)] bg-[var(--surface-soft)] text-[var(--ink)]'
+                              : 'border-[var(--warning-border)] bg-[var(--warning-bg)] text-[var(--warning-text)]'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1 font-semibold">
+                            <Icon icon={verdictGlyph} className="h-5 w-5" />
+                            {isCorrect
+                              ? '回答正确'
+                              : isUnjudged
+                                ? '参考要点'
+                                : isPendingJudgement
+                                  ? '已记录作答'
+                                  : `参考答案：${verdict.correctLabel}`}
+                            {isPendingJudgement ? (
+                              <span
+                                data-testid="practice-feedback-pending-judgement"
+                                className="ml-1 rounded-control border border-[var(--border)] bg-[var(--panel-bg)] px-2 py-1 text-xs font-medium text-[var(--ink)]"
+                              >
+                                {isUnjudged ? '未自动判定' : '待判断'}
+                              </span>
+                            ) : null}
+                          </span>
                           <button
                             type="button"
-                            onClick={() => handleFocusItem(nextItem.itemId)}
-                            className="inline-flex items-center gap-1 whitespace-nowrap rounded-control px-2 py-1 text-xs font-medium text-[var(--ink)] hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+                            onClick={() =>
+                              onAppendToNote(
+                                `【练习复盘】${activeItem.prompt}\n要点：${verdict.noteTakeaway || verdict.correctExplanation}`,
+                              )
+                            }
+                            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-control px-2 py-1 text-xs font-medium text-[var(--ink)] hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
                           >
-                            <Icon icon={ArrowRight} className="h-5 w-5" />
-                            接着练下一题
+                            <Icon icon={StickyNote} className="h-5 w-5" />
+                            记入笔记
                           </button>
+                        </div>
+                        <p className="leading-relaxed">{verdict.correctExplanation}</p>
+                        {isUnjudged && (
+                          <p data-testid="practice-not-judged" className="leading-relaxed">
+                            这道题只保存你的作答，没有自动判定；对照参考要点自己确认。
+                          </p>
+                        )}
+                        {verdict.wrongOrHint && (
+                          <p data-testid="practice-review-receipt" className="leading-relaxed">
+                            {verdict.review?.scheduled
+                              ? '已按服务端回执排入下次复查。'
+                              : '本次没有复查排期回执。'}
+                          </p>
+                        )}
+                        {verdict.wrongOrHint && (
+                          <div className="flex flex-wrap items-center gap-2">
+                            {onOpenExplainer && (
+                              <button
+                                type="button"
+                                data-testid="practice-back-to-model"
+                                onClick={onOpenExplainer}
+                                className="inline-flex items-center gap-1 whitespace-nowrap rounded-control px-2 py-1 text-xs font-medium text-[var(--ink)] hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+                              >
+                                <Icon icon={ArrowLeft} className="h-5 w-5" />
+                                回到 1. 讲解
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              data-testid="practice-ask-coach"
+                              onClick={() => {
+                                agentSession.setDraft(
+                                  `这道题我卡住了：「${activeItem.prompt}」。${
+                                    isPendingJudgement
+                                      ? '请帮我看看我的作答思路哪里需要补充。'
+                                      : `参考答案是「${verdict.correctLabel}」，请帮我点破可能的直觉盲区。`
+                                  }`,
+                                )
+                                openAgentAndFocus()
+                              }}
+                              className="inline-flex items-center gap-1 whitespace-nowrap rounded-control px-2 py-1 text-xs font-medium text-[var(--primary)] hover:bg-[var(--brand-blue-soft)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+                            >
+                              <Icon icon={Cpu} className="h-4 w-4" />
+                              让教练点破盲区
+                            </button>
+                          </div>
+                        )}
+                        {showCoachReview && typeof effectiveRevision === 'number' && (
+                          <CoachReviewAction
+                            threadId={threadId}
+                            threadRevision={effectiveRevision}
+                            submissionRef={{ kind: 'practice_pack_item', itemId: activeItem.itemId }}
+                            pendingJudgement={isPendingJudgement}
+                            onRefreshThread={effectiveRefresh}
+                          />
+                        )}
+                        {verdict.wrongOrHint ? (
+                          <div data-testid="practice-next-step" className="space-y-2">
+                            <p className="leading-relaxed">
+                              {verdictHintStatusText(verdict)}
+                              {hintUsed
+                                ? '本组已展示提示，可以换一组再试。'
+                                : nextItem
+                                  ? '上面的解释可以对照着看。本组还有题目没作答，接着判断。'
+                                  : '本组题目已全部作答。换一组练习继续。'}
+                            </p>
+                            {!hintUsed && nextItem ? (
+                              <Button
+                                type="button"
+                                variant="primary"
+                                className="h-8 min-h-0 shrink-0 whitespace-nowrap px-3 text-xs"
+                                onClick={() => handleFocusItem(nextItem.itemId)}
+                              >
+                                下一题
+                                <Icon icon={ArrowRight} className="size-4" iconClassName="size-4" />
+                              </Button>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={generating}
+                                onClick={() => void handleGenerate()}
+                                className="inline-flex items-center gap-1 whitespace-nowrap rounded-control px-2 py-1 text-xs font-medium text-[var(--ink)] hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+                              >
+                                <Icon icon={RefreshCw} className="h-5 w-5" />
+                                换一组练习继续
+                              </button>
+                            )}
+                          </div>
                         ) : (
-                          <button
-                            type="button"
-                            disabled={generating}
-                            onClick={() => void handleGenerate()}
-                            className="inline-flex items-center gap-1 whitespace-nowrap rounded-control px-2 py-1 text-xs font-medium text-[var(--ink)] hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
-                          >
-                            <Icon icon={RefreshCw} className="h-5 w-5" />
-                            换一组练习继续
-                          </button>
+                          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                            {nextItem ? (
+                              <Button
+                                type="button"
+                                variant="primary"
+                                className="h-8 min-h-0 shrink-0 whitespace-nowrap px-3 text-xs"
+                                onClick={() => handleFocusItem(nextItem.itemId)}
+                              >
+                                下一题
+                                <Icon icon={ArrowRight} className="size-4" iconClassName="size-4" />
+                              </Button>
+                            ) : (
+                              <span className="text-xs text-[var(--secondary)]">本组练习已全部作答。</span>
+                            )}
+                          </div>
                         )}
                       </div>
                     )}
-                  </div>
-                )}
-              </li>
+                  </li>
+                </ol>
+              </>
             )
-          })}
-          </ol>
+          })()}
         </div>
       )}
       {checkpoints.length > 0 && (
-        <section aria-label="学习记录" className="space-y-2 border-t border-[var(--border-soft)] pt-4">
-          <h3 className="text-sm font-semibold text-[var(--ink)]">学习记录</h3>
-          <ol className="space-y-2">
-            {checkpoints.map((checkpoint) => (
-              <li key={checkpoint.id} className="border-l-2 border-[var(--border)] bg-[var(--surface-soft)] px-3 py-2 text-xs">
-                <span className="font-medium text-[var(--secondary)]">
-                  {LEARNING_RECORD_LABELS[checkpoint.entryKind] ?? checkpoint.entryKind}
-                </span>
-                <p className="mt-1 whitespace-pre-wrap leading-relaxed text-[var(--ink)]">
-                  {checkpoint.checkpointSummary || checkpoint.learnerQuote || checkpoint.evidenceQuote || checkpoint.nextAction}
-                </p>
-              </li>
-            ))}
-          </ol>
+        <section aria-label="学习记录" className="border-t border-[var(--border-soft)] pt-4">
+          <details
+            data-testid="practice-learning-records"
+            className="group rounded-control border border-[var(--border-soft)] bg-[var(--surface)]"
+          >
+            <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2 text-xs font-medium text-[var(--ink)] select-none hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)] [&::-webkit-details-marker]:hidden">
+              <span>学习记录（{checkpoints.length} 条）</span>
+              <Icon
+                icon={ChevronDown}
+                className="size-4 shrink-0 text-[var(--secondary)] transition-transform duration-[var(--duration-micro)] group-open:rotate-180"
+                iconClassName="size-4"
+              />
+            </summary>
+            <ol className="divide-y divide-[var(--border-soft)] border-t border-[var(--border-soft)] px-3 py-2">
+              {checkpoints.map((checkpoint) => {
+                const row = summarizeCheckpoint(checkpoint, pack, results)
+                const badgeClass =
+                  row.statusTone === 'correct'
+                    ? 'border-[var(--success-border)] bg-[var(--success-bg)] text-[var(--success-text)]'
+                    : row.statusTone === 'wrong'
+                      ? 'border-[var(--warning-border)] bg-[var(--warning-bg)] text-[var(--warning-text)]'
+                      : 'border-[var(--border)] bg-[var(--surface-soft)] text-[var(--secondary)]'
+                return (
+                  <li
+                    key={checkpoint.id}
+                    data-testid="practice-learning-record-item"
+                    className="flex flex-wrap items-center justify-between gap-2 py-2 text-xs first:pt-0 last:pb-0"
+                  >
+                    <div className="flex min-w-0 flex-1 items-center gap-2">
+                      <span
+                        className={`inline-flex shrink-0 items-center gap-1 rounded-control border px-2 py-1 text-xs font-medium ${badgeClass}`}
+                      >
+                        {row.statusTone === 'correct' && (
+                          <Icon icon={CheckCircle2} className="size-3.5" iconClassName="size-3.5" />
+                        )}
+                        {row.statusTone === 'wrong' && (
+                          <Icon icon={XCircle} className="size-3.5" iconClassName="size-3.5" />
+                        )}
+                        {row.statusLabel}
+                      </span>
+                      <p className="min-w-0 flex-1 truncate text-[var(--ink)]" title={row.summary}>
+                        {row.summary}
+                      </p>
+                    </div>
+                    <time
+                      dateTime={checkpoint.createdAt}
+                      className="shrink-0 tabular-nums text-[var(--muted)]"
+                    >
+                      {row.timeText}
+                    </time>
+                  </li>
+                )
+              })}
+            </ol>
+          </details>
         </section>
       )}
     </div>

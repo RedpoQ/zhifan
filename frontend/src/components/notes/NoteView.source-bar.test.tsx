@@ -62,10 +62,10 @@ afterEach(() => {
 })
 
 /** 保留的文案：来源条给出的真实原因（note 视图当前不带关联资料）。 */
-const COPY = { noRelatedMaterial: '这篇笔记没有关联资料（当前不支持）' }
+const COPY = { noRelatedMaterial: '独立笔记（未关联资料）' }
 
 describe('笔记来源条', () => {
-  it('固定陈述没有关联资料，并给出真实 revision', async () => {
+  it('固定陈述没有关联资料，且不向学习者暴露内部 revision 与原始 ISO 时间', async () => {
     const adapter = createNoteViewAdapter({ paneId: 'pane_1', tabId: 'tab_1' })
     await adapter.load(REF)
 
@@ -81,7 +81,12 @@ describe('笔记来源条', () => {
 
     const bar = await screen.findByTestId('source-bar')
     expect(bar).toHaveTextContent(COPY.noRelatedMaterial)
-    expect(screen.getByTestId('note-meta')).toHaveTextContent('revision 3')
+    expect(bar).not.toHaveTextContent('领域模型')
+    expect(bar).not.toHaveTextContent('外键')
+    expect(screen.getByTestId('note-view')).toHaveAttribute('data-note-revision', '3')
+    expect(screen.getByTestId('note-meta')).not.toHaveTextContent('revision')
+    expect(screen.getByTestId('note-meta')).not.toHaveTextContent('T08:10:00')
+    expect(screen.getByTestId('note-meta')).toHaveTextContent('保存')
     // 不提供「关联资料」这类不存在的动作。
     // 来源条自己不提供任何动作（页面上其他按钮不属于它）。
     expect(bar.querySelectorAll('a, button')).toHaveLength(0)

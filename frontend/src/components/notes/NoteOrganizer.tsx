@@ -216,8 +216,8 @@ export function NoteOrganizer({ noteId, goals, onChanged }: NoteOrganizerProps) 
                 }}
                 className={
                   active
-                    ? 'rounded-full bg-[var(--primary)] px-2 py-0.5 text-xs font-semibold text-[var(--on-primary)]'
-                    : 'rounded-full border border-[var(--border)] px-2 py-0.5 text-xs'
+                    ? 'rounded-full bg-[var(--primary)] px-2 py-1 text-xs font-semibold text-[var(--on-primary)]'
+                    : 'rounded-full border border-[var(--border)] px-2 py-1 text-xs'
                 }
               >
                 {tag.name}
@@ -247,8 +247,8 @@ export function NoteOrganizer({ noteId, goals, onChanged }: NoteOrganizerProps) 
                 }}
                 className={
                   active
-                    ? 'rounded-full bg-[var(--accent)] px-2 py-0.5 text-xs font-semibold text-[var(--primary)]'
-                    : 'rounded-full border border-[var(--border)] px-2 py-0.5 text-xs'
+                    ? 'rounded-full bg-[var(--accent)] px-2 py-1 text-xs font-semibold text-[var(--primary)]'
+                    : 'rounded-full border border-[var(--border)] px-2 py-1 text-xs'
                 }
               >
                 {goal.title}
@@ -262,13 +262,10 @@ export function NoteOrganizer({ noteId, goals, onChanged }: NoteOrganizerProps) 
         {save.status === 'saving'
           ? '保存中…'
           : save.status === 'saved'
-            ? '组织信息已保存（正文与 revision 未变）'
+            ? '分类与标签已保存'
             : save.status === 'failed'
               ? `保存失败：${save.message}`
               : ''}
-      </p>
-      <p className="text-xs">
-        组织操作不会改动正文与 revision；「未整理」是查询视图，不是文件夹。
       </p>
     </section>
   )

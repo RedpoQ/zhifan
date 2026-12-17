@@ -9,6 +9,7 @@ import { getLearningUnitRelease, type UnitRelease } from '@/lib/clients/release'
 import { findOrCreateUnitThread } from '@/lib/study-thread/open-unit-thread'
 import { KnowledgeMapCanvas } from './KnowledgeMapCanvas'
 import { layoutKnowledgeMap } from './map-layout'
+import './knowledge-map.css'
 
 const RELEASE_READ_CONCURRENCY = 4
 
@@ -121,14 +122,20 @@ export function KnowledgeMapDialog({ documentId, currentUnitId, onClose, onOpenT
       aria-labelledby={titleId}
       className="knowledge-map-dialog"
       onCancel={(event) => { event.preventDefault(); close() }}
+      onClick={(event) => {
+        if (event.target === dialog.current) close()
+      }}
     >
-      <div className="flex h-full min-h-0 flex-col bg-[var(--panel-bg)]">
+      <div
+        className="motion-dialog-enter flex h-[min(calc(100dvh-48px),780px)] w-[min(calc(100vw-48px),1040px)] flex-col overflow-hidden rounded-panel border border-[var(--border-strong,var(--border))] bg-[var(--panel-bg)] text-[var(--ink)] shadow-panel"
+        onClick={(event) => event.stopPropagation()}
+      >
         <header className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] px-4 py-3">
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
             <Icon icon={GitBranch} className="size-4 text-[var(--primary)]" iconClassName="size-4" />
             <h2 id={titleId} className="text-base font-semibold text-[var(--ink)]">项目知识导图</h2>
             {units && units.length > 0 && (
-              <span className="rounded-control bg-[var(--surface-soft)] px-2 py-0.5 text-xs font-medium tabular-nums text-[var(--secondary)]">
+              <span className="rounded-control bg-[var(--surface-soft)] px-2 py-1 text-xs font-medium tabular-nums text-[var(--secondary)]">
                 共 {units.length} 个单元
               </span>
             )}
@@ -137,7 +144,7 @@ export function KnowledgeMapDialog({ documentId, currentUnitId, onClose, onOpenT
                 type="button"
                 variant={onlyBlindSpots ? 'primary' : 'secondary'}
                 aria-pressed={onlyBlindSpots}
-                className="min-h-7 px-2.5 text-xs"
+                className="min-h-7 px-3 text-xs"
                 onClick={() => setOnlyBlindSpots((prev) => !prev)}
               >
                 <Icon icon={AlertTriangle} className="size-3.5" iconClassName="size-3.5" />
@@ -149,7 +156,7 @@ export function KnowledgeMapDialog({ documentId, currentUnitId, onClose, onOpenT
         </header>
         {!documentId ? (
           <div className="flex flex-1 items-center justify-center p-6">
-            <div className="max-w-md space-y-2.5 rounded-card border border-[var(--border-soft)] bg-[var(--surface)] p-5 text-center">
+            <div className="max-w-md space-y-2 rounded-card border border-[var(--border-soft)] bg-[var(--surface)] p-5 text-center">
               <Icon icon={BookOpen} className="mx-auto size-6 text-[var(--secondary)]" iconClassName="size-6" />
               <p
                 role="status"

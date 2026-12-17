@@ -1,6 +1,6 @@
 import { useOperationGate } from '@/lib/single-flight'
 import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react'
-import { Calendar, CheckCircle2, HelpCircle, Lightbulb, RefreshCw } from 'lucide-react'
+import { Calendar, CheckCircle2, ChevronDown, HelpCircle, Lightbulb, RefreshCw } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import { Icon } from '@/components/ui/icon'
@@ -412,144 +412,175 @@ export function ThreadChallengeSection({
   }
 
   return (
-    <section className="space-y-4 border-t border-[var(--border-soft)] pt-4" aria-label="独立检验与复查">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <Icon icon={HelpCircle} className="h-5 w-5 text-[var(--primary)]" />
-          <h2 className={CARD_TITLE}>独立检验 / 复查演练</h2>
+    <section className="min-w-0 space-y-4 border-t border-[var(--border-soft)] pt-4" aria-label="独立检验与复查">
+      {openChallenge && (
+        <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-2">
+            <Icon icon={HelpCircle} className="h-5 w-5 shrink-0 text-[var(--primary)]" />
+            <h2 className={CARD_TITLE}>换题 / 进阶检验</h2>
+          </div>
+          <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1 text-xs tabular-nums text-[var(--secondary)]">
+            <Icon icon={Calendar} className="size-4 shrink-0" iconClassName="size-4" />
+            <span className="break-words">复查排期：{formatDueDate(schedule?.dueAt ?? null)}</span>
+          </div>
         </div>
-        <div className="flex items-center gap-2 text-xs tabular-nums text-[var(--secondary)]">
-          <Icon icon={Calendar} className="h-5 w-5" />
-          <span>复查排期：{formatDueDate(schedule?.dueAt ?? null)}</span>
-        </div>
-      </div>
-
-      {displayedStartError && (
-        <p role="alert" className="border-l-2 border-[var(--error-border)] bg-[var(--error-bg)] px-3 py-2 text-xs text-[var(--error-text)]">
-          {displayedStartError}
-        </p>
       )}
 
       {!openChallenge && (
-        <div className="space-y-3">
-          <div className="flex flex-wrap gap-2">
-            <Button
-              type="button"
-              variant="secondary"
-              disabled={starting}
-              onClick={() => {
-                void handleStart('model')
-              }}
-            >
-              {starting ? '生成题面中…' : 'AI 出题检验'}
-            </Button>
-            <Button
-              type="button"
-              variant="secondary"
-              disabled={starting}
-              onClick={() => {
-                void handleStart('new_condition')
-              }}
-            >
-              换新情境出题
-            </Button>
-            <Button
-              type="button"
-              variant="secondary"
-              disabled={starting}
-              aria-expanded={showManualForm}
-              onClick={() => setManualModeOpen((prev) => !prev)}
-            >
-              手动出题继续
-            </Button>
-            {thread.sourceRef?.learningUnitId && (
+        <details
+          open={Boolean(displayedStartError || showManualForm || boundPickerOpen)}
+          data-testid="challenge-advanced-disclosure"
+          className="group min-w-0 rounded-control border border-[var(--border-soft)] bg-[var(--surface)]"
+        >
+          <summary className="flex min-w-0 cursor-pointer list-none flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs font-medium text-[var(--ink)] select-none hover:bg-[var(--state-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)] [&::-webkit-details-marker]:hidden">
+            <span className="inline-flex min-w-0 items-center gap-2">
+              <Icon icon={HelpCircle} className="size-4 shrink-0 text-[var(--secondary)]" iconClassName="size-4" />
+              <span>换题 / 进阶检验</span>
+            </span>
+            <span className="inline-flex min-w-0 max-w-full flex-wrap items-center gap-2 text-xs font-normal tabular-nums text-[var(--secondary)]">
+              <span className="inline-flex min-w-0 items-center gap-1">
+                <Icon icon={Calendar} className="size-4 shrink-0" iconClassName="size-4" />
+                <span className="break-words">复查排期：{formatDueDate(schedule?.dueAt ?? null)}</span>
+              </span>
+              <Icon
+                icon={ChevronDown}
+                className="size-4 shrink-0 text-[var(--secondary)] transition-transform duration-[var(--duration-micro)] group-open:rotate-180"
+                iconClassName="size-4"
+              />
+            </span>
+          </summary>
+
+          <div className="space-y-3 border-t border-[var(--border-soft)] p-3">
+            {displayedStartError && (
+              <p role="alert" className="border-l-2 border-[var(--error-border)] bg-[var(--error-bg)] px-3 py-2 text-xs text-[var(--error-text)]">
+                {displayedStartError}
+              </p>
+            )}
+            <div className="flex flex-wrap gap-2">
               <Button
                 type="button"
                 variant="secondary"
-                disabled={starting || practiceLoading}
-                aria-expanded={boundPickerOpen}
+                disabled={starting}
                 onClick={() => {
-                  void handleToggleBoundPicker()
+                  void handleStart('model')
                 }}
               >
-                {practiceLoading ? '读取标准题…' : '用本单元标准题检验'}
+                {starting ? '生成题面中…' : 'AI 出题检验'}
               </Button>
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={starting}
+                onClick={() => {
+                  void handleStart('new_condition')
+                }}
+              >
+                换新情境出题
+              </Button>
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={starting}
+                aria-expanded={showManualForm}
+                onClick={() => setManualModeOpen((prev) => !prev)}
+              >
+                手动出题继续
+              </Button>
+              {thread.sourceRef?.learningUnitId && (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  disabled={starting || practiceLoading}
+                  aria-expanded={boundPickerOpen}
+                  onClick={() => {
+                    void handleToggleBoundPicker()
+                  }}
+                >
+                  {practiceLoading ? '读取标准题…' : '用本单元标准题检验'}
+                </Button>
+              )}
+            </div>
+
+            {boundPickerOpen && (
+              <div className="space-y-2 rounded-card bg-[var(--paper)] p-3">
+                <p className="text-xs text-[var(--secondary)]">
+                  仅使用本单元已保存题目（由服务端判定）；模型出题不产生正式判定。
+                </p>
+                {practiceError && (
+                  <p role="alert" className="text-xs text-[var(--error-text)]">
+                    {practiceError}
+                  </p>
+                )}
+                {practiceCandidates && practiceCandidates.length > 0 && (
+                  <ul className="divide-y divide-[var(--border-soft)]">
+                    {practiceCandidates.map((candidate) => (
+                      <li
+                        key={candidate.questionId}
+                        className="flex flex-wrap items-start justify-between gap-2 py-2 first:pt-0 last:pb-0"
+                      >
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <p className="text-sm text-[var(--ink)]">{candidate.stem}</p>
+                          <p className="text-xs text-[var(--muted)]">
+                            {candidate.interactionMode === 'multiple_choice'
+                              ? '多选'
+                              : candidate.interactionMode === 'text'
+                                ? '文本作答'
+                                : '单选'}
+                            {candidate.judgeable
+                              ? ' · 有冻结标准'
+                              : ' · 缺少可用标准（只会记录，不自动判定）'}
+                          </p>
+                        </div>
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          disabled={starting}
+                          onClick={() => {
+                            void handleStartBound(candidate.questionId)
+                          }}
+                        >
+                          用这道题
+                        </Button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
+
+            {showManualForm && (
+              <div className="space-y-2 rounded-card bg-[var(--paper)] p-3">
+                <label htmlFor="manual-challenge-prompt" className="block text-xs font-medium text-[var(--secondary)]">
+                  手动题面（无模型时同样可保存演练记录）
+                </label>
+                <textarea
+                  id="manual-challenge-prompt"
+                  rows={2}
+                  value={manualPrompt}
+                  onChange={(event) => setManualPrompt(event.target.value)}
+                  placeholder="例如：只看这张图时，你能说的边界是什么？不能推出什么？"
+                  className="w-full rounded-control border border-[var(--field-border)] bg-[var(--paper)] p-2 text-sm text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+                />
+                <Button
+                  type="button"
+                  variant="secondary"
+                  disabled={starting || !manualPrompt.trim()}
+                  onClick={() => {
+                    void handleStart('manual')
+                  }}
+                >
+                  启动手动演练题
+                </Button>
+              </div>
             )}
           </div>
+        </details>
+      )}
 
-          {boundPickerOpen && (
-            <div className="space-y-2 rounded-card bg-[var(--surface)] p-3">
-              <p className="text-xs text-[var(--secondary)]">
-                仅使用本单元已保存题目（由服务端判定）；模型出题不产生正式判定。
-              </p>
-              {practiceError && (
-                <p role="alert" className="text-xs text-[var(--error-text)]">
-                  {practiceError}
-                </p>
-              )}
-              {practiceCandidates && practiceCandidates.length > 0 && (
-                <ul className="divide-y divide-[var(--border-soft)]">
-                  {practiceCandidates.map((candidate) => (
-                    <li
-                      key={candidate.questionId}
-                      className="flex flex-wrap items-start justify-between gap-2 py-2 first:pt-0 last:pb-0"
-                    >
-                      <div className="min-w-0 flex-1 space-y-1">
-                        <p className="text-sm text-[var(--ink)]">{candidate.stem}</p>
-                        <p className="text-xs text-[var(--muted)]">
-                          {candidate.interactionMode === 'multiple_choice'
-                            ? '多选'
-                            : candidate.interactionMode === 'text'
-                              ? '文本作答'
-                              : '单选'}
-                          {candidate.judgeable
-                            ? ' · 有冻结标准'
-                            : ' · 缺少可用标准（只会记录，不自动判定）'}
-                        </p>
-                      </div>
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        disabled={starting}
-                        onClick={() => {
-                          void handleStartBound(candidate.questionId)
-                        }}
-                      >
-                        用这道题
-                      </Button>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          )}
-
-          {showManualForm && (
-            <div className="space-y-2 rounded-card bg-[var(--surface)] p-3">
-              <label htmlFor="manual-challenge-prompt" className="block text-xs font-medium text-[var(--secondary)]">
-                手动题面（无模型时同样可保存演练记录）
-              </label>
-              <textarea
-                id="manual-challenge-prompt"
-                rows={2}
-                value={manualPrompt}
-                onChange={(event) => setManualPrompt(event.target.value)}
-                placeholder="例如：只看这张图时，你能说的边界是什么？不能推出什么？"
-                className="w-full rounded-control border border-[var(--field-border)] bg-[var(--paper)] p-2 text-sm text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
-              />
-              <Button
-                type="button"
-                variant="secondary"
-                disabled={starting || !manualPrompt.trim()}
-                onClick={() => {
-                  void handleStart('manual')
-                }}
-              >
-                启动手动演练题
-              </Button>
-            </div>
-          )}
-        </div>
+      {openChallenge && displayedStartError && (
+        <p role="alert" className="border-l-2 border-[var(--error-border)] bg-[var(--error-bg)] px-3 py-2 text-xs text-[var(--error-text)]">
+          {displayedStartError}
+        </p>
       )}
 
       {openChallenge && (
@@ -678,7 +709,7 @@ export function ThreadChallengeSection({
                   return (
                     <label
                       key={value}
-                      className={`inline-flex min-h-9 cursor-pointer items-center gap-2 rounded-control border px-3 py-1.5 text-xs font-medium transition-colors ${
+                      className={`inline-flex min-h-9 cursor-pointer items-center gap-2 rounded-control border px-3 py-2 text-xs font-medium transition-colors ${
                         selected
                           ? 'border-[var(--primary)] bg-[var(--brand-blue-soft)] text-[var(--ink)]'
                           : 'border-[var(--border)] bg-[var(--paper)] text-[var(--secondary)] hover:bg-[var(--state-hover)]'
@@ -739,7 +770,7 @@ export function ThreadChallengeSection({
               className="min-h-8 px-3 text-xs"
               onClick={() => onOpenExplainer(visibleSnapshot.submission.response.id)}
             >
-              在中央查看校验图解
+              查看解析图解
             </Button>
           </div>
           <ChallengeFactsView
@@ -774,9 +805,9 @@ export function ThreadChallengeSection({
       )}
 
       {(thread.reviewSessionId || submission || activeChallenge) && (
-        <div className="flex flex-wrap items-center gap-2.5 border-t border-[var(--border-soft)] pt-3 text-xs text-[var(--secondary)]">
-          <span className="inline-flex items-center gap-1.5 font-medium text-[var(--secondary)]">
-            <Icon icon={Calendar} className="size-3.5" iconClassName="size-3.5" />
+        <div className="flex flex-wrap items-center gap-2 border-t border-[var(--border-soft)] pt-3 text-xs text-[var(--secondary)]">
+          <span className="inline-flex items-center gap-2 font-medium text-[var(--secondary)]">
+            <Icon icon={Calendar} className="size-4" iconClassName="size-4" />
             复查排期：
           </span>
           <div className="flex flex-wrap gap-2">

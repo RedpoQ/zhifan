@@ -64,6 +64,7 @@ import { cn } from '@/lib/utils'
  * - Agent 面板关闭时不挂载面板内容，输入草稿保存在 `AgentDock` / session-store 中。
  */
 const NARROW_BREAKPOINT_PX = 768
+const THREE_COLUMN_AUTO_COLLAPSE_PX = 1280
 
 function isEditableElement(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false
@@ -79,7 +80,7 @@ export function AppShell() {
   const layout = useChromeLayout()
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [topNavSlot, setTopNavSlot] = useState<HTMLDivElement | null>(null)
-  const [halfScreenManualExpand, setHalfScreenManualExpand] = useState(false)
+  const [sidebarOverride, setSidebarOverride] = useState<'none' | 'half-screen' | 'three-column'>('none')
   const pendingNavigationFocus = useRef<(() => void) | null>(null)
   const agentToggleRef = useRef<HTMLButtonElement>(null)
   const agentWasOpen = useRef(layout.agentOpen)
@@ -88,8 +89,10 @@ export function AppShell() {
   const shellWidth = useShellWidth(shellRef, (nextWidth) => {
     const nextHalfScreen =
       nextWidth >= NARROW_BREAKPOINT_PX && nextWidth < SHELL_AUTO_COLLAPSE_SIDEBAR_PX
-    if (!nextHalfScreen) {
-      setHalfScreenManualExpand(false)
+    const nextThreeColumnRange =
+      nextWidth >= SHELL_AUTO_COLLAPSE_SIDEBAR_PX && nextWidth <= THREE_COLUMN_AUTO_COLLAPSE_PX
+    if (!nextHalfScreen && !nextThreeColumnRange) {
+      setSidebarOverride('none')
     }
   })
   const windowFocused = useWindowFocused()
@@ -157,21 +160,36 @@ export function AppShell() {
   const collection = ['/', '/materials', '/practice', '/notes'].includes(pathname)
   const isFullWidthPage =
     isStudy || showsWorkspace || isThreadDetail || pathname.startsWith('/analysis') || pathname.startsWith('/weakness')
-  const collapsed = layout.sidebarCollapsed || (isHalfScreen && !halfScreenManualExpand)
-
   const agentOpen = !settingsMode && layout.agentOpen
+  const [prevAgentOpen, setPrevAgentOpen] = useState(agentOpen)
+  if (prevAgentOpen !== agentOpen) {
+    setPrevAgentOpen(agentOpen)
+    if (!agentOpen && sidebarOverride === 'three-column') {
+      setSidebarOverride('none')
+    }
+  }
+  const isThreeColumnCompact =
+    !isNarrow && !isHalfScreen && agentOpen && shellWidth <= THREE_COLUMN_AUTO_COLLAPSE_PX
+  const activeAutoCollapseMode = isHalfScreen
+    ? 'half-screen'
+    : isThreeColumnCompact
+      ? 'three-column'
+      : null
+  const collapsed =
+    layout.sidebarCollapsed ||
+    (activeAutoCollapseMode !== null && sidebarOverride !== activeAutoCollapseMode)
 
   /**
    * 折叠/展开的唯一入口：侧栏按钮、命令面板与 ⌘B/Ctrl+B 共用。
-   * 半屏分屏时仅切换本次半屏覆盖态，不改写用户已保存的偏好。
+   * 半屏或 1280px 三栏紧凑态下仅切换本次覆盖态，不改写用户已保存的偏好。
    */
   function toggleSidebarCollapsed() {
-    if (isHalfScreen) {
+    if (activeAutoCollapseMode !== null) {
       if (collapsed) {
-        setHalfScreenManualExpand(true)
+        setSidebarOverride(activeAutoCollapseMode)
         if (layout.sidebarCollapsed) setSidebarCollapsed(false)
       } else {
-        setHalfScreenManualExpand(false)
+        setSidebarOverride('none')
       }
       return
     }
@@ -203,12 +221,12 @@ export function AppShell() {
       if (lowerKey === 'b') {
         if (settingsMode || isEditableElement(event.target)) return
         event.preventDefault()
-        if (isHalfScreen) {
+        if (activeAutoCollapseMode !== null) {
           if (collapsed) {
-            setHalfScreenManualExpand(true)
+            setSidebarOverride(activeAutoCollapseMode)
             if (layout.sidebarCollapsed) setSidebarCollapsed(false)
           } else {
-            setHalfScreenManualExpand(false)
+            setSidebarOverride('none')
           }
         } else {
           setSidebarCollapsed(!layout.sidebarCollapsed)
@@ -234,9 +252,9 @@ export function AppShell() {
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [
+    activeAutoCollapseMode,
     collapsed,
     agentOpen,
-    isHalfScreen,
     isNarrow,
     layout.agentOpen,
     layout.sidebarCollapsed,
@@ -349,7 +367,7 @@ export function AppShell() {
             <TopNav
               ref={setTopNavSlot}
               onNavigationClose={onNavigationClose}
-              compact={isHalfScreen}
+              compact={isHalfScreen || isThreeColumnCompact}
               tabs={
                 topbarPane ? (
                   <TabStrip

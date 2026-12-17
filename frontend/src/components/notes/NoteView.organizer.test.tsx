@@ -129,8 +129,10 @@ describe('笔记详情页的组织面板', () => {
     // 组织操作只送 folderId：改关系不改正文，所以没有 expectedRevision。
     expect(move?.body).toEqual({ folderId: FOLDER.id })
 
-    // 正文与 revision 未变：组织面板不碰编辑器那一侧。
-    expect(screen.getByTestId('note-meta')).toHaveTextContent('revision 1')
+    // 正文与 revision 未变：组织面板不碰编辑器那一侧，也不再向学习者展示工程注释。
+    expect(screen.getByTestId('note-view')).toHaveAttribute('data-note-revision', '1')
+    expect(screen.getByTestId('note-organizer')).not.toHaveTextContent('查询视图')
+    expect(screen.getByTestId('note-organizer')).not.toHaveTextContent('revision')
 
     // 列表页用的就是这一条读取路径，读到的是刚写进去的状态。
     const listed = await listNotes({ limit: 50 })

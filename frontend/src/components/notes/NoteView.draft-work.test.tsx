@@ -405,7 +405,8 @@ describe('轻量草稿与局部求助', () => {
       target: { value: `${NOTE_BODY}\n\n第四步：代入 $x=1$ 验证。` },
     })
     fireEvent.click(screen.getByTestId('note-save'))
-    await waitFor(() => expect(screen.getByTestId('note-status')).toHaveTextContent('revision 2'))
+    await waitFor(() => expect(screen.getByTestId('note-status')).toHaveAttribute('data-state', 'saved'))
+    expect(screen.getByTestId('note-view')).toHaveAttribute('data-note-revision', '2')
     const put = calls.find((call) => call.method === 'PUT' && call.path === `/api/notes/${NOTE.id}`)
     expect(put?.body?.expectedRevision).toBe(1)
     expect(String(put?.body?.bodyMarkdown)).toContain('第四步：代入 $x=1$ 验证。')
@@ -413,7 +414,7 @@ describe('轻量草稿与局部求助', () => {
     first.view.unmount()
     noteDraftStore.clear(REF)
     await renderNote()
-    expect(await screen.findByTestId('note-meta')).toHaveTextContent('revision 2')
+    expect(await screen.findByTestId('note-view')).toHaveAttribute('data-note-revision', '2')
     const reopenedEditor = (await screen.findByTestId('note-editor')) as HTMLTextAreaElement
     expect(reopenedEditor.value).toContain('第四步：代入 $x=1$ 验证。')
     const reopenedItem = await screen.findByTestId('draft-attempt-item')
@@ -455,7 +456,8 @@ describe('轻量草稿与局部求助', () => {
     fireEvent.input(editor, { target: { value: nextBody } })
     fireEvent.click(screen.getByTestId('note-save'))
 
-    await waitFor(() => expect(screen.getByTestId('note-status')).toHaveTextContent('revision 2'))
+    await waitFor(() => expect(screen.getByTestId('note-status')).toHaveAttribute('data-state', 'saved'))
+    expect(screen.getByTestId('note-view')).toHaveAttribute('data-note-revision', '2')
     expect(askDraftStepMock).not.toHaveBeenCalled()
     expect(calls.every((call) => !call.path.startsWith('/api/agent'))).toBe(true)
     expect(calls.every((call) => !call.path.startsWith('/api/questions'))).toBe(true)

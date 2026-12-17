@@ -212,9 +212,16 @@ describe('ThreadObjectiveSection', () => {
     for (const term of ['动作', '目标内容', '判据文本', '密封']) {
       expect(text).not.toContain(term)
     }
+    expect(text).toContain('再按要求作答')
+    expect(text).not.toContain('再按要求 作答')
     expect(screen.getByLabelText('你要做什么')).toBeInTheDocument()
     expect(screen.getByLabelText('要掌握的内容')).toBeInTheDocument()
     expect(screen.getByLabelText('完整答案 1')).toBeInTheDocument()
+    // 只有 1 条答案时不显示冗余删除按钮；再加一条后才显示删除按钮。
+    expect(screen.queryByRole('button', { name: '删除答案 1' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByTestId('objective-add-criterion'))
+    expect(screen.getByRole('button', { name: '删除答案 1' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '删除答案 2' })).toBeInTheDocument()
   })
 
   it('密封失败后重试沿用同一个幂等键，换了内容才换键', async () => {

@@ -271,6 +271,12 @@ describe('ThreadChallengeSection bound practice question', () => {
     expect(await screen.findByText('作答已保存')).toBeInTheDocument()
     expect(screen.getByText('这道题独立通过')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '保存本次作答' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '查看解析图解' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '在中央查看校验图解' })).not.toBeInTheDocument()
+    const disclosure = screen.getByTestId('challenge-advanced-disclosure')
+    expect(disclosure).not.toHaveAttribute('open')
+    expect(disclosure).toHaveTextContent('换题 / 进阶检验')
+    expect(disclosure).toHaveTextContent('复查排期：未排期')
   })
 
   it('consumes one explicit central request and starts the first judgeable stored question', async () => {

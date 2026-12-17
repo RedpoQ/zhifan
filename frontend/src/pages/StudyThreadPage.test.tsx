@@ -1626,7 +1626,7 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
 
     const overview = await screen.findByTestId('thread-task-overview')
     expect(within(overview).getByRole('heading', { name: '本节摘要' })).toBeInTheDocument()
-    expect(within(overview).getByRole('button', { name: '修改目标' })).toBeInTheDocument()
+    expect(within(overview).queryByRole('button', { name: '修改目标' })).not.toBeInTheDocument()
     const summaryParagraph = within(overview).getByText(/本节讲解自注意力机制/)
     expect(summaryParagraph.className).toContain('line-clamp-4')
 
@@ -1764,9 +1764,7 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
     expect(saveStatus).toHaveAttribute('role', 'status')
     expect(saveStatus).toHaveAttribute('aria-live', 'polite')
 
-    const titleInput = screen.getByLabelText('坑点笔记标题')
-    expect(titleInput.className).toContain('focus-visible:outline-2')
-    expect(titleInput.className).toContain('placeholder:text-[var(--muted)]')
+    expect(screen.queryByLabelText('坑点笔记标题')).not.toBeInTheDocument()
   })
 
   it('keeps the draft textarea auto-friendly markup in the 坑点笔记 view (#160)', async () => {
@@ -1777,7 +1775,8 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
 
     const draftBody = await openNoteEditor()
     expect(draftBody).toHaveAttribute('rows', '3')
-    expect(draftBody.className).toContain('min-h-[88px]')
+    expect(draftBody.className).toContain('min-h-[240px]')
+    expect(draftBody.className).toContain('flex-1')
     expect(draftBody.className).toContain('resize-y')
     expect(draftBody.className).toContain('focus-visible:outline-2')
     expect(draftBody.className).toContain('placeholder:text-[var(--muted)]')
@@ -1794,10 +1793,13 @@ describe('StudyThreadPage (V4 multi-pane workbench)', () => {
     const overview = screen.getByTestId('thread-task-overview')
     expect(overview).toHaveTextContent('向同事说明图表结果及其证据边界')
 
+    const continuityDetails = screen.getByTestId('thread-continuity').querySelector('details')
+    expect(continuityDetails).not.toHaveAttribute('open')
+
     await openView('坑点笔记')
     const draftBody = await openNoteEditor()
     expect(draftBody.className).toContain('resize-y')
-    expect(draftBody.className).toContain('lg:min-h-[260px]')
+    expect(draftBody.className).toContain('flex-1')
   })
 
   it('划词「问教练」把带引用的提问填进教练输入区，不自动发送 (#216 S3)', async () => {

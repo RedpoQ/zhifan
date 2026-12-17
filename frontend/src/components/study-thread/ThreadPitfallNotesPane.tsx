@@ -33,7 +33,7 @@ export type ThreadPitfallNotesPaneProps = {
   showEmptyHint: boolean
   reviewNotice: string | null
   onBodyChange: (body: string) => void
-  onTitleChange: (title: string) => void
+  onTitleChange?: (title: string) => void
   onFlush: () => void
   onRetrySave: () => void
   onSaveOverConflict: () => void
@@ -93,7 +93,7 @@ function CandidateRow({
       className="space-y-2 border-l-2 border-[var(--primary)] bg-[var(--surface)] px-3 py-2 text-xs"
     >
       <div className="flex flex-wrap items-center gap-2">
-        <span className="rounded-full bg-[var(--surface-soft)] px-2 py-0.5 font-medium text-[var(--secondary)]">
+        <span className="rounded-full bg-[var(--surface-soft)] px-2 py-1 font-medium text-[var(--secondary)]">
           {candidateOriginLabel(candidate.origin)}
         </span>
         {location && <span className="tabular-nums text-[var(--muted)]">{location}</span>}
@@ -169,7 +169,6 @@ export function ThreadPitfallNotesPane({
   showEmptyHint,
   reviewNotice,
   onBodyChange,
-  onTitleChange,
   onFlush,
   onRetrySave,
   onSaveOverConflict,
@@ -258,19 +257,7 @@ export function ThreadPitfallNotesPane({
       )}
 
       {ready ? (
-        <div className="flex flex-1 flex-col gap-3">
-          <label htmlFor="artifact-note-title" className="sr-only">
-            坑点笔记标题
-          </label>
-          <input
-            id="artifact-note-title"
-            type="text"
-            value={draft.title}
-            onChange={(event) => onTitleChange(event.target.value)}
-            placeholder="这份笔记的标题"
-            className="w-full rounded-control border-0 border-b border-[var(--border-soft)] bg-transparent px-1 py-2 text-base font-semibold text-[var(--ink)] placeholder:text-[var(--muted)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
-          />
-
+        <div className="flex min-h-0 flex-1 flex-col gap-3">
           {entries.length > 0 && (
             <div className="space-y-1">
               <p className="text-xs font-medium text-[var(--secondary)]">
@@ -334,7 +321,7 @@ export function ThreadPitfallNotesPane({
           )}
 
           {/* 自由输入：Markdown，静默自动保存。始终可见——它是这份笔记的正文本身。 */}
-          <div className="flex flex-col gap-2 pt-1">
+          <div className="flex min-h-0 flex-1 flex-col gap-2 pt-1">
             <label
               htmlFor="artifact-note-body"
               className="text-xs font-medium text-[var(--secondary)]"
@@ -348,7 +335,7 @@ export function ThreadPitfallNotesPane({
               value={draft.body}
               onChange={(event) => onBodyChange(event.target.value)}
               placeholder="一条一条写下坑点与你的理解（支持 Markdown）。写完自动保存。"
-              className="min-h-[88px] w-full resize-y rounded-control border border-[var(--field-border)] bg-[var(--paper)] px-3 py-2 text-sm leading-relaxed text-[var(--ink)] placeholder:text-[var(--muted)] focus-visible:outline-2 focus-visible:outline-[var(--ring)] lg:min-h-[260px]"
+              className="min-h-[240px] w-full flex-1 resize-y rounded-control border border-[var(--field-border)] bg-[var(--paper)] px-3 py-2 text-sm leading-relaxed text-[var(--ink)] placeholder:text-[var(--muted)] focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
             />
           </div>
 

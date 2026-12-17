@@ -54,7 +54,6 @@ import {
   createTextareaEditorAdapter,
   isNoteViewAdapter,
   noteDraftStore,
-  TEMPORARY_EDITOR_NOTICE,
   type EditorAdapter,
   type NoteViewAdapter,
 } from '@/lib/notes/editor-adapter'
@@ -98,6 +97,27 @@ function messageOf(error: unknown): string {
 
 function codeOf(error: unknown): string | undefined {
   return error instanceof NotesApiError ? error.code : undefined
+}
+
+function formatSavedAt(iso: string): string {
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return '已保存'
+  const diffMs = Date.now() - date.getTime()
+  if (diffMs >= 0 && diffMs < 60_000) return '刚刚保存'
+  if (diffMs >= 0 && diffMs < 3_600_000) {
+    return `${Math.max(1, Math.floor(diffMs / 60_000))} 分钟前保存`
+  }
+  const pad = (n: number) => String(n).padStart(2, '0')
+  const now = new Date()
+  const time = `${pad(date.getHours())}:${pad(date.getMinutes())}`
+  if (
+    date.getFullYear() === now.getFullYear() &&
+    date.getMonth() === now.getMonth() &&
+    date.getDate() === now.getDate()
+  ) {
+    return `今天 ${time} 保存`
+  }
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${time} 保存`
 }
 
 function viewOf(snapshot: LoadSnapshot | null, key: string): LoadView {
@@ -364,6 +384,7 @@ function NoteEditorSurface({ content, active, adapter, reportTitle }: NoteEditor
     <section
       data-testid="note-view"
       data-note-id={content.id}
+      data-note-revision={view.status === 'ready' ? view.note.revision : undefined}
       data-active={active ? 'true' : 'false'}
       data-adapter={noteAdapter ? 'note' : 'missing'}
       aria-busy={view.status === 'loading' || save.status === 'saving'}
@@ -386,7 +407,7 @@ function NoteEditorSurface({ content, active, adapter, reportTitle }: NoteEditor
             data-testid="note-save"
             onClick={() => void saveDraft()}
             disabled={!ready || !dirty || save.status === 'saving' || save.status === 'conflict'}
-            className="rounded-xl bg-[var(--primary)] px-3 py-1.5 text-xs font-semibold text-[var(--on-primary)] disabled:cursor-not-allowed disabled:opacity-40"
+            className="rounded-xl bg-[var(--primary)] px-3 py-2 text-xs font-semibold text-[var(--on-primary)] disabled:cursor-not-allowed disabled:opacity-40"
           >
             {save.status === 'saving' ? '保存中…' : '保存'}
           </button>
@@ -395,7 +416,7 @@ function NoteEditorSurface({ content, active, adapter, reportTitle }: NoteEditor
             data-testid="note-reload"
             onClick={reloadKeepingDraft}
             disabled={!ready}
-            className="rounded-xl border border-[var(--border)] px-3 py-1.5 text-xs font-semibold text-[var(--secondary)] disabled:opacity-40"
+            className="rounded-xl border border-[var(--border)] px-3 py-2 text-xs font-semibold text-[var(--secondary)] disabled:opacity-40"
           >
             读取最新版本
           </button>
@@ -407,10 +428,10 @@ function NoteEditorSurface({ content, active, adapter, reportTitle }: NoteEditor
           label="笔记来源"
           notLinkableReason="这篇笔记独立保存，暂未关联资料阅读位置。"
           segments={[
-            { key: 'source', text: '这篇笔记没有关联资料（当前不支持）' },
+            { key: 'source', text: '独立笔记（未关联资料）' },
             {
-              key: 'revision',
-              text: `revision ${view.note.revision} · 保存于 ${view.note.updatedAt}`,
+              key: 'savedAt',
+              text: formatSavedAt(view.note.updatedAt),
               testId: 'note-meta',
             },
           ]}
@@ -488,10 +509,6 @@ function NoteEditorSurface({ content, active, adapter, reportTitle }: NoteEditor
       ) : null}
 
       <NextStepBar steps={nextSteps} onOpen={(step) => openContent(step.content)} />
-
-      <footer className="border-t border-[var(--border)] px-4 py-2 text-xs text-[var(--secondary)]">
-        {TEMPORARY_EDITOR_NOTICE}
-      </footer>
     </section>
   )
 }
@@ -533,7 +550,7 @@ function StatusLine({ load, save, dirty, onRetry, onDiscard }: StatusLineProps) 
       >
         <span>
           这份笔记已在别处更新
-          {save.currentRevision !== null ? `（服务端 revision ${save.currentRevision}）` : ''}
+          {save.currentRevision !== null ? `（已有更新版本 #${save.currentRevision}）` : ''}
           。本地草稿已保留，不会自动覆盖。
         </span>
         <button
@@ -564,7 +581,7 @@ function StatusLine({ load, save, dirty, onRetry, onDiscard }: StatusLineProps) 
     if (save.status === 'saving') return '保存中…'
     // 先看草稿：保存过后又改了字，不能还显示“已保存”。
     if (dirty) return '有未保存的修改'
-    if (save.status === 'saved') return `已保存为 revision ${save.revision}`
+    if (save.status === 'saved') return '已保存'
     return ''
   })()
 
